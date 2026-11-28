@@ -217,11 +217,11 @@ impl ConverterSpec {
         upstream_model: &str,
         thinking_to_content: bool,
     ) -> Result<ChatResponse, UpstreamError> {
-        let Some((first, rest)) = self.response_steps.split_first() else {
+        let Some((first, remaining)) = self.response_steps.split_first() else {
             return Err(UpstreamError::Build("converter_missing_response_steps".into()));
         };
         let mut resp = apply_first_response_step(*first, raw, upstream_model, thinking_to_content)?;
-        for step in rest {
+        for step in remaining {
             if matches!(step, ResponseStepKind::ChatToResponses) && thinking_to_content {
                 resp = wrap_thinking_to_content(resp);
             }

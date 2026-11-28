@@ -89,6 +89,15 @@ pub(super) fn build_upstream_body(
     record_conversion_loss(bill, info, plan, parsed_source.as_ref());
     let mut working = WorkingBody::new(source.clone(), parsed_source);
 
+    // 声明式路由开启 `pass_through_body` 时原样透传请求体：仅按需应用模型名映射，
+    // 跳过默认输出上限、stream_options、completion_cap 与推理强度等网关自动改写。
+    if plan.pass_through_body {
+        if info.requested_model != upstream_model && bill.ingress != Ingress::Gemini {
+            rewrite_model_value(working.as_mut(), &info.requested_model, upstream_model)?;
+        }
+        return working.into_bytes();
+    }
+
     // 缺省输出上限写进入口方言的原文，由下面的出向转换器翻译成上游自己的字段：写在转换之后，
     // 跨方言时就落成上游不认的键（Gemini 上游的顶层 max_tokens，Anthropic / chat 上游的
     // max_output_tokens 与 generationConfig），推理模型的 chat 上游还会在 completion_cap
@@ -553,8 +562,10 @@ pub(super) fn response_writer(
     bill: &RequestBilling,
     cand: &ChannelCandidate,
 ) -> Option<ResponseWriter> {
-    (bill.ingress == Ingress::Responses && cand.responses_native)
-        .then(|| ResponseWriter::new(ResponseBinding::from_candidate(cand)))
+    let native = bill.ingress == Ingress::Responses
+        && ExecutionPlan::compile(bill.ingress, cand, &bill.model, Requirements::default())
+            .is_ok_and(ExecutionPlan::native_responses);
+    native.then(|| ResponseWriter::new(ResponseBinding::from_candidate(cand)))
 }
 
 #[cfg(test)]

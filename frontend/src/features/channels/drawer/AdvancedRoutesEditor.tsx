@@ -18,6 +18,51 @@ const INCOMING_PATH_OPTIONS = [
   { value: '*', label: '* (所有对话入口)' },
 ] as const
 
+const CONVERTERS_BY_INCOMING: Record<string, readonly string[]> = {
+  '/v1/chat/completions': [
+    'auto',
+    'passthrough',
+    'openai_passthrough',
+    'openai_to_anthropic',
+    'openai_to_gemini',
+    'openai_to_responses',
+  ],
+  '/v1/messages': [
+    'auto',
+    'passthrough',
+    'anthropic_passthrough',
+    'anthropic_to_openai',
+    'anthropic_to_responses',
+  ],
+  '/v1/responses': [
+    'auto',
+    'passthrough',
+    'responses_passthrough',
+    'responses_to_openai',
+    'responses_to_anthropic',
+    'responses_to_gemini',
+  ],
+  '/v1/responses/compact': ['auto', 'passthrough', 'responses_compact_passthrough'],
+  '/v1beta/models/{model}:generateContent': [
+    'auto',
+    'passthrough',
+    'gemini_passthrough',
+    'gemini_to_openai',
+    'gemini_to_anthropic',
+    'gemini_to_responses',
+  ],
+}
+
+function allowedConvertersFor(incomingPath: string): readonly string[] {
+  if (incomingPath in CONVERTERS_BY_INCOMING) {
+    return CONVERTERS_BY_INCOMING[incomingPath]
+  }
+  if (incomingPath.startsWith('/v1beta/models/')) {
+    return CONVERTERS_BY_INCOMING['/v1beta/models/{model}:generateContent']
+  }
+  return ADVANCED_ROUTE_CONVERTERS
+}
+
 type AuthMode = 'default' | 'header' | 'query'
 
 interface RouteRow {
@@ -112,15 +157,6 @@ export function AdvancedRoutesEditor({
     value.map((route) => toRow(seq.current++, route)),
   )
 
-  const converterOptions = useMemo(
-    () =>
-      ADVANCED_ROUTE_CONVERTERS.map((name) => ({
-        value: name,
-        label: name === 'auto' ? t('admin:advancedRoutesConverterAuto') : name,
-      })),
-    [t],
-  )
-
   const authModeOptions = useMemo(
     () => [
       { value: 'default', label: t('admin:advancedRoutesAuthDefault') },
@@ -158,6 +194,11 @@ export function AdvancedRoutesEditor({
         const upstreamBad = row.upstream_path.trim() !== '' && !safeUpstreamPath(row.upstream_path)
         const streamBad =
           row.stream_upstream_path.trim() !== '' && !safeUpstreamPath(row.stream_upstream_path)
+        const allowedConverters = allowedConvertersFor(row.incoming_path)
+        const rowConverterOptions = allowedConverters.map((name) => ({
+          value: name,
+          label: name === 'auto' ? t('admin:advancedRoutesConverterAuto') : name,
+        }))
         return (
           <div
             key={row.id}
@@ -185,7 +226,11 @@ export function AdvancedRoutesEditor({
                 <Label className="text-[11px] text-muted-foreground">{t('admin:advancedRoutesIncoming')}</Label>
                 <Select
                   value={row.incoming_path}
-                  onChange={(incoming_path) => updateRow(row.id, { incoming_path })}
+                  onChange={(incoming_path) => {
+                    const nextAllowed = allowedConvertersFor(incoming_path)
+                    const nextConverter = nextAllowed.includes(row.converter) ? row.converter : 'auto'
+                    updateRow(row.id, { incoming_path, converter: nextConverter })
+                  }}
                   options={[...INCOMING_PATH_OPTIONS]}
                 />
               </div>
@@ -193,7 +238,7 @@ export function AdvancedRoutesEditor({
               <div className="flex flex-col gap-1">
                 <Label className="text-[11px] text-muted-foreground">{t('admin:advancedRoutesConverter')}</Label>
                 <Select
-                  value={row.converter}
+                  value={allowedConverters.includes(row.converter) ? row.converter : 'auto'}
                   onChange={(converter) =>
                     updateRow(row.id, {
                       converter,
@@ -203,7 +248,7 @@ export function AdvancedRoutesEditor({
                           : false,
                     })
                   }
-                  options={converterOptions}
+                  options={rowConverterOptions}
                 />
               </div>
 
@@ -216,6 +261,9 @@ export function AdvancedRoutesEditor({
                   placeholder="/api/v2/chat/completions"
                   onChange={(e) => updateRow(row.id, { upstream_path: e.target.value })}
                 />
+                {upstreamBad && (
+                  <p className="text-[11px] text-destructive">{t('admin:advancedRoutesInvalidPath')}</p>
+                )}
               </div>
 
               <div className="flex flex-col gap-1">
@@ -227,6 +275,9 @@ export function AdvancedRoutesEditor({
                   placeholder="/v1/models/{model}:streamGenerateContent?alt=sse"
                   onChange={(e) => updateRow(row.id, { stream_upstream_path: e.target.value })}
                 />
+                {streamBad && (
+                  <p className="text-[11px] text-destructive">{t('admin:advancedRoutesInvalidPath')}</p>
+                )}
               </div>
             </div>
 

@@ -11,12 +11,18 @@
 use regex::{Regex, RegexBuilder};
 use serde_json::{Map, Value};
 use std::borrow::Cow;
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, RwLock};
 
 pub const MAX_ENTRIES: usize = 512;
 pub const MAX_KEY_LEN: usize = 128;
 pub const MAX_TARGET_LEN: usize = 128;
 pub const REGEX_PREFIX: &str = "re:";
 pub const REGEX_SIZE_LIMIT: usize = 64 * 1024;
+const REGEX_CACHE_CAP: usize = 256;
+
+static REGEX_CACHE: LazyLock<RwLock<HashMap<String, Arc<Regex>>>> =
+    LazyLock::new(|| RwLock::new(HashMap::new()));
 
 /// 写入端校验并规整 `model_mapping`：
 /// - 必须是 JSON 对象，最多 512 条；
@@ -97,7 +103,7 @@ pub fn resolve<'a>(mapping: &'a Value, model: &'a str) -> Cow<'a, str> {
         }
     }
 
-    // 3. 正则规则（`re:` 前缀），按模式长度降序 + 键字典序
+    // 3. 正则规则（`re:` 前缀），按模式长度降序 + 键字典序；编译结果进有界缓存，热路径免反复编译
     let mut regexes: Vec<(&str, &str)> = map
         .iter()
         .filter_map(|(k, v)| {
@@ -112,7 +118,7 @@ pub fn resolve<'a>(mapping: &'a Value, model: &'a str) -> Cow<'a, str> {
     if !regexes.is_empty() {
         regexes.sort_by(|a, b| b.0.len().cmp(&a.0.len()).then_with(|| a.0.cmp(b.0)));
         for (pat, target) in regexes {
-            if let Ok(re) = compile_bounded_regex(pat)
+            if let Ok(re) = cached_regex(pat)
                 && re.is_match(model)
             {
                 let replaced = re.replace(model, target);
@@ -137,34 +143,32 @@ fn compile_bounded_regex(pattern: &str) -> Result<Regex, &'static str> {
         .map_err(|_| "model_mapping")
 }
 
-/// 通配符匹配与展开：把模式里的 `*` 依次转为捕获组 `(.*)` 全串匹配，
-/// 目标里的 `*` 按序替换为对应捕获段（无 `*` 时也支持 `$1`/`$2` 反向引用）。
-fn apply_wildcard(pattern: &str, target: &str, input: &str) -> Option<String> {
-    let mut regex_src = String::with_capacity(pattern.len() * 2 + 4);
-    regex_src.push('^');
-    let mut wild_count = 0usize;
-    for ch in pattern.chars() {
-        if ch == '*' {
-            regex_src.push_str("(.*)");
-            wild_count += 1;
-        } else {
-            regex_src.push_str(&regex::escape(&ch.to_string()));
-        }
+fn cached_regex(pattern: &str) -> Result<Arc<Regex>, &'static str> {
+    if let Ok(guard) = REGEX_CACHE.read()
+        && let Some(re) = guard.get(pattern)
+    {
+        return Ok(Arc::clone(re));
     }
-    regex_src.push('$');
-    let re = RegexBuilder::new(&regex_src)
-        .size_limit(REGEX_SIZE_LIMIT)
-        .build()
-        .ok()?;
-    let caps = re.captures(input)?;
+    let compiled = Arc::new(compile_bounded_regex(pattern)?);
+    if let Ok(mut guard) = REGEX_CACHE.write() {
+        if guard.len() >= REGEX_CACHE_CAP {
+            guard.clear();
+        }
+        guard.insert(pattern.to_owned(), Arc::clone(&compiled));
+    }
+    Ok(compiled)
+}
+
+/// 通配符匹配与展开（无正则编译）：支持单 `*` 零分配快路径与多 `*` 贪婪捕获，
+/// 目标里的 `*` 按序替换为对应捕获段（也支持 `$1`/`$2` 反向引用）。
+fn apply_wildcard(pattern: &str, target: &str, input: &str) -> Option<String> {
+    let captures = capture_wildcard_segments(pattern, input)?;
     if target.contains('*') {
         let mut out = String::with_capacity(target.len() + input.len());
-        let mut idx = 1usize;
+        let mut idx = 0usize;
         for ch in target.chars() {
-            if ch == '*' && idx <= wild_count {
-                if let Some(m) = caps.get(idx) {
-                    out.push_str(m.as_str());
-                }
+            if ch == '*' && idx < captures.len() {
+                out.push_str(captures[idx]);
                 idx += 1;
             } else {
                 out.push(ch);
@@ -174,12 +178,129 @@ fn apply_wildcard(pattern: &str, target: &str, input: &str) -> Option<String> {
         return (!trimmed.is_empty()).then(|| trimmed.to_owned());
     }
     if target.contains('$') {
-        let mut out = String::new();
-        caps.expand(target, &mut out);
-        let trimmed = out.trim();
+        let expanded = expand_dollar_refs(target, input, &captures);
+        let trimmed = expanded.trim();
         return (!trimmed.is_empty()).then(|| trimmed.to_owned());
     }
     Some(target.to_owned())
+}
+
+/// 贪婪匹配通配符分段（语义与正则 `^(.*)...$` 一致，纯切片操作无正则编译）。
+fn capture_wildcard_segments<'a>(pattern: &str, input: &'a str) -> Option<Vec<&'a str>> {
+    // 99% 场景为单个 `*`（如 `claude-*`、`*`、`anthropic/*`）：直接 strip_prefix + strip_suffix
+    if let Some((prefix, rest)) = pattern.split_once('*')
+        && !rest.contains('*')
+    {
+        let body = input.strip_prefix(prefix)?.strip_suffix(rest)?;
+        return Some(vec![body]);
+    }
+    let literals: Vec<&str> = pattern.split('*').collect();
+    let star_count = literals.len().saturating_sub(1);
+    let mut caps = vec![""; star_count];
+    if match_literals_greedy(&literals, input, 0, &mut caps) {
+        Some(caps)
+    } else {
+        None
+    }
+}
+
+fn match_literals_greedy<'a>(
+    literals: &[&str],
+    rem: &'a str,
+    idx: usize,
+    caps: &mut [&'a str],
+) -> bool {
+    let lit = literals[idx];
+    let Some(after_lit) = rem.strip_prefix(lit) else {
+        return false;
+    };
+    if idx + 1 == literals.len() {
+        return after_lit.is_empty();
+    }
+    let next_lit = literals[idx + 1];
+    if idx + 2 == literals.len() {
+        let Some(captured) = after_lit.strip_suffix(next_lit) else {
+            return false;
+        };
+        caps[idx] = captured;
+        return true;
+    }
+    if next_lit.is_empty() {
+        for (pos, _) in after_lit.char_indices().rev() {
+            caps[idx] = &after_lit[..pos];
+            if match_literals_greedy(literals, &after_lit[pos..], idx + 1, caps) {
+                return true;
+            }
+        }
+        caps[idx] = after_lit;
+        return match_literals_greedy(literals, "", idx + 1, caps);
+    }
+    // 从最右侧匹配点向前尝试，保持与正则 `(.*)` 相同的贪婪语义
+    let mut search_end = after_lit.len();
+    loop {
+        let Some(pos) = after_lit[..search_end].rfind(next_lit) else {
+            return false;
+        };
+        caps[idx] = &after_lit[..pos];
+        if match_literals_greedy(literals, &after_lit[pos..], idx + 1, caps) {
+            return true;
+        }
+        if pos == 0 {
+            return false;
+        }
+        let prev_char_len = after_lit[..pos].chars().next_back().map_or(1, char::len_utf8);
+        search_end = pos - prev_char_len + next_lit.len().saturating_sub(1);
+        search_end = search_end.min(pos + next_lit.len() - 1);
+    }
+}
+
+fn expand_dollar_refs(target: &str, full_match: &str, captures: &[&str]) -> String {
+    let bytes = target.as_bytes();
+    let mut out = String::with_capacity(target.len() + full_match.len());
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'$' {
+            if i + 1 < bytes.len() && bytes[i + 1] == b'$' {
+                out.push('$');
+                i += 2;
+                continue;
+            }
+            if i + 1 < bytes.len() && bytes[i + 1] == b'{'
+                && let Some(close) = target[i + 2..].find('}')
+            {
+                let name = &target[i + 2..i + 2 + close];
+                if let Ok(num) = name.parse::<usize>() {
+                    push_capture(&mut out, num, full_match, captures);
+                    i += 3 + close;
+                    continue;
+                }
+            }
+            let start = i + 1;
+            let mut end = start;
+            while end < bytes.len() && bytes[end].is_ascii_digit() {
+                end += 1;
+            }
+            if end > start
+                && let Ok(num) = target[start..end].parse::<usize>()
+            {
+                push_capture(&mut out, num, full_match, captures);
+                i = end;
+                continue;
+            }
+        }
+        let ch = target[i..].chars().next().expect("valid utf8 boundary");
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+fn push_capture(out: &mut String, num: usize, full_match: &str, captures: &[&str]) {
+    if num == 0 {
+        out.push_str(full_match);
+    } else if let Some(seg) = captures.get(num - 1) {
+        out.push_str(seg);
+    }
 }
 
 #[cfg(test)]
@@ -211,6 +332,17 @@ mod tests {
         assert_eq!(resolve(&map, "gpt-5"), "openai/gpt-5");
         assert_eq!(resolve(&map, "anthropic/claude-opus-4"), "claude-opus-4");
         assert_eq!(resolve(&map, "claude-3-haiku"), "bedrock.claude-3-haiku");
+    }
+
+    #[test]
+    fn multi_wildcard_patterns_expand_star_and_dollar_refs_without_regex() {
+        let map = json!({
+            "org-*-model-*": "v2/*/*",
+            "vendor-*-v*": "$1/release-$2"
+        });
+        assert_eq!(resolve(&map, "org-acme-model-pro"), "v2/acme/pro");
+        assert_eq!(resolve(&map, "vendor-foo-v3"), "foo/release-3");
+        assert_eq!(resolve(&map, "unrelated"), "unrelated");
     }
 
     #[test]

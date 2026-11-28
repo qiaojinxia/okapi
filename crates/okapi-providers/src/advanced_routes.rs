@@ -11,12 +11,49 @@ use crate::registry::{self as provider_registry, ApiFormat, CredentialKind};
 use bytes::Bytes;
 use okapi_api::contracts::{AdvancedRouteAuthDto, AdvancedRouteDto};
 use serde_json::Value;
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, RwLock};
 
 const MAX_ROUTES: usize = 32;
 const MAX_ROUTES_BYTES: usize = 16 * 1024;
 const MAX_MODELS_PER_ROUTE: usize = 64;
 const MAX_PATH_LEN: usize = 512;
 const MAX_HEADER_LEN: usize = 64;
+const ROUTES_CACHE_CAP: usize = 256;
+
+type RoutesCacheMap = HashMap<u64, (Value, Arc<[AdvancedRouteDto]>)>;
+
+static ROUTES_CACHE: LazyLock<RwLock<RoutesCacheMap>> =
+    LazyLock::new(|| RwLock::new(HashMap::new()));
+
+fn parse_routes_cached(raw: &Value) -> Option<Arc<[AdvancedRouteDto]>> {
+    let arr = raw.as_array()?;
+    if arr.is_empty() {
+        return None;
+    }
+    let key = crate::request_overrides::structural_json_hash(raw);
+    if let Ok(guard) = ROUTES_CACHE.read()
+        && let Some((cached_raw, cached_routes)) = guard.get(&key)
+        && cached_raw == raw
+    {
+        return Some(Arc::clone(cached_routes));
+    }
+    let routes: Vec<AdvancedRouteDto> = arr
+        .iter()
+        .filter_map(|item| serde_json::from_value::<AdvancedRouteDto>(item.clone()).ok())
+        .collect();
+    if routes.is_empty() {
+        return None;
+    }
+    let arc: Arc<[AdvancedRouteDto]> = Arc::from(routes);
+    if let Ok(mut guard) = ROUTES_CACHE.write() {
+        if guard.len() >= ROUTES_CACHE_CAP {
+            guard.clear();
+        }
+        guard.insert(key, (raw.clone(), Arc::clone(&arc)));
+    }
+    Some(arc)
+}
 
 const FORBIDDEN_AUTH_HEADERS: &[&str] = &[
     "host",
@@ -223,7 +260,8 @@ fn parse_gemini_incoming_model(path: &str) -> Option<&str> {
     (!model.is_empty() && !model.contains('/')).then_some(model)
 }
 
-/// 按声明顺序匹配首条命中的 `advanced_routes` 规则；无配置时零分配直接返回 `None`。
+/// 按声明顺序匹配首条命中的 `advanced_routes` 规则；无配置时零分配直接返回 `None`，
+/// 非空配置命中进程内有界缓存，热路径免反复 JSON 反序列化。
 #[must_use]
 pub fn match_route(
     raw: &Value,
@@ -231,14 +269,8 @@ pub fn match_route(
     requested_model: &str,
     upstream_model: &str,
 ) -> Option<MatchedRoute> {
-    let arr = raw.as_array()?;
-    if arr.is_empty() {
-        return None;
-    }
-    for (index, item) in arr.iter().enumerate() {
-        let Ok(route) = serde_json::from_value::<AdvancedRouteDto>(item.clone()) else {
-            continue;
-        };
+    let routes = parse_routes_cached(raw)?;
+    for (index, route) in routes.iter().enumerate() {
         if !safe_upstream_path(&route.upstream_path) {
             continue;
         }
@@ -253,23 +285,23 @@ pub fn match_route(
         if !matches_models(&route.models, requested_model, upstream_model) {
             continue;
         }
-        let Some(converter) = resolve_converter(&route, ingress) else {
+        let Some(converter) = resolve_converter(route, ingress) else {
             continue;
         };
         return Some(MatchedRoute {
             index,
-            route,
+            route: route.clone(),
             converter,
         });
     }
     None
 }
 
-/// 按下标取回已匹配的路由定义（供热路径执行期使用）。
+/// 按下标取回已匹配的路由定义（走同一有界缓存，供热路径执行期使用）。
 #[must_use]
 pub fn route_at(raw: &Value, index: usize) -> Option<AdvancedRouteDto> {
-    let item = raw.as_array()?.get(index)?;
-    serde_json::from_value::<AdvancedRouteDto>(item.clone()).ok()
+    let routes = parse_routes_cached(raw)?;
+    routes.get(index).cloned()
 }
 
 fn matches_incoming(

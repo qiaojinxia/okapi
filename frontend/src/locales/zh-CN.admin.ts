@@ -2017,4 +2017,5 @@ export default {
   advancedRoutesAuthPrefix: '凭证前缀（可空）',
   advancedRoutesAuthQueryParam: '查询参数名',
   advancedRoutesPassThroughBody: '强制原样透传请求体',
+  advancedRoutesInvalidPath: '路径须以 / 开头，且不能包含 ..、空白、@ 或协议头',
 } as const

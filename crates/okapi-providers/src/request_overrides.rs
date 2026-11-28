@@ -18,6 +18,10 @@ use okapi_api::contracts::{
 use regex::{Regex, RegexBuilder};
 use reqwest::header::{HeaderName, HeaderValue};
 use serde_json::{Map, Value};
+use std::collections::HashMap;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::Hasher as _;
+use std::sync::{Arc, LazyLock, RwLock};
 
 pub const MAX_RULES: usize = 32;
 pub const MAX_CONDITIONS_PER_RULE: usize = 8;
@@ -26,6 +30,64 @@ pub const MAX_PATH_DEPTH: usize = 8;
 pub const MAX_REGEX_LEN: usize = 256;
 pub const REGEX_SIZE_LIMIT: usize = 64 * 1024;
 pub const MAX_ERROR_REASON_LEN: usize = 128;
+const RUNTIME_CACHE_CAP: usize = 256;
+
+type RulesCacheMap = HashMap<u64, (Value, Arc<[RequestOverrideRuleDto]>)>;
+
+static RULES_CACHE: LazyLock<RwLock<RulesCacheMap>> =
+    LazyLock::new(|| RwLock::new(HashMap::new()));
+static REGEX_CACHE: LazyLock<RwLock<HashMap<String, Arc<Regex>>>> =
+    LazyLock::new(|| RwLock::new(HashMap::new()));
+
+/// 零分配结构化 JSON 哈希：供 `request_overrides` 与 `advanced_routes` 热路径缓存键复用。
+pub(crate) fn structural_json_hash(value: &Value) -> u64 {
+    fn feed(value: &Value, hasher: &mut DefaultHasher) {
+        match value {
+            Value::Null => hasher.write_u8(0),
+            Value::Bool(b) => {
+                hasher.write_u8(1);
+                hasher.write_u8(u8::from(*b));
+            }
+            Value::Number(n) => {
+                hasher.write_u8(2);
+                if let Some(i) = n.as_i64() {
+                    hasher.write_u8(0);
+                    hasher.write_i64(i);
+                } else if let Some(u) = n.as_u64() {
+                    hasher.write_u8(1);
+                    hasher.write_u64(u);
+                } else if let Some(f) = n.as_f64() {
+                    hasher.write_u8(2);
+                    hasher.write_u64(f.to_bits());
+                }
+            }
+            Value::String(s) => {
+                hasher.write_u8(3);
+                hasher.write_usize(s.len());
+                hasher.write(s.as_bytes());
+            }
+            Value::Array(items) => {
+                hasher.write_u8(4);
+                hasher.write_usize(items.len());
+                for item in items {
+                    feed(item, hasher);
+                }
+            }
+            Value::Object(map) => {
+                hasher.write_u8(5);
+                hasher.write_usize(map.len());
+                for (k, v) in map {
+                    hasher.write_usize(k.len());
+                    hasher.write(k.as_bytes());
+                    feed(v, hasher);
+                }
+            }
+        }
+    }
+    let mut hasher = DefaultHasher::new();
+    feed(value, &mut hasher);
+    hasher.finish()
+}
 
 /// `UpstreamError::Build` 承载 `return_error` 拒绝的前缀（`override_reject:<status>:<reason>`）。
 pub const OVERRIDE_REJECT_PREFIX: &str = "override_reject:";
@@ -158,16 +220,32 @@ pub fn validate_rules_value(value: &Value) -> Result<Vec<RequestOverrideRuleDto>
     Ok(rules)
 }
 
-/// 热路径解析：若 `value` 为 `Null` 或空数组返回 `None`（零开销跳过）。
+/// 热路径解析：若 `value` 为 `Null` 或空数组返回 `None`（零开销跳过）；非空时命中进程内有界缓存免反序列化。
 #[must_use]
-pub fn parse_rules_runtime(value: &Value) -> Option<Vec<RequestOverrideRuleDto>> {
+pub fn parse_rules_runtime(value: &Value) -> Option<Arc<[RequestOverrideRuleDto]>> {
     let arr = value.as_array()?;
     if arr.is_empty() {
         return None;
     }
-    serde_json::from_value::<Vec<RequestOverrideRuleDto>>(value.clone())
-        .ok()
-        .filter(|rules| !rules.is_empty())
+    let key = structural_json_hash(value);
+    if let Ok(guard) = RULES_CACHE.read()
+        && let Some((cached_raw, cached_rules)) = guard.get(&key)
+        && cached_raw == value
+    {
+        return Some(Arc::clone(cached_rules));
+    }
+    let parsed: Vec<RequestOverrideRuleDto> = serde_json::from_value(value.clone()).ok()?;
+    if parsed.is_empty() {
+        return None;
+    }
+    let arc: Arc<[RequestOverrideRuleDto]> = Arc::from(parsed);
+    if let Ok(mut guard) = RULES_CACHE.write() {
+        if guard.len() >= RUNTIME_CACHE_CAP {
+            guard.clear();
+        }
+        guard.insert(key, (value.clone(), Arc::clone(&arc)));
+    }
+    Some(arc)
 }
 
 fn validate_rule(rule: &RequestOverrideRuleDto) -> Result<(), &'static str> {
@@ -363,6 +441,22 @@ fn compile_bounded_regex(pattern: &str) -> Result<Regex, &'static str> {
         .map_err(|_| "request_overrides")
 }
 
+fn cached_regex(pattern: &str) -> Result<Arc<Regex>, &'static str> {
+    if let Ok(guard) = REGEX_CACHE.read()
+        && let Some(re) = guard.get(pattern)
+    {
+        return Ok(Arc::clone(re));
+    }
+    let compiled = Arc::new(compile_bounded_regex(pattern)?);
+    if let Ok(mut guard) = REGEX_CACHE.write() {
+        if guard.len() >= RUNTIME_CACHE_CAP {
+            guard.clear();
+        }
+        guard.insert(pattern.to_owned(), Arc::clone(&compiled));
+    }
+    Ok(compiled)
+}
+
 /// 按序执行规则集：每条启用且全部条件命中的规则立即作用于 `body` / `headers`；
 /// 命中 `return_error` 立刻短路返回 `Err(OverrideRejection)`。
 pub fn apply_rules(
@@ -372,138 +466,159 @@ pub fn apply_rules(
 ) -> Result<OverrideOutcome, OverrideRejection> {
     let mut outcome = OverrideOutcome::default();
     for rule in rules {
-        if !rule.enabled {
-            continue;
-        }
-        if !rule
-            .conditions
-            .iter()
-            .all(|cond| eval_condition(cond, ctx, body))
-        {
+        if !rule.enabled || !rule.conditions.iter().all(|c| eval_condition(c, ctx, body)) {
             continue;
         }
         match rule.op {
-            OverrideOpDto::Set => {
-                if let (Ok(parts), Some(val)) = (split_path(&rule.path), rule.value.as_ref())
-                    && !PROTECTED_WRITE_ROOTS.contains(&parts[0])
-                    && set_path(body, &parts, val.clone())
-                {
+            OverrideOpDto::Set
+            | OverrideOpDto::Delete
+            | OverrideOpDto::Move
+            | OverrideOpDto::Copy
+            | OverrideOpDto::Replace
+            | OverrideOpDto::RegexReplace => {
+                if apply_body_op(rule, body) {
                     outcome.body_changed = true;
                 }
             }
-            OverrideOpDto::Delete => {
-                if let Ok(parts) = split_path(&rule.path)
-                    && !PROTECTED_WRITE_ROOTS.contains(&parts[0])
-                    && delete_path(body, &parts).is_some()
-                {
-                    outcome.body_changed = true;
-                }
-            }
-            OverrideOpDto::Move => {
-                if let (Some(from_raw), Ok(to_parts)) = (rule.from.as_deref(), split_path(&rule.path))
-                    && let Ok(from_parts) = split_path(from_raw)
-                    && !PROTECTED_WRITE_ROOTS.contains(&from_parts[0])
-                    && !PROTECTED_WRITE_ROOTS.contains(&to_parts[0])
-                    && let Some(moved) = delete_path(body, &from_parts)
-                {
-                    let _ = set_path(body, &to_parts, moved);
-                    outcome.body_changed = true;
-                }
-            }
-            OverrideOpDto::Copy => {
-                if let (Some(from_raw), Ok(to_parts)) = (rule.from.as_deref(), split_path(&rule.path))
-                    && let Ok(from_parts) = split_path(from_raw)
-                    && !SENSITIVE_READ_ROOTS.contains(&from_parts[0])
-                    && !PROTECTED_WRITE_ROOTS.contains(&to_parts[0])
-                    && let Some(cloned) = get_path(body, &from_parts).cloned()
-                    && set_path(body, &to_parts, cloned)
-                {
-                    outcome.body_changed = true;
-                }
-            }
-            OverrideOpDto::Replace => {
-                if let (Ok(parts), Some(pat)) = (split_path(&rule.path), rule.pattern.as_deref())
-                    && !PROTECTED_WRITE_ROOTS.contains(&parts[0])
-                    && !pat.is_empty()
-                {
-                    let replacement = rule.value.as_ref().and_then(Value::as_str).unwrap_or("");
-                    if let Some(target) = get_path_mut(body, &parts)
-                        && let Some(text) = target.as_str()
-                    {
-                        let next = text.replace(pat, replacement);
-                        if next != text {
-                            *target = Value::String(next);
-                            outcome.body_changed = true;
-                        }
-                    }
-                }
-            }
-            OverrideOpDto::RegexReplace => {
-                if let (Ok(parts), Some(pat)) = (split_path(&rule.path), rule.pattern.as_deref())
-                    && !PROTECTED_WRITE_ROOTS.contains(&parts[0])
-                    && let Ok(re) = compile_bounded_regex(pat)
-                {
-                    let replacement = rule.value.as_ref().and_then(Value::as_str).unwrap_or("");
-                    if let Some(target) = get_path_mut(body, &parts)
-                        && let Some(text) = target.as_str()
-                    {
-                        let next = re.replace_all(text, replacement);
-                        if next.as_ref() != text {
-                            *target = Value::String(next.into_owned());
-                            outcome.body_changed = true;
-                        }
-                    }
-                }
-            }
-            OverrideOpDto::SetHeader => {
-                let name = rule.path.trim();
-                if let Some(val) = rule.value.as_ref().and_then(Value::as_str)
-                    && !is_forbidden_header(name)
-                    && HeaderName::from_bytes(name.as_bytes()).is_ok()
-                    && HeaderValue::from_str(val).is_ok()
-                {
-                    outcome
-                        .headers
-                        .set
-                        .retain(|(existing, _)| !existing.eq_ignore_ascii_case(name));
-                    outcome.headers.set.push((name.to_owned(), val.to_owned()));
-                }
-            }
-            OverrideOpDto::DeleteHeader => {
-                let name = rule.path.trim();
-                if !is_forbidden_header(name) && HeaderName::from_bytes(name.as_bytes()).is_ok() {
-                    outcome
-                        .headers
-                        .set
-                        .retain(|(existing, _)| !existing.eq_ignore_ascii_case(name));
-                    if !outcome
-                        .headers
-                        .delete
-                        .iter()
-                        .any(|existing| existing.eq_ignore_ascii_case(name))
-                    {
-                        outcome.headers.delete.push(name.to_owned());
-                    }
-                }
+            OverrideOpDto::SetHeader | OverrideOpDto::DeleteHeader => {
+                apply_header_op(rule, &mut outcome.headers);
             }
             OverrideOpDto::ReturnError => {
-                let status = rule
-                    .status
-                    .filter(|s| (400..=599).contains(s))
-                    .unwrap_or(400);
-                let reason = rule
-                    .value
-                    .as_ref()
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty() && s.len() <= MAX_ERROR_REASON_LEN)
-                    .unwrap_or("override_rejected")
-                    .to_owned();
-                return Err(OverrideRejection { status, reason });
+                return Err(build_rejection(rule));
             }
         }
     }
     Ok(outcome)
+}
+
+fn apply_body_op(rule: &RequestOverrideRuleDto, body: &mut Value) -> bool {
+    match rule.op {
+        OverrideOpDto::Set => {
+            if let (Ok(parts), Some(val)) = (split_path(&rule.path), rule.value.as_ref())
+                && !PROTECTED_WRITE_ROOTS.contains(&parts[0])
+            {
+                return set_path(body, &parts, val.clone());
+            }
+            false
+        }
+        OverrideOpDto::Delete => split_path(&rule.path)
+            .ok()
+            .filter(|parts| !PROTECTED_WRITE_ROOTS.contains(&parts[0]))
+            .and_then(|parts| delete_path(body, &parts))
+            .is_some(),
+        OverrideOpDto::Move => {
+            if let (Some(from_raw), Ok(to_parts)) = (rule.from.as_deref(), split_path(&rule.path))
+                && let Ok(from_parts) = split_path(from_raw)
+                && !PROTECTED_WRITE_ROOTS.contains(&from_parts[0])
+                && !PROTECTED_WRITE_ROOTS.contains(&to_parts[0])
+                && let Some(moved) = delete_path(body, &from_parts)
+            {
+                let _ = set_path(body, &to_parts, moved);
+                return true;
+            }
+            false
+        }
+        OverrideOpDto::Copy => {
+            if let (Some(from_raw), Ok(to_parts)) = (rule.from.as_deref(), split_path(&rule.path))
+                && let Ok(from_parts) = split_path(from_raw)
+                && !SENSITIVE_READ_ROOTS.contains(&from_parts[0])
+                && !PROTECTED_WRITE_ROOTS.contains(&to_parts[0])
+                && let Some(cloned) = get_path(body, &from_parts).cloned()
+            {
+                return set_path(body, &to_parts, cloned);
+            }
+            false
+        }
+        OverrideOpDto::Replace => apply_string_replace(rule, body, false),
+        OverrideOpDto::RegexReplace => apply_string_replace(rule, body, true),
+        OverrideOpDto::SetHeader | OverrideOpDto::DeleteHeader | OverrideOpDto::ReturnError => {
+            false
+        }
+    }
+}
+
+fn apply_string_replace(rule: &RequestOverrideRuleDto, body: &mut Value, is_regex: bool) -> bool {
+    let Ok(parts) = split_path(&rule.path) else {
+        return false;
+    };
+    let Some(pat) = rule.pattern.as_deref() else {
+        return false;
+    };
+    if PROTECTED_WRITE_ROOTS.contains(&parts[0]) || pat.is_empty() {
+        return false;
+    }
+    let replacement = rule.value.as_ref().and_then(Value::as_str).unwrap_or("");
+    let Some(target) = get_path_mut(body, &parts) else {
+        return false;
+    };
+    let Some(text) = target.as_str() else {
+        return false;
+    };
+    if is_regex {
+        let Ok(re) = cached_regex(pat) else {
+            return false;
+        };
+        let next = re.replace_all(text, replacement);
+        if next.as_ref() != text {
+            *target = Value::String(next.into_owned());
+            return true;
+        }
+    } else {
+        let next = text.replace(pat, replacement);
+        if next != text {
+            *target = Value::String(next);
+            return true;
+        }
+    }
+    false
+}
+
+fn apply_header_op(rule: &RequestOverrideRuleDto, patch: &mut OverrideHeaderPatch) {
+    let name = rule.path.trim();
+    if is_forbidden_header(name) || HeaderName::from_bytes(name.as_bytes()).is_err() {
+        return;
+    }
+    match rule.op {
+        OverrideOpDto::SetHeader => {
+            if let Some(val) = rule.value.as_ref().and_then(Value::as_str)
+                && HeaderValue::from_str(val).is_ok()
+            {
+                patch
+                    .set
+                    .retain(|(existing, _)| !existing.eq_ignore_ascii_case(name));
+                patch.set.push((name.to_owned(), val.to_owned()));
+            }
+        }
+        OverrideOpDto::DeleteHeader => {
+            patch
+                .set
+                .retain(|(existing, _)| !existing.eq_ignore_ascii_case(name));
+            if !patch
+                .delete
+                .iter()
+                .any(|existing| existing.eq_ignore_ascii_case(name))
+            {
+                patch.delete.push(name.to_owned());
+            }
+        }
+        _ => {}
+    }
+}
+
+fn build_rejection(rule: &RequestOverrideRuleDto) -> OverrideRejection {
+    let status = rule
+        .status
+        .filter(|s| (400..=599).contains(s))
+        .unwrap_or(400);
+    let reason = rule
+        .value
+        .as_ref()
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && s.len() <= MAX_ERROR_REASON_LEN)
+        .unwrap_or("override_rejected")
+        .to_owned();
+    OverrideRejection { status, reason }
 }
 
 fn eval_condition(cond: &OverrideConditionDto, ctx: &OverrideContext<'_>, body: &Value) -> bool {
@@ -572,7 +687,7 @@ fn eval_condition(cond: &OverrideConditionDto, ctx: &OverrideContext<'_>, body: 
             let Some(pat) = cond.value.as_ref().and_then(Value::as_str) else {
                 return false;
             };
-            compile_bounded_regex(pat).is_ok_and(|re| re.is_match(&a))
+            cached_regex(pat).is_ok_and(|re| re.is_match(&a))
         }
         OverrideMatcherDto::Gt
         | OverrideMatcherDto::Gte
@@ -689,8 +804,8 @@ mod tests {
 
     #[test]
     fn validates_and_rejects_protected_paths_and_forbidden_headers() {
-        assert!(validate_rules_value(&Value::Null).unwrap().is_empty());
-        assert!(validate_rules_value(&json!([])).unwrap().is_empty());
+        assert_eq!(validate_rules_value(&Value::Null).unwrap(), Vec::new());
+        assert_eq!(validate_rules_value(&json!([])).unwrap(), Vec::new());
 
         for bad in [
             json!([{"op":"set","path":"model","value":"other"}]),

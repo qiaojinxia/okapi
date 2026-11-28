@@ -70,6 +70,8 @@ pub struct ExecutionPlan {
     pub converter: &'static ConverterSpec,
     /// 命中渠道 `settings.advanced_routes` 时的规则下标；`None` 表示走内置适配器传输。
     pub advanced_route_index: Option<usize>,
+    /// 声明式路由开启 `pass_through_body` 时为 `true`：跳过网关自动字段/推理注入，仅按需改写 `model`。
+    pub pass_through_body: bool,
     chat_fallback: bool,
 }
 
@@ -126,6 +128,7 @@ impl ExecutionPlan {
                 operation,
                 converter: matched.converter,
                 advanced_route_index: Some(matched.index),
+                pass_through_body: matched.route.pass_through_body,
                 chat_fallback: false,
             });
         }
@@ -195,6 +198,7 @@ impl ExecutionPlan {
             operation,
             converter,
             advanced_route_index: None,
+            pass_through_body: false,
             chat_fallback,
         })
     }

@@ -914,4 +914,104 @@ mod tests {
         assert!(state.routing.model_cache.get("gpt-5").await.is_some());
         assert!(state.settings_cache.get("site_notices").await.is_some());
     }
+
+    #[test]
+    fn workspace_crate_dependency_boundaries_are_enforced() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("crates dir");
+        let rules: &[(&str, &[&str])] = &[
+            ("okapi-domain", &[]),
+            ("okapi-api", &["okapi-domain"]),
+            ("okapi-pricing", &["okapi-domain"]),
+            ("okapi-store", &["okapi-domain"]),
+            ("okapi-providers", &["okapi-api", "okapi-domain"]),
+            ("okapi-ledger", &["okapi-domain", "okapi-pricing", "okapi-store"]),
+            (
+                "okapi-kernel",
+                &[
+                    "okapi-api",
+                    "okapi-domain",
+                    "okapi-ledger",
+                    "okapi-pricing",
+                    "okapi-store",
+                ],
+            ),
+            (
+                "okapi-engine",
+                &[
+                    "okapi-api",
+                    "okapi-domain",
+                    "okapi-kernel",
+                    "okapi-ledger",
+                    "okapi-pricing",
+                    "okapi-providers",
+                    "okapi-store",
+                ],
+            ),
+            (
+                "okapi-gateway",
+                &[
+                    "okapi-api",
+                    "okapi-domain",
+                    "okapi-engine",
+                    "okapi-kernel",
+                    "okapi-ledger",
+                    "okapi-pricing",
+                    "okapi-providers",
+                    "okapi-store",
+                ],
+            ),
+            (
+                "okapi-console",
+                &[
+                    "okapi-api",
+                    "okapi-domain",
+                    "okapi-engine",
+                    "okapi-kernel",
+                    "okapi-ledger",
+                    "okapi-pricing",
+                    "okapi-providers",
+                    "okapi-store",
+                ],
+            ),
+            (
+                "okapi-worker",
+                &[
+                    "okapi-domain",
+                    "okapi-engine",
+                    "okapi-kernel",
+                    "okapi-ledger",
+                    "okapi-providers",
+                    "okapi-store",
+                ],
+            ),
+        ];
+
+        for &(crate_name, allowed) in rules {
+            let path = root.join(crate_name).join("Cargo.toml");
+            let content = std::fs::read_to_string(&path)
+                .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
+            let mut in_deps = false;
+            for line in content.lines() {
+                let trimmed = line.trim();
+                if trimmed.starts_with('[') {
+                    in_deps = trimmed == "[dependencies]";
+                    continue;
+                }
+                if !in_deps || trimmed.is_empty() || trimmed.starts_with('#') {
+                    continue;
+                }
+                if let Some((key, _)) = trimmed.split_once('=') {
+                    let dep = key.trim();
+                    if dep.starts_with("okapi-") {
+                        assert!(
+                            allowed.contains(&dep),
+                            "architecture boundary violation: `{crate_name}` must not depend on `{dep}` (allowed: {allowed:?})"
+                        );
+                    }
+                }
+            }
+        }
+    }
 }

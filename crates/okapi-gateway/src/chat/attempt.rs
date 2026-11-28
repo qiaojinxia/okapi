@@ -409,7 +409,7 @@ pub(super) async fn try_model(
     {
         reply.status = mapped_status;
         if mapped_status == StatusCode::TOO_MANY_REQUESTS {
-            reply.code = codes::RATE_LIMITED.to_owned();
+            codes::RATE_LIMITED.clone_into(&mut reply.code);
         }
     }
     let mut failure = ForwardFailure::app(reply, failover, last_channel);

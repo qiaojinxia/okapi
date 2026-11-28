@@ -618,3 +618,72 @@ async fn advanced_routes_compile_convert_and_record_registry_diagnostics() {
     assert!(cleared.get("conversion_diagnostics").is_none());
     assert!(cleared.get("dropped_fields").is_none());
 }
+
+#[tokio::test]
+async fn advanced_routes_pass_through_body_skips_auto_mutations_and_responses_writer_tracks_plan() {
+    // 1. pass_through_body=true: 流式 OpenAI 请求不注入 stream_options，不补 default_output_cap，不改推理参数
+    let (mut bill, mut info) = test_billing(Ingress::OpenAi, "gpt-5");
+    bill.default_output_cap = Some(2048);
+    bill.directive = Some(ReasoningDirective {
+        effort: Some(Effort::High),
+        budget_tokens: None,
+    });
+    info.stream = true;
+
+    let mut cand = candidate("openai_compat", None);
+    cand.advanced_routes = serde_json::json!([
+        {
+            "incoming_path": "/v1/chat/completions",
+            "upstream_path": "/strict/chat",
+            "converter": "passthrough",
+            "pass_through_body": true
+        }
+    ]);
+    let raw = Bytes::from_static(br#"{"model":"gpt-5","stream":true,"messages":[]}"#);
+    let parsed: serde_json::Value = serde_json::from_slice(&raw).expect("json");
+    let out = build_upstream_body(&bill, &info, &cand, &raw, "gpt-5", Some(&parsed))
+        .expect("pass_through_body succeeds");
+    assert_eq!(
+        out, raw,
+        "pass_through_body=true 未改模型名时必须字节级保真透传"
+    );
+
+    // 有模型映射时仅重写 model，仍不注入 stream_options / max_tokens
+    let mapped = build_upstream_body(&bill, &info, &cand, &raw, "upstream-gpt-5", Some(&parsed))
+        .expect("mapped pass_through_body succeeds");
+    let mapped_val: serde_json::Value = serde_json::from_slice(&mapped).expect("json");
+    assert_eq!(mapped_val["model"], "upstream-gpt-5");
+    assert!(mapped_val.get("stream_options").is_none());
+    assert!(mapped_val.get("max_tokens").is_none());
+    assert!(mapped_val.get("reasoning_effort").is_none());
+
+    // 2. response_writer 跟随 ExecutionPlan::native_responses（含 advanced_routes）
+    let (resp_bill, _) = test_billing(Ingress::Responses, "gpt-5");
+    let mut compat_native_via_route = candidate("openai_compat", None);
+    compat_native_via_route.responses_native = false;
+    compat_native_via_route.advanced_routes = serde_json::json!([
+        {
+            "incoming_path": "/v1/responses",
+            "upstream_path": "/custom/responses",
+            "converter": "passthrough"
+        }
+    ]);
+    assert!(
+        response_writer(&resp_bill, &compat_native_via_route).is_some(),
+        "advanced_routes 原生转发 /v1/responses 必须保留 L1 粘性绑定"
+    );
+
+    let mut compat_downgraded_via_route = candidate("openai_compat", None);
+    compat_downgraded_via_route.responses_native = true;
+    compat_downgraded_via_route.advanced_routes = serde_json::json!([
+        {
+            "incoming_path": "/v1/responses",
+            "upstream_path": "/custom/chat",
+            "converter": "responses_to_openai"
+        }
+    ]);
+    assert!(
+        response_writer(&resp_bill, &compat_downgraded_via_route).is_none(),
+        "advanced_routes 把 /v1/responses 转成 Chat 时不应写 L1 原生 Responses 绑定"
+    );
+}

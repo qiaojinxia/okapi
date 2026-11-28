@@ -2104,4 +2104,5 @@ export default {
   advancedRoutesAuthPrefix: 'Token prefix (optional)',
   advancedRoutesAuthQueryParam: 'Query parameter name',
   advancedRoutesPassThroughBody: 'Pass through request body verbatim',
+  advancedRoutesInvalidPath: 'Path must start with / and cannot contain .., whitespace, @, or a scheme',
 } as const
