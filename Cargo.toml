@@ -101,6 +101,14 @@ xxhash-rust = { version = "0.8", features = ["xxh64"] }
 lmfpd = "0.2"
 regex = "1"
 
+# 开发 / 测试构建的调试信息：自己的代码只留行号（panic 与堆栈仍能定位到文件:行），第三方依赖不带。
+# 缺省的完整调试信息在 macOS 上留在 target 的 .o 里，几周下来能堆到几百 G；发布构建（--release）不受影响。
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 [workspace.lints.rust]
 unsafe_code = "deny"
 
