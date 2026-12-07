@@ -379,3 +379,61 @@ pub async fn apply_relay_outcomes(
     tx.commit().await?;
     Ok(())
 }
+
+#[derive(Debug, sqlx::FromRow)]
+pub struct OutboxAdmitRow {
+    pub id: i64,
+    pub event_id: Uuid,
+    pub created_at: DateTime<Utc>,
+    pub payload: Value,
+}
+
+/// 在事务内抢占待并入 `billing_ch_batches` 的 outbox 行（支持仅恢复已发布但交接停滞的行）。
+pub async fn claim_outbox_for_ch_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    limit: i64,
+    published_only: bool,
+) -> Result<Vec<OutboxAdmitRow>, StoreError> {
+    let rows = sqlx::query_as::<_, OutboxAdmitRow>(
+        r"SELECT id, event_id, created_at, payload FROM billing_outbox
+          WHERE ch_batch_id IS NULL AND (
+            ($2::boolean AND status = 1 AND stats_protocol = 1 AND published_at <= now() - interval '5 minutes')
+            OR (NOT $2::boolean AND (
+              (status = 0 AND (next_retry_at IS NULL OR next_retry_at <= now()))
+              OR (status = 1 AND stats_protocol = 1)
+            ))
+          )
+          ORDER BY id LIMIT $1 FOR UPDATE SKIP LOCKED",
+    )
+    .bind(limit)
+    .bind(published_only)
+    .fetch_all(&mut **tx)
+    .await?;
+    Ok(rows)
+}
+
+/// 将已接收入批的 `billing_outbox` 行回链到其对应的 `billing_ch_batches` 状态（不覆盖已完成/DLQ 回执）。
+pub async fn link_outbox_to_ch_batches_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    ids: &[i64],
+) -> Result<(), StoreError> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    sqlx::query(
+        r"UPDATE billing_outbox o
+          SET ch_batch_id = b.id,
+              status = b.status,
+              retry_count = b.retry_count,
+              next_retry_at = b.next_retry_at,
+              published_at = CASE WHEN b.status = 1 THEN COALESCE(o.published_at, now()) ELSE o.published_at END
+          FROM billing_ch_events e
+          JOIN billing_ch_batches b ON b.id = e.batch_id
+          WHERE o.id = ANY($1)
+            AND e.event_key = 'outbox:' || o.event_id::text",
+    )
+    .bind(ids)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}

@@ -1,7 +1,9 @@
 //! 悬置预扣清理：超时未结算的 Redis 预扣按 deadline 释放并记事件。
 
-use okapi_ledger::BalanceLedger;
+use okapi_ledger::{BalanceLedger, Reservation};
 use sqlx::{Connection, PgPool};
+
+const USER_BATCH_LIMIT: i64 = 1000;
 
 /// 已清理的悬置预扣。
 #[derive(Debug)]
@@ -21,8 +23,6 @@ pub struct SweptReservation {
 /// - 终态 refunded/failed 或无记录（请求死亡）→ 全额 refund。
 ///
 /// 场景：gateway 崩溃/断电/Redis 抖动导致 reserve 后未终结。幂等。
-// 终态判定 + 两种补偿路径的完整语义放同一视野更可读
-#[allow(clippy::too_many_lines)]
 pub async fn sweep_expired_reservations(
     pg: &PgPool,
     ledger: &BalanceLedger,
@@ -34,12 +34,9 @@ pub async fn sweep_expired_reservations(
     let mut swept = Vec::new();
     let mut cursor = 0i64;
     loop {
-        let user_ids = sqlx::query_scalar!(
-            "SELECT id FROM users WHERE deleted_at IS NULL AND id>$1 ORDER BY id LIMIT 1000",
-            cursor
-        )
-        .fetch_all(pg)
-        .await?;
+        let user_ids =
+            okapi_store::reservations::list_active_user_ids_after(pg, cursor, USER_BATCH_LIMIT)
+                .await?;
         if user_ids.is_empty() {
             break;
         }
@@ -51,99 +48,115 @@ pub async fn sweep_expired_reservations(
             cursor = user_id;
             // 单个用户的锁超时、坏回执或 Redis 抖动只跳过这个用户：此前一处 `?` 就中止整轮，
             // 下一轮又从头卡在同一个用户上，id 更大的用户的过期预扣永远收不回来。
-            let user_sweep: anyhow::Result<()> = async {
-            let reservations = reservations?;
-            if !reservations.iter().any(|r| r.deadline_ms < now_ms) {
-                return Ok(());
-            }
-            let mut guard = okapi_ledger::holds::UserGuard::acquire(pg, user_id).await?;
-            if let Err(error) = guard.synchronize(ledger).await {
-                tracing::error!(user_id, %error, "skip expiry while durable settlement is pending");
-                return Ok(());
-            }
-            for reservation in reservations {
-                if reservation.deadline_ms >= now_ms {
-                    continue;
-                }
-                // Serialize an image result/ledger commit with expiry. Otherwise the result
-                // transaction could commit immediately after this sweep had refunded its hold.
-                let mut tx = guard.connection()?.begin().await?;
-                okapi_store::image_tasks::lock_for_balance_in_tx(&mut tx, reservation.request_id)
-                    .await?;
-                okapi_store::history::read_lock(&mut tx).await?;
-                let terminal_query = sqlx::query!(
-                    r#"
-                SELECT status AS "status!", amount_micro AS "amount_micro!" FROM billing_financial_records
-                WHERE request_id = $1
-                ORDER BY created_at DESC
-                LIMIT 1
-                "#,
-                    reservation.request_id
-                );
-                let terminal = terminal_query.fetch_optional(&mut *tx).await?;
-
-                if let Some(rec) = &terminal
-                    && rec.status == 20
-                {
-                    // PG 已结算：重放 Redis commit（补扣 actual，多退少补）；
-                    // commit 事件已在结算事务中写过，此处不重复记账。
-                    let outcome = ledger
-                        .commit(
-                            user_id,
-                            reservation.api_key_id,
-                            reservation.request_id,
-                            okapi_domain::Money::from_micros(rec.amount_micro),
-                        )
-                        .await?;
-                    if let okapi_ledger::CommitOutcome::Committed { refund_delta, .. } = outcome {
-                        swept.push(SweptReservation {
-                            user_id,
-                            request_id: reservation.request_id,
-                            released_micro: refund_delta.as_micros(),
-                            action: "commit_replayed",
-                        });
+            match reservations {
+                Ok(reservations) => {
+                    if let Err(error) =
+                        sweep_user_reservations(pg, ledger, user_id, reservations, now_ms, &mut swept)
+                            .await
+                    {
+                        tracing::error!(user_id, %error, "expired reservations of this user deferred");
                     }
-                    continue;
                 }
-
-                let refund = ledger
-                    .refund(user_id, reservation.api_key_id, reservation.request_id)
-                    .await?;
-                let released = refund.released;
-                if !refund.closed {
-                    continue; // 竞争：已被正常终结
+                Err(error) => {
+                    tracing::error!(user_id, %error, "expired reservations of this user deferred");
                 }
-                let event_payload = serde_json::json!({
-                    "reason": "reservation_expired",
-                    "released_micro": released.as_micros(),
-                });
-                let event_pool = refund.pool.as_i16();
-                let event_query = sqlx::query!(
-                    r#"
-                INSERT INTO billing_events (user_id, request_id, event_type, delta_micro, payload, actor, pool)
-                VALUES ($1, $2, 'refund', 0, $3, 'system:worker', $4)
-                "#,
-                    user_id,
-                    reservation.request_id,
-                    event_payload,
-                    event_pool
-                );
-                event_query.execute(&mut *tx).await?;
-                tx.commit().await?;
-                swept.push(SweptReservation {
-                    user_id,
-                    request_id: reservation.request_id,
-                    released_micro: released.as_micros(),
-                    action: "refund",
-                });
-            }
-            Ok(())
-            }
-            .await;
-            if let Err(error) = user_sweep {
-                tracing::error!(user_id, %error, "expired reservations of this user deferred");
             }
         }
     }
     Ok(swept)
+}
+
+async fn sweep_user_reservations(
+    pg: &PgPool,
+    ledger: &BalanceLedger,
+    user_id: i64,
+    reservations: Vec<Reservation>,
+    now_ms: i64,
+    swept: &mut Vec<SweptReservation>,
+) -> anyhow::Result<()> {
+    if !reservations.iter().any(|r| r.deadline_ms < now_ms) {
+        return Ok(());
+    }
+    let mut guard = okapi_ledger::holds::UserGuard::acquire(pg, user_id).await?;
+    if let Err(error) = guard.synchronize(ledger).await {
+        tracing::error!(user_id, %error, "skip expiry while durable settlement is pending");
+        return Ok(());
+    }
+    for reservation in reservations {
+        if reservation.deadline_ms >= now_ms {
+            continue;
+        }
+        if let Some(record) =
+            settle_expired_reservation(&mut guard, ledger, user_id, &reservation).await?
+        {
+            swept.push(record);
+        }
+    }
+    Ok(())
+}
+
+async fn settle_expired_reservation(
+    guard: &mut okapi_ledger::holds::UserGuard,
+    ledger: &BalanceLedger,
+    user_id: i64,
+    reservation: &Reservation,
+) -> anyhow::Result<Option<SweptReservation>> {
+    // Serialize an image result/ledger commit with expiry. Otherwise the result
+    // transaction could commit immediately after this sweep had refunded its hold.
+    let mut tx = guard.connection()?.begin().await?;
+    okapi_store::image_tasks::lock_for_balance_in_tx(&mut tx, reservation.request_id).await?;
+    okapi_store::history::read_lock(&mut tx).await?;
+    let terminal =
+        okapi_store::reservations::latest_financial_record_in_tx(&mut tx, reservation.request_id)
+            .await?;
+
+    if let Some(rec) = &terminal
+        && rec.status == 20
+    {
+        // PG 已结算：重放 Redis commit（补扣 actual，多退少补）；
+        // commit 事件已在结算事务中写过，此处不重复记账。
+        let outcome = ledger
+            .commit(
+                user_id,
+                reservation.api_key_id,
+                reservation.request_id,
+                okapi_domain::Money::from_micros(rec.amount_micro),
+            )
+            .await?;
+        if let okapi_ledger::CommitOutcome::Committed { refund_delta, .. } = outcome {
+            return Ok(Some(SweptReservation {
+                user_id,
+                request_id: reservation.request_id,
+                released_micro: refund_delta.as_micros(),
+                action: "commit_replayed",
+            }));
+        }
+        return Ok(None);
+    }
+
+    let refund = ledger
+        .refund(user_id, reservation.api_key_id, reservation.request_id)
+        .await?;
+    if !refund.closed {
+        return Ok(None); // 竞争：已被正常终结
+    }
+    let event_payload = serde_json::json!({
+        "reason": "reservation_expired",
+        "released_micro": refund.released.as_micros(),
+    });
+    okapi_store::reservations::record_expired_reservation_refund_in_tx(
+        &mut tx,
+        user_id,
+        reservation.request_id,
+        &event_payload,
+        refund.pool.as_i16(),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(Some(SweptReservation {
+        user_id,
+        request_id: reservation.request_id,
+        released_micro: refund.released.as_micros(),
+        action: "refund",
+    }))
 }

@@ -29,6 +29,7 @@ pub mod identity;
 pub mod image_batches;
 pub mod image_task_objects;
 pub mod image_tasks;
+pub mod inventory;
 pub mod legacy_speech;
 pub mod listing;
 pub mod model_config;
@@ -40,12 +41,14 @@ pub mod oauth_credentials;
 pub mod payments;
 pub mod pg;
 pub mod pool_policy;
+pub mod portal_aff;
 pub mod portal_keys;
 pub mod pricing;
 pub mod pricing_entities;
 pub mod pricing_epochs;
 pub mod provision;
 pub mod redis;
+pub mod reservations;
 pub mod subscriptions;
 pub mod teams;
 /// 集成测试的资源闸（只校验环境变量，不连任何服务）。不放在 feature 后面：dev-dependency 打开的 feature
@@ -53,7 +56,9 @@ pub mod teams;
 #[doc(hidden)]
 pub mod test_support;
 pub mod timezone;
+pub mod user_alerts;
 pub mod vendor;
+pub mod video_tasks;
 
 pub use auth::AuthedKey;
 pub use ch::ChClient;

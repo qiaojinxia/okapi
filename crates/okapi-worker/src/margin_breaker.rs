@@ -86,9 +86,7 @@ pub async fn evaluate_and_notify(
 
 /// 读配置（PG settings；缺省关）。
 pub async fn load_config(pg: &PgPool) -> anyhow::Result<BreakerConfig> {
-    let value = sqlx::query_scalar!(r#"SELECT value FROM settings WHERE key = 'margin_breaker'"#)
-        .fetch_optional(pg)
-        .await?;
+    let value = okapi_store::housekeeping::load_setting(pg, "margin_breaker").await?;
     Ok(BreakerConfig::from_setting(value.as_ref()))
 }
 

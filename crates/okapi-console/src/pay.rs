@@ -15,6 +15,7 @@ use md5::{Digest as Md5Digest, Md5};
 use okapi_engine::state::AppState;
 use okapi_kernel::error::AppError;
 use okapi_kernel::extract::Json as ExtractJson;
+use okapi_kernel::state::CoreState;
 use okapi_providers::custom_pass::{PassRequest, PassResponse};
 use okapi_store::payments::Acceptance;
 use rand::RngExt;
@@ -45,7 +46,7 @@ struct EpayCfg {
 }
 
 /// 站点地址：没配返回 None，配了但不合法照样报错（与 OAuth / 找回密码同一校验）。
-async fn optional_site_url(state: &AppState) -> Result<Option<String>, AppError> {
+async fn optional_site_url(state: &CoreState) -> Result<Option<String>, AppError> {
     match super::auth_web::site_base_url(state).await {
         Ok(site) => Ok(Some(site)),
         Err(error) if error.param.as_deref() == Some("site_url_required") => Ok(None),
@@ -66,7 +67,7 @@ struct StripeCfg {
 }
 
 async fn load_cfg<T: serde::de::DeserializeOwned>(
-    state: &AppState,
+    state: &CoreState,
     key: &str,
 ) -> Result<T, AppError> {
     let raw = state
@@ -355,7 +356,7 @@ pub async fn place_order(
 // ---- 核销共用 ----
 
 async fn settle_paid_order(
-    state: &AppState,
+    state: &CoreState,
     order_no: &str,
     proof: &okapi_store::payments::PaymentProof<'_>,
 ) -> Result<bool, AppError> {
@@ -452,7 +453,7 @@ async fn settle_paid_order(
 }
 
 async fn audit_settled(
-    state: &AppState,
+    state: &CoreState,
     order_no: &str,
     user_id: i64,
     amount_micro: i64,
@@ -474,7 +475,7 @@ async fn audit_settled(
 // ---- epay 异步回调（GET 查询串，验 MD5，应答纯文本 "success"） ----
 
 pub async fn epay_callback(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     RawQuery(query): RawQuery,
 ) -> Result<String, AppError> {
     let cfg: EpayCfg = load_cfg(&state, "payment_epay").await?;
@@ -508,7 +509,7 @@ pub async fn epay_callback(
 /// Stripe validates the raw body before decoding; delayed payment methods are
 /// fulfilled on async success, never merely because Checkout was completed.
 pub async fn stripe_webhook(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     body: bytes::Bytes,
 ) -> Result<Json<Value>, AppError> {
@@ -555,7 +556,7 @@ struct PendingAffReward {
 /// 一个坏掉的邀请人账户不能卡住被邀请人的充值。锁的顺序固定是「付款人 → 邀请人」，
 /// 邀请关系不成环（邀请人必先注册），不会互等。
 async fn aff_reward_in_tx(
-    state: &AppState,
+    state: &CoreState,
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     invitee: i64,
     amount_micro: i64,
@@ -625,7 +626,7 @@ async fn aff_reward_in_tx(
 }
 
 /// 付款提交之后把返佣落到邀请人的热账本（`finish` 失败只会留成待恢复，不会丢）。
-async fn finish_aff_reward(state: &AppState, reward: Option<PendingAffReward>) {
+async fn finish_aff_reward(state: &CoreState, reward: Option<PendingAffReward>) {
     if let Some(PendingAffReward {
         inviter_id,
         operation_id,

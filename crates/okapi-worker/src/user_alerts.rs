@@ -3,12 +3,13 @@
 //! 每用户独立静默窗（Redis `notify:user:{uid}:{event}` `SET NX EX`），
 //! 出站 Webhook 每次发送前均执行 `okapi_kernel::ssrf::validate_url` 且禁用重定向，
 //! 邮件复用全站 `okapi_kernel::mail::Mailer`。
-use chrono::{DateTime, Utc};
+use chrono::Utc;
 use fred::clients::Client;
 use fred::interfaces::KeysInterface;
 use fred::types::{Expiration, SetOptions};
 use futures::StreamExt as _;
 use okapi_kernel::mail::Mailer;
+use okapi_store::user_alerts::ExpiringKeyAlertRow;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use std::collections::BTreeMap;
@@ -18,6 +19,8 @@ use std::time::Duration;
 const SEND_TIMEOUT: Duration = Duration::from_secs(5);
 const EMAIL_SEND_TIMEOUT: Duration = Duration::from_secs(25);
 const USER_ALERT_CONCURRENCY: usize = 16;
+const LOW_BALANCE_BATCH_LIMIT: i64 = 100;
+const EXPIRING_KEY_BATCH_LIMIT: i64 = 200;
 
 fn shared_http_client() -> &'static reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
@@ -39,15 +42,13 @@ impl EmailContext {
     async fn load(pg: &PgPool) -> Self {
         let mailer = Mailer::from_pg(pg).await.ok();
         let site_name = if mailer.is_some() {
-            sqlx::query_scalar::<_, String>(
-                "SELECT value #>> '{}' FROM settings WHERE key = 'site_name'",
-            )
-            .fetch_optional(pg)
-            .await
-            .ok()
-            .flatten()
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| "Okapi".to_owned())
+            okapi_store::housekeeping::load_setting(pg, "site_name")
+                .await
+                .ok()
+                .flatten()
+                .and_then(|v| v.as_str().map(str::to_owned))
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| "Okapi".to_owned())
         } else {
             "Okapi".to_owned()
         };
@@ -59,35 +60,6 @@ impl EmailContext {
 pub struct UserAlertReport {
     pub low_balance_sent: usize,
     pub key_expiry_sent: usize,
-}
-
-#[derive(sqlx::FromRow)]
-struct LowBalanceRow {
-    user_id: i64,
-    balance_micro: i64,
-    threshold_micro: i64,
-    email: Option<String>,
-    language: String,
-    email_enabled: bool,
-    webhook_url: Option<String>,
-    webhook_secret: Option<String>,
-    min_interval_secs: i32,
-}
-
-#[derive(sqlx::FromRow)]
-struct ExpiringKeyRow {
-    user_id: i64,
-    key_id: i64,
-    key_name: String,
-    key_prefix: String,
-    expires_at: DateTime<Utc>,
-    warn_days: i32,
-    email: Option<String>,
-    language: String,
-    email_enabled: bool,
-    webhook_url: Option<String>,
-    webhook_secret: Option<String>,
-    min_interval_secs: i32,
 }
 
 struct Target<'a> {
@@ -118,27 +90,7 @@ async fn eval_low_balance(
     http: &reqwest::Client,
     email_ctx: &tokio::sync::OnceCell<EmailContext>,
 ) -> anyhow::Result<usize> {
-    let rows = sqlx::query_as::<_, LowBalanceRow>(
-        r"SELECT u.id AS user_id,
-                 u.balance_micro,
-                 p.low_balance_threshold_micro AS threshold_micro,
-                 u.email,
-                 u.language,
-                 p.email_enabled,
-                 p.webhook_url,
-                 p.webhook_secret,
-                 p.min_interval_secs
-          FROM user_alert_prefs p
-          JOIN users u ON u.id = p.user_id
-          WHERE u.deleted_at IS NULL AND u.status = 1
-            AND p.low_balance_threshold_micro IS NOT NULL
-            AND u.balance_micro <= p.low_balance_threshold_micro
-            AND (p.email_enabled OR p.webhook_url IS NOT NULL)
-          ORDER BY u.balance_micro ASC, u.id ASC
-          LIMIT 100",
-    )
-    .fetch_all(pg)
-    .await?;
+    let rows = okapi_store::user_alerts::list_low_balance_alerts(pg, LOW_BALANCE_BATCH_LIMIT).await?;
 
     let sent = futures::stream::iter(rows)
         .map(|r| async move {
@@ -181,36 +133,10 @@ async fn eval_expiring_keys(
     http: &reqwest::Client,
     email_ctx: &tokio::sync::OnceCell<EmailContext>,
 ) -> anyhow::Result<usize> {
-    let rows = sqlx::query_as::<_, ExpiringKeyRow>(
-        r"SELECT k.user_id,
-                 k.id AS key_id,
-                 k.name AS key_name,
-                 k.key_prefix,
-                 k.expires_at,
-                 p.key_expiry_warn_days AS warn_days,
-                 u.email,
-                 u.language,
-                 p.email_enabled,
-                 p.webhook_url,
-                 p.webhook_secret,
-                 p.min_interval_secs
-          FROM api_keys k
-          JOIN user_alert_prefs p ON p.user_id = k.user_id
-          JOIN users u ON u.id = k.user_id
-          WHERE u.deleted_at IS NULL AND u.status = 1
-            AND k.deleted_at IS NULL AND k.status = 1 AND k.session_hash IS NULL
-            AND p.key_expiry_warn_days IS NOT NULL
-            AND k.expires_at IS NOT NULL
-            AND k.expires_at > now()
-            AND k.expires_at <= now() + make_interval(days => p.key_expiry_warn_days)
-            AND (p.email_enabled OR p.webhook_url IS NOT NULL)
-          ORDER BY k.expires_at ASC, k.id ASC
-          LIMIT 200",
-    )
-    .fetch_all(pg)
-    .await?;
+    let rows =
+        okapi_store::user_alerts::list_expiring_key_alerts(pg, EXPIRING_KEY_BATCH_LIMIT).await?;
 
-    let mut grouped: BTreeMap<i64, Vec<ExpiringKeyRow>> = BTreeMap::new();
+    let mut grouped: BTreeMap<i64, Vec<ExpiringKeyAlertRow>> = BTreeMap::new();
     for row in rows {
         grouped.entry(row.user_id).or_default().push(row);
     }

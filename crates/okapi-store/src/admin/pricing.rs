@@ -430,3 +430,54 @@ pub async fn publish_epoch(
     .await?;
     Ok(epoch)
 }
+
+/// 现有模型定价行（倍率以十进制文本出库，供上游倍率同步比对与合并）。
+#[derive(Debug, sqlx::FromRow)]
+pub struct ModelPricingRow {
+    pub model_name: String,
+    pub pricing_mode: String,
+    pub model_ratio: Option<String>,
+    pub completion_ratio: String,
+    pub cache_ratio: String,
+    pub cache_write_ratio: String,
+    pub audio_ratio: String,
+    pub audio_completion_ratio: String,
+    pub image_ratio: String,
+    pub per_call_price_micro: Option<i64>,
+}
+
+/// 在给定连接或事务内读取全部模型定价行。
+pub async fn load_model_pricing_rows_in(
+    conn: &mut sqlx::PgConnection,
+) -> Result<Vec<ModelPricingRow>, StoreError> {
+    let rows = sqlx::query_as::<_, ModelPricingRow>(
+        r"SELECT m.model_name, p.pricing_mode,
+                 p.model_ratio::text AS model_ratio,
+                 p.completion_ratio::text AS completion_ratio,
+                 p.cache_ratio::text AS cache_ratio,
+                 p.cache_write_ratio::text AS cache_write_ratio,
+                 p.audio_ratio::text AS audio_ratio,
+                 p.audio_completion_ratio::text AS audio_completion_ratio,
+                 p.image_ratio::text AS image_ratio,
+                 p.per_call_price_micro
+          FROM model_pricing p JOIN models m ON m.id = p.model_id",
+    )
+    .fetch_all(conn)
+    .await?;
+    Ok(rows)
+}
+
+/// 在事务内按名称升序对目标模型加行锁（防并发批量改价死锁）。
+pub async fn lock_models_by_name_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    names: &[String],
+) -> Result<(), StoreError> {
+    if names.is_empty() {
+        return Ok(());
+    }
+    sqlx::query("SELECT id FROM models WHERE model_name = ANY($1) ORDER BY model_name FOR UPDATE")
+        .bind(names)
+        .fetch_all(&mut **tx)
+        .await?;
+    Ok(())
+}

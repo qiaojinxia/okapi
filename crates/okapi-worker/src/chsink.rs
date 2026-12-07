@@ -29,21 +29,9 @@ pub(super) async fn recover_published(pg: &PgPool) -> anyhow::Result<usize> {
 
 async fn admit_outbox(pg: &PgPool, published_only: bool) -> anyhow::Result<usize> {
     let mut tx = pg.begin().await?;
-    let rows = sqlx::query!(
-        r#"SELECT id,event_id,created_at,payload FROM billing_outbox
-           WHERE ch_batch_id IS NULL AND (
-             ($2::boolean AND status=1 AND stats_protocol=1 AND published_at<=now()-interval '5 minutes')
-             OR (NOT $2::boolean AND (
-               (status=0 AND (next_retry_at IS NULL OR next_retry_at<=now()))
-               OR (status=1 AND stats_protocol=1)
-             ))
-           )
-           ORDER BY id LIMIT $1 FOR UPDATE SKIP LOCKED"#,
-        delivery::BATCH_LIMIT,
-        published_only
-    )
-    .fetch_all(&mut *tx)
-    .await?;
+    let rows =
+        okapi_store::delivery::claim_outbox_for_ch_in_tx(&mut tx, delivery::BATCH_LIMIT, published_only)
+            .await?;
     if rows.is_empty() {
         tx.commit().await?;
         return Ok(0);
@@ -59,16 +47,7 @@ async fn admit_outbox(pg: &PgPool, published_only: bool) -> anyhow::Result<usize
         .collect();
     delivery::admit(&mut tx, events).await?;
     // An existing receipt may already be complete (or in DLQ); never reset it here.
-    sqlx::query!(
-        r#"UPDATE billing_outbox o SET ch_batch_id=b.id,status=b.status,
-           retry_count=b.retry_count,next_retry_at=b.next_retry_at,
-           published_at=CASE WHEN b.status=1 THEN COALESCE(o.published_at,now()) ELSE o.published_at END
-           FROM billing_ch_events e JOIN billing_ch_batches b ON b.id=e.batch_id
-           WHERE o.id=ANY($1) AND e.event_key='outbox:'||o.event_id::text"#,
-        &ids
-    )
-    .execute(&mut *tx)
-    .await?;
+    okapi_store::delivery::link_outbox_to_ch_batches_in_tx(&mut tx, &ids).await?;
     // Crucial: this commit must precede CH I/O, so rollback cannot change the batch token.
     tx.commit().await?;
     Ok(ids.len())

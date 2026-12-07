@@ -89,6 +89,7 @@ pub async fn groups(
 /// 惰性生成邀请码：8 位小写字母数字。只有唯一索引冲突才换码重试，且有次数上限——曾把一切
 /// PG 错误都当成冲突、无上限地重试（读回失败或账号已删也会一直转），库故障时在这里热循环打库。
 pub(super) async fn generate_aff_code(state: &CoreState, user_id: i64) -> Result<String, AppError> {
+    use okapi_store::portal_aff::SetAffOutcome;
     const ATTEMPTS: usize = 8;
     for _ in 0..ATTEMPTS {
         let candidate: String = {
@@ -100,29 +101,15 @@ pub(super) async fn generate_aff_code(state: &CoreState, user_id: i64) -> Result
                 .map(|c| (c as char).to_ascii_lowercase())
                 .collect()
         };
-        let updated = sqlx::query!(
-            r#"UPDATE users SET aff_code = $2 WHERE id = $1 AND aff_code IS NULL"#,
-            user_id,
-            candidate
-        )
-        .execute(&state.pg)
-        .await;
-        match updated {
-            Ok(r) if r.rows_affected() == 1 => return Ok(candidate),
-            Ok(_) => {
+        match okapi_store::portal_aff::try_set_aff_code(&state.pg, user_id, &candidate).await? {
+            SetAffOutcome::Assigned => return Ok(candidate),
+            SetAffOutcome::AlreadySet => {
                 // 并发请求已经生成：读回；读不到说明账号已不在，不再重试
-                return sqlx::query_scalar!(r#"SELECT aff_code FROM users WHERE id = $1"#, user_id)
-                    .fetch_optional(&state.pg)
-                    .await
-                    .map_err(okapi_store::StoreError::from)?
-                    .flatten()
+                return okapi_store::portal_aff::load_aff_code(&state.pg, user_id)
+                    .await?
                     .ok_or_else(|| AppError::new(StatusCode::NOT_FOUND, codes::NOT_FOUND));
             }
-            Err(error)
-                if error
-                    .as_database_error()
-                    .is_some_and(sqlx::error::DatabaseError::is_unique_violation) => {}
-            Err(error) => return Err(okapi_store::StoreError::from(error).into()),
+            SetAffOutcome::Duplicate => {}
         }
     }
     tracing::error!(user_id, "aff code generation kept colliding");
@@ -135,36 +122,15 @@ pub async fn aff(
     headers: HeaderMap,
 ) -> Result<Json<Value>, AppError> {
     let key = authenticate(&state, &headers).await?;
-    let code = sqlx::query_scalar!(
-        r#"SELECT aff_code FROM users WHERE id = $1 AND deleted_at IS NULL"#,
-        key.user_id
-    )
-    .fetch_optional(&state.pg)
-    .await
-    .map_err(okapi_store::StoreError::from)?
-    .flatten();
-    let code = if let Some(code) = code {
-        code
-    } else {
-        generate_aff_code(&state, key.user_id).await?
+    let code = match okapi_store::portal_aff::find_active_aff_code(&state.pg, key.user_id).await? {
+        Some(code) => code,
+        None => generate_aff_code(&state, key.user_id).await?,
     };
 
-    let invitees = sqlx::query_scalar!(
-        r#"SELECT COUNT(*) AS "n!" FROM users WHERE inviter_id = $1 AND deleted_at IS NULL"#,
-        key.user_id
-    )
-    .fetch_one(&state.pg)
-    .await
-    .map_err(okapi_store::StoreError::from)?;
+    let invitees = okapi_store::portal_aff::count_invitees(&state.pg, key.user_id).await?;
     let mut history = okapi_store::history::read(&state.pg).await?;
-    let reward_sum = sqlx::query_scalar!(
-        r#"SELECT COALESCE(SUM(delta_micro), 0)::bigint AS "s!"
-           FROM billing_actor_totals WHERE user_id = $1 AND actor = 'system:aff'"#,
-        key.user_id
-    )
-    .fetch_one(&mut *history)
-    .await
-    .map_err(okapi_store::StoreError::from)?;
+    let reward_sum =
+        okapi_store::portal_aff::sum_aff_rewards_in_tx(&mut history, key.user_id).await?;
 
     history
         .commit()

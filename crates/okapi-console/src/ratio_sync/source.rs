@@ -1,4 +1,4 @@
-use super::{AppState, MAX_BODY_BYTES, PricingTable, parse_source};
+use super::{CoreState, MAX_BODY_BYTES, PricingTable, parse_source};
 use serde_json::Value;
 use std::{collections::HashSet, time::Duration};
 
@@ -6,7 +6,7 @@ const MAX_SOURCE_BYTES: usize = 16 * 1024 * 1024;
 const MAX_PAGES: usize = 512;
 
 pub(super) async fn fetch(
-    state: &AppState,
+    state: &CoreState,
     url: &str,
     timeout: Duration,
 ) -> Result<PricingTable, &'static str> {
@@ -16,7 +16,7 @@ pub(super) async fn fetch(
 }
 
 async fn collect(
-    state: &AppState,
+    state: &CoreState,
     raw: &str,
     timeout: Duration,
 ) -> Result<PricingTable, &'static str> {

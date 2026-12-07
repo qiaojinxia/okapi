@@ -78,15 +78,23 @@ pub async fn create(State(state): State<AppState>, headers: HeaderMap, body: Byt
     }
 }
 
-// 时序与 images 主链一致（鉴权→估价→预扣→failover→commit）
-#[allow(clippy::too_many_lines)]
-async fn handle_create(
+struct PreparedVideoCreate {
+    key: std::sync::Arc<okapi_store::AuthedKey>,
+    requested_model: String,
+    canonical: String,
+    body: Bytes,
+    quote: Quote,
+    now: chrono::DateTime<chrono::Utc>,
+    started: Instant,
+}
+
+async fn prepare_video_create(
     state: &AppState,
     headers: &HeaderMap,
     body: &Bytes,
     request_id: Uuid,
     started: Instant,
-) -> Result<Response, AppError> {
+) -> Result<PreparedVideoCreate, AppError> {
     let key = super::auth::authenticate_data_plane(state, headers).await?;
     let probe: VideosProbe = serde_json::from_slice(body).map_err(|_| AppError::bad_request())?;
     let units = parse_seconds(probe.seconds.as_ref())?;
@@ -122,41 +130,91 @@ async fn handle_create(
     if quote.snapshot.mode != "per_call" {
         return Err(AppError::bad_request().with_param("per_call_required"));
     }
-    let super::admission::AdmittedReservation {
-        pool: reservation_pool,
-        source_window,
-        origin,
-        mut failure,
-    } = super::admission::admit_and_reserve(
+    Ok(PreparedVideoCreate {
+        key,
+        requested_model: probe.model,
+        canonical,
+        body,
+        quote,
+        now,
+        started,
+    })
+}
+
+fn parse_upstream_task_id(body: &[u8]) -> Option<String> {
+    serde_json::from_slice::<Value>(body)
+        .ok()
+        .and_then(|value| value.get("id").and_then(Value::as_str).map(str::to_owned))
+        .filter(|id| {
+            !id.is_empty()
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+        })
+}
+
+async fn handle_create(
+    state: &AppState,
+    headers: &HeaderMap,
+    body: &Bytes,
+    request_id: Uuid,
+    started: Instant,
+) -> Result<Response, AppError> {
+    let prepared = prepare_video_create(state, headers, body, request_id, started).await?;
+    let admitted = super::admission::admit_and_reserve(
         state,
-        &key,
+        &prepared.key,
         headers,
         super::admission::ReserveSpec {
             request_id,
-            canonical: &canonical,
-            requested_model: &probe.model,
+            canonical: &prepared.canonical,
+            requested_model: &prepared.requested_model,
             endpoint: "/v1/videos",
             started,
-            amount: quote.amount,
+            amount: prepared.quote.amount,
             est_tokens: 0,
-            now,
+            now: prepared.now,
         },
     )
     .await?;
     // —— 预扣已建立 ——
+    let mut failure = admitted.failure;
     let candidates = match super::candidates::media(
         state,
-        &key,
-        &canonical,
+        &prepared.key,
+        &prepared.canonical,
         MediaSurface::Videos,
-        origin.client_type,
+        admitted.origin.client_type,
     )
     .await
     {
         Ok(candidates) => candidates,
         Err(error) => return Err(failure.fail_refund(error).await),
     };
+    dispatch_video_create(
+        state,
+        &prepared,
+        candidates,
+        Payer::new(
+            state,
+            &prepared.key,
+            request_id,
+            &admitted.origin,
+            admitted.pool,
+            admitted.source_window.as_deref(),
+        ),
+        &mut failure,
+    )
+    .await
+}
 
+async fn dispatch_video_create(
+    state: &AppState,
+    prepared: &PreparedVideoCreate,
+    candidates: Vec<okapi_store::ChannelCandidate>,
+    payer: Payer<'_>,
+    failure: &mut super::failure::Guard,
+) -> Result<Response, AppError> {
     let mut failover: i16 = 0;
     let mut last_err: Option<AppError> = None;
     let mut attempted = 0;
@@ -170,8 +228,9 @@ async fn handle_create(
         }
         attempted += 1;
         failure.channel(&cand);
-        let upstream_model = cand.upstream_model(&canonical).into_owned();
-        let Ok(body_up) = rewrite_model(&body, &probe.model, &upstream_model) else {
+        let upstream_model = cand.upstream_model(&prepared.canonical).into_owned();
+        let Ok(body_up) = rewrite_model(&prepared.body, &prepared.requested_model, &upstream_model)
+        else {
             return Err(failure.fail_refund(AppError::bad_request()).await);
         };
         let base = cand
@@ -196,60 +255,10 @@ async fn handle_create(
         .await
         {
             Ok(resp) => {
-                let task_id = serde_json::from_slice::<Value>(&resp.body)
-                    .ok()
-                    .and_then(|value| value.get("id").and_then(Value::as_str).map(str::to_owned))
-                    .filter(|id| {
-                        !id.is_empty()
-                            && id
-                                .bytes()
-                                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
-                    });
-                let Some(task_id) = task_id else {
-                    return Err(failure
-                        .fail_refund(
-                            AppError::new(StatusCode::BAD_GATEWAY, codes::UPSTREAM_ERROR)
-                                .with_param("task_id_missing"),
-                        )
-                        .await);
-                };
-                super::key_health::success(state, &cand).await;
-                commit_and_record(
-                    state,
-                    &key,
-                    &canonical,
-                    &probe.model,
-                    &quote,
-                    &task_id,
-                    units,
-                    started,
-                    &cand,
-                    failover,
-                    Payer::new(
-                        state,
-                        &key,
-                        request_id,
-                        &origin,
-                        reservation_pool,
-                        source_window.as_deref(),
-                    ),
-                    &mut failure,
+                return finalize_video_create(
+                    state, prepared, &cand, resp, failover, payer, failure,
                 )
-                .await
-                .inspect_err(|error| failure.error(error))?;
-                // 映射在结算落定（或进了重试日志）之后才写：PG 任务行在结算事务里插入，取片路径
-                // 查不到行时回落到这条映射；先写映射的话，结算失败退了款的任务仍能被白拿去轮询取片
-                state
-                    .sched
-                    .video_task_set(key.user_id, &task_id, cand.channel_key_id)
-                    .await;
-                failure.disarm();
-                let out = Response::builder()
-                    .status(resp.status)
-                    .header(header::CONTENT_TYPE, "application/json")
-                    .body(Body::from(resp.body))
-                    .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
-                return Ok(out);
+                .await;
             }
             Err(err) if err.retriable_before_first_token() => {
                 super::key_health::failure(
@@ -277,6 +286,55 @@ async fn handle_create(
         }
     });
     Err(failure.fail_refund(error).await)
+}
+
+async fn finalize_video_create(
+    state: &AppState,
+    prepared: &PreparedVideoCreate,
+    cand: &okapi_store::ChannelCandidate,
+    resp: okapi_providers::openai::EmbeddingsResponse,
+    failover: i16,
+    payer: Payer<'_>,
+    failure: &mut super::failure::Guard,
+) -> Result<Response, AppError> {
+    let Some(task_id) = parse_upstream_task_id(&resp.body) else {
+        return Err(failure
+            .fail_refund(
+                AppError::new(StatusCode::BAD_GATEWAY, codes::UPSTREAM_ERROR)
+                    .with_param("task_id_missing"),
+            )
+            .await);
+    };
+    super::key_health::success(state, cand).await;
+    commit_and_record(
+        state,
+        VideoCommitContext {
+            key: &prepared.key,
+            canonical: &prepared.canonical,
+            requested_model: &prepared.requested_model,
+            quote: &prepared.quote,
+            task_id: &task_id,
+            started: prepared.started,
+            cand,
+            failover,
+            payer,
+        },
+        failure,
+    )
+    .await
+    .inspect_err(|error| failure.error(error))?;
+    // 映射在结算落定（或进了重试日志）之后才写：PG 任务行在结算事务里插入，取片路径
+    // 查不到行时回落到这条映射；先写映射的话，结算失败退了款的任务仍能被白拿去轮询取片
+    state
+        .sched
+        .video_task_set(prepared.key.user_id, &task_id, cand.channel_key_id)
+        .await;
+    failure.disarm();
+    Ok(Response::builder()
+        .status(resp.status)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(resp.body))
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response()))
 }
 
 /// 任务轮询：映射回源，JSON 透传（不计费）。
@@ -316,14 +374,7 @@ async fn relay_task(
     // 不过 check_member_limit——花超的成员仍得取回已经付过费的视频
     super::auth::check_group_rate(state, &key).await?;
     // 键含 user_id：他人任务/过期/未知一律 404（不泄露存在性）
-    let task = sqlx::query!(
-        "SELECT channel_key_id, state FROM video_tasks WHERE user_id=$1 AND task_id=$2",
-        key.user_id,
-        task_id
-    )
-    .fetch_optional(&state.pg)
-    .await
-    .map_err(okapi_store::StoreError::from)?;
+    let task = okapi_store::video_tasks::find_for_user(&state.pg, key.user_id, task_id).await?;
     let channel_key_id = match task {
         // 退款中 / 已退款的任务不再放行取片：退了钱，上游事后完成也一样（按过期 404，也不回落
         // 还要 48h 才过期的 Redis 映射）。轮询照常透传状态，客户端仍能看到失败原因；轮询也不会
@@ -472,48 +523,50 @@ async fn download_response(
     Err(invalid("video_download_redirect_limit"))
 }
 
-#[allow(clippy::too_many_arguments)]
+struct VideoCommitContext<'a> {
+    key: &'a okapi_store::AuthedKey,
+    canonical: &'a str,
+    requested_model: &'a str,
+    quote: &'a Quote,
+    task_id: &'a str,
+    started: Instant,
+    cand: &'a okapi_store::ChannelCandidate,
+    failover: i16,
+    payer: Payer<'a>,
+}
+
 async fn commit_and_record(
     state: &AppState,
-    key: &okapi_store::AuthedKey,
-    canonical: &str,
-    requested_model: &str,
-    quote: &Quote,
-    task_id: &str,
-    _units: u32,
-    started: Instant,
-    cand: &okapi_store::ChannelCandidate,
-    failover: i16,
-    payer: Payer<'_>,
+    ctx: VideoCommitContext<'_>,
     failure: &mut super::failure::Guard,
 ) -> Result<(), AppError> {
-    let upstream_model = cand.upstream_model(canonical);
+    let upstream_model = ctx.cand.upstream_model(ctx.canonical);
     let input = SettlementInput {
         log_type: 2,
-        channel_id: Some(cand.channel_id),
-        channel_key_id: Some(cand.channel_key_id),
+        channel_id: Some(ctx.cand.channel_id),
+        channel_key_id: Some(ctx.cand.channel_key_id),
         state: BillingState::Committed,
-        amount: quote.amount,
-        original: quote.original,
-        discount: quote.discount,
-        list_price: quote.list_price,
-        pricing_epoch: Some(quote.snapshot.epoch),
+        amount: ctx.quote.amount,
+        original: ctx.quote.original,
+        discount: ctx.quote.discount,
+        list_price: ctx.quote.list_price,
+        pricing_epoch: Some(ctx.quote.snapshot.epoch),
         pricing_snapshot: super::upstream_cost::snapshot(
-            serde_json::to_value(&quote.snapshot).ok(),
-            cand.channel_id,
-            cand.cost_milli,
-            quote.list_price,
+            serde_json::to_value(&ctx.quote.snapshot).ok(),
+            ctx.cand.channel_id,
+            ctx.cand.cost_milli,
+            ctx.quote.list_price,
         ),
-        latency_ms: i32::try_from(started.elapsed().as_millis()).unwrap_or(i32::MAX),
-        failover_count: failover,
+        latency_ms: i32::try_from(ctx.started.elapsed().as_millis()).unwrap_or(i32::MAX),
+        failover_count: ctx.failover,
         upstream_status: Some(200),
-        upstream_request_id: Some(task_id),
-        delta_micro: quote.amount.as_micros().saturating_neg(),
+        upstream_request_id: Some(ctx.task_id),
+        delta_micro: ctx.quote.amount.as_micros().saturating_neg(),
         event_type: "commit",
-        ..payer.settlement(
-            canonical,
+        ..ctx.payer.settlement(
+            ctx.canonical,
             okapi_ledger::pg::UsageDimensions::new(
-                requested_model,
+                ctx.requested_model,
                 upstream_model.as_ref(),
                 "/v1/videos",
                 "/v1/videos",
@@ -530,10 +583,10 @@ async fn commit_and_record(
     }
     super::auth::record_settlement_counters(
         state,
-        key.user_id,
-        key.key_id,
-        key.member_user_id,
-        quote.amount.as_micros(),
+        ctx.key.user_id,
+        ctx.key.key_id,
+        ctx.key.member_user_id,
+        ctx.quote.amount.as_micros(),
         0,
     )
     .await;
@@ -554,11 +607,12 @@ async fn observe_task(
         return Ok(());
     }
     if status == "completed" {
-        sqlx::query!("UPDATE video_tasks SET state='completed',updated_at=now() WHERE user_id=$1 AND task_id=$2 AND state='pending'",user_id,task_id).execute(&state.pg).await.map_err(okapi_store::StoreError::from)?;
+        okapi_store::video_tasks::mark_completed(&state.pg, user_id, task_id).await?;
         return Ok(());
     }
-    let request_id=sqlx::query_scalar!("UPDATE video_tasks SET state='refund_pending',updated_at=now() WHERE user_id=$1 AND task_id=$2 AND state IN ('pending','refund_pending') RETURNING request_id",user_id,task_id).fetch_optional(&state.pg).await.map_err(okapi_store::StoreError::from)?;
-    let Some(request_id) = request_id else {
+    let Some(request_id) =
+        okapi_store::video_tasks::claim_refund_pending(&state.pg, user_id, task_id).await?
+    else {
         return Ok(());
     };
     okapi_ledger::operations::refund(
@@ -569,7 +623,7 @@ async fn observe_task(
         "system:worker",
     )
     .await?;
-    sqlx::query!("UPDATE video_tasks SET state='refunded',updated_at=now() WHERE user_id=$1 AND task_id=$2 AND state='refund_pending'",user_id,task_id).execute(&state.pg).await.map_err(okapi_store::StoreError::from)?;
+    okapi_store::video_tasks::mark_refunded(&state.pg, user_id, task_id).await?;
     Ok(())
 }
 
@@ -611,7 +665,11 @@ pub async fn poll_pending(state: &AppState) -> anyhow::Result<()> {
 
 async fn poll_batch(state: &AppState) -> anyhow::Result<usize> {
     use futures::StreamExt as _;
-    let tasks = sqlx::query!("UPDATE video_tasks SET next_poll_at=now()+interval '1 minute' WHERE (user_id,task_id) IN (SELECT user_id,task_id FROM video_tasks WHERE state IN ('pending','refund_pending') AND next_poll_at<=now() ORDER BY next_poll_at LIMIT 100 FOR UPDATE SKIP LOCKED) RETURNING user_id,task_id,channel_key_id,created_at,state").fetch_all(&state.pg).await?;
+    let tasks = okapi_store::video_tasks::claim_poll_batch(
+        &state.pg,
+        i64::try_from(POLL_BATCH).unwrap_or(100),
+    )
+    .await?;
     let fetched = tasks.len();
     futures::stream::iter(tasks)
         .map(|task| async move {

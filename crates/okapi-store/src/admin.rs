@@ -26,8 +26,9 @@ pub use self::channels::{
     set_channel_pools, set_channel_status, upsert_channel_pool, write_key_credential,
 };
 pub use self::pricing::{
-    PriceGroupInput, PricingRuleInput, PricingRuleRow, RatioAxes, delete_pricing_rule,
-    list_pricing_rules, price_group_exists, publish_epoch, upsert_model_per_call,
+    ModelPricingRow, PriceGroupInput, PricingRuleInput, PricingRuleRow, RatioAxes,
+    delete_pricing_rule, list_pricing_rules, load_model_pricing_rows_in,
+    lock_models_by_name_in_tx, price_group_exists, publish_epoch, upsert_model_per_call,
     upsert_model_per_call_in, upsert_model_ratio, upsert_model_ratio_in, upsert_model_tiered,
     upsert_price_group, upsert_pricing_rule,
 };

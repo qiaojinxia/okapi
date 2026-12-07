@@ -9,9 +9,9 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::HeaderMap;
 use okapi_api::permissions;
-use okapi_engine::state::AppState;
 use okapi_kernel::error::AppError;
 use okapi_kernel::extract::Json as ExtractJson;
+use okapi_kernel::state::CoreState;
 use okapi_pricing::RatioFp;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -224,21 +224,7 @@ async fn local_table(pg: &sqlx::PgPool) -> Result<PricingTable, AppError> {
 }
 
 async fn local_table_in(pg: &mut sqlx::PgConnection) -> Result<PricingTable, AppError> {
-    let rows = sqlx::query!(
-        r#"SELECT m.model_name, p.pricing_mode,
-                  p.model_ratio::text AS model_ratio,
-                  p.completion_ratio::text AS "completion_ratio!",
-                  p.cache_ratio::text AS "cache_ratio!",
-                  p.cache_write_ratio::text AS "cache_write_ratio!",
-                  p.audio_ratio::text AS "audio_ratio!",
-                  p.audio_completion_ratio::text AS "audio_completion_ratio!",
-                  p.image_ratio::text AS "image_ratio!",
-                  p.per_call_price_micro
-           FROM model_pricing p JOIN models m ON m.id = p.model_id"#
-    )
-    .fetch_all(pg)
-    .await
-    .map_err(okapi_store::StoreError::from)?;
+    let rows = okapi_store::admin::load_model_pricing_rows_in(pg).await?;
     let mut table = PricingTable::new();
     for r in rows {
         let mut axes = ModelAxes::new();
@@ -323,7 +309,7 @@ mod source;
 
 /// POST /admin/pricing/sync/fetch：并发拉取各源，返回差异表与各源状态。
 pub async fn fetch(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     ExtractJson(req): ExtractJson<FetchReq>,
 ) -> Result<Json<Value>, AppError> {
@@ -387,60 +373,49 @@ pub struct ApplyReq {
     pub changes: Vec<ChangeReq>,
 }
 
-/// POST /admin/pricing/sync/apply：逐项写入选中的改动；未选中的轴保持本地现值。
-// 同一个事务里先整体校验、再逐模型写入、最后落审计：拆开只会把事务边界拆得更难读
-#[allow(clippy::too_many_lines)]
-pub async fn apply(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    ExtractJson(req): ExtractJson<ApplyReq>,
-) -> Result<Json<Value>, AppError> {
-    let actor = guard(&state, &headers, permissions::PRICING_WRITE).await?;
-    if req.changes.is_empty() || req.changes.len() > 2000 {
+type GroupedChanges = BTreeMap<String, Vec<(&'static str, String)>>;
+
+fn validate_and_group_changes(changes: &[ChangeReq]) -> Result<GroupedChanges, AppError> {
+    if changes.is_empty() || changes.len() > 2000 {
         return Err(AppError::bad_request().with_param("changes"));
     }
-    for c in &req.changes {
-        if c.model.trim().is_empty() || axis_key(&c.axis).is_none() {
+    let mut by_model: GroupedChanges = BTreeMap::new();
+    for c in changes {
+        let model = c.model.trim();
+        let Some(axis) = axis_key(&c.axis) else {
+            return Err(AppError::bad_request().with_param("axis"));
+        };
+        if model.is_empty() {
             return Err(AppError::bad_request().with_param("axis"));
         }
         // 与单模型保存、new-api 导入同一上限：倍率要放得进 numeric(12,6) 列，按次价不超过账本上限。
         // 只看能不能解析的话，超限值在写库时才溢出，整批事务回滚、回 500
-        let fits = if axis_key(&c.axis) == Some("per_call_price") {
-            c.value
-                .trim()
+        let value = c.value.trim();
+        let fits = if axis == "per_call_price" {
+            value
                 .parse::<RatioFp>()
                 .is_ok_and(|price| price.as_scaled() <= okapi_ledger::holds::MAXIMUM_MICROS)
         } else {
-            super::admin::ratio_fits(c.value.trim())
+            super::admin::ratio_fits(value)
         };
         if !fits {
             return Err(AppError::bad_request().with_param("value"));
         }
-    }
-
-    // 同一模型的多轴改动合并成一次 upsert；其余轴取本地现值（缺省 1）
-    let mut by_model: BTreeMap<String, Vec<(&'static str, String)>> = BTreeMap::new();
-    for c in &req.changes {
-        let axis = axis_key(&c.axis).unwrap_or("model_ratio");
         by_model
-            .entry(c.model.trim().to_owned())
+            .entry(model.to_owned())
             .or_default()
-            .push((axis, c.value.trim().to_owned()));
+            .push((axis, value.to_owned()));
     }
-    let mut tx = state
-        .pg
-        .begin()
-        .await
-        .map_err(okapi_store::StoreError::from)?;
-    let names: Vec<_> = by_model.keys().cloned().collect();
-    sqlx::query("SELECT id FROM models WHERE model_name=ANY($1) ORDER BY model_name FOR UPDATE")
-        .bind(&names)
-        .fetch_all(&mut *tx)
-        .await
-        .map_err(okapi_store::StoreError::from)?;
-    let local = local_table_in(&mut tx).await?;
+    Ok(by_model)
+}
+
+async fn apply_model_changes_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    local: &PricingTable,
+    by_model: &GroupedChanges,
+) -> Result<(usize, usize), AppError> {
     // Validate every model before the first write, including incomplete new models.
-    for (model, changes) in &by_model {
+    for (model, changes) in by_model {
         if changes.iter().any(|(axis, _)| *axis != "per_call_price")
             && !changes.iter().any(|(axis, _)| *axis == "model_ratio")
             && !local
@@ -452,7 +427,7 @@ pub async fn apply(
     }
     let mut applied = 0usize;
     let mut skipped = 0usize;
-    for (model, changes) in &by_model {
+    for (model, changes) in by_model {
         let mut axes: ModelAxes = local.get(model).cloned().unwrap_or_default();
         let mut per_call: Option<String> = None;
         for (axis, value) in changes {
@@ -471,7 +446,7 @@ pub async fn apply(
                 .cloned()
                 .ok_or_else(|| AppError::bad_request().with_param("model_ratio"))?;
             okapi_store::admin::upsert_model_ratio_in(
-                &mut tx,
+                tx,
                 model,
                 okapi_store::admin::RatioAxes {
                     model: &model_ratio,
@@ -485,15 +460,12 @@ pub async fn apply(
                 },
             )
             .await?;
-        }
-        if let Some(price) = per_call
-            && !ratio_changed
-        {
+        } else if let Some(price) = per_call {
             let micro = price
                 .parse::<RatioFp>()
                 .map_err(|_| AppError::bad_request().with_param("value"))?
                 .as_scaled();
-            okapi_store::admin::upsert_model_per_call_in(&mut tx, model, micro).await?;
+            okapi_store::admin::upsert_model_per_call_in(tx, model, micro).await?;
         }
         // 同批的倍率改动把模型写成倍率模式，这一批里的按次价随之作废：它没有生效，
         // 不能算进 applied（此前照数不误，响应说"改了 N 项"实际少了），单独报在 skipped 里
@@ -508,6 +480,27 @@ pub async fn apply(
         applied += changes.len() - overridden;
         skipped += overridden;
     }
+    Ok((applied, skipped))
+}
+
+/// POST /admin/pricing/sync/apply：逐项写入选中的改动；未选中的轴保持本地现值。
+pub async fn apply(
+    State(state): State<CoreState>,
+    headers: HeaderMap,
+    ExtractJson(req): ExtractJson<ApplyReq>,
+) -> Result<Json<Value>, AppError> {
+    let actor = guard(&state, &headers, permissions::PRICING_WRITE).await?;
+    let by_model = validate_and_group_changes(&req.changes)?;
+    let mut tx = state
+        .pg
+        .begin()
+        .await
+        .map_err(okapi_store::StoreError::from)?;
+    let names: Vec<_> = by_model.keys().cloned().collect();
+    okapi_store::admin::lock_models_by_name_in_tx(&mut tx, &names).await?;
+    let local = local_table_in(&mut tx).await?;
+    let (applied, skipped) = apply_model_changes_in_tx(&mut tx, &local, &by_model).await?;
+
     super::audit_fallback::note_audited();
     let audit_meta = super::audit_fallback::current_meta(Some(actor.key_id));
     okapi_store::admin::record_audit_with_meta_in(

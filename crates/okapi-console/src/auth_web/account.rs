@@ -6,6 +6,7 @@ use axum::http::{HeaderMap, StatusCode, header};
 use okapi_engine::state::AppState;
 use okapi_kernel::error::AppError;
 use okapi_kernel::extract::Json as ExtractJson;
+use okapi_kernel::state::CoreState;
 use okapi_store::identity;
 use rand::RngExt;
 use serde::Deserialize;
@@ -122,7 +123,7 @@ pub(super) fn mailbox_key(email: &str) -> String {
 
 /// 收件箱当日发信额度；在判断账号是否存在之前计，限额本身不泄露邮箱是否注册。
 pub(super) async fn mail_daily_guard(
-    state: &AppState,
+    state: &CoreState,
     scope: &str,
     email: &str,
 ) -> Result<(), AppError> {
@@ -173,7 +174,7 @@ pub(super) fn map_mail_error(err: okapi_kernel::mail::MailError) -> AppError {
 /// POST /auth/email-code：注册邮箱验证码。先过注册策略（关闭 / 域名黑白名单都不给码），
 /// 每 IP 限流 + 每邮箱 60s 冷却 + 每收件箱每日上限；SMTP 未配置 501。
 pub async fn email_code(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     conn: MaybeConnectInfo,
     headers: HeaderMap,
     ExtractJson(req): ExtractJson<EmailCodeReq>,
@@ -234,7 +235,7 @@ pub struct ForgotReq {
 /// SMTP 未配置 501——这是配置问题，前端该提示"联系管理员"而不是假装发出去了。
 /// 每收件箱每日上限对存在与否一视同仁地计，429 不泄露邮箱是否注册。
 pub async fn password_forgot(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     conn: MaybeConnectInfo,
     headers: HeaderMap,
     ExtractJson(req): ExtractJson<ForgotReq>,
@@ -297,7 +298,7 @@ pub struct ResetReq {
 
 /// POST /auth/password/reset：token 一次性；成功后吊销该用户全部 web 会话。
 pub async fn password_reset(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     conn: MaybeConnectInfo,
     headers: HeaderMap,
     ExtractJson(req): ExtractJson<ResetReq>,
@@ -333,7 +334,7 @@ pub async fn password_reset(
 
 /// aff 邀请绑定（M4）：邀请人已在策略层解析；自邀不可能（新用户还没有 aff 码）。
 /// 绑定失败不阻注册——邀请关系是增益信息。
-pub(super) async fn bind_inviter(state: &AppState, user_id: i64, inviter: Option<i64>) {
+pub(super) async fn bind_inviter(state: &CoreState, user_id: i64, inviter: Option<i64>) {
     let Some(inviter_id) = inviter else {
         return;
     };

@@ -13,27 +13,6 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashSet};
 
-/// 渠道 key 六态各多少把（§3.4 状态机：1 可用 / 2 冷却 / 3 限速 / 4 额度耗尽 / 5 封禁 / 6 凭证无效）。
-pub(super) async fn channel_key_status_counts(pg: &sqlx::PgPool) -> Result<Value, AppError> {
-    let rows = sqlx::query!(
-        r#"SELECT k.status AS "status!", count(*) AS "n!"
-           FROM channel_keys k JOIN channels c ON c.id = k.channel_id
-           WHERE c.deleted_at IS NULL GROUP BY k.status"#
-    )
-    .fetch_all(pg)
-    .await
-    .map_err(okapi_store::StoreError::from)?;
-    let n = |s: i16| rows.iter().find(|r| r.status == s).map_or(0, |r| r.n);
-    Ok(json!({
-        "active": n(1),
-        "cooling": n(2),
-        "rate_limited": n(3),
-        "quota_exhausted": n(4),
-        "banned": n(5),
-        "invalid": n(6),
-    }))
-}
-
 /// GET /admin/stats/inventory：站点规模（Sub2API DashboardStats 的实体计数区 +
 /// 老 ok-api Overview 的 channels total/active/healthy）。
 ///
@@ -44,101 +23,10 @@ pub async fn inventory(
     headers: HeaderMap,
 ) -> Result<Json<Value>, AppError> {
     super::super::admin::guard(&state, &headers, permissions::BILLING_READ).await?;
-    let pg = &state.pg;
-
-    let users = sqlx::query!(
-        r#"SELECT count(*) AS "total!",
-                  count(*) FILTER (WHERE status = 1) AS "active!",
-                  count(*) FILTER (WHERE created_at >= date_trunc('day', now())) AS "new_today!",
-                  count(*) FILTER (WHERE created_at >= now() - interval '7 days') AS "new_7d!"
-           FROM users WHERE deleted_at IS NULL AND kind = 'user'"#
-    )
-    .fetch_one(pg)
-    .await
-    .map_err(okapi_store::StoreError::from)?;
-
-    let keys = sqlx::query!(
-        r#"SELECT count(*) AS "total!",
-                  count(*) FILTER (WHERE status = 1 AND (expires_at IS NULL OR expires_at > now())) AS "active!",
-                  count(*) FILTER (WHERE last_used_at >= now() - interval '7 days') AS "used_7d!"
-           FROM api_keys WHERE deleted_at IS NULL"#
-    )
-    .fetch_one(pg)
-    .await
-    .map_err(okapi_store::StoreError::from)?;
-
-    // 渠道健康按"实际能不能打"分三档：启用且至少一把 key 可用 / 启用但零可用 key /
-    // 停用（手动 2 + 自动 3）。渠道级 status 绿着、key 全在冷却的渠道在列表页
-    // 已按 §11.12 显示为"无可用 key"，这里同口径。
-    let channels = sqlx::query!(
-        r#"SELECT count(*) AS "total!",
-                  count(*) FILTER (WHERE c.status = 1 AND EXISTS (
-                      SELECT 1 FROM channel_keys k WHERE k.channel_id = c.id AND k.status = 1
-                  )) AS "healthy!",
-                  count(*) FILTER (WHERE c.status = 1 AND NOT EXISTS (
-                      SELECT 1 FROM channel_keys k WHERE k.channel_id = c.id AND k.status = 1
-                  )) AS "no_key!",
-                  count(*) FILTER (WHERE c.status = 3) AS "auto_disabled!",
-                  count(*) FILTER (WHERE c.status = 2) AS "disabled!",
-                  count(*) FILTER (WHERE NOT EXISTS (
-                      SELECT 1 FROM pool_channels pc WHERE pc.channel_id = c.id
-                  )) AS "orphan!"
-           FROM channels c WHERE c.deleted_at IS NULL"#
-    )
-    .fetch_one(pg)
-    .await
-    .map_err(okapi_store::StoreError::from)?;
-
-    let channel_keys = channel_key_status_counts(pg).await?;
-
-    let models = sqlx::query!(
-        r#"SELECT count(*) AS "total!",
-                  count(p.model_id) AS "priced!",
-                  count(*) FILTER (WHERE EXISTS (
-                      SELECT 1 FROM channels c
-                      WHERE c.deleted_at IS NULL AND c.status = 1 AND c.models ? m.model_name
-                  )) AS "served!"
-           FROM models m LEFT JOIN model_pricing p ON p.model_id = m.id
-           WHERE m.status = 1"#
-    )
-    .fetch_one(pg)
-    .await
-    .map_err(okapi_store::StoreError::from)?;
-
-    let groups = sqlx::query!(r#"SELECT count(*) AS "n!" FROM price_groups"#)
-        .fetch_one(pg)
-        .await
-        .map_err(okapi_store::StoreError::from)?;
-
-    Ok(Json(json!({
-        "users": {
-            "total": users.total,
-            "active": users.active,
-            "new_today": users.new_today,
-            "new_7d": users.new_7d,
-        },
-        "api_keys": {
-            "total": keys.total,
-            "active": keys.active,
-            "used_7d": keys.used_7d,
-        },
-        "channels": {
-            "total": channels.total,
-            "healthy": channels.healthy,
-            "no_key": channels.no_key,
-            "auto_disabled": channels.auto_disabled,
-            "disabled": channels.disabled,
-            // 不在任何池里的渠道对谁都不可达（§11.14 唯一规则的直接后果），列表页同样标出
-            "orphan": channels.orphan,
-        },
-        "channel_keys": channel_keys,
-        "models": {
-            "total": models.total,
-            "priced": models.priced,
-            "served": models.served,
-        },
-        "groups": groups.n,
-    })))
+    let site = okapi_store::inventory::load_site_inventory(&state.pg).await?;
+    Ok(Json(
+        serde_json::to_value(site).map_err(|_| AppError::internal())?,
+    ))
 }
 
 #[derive(Deserialize)]
