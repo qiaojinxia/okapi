@@ -16,7 +16,7 @@ export function LogStreamBadge({ stream }: { stream: boolean }) {
       className={cn(
         'inline-flex h-4 w-fit max-w-full shrink-0 items-center gap-1 rounded px-1.5 text-[10.5px] leading-none font-medium',
         stream
-          ? 'bg-info/10 text-[color-mix(in_oklab,var(--info)_78%,var(--fg))] dark:text-info'
+          ? 'bg-info-soft text-info-ink'
           : 'bg-muted/75 text-muted-foreground',
       )}
     >

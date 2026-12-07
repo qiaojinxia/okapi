@@ -194,13 +194,13 @@ export function ChannelGridCard({
               >
                 {displayName}
               </button>
-              <span className="shrink-0 font-mono text-[11px] text-muted-foreground/55 tabular-nums">
+              <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">
                 #{c.id}
               </span>
               {pinned && (
                 <span
                   data-slot="channel-pinned-badge"
-                  className="inline-flex h-[18px] shrink-0 items-center gap-0.5 rounded bg-primary/10 px-1.5 text-[10.5px] font-medium text-primary ring-1 ring-inset ring-primary/20"
+                  className="inline-flex h-[18px] shrink-0 items-center gap-0.5 rounded bg-primary-soft px-1.5 text-[10.5px] font-medium text-primary-ink ring-1 ring-inset ring-primary-soft-border"
                 >
                   <Pin aria-hidden className="h-2.5 w-2.5 fill-current" />
                   {t('admin:channelPinned')}
@@ -320,7 +320,7 @@ export function ChannelGridCard({
               <button
                 type="button"
                 onClick={() => onEdit('pools')}
-                className="inline-flex min-h-[22px] shrink-0 cursor-pointer items-center rounded-md bg-destructive/10 px-2 py-0 text-[11px] font-medium whitespace-nowrap text-destructive ring-1 ring-inset ring-destructive/22 outline-none transition-[color,background-color,border-color] hover:bg-destructive/16 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
+                className="inline-flex min-h-[22px] shrink-0 cursor-pointer items-center rounded-md bg-destructive-soft px-2 py-0 text-[11px] font-medium whitespace-nowrap text-destructive-ink ring-1 ring-inset ring-destructive-soft-border outline-none transition-[color,background-color,border-color] hover:bg-destructive/16 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
               >
                 {t('admin:channelOrphan')}
               </button>
@@ -343,7 +343,7 @@ export function ChannelGridCard({
             <button
               type="button"
               onClick={() => onEdit('pools')}
-              className="inline-flex h-[19px] max-w-[8.5rem] shrink-0 cursor-pointer items-center truncate rounded-md bg-muted px-1.5 font-mono text-[11px] font-medium text-foreground/85 ring-1 ring-inset ring-border/75 outline-none transition-[color,background-color,border-color] hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 dark:bg-white/[0.08]"
+              className="inline-flex h-[19px] max-w-[8.5rem] shrink-0 cursor-pointer items-center truncate rounded-md bg-muted px-1.5 font-mono text-[11px] font-medium text-foreground/85 ring-1 ring-inset ring-border/75 outline-none transition-[color,background-color,border-color] hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
               title={pools.join(', ')}
             >
               {pools.length <= 2 ? pools.join(', ') : `${pools[0]} +${pools.length - 1}`}
@@ -355,7 +355,7 @@ export function ChannelGridCard({
               data-slot="channel-allowed-clients"
               onClick={() => onEdit('clients')}
               title={`${c.settings!.allowed_clients!.map(formatClientLabel).join(', ')} · ${t('admin:channelClickClients')}`}
-              className="inline-flex h-[19px] max-w-[10rem] shrink-0 cursor-pointer items-center gap-1 truncate rounded-md bg-primary/8 px-1.5 text-[11px] font-medium text-primary ring-1 ring-inset ring-primary/22 outline-none transition-[color,background-color,border-color] hover:bg-primary/14 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
+              className="inline-flex h-[19px] max-w-[10rem] shrink-0 cursor-pointer items-center gap-1 truncate rounded-md bg-primary-soft px-1.5 text-[11px] font-medium text-primary-ink ring-1 ring-inset ring-primary-soft-border outline-none transition-[color,background-color,border-color] hover:bg-primary/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
             >
               <ShieldCheck aria-hidden className="h-3 w-3 shrink-0" />
               <span className="truncate">
@@ -384,7 +384,7 @@ export function ChannelGridCard({
               </span>
             </span>
             {c.cost_milli !== 1000 && (
-              <span className="rounded bg-primary/10 px-1 py-px font-mono text-[10.5px] font-semibold text-primary ring-1 ring-inset ring-primary/20">
+              <span className="rounded bg-primary-soft px-1 py-px font-mono text-[10.5px] font-semibold text-primary-ink ring-1 ring-inset ring-primary-soft-border">
                 ×{costMilliToRatio(c.cost_milli)}
               </span>
             )}
@@ -393,7 +393,7 @@ export function ChannelGridCard({
             <button
               type="button"
               onClick={() => onEdit('keys')}
-              className="inline-flex h-[19px] shrink-0 cursor-pointer items-center gap-1 rounded-md bg-muted/75 px-1.5 text-[11px] font-medium text-foreground/80 tabular-nums ring-1 ring-inset ring-border/60 outline-none transition-[color,background-color,border-color] hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 dark:bg-white/[0.06]"
+              className="inline-flex h-[19px] shrink-0 cursor-pointer items-center gap-1 rounded-md bg-muted/75 px-1.5 text-[11px] font-medium text-foreground/80 tabular-nums ring-1 ring-inset ring-border/65 outline-none transition-[color,background-color,border-color] hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
             >
               <KeyRound aria-hidden className="h-3 w-3 opacity-75" />
               {c.keys.length}
@@ -450,7 +450,7 @@ export function ChannelGridCard({
       </div>
 
       {/* 底部遥测带：左额度/余额，右 30 天用量 */}
-      <div className="border-t border-border/60 bg-muted/[0.26] px-4 py-2.5 dark:bg-white/[0.022]">
+      <div className="border-t border-border/60 bg-muted/30 px-4 py-2.5">
         <div className="grid grid-cols-[minmax(0,1.45fr)_minmax(0,0.9fr)] items-center gap-2.5">
           <div data-slot="channel-quota" className="flex min-w-0 flex-col justify-center gap-1.5">
             <div
@@ -473,7 +473,7 @@ export function ChannelGridCard({
                 fallback={
                   c.last_balance ? null : canQueryBalance ? (
                     <div className="flex flex-col gap-0.5">
-                      <span className="text-[11px] leading-4 font-medium text-muted-foreground/80">
+                      <span className="text-[11px] leading-4 font-medium text-muted-foreground">
                         {t('admin:channelColQuota')}
                       </span>
                       <button
@@ -492,7 +492,7 @@ export function ChannelGridCard({
                     </div>
                   ) : (
                     <div className="flex flex-col gap-0.5">
-                      <span className="text-[11px] leading-4 font-medium text-muted-foreground/75">
+                      <span className="text-[11px] leading-4 font-medium text-muted-foreground">
                         {t('admin:channelColQuota')}
                       </span>
                       <span className="text-sm leading-5 text-muted-foreground/60" aria-hidden>—</span>

@@ -52,7 +52,7 @@ export function CompactMeter({
 
   const track = (
     <div
-      className="relative h-2 w-full overflow-hidden rounded-full bg-muted ring-1 ring-inset ring-border/75 dark:bg-white/[0.08] dark:ring-white/[0.08]"
+      className="relative h-2 w-full overflow-hidden rounded-full bg-muted ring-1 ring-inset ring-border/75"
       role="progressbar"
       aria-label={meterLabel}
       aria-valuemin={0}
@@ -90,7 +90,7 @@ export function CompactMeter({
             <span
               className={cn(
                 'shrink-0 text-[13px] tabular-nums',
-                idle ? 'font-medium text-muted-foreground/75' : cn('font-semibold', tone.text),
+                idle ? 'font-medium text-muted-foreground' : cn('font-semibold', tone.text),
               )}
             >
               {percent === null ? '—' : `${percent}%`}
@@ -121,7 +121,7 @@ export function CompactMeter({
     >
       <div className="flex min-w-0 items-center gap-1.5 sm:contents">
         <span
-          className="inline-flex h-[18px] items-center justify-center truncate rounded bg-muted/90 px-1.5 font-mono text-[10.5px] font-semibold tracking-tight text-foreground/75 ring-1 ring-inset ring-border/65 dark:bg-white/[0.07]"
+          className="inline-flex h-[18px] items-center justify-center truncate rounded bg-muted/90 px-1.5 font-mono text-[10.5px] font-semibold tracking-tight text-foreground/80 ring-1 ring-inset ring-border/65"
           title={title}
         >
           {label}
@@ -129,7 +129,7 @@ export function CompactMeter({
         <span
           className={cn(
             'shrink-0 text-[13px] leading-4 tabular-nums sm:order-3 sm:text-right',
-            idle ? 'font-medium text-muted-foreground/65' : cn('font-semibold', tone.text),
+            idle ? 'font-medium text-muted-foreground' : cn('font-semibold', tone.text),
           )}
         >
           {percent === null ? '—' : `${percent}%`}
@@ -245,7 +245,7 @@ export function QuotaMeters({ quota, limits, compact = false }: {
               </span>
             </div>
             <div
-              className="relative h-2 w-full overflow-hidden rounded-full bg-muted/85 ring-1 ring-inset ring-border/75 dark:bg-white/[0.07] dark:ring-white/[0.07]"
+              className="relative h-2 w-full overflow-hidden rounded-full bg-muted/85 ring-1 ring-inset ring-border/75"
               role="progressbar"
               aria-label={t('admin:channelQuotaMeterLabel', { window: label })}
               aria-valuemin={0}

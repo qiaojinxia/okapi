@@ -117,7 +117,7 @@ export function SettingsCard({ onOpenSection }: { onOpenSection: (section: Setti
                           {row.key === 'pricing_base_per_1m_micro' && can('pricing.read') && <Link to="/admin/pricing" className="text-xs text-primary hover:underline">{t('admin:publish')} <ArrowUpRight aria-hidden className="inline h-3 w-3" /></Link>}
                           {(row.is_secret || containsSecret(row.value)) && <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground"><Lock aria-hidden className="h-3 w-3" />{t('admin:settingSecretsHidden')}</span>}
                         </div>
-                        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px] text-muted-foreground/80">
+                        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
                           <code className="min-w-0 break-all">{row.key}</code>
                           {row.updated_at && <time dateTime={row.updated_at} title={dayjs(row.updated_at).format('YYYY-MM-DD HH:mm:ss')}>{t('admin:settingUpdatedShort', { time: dayjs(row.updated_at).format('MM-DD HH:mm') })}</time>}
                         </div>

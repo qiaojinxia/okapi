@@ -75,7 +75,7 @@ export function TeamDetailCard({ teamId }: { teamId: number }) {
       <FieldGroup title={t('common:balance')}>
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-muted/30 px-4 py-3">
           <div className="flex items-center gap-3">
-            <span className="flex h-9 w-9 items-center justify-center rounded-md bg-primary/10 text-primary">
+            <span className="flex h-9 w-9 items-center justify-center rounded-md bg-primary-soft text-primary-ink">
               <Wallet className="h-4 w-4" />
             </span>
             <div className="flex flex-col">

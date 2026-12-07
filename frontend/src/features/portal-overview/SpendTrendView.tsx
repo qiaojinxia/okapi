@@ -64,7 +64,7 @@ export function SpendTrendView({ rows, total, days, window, metric, onMetricChan
     <div className="flex flex-wrap items-center justify-between gap-2">
       <p className="flex items-baseline gap-1.5">
         <span data-slot="trend-total" className="text-[22px] leading-8 font-semibold tabular-nums">{headline}</span>
-        <span className="text-xs text-muted-foreground/80">{t(`charts:metric_${metric}`)}{money ? ' · USD' : ''}</span>
+        <span className="text-xs text-muted-foreground">{t(`charts:metric_${metric}`)}{money ? ' · USD' : ''}</span>
       </p>
       {controls && <div className="shrink-0">{controls}</div>}
     </div>

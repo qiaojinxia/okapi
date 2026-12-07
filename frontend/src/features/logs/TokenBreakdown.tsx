@@ -19,7 +19,7 @@ export function TokenBreakdown({ usage: u, recorded }: { usage: TokenDetails; re
     const quiet = n == null || n === 0
     return (
       <InfoItem key={key} label={t(`logs:${key}`)} dot={legend[key]}>
-        <span className={quiet ? 'font-normal text-muted-foreground/55' : undefined}>{value(n)}</span>
+        <span className={quiet ? 'font-normal text-muted-foreground' : undefined}>{value(n)}</span>
         {origin !== undefined && source(origin) !== 'unknown' && <Badge className="ml-2 align-middle" variant={tone(source(origin))}>{t(`logs:source_${source(origin)}`)}</Badge>}
       </InfoItem>
     )

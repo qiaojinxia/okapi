@@ -77,11 +77,11 @@ function StateDot({
   onClick?: () => void
   children: ReactNode
 }) {
-  const color = { success: 'text-success', warning: 'text-warning', destructive: 'text-destructive', muted: 'text-muted-foreground' }[tone]
+  const color = { success: 'text-success-ink', warning: 'text-warning-ink', destructive: 'text-destructive-ink', muted: 'text-muted-foreground' }[tone]
   const surface = {
-    success: 'bg-success/10 ring-success/22',
-    warning: 'bg-warning/12 ring-warning/28',
-    destructive: 'bg-destructive/10 ring-destructive/22',
+    success: 'bg-success-soft ring-success-soft-border',
+    warning: 'bg-warning-soft ring-warning-soft-border',
+    destructive: 'bg-destructive-soft ring-destructive-soft-border',
     muted: 'bg-muted/80 ring-border/75',
   }[tone]
   const cls = cn(
@@ -184,8 +184,8 @@ export function KeyStateDetail({
   const cls = cn(
     'group/alert inline-flex max-w-full flex-wrap items-center gap-x-2 gap-y-1 rounded-lg px-2.5 py-1 text-left text-xs ring-1 ring-inset transition-[color,background-color,border-color]',
     critical
-      ? 'bg-destructive/[0.06] ring-destructive/20 hover:bg-destructive/[0.1] dark:bg-destructive/[0.11]'
-      : 'bg-warning/[0.08] ring-warning/22 hover:bg-warning/[0.14] dark:bg-warning/[0.12]',
+      ? 'bg-destructive-subtle ring-destructive-subtle-border hover:bg-destructive-soft'
+      : 'bg-warning-subtle ring-warning-subtle-border hover:bg-warning-soft',
     onInspect && 'cursor-pointer outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70',
   )
   if (onInspect) {
@@ -249,7 +249,7 @@ export function LastProbe({
     <>
       {probing && <Loader2 aria-hidden className="h-3 w-3 shrink-0 animate-spin text-muted-foreground" />}
       {probe === null ? (
-        <span className="text-xs whitespace-nowrap text-muted-foreground/75">{t('admin:probeNever')}</span>
+        <span className="text-xs whitespace-nowrap text-muted-foreground">{t('admin:probeNever')}</span>
       ) : (
         <>
           {probe.ok ? (
@@ -258,14 +258,14 @@ export function LastProbe({
             </span>
           ) : (
             <span
-              className="min-w-0 truncate rounded-md bg-destructive/10 px-1.5 py-0.5 font-mono text-[11px] font-medium text-destructive ring-1 ring-inset ring-destructive/20"
+              className="min-w-0 truncate rounded-md bg-destructive-soft px-1.5 py-0.5 font-mono text-[11px] font-medium text-destructive-ink ring-1 ring-inset ring-destructive-soft-border"
               title={failure ?? undefined}
             >
               {failure}
             </span>
           )}
           {when && (
-            <span className="hidden text-[11px] text-muted-foreground/75 tabular-nums sm:inline">
+            <span className="hidden text-[11px] text-muted-foreground tabular-nums sm:inline">
               · {stampOf(when)}
             </span>
           )}
@@ -337,7 +337,7 @@ export function LastBalance({
             </button>
           </Tooltip>
         ) : (
-          <span className="text-[11px] whitespace-nowrap text-muted-foreground/75 tabular-nums">
+          <span className="text-[11px] whitespace-nowrap text-muted-foreground tabular-nums">
             {t('admin:channelBalanceAt', { at: stampOf(when) })}
           </span>
         )}
@@ -347,7 +347,7 @@ export function LastBalance({
           {formatUpstreamBalance(balance.balance_micro, balance.currency, i18n.language, true)}
         </span>
         {usedPct !== null && (
-          <div className="h-2 min-w-0 flex-1 overflow-hidden rounded-full bg-muted ring-1 ring-inset ring-border/75 dark:bg-white/[0.08] dark:ring-white/[0.08]">
+          <div className="h-2 min-w-0 flex-1 overflow-hidden rounded-full bg-muted ring-1 ring-inset ring-border/75">
             <div
               className={cn(
                 'h-full w-full origin-left rounded-full transition-transform duration-300',
@@ -398,8 +398,8 @@ function slotStateOf(slot: ChannelHourlyBucket): 'idle' | 'ok' | 'warn' | 'bad' 
 }
 
 const SLOT_BAR_CLASS: Record<'idle' | 'ok' | 'warn' | 'bad', string> = {
-  idle: 'bg-border/90 dark:bg-white/[0.11]',
-  ok: 'bg-success/85 dark:bg-success/85',
+  idle: 'bg-border/90 dark:bg-muted',
+  ok: 'bg-success/85',
   warn: 'bg-warning/90',
   bad: 'bg-destructive/90',
 }
@@ -515,7 +515,7 @@ export function SuccessRate24hBars({
         </span>
       </Tooltip>
       {variant === 'expanded' && (
-        <span className="flex items-center justify-between text-[10.5px] leading-3 text-muted-foreground/65 tabular-nums">
+        <span className="flex items-center justify-between text-[10.5px] leading-3 text-muted-foreground tabular-nums">
           <span>{t('admin:health24hAgo')}</span>
           <span>{t('admin:health24hNow')}</span>
         </span>
@@ -570,7 +570,7 @@ export function Health24h({
             </span>
             <span data-slot="health-24h" className="inline-flex min-w-0 items-baseline gap-1.5 whitespace-nowrap">
               {idle ? (
-                <span className="text-xs text-muted-foreground/75">{t('admin:health24hIdle')}</span>
+                <span className="text-xs text-muted-foreground">{t('admin:health24hIdle')}</span>
               ) : (
                 <>
                   <span className={cn('text-[15px] leading-5 font-semibold tracking-[-0.015em]', successTone)}>
@@ -595,7 +595,7 @@ export function Health24h({
                 </span>
               )}
               {stat.failovers > 0 && (
-                <span className="inline-flex shrink-0 items-center rounded-md bg-warning/12 px-1.5 py-px text-[10.5px] font-medium whitespace-nowrap text-warning ring-1 ring-inset ring-warning/25">
+                <span className="inline-flex shrink-0 items-center rounded-md bg-warning-soft px-1.5 py-px text-[10.5px] font-medium whitespace-nowrap text-warning-ink ring-1 ring-inset ring-warning-soft-border">
                   {t('admin:statFailovers')} {formatCount(stat.failovers, i18n.language)}
                 </span>
               )}
@@ -625,7 +625,7 @@ export function Health24h({
           </span>
           {' '}
           {idle ? (
-            <span className="text-[13px] leading-5 text-muted-foreground/75">{t('admin:health24hIdle')}</span>
+            <span className="text-[13px] leading-5 text-muted-foreground">{t('admin:health24hIdle')}</span>
           ) : (
             <span className="flex min-w-0 items-baseline gap-1 truncate whitespace-nowrap">
               <span className={cn('text-[16px] leading-5 font-semibold tracking-[-0.015em] tabular-nums', tone)}>
@@ -652,7 +652,7 @@ export function Health24h({
               </span>
             )}
             {stat.failovers > 0 && (
-              <span className="inline-flex shrink-0 items-center rounded-md bg-warning/12 px-1.5 py-px text-[10.5px] font-medium whitespace-nowrap text-warning ring-1 ring-inset ring-warning/25">
+              <span className="inline-flex shrink-0 items-center rounded-md bg-warning-soft px-1.5 py-px text-[10.5px] font-medium whitespace-nowrap text-warning-ink ring-1 ring-inset ring-warning-soft-border">
                 {t('admin:statFailovers')} {formatCount(stat.failovers, i18n.language)}
               </span>
             )}
@@ -708,7 +708,7 @@ export function ChannelUsage({
         className="flex flex-row items-baseline justify-between gap-2 md:flex-col md:items-end md:gap-0.5"
         title={t('admin:channelUsageEmpty')}
       >
-        <span className="text-[11px] leading-4 font-medium text-muted-foreground/80">{t('admin:channelColUsage30')}</span>
+        <span className="text-[11px] leading-4 font-medium text-muted-foreground">{t('admin:channelColUsage30')}</span>
         <span className="text-sm leading-5 text-muted-foreground/60">
           <span aria-hidden>—</span>
           <span className="sr-only">{t('admin:channelUsageEmpty')}</span>

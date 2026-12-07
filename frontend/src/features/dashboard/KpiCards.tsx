@@ -15,8 +15,8 @@ import { sparkValues } from './sparkline-data'
 /// 右上角的对照：`good` / `bad` 是语义（错误率涨是坏事），不是箭头方向；`neutral` 用于今天的昨日参照。
 interface Aside { text: string; tone: 'good' | 'bad' | 'neutral' }
 const ASIDE_TONE = {
-  good: 'bg-success/10 text-success ring-success/18',
-  bad: 'bg-destructive/10 text-destructive ring-destructive/18',
+  good: 'bg-success-soft text-success-ink ring-success-soft-border',
+  bad: 'bg-destructive-soft text-destructive-ink ring-destructive-soft-border',
   neutral: 'bg-muted/75 text-muted-foreground ring-border/60',
 } as const
 
@@ -50,7 +50,7 @@ function Kpi({ loading, label, hint, period, value, valueClassName, aside, sub, 
     <span className="flex items-end justify-between gap-3">
       <span className="flex min-w-0 flex-col gap-0.5">
         <span title={value} className={cn('text-[22px] leading-[1.1] font-bold tracking-tight tabular-nums [overflow-wrap:anywhere]', valueClassName)}>{value}</span>
-        <span className="text-xs text-muted-foreground/80">{sub}</span>
+        <span className="text-xs text-muted-foreground">{sub}</span>
       </span>
       <Sparkline values={spark} area={false} className="h-[26px] w-[72px] shrink-0" />
     </span>

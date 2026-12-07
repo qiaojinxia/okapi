@@ -177,12 +177,12 @@ function ModelCatalogWorkspace({
           <div className="mb-3 flex items-center justify-between px-1"><h2 className="text-xs font-semibold text-muted-foreground">{t('catalog:vendors')}</h2><span className="text-xs text-muted-foreground lg:hidden">{t('catalog:swipeVendors')}</span></div>
           <nav ref={vendorNav} aria-label={t('catalog:vendors')} className="flex gap-1.5 overflow-x-auto pb-2 lg:max-h-[calc(100dvh-180px)] lg:flex-col lg:overflow-y-auto lg:pb-0">
             <button type="button" aria-pressed={!search.vendor} onClick={() => patch({ vendor: undefined })}
-              className={cn('flex min-h-11 shrink-0 items-center gap-2.5 rounded-xl px-3 text-sm outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70', !search.vendor ? 'bg-primary/10 font-semibold text-primary' : 'hover:bg-muted')}>
-              <Boxes className="m-1.5 h-5 w-5" /><span className="flex-1 whitespace-nowrap text-left">{t('catalog:allVendors')}</span><span className="text-xs opacity-70">{catalog.stats.isSuccess ? totalModels : '—'}</span>
+              className={cn('flex min-h-11 shrink-0 items-center gap-2.5 rounded-xl px-3 text-sm outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70', !search.vendor ? 'bg-primary-soft font-semibold text-primary-ink' : 'hover:bg-muted')}>
+              <Boxes className="m-1.5 h-5 w-5" /><span className="flex-1 whitespace-nowrap text-left">{t('catalog:allVendors')}</span><span className="text-xs font-normal">{catalog.stats.isSuccess ? totalModels : '—'}</span>
             </button>
             {vendors.map(({ vendor, count }) => <button key={vendor.id} type="button" aria-pressed={search.vendor === vendor.id} onClick={() => patch({ vendor: vendor.id })}
-              className={cn('flex min-h-11 shrink-0 items-center gap-2.5 rounded-xl px-3 py-1.5 text-sm outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70', search.vendor === vendor.id ? 'bg-primary/10 font-semibold text-primary' : 'text-muted-foreground hover:bg-muted hover:text-foreground')}>
-              <VendorIcon vendor={vendor} size="sm" /><span className="min-w-0 flex-1 truncate text-left" title={vendor.name}>{vendor.name || t('catalog:otherVendor')}</span><span className="text-xs opacity-70">{count}</span>
+              className={cn('flex min-h-11 shrink-0 items-center gap-2.5 rounded-xl px-3 py-1.5 text-sm outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70', search.vendor === vendor.id ? 'bg-primary-soft font-semibold text-primary-ink' : 'text-muted-foreground hover:bg-muted hover:text-foreground')}>
+              <VendorIcon vendor={vendor} size="sm" /><span className="min-w-0 flex-1 truncate text-left" title={vendor.name}>{vendor.name || t('catalog:otherVendor')}</span><span className="text-xs font-normal">{count}</span>
             </button>)}
           </nav>
         </aside>

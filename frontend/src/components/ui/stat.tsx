@@ -27,11 +27,11 @@ interface StatProps {
 }
 
 const TONE_ICON: Record<StatTone, string> = {
-  default: 'bg-primary/10 text-primary ring-1 ring-inset ring-primary/15',
-  good: 'bg-success/12 text-success ring-1 ring-inset ring-success/20',
-  warn: 'bg-warning/14 text-warning ring-1 ring-inset ring-warning/25',
-  bad: 'bg-destructive/12 text-destructive ring-1 ring-inset ring-destructive/20',
-  info: 'bg-info/12 text-info ring-1 ring-inset ring-info/20',
+  default: 'bg-primary-soft text-primary-ink ring-1 ring-inset ring-primary-soft-border',
+  good: 'bg-success-soft text-success-ink ring-1 ring-inset ring-success-soft-border',
+  warn: 'bg-warning-soft text-warning-ink ring-1 ring-inset ring-warning-soft-border',
+  bad: 'bg-destructive-soft text-destructive-ink ring-1 ring-inset ring-destructive-soft-border',
+  info: 'bg-info-soft text-info-ink ring-1 ring-inset ring-info-soft-border',
 }
 
 const TONE_VALUE: Record<StatTone, string> = {
@@ -155,7 +155,7 @@ export function DeltaChip({
       title={magnitude >= 1000 ? exact : undefined}
       className={cn(
         'inline-flex items-center gap-0.5 rounded px-1 font-medium tabular-nums',
-        good ? 'bg-success/10 text-success' : 'bg-destructive/10 text-destructive',
+        good ? 'bg-success-soft text-success-ink' : 'bg-destructive-soft text-destructive-ink',
       )}
     >
       <Icon className="h-3 w-3" />

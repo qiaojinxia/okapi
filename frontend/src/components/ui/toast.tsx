@@ -78,10 +78,10 @@ export const toast = Object.assign(
 )
 
 const TONE = {
-  success: { icon: CheckCircle2, cls: 'text-success', border: 'border-success/25' },
-  error: { icon: XCircle, cls: 'text-destructive', border: 'border-destructive/30' },
-  warning: { icon: AlertTriangle, cls: 'text-warning', border: 'border-warning/30' },
-  info: { icon: Info, cls: 'text-primary', border: 'border-border' },
+  success: { icon: CheckCircle2, cls: 'text-success', border: 'border-success-subtle-border' },
+  error: { icon: XCircle, cls: 'text-destructive', border: 'border-destructive-subtle-border' },
+  warning: { icon: AlertTriangle, cls: 'text-warning', border: 'border-warning-subtle-border' },
+  info: { icon: Info, cls: 'text-info', border: 'border-info-subtle-border' },
 } as const
 
 export function Toaster() {

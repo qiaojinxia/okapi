@@ -41,7 +41,7 @@ export function GettingStartedCard() {
       </button>
       <div className="flex flex-wrap items-start justify-between gap-4 pr-8">
         <div className="flex min-w-0 items-start gap-3">
-          <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/12 text-primary">
+          <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary-soft text-primary-ink">
             <Rocket className="h-4.5 w-4.5" />
           </span>
           <div className="flex min-w-0 flex-col gap-1">
@@ -64,7 +64,7 @@ export function GettingStartedCard() {
                 onClick={() => guide.open({ step })}
                 className={cn(
                   'flex min-h-11 w-full items-center gap-2.5 rounded-lg border px-3 text-left text-sm outline-none transition-[color,background-color,border-color] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70',
-                  done ? 'border-success/30 bg-success/8 text-muted-foreground'
+                  done ? 'border-success-subtle-border bg-success-subtle text-muted-foreground'
                     : current === step ? 'border-primary/45 bg-card font-medium hover:border-primary'
                     : 'border-border/80 bg-card/60 text-muted-foreground hover:bg-card',
                 )}
@@ -73,7 +73,7 @@ export function GettingStartedCard() {
                   aria-hidden
                   className={cn(
                     'flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold',
-                    done ? 'bg-success/15 text-success' : current === step ? 'bg-primary/12 text-primary' : 'bg-muted',
+                    done ? 'bg-success-soft text-success-ink' : current === step ? 'bg-primary-soft text-primary-ink' : 'bg-muted',
                   )}
                 >
                   {done ? <Check className="h-3.5 w-3.5" /> : index + 1}

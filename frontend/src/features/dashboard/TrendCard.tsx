@@ -60,7 +60,7 @@ export function TrendCard({ days, range, metric, onMetricChange }: { days: numbe
           { key: 'requests', label: t('admin:kpiRequests'), color: 'var(--color-primary)' },
           { key: 'amount', label: t('admin:kpiRevenue'), color: 'var(--color-success)', axis: 'right' },
         ] : [{ key: selected, label, color: metric === 'amount' ? 'var(--color-success)' : 'var(--color-primary)' }]} />
-      {notes.length > 0 && <p className="flex flex-wrap gap-x-4 gap-y-0.5 text-xs text-muted-foreground/80">{notes}</p>}
+      {notes.length > 0 && <p className="flex flex-wrap gap-x-4 gap-y-0.5 text-xs text-muted-foreground">{notes}</p>}
     </>}
   </section>
 }

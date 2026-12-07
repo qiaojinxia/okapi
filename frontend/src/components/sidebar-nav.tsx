@@ -165,7 +165,7 @@ export function SidebarNav({ nav, rail, pathname, pendingPathname, onExpand, onN
             {group.title !== undefined && (rail ? (
               <span className="mx-2 mb-1 h-px bg-sidebar-border" aria-hidden />
             ) : (
-              <span className="mb-1 px-3 text-[11.5px] font-medium text-muted-foreground/75">{group.title}</span>
+              <span className="mb-1 px-3 text-[11.5px] font-medium text-muted-foreground">{group.title}</span>
             ))}
             {group.items.map((item) => (
               <NavLink

@@ -228,7 +228,7 @@ export function Shell({ nav: rawNav, workspace, children, fitViewport = false, o
 
         {workspace && (workspace.permission === undefined || can(workspace.permission)) && (
           <div className={cn('shrink-0 border-t border-sidebar-border py-2', rail ? 'px-2.5' : 'px-3')}>
-            {!rail && <p className="px-3 pb-1 text-[11.5px] font-medium text-muted-foreground/75">{t('common:switchWorkspace')}</p>}
+            {!rail && <p className="px-3 pb-1 text-[11.5px] font-medium text-muted-foreground">{t('common:switchWorkspace')}</p>}
             <NavLink item={workspace} rail={rail} onClick={() => setOpen(false)} />
           </div>
         )}
@@ -279,10 +279,10 @@ function SidebarFooter({ rail, onNavigate }: { rail: boolean; onNavigate: () => 
           to="/portal/profile"
           aria-label={t('profile:title')}
           onClick={onNavigate}
-          activeProps={{ className: 'bg-primary/10 text-primary', 'aria-current': 'page' }}
+          activeProps={{ className: 'bg-primary-soft text-primary-ink', 'aria-current': 'page' }}
           className={cn('group flex min-h-12 w-full items-center gap-3 rounded-lg outline-none transition-[color,background-color,border-color] hover:bg-sidebar-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70', rail ? 'justify-center' : 'px-2 py-2')}
         >
-          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary/12 text-xs font-semibold text-primary ring-1 ring-inset ring-primary/18">
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary-soft text-xs font-semibold text-primary-ink ring-1 ring-inset ring-primary-soft-border">
             {initial}
           </span>
           {!rail && (

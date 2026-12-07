@@ -76,7 +76,7 @@ function MarginCell({ row, locale }: { row: BreakdownRow; locale: string }) {
 function RankChange({ row }: { row: BreakdownRow }) {
   const { t } = useTranslation()
   if (row.previous_rank === null) {
-    return <span className="text-[10px] font-medium text-primary/80">{t('analytics:deltaNew')}</span>
+    return <span className="text-[10px] font-medium text-primary-ink">{t('analytics:deltaNew')}</span>
   }
   const d = row.previous_rank - row.rank
   if (d === 0) return <span className="text-[10px] text-muted-foreground/65">—</span>
@@ -286,7 +286,7 @@ export function BreakdownView({ tabs, search }: { tabs?: React.ReactNode; search
               'relative inline-flex h-8 items-center gap-1 rounded-lg border px-2.5 text-xs transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-primary/40',
               isPrimaryDim
                 ? 'border-border/80 bg-card text-muted-foreground hover:border-muted-foreground/40 hover:text-foreground'
-                : 'border-primary/40 bg-primary/8 font-medium text-primary',
+                : 'border-primary-subtle-border bg-primary-soft font-medium text-primary-ink',
             )}
           >
             <span aria-hidden className="pointer-events-none whitespace-nowrap">
@@ -356,7 +356,7 @@ export function BreakdownView({ tabs, search }: { tabs?: React.ReactNode; search
             )}
           </div>
           <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11.5px]">
-            <span className="font-medium text-muted-foreground/80">{t('analytics:topShareTitle')}</span>
+            <span className="font-medium text-muted-foreground">{t('analytics:topShareTitle')}</span>
             {topSegments.map((seg) => {
               const active = hoveredKey === seg.key
               const dimmed = hoveredKey !== null && !active
@@ -443,7 +443,7 @@ export function BreakdownView({ tabs, search }: { tabs?: React.ReactNode; search
                         className={cn(
                           'inline-flex h-5 min-w-5 items-center justify-center rounded-md px-1 text-xs tabular-nums',
                           row.rank === 1
-                            ? 'bg-primary/12 font-semibold text-primary ring-1 ring-inset ring-primary/15'
+                            ? 'bg-primary-soft font-semibold text-primary-ink ring-1 ring-inset ring-primary-soft-border'
                             : row.rank <= 3
                               ? 'bg-muted/75 font-semibold text-foreground/85 ring-1 ring-inset ring-border/75'
                               : 'text-muted-foreground',

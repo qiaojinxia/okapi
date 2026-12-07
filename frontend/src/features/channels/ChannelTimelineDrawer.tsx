@@ -204,11 +204,11 @@ export function ChannelTimelineDrawer({
                     <dt className="text-muted-foreground">{t('admin:timelineTotal')}</dt>
                     <dd className="font-semibold">{formatCount(total?.requests ?? 0, locale)}</dd>
                   </div>
-                  <div className="flex items-center gap-1.5 rounded-md bg-primary/10 px-2 py-1 text-primary ring-1 ring-inset ring-primary/15">
+                  <div className="flex items-center gap-1.5 rounded-md bg-primary-soft px-2 py-1 text-primary-ink ring-1 ring-inset ring-primary-soft-border">
                     <dt>{t('admin:timelineOk')}</dt>
                     <dd className="font-semibold">{formatCount((total?.requests ?? 0) - (total?.errors ?? 0), locale)}</dd>
                   </div>
-                  <div className={`flex items-center gap-1.5 rounded-md px-2 py-1 ring-1 ring-inset ${(total?.errors ?? 0) > 0 ? 'bg-destructive/10 text-destructive ring-destructive/20' : 'bg-muted/75 text-muted-foreground ring-border/60'}`}>
+                  <div className={`flex items-center gap-1.5 rounded-md px-2 py-1 ring-1 ring-inset ${(total?.errors ?? 0) > 0 ? 'bg-destructive-soft text-destructive-ink ring-destructive-soft-border' : 'bg-muted/75 text-muted-foreground ring-border/60'}`}>
                     <dt>{t('logs:failed')}</dt>
                     <dd className="font-semibold">{formatCount(total?.errors ?? 0, locale)}</dd>
                   </div>

@@ -47,7 +47,13 @@ export function useModalFocus(
     if (!open) return undefined
     // 记住开启者：可能是列表里的某个按钮，关闭后要还回去
     const opener = document.activeElement as HTMLElement | null
-    if (stack.length === 0) { originalOverflow = document.body.style.overflow; document.body.style.overflow = 'hidden' }
+    // 锁在根元素 `html` 的 overflowY 而非 `body.overflow`：
+    // 因为 html 设了 `overflow-x: clip`，若给 body 设 `overflow: hidden`，body 会变成 scrollTop=0 的
+    // 独立滚动容器，导致页面已滚动时侧栏 / 顶栏 / 厂商栏的 `position: sticky` 全部瞬间脱锚上跳。
+    if (stack.length === 0) {
+      originalOverflow = document.documentElement.style.overflowY
+      document.documentElement.style.overflowY = 'hidden'
+    }
     stack.push(panel)
 
     // 首帧内容可能还没挂完（抽屉里的表单是同帧渲染的），下一个宏任务再取焦点
@@ -97,7 +103,7 @@ export function useModalFocus(
       const at = stack.lastIndexOf(panel)
       if (at >= 0) stack.splice(at, 1)
       // 还焦点：元素可能已随列表刷新被卸载，isConnected 兜一下
-      if (stack.length === 0) document.body.style.overflow = originalOverflow
+      if (stack.length === 0) document.documentElement.style.overflowY = originalOverflow
       if (opener?.isConnected === true && (!stack.length || stack[stack.length - 1]?.current?.contains(opener))) opener.focus({ preventScroll: true })
     }
   }, [open, panel, initial])

@@ -124,7 +124,7 @@ export function FilterBar({
             <Button type="button" variant="outline" className="h-11 px-3 md:h-9">
               <SlidersHorizontal aria-hidden className="size-4 text-muted-foreground" /><span>{t('admin:logsMoreFilters')}</span>
               {/* 计数只是视觉提示（生效的条件在下面的标签里逐条念得到），不进按钮的可访问名称 */}
-              {advancedCount > 0 && <span aria-hidden data-slot="filter-count" className="rounded-full bg-primary/12 px-1.5 text-[11px] leading-[18px] font-medium text-primary tabular-nums">{advancedCount}</span>}
+              {advancedCount > 0 && <span aria-hidden data-slot="filter-count" className="rounded-full bg-primary-soft px-1.5 text-[11px] leading-[18px] font-medium text-primary-ink tabular-nums">{advancedCount}</span>}
             </Button>
           }
         >

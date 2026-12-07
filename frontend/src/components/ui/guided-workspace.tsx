@@ -124,10 +124,10 @@ export function GuidedStepIntro({
   description: string
 }) {
   return (
-    <div className="mb-4 flex items-start gap-3 rounded-xl border border-primary/20 bg-primary/[0.04] px-4 py-3">
+    <div className="mb-4 flex items-start gap-3 rounded-xl border border-primary-subtle-border bg-primary-subtle px-4 py-3">
       <span
         aria-hidden
-        className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary/12 text-xs font-semibold text-primary tabular-nums ring-1 ring-inset ring-primary/20"
+        className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary-soft text-xs font-semibold text-primary-ink tabular-nums ring-1 ring-inset ring-primary-soft-border"
       >
         {stepNumber}
       </span>
@@ -209,7 +209,7 @@ export function GuidedChecklist({ items }: { items: GuidedChecklistItem[] }) {
               className={cn(
                 'mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full',
                 item.done
-                  ? 'bg-success/15 text-success'
+                  ? 'bg-success-soft text-success-ink'
                   : 'text-muted-foreground/55',
               )}
             >

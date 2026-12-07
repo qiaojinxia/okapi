@@ -302,7 +302,7 @@ export function PortalKeysPage() {
           />
         ) : (
         <Table stickyHeader stickyFirstColumn
-          className="min-w-[1100px] table-fixed [&_th]:px-2 [&_td]:px-2 [&_tbody_tr:hover>td:first-child:not([colspan])]:bg-[color-mix(in_srgb,var(--card)_60%,var(--accent))]"
+          className="min-w-[1100px] table-fixed [&_th]:px-2 [&_td]:px-2 [&_tbody_tr:hover>td:first-child:not([colspan])]:bg-[color-mix(in_oklch,var(--card)_60%,var(--accent))]"
           scrollResetKey={`${pager.offset}:${pager.limit}`} aria-label={t('portal:keys')}>
           <colgroup>
             {/* Explicit widths share extra desktop space; the name no longer absorbs it all. */}

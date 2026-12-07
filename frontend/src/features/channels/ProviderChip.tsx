@@ -10,52 +10,52 @@ const PLATFORMS: Record<string, Platform> = {
   anthropic: {
     name: 'Anthropic',
     brand: 'anthropic',
-    tone: 'bg-orange-500/11 text-orange-800 ring-orange-500/18 dark:bg-orange-400/14 dark:text-orange-300 dark:ring-orange-400/22',
+    tone: 'bg-vendor-anthropic/10 text-vendor-anthropic ring-vendor-anthropic/20 dark:bg-vendor-anthropic/14 dark:ring-vendor-anthropic/24',
   },
   anthropic_max: {
     name: 'Claude',
     brand: 'claude',
-    tone: 'bg-orange-500/11 text-orange-800 ring-orange-500/18 dark:bg-orange-400/14 dark:text-orange-300 dark:ring-orange-400/22',
+    tone: 'bg-vendor-anthropic/10 text-vendor-anthropic ring-vendor-anthropic/20 dark:bg-vendor-anthropic/14 dark:ring-vendor-anthropic/24',
   },
   openai: {
     name: 'OpenAI',
     brand: 'openai',
-    tone: 'bg-emerald-500/11 text-emerald-800 ring-emerald-500/18 dark:bg-emerald-400/14 dark:text-emerald-300 dark:ring-emerald-400/22',
+    tone: 'bg-vendor-openai/10 text-vendor-openai ring-vendor-openai/20 dark:bg-vendor-openai/14 dark:ring-vendor-openai/24',
   },
   codex: {
     name: 'Codex',
     brand: 'openai',
-    tone: 'bg-emerald-500/11 text-emerald-800 ring-emerald-500/18 dark:bg-emerald-400/14 dark:text-emerald-300 dark:ring-emerald-400/22',
+    tone: 'bg-vendor-openai/10 text-vendor-openai ring-vendor-openai/20 dark:bg-vendor-openai/14 dark:ring-vendor-openai/24',
   },
   gemini: {
     name: 'Gemini',
     brand: 'gemini',
-    tone: 'bg-blue-500/11 text-blue-800 ring-blue-500/18 dark:bg-blue-400/14 dark:text-blue-300 dark:ring-blue-400/22',
+    tone: 'bg-primary-soft text-primary-ink ring-primary-soft-border',
   },
   vertex: {
     name: 'Vertex',
     brand: 'vertexai',
-    tone: 'bg-indigo-500/11 text-indigo-800 ring-indigo-500/18 dark:bg-indigo-400/14 dark:text-indigo-300 dark:ring-indigo-400/22',
+    tone: 'bg-vendor-vertex/10 text-vendor-vertex ring-vendor-vertex/20 dark:bg-vendor-vertex/14 dark:ring-vendor-vertex/24',
   },
   azure: {
     name: 'Azure',
     brand: 'azure',
-    tone: 'bg-sky-500/11 text-sky-800 ring-sky-500/18 dark:bg-sky-400/14 dark:text-sky-300 dark:ring-sky-400/22',
+    tone: 'bg-info-soft text-info-ink ring-info-soft-border',
   },
   bedrock: {
     name: 'Bedrock',
     brand: 'bedrock',
-    tone: 'bg-amber-500/12 text-amber-800 ring-amber-500/20 dark:bg-amber-400/14 dark:text-amber-300 dark:ring-amber-400/22',
+    tone: 'bg-vendor-bedrock/10 text-vendor-bedrock ring-vendor-bedrock/20 dark:bg-vendor-bedrock/14 dark:ring-vendor-bedrock/24',
   },
   openai_compat: {
     name: 'Compatible',
     icon: Plug,
-    tone: 'bg-slate-500/10 text-slate-700 ring-slate-500/16 dark:bg-slate-400/12 dark:text-slate-300 dark:ring-slate-400/20',
+    tone: 'bg-muted/85 text-muted-foreground ring-border/75',
   },
   custom_pass: {
     name: 'Pass-through',
     icon: Route,
-    tone: 'bg-zinc-500/10 text-zinc-700 ring-zinc-500/16 dark:bg-zinc-400/12 dark:text-zinc-300 dark:ring-zinc-400/20',
+    tone: 'bg-accent/80 text-foreground/85 ring-border/80',
   },
 }
 
@@ -80,7 +80,7 @@ export function ProviderMark({ provider, size = 'md', className }: { provider: s
       data-provider={provider}
       className={cn(
         'relative inline-flex shrink-0 items-center justify-center ring-1 ring-inset transition-transform duration-150',
-        'bg-gradient-to-b from-white/45 to-transparent shadow-provider-mark dark:from-white/[0.06]',
+        'bg-gradient-to-b from-card/55 to-transparent shadow-provider-mark dark:from-foreground/[0.05]',
         size === 'sm' ? 'h-9 w-9 rounded-[10px]' : 'h-10 w-10 rounded-xl',
         platform.tone,
         className,

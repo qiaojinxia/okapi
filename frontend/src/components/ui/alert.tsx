@@ -17,13 +17,13 @@ interface AlertProps {
 }
 
 const TONE: Record<Tone, { icon: LucideIcon; wrap: string; icon_cls: string }> = {
-  info: { icon: Info, wrap: 'border-primary/25 bg-primary/5', icon_cls: 'text-primary' },
-  success: { icon: CheckCircle2, wrap: 'border-success/30 bg-success/8', icon_cls: 'text-success' },
-  warning: { icon: AlertTriangle, wrap: 'border-warning/35 bg-warning/10', icon_cls: 'text-warning' },
+  info: { icon: Info, wrap: 'border-info-subtle-border bg-info-subtle', icon_cls: 'text-info-ink' },
+  success: { icon: CheckCircle2, wrap: 'border-success-subtle-border bg-success-subtle', icon_cls: 'text-success-ink' },
+  warning: { icon: AlertTriangle, wrap: 'border-warning-subtle-border bg-warning-subtle', icon_cls: 'text-warning-ink' },
   destructive: {
     icon: XCircle,
-    wrap: 'border-destructive/30 bg-destructive/8',
-    icon_cls: 'text-destructive',
+    wrap: 'border-destructive-subtle-border bg-destructive-subtle',
+    icon_cls: 'text-destructive-ink',
   },
 }
 
@@ -66,7 +66,7 @@ export function Alert({
         <button
           type="button"
           aria-label={t('common:close')}
-          className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          className="rounded-md p-1 text-muted-foreground outline-none transition-[color,background-color] hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
           onClick={onClose}
         >
           <X className="h-4 w-4" />

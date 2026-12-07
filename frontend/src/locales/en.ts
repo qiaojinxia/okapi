@@ -138,6 +138,9 @@ export default {
     roleSuper: 'Super admin',
     roleUser: 'User',
     username: 'Username',
+    notFoundTitle: 'Page not found',
+    notFoundDesc: 'This address may have moved or been mistyped. Return home to continue.',
+    backHome: 'Back to home',
   },
   team: {
     nav: 'Teams',

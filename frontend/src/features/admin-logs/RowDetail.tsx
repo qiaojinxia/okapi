@@ -74,7 +74,7 @@ export function RowDetail({ row }: { row: LogRow }) {
         ].map((object) => <div data-slot="detail-object" key={object.label} className="min-w-0 space-y-1 rounded-xl border border-border bg-card p-3">
           <dt className="flex items-center justify-between gap-1.5 text-xs leading-5 text-muted-foreground">
             <span className="flex min-w-0 items-center gap-1.5">
-              <span aria-hidden className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-primary/8 text-primary"><object.icon className="h-3 w-3" /></span>
+              <span aria-hidden className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-primary-soft text-primary-ink"><object.icon className="h-3 w-3" /></span>
               {object.label}
             </span>
             {(object.filterSearch || object.openTo) && (

@@ -106,16 +106,16 @@ export function ChannelsPage() {
             className={cn(
               'inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-[11px] font-medium whitespace-nowrap tabular-nums ring-1 ring-inset outline-none transition-[color,background-color,border-color] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70',
               page.focusingIssues
-                ? 'bg-warning/15 text-warning ring-warning/35'
-                : 'bg-card text-muted-foreground ring-border/80 hover:border-warning/40 hover:text-foreground',
+                ? 'bg-warning-soft text-warning-ink ring-warning-soft-border'
+                : 'bg-card text-muted-foreground ring-border/80 hover:border-warning-subtle-border hover:text-foreground',
             )}
           >
-            <AlertTriangle aria-hidden className={cn('h-3 w-3', page.focusingIssues ? 'text-warning' : 'text-warning/85')} />
+            <AlertTriangle aria-hidden className={cn('h-3 w-3', page.focusingIssues ? 'text-warning-ink' : 'text-warning')} />
             <span>{t('admin:channelAttentionOnly')}</span>
             <span
               className={cn(
                 'rounded-full px-1.5 text-[10.5px] font-semibold',
-                page.focusingIssues ? 'bg-warning/20 text-warning' : 'bg-muted text-foreground/80',
+                page.focusingIssues ? 'bg-warning-soft text-warning-ink ring-1 ring-inset ring-warning-soft-border' : 'bg-muted text-foreground/80',
               )}
             >
               {page.issueCount}

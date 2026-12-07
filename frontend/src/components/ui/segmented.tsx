@@ -97,7 +97,7 @@ export function Segmented<T extends string | number>({
               'focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary/70 disabled:pointer-events-none disabled:opacity-50',
               size === 'sm' ? 'h-11 px-2.5 text-xs md:h-7' : size === 'field' ? 'h-11 px-3 text-sm md:h-7.5' : 'h-11 px-3 text-sm md:h-8',
               active
-                ? 'bg-card text-foreground shadow-xs ring-1 ring-inset ring-border/55 dark:ring-white/[0.08]'
+                ? 'bg-card text-foreground shadow-xs ring-1 ring-inset ring-border/75'
                 : 'text-muted-foreground hover:text-foreground',
             )}
           >

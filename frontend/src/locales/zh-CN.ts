@@ -138,6 +138,9 @@ export default {
     roleSuper: '超级管理员',
     roleUser: '普通用户',
     username: '用户名',
+    notFoundTitle: '页面不存在',
+    notFoundDesc: '访问的地址可能已变更或输入有误，请返回首页继续使用。',
+    backHome: '返回首页',
   },
   team: {
     nav: '团队',

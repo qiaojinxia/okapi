@@ -144,7 +144,7 @@ export function PoolsPage() {
                   </Td>
                   <Td>
                     {fallbacks.length > 0 ? (
-                      <span className="inline-flex max-w-full items-center truncate rounded bg-muted/85 px-1.5 py-0.5 font-mono text-[11px] font-medium text-muted-foreground ring-1 ring-inset ring-border/60 dark:bg-white/[0.06]">
+                      <span className="inline-flex max-w-full items-center truncate rounded bg-muted/85 px-1.5 py-0.5 font-mono text-[11px] font-medium text-muted-foreground ring-1 ring-inset ring-border/65">
                         {fallbacks.join(' → ')}
                       </span>
                     ) : (

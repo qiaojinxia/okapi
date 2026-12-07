@@ -142,7 +142,7 @@ export function FieldGroup({
         <h3 data-slot="field-group-title" className="text-xs font-semibold text-muted-foreground">
           {title}
         </h3>
-        {hint !== undefined && <p className="text-xs leading-5 text-muted-foreground/80">{hint}</p>}
+        {hint !== undefined && <p className="text-xs leading-5 text-muted-foreground">{hint}</p>}
       </div>
       {children}
     </section>

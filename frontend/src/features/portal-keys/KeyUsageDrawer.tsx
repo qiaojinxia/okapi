@@ -51,8 +51,8 @@ export function KeyUsageDrawer({ apiKey, onClose }: { apiKey: UsageKey; onClose:
     </>}
   >
     <div className="space-y-4">
-      <div className="flex items-start gap-3 rounded-xl border border-primary/15 bg-gradient-to-br from-primary/10 via-primary/5 to-transparent p-4">
-        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary/12 text-primary ring-1 ring-primary/15">
+      <div className="flex items-start gap-3 rounded-xl border border-primary-subtle-border bg-primary-subtle p-4">
+        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary-soft text-primary-ink ring-1 ring-inset ring-primary-soft-border">
           <KeyRound aria-hidden className="h-4.5 w-4.5" />
         </span>
         <div className="min-w-0 flex-1 space-y-1.5">

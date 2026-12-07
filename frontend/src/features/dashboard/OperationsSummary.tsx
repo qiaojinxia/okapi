@@ -95,7 +95,7 @@ export function OperationsSummary({ days, range }: { days: number; range?: DateR
   const renderMetric = ({ label, name, value, unit, measure, hint, sub, rate, meter }: Metric) => {
     const shown = unit && value !== '—' ? `${value} ${unit}` : value
     // 数值与单位同属一个链接；单位小一号、不加粗
-    const content = <>{value}{unit && value !== '—' && <>{' '}<span className="text-xs font-normal text-muted-foreground/80">{unit}</span></>}</>
+    const content = <>{value}{unit && value !== '—' && <>{' '}<span className="text-xs font-normal text-muted-foreground">{unit}</span></>}</>
     return <div key={label} className="group relative flex min-w-0 flex-col gap-0.5 border-r border-border/60 px-3.5 py-2.5 has-[a]:hover:bg-muted/40">
       <dt className="text-xs text-muted-foreground">{label}</dt>
       <dd className={cn('text-[17px] leading-6 font-semibold tabular-nums', rate?.tone === 'warn' && 'text-warning', rate?.tone === 'bad' && 'text-destructive')}>
@@ -103,7 +103,7 @@ export function OperationsSummary({ days, range }: { days: number; range?: DateR
           {content}
         </Link></Tooltip> : content}
       </dd>
-      {sub && <p className="text-xs text-muted-foreground/80">{sub}</p>}
+      {sub && <p className="text-xs text-muted-foreground">{sub}</p>}
       {/* 成功率只给数值上色，与门户总览一致；进度条只留给成本覆盖率 */}
       {rate && meter && <div aria-hidden className="mt-1 h-1 overflow-hidden rounded-full bg-muted"><div className={cn('h-full rounded-full', rate.tone === 'good' ? 'bg-success' : rate.tone === 'warn' ? 'bg-warning' : 'bg-destructive')} style={{ width: `${rate.pct}%` }} /></div>}
     </div>

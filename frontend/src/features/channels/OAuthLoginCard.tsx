@@ -126,7 +126,7 @@ function StepRow({ index, title, muted = false, children }: { index: number; tit
         aria-hidden
         className={cn(
           'mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-medium tabular-nums',
-          muted ? 'border border-border text-muted-foreground' : 'bg-primary/12 text-primary',
+          muted ? 'border border-border text-muted-foreground' : 'bg-primary-soft text-primary-ink',
         )}
       >
         {index}
@@ -180,7 +180,7 @@ export function OAuthLoginSteps({ login, codeId, action }: { login: OAuthLogin; 
           {action}
         </StepRow>
       </ol>
-      <p className="rounded-lg border border-warning/25 bg-warning/8 px-3 py-2 text-xs leading-5 text-warning">{t('admin:oauthExperimental')}</p>
+      <p className="rounded-lg border border-warning-subtle-border bg-warning-subtle px-3 py-2 text-xs leading-5 text-warning-ink">{t('admin:oauthExperimental')}</p>
     </div>
   )
 }

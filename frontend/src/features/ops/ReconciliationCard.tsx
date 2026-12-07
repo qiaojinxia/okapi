@@ -103,7 +103,7 @@ export function ReconciliationCard() {
         {recon.isError ? (
           <ErrorState message={describeError(recon.error)} onRetry={() => void recon.refetch()} />
         ) : drifts.length === 0 ? (
-          <p className="rounded-lg border border-success/25 bg-success/[0.06] px-3.5 py-2.5 text-sm text-success">{t('admin:reconOk')}</p>
+          <p className="rounded-lg border border-success-subtle-border bg-success-subtle px-3.5 py-2.5 text-sm text-success-ink">{t('admin:reconOk')}</p>
         ) : (
           <>
             <p className="text-xs text-warning">{t('admin:reconDriftHint')}</p>

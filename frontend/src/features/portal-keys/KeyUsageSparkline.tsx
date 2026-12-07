@@ -62,7 +62,7 @@ export function KeyUsageSparkline({ trend, name, id, onClick }: {
                 className={cn(
                   'min-w-12 shrink-0 text-right whitespace-nowrap',
                   val === 0
-                    ? 'text-muted-foreground/55'
+                    ? 'text-muted-foreground'
                     : isPeak
                       ? 'font-semibold text-foreground'
                       : 'font-medium text-foreground/85',

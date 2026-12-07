@@ -64,8 +64,8 @@ export function McpSettings() {
   const prompt = `${t('admin:mcpPromptBase')}\n\n${t(PROMPTS.find((item) => item.id === promptId)!.content)}`
 
   return <div className="flex min-w-0 flex-col gap-4">
-    <div className="flex flex-wrap items-center gap-3 rounded-lg border border-primary/20 bg-primary/5 p-4">
-      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary"><Bot aria-hidden className="h-5 w-5" /></span>
+    <div className="flex flex-wrap items-center gap-3 rounded-lg border border-primary-subtle-border bg-primary-subtle p-4">
+      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary-soft text-primary-ink"><Bot aria-hidden className="h-5 w-5" /></span>
       <div className="min-w-0 flex-1"><h2 className="text-sm font-semibold">{t('admin:mcpHeading')}</h2><p className="mt-1 text-xs leading-5 text-muted-foreground">{t('admin:mcpDescription')}</p></div>
       <Badge variant={!known ? 'muted' : enabled ? 'warning' : 'success'} dot>{t(!known ? 'admin:mcpStateUnknown' : enabled ? 'admin:mcpWriteEnabled' : 'admin:mcpReadOnly')}</Badge>
     </div>

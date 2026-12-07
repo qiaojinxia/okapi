@@ -79,7 +79,7 @@ function Ranking({ days, range, by, metric, onMetricChange }: { days: number; ra
             : <div title={description} className={className}>{content}</div>}</li>
         })}
       </ol>
-      <p className="text-xs text-muted-foreground/80 tabular-nums">{t('admin:dashboardDistributionTopShare', { count: visible.length, value: topShare == null ? '—' : formatBp(topShare, locale) })}</p>
+      <p className="text-xs text-muted-foreground tabular-nums">{t('admin:dashboardDistributionTopShare', { count: visible.length, value: topShare == null ? '—' : formatBp(topShare, locale) })}</p>
     </>}
   </div>
 }

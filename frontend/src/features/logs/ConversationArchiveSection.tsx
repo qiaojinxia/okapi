@@ -160,9 +160,9 @@ export function ConversationViewer({ record }: { record: ArchiveRecord }) {
                   turn.role === 'system'
                     ? 'border-border/75 bg-muted/35'
                     : turn.role === 'user'
-                      ? 'border-primary/25 bg-primary/[0.04]'
+                      ? 'border-primary-subtle-border bg-primary-subtle'
                       : turn.role === 'tool'
-                        ? 'border-info/25 bg-info/[0.05]'
+                        ? 'border-info-subtle-border bg-info-subtle'
                         : 'border-border/80 bg-card',
                 )}
               >
@@ -207,7 +207,7 @@ export function ConversationViewer({ record }: { record: ArchiveRecord }) {
                   {toolCalls.map((call, idx) => (
                     <div
                       key={`${call.id}-${idx}`}
-                      className="rounded-md border-l-2 border-primary/40 bg-card/90 p-2.5 text-xs"
+                      className="rounded-md bg-card/90 p-2.5 text-xs ring-1 ring-inset ring-border/45"
                     >
                       <div className="mb-1 flex items-center gap-1.5 font-mono font-semibold text-foreground">
                         <Wrench className="h-3 w-3 text-primary" />

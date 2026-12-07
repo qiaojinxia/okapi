@@ -351,7 +351,7 @@ test('Dashboard 指标卡：涨跌对照上一周期，错误率按百分点比�
   await expect(summary.getByRole('link', { name: /近 7 天 · 请求数/ })).toBeVisible()
   // 三个用量类指标翻倍：箭头加百分比，涨为绿；副行说明对照的是哪一段
   await expect(summary.getByText('▲ 100%', { exact: true })).toHaveCount(3)
-  await expect(summary.locator('.text-success', { hasText: '▲ 100%' })).toHaveCount(3)
+  await expect(summary.locator('.text-success-ink', { hasText: '▲ 100%' })).toHaveCount(3)
   await expect(summary.getByText('较前 7 天', { exact: true })).toHaveCount(2)
   // 错误率是比例：直接比数值（百分点），涨是坏事所以标红，副行给上一周期的值
   const rate = summary.getByRole('link', { name: /近 7 天 · 错误率/ })

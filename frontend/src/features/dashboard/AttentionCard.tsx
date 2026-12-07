@@ -105,7 +105,7 @@ export function HealthSummary() {
             <span
               className={cn(
                 'text-[11.5px]',
-                part.state === 'ok' ? 'text-muted-foreground' : part.state === 'down' ? 'font-medium text-destructive' : 'text-muted-foreground/70',
+                part.state === 'ok' ? 'text-muted-foreground' : part.state === 'down' ? 'font-medium text-destructive' : 'text-muted-foreground',
               )}
             >
               {t(`admin:dashboardHealth_${part.state}`)}
@@ -349,9 +349,9 @@ export function AttentionStrip({ days }: { days: number }) {
         return <Link key={item.key} to={item.to} search={item.search} aria-label={item.text}
           className={cn(
             'group relative flex min-h-11 min-w-0 flex-1 basis-[22.5rem] items-center gap-3 bg-card px-4 py-2.5 text-[13px] outline-none transition-[color,background-color,border-color] hover:bg-muted/45 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary/70',
-            critical && 'before:absolute before:top-2.5 before:bottom-2.5 before:left-1 before:w-[3px] before:rounded-full before:bg-destructive',
+            critical && 'bg-[color-mix(in_oklch,var(--destructive)_4%,var(--card))] dark:bg-[color-mix(in_oklch,var(--destructive)_7%,var(--card))]',
           )}>
-          <span className={cn('shrink-0 rounded-[5px] px-2 py-0.5 text-xs font-semibold whitespace-nowrap ring-1 ring-inset', critical ? 'bg-destructive/10 text-destructive ring-destructive/20' : 'bg-warning/12 text-warning ring-warning/22')}>{critical ? t('admin:attnCritical') : t('admin:attnNotice')}</span>
+          <span className={cn('shrink-0 rounded-[5px] px-2 py-0.5 text-xs font-semibold whitespace-nowrap ring-1 ring-inset', critical ? 'bg-destructive-soft text-destructive-ink ring-destructive-soft-border' : 'bg-warning-soft text-warning-ink ring-warning-soft-border')}>{critical ? t('admin:attnCritical') : t('admin:attnNotice')}</span>
           <span className="min-w-0 flex-1 leading-5"><b className="font-semibold">{item.summary}</b><span className="text-muted-foreground"> · {item.text}</span></span>
           <span className="inline-flex shrink-0 items-center whitespace-nowrap font-medium text-primary group-hover:underline">{item.action}</span>
         </Link>

@@ -64,7 +64,7 @@ export function ModelPriceOverview({ basePriceMicro, axes, independent, cacheApp
         {markup !== undefined && (
           <span className={cn('rounded px-1.5 py-0.5 text-[11px] tabular-nums',
             Math.abs(markup - 1) < 1e-9 ? 'bg-muted text-muted-foreground'
-              : markup < 1 ? 'bg-warning/15 text-warning' : 'bg-success/15 text-success')}>
+              : markup < 1 ? 'bg-warning-soft text-warning-ink' : 'bg-success-soft text-success-ink')}>
             {t('admin:modelPriceOverview.markup', { ratio: markup.toLocaleString('en-US', { maximumFractionDigits: 3 }) })}
           </span>
         )}

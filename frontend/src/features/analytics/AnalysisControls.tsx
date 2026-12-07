@@ -33,7 +33,7 @@ function Choices({ label, values, onChange, model = false }: { label: string; va
       <Button variant="outline" onClick={() => add()} disabled={!input.trim() || disabled || values.includes(input.trim())}>{t('analytics:addFilter')}</Button>
     </div>
     {values.length > 0 && <div className="flex max-h-28 flex-wrap gap-1.5 overflow-y-auto pt-0.5">
-      {values.map((v) => <span key={v} className="inline-flex max-w-full items-center gap-1 rounded-lg bg-primary/10 py-0.5 pr-1 pl-2.5 text-xs font-medium text-primary ring-1 ring-inset ring-primary/15">
+      {values.map((v) => <span key={v} className="inline-flex max-w-full items-center gap-1 rounded-lg bg-primary-soft py-0.5 pr-1 pl-2.5 text-xs font-medium text-primary-ink ring-1 ring-inset ring-primary-soft-border">
         <span className="min-w-0 truncate" title={v}>{v}</span>
         <button type="button" aria-label={t('analytics:removeFilter', { name: v })} className="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-md outline-none transition-[color,background-color,border-color] hover:bg-primary/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70" onClick={() => onChange(values.filter((x) => x !== v))}><X className="h-3 w-3" /></button>
       </span>)}
@@ -66,7 +66,7 @@ export function AnalysisControls({ value, onApply, today, className }: { value: 
       <Button variant="outline" aria-haspopup="dialog" aria-expanded={open} title={t('analysis:advancedHint')} onClick={() => setOpen(true)} className="h-11 shrink-0 px-3 md:h-9">
         <SlidersHorizontal aria-hidden className="size-4 text-muted-foreground" />
         <span>{t('analysis:advanced')}</span>
-        {active.length > 0 && <span className="rounded-full bg-primary/12 px-1.5 text-[11px] leading-[18px] font-medium text-primary tabular-nums" aria-label={t('analysis:active', { n: active.length })}>{active.length}</span>}
+        {active.length > 0 && <span className="rounded-full bg-primary-soft px-1.5 text-[11px] leading-[18px] font-medium text-primary-ink tabular-nums" aria-label={t('analysis:active', { n: active.length })}>{active.length}</span>}
       </Button>
       {/* 生效的条件全部列出来（多了换行）：点文字直接进抽屉改，点 × 即刻撤掉这一项 */}
       {chips.map((chip) => (
@@ -75,7 +75,7 @@ export function AnalysisControls({ value, onApply, today, className }: { value: 
           className={cn(
             'inline-flex h-7 min-w-0 max-w-full items-center gap-1 rounded-full pr-1 pl-2.5 text-xs ring-1 ring-inset',
             chip.primary
-              ? 'bg-primary/10 font-medium text-primary ring-primary/20'
+              ? 'bg-primary-soft font-medium text-primary-ink ring-primary-soft-border'
               : 'bg-card text-foreground shadow-xs ring-border/80',
           )}
           title={chip.text}

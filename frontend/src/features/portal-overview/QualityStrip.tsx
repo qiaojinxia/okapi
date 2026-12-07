@@ -48,7 +48,7 @@ export function QualityStrip({ label, items, loading }: { label: string; items: 
             </span>
           )}
           {!loading && item.sub && (
-            <span title={item.subTitle ?? item.sub} className="line-clamp-2 text-xs text-muted-foreground/80 tabular-nums">
+            <span title={item.subTitle ?? item.sub} className="line-clamp-2 text-xs text-muted-foreground tabular-nums">
               {item.sub}
             </span>
           )}

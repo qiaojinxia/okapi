@@ -97,7 +97,7 @@ export function CheckinBanner() {
       className="flex flex-col gap-3 rounded-xl border border-border bg-card px-4 py-3.5 shadow-card md:flex-row md:items-center md:justify-between"
     >
       <div className="flex min-w-0 items-start gap-3">
-        <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-primary/20 bg-primary/10 text-primary">
+        <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-primary-soft-border bg-primary-soft text-primary-ink">
           <CalendarCheck2 className="h-4.5 w-4.5" />
         </div>
         <div className="min-w-0 flex-1 space-y-1">
@@ -146,7 +146,7 @@ export function CheckinBanner() {
                   className={cn(
                     'flex h-6 w-6 items-center justify-center rounded-md border text-[11px] font-medium tabular-nums transition-colors',
                     done
-                      ? 'border-primary/35 bg-primary/15 text-primary'
+                      ? 'border-primary-soft-border bg-primary-soft text-primary-ink'
                       : isNext
                         ? 'border-dashed border-primary/50 bg-background text-foreground'
                         : 'border-border bg-muted/40 text-muted-foreground',

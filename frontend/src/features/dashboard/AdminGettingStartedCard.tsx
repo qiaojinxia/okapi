@@ -56,10 +56,10 @@ export function AdminGettingStartedCard() {
   ]
 
   return (
-    <Card data-slot="admin-onboarding" className="border-primary/25 bg-primary/[0.025]">
+    <Card data-slot="admin-onboarding" className="border-primary-subtle-border bg-primary-subtle">
       <CardHeader className="pb-3">
         <CardTitle className="flex items-center gap-2 text-base">
-          <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-primary/12 text-primary">
+          <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-primary-soft text-primary-ink">
             <Rocket className="h-4 w-4" aria-hidden />
           </span>
           {t('admin:adminOnboardingTitle')}

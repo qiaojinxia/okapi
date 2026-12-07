@@ -74,7 +74,7 @@ export function TrendView({
                 <span>
                   {t('analytics:trendPeak')}{' '}
                   <b className="font-semibold text-foreground">{formatTrendValue(peak.v, metric, locale)}</b>
-                  <span className="ml-1 text-muted-foreground/80">({shortBucket(peak.bucket)})</span>
+                  <span className="ml-1 text-muted-foreground">({shortBucket(peak.bucket)})</span>
                 </span>
               </>
             )}
@@ -92,7 +92,7 @@ export function TrendView({
           <span>
             {t('analytics:trendPeak')}{' '}
             <b className="font-semibold text-foreground">{formatTrendValue(peak.v, metric, locale)}</b>
-            <span className="ml-1 text-muted-foreground/80">({shortBucket(peak.bucket)})</span>
+            <span className="ml-1 text-muted-foreground">({shortBucket(peak.bucket)})</span>
           </span>
         )
       }

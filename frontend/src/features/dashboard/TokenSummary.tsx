@@ -112,7 +112,7 @@ export function TokenSummary({ days, range }: { days: number; range?: DateRange 
         </div>
         {partial && requests > 0 && <p className="text-[11px] leading-4 text-muted-foreground">{t('admin:dashboardCacheIncomplete')}</p>}
         {(total?.suspected_test_requests ?? 0) > 0 && <Tooltip content={t('admin:dashboardTestHint')}>
-          <p tabIndex={0} className="flex items-start gap-1.5 rounded-md bg-warning/10 px-2 py-1.5 text-[11px] leading-4 text-warning"><FlaskConical aria-hidden size={13} className="mt-0.5 shrink-0" /><span>{t('admin:dashboardTestRecords', { n: count(total?.suspected_test_requests), tokens: count(total?.suspected_test_tokens) })}</span></p>
+          <p tabIndex={0} className="flex items-start gap-1.5 rounded-md bg-warning-soft px-2 py-1.5 text-[11px] leading-4 text-warning-ink ring-1 ring-inset ring-warning-soft-border"><FlaskConical aria-hidden size={13} className="mt-0.5 shrink-0" /><span>{t('admin:dashboardTestRecords', { n: count(total?.suspected_test_requests), tokens: count(total?.suspected_test_tokens) })}</span></p>
         </Tooltip>}
         <SourceQuality total={total!} />
       </div>

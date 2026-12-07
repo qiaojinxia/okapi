@@ -144,7 +144,7 @@ export function ChannelTryDrawer({ channel, onClose }: { channel: ChannelRow; on
             aria-label={t('admin:channelTryOutput')}
             className="min-h-40 max-h-96 overflow-y-auto whitespace-pre-wrap break-words rounded-lg border border-border/85 bg-card p-3.5 text-sm leading-6 shadow-xs"
           >
-            {reasoning !== '' && <div className="mb-2.5 rounded-md border-l-2 border-primary/40 bg-muted/40 px-2.5 py-1.5 text-xs italic text-muted-foreground">{reasoning}</div>}
+            {reasoning !== '' && <div className="mb-2.5 rounded-md bg-muted/45 px-2.5 py-1.5 text-xs italic text-muted-foreground">{reasoning}</div>}
             {output}
             {phase === 'running' && <span className="ml-0.5 inline-block h-4 w-1.5 animate-pulse rounded-xs bg-primary/80 align-middle" aria-hidden />}
             {phase === 'idle' && output === '' && <span className="text-muted-foreground">{t('admin:channelTryIdle')}</span>}

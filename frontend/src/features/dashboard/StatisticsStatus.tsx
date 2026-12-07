@@ -26,7 +26,7 @@ export function StatisticsStatus({ query }: { query: UseQueryResult<TrendResp> }
         <span className={query.isError || delayed ? 'text-warning' : 'text-foreground'}>{label}</span>
       </div>
       {backlog && (
-        <div className="rounded-md bg-warning/10 px-2 py-1.5 text-[11px] font-medium tabular-nums text-warning ring-1 ring-inset ring-warning/20">
+        <div className="rounded-md bg-warning-soft px-2 py-1.5 text-[11px] font-medium tabular-nums text-warning-ink ring-1 ring-inset ring-warning-soft-border">
           {backlog}
         </div>
       )}

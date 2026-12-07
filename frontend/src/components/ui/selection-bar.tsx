@@ -28,7 +28,7 @@ export function SelectionBar({ count, onClear, children, className }: SelectionB
           className,
         )}
       >
-        <span className="rounded-md bg-primary/10 px-2.5 py-1 text-xs font-semibold text-primary ring-1 ring-inset ring-primary/15 tabular-nums">
+        <span className="rounded-md bg-primary-soft px-2.5 py-1 text-xs font-semibold text-primary-ink ring-1 ring-inset ring-primary-soft-border tabular-nums">
           {t('common:selectedCount', { n: count })}
         </span>
         <span className="mx-1 hidden h-5 w-px bg-border sm:block" aria-hidden />

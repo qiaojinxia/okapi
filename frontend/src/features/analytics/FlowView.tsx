@@ -448,7 +448,7 @@ export function FlowView({ tabs, search }: { tabs?: React.ReactNode; search: Ana
           </div>
         )}
 
-        {hasNegativeFlows && <p role="note" className="rounded-xl border border-warning/30 bg-warning/10 px-3.5 py-2.5 text-sm text-warning">{t('flow:netRefundHint')}</p>}
+        {hasNegativeFlows && <p role="note" className="rounded-xl border border-warning-subtle-border bg-warning-subtle px-3.5 py-2.5 text-sm text-warning-ink">{t('flow:netRefundHint')}</p>}
         {missingNames && <p className="text-xs text-muted-foreground">{t('flow:missingHint')}</p>}
         {detailNodes.length > 0 && (
           <details open={hasNegativeFlows || undefined} className="group/flow-details overflow-hidden rounded-xl border border-border/80 bg-card">

@@ -134,7 +134,7 @@ export function NoticeCard() {
                       {notice.popup && <Badge variant="outline">{t('admin:noticePopupBadge')}</Badge>}
                     </div>
                     <p className="truncate text-xs leading-5 text-muted-foreground">{notice.body.trim() || t('admin:noticeNoBody')}</p>
-                    <p className="text-[11px] text-muted-foreground/80 tabular-nums">{t('common:updatedAt', { time: time(notice.updated_at) })}</p>
+                    <p className="text-[11px] text-muted-foreground tabular-nums">{t('common:updatedAt', { time: time(notice.updated_at) })}</p>
                   </div>
                   {canWrite && (
                     <ActionGroup label={t('common:actions')}>

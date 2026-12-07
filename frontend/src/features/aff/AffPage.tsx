@@ -126,7 +126,7 @@ export function AffPage() {
           <CardContent className="flex flex-col gap-3.5 pt-1">
             {steps.map((step) => (
               <div key={step.n} className="flex items-start gap-3">
-                <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-primary/25 bg-primary/10 text-xs font-semibold text-primary tabular-nums">
+                <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-primary-soft-border bg-primary-soft text-xs font-semibold text-primary-ink tabular-nums">
                   {step.n}
                 </span>
                 <div className="min-w-0 flex-1">

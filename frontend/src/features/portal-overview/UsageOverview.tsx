@@ -56,7 +56,7 @@ export function UsageOverview({ data, logSearch, metric, onMetricChange, classNa
       <section aria-label={t('portal:modelSnapshot')} className="flex min-h-0 flex-1 flex-col gap-[18px]">
         <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
           <h2 className="text-[15px] font-semibold">{t('portal:modelSnapshot')}</h2>
-          {models.length > 0 && <span className="text-xs text-muted-foreground/80 tabular-nums">{t('portal:modelCount', { count: models.length })} · {t('portal:modelsTotal', { amount: formatUsd(sum, locale) })}</span>}
+          {models.length > 0 && <span className="text-xs text-muted-foreground tabular-nums">{t('portal:modelCount', { count: models.length })} · {t('portal:modelsTotal', { amount: formatUsd(sum, locale) })}</span>}
         </div>
         {models.length === 0 ? <p className="py-2 text-xs text-muted-foreground">{t('portal:emptyUsageHint')}</p> : <>
           <div role="img" aria-label={t('portal:modelShareChart')} data-slot="model-share" className="flex h-2.5 shrink-0 gap-0.5 overflow-hidden rounded-full bg-muted">
@@ -80,17 +80,17 @@ export function UsageOverview({ data, logSearch, metric, onMetricChange, classNa
               return <li key={model.model} className="min-w-0 border-t border-border/60 first:border-t-0">
                 <Link to="/portal/logs" search={{ ...logSearch, model: model.model }} aria-label={t('portal:modelLogs', { model: model.model })} {...hover(model.model)}
                   className={cn('group grid min-w-0 grid-cols-[1.25rem_minmax(0,1fr)_auto] gap-x-3 gap-y-1 rounded-md px-1 py-3.5 outline-none transition-[background-color,opacity] hover:bg-muted/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70', dimmed && 'opacity-60')}>
-                  <span aria-hidden className="pt-0.5 text-xs tabular-nums text-muted-foreground/70">{index + 1}</span>
+                  <span aria-hidden className="pt-0.5 text-xs tabular-nums text-muted-foreground">{index + 1}</span>
                   <span className="flex min-w-0 items-center gap-2">
                     <span aria-hidden className="size-2 shrink-0 rounded-[2px]" style={{ background: color }} />
                     <span className="min-w-0 truncate text-sm font-medium" title={model.model}>{model.model}</span>
                   </span>
                   <span className="flex items-baseline gap-2.5 tabular-nums">
                     <span className="text-sm font-semibold">{formatUsd(model.amount_micro, locale)}</span>
-                    <span className="w-12 text-right text-xs text-muted-foreground/80">{share(model.amount_micro)}</span>
+                    <span className="w-12 text-right text-xs text-muted-foreground">{share(model.amount_micro)}</span>
                   </span>
                   <span aria-hidden />
-                  <span className="col-span-2 min-w-0 truncate text-xs tabular-nums text-muted-foreground/80" title={details}>{details}</span>
+                  <span className="col-span-2 min-w-0 truncate text-xs tabular-nums text-muted-foreground" title={details}>{details}</span>
                 </Link>
               </li>
             })}

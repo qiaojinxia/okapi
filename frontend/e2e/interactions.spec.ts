@@ -734,7 +734,7 @@ test('手机导航锁定背景、循环焦点，Esc 和当前页链接均能关�
   const dialog = page.getByRole('dialog', { name: 'Navigation', exact: true })
   await expect(dialog).toBeVisible()
   await expect(page.locator('main').locator('..')).toHaveAttribute('inert', '')
-  await expect(page.locator('body')).toHaveCSS('overflow', 'hidden')
+  await expect(page.locator('html')).toHaveCSS('overflow-y', 'hidden')
   const first = dialog.locator('a').first()
   await expect(first).toBeFocused()
   await page.screenshot({ path: 'test-results/interaction-mobile-nav.png', animations: 'disabled' })
@@ -750,7 +750,7 @@ test('手机导航锁定背景、循环焦点，Esc 和当前页链接均能关�
   await search.press('Escape')
   await expect(dialog).toHaveCount(0)
   await expect(opener).toBeFocused()
-  await expect(page.locator('body')).not.toHaveCSS('overflow', 'hidden')
+  await expect(page.locator('html')).not.toHaveCSS('overflow-y', 'hidden')
   await opener.click()
   await dialog.locator('a[href="/portal/ledger"]').click()
   await expect(dialog).toHaveCount(0)
@@ -1199,3 +1199,73 @@ for (const [path, endpoint] of [
     await expect(page.getByRole('main').getByRole('alert')).toHaveCount(0)
   })
 }
+
+test('长页面向下滚动后打开抽屉，粘性侧栏与厂商栏不脱锚截断且背景滚动锁定', async ({ page }) => {
+  await prepare(page, ['*'], 'zh-CN')
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const models = Array.from({ length: 12 }, (_, i) => ({
+    model: `claude-demo-${i + 1}`,
+    display_name: `Claude Demo ${i + 1}`,
+    vendor: 'Anthropic',
+    mode: 'ratio',
+    model_ratio: '1.5',
+    completion_ratio: '5',
+    cache_ratio: '0.1',
+    cache_write_ratio: '1.25',
+    audio_ratio: '1',
+    audio_completion_ratio: '1',
+    image_ratio: '1',
+    per_call_price_micro: null,
+    groups: ['default'],
+    capabilities: { tools: true, reasoning: true },
+    context_window: 200_000,
+    max_output: 8192,
+  }))
+  const groups = [{ code: 'default', name: '默认分组', ratio: '1', is_default: true }]
+  await page.route('**/api/pricing/stats*', (route) => route.fulfill({
+    json: {
+      total: models.length,
+      capabilities: ['tools', 'reasoning'],
+      has_context: true,
+      vendors: [{ vendor: 'anthropic', count: models.length }],
+      vendors_page: { total: 1, limit: 20, offset: 0, has_more: false, next_offset: null },
+      pricing_epoch: 4,
+    },
+  }))
+  await page.route(/\/api\/pricing(?:\?|$)/, (route) => route.fulfill({
+    json: {
+      models,
+      groups,
+      total: models.length,
+      limit: 24,
+      offset: 0,
+      has_more: false,
+      next_offset: null,
+      groups_page: { total: 1, limit: 20, offset: 0, has_more: false, next_offset: null },
+      pricing_epoch: 4,
+    },
+  }))
+  await page.route('**/api/me/groups*', (route) => route.fulfill({ json: { current: 'default', data: [{ code: 'default' }] } }))
+  await page.goto('/portal/models')
+  await expect(page.locator('article[data-model]')).toHaveCount(12)
+  await page.evaluate(() => window.scrollTo(0, 400))
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThanOrEqual(350)
+  await page.locator('article[data-model]').nth(5).getByRole('button', { name: '调用示例' }).click()
+  await expect(page.getByRole('dialog')).toBeVisible()
+  const lockedScrollY = await page.evaluate(() => window.scrollY)
+  expect(lockedScrollY).toBeGreaterThanOrEqual(350)
+  const sidebarRect = await page.locator('#app-navigation').evaluate((el) => el.getBoundingClientRect().toJSON())
+  expect(sidebarRect.top).toBe(0)
+  expect(Math.abs(sidebarRect.bottom - 900)).toBeLessThanOrEqual(1)
+  const vendorRect = await page.getByRole('navigation', { name: '模型厂商' }).evaluate((el) => el.getBoundingClientRect().toJSON())
+  expect(vendorRect.top).toBeGreaterThan(0)
+  expect(vendorRect.top).toBeLessThan(200)
+  await page.mouse.move(400, 450)
+  await page.mouse.wheel(0, 300)
+  await page.waitForTimeout(100)
+  expect(await page.evaluate(() => window.scrollY)).toBe(lockedScrollY)
+  await page.screenshot({ path: 'test-results/drawer-sticky-sidebar.png', animations: 'disabled' })
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.locator('html')).not.toHaveCSS('overflow-y', 'hidden')
+})

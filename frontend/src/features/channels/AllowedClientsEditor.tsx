@@ -170,7 +170,7 @@ export function AllowedClientsEditor({
             className={cn(
               'inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-xs transition-[color,background-color,border-color] outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 disabled:cursor-not-allowed disabled:opacity-45',
               active
-                ? 'border-primary/45 bg-primary/10 font-medium text-primary'
+                ? 'border-primary-subtle-border bg-primary-soft font-medium text-primary-ink'
                 : 'border-border/80 bg-card text-muted-foreground hover:border-border hover:bg-accent/60 hover:text-foreground',
             )}
           >

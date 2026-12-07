@@ -41,7 +41,7 @@ export function DetailSection({ title, hint, icon: Icon, className, children }: 
   return (
     <section data-slot="detail-section" className={cn('min-w-0 overflow-hidden rounded-xl border border-border bg-card', className)}>
       <header className="flex items-start gap-2 border-b border-border/60 bg-muted/20 px-4 py-2.5">
-        {Icon && <span aria-hidden className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-primary/8 text-primary"><Icon className="h-3.5 w-3.5" /></span>}
+        {Icon && <span aria-hidden className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-primary-soft text-primary-ink"><Icon className="h-3.5 w-3.5" /></span>}
         <div className="min-w-0">
           <h3 className="text-sm leading-6 font-semibold">{title}</h3>
           {hint !== undefined && <p className="text-xs leading-5 text-muted-foreground">{hint}</p>}

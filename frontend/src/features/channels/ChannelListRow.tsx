@@ -171,7 +171,7 @@ export function ChannelListRow({
                       <button
                         type="button"
                         onClick={() => onEdit('pools')}
-                        className="inline-flex min-h-[22px] shrink-0 cursor-pointer items-center rounded-md bg-destructive/10 px-2 py-0 text-[11px] font-medium whitespace-nowrap text-destructive ring-1 ring-inset ring-destructive/22 outline-none transition-[color,background-color,border-color] hover:bg-destructive/16 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
+                        className="inline-flex min-h-[22px] shrink-0 cursor-pointer items-center rounded-md bg-destructive-soft px-2 py-0 text-[11px] font-medium whitespace-nowrap text-destructive-ink ring-1 ring-inset ring-destructive-soft-border outline-none transition-[color,background-color,border-color] hover:bg-destructive/16 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
                       >
                         {t('admin:channelOrphan')}
                       </button>
@@ -199,7 +199,7 @@ export function ChannelListRow({
                       loading={pinning}
                       onClick={onTogglePin}
                       className={cn(
-                        pinned && 'bg-primary/10 text-primary hover:bg-primary/15 hover:text-primary [&_svg]:fill-current',
+                        pinned && 'bg-primary-soft text-primary-ink hover:bg-primary/15 hover:text-primary-ink [&_svg]:fill-current',
                       )}
                     />
                     <IconButton
@@ -270,7 +270,7 @@ export function ChannelListRow({
           </div>
 
           {/* 下层遥测仪表盘：三栏定比对齐——额度与余额 / 近 24h 健康与 TTFT / 近 30 天用量 */}
-          <div className="border-t border-border/60 bg-muted/[0.26] px-4 py-2.5 sm:px-5 dark:bg-white/[0.022]">
+          <div className="border-t border-border/60 bg-muted/30 px-4 py-2.5 sm:px-5">
             <div className="grid grid-cols-1 gap-2.5 md:grid-cols-[minmax(0,1.55fr)_minmax(0,1.05fr)_minmax(11.5rem,0.72fr)] md:items-center md:gap-0 md:divide-x md:divide-border/60">
               {/* 区域一：额度仪表（点击直达额度上限）与上游余额（点时间即原地刷新） */}
               <div
@@ -297,7 +297,7 @@ export function ChannelListRow({
                     fallback={
                       c.last_balance ? null : canQueryBalance ? (
                         <div className="flex flex-col gap-0.5">
-                          <span className="text-[11px] leading-4 font-medium text-muted-foreground/80">
+                          <span className="text-[11px] leading-4 font-medium text-muted-foreground">
                             {t('admin:channelColQuota')}
                           </span>
                           <button
@@ -314,7 +314,7 @@ export function ChannelListRow({
                         </div>
                       ) : (
                         <div className="flex flex-col gap-0.5">
-                          <span className="text-[11px] leading-4 font-medium text-muted-foreground/75">
+                          <span className="text-[11px] leading-4 font-medium text-muted-foreground">
                             {t('admin:channelColQuota')}
                           </span>
                           <span className="text-sm leading-5 text-muted-foreground/60" aria-hidden>—</span>
@@ -462,13 +462,13 @@ function ChannelIdentity({
           >
             {shownChannelName(c)}
           </button>
-          <span className="shrink-0 font-mono text-[11px] font-normal text-muted-foreground/55 tabular-nums">
+          <span className="shrink-0 font-mono text-[11px] font-normal text-muted-foreground tabular-nums">
             #{c.id}
           </span>
           {c.pinned && (
             <span
               data-slot="channel-pinned-badge"
-              className="inline-flex h-[18px] shrink-0 items-center gap-0.5 rounded bg-primary/10 px-1.5 text-[10.5px] font-medium text-primary ring-1 ring-inset ring-primary/20"
+              className="inline-flex h-[18px] shrink-0 items-center gap-0.5 rounded bg-primary-soft px-1.5 text-[10.5px] font-medium text-primary-ink ring-1 ring-inset ring-primary-soft-border"
             >
               <Pin aria-hidden className="h-2.5 w-2.5 fill-current" />
               {t('admin:channelPinned')}
@@ -553,7 +553,7 @@ function ChannelIdentity({
                 <button
                   type="button"
                   onClick={() => onEdit('pools')}
-                  className="inline-flex h-[19px] max-w-[9rem] shrink-0 cursor-pointer items-center truncate rounded-md bg-muted px-1.5 font-mono text-[11px] font-medium text-foreground/85 ring-1 ring-inset ring-border/75 outline-none transition-[color,background-color,border-color] hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 dark:bg-white/[0.08]"
+                  className="inline-flex h-[19px] max-w-[9rem] shrink-0 cursor-pointer items-center truncate rounded-md bg-muted px-1.5 font-mono text-[11px] font-medium text-foreground/85 ring-1 ring-inset ring-border/75 outline-none transition-[color,background-color,border-color] hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
                 >
                   {pools.length <= 2 ? pools.join(', ') : `${pools[0]} +${pools.length - 1}`}
                 </button>
@@ -589,7 +589,7 @@ function ChannelIdentity({
                   </span>
                 </span>
                 {c.cost_milli !== 1000 && (
-                  <span className="rounded bg-primary/10 px-1 py-px font-mono text-[11px] font-semibold text-primary ring-1 ring-inset ring-primary/20">
+                  <span className="rounded bg-primary-soft px-1 py-px font-mono text-[11px] font-semibold text-primary-ink ring-1 ring-inset ring-primary-soft-border">
                     ×{costMilliToRatio(c.cost_milli)}
                   </span>
                 )}
@@ -601,7 +601,7 @@ function ChannelIdentity({
                   type="button"
                   data-slot="channel-allowed-clients"
                   onClick={() => onEdit('clients')}
-                  className="inline-flex h-[19px] max-w-[11rem] shrink-0 cursor-pointer items-center gap-1 truncate rounded-md bg-primary/8 px-1.5 text-[11px] font-medium text-primary ring-1 ring-inset ring-primary/22 outline-none transition-[color,background-color,border-color] hover:bg-primary/14 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
+                  className="inline-flex h-[19px] max-w-[11rem] shrink-0 cursor-pointer items-center gap-1 truncate rounded-md bg-primary-soft px-1.5 text-[11px] font-medium text-primary-ink ring-1 ring-inset ring-primary-soft-border outline-none transition-[color,background-color,border-color] hover:bg-primary/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
                 >
                   <ShieldCheck aria-hidden className="h-3 w-3 shrink-0" />
                   <span className="truncate">
@@ -617,7 +617,7 @@ function ChannelIdentity({
                 <button
                   type="button"
                   onClick={() => onEdit('keys')}
-                  className="inline-flex h-[19px] shrink-0 cursor-pointer items-center gap-1 rounded-md bg-muted/75 px-1.5 text-[11px] font-medium text-foreground/80 tabular-nums ring-1 ring-inset ring-border/60 outline-none transition-[color,background-color,border-color] hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 dark:bg-white/[0.06]"
+                  className="inline-flex h-[19px] shrink-0 cursor-pointer items-center gap-1 rounded-md bg-muted/75 px-1.5 text-[11px] font-medium text-foreground/80 tabular-nums ring-1 ring-inset ring-border/65 outline-none transition-[color,background-color,border-color] hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
                 >
                   <KeyRound aria-hidden className="h-3 w-3 opacity-75" />
                   {c.keys.length}

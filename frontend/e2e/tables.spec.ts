@@ -345,7 +345,7 @@ for (const width of [1440, 390]) {
       await expect(table.locator('th').first()).toHaveCSS('font-size', '12px')
       await expect(table.locator('td').first()).toHaveCSS('font-size', '13px')
       await expect(table.locator('td').first()).toHaveCSS('line-height', '20px')
-      await expect(page.locator('[data-slot="table-frame"]')).toHaveCSS('border-radius', '16px')
+      await expect(page.locator('[data-slot="table-frame"]')).toHaveCSS('border-radius', '14px')
       const header = (await table.locator('thead tr').boundingBox())!, row = (await table.locator('tbody tr').first().boundingBox())!
       expect(Math.abs(header.height - 40), path).toBeLessThanOrEqual(1)
       expect(Math.abs(row.height - 56), path).toBeLessThanOrEqual(1)
@@ -431,7 +431,7 @@ test('所有列表页同一副面孔：页头无图标方块、统计是朴素�
     await expect(header, path).toBeVisible()
     await expect(page.getByRole('table').locator('tbody tr').first(), path).toBeVisible()
     // 页头：没有图标方块（以前是主色淡底的 h-9 w-9 方块）；统计若有，是标题后面的朴素文字而不是徽章
-    await expect(header.locator('.bg-primary\\/10'), path).toHaveCount(0)
+    await expect(header.locator('.bg-primary\\/10, .bg-primary-soft'), path).toHaveCount(0)
     await expect(header.locator('h1 ~ span [class*="rounded-full"]'), path).toHaveCount(0)
     // 表头与表体同色，不再给表头铺一条灰带；表头字重是 medium，不是 semibold。
     // 粘性表头会在表格上给 thead / th 再盖一层 bg-card，所以除了看实际生效的颜色，

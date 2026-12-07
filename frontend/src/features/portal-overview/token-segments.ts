@@ -20,10 +20,10 @@ export function segments(t: {
   const reasoning = Math.min(t.reasoning_tokens, t.completion_tokens)
   const writes = Math.min(t.recorded_cache_write_tokens ?? t.cache_write_tokens ?? 0, t.prompt_tokens - cached)
   return [
-    { key: 'input', value: t.prompt_tokens - cached - writes, className: 'bg-primary' },
+    { key: 'input', value: t.prompt_tokens - cached - writes, className: 'bg-info' },
     { key: 'cached', value: cached, className: 'bg-success' },
-    { key: 'write', value: writes, className: 'bg-chart-5' },
-    { key: 'output', value: t.completion_tokens - reasoning, className: 'bg-warning' },
-    { key: 'reasoning', value: reasoning, className: 'bg-muted-foreground' },
+    { key: 'write', value: writes, className: 'bg-warning' },
+    { key: 'output', value: t.completion_tokens - reasoning, className: 'bg-primary' },
+    { key: 'reasoning', value: reasoning, className: 'bg-chart-4' },
   ]
 }

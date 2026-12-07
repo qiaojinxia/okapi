@@ -488,7 +488,7 @@ export function AuditPage() {
         <div
           className={
             exportNotice.kind === 'error'
-              ? 'rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive'
+              ? 'rounded-lg border border-destructive-subtle-border bg-destructive-subtle px-3 py-2 text-xs text-destructive-ink'
               : 'rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground'
           }
         >

@@ -76,7 +76,7 @@ export function KeyUsageSeries({ keyId, name }: { keyId: number; name: string })
       {/* 用 div 而非 header：既有用例按 `dialog header` 取抽屉自己的关闭按钮 */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 bg-muted/35 px-4 py-2.5">
         <h3 className="flex items-center gap-2 text-sm font-semibold">
-          <span aria-hidden className="flex h-6 w-6 items-center justify-center rounded-md bg-primary/10 text-primary"><LineChart className="h-3.5 w-3.5" /></span>
+          <span aria-hidden className="flex h-6 w-6 items-center justify-center rounded-md bg-primary-soft text-primary-ink"><LineChart className="h-3.5 w-3.5" /></span>
           {t('portal:keySeriesTitle')}
         </h3>
         <Segmented<Range>

@@ -27,7 +27,7 @@ function Cell({ label, value, sub, tooltip, summary, to, tone }: {
       <span className="text-xs text-muted-foreground">{label}</span>
       <span className="flex flex-wrap items-baseline gap-x-1.5 text-[15px] font-semibold tabular-nums">
         {value}
-        <span className={cn('inline-flex min-w-0 items-center gap-1 text-xs font-normal', tone === 'bad' ? 'text-destructive' : tone === 'warn' ? 'text-warning' : 'text-muted-foreground/80')}>
+        <span className={cn('inline-flex min-w-0 items-center gap-1 text-xs font-normal', tone === 'bad' ? 'text-destructive' : tone === 'warn' ? 'text-warning' : 'text-muted-foreground')}>
           {tone && <TriangleAlert aria-hidden className="h-3 w-3 shrink-0" />}
           <span className="break-words">{summary}</span>
         </span>

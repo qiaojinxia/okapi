@@ -167,7 +167,7 @@ export function GroupsPage() {
                   <Td title={g.pool_code}>
                     <Link
                       to="/admin/pools"
-                      className="inline-flex max-w-full items-center truncate rounded bg-muted/85 px-1.5 py-0.5 font-mono text-[11px] font-medium text-muted-foreground ring-1 ring-inset ring-border/60 transition-colors hover:border-primary/40 hover:text-primary dark:bg-white/[0.06]"
+                      className="inline-flex max-w-full items-center truncate rounded bg-muted/85 px-1.5 py-0.5 font-mono text-[11px] font-medium text-muted-foreground ring-1 ring-inset ring-border/65 transition-[color,border-color] hover:border-primary/40 hover:text-primary"
                     >
                       {g.pool_code}
                     </Link>

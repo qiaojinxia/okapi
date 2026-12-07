@@ -232,7 +232,7 @@ export function MenuItem({
 
 export function MenuLabel({ children }: { children: React.ReactNode }) {
   return (
-    <div className="px-2.5 pt-1.5 pb-1 text-[11.5px] font-medium text-muted-foreground/80">
+    <div className="px-2.5 pt-1.5 pb-1 text-[11.5px] font-medium text-muted-foreground">
       {children}
     </div>
   )

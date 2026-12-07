@@ -141,7 +141,7 @@ function GuideSteps({ apiKey, step }: { apiKey?: string; step?: GuideStep }) {
             <div className="flex flex-wrap items-center gap-2">
               <h3 className="text-sm font-semibold">{s.title}</h3>
               {s.status !== undefined && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-success/12 px-2 py-0.5 text-xs font-medium text-success">
+                <span className="inline-flex items-center gap-1 rounded-full bg-success-soft px-2 py-0.5 text-xs font-medium text-success-ink ring-1 ring-inset ring-success-soft-border">
                   <Check className="h-3 w-3" />{s.status}
                 </span>
               )}
@@ -163,8 +163,8 @@ function StepMarker({ index, done, current, icon: Icon }: { index: number; done:
       aria-hidden
       className={cn(
         'flex h-8 w-8 shrink-0 items-center justify-center rounded-full border text-xs font-semibold',
-        done ? 'border-success/40 bg-success/12 text-success'
-          : current ? 'border-primary bg-primary/10 text-primary'
+        done ? 'border-success-soft-border bg-success-soft text-success-ink'
+          : current ? 'border-primary-subtle-border bg-primary-soft text-primary-ink'
           : 'border-border bg-card text-muted-foreground',
       )}
     >

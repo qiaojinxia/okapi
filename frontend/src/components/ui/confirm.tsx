@@ -92,8 +92,8 @@ function ConfirmDialog({ req, onClose }: { req: ConfirmRequest | null; onClose: 
           <span
             className={
               destructive
-                ? 'flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-destructive/10 text-destructive ring-1 ring-inset ring-destructive/20'
-                : 'flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary ring-1 ring-inset ring-primary/20'
+                ? 'flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-destructive-soft text-destructive-ink ring-1 ring-inset ring-destructive-soft-border'
+                : 'flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary-soft text-primary-ink ring-1 ring-inset ring-primary-soft-border'
             }
           >
             <AlertTriangle className="h-4 w-4" />

@@ -664,7 +664,7 @@ function TurnBubble({ turn, locale, cost, onRegenerate, onToolResults }: { turn:
           )}
           {turn.streaming && <span className="ml-0.5 inline-block h-3.5 w-1.5 animate-pulse bg-current align-text-bottom" aria-hidden />}
           {turn.error !== undefined && (
-            <p className="mt-1.5 rounded-lg border border-destructive/20 bg-destructive/5 px-3 py-2 text-xs text-destructive" role="alert">
+            <p className="mt-1.5 rounded-lg border border-destructive-subtle-border bg-destructive-subtle px-3 py-2 text-xs text-destructive-ink" role="alert">
               {describeError(new ApiError(turn.error.status, turn.error.code, turn.error.param))}
               {turn.error.message && <span className="mt-1 block whitespace-pre-wrap">{turn.error.message}</span>}
             </p>

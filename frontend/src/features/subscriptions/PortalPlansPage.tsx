@@ -273,7 +273,7 @@ function PlanGuideCard({ horizontal = false }: { horizontal?: boolean }) {
       <CardContent className={cn('pt-1', horizontal ? 'grid gap-4 md:grid-cols-3' : 'flex flex-col gap-3.5')}>
         {items.map((item) => (
           <div key={item.n} className="flex items-start gap-3">
-            <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-primary/25 bg-primary/10 text-xs font-semibold text-primary tabular-nums">
+            <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-primary-soft-border bg-primary-soft text-xs font-semibold text-primary-ink tabular-nums">
               {item.n}
             </span>
             <div className="min-w-0 flex-1">

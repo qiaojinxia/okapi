@@ -70,7 +70,7 @@ export function Steps({
                     ? cn(
                         'min-h-11 flex-1 rounded-xl border px-3 py-2 text-left',
                         isCurrent
-                          ? 'border-primary/45 bg-primary/[0.06] font-medium text-foreground shadow-xs ring-1 ring-inset ring-primary/15'
+                          ? 'border-primary-subtle-border bg-primary-subtle font-medium text-foreground shadow-xs ring-1 ring-inset ring-primary-soft-border'
                           : done
                             ? 'border-border/90 bg-card text-foreground hover:border-primary/35'
                             : 'border-border/70 bg-muted/35 text-muted-foreground enabled:hover:border-border enabled:hover:text-foreground',
@@ -87,7 +87,7 @@ export function Steps({
                     isCurrent
                       ? 'bg-primary text-primary-foreground shadow-[0_2px_8px_-2px_var(--primary)]'
                       : done
-                        ? 'bg-primary/12 text-primary ring-1 ring-inset ring-primary/20'
+                        ? 'bg-primary-soft text-primary-ink ring-1 ring-inset ring-primary-soft-border'
                         : 'border border-border bg-card text-muted-foreground',
                   )}
                 >

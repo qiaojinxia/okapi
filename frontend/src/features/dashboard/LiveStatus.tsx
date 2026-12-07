@@ -80,7 +80,7 @@ export function LiveStatus() {
       </div>
       <div className="space-y-1 border-t border-border/60 pt-2 text-[11px] leading-relaxed text-muted-foreground">
         <p>{t('admin:realtimeQpsHint', { seconds: windowSecs, recentSeconds: Math.min(windowSecs, 10), recentQps })}</p>
-        <p className="text-[10.5px] text-muted-foreground/80">{t('admin:dashboardLiveHint')}</p>
+        <p className="text-[10.5px] text-muted-foreground">{t('admin:dashboardLiveHint')}</p>
       </div>
     </div>
   )

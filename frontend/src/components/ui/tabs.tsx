@@ -125,7 +125,7 @@ export function Tabs({
                       : 'text-muted-foreground after:bg-transparent hover:text-foreground hover:after:bg-border',
                   )
                 : cn('rounded-md', on
-                    ? 'bg-card font-medium text-foreground shadow-xs ring-1 ring-inset ring-border/55 dark:ring-white/[0.08]'
+                    ? 'bg-card font-medium text-foreground shadow-xs ring-1 ring-inset ring-border/75'
                     : 'text-muted-foreground hover:text-foreground'),
             )}
             onClick={() => { if (!on) onChange(item.id) }}
@@ -178,7 +178,7 @@ function TabCount({ n, active }: { n: number; active: boolean }) {
     <span
       className={cn(
         'rounded-full px-1.5 py-px text-[10px] font-semibold tabular-nums',
-        active ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground',
+        active ? 'bg-primary-soft text-primary-ink' : 'bg-muted text-muted-foreground',
       )}
     >
       {n}

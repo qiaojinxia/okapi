@@ -236,7 +236,7 @@ export function PortalOverviewPage() {
             />
           </div>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] leading-5">
-            {win && <span data-slot="portal-calendar" className="tabular-nums text-muted-foreground/80">{win.start_date} — {win.end_date}{win.timezone ? ` · ${zoneLabel(win.timezone)}` : ''}</span>}
+            {win && <span data-slot="portal-calendar" className="tabular-nums text-muted-foreground">{win.start_date} — {win.end_date}{win.timezone ? ` · ${zoneLabel(win.timezone)}` : ''}</span>}
             <LiveBadge live={live} scope={scope} />
           </div>
         </div>

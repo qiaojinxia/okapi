@@ -167,7 +167,7 @@ export function ChannelVerifyDrawer({ channel, onClose }: { channel: ChannelRow;
             <label
               className={cn(
                 'flex min-w-0 flex-col gap-1 rounded-lg border p-3 transition-colors',
-                v.checks.fingerprint ? 'border-primary/40 bg-primary/[0.04]' : 'border-border/75 bg-card/70',
+                v.checks.fingerprint ? 'border-primary-subtle-border bg-primary-subtle' : 'border-border/75 bg-card/70',
               )}
             >
               <Checkbox
@@ -187,9 +187,9 @@ export function ChannelVerifyDrawer({ channel, onClose }: { channel: ChannelRow;
           <div
             role="status"
             aria-live="polite"
-            className="flex items-center gap-2.5 rounded-xl border border-info/35 bg-info/[0.07] px-4 py-3 text-sm"
+            className="flex items-center gap-2.5 rounded-xl border border-info-subtle-border bg-info-subtle px-4 py-3 text-sm"
           >
-            <Loader2 className="h-4 w-4 shrink-0 animate-spin text-info" />
+            <Loader2 className="h-4 w-4 shrink-0 animate-spin text-info-ink" />
             <span className="min-w-0 font-medium text-foreground [overflow-wrap:anywhere]">
               {v.stageNote ?? t('admin:channelVerifyRunning')}
             </span>
@@ -199,7 +199,7 @@ export function ChannelVerifyDrawer({ channel, onClose }: { channel: ChannelRow;
         {v.streamError !== null && (
           <div
             role="alert"
-            className="flex items-start gap-2.5 rounded-xl border border-destructive/40 bg-destructive/[0.07] px-4 py-3 text-sm text-destructive"
+            className="flex items-start gap-2.5 rounded-xl border border-destructive-subtle-border bg-destructive-subtle px-4 py-3 text-sm text-destructive-ink"
           >
             <ShieldX className="mt-0.5 h-4 w-4 shrink-0" />
             <span className="min-w-0 break-words [overflow-wrap:anywhere]">{v.streamError}</span>
@@ -209,16 +209,16 @@ export function ChannelVerifyDrawer({ channel, onClose }: { channel: ChannelRow;
         {v.report !== null && <VerdictBanner report={v.report} />}
 
         {v.mimicActive && v.report === null && (
-          <div className="flex items-start gap-2 rounded-xl border border-info/30 bg-info/[0.06] px-3.5 py-2.5 text-xs text-muted-foreground">
-            <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-info" />
+          <div className="flex items-start gap-2 rounded-xl border border-info-subtle-border bg-info-subtle px-3.5 py-2.5 text-xs text-muted-foreground">
+            <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-info-ink" />
             <span className="min-w-0">{t('admin:channelVerifyMimicNotice')}</span>
           </div>
         )}
 
         {v.stageErrors.length > 0 && v.report === null && (
-          <div className="flex flex-col gap-1.5 rounded-xl border border-warning/40 bg-warning/[0.07] px-3.5 py-2.5 text-xs">
+          <div className="flex flex-col gap-1.5 rounded-xl border border-warning-subtle-border bg-warning-subtle px-3.5 py-2.5 text-xs">
             {v.stageErrors.map((e, i) => (
-              <div key={`${e.stage}-${i}`} className="flex items-start gap-2 text-warning">
+              <div key={`${e.stage}-${i}`} className="flex items-start gap-2 text-warning-ink">
                 <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                 <span className="min-w-0 break-words [overflow-wrap:anywhere]">
                   <strong>{t(`admin:channelVerifyStage_${e.stage}`, { defaultValue: e.stage })}:</strong>{' '}

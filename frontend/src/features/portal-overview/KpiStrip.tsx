@@ -23,7 +23,7 @@ export interface KpiCell {
   slot?: string
 }
 
-const PILL = { default: 'bg-muted text-foreground/70', warn: 'bg-warning/15 text-warning', bad: 'bg-destructive/10 text-destructive' } as const
+const PILL = { default: 'bg-muted text-foreground/80', warn: 'bg-warning-soft text-warning-ink', bad: 'bg-destructive-soft text-destructive-ink' } as const
 const VALUE = { default: '', warn: 'text-warning', bad: 'text-destructive' } as const
 
 /// 总览的数字条：Tokens / 请求数 / 消费 / 账户余额。
@@ -43,7 +43,7 @@ export function KpiStrip({ label, cells, loading }: { label: string; cells: (Kpi
           <span title={cell.value} className={cn('min-w-0 text-[26px] leading-8 font-semibold tracking-tight tabular-nums [overflow-wrap:anywhere]', VALUE[cell.tone ?? 'default'])}>{cell.value}</span>
           {cell.spark && <Sparkline values={cell.spark} area={false} className="h-8 w-[72px] shrink-0 @max-[13rem]:hidden" />}
         </div>
-        {cell.sub !== undefined && cell.sub !== '' && <div className="flex flex-wrap gap-x-2 text-xs text-muted-foreground/80 tabular-nums">{cell.sub}</div>}
+        {cell.sub !== undefined && cell.sub !== '' && <div className="flex flex-wrap gap-x-2 text-xs text-muted-foreground tabular-nums">{cell.sub}</div>}
       </>}
     </div>)}
   </section></div>

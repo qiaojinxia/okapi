@@ -55,8 +55,8 @@ function Delta({
       className={cn(
         DELTA_PILL,
         good
-          ? 'bg-success/10 text-success'
-          : 'bg-destructive/8 text-destructive',
+          ? 'bg-success-soft text-success-ink'
+          : 'bg-destructive-soft text-destructive-ink',
       )}
     >
       {up ? '▲' : '▼'} {text}
@@ -338,7 +338,7 @@ export function KpiStrip({
             (cur.requests ?? 0) > 0 && cur.avg_latency_ms != null ? (
               <>
                 {formatCount(cur.avg_latency_ms, locale)}{' '}
-                <span className="text-xs font-normal text-muted-foreground/80">ms</span>
+                <span className="text-xs font-normal text-muted-foreground">ms</span>
               </>
             ) : (
               '—'
