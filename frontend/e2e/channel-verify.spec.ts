@@ -104,6 +104,12 @@ function verifiedEvents() {
     probes_run: 6,
     baseline_tokens: 18,
     baseline_drift: 0,
+    observations: [
+      { probe: null, tokens: 18, response_model: 'claude-sonnet-4-6' },
+      { probe: 'cjk-common', tokens: 35, response_model: 'claude-sonnet-4-6' },
+      { probe: 'arabic', tokens: 39, response_model: 'claude-sonnet-4-6' },
+      { probe: null, tokens: 18, response_model: 'claude-sonnet-4-6' },
+    ],
     latency_ms: 1120,
   }
   const samples = [0, 1, 2].map((index) => ({
@@ -389,6 +395,12 @@ test('模型验真抽屉：支持刷新参考库并实时流式展示三层校�
   const tokCard = drawer.locator('[data-slot="verify-tokenizer-card"]')
   await expect(tokCard).toContainText('与声明一致')
   await expect(tokCard).toContainText('99.4%')
+  await expect(tokCard).toContainText('0.2% (0/6)')
+  await expect(tokCard).toContainText('Anthropic 未公开分词器词表')
+  await tokCard.locator('summary').click()
+  await expect(tokCard).toContainText('对照请求（基线）')
+  await expect(tokCard).toContainText('cjk-common')
+  await expect(tokCard).toContainText('+17')
 
   const fpCard = drawer.locator('[data-slot="verify-fingerprint-card"]')
   await expect(fpCard).toContainText('Claude Sonnet 4.6')
@@ -419,4 +431,127 @@ test('模型验真抽屉：准确标红套壳替换（声明 Claude 但实为 De
   await expect(drawer.locator('[data-slot="verify-tokenizer-card"]')).toContainText('与声明矛盾')
   await expect(drawer.locator('[data-slot="verify-tokenizer-card"]')).toContainText('DeepSeek V3')
   await expect(drawer.locator('[data-slot="verify-fingerprint-card"]')).toContainText('DeepSeek V3.2')
+})
+
+test('模型验真抽屉：长报错 request id 正确换行不溢出相邻卡片，且闭源模型展示未公开提示与估算提示', async ({ page }) => {
+  const longDetail =
+    'HTTP 400: 请求参数有误，请检查输入格式 (request id: 202612070445534842061738268d9d6UX82vcKD)'
+  const protocol = {
+    model_name: {
+      declared_model: 'claude-opus-5-5',
+      upstream_model: 'claude-opus-5-5',
+      response_model: 'claude-opus-5-5',
+      declared_family: 'claude',
+      response_family: 'claude',
+      status: 'pass',
+    },
+    tool_call: {
+      status: 'error',
+      nonce: 'okapi-22af2d03',
+      tool_called: false,
+      nonce_matched: false,
+      arguments_valid_json: false,
+      latency_ms: 310,
+      detail: longDetail,
+    },
+    signature: {
+      status: 'fail',
+      applicable: true,
+      has_thinking_block: true,
+      has_signature: false,
+      latency_ms: 480,
+      detail: 'Thinking block returned without cryptographic signature (stripped or forged).',
+    },
+  }
+  const posterior = {
+    classes: [
+      {
+        id: 'o200k',
+        lab: 'openai',
+        lab_name: 'OpenAI',
+        series: 'o200k_base',
+        series_zh: 'o200k_base',
+        exact: 0.995,
+        related: 0.001,
+        matched: 6,
+        compared: 6,
+        overhead: 12,
+      },
+    ],
+    labs: [{ lab: 'openai', lab_name: 'OpenAI', total: 0.996 }],
+    unknown: 0.005,
+    alien: 0.004,
+    answered: 6,
+  }
+  const tokenizer = {
+    posterior,
+    verdict: {
+      kind: 'exact',
+      top: posterior.classes[0],
+      confidence: 0.995,
+      claim: {
+        expected: [],
+        vendor: 'Anthropic',
+        first_party: true,
+        probability: 0.005,
+        status: 'inconsistent',
+      },
+    },
+    probes_run: 6,
+    baseline_tokens: 12,
+    baseline_drift: 0,
+    observations: [
+      { probe: null, tokens: 12 },
+      { probe: 'cjk-common', tokens: 29 },
+      { probe: null, tokens: 12 },
+    ],
+    latency_ms: 720,
+  }
+  const report = {
+    channel_id: 42,
+    provider: 'anthropic',
+    model: 'claude-opus-5-5',
+    upstream_model: 'claude-opus-5-5',
+    mimic_profile_active: false,
+    verdict: 'mismatch',
+    warnings: [
+      { code: 'tool_call_failed', severity: 'warn', message: longDetail },
+      { code: 'tokenizer_claim_inconsistent', severity: 'error', message: 'Observed o200k_base tokenizer.' },
+    ],
+    protocol,
+    tokenizer,
+    fingerprint: null,
+    elapsed_ms: 1500,
+  }
+  const sseBody = encodeSse([
+    { event: 'protocol_result', data: { type: 'protocol_result', result: protocol } },
+    { event: 'tokenizer_result', data: { type: 'tokenizer_result', result: tokenizer } },
+    { event: 'done', data: { type: 'done', report } },
+  ])
+
+  await setup(page, sseBody)
+  await page.getByRole('button', { name: '更多操作' }).first().click()
+  await page.getByRole('menuitem', { name: '模型验真' }).click()
+
+  const drawer = page.getByRole('dialog')
+  await drawer.getByRole('button', { name: '开始验真' }).click()
+
+  const toolCard = drawer.locator('[data-slot="verify-protocol-tool-call"]')
+  const sigCard = drawer.locator('[data-slot="verify-protocol-signature"]')
+  await expect(toolCard).toContainText('202612070445534842061738268d9d6UX82vcKD')
+
+  const [toolBox, sigBox, toolOverflow, sigOverflow] = await Promise.all([
+    toolCard.boundingBox(),
+    sigCard.boundingBox(),
+    toolCard.evaluate((el) => el.scrollWidth > el.clientWidth + 1),
+    sigCard.evaluate((el) => el.scrollWidth > el.clientWidth + 1),
+  ])
+  expect(toolOverflow).toBe(false)
+  expect(sigOverflow).toBe(false)
+  expect(toolBox).not.toBeNull()
+  expect(sigBox).not.toBeNull()
+  expect(toolBox!.x + toolBox!.width).toBeLessThanOrEqual(sigBox!.x + 1)
+
+  // o200k 与 Anthropic 声明矛盾时给出 tiktoken 中转估算提示
+  await expect(drawer.locator('[data-slot="verify-tokenizer-card"]')).toContainText('tiktoken')
 })

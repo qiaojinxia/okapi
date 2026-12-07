@@ -494,9 +494,9 @@ export function BreakdownView({ tabs, search }: { tabs?: React.ReactNode; search
                     {sortMetric === 'amount' ? (
                       <div className="flex flex-col gap-1.5">
                         <div className="flex items-baseline justify-between gap-2">
-                          {/* 行金额保留四位：单个模型/密钥一周可能只花 $0.0034，两位小数会显示成 $0.00 像免费 */}
+                          {/* 行金额按后台配置的小数位展示；极小非零费用/退款保留微额精度避免误显成 $0.00 */}
                           <span className="font-semibold text-foreground tabular-nums">
-                            {formatMoney(row.amount_micro, locale)}
+                            {formatMoneyAggregate(row.amount_micro, locale, true)}
                           </span>
                           <span className="text-[11px] text-muted-foreground tabular-nums">
                             {formatBp(row.share_bp, locale)}
@@ -512,7 +512,7 @@ export function BreakdownView({ tabs, search }: { tabs?: React.ReactNode; search
                     ) : (
                       <div className="flex flex-col items-start leading-tight">
                         <span className="font-medium tabular-nums">
-                          {formatMoney(row.amount_micro, locale)}
+                          {formatMoneyAggregate(row.amount_micro, locale, true)}
                         </span>
                         <span className="mt-0.5 text-[11px] text-muted-foreground tabular-nums">
                           {formatBp(row.share_bp, locale)}

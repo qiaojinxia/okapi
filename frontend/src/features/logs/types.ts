@@ -1,3 +1,5 @@
+import { formatMoney } from '@/lib/money'
+
 export interface Snapshot {
   input_unit?: string | null
   input_characters?: number | null
@@ -148,7 +150,7 @@ export function cacheReadShare(row: Pick<LogRow, 'usage'>, locale: string): stri
 }
 
 // Six decimal places preserve the ledger's micro-USD precision, including tiny calls.
-export const logMoney = (micro: number, locale: string) => new Intl.NumberFormat(locale, { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 6 }).format(micro / 1_000_000)
+export const logMoney = (micro: number, locale: string) => formatMoney(micro, locale)
 export const duration = (ms: number | null | undefined, locale: string) => ms == null || ms < 0 ? '—' : ms < 1000 ? `${Math.round(ms).toLocaleString(locale)} ms` : `${(ms / 1000).toLocaleString(locale, { maximumFractionDigits: 2 })} s`
 
 // Display-only reference amounts. Never used to charge a request; never read live prices.

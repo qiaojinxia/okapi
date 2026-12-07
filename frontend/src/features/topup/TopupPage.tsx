@@ -43,7 +43,7 @@ export function TopupPage() {
   const { t, i18n } = useTranslation()
   const me = useMe()
   return (
-    <div className="flex min-w-0 max-w-5xl flex-col gap-5">
+    <div className="flex min-w-0 flex-col gap-5">
       <PageHeader
         title={t('portal:topupNav')}
         description={t('portal:topupDesc')}

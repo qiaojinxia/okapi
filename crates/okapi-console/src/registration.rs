@@ -181,11 +181,17 @@ async fn credit(state: &AppState, user_id: i64, micro: i64, payload: Value) {
 /// 邀请制时把邀请码变成必填，有赠送时把"注册即送 $X"写出来（new-api 注册页同有）。
 pub async fn public_policy(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
     let policy = RegistrationPolicy::load(&state).await?;
+    let raw_decimals = state
+        .setting_cached(crate::admin::settings::MONEY_DECIMAL_PLACES_SETTING)
+        .await;
+    let money_decimal_places =
+        crate::admin::settings::parse_money_decimal_places(raw_decimals.as_ref().as_ref());
     Ok(Json(json!({
         "mode": policy.mode,
         "email_verification": policy.email_verification,
         "new_user_credit_micro": policy.new_user_credit_micro.max(0),
         "invitee_credit_micro": policy.invitee_credit_micro.max(0),
+        "money_decimal_places": money_decimal_places,
         // 白名单模式把允许的域名告诉用户（省一次失败）；黑名单不透出，避免给刷号者对照表
         "allowed_domains": if policy.email_domain_mode == DomainMode::Allowlist {
             policy.email_domains

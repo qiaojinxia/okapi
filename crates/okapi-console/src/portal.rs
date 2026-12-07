@@ -100,6 +100,11 @@ pub async fn me(
     } else {
         Vec::new()
     };
+    let raw_decimals = state
+        .setting_cached(crate::admin::settings::MONEY_DECIMAL_PLACES_SETTING)
+        .await;
+    let money_decimal_places =
+        crate::admin::settings::parse_money_decimal_places(raw_decimals.as_ref().as_ref());
     Ok(Json(json!({
         "user_id": key.actor_user_id(),
         "wallet_user_id": key.user_id,
@@ -132,6 +137,7 @@ pub async fn me(
         "subscription_until_unix": if sub_active { sub_until } else { 0 },
         "role": key.role,
         "permissions": permissions,
+        "money_decimal_places": money_decimal_places,
     })))
 }
 

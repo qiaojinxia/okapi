@@ -11,6 +11,27 @@ use okapi_kernel::extract::Path;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+pub const MONEY_DECIMAL_PLACES_SETTING: &str = "money_decimal_places";
+pub const DEFAULT_MONEY_DECIMAL_PLACES: u8 = 2;
+pub const MAX_MONEY_DECIMAL_PLACES: u8 = 6;
+
+#[must_use]
+pub fn valid_money_decimal_places(value: &Value) -> bool {
+    value.is_null()
+        || value
+            .as_u64()
+            .is_some_and(|n| n <= u64::from(MAX_MONEY_DECIMAL_PLACES))
+}
+
+#[must_use]
+pub fn parse_money_decimal_places(value: Option<&Value>) -> u8 {
+    value
+        .and_then(Value::as_u64)
+        .filter(|&n| n <= u64::from(MAX_MONEY_DECIMAL_PLACES))
+        .and_then(|n| u8::try_from(n).ok())
+        .unwrap_or(DEFAULT_MONEY_DECIMAL_PLACES)
+}
+
 #[derive(Deserialize)]
 pub struct SetSettingReq {
     pub key: String,
@@ -91,6 +112,9 @@ pub async fn set_setting(
     }
     if is_pricing_base && okapi_kernel::pricing_loader::valid_base_price(&req.value).is_none() {
         return Err(AppError::bad_request().with_param("pricing_base_per_1m_micro"));
+    }
+    if req.key == MONEY_DECIMAL_PLACES_SETTING && !valid_money_decimal_places(&req.value) {
+        return Err(AppError::bad_request().with_param(MONEY_DECIMAL_PLACES_SETTING));
     }
     let is_timezone = req.key == okapi_store::timezone::SETTING;
     if is_timezone {
@@ -249,4 +273,38 @@ pub async fn smtp_test(
     )
     .await;
     Ok(Json(json!({ "ok": true })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn money_decimal_places_validation_and_parsing_enforces_range_0_to_6() {
+        assert!(valid_money_decimal_places(&Value::Null));
+        for n in 0..=6 {
+            assert!(valid_money_decimal_places(&json!(n)));
+            assert_eq!(parse_money_decimal_places(Some(&json!(n))), n);
+        }
+        for bad in [
+            json!(-1),
+            json!(7),
+            json!(2.5),
+            json!("2"),
+            json!(true),
+            json!({}),
+        ] {
+            assert!(!valid_money_decimal_places(&bad), "should reject {bad}");
+            assert_eq!(
+                parse_money_decimal_places(Some(&bad)),
+                DEFAULT_MONEY_DECIMAL_PLACES
+            );
+        }
+        assert_eq!(parse_money_decimal_places(None), DEFAULT_MONEY_DECIMAL_PLACES);
+        assert_eq!(
+            parse_money_decimal_places(Some(&Value::Null)),
+            DEFAULT_MONEY_DECIMAL_PLACES
+        );
+    }
 }

@@ -1,11 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link } from '@tanstack/react-router'
 import dayjs from 'dayjs'
-import { ArrowRight, CalendarClock, Check, RefreshCw, Ticket } from 'lucide-react'
+import { ArrowRight, CalendarClock, Check, RefreshCw, Sparkles, Ticket } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { PageHeader } from '@/components/ui/page'
 import { Segmented } from '@/components/ui/segmented'
@@ -109,7 +110,7 @@ export function PortalPlansPage() {
   })
 
   return (
-    <div className="flex min-w-0 max-w-5xl flex-col gap-5">
+    <div className="flex min-w-0 flex-col gap-5">
       <PageHeader
         title={t('portal:plansNav')}
         description={t('portal:plansDesc')}
@@ -145,8 +146,24 @@ export function PortalPlansPage() {
         <TableSkeleton rows={3} cols={3} />
       ) : plans.data.data.length === 0 ? (
         <EmptyState hint={t('portal:plansEmpty')} />
+      ) : plans.data.data.length === 1 ? (
+        <div className="grid items-stretch gap-5 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
+          <PlanCard
+            plan={plans.data.data[0]}
+            current={current}
+            busy={checkout.isPending && checkout.variables === plans.data.data[0].plan_code}
+            onBuy={() => checkout.mutate(plans.data.data[0].plan_code)}
+            locale={locale}
+          />
+          <PlanGuideCard />
+        </div>
       ) : (
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+        <div
+          className={cn(
+            'grid gap-5',
+            plans.data.data.length === 2 ? 'md:grid-cols-2' : 'md:grid-cols-2 xl:grid-cols-3',
+          )}
+        >
           {plans.data.data.map((p) => (
             <PlanCard
               key={p.plan_code}
@@ -160,6 +177,38 @@ export function PortalPlansPage() {
         </div>
       )}
     </div>
+  )
+}
+
+function PlanGuideCard() {
+  const { t } = useTranslation()
+  const items = [
+    { n: 1, title: t('portal:planGuideItem1Title'), desc: t('portal:planGuideItem1Desc') },
+    { n: 2, title: t('portal:planGuideItem2Title'), desc: t('portal:planGuideItem2Desc') },
+    { n: 3, title: t('portal:planGuideItem3Title'), desc: t('portal:planGuideItem3Desc') },
+  ]
+  return (
+    <Card className="min-w-0 border-border/80 bg-muted/25 shadow-none">
+      <CardHeader className="pb-3">
+        <CardTitle className="flex items-center gap-2">
+          <Sparkles className="h-4 w-4 text-primary" />
+          {t('portal:planGuideTitle')}
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-3.5 pt-1">
+        {items.map((item) => (
+          <div key={item.n} className="flex items-start gap-3">
+            <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-primary/25 bg-primary/10 text-xs font-semibold text-primary tabular-nums">
+              {item.n}
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-medium text-foreground">{item.title}</p>
+              <p className="mt-0.5 text-xs leading-5 text-muted-foreground">{item.desc}</p>
+            </div>
+          </div>
+        ))}
+      </CardContent>
+    </Card>
   )
 }
 
@@ -184,10 +233,11 @@ function CurrentSubscription({
   return (
     <Card>
       <CardHeader className={cn('flex flex-row items-center justify-between gap-3', sub !== null && 'border-b border-border/60 pb-4', sub === null && 'py-4')}>
-        <div className="flex flex-col gap-1">
-          <CardTitle className="flex items-center gap-2">
+        <div className="flex min-w-0 flex-col gap-1">
+          <CardTitle className="flex flex-wrap items-center gap-2">
             <CalendarClock className="h-4 w-4 text-primary" />
             {t('portal:subCurrentTitle')}
+            {sub === null && <Badge variant="muted">{t('portal:subInactiveTag')}</Badge>}
           </CardTitle>
           {sub === null && <CardDescription>{t('portal:subNone')}</CardDescription>}
         </div>
@@ -326,7 +376,7 @@ function PlanCard({
               </span>
             )}
           </span>
-          {plan.purchasable && (
+          {plan.purchasable ? (
             <Button
               size="sm"
               variant={isCurrent ? 'outline' : 'default'}
@@ -338,6 +388,11 @@ function PlanCard({
               {isCurrent ? t('portal:planRenew') : t('portal:planBuy')}
               <ArrowRight className="h-4 w-4" />
             </Button>
+          ) : (
+            <Link to="/portal/topup" className={buttonVariants({ variant: 'outline', size: 'sm' })}>
+              <Ticket className="h-3.5 w-3.5" />
+              {t('portal:planRedeemLink')}
+            </Link>
           )}
         </div>
         {blocked && plan.purchasable && (

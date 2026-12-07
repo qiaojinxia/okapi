@@ -1,8 +1,8 @@
 import { useQuery } from '@tanstack/react-query'
-import { createFileRoute } from '@tanstack/react-router'
-import { Coins, Link2, Users } from 'lucide-react'
+import { Link, createFileRoute } from '@tanstack/react-router'
+import { ArrowUpRight, Coins, Gift, Link2, Sparkles, Users } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { CopyButton, useCopy } from '@/components/ui/copy-button'
 import { ErrorState } from '@/components/ui/state'
@@ -24,8 +24,7 @@ interface AffInfo {
   reward_sum_micro: number
 }
 
-/// 邀请返利：链接放在最显眼的位置（这页唯一的动作就是"把链接发出去"），
-/// 邀请人数与累计返利两张数字卡在右侧作反馈。
+/// 邀请返利：全宽三栏概览指标 + 下方左链右说明，铺满主画布不留右侧空白带。
 function AffPage() {
   const { t, i18n } = useTranslation()
   const locale = i18n.language
@@ -37,14 +36,52 @@ function AffPage() {
 
   const link = aff.data ? `${window.location.origin}/?aff=${aff.data.aff_code}` : ''
 
+  const steps = [
+    { n: 1, title: t('portal:affHowStep1Title'), desc: t('portal:affHowStep1Desc') },
+    { n: 2, title: t('portal:affHowStep2Title'), desc: t('portal:affHowStep2Desc') },
+    { n: 3, title: t('portal:affHowStep3Title'), desc: t('portal:affHowStep3Desc') },
+  ]
+
   return (
-    <div className="flex min-w-0 max-w-5xl flex-col gap-5">
-      <PageHeader title={t('portal:affTitle')} description={t('portal:affHint')} />
+    <div className="flex min-w-0 flex-col gap-5">
+      <PageHeader
+        title={t('portal:affTitle')}
+        description={t('portal:affHint')}
+        action={
+          <Link to="/portal/ledger" className={buttonVariants({ variant: 'outline' })}>
+            {t('portal:affSeeLedger')}
+            <ArrowUpRight className="h-4 w-4" />
+          </Link>
+        }
+      />
 
       {aff.isError && <ErrorState message={describeError(aff.error)} onRetry={() => void aff.refetch()} />}
 
-      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
-        <Card>
+      <div className="grid gap-4 sm:grid-cols-3">
+        <Stat
+          icon={Users}
+          label={t('portal:affInvitees')}
+          loading={aff.isPending}
+          value={aff.data?.invitees ?? 0}
+        />
+        <Stat
+          icon={Coins}
+          label={t('portal:affReward')}
+          loading={aff.isPending}
+          value={formatMoney(aff.data?.reward_sum_micro ?? 0, locale)}
+          tone={(aff.data?.reward_sum_micro ?? 0) > 0 ? 'good' : 'default'}
+        />
+        <Stat
+          icon={Gift}
+          label={t('portal:affCodeLabel')}
+          loading={aff.isPending}
+          value={aff.data ? <span className="font-mono text-xl">{aff.data.aff_code}</span> : '—'}
+          sub={t('portal:affCodeCardHint')}
+        />
+      </div>
+
+      <div className="grid items-stretch gap-5 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
+        <Card className="flex min-w-0 flex-col">
           <CardHeader className="border-b border-border/60 pb-4">
             <CardTitle className="flex items-center gap-2">
               <Link2 className="h-4 w-4 text-primary" />
@@ -52,50 +89,58 @@ function AffPage() {
             </CardTitle>
             <CardDescription>{t('portal:affLinkHint')}</CardDescription>
           </CardHeader>
-          <CardContent className="flex flex-col gap-4 pt-5">
+          <CardContent className="flex flex-1 flex-col justify-between gap-5 pt-5">
             {aff.isPending ? (
-              <>
+              <div className="flex flex-col gap-4">
                 <Skeleton className="h-11 w-full" />
                 <Skeleton className="h-9 w-40" />
-              </>
+              </div>
             ) : aff.data ? (
               <>
-                <div className="flex items-center gap-2 rounded-lg border border-border/80 bg-muted/35 px-3.5 py-2.5">
-                  <code className="min-w-0 flex-1 font-mono text-xs break-all">{link}</code>
+                <div className="flex items-center gap-2 rounded-xl border border-border/80 bg-muted/35 px-4 py-3">
+                  <code className="min-w-0 flex-1 font-mono text-xs break-all sm:text-sm">{link}</code>
                   <CopyButton value={link} label={t('portal:affCopyLink')} />
                 </div>
-                <div className="flex flex-wrap items-center gap-3">
-                  <Button onClick={() => void copy(link)}>
-                    <Link2 className="h-4 w-4" />
-                    {t('portal:affCopyLink')}
-                  </Button>
-                  <span className="text-xs text-muted-foreground">
-                    {t('portal:affCodeLabel')}{' '}
-                    <code className="rounded-md border border-border/60 bg-muted/60 px-2 py-0.5 font-mono text-foreground">
-                      {aff.data.aff_code}
-                    </code>
-                  </span>
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/60 pt-4">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <Button onClick={() => void copy(link)}>
+                      <Link2 className="h-4 w-4" />
+                      {t('portal:affCopyLink')}
+                    </Button>
+                    <span className="text-xs text-muted-foreground">
+                      {t('portal:affCodeLabel')}{' '}
+                      <code className="rounded-md border border-border/60 bg-muted/60 px-2 py-0.5 font-mono text-foreground">
+                        {aff.data.aff_code}
+                      </code>
+                    </span>
+                  </div>
                 </div>
               </>
             ) : null}
           </CardContent>
         </Card>
 
-        <div className="grid grid-cols-2 gap-3 self-start lg:grid-cols-1">
-          <Stat
-            icon={Users}
-            label={t('portal:affInvitees')}
-            loading={aff.isPending}
-            value={aff.data?.invitees ?? 0}
-          />
-          <Stat
-            icon={Coins}
-            label={t('portal:affReward')}
-            loading={aff.isPending}
-            value={formatMoney(aff.data?.reward_sum_micro ?? 0, locale)}
-            tone={(aff.data?.reward_sum_micro ?? 0) > 0 ? 'good' : 'default'}
-          />
-        </div>
+        <Card className="min-w-0 border-border/80 bg-muted/25 shadow-none">
+          <CardHeader className="pb-3">
+            <CardTitle className="flex items-center gap-2">
+              <Sparkles className="h-4 w-4 text-primary" />
+              {t('portal:affHowTitle')}
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-3.5 pt-1">
+            {steps.map((step) => (
+              <div key={step.n} className="flex items-start gap-3">
+                <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-primary/25 bg-primary/10 text-xs font-semibold text-primary tabular-nums">
+                  {step.n}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-medium text-foreground">{step.title}</p>
+                  <p className="mt-0.5 text-xs leading-5 text-muted-foreground">{step.desc}</p>
+                </div>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
       </div>
     </div>
   )

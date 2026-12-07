@@ -173,7 +173,7 @@ test('a capped channel shows used against cap in its list row and in the drawer,
   await summary.click()
   await expect(drawer.locator('#channel-limit-cost')).toHaveValue('5')
   await expect(drawer.locator('#channel-cost-period')).toHaveValue('month')
-  await expect(drawer.locator('[data-slot="channel-cost-used"]')).toHaveText('该周期已记录 US$1.2346')
+  await expect(drawer.locator('[data-slot="channel-cost-used"]')).toHaveText('该周期已记录 US$1.23')
   await expect(drawer.locator('[data-slot="channel-tokens-used"]')).toHaveText('该周期已记录 456 Token')
   // 换个周期预览：按新周期重新查
   await drawer.locator('#channel-cost-period').selectOption('day')
@@ -207,7 +207,7 @@ test('the row menu opens a channel straight at its usage caps, already expanded'
   await expect(drawer.locator('#channel-quota-limits')).toHaveAttribute('open', '')
   await expect(drawer.locator('#channel-limit-cost')).toBeVisible()
   // 展开着进来，已记录的用量跟着查出来
-  await expect(drawer.locator('[data-slot="channel-cost-used"]')).toHaveText('该周期已记录 US$1.2346')
+  await expect(drawer.locator('[data-slot="channel-cost-used"]')).toHaveText('该周期已记录 US$1.23')
   await drawer.getByRole('button', { name: '取消', exact: true }).click()
   // 普通的「编辑」照旧从接入信息开始，额度上限是折着的
   await row.getByRole('button', { name: '编辑', exact: true }).click()

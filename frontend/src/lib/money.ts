@@ -2,6 +2,63 @@
 // quota 视图 = USD × 500_000（仅展示层，DESIGN §3）。组件禁手写换算。
 
 const QUOTA_PER_USD = 500_000
+const DECIMAL_STORAGE_KEY = 'okapi.moneyDecimalPlaces'
+
+export const DEFAULT_MONEY_DECIMAL_PLACES = 2
+export const MIN_MONEY_DECIMAL_PLACES = 0
+export const MAX_MONEY_DECIMAL_PLACES = 6
+
+export function normalizeMoneyDecimalPlaces(value: unknown): number {
+  if (
+    typeof value === 'number' &&
+    Number.isInteger(value) &&
+    value >= MIN_MONEY_DECIMAL_PLACES &&
+    value <= MAX_MONEY_DECIMAL_PLACES
+  ) {
+    return value
+  }
+  return DEFAULT_MONEY_DECIMAL_PLACES
+}
+
+function readStoredDecimalPlaces(): number {
+  try {
+    if (typeof localStorage === 'undefined') return DEFAULT_MONEY_DECIMAL_PLACES
+    const raw = localStorage.getItem(DECIMAL_STORAGE_KEY)
+    if (raw === null) return DEFAULT_MONEY_DECIMAL_PLACES
+    const parsed = Number(raw)
+    return normalizeMoneyDecimalPlaces(parsed)
+  } catch {
+    return DEFAULT_MONEY_DECIMAL_PLACES
+  }
+}
+
+let moneyDecimalPlaces = readStoredDecimalPlaces()
+const decimalListeners = new Set<() => void>()
+
+export function getMoneyDecimalPlaces(): number {
+  return moneyDecimalPlaces
+}
+
+export function setMoneyDecimalPlaces(value: unknown): void {
+  const next = normalizeMoneyDecimalPlaces(value)
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(DECIMAL_STORAGE_KEY, String(next))
+    }
+  } catch {
+    // ignore storage errors in restricted environments
+  }
+  if (next === moneyDecimalPlaces) return
+  moneyDecimalPlaces = next
+  for (const listener of decimalListeners) listener()
+}
+
+export function subscribeMoneyDecimalPlaces(listener: () => void): () => void {
+  decimalListeners.add(listener)
+  return () => {
+    decimalListeners.delete(listener)
+  }
+}
 
 /// 界面上按 USD 填的金额 → micro-USD 整数（后端一律 micro 整数）。只认十进制写法、最多 6 位小数，
 /// `signed` 时允许负号；`1e3`、`abc`、`1.0000001`、超出安全整数都返回 null，表单据此禁用提交。
@@ -15,25 +72,33 @@ export function usdToMicro(text: string, { signed = false } = {}): number | null
   return match[1] === '-' && micro !== 0 ? -micro : micro
 }
 
-export function formatMoney(micro: number, locale: string): string {
+export function formatMoney(micro: number, locale: string, decimals = moneyDecimalPlaces): string {
   const usd = micro / 1_000_000
+  const d = normalizeMoneyDecimalPlaces(decimals)
   return new Intl.NumberFormat(locale, {
     style: 'currency',
     currency: 'USD',
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 4,
+    minimumFractionDigits: Math.min(2, d),
+    maximumFractionDigits: d,
   }).format(usd)
 }
 
 /// 上游余额（IMPLEMENTATION §11.33）：不是站内账，货币随上游（DeepSeek / Moonshot 为 CNY），
 /// 后端给的是该货币的 micro 整数。与 formatMoney 分开，站内金额永远是 USD。
-export function formatUpstreamBalance(micro: number, currency: string, locale: string, narrowSymbol = false): string {
+export function formatUpstreamBalance(
+  micro: number,
+  currency: string,
+  locale: string,
+  narrowSymbol = false,
+  decimals = moneyDecimalPlaces,
+): string {
+  const d = normalizeMoneyDecimalPlaces(decimals)
   return new Intl.NumberFormat(locale, {
     style: 'currency',
     currency,
     currencyDisplay: narrowSymbol ? 'narrowSymbol' : 'symbol',
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
+    minimumFractionDigits: Math.min(2, d),
+    maximumFractionDigits: d,
   }).format(micro / 1_000_000)
 }
 
@@ -49,18 +114,27 @@ export function formatUnitPrice(micro: number | null, locale: string): string {
 
 /// 聚合金额（KPI / 报表合计）。
 ///
-/// 与 formatMoney 分开是刻意的：单笔调用可能只花 $0.0012，两位小数会显示成
-/// $0.00 像是免费，故 formatMoney 保留四位；而站点级合计带四位小数（$485.4252）
-/// 只是噪音，且金额大到百万时需要紧凑记法才不撑破卡片。
-export function formatMoneyAggregate(micro: number, locale: string, preserveSmallAmounts = false, narrowSymbol = false): string {
+/// 遵循后台配置的 `money_decimal_places`（默认 2 位）；金额大到百万时切紧凑记法避免撑破卡片；
+/// `preserveSmallAmounts` 为真时，对绝对值小于当前最小显示单位的非零微额保留最多 6 位小数，避免报表里把微小退款/费用误显成 $0.00。
+export function formatMoneyAggregate(
+  micro: number,
+  locale: string,
+  preserveSmallAmounts = false,
+  narrowSymbol = false,
+  decimals = moneyDecimalPlaces,
+): string {
   const usd = micro / 1_000_000
+  const d = normalizeMoneyDecimalPlaces(decimals)
+  const compact = Math.abs(usd) >= 1_000_000
+  const threshold = 10 ** -d
+  const tiny = preserveSmallAmounts && Math.abs(usd) > 0 && Math.abs(usd) < threshold
   return new Intl.NumberFormat(locale, {
     style: 'currency',
     currency: 'USD',
     currencyDisplay: narrowSymbol ? 'narrowSymbol' : 'symbol',
-    notation: Math.abs(usd) >= 1_000_000 ? 'compact' : 'standard',
-    minimumFractionDigits: Math.abs(usd) >= 1_000_000 ? 0 : 2,
-    maximumFractionDigits: preserveSmallAmounts && Math.abs(usd) > 0 && Math.abs(usd) < 0.01 ? 6 : 2,
+    notation: compact ? 'compact' : 'standard',
+    minimumFractionDigits: compact ? 0 : Math.min(2, d),
+    maximumFractionDigits: compact ? Math.min(2, d) : tiny ? Math.max(d, 6) : d,
   }).format(usd)
 }
 

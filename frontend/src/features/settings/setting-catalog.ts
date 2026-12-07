@@ -8,10 +8,10 @@ export interface SettingRow {
 }
 
 /// 系统设置页的页签，顺序即显示顺序（高级设置固定在最后）；也是 `/admin/settings?tab=` 的合法值。
-export const SETTINGS_TABS = ['registration', 'notice', 'notify', 'smtp', 'privacy', 'timezone', 'ai', 'egress', 'values'] as const
+export const SETTINGS_TABS = ['registration', 'notice', 'notify', 'smtp', 'privacy', 'timezone', 'display', 'ai', 'egress', 'values'] as const
 export type SettingsTab = (typeof SETTINGS_TABS)[number]
 /// 有专用表单的页签：高级设置里对应的键给「前往设置」而不是通用编辑器。
-export type SettingsSection = 'registration' | 'notice' | 'notify' | 'smtp' | 'privacy' | 'timezone' | 'egress'
+export type SettingsSection = 'registration' | 'notice' | 'notify' | 'smtp' | 'privacy' | 'timezone' | 'display' | 'egress'
 export type SettingEditor = 'auto' | 'number' | 'price' | 'percent' | 'epay' | 'stripe' | 'limits' | 'ssrf' | 'oauth' | 'oauth_refresh'
 export type SettingGroup = 'payment' | 'identity' | 'traffic' | 'security' | 'other'
 
@@ -58,6 +58,7 @@ const CATALOG: Record<string, SettingMeta> = {
   record_ip_log: { label: 'admin:recordIpLog', description: 'admin:recordIpLogHint', group: 'security', editor: 'auto', section: 'privacy' },
   conversation_archive: { label: 'admin:archiveTitle', description: 'admin:archiveDesc', group: 'security', editor: 'auto', section: 'privacy' },
   reporting_timezone: { label: 'analytics:tzTitle', description: 'analytics:tzDesc', group: 'other', editor: 'auto', section: 'timezone' },
+  money_decimal_places: { label: 'admin:moneyDecimalsTitle', description: 'admin:moneyDecimalsDesc', group: 'other', editor: 'number', section: 'display' },
 }
 
 export function settingMeta(key: string): SettingMeta {

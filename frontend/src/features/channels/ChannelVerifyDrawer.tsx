@@ -33,6 +33,7 @@ import {
   type ProtocolCheckResult,
   type TokenizerPosterior,
   type TokenizerReport,
+  type TokenizerVerdict,
   type VerifyCheckSelection,
   type VerifyEvent,
   type VerifyReport,
@@ -131,6 +132,7 @@ export function ChannelVerifyDrawer({ channel, onClose }: { channel: ChannelRow;
     probesRun: number
     maxProbes: number
     posterior: TokenizerPosterior
+    verdict: TokenizerVerdict | null
   } | null>(null)
   const [tokenizer, setTokenizer] = useState<TokenizerReport | null>(null)
   const [samples, setSamples] = useState<ChallengeSampleSummary[]>([])
@@ -183,6 +185,7 @@ export function ChannelVerifyDrawer({ channel, onClose }: { channel: ChannelRow;
           probesRun: ev.probes_run,
           maxProbes: ev.max_probes,
           posterior: ev.posterior,
+          verdict: ev.verdict ?? null,
         })
         setStageNote(`${t('admin:channelVerifyStage_tokenizer')} (${ev.probes_run}/${ev.max_probes})`)
         break
@@ -375,7 +378,7 @@ export function ChannelVerifyDrawer({ channel, onClose }: { channel: ChannelRow;
           <div className="grid gap-2.5 sm:grid-cols-3">
             <label
               className={cn(
-                'flex flex-col gap-1 rounded-xl border p-3 transition-colors',
+                'flex min-w-0 flex-col gap-1 rounded-xl border p-3 transition-colors',
                 checks.protocol
                   ? 'border-primary/40 bg-primary/[0.04]'
                   : 'border-border/75 bg-card/70',
@@ -391,7 +394,7 @@ export function ChannelVerifyDrawer({ channel, onClose }: { channel: ChannelRow;
             </label>
             <label
               className={cn(
-                'flex flex-col gap-1 rounded-xl border p-3 transition-colors',
+                'flex min-w-0 flex-col gap-1 rounded-xl border p-3 transition-colors',
                 checks.tokenizer
                   ? 'border-primary/40 bg-primary/[0.04]'
                   : 'border-border/75 bg-card/70',
@@ -407,7 +410,7 @@ export function ChannelVerifyDrawer({ channel, onClose }: { channel: ChannelRow;
             </label>
             <label
               className={cn(
-                'flex flex-col gap-1 rounded-xl border p-3 transition-colors',
+                'flex min-w-0 flex-col gap-1 rounded-xl border p-3 transition-colors',
                 checks.fingerprint
                   ? 'border-primary/40 bg-primary/[0.04]'
                   : 'border-border/75 bg-card/70',
@@ -433,7 +436,7 @@ export function ChannelVerifyDrawer({ channel, onClose }: { channel: ChannelRow;
             className="flex items-center gap-2.5 rounded-xl border border-info/35 bg-info/[0.07] px-4 py-3 text-sm"
           >
             <Loader2 className="h-4 w-4 shrink-0 animate-spin text-info" />
-            <span className="font-medium text-foreground">
+            <span className="min-w-0 font-medium text-foreground [overflow-wrap:anywhere]">
               {stageNote ?? t('admin:channelVerifyRunning')}
             </span>
           </div>
@@ -445,7 +448,7 @@ export function ChannelVerifyDrawer({ channel, onClose }: { channel: ChannelRow;
             className="flex items-start gap-2.5 rounded-xl border border-destructive/40 bg-destructive/[0.07] px-4 py-3 text-sm text-destructive"
           >
             <ShieldX className="mt-0.5 h-4 w-4 shrink-0" />
-            <span>{streamError}</span>
+            <span className="min-w-0 break-words [overflow-wrap:anywhere]">{streamError}</span>
           </div>
         )}
 
@@ -454,7 +457,7 @@ export function ChannelVerifyDrawer({ channel, onClose }: { channel: ChannelRow;
         {mimicActive && report === null && (
           <div className="flex items-start gap-2 rounded-xl border border-info/30 bg-info/[0.06] px-3.5 py-2.5 text-xs text-muted-foreground">
             <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-info" />
-            <span>{t('admin:channelVerifyMimicNotice')}</span>
+            <span className="min-w-0">{t('admin:channelVerifyMimicNotice')}</span>
           </div>
         )}
 
@@ -463,7 +466,7 @@ export function ChannelVerifyDrawer({ channel, onClose }: { channel: ChannelRow;
             {stageErrors.map((e, i) => (
               <div key={`${e.stage}-${i}`} className="flex items-start gap-2 text-warning">
                 <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                <span>
+                <span className="min-w-0 break-words [overflow-wrap:anywhere]">
                   <strong>{t(`admin:channelVerifyStage_${e.stage}`, { defaultValue: e.stage })}:</strong>{' '}
                   {e.message}
                 </span>
@@ -490,6 +493,7 @@ export function ChannelVerifyDrawer({ channel, onClose }: { channel: ChannelRow;
             posterior={activePosterior}
             report={tokenizer}
             liveProgress={tokenizerLive ? { run: tokenizerLive.probesRun, max: tokenizerLive.maxProbes } : null}
+            liveVerdict={tokenizerLive?.verdict ?? null}
             isZh={isZh}
           />
         )}
@@ -540,7 +544,7 @@ function VerdictBanner({ report }: { report: VerifyReport }) {
               ) : (
                 <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-info" />
               )}
-              <span className="leading-5 text-foreground/90">
+              <span className="min-w-0 leading-5 text-foreground/90 break-words [overflow-wrap:anywhere]">
                 {t(`admin:channelVerifyWarn_${w.code}`, { defaultValue: w.message })}
                 {w.code !== 'mimic_profile_active' && w.code !== 'declared_model_not_in_bank' && (
                   <span className="ml-1.5 text-muted-foreground">({w.message})</span>
@@ -568,19 +572,22 @@ function ProtocolCard({ protocol }: { protocol: ProtocolCheckResult }) {
 
       <div className="grid gap-2.5 sm:grid-cols-3">
         {/* 返回模型名 */}
-        <div className="flex flex-col gap-1.5 rounded-xl border border-border/70 bg-muted/20 p-3">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-muted-foreground">
+        <div
+          data-slot="verify-protocol-model"
+          className="flex min-w-0 flex-col gap-1.5 rounded-xl border border-border/70 bg-muted/20 p-3"
+        >
+          <div className="flex min-w-0 items-center justify-between gap-2">
+            <span className="min-w-0 truncate text-xs font-medium text-muted-foreground">
               {t('admin:channelVerifyModelName')}
             </span>
-            <Badge variant={statusVariant(protocol.model_name.status)} dot>
+            <Badge variant={statusVariant(protocol.model_name.status)} dot className="shrink-0">
               {t(`admin:channelVerifyStatus_${protocol.model_name.status}`)}
             </Badge>
           </div>
-          <div className="font-mono text-xs font-medium break-all text-foreground">
+          <div className="font-mono text-xs font-medium break-words text-foreground [overflow-wrap:anywhere]">
             {protocol.model_name.response_model ?? '—'}
           </div>
-          <div className="text-[11px] text-muted-foreground">
+          <div className="text-[11px] leading-relaxed text-muted-foreground break-words [overflow-wrap:anywhere]">
             {protocol.model_name.declared_family && protocol.model_name.response_family
               ? `${protocol.model_name.declared_family} ↔ ${protocol.model_name.response_family}`
               : protocol.model_name.detail ?? protocol.model_name.upstream_model}
@@ -588,19 +595,22 @@ function ProtocolCard({ protocol }: { protocol: ProtocolCheckResult }) {
         </div>
 
         {/* Tool Calling Nonce */}
-        <div className="flex flex-col gap-1.5 rounded-xl border border-border/70 bg-muted/20 p-3">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-muted-foreground">
+        <div
+          data-slot="verify-protocol-tool-call"
+          className="flex min-w-0 flex-col gap-1.5 rounded-xl border border-border/70 bg-muted/20 p-3"
+        >
+          <div className="flex min-w-0 items-center justify-between gap-2">
+            <span className="min-w-0 truncate text-xs font-medium text-muted-foreground">
               {t('admin:channelVerifyToolCall')}
             </span>
-            <Badge variant={statusVariant(protocol.tool_call.status)} dot>
+            <Badge variant={statusVariant(protocol.tool_call.status)} dot className="shrink-0">
               {t(`admin:channelVerifyStatus_${protocol.tool_call.status}`)}
             </Badge>
           </div>
-          <div className="font-mono text-xs text-foreground tabular-nums">
+          <div className="font-mono text-xs text-foreground tabular-nums break-words [overflow-wrap:anywhere]">
             {protocol.tool_call.nonce}
           </div>
-          <div className="text-[11px] text-muted-foreground tabular-nums">
+          <div className="text-[11px] leading-relaxed text-muted-foreground tabular-nums break-words [overflow-wrap:anywhere]">
             {protocol.tool_call.detail
               ? protocol.tool_call.detail
               : t('admin:channelVerifyToolCallOk', { ms: protocol.tool_call.latency_ms })}
@@ -608,16 +618,19 @@ function ProtocolCard({ protocol }: { protocol: ProtocolCheckResult }) {
         </div>
 
         {/* Anthropic Thinking Signature */}
-        <div className="flex flex-col gap-1.5 rounded-xl border border-border/70 bg-muted/20 p-3">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-muted-foreground">
+        <div
+          data-slot="verify-protocol-signature"
+          className="flex min-w-0 flex-col gap-1.5 rounded-xl border border-border/70 bg-muted/20 p-3"
+        >
+          <div className="flex min-w-0 items-center justify-between gap-2">
+            <span className="min-w-0 truncate text-xs font-medium text-muted-foreground">
               {t('admin:channelVerifySignature')}
             </span>
-            <Badge variant={statusVariant(protocol.signature.status)} dot>
+            <Badge variant={statusVariant(protocol.signature.status)} dot className="shrink-0">
               {t(`admin:channelVerifyStatus_${protocol.signature.status}`)}
             </Badge>
           </div>
-          <div className="font-mono text-xs text-foreground tabular-nums">
+          <div className="font-mono text-xs text-foreground tabular-nums break-words [overflow-wrap:anywhere]">
             {protocol.signature.has_signature
               ? t('admin:channelVerifySignatureBytes', {
                   bytes: protocol.signature.signature_len ?? 0,
@@ -627,7 +640,7 @@ function ProtocolCard({ protocol }: { protocol: ProtocolCheckResult }) {
                 ? t('admin:channelVerifySignatureAbsent')
                 : t('admin:channelVerifyNotApplicable')}
           </div>
-          <div className="text-[11px] text-muted-foreground tabular-nums">
+          <div className="text-[11px] leading-relaxed text-muted-foreground tabular-nums break-words [overflow-wrap:anywhere]">
             {protocol.signature.detail
               ? protocol.signature.detail
               : protocol.signature.latency_ms > 0
@@ -640,19 +653,32 @@ function ProtocolCard({ protocol }: { protocol: ProtocolCheckResult }) {
   )
 }
 
+const ESTIMATED_USAGE_CLASSES = new Set(['o200k', 'cl100k'])
+
 function TokenizerCard({
   posterior,
   report,
   liveProgress,
+  liveVerdict,
   isZh,
 }: {
   posterior: TokenizerPosterior
   report: TokenizerReport | null
   liveProgress: { run: number; max: number } | null
+  liveVerdict: TokenizerVerdict | null
   isZh: boolean
 }) {
   const { t } = useTranslation()
   const topClasses = posterior.classes.slice(0, 4)
+  const activeVerdict = report?.verdict ?? liveVerdict
+  const activeClaim = activeVerdict?.claim ?? null
+  const expectsUnpublished = activeClaim !== null && activeClaim.expected.length === 0
+  const isEstimatedRelayHint =
+    report !== null &&
+    report.verdict.claim?.status === 'inconsistent' &&
+    report.verdict.kind === 'exact' &&
+    ESTIMATED_USAGE_CLASSES.has(report.verdict.top.id)
+  const observations = report?.observations ?? []
 
   return (
     <section
@@ -660,8 +686,8 @@ function TokenizerCard({
       className="flex flex-col gap-3 rounded-[0.875rem] border border-border/80 bg-card p-4 shadow-xs"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <Binary className="h-4 w-4 text-primary" />
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <Binary className="h-4 w-4 shrink-0 text-primary" />
           <h3 className="text-[13.5px] font-semibold">{t('admin:channelVerifyCheckTokenizer')}</h3>
           {liveProgress !== null && (
             <Badge variant="info" dot>
@@ -689,22 +715,29 @@ function TokenizerCard({
         )}
       </div>
 
-      {report !== null && (
+      {activeVerdict !== null && (
         <div className="flex flex-wrap items-center gap-2 rounded-lg bg-muted/35 px-3 py-2 text-xs">
           <span className="font-semibold text-foreground">
-            {report.verdict.kind === 'unknown'
+            {activeVerdict.kind === 'unknown'
               ? t('admin:channelVerifyTokenizerProprietary')
-              : `${report.verdict.top.lab_name} · ${isZh ? report.verdict.top.series_zh : report.verdict.top.series}`}
+              : `${activeVerdict.top.lab_name} · ${isZh ? activeVerdict.top.series_zh : activeVerdict.top.series}`}
           </span>
           <Badge variant="outline" className="font-mono">
-            {t(`admin:channelVerifyTokenizerKind_${report.verdict.kind}`)} · {pct(report.verdict.confidence)}
+            {t(`admin:channelVerifyTokenizerKind_${activeVerdict.kind}`)} · {pct(activeVerdict.confidence)}
           </Badge>
-          {report.verdict.claim && (
+          {activeClaim !== null && (
             <span className="text-muted-foreground">
-              {t('admin:channelVerifyClaimVendor', {
-                vendor: report.verdict.claim.vendor,
-                prob: pct(report.verdict.claim.probability),
-              })}
+              {report === null
+                ? t('admin:channelVerifyClaimProvisional', { vendor: activeClaim.vendor })
+                : expectsUnpublished && activeClaim.status === 'consistent'
+                  ? t('admin:channelVerifyClaimUnpublishedConsistent', {
+                      vendor: activeClaim.vendor,
+                      prob: pct(activeClaim.probability),
+                    })
+                  : t('admin:channelVerifyClaimVendor', {
+                      vendor: activeClaim.vendor,
+                      prob: pct(activeClaim.probability),
+                    })}
             </span>
           )}
         </div>
@@ -712,11 +745,12 @@ function TokenizerCard({
 
       <div className="flex flex-col gap-2">
         {topClasses.map((cls) => {
-          const share = Math.min(1, Math.max(0, cls.exact + cls.related))
+          // 对齐原项目 Ikaleio/lm-detector：候选条仅展示 exact 后验概率，避免将 related 与下方 Unknown 重复计入
+          const share = Math.min(1, Math.max(0, cls.exact))
           return (
-            <div key={cls.id} className="flex flex-col gap-1">
-              <div className="flex items-center justify-between gap-2 text-xs">
-                <span className="truncate font-medium text-foreground">
+            <div key={cls.id} className="flex min-w-0 flex-col gap-1">
+              <div className="flex min-w-0 items-center justify-between gap-2 text-xs">
+                <span className="min-w-0 truncate font-medium text-foreground">
                   {cls.lab_name} · {isZh ? cls.series_zh : cls.series}
                 </span>
                 <span className="shrink-0 font-mono text-muted-foreground tabular-nums">
@@ -733,12 +767,12 @@ function TokenizerCard({
           )
         })}
 
-        <div className="flex flex-col gap-1 pt-0.5">
-          <div className="flex items-center justify-between gap-2 text-xs">
-            <span className="font-medium text-muted-foreground">
+        <div className="flex min-w-0 flex-col gap-1 pt-0.5">
+          <div className="flex min-w-0 items-center justify-between gap-2 text-xs">
+            <span className="min-w-0 truncate font-medium text-muted-foreground">
               {t('admin:channelVerifyTokenizerUnknownBar')}
             </span>
-            <span className="font-mono text-muted-foreground tabular-nums">{pct(posterior.unknown)}</span>
+            <span className="shrink-0 font-mono text-muted-foreground tabular-nums">{pct(posterior.unknown)}</span>
           </div>
           <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
             <div
@@ -746,8 +780,79 @@ function TokenizerCard({
               style={{ width: `${Math.max(posterior.unknown * 100, posterior.unknown > 0.005 ? 2 : 0)}%` }}
             />
           </div>
+          {expectsUnpublished && (
+            <p className="pt-0.5 text-[11px] leading-relaxed text-muted-foreground">
+              {t('admin:channelVerifyTokenizerUnpublishedNote', { vendor: activeClaim.vendor })}
+            </p>
+          )}
         </div>
       </div>
+
+      {isEstimatedRelayHint && (
+        <div className="flex items-start gap-2 rounded-lg border border-warning/35 bg-warning/[0.06] px-3 py-2 text-[11px] leading-relaxed text-muted-foreground">
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning" />
+          <span className="min-w-0">{t('admin:channelVerifyTokenizerEstimatedUsage')}</span>
+        </div>
+      )}
+
+      {report !== null && observations.length > 0 && (
+        <details className="rounded-lg border border-border/70 bg-muted/15 px-3 py-2 text-xs">
+          <summary className="cursor-pointer font-medium text-muted-foreground select-none hover:text-foreground">
+            {t('admin:channelVerifyTokenizerObservationsSummary', {
+              baseline: report.baseline_tokens,
+              n: observations.length,
+            })}
+          </summary>
+          <div className="mt-2 overflow-x-auto">
+            <table className="w-full border-collapse text-left font-mono text-[11px] tabular-nums">
+              <thead>
+                <tr className="border-b border-border/60 text-muted-foreground">
+                  <th className="py-1 pr-3 font-medium">{t('admin:channelVerifyTokenizerObsColProbe')}</th>
+                  <th className="py-1 px-2 text-right font-medium">{t('admin:channelVerifyTokenizerObsColTokens')}</th>
+                  <th className="py-1 pl-2 text-right font-medium">{t('admin:channelVerifyTokenizerObsColDelta')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {observations.map((obs, idx) => {
+                  const isBaseline = obs.probe === null
+                  const delta = obs.tokens - report.baseline_tokens
+                  const deltaText = isBaseline
+                    ? idx === 0
+                      ? '—'
+                      : delta === 0
+                        ? '±0'
+                        : delta > 0
+                          ? `+${delta}`
+                          : String(delta)
+                    : delta > 0
+                      ? `+${delta}`
+                      : String(delta)
+                  return (
+                    <tr key={`${obs.probe ?? 'baseline'}-${idx}`} className="border-b border-border/40 last:border-b-0">
+                      <td className="py-1 pr-3 text-foreground">
+                        {isBaseline
+                          ? idx === 0
+                            ? t('admin:channelVerifyTokenizerObsBaseline')
+                            : t('admin:channelVerifyTokenizerObsClosingBaseline')
+                          : obs.probe}
+                      </td>
+                      <td className="py-1 px-2 text-right text-foreground">{obs.tokens}</td>
+                      <td
+                        className={cn(
+                          'py-1 pl-2 text-right',
+                          !isBaseline && delta <= 0 ? 'text-warning' : 'text-muted-foreground',
+                        )}
+                      >
+                        {deltaText}
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        </details>
+      )}
     </section>
   )
 }
@@ -806,7 +911,7 @@ function FingerprintCard({
           return (
             <div
               key={idx}
-              className="flex items-center justify-between gap-2 rounded-lg border border-border/70 bg-muted/20 px-3 py-2 text-xs tabular-nums"
+              className="flex min-w-0 items-center justify-between gap-2 rounded-lg border border-border/70 bg-muted/20 px-3 py-2 text-xs tabular-nums"
             >
               <span className="font-medium text-muted-foreground">
                 {t('admin:channelVerifyChallenge', { n: idx + 1 })}
@@ -851,7 +956,7 @@ function FingerprintCard({
 
           {/* 候选模型 Top-5 + 家族概率 */}
           <div className="grid gap-4 md:grid-cols-2">
-            <div className="flex flex-col gap-2">
+            <div className="flex min-w-0 flex-col gap-2">
               <div className="text-xs font-semibold text-muted-foreground">
                 {t('admin:channelVerifyTopModels')}
               </div>
@@ -881,7 +986,7 @@ function FingerprintCard({
               })}
             </div>
 
-            <div className="flex flex-col gap-2">
+            <div className="flex min-w-0 flex-col gap-2">
               <div className="text-xs font-semibold text-muted-foreground">
                 {t('admin:channelVerifyTopFamilies')}
               </div>

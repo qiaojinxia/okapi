@@ -104,7 +104,7 @@ export function ProfilePage() {
       </TabPanel>
       <TabPanel id="profile-info" labelledBy="profile-tabs-info" active={tab === 'info'}><BasicInfo active={tab === 'info'} /></TabPanel>
       <TabPanel id="profile-signins" labelledBy="profile-tabs-signins" active={tab === 'signins'}>
-        <div className="grid min-w-0 max-w-5xl items-start gap-5 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
+        <div className="grid min-w-0 items-start gap-5 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
           <RecentLoginsCard active={tab === 'signins'} />
           <ActiveSessionsCard active={tab === 'signins'} />
         </div>

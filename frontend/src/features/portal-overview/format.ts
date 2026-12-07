@@ -1,12 +1,16 @@
-/// 总览用的人读格式：金额两位小数（不足一美分才多给有效位），时长过一秒换成秒。
-/// 明细页仍用 `formatMoney` 的四位精度——那里要能对账。
+import { getMoneyDecimalPlaces } from '@/lib/money'
+
+/// 总览用的人读格式：遵循后台配置的金额小数位（默认 2 位；不足最小显示单位时多给有效位），时长过一秒换成秒。
 export function formatUsd(micro: number, locale: string): string {
   const usd = micro / 1_000_000
-  const tiny = usd !== 0 && Math.abs(usd) < 0.01
+  const d = getMoneyDecimalPlaces()
+  const tiny = usd !== 0 && Math.abs(usd) < 10 ** -d
   return new Intl.NumberFormat(locale, {
     style: 'currency',
     currency: 'USD',
-    ...(tiny ? { maximumSignificantDigits: 2 } : { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+    ...(tiny
+      ? { maximumSignificantDigits: 2 }
+      : { minimumFractionDigits: Math.min(2, d), maximumFractionDigits: d }),
   }).format(usd)
 }
 

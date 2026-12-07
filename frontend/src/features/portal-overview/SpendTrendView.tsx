@@ -4,7 +4,7 @@ import { Segmented } from '@/components/ui/segmented'
 import { Select } from '@/components/ui/select'
 import { EmptyState } from '@/components/ui/state'
 import { TimeChart } from '@/components/ui/time-chart'
-import { formatBp, formatCount } from '@/lib/money'
+import { formatBp, formatCount, formatMoneyAggregate } from '@/lib/money'
 import { cn } from '@/lib/utils'
 import type { BreakdownResp, BreakdownRow, BreakdownTotal } from './types'
 import { calendarDays, modelColors, usageChart, USAGE_METRICS } from './usage-chart-data'
@@ -35,7 +35,7 @@ export function SpendTrendView({ rows, total, days, window, metric, onMetricChan
   const start = window?.start_date ?? new Date(new Date(`${end}T00:00:00Z`).getTime() - (days - 1) * 86400_000).toISOString().slice(0, 10)
   const money = metric === 'amount' || metric === 'original'
   const ratio = metric === 'cache' || metric === 'success'
-  const format = (v: number) => money ? new Intl.NumberFormat(i18n.language, { style: 'currency', currency: 'USD', maximumFractionDigits: Math.abs(v) > 0 && Math.abs(v) < 0.01 ? 4 : 2 }).format(v)
+  const format = (v: number) => money ? formatMoneyAggregate(Math.round(v * 1_000_000), i18n.language, true)
     : `${v.toLocaleString(i18n.language, { maximumFractionDigits: ratio ? 2 : 0 })}${ratio ? '%' : metric === 'latency' ? ' ms' : ''}`
   const chart = usageChart(rows, calendarDays(start, end), metric, t('analytics:other'), { total: t(`charts:metric_${metric}`), latency: t('charts:metric_latency'), ttft: t('analytics:ttft') }, modelColors(rows))
   // 今天还没过完：最后一根柱子是「截至目前」，画浅一些

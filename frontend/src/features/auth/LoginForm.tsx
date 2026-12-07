@@ -13,7 +13,7 @@ import { PasswordInput } from '@/components/ui/password-input'
 import { Segmented } from '@/components/ui/segmented'
 import { AuthLayout } from '@/features/auth/AuthLayout'
 import { describeError } from '@/lib/i18n'
-import { formatMoney } from '@/lib/money'
+import { formatMoney, setMoneyDecimalPlaces } from '@/lib/money'
 import { qk } from '@/lib/query-keys'
 
 /// 网页会话已建（密码登录、注册即登录、OAuth 回调）：兑换绑定该会话的登录 key 存起来，进门户。
@@ -108,14 +108,20 @@ export function LoginForm() {
   // 注册策略（§11.16）：关闭时不摆一个必然失败的表单；邀请制把邀请码变必填；有赠送写出来
   const regPolicy = useQuery({
     queryKey: qk.registrationPolicy,
-    queryFn: () =>
-      apiFetch<{
+    queryFn: async () => {
+      const data = await apiFetch<{
         mode: 'open' | 'invite_only' | 'closed'
         new_user_credit_micro: number
         invitee_credit_micro: number
         allowed_domains: string[]
         email_verification: boolean
-      }>('/api/registration'),
+        money_decimal_places?: number
+      }>('/api/registration')
+      if (typeof data.money_decimal_places === 'number') {
+        setMoneyDecimalPlaces(data.money_decimal_places)
+      }
+      return data
+    },
     retry: 0,
     staleTime: 60_000,
   })

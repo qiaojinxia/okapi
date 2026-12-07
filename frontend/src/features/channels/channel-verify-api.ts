@@ -103,12 +103,19 @@ export interface TokenizerVerdict {
   claim: ClaimCheck | null
 }
 
+export interface TokenizerObservation {
+  probe: string | null
+  tokens: number
+  response_model?: string | null
+}
+
 export interface TokenizerReport {
   posterior: TokenizerPosterior
   verdict: TokenizerVerdict
   probes_run: number
   baseline_tokens: number
   baseline_drift?: number | null
+  observations?: TokenizerObservation[]
   latency_ms: number
 }
 
@@ -203,7 +210,13 @@ export type VerifyEvent =
       total?: number | null
     }
   | { type: 'protocol_result'; result: ProtocolCheckResult }
-  | { type: 'tokenizer_progress'; probes_run: number; max_probes: number; posterior: TokenizerPosterior }
+  | {
+      type: 'tokenizer_progress'
+      probes_run: number
+      max_probes: number
+      posterior: TokenizerPosterior
+      verdict?: TokenizerVerdict | null
+    }
   | { type: 'tokenizer_result'; result: TokenizerReport }
   | { type: 'fingerprint_sample'; sample: ChallengeSampleSummary }
   | { type: 'fingerprint_result'; result: FingerprintReport }

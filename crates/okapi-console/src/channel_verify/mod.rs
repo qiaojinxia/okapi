@@ -738,6 +738,17 @@ async fn send_tokenizer_probe(
     })
 }
 
+fn resolve_tokenizer_verdict(
+    p: &PreparedVerify,
+    posterior: &okapi_engine::model_verify::TokenizerPosterior,
+) -> Result<okapi_engine::model_verify::TokenizerVerdict, String> {
+    let mut verdict = compute_verdict(posterior, &p.upstream_model)?;
+    if verdict.claim.is_none() && p.upstream_model != p.model {
+        verdict = compute_verdict(posterior, &p.model)?;
+    }
+    Ok(verdict)
+}
+
 async fn run_tokenizer_check(
     p: &PreparedVerify,
     tx: &mpsc::Sender<Result<Event, Infallible>>,
@@ -798,12 +809,14 @@ async fn run_tokenizer_check(
         }
         posterior = compute_posterior(&observations)?;
         if let Some(ref post) = posterior {
+            let provisional = resolve_tokenizer_verdict(p, post).ok();
             let _ = emit(
                 tx,
                 &VerifyEvent::TokenizerProgress {
                     probes_run,
                     max_probes,
                     posterior: post.clone(),
+                    verdict: provisional,
                 },
             )
             .await;
@@ -812,19 +825,20 @@ async fn run_tokenizer_check(
 
     let baseline_drift = if tx.is_closed() {
         None
+    } else if let Ok(end_obs) = send_tokenizer_probe(p, None).await {
+        let drift = (end_obs.tokens - baseline_tokens).abs();
+        observations.push(end_obs);
+        if let Ok(Some(updated)) = compute_posterior(&observations) {
+            posterior = Some(updated);
+        }
+        Some(drift)
     } else {
-        send_tokenizer_probe(p, None)
-            .await
-            .ok()
-            .map(|end_obs| (end_obs.tokens - baseline_tokens).abs())
+        None
     };
 
     let final_posterior = posterior
         .ok_or_else(|| "Tokenizer probe collected insufficient observations.".to_owned())?;
-    let mut verdict = compute_verdict(&final_posterior, &p.upstream_model)?;
-    if verdict.claim.is_none() && p.upstream_model != p.model {
-        verdict = compute_verdict(&final_posterior, &p.model)?;
-    }
+    let verdict = resolve_tokenizer_verdict(p, &final_posterior)?;
 
     Ok(TokenizerReport {
         posterior: final_posterior,
@@ -832,6 +846,7 @@ async fn run_tokenizer_check(
         probes_run,
         baseline_tokens,
         baseline_drift,
+        observations,
         latency_ms: elapsed_ms(started),
     })
 }

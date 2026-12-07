@@ -23,6 +23,7 @@ const DERIVED_FROM_SETTING: Record<string, readonly Key[]> = {
   oauth_providers: [qk.oauthProviders],
   playground_presets: [qk.playgroundPresets],
   pricing_base_per_1m_micro: [qk.adminModels],
+  money_decimal_places: [qk.me, qk.registrationPolicy],
 }
 
 /** 站点设置：单键、设置总表，以及由这个键派生的视图。 */

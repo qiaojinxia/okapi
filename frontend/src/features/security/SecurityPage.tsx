@@ -90,10 +90,13 @@ export function SecurityPage() {
   const step = done ? 3 : enrolled ? 2 : 1
 
   return (
-    <div className="flex min-w-0 max-w-5xl flex-col gap-5">
+    <div className="flex min-w-0 flex-col gap-5">
       <PageHeader title={t('security:nav')} description={t('security:desc')} />
 
-      <div data-slot="security-grid" className="grid min-w-0 items-start gap-5 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
+      <div
+        data-slot="security-grid"
+        className="grid min-w-0 items-start gap-5 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)] xl:grid-cols-2"
+      >
         <Card
           data-slot="security-totp"
           role="region"
@@ -109,7 +112,7 @@ export function SecurityPage() {
             <CardDescription className="leading-5">{t('security:hint')}</CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-5 pt-5">
-            <form className="max-w-sm" onSubmit={(event) => event.preventDefault()}>
+            <form className="max-w-md" onSubmit={(event) => event.preventDefault()}>
               <Field label={t('auth:password')} htmlFor="totp-password">
                 <Input
                   id="totp-password"

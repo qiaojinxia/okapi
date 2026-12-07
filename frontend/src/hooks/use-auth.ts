@@ -1,6 +1,8 @@
 import { useQuery } from '@tanstack/react-query'
 import { apiFetch, getKey } from '@/lib/api'
+import { setMoneyDecimalPlaces } from '@/lib/money'
 import { qk } from '@/lib/query-keys'
+import { useMoneyDecimalPlaces } from './use-money-decimals'
 
 export interface Me {
   user_id: number
@@ -21,12 +23,21 @@ export interface Me {
   role: number
   /// 生效权限点；`["*"]` = 全权，空数组 = 无管理权限。
   permissions: string[]
+  /// 后台配置的金额展示小数位数（0–6，缺省 2）。
+  money_decimal_places?: number
 }
 
 export function useMe() {
+  useMoneyDecimalPlaces()
   return useQuery({
     queryKey: qk.me,
-    queryFn: () => apiFetch<Me>('/api/me'),
+    queryFn: async () => {
+      const data = await apiFetch<Me>('/api/me')
+      if (typeof data.money_decimal_places === 'number') {
+        setMoneyDecimalPlaces(data.money_decimal_places)
+      }
+      return data
+    },
     enabled: getKey() !== null,
     staleTime: 15_000,
   })

@@ -126,6 +126,26 @@ test('审计增强：上下文展示、变更对比、删除快照、Worker 徽�
 
   await page.goto('/admin/audit')
   await expect(page.getByText('共 3 条', { exact: true })).toBeVisible()
+
+  // 所有筛选输入框占位提示完整可见，不被截断
+  const clipped = await page.evaluate(() => {
+    const canvas = document.createElement('canvas')
+    const ctx = canvas.getContext('2d')!
+    const ids = ['au-target', 'au-actor', 'au-keyword', 'au-ip', 'au-trace']
+    return ids
+      .map((id) => {
+        const el = document.getElementById(id) as HTMLInputElement | null
+        if (!el) return { id, missing: true }
+        const style = getComputedStyle(el)
+        const phStyle = getComputedStyle(el, '::placeholder')
+        ctx.font = `${phStyle.fontWeight} ${phStyle.fontSize} ${phStyle.fontFamily}`
+        const textWidth = ctx.measureText(el.placeholder).width
+        const innerWidth = el.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+        return { id, placeholder: el.placeholder, textWidth: Math.ceil(textWidth), innerWidth: Math.floor(innerWidth) }
+      })
+      .filter((r) => 'missing' in r || r.textWidth > r.innerWidth)
+  })
+  expect(clipped).toEqual([])
   // Worker 徽标与变更摘要
   await expect(page.getByText('后台任务', { exact: false })).toBeVisible()
   await expect(page.getByText('变更：priority, name')).toBeVisible()

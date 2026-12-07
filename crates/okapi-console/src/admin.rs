@@ -30,7 +30,7 @@ mod pricing;
 mod pricing_entities;
 mod pricing_ops;
 mod roles;
-mod settings;
+pub(crate) mod settings;
 mod users;
 
 use self::balance::RATIO_COLUMN_MAX_SCALED;

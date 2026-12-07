@@ -63,7 +63,7 @@ function ProfileForm({ profile }: { profile: AccountProfile }) {
     },
     onError: (err) => setError(describeError(err)),
   })
-  return <div className="grid min-w-0 max-w-5xl items-start gap-5 xl:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
+  return <div className="grid min-w-0 items-start gap-5 xl:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
     <Card className="min-w-0">
       <CardHeader className="border-b border-border/60 pb-4">
         <CardTitle className="flex items-center gap-2">

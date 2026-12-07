@@ -1,7 +1,7 @@
 //! 模型验真综合判定与 L1 协议/能力探针数据结构。
 
 use super::fingerprint::{FingerprintReport, infer_model_family};
-use super::tokenizer::{ClaimStatus, TokenizerPosterior, TokenizerVerdict};
+use super::tokenizer::{ClaimStatus, TokenizerObservation, TokenizerPosterior, TokenizerVerdict};
 use lmfpd::Decision;
 use serde::{Deserialize, Serialize};
 
@@ -131,6 +131,8 @@ pub struct TokenizerReport {
     pub baseline_tokens: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub baseline_drift: Option<i64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub observations: Vec<TokenizerObservation>,
     pub latency_ms: u64,
 }
 
@@ -583,6 +585,7 @@ mod tests {
             probes_run: 6,
             baseline_tokens: 12,
             baseline_drift: Some(0),
+            observations: vec![],
             latency_ms: 900,
         };
         let (verdict, warnings) = synthesize_verdict(&VerdictInput {

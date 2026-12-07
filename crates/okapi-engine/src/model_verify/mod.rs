@@ -102,6 +102,8 @@ pub enum VerifyEvent {
         probes_run: usize,
         max_probes: usize,
         posterior: TokenizerPosterior,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        verdict: Option<TokenizerVerdict>,
     },
     TokenizerResult {
         result: TokenizerReport,

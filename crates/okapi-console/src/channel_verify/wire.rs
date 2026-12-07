@@ -164,6 +164,7 @@ pub(super) fn parse_sse_response(surface: Surface, raw: &[u8]) -> ParsedResponse
     let text = String::from_utf8_lossy(raw);
     let mut out = ParsedResponse::default();
     let mut tool_slots: BTreeMap<usize, ParsedToolCall> = BTreeMap::new();
+    let mut anthropic_usage = AnthropicUsageAcc::default();
 
     for line in text.lines() {
         let trimmed = line.trim();
@@ -180,8 +181,15 @@ pub(super) fn parse_sse_response(surface: Surface, raw: &[u8]) -> ParsedResponse
         match surface {
             Surface::Chat => apply_chat_sse(&value, &mut out, &mut tool_slots),
             Surface::Responses => apply_responses_sse(&value, &mut out, &mut tool_slots),
-            Surface::Messages => apply_messages_sse(&value, &mut out, &mut tool_slots),
+            Surface::Messages => {
+                apply_messages_sse(&value, &mut out, &mut tool_slots, &mut anthropic_usage);
+            }
         }
+    }
+    if surface == Surface::Messages
+        && let Some(total) = anthropic_usage.total()
+    {
+        out.prompt_tokens = Some(total);
     }
     if out.tool_calls.is_empty() && !tool_slots.is_empty() {
         out.tool_calls = tool_slots.into_values().collect();
@@ -241,7 +249,8 @@ fn apply_responses_sse(
                 out.response_model = Some(model.to_owned());
             }
             if let Some(it) = v
-                .pointer("/response/usage/input_tokens")
+                .pointer("/usage/input_tokens")
+                .or_else(|| v.pointer("/response/usage/input_tokens"))
                 .and_then(Value::as_i64)
             {
                 out.prompt_tokens = Some(it);
@@ -339,23 +348,59 @@ fn extract_responses_output_items(
     }
 }
 
+#[derive(Default)]
+struct AnthropicUsageAcc {
+    base: Option<i64>,
+    cache_creation: Option<i64>,
+    cache_read: Option<i64>,
+}
+
+impl AnthropicUsageAcc {
+    /// 字段级合并 Anthropic SSE usage（对齐 `Ikaleio/lm-detector` `shared/tokenizer-usage.ts`）：
+    /// 兼容 `message_start` 发占位 0、`message_delta` 再补真实计数或拆分 `cache_*` 字段的中转流，
+    /// 同时忽略后续事件里重复为 `null` 的字段，也不让 `message_delta` 的 0 覆盖已读到的正数 `input_tokens`。
+    fn merge(&mut self, usage: &Value) {
+        if let Some(v) = usage
+            .get("input_tokens")
+            .and_then(Value::as_i64)
+            .filter(|&n| n >= 0)
+            && (v > 0 || self.base.is_none())
+        {
+            self.base = Some(v);
+        }
+        if let Some(v) = usage
+            .get("cache_creation_input_tokens")
+            .and_then(Value::as_i64)
+            .filter(|&n| n >= 0)
+        {
+            self.cache_creation = Some(v);
+        }
+        if let Some(v) = usage
+            .get("cache_read_input_tokens")
+            .and_then(Value::as_i64)
+            .filter(|&n| n >= 0)
+        {
+            self.cache_read = Some(v);
+        }
+    }
+
+    fn total(&self) -> Option<i64> {
+        self.base
+            .map(|b| b + self.cache_creation.unwrap_or(0) + self.cache_read.unwrap_or(0))
+    }
+}
+
 fn anthropic_total_input_tokens(usage: &Value) -> Option<i64> {
-    let base = usage.get("input_tokens").and_then(Value::as_i64);
-    let cache_create = usage
-        .get("cache_creation_input_tokens")
-        .and_then(Value::as_i64)
-        .unwrap_or(0);
-    let cache_read = usage
-        .get("cache_read_input_tokens")
-        .and_then(Value::as_i64)
-        .unwrap_or(0);
-    base.map(|b| b + cache_create + cache_read)
+    let mut acc = AnthropicUsageAcc::default();
+    acc.merge(usage);
+    acc.total()
 }
 
 fn apply_messages_sse(
     v: &Value,
     out: &mut ParsedResponse,
     slots: &mut BTreeMap<usize, ParsedToolCall>,
+    usage_acc: &mut AnthropicUsageAcc,
 ) {
     match v.get("type").and_then(Value::as_str).unwrap_or_default() {
         "message_start" => {
@@ -364,10 +409,8 @@ fn apply_messages_sse(
             {
                 out.response_model = Some(model.to_owned());
             }
-            if let Some(usage) = v.pointer("/message/usage")
-                && let Some(total) = anthropic_total_input_tokens(usage)
-            {
-                out.prompt_tokens = Some(total);
+            if let Some(usage) = v.pointer("/message/usage") {
+                usage_acc.merge(usage);
             }
         }
         "content_block_start" => {
@@ -439,11 +482,8 @@ fn apply_messages_sse(
             }
         }
         "message_delta" => {
-            if out.prompt_tokens.is_none()
-                && let Some(usage) = v.get("usage")
-                && let Some(total) = anthropic_total_input_tokens(usage)
-            {
-                out.prompt_tokens = Some(total);
+            if let Some(usage) = v.get("usage") {
+                usage_acc.merge(usage);
             }
         }
         _ => {}
@@ -554,6 +594,46 @@ mod tests {
         assert!(parsed.has_thinking_block);
         assert_eq!(parsed.signature, "EqoBCkYIARgCK3JzaWduYXR1cmU=");
         assert_eq!(parsed.text, "391");
+    }
+
+    #[test]
+    fn merges_anthropic_sse_usage_when_message_start_has_placeholder_zero() {
+        let sse = concat!(
+            "event: message_start\n",
+            "data: {\"type\":\"message_start\",\"message\":{\"model\":\"claude-opus-5-5\",\"usage\":{\"input_tokens\":0,\"output_tokens\":0}}}\n\n",
+            "event: content_block_delta\n",
+            "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"OK\"}}\n\n",
+            "event: message_delta\n",
+            "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"input_tokens\":47,\"output_tokens\":2}}\n\n",
+            "event: message_stop\n",
+            "data: {\"type\":\"message_stop\"}\n\n",
+        );
+        let parsed = parse_sse_response(Surface::Messages, sse.as_bytes());
+        assert_eq!(parsed.prompt_tokens, Some(47));
+    }
+
+    #[test]
+    fn merges_anthropic_sse_usage_preserving_non_null_fields_across_events() {
+        let sse = concat!(
+            "event: message_start\n",
+            "data: {\"type\":\"message_start\",\"message\":{\"model\":\"claude-sonnet-4-6\",\"usage\":{\"input_tokens\":12,\"cache_read_input_tokens\":50}}}\n\n",
+            "event: message_delta\n",
+            "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"input_tokens\":null,\"cache_creation_input_tokens\":8,\"output_tokens\":4}}\n\n",
+        );
+        let parsed = parse_sse_response(Surface::Messages, sse.as_bytes());
+        assert_eq!(parsed.prompt_tokens, Some(70));
+    }
+
+    #[test]
+    fn ignores_zero_input_tokens_in_message_delta_after_positive_message_start() {
+        let sse = concat!(
+            "event: message_start\n",
+            "data: {\"type\":\"message_start\",\"message\":{\"model\":\"claude-sonnet-4-6\",\"usage\":{\"input_tokens\":25,\"output_tokens\":0}}}\n\n",
+            "event: message_delta\n",
+            "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"input_tokens\":0,\"output_tokens\":3}}\n\n",
+        );
+        let parsed = parse_sse_response(Surface::Messages, sse.as_bytes());
+        assert_eq!(parsed.prompt_tokens, Some(25));
     }
 
     #[test]

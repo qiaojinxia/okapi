@@ -251,6 +251,18 @@ pub async fn list_settings(
             "value":okapi_kernel::policies::RefreshPolicy::default(),
             "is_secret":false,"configured":false,"updated_at":null}));
     }
+    if !data
+        .iter()
+        .any(|r| r["key"] == crate::admin::settings::MONEY_DECIMAL_PLACES_SETTING)
+    {
+        data.push(json!({
+            "key": crate::admin::settings::MONEY_DECIMAL_PLACES_SETTING,
+            "value": crate::admin::settings::DEFAULT_MONEY_DECIMAL_PLACES,
+            "is_secret": false,
+            "configured": false,
+            "updated_at": null,
+        }));
+    }
     Ok(Json(json!({ "data": data })))
 }
 

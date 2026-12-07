@@ -4,7 +4,7 @@ import { Segmented } from '@/components/ui/segmented'
 import { TimeChart } from '@/components/ui/time-chart'
 import type { DashboardTrend } from './types'
 import { describeError } from '@/lib/i18n'
-import { formatCount, formatMoneyAggregate } from '@/lib/money'
+import { formatCount, formatMoney, formatMoneyAggregate } from '@/lib/money'
 import { useDashboardChart } from './data'
 import { trendChart } from '@/features/analytics/trend-data'
 import type { DateRange } from '@/components/ui/date-range'
@@ -23,7 +23,7 @@ export function TrendCard({ days, range, metric, onMetricChange }: { days: numbe
   const data = values('requests').map((point, i) => ({ bucket: point.bucket, requests: Number(point.value ?? 0), amount: Number(amount[i]?.value ?? 0), tokens: Number(tokens[i]?.value ?? 0) }))
   const selected = combined ? 'requests' : metric
   const label = t(`charts:metric_${selected}`)
-  const money = (v: number) => new Intl.NumberFormat(locale, { style: 'currency', currency: 'USD', maximumFractionDigits: 4 }).format(v)
+  const money = (v: number) => formatMoney(Math.round(v * 1_000_000), locale)
   const format = (v: number) => metric === 'amount'
     ? money(v)
     : v.toLocaleString(locale, { maximumFractionDigits: 1 })

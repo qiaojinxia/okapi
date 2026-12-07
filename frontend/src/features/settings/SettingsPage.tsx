@@ -1,7 +1,8 @@
 import { getRouteApi } from '@tanstack/react-router'
-import { Bell, Bot, Clock, Globe, Mail, Megaphone, ShieldCheck, SlidersHorizontal, UserPlus } from 'lucide-react'
+import { Bell, Bot, Clock, Coins, Globe, Mail, Megaphone, ShieldCheck, SlidersHorizontal, UserPlus } from 'lucide-react'
 import { useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
+import { DisplayCard } from '@/features/settings/DisplayCard'
 import { EgressSettings } from '@/features/settings/EgressSettings'
 import { NoticeCard } from '@/features/settings/NoticeCard'
 import { NotifyCard } from '@/features/settings/NotifyCard'
@@ -47,6 +48,7 @@ export function SettingsPage() {
     { id: 'smtp', label: t('admin:smtpTitle'), icon: Mail },
     { id: 'privacy', label: t('admin:privacyTitle'), icon: ShieldCheck },
     { id: 'timezone', label: t('analytics:tzTab'), icon: Clock },
+    { id: 'display', label: t('admin:displayTab'), icon: Coins },
     { id: 'ai', label: t('admin:mcpTitle'), icon: Bot },
     { id: 'egress', label: t('admin:proxiesTitle'), icon: Globe },
     { id: 'values', label: t('admin:settingAdvanced'), icon: SlidersHorizontal },
@@ -58,6 +60,7 @@ export function SettingsPage() {
     smtp: <SmtpCard />,
     privacy: <PrivacyCard />,
     timezone: <TimezoneCard />,
+    display: <DisplayCard />,
     ai: <McpSettings />,
     egress: <EgressSettings />,
     values: <SettingsCard onOpenSection={openSection} />,
