@@ -10,9 +10,9 @@ fn authorization_dispatch_preserves_provider_state_and_pkce_rules() {
         ("codex", CodeFormat::CallbackUrl),
     ] {
         let descriptor = registry::lookup(provider).unwrap();
-        let hook = descriptor.account.unwrap();
-        let rules = hook.capabilities().authorization.unwrap();
-        let authorization = hook.authorize(&pkce, nonce).unwrap();
+        let auth = descriptor.account.authorize.unwrap();
+        let rules = auth.controls();
+        let authorization = auth.authorize(&pkce, nonce);
         let url = reqwest::Url::parse(&authorization.url).unwrap();
         let params: std::collections::HashMap<_, _> = url.query_pairs().collect();
         assert_eq!(params["code_challenge"], pkce.challenge);
@@ -38,7 +38,7 @@ fn authorization_dispatch_preserves_provider_state_and_pkce_rules() {
             }
         }
         // Catalog metadata must contain capabilities, never verifier/token material.
-        let metadata = serde_json::to_string(&hook.capabilities()).unwrap();
+        let metadata = serde_json::to_string(&descriptor.account_capabilities()).unwrap();
         assert!(!metadata.contains(&pkce.verifier));
         assert!(!metadata.contains(nonce));
     }
@@ -52,21 +52,29 @@ fn authorization_dispatch_preserves_provider_state_and_pkce_rules() {
 }
 
 #[test]
-fn quota_only_plugins_do_not_acquire_authorization_behavior() {
+fn quota_only_plugins_do_not_acquire_authorization_or_refresh_behavior() {
     #[derive(Debug)]
     struct QuotaOnly;
-    impl AccountHooks for QuotaOnly {
-        fn capabilities(&self) -> Capabilities {
-            Capabilities {
-                quota: true,
-                ..Default::default()
-            }
+    impl QuotaObserver for QuotaOnly {
+        fn parse_quota(&self, _data: &Value, _now: i64) -> Option<quota::Snapshot> {
+            None
+        }
+
+        fn quota<'a>(
+            &'a self,
+            _context: QuotaContext<'a>,
+        ) -> BoxFuture<'a, Result<quota::Snapshot, UpstreamError>> {
+            Box::pin(async { Err(UpstreamError::Build("quota_unknown".into())) })
         }
     }
-    assert!(
-        QuotaOnly
-            .authorize(&Pkce::from_bytes(&[0; 32]), "nonce")
-            .is_none()
-    );
-    assert!(QuotaOnly.capabilities().authorization.is_none());
+    let extensions = AccountExtensions {
+        quota: Some(&QuotaOnly),
+        ..AccountExtensions::NONE
+    };
+    assert!(extensions.authorize.is_none());
+    assert!(extensions.refresh.is_none());
+    let caps = extensions.capabilities();
+    assert!(caps.quota);
+    assert!(!caps.refresh);
+    assert!(caps.authorization.is_none());
 }

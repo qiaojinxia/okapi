@@ -1,7 +1,8 @@
 //! Codex account wire behavior, including upstream-defined quota window durations.
 use crate::account::{
-    AccountHooks, Authorization, AuthorizationControls, Capabilities, CodeFormat, ExchangeContext,
-    QuotaContext, QuotaScope, RefreshContext, SubscriptionControls, quota,
+    AccountExtensions, Authorization, AuthorizationControls, CodeFormat, ExchangeContext,
+    OAuthAuthorizer, QuotaContext, QuotaObserver, QuotaScope, RefreshContext, SubscriptionControls,
+    TokenRefresher, quota,
 };
 use crate::{UpstreamError, oauth::Tokens};
 use futures::future::BoxFuture;
@@ -36,32 +37,28 @@ pub(super) fn known_plan(value: Option<&Value>) -> Option<String> {
         .map(str::to_owned)
 }
 pub static HOOKS: CodexAccount = CodexAccount;
+pub const EXTENSIONS: AccountExtensions = AccountExtensions {
+    authorize: Some(&HOOKS),
+    refresh: Some(&HOOKS),
+    quota: Some(&HOOKS),
+};
 
-impl AccountHooks for CodexAccount {
-    fn capabilities(&self) -> Capabilities {
-        Capabilities {
-            quota: true,
-            refresh: true,
-            authorization: Some(AuthorizationControls {
-                code_format: CodeFormat::CallbackUrl,
-                access_token_prefix: None,
-                account_id_required: true,
-                import_profile: None,
-            }),
-            subscription: Some(SubscriptionControls {
-                quota_scope: QuotaScope::Total,
-                window_secs: None,
-                quota_windows: &[18_000, 604_800],
-            }),
+impl OAuthAuthorizer for CodexAccount {
+    fn controls(&self) -> AuthorizationControls {
+        AuthorizationControls {
+            code_format: CodeFormat::CallbackUrl,
+            access_token_prefix: None,
+            account_id_required: true,
+            import_profile: None,
         }
     }
 
-    fn authorize(&self, pkce: &crate::oauth::Pkce, nonce: &str) -> Option<Authorization> {
-        Some(Authorization {
+    fn authorize(&self, pkce: &crate::oauth::Pkce, nonce: &str) -> Authorization {
+        Authorization {
             url: super::authorize_url(pkce, nonce),
             state: nonce.to_owned(),
             redirect_uri: super::REDIRECT_URI,
-        })
+        }
     }
 
     fn exchange<'a>(
@@ -78,6 +75,30 @@ impl AccountHooks for CodexAccount {
                 context.proxy_url,
             )
             .await
+        })
+    }
+}
+
+impl TokenRefresher for CodexAccount {
+    fn refresh<'a>(
+        &'a self,
+        context: RefreshContext<'a>,
+    ) -> BoxFuture<'a, Result<Tokens, UpstreamError>> {
+        Box::pin(super::refresh(
+            context.http,
+            context.token_url.unwrap_or(super::TOKEN_URL),
+            context.refresh_token,
+            context.proxy_url,
+        ))
+    }
+}
+
+impl QuotaObserver for CodexAccount {
+    fn subscription_controls(&self) -> Option<SubscriptionControls> {
+        Some(SubscriptionControls {
+            quota_scope: QuotaScope::Total,
+            window_secs: None,
+            quota_windows: &[18_000, 604_800],
         })
     }
 
@@ -152,24 +173,12 @@ impl AccountHooks for CodexAccount {
     ) -> BoxFuture<'a, Result<Option<String>, UpstreamError>> {
         Box::pin(async move { Ok(super::plan_from_access_token(context.access_token)) })
     }
-
-    fn refresh<'a>(
-        &'a self,
-        context: RefreshContext<'a>,
-    ) -> BoxFuture<'a, Result<Tokens, UpstreamError>> {
-        Box::pin(super::refresh(
-            context.http,
-            context.token_url.unwrap_or(super::TOKEN_URL),
-            context.refresh_token,
-            context.proxy_url,
-        ))
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{CodexAccount, known_plan};
-    use crate::account::AccountHooks;
+    use crate::account::QuotaObserver;
     use serde_json::json;
 
     #[test]

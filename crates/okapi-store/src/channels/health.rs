@@ -482,3 +482,119 @@ pub async fn resolve_model(
         fallback_models: serde_json::from_value(r.fallback_models).unwrap_or_default(),
     }))
 }
+
+/// 路由诊断的模型身份（不过滤 `status`，以区分“已停用”与“不存在”）。
+#[derive(Debug, Clone)]
+pub struct DiagModel {
+    pub canonical: String,
+    pub status: i16,
+    pub fallback_models: Vec<String>,
+    pub priced: bool,
+}
+
+/// 路由诊断的模型查询（别名感知，不过滤启用状态）。
+pub async fn diagnose_model(pool: &PgPool, requested: &str) -> Result<Option<DiagModel>, StoreError> {
+    let row = sqlx::query!(
+        r#"
+        SELECT m.model_name AS canonical, m.status, m.fallback_models,
+               (p.model_id IS NOT NULL) AS "priced!"
+        FROM models m
+        LEFT JOIN model_pricing p ON p.model_id = m.id
+        WHERE m.model_name = $1
+           OR m.model_name = (
+               SELECT target_model FROM model_aliases
+               WHERE enabled AND (pattern = $1 OR $1 LIKE REPLACE(REPLACE(REPLACE(REPLACE(pattern, '\', '\\'), '%', '\%'), '_', '\_'), '*', '%'))
+               ORDER BY (pattern = $1) DESC, priority DESC, pattern
+               LIMIT 1
+           )
+        ORDER BY (m.model_name = $1) DESC
+        LIMIT 1
+        "#,
+        requested
+    )
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(|r| DiagModel {
+        canonical: r.canonical,
+        status: r.status,
+        fallback_models: serde_json::from_value(r.fallback_models).unwrap_or_default(),
+        priced: r.priced,
+    }))
+}
+
+/// 路由诊断的分组元数据。
+#[derive(Debug, Clone)]
+pub struct DiagGroup {
+    pub group_ratio: String,
+    pub pool_code: String,
+}
+
+pub async fn diagnose_group(pool: &PgPool, code: &str) -> Result<Option<DiagGroup>, StoreError> {
+    let row: Option<(String, String)> = sqlx::query_as(
+        "SELECT group_ratio::text, pool_code FROM price_groups WHERE group_code = $1",
+    )
+    .bind(code)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(|(group_ratio, pool_code)| DiagGroup {
+        group_ratio,
+        pool_code,
+    }))
+}
+
+/// 路由诊断的池元数据。
+#[derive(Debug, Clone)]
+pub struct DiagPool {
+    pub routing_strategy: String,
+    pub fallback_pool_code: Option<String>,
+}
+
+pub async fn diagnose_pool(pool: &PgPool, pool_code: &str) -> Result<Option<DiagPool>, StoreError> {
+    let row = sqlx::query!(
+        r#"SELECT routing_strategy, fallback_pool_code FROM channel_pools WHERE pool_code = $1"#,
+        pool_code
+    )
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(|r| DiagPool {
+        routing_strategy: r.routing_strategy,
+        fallback_pool_code: r.fallback_pool_code,
+    }))
+}
+
+/// 检查 canonical 模型是否已配置草稿定价。
+pub async fn model_is_priced(pool: &PgPool, canonical: &str) -> Result<bool, StoreError> {
+    let priced: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM model_pricing p JOIN models m ON m.id = p.model_id WHERE m.model_name = $1)",
+    )
+    .bind(canonical)
+    .fetch_one(pool)
+    .await?;
+    Ok(priced)
+}
+
+/// 批量读取指定渠道的 `settings.allowed_clients` 白名单配置。
+pub async fn channel_allowed_clients(
+    pool: &PgPool,
+    channel_ids: &[i64],
+) -> Result<std::collections::HashMap<i64, Vec<String>>, StoreError> {
+    if channel_ids.is_empty() {
+        return Ok(std::collections::HashMap::new());
+    }
+    let rows = sqlx::query_as::<_, (i64, Option<serde_json::Value>)>(
+        "SELECT id, settings -> 'allowed_clients' FROM channels WHERE id = ANY($1)",
+    )
+    .bind(channel_ids)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, val)| {
+            let list: Vec<String> = val
+                .filter(|v| !v.is_null())
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_default();
+            (id, list)
+        })
+        .collect())
+}

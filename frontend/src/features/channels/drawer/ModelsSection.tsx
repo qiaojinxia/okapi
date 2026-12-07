@@ -22,7 +22,7 @@ export function ModelsSection({ f, channel, poolsOpen, discover, onDone, onPools
 }) {
   const { t } = useTranslation()
   const isEdit = channel !== undefined
-  const { canManagePools, form, models, setModels, modelMapping, setModelMapping, newPools, setNewPools, oauth, canDiscover, unknownModels } = f
+  const { canManagePools, form, account, models, setModels, modelMapping, setModelMapping, newPools, setNewPools, oauth, canDiscover, unknownModels } = f
   return (
     <>
       <FieldGroup
@@ -30,7 +30,7 @@ export function ModelsSection({ f, channel, poolsOpen, discover, onDone, onPools
         hint={
           form.provider === 'azure'
             ? t('admin:azureModelsHint')
-            : isCloudManaged(form.provider)
+            : isCloudManaged(form.provider, account.descriptor)
               ? t('admin:cloudModelsHint')
               : oauth
                 ? t('admin:oauthModelsHint')

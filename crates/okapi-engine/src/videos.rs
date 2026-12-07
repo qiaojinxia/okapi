@@ -6,7 +6,7 @@
 //!
 //! 轮询/下载不计费；JSON 提交（multipart input_reference 列 backlog）。
 
-use super::admission::{Origin, Payer};
+use super::admission::Payer;
 use super::state::AppState;
 use axum::body::Body;
 use axum::extract::State;
@@ -96,17 +96,9 @@ async fn handle_create(
     normalized["seconds"] = Value::String(units.to_string());
     let body = Bytes::from(serde_json::to_vec(&normalized).map_err(|_| AppError::bad_request())?);
 
-    let meta = super::candidates::resolve_model_cached(state, &probe.model).await?;
-    let Some(meta) = meta.as_ref() else {
-        return Err(AppError::new(StatusCode::NOT_FOUND, codes::MODEL_NOT_FOUND));
-    };
-    let canonical = meta.canonical.clone();
-    if !key.allows_model(&canonical) {
-        return Err(AppError::new(
-            StatusCode::FORBIDDEN,
-            codes::MODEL_NOT_ALLOWED,
-        ));
-    }
+    let canonical = super::admission::resolve_allowed_model(state, &key, &probe.model)
+        .await?
+        .canonical;
     if let Some(prompt) = normalized.get("prompt") {
         crate::content_filter::enforce_text(
             state,
@@ -128,27 +120,27 @@ async fn handle_create(
     if quote.snapshot.mode != "per_call" {
         return Err(AppError::bad_request().with_param("per_call_required"));
     }
-    super::auth::check_member_limit(state, &key).await?;
-    super::admission::check_group_and_model_rates(state, &key, &canonical).await?;
-
-    let super::admission::Reserved {
+    let super::admission::AdmittedReservation {
         pool: reservation_pool,
         source_window,
-    } = super::admission::reserve(state, &key, request_id, quote.amount, 0, now).await?;
-
-    let origin = Origin::of(headers);
-    let mut failure = super::failure::Guard::new(
+        origin,
+        mut failure,
+    } = super::admission::admit_and_reserve(
         state,
         &key,
-        request_id,
-        &canonical,
-        &probe.model,
-        "/v1/videos",
-        started,
-        reservation_pool,
-        source_window.as_deref(),
-        &origin,
-    );
+        headers,
+        super::admission::ReserveSpec {
+            request_id,
+            canonical: &canonical,
+            requested_model: &probe.model,
+            endpoint: "/v1/videos",
+            started,
+            amount: quote.amount,
+            est_tokens: 0,
+            now,
+        },
+    )
+    .await?;
     // —— 预扣已建立 ——
     let candidates = match super::candidates::media(
         state,
@@ -160,11 +152,7 @@ async fn handle_create(
     .await
     {
         Ok(candidates) => candidates,
-        Err(error) => {
-            refund(state, &key, request_id, "videos").await;
-            failure.error(&error);
-            return Err(error);
-        }
+        Err(error) => return Err(failure.fail_refund(error).await),
     };
 
     let mut failover: i16 = 0;
@@ -182,10 +170,7 @@ async fn handle_create(
         failure.channel(&cand);
         let upstream_model = cand.upstream_model(&canonical).into_owned();
         let Ok(body_up) = rewrite_model(&body, &probe.model, &upstream_model) else {
-            refund(state, &key, request_id, "videos").await;
-            let error = AppError::bad_request();
-            failure.error(&error);
-            return Err(error);
+            return Err(failure.fail_refund(AppError::bad_request()).await);
         };
         let base = cand
             .api_base
@@ -219,11 +204,12 @@ async fn handle_create(
                                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
                     });
                 let Some(task_id) = task_id else {
-                    refund(state, &key, request_id, "videos").await;
-                    return Err(
-                        AppError::new(StatusCode::BAD_GATEWAY, codes::UPSTREAM_ERROR)
-                            .with_param("task_id_missing"),
-                    );
+                    return Err(failure
+                        .fail_refund(
+                            AppError::new(StatusCode::BAD_GATEWAY, codes::UPSTREAM_ERROR)
+                                .with_param("task_id_missing"),
+                        )
+                        .await);
                 };
                 super::key_health::success(state, &cand).await;
                 commit_and_record(
@@ -281,7 +267,6 @@ async fn handle_create(
         }
     }
 
-    refund(state, &key, request_id, "videos").await;
     let error = last_err.unwrap_or_else(|| {
         if attempted == 0 {
             AppError::new(StatusCode::SERVICE_UNAVAILABLE, codes::NO_AVAILABLE_CHANNEL)
@@ -289,8 +274,7 @@ async fn handle_create(
             AppError::new(StatusCode::BAD_GATEWAY, codes::UPSTREAM_ERROR)
         }
     });
-    failure.error(&error);
-    Err(error)
+    Err(failure.fail_refund(error).await)
 }
 
 /// 任务轮询：映射回源，JSON 透传（不计费）。
@@ -484,16 +468,6 @@ async fn download_response(
         url = next;
     }
     Err(invalid("video_download_redirect_limit"))
-}
-
-async fn refund(state: &AppState, key: &okapi_store::AuthedKey, request_id: Uuid, tag: &str) {
-    if let Err(err) = state
-        .ledger
-        .refund(key.user_id, key.key_id, request_id)
-        .await
-    {
-        tracing::error!(request_id = %request_id, error = %err, "{tag} 退款失败（悬置待清理）");
-    }
 }
 
 #[allow(clippy::too_many_arguments)]

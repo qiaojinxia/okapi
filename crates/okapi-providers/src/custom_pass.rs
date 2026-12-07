@@ -41,9 +41,13 @@ pub struct PassUpstream {
 
 impl PassUpstream {
     pub fn new() -> Result<Self, UpstreamError> {
-        Ok(Self {
-            http: HttpPool::new()?,
-        })
+        Ok(Self::with_http(HttpPool::new()?))
+    }
+
+    /// 复用已有共享连接池构造透传客户端。
+    #[must_use]
+    pub fn with_http(http: HttpPool) -> Self {
+        Self { http }
     }
 
     /// 数据面透传：**不跟随重定向**（`HttpPool` 全局 `redirect::Policy::none()`），上游 30x

@@ -115,7 +115,9 @@ fn body(
             )));
         }
     }
-    if cand.provider == "codex" {
+    if okapi_providers::registry::lookup(&cand.provider)
+        .is_some_and(|adapter| adapter.kind == okapi_providers::registry::AdapterKind::CodexOAuth)
+    {
         value = serde_json::from_slice(&codex::prepare_body(&shaped)?)
             .map_err(|e| UpstreamError::Build(e.to_string()))?;
         value
@@ -235,7 +237,7 @@ pub(super) async fn route(
                 Err(error) => {
                     let retry = retriable(&error);
                     let mut kind = super::super::failure_kind_of(&error);
-                    if cand.provider == "codex" {
+                    if crate::oauth_cred::is_oauth_provider(&cand.provider) {
                         match &error {
                             UpstreamError::Status { status: 401, .. } => {
                                 kind = okapi_store::channels::KeyFailure::RateLimited {

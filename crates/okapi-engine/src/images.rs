@@ -2,7 +2,7 @@
 //! per_call 按成功张数，ratio/tiered 按响应总用量；价簿固定于准入时。
 //! 仅路由 openai 系渠道。edits 支持 JSON 与 multipart，共用验证、路由和结算。
 
-use super::admission::{Origin, Payer};
+use super::admission::Payer;
 use super::state::AppState;
 use axum::body::Body;
 use axum::extract::{Request, State};
@@ -113,17 +113,8 @@ async fn prepare_pricing(
     units: u32,
     input: Option<&request::Input>,
 ) -> Result<Prepared, AppError> {
-    let meta = super::candidates::resolve_model_cached(state, model).await?;
-    let Some(meta) = meta.as_ref() else {
-        return Err(AppError::new(StatusCode::NOT_FOUND, codes::MODEL_NOT_FOUND));
-    };
-    let canonical = meta.canonical.clone();
-    if !key.allows_model(&canonical) {
-        return Err(AppError::new(
-            StatusCode::FORBIDDEN,
-            codes::MODEL_NOT_ALLOWED,
-        ));
-    }
+    let meta = super::admission::resolve_allowed_model(state, key, model).await?;
+    let canonical = meta.canonical;
 
     let book = state.pricebook.load();
     let rules_in = super::rule_inputs::collect(state, &book, key.user_id).await;
@@ -213,28 +204,27 @@ async fn handle(
         .await?;
     }
     let now = chrono::Utc::now();
-    super::auth::check_member_limit(state, key).await?;
-    super::admission::check_group_and_model_rates(state, key, &canonical).await?;
-
-    let super::admission::Reserved {
+    let super::admission::AdmittedReservation {
         pool: reserved_pool,
         source_window,
-    } = super::admission::reserve(state, key, request_id, quote.amount, estimated_tokens, now)
-        .await?;
-
-    let origin = Origin::of(headers);
-    let mut failure = super::failure::Guard::new(
+        origin,
+        mut failure,
+    } = super::admission::admit_and_reserve(
         state,
         key,
-        request_id,
-        &canonical,
-        model,
-        endpoint,
-        started,
-        reserved_pool,
-        source_window.as_deref(),
-        &origin,
-    );
+        headers,
+        super::admission::ReserveSpec {
+            request_id,
+            canonical: &canonical,
+            requested_model: model,
+            endpoint,
+            started,
+            amount: quote.amount,
+            est_tokens: estimated_tokens,
+            now,
+        },
+    )
+    .await?;
     // —— 预扣已建立 ——
     let candidates = match super::candidates::media(
         state,

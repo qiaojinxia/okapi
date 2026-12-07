@@ -3,7 +3,7 @@
 //! - transcriptions：per_call 模式必须（时长无法本地解码）；multipart 解析重组转发，
 //!   上游 verbose_json 的 duration 若在则记入快照 media_units（秒，审计用）。
 
-use super::admission::{Origin, Payer};
+use super::admission::{AdmittedReservation, Payer, ReserveSpec};
 use super::state::AppState;
 use axum::body::Body;
 use axum::extract::State;
@@ -74,17 +74,9 @@ async fn handle_speech(
 ) -> Result<Response, AppError> {
     let key = super::auth::authenticate_data_plane(state, headers).await?;
     let probe: SpeechProbe = serde_json::from_slice(body).map_err(|_| AppError::bad_request())?;
-    let meta = super::candidates::resolve_model_cached(state, &probe.model).await?;
-    let Some(meta) = meta.as_ref() else {
-        return Err(AppError::new(StatusCode::NOT_FOUND, codes::MODEL_NOT_FOUND));
-    };
-    let canonical = meta.canonical.clone();
-    if !key.allows_model(&canonical) {
-        return Err(AppError::new(
-            StatusCode::FORBIDDEN,
-            codes::MODEL_NOT_ALLOWED,
-        ));
-    }
+    let canonical = super::admission::resolve_allowed_model(state, &key, &probe.model)
+        .await?
+        .canonical;
     okapi_engine::content_filter::enforce_text(
         state,
         headers,
@@ -103,51 +95,38 @@ async fn handle_speech(
     let usage = TokenUsage::default();
     let book = state.pricebook.load();
     let rules_in = super::rule_inputs::collect(state, &book, key.user_id).await;
-    let calc = super::admission::calc_context(&key, &canonical, rules_in, chrono::Utc::now(), None);
+    let now = chrono::Utc::now();
+    let calc = super::admission::calc_context(&key, &canonical, rules_in, now, None);
     let quote = calculate_characters(&book, &calc, chars)?;
-    super::auth::check_member_limit(state, &key).await?;
-    super::admission::check_group_and_model_rates(state, &key, &canonical).await?;
-
-    let super::admission::Reserved {
+    let AdmittedReservation {
         pool: reservation_pool,
         source_window,
-    } = super::admission::reserve(state, &key, request_id, quote.amount, 0, chrono::Utc::now())
-        .await?;
-
-    let origin = Origin::of(headers);
-    let mut failure = super::failure::Guard::new(
+        origin,
+        mut failure,
+    } = super::admission::admit_and_reserve(
         state,
         &key,
-        request_id,
-        &canonical,
-        &probe.model,
-        "/v1/audio/speech",
-        started,
-        reservation_pool,
-        source_window.as_deref(),
-        &origin,
-    );
+        headers,
+        ReserveSpec {
+            request_id,
+            canonical: &canonical,
+            requested_model: &probe.model,
+            endpoint: "/v1/audio/speech",
+            started,
+            amount: quote.amount,
+            est_tokens: 0,
+            now,
+        },
+    )
+    .await?;
     let cand = match first_candidate(state, &canonical, &key, origin.client_type).await {
         Ok(c) => c,
-        Err(err) => {
-            let _ = state
-                .ledger
-                .refund(key.user_id, key.key_id, request_id)
-                .await;
-            failure.error(&err);
-            return Err(err);
-        }
+        Err(err) => return Err(failure.fail_refund(err).await),
     };
     failure.channel(&cand);
     let upstream_model = cand.upstream_model(&canonical).into_owned();
     let Ok(body_up) = rewrite_model(body, &probe.model, &upstream_model) else {
-        let _ = state
-            .ledger
-            .refund(key.user_id, key.key_id, request_id)
-            .await;
-        let error = AppError::bad_request();
-        failure.error(&error);
-        return Err(error);
+        return Err(failure.fail_refund(AppError::bad_request()).await);
     };
     match state.openai_speech(&cand, &upstream_model, body_up).await {
         Ok((status, content_type, audio)) => {
@@ -187,10 +166,6 @@ async fn handle_speech(
             Ok(resp)
         }
         Err(err) => {
-            let _ = state
-                .ledger
-                .refund(key.user_id, key.key_id, request_id)
-                .await;
             tracing::warn!(request_id = %request_id, error = %err, "speech 上游失败");
             if err.error_code() != codes::NO_AVAILABLE_CHANNEL {
                 super::key_health::failure(
@@ -202,8 +177,7 @@ async fn handle_speech(
                 .await;
             }
             let error = super::account_control::attempt_error(&err);
-            failure.error(&error);
-            Err(error)
+            Err(failure.fail_refund(error).await)
         }
     }
 }
@@ -288,17 +262,9 @@ async fn handle_transcriptions(
         return Err(AppError::bad_request().with_param("model"));
     }
 
-    let meta = super::candidates::resolve_model_cached(state, &model).await?;
-    let Some(meta) = meta.as_ref() else {
-        return Err(AppError::new(StatusCode::NOT_FOUND, codes::MODEL_NOT_FOUND));
-    };
-    let canonical = meta.canonical.clone();
-    if !key.allows_model(&canonical) {
-        return Err(AppError::new(
-            StatusCode::FORBIDDEN,
-            codes::MODEL_NOT_ALLOWED,
-        ));
-    }
+    let canonical = super::admission::resolve_allowed_model(state, &key, &model)
+        .await?
+        .canonical;
     let has_prompt = parts.iter().any(|(name, _, _, _)| name == "prompt");
     if has_prompt {
         let endpoint = format!("/v1{path}");
@@ -325,48 +291,41 @@ async fn handle_transcriptions(
     // per_call：预扣即终额（时长无法本地解码，§4.4 定案）
     let book = state.pricebook.load();
     let rules_in = super::rule_inputs::collect(state, &book, key.user_id).await;
-    let calc = super::admission::calc_context(&key, &canonical, rules_in, chrono::Utc::now(), None);
+    let now = chrono::Utc::now();
+    let calc = super::admission::calc_context(&key, &canonical, rules_in, now, None);
     let quote = calculate(&book, &calc, TokenUsage::default())?;
     if quote.snapshot.mode != "per_call" {
         return Err(AppError::bad_request().with_param("transcriptions_requires_per_call_model"));
     }
-    super::auth::check_member_limit(state, &key).await?;
-    super::admission::check_group_and_model_rates(state, &key, &canonical).await?;
-
-    let super::admission::Reserved {
-        pool: reservation_pool,
-        source_window,
-    } = super::admission::reserve(state, &key, request_id, quote.amount, 0, chrono::Utc::now())
-        .await?;
-
     let endpoint = if path == "/audio/translations" {
         "/v1/audio/translations"
     } else {
         "/v1/audio/transcriptions"
     };
-    let origin = Origin::of(headers);
-    let mut failure = super::failure::Guard::new(
+    let AdmittedReservation {
+        pool: reservation_pool,
+        source_window,
+        origin,
+        mut failure,
+    } = super::admission::admit_and_reserve(
         state,
         &key,
-        request_id,
-        &canonical,
-        &model,
-        endpoint,
-        started,
-        reservation_pool,
-        source_window.as_deref(),
-        &origin,
-    );
+        headers,
+        ReserveSpec {
+            request_id,
+            canonical: &canonical,
+            requested_model: &model,
+            endpoint,
+            started,
+            amount: quote.amount,
+            est_tokens: 0,
+            now,
+        },
+    )
+    .await?;
     let cand = match first_candidate(state, &canonical, &key, origin.client_type).await {
         Ok(c) => c,
-        Err(err) => {
-            let _ = state
-                .ledger
-                .refund(key.user_id, key.key_id, request_id)
-                .await;
-            failure.error(&err);
-            return Err(err);
-        }
+        Err(err) => return Err(failure.fail_refund(err).await),
     };
     failure.channel(&cand);
     let upstream_model = cand.upstream_model(&canonical).into_owned();
@@ -427,10 +386,6 @@ async fn handle_transcriptions(
             Ok(out)
         }
         Err(err) => {
-            let _ = state
-                .ledger
-                .refund(key.user_id, key.key_id, request_id)
-                .await;
             tracing::warn!(request_id = %request_id, error = %err, "transcriptions 上游失败");
             if err.error_code() != codes::NO_AVAILABLE_CHANNEL {
                 super::key_health::failure(
@@ -442,8 +397,7 @@ async fn handle_transcriptions(
                 .await;
             }
             let error = super::account_control::attempt_error(&err);
-            failure.error(&error);
-            Err(error)
+            Err(failure.fail_refund(error).await)
         }
     }
 }

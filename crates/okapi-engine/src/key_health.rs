@@ -176,7 +176,7 @@ async fn verify_proxy(state: &AppState, proxy: i64, proxy_url: String) {
     // detach 说明：后台核实，最长一次探测的时长；进程退出时丢掉只是少记一次熔断
     tokio::spawn(async move {
         let probe = okapi_providers::egress_probe::probe(
-            state.upstreams.openai.http(),
+            &state.upstreams.http,
             Some(&proxy_url),
             policy.target(),
         )

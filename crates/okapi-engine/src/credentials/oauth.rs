@@ -598,18 +598,18 @@ async fn do_refresh(
     key: &OAuthKey<'_>,
     basis: &OAuthCredential,
 ) -> Result<Tokens, UpstreamError> {
-    let hook = okapi_providers::registry::lookup(key.provider)
-        .and_then(|adapter| adapter.account)
-        .filter(|hook| hook.capabilities().refresh)
+    let refresher = okapi_providers::registry::lookup(key.provider)
+        .and_then(|adapter| adapter.account.refresh)
         .ok_or_else(|| UpstreamError::Build("oauth_credential_expected".to_owned()))?;
-    hook.refresh(okapi_providers::account::RefreshContext {
-        http: state.upstreams.openai.http(),
-        token_url: key.token_url,
-        refresh_token: &basis.refresh_token,
-        scope: basis.scope.as_deref(),
-        proxy_url: key.proxy_url,
-    })
-    .await
+    refresher
+        .refresh(okapi_providers::account::RefreshContext {
+            http: &state.upstreams.http,
+            token_url: key.token_url,
+            refresh_token: &basis.refresh_token,
+            scope: basis.scope.as_deref(),
+            proxy_url: key.proxy_url,
+        })
+        .await
 }
 
 #[cfg(test)]

@@ -29,6 +29,18 @@ pub enum CredentialKind {
     PassThrough,
 }
 
+impl CredentialKind {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::StaticKey => "static_key",
+            Self::OAuth(_) => "oauth",
+            Self::CloudIdentity => "cloud_identity",
+            Self::PassThrough => "pass_through",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Dialect {
     OpenAi,
@@ -94,6 +106,16 @@ pub enum RequestExtensionKind {
     CodexClient,
 }
 
+impl RequestExtensionKind {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::ClaudeCode => "claude_code",
+            Self::CodexClient => "codex_client",
+        }
+    }
+}
+
 /// Non-chat gateway surfaces. A registration lists the ones the gateway has wired for the
 /// adapter; whether a given model works there is still up to the channel's model list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -114,14 +136,57 @@ pub enum MediaSurface {
 
 pub use okapi_domain::provider_contract::NativeResponses;
 
+#[derive(Clone, Copy, Debug, serde::Serialize, PartialEq, Eq)]
+pub struct NativeResponsesDescriptor {
+    pub mode: &'static str,
+    pub default: bool,
+}
+
+impl From<NativeResponses> for NativeResponsesDescriptor {
+    fn from(value: NativeResponses) -> Self {
+        match value {
+            NativeResponses::Unsupported => Self {
+                mode: "unsupported",
+                default: false,
+            },
+            NativeResponses::Optional { default } => Self {
+                mode: "optional",
+                default,
+            },
+            NativeResponses::Required => Self {
+                mode: "required",
+                default: true,
+            },
+        }
+    }
+}
+
+/// Public provider catalog row returned by `/admin/channels/providers`.
+/// Carries no credentials or channel runtime data.
+#[derive(Clone, Debug, serde::Serialize, PartialEq, Eq)]
+pub struct ProviderPublicMetadata {
+    pub id: &'static str,
+    pub default_base: Option<&'static str>,
+    pub account: crate::account::Capabilities,
+    pub auth_mode: &'static str,
+    pub native_responses: NativeResponsesDescriptor,
+    pub extensions: Vec<&'static str>,
+    pub needs_version_segment: bool,
+    pub api_base_placeholder: &'static str,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct ProviderDescriptor {
     pub id: &'static str,
     pub kind: AdapterKind,
     pub inference: Option<crate::inference::Factory>,
     pub dialect_for_model: fn(&str) -> Dialect,
+    pub endpoint_for: fn(ApiFormat, bool) -> &'static str,
+    pub validate_api_base: fn(Option<&str>) -> bool,
     pub credential: CredentialKind,
     pub default_base: Option<&'static str>,
+    pub api_base_placeholder: &'static str,
+    pub needs_version_segment: bool,
     pub native_responses: NativeResponses,
     pub ingress: &'static [ApiFormat],
     pub transports: &'static [WireTransport],
@@ -131,22 +196,68 @@ pub struct ProviderDescriptor {
     /// Compiled extension support, independent of credential kind and transport.
     pub extensions: &'static [RequestExtensionKind],
     pub forward_client_identity: bool,
-    /// Optional account behavior, independent of ingress protocol.
-    pub account: Option<&'static dyn crate::account::AccountHooks>,
+    /// Optional segregated account behaviors, independent of ingress protocol.
+    pub account: crate::account::AccountExtensions,
 }
 
 impl ProviderDescriptor {
     #[must_use]
     pub fn account_capabilities(&self) -> crate::account::Capabilities {
-        self.account
-            .map_or_else(crate::account::Capabilities::default, |hook| {
-                hook.capabilities()
-            })
+        self.account.capabilities()
     }
 
     #[must_use]
     pub fn dialect(&self, model: &str) -> Dialect {
         (self.dialect_for_model)(model)
+    }
+
+    #[must_use]
+    pub fn endpoint(&self, format: ApiFormat, stream: bool) -> &'static str {
+        (self.endpoint_for)(format, stream)
+    }
+
+    #[must_use]
+    pub fn api_base_valid(&self, raw: Option<&str>) -> bool {
+        let trimmed = raw.map(str::trim).filter(|b| !b.is_empty());
+        (self.validate_api_base)(trimmed)
+    }
+
+    #[must_use]
+    pub const fn is_oauth(&self) -> bool {
+        matches!(self.credential, CredentialKind::OAuth(_))
+    }
+
+    #[must_use]
+    pub const fn is_static_key(&self) -> bool {
+        matches!(self.credential, CredentialKind::StaticKey)
+    }
+
+    #[must_use]
+    pub const fn is_cloud_managed(&self) -> bool {
+        matches!(self.credential, CredentialKind::CloudIdentity)
+    }
+
+    #[must_use]
+    pub fn supports_extension(&self, ext: RequestExtensionKind) -> bool {
+        self.extensions.contains(&ext)
+    }
+
+    #[must_use]
+    pub fn public_metadata(&self) -> ProviderPublicMetadata {
+        ProviderPublicMetadata {
+            id: self.id,
+            default_base: self.default_base,
+            account: self.account_capabilities(),
+            auth_mode: self.credential.as_str(),
+            native_responses: self.native_responses.into(),
+            extensions: self
+                .extensions
+                .iter()
+                .map(|ext| ext.as_str())
+                .collect(),
+            needs_version_segment: self.needs_version_segment,
+            api_base_placeholder: self.api_base_placeholder,
+        }
     }
 
     #[must_use]
@@ -166,6 +277,54 @@ impl ProviderDescriptor {
     pub fn serves(&self, surface: MediaSurface) -> bool {
         self.media.contains(&surface)
     }
+}
+
+fn default_endpoint(format: ApiFormat, stream: bool) -> &'static str {
+    match format {
+        ApiFormat::ResponsesCompact => "/v1/responses/compact",
+        ApiFormat::Responses => "/v1/responses",
+        ApiFormat::Messages => "/v1/messages",
+        ApiFormat::Gemini if stream => "/v1beta/models/{model}:streamGenerateContent",
+        ApiFormat::Gemini => "/v1beta/models/{model}:generateContent",
+        ApiFormat::ChatCompletions => "/v1/chat/completions",
+    }
+}
+
+fn azure_endpoint(format: ApiFormat, stream: bool) -> &'static str {
+    match format {
+        ApiFormat::ChatCompletions => "/openai/deployments/{model}/chat/completions",
+        other => default_endpoint(other, stream),
+    }
+}
+
+fn bedrock_endpoint(format: ApiFormat, stream: bool) -> &'static str {
+    match format {
+        ApiFormat::Messages if stream => "/model/{model}/invoke-with-response-stream",
+        ApiFormat::Messages => "/model/{model}/invoke",
+        other => default_endpoint(other, stream),
+    }
+}
+
+fn vertex_endpoint(format: ApiFormat, stream: bool) -> &'static str {
+    match format {
+        ApiFormat::Messages if stream => "/publishers/anthropic/models/{model}:streamRawPredict",
+        ApiFormat::Messages => "/publishers/anthropic/models/{model}:rawPredict",
+        ApiFormat::Gemini if stream => "/publishers/google/models/{model}:streamGenerateContent",
+        ApiFormat::Gemini => "/publishers/google/models/{model}:generateContent",
+        other => default_endpoint(other, stream),
+    }
+}
+
+fn optional_api_base(_: Option<&str>) -> bool {
+    true
+}
+
+fn required_api_base(base: Option<&str>) -> bool {
+    base.is_some()
+}
+
+fn vertex_api_base(base: Option<&str>) -> bool {
+    base.is_some_and(crate::vertex::api_base_ok)
 }
 
 fn openai_dialect(_: &str) -> Dialect {
@@ -221,23 +380,31 @@ pub const BUILT_INS: &[ProviderDescriptor] = &[
         kind: AdapterKind::OpenAi,
         inference: Some(crate::inference::openai),
         dialect_for_model: openai_dialect,
+        endpoint_for: default_endpoint,
+        validate_api_base: optional_api_base,
         credential: CredentialKind::StaticKey,
         default_base: Some("https://api.openai.com/v1"),
+        api_base_placeholder: "https://api.openai.com/v1",
+        needs_version_segment: false,
         native_responses: okapi_domain::provider_contract::OPENAI.native_responses,
         ingress: CHAT_FORMATS,
         transports: HTTP_AND_WS,
         media: OPENAI_MEDIA,
         extensions: &[],
         forward_client_identity: false,
-        account: None,
+        account: crate::account::AccountExtensions::NONE,
     },
     ProviderDescriptor {
         id: okapi_domain::provider_contract::OPENAI_COMPAT.id,
         kind: AdapterKind::OpenAiCompatible,
         inference: Some(crate::inference::openai),
         dialect_for_model: openai_dialect,
+        endpoint_for: default_endpoint,
+        validate_api_base: optional_api_base,
         credential: CredentialKind::StaticKey,
         default_base: Some("https://api.openai.com/v1"),
+        api_base_placeholder: "https://api.openai.com/v1",
+        needs_version_segment: false,
         native_responses: okapi_domain::provider_contract::OPENAI_COMPAT.native_responses,
         ingress: CHAT_FORMATS,
         // Preserve the existing WS ingress boundary; compatibility requires separate verification.
@@ -245,120 +412,152 @@ pub const BUILT_INS: &[ProviderDescriptor] = &[
         media: OPENAI_MEDIA,
         extensions: &[],
         forward_client_identity: false,
-        account: None,
+        account: crate::account::AccountExtensions::NONE,
     },
     ProviderDescriptor {
         id: "azure",
         kind: AdapterKind::Azure,
         inference: Some(crate::inference::azure),
         dialect_for_model: openai_dialect,
+        endpoint_for: azure_endpoint,
+        validate_api_base: required_api_base,
         credential: CredentialKind::StaticKey,
         default_base: None,
+        api_base_placeholder: "https://{resource}.openai.azure.com",
+        needs_version_segment: false,
         native_responses: NativeResponses::Unsupported,
         ingress: CHAT_FORMATS,
         transports: HTTP,
         media: AZURE_MEDIA,
         extensions: &[],
         forward_client_identity: false,
-        account: None,
+        account: crate::account::AccountExtensions::NONE,
     },
     ProviderDescriptor {
         id: "anthropic",
         kind: AdapterKind::Anthropic,
         inference: Some(crate::inference::anthropic),
         dialect_for_model: anthropic_dialect,
+        endpoint_for: default_endpoint,
+        validate_api_base: optional_api_base,
         credential: CredentialKind::StaticKey,
         default_base: Some("https://api.anthropic.com/v1"),
+        api_base_placeholder: "https://api.anthropic.com/v1",
+        needs_version_segment: true,
         native_responses: NativeResponses::Unsupported,
         ingress: CHAT_FORMATS,
         transports: HTTP,
         media: &[],
         extensions: &[RequestExtensionKind::ClaudeCode],
         forward_client_identity: false,
-        account: None,
+        account: crate::account::AccountExtensions::NONE,
     },
     ProviderDescriptor {
         id: "gemini",
         kind: AdapterKind::Gemini,
         inference: Some(crate::inference::gemini),
         dialect_for_model: gemini_dialect,
+        endpoint_for: default_endpoint,
+        validate_api_base: optional_api_base,
         credential: CredentialKind::StaticKey,
         default_base: Some("https://generativelanguage.googleapis.com/v1beta"),
+        api_base_placeholder: "https://generativelanguage.googleapis.com/v1beta",
+        needs_version_segment: true,
         native_responses: NativeResponses::Unsupported,
         ingress: CHAT_FORMATS,
         transports: HTTP,
         media: IMAGE_BATCHES,
         extensions: &[],
         forward_client_identity: false,
-        account: None,
+        account: crate::account::AccountExtensions::NONE,
     },
     ProviderDescriptor {
         id: "bedrock",
         kind: AdapterKind::Bedrock,
         inference: Some(crate::inference::bedrock),
         dialect_for_model: anthropic_dialect,
+        endpoint_for: bedrock_endpoint,
+        validate_api_base: required_api_base,
         credential: CredentialKind::CloudIdentity,
         default_base: None,
+        api_base_placeholder: "https://bedrock-runtime.us-east-1.amazonaws.com",
+        needs_version_segment: false,
         native_responses: NativeResponses::Unsupported,
         ingress: CHAT_FORMATS,
         transports: HTTP,
         media: &[],
         extensions: &[],
         forward_client_identity: false,
-        account: None,
+        account: crate::account::AccountExtensions::NONE,
     },
     ProviderDescriptor {
         id: "vertex",
         kind: AdapterKind::Vertex,
         inference: Some(crate::inference::vertex),
         dialect_for_model: vertex_dialect,
+        endpoint_for: vertex_endpoint,
+        validate_api_base: vertex_api_base,
         credential: CredentialKind::CloudIdentity,
         default_base: None,
+        api_base_placeholder: "https://us-central1-aiplatform.googleapis.com/v1/projects/{project}/locations/us-central1",
+        needs_version_segment: false,
         native_responses: NativeResponses::Unsupported,
         ingress: CHAT_FORMATS,
         transports: HTTP,
         media: IMAGE_BATCHES,
         extensions: &[],
         forward_client_identity: false,
-        account: None,
+        account: crate::account::AccountExtensions::NONE,
     },
     ProviderDescriptor {
         id: "anthropic_max",
         kind: AdapterKind::AnthropicOAuth,
         inference: Some(crate::inference::claude),
         dialect_for_model: anthropic_dialect,
+        endpoint_for: default_endpoint,
+        validate_api_base: optional_api_base,
         credential: CredentialKind::OAuth(OAuthKind::Anthropic),
         default_base: Some(crate::oauth::anthropic_max::DEFAULT_API_BASE),
+        api_base_placeholder: crate::oauth::anthropic_max::DEFAULT_API_BASE,
+        needs_version_segment: false,
         native_responses: NativeResponses::Unsupported,
         ingress: CHAT_FORMATS,
         transports: HTTP,
         media: &[],
         extensions: &[RequestExtensionKind::ClaudeCode],
         forward_client_identity: true,
-        account: Some(&crate::oauth::anthropic_max::account::HOOKS),
+        account: crate::oauth::anthropic_max::account::EXTENSIONS,
     },
     ProviderDescriptor {
         id: okapi_domain::provider_contract::CODEX.id,
         kind: AdapterKind::CodexOAuth,
         inference: Some(crate::inference::codex),
         dialect_for_model: openai_dialect,
+        endpoint_for: default_endpoint,
+        validate_api_base: optional_api_base,
         credential: CredentialKind::OAuth(OAuthKind::Codex),
         default_base: Some(crate::oauth::codex::DEFAULT_API_BASE),
+        api_base_placeholder: crate::oauth::codex::DEFAULT_API_BASE,
+        needs_version_segment: false,
         native_responses: okapi_domain::provider_contract::CODEX.native_responses,
         ingress: RESPONSES_FORMATS,
         transports: HTTP_AND_WS,
         media: &[],
         extensions: &[RequestExtensionKind::CodexClient],
         forward_client_identity: true,
-        account: Some(&crate::oauth::codex::account::HOOKS),
+        account: crate::oauth::codex::account::EXTENSIONS,
     },
     ProviderDescriptor {
         id: "custom_pass",
         kind: AdapterKind::CustomPass,
         inference: None,
         dialect_for_model: opaque_dialect,
+        endpoint_for: default_endpoint,
+        validate_api_base: optional_api_base,
         credential: CredentialKind::PassThrough,
         default_base: None,
+        api_base_placeholder: "https://upstream.example.com",
+        needs_version_segment: false,
         native_responses: NativeResponses::Unsupported,
         ingress: &[],
         transports: HTTP,
@@ -366,7 +565,7 @@ pub const BUILT_INS: &[ProviderDescriptor] = &[
         media: &[],
         extensions: &[],
         forward_client_identity: false,
-        account: None,
+        account: crate::account::AccountExtensions::NONE,
     },
 ];
 
@@ -404,13 +603,23 @@ mod tests {
     fn account_capabilities_are_derived_from_optional_hooks() {
         #[derive(Debug)]
         struct QuotaOnly;
-        impl crate::account::AccountHooks for QuotaOnly {
-            fn capabilities(&self) -> crate::account::Capabilities {
-                crate::account::Capabilities {
-                    quota: true,
-                    refresh: false,
-                    ..Default::default()
-                }
+        impl crate::account::QuotaObserver for QuotaOnly {
+            fn parse_quota(
+                &self,
+                _data: &serde_json::Value,
+                _now: i64,
+            ) -> Option<crate::account::quota::Snapshot> {
+                None
+            }
+
+            fn quota<'a>(
+                &'a self,
+                _context: crate::account::QuotaContext<'a>,
+            ) -> futures::future::BoxFuture<
+                'a,
+                Result<crate::account::quota::Snapshot, crate::UpstreamError>,
+            > {
+                Box::pin(async { Err(crate::UpstreamError::Build("quota_unknown".into())) })
             }
         }
         let ordinary = lookup("openai").unwrap();
@@ -419,12 +628,16 @@ mod tests {
             crate::account::Capabilities::default()
         );
         let extended = ProviderDescriptor {
-            account: Some(&QuotaOnly),
+            account: crate::account::AccountExtensions {
+                quota: Some(&QuotaOnly),
+                ..crate::account::AccountExtensions::NONE
+            },
             ..*ordinary
         };
         assert_eq!(extended.credential, CredentialKind::StaticKey);
         assert!(extended.account_capabilities().quota);
         assert!(!extended.account_capabilities().refresh);
+        assert!(extended.account_capabilities().authorization.is_none());
     }
 
     #[test]
@@ -496,5 +709,50 @@ mod tests {
                 matches!(d.kind, AdapterKind::OpenAi | AdapterKind::CodexOAuth)
             );
         }
+    }
+
+    #[test]
+    fn public_metadata_and_api_base_rules_stay_in_sync_with_descriptors() {
+        for d in BUILT_INS {
+            let meta = serde_json::to_value(d.public_metadata()).unwrap();
+            assert_eq!(meta["id"], d.id);
+            assert!(meta.get("credential").is_none(), "never expose credential key");
+            assert_eq!(meta["auth_mode"], d.credential.as_str());
+            assert_eq!(meta["needs_version_segment"], d.needs_version_segment);
+            assert_ne!(
+                meta["api_base_placeholder"].as_str().unwrap_or_default(),
+                ""
+            );
+        }
+        assert!(!lookup("azure").unwrap().api_base_valid(None));
+        assert!(lookup("azure").unwrap().api_base_valid(Some("https://r.openai.azure.com")));
+        assert!(!lookup("bedrock").unwrap().api_base_valid(Some("   ")));
+        assert!(!lookup("vertex").unwrap().api_base_valid(Some("https://example.com")));
+        assert!(
+            lookup("vertex")
+                .unwrap()
+                .api_base_valid(Some(
+                    "https://us-central1-aiplatform.googleapis.com/v1/projects/p/locations/us-central1"
+                ))
+        );
+        assert!(lookup("openai").unwrap().api_base_valid(None));
+        assert_eq!(
+            lookup("azure")
+                .unwrap()
+                .endpoint(ApiFormat::ChatCompletions, false),
+            "/openai/deployments/{model}/chat/completions"
+        );
+        assert_eq!(
+            lookup("bedrock")
+                .unwrap()
+                .endpoint(ApiFormat::Messages, true),
+            "/model/{model}/invoke-with-response-stream"
+        );
+        assert_eq!(
+            lookup("vertex")
+                .unwrap()
+                .endpoint(ApiFormat::Gemini, false),
+            "/publishers/google/models/{model}:generateContent"
+        );
     }
 }

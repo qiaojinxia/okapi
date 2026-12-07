@@ -384,6 +384,11 @@ impl HttpPool {
         })
     }
 
+    #[cfg(test)]
+    pub(crate) fn ptr_eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.clients, &other.clients)
+    }
+
     /// 取出站 client：无代理用缺省池；有代理按 URL 缓存（锁中毒则当场再建，不 panic）。
     pub fn client(&self, proxy_url: Option<&str>) -> Result<reqwest::Client, UpstreamError> {
         cached_client(

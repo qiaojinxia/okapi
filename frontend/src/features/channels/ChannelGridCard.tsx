@@ -24,6 +24,7 @@ import { Switch } from '@/components/ui/switch'
 import { Tooltip } from '@/components/ui/tooltip'
 import { formatClientLabel } from '@/features/channels/AllowedClientsEditor'
 import { ChannelQuotaCell } from '@/features/channels/account-controls/ChannelQuotaCell'
+import { useAccountCapabilities } from '@/features/channels/account-controls/api'
 import type { ChannelEditFocus } from '@/features/channels/ChannelDrawer'
 import {
   ChannelUsage,
@@ -38,14 +39,13 @@ import { ProviderChip, ProviderMark } from '@/features/channels/ProviderChip'
 import {
   balanceSupported,
   costMilliToRatio,
+  isOAuthProvider,
   providerConsoleUrl,
   type ChannelRow,
 } from '@/features/channels/types'
 import type { ChannelRow as ChannelStatRow } from '@/features/stats/types'
 import { maskAccount, maskChannelName } from '@/lib/mask'
 import { cn } from '@/lib/utils'
-
-const SUBSCRIPTION_PROVIDERS = new Set(['anthropic_max', 'codex'])
 
 function hostOf(base: string): string {
   try {
@@ -112,12 +112,13 @@ export function ChannelGridCard({
   onDelete,
 }: ChannelGridCardProps) {
   const { t } = useTranslation()
+  const { descriptor } = useAccountCapabilities(c.provider)
   const displayName = maskChannelName(c.name, c.keys.map((k) => k.account_label))
   const plans = [...new Set(c.keys.map((k) => k.account_plan).filter((v): v is string => Boolean(v)))]
   const accounts = [...new Set(c.keys.map((k) => k.account_label).filter((v): v is string => Boolean(v)))]
   const extra = accounts.filter((label) => label !== c.name)
   const consoleUrl = providerConsoleUrl(c.provider, c.api_base)
-  const host = !SUBSCRIPTION_PROVIDERS.has(c.provider) && c.api_base ? hostOf(c.api_base) : null
+  const host = !isOAuthProvider(c.provider, descriptor) && c.api_base ? hostOf(c.api_base) : null
   const pools = c.pools ?? []
   const hasKeyAlert = enabled && c.keys.length > 0 && c.keys.some((k) => k.status !== 1)
   const canQueryBalance = enabled && balanceSupported(c.provider)

@@ -1,8 +1,7 @@
 //! 渠道池调度策略管线（`SchedulingPipeline`）：
 //!
 //! 统一承接「策略求值 → 灰度一致性分桶 → 成员级模型过滤与池护栏硬过滤 →
-//! `(pool_rank, role_tier, priority)` 分层 → 层内选路 → Dry-Run 决策追踪」，
-//! 并为后续阶段预留零开销扩展接缝（`CandidateRanker`、`SchedulingOutcome`）。
+//! `(pool_rank, role_tier, priority)` 分层 → 层内选路 → Dry-Run 决策追踪」。
 
 use crate::candidates::{cached_candidates, queue_with_options};
 use crate::scheduler::{CandidateQueue, CandidateSet as _, LayerOptions, Strategy, role_rank};
@@ -17,29 +16,6 @@ use rand::RngExt;
 use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::Arc;
-
-/// 后续阶段（Phase 2 质量自动降级 / Phase 4 轻量在线神经 Bandit）的可插拔候选打分器接缝。
-/// 现阶段仅保留抽象边界，不引入任何额外热路径分配或浮点开销。
-pub trait CandidateRanker: Send + Sync {
-    fn name(&self) -> &'static str;
-    /// 返回越大越优先的候选得分（整数标度，便于确定性排序与日志回放）。
-    fn score(&self, features: &RequestFeatures<'_>, candidate: &ChannelCandidate) -> i64;
-}
-
-/// 后续阶段（Phase 2/4）调度结果反馈事件接缝：请求完成后由网关异步回流，
-/// 供质量统计与代价函数（成本 + 时延 + 缓存切换惩罚）在线更新使用。
-#[derive(Debug, Clone)]
-pub struct SchedulingOutcome {
-    pub pool_code: String,
-    pub model: String,
-    pub channel_id: i64,
-    pub channel_key_id: i64,
-    pub success: bool,
-    pub ttft_ms: u32,
-    pub cost_micro: i64,
-    pub cache_hit_ratio_milli: u16,
-    pub switched_channel: bool,
-}
 
 /// Dry-Run 决策追踪里被过滤掉的候选及原因。
 #[derive(Debug, Clone, Serialize)]

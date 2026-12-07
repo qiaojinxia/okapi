@@ -22,7 +22,7 @@ pub const VALID_STRATEGIES: &[&str] = &[
 pub const VALID_AFFINITY_MODES: &[&str] = &["prefer_warm", "strict", "off"];
 pub const VALID_MEMBER_ROLES: &[&str] = &["primary", "backup", "canary"];
 
-/// 单次请求的调度特征（供规则匹配与未来可插拔 `CandidateRanker` / 神经网络打分器使用）。
+/// 单次请求的调度特征（供策略规则匹配与灰度分桶使用）。
 #[derive(Debug, Clone, Default)]
 pub struct RequestFeatures<'a> {
     pub model: &'a str,

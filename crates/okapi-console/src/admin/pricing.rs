@@ -271,9 +271,7 @@ pub struct PublishPricingQuery {
     pub expected_base_per_1m_micro: Option<i64>,
 }
 
-/// 全量发布 / 分组增量发布 / 回滚共用的事务级建议锁键（ASCII "OKAPIPRC"），
-/// 防止并发写 `pricing_epochs` 时后写覆盖先写的增量分组快照。
-pub(super) const PRICING_PUBLISH_LOCK_KEY: i64 = 0x4F4B_4150_4950_5243;
+use okapi_store::pricing_epochs::PRICING_PUBLISH_LOCK_KEY;
 
 /// 分组增量发布动作：只把单条分组变动合并进当前已发布的最新快照，不连坐未发布的模型 / 规则 / 底价草稿。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

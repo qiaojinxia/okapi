@@ -15,7 +15,7 @@ use okapi_kernel::error::AppError;
 use okapi_kernel::extract::Json as ExtractJson;
 use okapi_kernel::extract::Path;
 use okapi_providers::UpstreamError;
-use okapi_providers::account::{AccountHooks, ExchangeContext};
+use okapi_providers::account::{ExchangeContext, OAuthAuthorizer};
 use okapi_providers::oauth::{Pkce, Tokens};
 use okapi_store::credential::OAuthCredential;
 use rand::RngExt;
@@ -26,10 +26,9 @@ use serde_json::{Value, json};
 const STATE_TTL_SECS: i64 = 600;
 
 /// Public handlers coordinate ownership/state/persistence; the account plugin owns wire behavior.
-fn authorization_hook(provider: &str) -> Result<&'static dyn AccountHooks, AppError> {
+fn authorizer(provider: &str) -> Result<&'static dyn OAuthAuthorizer, AppError> {
     okapi_providers::registry::lookup(provider)
-        .and_then(|adapter| adapter.account)
-        .filter(|hook| hook.capabilities().authorization.is_some())
+        .and_then(|adapter| adapter.account.authorize)
         .ok_or_else(|| AppError::bad_request().with_param("provider"))
 }
 
@@ -49,7 +48,7 @@ pub async fn start(
     ExtractJson(req): ExtractJson<StartReq>,
 ) -> Result<Json<Value>, AppError> {
     let (actor, scope) = guard_scoped(&state, &headers, permissions::CHANNEL_WRITE).await?;
-    let hook = authorization_hook(&req.provider)?;
+    let auth = authorizer(&req.provider)?;
     if req.channel_key_id.is_some() && req.channel_id.is_none() {
         return Err(AppError::bad_request().with_param("channel_id"));
     }
@@ -74,9 +73,7 @@ pub async fn start(
         .take(32)
         .map(char::from)
         .collect();
-    let authorization = hook
-        .authorize(&pkce, &nonce)
-        .ok_or_else(|| AppError::bad_request().with_param("provider"))?;
+    let authorization = auth.authorize(&pkce, &nonce);
     let stored = json!({ "provider": req.provider, "verifier": pkce.verifier,
         "actor_id":actor.user_id, "channel_id":req.channel_id, "channel_key_id":req.channel_key_id });
     if !state
@@ -142,7 +139,7 @@ pub async fn exchange(
         .map_err(|_| AppError::new(StatusCode::INTERNAL_SERVER_ERROR, codes::INTERNAL_ERROR))?;
     let provider = stored["provider"].as_str().unwrap_or_default().to_owned();
     let verifier = stored["verifier"].as_str().unwrap_or_default().to_owned();
-    let hook = authorization_hook(&provider)?;
+    let auth = authorizer(&provider)?;
     if stored["actor_id"].as_i64() != Some(actor.user_id)
         || stored["channel_id"]
             .as_i64()
@@ -246,8 +243,8 @@ pub async fn exchange(
     if let Some(url) = token_url.as_deref() {
         okapi_kernel::ssrf::validate_api_base(&state.pg, url).await?;
     }
-    let http = state.upstreams.openai.http();
-    let tokens: Tokens = hook
+    let http = &state.upstreams.http;
+    let tokens: Tokens = auth
         .exchange(ExchangeContext {
             http,
             token_url: token_url.as_deref(),
@@ -294,10 +291,7 @@ pub async fn exchange(
         account_label: tokens.account_label,
         scope: tokens.scope,
     };
-    if hook
-        .capabilities()
-        .authorization
-        .is_some_and(|rules| rules.account_id_required)
+    if auth.controls().account_id_required
         && cred
             .account_id
             .as_deref()

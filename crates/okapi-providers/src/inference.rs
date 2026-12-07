@@ -37,6 +37,7 @@ pub trait Transport: Send + Sync {
 // Resource construction is owned by the provider package. New transports can
 // use the shared HTTP pool or keep private state in their registered object.
 pub struct Resources {
+    pub http: crate::HttpPool,
     pub openai: crate::OpenAiUpstream,
     pub anthropic: crate::AnthropicUpstream,
     pub gemini: crate::GeminiUpstream,
@@ -45,12 +46,14 @@ pub struct Resources {
 }
 impl Resources {
     pub fn new() -> Result<Self, UpstreamError> {
+        let http = crate::HttpPool::new()?;
         Ok(Self {
-            openai: crate::OpenAiUpstream::new()?,
-            anthropic: crate::AnthropicUpstream::new()?,
-            gemini: crate::GeminiUpstream::new()?,
-            bedrock: crate::BedrockUpstream::new()?,
-            vertex: crate::VertexUpstream::new()?,
+            openai: crate::OpenAiUpstream::with_http(http.clone()),
+            anthropic: crate::AnthropicUpstream::with_http(http.clone()),
+            gemini: crate::GeminiUpstream::with_http(http.clone()),
+            bedrock: crate::BedrockUpstream::with_http(http.clone()),
+            vertex: crate::VertexUpstream::with_http(http.clone()),
+            http,
         })
     }
 }
@@ -93,5 +96,20 @@ impl Registry {
             .ok_or_else(|| UpstreamError::Build("adapter_unregistered".into()))?
             .infer(request)
             .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Resources;
+
+    #[test]
+    fn resources_share_one_http_pool_across_all_upstreams() {
+        let resources = Resources::new().expect("resources build");
+        assert!(resources.http.ptr_eq(resources.openai.http()));
+        assert!(resources.http.ptr_eq(resources.anthropic.http()));
+        assert!(resources.http.ptr_eq(&resources.gemini.http));
+        assert!(resources.http.ptr_eq(&resources.bedrock.http));
+        assert!(resources.http.ptr_eq(&resources.vertex.http));
     }
 }

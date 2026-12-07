@@ -3,8 +3,7 @@ use super::ingress::Ingress;
 use okapi_providers::convert::registry::{self as conv_registry, ConverterSpec};
 use okapi_providers::inference::Surface;
 use okapi_providers::registry::{
-    self, AdapterKind, ApiFormat, CredentialKind, Dialect, NativeResponses, ProviderDescriptor,
-    WireTransport,
+    self, ApiFormat, CredentialKind, Dialect, NativeResponses, ProviderDescriptor, WireTransport,
 };
 use okapi_store::ChannelCandidate;
 use serde_json::Value;
@@ -230,36 +229,8 @@ impl ExecutionPlan {
 
     /// 这次尝试打到上游的端点（`{model}` 是上游模型名的占位）：账单与日志的 `upstream_endpoint`、
     /// 诊断里每次尝试记的端点都用它，同一次尝试只有一个标签。
-    pub const fn endpoint(self, stream: bool) -> &'static str {
-        match (self.operation, self.adapter.kind) {
-            (Operation::ResponsesCompact, _) => "/v1/responses/compact",
-            (Operation::Responses, _) => "/v1/responses",
-            (Operation::Messages, AdapterKind::Bedrock) if stream => {
-                "/model/{model}/invoke-with-response-stream"
-            }
-            (Operation::Messages, AdapterKind::Bedrock) => "/model/{model}/invoke",
-            (Operation::Messages, AdapterKind::Vertex) if stream => {
-                "/publishers/anthropic/models/{model}:streamRawPredict"
-            }
-            (Operation::Messages, AdapterKind::Vertex) => {
-                "/publishers/anthropic/models/{model}:rawPredict"
-            }
-            (Operation::Messages, _) => "/v1/messages",
-            (Operation::GenerateContent, AdapterKind::Vertex) if stream => {
-                "/publishers/google/models/{model}:streamGenerateContent"
-            }
-            (Operation::GenerateContent, AdapterKind::Vertex) => {
-                "/publishers/google/models/{model}:generateContent"
-            }
-            (Operation::GenerateContent, _) if stream => {
-                "/v1beta/models/{model}:streamGenerateContent"
-            }
-            (Operation::GenerateContent, _) => "/v1beta/models/{model}:generateContent",
-            (Operation::ChatCompletions, AdapterKind::Azure) => {
-                "/openai/deployments/{model}/chat/completions"
-            }
-            (Operation::ChatCompletions, _) => "/v1/chat/completions",
-        }
+    pub fn endpoint(self, stream: bool) -> &'static str {
+        self.adapter.endpoint(self.operation.api_format(), stream)
     }
 
     pub const fn can_fallback_to_chat(self) -> bool {

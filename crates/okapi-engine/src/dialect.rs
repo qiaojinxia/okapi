@@ -1,6 +1,6 @@
 //! Fixed inference flow: credential resolution, common admission, registered transport.
 //! Adapter objects own URL/auth/wire behavior; converters depend only on the dialect.
-use super::credentials::{CredentialManager, CredentialProvider};
+use super::credentials;
 use super::state::AppState;
 use bytes::Bytes;
 use okapi_providers::inference::{Request, Response, Surface};
@@ -39,7 +39,7 @@ impl AppState {
             outbound,
         } = call;
         super::account_control::execute(self, cand, model, endpoint, async {
-            let credential = CredentialManager.resolve(self, cand).await?;
+            let credential = credentials::resolve(self, cand).await?;
             let account_id = credential
                 .oauth()
                 .and_then(|credential| credential.account_id.as_deref());
@@ -96,9 +96,9 @@ impl AppState {
             outbound,
         } = call;
         super::account_control::execute(self, cand, model, endpoint, async {
-            let credential = CredentialManager.resolve(self, cand).await?;
+            let credential = credentials::resolve(self, cand).await?;
             okapi_providers::advanced_routes::execute(
-                self.upstreams.openai.http(),
+                &self.upstreams.http,
                 &route,
                 plan.operation.api_format(),
                 base,

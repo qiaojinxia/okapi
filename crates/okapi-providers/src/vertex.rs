@@ -39,7 +39,7 @@ type TokenEntry = Arc<tokio::sync::Mutex<Option<CachedToken>>>;
 
 #[derive(Clone)]
 pub struct VertexUpstream {
-    http: crate::http::HttpPool,
+    pub(crate) http: crate::http::HttpPool,
     tokens: Arc<tokio::sync::Mutex<HashMap<String, TokenEntry>>>,
 }
 
@@ -130,10 +130,16 @@ fn pem_to_der(pem: &str) -> Option<Vec<u8>> {
 
 impl VertexUpstream {
     pub fn new() -> Result<Self, UpstreamError> {
-        Ok(Self {
-            http: crate::http::HttpPool::new()?,
+        Ok(Self::with_http(crate::http::HttpPool::new()?))
+    }
+
+    /// 复用已有共享连接池构造客户端。
+    #[must_use]
+    pub fn with_http(http: crate::http::HttpPool) -> Self {
+        Self {
+            http,
             tokens: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
-        })
+        }
     }
 
     /// 取可用的 access token：服务账号凭证走缓存 / 刷新，其它凭证原样当 token。

@@ -2,7 +2,7 @@
 //! 非流式单跳，复用 chat 同款调度语义（并发槽/状态机/退款兜底），
 //! anthropic 渠道无 embeddings 端点，候选层跳过。
 
-use super::admission::{Origin, Payer};
+use super::admission::{AdmittedReservation, Payer, ReserveSpec};
 use super::state::AppState;
 use axum::body::Body;
 use axum::extract::State;
@@ -148,17 +148,8 @@ async fn handle(
     // 分词放在鉴权之后：匿名请求不该让网关替它跑整段 BPE（与 images 先鉴权再碰请求体同一纪律）
     let est_prompt = estimate();
 
-    let meta = super::candidates::resolve_model_cached(state, requested_model).await?;
-    let Some(meta) = meta.as_ref() else {
-        return Err(AppError::new(StatusCode::NOT_FOUND, codes::MODEL_NOT_FOUND));
-    };
-    let canonical = meta.canonical.clone();
-    if !key.allows_model(&canonical) {
-        return Err(AppError::new(
-            StatusCode::FORBIDDEN,
-            codes::MODEL_NOT_ALLOWED,
-        ));
-    }
+    let meta = super::admission::resolve_allowed_model(state, &key, requested_model).await?;
+    let canonical = meta.canonical;
     let endpoint = format!("/v1{upstream_path}");
     okapi_engine::content_filter::enforce_text(
         state,
@@ -191,23 +182,27 @@ async fn handle(
         ..TokenUsage::default()
     };
     let est_quote = calculate(&book, &calc, est_usage)?;
-    super::auth::check_member_limit(state, &key).await?;
-    super::admission::check_group_and_model_rates(state, &key, &canonical).await?;
-
-    let super::admission::Reserved {
+    let AdmittedReservation {
         pool: reservation_pool,
         source_window,
-    } = super::admission::reserve(
+        origin,
+        mut failure,
+    } = super::admission::admit_and_reserve(
         state,
         &key,
-        request_id,
-        est_quote.amount,
-        u64::from(est_prompt),
-        now,
+        headers,
+        ReserveSpec {
+            request_id,
+            canonical: &canonical,
+            requested_model,
+            endpoint: &endpoint,
+            started,
+            amount: est_quote.amount,
+            est_tokens: u64::from(est_prompt),
+            now,
+        },
     )
     .await?;
-
-    let origin = Origin::of(headers);
     let payer = Payer::new(
         state,
         &key,
@@ -215,18 +210,6 @@ async fn handle(
         &origin,
         reservation_pool,
         source_window.as_deref(),
-    );
-    let mut failure = super::failure::Guard::new(
-        state,
-        &key,
-        request_id,
-        &canonical,
-        requested_model,
-        &format!("/v1{upstream_path}"),
-        started,
-        reservation_pool,
-        source_window.as_deref(),
-        &origin,
     );
     // —— 预扣已建立：一切失败路径必须退款与落失败账单 ——
     match forward(
@@ -313,14 +296,7 @@ async fn handle(
                         .await;
                     }
                 }
-                Err(err) => {
-                    failure.error(&err);
-                    let _ = state
-                        .ledger
-                        .refund(key.user_id, key.key_id, request_id)
-                        .await;
-                    return Err(err);
-                }
+                Err(err) => return Err(failure.fail_refund(err).await),
             }
             failure.disarm();
             let resp = Response::builder()

@@ -1,6 +1,6 @@
 use super::super::{AppError, ChannelCandidate, RequestBilling, StreamHandle, UpstreamError};
 use super::{Bytes, Session, Value, output::Output};
-use crate::credentials::{CredentialManager, CredentialProvider};
+use crate::credentials;
 use crate::execution_plan::{ExecutionPlan, Requirements};
 use crate::ingress::Ingress;
 use crate::oauth_cred;
@@ -104,7 +104,7 @@ async fn credentials(
     cand: &ChannelCandidate,
 ) -> Result<Credentials, UpstreamError> {
     let outbound = oauth_cred::outbound_with_client(cand, &bill.client_headers, Some(bill.user_id));
-    let credential = CredentialManager.resolve(&bill.state, cand).await?;
+    let credential = credentials::resolve(&bill.state, cand).await?;
     let token = credential.material();
     let mut headers = vec![("authorization".into(), format!("Bearer {token}"))];
     if let Some(credential) = credential.oauth() {
@@ -143,15 +143,15 @@ pub(super) async fn connect(
     bill: &RequestBilling,
     cand: &mut ChannelCandidate,
 ) -> Result<Transport, UpstreamError> {
-    if cand.provider == "codex" {
+    let oauth = oauth_cred::is_oauth_provider(&cand.provider);
+    if oauth {
         cand.credential = oauth_cred::fresh_credential(&bill.state, cand)
             .await
             .map_err(oauth_cred::unavailable)?
             .to_plaintext();
     }
     let first = connect_once(bill, cand).await;
-    if cand.provider == "codex" && matches!(&first, Err(UpstreamError::Status { status: 401, .. }))
-    {
+    if oauth && matches!(&first, Err(UpstreamError::Status { status: 401, .. })) {
         match oauth_cred::refresh_rejected_credential(&bill.state, cand).await {
             Ok(credential) => {
                 cand.credential = credential.to_plaintext();
@@ -175,7 +175,7 @@ async fn connect_once(
         .map(|(n, v)| (n.as_str(), v.as_str()))
         .collect();
     ResponsesSocket::connect(
-        bill.state.upstreams.openai.http(),
+        &bill.state.upstreams.http,
         &credentials.url,
         &headers,
         &credentials.outbound,
@@ -211,7 +211,7 @@ pub(super) fn http(
             .map(|(n, v)| (n.as_str(), v.as_str()))
             .collect();
         let handle = okapi_providers::responses_bridge::send(
-            bill.state.upstreams.openai.http(),
+            &bill.state.upstreams.http,
             credentials.url,
             &headers,
             body,

@@ -1,7 +1,8 @@
 //! Claude account wire behavior. No scheduling, persistence or locking lives here.
 use crate::account::{
-    AccountHooks, Authorization, AuthorizationControls, Capabilities, CodeFormat, ExchangeContext,
-    QuotaContext, QuotaScope, RefreshContext, SubscriptionControls, quota,
+    AccountExtensions, Authorization, AuthorizationControls, CodeFormat, ExchangeContext,
+    OAuthAuthorizer, QuotaContext, QuotaObserver, QuotaScope, RefreshContext, SubscriptionControls,
+    TokenRefresher, quota,
 };
 use crate::{UpstreamError, oauth::Tokens};
 use futures::future::BoxFuture;
@@ -10,38 +11,34 @@ use serde_json::Value;
 #[derive(Debug)]
 pub struct ClaudeAccount;
 pub static HOOKS: ClaudeAccount = ClaudeAccount;
+pub const EXTENSIONS: AccountExtensions = AccountExtensions {
+    authorize: Some(&HOOKS),
+    refresh: Some(&HOOKS),
+    quota: Some(&HOOKS),
+};
 
-impl AccountHooks for ClaudeAccount {
-    fn capabilities(&self) -> Capabilities {
-        Capabilities {
-            quota: true,
-            refresh: true,
-            authorization: Some(AuthorizationControls {
-                code_format: CodeFormat::CodeState,
-                access_token_prefix: Some("sk-ant-oat"),
-                account_id_required: false,
-                import_profile: Some(crate::profiles::ClientProfile::ClaudeCode {
-                    mode: crate::profiles::ProfileMode::Mimic,
-                    revision: crate::profiles::ClaudeCodeRevision::V2_1_290,
-                    entrypoint: crate::profiles::ClaudeCodeEntrypoint::Cli,
-                    request_class: crate::profiles::ClaudeCodeRequestClass::Main,
-                    native_only: false,
-                }),
-            }),
-            subscription: Some(SubscriptionControls {
-                quota_scope: QuotaScope::Session,
-                window_secs: Some(18_000),
-                quota_windows: &[18_000, 604_800],
+impl OAuthAuthorizer for ClaudeAccount {
+    fn controls(&self) -> AuthorizationControls {
+        AuthorizationControls {
+            code_format: CodeFormat::CodeState,
+            access_token_prefix: Some("sk-ant-oat"),
+            account_id_required: false,
+            import_profile: Some(crate::profiles::ClientProfile::ClaudeCode {
+                mode: crate::profiles::ProfileMode::Mimic,
+                revision: crate::profiles::ClaudeCodeRevision::V2_1_290,
+                entrypoint: crate::profiles::ClaudeCodeEntrypoint::Cli,
+                request_class: crate::profiles::ClaudeCodeRequestClass::Main,
+                native_only: false,
             }),
         }
     }
 
-    fn authorize(&self, pkce: &crate::oauth::Pkce, _nonce: &str) -> Option<Authorization> {
-        Some(Authorization {
+    fn authorize(&self, pkce: &crate::oauth::Pkce, _nonce: &str) -> Authorization {
+        Authorization {
             url: super::authorize_url(pkce),
             state: pkce.verifier.clone(),
             redirect_uri: super::REDIRECT_URI,
-        })
+        }
     }
 
     fn exchange<'a>(
@@ -56,6 +53,31 @@ impl AccountHooks for ClaudeAccount {
             context.verifier,
             context.proxy_url,
         ))
+    }
+}
+
+impl TokenRefresher for ClaudeAccount {
+    fn refresh<'a>(
+        &'a self,
+        context: RefreshContext<'a>,
+    ) -> BoxFuture<'a, Result<Tokens, UpstreamError>> {
+        Box::pin(super::refresh(
+            context.http,
+            context.token_url.unwrap_or(super::TOKEN_URL),
+            context.refresh_token,
+            context.scope,
+            context.proxy_url,
+        ))
+    }
+}
+
+impl QuotaObserver for ClaudeAccount {
+    fn subscription_controls(&self) -> Option<SubscriptionControls> {
+        Some(SubscriptionControls {
+            quota_scope: QuotaScope::Session,
+            window_secs: Some(18_000),
+            quota_windows: &[18_000, 604_800],
+        })
     }
 
     fn scope_quota(&self, snapshot: &mut quota::Snapshot) {
@@ -151,19 +173,6 @@ impl AccountHooks for ClaudeAccount {
             Ok(plan_from_profile(&data))
         })
     }
-
-    fn refresh<'a>(
-        &'a self,
-        context: RefreshContext<'a>,
-    ) -> BoxFuture<'a, Result<Tokens, UpstreamError>> {
-        Box::pin(super::refresh(
-            context.http,
-            context.token_url.unwrap_or(super::TOKEN_URL),
-            context.refresh_token,
-            context.scope,
-            context.proxy_url,
-        ))
-    }
 }
 
 const WEEK_SECS: i64 = 604_800;
@@ -235,7 +244,7 @@ pub fn plan_from_profile(profile: &Value) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::{ClaudeAccount, plan_from_profile};
-    use crate::account::{AccountHooks, quota::ScopedWindow, quota::Snapshot};
+    use crate::account::{QuotaObserver, quota::ScopedWindow, quota::Snapshot};
     use serde_json::json;
 
     fn parse(data: &serde_json::Value) -> Snapshot {

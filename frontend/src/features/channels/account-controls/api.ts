@@ -15,6 +15,20 @@ export interface AccountCapabilities {
   authorization?: AuthorizationControls | null
   subscription: { quota_scope: 'session' | 'total'; window_secs: number | null; quota_windows?: number[] } | null
 }
+export interface NativeResponsesMetadata {
+  mode: 'unsupported' | 'optional' | 'required'
+  default: boolean
+}
+export interface ProviderDescriptor {
+  id: string
+  default_base?: string | null
+  account: AccountCapabilities
+  auth_mode?: 'static_key' | 'oauth' | 'cloud_identity' | 'pass_through'
+  native_responses?: NativeResponsesMetadata
+  extensions?: string[]
+  needs_version_segment?: boolean
+  api_base_placeholder?: string
+}
 export interface UsageResponse {
   timezone: string
   token_usage?: { tokens: number; window_start: string | null; window_end: string | null }
@@ -31,7 +45,7 @@ export interface UsageResponse {
 export function useAccountCapabilities(provider: string) {
   const query = useQuery({
     queryKey: qk.channelProviders, staleTime: 300_000,
-    queryFn: () => apiFetch<{ data: Array<{ id: string; default_base?: string | null; account: AccountCapabilities }> }>('/admin/channels/providers'),
+    queryFn: () => apiFetch<{ data: ProviderDescriptor[] }>('/admin/channels/providers'),
   })
   const descriptor = query.data?.data.find((item) => item.id === provider)
   return { ...query, descriptor, capabilities: descriptor?.account }

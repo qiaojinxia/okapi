@@ -200,13 +200,14 @@ pub async fn build_state_with_clients(
             settlements: okapi_kernel::shutdown::Pending::default(),
         },
         upstreams: state::Upstreams {
+            pass: PassUpstream::with_http(resources.http.clone()),
+            http: resources.http,
             azure: okapi_providers::AzureUpstream::new(upstream.clone()),
             openai: upstream,
             inference,
             anthropic: resources.anthropic,
             bedrock: resources.bedrock,
             vertex: resources.vertex,
-            pass: PassUpstream::new().map_err(|e| anyhow::anyhow!("pass client: {e}"))?,
             refresh_gate: Arc::default(),
         },
         routing: state::RoutingCaches {

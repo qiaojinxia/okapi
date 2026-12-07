@@ -160,9 +160,13 @@ pub struct OpenAiUpstream {
 impl OpenAiUpstream {
     /// 连接超时 client 级；读超时按流式/非流式分层（IMPLEMENTATION §1.1）。
     pub fn new() -> Result<Self, UpstreamError> {
-        Ok(Self {
-            http: HttpPool::new()?,
-        })
+        Ok(Self::with_http(HttpPool::new()?))
+    }
+
+    /// 复用已有共享连接池构造客户端。
+    #[must_use]
+    pub fn with_http(http: HttpPool) -> Self {
+        Self { http }
     }
 
     /// 共享连接池（订阅 OAuth 的 token 端点与 Codex 后端复用，§11.38）。

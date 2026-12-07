@@ -76,6 +76,30 @@ impl Guard {
     pub fn error(&mut self, error: &okapi_kernel::error::AppError) {
         self.error_code.clone_from(&error.code);
     }
+
+    /// 同步释放本次 Redis 预扣并记下失败错误码，确保客户端收到错误响应前余额已恢复；
+    /// 随后的 `Drop` 负责写入持久化失败账单（若处理器中途被取消，`Drop` 也会兜底退款）。
+    pub async fn fail_refund(
+        &mut self,
+        error: okapi_kernel::error::AppError,
+    ) -> okapi_kernel::error::AppError {
+        self.error(&error);
+        if let Err(err) = self
+            .state
+            .ledger
+            .refund(self.key.user_id, self.key.key_id, self.id)
+            .await
+        {
+            tracing::error!(
+                request_id = %self.id,
+                endpoint = %self.dimensions.endpoint,
+                error = %err,
+                "预扣退款失败（悬置待清理）"
+            );
+        }
+        error
+    }
+
     pub fn upstream(&mut self, model: &str, channel: (i64, i64)) {
         self.channel = Some(channel);
         model.clone_into(&mut self.dimensions.upstream_model);

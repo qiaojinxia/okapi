@@ -86,46 +86,44 @@ pub struct ExchangeContext<'a> {
     pub proxy_url: Option<&'a str>,
 }
 
-/// Register hooks on a ProviderDescriptor. Adding a provider's account behavior
-/// requires no new branches in admission, scheduling or credential coordination.
-pub trait AccountHooks: std::fmt::Debug + Send + Sync {
-    fn capabilities(&self) -> Capabilities;
+/// Browser OAuth login + code exchange hooks.
+/// Register on [`AccountExtensions::authorize`]; presence alone guarantees support.
+pub trait OAuthAuthorizer: std::fmt::Debug + Send + Sync {
+    fn controls(&self) -> AuthorizationControls;
 
-    fn authorize(&self, _pkce: &Pkce, _nonce: &str) -> Option<Authorization> {
-        None
-    }
+    fn authorize(&self, pkce: &Pkce, nonce: &str) -> Authorization;
 
     fn exchange<'a>(
         &'a self,
-        _context: ExchangeContext<'a>,
-    ) -> BoxFuture<'a, Result<Tokens, UpstreamError>> {
-        Box::pin(async {
-            Err(UpstreamError::Build(
-                "oauth_authorization_unsupported".into(),
-            ))
-        })
+        context: ExchangeContext<'a>,
+    ) -> BoxFuture<'a, Result<Tokens, UpstreamError>>;
+}
+
+/// OAuth token refresh hook.
+/// Register on [`AccountExtensions::refresh`]; presence alone guarantees support.
+pub trait TokenRefresher: std::fmt::Debug + Send + Sync {
+    fn refresh<'a>(
+        &'a self,
+        context: RefreshContext<'a>,
+    ) -> BoxFuture<'a, Result<Tokens, UpstreamError>>;
+}
+
+/// Upstream quota & subscription plan observation hooks.
+/// Register on [`AccountExtensions::quota`]; presence alone guarantees support.
+pub trait QuotaObserver: std::fmt::Debug + Send + Sync {
+    fn subscription_controls(&self) -> Option<SubscriptionControls> {
+        None
     }
 
     /// Reapply provider semantics to cached observations from an older binary.
     fn scope_quota(&self, _snapshot: &mut quota::Snapshot) {}
 
-    fn parse_quota(&self, _data: &Value, _now: i64) -> Option<quota::Snapshot> {
-        None
-    }
+    fn parse_quota(&self, data: &Value, now: i64) -> Option<quota::Snapshot>;
 
     fn quota<'a>(
         &'a self,
-        _context: QuotaContext<'a>,
-    ) -> BoxFuture<'a, Result<quota::Snapshot, UpstreamError>> {
-        Box::pin(async { Err(UpstreamError::Build("quota_unsupported".into())) })
-    }
-
-    fn refresh<'a>(
-        &'a self,
-        _context: RefreshContext<'a>,
-    ) -> BoxFuture<'a, Result<Tokens, UpstreamError>> {
-        Box::pin(async { Err(UpstreamError::Build("oauth_credential_expected".into())) })
-    }
+        context: QuotaContext<'a>,
+    ) -> BoxFuture<'a, Result<quota::Snapshot, UpstreamError>>;
 
     /// 订阅档位（如 `pro` / `max_5x` / `max_20x`），只供控制台展示；`None` = 不支持或认不出。
     /// 与额度探测共用凭证、出口与上游地址。
@@ -134,5 +132,33 @@ pub trait AccountHooks: std::fmt::Debug + Send + Sync {
         _context: QuotaContext<'a>,
     ) -> BoxFuture<'a, Result<Option<String>, UpstreamError>> {
         Box::pin(async { Ok(None) })
+    }
+}
+
+/// Segregated optional account capabilities registered on a `ProviderDescriptor`.
+/// Adding a provider's account behavior requires no new branches in admission,
+/// scheduling, or credential coordination, and avoids runtime `*_unsupported` stubs.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct AccountExtensions {
+    pub authorize: Option<&'static dyn OAuthAuthorizer>,
+    pub refresh: Option<&'static dyn TokenRefresher>,
+    pub quota: Option<&'static dyn QuotaObserver>,
+}
+
+impl AccountExtensions {
+    pub const NONE: Self = Self {
+        authorize: None,
+        refresh: None,
+        quota: None,
+    };
+
+    #[must_use]
+    pub fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            quota: self.quota.is_some(),
+            refresh: self.refresh.is_some(),
+            subscription: self.quota.and_then(QuotaObserver::subscription_controls),
+            authorization: self.authorize.map(OAuthAuthorizer::controls),
+        }
     }
 }

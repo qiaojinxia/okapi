@@ -5,7 +5,13 @@ import { OptionalSection } from '@/components/ui/optional-section'
 import { AllowedClientsEditor } from '@/features/channels/AllowedClientsEditor'
 import { ClientProfileEditor } from '@/features/channels/ClientProfileEditor'
 import { CodexClientEditor } from '@/features/channels/CodexClientEditor'
-import { defaultResponsesNative, speaksOpenAi, TOOL_LOSS_POLICIES } from '@/features/channels/types'
+import {
+  defaultResponsesNative,
+  isStaticKeyProvider,
+  speaksOpenAi,
+  supportsExtension,
+  TOOL_LOSS_POLICIES,
+} from '@/features/channels/types'
 import { Select } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { TagInput } from '@/components/ui/tag-input'
@@ -15,8 +21,6 @@ import { AdvancedRoutesEditor } from './AdvancedRoutesEditor'
 import { RequestOverridesEditor } from './RequestOverridesEditor'
 import { StatusCodeMappingEditor } from './StatusCodeMappingEditor'
 
-const STATIC_KEY_PROVIDERS = new Set(['openai', 'openai_compat', 'anthropic', 'gemini', 'azure'])
-
 /// 「请求与计费行为」（只在编辑时有）：客户端模拟、思考内容、按响应模型计费、请求改写。
 export function BehaviorSection({ f, channel, clientsOpen }: {
   f: ChannelForm
@@ -24,10 +28,11 @@ export function BehaviorSection({ f, channel, clientsOpen }: {
   clientsOpen?: boolean
 }) {
   const { t } = useTranslation()
-  const { form, settings, setSettings } = f
+  const { form, settings, setSettings, account } = f
+  const descriptor = account.descriptor
   const behaviorCustom = settings.thinking_to_content || settings.bill_by_response_model
     || (settings.tool_loss_policy ?? 'safe') !== 'safe'
-    || settings.responses_native !== undefined && settings.responses_native !== defaultResponsesNative(form.provider)
+    || settings.responses_native !== undefined && settings.responses_native !== defaultResponsesNative(form.provider, descriptor)
     || settings.strip_request_fields.length > 0 || Object.keys(settings.inject_request_fields ?? {}).length > 0
     || Object.keys(settings.extra_headers ?? {}).length > 0
     || (settings.request_overrides?.length ?? 0) > 0
@@ -36,10 +41,10 @@ export function BehaviorSection({ f, channel, clientsOpen }: {
   return (
     <>
       <AllowedClientsEditor settings={settings} onChange={setSettings} defaultOpen={clientsOpen} />
-      {(channel.provider === 'anthropic' || channel.provider === 'anthropic_max') && (
+      {supportsExtension(channel.provider, 'claude_code', descriptor) && (
         <ClientProfileEditor settings={settings} onChange={setSettings} />
       )}
-      {channel.provider === 'codex' && (
+      {supportsExtension(channel.provider, 'codex_client', descriptor) && (
         <CodexClientEditor settings={settings} onChange={setSettings} />
       )}
       <OptionalSection id="channel-behavior-options" title={t('admin:groupBehavior')} hint={t('admin:groupBehaviorHint')} defaultOpen
@@ -58,12 +63,12 @@ export function BehaviorSection({ f, channel, clientsOpen }: {
           checked={settings.bill_by_response_model}
           onChange={(v) => setSettings((s) => ({ ...s, bill_by_response_model: v }))}
         />
-        {speaksOpenAi(channel.provider) && (
+        {speaksOpenAi(channel.provider, descriptor) && (
           <Switch
             variant="card"
             label={t('admin:responsesNative')}
             description={t('admin:responsesNativeHint')}
-            checked={settings.responses_native ?? defaultResponsesNative(channel.provider)}
+            checked={settings.responses_native ?? defaultResponsesNative(channel.provider, descriptor)}
             onChange={(v) => setSettings((s) => ({ ...s, responses_native: v }))}
           />
         )}
@@ -121,7 +126,7 @@ export function BehaviorSection({ f, channel, clientsOpen }: {
             )
           }
         />
-        {STATIC_KEY_PROVIDERS.has(channel.provider) && (
+        {isStaticKeyProvider(channel.provider, descriptor) && (
           <AdvancedRoutesEditor
             value={settings.advanced_routes ?? []}
             onChange={(advanced_routes) =>

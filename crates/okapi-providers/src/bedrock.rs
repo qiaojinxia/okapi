@@ -23,7 +23,7 @@ const SIGV4_SERVICE: &str = "bedrock";
 
 #[derive(Clone)]
 pub struct BedrockUpstream {
-    http: crate::http::HttpPool,
+    pub(crate) http: crate::http::HttpPool,
 }
 
 /// 从 `bedrock-runtime.{region}.amazonaws.com` 这类主机名解析区域；VPC 端点等解析不出返回 None。
@@ -59,9 +59,13 @@ pub fn invoke_body(body: &[u8]) -> Result<Vec<u8>, UpstreamError> {
 
 impl BedrockUpstream {
     pub fn new() -> Result<Self, UpstreamError> {
-        Ok(Self {
-            http: crate::http::HttpPool::new()?,
-        })
+        Ok(Self::with_http(crate::http::HttpPool::new()?))
+    }
+
+    /// 复用已有共享连接池构造客户端。
+    #[must_use]
+    pub fn with_http(http: crate::http::HttpPool) -> Self {
+        Self { http }
     }
 
     /// Anthropic Messages → InvokeModel。`api_base` = `https://bedrock-runtime.{region}.amazonaws.com`；

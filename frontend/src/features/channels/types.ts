@@ -62,20 +62,66 @@ export const PROVIDERS = [
 ] as const
 export type Provider = (typeof PROVIDERS)[number]
 
+export interface ProviderDescriptorHints {
+  auth_mode?: 'static_key' | 'oauth' | 'cloud_identity' | 'pass_through'
+  native_responses?: { mode: 'unsupported' | 'optional' | 'required'; default: boolean }
+  extensions?: string[]
+  needs_version_segment?: boolean
+  api_base_placeholder?: string
+}
+
 /// 只服务 chat 族入口、且 api_base 必填的云厂商托管上游（IMPLEMENTATION §11.35）。
-export function isCloudManaged(provider: string): boolean {
+/// 优先使用后端 `/admin/channels/providers` 注册表元数据，目录尚未到达时回退本地默认值。
+export function isCloudManaged(provider: string, descriptor?: ProviderDescriptorHints): boolean {
+  if (descriptor?.auth_mode !== undefined) {
+    return descriptor.auth_mode === 'cloud_identity'
+  }
   return provider === 'bedrock' || provider === 'vertex'
 }
 
-/// 说 OpenAI 方言、因而有 Responses 直转/降级之选的协议。
-/// azure 虽同方言，但其 Responses 走另一套 `/openai/v1` 路径，本期不给直转选项。
-export function speaksOpenAi(provider: string): boolean {
+/// 是否为 OAuth 订阅型协议（如 anthropic_max / codex）：优先使用后端注册表 `auth_mode === 'oauth'`。
+export function isOAuthProvider(provider: string, descriptor?: ProviderDescriptorHints): boolean {
+  if (descriptor?.auth_mode !== undefined) {
+    return descriptor.auth_mode === 'oauth'
+  }
+  return provider === 'anthropic_max' || provider === 'codex'
+}
+
+/// 是否为静态 API Key 协议（可配置声明式高级路由等能力）。
+export function isStaticKeyProvider(provider: string, descriptor?: ProviderDescriptorHints): boolean {
+  if (descriptor?.auth_mode !== undefined) {
+    return descriptor.auth_mode === 'static_key'
+  }
+  return provider === 'openai' || provider === 'openai_compat' || provider === 'anthropic' || provider === 'gemini' || provider === 'azure'
+}
+
+/// 是否支持指定渠道请求扩展（如 `claude_code` / `codex_client`）。
+export function supportsExtension(
+  provider: string,
+  extension: 'claude_code' | 'codex_client',
+  descriptor?: ProviderDescriptorHints,
+): boolean {
+  if (descriptor?.extensions !== undefined) {
+    return descriptor.extensions.includes(extension)
+  }
+  if (extension === 'claude_code') return provider === 'anthropic' || provider === 'anthropic_max'
+  return provider === 'codex'
+}
+
+/// 说 OpenAI 方言、因而有 Responses 直转/降级之选的协议（`native_responses.mode === 'optional'`）。
+export function speaksOpenAi(provider: string, descriptor?: ProviderDescriptorHints): boolean {
+  if (descriptor?.native_responses !== undefined) {
+    return descriptor.native_responses.mode === 'optional'
+  }
   return provider === 'openai' || provider === 'openai_compat'
 }
 
-/// 各协议 api_base 输入框的占位示例。缺省地址与是否必填以后端注册表为准（/admin/channels/providers 的 default_base），
-/// 这里只是没有缺省地址的协议（azure / bedrock / vertex / custom_pass）给个写法示例，目录到之前也先占个位。
-export function apiBasePlaceholder(provider: string): string {
+/// 各协议 api_base 输入框的占位示例。优先取后端 `/admin/channels/providers` 下发的占位示例，
+/// 目录到达之前按协议给本地兜底示例。
+export function apiBasePlaceholder(provider: string, descriptor?: ProviderDescriptorHints): string {
+  if (descriptor?.api_base_placeholder) {
+    return descriptor.api_base_placeholder
+  }
   switch (provider) {
     case 'azure':
       return 'https://{resource}.openai.azure.com'
@@ -98,12 +144,14 @@ export function apiBasePlaceholder(provider: string): string {
   }
 }
 
-/// 地址必须带版本段的协议：网关在 api_base 后面直接接 `/messages`、`/models`、`/models/{m}:generateContent`，
-/// 不会替你补 `/v1` / `/v1beta`。只写了主机名（`https://host:8893`）时请求会落在站点首页上——
-/// new-api 之类的站点对任何未知路径都回 200 + 网页，测试 / 发送 / 拉模型会以莫名其妙的方式失败。
-/// OpenAI 兼容上游不在此列：有的厂商（如 DeepSeek）本来就不带 `/v1`，提示会误报。
-export function needsVersionSegment(provider: string, apiBase: string): boolean {
-  if (provider !== 'anthropic' && provider !== 'gemini') return false
+/// 地址必须带版本段的协议：优先以后端注册表 `needs_version_segment` 为准。
+export function needsVersionSegment(
+  provider: string,
+  apiBase: string,
+  descriptor?: ProviderDescriptorHints,
+): boolean {
+  const requires = descriptor?.needs_version_segment ?? (provider === 'anthropic' || provider === 'gemini')
+  if (!requires) return false
   try {
     const url = new URL(apiBase.trim())
     return (url.protocol === 'http:' || url.protocol === 'https:') && (url.pathname === '' || url.pathname === '/')
@@ -113,7 +161,10 @@ export function needsVersionSegment(provider: string, apiBase: string): boolean 
 }
 
 /// `responses_native` 未显式配置时的生效缺省（与后端 `responses_native_for` 一致）。
-export function defaultResponsesNative(provider: string): boolean {
+export function defaultResponsesNative(provider: string, descriptor?: ProviderDescriptorHints): boolean {
+  if (descriptor?.native_responses !== undefined) {
+    return descriptor.native_responses.default
+  }
   return provider === 'openai'
 }
 

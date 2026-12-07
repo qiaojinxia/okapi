@@ -123,9 +123,13 @@ pub struct AnthropicUpstream {
 
 impl AnthropicUpstream {
     pub fn new() -> Result<Self, UpstreamError> {
-        Ok(Self {
-            http: crate::http::HttpPool::new()?,
-        })
+        Ok(Self::with_http(crate::http::HttpPool::new()?))
+    }
+
+    /// 复用已有共享连接池构造客户端。
+    #[must_use]
+    pub fn with_http(http: crate::http::HttpPool) -> Self {
+        Self { http }
     }
 
     /// 共享连接池（`anthropic_max` 订阅路径复用，§11.38）。

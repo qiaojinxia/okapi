@@ -166,9 +166,9 @@ plugin!(
 plugin!(
     claude,
     Claude,
-    crate::AnthropicUpstream,
-    |r: &Resources| r.anthropic.clone(),
-    client,
+    crate::HttpPool,
+    |r: &Resources| r.http.clone(),
+    http,
     r,
     {
         if !matches!(r.surface, Surface::Messages) {
@@ -176,7 +176,7 @@ plugin!(
         }
         Ok(Response::Messages(
             crate::oauth::anthropic_max::messages(
-                client.http(),
+                http,
                 r.base,
                 r.credential,
                 r.body,
@@ -191,15 +191,15 @@ plugin!(
 plugin!(
     codex,
     Codex,
-    crate::OpenAiUpstream,
-    |r: &Resources| r.openai.clone(),
-    client,
+    crate::HttpPool,
+    |r: &Resources| r.http.clone(),
+    http,
     r,
     {
         let response = match r.surface {
             Surface::Responses { compact: true } => {
                 crate::oauth::codex::responses_compact(
-                    client.http(),
+                    http,
                     r.base,
                     r.credential,
                     r.account_id,
@@ -210,7 +210,7 @@ plugin!(
             }
             Surface::Responses { compact: false } => {
                 crate::oauth::codex::responses(
-                    client.http(),
+                    http,
                     r.base,
                     r.credential,
                     r.account_id,

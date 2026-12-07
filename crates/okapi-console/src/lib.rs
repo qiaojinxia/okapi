@@ -21,7 +21,6 @@ mod channel_credentials;
 pub mod channel_oauth;
 pub mod channel_try;
 pub mod channel_verify;
-mod cloud_probe;
 mod console_auth;
 pub mod conversations;
 mod core_source;

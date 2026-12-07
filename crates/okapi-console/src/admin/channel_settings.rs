@@ -285,22 +285,18 @@ pub(super) fn status_code_mapping_ok(value: &Value) -> bool {
     })
 }
 
-/// azure / bedrock / vertex 渠道必须有地址：三家都没有全局缺省，缺了只能拼出打向
-/// api.openai.com 的错误请求。vertex 还要求带 `/projects/{p}/locations/{l}`（§11.35）。
-/// `provider` 是本次生效的协议，`api_base` 是本次生效的地址。
+/// 渠道地址合法性校验，规则由 `okapi_providers::registry` 统一持有
+/// （无缺省地址的云厂商 / Azure 必填；Vertex 还要求 `/projects/{p}/locations/{l}`）。
 pub(crate) fn ensure_azure_api_base(
     provider: &str,
     api_base: Option<&str>,
 ) -> Result<(), AppError> {
-    let base = api_base.map(str::trim).filter(|b| !b.is_empty());
-    match provider {
-        "azure" | "bedrock" if base.is_none() => {
-            Err(AppError::bad_request().with_param("api_base"))
-        }
-        "vertex" if !base.is_some_and(okapi_providers::vertex::api_base_ok) => {
-            Err(AppError::bad_request().with_param("api_base"))
-        }
-        _ => Ok(()),
+    let valid = okapi_providers::registry::lookup(provider)
+        .is_none_or(|adapter| adapter.api_base_valid(api_base));
+    if valid {
+        Ok(())
+    } else {
+        Err(AppError::bad_request().with_param("api_base"))
     }
 }
 

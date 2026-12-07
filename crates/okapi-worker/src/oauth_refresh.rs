@@ -72,7 +72,7 @@ pub async fn refresh_once(
 ) -> Result<(), okapi_store::StoreError> {
     let providers: Vec<&str> = okapi_providers::registry::BUILT_INS
         .iter()
-        .filter(|adapter| adapter.account.is_some())
+        .filter(|adapter| adapter.account.refresh.is_some() || adapter.account.quota.is_some())
         .map(|adapter| adapter.id)
         .collect();
     let rows = okapi_store::oauth_credentials::scan(

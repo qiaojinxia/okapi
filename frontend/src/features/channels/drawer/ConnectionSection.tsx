@@ -51,10 +51,10 @@ export function ConnectionSection({
   }
   const baseField = <div className="flex flex-col gap-1.5">
     <Label htmlFor="d-base">{t('admin:apiBase')}</Label>
-    <Input id="d-base" value={form.api_base} placeholder={defaultBase ?? apiBasePlaceholder(form.provider)} required={endpointRequired}
+    <Input id="d-base" value={form.api_base} placeholder={defaultBase ?? apiBasePlaceholder(form.provider, account.descriptor)} required={endpointRequired}
       onChange={(e) => setForm((f) => ({ ...f, api_base: e.target.value }))} />
-    {needsVersionSegment(form.provider, form.api_base) && (
-      <p role="note" className="text-xs text-warning">{t('admin:apiBaseVersionHint', { example: apiBasePlaceholder(form.provider) })}</p>
+    {needsVersionSegment(form.provider, form.api_base, account.descriptor) && (
+      <p role="note" className="text-xs text-warning">{t('admin:apiBaseVersionHint', { example: apiBasePlaceholder(form.provider, account.descriptor) })}</p>
     )}
     {/^http:\/\//i.test(form.api_base.trim()) && <p role="note" className="text-xs text-warning">{t('admin:apiBaseHttpWarning')}</p>}
     {form.provider === 'azure' && <p className="text-xs text-muted-foreground">{t('admin:azureApiBaseHint')}</p>}

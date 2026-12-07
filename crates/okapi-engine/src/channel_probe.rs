@@ -1,16 +1,24 @@
-//! 渠道 key 的探测（控制台「测试」按钮与 worker 的后台探测共用）：按协议拼最小请求、带上网关真实请求同款的协议头、
-//! 判 2xx 的体是不是 JSON，失败原样交回上游错误，由调用方按 key 状态机的同一张表归类。
-//!
-//! 能验的是静态 key 的直连渠道。订阅 OAuth（anthropic_max / codex）与云厂商（bedrock / vertex）要走各自的凭证流程，
-//! `custom_pass` 是任意路径透传、没有通用的最小补全，都不在这里。
+//! 渠道 key 的探测与模型发现（控制台「测试 / 拉模型」与 worker 的后台探测共用）：
+//! - 静态 key 直连渠道按协议拼最小请求、带上网关真实请求同款的协议头、校验 2xx JSON 响应；
+//! - 云厂商（Bedrock / Vertex）与订阅 OAuth（anthropic_max / codex）的模型级测活复用注册表
+//!   `inference::Registry` 与共享凭证刷新路径，避免控制面直接耦合具体厂商传输。
 use super::state::AppState;
+use axum::http::StatusCode;
+use bytes::Bytes;
 use okapi_kernel::error::AppError;
 use okapi_providers::UpstreamError;
+use okapi_providers::anthropic::MessagesResponse;
 use okapi_providers::custom_pass::{PassRequest, PassResponse};
+use okapi_providers::gemini::GeminiResponse;
+use okapi_providers::inference::{Request as InferenceRequest, Response as InferenceResponse, Surface};
+use okapi_providers::registry::{self, AdapterKind, CredentialKind, Dialect, NativeResponses};
 use serde_json::{Value, json};
 
 /// 探测响应体上限：模型列表和补全都是几百字节到几 KB 的 JSON，8 MiB 已经很宽。
 const PROBE_BODY_MAX_BYTES: usize = 8 * 1024 * 1024;
+
+/// 上游模型列表响应大小上限（Sub2API 0.1.180 吸收，防超大响应耗尽内存）。
+pub const FETCH_MODELS_MAX_BYTES: usize = 8 * 1024 * 1024;
 
 /// 后台探测能验的协议（静态 key 的直连渠道）。
 pub const PROBEABLE_PROVIDERS: &[&str] =
@@ -122,7 +130,7 @@ pub async fn probe_body_problem(
     provider: &str,
     stream: impl futures::Stream<Item = Result<bytes::Bytes, okapi_providers::UpstreamError>> + Unpin,
 ) -> Option<(&'static str, String)> {
-    if provider == "custom_pass" {
+    if registry::lookup(provider).is_some_and(|adapter| adapter.kind == AdapterKind::CustomPass) {
         return None;
     }
     let Ok(body) = okapi_providers::limits::collect(stream, PROBE_BODY_MAX_BYTES).await else {
@@ -236,6 +244,443 @@ pub fn failure_kind(error: &UpstreamError) -> okapi_store::channels::KeyFailure 
     super::upstream_failure::failure_kind_of(error)
 }
 
+/// 控制台渠道测活的统一输入（覆盖静态 key、云身份与 OAuth 订阅渠道）。
+pub struct ChannelProbeInput<'a> {
+    pub provider: &'a str,
+    pub api_base: &'a str,
+    pub api_version: Option<&'a str>,
+    pub settings: &'a Value,
+    pub credential: &'a str,
+    pub channel_key_id: i64,
+    pub requested_model: Option<&'a str>,
+    pub upstream_model: Option<&'a str>,
+    pub proxy_url: Option<String>,
+}
+
+/// 渠道上游模型发现的统一输入。
+pub struct DiscoverInput<'a> {
+    pub provider: &'a str,
+    pub api_base: &'a str,
+    pub settings: &'a Value,
+    pub credential: &'a str,
+    pub channel_key_id: i64,
+    pub proxy_url: Option<String>,
+}
+
+fn upstream_error(err: UpstreamError) -> AppError {
+    match err {
+        UpstreamError::Status { status, .. } => {
+            AppError::new(StatusCode::BAD_GATEWAY, okapi_api::codes::UPSTREAM_ERROR)
+                .with_param(format!("status_{status}"))
+        }
+        other => AppError::new(StatusCode::BAD_GATEWAY, okapi_api::codes::UPSTREAM_ERROR)
+            .with_param(other.error_code()),
+    }
+}
+
+fn oauth_key_for<'a>(
+    channel_key_id: i64,
+    provider: &'a str,
+    settings: &'a Value,
+    proxy_url: Option<&'a str>,
+) -> super::oauth_cred::OAuthKey<'a> {
+    super::oauth_cred::OAuthKey {
+        channel_key_id,
+        provider,
+        token_url: settings
+            .get("oauth_token_url")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty()),
+        proxy_url,
+    }
+}
+
+fn inference_probe_payload(
+    adapter: &registry::ProviderDescriptor,
+    model: &str,
+) -> (Surface, Bytes) {
+    if matches!(adapter.native_responses, NativeResponses::Required) {
+        return (
+            Surface::Responses { compact: false },
+            Bytes::from(
+                json!({"model": model, "input": "ping", "max_output_tokens": PROBE_MAX_TOKENS})
+                    .to_string(),
+            ),
+        );
+    }
+    match adapter.dialect(model) {
+        Dialect::Anthropic => (
+            Surface::Messages,
+            Bytes::from(
+                json!({"model": model, "max_tokens": PROBE_MAX_TOKENS,
+                       "messages": [{"role": "user", "content": "ping"}]})
+                    .to_string(),
+            ),
+        ),
+        Dialect::Gemini => (
+            Surface::Generate,
+            Bytes::from(
+                json!({"contents": [{"parts": [{"text": "ping"}]}],
+                       "generationConfig": {"maxOutputTokens": PROBE_MAX_TOKENS}})
+                    .to_string(),
+            ),
+        ),
+        Dialect::OpenAi | Dialect::Opaque => (
+            Surface::Chat,
+            Bytes::from(
+                json!({"model": model, "max_tokens": PROBE_MAX_TOKENS,
+                       "messages": [{"role": "user", "content": "ping"}]})
+                    .to_string(),
+            ),
+        ),
+    }
+}
+
+fn inference_response_status(resp: &InferenceResponse) -> u16 {
+    match resp {
+        InferenceResponse::OpenAi(okapi_providers::ChatResponse::Json { status, .. })
+        | InferenceResponse::Messages(MessagesResponse::Json { status, .. })
+        | InferenceResponse::Gemini(GeminiResponse::Json { status, .. }) => *status,
+        InferenceResponse::OpenAi(okapi_providers::ChatResponse::Stream(_))
+        | InferenceResponse::Messages(MessagesResponse::Stream(_))
+        | InferenceResponse::Gemini(GeminiResponse::Stream(_)) => 200,
+    }
+}
+
+fn format_probe_result(
+    outcome: Result<u16, UpstreamError>,
+    latency_ms: i64,
+    scope: &'static str,
+    model: Option<&str>,
+) -> Value {
+    let at = chrono::Utc::now().to_rfc3339();
+    match outcome {
+        Ok(status) => json!({"ok": true, "http_status": status, "latency_ms": latency_ms, "at": at,
+                              "scope": scope, "model": model}),
+        Err(UpstreamError::Status { status, body, .. }) => {
+            let detail: String = String::from_utf8_lossy(&body).chars().take(300).collect();
+            json!({"ok": false, "http_status": status, "latency_ms": latency_ms, "at": at,
+                   "scope": scope, "model": model, "upstream_body": detail})
+        }
+        Err(err) => json!({"ok": false, "error_code": err.error_code(), "latency_ms": latency_ms,
+                           "at": at, "scope": scope, "model": model}),
+    }
+}
+
+async fn probe_managed_credential(
+    state: &AppState,
+    adapter: &registry::ProviderDescriptor,
+    oauth_key: &super::oauth_cred::OAuthKey<'_>,
+    api_base: &str,
+    region: Option<&str>,
+    credential: &str,
+    outbound: &okapi_providers::Outbound,
+) -> Result<u16, UpstreamError> {
+    match adapter.credential {
+        CredentialKind::OAuth(_) => {
+            super::oauth_cred::fresh_credential_for(state, oauth_key, credential)
+                .await
+                .map(|_| 200)
+        }
+        CredentialKind::CloudIdentity => match adapter.kind {
+            AdapterKind::Bedrock => {
+                if okapi_providers::aws_sigv4::AwsCredentials::parse(credential).is_some() {
+                    state
+                        .upstreams
+                        .bedrock
+                        .list_foundation_models(api_base, region, credential, outbound)
+                        .await
+                        .map(|_| 200)
+                } else {
+                    state
+                        .upstreams
+                        .bedrock
+                        .list_openai_models(api_base, credential, outbound)
+                        .await
+                }
+            }
+            AdapterKind::Vertex => state
+                .upstreams
+                .vertex
+                .access_token(credential, outbound)
+                .await
+                .map(|_| 200),
+            _ => Err(UpstreamError::Build("provider".to_owned())),
+        },
+        CredentialKind::StaticKey | CredentialKind::PassThrough => {
+            Err(UpstreamError::Build("provider".to_owned()))
+        }
+    }
+}
+
+async fn probe_managed_channel(
+    state: &AppState,
+    adapter: &registry::ProviderDescriptor,
+    input: ChannelProbeInput<'_>,
+) -> Value {
+    let mut outbound = okapi_providers::Outbound::from_settings(input.settings, input.proxy_url);
+    // Same identity input as the gateway (`openai_dialect::outbound`): a channel whose
+    // client profile simulates a client needs a stable per-key seed to build the request.
+    outbound.context.identity_seed = Some(input.channel_key_id.to_string());
+    let region = input
+        .settings
+        .get("aws_region")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty());
+    let oauth_key = oauth_key_for(
+        input.channel_key_id,
+        input.provider,
+        input.settings,
+        outbound.proxy_url.as_deref(),
+    );
+    let started = std::time::Instant::now();
+    let outcome: Result<u16, UpstreamError> = match input.upstream_model {
+        Some(model) => {
+            let resolved = if adapter.is_oauth() {
+                super::oauth_cred::fresh_credential_for(state, &oauth_key, input.credential)
+                    .await
+                    .map(|cred| (cred.access_token, cred.account_id))
+            } else {
+                Ok((input.credential.to_owned(), None))
+            };
+            match resolved {
+                Ok((material, account_id)) => {
+                    let (surface, body) = inference_probe_payload(adapter, model);
+                    state
+                        .upstreams
+                        .inference
+                        .infer(
+                            input.provider,
+                            InferenceRequest {
+                                surface,
+                                base: input.api_base,
+                                model,
+                                credential: &material,
+                                account_id: account_id.as_deref(),
+                                region,
+                                api_version: input.api_version,
+                                body,
+                                stream: false,
+                                outbound: &outbound,
+                            },
+                        )
+                        .await
+                        .map(|resp| inference_response_status(&resp))
+                }
+                Err(err) => Err(err),
+            }
+        }
+        None => {
+            probe_managed_credential(
+                state,
+                adapter,
+                &oauth_key,
+                input.api_base,
+                region,
+                input.credential,
+                &outbound,
+            )
+            .await
+        }
+    };
+    let latency_ms = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
+    let scope = if input.upstream_model.is_some() {
+        "model"
+    } else {
+        "credential"
+    };
+    format_probe_result(outcome, latency_ms, scope, input.upstream_model)
+}
+
+/// 统一渠道测活入口（静态 key / 云身份 / OAuth 订阅均收口于此，返回一致的 JSON 形状）。
+pub async fn probe_channel(
+    state: &AppState,
+    input: ChannelProbeInput<'_>,
+) -> Result<Value, AppError> {
+    if let Some(adapter) = registry::lookup(input.provider)
+        && matches!(
+            adapter.credential,
+            CredentialKind::OAuth(_) | CredentialKind::CloudIdentity
+        )
+    {
+        return Ok(probe_managed_channel(state, adapter, input).await);
+    }
+
+    let (auth_header, auth_value) = credential_header(input.provider, input.credential.to_owned());
+    let (method, url, body) = probe_request(
+        input.provider,
+        input.api_base,
+        input.upstream_model,
+        input.api_version,
+    )?;
+    let content_type = (!body.is_empty()).then(|| "application/json".to_owned());
+    let outbound = okapi_providers::Outbound::from_settings(input.settings, input.proxy_url);
+
+    let started = std::time::Instant::now();
+    let outcome = state
+        .upstreams
+        .pass
+        .probe(PassRequest {
+            method,
+            url,
+            auth_header,
+            auth_value,
+            content_type,
+            body,
+            proxy_url: outbound.proxy_url,
+            extra_headers: with_protocol_headers(input.provider, outbound.extra_headers),
+        })
+        .await;
+    let latency_ms = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
+    let at = chrono::Utc::now().to_rfc3339();
+    let scope = if input.requested_model.is_some() {
+        "model"
+    } else {
+        "credential"
+    };
+    let result = match outcome {
+        Ok(PassResponse::Ok { status, stream, .. }) => {
+            match probe_body_problem(input.provider, stream).await {
+                None => json!({"ok": true, "http_status": status, "latency_ms": latency_ms,
+                               "at": at, "scope": scope, "model": input.requested_model}),
+                Some((code, head)) => json!({"ok": false, "error_code": code,
+                                             "latency_ms": latency_ms, "at": at, "scope": scope,
+                                             "model": input.requested_model, "upstream_body": head}),
+            }
+        }
+        Ok(PassResponse::ErrStatus { status, body }) => {
+            let detail: String = String::from_utf8_lossy(&body).chars().take(300).collect();
+            json!({"ok": false, "http_status": status, "latency_ms": latency_ms, "at": at,
+                   "scope": scope, "model": input.requested_model, "upstream_body": detail})
+        }
+        Err(err) => json!({"ok": false, "error_code": err.error_code(), "latency_ms": latency_ms,
+                           "at": at, "scope": scope, "model": input.requested_model}),
+    };
+    Ok(result)
+}
+
+/// 统一上游模型发现入口：按注册表能力分派到云控制面、订阅目录或标准 `/models` 端点。
+pub async fn discover_models(
+    state: &AppState,
+    input: DiscoverInput<'_>,
+) -> Result<Vec<String>, AppError> {
+    let outbound = okapi_providers::Outbound::from_settings(input.settings, input.proxy_url);
+    if let Some(adapter) = registry::lookup(input.provider)
+        && matches!(
+            adapter.credential,
+            CredentialKind::OAuth(_) | CredentialKind::CloudIdentity
+        )
+    {
+        let mut models = match adapter.kind {
+            AdapterKind::Bedrock => {
+                if okapi_providers::aws_sigv4::AwsCredentials::parse(input.credential).is_none() {
+                    return Err(AppError::bad_request().with_param("fetch_models_requires_sigv4"));
+                }
+                let region = input
+                    .settings
+                    .get("aws_region")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty());
+                state
+                    .upstreams
+                    .bedrock
+                    .list_foundation_models(input.api_base, region, input.credential, &outbound)
+                    .await
+                    .map_err(upstream_error)?
+            }
+            AdapterKind::CodexOAuth => {
+                let oauth_key = oauth_key_for(
+                    input.channel_key_id,
+                    input.provider,
+                    input.settings,
+                    outbound.proxy_url.as_deref(),
+                );
+                let cred =
+                    super::oauth_cred::fresh_credential_for(state, &oauth_key, input.credential)
+                        .await
+                        .map_err(upstream_error)?;
+                okapi_providers::oauth::codex::list_models(
+                    &state.upstreams.http,
+                    input.api_base,
+                    &cred.access_token,
+                    cred.account_id.as_deref(),
+                    &outbound,
+                )
+                .await
+                .map_err(upstream_error)?
+            }
+            // vertex / anthropic_max 没有稳定的公开列表接口
+            _ => return Err(AppError::bad_request().with_param("fetch_models_unsupported")),
+        };
+        models.sort();
+        models.dedup();
+        return Ok(models);
+    }
+
+    let url = if registry::lookup(input.provider)
+        .is_some_and(|adapter| adapter.kind == AdapterKind::Azure)
+    {
+        azure_deployments_url(input.api_base)
+    } else {
+        format!("{}/models", input.api_base)
+    };
+    let (auth_header, auth_value) = credential_header(input.provider, input.credential.to_owned());
+    let outcome = state
+        .upstreams
+        .pass
+        .probe(PassRequest {
+            method: axum::http::Method::GET,
+            url,
+            auth_header,
+            auth_value,
+            content_type: None,
+            body: Bytes::new(),
+            proxy_url: outbound.proxy_url,
+            extra_headers: with_protocol_headers(input.provider, outbound.extra_headers),
+        })
+        .await;
+    let body = match outcome {
+        Ok(PassResponse::Ok { stream, .. }) => {
+            okapi_providers::limits::collect(stream, FETCH_MODELS_MAX_BYTES)
+                .await
+                .map_err(upstream_error)?
+        }
+        Ok(PassResponse::ErrStatus { status, .. }) => {
+            return Err(
+                AppError::new(StatusCode::BAD_GATEWAY, okapi_api::codes::UPSTREAM_ERROR)
+                    .with_param(format!("status_{status}")),
+            );
+        }
+        Err(err) => return Err(upstream_error(err)),
+    };
+    let parsed: Value = serde_json::from_slice(&body)
+        .map_err(|_| AppError::bad_request().with_param("upstream_models_not_json"))?;
+    Ok(parse_upstream_model_ids(&parsed))
+}
+
+/// 上游模型列表 → 去重排序的 id 列表。
+/// openai/anthropic/azure 部署: `{data:[{id}]}`；gemini: `{models:[{name: "models/x"}]}`。
+#[must_use]
+pub fn parse_upstream_model_ids(parsed: &Value) -> Vec<String> {
+    let mut models: Vec<String> = Vec::new();
+    for item in parsed
+        .get("data")
+        .or_else(|| parsed.get("models"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        if let Some(id) = item.get("id").and_then(Value::as_str) {
+            models.push(id.to_owned());
+        } else if let Some(name) = item.get("name").and_then(Value::as_str) {
+            models.push(name.strip_prefix("models/").unwrap_or(name).to_owned());
+        }
+    }
+    models.sort();
+    models.dedup();
+    models
+}
+
 #[cfg(test)]
 mod probe_request_tests {
     use super::*;
@@ -338,5 +783,58 @@ mod credential_header_tests {
                 "{provider}"
             );
         }
+    }
+
+    #[test]
+    fn probeable_providers_match_static_key_registrations() {
+        let static_keys: Vec<&str> = okapi_providers::registry::BUILT_INS
+            .iter()
+            .filter(|adapter| adapter.is_static_key())
+            .map(|adapter| adapter.id)
+            .collect();
+        assert_eq!(static_keys, super::PROBEABLE_PROVIDERS);
+    }
+
+    #[test]
+    fn inference_probe_payload_follows_registered_dialect_and_native_responses() {
+        use okapi_providers::inference::Surface;
+        use okapi_providers::registry::lookup;
+
+        let (surface, body) = super::inference_probe_payload(lookup("codex").unwrap(), "gpt-5");
+        assert!(matches!(surface, Surface::Responses { compact: false }));
+        assert_eq!(serde_json::from_slice::<serde_json::Value>(&body).unwrap()["model"], "gpt-5");
+
+        let (surface, _) =
+            super::inference_probe_payload(lookup("anthropic_max").unwrap(), "claude-sonnet-4-5");
+        assert!(matches!(surface, Surface::Messages));
+
+        let (surface, _) =
+            super::inference_probe_payload(lookup("bedrock").unwrap(), "us.anthropic.claude-v1");
+        assert!(matches!(surface, Surface::Messages));
+
+        let (surface, _) = super::inference_probe_payload(
+            lookup("vertex").unwrap(),
+            "claude-sonnet-4-5@20250929",
+        );
+        assert!(matches!(surface, Surface::Messages));
+
+        let (surface, _) =
+            super::inference_probe_payload(lookup("vertex").unwrap(), "gemini-2.5-flash");
+        assert!(matches!(surface, Surface::Generate));
+    }
+
+    #[test]
+    fn parse_upstream_model_ids_normalizes_openai_and_gemini_shapes() {
+        let openai = serde_json::json!({"data": [{"id": "gpt-4o"}, {"id": "gpt-4o"}, {"id": "a-model"}]});
+        assert_eq!(
+            super::parse_upstream_model_ids(&openai),
+            vec!["a-model", "gpt-4o"]
+        );
+        let gemini =
+            serde_json::json!({"models": [{"name": "models/gemini-2.5-pro"}, {"name": "gemini-2.5-flash"}]});
+        assert_eq!(
+            super::parse_upstream_model_ids(&gemini),
+            vec!["gemini-2.5-flash", "gemini-2.5-pro"]
+        );
     }
 }

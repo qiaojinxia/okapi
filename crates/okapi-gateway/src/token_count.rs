@@ -278,17 +278,10 @@ async fn forward_count(
         &super::oauth_cred::client_headers(headers),
         None,
     );
-    let oauth = if candidate.provider == "codex" {
-        Some(super::oauth_cred::fresh_credential(state, candidate).await?)
-    } else {
-        None
-    };
-    let credential = oauth
-        .as_ref()
-        .map_or(candidate.credential.as_str(), |c| c.access_token.as_str());
-    let bearer = format!("Bearer {credential}");
+    let resolved = super::credentials::resolve(state, candidate).await?;
+    let bearer = format!("Bearer {}", resolved.material());
     let mut auth_headers = vec![("authorization", bearer.as_str())];
-    if let Some(cred) = oauth.as_ref() {
+    if let Some(cred) = resolved.oauth() {
         if !outbound
             .extra_headers
             .iter()
@@ -300,16 +293,14 @@ async fn forward_count(
             auth_headers.push(("chatgpt-account-id", account));
         }
     }
-    let default_base = if oauth.is_some() {
-        okapi_providers::oauth::codex::DEFAULT_API_BASE
-    } else {
-        "https://api.openai.com/v1"
-    };
+    let default_base = okapi_providers::registry::lookup(&candidate.provider)
+        .and_then(|adapter| adapter.default_base)
+        .unwrap_or("https://api.openai.com/v1");
     let base = candidate.api_base.as_deref().unwrap_or(default_base);
     tokio::time::timeout(
         Duration::from_secs(candidate.first_output_timeout_secs.min(20)),
         okapi_providers::responses::count_input_tokens_at(
-            state.upstreams.openai.http(),
+            &state.upstreams.http,
             base,
             &auth_headers,
             body,

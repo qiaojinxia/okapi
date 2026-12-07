@@ -97,7 +97,12 @@ pub(super) async fn count_tokens_inner(
     let mut attempts = 0;
     let candidates = order_candidates(rows)
         .into_iter()
-        .filter(|c| matches!(c.provider.as_str(), "anthropic" | "anthropic_max"))
+        .filter(|c| {
+            okapi_providers::registry::lookup(&c.provider).is_some_and(|adapter| {
+                adapter.dialect("") == okapi_providers::registry::Dialect::Anthropic
+                    && (adapter.is_static_key() || adapter.is_oauth())
+            })
+        })
         .filter(|c| counts_for(c, headers));
     for cand in candidates {
         if attempts >= super::max_attempts() {
@@ -176,11 +181,11 @@ pub(super) async fn count_via_upstream(
         .unwrap_or_else(|| DEFAULT_ANTHROPIC_BASE.to_owned());
     let client = super::super::oauth_cred::client_headers(headers);
     let outbound = super::super::oauth_cred::outbound_with_client(cand, &client, Some(key.user_id));
-    let counted = if cand.provider == "anthropic_max" {
+    let counted = if super::super::oauth_cred::is_oauth_provider(&cand.provider) {
         match super::super::oauth_cred::fresh_credential(state, cand).await {
             Ok(cred) => {
                 okapi_providers::oauth::anthropic_max::count_tokens(
-                    state.upstreams.anthropic.http(),
+                    &state.upstreams.http,
                     &base,
                     &cred.access_token,
                     body_up,

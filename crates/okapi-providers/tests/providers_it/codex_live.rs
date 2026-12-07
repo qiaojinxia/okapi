@@ -5,7 +5,7 @@ use bytes::Bytes;
 use futures::StreamExt;
 use okapi_providers::{
     ChatEvent, ChatResponse, HttpPool, Outbound, StreamHandle,
-    account::{AccountHooks, QuotaContext},
+    account::{QuotaContext, QuotaObserver},
     oauth::codex,
     response_relay,
     responses_ws::{ResponsesSocket, SocketTimeouts},

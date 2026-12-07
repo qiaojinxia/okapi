@@ -4,10 +4,7 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use okapi_api::permissions;
-use okapi_engine::channel_probe::{
-    azure_deployments_url, credential_header, probe_body_problem, probe_request,
-    with_protocol_headers,
-};
+use okapi_engine::channel_probe::{ChannelProbeInput, DiscoverInput};
 use okapi_engine::state::AppState;
 use okapi_kernel::error::AppError;
 use okapi_kernel::extract::Json as ExtractJson;
@@ -60,8 +57,6 @@ pub async fn test_channel(
 /// 为什么要分两种：聚合型上游的凭证是全站有效的，但模型按套餐授权——只探 `/models`
 /// 会对一个实际返回 403 的模型报 `ok: true`，把运维直接引到错误结论上（实测复现过）。
 /// 模型探测会在上游真实产生一次调用（`max_tokens=1`），是管理员显式动作，不计站内账。
-// 协议 × 探测范围的分派与结果留痕放同一视野
-#[allow(clippy::too_many_lines)]
 pub(crate) async fn probe_channel(
     state: &AppState,
     channel_id: i64,
@@ -103,96 +98,26 @@ pub(crate) async fn probe_channel(
             .unwrap_or(m)
             .to_owned()
     });
-
-    // bedrock / vertex 要签名 / 换 token，走各自客户端（§11.35）
-    if super::super::cloud_probe::is_cloud(&row.provider) {
-        let proxy_url = super::super::egress::key_proxy(state, row.channel_key_id).await?;
-        let result = super::super::cloud_probe::probe(
-            state,
-            &row.provider,
-            base,
-            &row.settings,
-            &credential,
-            row.channel_key_id,
-            upstream_model.as_deref(),
+    let proxy_url = super::super::egress::key_proxy(state, row.channel_key_id).await?;
+    let result = okapi_engine::channel_probe::probe_channel(
+        state,
+        ChannelProbeInput {
+            provider: &row.provider,
+            api_base: base,
+            api_version: row.api_version.as_deref(),
+            settings: &row.settings,
+            credential: &credential,
+            channel_key_id: row.channel_key_id,
+            requested_model: model,
+            upstream_model: upstream_model.as_deref(),
             proxy_url,
-        )
-        .await;
-        state.sched.channel_test_record(channel_id, &result).await;
-        return Ok(result);
-    }
-
-    // 按协议选探测端点与凭证头
-    let (auth_header, auth_value) = credential_header(&row.provider, credential);
-    let (method, url, body) = probe_request(
-        &row.provider,
-        base,
-        upstream_model.as_deref(),
-        row.api_version.as_deref(),
-    )?;
-    let content_type = (!body.is_empty()).then(|| "application/json".to_owned());
-    let outbound = okapi_providers::Outbound::from_settings(
-        &row.settings,
-        super::super::egress::key_proxy(state, row.channel_key_id).await?,
-    );
-
-    let started = std::time::Instant::now();
-    let outcome = state
-        .upstreams
-        .pass
-        .probe(okapi_providers::custom_pass::PassRequest {
-            method,
-            url,
-            auth_header,
-            auth_value,
-            content_type,
-            body,
-            proxy_url: outbound.proxy_url,
-            extra_headers: with_protocol_headers(&row.provider, outbound.extra_headers),
-        })
-        .await;
-    let latency_ms = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
-    let at = chrono::Utc::now().to_rfc3339();
-    // scope 让调用方一眼知道这个 ok 是什么意思：credential=只验了凭证与连通性，
-    // model=这个模型真的调得通。少了它，两种探测的 `ok:true` 长得一模一样。
-    let scope = if model.is_some() {
-        "model"
-    } else {
-        "credential"
-    };
-    let result = match outcome {
-        Ok(okapi_providers::custom_pass::PassResponse::Ok { status, stream, .. }) => {
-            match probe_body_problem(&row.provider, stream).await {
-                None => {
-                    json!({"ok": true, "http_status": status, "latency_ms": latency_ms, "at": at,
-                               "scope": scope, "model": model})
-                }
-                // 不带 http_status：列表的「最近测试」列有它就只显示「HTTP 200」，看不出为什么算失败
-                Some((code, head)) => {
-                    json!({"ok": false, "error_code": code, "latency_ms": latency_ms,
-                                             "at": at, "scope": scope, "model": model,
-                                             "upstream_body": head})
-                }
-            }
-        }
-        Ok(okapi_providers::custom_pass::PassResponse::ErrStatus { status, body }) => {
-            // 失败带上游原文（截断）：403 到底是凭证问题还是模型没开通，全在这句话里
-            let detail: String = String::from_utf8_lossy(&body).chars().take(300).collect();
-            json!({"ok": false, "http_status": status, "latency_ms": latency_ms, "at": at,
-                   "scope": scope, "model": model, "upstream_body": detail})
-        }
-        Err(err) => {
-            json!({"ok": false, "error_code": err.error_code(), "latency_ms": latency_ms,
-                   "at": at, "scope": scope, "model": model})
-        }
-    };
+        },
+    )
+    .await?;
     // 留痕供列表页"最近测试"列回填（new-api 的 response_time/test_time 语义）
     state.sched.channel_test_record(channel_id, &result).await;
     Ok(result)
 }
-
-/// 上游模型列表响应大小上限（Sub2API 0.1.180 吸收，防超大响应耗尽内存）。
-pub(super) const FETCH_MODELS_MAX_BYTES: usize = 8 * 1024 * 1024;
 
 /// 渠道上游模型发现（§11.3，new-api #6184 吸收）：拉上游 /models 返回 id 列表，
 /// 由管理员确认后经既有渠道更新通道写入（不自动改配置）。
@@ -228,13 +153,13 @@ pub async fn fetch_channel_models(
         okapi_store::credential::open(state.master_key.as_deref(), &row.credential_ciphertext)?;
     let base = row.api_base.unwrap_or_default();
     let proxy_url = super::super::egress::key_proxy(&state, row.channel_key_id).await?;
-    let models = discover_models(
+    let models = okapi_engine::channel_probe::discover_models(
         &state,
-        DiscoverTarget {
+        DiscoverInput {
             provider: &row.provider,
-            base: base.trim_end_matches('/'),
+            api_base: base.trim_end_matches('/'),
             settings: &row.settings,
-            credential,
+            credential: &credential,
             channel_key_id: row.channel_key_id,
             proxy_url,
         },
@@ -267,10 +192,7 @@ pub async fn fetch_draft_models(
     let provider = req.provider.trim();
     let descriptor = okapi_providers::registry::lookup(provider)
         .ok_or_else(|| AppError::bad_request().with_param("provider"))?;
-    if matches!(
-        descriptor.credential,
-        okapi_providers::registry::CredentialKind::OAuth(_)
-    ) {
+    if descriptor.is_oauth() {
         return Err(AppError::bad_request().with_param("fetch_models_requires_saved_channel"));
     }
     let credential = req.credential.trim();
@@ -286,138 +208,17 @@ pub async fn fetch_draft_models(
         okapi_store::egress::pick_for_new_key(&state.pg, &binding, state.master_key.as_deref())
             .await?;
     let settings = req.settings.unwrap_or_else(|| json!({}));
-    let models = discover_models(
+    let models = okapi_engine::channel_probe::discover_models(
         &state,
-        DiscoverTarget {
+        DiscoverInput {
             provider,
-            base: base.trim_end_matches('/'),
+            api_base: base.trim_end_matches('/'),
             settings: &settings,
-            credential: credential.to_owned(),
+            credential,
             channel_key_id: 0,
             proxy_url: resolved.proxy_url()?,
         },
     )
     .await?;
     Ok(Json(json!({ "models": models })))
-}
-
-/// 一次上游模型发现要用到的全部输入。`channel_key_id` 在草稿（还没落库）时是 0，只有订阅账号才用得上。
-pub(super) struct DiscoverTarget<'a> {
-    provider: &'a str,
-    base: &'a str,
-    settings: &'a Value,
-    credential: String,
-    channel_key_id: i64,
-    proxy_url: Option<String>,
-}
-
-/// 云厂商走各自的签名 / 令牌流程，其余协议拉 `{base}/models`（Azure 拉部署列表），返回去重排序的 id。
-pub(super) async fn discover_models(
-    state: &AppState,
-    target: DiscoverTarget<'_>,
-) -> Result<Vec<String>, AppError> {
-    let DiscoverTarget {
-        provider,
-        base,
-        settings,
-        credential,
-        channel_key_id,
-        proxy_url,
-    } = target;
-    if super::super::cloud_probe::is_cloud(provider) {
-        return super::super::cloud_probe::fetch_models(
-            state,
-            provider,
-            base,
-            settings,
-            &credential,
-            channel_key_id,
-            proxy_url,
-        )
-        .await;
-    }
-    let (url, auth_header, auth_value) = models_probe_target(provider, base, credential);
-    let outbound = okapi_providers::Outbound::from_settings(settings, proxy_url);
-    let outcome = state
-        .upstreams
-        .pass
-        .probe(okapi_providers::custom_pass::PassRequest {
-            method: axum::http::Method::GET,
-            url,
-            auth_header,
-            auth_value,
-            content_type: None,
-            body: bytes::Bytes::new(),
-            proxy_url: outbound.proxy_url,
-            extra_headers: with_protocol_headers(provider, outbound.extra_headers),
-        })
-        .await;
-    let body = match outcome {
-        Ok(okapi_providers::custom_pass::PassResponse::Ok { stream, .. }) => {
-            super::super::outbound_body::collect(stream, FETCH_MODELS_MAX_BYTES).await?
-        }
-        Ok(okapi_providers::custom_pass::PassResponse::ErrStatus { status, .. }) => {
-            return Err(
-                AppError::new(StatusCode::BAD_GATEWAY, okapi_api::codes::UPSTREAM_ERROR)
-                    .with_param(format!("status_{status}")),
-            );
-        }
-        Err(err) => {
-            return Err(
-                AppError::new(StatusCode::BAD_GATEWAY, okapi_api::codes::UPSTREAM_ERROR)
-                    .with_param(err.error_code()),
-            );
-        }
-    };
-    let parsed: Value = serde_json::from_slice(&body)
-        .map_err(|_| AppError::bad_request().with_param("upstream_models_not_json"))?;
-    Ok(parse_upstream_model_ids(&parsed))
-}
-
-pub(super) fn models_probe_target(
-    provider: &str,
-    base: &str,
-    credential: String,
-) -> (String, String, String) {
-    match provider {
-        "anthropic" => (format!("{base}/models"), "x-api-key".to_owned(), credential),
-        "gemini" => (
-            format!("{base}/models"),
-            "x-goog-api-key".to_owned(),
-            credential,
-        ),
-        // Azure 部署名才是可路由的模型名，不能换成资源模型目录。
-        "azure" => (
-            azure_deployments_url(base),
-            "api-key".to_owned(),
-            credential,
-        ),
-        _ => (
-            format!("{base}/models"),
-            "authorization".to_owned(),
-            format!("Bearer {credential}"),
-        ),
-    }
-}
-
-/// 上游模型列表 → 去重排序的 id 列表。
-/// openai/anthropic/azure 部署: `{data:[{id}]}`；gemini: `{models:[{name: "models/x"}]}`。
-pub(super) fn parse_upstream_model_ids(parsed: &Value) -> Vec<String> {
-    let mut models: Vec<String> = Vec::new();
-    for item in parsed
-        .get("data")
-        .or_else(|| parsed.get("models"))
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
-        if let Some(id) = item.get("id").and_then(Value::as_str) {
-            models.push(id.to_owned());
-        } else if let Some(name) = item.get("name").and_then(Value::as_str) {
-            models.push(name.strip_prefix("models/").unwrap_or(name).to_owned());
-        }
-    }
-    models.sort();
-    models.dedup();
-    models
 }

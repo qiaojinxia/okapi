@@ -35,6 +35,19 @@ pub async fn delete_channel(pool: &PgPool, channel_id: i64) -> Result<bool, Stor
     Ok(affected > 0)
 }
 
+/// 过滤出仍存在且未软删的渠道 ID（批量操作落库前做存在性校验）。
+pub async fn existing_channel_ids(pool: &PgPool, ids: &[i64]) -> Result<Vec<i64>, StoreError> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(sqlx::query_scalar(
+        "SELECT id FROM channels WHERE id = ANY($1) AND deleted_at IS NULL",
+    )
+    .bind(ids)
+    .fetch_all(pool)
+    .await?)
+}
+
 /// 批量改渠道状态（1=启用 2=停用）；返回影响行数。
 pub async fn batch_set_channel_status(
     pool: &PgPool,

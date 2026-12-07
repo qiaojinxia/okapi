@@ -1,0 +1,462 @@
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { getRouteApi } from '@tanstack/react-router'
+import { useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import type { ChannelEditFocus } from '@/features/channels/ChannelDrawer'
+import {
+  channelRowHealth,
+  useChannelHealth24h,
+  useChannelUsage,
+  type ChannelUsageRow,
+} from '@/features/channels/ChannelHealthCell'
+import {
+  CHANNEL_STATUS_FILTERS,
+  CHANNEL_STATUS_VALUE,
+  PROVIDERS,
+  type ChannelBalance,
+  type ChannelRow,
+  type ChannelTab,
+} from '@/features/channels/types'
+import { describeEgress } from '@/features/proxies/EgressPicker'
+import { proxyGroupOptions, proxyOptions } from '@/features/proxies/options'
+import type { ChannelRow as ChannelStatRow } from '@/features/stats/types'
+import { toast } from '@/components/ui/toast'
+import { useDraft } from '@/hooks/use-draft'
+import { usePagination } from '@/hooks/use-pagination'
+import { apiFetch } from '@/lib/api'
+import { describeError } from '@/lib/i18n'
+import { loadAll } from '@/lib/load-all'
+import { maskChannelName } from '@/lib/mask'
+import { formatUpstreamBalance } from '@/lib/money'
+import { qk } from '@/lib/query-keys'
+import { oneOf, text } from '@/lib/search-params'
+
+const routeApi = getRouteApi('/admin/channels')
+const CHANNEL_VIEW_KEY = 'okapi.channels.view'
+
+export type ChannelViewMode = 'list' | 'cards'
+
+function readChannelViewMode(): ChannelViewMode {
+  try {
+    return localStorage.getItem(CHANNEL_VIEW_KEY) === 'cards' ? 'cards' : 'list'
+  } catch {
+    return 'list'
+  }
+}
+
+/// 界面上显示的渠道名：渠道名就是订阅账号（邮箱，或等于某把 key 的账号标识）时遮住中间，其余原样。
+export const shownChannelName = (c: ChannelRow) =>
+  maskChannelName(c.name, c.keys.map((k) => k.account_label))
+
+/// 列表接口的一页：`total` / `enabled` 都是过滤集内的计数（未筛选时即全站）。
+export interface ChannelPage {
+  data: ChannelRow[]
+  total: number
+  enabled: number
+}
+
+export interface EnrichedChannelRow {
+  channel: ChannelRow
+  enabled: boolean
+  pools: string[]
+  orphan: boolean
+  rowStat: ChannelStatRow | undefined
+  rowUsage: ChannelUsageRow | undefined
+  rowHealth: 'normal' | 'warning' | 'destructive' | 'disabled'
+}
+
+interface ProbeResponse {
+  ok: boolean
+  latency_ms?: number
+  error_code?: string
+  http_status?: number
+  scope?: string
+  upstream_body?: string
+}
+
+const probeOne = (id: number, model?: string) =>
+  apiFetch<ProbeResponse>(`/admin/channels/${id}/test`, {
+    method: 'POST',
+    body: model === undefined ? {} : { model },
+  })
+
+/// 渠道页状态、查询与变更编排：把 URL 筛选、分页、多选作用域、抽屉状态与全部 CRUD/测活/余额变更
+/// 从 `ChannelsPage` 视图渲染中剥离，保持页面主体为纯布局装配层。
+export function useChannelsPage() {
+  const { i18n, t } = useTranslation()
+  const queryClient = useQueryClient()
+  const [attentionOnly, setAttentionOnly] = useState(false)
+  const [viewMode, setViewModeState] = useState<ChannelViewMode>(readChannelViewMode)
+  const setViewMode = (mode: ChannelViewMode) => {
+    setViewModeState(mode)
+    try {
+      localStorage.setItem(CHANNEL_VIEW_KEY, mode)
+    } catch {
+      /* ignore storage failure */
+    }
+  }
+
+  const search = routeApi.useSearch()
+  const navigate = routeApi.useNavigate()
+  const activeTab: ChannelTab = search.tab ?? 'list'
+  const setActiveTab = (next: ChannelTab) => {
+    void navigate({
+      search: (prev) => ({
+        ...prev,
+        tab: next === 'list' ? undefined : next,
+      }),
+    })
+  }
+
+  const [createSession, setCreateSession] = useState(0)
+  const [createTemplate, setCreateTemplate] = useState<ChannelRow | undefined>(undefined)
+  const query = search.q ?? ''
+  const providerFilter = search.provider ?? ''
+  const statusFilter = search.status ?? ''
+  const [draft, setDraft] = useDraft(query)
+  const [drawer, setDrawer] = useState<{ channel: ChannelRow; focus?: ChannelEditFocus } | null>(null)
+  const [diagnosing, setDiagnosing] = useState(false)
+  const [trying, setTrying] = useState<ChannelRow | null>(null)
+  const [verifying, setVerifying] = useState<ChannelRow | null>(null)
+  const [batchEgress, setBatchEgress] = useState(false)
+  const [batchEdit, setBatchEdit] = useState(false)
+  const [testingId, setTestingId] = useState<number | null>(null)
+  const [balancingId, setBalancingId] = useState<number | null>(null)
+  const [pinningId, setPinningId] = useState<number | null>(null)
+
+  const proxies = useQuery(proxyOptions())
+  const proxyGroups = useQuery(proxyGroupOptions())
+  const pager = usePagination()
+
+  // 切换筛选条件时自动清空多选，防止对当前视图外不可见的渠道误执行批量操作；
+  // 切换每页条数时保留已选（见 E2E 契约：页宽切换保留选择）。
+  const pickScope = `${query}\0${providerFilter}\0${statusFilter}\0${attentionOnly}`
+  const [pickedState, setPickedState] = useState<{ scope: string; ids: Set<number> }>(() => ({
+    scope: pickScope,
+    ids: new Set(),
+  }))
+  const picked = pickedState.scope === pickScope ? pickedState.ids : new Set<number>()
+  const setPicked = (next: Set<number> | ((prev: Set<number>) => Set<number>)) => {
+    setPickedState((prev) => {
+      const base = prev.scope === pickScope ? prev.ids : new Set<number>()
+      return { scope: pickScope, ids: typeof next === 'function' ? next(base) : next }
+    })
+  }
+
+  const setFilters = (next: { q?: string; provider?: string; status?: string }) => {
+    setAttentionOnly(false)
+    void navigate({
+      search: (prev) => ({
+        ...prev,
+        ...('q' in next ? { q: text(next.q) } : {}),
+        ...('provider' in next ? { provider: oneOf(next.provider, PROVIDERS) } : {}),
+        ...('status' in next ? { status: oneOf(next.status, CHANNEL_STATUS_FILTERS) } : {}),
+        page: undefined,
+      }),
+    })
+  }
+
+  const health = useChannelHealth24h()
+  const usage = useChannelUsage()
+  const channels = useQuery({
+    queryKey: [...qk.adminChannels, query, providerFilter, statusFilter, pager.offset, pager.limit],
+    queryFn: () => {
+      const params = new URLSearchParams({
+        limit: String(pager.limit),
+        offset: String(pager.offset),
+      })
+      if (query !== '') params.set('q', query)
+      if (providerFilter !== '') params.set('provider', providerFilter)
+      if (statusFilter !== '') params.set('status', CHANNEL_STATUS_VALUE[statusFilter])
+      return apiFetch<ChannelPage>(`/admin/channels?${params}`)
+    },
+    placeholderData: keepPreviousData,
+  })
+
+  const invalidate = () => void queryClient.invalidateQueries({ queryKey: qk.adminChannels })
+  const fail = (err: unknown) => toast.error(describeError(err))
+
+  const setStatus = useMutation({
+    mutationFn: (arg: { id: number; status: number }) =>
+      apiFetch(`/admin/channels/${arg.id}/status`, {
+        method: 'POST',
+        body: { status: arg.status },
+      }),
+    onSuccess: invalidate,
+    onError: fail,
+  })
+
+  const setPinned = useMutation({
+    mutationFn: (arg: { id: number; pinned: boolean }) => {
+      setPinningId(arg.id)
+      return apiFetch<{ ok: boolean; pinned: boolean; pinned_at: string | null }>(
+        `/admin/channels/${arg.id}/pin`,
+        {
+          method: 'POST',
+          body: { pinned: arg.pinned },
+        },
+      )
+    },
+    onSuccess: invalidate,
+    onError: fail,
+    onSettled: () => setPinningId(null),
+  })
+
+  const remove = useMutation({
+    mutationFn: (id: number) => apiFetch(`/admin/channels/${id}`, { method: 'DELETE' }),
+    onSuccess: () => {
+      setDrawer(null)
+      toast.success(t('common:success'))
+      invalidate()
+    },
+    onError: fail,
+  })
+
+  const duplicate = useMutation({
+    mutationFn: (c: ChannelRow) =>
+      apiFetch(`/admin/channels/${c.id}/duplicate`, {
+        method: 'POST',
+        body: { name: `${c.name}-copy` },
+      }),
+    onSuccess: () => {
+      toast.success(t('common:success'))
+      invalidate()
+    },
+    onError: fail,
+  })
+
+  const test = useMutation({
+    mutationFn: (c: ChannelRow) => {
+      setTestingId(c.id)
+      return probeOne(c.id, c.models[0])
+    },
+    onSuccess: (r, c) => {
+      if (r.ok) toast.success(shownChannelName(c), t('admin:testOk', { ms: r.latency_ms ?? 0 }))
+      else if (r.error_code === 'upstream_not_json') toast.error(shownChannelName(c), t('admin:testNotJson'))
+      else if (r.scope === 'model')
+        toast.error(
+          shownChannelName(c),
+          t('admin:testModelFail', {
+            model: c.models[0] ?? '',
+            code: r.error_code ?? String(r.http_status ?? ''),
+            detail: (r.upstream_body ?? '').slice(0, 120),
+          }),
+        )
+      else toast.error(shownChannelName(c), t('admin:testFail', { code: r.error_code ?? 'unknown' }))
+      invalidate()
+    },
+    onError: fail,
+    onSettled: () => setTestingId(null),
+  })
+
+  const balance = useMutation({
+    mutationFn: (c: ChannelRow) => {
+      setBalancingId(c.id)
+      return apiFetch<ChannelBalance>(`/admin/channels/${c.id}/balance`)
+    },
+    onSuccess: (r, c) => {
+      toast.success(
+        shownChannelName(c),
+        t('admin:balanceResult', {
+          amount: formatUpstreamBalance(r.balance_micro, r.currency, i18n.language),
+          probe: r.probe,
+        }),
+      )
+      invalidate()
+    },
+    onError: fail,
+    onSettled: () => setBalancingId(null),
+  })
+
+  const testAll = useMutation({
+    mutationFn: async () => {
+      const rows = await loadAll<ChannelPage['data'][number]>('/admin/channels?status=1', (c) => c.id)
+      const ids = rows.map((c) => c.id)
+      let ok = 0
+      let failed = 0
+      const queue = [...ids]
+      const worker = async () => {
+        for (let id = queue.shift(); id !== undefined; id = queue.shift()) {
+          try {
+            const r = await probeOne(id)
+            if (r.ok) ok += 1
+            else failed += 1
+          } catch {
+            failed += 1
+          }
+        }
+      }
+      await Promise.all([worker(), worker(), worker()])
+      return { ok, failed, total: ids.length }
+    },
+    onSuccess: (r) => {
+      const msg = t('admin:testAllDone', r)
+      if (r.failed > 0) toast.warning(msg)
+      else toast.success(msg)
+      invalidate()
+    },
+    onError: fail,
+  })
+
+  const batch = useMutation({
+    mutationFn: (action: 'enable' | 'disable' | 'delete' | 'clear_cooldown') =>
+      apiFetch<{ affected: number }>('/admin/channels/batch', {
+        method: 'POST',
+        body: { ids: [...picked], action },
+      }),
+    onSuccess: (r) => {
+      toast.success(t('admin:batchDone', { n: r.affected }))
+      setPicked(new Set())
+      invalidate()
+    },
+    onError: fail,
+  })
+
+  const rows = channels.data?.data ?? []
+  const total = channels.data?.total ?? 0
+  const enabledCount = channels.data?.enabled ?? 0
+  const enriched: EnrichedChannelRow[] = rows.map((c) => {
+    const enabled = c.status === 1
+    const pools = c.pools ?? []
+    const orphan = enabled && pools.length === 0
+    const rowStat = health.data?.data.find((s) => s.channel_id === c.id)
+    const rowUsage = usage.data?.data.find((u) => u.channel_id === c.id)
+    const rowHealth = channelRowHealth(c.keys, enabled, orphan, rowStat)
+    return { channel: c, enabled, pools, orphan, rowStat, rowUsage, rowHealth }
+  })
+  const issueCount = enriched.filter(
+    (r) => r.rowHealth === 'warning' || r.rowHealth === 'destructive',
+  ).length
+  const focusingIssues = attentionOnly && issueCount > 0
+  const visibleRows = focusingIssues
+    ? enriched.filter((r) => r.rowHealth === 'warning' || r.rowHealth === 'destructive')
+    : enriched
+
+  const allPicked = visibleRows.length > 0 && visibleRows.every((r) => picked.has(r.channel.id))
+  const somePicked = visibleRows.some((r) => picked.has(r.channel.id))
+  const filtered = query !== '' || providerFilter !== '' || statusFilter !== ''
+
+  const egressBadge = (c: ChannelRow) => {
+    const egress = c.egress
+    if (egress === undefined || egress.mode === 'inherit') return undefined
+    const label =
+      egress.mode === 'proxy'
+        ? (proxies.data?.find((proxy) => proxy.id === egress.proxy_id)?.name ?? `#${egress.proxy_id}`)
+        : egress.mode === 'group'
+          ? (proxyGroups.data?.find((group) => group.code === egress.group_code)?.name ?? egress.group_code)
+          : describeEgress(t, egress, proxies.data, proxyGroups.data)
+    return {
+      label,
+      title: describeEgress(t, egress, proxies.data, proxyGroups.data),
+      mono: egress.mode === 'proxy',
+    }
+  }
+
+  const togglePick = (id: number) =>
+    setPicked((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+
+  const togglePickAll = (on: boolean) =>
+    setPicked((prev) => {
+      const next = new Set(prev)
+      for (const r of visibleRows) {
+        if (on) next.add(r.channel.id)
+        else next.delete(r.channel.id)
+      }
+      return next
+    })
+
+  const openCreate = () => setActiveTab('create')
+  const openCreateFromTemplate = (channel: ChannelRow) => {
+    setCreateTemplate(channel)
+    setCreateSession((n) => n + 1)
+    setActiveTab('create')
+  }
+  const resetCreateWorkspace = () => {
+    setCreateTemplate(undefined)
+    setCreateSession((n) => n + 1)
+  }
+  const handleCreated = () => {
+    toast.success(t('admin:channelCreatedNextHint'))
+    invalidate()
+    resetCreateWorkspace()
+    setActiveTab('list')
+  }
+  const openEdit = (channel: ChannelRow, focus?: ChannelEditFocus) => setDrawer({ channel, focus })
+
+  const editingChannel =
+    drawer !== null
+      ? (rows.find((c) => c.id === drawer.channel.id) ?? drawer.channel)
+      : undefined
+
+  return {
+    activeTab,
+    setActiveTab,
+    viewMode,
+    setViewMode,
+    attentionOnly,
+    setAttentionOnly,
+    focusingIssues,
+    issueCount,
+    query,
+    providerFilter,
+    statusFilter,
+    draft,
+    setDraft,
+    filtered,
+    setFilters,
+    applySearch: () => setFilters({ q: draft }),
+    clearFilters: () => setFilters({ q: '', provider: '', status: '' }),
+    pager,
+    channels,
+    health,
+    usage,
+    rows,
+    total,
+    enabledCount,
+    visibleRows,
+    picked,
+    setPicked,
+    allPicked,
+    somePicked,
+    togglePick,
+    togglePickAll,
+    egressBadge,
+    drawer,
+    setDrawer,
+    editingChannel,
+    openEdit,
+    diagnosing,
+    setDiagnosing,
+    trying,
+    setTrying,
+    verifying,
+    setVerifying,
+    batchEgress,
+    setBatchEgress,
+    batchEdit,
+    setBatchEdit,
+    createSession,
+    createTemplate,
+    openCreate,
+    openCreateFromTemplate,
+    resetCreateWorkspace,
+    handleCreated,
+    testingId,
+    balancingId,
+    pinningId,
+    invalidate,
+    setStatus,
+    setPinned,
+    remove,
+    duplicate,
+    test,
+    balance,
+    testAll,
+    batch,
+  }
+}

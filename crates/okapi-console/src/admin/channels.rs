@@ -500,15 +500,15 @@ pub async fn set_channel_pools(
     Ok(Json(json!({ "ok": true, "orphan": members.is_empty() })))
 }
 
-/// Public shape of compiled account hooks; no credentials or channel data.
+/// Public shape of compiled provider descriptors & account hooks; no credentials or channel data.
 pub async fn channel_providers(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, AppError> {
     guard_scoped(&state, &headers, permissions::CHANNEL_READ).await?;
-    let data: Vec<Value> = okapi_providers::registry::BUILT_INS
+    let data: Vec<_> = okapi_providers::registry::BUILT_INS
         .iter()
-        .map(|adapter| json!({"id": adapter.id, "default_base": adapter.default_base, "account": adapter.account_capabilities()}))
+        .map(okapi_providers::registry::ProviderDescriptor::public_metadata)
         .collect();
     Ok(Json(json!({"data": data})))
 }

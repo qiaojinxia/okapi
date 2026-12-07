@@ -178,6 +178,107 @@ pub async fn reserve(
     }
 }
 
+/// 解析规范模型名并校验 key 的模型白名单（404 `model_not_found` / 403 `model_not_allowed`）。
+/// 所有非推理变体端点共用同一口径，避免漏检权限或错误码漂移。
+pub async fn resolve_allowed_model(
+    state: &AppState,
+    key: &AuthedKey,
+    requested_model: &str,
+) -> Result<okapi_store::channels::ResolvedModel, AppError> {
+    let meta = super::candidates::resolve_model_cached(state, requested_model).await?;
+    let Some(meta) = meta.as_ref() else {
+        return Err(AppError::new(StatusCode::NOT_FOUND, codes::MODEL_NOT_FOUND));
+    };
+    if !key.allows_model(&meta.canonical) {
+        return Err(AppError::new(
+            StatusCode::FORBIDDEN,
+            codes::MODEL_NOT_ALLOWED,
+        ));
+    }
+    Ok(meta.clone())
+}
+
+/// 公共准入与预扣参数：按「成员月限 → 分组/模型限速 → 余额预扣 → RAII 失败守护」固定次序执行。
+pub struct ReserveSpec<'a> {
+    pub request_id: Uuid,
+    pub canonical: &'a str,
+    pub requested_model: &'a str,
+    pub endpoint: &'a str,
+    pub started: std::time::Instant,
+    pub amount: Money,
+    pub est_tokens: u64,
+    pub now: chrono::DateTime<chrono::Utc>,
+}
+
+/// 准入并建立预扣后的完整上下文：自带 RAII [`crate::failure::Guard`]，任何早退或取消都不会漏退款与失败账。
+pub struct AdmittedReservation {
+    pub pool: Pool,
+    pub source_window: Option<String>,
+    pub origin: Origin,
+    pub failure: super::failure::Guard,
+}
+
+impl AdmittedReservation {
+    #[must_use]
+    pub fn payer<'a>(
+        &'a self,
+        state: &'a AppState,
+        key: &'a AuthedKey,
+        request_id: Uuid,
+    ) -> Payer<'a> {
+        Payer::new(
+            state,
+            key,
+            request_id,
+            &self.origin,
+            self.pool,
+            self.source_window.as_deref(),
+        )
+    }
+}
+
+/// 统一执行「成员月限 → 分组与模型限速 → 余额预扣 → 武装失败/退款守护」，供各媒体与非 chat 端点复用。
+pub async fn admit_and_reserve(
+    state: &AppState,
+    key: &AuthedKey,
+    headers: &HeaderMap,
+    spec: ReserveSpec<'_>,
+) -> Result<AdmittedReservation, AppError> {
+    super::auth::check_member_limit(state, key).await?;
+    check_group_and_model_rates(state, key, spec.canonical).await?;
+    let Reserved {
+        pool,
+        source_window,
+    } = reserve(
+        state,
+        key,
+        spec.request_id,
+        spec.amount,
+        spec.est_tokens,
+        spec.now,
+    )
+    .await?;
+    let origin = Origin::of(headers);
+    let failure = super::failure::Guard::new(
+        state,
+        key,
+        spec.request_id,
+        spec.canonical,
+        spec.requested_model,
+        spec.endpoint,
+        spec.started,
+        pool,
+        source_window.as_deref(),
+        &origin,
+    );
+    Ok(AdmittedReservation {
+        pool,
+        source_window,
+        origin,
+        failure,
+    })
+}
+
 /// 请求来源：客户端类型与来源 IP（§14.2）。同一请求的每条账——成功、失败、补写——都带它。
 #[derive(Clone, Debug)]
 pub struct Origin {

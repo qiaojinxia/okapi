@@ -9,7 +9,6 @@ use okapi_providers::UpstreamError;
 use okapi_providers::registry::{self, CredentialKind};
 use okapi_store::ChannelCandidate;
 use okapi_store::credential::OAuthCredential;
-use std::future::Future;
 
 pub enum ResolvedCredential<'a> {
     Static(&'a str),
@@ -66,31 +65,19 @@ pub fn stored_credential<'a>(
     }
 }
 
-pub trait CredentialProvider {
-    fn resolve<'a>(
-        &'a self,
-        state: &'a AppState,
-        channel: &'a ChannelCandidate,
-    ) -> impl Future<Output = Result<ResolvedCredential<'a>, UpstreamError>> + Send;
-}
-
-/// Both HTTP forwarding and WS handshakes use this provider. No token cache or locks are duplicated.
-pub struct CredentialManager;
-
-impl CredentialProvider for CredentialManager {
-    async fn resolve<'a>(
-        &'a self,
-        state: &'a AppState,
-        channel: &'a ChannelCandidate,
-    ) -> Result<ResolvedCredential<'a>, UpstreamError> {
-        let adapter = registry::lookup(&channel.provider)
-            .ok_or_else(|| UpstreamError::Build("adapter_unregistered".to_owned()))?;
-        match adapter.credential {
-            CredentialKind::OAuth(_) => oauth::fresh_credential(state, channel)
-                .await
-                .map(ResolvedCredential::OAuth),
-            _ => stored_credential(&channel.provider, &channel.credential),
-        }
+/// Resolve channel credentials for both HTTP forwarding and WS handshakes.
+/// Token cache and distributed locks stay centralized in `oauth::fresh_credential`.
+pub async fn resolve<'a>(
+    state: &'a AppState,
+    channel: &'a ChannelCandidate,
+) -> Result<ResolvedCredential<'a>, UpstreamError> {
+    let adapter = registry::lookup(&channel.provider)
+        .ok_or_else(|| UpstreamError::Build("adapter_unregistered".to_owned()))?;
+    match adapter.credential {
+        CredentialKind::OAuth(_) => oauth::fresh_credential(state, channel)
+            .await
+            .map(ResolvedCredential::OAuth),
+        _ => stored_credential(&channel.provider, &channel.credential),
     }
 }
 

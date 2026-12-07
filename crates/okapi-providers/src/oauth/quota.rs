@@ -5,7 +5,8 @@ use serde_json::Value;
 
 pub fn parse(provider: &str, data: &Value, now: i64) -> Option<Snapshot> {
     crate::registry::lookup(provider)?
-        .account?
+        .account
+        .quota?
         .parse_quota(data, now)
 }
 
@@ -17,18 +18,18 @@ pub async fn probe(
     account: Option<&str>,
     outbound: &Outbound,
 ) -> Result<Snapshot, UpstreamError> {
-    let hook = crate::registry::lookup(provider)
-        .and_then(|descriptor| descriptor.account)
-        .filter(|hook| hook.capabilities().quota)
+    let observer = crate::registry::lookup(provider)
+        .and_then(|descriptor| descriptor.account.quota)
         .ok_or_else(|| UpstreamError::Build("quota_unsupported".into()))?;
-    hook.quota(crate::account::QuotaContext {
-        http,
-        api_base: base,
-        access_token: token,
-        account_id: account,
-        outbound,
-    })
-    .await
+    observer
+        .quota(crate::account::QuotaContext {
+            http,
+            api_base: base,
+            access_token: token,
+            account_id: account,
+            outbound,
+        })
+        .await
 }
 
 #[cfg(test)]
@@ -122,6 +123,7 @@ mod tests {
         crate::registry::lookup("codex")
             .unwrap()
             .account
+            .quota
             .unwrap()
             .scope_quota(&mut cached);
         assert_eq!(cached.headroom(1000), Some(60));

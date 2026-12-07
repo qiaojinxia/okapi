@@ -6,6 +6,7 @@
 
 pub mod admin;
 pub mod api_key_secret;
+pub mod audit_snapshots;
 pub mod auth;
 pub mod ch;
 #[path = "channel_usage/mod.rs"]
@@ -34,6 +35,7 @@ pub mod payments;
 pub mod pg;
 pub mod pool_policy;
 pub mod pricing;
+pub mod pricing_epochs;
 pub mod provision;
 pub mod redis;
 pub mod subscriptions;

@@ -48,14 +48,18 @@ pub enum GeminiResponse {
 
 #[derive(Clone)]
 pub struct GeminiUpstream {
-    http: crate::http::HttpPool,
+    pub(crate) http: crate::http::HttpPool,
 }
 
 impl GeminiUpstream {
     pub fn new() -> Result<Self, UpstreamError> {
-        Ok(Self {
-            http: crate::http::HttpPool::new()?,
-        })
+        Ok(Self::with_http(crate::http::HttpPool::new()?))
+    }
+
+    /// 复用已有共享连接池构造客户端。
+    #[must_use]
+    pub fn with_http(http: crate::http::HttpPool) -> Self {
+        Self { http }
     }
 
     /// 转发 generateContent。`body` 已是 Gemini 协议 JSON；模型名走 URL 路径。

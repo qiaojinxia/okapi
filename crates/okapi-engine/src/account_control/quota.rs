@@ -94,11 +94,11 @@ pub async fn read_for_with_burn(
     state: &AppState,
     candidate: &okapi_store::ChannelCandidate,
 ) -> Option<(okapi_providers::account::quota::Snapshot, Option<i64>)> {
-    let hook = okapi_providers::registry::lookup(&candidate.provider)?
+    let observer = okapi_providers::registry::lookup(&candidate.provider)?
         .account
-        .filter(|hook| hook.capabilities().quota)?;
+        .quota?;
     let mut observation = observation(state, candidate.channel_key_id).await?;
-    hook.scope_quota(&mut observation.snapshot);
+    observer.scope_quota(&mut observation.snapshot);
     let credential = stored_credential(&candidate.provider, &candidate.credential).ok()?;
     (identity(&candidate.provider, &credential) == observation.identity)
         .then_some((observation.snapshot, observation.burn_micro))
@@ -116,11 +116,11 @@ where
     let targets: Vec<_> = candidates
         .into_iter()
         .filter_map(|candidate| {
-            let hook = okapi_providers::registry::lookup(&candidate.provider)?
+            let observer = okapi_providers::registry::lookup(&candidate.provider)?
                 .account
-                .filter(|hook| hook.capabilities().quota)?;
+                .quota?;
             seen.insert(candidate.channel_key_id)
-                .then_some((candidate, hook))
+                .then_some((candidate, observer))
         })
         .collect();
     if targets.is_empty() {
@@ -174,7 +174,8 @@ pub async fn read(state: &AppState, key: i64) -> Option<okapi_providers::account
     .ok()?;
     let credential = stored_credential(&provider, &row.plaintext).ok()?;
     okapi_providers::registry::lookup(&provider)?
-        .account?
+        .account
+        .quota?
         .scope_quota(&mut observation.snapshot);
     (identity(&provider, &credential) == observation.identity).then_some(observation.snapshot)
 }
@@ -261,7 +262,7 @@ pub async fn poll(state: &AppState, row: &okapi_store::oauth_credentials::KeyRow
     let Some(adapter) = okapi_providers::registry::lookup(&row.provider) else {
         return;
     };
-    let Some(hook) = adapter.account.filter(|hook| hook.capabilities().quota) else {
+    let Some(observer) = adapter.account.quota else {
         return;
     };
     if !acquire_lease(state, row.id).await {
@@ -271,7 +272,7 @@ pub async fn poll(state: &AppState, row: &okapi_store::oauth_credentials::KeyRow
     let Some(proxy_url) = probe_proxy(state, row.id).await else {
         return;
     };
-    let managed = policy.refresh_mode == RefreshMode::Managed && hook.capabilities().refresh;
+    let managed = policy.refresh_mode == RefreshMode::Managed && adapter.account.refresh.is_some();
     let Some(credential) =
         observation_credential(state, row, plaintext, managed, proxy_url.as_deref()).await
     else {
@@ -289,7 +290,7 @@ pub async fn poll(state: &AppState, row: &okapi_store::oauth_credentials::KeyRow
         return;
     };
     let outbound = okapi_providers::Outbound::from_settings(&row.settings, proxy_url.clone());
-    let mut result = observe(state, row, hook, &credential, &base, &outbound).await;
+    let mut result = observe(state, row, observer, &credential, &base, &outbound).await;
     // 推理遇到 401 会强制刷新一次再试（`refresh_rejected_credential`），额度探测以前只退避：
     // 没有流量的账号 token 被上游作废后，探测每小时 401 一次、key 却一直显示正常。照推理的做法刷新一次；
     // 刷新被 invalid_grant 拒绝时由刷新路径把 key 置为失效，控制台上看得见。
@@ -304,7 +305,7 @@ pub async fn poll(state: &AppState, row: &okapi_store::oauth_credentials::KeyRow
         result = observe(
             state,
             row,
-            hook,
+            observer,
             &ResolvedCredential::OAuth(fresh),
             &base,
             &outbound,
@@ -320,13 +321,13 @@ pub async fn poll(state: &AppState, row: &okapi_store::oauth_credentials::KeyRow
 async fn observe(
     state: &AppState,
     row: &okapi_store::oauth_credentials::KeyRow,
-    hook: &dyn okapi_providers::account::AccountHooks,
+    observer: &dyn okapi_providers::account::QuotaObserver,
     credential: &ResolvedCredential<'_>,
     base: &str,
     outbound: &okapi_providers::Outbound,
 ) -> Result<(), okapi_providers::UpstreamError> {
     let context = || okapi_providers::account::QuotaContext {
-        http: state.upstreams.openai.http(),
+        http: &state.upstreams.http,
         api_base: base,
         access_token: credential.material(),
         account_id: credential
@@ -334,7 +335,7 @@ async fn observe(
             .and_then(|oauth| oauth.account_id.as_deref()),
         outbound,
     };
-    let mut snapshot = hook.quota(context()).await?;
+    let mut snapshot = observer.quota(context()).await?;
     let reported_plan = snapshot.plan.take();
     // 先读烧速计数再落观测：预判拿「观测之后又花了多少」外推，基线必须不晚于观测
     let burn_micro = super::forecast::current_burn(state, row.id).await;
@@ -369,7 +370,7 @@ async fn observe(
     refresh_plan(
         state,
         row.id,
-        hook,
+        observer,
         observation.identity,
         reported_plan,
         context(),
@@ -440,14 +441,14 @@ struct PlanObservation {
 async fn refresh_plan(
     state: &AppState,
     key: i64,
-    hook: &dyn okapi_providers::account::AccountHooks,
+    observer: &dyn okapi_providers::account::QuotaObserver,
     identity: String,
     reported: Option<String>,
     context: okapi_providers::account::QuotaContext<'_>,
 ) {
     let plan = match reported {
         Some(plan) => plan,
-        None => match probe_plan(state, key, hook, context).await {
+        None => match probe_plan(state, key, observer, context).await {
             Some(plan) => plan,
             None => return,
         },
@@ -472,7 +473,7 @@ async fn refresh_plan(
 async fn probe_plan(
     state: &AppState,
     key: i64,
-    hook: &dyn okapi_providers::account::AccountHooks,
+    observer: &dyn okapi_providers::account::QuotaObserver,
     context: okapi_providers::account::QuotaContext<'_>,
 ) -> Option<String> {
     let lease: Result<Option<String>, _> = state
@@ -490,7 +491,7 @@ async fn probe_plan(
     if !matches!(lease, Ok(Some(_))) {
         return None;
     }
-    match hook.plan(context).await {
+    match observer.plan(context).await {
         Ok(plan) => {
             // 有应答（认得出或认不出档位）才把租约延到一天；失败就留着短租约，一小时后重试
             let _: Result<bool, _> = state

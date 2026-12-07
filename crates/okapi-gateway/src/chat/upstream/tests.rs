@@ -49,13 +49,14 @@ fn test_state() -> crate::state::AppState {
             settlements: okapi_kernel::shutdown::Pending::default(),
         },
         upstreams: crate::state::Upstreams {
+            pass: okapi_providers::PassUpstream::with_http(resources.http.clone()),
+            http: resources.http,
             azure: okapi_providers::AzureUpstream::new(openai.clone()),
             openai,
             inference,
             anthropic: resources.anthropic,
             bedrock: resources.bedrock,
             vertex: resources.vertex,
-            pass: okapi_providers::PassUpstream::new().expect("pass"),
             refresh_gate: Arc::default(),
         },
         routing: crate::state::RoutingCaches {
