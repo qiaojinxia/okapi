@@ -11,14 +11,17 @@ use okapi_store::error::StoreError;
 use okapi_store::routing_snapshot::{RoutingSnapshot, load_routing_snapshot};
 use sqlx::PgPool;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 const DEFAULT_SNAPSHOT_TTL: Duration = Duration::from_secs(5);
 
 pub struct RoutingSnapshotHandle {
     snapshot: ArcSwapOption<RoutingSnapshot>,
-    dirty: AtomicBool,
+    /// 单调期望代际与已生效代际：仅在 `snapshot.store` 完成后推进 `applied_gen`，
+    /// 避免“先清脏标记再查 PG”期间并发请求读到已停用渠道的旧快照，同时保证加载途中新到的失效不会丢失。
+    desired_gen: AtomicU64,
+    applied_gen: AtomicU64,
     swr_inflight: AtomicBool,
     refresh_lock: tokio::sync::Mutex<()>,
     ttl: Duration,
@@ -35,21 +38,22 @@ impl RoutingSnapshotHandle {
     pub fn with_ttl(ttl: Duration) -> Self {
         Self {
             snapshot: ArcSwapOption::empty(),
-            dirty: AtomicBool::new(false),
+            desired_gen: AtomicU64::new(0),
+            applied_gen: AtomicU64::new(0),
             swr_inflight: AtomicBool::new(false),
             refresh_lock: tokio::sync::Mutex::new(()),
             ttl,
         }
     }
 
-    /// 标记当前快照过期：保留现有快照避免空窗，下一次 miss 时单飞原子替换为最新拓扑。
+    /// 标记当前快照过期：递增期望代际并保留现有快照引用，下一次读取将单飞原子替换为最新拓扑。
     pub fn mark_dirty(&self) {
-        self.dirty.store(true, Ordering::Release);
+        self.desired_gen.fetch_add(1, Ordering::Release);
     }
 
     #[must_use]
     pub fn is_dirty(&self) -> bool {
-        self.dirty.load(Ordering::Acquire)
+        self.applied_gen.load(Ordering::Acquire) < self.desired_gen.load(Ordering::Acquire)
     }
 
     /// 无锁获取当前内存快照（若有）。
@@ -60,8 +64,9 @@ impl RoutingSnapshotHandle {
 
     /// 供测试或预热直接原子注入一份已构建快照。
     pub fn store(&self, snapshot: Arc<RoutingSnapshot>) {
+        let target = self.desired_gen.load(Ordering::Acquire);
         self.snapshot.store(Some(snapshot));
-        self.dirty.store(false, Ordering::Release);
+        self.applied_gen.fetch_max(target, Ordering::Release);
     }
 
     /// 热路径候选查询：
@@ -95,27 +100,22 @@ impl RoutingSnapshotHandle {
         force: bool,
     ) -> Result<Arc<RoutingSnapshot>, StoreError> {
         let _guard = self.refresh_lock.lock().await;
+        let target_gen = self.desired_gen.load(Ordering::Acquire);
         if !force
-            && !self.is_dirty()
+            && self.applied_gen.load(Ordering::Acquire) >= target_gen
             && let Some(snap) = self.current()
             && snap.age() < self.ttl
         {
             return Ok(snap);
         }
-        // 在查询 PG 前记录清除起点：若查询期间又来了新的失效信号（dirty 再次变 true），
-        // 下一次查询仍会感知并补刷，不会丢失效事件。
-        self.dirty.store(false, Ordering::Release);
-        match load_routing_snapshot(pg, master_key).await {
-            Ok(loaded) => {
-                let snap = Arc::new(loaded);
-                self.snapshot.store(Some(Arc::clone(&snap)));
-                Ok(snap)
-            }
-            Err(err) => {
-                self.dirty.store(true, Ordering::Release);
-                Err(err)
-            }
-        }
+        // 在查询 PG 前拍下 target_gen；仅当新快照真正写入 ArcSwap 后才推进 applied_gen：
+        // - 查询期间并发请求仍看到 is_dirty()==true，不会读到旧快照里已停用的渠道；
+        // - 查询期间若再次 mark_dirty()（desired_gen > target_gen），applied_gen < desired_gen 保持为真，绝不丢失效。
+        let loaded = load_routing_snapshot(pg, master_key).await?;
+        let snap = Arc::new(loaded);
+        self.snapshot.store(Some(Arc::clone(&snap)));
+        self.applied_gen.fetch_max(target_gen, Ordering::Release);
+        Ok(snap)
     }
 
     fn spawn_swr_refresh(self: &Arc<Self>, pg: PgPool, master_key: Option<String>) {
@@ -230,9 +230,15 @@ mod tests {
         assert_eq!(claude.len(), 1);
         assert_eq!(claude[0].channel_key_id, 101);
 
-        // mark_dirty 保留旧快照引用，同时置脏标志供下一次单飞刷新
+        // mark_dirty 保留旧快照引用，同时推进 desired_gen 供下一次单飞刷新
         handle.mark_dirty();
         assert!(handle.is_dirty());
         assert!(handle.current().is_some());
+
+        // 连续多次失效后，注入新快照才会把 applied_gen 追平并清除脏状态
+        handle.mark_dirty();
+        assert!(handle.is_dirty());
+        handle.store(Arc::new(RoutingSnapshot::from_entries(Vec::new())));
+        assert!(!handle.is_dirty());
     }
 }

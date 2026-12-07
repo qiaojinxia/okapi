@@ -274,12 +274,29 @@ pub async fn load_routing_snapshot(
     .await?;
 
     let mut items = Vec::with_capacity(rows.len());
+    let mut candidate_rows = 0_usize;
+    let mut first_row_error: Option<StoreError> = None;
     for r in rows {
         let models = served_models(&r.models, r.model_subset.as_ref());
         if models.is_empty() {
             continue;
         }
-        let credential = crate::credential::open(master_key, &r.credential_ciphertext)?;
+        candidate_rows += 1;
+        // 故障隔离：单把损坏/密文不可解的密钥不得拖垮全站健康渠道快照；仅当所有活跃行全部失败
+        // （例如全局 master_key 缺失或配错）时才 fail-closed 向上报错。
+        let credential = match crate::credential::open(master_key, &r.credential_ciphertext) {
+            Ok(cred) => cred,
+            Err(error) => {
+                tracing::error!(
+                    channel_id = r.channel_id,
+                    channel_key_id = r.channel_key_id,
+                    %error,
+                    "skipping unreadable channel key credential in routing snapshot"
+                );
+                first_row_error.get_or_insert(error);
+                continue;
+            }
+        };
         let responses_native = responses_native_for(&r.provider, r.responses_native);
         let (same_key_retries, first_output_timeout_secs) = retry_knobs(r.retry_policy.as_ref());
         let (proxy_url, egress_proxy_id) = match crate::egress::resolved(
@@ -287,16 +304,37 @@ pub async fn load_routing_snapshot(
             &r.egress_mode,
             r.egress_proxy_id,
             r.egress_url.as_deref(),
-        )? {
-            Resolved::Proxy { id, url } => (Some(url), Some(id)),
-            Resolved::Direct | Resolved::Unavailable => (None, None),
+        ) {
+            Ok(Resolved::Proxy { id, url }) => (Some(url), Some(id)),
+            Ok(Resolved::Direct | Resolved::Unavailable) => (None, None),
+            Err(error) => {
+                tracing::error!(
+                    channel_id = r.channel_id,
+                    channel_key_id = r.channel_key_id,
+                    %error,
+                    "skipping channel key with unreadable egress credential in routing snapshot"
+                );
+                first_row_error.get_or_insert(error);
+                continue;
+            }
         };
-        let egress_rotation = r
+        let egress_rotation = match r
             .egress_members
             .map(|members| rotation_members(master_key, members))
-            .transpose()?
-            .filter(|members| !members.is_empty())
-            .map(Arc::from);
+            .transpose()
+        {
+            Ok(members) => members.filter(|m| !m.is_empty()).map(Arc::from),
+            Err(error) => {
+                tracing::error!(
+                    channel_id = r.channel_id,
+                    channel_key_id = r.channel_key_id,
+                    %error,
+                    "skipping channel key with unreadable rotation egress in routing snapshot"
+                );
+                first_row_error.get_or_insert(error);
+                continue;
+            }
+        };
         let pool_tags: Vec<String> = serde_json::from_value(r.pool_tags).unwrap_or_default();
         let pool_model_filter: Option<Vec<String>> = r
             .pool_model_filter
@@ -372,6 +410,12 @@ pub async fn load_routing_snapshot(
             warm_affinity: false,
         };
         items.push((r.pool_code, models, r.cooldown_until, candidate));
+    }
+    if candidate_rows > 0
+        && items.is_empty()
+        && let Some(err) = first_row_error
+    {
+        return Err(err);
     }
     Ok(RoutingSnapshot::from_entries(items))
 }

@@ -83,6 +83,8 @@ fn ch_datetime(input: &str) -> Option<String> {
 /// 编译后的检索条件：整数已 clamp 进 SQL，字符串留在绑定参数里。
 struct Filters {
     clause: String,
+    /// 外层两阶段延迟物化用的分区裁剪时间边界（相对窗口多留 1h 余量防内外层 `now()` 毫秒漂移）。
+    outer_time_clause: String,
     params: Vec<(String, String)>,
 }
 
@@ -127,17 +129,20 @@ impl LogQuery {
 
         let mut params: Vec<(String, String)> = Vec::new();
         // 时间边界同样走绑定参数，不拼进 SQL
-        let mut clause = match self.absolute_range()? {
-            Some((from, to)) => {
-                params.push(("p_from".to_owned(), from));
-                let mut c = "ts >= {p_from:DateTime64(3, 'UTC')}".to_owned();
-                if let Some(to) = to {
-                    params.push(("p_to".to_owned(), to));
-                    c.push_str(" AND ts < {p_to:DateTime64(3, 'UTC')}");
-                }
-                c
+        let (mut clause, outer_time_clause) = if let Some((from, to)) = self.absolute_range()? {
+            params.push(("p_from".to_owned(), from));
+            let mut c = "ts >= {p_from:DateTime64(3, 'UTC')}".to_owned();
+            if let Some(to) = to {
+                params.push(("p_to".to_owned(), to));
+                c.push_str(" AND ts < {p_to:DateTime64(3, 'UTC')}");
             }
-            None => format!("ts >= now() - INTERVAL {} HOUR", self.hours()),
+            (c.clone(), c)
+        } else {
+            let hours = self.hours();
+            (
+                format!("ts >= now() - INTERVAL {hours} HOUR"),
+                format!("ts >= now() - INTERVAL {} HOUR", hours + 1),
+            )
         };
 
         let mut num = |col: &str, value: Option<i64>| {
@@ -215,7 +220,11 @@ impl LogQuery {
             (None, None) => {}
         }
 
-        Ok(Filters { clause, params })
+        Ok(Filters {
+            clause,
+            outer_time_clause,
+            params,
+        })
     }
 
     fn has_cursor(&self) -> bool {
@@ -334,6 +343,10 @@ pub async fn search(
     // 不给 ts/request_id 起 toString 别名：ClickHouse 的 WHERE 会优先解析 SELECT
     // 别名，`toString(ts) AS ts` 会让时间过滤变成 String 与 DateTime 比较而报错；
     // JSONEachRow 本就把 DateTime64/UUID 序列化为字符串，无需手动转。
+    // 两阶段延迟物化：内层只扫描 12 列紧凑投影 `proj_ts_keys` 拿到最终 Top-N `(user_id, ts, request_id)`，
+    // 外层再按主排序键 `(user_id, ts)` + 日分区裁剪回表取 ~70 个宽列，避免为丢弃行解压 diagnostics / ratio_snapshot。
+    let limit = q.limit();
+    let offset = if q.has_cursor() { 0 } else { q.offset() };
     let sql = format!(
         "SELECT ts, request_id, upstream_request_id, \
                 log_type, user_id, api_key_id, group_code, model, channel_id, channel_key_id, \
@@ -349,11 +362,19 @@ pub async fn search(
                 amount_micro, original_amount_micro, discount_micro, upstream_cost_micro, \
                 latency_ms, latency_reported, ttft_ms, ttft_reported, stream, request_type, retry_count, failover_count, sticky_layer, \
                 upstream_status, error_code, is_error, ratio_snapshot, diagnostics, upstream_cost_known, billing_status \
-         FROM request_log_raw WHERE {} \
-         ORDER BY ts DESC, request_id DESC LIMIT {} OFFSET {}",
+         FROM request_log_raw \
+         WHERE {} AND (user_id, ts, request_id) IN ( \
+             SELECT user_id, ts, request_id \
+             FROM request_log_raw \
+             WHERE {} \
+             ORDER BY ts DESC, request_id DESC LIMIT {} OFFSET {} \
+         ) \
+         ORDER BY ts DESC, request_id DESC LIMIT {}",
+        filters.outer_time_clause,
         filters.clause,
-        q.limit(),
-        if q.has_cursor() { 0 } else { q.offset() },
+        limit,
+        offset,
+        limit,
     );
     let rows = ch.query_with_params(&sql, &borrow(&filters.params)).await?;
 
@@ -919,6 +940,7 @@ mod request_id_filter_tests {
         let filters = valid.filters().unwrap();
         assert!(filters.clause.contains("ts < {p_cursor_ts:DateTime64(3, 'UTC')}"));
         assert!(filters.clause.contains("request_id < {p_cursor_id:UUID}"));
+        assert_eq!(filters.outer_time_clause, "ts >= now() - INTERVAL 25 HOUR");
         assert!(valid.has_cursor());
 
         let half = LogQuery {

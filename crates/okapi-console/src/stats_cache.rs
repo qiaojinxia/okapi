@@ -114,11 +114,13 @@ pub(super) async fn query(
     let cache_key = key(sql, params);
     if cached {
         if let Some(entry) = state.stats_query_cache.get(&cache_key).await {
+            let swr_key = format!("{}|{cache_key}", ch.base_url());
             if !entry.is_fresh()
-                && let Some(guard) = try_claim_swr(&cache_key)
+                && let Some(guard) = try_claim_swr(&swr_key)
                 && let Ok(handle) = tokio::runtime::Handle::try_current()
             {
-                // Stale-While-Revalidate：秒回旧值，后台单飞刷新热缓存条目。
+                // Stale-While-Revalidate：秒回旧值，后台单飞刷新热缓存条目（按 CH 实例隔离去重，
+                // 且若期间已有显式刷新写入更新鲜条目则不以旧结果倒灌覆盖）。
                 let ch = ch.clone();
                 let cache = state.stats_query_cache.clone();
                 let refresh_key = cache_key.clone();
@@ -134,6 +136,13 @@ pub(super) async fn query(
                         .map(|(k, v)| (k.as_str(), v.as_str()))
                         .collect();
                     if let Ok(rows) = execute_ch(&ch, &owned_sql, &borrowed).await {
+                        if cache
+                            .get(&refresh_key)
+                            .await
+                            .is_some_and(|cur| cur.is_fresh())
+                        {
+                            return;
+                        }
                         cache
                             .insert(
                                 refresh_key,

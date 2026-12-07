@@ -90,7 +90,7 @@ pub async fn my_activity(
     let metadata = ch.query_json_each_row(&format!(
         "SELECT toString(today()) AS today, timezone() AS timezone, \
          toString(toDate(minOrNull(minute), timezone())) AS first_day \
-         FROM mv_calendar_minute WHERE {owner} AND minute <= now()"
+         FROM mv_calendar_minute WHERE {owner} AND toDate(minute, timezone()) <= today()"
     )).await?;
     let meta = metadata.first().ok_or_else(AppError::internal)?;
     let today = meta["today"].as_str().ok_or_else(AppError::internal)?;

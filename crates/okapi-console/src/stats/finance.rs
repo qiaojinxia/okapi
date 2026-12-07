@@ -182,11 +182,19 @@ pub async fn margin(
          FROM mv_user_day WHERE {range} \
          GROUP BY day ORDER BY day"
     );
-    let rows = ch.query_json_each_row(&sql).await.map_err(AppError::from)?;
-
-    let coverage = ch.query_json_each_row(&format!(
+    let allow_cache = super::super::stats_cache::allowed(&headers);
+    let coverage_sql = format!(
         "SELECT toDate(ts5) AS day, countIfMerge(cost_known) AS known, sumMerge(known_amount) AS revenue, sumMerge(known_cost) AS cost FROM mv_analysis_5min WHERE {range} GROUP BY day"
-    )).await?;
+    );
+    let (rows, coverage, freshness) = tokio::try_join!(
+        async { ch.query_json_each_row(&sql).await.map_err(AppError::from) },
+        async {
+            ch.query_json_each_row(&coverage_sql)
+                .await
+                .map_err(AppError::from)
+        },
+        super::super::analysis_freshness::read_cached(&state, allow_cache),
+    )?;
     let mut known_totals = [0_i64; 3];
     let mut total_amount = 0_i64;
     let mut total_cost = 0_i64;
@@ -242,6 +250,6 @@ pub async fn margin(
         },
     });
     apply_cost_coverage(&mut result["total"], total_records, known_totals);
-    result["window"]["freshness"] = super::super::analysis_freshness::read(&state).await?;
+    result["window"]["freshness"] = freshness;
     Ok(Json(result))
 }

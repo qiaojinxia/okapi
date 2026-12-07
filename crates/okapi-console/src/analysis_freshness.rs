@@ -72,10 +72,6 @@ async fn fetch_freshness(state: &CoreState, ch: &ChClient) -> Result<Value, AppE
     }))
 }
 
-pub async fn read(state: &CoreState) -> Result<Value, AppError> {
-    read_cached(state, true).await
-}
-
 /// 读取新鲜度快照：默认复用 5s 单飞内存缓存（远小于 60s 过期阈值），显式 `no-cache` 时强制回源。
 pub async fn read_cached(state: &CoreState, allow_cache: bool) -> Result<Value, AppError> {
     let Some(ch) = &state.ch else {

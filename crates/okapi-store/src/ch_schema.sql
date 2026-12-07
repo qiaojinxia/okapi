@@ -127,10 +127,13 @@ ALTER TABLE request_log_raw MODIFY COLUMN ingested_at DateTime64(3, 'UTC');
 ALTER TABLE legacy_speech_units_v1 MODIFY COLUMN ts DateTime64(3, 'UTC');
 ALTER TABLE legacy_speech_calibration_v1 MODIFY COLUMN cursor_ts DateTime64(3, 'UTC');
 
--- 原始日志倒序投影与 Data Skipping Indexes（幂等）：
--- 1. proj_ts_desc 让不带 user_id 的 `ORDER BY ts DESC LIMIT 50` 走倒序 read-in-order + 提前终止；
--- 2. bloom_filter / set / minmax 跳过索引让按单号、渠道、密钥、模型、错误码检索跳过 99%+ 无关 granule。
-ALTER TABLE request_log_raw ADD PROJECTION IF NOT EXISTS proj_ts_desc (SELECT * ORDER BY ts, user_id, request_id);
+-- 原始日志轻量倒序投影与 Data Skipping Indexes（幂等）：
+-- 1. 显式设置 deduplicate_merge_projection_mode = 'rebuild' 兼容 ClickHouse 24.8 去重/TTL 合并；
+-- 2. proj_ts_keys 仅覆盖 12 个紧凑过滤/主键列（不用 SELECT *，避免 2x 宽列存储膨胀且免疫未来 ADD COLUMN），
+--    配合 logs.rs 两阶段延迟物化让全局倒序查询走 read-in-order + 提前终止，只为最终 50 行解压宽 JSON 列；
+-- 3. bloom_filter / set / minmax 跳过索引让按单号、渠道、密钥、模型、错误码检索跳过 99%+ 无关 granule。
+ALTER TABLE request_log_raw MODIFY SETTING deduplicate_merge_projection_mode = 'rebuild';
+ALTER TABLE request_log_raw ADD PROJECTION IF NOT EXISTS proj_ts_keys (SELECT ts, user_id, request_id, upstream_request_id, log_type, api_key_id, group_code, model, channel_id, client_type, error_code, is_error ORDER BY ts, user_id, request_id);
 ALTER TABLE request_log_raw ADD INDEX IF NOT EXISTS idx_ts_minmax ts TYPE minmax GRANULARITY 1;
 ALTER TABLE request_log_raw ADD INDEX IF NOT EXISTS idx_req_id request_id TYPE bloom_filter(0.01) GRANULARITY 1;
 ALTER TABLE request_log_raw ADD INDEX IF NOT EXISTS idx_upstream_req_id upstream_request_id TYPE bloom_filter(0.01) GRANULARITY 1;

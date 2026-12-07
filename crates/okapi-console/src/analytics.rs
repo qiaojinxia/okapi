@@ -127,20 +127,25 @@ async fn read_both_coverages(
     ),
     AppError,
 > {
+    // 全局空表短路只探 1 次（即使显式 no-cache 也不为当期/上期发 2 趟重复 FINAL 探针）。
+    if !super::measurement_coverage::Coverage::any_global_historical_units(
+        state,
+        allow_global_cache,
+    )
+    .await?
+    {
+        return Ok((
+            super::measurement_coverage::Coverage::default(),
+            super::measurement_coverage::Coverage::default(),
+        ));
+    }
     tokio::try_join!(
-        super::measurement_coverage::Coverage::read(
-            state,
-            current_predicate,
-            params,
-            cached,
-            allow_global_cache,
-        ),
-        super::measurement_coverage::Coverage::read(
+        super::measurement_coverage::Coverage::read_window(state, current_predicate, params, cached),
+        super::measurement_coverage::Coverage::read_window(
             state,
             previous_predicate,
             params,
-            cached,
-            allow_global_cache,
+            cached
         ),
     )
 }
