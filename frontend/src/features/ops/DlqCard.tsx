@@ -112,7 +112,8 @@ export function DlqCard() {
             <Button
               size="sm"
               variant="outline"
-              disabled={ids.length === 0 || requeue.isPending}
+              loading={requeue.isPending}
+              disabled={ids.length === 0 || requeue.isPending || discard.isPending}
               onClick={() =>
                 confirm({
                   title: t('admin:dlqRequeue'),
@@ -127,7 +128,8 @@ export function DlqCard() {
             <Button
               size="sm"
               variant="destructive"
-              disabled={ids.length === 0 || discard.isPending}
+              loading={discard.isPending}
+              disabled={ids.length === 0 || discard.isPending || requeue.isPending}
               onClick={() =>
                 confirm({
                   title: t('admin:dlqDiscard'),
@@ -170,8 +172,8 @@ export function DlqCard() {
                 <Th>{t('admin:dlqError')}</Th>
                 <Th>{t('admin:logsUser')}</Th>
                 <Th>{t('pricing:model')}</Th>
-                <Th>{t('common:amount')}</Th>
-                <Th>{t('admin:logsRetries')}</Th>
+                <Th numeric>{t('common:amount')}</Th>
+                <Th numeric>{t('admin:logsRetries')}</Th>
               </Tr>
             </THead>
             <TBody>
@@ -205,10 +207,10 @@ export function DlqCard() {
                   <Td className="max-w-md text-xs whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{r.error ?? '—'}</Td>
                   <Td className="text-xs">{r.user_id === null ? '—' : `#${r.user_id}`}</Td>
                   <Td className="whitespace-nowrap font-mono text-xs">{r.model ?? '—'}</Td>
-                  <Td className="whitespace-nowrap text-xs">
+                  <Td numeric className="whitespace-nowrap text-xs">
                     {r.amount_micro === null ? '—' : formatMoney(r.amount_micro, locale)}
                   </Td>
-                  <Td className="text-xs">{r.retry_count}</Td>
+                  <Td numeric className="text-xs">{r.retry_count}</Td>
                 </Tr>
               ))}
             </TBody>

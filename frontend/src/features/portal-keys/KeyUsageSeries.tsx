@@ -99,7 +99,7 @@ export function KeyUsageSeries({ keyId, name }: { keyId: number; name: string })
                 onClick={() => setMetric(key)}
                 className={cn(
                   'min-w-0 rounded-lg border px-3 py-2 text-left outline-none transition-[color,background-color,border-color] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70',
-                  selected ? 'border-primary/40 bg-primary/5' : 'border-border bg-background hover:border-muted-foreground/40 hover:bg-muted/40',
+                  selected ? 'border-primary/50 bg-primary-subtle' : 'border-border bg-background hover:border-muted-foreground/40 hover:bg-muted/40',
                 )}
               >
                 <span className="flex items-center gap-1.5 text-xs text-muted-foreground">

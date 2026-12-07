@@ -57,8 +57,8 @@ export function PoolCreateInline({ pools, onCreated, onCancel }: {
       <Input id="channel-new-pool-code" value={code} maxLength={32} placeholder="stable"
         autoFocus disabled={create.isPending} aria-invalid={exists || invalid}
         onChange={(event) => { setCode(event.target.value); create.reset() }} />
-      {exists && <p role="alert" className="text-xs text-destructive">{t('admin:poolCodeExists')}</p>}
-      {invalid && <p role="alert" className="text-xs text-destructive">{t('admin:codeFormatInvalid', { max: 32 })}</p>}
+      {exists && <p role="alert" className="text-xs text-destructive-ink">{t('admin:poolCodeExists')}</p>}
+      {invalid && <p role="alert" className="text-xs text-destructive-ink">{t('admin:codeFormatInvalid', { max: 32 })}</p>}
     </div>
     <p className="text-xs leading-5 text-muted-foreground">{t('admin:poolCreateInlineHint')}</p>
     {create.isError && <ErrorState message={describeError(create.error)} />}

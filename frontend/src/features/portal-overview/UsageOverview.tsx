@@ -2,7 +2,10 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from '@tanstack/react-router'
 import type { PortalLogSearch } from '@/features/logs/search'
-import { Button } from '@/components/ui/button'
+import { Activity } from 'lucide-react'
+import { Button, buttonVariants } from '@/components/ui/button'
+import { EmptyState } from '@/components/ui/state'
+import { useGuide } from '@/features/portal-guide/guide-state'
 import { Card } from '@/components/ui/card'
 import { OTHER_COLOR } from '@/lib/chart'
 import { formatBp, formatCount } from '@/lib/money'
@@ -31,6 +34,7 @@ export function UsageOverview({ data, logSearch, metric, onMetricChange, classNa
   const { t, i18n } = useTranslation()
   const locale = i18n.language
   const [expanded, setExpanded] = useState(false)
+  const guide = useGuide()
   const colors = modelColors(data.data)
   const models = [...sumByModel(data.data).values()].sort((a, b) => b.amount_micro - a.amount_micro || b.requests - a.requests || a.model.localeCompare(b.model))
   const top = models.slice(0, TOP)
@@ -49,6 +53,15 @@ export function UsageOverview({ data, logSearch, metric, onMetricChange, classNa
   const activeSlice = active == null ? null
     : slices.some((slice) => slice.key === active) ? active
       : models.some((m) => m.model === active && m.amount_micro > 0) && slices.some((slice) => slice.key === OTHER) ? OTHER : null
+
+  // 整个时段没有调用：给一个带下一步的空态，而不是左右两张卡重复同一句话
+  if (data.data.length === 0) {
+    return <EmptyState className={className} icon={Activity} title={t('portal:emptyUsageTitle')} hint={t('portal:emptyUsageHint')}
+      action={<div className="flex flex-wrap justify-center gap-2">
+        <Link to="/portal/playground" className={buttonVariants({ variant: 'outline', size: 'sm' })}>{t('portal:guideTryPlayground')}</Link>
+        <Button size="sm" variant="ghost" onClick={() => guide.open()}>{t('portal:guideOpen')}</Button>
+      </div>} />
+  }
 
   return <div data-slot="usage-overview" className={cn('grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,26.25rem),1fr))] items-stretch gap-4', className)}>
     <SpendTrendView rows={data.data} total={data.total} days={data.days} window={data.window} metric={metric} onMetricChange={onMetricChange} />
@@ -94,8 +107,13 @@ export function UsageOverview({ data, logSearch, metric, onMetricChange, classNa
                 </Link>
               </li>
             })}
-            {!expanded && rest > 0 && <li className={cn('min-w-0 border-t border-border/60 transition-opacity', active != null && active !== OTHER && 'opacity-60')} {...hover(OTHER)}>
-              <div className="grid grid-cols-[1.25rem_minmax(0,1fr)_auto] gap-x-3 px-1 py-3.5 text-sm text-muted-foreground">
+            {!expanded && rest > 0 && <li className={cn('min-w-0 border-t border-border/60 transition-opacity', active != null && active !== OTHER && 'opacity-60')}>
+              <button
+                type="button"
+                onClick={() => setExpanded(true)}
+                {...hover(OTHER)}
+                className="grid w-full cursor-pointer grid-cols-[1.25rem_minmax(0,1fr)_auto] gap-x-3 rounded-md px-1 py-3.5 text-left text-sm text-muted-foreground outline-none transition-[background-color,color] hover:bg-muted/50 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
+              >
                 <span aria-hidden />
                 <span className="flex min-w-0 items-center gap-2">
                   <span aria-hidden className="size-2 shrink-0 rounded-[2px]" style={{ background: OTHER_COLOR }} />
@@ -105,7 +123,7 @@ export function UsageOverview({ data, logSearch, metric, onMetricChange, classNa
                   <span>{formatUsd(rest, locale)}</span>
                   <span className="w-12 text-right text-xs">{share(rest)}</span>
                 </span>
-              </div>
+              </button>
             </li>}
           </ol>
           {models.length > TOP && <Button variant="ghost" size="xs" className="-ml-1.5 self-start" aria-expanded={expanded} onClick={() => setExpanded((v) => !v)}>

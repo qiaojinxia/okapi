@@ -132,11 +132,11 @@ function MetricCell({
       <Icon
         aria-hidden
         className={cn(
-          'pointer-events-none absolute top-3.5 right-4 h-3.5 w-3.5 transition-colors',
+          'pointer-events-none absolute top-3.5 right-4 h-3.5 w-3.5 transition-[color,background-color,border-color]',
           tone === 'bad'
             ? 'text-destructive/80'
             : tone === 'warn'
-              ? 'text-warning'
+              ? 'text-warning-ink'
               : active
                 ? 'text-primary/80'
                 : 'text-muted-foreground/45 group-hover/kpi:text-muted-foreground',
@@ -145,7 +145,7 @@ function MetricCell({
       {/* label 保持作为单元容器的直接子节点，确保语义结构和测试定位稳定 */}
       <span
         className={cn(
-          'pr-5 text-xs leading-4 font-medium transition-colors',
+          'pr-5 text-xs leading-4 font-medium transition-[color,background-color,border-color]',
           active ? 'text-foreground' : 'text-muted-foreground group-hover/kpi:text-foreground/85',
         )}
       >
@@ -155,7 +155,7 @@ function MetricCell({
         title={typeof value === 'string' ? value : undefined}
         className={cn(
           'mt-1 truncate text-[22px] leading-7 font-semibold tracking-tight tabular-nums',
-          tone === 'bad' ? 'text-destructive' : tone === 'warn' ? 'text-warning' : 'text-foreground',
+          tone === 'bad' ? 'text-destructive-ink' : tone === 'warn' ? 'text-warning-ink' : 'text-foreground',
         )}
       >
         {value}
@@ -264,7 +264,7 @@ export function KpiStrip({
                   title={cur.known_margin_micro != null ? `${spendMeta} — ${t('analysis:costHint')}` : spendMeta}
                   className={cn(
                     'block line-clamp-2 text-[11px] leading-4 text-muted-foreground/85 tabular-nums',
-                    cur.known_margin_micro != null && cur.known_margin_micro < 0 && 'text-destructive',
+                    cur.known_margin_micro != null && cur.known_margin_micro < 0 && 'text-destructive-ink',
                   )}
                 >
                   {spendMeta}

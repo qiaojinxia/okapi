@@ -189,7 +189,7 @@ export function FlowView({ tabs, search }: { tabs?: React.ReactNode; search: Ana
               <label
                 key={stage}
                 className={cn(
-                  'inline-flex h-7 items-center gap-1.5 rounded-lg border px-2 transition-colors select-none',
+                  'inline-flex h-7 items-center gap-1.5 rounded-lg border px-2 transition-[color,background-color,border-color] select-none',
                   locked ? 'cursor-not-allowed' : 'cursor-pointer',
                   checked
                     ? 'border-border/80 bg-card text-foreground shadow-xs'

@@ -76,7 +76,7 @@ export function McpSettings() {
           <CardHeader><CardTitle>{t('admin:mcpConnectTitle')}</CardTitle><CardDescription>{t('admin:mcpConnectHint')}</CardDescription></CardHeader>
           <CardContent className="flex min-w-0 flex-col gap-4">
             <Field label={t('admin:mcpEndpoint')} htmlFor="mcp-endpoint" hint={t('admin:mcpEndpointHint')}>
-              <div className="flex items-center gap-2"><Input id="mcp-endpoint" className="min-w-0 font-mono text-xs" value={endpoint} readOnly /><CopyButton value={endpoint} label={t('admin:mcpCopyEndpoint')} /></div>
+              <div className="flex items-center gap-2"><Input id="mcp-endpoint" className="min-w-0 font-mono text-base md:text-xs" value={endpoint} readOnly /><CopyButton value={endpoint} label={t('admin:mcpCopyEndpoint')} /></div>
             </Field>
             <div className="flex flex-wrap gap-2"><Badge variant="outline">Streamable HTTP</Badge><Badge variant="outline">Bearer API Key</Badge></div>
             <CopyBlock title={t('admin:mcpConfigTitle')} label={t('admin:mcpCopyConfig')} value={mcpConfig(endpoint)} />
@@ -136,7 +136,7 @@ export function McpSettings() {
 function CopyBlock({ title, label, value, prose = false }: { title: string; label: string; value: string; prose?: boolean }) {
   const { copy, copied } = useCopy()
   return <section aria-label={title} className="min-w-0 overflow-hidden rounded-lg border border-border">
-    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/50 px-3 py-2"><h4 className="text-xs font-medium text-muted-foreground">{title}</h4><Button variant="ghost" size="xs" onClick={() => void copy(value)}>{copied ? <Check aria-hidden className="h-3.5 w-3.5 text-success" /> : <Copy aria-hidden className="h-3.5 w-3.5" />}{label}</Button></div>
+    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/50 px-3 py-2"><h4 className="text-xs font-medium text-muted-foreground">{title}</h4><Button variant="ghost" size="xs" onClick={() => void copy(value)}>{copied ? <Check aria-hidden className="h-3.5 w-3.5 text-success-ink" /> : <Copy aria-hidden className="h-3.5 w-3.5" />}{label}</Button></div>
     <pre className={`max-h-80 overflow-auto p-3 text-xs leading-6 whitespace-pre-wrap break-words ${prose ? 'font-sans' : 'font-mono'}`}>{value}</pre>
   </section>
 }

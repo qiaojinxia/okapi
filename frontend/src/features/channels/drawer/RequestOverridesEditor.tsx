@@ -276,7 +276,7 @@ export function RequestOverridesEditor({
                     #{idx + 1}
                   </span>
                   <Input
-                    className="h-8 min-w-36 flex-1 text-xs"
+                    className="h-8 min-w-36 flex-1 text-base md:text-xs"
                     value={rule.name}
                     placeholder={t('admin:overrideRuleName')}
                     aria-label={t('admin:overrideRuleName')}
@@ -293,7 +293,7 @@ export function RequestOverridesEditor({
                     type="button"
                     size="icon"
                     variant="ghost"
-                    className="h-8 w-8 shrink-0 text-muted-foreground hover:text-destructive"
+                    className="h-8 w-8 shrink-0 text-muted-foreground hover:text-destructive-ink"
                     aria-label={t('common:delete')}
                     onClick={() => removeRule(rule.id)}
                   >
@@ -321,7 +321,7 @@ export function RequestOverridesEditor({
                     <div className="flex flex-col gap-1">
                       <Label className="text-[11px] text-muted-foreground">{t('admin:overrideFrom')}</Label>
                       <Input
-                        className="h-8 font-mono text-xs"
+                        className="h-8 font-mono text-base md:text-xs"
                         value={rule.from}
                         placeholder="max_tokens"
                         aria-label={t('admin:overrideFrom')}
@@ -336,7 +336,7 @@ export function RequestOverridesEditor({
                         {isHeaderOp ? t('admin:overrideHeaderName') : t('admin:overridePath')}
                       </Label>
                       <Input
-                        className="h-8 font-mono text-xs"
+                        className="h-8 font-mono text-base md:text-xs"
                         value={rule.path}
                         placeholder={isHeaderOp ? 'X-Custom-Route' : 'reasoning.effort'}
                         aria-label={isHeaderOp ? t('admin:overrideHeaderName') : t('admin:overridePath')}
@@ -349,7 +349,7 @@ export function RequestOverridesEditor({
                     <div className="flex flex-col gap-1">
                       <Label className="text-[11px] text-muted-foreground">{t('admin:overridePattern')}</Label>
                       <Input
-                        className="h-8 font-mono text-xs"
+                        className="h-8 font-mono text-base md:text-xs"
                         value={rule.pattern}
                         placeholder={rule.op === 'regex_replace' ? '^usr_(\\d+)$' : 'old-text'}
                         aria-label={t('admin:overridePattern')}
@@ -368,7 +368,7 @@ export function RequestOverridesEditor({
                             : t('admin:overrideValue')}
                       </Label>
                       <Input
-                        className="h-8 font-mono text-xs"
+                        className="h-8 font-mono text-base md:text-xs"
                         value={rule.valueText}
                         placeholder={isHeaderOp ? 'gold' : needsPattern ? 'id-$1' : '0.7 or "medium"'}
                         aria-label={
@@ -388,7 +388,7 @@ export function RequestOverridesEditor({
                       <div className="flex flex-col gap-1">
                         <Label className="text-[11px] text-muted-foreground">{t('admin:overrideErrorStatus')}</Label>
                         <Input
-                          className="h-8 font-mono text-xs"
+                          className="h-8 font-mono text-base md:text-xs"
                           inputMode="numeric"
                           value={rule.statusText}
                           placeholder="403"
@@ -399,7 +399,7 @@ export function RequestOverridesEditor({
                       <div className="flex flex-col gap-1 sm:col-span-2">
                         <Label className="text-[11px] text-muted-foreground">{t('admin:overrideErrorReason')}</Label>
                         <Input
-                          className="h-8 font-mono text-xs"
+                          className="h-8 font-mono text-base md:text-xs"
                           value={rule.valueText}
                           placeholder="client_blocked"
                           aria-label={t('admin:overrideErrorReason')}
@@ -435,7 +435,7 @@ export function RequestOverridesEditor({
                         className="flex flex-wrap items-center gap-1.5 rounded-lg border border-border/60 bg-muted/25 p-1.5"
                       >
                         <Input
-                          className="h-7 min-w-28 flex-1 font-mono text-xs"
+                          className="h-7 min-w-28 flex-1 font-mono text-base md:text-xs"
                           value={cond.field}
                           placeholder="model / user_agent / body:temperature"
                           aria-label={t('admin:overrideCondField')}
@@ -456,7 +456,7 @@ export function RequestOverridesEditor({
                         />
                         {needsCondVal && (
                           <Input
-                            className="h-7 min-w-24 flex-1 font-mono text-xs"
+                            className="h-7 min-w-24 flex-1 font-mono text-base md:text-xs"
                             value={cond.valueText}
                             placeholder="gpt-5"
                             aria-label={t('admin:overrideCondValue')}
@@ -469,7 +469,7 @@ export function RequestOverridesEditor({
                           type="button"
                           size="icon"
                           variant="ghost"
-                          className="h-7 w-7 shrink-0 text-muted-foreground hover:text-destructive"
+                          className="h-7 w-7 shrink-0 text-muted-foreground hover:text-destructive-ink"
                           aria-label={t('common:delete')}
                           onClick={() => removeCondition(rule.id, cond.id)}
                         >

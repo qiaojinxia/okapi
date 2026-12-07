@@ -227,7 +227,15 @@ export function RulesPage() {
               const typeKey = TYPE_LABEL[r.rule_type as keyof typeof TYPE_LABEL]
               return (
                 <Tr key={r.rule_code}>
-                  <Td className="truncate font-mono text-xs font-medium" title={r.rule_code}>{r.rule_code}</Td>
+                  <Td className="truncate font-mono text-xs font-medium" title={r.rule_code}>
+                    <button
+                      type="button"
+                      onClick={() => setDrawer(r)}
+                      className="max-w-full cursor-pointer truncate rounded-sm text-left outline-none transition-[color] hover:text-primary-ink hover:underline hover:underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
+                    >
+                      {r.rule_code}
+                    </button>
+                  </Td>
                   <Td>
                     <div className="flex min-w-0 flex-col items-start gap-0.5">
                       <Badge className="min-h-5 py-0">

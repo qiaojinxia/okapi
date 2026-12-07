@@ -98,7 +98,6 @@ function ToolCallCard({ call, streaming, respondable, value, onValue }: {
             <span className="mb-1 block font-medium text-muted-foreground">{t('portal:playgroundToolResult')}</span>
             <Textarea
               rows={3}
-              className="font-mono text-xs"
               value={value}
               aria-label={t('portal:playgroundToolResultFor', { name: call.name })}
               placeholder={t('portal:playgroundToolResultPlaceholder')}

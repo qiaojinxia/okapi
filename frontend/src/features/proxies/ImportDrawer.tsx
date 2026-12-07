@@ -88,7 +88,7 @@ export function ImportDrawer({ onClose, onDone }: { onClose: () => void; onDone:
         <Textarea
           id="px-import"
           rows={10}
-          className="font-mono text-xs"
+          className="font-mono text-base md:text-xs"
           spellCheck={false}
           value={text}
           placeholder={'socks5h://user:pass@1.2.3.4:1080\n1.2.3.4:1080:user:pass\nuser:pass@1.2.3.4:1080\n1.2.3.4:1080'}

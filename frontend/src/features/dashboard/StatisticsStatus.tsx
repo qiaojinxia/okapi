@@ -23,7 +23,7 @@ export function StatisticsStatus({ query }: { query: UseQueryResult<TrendResp> }
     <div className="w-[268px] max-w-full space-y-2 text-left">
       <div className="flex items-center gap-1.5 border-b border-border/60 pb-1.5 text-[11px] font-medium">
         <span aria-hidden className={cn('size-1.5 shrink-0 rounded-full', query.isError || delayed ? 'bg-warning' : 'bg-success/80')} />
-        <span className={query.isError || delayed ? 'text-warning' : 'text-foreground'}>{label}</span>
+        <span className={query.isError || delayed ? 'text-warning-ink' : 'text-foreground'}>{label}</span>
       </div>
       {backlog && (
         <div className="rounded-md bg-warning-soft px-2 py-1.5 text-[11px] font-medium tabular-nums text-warning-ink ring-1 ring-inset ring-warning-soft-border">
@@ -43,7 +43,7 @@ export function StatisticsStatus({ query }: { query: UseQueryResult<TrendResp> }
     </div>
   )
   return <Tooltip content={detailCard}>
-    <button type="button" aria-label={label} className={cn('inline-flex min-h-11 items-center gap-1 rounded text-xs outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 sm:min-h-7', query.isError || delayed ? 'text-warning' : 'text-muted-foreground')}>
+    <button type="button" aria-label={label} className={cn('inline-flex min-h-11 items-center gap-1 rounded text-xs outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 sm:min-h-7', query.isError || delayed ? 'text-warning-ink' : 'text-muted-foreground')}>
       <Icon aria-hidden className={cn('h-3 w-3 shrink-0', query.isFetching && !delayed && !query.isError && 'animate-spin motion-reduce:animate-none')} />
       {label}
     </button>

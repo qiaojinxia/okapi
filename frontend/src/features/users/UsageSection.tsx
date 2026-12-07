@@ -92,7 +92,7 @@ export function UsageSection({ userId }: { userId: number }) {
             </ResponsiveContainer>
           </div>
         ) : (
-          d.stats_available && <EmptyState className="py-4" />
+          d.stats_available && <EmptyState className="py-4" hint={t('admin:userUsage7dEmpty')} />
         )}
         {d.by_model.length > 0 && (
           <ul className="divide-y divide-border/60 rounded-lg border border-border/75 bg-card/70 text-xs tabular-nums">
@@ -111,7 +111,7 @@ export function UsageSection({ userId }: { userId: number }) {
 
       <FieldGroup title={t('admin:userLedgerRecent')}>
         {d.ledger.length === 0 ? (
-          <EmptyState className="py-4" />
+          <EmptyState className="py-4" hint={t('admin:userLedgerRecentEmpty')} />
         ) : (
           <ul className="flex flex-col divide-y divide-border text-xs">
             {d.ledger.map((e) => (
@@ -119,7 +119,7 @@ export function UsageSection({ userId }: { userId: number }) {
                 <span className="w-24 shrink-0 text-muted-foreground">
                   {dayjs(e.created_at).format('MM-DD HH:mm')}
                 </span>
-                <span className={e.delta_micro > 0 ? 'w-24 font-medium text-success' : 'w-24 font-medium'}>
+                <span className={e.delta_micro > 0 ? 'w-24 font-medium text-success-ink' : 'w-24 font-medium'}>
                   {e.delta_micro > 0 ? '+' : ''}
                   {formatMoney(e.delta_micro, locale)}
                 </span>

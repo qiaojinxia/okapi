@@ -156,7 +156,7 @@ export function PortalKeysPage() {
   const remove = useMutation({
     mutationFn: (id: number) => apiFetch(`/api/me/keys/${id}`, { method: 'DELETE' }),
     onSuccess: () => {
-      toast.success(t('common:success'))
+      toast.success(t('common:deleted'))
       invalidate()
     },
     onError: (err) => toast.error(describeError(err)),
@@ -231,7 +231,7 @@ export function PortalKeysPage() {
       {/* 创建后即时复制；是否可再次复制以服务端加密保存结果为准。 */}
       {minted !== null && (
         <Alert
-          tone="warning"
+          tone={minted.copy_available ? 'success' : 'warning'}
           title={t('portal:keyMinted', { name: minted.name })}
           action={
             <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -490,7 +490,7 @@ export function PortalKeysPage() {
             </Field>
           )}
           <KeyLimitsFields value={limits} onChange={setLimits} group={group || groups.data?.current || ''} quotaSupported={keys.data?.key_limits_supported === true} />
-          {limitsError && <p role="alert" className="text-sm text-destructive">{t(limitsError)}</p>}
+          {limitsError && <p role="alert" className="text-sm text-destructive-ink">{t(limitsError)}</p>}
           {/* 来源 IP 白名单：只约束 /v1 调用，门户登录不受限（否则会把自己锁在门外） */}
           <Field label={t('portal:keyIp')} htmlFor="key-ips" hint={t('portal:keyIpHint')}>
             <TagInput

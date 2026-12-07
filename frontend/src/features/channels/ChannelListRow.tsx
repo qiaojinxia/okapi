@@ -100,13 +100,13 @@ export function ChannelListRow({
           className={cn(
             'relative overflow-hidden rounded-2xl border bg-card shadow-card transition-[border-color,box-shadow,background-color] duration-150',
             selected
-              ? 'border-primary/55 bg-primary/[0.025] ring-1 ring-primary/25 dark:bg-primary/[0.06]'
+              ? 'border-primary/50 bg-primary-subtle ring-1 ring-primary-soft-border'
               : rowHealth === 'destructive'
-                ? 'border-destructive/30 hover:border-destructive/50'
+                ? 'border-destructive-subtle-border hover:border-destructive/50'
                 : rowHealth === 'warning'
-                  ? 'border-warning/35 hover:border-warning/55'
+                  ? 'border-warning-subtle-border hover:border-warning/55'
                   : pinned
-                    ? 'border-primary/30 hover:border-primary/50 hover:shadow-card-hover'
+                    ? 'border-primary-subtle-border hover:border-primary/50 hover:shadow-card-hover'
                     : enabled
                       ? 'border-border/80 hover:border-border hover:shadow-card-hover'
                       : 'border-border/65 bg-card/70 hover:border-border/90 hover:bg-card/90',
@@ -116,7 +116,7 @@ export function ChannelListRow({
           <span
             aria-hidden
             className={cn(
-              'pointer-events-none absolute top-3 bottom-3 left-[3px] w-[3px] rounded-full transition-colors',
+              'pointer-events-none absolute top-3 bottom-3 left-[3px] w-[3px] rounded-full transition-[color,background-color,border-color]',
               selected
                 ? 'bg-primary'
                 : rowHealth === 'destructive'
@@ -199,7 +199,7 @@ export function ChannelListRow({
                       loading={pinning}
                       onClick={onTogglePin}
                       className={cn(
-                        pinned && 'bg-primary-soft text-primary-ink hover:bg-primary/15 hover:text-primary-ink [&_svg]:fill-current',
+                        pinned && 'bg-primary-soft text-primary-ink hover:bg-primary-soft hover:text-primary-ink [&_svg]:fill-current',
                       )}
                     />
                     <IconButton
@@ -286,7 +286,7 @@ export function ChannelListRow({
                   }}
                   className={cn(
                     'min-w-0 empty:hidden',
-                    enabled && '-mx-2 -my-1 cursor-pointer rounded-lg px-2 py-1 transition-colors hover:bg-accent/65',
+                    enabled && '-mx-2 -my-1 cursor-pointer rounded-lg px-2 py-1 transition-[color,background-color,border-color] hover:bg-accent/65',
                   )}
                 >
                   <ChannelQuotaCell
@@ -304,7 +304,7 @@ export function ChannelListRow({
                             type="button"
                             disabled={balancing}
                             onClick={onBalance}
-                            className="-ml-1.5 inline-flex w-fit cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium text-primary outline-none transition-[color,background-color,border-color] hover:bg-primary/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 disabled:cursor-wait disabled:opacity-60"
+                            className="-ml-1.5 inline-flex w-fit cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium text-primary outline-none transition-[color,background-color,border-color] hover:bg-primary-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 disabled:cursor-wait disabled:opacity-60"
                           >
                             {balancing
                               ? <Loader2 aria-hidden className="h-3 w-3 animate-spin" />
@@ -601,7 +601,7 @@ function ChannelIdentity({
                   type="button"
                   data-slot="channel-allowed-clients"
                   onClick={() => onEdit('clients')}
-                  className="inline-flex h-[19px] max-w-[11rem] shrink-0 cursor-pointer items-center gap-1 truncate rounded-md bg-primary-soft px-1.5 text-[11px] font-medium text-primary-ink ring-1 ring-inset ring-primary-soft-border outline-none transition-[color,background-color,border-color] hover:bg-primary/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
+                  className="inline-flex h-[19px] max-w-[11rem] shrink-0 cursor-pointer items-center gap-1 truncate rounded-md bg-primary-soft px-1.5 text-[11px] font-medium text-primary-ink ring-1 ring-inset ring-primary-soft-border outline-none transition-[color,background-color,border-color] hover:bg-primary-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
                 >
                   <ShieldCheck aria-hidden className="h-3 w-3 shrink-0" />
                   <span className="truncate">

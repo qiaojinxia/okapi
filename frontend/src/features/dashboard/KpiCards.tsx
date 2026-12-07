@@ -42,7 +42,7 @@ function Kpi({ loading, label, hint, period, value, valueClassName, aside, sub, 
     <Skeleton className="h-3.5 w-24" />
   </div>
   return <Link to="/admin/stats" search={search} aria-label={t('admin:dashboardOpenMetric', { label: t('admin:dashboardMetricLabel', { period, label }), value })}
-    className={cn(card, 'group outline-none transition-[border-color,box-shadow] duration-150 hover:border-primary/40 hover:shadow-popover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70')}>
+    className={cn(card, 'group outline-none transition-[border-color,box-shadow] duration-150 hover:border-primary/40 hover:shadow-card-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70')}>
     <span className="flex items-center justify-between gap-2 text-[13px] text-muted-foreground">
       <span title={hint} className="min-w-0 truncate">{label}</span>
       {aside && <span className={cn('shrink-0 rounded-md px-1.5 py-0.5 text-[11px] leading-4 font-medium tabular-nums ring-1 ring-inset', ASIDE_TONE[aside.tone])}>{aside.text}</span>}
@@ -159,7 +159,7 @@ export function KpiCards({ days, range }: { days: number; range?: DateRange | nu
         search={{ ...search, measure: 'error_rate' }}
         value={hasRequests ? formatBp(errorBp, locale) : '—'}
         // 阈值与渠道健康卡一致：1% 起提醒，5% 起告警
-        valueClassName={hasRequests && errorBp >= 500 ? 'text-destructive' : hasRequests && errorBp >= 100 ? 'text-warning' : undefined}
+        valueClassName={hasRequests && errorBp >= 500 ? 'text-destructive-ink' : hasRequests && errorBp >= 100 ? 'text-warning-ink' : undefined}
         aside={errorAside}
         sub={errorSub}
         spark={sparkValues(trend, 'error_rate')}

@@ -38,7 +38,7 @@ export function RowDetail({ row }: { row: LogRow }) {
       <DetailAmount label={t('logs:final')} value={formatMoney(row.amount_micro, locale)}>
         {(row.upstream_cost_known === true || row.upstream_cost_micro > 0) && <dl className="min-w-32 rounded-lg border border-border/60 bg-card/75 px-3 py-2">
           <dt className="text-xs leading-5 text-muted-foreground">{t('admin:statMargin')}</dt>
-          <dd className={`mt-0.5 text-[13px] leading-5 font-medium tabular-nums ${row.amount_micro < row.upstream_cost_micro ? 'text-destructive' : 'text-success'}`}>{formatMoney(row.amount_micro - row.upstream_cost_micro, locale)}</dd>
+          <dd className={`mt-0.5 text-[13px] leading-5 font-medium tabular-nums ${row.amount_micro < row.upstream_cost_micro ? 'text-destructive-ink' : 'text-success-ink'}`}>{formatMoney(row.amount_micro - row.upstream_cost_micro, locale)}</dd>
         </dl>}
       </DetailAmount>
       <dl aria-label={t('admin:logsObjects')} className="grid gap-2.5 sm:grid-cols-3">
@@ -85,7 +85,7 @@ export function RowDetail({ row }: { row: LogRow }) {
                     search={object.filterSearch}
                     title={t('admin:logsFilterByEntity')}
                     aria-label={`${t('admin:logsFilterByEntity')}: ${object.label}`}
-                    className="inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-primary"
+                    className="inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground transition-[color,background-color,border-color] hover:bg-muted hover:text-primary"
                   >
                     <Filter className="h-3 w-3" />
                   </Link>
@@ -96,7 +96,7 @@ export function RowDetail({ row }: { row: LogRow }) {
                     search={object.openSearch as never}
                     title={t('admin:logsOpenEntity')}
                     aria-label={`${t('admin:logsOpenEntity')}: ${object.label}`}
-                    className="inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-primary"
+                    className="inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground transition-[color,background-color,border-color] hover:bg-muted hover:text-primary"
                   >
                     <ArrowUpRight className="h-3.5 w-3.5" />
                   </Link>

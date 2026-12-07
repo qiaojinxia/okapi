@@ -72,10 +72,12 @@ export function RetentionCard() {
               value={months}
               placeholder="0"
               aria-invalid={parsed === null}
+              aria-describedby={parsed === null ? 'retention-error' : undefined}
               onChange={(e) => setMonths(e.target.value)}
             />
           </div>
           <Button
+            loading={save.isPending}
             disabled={save.isPending || parsed === undefined || parsed === null}
             onClick={() => {
               // 缩短保留期意味着 worker 会真的删掉月分区，且不可恢复
@@ -94,6 +96,11 @@ export function RetentionCard() {
             {t('common:save')}
           </Button>
         </div>
+        {parsed === null && (
+          <p id="retention-error" role="alert" className="text-xs text-destructive-ink">
+            {t('admin:retentionInvalid')}
+          </p>
+        )}
       </CardContent>
     </Card>
   )

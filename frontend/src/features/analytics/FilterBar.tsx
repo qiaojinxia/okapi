@@ -127,7 +127,7 @@ export function FilterBar({ search, scope, trailing }: {
               {t('analytics:addFilter')}
             </Button>
           </form>
-          {showError && <p id={`${inputId}-error`} role="alert" className="text-xs text-destructive">{t(malformedEntityId(value) ? 'analytics:invalidFilterId' : 'analytics:entitySelectionRequired')}</p>}
+          {showError && <p id={`${inputId}-error`} role="alert" className="text-xs text-destructive-ink">{t(malformedEntityId(value) ? 'analytics:invalidFilterId' : 'analytics:entitySelectionRequired')}</p>}
           {chips.length > 0 && (
             <div className="flex flex-wrap items-center gap-2 pt-0.5">
               <span className="text-[11px] font-medium text-muted-foreground">{t('analytics:activeFilters')}</span>

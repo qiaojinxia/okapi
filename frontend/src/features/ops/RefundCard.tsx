@@ -101,29 +101,37 @@ export function RefundCard() {
       </CardHeader>
       <CardContent className="flex flex-col gap-4 pt-5">
         {dialog}
-        <div className="flex flex-wrap items-end gap-3">
+        <form
+          className="flex flex-wrap items-end gap-3"
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (!lookup.isPending && requestId.trim() !== '') lookup.mutate(requestId.trim())
+          }}
+        >
           <div className="flex min-w-0 flex-1 flex-col gap-1.5 sm:max-w-sm">
             <Label htmlFor="rid">{t('admin:refundRequestId')}</Label>
             <Input
               id="rid"
-              className="w-full font-mono text-xs"
+              className="w-full font-mono text-base md:text-xs"
               value={requestId}
               placeholder="00000000-0000-0000-0000-000000000000"
               onChange={(e) => {
                 latestId.current = e.target.value.trim()
                 setRequestId(e.target.value)
                 setPreview(null)
+                setLookupError(null)
               }}
             />
           </div>
           <Button
+            type="submit"
             variant="outline"
+            loading={lookup.isPending}
             disabled={lookup.isPending || requestId.trim() === ''}
-            onClick={() => lookup.mutate(requestId.trim())}
           >
             {t('admin:refundLookup')}
           </Button>
-        </div>
+        </form>
 
         {preview !== null && (
           <div className="flex flex-col gap-3 rounded-xl border border-border/80 bg-muted/25 p-4">
@@ -155,6 +163,7 @@ export function RefundCard() {
                 <Input id="rreason" value={reason} onChange={(e) => setReason(e.target.value)} />
               </div>
               <Button
+                loading={refund.isPending}
                 disabled={refund.isPending || !preview.refundable}
                 onClick={() =>
                   confirm({

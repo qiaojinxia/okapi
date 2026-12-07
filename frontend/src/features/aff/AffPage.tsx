@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { ArrowUpRight, Coins, Gift, Link2, Sparkles, Users } from 'lucide-react'
+import { ArrowUpRight, Check, Coins, Gift, Link2, Sparkles, Users } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -24,7 +24,7 @@ interface AffInfo {
 export function AffPage() {
   const { t, i18n } = useTranslation()
   const locale = i18n.language
-  const { copy } = useCopy()
+  const { copy, copied } = useCopy()
   const aff = useQuery({
     queryKey: qk.meAff,
     queryFn: () => apiFetch<AffInfo>('/api/me/aff'),
@@ -100,8 +100,8 @@ export function AffPage() {
                 <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/60 pt-4">
                   <div className="flex flex-wrap items-center gap-3">
                     <Button onClick={() => void copy(link)}>
-                      <Link2 className="h-4 w-4" />
-                      {t('portal:affCopyLink')}
+                      {copied ? <Check className="h-4 w-4" /> : <Link2 className="h-4 w-4" />}
+                      {copied ? t('common:copied') : t('portal:affCopyLink')}
                     </Button>
                     <span className="text-xs text-muted-foreground">
                       {t('portal:affCodeLabel')}{' '}

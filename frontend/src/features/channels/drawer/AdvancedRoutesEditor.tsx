@@ -213,7 +213,7 @@ export function AdvancedRoutesEditor({
                 type="button"
                 size="icon"
                 variant="ghost"
-                className="h-7 w-7 text-muted-foreground hover:text-destructive"
+                className="h-7 w-7 text-muted-foreground hover:text-destructive-ink"
                 aria-label={t('common:delete')}
                 onClick={() => removeRow(row.id)}
               >
@@ -257,28 +257,28 @@ export function AdvancedRoutesEditor({
               <div className="flex flex-col gap-1">
                 <Label className="text-[11px] text-muted-foreground">{t('admin:advancedRoutesUpstream')}</Label>
                 <Input
-                  className="h-8 font-mono text-xs"
+                  className="h-8 font-mono text-base md:text-xs"
                   value={row.upstream_path}
                   aria-invalid={upstreamBad}
                   placeholder="/api/v2/chat/completions"
                   onChange={(e) => updateRow(row.id, { upstream_path: e.target.value })}
                 />
                 {upstreamBad && (
-                  <p className="text-[11px] text-destructive">{t('admin:advancedRoutesInvalidPath')}</p>
+                  <p className="text-[11px] text-destructive-ink">{t('admin:advancedRoutesInvalidPath')}</p>
                 )}
               </div>
 
               <div className="flex flex-col gap-1">
                 <Label className="text-[11px] text-muted-foreground">{t('admin:advancedRoutesStreamUpstream')}</Label>
                 <Input
-                  className="h-8 font-mono text-xs"
+                  className="h-8 font-mono text-base md:text-xs"
                   value={row.stream_upstream_path}
                   aria-invalid={streamBad}
                   placeholder="/v1/models/{model}:streamGenerateContent?alt=sse"
                   onChange={(e) => updateRow(row.id, { stream_upstream_path: e.target.value })}
                 />
                 {streamBad && (
-                  <p className="text-[11px] text-destructive">{t('admin:advancedRoutesInvalidPath')}</p>
+                  <p className="text-[11px] text-destructive-ink">{t('admin:advancedRoutesInvalidPath')}</p>
                 )}
               </div>
             </div>
@@ -307,7 +307,7 @@ export function AdvancedRoutesEditor({
                   <div className="flex flex-col gap-1">
                     <Label className="text-[11px] text-muted-foreground">{t('admin:advancedRoutesAuthHeaderName')}</Label>
                     <Input
-                      className="h-8 font-mono text-xs"
+                      className="h-8 font-mono text-base md:text-xs"
                       value={row.authHeader}
                       placeholder="x-api-key"
                       onChange={(e) => updateRow(row.id, { authHeader: e.target.value })}
@@ -316,7 +316,7 @@ export function AdvancedRoutesEditor({
                   <div className="flex flex-col gap-1">
                     <Label className="text-[11px] text-muted-foreground">{t('admin:advancedRoutesAuthPrefix')}</Label>
                     <Input
-                      className="h-8 font-mono text-xs"
+                      className="h-8 font-mono text-base md:text-xs"
                       value={row.authPrefix}
                       placeholder="Bearer "
                       onChange={(e) => updateRow(row.id, { authPrefix: e.target.value })}
@@ -329,7 +329,7 @@ export function AdvancedRoutesEditor({
                 <div className="flex flex-col gap-1 sm:col-span-2">
                   <Label className="text-[11px] text-muted-foreground">{t('admin:advancedRoutesAuthQueryParam')}</Label>
                   <Input
-                    className="h-8 font-mono text-xs"
+                    className="h-8 font-mono text-base md:text-xs"
                     value={row.authQueryParam}
                     placeholder="key"
                     onChange={(e) => updateRow(row.id, { authQueryParam: e.target.value })}

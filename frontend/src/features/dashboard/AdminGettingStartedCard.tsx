@@ -72,16 +72,16 @@ export function AdminGettingStartedCard() {
             <div
               key={step.key}
               className={cn(
-                'flex flex-col justify-between gap-3 rounded-xl border p-3.5 transition-colors',
+                'flex flex-col justify-between gap-3 rounded-xl border p-3.5 transition-[color,background-color,border-color]',
                 step.done
-                  ? 'border-success/30 bg-success/[0.04]'
+                  ? 'border-success-subtle-border bg-success-subtle'
                   : 'border-border/80 bg-card',
               )}
             >
               <div className="space-y-1">
                 <div className="flex items-center gap-2 text-sm font-medium">
                   {step.done ? (
-                    <CheckCircle2 className="h-4 w-4 shrink-0 text-success" aria-hidden />
+                    <CheckCircle2 className="h-4 w-4 shrink-0 text-success-ink" aria-hidden />
                   ) : (
                     <Circle className="h-4 w-4 shrink-0 text-muted-foreground/60" aria-hidden />
                   )}

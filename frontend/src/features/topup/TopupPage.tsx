@@ -148,7 +148,7 @@ function RedeemCard() {
               <dt>{t('portal:subEnded')}</dt>
               <dd className="text-foreground">{dayjs(result.subscription.expires_at).format('YYYY-MM-DD HH:mm')}</dd>
             </dl>
-            <Link to="/portal/plans" className="mt-2 inline-block text-xs text-primary underline underline-offset-4">
+            <Link to="/portal/plans" className="mt-2 inline-block rounded-sm text-xs font-medium text-primary-ink underline underline-offset-4 outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">
               {t('portal:plansNav')}
             </Link>
           </Alert>
@@ -237,7 +237,7 @@ function RechargeCard({ initialAmount }: { initialAmount?: string }) {
           {/* 快捷档（new-api / Sub2API 充值页同有）：多数人充的就是这几个整数，少敲一次键盘 */}
           <div className="flex flex-col gap-2">
             <span className="text-xs font-medium text-muted-foreground">{t('portal:topupQuick')}</span>
-            <div className="grid grid-cols-5 gap-2">
+            <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
               {PRESETS.map((v) => {
                 const on = presetHit === v
                 return (
@@ -250,7 +250,7 @@ function RechargeCard({ initialAmount }: { initialAmount?: string }) {
                       'flex h-11 items-center justify-center rounded-lg border text-sm font-semibold tabular-nums transition-[color,background-color,border-color] outline-none',
                       'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70',
                       on
-                        ? 'border-primary/65 bg-primary-subtle text-primary-ink shadow-xs'
+                        ? 'border-primary/50 bg-primary-subtle text-primary-ink shadow-xs'
                         : 'border-border bg-card text-foreground hover:border-muted-foreground/40 hover:bg-accent/45',
                     )}
                   >

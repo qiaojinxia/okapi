@@ -21,8 +21,8 @@ export function LogErrorDetails({ failed, code, upstreamStatus, diagnostics }: {
   const description = !code ? t('logs:errorCodeMissing')
     : hints[code] ? t(hints[code])
       : i18n.exists(errorKey) ? t(errorKey, { param: '' }) : t('logs:failureHint')
-  return <section aria-label={t('logs:errorDetails')} className="min-w-0 space-y-3 overflow-hidden rounded-xl border border-destructive/25 bg-destructive/5 p-4">
-    <h3 className="flex items-center gap-2 text-sm font-semibold text-destructive"><CircleAlert aria-hidden className="h-4 w-4 shrink-0" />{t('logs:errorDetails')}</h3>
+  return <section aria-label={t('logs:errorDetails')} className="min-w-0 space-y-3 overflow-hidden rounded-xl border border-destructive-subtle-border bg-destructive-subtle p-4">
+    <h3 className="flex items-center gap-2 text-sm font-semibold text-destructive-ink"><CircleAlert aria-hidden className="h-4 w-4 shrink-0" />{t('logs:errorDetails')}</h3>
     <p className="whitespace-pre-wrap break-words text-[13px] leading-5 [overflow-wrap:anywhere]">{diagnostics?.error_message || description}</p>
     {diagnostics?.error_phase && <p className="text-xs text-muted-foreground">{t('logs:errorPhase')} · {t(`logs:phase_${diagnostics.error_phase}`, { defaultValue: diagnostics.error_phase })}</p>}
     <dl className="grid gap-3 sm:grid-cols-2">

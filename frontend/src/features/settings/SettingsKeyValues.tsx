@@ -77,7 +77,19 @@ export function SettingsCard({ onOpenSection }: { onOpenSection: (section: Setti
       </div>
       {settings.isError ? <ErrorState message={describeError(settings.error)} onRetry={() => void settings.refetch()} />
         : settings.isPending ? <TableSkeleton rows={6} cols={2} />
-        : count === 0 ? <EmptyState title={filter || category !== 'all' ? t('common:noResults') : undefined} hint={t('admin:settingEmptyHint')} />
+        : count === 0 ? (
+          <EmptyState
+            title={filter || category !== 'all' ? t('common:noResults') : undefined}
+            hint={t('admin:settingEmptyHint')}
+            action={
+              filter || category !== 'all' ? (
+                <Button size="sm" variant="outline" onClick={reset}>
+                  {t('admin:settingClearFilters')}
+                </Button>
+              ) : undefined
+            }
+          />
+        )
         // 分组竖排、组内条目再分列。此前是按"组"两列排，而各组条目数差得很远
         // （支付十几条、身份两条），右列必然留一大片空白；把分列下沉到组内就没有死区，
         // 组的多少也不再影响版面
@@ -114,7 +126,7 @@ export function SettingsCard({ onOpenSection }: { onOpenSection: (section: Setti
                         <div className="flex flex-wrap items-center gap-2 text-sm">
                           <SettingSummary row={row} />
                           {row.key === 'pricing_base_per_1m_micro' && row.value !== row.published_value && <Badge variant="warning">{t('admin:requiresPublish')}</Badge>}
-                          {row.key === 'pricing_base_per_1m_micro' && can('pricing.read') && <Link to="/admin/pricing" className="text-xs text-primary hover:underline">{t('admin:publish')} <ArrowUpRight aria-hidden className="inline h-3 w-3" /></Link>}
+                          {row.key === 'pricing_base_per_1m_micro' && can('pricing.read') && <Link to="/admin/pricing" className="rounded-sm text-xs font-medium text-primary-ink outline-none hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">{t('admin:publish')} <ArrowUpRight aria-hidden className="inline h-3 w-3" /></Link>}
                           {(row.is_secret || containsSecret(row.value)) && <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground"><Lock aria-hidden className="h-3 w-3" />{t('admin:settingSecretsHidden')}</span>}
                         </div>
                         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px] text-muted-foreground">

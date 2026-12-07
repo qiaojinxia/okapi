@@ -40,7 +40,7 @@ export function GroupList() {
     mutationFn: (code: string) =>
       apiFetch(`/admin/proxy-groups/${encodeURIComponent(code)}`, { method: 'DELETE' }),
     onSuccess: () => {
-      toast.success(t('common:success'))
+      toast.success(t('common:deleted'))
       invalidate()
     },
     onError: (err) => toast.error(describeError(err)),
@@ -115,7 +115,7 @@ export function GroupList() {
                       <button
                         type="button"
                         onClick={() => setAssignments(g)}
-                        className="cursor-pointer rounded-sm text-left text-warning underline-offset-2 outline-none hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
+                        className="cursor-pointer rounded-sm text-left text-warning-ink underline-offset-2 outline-none hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
                       >
                         {t('admin:proxyGroupUnassigned', { n: g.unassigned_keys })}
                       </button>

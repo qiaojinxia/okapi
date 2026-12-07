@@ -148,7 +148,7 @@ function NoticeItem({ notice, unread, onOpen }: { notice: Notice; unread: boolea
   const [open, setOpen] = useState(false)
   const Icon = open || !unread ? MailOpen : Mail
   return (
-    <article data-slot="notice-item" data-unread={unread || undefined} className="letter transition-colors hover:border-foreground/15">
+    <article data-slot="notice-item" data-unread={unread || undefined} className="letter transition-[color,background-color,border-color] hover:border-foreground/15">
       <button type="button" aria-expanded={open} className="flex w-full items-start gap-3 rounded-[inherit] p-3.5 text-left outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary/70"
         onClick={() => {
           setOpen(!open)

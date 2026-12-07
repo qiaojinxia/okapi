@@ -12,7 +12,6 @@ import { TimeChart } from '@/components/ui/time-chart'
 import { byteScale, formatBytes, formatCount } from '@/features/monitor/format'
 import { chartColor } from '@/lib/chart'
 import { describeError } from '@/lib/i18n'
-import { cn } from '@/lib/utils'
 import { proxyOptions, proxyTrafficOptions } from './options'
 import type { ProxyTraffic, TrafficRange, TrafficResp } from './types'
 
@@ -152,12 +151,12 @@ export function TrafficPanel() {
               {rows.map((r) => {
                 const active = String(r.proxy_id) === proxy
                 return (
-                  <Tr key={r.proxy_id} className={cn(active && 'bg-muted/60')}>
+                  <Tr key={r.proxy_id} selected={active}>
                     <Td>
                       <button
                         type="button"
                         aria-pressed={active}
-                        className="cursor-pointer truncate font-medium transition-colors hover:text-primary"
+                        className="cursor-pointer truncate rounded-sm font-medium outline-none transition-[color,background-color,border-color] hover:text-primary-ink hover:underline hover:underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
                         onClick={() => setProxy(active ? '' : String(r.proxy_id))}
                       >
                         {nameOf(r.proxy_id)}

@@ -6,6 +6,7 @@ import { CLIENTS, buildSnippets, resolveConnectConfig } from './connect-snippets
 import type { ClientId, ConnectConfig, Snippet } from './connect-snippets'
 import { buildImportLinks } from './import-links'
 import type { ImportTarget } from './import-links'
+import { Alert } from '@/components/ui/alert'
 import { CopyButton, CopyText } from '@/components/ui/copy-button'
 import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
@@ -80,8 +81,8 @@ export function ConnectPanel({ apiKey, group }: { apiKey?: string; group: string
         options={CLIENTS.map((id) => ({ value: id, label: id === 'apps' ? t('portal:guideClientApps') : CLIENT_NAMES[id] }))}
       />
       <p className="text-xs leading-5 text-muted-foreground">{hint}</p>
-      {cfg?.template === 'responses' && <p role="note" className="rounded-lg border border-border p-3 text-sm">{t('catalog:responsesOnlyHint')}</p>}
-      {incompatible && <p role="alert" className="text-sm text-destructive">{t('portal:guideUnsupportedClient')}</p>}
+      {cfg?.template === 'responses' && <Alert tone="info">{t('catalog:responsesOnlyHint')}</Alert>}
+      {incompatible && <Alert tone="destructive">{t('portal:guideUnsupportedClient')}</Alert>}
 
       {cfg && !incompatible && (client === 'apps'
         ? <AppFields cfg={cfg} />

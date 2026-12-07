@@ -463,7 +463,7 @@ export function ChannelCreateWorkspace({
           <div
             role="status"
             data-slot="channel-template-banner"
-            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/25 bg-primary/[0.06] px-4 py-2.5 text-xs text-foreground"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary-subtle-border bg-primary-subtle px-4 py-2.5 text-xs text-foreground"
           >
             <span>{t('admin:channelTemplateBanner', { name: template.name })}</span>
             {onClearTemplate && (
@@ -474,8 +474,8 @@ export function ChannelCreateWorkspace({
           </div>
         )}
         {account.isError && (
-          <div className="flex items-center justify-between gap-2 rounded-xl border border-destructive/30 bg-destructive/8 px-4 py-2.5">
-            <p role="alert" className="text-xs text-destructive">
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-destructive-subtle-border bg-destructive-subtle px-4 py-2.5">
+            <p role="alert" className="text-xs text-destructive-ink">
               {describeError(account.error)}
             </p>
             <Button

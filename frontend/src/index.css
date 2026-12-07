@@ -326,12 +326,12 @@
   --sidebar-border: oklch(0.93 0.003 85);
   --chart-1: oklch(0.56 0.11 258);
   --chart-2: oklch(0.56 0.095 185);
-  --chart-3: oklch(0.6 0.105 55);
+  --chart-3: oklch(0.6 0.105 48);
   --chart-4: oklch(0.56 0.105 305);
   --chart-5: oklch(0.58 0.095 218);
   --chart-6: oklch(0.58 0.105 348);
   --chart-7: oklch(0.6 0.095 125);
-  --chart-8: oklch(0.57 0.105 20);
+  --chart-8: oklch(0.57 0.105 282);
 }
 
 .dark {
@@ -441,12 +441,12 @@
   --sidebar-border: oklch(0.26 0.009 260);
   --chart-1: oklch(0.71 0.105 258);
   --chart-2: oklch(0.71 0.09 185);
-  --chart-3: oklch(0.74 0.1 55);
+  --chart-3: oklch(0.74 0.1 48);
   --chart-4: oklch(0.71 0.1 305);
   --chart-5: oklch(0.73 0.09 218);
   --chart-6: oklch(0.73 0.1 348);
   --chart-7: oklch(0.75 0.09 125);
-  --chart-8: oklch(0.72 0.1 20);
+  --chart-8: oklch(0.72 0.1 282);
 }
 
 @layer base {

@@ -146,7 +146,7 @@ export function OAuthLoginSteps({ login, codeId, action }: { login: OAuthLogin; 
   const { account, started, code, setCode, start, codeState } = login
   return (
     <div data-slot="oauth-login" className="flex min-w-0 flex-col gap-4">
-      {account.isError && <div className="flex items-center gap-2"><p role="alert" className="text-xs text-destructive">{describeError(account.error)}</p><Button size="sm" variant="outline" onClick={() => void account.refetch()}>{t('common:retry')}</Button></div>}
+      {account.isError && <div className="flex items-center gap-2"><p role="alert" className="text-xs text-destructive-ink">{describeError(account.error)}</p><Button size="sm" variant="outline" onClick={() => void account.refetch()}>{t('common:retry')}</Button></div>}
       <ol className="flex min-w-0 flex-col gap-5">
         <StepRow index={1} title={t('admin:oauthStepOpen')}>
           <p className="text-xs leading-5 text-muted-foreground">{t('admin:oauthAuthorizationHint')}</p>
@@ -166,7 +166,7 @@ export function OAuthLoginSteps({ login, codeId, action }: { login: OAuthLogin; 
         <StepRow index={2} muted={!started} title={<Label htmlFor={codeId} className={cn('text-sm', !started && 'text-muted-foreground')}>{t('admin:oauthPasteCode')}</Label>}>
           <Input
             id={codeId}
-            className="font-mono text-xs"
+            className="font-mono text-base md:text-xs"
             value={code}
             disabled={!started}
             placeholder={started ? (codeState ? 'code#state' : `${started.redirect_uri}?code=…`) : t('admin:oauthPasteAfterOpen')}

@@ -14,8 +14,8 @@ export interface QualityItem {
 
 const VALUE_TONE = {
   good: '',
-  warn: 'text-warning',
-  bad: 'text-destructive',
+  warn: 'text-warning-ink',
+  bad: 'text-destructive-ink',
 } as const
 
 const UNIT_PATTERN = /^(.+?)\s+(ms|s|Token\/s)$/

@@ -20,7 +20,7 @@ export function DetailAmount({ label, value, children }: {
   children?: React.ReactNode
 }) {
   return (
-    <div data-slot="detail-amount" className="grid gap-3 rounded-xl border border-primary/15 bg-gradient-to-br from-primary/5 via-card to-card p-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
+    <div data-slot="detail-amount" className="grid gap-3 rounded-xl border border-primary-subtle-border bg-gradient-to-br from-primary-subtle via-card to-card p-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
       <dl className="min-w-0">
         <dt className="text-xs leading-5 text-muted-foreground">{label}</dt>
         <dd data-slot="detail-amount-value" className="mt-1 break-words text-2xl leading-8 font-semibold tracking-tight tabular-nums">{value}</dd>

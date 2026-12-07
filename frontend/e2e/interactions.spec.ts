@@ -292,7 +292,7 @@ test('高级配置按用途分组，支持中文搜索，列表与悬浮信息�
   await search.fill('no-match')
   await expect(panel.getByRole('article')).toHaveCount(0)
   await expect(panel.getByText('可切换分类或清除筛选查看其他配置。')).toBeVisible()
-  await panel.getByRole('button', { name: '清除筛选' }).click()
+  await panel.getByRole('button', { name: '清除筛选' }).first().click()
   await panel.getByRole('group', { name: '配置分类' }).getByRole('button', { name: /访问与安全/ }).click()
   await expect(panel.getByRole('article')).toHaveCount(3)
   await panel.getByRole('button', { name: '清除筛选' }).click()

@@ -100,7 +100,7 @@ test('第三方登录下辅助操作仍在同一行，找回密码保留已填�
   await prepare(page)
   await page.route('**/auth/oauth-providers', (route) => route.fulfill({ json: { providers: ['github'] } }))
   await page.goto('/')
-  await expect(page.getByRole('button', { name: '使用 github 登录' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '使用 GitHub 登录' })).toBeVisible()
   const help = page.locator('[data-slot="auth-help"]')
   await expect(help.getByRole('button', { name: '还没有账号？立即注册' })).toBeVisible()
   await page.locator('#email').fill('who@ok.test')

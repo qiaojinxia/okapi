@@ -1,5 +1,5 @@
 import { Bot, Check, ChevronDown, Search } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useId, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Popover } from '@/components/ui/popover'
 import { VendorIcon } from '@/components/vendor-icon'
@@ -21,8 +21,11 @@ interface ModelPickerProps {
 /// 轻量级模型选择器：顶部单按钮，点击弹出带搜索的洁净列表，支持一键切换或直接输入自定义模型 ID。
 export function ModelPicker({ value, available, catalog, factor, locale, emptyHint, onSelect }: ModelPickerProps) {
   const { t } = useTranslation()
+  const listId = useId()
+  const listRef = useRef<HTMLDivElement>(null)
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
+  const [activeIndex, setActiveIndex] = useState(-1)
 
   const byId = useMemo(() => new Map(catalog.map((item) => [item.model, item])), [catalog])
   const currentEntry = byId.get(value.trim())
@@ -47,7 +50,18 @@ export function ModelPicker({ value, available, catalog, factor, locale, emptyHi
   const pick = (next: string, close: () => void) => {
     onSelect(next)
     setQuery('')
+    setActiveIndex(-1)
     close()
+  }
+
+  const clampedIndex = activeIndex >= 0 && activeIndex < filtered.length ? activeIndex : -1
+  const moveActive = (delta: number) => {
+    if (filtered.length === 0) return
+    const next = clampedIndex < 0
+      ? (delta > 0 ? 0 : filtered.length - 1)
+      : (clampedIndex + delta + filtered.length) % filtered.length
+    setActiveIndex(next)
+    listRef.current?.querySelector<HTMLElement>(`[data-option-index="${next}"]`)?.scrollIntoView({ block: 'nearest' })
   }
 
   return (
@@ -55,7 +69,10 @@ export function ModelPicker({ value, available, catalog, factor, locale, emptyHi
       open={open}
       onOpenChange={(next) => {
         setOpen(next)
-        if (!next) setQuery('')
+        if (!next) {
+          setQuery('')
+          setActiveIndex(-1)
+        }
       }}
       label={t('portal:playgroundPickModel')}
       className="w-[min(22rem,calc(100dvw-2rem))] p-2"
@@ -85,15 +102,34 @@ export function ModelPicker({ value, available, catalog, factor, locale, emptyHi
               type="text"
               data-autofocus
               spellCheck={false}
+              role="combobox"
+              aria-expanded={open}
+              aria-controls={listId}
+              aria-activedescendant={clampedIndex >= 0 ? `${listId}-${clampedIndex}` : undefined}
               value={query}
               placeholder={t('portal:playgroundModelSearch')}
               aria-label={t('portal:playgroundModelSearch')}
-              onChange={(event) => setQuery(event.target.value)}
+              onChange={(event) => {
+                setQuery(event.target.value)
+                setActiveIndex(-1)
+              }}
               onKeyDown={(event) => {
                 if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
+                if (event.key === 'ArrowDown') {
+                  event.preventDefault()
+                  moveActive(1)
+                  return
+                }
+                if (event.key === 'ArrowUp') {
+                  event.preventDefault()
+                  moveActive(-1)
+                  return
+                }
                 if (event.key !== 'Enter') return
                 event.preventDefault()
-                if (filtered.length > 0 && (trimmed === '' || filtered[0] === trimmed || filtered.length === 1)) {
+                if (clampedIndex >= 0) {
+                  pick(filtered[clampedIndex]!, close)
+                } else if (filtered.length > 0 && (trimmed === '' || filtered[0] === trimmed || filtered.length === 1)) {
                   pick(filtered[0]!, close)
                 } else if (trimmed !== '') {
                   pick(trimmed, close)
@@ -103,22 +139,23 @@ export function ModelPicker({ value, available, catalog, factor, locale, emptyHi
             />
           </div>
 
-          <div className="max-h-72 overflow-y-auto overscroll-contain py-0.5" role="listbox" aria-label={t('portal:playgroundPickModel')}>
+          <div ref={listRef} id={listId} className="max-h-72 overflow-y-auto overscroll-contain py-0.5" role="listbox" aria-label={t('portal:playgroundPickModel')}>
             {filtered.length === 0 ? (
               <p className="px-2.5 py-3 text-center text-xs text-muted-foreground">
                 {available.length === 0 ? emptyHint : t('portal:playgroundModelMatchEmpty')}
               </p>
             ) : (
-              filtered.map((id) => {
+              filtered.map((id, idx) => {
                 const entry = byId.get(id)
                 const vendor = entry ? modelVendor(entry) : null
                 const selected = id === value.trim()
+                const active = idx === clampedIndex
                 const ctx = entry ? nonnegative(entry.context_window) : null
                 const inputPrice = entry && entry.mode === 'ratio' ? modelPrice(entry, 'input', factor) : null
                 const outputPrice = entry && entry.mode === 'ratio' ? modelPrice(entry, 'output', factor) : null
                 const meta = [
                   inputPrice !== null && outputPrice !== null
-                    ? `${formatUnitPrice(inputPrice, locale)} / ${formatUnitPrice(outputPrice, locale)}`
+                    ? `${formatUnitPrice(inputPrice, locale)} / ${formatUnitPrice(outputPrice, locale)} / 1M`
                     : null,
                   ctx !== null && ctx > 0 ? formatContextWindow(ctx) : null,
                 ]
@@ -128,13 +165,16 @@ export function ModelPicker({ value, available, catalog, factor, locale, emptyHi
                 return (
                   <button
                     key={id}
+                    id={`${listId}-${idx}`}
+                    data-option-index={idx}
                     type="button"
                     role="option"
                     aria-selected={selected}
+                    onMouseEnter={() => setActiveIndex(idx)}
                     onClick={() => pick(id, close)}
                     className={cn(
-                      'flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left outline-none transition-colors hover:bg-muted/75 focus-visible:bg-muted/75',
-                      selected && 'bg-muted/60',
+                      'flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left outline-none transition-[color,background-color,border-color] hover:bg-muted/75 focus-visible:bg-muted/75',
+                      (selected || active) && 'bg-muted/70',
                     )}
                   >
                     {vendor ? (
@@ -163,7 +203,7 @@ export function ModelPicker({ value, available, catalog, factor, locale, emptyHi
               <button
                 type="button"
                 onClick={() => pick(trimmed, close)}
-                className="mt-1 flex w-full items-center gap-2 rounded-lg border border-dashed border-border px-2.5 py-2 text-left text-xs text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
+                className="mt-1 flex w-full items-center gap-2 rounded-lg border border-dashed border-border px-2.5 py-2 text-left text-xs text-muted-foreground transition-[color,background-color,border-color] hover:bg-muted/60 hover:text-foreground"
               >
                 <span className="truncate">{t('portal:playgroundUseCustomModel', { model: trimmed })}</span>
               </button>

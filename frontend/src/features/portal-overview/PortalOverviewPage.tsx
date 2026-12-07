@@ -20,6 +20,7 @@ import { calendarDays, usageValue } from '@/features/portal-overview/usage-chart
 import type { BreakdownResp, Scope } from '@/features/portal-overview/types'
 import { runwayDays } from '@/features/portal-overview/types'
 import { GettingStartedCard } from '@/features/portal-guide/GettingStartedCard'
+import { GUIDE_STEPS, useGuideDismissed, useGuideProgress } from '@/features/portal-guide/guide-state'
 import { CheckinBanner } from '@/features/portal-overview/CheckinBanner'
 import type { PortalLogSearch } from '@/features/logs/search'
 import type { Me } from '@/hooks/use-auth'
@@ -49,6 +50,10 @@ export function PortalOverviewPage() {
   const { scope } = usageScope
   const range = search.start_date && search.end_date ? { start: search.start_date, end: search.end_date } : null
   const [refreshing, setRefreshing] = useState(false)
+  // 入门卡在场时它是页面唯一的主操作：签到横幅降为次级按钮，避免首屏两个实心主按钮抢焦点
+  const guideDismissed = useGuideDismissed()
+  const guideProgress = useGuideProgress()
+  const onboarding = !guideDismissed && !guideProgress.loading && guideProgress.completed < GUIDE_STEPS.length
   const rangeParams = range ? `&start_date=${range.start}&end_date=${range.end}` : ''
 
   const q = useQuery({
@@ -192,14 +197,14 @@ export function PortalOverviewPage() {
       sub: me.data && me.data.subscription_until_unix > 0 ? (
         <>
           <span>{balance.sub}</span>
-          <Link to="/portal/plans" className="text-primary underline decoration-dotted">
+          <Link to="/portal/plans" className="rounded-sm text-primary-ink underline decoration-dotted underline-offset-2 outline-none hover:decoration-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">
             {t('portal:balanceSubLine', { amount: formatUsd(me.data.subscription_remaining_micro, locale) })}
           </Link>
         </>
       ) : me.data && me.data.balance_micro <= 0 ? (
         <>
           <span>{balance.sub}</span>
-          <Link to="/portal/topup" className="text-primary underline decoration-dotted">
+          <Link to="/portal/topup" className="rounded-sm text-primary-ink underline decoration-dotted underline-offset-2 outline-none hover:decoration-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">
             {t('portal:balanceTopupCta')}
           </Link>
         </>
@@ -212,7 +217,7 @@ export function PortalOverviewPage() {
       <h1 className="sr-only">{t('portal:dashboard')}</h1>
       {/* 新用户优先看到下一步；已完成接入的账户直接展示数据。 */}
       <GettingStartedCard />
-      <CheckinBanner />
+      <CheckinBanner quiet={onboarding} />
       <section aria-label={t('portal:dashboardFilters')} className="flex min-w-0 flex-col gap-2 md:flex-row md:items-start md:justify-between md:gap-3">
         <div className="flex min-w-0 flex-1 flex-col gap-1.5">
           <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1.5 md:gap-x-3">
@@ -241,11 +246,11 @@ export function PortalOverviewPage() {
           </div>
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2">
-          <Button variant="outline" loading={refreshing} onClick={() => void refresh()} className="h-9 rounded-lg px-3 text-sm">
-            {!refreshing && <RefreshCw className="h-[15px] w-[15px]" />}{t('common:refresh')}
+          <Button variant="outline" loading={refreshing} onClick={() => void refresh()} className="h-11 rounded-lg px-3 text-sm md:h-9">
+            {!refreshing && <RefreshCw aria-hidden className="h-[15px] w-[15px]" />}{t('common:refresh')}
           </Button>
-          <Link to="/portal/logs" search={logSearch} className={buttonVariants({ variant: 'outline', className: 'h-9 gap-1.5' })}>
-            {t('portal:usageDetails')}<ArrowUpRight className="h-[13px] w-[13px] text-muted-foreground" />
+          <Link to="/portal/logs" search={logSearch} className={buttonVariants({ variant: 'outline', className: 'h-11 gap-1.5 md:h-9' })}>
+            {t('portal:usageDetails')}<ArrowUpRight aria-hidden className="h-[13px] w-[13px] text-muted-foreground" />
           </Link>
         </div>
       </section>
@@ -293,11 +298,15 @@ function LiveBadge({ live, scope }: { live: BreakdownResp['live']; scope: Scope 
   if (scope === 'user' || live === null) return null
   const locale = i18n.language
   const ratio = live.rpm_limit ? live.rpm / live.rpm_limit : 0
-  const tone = ratio >= 1 ? 'border-destructive/40 text-destructive' : ratio >= 0.8 ? 'border-warning/40 text-warning' : 'border-border text-muted-foreground'
+  const tone = ratio >= 1
+    ? { box: 'border-destructive-soft-border bg-destructive-soft text-destructive-ink', dot: 'bg-destructive' }
+    : ratio >= 0.8
+      ? { box: 'border-warning-soft-border bg-warning-soft text-warning-ink', dot: 'bg-warning' }
+      : { box: 'border-border text-muted-foreground', dot: 'bg-success' }
   const rpm = live.rpm_limit ? `${formatCount(live.rpm, locale)}/${formatCount(live.rpm_limit, locale)}` : formatCount(live.rpm, locale)
   const tpm = live.tpm_limit ? `${formatCount(live.tpm, locale)}/${formatCount(live.tpm_limit, locale)}` : formatCount(live.tpm, locale)
-  return <span title={t('portal:liveHint')} className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs tabular-nums ${tone}`}>
-    <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-success" />
+  return <span title={t('portal:liveHint')} className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs tabular-nums ${tone.box}`}>
+    <span aria-hidden className={`h-1.5 w-1.5 rounded-full ${tone.dot}`} />
     {t('portal:liveRate', { rpm, tpm })}
   </span>
 }

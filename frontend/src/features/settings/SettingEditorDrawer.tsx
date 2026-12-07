@@ -94,7 +94,7 @@ export function SettingEditorDrawer({ row, pending, onCancel, onSave }: {
     </>}>
       <form id={formId} onSubmit={(e) => { e.preventDefault(); if (dirty && !pending && !error) onSave(parsed.value) }} className="flex min-w-0 flex-col gap-5">
         <fieldset disabled={pending} className="form-sections">
-          {mode === 'price' && <div className="rounded-lg border border-warning/30 bg-warning/5 p-4 text-sm leading-6">
+          {mode === 'price' && <div className="rounded-lg border border-warning-subtle-border bg-warning-subtle p-4 text-sm leading-6">
             <p className="font-medium">{t('admin:pricingBasePublished', { price: (row.published_value ?? 2_000_000) / 1_000_000 })}</p>
             <p className="mt-1 text-muted-foreground">{t('admin:pricingBaseWarning')}</p>
           </div>}
@@ -139,11 +139,11 @@ export function SettingEditorDrawer({ row, pending, onCancel, onSave }: {
             <Button variant="outline" className="self-start" onClick={() => { setDirty(true); setProviders([...providers, { id: nextId.current++, value: initialFields({}, [...OAUTH_FIELDS, ...OAUTH_OPTIONAL_FIELDS]) }]) }}><Plus aria-hidden className="h-4 w-4" />{t('admin:settingAddProvider')}</Button>
           </>}
           {mode === 'json' && <Field label={t('admin:settingRawJson')} htmlFor={`${formId}-json`} hint={t('admin:settingRawJsonHint')}>
-            {showJson ? <Textarea id={`${formId}-json`} rows={12} spellCheck={false} className="font-mono text-xs" value={json} onChange={(e) => { setDirty(true); setJson(e.target.value) }} />
+            {showJson ? <Textarea id={`${formId}-json`} rows={12} spellCheck={false} className="font-mono text-base md:text-xs" value={json} onChange={(e) => { setDirty(true); setJson(e.target.value) }} />
               : <Button variant="outline" onClick={() => setShowJson(true)}>{t('admin:settingRevealJson')}</Button>}
           </Field>}
         </fieldset>
-        {dirty && error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+        {dirty && error && <p role="alert" className="text-sm text-destructive-ink">{error}</p>}
         <code className="text-[11px] break-all text-muted-foreground">{row.key}</code>
       </form>
     </Drawer>

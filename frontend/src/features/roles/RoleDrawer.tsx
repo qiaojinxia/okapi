@@ -109,7 +109,7 @@ export function RoleDrawer({
             <Label htmlFor="rcode">{t('admin:roleCode')}</Label>
             <Input
               id="rcode"
-              className="font-mono text-sm"
+              className="font-mono text-base md:text-sm"
               value={form.role_code}
               placeholder="ops_readonly"
               disabled={editing}

@@ -71,7 +71,7 @@ export function RecentLoginsCard({ preview = false, active = true }: { preview?:
             to="/portal/profile"
             search={{ tab: 'signins' }}
             hash="profile-logins"
-            className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-medium text-primary hover:underline"
+            className="inline-flex items-center gap-1 whitespace-nowrap rounded-sm text-xs font-medium text-primary-ink outline-none hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
           >
             {t('security:viewAllLogins')}
             <ArrowUpRight className="h-3.5 w-3.5" />

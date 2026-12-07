@@ -121,7 +121,7 @@ export function ChannelDrawer({
       return prev
     },
     onSuccess: () => {
-      toast.success(t('common:success'))
+      toast.success(t('common:saved'))
       onDone()
     },
     onError: (err, _vars, prev) => {

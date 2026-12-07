@@ -28,7 +28,7 @@ export function LogDetail({ row, onClose, id, timezone }: { row: LogRow | null; 
         <dl className="grid min-w-48 gap-1.5 rounded-lg border border-border/60 bg-card/75 px-3 py-2">
           <div className="flex justify-between gap-6"><dt className="text-xs leading-5 text-muted-foreground">{t('logs:beforeDiscount')}</dt><dd className="font-medium tabular-nums">{logMoney(row.original_amount_micro, locale)}</dd></div>
           <div className="flex justify-between gap-6"><dt className="text-xs leading-5 text-muted-foreground">{t('logs:pricingDiscount')}</dt><dd className="font-medium tabular-nums">{logMoney(row.discount_micro, locale)}</dd></div>
-          {row.status === 30 && <div className="flex justify-between gap-6 text-info"><dt className="text-xs leading-5">{t('logs:refundAmount')}</dt><dd className="font-medium tabular-nums">{logMoney(row.amount_micro, locale)}</dd></div>}
+          {row.status === 30 && <div className="flex justify-between gap-6 text-info-ink"><dt className="text-xs leading-5">{t('logs:refundAmount')}</dt><dd className="font-medium tabular-nums">{logMoney(row.amount_micro, locale)}</dd></div>}
         </dl>
       </DetailAmount>
       <DetailSection icon={FileText} title={t('logs:requestInfo')}>

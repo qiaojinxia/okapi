@@ -114,7 +114,7 @@ export function SetupWizard() {
                 }}
               />
             </Field>
-            <Field label={t('setup:token')} htmlFor="setup-token">
+            <Field label={t('setup:token')} htmlFor="setup-token" hint={t('setup:tokenHint')}>
               <PasswordInput id="setup-token" autoComplete="off" value={setupToken} onChange={(e) => setSetupToken(e.target.value)} />
             </Field>
             {error && <Alert tone="destructive">{error}</Alert>}

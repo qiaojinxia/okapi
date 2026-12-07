@@ -106,7 +106,7 @@ export function ProxyList() {
   const remove = useMutation({
     mutationFn: (id: number) => apiFetch(`/admin/proxies/${id}`, { method: 'DELETE' }),
     onSuccess: () => {
-      toast.success(t('common:success'))
+      toast.success(t('common:deleted'))
       invalidate()
     },
     onError: (err) => toast.error(describeError(err)),
@@ -151,7 +151,7 @@ export function ProxyList() {
                         <button
                           type="button"
                           onClick={() => setDrawer({ proxy: p })}
-                          className="cursor-pointer truncate rounded-sm text-left font-medium outline-none transition-[color,background-color,border-color] hover:text-primary hover:underline hover:underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
+                          className="cursor-pointer truncate rounded-sm text-left font-medium outline-none transition-[color,background-color,border-color] hover:text-primary-ink hover:underline hover:underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
                           title={p.name}
                         >
                           {p.name}
@@ -196,7 +196,7 @@ export function ProxyList() {
                           )}
                         </span>
                         {p.last_error && !p.cooling && (
-                          <span className="truncate text-destructive" title={failureText(t, p.last_error)}>
+                          <span className="truncate text-destructive-ink" title={failureText(t, p.last_error)}>
                             {t('admin:proxyLastProbeFailed')}
                           </span>
                         )}
@@ -246,6 +246,13 @@ export function ProxyList() {
                         <IconButton
                           icon={Trash2}
                           label={t('common:delete')}
+                          tooltip={
+                            p.is_default
+                              ? t('admin:proxyCannotDeleteDefault')
+                              : used
+                                ? t('admin:proxyCannotDeleteInUse')
+                                : undefined
+                          }
                           variant="destructive"
                           disabled={used}
                           onClick={() =>

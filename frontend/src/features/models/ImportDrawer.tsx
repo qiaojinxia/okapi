@@ -72,7 +72,7 @@ export function ImportDrawer({ onClose, onDone }: { onClose: () => void; onDone:
           <Textarea
             id="import"
             rows={16}
-            className="font-mono text-xs"
+            className="font-mono text-base md:text-xs"
             value={json}
             placeholder={t('admin:importPlaceholder')}
             onChange={(e) => setJson(e.target.value)}

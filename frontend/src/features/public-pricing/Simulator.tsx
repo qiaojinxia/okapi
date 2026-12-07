@@ -16,8 +16,11 @@ export function Simulator({ model, groupFactor }: { model: PricingModel; groupFa
       ['cached', t('pricing:simCached')], ['cacheWrite', t('pricing:simCacheWrite')],
       ...(ttl ? [['cache_write_5m', t('logs:cacheWrite5m')], ['cache_write_1h', t('logs:cacheWrite1h')]] as const : [])] as const
   const values = Object.fromEntries(Object.entries(form).map(([key, value]) => [key, nonnegative(value)]))
-  const invalid = fields.some(([key]) => values[key] === null || !Number.isSafeInteger(values[key]))
-    || (model.mode === 'ratio' && values.cached! + values.cacheWrite! + (ttl ? values.cache_write_5m! + values.cache_write_1h! : 0) > values.prompt!)
+  const fieldInvalid = (key: string) => values[key] === null || !Number.isSafeInteger(values[key])
+  const anyFieldInvalid = fields.some(([key]) => fieldInvalid(key))
+  const cacheOverflow = !anyFieldInvalid && model.mode === 'ratio'
+    && values.cached! + values.cacheWrite! + (ttl ? values.cache_write_5m! + values.cache_write_1h! : 0) > values.prompt!
+  const invalid = anyFieldInvalid || cacheOverflow
   let estimate: number | null = null
   if (!invalid) {
     if (model.mode === 'per_call') {
@@ -41,13 +44,19 @@ export function Simulator({ model, groupFactor }: { model: PricingModel; groupFa
     <p className="mt-1 text-xs leading-5 text-muted-foreground">{t('catalog:simContext')}</p>
     {ttl && <p className="mt-1 text-xs leading-5 text-muted-foreground">{t('catalog:modelMeta.simTtlHint')}</p>}
     <div className="mt-4 grid grid-cols-2 gap-3">
-      {fields.map(([key, label]) => <div key={key} className="flex flex-col gap-1.5">
-        <Label htmlFor={`sim-${key}`}>{label}</Label>
-        <Input id={`sim-${key}`} type="number" min={0} step={1} inputMode="numeric" value={form[key]}
-          onChange={(e) => setForm((old) => ({ ...old, [key]: e.target.value }))} />
-      </div>)}
+      {fields.map(([key, label]) => {
+        const isCacheKey = key === 'cached' || key === 'cacheWrite' || key === 'cache_write_5m' || key === 'cache_write_1h'
+        const isInvalid = fieldInvalid(key) || (cacheOverflow && (key === 'prompt' || isCacheKey))
+        return <div key={key} className="flex flex-col gap-1.5">
+          <Label htmlFor={`sim-${key}`}>{label}</Label>
+          <Input id={`sim-${key}`} type="number" min={0} step={1} inputMode="numeric" value={form[key]}
+            aria-invalid={isInvalid || undefined}
+            aria-describedby={invalid ? 'sim-error' : undefined}
+            onChange={(e) => setForm((old) => ({ ...old, [key]: e.target.value }))} />
+        </div>
+      })}
     </div>
-    {invalid && <p role="alert" className="mt-3 text-xs text-destructive">{t('catalog:simInvalid')}</p>}
+    {invalid && <p id="sim-error" role="alert" className="mt-3 text-xs text-destructive-ink">{t(cacheOverflow ? 'catalog:simCacheOverflow' : 'catalog:simInvalid')}</p>}
     <div className="mt-4 flex items-baseline justify-between gap-2 border-t border-border pt-3" aria-live="polite">
       <span className="text-xs text-muted-foreground">{t('pricing:simResult')}</span>
       <strong className="text-xl tracking-tight">{formatUnitPrice(estimate, i18n.language)}</strong>

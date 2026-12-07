@@ -65,7 +65,7 @@ export function SubscriptionSection({ userId, onDone }: { userId: number; onDone
   const cancel = useMutation({
     mutationFn: () => apiFetch(`/admin/users/${userId}/subscription`, { method: 'DELETE' }),
     onSuccess: () => {
-      toast.success(t('common:success'))
+      toast.success(t('common:deleted'))
       refresh()
     },
     onError: (err) => toast.error(describeError(err)),

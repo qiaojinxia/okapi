@@ -150,7 +150,7 @@ export function ProxyDrawer({
             />
             <Input
               id="px-url"
-              className="font-mono text-sm"
+              className="font-mono text-base md:text-sm"
               type="text"
               autoComplete="off"
               spellCheck={false}

@@ -151,7 +151,7 @@ export function RouteDiagnosisDrawer({ onClose }: { onClose: () => void }) {
           <Button variant="ghost" onClick={onClose}>
             {t('common:close')}
           </Button>
-          <Button disabled={model.trim() === '' || run.isPending} onClick={() => run.mutate()}>
+          <Button loading={run.isPending} disabled={model.trim() === '' || run.isPending} onClick={() => run.mutate()}>
             {t('admin:diagRun')}
           </Button>
         </>
@@ -173,7 +173,7 @@ export function RouteDiagnosisDrawer({ onClose }: { onClose: () => void }) {
           <ModelInput
             id="diag-model"
             disabled={run.isPending}
-            inputClassName="font-mono text-sm"
+            inputClassName="font-mono text-base md:text-sm"
             value={model}
             placeholder="gpt-4o"
             onChange={(value) => { setModel(value); setReport(null) }}
@@ -231,19 +231,25 @@ export function RouteDiagnosisDrawer({ onClose }: { onClose: () => void }) {
       {report !== null && (
         <>
           <FieldGroup title={t('admin:diagVerdict')}>
-            <code className="text-xs">{report.endpoint}</code>
-            <div className="flex flex-wrap items-center gap-2">
-              <Badge variant={report.verdict === 'ok' ? 'success' : 'destructive'} dot>
-                {t(VERDICT_LABEL[report.verdict] ?? 'admin:diagVerdictNoAvailable')}
-              </Badge>
-              <span className="text-sm font-medium text-muted-foreground tabular-nums">
-                {t('admin:diagCandidates', { n: report.candidates })}
-              </span>
+            <div className={report.verdict === 'ok'
+              ? 'flex flex-col gap-2 rounded-lg border border-success-subtle-border bg-success-subtle p-3'
+              : 'flex flex-col gap-2 rounded-lg border border-destructive-subtle-border bg-destructive-subtle p-3'}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge variant={report.verdict === 'ok' ? 'success' : 'destructive'} dot>
+                    {t(VERDICT_LABEL[report.verdict] ?? 'admin:diagVerdictNoAvailable')}
+                  </Badge>
+                  <span className="text-sm font-medium text-foreground tabular-nums">
+                    {t('admin:diagCandidates', { n: report.candidates })}
+                  </span>
+                </div>
+                <code className="font-mono text-xs text-muted-foreground">{report.endpoint}</code>
+              </div>
+              <p className="text-xs text-muted-foreground">{t('admin:diagStaticHint')}</p>
+              {report.verdict === 'unsupported_endpoint' && <p className="text-xs font-medium text-destructive-ink" role="alert">
+                {t('admin:diagAvailableEndpoints', { endpoints: report.available_endpoints.join(', ') })}
+              </p>}
             </div>
-            <p className="text-xs text-muted-foreground">{t('admin:diagStaticHint')}</p>
-            {report.verdict === 'unsupported_endpoint' && <p className="text-sm" role="alert">
-              {t('admin:diagAvailableEndpoints', { endpoints: report.available_endpoints.join(', ') })}
-            </p>}
           </FieldGroup>
 
           <FieldGroup title={t('admin:diagModelHop')}>
@@ -292,9 +298,9 @@ export function RouteDiagnosisDrawer({ onClose }: { onClose: () => void }) {
                     key={ch.channel_id}
                     className={
                       ch.excluded !== null
-                        ? 'rounded-lg border border-destructive/25 bg-card p-3 shadow-xs'
+                        ? 'rounded-lg border border-destructive-subtle-border bg-card p-3 shadow-xs'
                         : ch.via_fallback
-                          ? 'rounded-lg border border-warning/30 bg-card p-3 shadow-xs'
+                          ? 'rounded-lg border border-warning-subtle-border bg-card p-3 shadow-xs'
                           : 'rounded-lg border border-border/85 bg-card p-3 shadow-xs'
                     }
                   >

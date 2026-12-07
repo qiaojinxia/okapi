@@ -62,9 +62,9 @@ export function ConnectionSection({
     <Input id="d-base" value={form.api_base} placeholder={defaultBase ?? apiBasePlaceholder(form.provider, account.descriptor)} required={endpointRequired}
       onChange={(e) => setForm((f) => ({ ...f, api_base: e.target.value }))} />
     {needsVersionSegment(form.provider, form.api_base, account.descriptor) && (
-      <p role="note" className="text-xs text-warning">{t('admin:apiBaseVersionHint', { example: apiBasePlaceholder(form.provider, account.descriptor) })}</p>
+      <p role="note" className="text-xs text-warning-ink">{t('admin:apiBaseVersionHint', { example: apiBasePlaceholder(form.provider, account.descriptor) })}</p>
     )}
-    {/^http:\/\//i.test(form.api_base.trim()) && <p role="note" className="text-xs text-warning">{t('admin:apiBaseHttpWarning')}</p>}
+    {/^http:\/\//i.test(form.api_base.trim()) && <p role="note" className="text-xs text-warning-ink">{t('admin:apiBaseHttpWarning')}</p>}
     {formSpec.apiBaseHintKey && <p className="text-xs text-muted-foreground">{t(formSpec.apiBaseHintKey)}</p>}
   </div>
   return (
@@ -89,7 +89,7 @@ export function ConnectionSection({
                     className={cn(
                       'flex min-w-0 cursor-pointer items-center gap-2 rounded-xl border px-2.5 py-2 text-left transition-[background-color,border-color,color,box-shadow] duration-150 outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70',
                       active
-                        ? 'border-primary/50 bg-primary/[0.06] shadow-xs ring-1 ring-inset ring-primary/15'
+                        ? 'border-primary/50 bg-primary-subtle shadow-xs ring-1 ring-inset ring-primary-soft-border'
                         : 'border-border/80 bg-card hover:border-muted-foreground/35 hover:bg-muted/30',
                     )}
                   >

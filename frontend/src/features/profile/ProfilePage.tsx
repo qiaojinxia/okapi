@@ -186,7 +186,7 @@ function DayDetails({ day }: { day: ActivityDay }) {
           </Tr></THead>
           <TBody>{[...day.models].sort((a, b) => (b.prompt_tokens + b.completion_tokens) - (a.prompt_tokens + a.completion_tokens)).map((model) => (
             <Tr key={model.model}>
-              <Td className="max-w-64 break-all font-medium">{model.model}</Td>
+              <Td className="max-w-64 break-all font-mono text-xs font-medium">{model.model}</Td>
               <Td numeric>{count(model.prompt_tokens + model.completion_tokens)}</Td>
               <Td numeric>{count(model.requests)}</Td>
               <Td numeric>{formatMoney(model.amount_micro, i18n.language)}</Td>

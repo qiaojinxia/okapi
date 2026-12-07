@@ -43,7 +43,7 @@ export function PrivacyCard() {
         body: { key: 'record_ip_log', value: next },
       }),
     onSuccess: () => {
-      toast.success(t('common:success'))
+      toast.success(t('common:saved'))
       void invalidateSetting(queryClient, 'record_ip_log')
     },
     onError: (err) => toast.error(describeError(err)),

@@ -62,7 +62,7 @@ export function PlansPage() {
     mutationFn: (code: string) =>
       apiFetch(`/admin/plans/${encodeURIComponent(code)}`, { method: 'DELETE' }),
     onSuccess: () => {
-      toast.success(t('common:success'))
+      toast.success(t('common:deleted'))
       invalidate()
     },
     onError: (err) => toast.error(describeError(err)),
@@ -119,7 +119,7 @@ export function PlansPage() {
                 <Td className="font-mono text-xs font-medium">
                   <button
                     type="button"
-                    className="cursor-pointer text-left hover:text-primary hover:underline"
+                    className="cursor-pointer rounded-sm text-left outline-none hover:text-primary-ink hover:underline hover:underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
                     onClick={() => setDrawer(p)}
                   >
                     {p.plan_code}
@@ -160,7 +160,7 @@ export function PlansPage() {
                 </Td>
                 <Td>
                   {p.group_code ? (
-                    <Link to="/admin/groups" className="font-mono text-xs text-primary hover:underline">
+                    <Link to="/admin/groups" className="rounded-sm font-mono text-xs text-primary-ink outline-none hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">
                       {p.group_code}
                     </Link>
                   ) : (
@@ -170,7 +170,7 @@ export function PlansPage() {
                 <Td numeric>{p.kind === 1 ? p.duration_days : p.balance_valid_days ?? '—'}</Td>
                 <Td numeric>
                   {p.code_count > 0 ? (
-                    <Link to="/admin/codes" className="tabular-nums text-primary hover:underline">
+                    <Link to="/admin/codes" className="rounded-sm tabular-nums text-primary-ink outline-none hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">
                       {p.code_count}
                     </Link>
                   ) : (
@@ -214,7 +214,7 @@ export function PlansPage() {
           initial={drawer === 'create' ? undefined : drawer}
           onClose={() => setDrawer(null)}
           onDone={() => {
-            toast.success(t('common:success'))
+            toast.success(t('common:saved'))
             invalidate()
           }}
         />

@@ -51,7 +51,7 @@ export function ContentFilterSandbox({
           id="content-filter-test-input"
           aria-label={t('admin:contentFilterTestTitle')}
           rows={4}
-          className="font-sans text-sm"
+          className="font-sans text-base md:text-sm"
           value={sampleText}
           placeholder={t('admin:contentFilterTestPlaceholder')}
           onChange={(e) => setSampleText(e.target.value)}

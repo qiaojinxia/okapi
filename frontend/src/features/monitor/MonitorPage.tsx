@@ -4,6 +4,7 @@ import { Activity, Cpu, Gauge, HardDrive, MemoryStick, Network, RotateCw, Scroll
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { PageHeader } from '@/components/ui/page'
 import { SearchInput } from '@/components/ui/search-input'
@@ -188,7 +189,7 @@ function UsageSub({ text, percent }: { text: string; percent: number | null | un
           <span className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted" role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(clamped)} aria-label={t('monitor:usage')}>
             <span className={cn('block h-full rounded-full', toneBg(tone))} style={{ width: `${clamped}%` }} />
           </span>
-          <span className={cn('shrink-0 text-[11px]', tone === 'bad' ? 'text-destructive' : tone === 'warn' ? 'text-warning' : 'text-muted-foreground')}>{t(`monitor:tone_${tone}`)}</span>
+          <span className={cn('shrink-0 text-[11px]', tone === 'bad' ? 'text-destructive-ink' : tone === 'warn' ? 'text-warning-ink' : 'text-muted-foreground')}>{t(`monitor:tone_${tone}`)}</span>
         </span>
       )}
     </span>
@@ -417,19 +418,33 @@ function LogsTab({ interval }: { interval: number | false }) {
     queryFn: () => apiFetch<LogsResp>(`/admin/monitor/logs?limit=500${level === 'error' ? '&level=error' : ''}${term ? `&q=${encodeURIComponent(term)}` : ''}`),
     refetchInterval: interval,
   })
+  const hasFilter = level !== 'all' || search.trim() !== ''
+  const clearLogsFilter = () => {
+    setLevel('all')
+    setSearch('')
+    setTerm('')
+  }
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
         <Segmented size="sm" ariaLabel={t('monitor:logLevel')} value={level} onChange={setLevel}
           options={[{ value: 'all', label: t('monitor:levelAll') }, { value: 'error', label: t('monitor:levelError') }]} />
         <SearchInput className="w-full sm:w-72" value={search} onChange={setSearch} placeholder={t('monitor:logSearch')} aria-label={t('monitor:logSearch')} />
+        {hasFilter && (
+          <Button size="sm" variant="ghost" onClick={clearLogsFilter}>{t('common:clearFilters')}</Button>
+        )}
         {q.data && <span className="text-xs text-muted-foreground sm:ml-auto">{t('monitor:logSummary', { total: q.data.total, errors: q.data.errors })}</span>}
       </div>
-      {q.data?.source === 'local' && <p role="status" className="text-xs text-warning">{t('monitor:logLocalOnly')}</p>}
+      {q.data?.source === 'local' && <p role="status" className="text-xs text-warning-ink">{t('monitor:logLocalOnly')}</p>}
       {q.isPending ? <LoadingState />
         : q.isError ? <ErrorState message={describeError(q.error)} onRetry={() => void q.refetch()} />
-          : q.data.data.length === 0 ? <EmptyState title={t('monitor:noLogs')} hint={t('monitor:noLogsHint')} />
-            : (
+          : q.data.data.length === 0 ? (
+            <EmptyState
+              title={t('monitor:noLogs')}
+              hint={t('monitor:noLogsHint')}
+              action={hasFilter ? <Button size="sm" variant="outline" onClick={clearLogsFilter}>{t('common:clearFilters')}</Button> : undefined}
+            />
+          ) : (
               <Table dense stickyHeader wrapperClassName="max-h-[70dvh]" aria-label={t('monitor:tabLogs')}>
                 <THead><Tr><Th className="w-36">{t('monitor:logTime')}</Th><Th className="w-20">{t('monitor:logLevel')}</Th><Th className="w-40">{t('monitor:logSource')}</Th><Th>{t('monitor:logMessage')}</Th></Tr></THead>
                 <TBody>

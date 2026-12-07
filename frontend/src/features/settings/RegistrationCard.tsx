@@ -164,7 +164,7 @@ export function RegistrationCard() {
         />
       </div>
       <p id={`${id}-hint`} className="text-xs leading-5 text-muted-foreground">{hint}</p>
-      {error && <p id={`${id}-error`} aria-live="polite" className="text-xs leading-5 text-destructive">{error}</p>}
+      {error && <p id={`${id}-error`} aria-live="polite" className="text-xs leading-5 text-destructive-ink">{error}</p>}
     </Field>
   }
 
@@ -206,7 +206,7 @@ export function RegistrationCard() {
                       aria-label={t('admin:regDomain')}
                       aria-describedby="reg-domain-hint"
                       rows={3}
-                      className="resize-y font-mono text-xs"
+                      className="resize-y font-mono text-base md:text-xs"
                       value={domains}
                       onChange={(event) => setDraft({ policy: form, amounts, domains: event.target.value })}
                       placeholder={t('admin:regDomainPlaceholder')}

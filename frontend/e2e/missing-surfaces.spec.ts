@@ -196,7 +196,7 @@ test('令牌管理：检索条件进 URL；停用 / 启用 PATCH status；删除
   await expect.poll(() => calls).toEqual([
     { path: '/admin/keys/9', method: 'PATCH', body: { status: 2 } },
   ])
-  await expect(page.getByRole('status').filter({ hasText: '操作成功' })).toBeVisible()
+  await expect(page.getByRole('status').filter({ hasText: '已保存' })).toBeVisible()
   await page.getByRole('status').getByRole('button', { name: '关闭', exact: true }).click()
   await page.getByRole('button', { name: '启用', exact: true }).click()
   await expect.poll(() => calls[1]).toEqual({
@@ -1109,7 +1109,7 @@ test('管理端日志：过滤进 URL 与查询串；7 天改 hours；展开 req
     }
     return route.fulfill({ json: { data: [] } })
   })
-  await page.getByRole('button', { name: '清空筛选' }).click()
+  await page.getByRole('button', { name: '清空筛选' }).first().click()
   await page.getByRole('button', { name: '搜索', exact: true }).click()
   await expect(page.getByText('当前窗口与过滤条件下没有日志。放宽时间窗或清空过滤再试。')).toBeVisible()
   await expect(page.getByRole('button', { name: '导出本页 CSV' })).toBeDisabled()
@@ -1252,10 +1252,10 @@ test('注册：关闭不摆表单；邀请制必填 aff；URL aff 不手填；�
   )
 
   await page.goto('/')
-  await expect(page.getByRole('button', { name: '使用 github 登录' })).toBeVisible()
-  await expect(page.getByRole('button', { name: '使用 linuxdo 登录' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '使用 GitHub 登录' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '使用 Linux DO 登录' })).toBeVisible()
   const oauthNav = page.waitForRequest((r) => r.isNavigationRequest() && new URL(r.url()).pathname.endsWith('/auth/oauth/github'))
-  await page.getByRole('button', { name: '使用 github 登录' }).click()
+  await page.getByRole('button', { name: '使用 GitHub 登录' }).click()
   const oauthReq = await oauthNav
   expect(new URL(oauthReq.url()).pathname).toBe('/auth/oauth/github')
 
@@ -1412,7 +1412,7 @@ test('门户日志：范围/模型/失败进查询；展开账单快照；分页
 
   page1 = { scope: 'key', data: [], next_before: null }
   await page.getByRole('button', { name: '本密钥' }).click()
-  await expect(page.getByText('当前范围和时段内还没有调用。发起请求后，等待用量入库即可查看。')).toBeVisible()
+  await expect(page.getByText('当前筛选条件下没有日志，可清除筛选或放宽时间范围。')).toBeVisible()
   await expect(page.getByRole('button', { name: '导出本页 CSV' })).toBeDisabled()
 
   await page.route('**/api/me/logs?*', (route) => {
@@ -2555,7 +2555,7 @@ test('模型定价：仅看未定价进 URL 与查询；搜索 q 一并带上', 
   await page.locator('#m-search').fill('nope')
   await page.getByRole('button', { name: '搜索', exact: true }).click()
   await expect(page.getByText('没有匹配的结果')).toBeVisible()
-  await page.getByRole('button', { name: '清空筛选' }).click()
+  await page.getByRole('button', { name: '清空筛选' }).first().click()
   await expect(page).not.toHaveURL(/q=/)
   await expect(page.getByText('o1')).toBeVisible()
 
@@ -3061,7 +3061,7 @@ test('用量分析拆分：by/limit 进查询；日志链 hours=天数×24；聚
   const flat = page.getByRole('row').filter({ hasText: 'flat-m' })
   await expect(flat.getByText('—')).toBeVisible()
   await expect(flat.getByText(/-US\$0\.10/).or(flat.getByText(/-\$0\.10/))).toBeVisible()
-  await expect(flat.locator('.text-destructive').filter({ hasText: /0\.10/ })).toBeVisible()
+  await expect(flat.locator('.text-destructive-ink').filter({ hasText: /0\.10/ })).toBeVisible()
 
   await page.getByRole('button', { name: '查看这一行的调用明细' }).first().click()
   await expect(page).toHaveURL(/\/admin\/logs/)
@@ -3339,7 +3339,7 @@ test('用户列表：搜索 q 进 URL 与查询；空结果；停用态', async 
   await page.getByRole('button', { name: '搜索', exact: true }).click()
   await expect(page.getByText('没有匹配的结果')).toBeVisible()
 
-  await page.getByRole('button', { name: '清空筛选' }).click()
+  await page.getByRole('button', { name: '清空筛选' }).first().click()
   await expect(page).not.toHaveURL(/q=/)
   await expect(page.getByText('共 2 人')).toBeVisible()
 

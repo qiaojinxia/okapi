@@ -213,7 +213,7 @@ export function GenerateDrawer({ onClose, onDone }: { onClose: () => void; onDon
           <Textarea
             readOnly
             rows={14}
-            className="font-mono text-xs"
+            className="font-mono text-base md:text-xs"
             value={result.codes.join('\n')}
           />
         </FieldGroup>

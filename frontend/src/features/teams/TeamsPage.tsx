@@ -47,7 +47,7 @@ export function TeamsPage() {
         body: { name: name.trim() },
       }),
     onSuccess: () => {
-      toast.success(t('common:success'))
+      toast.success(t('team:created'))
       setName('')
       setCreating(false)
       void queryClient.invalidateQueries({ queryKey: qk.myTeams })
@@ -113,7 +113,7 @@ export function TeamsPage() {
           }}
         >
           <Field label={t('team:name')} htmlFor="tname">
-            <Input id="tname" value={name} onChange={(e) => setName(e.target.value)} />
+            <Input id="tname" autoFocus value={name} onChange={(e) => setName(e.target.value)} />
           </Field>
         </form>
       </Drawer>

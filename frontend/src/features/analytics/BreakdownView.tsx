@@ -62,7 +62,7 @@ function MarginCell({ row, locale }: { row: BreakdownRow; locale: string }) {
   return (
     <Td numeric>
       <div className="flex flex-col items-end leading-tight">
-        <span className={cn('font-medium tabular-nums', margin != null && margin < 0 && 'text-destructive')}>
+        <span className={cn('font-medium tabular-nums', margin != null && margin < 0 && 'text-destructive-ink')}>
           {margin == null ? '—' : formatMoney(margin, locale)}
         </span>
         <span className="mt-0.5 text-[11px] text-muted-foreground tabular-nums">
@@ -81,7 +81,7 @@ function RankChange({ row }: { row: BreakdownRow }) {
   const d = row.previous_rank - row.rank
   if (d === 0) return <span className="text-[10px] text-muted-foreground/65">—</span>
   return (
-    <span className={cn('text-[10px] font-medium tabular-nums', d > 0 ? 'text-success' : 'text-destructive')}>
+    <span className={cn('text-[10px] font-medium tabular-nums', d > 0 ? 'text-success-ink' : 'text-destructive-ink')}>
       {d > 0 ? `▲${d}` : `▼${-d}`}
     </span>
   )
@@ -283,7 +283,7 @@ export function BreakdownView({ tabs, search }: { tabs?: React.ReactNode; search
           {/* 保留完整 12 维度的原生 select（与自动化及键盘导航兼容）：选主维度时收成「更多维度 ▾」避免文案重复 */}
           <div
             className={cn(
-              'relative inline-flex h-8 items-center gap-1 rounded-lg border px-2.5 text-xs transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-primary/40',
+              'relative inline-flex h-8 items-center gap-1 rounded-lg border px-2.5 text-xs transition-[color,background-color,border-color] has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-primary/40',
               isPrimaryDim
                 ? 'border-border/80 bg-card text-muted-foreground hover:border-muted-foreground/40 hover:text-foreground'
                 : 'border-primary-subtle-border bg-primary-soft font-medium text-primary-ink',
@@ -435,7 +435,7 @@ export function BreakdownView({ tabs, search }: { tabs?: React.ReactNode; search
                   key={row.key}
                   onMouseEnter={() => { if (segColor) setHoveredKey(row.key) }}
                   onMouseLeave={() => { if (hoveredKey === row.key) setHoveredKey(null) }}
-                  className={cn(highlighted && 'bg-primary/[0.05] dark:bg-primary/[0.09]')}
+                  className={cn(highlighted && 'bg-primary-subtle dark:bg-primary-soft')}
                 >
                   <Td className="pl-4 sm:pl-5">
                     <div className="flex flex-col items-start gap-0.5 leading-tight">
@@ -548,9 +548,9 @@ export function BreakdownView({ tabs, search }: { tabs?: React.ReactNode; search
                         className={cn(
                           'text-[11px] tabular-nums',
                           row.error_rate_bp >= BAD_BP
-                            ? 'font-medium text-destructive'
+                            ? 'font-medium text-destructive-ink'
                             : row.error_rate_bp >= WARN_BP
-                              ? 'font-medium text-warning'
+                              ? 'font-medium text-warning-ink'
                               : 'text-muted-foreground',
                         )}
                       >

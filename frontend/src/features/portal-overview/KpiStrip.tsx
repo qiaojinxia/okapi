@@ -24,7 +24,7 @@ export interface KpiCell {
 }
 
 const PILL = { default: 'bg-muted text-foreground/80', warn: 'bg-warning-soft text-warning-ink', bad: 'bg-destructive-soft text-destructive-ink' } as const
-const VALUE = { default: '', warn: 'text-warning', bad: 'text-destructive' } as const
+const VALUE = { default: '', warn: 'text-warning-ink', bad: 'text-destructive-ink' } as const
 
 /// 总览的数字条：Tokens / 请求数 / 消费 / 账户余额。
 /// 数据没回来时每格给同尺寸骨架，数据回来页面不跳。

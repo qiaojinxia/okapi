@@ -107,10 +107,10 @@ export function ChannelsPage() {
               'inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-[11px] font-medium whitespace-nowrap tabular-nums ring-1 ring-inset outline-none transition-[color,background-color,border-color] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70',
               page.focusingIssues
                 ? 'bg-warning-soft text-warning-ink ring-warning-soft-border'
-                : 'bg-card text-muted-foreground ring-border/80 hover:border-warning-subtle-border hover:text-foreground',
+                : 'bg-card text-muted-foreground ring-border/80 hover:ring-warning-subtle-border hover:text-foreground',
             )}
           >
-            <AlertTriangle aria-hidden className={cn('h-3 w-3', page.focusingIssues ? 'text-warning-ink' : 'text-warning')} />
+            <AlertTriangle aria-hidden className="h-3 w-3 text-warning-ink" />
             <span>{t('admin:channelAttentionOnly')}</span>
             <span
               className={cn(

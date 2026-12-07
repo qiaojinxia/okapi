@@ -365,14 +365,14 @@ function CurrentSubscription({
           </div>
           <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-muted-foreground">
             <span>{t('portal:subExpiresAt', { at: fmt(sub.expires_at) })}</span>
-            {sub.pool_until_unix === 0 && <span className="text-warning">{t('portal:subPoolGap')}</span>}
+            {sub.pool_until_unix === 0 && <span className="text-warning-ink">{t('portal:subPoolGap')}</span>}
           </div>
         </CardContent>
       )}
       {data.history.some((h) => h.status !== 1) && (
         <CardContent className="pt-0">
           <details>
-            <summary className="cursor-pointer text-xs text-muted-foreground">{t('portal:subHistory')}</summary>
+            <summary className="inline-flex min-h-8 cursor-pointer items-center rounded-sm text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">{t('portal:subHistory')}</summary>
             <Table className="mt-2">
               <THead>
                 <Tr>
@@ -475,7 +475,7 @@ function PlanCard({
       : t(`portal:planPerPeriod_${plan.period}`, { amount: formatMoney(plan.quota_micro, locale) })
 
   return (
-    <Card className={cn('flex min-w-0 flex-col', isCurrent && 'border-primary/50 ring-1 ring-primary/20')}>
+    <Card className={cn('flex min-w-0 flex-col', isCurrent && 'border-primary-subtle-border ring-1 ring-primary-soft-border')}>
       <CardHeader>
         <div className="flex items-start justify-between gap-2">
           <CardTitle>{plan.display_name}</CardTitle>

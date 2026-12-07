@@ -45,7 +45,7 @@ export function GroupsPage() {
       apiFetch<{ requires_publish?: boolean }>(`/admin/groups/${encodeURIComponent(code)}`, { method: 'DELETE' }),
     onSuccess: (r) => {
       if (r.requires_publish) toast.warning(t('admin:requiresPublish'))
-      else toast.success(t('common:success'))
+      else toast.success(t('common:deleted'))
       invalidate()
     },
     onError: (err) => toast.error(describeError(err)),
@@ -123,7 +123,7 @@ export function GroupsPage() {
                       <button
                         type="button"
                         onClick={() => setDrawer({ group: g })}
-                        className="max-w-full cursor-pointer truncate rounded-sm text-left font-mono font-medium outline-none transition-[color,background-color,border-color] hover:text-primary hover:underline hover:underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
+                        className="max-w-full cursor-pointer truncate rounded-sm text-left font-mono font-medium outline-none transition-[color,background-color,border-color] hover:text-primary-ink hover:underline hover:underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
                         title={g.group_code}
                       >
                         {g.group_code}
@@ -157,7 +157,7 @@ export function GroupsPage() {
                   </Td>
                   <Td numeric>
                     {g.user_count > 0 ? (
-                      <Link to="/admin/users" className="tabular-nums text-primary hover:underline">
+                      <Link to="/admin/users" className="rounded-sm tabular-nums text-primary-ink outline-none hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">
                         {g.user_count}
                       </Link>
                     ) : (
@@ -167,7 +167,7 @@ export function GroupsPage() {
                   <Td title={g.pool_code}>
                     <Link
                       to="/admin/pools"
-                      className="inline-flex max-w-full items-center truncate rounded bg-muted/85 px-1.5 py-0.5 font-mono text-[11px] font-medium text-muted-foreground ring-1 ring-inset ring-border/65 transition-[color,border-color] hover:border-primary/40 hover:text-primary"
+                      className="inline-flex max-w-full items-center truncate rounded bg-muted/85 px-1.5 py-0.5 font-mono text-[11px] font-medium text-muted-foreground ring-1 ring-inset ring-border/65 outline-none transition-[color,border-color] hover:border-primary/40 hover:text-primary-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
                     >
                       {g.pool_code}
                     </Link>
@@ -175,11 +175,11 @@ export function GroupsPage() {
                   <Td numeric>
                     {/* 池里零渠道 = 这个分组的用户什么都打不到，与"未定价"同类的配了一半 */}
                     {g.channel_count === 0 ? (
-                      <Link to="/admin/channels" className="inline-flex">
+                      <Link to="/admin/channels" className="inline-flex rounded-full outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">
                         <Badge variant="destructive" className="hover:opacity-90">{t('admin:poolNoChannel')}</Badge>
                       </Link>
                     ) : (
-                      <Link to="/admin/channels" className="tabular-nums hover:text-primary hover:underline">
+                      <Link to="/admin/channels" className="rounded-sm tabular-nums outline-none hover:text-primary-ink hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">
                         {g.channel_count}
                       </Link>
                     )}
@@ -198,6 +198,7 @@ export function GroupsPage() {
                         <IconButton
                           icon={Trash2}
                           label={t('common:delete')}
+                          tooltip={g.is_default ? t('admin:groupCannotDeleteDefault') : undefined}
                           variant="destructive"
                           disabled={g.is_default}
                           onClick={() =>

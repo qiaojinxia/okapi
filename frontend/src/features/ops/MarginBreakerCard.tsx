@@ -157,6 +157,13 @@ export function MarginBreakerCard() {
     return <Badge variant="destructive">{t('admin:marginBreakerStateBlocked')}</Badge>
   }
 
+  const fieldInvalid = (id: keyof Omit<Draft, 'enabled'>) => {
+    if (!form) return false
+    if (id === 'threshold_pct') return percentToBp(form[id]) === null
+    if (id === 'min_cost_usd') return scaledInteger(form[id], 6) === null
+    return scaledInteger(form[id], 0) === null
+  }
+
   const numberField = (id: keyof Omit<Draft, 'enabled'>, label: string, hint?: string) => (
     <div className="flex min-w-0 flex-col gap-1.5">
       <Label htmlFor={`mb-${id}`}>{label}</Label>
@@ -166,6 +173,7 @@ export function MarginBreakerCard() {
         inputMode="decimal"
         value={form?.[id] ?? ''}
         disabled={!canConfigure || form === null}
+        aria-invalid={fieldInvalid(id) || undefined}
         onChange={(e) => patch({ [id]: e.target.value })}
       />
       {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
@@ -203,9 +211,15 @@ export function MarginBreakerCard() {
               {numberField('cooldown_min', t('admin:marginBreakerCooldown'))}
               {numberField('lift_hours', t('admin:marginBreakerLift'))}
             </div>
+            {draft !== null && parsed === null && (
+              <p role="alert" className="text-xs text-destructive-ink">
+                {t('admin:marginBreakerInvalid')}
+              </p>
+            )}
             {canConfigure && (
               <Button
                 className="self-start"
+                loading={save.isPending}
                 disabled={draft === null || parsed === null || save.isPending}
                 onClick={() => parsed && save.mutate(parsed)}
               >
@@ -255,14 +269,24 @@ export function MarginBreakerCard() {
                     })}
                   </Td>
                   {/* 负毛利标红：这一列就是"为什么被摘掉"的答案 */}
-                  <Td numeric className={r.margin_bp < 0 ? 'text-destructive tabular-nums' : 'tabular-nums'}>
+                  <Td numeric className={r.margin_bp < 0 ? 'text-destructive-ink tabular-nums' : 'tabular-nums'}>
                     {formatBp(r.margin_bp, locale)}
                   </Td>
                   <Td className="whitespace-nowrap text-xs">{dayjs.unix(r.until).format('MM-DD HH:mm')}</Td>
                   {canLift && (
                     <Td className="text-right">
                       {r.state === 'blocked' && r.active && (
-                        <Button size="sm" variant="outline" loading={lift.isPending} onClick={() => lift.mutate(r)}>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          loading={
+                            lift.isPending &&
+                            lift.variables?.channel_id === r.channel_id &&
+                            lift.variables?.group_code === r.group_code
+                          }
+                          disabled={lift.isPending}
+                          onClick={() => lift.mutate(r)}
+                        >
                           {t('admin:marginBreakerLiftAction')}
                         </Button>
                       )}

@@ -25,9 +25,11 @@ export function ActionGroup({ label, className, ...props }: ActionGroupProps) {
 
 interface IconButtonProps {
   icon: LucideIcon
-  /// 同时用作 tooltip 与可访问名字——图标按钮没有可见文字，
+  /// 同时用作默认 tooltip 与可访问名字——图标按钮没有可见文字，
   /// 缺了它对屏幕阅读器就是一个无名按钮。
   label: string
+  /// 可选悬浮说明（例如按钮禁用时说明原因），不改写可访问名字。
+  tooltip?: string
   onClick: () => void
   variant?: 'outline' | 'ghost' | 'destructive'
   disabled?: boolean
@@ -52,6 +54,7 @@ export const ICON_BUTTON_CLASS =
 export function IconButton({
   icon: Icon,
   label,
+  tooltip,
   onClick,
   variant = 'ghost',
   disabled = false,
@@ -60,7 +63,7 @@ export function IconButton({
   className,
 }: IconButtonProps) {
   return (
-    <Tooltip content={label}>
+    <Tooltip content={tooltip ?? label}>
       <Button
         size="icon"
         variant={variant === 'destructive' ? 'ghost' : variant}

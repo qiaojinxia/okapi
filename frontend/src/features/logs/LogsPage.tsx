@@ -97,7 +97,9 @@ export function LogsPage() {
   const view: 'logs' | 'conversations' = search.view === 'conversations' ? 'conversations' : 'logs'
   const setView = (next: 'logs' | 'conversations') =>
     void navigate({ search: (prev) => ({ ...prev, view: next === 'conversations' ? 'conversations' : undefined }), replace: true })
-  return <LogList key={`${appliedKey}:${limit}`} filter={applied} ready={usageScope.ready} limit={limit} onLimit={setLimit} view={view} onView={setView} filters={
+  const hasFilters = Boolean(applied.model || applied.errorsOnly || applied.requestId || applied.keyId || applied.range)
+  const resetFilters = () => commit({ ...applied, model: '', errorsOnly: false, requestId: '', keyId: '', range: null })
+  return <LogList key={`${appliedKey}:${limit}`} filter={applied} ready={usageScope.ready} limit={limit} onLimit={setLimit} view={view} onView={setView} onResetFilters={hasFilters ? resetFilters : undefined} filters={
     <section aria-label={t('logs:filters')} data-slot="log-filters" className="flex min-w-0 shrink-0 flex-wrap items-center gap-x-3 gap-y-2">
       <UsageScope {...usageScope} scope={applied.scope} onChange={(scope) => commit({ ...applied, scope, keyId: '' })} />
       <PublicModelSearchInput className="w-full sm:w-64" inputClassName="h-11 md:h-9" aria-label={t('pricing:model')}
@@ -121,12 +123,12 @@ export function LogsPage() {
         {(applied.requestId || applied.keyId) && <Button size="sm" variant="ghost" onClick={() => commit({ ...applied, requestId: '', keyId: '' })}>{t('logs:clearLookup')}</Button>}
         <Button className="h-11 px-3.5 md:h-9" disabled={!valid} onClick={() => commit(draft)}><Search className="size-4" />{t('common:search')}</Button>
       </div>
-      {!valid && <p id="log-lookup-error" role="alert" className="basis-full text-xs text-destructive">{t('logs:invalidLookup')}</p>}
+      {!valid && <p id="log-lookup-error" role="alert" className="basis-full text-xs text-destructive-ink">{t('logs:invalidLookup')}</p>}
     </section>
   } />
 }
 
-function LogList({ filter, ready, limit, onLimit, view, onView, filters }: { filter: Filter; ready: boolean; limit: number; onLimit: (limit: number) => void; view: 'logs' | 'conversations'; onView: (next: 'logs' | 'conversations') => void; filters: ReactNode }) {
+function LogList({ filter, ready, limit, onLimit, view, onView, onResetFilters, filters }: { filter: Filter; ready: boolean; limit: number; onLimit: (limit: number) => void; view: 'logs' | 'conversations'; onView: (next: 'logs' | 'conversations') => void; onResetFilters?: () => void; filters: ReactNode }) {
   const { t, i18n } = useTranslation(), locale = i18n.language
   const client = useQueryClient()
   const [page, setPage] = useState(0)
@@ -212,7 +214,10 @@ function LogList({ filter, ready, limit, onLimit, view, onView, filters }: { fil
     {filters}
     <LogSummary layout="strip" data={stats.data} loading={stats.isPending} error={stats.isError} onRetry={() => void stats.refetch()} />
     {q.isError && current && <Alert tone="destructive" action={<Button size="sm" variant="outline" onClick={() => q.isFetchNextPageError ? void changePage((page + 1) * limit) : refresh()}>{t('common:retry')}</Button>}>{describeError(q.error)}</Alert>}
-      {q.isError && !current ? <ErrorState message={describeError(q.error)} onRetry={() => void q.refetch()} /> : q.isPending ? <TableSkeleton dense rows={8} cols={showKey ? 8 : 7} /> : !rows.length ? <EmptyState hint={t('portal:emptyUsageHint')} /> :
+      {q.isError && !current ? <ErrorState message={describeError(q.error)} onRetry={() => void q.refetch()} /> : q.isPending ? <TableSkeleton dense rows={8} cols={showKey ? 8 : 7} /> : !rows.length ? <EmptyState
+        hint={onResetFilters ? t('logs:filteredEmptyHint') : t('portal:emptyUsageHint')}
+        action={onResetFilters ? <Button size="sm" variant="outline" onClick={onResetFilters}>{t('common:clearFilters')}</Button> : undefined}
+      /> :
         <Table dense stickyHeader scrollResetKey={`${filterKey}:${page}:${limit}`} aria-label={t('logs:title')}>
           <THead><Tr><Th className="w-6" /><Th>{t('logs:time')}</Th><Th>{t('logs:billingState')}</Th>{showKey && <Th>{t('portal:keys')}</Th>}
             <Th>{t('pricing:model')}</Th><Th className="w-px">

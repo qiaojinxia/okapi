@@ -116,7 +116,7 @@ export function NoticeCard() {
         )}
       </div>
       <p className="text-xs leading-5 text-muted-foreground">{t('admin:noticeHint')}</p>
-      {full && <p className="text-xs leading-5 text-warning">{t('admin:noticeLimit', { max: MAX_NOTICES })}</p>}
+      {full && <p className="text-xs leading-5 text-warning-ink">{t('admin:noticeLimit', { max: MAX_NOTICES })}</p>}
     </CardHeader>
     <CardContent>
       {current.isPending ? <LoadingState />
@@ -199,7 +199,7 @@ function NoticeEditor({ notice, saving, onSubmit, onClose }: {
               <Input id="notice-title" className="h-11 md:h-9" value={form.title} onChange={(event) => patch({ title: event.target.value })}
                 aria-invalid={!!titleError} aria-describedby={`notice-title-count${titleError ? ' notice-title-error' : ''}`} />
               <p id="notice-title-count" className="text-xs tabular-nums text-muted-foreground">{t('admin:noticeCharacters', { count: titleCount, max: MAX_TITLE })}</p>
-              {titleError && <p id="notice-title-error" className="text-xs text-destructive">{titleError}</p>}
+              {titleError && <p id="notice-title-error" className="text-xs text-destructive-ink">{titleError}</p>}
             </Field>
             <Field label={t('admin:noticeField_level')} htmlFor="notice-level">
               <Select id="notice-level" className="[&>select]:h-11 md:[&>select]:h-9" value={form.level} onChange={(level) => patch({ level: level as NoticeLevel })}
@@ -213,7 +213,7 @@ function NoticeEditor({ notice, saving, onSubmit, onClose }: {
               <p id="notice-body-hint">{t('admin:noticeBodyHint')}</p>
               <p id="notice-body-count" className="shrink-0 tabular-nums">{t('admin:noticeCharacters', { count: bodyCount, max: MAX_BODY })}</p>
             </div>
-            {bodyError && <p id="notice-body-error" className="text-xs text-destructive">{bodyError}</p>}
+            {bodyError && <p id="notice-body-error" className="text-xs text-destructive-ink">{bodyError}</p>}
           </Field>
           <Switch checked={form.popup} onChange={(popup) => patch({ popup })}
             label={t('admin:noticePopup')} description={t('admin:noticePopupHint')}

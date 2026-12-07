@@ -69,7 +69,7 @@ export function HealthSummary() {
   const health = useDashboardHealth()
   const h = health.isError ? undefined : health.data
   const frame = (children: React.ReactNode) => <span role="region" aria-label={t('admin:dashboardSystemHealth')} className="inline-flex">{children}</span>
-  if (health.isError) return frame(<a href="#dashboard-attention" className="rounded text-warning underline underline-offset-2 outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">{t('admin:dashboardSystemUnavailable')}</a>)
+  if (health.isError) return frame(<a href="#dashboard-attention" className="rounded text-warning-ink underline underline-offset-2 outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">{t('admin:dashboardSystemUnavailable')}</a>)
   if (!h) return frame(<span role="status">{t('admin:dashboardChecking')}</span>)
   const parts: { name: string; state: 'ok' | 'down' | 'off' }[] = [
     { name: 'PG', state: h.postgres ? 'ok' : 'down' },
@@ -84,7 +84,7 @@ export function HealthSummary() {
     <div className="w-[224px] max-w-full space-y-2 text-left">
       <div className="flex items-center justify-between gap-2 border-b border-border/60 pb-1.5">
         <span className="text-[11px] font-medium text-muted-foreground">{t('admin:dashboardSystemHealth')}</span>
-        <span className={cn('text-[11px] font-semibold tabular-nums', down.length > 0 ? 'text-destructive' : 'text-success')}>
+        <span className={cn('text-[11px] font-semibold tabular-nums', down.length > 0 ? 'text-destructive-ink' : 'text-success-ink')}>
           {enabled.length - down.length}/{enabled.length}
         </span>
       </div>
@@ -105,7 +105,7 @@ export function HealthSummary() {
             <span
               className={cn(
                 'text-[11.5px]',
-                part.state === 'ok' ? 'text-muted-foreground' : part.state === 'down' ? 'font-medium text-destructive' : 'text-muted-foreground',
+                part.state === 'ok' ? 'text-muted-foreground' : part.state === 'down' ? 'font-medium text-destructive-ink' : 'text-muted-foreground',
               )}
             >
               {t(`admin:dashboardHealth_${part.state}`)}
@@ -119,7 +119,7 @@ export function HealthSummary() {
     </div>
   )
   return frame(<Tooltip content={detailCard}>
-    <span tabIndex={0} className={cn('rounded outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70', down.length > 0 && 'font-medium text-destructive')}>
+    <span tabIndex={0} className={cn('rounded outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70', down.length > 0 && 'font-medium text-destructive-ink')}>
       {down.length > 0 ? t('admin:dashboardServicesDown', { names: down.map((part) => part.name).join(' / ') }) : t('admin:dashboardServicesOk', { ok: enabled.length, total: enabled.length })}
       <span className="sr-only"> ({detail})</span>
     </span>
@@ -353,16 +353,16 @@ export function AttentionStrip({ days }: { days: number }) {
           )}>
           <span className={cn('shrink-0 rounded-[5px] px-2 py-0.5 text-xs font-semibold whitespace-nowrap ring-1 ring-inset', critical ? 'bg-destructive-soft text-destructive-ink ring-destructive-soft-border' : 'bg-warning-soft text-warning-ink ring-warning-soft-border')}>{critical ? t('admin:attnCritical') : t('admin:attnNotice')}</span>
           <span className="min-w-0 flex-1 leading-5"><b className="font-semibold">{item.summary}</b><span className="text-muted-foreground"> · {item.text}</span></span>
-          <span className="inline-flex shrink-0 items-center whitespace-nowrap font-medium text-primary group-hover:underline">{item.action}</span>
+          <span className="inline-flex shrink-0 items-center whitespace-nowrap font-medium text-primary-ink group-hover:underline">{item.action}</span>
         </Link>
       })}
     </div>}
     {items.length > 4 && <button type="button" aria-expanded={expanded} aria-controls={listId} onClick={() => setExpanded((value) => !value)}
-      className="flex min-h-9 w-full items-center justify-center gap-1 border-t border-border text-xs text-muted-foreground outline-none hover:bg-muted/50 hover:text-primary focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary/70">
+      className="flex min-h-9 w-full items-center justify-center gap-1 border-t border-border text-xs text-muted-foreground outline-none hover:bg-muted/50 hover:text-primary-ink focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary/70">
       {expanded ? t('admin:dashboardShowLess') : t('admin:dashboardAllIssues', { count: items.length })}<ChevronRight aria-hidden size={12} className={cn('transition-transform', expanded ? '-rotate-90' : 'rotate-90')} />
     </button>}
     {incomplete && <div role="alert" className={cn('flex min-w-0 items-center gap-2 px-3.5 py-2 text-[13px] text-muted-foreground', items.length > 0 && 'border-t border-border')}>
-      <TriangleAlert aria-hidden className="h-3.5 w-3.5 shrink-0 text-warning" />
+      <TriangleAlert aria-hidden className="h-3.5 w-3.5 shrink-0 text-warning-ink" />
       <span className="min-w-0 flex-1">{t('admin:dashboardChecksIncomplete')}</span>
       <Button size="xs" variant="outline" onClick={() => void retry()}>{t('common:retry')}</Button>
     </div>}

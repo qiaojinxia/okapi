@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import type { PricingModel } from './types'
 import { buildRequestExample, defaultApiBase, requestTemplates, templatesFor } from './request-examples'
 import type { RequestTemplate } from './request-examples'
+import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { CopyButton, useCopy } from '@/components/ui/copy-button'
@@ -36,13 +37,13 @@ export function RequestExamples({ model, group }: { model: PricingModel; group: 
   if (templates.length === 0) return <p role="status" className="text-sm text-muted-foreground">{t('catalog:noEndpointForGroup')}</p>
   return <section className="flex flex-col gap-4">
     <p className="text-xs leading-5 text-muted-foreground">{t('catalog:exampleHint')}</p>
-    {templates.length === 1 && template === 'responses' && <p role="note" className="rounded-lg border border-border p-3 text-sm">{t('catalog:responsesOnlyHint')}</p>}
+    {templates.length === 1 && template === 'responses' && <Alert tone="info">{t('catalog:responsesOnlyHint')}</Alert>}
     <div className="flex flex-col gap-2">
       <Label htmlFor="example-base">{t('catalog:apiBase')}</Label>
       <div className="flex items-center gap-2"><Input id="example-base" value={base} onChange={(e) => setBase(e.target.value)} placeholder="https://api.example.com/v1" aria-invalid={!example} aria-describedby="example-base-hint" spellCheck={false} />
         {example && <CopyButton value={example.base} label={t('catalog:copyBase')} />}</div>
       <p id="example-base-hint" className="text-xs leading-5 text-muted-foreground">{t('catalog:baseHint')}</p>
-      {!example && <p role="alert" className="text-xs text-destructive">{t('catalog:invalidBase')}</p>}
+      {!example && <p role="alert" className="text-xs text-destructive-ink">{t('catalog:invalidBase')}</p>}
     </div>
     <div className="grid grid-cols-1 items-end gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
       <div className="flex flex-col gap-2"><Label htmlFor="example-template">{t('catalog:apiTemplate')}</Label><Select id="example-template" value={template} onChange={(value) => setTemplate(value as RequestTemplate)} options={templates.map((item) => ({ value: item.id, label: item.name }))} /></div>
@@ -56,7 +57,7 @@ export function RequestExamples({ model, group }: { model: PricingModel; group: 
       )}
     </div>
     {example && <div className="flex min-w-0 items-start gap-2 rounded-lg border border-border bg-muted/30 p-3">
-      <span className="pt-1 text-xs font-semibold text-primary">POST</span><code className="min-w-0 flex-1 break-all pt-1 text-xs leading-5">{example.url}</code><CopyButton value={example.url} label={t('catalog:copyEndpoint')} />
+      <span className="pt-1 text-xs font-semibold text-primary-ink">POST</span><code className="min-w-0 flex-1 break-all pt-1 text-xs leading-5">{example.url}</code><CopyButton value={example.url} label={t('catalog:copyEndpoint')} />
     </div>}
     <div className="grid grid-cols-1 items-start gap-2 sm:grid-cols-2">
       <details className="rounded-lg border border-border p-3">
@@ -74,7 +75,10 @@ export function RequestExamples({ model, group }: { model: PricingModel; group: 
         <Segmented size="sm" ariaLabel={t('catalog:exampleLanguage')} value={language} onChange={setLanguage} options={[
           { value: 'curl', label: 'cURL', icon: Terminal }, { value: 'python', label: 'Python' }, { value: 'javascript', label: 'JavaScript' }, { value: 'body', label: 'JSON' },
         ]} />
-        <Button size="sm" variant="outline" disabled={!example} onClick={() => example && void copy(example[language])}>{copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}{t('catalog:copyExample')}</Button>
+        <Button size="sm" variant="outline" disabled={!example} onClick={() => example && void copy(example[language])}>
+          {copied ? <Check className="h-3.5 w-3.5 text-success-ink" /> : <Copy className="h-3.5 w-3.5" />}
+          {copied ? t('common:copied') : t('catalog:copyExample')}
+        </Button>
       </div>
       <pre tabIndex={0} aria-label={t('catalog:generatedExample')} className="max-h-[420px] min-w-0 overflow-auto bg-muted/15 p-4 text-xs leading-6 outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary/70"><code>{example?.[language] ?? t('catalog:invalidBase')}</code></pre>
     </div>

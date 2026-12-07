@@ -186,7 +186,7 @@ export function PoolDrawer({
               <Label htmlFor="pool-code">{t('admin:poolCode')}</Label>
               <Input
                 id="pool-code"
-                className="font-mono text-sm"
+                className="font-mono text-base md:text-sm"
                 value={code}
                 readOnly={isEdit}
                 placeholder="stable"
@@ -195,12 +195,12 @@ export function PoolDrawer({
                 onChange={(e) => setCode(e.target.value)}
               />
               {codeExists && (
-                <p role="alert" className="text-xs text-destructive">
+                <p role="alert" className="text-xs text-destructive-ink">
                   {t('admin:poolCodeExists')}
                 </p>
               )}
               {codeInvalid && (
-                <p role="alert" className="text-xs text-destructive">
+                <p role="alert" className="text-xs text-destructive-ink">
                   {t('admin:codeFormatInvalid', { max: 32 })}
                 </p>
               )}

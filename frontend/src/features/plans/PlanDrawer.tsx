@@ -197,7 +197,7 @@ export function PlanDrawer({
             <Label htmlFor="p-code">{t('admin:planCode')}</Label>
             <Input
               id="p-code"
-              className="font-mono text-sm"
+              className="font-mono text-base md:text-sm"
               value={form.plan_code}
               placeholder="starter"
               disabled={editing}
@@ -205,7 +205,7 @@ export function PlanDrawer({
               aria-invalid={codeInvalid || undefined}
               onChange={(e) => setForm((f) => ({ ...f, plan_code: e.target.value }))}
             />
-            {codeInvalid && <p role="alert" className="text-xs text-destructive">{t('admin:codeFormatInvalid', { max: 64 })}</p>}
+            {codeInvalid && <p role="alert" className="text-xs text-destructive-ink">{t('admin:codeFormatInvalid', { max: 64 })}</p>}
           </div>
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="p-name">{t('portal:planName')}</Label>

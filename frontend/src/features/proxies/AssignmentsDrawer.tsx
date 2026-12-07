@@ -34,7 +34,7 @@ export function AssignmentsDrawer({ group, onClose }: { group: ProxyGroupRow; on
         body: { key_id: key, proxy_id: proxy },
       }),
     onSuccess: () => {
-      toast.success(t('common:success'))
+      toast.success(t('common:saved'))
       void invalidateEgress(queryClient)
     },
     onError: (err) => toast.error(describeError(err)),

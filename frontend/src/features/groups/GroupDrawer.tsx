@@ -99,7 +99,7 @@ export function GroupDrawer({
           <Label htmlFor="g-code">{t('admin:groupCode')}</Label>
           <Input
             id="g-code"
-            className="font-mono text-sm"
+            className="font-mono text-base md:text-sm"
             value={form.group_code}
             readOnly={group !== undefined}
             placeholder="vip"
@@ -107,7 +107,7 @@ export function GroupDrawer({
             aria-invalid={codeInvalid || undefined}
             onChange={(e) => setForm((f) => ({ ...f, group_code: e.target.value }))}
           />
-          {codeInvalid && <p role="alert" className="text-xs text-destructive">{t('admin:codeFormatInvalid', { max: 32 })}</p>}
+          {codeInvalid && <p role="alert" className="text-xs text-destructive-ink">{t('admin:codeFormatInvalid', { max: 32 })}</p>}
         </div>
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="g-ratio">{t('admin:groupRatio')}</Label>

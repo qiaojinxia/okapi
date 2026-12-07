@@ -9,7 +9,7 @@ export function useReportToast() {
     if (report && report.unassigned > 0) {
       toast.warning(t('admin:egressUnassignedWarn', { n: report.unassigned }))
     } else {
-      toast.success(t('common:success'))
+      toast.success(t('common:saved'))
     }
   }
 }

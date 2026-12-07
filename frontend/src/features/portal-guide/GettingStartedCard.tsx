@@ -29,15 +29,15 @@ export function GettingStartedCard() {
   return (
     <section
       aria-label={t('portal:guideTitle')}
-      className="relative overflow-hidden rounded-xl border border-primary/25 bg-linear-to-br from-primary/8 via-card to-card p-5 shadow-card animate-fade-in"
+      className="relative overflow-hidden rounded-xl border border-primary-subtle-border bg-linear-to-br from-primary-subtle via-card to-card p-5 shadow-card animate-fade-in"
     >
       <button
         type="button"
         aria-label={t('portal:guideSkip')}
-        className="absolute top-3 right-3 rounded-md p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+        className="absolute top-2.5 right-2.5 inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground outline-none transition-[color,background-color] hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
         onClick={() => me.data && dismissGuide(me.data.user_id)}
       >
-        <X className="h-4 w-4" />
+        <X aria-hidden className="h-4 w-4" />
       </button>
       <div className="flex flex-wrap items-start justify-between gap-4 pr-8">
         <div className="flex min-w-0 items-start gap-3">
@@ -65,7 +65,7 @@ export function GettingStartedCard() {
                 className={cn(
                   'flex min-h-11 w-full items-center gap-2.5 rounded-lg border px-3 text-left text-sm outline-none transition-[color,background-color,border-color] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70',
                   done ? 'border-success-subtle-border bg-success-subtle text-muted-foreground'
-                    : current === step ? 'border-primary/45 bg-card font-medium hover:border-primary'
+                    : current === step ? 'border-primary-subtle-border bg-card font-medium hover:border-primary/60'
                     : 'border-border/80 bg-card/60 text-muted-foreground hover:bg-card',
                 )}
               >
@@ -78,7 +78,7 @@ export function GettingStartedCard() {
                 >
                   {done ? <Check className="h-3.5 w-3.5" /> : index + 1}
                 </span>
-                <span className="truncate">{labels[step]}</span>
+                <span className="truncate" title={labels[step]}>{labels[step]}</span>
               </button>
             </li>
           )

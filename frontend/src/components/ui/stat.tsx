@@ -36,9 +36,9 @@ const TONE_ICON: Record<StatTone, string> = {
 
 const TONE_VALUE: Record<StatTone, string> = {
   default: '',
-  good: 'text-success',
-  warn: 'text-warning',
-  bad: 'text-destructive',
+  good: 'text-success-ink',
+  warn: 'text-warning-ink',
+  bad: 'text-destructive-ink',
   info: '',
 }
 

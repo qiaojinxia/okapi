@@ -47,14 +47,14 @@ export function LogSummary({ data, loading, error, onRetry, layout = 'page', onO
               <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${valid.failed > 0 ? 'bg-destructive' : 'bg-muted-foreground/35'}`} />
               {t('logs:failed')}
             </span>
-            <span className={`font-medium tabular-nums ${valid.failed > 0 ? 'text-destructive' : 'text-muted-foreground'}`}>{count(valid.failed)}</span>
+            <span className={`font-medium tabular-nums ${valid.failed > 0 ? 'text-destructive-ink' : 'text-muted-foreground'}`}>{count(valid.failed)}</span>
           </div>
           <div className="flex items-center justify-between gap-4">
             <span className="inline-flex items-center gap-1.5 text-muted-foreground">
               <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${valid.refunded > 0 ? 'bg-warning' : 'bg-muted-foreground/35'}`} />
               {t('logs:refunded')}
             </span>
-            <span className={`font-medium tabular-nums ${valid.refunded > 0 ? 'text-warning' : 'text-muted-foreground'}`}>{count(valid.refunded)}</span>
+            <span className={`font-medium tabular-nums ${valid.refunded > 0 ? 'text-warning-ink' : 'text-muted-foreground'}`}>{count(valid.refunded)}</span>
           </div>
           {valid.errors != null && (
             <div className="flex items-center justify-between gap-4 border-t border-border/50 pt-1">
@@ -62,7 +62,7 @@ export function LogSummary({ data, loading, error, onRetry, layout = 'page', onO
                 <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${valid.errors > 0 ? 'bg-destructive' : 'bg-muted-foreground/35'}`} />
                 {t('profile:errors')}
               </span>
-              <span className={`font-medium tabular-nums ${valid.errors > 0 ? 'text-destructive' : 'text-muted-foreground'}`}>{count(valid.errors)}</span>
+              <span className={`font-medium tabular-nums ${valid.errors > 0 ? 'text-destructive-ink' : 'text-muted-foreground'}`}>{count(valid.errors)}</span>
             </div>
           )}
         </div>

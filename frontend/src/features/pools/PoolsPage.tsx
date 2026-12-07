@@ -41,7 +41,7 @@ export function PoolsPage() {
     mutationFn: (code: string) =>
       apiFetch(`/admin/pools/${encodeURIComponent(code)}`, { method: 'DELETE' }),
     onSuccess: () => {
-      toast.success(t('common:success'))
+      toast.success(t('common:deleted'))
       invalidate()
     },
     onError: (err) => toast.error(describeError(err)),
@@ -107,7 +107,7 @@ export function PoolsPage() {
                       <button
                         type="button"
                         onClick={() => setDrawer({ pool: p })}
-                        className="cursor-pointer rounded-sm text-left font-mono text-xs font-medium outline-none transition-[color,background-color,border-color] hover:text-primary hover:underline hover:underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
+                        className="cursor-pointer rounded-sm text-left font-mono text-xs font-medium outline-none transition-[color,background-color,border-color] hover:text-primary-ink hover:underline hover:underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
                       >
                         {p.pool_code}
                       </button>
@@ -188,6 +188,13 @@ export function PoolsPage() {
                         <IconButton
                           icon={Trash2}
                           label={t('common:delete')}
+                          tooltip={
+                            p.builtin
+                              ? t('admin:poolCannotDeleteBuiltin')
+                              : refs > 0
+                                ? t('admin:poolCannotDeleteInUse')
+                                : undefined
+                          }
                           variant="destructive"
                           disabled={refs > 0 || p.builtin}
                           onClick={() =>
@@ -216,7 +223,7 @@ export function PoolsPage() {
           initialTab={drawer.tab}
           onClose={() => setDrawer(null)}
           onDone={() => {
-            toast.success(t('common:success'))
+            toast.success(t('common:saved'))
             invalidate()
           }}
         />

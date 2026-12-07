@@ -60,8 +60,8 @@ export function UserDrawer({ userId, onClose }: { userId: number; onClose: () =>
   const manage = useMutation({
     mutationFn: (action: 'ban' | 'unban' | 'promote' | 'demote' | 'delete') =>
       apiFetch(`/admin/users/${userId}/manage`, { method: 'POST', body: { action } }),
-    onSuccess: () => {
-      toast.success(t('common:success'))
+    onSuccess: (_data, action) => {
+      toast.success(t(action === 'delete' ? 'common:deleted' : 'common:saved'))
       invalidate()
     },
     onError: (err) => toast.error(describeError(err)),

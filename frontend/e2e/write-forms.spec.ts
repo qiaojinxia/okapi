@@ -150,7 +150,7 @@ test('渠道抽屉：注入字段按 JSON 解析、额外头可改可清、退�
   await headerName.locator('..').getByRole('button', { name: '×' }).click()
 
   await drawer.getByRole('button', { name: '保存', exact: true }).click()
-  await expect(page.getByRole('status').filter({ hasText: '操作成功' })).toBeVisible()
+  await expect(page.getByRole('status').filter({ hasText: '已保存' })).toBeVisible()
   expect(patches).toHaveLength(1)
   expect(patches[0].settings).toEqual({
     thinking_to_content: false,
@@ -394,7 +394,7 @@ test('用户抽屉：入账按 USD 输入换成 micro 整数，系数按字符�
   await expect(saveMultiplier).toBeDisabled()
   await multiplier.fill('0.8')
   await saveMultiplier.click()
-  await expect(page.getByRole('status').filter({ hasText: '操作成功' })).toBeVisible()
+  await expect(page.getByRole('status').filter({ hasText: '已保存' })).toBeVisible()
   expect(posts.find((p) => p.path.endsWith('/multiplier'))?.body).toEqual({ multiplier: '0.8' })
 
   multiplierFail = true
@@ -912,7 +912,7 @@ test('价格分组抽屉：倍率按字符串提交、池从后端清单选、�
   })
   await page.getByRole('row').filter({ hasText: 'empty' }).getByRole('button', { name: '删除', exact: true }).click()
   await page.getByRole('alertdialog').getByRole('button', { name: '删除', exact: true }).click()
-  await expect(page.getByRole('status').filter({ hasText: '操作成功' })).toBeVisible()
+  await expect(page.getByRole('status').filter({ hasText: '已删除' })).toBeVisible()
   await dismissToasts(page)
 
   await page.getByRole('row').filter({ hasText: 'vip' }).getByRole('button', { name: '编辑', exact: true }).click()

@@ -58,7 +58,7 @@ export function FilterBar({
     <Field label={label[field]} htmlFor={`lf-${field}`} className={className}>
       <Input
         id={`lf-${field}`}
-        className="h-11 font-mono text-sm md:h-9 md:text-xs"
+        className="h-11 font-mono text-base md:text-sm md:h-9 md:text-xs"
         value={draft[field]}
         placeholder={placeholder}
         onChange={(e) => onChange({ ...draft, [field]: e.target.value })}
@@ -74,7 +74,7 @@ export function FilterBar({
         onChange={(value) => { setBlurred((prev) => ({ ...prev, [field]: false })); onChange({ ...draft, [field]: value }) }}
         onBlur={() => setBlurred((prev) => ({ ...prev, [field]: true }))}
         onSubmit={() => { setBlurred((prev) => ({ ...prev, [field]: true })); submit() }} />
-      {error && <span id={`lf-${field}-error`} className="text-xs text-destructive">{t(malformedEntityId(draft[field]) ? 'analytics:invalidFilterId' : 'analytics:entitySelectionRequired')}</span>}
+      {error && <span id={`lf-${field}-error`} className="text-xs text-destructive-ink">{t(malformedEntityId(draft[field]) ? 'analytics:invalidFilterId' : 'analytics:entitySelectionRequired')}</span>}
     </Field>
   }
   // 标签文案：实体用回填的名字（「用户 alice」而非「用户 42」），查不到名字退回 #id

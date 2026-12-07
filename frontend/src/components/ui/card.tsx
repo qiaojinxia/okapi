@@ -11,7 +11,7 @@ export function Card({ className, interactive = false, ...props }: CardProps) {
       className={cn(
         'rounded-xl border border-border bg-card text-card-foreground shadow-card',
         interactive &&
-          'cursor-pointer transition-[border-color,box-shadow] duration-150 ease-out hover:border-primary/40 hover:shadow-popover',
+          'cursor-pointer transition-[border-color,box-shadow] duration-150 ease-out hover:border-primary/40 hover:shadow-card-hover',
         className,
       )}
       {...props}

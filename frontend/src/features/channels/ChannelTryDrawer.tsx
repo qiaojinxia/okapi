@@ -148,7 +148,7 @@ export function ChannelTryDrawer({ channel, onClose }: { channel: ChannelRow; on
             {output}
             {phase === 'running' && <span className="ml-0.5 inline-block h-4 w-1.5 animate-pulse rounded-xs bg-primary/80 align-middle" aria-hidden />}
             {phase === 'idle' && output === '' && <span className="text-muted-foreground">{t('admin:channelTryIdle')}</span>}
-            {error !== null && <p className="text-destructive">{error}</p>}
+            {error !== null && <p className="text-destructive-ink">{error}</p>}
           </div>
           <p className="text-xs text-muted-foreground">{t('admin:channelTryBilling')}</p>
         </div>

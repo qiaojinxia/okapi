@@ -95,7 +95,7 @@ export function TokenSummary({ days, range }: { days: number; range?: DateRange 
           return <div key={part.key} className="flex min-w-0 flex-col gap-1.5">
             <div className="flex items-baseline gap-2 text-[13px]">
               <dt className="flex min-w-0 flex-1 items-center gap-2 font-medium"><span aria-hidden className={`size-2 shrink-0 rounded-[2px] ${part.className}`} />{labels[part.key]}</dt>
-              <dd className="shrink-0 text-xs text-muted-foreground tabular-nums" title={known ? part.value.toLocaleString(locale) : undefined}>{known ? count(part.value) : '—'}{known && incomplete && <span className="ml-1 text-[10px] text-warning">{t('admin:dashboardPartialTokens')}</span>}</dd>
+              <dd className="shrink-0 text-xs text-muted-foreground tabular-nums" title={known ? part.value.toLocaleString(locale) : undefined}>{known ? count(part.value) : '—'}{known && incomplete && <span className="ml-1 text-[10px] text-warning-ink">{t('admin:dashboardPartialTokens')}</span>}</dd>
               <dd className="w-[52px] shrink-0 text-right font-semibold tabular-nums">{share == null ? '—' : formatBp(share, locale)}</dd>
             </div>
             <ShareBar bp={share} className={part.className} />

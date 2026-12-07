@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { AuthLayout } from '@/features/auth/AuthLayout'
 import { LoginForm } from '@/features/auth/LoginForm'
 import { SetupWizard } from '@/features/auth/SetupWizard'
-import { ErrorState } from '@/components/ui/state'
+import { ErrorState, LoadingState } from '@/components/ui/state'
 import { apiFetch } from '@/lib/api'
 import { describeError } from '@/lib/i18n'
 import { qk } from '@/lib/query-keys'
@@ -17,6 +17,9 @@ export function AuthEntryPage() {
     queryFn: () => apiFetch<{ needs_setup: boolean }>('/api/setup/status'),
     retry: 0,
   })
+  if (setup.isPending) {
+    return <LoadingState className="min-h-dvh" />
+  }
   if (setup.data?.needs_setup) {
     return <SetupWizard />
   }

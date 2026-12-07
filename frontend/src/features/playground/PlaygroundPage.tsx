@@ -27,6 +27,7 @@ import type { SendOptions, Turn } from './use-chat-stream'
 import { useChatStream } from './use-chat-stream'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { useConfirm } from '@/components/ui/confirm'
 import { CopyButton } from '@/components/ui/copy-button'
 import { Drawer, FieldGroup } from '@/components/ui/drawer'
 import { Field } from '@/components/ui/field'
@@ -64,6 +65,7 @@ function Workspace({ userId, group }: { userId: number | undefined; group: strin
   const locale = i18n.language
   const ids = { key: useId(), model: useId(), list: useId(), system: useId(), temp: useId(), topP: useId(), max: useId(), effort: useId(), budget: useId(), tools: useId(), preset: useId(), input: useId() }
   const chat = useChatStream(userId)
+  const { confirm, dialog } = useConfirm()
 
   const [saved] = useState(() => readSettings(userId))
   const [model, setModel] = useState(saved?.model ?? '')
@@ -132,6 +134,9 @@ function Workspace({ userId, group }: { userId: number | undefined; group: strin
   const topPOk = topPNum === null || (Number.isFinite(topPNum) && topPNum >= 0 && topPNum <= 1)
   const maxOk = maxNum === null || (Number.isInteger(maxNum) && maxNum > 0)
   const paramsOk = tempOk && topPOk && maxOk && budgetOk && toolsParsed.error === null && modelValue.trim() !== '' && !keyPending && !parameters.isFetching
+  // 发送按钮被禁用时总要说出原因：参数在抽屉里看不见，没选模型也不是一眼能发现
+  const noModel = modelValue.trim() === '' && !keyPending
+  const paramsInvalid = !(tempOk && topPOk && maxOk && budgetOk)
 
   const hasCustomSettings = Boolean(
     selectedKey ||
@@ -251,6 +256,7 @@ function Workspace({ userId, group }: { userId: number | undefined; group: strin
 
   return (
     <div className="flex h-full min-h-0 flex-col">
+      {dialog}
       <h1 className="sr-only">{t('portal:playgroundTitle')}</h1>
 
       <section className="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card shadow-card">
@@ -270,7 +276,7 @@ function Workspace({ userId, group }: { userId: number | undefined; group: strin
               <button
                 type="button"
                 onClick={() => setConfigOpen(true)}
-                className="hidden items-center rounded-md border border-border/80 bg-muted/40 px-2 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground sm:inline-flex"
+                className="hidden items-center rounded-md border border-border/80 bg-muted/40 px-2 py-0.5 text-xs text-muted-foreground outline-none transition-[color,background-color,border-color] hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 sm:inline-flex"
               >
                 {t('portal:playgroundVia', { name: keyLabel(selectedKey) })}
               </button>
@@ -279,7 +285,7 @@ function Workspace({ userId, group }: { userId: number | undefined; group: strin
 
           <div className="flex shrink-0 items-center gap-1">
             <IconButton icon={FileDown} label={t('portal:playgroundExport')} disabled={chat.turns.length === 0} onClick={exportChat} />
-            <IconButton icon={Eraser} label={t('portal:playgroundClear')} disabled={chat.turns.length === 0} onClick={chat.clear} />
+            <IconButton icon={Eraser} label={t('portal:playgroundClear')} disabled={chat.turns.length === 0} onClick={() => confirm({ title: t('portal:playgroundClearTitle'), description: t('portal:playgroundClearDesc'), confirmLabel: t('portal:playgroundClear'), onConfirm: chat.clear })} />
             <Tooltip content={t('portal:playgroundSettings')}>
               <Button
                 type="button"
@@ -373,12 +379,18 @@ function Workspace({ userId, group }: { userId: number | undefined; group: strin
         {/* 底部一体化圆角输入框 */}
         <div className="shrink-0 px-3 pt-2 pb-3 sm:px-6 sm:pb-4">
           <div className="mx-auto flex w-full max-w-3xl flex-col gap-2">
-            {(keyGone || modelDenied || toolsParsed.error !== null) && (
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-xs text-warning" role="status">
+            {(keyGone || modelDenied || toolsParsed.error !== null || noModel || paramsInvalid) && (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-xs text-warning-ink" role="status">
                 {keyGone && <span>{t('portal:playgroundKeyGone')}</span>}
                 {modelDenied && <span>{t('portal:playgroundModelDenied')}</span>}
+                {noModel && <span>{t('portal:playgroundNeedModel')}</span>}
+                {paramsInvalid && (
+                  <button type="button" className="rounded-sm underline underline-offset-2 outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70" onClick={() => setConfigOpen(true)}>
+                    {t('portal:playgroundParamsInvalid')}
+                  </button>
+                )}
                 {toolsParsed.error !== null && (
-                  <button type="button" className="underline underline-offset-2" onClick={() => setConfigOpen(true)}>
+                  <button type="button" className="rounded-sm underline underline-offset-2 outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70" onClick={() => setConfigOpen(true)}>
                     {t(toolsParsed.error === 'syntax' ? 'portal:playgroundToolsSyntax' : 'portal:playgroundToolsShape')}
                   </button>
                 )}
@@ -395,7 +407,7 @@ function Workspace({ userId, group }: { userId: number | undefined; group: strin
               <textarea
                 id={ids.input}
                 rows={2}
-                className="block w-full resize-none bg-transparent px-4 pt-3 pb-1.5 font-sans text-base leading-6 text-foreground outline-none placeholder:text-muted-foreground md:text-sm"
+                className="block max-h-48 min-h-14 w-full resize-none overflow-y-auto bg-transparent px-4 pt-3 pb-1.5 font-sans text-base leading-6 text-foreground outline-none [field-sizing:content] placeholder:text-muted-foreground md:text-sm"
                 value={draft}
                 placeholder={t('portal:playgroundInputPlaceholder')}
                 aria-label={t('portal:playgroundInputPlaceholder')}
@@ -415,7 +427,7 @@ function Workspace({ userId, group }: { userId: number | undefined; group: strin
                     <button
                       type="button"
                       onClick={() => setConfigOpen(true)}
-                      className="shrink-0 rounded-md bg-muted/70 px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                      className="shrink-0 rounded-md bg-muted/70 px-1.5 py-0.5 text-[11px] text-muted-foreground outline-none transition-[color,background-color] hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
                     >
                       {t('portal:playgroundCustomized')}
                     </button>
@@ -460,7 +472,7 @@ function Workspace({ userId, group }: { userId: number | undefined; group: strin
                 {selectedKey.quotaLeftMicro !== null && <Badge variant="muted">{t('portal:playgroundKeyQuotaLeft', { amount: formatMoney(selectedKey.quotaLeftMicro, locale) })}</Badge>}
               </div>
             )}
-            {keyGone && <p className="-mt-1 text-xs text-warning">{t('portal:playgroundKeyGone')}</p>}
+            {keyGone && <p className="-mt-1 text-xs text-warning-ink">{t('portal:playgroundKeyGone')}</p>}
             {keys.choices.some((k) => k.blocked === 'not_saved') && <p className="-mt-1 text-xs text-muted-foreground">{t('portal:playgroundKeyNotSavedHint')}</p>}
 
             <Field label={t('portal:guideModel')} htmlFor={ids.model} hint={pricing.isSuccess && available.length === 0 ? t('portal:playgroundNoModels') : t('portal:playgroundModelHint')}>
@@ -478,8 +490,8 @@ function Workspace({ userId, group }: { userId: number | undefined; group: strin
             </Field>
             {modelEntry
               ? <ModelInfo model={modelEntry} factor={factor} />
-              : pricing.isSuccess && modelValue.trim() !== '' && <p className="-mt-1 text-xs text-warning">{t('portal:playgroundModelUnlisted')}</p>}
-            {modelDenied && <p className="-mt-1 text-xs text-warning" role="status">{t('portal:playgroundModelDenied')}</p>}
+              : pricing.isSuccess && modelValue.trim() !== '' && <p className="-mt-1 text-xs text-warning-ink">{t('portal:playgroundModelUnlisted')}</p>}
+            {modelDenied && <p className="-mt-1 text-xs text-warning-ink" role="status">{t('portal:playgroundModelDenied')}</p>}
           </FieldGroup>
 
           <FieldGroup title={t('portal:playgroundSectionPrompt')}>
@@ -536,8 +548,14 @@ function Workspace({ userId, group }: { userId: number | undefined; group: strin
           </FieldGroup>
 
           <FieldGroup title={t('portal:playgroundSectionParams')}>
-            <div className="rounded-lg border border-border bg-muted/30 p-2.5 text-xs text-muted-foreground" role="status">
-              {parameters.isFetching ? t('portal:playgroundParametersLoading') : parameters.isError ? t('portal:playgroundParametersUnavailable') : profile.known ? t('portal:playgroundParametersAuto') : t('portal:playgroundParametersUnknown')}
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-muted/30 p-2.5 text-xs text-muted-foreground" role="status">
+              <span>{parameters.isFetching ? t('portal:playgroundParametersLoading') : parameters.isError ? t('portal:playgroundParametersUnavailable') : profile.known ? t('portal:playgroundParametersAuto') : t('portal:playgroundParametersUnknown')}</span>
+              {(temperature !== '' || topP !== '' || maxTokens !== '' || reasoningEffort !== '' || thinkingBudget !== '') && (
+                <Button type="button" variant="ghost" size="xs" className="shrink-0" onClick={resetParameters}>
+                  <RotateCcw className="h-3 w-3" />
+                  {t('portal:playgroundResetParams')}
+                </Button>
+              )}
             </div>
             {profile.efforts.length > 0 && <Field label={t('portal:playgroundEffort')} htmlFor={ids.effort} hint={t('portal:playgroundEffortHint')}>
               <Select id={ids.effort} className="w-full" value={effortValue} onChange={setReasoningEffort} options={[
@@ -587,7 +605,15 @@ function Workspace({ userId, group }: { userId: number | undefined; group: strin
               <ul className="flex flex-col gap-1">
                 {userPresets.map((p) => (
                   <li key={p.name} className="flex items-center gap-1 rounded-md border border-border bg-card px-2 py-1">
-                    <button type="button" className="min-w-0 flex-1 truncate text-left text-sm hover:text-primary" onClick={() => applyPreset(p)}>
+                    <button
+                      type="button"
+                      title={`${p.name} · ${p.model}`}
+                      className="min-w-0 flex-1 truncate rounded-sm text-left text-sm outline-none hover:text-primary-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
+                      onClick={() => {
+                        applyPreset(p)
+                        toast.success(t('portal:playgroundPresetApplied', { name: p.name }))
+                      }}
+                    >
                       {p.name}
                       <span className="ml-2 font-mono text-xs text-muted-foreground">{p.model}</span>
                     </button>
@@ -607,7 +633,7 @@ function Workspace({ userId, group }: { userId: number | undefined; group: strin
                 <ul className="flex flex-col gap-1">
                   {sitePresets.data?.data.map((p) => (
                     <li key={p.name} className="flex items-center gap-1 rounded-md border border-dashed border-border bg-card px-2 py-1">
-                      <span className="min-w-0 flex-1 truncate text-sm">
+                      <span className="min-w-0 flex-1 truncate text-sm" title={`${p.name} · ${p.model}`}>
                         {p.name}
                         <span className="ml-2 font-mono text-xs text-muted-foreground">{p.model}</span>
                       </span>
@@ -653,8 +679,11 @@ function TurnBubble({ turn, locale, cost, onRegenerate, onToolResults }: { turn:
       <div className="min-w-0 flex-1 space-y-2">
         <div className="min-w-0 text-sm leading-6 text-foreground">
           {turn.reasoning !== undefined && turn.reasoning !== '' && (
-            <details className="mb-2.5 rounded-lg border border-border/70 bg-muted/25 px-3 py-2 text-xs text-muted-foreground">
-              <summary className="cursor-pointer font-medium">{t('portal:playgroundReasoning')}</summary>
+            <details className="group mb-2.5 rounded-lg border border-border/70 bg-muted/25 px-3 py-2 text-xs text-muted-foreground">
+              <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded-sm font-medium outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 [&::-webkit-details-marker]:hidden">
+                <ChevronRight aria-hidden className="h-3.5 w-3.5 shrink-0 transition-transform group-open:rotate-90" />
+                {t('portal:playgroundReasoning')}
+              </summary>
               <div className="mt-1.5 whitespace-pre-wrap leading-5">{turn.reasoning}</div>
             </details>
           )}
@@ -662,12 +691,23 @@ function TurnBubble({ turn, locale, cost, onRegenerate, onToolResults }: { turn:
           {turn.toolCalls !== undefined && turn.toolCalls.length > 0 && (
             <ToolCallList calls={turn.toolCalls} streaming={turn.streaming === true} onSubmit={onToolResults} />
           )}
+          {done && turn.content === '' && (!turn.toolCalls || turn.toolCalls.length === 0) && (
+            <p className="text-xs italic text-muted-foreground">{t('portal:playgroundStopped')}</p>
+          )}
           {turn.streaming && <span className="ml-0.5 inline-block h-3.5 w-1.5 animate-pulse bg-current align-text-bottom" aria-hidden />}
           {turn.error !== undefined && (
-            <p className="mt-1.5 rounded-lg border border-destructive-subtle-border bg-destructive-subtle px-3 py-2 text-xs text-destructive-ink" role="alert">
-              {describeError(new ApiError(turn.error.status, turn.error.code, turn.error.param))}
-              {turn.error.message && <span className="mt-1 block whitespace-pre-wrap">{turn.error.message}</span>}
-            </p>
+            <div className="mt-1.5 flex flex-wrap items-start justify-between gap-2 rounded-lg border border-destructive-subtle-border bg-destructive-subtle px-3 py-2 text-xs text-destructive-ink" role="alert">
+              <div className="min-w-0 flex-1">
+                {describeError(new ApiError(turn.error.status, turn.error.code, turn.error.param))}
+                {turn.error.message && <span className="mt-1 block whitespace-pre-wrap">{turn.error.message}</span>}
+              </div>
+              {onRegenerate && (
+                <Button type="button" size="xs" variant="outline" onClick={onRegenerate} className="shrink-0 bg-card text-foreground">
+                  <RotateCcw className="h-3 w-3" />
+                  {t('portal:playgroundRetry')}
+                </Button>
+              )}
+            </div>
           )}
         </div>
         {(done || turn.error !== undefined) && (
@@ -688,8 +728,8 @@ function TurnBubble({ turn, locale, cost, onRegenerate, onToolResults }: { turn:
             {done && cost !== null && <span title={t('portal:playgroundCostHint')}>{t('portal:playgroundCost', { cost: formatMoney(cost, locale) })}</span>}
             <span className="ml-auto flex items-center gap-0.5">
               {done && turn.content !== '' && <CopyButton value={turn.content} label={t('portal:playgroundCopyReply')} size="xs" />}
-              {onRegenerate && (
-                <IconButton icon={RotateCcw} label={turn.error !== undefined ? t('portal:playgroundRetry') : t('portal:playgroundRegenerate')} onClick={onRegenerate} className="h-6 w-6" />
+              {onRegenerate && turn.error === undefined && (
+                <IconButton icon={RotateCcw} label={t('portal:playgroundRegenerate')} onClick={onRegenerate} className="h-6 w-6" />
               )}
             </span>
           </div>

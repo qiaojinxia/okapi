@@ -30,6 +30,7 @@ import { usePermission } from '@/hooks/use-auth'
 import { qk } from '@/lib/query-keys'
 import { text } from '@/lib/search-params'
 import { useConfirm } from '@/components/ui/confirm'
+import { cn } from '@/lib/utils'
 
 const routeApi = getRouteApi('/admin/pricing')
 
@@ -100,7 +101,7 @@ export function ModelPricingPage() {
       }),
     onSuccess: (r) => {
       if (r.requires_publish) toast.warning(t('admin:requiresPublish'))
-      else toast.success(t('common:success'))
+      else toast.success(t('common:deleted'))
       invalidate()
     },
     onError: (err) => toast.error(describeError(err)),
@@ -135,7 +136,7 @@ export function ModelPricingPage() {
           <span className="inline-flex flex-wrap items-center gap-2 text-xs">
             <span>{t('catalog:pricingBasePreview', { price: basePrice / 1_000_000 })}</span>
             {basePrice !== publishedBase && <Badge variant="warning">{t('admin:pricingBasePublished', { price: publishedBase / 1_000_000 })} · {t('admin:requiresPublish')}</Badge>}
-            {can('settings.read') && <Link to="/admin/settings" search={{ tab: 'values' }} className="text-primary hover:underline">{t('admin:pricingBaseSettings')}</Link>}
+            {can('settings.read') && <Link to="/admin/settings" search={{ tab: 'values' }} className="rounded-sm text-primary-ink outline-none hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">{t('admin:pricingBaseSettings')}</Link>}
           </span>
         }
         action={
@@ -179,11 +180,13 @@ export function ModelPricingPage() {
             {(onlyUnpriced || unpricedCount > 0) && (
               <Button
                 size="sm"
-                variant={onlyUnpriced ? 'destructive' : 'outline'}
+                variant="outline"
                 aria-pressed={onlyUnpriced}
+                // 这是筛选而不是危险动作：开启时用警示软底标出"正在只看未定价"，不借用删除按钮的红色实底
+                className={cn(onlyUnpriced && 'border-warning-soft-border bg-warning-soft text-warning-ink hover:bg-warning-soft hover:border-warning-subtle-border')}
                 onClick={() => setFilters({ unpriced: !onlyUnpriced })}
               >
-                <AlertTriangle className="h-3.5 w-3.5" />
+                <AlertTriangle aria-hidden className="h-3.5 w-3.5" />
                 {t('admin:onlyUnpriced', { n: unpricedCount })}
               </Button>
             )}
@@ -270,7 +273,7 @@ export function ModelPricingPage() {
                       <button
                         type="button"
                         onClick={() => setDrawer({ model: m })}
-                        className="block max-w-full cursor-pointer truncate rounded-sm text-left font-mono font-medium leading-5 outline-none transition-[color,background-color,border-color] hover:text-primary hover:underline hover:underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
+                        className="block max-w-full cursor-pointer truncate rounded-sm text-left font-mono font-medium leading-5 outline-none transition-[color,background-color,border-color] hover:text-primary-ink hover:underline hover:underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
                       >
                         {m.model_name}
                       </button>
@@ -316,7 +319,7 @@ export function ModelPricingPage() {
                   ) : (
                     <Link
                       to="/admin/channels"
-                      className="whitespace-nowrap text-xs text-muted-foreground underline decoration-dotted underline-offset-4 transition-colors hover:text-primary"
+                      className="rounded-sm whitespace-nowrap text-xs text-muted-foreground underline decoration-dotted underline-offset-4 outline-none transition-[color,background-color,border-color] hover:text-primary-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
                     >
                       {t('admin:modelChannelCount', { n: channelCount.get(m.model_name) })}
                     </Link>

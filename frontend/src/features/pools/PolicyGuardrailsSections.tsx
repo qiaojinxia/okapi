@@ -24,7 +24,7 @@ export function PoolGuardrailsSection({
           type="number"
           min={0}
           max={100000}
-          className="w-40 font-mono text-sm"
+          className="w-40 font-mono text-base md:text-sm"
           placeholder={t('admin:groupRateUnlimited')}
           value={policy.guardrails?.max_cost_milli ?? ''}
           onChange={(e) =>

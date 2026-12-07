@@ -39,7 +39,7 @@ export function ChannelHealthCard({ days }: { days: number }) {
       <CardContent className="flex flex-col gap-3">
         <p className="text-xs text-muted-foreground">{t('admin:statChannelsHint')}</p>
         {q.isError ? (
-          <p className="text-sm text-destructive">{describeError(q.error)}</p>
+          <p className="text-sm text-destructive-ink">{describeError(q.error)}</p>
         ) : q.isPending ? <LoadingState /> : q.data.data.length === 0 ? <EmptyState hint={t('admin:trendEmptyHint')} /> : (
           <Table>
             <THead>

@@ -52,7 +52,7 @@ export function TeamDetailCard({ teamId }: { teamId: number }) {
         },
       }),
     onSuccess: () => {
-      toast.success(t('common:success'))
+      toast.success(t('common:saved'))
       setForm({ user_id: '', role: 'member', limit: '' })
       invalidate()
     },

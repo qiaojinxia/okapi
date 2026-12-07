@@ -192,7 +192,7 @@ export function AllowedClientsEditor({
     >
       <div className="flex flex-col gap-3.5">
         {selected.length > 0 && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-primary/20 bg-primary/[0.04] px-3 py-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-primary-subtle-border bg-primary-subtle px-3 py-2">
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-xs font-medium text-foreground">
                 {t('admin:allowedClientsSelected', { n: selected.length })}
@@ -200,13 +200,13 @@ export function AllowedClientsEditor({
               {customSelected.map((id) => (
                 <span
                   key={id}
-                  className="inline-flex items-center gap-1 rounded-md border border-primary/35 bg-card px-2 py-0.5 font-mono text-[11px] text-primary"
+                  className="inline-flex items-center gap-1 rounded-md border border-primary-subtle-border bg-card px-2 py-0.5 font-mono text-[11px] text-primary"
                 >
                   {id}
                   <button
                     type="button"
                     aria-label={`${t('common:delete')} ${id}`}
-                    className="cursor-pointer text-muted-foreground transition-colors hover:text-foreground"
+                    className="cursor-pointer text-muted-foreground transition-[color,background-color,border-color] hover:text-foreground"
                     onClick={() => toggle(id)}
                   >
                     <X aria-hidden className="h-3 w-3" />
@@ -238,7 +238,7 @@ export function AllowedClientsEditor({
           <button
             type="button"
             onClick={() => setShowSdk((v) => !v)}
-            className="inline-flex w-fit cursor-pointer items-center gap-1 text-[11.5px] font-medium text-muted-foreground transition-colors hover:text-foreground"
+            className="inline-flex w-fit cursor-pointer items-center gap-1 text-[11.5px] font-medium text-muted-foreground transition-[color,background-color,border-color] hover:text-foreground"
           >
             {showSdk ? (
               <ChevronDown aria-hidden className="h-3.5 w-3.5" />
@@ -264,7 +264,7 @@ export function AllowedClientsEditor({
           <div className="flex items-center gap-2">
             <Input
               id="d-allowed-clients-custom"
-              className="max-w-xs font-mono text-xs"
+              className="max-w-xs font-mono text-base md:text-xs"
               value={customDraft}
               disabled={maxReached}
               aria-invalid={draftInvalid}
@@ -290,7 +290,7 @@ export function AllowedClientsEditor({
             </Button>
           </div>
           {draftInvalid && (
-            <p role="alert" className="text-xs text-destructive">
+            <p role="alert" className="text-xs text-destructive-ink">
               {t('admin:allowedClientsCustomInvalid')}
             </p>
           )}

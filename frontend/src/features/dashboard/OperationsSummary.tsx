@@ -98,7 +98,7 @@ export function OperationsSummary({ days, range }: { days: number; range?: DateR
     const content = <>{value}{unit && value !== '—' && <>{' '}<span className="text-xs font-normal text-muted-foreground">{unit}</span></>}</>
     return <div key={label} className="group relative flex min-w-0 flex-col gap-0.5 border-r border-border/60 px-3.5 py-2.5 has-[a]:hover:bg-muted/40">
       <dt className="text-xs text-muted-foreground">{label}</dt>
-      <dd className={cn('text-[17px] leading-6 font-semibold tabular-nums', rate?.tone === 'warn' && 'text-warning', rate?.tone === 'bad' && 'text-destructive')}>
+      <dd className={cn('text-[17px] leading-6 font-semibold tabular-nums', rate?.tone === 'warn' && 'text-warning-ink', rate?.tone === 'bad' && 'text-destructive-ink')}>
         {measure ? <Tooltip content={hint ?? ''}><Link to="/admin/stats" search={{ ...search, measure }} aria-label={t('admin:dashboardOpenMetric', { label: name ?? label, value: shown })} className="outline-none transition-[color,background-color] after:absolute after:inset-0 hover:text-primary focus-visible:after:rounded focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-primary/70">
           {content}
         </Link></Tooltip> : content}
@@ -135,7 +135,7 @@ export function OperationsSummary({ days, range }: { days: number; range?: DateR
           {costMetrics.map(renderMetric)}
         </dl>
         {partialCost && <Tooltip content={t('admin:dashboardPartialCost')}>
-          <button type="button" className="mx-3 mb-2 inline-flex min-h-11 items-center gap-1 rounded px-1 text-xs text-warning outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 sm:min-h-7">
+          <button type="button" className="mx-3 mb-2 inline-flex min-h-11 items-center gap-1 rounded px-1 text-xs text-warning-ink outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 sm:min-h-7">
             <CircleHelp aria-hidden size={13} />{t('admin:dashboardPartialCostShort')}
           </button>
         </Tooltip>}

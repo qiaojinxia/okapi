@@ -163,7 +163,7 @@ export function RuleDrawer({
           <Label htmlFor="r-code">{t('admin:ruleCode')}</Label>
           <Input
             id="r-code"
-            className="font-mono text-sm"
+            className="font-mono text-base md:text-sm"
             value={form.rule_code}
             placeholder="night-discount"
             // 编辑态锁定：code 是规则身份，改它等于新建一条、旧的留着
@@ -321,7 +321,7 @@ export function RuleDrawer({
             placeholder={t('admin:scopeUsersHint')}
           />
           {userIds.some((id) => id === undefined || id === null) && (
-            <p className="text-xs text-destructive">{t('errors:bad_request', { param: 'users' })}</p>
+            <p className="text-xs text-destructive-ink">{t('errors:bad_request', { param: 'users' })}</p>
           )}
         </div>
       </FieldGroup>

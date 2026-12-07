@@ -1,10 +1,11 @@
 import { useInfiniteQuery } from '@tanstack/react-query'
 import { getRouteApi, Link } from '@tanstack/react-router'
 import dayjs from 'dayjs'
+import { Receipt, Wallet } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { LedgerTab } from '@/routes/portal.ledger'
 import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { PageHeader } from '@/components/ui/page'
 import { CopyText } from '@/components/ui/copy-button'
 import { TableSkeleton } from '@/components/ui/skeleton'
@@ -113,7 +114,7 @@ function LedgerTable() {
   if (q.isError) return <ErrorState message={describeError(q.error)} onRetry={() => void q.refetch()} />
   if (q.isPending) return <TableSkeleton rows={6} cols={5} />
   const rows = q.data.pages.flatMap((p) => p.data)
-  if (rows.length === 0) return <EmptyState hint={t('portal:ledgerEmptyHint')} />
+  if (rows.length === 0) return <EmptyState icon={Wallet} title={t('portal:ledgerEmptyTitle')} hint={t('portal:ledgerEmptyHint')} action={<Link to="/portal/topup" className={buttonVariants({ variant: 'outline', size: 'sm' })}>{t('portal:topupNav')}</Link>} />
 
   return (
     <div className="list-page-section">
@@ -137,7 +138,7 @@ function LedgerTable() {
                 <Badge dot variant={sourceVariant(r)}>{t(`portal:ledgerSource_${r.source}`)}</Badge>
               </Td>
               {/* 进账绿、出账默认色：符号 + 颜色双编码，色弱用户也读得出方向 */}
-              <Td numeric className={r.delta_micro > 0 ? 'font-medium text-success' : 'font-medium'}>
+              <Td numeric className={r.delta_micro > 0 ? 'font-medium text-success-ink' : 'font-medium'}>
                 {r.delta_micro > 0 ? '+' : ''}
                 {formatMoney(r.delta_micro, locale)}
               </Td>
@@ -221,7 +222,7 @@ function OrdersTable() {
   if (q.isError) return <ErrorState message={describeError(q.error)} onRetry={() => void q.refetch()} />
   if (q.isPending) return <TableSkeleton rows={6} cols={5} />
   const rows = q.data.pages.flatMap((p) => p.data)
-  if (rows.length === 0) return <EmptyState hint={t('portal:ordersEmptyHint')} />
+  if (rows.length === 0) return <EmptyState icon={Receipt} title={t('portal:ordersEmptyTitle')} hint={t('portal:ordersEmptyHint')} action={<Link to="/portal/topup" className={buttonVariants({ variant: 'outline', size: 'sm' })}>{t('portal:topupNav')}</Link>} />
 
   return (
     <div className="list-page-section">

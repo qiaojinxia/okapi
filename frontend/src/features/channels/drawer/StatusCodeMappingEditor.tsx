@@ -69,7 +69,7 @@ export function StatusCodeMappingEditor({
             className="flex items-center gap-2 rounded-lg border border-border/65 bg-card/75 p-2"
           >
             <Input
-              className="h-8 w-28 font-mono text-xs"
+              className="h-8 w-28 font-mono text-base md:text-xs"
               inputMode="numeric"
               value={row.from}
               aria-invalid={fromBad}
@@ -79,7 +79,7 @@ export function StatusCodeMappingEditor({
             />
             <ArrowRight aria-hidden className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
             <Input
-              className="h-8 w-28 font-mono text-xs"
+              className="h-8 w-28 font-mono text-base md:text-xs"
               inputMode="numeric"
               value={row.to}
               aria-invalid={toBad}
@@ -91,7 +91,7 @@ export function StatusCodeMappingEditor({
               type="button"
               size="icon"
               variant="ghost"
-              className="ml-auto h-8 w-8 shrink-0 text-muted-foreground hover:text-destructive"
+              className="ml-auto h-8 w-8 shrink-0 text-muted-foreground hover:text-destructive-ink"
               aria-label={t('common:delete')}
               onClick={() => removeRow(row.id)}
             >

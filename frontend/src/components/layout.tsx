@@ -471,7 +471,7 @@ function TopBar({ workspaceLabel, title, navOpen, navigating, onOpenNav, collaps
       <span className="mx-0.5 hidden h-4 w-px bg-border/80 sm:block" aria-hidden />
 
       <Tooltip content={t('common:logout')} side="bottom">
-        <Button variant="ghost" size="icon" className="h-11 w-11 text-muted-foreground hover:bg-destructive/10 hover:text-destructive md:h-9 md:w-9" onClick={logout} aria-label={t('common:logout')}>
+        <Button variant="ghost" size="icon" className="h-11 w-11 text-muted-foreground hover:bg-destructive-soft hover:text-destructive-ink md:h-9 md:w-9" onClick={logout} aria-label={t('common:logout')}>
           <LogOut className="h-4 w-4" />
         </Button>
       </Tooltip>

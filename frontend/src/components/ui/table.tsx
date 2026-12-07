@@ -126,7 +126,7 @@ export function Tr({ className, selected = false, ...props }: TrProps) {
     <tr
       data-selected={selected || undefined}
       className={cn(
-        'group/row transition-[background-color,box-shadow] duration-150 hover:bg-accent/50 data-[selected]:bg-primary/[0.045] data-[selected]:shadow-[inset_3px_0_0_var(--primary)] data-[selected]:hover:bg-primary/[0.075]',
+        'group/row transition-[background-color,box-shadow] duration-150 hover:bg-accent/50 data-[selected]:bg-primary-subtle data-[selected]:shadow-[inset_3px_0_0_var(--primary)] data-[selected]:hover:bg-primary-soft',
         className,
       )}
       {...props}

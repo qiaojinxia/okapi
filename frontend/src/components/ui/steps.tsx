@@ -72,7 +72,7 @@ export function Steps({
                         isCurrent
                           ? 'border-primary-subtle-border bg-primary-subtle font-medium text-foreground shadow-xs ring-1 ring-inset ring-primary-soft-border'
                           : done
-                            ? 'border-border/90 bg-card text-foreground hover:border-primary/35'
+                            ? 'border-border/90 bg-card text-foreground hover:border-primary-subtle-border'
                             : 'border-border/70 bg-muted/35 text-muted-foreground enabled:hover:border-border enabled:hover:text-foreground',
                       )
                     : cn(

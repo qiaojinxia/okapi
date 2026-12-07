@@ -3,13 +3,14 @@ import { MailCheck } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Alert } from '@/components/ui/alert'
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { PasswordInput } from '@/components/ui/password-input'
 import { AuthLayout } from '@/features/auth/AuthLayout'
 import { describeAuthError } from '@/features/auth/LoginForm'
-import { apiFetch } from '@/lib/api'
+import { ApiError, apiFetch } from '@/lib/api'
+import { cn } from '@/lib/utils'
 
 /// 找回密码第一步：填邮箱 → 后端寄重置链接（IMPLEMENTATION §11.27）。
 /// 后端无论邮箱是否存在都回 ok（防枚举），所以成功态文案只能说"如果这个邮箱有账号就会收到信"。
@@ -47,12 +48,22 @@ export function ForgotPasswordForm({ initialEmail }: { initialEmail?: string }) 
     <AuthLayout title={t('auth:forgotTitle')} subtitle={t('auth:forgotSubtitle')} footer={<BackToLogin />}>
       <div className="flex flex-col gap-5 rounded-xl border border-border bg-card p-6 shadow-card">
         {sent ? (
-          <Alert tone="success">
-            <span className="flex items-start gap-2">
-              <MailCheck className="mt-0.5 h-4 w-4 shrink-0" />
-              {t('auth:forgotSent', { email: email.trim() })}
-            </span>
-          </Alert>
+          <>
+            <Alert tone="success">
+              <span className="flex items-start gap-2">
+                <MailCheck aria-hidden className="mt-0.5 h-4 w-4 shrink-0" />
+                {t('auth:forgotSent', { email: email.trim() })}
+              </span>
+            </Alert>
+            <div className="flex flex-col gap-2 sm:flex-row-reverse">
+              <Link to="/" className={cn(buttonVariants({ size: 'lg' }), 'sm:flex-1')}>
+                {t('auth:backToLogin')}
+              </Link>
+              <Button type="button" variant="ghost" size="lg" className="sm:flex-1" onClick={() => setSent(false)}>
+                {t('auth:tryAnotherEmail')}
+              </Button>
+            </div>
+          </>
         ) : (
           <form
             noValidate
@@ -99,6 +110,7 @@ export function ResetPasswordForm({ token }: { token: string }) {
   const [passwordError, setPasswordError] = useState<string | null>(null)
   const [confirmError, setConfirmError] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [tokenInvalid, setTokenInvalid] = useState(false)
   const mismatch = confirm.length > 0 && confirm !== password
 
   const submit = async () => {
@@ -120,6 +132,7 @@ export function ResetPasswordForm({ token }: { token: string }) {
       await apiFetch('/auth/password/reset', { method: 'POST', body: { token, password } })
       setDone(true)
     } catch (err) {
+      setTokenInvalid(err instanceof ApiError && err.code === 'bad_request' && err.param === 'reset_token_invalid')
       setError(describeAuthError(err))
     } finally {
       setBusy(false)
@@ -130,7 +143,12 @@ export function ResetPasswordForm({ token }: { token: string }) {
     <AuthLayout title={t('auth:resetTitle')} subtitle={t('auth:resetSubtitle')} footer={<BackToLogin />}>
       <div className="flex flex-col gap-5 rounded-xl border border-border bg-card p-6 shadow-card">
         {token.length === 0 ? (
-          <Alert tone="warning">{t('auth:resetTokenInvalid')}</Alert>
+          <>
+            <Alert tone="warning">{t('auth:resetTokenInvalid')}</Alert>
+            <Link to="/forgot-password" className={buttonVariants({ size: 'lg' })}>
+              {t('auth:requestNewLink')}
+            </Link>
+          </>
         ) : done ? (
           <>
             <Alert tone="success">{t('auth:resetDone')}</Alert>
@@ -178,9 +196,15 @@ export function ResetPasswordForm({ token }: { token: string }) {
               />
             </Field>
             {error && <Alert tone="destructive">{error}</Alert>}
-            <Button type="submit" size="lg" loading={busy}>
-              {t('auth:resetSubmit')}
-            </Button>
+            {tokenInvalid ? (
+              <Link to="/forgot-password" className={buttonVariants({ size: 'lg' })}>
+                {t('auth:requestNewLink')}
+              </Link>
+            ) : (
+              <Button type="submit" size="lg" loading={busy}>
+                {t('auth:resetSubmit')}
+              </Button>
+            )}
           </form>
         )}
       </div>
@@ -191,7 +215,7 @@ export function ResetPasswordForm({ token }: { token: string }) {
 function BackToLogin() {
   const { t } = useTranslation()
   return (
-    <Link to="/" className="underline decoration-dotted underline-offset-4 hover:text-foreground">
+    <Link to="/" className="inline-flex min-h-8 items-center rounded-sm underline-offset-4 outline-none transition-[color] hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">
       {t('auth:backToLogin')}
     </Link>
   )

@@ -101,7 +101,7 @@ export function AdminKeysPage() {
     mutationFn: (arg: { id: number; status: number }) =>
       apiFetch(`/admin/keys/${arg.id}`, { method: 'PATCH', body: { status: arg.status } }),
     onSuccess: () => {
-      toast.success(t('common:success'))
+      toast.success(t('common:saved'))
       invalidate()
     },
     onError: (err) => toast.error(describeError(err)),
@@ -110,7 +110,7 @@ export function AdminKeysPage() {
   const remove = useMutation({
     mutationFn: (id: number) => apiFetch(`/admin/keys/${id}`, { method: 'DELETE' }),
     onSuccess: () => {
-      toast.success(t('common:success'))
+      toast.success(t('common:deleted'))
       invalidate()
     },
     onError: (err) => toast.error(describeError(err)),
@@ -163,7 +163,7 @@ export function AdminKeysPage() {
                 aria-invalid={invalidUser || undefined}
                 aria-describedby={invalidUser ? 'kuid-error' : undefined}
               />
-              {invalidUser && <p id="kuid-error" role="alert" className="text-xs text-destructive">{t('admin:userFilterInvalid')}</p>}
+              {invalidUser && <p id="kuid-error" role="alert" className="text-xs text-destructive-ink">{t('admin:userFilterInvalid')}</p>}
             </div>
             <div className="flex flex-wrap gap-2">
               <Button type="submit" size="sm" variant="outline">{t('common:search')}</Button>
@@ -179,7 +179,7 @@ export function AdminKeysPage() {
         skeleton={{ rows: 8, cols: 10 }}
         empty={
           <EmptyState title={query !== '' || uid !== null ? t('common:noResults') : undefined}
-            hint={query !== '' || uid !== null ? t('common:noResultsHint') : undefined}
+            hint={query !== '' || uid !== null ? t('common:noResultsHint') : t('admin:keysEmptyHint')}
             action={query !== '' || uid !== null ? <Button variant="outline" onClick={clearFilters}>{t('common:clearFilters')}</Button> : undefined} />
         }
       >
@@ -207,7 +207,7 @@ export function AdminKeysPage() {
                   <Link
                     to="/admin/users"
                     search={{ q: k.username }}
-                    className="hover:text-primary hover:underline"
+                    className="rounded-sm outline-none hover:text-primary-ink hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
                   >
                     {k.username}
                   </Link>

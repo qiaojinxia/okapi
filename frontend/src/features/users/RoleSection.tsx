@@ -34,7 +34,7 @@ export function RoleSection({
         },
       }),
     onSuccess: () => {
-      toast.success(t('common:success'))
+      toast.success(t('common:saved'))
       onDone()
     },
     onError: (err) => toast.error(describeError(err)),

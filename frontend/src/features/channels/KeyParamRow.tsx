@@ -51,7 +51,7 @@ export function KeyParamRow({
         body: { status: 1 },
       }),
     onSuccess: () => {
-      toast.success(t('common:success'))
+      toast.success(t('common:saved'))
       onDone()
     },
     onError: (err) => toast.error(describeError(err)),
@@ -67,7 +67,7 @@ export function KeyParamRow({
         },
       }),
     onSuccess: () => {
-      toast.success(t('common:success'))
+      toast.success(t('common:saved'))
       onDone()
     },
     onError: (err) => toast.error(describeError(err)),
@@ -128,12 +128,12 @@ export function KeyParamRow({
         </div>
       )}
       {row.status === 6 && (
-        <span className="flex h-9 items-center text-xs text-destructive">
+        <span className="flex h-9 items-center text-xs text-destructive-ink">
           {t('admin:keyInvalid')}
         </span>
       )}
       {row.cooldown_until !== null && (
-        <span className="flex h-9 items-center text-xs text-destructive">
+        <span className="flex h-9 items-center text-xs text-destructive-ink">
           {t('admin:keyCooling', { until: row.cooldown_until })}
         </span>
       )}

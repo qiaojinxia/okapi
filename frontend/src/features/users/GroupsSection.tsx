@@ -137,7 +137,7 @@ export function GroupsSection({
             })}
           </ol>
           {codes.length === 0 && <p className="rounded-lg border border-dashed border-border p-3 text-xs text-muted-foreground">{t('admin:userGroupsDefaultHint')}</p>}
-          {missing.length > 0 && <p role="alert" className="text-xs text-destructive">{t('admin:userGroupsMissing', { codes: missing.join(', ') })}</p>}
+          {missing.length > 0 && <p role="alert" className="text-xs text-destructive-ink">{t('admin:userGroupsMissing', { codes: missing.join(', ') })}</p>}
           <p className="text-xs leading-5 text-muted-foreground">{t('admin:userGroupsPolicy')}</p>
         </>
       )}

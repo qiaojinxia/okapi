@@ -114,7 +114,7 @@ export function ModelMappingEditor({
             className="flex flex-wrap items-center gap-2 rounded-lg border border-border/65 bg-card/75 p-2 sm:flex-nowrap"
           >
             <Input
-              className="h-8 min-w-36 flex-1 font-mono text-xs"
+              className="h-8 min-w-36 flex-1 font-mono text-base md:text-xs"
               value={row.pattern}
               placeholder="claude-* / re:^gpt-(.+)$"
               aria-label={t('admin:modelMappingSource')}
@@ -122,7 +122,7 @@ export function ModelMappingEditor({
             />
             <ArrowRight aria-hidden className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
             <Input
-              className="h-8 min-w-36 flex-1 font-mono text-xs"
+              className="h-8 min-w-36 flex-1 font-mono text-base md:text-xs"
               value={row.target}
               placeholder="us.anthropic.claude-*-v1:0"
               aria-label={t('admin:modelMappingTarget')}
@@ -132,7 +132,7 @@ export function ModelMappingEditor({
               type="button"
               size="icon"
               variant="ghost"
-              className="h-8 w-8 shrink-0 text-muted-foreground hover:text-destructive"
+              className="h-8 w-8 shrink-0 text-muted-foreground hover:text-destructive-ink"
               aria-label={t('common:delete')}
               onClick={() => removeRow(row.id)}
             >
@@ -174,7 +174,7 @@ export function ModelMappingEditor({
             <div className="flex flex-wrap items-center gap-2">
               <Input
                 id="model-mapping-preview"
-                className="h-8 min-w-40 flex-1 font-mono text-xs"
+                className="h-8 min-w-40 flex-1 font-mono text-base md:text-xs"
                 value={sample}
                 placeholder="claude-sonnet-4"
                 onChange={(e) => setSample(e.target.value)}
@@ -182,7 +182,7 @@ export function ModelMappingEditor({
               {preview !== '' && (
                 <code
                   data-slot="model-mapping-preview-result"
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-primary/25 bg-primary/[0.06] px-2.5 py-1 font-mono text-xs text-foreground"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-primary-subtle-border bg-primary-subtle px-2.5 py-1 font-mono text-xs text-foreground"
                 >
                   <ArrowRight aria-hidden className="h-3 w-3 text-primary" />
                   {preview}

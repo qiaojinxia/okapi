@@ -64,20 +64,20 @@ function verdictStyle(verdict: OverallVerdict): {
   switch (verdict) {
     case 'verified':
       return {
-        box: 'border-success/35 bg-success/[0.07] text-foreground',
+        box: 'border-success-subtle-border bg-success-subtle text-foreground',
         badge: 'success',
         Icon: ShieldCheck,
       }
     case 'warning':
       return {
-        box: 'border-warning/40 bg-warning/[0.08] text-foreground',
+        box: 'border-warning-subtle-border bg-warning-subtle text-foreground',
         badge: 'warning',
         Icon: ShieldAlert,
       }
     case 'mismatch':
     case 'error':
       return {
-        box: 'border-destructive/40 bg-destructive/[0.07] text-foreground',
+        box: 'border-destructive-subtle-border bg-destructive-subtle text-foreground',
         badge: 'destructive',
         Icon: ShieldX,
       }
@@ -115,11 +115,11 @@ export function VerdictBanner({ report }: { report: VerifyReport }) {
           {report.warnings.map((w, idx) => (
             <li key={`${w.code}-${idx}`} className="flex items-start gap-2">
               {w.severity === 'error' ? (
-                <ShieldX className="mt-0.5 h-3.5 w-3.5 shrink-0 text-destructive" />
+                <ShieldX className="mt-0.5 h-3.5 w-3.5 shrink-0 text-destructive-ink" />
               ) : w.severity === 'warn' ? (
-                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning" />
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning-ink" />
               ) : (
-                <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-info" />
+                <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-info-ink" />
               )}
               <span className="min-w-0 leading-5 text-foreground/90 break-words [overflow-wrap:anywhere]">
                 {t(`admin:channelVerifyWarn_${w.code}`, { defaultValue: w.message })}
@@ -366,15 +366,15 @@ export function TokenizerCard({
       </div>
 
       {isEstimatedRelayHint && (
-        <div className="flex items-start gap-2 rounded-lg border border-warning/35 bg-warning/[0.06] px-3 py-2 text-[11px] leading-relaxed text-muted-foreground">
-          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning" />
+        <div className="flex items-start gap-2 rounded-lg border border-warning-subtle-border bg-warning-subtle px-3 py-2 text-[11px] leading-relaxed text-muted-foreground">
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning-ink" />
           <span className="min-w-0">{t('admin:channelVerifyTokenizerEstimatedUsage')}</span>
         </div>
       )}
 
       {report !== null && observations.length > 0 && (
         <details className="rounded-lg border border-border/70 bg-muted/15 px-3 py-2 text-xs">
-          <summary className="cursor-pointer font-medium text-muted-foreground select-none hover:text-foreground">
+          <summary className="cursor-pointer rounded-sm font-medium text-muted-foreground outline-none select-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">
             {t('admin:channelVerifyTokenizerObservationsSummary', {
               baseline: report.baseline_tokens,
               n: observations.length,
@@ -417,7 +417,7 @@ export function TokenizerCard({
                       <td
                         className={cn(
                           'py-1 pl-2 text-right',
-                          !isBaseline && delta <= 0 ? 'text-warning' : 'text-muted-foreground',
+                          !isBaseline && delta <= 0 ? 'text-warning-ink' : 'text-muted-foreground',
                         )}
                       >
                         {deltaText}
@@ -498,12 +498,12 @@ export function FingerprintCard({
                   {t('admin:channelVerifySampling')}
                 </span>
               ) : sample.accepted ? (
-                <span className="inline-flex items-center gap-1 font-mono text-success">
+                <span className="inline-flex items-center gap-1 font-mono text-success-ink">
                   <CheckCircle2 className="h-3.5 w-3.5" />
                   {sample.parsed_numbers}/{sample.expected_count} · {(sample.latency_ms / 1000).toFixed(1)}s
                 </span>
               ) : (
-                <span className="truncate font-mono text-destructive" title={sample.error ?? undefined}>
+                <span className="truncate font-mono text-destructive-ink" title={sample.error ?? undefined}>
                   {sample.error ? t('admin:channelTryFailed') : `${sample.parsed_numbers}/${sample.expected_count}`}
                 </span>
               )}
@@ -527,7 +527,11 @@ export function FingerprintCard({
                 <Badge variant="destructive">{t('admin:channelVerifyNotModelBadge')}</Badge>
               )}
             </div>
-            <span className="text-muted-foreground">{report.evidence_label}</span>
+            <span className="text-muted-foreground">
+              {t(`admin:channelVerifyEvidence_${report.evidence_label.toLowerCase()}`, {
+                defaultValue: report.evidence_label,
+              })}
+            </span>
           </div>
 
           {/* 候选模型 Top-5 + 家族概率 */}

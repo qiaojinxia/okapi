@@ -67,7 +67,7 @@ function SelectionBarLayer({
         animate={reduced ? { opacity: 1, transition: REDUCED_FADE } : { opacity: 1, y: 0, scale: 1, transition: SPRING_SNAPPY }}
         exit={reduced ? { opacity: 0, transition: REDUCED_FADE } : { opacity: 0, y: 10, scale: 0.98, transition: POPOVER_EXIT }}
         className={cn(
-          'flex max-w-full flex-wrap items-center gap-2 rounded-xl border border-border/90 bg-popover px-3 py-2 shadow-popover ring-1 ring-primary/10',
+          'flex max-w-full flex-wrap items-center gap-2 rounded-xl border border-border/90 bg-popover px-3 py-2 shadow-popover ring-1 ring-primary-soft-border',
           isPresent ? 'pointer-events-auto' : 'pointer-events-none',
           className,
         )}

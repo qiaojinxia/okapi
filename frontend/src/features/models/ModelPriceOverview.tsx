@@ -82,7 +82,7 @@ export function ModelPriceOverview({ basePriceMicro, axes, independent, cacheApp
               <span className="text-right tabular-nums">
                 <span className="font-medium">{usd(ours[lane])}</span>
                 {ref !== undefined && (
-                  <span className={cn('ml-1.5', differs ? 'text-warning' : 'text-muted-foreground')}
+                  <span className={cn('ml-1.5', differs ? 'text-warning-ink' : 'text-muted-foreground')}
                     title={t('admin:modelPriceOverview.officialTitle')}>
                     {t('admin:modelPriceOverview.official', { price: usd(ref) })}
                   </span>

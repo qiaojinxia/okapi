@@ -1,5 +1,5 @@
 import { useMutation } from '@tanstack/react-query'
-import { KeyRound, ShieldAlert, ShieldCheck, Smartphone } from 'lucide-react'
+import { Check, KeyRound, ShieldAlert, ShieldCheck, Smartphone } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Alert } from '@/components/ui/alert'
@@ -203,15 +203,20 @@ export function SecurityPage() {
               <div className="border-t border-border/60 pt-5">
                 <form
                   className="flex flex-wrap items-end gap-3 rounded-xl border border-border/70 bg-muted/25 p-4"
+                  aria-labelledby="totp-disable-title"
                   onSubmit={(e) => {
                     e.preventDefault()
                     disable.mutate()
                   }}
                 >
+                  <div className="flex w-full flex-col gap-0.5">
+                    <h3 id="totp-disable-title" className="text-sm font-medium text-foreground">{t('security:disableTitle')}</h3>
+                    <p className="text-xs leading-5 text-muted-foreground">{t('security:disableHint')}</p>
+                  </div>
                   <Field label={t('auth:totpCode')} htmlFor="totp-disable-code">
                     <Input
                       id="totp-disable-code"
-                      className="w-40 font-mono tracking-[0.25em]"
+                      className="w-40 font-mono text-base tracking-[0.25em]"
                       inputMode="numeric"
                       autoComplete="one-time-code"
                       maxLength={6}
@@ -286,7 +291,7 @@ function Step({
               : 'border border-border bg-muted/60 text-muted-foreground',
           )}
         >
-          {done ? '✓' : n}
+          {done ? <Check aria-hidden className="h-3.5 w-3.5" /> : n}
         </span>
         {connector && <span aria-hidden className="my-1.5 w-px flex-1 bg-border/80" />}
       </div>

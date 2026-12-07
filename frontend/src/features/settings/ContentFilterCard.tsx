@@ -180,7 +180,7 @@ export function ContentFilterCard() {
                 to="/admin/audit"
                 search={{ action: 'content_filter.' }}
                 data-testid="content-filter-audit-link"
-                className="inline-flex items-center gap-1 rounded-lg border border-border px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-muted"
+                className="inline-flex items-center gap-1 rounded-lg border border-border px-3 py-1.5 text-xs font-medium text-foreground transition-[color,background-color,border-color] hover:bg-muted"
               >
                 {t('admin:contentFilterViewAudit')}
                 <ArrowUpRight aria-hidden className="h-3.5 w-3.5 text-muted-foreground" />
@@ -323,7 +323,7 @@ export function ContentFilterCard() {
               onChange={(e) => setWordsText(e.target.value)}
             />
             {wordsOverLimit && (
-              <p className="text-xs text-destructive">
+              <p className="text-xs text-destructive-ink">
                 {t('admin:contentFilterWordsLimitExceeded', { max: MAX_WORDS })}
               </p>
             )}
@@ -353,7 +353,7 @@ export function ContentFilterCard() {
               onChange={(e) => setRegexText(e.target.value)}
             />
             {regexOverLimit && (
-              <p className="text-xs text-destructive">
+              <p className="text-xs text-destructive-ink">
                 {t('admin:contentFilterRegexLimitExceeded', { max: MAX_REGEX_PATTERNS })}
               </p>
             )}

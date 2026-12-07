@@ -15,6 +15,7 @@ import { AuthLayout } from '@/features/auth/AuthLayout'
 import { describeError } from '@/lib/i18n'
 import { formatMoney, setMoneyDecimalPlaces } from '@/lib/money'
 import { qk } from '@/lib/query-keys'
+import { cn } from '@/lib/utils'
 
 /// 网页会话已建（密码登录、注册即登录、OAuth 回调）：兑换绑定该会话的登录 key 存起来，进门户。
 /// 登录 key 随会话失效（退出 / 被踢 / 改密码），所以每次建会话都要重新兑换；`replace` 让这一跳不留历史。
@@ -49,10 +50,18 @@ export function useOauthLanding(onError: (msg: string) => void) {
     enabled: landed && !started.current,
     retry: 0,
   })
-  if (exchange.isError && landed) {
-    onError(describeError(exchange.error))
-  }
+  const failed = exchange.isError && landed
+  const failure = failed ? describeError(exchange.error) : null
+  useEffect(() => {
+    if (failure !== null) onError(failure)
+  }, [failure, onError])
   return landed && exchange.isPending
+}
+
+/// OAuth 提供方展示名：后端给的是小写 slug，按钮上写品牌原名。
+function providerName(slug: string): string {
+  const known: Record<string, string> = { github: 'GitHub', google: 'Google', oidc: 'OIDC', gitlab: 'GitLab', microsoft: 'Microsoft', discord: 'Discord', linuxdo: 'Linux DO' }
+  return known[slug.toLowerCase()] ?? slug.charAt(0).toUpperCase() + slug.slice(1)
 }
 
 export type LoginTab = 'password' | 'key' | 'register'
@@ -90,6 +99,7 @@ export function LoginForm() {
   const [form, setForm] = useState({ email: '', password: '', totp: '' })
   const [regForm, setRegForm] = useState({ email: '', username: '', password: '', code: '' })
   const [totpNeeded, setTotpNeeded] = useState(false)
+  const [totpPrompt, setTotpPrompt] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
@@ -236,6 +246,7 @@ export function LoginForm() {
     const nextErrors: Record<string, string> = {}
     if (!form.email.trim() || !form.email.includes('@')) nextErrors.email = t('auth:emailRequired')
     if (!form.password) nextErrors.password = t('auth:passwordRequired')
+    if (totpNeeded && !form.totp.trim()) nextErrors.totp = t('auth:totpCodeRequired')
     if (Object.keys(nextErrors).length > 0) {
       focusFirstError(nextErrors)
       return
@@ -254,8 +265,11 @@ export function LoginForm() {
       })
       await enterPortal(navigate, 'web')
     } catch (err) {
-      if (err instanceof ApiError && err.code === 'totp_required') {
+      // 首次要求两步验证码不是错误：展开验证码输入框并用字段提示说明，不弹红色告警
+      if (err instanceof ApiError && err.code === 'totp_required' && !totpNeeded) {
         setTotpNeeded(true)
+        setTotpPrompt(describeError(err))
+        return
       }
       setError(describeError(err))
     } finally {
@@ -275,7 +289,7 @@ export function LoginForm() {
     <AuthLayout
       title={heading[0]}
       subtitle={heading[1]}
-      footer={
+      mobileFooter={
         <Link to="/pricing" className="inline-flex min-h-8 items-center rounded-sm underline-offset-4 hover:text-foreground hover:underline outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">
           {t('pricing:title')}
         </Link>
@@ -297,7 +311,12 @@ export function LoginForm() {
         />
 
         {tab === 'register' && regMode === 'closed' && (
-          <Alert tone="warning">{t('auth:registrationClosed')}</Alert>
+          <>
+            <Alert tone="warning">{t('auth:registrationClosed')}</Alert>
+            <Button variant="outline" size="lg" onClick={() => switchTab('password')}>
+              {t('auth:backToLogin')}
+            </Button>
+          </>
         )}
 
         {tab === 'register' && regMode !== 'closed' && (
@@ -395,12 +414,12 @@ export function LoginForm() {
                 {t('auth:allowedDomains', { domains: regPolicy.data?.allowed_domains.join(', ') })}
               </p>
             )}
-            {affFromUrl && (
-              <Alert tone="success">{t('auth:affApplied', { code: affFromUrl })}</Alert>
-            )}
-            {giftMicro > 0 && (
+            {(affFromUrl || giftMicro > 0) && (
               <Alert tone="success">
-                {t('auth:registerGift', { amount: formatMoney(giftMicro, i18n.language) })}
+                {[
+                  affFromUrl ? t('auth:affApplied', { code: affFromUrl }) : null,
+                  giftMicro > 0 ? t('auth:registerGift', { amount: formatMoney(giftMicro, i18n.language) }) : null,
+                ].filter(Boolean).join(' · ')}
               </Alert>
             )}
             {error && <Alert tone="destructive">{error}</Alert>}
@@ -475,19 +494,26 @@ export function LoginForm() {
               />
             </Field>
             {totpNeeded && (
-              <Field label={t('auth:totpCode')} htmlFor="totp">
+              <Field label={t('auth:totpCode')} htmlFor="totp" hint={t('auth:totpHint')} error={fieldErrors.totp}>
                 <Input
                   id="totp"
                   inputMode="numeric"
                   autoComplete="one-time-code"
                   autoFocus
+                  maxLength={8}
+                  aria-invalid={Boolean(fieldErrors.totp) || undefined}
                   className="font-mono tracking-[0.3em]"
                   value={form.totp}
-                  onChange={(e) => setForm((f) => ({ ...f, totp: e.target.value }))}
+                  onChange={(e) => {
+                    clearFieldError('totp')
+                    setError(null)
+                    setForm((f) => ({ ...f, totp: e.target.value }))
+                  }}
                 />
               </Field>
             )}
-            {error && <Alert tone={totpNeeded && !form.totp ? 'info' : 'destructive'}>{error}</Alert>}
+            {totpNeeded && totpPrompt !== null && !error && <Alert tone="info">{totpPrompt}</Alert>}
+            {error && <Alert tone="destructive">{error}</Alert>}
             <Button type="submit" size="lg" loading={busy || oauthPending}>
               {t('common:login')}
             </Button>
@@ -501,7 +527,7 @@ export function LoginForm() {
               {t('auth:orContinueWith')}
               <span className="h-px flex-1 bg-border" />
             </div>
-            <div className="grid gap-2 sm:grid-cols-2">
+            <div className={cn('grid gap-2', oauth.length > 1 && 'sm:grid-cols-2')}>
               {oauth.map((p) => (
                 <Button
                   key={p}
@@ -510,7 +536,7 @@ export function LoginForm() {
                     window.location.href = `/auth/oauth/${p}`
                   }}
                 >
-                  {t('auth:oauthWith', { provider: p })}
+                  {t('auth:oauthWith', { provider: providerName(p) })}
                 </Button>
               ))}
             </div>
@@ -518,18 +544,20 @@ export function LoginForm() {
         )}
 
         <div data-slot="auth-help" className="flex items-center justify-between gap-4 text-xs text-muted-foreground">
-          <button
-            type="button"
-            className="min-h-8 min-w-0 rounded-sm text-left leading-5 underline-offset-4 hover:text-foreground hover:underline outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
-            onClick={() => switchTab(tab === 'register' ? 'password' : 'register')}
-          >
-            {t(tab === 'register' ? 'auth:switchToLogin' : 'auth:switchToRegister')}
-          </button>
+          {tab === 'register' && regMode === 'closed' ? null : (
+            <button
+              type="button"
+              className="min-h-8 min-w-0 rounded-sm text-left leading-5 underline-offset-4 hover:text-foreground hover:underline outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
+              onClick={() => switchTab(tab === 'register' ? 'password' : 'register')}
+            >
+              {t(tab === 'register' ? 'auth:switchToLogin' : 'auth:switchToRegister')}
+            </button>
+          )}
           {tab === 'password' && (
             <Link
               to="/forgot-password"
               search={{ email: form.email.trim() || undefined }}
-              className="inline-flex min-h-8 shrink-0 items-center rounded-sm leading-5 underline-offset-4 hover:text-foreground hover:underline outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
+              className="ml-auto inline-flex min-h-8 shrink-0 items-center rounded-sm leading-5 underline-offset-4 hover:text-foreground hover:underline outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
             >
               {t('auth:forgotPassword')}
             </Link>

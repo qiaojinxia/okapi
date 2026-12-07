@@ -6,7 +6,7 @@ import { Badge } from '@/components/ui/badge'
 import { toast } from '@/components/ui/toast'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { ErrorState } from '@/components/ui/state'
+import { ErrorState, LoadingState } from '@/components/ui/state'
 import { TBody, THead, Table, Td, Th, Tr } from '@/components/ui/table'
 import { apiFetch } from '@/lib/api'
 import { describeError } from '@/lib/i18n'
@@ -72,10 +72,10 @@ export function ReconciliationCard() {
           {t('admin:reconciliation')}
         </CardTitle>
         <div className="flex flex-wrap items-center gap-2">
-          <Button size="sm" variant="outline" onClick={() => flush.mutate()}>
+          <Button size="sm" variant="outline" loading={flush.isPending} onClick={() => flush.mutate()}>
             {t('admin:cacheFlush')}
           </Button>
-          <Button size="sm" variant="outline" onClick={() => void recon.refetch()}>
+          <Button size="sm" variant="outline" loading={recon.isFetching && !recon.isPending} onClick={() => void recon.refetch()}>
             {t('common:refresh')}
           </Button>
           {drifts.length > 0 && (
@@ -100,21 +100,23 @@ export function ReconciliationCard() {
         <CardDescription className="col-span-2">{t('admin:reconLegend')}</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-3 pt-4">
-        {recon.isError ? (
+        {recon.isPending ? (
+          <LoadingState className="py-6" />
+        ) : recon.isError ? (
           <ErrorState message={describeError(recon.error)} onRetry={() => void recon.refetch()} />
         ) : drifts.length === 0 ? (
           <p className="rounded-lg border border-success-subtle-border bg-success-subtle px-3.5 py-2.5 text-sm text-success-ink">{t('admin:reconOk')}</p>
         ) : (
           <>
-            <p className="text-xs text-warning">{t('admin:reconDriftHint')}</p>
+            <p className="text-xs text-warning-ink">{t('admin:reconDriftHint')}</p>
             <Table>
               <THead>
                 <Tr>
                   <Th>{t('common:username')}</Th>
-                  <Th>{t('admin:reconLedger')}</Th>
-                  <Th>{t('admin:reconLive')}</Th>
-                  <Th>{t('admin:reconDelta')}</Th>
-                  <Th>{t('admin:reconSnapshot')}</Th>
+                  <Th numeric>{t('admin:reconLedger')}</Th>
+                  <Th numeric>{t('admin:reconLive')}</Th>
+                  <Th numeric>{t('admin:reconDelta')}</Th>
+                  <Th numeric>{t('admin:reconSnapshot')}</Th>
                   <Th />
                 </Tr>
               </THead>
@@ -127,15 +129,15 @@ export function ReconciliationCard() {
                         {d.username ?? '?'}{' '}
                         <span className="text-xs text-muted-foreground">#{d.user_id}</span>
                       </Td>
-                      <Td>{formatMoney(d.events_sum_micro, i18n.language)}</Td>
-                      <Td>{formatMoney(d.redis_effective_micro, i18n.language)}</Td>
-                      <Td>
+                      <Td numeric>{formatMoney(d.events_sum_micro, i18n.language)}</Td>
+                      <Td numeric>{formatMoney(d.redis_effective_micro, i18n.language)}</Td>
+                      <Td numeric>
                         <Badge variant={delta === 0 ? 'muted' : 'destructive'}>
                           {delta > 0 ? '+' : ''}
                           {formatMoney(delta, i18n.language)}
                         </Badge>
                       </Td>
-                      <Td className="text-muted-foreground">
+                      <Td numeric className="text-muted-foreground">
                         {formatMoney(d.pg_snapshot_micro, i18n.language)}
                       </Td>
                       <Td>

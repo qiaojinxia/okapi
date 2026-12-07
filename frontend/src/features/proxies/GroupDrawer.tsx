@@ -115,7 +115,7 @@ export function GroupDrawer({
           >
             <Input
               id="pg-code"
-              className="font-mono text-sm"
+              className="font-mono text-base md:text-sm"
               value={code}
               maxLength={32}
               readOnly={isEdit}
@@ -141,7 +141,7 @@ export function GroupDrawer({
           options={GROUP_MODES.map((m) => ({ value: m, label: t(GROUP_MODE_LABEL[m]) }))}
         />
         {isEdit && mode !== group.mode && (
-          <p role="note" className="text-xs text-warning">
+          <p role="note" className="text-xs text-warning-ink">
             {t(mode === 'rotate' ? 'admin:proxyGroupToRotateWarn' : 'admin:proxyGroupToPinnedWarn')}
           </p>
         )}
@@ -149,7 +149,7 @@ export function GroupDrawer({
 
       <FieldGroup title={t('admin:proxyGroupMembers')} hint={t('admin:proxyGroupMembersHint')}>
         {members.length === 0 && (
-          <p className="text-xs text-warning">{t('admin:egressGroupEmptyWarn')}</p>
+          <p className="text-xs text-warning-ink">{t('admin:egressGroupEmptyWarn')}</p>
         )}
         {members.map((m, i) => {
           const proxy = proxies.data?.find((p) => p.id === m.proxy_id)

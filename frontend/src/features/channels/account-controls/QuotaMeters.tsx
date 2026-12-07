@@ -12,8 +12,8 @@ type Row = { name: string; used_percent: number; resets_at: number | null; windo
 /// 红黄绿三种颜色表示还剩多少，列表行和抽屉里的条共用，不再按窗口另配颜色：
 /// 用量不到 70%（剩得还多）绿，70% 起（快用完了）黄，90% 起（几乎没了，与渠道额度阈值缺省 90% 对齐）红。
 export function quotaTone(percent: number) {
-  if (percent >= 90) return { bar: 'bg-destructive', text: 'text-destructive' }
-  if (percent >= 70) return { bar: 'bg-warning', text: 'text-warning' }
+  if (percent >= 90) return { bar: 'bg-destructive', text: 'text-destructive-ink' }
+  if (percent >= 70) return { bar: 'bg-warning', text: 'text-warning-ink' }
   return { bar: 'bg-success', text: 'text-foreground' }
 }
 
@@ -192,7 +192,7 @@ export function QuotaMeters({ quota, limits, compact = false }: {
     return (
       <div className="flex w-full min-w-0 flex-col gap-1.5">
         {quota.allowed === false && (
-          <p className="text-[11px] leading-4 font-medium text-destructive">{t('admin:channelQuotaBlocked')}</p>
+          <p className="text-[11px] leading-4 font-medium text-destructive-ink">{t('admin:channelQuotaBlocked')}</p>
         )}
         <div data-slot="quota-meters" className="flex w-full min-w-0 flex-col gap-1.5">
           {rows.map((window) => {
@@ -229,7 +229,7 @@ export function QuotaMeters({ quota, limits, compact = false }: {
   }
   return (
     <div className="flex flex-col gap-2.5">
-      {quota.allowed === false && <p className="text-xs text-destructive">{t('admin:channelQuotaBlocked')}</p>}
+      {quota.allowed === false && <p className="text-xs text-destructive-ink">{t('admin:channelQuotaBlocked')}</p>}
       {rows.map((window) => {
         const stale = window.resets_at !== null && window.resets_at * 1000 <= now
         const percent = Math.min(100, Math.max(0, window.used_percent))

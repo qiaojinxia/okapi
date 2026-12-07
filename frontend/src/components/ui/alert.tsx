@@ -29,7 +29,7 @@ const TONE: Record<Tone, { icon: LucideIcon; wrap: string; icon_cls: string }> =
 
 /// 页内提示块：会话降级说明、操作结果回执、表单级错误。
 ///
-/// 替代此前散落的 `<p className="text-xs text-destructive">` / 灰字——一句红色小字
+/// 替代此前散落的 `<p className="text-xs text-destructive-ink">` / 灰字——一句红色小字
 /// 在满屏表格里根本看不见，且"为什么这页什么都没有"这种需要解释的状态值得一个有
 /// 图标、有标题、能带按钮的块。
 export function Alert({

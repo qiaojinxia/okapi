@@ -113,7 +113,14 @@ export function UsersPage() {
         empty={
           <EmptyState
             title={query !== '' ? t('common:noResults') : undefined}
-            hint={query !== '' ? t('common:noResultsHint') : undefined}
+            hint={query !== '' ? t('common:noResultsHint') : t('admin:usersEmptyHint')}
+            action={
+              query !== '' ? (
+                <Button variant="outline" onClick={() => applySearch('')}>
+                  {t('common:clearFilters')}
+                </Button>
+              ) : undefined
+            }
           />
         }
       >
@@ -139,7 +146,7 @@ export function UsersPage() {
                   <button
                     type="button"
                     onClick={() => setSelected(u.id)}
-                    className="block max-w-full cursor-pointer truncate rounded-sm text-left outline-none transition-[color,background-color,border-color] hover:text-primary hover:underline hover:underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
+                    className="block max-w-full cursor-pointer truncate rounded-sm text-left outline-none transition-[color,background-color,border-color] hover:text-primary-ink hover:underline hover:underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
                     title={u.username}
                   >
                     {u.username}

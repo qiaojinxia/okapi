@@ -5,6 +5,7 @@ import { Download, Filter, RotateCcw } from 'lucide-react'
 import { useEffect, useId, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { AuditSearch } from '@/routes/admin.audit'
+import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { CopyButton } from '@/components/ui/copy-button'
@@ -485,15 +486,9 @@ export function AuditPage() {
       />
 
       {exportNotice && (
-        <div
-          className={
-            exportNotice.kind === 'error'
-              ? 'rounded-lg border border-destructive-subtle-border bg-destructive-subtle px-3 py-2 text-xs text-destructive-ink'
-              : 'rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground'
-          }
-        >
+        <Alert tone={exportNotice.kind === 'error' ? 'destructive' : 'info'} onClose={() => setExportNotice(null)}>
           {exportNotice.text}
-        </div>
+        </Alert>
       )}
 
       {q.isError ? (
@@ -501,7 +496,17 @@ export function AuditPage() {
       ) : q.isPending ? (
         <TableSkeleton rows={8} cols={7} dense />
       ) : rows.length === 0 ? (
-        <EmptyState hint={t('admin:auditEmptyHint')} />
+        <EmptyState
+          hint={t('admin:auditEmptyHint')}
+          action={
+            hasAnyFilter ? (
+              <Button variant="outline" size="sm" onClick={resetAll}>
+                <RotateCcw className="size-3.5" />
+                {t('admin:auditResetFilters')}
+              </Button>
+            ) : undefined
+          }
+        />
       ) : (
         <Table dense stickyHeader aria-label={t('admin:auditTitle')}>
           <THead>
@@ -612,6 +617,7 @@ function AuditDetail({ row, id, onClose, actor, kind, onFilter }: {
       variant="ghost"
       className="h-6 px-1.5 text-[11px] text-muted-foreground"
       onClick={() => onFilter(patch)}
+      aria-label={t('admin:auditFilterBy')}
       title={t('admin:auditFilterBy')}
     >
       <Filter className="h-3 w-3" />
@@ -674,7 +680,7 @@ function AuditDetail({ row, id, onClose, actor, kind, onFilter }: {
 
         {hasDeleted && (
           <FieldGroup title={t('admin:auditDeletedSnapshot')}>
-            <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-3">
+            <div className="rounded-lg border border-destructive-subtle-border bg-destructive-subtle p-3">
               <AuditValue value={formatJsonValue(detail.deleted, true)} />
             </div>
           </FieldGroup>
@@ -718,11 +724,11 @@ function AuditDiff({ before, after }: { before: unknown; after: unknown }) {
                 {!changed && <Badge variant="muted" className="text-[10px]">=</Badge>}
               </div>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                <div className={changed ? 'rounded border border-destructive/30 bg-destructive/5 p-2' : 'rounded border border-border/40 bg-muted/20 p-2'}>
+                <div className={changed ? 'rounded border border-destructive-subtle-border bg-destructive-subtle p-2' : 'rounded border border-border/40 bg-muted/20 p-2'}>
                   <div className="mb-1 text-[10px] font-medium text-muted-foreground">{t('admin:auditDiffBefore')}</div>
                   <pre className="whitespace-pre-wrap break-all font-mono text-xs leading-5">{formatJsonValue(oldVal, true)}</pre>
                 </div>
-                <div className={changed ? 'rounded border border-success/30 bg-success/5 p-2' : 'rounded border border-border/40 bg-muted/20 p-2'}>
+                <div className={changed ? 'rounded border border-success-subtle-border bg-success-subtle p-2' : 'rounded border border-border/40 bg-muted/20 p-2'}>
                   <div className="mb-1 text-[10px] font-medium text-muted-foreground">{t('admin:auditDiffAfter')}</div>
                   <pre className="whitespace-pre-wrap break-all font-mono text-xs leading-5">{formatJsonValue(newVal, true)}</pre>
                 </div>
@@ -735,11 +741,11 @@ function AuditDiff({ before, after }: { before: unknown; after: unknown }) {
   }
   return (
     <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-      <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-3">
+      <div className="rounded-lg border border-destructive-subtle-border bg-destructive-subtle p-3">
         <div className="mb-1 text-xs font-medium text-muted-foreground">{t('admin:auditDiffBefore')}</div>
         <AuditValue value={formatJsonValue(before, true)} />
       </div>
-      <div className="rounded-lg border border-success/30 bg-success/5 p-3">
+      <div className="rounded-lg border border-success-subtle-border bg-success-subtle p-3">
         <div className="mb-1 text-xs font-medium text-muted-foreground">{t('admin:auditDiffAfter')}</div>
         <AuditValue value={formatJsonValue(after, true)} />
       </div>

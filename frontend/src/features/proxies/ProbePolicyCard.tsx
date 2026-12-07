@@ -37,7 +37,7 @@ export function ProbePolicyCard() {
     mutationFn: (next: ProbePolicy) =>
       apiFetch('/admin/settings', { method: 'POST', body: { key: KEY, value: next } }),
     onSuccess: () => {
-      toast.success(t('common:success'))
+      toast.success(t('common:saved'))
       setDraft(null)
       void invalidateSetting(queryClient, KEY)
     },
@@ -89,7 +89,7 @@ export function ProbePolicyCard() {
           >
             <Input
               id="egress-probe-target"
-              className="font-mono text-sm"
+              className="font-mono text-base md:text-sm"
               value={target}
               placeholder="https://www.cloudflare.com/cdn-cgi/trace"
               aria-invalid={!targetValid}

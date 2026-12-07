@@ -78,7 +78,7 @@ function LocalCapMeters({ control, usage }: { control?: Partial<AccountControl>;
             percent={percent}
             footerTitle={reset ? `${amount} · ${reset.full}` : amount}
             footer={
-              <span className={reached ? 'truncate font-medium text-destructive' : 'truncate'}>
+              <span className={reached ? 'truncate font-medium text-destructive-ink' : 'truncate'}>
                 {!reached ? amount : reset ? t('admin:channelCapReachedUntil', { span: reset.span }) : t('admin:channelCapReached')}
               </span>
             }

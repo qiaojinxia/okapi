@@ -102,6 +102,7 @@ export function RedemptionsPage() {
       <Toolbar
         className="shrink-0"
         filters={
+          <>
             <Select
               id="cstatus"
               className="w-40"
@@ -115,6 +116,12 @@ export function RedemptionsPage() {
                 { value: '3', label: t('common:disabled') },
               ]}
             />
+            {status !== '' && (
+              <Button size="sm" variant="ghost" onClick={() => setStatus('')}>
+                {t('common:clearFilters')}
+              </Button>
+            )}
+          </>
         }
       />
       {dialog}
@@ -123,17 +130,29 @@ export function RedemptionsPage() {
         query={codes}
         skeleton={{ rows: 6, cols: 8 }}
         empty={
-          <EmptyState
-            hint={t('admin:codesEmptyHint')}
-            action={
-              canCreate && (
-                <Button onClick={() => setDrawer(true)}>
-                  <Plus className="h-4 w-4" />
-                  {t('admin:redeemGenerate')}
+          status !== '' ? (
+            <EmptyState
+              title={t('common:noResults')}
+              hint={t('common:noResultsHint')}
+              action={
+                <Button variant="outline" onClick={() => setStatus('')}>
+                  {t('common:clearFilters')}
                 </Button>
-              )
-            }
-          />
+              }
+            />
+          ) : (
+            <EmptyState
+              hint={t('admin:codesEmptyHint')}
+              action={
+                canCreate && (
+                  <Button onClick={() => setDrawer(true)}>
+                    <Plus className="h-4 w-4" />
+                    {t('admin:redeemGenerate')}
+                  </Button>
+                )
+              }
+            />
+          )
         }
       >
         <Table

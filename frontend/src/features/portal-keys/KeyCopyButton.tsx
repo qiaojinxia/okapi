@@ -67,7 +67,7 @@ export function KeyCopyButton({ id, name, status, hasSession }: {
     icon={copied ? Check : Copy}
     label={copied ? t('common:copied') : t('portal:keyCopy', { name, id })}
     loading={busy}
-    className={copied ? 'text-success hover:text-success' : undefined}
+    className={copied ? 'text-success-ink hover:text-success-ink' : undefined}
     onClick={() => void copy()}
   />
 }

@@ -241,7 +241,7 @@ export function AdminConversationsTab() {
               <Button
                 variant="outline"
                 size="sm"
-                className="text-destructive hover:bg-destructive/10"
+                className="text-destructive-ink hover:bg-destructive-soft"
                 disabled={remove.isPending}
                 onClick={() =>
                   confirm({

@@ -48,7 +48,7 @@ export function KeyLimitsFields({ value, onChange, group, quotaSupported }: {
     </div>
     <Field label={t('portal:keyModels')} htmlFor="key-models" hint={t('portal:keyModelsHint')}>
       <TagInput id="key-models" value={value.models} onChange={(models) => onChange({ ...value, models })} suggestions={suggestions} placeholder={t('portal:keyModelsPlaceholder')} />
-      {catalog.isError && <p className="text-xs text-destructive">{describeError(catalog.error)} <button type="button" className="underline" onClick={() => void catalog.refetch()}>{t('common:retry')}</button></p>}
+      {catalog.isError && <p className="text-xs text-destructive-ink">{describeError(catalog.error)} <button type="button" className="underline" onClick={() => void catalog.refetch()}>{t('common:retry')}</button></p>}
     </Field>
   </>
 }

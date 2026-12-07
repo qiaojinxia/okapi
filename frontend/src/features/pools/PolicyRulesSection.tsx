@@ -60,7 +60,7 @@ export function PoolRulesSection({
             >
               <div className="flex items-center justify-between gap-2">
                 <Input
-                  className="h-8 max-w-56 font-mono text-xs"
+                  className="h-8 max-w-56 font-mono text-base md:text-xs"
                   aria-label={t('admin:poolRuleName')}
                   placeholder={t('admin:poolRuleName')}
                   value={rule.name}
@@ -88,7 +88,7 @@ export function PoolRulesSection({
                   <Input
                     type="number"
                     min={0}
-                    className="h-8 text-xs"
+                    className="h-8 text-base md:text-xs"
                     value={rule.when.min_prompt_tokens ?? ''}
                     onChange={(e) =>
                       updateRule(idx, {
@@ -103,7 +103,7 @@ export function PoolRulesSection({
                   <Input
                     type="number"
                     min={0}
-                    className="h-8 text-xs"
+                    className="h-8 text-base md:text-xs"
                     value={rule.when.max_prompt_tokens ?? ''}
                     onChange={(e) =>
                       updateRule(idx, {
@@ -173,7 +173,7 @@ export function PoolRulesSection({
                     type="number"
                     min={0}
                     max={100}
-                    className="h-8 text-xs"
+                    className="h-8 text-base md:text-xs"
                     placeholder={t('admin:poolInheritGlobal')}
                     value={rule.apply.canary_percent ?? ''}
                     onChange={(e) =>
@@ -190,7 +190,7 @@ export function PoolRulesSection({
                     type="number"
                     min={1}
                     max={16}
-                    className="h-8 text-xs"
+                    className="h-8 text-base md:text-xs"
                     placeholder={t('admin:poolInheritGlobal')}
                     value={rule.apply.failover?.max_attempts ?? ''}
                     onChange={(e) => {

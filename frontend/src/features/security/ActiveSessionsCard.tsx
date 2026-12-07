@@ -141,7 +141,7 @@ export function ActiveSessionsCard({ preview = false, active = true }: { preview
             to="/portal/profile"
             search={{ tab: 'signins' }}
             hash="profile-sessions"
-            className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-medium text-primary hover:underline"
+            className="inline-flex items-center gap-1 whitespace-nowrap rounded-sm text-xs font-medium text-primary-ink outline-none hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
           >
             {t('security:viewAllSessions')}
             <ArrowUpRight className="h-3.5 w-3.5" />
@@ -172,7 +172,7 @@ export function ActiveSessionsCard({ preview = false, active = true }: { preview
                 {!preview && <Button
                   type="button"
                   variant="ghost"
-                  className="ml-auto h-7 px-2 text-xs"
+                  className="ml-auto h-7 px-2 text-xs text-muted-foreground hover:bg-destructive-soft hover:text-destructive-ink"
                   loading={revokeDevice.isPending && revokeDevice.variables?.key === d.key}
                   disabled={q.isFetching || revokeAll.isPending || revokeDevice.isPending}
                   onClick={() =>
@@ -201,7 +201,7 @@ export function ActiveSessionsCard({ preview = false, active = true }: { preview
           <Button
             type="button"
             variant="outline"
-            className="self-start"
+            className="self-start border-destructive-soft-border text-destructive-ink hover:bg-destructive-soft hover:text-destructive-ink"
             loading={revokeAll.isPending}
             disabled={q.isFetching || revokeDevice.isPending}
             onClick={() =>

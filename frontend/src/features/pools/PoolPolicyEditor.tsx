@@ -32,7 +32,7 @@ export function PoolPolicyEditor({
             type="number"
             min={0}
             max={100}
-            className="w-32 font-mono text-sm"
+            className="w-32 font-mono text-base md:text-sm"
             value={String(policy.canary_percent ?? 0)}
             onChange={(e) => {
               const v = parseOptInt(e.target.value)

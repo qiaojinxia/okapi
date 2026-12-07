@@ -138,8 +138,8 @@ export function ChannelVerifyDrawer({ channel, onClose }: { channel: ChannelRow;
           <div className="grid gap-2.5 sm:grid-cols-3">
             <label
               className={cn(
-                'flex min-w-0 flex-col gap-1 rounded-lg border p-3 transition-colors',
-                v.checks.protocol ? 'border-primary/40 bg-primary/[0.04]' : 'border-border/75 bg-card/70',
+                'flex min-w-0 cursor-pointer flex-col gap-1 rounded-lg border p-3 transition-[color,background-color,border-color]',
+                v.checks.protocol ? 'border-primary/50 bg-primary-subtle' : 'border-border/75 bg-card/70 hover:bg-muted/35',
               )}
             >
               <Checkbox
@@ -152,8 +152,8 @@ export function ChannelVerifyDrawer({ channel, onClose }: { channel: ChannelRow;
             </label>
             <label
               className={cn(
-                'flex min-w-0 flex-col gap-1 rounded-lg border p-3 transition-colors',
-                v.checks.tokenizer ? 'border-primary/40 bg-primary/[0.04]' : 'border-border/75 bg-card/70',
+                'flex min-w-0 cursor-pointer flex-col gap-1 rounded-lg border p-3 transition-[color,background-color,border-color]',
+                v.checks.tokenizer ? 'border-primary/50 bg-primary-subtle' : 'border-border/75 bg-card/70 hover:bg-muted/35',
               )}
             >
               <Checkbox
@@ -166,8 +166,8 @@ export function ChannelVerifyDrawer({ channel, onClose }: { channel: ChannelRow;
             </label>
             <label
               className={cn(
-                'flex min-w-0 flex-col gap-1 rounded-lg border p-3 transition-colors',
-                v.checks.fingerprint ? 'border-primary-subtle-border bg-primary-subtle' : 'border-border/75 bg-card/70',
+                'flex min-w-0 cursor-pointer flex-col gap-1 rounded-lg border p-3 transition-[color,background-color,border-color]',
+                v.checks.fingerprint ? 'border-primary/50 bg-primary-subtle' : 'border-border/75 bg-card/70 hover:bg-muted/35',
               )}
             >
               <Checkbox

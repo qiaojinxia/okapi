@@ -20,11 +20,15 @@ export function AuthLayout({
   subtitle,
   children,
   footer,
+  mobileFooter,
 }: {
   title: string
   subtitle?: string
   children: React.ReactNode
+  /// 卡片下方常驻的次级导航（如「返回登录」）：所有宽度都显示。
   footer?: React.ReactNode
+  /// 只在单列时显示：大屏时同一链接已在品牌面底部（如「价格」）。
+  mobileFooter?: React.ReactNode
 }) {
   const { t, i18n } = useTranslation()
   const theme = useTheme()
@@ -48,7 +52,7 @@ export function AuthLayout({
           <ul className="flex flex-col gap-3">
             {points.map((p) => (
               <li key={p} className="flex items-start gap-2.5 text-sm leading-6 text-foreground/90">
-                <CheckCircle2 className="mt-1 h-4 w-4 shrink-0 text-primary" />
+                <CheckCircle2 aria-hidden className="mt-1 h-4 w-4 shrink-0 text-primary" />
                 <span>{p}</span>
               </li>
             ))}
@@ -79,10 +83,10 @@ export function AuthLayout({
               <Button
                 variant="ghost"
                 size="icon"
-                className="h-9 w-9 text-muted-foreground hover:text-foreground"
+                className="h-11 w-11 text-muted-foreground hover:text-foreground md:h-9 md:w-9"
                 aria-label={t('common:language')}
               >
-                <Languages className="h-4 w-4" />
+                <Languages aria-hidden className="h-4 w-4" />
               </Button>
             }
           >
@@ -97,11 +101,11 @@ export function AuthLayout({
           <Button
             variant="ghost"
             size="icon"
-            className="h-9 w-9 text-muted-foreground hover:text-foreground"
+            className="h-11 w-11 text-muted-foreground hover:text-foreground md:h-9 md:w-9"
             aria-label={t('common:theme')}
             onClick={theme.toggle}
           >
-            {theme.resolved === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+            {theme.resolved === 'dark' ? <Sun aria-hidden className="h-4 w-4" /> : <Moon aria-hidden className="h-4 w-4" />}
           </Button>
         </header>
 
@@ -115,10 +119,15 @@ export function AuthLayout({
             </div>
             {children}
           </div>
-          {/* 大屏时同样的链接已在品牌面底部，只在单列时显示，避免一页两个同名链接 */}
           {footer !== undefined && (
-            <div className="w-full max-w-md text-center text-xs text-muted-foreground lg:hidden">
+            <div className="w-full max-w-md text-center text-xs text-muted-foreground">
               {footer}
+            </div>
+          )}
+          {/* 大屏时同样的链接已在品牌面底部，只在单列时显示，避免一页两个同名链接 */}
+          {mobileFooter !== undefined && (
+            <div className="w-full max-w-md text-center text-xs text-muted-foreground lg:hidden">
+              {mobileFooter}
             </div>
           )}
         </main>

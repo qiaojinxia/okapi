@@ -74,7 +74,7 @@ export function ModelDetails({ model, groups, group, factor, unit, tab, onTab, o
       <div><ModelAvailability model={model} group={group} /></div>
       {model.groups.length > 0 && <div className="flex flex-wrap gap-2">{model.groups.map((code) => {
         const info = groups.find((g) => g.code === code)
-        return <button key={code} type="button" onClick={() => onGroup(code)} aria-pressed={group === code}
+        return <button key={code} type="button" onClick={() => onGroup(group === code ? '' : code)} aria-pressed={group === code}
           className={cn('flex max-w-full items-center gap-2 rounded-lg border px-3 py-2 text-sm outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70',
             group === code ? 'border-primary-subtle-border bg-primary-subtle text-primary-ink' : 'border-border hover:bg-muted')}>
           <span className="truncate">{info ? groupName(info) : code}</span><span className="text-xs text-muted-foreground">×{formatRatio(info?.ratio)}</span>

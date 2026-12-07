@@ -55,7 +55,7 @@ export function SpendTrendView({ rows, total, days, window, metric, onMetricChan
       <h2 className="text-[15px] font-semibold">{title}</h2>
       <div className="flex flex-wrap items-center gap-2">
         <Segmented ariaLabel={t('charts:metric')} size="sm" value={metric} onChange={onMetricChange} options={QUICK_METRICS.map((value) => ({ value, label: t(`charts:metric_${value}`) }))} />
-        <Select aria-label={t('charts:moreMetrics')} size="sm" className="w-32" placeholder={t('charts:moreMetrics')}
+        <Select aria-label={t('charts:moreMetrics')} size="sm" className="w-auto min-w-36" placeholder={t('charts:moreMetrics')}
           value={(MORE_METRICS as readonly string[]).includes(metric) ? metric : ''}
           onChange={(value) => value && onMetricChange(value as UsageMetric)}
           options={MORE_METRICS.map((value) => ({ value, label: t(`charts:metric_${value}`) }))} />

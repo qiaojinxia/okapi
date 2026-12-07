@@ -43,7 +43,8 @@ interface CheckinClaimResp {
 }
 
 /// 门户每日签到激励横幅：站点未启用时静默不占版面；启用后提供一键签到、连签进度与累计收益。
-export function CheckinBanner() {
+/// `quiet`：页面另有主操作（新用户入门卡）时签到按钮降为描边样式，保证首屏只有一个实心主按钮。
+export function CheckinBanner({ quiet = false }: { quiet?: boolean }) {
   const { t, i18n } = useTranslation()
   const locale = i18n.language
   const queryClient = useQueryClient()
@@ -144,7 +145,7 @@ export function CheckinBanner() {
                 <span
                   key={dayNum}
                   className={cn(
-                    'flex h-6 w-6 items-center justify-center rounded-md border text-[11px] font-medium tabular-nums transition-colors',
+                    'flex h-6 w-6 items-center justify-center rounded-md border text-[11px] font-medium tabular-nums transition-[color,background-color,border-color]',
                     done
                       ? 'border-primary-soft-border bg-primary-soft text-primary-ink'
                       : isNext
@@ -161,20 +162,21 @@ export function CheckinBanner() {
         )}
 
         {d.checked_in_today ? (
-          <Button variant="outline" size="sm" disabled className="gap-1.5 tabular-nums">
-            <Check className="h-4 w-4 text-success" />
+          <Badge variant="success" className="h-8 gap-1.5 px-3 tabular-nums">
+            <Check aria-hidden className="h-3.5 w-3.5" />
             {d.today_reward_micro != null
               ? t('portal:checkinDoneWithAmount', { amount: formatMoney(d.today_reward_micro, locale) })
               : t('portal:checkinDone')}
-          </Button>
+          </Badge>
         ) : (
           <Button
             size="sm"
+            variant={quiet ? 'outline' : 'default'}
             loading={claim.isPending}
             onClick={() => claim.mutate()}
             className="gap-1.5"
           >
-            <Sparkles className="h-3.5 w-3.5" />
+            <Sparkles aria-hidden className="h-3.5 w-3.5" />
             {t('portal:checkinAction')}
           </Button>
         )}

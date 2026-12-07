@@ -206,7 +206,7 @@ export function useChannelsPage() {
     mutationFn: (id: number) => apiFetch(`/admin/channels/${id}`, { method: 'DELETE' }),
     onSuccess: () => {
       setDrawer(null)
-      toast.success(t('common:success'))
+      toast.success(t('common:deleted'))
       invalidate()
     },
     onError: fail,
@@ -219,7 +219,7 @@ export function useChannelsPage() {
         body: { name: `${c.name}-copy` },
       }),
     onSuccess: () => {
-      toast.success(t('common:success'))
+      toast.success(t('admin:channelDuplicated'))
       invalidate()
     },
     onError: fail,

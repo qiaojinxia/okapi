@@ -37,7 +37,7 @@ function GuideFooter({ onClose }: { onClose: () => void }) {
   const me = useMe()
   return (
     <>
-      <Button variant="ghost" onClick={onClose}>{t('portal:guideLater')}</Button>
+      <Button variant="outline" onClick={onClose}>{t('portal:guideLater')}</Button>
       <Button
         onClick={() => {
           if (me.data) dismissGuide(me.data.user_id)

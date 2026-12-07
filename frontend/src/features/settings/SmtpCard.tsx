@@ -142,7 +142,7 @@ export function SmtpCard() {
                       <Field label={t('admin:smtpPort')} htmlFor="smtp-port">
                         <Input id="smtp-port" className={`${inputSize} tabular-nums`} inputMode="numeric" placeholder={String(DEFAULT_PORT[form.security])} aria-invalid={port === null} aria-describedby={`smtp-port-hint${port === null ? ' smtp-port-error' : ''}`} value={portText} onChange={(event) => setDraft({ value: form, port: event.target.value })} />
                         <p id="smtp-port-hint" className="text-xs leading-5 text-muted-foreground">{t('admin:smtpPortHint', { port: DEFAULT_PORT[form.security] })}</p>
-                        {port === null && <p id="smtp-port-error" role="alert" className="text-xs leading-5 text-destructive">{t('admin:smtpPortInvalid')}</p>}
+                        {port === null && <p id="smtp-port-error" role="alert" className="text-xs leading-5 text-destructive-ink">{t('admin:smtpPortInvalid')}</p>}
                       </Field>
                     </div>
                     <Field label={t('admin:smtpSecurity')}>
@@ -165,14 +165,14 @@ export function SmtpCard() {
                   <div className="flex min-w-0 flex-col gap-4 p-3 sm:p-4">
                     <Field label={t('admin:smtpFrom')} htmlFor="smtp-from" required={hostFilled}>
                       <Input id="smtp-from" className={inputSize} type="email" autoComplete="off" placeholder="no-reply@example.com" aria-invalid={fromError} aria-describedby={fromError ? 'smtp-from-error' : undefined} value={form.from_address} onChange={(event) => patch({ from_address: event.target.value })} />
-                      {fromError && <p id="smtp-from-error" role="alert" className="text-xs leading-5 text-destructive">{t('admin:smtpAddressInvalid')}</p>}
+                      {fromError && <p id="smtp-from-error" role="alert" className="text-xs leading-5 text-destructive-ink">{t('admin:smtpAddressInvalid')}</p>}
                     </Field>
                     <Field label={t('admin:smtpFromName')} htmlFor="smtp-from-name">
                       <Input id="smtp-from-name" className={inputSize} autoComplete="off" value={form.from_name} onChange={(event) => patch({ from_name: event.target.value })} />
                     </Field>
                     <Field label={t('admin:smtpReplyTo')} htmlFor="smtp-reply-to">
                       <Input id="smtp-reply-to" className={inputSize} type="email" autoComplete="off" aria-invalid={replyError} aria-describedby={replyError ? 'smtp-reply-error' : undefined} value={form.reply_to} onChange={(event) => patch({ reply_to: event.target.value })} />
-                      {replyError && <p id="smtp-reply-error" role="alert" className="text-xs leading-5 text-destructive">{t('admin:smtpAddressInvalid')}</p>}
+                      {replyError && <p id="smtp-reply-error" role="alert" className="text-xs leading-5 text-destructive-ink">{t('admin:smtpAddressInvalid')}</p>}
                     </Field>
                     <div role="note" aria-label={t('admin:smtpSenderPreview')} className="rounded-lg bg-muted/40 p-3">
                       <p className="text-xs text-muted-foreground">{t('admin:smtpSenderPreview')}</p>

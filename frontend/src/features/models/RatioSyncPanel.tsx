@@ -147,7 +147,7 @@ export function RatioSyncPanel({ onApplied }: { onApplied: () => void }) {
               <Label htmlFor={`sync-url-${s.id}`}>{t('admin:syncSourceUrl')}</Label>
               <Input
                 id={`sync-url-${s.id}`}
-                className="font-mono text-xs"
+                className="font-mono text-base md:text-xs"
                 inputMode="url"
                 value={s.url}
                 placeholder="https://example.com/api/pricing"

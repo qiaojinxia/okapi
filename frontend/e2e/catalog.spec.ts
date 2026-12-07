@@ -354,8 +354,8 @@ test('阶梯价不冒充固定价，未声明能力不推断；小额 1K 单价�
   await page.goto('/pricing?model=does-not-exist')
   await expect(page.getByText('此模型未发布或已下架。')).toBeVisible()
   await page
-    .getByText('此模型未发布或已下架。')
-    .locator('xpath=ancestor::div[contains(@class,"border-dashed")]')
+    .getByRole('status')
+    .filter({ hasText: '此模型未发布或已下架。' })
     .getByRole('button', { name: '关闭' })
     .click()
   await expect(page).not.toHaveURL(/model=/)

@@ -151,15 +151,15 @@ export function NotifyCard() {
                   <div className="flex min-w-0 flex-col gap-4 p-3 sm:p-4">
                     <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(13rem,0.45fr)]">
                       <Field label={t(email ? 'admin:notifyRecipients' : 'admin:notifyUrl')} htmlFor={`${email ? 'nto' : 'nurl'}-${i}`}>
-                        {email ? <TagInput key={reset} id={`nto-${i}`} value={row.to ?? []} onChange={(to) => patch(id, { to })} placeholder="ops@example.com" aria-invalid={!!destinationError} aria-describedby={destinationError ? `ndest-error-${i}` : undefined} /> : <Input id={`nurl-${i}`} className="h-11 font-mono text-xs md:h-9" type="url" autoComplete="off" spellCheck={false} value={row.url ?? ''} placeholder="https://hooks.example.com/..." aria-invalid={!!destinationError} aria-describedby={destinationError ? `ndest-error-${i}` : undefined} onChange={(event) => patch(id, { url: event.target.value })} />}
+                        {email ? <TagInput key={reset} id={`nto-${i}`} value={row.to ?? []} onChange={(to) => patch(id, { to })} placeholder="ops@example.com" aria-invalid={!!destinationError} aria-describedby={destinationError ? `ndest-error-${i}` : undefined} /> : <Input id={`nurl-${i}`} className="h-11 font-mono text-base md:text-xs md:h-9" type="url" autoComplete="off" spellCheck={false} value={row.url ?? ''} placeholder="https://hooks.example.com/..." aria-invalid={!!destinationError} aria-describedby={destinationError ? `ndest-error-${i}` : undefined} onChange={(event) => patch(id, { url: event.target.value })} />}
                         {email && <p className="text-xs leading-5 text-muted-foreground">{t('admin:notifyRecipientsHint')}</p>}
-                        {destinationError && <p id={`ndest-error-${i}`} role="alert" className="text-xs leading-5 text-destructive">{destinationError}</p>}
+                        {destinationError && <p id={`ndest-error-${i}`} role="alert" className="text-xs leading-5 text-destructive-ink">{destinationError}</p>}
                       </Field>
                       <div className="grid min-w-0 gap-4 sm:grid-cols-2 lg:grid-cols-1">
                         <Field label={t('admin:notifyInterval')} htmlFor={`nint-${i}`}>
                           <Input id={`nint-${i}`} inputMode="numeric" className="h-11 tabular-nums md:h-9" value={interval} placeholder="300" aria-invalid={!!intervalError} aria-describedby={`nint-hint-${i}${intervalError ? ` nint-error-${i}` : ''}`} onChange={(event) => patchInterval(id, event.target.value)} />
                           <p id={`nint-hint-${i}`} className="text-xs leading-5 text-muted-foreground">{t('admin:notifyIntervalHint')}</p>
-                          {intervalError && <p id={`nint-error-${i}`} role="alert" className="text-xs leading-5 text-destructive">{intervalError}</p>}
+                          {intervalError && <p id={`nint-error-${i}`} role="alert" className="text-xs leading-5 text-destructive-ink">{intervalError}</p>}
                         </Field>
                         {email && <Field label={t('admin:notifyLang')}>
                           <Segmented ariaLabel={t('admin:notifyLang')} size="sm" options={[{ value: 'en', label: t('admin:notifyLangEn') }, { value: 'zh-CN', label: t('admin:notifyLangZh') }]} value={row.lang ?? 'en'} onChange={(lang) => patch(id, { lang })} />

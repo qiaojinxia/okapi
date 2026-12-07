@@ -249,14 +249,14 @@ export function ChannelTimelineDrawer({
                                   {t('logs:failed')}
                                   <span className="sr-only"> : </span>
                                 </span>
-                                <span className={errs > 0 ? 'font-semibold text-destructive' : 'font-medium text-foreground'}>
+                                <span className={errs > 0 ? 'font-semibold text-destructive-ink' : 'font-medium text-foreground'}>
                                   {formatCount(errs, locale)}
                                 </span>
                               </div>
                               {total > 0 && errs > 0 && (
                                 <div className="flex items-center justify-between gap-4 border-t border-border/50 pt-1 text-[11px]">
                                   <span className="text-muted-foreground">{t('admin:errorRate')}</span>
-                                  <span className="font-medium text-destructive">{((errs / total) * 100).toFixed(1)}%</span>
+                                  <span className="font-medium text-destructive-ink">{((errs / total) * 100).toFixed(1)}%</span>
                                 </div>
                               )}
                             </div>

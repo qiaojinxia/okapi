@@ -41,7 +41,7 @@ function OverrideInput({
   const text = draft ?? (value === null ? '' : String(value))
   return (
     <Input
-      className="h-7 w-16 px-2 text-xs"
+      className="h-7 w-16 px-2 text-base md:text-xs"
       inputMode="numeric"
       placeholder={placeholder}
       value={text}
@@ -102,8 +102,8 @@ export function PoolMembershipEditor({
             key={p.pool_code}
             className={
               m !== undefined
-                ? 'flex flex-col gap-2.5 rounded-md border border-primary/35 bg-primary/[0.035] px-3 py-2.5 shadow-xs transition-colors'
-                : 'flex flex-wrap items-center gap-3 rounded-md border border-border/85 bg-card px-3 py-2.5 transition-colors hover:border-muted-foreground/35'
+                ? 'flex flex-col gap-2.5 rounded-md border border-primary-subtle-border bg-primary-subtle px-3 py-2.5 shadow-xs transition-[color,background-color,border-color]'
+                : 'flex flex-wrap items-center gap-3 rounded-md border border-border/85 bg-card px-3 py-2.5 transition-[color,background-color,border-color] hover:border-muted-foreground/35'
             }
           >
             <div className="flex flex-wrap items-center gap-3">

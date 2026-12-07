@@ -150,7 +150,7 @@ export function EgressPicker({
           />
         )}
       </div>
-      {loadError && <p role="alert" className="text-xs text-destructive">{describeError(loadError)}</p>}
+      {loadError && <p role="alert" className="text-xs text-destructive-ink">{describeError(loadError)}</p>}
       {value.mode === 'proxy' && proxyRows.length === 0 && proxies.isSuccess && (
         <p className="text-xs text-muted-foreground">{t('admin:egressNoProxies')}</p>
       )}
@@ -158,10 +158,10 @@ export function EgressPicker({
         <p className="text-xs text-muted-foreground">{t('admin:egressNoGroups')}</p>
       )}
       {selectedProxy && selectedProxy.status !== 1 && (
-        <p role="note" className="text-xs text-warning">{t('admin:egressProxyDisabledWarn')}</p>
+        <p role="note" className="text-xs text-warning-ink">{t('admin:egressProxyDisabledWarn')}</p>
       )}
       {selectedGroup && selectedGroup.members.length === 0 && (
-        <p role="note" className="text-xs text-warning">{t('admin:egressGroupEmptyWarn')}</p>
+        <p role="note" className="text-xs text-warning-ink">{t('admin:egressGroupEmptyWarn')}</p>
       )}
       <p className="text-xs text-muted-foreground">
         {t(

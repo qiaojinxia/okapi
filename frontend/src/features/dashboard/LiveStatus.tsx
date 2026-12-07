@@ -23,7 +23,7 @@ export function LiveStatus() {
     retry: false,
   })
   const frame = (children: React.ReactNode) => <span role="region" aria-label={t('admin:dashboardLive')} className="inline-flex">{children}</span>
-  if (q.isError) return frame(<span role="alert" className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5 text-warning">
+  if (q.isError) return frame(<span role="alert" className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5 text-warning-ink">
     <span aria-hidden className="size-[7px] shrink-0 rounded-full bg-warning" />
     {t('admin:dashboardLiveUnavailable', { reason: describeError(q.error) })}
     <button type="button" onClick={() => void q.refetch()} className="rounded text-primary underline-offset-2 outline-none hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">{t('common:retry')}</button>
@@ -38,7 +38,7 @@ export function LiveStatus() {
   const recentQps = (d.qps_milli / 1_000).toLocaleString(locale, { maximumFractionDigits: 3 })
   const hasRequests = d.requests > 0
   const updated = q.dataUpdatedAt > 0 ? t('common:updatedAt', { time: new Date(q.dataUpdatedAt).toLocaleTimeString(locale) }) : ''
-  const errorTone = d.error_rate_bp >= 500 ? 'text-destructive' : d.error_rate_bp > 0 ? 'text-warning' : 'text-foreground'
+  const errorTone = d.error_rate_bp >= 500 ? 'text-destructive-ink' : d.error_rate_bp > 0 ? 'text-warning-ink' : 'text-foreground'
   const detailCard = (
     <div className="w-[256px] max-w-full space-y-2.5 text-left">
       <div className="flex items-center justify-between gap-2 border-b border-border/60 pb-2">

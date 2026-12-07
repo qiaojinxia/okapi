@@ -228,7 +228,7 @@ export function LastProbe({
         <div className="flex items-center justify-between gap-3 text-[11.5px]">
           <span className="inline-flex min-w-0 items-center gap-1.5 font-medium">
             <span aria-hidden className={cn('size-1.5 shrink-0 rounded-full', probe?.ok ? 'bg-success' : 'bg-destructive')} />
-            <span className={cn('truncate font-mono', probe?.ok ? 'text-foreground' : 'text-destructive')}>
+            <span className={cn('truncate font-mono', probe?.ok ? 'text-foreground' : 'text-destructive-ink')}>
               {probe?.ok ? `${probe.latency_ms} ms` : failure}
             </span>
           </span>
@@ -253,7 +253,7 @@ export function LastProbe({
       ) : (
         <>
           {probe.ok ? (
-            <span className={cn('shrink-0 font-mono text-xs font-semibold tabular-nums', probe.latency_ms >= 2_000 ? 'text-warning' : 'text-foreground/85')}>
+            <span className={cn('shrink-0 font-mono text-xs font-semibold tabular-nums', probe.latency_ms >= 2_000 ? 'text-warning-ink' : 'text-foreground/85')}>
               {probe.latency_ms} ms
             </span>
           ) : (
@@ -343,7 +343,7 @@ export function LastBalance({
         )}
       </div>
       <div className="flex min-w-0 items-center gap-3">
-        <span className={cn('shrink-0 text-[17px] leading-5 font-semibold tracking-[-0.015em] tabular-nums', balance.balance_micro <= 0 ? 'text-destructive' : 'text-foreground')}>
+        <span className={cn('shrink-0 text-[17px] leading-5 font-semibold tracking-[-0.015em] tabular-nums', balance.balance_micro <= 0 ? 'text-destructive-ink' : 'text-foreground')}>
           {formatUpstreamBalance(balance.balance_micro, balance.currency, i18n.language, true)}
         </span>
         {usedPct !== null && (
@@ -439,9 +439,9 @@ export function SuccessRate24hBars({
     }[state]
     const statusTextClass = {
       idle: 'text-muted-foreground',
-      ok: 'text-success',
-      warn: 'text-warning',
-      bad: 'text-destructive',
+      ok: 'text-success-ink',
+      warn: 'text-warning-ink',
+      bad: 'text-destructive-ink',
     }[state]
     return (
       <div className="w-[224px] max-w-full space-y-1.5 text-left whitespace-normal">
@@ -546,8 +546,8 @@ export function Health24h({
       : stat.error_rate_bp >= WARN_BP
         ? 'warning'
         : 'success'
-  const tone = { muted: 'text-muted-foreground', destructive: 'text-destructive', warning: 'text-warning', success: 'text-foreground' }[variant]
-  const successTone = { muted: 'text-muted-foreground', destructive: 'text-destructive', warning: 'text-warning', success: 'text-success' }[variant]
+  const tone = { muted: 'text-muted-foreground', destructive: 'text-destructive-ink', warning: 'text-warning-ink', success: 'text-foreground' }[variant]
+  const successTone = { muted: 'text-muted-foreground', destructive: 'text-destructive-ink', warning: 'text-warning-ink', success: 'text-success-ink' }[variant]
   const showLatency = !idle && (stat.ttft_p50_ms > 0 || stat.ttft_p95_ms > 0 || stat.failovers > 0)
   const successBp = idle ? null : Math.max(0, 10_000 - stat.error_rate_bp)
 
@@ -759,7 +759,7 @@ export function ChannelUsage({
         {usage.cached_tokens > 0 && (
           <div className="flex items-baseline justify-between gap-3 pl-2.5 text-[11px]">
             <span className="text-muted-foreground/85">{t('logs:cacheRead')}</span>
-            <span className="font-medium text-success">
+            <span className="font-medium text-success-ink">
               {formatCount(usage.cached_tokens, lang)}
               {cachePct && <span className="ml-1 text-muted-foreground font-normal">({cachePct})</span>}
             </span>

@@ -14,6 +14,8 @@ import { CompareDrawer, CompareTray } from './ModelCompare'
 import { Pagination } from '@/components/ui/pagination'
 import { BrandLockup } from '@/components/brand'
 import { PoweredBy } from '@/components/powered-by'
+import { Alert } from '@/components/ui/alert'
+import { Badge } from '@/components/ui/badge'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/input'
@@ -130,6 +132,8 @@ function ModelCatalogWorkspace({
   const toggleCompare = (id: string) => comparedIds.includes(id) ? setCompare(comparedIds.filter((x) => x !== id)) : comparedIds.length < MAX_COMPARE ? setCompare([...comparedIds, id]) : undefined
   const compareProps = (model: { model: string }) => ({ compared: comparedIds.includes(model.model), compareFull: comparedIds.length >= MAX_COMPARE, onCompare: () => toggleCompare(model.model) })
   const active = !!(query || search.vendor || search.mode || search.capability || search.available)
+  // 窄屏筛选面板收起时，用计数提醒还有哪些条件在生效（否则 0 条结果会让人摸不着头脑）
+  const activeFilterCount = [search.mode, search.capability, search.available].filter(Boolean).length
   const clear = () => patch({ q: undefined, vendor: undefined, mode: undefined, capability: undefined, available: undefined })
   const groupName = (g: PricingGroup) => g.name || (g.code === 'default' ? t('flow:defaultGroup') : g.code)
   const activeVendor = vendors.find((v) => v.vendor.id === search.vendor)?.vendor
@@ -190,7 +194,7 @@ function ModelCatalogWorkspace({
           <SearchInput className="w-full max-w-xl" value={search.q ?? ''} onChange={(q) => patch({ q: q || undefined })} aria-label={t('pricing:searchHint')} placeholder={t('catalog:searchPlaceholder')} inputClassName="h-12 rounded-xl pl-10 text-base md:text-sm" />
           <button type="button" aria-expanded={filtersOpen} aria-controls="catalog-filters" onClick={() => setFiltersOpen((open) => !open)}
             className="mt-3 flex min-h-11 w-full items-center gap-2 rounded-lg border border-border bg-card px-3 text-xs outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 sm:hidden">
-            <SlidersHorizontal className="h-4 w-4" /><span>{t('catalog:filtersAndPricing')}</span><span className="ml-auto truncate text-muted-foreground">{groupInfo ? groupName(groupInfo) : group || t('catalog:baseShort')} · USD / {unit}</span><ChevronDown className={cn('h-4 w-4 shrink-0', filtersOpen && 'rotate-180')} />
+            <SlidersHorizontal aria-hidden className="h-4 w-4" /><span>{t('catalog:filtersAndPricing')}</span>{activeFilterCount > 0 && <Badge className="min-h-5 px-1.5 tabular-nums">{activeFilterCount}</Badge>}<span className="ml-auto truncate text-muted-foreground">{groupInfo ? groupName(groupInfo) : group || t('catalog:baseShort')} · USD / {unit}</span><ChevronDown aria-hidden className={cn('h-4 w-4 shrink-0 transition-transform duration-200 ease-[cubic-bezier(0.2,0,0,1)]', filtersOpen && 'rotate-180')} />
           </button>
           <div id="catalog-filters" className={cn(!filtersOpen && 'hidden sm:block')}>
           <div className="my-4 flex flex-wrap items-center gap-2">
@@ -220,6 +224,9 @@ function ModelCatalogWorkspace({
             <p className="text-xs leading-5 text-muted-foreground">{t(signedIn ? 'catalog:myGroupsHint' : 'catalog:publicGroupsHint')} {t('catalog:priceNote')}</p>
           </div>
           </div>
+          {/* 分享出来的模型链接失效时，提示必须出现在首屏，而不是埋在分页下面 */}
+          {lookupError && <div className="mt-4"><ErrorState message={describeError(lookupError.error)} onRetry={() => void Promise.all(catalog.details.filter((query) => query.isError).map((query) => query.refetch()))} /></div>}
+          {search.model && !selected && pricing.isSuccess && detailQuery?.isSuccess && <Alert tone="warning" className="mt-4" onClose={() => patch({ model: undefined })}>{t('catalog:modelMissing')}</Alert>}
           {pricing.isError ? <div className="mt-5"><ErrorState message={describeError(pricing.error)} onRetry={() => void pricing.refetch()} /></div> : (pricing.isPending || outOfRange) ? <LoadingState /> : <>
             <div className="my-5 flex flex-wrap items-center justify-between gap-3">
               <h2 ref={resultsHeading} tabIndex={-1} className="scroll-mt-24 text-sm font-semibold outline-none" aria-live="polite">{activeVendor ? activeVendor.name || t('catalog:otherVendor') : t('catalog:allModels')}<span className="ml-2 font-normal text-muted-foreground">{t('catalog:resultCount', { n: total })}</span></h2>
@@ -234,14 +241,12 @@ function ModelCatalogWorkspace({
               </TBody></Table> : <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
                 {shown.map((model) => <ModelCard key={model.model} model={model} groups={groups} group={group} factor={factor} unit={unit} onOpen={() => patch({ model: model.model, tab: undefined }, false)} onExamples={() => patch({ model: model.model, tab: 'code' }, false)} {...compareProps(model)} />)}
               </div>}
-            {total > 0 && <div className="mt-6 flex flex-col gap-3 rounded-xl border border-border bg-card p-4 shadow-card">
+            {total > 12 && <div className="mt-6 flex flex-col gap-3 rounded-xl border border-border bg-card p-4 shadow-card">
               <div className="flex items-center justify-between gap-2"><Label htmlFor="catalog-page-size">{t('catalog:pageSize')}</Label><Select id="catalog-page-size" value={String(pageSize)} onChange={(size) => patch({ pageSize: size === '24' ? undefined : Number(size) as 12 | 48 })} options={[12, 24, 48].map((n) => ({ value: String(n), label: t('catalog:perPage', { n }) }))} /></div>
               <Pagination total={total} limit={pageSize} offset={offset} onOffset={changePage} />
             </div>}
             <p className="mt-6 text-xs leading-5 text-muted-foreground">{t('catalog:availabilityHint')}</p>
           </>}
-          {lookupError && <div className="mt-4"><ErrorState message={describeError(lookupError.error)} onRetry={() => void Promise.all(catalog.details.filter((query) => query.isError).map((query) => query.refetch()))} /></div>}
-          {search.model && !selected && pricing.isSuccess && detailQuery?.isSuccess && <div className="mt-4"><EmptyState title={t('catalog:modelMissing')} action={<Button variant="outline" onClick={() => patch({ model: undefined })}>{t('common:close')}</Button>} /></div>}
         </div>
       </div>
     </>
@@ -250,14 +255,14 @@ function ModelCatalogWorkspace({
   const overlays = (
     <>
       {selected && <ModelDetails key={selected.model} model={selected} groups={groups} group={group} factor={factor} unit={unit} tab={search.tab ?? 'details'} onTab={(tab) => patch({ tab: tab === 'code' ? 'code' : undefined })} onGroup={(group) => patch({ group: group || undefined })} onClose={() => patch({ model: undefined, tab: undefined })} />}
-      {compared.length > 0 && <CompareTray models={compared} onRemove={toggleCompare} onClear={() => setCompare([])} onStart={() => patch({ comparing: true }, false)} />}
+      {compared.length > 0 && <CompareTray embedded={embedded} models={compared} onRemove={toggleCompare} onClear={() => setCompare([])} onStart={() => patch({ comparing: true }, false)} />}
       {search.comparing && compared.length >= 2 && <CompareDrawer models={compared} group={group} factor={factor} unit={unit} onRemove={toggleCompare} onClose={() => patch({ comparing: undefined })} />}
     </>
   )
 
   if (embedded) {
     return (
-      <div className={cn('min-w-0', compared.length > 0 && 'pb-24')}>
+      <div className="min-w-0">
         {catalogBody}
         {overlays}
       </div>

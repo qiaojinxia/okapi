@@ -396,6 +396,7 @@ test('刷新后对话与参数仍在，清空后不再恢复', async ({ page }) 
   await closeSettings(page)
 
   await page.getByRole('button', { name: 'Clear conversation' }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Clear conversation' }).click()
   await expect(page.locator('[data-role]')).toHaveCount(0)
   await page.reload()
   await expect(page.locator('[data-role]')).toHaveCount(0)
@@ -412,7 +413,7 @@ test('模型信息卡：厂商 / 本分组价目 / 上下文；目录外的模�
   await expect(card).toContainText('OpenAI')
   await expect(card.getByText('Input / 1M').locator('..')).toContainText('$2.00')
   await expect(card.getByText('Output / 1M').locator('..')).toContainText('$16.00')
-  await expect(card.getByRole('link', { name: /View GPT-5 in the model catalog/ })).toHaveAttribute('href', /\/pricing\?.*model=gpt-5/)
+  await expect(card.getByRole('link', { name: /View GPT-5 in the model catalog/ })).toHaveAttribute('href', /\/portal\/models\?.*model=gpt-5/)
 
   await page.getByLabel('Model ID', { exact: true }).fill('my-custom-model')
   await expect(card).toHaveCount(0)

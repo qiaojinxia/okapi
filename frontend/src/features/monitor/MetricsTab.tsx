@@ -284,11 +284,11 @@ export function MetricsTab({ interval }: { interval: number | false }) {
                     </Td>
                     <Td numeric>{formatCount(r.total, locale)}</Td>
                     <Td numeric className="text-xs">
-                      <span className="text-success">{formatCount(r.s2xx, locale)}</span>
+                      <span className="text-success-ink">{formatCount(r.s2xx, locale)}</span>
                       {' / '}
-                      <span className="text-warning">{formatCount(r.s4xx, locale)}</span>
+                      <span className="text-warning-ink">{formatCount(r.s4xx, locale)}</span>
                       {' / '}
-                      <span className={r.s5xx > 0 ? 'font-medium text-destructive' : 'text-muted-foreground'}>
+                      <span className={r.s5xx > 0 ? 'font-medium text-destructive-ink' : 'text-muted-foreground'}>
                         {formatCount(r.s5xx, locale)}
                       </span>
                     </Td>

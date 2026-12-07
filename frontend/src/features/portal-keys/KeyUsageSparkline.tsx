@@ -90,7 +90,7 @@ export function KeyUsageSparkline({ trend, name, id, onClick }: {
         aria-label={t('portal:keyTrendOpen', { name, id })}
         aria-haspopup="dialog"
         onClick={onClick}
-        className="relative flex h-8 w-full min-w-0 max-w-40 cursor-pointer items-center gap-1 rounded-md text-primary outline-none transition-[color,background-color,border-color] hover:bg-primary/8 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
+        className="relative flex h-8 w-full min-w-0 max-w-40 cursor-pointer items-center gap-1 rounded-md text-primary outline-none transition-[color,background-color,border-color] hover:bg-primary-subtle focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
       >
         {valid ? (
           <>

@@ -13,13 +13,16 @@ import { formatUnitPrice } from '@/lib/money'
 import { cn } from '@/lib/utils'
 
 /// 底部托盘：选中的模型（可逐个移出）、计数、清空与"开始对比"。至少 2 个才能开始。
-export function CompareTray({ models, onRemove, onClear, onStart }: {
-  models: PricingModel[]; onRemove: (model: string) => void; onClear: () => void; onStart: () => void
+/// `embedded`（门户内）：吸附在内容区底部的浮条，不铺满视口——否则会盖住左侧导航栏底部的个人中心入口。
+export function CompareTray({ models, onRemove, onClear, onStart, embedded = false }: {
+  models: PricingModel[]; onRemove: (model: string) => void; onClear: () => void; onStart: () => void; embedded?: boolean
 }) {
   const { t } = useTranslation()
   return <div role="region" aria-label={t('catalog:compareTrayLabel')}
-    className="fixed inset-x-0 bottom-0 z-30 border-t border-border bg-card shadow-tray">
-    <div className="mx-auto flex max-w-[1480px] flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 sm:px-8">
+    className={embedded
+      ? 'sticky bottom-4 z-20 mt-6 rounded-xl border border-border bg-card shadow-popover'
+      : 'fixed inset-x-0 bottom-0 z-30 border-t border-border bg-card shadow-tray'}>
+    <div className={cn('mx-auto flex flex-wrap items-center gap-x-4 gap-y-2 py-3', embedded ? 'px-4' : 'max-w-[1480px] px-4 sm:px-8')}>
       <span className="text-sm font-medium tabular-nums">{t('catalog:compareTray', { n: models.length, max: MAX_COMPARE })}</span>
       {/* 保持 DOM 与视觉顺序一致，避免窄屏焦点回跳；窄屏芯片单行横滑 */}
       <ul className="flex w-full min-w-0 gap-2 overflow-x-auto sm:w-auto sm:flex-1 sm:flex-wrap sm:overflow-visible">
@@ -29,7 +32,7 @@ export function CompareTray({ models, onRemove, onClear, onStart }: {
             <VendorIcon vendor={modelVendor(model)} size="sm" />
             <span className="truncate font-medium" title={name}>{name}</span>
             <button type="button" onClick={() => onRemove(model.model)} aria-label={t('catalog:compareRemoveFor', { model: name })}
-              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"><X aria-hidden className="h-3.5 w-3.5" /></button>
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none transition-[color,background-color] hover:bg-muted sm:h-6 sm:w-6 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"><X aria-hidden className="h-3.5 w-3.5" /></button>
           </li>
         })}
       </ul>
@@ -81,7 +84,7 @@ export function CompareDrawer({ models, group, factor, unit, onRemove, onClose }
     ...capabilityKeys.filter((cap) => models.some((model) => modelCapabilities(model).includes(cap))).map((cap): Row => ({
       key: `cap:${cap}`, label: t(`catalog:cap_${cap}`),
       cells: models.map((model) => ({ node: modelCapabilities(model).includes(cap)
-        ? <span className="inline-flex items-center gap-1 text-success"><Check aria-hidden className="h-4 w-4" /><span className="sr-only">{t('catalog:compareSupported')}</span></span>
+        ? <span className="inline-flex items-center gap-1 text-success-ink"><Check aria-hidden className="h-4 w-4" /><span className="sr-only">{t('catalog:compareSupported')}</span></span>
         : <span className="text-muted-foreground" title={t('catalog:compareUnsupported')}>—</span> })),
     })),
     { key: 'availability', label: t('catalog:availability'), cells: models.map((model) => ({ node: <ModelAvailability model={model} group={group} /> })) },
@@ -107,7 +110,7 @@ export function CompareDrawer({ models, group, factor, unit, onRemove, onClose }
               <div className="flex items-center justify-between">
                 <VendorIcon vendor={modelVendor(model)} size="sm" />
                 <button type="button" onClick={() => onRemove(model.model)} aria-label={t('catalog:compareRemoveFor', { model: model.display_name || model.model })}
-                  className="-mr-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"><X aria-hidden className="h-4 w-4" /></button>
+                  className="-mr-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 sm:h-7 sm:w-7"><X aria-hidden className="h-4 w-4" /></button>
               </div>
               <p className="mt-2 truncate text-xs text-muted-foreground">{modelVendor(model).name || t('catalog:otherVendor')}</p>
               <p className="text-sm font-semibold leading-snug [overflow-wrap:anywhere]">{model.display_name || model.model}</p>
@@ -121,9 +124,12 @@ export function CompareDrawer({ models, group, factor, unit, onRemove, onClose }
             return <tr key={row.key} className="group">
               <th scope="row" className="sticky left-0 z-10 border-b border-border/60 bg-card py-3 pr-3 text-left text-xs font-normal leading-snug text-muted-foreground">{row.label}</th>
               {row.cells.map((cell, index) => <td key={models[index].model}
-                className={cn('border-b border-border/60 px-3 py-3 tabular-nums', best.has(index) && 'font-semibold text-success')}
+                className={cn('border-b border-border/60 px-3 py-3 tabular-nums', best.has(index) && 'font-semibold text-success-ink')}
                 title={best.has(index) ? t(row.best === 'low' ? 'catalog:compareLowest' : 'catalog:compareHighest') : undefined}>
-                {cell.node}{best.has(index) && <Badge variant="success" className="ml-2 align-middle">{t(row.best === 'low' ? 'catalog:compareLowest' : 'catalog:compareHighest')}</Badge>}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span>{cell.node}</span>
+                  {best.has(index) && <Badge variant="success">{t(row.best === 'low' ? 'catalog:compareLowest' : 'catalog:compareHighest')}</Badge>}
+                </div>
               </td>)}
             </tr>
           })}

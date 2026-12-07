@@ -40,7 +40,7 @@ export function RolesPage() {
     mutationFn: (code: string) =>
       apiFetch(`/admin/roles/${encodeURIComponent(code)}`, { method: 'DELETE' }),
     onSuccess: () => {
-      toast.success(t('common:success'))
+      toast.success(t('common:deleted'))
       invalidate()
     },
     // 仍有用户绑定时后端回 409 role_in_use，此处直接展示 error_code 的语言包文案
@@ -93,7 +93,15 @@ export function RolesPage() {
             {rows.map((r) => (
               <Tr key={r.id}>
                 <Td className="font-mono text-muted-foreground tabular-nums">{r.id}</Td>
-                <Td className="whitespace-nowrap font-mono text-xs font-medium">{r.role_code}</Td>
+                <Td className="whitespace-nowrap font-mono text-xs font-medium">
+                  <button
+                    type="button"
+                    onClick={() => setDrawer(r)}
+                    className="cursor-pointer rounded-sm text-left outline-none transition-[color] hover:text-primary-ink hover:underline hover:underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
+                  >
+                    {r.role_code}
+                  </button>
+                </Td>
                 <Td className="min-w-32 max-w-64 break-words">{r.display_name}</Td>
                 <Td>
                   <div className="flex flex-wrap gap-1">
@@ -146,7 +154,7 @@ export function RolesPage() {
           initial={drawer === 'create' ? undefined : drawer}
           onClose={() => setDrawer(null)}
           onDone={() => {
-            toast.success(t('common:success'))
+            toast.success(t('common:saved'))
             invalidate()
           }}
         />

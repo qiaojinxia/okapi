@@ -138,7 +138,7 @@ export function ConversationViewer({ record }: { record: ArchiveRecord }) {
             />
           </div>
           <Button size="sm" variant="outline" className="h-8 shrink-0 px-2.5 text-xs" onClick={copyPayload}>
-            {copied ? <Check className="h-3 w-3 text-success" /> : <Copy className="h-3 w-3" />}
+            {copied ? <Check className="h-3 w-3 text-success-ink" /> : <Copy className="h-3 w-3" />}
             {copied ? t('common:copied') : t('common:copy')}
           </Button>
         </div>
@@ -183,9 +183,9 @@ export function ConversationViewer({ record }: { record: ArchiveRecord }) {
             toolCalls.length > 0) && (
             <div
               data-slot="conversation-assistant-reply"
-              className="flex flex-col gap-2.5 rounded-lg border border-success/30 bg-success/[0.04] p-3"
+              className="flex flex-col gap-2.5 rounded-lg border border-success-subtle-border bg-success-subtle p-3"
             >
-              <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-success">
+              <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-success-ink">
                 <Bot className="h-3.5 w-3.5" />
                 <span>{t('logs:conversationReply')}</span>
               </div>

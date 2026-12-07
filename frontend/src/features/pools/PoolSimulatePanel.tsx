@@ -81,7 +81,7 @@ function TraceView({ title, trace }: { title: string; trace: DecisionTrace }) {
           {t('admin:poolSimOrdered', { n: trace.ordered_candidates.length })}
         </div>
         {trace.ordered_candidates.length === 0 ? (
-          <p className="text-xs text-destructive">{t('admin:poolSimNoOrdered')}</p>
+          <p className="text-xs text-destructive-ink">{t('admin:poolSimNoOrdered')}</p>
         ) : (
           <div className="divide-y divide-border/70 overflow-hidden rounded-lg border border-border/75 bg-card">
             {trace.ordered_candidates.map((c, idx) => (
@@ -197,7 +197,7 @@ export function PoolSimulatePanel({
             <Label htmlFor="sim-model">{t('admin:poolSimModel')}</Label>
             <Input
               id="sim-model"
-              className="font-mono text-sm"
+              className="font-mono text-base md:text-sm"
               list={`sim-models-${poolCode}`}
               placeholder={t('admin:poolSimModelPlaceholder')}
               value={model}
@@ -225,7 +225,7 @@ export function PoolSimulatePanel({
             <Label htmlFor="sim-session">{t('admin:poolSimSessionKey')}</Label>
             <Input
               id="sim-session"
-              className="font-mono text-sm"
+              className="font-mono text-base md:text-sm"
               placeholder={t('admin:poolSimSessionPlaceholder')}
               value={sessionKey}
               onChange={(e) => setSessionKey(e.target.value)}

@@ -58,7 +58,7 @@ export function LogRequestDetails({ row }: { row: {
     {d?.attempts?.length ? <details className="rounded-lg border border-border/70 bg-card p-3" open={d.attempts.length > 1 || d.attempts.some(a => a.outcome === 'failure')}>
       <summary className="cursor-pointer text-[13px] leading-5 font-medium">{t('logs:attempts')} · {d.attempts.length}</summary>
       <ol className="mt-3 space-y-3">
-        {d.attempts.map((attempt, index) => <li key={index} className={`min-w-0 space-y-2 rounded-lg p-3 text-[13px] leading-5 ${attempt.outcome === 'failure' ? 'bg-destructive/[0.05] ring-1 ring-inset ring-destructive/20' : attempt.outcome === 'success' ? 'bg-success/[0.05] ring-1 ring-inset ring-success/20' : 'bg-muted/35'}`}>
+        {d.attempts.map((attempt, index) => <li key={index} className={`min-w-0 space-y-2 rounded-lg p-3 text-[13px] leading-5 ${attempt.outcome === 'failure' ? 'bg-destructive-subtle ring-1 ring-inset ring-destructive-soft-border' : attempt.outcome === 'success' ? 'bg-success-subtle ring-1 ring-inset ring-success-soft-border' : 'bg-muted/35'}`}>
           <div className="flex flex-wrap items-center gap-2"><span className="font-medium">#{index + 1} · {attempt.provider || '—'} · {t('analytics:dimChannel')} #{attempt.channel_id}</span>
             <Badge variant={attempt.outcome === 'failure' ? 'destructive' : 'muted'}>{attempt.status || (attempt.outcome === 'failure' ? t('logs:failed') : attempt.outcome === 'success' ? t('common:success') : '—')}</Badge>
             <span className="ml-auto tabular-nums" title={t('logs:attemptDuration')}>{duration(attempt.duration_ms, locale)}</span>
@@ -68,7 +68,7 @@ export function LogRequestDetails({ row }: { row: {
             {t('logs:channelKey')} #{attempt.channel_key_id}
             {attempt.egress_proxy_id !== undefined && ` · ${t('logs:egressProxy')} ${proxyName(attempt.egress_proxy_id)}`}
           </p>
-          {attempt.error_code && <p className="break-all text-destructive">{attempt.error_code}</p>}
+          {attempt.error_code && <p className="break-all text-destructive-ink">{attempt.error_code}</p>}
           {attempt.error_message && <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{attempt.error_message}</p>}
         </li>)}
       </ol>
