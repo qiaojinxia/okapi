@@ -32,9 +32,10 @@ export function useConfirm() {
   return { confirm, dialog }
 }
 
-/// 进场焦点：要手输名称时给输入框，否则给"确认"按钮（回车即执行）。
+/// 进场焦点：要手输名称时给输入框；破坏性操作优先聚焦「取消」防回车误删；常规确认聚焦主按钮。
 const firstControl = (root: HTMLElement) =>
   root.querySelector<HTMLElement>('input:not([disabled])') ??
+  root.querySelector<HTMLElement>('button:not([disabled])[data-initial-focus]') ??
   root.querySelector<HTMLElement>('button:not([disabled])[data-confirm]')
 
 function ConfirmDialog({ req, onClose }: { req: ConfirmRequest | null; onClose: () => void }) {
@@ -122,15 +123,22 @@ function ConfirmDialog({ req, onClose }: { req: ConfirmRequest | null; onClose: 
         )}
 
         <div className="-mx-5 -mb-5 mt-1 flex justify-end gap-2 border-t border-border/65 bg-muted/25 px-5 py-3.5">
-          <Button variant="ghost" size="sm" onClick={close}>
+          <Button
+            variant="ghost"
+            size="sm"
+            data-initial-focus={destructive && !needText ? '' : undefined}
+            autoFocus={destructive && !needText}
+            onClick={close}
+          >
             {t('common:cancel')}
           </Button>
           <Button
             data-confirm
+            data-initial-focus={!destructive && !needText ? '' : undefined}
             variant={destructive ? 'destructive' : 'default'}
             size="sm"
             disabled={!ready}
-            autoFocus={!needText}
+            autoFocus={!destructive && !needText}
             onClick={() => {
               req.onConfirm()
               close()

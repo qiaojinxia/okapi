@@ -26,6 +26,7 @@ import { apiFetch } from '@/lib/api'
 import { describeError } from '@/lib/i18n'
 import { commitSetting, invalidateSettingViews } from '@/lib/invalidate'
 import { qk } from '@/lib/query-keys'
+import { useAdminSetting } from './use-setting'
 
 export const CONTENT_FILTER_KEY = 'content_filter'
 
@@ -119,10 +120,7 @@ export function ContentFilterCard() {
   const canWrite = can('settings.write')
   const fileInputRef = useRef<HTMLInputElement>(null)
 
-  const settingQuery = useQuery({
-    queryKey: qk.setting(CONTENT_FILTER_KEY),
-    queryFn: () => apiFetch<{ value: Partial<ContentFilterPolicy> | null }>(`/admin/settings/${CONTENT_FILTER_KEY}`),
-  })
+  const settingQuery = useAdminSetting<{ value: Partial<ContentFilterPolicy> | null }>(CONTENT_FILTER_KEY)
 
   const groupsQuery = useQuery({
     queryKey: qk.adminGroupOptions,

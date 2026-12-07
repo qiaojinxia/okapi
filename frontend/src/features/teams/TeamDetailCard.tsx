@@ -71,7 +71,7 @@ export function TeamDetailCard({ teamId }: { teamId: number }) {
   })
 
   return (
-    <div className="flex flex-col">
+    <div className="form-sections">
       <FieldGroup title={t('common:balance')}>
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-muted/30 px-4 py-3">
           <div className="flex items-center gap-3">

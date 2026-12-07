@@ -1,10 +1,11 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { ChannelRow } from '@/features/channels/types'
+import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Drawer } from '@/components/ui/drawer'
-import { Tabs } from '@/components/ui/tabs'
+import { TabPanel, Tabs } from '@/components/ui/tabs'
 import { toast } from '@/components/ui/toast'
 import { ProviderMark } from '@/features/channels/ProviderChip'
 import { channelSettingsForSave } from '@/features/channels/types'
@@ -82,7 +83,23 @@ export function ChannelDrawer({
     endpointValid,
     setUnknownModels,
   } = f
+  const tabsId = useId()
   const [tab, setTab] = useState<EditTab>(() => initialTabFor(focus))
+  const [poolsDirty, setPoolsDirty] = useState(false)
+  const [egressDirty, setEgressDirty] = useState(false)
+  const snapshot = JSON.stringify({
+    name: form.name,
+    api_base: form.api_base,
+    models,
+    modelMapping: f.modelMappingDirty ? f.modelMapping : null,
+    priority: priority ?? 0,
+    settings: channelSettingsForSave(settings),
+    cost_milli: costMilli ?? null,
+    credential,
+  })
+  const [savedSnapshot, setSavedSnapshot] = useState(snapshot)
+  const mainDirty = snapshot !== savedSnapshot
+  const inlineDirty = poolsDirty || egressDirty
 
   const save = useMutation({
     mutationFn: () =>
@@ -98,11 +115,19 @@ export function ChannelDrawer({
           cost_milli: costMilli ?? undefined,
         },
       }),
+    onMutate: () => {
+      const prev = savedSnapshot
+      setSavedSnapshot(snapshot)
+      return prev
+    },
     onSuccess: () => {
       toast.success(t('common:success'))
       onDone()
     },
-    onError: (err) => toast.error(describeError(err)),
+    onError: (err, _vars, prev) => {
+      if (prev !== undefined) setSavedSnapshot(prev)
+      toast.error(describeError(err))
+    },
   })
 
   const rotate = useMutation({
@@ -176,6 +201,7 @@ export function ChannelDrawer({
   return (
     <Drawer
       open
+      dirty={mainDirty || inlineDirty}
       onClose={onClose}
       title={t('admin:editChannel', {
         name: maskChannelName(
@@ -204,9 +230,11 @@ export function ChannelDrawer({
     >
       <div ref={body} className="flex min-w-0 flex-col gap-4">
         <Tabs
+          id={tabsId}
           className="w-full [&_[role=tablist]]:w-full [&_[role=tab]]:flex-1 [&_[role=tab]]:justify-center"
           items={EDIT_TABS.map((id) => ({
             id,
+            panelId: `${tabsId}-panel-${id}`,
             label: t(
               (
                 {
@@ -222,48 +250,77 @@ export function ChannelDrawer({
           onChange={(id) => setTab(id as EditTab)}
         />
 
+        {inlineDirty && <Alert tone="warning">{t('admin:channelInlineUnsavedHint')}</Alert>}
+
         {account.isError && (
-          <div className="flex items-center justify-between gap-2">
-            <p role="alert" className="text-xs text-destructive">
-              {describeError(account.error)}
-            </p>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={account.isFetching}
-              onClick={() => void account.refetch()}
-            >
-              {t('common:retry')}
-            </Button>
-          </div>
+          <Alert
+            tone="destructive"
+            action={
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={account.isFetching}
+                onClick={() => void account.refetch()}
+              >
+                {t('common:retry')}
+              </Button>
+            }
+          >
+            {describeError(account.error)}
+          </Alert>
         )}
 
-        <div className="channel-editor">
-          {tab === 'conn' && (
-            <ConnectionSection f={f} channel={channel} rotate={rotate} onDone={onDone} />
-          )}
-          {tab === 'models' && (
-            <ModelsSection
-              f={f}
-              channel={channel}
-              poolsOpen={focus === 'pools'}
-              discover={discover}
-              onDone={onDone}
-            />
-          )}
-          {tab === 'sched' && (
-            <ScheduleSection
-              f={f}
-              channel={channel}
-              limitsOpen={focus === 'limits'}
-              scheduleOpen={focus === 'schedule'}
-              onDone={onDone}
-            />
-          )}
-          {tab === 'behavior' && (
-            <BehaviorSection f={f} channel={channel} clientsOpen={focus === 'clients'} />
-          )}
-        </div>
+        <TabPanel
+          id={`${tabsId}-panel-conn`}
+          labelledBy={`${tabsId}-conn`}
+          active={tab === 'conn'}
+          className={tab === 'conn' ? 'channel-editor' : undefined}
+        >
+          <ConnectionSection
+            f={f}
+            channel={channel}
+            rotate={rotate}
+            onDone={onDone}
+            onEgressDirtyChange={setEgressDirty}
+          />
+        </TabPanel>
+        <TabPanel
+          id={`${tabsId}-panel-models`}
+          labelledBy={`${tabsId}-models`}
+          active={tab === 'models'}
+          className={tab === 'models' ? 'channel-editor' : undefined}
+        >
+          <ModelsSection
+            f={f}
+            channel={channel}
+            poolsOpen={focus === 'pools'}
+            discover={discover}
+            onDone={onDone}
+            onPoolsDirtyChange={setPoolsDirty}
+          />
+        </TabPanel>
+        <TabPanel
+          id={`${tabsId}-panel-sched`}
+          labelledBy={`${tabsId}-sched`}
+          active={tab === 'sched'}
+          className={tab === 'sched' ? 'channel-editor' : undefined}
+        >
+          <ScheduleSection
+            f={f}
+            channel={channel}
+            limitsOpen={focus === 'limits'}
+            scheduleOpen={focus === 'schedule'}
+            onDone={onDone}
+          />
+        </TabPanel>
+        <TabPanel
+          id={`${tabsId}-panel-behavior`}
+          labelledBy={`${tabsId}-behavior`}
+          active={tab === 'behavior'}
+          className={tab === 'behavior' ? 'channel-editor' : undefined}
+        >
+          <BehaviorSection f={f} channel={channel} clientsOpen={focus === 'clients'} />
+        </TabPanel>
       </div>
     </Drawer>
   )

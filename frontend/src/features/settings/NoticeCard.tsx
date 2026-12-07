@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Megaphone, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -19,7 +19,7 @@ import { toast } from '@/components/ui/toast'
 import { apiFetch } from '@/lib/api'
 import { describeError } from '@/lib/i18n'
 import { commitSetting, invalidateSettingViews } from '@/lib/invalidate'
-import { qk } from '@/lib/query-keys'
+import { useAdminSetting } from './use-setting'
 
 const KEY = 'site_notices'
 /// 与后端一致（crates/okapi-console/src/notices.rs）：最多 50 条，标题 80 字、正文 4000 字
@@ -71,11 +71,8 @@ export function NoticeCard() {
   const { confirm, dialog } = useConfirm()
   /// 正在编辑的那条；`'new'` 是新建
   const [editing, setEditing] = useState<StoredNotice | 'new' | null>(null)
-  const current = useQuery({
-    queryKey: qk.setting(KEY),
-    queryFn: () => apiFetch<{ value: unknown }>(`/admin/settings/${KEY}`),
-    retry: false,
-  })
+  const current = useAdminSetting<{ value: unknown }>(KEY, { retry: false })
+  const canWrite = current.canWrite
   const loaded = current.isSuccess ? readNotices(current.data.value) : null
   // 新的在前，和用户看到的顺序一致
   const notices = [...(loaded ?? [])].sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at))
@@ -111,9 +108,11 @@ export function NoticeCard() {
           <CardTitle>{t('admin:noticeTitle')}</CardTitle>
           {loaded && loaded.length > 0 && <Badge variant="muted">{t('admin:noticeCount', { published: loaded.filter(published).length, total: loaded.length })}</Badge>}
         </div>
-        <Button size="sm" disabled={!loaded || full || save.isPending} onClick={() => setEditing('new')}>
-          <Plus aria-hidden className="h-4 w-4" />{t('admin:noticeNew')}
-        </Button>
+        {canWrite && (
+          <Button size="sm" disabled={!loaded || full || save.isPending} onClick={() => setEditing('new')}>
+            <Plus aria-hidden className="h-4 w-4" />{t('admin:noticeNew')}
+          </Button>
+        )}
       </div>
       <p className="text-xs leading-5 text-muted-foreground">{t('admin:noticeHint')}</p>
       {full && <p className="text-xs leading-5 text-warning">{t('admin:noticeLimit', { max: MAX_NOTICES })}</p>}
@@ -136,15 +135,17 @@ export function NoticeCard() {
                     <p className="truncate text-xs leading-5 text-muted-foreground">{notice.body.trim() || t('admin:noticeNoBody')}</p>
                     <p className="text-[11px] text-muted-foreground/80 tabular-nums">{t('common:updatedAt', { time: time(notice.updated_at) })}</p>
                   </div>
-                  <ActionGroup label={t('common:actions')}>
-                    <IconButton icon={Pencil} label={t('common:edit')} disabled={save.isPending} onClick={() => setEditing(notice)} />
-                    <IconButton icon={Trash2} label={t('common:delete')} variant="destructive" disabled={save.isPending}
-                      onClick={() => confirm({
-                        title: t('admin:noticeDeleteTitle', { name }),
-                        description: t('admin:noticeDeleteHint'),
-                        onConfirm: () => save.mutate({ next: loaded.filter((item) => item.id !== notice.id), done: t('admin:noticeDeleted') }),
-                      })} />
-                  </ActionGroup>
+                  {canWrite && (
+                    <ActionGroup label={t('common:actions')}>
+                      <IconButton icon={Pencil} label={t('common:edit')} disabled={save.isPending} onClick={() => setEditing(notice)} />
+                      <IconButton icon={Trash2} label={t('common:delete')} variant="destructive" disabled={save.isPending}
+                        onClick={() => confirm({
+                          title: t('admin:noticeDeleteTitle', { name }),
+                          description: t('admin:noticeDeleteHint'),
+                          onConfirm: () => save.mutate({ next: loaded.filter((item) => item.id !== notice.id), done: t('admin:noticeDeleted') }),
+                        })} />
+                    </ActionGroup>
+                  )}
                 </li>
               })}
             </ul>}
@@ -183,7 +184,7 @@ function NoticeEditor({ notice, saving, onSubmit, onClose }: {
       updated_at: notice && !renotify ? notice.updated_at : new Date().toISOString() })
   }
   return (
-    <Drawer open onClose={onClose} title={t(notice ? 'admin:noticeEdit' : 'admin:noticeNew')} description={t('admin:noticeEditorHint')}
+    <Drawer open dirty={dirty && !saving} onClose={onClose} title={t(notice ? 'admin:noticeEdit' : 'admin:noticeNew')} description={t('admin:noticeEditorHint')}
       footer={<>
         <Button variant="ghost" onClick={onClose}>{t('common:cancel')}</Button>
         <Button className="px-5" loading={saving} disabled={!dirty || saving || !!titleError || !!bodyError} onClick={submit}>

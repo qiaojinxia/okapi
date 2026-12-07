@@ -60,7 +60,7 @@ export function PoolPolicyEditor({
   }
 
   return (
-    <div className="flex flex-col gap-5">
+    <div className="form-sections">
       <FieldGroup title={t('admin:poolSelectionGroup')} hint={t('admin:poolSelectionGroupHint')}>
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="policy-canary">{t('admin:poolCanaryPercent')}</Label>

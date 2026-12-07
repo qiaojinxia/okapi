@@ -28,6 +28,7 @@ export function ConnectionSection({
   showQuickProviders = false,
   rotate,
   onDone,
+  onEgressDirtyChange,
 }: {
   f: ChannelForm
   channel: ChannelRow | undefined
@@ -35,6 +36,7 @@ export function ConnectionSection({
   showQuickProviders?: boolean
   rotate: { isPending: boolean; mutate: () => void }
   onDone: () => void
+  onEgressDirtyChange?: (dirty: boolean) => void
 }) {
   const { t } = useTranslation()
   const isEdit = channel !== undefined
@@ -269,7 +271,7 @@ export function ConnectionSection({
       )}
       {isEdit && <CredentialStatus channel={channel} onDone={onDone} />}
       {/* 出口与凭证同属「接入」：订阅账号的登录、刷新、额度查询、测活都从这个出口出去 */}
-      {isEdit ? <ChannelEgress channel={channel} onDone={onDone} />
+      {isEdit ? <ChannelEgress channel={channel} onDone={onDone} onDirtyChange={onEgressDirtyChange} />
         : <NewChannelEgress value={newEgress} onChange={setNewEgress} />}
     </>
   )

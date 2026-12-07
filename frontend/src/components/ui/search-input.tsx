@@ -10,6 +10,8 @@ interface SearchInputProps
   onChange: (value: string) => void
   /// 回车提交（服务端检索的页面用；纯前端过滤的页面不传）。
   onSubmit?: () => void
+  /// 点击右侧清空按钮时额外触发（服务端检索的页面用于在清空草稿的同时清除已生效查询）。
+  onClear?: () => void
   /// 不画放大镜：占位文字已经说明用途、且紧挨着其他筛选控件时用。
   hideIcon?: boolean
   className?: string
@@ -24,6 +26,7 @@ export function SearchInput({
   value,
   onChange,
   onSubmit,
+  onClear,
   onKeyDown,
   hideIcon = false,
   className,
@@ -63,6 +66,7 @@ export function SearchInput({
           aria-label={t('common:clear')}
           onClick={() => {
             onChange('')
+            onClear?.()
             input.current?.focus({ preventScroll: true })
           }}
           className="absolute right-1 flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary/40"

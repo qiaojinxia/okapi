@@ -1,5 +1,5 @@
 import { Mail, Plus, Trash2, Webhook } from 'lucide-react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Badge } from '@/components/ui/badge'
@@ -17,7 +17,7 @@ import { TagInput } from '@/components/ui/tag-input'
 import { apiFetch } from '@/lib/api'
 import { describeError } from '@/lib/i18n'
 import { commitSetting, invalidateSettingViews } from '@/lib/invalidate'
-import { qk } from '@/lib/query-keys'
+import { useAdminSetting } from './use-setting'
 
 export interface NotifyChannel {
   type: 'webhook' | 'email'
@@ -62,11 +62,8 @@ export function NotifyCard() {
   const sequence = useRef(0)
   const focusAfterDelete = useRef<string | null>(null)
   const formRef = useRef<HTMLFormElement>(null)
-  const current = useQuery({
-    queryKey: qk.setting('notify_channels'),
-    queryFn: () => apiFetch<{ value: unknown }>('/admin/settings/notify_channels'),
-    retry: false,
-  })
+  const current = useAdminSetting<{ value: unknown }>('notify_channels', { retry: false })
+  const canWrite = current.canWrite
   const loaded = useMemo(() => readChannels(current.data?.value)?.map((channel, index) => ({
     id: `saved-${index}`, channel, interval: String(channel.min_interval_secs ?? 300),
   })) ?? null, [current.data])
@@ -138,7 +135,7 @@ export function NotifyCard() {
       {current.isPending ? <LoadingState /> : current.isError ? <ErrorState message={describeError(current.error)} onRetry={() => void current.refetch()} />
         : loaded === null ? <ErrorState message={t('admin:notifyConfigInvalid')} onRetry={() => void current.refetch()} /> :
           <form ref={formRef} noValidate onSubmit={(event) => { event.preventDefault(); submit() }}>
-            <fieldset disabled={save.isPending} aria-busy={save.isPending} className="flex min-w-0 flex-col gap-4">
+            <fieldset disabled={save.isPending || !canWrite} aria-busy={save.isPending} className="flex min-w-0 flex-col gap-4">
               <p className="text-xs leading-5 text-muted-foreground">{t('admin:notifyHint')}</p>
               {list.length === 0 && <EmptyState hint={t('admin:notifyEmptyHint')} />}
               {list.map(({ id, channel: row, interval }, i) => {
@@ -180,8 +177,8 @@ export function NotifyCard() {
                 </section>
               })}
               <div className="flex flex-wrap items-center gap-2">
-                <Button id="notify-add-webhook" size="sm" className="h-11 md:h-9" variant="outline" onClick={() => add('webhook')}><Plus className="h-4 w-4" />{t('admin:notifyAdd')}</Button>
-                <Button size="sm" className="h-11 md:h-9" variant="outline" onClick={() => add('email')}><Plus className="h-4 w-4" />{t('admin:notifyAddEmail')}</Button>
+                <Button id="notify-add-webhook" className="h-11 px-3 md:h-9" variant="outline" onClick={() => add('webhook')}><Plus className="size-4" />{t('admin:notifyAdd')}</Button>
+                <Button className="h-11 px-3 md:h-9" variant="outline" onClick={() => add('email')}><Plus className="size-4" />{t('admin:notifyAddEmail')}</Button>
               </div>
               <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
                 <p className="text-xs leading-5 text-muted-foreground">{t('admin:notifySaveHint')}</p>

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { getRouteApi } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
+import { AdminGettingStartedCard } from '@/features/dashboard/AdminGettingStartedCard'
 import { AttentionStrip } from '@/features/dashboard/AttentionCard'
 import { DashboardHeader } from '@/features/dashboard/DashboardHeader'
 import { KpiCards } from '@/features/dashboard/KpiCards'
@@ -81,6 +82,7 @@ export function DashboardPage() {
         onPeriod={(value) => void navigate({ search: (prev) => ({ ...prev, days: value, start_date: undefined, end_date: undefined }) })}
         onRange={(value) => void navigate({ search: (prev) => ({ ...prev, days: undefined, start_date: value.start, end_date: value.end }) })}
       />
+      <AdminGettingStartedCard />
       <AttentionStrip days={days} />
       <section aria-label={t('admin:dashboardSummary')} className="min-w-0">
         <h2 className="sr-only">{t('admin:dashboardMetricLabel', { period, label: t('admin:dashboardSummary') })}</h2>

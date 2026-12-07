@@ -7,6 +7,7 @@ import { useTranslation } from 'react-i18next'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { useConfirm } from '@/components/ui/confirm'
 import { Pagination } from '@/components/ui/pagination'
 import { ErrorState, LoadingState } from '@/components/ui/state'
 import { toast } from '@/components/ui/toast'
@@ -78,6 +79,7 @@ export function ActiveSessionsCard({ preview = false, active = true }: { preview
   const [offset, setOffset] = useState(0)
   const [pageSize, setPageSize] = useState(5)
   const queryClient = useQueryClient()
+  const { confirm, dialog } = useConfirm()
   const q = useQuery({
     queryKey: qk.mySessions,
     queryFn: () => apiFetch<{ data: SessionRow[]; limit: number | null }>('/api/me/sessions'),
@@ -119,7 +121,9 @@ export function ActiveSessionsCard({ preview = false, active = true }: { preview
   })
 
   return (
-    <Card
+    <>
+      {dialog}
+      <Card
       data-slot="security-sessions"
       id={preview ? undefined : 'profile-sessions'}
       role="region"
@@ -171,7 +175,16 @@ export function ActiveSessionsCard({ preview = false, active = true }: { preview
                   className="ml-auto h-7 px-2 text-xs"
                   loading={revokeDevice.isPending && revokeDevice.variables?.key === d.key}
                   disabled={q.isFetching || revokeAll.isPending || revokeDevice.isPending}
-                  onClick={() => revokeDevice.mutate(d)}
+                  onClick={() =>
+                    confirm({
+                      title: t('security:sessionsRevokeConfirmTitle'),
+                      description: d.current
+                        ? t('security:sessionsRevokeCurrentConfirmDesc')
+                        : t('security:sessionsRevokeConfirmDesc', { ip: d.ip ?? '—' }),
+                      confirmLabel: t('security:sessionsRevoke'),
+                      onConfirm: () => revokeDevice.mutate(d),
+                    })
+                  }
                 >
                   {t('security:sessionsRevoke')}
                 </Button>}
@@ -191,12 +204,20 @@ export function ActiveSessionsCard({ preview = false, active = true }: { preview
             className="self-start"
             loading={revokeAll.isPending}
             disabled={q.isFetching || revokeDevice.isPending}
-            onClick={() => revokeAll.mutate()}
+            onClick={() =>
+              confirm({
+                title: t('security:sessionsRevokeAllConfirmTitle'),
+                description: t('security:sessionsRevokeAllConfirmDesc'),
+                confirmLabel: t('security:sessionsRevokeAll'),
+                onConfirm: () => revokeAll.mutate(),
+              })
+            }
           >
             {t('security:sessionsRevokeAll')}
           </Button>
         )}
       </CardContent>
     </Card>
+    </>
   )
 }

@@ -15,7 +15,7 @@ const INCOMING_PATH_OPTIONS = [
   { value: '/v1/responses', label: '/v1/responses (OpenAI Responses)' },
   { value: '/v1/responses/compact', label: '/v1/responses/compact (Responses Compact)' },
   { value: '/v1beta/models/{model}:generateContent', label: '/v1beta/models/{model}:generateContent (Gemini)' },
-  { value: '*', label: '* (所有对话入口)' },
+  { value: '*', label: '*' },
 ] as const
 
 const CONVERTERS_BY_INCOMING: Record<string, readonly string[]> = {
@@ -231,7 +231,9 @@ export function AdvancedRoutesEditor({
                     const nextConverter = nextAllowed.includes(row.converter) ? row.converter : 'auto'
                     updateRow(row.id, { incoming_path, converter: nextConverter })
                   }}
-                  options={[...INCOMING_PATH_OPTIONS]}
+                  options={INCOMING_PATH_OPTIONS.map((opt) =>
+                    opt.value === '*' ? { value: '*', label: t('admin:advancedRouteAllPaths') } : opt,
+                  )}
                 />
               </div>
 

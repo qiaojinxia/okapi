@@ -42,7 +42,7 @@ export function ModelDetails({ model, groups, group, factor, unit, tab, onTab, o
     </div>
     <div className="sticky -top-4 z-10 mb-5 bg-card pb-3 pt-1"><Tabs id="model-detail-tabs" ariaLabel={t('catalog:detailSections')} active={tab} onChange={onTab}
       items={[{ id: 'details', label: t('catalog:details'), icon: ReceiptText, panelId: 'model-details-panel' }, { id: 'code', label: t('catalog:examples'), icon: Terminal, panelId: 'model-code-panel' }]} /></div>
-    <div role="tabpanel" id="model-details-panel" aria-labelledby="model-detail-tabs-details" hidden={tab !== 'details'}>
+    <div role="tabpanel" id="model-details-panel" aria-labelledby="model-detail-tabs-details" hidden={tab !== 'details'} className={tab === 'details' ? 'form-sections' : undefined}>
     <FieldGroup title={t('catalog:specifications')}>
       {model.catalog_config?.description && <p className="text-sm leading-6 text-muted-foreground">{model.catalog_config.description}</p>}
       {model.catalog_config?.kind && <div><Badge variant="info">{t(`catalog:modelKinds.${model.catalog_config.kind}`, { defaultValue: model.catalog_config.kind })}</Badge></div>}

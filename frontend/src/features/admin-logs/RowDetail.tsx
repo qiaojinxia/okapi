@@ -1,5 +1,6 @@
+import { Link } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
-import { Fingerprint, KeyRound, Route, Server, User, Wallet } from 'lucide-react'
+import { ArrowUpRight, Filter, Fingerprint, KeyRound, Route, Server, User, Wallet } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { LogPerformanceDetails } from '@/features/logs/LogPerformance'
 import { formatClientLabel } from '@/features/channels/AllowedClientsEditor'
@@ -42,11 +43,67 @@ export function RowDetail({ row }: { row: LogRow }) {
       </DetailAmount>
       <dl aria-label={t('admin:logsObjects')} className="grid gap-2.5 sm:grid-cols-3">
         {[
-          { label: t('analytics:dimUser'), icon: User, name: row.username, id: row.user_id },
-          { label: t('analytics:dimApiKey'), icon: KeyRound, name: row.key_name || (row.key_prefix ? t('flow:unnamed_api_key') : undefined), id: row.api_key_id, prefix: row.key_prefix },
-          { label: t('analytics:dimChannel'), icon: Server, name: row.channel_name ? maskEmails(row.channel_name) : (row.channel_id <= 0 ? t('admin:dashboardUnassignedChannel') : undefined), id: row.channel_id },
+          {
+            label: t('analytics:dimUser'),
+            icon: User,
+            name: row.username,
+            id: row.user_id,
+            filterSearch: row.user_id > 0 ? { user_id: row.user_id, hours: 168 } : undefined,
+            openTo: row.user_id > 0 ? ('/admin/users' as const) : undefined,
+            openSearch: row.user_id > 0 ? { q: row.username || String(row.user_id) } : undefined,
+          },
+          {
+            label: t('analytics:dimApiKey'),
+            icon: KeyRound,
+            name: row.key_name || (row.key_prefix ? t('flow:unnamed_api_key') : undefined),
+            id: row.api_key_id,
+            prefix: row.key_prefix,
+            filterSearch: row.api_key_id > 0 ? { api_key_id: row.api_key_id, hours: 168 } : undefined,
+            openTo: row.api_key_id > 0 ? ('/admin/keys' as const) : undefined,
+            openSearch: row.user_id > 0 ? { user_id: row.user_id } : undefined,
+          },
+          {
+            label: t('analytics:dimChannel'),
+            icon: Server,
+            name: row.channel_name ? maskEmails(row.channel_name) : (row.channel_id <= 0 ? t('admin:dashboardUnassignedChannel') : undefined),
+            id: row.channel_id,
+            filterSearch: row.channel_id > 0 ? { channel_id: row.channel_id, hours: 168 } : undefined,
+            openTo: row.channel_id > 0 ? ('/admin/channels' as const) : undefined,
+            openSearch: row.channel_name ? { q: row.channel_name } : undefined,
+          },
         ].map((object) => <div data-slot="detail-object" key={object.label} className="min-w-0 space-y-1 rounded-xl border border-border bg-card p-3">
-          <dt className="flex items-center gap-1.5 text-xs leading-5 text-muted-foreground"><span aria-hidden className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-primary/8 text-primary"><object.icon className="h-3 w-3" /></span>{object.label}</dt>
+          <dt className="flex items-center justify-between gap-1.5 text-xs leading-5 text-muted-foreground">
+            <span className="flex min-w-0 items-center gap-1.5">
+              <span aria-hidden className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-primary/8 text-primary"><object.icon className="h-3 w-3" /></span>
+              {object.label}
+            </span>
+            {(object.filterSearch || object.openTo) && (
+              <span className="flex shrink-0 items-center gap-1">
+                {object.filterSearch && (
+                  <Link
+                    to="/admin/logs"
+                    search={object.filterSearch}
+                    title={t('admin:logsFilterByEntity')}
+                    aria-label={`${t('admin:logsFilterByEntity')}: ${object.label}`}
+                    className="inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-primary"
+                  >
+                    <Filter className="h-3 w-3" />
+                  </Link>
+                )}
+                {object.openTo && (
+                  <Link
+                    to={object.openTo}
+                    search={object.openSearch as never}
+                    title={t('admin:logsOpenEntity')}
+                    aria-label={`${t('admin:logsOpenEntity')}: ${object.label}`}
+                    className="inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-primary"
+                  >
+                    <ArrowUpRight className="h-3.5 w-3.5" />
+                  </Link>
+                )}
+              </span>
+            )}
+          </dt>
           <dd className="break-words text-[13px] leading-5 font-medium [overflow-wrap:anywhere]">{object.name || t('admin:logsNameUnavailable')}</dd>
           <dd className="break-all text-xs leading-5 text-muted-foreground tabular-nums">{object.id > 0 ? `ID ${object.id}` : '—'}{object.prefix ? ` · ${object.prefix}…` : ''}</dd>
         </div>)}

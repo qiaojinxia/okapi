@@ -1,23 +1,27 @@
 import { getRouteApi } from '@tanstack/react-router'
 import { Bell, Bot, Clock, Coins, Globe, Mail, Megaphone, ShieldAlert, ShieldCheck, SlidersHorizontal, UserPlus } from 'lucide-react'
-import { useEffect, useRef } from 'react'
+import { Suspense, lazy, useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
-import { CheckinCard } from '@/features/settings/CheckinCard'
-import { ContentFilterCard } from '@/features/settings/ContentFilterCard'
-import { DisplayCard } from '@/features/settings/DisplayCard'
-import { EgressSettings } from '@/features/settings/EgressSettings'
-import { NoticeCard } from '@/features/settings/NoticeCard'
-import { NotifyCard } from '@/features/settings/NotifyCard'
-import { PrivacyCard } from '@/features/settings/PrivacyCard'
+import { Alert } from '@/components/ui/alert'
 import { PageHeader } from '@/components/ui/page'
-import { RegistrationCard } from '@/features/settings/RegistrationCard'
-import { SettingsCard } from '@/features/settings/SettingsKeyValues'
-import { SmtpCard } from '@/features/settings/SmtpCard'
-import { TimezoneCard } from '@/features/settings/TimezoneCard'
-import { McpSettings } from '@/features/settings/McpSettings'
+import { LoadingState } from '@/components/ui/state'
 import { TabPanel, Tabs } from '@/components/ui/tabs'
+import { usePermission } from '@/hooks/use-auth'
 import { SETTINGS_TABS } from '@/features/settings/setting-catalog'
 import type { SettingsSection, SettingsTab } from '@/features/settings/setting-catalog'
+
+const RegistrationCard = lazy(() => import('@/features/settings/RegistrationCard').then((m) => ({ default: m.RegistrationCard })))
+const CheckinCard = lazy(() => import('@/features/settings/CheckinCard').then((m) => ({ default: m.CheckinCard })))
+const NoticeCard = lazy(() => import('@/features/settings/NoticeCard').then((m) => ({ default: m.NoticeCard })))
+const NotifyCard = lazy(() => import('@/features/settings/NotifyCard').then((m) => ({ default: m.NotifyCard })))
+const SmtpCard = lazy(() => import('@/features/settings/SmtpCard').then((m) => ({ default: m.SmtpCard })))
+const PrivacyCard = lazy(() => import('@/features/settings/PrivacyCard').then((m) => ({ default: m.PrivacyCard })))
+const ContentFilterCard = lazy(() => import('@/features/settings/ContentFilterCard').then((m) => ({ default: m.ContentFilterCard })))
+const TimezoneCard = lazy(() => import('@/features/settings/TimezoneCard').then((m) => ({ default: m.TimezoneCard })))
+const DisplayCard = lazy(() => import('@/features/settings/DisplayCard').then((m) => ({ default: m.DisplayCard })))
+const McpSettings = lazy(() => import('@/features/settings/McpSettings').then((m) => ({ default: m.McpSettings })))
+const EgressSettings = lazy(() => import('@/features/settings/EgressSettings').then((m) => ({ default: m.EgressSettings })))
+const SettingsCard = lazy(() => import('@/features/settings/SettingsKeyValues').then((m) => ({ default: m.SettingsCard })))
 
 const routeApi = getRouteApi('/admin/settings')
 
@@ -26,6 +30,8 @@ const routeApi = getRouteApi('/admin/settings')
 /// 当前页签在 URL（`?tab=`，缺省为注册与风控），别的页可以直达某个页签。
 export function SettingsPage() {
   const { t } = useTranslation()
+  const can = usePermission()
+  const canWrite = can('settings.write')
   const search = routeApi.useSearch(), navigate = routeApi.useNavigate()
   const tab: SettingsTab = search.tab ?? 'registration'
   const setTab = (next: SettingsTab) => {
@@ -78,6 +84,7 @@ export function SettingsPage() {
   return (
     <div className="flex flex-col gap-4">
       <PageHeader title={t('admin:settingsTitle')} description={t('admin:settingsHint')} />
+      {!canWrite && <Alert tone="info">{t('common:readOnlyHint')}</Alert>}
       <Tabs
         id="settings-tabs"
         className="scroll-mt-20"
@@ -89,7 +96,9 @@ export function SettingsPage() {
       />
       {SETTINGS_TABS.map((id) => (
         <TabPanel key={id} id={`settings-panel-${id}`} labelledBy={`settings-tabs-${id}`} active={tab === id}>
-          {panels[id]}
+          <Suspense fallback={<LoadingState />}>
+            {panels[id]}
+          </Suspense>
         </TabPanel>
       ))}
     </div>

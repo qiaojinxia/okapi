@@ -188,12 +188,19 @@ export function PortalOverviewPage() {
       value: me.data ? formatUsd(me.data.balance_micro, locale) : '—',
       pill: balance.pill, pillTitle: balance.pillTitle, pillTone: balanceToneValue,
       tone: balanceToneValue,
-      // 有订阅时再挂一行订阅剩余（§11.28）——请求先扣它。
+      // 有订阅时再挂一行订阅剩余（§11.28）——请求先扣它；余额耗尽且无订阅时提供直达充值/套餐入口。
       sub: me.data && me.data.subscription_until_unix > 0 ? (
         <>
           <span>{balance.sub}</span>
           <Link to="/portal/plans" className="text-primary underline decoration-dotted">
             {t('portal:balanceSubLine', { amount: formatUsd(me.data.subscription_remaining_micro, locale) })}
+          </Link>
+        </>
+      ) : me.data && me.data.balance_micro <= 0 ? (
+        <>
+          <span>{balance.sub}</span>
+          <Link to="/portal/topup" className="text-primary underline decoration-dotted">
+            {t('portal:balanceTopupCta')}
           </Link>
         </>
       ) : balance.sub,

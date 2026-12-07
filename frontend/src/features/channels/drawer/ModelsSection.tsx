@@ -12,12 +12,13 @@ import type { ChannelForm } from './use-channel-form'
 import { ModelMappingEditor } from './ModelMappingEditor'
 
 /// 「模型与渠道池」：服务的模型（手填 / 从上游拉取）、模型映射与池成员关系。
-export function ModelsSection({ f, channel, poolsOpen, discover, onDone }: {
+export function ModelsSection({ f, channel, poolsOpen, discover, onDone, onPoolsDirtyChange }: {
   f: ChannelForm
   channel: ChannelRow | undefined
   poolsOpen?: boolean
   discover: { isPending: boolean; mutate: () => void }
   onDone: () => void
+  onPoolsDirtyChange?: (dirty: boolean) => void
 }) {
   const { t } = useTranslation()
   const isEdit = channel !== undefined
@@ -70,6 +71,7 @@ export function ModelsSection({ f, channel, poolsOpen, discover, onDone }: {
           current={channel.pool_members ?? []}
           defaultOpen={poolsOpen}
           onDone={onDone}
+          onDirtyChange={onPoolsDirtyChange}
         />
       )}
       {!canManagePools && (

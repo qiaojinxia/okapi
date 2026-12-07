@@ -45,7 +45,7 @@ export function UsageSection({ userId }: { userId: number }) {
   const total = d.daily.reduce((s, x) => s + x.amount_micro, 0)
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="form-sections">
       <FieldGroup
         title={t('admin:userUsage7d', { amount: formatMoney(total, locale) })}
         hint={d.stats_available ? undefined : t('errors:stats_disabled')}

@@ -85,6 +85,9 @@ export function UsersPage() {
                 placeholder={t('admin:usersSearchHint')}
                 onChange={setDraft}
                 onSubmit={() => applySearch(draft)}
+                onClear={() => {
+                  if (query !== '') applySearch('')
+                }}
               />
               <Button size="sm" variant="outline" onClick={() => applySearch(draft)}>
                 {t('common:search')}

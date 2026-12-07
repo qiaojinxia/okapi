@@ -75,13 +75,13 @@ export function AdminConversationsTab() {
   const rows = query.data?.data ?? []
 
   return (
-    <div data-slot="admin-conversations-tab" className="flex flex-col gap-3">
+    <div data-slot="admin-conversations-tab" className="list-page-section">
       {dialog}
       <div className="flex flex-wrap items-center gap-2">
         <Input
           aria-label={t('admin:archiveSearchPlaceholder')}
           placeholder={t('admin:archiveSearchPlaceholder')}
-          className="h-9 w-full sm:w-64"
+          className="h-11 w-full sm:w-64 md:h-9"
           value={searchDraft}
           onChange={(e) => setSearchDraft(e.target.value)}
           onKeyDown={(e) => {
@@ -91,7 +91,7 @@ export function AdminConversationsTab() {
         <Input
           aria-label={t('pricing:model')}
           placeholder={t('pricing:model')}
-          className="h-9 w-full sm:w-44"
+          className="h-11 w-full sm:w-44 md:h-9"
           value={modelDraft}
           onChange={(e) => setModelDraft(e.target.value)}
           onKeyDown={(e) => {

@@ -69,8 +69,8 @@ function AdminLayout() {
     {
       title: t('admin:navGrowth'),
       items: [
-        { to: '/admin/codes', label: t('admin:redeemNav'), icon: Gift, permission: 'pricing.write' },
         { to: '/admin/plans', label: t('admin:planListTitle'), icon: Package, permission: 'pricing.write' },
+        { to: '/admin/codes', label: t('admin:redeemNav'), icon: Gift, permission: 'pricing.write' },
       ],
     },
     {

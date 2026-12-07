@@ -88,12 +88,12 @@ export function SettingEditorDrawer({ row, pending, onCancel, onSave }: {
   const close = () => { if (!pending) onCancel() }
 
   return (
-    <Drawer open title={label} description={t(meta.description)} onClose={close} footer={<>
+    <Drawer open dirty={dirty && !pending} title={label} description={t(meta.description)} onClose={close} footer={<>
       <Button variant="ghost" className="min-h-11 md:min-h-9" disabled={pending} onClick={close}>{t('common:cancel')}</Button>
       <Button type="submit" className="min-h-11 md:min-h-9" form={formId} loading={pending} disabled={!dirty || !!error}>{t('common:save')}</Button>
     </>}>
       <form id={formId} onSubmit={(e) => { e.preventDefault(); if (dirty && !pending && !error) onSave(parsed.value) }} className="flex min-w-0 flex-col gap-5">
-        <fieldset disabled={pending} className="flex min-w-0 flex-col gap-5">
+        <fieldset disabled={pending} className="form-sections">
           {mode === 'price' && <div className="rounded-lg border border-warning/30 bg-warning/5 p-4 text-sm leading-6">
             <p className="font-medium">{t('admin:pricingBasePublished', { price: (row.published_value ?? 2_000_000) / 1_000_000 })}</p>
             <p className="mt-1 text-muted-foreground">{t('admin:pricingBaseWarning')}</p>

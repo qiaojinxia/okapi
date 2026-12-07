@@ -1,12 +1,14 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { Layers, Play, Settings2, SlidersHorizontal, X } from 'lucide-react'
+import { Link } from '@tanstack/react-router'
+import { ArrowUpRight, Layers, Play, Settings2, SlidersHorizontal, X } from 'lucide-react'
 import { useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { Drawer, FieldGroup } from '@/components/ui/drawer'
 import { Input, Label } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
+import { EmptyState, LoadingState } from '@/components/ui/state'
 import { TabPanel, Tabs } from '@/components/ui/tabs'
 import { toast } from '@/components/ui/toast'
 import { PoolPolicyEditor } from '@/features/pools/PoolPolicyEditor'
@@ -149,17 +151,23 @@ export function PoolDrawer({
       title={pool ? t('admin:poolEdit', { name: pool.pool_code }) : t('admin:poolCreate')}
       description={t('admin:poolDrawerDesc')}
       footer={
-        <>
+        tab === 'members' || tab === 'simulate' ? (
           <Button variant="ghost" onClick={onClose}>
-            {t('common:cancel')}
+            {t('common:close')}
           </Button>
-          <Button
-            disabled={code.trim() === '' || codeExists || codeInvalid || save.isPending}
-            onClick={() => save.mutate()}
-          >
-            {t('common:save')}
-          </Button>
-        </>
+        ) : (
+          <>
+            <Button variant="ghost" onClick={onClose}>
+              {t('common:cancel')}
+            </Button>
+            <Button
+              disabled={code.trim() === '' || codeExists || codeInvalid || save.isPending}
+              onClick={() => save.mutate()}
+            >
+              {t('common:save')}
+            </Button>
+          </>
+        )
       }
     >
       <Tabs
@@ -172,7 +180,7 @@ export function PoolDrawer({
       />
 
       <TabPanel id={`${tabsId}-panel-basic`} labelledBy={`${tabsId}-basic`} active={tab === 'basic'}>
-        <div className="flex flex-col gap-5">
+        <div className="form-sections">
           <FieldGroup title={t('common:basicInfo')} hint={t('admin:poolCodeHint')}>
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="pool-code">{t('admin:poolCode')}</Label>
@@ -275,23 +283,44 @@ export function PoolDrawer({
           labelledBy={`${tabsId}-members`}
           active={tab === 'members'}
         >
-          <FieldGroup title={t('admin:poolTabMembers')} hint={t('admin:poolMembersHint')}>
-            {detail.isPending ? (
-              <p className="text-xs text-muted-foreground">{t('common:loading')}</p>
-            ) : (detail.data?.members?.length ?? 0) === 0 ? (
-              <p className="text-xs text-muted-foreground">{t('admin:poolMembersEmpty')}</p>
-            ) : (
-              <div className="flex flex-col gap-2">
-                {(detail.data?.members ?? []).map((m) => {
-                  const role = roleOf(m.role)
-                  const enabledInPool = m.enabled !== false
-                  return (
-                    <div
-                      key={m.channel_id}
-                      className="flex flex-col gap-1.5 rounded-md border border-border/80 bg-card px-3 py-2.5 text-xs"
+          <div className="form-sections">
+            <FieldGroup title={t('admin:poolTabMembers')} hint={t('admin:poolMembersHint')}>
+              {detail.isPending ? (
+                <LoadingState className="py-4" />
+              ) : (detail.data?.members?.length ?? 0) === 0 ? (
+                <EmptyState
+                  hint={t('admin:poolMembersEmpty')}
+                  action={
+                    <Link
+                      to="/admin/channels"
+                      className={buttonVariants({ variant: 'outline', size: 'sm' })}
+                      onClick={onClose}
                     >
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-medium text-foreground">{m.name}</span>
+                      {t('admin:poolMembersGoChannels')}
+                      <ArrowUpRight className="h-3.5 w-3.5" aria-hidden />
+                    </Link>
+                  }
+                />
+              ) : (
+                <div className="flex flex-col gap-2">
+                  {(detail.data?.members ?? []).map((m) => {
+                    const role = roleOf(m.role)
+                    const enabledInPool = m.enabled !== false
+                    return (
+                      <div
+                        key={m.channel_id}
+                        className="flex flex-col gap-1.5 rounded-md border border-border/80 bg-card px-3 py-2.5 text-xs"
+                      >
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Link
+                            to="/admin/channels"
+                            search={{ q: m.name }}
+                            className="inline-flex items-center gap-1 font-medium text-foreground hover:text-primary hover:underline"
+                            onClick={onClose}
+                          >
+                            {m.name}
+                            <ArrowUpRight className="h-3 w-3 opacity-60" aria-hidden />
+                          </Link>
                         <Badge variant="muted" className="font-mono text-[10px]">
                           {m.provider}
                         </Badge>
@@ -329,7 +358,8 @@ export function PoolDrawer({
                 })}
               </div>
             )}
-          </FieldGroup>
+            </FieldGroup>
+          </div>
         </TabPanel>
       )}
 

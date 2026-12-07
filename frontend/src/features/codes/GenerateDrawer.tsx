@@ -3,6 +3,8 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { CreateResp } from '@/features/codes/types'
 import { Button } from '@/components/ui/button'
+import { useConfirm } from '@/components/ui/confirm'
+import { useCopy } from '@/components/ui/copy-button'
 import { Drawer, FieldGroup } from '@/components/ui/drawer'
 import { Input, Label } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
@@ -27,7 +29,9 @@ export function GenerateDrawer({ onClose, onDone }: { onClose: () => void; onDon
     expires_at: '',
   })
   const [result, setResult] = useState<CreateResp | null>(null)
-  const [copied, setCopied] = useState(false)
+  const [everCopied, setEverCopied] = useState(false)
+  const { copied, copy } = useCopy()
+  const { confirm, dialog } = useConfirm()
 
   const plans = useQuery({
     queryKey: qk.adminPlans,
@@ -61,7 +65,7 @@ export function GenerateDrawer({ onClose, onDone }: { onClose: () => void; onDon
         },
       }),
     onSuccess: (data) => {
-      setCopied(false)
+      setEverCopied(false)
       setResult(data)
       onDone()
     },
@@ -71,22 +75,38 @@ export function GenerateDrawer({ onClose, onDone }: { onClose: () => void; onDon
     },
   })
 
-  const copyAll = () => {
+  const copyAll = async () => {
     if (result === null) return
-    void navigator.clipboard.writeText(result.codes.join('\n')).then(() => setCopied(true))
+    const ok = await copy(result.codes.join('\n'))
+    if (ok) setEverCopied(true)
+  }
+
+  const requestClose = () => {
+    if (result !== null && !everCopied) {
+      confirm({
+        title: t('admin:redeemCloseWithoutCopyTitle'),
+        description: t('admin:redeemCloseWithoutCopyDesc'),
+        confirmLabel: t('admin:redeemCloseAnyway'),
+        onConfirm: onClose,
+      })
+      return
+    }
+    onClose()
   }
 
   return (
-    <Drawer
-      open
-      onClose={onClose}
-      title={t('admin:redeemTitle')}
-      description={t('admin:redeemHint')}
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose}>
-            {result === null ? t('common:cancel') : t('common:close')}
-          </Button>
+    <>
+      {dialog}
+      <Drawer
+        open
+        onClose={requestClose}
+        title={t('admin:redeemTitle')}
+        description={t('admin:redeemHint')}
+        footer={
+          <>
+            <Button variant="ghost" onClick={requestClose}>
+              {result === null ? t('common:cancel') : t('common:close')}
+            </Button>
           {result === null && (
             <Button
               disabled={create.isPending || amountMicro <= 0 || !countValid || !bindValid || !maxPerIpValid}
@@ -174,7 +194,7 @@ export function GenerateDrawer({ onClose, onDone }: { onClose: () => void; onDon
                 <Input
                   id="c-exp"
                   type="datetime-local"
-                  className="w-60"
+                  className="w-full max-w-60"
                   value={form.expires_at}
                   onChange={(e) => setForm((f) => ({ ...f, expires_at: e.target.value }))}
                 />
@@ -187,7 +207,7 @@ export function GenerateDrawer({ onClose, onDone }: { onClose: () => void; onDon
           title={t('admin:redeemBatch', { id: result.batch_id })}
           hint={t('admin:redeemOnceOnly')}
         >
-          <Button size="sm" variant="outline" className="self-start" onClick={copyAll}>
+          <Button size="sm" variant="outline" className="self-start" onClick={() => void copyAll()}>
             {copied ? t('portal:affCopied') : t('admin:redeemCopyAll')}
           </Button>
           <Textarea
@@ -198,6 +218,7 @@ export function GenerateDrawer({ onClose, onDone }: { onClose: () => void; onDon
           />
         </FieldGroup>
       )}
-    </Drawer>
+      </Drawer>
+    </>
   )
 }

@@ -220,11 +220,15 @@ test('安全页会话卡：列出会话并标出当前浏览器，单条吊销�
   await card.getByRole('link', { name: '查看全部会话' }).click()
   await expect(page).toHaveURL(/profile\?tab=signins#profile-sessions$/)
   await card.getByRole('listitem').filter({ hasText: '198.51.100.9' }).getByRole('button', { name: '吊销', exact: true }).click()
+  const revokeDialog = page.getByRole('alertdialog')
+  await expect(revokeDialog.getByRole('button', { name: '取消', exact: true })).toBeFocused()
+  await revokeDialog.getByRole('button', { name: '吊销', exact: true }).click()
   await expect(page.getByRole('status').filter({ hasText: '已吊销该会话' })).toBeVisible()
   await expect(card.getByRole('listitem')).toHaveCount(1)
   expect(deletes).toEqual(['/api/me/sessions/sid-phone'])
 
   await card.getByRole('button', { name: '吊销全部会话' }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: '吊销全部会话', exact: true }).click()
   await expect(page.getByRole('status').filter({ hasText: '已吊销全部 web 会话' })).toBeVisible()
   await expect(card.getByText(/没有有效的 web 会话/)).toBeVisible()
   await expect(card.getByRole('button', { name: '吊销全部会话' })).toHaveCount(0)
@@ -245,6 +249,7 @@ test('安全页会话卡：列出会话并标出当前浏览器，单条吊销�
   })
   await page.reload()
   await page.getByRole('heading', { name: '有效登录会话' }).locator('xpath=../..').getByRole('button', { name: '吊销', exact: true }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: '吊销', exact: true }).click()
   await expect(page.getByRole('alert').filter({ hasText: '服务内部错误' })).toBeVisible()
 })
 
@@ -454,7 +459,9 @@ test('用户抽屉：入账按 USD 输入换成 micro 整数，系数按字符�
   await drawer.getByRole('button', { name: '解封', exact: true }).click()
   await expect(drawer.getByRole('button', { name: '封禁', exact: true })).toBeVisible()
   await drawer.getByRole('button', { name: '提为管理员', exact: true }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: '提为管理员', exact: true }).click()
   await drawer.getByRole('button', { name: '降为普通用户', exact: true }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: '降为普通用户', exact: true }).click()
 
   manageFail = true
   await drawer.getByRole('button', { name: '封禁', exact: true }).click()

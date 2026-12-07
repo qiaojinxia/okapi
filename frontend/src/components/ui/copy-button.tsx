@@ -9,7 +9,7 @@ import { cn } from '@/lib/utils'
 ///
 /// 此前五处 `navigator.clipboard.writeText` 都是点了没任何回应——用户不知道复制成没成，
 /// 往往连点三次再去粘贴。返回值 `copied` 供按钮切换成对勾 1.5s。
-export function useCopy(): { copied: boolean; copy: (text: string) => Promise<void> } {
+export function useCopy(): { copied: boolean; copy: (text: string) => Promise<boolean> } {
   const { t } = useTranslation()
   const [copied, setCopied] = useState(false)
   const timer = useRef<number | null>(null)
@@ -20,15 +20,17 @@ export function useCopy(): { copied: boolean; copy: (text: string) => Promise<vo
     [],
   )
   const copy = useCallback(
-    async (text: string) => {
+    async (text: string): Promise<boolean> => {
       try {
         await navigator.clipboard.writeText(text)
         setCopied(true)
         toast.success(t('common:copied'))
         if (timer.current !== null) window.clearTimeout(timer.current)
         timer.current = window.setTimeout(() => setCopied(false), 1_500)
+        return true
       } catch {
         toast.error(t('common:copyFailed'))
+        return false
       }
     },
     [t],

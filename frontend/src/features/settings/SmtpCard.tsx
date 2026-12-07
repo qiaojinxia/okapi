@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Mail, Send, Server } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -14,7 +14,7 @@ import { toast } from '@/components/ui/toast'
 import { apiFetch } from '@/lib/api'
 import { describeError } from '@/lib/i18n'
 import { commitSetting, invalidateSettingViews } from '@/lib/invalidate'
-import { qk } from '@/lib/query-keys'
+import { useAdminSetting } from './use-setting'
 
 const SECURITY = ['starttls', 'tls', 'none'] as const
 type Security = (typeof SECURITY)[number]
@@ -71,11 +71,8 @@ export function SmtpCard() {
   const queryClient = useQueryClient()
   const [draft, setDraft] = useState<Draft | null>(null)
   const [testTo, setTestTo] = useState('')
-  const current = useQuery({
-    queryKey: qk.setting('smtp'),
-    queryFn: () => apiFetch<{ value: unknown }>('/admin/settings/smtp'),
-    retry: false,
-  })
+  const current = useAdminSetting<{ value: unknown }>('smtp', { retry: false })
+  const canWrite = current.canWrite
   const saved = readSmtp(current.data?.value)
   const form = draft?.value ?? saved ?? EMPTY
   const portText = draft?.port ?? (form.port === 0 ? '' : String(form.port))
@@ -131,7 +128,7 @@ export function SmtpCard() {
     <CardContent className="px-4 sm:px-5">
       {current.isPending ? <LoadingState /> : current.isError ? <ErrorState message={describeError(current.error)} onRetry={() => void current.refetch()} />
         : saved === null ? <ErrorState message={t('admin:smtpConfigInvalid')} onRetry={() => void current.refetch()} /> :
-          <fieldset disabled={busy} aria-busy={busy} className="flex min-w-0 flex-col gap-5">
+          <fieldset disabled={busy || !canWrite} aria-busy={busy} className="flex min-w-0 flex-col gap-5">
             <p className="text-xs leading-5 text-muted-foreground">{t('admin:smtpHint')}</p>
             <form noValidate onSubmit={(event) => { event.preventDefault(); submit() }} className="flex min-w-0 flex-col gap-4">
               <div className="grid min-w-0 gap-4 lg:grid-cols-2">

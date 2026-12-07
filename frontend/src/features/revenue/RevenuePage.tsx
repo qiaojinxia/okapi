@@ -1,13 +1,14 @@
-import { useState } from 'react'
+import { getRouteApi } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
+import type { RevenueTab } from '@/routes/admin.revenue'
 import { PageHeader } from '@/components/ui/page'
 import { Tabs } from '@/components/ui/tabs'
 import { DaysPicker } from '@/components/days-picker'
 import { LeaderboardCard } from '@/features/stats/LeaderboardCard'
 import { RevenueCard } from '@/features/stats/RevenueCard'
 
+const routeApi = getRouteApi('/admin/revenue')
 const TABS = ['revenue', 'leaderboard'] as const
-type Tab = (typeof TABS)[number]
 
 /// 经营报表：收入与让利（含资金流入、按分组）/ 用户消耗排行。
 ///
@@ -16,10 +17,16 @@ type Tab = (typeof TABS)[number]
 /// 三种人各进各的页，不用在七个页签里找自己那一个。
 export function RevenuePage() {
   const { t } = useTranslation()
-  const [days, setDays] = useState(7)
-  const [tab, setTab] = useState<Tab>('revenue')
+  const search = routeApi.useSearch()
+  const navigate = routeApi.useNavigate()
+  const days = search.days ?? 7
+  const tab: RevenueTab = search.tab ?? 'revenue'
+  const setDays = (next: number) =>
+    void navigate({ search: (prev) => ({ ...prev, days: next === 7 ? undefined : next }), replace: true })
+  const setTab = (next: RevenueTab) =>
+    void navigate({ search: (prev) => ({ ...prev, tab: next === 'revenue' ? undefined : next }), replace: true })
 
-  const labels: Record<Tab, string> = {
+  const labels: Record<RevenueTab, string> = {
     revenue: t('admin:statRevenue'),
     leaderboard: t('admin:leaderboard'),
   }
@@ -32,9 +39,10 @@ export function RevenuePage() {
         action={<DaysPicker days={days} onPick={setDays} />}
       />
       <Tabs
+        variant="underline"
         items={TABS.map((id) => ({ id, label: labels[id] }))}
         active={tab}
-        onChange={(id) => setTab(id as Tab)}
+        onChange={(id) => setTab(id as RevenueTab)}
       />
       {tab === 'revenue' && <RevenueCard days={days} />}
       {tab === 'leaderboard' && <LeaderboardCard days={days} />}

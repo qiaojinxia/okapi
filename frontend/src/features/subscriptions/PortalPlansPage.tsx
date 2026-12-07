@@ -153,6 +153,7 @@ export function PortalPlansPage() {
     const balance = walletBalanceMicro ?? 0
     const after = Math.max(0, balance - plan.price_micro)
     confirm({
+      tone: 'default',
       title: isRenew
         ? t('portal:planWalletRenewTitle', { name: plan.display_name })
         : t('portal:planWalletBuyTitle', { name: plan.display_name }),
@@ -226,32 +227,35 @@ export function PortalPlansPage() {
           <PlanGuideCard />
         </div>
       ) : (
-        <div
-          className={cn(
-            'grid gap-5',
-            plans.data.data.length === 2 ? 'md:grid-cols-2' : 'md:grid-cols-2 xl:grid-cols-3',
-          )}
-        >
-          {plans.data.data.map((p) => (
-            <PlanCard
-              key={p.plan_code}
-              plan={p}
-              current={current}
-              gateway={gateway}
-              walletBalanceMicro={walletBalanceMicro}
-              busy={checkout.isPending && checkout.variables?.plan_code === p.plan_code}
-              anyBusy={checkout.isPending}
-              onBuy={() => startCheckout(p)}
-              locale={locale}
-            />
-          ))}
+        <div className="flex flex-col gap-5">
+          <div
+            className={cn(
+              'grid gap-5',
+              plans.data.data.length === 2 ? 'md:grid-cols-2' : 'md:grid-cols-2 xl:grid-cols-3',
+            )}
+          >
+            {plans.data.data.map((p) => (
+              <PlanCard
+                key={p.plan_code}
+                plan={p}
+                current={current}
+                gateway={gateway}
+                walletBalanceMicro={walletBalanceMicro}
+                busy={checkout.isPending && checkout.variables?.plan_code === p.plan_code}
+                anyBusy={checkout.isPending}
+                onBuy={() => startCheckout(p)}
+                locale={locale}
+              />
+            ))}
+          </div>
+          <PlanGuideCard horizontal />
         </div>
       )}
     </div>
   )
 }
 
-function PlanGuideCard() {
+function PlanGuideCard({ horizontal = false }: { horizontal?: boolean }) {
   const { t } = useTranslation()
   const items = [
     { n: 1, title: t('portal:planGuideItem1Title'), desc: t('portal:planGuideItem1Desc') },
@@ -266,7 +270,7 @@ function PlanGuideCard() {
           {t('portal:planGuideTitle')}
         </CardTitle>
       </CardHeader>
-      <CardContent className="flex flex-col gap-3.5 pt-1">
+      <CardContent className={cn('pt-1', horizontal ? 'grid gap-4 md:grid-cols-3' : 'flex flex-col gap-3.5')}>
         {items.map((item) => (
           <div key={item.n} className="flex items-start gap-3">
             <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-primary/25 bg-primary/10 text-xs font-semibold text-primary tabular-nums">
@@ -323,7 +327,14 @@ function CurrentSubscription({
             <Badge variant="muted" className="font-mono">{sub.plan_code}</Badge>
             <Badge variant="success" dot>{t('portal:subStatus_1')}</Badge>
             {sub.group_code !== null && (
-              <Badge variant="info">{t('portal:planWithGroup', { group: sub.group_code })}</Badge>
+              <Link
+                to="/portal/models"
+                search={{ group: sub.group_code, available: true }}
+                title={t('portal:planGroupViewModels', { group: sub.group_code })}
+                className="inline-flex rounded-full outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+              >
+                <Badge variant="info" className="hover:opacity-85">{t('portal:planWithGroup', { group: sub.group_code })}</Badge>
+              </Link>
             )}
           </div>
           <div className={cn('grid gap-4', sub.weekly_quota_micro != null && 'md:grid-cols-2')}>
@@ -490,9 +501,16 @@ function PlanCard({
               </Badge>
             )}
             {plan.group_code !== null && (
-              <Badge variant="info">
-                {t('portal:planWithGroup', { group: plan.group_code })}
-              </Badge>
+              <Link
+                to="/portal/models"
+                search={{ group: plan.group_code, available: true }}
+                title={t('portal:planGroupViewModels', { group: plan.group_code })}
+                className="inline-flex rounded-full outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+              >
+                <Badge variant="info" className="hover:opacity-85">
+                  {t('portal:planWithGroup', { group: plan.group_code })}
+                </Badge>
+              </Link>
             )}
           </div>
         )}
@@ -539,7 +557,11 @@ function PlanCard({
         {!blocked && walletShortfall > 0 && (
           <p className="text-xs text-muted-foreground">
             {t('portal:planWalletInsufficient', { amount: formatMoney(walletShortfall, locale) })}{' '}
-            <Link to="/portal/topup" className="text-primary hover:underline">
+            <Link
+              to="/portal/topup"
+              search={{ amount: Math.ceil(walletShortfall / 10_000) / 100 }}
+              className="text-primary hover:underline"
+            >
               {t('portal:planWalletTopupLink')}
             </Link>
           </p>

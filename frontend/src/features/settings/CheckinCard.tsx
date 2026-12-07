@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { CalendarCheck2, Sparkles } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -14,7 +14,7 @@ import { apiFetch } from '@/lib/api'
 import { describeError } from '@/lib/i18n'
 import { commitSetting, invalidateSettingViews } from '@/lib/invalidate'
 import { formatMoney } from '@/lib/money'
-import { qk } from '@/lib/query-keys'
+import { useAdminSetting } from './use-setting'
 import { scaledInteger } from './setting-catalog'
 
 export interface CheckinPolicyValue {
@@ -91,12 +91,10 @@ export function CheckinCard() {
   const queryClient = useQueryClient()
   const [draft, setDraft] = useState<Draft | null>(null)
 
-  const current = useQuery({
-    queryKey: qk.setting('checkin_policy'),
-    queryFn: () =>
-      apiFetch<{ value: Partial<CheckinPolicyValue> | null }>('/admin/settings/checkin_policy'),
+  const current = useAdminSetting<{ value: Partial<CheckinPolicyValue> | null }>('checkin_policy', {
     retry: false,
   })
+  const canWrite = current.canWrite
 
   const loaded: CheckinPolicyValue = { ...DEFAULT_POLICY, ...current.data?.value }
   const form = draft ?? draftFromPolicy(loaded)
@@ -170,11 +168,12 @@ export function CheckinCard() {
         ) : current.isPending ? (
           <LoadingState />
         ) : (
-          <>
+          <fieldset disabled={save.isPending || !canWrite} aria-busy={save.isPending} className="flex min-w-0 flex-col gap-5">
             <Switch
               label={t('admin:checkinEnabled')}
               description={t('admin:checkinEnabledHint')}
               checked={form.enabled}
+              disabled={save.isPending || !canWrite}
               onChange={(enabled) => patch({ enabled })}
             />
 
@@ -255,21 +254,21 @@ export function CheckinCard() {
               </div>
             )}
 
-            <div className="flex items-center gap-2">
-              <Button
-                disabled={draft === null || invalid || save.isPending}
-                loading={save.isPending}
-                onClick={submit}
-              >
-                {t('common:save')}
-              </Button>
+            <div className="flex items-center justify-end gap-2 border-t border-border/70 pt-4">
               {draft !== null && (
                 <Button variant="ghost" disabled={save.isPending} onClick={() => setDraft(null)}>
                   {t('common:cancel')}
                 </Button>
               )}
+              <Button
+                disabled={!canWrite || draft === null || invalid || save.isPending}
+                loading={save.isPending}
+                onClick={submit}
+              >
+                {t('common:save')}
+              </Button>
             </div>
-          </>
+          </fieldset>
         )}
       </CardContent>
     </Card>

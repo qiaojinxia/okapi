@@ -362,13 +362,28 @@ function TopBar({ title, navOpen, navigating, onOpenNav, collapsed, onToggleNav,
 
       {me.data && (
         <div className="hidden items-center gap-1.5 sm:flex">
-          <Badge variant="outline" className="h-7 gap-1.5 bg-card px-2.5 font-medium shadow-xs tabular-nums">
-            <span className="font-normal text-muted-foreground">{t('common:balance')}</span>{' '}
-            <span className="font-semibold text-foreground">{formatMoney(me.data.balance_micro, i18n.language)}</span>
-          </Badge>
-          <Badge variant="muted" className="h-7 px-2.5 font-mono text-[11px]">
-            {me.data.group}
-          </Badge>
+          <Link to="/portal/topup" className="inline-flex rounded-full outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
+            <Badge variant="outline" className="h-7 gap-1.5 bg-card px-2.5 font-medium shadow-xs tabular-nums transition-colors hover:border-primary/40">
+              <span className="font-normal text-muted-foreground">{t('common:balance')}</span>{' '}
+              <span className="font-semibold text-foreground">{formatMoney(me.data.balance_micro, i18n.language)}</span>
+            </Badge>
+          </Link>
+          {me.data.subscription_until_unix > 0 && (
+            <Link to="/portal/plans" className="inline-flex rounded-full outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
+              <Badge variant="info" className="h-7 px-2.5 font-medium tabular-nums transition-opacity hover:opacity-85">
+                {t('portal:topBarSubQuota', { amount: formatMoney(me.data.subscription_remaining_micro, i18n.language) })}
+              </Badge>
+            </Link>
+          )}
+          <Link
+            to="/portal/models"
+            search={{ group: me.data.group, available: true }}
+            className="inline-flex rounded-full outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+          >
+            <Badge variant="muted" className="h-7 px-2.5 font-mono text-[11px] transition-colors hover:text-foreground">
+              {me.data.group}
+            </Badge>
+          </Link>
         </div>
       )}
 

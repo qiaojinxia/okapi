@@ -148,6 +148,9 @@ export function AdminKeysPage() {
               placeholder={t('admin:keySearchHint')}
               onChange={setDraft}
               onSubmit={applySearch}
+              onClear={() => {
+                if (query !== '') void navigate({ search: withFilters({ q: undefined, user_id: uid ?? undefined }) })
+              }}
             />
             <div className="flex min-w-0 flex-col gap-1">
               <UserSearchInput
@@ -201,7 +204,13 @@ export function AdminKeysPage() {
               <Tr key={k.id}>
                 <Td className="font-mono text-muted-foreground tabular-nums">{k.id}</Td>
                 <Td className="max-w-40 truncate font-medium" title={k.username}>
-                  {k.username}
+                  <Link
+                    to="/admin/users"
+                    search={{ q: k.username }}
+                    className="hover:text-primary hover:underline"
+                  >
+                    {k.username}
+                  </Link>
                 </Td>
                 <Td>
                   <div className="flex flex-col">
@@ -211,7 +220,13 @@ export function AdminKeysPage() {
                     {/* 限模型 / 覆盖分组 / 限 IP 是排查"为什么这把 key 打不通"的直接线索 */}
                     {(k.model_allowlist?.length || k.group_override || k.ip_allowlist?.length) && (
                       <span className="flex flex-wrap gap-1 pt-0.5">
-                        {k.group_override && <Badge variant="muted">{k.group_override}</Badge>}
+                        {k.group_override && (
+                          <Link to="/admin/groups" className="inline-flex">
+                            <Badge variant="muted" className="hover:border-primary/40 hover:text-foreground">
+                              {k.group_override}
+                            </Badge>
+                          </Link>
+                        )}
                         {k.model_allowlist && k.model_allowlist.length > 0 && (
                           <Badge variant="muted" title={k.model_allowlist.join(', ')}>
                             {t('admin:keyModelsLimited', { n: k.model_allowlist.length })}

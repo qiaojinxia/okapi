@@ -17,6 +17,7 @@ import { PoweredBy } from '@/components/powered-by'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/input'
+import { PageHeader } from '@/components/ui/page'
 import { SearchInput } from '@/components/ui/search-input'
 import { Segmented } from '@/components/ui/segmented'
 import { Select } from '@/components/ui/select'
@@ -28,20 +29,56 @@ import { formatRatio } from '@/lib/money'
 import { useTheme } from '@/lib/theme'
 import { cn } from '@/lib/utils'
 
-const route = getRouteApi('/pricing')
+const pricingRoute = getRouteApi('/pricing')
+const portalModelsRoute = getRouteApi('/portal/models')
 
 export function PublicPricingPage() {
+  const search = pricingRoute.useSearch()
+  const navigate = pricingRoute.useNavigate()
+  return (
+    <ModelCatalogWorkspace
+      search={search}
+      onNavigate={(updater, replace) =>
+        void navigate({ search: updater, replace, resetScroll: false })
+      }
+      embedded={false}
+    />
+  )
+}
+
+/// 门户内嵌版模型广场：留在 Portal 侧栏与顶栏外壳内，不再把已登录用户踢出工作区。
+export function PortalModelsPage() {
+  const search = portalModelsRoute.useSearch()
+  const navigate = portalModelsRoute.useNavigate()
+  return (
+    <ModelCatalogWorkspace
+      search={search}
+      onNavigate={(updater, replace) =>
+        void navigate({ search: updater, replace, resetScroll: false })
+      }
+      embedded
+    />
+  )
+}
+
+function ModelCatalogWorkspace({
+  search,
+  onNavigate,
+  embedded,
+}: {
+  search: CatalogSearch
+  onNavigate: (updater: (old: CatalogSearch) => CatalogSearch, replace: boolean) => void
+  embedded: boolean
+}) {
   const { t, i18n } = useTranslation()
   const theme = useTheme()
   const signedIn = getKey() !== null
-  const search = route.useSearch()
   const vendorNav = useRef<HTMLElement>(null)
   const [filtersOpen, setFiltersOpen] = useState(false)
   const resultsHeading = useRef<HTMLHeadingElement>(null)
-  const navigate = route.useNavigate()
   const patch = (values: Partial<CatalogSearch>, replace = true) => {
     const resetPage = ['q', 'vendor', 'group', 'mode', 'capability', 'available', 'sort', 'pageSize'].some((key) => key in values)
-    void navigate({ search: (old) => ({ ...old, ...(resetPage ? { page: undefined } : {}), ...values }), replace, resetScroll: false })
+    onNavigate((old) => ({ ...old, ...(resetPage ? { page: undefined } : {}), ...values }), replace)
   }
   const unit: TokenUnit = search.unit ?? '1M'
   const catalog = usePagedCatalog(search)
@@ -64,11 +101,11 @@ export function PublicPricingPage() {
   useEffect(() => {
     if (!pricing.isSuccess) return
     if (search.group && !groups.some((g) => g.code === search.group)) {
-      void navigate({ search: (old) => ({ ...old, group: undefined, page: undefined }), replace: true, resetScroll: false })
+      onNavigate((old) => ({ ...old, group: undefined, page: undefined }), true)
     } else if (outOfRange) {
-      void navigate({ search: (old) => ({ ...old, page: clampedPage === 1 ? undefined : clampedPage }), replace: true, resetScroll: false })
+      onNavigate((old) => ({ ...old, page: clampedPage === 1 ? undefined : clampedPage }), true)
     }
-  }, [pricing.isSuccess, groups, search.group, outOfRange, clampedPage, navigate])
+  }, [pricing.isSuccess, groups, search.group, outOfRange, clampedPage, onNavigate])
   const groupInfo = groups.find((g) => g.code === group)
   const factor = group ? nonnegative(groupInfo?.ratio) : 1
   const query = search.q?.trim() ?? ''
@@ -103,26 +140,32 @@ export function PublicPricingPage() {
     if (child.left < parent.left || child.right > parent.right) nav.scrollLeft += child.left - parent.left - (nav.clientWidth - child.width) / 2
   }, [search.vendor, vendors.length])
 
-  return <div className="min-h-screen bg-background">
-    <header className="sticky top-0 z-20 border-b border-border bg-card/95 backdrop-blur-md">
-      <div className="mx-auto flex h-16 max-w-[1480px] items-center justify-between px-4 sm:px-8">
-        <div className="flex items-center gap-6"><Link to="/" className="rounded outline-none focus-visible:ring-2 focus-visible:ring-primary/40"><BrandLockup /></Link>
-          <span className="hidden border-l border-border pl-6 text-sm font-medium text-muted-foreground sm:block">{t('pricing:title')}</span></div>
-        <div className="flex items-center gap-2">
-          <Button variant="ghost" size="icon" className="h-9 w-9" aria-label={t('common:theme')} onClick={theme.toggle}>{theme.resolved === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}</Button>
-          <Link to={signedIn ? '/portal' : '/'} className={buttonVariants({ size: 'sm' })}>{signedIn ? t('common:portal') : t('common:login')}<ArrowRight className="h-3.5 w-3.5" /></Link>
+  const catalogBody = (
+    <>
+      {embedded ? (
+        <PageHeader
+          title={t('pricing:title')}
+          description={t('catalog:subtitle')}
+          meta={
+            catalog.stats.isSuccess ? (
+              <span>
+                {totalModels.toLocaleString(i18n.language)} {t('catalog:modelsUnit')} ·{' '}
+                {vendors.filter((v) => v.vendor.id !== 'other').length} {t('catalog:vendorsUnit')}
+              </span>
+            ) : undefined
+          }
+          className="mb-5"
+        />
+      ) : (
+        <div className="flex flex-wrap items-end justify-between gap-3 py-6 sm:gap-5 sm:py-10">
+          <div><div className="mb-3 hidden items-center gap-2 text-xs font-semibold tracking-[0.14em] text-primary sm:flex"><Boxes className="h-4 w-4" />{t('catalog:eyebrow')}</div>
+            <h1 className="text-2xl font-semibold tracking-tight sm:text-4xl">{t('pricing:title')}</h1>
+            <p className="mt-3 hidden text-sm leading-6 text-muted-foreground sm:block">{t('catalog:subtitle')}</p></div>
+          {catalog.stats.isSuccess && <p className="flex items-baseline gap-1.5 text-xs text-muted-foreground sm:gap-2 sm:text-sm"><strong className="font-semibold text-foreground sm:text-xl">{totalModels.toLocaleString(i18n.language)}</strong>{t('catalog:modelsUnit')}<span className="mx-1 text-border sm:mx-2">/</span><strong className="font-semibold text-foreground sm:text-xl">{vendors.filter((v) => v.vendor.id !== 'other').length}</strong>{t('catalog:vendorsUnit')}</p>}
         </div>
-      </div>
-    </header>
-    <main className={cn('mx-auto w-full max-w-[1480px] px-4 pb-12 sm:px-8', compared.length > 0 && 'pb-32')}>
-      <div className="flex flex-wrap items-end justify-between gap-3 py-6 sm:gap-5 sm:py-10">
-        <div><div className="mb-3 hidden items-center gap-2 text-xs font-semibold tracking-[0.14em] text-primary sm:flex"><Boxes className="h-4 w-4" />{t('catalog:eyebrow')}</div>
-          <h1 className="text-2xl font-semibold tracking-tight sm:text-4xl">{t('pricing:title')}</h1>
-          <p className="mt-3 hidden text-sm leading-6 text-muted-foreground sm:block">{t('catalog:subtitle')}</p></div>
-        {catalog.stats.isSuccess && <p className="flex items-baseline gap-1.5 text-xs text-muted-foreground sm:gap-2 sm:text-sm"><strong className="font-semibold text-foreground sm:text-xl">{totalModels.toLocaleString(i18n.language)}</strong>{t('catalog:modelsUnit')}<span className="mx-1 text-border sm:mx-2">/</span><strong className="font-semibold text-foreground sm:text-xl">{vendors.filter((v) => v.vendor.id !== 'other').length}</strong>{t('catalog:vendorsUnit')}</p>}
-      </div>
+      )}
       <div className="flex flex-col items-start gap-6 lg:flex-row lg:gap-8">
-        <aside className="w-full shrink-0 lg:sticky lg:top-24 lg:w-52">
+        <aside className={cn('w-full shrink-0 lg:sticky lg:w-52', embedded ? 'lg:top-20' : 'lg:top-24')}>
           <div className="mb-3 flex items-center justify-between px-1"><h2 className="text-xs font-semibold text-muted-foreground">{t('catalog:vendors')}</h2><span className="text-xs text-muted-foreground lg:hidden">{t('catalog:swipeVendors')}</span></div>
           <nav ref={vendorNav} aria-label={t('catalog:vendors')} className="flex gap-1.5 overflow-x-auto pb-2 lg:max-h-[calc(100vh-180px)] lg:flex-col lg:overflow-y-auto lg:pb-0">
             <button type="button" aria-pressed={!search.vendor} onClick={() => patch({ vendor: undefined })}
@@ -186,10 +229,41 @@ export function PublicPricingPage() {
           {search.model && !selected && pricing.isSuccess && detailQuery?.isSuccess && <div className="mt-4"><EmptyState title={t('catalog:modelMissing')} action={<Button variant="outline" onClick={() => patch({ model: undefined })}>{t('common:close')}</Button>} /></div>}
         </div>
       </div>
+    </>
+  )
+
+  const overlays = (
+    <>
+      {selected && <ModelDetails key={selected.model} model={selected} groups={groups} group={group} factor={factor} unit={unit} tab={search.tab ?? 'details'} onTab={(tab) => patch({ tab: tab === 'code' ? 'code' : undefined })} onGroup={(group) => patch({ group: group || undefined })} onClose={() => patch({ model: undefined, tab: undefined })} />}
+      {compared.length > 0 && <CompareTray models={compared} onRemove={toggleCompare} onClear={() => setCompare([])} onStart={() => patch({ comparing: true }, false)} />}
+      {search.comparing && compared.length >= 2 && <CompareDrawer models={compared} group={group} factor={factor} unit={unit} onRemove={toggleCompare} onClose={() => patch({ comparing: undefined })} />}
+    </>
+  )
+
+  if (embedded) {
+    return (
+      <div className={cn('min-w-0', compared.length > 0 && 'pb-24')}>
+        {catalogBody}
+        {overlays}
+      </div>
+    )
+  }
+
+  return <div className="min-h-screen bg-background">
+    <header className="sticky top-0 z-20 border-b border-border bg-card/95 backdrop-blur-md">
+      <div className="mx-auto flex h-16 max-w-[1480px] items-center justify-between px-4 sm:px-8">
+        <div className="flex items-center gap-6"><Link to="/" className="rounded outline-none focus-visible:ring-2 focus-visible:ring-primary/40"><BrandLockup /></Link>
+          <span className="hidden border-l border-border pl-6 text-sm font-medium text-muted-foreground sm:block">{t('pricing:title')}</span></div>
+        <div className="flex items-center gap-2">
+          <Button variant="ghost" size="icon" className="h-9 w-9" aria-label={t('common:theme')} onClick={theme.toggle}>{theme.resolved === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}</Button>
+          <Link to={signedIn ? '/portal' : '/'} className={buttonVariants({ size: 'sm' })}>{signedIn ? t('common:portal') : t('common:login')}<ArrowRight className="h-3.5 w-3.5" /></Link>
+        </div>
+      </div>
+    </header>
+    <main className={cn('mx-auto w-full max-w-[1480px] px-4 pb-12 sm:px-8', compared.length > 0 && 'pb-32')}>
+      {catalogBody}
     </main>
-    {selected && <ModelDetails key={selected.model} model={selected} groups={groups} group={group} factor={factor} unit={unit} tab={search.tab ?? 'details'} onTab={(tab) => patch({ tab: tab === 'code' ? 'code' : undefined })} onGroup={(group) => patch({ group: group || undefined })} onClose={() => patch({ model: undefined, tab: undefined })} />}
-    {compared.length > 0 && <CompareTray models={compared} onRemove={toggleCompare} onClear={() => setCompare([])} onStart={() => patch({ comparing: true }, false)} />}
-    {search.comparing && compared.length >= 2 && <CompareDrawer models={compared} group={group} factor={factor} unit={unit} onRemove={toggleCompare} onClose={() => patch({ comparing: undefined })} />}
+    {overlays}
     <footer className="border-t border-border"><div className="mx-auto flex max-w-[1480px] flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 py-6 text-xs text-muted-foreground sm:px-8"><span>{t('common:appName')}</span><span>{t('catalog:footer')}</span><PoweredBy /></div></footer>
   </div>
 }

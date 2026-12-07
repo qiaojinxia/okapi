@@ -353,22 +353,26 @@ export function AuditPage() {
         action={
           <div className="flex flex-wrap items-center gap-2">
             <Button
-              size="sm"
               variant="outline"
+              className="px-3"
+              loading={exporting === 'csv'}
               disabled={exporting !== null}
+              aria-label={exporting === 'csv' ? t('admin:auditExporting') : undefined}
               onClick={() => void triggerExport('csv')}
             >
-              <Download className="mr-1.5 h-3.5 w-3.5" />
-              {exporting === 'csv' ? t('admin:auditExporting') : t('admin:auditExportCsv')}
+              {exporting !== 'csv' && <Download className="size-4" />}
+              {t('admin:auditExportCsv')}
             </Button>
             <Button
-              size="sm"
               variant="outline"
+              className="px-3"
+              loading={exporting === 'json'}
               disabled={exporting !== null}
+              aria-label={exporting === 'json' ? t('admin:auditExporting') : undefined}
               onClick={() => void triggerExport('json')}
             >
-              <Download className="mr-1.5 h-3.5 w-3.5" />
-              {exporting === 'json' ? t('admin:auditExporting') : t('admin:auditExportJson')}
+              {exporting !== 'json' && <Download className="size-4" />}
+              {t('admin:auditExportJson')}
             </Button>
           </div>
         }
@@ -612,7 +616,7 @@ function AuditDetail({ row, id, onClose, actor, kind, onFilter }: {
 
   return (
     <Drawer open onClose={onClose} title={t('admin:auditDetailTitle')} description={t('admin:auditDetailHint')} size="lg">
-      <div id={id} className="space-y-5">
+      <div id={id} className="form-sections">
         <FieldGroup title={t('admin:auditRecordInfo')}>
           <dl className="grid grid-cols-2 gap-x-5 gap-y-4">
             {field(t('admin:auditRecordId'), <AuditValue value={String(row.id)} />)}
@@ -714,7 +718,7 @@ function AuditDiff({ before, after }: { before: unknown; after: unknown }) {
                   <div className="mb-1 text-[10px] font-medium text-muted-foreground">{t('admin:auditDiffBefore')}</div>
                   <pre className="whitespace-pre-wrap break-all font-mono text-xs leading-5">{formatJsonValue(oldVal, true)}</pre>
                 </div>
-                <div className={changed ? 'rounded border border-emerald-500/30 bg-emerald-500/5 p-2' : 'rounded border border-border/40 bg-muted/20 p-2'}>
+                <div className={changed ? 'rounded border border-success/30 bg-success/5 p-2' : 'rounded border border-border/40 bg-muted/20 p-2'}>
                   <div className="mb-1 text-[10px] font-medium text-muted-foreground">{t('admin:auditDiffAfter')}</div>
                   <pre className="whitespace-pre-wrap break-all font-mono text-xs leading-5">{formatJsonValue(newVal, true)}</pre>
                 </div>
@@ -731,7 +735,7 @@ function AuditDiff({ before, after }: { before: unknown; after: unknown }) {
         <div className="mb-1 text-xs font-medium text-muted-foreground">{t('admin:auditDiffBefore')}</div>
         <AuditValue value={formatJsonValue(before, true)} />
       </div>
-      <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-3">
+      <div className="rounded-lg border border-success/30 bg-success/5 p-3">
         <div className="mb-1 text-xs font-medium text-muted-foreground">{t('admin:auditDiffAfter')}</div>
         <AuditValue value={formatJsonValue(after, true)} />
       </div>

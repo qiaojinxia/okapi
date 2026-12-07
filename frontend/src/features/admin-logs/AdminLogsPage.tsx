@@ -32,7 +32,9 @@ export function AdminLogsPage() {
   const navigate = routeApi.useNavigate()
   const applied = fromSearch(search)
   const [draft, setDraft] = useState<Draft>(applied)
-  const [view, setView] = useState<'logs' | 'conversations'>('logs')
+  const view: 'logs' | 'conversations' = search.view === 'conversations' ? 'conversations' : 'logs'
+  const setView = (next: 'logs' | 'conversations') =>
+    void navigate({ search: (prev) => ({ ...prev, view: next === 'conversations' ? 'conversations' : undefined }), replace: true })
 
   // 地址变了（看板深链跳过来、浏览器前进后退）→ 表单跟着地址走。
   // 依赖用序列化后的字符串：search 对象每次渲染都是新引用；只看过滤条件，翻页不算。
@@ -74,14 +76,14 @@ export function AdminLogsPage() {
         action={
           view === 'logs' ? (
             <>
-              <Button size="sm" variant="outline" disabled={rows.length === 0 || logs.isFetching} title={t('logs:exportPageHint', { n: rows.length })} onClick={() => exportCsv(rows)}>
-                <Download className="h-3.5 w-3.5" />{t('logs:exportPage')}
+              <Button variant="outline" className="px-3" disabled={rows.length === 0 || logs.isFetching} title={t('logs:exportPageHint', { n: rows.length })} onClick={() => exportCsv(rows)}>
+                <Download className="size-4" />{t('logs:exportPage')}
               </Button>
-              <Button size="sm" variant="outline" loading={logs.isFetching} onClick={() => {
+              <Button variant="outline" className="px-3" loading={logs.isFetching} onClick={() => {
                 void logs.refetch()
                 void client.invalidateQueries({ queryKey: qk.adminLogStat(toParams(applied, 0, DEFAULT_PAGE_SIZE)) })
               }}>
-                {!logs.isFetching && <RotateCw className="h-3.5 w-3.5" />}{t('common:refresh')}
+                {!logs.isFetching && <RotateCw className="size-4" />}{t('common:refresh')}
               </Button>
             </>
           ) : undefined

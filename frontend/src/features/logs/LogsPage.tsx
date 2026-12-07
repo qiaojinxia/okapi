@@ -94,7 +94,10 @@ export function LogsPage() {
       start_date: next.range?.start, end_date: next.range?.end, timezone: next.range ? next.timezone : undefined,
     } })
   }
-  return <LogList key={`${appliedKey}:${limit}`} filter={applied} ready={usageScope.ready} limit={limit} onLimit={setLimit} filters={
+  const view: 'logs' | 'conversations' = search.view === 'conversations' ? 'conversations' : 'logs'
+  const setView = (next: 'logs' | 'conversations') =>
+    void navigate({ search: (prev) => ({ ...prev, view: next === 'conversations' ? 'conversations' : undefined }), replace: true })
+  return <LogList key={`${appliedKey}:${limit}`} filter={applied} ready={usageScope.ready} limit={limit} onLimit={setLimit} view={view} onView={setView} filters={
     <section aria-label={t('logs:filters')} data-slot="log-filters" className="flex min-w-0 shrink-0 flex-wrap items-center gap-x-3 gap-y-2">
       <UsageScope {...usageScope} scope={applied.scope} onChange={(scope) => commit({ ...applied, scope, keyId: '' })} />
       <PublicModelSearchInput className="w-full sm:w-64" inputClassName="h-11 md:h-9" aria-label={t('pricing:model')}
@@ -123,10 +126,9 @@ export function LogsPage() {
   } />
 }
 
-function LogList({ filter, ready, limit, onLimit, filters }: { filter: Filter; ready: boolean; limit: number; onLimit: (limit: number) => void; filters: ReactNode }) {
+function LogList({ filter, ready, limit, onLimit, view, onView, filters }: { filter: Filter; ready: boolean; limit: number; onLimit: (limit: number) => void; view: 'logs' | 'conversations'; onView: (next: 'logs' | 'conversations') => void; filters: ReactNode }) {
   const { t, i18n } = useTranslation(), locale = i18n.language
   const client = useQueryClient()
-  const [view, setView] = useState<'logs' | 'conversations'>('logs')
   const [page, setPage] = useState(0)
   const [selected, setSelected] = useState<number | null>(null)
   const archivePolicy = useQuery({
@@ -185,7 +187,7 @@ function LogList({ filter, ready, limit, onLimit, filters }: { filter: Filter; r
               size="sm"
               ariaLabel={t('logs:title')}
               value={view}
-              onChange={(v) => setView(v as 'logs' | 'conversations')}
+              onChange={(v) => onView(v as 'logs' | 'conversations')}
               options={[
                 { value: 'logs', label: t('logs:title'), icon: FileText },
                 { value: 'conversations', label: t('logs:conversationTitle'), icon: MessageSquareText },
@@ -194,11 +196,11 @@ function LogList({ filter, ready, limit, onLimit, filters }: { filter: Filter; r
           )}
           {view === 'logs' && (
             <>
-              <Button size="sm" variant="outline" disabled={!rows.length || q.isFetching} onClick={() => exportCsv(rows, showKey)} title={t('logs:exportPageHint', { n: rows.length })}>
-                <Download className="h-3.5 w-3.5" />{t('logs:exportPage')}
+              <Button variant="outline" className="px-3" disabled={!rows.length || q.isFetching} onClick={() => exportCsv(rows, showKey)} title={t('logs:exportPageHint', { n: rows.length })}>
+                <Download className="size-4" />{t('logs:exportPage')}
               </Button>
-              <Button size="sm" variant="outline" disabled={!ready || q.isFetching} loading={q.isRefetching || stats.isRefetching} onClick={refresh}>
-                {!q.isRefetching && <RotateCw className="h-3.5 w-3.5" />}{t('common:refresh')}
+              <Button variant="outline" className="px-3" disabled={!ready || q.isFetching} loading={q.isRefetching || stats.isRefetching} onClick={refresh}>
+                {!q.isRefetching && <RotateCw className="size-4" />}{t('common:refresh')}
               </Button>
             </>
           )}

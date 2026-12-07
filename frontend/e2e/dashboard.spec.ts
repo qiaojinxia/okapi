@@ -1571,7 +1571,7 @@ test('四项待办集中在页头下方的待办条，服务恢复后资源异�
   await page.goto('/admin?days=30')
   const actions = page.getByRole('region', { name: '优先处理', exact: true })
   await expect(actions).toBeInViewport({ ratio: 1 })
-  await expect(actions.getByRole('link', { name: /Redis/ })).toHaveAttribute('href', '/admin/ops')
+  await expect(actions.getByRole('link', { name: /Redis/ })).toHaveAttribute('href', '/admin/monitor')
   await expect(actions.getByRole('link', { name: /3 把渠道 key/ })).toHaveAttribute('href', '/admin/channels')
   await expect(actions.getByRole('link')).toHaveCount(4)
   await expect(actions).toContainText('模型尚未定价')

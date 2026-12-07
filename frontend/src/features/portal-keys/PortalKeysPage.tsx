@@ -1,19 +1,21 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link } from '@tanstack/react-router'
 import dayjs from 'dayjs'
-import { BookOpen, KeyRound, Pencil, Plus, Power, PowerOff, RotateCw, Trash2 } from 'lucide-react'
+import { BookOpen, FlaskConical, KeyRound, Pencil, Plus, Power, PowerOff, RotateCw, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { useConfirm } from '@/components/ui/confirm'
 import { CopyButton } from '@/components/ui/copy-button'
 import { Drawer } from '@/components/ui/drawer'
 import { Field } from '@/components/ui/field'
 import { ActionGroup, IconButton } from '@/components/ui/icon-button'
 import { Input } from '@/components/ui/input'
-import { PageHeader } from '@/components/ui/page'
+import { PageHeader, Toolbar } from '@/components/ui/page'
 import { Pagination } from '@/components/ui/pagination'
+import { SearchInput } from '@/components/ui/search-input'
 import { ListState } from '@/components/ui/list-state'
 import { EmptyState } from '@/components/ui/state'
 import { TBody, THead, Table, Td, Th, Tr } from '@/components/ui/table'
@@ -72,14 +74,24 @@ export function PortalKeysPage() {
   const [ips, setIps] = useState<string[]>([])
   const [minted, setMinted] = useState<{ name: string; api_key: string; copy_available?: boolean } | null>(null)
   const [sessionMsg, setSessionMsg] = useState<string | null>(null)
+  const [keyQuery, setKeyQuery] = useState('')
   const { confirm, dialog } = useConfirm()
   const guide = useGuide()
+  const noWebSession = me.data?.has_web_session === false
   const { query: keys, pager, rows } = usePagedQuery({
     queryKey: (page) => qk.keysPage(page),
     queryFn: (page) => fetchMyKeys(page),
     refetchInterval: 30_000,
     refetchIntervalInBackground: false,
   })
+  const needle = keyQuery.trim().toLowerCase()
+  const visibleRows = needle === ''
+    ? rows
+    : rows.filter((k) =>
+      k.name.toLowerCase().includes(needle)
+      || k.key_prefix.toLowerCase().includes(needle)
+      || (k.group_override?.toLowerCase().includes(needle) ?? false),
+    )
   const invalidate = () => void queryClient.invalidateQueries({ queryKey: qk.keys })
 
   // 可选分组由系统配置与用户权限确定。
@@ -193,7 +205,7 @@ export function PortalKeysPage() {
               <BookOpen className="h-4 w-4" />
               {t('portal:keysGuideAction')}
             </Button>
-            <Button onClick={() => openEditor({ mode: 'create' })}>
+            <Button disabled={noWebSession} onClick={() => openEditor({ mode: 'create' })}>
               <Plus className="h-4 w-4" />
               {t('portal:keyCreate')}
             </Button>
@@ -204,6 +216,10 @@ export function PortalKeysPage() {
 
       {rows.some((key) => key.usage_trend === undefined) && (
         <Alert tone="warning">{t('portal:keyTrendUpgradeHint')}</Alert>
+      )}
+
+      {noWebSession && sessionMsg === null && (
+        <Alert tone="warning">{t('portal:keysSessionRequired')}</Alert>
       )}
 
       {sessionMsg !== null && (
@@ -223,6 +239,10 @@ export function PortalKeysPage() {
                 <BookOpen className="h-3.5 w-3.5" />
                 {t('portal:keyMintedGuide')}
               </Button>
+              <Link to="/portal/playground" className={buttonVariants({ size: 'sm', variant: 'outline' })}>
+                <FlaskConical className="h-3.5 w-3.5" />
+                {t('portal:guideTryPlayground')}
+              </Link>
               <Button size="sm" variant="outline" onClick={() => setMinted(null)}>
                 {t('portal:keyMintedDone')}
               </Button>
@@ -239,6 +259,20 @@ export function PortalKeysPage() {
         </Alert>
       )}
 
+      {(rows.length > 0 || keyQuery !== '') && (
+        <Toolbar
+          filters={
+            <SearchInput
+              className="w-full sm:w-72"
+              value={keyQuery}
+              onChange={setKeyQuery}
+              placeholder={t('portal:keysSearchPlaceholder')}
+              aria-label={t('portal:keysSearchPlaceholder')}
+            />
+          }
+        />
+      )}
+
       <ListState
         query={keys}
         skeleton={{ rows: 3, cols: 10 }}
@@ -247,7 +281,7 @@ export function PortalKeysPage() {
             icon={KeyRound}
             hint={t('portal:keysEmptyHint')}
             action={
-              <Button onClick={() => openEditor({ mode: 'create' })}>
+              <Button disabled={noWebSession} onClick={() => openEditor({ mode: 'create' })}>
                 <Plus className="h-4 w-4" />
                 {t('portal:keyCreate')}
               </Button>
@@ -255,6 +289,18 @@ export function PortalKeysPage() {
           />
         }
       >
+        {visibleRows.length === 0 && needle !== '' ? (
+          <EmptyState
+            icon={KeyRound}
+            title={t('common:noResults')}
+            hint={t('common:noResultsHint')}
+            action={
+              <Button variant="outline" onClick={() => setKeyQuery('')}>
+                {t('common:clearFilters')}
+              </Button>
+            }
+          />
+        ) : (
         <Table stickyHeader stickyFirstColumn
           className="min-w-[1100px] table-fixed [&_th]:px-2 [&_td]:px-2 [&_tbody_tr:hover>td:first-child:not([colspan])]:bg-[color-mix(in_srgb,var(--card)_60%,var(--accent))]"
           scrollResetKey={`${pager.offset}:${pager.limit}`} aria-label={t('portal:keys')}>
@@ -286,7 +332,7 @@ export function PortalKeysPage() {
             </Tr>
           </THead>
           <TBody>
-            {rows.map((k) => {
+            {visibleRows.map((k) => {
               const metadata = [
                 `#${k.id}`,
                 k.group_override && t('portal:keyGroupPinned', { group: k.group_override }),
@@ -393,6 +439,7 @@ export function PortalKeysPage() {
             })}
           </TBody>
         </Table>
+        )}
       </ListState>
 
       <Pagination {...pager} total={keys.data?.total} />

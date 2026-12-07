@@ -2,6 +2,7 @@ import { useMutation } from '@tanstack/react-query'
 import { Layers, Plus, SlidersHorizontal, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Drawer } from '@/components/ui/drawer'
 import { Input, Label } from '@/components/ui/input'
@@ -166,7 +167,7 @@ export function BatchChannelsDrawer({
                 <p className="text-xs leading-5 text-muted-foreground">{t('admin:priorityHint')}</p>
               </div>
               <div className="flex flex-col gap-1.5">
-                <Label htmlFor="batch-cost">{t('admin:channelCost')}</Label>
+                <Label htmlFor="batch-cost">{t('admin:channelCostMilli')}</Label>
                 <Input
                   id="batch-cost"
                   inputMode="decimal"
@@ -175,7 +176,7 @@ export function BatchChannelsDrawer({
                   placeholder={t('admin:channelBatchCostPlaceholder')}
                   onChange={(e) => setCostText(e.target.value)}
                 />
-                <p className="text-xs leading-5 text-muted-foreground">{t('admin:channelCostHint')}</p>
+                <p className="text-xs leading-5 text-muted-foreground">{t('admin:channelCostMilliHint')}</p>
               </div>
             </div>
           </div>
@@ -186,9 +187,7 @@ export function BatchChannelsDrawer({
             <p className="text-xs leading-5 text-muted-foreground">{t('admin:channelBatchPoolsHint')}</p>
             <PoolMembershipEditor value={pools} onChange={setPools} />
             {pools.length === 0 && (
-              <p role="alert" className="rounded-lg border border-warning/35 bg-warning/10 px-3 py-2 text-xs text-warning">
-                {t('admin:poolOrphanWarning')}
-              </p>
+              <Alert tone="warning">{t('admin:poolOrphanWarning')}</Alert>
             )}
           </div>
         )}

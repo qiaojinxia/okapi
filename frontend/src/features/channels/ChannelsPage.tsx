@@ -122,7 +122,6 @@ interface ChannelPage {
 export function ChannelsPage() {
   const { i18n, t } = useTranslation()
   const queryClient = useQueryClient()
-  const [picked, setPicked] = useState<Set<number>>(new Set())
   const [attentionOnly, setAttentionOnly] = useState(false)
   const [viewMode, setViewModeState] = useState<ChannelViewMode>(readChannelViewMode)
   const setViewMode = (mode: ChannelViewMode) => {
@@ -165,6 +164,20 @@ export function ChannelsPage() {
   const [pinningId, setPinningId] = useState<number | null>(null)
   const { confirm, dialog } = useConfirm()
   const pager = usePagination()
+  // 切换筛选条件时自动清空多选，防止对当前视图外不可见的渠道误执行批量操作；
+  // 切换每页条数时保留已选（见 E2E 契约：页宽切换保留选择）。
+  const pickScope = `${query}\0${providerFilter}\0${statusFilter}\0${attentionOnly}`
+  const [pickedState, setPickedState] = useState<{ scope: string; ids: Set<number> }>(() => ({
+    scope: pickScope,
+    ids: new Set(),
+  }))
+  const picked = pickedState.scope === pickScope ? pickedState.ids : new Set<number>()
+  const setPicked = (next: Set<number> | ((prev: Set<number>) => Set<number>)) => {
+    setPickedState((prev) => {
+      const base = prev.scope === pickScope ? prev.ids : new Set<number>()
+      return { scope: pickScope, ids: typeof next === 'function' ? next(base) : next }
+    })
+  }
 
   const setFilters = (next: { q?: string; provider?: string; status?: string }) => {
     setAttentionOnly(false)
@@ -374,6 +387,7 @@ export function ChannelsPage() {
   }
   const openEdit = (channel: ChannelRow, focus?: ChannelEditFocus) => setDrawer({ channel, focus })
   const handleCreated = () => {
+    toast.success(t('admin:channelCreatedNextHint'))
     invalidate()
     setCreateTemplate(undefined)
     setCreateSession((n) => n + 1)
@@ -500,6 +514,9 @@ export function ChannelsPage() {
               placeholder={t('admin:channelSearchHint')}
               onChange={setDraft}
               onSubmit={applySearch}
+              onClear={() => {
+                if (query !== '') setFilters({ q: '' })
+              }}
             />
             <Segmented
               size="field"

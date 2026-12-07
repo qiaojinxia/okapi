@@ -61,7 +61,7 @@ export function GettingStartedCard() {
             <li key={step}>
               <button
                 type="button"
-                onClick={() => guide.open()}
+                onClick={() => guide.open({ step })}
                 className={cn(
                   'flex min-h-11 w-full items-center gap-2.5 rounded-lg border px-3 text-left text-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-primary/40',
                   done ? 'border-success/30 bg-success/8 text-muted-foreground'

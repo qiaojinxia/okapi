@@ -2,6 +2,7 @@ import { flag, text, posInt } from '@/lib/search-params'
 import { calendarRangeSearch } from '@/lib/calendar-range'
 
 export interface PortalLogSearch {
+  view?: 'logs' | 'conversations'
   scope?: 'key' | 'user'
   model?: string
   errors_only?: true
@@ -17,6 +18,7 @@ export function portalLogSearch(search: Record<string, unknown>): PortalLogSearc
   const timezone = text(search.timezone)
   const requestId = text(search.request_id, 128)
   return {
+    view: search.view === 'conversations' ? 'conversations' : undefined,
     scope: search.scope === 'user' || search.scope === 'key' ? search.scope : undefined,
     model: text(search.model),
     errors_only: flag(search.errors_only),

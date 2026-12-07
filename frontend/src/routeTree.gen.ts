@@ -40,6 +40,7 @@ import { Route as PortalAffRouteImport } from './routes/portal.aff'
 import { Route as PortalKeysRouteImport } from './routes/portal.keys'
 import { Route as PortalLedgerRouteImport } from './routes/portal.ledger'
 import { Route as PortalLogsRouteImport } from './routes/portal.logs'
+import { Route as PortalModelsRouteImport } from './routes/portal.models'
 import { Route as PortalPlansRouteImport } from './routes/portal.plans'
 import { Route as PortalPlaygroundRouteImport } from './routes/portal.playground'
 import { Route as PortalProfileRouteImport } from './routes/portal.profile'
@@ -202,6 +203,11 @@ const PortalLogsRoute = PortalLogsRouteImport.update({
   path: '/logs',
   getParentRoute: () => PortalRoute,
 } as any)
+const PortalModelsRoute = PortalModelsRouteImport.update({
+  id: '/models',
+  path: '/models',
+  getParentRoute: () => PortalRoute,
+} as any)
 const PortalPlansRoute = PortalPlansRouteImport.update({
   id: '/plans',
   path: '/plans',
@@ -263,6 +269,7 @@ export interface FileRoutesByFullPath {
   '/portal/keys': typeof PortalKeysRoute
   '/portal/ledger': typeof PortalLedgerRoute
   '/portal/logs': typeof PortalLogsRoute
+  '/portal/models': typeof PortalModelsRoute
   '/portal/plans': typeof PortalPlansRoute
   '/portal/playground': typeof PortalPlaygroundRoute
   '/portal/profile': typeof PortalProfileRoute
@@ -300,6 +307,7 @@ export interface FileRoutesByTo {
   '/portal/keys': typeof PortalKeysRoute
   '/portal/ledger': typeof PortalLedgerRoute
   '/portal/logs': typeof PortalLogsRoute
+  '/portal/models': typeof PortalModelsRoute
   '/portal/plans': typeof PortalPlansRoute
   '/portal/playground': typeof PortalPlaygroundRoute
   '/portal/profile': typeof PortalProfileRoute
@@ -340,6 +348,7 @@ export interface FileRoutesById {
   '/portal/keys': typeof PortalKeysRoute
   '/portal/ledger': typeof PortalLedgerRoute
   '/portal/logs': typeof PortalLogsRoute
+  '/portal/models': typeof PortalModelsRoute
   '/portal/plans': typeof PortalPlansRoute
   '/portal/playground': typeof PortalPlaygroundRoute
   '/portal/profile': typeof PortalProfileRoute
@@ -381,6 +390,7 @@ export interface FileRouteTypes {
     | '/portal/keys'
     | '/portal/ledger'
     | '/portal/logs'
+    | '/portal/models'
     | '/portal/plans'
     | '/portal/playground'
     | '/portal/profile'
@@ -418,6 +428,7 @@ export interface FileRouteTypes {
     | '/portal/keys'
     | '/portal/ledger'
     | '/portal/logs'
+    | '/portal/models'
     | '/portal/plans'
     | '/portal/playground'
     | '/portal/profile'
@@ -457,6 +468,7 @@ export interface FileRouteTypes {
     | '/portal/keys'
     | '/portal/ledger'
     | '/portal/logs'
+    | '/portal/models'
     | '/portal/plans'
     | '/portal/playground'
     | '/portal/profile'
@@ -695,6 +707,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PortalLogsRouteImport
       parentRoute: typeof PortalRoute
     }
+    '/portal/models': {
+      id: '/portal/models'
+      path: '/models'
+      fullPath: '/portal/models'
+      preLoaderRoute: typeof PortalModelsRouteImport
+      parentRoute: typeof PortalRoute
+    }
     '/portal/plans': {
       id: '/portal/plans'
       path: '/plans'
@@ -793,6 +812,7 @@ interface PortalRouteChildren {
   PortalKeysRoute: typeof PortalKeysRoute
   PortalLedgerRoute: typeof PortalLedgerRoute
   PortalLogsRoute: typeof PortalLogsRoute
+  PortalModelsRoute: typeof PortalModelsRoute
   PortalPlansRoute: typeof PortalPlansRoute
   PortalPlaygroundRoute: typeof PortalPlaygroundRoute
   PortalProfileRoute: typeof PortalProfileRoute
@@ -807,6 +827,7 @@ const PortalRouteChildren: PortalRouteChildren = {
   PortalKeysRoute: PortalKeysRoute,
   PortalLedgerRoute: PortalLedgerRoute,
   PortalLogsRoute: PortalLogsRoute,
+  PortalModelsRoute: PortalModelsRoute,
   PortalPlansRoute: PortalPlansRoute,
   PortalPlaygroundRoute: PortalPlaygroundRoute,
   PortalProfileRoute: PortalProfileRoute,

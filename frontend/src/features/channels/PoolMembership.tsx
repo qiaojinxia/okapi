@@ -1,6 +1,6 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { Plus } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -209,14 +209,22 @@ export function PoolMembership({
   current,
   defaultOpen,
   onDone,
+  onDirtyChange,
 }: {
   channelId: number
   current: PoolMember[]
   defaultOpen?: boolean
   onDone: () => void
+  onDirtyChange?: (dirty: boolean) => void
 }) {
   const { t } = useTranslation()
   const [members, setMembers] = useState<PoolMember[]>(current)
+  const [savedJson, setSavedJson] = useState(() => JSON.stringify(current))
+  const dirty = JSON.stringify(members) !== savedJson
+
+  useEffect(() => {
+    onDirtyChange?.(dirty)
+  }, [dirty, onDirtyChange])
 
   const save = useMutation({
     mutationFn: () =>
@@ -225,6 +233,7 @@ export function PoolMembership({
         body: { pools: members },
       }),
     onSuccess: (r) => {
+      setSavedJson(JSON.stringify(members))
       toast.success(r.orphan ? t('admin:poolsSavedOrphan') : t('admin:poolsSaved'))
       onDone()
     },

@@ -60,6 +60,8 @@ export function useGuideDismissed(): boolean {
 export interface GuideRequest {
   /// 刚创建的密钥明文——只有从"密钥已创建"回执打开时才有；其余入口用占位符。
   apiKey?: string
+  /// 点快速开始卡上的某一步进来时，自动滚到对应步骤。
+  step?: GuideStep
 }
 
 /// 门户外壳提供：任何页面都能把引导抽屉拉出来（总览卡、顶栏 ?、密钥页）。

@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -35,13 +35,24 @@ export function NewChannelEgress({ value, onChange }: { value: EgressDraft; onCh
 }
 
 /// 编辑渠道的出口：独立保存（审计语义与渠道配置不同）。固定分配组下逐把 key 显示分到的代理。
-export function ChannelEgress({ channel, onDone }: { channel: ChannelRow; onDone: () => void }) {
+export function ChannelEgress({
+  channel,
+  onDone,
+  onDirtyChange,
+}: {
+  channel: ChannelRow
+  onDone: () => void
+  onDirtyChange?: (dirty: boolean) => void
+}) {
   const { t } = useTranslation()
   const proxies = useQuery(proxyOptions())
   const groups = useQuery(proxyGroupOptions())
   const [draft, setDraft] = useState<EgressDraft>(() => draftOf(channel.egress))
   const binding = toBinding(draft)
   const dirty = !sameBinding(binding, channel.egress ?? { mode: 'inherit' })
+  useEffect(() => {
+    onDirtyChange?.(dirty)
+  }, [dirty, onDirtyChange])
   const report = useReportToast()
   const save = useMutation({
     mutationFn: () =>

@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
@@ -12,7 +12,7 @@ import { toast } from '@/components/ui/toast'
 import { apiFetch } from '@/lib/api'
 import { describeError } from '@/lib/i18n'
 import { commitSetting, invalidateSettingViews } from '@/lib/invalidate'
-import { qk } from '@/lib/query-keys'
+import { useAdminSetting } from './use-setting'
 import { scaledInteger } from './setting-catalog'
 
 const MODES = ['open', 'invite_only', 'closed'] as const
@@ -75,12 +75,10 @@ export function RegistrationCard() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const [draft, setDraft] = useState<Draft | null>(null)
-  const current = useQuery({
-    queryKey: qk.setting('registration_policy'),
-    queryFn: () =>
-      apiFetch<{ value: Partial<Policy> | null }>('/admin/settings/registration_policy'),
+  const current = useAdminSetting<{ value: Partial<Policy> | null }>('registration_policy', {
     retry: false,
   })
+  const canWrite = current.canWrite
   const form: Policy = draft?.policy ?? { ...EMPTY, ...current.data?.value }
   const amounts = draft?.amounts ?? creditInputs(form)
   const domains = draft?.domains ?? form.email_domains.join('\n')
@@ -177,7 +175,7 @@ export function RegistrationCard() {
       <CardContent>
         {current.isPending ? <LoadingState /> : current.isError ? <ErrorState message={describeError(current.error)} onRetry={() => void current.refetch()} /> :
           <form onSubmit={(event) => { event.preventDefault(); submit() }}>
-            <fieldset disabled={save.isPending} aria-busy={save.isPending} className="flex min-w-0 flex-col gap-5">
+            <fieldset disabled={save.isPending || !canWrite} aria-busy={save.isPending} className="flex min-w-0 flex-col gap-5">
               <p className="text-xs text-muted-foreground">{t('admin:regHint')}</p>
 
               <div className="grid min-w-0 grid-cols-1 gap-5 md:grid-cols-2">

@@ -50,12 +50,12 @@ export function PortalConversationsTab({ scope, keyId }: { scope: 'key' | 'user'
   const rows = query.data?.data ?? []
 
   return (
-    <div data-slot="portal-conversations-tab" className="flex flex-col gap-3">
+    <div data-slot="portal-conversations-tab" className="list-page-section">
       <div className="flex flex-wrap items-center gap-2">
         <Input
           aria-label={t('logs:conversationSearchPlaceholder')}
           placeholder={t('logs:conversationSearchPlaceholder')}
-          className="h-9 w-full sm:w-64"
+          className="h-11 w-full sm:w-64 md:h-9"
           value={searchDraft}
           onChange={(e) => setSearchDraft(e.target.value)}
           onKeyDown={(e) => {
@@ -65,24 +65,24 @@ export function PortalConversationsTab({ scope, keyId }: { scope: 'key' | 'user'
         <Input
           aria-label={t('pricing:model')}
           placeholder={t('pricing:model')}
-          className="h-9 w-full sm:w-44"
+          className="h-11 w-full sm:w-44 md:h-9"
           value={modelDraft}
           onChange={(e) => setModelDraft(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter') applyFilter()
           }}
         />
-        <Button size="sm" onClick={applyFilter}>
-          <Search className="h-3.5 w-3.5" />
+        <Button className="h-11 px-3.5 md:h-9" onClick={applyFilter}>
+          <Search className="size-4" />
           {t('common:search')}
         </Button>
         <Button
-          size="sm"
           variant="outline"
+          className="h-11 px-3 md:h-9"
           loading={query.isFetching}
           onClick={() => void query.refetch()}
         >
-          {!query.isFetching && <RotateCw className="h-3.5 w-3.5" />}
+          {!query.isFetching && <RotateCw className="size-4" />}
           {t('common:refresh')}
         </Button>
       </div>

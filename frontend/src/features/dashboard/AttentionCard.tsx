@@ -10,7 +10,6 @@ import { apiFetch } from '@/lib/api'
 import { loadAll } from '@/lib/load-all'
 import { qk } from '@/lib/query-keys'
 import { cn } from '@/lib/utils'
-import type { QualitySearch } from '@/features/quality/search'
 import { dashboardCachedFetch, useDashboardInventory } from './data'
 import { maskEmails } from '@/lib/mask'
 
@@ -50,7 +49,7 @@ interface Item {
   action: string
   to: string
   tone: 'warning' | 'destructive'
-  search?: QualitySearch
+  search?: Record<string, unknown>
 }
 
 function useDashboardHealth() {
@@ -185,7 +184,7 @@ function useAttention(days: number) {
         summary: t('admin:dashboardConnectionIssue'),
         text: t('admin:attnComponentDown', { names: down.join(' / ') }),
         action: t('admin:attnGoOps'),
-        to: '/admin/ops',
+        to: '/admin/monitor',
         tone: 'destructive',
       })
     }
@@ -197,6 +196,7 @@ function useAttention(days: number) {
         text: t('admin:attnDlq', { n: h.dlq_depth }),
         action: t('admin:attnGoOps'),
         to: '/admin/ops',
+        search: { tab: 'dlq' },
         tone: 'destructive',
       })
     }
@@ -207,6 +207,7 @@ function useAttention(days: number) {
         text: t('admin:attnOutbox', { n: h.outbox_pending }),
         action: t('admin:attnGoOps'),
         to: '/admin/ops',
+        search: { tab: 'dlq' },
         tone: 'warning',
       })
     }
@@ -253,9 +254,10 @@ function useAttention(days: number) {
     })
   }
 
-  // 空池：分组指向它就等于该组无可用渠道，症状是 503 而原因很不直观
+  // 空池：分组指向它就等于该组无可用渠道，症状是 503 而原因很不直观；若全站尚无任何渠道，直接引向新建渠道
   const emptyPools = (pools.data?.data ?? []).filter((p) => p.channel_count === 0)
   if (emptyPools.length > 0) {
+    const noChannelsYet = stock?.channels.total === 0
     items.push({
       key: 'empty-pool',
       summary: t('admin:dashboardPoolIssue'),
@@ -263,8 +265,9 @@ function useAttention(days: number) {
         n: emptyPools.length,
         first: emptyPools[0]?.pool_code ?? '',
       }),
-      action: t('admin:attnGoPools'),
-      to: '/admin/pools',
+      action: noChannelsYet ? t('admin:adminOnboardingStep1Action') : t('admin:attnGoPools'),
+      to: noChannelsYet ? '/admin/channels' : '/admin/pools',
+      search: noChannelsYet ? { tab: 'create' } : undefined,
       tone: 'warning',
     })
   }
@@ -314,6 +317,7 @@ function useAttention(days: number) {
       text: t('admin:attnDrift', { n: drifted.length }),
       action: t('admin:attnGoReconcile'),
       to: '/admin/ops',
+      search: { tab: 'reconciliation' },
       tone: 'destructive',
     })
   }

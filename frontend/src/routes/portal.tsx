@@ -48,7 +48,7 @@ function PortalLayout() {
       title: t('portal:navUsage'),
       items: [
         { to: '/portal/keys', label: t('portal:keys'), icon: KeyRound },
-        { to: '/pricing', label: t('pricing:title'), icon: Tags },
+        { to: '/portal/models', label: t('pricing:title'), icon: Tags },
         { to: '/portal/playground', label: t('portal:playgroundTitle'), icon: FlaskConical },
         { to: '/portal/logs', label: t('logs:title'), icon: FileText },
       ],
@@ -80,7 +80,7 @@ function PortalLayout() {
       >
         <Outlet />
       </Shell>
-      <GuideDrawer open={guide !== null} apiKey={guide?.apiKey} onClose={() => setGuide(null)} />
+      <GuideDrawer open={guide !== null} apiKey={guide?.apiKey} step={guide?.step} onClose={() => setGuide(null)} />
     </GuideContext.Provider>
   )
 }

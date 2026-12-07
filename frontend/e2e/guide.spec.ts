@@ -69,7 +69,7 @@ test('新用户总览出现快速开始卡，抽屉四步与客户端片段联�
   await expect(dialog).toBeVisible()
   await expect(dialog.getByRole('list', { name: '接入步骤' }).getByRole('listitem')).toHaveCount(4)
   await expect(dialog.getByText('已有 1 把密钥')).toBeVisible()
-  await expect(dialog.getByRole('link', { name: '打开模型广场' })).toHaveAttribute('href', /\/pricing\?.*available=true/)
+  await expect(dialog.getByRole('link', { name: '打开模型广场' })).toHaveAttribute('href', /\/portal\/models\?.*available=true/)
   await expect(dialog.getByRole('link', { name: '打开模型广场' })).toHaveAttribute('href', /group=vip/)
 
   // 模型候选只列 vip 分组已接入的模型，默认选中它；Base URL 按本地预览端口映射到网关

@@ -1,8 +1,8 @@
 import { useInfiniteQuery } from '@tanstack/react-query'
-import { Link } from '@tanstack/react-router'
+import { getRouteApi, Link } from '@tanstack/react-router'
 import dayjs from 'dayjs'
-import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import type { LedgerTab } from '@/routes/portal.ledger'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { PageHeader } from '@/components/ui/page'
@@ -18,7 +18,6 @@ import { formatMoney } from '@/lib/money'
 import { qk } from '@/lib/query-keys'
 
 const TABS = ['ledger', 'orders'] as const
-type Tab = (typeof TABS)[number]
 const PAGE = DEFAULT_PAGE_SIZE
 
 /// 账户流水：钱怎么来、怎么被动过（与日志页"钱怎么花"互补）。
@@ -26,19 +25,26 @@ const PAGE = DEFAULT_PAGE_SIZE
 /// 两个页签而非一张混合表：余额变动是**已发生的账**，充值订单含**未支付/失败**
 /// 的单——"我付了钱怎么没到账"要看的是订单状态；把未支付单混进流水会让
 /// 余额列对不上。
+const routeApi = getRouteApi('/portal/ledger')
+
 export function LedgerPage() {
   const { t } = useTranslation()
-  const [tab, setTab] = useState<Tab>('ledger')
+  const search = routeApi.useSearch()
+  const navigate = routeApi.useNavigate()
+  const tab: LedgerTab = search.tab ?? 'ledger'
+  const setTab = (next: LedgerTab) =>
+    void navigate({ search: next === 'ledger' ? {} : { tab: next }, replace: true })
   return (
     <div className="list-page">
       <PageHeader title={t('portal:ledgerNav')} description={t('portal:ledgerDesc')} />
       <Tabs
+        variant="underline"
         items={TABS.map((id) => ({
           id,
           label: id === 'ledger' ? t('portal:ledgerTabEvents') : t('portal:ledgerTabOrders'),
         }))}
         active={tab}
-        onChange={(id) => setTab(id as Tab)}
+        onChange={(id) => setTab(id as LedgerTab)}
       />
       {tab === 'ledger' ? <LedgerTable /> : <OrdersTable />}
     </div>
@@ -150,7 +156,8 @@ function LedgerTable() {
                     {' '}
                     <Link
                       to="/portal/logs"
-                      className="font-mono text-muted-foreground underline decoration-dotted"
+                      search={{ request_id: r.request_id }}
+                      className="font-mono text-muted-foreground underline decoration-dotted hover:text-primary"
                       title={r.request_id}
                     >
                       {r.request_id.slice(0, 8)}…

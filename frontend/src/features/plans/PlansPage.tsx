@@ -1,3 +1,4 @@
+import { Link } from '@tanstack/react-router'
 import { Pencil, Plus, Trash2 } from 'lucide-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
@@ -115,7 +116,15 @@ export function PlansPage() {
           <TBody>
             {rows.map((p) => (
               <Tr key={p.id}>
-                <Td className="font-mono text-xs font-medium">{p.plan_code}</Td>
+                <Td className="font-mono text-xs font-medium">
+                  <button
+                    type="button"
+                    className="cursor-pointer text-left hover:text-primary hover:underline"
+                    onClick={() => setDrawer(p)}
+                  >
+                    {p.plan_code}
+                  </button>
+                </Td>
                 <Td className="font-medium">{p.display_name}</Td>
                 <Td>
                   <Badge variant={p.kind === 1 ? 'default' : 'muted'}>
@@ -149,9 +158,25 @@ export function PlansPage() {
                       : t('admin:planPriceNotForSale')
                     : '—'}
                 </Td>
-                <Td>{p.group_code ?? '—'}</Td>
+                <Td>
+                  {p.group_code ? (
+                    <Link to="/admin/groups" className="font-mono text-xs text-primary hover:underline">
+                      {p.group_code}
+                    </Link>
+                  ) : (
+                    '—'
+                  )}
+                </Td>
                 <Td numeric>{p.kind === 1 ? p.duration_days : p.balance_valid_days ?? '—'}</Td>
-                <Td numeric>{p.code_count}</Td>
+                <Td numeric>
+                  {p.code_count > 0 ? (
+                    <Link to="/admin/codes" className="tabular-nums text-primary hover:underline">
+                      {p.code_count}
+                    </Link>
+                  ) : (
+                    p.code_count
+                  )}
+                </Td>
                 <Td numeric>{p.kind === 1 ? p.active_subscribers : '—'}</Td>
                 <Td>
                   <div className="flex items-center justify-end">

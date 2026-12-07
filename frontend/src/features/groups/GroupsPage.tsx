@@ -1,3 +1,4 @@
+import { Link } from '@tanstack/react-router'
 import { Pencil, Plus, Trash2 } from 'lucide-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
@@ -130,9 +131,11 @@ export function GroupsPage() {
                       {(g.is_default || g.self_select || g.published === false) && (
                         <div className="flex flex-wrap items-center gap-1">
                           {g.published === false && (
-                            <Badge variant="warning" className="min-h-5 py-0" title={t('admin:groupUnpublishedHint')}>
-                              {t('admin:groupUnpublished')}
-                            </Badge>
+                            <Link to="/admin/pricing" className="inline-flex">
+                              <Badge variant="warning" className="min-h-5 py-0 hover:opacity-85" title={t('admin:groupUnpublishedHint')}>
+                                {t('admin:groupUnpublished')}
+                              </Badge>
+                            </Link>
                           )}
                           {g.is_default && (
                             <Badge variant="muted" className="min-h-5 py-0">
@@ -152,18 +155,33 @@ export function GroupsPage() {
                   <Td className="truncate text-xs text-muted-foreground" title={g.description ?? undefined}>
                     {g.description ?? '—'}
                   </Td>
-                  <Td numeric>{g.user_count}</Td>
+                  <Td numeric>
+                    {g.user_count > 0 ? (
+                      <Link to="/admin/users" className="tabular-nums text-primary hover:underline">
+                        {g.user_count}
+                      </Link>
+                    ) : (
+                      g.user_count
+                    )}
+                  </Td>
                   <Td title={g.pool_code}>
-                    <span className="inline-flex max-w-full items-center truncate rounded bg-muted/85 px-1.5 py-0.5 font-mono text-[11px] font-medium text-muted-foreground ring-1 ring-inset ring-border/60 dark:bg-white/[0.06]">
+                    <Link
+                      to="/admin/pools"
+                      className="inline-flex max-w-full items-center truncate rounded bg-muted/85 px-1.5 py-0.5 font-mono text-[11px] font-medium text-muted-foreground ring-1 ring-inset ring-border/60 transition-colors hover:border-primary/40 hover:text-primary dark:bg-white/[0.06]"
+                    >
                       {g.pool_code}
-                    </span>
+                    </Link>
                   </Td>
                   <Td numeric>
                     {/* 池里零渠道 = 这个分组的用户什么都打不到，与"未定价"同类的配了一半 */}
                     {g.channel_count === 0 ? (
-                      <Badge variant="destructive">{t('admin:poolNoChannel')}</Badge>
+                      <Link to="/admin/channels" className="inline-flex">
+                        <Badge variant="destructive" className="hover:opacity-90">{t('admin:poolNoChannel')}</Badge>
+                      </Link>
                     ) : (
-                      g.channel_count
+                      <Link to="/admin/channels" className="tabular-nums hover:text-primary hover:underline">
+                        {g.channel_count}
+                      </Link>
                     )}
                   </Td>
                   <Td numeric className="truncate text-xs text-muted-foreground" title={rateLimit}>

@@ -1,7 +1,7 @@
-import { Link } from '@tanstack/react-router'
+import { getRouteApi, Link } from '@tanstack/react-router'
 import { Settings } from 'lucide-react'
-import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import type { ProxyTab } from '@/routes/admin.proxies'
 import { buttonVariants } from '@/components/ui/button'
 import { PageHeader } from '@/components/ui/page'
 import { Tabs } from '@/components/ui/tabs'
@@ -10,7 +10,7 @@ import { TrafficPanel } from './TrafficPanel'
 import { GroupList } from './GroupList'
 import { ProxyList } from './ProxyList'
 
-type Tab = 'proxies' | 'groups' | 'traffic'
+const routeApi = getRouteApi('/admin/proxies')
 
 /// 出口代理页（IMPLEMENTATION §11.41）。
 ///
@@ -20,7 +20,14 @@ type Tab = 'proxies' | 'groups' | 'traffic'
 export function ProxiesPage() {
   const { t } = useTranslation()
   const can = usePermission()
-  const [tab, setTab] = useState<Tab>('proxies')
+  const search = routeApi.useSearch()
+  const navigate = routeApi.useNavigate()
+  const tab: ProxyTab = search.tab ?? 'proxies'
+  const setTab = (next: ProxyTab) =>
+    void navigate({
+      search: (prev) => ({ ...prev, tab: next === 'proxies' ? undefined : next, page: undefined }),
+      replace: true,
+    })
   const tabs = (
     <Tabs
       ariaLabel={t('admin:proxiesTitle')}
@@ -30,7 +37,7 @@ export function ProxiesPage() {
         { id: 'traffic', label: t('admin:proxyTrafficTab') },
       ]}
       active={tab}
-      onChange={(id) => setTab(id as Tab)}
+      onChange={(id) => setTab(id as ProxyTab)}
     />
   )
   return (

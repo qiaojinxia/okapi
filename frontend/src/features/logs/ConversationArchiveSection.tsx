@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { useCopy } from '@/components/ui/copy-button'
 import { Segmented } from '@/components/ui/segmented'
 import { DetailSection } from '@/features/logs/detail-ui'
 import {
@@ -82,7 +83,7 @@ export function ConversationArchiveSection({
 export function ConversationViewer({ record }: { record: ArchiveRecord }) {
   const { t } = useTranslation()
   const [view, setView] = useState<'chat' | 'raw'>('chat')
-  const [copied, setCopied] = useState(false)
+  const { copied, copy } = useCopy()
 
   const turns = parseRequestMessages(record.request_body)
   const toolCalls = parseToolCalls(record.tool_calls)
@@ -105,10 +106,7 @@ export function ConversationViewer({ record }: { record: ArchiveRecord }) {
           ]
             .filter(Boolean)
             .join('\n\n')
-    void navigator.clipboard.writeText(text).then(() => {
-      setCopied(true)
-      setTimeout(() => setCopied(false), 1500)
-    })
+    void copy(text)
   }
 
   return (

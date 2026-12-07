@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
@@ -8,7 +8,7 @@ import { Select } from '@/components/ui/select'
 import { toast } from '@/components/ui/toast'
 import { apiFetch } from '@/lib/api'
 import { describeError } from '@/lib/i18n'
-import { qk } from '@/lib/query-keys'
+import { useAdminSetting } from './use-setting'
 
 export const REPORTING_TIMEZONE_KEY = 'reporting_timezone'
 
@@ -56,10 +56,8 @@ function browserZones(): string[] {
 export function TimezoneCard() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
-  const current = useQuery({
-    queryKey: qk.setting(REPORTING_TIMEZONE_KEY),
-    queryFn: () => apiFetch<TimezoneSetting>(`/admin/settings/${REPORTING_TIMEZONE_KEY}`),
-  })
+  const current = useAdminSetting<TimezoneSetting>(REPORTING_TIMEZONE_KEY)
+  const canWrite = current.canWrite
   const stored = typeof current.data?.value === 'string' ? current.data.value : ''
   const [draft, setDraft] = useState<string | null>(null)
   const selected = draft ?? stored
@@ -117,16 +115,16 @@ export function TimezoneCard() {
               id="reporting-timezone"
               className="w-full max-w-md"
               value={selected}
-              disabled={current.isPending || save.isPending}
+              disabled={!canWrite || current.isPending || save.isPending}
               placeholder={t('analytics:tzFollowHost', { zone: hostLabel })}
               options={options}
               onChange={(value) => setDraft(value)}
             />
-            <Button disabled={!dirty || save.isPending || current.isPending} onClick={() => save.mutate(selected || null)}>
+            <Button disabled={!canWrite || !dirty || save.isPending || current.isPending} onClick={() => save.mutate(selected || null)}>
               {t('common:save')}
             </Button>
           </div>
-          {browser && browser !== selected && !(selected === '' && browser === host) && wholeHourZone(browser) && (
+          {canWrite && browser && browser !== selected && !(selected === '' && browser === host) && wholeHourZone(browser) && (
             <button
               type="button"
               className="self-start text-xs text-primary hover:underline disabled:opacity-50"

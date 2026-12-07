@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
@@ -17,7 +17,7 @@ import {
   normalizeMoneyDecimalPlaces,
   setMoneyDecimalPlaces,
 } from '@/lib/money'
-import { qk } from '@/lib/query-keys'
+import { useAdminSetting } from './use-setting'
 
 export const MONEY_DECIMAL_PLACES_KEY = 'money_decimal_places'
 
@@ -36,10 +36,8 @@ export function DisplayCard() {
   const { t, i18n } = useTranslation()
   const locale = i18n.language
   const queryClient = useQueryClient()
-  const current = useQuery({
-    queryKey: qk.setting(MONEY_DECIMAL_PLACES_KEY),
-    queryFn: () => apiFetch<DecimalPlacesSetting>(`/admin/settings/${MONEY_DECIMAL_PLACES_KEY}`),
-  })
+  const current = useAdminSetting<DecimalPlacesSetting>(MONEY_DECIMAL_PLACES_KEY)
+  const canWrite = current.canWrite
   const stored = normalizeMoneyDecimalPlaces(current.data?.value)
   const [draft, setDraft] = useState<number | null>(null)
   const selected = draft ?? stored
@@ -88,18 +86,18 @@ export function DisplayCard() {
               id="money-decimal-places"
               className="w-full max-w-xs"
               value={String(selected)}
-              disabled={current.isPending || save.isPending}
+              disabled={!canWrite || current.isPending || save.isPending}
               options={options}
               onChange={(value) => setDraft(normalizeMoneyDecimalPlaces(Number(value)))}
             />
             <Button
-              disabled={!dirty || save.isPending || current.isPending}
+              disabled={!canWrite || !dirty || save.isPending || current.isPending}
               onClick={() => save.mutate(selected)}
             >
               {t('common:save')}
             </Button>
           </div>
-          {selected !== DEFAULT_MONEY_DECIMAL_PLACES && (
+          {canWrite && selected !== DEFAULT_MONEY_DECIMAL_PLACES && (
             <button
               type="button"
               className="self-start text-xs text-primary hover:underline disabled:opacity-50"

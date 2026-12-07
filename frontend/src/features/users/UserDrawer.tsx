@@ -98,13 +98,17 @@ export function UserDrawer({ userId, onClose }: { userId: number; onClose: () =>
               {t('admin:usersRole')} {roleLabel(ov?.user.role ?? 1, t)}
             </Badge>
             {(ov?.groups ?? []).map((g) => (
-              <Badge key={g.code} variant="muted">
-                {t('portal:group')} {g.code}
-              </Badge>
+              <Link key={g.code} to="/admin/groups" className="inline-flex outline-none focus-visible:ring-2 focus-visible:ring-primary/40 rounded-full">
+                <Badge variant="muted" className="hover:border-primary/40 hover:text-foreground">
+                  {t('portal:group')} {g.code}
+                </Badge>
+              </Link>
             ))}
-            <Badge variant="muted">
-              {t('portal:keys')} {(ov?.keys ?? []).length}
-            </Badge>
+            <Link to="/admin/keys" search={{ user_id: userId }} className="inline-flex outline-none focus-visible:ring-2 focus-visible:ring-primary/40 rounded-full">
+              <Badge variant="muted" className="hover:border-primary/40 hover:text-foreground">
+                {t('portal:keys')} {(ov?.keys ?? []).length}
+              </Badge>
+            </Link>
             <Badge variant={banned ? 'destructive' : 'success'}>
               {banned ? t('common:disabled') : t('common:enabled')}
             </Badge>
@@ -167,10 +171,32 @@ export function UserDrawer({ userId, onClose }: { userId: number; onClose: () =>
             >
               {banned ? t('admin:unban') : t('admin:ban')}
             </Button>
-            <Button size="sm" variant="outline" onClick={() => manage.mutate('promote')}>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() =>
+                confirm({
+                  title: t('admin:promote'),
+                  description: t('admin:promoteConfirmDesc'),
+                  confirmLabel: t('admin:promote'),
+                  onConfirm: () => manage.mutate('promote'),
+                })
+              }
+            >
               {t('admin:promote')}
             </Button>
-            <Button size="sm" variant="outline" onClick={() => manage.mutate('demote')}>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() =>
+                confirm({
+                  title: t('admin:demote'),
+                  description: t('admin:demoteConfirmDesc'),
+                  confirmLabel: t('admin:demote'),
+                  onConfirm: () => manage.mutate('demote'),
+                })
+              }
+            >
               {t('admin:demote')}
             </Button>
             <Button

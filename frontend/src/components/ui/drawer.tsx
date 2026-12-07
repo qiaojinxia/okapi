@@ -1,14 +1,17 @@
 import { X } from 'lucide-react'
-import { useRef } from 'react'
+import { useCallback, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
+import { useConfirm } from '@/components/ui/confirm'
 import { useModalFocus } from '@/hooks/use-modal-focus'
 import { cn } from '@/lib/utils'
 
 interface DrawerProps {
   open: boolean
   onClose: () => void
+  /// 表单存在未保存修改时置 true：点遮罩、按 Esc 或点右上角 × 前会弹出放弃确认。
+  dirty?: boolean
   title: string
   /// 一句话说明这个抽屉在做什么。表单字段再清楚，也不如先告诉用户"这一步是干什么的"。
   description?: string
@@ -41,6 +44,7 @@ const firstField = (root: HTMLElement) =>
 export function Drawer({
   open,
   onClose,
+  dirty = false,
   title,
   description,
   icon,
@@ -50,53 +54,71 @@ export function Drawer({
 }: DrawerProps) {
   const { t } = useTranslation()
   const panel = useRef<HTMLElement>(null)
-  useModalFocus(open, panel, firstField, onClose)
+  const { confirm, dialog } = useConfirm()
+  const requestClose = useCallback(() => {
+    if (!dirty) {
+      onClose()
+      return
+    }
+    confirm({
+      title: t('common:unsavedLeaveTitle'),
+      description: t('common:unsavedLeaveDesc'),
+      confirmLabel: t('common:discardChanges'),
+      onConfirm: onClose,
+    })
+  }, [dirty, onClose, confirm, t])
+  useModalFocus(open, panel, firstField, requestClose)
 
   if (!open) return null
 
-  return createPortal(
-    <div className="fixed inset-0 z-40 flex justify-end">
-      <button
-        type="button"
-        aria-label={t('common:close')}
-        className="absolute inset-0 bg-black/40 backdrop-blur-[2px] animate-fade-in"
-        onClick={onClose}
-      />
-      <aside
-        ref={panel}
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-        className={cn(
-          'relative z-10 flex h-dvh min-h-0 w-full flex-col border-l border-border bg-card shadow-drawer animate-slide-in-right',
-          SIZE[size],
-        )}
-      >
-        <header className="flex shrink-0 items-start justify-between gap-3 border-b border-border/85 bg-card/95 px-4 py-4 backdrop-blur-sm sm:px-6">
-          <div className="flex min-w-0 flex-1 items-start gap-3">
-            {icon}
-            <div className="flex min-w-0 flex-col gap-1 pt-0.5">
-              <h2 className="truncate text-[17px] leading-6 font-semibold tracking-[-0.015em]">{title}</h2>
-              {description !== undefined && (
-                <p className="text-xs leading-5 text-muted-foreground">{description}</p>
-              )}
-            </div>
-          </div>
-          <Button size="icon" variant="ghost" className="-mt-1 -mr-2 h-10 w-10 shrink-0 text-muted-foreground hover:text-foreground" aria-label={t('common:close')} onClick={onClose}>
-            <X className="h-4 w-4" />
-          </Button>
-        </header>
+  return (
+    <>
+      {dialog}
+      {createPortal(
+        <div className="fixed inset-0 z-40 flex justify-end">
+          <button
+            type="button"
+            aria-label={t('common:close')}
+            className="absolute inset-0 bg-black/40 backdrop-blur-[2px] animate-fade-in"
+            onClick={requestClose}
+          />
+          <aside
+            ref={panel}
+            role="dialog"
+            aria-modal="true"
+            aria-label={title}
+            className={cn(
+              'relative z-10 flex h-dvh min-h-0 w-full flex-col border-l border-border bg-card shadow-drawer animate-slide-in-right',
+              SIZE[size],
+            )}
+          >
+            <header className="flex shrink-0 items-start justify-between gap-3 border-b border-border/85 bg-card/95 px-4 py-4 backdrop-blur-sm sm:px-6">
+              <div className="flex min-w-0 flex-1 items-start gap-3">
+                {icon}
+                <div className="flex min-w-0 flex-col gap-1 pt-0.5">
+                  <h2 className="truncate text-[17px] leading-6 font-semibold tracking-[-0.015em]">{title}</h2>
+                  {description !== undefined && (
+                    <p className="text-xs leading-5 text-muted-foreground">{description}</p>
+                  )}
+                </div>
+              </div>
+              <Button size="icon" variant="ghost" className="-mt-1 -mr-2 h-10 w-10 shrink-0 text-muted-foreground hover:text-foreground" aria-label={t('common:close')} onClick={requestClose}>
+                <X className="h-4 w-4" />
+              </Button>
+            </header>
 
-        <div data-slot="drawer-body" className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-5 [scrollbar-gutter:stable] sm:px-6">{children}</div>
+            <div data-slot="drawer-body" className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-5 [scrollbar-gutter:stable] sm:px-6">{children}</div>
 
-        {footer !== undefined && (
-          <footer className="flex shrink-0 flex-wrap items-center justify-end gap-3 border-t border-border/85 bg-card/95 px-4 pt-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom))] shadow-[0_-4px_16px_-12px_var(--muted-fg)] backdrop-blur-sm sm:px-6 [&>button]:min-h-11 [&>button]:flex-1 sm:[&>button]:min-h-9 sm:[&>button]:flex-none">
-            {footer}
-          </footer>
-        )}
-      </aside>
-    </div>,
-    document.body,
+            {footer !== undefined && (
+              <footer className="flex shrink-0 flex-wrap items-center justify-end gap-3 border-t border-border/85 bg-card/95 px-4 pt-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom))] shadow-[0_-4px_16px_-12px_var(--muted-fg)] backdrop-blur-sm sm:px-6 [&>button]:min-h-11 [&>button]:flex-1 sm:[&>button]:min-h-9 sm:[&>button]:flex-none">
+                {footer}
+              </footer>
+            )}
+          </aside>
+        </div>,
+        document.body,
+      )}
+    </>
   )
 }
 

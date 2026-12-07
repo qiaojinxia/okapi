@@ -19,11 +19,12 @@ import { describeError } from '@/lib/i18n'
 import { qk } from '@/lib/query-keys'
 import { cn } from '@/lib/utils'
 import { byteScale, formatBytes, formatCount, formatMs, formatPercent, formatRate, formatUptime, ratio, usageTone } from './format'
+import { getRouteApi } from '@tanstack/react-router'
+import type { MonitorTab } from '@/routes/admin.monitor'
 import { MetricsTab } from './MetricsTab'
 import type { LogsResp, Overview, Probe, Sample, TableSize } from './types'
 
-const TABS = ['overview', 'metrics', 'trends', 'logs'] as const
-type MonitorTab = (typeof TABS)[number]
+const routeApi = getRouteApi('/admin/monitor')
 const REFRESH = [0, 10, 30] as const
 
 /// 运维监控：服务器压力、中间件占用、24 小时趋势、告警日志。只看不改——会改数据的
@@ -31,7 +32,11 @@ const REFRESH = [0, 10, 30] as const
 /// 趋势由 worker 每分钟采一次。
 export function MonitorPage() {
   const { t } = useTranslation()
-  const [tab, setTab] = useState<MonitorTab>('overview')
+  const search = routeApi.useSearch()
+  const navigate = routeApi.useNavigate()
+  const tab: MonitorTab = search.tab ?? 'overview'
+  const setTab = (next: MonitorTab) =>
+    void navigate({ search: next === 'overview' ? {} : { tab: next }, replace: true })
   const [refresh, setRefresh] = useState<(typeof REFRESH)[number]>(10)
   const interval = refresh === 0 ? false : refresh * 1000
 

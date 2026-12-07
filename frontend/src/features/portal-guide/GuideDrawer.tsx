@@ -1,5 +1,5 @@
 import { Link } from '@tanstack/react-router'
-import { Activity, ArrowRight, Check, KeyRound, Plug, Tags } from 'lucide-react'
+import { Activity, ArrowRight, Check, FlaskConical, KeyRound, Plug, Tags } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -16,7 +16,7 @@ import { cn } from '@/lib/utils'
 /// 不做遮罩式导览（Sub2API 的 driver.js 方案）：那种导览靠页面元素锚点，页面一改就断，
 /// 且只能"看一遍"。这里每一步说清"为什么 + 去哪"，第 3 步直接就是可复制的配置——
 /// 用户来这里的目的是把工具接上，不是看一遍界面。
-export function GuideDrawer({ open, apiKey, onClose }: { open: boolean; apiKey?: string; onClose: () => void }) {
+export function GuideDrawer({ open, apiKey, step, onClose }: { open: boolean; apiKey?: string; step?: GuideStep; onClose: () => void }) {
   const { t } = useTranslation()
   return (
     <Drawer
@@ -27,7 +27,7 @@ export function GuideDrawer({ open, apiKey, onClose }: { open: boolean; apiKey?:
       size="lg"
       footer={<GuideFooter onClose={onClose} />}
     >
-      <GuideSteps apiKey={apiKey} />
+      <GuideSteps apiKey={apiKey} step={step} />
     </Drawer>
   )
 }
@@ -61,18 +61,19 @@ interface StepSpec {
   body?: React.ReactNode
 }
 
-function GuideSteps({ apiKey }: { apiKey?: string }) {
+function GuideSteps({ apiKey, step }: { apiKey?: string; step?: GuideStep }) {
   const { t } = useTranslation()
   const me = useMe()
   const progress = useGuideProgress()
   const group = me.data?.group ?? ''
-  const current = GUIDE_STEPS.find((step) => !progress.done[step])
+  const current = GUIDE_STEPS.find((s) => !progress.done[s])
   const link = (variant: 'outline' | 'ghost' = 'outline') => buttonVariants({ size: 'sm', variant })
-  // 从"密钥已创建"进来的人要的就是配置：直接停在第 3 步，不必先滚过前两步
-  const connect = useRef<HTMLLIElement>(null)
+  // 从"密钥已创建"进来默认停在第 3 步；从快速开始卡点某一步进来则滚到对应步骤
+  const stepRefs = useRef<Partial<Record<GuideStep, HTMLLIElement | null>>>({})
+  const targetStep = step ?? (apiKey !== undefined ? 'connect' : undefined)
   useEffect(() => {
-    if (apiKey !== undefined) connect.current?.scrollIntoView({ block: 'start' })
-  }, [apiKey])
+    if (targetStep !== undefined) stepRefs.current[targetStep]?.scrollIntoView({ block: 'start' })
+  }, [targetStep])
   const steps: StepSpec[] = [
     {
       id: 'key',
@@ -92,7 +93,7 @@ function GuideSteps({ apiKey }: { apiKey?: string }) {
       title: t('portal:guideStepModelTitle'),
       desc: t('portal:guideStepModelDesc', { group }),
       actions: (
-        <Link to="/pricing" search={{ available: true, group: group || undefined }} className={link()}>
+        <Link to="/portal/models" search={{ available: true, group: group || undefined }} className={link()}>
           {t('portal:guideStepModelAction')}<ArrowRight className="h-3.5 w-3.5" />
         </Link>
       ),
@@ -112,6 +113,9 @@ function GuideSteps({ apiKey }: { apiKey?: string }) {
       status: progress.done.call ? t('portal:guideStepCallDone') : undefined,
       actions: (
         <>
+          <Link to="/portal/playground" className={link()}>
+            <FlaskConical className="h-3.5 w-3.5" />{t('portal:guideTryPlayground')}
+          </Link>
           <Link to="/portal/logs" className={link()}>
             {t('portal:guideStepCallAction')}<ArrowRight className="h-3.5 w-3.5" />
           </Link>
@@ -122,29 +126,29 @@ function GuideSteps({ apiKey }: { apiKey?: string }) {
   ]
   return (
     <ol className="flex flex-col" aria-label={t('portal:guideSteps')}>
-      {steps.map((step, index) => (
+      {steps.map((s, index) => (
         <li
-          key={step.id}
-          ref={step.id === 'connect' ? connect : undefined}
+          key={s.id}
+          ref={(el) => { stepRefs.current[s.id] = el }}
           className={cn(
             'relative flex gap-4 pb-7 last:pb-0',
             // 竖线连到下一步；最后一步不画
             index < steps.length - 1 && 'before:absolute before:top-9 before:bottom-1 before:left-[15px] before:w-px before:bg-border',
           )}
         >
-          <StepMarker index={index + 1} done={progress.done[step.id]} current={current === step.id} icon={step.icon} />
+          <StepMarker index={index + 1} done={progress.done[s.id]} current={current === s.id} icon={s.icon} />
           <div className="flex min-w-0 flex-1 flex-col gap-2 pt-1">
             <div className="flex flex-wrap items-center gap-2">
-              <h3 className="text-sm font-semibold">{step.title}</h3>
-              {step.status !== undefined && (
+              <h3 className="text-sm font-semibold">{s.title}</h3>
+              {s.status !== undefined && (
                 <span className="inline-flex items-center gap-1 rounded-full bg-success/12 px-2 py-0.5 text-xs font-medium text-success">
-                  <Check className="h-3 w-3" />{step.status}
+                  <Check className="h-3 w-3" />{s.status}
                 </span>
               )}
             </div>
-            <p className="text-xs leading-5 text-muted-foreground">{step.desc}</p>
-            {step.actions !== undefined && <div className="flex flex-wrap items-center gap-2">{step.actions}</div>}
-            {step.body !== undefined && <div className="mt-1">{step.body}</div>}
+            <p className="text-xs leading-5 text-muted-foreground">{s.desc}</p>
+            {s.actions !== undefined && <div className="flex flex-wrap items-center gap-2">{s.actions}</div>}
+            {s.body !== undefined && <div className="mt-1">{s.body}</div>}
           </div>
         </li>
       ))}

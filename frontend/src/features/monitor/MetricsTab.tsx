@@ -17,6 +17,7 @@ import { useTranslation } from 'react-i18next'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { useCopy } from '@/components/ui/copy-button'
 import { Stat } from '@/components/ui/stat'
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/state'
 import { TBody, THead, Table, Td, Th, Tr } from '@/components/ui/table'
@@ -42,7 +43,7 @@ export function MetricsTab({ interval }: { interval: number | false }) {
   const { t, i18n } = useTranslation()
   const locale = i18n.language
   const [showRaw, setShowRaw] = useState(false)
-  const [copied, setCopied] = useState(false)
+  const { copied, copy } = useCopy()
 
   const q = useQuery({
     queryKey: qk.monitorMetrics,
@@ -66,15 +67,9 @@ export function MetricsTab({ interval }: { interval: number | false }) {
     s.auth_cache_hit_ratio == null ? 'default' : s.auth_cache_hit_ratio >= 85 ? 'good' : s.auth_cache_hit_ratio >= 60 ? 'warn' : 'bad'
   const settleTone = s.settle_shedding ? 'bad' : s.settle_backlog > 100 ? 'warn' : 'good'
 
-  const copyRaw = async () => {
+  const copyRaw = () => {
     if (!rawQ.data) return
-    try {
-      await navigator.clipboard.writeText(rawQ.data)
-      setCopied(true)
-      setTimeout(() => setCopied(false), 1800)
-    } catch {
-      // Clipboard API may be unavailable in non-HTTPS contexts
-    }
+    void copy(rawQ.data)
   }
 
   return (

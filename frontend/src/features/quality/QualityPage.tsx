@@ -75,6 +75,7 @@ export function QualityPage() {
       />
       <Tabs
         id="quality-tabs"
+        variant="underline"
         ariaLabel={t('analytics:qualityTitle')}
         items={QUALITY_TABS.map((id) => ({ id, label: labels[id], panelId: 'quality-panel' }))}
         active={tab}

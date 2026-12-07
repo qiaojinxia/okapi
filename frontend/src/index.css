@@ -499,6 +499,12 @@ select:not(.appearance-none, [multiple], [size]) {
   /* 同一行里的搜索、下拉和动作控件对齐；不影响弹层中的按钮。 */
   [data-slot="toolbar"] [data-slot="button"] { height: var(--control-height); }
 
+  /* 页头操作区的独立按钮与触发器统一触控高度，但不撑高 Segmented([role="group"]) 内嵌胶囊按钮。 */
+  [data-slot="page-header-actions"] button:not([role="group"] button) { min-height: 2.5rem; }
+  @media (min-width: 64rem) {
+    [data-slot="page-header-actions"] button:not([role="group"] button) { min-height: 2.25rem; }
+  }
+
   @media (max-width: 47.999rem) {
     [data-density="compact"] { --table-row-height: 3.5rem; }
   }

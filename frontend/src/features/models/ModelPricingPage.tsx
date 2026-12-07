@@ -135,7 +135,7 @@ export function ModelPricingPage() {
           <span className="inline-flex flex-wrap items-center gap-2 text-xs">
             <span>{t('catalog:pricingBasePreview', { price: basePrice / 1_000_000 })}</span>
             {basePrice !== publishedBase && <Badge variant="warning">{t('admin:pricingBasePublished', { price: publishedBase / 1_000_000 })} · {t('admin:requiresPublish')}</Badge>}
-            {can('settings.read') && <Link to="/admin/settings" className="text-primary hover:underline">{t('admin:pricingBaseSettings')}</Link>}
+            {can('settings.read') && <Link to="/admin/settings" search={{ tab: 'values' }} className="text-primary hover:underline">{t('admin:pricingBaseSettings')}</Link>}
           </span>
         }
         action={
@@ -221,7 +221,21 @@ export function ModelPricingPage() {
               }
             />
           ) : (
-            <EmptyState hint={t('admin:modelsEmptyHint')} />
+            <EmptyState
+              hint={t('admin:modelsEmptyHint')}
+              action={
+                <div className="flex flex-wrap justify-center gap-2">
+                  <Button variant="outline" onClick={() => setImporting(true)}>
+                    <Upload className="h-4 w-4" />
+                    {t('admin:importTitle')}
+                  </Button>
+                  <Button onClick={() => setDrawer({})}>
+                    <Plus className="h-4 w-4" />
+                    {t('admin:createModel')}
+                  </Button>
+                </div>
+              }
+            />
           )
         }
       >

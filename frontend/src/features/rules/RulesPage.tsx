@@ -1,9 +1,11 @@
-import { Pencil, Plus, Power, PowerOff, Trash2 } from 'lucide-react'
+import { Link } from '@tanstack/react-router'
+import { Pencil, Plus, Power, PowerOff, Rocket, Trash2 } from 'lucide-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { ListState } from '@/components/ui/list-state'
 import { EmptyState } from '@/components/ui/state'
 import { toast } from '@/components/ui/toast'
@@ -30,6 +32,7 @@ export function RulesPage() {
   const queryClient = useQueryClient()
   // null = 关闭；'create' = 新建；RuleRow = 编辑该条
   const [drawer, setDrawer] = useState<'create' | RuleRow | null>(null)
+  const [pendingPublish, setPendingPublish] = useState(false)
   const { confirm, dialog } = useConfirm()
   const { query: rules, pager, rows } = usePagedQuery({
     queryKey: (page) => qk.adminPricingRulesPage(page),
@@ -37,10 +40,22 @@ export function RulesPage() {
   })
   const invalidate = () => void queryClient.invalidateQueries({ queryKey: qk.adminPricingRules })
 
+  const publish = useMutation({
+    mutationFn: () => apiFetch<{ epoch: number }>('/admin/pricing/publish', { method: 'POST', body: {} }),
+    onSuccess: (r) => {
+      setPendingPublish(false)
+      toast.success(t('admin:publishedEpoch', { epoch: r.epoch }))
+      void queryClient.invalidateQueries({ queryKey: qk.publicPricing })
+      invalidate()
+    },
+    onError: (err) => toast.error(describeError(err)),
+  })
+
   const remove = useMutation({
     mutationFn: (code: string) =>
       apiFetch(`/admin/pricing/rules/${encodeURIComponent(code)}`, { method: 'DELETE' }),
     onSuccess: () => {
+      setPendingPublish(true)
       toast.warning(t('admin:requiresPublish'))
       invalidate()
     },
@@ -55,6 +70,7 @@ export function RulesPage() {
         body: { enabled: arg.enabled },
       }),
     onSuccess: () => {
+      setPendingPublish(true)
       toast.warning(t('admin:requiresPublish'))
       invalidate()
     },
@@ -127,12 +143,39 @@ export function RulesPage() {
         description={t('admin:rulesHint')}
         meta={t('common:totalCount', { n: rules.data?.total ?? 0 })}
         action={
-          <Button onClick={() => setDrawer('create')}>
-            <Plus className="h-4 w-4" />
-            {t('admin:ruleCreate')}
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="outline"
+              loading={publish.isPending}
+              onClick={() => publish.mutate()}
+            >
+              {!publish.isPending && <Rocket className="size-4" />}
+              {t('admin:rulesPublishNow')}
+            </Button>
+            <Button onClick={() => setDrawer('create')}>
+              <Plus className="h-4 w-4" />
+              {t('admin:ruleCreate')}
+            </Button>
+          </div>
         }
       />
+      {pendingPublish && (
+        <Alert
+          tone="warning"
+          action={
+            <div className="flex flex-wrap items-center gap-2">
+              <Link to="/admin/pricing" className={buttonVariants({ variant: 'ghost', size: 'sm' })}>
+                {t('admin:rulesGoPricing')}
+              </Link>
+              <Button size="sm" loading={publish.isPending} onClick={() => publish.mutate()}>
+                {t('admin:rulesPublishNow')}
+              </Button>
+            </div>
+          }
+        >
+          {t('admin:rulesPendingPublishHint')}
+        </Alert>
+      )}
       {dialog}
 
       <ListState
@@ -244,6 +287,7 @@ export function RulesPage() {
           initial={drawer === 'create' ? undefined : drawer}
           onClose={() => setDrawer(null)}
           onDone={() => {
+            setPendingPublish(true)
             toast.warning(t('admin:requiresPublish'))
             invalidate()
           }}

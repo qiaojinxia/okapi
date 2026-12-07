@@ -21,6 +21,7 @@ import { apiFetch } from '@/lib/api'
 import { describeError } from '@/lib/i18n'
 import { invalidateSetting } from '@/lib/invalidate'
 import { qk } from '@/lib/query-keys'
+import { useAdminSetting } from './use-setting'
 
 const RETENTION_PRESETS = [7, 30, 90, 180, 365] as const
 const BODY_KB_OPTIONS = [128, 256, 512, 1024, 2048, 4096] as const
@@ -30,10 +31,8 @@ const CLEANUP_HOURS_OPTIONS = [1, 6, 12, 24, 72] as const
 export function PrivacyCard() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
-  const current = useQuery({
-    queryKey: qk.setting('record_ip_log'),
-    queryFn: () => apiFetch<{ value: boolean | null }>('/admin/settings/record_ip_log'),
-  })
+  const current = useAdminSetting<{ value: boolean | null }>('record_ip_log')
+  const canWrite = current.canWrite
   // 缺省（键不存在）= 记录：存量站点一直在记，缺省关掉会让日志无声地少一列
   const enabled = current.data?.value !== false
 
@@ -61,7 +60,7 @@ export function PrivacyCard() {
             label={t('admin:recordIpLog')}
             description={t('admin:recordIpLogHint')}
             checked={enabled}
-            disabled={current.isPending || save.isPending}
+            disabled={current.isPending || save.isPending || !canWrite}
             onChange={(next) => save.mutate(next)}
           />
         </CardContent>
@@ -76,13 +75,10 @@ function ConversationArchiveCard() {
   const queryClient = useQueryClient()
   const { confirm, dialog } = useConfirm()
 
-  const settingQuery = useQuery({
-    queryKey: qk.setting('conversation_archive'),
-    queryFn: () =>
-      apiFetch<{ value: Partial<ConversationArchivePolicy> | null }>(
-        '/admin/settings/conversation_archive',
-      ),
-  })
+  const settingQuery = useAdminSetting<{ value: Partial<ConversationArchivePolicy> | null }>(
+    'conversation_archive',
+  )
+  const canWrite = settingQuery.canWrite
 
   const statsQuery = useQuery({
     queryKey: qk.adminConversationStats,
@@ -216,19 +212,20 @@ function ConversationArchiveCard() {
         )}
 
         {/* 主开关 & 用户可见开关 */}
+        <fieldset disabled={!canWrite} className="flex min-w-0 flex-col gap-5">
         <div className="flex flex-col gap-3.5">
           <Switch
             label={t('admin:archiveEnabled')}
             description={t('admin:archiveEnabledHint')}
             checked={draft.enabled}
-            disabled={settingQuery.isPending || save.isPending}
+            disabled={settingQuery.isPending || save.isPending || !canWrite}
             onChange={(enabled) => setDraft((d) => ({ ...d, enabled }))}
           />
           <Switch
             label={t('admin:archiveAllowUserView')}
             description={t('admin:archiveAllowUserViewHint')}
             checked={draft.allow_user_view}
-            disabled={settingQuery.isPending || save.isPending}
+            disabled={settingQuery.isPending || save.isPending || !canWrite}
             onChange={(allow_user_view) => setDraft((d) => ({ ...d, allow_user_view }))}
           />
         </div>
@@ -345,7 +342,7 @@ function ConversationArchiveCard() {
             type="button"
             variant="outline"
             size="sm"
-            disabled={cleanup.isPending || activeRetentionDays === 0}
+            disabled={!canWrite || cleanup.isPending || activeRetentionDays === 0}
             onClick={() =>
               confirm({
                 title: t('admin:archiveCleanupConfirmTitle'),
@@ -363,12 +360,13 @@ function ConversationArchiveCard() {
           <Button
             type="button"
             loading={save.isPending}
-            disabled={settingQuery.isPending || !daysValid}
+            disabled={!canWrite || settingQuery.isPending || !daysValid}
             onClick={() => save.mutate()}
           >
             {t('common:save')}
           </Button>
         </div>
+        </fieldset>
       </CardContent>
     </Card>
   )

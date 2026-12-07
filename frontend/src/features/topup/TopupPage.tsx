@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Link } from '@tanstack/react-router'
+import { getRouteApi, Link } from '@tanstack/react-router'
 import dayjs from 'dayjs'
 import { ArrowRight, CreditCard, Receipt, Ticket } from 'lucide-react'
 import { useState } from 'react'
@@ -37,11 +37,14 @@ interface RedeemResp {
   outcome?: 'activated' | 'renewed'
 }
 
+const routeApi = getRouteApi('/portal/topup')
+
 /// 充值页：在线充值为主流程放左侧大卡，兑换码为次流程放右侧；
 /// 顶部常驻当前余额——充值前后的对照数字就在眼前。
 export function TopupPage() {
   const { t, i18n } = useTranslation()
   const me = useMe()
+  const search = routeApi.useSearch()
   return (
     <div className="flex min-w-0 flex-col gap-5">
       <PageHeader
@@ -49,14 +52,14 @@ export function TopupPage() {
         description={t('portal:topupDesc')}
         meta={me.data && `${t('common:balance')} ${formatMoney(me.data.balance_micro, i18n.language)}`}
         action={
-          <Link to="/portal/ledger" className={buttonVariants({ variant: 'outline' })}>
+          <Link to="/portal/ledger" search={{ tab: 'orders' }} className={buttonVariants({ variant: 'outline' })}>
             <Receipt className="h-4 w-4" />
             {t('portal:topupSeeOrders')}
           </Link>
         }
       />
       <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
-        <RechargeCard />
+        <RechargeCard initialAmount={search.amount !== undefined ? String(search.amount) : undefined} />
         <RedeemCard />
       </div>
     </div>
@@ -185,10 +188,10 @@ function RedeemCard() {
   )
 }
 
-function RechargeCard() {
+function RechargeCard({ initialAmount }: { initialAmount?: string }) {
   const { t, i18n } = useTranslation()
   const locale = i18n.language
-  const [usd, setUsd] = useState('10')
+  const [usd, setUsd] = useState(initialAmount ?? '10')
   const [gateway, setGateway] = useState('epay')
   const [error, setError] = useState<string | null>(null)
 

@@ -8,6 +8,7 @@ import { posInt, text } from '@/lib/search-params'
 ///   落地即已过滤，而不是"跳过去再把刚看到的东西手敲一遍"；
 /// - 刷新不丢、可贴进工单——"这批失败请求"本身就该是一个可分享的地址。
 export interface LogSearch extends PageSearch {
+  view?: 'logs' | 'conversations'
   model?: string
   user_id?: number
   api_key_id?: number
@@ -29,6 +30,7 @@ export const Route = createFileRoute('/admin/logs')({
   staticData: { fitViewport: true },
   validateSearch: (search: Record<string, unknown>): LogSearch => ({
     ...pageSearch(search),
+    view: search.view === 'conversations' ? 'conversations' : undefined,
     model: text(search.model),
     user_id: posInt(search.user_id),
     api_key_id: posInt(search.api_key_id),
