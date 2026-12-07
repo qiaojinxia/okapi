@@ -26,39 +26,13 @@ pub async fn keys(
     let slice = q.slice();
     let delegated_key = key.member_user_id.map(|_| key.key_id);
     // 登录 key（session_hash 非空）不在这里：它们随登录会话在「登录设备」里管理
-    let (rows, total) = tokio::try_join!(
-        sqlx::query!(
-            r#"
-        SELECT id, name, key_prefix, status, used_micro, rpm_limit, tpm_limit, rpd_limit,
-               daily_token_limit, max_concurrency, model_allowlist, group_override, ip_allowlist,
-               expires_at, last_used_at, created_at
-        FROM api_keys WHERE user_id = $1 AND deleted_at IS NULL AND session_hash IS NULL
-          AND ($4::bigint IS NULL OR id=$4) ORDER BY id
-        LIMIT $2 OFFSET $3
-        "#,
-            key.user_id,
-            slice.limit,
-            slice.offset,
-            delegated_key
-        )
-        .fetch_all(&state.pg),
-        okapi_store::listing::count_unless_all(
-            slice,
-            sqlx::query_scalar!(
-                r#"SELECT COUNT(*)::bigint AS "c!" FROM api_keys
-           WHERE user_id = $1 AND deleted_at IS NULL AND session_hash IS NULL
-             AND ($2::bigint IS NULL OR id=$2)"#,
-                key.user_id,
-                delegated_key
-            )
-            .fetch_one(&state.pg)
-        ),
-    )
-    .map_err(okapi_store::StoreError::from)?;
-    let total = total.unwrap_or_else(|| okapi_store::listing::len_as_total(rows.len()));
+    let page =
+        okapi_store::portal_keys::list_user_keys(&state.pg, key.user_id, delegated_key, slice)
+            .await?;
+    let rows = page.data;
+    let total = page.total;
 
     let key_ids: Vec<i64> = rows.iter().map(|r| r.id).collect();
-    let quotas = key_quotas(&state.pg, key.user_id, &key_ids).await?;
     let saved_ids = okapi_store::api_key_secret::saved_ids(&state.pg, key.user_id, &key_ids)
         .await
         .map_err(|err| tracing::warn!(error = %err, "key copy metadata unavailable"))
@@ -90,10 +64,10 @@ pub async fn keys(
                 },
                 "status": r.status,
                 "used_micro": r.used_micro,
-                "quota_mode": quotas.get(&r.id).map_or(0, |q| q.0),
-                "quota_micro": quotas.get(&r.id).and_then(|q| q.1),
-                "daily_quota_micro": quotas.get(&r.id).and_then(|q| q.2),
-                "monthly_quota_micro": quotas.get(&r.id).and_then(|q| q.3),
+                "quota_mode": r.quota_mode,
+                "quota_micro": r.quota_micro,
+                "daily_quota_micro": r.daily_quota_micro,
+                "monthly_quota_micro": r.monthly_quota_micro,
                 "rpm_limit": r.rpm_limit,
                 "tpm_limit": r.tpm_limit,
                 "rpd_limit": r.rpd_limit,
@@ -116,52 +90,8 @@ pub async fn keys(
     ))
 }
 
-#[derive(sqlx::FromRow)]
-struct KeyQuotaRow {
-    id: i64,
-    quota_mode: i16,
-    quota_micro: Option<i64>,
-    daily_quota_micro: Option<i64>,
-    monthly_quota_micro: Option<i64>,
-}
-
-type KeyQuotaTuple = (i16, Option<i64>, Option<i64>, Option<i64>);
-
-pub(super) async fn key_quotas(
-    pg: &sqlx::PgPool,
-    user_id: i64,
-    ids: &[i64],
-) -> Result<std::collections::BTreeMap<i64, KeyQuotaTuple>, AppError> {
-    let rows: Vec<KeyQuotaRow> = sqlx::query_as(
-        "SELECT id, quota_mode, quota_micro, daily_quota_micro, monthly_quota_micro \
-         FROM api_keys WHERE user_id=$1 AND id=ANY($2)",
-    )
-    .bind(user_id)
-    .bind(ids)
-    .fetch_all(pg)
-    .await
-    .map_err(okapi_store::StoreError::from)?;
-    Ok(rows
-        .into_iter()
-        .map(|r| {
-            (
-                r.id,
-                (
-                    r.quota_mode,
-                    r.quota_micro,
-                    r.daily_quota_micro,
-                    r.monthly_quota_micro,
-                ),
-            )
-        })
-        .collect())
-}
-
 /// CH unavailable preserves the existing PG-only key listing behavior.
-pub(super) async fn key_aggregate_usage(
-    ch: Option<&okapi_store::ChClient>,
-    ids: &[i64],
-) -> Vec<Value> {
+async fn key_aggregate_usage(ch: Option<&okapi_store::ChClient>, ids: &[i64]) -> Vec<Value> {
     let Some(ch) = ch.filter(|_| !ids.is_empty()) else {
         return Vec::new();
     };
@@ -335,15 +265,6 @@ pub(crate) fn validate_key_limits(
     Ok(())
 }
 
-#[derive(sqlx::FromRow)]
-struct RateCapsRow {
-    rpm_limit: Option<i32>,
-    tpm_limit: Option<i32>,
-    rpd_limit: Option<i32>,
-    daily_token_limit: Option<i64>,
-    max_concurrency: Option<i32>,
-}
-
 impl PatchKeyReq {
     fn changes_access(&self) -> bool {
         self.quota_micro.is_some()
@@ -377,16 +298,7 @@ async fn ensure_rate_tighten_only(
     if !touches_rate {
         return Ok(());
     }
-    let Some(cur) = sqlx::query_as::<_, RateCapsRow>(
-        "SELECT rpm_limit, tpm_limit, rpd_limit, daily_token_limit, max_concurrency \
-         FROM api_keys WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL",
-    )
-    .bind(key_id)
-    .bind(user_id)
-    .fetch_optional(pg)
-    .await
-    .map_err(okapi_store::StoreError::from)?
-    else {
+    let Some(cur) = okapi_store::portal_keys::load_rate_caps(pg, user_id, key_id).await? else {
         return Err(AppError::new(StatusCode::NOT_FOUND, codes::NOT_FOUND));
     };
     let check =
@@ -589,25 +501,17 @@ pub async fn rotate_key(
         .as_deref()
         .map(|master| okapi_store::api_key_secret::seal(master, key.user_id, &new_hash, &token))
         .transpose()?;
-    let old_hash: Option<String> = sqlx::query_scalar(
-        r"WITH prev AS (
-              SELECT id, key_hash FROM api_keys
-              WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL AND session_hash IS NULL
-          )
-          UPDATE api_keys k
-          SET key_hash = $3, key_prefix = $4, key_ciphertext = $5
-          FROM prev
-          WHERE k.id = prev.id
-          RETURNING prev.key_hash",
+    let old_hash = okapi_store::portal_keys::rotate_user_key(
+        &state.pg,
+        &okapi_store::portal_keys::RotateKeyInput {
+            key_id: id,
+            user_id: key.user_id,
+            new_hash: &new_hash,
+            new_prefix: &new_prefix,
+            ciphertext: ciphertext.as_deref(),
+        },
     )
-    .bind(id)
-    .bind(key.user_id)
-    .bind(&new_hash)
-    .bind(&new_prefix)
-    .bind(&ciphertext)
-    .fetch_optional(&state.pg)
-    .await
-    .map_err(okapi_store::StoreError::from)?;
+    .await?;
     let Some(old_hash) = old_hash else {
         return Err(AppError::new(StatusCode::NOT_FOUND, codes::NOT_FOUND));
     };
@@ -668,14 +572,7 @@ pub async fn delete_key(
             "key_limits_session_required",
         ));
     }
-    let snapshot: Option<(Option<String>, String)> = sqlx::query_as(
-        "SELECT name, key_prefix FROM api_keys WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL",
-    )
-    .bind(id)
-    .bind(key.user_id)
-    .fetch_optional(&state.pg)
-    .await
-    .map_err(okapi_store::StoreError::from)?;
+    let snapshot = okapi_store::portal_keys::key_snapshot(&state.pg, key.user_id, id).await?;
     let touched = okapi_store::admin::soft_delete_api_key(&state.pg, id, Some(key.user_id)).await?;
     let Some(touched) = touched else {
         return Err(AppError::new(StatusCode::NOT_FOUND, codes::NOT_FOUND));
@@ -688,8 +585,8 @@ pub async fn delete_key(
         &id.to_string(),
         json!({
             "user_id": key.user_id,
-            "name": snapshot.as_ref().and_then(|(name, _)| name.as_deref()),
-            "key_prefix": snapshot.as_ref().map(|(_, prefix)| prefix.as_str()),
+            "name": snapshot.as_ref().map(|s| s.name.as_str()),
+            "key_prefix": snapshot.as_ref().map(|s| s.key_prefix.as_str()),
         }),
         Some(key.key_id),
     )

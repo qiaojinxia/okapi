@@ -5,6 +5,7 @@
 //! 定价编译在 okapi-pricing，请求期的业务判断在 bins/okapi。
 
 pub mod admin;
+pub mod admin_users;
 pub mod api_key_secret;
 pub mod audit_logs;
 pub mod audit_snapshots;
@@ -17,13 +18,16 @@ pub mod checkins;
 pub mod conversation_archive;
 pub mod credential;
 pub mod delivery;
+pub mod dlq;
 pub mod egress;
 pub mod egress_traffic;
 pub mod env_config;
 pub mod error;
 pub mod history;
+pub mod housekeeping;
 pub mod identity;
 pub mod image_batches;
+pub mod image_task_objects;
 pub mod image_tasks;
 pub mod legacy_speech;
 pub mod listing;
@@ -36,6 +40,7 @@ pub mod oauth_credentials;
 pub mod payments;
 pub mod pg;
 pub mod pool_policy;
+pub mod portal_keys;
 pub mod pricing;
 pub mod pricing_entities;
 pub mod pricing_epochs;

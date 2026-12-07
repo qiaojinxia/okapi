@@ -165,14 +165,7 @@ fn partition_relay_outcomes(mut outcomes: Vec<RelayOutcome>) -> RelayBuckets {
 /// 返回本批行数。发布失败走 outbox 既有退避列。
 pub async fn relay_once(pg: &PgPool, js: &jetstream::Context) -> anyhow::Result<usize> {
     // Claim with a 10-minute lease, then release PG locks before network I/O.
-    let rows = sqlx::query!(r#"UPDATE billing_outbox o SET next_retry_at=now()+interval '10 minutes'
-        FROM (SELECT id FROM billing_outbox WHERE status=0 AND ch_batch_id IS NULL
-              AND (next_retry_at IS NULL OR next_retry_at<=now())
-              AND NOT EXISTS(SELECT 1 FROM billing_ch_events e WHERE e.event_key='outbox:'||billing_outbox.event_id::text)
-              ORDER BY id LIMIT 500 FOR UPDATE SKIP LOCKED) c
-        WHERE o.id=c.id RETURNING o.id,o.event_id,o.topic,o.created_at,o.payload,o.retry_count,o.next_retry_at"#)
-        .fetch_all(pg)
-        .await?;
+    let rows = okapi_store::delivery::claim_outbox_for_relay(pg, 500).await?;
     let count = rows.len();
     if count == 0 {
         return Ok(0);
@@ -236,70 +229,24 @@ pub async fn relay_once(pg: &PgPool, js: &jetstream::Context) -> anyhow::Result<
 }
 
 async fn apply_relay_buckets(pg: &PgPool, buckets: &RelayBuckets) -> anyhow::Result<()> {
-    let mut tx = pg.begin().await?;
-    // 单事务按 lease CAS 批量落盘：把最多 500 次串行事务压成 1 次，且迟到的 ack 无法覆盖其他副本的新租约。
-    if !buckets.published_ids.is_empty() {
-        sqlx::query(
-            "UPDATE billing_outbox o
-             SET status = 1, published_at = now(), stats_protocol = 1, next_retry_at = NULL
-             FROM UNNEST($1::bigint[], $2::timestamptz[]) AS c(id, lease_at)
-             WHERE o.id = c.id
-               AND o.status = 0
-               AND o.ch_batch_id IS NULL
-               AND o.next_retry_at = c.lease_at",
-        )
-        .bind(&buckets.published_ids)
-        .bind(&buckets.published_leases)
-        .execute(&mut *tx)
-        .await?;
+    for outbox_id in &buckets.repeated_retry_ids {
+        tracing::warn!(
+            outbox_id,
+            "outbox event still unpublished after repeated NATS failures; retrying with backoff"
+        );
     }
-    if !buckets.dead_ids.is_empty() {
-        // 只有事件本身无效（毒消息）才进 DLQ。发布失败是 NATS / 网络的问题，不消耗毒消息次数。
-        sqlx::query(
-            "WITH claimed AS (
-                 UPDATE billing_outbox o
-                 SET status = 2, retry_count = o.retry_count + 1, next_retry_at = NULL
-                 FROM UNNEST($1::bigint[], $2::timestamptz[]) AS c(id, lease_at)
-                 WHERE o.id = c.id
-                   AND o.status = 0
-                   AND o.ch_batch_id IS NULL
-                   AND o.next_retry_at = c.lease_at
-                 RETURNING o.event_id, o.payload, o.retry_count
-             )
-             INSERT INTO billing_dlq (source, payload, error, retry_count, event_key)
-             SELECT 'relay', payload, 'relay_invalid_event', retry_count, 'outbox:' || event_id::text
-             FROM claimed
-             ON CONFLICT (event_key) WHERE event_key IS NOT NULL DO NOTHING",
-        )
-        .bind(&buckets.dead_ids)
-        .bind(&buckets.dead_leases)
-        .execute(&mut *tx)
-        .await?;
-    }
-    if !buckets.retry_ids.is_empty() {
-        for outbox_id in &buckets.repeated_retry_ids {
-            tracing::warn!(
-                outbox_id,
-                "outbox event still unpublished after repeated NATS failures; retrying with backoff"
-            );
-        }
-        // 网络类失败：按退避一直重试（封顶 5 分钟），NATS 恢复后自动补发
-        sqlx::query(
-            "UPDATE billing_outbox o
-             SET retry_count = o.retry_count + 1,
-                 next_retry_at = now() + make_interval(secs => least(300, 5 * power(2, least(o.retry_count, 6))))
-             FROM UNNEST($1::bigint[], $2::timestamptz[]) AS c(id, lease_at)
-             WHERE o.id = c.id
-               AND o.status = 0
-               AND o.ch_batch_id IS NULL
-               AND o.next_retry_at = c.lease_at",
-        )
-        .bind(&buckets.retry_ids)
-        .bind(&buckets.retry_leases)
-        .execute(&mut *tx)
-        .await?;
-    }
-    tx.commit().await?;
+    okapi_store::delivery::apply_relay_outcomes(
+        pg,
+        &okapi_store::delivery::RelayBatchUpdate {
+            published_ids: &buckets.published_ids,
+            published_leases: &buckets.published_leases,
+            dead_ids: &buckets.dead_ids,
+            dead_leases: &buckets.dead_leases,
+            retry_ids: &buckets.retry_ids,
+            retry_leases: &buckets.retry_leases,
+        },
+    )
+    .await?;
     Ok(())
 }
 
@@ -388,15 +335,12 @@ async fn chsink_js_fetch_and_admit(
             Err(err) => {
                 let payload =
                     serde_json::json!({"invalid_message":String::from_utf8_lossy(&msg.payload)});
-                sqlx::query!(
-                    r#"INSERT INTO billing_dlq (source,payload,error,retry_count,event_key)
-                       VALUES ('jetstream',$1,$2,0,$3)
-                       ON CONFLICT (event_key) WHERE event_key IS NOT NULL DO NOTHING"#,
-                    payload,
-                    err.to_string(),
-                    legacy_key
+                okapi_store::dlq::insert_jetstream_dead_letter(
+                    &mut tx,
+                    &payload,
+                    &err.to_string(),
+                    &legacy_key,
                 )
-                .execute(&mut *tx)
                 .await?;
             }
         }

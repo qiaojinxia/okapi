@@ -276,3 +276,106 @@ pub async fn record_batch_failure(
     tx.commit().await?;
     Ok(())
 }
+
+#[derive(Debug, sqlx::FromRow)]
+pub struct OutboxRelayRow {
+    pub id: i64,
+    pub event_id: Uuid,
+    pub topic: String,
+    pub created_at: DateTime<Utc>,
+    pub payload: Value,
+    pub retry_count: i32,
+    pub next_retry_at: Option<DateTime<Utc>>,
+}
+
+/// 抢占待中继到 JetStream 的 outbox 行并写入 10 分钟租约，随即释放 PG 锁再执行网络发布。
+pub async fn claim_outbox_for_relay(
+    pg: &PgPool,
+    limit: i64,
+) -> Result<Vec<OutboxRelayRow>, StoreError> {
+    let rows = sqlx::query_as::<_, OutboxRelayRow>(
+        "UPDATE billing_outbox o SET next_retry_at=now()+interval '10 minutes'
+         FROM (SELECT id FROM billing_outbox WHERE status=0 AND ch_batch_id IS NULL
+               AND (next_retry_at IS NULL OR next_retry_at<=now())
+               AND NOT EXISTS(SELECT 1 FROM billing_ch_events e WHERE e.event_key='outbox:'||billing_outbox.event_id::text)
+               ORDER BY id LIMIT $1 FOR UPDATE SKIP LOCKED) c
+         WHERE o.id=c.id
+         RETURNING o.id,o.event_id,o.topic,o.created_at,o.payload,o.retry_count,o.next_retry_at",
+    )
+    .bind(limit)
+    .fetch_all(pg)
+    .await?;
+    Ok(rows)
+}
+
+/// 按租约 CAS 批量落盘一次 NATS 中继结果（已发布 / 毒消息进 DLQ / 退避重试）。
+pub struct RelayBatchUpdate<'a> {
+    pub published_ids: &'a [i64],
+    pub published_leases: &'a [DateTime<Utc>],
+    pub dead_ids: &'a [i64],
+    pub dead_leases: &'a [DateTime<Utc>],
+    pub retry_ids: &'a [i64],
+    pub retry_leases: &'a [DateTime<Utc>],
+}
+
+pub async fn apply_relay_outcomes(
+    pg: &PgPool,
+    update: &RelayBatchUpdate<'_>,
+) -> Result<(), StoreError> {
+    let mut tx = pg.begin().await?;
+    if !update.published_ids.is_empty() {
+        sqlx::query(
+            "UPDATE billing_outbox o
+             SET status = 1, published_at = now(), stats_protocol = 1, next_retry_at = NULL
+             FROM UNNEST($1::bigint[], $2::timestamptz[]) AS c(id, lease_at)
+             WHERE o.id = c.id
+               AND o.status = 0
+               AND o.ch_batch_id IS NULL
+               AND o.next_retry_at = c.lease_at",
+        )
+        .bind(update.published_ids)
+        .bind(update.published_leases)
+        .execute(&mut *tx)
+        .await?;
+    }
+    if !update.dead_ids.is_empty() {
+        sqlx::query(
+            "WITH claimed AS (
+                 UPDATE billing_outbox o
+                 SET status = 2, retry_count = o.retry_count + 1, next_retry_at = NULL
+                 FROM UNNEST($1::bigint[], $2::timestamptz[]) AS c(id, lease_at)
+                 WHERE o.id = c.id
+                   AND o.status = 0
+                   AND o.ch_batch_id IS NULL
+                   AND o.next_retry_at = c.lease_at
+                 RETURNING o.event_id, o.payload, o.retry_count
+             )
+             INSERT INTO billing_dlq (source, payload, error, retry_count, event_key)
+             SELECT 'relay', payload, 'relay_invalid_event', retry_count, 'outbox:' || event_id::text
+             FROM claimed
+             ON CONFLICT (event_key) WHERE event_key IS NOT NULL DO NOTHING",
+        )
+        .bind(update.dead_ids)
+        .bind(update.dead_leases)
+        .execute(&mut *tx)
+        .await?;
+    }
+    if !update.retry_ids.is_empty() {
+        sqlx::query(
+            "UPDATE billing_outbox o
+             SET retry_count = o.retry_count + 1,
+                 next_retry_at = now() + make_interval(secs => least(300, 5 * power(2, least(o.retry_count, 6))))
+             FROM UNNEST($1::bigint[], $2::timestamptz[]) AS c(id, lease_at)
+             WHERE o.id = c.id
+               AND o.status = 0
+               AND o.ch_batch_id IS NULL
+               AND o.next_retry_at = c.lease_at",
+        )
+        .bind(update.retry_ids)
+        .bind(update.retry_leases)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}

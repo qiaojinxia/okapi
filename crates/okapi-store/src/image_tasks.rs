@@ -314,3 +314,107 @@ pub async fn cleanup(pool: &PgPool) -> Result<u64, StoreError> {
     Ok(sqlx::query("DELETE FROM image_tasks WHERE id IN (SELECT id FROM image_tasks t WHERE status IN ('completed','failed','cancelled') AND NOT billing_pending AND expires_at<=now() AND NOT EXISTS(SELECT 1 FROM image_task_objects o WHERE o.task_id=t.id) ORDER BY expires_at LIMIT 100 FOR UPDATE SKIP LOCKED)")
         .execute(pool).await?.rows_affected())
 }
+
+pub async fn active_key_hash(
+    pool: &PgPool,
+    api_key_id: i64,
+    user_id: i64,
+) -> Result<Option<String>, StoreError> {
+    let hash = sqlx::query_scalar::<_, String>(
+        "SELECT key_hash FROM api_keys WHERE id=$1 AND user_id=$2 AND deleted_at IS NULL",
+    )
+    .bind(api_key_id)
+    .bind(user_id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(hash)
+}
+
+pub async fn lock_expired_task(
+    tx: &mut Transaction<'_, Postgres>,
+) -> Result<Option<Task>, StoreError> {
+    let task = sqlx::query_as::<_, Task>(
+        "SELECT id,user_id,api_key_id,kind,model_name,status,lease_id,reservation_id,lease_until,\
+         attempts,cancel_requested,result,error,http_status,billing_pending,created_at,completed_at,expires_at \
+         FROM image_tasks WHERE status IN ('preparing','processing') AND lease_until<=now() \
+         ORDER BY lease_until FOR UPDATE SKIP LOCKED LIMIT 1",
+    )
+    .fetch_optional(&mut **tx)
+    .await?;
+    Ok(task)
+}
+
+pub async fn requeue_task(
+    tx: &mut Transaction<'_, Postgres>,
+    id: Uuid,
+) -> Result<(), StoreError> {
+    sqlx::query(
+        "UPDATE image_tasks SET status='queued',lease_id=NULL,lease_until=NULL,updated_at=now() WHERE id=$1",
+    )
+    .bind(id)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+pub async fn terminate_expired_task(
+    tx: &mut Transaction<'_, Postgres>,
+    id: Uuid,
+    status: &str,
+    error: &Value,
+) -> Result<(), StoreError> {
+    sqlx::query(
+        "UPDATE image_tasks \
+         SET status=$2,error=$3,http_status=502,payload=NULL,client_ip=NULL,storage_budget=$4,\
+             completed_at=now(),updated_at=now(),billing_pending=true,lease_id=NULL,lease_until=NULL \
+         WHERE id=$1",
+    )
+    .bind(id)
+    .bind(status)
+    .bind(error)
+    .bind(TASK_OVERHEAD_BYTES)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+pub async fn lock_billing_pending_task(
+    tx: &mut Transaction<'_, Postgres>,
+    id: Option<Uuid>,
+) -> Result<Option<Task>, StoreError> {
+    let task = sqlx::query_as::<_, Task>(
+        "SELECT id,user_id,api_key_id,kind,model_name,status,lease_id,reservation_id,lease_until,\
+         attempts,cancel_requested,result,error,http_status,billing_pending,created_at,completed_at,expires_at \
+         FROM image_tasks WHERE billing_pending AND ($1::uuid IS NULL OR id=$1) \
+         ORDER BY updated_at FOR UPDATE SKIP LOCKED LIMIT 1",
+    )
+    .bind(id)
+    .fetch_optional(&mut **tx)
+    .await?;
+    Ok(task)
+}
+
+pub async fn settled_amount_micro(
+    tx: &mut Transaction<'_, Postgres>,
+    reservation_id: Uuid,
+) -> Result<i64, StoreError> {
+    let amount = sqlx::query_scalar::<_, i64>(
+        "SELECT amount_micro FROM billing_financial_records \
+         WHERE request_id=$1 AND status=20 ORDER BY created_at DESC LIMIT 1",
+    )
+    .bind(reservation_id)
+    .fetch_one(&mut **tx)
+    .await?;
+    Ok(amount)
+}
+
+pub async fn clear_billing_pending(
+    tx: &mut Transaction<'_, Postgres>,
+    id: Uuid,
+) -> Result<(), StoreError> {
+    sqlx::query("UPDATE image_tasks SET billing_pending=false,updated_at=now() WHERE id=$1")
+        .bind(id)
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}

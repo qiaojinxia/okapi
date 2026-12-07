@@ -5,9 +5,9 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use okapi_api::{codes, permissions};
-use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use okapi_kernel::extract::Path;
+use okapi_kernel::state::CoreState;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -50,12 +50,7 @@ pub async fn leaderboard(
                 .and_then(|v| v.as_str().map_or_else(|| v.as_i64(), |s| s.parse().ok()))
         })
         .collect();
-    let names = sqlx::query!(r#"SELECT id, username FROM users WHERE id = ANY($1)"#, &ids)
-        .fetch_all(&state.pg)
-        .await
-        .map_err(okapi_store::StoreError::from)?;
-    let name_of: std::collections::HashMap<i64, String> =
-        names.into_iter().map(|r| (r.id, r.username)).collect();
+    let name_of = okapi_store::audit_logs::resolve_usernames(&state.pg, &ids).await?;
 
     let data: Vec<Value> = rows
         .into_iter()
@@ -89,41 +84,10 @@ pub async fn list_users(
     Query(q): Query<PageQuery>,
 ) -> Result<Json<Value>, AppError> {
     guard(&state, &headers, permissions::USER_READ).await?;
-    let slice = q.slice();
-    let (limit, offset) = (slice.capped_limit(), slice.offset);
-    // 空查询用 NULL 表示"不过滤"，避免 '%%' 走不上索引的语义歧义；`%` `_` 已转义
-    let needle = okapi_store::listing::like_pattern(q.keyword());
+    let page = okapi_store::admin_users::list_users(&state.pg, q.keyword(), q.slice()).await?;
 
-    // 大表：limit 被封顶，COUNT 不能省，与数据查询并行
-    let (rows, total) = tokio::try_join!(
-        sqlx::query!(
-            r#"
-        SELECT id, username, email, role, status, balance_micro, admin_role_id,
-               price_multiplier::text AS "multiplier!", created_at
-        FROM users
-        WHERE deleted_at IS NULL
-          AND ($1::text IS NULL OR username ILIKE $1 OR email ILIKE $1)
-        ORDER BY id DESC
-        LIMIT $2 OFFSET $3
-        "#,
-            needle,
-            limit,
-            offset
-        )
-        .fetch_all(&state.pg),
-        sqlx::query_scalar!(
-            r#"
-        SELECT COUNT(*)::bigint AS "c!" FROM users
-        WHERE deleted_at IS NULL
-          AND ($1::text IS NULL OR username ILIKE $1 OR email ILIKE $1)
-        "#,
-            needle
-        )
-        .fetch_one(&state.pg),
-    )
-    .map_err(okapi_store::StoreError::from)?;
-
-    let data: Vec<Value> = rows
+    let data: Vec<Value> = page
+        .data
         .into_iter()
         .map(|r| {
             json!({
@@ -134,12 +98,12 @@ pub async fn list_users(
                 "status": r.status,
                 "balance_micro": r.balance_micro,
                 "admin_role_id": r.admin_role_id,
-                "price_multiplier": r.multiplier,
+                "price_multiplier": r.price_multiplier,
                 "created_at": r.created_at.to_rfc3339(),
             })
         })
         .collect();
-    Ok(Json(json!({ "total": total, "data": data })))
+    Ok(Json(json!({ "total": page.total, "data": data })))
 }
 
 pub async fn user_overview(
@@ -148,32 +112,10 @@ pub async fn user_overview(
     Path(user_id): Path<i64>,
 ) -> Result<Json<Value>, AppError> {
     let actor = guard(&state, &headers, permissions::USER_ASSIST).await?;
-    let Some(user) = sqlx::query!(
-        r#"SELECT id, username, role, status, balance_micro, price_multiplier::text AS "multiplier!"
-           FROM users WHERE id = $1 AND deleted_at IS NULL"#,
-        user_id
-    )
-    .fetch_optional(&state.pg)
-    .await
-    .map_err(okapi_store::StoreError::from)?
+    let Some(overview) = okapi_store::admin_users::load_user_overview(&state.pg, user_id).await?
     else {
         return Err(AppError::new(StatusCode::NOT_FOUND, codes::NOT_FOUND));
     };
-    let groups = sqlx::query!(
-        r#"SELECT group_code, priority FROM user_groups WHERE user_id = $1 ORDER BY priority DESC"#,
-        user_id
-    )
-    .fetch_all(&state.pg)
-    .await
-    .map_err(okapi_store::StoreError::from)?;
-    let keys = sqlx::query!(
-        r#"SELECT id, name, key_prefix, status, used_micro FROM api_keys
-           WHERE user_id = $1 AND deleted_at IS NULL ORDER BY id"#,
-        user_id
-    )
-    .fetch_all(&state.pg)
-    .await
-    .map_err(okapi_store::StoreError::from)?;
     let hot_balance = state.ledger.balance(user_id).await?;
 
     // 代客操作必须留痕（谁看了谁）
@@ -186,15 +128,16 @@ pub async fn user_overview(
     )
     .await;
 
+    let user = overview.user;
     Ok(Json(json!({
         "user": {
             "id": user.id, "username": user.username, "role": user.role,
             "status": user.status, "balance_micro": user.balance_micro,
             "hot_balance_micro": hot_balance.as_micros(),
-            "price_multiplier": user.multiplier,
+            "price_multiplier": user.price_multiplier,
         },
-        "groups": groups.iter().map(|g| json!({"code": g.group_code, "priority": g.priority})).collect::<Vec<_>>(),
-        "keys": keys.iter().map(|k| json!({
+        "groups": overview.groups.iter().map(|g| json!({"code": g.group_code, "priority": g.priority})).collect::<Vec<_>>(),
+        "keys": overview.keys.iter().map(|k| json!({
             "id": k.id, "name": k.name, "key_prefix": k.key_prefix,
             "status": k.status, "used_micro": k.used_micro,
         })).collect::<Vec<_>>(),
@@ -214,17 +157,6 @@ pub struct UserUsageQuery {
 /// CH mv_key_model_day 用户前缀）与上次动过什么账（PG billing_events，含 actor——
 /// 这是管理面，谁调的账要看得见，与门户端点隐去管理员 id 相反）。
 /// CH 未启用时用量部分为空数组而非整体 501：余额变动史不依赖 CH，不该被连坐。
-#[derive(sqlx::FromRow)]
-struct UserLedgerEvent {
-    event_id: i64,
-    event_type: String,
-    delta_micro: i64,
-    balance_after_micro: Option<i64>,
-    payload: Option<Value>,
-    actor: String,
-    created_at: chrono::DateTime<chrono::Utc>,
-}
-
 pub async fn user_usage(
     State(state): State<CoreState>,
     headers: HeaderMap,
@@ -281,18 +213,7 @@ pub async fn user_usage(
             .collect();
     }
 
-    let events: Vec<UserLedgerEvent> = sqlx::query_as(
-        "SELECT event_id, event_type, delta_micro, balance_after_micro, payload, actor, created_at
-         FROM billing_events
-         WHERE user_id = $1
-           AND event_type IN ('recharge', 'adjust', 'refund', 'expire', 'sub_purchase', 'checkin')
-           AND delta_micro <> 0
-         ORDER BY event_id DESC LIMIT 10",
-    )
-    .bind(user_id)
-    .fetch_all(&state.pg)
-    .await
-    .map_err(okapi_store::StoreError::from)?;
+    let events = okapi_store::admin_users::list_recent_ledger_events(&state.pg, user_id, 10).await?;
     let ledger: Vec<Value> = events
         .into_iter()
         .map(|e| {

@@ -17,13 +17,13 @@ pub use self::billing::{
     redemption_precheck,
 };
 pub use self::channels::{
-    CREDENTIAL_KIND_OAUTH, ChannelFilter, ChannelKeyPatch, ChannelKeyRow, ChannelList,
+    CREDENTIAL_KIND_OAUTH, ChannelFilter, ChannelKeyPatch, ChannelKeyRow, ChannelList, ChannelMeta,
     ChannelPatch, ChannelRow, DeleteChannelKeyOutcome, NewChannelKey, PoolMember, RotateOutcome,
-    add_channel_key, channel_cost_milli, channel_owner, delete_channel_key, list_channel_keys,
-    list_channel_keys_for, list_channels, patch_channel, patch_channel_key, read_key_credential,
-    read_key_credentials, rotate_channel_credential, set_channel_owner, set_channel_pinned,
-    set_channel_pool_codes, set_channel_pools, set_channel_status, upsert_channel_pool,
-    write_key_credential,
+    add_channel_key, channel_cost_milli, channel_key_ids, channel_meta, channel_owner,
+    delete_channel_key, existing_pool_codes, list_channel_keys, list_channel_keys_for,
+    list_channels, patch_channel, patch_channel_key, read_key_credential, read_key_credentials,
+    rotate_channel_credential, set_channel_owner, set_channel_pinned, set_channel_pool_codes,
+    set_channel_pools, set_channel_status, upsert_channel_pool, write_key_credential,
 };
 pub use self::pricing::{
     PriceGroupInput, PricingRuleInput, PricingRuleRow, RatioAxes, delete_pricing_rule,

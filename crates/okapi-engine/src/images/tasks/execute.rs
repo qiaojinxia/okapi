@@ -66,15 +66,9 @@ async fn execute(state: &AppState, claimed: &store::Claimed, lease: Lease) -> Re
     }
     let input = Input::decode(&claimed.payload, claimed.task.kind == "edit")?;
     input.require_nonstream()?;
-    let key_hash: Option<String> = sqlx::query_scalar(
-        "SELECT key_hash FROM api_keys WHERE id=$1 AND user_id=$2 AND deleted_at IS NULL",
-    )
-    .bind(claimed.task.api_key_id)
-    .bind(claimed.task.user_id)
-    .fetch_optional(&state.pg)
-    .await
-    .map_err(okapi_store::StoreError::from)?;
-    let key_hash = key_hash.ok_or_else(|| AppError::unauthorized(codes::KEY_DISABLED))?;
+    let key_hash = store::active_key_hash(&state.pg, claimed.task.api_key_id, claimed.task.user_id)
+        .await?
+        .ok_or_else(|| AppError::unauthorized(codes::KEY_DISABLED))?;
     let key = okapi_store::auth::find_key_by_hash(&state.pg, &key_hash)
         .await?
         .filter(|key| key.is_usable(chrono::Utc::now()))
@@ -122,9 +116,7 @@ async fn recover_one(state: &AppState) -> Result<bool, AppError> {
         .begin()
         .await
         .map_err(okapi_store::StoreError::from)?;
-    let expired:Option<store::Task>=sqlx::query_as("SELECT id,user_id,api_key_id,kind,model_name,status,lease_id,reservation_id,lease_until,attempts,cancel_requested,result,error,http_status,billing_pending,created_at,completed_at,expires_at FROM image_tasks WHERE status IN ('preparing','processing') AND lease_until<=now() ORDER BY lease_until FOR UPDATE SKIP LOCKED LIMIT 1")
-        .fetch_optional(&mut *tx).await.map_err(okapi_store::StoreError::from)?;
-    let Some(task) = expired else {
+    let Some(task) = store::lock_expired_task(&mut tx).await? else {
         return Ok(false);
     };
     if task.status == "preparing" && !task.cancel_requested && task.attempts < 3 {
@@ -137,8 +129,7 @@ async fn recover_one(state: &AppState) -> Result<bool, AppError> {
                 task.reservation_id.ok_or_else(AppError::internal)?,
             )
             .await?;
-        sqlx::query("UPDATE image_tasks SET status='queued',lease_id=NULL,lease_until=NULL,updated_at=now() WHERE id=$1")
-            .bind(task.id).execute(&mut *tx).await.map_err(okapi_store::StoreError::from)?;
+        store::requeue_task(&mut tx, task.id).await?;
     } else {
         let status = if task.status == "preparing" && task.cancel_requested {
             "cancelled"
@@ -150,10 +141,13 @@ async fn recover_one(state: &AppState) -> Result<bool, AppError> {
         } else {
             "image_task_interrupted"
         };
-        sqlx::query("UPDATE image_tasks SET status=$2,error=$3,http_status=502,payload=NULL,client_ip=NULL,storage_budget=$4,completed_at=now(),updated_at=now(),billing_pending=true,lease_id=NULL,lease_until=NULL WHERE id=$1")
-            .bind(task.id).bind(status).bind(json!({"code":"upstream_error","param":param}))
-            .bind(store::TASK_OVERHEAD_BYTES)
-            .execute(&mut *tx).await.map_err(okapi_store::StoreError::from)?;
+        store::terminate_expired_task(
+            &mut tx,
+            task.id,
+            status,
+            &json!({"code": "upstream_error", "param": param}),
+        )
+        .await?;
     }
     tx.commit().await.map_err(okapi_store::StoreError::from)?;
     Ok(true)
@@ -167,21 +161,19 @@ async fn settle_one(state: &AppState, id: Option<Uuid>) -> Result<bool, AppError
         .begin()
         .await
         .map_err(okapi_store::StoreError::from)?;
-    let task:Option<store::Task>=sqlx::query_as("SELECT id,user_id,api_key_id,kind,model_name,status,lease_id,reservation_id,lease_until,attempts,cancel_requested,result,error,http_status,billing_pending,created_at,completed_at,expires_at FROM image_tasks WHERE billing_pending AND ($1::uuid IS NULL OR id=$1) ORDER BY updated_at FOR UPDATE SKIP LOCKED LIMIT 1")
-        .bind(id).fetch_optional(&mut *tx).await.map_err(okapi_store::StoreError::from)?;
-    let Some(task) = task else {
+    let Some(task) = store::lock_billing_pending_task(&mut tx, id).await? else {
         return Ok(false);
     };
     if task.status == "completed" {
         okapi_store::history::read_lock(&mut tx).await?;
-        let amount:i64=sqlx::query_scalar("SELECT amount_micro FROM billing_financial_records WHERE request_id=$1 AND status=20 ORDER BY created_at DESC LIMIT 1")
-            .bind(task.reservation_id.ok_or_else(AppError::internal)?).fetch_one(&mut *tx).await.map_err(okapi_store::StoreError::from)?;
+        let reservation_id = task.reservation_id.ok_or_else(AppError::internal)?;
+        let amount = store::settled_amount_micro(&mut tx, reservation_id).await?;
         state
             .ledger
             .commit(
                 task.user_id,
                 task.api_key_id,
-                task.reservation_id.ok_or_else(AppError::internal)?,
+                reservation_id,
                 Money::from_micros(amount),
             )
             .await?;
@@ -197,11 +189,7 @@ async fn settle_one(state: &AppState, id: Option<Uuid>) -> Result<bool, AppError
     } else {
         return Err(AppError::internal().with_param("image_task_invalid_settlement"));
     }
-    sqlx::query("UPDATE image_tasks SET billing_pending=false,updated_at=now() WHERE id=$1")
-        .bind(task.id)
-        .execute(&mut *tx)
-        .await
-        .map_err(okapi_store::StoreError::from)?;
+    store::clear_billing_pending(&mut tx, task.id).await?;
     tx.commit().await.map_err(okapi_store::StoreError::from)?;
     Ok(true)
 }

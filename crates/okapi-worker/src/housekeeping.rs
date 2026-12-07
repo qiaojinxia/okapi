@@ -1,6 +1,7 @@
 //! 例行维护：分区建删、余额到期、订阅滚窗、渠道 key 冷却恢复。
 use super::SUBSCRIPTION_BATCH;
 use okapi_ledger::BalanceLedger;
+use okapi_store::housekeeping as store;
 use sqlx::PgPool;
 
 /// 提前创建下月分区（本月数据走当月/DEFAULT 分区；未来行仅来自时钟漂移，忽略）。
@@ -8,32 +9,7 @@ pub async fn ensure_next_month_partitions(
     pg: &PgPool,
     now: chrono::DateTime<chrono::Utc>,
 ) -> anyhow::Result<Vec<String>> {
-    use chrono::Datelike;
-    let (y, m) = (now.year(), now.month());
-    let (ny, nm) = if m == 12 { (y + 1, 1) } else { (y, m + 1) };
-    let (ey, em) = if nm == 12 { (ny + 1, 1) } else { (ny, nm + 1) };
-
-    let mut created = Vec::new();
-    for table in ["billing_records", "billing_events", "audit_logs"] {
-        let name = format!("{table}_y{ny}m{nm:02}");
-        let exists = sqlx::query_scalar!(
-            r#"SELECT EXISTS(SELECT 1 FROM pg_class WHERE relname = $1) AS "exists!""#,
-            name
-        )
-        .fetch_one(pg)
-        .await?;
-        if exists {
-            continue;
-        }
-        // DDL 无法参数化；标识符与日期均为内部生成（无注入面），显式声明 SqlSafe
-        let ddl = format!(
-            "CREATE TABLE IF NOT EXISTS {name} PARTITION OF {table} \
-             FOR VALUES FROM ('{ny}-{nm:02}-01 00:00:00+00') TO ('{ey}-{em:02}-01 00:00:00+00')"
-        );
-        sqlx::query(sqlx::AssertSqlSafe(ddl)).execute(pg).await?;
-        created.push(name);
-    }
-    Ok(created)
+    Ok(store::ensure_next_month_partitions(pg, now).await?)
 }
 
 /// 已过期清零的用户余额。
@@ -54,7 +30,7 @@ pub async fn expire_balances(
     let mut expired = Vec::new();
     let mut cursor = 0i64;
     loop {
-        let user_ids = sqlx::query_scalar!("SELECT id FROM users WHERE balance_expires_at IS NOT NULL AND balance_expires_at < $1 AND deleted_at IS NULL AND id>$2 ORDER BY id LIMIT 1000",now,cursor).fetch_all(pg).await?;
+        let user_ids = store::list_expired_balance_user_ids(pg, now, cursor, 1000).await?;
         if user_ids.is_empty() {
             break;
         }
@@ -114,11 +90,8 @@ pub async fn drop_expired_partitions(
 pub async fn load_conversation_archive_policy(
     pg: &PgPool,
 ) -> anyhow::Result<okapi_kernel::policies::ConversationArchivePolicy> {
-    let raw: Option<serde_json::Value> =
-        sqlx::query_scalar("SELECT value FROM settings WHERE key = $1")
-            .bind(okapi_kernel::policies::CONVERSATION_ARCHIVE_SETTING)
-            .fetch_optional(pg)
-            .await?;
+    let raw =
+        store::load_setting(pg, okapi_kernel::policies::CONVERSATION_ARCHIVE_SETTING).await?;
     Ok(okapi_kernel::policies::ConversationArchivePolicy::from_setting(raw.as_ref()))
 }
 
@@ -140,16 +113,5 @@ pub async fn prune_conversation_archives(
 /// cooling 恢复保留连续失败计数（半开）：恢复后很快再失败才能逐轮翻倍退避，
 /// 下一次成功会把它清零（`channels::clear_key_failures`）；限流 / 配额冷却与 5xx 无关，照旧清零。
 pub async fn recover_cooled_keys(pg: &PgPool) -> anyhow::Result<u64> {
-    let result = sqlx::query(
-        r"
-        UPDATE channel_keys
-        SET status = 1,
-            failed_count = CASE WHEN status = 2 THEN failed_count ELSE 0 END,
-            updated_at = now()
-        WHERE status IN (2, 3, 4) AND cooldown_until IS NOT NULL AND cooldown_until < now()
-        ",
-    )
-    .execute(pg)
-    .await?;
-    Ok(result.rows_affected())
+    Ok(store::recover_cooled_keys(pg).await?)
 }

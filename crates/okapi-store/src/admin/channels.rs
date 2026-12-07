@@ -816,3 +816,51 @@ pub async fn write_key_credential(
 
 /// `channel_keys.credential_kind`：1 = OAuth, including manually imported access tokens.
 pub const CREDENTIAL_KIND_OAUTH: i16 = 1;
+
+/// 渠道只读元信息快照（协议、上游基址、高级设置），供管理面更新校验、用量策略与凭证轮换共用。
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct ChannelMeta {
+    pub provider: String,
+    pub api_base: Option<String>,
+    pub settings: serde_json::Value,
+}
+
+/// 读取单条未删除渠道的协议、上游地址与 settings；不存在或已软删时返回 `None`。
+pub async fn channel_meta(pool: &PgPool, channel_id: i64) -> Result<Option<ChannelMeta>, StoreError> {
+    let row = sqlx::query_as::<_, ChannelMeta>(
+        "SELECT provider, api_base, COALESCE(settings, '{}'::jsonb) AS settings \
+         FROM channels WHERE id = $1 AND deleted_at IS NULL",
+    )
+    .bind(channel_id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row)
+}
+
+/// 批量检查渠道池编码集合中哪些存在于 `channel_pools`。
+pub async fn existing_pool_codes(
+    pool: &PgPool,
+    codes: &[String],
+) -> Result<Vec<String>, StoreError> {
+    if codes.is_empty() {
+        return Ok(Vec::new());
+    }
+    let known = sqlx::query_scalar::<_, String>(
+        "SELECT pool_code FROM channel_pools WHERE pool_code = ANY($1)",
+    )
+    .bind(codes)
+    .fetch_all(pool)
+    .await?;
+    Ok(known)
+}
+
+/// 按 ID 升序列出渠道下的全部 key ID。
+pub async fn channel_key_ids(pool: &PgPool, channel_id: i64) -> Result<Vec<i64>, StoreError> {
+    let ids = sqlx::query_scalar::<_, i64>(
+        "SELECT id FROM channel_keys WHERE channel_id = $1 ORDER BY id",
+    )
+    .bind(channel_id)
+    .fetch_all(pool)
+    .await?;
+    Ok(ids)
+}
