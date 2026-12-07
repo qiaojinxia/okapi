@@ -132,6 +132,7 @@ export function AutocompleteInput({
       <input
         {...props}
         ref={input}
+        title={props.title ?? props.placeholder}
         value={displayValue ?? value}
         disabled={disabled}
         readOnly={readOnly}
@@ -142,7 +143,13 @@ export function AutocompleteInput({
         aria-activedescendant={expanded && activeIndex >= 0 ? `${listId}-${activeIndex}` : undefined}
         aria-describedby={[props['aria-describedby'], expanded ? hintId : undefined].filter(Boolean).join(' ') || undefined}
         autoComplete="off"
-        className={cn(inputClass, 'h-9 w-full px-3', search && 'pr-11 pl-8 md:pr-9', inputClassName)}
+        className={cn(
+          inputClass,
+          'h-9 w-full px-3',
+          search && 'pl-8',
+          search && value && !disabled && !readOnly && 'pr-11 md:pr-9',
+          inputClassName,
+        )}
         onChange={(event) => {
           onChange(event.target.value)
           setFilterOnInput(true)

@@ -116,7 +116,7 @@ export function LogsPage() {
       <Switch checked={draft.errorsOnly} onChange={(errorsOnly) => commit({ ...draft, errorsOnly })} label={t('logs:errorsOnly')} />
       <div className="ml-auto flex max-w-full flex-wrap items-center gap-2">
         {(applied.requestId || applied.keyId) && <Button size="sm" variant="ghost" onClick={() => commit({ ...applied, requestId: '', keyId: '' })}>{t('logs:clearLookup')}</Button>}
-        <Button size="sm" className="h-11 md:h-9" disabled={!valid} onClick={() => commit(draft)}><Search className="h-3.5 w-3.5" />{t('common:search')}</Button>
+        <Button className="h-11 px-3.5 md:h-9" disabled={!valid} onClick={() => commit(draft)}><Search className="size-4" />{t('common:search')}</Button>
       </div>
       {!valid && <p id="log-lookup-error" role="alert" className="basis-full text-xs text-destructive">{t('logs:invalidLookup')}</p>}
     </section>

@@ -462,12 +462,12 @@ export function AuditPage() {
                 onChange={(e) => setDraft((d) => ({ ...d, trace_id: e.target.value }))}
                 onKeyDown={(e) => { if (e.key === 'Enter') submit(draft) }}
               />
-              <Button size="sm" className="h-11 md:h-9" onClick={() => submit(draft)}>
+              <Button className="h-11 px-3.5 md:h-9" onClick={() => submit(draft)}>
                 {t('common:search')}
               </Button>
               {hasAnyFilter && (
-                <Button size="sm" variant="ghost" className="h-11 md:h-9" onClick={resetAll} title={t('admin:auditResetFilters')}>
-                  <RotateCcw className="mr-1 h-3.5 w-3.5" />
+                <Button variant="ghost" className="h-11 px-3 md:h-9" onClick={resetAll} title={t('admin:auditResetFilters')}>
+                  <RotateCcw className="size-4" />
                   {t('admin:auditResetFilters')}
                 </Button>
               )}

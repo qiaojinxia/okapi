@@ -123,7 +123,7 @@ export function FilterBar({ search, scope, trailing }: {
               aria-label={dimLabel[dim]} value={value} onChange={changeValue} onSubmit={add}
               onBlur={() => setBlurred(true)} className="min-w-36 flex-1 sm:max-w-80"
               aria-invalid={showError || undefined} aria-describedby={showError ? `${inputId}-error` : undefined} />}
-            <Button type="submit" size="sm" variant="outline" className="min-h-9 shrink-0 max-sm:w-full" disabled={value.trim() === '' || numericInvalid}>
+            <Button type="submit" variant="outline" className="h-9 shrink-0 px-3 max-sm:w-full" disabled={value.trim() === '' || numericInvalid}>
               {t('analytics:addFilter')}
             </Button>
           </form>

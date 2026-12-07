@@ -1533,7 +1533,7 @@ export default {
   keySearchHint: '令牌名 / 用户名',
   userFilterLabel: '所属用户',
   userFilterSelected: '已选择 {{name}} · ID {{id}}',
-  userSearchPlaceholder: '搜索用户名、邮箱，或输入用户 ID',
+  userSearchPlaceholder: '用户名 / 邮箱 / ID',
   userSearchHelp: '选择匹配的用户，也可直接输入正整数 ID。',
   userSearchEmpty: '没有匹配的用户，请换个名称、邮箱，或直接输入 ID。',
   userSearchMore: '匹配用户较多，请继续输入用户名或邮箱以缩小范围。',

@@ -108,17 +108,17 @@ export function AdminConversationsTab() {
           }}
           options={HOURS_OPTIONS.map((o) => ({ value: o.value, label: t(o.key) }))}
         />
-        <Button size="sm" onClick={applyFilter}>
-          <Search className="h-3.5 w-3.5" />
+        <Button className="h-11 px-3.5 md:h-9" onClick={applyFilter}>
+          <Search className="size-4" />
           {t('common:search')}
         </Button>
         <Button
-          size="sm"
           variant="outline"
+          className="h-11 px-3 md:h-9"
           loading={query.isFetching}
           onClick={() => void query.refetch()}
         >
-          {!query.isFetching && <RotateCw className="h-3.5 w-3.5" />}
+          {!query.isFetching && <RotateCw className="size-4" />}
           {t('common:refresh')}
         </Button>
         {query.data !== undefined && (

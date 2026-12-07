@@ -244,6 +244,14 @@ test('管理端日志的自定义时间：点开才见输入，Esc 退回原来�
   await expect(panel).toHaveCount(0)
   await expect(page).toHaveURL(/from=/)
   await expect(range.locator('button[aria-haspopup=dialog]')).toContainText('2026-09-10 08:00')
+  // 月历与精确时间输入双向联动：点月历自动填入起止时间
+  await range.locator('button[aria-haspopup=dialog]').click()
+  await settled(panel)
+  await panel.locator('[data-date="2026-09-08"]').click()
+  await expect(page.locator('#logs-from')).toHaveValue('2026-09-08T00:00')
+  await expect(page.locator('#logs-to')).toHaveValue('')
+  await panel.locator('[data-date="2026-09-10"]').click()
+  await expect(page.locator('#logs-to')).toHaveValue('2026-09-10T23:59')
 })
 
 test('分析页的起止日期是弹出框字段：确定只写进草稿，不会把外层高级筛选表单一起提交', async ({ page }) => {

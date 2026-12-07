@@ -63,8 +63,8 @@ export function AnalysisControls({ value, onApply, today, className }: { value: 
   const apply = (next: AnalyticsSearch) => { onApply(next); setOpen(false) }
   return <>
     <section data-slot="analysis-filter-summary" aria-label={t('analysis:advanced')} className={cn('flex min-h-9 min-w-0 max-w-full flex-wrap items-center gap-2', className)}>
-      <Button variant="outline" size="sm" aria-haspopup="dialog" aria-expanded={open} title={t('analysis:advancedHint')} onClick={() => setOpen(true)} className="min-h-11 shrink-0 md:min-h-9">
-        <SlidersHorizontal aria-hidden className="h-3.5 w-3.5 text-muted-foreground" />
+      <Button variant="outline" aria-haspopup="dialog" aria-expanded={open} title={t('analysis:advancedHint')} onClick={() => setOpen(true)} className="h-11 shrink-0 px-3 md:h-9">
+        <SlidersHorizontal aria-hidden className="size-4 text-muted-foreground" />
         <span>{t('analysis:advanced')}</span>
         {active.length > 0 && <span className="rounded-full bg-primary/12 px-1.5 text-[11px] leading-[18px] font-medium text-primary tabular-nums" aria-label={t('analysis:active', { n: active.length })}>{active.length}</span>}
       </Button>

@@ -194,7 +194,21 @@ export function DateRangePicker({ today, value, onApply, onClear, align, classNa
   )
 }
 
-/// 自定义精确时间区间（如全站日志、审计日志）：同款 `DateTrigger` + `Popover` + 底部固定操作栏，
+/// 提取 `YYYY-MM-DD` 日期部分（供精确时间选择器与月历联动）。
+function extractDay(value: string): string {
+  const match = /^(\d{4}-\d{2}-\d{2})/.exec(value.trim())
+  return match ? match[1] : ''
+}
+
+function localToday(): string {
+  const now = new Date()
+  const y = now.getFullYear()
+  const m = String(now.getMonth() + 1).padStart(2, '0')
+  const d = String(now.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+
+/// 自定义精确时间区间（如全站日志、审计日志）：同款 `DateTrigger` + `Popover` + 月历联动 + 底部固定操作栏，
 /// 每次打开以当前已生效起止为草稿，Esc / 点外面 / 取消自动丢弃未提交输入。
 export function DateTimeRangePicker({
   value,
@@ -234,12 +248,28 @@ export function DateTimeRangePicker({
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const [draft, setDraft] = useState<DateTimeRange>(value)
+  const [phase, setPhase] = useState<'start' | 'end'>('start')
   const active = value.from !== ''
   const change = (next: boolean) => {
-    if (next) setDraft({ from: value.from, to: value.to })
+    if (next) {
+      setDraft({ from: value.from, to: value.to })
+      setPhase('start')
+    }
     setOpen(next)
   }
   const valid = isValid(draft)
+  const today = localToday()
+  const fromDay = extractDay(draft.from)
+  const toDay = extractDay(draft.to)
+  const pickDay = (day: string) => {
+    if (phase === 'end' && isDay(fromDay) && day >= fromDay) {
+      setDraft((prev) => ({ ...prev, to: `${day}T23:59` }))
+      setPhase('start')
+    } else {
+      setDraft({ from: `${day}T00:00`, to: '' })
+      setPhase('end')
+    }
+  }
   const triggerText = active
     ? `${formatDateTimeLabel(value.from)} — ${value.to ? formatDateTimeLabel(value.to) : untilNowLabel}`
     : label
@@ -266,7 +296,7 @@ export function DateTimeRangePicker({
         }
         return (
           <form
-            className="flex w-[min(35rem,calc(100vw-1rem))] flex-col"
+            className="flex w-[min(34rem,calc(100vw-1rem))] flex-col"
             onSubmit={(event) => {
               event.preventDefault()
               submit()
@@ -279,10 +309,13 @@ export function DateTimeRangePicker({
                     id={fromId}
                     type="datetime-local"
                     step={step}
-                    className="h-11 min-w-0 w-full font-mono text-sm tabular-nums md:h-9 md:text-xs"
+                    className="h-11 min-w-0 w-full px-2.5 text-sm tabular-nums md:h-9 md:text-xs dark:[color-scheme:dark] [&::-webkit-calendar-picker-indicator]:hidden"
                     aria-label={fromLabel}
                     value={draft.from}
-                    onChange={(event) => setDraft((prev) => ({ ...prev, from: event.target.value }))}
+                    onChange={(event) => {
+                      setDraft((prev) => ({ ...prev, from: event.target.value }))
+                      setPhase('start')
+                    }}
                     onKeyDown={onKeyDown}
                   />
                 </Field>
@@ -291,13 +324,19 @@ export function DateTimeRangePicker({
                     id={toId}
                     type="datetime-local"
                     step={step}
-                    className="h-11 min-w-0 w-full font-mono text-sm tabular-nums md:h-9 md:text-xs"
+                    className="h-11 min-w-0 w-full px-2.5 text-sm tabular-nums md:h-9 md:text-xs dark:[color-scheme:dark] [&::-webkit-calendar-picker-indicator]:hidden"
                     aria-label={toLabel}
                     value={draft.to}
-                    onChange={(event) => setDraft((prev) => ({ ...prev, to: event.target.value }))}
+                    onChange={(event) => {
+                      setDraft((prev) => ({ ...prev, to: event.target.value }))
+                      setPhase('start')
+                    }}
                     onKeyDown={onKeyDown}
                   />
                 </Field>
+              </div>
+              <div className="rounded-lg border border-border/70 bg-muted/20 p-2.5">
+                <Calendar today={today} mode="range" start={fromDay} end={toDay} onPick={pickDay} className="mx-auto w-full max-w-[19rem]" />
               </div>
               <p className="text-xs leading-5 text-muted-foreground">{hint}</p>
               {(draft.from || draft.to) && !valid && (

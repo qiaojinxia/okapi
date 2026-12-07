@@ -1616,7 +1616,7 @@ export default {
   keySearchHint: 'Key name / username',
   userFilterLabel: 'Owner',
   userFilterSelected: 'Selected {{name}} · ID {{id}}',
-  userSearchPlaceholder: 'Search username, email, or enter user ID',
+  userSearchPlaceholder: 'Username, email, or ID',
   userSearchHelp: 'Choose a matching user, or enter a positive integer ID.',
   userSearchEmpty: 'No matching users. Try another name, email, or enter an ID.',
   userSearchMore: 'More users match. Keep typing a username or email to narrow the results.',

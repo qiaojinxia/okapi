@@ -119,10 +119,10 @@ export function FilterBar({
           open={open}
           onOpenChange={setOpen}
           label={t('admin:logsMoreFilters')}
-          className="w-[min(44rem,calc(100vw-1rem))] p-4"
+          className="w-[min(46rem,calc(100vw-1rem))] p-4"
           trigger={
-            <Button type="button" size="sm" variant="outline" className="min-h-11 md:min-h-9">
-              <SlidersHorizontal aria-hidden className="h-3.5 w-3.5 text-muted-foreground" /><span>{t('admin:logsMoreFilters')}</span>
+            <Button type="button" variant="outline" className="h-11 px-3 md:h-9">
+              <SlidersHorizontal aria-hidden className="size-4 text-muted-foreground" /><span>{t('admin:logsMoreFilters')}</span>
               {/* 计数只是视觉提示（生效的条件在下面的标签里逐条念得到），不进按钮的可访问名称 */}
               {advancedCount > 0 && <span aria-hidden data-slot="filter-count" className="rounded-full bg-primary/12 px-1.5 text-[11px] leading-[18px] font-medium text-primary tabular-nums">{advancedCount}</span>}
             </Button>
@@ -146,7 +146,7 @@ export function FilterBar({
                   {text('request_id', 'uuid', 'sm:col-span-2')}
                   {text('group')}
                   {text('upstream_request_id', undefined, 'sm:col-span-2')}
-                  {text('client_type', 'claude-code / codex-cli / zcode')}
+                  {text('client_type', 'claude-code / codex')}
                   <Field label={label.log_type} htmlFor="lf-log_type">
                     <Select id="lf-log_type" className="w-full" value={draft.log_type} onChange={(log_type) => onChange({ ...draft, log_type })}
                       placeholder={t('common:all')} options={[1, 2, 3, 4, 5, 6, 7].map(type => ({ value: String(type), label: t(`logs:logType_${type}`) }))} />
@@ -163,8 +163,8 @@ export function FilterBar({
             )
           }}
         </Popover>
-          <Button type="submit" size="sm" className="min-h-11 md:min-h-9" disabled={invalid}>
-            <Search className="h-3.5 w-3.5" />
+          <Button type="submit" className="h-11 px-3.5 md:h-9" disabled={invalid}>
+            <Search className="size-4" />
             {t('common:search')}
           </Button>
           {active > 0 && (
