@@ -295,7 +295,7 @@ export function BreakdownView({ tabs, search }: { tabs?: React.ReactNode; search
             <ChevronDown aria-hidden className="pointer-events-none h-3.5 w-3.5 opacity-70" />
             <select
               aria-label={t('analytics:breakdownBy')}
-              className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+              className="absolute inset-0 h-full w-full cursor-pointer text-base opacity-0 md:text-sm"
               value={by}
               onChange={(e) => setBy(e.target.value as BreakdownDim)}
             >

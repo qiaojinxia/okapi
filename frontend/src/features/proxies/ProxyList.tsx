@@ -64,7 +64,7 @@ function TrafficCell({ row }: { row: { up_bytes: number; down_bytes: number } | 
 }
 
 export function ProxyList() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const queryClient = useQueryClient()
   const { confirm, dialog } = useConfirm()
   const [drawer, setDrawer] = useState<{ proxy?: ProxyRow } | null>(null)
@@ -188,7 +188,7 @@ export function ProxyList() {
                               title={t('admin:proxyExitChangedTip', {
                                 previous: p.previous_exit_ip ?? '—',
                                 current: p.exit_ip ?? '—',
-                                at: p.exit_ip_changed_at ? new Date(p.exit_ip_changed_at).toLocaleString() : '',
+                                at: p.exit_ip_changed_at ? new Date(p.exit_ip_changed_at).toLocaleString(i18n.language) : '',
                               })}
                             >
                               {t('admin:proxyExitChanged')}
@@ -202,7 +202,7 @@ export function ProxyList() {
                         )}
                         <span
                           className="text-[11px] text-muted-foreground tabular-nums"
-                          title={new Date(p.checked_at).toLocaleString()}
+                          title={new Date(p.checked_at).toLocaleString(i18n.language)}
                         >
                           {p.latency_ms !== null ? `${p.latency_ms} ms · ` : ''}
                           {dayjs(p.checked_at).format('MM-DD HH:mm')}

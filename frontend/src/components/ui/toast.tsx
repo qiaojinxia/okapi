@@ -44,7 +44,7 @@ function push(input: ToastInput): number {
     tone,
     title: input.title,
     description: input.description,
-    // 错误多停 2s：读错误码比读"已保存"慢
+    // 错误多停 2s 且悬停/键盘聚焦均暂停（WCAG 2.2.1）；移开/失焦后自动收起，避免长期遮挡右下角抽屉页脚按钮
     duration: input.duration ?? (tone === 'error' ? 6_000 : 3_600),
   }
   items = [
@@ -92,11 +92,11 @@ export function Toaster() {
       listeners.delete(setList)
     }
   }, [])
-  if (list.length === 0) return null
   return (
     <div
       className="pointer-events-none fixed inset-x-0 bottom-0 z-[70] flex flex-col items-center gap-2 p-4 sm:items-end sm:p-6"
       aria-live="polite"
+      aria-relevant="additions text"
     >
       {list.map((t) => (
         <ToastCard key={t.id} item={t} />
@@ -109,7 +109,7 @@ function ToastCard({ item }: { item: ToastItem }) {
   const { t } = useTranslation()
   const [paused, setPaused] = useState(false)
   const Icon = TONE[item.tone].icon
-  // 悬停暂停计时：正要读错误详情时消息滑走是最恼人的交互。只对要读的消息暂停（错误、警告、
+  // 悬停或键盘聚焦暂停计时：正要读错误详情时消息滑走是最恼人的交互。只对要读的消息暂停（错误、警告、
   // 带说明的）：一句话的成功提示盖在右下角按钮上时，鼠标移过去点按钮就是悬停，暂停会让它一直挡着。
   const pausable = item.tone === 'error' || item.tone === 'warning' || item.description !== undefined
 
@@ -124,13 +124,15 @@ function ToastCard({ item }: { item: ToastItem }) {
       role={item.tone === 'error' ? 'alert' : 'status'}
       onMouseEnter={pausable ? () => setPaused(true) : undefined}
       onMouseLeave={pausable ? () => setPaused(false) : undefined}
+      onFocus={pausable ? () => setPaused(true) : undefined}
+      onBlur={pausable ? () => setPaused(false) : undefined}
       className={cn(
         'pointer-events-auto flex w-full max-w-sm items-start gap-3 rounded-xl border bg-popover/95 p-3.5 pr-2.5 text-sm shadow-popover backdrop-blur-md',
         TONE[item.tone].border,
         'animate-toast-in',
       )}
     >
-      <Icon className={cn('mt-0.5 h-4 w-4 shrink-0', TONE[item.tone].cls)} />
+      <Icon aria-hidden className={cn('mt-0.5 h-4 w-4 shrink-0', TONE[item.tone].cls)} />
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="font-medium leading-5 break-words">{item.title}</span>
         {item.description !== undefined && (
@@ -142,10 +144,10 @@ function ToastCard({ item }: { item: ToastItem }) {
       <button
         type="button"
         aria-label={t('common:close')}
-        className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+        className="rounded-md p-1 text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary/40"
         onClick={() => dismissToast(item.id)}
       >
-        <X className="h-3.5 w-3.5" />
+        <X aria-hidden className="h-3.5 w-3.5" />
       </button>
     </div>
   )

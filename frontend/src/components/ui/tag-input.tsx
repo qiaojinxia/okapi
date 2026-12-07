@@ -92,18 +92,18 @@ export function TagInput({ value, onChange, placeholder, id, className, suggesti
   return (
     <div ref={root} className={cn('flex min-w-0 flex-col gap-1.5', className)}>
       {suggestions ? (
-        <AutocompleteInput {...inputProps} inputClassName="h-11 font-mono text-xs md:h-9"
+        <AutocompleteInput {...inputProps} inputClassName="h-11 font-mono text-base md:h-9 md:text-xs"
           onChange={setDraft} onChoose={commit}
           options={suggestions.map((item) => typeof item === 'string' ? { value: item } : item).filter((item) => !value.includes(item.value))}
         />
-      ) : <Input {...inputProps} className="h-11 font-mono text-xs md:h-9" onChange={(e) => setDraft(e.target.value)} />}
+      ) : <Input {...inputProps} className="h-11 font-mono text-base md:h-9 md:text-xs" onChange={(e) => setDraft(e.target.value)} />}
       {/* 草稿先占据与确认后相同的位置；失焦确认只改变状态，不移动保存等后续操作。 */}
       {displayed.length > 0 && <>
         <p id={summaryId} role="status" className="truncate text-xs leading-5 text-muted-foreground">
           {t('common:tagsAdded', { count: selected.length })}
           {pending.length > 0 && <span className="text-primary">{' · '}{t('common:tagsPending', { count: pending.length })}</span>}
         </p>
-        <div ref={list} role="group" aria-label={t('common:tagKeyboardHint')} className="flex max-h-36 flex-wrap items-center gap-1.5 overflow-y-auto">
+        <div ref={list} role="group" aria-label={t('common:tagKeyboardHint')} className="flex max-h-36 flex-wrap items-center gap-1.5 overflow-y-auto overscroll-contain">
           {displayed.map((tag) => {
             const isPending = !value.includes(tag)
             return (

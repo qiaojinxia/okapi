@@ -147,9 +147,14 @@ export function Shell({ nav: rawNav, workspace, children, fitViewport = false, o
     .flatMap((g) => g.items)
     .filter((i) => activePath === i.to || activePath.startsWith(`${i.to}/`))
     .sort((a, b) => b.to.length - a.to.length)[0]
+  const pageTitle = activePath === '/portal/profile' ? t('profile:title') : current?.label ?? ''
+
+  useEffect(() => {
+    document.title = pageTitle ? `${pageTitle} · Okapi` : 'Okapi'
+  }, [pageTitle])
 
   return (
-    <div className={cn('flex min-h-screen bg-background', fitViewport && 'h-dvh')}>
+    <div className={cn('flex min-h-dvh bg-background', fitViewport && 'h-dvh')}>
       <a
         href="#main-content"
         className="sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:w-auto focus:rounded-md focus:bg-primary focus:p-3 focus:text-primary-foreground focus:not-sr-only"
@@ -182,8 +187,8 @@ export function Shell({ nav: rawNav, workspace, children, fitViewport = false, o
         }}
         className={cn(
           'fixed inset-y-0 left-0 z-30 flex shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground',
-          'transition-[transform,width] duration-200 ease-out md:sticky md:top-0 md:h-screen md:translate-x-0',
-          rail ? 'w-[68px]' : 'w-72 max-w-[calc(100vw-3rem)] md:w-64',
+          'transition-[transform,width] duration-200 ease-out md:sticky md:top-0 md:h-dvh md:translate-x-0',
+          rail ? 'w-[68px]' : 'w-72 max-w-[calc(100vw-3rem)] md:w-[min(16rem,280px)]',
           open ? 'translate-x-0 shadow-drawer' : '-translate-x-full',
         )}
       >
@@ -231,7 +236,7 @@ export function Shell({ nav: rawNav, workspace, children, fitViewport = false, o
 
       <div className="flex min-w-0 flex-1 flex-col" inert={mobileOpen}>
         <TopBar
-          title={activePath === '/portal/profile' ? t('profile:title') : current?.label ?? ''}
+          title={pageTitle}
           navOpen={mobileOpen}
           navigating={navigating}
           onOpenNav={() => setOpen(true)}
@@ -330,7 +335,7 @@ function TopBar({ title, navOpen, navigating, onOpenNav, collapsed, onToggleNav,
   const check = (on: boolean) => (on ? '✓' : undefined)
 
   return (
-    <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center gap-2 border-b border-border bg-background/85 px-4 backdrop-blur-md sm:px-6 lg:px-8">
+    <header className="sticky top-0 z-20 flex min-h-14 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border bg-background/85 px-4 py-1 backdrop-blur-md sm:px-6 lg:px-8">
       {navigating && (
         <span aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] overflow-hidden">
           <span className="block h-full w-1/2 rounded-full bg-primary/65 animate-nav-progress" />
@@ -361,7 +366,7 @@ function TopBar({ title, navOpen, navigating, onOpenNav, collapsed, onToggleNav,
       <p key={title} className="min-w-0 flex-1 truncate text-sm font-semibold animate-fade-in">{title}</p>
 
       {me.data && (
-        <div className="hidden items-center gap-1.5 sm:flex">
+        <div className="hidden min-w-0 flex-wrap items-center gap-1.5 sm:flex">
           <Link to="/portal/topup" className="inline-flex rounded-full outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
             <Badge variant="outline" className="h-7 gap-1.5 bg-card px-2.5 font-medium shadow-xs tabular-nums transition-colors hover:border-primary/40">
               <span className="font-normal text-muted-foreground">{t('common:balance')}</span>{' '}

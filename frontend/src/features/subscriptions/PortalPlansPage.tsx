@@ -475,7 +475,7 @@ function PlanCard({
       : t(`portal:planPerPeriod_${plan.period}`, { amount: formatMoney(plan.quota_micro, locale) })
 
   return (
-    <Card className={cn('flex flex-col', isCurrent && 'border-primary/50 ring-1 ring-primary/20')}>
+    <Card className={cn('flex min-w-0 flex-col', isCurrent && 'border-primary/50 ring-1 ring-primary/20')}>
       <CardHeader>
         <div className="flex items-start justify-between gap-2">
           <CardTitle>{plan.display_name}</CardTitle>

@@ -386,7 +386,7 @@ function Workspace({ userId, group }: { userId: number | undefined; group: strin
             )}
 
             <form
-              className="rounded-2xl border border-border bg-background/60 shadow-card transition-colors focus-within:border-foreground/25 focus-within:bg-card"
+              className="rounded-2xl border border-input bg-background/60 shadow-card transition-[border-color,background-color,box-shadow] focus-within:border-primary focus-within:bg-card focus-within:ring-2 focus-within:ring-primary/25"
               onSubmit={(e) => {
                 e.preventDefault()
                 submit()
@@ -395,7 +395,7 @@ function Workspace({ userId, group }: { userId: number | undefined; group: strin
               <textarea
                 id={ids.input}
                 rows={2}
-                className="block w-full resize-none bg-transparent px-4 pt-3 pb-1.5 font-sans text-sm leading-6 text-foreground outline-none placeholder:text-muted-foreground"
+                className="block w-full resize-none bg-transparent px-4 pt-3 pb-1.5 font-sans text-base leading-6 text-foreground outline-none placeholder:text-muted-foreground md:text-sm"
                 value={draft}
                 placeholder={t('portal:playgroundInputPlaceholder')}
                 aria-label={t('portal:playgroundInputPlaceholder')}

@@ -161,7 +161,7 @@ export function NavLink({ item, rail, pending = false, onClick }: { item: NavIte
         onClick={onClick}
         activeOptions={{ exact: true }}
         className={cn(
-          'relative flex min-h-11 w-full items-center gap-2.5 rounded-lg py-2 text-sm text-sidebar-foreground/85 transition-all duration-200 ease-out outline-none md:min-h-9',
+          'relative flex min-h-11 w-full items-center gap-2.5 rounded-lg py-2 text-sm text-sidebar-foreground/85 transition-[background-color,color] duration-200 ease-out outline-none md:min-h-9',
           'hover:bg-sidebar-accent/80 hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/50',
           rail ? 'justify-center px-0' : 'px-3',
           pending && ACTIVE_NAV_CLASS,

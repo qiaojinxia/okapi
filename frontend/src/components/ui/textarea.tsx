@@ -12,7 +12,7 @@ export function Textarea({ mono = true, className, ...props }: TextareaProps) {
     <textarea
       className={cn(
         inputClass,
-        mono ? 'w-full p-3 font-mono text-xs leading-5' : 'min-h-24 w-full px-3 py-2 leading-6',
+        mono ? 'w-full p-3 font-mono text-base leading-5 md:text-xs' : 'min-h-24 w-full px-3 py-2 leading-6',
         className,
       )}
       {...props}

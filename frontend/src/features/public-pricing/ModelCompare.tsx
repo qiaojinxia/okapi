@@ -21,8 +21,8 @@ export function CompareTray({ models, onRemove, onClear, onStart }: {
     className="fixed inset-x-0 bottom-0 z-30 border-t border-border bg-card/95 shadow-[0_-8px_24px_-14px_rgb(0_0_0/0.25)] backdrop-blur-md">
     <div className="mx-auto flex max-w-[1480px] flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 sm:px-8">
       <span className="text-sm font-medium tabular-nums">{t('catalog:compareTray', { n: models.length, max: MAX_COMPARE })}</span>
-      {/* 窄屏：第一行计数 + 操作，第二行芯片单行横滑，不再把托盘撑成三四行高 */}
-      <ul className="order-3 flex w-full min-w-0 gap-2 overflow-x-auto sm:order-none sm:w-auto sm:flex-1 sm:flex-wrap sm:overflow-visible">
+      {/* 保持 DOM 与视觉顺序一致，避免窄屏焦点回跳；窄屏芯片单行横滑 */}
+      <ul className="flex w-full min-w-0 gap-2 overflow-x-auto sm:w-auto sm:flex-1 sm:flex-wrap sm:overflow-visible">
         {models.map((model) => {
           const name = model.display_name || model.model
           return <li key={model.model} className="inline-flex max-w-56 shrink-0 items-center gap-1.5 rounded-lg border border-border bg-background py-1 pl-1.5 pr-1 text-xs">
@@ -33,8 +33,8 @@ export function CompareTray({ models, onRemove, onClear, onStart }: {
           </li>
         })}
       </ul>
-      {models.length < 2 && <span className="order-4 w-full text-xs text-muted-foreground sm:order-none sm:w-auto">{t('catalog:compareNeedTwo')}</span>}
-      <div className="order-2 ml-auto flex items-center gap-2 sm:order-none">
+      {models.length < 2 && <span className="w-full text-xs text-muted-foreground sm:w-auto">{t('catalog:compareNeedTwo')}</span>}
+      <div className="ml-auto flex items-center gap-2">
         <Button variant="ghost" size="sm" onClick={onClear}>{t('catalog:compareClear')}</Button>
         <Button size="sm" disabled={models.length < 2} onClick={onStart}><Scale className="h-3.5 w-3.5" />{t('catalog:compareStart')}</Button>
       </div>

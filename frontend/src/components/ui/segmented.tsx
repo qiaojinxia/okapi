@@ -93,7 +93,7 @@ export function Segmented<T extends string | number>({
             }}
             onClick={() => { if (!active) onChange(o.value) }}
             className={cn(
-              'inline-flex shrink-0 items-center justify-center gap-1.5 rounded-md font-medium whitespace-nowrap transition-all outline-none',
+              'inline-flex shrink-0 items-center justify-center gap-1.5 rounded-md font-medium whitespace-nowrap transition-[background-color,color,box-shadow] duration-150 outline-none',
               'focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/60 disabled:pointer-events-none disabled:opacity-50',
               size === 'sm' ? 'h-11 px-2.5 text-xs md:h-7' : size === 'field' ? 'h-11 px-3 text-sm md:h-7.5' : 'h-11 px-3 text-sm md:h-8',
               active

@@ -58,9 +58,16 @@ function initialLanguage(): Lang {
   return navigator.language.startsWith('zh') ? 'zh-CN' : 'en'
 }
 
+function syncDocumentLang(lang: string): void {
+  if (typeof document !== 'undefined') {
+    document.documentElement.lang = lang
+  }
+}
+
 /// 当前语言的通用语言包下载完才 resolve：调用方等它再挂 React，第一帧就不会露出原始键。
 export async function initI18n(): Promise<typeof i18n> {
   active = initialLanguage()
+  syncDocumentLang(active)
   await i18n.use(initReactI18next).init({
     resources: {},
     lng: active,
@@ -68,6 +75,7 @@ export async function initI18n(): Promise<typeof i18n> {
     defaultNS: 'common',
     interpolation: { escapeValue: false },
   })
+  i18n.on('languageChanged', syncDocumentLang)
   await ensurePacks(active)
   return i18n
 }

@@ -1,12 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Database, MessageSquareText, RotateCw, Search, Trash2 } from 'lucide-react'
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { useConfirm } from '@/components/ui/confirm'
 import { Drawer } from '@/components/ui/drawer'
 import { Input } from '@/components/ui/input'
+import { RowExpander } from '@/components/ui/row-expander'
 import { Segmented } from '@/components/ui/segmented'
 import { TableSkeleton } from '@/components/ui/skeleton'
 import { EmptyState, ErrorState } from '@/components/ui/state'
@@ -40,6 +41,7 @@ export function AdminConversationsTab() {
   const [hours, setHours] = useState('168')
   const [applied, setApplied] = useState({ search: '', model: '', hours: '168', offset: 0 })
   const [selected, setSelected] = useState<ArchiveSummary | null>(null)
+  const detailId = useId()
 
   const query = useQuery({
     queryKey: qk.adminConversationList(applied),
@@ -143,6 +145,7 @@ export function AdminConversationsTab() {
         <Table dense stickyHeader aria-label={t('admin:archiveTabLabel')}>
           <THead>
             <Tr>
+              <Th className="w-6" />
               <Th>{t('logs:time')}</Th>
               <Th>{t('admin:logsUser')}</Th>
               <Th>{t('pricing:model')}</Th>
@@ -155,8 +158,17 @@ export function AdminConversationsTab() {
               <Tr
                 key={r.request_id}
                 className="cursor-pointer"
+                selected={selected?.request_id === r.request_id}
                 onClick={() => setSelected(r)}
               >
+                <Td className="px-1">
+                  <RowExpander
+                    open={selected?.request_id === r.request_id}
+                    name={r.request_id}
+                    controls={detailId}
+                    onToggle={() => setSelected((cur) => (cur?.request_id === r.request_id ? null : r))}
+                  />
+                </Td>
                 <Td className="whitespace-nowrap font-mono text-xs text-muted-foreground">
                   {new Date(r.created_at).toLocaleString(i18n.language)}
                 </Td>
@@ -217,6 +229,7 @@ export function AdminConversationsTab() {
 
       {selected !== null && (
         <Drawer
+          id={detailId}
           open
           onClose={() => setSelected(null)}
           size="xl"

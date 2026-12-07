@@ -2,8 +2,9 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider, createRouter } from '@tanstack/react-router'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
+import { ErrorState } from '@/components/ui/state'
 import { registerAuthReset } from '@/lib/api'
-import { initI18n } from '@/lib/i18n'
+import { describeError, initI18n } from '@/lib/i18n'
 import { routeTree } from './routeTree.gen'
 import './index.css'
 
@@ -21,6 +22,21 @@ const queryClient = new QueryClient({
 
 registerAuthReset(() => { void queryClient.cancelQueries(); queryClient.clear() })
 
+function RouteErrorFallback({ error, reset }: { error: unknown; reset: () => void }) {
+  return (
+    <div className="mx-auto flex min-h-[50dvh] max-w-lg items-center justify-center p-6">
+      <ErrorState
+        message={describeError(error)}
+        onRetry={() => {
+          reset()
+          void router.invalidate()
+        }}
+        className="w-full"
+      />
+    </div>
+  )
+}
+
 // 悬停/聚焦导航项时零延迟预加载对应路由 JS chunk，开启滚动位置恢复，点击瞬间平滑出页
 const router = createRouter({
   routeTree,
@@ -28,6 +44,7 @@ const router = createRouter({
   defaultPreload: 'intent',
   defaultPreloadDelay: 0,
   defaultPreloadStaleTime: 60_000,
+  defaultErrorComponent: RouteErrorFallback,
 })
 
 declare module '@tanstack/react-router' {

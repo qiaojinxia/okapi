@@ -8,6 +8,7 @@ import { useModalFocus } from '@/hooks/use-modal-focus'
 import { cn } from '@/lib/utils'
 
 interface DrawerProps {
+  id?: string
   open: boolean
   onClose: () => void
   /// 表单存在未保存修改时置 true：点遮罩、按 Esc 或点右上角 × 前会弹出放弃确认。
@@ -42,6 +43,7 @@ const firstField = (root: HTMLElement) =>
 /// 打开即把焦点送进第一个可输入控件——建渠道的人手已经在键盘上了；焦点在层内循环，
 /// 关闭后还给打开它的那个按钮（`useModalFocus`）。
 export function Drawer({
+  id,
   open,
   onClose,
   dirty = false,
@@ -83,6 +85,7 @@ export function Drawer({
             onClick={requestClose}
           />
           <aside
+            id={id}
             ref={panel}
             role="dialog"
             aria-modal="true"

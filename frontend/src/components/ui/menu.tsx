@@ -160,7 +160,7 @@ export function Menu({ trigger, align = 'end', strategy = 'absolute', className,
             }}
             style={strategy === 'fixed' ? place : undefined}
             className={cn(
-              'z-50 flex min-w-48 flex-col gap-0.5 overflow-y-auto rounded-xl border border-border/85 bg-popover p-1.5 shadow-popover animate-zoom-in',
+              'z-50 flex min-w-48 flex-col gap-0.5 overflow-y-auto overscroll-contain rounded-xl border border-border/85 bg-popover p-1.5 shadow-popover animate-zoom-in',
               strategy === 'fixed' ? 'fixed' : cn('absolute top-full mt-1.5', align === 'end' ? 'right-0' : 'left-0'),
               strategy === 'fixed' && place.bottom !== undefined
                 ? align === 'end' ? 'origin-bottom-right' : 'origin-bottom-left'

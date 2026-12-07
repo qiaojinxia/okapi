@@ -1,11 +1,12 @@
 import { useQuery } from '@tanstack/react-query'
 import { MessageSquareText, RotateCw, Search } from 'lucide-react'
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Drawer } from '@/components/ui/drawer'
 import { Input } from '@/components/ui/input'
+import { RowExpander } from '@/components/ui/row-expander'
 import { TableSkeleton } from '@/components/ui/skeleton'
 import { EmptyState, ErrorState } from '@/components/ui/state'
 import { TBody, THead, Table, Td, Th, Tr } from '@/components/ui/table'
@@ -25,6 +26,7 @@ export function PortalConversationsTab({ scope, keyId }: { scope: 'key' | 'user'
   const [modelDraft, setModelDraft] = useState('')
   const [applied, setApplied] = useState({ search: '', model: '', offset: 0 })
   const [selected, setSelected] = useState<ArchiveSummary | null>(null)
+  const detailId = useId()
 
   const query = useQuery({
     queryKey: qk.portalConversationList(scope, keyId, applied),
@@ -97,6 +99,7 @@ export function PortalConversationsTab({ scope, keyId }: { scope: 'key' | 'user'
         <Table dense stickyHeader aria-label={t('logs:conversationTitle')}>
           <THead>
             <Tr>
+              <Th className="w-6" />
               <Th>{t('logs:time')}</Th>
               <Th>{t('pricing:model')}</Th>
               <Th>{t('logs:conversationPreview')}</Th>
@@ -105,7 +108,20 @@ export function PortalConversationsTab({ scope, keyId }: { scope: 'key' | 'user'
           </THead>
           <TBody>
             {rows.map((r) => (
-              <Tr key={r.request_id} className="cursor-pointer" onClick={() => setSelected(r)}>
+              <Tr
+                key={r.request_id}
+                className="cursor-pointer"
+                selected={selected?.request_id === r.request_id}
+                onClick={() => setSelected(r)}
+              >
+                <Td className="px-1">
+                  <RowExpander
+                    open={selected?.request_id === r.request_id}
+                    name={r.request_id}
+                    controls={detailId}
+                    onToggle={() => setSelected((cur) => (cur?.request_id === r.request_id ? null : r))}
+                  />
+                </Td>
                 <Td className="whitespace-nowrap font-mono text-xs text-muted-foreground">
                   {new Date(r.created_at).toLocaleString(i18n.language)}
                 </Td>
@@ -136,6 +152,7 @@ export function PortalConversationsTab({ scope, keyId }: { scope: 'key' | 'user'
 
       {selected !== null && (
         <Drawer
+          id={detailId}
           open
           onClose={() => setSelected(null)}
           size="xl"

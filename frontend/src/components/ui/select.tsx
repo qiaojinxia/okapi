@@ -49,7 +49,7 @@ export function Select({
         className={cn(
           inputClass,
           'w-full appearance-none',
-          size === 'sm' ? 'h-8 py-0 pr-7 pl-2.5 text-xs' : 'h-9 pr-8 pl-3',
+          size === 'sm' ? 'h-8 py-0 pr-7 pl-2.5 text-base md:text-xs' : 'h-9 pr-8 pl-3',
         )}
       >
         {placeholder !== undefined && <option value="">{placeholder}</option>}

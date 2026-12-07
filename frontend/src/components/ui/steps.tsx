@@ -64,7 +64,7 @@ export function Steps({
                 onClick={() => onSelect(item.id)}
                 className={cn(
                   // 可收缩：窄屏 / 长文案（英文）下标签截断，而不是把步骤条撑出容器
-                  'group/step flex min-w-0 items-center gap-2.5 text-sm outline-none transition-all',
+                  'group/step flex min-w-0 items-center gap-2.5 text-sm outline-none transition-[background-color,border-color,color,box-shadow] duration-150',
                   'focus-visible:ring-2 focus-visible:ring-primary/40 disabled:cursor-not-allowed disabled:opacity-55',
                   cards
                     ? cn(

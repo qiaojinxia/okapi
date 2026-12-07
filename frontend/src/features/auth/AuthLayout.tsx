@@ -1,5 +1,6 @@
 import { Link } from '@tanstack/react-router'
 import { CheckCircle2, Moon, Sun } from 'lucide-react'
+import { useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { BrandLockup, BrandMark } from '@/components/brand'
 import { NoticeCenter } from '@/components/notice-center'
@@ -27,8 +28,12 @@ export function AuthLayout({
   const theme = useTheme()
   const points = [t('auth:heroPoint1'), t('auth:heroPoint2'), t('auth:heroPoint3')]
 
+  useEffect(() => {
+    document.title = title ? `${title} · Okapi` : 'Okapi'
+  }, [title])
+
   return (
-    <div className="grid min-h-screen grid-cols-1 bg-background lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
+    <div className="grid min-h-dvh grid-cols-1 bg-background lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
       <aside className="relative hidden overflow-hidden border-r border-border bg-sidebar lg:flex lg:flex-col lg:justify-between lg:p-12">
         <div className="pointer-events-none absolute inset-0 bg-grid opacity-60 [mask-image:radial-gradient(ellipse_at_top_left,black,transparent_75%)]" />
         <div className="pointer-events-none absolute -top-32 -left-32 h-96 w-96 rounded-full bg-primary/20 blur-3xl" />

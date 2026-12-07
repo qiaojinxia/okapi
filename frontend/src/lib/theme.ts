@@ -27,10 +27,11 @@ export function resolveTheme(pref: ThemePreference): 'light' | 'dark' {
 
 function apply(pref: ThemePreference): void {
   const root = document.documentElement
-  // 切换瞬间给全局加一次过渡类，切完即摘——常驻会让所有 hover 变慢
-  root.classList.add('theme-transition')
+  // 切换瞬间禁用过渡，避免全局组件按各自时长错峰渐变产生拖影；强制重排后立刻恢复
+  root.classList.add('theme-switching')
   root.classList.toggle('dark', resolveTheme(pref) === 'dark')
-  window.setTimeout(() => root.classList.remove('theme-transition'), 250)
+  void root.offsetHeight
+  window.requestAnimationFrame(() => root.classList.remove('theme-switching'))
   for (const l of listeners) l()
 }
 

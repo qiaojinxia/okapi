@@ -21,7 +21,7 @@
   --color-accent: var(--accent);
   --color-accent-foreground: var(--fg);
   --color-border: var(--border);
-  --color-input: var(--border);
+  --color-input: var(--input);
   --color-scrim: var(--scrim);
   --color-ring: var(--primary);
   --color-primary: var(--primary);
@@ -131,7 +131,7 @@
 @keyframes zoom-in {
   from {
     opacity: 0;
-    transform: scale(0.96) translateY(4px);
+    transform: scale(0.98) translateY(2px);
   }
   to {
     opacity: 1;
@@ -179,13 +179,15 @@
   --muted-fg: oklch(0.48 0.006 70);
   --accent: oklch(0.948 0.003 85);
   --border: oklch(0.914 0.003 85);
+  /* 表单控件描边与开关未选中轨道独立令牌：保持 --border 柔和分隔，同时满足 WCAG 1.4.11 >= 3:1 */
+  --input: oklch(0.64 0.006 85);
   --scrim: oklch(0 0 0 / 0.42);
   --primary: oklch(0.47 0.11 258);
   --primary-fg: oklch(0.99 0 0);
-  --destructive: oklch(0.55 0.145 24);
-  --success: oklch(0.535 0.105 155);
-  --warning: oklch(0.61 0.11 72);
-  --info: oklch(0.54 0.09 224);
+  --destructive: oklch(0.52 0.145 24);
+  --success: oklch(0.495 0.102 155);
+  --warning: oklch(0.505 0.1 68);
+  --info: oklch(0.5 0.088 224);
   --card-shadow:
     0 1px 2px 0 oklch(0.22 0.004 260 / 0.04),
     0 4px 12px -4px oklch(0.22 0.004 260 / 0.035);
@@ -233,13 +235,14 @@
   --muted-fg: oklch(0.67 0.008 255);
   --accent: oklch(0.285 0.011 260);
   --border: oklch(0.285 0.009 260);
+  --input: oklch(0.52 0.01 260);
   --scrim: oklch(0 0 0 / 0.62);
   --primary: oklch(0.71 0.105 258);
   --primary-fg: oklch(0.145 0.014 260);
-  --destructive: oklch(0.66 0.145 25);
-  --success: oklch(0.69 0.1 155);
+  --destructive: oklch(0.69 0.14 25);
+  --success: oklch(0.71 0.1 155);
   --warning: oklch(0.74 0.105 75);
-  --info: oklch(0.71 0.085 220);
+  --info: oklch(0.72 0.085 220);
   --card-shadow:
     inset 0 1px 0 0 oklch(1 0 0 / 0.045),
     0 1px 2px 0 oklch(0 0 0 / 0.3),
@@ -291,6 +294,8 @@
     text-rendering: optimizeLegibility;
     /* 保留滚动条槽位：在长滚动页与 fitViewport 满屏页之间切换时不产生横向微抖 */
     scrollbar-gutter: stable;
+    /* 为粘性顶栏（h-14 = 3.5rem）留足滚动聚焦与锚点跳转净空，避免焦点被遮挡（WCAG 2.4.11） */
+    scroll-padding-block-start: 4.5rem;
   }
 
   body {
@@ -302,13 +307,12 @@
     -moz-osx-font-smoothing: grayscale;
   }
 
-  /* 主题切换时颜色统一渐变，避免大面积硬切 */
-  html.theme-transition,
-  html.theme-transition * {
-    transition:
-      background-color 0.2s ease,
-      border-color 0.2s ease,
-      color 0.2s ease !important;
+  /* 主题切换瞬间屏蔽过渡，整页原子切色，避免各控件按不同时长错峰渐变 */
+  html.theme-switching,
+  html.theme-switching *,
+  html.theme-switching *::before,
+  html.theme-switching *::after {
+    transition: none !important;
   }
 
   ::selection {
@@ -451,8 +455,10 @@
     background: var(--muted);
     color: var(--fg);
   }
-  .letter-button:hover {
-    background: var(--accent);
+  @media (hover: hover) {
+    .letter-button:hover {
+      background: var(--accent);
+    }
   }
 }
 
@@ -586,6 +592,8 @@ select:not(.appearance-none, [multiple], [size]) {
 :is(.channel-editor, .form-sections, [data-slot="drawer-body"]) > [data-slot="optional-section"] > details > summary {
   border-radius: 0.5rem;
 }
-:is(.channel-editor, .form-sections, [data-slot="drawer-body"]) > [data-slot="optional-section"] > details > summary:hover [data-slot="optional-section-title"] {
-  color: var(--primary);
+@media (hover: hover) {
+  :is(.channel-editor, .form-sections, [data-slot="drawer-body"]) > [data-slot="optional-section"] > details > summary:hover [data-slot="optional-section-title"] {
+    color: var(--primary);
+  }
 }

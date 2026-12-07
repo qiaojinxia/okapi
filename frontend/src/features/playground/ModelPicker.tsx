@@ -79,7 +79,7 @@ export function ModelPicker({ value, available, catalog, factor, locale, emptyHi
     >
       {({ close }) => (
         <div className="flex flex-col gap-1.5">
-          <div className="flex items-center gap-2 rounded-lg border border-border bg-background px-2.5">
+          <div className="flex items-center gap-2 rounded-lg border border-input bg-background px-2.5 transition-[border-color,box-shadow] duration-150 focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/25">
             <Search aria-hidden className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
             <input
               type="text"
@@ -98,11 +98,11 @@ export function ModelPicker({ value, available, catalog, factor, locale, emptyHi
                   pick(trimmed, close)
                 }
               }}
-              className="h-8 min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground"
+              className="h-8 min-w-0 flex-1 bg-transparent text-base text-foreground outline-none placeholder:text-muted-foreground md:text-xs"
             />
           </div>
 
-          <div className="max-h-72 overflow-y-auto py-0.5" role="listbox" aria-label={t('portal:playgroundPickModel')}>
+          <div className="max-h-72 overflow-y-auto overscroll-contain py-0.5" role="listbox" aria-label={t('portal:playgroundPickModel')}>
             {filtered.length === 0 ? (
               <p className="px-2.5 py-3 text-center text-xs text-muted-foreground">
                 {available.length === 0 ? emptyHint : t('portal:playgroundModelMatchEmpty')}

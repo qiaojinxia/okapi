@@ -9,7 +9,7 @@ const buttonVariants = cva(
     'inline-flex items-center justify-center gap-2 rounded-lg text-sm font-medium whitespace-nowrap',
     'transition-[color,background-color,border-color,box-shadow,transform] duration-150 outline-none select-none',
     'focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-1 focus-visible:ring-offset-background',
-    'disabled:pointer-events-none disabled:opacity-50 active:scale-[0.985]',
+    'disabled:pointer-events-none disabled:opacity-50 enabled:active:scale-[0.985]',
     '[&_svg]:shrink-0',
   ].join(' '),
   {

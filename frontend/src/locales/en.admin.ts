@@ -1291,7 +1291,7 @@ export default {
   oauthNeedOpen: 'Open the sign-in page and finish authorizing upstream first.',
   oauthNeedCode: 'Paste the code you got after authorizing.',
   oauthReopen: 'Open sign-in page again',
-  oauthOpenLink: 'Link did not open? Click here',
+  oauthOpenLink: 'Link did not open? Open authorization page',
   oauthPasteCode: 'Paste the code from the browser',
   oauthCreateChannel: 'Exchange and create channel',
   oauthLoginDone: 'Signed in; channel credential saved',

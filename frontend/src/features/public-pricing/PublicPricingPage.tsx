@@ -140,6 +140,12 @@ function ModelCatalogWorkspace({
     if (child.left < parent.left || child.right > parent.right) nav.scrollLeft += child.left - parent.left - (nav.clientWidth - child.width) / 2
   }, [search.vendor, vendors.length])
 
+  useEffect(() => {
+    if (!embedded) {
+      document.title = `${t('pricing:title')} · Okapi`
+    }
+  }, [embedded, t])
+
   const catalogBody = (
     <>
       {embedded ? (
@@ -167,7 +173,7 @@ function ModelCatalogWorkspace({
       <div className="flex flex-col items-start gap-6 lg:flex-row lg:gap-8">
         <aside className={cn('w-full shrink-0 lg:sticky lg:w-52', embedded ? 'lg:top-20' : 'lg:top-24')}>
           <div className="mb-3 flex items-center justify-between px-1"><h2 className="text-xs font-semibold text-muted-foreground">{t('catalog:vendors')}</h2><span className="text-xs text-muted-foreground lg:hidden">{t('catalog:swipeVendors')}</span></div>
-          <nav ref={vendorNav} aria-label={t('catalog:vendors')} className="flex gap-1.5 overflow-x-auto pb-2 lg:max-h-[calc(100vh-180px)] lg:flex-col lg:overflow-y-auto lg:pb-0">
+          <nav ref={vendorNav} aria-label={t('catalog:vendors')} className="flex gap-1.5 overflow-x-auto pb-2 lg:max-h-[calc(100dvh-180px)] lg:flex-col lg:overflow-y-auto lg:pb-0">
             <button type="button" aria-pressed={!search.vendor} onClick={() => patch({ vendor: undefined })}
               className={cn('flex min-h-11 shrink-0 items-center gap-2.5 rounded-xl px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-primary/40', !search.vendor ? 'bg-primary/10 font-semibold text-primary' : 'hover:bg-muted')}>
               <Boxes className="m-1.5 h-5 w-5" /><span className="flex-1 whitespace-nowrap text-left">{t('catalog:allVendors')}</span><span className="text-xs opacity-70">{catalog.stats.isSuccess ? totalModels : '—'}</span>
@@ -179,7 +185,7 @@ function ModelCatalogWorkspace({
           </nav>
         </aside>
         <div className="min-w-0 w-full flex-1">
-          <SearchInput className="w-full max-w-xl" value={search.q ?? ''} onChange={(q) => patch({ q: q || undefined })} aria-label={t('pricing:searchHint')} placeholder={t('catalog:searchPlaceholder')} inputClassName="h-12 rounded-xl pl-10 text-sm" />
+          <SearchInput className="w-full max-w-xl" value={search.q ?? ''} onChange={(q) => patch({ q: q || undefined })} aria-label={t('pricing:searchHint')} placeholder={t('catalog:searchPlaceholder')} inputClassName="h-12 rounded-xl pl-10 text-base md:text-sm" />
           <button type="button" aria-expanded={filtersOpen} aria-controls="catalog-filters" onClick={() => setFiltersOpen((open) => !open)}
             className="mt-3 flex min-h-11 w-full items-center gap-2 rounded-lg border border-border bg-card px-3 text-xs outline-none focus-visible:ring-2 focus-visible:ring-primary/40 sm:hidden">
             <SlidersHorizontal className="h-4 w-4" /><span>{t('catalog:filtersAndPricing')}</span><span className="ml-auto truncate text-muted-foreground">{groupInfo ? groupName(groupInfo) : group || t('catalog:baseShort')} · USD / {unit}</span><ChevronDown className={cn('h-4 w-4 shrink-0', filtersOpen && 'rotate-180')} />
@@ -249,7 +255,7 @@ function ModelCatalogWorkspace({
     )
   }
 
-  return <div className="min-h-screen bg-background">
+  return <div className="min-h-dvh bg-background">
     <header className="sticky top-0 z-20 border-b border-border bg-card/95 backdrop-blur-md">
       <div className="mx-auto flex h-16 max-w-[1480px] items-center justify-between px-4 sm:px-8">
         <div className="flex items-center gap-6"><Link to="/" className="rounded outline-none focus-visible:ring-2 focus-visible:ring-primary/40"><BrandLockup /></Link>
