@@ -142,96 +142,6 @@ pub async fn reconcile_active_balances(
     reconcile_scoped(pg, ledger, limit, Some(since)).await
 }
 
-pub(super) struct ReconcileRow {
-    pub(super) user_id: i64,
-    pub(super) balance_micro: i64,
-    pub(super) events_sum: i64,
-    pub(super) sub_events_sum: i64,
-}
-
-pub(super) async fn reconcile_page(
-    conn: &mut sqlx::PgConnection,
-    limit: i64,
-    cursor: i64,
-    since: Option<chrono::DateTime<chrono::Utc>>,
-) -> sqlx::Result<Vec<ReconcileRow>> {
-    let Some(since) = since else {
-        let rows = sqlx::query!(
-            r#"
-        WITH page AS (
-            SELECT id, balance_micro FROM users
-            WHERE deleted_at IS NULL AND id > $2
-            ORDER BY id LIMIT $1
-        )
-        SELECT u.id AS user_id,
-               u.balance_micro,
-               COALESCE(e.wallet_sum, 0)::bigint AS "events_sum!",
-               COALESCE(e.sub_sum, 0)::bigint AS "sub_events_sum!"
-        FROM page u
-        LEFT JOIN LATERAL (
-            SELECT SUM(delta_micro) FILTER (WHERE pool = 0) AS wallet_sum,
-                   SUM(delta_micro) FILTER (WHERE pool = 1) AS sub_sum
-            FROM billing_balance_totals
-            WHERE user_id = u.id
-        ) e ON true
-        ORDER BY u.id
-        "#,
-            limit,
-            cursor
-        )
-        .fetch_all(conn)
-        .await?;
-        return Ok(rows
-            .into_iter()
-            .map(|r| ReconcileRow {
-                user_id: r.user_id,
-                balance_micro: r.balance_micro,
-                events_sum: r.events_sum,
-                sub_events_sum: r.sub_events_sum,
-            })
-            .collect());
-    };
-    let rows: Vec<(i64, i64, i64, i64)> = sqlx::query_as(
-        r"
-        WITH active AS (
-            SELECT DISTINCT user_id FROM billing_events
-            WHERE created_at >= $3 AND user_id > $2
-        ), page AS (
-            SELECT u.id, u.balance_micro FROM users u JOIN active a ON a.user_id = u.id
-            WHERE u.deleted_at IS NULL
-            ORDER BY u.id LIMIT $1
-        )
-        SELECT u.id, u.balance_micro,
-               COALESCE(e.wallet_sum, 0)::bigint,
-               COALESCE(e.sub_sum, 0)::bigint
-        FROM page u
-        LEFT JOIN LATERAL (
-            SELECT SUM(delta_micro) FILTER (WHERE pool = 0) AS wallet_sum,
-                   SUM(delta_micro) FILTER (WHERE pool = 1) AS sub_sum
-            FROM billing_balance_totals
-            WHERE user_id = u.id
-        ) e ON true
-        ORDER BY u.id
-        ",
-    )
-    .bind(limit)
-    .bind(cursor)
-    .bind(since)
-    .fetch_all(conn)
-    .await?;
-    Ok(rows
-        .into_iter()
-        .map(
-            |(user_id, balance_micro, events_sum, sub_events_sum)| ReconcileRow {
-                user_id,
-                balance_micro,
-                events_sum,
-                sub_events_sum,
-            },
-        )
-        .collect())
-}
-
 pub async fn reconcile_scoped(
     pg: &PgPool,
     ledger: &BalanceLedger,
@@ -243,7 +153,13 @@ pub async fn reconcile_scoped(
     let (mut skipped, mut last_error) = (0_u64, None::<anyhow::Error>);
     loop {
         let mut history = okapi_store::history::read(pg).await?;
-        let rows = reconcile_page(&mut history, limit.clamp(1, 1000), cursor, since).await?;
+        let rows = okapi_store::reconcile::reconcile_page(
+            &mut history,
+            limit.clamp(1, 1000),
+            cursor,
+            since,
+        )
+        .await?;
         // Release the retention lock and PG connection before any Redis IO.
         history.commit().await?;
 
@@ -288,30 +204,20 @@ pub(super) async fn sample_drift(
     user_id: i64,
 ) -> anyhow::Result<Option<BalanceDrift>> {
     let mut history = okapi_store::history::read(pg).await?;
-    let row: Option<(i64, i64, i64)> = sqlx::query_as(
-        r"
-        SELECT u.balance_micro,
-               COALESCE((SELECT SUM(delta_micro) FROM billing_balance_totals e WHERE e.user_id = u.id AND e.pool = 0), 0)::bigint,
-               COALESCE((SELECT SUM(delta_micro) FROM billing_balance_totals e WHERE e.user_id = u.id AND e.pool = 1), 0)::bigint
-        FROM users u WHERE u.id = $1 AND u.deleted_at IS NULL
-        ",
-    )
-    .bind(user_id)
-    .fetch_optional(&mut *history)
-    .await?;
+    let row = okapi_store::reconcile::load_user_balance_totals_in(&mut history, user_id).await?;
     // Release the retention lock and PG connection before any Redis IO.
     history.commit().await?;
-    let Some((pg_snapshot_micro, events_sum_micro, sub_events_sum_micro)) = row else {
+    let Some(row) = row else {
         return Ok(None);
     };
     let (redis_effective_micro, sub_redis_effective_micro) =
         redis_effective(ledger, user_id).await?;
     Ok(Some(BalanceDrift {
         user_id,
-        events_sum_micro,
+        events_sum_micro: row.events_sum,
         redis_effective_micro,
-        pg_snapshot_micro,
-        sub_events_sum_micro,
+        pg_snapshot_micro: row.balance_micro,
+        sub_events_sum_micro: row.sub_events_sum,
         sub_redis_effective_micro,
     }))
 }

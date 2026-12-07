@@ -398,14 +398,16 @@ pub async fn create_key(
     .map_err(okapi_store::StoreError::from)?;
     audit_key_created(
         &state,
-        user_id,
-        key_id,
-        name,
-        &key_prefix,
-        group_code,
-        &req,
-        allowlist.is_some(),
-        ip_allowlist.is_some(),
+        CreatedKeyAudit {
+            user_id,
+            key_id,
+            name,
+            key_prefix: &key_prefix,
+            group_code,
+            req: &req,
+            has_model_allowlist: allowlist.is_some(),
+            has_ip_allowlist: ip_allowlist.is_some(),
+        },
     )
     .await;
     let mut response = Json(json!({
@@ -421,18 +423,28 @@ pub async fn create_key(
     Ok(response)
 }
 
-#[allow(clippy::too_many_arguments)]
-async fn audit_key_created(
-    state: &CoreState,
+struct CreatedKeyAudit<'a> {
     user_id: i64,
     key_id: i64,
-    name: &str,
-    key_prefix: &str,
-    group_code: Option<&str>,
-    req: &CreateKeyReq,
+    name: &'a str,
+    key_prefix: &'a str,
+    group_code: Option<&'a str>,
+    req: &'a CreateKeyReq,
     has_model_allowlist: bool,
     has_ip_allowlist: bool,
-) {
+}
+
+async fn audit_key_created(state: &CoreState, info: CreatedKeyAudit<'_>) {
+    let CreatedKeyAudit {
+        user_id,
+        key_id,
+        name,
+        key_prefix,
+        group_code,
+        req,
+        has_model_allowlist,
+        has_ip_allowlist,
+    } = info;
     super::super::audit::record_event(
         state,
         &format!("user:{user_id}"),

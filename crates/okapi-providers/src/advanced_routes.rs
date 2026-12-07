@@ -494,19 +494,33 @@ const fn default_auth_header(target: ApiFormat) -> &'static str {
     }
 }
 
+/// 声明式高级路由执行参数（具名字段防 `base`/`upstream_model`/`credential` 错位）。
+pub struct ExecuteRequest<'a> {
+    pub route: &'a AdvancedRouteDto,
+    pub target: ApiFormat,
+    pub base: &'a str,
+    pub upstream_model: &'a str,
+    pub credential: &'a str,
+    pub body: Bytes,
+    pub stream: bool,
+    pub outbound: &'a Outbound,
+}
+
 /// 按声明式路由把请求发往自定义上游路径，并按目标协议格式解析响应流/JSON。
-#[allow(clippy::too_many_arguments)]
 pub async fn execute(
     http: &HttpPool,
-    route: &AdvancedRouteDto,
-    target: ApiFormat,
-    base: &str,
-    upstream_model: &str,
-    credential: &str,
-    body: Bytes,
-    stream: bool,
-    outbound: &Outbound,
+    req: ExecuteRequest<'_>,
 ) -> Result<InferenceResponse, UpstreamError> {
+    let ExecuteRequest {
+        route,
+        target,
+        base,
+        upstream_model,
+        credential,
+        body,
+        stream,
+        outbound,
+    } = req;
     let url = render_upstream_url(base, route, upstream_model, stream, credential)?;
     let owned_headers = resolve_auth_headers(route, target, credential, outbound);
     let header_refs: Vec<(&str, &str)> = owned_headers

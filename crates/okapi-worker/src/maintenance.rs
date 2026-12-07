@@ -360,216 +360,229 @@ pub(super) async fn run_maintenance(
     }
 }
 
-#[allow(clippy::too_many_lines)]
 pub(super) async fn maintenance_once(ctx: &MaintenanceContext, job: MaintenanceJob) {
-    let MaintenanceContext {
-        pg,
-        ledger,
-        redis,
-        sched,
-        node: _,
-        nats,
-        notifier,
-        js,
-        ch,
-        reconcile,
-        last_archive_cleanup,
-    } = ctx;
-    let ch = match ch {
+    let ch = match &ctx.ch {
         Some(sink) => sink.ready().await,
         None => None,
     };
     match job {
-        MaintenanceJob::chsink_tick => {
-            transport_tick(pg, js.as_ref(), ch).await;
+        MaintenanceJob::chsink_tick => transport_tick(&ctx.pg, ctx.js.as_ref(), ch).await,
+        MaintenanceJob::unit_calibration => run_unit_calibration(ch).await,
+        MaintenanceJob::subscriptions => run_subscriptions(ctx).await,
+        MaintenanceJob::sweep => run_sweep(ctx).await,
+        MaintenanceJob::reconcile => run_reconcile(ctx).await,
+        MaintenanceJob::partition => run_partition(&ctx.pg).await,
+        MaintenanceJob::cooldown => run_cooldown(ctx).await,
+        MaintenanceJob::margin => run_margin(ctx, ch).await,
+        MaintenanceJob::balance_expiry => run_balance_expiry(ctx).await,
+        MaintenanceJob::manual_queues => run_manual_queues(ctx).await,
+        MaintenanceJob::conversation_archive => run_conversation_archive(ctx, ch).await,
+    }
+}
+
+async fn run_unit_calibration(ch: Option<&okapi_store::ChClient>) {
+    let Some(ch) = ch else {
+        return;
+    };
+    match legacy_speech::process_once(ch, 500).await {
+        Ok(0) => {}
+        Ok(rows) => tracing::debug!(rows, "historical speech unit calibration batch"),
+        Err(error) => {
+            tracing::error!(%error, "historical speech unit calibration deferred");
         }
-        MaintenanceJob::unit_calibration => {
-            if let Some(ch) = ch {
-                match legacy_speech::process_once(ch, 500).await {
-                    Ok(0) => {}
-                    Ok(rows) => tracing::debug!(rows, "historical speech unit calibration batch"),
-                    Err(error) => {
-                        tracing::error!(%error,"historical speech unit calibration deferred");
-                    }
-                }
-            }
+    }
+}
+
+async fn run_subscriptions(ctx: &MaintenanceContext) {
+    match subscriptions_tick(&ctx.pg, &ctx.ledger, &ctx.redis, chrono::Utc::now()).await {
+        Ok(r) if r.rolled + r.expired + r.failed > 0 => {
+            tracing::info!(
+                rolled = r.rolled,
+                expired = r.expired,
+                failed = r.failed,
+                "订阅滚窗 / 到期处理"
+            );
         }
-        MaintenanceJob::subscriptions => {
-            match subscriptions_tick(pg, ledger, redis, chrono::Utc::now()).await {
-                Ok(r) if r.rolled + r.expired + r.failed > 0 => {
-                    tracing::info!(
-                        rolled = r.rolled,
-                        expired = r.expired,
-                        failed = r.failed,
-                        "订阅滚窗 / 到期处理"
-                    );
-                }
-                Ok(_) => {}
-                Err(err) => tracing::error!(error = %err, "订阅滚窗 / 到期处理失败"),
-            }
+        Ok(_) => {}
+        Err(err) => tracing::error!(error = %err, "订阅滚窗 / 到期处理失败"),
+    }
+}
+
+async fn run_sweep(ctx: &MaintenanceContext) {
+    // 预扣截止时间按 Redis TIME 写入，判过期也用它，不用 worker 本机时钟
+    let now = match ctx.ledger.server_now().await {
+        Ok(now) => now,
+        Err(err) => {
+            tracing::error!(error = %err, "悬置预扣清理跳过：读取 Redis 时钟失败");
+            return;
         }
-        MaintenanceJob::sweep => {
-            // 预扣截止时间按 Redis TIME 写入，判过期也用它，不用 worker 本机时钟
-            let now = match ledger.server_now().await {
-                Ok(now) => now,
-                Err(err) => {
-                    tracing::error!(error = %err, "悬置预扣清理跳过：读取 Redis 时钟失败");
-                    return;
-                }
-            };
-            match sweep_expired_reservations(pg, ledger, now).await {
-                Ok(swept) if !swept.is_empty() => {
-                    tracing::warn!(count = swept.len(), "悬置预扣已清理");
-                }
-                Ok(_) => {}
-                Err(err) => tracing::error!(error = %err, "悬置预扣清理失败"),
-            }
+    };
+    match sweep_expired_reservations(&ctx.pg, &ctx.ledger, now).await {
+        Ok(swept) if !swept.is_empty() => {
+            tracing::warn!(count = swept.len(), "悬置预扣已清理");
         }
-        MaintenanceJob::reconcile => {
-            let started = chrono::Utc::now();
-            let remote = sched.maint_reconcile_clock_get().await;
-            let since = {
-                let mut clock = reconcile
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                clock.hydrate(remote);
-                clock.plan(started)
-            };
-            match reconcile_and_notify(pg, ledger, RECONCILE_BATCH, since, notifier).await {
-                Ok(_) => {
-                    let is_full = since.is_none();
-                    reconcile
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .record(started, is_full);
-                    sched
-                        .maint_reconcile_clock_set(started.timestamp(), is_full)
-                        .await;
-                }
-                Err(err) => tracing::error!(error = %err, "对账失败"),
-            }
+        Ok(_) => {}
+        Err(err) => tracing::error!(error = %err, "悬置预扣清理失败"),
+    }
+}
+
+async fn run_reconcile(ctx: &MaintenanceContext) {
+    let started = chrono::Utc::now();
+    let remote = ctx.sched.maint_reconcile_clock_get().await;
+    let since = {
+        let mut clock = ctx
+            .reconcile
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        clock.hydrate(remote);
+        clock.plan(started)
+    };
+    match reconcile_and_notify(&ctx.pg, &ctx.ledger, RECONCILE_BATCH, since, &ctx.notifier).await {
+        Ok(_) => {
+            let is_full = since.is_none();
+            ctx.reconcile
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .record(started, is_full);
+            ctx.sched
+                .maint_reconcile_clock_set(started.timestamp(), is_full)
+                .await;
         }
-        MaintenanceJob::partition => {
-            match ensure_next_month_partitions(pg, chrono::Utc::now()).await {
-                Ok(created) if !created.is_empty() => {
-                    tracing::info!(?created, "已创建下月分区");
-                }
-                Ok(_) => {}
-                Err(err) => tracing::error!(error = %err, "分区维护失败"),
-            }
-            match drop_expired_partitions(pg, chrono::Utc::now()).await {
-                Ok(dropped) if !dropped.is_empty() => {
-                    tracing::warn!(?dropped, "保留策略已裁剪超期分区");
-                }
-                Ok(_) => {}
-                Err(err) => tracing::error!(error = %err, "保留策略裁剪失败"),
-            }
+        Err(err) => tracing::error!(error = %err, "对账失败"),
+    }
+}
+
+async fn run_partition(pg: &sqlx::PgPool) {
+    match ensure_next_month_partitions(pg, chrono::Utc::now()).await {
+        Ok(created) if !created.is_empty() => {
+            tracing::info!(?created, "已创建下月分区");
         }
-        MaintenanceJob::cooldown => {
-            if let Err(error) = okapi_store::channel_usage::prune(pg).await {
-                tracing::warn!(%error,"channel usage window pruning failed");
-            }
-            match recover_cooled_keys(pg).await {
-                Ok(0) => {}
-                Ok(n) => tracing::info!(recovered = n, "渠道 key 冷却到期恢复"),
-                Err(err) => tracing::error!(error = %err, "冷却恢复失败"),
-            }
-            if let Err(err) = notify::channel_cooldown_and_notify(pg, notifier).await {
-                tracing::error!(error = %err, "冷却告警失败");
-            }
+        Ok(_) => {}
+        Err(err) => tracing::error!(error = %err, "分区维护失败"),
+    }
+    match drop_expired_partitions(pg, chrono::Utc::now()).await {
+        Ok(dropped) if !dropped.is_empty() => {
+            tracing::warn!(?dropped, "保留策略已裁剪超期分区");
         }
-        MaintenanceJob::margin => {
-            match margin_breaker::evaluate_and_notify(pg, ch, redis, chrono::Utc::now(), notifier)
-                .await
+        Ok(_) => {}
+        Err(err) => tracing::error!(error = %err, "保留策略裁剪失败"),
+    }
+}
+
+async fn run_cooldown(ctx: &MaintenanceContext) {
+    if let Err(error) = okapi_store::channel_usage::prune(&ctx.pg).await {
+        tracing::warn!(%error, "channel usage window pruning failed");
+    }
+    match recover_cooled_keys(&ctx.pg).await {
+        Ok(0) => {}
+        Ok(n) => tracing::info!(recovered = n, "渠道 key 冷却到期恢复"),
+        Err(err) => tracing::error!(error = %err, "冷却恢复失败"),
+    }
+    if let Err(err) = notify::channel_cooldown_and_notify(&ctx.pg, &ctx.notifier).await {
+        tracing::error!(error = %err, "冷却告警失败");
+    }
+}
+
+async fn run_margin(ctx: &MaintenanceContext, ch: Option<&okapi_store::ChClient>) {
+    match margin_breaker::evaluate_and_notify(
+        &ctx.pg,
+        ch,
+        &ctx.redis,
+        chrono::Utc::now(),
+        &ctx.notifier,
+    )
+    .await
+    {
+        Ok(report) if !report.tripped.is_empty() || report.pruned > 0 => {
+            if let Some(client) = &ctx.nats
+                && let Err(err) = client
+                    .publish(
+                        okapi_engine::state::ROUTING_INVALIDATE_SUBJECT,
+                        okapi_engine::state::CacheInvalidation::Margin
+                            .to_wire()
+                            .into(),
+                    )
+                    .await
             {
-                Ok(report) if !report.tripped.is_empty() || report.pruned > 0 => {
-                    if let Some(client) = nats
-                        && let Err(err) = client
-                            .publish(
-                                okapi_engine::state::ROUTING_INVALIDATE_SUBJECT,
-                                okapi_engine::state::CacheInvalidation::Margin
-                                    .to_wire()
-                                    .into(),
-                            )
-                            .await
-                    {
-                        tracing::debug!(error = %err, "margin 变更广播失败（依赖 10s TTL 兜底）");
-                    }
-                }
-                Ok(_) => {}
-                Err(err) => tracing::error!(error = %err, "负毛利熔断评估失败"),
+                tracing::debug!(error = %err, "margin 变更广播失败（依赖 10s TTL 兜底）");
             }
         }
-        MaintenanceJob::balance_expiry => {
-            match expire_balances(pg, ledger, chrono::Utc::now()).await {
-                Ok(expired) if !expired.is_empty() => {
-                    tracing::warn!(count = expired.len(), "余额有效期到期已清零");
-                }
-                Ok(_) => {}
-                Err(err) => tracing::error!(error = %err, "余额有效期清零失败"),
-            }
-            if let Err(err) = notify::balance_low_and_notify(pg, notifier).await {
-                tracing::error!(error = %err, "余额低扫描失败");
-            }
-            if let Err(err) = crate::user_alerts::evaluate_and_notify(pg, &ctx.redis).await {
-                tracing::error!(error = %err, "用户级告警评估失败");
+        Ok(_) => {}
+        Err(err) => tracing::error!(error = %err, "负毛利熔断评估失败"),
+    }
+}
+
+async fn run_balance_expiry(ctx: &MaintenanceContext) {
+    match expire_balances(&ctx.pg, &ctx.ledger, chrono::Utc::now()).await {
+        Ok(expired) if !expired.is_empty() => {
+            tracing::warn!(count = expired.len(), "余额有效期到期已清零");
+        }
+        Ok(_) => {}
+        Err(err) => tracing::error!(error = %err, "余额有效期清零失败"),
+    }
+    if let Err(err) = notify::balance_low_and_notify(&ctx.pg, &ctx.notifier).await {
+        tracing::error!(error = %err, "余额低扫描失败");
+    }
+    if let Err(err) = crate::user_alerts::evaluate_and_notify(&ctx.pg, &ctx.redis).await {
+        tracing::error!(error = %err, "用户级告警评估失败");
+    }
+}
+
+async fn run_manual_queues(ctx: &MaintenanceContext) {
+    match notify::manual_queues_and_notify(&ctx.pg, &ctx.redis, &ctx.notifier).await {
+        Ok((dlq, quarantined)) if dlq > 0 || quarantined > 0 => {
+            tracing::warn!(dlq, quarantined, "人工处理队列非空");
+        }
+        Ok(_) => {}
+        Err(err) => tracing::error!(error = %err, "人工处理队列巡检失败"),
+    }
+}
+
+async fn run_conversation_archive(ctx: &MaintenanceContext, ch: Option<&okapi_store::ChClient>) {
+    let policy = match load_conversation_archive_policy(&ctx.pg).await {
+        Ok(p) => p,
+        Err(err) => {
+            tracing::error!(error = %err, "读取对话存档保留策略失败");
+            return;
+        }
+    };
+    if policy.retention_days == 0 {
+        return;
+    }
+    let now = chrono::Utc::now();
+    let remote_ts = ctx.sched.maint_timestamp_get("conversation_archive").await;
+    let due = {
+        let mut local = ctx
+            .last_archive_cleanup
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *local = merge_latest_utc(*local, remote_ts);
+        archive_cleanup_due(*local, now, policy.cleanup_interval_hours)
+    };
+    if !due {
+        return;
+    }
+    match prune_conversation_archives(&ctx.pg, ch, now).await {
+        Ok(report) => {
+            *ctx.last_archive_cleanup
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(now);
+            let ttl_secs = i64::from(policy.cleanup_interval_hours)
+                .saturating_mul(7200)
+                .max(7 * 24 * 3600);
+            ctx.sched
+                .maint_timestamp_set("conversation_archive", now.timestamp(), ttl_secs)
+                .await;
+            if report.pg_deleted > 0 || report.ch_deleted_requested {
+                tracing::info!(
+                    pg_deleted = report.pg_deleted,
+                    ch_deleted_requested = report.ch_deleted_requested,
+                    retention_days = policy.retention_days,
+                    "对话存档定时清理已执行"
+                );
             }
         }
-        MaintenanceJob::manual_queues => {
-            match notify::manual_queues_and_notify(pg, &ctx.redis, notifier).await {
-                Ok((dlq, quarantined)) if dlq > 0 || quarantined > 0 => {
-                    tracing::warn!(dlq, quarantined, "人工处理队列非空");
-                }
-                Ok(_) => {}
-                Err(err) => tracing::error!(error = %err, "人工处理队列巡检失败"),
-            }
-        }
-        MaintenanceJob::conversation_archive => {
-            let policy = match load_conversation_archive_policy(pg).await {
-                Ok(p) => p,
-                Err(err) => {
-                    tracing::error!(error = %err, "读取对话存档保留策略失败");
-                    return;
-                }
-            };
-            if policy.retention_days == 0 {
-                return;
-            }
-            let now = chrono::Utc::now();
-            let remote_ts = sched.maint_timestamp_get("conversation_archive").await;
-            let due = {
-                let mut local = last_archive_cleanup
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                *local = merge_latest_utc(*local, remote_ts);
-                archive_cleanup_due(*local, now, policy.cleanup_interval_hours)
-            };
-            if !due {
-                return;
-            }
-            match prune_conversation_archives(pg, ch, now).await {
-                Ok(report) => {
-                    *last_archive_cleanup
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(now);
-                    let ttl_secs = i64::from(policy.cleanup_interval_hours)
-                        .saturating_mul(7200)
-                        .max(7 * 24 * 3600);
-                    sched
-                        .maint_timestamp_set("conversation_archive", now.timestamp(), ttl_secs)
-                        .await;
-                    if report.pg_deleted > 0 || report.ch_deleted_requested {
-                        tracing::info!(
-                            pg_deleted = report.pg_deleted,
-                            ch_deleted_requested = report.ch_deleted_requested,
-                            retention_days = policy.retention_days,
-                            "对话存档定时清理已执行"
-                        );
-                    }
-                }
-                Err(err) => tracing::error!(error = %err, "对话存档定时清理失败"),
-            }
-        }
+        Err(err) => tracing::error!(error = %err, "对话存档定时清理失败"),
     }
 }
 

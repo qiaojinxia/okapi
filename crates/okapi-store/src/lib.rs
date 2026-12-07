@@ -47,6 +47,7 @@ pub mod pricing;
 pub mod pricing_entities;
 pub mod pricing_epochs;
 pub mod provision;
+pub mod reconcile;
 pub mod redis;
 pub mod reservations;
 pub mod subscriptions;

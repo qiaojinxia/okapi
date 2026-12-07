@@ -35,19 +35,7 @@ pub async fn repair_balance(
     guard.synchronize(ledger).await?;
     let mut history = guard.connection()?.begin().await?;
     okapi_store::history::read_lock(&mut history).await?;
-    let row = sqlx::query!(
-        r#"
-        SELECT u.balance_micro,
-               COALESCE((SELECT SUM(delta_micro) FROM billing_balance_totals e WHERE e.user_id = u.id AND e.pool = 0), 0)::bigint
-                   AS "events_sum!",
-               COALESCE((SELECT SUM(delta_micro) FROM billing_balance_totals e WHERE e.user_id = u.id AND e.pool = 1), 0)::bigint
-                   AS "sub_events_sum!"
-        FROM users u WHERE u.id = $1 AND u.deleted_at IS NULL
-        "#,
-        user_id
-    )
-    .fetch_optional(&mut *history)
-    .await?;
+    let row = okapi_store::reconcile::load_user_balance_totals_in(&mut history, user_id).await?;
     history.commit().await?;
     let Some(row) = row else {
         return Ok(None);
@@ -61,12 +49,11 @@ pub async fn repair_balance(
         .await?;
     let outcome = repaired.wallet;
     let sub_outcome = repaired.subscription;
-    sqlx::query!(
-        r#"UPDATE users SET balance_micro = $2, updated_at = now() WHERE id = $1"#,
+    okapi_store::reconcile::sync_user_balance_snapshot(
+        guard.connection()?,
         user_id,
-        row.events_sum
+        row.events_sum,
     )
-    .execute(guard.connection()?)
     .await?;
     Ok(Some(BalanceRepair {
         user_id,
@@ -97,18 +84,7 @@ pub async fn stable_drift(
 ) -> anyhow::Result<Option<i64>> {
     let sample = |uid: i64| async move {
         let mut history = okapi_store::history::read(pg).await?;
-        let row = sqlx::query!(
-            r#"
-            SELECT COALESCE((SELECT SUM(delta_micro) FROM billing_balance_totals e WHERE e.user_id = $1 AND e.pool = 0), 0)::bigint
-                       AS "events_sum!",
-                   COALESCE((SELECT SUM(delta_micro) FROM billing_balance_totals e WHERE e.user_id = $1 AND e.pool = 1), 0)::bigint
-                       AS "sub_events_sum!"
-            FROM users u WHERE u.id = $1 AND u.deleted_at IS NULL
-            "#,
-            uid
-        )
-        .fetch_optional(&mut *history)
-        .await?;
+        let row = okapi_store::reconcile::load_user_balance_totals_in(&mut history, uid).await?;
         history.commit().await?;
         let Some(row) = row else {
             return Ok::<Option<(i64, (i64, i64), i64)>, anyhow::Error>(None);

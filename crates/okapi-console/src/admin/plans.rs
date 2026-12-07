@@ -46,31 +46,23 @@ pub struct UpsertPlanReq {
     pub description: Option<String>,
 }
 
-/// 建/改套餐（#1790-5；plan_code 幂等 upsert；订阅形态字段校验见 §11.28）。
-#[allow(clippy::too_many_lines)]
-pub async fn upsert_plan(
-    State(state): State<CoreState>,
-    headers: HeaderMap,
-    ExtractJson(req): ExtractJson<UpsertPlanReq>,
-) -> Result<Json<Value>, AppError> {
-    let actor = guard(&state, &headers, permissions::USER_BALANCE_ADJUST).await?;
-    if req.grant_micro <= 0 {
-        return Err(AppError::bad_request().with_param("plan"));
-    }
-    let plan_code = super::super::identifiers::ensure_code("plan_code", &req.plan_code, 64)?;
-    let display_name =
-        super::super::identifiers::ensure_optional_text("display_name", &req.display_name, 128)?;
-    if req.balance_valid_days.is_some_and(|d| d <= 0) {
-        return Err(AppError::bad_request().with_param("balance_valid_days"));
-    }
-    if req.grant_micro > okapi_ledger::holds::MAXIMUM_MICROS {
-        return Err(AppError::bad_request().with_param("grant_micro"));
-    }
-    if !(0..=okapi_ledger::holds::MAXIMUM_MICROS).contains(&req.price_micro) {
-        return Err(AppError::bad_request().with_param("price_micro"));
-    }
-    let (period, window_hours, weekly_quota_micro, duration_days, balance_valid_days) = match req.kind {
-        0 => (None, None, None, None, req.balance_valid_days),
+struct PlanSchedule {
+    period: Option<i16>,
+    window_hours: Option<i32>,
+    weekly_quota_micro: Option<i64>,
+    duration_days: Option<i32>,
+    balance_valid_days: Option<i32>,
+}
+
+fn parse_plan_schedule(req: &UpsertPlanReq) -> Result<PlanSchedule, AppError> {
+    match req.kind {
+        0 => Ok(PlanSchedule {
+            period: None,
+            window_hours: None,
+            weekly_quota_micro: None,
+            duration_days: None,
+            balance_valid_days: req.balance_valid_days,
+        }),
         1 => {
             let Some(period) = req.period.filter(|p| (1..=4).contains(p)) else {
                 return Err(AppError::bad_request().with_param("period"));
@@ -103,10 +95,41 @@ pub async fn upsert_plan(
             };
             okapi_store::subscriptions::expiry_after(chrono::Utc::now(), days)
                 .map_err(|_| AppError::bad_request().with_param("duration_days"))?;
-            (Some(period), window_hours, weekly_quota_micro, Some(days), None)
+            Ok(PlanSchedule {
+                period: Some(period),
+                window_hours,
+                weekly_quota_micro,
+                duration_days: Some(days),
+                balance_valid_days: None,
+            })
         }
-        _ => return Err(AppError::bad_request().with_param("kind")),
-    };
+        _ => Err(AppError::bad_request().with_param("kind")),
+    }
+}
+
+/// 建/改套餐（#1790-5；plan_code 幂等 upsert；订阅形态字段校验见 §11.28）。
+pub async fn upsert_plan(
+    State(state): State<CoreState>,
+    headers: HeaderMap,
+    ExtractJson(req): ExtractJson<UpsertPlanReq>,
+) -> Result<Json<Value>, AppError> {
+    let actor = guard(&state, &headers, permissions::USER_BALANCE_ADJUST).await?;
+    if req.grant_micro <= 0 {
+        return Err(AppError::bad_request().with_param("plan"));
+    }
+    let plan_code = super::super::identifiers::ensure_code("plan_code", &req.plan_code, 64)?;
+    let display_name =
+        super::super::identifiers::ensure_optional_text("display_name", &req.display_name, 128)?;
+    if req.balance_valid_days.is_some_and(|d| d <= 0) {
+        return Err(AppError::bad_request().with_param("balance_valid_days"));
+    }
+    if req.grant_micro > okapi_ledger::holds::MAXIMUM_MICROS {
+        return Err(AppError::bad_request().with_param("grant_micro"));
+    }
+    if !(0..=okapi_ledger::holds::MAXIMUM_MICROS).contains(&req.price_micro) {
+        return Err(AppError::bad_request().with_param("price_micro"));
+    }
+    let schedule = parse_plan_schedule(&req)?;
     // 与另外两处设组入口同一道闸：分组要存在**且已发布进价簿**。只校验存在的话，套餐绑了还没发布的组，
     // 买了它的用户每笔请求都在计价处撞 `UnknownGroup`（fail-closed 回 500），直到有人发布
     if let Some(group) = req.group_code.as_deref() {
@@ -120,12 +143,12 @@ pub async fn upsert_plan(
             kind: req.kind,
             grant_micro: req.grant_micro,
             group_code: req.group_code.as_deref(),
-            balance_valid_days,
+            balance_valid_days: schedule.balance_valid_days,
             price_micro: req.price_micro,
-            period,
-            window_hours,
-            weekly_quota_micro,
-            duration_days,
+            period: schedule.period,
+            window_hours: schedule.window_hours,
+            weekly_quota_micro: schedule.weekly_quota_micro,
+            duration_days: schedule.duration_days,
             sort_order: req.sort_order,
             description: req
                 .description
@@ -144,12 +167,12 @@ pub async fn upsert_plan(
             "kind": req.kind,
             "grant_micro": req.grant_micro,
             "group_code": req.group_code,
-            "balance_valid_days": balance_valid_days,
+            "balance_valid_days": schedule.balance_valid_days,
             "price_micro": req.price_micro,
-            "period": period,
-            "window_hours": window_hours,
-            "weekly_quota_micro": weekly_quota_micro,
-            "duration_days": duration_days,
+            "period": schedule.period,
+            "window_hours": schedule.window_hours,
+            "weekly_quota_micro": schedule.weekly_quota_micro,
+            "duration_days": schedule.duration_days,
         }),
     )
     .await;

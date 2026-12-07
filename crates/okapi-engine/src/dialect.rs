@@ -99,14 +99,16 @@ impl AppState {
             let credential = credentials::resolve(self, cand).await?;
             okapi_providers::advanced_routes::execute(
                 &self.upstreams.http,
-                &route,
-                plan.operation.api_format(),
-                base,
-                model,
-                credential.material(),
-                body,
-                stream,
-                outbound,
+                okapi_providers::advanced_routes::ExecuteRequest {
+                    route: &route,
+                    target: plan.operation.api_format(),
+                    base,
+                    upstream_model: model,
+                    credential: credential.material(),
+                    body,
+                    stream,
+                    outbound,
+                },
             )
             .await
         })
