@@ -79,7 +79,7 @@ export function SubscriptionSection({ userId, onDone }: { userId: number; onDone
       {dialog}
       <FieldGroup title={t('portal:subCurrentTitle')}>
         {sub.isError ? (
-          <ErrorState message={describeError(sub.error)} />
+          <ErrorState message={describeError(sub.error)} onRetry={() => void sub.refetch()} />
         ) : sub.isPending ? (
           <TableSkeleton rows={2} cols={3} />
         ) : current === null ? (

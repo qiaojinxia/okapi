@@ -58,7 +58,7 @@ export function ChannelHealthCard({ days }: { days: number }) {
             <TBody>
               {(q.data?.data ?? []).map((c) => (
                 <Tr key={c.channel_id}>
-                  <Td className="max-w-48 truncate">
+                  <Td className="max-w-48 truncate" title={c.channel_id === 0 ? t('admin:dashboardUnassignedChannel') : maskEmails(c.name || `#${c.channel_id}`)}>
                     {c.channel_id === 0 ? (
                       // id=0 不是渠道：请求在选到渠道之前就失败了（没有可用渠道、客户端提前断开…）。
                       // 日志页的渠道筛选只收正整数，链过去会变成"全部渠道"，所以这里只给说明不给链接

@@ -48,7 +48,7 @@ export function ClientsCard({ days }: { days: number }) {
       <CardContent className="flex flex-col gap-3">
         <p className="text-xs text-muted-foreground">{t('admin:statClientsHint')}</p>
         {q.isError ? (
-          <ErrorState message={describeError(q.error)} />
+          <ErrorState message={describeError(q.error)} onRetry={() => void q.refetch()} />
         ) : q.isPending ? <LoadingState /> : rows.length === 0 ? (
           <EmptyState hint={t('admin:trendEmptyHint')} />
         ) : (

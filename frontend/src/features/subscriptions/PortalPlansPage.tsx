@@ -300,7 +300,7 @@ function CurrentSubscription({
 }) {
   const { t, i18n } = useTranslation()
   const locale = i18n.language
-  if (error !== null) return <ErrorState message={error} />
+  if (error !== null) return <ErrorState message={error} onRetry={onRefresh} />
   if (pending || data === null) return <TableSkeleton rows={2} cols={3} />
   const sub = data.subscription
   const fmt = (iso: string) => dayjs(iso).format('YYYY-MM-DD HH:mm')

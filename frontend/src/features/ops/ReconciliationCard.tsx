@@ -101,7 +101,7 @@ export function ReconciliationCard() {
       </CardHeader>
       <CardContent className="flex flex-col gap-3 pt-4">
         {recon.isError ? (
-          <ErrorState message={describeError(recon.error)} />
+          <ErrorState message={describeError(recon.error)} onRetry={() => void recon.refetch()} />
         ) : drifts.length === 0 ? (
           <p className="rounded-lg border border-success/25 bg-success/[0.06] px-3.5 py-2.5 text-sm text-success">{t('admin:reconOk')}</p>
         ) : (

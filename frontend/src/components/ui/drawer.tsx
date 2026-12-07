@@ -79,7 +79,7 @@ export function Drawer({
           <button
             type="button"
             aria-label={t('common:close')}
-            className="absolute inset-0 bg-black/40 backdrop-blur-[2px] animate-fade-in"
+            className="absolute inset-0 bg-scrim backdrop-blur-[2px] animate-fade-in"
             onClick={requestClose}
           />
           <aside

@@ -151,7 +151,7 @@ export function PoolsPage() {
                       <span className="text-xs text-muted-foreground">—</span>
                     )}
                   </Td>
-                  <Td className="max-w-64 truncate text-xs text-muted-foreground">
+                  <Td className="max-w-64 truncate text-xs text-muted-foreground" title={p.description ?? undefined}>
                     {p.description ?? '—'}
                   </Td>
                   <Td numeric>

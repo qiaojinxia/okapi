@@ -131,7 +131,7 @@ export function RoleDrawer({
         title={t('admin:rolePermissions')}
         hint={t('admin:permPickedCount', { n: picked.size })}
       >
-        {permissions.isError && <ErrorState message={describeError(permissions.error)} />}
+        {permissions.isError && <ErrorState message={describeError(permissions.error)} onRetry={() => void permissions.refetch()} />}
         {grouped.map(([domain, perms]) => (
           <div key={domain} className="flex flex-col gap-1.5">
             <div className="flex items-center gap-2">

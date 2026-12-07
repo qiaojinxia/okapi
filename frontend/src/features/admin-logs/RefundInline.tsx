@@ -56,7 +56,8 @@ export function RefundInline({ row }: { row: LogRow }) {
       {open ? (
         <>
           <Input
-            className="h-7 w-64 text-xs"
+            size="sm"
+            className="w-64 max-w-full"
             placeholder={t('admin:refundReason')}
             value={reason}
             onChange={(e) => setReason(e.target.value)}

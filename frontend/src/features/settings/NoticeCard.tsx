@@ -11,10 +11,11 @@ import { useConfirm } from '@/components/ui/confirm'
 import { Drawer } from '@/components/ui/drawer'
 import { Field } from '@/components/ui/field'
 import { ActionGroup, IconButton } from '@/components/ui/icon-button'
-import { Input, Textarea } from '@/components/ui/input'
+import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/state'
 import { Switch } from '@/components/ui/switch'
+import { Textarea } from '@/components/ui/textarea'
 import { toast } from '@/components/ui/toast'
 import { apiFetch } from '@/lib/api'
 import { describeError } from '@/lib/i18n'
@@ -206,7 +207,7 @@ function NoticeEditor({ notice, saving, onSubmit, onClose }: {
             </Field>
           </div>
           <Field label={t('admin:noticeField_body')} htmlFor="notice-body" required={form.enabled}>
-            <Textarea id="notice-body" rows={7} className="resize-y" value={form.body} onChange={(event) => patch({ body: event.target.value })}
+            <Textarea mono={false} id="notice-body" rows={7} className="resize-y" value={form.body} onChange={(event) => patch({ body: event.target.value })}
               aria-required={form.enabled} aria-invalid={!!bodyError} aria-describedby={`notice-body-hint notice-body-count${bodyError ? ' notice-body-error' : ''}`} />
             <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1 text-xs leading-5 text-muted-foreground">
               <p id="notice-body-hint">{t('admin:noticeBodyHint')}</p>

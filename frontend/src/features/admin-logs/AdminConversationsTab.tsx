@@ -160,7 +160,7 @@ export function AdminConversationsTab() {
                 <Td className="whitespace-nowrap font-mono text-xs text-muted-foreground">
                   {new Date(r.created_at).toLocaleString(i18n.language)}
                 </Td>
-                <Td className="truncate text-xs">
+                <Td className="truncate text-xs" title={r.username || `ID ${r.user_id}`}>
                   {r.username || `ID ${r.user_id}`}
                 </Td>
                 <Td className="font-mono text-xs">

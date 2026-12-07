@@ -42,7 +42,7 @@ function buckets(resp: TrafficResp, selected: ProxyTraffic[]) {
 }
 
 /// 出口代理流量：上下行趋势与各代理汇总。数据每分钟落库一次，最多保留 7 天。
-export function TrafficPanel({ tabs }: { tabs: React.ReactNode }) {
+export function TrafficPanel() {
   const { t, i18n } = useTranslation()
   const locale = i18n.language
   const [range, setRange] = useState<TrafficRange>('24h')
@@ -60,25 +60,22 @@ export function TrafficPanel({ tabs }: { tabs: React.ReactNode }) {
   )
 
   const toolbar = (
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      {tabs}
-      <span className="flex flex-wrap items-center gap-2">
-        <Select
-          aria-label={t('admin:proxyTrafficProxy')}
-          value={proxy}
-          onChange={setProxy}
-          placeholder={t('admin:proxyTrafficAll')}
-          options={rows.map((r) => ({ value: String(r.proxy_id), label: nameOf(r.proxy_id) }))}
-          className="w-48"
-        />
-        <Segmented
-          size="sm"
-          ariaLabel={t('admin:proxyTrafficRange')}
-          value={range}
-          onChange={setRange}
-          options={RANGES.map((value) => ({ value, label: t(`admin:proxyTrafficRange_${value}`) }))}
-        />
-      </span>
+    <div className="flex flex-wrap items-center justify-end gap-2">
+      <Select
+        aria-label={t('admin:proxyTrafficProxy')}
+        value={proxy}
+        onChange={setProxy}
+        placeholder={t('admin:proxyTrafficAll')}
+        options={rows.map((r) => ({ value: String(r.proxy_id), label: nameOf(r.proxy_id) }))}
+        className="w-full sm:w-48"
+      />
+      <Segmented
+        size="field"
+        ariaLabel={t('admin:proxyTrafficRange')}
+        value={range}
+        onChange={setRange}
+        options={RANGES.map((value) => ({ value, label: t(`admin:proxyTrafficRange_${value}`) }))}
+      />
     </div>
   )
 

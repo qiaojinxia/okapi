@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { DateFilterBar } from '@/components/date-filter-bar'
 import { ErrorState, LoadingState } from '@/components/ui/state'
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { DateRangePicker } from '@/components/ui/date-range'
 import { UsageScope } from '@/components/usage-scope'
 import { useUsageScope } from '@/hooks/use-usage-scope'
@@ -240,7 +240,7 @@ export function PortalOverviewPage() {
           <Button variant="outline" loading={refreshing} onClick={() => void refresh()} className="h-11 rounded-lg px-3.5 text-sm md:h-9">
             {!refreshing && <RefreshCw className="h-[15px] w-[15px]" />}{t('common:refresh')}
           </Button>
-          <Link to="/portal/logs" search={logSearch} className="inline-flex h-11 items-center gap-1.5 rounded-lg bg-primary px-3.5 text-sm font-medium text-primary-foreground shadow-[inset_0_1px_0_oklch(1_0_0/0.22),0_1px_2px_oklch(0_0_0/0.1),0_6px_16px_-10px_var(--primary)] outline-none transition-[background-color,box-shadow] hover:bg-primary/92 focus-visible:ring-2 focus-visible:ring-primary/40 md:h-9">
+          <Link to="/portal/logs" search={logSearch} className={buttonVariants({ className: 'h-11 gap-1.5 md:h-9' })}>
             {t('portal:usageDetails')}<ArrowUpRight className="h-[13px] w-[13px]" />
           </Link>
         </div>

@@ -1,12 +1,11 @@
 import { useQuery } from '@tanstack/react-query'
 import { ChevronDown, Mail, MailOpen, Mailbox, X } from 'lucide-react'
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { createPortal } from 'react-dom'
+import { useState, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
+import { ModalDialog } from '@/components/ui/dialog'
 import { Drawer } from '@/components/ui/drawer'
 import { Tooltip } from '@/components/ui/tooltip'
-import { useModalFocus } from '@/hooks/use-modal-focus'
 import { apiFetch } from '@/lib/api'
 import { qk } from '@/lib/query-keys'
 import { readLocal, rememberLocal } from '@/lib/storage'
@@ -183,41 +182,41 @@ const popupButton = (root: HTMLElement) => root.querySelector<HTMLElement>('butt
 function NoticePopup({ pending, onRead }: { pending: Notice[]; onRead: (notice: Notice) => void }) {
   const { t } = useTranslation()
   const time = useNoticeTime()
-  const panel = useRef<HTMLDivElement>(null)
   const notice = pending[0]
   const close = () => {
     if (notice) onRead(notice)
   }
-  // 关闭回调每次渲染都换新的公告：用 ref 传给焦点钩子，免得它跟着重新进场
-  const closeRef = useRef(close)
-  useEffect(() => { closeRef.current = close })
-  useModalFocus(notice !== undefined, panel, popupButton, () => closeRef.current())
-  if (!notice) return null
-  const title = notice.title || t('common:noticeUntitled')
-  return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <button type="button" aria-label={t('common:close')} className="absolute inset-0 bg-black/40 backdrop-blur-[2px] animate-fade-in" onClick={close} />
-      <div ref={panel} role="dialog" aria-modal="true" aria-label={title} data-slot="notice-popup"
-        className="letter relative z-10 flex max-h-[min(36rem,calc(100dvh-2rem))] w-full max-w-lg flex-col gap-4 px-5 pt-5 pb-4 shadow-popover animate-zoom-in">
-        <div className="letter-rule flex items-start gap-3 pb-3">
-          <Mailbox aria-hidden className="letter-ink mt-0.5 h-4 w-4 shrink-0" />
-          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <h2 className="letter-title text-base leading-6 font-semibold [overflow-wrap:anywhere]">{title}</h2>
-            <p className="letter-muted text-xs tabular-nums">{time(notice.updated_at)}</p>
+  const title = notice ? notice.title || t('common:noticeUntitled') : ''
+  return (
+    <ModalDialog
+      open={notice !== undefined}
+      onClose={close}
+      ariaLabel={title}
+      dataSlot="notice-popup"
+      initialFocus={popupButton}
+      className="letter gap-4 px-5 pt-5 pb-4"
+    >
+      {notice && (
+        <>
+          <div className="letter-rule flex items-start gap-3 pb-3">
+            <Mailbox aria-hidden className="letter-ink mt-0.5 h-4 w-4 shrink-0" />
+            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <h2 className="letter-title text-base leading-6 font-semibold [overflow-wrap:anywhere]">{title}</h2>
+              <p className="letter-muted text-xs tabular-nums">{time(notice.updated_at)}</p>
+            </div>
+            <span className="mt-0.5"><Stamp level={notice.level} /></span>
+            <Button size="icon" variant="ghost" className="letter-muted -mt-1 -mr-2 h-9 w-9 shrink-0 hover:bg-accent focus-visible:ring-primary/35" aria-label={t('common:close')} onClick={close}>
+              <X className="h-4 w-4" />
+            </Button>
           </div>
-          <span className="mt-0.5"><Stamp level={notice.level} /></span>
-          <Button size="icon" variant="ghost" className="letter-muted -mt-1 -mr-2 h-9 w-9 shrink-0 hover:bg-accent focus-visible:ring-primary/35" aria-label={t('common:close')} onClick={close}>
-            <X className="h-4 w-4" />
-          </Button>
-        </div>
-        <p className="letter-lines min-h-0 overflow-y-auto overscroll-contain text-sm leading-6 text-foreground/90 whitespace-pre-line [overflow-wrap:anywhere]">{notice.body}</p>
-        <div className="flex flex-wrap items-center justify-end gap-3 pt-1">
-          {pending.length > 1 && <span className="letter-muted mr-auto text-xs">{t('common:noticeMorePending', { count: pending.length - 1 })}</span>}
-          <Button data-primary variant="ghost" className="letter-button min-h-10 px-4 text-sm font-medium focus-visible:ring-primary/35 sm:min-h-9" onClick={close}>{t('common:noticeGotIt')}</Button>
-        </div>
-      </div>
-    </div>,
-    document.body,
+          <p className="letter-lines min-h-0 overflow-y-auto overscroll-contain text-sm leading-6 text-foreground/90 whitespace-pre-line [overflow-wrap:anywhere]">{notice.body}</p>
+          <div className="flex flex-wrap items-center justify-end gap-3 pt-1">
+            {pending.length > 1 && <span className="letter-muted mr-auto text-xs">{t('common:noticeMorePending', { count: pending.length - 1 })}</span>}
+            <Button data-primary variant="ghost" className="letter-button min-h-10 px-4 text-sm font-medium focus-visible:ring-primary/35 sm:min-h-9" onClick={close}>{t('common:noticeGotIt')}</Button>
+          </div>
+        </>
+      )}
+    </ModalDialog>
   )
 }
 

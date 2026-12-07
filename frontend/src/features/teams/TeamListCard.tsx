@@ -18,6 +18,7 @@ export function TeamListCard({
   pager,
   loading,
   error,
+  onRetry,
   onPick,
   onCreate,
 }: {
@@ -26,13 +27,14 @@ export function TeamListCard({
   pager: Pager
   loading: boolean
   error: string | null
+  onRetry?: () => void
   onPick: (id: number) => void
   onCreate: () => void
 }) {
   const { t, i18n } = useTranslation()
   const locale = i18n.language
 
-  if (error !== null) return <ErrorState message={error} />
+  if (error !== null) return <ErrorState message={error} onRetry={onRetry} />
   if (loading) return <TableSkeleton rows={3} cols={6} />
   if (teams.length === 0) {
     return (

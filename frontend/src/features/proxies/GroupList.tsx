@@ -24,7 +24,7 @@ import type { ProxyGroupRow } from './types'
 import { GROUP_MODE_LABEL } from './types'
 import { ListToolbar } from './ListToolbar'
 
-export function GroupList({ tabs }: { tabs: React.ReactNode }) {
+export function GroupList() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const { confirm, dialog } = useConfirm()
@@ -55,7 +55,7 @@ export function GroupList({ tabs }: { tabs: React.ReactNode }) {
   return (
     <>
       {dialog}
-      <ListToolbar tabs={tabs} total={list.data?.total ?? 0}>
+      <ListToolbar total={list.data?.total ?? 0}>
         {create}
       </ListToolbar>
       <ListState query={list} skeleton={{ rows: 4, cols: 5 }} empty={<EmptyState hint={t('admin:proxyGroupsEmptyHint')} action={create} />}>

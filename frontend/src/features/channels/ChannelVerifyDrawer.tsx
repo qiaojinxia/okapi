@@ -343,7 +343,7 @@ export function ChannelVerifyDrawer({ channel, onClose }: { channel: ChannelRow;
         </div>
 
         {/* 验真参数与项目勾选 */}
-        <div className="flex flex-col gap-3.5 rounded-[0.875rem] border border-border/80 bg-muted/25 p-4">
+        <div className="flex flex-col gap-3.5 rounded-xl border border-border/80 bg-muted/25 p-4">
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="verify-model">{t('admin:channelTryModel')}</Label>
@@ -563,7 +563,7 @@ function ProtocolCard({ protocol }: { protocol: ProtocolCheckResult }) {
   return (
     <section
       data-slot="verify-protocol-card"
-      className="flex flex-col gap-3 rounded-[0.875rem] border border-border/80 bg-card p-4 shadow-xs"
+      className="flex flex-col gap-3 rounded-xl border border-border/80 bg-card p-4 shadow-xs"
     >
       <div className="flex items-center gap-2">
         <Cpu className="h-4 w-4 text-primary" />
@@ -683,7 +683,7 @@ function TokenizerCard({
   return (
     <section
       data-slot="verify-tokenizer-card"
-      className="flex flex-col gap-3 rounded-[0.875rem] border border-border/80 bg-card p-4 shadow-xs"
+      className="flex flex-col gap-3 rounded-xl border border-border/80 bg-card p-4 shadow-xs"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -882,7 +882,7 @@ function FingerprintCard({
   return (
     <section
       data-slot="verify-fingerprint-card"
-      className="flex flex-col gap-3.5 rounded-[0.875rem] border border-border/80 bg-card p-4 shadow-xs"
+      className="flex flex-col gap-3.5 rounded-xl border border-border/80 bg-card p-4 shadow-xs"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">

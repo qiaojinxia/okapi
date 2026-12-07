@@ -143,7 +143,7 @@ export function DlqCard() {
         )}
 
         {q.isError ? (
-          <ErrorState message={describeError(q.error)} />
+          <ErrorState message={describeError(q.error)} onRetry={() => void q.refetch()} />
         ) : q.isPending ? (
           <LoadingState />
         ) : rows.length === 0 ? (

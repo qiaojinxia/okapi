@@ -38,12 +38,13 @@ export function ExtraHeadersEditor({
       {draft.map((row) => (
         <div key={row.id} className="flex items-center gap-2 rounded-lg border border-border/60 bg-card/70 p-1.5">
           <Input
-            className="h-8 border-transparent bg-transparent shadow-none"
+            size="sm"
+            className="border-transparent bg-transparent shadow-none"
             value={row.name}
             placeholder="OpenAI-Organization"
             onChange={(e) => setRow(row.id, { name: e.target.value })}
           />
-          <Input className="h-8 border-transparent bg-transparent shadow-none" value={row.val} placeholder="org-…" onChange={(e) => setRow(row.id, { val: e.target.value })} />
+          <Input size="sm" className="border-transparent bg-transparent shadow-none" value={row.val} placeholder="org-…" onChange={(e) => setRow(row.id, { val: e.target.value })} />
           <Button type="button" size="icon" variant="ghost" className="h-8 w-8 shrink-0 text-muted-foreground hover:text-destructive" onClick={() => removeRow(row.id)}>
             ×
           </Button>

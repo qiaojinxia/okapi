@@ -4,8 +4,9 @@ import { useTranslation } from 'react-i18next'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Drawer } from '@/components/ui/drawer'
-import { Label, Textarea } from '@/components/ui/input'
+import { Label } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
+import { Textarea } from '@/components/ui/textarea'
 import { ProviderChip, ProviderMark } from '@/features/channels/ProviderChip'
 import type { ChannelRow } from '@/features/channels/types'
 import { type ChatUsage, streamSse } from '@/features/playground/chat-stream'
@@ -106,7 +107,7 @@ export function ChannelTryDrawer({ channel, onClose }: { channel: ChannelRow; on
           <span className="font-mono text-xs text-muted-foreground tabular-nums">#{channel.id}</span>
           <span className="font-semibold">{shownName}</span>
         </div>
-        <div className="flex flex-col gap-3 rounded-[0.875rem] border border-border/80 bg-muted/25 p-4">
+        <div className="flex flex-col gap-3 rounded-xl border border-border/80 bg-muted/25 p-4">
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="try-model">{t('admin:channelTryModel')}</Label>
@@ -125,11 +126,11 @@ export function ChannelTryDrawer({ channel, onClose }: { channel: ChannelRow; on
           </div>
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="try-prompt">{t('admin:channelTryPrompt')}</Label>
-            <Textarea id="try-prompt" rows={3} value={prompt} maxLength={4000}
+            <Textarea mono={false} id="try-prompt" rows={3} value={prompt} maxLength={4000}
               onChange={(e) => setPrompt(e.target.value)} />
           </div>
         </div>
-        <div className="flex flex-col gap-2.5 rounded-[0.875rem] border border-border/80 bg-muted/25 p-4">
+        <div className="flex flex-col gap-2.5 rounded-xl border border-border/80 bg-muted/25 p-4">
           <div className="flex min-h-6 flex-wrap items-center gap-2 text-xs text-muted-foreground tabular-nums">
             <span className="text-[13px] font-semibold text-foreground">{t('admin:channelTryOutput')}</span>
             {status}

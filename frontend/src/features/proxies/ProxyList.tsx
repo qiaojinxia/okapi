@@ -63,7 +63,7 @@ function TrafficCell({ row }: { row: { up_bytes: number; down_bytes: number } | 
   )
 }
 
-export function ProxyList({ tabs }: { tabs: React.ReactNode }) {
+export function ProxyList() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const { confirm, dialog } = useConfirm()
@@ -121,7 +121,7 @@ export function ProxyList({ tabs }: { tabs: React.ReactNode }) {
   return (
     <>
       {dialog}
-      <ListToolbar tabs={tabs} total={list.data?.total ?? 0}>
+      <ListToolbar total={list.data?.total ?? 0}>
         <Button variant="outline" onClick={() => setImporting(true)}>
           <Upload className="h-4 w-4" />
           {t('admin:proxyImport')}

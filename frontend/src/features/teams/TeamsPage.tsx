@@ -84,6 +84,7 @@ export function TeamsPage() {
           pager={pager}
           loading={teams.isPending}
           error={teams.isError ? describeError(teams.error) : null}
+          onRetry={() => void teams.refetch()}
           onPick={setActive}
           onCreate={() => setCreating(true)}
         />

@@ -34,7 +34,7 @@ export function LeaderboardCard({ days }: { days: number }) {
       </CardHeader>
       <CardContent>
         {board.isError ? (
-          <ErrorState message={describeError(board.error)} />
+          <ErrorState message={describeError(board.error)} onRetry={() => void board.refetch()} />
         ) : (board.data?.data ?? []).length === 0 ? (
           <EmptyState />
         ) : (

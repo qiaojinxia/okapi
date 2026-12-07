@@ -216,7 +216,7 @@ export function MarginBreakerCard() {
         )}
 
         {q.isError ? (
-          <ErrorState message={describeError(q.error)} />
+          <ErrorState message={describeError(q.error)} onRetry={() => void q.refetch()} />
         ) : q.isPending ? (
           <LoadingState />
         ) : !q.data.config.enabled && rows.length === 0 ? (

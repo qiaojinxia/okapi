@@ -85,7 +85,7 @@ export function UserDrawer({ userId, onClose }: { userId: number; onClose: () =>
 
       <FieldGroup title={t('admin:userProfile')}>
         {overview.isError ? (
-          <ErrorState message={describeError(overview.error)} />
+          <ErrorState message={describeError(overview.error)} onRetry={() => void overview.refetch()} />
         ) : (
           <div className="flex flex-wrap gap-2">
             <Badge variant="muted">

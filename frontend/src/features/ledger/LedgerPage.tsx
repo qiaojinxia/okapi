@@ -100,8 +100,8 @@ function LoadMore({
   const { t } = useTranslation()
   if (!hasNext) return null
   return (
-    <Button variant="outline" className="self-center" disabled={fetching} onClick={onMore}>
-      {fetching ? t('common:loading') : t('portal:logsLoadMore')}
+    <Button variant="outline" className="self-center" loading={fetching} onClick={onMore}>
+      {t('portal:logsLoadMore')}
     </Button>
   )
 }
@@ -110,7 +110,7 @@ function LedgerTable() {
   const { t, i18n } = useTranslation()
   const locale = i18n.language
   const q = usePaged<LedgerRow>(qk.myLedger, '/api/me/ledger')
-  if (q.isError) return <ErrorState message={describeError(q.error)} />
+  if (q.isError) return <ErrorState message={describeError(q.error)} onRetry={() => void q.refetch()} />
   if (q.isPending) return <TableSkeleton rows={6} cols={5} />
   const rows = q.data.pages.flatMap((p) => p.data)
   if (rows.length === 0) return <EmptyState hint={t('portal:ledgerEmptyHint')} />
@@ -218,7 +218,7 @@ function OrdersTable() {
   const { t, i18n } = useTranslation()
   const locale = i18n.language
   const q = usePaged<OrderRow>(qk.myOrders, '/api/me/orders')
-  if (q.isError) return <ErrorState message={describeError(q.error)} />
+  if (q.isError) return <ErrorState message={describeError(q.error)} onRetry={() => void q.refetch()} />
   if (q.isPending) return <TableSkeleton rows={6} cols={5} />
   const rows = q.data.pages.flatMap((p) => p.data)
   if (rows.length === 0) return <EmptyState hint={t('portal:ordersEmptyHint')} />

@@ -78,7 +78,7 @@ function ConfirmDialog({ req, onClose }: { req: ConfirmRequest | null; onClose: 
       <button
         type="button"
         aria-label={t('common:cancel')}
-        className="absolute inset-0 bg-black/50 backdrop-blur-[2px] animate-fade-in"
+        className="absolute inset-0 bg-scrim backdrop-blur-[2px] animate-fade-in"
         onClick={close}
       />
       <div
@@ -86,7 +86,7 @@ function ConfirmDialog({ req, onClose }: { req: ConfirmRequest | null; onClose: 
         role="alertdialog"
         aria-modal="true"
         aria-label={req.title}
-        className="relative z-10 flex w-full max-w-md flex-col gap-4 overflow-hidden rounded-2xl border border-border/90 bg-card p-5 shadow-popover animate-zoom-in"
+        className="relative z-10 flex w-full max-w-md flex-col gap-4 overflow-hidden rounded-xl border border-border/90 bg-card p-5 shadow-popover animate-zoom-in"
       >
         <div className="flex items-start gap-3">
           <span

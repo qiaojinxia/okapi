@@ -83,8 +83,8 @@ export function intensity(value: number, thresholds: number[]): number {
 
 export const heatColors = [
   'bg-muted border-border/60',
-  'bg-emerald-200 border-emerald-300/70 dark:bg-emerald-950 dark:border-emerald-800',
-  'bg-emerald-400 border-emerald-500/30 dark:bg-emerald-800 dark:border-emerald-600/50',
-  'bg-emerald-600 border-emerald-700/30 dark:bg-emerald-600 dark:border-emerald-400/40',
-  'bg-emerald-800 border-emerald-900/30 dark:bg-emerald-400 dark:border-emerald-300/60',
+  'bg-success/20 border-success/30 dark:bg-success/22 dark:border-success/35',
+  'bg-success/45 border-success/55 dark:bg-success/45 dark:border-success/55',
+  'bg-success/72 border-success/80 dark:bg-success/72 dark:border-success/80',
+  'bg-success border-success dark:bg-success dark:border-success',
 ]

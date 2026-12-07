@@ -145,7 +145,7 @@ export function UsersPage() {
                     {u.username}
                   </button>
                 </Td>
-                <Td className="max-w-48 truncate text-xs text-muted-foreground">
+                <Td className="max-w-48 truncate text-xs text-muted-foreground" title={u.email ?? undefined}>
                   {u.email ?? '—'}
                 </Td>
                 <Td>

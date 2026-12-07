@@ -1,7 +1,7 @@
 import { Eye, EyeOff } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Input } from '@/components/ui/input'
+import { Input, type InputProps } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
 
 /// 密码/密钥输入：末尾一枚"显示/隐藏"开关。
@@ -9,7 +9,7 @@ import { cn } from '@/lib/utils'
 export function PasswordInput({
   className,
   ...props
-}: Omit<React.InputHTMLAttributes<HTMLInputElement>, 'type'>) {
+}: Omit<InputProps, 'type'>) {
   const { t } = useTranslation()
   const [show, setShow] = useState(false)
   return (

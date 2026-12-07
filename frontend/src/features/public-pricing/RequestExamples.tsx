@@ -7,9 +7,10 @@ import type { RequestTemplate } from './request-examples'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { CopyButton, useCopy } from '@/components/ui/copy-button'
-import { Input, Label, Textarea } from '@/components/ui/input'
+import { Input, Label } from '@/components/ui/input'
 import { Segmented } from '@/components/ui/segmented'
 import { Select } from '@/components/ui/select'
+import { Textarea } from '@/components/ui/textarea'
 
 export function RequestExamples({ model, group }: { model: PricingModel; group: string }) {
   const { t } = useTranslation()
@@ -60,7 +61,7 @@ export function RequestExamples({ model, group }: { model: PricingModel; group: 
     <div className="grid grid-cols-1 items-start gap-2 sm:grid-cols-2">
       <details className="rounded-lg border border-border p-3">
         <summary className="cursor-pointer rounded text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-primary/40">{t('catalog:editRequestInput')}</summary>
-        <div className="mt-3 flex flex-col gap-2"><Label htmlFor="example-prompt">{t('catalog:requestInput')}</Label><Textarea id="example-prompt" value={prompt} onChange={(e) => setPrompt(e.target.value)} className="min-h-20" /></div>
+        <div className="mt-3 flex flex-col gap-2"><Label htmlFor="example-prompt">{t('catalog:requestInput')}</Label><Textarea mono={false} id="example-prompt" value={prompt} onChange={(e) => setPrompt(e.target.value)} className="min-h-20" /></div>
       </details>
       <details className="rounded-lg border border-border p-3">
         <summary className="cursor-pointer rounded text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-primary/40">{t('catalog:setupKey')}</summary>

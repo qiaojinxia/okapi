@@ -2,7 +2,7 @@ import { Link } from '@tanstack/react-router'
 import { ArrowUpRight, CircleHelp, RefreshCw } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { DateFilterBar } from '@/components/date-filter-bar'
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { DateRangePicker } from '@/components/ui/date-range'
 import type { DateRange } from '@/components/ui/date-range'
 import { Tooltip } from '@/components/ui/tooltip'
@@ -58,7 +58,7 @@ export function DashboardHeader({ title, days, range, calendar, today, refreshin
       <Button variant="outline" size="icon" loading={refreshing} aria-label={t('common:refresh')} title={t('common:refresh')} onClick={onRefresh} className="size-11 rounded-lg md:size-9">
         {!refreshing && <RefreshCw className="h-[15px] w-[15px]" />}
       </Button>
-      <Link to="/admin/stats" search={dashboardSearch(days, range)} className="inline-flex h-11 items-center gap-1.5 rounded-lg bg-primary px-3.5 text-sm font-medium text-primary-foreground shadow-[inset_0_1px_0_oklch(1_0_0/0.22),0_1px_2px_oklch(0_0_0/0.1),0_6px_16px_-10px_var(--primary)] outline-none transition-[background-color,box-shadow] hover:bg-primary/92 focus-visible:ring-2 focus-visible:ring-primary/40 md:h-9">
+      <Link to="/admin/stats" search={dashboardSearch(days, range)} className={buttonVariants({ className: 'h-11 gap-1.5 md:h-9' })}>
         {t('admin:dashboardAnalyze')}<ArrowUpRight className="h-[13px] w-[13px]" />
       </Link>
     </div>

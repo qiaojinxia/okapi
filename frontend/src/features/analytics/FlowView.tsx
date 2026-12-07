@@ -221,7 +221,7 @@ export function FlowView({ tabs, search }: { tabs?: React.ReactNode; search: Ana
                     className={cn(
                       'flex h-3.5 w-3.5 items-center justify-center rounded-[4px] border transition-colors',
                       'border-muted-foreground/35 bg-card peer-focus-visible:ring-2 peer-focus-visible:ring-primary/40',
-                      checked && 'text-white',
+                      checked && 'text-primary-foreground',
                       locked && 'opacity-70',
                     )}
                   >
@@ -249,7 +249,7 @@ export function FlowView({ tabs, search }: { tabs?: React.ReactNode; search: Ana
 
       <div className="flex flex-col gap-4 p-4 sm:p-5">
         {q.isError ? (
-          <ErrorState message={describeError(q.error)} />
+          <ErrorState message={describeError(q.error)} onRetry={() => void q.refetch()} />
         ) : q.isLoading ? (
           <LoadingState />
         ) : hasNegativeFlows ? (

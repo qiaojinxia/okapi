@@ -45,7 +45,7 @@ export function ModelLatencyCard({ days }: { days: number }) {
             <TBody>
               {(q.data?.data ?? []).map((m) => (
                 <Tr key={m.model}>
-                  <Td className="max-w-56 truncate font-mono text-xs">
+                  <Td className="max-w-56 truncate font-mono text-xs" title={m.model}>
                     <Link
                       to="/admin/logs"
                       search={{ model: m.model, hours: days * 24 }}

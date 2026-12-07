@@ -508,7 +508,7 @@ export function ChannelsPage() {
             <SearchInput
               id="ch-search"
               hideIcon
-              className="w-85"
+              className="w-full sm:w-85"
               aria-label={t('admin:channelSearchHint')}
               value={draft}
               placeholder={t('admin:channelSearchHint')}
@@ -531,7 +531,7 @@ export function ChannelsPage() {
             />
             <Select
               id="ch-provider"
-              className="w-40"
+              className="w-full sm:w-40"
               aria-label={t('admin:provider')}
               value={providerFilter}
               onChange={(provider) => setFilters({ provider })}

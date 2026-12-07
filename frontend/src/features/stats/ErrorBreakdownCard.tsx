@@ -45,7 +45,7 @@ export function ErrorBreakdownCard({ days }: { days: number }) {
       <CardContent className="flex flex-col gap-3">
         <p className="text-xs text-muted-foreground">{t('admin:statErrorsHint')}</p>
         {q.isError ? (
-          <ErrorState message={describeError(q.error)} />
+          <ErrorState message={describeError(q.error)} onRetry={() => void q.refetch()} />
         ) : q.isPending ? <LoadingState /> : (q.data?.data ?? []).length === 0 ? (
           <EmptyState hint={t('admin:statErrorsEmpty')} />
         ) : (
@@ -98,7 +98,7 @@ export function ErrorBreakdownCard({ days }: { days: number }) {
                       '—'
                     )}
                   </Td>
-                  <Td className="max-w-32 truncate text-xs">
+                  <Td className="max-w-32 truncate text-xs" title={maskEmails(r.top_channel_name || (r.top_channel_id > 0 ? `#${r.top_channel_id}` : '')) || undefined}>
                     {maskEmails(r.top_channel_name || (r.top_channel_id > 0 ? `#${r.top_channel_id}` : '—'))}
                   </Td>
                   <Td className="font-mono text-xs">{r.top_model || '—'}</Td>

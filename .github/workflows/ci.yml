@@ -202,3 +202,5 @@ jobs:
         run: python3 scripts/guard-deploy-manifests.py
       - name: e2e spec 登记守卫（没列进 testMatch 的 spec 永远不会跑）
         run: python3 scripts/guard-e2e-specs.py
+      - name: UI 设计规范静态守卫（色板、遮罩、原语复用、页级页签、截断 title 等）
+        run: python3 scripts/guard-ui-spec.py

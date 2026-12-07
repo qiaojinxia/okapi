@@ -189,7 +189,7 @@ export function ChannelTimelineDrawer({
         </div>
 
         {q.isError ? (
-          <ErrorState message={describeError(q.error)} />
+          <ErrorState message={describeError(q.error)} onRetry={() => void q.refetch()} />
         ) : q.isLoading ? (
           <LoadingState />
         ) : (total?.requests ?? 0) === 0 ? (

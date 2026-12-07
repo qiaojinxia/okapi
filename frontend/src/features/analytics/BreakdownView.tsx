@@ -395,7 +395,7 @@ export function BreakdownView({ tabs, search }: { tabs?: React.ReactNode; search
 
       {q.isError ? (
         <div className="p-4 sm:p-5">
-          <ErrorState message={describeError(q.error)} />
+          <ErrorState message={describeError(q.error)} onRetry={() => void q.refetch()} />
         </div>
       ) : q.isLoading ? (
         <div className="p-4 sm:p-5">

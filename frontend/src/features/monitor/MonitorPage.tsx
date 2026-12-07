@@ -250,7 +250,7 @@ function ProbeCard({ name, probe, version, uptime, meter, rows, tables }: {
               {tables && tables.length > 0 && (
                 <Table dense aria-label={t('monitor:largestTables', { name })} className="tabular-nums">
                   <THead><Tr><Th>{t('monitor:tableName')}</Th><Th numeric>{t('monitor:tableRows')}</Th><Th numeric>{t('monitor:tableSize')}</Th></Tr></THead>
-                  <TBody>{tables.slice(0, 6).map((row) => <Tr key={row.name}><Td className="max-w-48 truncate font-mono text-xs">{row.name}</Td><Td numeric>{formatCount(row.rows, locale)}</Td><Td numeric>{formatBytes(row.bytes, locale)}</Td></Tr>)}</TBody>
+                  <TBody>{tables.slice(0, 6).map((row) => <Tr key={row.name}><Td className="max-w-48 truncate font-mono text-xs" title={row.name}>{row.name}</Td><Td numeric>{formatCount(row.rows, locale)}</Td><Td numeric>{formatBytes(row.bytes, locale)}</Td></Tr>)}</TBody>
                 </Table>
               )}
             </>}

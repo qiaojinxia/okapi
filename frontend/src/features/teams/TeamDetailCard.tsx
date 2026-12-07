@@ -102,7 +102,7 @@ export function TeamDetailCard({ teamId }: { teamId: number }) {
 
       <FieldGroup title={t('team:members')}>
         {usage.isError ? (
-          <ErrorState message={describeError(usage.error)} />
+          <ErrorState message={describeError(usage.error)} onRetry={() => void usage.refetch()} />
         ) : usage.isPending ? (
           <TableSkeleton rows={3} cols={5} />
         ) : (

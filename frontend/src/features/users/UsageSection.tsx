@@ -39,7 +39,7 @@ export function UsageSection({ userId }: { userId: number }) {
     queryKey: qk.userUsage(userId),
     queryFn: () => apiFetch<UsageResp>(`/admin/users/${userId}/usage?days=7`),
   })
-  if (q.isError) return <ErrorState message={describeError(q.error)} />
+  if (q.isError) return <ErrorState message={describeError(q.error)} onRetry={() => void q.refetch()} />
   if (q.isPending) return <LoadingState />
   const d = q.data
   const total = d.daily.reduce((s, x) => s + x.amount_micro, 0)

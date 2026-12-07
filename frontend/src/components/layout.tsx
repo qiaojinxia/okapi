@@ -160,7 +160,7 @@ export function Shell({ nav: rawNav, workspace, children, fitViewport = false, o
       {mobileOpen && (
         <div
           aria-hidden
-          className="fixed inset-0 z-30 bg-black/40 backdrop-blur-[2px] animate-fade-in md:hidden"
+          className="fixed inset-0 z-30 bg-scrim backdrop-blur-[2px] animate-fade-in md:hidden"
           onClick={() => setOpen(false)}
         />
       )}

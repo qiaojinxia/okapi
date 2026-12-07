@@ -28,18 +28,6 @@ export function ProxiesPage() {
       search: (prev) => ({ ...prev, tab: next === 'proxies' ? undefined : next, page: undefined }),
       replace: true,
     })
-  const tabs = (
-    <Tabs
-      ariaLabel={t('admin:proxiesTitle')}
-      items={[
-        { id: 'proxies', label: t('admin:proxiesTab') },
-        { id: 'groups', label: t('admin:proxyGroupsTab') },
-        { id: 'traffic', label: t('admin:proxyTrafficTab') },
-      ]}
-      active={tab}
-      onChange={(id) => setTab(id as ProxyTab)}
-    />
-  )
   return (
     <div className="list-page">
       <PageHeader
@@ -52,12 +40,23 @@ export function ProxiesPage() {
           </Link>
         ) : undefined}
       />
+      <Tabs
+        variant="underline"
+        ariaLabel={t('admin:proxiesTitle')}
+        items={[
+          { id: 'proxies', label: t('admin:proxiesTab') },
+          { id: 'groups', label: t('admin:proxyGroupsTab') },
+          { id: 'traffic', label: t('admin:proxyTrafficTab') },
+        ]}
+        active={tab}
+        onChange={(id) => setTab(id as ProxyTab)}
+      />
       {tab === 'proxies' ? (
-        <ProxyList tabs={tabs} />
+        <ProxyList />
       ) : tab === 'groups' ? (
-        <GroupList tabs={tabs} />
+        <GroupList />
       ) : (
-        <TrafficPanel tabs={tabs} />
+        <TrafficPanel />
       )}
     </div>
   )
