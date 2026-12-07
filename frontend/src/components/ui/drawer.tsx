@@ -1,10 +1,13 @@
 import { X } from 'lucide-react'
+import { AnimatePresence, useIsPresent, useReducedMotion } from 'motion/react'
+import * as m from 'motion/react-m'
 import { useCallback, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
 import { useConfirm } from '@/components/ui/confirm'
 import { useModalFocus } from '@/hooks/use-modal-focus'
+import { DRAWER_EXIT, OVERLAY_ENTER, OVERLAY_EXIT, REDUCED_FADE, SPRING_DRAWER } from '@/lib/motion'
 import { cn } from '@/lib/utils'
 
 interface DrawerProps {
@@ -55,6 +58,7 @@ export function Drawer({
   children,
 }: DrawerProps) {
   const { t } = useTranslation()
+  const reduced = useReducedMotion()
   const panel = useRef<HTMLElement>(null)
   const { confirm, dialog } = useConfirm()
   const requestClose = useCallback(() => {
@@ -71,57 +75,112 @@ export function Drawer({
   }, [dirty, onClose, confirm, t])
   useModalFocus(open, panel, firstField, requestClose)
 
-  if (!open) return null
-
   return (
     <>
       {dialog}
       {createPortal(
-        <div className="fixed inset-0 z-40 flex justify-end">
-          <button
-            type="button"
-            aria-label={t('common:close')}
-            className="absolute inset-0 bg-scrim backdrop-blur-[2px] animate-fade-in"
-            onClick={requestClose}
-          />
-          <aside
-            id={id}
-            ref={panel}
-            role="dialog"
-            aria-modal="true"
-            aria-label={title}
-            className={cn(
-              'relative z-10 flex h-dvh min-h-0 w-full flex-col border-l border-border bg-card shadow-drawer animate-slide-in-right',
-              SIZE[size],
-            )}
-          >
-            <header className="flex shrink-0 items-start justify-between gap-3 border-b border-border/85 bg-card px-4 py-4 sm:px-6">
-              <div className="flex min-w-0 flex-1 items-start gap-3">
-                {icon}
-                <div className="flex min-w-0 flex-col gap-1 pt-0.5">
-                  <h2 className="truncate text-[17px] leading-6 font-semibold tracking-[-0.015em]">{title}</h2>
-                  {description !== undefined && (
-                    <p className="text-xs leading-5 text-muted-foreground">{description}</p>
-                  )}
-                </div>
-              </div>
-              <Button size="icon" variant="ghost" className="-mt-1 -mr-2 h-10 w-10 shrink-0 text-muted-foreground hover:text-foreground" aria-label={t('common:close')} onClick={requestClose}>
-                <X className="h-4 w-4" />
-              </Button>
-            </header>
-
-            <div data-slot="drawer-body" className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-5 [scrollbar-gutter:stable] sm:px-6">{children}</div>
-
-            {footer !== undefined && (
-              <footer className="flex shrink-0 flex-wrap items-center justify-end gap-3 border-t border-border/85 bg-card px-4 pt-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom))] shadow-[0_-4px_16px_-12px_var(--muted-fg)] sm:px-6 [&>button]:min-h-11 [&>button]:flex-1 sm:[&>button]:min-h-9 sm:[&>button]:flex-none">
-                {footer}
-              </footer>
-            )}
-          </aside>
-        </div>,
+        <AnimatePresence>
+          {open && (
+            <DrawerLayer
+              key="drawer-root"
+              id={id}
+              panel={panel}
+              reduced={Boolean(reduced)}
+              title={title}
+              description={description}
+              icon={icon}
+              footer={footer}
+              size={size}
+              onRequestClose={requestClose}
+            >
+              {children}
+            </DrawerLayer>
+          )}
+        </AnimatePresence>,
         document.body,
       )}
     </>
+  )
+}
+
+function DrawerLayer({
+  id,
+  panel,
+  reduced,
+  title,
+  description,
+  icon,
+  footer,
+  size,
+  onRequestClose,
+  children,
+}: {
+  id?: string
+  panel: React.RefObject<HTMLElement | null>
+  reduced: boolean
+  title: string
+  description?: string
+  icon?: React.ReactNode
+  footer?: React.ReactNode
+  size: 'md' | 'lg' | 'xl'
+  onRequestClose: () => void
+  children: React.ReactNode
+}) {
+  const { t } = useTranslation()
+  const isPresent = useIsPresent()
+
+  return (
+    <div
+      aria-hidden={!isPresent || undefined}
+      className={cn('fixed inset-0 z-40 flex justify-end', !isPresent && 'pointer-events-none')}
+    >
+      <m.button
+        type="button"
+        aria-label={t('common:close')}
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1, transition: reduced ? REDUCED_FADE : OVERLAY_ENTER }}
+        exit={{ opacity: 0, transition: reduced ? REDUCED_FADE : OVERLAY_EXIT }}
+        className="absolute inset-0 bg-scrim backdrop-blur-[2px]"
+        onClick={onRequestClose}
+      />
+      <m.aside
+        id={id}
+        ref={panel}
+        role={isPresent ? 'dialog' : undefined}
+        aria-modal={isPresent ? 'true' : undefined}
+        aria-label={title}
+        initial={reduced ? { opacity: 0 } : { x: '100%' }}
+        animate={reduced ? { opacity: 1, transition: REDUCED_FADE } : { x: 0, transition: SPRING_DRAWER }}
+        exit={reduced ? { opacity: 0, transition: REDUCED_FADE } : { x: '100%', transition: DRAWER_EXIT }}
+        className={cn(
+          'relative z-10 flex h-dvh min-h-0 w-full flex-col border-l border-border bg-card shadow-drawer',
+          SIZE[size],
+        )}
+      >
+        <header className="flex shrink-0 items-start justify-between gap-3 border-b border-border/85 bg-card px-4 py-4 sm:px-6">
+          <div className="flex min-w-0 flex-1 items-start gap-3">
+            {icon}
+            <div className="flex min-w-0 flex-col gap-1 pt-0.5">
+              <h2 className="truncate text-[17px] leading-6 font-semibold tracking-[-0.015em]">{title}</h2>
+              {description !== undefined && (
+                <p className="text-xs leading-5 text-muted-foreground">{description}</p>
+              )}
+            </div>
+          </div>
+          <Button size="icon" variant="ghost" className="-mt-1 -mr-2 h-10 w-10 shrink-0 text-muted-foreground hover:text-foreground" aria-label={t('common:close')} onClick={onRequestClose}>
+            <X aria-hidden className="h-4 w-4" />
+          </Button>
+        </header>
+
+        <div data-slot="drawer-body" className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-5 [scrollbar-gutter:stable] sm:px-6">{children}</div>
+
+        {footer !== undefined && (
+          <footer className="flex shrink-0 flex-wrap items-center justify-end gap-3 border-t border-border/85 bg-card px-4 pt-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom))] shadow-[0_-4px_16px_-12px_var(--muted-fg)] sm:px-6 [&>button]:min-h-11 [&>button]:flex-1 sm:[&>button]:min-h-9 sm:[&>button]:flex-none">
+            {footer}
+          </footer>
+        )}
+      </m.aside>
+    </div>
   )
 }
 

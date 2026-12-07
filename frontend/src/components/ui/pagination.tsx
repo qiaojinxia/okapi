@@ -112,7 +112,7 @@ export function Pagination({
             <Label htmlFor={sizeId}>{t('common:pageSize')}</Label>
             <Select
               id={sizeId}
-              className="[&>select]:h-9 [&>select]:text-xs"
+              className="[&>select]:h-9 [&>select]:text-base md:[&>select]:text-xs"
               value={String(limit)}
               disabled={disabled}
               onChange={(v) => onLimit?.(Number(v))}
@@ -130,12 +130,12 @@ export function Pagination({
           aria-label={t('common:prevPage')}
           onClick={() => onOffset(Math.max(0, clamped - limit))}
         >
-          <ChevronLeft className="h-4 w-4" />
+          <ChevronLeft aria-hidden className="h-4 w-4" />
         </Button>
         {pages !== null &&
           pageList(current, pages).map((p, i) =>
             p === null ? (
-              <span key={`gap-${i}`} className="px-1 text-xs text-muted-foreground">
+              <span key={`gap-${i}`} aria-hidden className="px-1 text-xs text-muted-foreground">
                 …
               </span>
             ) : (
@@ -166,7 +166,7 @@ export function Pagination({
           aria-label={t('common:nextPage')}
           onClick={() => onOffset(clamped + limit)}
         >
-          <ChevronRight className="h-4 w-4" />
+          <ChevronRight aria-hidden className="h-4 w-4" />
         </Button>
       </div>
     </nav>

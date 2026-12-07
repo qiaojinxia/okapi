@@ -29,7 +29,7 @@ export function EmptyState({
       )}
     >
       <span className="flex h-11 w-11 items-center justify-center rounded-full bg-muted/75 text-muted-foreground">
-        <Icon className="h-5 w-5" />
+        <Icon aria-hidden className="h-5 w-5" />
       </span>
       <span className="mt-1 text-sm font-semibold text-foreground">{title ?? t('common:empty')}</span>
       {hint !== undefined && (
@@ -48,7 +48,7 @@ export function LoadingState({ className }: { className?: string }) {
       role="status"
       className={cn('flex items-center justify-center gap-2 py-10 text-muted-foreground', className)}
     >
-      <Loader2 className="h-4 w-4 animate-spin" />
+      <Loader2 aria-hidden className="h-4 w-4 animate-spin" />
       <span className="text-sm">{t('common:loading')}</span>
     </div>
   )
@@ -69,15 +69,15 @@ export function ErrorState({
     <div
       role="alert"
       className={cn(
-        'flex items-start gap-3 rounded-xl border border-destructive/30 bg-destructive/8 px-4 py-3 text-sm',
+        'flex items-start gap-3 rounded-xl border border-destructive-subtle-border bg-destructive-subtle px-4 py-3 text-sm',
         className,
       )}
     >
-      <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
-      <span className="flex-1 text-destructive">{message}</span>
+      <AlertCircle aria-hidden className="mt-0.5 h-4 w-4 shrink-0 text-destructive-ink" />
+      <span className="flex-1 text-destructive-ink">{message}</span>
       {onRetry && (
         <Button size="xs" variant="outline" onClick={onRetry}>
-          <RotateCw className="h-3 w-3" />
+          <RotateCw aria-hidden className="h-3 w-3" />
           {t('common:retry')}
         </Button>
       )}

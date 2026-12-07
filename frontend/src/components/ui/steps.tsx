@@ -51,7 +51,7 @@ export function Steps({
                 <span
                   aria-hidden
                   className={cn(
-                    'h-px shrink-0 rounded-full transition-colors',
+                    'h-px shrink-0 rounded-full transition-[background-color] duration-200',
                     cards ? 'hidden w-5 sm:block' : 'min-w-2 flex-1',
                     index <= current ? 'bg-primary/55' : 'bg-border',
                   )}

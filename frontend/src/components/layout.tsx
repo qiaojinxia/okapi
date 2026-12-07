@@ -32,12 +32,32 @@ import { switchLanguage } from '@/lib/i18n'
 import { readLocal, rememberLocal } from '@/lib/storage'
 import { formatMoney } from '@/lib/money'
 import { useTheme } from '@/lib/theme'
-import { cn } from '@/lib/utils'
+import { AnimatePresence, useIsPresent } from 'motion/react'
+import * as m from 'motion/react-m'
+import { OVERLAY_ENTER, OVERLAY_EXIT } from '@/lib/motion'
 import { roleLabel } from '@/lib/roles'
+import { cn } from '@/lib/utils'
 
 export type { NavItem, NavGroup } from '@/components/sidebar-nav'
 
 const SIDEBAR_STORAGE = 'okapi.sidebar'
+
+function MobileScrim({ onClose }: { onClose: () => void }) {
+  const isPresent = useIsPresent()
+  return (
+    <m.div
+      aria-hidden
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1, transition: OVERLAY_ENTER }}
+      exit={{ opacity: 0, transition: OVERLAY_EXIT }}
+      className={cn(
+        'fixed inset-0 z-30 bg-scrim backdrop-blur-[2px] md:hidden',
+        !isPresent && 'pointer-events-none',
+      )}
+      onClick={onClose}
+    />
+  )
+}
 
 function loadCollapsed(): boolean | null {
   const saved = readLocal(SIDEBAR_STORAGE)
@@ -163,13 +183,9 @@ export function Shell({ nav: rawNav, workspace, children, fitViewport = false, o
       >
         {t('common:skipToContent')}
       </a>
-      {mobileOpen && (
-        <div
-          aria-hidden
-          className="fixed inset-0 z-30 bg-scrim backdrop-blur-[2px] animate-fade-in md:hidden"
-          onClick={() => setOpen(false)}
-        />
-      )}
+      <AnimatePresence>
+        {mobileOpen && <MobileScrim key="mobile-nav-scrim" onClose={() => setOpen(false)} />}
+      </AnimatePresence>
 
       <aside
         id="app-navigation"
@@ -188,8 +204,8 @@ export function Shell({ nav: rawNav, workspace, children, fitViewport = false, o
         }}
         className={cn(
           'fixed inset-y-0 left-0 z-30 flex shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground',
-          'transition-transform duration-200 ease-out md:sticky md:top-0 md:h-dvh md:translate-x-0',
-          rail ? 'w-[68px]' : 'w-72 max-w-[calc(100dvw-3rem)] md:w-[min(16rem,280px)]',
+          'transition-[transform,width] duration-250 ease-[cubic-bezier(0.2,0,0,1)] md:sticky md:top-0 md:h-dvh md:translate-x-0',
+          rail ? 'w-[68px]' : 'w-72 max-w-[calc(100dvw-3rem)] md:w-64',
           open ? 'translate-x-0 shadow-drawer' : '-translate-x-full',
         )}
       >
@@ -375,7 +391,7 @@ function TopBar({ workspaceLabel, title, navOpen, navigating, onOpenNav, collaps
       {me.data && (
         <div className="hidden min-w-0 flex-wrap items-center gap-1.5 sm:flex">
           <Link to="/portal/topup" className="inline-flex rounded-full outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">
-            <Badge variant="outline" className="h-7 gap-1.5 bg-card px-2.5 font-medium shadow-xs tabular-nums transition-colors hover:border-primary/40">
+            <Badge variant="outline" className="h-7 gap-1.5 bg-card px-2.5 font-medium shadow-xs tabular-nums transition-[border-color] duration-150 hover:border-primary/40">
               <span className="font-normal text-muted-foreground">{t('common:balance')}</span>{' '}
               <span className="font-semibold text-foreground">{formatMoney(me.data.balance_micro, i18n.language)}</span>
             </Badge>
@@ -392,7 +408,7 @@ function TopBar({ workspaceLabel, title, navOpen, navigating, onOpenNav, collaps
             search={{ group: me.data.group, available: true }}
             className="inline-flex rounded-full outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
           >
-            <Badge variant="muted" className="h-7 px-2.5 font-mono text-[11px] transition-colors hover:text-foreground">
+            <Badge variant="muted" className="h-7 px-2.5 font-mono text-[11px] transition-[color] duration-150 hover:text-foreground">
               {me.data.group}
             </Badge>
           </Link>

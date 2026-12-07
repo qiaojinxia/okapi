@@ -1,11 +1,13 @@
 import { Link, useNavigate } from '@tanstack/react-router'
 import { Search } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
+import * as m from 'motion/react-m'
 import { useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
 import { SearchInput } from '@/components/ui/search-input'
 import { Tooltip } from '@/components/ui/tooltip'
+import { SPRING_INDICATOR } from '@/lib/motion'
 import { cn } from '@/lib/utils'
 
 export interface NavItem {
@@ -35,9 +37,11 @@ export function SidebarNav({ nav, rail, pathname, pendingPathname, onExpand, onN
   const root = useRef<HTMLDivElement>(null)
   const focusAfterExpand = useRef(false)
   const hintId = useId()
+  const navId = useId()
   const isMac = typeof navigator !== 'undefined' && /mac|iphone|ipad/i.test(navigator.platform || navigator.userAgent)
   const shortcutLabel = isMac ? '⌘K' : 'Ctrl K'
   const currentTo = nav.flatMap((group) => group.items).find((item) => item.to === pathname)?.to
+  const activeTo = pendingPathname ?? currentTo
   const terms = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean)
   const filtered = nav.map((group) => ({
     ...group,
@@ -153,7 +157,8 @@ export function SidebarNav({ nav, rail, pathname, pendingPathname, onExpand, onN
           <p id={hintId} className="pt-2 text-[11px] text-muted-foreground">{t('common:searchNavHint')}</p>
         )}
       </div>
-      <nav
+      <m.nav
+        layoutScroll
         aria-label={t('common:navigation')}
         className={cn(
           'flex min-h-0 flex-1 flex-col gap-4 overflow-x-hidden overflow-y-auto overscroll-contain pt-2.5 pb-4 [mask-image:linear-gradient(to_bottom,transparent,black_8px,black_calc(100%-8px),transparent)]',
@@ -172,7 +177,8 @@ export function SidebarNav({ nav, rail, pathname, pendingPathname, onExpand, onN
                 key={item.to}
                 item={item}
                 rail={rail}
-                pending={pendingPathname === item.to}
+                active={activeTo === item.to}
+                layoutPrefix={navId}
                 onClick={finish}
               />
             ))}
@@ -181,15 +187,27 @@ export function SidebarNav({ nav, rail, pathname, pendingPathname, onExpand, onN
         {filtered.length === 0 && (
           <p role="status" className="px-3 py-6 text-sm leading-6 text-muted-foreground">{t('common:searchNavEmpty')}</p>
         )}
-      </nav>
+      </m.nav>
     </div>
   )
 }
 
-const ACTIVE_NAV_CLASS =
-  'bg-card font-medium text-foreground shadow-active-nav ring-1 ring-inset ring-border/75 dark:bg-sidebar-accent dark:ring-border/80 [&>svg]:text-primary [&>svg]:opacity-100 before:absolute before:top-2 before:bottom-2 before:left-1 before:w-[3px] before:rounded-full before:bg-primary/80'
+const STATIC_ACTIVE_NAV_CLASS =
+  'bg-card font-medium text-foreground shadow-active-nav ring-1 ring-inset ring-border/75 dark:bg-sidebar-accent dark:ring-border/80'
 
-export function NavLink({ item, rail, pending = false, onClick }: { item: NavItem; rail: boolean; pending?: boolean; onClick?: () => void }) {
+export function NavLink({
+  item,
+  rail,
+  active = false,
+  layoutPrefix,
+  onClick,
+}: {
+  item: NavItem
+  rail: boolean
+  active?: boolean
+  layoutPrefix?: string
+  onClick?: () => void
+}) {
   return (
     <Tooltip content={rail ? item.label : ''} className="w-full">
       <Link
@@ -198,18 +216,47 @@ export function NavLink({ item, rail, pending = false, onClick }: { item: NavIte
         onClick={onClick}
         activeOptions={{ exact: true }}
         className={cn(
-          'relative flex min-h-11 w-full items-center gap-2.5 rounded-lg py-2 text-sm text-sidebar-foreground/85 transition-[background-color,color] duration-200 ease-out md:min-h-9',
+          'relative flex min-h-11 w-full items-center rounded-lg py-2 text-sm text-sidebar-foreground/85 transition-[background-color,color] duration-150 ease-out md:min-h-9',
           'hover:bg-sidebar-accent/80 hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary/70',
           rail ? 'justify-center px-0' : 'px-3',
-          pending && ACTIVE_NAV_CLASS,
+          active && 'font-medium text-foreground hover:bg-transparent',
+          active && !layoutPrefix && STATIC_ACTIVE_NAV_CLASS,
         )}
         activeProps={{
           'aria-current': 'page',
-          className: ACTIVE_NAV_CLASS,
+          className: layoutPrefix ? 'font-medium text-foreground' : STATIC_ACTIVE_NAV_CLASS,
         }}
       >
-        {item.icon ? <item.icon aria-hidden className="h-4 w-4 shrink-0 opacity-90 transition-colors duration-200" /> : <span className="h-4 w-4 shrink-0" />}
-        {!rail && <span className="truncate">{item.label}</span>}
+        {active && layoutPrefix && (
+          <>
+            <m.span
+              aria-hidden
+              layoutId={`nav-bg-${layoutPrefix}`}
+              transition={SPRING_INDICATOR}
+              className="pointer-events-none absolute inset-0 rounded-lg bg-card shadow-active-nav ring-1 ring-inset ring-border/75 dark:bg-sidebar-accent dark:ring-border/80"
+            />
+            <m.span
+              aria-hidden
+              layoutId={`nav-bar-${layoutPrefix}`}
+              transition={SPRING_INDICATOR}
+              className="pointer-events-none absolute top-2 bottom-2 left-1 z-10 w-[3px] rounded-full bg-primary/85"
+            />
+          </>
+        )}
+        <span className={cn('relative z-10 flex min-w-0 items-center gap-2.5', rail && 'justify-center')}>
+          {item.icon ? (
+            <item.icon
+              aria-hidden
+              className={cn(
+                'h-4 w-4 shrink-0 transition-[color,opacity] duration-150',
+                active ? 'text-primary opacity-100' : 'opacity-90',
+              )}
+            />
+          ) : (
+            <span className="h-4 w-4 shrink-0" />
+          )}
+          {!rail && <span className="truncate">{item.label}</span>}
+        </span>
       </Link>
     </Tooltip>
   )

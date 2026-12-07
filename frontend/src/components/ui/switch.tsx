@@ -32,7 +32,7 @@ export function Switch({
       className={cn(
         'flex items-start justify-between gap-4',
         variant === 'card' &&
-          'rounded-lg border border-border/75 bg-card px-3.5 py-3 shadow-xs transition-colors hover:border-muted-foreground/30',
+          'rounded-lg border border-border/75 bg-card px-3.5 py-3 shadow-xs transition-[border-color,background-color] duration-150 hover:border-muted-foreground/30',
         disabled ? 'cursor-not-allowed opacity-50' : 'cursor-pointer',
         className,
       )}
@@ -47,7 +47,7 @@ export function Switch({
         轨道用 span 画、input 透明覆盖——不能把 checkbox 本身做成胶囊。
         原生 checkbox 保持 1:1，w-9 会把高度一起撑到 36px，看起来像竖着的药丸。
       */}
-      <span className="relative mt-0.5 inline-flex h-5 w-9 shrink-0">
+      <span className="group/switch relative mt-0.5 inline-flex h-5 w-9 shrink-0">
         <input
           type="checkbox"
           role="switch"
@@ -57,8 +57,8 @@ export function Switch({
           onChange={(e) => onChange(e.target.checked)}
           className="peer absolute inset-0 z-10 cursor-inherit appearance-none opacity-0"
         />
-        <span className="h-5 w-9 rounded-full bg-switch-track shadow-switch-track transition-[background-color] peer-checked:bg-primary peer-checked:shadow-switch-track-checked peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-primary/70" />
-        <span className="pointer-events-none absolute top-0.5 left-0.5 h-4 w-4 rounded-full bg-card shadow-switch-thumb transition-transform peer-checked:translate-x-4" />
+        <span className="h-5 w-9 rounded-full bg-switch-track shadow-switch-track transition-[background-color,box-shadow] duration-200 ease-[cubic-bezier(0.2,0,0,1)] peer-checked:bg-primary peer-checked:shadow-switch-track-checked peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-primary/70" />
+        <span className="pointer-events-none absolute top-0.5 left-0.5 h-4 w-4 rounded-full bg-card shadow-switch-thumb transition-[transform,width] duration-200 ease-[cubic-bezier(0.2,0,0,1)] peer-checked:translate-x-4 group-active/switch:peer-enabled:w-[18px] peer-checked:group-active/switch:peer-enabled:translate-x-[14px]" />
       </span>
     </label>
   )

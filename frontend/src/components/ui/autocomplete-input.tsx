@@ -194,20 +194,20 @@ export function AutocompleteInput({
         }}
       />
       {search && value && !disabled && !readOnly && (
-        <button type="button" aria-label={t('common:clear')} className="absolute inset-y-0 right-0 flex w-11 items-center justify-center rounded text-muted-foreground hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 md:w-9"
+        <button type="button" aria-label={t('common:clear')} className="absolute inset-y-0 right-0 flex w-11 items-center justify-center rounded text-muted-foreground outline-none transition-[color,background-color,transform] duration-150 ease-out hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 enabled:active:scale-[0.94] md:w-9"
           onClick={() => { onChange(''); setActive(null); input.current?.focus(); setOpen(true) }}>
           <X aria-hidden className="h-3.5 w-3.5" />
         </button>
       )}
       {expanded && (
-        <div ref={panel} popover="manual" className={cn('fixed inset-auto m-0 overflow-auto overscroll-contain rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-popover', visible.length === 0 && 'pointer-events-none')}>
+        <div ref={panel} popover="manual" className={cn('fixed inset-auto m-0 overflow-auto overscroll-contain rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-popover transition-opacity duration-150 ease-[cubic-bezier(0.2,0,0,1)] starting:opacity-0', visible.length === 0 && 'pointer-events-none')}>
           <p className="px-2 py-1.5 text-xs text-muted-foreground" id={hintId}>
             {loading ? t('common:loading') : error ?? (visible.length ? t('common:suggestionsHint') : emptyHint ?? t('common:freeTextHint'))}
           </p>
           <ul ref={list} id={listId} role="listbox" aria-label={t('common:suggestions')} aria-busy={loading}>
             {visible.map((option, index) => (
               <li key={option.value} id={`${listId}-${index}`} role="option" aria-selected={index === activeIndex}
-                className={cn('flex min-h-11 cursor-pointer flex-col gap-0.5 rounded-md px-2 py-2 text-sm hover:bg-accent', index === activeIndex && 'bg-accent')}
+                className={cn('flex min-h-11 cursor-pointer flex-col gap-0.5 rounded-md px-2 py-2 text-sm transition-[background-color] duration-100 hover:bg-accent', index === activeIndex && 'bg-accent')}
                 onPointerDown={(event) => event.preventDefault()}
                 onClick={() => choose(option)}>
                 <span className={cn('break-all text-xs', optionLabelFirst ? 'font-medium' : 'font-mono')}>{optionLabelFirst ? option.label || option.value : option.value}</span>

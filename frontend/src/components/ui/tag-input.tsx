@@ -1,9 +1,12 @@
 import { X } from 'lucide-react'
+import { AnimatePresence, useIsPresent, useReducedMotion } from 'motion/react'
+import * as m from 'motion/react-m'
 import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Input } from '@/components/ui/input'
 import { AutocompleteInput } from '@/components/ui/autocomplete-input'
 import type { InputSuggestion } from '@/components/ui/autocomplete-input'
+import { EASE_OUT, REDUCED_FADE, SPRING_SNAPPY } from '@/lib/motion'
 import { cn } from '@/lib/utils'
 
 interface TagInputProps extends Pick<React.InputHTMLAttributes<HTMLInputElement>, 'aria-invalid' | 'aria-describedby'> {
@@ -24,6 +27,7 @@ const splitTags = (raw: string) => [...new Set(raw.split(/[,，\s]+/).map((part)
 /// chips 形态让每一项可见、可单独删除，也把分隔符问题彻底消掉。
 export function TagInput({ value, onChange, placeholder, id, className, suggestions, 'aria-invalid': invalid, 'aria-describedby': describedBy }: TagInputProps) {
   const { t } = useTranslation()
+  const reduced = useReducedMotion()
   const [draft, setDraft] = useState('')
   const [activeTag, setActiveTag] = useState<string | null>(null)
   const root = useRef<HTMLDivElement>(null)
@@ -104,54 +108,100 @@ export function TagInput({ value, onChange, placeholder, id, className, suggesti
           {pending.length > 0 && <span className="text-primary">{' · '}{t('common:tagsPending', { count: pending.length })}</span>}
         </p>
         <div ref={list} role="group" aria-label={t('common:tagKeyboardHint')} className="flex max-h-36 flex-wrap items-center gap-1.5 overflow-y-auto overscroll-contain">
-          {displayed.map((tag) => {
-            const isPending = !value.includes(tag)
-            return (
-              <span
+          <AnimatePresence mode="popLayout" initial={false}>
+            {displayed.map((tag) => (
+              <TagChip
                 key={tag}
-                className={cn(
-                  'inline-flex min-w-0 max-w-full items-center gap-1 rounded-lg border py-0 pr-1 pl-2.5 font-mono text-xs transition-colors md:py-0.5',
-                  isPending ? 'border-dashed border-primary-subtle-border bg-primary-subtle text-primary-ink' : 'border-border/85 bg-card text-foreground shadow-xs',
-                )}
-              >
-                <span className="min-w-0 break-all">{tag}</span>
-                <button
-                  type="button"
-                  aria-label={t(isPending ? 'common:discardTag' : 'common:removeTag', { tag })}
-                  tabIndex={tabEntry === tag ? 0 : -1}
-                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-destructive/10 hover:text-destructive focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 md:h-6 md:w-6"
-                  // 删除只处理这一项，不让失焦把输入框里其他待确认的内容一并加入。
-                  onPointerDown={(event) => event.preventDefault()}
-                  onFocus={() => setActiveTag(tag)}
-                  onKeyDown={(event) => {
-                    if (event.altKey || event.ctrlKey || event.metaKey) return
-                    if (event.key === 'Delete' || event.key === 'Backspace') {
-                      event.preventDefault()
-                      remove(tag)
-                    } else if (event.key === 'Escape') {
-                      event.preventDefault()
-                      event.stopPropagation()
-                      focusInput()
-                    } else {
-                      const index = displayed.indexOf(tag)
-                      const next = event.key === 'Home' ? 0 : event.key === 'End' ? displayed.length - 1
-                        : event.key === 'ArrowRight' ? (index + 1) % displayed.length
-                          : event.key === 'ArrowLeft' ? (index - 1 + displayed.length) % displayed.length : null
-                      if (next !== null) {
-                        event.preventDefault()
-                        list.current?.querySelectorAll<HTMLButtonElement>('button')[next]?.focus()
-                      }
-                    }
-                  }}
-                  onClick={() => remove(tag)}
-                >
-                  <X aria-hidden className="h-3 w-3" />
-                </button>
-              </span>
-            )
-          })}
+                tag={tag}
+                isPending={!value.includes(tag)}
+                isTabEntry={tabEntry === tag}
+                reduced={Boolean(reduced)}
+                onFocusTag={() => setActiveTag(tag)}
+                onRemove={() => remove(tag)}
+                onEscape={focusInput}
+                onNavigate={(key) => {
+                  const index = displayed.indexOf(tag)
+                  const next = key === 'Home' ? 0 : key === 'End' ? displayed.length - 1
+                    : key === 'ArrowRight' ? (index + 1) % displayed.length
+                      : key === 'ArrowLeft' ? (index - 1 + displayed.length) % displayed.length : null
+                  if (next !== null) list.current?.querySelectorAll<HTMLButtonElement>('button:not([aria-hidden])')[next]?.focus()
+                }}
+              />
+            ))}
+          </AnimatePresence>
         </div>
       </>}
     </div>
+  )
+}
+
+function TagChip({
+  tag,
+  isPending,
+  isTabEntry,
+  reduced,
+  onFocusTag,
+  onRemove,
+  onEscape,
+  onNavigate,
+  ref,
+}: {
+  tag: string
+  isPending: boolean
+  isTabEntry: boolean
+  reduced: boolean
+  onFocusTag: () => void
+  onRemove: () => void
+  onEscape: () => void
+  onNavigate: (key: string) => void
+  ref?: React.Ref<HTMLSpanElement>
+}) {
+  const { t } = useTranslation()
+  const isPresent = useIsPresent()
+
+  return (
+    <m.span
+      ref={ref}
+      layout="position"
+      aria-hidden={!isPresent || undefined}
+      initial={reduced ? { opacity: 0 } : { opacity: 0, scale: 0.88 }}
+      animate={{ opacity: 1, scale: 1 }}
+      exit={reduced ? { opacity: 0 } : { opacity: 0, scale: 0.88 }}
+      transition={reduced ? REDUCED_FADE : { duration: 0.16, ease: EASE_OUT, layout: SPRING_SNAPPY }}
+      className={cn(
+        'inline-flex min-w-0 max-w-full items-center gap-1 rounded-lg border py-0 pr-1 pl-2.5 font-mono text-xs transition-[color,background-color,border-color] duration-150 md:py-0.5',
+        !isPresent && 'pointer-events-none',
+        isPending ? 'border-dashed border-primary-subtle-border bg-primary-subtle text-primary-ink' : 'border-border/85 bg-card text-foreground shadow-xs',
+      )}
+    >
+      <span className="min-w-0 break-all">{tag}</span>
+      <button
+        type="button"
+        aria-hidden={!isPresent || undefined}
+        aria-label={t(isPending ? 'common:discardTag' : 'common:removeTag', { tag })}
+        tabIndex={isPresent && isTabEntry ? 0 : -1}
+        className="flex h-11 w-11 shrink-0 items-center justify-center rounded text-muted-foreground outline-none transition-[color,background-color,transform] duration-150 ease-out hover:bg-destructive-soft hover:text-destructive-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 enabled:active:scale-[0.94] md:h-6 md:w-6"
+        // 删除只处理这一项，不让失焦把输入框里其他待确认的内容一并加入。
+        onPointerDown={(event) => event.preventDefault()}
+        onFocus={onFocusTag}
+        onKeyDown={(event) => {
+          if (event.altKey || event.ctrlKey || event.metaKey) return
+          if (event.key === 'Delete' || event.key === 'Backspace') {
+            event.preventDefault()
+            onRemove()
+          } else if (event.key === 'Escape') {
+            event.preventDefault()
+            event.stopPropagation()
+            onEscape()
+          } else if (event.key === 'Home' || event.key === 'End' || event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
+            event.preventDefault()
+            onNavigate(event.key)
+          }
+        }}
+        onClick={onRemove}
+      >
+        <X aria-hidden className="h-3 w-3" />
+      </button>
+    </m.span>
   )
 }

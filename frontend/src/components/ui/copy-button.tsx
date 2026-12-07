@@ -1,8 +1,11 @@
 import { Check, Copy } from 'lucide-react'
+import { AnimatePresence, useReducedMotion } from 'motion/react'
+import * as m from 'motion/react-m'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from '@/components/ui/toast'
 import { Tooltip } from '@/components/ui/tooltip'
+import { REDUCED_FADE, SPRING_SNAPPY } from '@/lib/motion'
 import { cn } from '@/lib/utils'
 
 /// 复制到剪贴板并给出反馈。
@@ -48,10 +51,19 @@ interface CopyButtonProps {
 /// 图标态复制按钮：贴在 request_id / 订单号 / 密钥旁边。
 export function CopyButton({ value, label, size = 'sm', className }: CopyButtonProps) {
   const { t } = useTranslation()
+  const reduced = useReducedMotion()
   const { copied, copy } = useCopy()
   const name = label ?? t('common:copy')
   const dim = size === 'xs' ? 'h-6 w-6' : 'h-7 w-7'
   const icon = size === 'xs' ? 'h-3 w-3' : 'h-3.5 w-3.5'
+  const iconMotion = reduced
+    ? { initial: { opacity: 0 }, animate: { opacity: 1 }, exit: { opacity: 0 }, transition: REDUCED_FADE }
+    : {
+        initial: { opacity: 0, scale: 0.25, filter: 'blur(4px)' },
+        animate: { opacity: 1, scale: 1, filter: 'blur(0px)' },
+        exit: { opacity: 0, scale: 0.25, filter: 'blur(4px)' },
+        transition: SPRING_SNAPPY,
+      }
   return (
     <Tooltip content={copied ? t('common:copied') : name}>
       <button
@@ -62,13 +74,21 @@ export function CopyButton({ value, label, size = 'sm', className }: CopyButtonP
           void copy(value)
         }}
         className={cn(
-          'inline-flex shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none transition-[color,background-color]',
+          'relative inline-flex shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none transition-[color,background-color,transform] duration-150 ease-out enabled:active:scale-[0.96]',
           'hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary/70',
           dim,
           className,
         )}
       >
-        {copied ? <Check className={cn(icon, 'text-success')} /> : <Copy className={icon} />}
+        <AnimatePresence initial={false} mode="popLayout">
+          <m.span
+            key={copied ? 'copied' : 'copy'}
+            {...iconMotion}
+            className="inline-flex items-center justify-center"
+          >
+            {copied ? <Check aria-hidden className={cn(icon, 'text-success-ink')} /> : <Copy aria-hidden className={icon} />}
+          </m.span>
+        </AnimatePresence>
         <span role="status" className="sr-only">{copied ? t('common:copied') : ''}</span>
       </button>
     </Tooltip>

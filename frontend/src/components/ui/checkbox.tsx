@@ -1,4 +1,7 @@
 import { Check, Minus } from 'lucide-react'
+import { AnimatePresence, useReducedMotion } from 'motion/react'
+import * as m from 'motion/react-m'
+import { EASE_OUT, REDUCED_FADE } from '@/lib/motion'
 import { cn } from '@/lib/utils'
 
 interface CheckboxProps {
@@ -29,6 +32,8 @@ export function Checkbox({
   srLabel,
   className,
 }: CheckboxProps) {
+  const reduced = useReducedMotion()
+  const glyphTransition = reduced ? REDUCED_FADE : { duration: 0.14, ease: EASE_OUT }
   return (
     <label
       className={cn(
@@ -48,13 +53,22 @@ export function Checkbox({
           aria-checked={indeterminate ? 'mixed' : checked}
           data-indeterminate={indeterminate || undefined}
           onChange={(e) => onChange(e.target.checked)}
-          className="peer h-4 w-4 cursor-inherit appearance-none rounded-[5px] border border-input bg-card shadow-xs transition-[border-color,background-color] duration-150 hover:border-primary/75 checked:border-primary checked:bg-primary checked:shadow-specular data-[indeterminate]:border-primary data-[indeterminate]:bg-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 disabled:cursor-not-allowed"
+          className="peer h-4 w-4 cursor-inherit appearance-none rounded-[5px] border border-input bg-card shadow-xs transition-[border-color,background-color,transform] duration-150 ease-out hover:border-primary/75 checked:border-primary checked:bg-primary checked:shadow-specular data-[indeterminate]:border-primary data-[indeterminate]:bg-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 enabled:active:scale-[0.94] disabled:cursor-not-allowed"
         />
-        {(checked || indeterminate) && (
-          <span className="pointer-events-none absolute inset-0 flex items-center justify-center text-primary-foreground">
-            {indeterminate ? <Minus className="h-3 w-3" /> : <Check className="h-3 w-3" strokeWidth={3} />}
-          </span>
-        )}
+        <AnimatePresence initial={false}>
+          {(checked || indeterminate) && (
+            <m.span
+              key={indeterminate ? 'mixed' : 'checked'}
+              initial={reduced ? { opacity: 0 } : { opacity: 0, scale: 0.55 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={reduced ? { opacity: 0 } : { opacity: 0, scale: 0.55 }}
+              transition={glyphTransition}
+              className="pointer-events-none absolute inset-0 flex items-center justify-center text-primary-foreground"
+            >
+              {indeterminate ? <Minus aria-hidden className="h-3 w-3" /> : <Check aria-hidden className="h-3 w-3" strokeWidth={3} />}
+            </m.span>
+          )}
+        </AnimatePresence>
       </span>
       {label !== undefined && <span className="min-w-0 flex-1">
         <span className="block text-sm [overflow-wrap:anywhere]">{label}</span>

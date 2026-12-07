@@ -1,6 +1,9 @@
+import { AnimatePresence, useIsPresent, useReducedMotion } from 'motion/react'
+import * as m from 'motion/react-m'
 import { cloneElement, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactElement, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import { REDUCED_FADE, TOOLTIP_ENTER, TOOLTIP_EXIT } from '@/lib/motion'
 import { cn } from '@/lib/utils'
 
 interface TooltipProps {
@@ -29,6 +32,7 @@ const HOVER_OPEN_DELAY_MS = 320
 const WARM_HANDOFF_MS = 450
 
 export function Tooltip({ content, side = 'top', children, className }: TooltipProps) {
+  const reduced = useReducedMotion()
   const anchor = useRef<HTMLSpanElement>(null)
   const popup = useRef<HTMLSpanElement>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -102,8 +106,13 @@ export function Tooltip({ content, side = 'top', children, className }: TooltipP
       const onTop = side === 'top' ? above >= box.height || above >= below : below < box.height && above > below
       const x = Math.max(left, Math.min(target.left + (target.width - box.width) / 2, left + width - box.width))
       const y = Math.max(top, Math.min(onTop ? target.top - box.height - 6 : target.bottom + 6, top + height - box.height))
-      const next = `${x}:${y}`
-      if (next !== previous) { tip.style.left = `${x}px`; tip.style.top = `${y}px`; previous = next }
+      const next = `${x}:${y}:${onTop ? 't' : 'b'}`
+      if (next !== previous) {
+        tip.style.left = `${x}px`
+        tip.style.top = `${y}px`
+        tip.style.transformOrigin = onTop ? 'bottom center' : 'top center'
+        previous = next
+      }
       tip.style.visibility = 'visible'
       // 抽屉入场可能改变锚点位置而不改变大小。
       frame = requestAnimationFrame(place)
@@ -156,29 +165,70 @@ export function Tooltip({ content, side = 'top', children, className }: TooltipP
       >
         {trigger}
       </span>
-      {visible &&
-        createPortal(
-          <span
-            id={id} ref={popup} role="tooltip"
-            onMouseEnter={() => { hovered.current = true; cancelClose() }}
-            onMouseLeave={() => { hovered.current = false; leave() }}
-            className="note fixed z-[80] w-max max-w-xs"
-            style={{ visibility: 'hidden', left: 0, top: 0 }}
-          >
-            {/* max-h-[inherit]：定位代码把可用高度写在外层上，内层照这个高度滚动 */}
-            <span
-              className={cn(
-                'note-body block max-h-[inherit] overflow-auto overscroll-contain text-xs',
-                typeof content === 'string'
-                  ? 'px-2.5 py-1.5 leading-[1.4] whitespace-pre-line [overflow-wrap:anywhere]'
-                  : 'p-3 leading-normal',
-              )}
-            >
-              {content}
-            </span>
-          </span>,
-          document.body,
-        )}
+      {createPortal(
+        <AnimatePresence>
+          {visible && (
+            <TooltipPopup
+              key="tooltip-popup"
+              id={id}
+              popup={popup}
+              side={side}
+              reduced={Boolean(reduced)}
+              content={content}
+              onMouseEnter={() => { hovered.current = true; cancelClose() }}
+              onMouseLeave={() => { hovered.current = false; leave() }}
+            />
+          )}
+        </AnimatePresence>,
+        document.body,
+      )}
     </>
+  )
+}
+
+function TooltipPopup({
+  id,
+  popup,
+  side,
+  reduced,
+  content,
+  onMouseEnter,
+  onMouseLeave,
+}: {
+  id: string
+  popup: React.RefObject<HTMLSpanElement | null>
+  side: 'top' | 'bottom'
+  reduced: boolean
+  content: ReactNode
+  onMouseEnter: () => void
+  onMouseLeave: () => void
+}) {
+  const isPresent = useIsPresent()
+
+  return (
+    <m.span
+      id={id}
+      ref={popup}
+      role={isPresent ? 'tooltip' : undefined}
+      aria-hidden={!isPresent || undefined}
+      onMouseEnter={onMouseEnter}
+      onMouseLeave={onMouseLeave}
+      initial={reduced ? { opacity: 0 } : { opacity: 0, scale: 0.96, y: side === 'top' ? 4 : -4 }}
+      animate={reduced ? { opacity: 1, transition: REDUCED_FADE } : { opacity: 1, scale: 1, y: 0, transition: TOOLTIP_ENTER }}
+      exit={reduced ? { opacity: 0, transition: REDUCED_FADE } : { opacity: 0, scale: 0.98, transition: TOOLTIP_EXIT }}
+      className={cn('note invisible fixed top-0 left-0 z-[80] w-max max-w-xs', !isPresent && 'pointer-events-none')}
+    >
+      {/* max-h-[inherit]：定位代码把可用高度写在外层上，内层照这个高度滚动 */}
+      <span
+        className={cn(
+          'note-body block max-h-[inherit] overflow-auto overscroll-contain text-xs',
+          typeof content === 'string'
+            ? 'px-2.5 py-1.5 leading-[1.4] whitespace-pre-line [overflow-wrap:anywhere]'
+            : 'p-3 leading-normal',
+        )}
+      >
+        {content}
+      </span>
+    </m.span>
   )
 }

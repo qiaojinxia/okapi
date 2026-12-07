@@ -7,9 +7,9 @@ import { cn } from '@/lib/utils'
 const buttonVariants = cva(
   [
     'relative inline-flex cursor-pointer items-center justify-center gap-2 rounded-lg text-sm font-medium whitespace-nowrap',
-    'transition-[color,background-color,border-color,box-shadow,transform] duration-150 select-none',
+    'transition-[color,background-color,border-color,box-shadow,transform] duration-150 ease-out select-none',
     'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70',
-    'disabled:pointer-events-none disabled:opacity-50 enabled:active:scale-[0.985]',
+    'disabled:pointer-events-none disabled:opacity-50 enabled:active:scale-[0.96]',
     '[&_svg]:shrink-0',
   ].join(' '),
   {

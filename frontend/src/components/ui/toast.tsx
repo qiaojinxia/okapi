@@ -1,6 +1,9 @@
 import { AlertTriangle, CheckCircle2, Info, X, XCircle } from 'lucide-react'
+import { AnimatePresence, useIsPresent, useReducedMotion } from 'motion/react'
+import * as m from 'motion/react-m'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { POPOVER_EXIT, REDUCED_FADE, SPRING_SNAPPY } from '@/lib/motion'
 import { cn } from '@/lib/utils'
 
 export type ToastTone = 'success' | 'error' | 'info' | 'warning'
@@ -98,15 +101,19 @@ export function Toaster() {
       aria-live="polite"
       aria-relevant="additions text"
     >
-      {list.map((t) => (
-        <ToastCard key={t.id} item={t} />
-      ))}
+      <AnimatePresence mode="popLayout" initial={false}>
+        {list.map((t) => (
+          <ToastCard key={t.id} item={t} />
+        ))}
+      </AnimatePresence>
     </div>
   )
 }
 
-function ToastCard({ item }: { item: ToastItem }) {
+function ToastCard({ item, ref }: { item: ToastItem; ref?: React.Ref<HTMLDivElement> }) {
   const { t } = useTranslation()
+  const isPresent = useIsPresent()
+  const reduced = useReducedMotion()
   const [paused, setPaused] = useState(false)
   const Icon = TONE[item.tone].icon
   // 悬停或键盘聚焦暂停计时：正要读错误详情时消息滑走是最恼人的交互。只对要读的消息暂停（错误、警告、
@@ -120,16 +127,26 @@ function ToastCard({ item }: { item: ToastItem }) {
   }, [item.id, item.duration, paused])
 
   return (
-    <div
-      role={item.tone === 'error' ? 'alert' : 'status'}
+    <m.div
+      ref={ref}
+      layout="position"
+      role={isPresent ? (item.tone === 'error' ? 'alert' : 'status') : undefined}
+      aria-hidden={!isPresent || undefined}
       onMouseEnter={pausable ? () => setPaused(true) : undefined}
       onMouseLeave={pausable ? () => setPaused(false) : undefined}
       onFocus={pausable ? () => setPaused(true) : undefined}
       onBlur={pausable ? () => setPaused(false) : undefined}
+      initial={reduced ? { opacity: 0 } : { opacity: 0, y: 16, scale: 0.96 }}
+      animate={reduced ? { opacity: 1, transition: REDUCED_FADE } : { opacity: 1, y: 0, scale: 1, transition: SPRING_SNAPPY }}
+      exit={
+        reduced
+          ? { opacity: 0, transition: REDUCED_FADE }
+          : { opacity: 0, y: -8, scale: 0.97, filter: 'blur(3px)', transition: POPOVER_EXIT }
+      }
       className={cn(
-        'pointer-events-auto flex w-full max-w-sm items-start gap-3 rounded-xl border bg-popover p-3.5 pr-2.5 text-sm shadow-popover',
+        'flex w-full max-w-sm items-start gap-3 rounded-xl border bg-popover p-3.5 pr-2.5 text-sm shadow-popover',
+        isPresent ? 'pointer-events-auto' : 'pointer-events-none',
         TONE[item.tone].border,
-        'animate-toast-in',
       )}
     >
       <Icon aria-hidden className={cn('mt-0.5 h-4 w-4 shrink-0', TONE[item.tone].cls)} />
@@ -149,6 +166,6 @@ function ToastCard({ item }: { item: ToastItem }) {
       >
         <X aria-hidden className="h-3.5 w-3.5" />
       </button>
-    </div>
+    </m.div>
   )
 }

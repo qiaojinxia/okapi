@@ -59,7 +59,7 @@ export function DateTrigger({ active = false, className, children, ...props }: B
       {...props}
       className={cn(
         TRIGGER,
-        active && 'border-primary/40 bg-primary/[0.06] hover:border-primary/55 hover:bg-primary/[0.09]',
+        active && 'border-primary-subtle-border bg-primary-subtle hover:border-primary-soft-border hover:bg-primary-soft',
         className,
       )}
     >
@@ -120,7 +120,7 @@ function RangePanel({ today, draft, onDraft, onSubmit, onCancel, submitLabel, on
                 // 日历图标藏掉：弹出框里已经有月历，不要再从输入框里弹出第二层原生日历
                 className={cn(
                   inputClass,
-                  'h-9 w-full min-w-0 px-2 text-sm tabular-nums text-foreground dark:[color-scheme:dark] [&::-webkit-calendar-picker-indicator]:hidden',
+                  'h-9 w-full min-w-0 px-2 text-base tabular-nums text-foreground md:text-sm dark:[color-scheme:dark] [&::-webkit-calendar-picker-indicator]:hidden',
                 )}
               />
             </label>
@@ -309,7 +309,7 @@ export function DateTimeRangePicker({
                     id={fromId}
                     type="datetime-local"
                     step={step}
-                    className="h-11 min-w-0 w-full px-2.5 text-sm tabular-nums md:h-9 md:text-xs dark:[color-scheme:dark] [&::-webkit-calendar-picker-indicator]:hidden"
+                    className="h-11 min-w-0 w-full px-2.5 text-base tabular-nums md:h-9 md:text-xs dark:[color-scheme:dark] [&::-webkit-calendar-picker-indicator]:hidden"
                     aria-label={fromLabel}
                     value={draft.from}
                     onChange={(event) => {
@@ -324,7 +324,7 @@ export function DateTimeRangePicker({
                     id={toId}
                     type="datetime-local"
                     step={step}
-                    className="h-11 min-w-0 w-full px-2.5 text-sm tabular-nums md:h-9 md:text-xs dark:[color-scheme:dark] [&::-webkit-calendar-picker-indicator]:hidden"
+                    className="h-11 min-w-0 w-full px-2.5 text-base tabular-nums md:h-9 md:text-xs dark:[color-scheme:dark] [&::-webkit-calendar-picker-indicator]:hidden"
                     aria-label={toLabel}
                     value={draft.to}
                     onChange={(event) => {
@@ -340,7 +340,7 @@ export function DateTimeRangePicker({
               </div>
               <p className="text-xs leading-5 text-muted-foreground">{hint}</p>
               {(draft.from || draft.to) && !valid && (
-                <p role="alert" className="text-xs text-destructive">{invalidMessage}</p>
+                <p role="alert" className="text-xs text-destructive-ink">{invalidMessage}</p>
               )}
             </div>
             <div className={POPOVER_FOOTER}>
@@ -401,7 +401,13 @@ export function DateRangeField({ today, value, onChange, placeholder, label, id,
             <CalendarDays aria-hidden className={cn('size-4 shrink-0', text !== '' ? 'text-primary' : 'text-muted-foreground')} />
             <span className={cn('truncate', text === '' ? 'text-muted-foreground' : 'font-medium tabular-nums')}>{text === '' ? placeholder : text}</span>
           </span>
-          <ChevronDown aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+          <ChevronDown
+            aria-hidden
+            className={cn(
+              'size-4 shrink-0 text-muted-foreground transition-transform duration-200 ease-[cubic-bezier(0.2,0,0,1)]',
+              open && 'rotate-180',
+            )}
+          />
         </button>
       }
     >

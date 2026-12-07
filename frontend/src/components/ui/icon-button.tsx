@@ -74,11 +74,11 @@ export function IconButton({
         }}
         className={cn(
           ICON_BUTTON_CLASS,
-          variant === 'destructive' && 'hover:bg-destructive/10 hover:text-destructive',
+          variant === 'destructive' && 'hover:bg-destructive-soft hover:text-destructive-ink',
           className,
         )}
       >
-        {!loading && <Icon />}
+        {!loading && <Icon aria-hidden />}
       </Button>
     </Tooltip>
   )

@@ -1,10 +1,14 @@
 import { AlertTriangle } from 'lucide-react'
+import { AnimatePresence, useIsPresent, useReducedMotion } from 'motion/react'
+import * as m from 'motion/react-m'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { isTopModal, useModalFocus } from '@/hooks/use-modal-focus'
+import { MODAL_EXIT, OVERLAY_ENTER, OVERLAY_EXIT, REDUCED_FADE, SPRING_MODAL } from '@/lib/motion'
+import { cn } from '@/lib/utils'
 
 interface ConfirmRequest {
   /// 标题（已本地化的文案）。
@@ -39,7 +43,7 @@ const firstControl = (root: HTMLElement) =>
   root.querySelector<HTMLElement>('button:not([disabled])[data-confirm]')
 
 function ConfirmDialog({ req, onClose }: { req: ConfirmRequest | null; onClose: () => void }) {
-  const { t } = useTranslation()
+  const reduced = useReducedMotion()
   const [typed, setTyped] = useState('')
   const panel = useRef<HTMLDivElement>(null)
   // 确认框常开在抽屉之上：焦点必须关在这一层里，否则 Tab 会走回底下那张表单
@@ -70,23 +74,79 @@ function ConfirmDialog({ req, onClose }: { req: ConfirmRequest | null; onClose: 
     return () => window.removeEventListener('keydown', onKey)
   }, [req, needText, ready, close])
 
-  if (req === null) return null
-  const destructive = (req.tone ?? 'destructive') === 'destructive'
+  const destructive = (req?.tone ?? 'destructive') === 'destructive'
 
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <button
+    <AnimatePresence>
+      {req !== null && (
+        <ConfirmLayer
+          key="confirm-root"
+          req={req}
+          panel={panel}
+          reduced={Boolean(reduced)}
+          destructive={destructive}
+          needText={needText}
+          ready={ready}
+          typed={typed}
+          onTyped={setTyped}
+          onClose={close}
+        />
+      )}
+    </AnimatePresence>,
+    document.body,
+  )
+}
+
+function ConfirmLayer({
+  req,
+  panel,
+  reduced,
+  destructive,
+  needText,
+  ready,
+  typed,
+  onTyped,
+  onClose,
+}: {
+  req: ConfirmRequest
+  panel: React.RefObject<HTMLDivElement | null>
+  reduced: boolean
+  destructive: boolean
+  needText: boolean
+  ready: boolean
+  typed: string
+  onTyped: (value: string) => void
+  onClose: () => void
+}) {
+  const { t } = useTranslation()
+  const isPresent = useIsPresent()
+
+  return (
+    <div
+      aria-hidden={!isPresent || undefined}
+      className={cn(
+        'fixed inset-0 z-50 flex items-center justify-center p-4',
+        !isPresent && 'pointer-events-none',
+      )}
+    >
+      <m.button
         type="button"
         aria-label={t('common:cancel')}
-        className="absolute inset-0 bg-scrim backdrop-blur-[2px] animate-fade-in"
-        onClick={close}
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1, transition: reduced ? REDUCED_FADE : OVERLAY_ENTER }}
+        exit={{ opacity: 0, transition: reduced ? REDUCED_FADE : OVERLAY_EXIT }}
+        className="absolute inset-0 bg-scrim backdrop-blur-[2px]"
+        onClick={onClose}
       />
-      <div
+      <m.div
         ref={panel}
-        role="alertdialog"
-        aria-modal="true"
+        role={isPresent ? 'alertdialog' : undefined}
+        aria-modal={isPresent ? 'true' : undefined}
         aria-label={req.title}
-        className="relative z-10 flex w-full max-w-md flex-col gap-4 overflow-hidden rounded-xl border border-border/90 bg-card p-5 shadow-popover animate-zoom-in"
+        initial={reduced ? { opacity: 0 } : { opacity: 0, scale: 0.98, y: 6 }}
+        animate={reduced ? { opacity: 1, transition: REDUCED_FADE } : { opacity: 1, scale: 1, y: 0, transition: SPRING_MODAL }}
+        exit={reduced ? { opacity: 0, transition: REDUCED_FADE } : { opacity: 0, scale: 0.99, y: -4, transition: MODAL_EXIT }}
+        className="relative z-10 flex w-full max-w-md flex-col gap-4 overflow-hidden overscroll-contain rounded-xl border border-border/90 bg-card p-5 shadow-popover"
       >
         <div className="flex items-start gap-3">
           <span
@@ -96,7 +156,7 @@ function ConfirmDialog({ req, onClose }: { req: ConfirmRequest | null; onClose: 
                 : 'flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary-soft text-primary-ink ring-1 ring-inset ring-primary-soft-border'
             }
           >
-            <AlertTriangle className="h-4 w-4" />
+            <AlertTriangle aria-hidden className="h-4 w-4" />
           </span>
           <div className="flex min-w-0 flex-col gap-1 pt-0.5">
             <h2 className="text-sm font-semibold break-words">{req.title}</h2>
@@ -116,8 +176,8 @@ function ConfirmDialog({ req, onClose }: { req: ConfirmRequest | null; onClose: 
               value={typed}
               autoFocus
               autoComplete="off"
-              className="font-mono text-xs"
-              onChange={(e) => setTyped(e.target.value)}
+              className="font-mono text-base md:text-xs"
+              onChange={(e) => onTyped(e.target.value)}
             />
           </div>
         )}
@@ -128,7 +188,7 @@ function ConfirmDialog({ req, onClose }: { req: ConfirmRequest | null; onClose: 
             size="sm"
             data-initial-focus={destructive && !needText ? '' : undefined}
             autoFocus={destructive && !needText}
-            onClick={close}
+            onClick={onClose}
           >
             {t('common:cancel')}
           </Button>
@@ -141,14 +201,13 @@ function ConfirmDialog({ req, onClose }: { req: ConfirmRequest | null; onClose: 
             autoFocus={!destructive && !needText}
             onClick={() => {
               req.onConfirm()
-              close()
+              onClose()
             }}
           >
             {req.confirmLabel ?? t('common:delete')}
           </Button>
         </div>
-      </div>
-    </div>,
-    document.body,
+      </m.div>
+    </div>
   )
 }

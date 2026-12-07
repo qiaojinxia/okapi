@@ -11,6 +11,6 @@ export function RowExpander({ open, onToggle, controls, name }: {
     aria-label={t(open ? 'common:collapseRow' : 'common:expandRow', { name })}
     aria-expanded={open} aria-controls={open ? controls : undefined}
     onClick={(event) => { event.stopPropagation(); onToggle() }}>
-    <ChevronRight aria-hidden className={cn('h-4 w-4 transition-transform', open && 'rotate-90')} />
+    <ChevronRight aria-hidden className={cn('h-4 w-4 transition-transform duration-200 ease-[cubic-bezier(0.2,0,0,1)]', open && 'rotate-90')} />
   </Button>
 }

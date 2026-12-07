@@ -1,5 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import type { LucideIcon } from 'lucide-react'
+import * as m from 'motion/react-m'
+import { SPRING_INDICATOR } from '@/lib/motion'
 import { cn } from '@/lib/utils'
 import { ChoiceRail, revealChoice } from './choice-rail'
 
@@ -60,7 +62,8 @@ export function Segmented<T extends string | number>({
   }, [value, contentKey])
   return (
     <ChoiceRail container={container} label={ariaLabel}>
-    <div ref={container}
+    <m.div ref={container}
+      layoutScroll
       id={id}
       role="group"
       data-slot={dataSlot}
@@ -93,20 +96,28 @@ export function Segmented<T extends string | number>({
             }}
             onClick={() => { if (!active) onChange(o.value) }}
             className={cn(
-              'inline-flex shrink-0 items-center justify-center gap-1.5 rounded-md font-medium whitespace-nowrap transition-[background-color,color,box-shadow] duration-150',
+              'relative inline-flex shrink-0 items-center justify-center rounded-md font-medium whitespace-nowrap transition-[color] duration-150',
               'focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary/70 disabled:pointer-events-none disabled:opacity-50',
               size === 'sm' ? 'h-11 px-2.5 text-xs md:h-7' : size === 'field' ? 'h-11 px-3 text-sm md:h-7.5' : 'h-11 px-3 text-sm md:h-8',
-              active
-                ? 'bg-card text-foreground shadow-xs ring-1 ring-inset ring-border/75'
-                : 'text-muted-foreground hover:text-foreground',
+              active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
             )}
           >
-            {o.icon && <o.icon aria-hidden className={size === 'sm' ? 'h-3.5 w-3.5' : 'h-4 w-4'} />}
-            {o.label}
+            {active && (
+              <m.span
+                aria-hidden
+                layoutId={`segmented-pill-${id}`}
+                transition={SPRING_INDICATOR}
+                className="pointer-events-none absolute inset-0 rounded-md bg-card shadow-xs ring-1 ring-inset ring-border/75"
+              />
+            )}
+            <span className="relative z-10 inline-flex items-center gap-1.5">
+              {o.icon && <o.icon aria-hidden className={size === 'sm' ? 'h-3.5 w-3.5' : 'h-4 w-4'} />}
+              {o.label}
+            </span>
           </button>
         )
       })}
-    </div>
+    </m.div>
     </ChoiceRail>
   )
 }

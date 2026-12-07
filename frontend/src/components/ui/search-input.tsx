@@ -1,7 +1,10 @@
 import { Search, X } from 'lucide-react'
+import { AnimatePresence, useReducedMotion } from 'motion/react'
+import * as m from 'motion/react-m'
 import { useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { inputClass } from '@/components/ui/input'
+import { EASE_OUT, REDUCED_FADE } from '@/lib/motion'
 import { cn } from '@/lib/utils'
 
 interface SearchInputProps
@@ -37,10 +40,11 @@ export function SearchInput({
   ...props
 }: SearchInputProps) {
   const { t } = useTranslation()
+  const reduced = useReducedMotion()
   const input = useRef<HTMLInputElement>(null)
   return (
     <div className={cn('group/search relative flex min-w-0 max-w-full items-center', className)}>
-      {!hideIcon && <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-muted-foreground/70" />}
+      {!hideIcon && <Search aria-hidden className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-muted-foreground/70" />}
       <input
         ref={input}
         type="search"
@@ -72,20 +76,27 @@ export function SearchInput({
           {shortcut}
         </kbd>
       )}
-      {value !== '' && (
-        <button
-          type="button"
-          aria-label={t('common:clear')}
-          onClick={() => {
-            onChange('')
-            onClear?.()
-            input.current?.focus({ preventScroll: true })
-          }}
-          className="absolute right-1 flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground outline-none transition-[color,background-color] hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary/70"
-        >
-          <X className="h-3.5 w-3.5" />
-        </button>
-      )}
+      <AnimatePresence initial={false}>
+        {value !== '' && (
+          <m.button
+            key="search-clear"
+            type="button"
+            aria-label={t('common:clear')}
+            initial={reduced ? { opacity: 0 } : { opacity: 0, scale: 0.82 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={reduced ? { opacity: 0 } : { opacity: 0, scale: 0.82 }}
+            transition={reduced ? REDUCED_FADE : { duration: 0.14, ease: EASE_OUT }}
+            onClick={() => {
+              onChange('')
+              onClear?.()
+              input.current?.focus({ preventScroll: true })
+            }}
+            className="absolute right-1 flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground outline-none transition-[color,background-color,transform] duration-150 ease-out hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary/70 enabled:active:scale-[0.94]"
+          >
+            <X aria-hidden className="h-3.5 w-3.5" />
+          </m.button>
+        )}
+      </AnimatePresence>
     </div>
   )
 }

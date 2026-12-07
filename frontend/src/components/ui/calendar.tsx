@@ -141,7 +141,7 @@ export function Calendar({ today, mode = 'range', start = '', end = '', min = '1
   const bandLo = mode === 'range' && isDay(start) ? (isDay(end) ? start : preview !== '' && preview < start ? preview : start) : ''
   const bandHi = mode === 'range' && isDay(start) ? (isDay(end) ? end : preview !== '' && preview > start ? preview : start) : ''
 
-  const nav = 'inline-flex size-8 items-center justify-center rounded-md text-muted-foreground outline-none transition-[color,background-color,border-color] hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 disabled:pointer-events-none disabled:opacity-35'
+  const nav = 'inline-flex size-8 items-center justify-center rounded-md text-muted-foreground outline-none transition-[color,background-color,transform] duration-150 ease-out hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 enabled:active:scale-[0.94] disabled:pointer-events-none disabled:opacity-35'
   return (
     <div data-slot="calendar" className={cn('w-[17.5rem] select-none', className)}>
       <div className="mb-2 flex items-center justify-between gap-1">
@@ -188,7 +188,7 @@ export function Calendar({ today, mode = 'range', start = '', end = '', min = '1
                     aria-selected={edge || (inBand && day !== bandLo && day !== bandHi) || undefined}
                     className={cn(
                       'p-0 text-center',
-                      inBand && 'bg-primary/[0.08]',
+                      inBand && 'bg-primary-soft',
                       inBand && day === bandLo && 'rounded-l-md',
                       inBand && day === bandHi && 'rounded-r-md',
                     )}

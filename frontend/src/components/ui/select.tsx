@@ -60,6 +60,7 @@ export function Select({
         ))}
       </select>
       <ChevronDown
+        aria-hidden
         className={cn(
           'pointer-events-none absolute top-1/2 -translate-y-1/2 text-muted-foreground/75',
           size === 'sm' ? 'right-2 h-3.5 w-3.5' : 'right-2.5 h-3.5 w-3.5',

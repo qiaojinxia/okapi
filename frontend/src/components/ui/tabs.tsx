@@ -1,5 +1,7 @@
 import type { LucideIcon } from 'lucide-react'
+import * as m from 'motion/react-m'
 import { useEffect, useId, useRef, useState } from 'react'
+import { SPRING_INDICATOR } from '@/lib/motion'
 import { cn } from '@/lib/utils'
 import { ChoiceRail, revealChoice } from './choice-rail'
 
@@ -68,8 +70,9 @@ export function Tabs({
 
   return (
     <ChoiceRail container={root} label={ariaLabel} id={tabsId} className={cn(underline ? 'flex w-full' : 'self-start', className)}>
-    <div
+    <m.div
       ref={root}
+      layoutScroll
       id={`${tabsId}-list`}
       role="tablist"
       aria-label={ariaLabel}
@@ -115,36 +118,49 @@ export function Tabs({
               root.current?.querySelectorAll<HTMLButtonElement>('[role=tab]')[next]?.focus({ preventScroll: true })
             }}
             className={cn(
-              'group/tab relative inline-flex min-h-11 shrink-0 items-center gap-1.5 px-3 text-sm whitespace-nowrap transition-[background-color,border-color,color,box-shadow] duration-200 ease-out md:min-h-8',
+              'group/tab relative inline-flex min-h-11 shrink-0 items-center px-3 text-sm whitespace-nowrap transition-[color] duration-150 md:min-h-8',
               'focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary/70',
               underline
                 ? cn(
-                    'py-2 after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:h-[2px] after:rounded-full after:transition-colors',
+                    'py-2',
                     on
-                      ? 'font-medium text-foreground after:bg-primary'
-                      : 'text-muted-foreground after:bg-transparent hover:text-foreground hover:after:bg-border',
+                      ? 'font-medium text-foreground'
+                      : 'text-muted-foreground after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:h-[2px] after:rounded-full after:bg-transparent after:transition-[background-color] hover:text-foreground hover:after:bg-border',
                   )
-                : cn('rounded-md', on
-                    ? 'bg-card font-medium text-foreground shadow-xs ring-1 ring-inset ring-border/75'
-                    : 'text-muted-foreground hover:text-foreground'),
+                : cn('rounded-md', on ? 'font-medium text-foreground' : 'text-muted-foreground hover:text-foreground'),
             )}
             onClick={() => { if (!on) onChange(item.id) }}
           >
-            {item.icon && (
-              <item.icon
+            {on && (
+              <m.span
                 aria-hidden
+                layoutId={`tab-indicator-${generatedId}`}
+                transition={SPRING_INDICATOR}
                 className={cn(
-                  'h-4 w-4 transition-colors',
-                  on && underline ? 'text-primary' : !on && 'opacity-75 group-hover/tab:opacity-100',
+                  'pointer-events-none absolute',
+                  underline
+                    ? 'inset-x-0 bottom-0 h-[2px] rounded-full bg-primary'
+                    : 'inset-0 rounded-md bg-card shadow-xs ring-1 ring-inset ring-border/75',
                 )}
               />
             )}
-            {item.label}
-            {item.count !== undefined && <TabCount n={item.count} active={on} />}
+            <span className="relative z-10 inline-flex items-center gap-1.5">
+              {item.icon && (
+                <item.icon
+                  aria-hidden
+                  className={cn(
+                    'h-4 w-4 transition-[color,opacity] duration-150',
+                    on && underline ? 'text-primary' : !on && 'opacity-75 group-hover/tab:opacity-100',
+                  )}
+                />
+              )}
+              {item.label}
+              {item.count !== undefined && <TabCount n={item.count} active={on} />}
+            </span>
           </button>
         )
       })}
-    </div>
+    </m.div>
     </ChoiceRail>
   )
 }

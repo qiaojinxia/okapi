@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { Link, RouterProvider, createRouter } from '@tanstack/react-router'
+import { domMax, LazyMotion, MotionConfig } from 'motion/react'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { useTranslation } from 'react-i18next'
@@ -7,6 +8,7 @@ import { buttonVariants } from '@/components/ui/button'
 import { EmptyState, ErrorState } from '@/components/ui/state'
 import { registerAuthReset } from '@/lib/api'
 import { describeError, initI18n } from '@/lib/i18n'
+import { SPRING_SNAPPY } from '@/lib/motion'
 import { routeTree } from './routeTree.gen'
 import './index.css'
 
@@ -84,9 +86,13 @@ function mount(): void {
   if (!rootEl) return
   createRoot(rootEl).render(
     <StrictMode>
-      <QueryClientProvider client={queryClient}>
-        <RouterProvider router={router} />
-      </QueryClientProvider>
+      <LazyMotion features={domMax} strict>
+        <MotionConfig reducedMotion="user" transition={SPRING_SNAPPY}>
+          <QueryClientProvider client={queryClient}>
+            <RouterProvider router={router} />
+          </QueryClientProvider>
+        </MotionConfig>
+      </LazyMotion>
     </StrictMode>,
   )
 }

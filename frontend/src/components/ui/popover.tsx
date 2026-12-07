@@ -1,9 +1,12 @@
+import { AnimatePresence, useIsPresent, useReducedMotion } from 'motion/react'
+import * as m from 'motion/react-m'
 import { cloneElement, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { ButtonHTMLAttributes, ReactElement, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import { POPOVER_ENTER, POPOVER_EXIT, REDUCED_FADE } from '@/lib/motion'
 import { cn } from '@/lib/utils'
 
-type Place = { left: number; top?: number; bottom?: number; maxHeight: number }
+type Place = { left: number; top?: number; bottom?: number; maxHeight: number; flipped: boolean }
 
 interface PopoverProps {
   /// 单个按钮元素（或透传原生按钮 props 的组件）：点击切换弹出框。
@@ -31,9 +34,13 @@ interface PopoverProps {
 /// - 打开后焦点落在 `data-autofocus` 的元素上，没有就落在第一个可聚焦元素上（触屏落在浮层本身）。
 export function Popover({ trigger, label, open, onOpenChange, align = 'start', className, children }: PopoverProps) {
   const id = useId()
+  const reduced = useReducedMotion()
   const anchor = useRef<HTMLSpanElement>(null)
   const panel = useRef<HTMLDivElement>(null)
   const place = useAnchoredPosition(open, anchor, panel, align)
+  const lastPlace = useRef<Place | null>(null)
+  if (place !== null) lastPlace.current = place
+  const pos = place ?? lastPlace.current
 
   const close = useCallback(() => {
     onOpenChange(false)
@@ -95,31 +102,94 @@ export function Popover({ trigger, label, open, onOpenChange, align = 'start', c
           },
         })}
       </span>
-      {open &&
-        createPortal(
-          <div
-            ref={panel}
-            id={id}
-            role="dialog"
-            aria-label={label}
-            tabIndex={-1}
-            data-slot="popover"
-            // portal 里的 React 事件仍会沿组件树冒泡：浮层里表单的 submit 不能把外层表单（如分析页的
-            // 高级筛选）也一起提交了
-            onSubmit={(event) => event.stopPropagation()}
-            // 还没算出位置的那一刻用透明而不是 visibility:hidden：后者会被子元素继承，减弱动效偏好下
-            // （全局把 transition 缩成 0.01ms）每个后代都要“过渡”一帧才变可见，这一帧里 focus() 会静默失败
-            style={place === null ? { opacity: 0, pointerEvents: 'none' } : place}
-            className={cn(
-              'fixed z-50 w-max max-w-[calc(100dvw-1rem)] overflow-y-auto overscroll-contain rounded-xl border border-border bg-popover p-3 text-popover-foreground shadow-popover outline-none transition-none animate-zoom-in',
-              className,
-            )}
-          >
-            {typeof children === 'function' ? children({ close }) : children}
-          </div>,
-          document.body,
-        )}
+      {createPortal(
+        <AnimatePresence>
+          {open && (
+            <PopoverPanel
+              key="popover-panel"
+              id={id}
+              panel={panel}
+              label={label}
+              align={align}
+              pos={pos}
+              reduced={Boolean(reduced)}
+              className={className}
+              onClose={close}
+            >
+              {children}
+            </PopoverPanel>
+          )}
+        </AnimatePresence>,
+        document.body,
+      )}
     </>
+  )
+}
+
+function PopoverPanel({
+  id,
+  panel,
+  label,
+  align,
+  pos,
+  reduced,
+  className,
+  onClose,
+  children,
+}: {
+  id: string
+  panel: React.RefObject<HTMLDivElement | null>
+  label: string
+  align: 'start' | 'end'
+  pos: Place | null
+  reduced: boolean
+  className?: string
+  onClose: () => void
+  children: ReactNode | ((api: { close: () => void }) => ReactNode)
+}) {
+  const isPresent = useIsPresent()
+
+  return (
+    <m.div
+      ref={panel}
+      id={id}
+      role={isPresent ? 'dialog' : undefined}
+      aria-hidden={!isPresent || undefined}
+      aria-label={label}
+      tabIndex={-1}
+      data-slot="popover"
+      // portal 里的 React 事件仍会沿组件树冒泡：浮层里表单的 submit 不能把外层表单（如分析页的
+      // 高级筛选）也一起提交了
+      onSubmit={(event) => event.stopPropagation()}
+      style={
+        pos === null
+          ? { opacity: 0, pointerEvents: 'none' }
+          : { left: pos.left, top: pos.top, bottom: pos.bottom, maxHeight: pos.maxHeight }
+      }
+      initial={reduced ? { opacity: 0 } : { opacity: 0, scale: 0.96, y: pos?.flipped ? 6 : -6 }}
+      animate={
+        pos === null
+          ? { opacity: 0 }
+          : reduced
+            ? { opacity: 1, transition: REDUCED_FADE }
+            : { opacity: 1, scale: 1, y: 0, transition: POPOVER_ENTER }
+      }
+      exit={
+        reduced
+          ? { opacity: 0, transition: REDUCED_FADE }
+          : { opacity: 0, scale: 0.98, y: pos?.flipped ? 4 : -4, transition: POPOVER_EXIT }
+      }
+      className={cn(
+        'fixed z-50 w-max max-w-[calc(100dvw-1rem)] overflow-y-auto overscroll-contain rounded-xl border border-border bg-popover p-3 text-popover-foreground shadow-popover outline-none',
+        !isPresent && 'pointer-events-none',
+        pos?.flipped
+          ? align === 'end' ? 'origin-bottom-right' : 'origin-bottom-left'
+          : align === 'end' ? 'origin-top-right' : 'origin-top-left',
+        className,
+      )}
+    >
+      {typeof children === 'function' ? children({ close: onClose }) : children}
+    </m.div>
   )
 }
 
@@ -146,10 +216,10 @@ function useAnchoredPosition(
     const flip = height > below && above > below
     const left = Math.max(margin, Math.min(align === 'end' ? trigger.right - width : trigger.left, window.innerWidth - width - margin))
     const next: Place = flip
-      ? { left, bottom: window.innerHeight - trigger.top + gap, maxHeight: Math.max(80, above) }
-      : { left, top: trigger.bottom + gap, maxHeight: Math.max(80, below) }
+      ? { left, bottom: window.innerHeight - trigger.top + gap, maxHeight: Math.max(80, above), flipped: true }
+      : { left, top: trigger.bottom + gap, maxHeight: Math.max(80, below), flipped: false }
     setPlace((prev) =>
-      prev !== null && prev.left === next.left && prev.top === next.top && prev.bottom === next.bottom && prev.maxHeight === next.maxHeight ? prev : next,
+      prev !== null && prev.left === next.left && prev.top === next.top && prev.bottom === next.bottom && prev.maxHeight === next.maxHeight && prev.flipped === next.flipped ? prev : next,
     )
   }, [anchor, panel, align])
 

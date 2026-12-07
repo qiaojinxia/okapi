@@ -1,7 +1,10 @@
+import { AnimatePresence, useIsPresent, useReducedMotion } from 'motion/react'
+import * as m from 'motion/react-m'
 import { useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import { useModalFocus } from '@/hooks/use-modal-focus'
+import { MODAL_EXIT, OVERLAY_ENTER, OVERLAY_EXIT, REDUCED_FADE, SPRING_MODAL } from '@/lib/motion'
 import { cn } from '@/lib/utils'
 
 export interface ModalDialogProps {
@@ -28,36 +31,89 @@ export function ModalDialog({
   className,
   children,
 }: ModalDialogProps) {
-  const { t } = useTranslation()
+  const reduced = useReducedMotion()
   const panel = useRef<HTMLDivElement>(null)
   const closeRef = useRef(onClose)
   useEffect(() => {
     closeRef.current = onClose
   })
   useModalFocus(open, panel, initialFocus, () => closeRef.current())
-  if (!open) return null
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <button
+    <AnimatePresence>
+      {open && (
+        <ModalLayer
+          key="modal-root"
+          panel={panel}
+          reduced={Boolean(reduced)}
+          ariaLabel={ariaLabel}
+          role={role}
+          dataSlot={dataSlot}
+          className={className}
+          onClose={onClose}
+        >
+          {children}
+        </ModalLayer>
+      )}
+    </AnimatePresence>,
+    document.body,
+  )
+}
+
+function ModalLayer({
+  panel,
+  reduced,
+  ariaLabel,
+  role,
+  dataSlot,
+  className,
+  onClose,
+  children,
+}: {
+  panel: React.RefObject<HTMLDivElement | null>
+  reduced: boolean
+  ariaLabel: string
+  role: 'dialog' | 'alertdialog'
+  dataSlot?: string
+  className?: string
+  onClose: () => void
+  children: React.ReactNode
+}) {
+  const { t } = useTranslation()
+  const isPresent = useIsPresent()
+
+  return (
+    <div
+      aria-hidden={!isPresent || undefined}
+      className={cn(
+        'fixed inset-0 z-50 flex items-center justify-center p-4',
+        !isPresent && 'pointer-events-none',
+      )}
+    >
+      <m.button
         type="button"
         aria-label={t('common:close')}
-        className="absolute inset-0 bg-scrim backdrop-blur-[2px] animate-fade-in"
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1, transition: reduced ? REDUCED_FADE : OVERLAY_ENTER }}
+        exit={{ opacity: 0, transition: reduced ? REDUCED_FADE : OVERLAY_EXIT }}
+        className="absolute inset-0 bg-scrim backdrop-blur-[2px]"
         onClick={onClose}
       />
-      <div
+      <m.div
         ref={panel}
-        role={role}
-        aria-modal="true"
+        role={isPresent ? role : undefined}
+        aria-modal={isPresent ? 'true' : undefined}
         aria-label={ariaLabel}
         data-slot={dataSlot}
+        initial={reduced ? { opacity: 0 } : { opacity: 0, scale: 0.98, y: 6 }}
+        animate={reduced ? { opacity: 1, transition: REDUCED_FADE } : { opacity: 1, scale: 1, y: 0, transition: SPRING_MODAL }}
+        exit={reduced ? { opacity: 0, transition: REDUCED_FADE } : { opacity: 0, scale: 0.99, y: -4, transition: MODAL_EXIT }}
         className={cn(
-          'relative z-10 flex max-h-[min(36rem,calc(100dvh-2rem))] w-full max-w-lg flex-col rounded-xl border border-border/90 bg-card shadow-popover animate-zoom-in',
+          'relative z-10 flex max-h-[min(36rem,calc(100dvh-2rem))] w-full max-w-lg flex-col overscroll-contain rounded-xl border border-border/90 bg-card shadow-popover',
           className,
         )}
       >
         {children}
-      </div>
-    </div>,
-    document.body,
+      </m.div>
+    </div>
   )
 }

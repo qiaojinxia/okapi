@@ -1,6 +1,9 @@
 import type { LucideIcon } from 'lucide-react'
+import { AnimatePresence, useIsPresent, useReducedMotion } from 'motion/react'
+import * as m from 'motion/react-m'
 import { cloneElement, createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { POPOVER_ENTER, POPOVER_EXIT, REDUCED_FADE } from '@/lib/motion'
 import { cn } from '@/lib/utils'
 
 interface MenuCtx {
@@ -26,6 +29,7 @@ interface MenuProps {
 /// 用在顶栏身份菜单与表格行的"更多"动作——五个以上的行动作平铺成一排图标已经
 /// 认不出谁是谁，折进菜单给文字。方向键定位，Enter / Space 选择，Esc 返回触发器。
 export function Menu({ trigger, align = 'end', strategy = 'absolute', className, children }: MenuProps) {
+  const reduced = useReducedMotion()
   const [open, setOpen] = useState(false)
   const [place, setPlace] = useState<{
     top?: number
@@ -109,54 +113,29 @@ export function Menu({ trigger, align = 'end', strategy = 'absolute', className,
     if (!root.current?.contains(next) && !panel.current?.contains(next)) setOpen(false)
   }
 
-  const menuPanel = open ? (
-    <Ctx.Provider value={{ close }}>
-      <div
-        ref={panel}
-        id={id}
-        role="menu"
-        aria-labelledby={trigger.props.id ?? `${id}-trigger`}
-        tabIndex={-1}
-        onBlur={handleBlur}
-        onKeyDown={(e) => {
-          if (e.key === 'Escape') {
-            e.preventDefault()
-            e.stopPropagation()
-            close()
-            return
-          }
-          if (e.key === 'Tab') {
-            // 从触发器继续自然 Tab 顺序；Shift+Tab 则回到触发器。
-            if (e.shiftKey) e.preventDefault()
-            close()
-            return
-          }
-          const items = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('[role=menuitem]:not(:disabled)')]
-          if (items.length === 0) return
-          const index = items.indexOf(document.activeElement as HTMLButtonElement)
-          const next = e.key === 'Home' ? 0
-            : e.key === 'End' ? items.length - 1
-            : e.key === 'ArrowDown' ? (index + 1) % items.length
-            : e.key === 'ArrowUp' ? (index - 1 + items.length) % items.length
-            : null
-          if (next === null) return
-          e.preventDefault()
-          items[next]?.focus({ preventScroll: true })
-        }}
-        style={strategy === 'fixed' ? place : undefined}
-        className={cn(
-          'z-50 flex min-w-48 flex-col gap-0.5 overflow-y-auto overscroll-contain rounded-xl border border-border/85 bg-popover p-1.5 shadow-popover animate-zoom-in',
-          strategy === 'fixed' ? 'fixed' : cn('absolute top-full mt-1.5', align === 'end' ? 'right-0' : 'left-0'),
-          strategy === 'fixed' && place.bottom !== undefined
-            ? align === 'end' ? 'origin-bottom-right' : 'origin-bottom-left'
-            : align === 'end' ? 'origin-top-right' : 'origin-top-left',
-          className,
-        )}
-      >
-        {children}
-      </div>
-    </Ctx.Provider>
-  ) : null
+  const flipped = strategy === 'fixed' && place.bottom !== undefined
+  const menuPanel = (
+    <AnimatePresence>
+      {open && (
+        <MenuPanel
+          key="menu-panel"
+          id={id}
+          panel={panel}
+          labelledBy={trigger.props.id ?? `${id}-trigger`}
+          strategy={strategy}
+          align={align}
+          flipped={flipped}
+          place={place}
+          reduced={Boolean(reduced)}
+          className={className}
+          onClose={close}
+          onBlur={handleBlur}
+        >
+          {children}
+        </MenuPanel>
+      )}
+    </AnimatePresence>
+  )
 
   return (
     <div
@@ -183,8 +162,92 @@ export function Menu({ trigger, align = 'end', strategy = 'absolute', className,
           setOpen(true)
         },
       })}
-      {menuPanel && (strategy === 'fixed' ? createPortal(menuPanel, document.body) : menuPanel)}
+      {strategy === 'fixed' ? createPortal(menuPanel, document.body) : menuPanel}
     </div>
+  )
+}
+
+function MenuPanel({
+  id,
+  panel,
+  labelledBy,
+  strategy,
+  align,
+  flipped,
+  place,
+  reduced,
+  className,
+  onClose,
+  onBlur,
+  children,
+}: {
+  id: string
+  panel: React.RefObject<HTMLDivElement | null>
+  labelledBy: string
+  strategy: 'absolute' | 'fixed'
+  align: 'start' | 'end'
+  flipped: boolean
+  place: { top?: number; bottom?: number; left?: number; right?: number; maxHeight?: number }
+  reduced: boolean
+  className?: string
+  onClose: () => void
+  onBlur: (e: React.FocusEvent) => void
+  children: React.ReactNode
+}) {
+  const isPresent = useIsPresent()
+
+  return (
+    <Ctx.Provider value={{ close: onClose }}>
+      <m.div
+        ref={panel}
+        id={id}
+        role={isPresent ? 'menu' : undefined}
+        aria-hidden={!isPresent || undefined}
+        aria-labelledby={labelledBy}
+        tabIndex={-1}
+        onBlur={onBlur}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            e.preventDefault()
+            e.stopPropagation()
+            onClose()
+            return
+          }
+          if (e.key === 'Tab') {
+            // 从触发器继续自然 Tab 顺序；Shift+Tab 则回到触发器。
+            if (e.shiftKey) e.preventDefault()
+            onClose()
+            return
+          }
+          const items = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('[role=menuitem]:not(:disabled)')]
+          if (items.length === 0) return
+          const index = items.indexOf(document.activeElement as HTMLButtonElement)
+          const next = e.key === 'Home' ? 0
+            : e.key === 'End' ? items.length - 1
+            : e.key === 'ArrowDown' ? (index + 1) % items.length
+            : e.key === 'ArrowUp' ? (index - 1 + items.length) % items.length
+            : null
+          if (next === null) return
+          e.preventDefault()
+          items[next]?.focus({ preventScroll: true })
+        }}
+        style={strategy === 'fixed' ? place : undefined}
+        initial={reduced ? { opacity: 0 } : { opacity: 0, scale: 0.96, y: flipped ? 6 : -6 }}
+        animate={reduced ? { opacity: 1, transition: REDUCED_FADE } : { opacity: 1, scale: 1, y: 0, transition: POPOVER_ENTER }}
+        exit={reduced ? { opacity: 0, transition: REDUCED_FADE } : { opacity: 0, scale: 0.98, y: flipped ? 4 : -4, transition: POPOVER_EXIT }}
+        className={cn(
+          'z-50 flex min-w-48 flex-col gap-0.5 overflow-y-auto overscroll-contain rounded-xl border border-border/85 bg-popover p-1.5 shadow-popover',
+          !isPresent && 'pointer-events-none',
+          strategy === 'fixed' ? 'fixed' : cn('absolute top-full mt-1.5', align === 'end' ? 'right-0' : 'left-0'),
+          flipped
+            ? align === 'end' ? 'origin-bottom-right' : 'origin-bottom-left'
+            : align === 'end' ? 'origin-top-right' : 'origin-top-left',
+          className,
+        )}
+      >
+        {children}
+      </m.div>
+    </Ctx.Provider>
   )
 }
 
@@ -216,12 +279,12 @@ export function MenuItem({
         onSelect?.()
       }}
       className={cn(
-        'flex min-h-11 w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[13px] outline-none transition-colors md:min-h-8',
+        'flex min-h-11 w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[13px] outline-none transition-[color,background-color] duration-150 md:min-h-8',
         'focus-visible:bg-accent disabled:pointer-events-none disabled:opacity-50',
-        destructive ? 'text-destructive hover:bg-destructive/10' : 'hover:bg-accent',
+        destructive ? 'text-destructive-ink hover:bg-destructive-soft' : 'hover:bg-accent',
       )}
     >
-      {Icon && <Icon className="h-3.5 w-3.5 shrink-0 opacity-75" />}
+      {Icon && <Icon aria-hidden className="h-3.5 w-3.5 shrink-0 opacity-75" />}
       <span className="flex-1 truncate">{children}</span>
       {trailing !== undefined && (
         <span className="text-xs text-muted-foreground">{trailing}</span>

@@ -25,13 +25,13 @@ export function Field({ label, htmlFor, hint, error, reserveError = false, requi
     <div className={cn('flex min-w-0 flex-col gap-1.5', className)}>
       <Label htmlFor={htmlFor}>
         {label}
-        {required && <span className="ml-0.5 text-destructive">*</span>}
+        {required && <span aria-hidden className="ml-0.5 text-destructive-ink">*</span>}
       </Label>
       {children}
       {error ? (
-        <span role="alert" className="text-xs leading-4 text-destructive">{error}</span>
+        <span role="alert" className="text-xs leading-4 text-destructive-ink">{error}</span>
       ) : hint !== undefined ? (
-        <span className="text-xs leading-4 text-muted-foreground/90">{hint}</span>
+        <span className="text-xs leading-4 text-muted-foreground">{hint}</span>
       ) : reserveError ? (
         <span aria-hidden className="min-h-4 text-xs leading-4" />
       ) : null}
