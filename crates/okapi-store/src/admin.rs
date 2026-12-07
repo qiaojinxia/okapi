@@ -38,6 +38,19 @@ pub use self::users::{
     soft_delete_api_key, soft_delete_session_keys,
 };
 
+/// 全局设置读取（settings KV，按 key 点查）。
+pub async fn get_setting(
+    pool: &PgPool,
+    key: &str,
+) -> Result<Option<serde_json::Value>, StoreError> {
+    let value =
+        sqlx::query_scalar::<_, serde_json::Value>("SELECT value FROM settings WHERE key = $1")
+            .bind(key)
+            .fetch_optional(pool)
+            .await?;
+    Ok(value)
+}
+
 /// 全局设置写入（settings KV）。
 pub async fn set_setting(
     pool: &PgPool,

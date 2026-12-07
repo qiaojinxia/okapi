@@ -72,7 +72,7 @@ pub enum MailError {
     NotConfigured,
     /// 读 `settings.smtp` 的数据库调用失败：不是「没配置」，调用方不能当成没配置处理。
     #[error("settings: {0}")]
-    Settings(#[from] sqlx::Error),
+    Settings(#[from] okapi_store::StoreError),
     #[error("invalid address: {0}")]
     Address(String),
     #[error("build: {0}")]
@@ -102,9 +102,7 @@ impl Mailer {
 
     /// 直读 PG（worker 无 AppState 时用）。库读不出来是 `Settings`，没有这一行或形状不对才是 `NotConfigured`。
     pub async fn from_pg(pg: &sqlx::PgPool) -> Result<Self, MailError> {
-        let value = sqlx::query_scalar!(r#"SELECT value FROM settings WHERE key = 'smtp'"#)
-            .fetch_optional(pg)
-            .await?;
+        let value = okapi_store::admin::get_setting(pg, SETTING_KEY).await?;
         Self::from_config(SmtpConfig::from_value(value.as_ref()))
     }
 

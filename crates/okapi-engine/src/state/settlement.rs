@@ -274,7 +274,14 @@ impl AppState {
         if let (Some(task_id), Some(channel_key_id)) =
             (input.upstream_request_id, input.channel_key_id)
         {
-            sqlx::query!("INSERT INTO video_tasks(user_id,task_id,request_id,channel_key_id) VALUES ($1,$2,$3,$4) ON CONFLICT (request_id) DO NOTHING",input.user_id,task_id,input.request_id,channel_key_id).execute(&mut *tx).await?;
+            okapi_store::video_tasks::record_in_tx(
+                &mut tx,
+                input.user_id,
+                task_id,
+                input.request_id,
+                channel_key_id,
+            )
+            .await?;
         }
         tx.commit().await?;
         if let Err(error) = guard.synchronize(&self.ledger).await {

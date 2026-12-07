@@ -59,11 +59,7 @@ pub async fn list_expired_balance_user_ids(
 
 /// 直接读取 `settings` 表中单个配置键的 JSON 值。
 pub async fn load_setting(pg: &PgPool, key: &str) -> Result<Option<Value>, StoreError> {
-    let raw: Option<Value> = sqlx::query_scalar("SELECT value FROM settings WHERE key = $1")
-        .bind(key)
-        .fetch_optional(pg)
-        .await?;
-    Ok(raw)
+    crate::admin::get_setting(pg, key).await
 }
 
 /// 将冷却期已过的渠道 key（`cooling(2)/rate_limited(3)/quota_exhausted(4)`）恢复为 `active(1)`；

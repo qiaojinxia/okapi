@@ -72,14 +72,8 @@ pub(super) async fn stop_before_submit(
     Ok(false)
 }
 async fn permissions(state: &AppState, row: &Batch) -> Result<(), AppError> {
-    let key_hash: Option<String> = sqlx::query_scalar(
-        "SELECT key_hash FROM api_keys WHERE id=$1 AND user_id=$2 AND deleted_at IS NULL",
-    )
-    .bind(row.api_key_id)
-    .bind(row.user_id)
-    .fetch_optional(&state.pg)
-    .await
-    .map_err(okapi_store::StoreError::from)?;
+    let key_hash =
+        okapi_store::image_tasks::active_key_hash(&state.pg, row.api_key_id, row.user_id).await?;
     let hash = key_hash.ok_or_else(|| AppError::unauthorized(codes::KEY_DISABLED))?;
     let key = okapi_store::auth::find_key_by_hash(&state.pg, &hash)
         .await?
@@ -104,12 +98,7 @@ async fn permissions(state: &AppState, row: &Batch) -> Result<(), AppError> {
             codes::MODEL_NOT_ALLOWED,
         ));
     }
-    let active: bool =
-        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM models WHERE model_name=$1 AND status=1)")
-            .bind(&row.model_name)
-            .fetch_one(&state.pg)
-            .await
-            .map_err(okapi_store::StoreError::from)?;
+    let active = okapi_store::channels::model_is_active(&state.pg, &row.model_name).await?;
     if !active {
         return Err(AppError::new(
             axum::http::StatusCode::NOT_FOUND,

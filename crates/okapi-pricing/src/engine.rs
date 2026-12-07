@@ -200,7 +200,12 @@ fn calculate_inner(
                 image: *image_ratio,
                 modalities: *modality_ratios,
             };
-            calc_tokens(book, ctx, usage, &set, group_ratio, "ratio", tier.as_ref())
+            calc_tokens(
+                book,
+                ctx,
+                usage,
+                TokenQuoteTarget::new(&set, group_ratio, "ratio", tier.as_ref()),
+            )
         }
         PricingMode::Tiered {
             completion_ratio,
@@ -229,7 +234,12 @@ fn calculate_inner(
                 image: *image_ratio,
                 modalities: *modality_ratios,
             };
-            calc_tokens(book, ctx, usage, &set, group_ratio, "tiered", tier.as_ref())
+            calc_tokens(
+                book,
+                ctx,
+                usage,
+                TokenQuoteTarget::new(&set, group_ratio, "tiered", tier.as_ref()),
+            )
         }
         PricingMode::PerCall { price } => {
             let effective = if tier_r.as_scaled() == RatioFp::ONE.as_scaled() {
@@ -351,35 +361,45 @@ fn apply_modifiers(
     Ok((value, applied))
 }
 
-#[allow(clippy::too_many_arguments)]
-fn calc_tokens(
-    book: &PriceBook,
-    ctx: &CalcContext,
-    usage: TokenUsage,
-    set: &RatioSet,
+#[derive(Clone, Copy)]
+struct TokenQuoteTarget<'a> {
+    set: &'a RatioSet,
     group_ratio: RatioFp,
     mode: &'static str,
-    tier: Option<&(String, RatioFp)>,
-) -> Result<Quote, PricingError> {
-    // 有效 token 数（×SCALE 定点），prompt 五段 + completion 两段各乘自己的轴：
-    //   uncached×1 + cached×cache + cache_write×cache_write
-    // + audio_in×audio + image_in×image
-    // + text_out×completion + audio_out×audio×audio_completion
-    // RatioFp also accepts large imported ratios. Check multi-axis products before
-    // adding them; legal individual ratios need not have a representable product.
-    // 音频输出倍率 = audio × audio_completion（new-api 同语义）。
-    //
-    // 但两轴均未配置（都是 1.0）时必须**回落到 completion_ratio**：文本输出走
-    // completion_ratio（如 4×），若音频输出按 1× 计就成了意外降价——模态轴的缺省值
-    // 本应是"零影响"，而非把已有的音频输出打折。
+    tier: Option<&'a (String, RatioFp)>,
+}
+
+impl<'a> TokenQuoteTarget<'a> {
+    const fn new(
+        set: &'a RatioSet,
+        group_ratio: RatioFp,
+        mode: &'static str,
+        tier: Option<&'a (String, RatioFp)>,
+    ) -> Self {
+        Self {
+            set,
+            group_ratio,
+            mode,
+            tier,
+        }
+    }
+}
+
+/// 有效 token 数（×SCALE 定点），prompt 五段 + completion 两段各乘自己的轴。
+fn weighted_effective_tokens(
+    usage: TokenUsage,
+    set: &RatioSet,
+) -> Result<(i128, crate::ModalityRatios), PricingError> {
     let audio_out_scaled = audio_output_scaled(set)?;
     let (modal_charge, effective_modalities) = set.modalities.charge(
         usage,
-        set.cache,
-        set.cache_write,
-        set.audio,
-        set.image,
-        set.completion,
+        crate::modalities::BaseRatios {
+            cache: set.cache,
+            write: set.cache_write,
+            audio: set.audio,
+            image: set.image,
+            completion: set.completion,
+        },
     )?;
     let eff = i128::from(usage.prompt_uncached())
         .checked_mul(i128::from(RATIO_SCALE))
@@ -413,6 +433,22 @@ fn calc_tokens(
         })
         .and_then(|acc| acc.checked_add(modal_charge))
         .ok_or(PricingError::Overflow)?;
+    Ok((eff, effective_modalities))
+}
+
+fn calc_tokens(
+    book: &PriceBook,
+    ctx: &CalcContext,
+    usage: TokenUsage,
+    target: TokenQuoteTarget<'_>,
+) -> Result<Quote, PricingError> {
+    let TokenQuoteTarget {
+        set,
+        group_ratio,
+        mode,
+        tier,
+    } = target;
+    let (eff, effective_modalities) = weighted_effective_tokens(usage, set)?;
 
     let v = step(eff, set.model)?;
     let list_price = micro_from_token_scaled(v, set.base_price_per_1m_micro)?;

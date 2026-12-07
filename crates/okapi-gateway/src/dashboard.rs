@@ -21,14 +21,7 @@ async fn totals(state: &AppState, headers: &HeaderMap) -> Result<(i64, i64), App
         0
     };
     let balance = wallet.saturating_add(sub_avail);
-    let used = sqlx::query_scalar!(
-        r#"SELECT COALESCE(SUM(used_micro), 0)::bigint AS "u!"
-           FROM api_keys WHERE user_id = $1 AND deleted_at IS NULL"#,
-        key.user_id
-    )
-    .fetch_one(&state.pg)
-    .await
-    .map_err(okapi_store::StoreError::from)?;
+    let used = okapi_store::portal_keys::sum_user_key_usage(&state.pg, key.user_id).await?;
     Ok((balance, used))
 }
 

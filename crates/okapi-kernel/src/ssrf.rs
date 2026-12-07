@@ -50,8 +50,7 @@ impl SsrfPolicy {
 }
 
 async fn load_policy(pg: &sqlx::PgPool) -> SsrfPolicy {
-    sqlx::query_scalar!(r#"SELECT value FROM settings WHERE key = 'ssrf_policy'"#)
-        .fetch_optional(pg)
+    okapi_store::admin::get_setting(pg, "ssrf_policy")
         .await
         .ok()
         .flatten()

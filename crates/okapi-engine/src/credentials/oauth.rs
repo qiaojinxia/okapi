@@ -186,11 +186,11 @@ async fn control_for(
     state: &AppState,
     key: i64,
 ) -> Result<Arc<super::super::account_control::policy::Policy>, UpstreamError> {
-    let channel: i64 = sqlx::query_scalar("SELECT channel_id FROM channel_keys WHERE id=$1")
-        .bind(key)
-        .fetch_one(&state.pg)
+    let channel = okapi_store::channels::channel_id_for_key(&state.pg, key)
         .await
-        .map_err(|_| UpstreamError::Build("oauth_credential_read_failed".into()))?;
+        .ok()
+        .flatten()
+        .ok_or_else(|| UpstreamError::Build("oauth_credential_read_failed".into()))?;
     super::super::account_control::policy(state, channel).await
 }
 

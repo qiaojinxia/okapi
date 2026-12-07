@@ -24,13 +24,10 @@ pub async fn policy(state: &AppState, channel: i64) -> Result<Arc<Policy>, Upstr
             .routing
             .channel_control_cache
             .try_get_with(channel, async {
-                let settings: Option<serde_json::Value> = sqlx::query_scalar(
-                    "SELECT settings FROM channels WHERE id=$1 AND deleted_at IS NULL AND status=1",
-                )
-                .bind(channel)
-                .fetch_optional(&state.pg)
-                .await
-                .map_err(|_| "unavailable")?;
+                let settings =
+                    okapi_store::channels::enabled_channel_settings(&state.pg, channel)
+                        .await
+                        .map_err(|_| "unavailable")?;
                 let settings = settings.ok_or("channel_disabled")?;
                 let policy = Policy::parse(&settings).map_err(|_| "invalid_policy")?;
                 Ok::<_, &'static str>(Arc::new(policy))

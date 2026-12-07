@@ -139,10 +139,12 @@ pub fn compile_with_base(
             } => absolute_to_ratio(
                 entry.user,
                 &entry.model,
-                input_per_1m,
-                output_per_1m,
-                cache_ratio,
-                cache_write_ratio,
+                AbsolutePriceSpec {
+                    input_per_1m,
+                    output_per_1m,
+                    cache_ratio,
+                    cache_write_ratio,
+                },
                 // 模态轴从模型级继承：audio_ratio 是"音频相对文本的倍数"，属模型固有
                 // 属性（gpt-4o-audio 音频恒为文本 16×），不因用户而变。专属绝对价只
                 // 覆盖文本单价；若退化为 1.0，专属价大客户用音频会严重少收。
@@ -199,9 +201,36 @@ pub fn compile_with_base(
     })
 }
 
+#[derive(Clone, Copy)]
+struct ModalAxes {
+    audio: RatioFp,
+    audio_completion: RatioFp,
+    image: RatioFp,
+    modalities: crate::ModalityRatios,
+}
+
+impl Default for ModalAxes {
+    fn default() -> Self {
+        Self {
+            audio: RatioFp::ONE,
+            audio_completion: RatioFp::ONE,
+            image: RatioFp::ONE,
+            modalities: crate::ModalityRatios::default(),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct AbsolutePriceSpec {
+    input_per_1m: Money,
+    output_per_1m: Money,
+    cache_ratio: RatioFp,
+    cache_write_ratio: RatioFp,
+}
+
 /// absolute 专属价 → 倍率三元组（DESIGN §3.2 换算，整数定点，floor）。
 /// 从已编译的模型定价里取出三条模态轴（per_call 模式无 token 轴 → 全 1.0）。
-fn modal_axes(mode: &PricingMode) -> (RatioFp, RatioFp, RatioFp, crate::ModalityRatios) {
+fn modal_axes(mode: &PricingMode) -> ModalAxes {
     match mode {
         PricingMode::Ratio {
             audio_ratio,
@@ -216,34 +245,25 @@ fn modal_axes(mode: &PricingMode) -> (RatioFp, RatioFp, RatioFp, crate::Modality
             image_ratio,
             modality_ratios,
             ..
-        } => (
-            *audio_ratio,
-            *audio_completion_ratio,
-            *image_ratio,
-            *modality_ratios,
-        ),
-        PricingMode::PerCall { .. } => (
-            RatioFp::ONE,
-            RatioFp::ONE,
-            RatioFp::ONE,
-            crate::ModalityRatios::default(),
-        ),
+        } => ModalAxes {
+            audio: *audio_ratio,
+            audio_completion: *audio_completion_ratio,
+            image: *image_ratio,
+            modalities: *modality_ratios,
+        },
+        PricingMode::PerCall { .. } => ModalAxes::default(),
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn absolute_to_ratio(
     user: UserId,
     model: &ModelCode,
-    input_per_1m: Money,
-    output_per_1m: Money,
-    cache_ratio: RatioFp,
-    cache_write_ratio: RatioFp,
+    spec: AbsolutePriceSpec,
     // 模型级模态轴；None = 该模型无定价行（罕见，按 1.0 处理）
-    axes: Option<(RatioFp, RatioFp, RatioFp, crate::ModalityRatios)>,
+    axes: Option<ModalAxes>,
 ) -> Result<PricingMode, CompileError> {
-    let input = input_per_1m.as_micros();
-    let output = output_per_1m.as_micros();
+    let input = spec.input_per_1m.as_micros();
+    let output = spec.output_per_1m.as_micros();
     let invalid = |reason: &'static str| CompileError::InvalidAbsoluteOverride {
         user: user.get(),
         model: model.to_string(),
@@ -274,17 +294,17 @@ fn absolute_to_ratio(
         .and_then(RatioFp::from_scaled)
         .ok_or_else(|| invalid("completion ratio out of range"))?;
 
-    let (audio_ratio, audio_completion_ratio, image_ratio, modality_ratios) = axes.unwrap_or((
-        RatioFp::ONE,
-        RatioFp::ONE,
-        RatioFp::ONE,
-        crate::ModalityRatios::default(),
-    ));
+    let ModalAxes {
+        audio: audio_ratio,
+        audio_completion: audio_completion_ratio,
+        image: image_ratio,
+        modalities: modality_ratios,
+    } = axes.unwrap_or_default();
     Ok(PricingMode::Ratio {
         model_ratio,
         completion_ratio,
-        cache_ratio,
-        cache_write_ratio,
+        cache_ratio: spec.cache_ratio,
+        cache_write_ratio: spec.cache_write_ratio,
         audio_ratio,
         audio_completion_ratio,
         image_ratio,
@@ -427,10 +447,12 @@ mod tests {
         let mode = absolute_to_ratio(
             UserId::new(1),
             &ModelCode::from("gpt-4o"),
-            Money::from_micros(2_500_000),
-            Money::from_micros(10_000_000),
-            RatioFp::ONE,
-            RatioFp::ONE,
+            AbsolutePriceSpec {
+                input_per_1m: Money::from_micros(2_500_000),
+                output_per_1m: Money::from_micros(10_000_000),
+                cache_ratio: RatioFp::ONE,
+                cache_write_ratio: RatioFp::ONE,
+            },
             None,
         )?;
         let PricingMode::Ratio {

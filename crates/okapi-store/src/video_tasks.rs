@@ -2,8 +2,29 @@
 
 use crate::error::StoreError;
 use chrono::{DateTime, Utc};
-use sqlx::PgPool;
+use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
+
+/// 在结算事务内幂等登记一条异步视频任务映射。
+pub async fn record_in_tx(
+    tx: &mut Transaction<'_, Postgres>,
+    user_id: i64,
+    task_id: &str,
+    request_id: Uuid,
+    channel_key_id: i64,
+) -> Result<(), StoreError> {
+    sqlx::query(
+        "INSERT INTO video_tasks (user_id, task_id, request_id, channel_key_id) \
+         VALUES ($1, $2, $3, $4) ON CONFLICT (request_id) DO NOTHING",
+    )
+    .bind(user_id)
+    .bind(task_id)
+    .bind(request_id)
+    .bind(channel_key_id)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
 
 #[derive(Debug, sqlx::FromRow)]
 pub struct VideoTaskRef {

@@ -757,5 +757,85 @@ pub async fn custom_pass_channel(
     .transpose()
 }
 
+/// 检查模型是否存在且处于启用状态（`status = 1`）。
+pub async fn model_is_active(pool: &PgPool, model_name: &str) -> Result<bool, StoreError> {
+    let active = sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT 1 FROM models WHERE model_name = $1 AND status = 1)",
+    )
+    .bind(model_name)
+    .fetch_one(pool)
+    .await?;
+    Ok(active)
+}
+
+/// 读取启用且未删除渠道的 `settings` JSON（供账号控制策略缓存回源）。
+pub async fn enabled_channel_settings(
+    pool: &PgPool,
+    channel_id: i64,
+) -> Result<Option<serde_json::Value>, StoreError> {
+    let settings = sqlx::query_scalar::<_, serde_json::Value>(
+        "SELECT settings FROM channels WHERE id = $1 AND deleted_at IS NULL AND status = 1",
+    )
+    .bind(channel_id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(settings)
+}
+
+/// 读取单条渠道 `settings` 中的某个顶层字段（缺失渠道或字段为 NULL 时返回 `None`）。
+pub async fn channel_setting_field(
+    pool: &PgPool,
+    channel_id: i64,
+    field: &str,
+) -> Result<Option<serde_json::Value>, StoreError> {
+    let value: Option<Option<serde_json::Value>> =
+        sqlx::query_scalar("SELECT settings -> $2 FROM channels WHERE id = $1")
+            .bind(channel_id)
+            .bind(field)
+            .fetch_optional(pool)
+            .await?;
+    Ok(value.flatten())
+}
+
+/// 读取单条渠道的 `api_base`；返回 `None` 表示渠道不存在，`Some(base)` 表示渠道存在。
+pub async fn channel_api_base(
+    pool: &PgPool,
+    channel_id: i64,
+) -> Result<Option<Option<String>>, StoreError> {
+    let row: Option<(Option<String>,)> =
+        sqlx::query_as("SELECT api_base FROM channels WHERE id = $1")
+            .bind(channel_id)
+            .fetch_optional(pool)
+            .await?;
+    Ok(row.map(|(base,)| base))
+}
+
+/// 按 `channel_key_id` 反查所属 `channel_id`。
+pub async fn channel_id_for_key(
+    pool: &PgPool,
+    channel_key_id: i64,
+) -> Result<Option<i64>, StoreError> {
+    let channel_id =
+        sqlx::query_scalar::<_, i64>("SELECT channel_id FROM channel_keys WHERE id = $1")
+            .bind(channel_key_id)
+            .fetch_optional(pool)
+            .await?;
+    Ok(channel_id)
+}
+
+/// 按 `channel_key_id` 反查所属渠道的协议名 `provider`。
+pub async fn provider_for_key(
+    pool: &PgPool,
+    channel_key_id: i64,
+) -> Result<Option<String>, StoreError> {
+    let provider = sqlx::query_scalar::<_, String>(
+        "SELECT c.provider FROM channels c JOIN channel_keys k ON k.channel_id = c.id WHERE k.id = $1",
+    )
+    .bind(channel_key_id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(provider)
+}
+
 mod health;
 pub use health::*;

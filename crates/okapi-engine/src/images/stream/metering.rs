@@ -8,14 +8,10 @@ pub(super) enum Mode {
 
 impl Mode {
     pub async fn load(state: &AppState, channel: i64) -> Result<Self, AppError> {
-        let row = sqlx::query!(
-            "SELECT provider, settings FROM channels WHERE id = $1 AND deleted_at IS NULL",
-            channel
-        )
-        .fetch_one(&state.pg)
-        .await
-        .map_err(okapi_store::StoreError::from)?;
-        match row.settings.get("image_stream_usage") {
+        let meta = okapi_store::admin::channel_meta(&state.pg, channel)
+            .await?
+            .ok_or_else(AppError::internal)?;
+        match meta.settings.get("image_stream_usage") {
             None => Ok(Self::Cumulative),
             Some(value) if value == "cumulative" => Ok(Self::Cumulative),
             Some(value) if value == "per_image" => Ok(Self::PerImage),

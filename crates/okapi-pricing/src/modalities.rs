@@ -17,6 +17,16 @@ pub struct ModalityRatios {
     pub cache_write_1h: Option<RatioFp>,
 }
 
+/// 模态交叉倍率计算依赖的基准轴（具名字段防同类型 `RatioFp` 参数错位）。
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct BaseRatios {
+    pub cache: RatioFp,
+    pub write: RatioFp,
+    pub audio: RatioFp,
+    pub image: RatioFp,
+    pub completion: RatioFp,
+}
+
 impl ModalityRatios {
     /// Strict configuration: decimal strings, no unknown axes or silently ignored prices.
     pub fn parse(value: &Value) -> Result<Self, &'static str> {
@@ -44,16 +54,18 @@ impl ModalityRatios {
     }
 
     /// Returns weighted tokens and only the effective rates actually used in this bill.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn charge(
         self,
         usage: TokenUsage,
-        cache: RatioFp,
-        write: RatioFp,
-        audio: RatioFp,
-        image: RatioFp,
-        completion: RatioFp,
+        base: BaseRatios,
     ) -> Result<(i128, Self), PricingError> {
+        let BaseRatios {
+            cache,
+            write,
+            audio,
+            image,
+            completion,
+        } = base;
         let read = usage.cache_read_modalities.unwrap_or_default();
         let written = usage.cache_write_modalities.unwrap_or_default();
         let mut effective = Self::default();

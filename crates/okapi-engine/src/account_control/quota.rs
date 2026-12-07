@@ -165,13 +165,9 @@ pub async fn read(state: &AppState, key: i64) -> Option<okapi_providers::account
     let row = okapi_store::oauth_credentials::snapshot(&state.pg, key, state.master_key.as_deref())
         .await
         .ok()??;
-    let provider: String = sqlx::query_scalar(
-        "SELECT c.provider FROM channels c JOIN channel_keys k ON k.channel_id=c.id WHERE k.id=$1",
-    )
-    .bind(key)
-    .fetch_one(&state.pg)
-    .await
-    .ok()?;
+    let provider = okapi_store::channels::provider_for_key(&state.pg, key)
+        .await
+        .ok()??;
     let credential = stored_credential(&provider, &row.plaintext).ok()?;
     okapi_providers::registry::lookup(&provider)?
         .account
@@ -588,11 +584,9 @@ async fn api_base(
     state: &AppState,
     row: &okapi_store::oauth_credentials::KeyRow,
 ) -> Option<String> {
-    let base: Option<String> = sqlx::query_scalar("SELECT api_base FROM channels WHERE id=$1")
-        .bind(row.channel_id)
-        .fetch_one(&state.pg)
+    let base = okapi_store::channels::channel_api_base(&state.pg, row.channel_id)
         .await
-        .ok()?;
+        .ok()??;
     Some(
         base.filter(|value| !value.trim().is_empty())
             .unwrap_or_else(|| {

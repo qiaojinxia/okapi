@@ -29,22 +29,14 @@ pub fn parse_base_price(value: Option<serde_json::Value>) -> Result<i64, okapi_s
 
 /// Settings are a draft; gateway startup/reloads must never activate an unpublished base.
 pub async fn draft_base_price(pool: &PgPool) -> Result<i64, okapi_store::StoreError> {
-    parse_base_price(
-        sqlx::query_scalar::<_, serde_json::Value>("SELECT value FROM settings WHERE key = $1")
-            .bind(BASE_PRICE_SETTING)
-            .fetch_optional(pool)
-            .await?,
-    )
+    parse_base_price(okapi_store::admin::get_setting(pool, BASE_PRICE_SETTING).await?)
 }
 
 pub async fn published_base_price(
     pool: &PgPool,
     epoch: Option<i64>,
 ) -> Result<i64, okapi_store::StoreError> {
-    let value: Option<Option<serde_json::Value>> = sqlx::query_scalar(
-        "SELECT snapshot -> 'base_price_per_1m_micro' FROM pricing_epochs WHERE ($1::bigint IS NULL OR epoch = $1) ORDER BY epoch DESC LIMIT 1"
-    ).bind(epoch).fetch_optional(pool).await?;
-    parse_base_price(value.flatten())
+    parse_base_price(okapi_store::pricing_epochs::published_base_price_value(pool, epoch).await?)
 }
 
 fn fp(scaled: i64) -> Option<RatioFp> {

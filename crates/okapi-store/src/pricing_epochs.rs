@@ -19,6 +19,31 @@ pub struct PricingEpochRow {
     pub snapshot: Value,
 }
 
+/// 当前最新已发布的定价 epoch（空表返回 0）。
+pub async fn latest_epoch(pg: &PgPool) -> Result<i64, StoreError> {
+    let epoch = sqlx::query_scalar::<_, i64>(
+        "SELECT COALESCE(MAX(epoch), 0)::bigint FROM pricing_epochs",
+    )
+    .fetch_one(pg)
+    .await?;
+    Ok(epoch)
+}
+
+/// 读取指定（或最新）已发布 epoch 快照中记录的 `base_price_per_1m_micro` JSON 值。
+pub async fn published_base_price_value(
+    pg: &PgPool,
+    epoch: Option<i64>,
+) -> Result<Option<Value>, StoreError> {
+    let value: Option<Option<Value>> = sqlx::query_scalar(
+        "SELECT snapshot -> 'base_price_per_1m_micro' FROM pricing_epochs \
+         WHERE ($1::bigint IS NULL OR epoch = $1) ORDER BY epoch DESC LIMIT 1",
+    )
+    .bind(epoch)
+    .fetch_optional(pg)
+    .await?;
+    Ok(value.flatten())
+}
+
 /// 分页查询已发布的价簿历史快照。
 pub async fn list_epochs(
     pg: &PgPool,

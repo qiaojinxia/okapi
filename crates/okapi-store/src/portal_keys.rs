@@ -155,3 +155,15 @@ pub async fn key_snapshot(
     .await?;
     Ok(row)
 }
+
+/// 汇总用户名下所有未删除 API key 的累计消费（micro-USD，供兼容余额查询端点使用）。
+pub async fn sum_user_key_usage(pg: &PgPool, user_id: i64) -> Result<i64, StoreError> {
+    let used = sqlx::query_scalar::<_, i64>(
+        "SELECT COALESCE(SUM(used_micro), 0)::bigint \
+         FROM api_keys WHERE user_id = $1 AND deleted_at IS NULL",
+    )
+    .bind(user_id)
+    .fetch_one(pg)
+    .await?;
+    Ok(used)
+}

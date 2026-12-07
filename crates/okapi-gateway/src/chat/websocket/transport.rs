@@ -38,14 +38,12 @@ pub(super) enum Policy {
 impl Policy {
     pub async fn load(session: &Session, channel: i64) -> Result<Self, AppError> {
         // Keep channel overrides live, just like the fresh candidate eligibility query.
-        let channel: Option<Value> = sqlx::query_scalar(
-            "SELECT settings -> 'responses_ws_transport' FROM channels WHERE id=$1",
+        let channel = okapi_store::channels::channel_setting_field(
+            &session.state.pg,
+            channel,
+            "responses_ws_transport",
         )
-        .bind(channel)
-        .fetch_optional(&session.state.pg)
-        .await
-        .map_err(|e| AppError::from(okapi_store::StoreError::from(e)))?
-        .flatten();
+        .await?;
         let global = session.state.setting_cached("responses_ws_transport").await;
         match channel
             .as_ref()

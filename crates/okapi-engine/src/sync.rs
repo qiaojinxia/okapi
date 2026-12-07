@@ -93,11 +93,7 @@ pub async fn refresh_pricebook_if_newer(
     state: &okapi_kernel::state::CoreState,
 ) -> anyhow::Result<bool> {
     // 空表读作 0，与 `load_pricing_source_rows` 一致：首次发布（epoch 1）才判得出"更新"
-    let latest = sqlx::query_scalar!(
-        r#"SELECT COALESCE(MAX(epoch), 0)::bigint AS "epoch!" FROM pricing_epochs"#
-    )
-    .fetch_one(&state.pg)
-    .await?;
+    let latest = okapi_store::pricing_epochs::latest_epoch(&state.pg).await?;
     if latest <= state.pricebook.epoch() {
         return Ok(false);
     }
