@@ -1,5 +1,5 @@
 import { Link, useNavigate } from '@tanstack/react-router'
-import { ArrowRight, MailCheck } from 'lucide-react'
+import { MailCheck } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Alert } from '@/components/ui/alert'
@@ -18,9 +18,16 @@ export function ForgotPasswordForm({ initialEmail }: { initialEmail?: string }) 
   const [email, setEmail] = useState(initialEmail ?? '')
   const [sent, setSent] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [emailError, setEmailError] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   const submit = async () => {
+    if (!email.trim() || !email.includes('@')) {
+      setEmailError(t('auth:emailRequired'))
+      document.getElementById('forgot-email')?.focus()
+      return
+    }
+    setEmailError(null)
     setBusy(true)
     setError(null)
     try {
@@ -48,26 +55,30 @@ export function ForgotPasswordForm({ initialEmail }: { initialEmail?: string }) 
           </Alert>
         ) : (
           <form
+            noValidate
             className="flex flex-col gap-4"
             onSubmit={(e) => {
               e.preventDefault()
               void submit()
             }}
           >
-            <Field label={t('auth:email')} htmlFor="forgot-email">
+            <Field label={t('auth:email')} htmlFor="forgot-email" error={emailError} reserveError>
               <Input
                 id="forgot-email"
                 type="email"
                 autoComplete="email"
                 autoFocus
+                aria-invalid={Boolean(emailError) || undefined}
                 value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                onChange={(e) => {
+                  setEmailError(null)
+                  setEmail(e.target.value)
+                }}
               />
             </Field>
             {error && <Alert tone="destructive">{error}</Alert>}
-            <Button type="submit" size="lg" loading={busy} disabled={!email.includes('@')}>
+            <Button type="submit" size="lg" loading={busy}>
               {t('auth:sendResetLink')}
-              <ArrowRight className="h-4 w-4" />
             </Button>
           </form>
         )}
@@ -85,10 +96,24 @@ export function ResetPasswordForm({ token }: { token: string }) {
   const [confirm, setConfirm] = useState('')
   const [busy, setBusy] = useState(false)
   const [done, setDone] = useState(false)
+  const [passwordError, setPasswordError] = useState<string | null>(null)
+  const [confirmError, setConfirmError] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const mismatch = confirm.length > 0 && confirm !== password
 
   const submit = async () => {
+    if (password.length < 8) {
+      setPasswordError(t('auth:passwordTooShort'))
+      document.getElementById('reset-password')?.focus()
+      return
+    }
+    if (confirm !== password) {
+      setConfirmError(t('auth:passwordMismatch'))
+      document.getElementById('reset-confirm')?.focus()
+      return
+    }
+    setPasswordError(null)
+    setConfirmError(null)
     setBusy(true)
     setError(null)
     try {
@@ -111,47 +136,50 @@ export function ResetPasswordForm({ token }: { token: string }) {
             <Alert tone="success">{t('auth:resetDone')}</Alert>
             <Button size="lg" onClick={() => void navigate({ to: '/' })}>
               {t('auth:backToLogin')}
-              <ArrowRight className="h-4 w-4" />
             </Button>
           </>
         ) : (
           <form
+            noValidate
             className="flex flex-col gap-4"
             onSubmit={(e) => {
               e.preventDefault()
               void submit()
             }}
           >
-            <Field label={t('auth:passwordMin')} htmlFor="reset-password">
+            <Field label={t('auth:passwordMin')} htmlFor="reset-password" error={passwordError} reserveError>
               <PasswordInput
                 id="reset-password"
                 autoComplete="new-password"
                 autoFocus
+                aria-invalid={Boolean(passwordError) || undefined}
                 value={password}
-                onChange={(e) => setPassword(e.target.value)}
+                onChange={(e) => {
+                  setPasswordError(null)
+                  setPassword(e.target.value)
+                }}
               />
             </Field>
             <Field
               label={t('auth:confirmPassword')}
               htmlFor="reset-confirm"
-              error={mismatch ? t('auth:passwordMismatch') : null}
+              error={confirmError ?? (mismatch ? t('auth:passwordMismatch') : null)}
+              reserveError
             >
               <PasswordInput
                 id="reset-confirm"
                 autoComplete="new-password"
+                aria-invalid={Boolean(confirmError || mismatch) || undefined}
                 value={confirm}
-                onChange={(e) => setConfirm(e.target.value)}
+                onChange={(e) => {
+                  setConfirmError(null)
+                  setConfirm(e.target.value)
+                }}
               />
             </Field>
             {error && <Alert tone="destructive">{error}</Alert>}
-            <Button
-              type="submit"
-              size="lg"
-              loading={busy}
-              disabled={password.length < 8 || confirm !== password}
-            >
+            <Button type="submit" size="lg" loading={busy}>
               {t('auth:resetSubmit')}
-              <ArrowRight className="h-4 w-4" />
             </Button>
           </form>
         )}

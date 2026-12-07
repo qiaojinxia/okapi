@@ -380,7 +380,7 @@ export function AuditPage() {
 
       <Toolbar
         filters={
-          <div className="flex w-full flex-col gap-2">
+          <div className="flex w-full flex-col gap-2 rounded-xl border border-border/80 bg-card/75 p-2.5 shadow-xs">
             <div className="flex flex-wrap items-center gap-2">
               <Select
                 id="au-action"
@@ -392,23 +392,13 @@ export function AuditPage() {
                 options={actionOptions}
               />
               <Input
-                id="au-target"
-                className="w-full sm:w-52"
-                aria-label={t('admin:auditTarget')}
-                title={t('admin:auditTargetPlaceholder')}
-                value={draft.target}
-                placeholder={t('admin:auditTargetPlaceholder')}
-                onChange={(e) => setDraft((d) => ({ ...d, target: e.target.value }))}
-                onKeyDown={(e) => { if (e.key === 'Enter') submit(draft) }}
-              />
-              <Input
-                id="au-actor"
-                className="w-full font-mono placeholder:font-sans sm:w-52"
-                aria-label={t('admin:auditActor')}
-                title={t('admin:auditActorPlaceholder')}
-                value={draft.actor}
-                placeholder={t('admin:auditActorPlaceholder')}
-                onChange={(e) => setDraft((d) => ({ ...d, actor: e.target.value }))}
+                id="au-keyword"
+                className="w-full sm:w-64"
+                aria-label={t('admin:auditKeywordPlaceholder')}
+                title={t('admin:auditKeywordPlaceholder')}
+                value={draft.q}
+                placeholder={t('admin:auditKeywordPlaceholder')}
+                onChange={(e) => setDraft((d) => ({ ...d, q: e.target.value }))}
                 onKeyDown={(e) => { if (e.key === 'Enter') submit(draft) }}
               />
               <DateFilterBar
@@ -434,21 +424,37 @@ export function AuditPage() {
                   />
                 }
               />
+              <Button className="ml-auto h-11 px-3.5 md:h-9" onClick={() => submit(draft)}>
+                {t('common:search')}
+              </Button>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2 border-t border-border/60 pt-2">
               <Input
-                id="au-keyword"
-                className="w-full sm:w-72"
-                aria-label={t('admin:auditKeywordPlaceholder')}
-                title={t('admin:auditKeywordPlaceholder')}
-                value={draft.q}
-                placeholder={t('admin:auditKeywordPlaceholder')}
-                onChange={(e) => setDraft((d) => ({ ...d, q: e.target.value }))}
+                id="au-target"
+                size="sm"
+                className="w-full bg-background/60 sm:w-48"
+                aria-label={t('admin:auditTarget')}
+                title={t('admin:auditTargetPlaceholder')}
+                value={draft.target}
+                placeholder={t('admin:auditTargetPlaceholder')}
+                onChange={(e) => setDraft((d) => ({ ...d, target: e.target.value }))}
+                onKeyDown={(e) => { if (e.key === 'Enter') submit(draft) }}
+              />
+              <Input
+                id="au-actor"
+                size="sm"
+                className="w-full bg-background/60 font-mono placeholder:font-sans sm:w-48"
+                aria-label={t('admin:auditActor')}
+                title={t('admin:auditActorPlaceholder')}
+                value={draft.actor}
+                placeholder={t('admin:auditActorPlaceholder')}
+                onChange={(e) => setDraft((d) => ({ ...d, actor: e.target.value }))}
                 onKeyDown={(e) => { if (e.key === 'Enter') submit(draft) }}
               />
               <Input
                 id="au-ip"
-                className="w-full font-mono placeholder:font-sans sm:w-72"
+                size="sm"
+                className="w-full bg-background/60 font-mono placeholder:font-sans sm:w-64"
                 aria-label="IP"
                 title={t('admin:auditIpPlaceholder')}
                 value={draft.ip}
@@ -458,7 +464,8 @@ export function AuditPage() {
               />
               <Input
                 id="au-trace"
-                className="w-full font-mono placeholder:font-sans sm:w-64"
+                size="sm"
+                className="w-full bg-background/60 font-mono placeholder:font-sans sm:w-56"
                 aria-label={t('admin:auditTraceId')}
                 title={t('admin:auditTracePlaceholder')}
                 value={draft.trace_id}
@@ -466,12 +473,9 @@ export function AuditPage() {
                 onChange={(e) => setDraft((d) => ({ ...d, trace_id: e.target.value }))}
                 onKeyDown={(e) => { if (e.key === 'Enter') submit(draft) }}
               />
-              <Button className="h-11 px-3.5 md:h-9" onClick={() => submit(draft)}>
-                {t('common:search')}
-              </Button>
               {hasAnyFilter && (
-                <Button variant="ghost" className="h-11 px-3 md:h-9" onClick={resetAll} title={t('admin:auditResetFilters')}>
-                  <RotateCcw className="size-4" />
+                <Button variant="ghost" size="sm" className="ml-auto h-11 px-2.5 md:h-8" onClick={resetAll} title={t('admin:auditResetFilters')}>
+                  <RotateCcw className="size-3.5" />
                   {t('admin:auditResetFilters')}
                 </Button>
               )}

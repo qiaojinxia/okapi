@@ -80,8 +80,7 @@ export function ProviderMark({ provider, size = 'md', className }: { provider: s
       data-provider={provider}
       className={cn(
         'relative inline-flex shrink-0 items-center justify-center ring-1 ring-inset transition-transform duration-150',
-        'bg-gradient-to-b from-white/45 to-transparent shadow-[inset_0_1px_0_oklch(1_0_0/0.5),0_1px_2px_oklch(0.24_0.015_70/0.06)]',
-        'dark:from-white/[0.06] dark:shadow-[inset_0_1px_0_oklch(1_0_0/0.12),0_1px_2px_oklch(0_0_0/0.25)]',
+        'bg-gradient-to-b from-white/45 to-transparent shadow-provider-mark dark:from-white/[0.06]',
         size === 'sm' ? 'h-9 w-9 rounded-[10px]' : 'h-10 w-10 rounded-xl',
         platform.tone,
         className,

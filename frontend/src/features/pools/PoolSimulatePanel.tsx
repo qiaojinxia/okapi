@@ -40,7 +40,7 @@ function TraceView({ title, trace }: { title: string; trace: DecisionTrace }) {
   }
 
   return (
-    <div className="flex flex-col gap-3 rounded-lg border border-border bg-muted/20 p-3.5">
+    <div className="flex flex-col gap-3 rounded-xl border border-border bg-card p-3.5 shadow-card">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-xs font-semibold text-foreground">{title}</span>
         <div className="flex flex-wrap items-center gap-1.5">
@@ -53,7 +53,7 @@ function TraceView({ title, trace }: { title: string; trace: DecisionTrace }) {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-2 rounded-md border border-border/70 bg-card/70 p-2.5 text-xs sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-2 rounded-lg bg-muted/40 p-2.5 text-xs sm:grid-cols-2">
         <div>
           <span className="text-muted-foreground">{t('admin:poolSimPoolChain')}: </span>
           <span className="font-mono">{eff.pool_chain.join(' → ')}</span>
@@ -83,47 +83,47 @@ function TraceView({ title, trace }: { title: string; trace: DecisionTrace }) {
         {trace.ordered_candidates.length === 0 ? (
           <p className="text-xs text-destructive">{t('admin:poolSimNoOrdered')}</p>
         ) : (
-          <div className="flex flex-col gap-1">
+          <div className="divide-y divide-border/70 overflow-hidden rounded-lg border border-border/75 bg-card">
             {trace.ordered_candidates.map((c, idx) => (
               <div
                 key={`${c.channel_key_id}-${idx}`}
-                className="flex flex-wrap items-center gap-2 rounded border border-border/70 bg-card px-2.5 py-1.5 text-xs"
+                className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-2.5 py-2 text-xs"
               >
-                <span className="w-5 font-mono text-muted-foreground">#{idx + 1}</span>
-                <span className="font-medium text-foreground">{c.channel_name}</span>
-                <Badge variant="muted" className="font-mono text-[10px]">
-                  {c.provider}
-                </Badge>
-                <Badge variant={c.pool_role === 'canary' ? 'default' : 'muted'} className="text-[10px]">
-                  {t(ROLE_LABEL[roleOf(c.pool_role)])}
-                </Badge>
-                {c.pool_rank > 0 && (
-                  <Badge variant="muted" className="font-mono text-[10px]">
-                    rank {c.pool_rank}
+                <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                  <span className="w-5 shrink-0 font-mono text-muted-foreground tabular-nums">#{idx + 1}</span>
+                  <span className="font-medium text-foreground">{c.channel_name}</span>
+                  <span className="font-mono text-[11px] text-muted-foreground">{c.provider}</span>
+                  <Badge variant={c.pool_role === 'canary' ? 'default' : 'muted'} className="min-h-5 px-1.5 py-0 text-[10.5px]">
+                    {t(ROLE_LABEL[roleOf(c.pool_role)])}
                   </Badge>
-                )}
-                {c.urgency_score !== undefined && (
-                  <Badge variant="default" className="font-mono text-[10px]">
-                    {t('admin:poolSimUrgencyBadge', {
-                      score: c.urgency_score,
-                      window: c.dominant_window ?? '—',
-                    })}
-                  </Badge>
-                )}
-                {c.quality_status && (
-                  <Badge
-                    variant={c.quality_status === 'healthy' ? 'muted' : 'destructive'}
-                    className="text-[10px]"
-                  >
-                    {t(`admin:poolSimQuality_${c.quality_status}`)}
-                    {c.error_rate_milli !== undefined && c.error_rate_milli > 0
-                      ? ` ${(c.error_rate_milli / 10).toFixed(1)}%`
-                      : ''}
-                    {c.latency_ms !== undefined ? ` · ${c.latency_ms}ms` : ''}
-                  </Badge>
-                )}
-                <span className="ml-auto font-mono text-[11px] text-muted-foreground">
-                  P{c.priority} · W{c.weight} · {c.cost_milli}‰
+                  {c.pool_rank > 0 && (
+                    <span className="text-[11px] text-muted-foreground tabular-nums">rank {c.pool_rank}</span>
+                  )}
+                  {c.urgency_score !== undefined && (
+                    <Badge variant="default" className="min-h-5 px-1.5 py-0 font-mono text-[10.5px]">
+                      {t('admin:poolSimUrgencyBadge', {
+                        score: c.urgency_score,
+                        window: c.dominant_window ?? '—',
+                      })}
+                    </Badge>
+                  )}
+                  {c.quality_status && (
+                    <Badge
+                      variant={c.quality_status === 'healthy' ? 'muted' : 'destructive'}
+                      className="min-h-5 px-1.5 py-0 text-[10.5px]"
+                    >
+                      {t(`admin:poolSimQuality_${c.quality_status}`)}
+                      {c.error_rate_milli !== undefined && c.error_rate_milli > 0
+                        ? ` ${(c.error_rate_milli / 10).toFixed(1)}%`
+                        : ''}
+                      {c.latency_ms !== undefined ? ` · ${c.latency_ms}ms` : ''}
+                    </Badge>
+                  )}
+                </div>
+                <span className="inline-flex shrink-0 items-center gap-2 font-mono text-[11px] whitespace-nowrap text-muted-foreground tabular-nums">
+                  <span>P{c.priority}</span>
+                  <span>W{c.weight}</span>
+                  <span>{c.cost_milli}‰</span>
                 </span>
               </div>
             ))}
@@ -136,11 +136,11 @@ function TraceView({ title, trace }: { title: string; trace: DecisionTrace }) {
           <div className="text-xs font-medium text-muted-foreground">
             {t('admin:poolSimRejected', { n: trace.rejected_candidates.length })}
           </div>
-          <div className="flex flex-col gap-1">
+          <div className="divide-y divide-border/60 rounded-lg bg-muted/30">
             {trace.rejected_candidates.map((r, idx) => (
               <div
                 key={`${r.channel_key_id}-${idx}`}
-                className="flex flex-wrap items-center justify-between gap-2 rounded border border-border/60 bg-card/50 px-2.5 py-1.5 text-xs"
+                className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 text-xs"
               >
                 <span className="text-muted-foreground">
                   {r.channel_name} ({r.provider})
@@ -247,8 +247,14 @@ export function PoolSimulatePanel({
         <Button
           size="sm"
           className="self-start"
-          disabled={model.trim() === '' || run.isPending}
-          onClick={() => run.mutate()}
+          loading={run.isPending}
+          onClick={() => {
+            if (model.trim() === '') {
+              document.getElementById('sim-model')?.focus()
+              return
+            }
+            run.mutate()
+          }}
         >
           <Play className="h-3.5 w-3.5" />
           {t('admin:poolSimRun')}

@@ -104,9 +104,9 @@ export function ChannelListRow({
                 : rowHealth === 'warning'
                   ? 'border-warning/35 hover:border-warning/55'
                   : pinned
-                    ? 'border-primary/30 hover:border-primary/50 hover:shadow-[0_4px_14px_-4px_oklch(0.24_0.015_70/0.09),0_1px_2px_oklch(0.24_0.015_70/0.04)] dark:hover:shadow-[inset_0_1px_0_oklch(1_0_0/0.07),0_8px_22px_-6px_oklch(0_0_0/0.55)]'
+                    ? 'border-primary/30 hover:border-primary/50 hover:shadow-card-hover'
                     : enabled
-                      ? 'border-border/80 hover:border-border hover:shadow-[0_4px_14px_-4px_oklch(0.24_0.015_70/0.09),0_1px_2px_oklch(0.24_0.015_70/0.04)] dark:hover:shadow-[inset_0_1px_0_oklch(1_0_0/0.07),0_8px_22px_-6px_oklch(0_0_0/0.55)]'
+                      ? 'border-border/80 hover:border-border hover:shadow-card-hover'
                       : 'border-border/65 bg-card/70 hover:border-border/90 hover:bg-card/90',
           )}
         >

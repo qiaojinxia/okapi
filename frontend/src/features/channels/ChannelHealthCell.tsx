@@ -350,10 +350,10 @@ export function LastBalance({
           <div className="h-2 min-w-0 flex-1 overflow-hidden rounded-full bg-muted ring-1 ring-inset ring-border/75 dark:bg-white/[0.08] dark:ring-white/[0.08]">
             <div
               className={cn(
-                'h-full rounded-full transition-[width] duration-300',
+                'h-full w-full origin-left rounded-full transition-transform duration-300',
                 usedPct >= 90 ? 'bg-destructive' : usedPct >= 70 ? 'bg-warning' : 'bg-success',
               )}
-              style={{ width: `${usedPct}%` }}
+              style={{ transform: `scaleX(${Math.min(1, Math.max(0, usedPct / 100))})` }}
             />
           </div>
         )}

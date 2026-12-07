@@ -62,10 +62,10 @@ export function CompactMeter({
       {percent !== null && (
         <div
           className={cn(
-            'h-full rounded-full shadow-[inset_0_1px_0_oklch(1_0_0/0.3)] transition-[width] duration-300',
+            'h-full w-full origin-left rounded-full shadow-specular transition-transform duration-300',
             tone.bar,
           )}
-          style={{ width: `${percent}%` }}
+          style={{ transform: `scaleX(${Math.min(1, Math.max(0, percent / 100))})` }}
         />
       )}
       {typeof marker === 'number' && marker > 0 && marker < 100 && (
@@ -252,7 +252,7 @@ export function QuotaMeters({ quota, limits, compact = false }: {
               aria-valuemax={100}
               aria-valuenow={stale ? undefined : percent}
             >
-              {!stale && <div className={cn('h-full rounded-full shadow-[inset_0_1px_0_oklch(1_0_0/0.28)] transition-[width] duration-300', tone.bar)} style={{ width: `${percent}%` }} />}
+              {!stale && <div className={cn('h-full w-full origin-left rounded-full shadow-specular transition-transform duration-300', tone.bar)} style={{ transform: `scaleX(${Math.min(1, Math.max(0, percent / 100))})` }} />}
               {typeof limit === 'number' && limit > 0 && limit < 100 && (
                 <div className="absolute inset-y-0 w-[2px] bg-foreground/80 shadow-[0_0_0_1px_var(--card)]" style={{ left: `${limit}%` }}
                   title={t('admin:channelQuotaLimitMarker', { percent: limit })} />

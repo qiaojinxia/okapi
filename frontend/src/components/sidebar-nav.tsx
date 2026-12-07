@@ -35,6 +35,8 @@ export function SidebarNav({ nav, rail, pathname, pendingPathname, onExpand, onN
   const root = useRef<HTMLDivElement>(null)
   const focusAfterExpand = useRef(false)
   const hintId = useId()
+  const isMac = typeof navigator !== 'undefined' && /mac|iphone|ipad/i.test(navigator.platform || navigator.userAgent)
+  const shortcutLabel = isMac ? '⌘K' : 'Ctrl K'
   const currentTo = nav.flatMap((group) => group.items).find((item) => item.to === pathname)?.to
   const terms = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean)
   const filtered = nav.map((group) => ({
@@ -59,6 +61,37 @@ export function SidebarNav({ nav, rail, pathname, pendingPathname, onExpand, onN
 
   useEffect(() => { setQuery('') }, [pathname])
 
+  // 全局快捷定位侧栏导航：⌘K / Ctrl+K 任意位置触发（模态抽屉打开时不抢焦点）；非输入态按 `/` 同样直达。
+  useEffect(() => {
+    const onGlobalKey = (e: KeyboardEvent) => {
+      if (e.isComposing || e.defaultPrevented) return
+      if (document.querySelector('[aria-modal="true"]')) return
+      const isCmdK = (e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'k'
+      const target = e.target as HTMLElement | null
+      const editable = target !== null && (
+        target.isContentEditable ||
+        target.tagName === 'INPUT' ||
+        target.tagName === 'TEXTAREA' ||
+        target.tagName === 'SELECT'
+      )
+      const isSlash = !e.metaKey && !e.ctrlKey && !e.altKey && e.key === '/' && !editable
+      if (!isCmdK && !isSlash) return
+      const input = root.current?.querySelector<HTMLInputElement>('input')
+      // 移动端侧栏未打开（inert/不可见）且无输入框时不拦截
+      if (!rail && (!input || input.offsetParent === null)) return
+      e.preventDefault()
+      if (rail) {
+        focusAfterExpand.current = true
+        onExpand()
+      } else {
+        input?.focus({ preventScroll: true })
+        input?.select()
+      }
+    }
+    window.addEventListener('keydown', onGlobalKey)
+    return () => window.removeEventListener('keydown', onGlobalKey)
+  }, [rail, onExpand])
+
   useEffect(() => {
     if (query.trim() !== '') return
     const list = root.current?.querySelector('nav')
@@ -73,7 +106,7 @@ export function SidebarNav({ nav, rail, pathname, pendingPathname, onExpand, onN
 
   return (
     <div ref={root} className="flex min-h-0 flex-1 flex-col">
-      <div className={cn('shrink-0 pt-3', rail ? 'px-2.5' : 'px-3')}>
+      <div className={cn('shrink-0 border-b border-sidebar-border/65 pt-3 pb-2.5', rail ? 'px-2.5' : 'px-3')}>
         {rail ? (
           <Tooltip content={t('common:searchNav')} className="w-full">
             <Button
@@ -97,6 +130,7 @@ export function SidebarNav({ nav, rail, pathname, pendingPathname, onExpand, onN
               onChange={setQuery}
               aria-label={t('common:searchNav')}
               placeholder={t('common:searchNavPlaceholder')}
+              shortcut={shortcutLabel}
               aria-describedby={terms.length > 0 ? hintId : undefined}
               inputClassName="h-11 md:h-9"
               onSubmit={() => {
@@ -121,14 +155,17 @@ export function SidebarNav({ nav, rail, pathname, pendingPathname, onExpand, onN
       </div>
       <nav
         aria-label={t('common:navigation')}
-        className={cn('flex min-h-0 flex-1 flex-col gap-4 overflow-x-hidden overflow-y-auto overscroll-contain pt-3 pb-4', rail ? 'px-2.5' : 'px-3')}
+        className={cn(
+          'flex min-h-0 flex-1 flex-col gap-4 overflow-x-hidden overflow-y-auto overscroll-contain pt-2.5 pb-4 [mask-image:linear-gradient(to_bottom,transparent,black_8px,black_calc(100%-8px),transparent)]',
+          rail ? 'px-2.5' : 'px-3',
+        )}
       >
         {filtered.map((group, gi) => (
           <div key={group.title ?? `g${gi}`} className="flex flex-col gap-0.5">
             {group.title !== undefined && (rail ? (
               <span className="mx-2 mb-1 h-px bg-sidebar-border" aria-hidden />
             ) : (
-              <span className="mb-1 px-3 text-[10.5px] font-semibold tracking-[0.07em] text-muted-foreground/70 uppercase">{group.title}</span>
+              <span className="mb-1 px-3 text-[11.5px] font-medium text-muted-foreground/75">{group.title}</span>
             ))}
             {group.items.map((item) => (
               <NavLink
@@ -150,7 +187,7 @@ export function SidebarNav({ nav, rail, pathname, pendingPathname, onExpand, onN
 }
 
 const ACTIVE_NAV_CLASS =
-  'bg-card font-medium text-foreground shadow-[0_1px_2px_oklch(0.22_0.004_260/0.06)] ring-1 ring-inset ring-border/75 dark:bg-sidebar-accent dark:shadow-[inset_0_1px_0_oklch(1_0_0/0.05)] dark:ring-border/80 [&>svg]:text-primary [&>svg]:opacity-100 before:absolute before:top-2 before:bottom-2 before:left-1 before:w-[3px] before:rounded-full before:bg-primary/80'
+  'bg-card font-medium text-foreground shadow-active-nav ring-1 ring-inset ring-border/75 dark:bg-sidebar-accent dark:ring-border/80 [&>svg]:text-primary [&>svg]:opacity-100 before:absolute before:top-2 before:bottom-2 before:left-1 before:w-[3px] before:rounded-full before:bg-primary/80'
 
 export function NavLink({ item, rail, pending = false, onClick }: { item: NavItem; rail: boolean; pending?: boolean; onClick?: () => void }) {
   return (
@@ -161,8 +198,8 @@ export function NavLink({ item, rail, pending = false, onClick }: { item: NavIte
         onClick={onClick}
         activeOptions={{ exact: true }}
         className={cn(
-          'relative flex min-h-11 w-full items-center gap-2.5 rounded-lg py-2 text-sm text-sidebar-foreground/85 transition-[background-color,color] duration-200 ease-out outline-none md:min-h-9',
-          'hover:bg-sidebar-accent/80 hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/50',
+          'relative flex min-h-11 w-full items-center gap-2.5 rounded-lg py-2 text-sm text-sidebar-foreground/85 transition-[background-color,color] duration-200 ease-out md:min-h-9',
+          'hover:bg-sidebar-accent/80 hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary/70',
           rail ? 'justify-center px-0' : 'px-3',
           pending && ACTIVE_NAV_CLASS,
         )}

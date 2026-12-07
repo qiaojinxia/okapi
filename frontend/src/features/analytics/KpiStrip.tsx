@@ -263,7 +263,7 @@ export function KpiStrip({
                 <span
                   title={cur.known_margin_micro != null ? `${spendMeta} — ${t('analysis:costHint')}` : spendMeta}
                   className={cn(
-                    'block truncate text-[11px] leading-4 text-muted-foreground/85 tabular-nums',
+                    'block line-clamp-2 text-[11px] leading-4 text-muted-foreground/85 tabular-nums',
                     cur.known_margin_micro != null && cur.known_margin_micro < 0 && 'text-destructive',
                   )}
                 >

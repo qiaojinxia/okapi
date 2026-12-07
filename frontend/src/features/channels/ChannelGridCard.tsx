@@ -133,7 +133,7 @@ export function ChannelGridCard({
       data-pinned={pinned || undefined}
       data-health={rowHealth}
       className={cn(
-        'group/row relative flex h-full min-w-0 flex-col justify-between overflow-hidden rounded-2xl border bg-card shadow-card transition-[border-color,box-shadow,background-color] duration-150',
+        'group/row relative flex h-full min-w-0 flex-col justify-between overflow-hidden rounded-xl border bg-card shadow-card transition-[border-color,box-shadow,background-color] duration-150',
         selected
           ? 'border-primary/55 bg-primary/[0.025] ring-1 ring-primary/25 dark:bg-primary/[0.06]'
           : rowHealth === 'destructive'
@@ -141,9 +141,9 @@ export function ChannelGridCard({
             : rowHealth === 'warning'
               ? 'border-warning/35 hover:border-warning/55'
               : pinned
-                ? 'border-primary/30 hover:border-primary/50 hover:shadow-[0_4px_14px_-4px_oklch(0.24_0.015_70/0.09),0_1px_2px_oklch(0.24_0.015_70/0.04)] dark:hover:shadow-[inset_0_1px_0_oklch(1_0_0/0.07),0_8px_22px_-6px_oklch(0_0_0/0.55)]'
+                ? 'border-primary/30 hover:border-primary/50 hover:shadow-card-hover'
                 : enabled
-                  ? 'border-border/80 hover:border-border hover:shadow-[0_4px_14px_-4px_oklch(0.24_0.015_70/0.09),0_1px_2px_oklch(0.24_0.015_70/0.04)] dark:hover:shadow-[inset_0_1px_0_oklch(1_0_0/0.07),0_8px_22px_-6px_oklch(0_0_0/0.55)]'
+                  ? 'border-border/80 hover:border-border hover:shadow-card-hover'
                   : 'border-border/65 bg-card/70 hover:border-border/90 hover:bg-card/90',
       )}
     >
@@ -180,13 +180,13 @@ export function ChannelGridCard({
               size="sm"
               className={cn(enabled ? 'group-hover/row:scale-[1.03]' : 'opacity-45 grayscale')}
             />
-            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-0.5">
+            <div className="flex min-w-0 flex-1 flex-nowrap items-center gap-1.5">
               <button
                 type="button"
                 data-slot="channel-name"
                 onClick={() => onEdit('conn')}
                 className={cn(
-                  'max-w-full cursor-pointer truncate rounded-sm text-left text-[14.5px] leading-5 font-semibold tracking-[-0.012em] underline-offset-2 outline-none transition-colors hover:text-primary hover:underline focus-visible:ring-2 focus-visible:ring-primary/40',
+                  'min-w-0 cursor-pointer truncate rounded-sm text-left text-[14.5px] leading-5 font-semibold tracking-[-0.012em] underline-offset-2 outline-none transition-colors hover:text-primary hover:underline focus-visible:ring-2 focus-visible:ring-primary/40',
                   !enabled && 'text-muted-foreground',
                 )}
                 title={displayName}
@@ -237,7 +237,7 @@ export function ChannelGridCard({
                 loading={pinning}
                 onClick={onTogglePin}
                 className={cn(
-                  pinned && 'bg-primary/10 text-primary hover:bg-primary/15 hover:text-primary [&_svg]:fill-current',
+                  pinned && 'text-primary hover:bg-primary/10 hover:text-primary [&_svg]:fill-current',
                 )}
               />
               <IconButton

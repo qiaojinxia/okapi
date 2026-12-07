@@ -18,7 +18,7 @@ export function CompareTray({ models, onRemove, onClear, onStart }: {
 }) {
   const { t } = useTranslation()
   return <div role="region" aria-label={t('catalog:compareTrayLabel')}
-    className="fixed inset-x-0 bottom-0 z-30 border-t border-border bg-card/95 shadow-[0_-8px_24px_-14px_rgb(0_0_0/0.25)] backdrop-blur-md">
+    className="fixed inset-x-0 bottom-0 z-30 border-t border-border bg-card shadow-tray">
     <div className="mx-auto flex max-w-[1480px] flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 sm:px-8">
       <span className="text-sm font-medium tabular-nums">{t('catalog:compareTray', { n: models.length, max: MAX_COMPARE })}</span>
       {/* 保持 DOM 与视觉顺序一致，避免窄屏焦点回跳；窄屏芯片单行横滑 */}

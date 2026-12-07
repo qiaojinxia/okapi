@@ -1,5 +1,6 @@
 import type { LucideIcon } from 'lucide-react'
 import { cloneElement, createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { cn } from '@/lib/utils'
 
 interface MenuCtx {
@@ -49,7 +50,8 @@ export function Menu({ trigger, align = 'end', strategy = 'absolute', className,
     const first = startAtEnd.current ? items?.[items.length - 1] : items?.[0]
     ;(first ?? panel.current)?.focus({ preventScroll: true })
     const onDown = (e: PointerEvent) => {
-      if (root.current && !root.current.contains(e.target as Node)) setOpen(false)
+      const target = e.target as Node | null
+      if (!root.current?.contains(target) && !panel.current?.contains(target)) setOpen(false)
     }
     document.addEventListener('pointerdown', onDown)
     return () => {
@@ -71,11 +73,15 @@ export function Menu({ trigger, align = 'end', strategy = 'absolute', className,
     const spaceBelow = window.innerHeight - anchor.bottom - gap - margin
     const spaceAbove = anchor.top - gap - margin
     const flip = spaceBelow < height && spaceAbove > spaceBelow
-    const available = flip ? spaceAbove : spaceBelow
+    const available = Math.max(0, flip ? spaceAbove : spaceBelow)
+    const clampedHeight = Math.min(height, Math.max(available, 80))
+    const rawBottom = window.innerHeight - anchor.top + gap
+    // 向上翻转且触发器靠近顶沿时，防止弹层顶边越出视口（top < margin）
+    const safeBottom = Math.min(rawBottom, Math.max(margin, window.innerHeight - clampedHeight - margin))
     setPlace({
-      ...(flip ? { bottom: window.innerHeight - anchor.top + gap } : { top: anchor.bottom + gap }),
-      ...(align === 'end' ? { right: window.innerWidth - anchor.right } : { left: anchor.left }),
-      ...(available < height ? { maxHeight: Math.max(available, 80) } : {}),
+      ...(flip ? { bottom: safeBottom } : { top: Math.min(anchor.bottom + gap, Math.max(margin, window.innerHeight - clampedHeight - margin)) }),
+      ...(align === 'end' ? { right: Math.max(margin, window.innerWidth - anchor.right) } : { left: Math.max(margin, anchor.left) }),
+      maxHeight: Math.max(available, 80),
     })
   }, [open, strategy, align])
 
@@ -98,13 +104,65 @@ export function Menu({ trigger, align = 'end', strategy = 'absolute', className,
     }
   }, [open, strategy])
 
+  const handleBlur = (e: React.FocusEvent) => {
+    const next = e.relatedTarget as Node | null
+    if (!root.current?.contains(next) && !panel.current?.contains(next)) setOpen(false)
+  }
+
+  const menuPanel = open ? (
+    <Ctx.Provider value={{ close }}>
+      <div
+        ref={panel}
+        id={id}
+        role="menu"
+        aria-labelledby={trigger.props.id ?? `${id}-trigger`}
+        tabIndex={-1}
+        onBlur={handleBlur}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            e.preventDefault()
+            e.stopPropagation()
+            close()
+            return
+          }
+          if (e.key === 'Tab') {
+            // 从触发器继续自然 Tab 顺序；Shift+Tab 则回到触发器。
+            if (e.shiftKey) e.preventDefault()
+            close()
+            return
+          }
+          const items = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('[role=menuitem]:not(:disabled)')]
+          if (items.length === 0) return
+          const index = items.indexOf(document.activeElement as HTMLButtonElement)
+          const next = e.key === 'Home' ? 0
+            : e.key === 'End' ? items.length - 1
+            : e.key === 'ArrowDown' ? (index + 1) % items.length
+            : e.key === 'ArrowUp' ? (index - 1 + items.length) % items.length
+            : null
+          if (next === null) return
+          e.preventDefault()
+          items[next]?.focus({ preventScroll: true })
+        }}
+        style={strategy === 'fixed' ? place : undefined}
+        className={cn(
+          'z-50 flex min-w-48 flex-col gap-0.5 overflow-y-auto overscroll-contain rounded-xl border border-border/85 bg-popover p-1.5 shadow-popover animate-zoom-in',
+          strategy === 'fixed' ? 'fixed' : cn('absolute top-full mt-1.5', align === 'end' ? 'right-0' : 'left-0'),
+          strategy === 'fixed' && place.bottom !== undefined
+            ? align === 'end' ? 'origin-bottom-right' : 'origin-bottom-left'
+            : align === 'end' ? 'origin-top-right' : 'origin-top-left',
+          className,
+        )}
+      >
+        {children}
+      </div>
+    </Ctx.Provider>
+  ) : null
+
   return (
     <div
       ref={root}
       className="relative inline-flex"
-      onBlur={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false)
-      }}
+      onBlur={handleBlur}
     >
       {cloneElement(trigger, {
         id: trigger.props.id ?? `${id}-trigger`,
@@ -125,53 +183,7 @@ export function Menu({ trigger, align = 'end', strategy = 'absolute', className,
           setOpen(true)
         },
       })}
-      {open && (
-        <Ctx.Provider value={{ close }}>
-          <div
-            ref={panel}
-            id={id}
-            role="menu"
-            aria-labelledby={trigger.props.id ?? `${id}-trigger`}
-            tabIndex={-1}
-            onKeyDown={(e) => {
-              if (e.key === 'Escape') {
-                e.preventDefault()
-                e.stopPropagation()
-                close()
-                return
-              }
-              if (e.key === 'Tab') {
-                // 从触发器继续自然 Tab 顺序；Shift+Tab 则回到触发器。
-                if (e.shiftKey) e.preventDefault()
-                close()
-                return
-              }
-              const items = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('[role=menuitem]:not(:disabled)')]
-              if (items.length === 0) return
-              const index = items.indexOf(document.activeElement as HTMLButtonElement)
-              const next = e.key === 'Home' ? 0
-                : e.key === 'End' ? items.length - 1
-                : e.key === 'ArrowDown' ? (index + 1) % items.length
-                : e.key === 'ArrowUp' ? (index - 1 + items.length) % items.length
-                : null
-              if (next === null) return
-              e.preventDefault()
-              items[next]?.focus({ preventScroll: true })
-            }}
-            style={strategy === 'fixed' ? place : undefined}
-            className={cn(
-              'z-50 flex min-w-48 flex-col gap-0.5 overflow-y-auto overscroll-contain rounded-xl border border-border/85 bg-popover p-1.5 shadow-popover animate-zoom-in',
-              strategy === 'fixed' ? 'fixed' : cn('absolute top-full mt-1.5', align === 'end' ? 'right-0' : 'left-0'),
-              strategy === 'fixed' && place.bottom !== undefined
-                ? align === 'end' ? 'origin-bottom-right' : 'origin-bottom-left'
-                : align === 'end' ? 'origin-top-right' : 'origin-top-left',
-              className,
-            )}
-          >
-            {children}
-          </div>
-        </Ctx.Provider>
-      )}
+      {menuPanel && (strategy === 'fixed' ? createPortal(menuPanel, document.body) : menuPanel)}
     </div>
   )
 }
@@ -220,7 +232,7 @@ export function MenuItem({
 
 export function MenuLabel({ children }: { children: React.ReactNode }) {
   return (
-    <div className="px-2.5 pt-1.5 pb-1 text-[10.5px] font-semibold tracking-[0.06em] text-muted-foreground/75 uppercase">
+    <div className="px-2.5 pt-1.5 pb-1 text-[11.5px] font-medium text-muted-foreground/80">
       {children}
     </div>
   )

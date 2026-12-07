@@ -73,6 +73,7 @@ export function usdToMicro(text: string, { signed = false } = {}): number | null
 }
 
 export function formatMoney(micro: number, locale: string, decimals = moneyDecimalPlaces): string {
+  if (!Number.isFinite(micro)) return '—'
   const usd = micro / 1_000_000
   const d = normalizeMoneyDecimalPlaces(decimals)
   return new Intl.NumberFormat(locale, {
@@ -92,6 +93,7 @@ export function formatUpstreamBalance(
   narrowSymbol = false,
   decimals = moneyDecimalPlaces,
 ): string {
+  if (!Number.isFinite(micro)) return '—'
   const d = normalizeMoneyDecimalPlaces(decimals)
   return new Intl.NumberFormat(locale, {
     style: 'currency',
@@ -123,6 +125,7 @@ export function formatMoneyAggregate(
   narrowSymbol = false,
   decimals = moneyDecimalPlaces,
 ): string {
+  if (!Number.isFinite(micro)) return '—'
   const usd = micro / 1_000_000
   const d = normalizeMoneyDecimalPlaces(decimals)
   const compact = Math.abs(usd) >= 1_000_000
@@ -139,6 +142,7 @@ export function formatMoneyAggregate(
 }
 
 export function formatQuota(micro: number, locale: string): string {
+  if (!Number.isFinite(micro)) return '—'
   const quota = (micro / 1_000_000) * QUOTA_PER_USD
   return new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(quota)
 }

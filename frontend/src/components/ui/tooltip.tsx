@@ -22,39 +22,66 @@ interface TooltipProps {
 /// 外观采用克制的浮层卡片（index.css 的 `.note` / `.note-body`）：
 /// 与弹窗 / 菜单共用纸白与暗板表面、细边与轻投影，清晰易读且不过度装饰。
 /// 全站同一时刻只显示一枚悬浮提示：悬停或聚焦到另一处时立刻收起上一枚，避免屏幕上同时浮出两张提示卡。
+/// 鼠标悬停默认延迟 320ms 防止划过表格/工具栏乱闪；刚收起另一枚后 450ms 内热切换免等待；键盘聚焦始终 0ms 即显。
 let dismissActiveTooltip: (() => void) | null = null
+let lastTooltipClosedAt = 0
+const HOVER_OPEN_DELAY_MS = 320
+const WARM_HANDOFF_MS = 450
 
 export function Tooltip({ content, side = 'top', children, className }: TooltipProps) {
   const anchor = useRef<HTMLSpanElement>(null)
   const popup = useRef<HTMLSpanElement>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const openTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const hovered = useRef(false)
   const id = useId()
   const [open, setOpen] = useState(false)
   const empty = content === '' || content === null || content === undefined || content === false
   const visible = open && !empty
   const cancelClose = () => { if (timer.current !== null) clearTimeout(timer.current); timer.current = null }
+  const cancelOpen = () => { if (openTimer.current !== null) clearTimeout(openTimer.current); openTimer.current = null }
   const dismissRef = useRef<() => void>(() => undefined)
   const hide = () => {
+    cancelOpen()
     cancelClose()
-    if (dismissActiveTooltip === dismissRef.current) dismissActiveTooltip = null
+    if (dismissActiveTooltip === dismissRef.current) {
+      dismissActiveTooltip = null
+      lastTooltipClosedAt = Date.now()
+    }
     setOpen(false)
   }
   dismissRef.current = hide
   const show = () => {
+    cancelOpen()
     cancelClose()
     if (empty) return
     if (dismissActiveTooltip && dismissActiveTooltip !== dismissRef.current) dismissActiveTooltip()
     dismissActiveTooltip = dismissRef.current
     setOpen(true)
   }
+  const showOnHover = () => {
+    cancelClose()
+    if (empty) return
+    const warm = dismissActiveTooltip !== null || Date.now() - lastTooltipClosedAt < WARM_HANDOFF_MS
+    if (warm) {
+      show()
+      return
+    }
+    cancelOpen()
+    openTimer.current = setTimeout(() => {
+      openTimer.current = null
+      if (hovered.current) show()
+    }, HOVER_OPEN_DELAY_MS)
+  }
   const leave = () => {
+    cancelOpen()
     cancelClose()
     timer.current = setTimeout(() => {
       if (!hovered.current && !anchor.current?.contains(document.activeElement)) hide()
     }, 120)
   }
   useEffect(() => () => {
+    if (openTimer.current !== null) clearTimeout(openTimer.current)
     if (timer.current !== null) clearTimeout(timer.current)
     if (dismissActiveTooltip === dismissRef.current) dismissActiveTooltip = null
   }, [])
@@ -121,7 +148,7 @@ export function Tooltip({ content, side = 'top', children, className }: TooltipP
       <span
         ref={anchor}
         className={cn('inline-flex', className)}
-        onMouseEnter={() => { hovered.current = true; show() }}
+        onMouseEnter={() => { hovered.current = true; showOnHover() }}
         onMouseLeave={() => { hovered.current = false; leave() }}
         onClick={() => { hovered.current = false; hide() }}
         onFocus={show}

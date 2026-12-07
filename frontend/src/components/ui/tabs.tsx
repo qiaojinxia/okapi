@@ -81,7 +81,7 @@ export function Tabs({
         'min-w-0 max-w-full items-center overflow-x-auto scrollbar-none',
         underline
           ? 'flex flex-1 gap-1 border-b border-border'
-          : 'inline-flex gap-0.5 self-start rounded-lg border border-border/85 bg-muted/65 p-0.5 shadow-[inset_0_1px_2px_oklch(0_0_0/0.04)] dark:shadow-[inset_0_1px_2px_oklch(0_0_0/0.25)]',
+          : 'inline-flex gap-0.5 self-start rounded-lg border border-border/85 bg-muted/65 p-0.5 shadow-inset',
       )}
     >
       {items.map((item, index) => {
@@ -115,12 +115,15 @@ export function Tabs({
               root.current?.querySelectorAll<HTMLButtonElement>('[role=tab]')[next]?.focus({ preventScroll: true })
             }}
             className={cn(
-              'group/tab inline-flex min-h-11 shrink-0 items-center gap-1.5 px-3 text-sm whitespace-nowrap transition-[background-color,border-color,color,box-shadow] duration-200 ease-out outline-none md:min-h-8',
-              'focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/50',
+              'group/tab relative inline-flex min-h-11 shrink-0 items-center gap-1.5 px-3 text-sm whitespace-nowrap transition-[background-color,border-color,color,box-shadow] duration-200 ease-out md:min-h-8',
+              'focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary/70',
               underline
-                ? cn('-mb-px border-b-2 py-2', on
-                    ? 'border-primary font-medium text-foreground'
-                    : 'border-transparent text-muted-foreground hover:border-border hover:text-foreground')
+                ? cn(
+                    'py-2 after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:h-[2px] after:rounded-full after:transition-colors',
+                    on
+                      ? 'font-medium text-foreground after:bg-primary'
+                      : 'text-muted-foreground after:bg-transparent hover:text-foreground hover:after:bg-border',
+                  )
                 : cn('rounded-md', on
                     ? 'bg-card font-medium text-foreground shadow-xs ring-1 ring-inset ring-border/55 dark:ring-white/[0.08]'
                     : 'text-muted-foreground hover:text-foreground'),

@@ -14,6 +14,8 @@ interface SearchInputProps
   onClear?: () => void
   /// 不画放大镜：占位文字已经说明用途、且紧挨着其他筛选控件时用。
   hideIcon?: boolean
+  /// 聚焦前在右侧展示的快捷键角标（如 `⌘K`），输入非空或获得焦点时自动隐藏。
+  shortcut?: string
   className?: string
   inputClassName?: string
 }
@@ -29,6 +31,7 @@ export function SearchInput({
   onClear,
   onKeyDown,
   hideIcon = false,
+  shortcut,
   className,
   inputClassName,
   ...props
@@ -36,7 +39,7 @@ export function SearchInput({
   const { t } = useTranslation()
   const input = useRef<HTMLInputElement>(null)
   return (
-    <div className={cn('relative flex min-w-0 max-w-full items-center', className)}>
+    <div className={cn('group/search relative flex min-w-0 max-w-full items-center', className)}>
       {!hideIcon && <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-muted-foreground/70" />}
       <input
         ref={input}
@@ -54,12 +57,21 @@ export function SearchInput({
         }}
         className={cn(
           inputClass,
-          'h-9 w-full pr-8 [&::-webkit-search-cancel-button]:appearance-none',
+          'h-9 w-full [&::-webkit-search-cancel-button]:appearance-none',
+          shortcut && value === '' ? 'pr-12' : 'pr-8',
           hideIcon ? 'pl-3.5' : 'pl-8',
           inputClassName,
         )}
         {...props}
       />
+      {value === '' && shortcut !== undefined && (
+        <kbd
+          aria-hidden
+          className="pointer-events-none absolute right-2 hidden items-center rounded border border-border/80 bg-muted/60 px-1.5 py-0.5 font-sans text-[10px] font-medium leading-none text-muted-foreground/85 group-focus-within/search:hidden md:inline-flex"
+        >
+          {shortcut}
+        </kbd>
+      )}
       {value !== '' && (
         <button
           type="button"
@@ -69,7 +81,7 @@ export function SearchInput({
             onClear?.()
             input.current?.focus({ preventScroll: true })
           }}
-          className="absolute right-1 flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary/40"
+          className="absolute right-1 flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground outline-none transition-[color,background-color] hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary/70"
         >
           <X className="h-3.5 w-3.5" />
         </button>

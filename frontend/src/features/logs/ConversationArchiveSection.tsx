@@ -156,7 +156,7 @@ export function ConversationViewer({ record }: { record: ArchiveRecord }) {
                 key={`${turn.role}-${idx}`}
                 data-role={turn.role}
                 className={cn(
-                  'flex flex-col gap-1 rounded-xl border p-3 text-xs leading-5',
+                  'flex flex-col gap-1 rounded-lg border p-3 text-xs leading-5',
                   turn.role === 'system'
                     ? 'border-border/75 bg-muted/35'
                     : turn.role === 'user'
@@ -166,9 +166,9 @@ export function ConversationViewer({ record }: { record: ArchiveRecord }) {
                         : 'border-border/80 bg-card',
                 )}
               >
-                <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-muted-foreground">
                   <span>{t(`logs:role_${turn.role}`, { defaultValue: turn.role })}</span>
-                  {turn.toolName && <span className="font-mono normal-case">· {turn.toolName}</span>}
+                  {turn.toolName && <span className="font-mono font-normal">· {turn.toolName}</span>}
                 </div>
                 <div className="max-h-72 overflow-y-auto whitespace-pre-wrap break-words text-[13px] leading-6 text-foreground">
                   {turn.text}
@@ -183,9 +183,9 @@ export function ConversationViewer({ record }: { record: ArchiveRecord }) {
             toolCalls.length > 0) && (
             <div
               data-slot="conversation-assistant-reply"
-              className="flex flex-col gap-2.5 rounded-xl border border-success/30 bg-success/[0.04] p-3"
+              className="flex flex-col gap-2.5 rounded-lg border border-success/30 bg-success/[0.04] p-3"
             >
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-success">
+              <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-success">
                 <Bot className="h-3.5 w-3.5" />
                 <span>{t('logs:conversationReply')}</span>
               </div>

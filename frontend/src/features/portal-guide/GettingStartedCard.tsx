@@ -63,10 +63,10 @@ export function GettingStartedCard() {
                 type="button"
                 onClick={() => guide.open({ step })}
                 className={cn(
-                  'flex min-h-11 w-full items-center gap-2.5 rounded-lg border px-3 text-left text-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-primary/40',
+                  'flex min-h-11 w-full items-center gap-2.5 rounded-lg border px-3 text-left text-sm outline-none transition-[color,background-color,border-color] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70',
                   done ? 'border-success/30 bg-success/8 text-muted-foreground'
-                    : current === step ? 'border-primary/40 bg-card font-medium shadow-card hover:border-primary'
-                    : 'border-border bg-card/60 text-muted-foreground hover:bg-card',
+                    : current === step ? 'border-primary/45 bg-card font-medium hover:border-primary'
+                    : 'border-border/80 bg-card/60 text-muted-foreground hover:bg-card',
                 )}
               >
                 <span
@@ -87,7 +87,7 @@ export function GettingStartedCard() {
 
       <div className="mt-3 flex items-center gap-3">
         <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuemin={0} aria-valuemax={GUIDE_STEPS.length} aria-valuenow={progress.completed} aria-label={t('portal:guideProgress', { done: progress.completed, total: GUIDE_STEPS.length })}>
-          <div className="h-full rounded-full bg-primary transition-[width] duration-300" style={{ width: `${(progress.completed / GUIDE_STEPS.length) * 100}%` }} />
+          <div className="h-full w-full origin-left rounded-full bg-primary transition-transform duration-300" style={{ transform: `scaleX(${progress.completed / GUIDE_STEPS.length})` }} />
         </div>
         <span className="text-xs tabular-nums text-muted-foreground">{t('portal:guideProgress', { done: progress.completed, total: GUIDE_STEPS.length })}</span>
       </div>

@@ -10,13 +10,9 @@ import { HealthSummary } from './AttentionCard'
 import { LiveStatus } from './LiveStatus'
 import { dashboardSearch } from './period'
 
-/// 副行里分隔各段状态的小圆点。
-function Dot() {
-  return <span aria-hidden className="size-[3px] shrink-0 rounded-full bg-muted-foreground/40" />
-}
-
-/// 页头：标题、一行状态（统计日历 · 实时流量 · 服务健康）、周期选择与操作。
+/// 页头：标题、状态副行（统计日历、实时流量、服务健康）、周期选择与操作。
 /// 日历日期来自服务端（不是浏览器的日期），实时和健康是当前状态，不随历史日期切换。
+/// 各段状态以固定间距分隔而不再插独立圆点，避免窄宽折行时行首出现孤立标点。
 export function DashboardHeader({ title, days, range, calendar, today, refreshing, onRefresh, onPeriod, onRange }: {
   title: string
   days: number
@@ -31,14 +27,12 @@ export function DashboardHeader({ title, days, range, calendar, today, refreshin
   const { t } = useTranslation()
   return <header data-slot="dashboard-header" className="flex flex-wrap items-end gap-x-4 gap-y-3">
     <div className="flex min-w-[16rem] flex-1 flex-col gap-1.5">
-      <h1 className="text-xl leading-7 font-semibold tracking-tight">{title}</h1>
-      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px] leading-5 text-muted-foreground">
-        {calendar && <>
+      <h1 className="text-xl leading-7 font-semibold tracking-tight text-balance">{title}</h1>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] leading-5 text-muted-foreground">
+        {calendar && (
           <span data-slot="dashboard-calendar" className="tabular-nums">{t('admin:dashboardCalendar', { start: calendar.start, end: calendar.end, timezone: calendar.timezone })}</span>
-          <Dot />
-        </>}
+        )}
         <LiveStatus />
-        <Dot />
         <HealthSummary />
       </div>
     </div>
@@ -58,8 +52,8 @@ export function DashboardHeader({ title, days, range, calendar, today, refreshin
       <Button variant="outline" size="icon" loading={refreshing} aria-label={t('common:refresh')} title={t('common:refresh')} onClick={onRefresh} className="size-11 rounded-lg md:size-9">
         {!refreshing && <RefreshCw className="h-[15px] w-[15px]" />}
       </Button>
-      <Link to="/admin/stats" search={dashboardSearch(days, range)} className={buttonVariants({ className: 'h-11 gap-1.5 md:h-9' })}>
-        {t('admin:dashboardAnalyze')}<ArrowUpRight className="h-[13px] w-[13px]" />
+      <Link to="/admin/stats" search={dashboardSearch(days, range)} className={buttonVariants({ variant: 'outline', className: 'h-11 gap-1.5 md:h-9' })}>
+        {t('admin:dashboardAnalyze')}<ArrowUpRight className="h-[13px] w-[13px] text-muted-foreground" />
       </Link>
     </div>
   </header>

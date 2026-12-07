@@ -1,5 +1,5 @@
 import { getRouteApi, Link } from '@tanstack/react-router'
-import { ArrowRight, Boxes, ChevronDown, LayoutGrid, List, Moon, SlidersHorizontal, Sun, X } from 'lucide-react'
+import { Boxes, ChevronDown, Languages, LayoutGrid, List, Moon, SlidersHorizontal, Sun, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { CatalogSearch, PricingGroup, TokenUnit } from './types'
@@ -17,6 +17,7 @@ import { PoweredBy } from '@/components/powered-by'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/input'
+import { Menu, MenuItem, MenuLabel } from '@/components/ui/menu'
 import { PageHeader } from '@/components/ui/page'
 import { SearchInput } from '@/components/ui/search-input'
 import { Segmented } from '@/components/ui/segmented'
@@ -24,7 +25,7 @@ import { Select } from '@/components/ui/select'
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/state'
 import { TBody, THead, Table, Th, Tr } from '@/components/ui/table'
 import { getKey } from '@/lib/api'
-import { describeError } from '@/lib/i18n'
+import { describeError, switchLanguage } from '@/lib/i18n'
 import { formatRatio } from '@/lib/money'
 import { useTheme } from '@/lib/theme'
 import { cn } from '@/lib/utils'
@@ -164,9 +165,10 @@ function ModelCatalogWorkspace({
         />
       ) : (
         <div className="flex flex-wrap items-end justify-between gap-3 py-6 sm:gap-5 sm:py-10">
-          <div><div className="mb-3 hidden items-center gap-2 text-xs font-semibold tracking-[0.14em] text-primary sm:flex"><Boxes className="h-4 w-4" />{t('catalog:eyebrow')}</div>
-            <h1 className="text-2xl font-semibold tracking-tight sm:text-4xl">{t('pricing:title')}</h1>
-            <p className="mt-3 hidden text-sm leading-6 text-muted-foreground sm:block">{t('catalog:subtitle')}</p></div>
+          <div>
+            <h1 className="text-2xl font-semibold tracking-tight text-balance sm:text-4xl">{t('pricing:title')}</h1>
+            <p className="mt-2.5 hidden text-sm leading-6 text-muted-foreground sm:block">{t('catalog:subtitle')}</p>
+          </div>
           {catalog.stats.isSuccess && <p className="flex items-baseline gap-1.5 text-xs text-muted-foreground sm:gap-2 sm:text-sm"><strong className="font-semibold text-foreground sm:text-xl">{totalModels.toLocaleString(i18n.language)}</strong>{t('catalog:modelsUnit')}<span className="mx-1 text-border sm:mx-2">/</span><strong className="font-semibold text-foreground sm:text-xl">{vendors.filter((v) => v.vendor.id !== 'other').length}</strong>{t('catalog:vendorsUnit')}</p>}
         </div>
       )}
@@ -256,13 +258,30 @@ function ModelCatalogWorkspace({
   }
 
   return <div className="min-h-dvh bg-background">
-    <header className="sticky top-0 z-20 border-b border-border bg-card/95 backdrop-blur-md">
+    <header className="sticky top-0 z-20 border-b border-border bg-card">
       <div className="mx-auto flex h-16 max-w-[1480px] items-center justify-between px-4 sm:px-8">
-        <div className="flex items-center gap-6"><Link to="/" className="rounded outline-none focus-visible:ring-2 focus-visible:ring-primary/40"><BrandLockup /></Link>
+        <div className="flex items-center gap-6"><Link to="/" className="rounded focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"><BrandLockup /></Link>
           <span className="hidden border-l border-border pl-6 text-sm font-medium text-muted-foreground sm:block">{t('pricing:title')}</span></div>
         <div className="flex items-center gap-2">
-          <Button variant="ghost" size="icon" className="h-9 w-9" aria-label={t('common:theme')} onClick={theme.toggle}>{theme.resolved === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}</Button>
-          <Link to={signedIn ? '/portal' : '/'} className={buttonVariants({ size: 'sm' })}>{signedIn ? t('common:portal') : t('common:login')}<ArrowRight className="h-3.5 w-3.5" /></Link>
+          <Menu
+            align="end"
+            className="min-w-44"
+            trigger={
+              <Button variant="ghost" size="icon" className="h-9 w-9 text-muted-foreground hover:text-foreground" aria-label={t('common:language')}>
+                <Languages className="h-4 w-4" />
+              </Button>
+            }
+          >
+            <MenuLabel>{t('common:language')}</MenuLabel>
+            <MenuItem onSelect={() => void switchLanguage('zh-CN')} trailing={i18n.language === 'zh-CN' ? '✓' : undefined}>
+              {t('common:langZh')}
+            </MenuItem>
+            <MenuItem onSelect={() => void switchLanguage('en')} trailing={i18n.language === 'en' ? '✓' : undefined}>
+              {t('common:langEn')}
+            </MenuItem>
+          </Menu>
+          <Button variant="ghost" size="icon" className="h-9 w-9 text-muted-foreground hover:text-foreground" aria-label={t('common:theme')} onClick={theme.toggle}>{theme.resolved === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}</Button>
+          <Link to={signedIn ? '/portal' : '/'} className={buttonVariants({ size: 'sm' })}>{signedIn ? t('common:portal') : t('common:login')}</Link>
         </div>
       </div>
     </header>

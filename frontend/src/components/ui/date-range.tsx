@@ -45,7 +45,7 @@ function formatDateTimeLabel(value: string): string {
 }
 
 const TRIGGER =
-  'inline-flex h-11 md:h-9 min-w-0 max-w-full items-center gap-2 rounded-lg border border-border bg-card px-3 text-sm font-medium text-foreground shadow-[0_1px_2px_oklch(0.24_0.015_70/0.04)] outline-none transition-[color,background-color,border-color,box-shadow] duration-150 hover:border-muted-foreground/35 hover:bg-accent/55 focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-primary/25 aria-expanded:border-primary/50 dark:shadow-[inset_0_1px_0_oklch(1_0_0/0.04)]'
+  'inline-flex h-11 md:h-9 min-w-0 max-w-full items-center gap-2 rounded-lg border border-control-border bg-card px-3 text-sm font-medium text-foreground shadow-control transition-[color,background-color,border-color] duration-150 hover:border-muted-foreground/50 hover:bg-accent/55 focus-visible:border-primary focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary/70 aria-expanded:border-primary/50'
 
 const POPOVER_FOOTER =
   'sticky bottom-0 z-10 flex items-center justify-end gap-2 border-t border-border bg-popover px-3 py-2.5'
@@ -100,7 +100,7 @@ function RangePanel({ today, draft, onDraft, onSubmit, onCancel, submitLabel, on
   }
   return (
     <form
-      className="flex w-[min(19rem,calc(100vw-1.25rem))] flex-col"
+      className="flex w-[min(19rem,calc(100dvw-1.25rem))] flex-col"
       onSubmit={(event) => {
         event.preventDefault()
         if (valid) onSubmit()
@@ -296,7 +296,7 @@ export function DateTimeRangePicker({
         }
         return (
           <form
-            className="flex w-[min(34rem,calc(100vw-1rem))] flex-col"
+            className="flex w-[min(34rem,calc(100dvw-1rem))] flex-col"
             onSubmit={(event) => {
               event.preventDefault()
               submit()

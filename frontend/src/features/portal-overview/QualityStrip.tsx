@@ -18,6 +18,20 @@ const VALUE_TONE = {
   bad: 'text-destructive',
 } as const
 
+const UNIT_PATTERN = /^(.+?)\s+(ms|s|Token\/s)$/
+
+/// 将「690 ms」「2,100 Token/s」拆成大号粗数字 + 小号弱化单位，与管理端运营概览保持一致排版。
+function MetricValue({ value }: { value: string }) {
+  const m = UNIT_PATTERN.exec(value)
+  if (!m) return <>{value}</>
+  return (
+    <>
+      {m[1]}{' '}
+      <span className="text-xs font-normal text-muted-foreground">{m[2]}</span>
+    </>
+  )
+}
+
 /// 调用质量：四项指标挤在一张卡里，格子之间 1px 分隔线，比数字条矮一档（数值 18px、没有迷你趋势）。
 /// 随宽度折成两列 / 一列；数值保留 title，便于悬停看全与按值定位。
 export function QualityStrip({ label, items, loading }: { label: string; items: QualityItem[]; loading: boolean }) {
@@ -30,7 +44,7 @@ export function QualityStrip({ label, items, loading }: { label: string; items: 
             <Skeleton className="h-6 w-20" />
           ) : (
             <span title={item.value} className={cn('text-lg leading-7 font-semibold break-words tabular-nums', item.tone && VALUE_TONE[item.tone])}>
-              {item.value}
+              <MetricValue value={item.value} />
             </span>
           )}
           {!loading && item.sub && (

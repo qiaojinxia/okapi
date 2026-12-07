@@ -1,5 +1,5 @@
 import { useNavigate } from '@tanstack/react-router'
-import { ArrowRight, KeyRound, ShieldCheck } from 'lucide-react'
+import { KeyRound, ShieldCheck } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Alert } from '@/components/ui/alert'
@@ -20,10 +20,17 @@ export function SetupWizard() {
   const [username, setUsername] = useState('')
   const [setupToken, setSetupToken] = useState('')
   const [apiKey, setApiKey] = useState<string | null>(null)
+  const [usernameError, setUsernameError] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
   const submit = async () => {
+    if (!username.trim()) {
+      setUsernameError(t('auth:usernameRequired'))
+      document.getElementById('username')?.focus()
+      return
+    }
+    setUsernameError(null)
     setBusy(true)
     setError(null)
     try {
@@ -82,33 +89,36 @@ export function SetupWizard() {
             </div>
             <Button size="lg" onClick={() => void navigate({ to: '/admin' })}>
               {t('setup:enter')}
-              <ArrowRight className="h-4 w-4" />
             </Button>
           </div>
         ) : (
           <form
+            noValidate
             className="flex flex-col gap-4"
             onSubmit={(e) => {
               e.preventDefault()
               void submit()
             }}
           >
-            <Field label={t('setup:username')} htmlFor="username">
+            <Field label={t('setup:username')} htmlFor="username" error={usernameError} reserveError>
               <Input
                 id="username"
                 autoFocus
                 autoComplete="username"
+                aria-invalid={Boolean(usernameError) || undefined}
                 value={username}
-                onChange={(e) => setUsername(e.target.value)}
+                onChange={(e) => {
+                  setUsernameError(null)
+                  setUsername(e.target.value)
+                }}
               />
             </Field>
             <Field label={t('setup:token')} htmlFor="setup-token">
               <Input id="setup-token" type="password" autoComplete="off" value={setupToken} onChange={(e) => setSetupToken(e.target.value)} />
             </Field>
             {error && <Alert tone="destructive">{error}</Alert>}
-            <Button type="submit" size="lg" loading={busy} disabled={!username.trim()}>
+            <Button type="submit" size="lg" loading={busy}>
               {t('setup:submit')}
-              <ArrowRight className="h-4 w-4" />
             </Button>
           </form>
         )}

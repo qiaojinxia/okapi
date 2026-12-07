@@ -1,6 +1,6 @@
 import { Link, useNavigate } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
-import { ArrowRight, KeyRound, Mail, UserPlus } from 'lucide-react'
+import { KeyRound, Mail, UserPlus } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import i18n from 'i18next'
 import { useTranslation } from 'react-i18next'
@@ -91,7 +91,15 @@ export function LoginForm() {
   const [regForm, setRegForm] = useState({ email: '', username: '', password: '', code: '' })
   const [totpNeeded, setTotpNeeded] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
+  const clearFieldError = (name: string) =>
+    setFieldErrors((prev) => (name in prev ? Object.fromEntries(Object.entries(prev).filter(([k]) => k !== name)) : prev))
+  const focusFirstError = (errors: Record<string, string>) => {
+    setFieldErrors(errors)
+    const firstId = Object.keys(errors)[0]
+    if (firstId) document.getElementById(firstId)?.focus()
+  }
   // 邮箱验证码：发送后 60s 冷却（与后端 verify:email:cd 一致），倒计时在按钮上
   const [codeCooldown, setCodeCooldown] = useState(0)
   const [codeSending, setCodeSending] = useState(false)
@@ -141,10 +149,15 @@ export function LoginForm() {
   const switchTab = (next: LoginTab) => {
     setTab(next)
     setError(null)
+    setFieldErrors({})
   }
 
   const submitKey = async () => {
-    if (!key.trim()) return
+    if (!key.trim()) {
+      focusFirstError({ key: t('auth:apiKeyRequired') })
+      return
+    }
+    setFieldErrors({})
     setBusy(true)
     setError(null)
     try {
@@ -160,7 +173,12 @@ export function LoginForm() {
 
   const sendEmailCode = async () => {
     const email = regForm.email.trim()
-    if (!email.includes('@') || codeCooldown > 0) return
+    if (!email.includes('@')) {
+      focusFirstError({ 'reg-email': t('auth:emailRequired') })
+      return
+    }
+    if (codeCooldown > 0) return
+    clearFieldError('reg-email')
     setCodeSending(true)
     setError(null)
     try {
@@ -177,6 +195,17 @@ export function LoginForm() {
   }
 
   const submitRegister = async () => {
+    const nextErrors: Record<string, string> = {}
+    if (!regForm.email.trim() || !regForm.email.includes('@')) nextErrors['reg-email'] = t('auth:emailRequired')
+    if (emailVerification && regForm.code.trim().length === 0) nextErrors['reg-code'] = t('auth:emailCodeRequired')
+    if (!regForm.username.trim()) nextErrors['reg-username'] = t('auth:usernameRequired')
+    if (regForm.password.length < 8) nextErrors['reg-password'] = t('auth:passwordTooShort')
+    if (regMode === 'invite_only' && !affCode) nextErrors['reg-aff'] = t('auth:inviteCodeRequired')
+    if (Object.keys(nextErrors).length > 0) {
+      focusFirstError(nextErrors)
+      return
+    }
+    setFieldErrors({})
     setBusy(true)
     setError(null)
     try {
@@ -204,6 +233,14 @@ export function LoginForm() {
   }
 
   const submitPassword = async () => {
+    const nextErrors: Record<string, string> = {}
+    if (!form.email.trim() || !form.email.includes('@')) nextErrors.email = t('auth:emailRequired')
+    if (!form.password) nextErrors.password = t('auth:passwordRequired')
+    if (Object.keys(nextErrors).length > 0) {
+      focusFirstError(nextErrors)
+      return
+    }
+    setFieldErrors({})
     setBusy(true)
     setError(null)
     try {
@@ -265,38 +302,47 @@ export function LoginForm() {
 
         {tab === 'register' && regMode !== 'closed' && (
           <form
+            noValidate
             className="flex flex-col gap-4"
             onSubmit={(e) => {
               e.preventDefault()
               void submitRegister()
             }}
           >
-            <Field label={t('auth:email')} htmlFor="reg-email">
+            <Field label={t('auth:email')} htmlFor="reg-email" error={fieldErrors['reg-email']}>
               <Input
                 id="reg-email"
                 type="email"
                 autoComplete="email"
+                aria-invalid={Boolean(fieldErrors['reg-email']) || undefined}
                 value={regForm.email}
-                onChange={(e) => setRegForm((f) => ({ ...f, email: e.target.value }))}
+                onChange={(e) => {
+                  clearFieldError('reg-email')
+                  setRegForm((f) => ({ ...f, email: e.target.value }))
+                }}
               />
             </Field>
             {emailVerification && (
-              <Field label={t('auth:emailCode')} htmlFor="reg-code" hint={t('auth:emailCodeHint')}>
+              <Field label={t('auth:emailCode')} htmlFor="reg-code" hint={t('auth:emailCodeHint')} error={fieldErrors['reg-code']}>
                 <div className="flex gap-2">
                   <Input
                     id="reg-code"
                     inputMode="numeric"
                     autoComplete="one-time-code"
+                    aria-invalid={Boolean(fieldErrors['reg-code']) || undefined}
                     className="font-mono tracking-[0.3em]"
                     value={regForm.code}
-                    onChange={(e) => setRegForm((f) => ({ ...f, code: e.target.value }))}
+                    onChange={(e) => {
+                      clearFieldError('reg-code')
+                      setRegForm((f) => ({ ...f, code: e.target.value }))
+                    }}
                   />
                   <Button
                     type="button"
                     variant="outline"
                     className="shrink-0"
                     loading={codeSending}
-                    disabled={codeCooldown > 0 || !regForm.email.includes('@')}
+                    disabled={codeCooldown > 0}
                     onClick={() => void sendEmailCode()}
                   >
                     {codeCooldown > 0
@@ -306,29 +352,41 @@ export function LoginForm() {
                 </div>
               </Field>
             )}
-            <Field label={t('auth:username')} htmlFor="reg-username">
+            <Field label={t('auth:username')} htmlFor="reg-username" error={fieldErrors['reg-username']}>
               <Input
                 id="reg-username"
                 autoComplete="username"
+                aria-invalid={Boolean(fieldErrors['reg-username']) || undefined}
                 value={regForm.username}
-                onChange={(e) => setRegForm((f) => ({ ...f, username: e.target.value }))}
+                onChange={(e) => {
+                  clearFieldError('reg-username')
+                  setRegForm((f) => ({ ...f, username: e.target.value }))
+                }}
               />
             </Field>
-            <Field label={t('auth:passwordMin')} htmlFor="reg-password">
+            <Field label={t('auth:passwordMin')} htmlFor="reg-password" error={fieldErrors['reg-password']}>
               <PasswordInput
                 id="reg-password"
                 autoComplete="new-password"
+                aria-invalid={Boolean(fieldErrors['reg-password']) || undefined}
                 value={regForm.password}
-                onChange={(e) => setRegForm((f) => ({ ...f, password: e.target.value }))}
+                onChange={(e) => {
+                  clearFieldError('reg-password')
+                  setRegForm((f) => ({ ...f, password: e.target.value }))
+                }}
               />
             </Field>
             {regMode === 'invite_only' && !affFromUrl && (
-              <Field label={t('auth:inviteCode')} htmlFor="reg-aff" hint={t('auth:inviteRequiredHint')}>
+              <Field label={t('auth:inviteCode')} htmlFor="reg-aff" hint={t('auth:inviteRequiredHint')} error={fieldErrors['reg-aff']}>
                 <Input
                   id="reg-aff"
                   autoComplete="off"
+                  aria-invalid={Boolean(fieldErrors['reg-aff']) || undefined}
                   value={affInput}
-                  onChange={(e) => setAffInput(e.target.value)}
+                  onChange={(e) => {
+                    clearFieldError('reg-aff')
+                    setAffInput(e.target.value)
+                  }}
                 />
               </Field>
             )}
@@ -346,73 +404,74 @@ export function LoginForm() {
               </Alert>
             )}
             {error && <Alert tone="destructive">{error}</Alert>}
-            <Button
-              type="submit"
-              size="lg"
-              loading={busy}
-              disabled={
-                !regForm.email.trim() ||
-                !regForm.username.trim() ||
-                regForm.password.length < 8 ||
-                (regMode === 'invite_only' && !affCode) ||
-                (emailVerification && regForm.code.trim().length === 0)
-              }
-            >
+            <Button type="submit" size="lg" loading={busy}>
               {t('auth:tabRegister')}
-              <ArrowRight className="h-4 w-4" />
             </Button>
           </form>
         )}
 
         {tab === 'key' && (
           <form
+            noValidate
             className="flex flex-col gap-4"
             onSubmit={(e) => {
               e.preventDefault()
               void submitKey()
             }}
           >
-            <Field label={t('common:apiKey')} htmlFor="key">
+            <Field label={t('common:apiKey')} htmlFor="key" error={fieldErrors.key}>
               <PasswordInput
                 id="key"
                 autoComplete="off"
+                aria-invalid={Boolean(fieldErrors.key) || undefined}
                 value={key}
                 placeholder={t('common:apiKeyPlaceholder')}
                 className="font-mono"
-                onChange={(e) => setKeyInput(e.target.value)}
+                onChange={(e) => {
+                  clearFieldError('key')
+                  setKeyInput(e.target.value)
+                }}
               />
             </Field>
             {error && <Alert tone="destructive">{error}</Alert>}
-            <Button type="submit" size="lg" loading={busy} disabled={!key.trim()}>
+            <Button type="submit" size="lg" loading={busy}>
               {t('common:login')}
-              <ArrowRight className="h-4 w-4" />
             </Button>
           </form>
         )}
 
         {tab === 'password' && (
           <form
+            noValidate
             className="flex flex-col gap-4"
             onSubmit={(e) => {
               e.preventDefault()
               void submitPassword()
             }}
           >
-            <Field label={t('auth:email')} htmlFor="email">
+            <Field label={t('auth:email')} htmlFor="email" error={fieldErrors.email}>
               <Input
                 id="email"
                 type="email"
                 autoComplete="email"
+                aria-invalid={Boolean(fieldErrors.email) || undefined}
                 value={form.email}
-                onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))}
+                onChange={(e) => {
+                  clearFieldError('email')
+                  setForm((f) => ({ ...f, email: e.target.value }))
+                }}
               />
             </Field>
-            <Field label={t('auth:password')} htmlFor="password">
+            <Field label={t('auth:password')} htmlFor="password" error={fieldErrors.password}>
               <PasswordInput
                 id="password"
                 autoComplete="current-password"
+                aria-invalid={Boolean(fieldErrors.password) || undefined}
                 value={form.password}
-                onChange={(e) => setForm((f) => ({ ...f, password: e.target.value }))}
+                onChange={(e) => {
+                  clearFieldError('password')
+                  setForm((f) => ({ ...f, password: e.target.value }))
+                }}
               />
             </Field>
             {totpNeeded && (
@@ -429,14 +488,8 @@ export function LoginForm() {
               </Field>
             )}
             {error && <Alert tone={totpNeeded && !form.totp ? 'info' : 'destructive'}>{error}</Alert>}
-            <Button
-              type="submit"
-              size="lg"
-              loading={busy || oauthPending}
-              disabled={!form.email.trim() || !form.password}
-            >
+            <Button type="submit" size="lg" loading={busy || oauthPending}>
               {t('common:login')}
-              <ArrowRight className="h-4 w-4" />
             </Button>
           </form>
         )}

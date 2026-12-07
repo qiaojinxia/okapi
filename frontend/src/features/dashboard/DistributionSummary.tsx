@@ -53,7 +53,7 @@ function Ranking({ days, range, by, metric, onMetricChange }: { days: number; ra
           <span tabIndex={0} className="rounded text-lg leading-7 font-bold tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-primary/40">{totalText}</span>
         </Tooltip>
       </div>
-      <Link to="/admin/stats" search={{ ...search, view: 'breakdown', by, metric: metric === 'amount' ? undefined : metric }} className={HEAD_LINK}>{t('admin:dashboardViewAll')}<span aria-hidden>&nbsp;→</span></Link>
+      <Link to="/admin/stats" search={{ ...search, view: 'breakdown', by, metric: metric === 'amount' ? undefined : metric }} className={HEAD_LINK}>{t('admin:dashboardViewAll')}</Link>
     </div>
     {query.isError ? <ErrorState message={describeError(query.error)} onRetry={() => void query.refetch()} /> : query.isPending ? <LoadingState /> : rows.length === 0 ? <p className="py-6 text-xs text-muted-foreground">{t('admin:trendEmptyHint')}</p> : <>
       <ol aria-label={title} className="flex flex-col gap-3">

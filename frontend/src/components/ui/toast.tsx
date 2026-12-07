@@ -127,7 +127,7 @@ function ToastCard({ item }: { item: ToastItem }) {
       onFocus={pausable ? () => setPaused(true) : undefined}
       onBlur={pausable ? () => setPaused(false) : undefined}
       className={cn(
-        'pointer-events-auto flex w-full max-w-sm items-start gap-3 rounded-xl border bg-popover/95 p-3.5 pr-2.5 text-sm shadow-popover backdrop-blur-md',
+        'pointer-events-auto flex w-full max-w-sm items-start gap-3 rounded-xl border bg-popover p-3.5 pr-2.5 text-sm shadow-popover',
         TONE[item.tone].border,
         'animate-toast-in',
       )}

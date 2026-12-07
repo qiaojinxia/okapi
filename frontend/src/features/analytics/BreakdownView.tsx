@@ -504,8 +504,8 @@ export function BreakdownView({ tabs, search }: { tabs?: React.ReactNode; search
                         </div>
                         <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted/85">
                           <div
-                            className="h-full rounded-full bg-primary/80 transition-[width] duration-300"
-                            style={{ width: `${barPct}%`, backgroundColor: segColor }}
+                            className="h-full w-full origin-left rounded-full bg-primary/80 transition-transform duration-300"
+                            style={{ transform: `scaleX(${Math.min(1, Math.max(0, barPct / 100))})`, backgroundColor: segColor }}
                           />
                         </div>
                       </div>
@@ -539,8 +539,8 @@ export function BreakdownView({ tabs, search }: { tabs?: React.ReactNode; search
                       {sortMetric === 'requests' && (
                         <div className="h-1.5 w-24 overflow-hidden rounded-full bg-muted/85">
                           <div
-                            className="ml-auto h-full rounded-full bg-primary/80 transition-[width] duration-300"
-                            style={{ width: `${barPct}%`, backgroundColor: segColor }}
+                            className="h-full w-full origin-right rounded-full bg-primary/80 transition-transform duration-300"
+                            style={{ transform: `scaleX(${Math.min(1, Math.max(0, barPct / 100))})`, backgroundColor: segColor }}
                           />
                         </div>
                       )}
@@ -573,8 +573,8 @@ export function BreakdownView({ tabs, search }: { tabs?: React.ReactNode; search
                       {sortMetric === 'tokens' && (
                         <div className="h-1.5 w-24 overflow-hidden rounded-full bg-muted/85">
                           <div
-                            className="ml-auto h-full rounded-full bg-primary/80 transition-[width] duration-300"
-                            style={{ width: `${barPct}%`, backgroundColor: segColor }}
+                            className="h-full w-full origin-right rounded-full bg-primary/80 transition-transform duration-300"
+                            style={{ transform: `scaleX(${Math.min(1, Math.max(0, barPct / 100))})`, backgroundColor: segColor }}
                           />
                         </div>
                       )}

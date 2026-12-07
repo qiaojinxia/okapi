@@ -28,7 +28,7 @@ export function PageHeader({
     <header data-slot="page-header" className={cn('flex min-w-0 shrink-0 flex-col gap-4 lg:flex-row lg:items-center lg:justify-between', className)}>
       <div className={cn('flex min-w-0 flex-col gap-1', compact && 'lg:flex-row lg:items-center lg:gap-3')}>
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-          <h1 className="text-xl font-semibold leading-7 tracking-tight">{title}</h1>
+          <h1 className="text-xl font-semibold leading-7 tracking-tight text-balance">{title}</h1>
           {meta !== undefined && meta !== null && meta !== false && (
             <span className="text-sm text-muted-foreground tabular-nums">{meta}</span>
           )}

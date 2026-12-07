@@ -80,7 +80,7 @@ export function TokenSummary({ days, range }: { days: number; range?: DateRange 
           {query.isSuccess && collected ? <>{count(sum)} <span className="text-xs font-normal text-muted-foreground">{t('common:tokens')}</span></> : '—'}
         </span>
       </div>
-      <Link to="/admin/stats" search={{ ...dashboardSearch(days, range), measure: 'tokens' }} className={HEAD_LINK}>{t('admin:dashboardViewAll')}<span aria-hidden>&nbsp;→</span></Link>
+      <Link to="/admin/stats" search={{ ...dashboardSearch(days, range), measure: 'tokens' }} className={HEAD_LINK}>{t('admin:dashboardViewAll')}</Link>
     </div>
     {query.isError ? <ErrorState message={describeError(query.error)} onRetry={() => void query.refetch()} /> : query.isPending ? <LoadingState /> : !collected ? <p className="py-6 text-xs text-muted-foreground">{t('analysis:notCollected')}</p> : <>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px]">

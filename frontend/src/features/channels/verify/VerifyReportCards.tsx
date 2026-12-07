@@ -151,7 +151,7 @@ export function ProtocolCard({ protocol }: { protocol: ProtocolCheckResult }) {
         {/* 返回模型名 */}
         <div
           data-slot="verify-protocol-model"
-          className="flex min-w-0 flex-col gap-1.5 rounded-xl border border-border/70 bg-muted/20 p-3"
+          className="flex min-w-0 flex-col gap-1.5 rounded-lg bg-muted/35 p-3"
         >
           <div className="flex min-w-0 items-center justify-between gap-2">
             <span className="min-w-0 truncate text-xs font-medium text-muted-foreground">
@@ -174,7 +174,7 @@ export function ProtocolCard({ protocol }: { protocol: ProtocolCheckResult }) {
         {/* Tool Calling Nonce */}
         <div
           data-slot="verify-protocol-tool-call"
-          className="flex min-w-0 flex-col gap-1.5 rounded-xl border border-border/70 bg-muted/20 p-3"
+          className="flex min-w-0 flex-col gap-1.5 rounded-lg bg-muted/35 p-3"
         >
           <div className="flex min-w-0 items-center justify-between gap-2">
             <span className="min-w-0 truncate text-xs font-medium text-muted-foreground">
@@ -197,7 +197,7 @@ export function ProtocolCard({ protocol }: { protocol: ProtocolCheckResult }) {
         {/* Anthropic Thinking Signature */}
         <div
           data-slot="verify-protocol-signature"
-          className="flex min-w-0 flex-col gap-1.5 rounded-xl border border-border/70 bg-muted/20 p-3"
+          className="flex min-w-0 flex-col gap-1.5 rounded-lg bg-muted/35 p-3"
         >
           <div className="flex min-w-0 items-center justify-between gap-2">
             <span className="min-w-0 truncate text-xs font-medium text-muted-foreground">
@@ -336,8 +336,8 @@ export function TokenizerCard({
               </div>
               <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
                 <div
-                  className="h-full rounded-full bg-primary transition-[width] duration-300"
-                  style={{ width: `${Math.max(share * 100, share > 0.005 ? 2 : 0)}%` }}
+                  className="h-full w-full origin-left rounded-full bg-primary transition-transform duration-300"
+                  style={{ transform: `scaleX(${Math.max(share, share > 0.005 ? 0.02 : 0)})` }}
                 />
               </div>
             </div>
@@ -353,8 +353,8 @@ export function TokenizerCard({
           </div>
           <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
             <div
-              className="h-full rounded-full bg-info/80 transition-[width] duration-300"
-              style={{ width: `${Math.max(posterior.unknown * 100, posterior.unknown > 0.005 ? 2 : 0)}%` }}
+              className="h-full w-full origin-left rounded-full bg-info/80 transition-transform duration-300"
+              style={{ transform: `scaleX(${Math.max(posterior.unknown, posterior.unknown > 0.005 ? 0.02 : 0)})` }}
             />
           </div>
           {expectsUnpublished && (
@@ -487,7 +487,7 @@ export function FingerprintCard({
           return (
             <div
               key={idx}
-              className="flex min-w-0 items-center justify-between gap-2 rounded-lg border border-border/70 bg-muted/20 px-3 py-2 text-xs tabular-nums"
+              className="flex min-w-0 items-center justify-between gap-2 rounded-lg bg-muted/35 px-3 py-2 text-xs tabular-nums"
             >
               <span className="font-medium text-muted-foreground">
                 {t('admin:channelVerifyChallenge', { n: idx + 1 })}
@@ -551,10 +551,10 @@ export function FingerprintCard({
                     <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
                       <div
                         className={cn(
-                          'h-full rounded-full transition-[width] duration-300',
+                          'h-full w-full origin-left rounded-full transition-transform duration-300',
                           idx === 0 ? 'bg-primary' : 'bg-primary/50',
                         )}
-                        style={{ width: `${Math.max(bar * 100, bar > 0.005 ? 2 : 0)}%` }}
+                        style={{ transform: `scaleX(${Math.max(bar, bar > 0.005 ? 0.02 : 0)})` }}
                       />
                     </div>
                   </div>
@@ -589,11 +589,11 @@ export function FingerprintCard({
                       <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
                         <div
                           className={cn(
-                            'h-full rounded-full transition-[width] duration-300',
+                            'h-full w-full origin-left rounded-full transition-transform duration-300',
                             isDeclared ? 'bg-success' : 'bg-info/75',
                           )}
                           style={{
-                            width: `${Math.max(fam.probability * 100, fam.probability > 0.005 ? 2 : 0)}%`,
+                            transform: `scaleX(${Math.max(fam.probability, fam.probability > 0.005 ? 0.02 : 0)})`,
                           }}
                         />
                       </div>

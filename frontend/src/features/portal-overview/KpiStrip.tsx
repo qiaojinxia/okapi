@@ -30,7 +30,7 @@ const VALUE = { default: '', warn: 'text-warning', bad: 'text-destructive' } as 
 /// 数据没回来时每格给同尺寸骨架，数据回来页面不跳。
 export function KpiStrip({ label, cells, loading }: { label: string; cells: (KpiCell & { loading?: boolean })[]; loading: boolean }) {
   return <div className="@container min-w-0"><section aria-label={label} aria-busy={loading} className={STRIP}>
-    {cells.map((cell) => <div key={cell.label} data-slot={cell.slot} className="@container flex min-w-0 flex-col gap-2.5 bg-card px-5 py-5">
+    {cells.map((cell) => <div key={cell.label} data-slot={cell.slot} className="@container flex min-w-0 flex-col gap-1.5 bg-card px-4 py-3.5 md:gap-2.5 md:px-5 md:py-5">
       <div className="flex min-w-0 items-center justify-between gap-2 text-[13px] text-muted-foreground">
         <span className="min-w-0 truncate">{cell.label}</span>
         {!cell.loading && cell.pill && <span title={cell.pillTitle} className={cn('max-w-full shrink-0 truncate rounded-full px-2 py-0.5 text-xs tabular-nums', PILL[cell.pillTone ?? 'default'])}>{cell.pill}</span>}

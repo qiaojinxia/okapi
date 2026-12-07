@@ -24,7 +24,6 @@ export function useCopy(): { copied: boolean; copy: (text: string) => Promise<bo
       try {
         await navigator.clipboard.writeText(text)
         setCopied(true)
-        toast.success(t('common:copied'))
         if (timer.current !== null) window.clearTimeout(timer.current)
         timer.current = window.setTimeout(() => setCopied(false), 1_500)
         return true
@@ -63,13 +62,14 @@ export function CopyButton({ value, label, size = 'sm', className }: CopyButtonP
           void copy(value)
         }}
         className={cn(
-          'inline-flex shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors outline-none',
-          'hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary/40',
+          'inline-flex shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none transition-[color,background-color]',
+          'hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary/70',
           dim,
           className,
         )}
       >
         {copied ? <Check className={cn(icon, 'text-success')} /> : <Copy className={icon} />}
+        <span role="status" className="sr-only">{copied ? t('common:copied') : ''}</span>
       </button>
     </Tooltip>
   )

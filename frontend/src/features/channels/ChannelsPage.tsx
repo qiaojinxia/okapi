@@ -190,7 +190,6 @@ export function ChannelsPage() {
           {
             id: 'create',
             label: t('admin:channelTabCreate'),
-            icon: Plus,
             panelId: 'channels-panel-create',
           },
         ]}

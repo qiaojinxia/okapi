@@ -433,7 +433,7 @@ function QuotaBar({
         </span>
       </div>
       <div className="h-2 w-full overflow-hidden rounded-full bg-muted" role="progressbar" aria-label={label} aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100}>
-        <div className={cn('h-full rounded-full transition-[width]', tone)} style={{ width: `${pct}%` }} />
+        <div className={cn('h-full w-full origin-left rounded-full transition-transform duration-300', tone)} style={{ transform: `scaleX(${pct / 100})` }} />
       </div>
       {footer && <span className="text-xs text-muted-foreground">{footer}</span>}
     </div>

@@ -1,4 +1,4 @@
-import { ArrowRight, ChevronRight, Terminal } from 'lucide-react'
+import { ChevronRight, Terminal } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { PricingGroup, PricingModel, TokenUnit } from './types'
 import { formatContextWindow, isAvailable, modelCapabilities, modelPrice, modelVendor } from './catalog-data'
@@ -96,8 +96,8 @@ export function ModelCard(props: ModelItemProps) {
       <ModelAvailability model={model} group={group} />
       <span className="truncate text-xs text-muted-foreground" title={names.join(' · ')}>{names.slice(0, 2).join(' · ')}{names.length > 2 ? ` +${names.length - 2}` : ''}</span>
     </div>
-    <div className="-mx-1 -mb-1 flex items-center justify-between gap-2"><button type="button" onClick={onOpen} className="flex min-h-9 items-center gap-2 rounded-md px-1 text-xs font-medium text-primary outline-none hover:bg-primary/5 focus-visible:ring-2 focus-visible:ring-primary/40">
-      {t('catalog:details')}<ArrowRight className="h-4 w-4" />
+    <div className="-mx-1 -mb-1 flex items-center justify-between gap-2"><button type="button" onClick={onOpen} className="flex min-h-9 items-center gap-1.5 rounded-md px-1.5 text-xs font-medium text-primary underline-offset-4 hover:bg-primary/5 hover:underline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary/70">
+      {t('catalog:details')}
     </button>
     <button type="button" onClick={onExamples} className="flex min-h-9 items-center gap-1.5 rounded-md px-2 text-xs font-medium outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-primary/40"><Terminal className="h-3.5 w-3.5" />{t('catalog:examples')}</button></div>
   </article>

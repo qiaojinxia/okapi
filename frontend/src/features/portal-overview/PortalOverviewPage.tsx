@@ -214,7 +214,7 @@ export function PortalOverviewPage() {
       <GettingStartedCard />
       <CheckinBanner />
       <section aria-label={t('portal:dashboardFilters')} className="flex min-w-0 flex-col gap-2 md:flex-row md:items-start md:justify-between md:gap-3">
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-2">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-1.5 md:gap-x-3 md:gap-y-2">
           <UsageScope {...usageScope} onChange={(value) => {
             usageScope.setScope(value)
             void navigate({ search: (prev) => ({ ...prev, scope: value }) })
@@ -236,12 +236,12 @@ export function PortalOverviewPage() {
           {win && <span data-slot="portal-calendar" className="text-[13px] tabular-nums text-muted-foreground/80">{win.start_date} — {win.end_date}{win.timezone ? ` · ${zoneLabel(win.timezone)}` : ''}</span>}
           <LiveBadge live={live} scope={scope} />
         </div>
-        <div className="flex shrink-0 items-center gap-2">
-          <Button variant="outline" loading={refreshing} onClick={() => void refresh()} className="h-11 rounded-lg px-3.5 text-sm md:h-9">
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <Button variant="outline" loading={refreshing} onClick={() => void refresh()} className="h-9 rounded-lg px-3 text-sm">
             {!refreshing && <RefreshCw className="h-[15px] w-[15px]" />}{t('common:refresh')}
           </Button>
-          <Link to="/portal/logs" search={logSearch} className={buttonVariants({ className: 'h-11 gap-1.5 md:h-9' })}>
-            {t('portal:usageDetails')}<ArrowUpRight className="h-[13px] w-[13px]" />
+          <Link to="/portal/logs" search={logSearch} className={buttonVariants({ variant: 'outline', className: 'h-9 gap-1.5' })}>
+            {t('portal:usageDetails')}<ArrowUpRight className="h-[13px] w-[13px] text-muted-foreground" />
           </Link>
         </div>
       </section>

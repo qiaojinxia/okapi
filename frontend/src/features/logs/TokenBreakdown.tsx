@@ -15,9 +15,15 @@ export function TokenBreakdown({ usage: u, recorded }: { usage: TokenDetails; re
   // 上游实报保持安静；来源未记录（老数据）不在每个字段上重复，统一在底部一行里交代。
   const tone = (name: string) => name === 'estimated' || name === 'local_override' ? 'warning' : 'muted'
   const legend: Record<string, InfoDot> = { input: 'info', cacheRead: 'success', output: 'primary' }
-  const field = (key: string, n: number | null | undefined, origin?: string | null) => <InfoItem key={key} label={t(`logs:${key}`)} dot={legend[key]}>
-    {value(n)}{origin !== undefined && source(origin) !== 'unknown' && <Badge className="ml-2 align-middle" variant={tone(source(origin))}>{t(`logs:source_${source(origin)}`)}</Badge>}
-  </InfoItem>
+  const field = (key: string, n: number | null | undefined, origin?: string | null) => {
+    const quiet = n == null || n === 0
+    return (
+      <InfoItem key={key} label={t(`logs:${key}`)} dot={legend[key]}>
+        <span className={quiet ? 'font-normal text-muted-foreground/55' : undefined}>{value(n)}</span>
+        {origin !== undefined && source(origin) !== 'unknown' && <Badge className="ml-2 align-middle" variant={tone(source(origin))}>{t(`logs:source_${source(origin)}`)}</Badge>}
+      </InfoItem>
+    )
+  }
   const sources = [...new Set([source(u.prompt_source), source(u.completion_source)])]
   const hasUpstream = u.upstream_usage?.prompt_tokens != null || u.upstream_usage?.completion_tokens != null
   // 输入拆成"未命中缓存 / 命中缓存"两段，再接输出：一眼看出缓存省了多少、输出占多大。

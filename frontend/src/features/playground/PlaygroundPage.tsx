@@ -386,7 +386,7 @@ function Workspace({ userId, group }: { userId: number | undefined; group: strin
             )}
 
             <form
-              className="rounded-2xl border border-input bg-background/60 shadow-card transition-[border-color,background-color,box-shadow] focus-within:border-primary focus-within:bg-card focus-within:ring-2 focus-within:ring-primary/25"
+              className="rounded-2xl border border-input bg-background/60 shadow-card transition-[border-color,background-color] focus-within:border-primary focus-within:bg-card focus-within:outline-2 focus-within:outline-offset-0 focus-within:outline-primary/45"
               onSubmit={(e) => {
                 e.preventDefault()
                 submit()

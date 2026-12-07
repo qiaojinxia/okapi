@@ -70,7 +70,7 @@ export function Stat({
       className={cn(
         'relative flex items-start gap-3 rounded-xl border border-border bg-card p-4 text-left shadow-card',
         compact && 'p-3',
-        onClick && 'cursor-pointer outline-none transition-[color,background-color,border-color,box-shadow] hover:border-primary/40 hover:bg-accent/35 focus-visible:ring-2 focus-visible:ring-primary/40',
+        onClick && 'cursor-pointer transition-[color,background-color,border-color] hover:border-primary/40 hover:bg-accent/35 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70',
         className,
       )}
     >

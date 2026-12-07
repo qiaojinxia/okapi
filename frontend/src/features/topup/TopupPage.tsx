@@ -148,8 +148,8 @@ function RedeemCard() {
               <dt>{t('portal:subEnded')}</dt>
               <dd className="text-foreground">{dayjs(result.subscription.expires_at).format('YYYY-MM-DD HH:mm')}</dd>
             </dl>
-            <Link to="/portal/plans" className="mt-2 inline-block text-xs text-primary underline decoration-dotted">
-              {t('portal:plansNav')} →
+            <Link to="/portal/plans" className="mt-2 inline-block text-xs text-primary underline underline-offset-4">
+              {t('portal:plansNav')}
             </Link>
           </Alert>
         )}

@@ -148,6 +148,7 @@ export function Shell({ nav: rawNav, workspace, children, fitViewport = false, o
     .filter((i) => activePath === i.to || activePath.startsWith(`${i.to}/`))
     .sort((a, b) => b.to.length - a.to.length)[0]
   const pageTitle = activePath === '/portal/profile' ? t('profile:title') : current?.label ?? ''
+  const workspaceLabel = activePath.startsWith('/admin') ? t('common:admin') : t('common:portal')
 
   useEffect(() => {
     document.title = pageTitle ? `${pageTitle} · Okapi` : 'Okapi'
@@ -187,8 +188,8 @@ export function Shell({ nav: rawNav, workspace, children, fitViewport = false, o
         }}
         className={cn(
           'fixed inset-y-0 left-0 z-30 flex shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground',
-          'transition-[transform,width] duration-200 ease-out md:sticky md:top-0 md:h-dvh md:translate-x-0',
-          rail ? 'w-[68px]' : 'w-72 max-w-[calc(100vw-3rem)] md:w-[min(16rem,280px)]',
+          'transition-transform duration-200 ease-out md:sticky md:top-0 md:h-dvh md:translate-x-0',
+          rail ? 'w-[68px]' : 'w-72 max-w-[calc(100dvw-3rem)] md:w-[min(16rem,280px)]',
           open ? 'translate-x-0 shadow-drawer' : '-translate-x-full',
         )}
       >
@@ -227,7 +228,7 @@ export function Shell({ nav: rawNav, workspace, children, fitViewport = false, o
 
         {workspace && (workspace.permission === undefined || can(workspace.permission)) && (
           <div className={cn('shrink-0 border-t border-sidebar-border py-2', rail ? 'px-2.5' : 'px-3')}>
-            {!rail && <p className="px-3 pb-1 text-[10.5px] font-semibold tracking-[0.07em] text-muted-foreground/70 uppercase">{t('common:switchWorkspace')}</p>}
+            {!rail && <p className="px-3 pb-1 text-[11.5px] font-medium text-muted-foreground/75">{t('common:switchWorkspace')}</p>}
             <NavLink item={workspace} rail={rail} onClick={() => setOpen(false)} />
           </div>
         )}
@@ -236,6 +237,7 @@ export function Shell({ nav: rawNav, workspace, children, fitViewport = false, o
 
       <div className="flex min-w-0 flex-1 flex-col" inert={mobileOpen}>
         <TopBar
+          workspaceLabel={workspaceLabel}
           title={pageTitle}
           navOpen={mobileOpen}
           navigating={navigating}
@@ -280,7 +282,7 @@ function SidebarFooter({ rail, onNavigate }: { rail: boolean; onNavigate: () => 
           activeProps={{ className: 'bg-primary/10 text-primary', 'aria-current': 'page' }}
           className={cn('group flex min-h-12 w-full items-center gap-3 rounded-lg outline-none transition-colors hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-primary/40', rail ? 'justify-center' : 'px-2 py-2')}
         >
-          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-primary/18 to-chart-4/18 text-xs font-semibold text-primary ring-1 ring-inset ring-primary/15">
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary/12 text-xs font-semibold text-primary ring-1 ring-inset ring-primary/18">
             {initial}
           </span>
           {!rail && (
@@ -304,7 +306,8 @@ function SidebarFooter({ rail, onNavigate }: { rail: boolean; onNavigate: () => 
 /// "我在哪个价格组"，放在常驻位置省掉一次跳转。
 /// 侧栏收放也在这里：窄屏是抽屉菜单，桌面是收起/展开切换——同一位置一个按钮
 /// 只随断点换职责，比塞在侧栏底部更符合"控制不在它所控制的东西里面"的直觉。
-function TopBar({ title, navOpen, navigating, onOpenNav, collapsed, onToggleNav, onHelp }: {
+function TopBar({ workspaceLabel, title, navOpen, navigating, onOpenNav, collapsed, onToggleNav, onHelp }: {
+  workspaceLabel: string
   title: string
   navOpen: boolean
   navigating: boolean
@@ -335,7 +338,7 @@ function TopBar({ title, navOpen, navigating, onOpenNav, collapsed, onToggleNav,
   const check = (on: boolean) => (on ? '✓' : undefined)
 
   return (
-    <header className="sticky top-0 z-20 flex min-h-14 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border bg-background/85 px-4 py-1 backdrop-blur-md sm:px-6 lg:px-8">
+    <header className="sticky top-0 z-20 flex min-h-14 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border bg-background px-4 py-1 sm:px-6 lg:px-8">
       {navigating && (
         <span aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] overflow-hidden">
           <span className="block h-full w-1/2 rounded-full bg-primary/65 animate-nav-progress" />
@@ -362,8 +365,12 @@ function TopBar({ title, navOpen, navigating, onOpenNav, collapsed, onToggleNav,
       >
         {collapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
       </Button>
-      {/* 顶栏只是「当前页」标签；页内 PageHeader 才是唯一的 h1，避免一页两个一级标题 */}
-      <p key={title} className="min-w-0 flex-1 truncate text-sm font-semibold animate-fade-in">{title}</p>
+      {/* 顶栏以「空间 / 当前页」面包屑标明上下文，避免与页内 H1 机械重复同一标题 */}
+      <p key={title} className="flex min-w-0 flex-1 items-center gap-1.5 text-sm animate-fade-in">
+        <span className="hidden shrink-0 font-normal text-muted-foreground sm:inline">{workspaceLabel}</span>
+        {title && <span aria-hidden className="hidden shrink-0 text-muted-foreground/45 sm:inline">/</span>}
+        <span className="truncate font-semibold text-foreground">{title}</span>
+      </p>
 
       {me.data && (
         <div className="hidden min-w-0 flex-wrap items-center gap-1.5 sm:flex">

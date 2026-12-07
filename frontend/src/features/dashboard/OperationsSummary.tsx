@@ -120,7 +120,7 @@ export function OperationsSummary({ days, range }: { days: number; range?: DateR
             <ChevronDown aria-hidden size={13} className={cn('transition-transform motion-reduce:transition-none', costExpanded && 'rotate-180')} />
           </button>
         </Tooltip>
-        <Link to="/admin/stats" search={{ ...search, measure: 'latency' }} aria-label={t('admin:dashboardQualityDetails')} className="inline-flex min-h-11 items-center rounded text-[13px] text-primary outline-none hover:underline focus-visible:ring-2 focus-visible:ring-primary/40 sm:min-h-7">{t('admin:dashboardQualityTrend')}<span aria-hidden>&nbsp;→</span></Link>
+        <Link to="/admin/stats" search={{ ...search, measure: 'latency' }} aria-label={t('admin:dashboardQualityDetails')} className="inline-flex min-h-11 items-center rounded text-[13px] text-primary hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 sm:min-h-7">{t('admin:dashboardQualityTrend')}</Link>
       </div>
     </header>
     {query.isError && <div className="p-3"><ErrorState message={describeError(query.error)} onRetry={() => void query.refetch()} /></div>}

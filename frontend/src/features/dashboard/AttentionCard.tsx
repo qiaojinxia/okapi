@@ -353,7 +353,7 @@ export function AttentionStrip({ days }: { days: number }) {
           )}>
           <span className={cn('shrink-0 rounded-[5px] px-2 py-0.5 text-xs font-semibold whitespace-nowrap ring-1 ring-inset', critical ? 'bg-destructive/10 text-destructive ring-destructive/20' : 'bg-warning/12 text-warning ring-warning/22')}>{critical ? t('admin:attnCritical') : t('admin:attnNotice')}</span>
           <span className="min-w-0 flex-1 leading-5"><b className="font-semibold">{item.summary}</b><span className="text-muted-foreground"> · {item.text}</span></span>
-          <span className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap font-medium text-primary group-hover:underline">{item.action}<span aria-hidden className="inline-block transition-transform duration-150 group-hover:translate-x-0.5">→</span></span>
+          <span className="inline-flex shrink-0 items-center whitespace-nowrap font-medium text-primary group-hover:underline">{item.action}</span>
         </Link>
       })}
     </div>}
