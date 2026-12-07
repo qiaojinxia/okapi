@@ -66,7 +66,8 @@ export function Pagination({
   summary,
   disabled = false,
 }: PaginationProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = i18n.language
   const sizeId = useId()
   // 档位里补上当前页宽：调用方给了不在档位里的 limit 时，下拉才不会显示成空
   const sizes =
@@ -101,9 +102,9 @@ export function Pagination({
           {summary ?? (total === undefined
             ? t('common:pageN', { page: current })
             : t('common:pageRange', {
-                from: clamped + 1,
-                to: Math.min(clamped + limit, total),
-                total,
+                from: (clamped + 1).toLocaleString(locale),
+                to: Math.min(clamped + limit, total).toLocaleString(locale),
+                total: total.toLocaleString(locale),
               }))}
         </span>
         {showSizes && (

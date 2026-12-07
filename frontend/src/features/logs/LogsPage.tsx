@@ -217,7 +217,7 @@ function LogList({ filter, ready, limit, onLimit, view, onView, filters }: { fil
           <THead><Tr><Th className="w-6" /><Th>{t('logs:time')}</Th><Th>{t('logs:billingState')}</Th>{showKey && <Th>{t('portal:keys')}</Th>}
             <Th>{t('pricing:model')}</Th><Th className="w-px">
               <Tooltip content={t('logs:tokenUsageHint')}>
-                <button type="button" aria-label={t('logs:tokenUsageHelp')} className="inline-flex h-6 items-center gap-1.5 rounded outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary/40">
+                <button type="button" aria-label={t('logs:tokenUsageHelp')} className="inline-flex h-6 items-center gap-1.5 rounded outline-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">
                   {t('logs:tokenUsage')}<CircleHelp aria-hidden className="h-3.5 w-3.5" />
                 </button>
               </Tooltip>
@@ -243,7 +243,7 @@ function LogList({ filter, ready, limit, onLimit, view, onView, filters }: { fil
       disabled={!ready || q.isFetching} onOffset={(offset) => void changePage(offset)}
       summary={<span className="inline-flex flex-wrap items-center gap-x-3 gap-y-1">
         <span>{t('common:pageN', { page: page + 1 })}</span>
-        <span>{t(stats.data?.records != null ? 'logs:pageRangeTotal' : 'logs:pageRange', { from: rows.length ? page * limit + 1 : 0, to: rows.length ? page * limit + rows.length : 0, total: stats.data?.records })}</span>
+        <span>{t(stats.data?.records != null ? 'logs:pageRangeTotal' : 'logs:pageRange', { from: (rows.length ? page * limit + 1 : 0).toLocaleString(locale), to: (rows.length ? page * limit + rows.length : 0).toLocaleString(locale), total: stats.data?.records?.toLocaleString(locale) })}</span>
       </span>} />
     <LogDetail row={rows.find((row) => row.id === selected) ?? null} onClose={() => setSelected(null)} id={detailId} timezone={filter.timezone} />
       </>

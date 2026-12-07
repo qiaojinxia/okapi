@@ -23,7 +23,7 @@ function Cell({ label, value, sub, tooltip, summary, to, tone }: {
   tone?: 'warn' | 'bad'
 }) {
   return <Tooltip content={tooltip ?? sub} className="min-w-0">
-    <Link to={to} aria-label={`${label} ${value} · ${sub}`} className="flex min-w-0 flex-1 flex-col bg-card px-2.5 py-1.5 outline-none hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40">
+    <Link to={to} aria-label={`${label} ${value} · ${sub}`} className="flex min-w-0 flex-1 flex-col bg-card px-2.5 py-1.5 outline-none hover:bg-muted/50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary/70">
       <span className="text-xs text-muted-foreground">{label}</span>
       <span className="flex flex-wrap items-baseline gap-x-1.5 text-[15px] font-semibold tabular-nums">
         {value}

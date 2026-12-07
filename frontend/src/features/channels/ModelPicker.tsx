@@ -106,7 +106,7 @@ export function ModelPicker({
                     label={m.model_name}
                     checked={picked.has(m.model_name)}
                     onChange={() => toggle(m.model_name)}
-                    className={cn('min-h-14 min-w-0 rounded-lg border bg-card px-3 py-2 font-mono transition-colors hover:border-primary/40 focus-within:ring-2 focus-within:ring-primary/25', picked.has(m.model_name) ? 'border-primary/40 bg-primary/5' : 'border-border')}
+                    className={cn('min-h-14 min-w-0 rounded-lg border bg-card px-3 py-2 font-mono transition-[color,background-color,border-color] hover:border-primary/40 focus-within:outline-2 focus-within:outline-offset-0 focus-within:outline-primary/45', picked.has(m.model_name) ? 'border-primary/40 bg-primary/5' : 'border-border')}
                     description={<>
                       {m.display_name && m.display_name !== m.model_name && <span className="break-words">{m.display_name}</span>}
                       {m.pricing_mode === null && <Badge variant="destructive">{t('admin:unpriced')}</Badge>}

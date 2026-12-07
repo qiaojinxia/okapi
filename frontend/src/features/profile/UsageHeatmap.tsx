@@ -92,7 +92,7 @@ export function UsageHeatmap({ days, today, metric, selected, onSelect }: {
                     className={cn('size-[var(--heat-cell)] shrink-0 cursor-pointer rounded-[3px] border transition-[box-shadow] outline-none hover:ring-2 hover:ring-foreground/50',
                       heatColors[intensity(day[metric], thresholds)],
                       selected === day.day && 'ring-2 ring-foreground ring-offset-1 ring-offset-card',
-                      'focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2')}
+                      'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70')}
                   />
                 </Tooltip>
               )

@@ -356,7 +356,7 @@ export function PortalKeysPage() {
                   <div className="grid min-w-0 grid-cols-[minmax(0,max-content)_auto] items-center justify-start gap-x-1.5 leading-tight">
                     <button
                       type="button"
-                      className="col-start-1 row-start-1 inline-flex h-6 min-w-0 max-w-full items-center justify-self-start rounded text-left text-foreground outline-none hover:text-primary hover:underline hover:underline-offset-4 focus-visible:ring-2 focus-visible:ring-primary/40"
+                      className="col-start-1 row-start-1 inline-flex h-6 min-w-0 max-w-full items-center justify-self-start rounded text-left text-foreground outline-none hover:text-primary hover:underline hover:underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
                       aria-label={t('portal:keyUsageOpen', { name: k.name, id: k.id })}
                       aria-haspopup="dialog"
                       onClick={() => setUsageKeyId(k.id)}

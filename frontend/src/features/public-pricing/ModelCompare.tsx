@@ -29,7 +29,7 @@ export function CompareTray({ models, onRemove, onClear, onStart }: {
             <VendorIcon vendor={modelVendor(model)} size="sm" />
             <span className="truncate font-medium" title={name}>{name}</span>
             <button type="button" onClick={() => onRemove(model.model)} aria-label={t('catalog:compareRemoveFor', { model: name })}
-              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary/40"><X aria-hidden className="h-3.5 w-3.5" /></button>
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"><X aria-hidden className="h-3.5 w-3.5" /></button>
           </li>
         })}
       </ul>
@@ -107,7 +107,7 @@ export function CompareDrawer({ models, group, factor, unit, onRemove, onClose }
               <div className="flex items-center justify-between">
                 <VendorIcon vendor={modelVendor(model)} size="sm" />
                 <button type="button" onClick={() => onRemove(model.model)} aria-label={t('catalog:compareRemoveFor', { model: model.display_name || model.model })}
-                  className="-mr-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary/40"><X aria-hidden className="h-4 w-4" /></button>
+                  className="-mr-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"><X aria-hidden className="h-4 w-4" /></button>
               </div>
               <p className="mt-2 truncate text-xs text-muted-foreground">{modelVendor(model).name || t('catalog:otherVendor')}</p>
               <p className="text-sm font-semibold leading-snug [overflow-wrap:anywhere]">{model.display_name || model.model}</p>

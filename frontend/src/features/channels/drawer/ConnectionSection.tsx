@@ -86,7 +86,7 @@ export function ConnectionSection({
                     aria-pressed={active}
                     onClick={() => selectProvider(p)}
                     className={cn(
-                      'flex min-w-0 cursor-pointer items-center gap-2 rounded-xl border px-2.5 py-2 text-left transition-[background-color,border-color,color,box-shadow] duration-150 outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
+                      'flex min-w-0 cursor-pointer items-center gap-2 rounded-xl border px-2.5 py-2 text-left transition-[background-color,border-color,color,box-shadow] duration-150 outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70',
                       active
                         ? 'border-primary/50 bg-primary/[0.06] shadow-xs ring-1 ring-inset ring-primary/15'
                         : 'border-border/80 bg-card hover:border-muted-foreground/35 hover:bg-muted/30',

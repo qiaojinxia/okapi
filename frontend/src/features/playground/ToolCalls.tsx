@@ -72,7 +72,7 @@ function ToolCallCard({ call, streaming, respondable, value, onValue }: {
       data-state={streaming ? 'streaming' : pending ? 'pending' : 'done'}
       className="group rounded-lg border border-border bg-background/70 text-xs"
     >
-      <summary className="flex cursor-pointer list-none items-center gap-2 rounded-lg px-2.5 py-1.5 outline-none focus-visible:ring-2 focus-visible:ring-primary/40 [&::-webkit-details-marker]:hidden">
+      <summary className="flex cursor-pointer list-none items-center gap-2 rounded-lg px-2.5 py-1.5 outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 [&::-webkit-details-marker]:hidden">
         <ChevronRight aria-hidden className="h-3 w-3 shrink-0 text-muted-foreground transition-transform group-open:rotate-90" />
         <Wrench aria-hidden className="h-3.5 w-3.5 shrink-0 text-primary" />
         <span className="shrink-0 font-mono font-medium text-foreground">{call.name}</span>

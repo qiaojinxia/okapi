@@ -51,19 +51,23 @@ export function SpendTrendView({ rows, total, days, window, metric, onMetricChan
               : total.avg_latency_ms == null ? '—' : formatDuration(total.avg_latency_ms, locale)
   const title = t('charts:usageTrend')
   const head = (controls?: React.ReactNode) => <>
-    <div className="flex flex-wrap items-center gap-3">
+    <div className="flex flex-wrap items-center justify-between gap-2.5">
       <h2 className="text-[15px] font-semibold">{title}</h2>
-      <Segmented ariaLabel={t('charts:metric')} size="sm" value={metric} onChange={onMetricChange} options={QUICK_METRICS.map((value) => ({ value, label: t(`charts:metric_${value}`) }))} />
-      <Select aria-label={t('charts:moreMetrics')} className="w-32 [&_select]:h-8 [&_select]:text-xs" placeholder={t('charts:moreMetrics')}
-        value={(MORE_METRICS as readonly string[]).includes(metric) ? metric : ''}
-        onChange={(value) => value && onMetricChange(value as UsageMetric)}
-        options={MORE_METRICS.map((value) => ({ value, label: t(`charts:metric_${value}`) }))} />
-      {controls && <div className="ml-auto">{controls}</div>}
+      <div className="flex flex-wrap items-center gap-2">
+        <Segmented ariaLabel={t('charts:metric')} size="sm" value={metric} onChange={onMetricChange} options={QUICK_METRICS.map((value) => ({ value, label: t(`charts:metric_${value}`) }))} />
+        <Select aria-label={t('charts:moreMetrics')} size="sm" className="w-32" placeholder={t('charts:moreMetrics')}
+          value={(MORE_METRICS as readonly string[]).includes(metric) ? metric : ''}
+          onChange={(value) => value && onMetricChange(value as UsageMetric)}
+          options={MORE_METRICS.map((value) => ({ value, label: t(`charts:metric_${value}`) }))} />
+      </div>
     </div>
-    <p className="flex items-baseline gap-2.5">
-      <span data-slot="trend-total" className="text-[22px] leading-8 font-semibold tabular-nums">{headline}</span>
-      <span className="text-xs text-muted-foreground/80">{t(`charts:metric_${metric}`)}{money ? ' · USD' : ''}</span>
-    </p>
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <p className="flex items-baseline gap-1.5">
+        <span data-slot="trend-total" className="text-[22px] leading-8 font-semibold tabular-nums">{headline}</span>
+        <span className="text-xs text-muted-foreground/80">{t(`charts:metric_${metric}`)}{money ? ' · USD' : ''}</span>
+      </p>
+      {controls && <div className="shrink-0">{controls}</div>}
+    </div>
   </>
   return (
     <Card id="portal-trend" className={cn('flex min-w-0 scroll-mt-20 flex-col gap-4 rounded-xl border-border px-5 py-5', className)}>

@@ -42,7 +42,7 @@ function Kpi({ loading, label, hint, period, value, valueClassName, aside, sub, 
     <Skeleton className="h-3.5 w-24" />
   </div>
   return <Link to="/admin/stats" search={search} aria-label={t('admin:dashboardOpenMetric', { label: t('admin:dashboardMetricLabel', { period, label }), value })}
-    className={cn(card, 'group outline-none transition-[border-color,box-shadow] duration-150 hover:border-primary/40 hover:shadow-popover focus-visible:ring-2 focus-visible:ring-primary/50')}>
+    className={cn(card, 'group outline-none transition-[border-color,box-shadow] duration-150 hover:border-primary/40 hover:shadow-popover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70')}>
     <span className="flex items-center justify-between gap-2 text-[13px] text-muted-foreground">
       <span title={hint} className="min-w-0 truncate">{label}</span>
       {aside && <span className={cn('shrink-0 rounded-md px-1.5 py-0.5 text-[11px] leading-4 font-medium tabular-nums ring-1 ring-inset', ASIDE_TONE[aside.tone])}>{aside.text}</span>}

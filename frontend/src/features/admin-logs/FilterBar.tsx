@@ -119,7 +119,7 @@ export function FilterBar({
           open={open}
           onOpenChange={setOpen}
           label={t('admin:logsMoreFilters')}
-          className="w-[min(46rem,calc(100vw-1rem))] p-4"
+          className="w-[min(46rem,calc(100dvw-1rem))] p-4"
           trigger={
             <Button type="button" variant="outline" className="h-11 px-3 md:h-9">
               <SlidersHorizontal aria-hidden className="size-4 text-muted-foreground" /><span>{t('admin:logsMoreFilters')}</span>

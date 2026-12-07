@@ -179,6 +179,7 @@ export function AutocompleteInput({
             setActive(null)
             return
           }
+          if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
           if (expanded && activeIndex >= 0 && event.key === 'Enter') {
             event.preventDefault()
             choose(visible[activeIndex])
@@ -193,7 +194,7 @@ export function AutocompleteInput({
         }}
       />
       {search && value && !disabled && !readOnly && (
-        <button type="button" aria-label={t('common:clear')} className="absolute inset-y-0 right-0 flex w-11 items-center justify-center rounded text-muted-foreground hover:bg-muted focus-visible:ring-2 focus-visible:ring-primary/40 md:w-9"
+        <button type="button" aria-label={t('common:clear')} className="absolute inset-y-0 right-0 flex w-11 items-center justify-center rounded text-muted-foreground hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 md:w-9"
           onClick={() => { onChange(''); setActive(null); input.current?.focus(); setOpen(true) }}>
           <X aria-hidden className="h-3.5 w-3.5" />
         </button>

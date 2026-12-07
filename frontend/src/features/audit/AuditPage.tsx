@@ -190,7 +190,7 @@ function rowUa(r: AuditRow): string | null {
 
 /// 审计日志页：谁在何时从哪改了什么（含变更对比、请求上下文、IP/关键词/自定义区间筛选与导出）。
 export function AuditPage() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const search = routeApi.useSearch()
   const navigate = useNavigate({ from: '/admin/audit' })
   const [draft, setDraft] = useState<Draft>(() => fromSearch(search))
@@ -349,7 +349,7 @@ export function AuditPage() {
       <PageHeader
         title={t('admin:auditTitle')}
         description={t('admin:auditDesc')}
-        meta={q.data && t('common:totalCount', { n: q.data.total })}
+        meta={q.data && t('common:totalCount', { n: q.data.total.toLocaleString(i18n.language) })}
         action={
           <div className="flex flex-wrap items-center gap-2">
             <Button
@@ -399,7 +399,7 @@ export function AuditPage() {
                 value={draft.q}
                 placeholder={t('admin:auditKeywordPlaceholder')}
                 onChange={(e) => setDraft((d) => ({ ...d, q: e.target.value }))}
-                onKeyDown={(e) => { if (e.key === 'Enter') submit(draft) }}
+                onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) submit(draft) }}
               />
               <DateFilterBar
                 regionLabel={t('admin:logsRange')}
@@ -438,7 +438,7 @@ export function AuditPage() {
                 value={draft.target}
                 placeholder={t('admin:auditTargetPlaceholder')}
                 onChange={(e) => setDraft((d) => ({ ...d, target: e.target.value }))}
-                onKeyDown={(e) => { if (e.key === 'Enter') submit(draft) }}
+                onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) submit(draft) }}
               />
               <Input
                 id="au-actor"
@@ -449,7 +449,7 @@ export function AuditPage() {
                 value={draft.actor}
                 placeholder={t('admin:auditActorPlaceholder')}
                 onChange={(e) => setDraft((d) => ({ ...d, actor: e.target.value }))}
-                onKeyDown={(e) => { if (e.key === 'Enter') submit(draft) }}
+                onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) submit(draft) }}
               />
               <Input
                 id="au-ip"
@@ -460,7 +460,7 @@ export function AuditPage() {
                 value={draft.ip}
                 placeholder={t('admin:auditIpPlaceholder')}
                 onChange={(e) => setDraft((d) => ({ ...d, ip: e.target.value }))}
-                onKeyDown={(e) => { if (e.key === 'Enter') submit(draft) }}
+                onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) submit(draft) }}
               />
               <Input
                 id="au-trace"
@@ -471,7 +471,7 @@ export function AuditPage() {
                 value={draft.trace_id}
                 placeholder={t('admin:auditTracePlaceholder')}
                 onChange={(e) => setDraft((d) => ({ ...d, trace_id: e.target.value }))}
-                onKeyDown={(e) => { if (e.key === 'Enter') submit(draft) }}
+                onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) submit(draft) }}
               />
               {hasAnyFilter && (
                 <Button variant="ghost" size="sm" className="ml-auto h-11 px-2.5 md:h-8" onClick={resetAll} title={t('admin:auditResetFilters')}>
@@ -627,7 +627,7 @@ function AuditDetail({ row, id, onClose, actor, kind, onFilter }: {
             {field(t('admin:auditTime'), dayjs(row.created_at).format('YYYY-MM-DD HH:mm:ss'))}
             {field(t('admin:auditActor'), (
               <div className="space-y-1">
-                <p className="break-all">
+                <p className="break-words [overflow-wrap:anywhere]">
                   {actor}
                   {kind && <Badge variant="muted" className="ml-2">{kind}</Badge>}
                 </p>

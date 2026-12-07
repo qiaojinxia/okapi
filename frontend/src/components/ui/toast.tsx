@@ -144,7 +144,7 @@ function ToastCard({ item }: { item: ToastItem }) {
       <button
         type="button"
         aria-label={t('common:close')}
-        className="rounded-md p-1 text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary/40"
+        className="rounded-md p-1 text-muted-foreground outline-none transition-[color,background-color,border-color] hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
         onClick={() => dismissToast(item.id)}
       >
         <X aria-hidden className="h-3.5 w-3.5" />

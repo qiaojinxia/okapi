@@ -115,16 +115,16 @@ export function TimeChart({ data, series, format, unit, label, stacked = false, 
   const exportRows = () => downloadCsv('usage-chart', [t('charts:date'), ...series.map((s) => `${s.label} (${seriesUnit(s)})`)], data.map((d) => [d.bucket, ...series.map((s) => d[s.key])]))
   const legendOnTop = !!secondaryAxis || !!legendDetail || !!legendExtra
   const legend = <div role="group" aria-label={t('charts:legend')} className={cn('flex flex-wrap items-center gap-x-1.5 gap-y-0.5', !legendOnTop && 'border-t border-border/60', !legendOnTop && (compact ? 'pt-1' : 'pt-3'))}>
-    {series.map((s) => <button type="button" key={s.key} aria-pressed={!hidden.includes(s.key)} disabled={!hidden.includes(s.key) && visible.length === 1} onClick={() => setHidden((previous) => previous.includes(s.key) ? previous.filter((key) => key !== s.key) : [...previous, s.key])} className={cn('inline-flex min-h-8 max-w-full items-center gap-2 rounded-md px-2 text-xs outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-primary/40 disabled:cursor-default', secondaryAxis && 'px-1', hidden.includes(s.key) && 'opacity-45')}>
+    {series.map((s) => <button type="button" key={s.key} aria-pressed={!hidden.includes(s.key)} disabled={!hidden.includes(s.key) && visible.length === 1} onClick={() => setHidden((previous) => previous.includes(s.key) ? previous.filter((key) => key !== s.key) : [...previous, s.key])} className={cn('inline-flex min-h-8 max-w-full items-center gap-2 rounded-md px-2 text-xs outline-none hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 disabled:cursor-default', secondaryAxis && 'px-1', hidden.includes(s.key) && 'opacity-45')}>
       <span className={cn('relative shrink-0', s.axis === 'right' ? 'h-0.5 w-4 rounded-full' : 'h-2 w-2 rounded-full')} style={{ background: s.color }}>{s.axis === 'right' && <span className="absolute top-1/2 left-1/2 h-1.5 w-1.5 -translate-1/2 rounded-full ring-2 ring-card" style={{ background: s.color }} />}</span>
       <span className="truncate">{legendDetail?.[s.key] ? s.label : seriesLabel(s)}{legendDetail?.[s.key] && <b className="ml-1.5 text-sm font-semibold text-foreground tabular-nums">{legendDetail[s.key]}</b>}{secondaryAxis && <span className="ml-1 text-muted-foreground">{t(s.axis === 'right' ? 'charts:rightAxis' : 'charts:leftAxis')}</span>}</span>
     </button>)}
     {legendExtra}
   </div>
-  const toolbar = controls ? <div className="flex flex-wrap items-center gap-2">
+  const toolbar = controls ? <div className={cn('flex flex-wrap items-center', compact ? 'gap-1.5' : 'gap-2')}>
     {!line && !secondaryAxis && <Segmented size="sm" ariaLabel={t('charts:type')} value={type} onChange={setType} options={[{ value: 'area', label: t('charts:area') }, { value: 'bar', label: t('charts:bar') }]} />}
-    <Button variant="ghost" size="sm" aria-pressed={table} onClick={() => setTable(!table)}><Table2 className="h-3.5 w-3.5" />{t('charts:table')}</Button>
-    <Button variant="outline" size="sm" onClick={exportRows}><Download className="h-3.5 w-3.5" />{t('charts:export')}</Button>
+    <Button variant="ghost" size="sm" className={compact ? 'px-2' : undefined} aria-pressed={table} onClick={() => setTable(!table)}><Table2 className="h-3.5 w-3.5" />{t('charts:table')}</Button>
+    <Button variant="outline" size="sm" className={compact ? 'px-2.5' : undefined} onClick={exportRows}><Download className="h-3.5 w-3.5" />{t('charts:export')}</Button>
   </div> : null
   return (
     <div className={cn('min-w-0', compact ? 'space-y-2' : 'space-y-4', fill && 'flex flex-col lg:min-h-0 lg:flex-1')} role="group" aria-label={label}>
@@ -149,7 +149,7 @@ export function TimeChart({ data, series, format, unit, label, stacked = false, 
               <defs>{series.map((s, i) => <linearGradient key={s.key} id={`${id}-${i}`} x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor={s.color} stopOpacity={0.28} /><stop offset="100%" stopColor={s.color} stopOpacity={0.025} /></linearGradient>)}</defs>
               <CartesianGrid vertical={false} stroke="var(--color-border)" strokeOpacity={0.4} />
               <XAxis dataKey="bucket" tickFormatter={(value: string) => value.length > 10 ? `${value.slice(5, 10)} ${value.slice(11, 16)}` : value.slice(5)} tick={{ fontSize: 11, fill: 'var(--color-muted-foreground)' }} axisLine={false} tickLine={false} minTickGap={32} tickMargin={10} />
-              <YAxis width={64} domain={percent ? [0, 100] : [axisMinimum(), 'auto']} tick={{ fontSize: 11, fill: 'var(--color-muted-foreground)' }} tickFormatter={(n) => `${chartNumber(Number(n), i18n.language)}${percent ? '%' : ''}`} axisLine={false} tickLine={false} tickMargin={8} />
+              <YAxis width={64} domain={percent ? [0, 100] : [axisMinimum(), 'auto']} tick={{ fontSize: 11, fill: 'var(--color-muted-foreground)' }} tickFormatter={(n) => unit === 'USD' ? `$${chartNumber(Number(n), i18n.language)}` : `${chartNumber(Number(n), i18n.language)}${percent ? '%' : ''}`} axisLine={false} tickLine={false} tickMargin={8} />
               {secondaryAxis && <YAxis yAxisId="right" orientation="right" width={56} domain={[axisMinimum(true), 'auto']} tick={{ fontSize: 11, fill: 'var(--color-muted-foreground)' }} tickFormatter={(n) => secondaryAxis.unit === 'USD' ? `$${chartNumber(Number(n), i18n.language)}` : chartNumber(Number(n), i18n.language)} axisLine={false} tickLine={false} tickMargin={8} />}
               <Tooltip cursor={{ stroke: 'var(--color-muted-foreground)', strokeDasharray: '4 4', fill: 'var(--color-muted)', fillOpacity: 0.25 }} content={({ active, payload, label: date }) => {
                 if (!active || !payload?.length) return null

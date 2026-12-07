@@ -191,8 +191,8 @@ export function ConversationViewer({ record }: { record: ArchiveRecord }) {
               </div>
 
               {record.reasoning_text !== '' && (
-                <details className="rounded-lg border border-border/75 bg-card/80 px-3 py-2 text-xs">
-                  <summary className="flex cursor-pointer items-center gap-1.5 font-medium text-muted-foreground select-none">
+                <details className="rounded-md bg-card/85 px-3 py-2 text-xs">
+                  <summary className="flex cursor-pointer items-center gap-1.5 rounded font-medium text-muted-foreground select-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">
                     <Brain className="h-3.5 w-3.5 text-primary" />
                     {t('logs:conversationReasoning')}
                   </summary>
@@ -207,7 +207,7 @@ export function ConversationViewer({ record }: { record: ArchiveRecord }) {
                   {toolCalls.map((call, idx) => (
                     <div
                       key={`${call.id}-${idx}`}
-                      className="rounded-lg border border-border/75 bg-card p-2.5 text-xs"
+                      className="rounded-md border-l-2 border-primary/40 bg-card/90 p-2.5 text-xs"
                     >
                       <div className="mb-1 flex items-center gap-1.5 font-mono font-semibold text-foreground">
                         <Wrench className="h-3 w-3 text-primary" />

@@ -202,7 +202,7 @@ export function Shell({ nav: rawNav, workspace, children, fitViewport = false, o
           <Link
             to={nav[0]?.items[0]?.to ?? '/'}
             onClick={() => setOpen(false)}
-            className="rounded-md outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+            className="rounded-md outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
           >
             <BrandLockup compact={rail} />
           </Link>
@@ -280,7 +280,7 @@ function SidebarFooter({ rail, onNavigate }: { rail: boolean; onNavigate: () => 
           aria-label={t('profile:title')}
           onClick={onNavigate}
           activeProps={{ className: 'bg-primary/10 text-primary', 'aria-current': 'page' }}
-          className={cn('group flex min-h-12 w-full items-center gap-3 rounded-lg outline-none transition-colors hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-primary/40', rail ? 'justify-center' : 'px-2 py-2')}
+          className={cn('group flex min-h-12 w-full items-center gap-3 rounded-lg outline-none transition-[color,background-color,border-color] hover:bg-sidebar-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70', rail ? 'justify-center' : 'px-2 py-2')}
         >
           <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary/12 text-xs font-semibold text-primary ring-1 ring-inset ring-primary/18">
             {initial}
@@ -374,14 +374,14 @@ function TopBar({ workspaceLabel, title, navOpen, navigating, onOpenNav, collaps
 
       {me.data && (
         <div className="hidden min-w-0 flex-wrap items-center gap-1.5 sm:flex">
-          <Link to="/portal/topup" className="inline-flex rounded-full outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
+          <Link to="/portal/topup" className="inline-flex rounded-full outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">
             <Badge variant="outline" className="h-7 gap-1.5 bg-card px-2.5 font-medium shadow-xs tabular-nums transition-colors hover:border-primary/40">
               <span className="font-normal text-muted-foreground">{t('common:balance')}</span>{' '}
               <span className="font-semibold text-foreground">{formatMoney(me.data.balance_micro, i18n.language)}</span>
             </Badge>
           </Link>
           {me.data.subscription_until_unix > 0 && (
-            <Link to="/portal/plans" className="inline-flex rounded-full outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
+            <Link to="/portal/plans" className="inline-flex rounded-full outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">
               <Badge variant="info" className="h-7 px-2.5 font-medium tabular-nums transition-opacity hover:opacity-85">
                 {t('portal:topBarSubQuota', { amount: formatMoney(me.data.subscription_remaining_micro, i18n.language) })}
               </Badge>
@@ -390,7 +390,7 @@ function TopBar({ workspaceLabel, title, navOpen, navigating, onOpenNav, collaps
           <Link
             to="/portal/models"
             search={{ group: me.data.group, available: true }}
-            className="inline-flex rounded-full outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+            className="inline-flex rounded-full outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
           >
             <Badge variant="muted" className="h-7 px-2.5 font-mono text-[11px] transition-colors hover:text-foreground">
               {me.data.group}
@@ -452,8 +452,10 @@ function TopBar({ workspaceLabel, title, navOpen, navigating, onOpenNav, collaps
         </MenuItem>
       </Menu>
 
+      <span className="mx-0.5 hidden h-4 w-px bg-border/80 sm:block" aria-hidden />
+
       <Tooltip content={t('common:logout')} side="bottom">
-        <Button variant="ghost" size="icon" className="h-11 w-11 text-muted-foreground hover:text-foreground md:h-9 md:w-9" onClick={logout} aria-label={t('common:logout')}>
+        <Button variant="ghost" size="icon" className="h-11 w-11 text-muted-foreground hover:bg-destructive/10 hover:text-destructive md:h-9 md:w-9" onClick={logout} aria-label={t('common:logout')}>
           <LogOut className="h-4 w-4" />
         </Button>
       </Tooltip>

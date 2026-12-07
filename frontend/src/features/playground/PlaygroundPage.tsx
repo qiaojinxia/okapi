@@ -335,7 +335,7 @@ function Workspace({ userId, group }: { userId: number | undefined; group: strin
                           setDraft(starter)
                           document.getElementById(ids.input)?.focus()
                         }}
-                        className="w-full rounded-xl border border-border/80 bg-background/60 px-3.5 py-2.5 text-left text-[13px] text-foreground/85 outline-none transition-colors hover:border-foreground/15 hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-primary/35"
+                        className="w-full rounded-xl border border-border/80 bg-background/60 px-3.5 py-2.5 text-left text-[13px] text-foreground/85 outline-none transition-[color,background-color,border-color] hover:border-foreground/15 hover:bg-muted/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
                       >
                         {starter}
                       </button>
@@ -363,7 +363,7 @@ function Workspace({ userId, group }: { userId: number | undefined; group: strin
             type="button"
             onClick={toBottom}
             aria-label={t('portal:playgroundJumpLatest')}
-            className="absolute bottom-28 left-1/2 inline-flex h-8 -translate-x-1/2 items-center gap-1 rounded-full border border-border bg-card px-3 text-xs text-muted-foreground shadow-popover outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary/35"
+            className="absolute bottom-28 left-1/2 inline-flex h-8 -translate-x-1/2 items-center gap-1 rounded-full border border-border bg-card px-3 text-xs text-muted-foreground shadow-popover outline-none transition-[color,background-color,border-color] hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
           >
             <ArrowDown aria-hidden className="h-3.5 w-3.5" />
             {t('portal:playgroundJumpLatest')}
@@ -503,7 +503,7 @@ function Workspace({ userId, group }: { userId: number | undefined; group: strin
                   event.preventDefault()
                   setToolsOpen((open) => !open)
                 }}
-                className="flex cursor-pointer list-none items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-primary/35 [&::-webkit-details-marker]:hidden"
+                className="flex cursor-pointer list-none items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 [&::-webkit-details-marker]:hidden"
               >
                 <ChevronRight aria-hidden className="h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform group-open:rotate-90" />
                 <Wrench aria-hidden className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />

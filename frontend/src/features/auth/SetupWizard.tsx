@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import { CopyButton } from '@/components/ui/copy-button'
 import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
+import { PasswordInput } from '@/components/ui/password-input'
 import { AuthLayout } from '@/features/auth/AuthLayout'
 import { apiFetch, setKey } from '@/lib/api'
 import { describeError } from '@/lib/i18n'
@@ -114,7 +115,7 @@ export function SetupWizard() {
               />
             </Field>
             <Field label={t('setup:token')} htmlFor="setup-token">
-              <Input id="setup-token" type="password" autoComplete="off" value={setupToken} onChange={(e) => setSetupToken(e.target.value)} />
+              <PasswordInput id="setup-token" autoComplete="off" value={setupToken} onChange={(e) => setSetupToken(e.target.value)} />
             </Field>
             {error && <Alert tone="destructive">{error}</Alert>}
             <Button type="submit" size="lg" loading={busy}>

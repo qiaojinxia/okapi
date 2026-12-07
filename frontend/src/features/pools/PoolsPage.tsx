@@ -107,7 +107,7 @@ export function PoolsPage() {
                       <button
                         type="button"
                         onClick={() => setDrawer({ pool: p })}
-                        className="cursor-pointer rounded-sm text-left font-mono text-xs font-medium outline-none transition-colors hover:text-primary hover:underline hover:underline-offset-4 focus-visible:ring-2 focus-visible:ring-primary/40"
+                        className="cursor-pointer rounded-sm text-left font-mono text-xs font-medium outline-none transition-[color,background-color,border-color] hover:text-primary hover:underline hover:underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
                       >
                         {p.pool_code}
                       </button>

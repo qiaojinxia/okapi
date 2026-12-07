@@ -2,7 +2,7 @@ import { cn } from '@/lib/utils'
 
 /// 所有文本类控件共用的外观：边框 + 轻内阴影，悬停加深边框，聚焦以原生 outline 0ms 锐利落位。
 export const inputClass =
-  'rounded-lg border border-input bg-card text-base shadow-inset outline-none transition-[border-color,background-color] duration-150 placeholder:text-muted-foreground/65 hover:border-muted-foreground/80 focus-visible:border-primary focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-primary/45 aria-invalid:border-destructive/75 aria-invalid:focus-visible:border-destructive aria-invalid:focus-visible:outline-destructive/45 disabled:cursor-not-allowed disabled:opacity-60 read-only:bg-muted/40 md:text-sm'
+  'rounded-lg border border-input bg-card text-base shadow-inset outline-none transition-[border-color,background-color] duration-150 placeholder:text-muted-foreground/65 hover:border-muted-foreground/55 focus-visible:border-primary focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-primary/45 aria-invalid:border-destructive/75 aria-invalid:focus-visible:border-destructive aria-invalid:focus-visible:outline-destructive/45 disabled:cursor-not-allowed disabled:opacity-60 read-only:bg-muted/40 md:text-sm'
 
 export interface InputProps
   extends Omit<React.InputHTMLAttributes<HTMLInputElement>, 'size'> {

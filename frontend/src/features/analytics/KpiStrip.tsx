@@ -117,14 +117,14 @@ function MetricCell({
       aria-pressed={onClick ? active : undefined}
       onClick={onClick}
       className={cn(
-        'group/kpi relative flex min-w-0 flex-col bg-card px-4 py-3.5 text-left transition-colors outline-none',
+        'group/kpi relative flex min-w-0 flex-col bg-card px-4 pt-3.5 pb-4 text-left transition-[background-color] outline-none',
         // 使用不透明 color-mix 混色，避免半透明底色透出外层 gap-px 的 bg-border 分隔底色而发灰发脏
         onClick &&
           !active &&
-          'cursor-pointer hover:bg-[color-mix(in_oklch,var(--muted)_42%,var(--card))] focus-visible:z-10 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/35',
+          'cursor-pointer hover:bg-[color-mix(in_oklch,var(--muted)_42%,var(--card))] focus-visible:z-10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary/70',
         onClick &&
           active &&
-          'cursor-pointer focus-visible:z-10 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/35',
+          'cursor-pointer focus-visible:z-10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary/70',
         active &&
           'bg-[color-mix(in_oklch,var(--primary)_4%,var(--card))] after:pointer-events-none after:absolute after:inset-x-4 after:bottom-0 after:h-[2px] after:rounded-full after:bg-primary/55 dark:bg-[color-mix(in_oklch,var(--primary)_9%,var(--card))]',
       )}
@@ -334,7 +334,16 @@ export function KpiStrip({
           active={activeMetric === 'latency'}
           onClick={pick('latency')}
           label={t('analytics:kpiLatency')}
-          value={(cur.requests ?? 0) > 0 && cur.avg_latency_ms != null ? `${formatCount(cur.avg_latency_ms, locale)} ms` : '—'}
+          value={
+            (cur.requests ?? 0) > 0 && cur.avg_latency_ms != null ? (
+              <>
+                {formatCount(cur.avg_latency_ms, locale)}{' '}
+                <span className="text-xs font-normal text-muted-foreground/80">ms</span>
+              </>
+            ) : (
+              '—'
+            )
+          }
           sub={
             <span className="flex min-w-0 items-center gap-1.5">
               {(cur.requests ?? 0) > 0 && (prev.requests ?? 0) > 0 && cur.avg_latency_ms != null && (

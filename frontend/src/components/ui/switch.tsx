@@ -57,7 +57,7 @@ export function Switch({
           onChange={(e) => onChange(e.target.checked)}
           className="peer absolute inset-0 z-10 cursor-inherit appearance-none opacity-0"
         />
-        <span className="h-5 w-9 rounded-full bg-input shadow-switch-track transition-[background-color] peer-checked:bg-primary peer-checked:shadow-switch-track-checked peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-primary/70" />
+        <span className="h-5 w-9 rounded-full bg-switch-track shadow-switch-track transition-[background-color] peer-checked:bg-primary peer-checked:shadow-switch-track-checked peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-primary/70" />
         <span className="pointer-events-none absolute top-0.5 left-0.5 h-4 w-4 rounded-full bg-card shadow-switch-thumb transition-transform peer-checked:translate-x-4" />
       </span>
     </label>

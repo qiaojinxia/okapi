@@ -61,7 +61,7 @@ export function StatBar({ applied }: { applied: Draft }) {
               {s.rate_source === 'redis' ? t('admin:logsRateLive') : t('admin:logsRateWindow')}
             </Badge>
           )}
-          <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)} className="flex cursor-pointer items-center gap-1 rounded text-xs text-primary outline-none transition-colors hover:text-primary/80 focus-visible:ring-2 focus-visible:ring-primary/40">
+          <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)} className="flex cursor-pointer items-center gap-1 rounded text-xs text-primary outline-none transition-[color,background-color,border-color] hover:text-primary/80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">
             {t('logs:moreMetrics')}<ChevronDown aria-hidden className={`h-3.5 w-3.5 transition-transform ${expanded ? 'rotate-180' : ''}`} />
           </button>
         </div>

@@ -59,7 +59,7 @@ export function RecentLoginsCard({ preview = false, active = true }: { preview?:
       role="region"
       aria-label={t('portal:loginsTitle')}
       tabIndex={0}
-      className="min-w-0 scroll-mt-24 outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+      className="min-w-0 scroll-mt-24 outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
     >
       <CardHeader className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 border-b border-border/60 pb-3.5">
         <CardTitle className="flex items-center gap-2">

@@ -276,7 +276,7 @@ export function LoginForm() {
       title={heading[0]}
       subtitle={heading[1]}
       footer={
-        <Link to="/pricing" className="inline-flex min-h-8 items-center rounded-sm underline-offset-4 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
+        <Link to="/pricing" className="inline-flex min-h-8 items-center rounded-sm underline-offset-4 hover:text-foreground hover:underline outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">
           {t('pricing:title')}
         </Link>
       }
@@ -520,7 +520,7 @@ export function LoginForm() {
         <div data-slot="auth-help" className="flex items-center justify-between gap-4 text-xs text-muted-foreground">
           <button
             type="button"
-            className="min-h-8 min-w-0 rounded-sm text-left leading-5 underline-offset-4 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+            className="min-h-8 min-w-0 rounded-sm text-left leading-5 underline-offset-4 hover:text-foreground hover:underline outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
             onClick={() => switchTab(tab === 'register' ? 'password' : 'register')}
           >
             {t(tab === 'register' ? 'auth:switchToLogin' : 'auth:switchToRegister')}
@@ -529,7 +529,7 @@ export function LoginForm() {
             <Link
               to="/forgot-password"
               search={{ email: form.email.trim() || undefined }}
-              className="inline-flex min-h-8 shrink-0 items-center rounded-sm leading-5 underline-offset-4 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+              className="inline-flex min-h-8 shrink-0 items-center rounded-sm leading-5 underline-offset-4 hover:text-foreground hover:underline outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
             >
               {t('auth:forgotPassword')}
             </Link>

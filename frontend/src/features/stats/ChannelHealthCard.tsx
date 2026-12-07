@@ -63,7 +63,7 @@ export function ChannelHealthCard({ days }: { days: number }) {
                       // id=0 不是渠道：请求在选到渠道之前就失败了（没有可用渠道、客户端提前断开…）。
                       // 日志页的渠道筛选只收正整数，链过去会变成"全部渠道"，所以这里只给说明不给链接
                       <Tooltip content={t('admin:statUnassignedHint')}>
-                        <span tabIndex={0} className="cursor-help rounded underline decoration-dotted outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
+                        <span tabIndex={0} className="cursor-help rounded underline decoration-dotted outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">
                           {t('admin:dashboardUnassignedChannel')}
                         </span>
                       </Tooltip>

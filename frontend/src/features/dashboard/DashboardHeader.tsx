@@ -44,7 +44,7 @@ export function DashboardHeader({ title, days, range, calendar, today, refreshin
         options={[1, 7, 30].map((value) => ({ value: String(value), label: value === 1 ? t('admin:kpiToday') : t('admin:lastDays', { days: value }) }))}
         between={
           <Tooltip content={t('admin:dashboardPeriodHint')}>
-            <button type="button" aria-label={t('admin:dashboardScope')} className="flex size-9 items-center justify-center rounded-lg text-muted-foreground outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-primary/40"><CircleHelp className="h-4 w-4" /></button>
+            <button type="button" aria-label={t('admin:dashboardScope')} className="flex size-9 items-center justify-center rounded-lg text-muted-foreground outline-none hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"><CircleHelp className="h-4 w-4" /></button>
           </Tooltip>
         }
         custom={today && <DateRangePicker today={today} value={range} onApply={onRange} onClear={() => onPeriod(7)} align="end" />}

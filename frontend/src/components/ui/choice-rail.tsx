@@ -38,11 +38,11 @@ export function ChoiceRail({ container, children, label, id, className }: {
   }
   const name = label ?? t('common:options')
   return <div ref={root} id={id} className={cn('inline-flex min-w-0 max-w-full items-stretch gap-1', className)}>
-    {scroll.overflow && <button type="button" aria-label={t('common:previousOptions', { name })} aria-controls={container.current?.id || undefined} disabled={!scroll.back} onClick={() => move(-1)} className="flex w-7 shrink-0 items-center justify-center rounded-md border border-border bg-card text-muted-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-primary/40 disabled:opacity-35">
+    {scroll.overflow && <button type="button" aria-label={t('common:previousOptions', { name })} aria-controls={container.current?.id || undefined} disabled={!scroll.back} onClick={() => move(-1)} className="flex w-7 shrink-0 items-center justify-center rounded-md border border-border bg-card text-muted-foreground outline-none hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 disabled:opacity-35">
       <ChevronLeft aria-hidden className="h-4 w-4" />
     </button>}
     {children}
-    {scroll.overflow && <button type="button" aria-label={t('common:nextOptions', { name })} aria-controls={container.current?.id || undefined} disabled={!scroll.forward} onClick={() => move(1)} className="flex w-7 shrink-0 items-center justify-center rounded-md border border-border bg-card text-muted-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-primary/40 disabled:opacity-35">
+    {scroll.overflow && <button type="button" aria-label={t('common:nextOptions', { name })} aria-controls={container.current?.id || undefined} disabled={!scroll.forward} onClick={() => move(1)} className="flex w-7 shrink-0 items-center justify-center rounded-md border border-border bg-card text-muted-foreground outline-none hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 disabled:opacity-35">
       <ChevronRight aria-hidden className="h-4 w-4" />
     </button>}
   </div>

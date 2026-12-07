@@ -85,7 +85,7 @@ function verdictStyle(verdict: OverallVerdict): {
 }
 
 export function VerdictBanner({ report }: { report: VerifyReport }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const style = verdictStyle(report.verdict)
   const Icon = style.Icon
   return (
@@ -101,13 +101,13 @@ export function VerdictBanner({ report }: { report: VerifyReport }) {
             <h3 className="text-sm font-semibold">
               {t(`admin:channelVerifyVerdict_${report.verdict}`)}
             </h3>
-            <Badge variant={style.badge} dot>
+            <Badge variant={style.badge} dot={report.verdict !== 'verified'}>
               {t(`admin:channelVerifyVerdictTag_${report.verdict}`)}
             </Badge>
           </div>
         </div>
         <span className="font-mono text-xs text-muted-foreground tabular-nums">
-          {t('admin:channelTryTotal', { ms: report.elapsed_ms })}
+          {t('admin:channelTryTotal', { ms: report.elapsed_ms.toLocaleString(i18n.language) })}
         </span>
       </div>
       {report.warnings.length > 0 && (
@@ -136,7 +136,7 @@ export function VerdictBanner({ report }: { report: VerifyReport }) {
 }
 
 export function ProtocolCard({ protocol }: { protocol: ProtocolCheckResult }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   return (
     <section
       data-slot="verify-protocol-card"
@@ -157,7 +157,7 @@ export function ProtocolCard({ protocol }: { protocol: ProtocolCheckResult }) {
             <span className="min-w-0 truncate text-xs font-medium text-muted-foreground">
               {t('admin:channelVerifyModelName')}
             </span>
-            <Badge variant={statusVariant(protocol.model_name.status)} dot className="shrink-0">
+            <Badge variant={statusVariant(protocol.model_name.status)} dot={protocol.model_name.status !== 'pass'} className="shrink-0">
               {t(`admin:channelVerifyStatus_${protocol.model_name.status}`)}
             </Badge>
           </div>
@@ -180,7 +180,7 @@ export function ProtocolCard({ protocol }: { protocol: ProtocolCheckResult }) {
             <span className="min-w-0 truncate text-xs font-medium text-muted-foreground">
               {t('admin:channelVerifyToolCall')}
             </span>
-            <Badge variant={statusVariant(protocol.tool_call.status)} dot className="shrink-0">
+            <Badge variant={statusVariant(protocol.tool_call.status)} dot={protocol.tool_call.status !== 'pass'} className="shrink-0">
               {t(`admin:channelVerifyStatus_${protocol.tool_call.status}`)}
             </Badge>
           </div>
@@ -190,7 +190,7 @@ export function ProtocolCard({ protocol }: { protocol: ProtocolCheckResult }) {
           <div className="text-[11px] leading-relaxed text-muted-foreground tabular-nums break-words [overflow-wrap:anywhere]">
             {protocol.tool_call.detail
               ? protocol.tool_call.detail
-              : t('admin:channelVerifyToolCallOk', { ms: protocol.tool_call.latency_ms })}
+              : t('admin:channelVerifyToolCallOk', { ms: protocol.tool_call.latency_ms.toLocaleString(i18n.language) })}
           </div>
         </div>
 
@@ -203,7 +203,7 @@ export function ProtocolCard({ protocol }: { protocol: ProtocolCheckResult }) {
             <span className="min-w-0 truncate text-xs font-medium text-muted-foreground">
               {t('admin:channelVerifySignature')}
             </span>
-            <Badge variant={statusVariant(protocol.signature.status)} dot className="shrink-0">
+            <Badge variant={statusVariant(protocol.signature.status)} dot={protocol.signature.status !== 'pass'} className="shrink-0">
               {t(`admin:channelVerifyStatus_${protocol.signature.status}`)}
             </Badge>
           </div>
@@ -221,7 +221,7 @@ export function ProtocolCard({ protocol }: { protocol: ProtocolCheckResult }) {
             {protocol.signature.detail
               ? protocol.signature.detail
               : protocol.signature.latency_ms > 0
-                ? `${protocol.signature.latency_ms} ms`
+                ? `${protocol.signature.latency_ms.toLocaleString(i18n.language)} ms`
                 : '—'}
           </div>
         </div>

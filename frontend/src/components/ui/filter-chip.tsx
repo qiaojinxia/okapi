@@ -21,7 +21,7 @@ export function FilterChip({ label, value, removeLabel, onRemove, className }: {
       <button
         type="button"
         aria-label={removeLabel}
-        className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full outline-none hover:bg-primary/15 focus-visible:ring-2 focus-visible:ring-primary/40"
+        className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full outline-none hover:bg-primary/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
         onClick={onRemove}
       >
         <X aria-hidden className="h-3 w-3" />

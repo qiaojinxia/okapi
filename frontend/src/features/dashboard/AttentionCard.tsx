@@ -69,7 +69,7 @@ export function HealthSummary() {
   const health = useDashboardHealth()
   const h = health.isError ? undefined : health.data
   const frame = (children: React.ReactNode) => <span role="region" aria-label={t('admin:dashboardSystemHealth')} className="inline-flex">{children}</span>
-  if (health.isError) return frame(<a href="#dashboard-attention" className="rounded text-warning underline underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-primary/40">{t('admin:dashboardSystemUnavailable')}</a>)
+  if (health.isError) return frame(<a href="#dashboard-attention" className="rounded text-warning underline underline-offset-2 outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">{t('admin:dashboardSystemUnavailable')}</a>)
   if (!h) return frame(<span role="status">{t('admin:dashboardChecking')}</span>)
   const parts: { name: string; state: 'ok' | 'down' | 'off' }[] = [
     { name: 'PG', state: h.postgres ? 'ok' : 'down' },
@@ -119,7 +119,7 @@ export function HealthSummary() {
     </div>
   )
   return frame(<Tooltip content={detailCard}>
-    <span tabIndex={0} className={cn('rounded outline-none focus-visible:ring-2 focus-visible:ring-primary/40', down.length > 0 && 'font-medium text-destructive')}>
+    <span tabIndex={0} className={cn('rounded outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70', down.length > 0 && 'font-medium text-destructive')}>
       {down.length > 0 ? t('admin:dashboardServicesDown', { names: down.map((part) => part.name).join(' / ') }) : t('admin:dashboardServicesOk', { ok: enabled.length, total: enabled.length })}
       <span className="sr-only"> ({detail})</span>
     </span>
@@ -342,13 +342,13 @@ export function AttentionStrip({ days }: { days: number }) {
   const visible = expanded ? items : items.slice(0, 4)
 
   return <section id="dashboard-attention" tabIndex={-1} aria-label={t('admin:dashboardPriorityActions')}
-    className="min-w-0 scroll-mt-20 overflow-hidden rounded-xl border border-border bg-card shadow-card outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
+    className="min-w-0 scroll-mt-20 overflow-hidden rounded-xl border border-border bg-card shadow-card outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">
     {items.length > 0 && <div id={listId} className="flex flex-wrap gap-px bg-border">
       {visible.map((item) => {
         const critical = item.tone === 'destructive'
         return <Link key={item.key} to={item.to} search={item.search} aria-label={item.text}
           className={cn(
-            'group relative flex min-h-11 min-w-0 flex-1 basis-[22.5rem] items-center gap-3 bg-card px-4 py-2.5 text-[13px] outline-none transition-colors hover:bg-muted/45 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40',
+            'group relative flex min-h-11 min-w-0 flex-1 basis-[22.5rem] items-center gap-3 bg-card px-4 py-2.5 text-[13px] outline-none transition-[color,background-color,border-color] hover:bg-muted/45 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary/70',
             critical && 'before:absolute before:top-2.5 before:bottom-2.5 before:left-1 before:w-[3px] before:rounded-full before:bg-destructive',
           )}>
           <span className={cn('shrink-0 rounded-[5px] px-2 py-0.5 text-xs font-semibold whitespace-nowrap ring-1 ring-inset', critical ? 'bg-destructive/10 text-destructive ring-destructive/20' : 'bg-warning/12 text-warning ring-warning/22')}>{critical ? t('admin:attnCritical') : t('admin:attnNotice')}</span>
@@ -358,7 +358,7 @@ export function AttentionStrip({ days }: { days: number }) {
       })}
     </div>}
     {items.length > 4 && <button type="button" aria-expanded={expanded} aria-controls={listId} onClick={() => setExpanded((value) => !value)}
-      className="flex min-h-9 w-full items-center justify-center gap-1 border-t border-border text-xs text-muted-foreground outline-none hover:bg-muted/50 hover:text-primary focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40">
+      className="flex min-h-9 w-full items-center justify-center gap-1 border-t border-border text-xs text-muted-foreground outline-none hover:bg-muted/50 hover:text-primary focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary/70">
       {expanded ? t('admin:dashboardShowLess') : t('admin:dashboardAllIssues', { count: items.length })}<ChevronRight aria-hidden size={12} className={cn('transition-transform', expanded ? '-rotate-90' : 'rotate-90')} />
     </button>}
     {incomplete && <div role="alert" className={cn('flex min-w-0 items-center gap-2 px-3.5 py-2 text-[13px] text-muted-foreground', items.length > 0 && 'border-t border-border')}>

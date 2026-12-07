@@ -1,9 +1,11 @@
+import { useId } from 'react'
 import { useTranslation } from 'react-i18next'
 import { cn } from '@/lib/utils'
 
-/// 品牌标：主色圆角方块 + 三道斜纹（okapi 后腿的条纹）。
-/// 纯 SVG 内联、颜色走令牌：暗色下自动跟主色一起变亮，不需要两套图片。
+/// 品牌标：石板钴蓝圆角方块 + 三道斜纹（okapi 后腿的条纹）。
+/// 纯 SVG 内联、颜色走主色令牌：暗色下自动跟主色一起变亮，不引入跨色相紫色，也不需要两套图片。
 export function BrandMark({ className }: { className?: string }) {
+  const gradId = useId()
   return (
     <svg
       viewBox="0 0 32 32"
@@ -12,12 +14,12 @@ export function BrandMark({ className }: { className?: string }) {
       fill="none"
     >
       <defs>
-        <linearGradient id="okapi-brand" x1="0" y1="0" x2="1" y2="1">
+        <linearGradient id={gradId} x1="0" y1="0" x2="1" y2="1">
           <stop offset="0%" stopColor="var(--color-primary)" />
-          <stop offset="100%" stopColor="var(--color-chart-4)" />
+          <stop offset="100%" stopColor="color-mix(in oklch, var(--color-primary) 78%, var(--color-foreground))" />
         </linearGradient>
       </defs>
-      <rect width="32" height="32" rx="9" fill="url(#okapi-brand)" />
+      <rect width="32" height="32" rx="9" fill={`url(#${gradId})`} />
       <path
         d="M8 22 L20 8 M12 25 L24 11 M17 26 L26 16"
         stroke="var(--color-primary-foreground)"

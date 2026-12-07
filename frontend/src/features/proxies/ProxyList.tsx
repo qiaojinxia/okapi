@@ -151,7 +151,7 @@ export function ProxyList() {
                         <button
                           type="button"
                           onClick={() => setDrawer({ proxy: p })}
-                          className="cursor-pointer truncate rounded-sm text-left font-medium outline-none transition-colors hover:text-primary hover:underline hover:underline-offset-4 focus-visible:ring-2 focus-visible:ring-primary/40"
+                          className="cursor-pointer truncate rounded-sm text-left font-medium outline-none transition-[color,background-color,border-color] hover:text-primary hover:underline hover:underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
                           title={p.name}
                         >
                           {p.name}

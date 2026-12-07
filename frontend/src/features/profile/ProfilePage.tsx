@@ -58,15 +58,15 @@ export function ProfilePage() {
           <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-primary/10 text-primary"><UserRound className="h-7 w-7" /></span>
           <div className="min-w-0 space-y-1.5">
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="min-w-0 break-all text-lg font-semibold">{profile.data?.username || (me.data ? t('common:userId', { id: me.data.user_id }) : '—')}</h2>
+              <h2 className="min-w-0 break-words [overflow-wrap:anywhere] text-lg font-semibold">{profile.data?.username || (me.data ? t('common:userId', { id: me.data.user_id }) : '—')}</h2>
               {me.data && <Badge>{roleLabel(me.data.role, t)}</Badge>}
             </div>
-            <p className="break-all text-sm text-muted-foreground">{me.data?.group} · {t('profile:balance')}: {me.data ? formatMoney(me.data.balance_micro, i18n.language) : '—'}</p>
+            <p className="break-words [overflow-wrap:anywhere] text-sm text-muted-foreground">{me.data?.group} · {t('profile:balance')}: {me.data ? formatMoney(me.data.balance_micro, i18n.language) : '—'}</p>
           </div>
         </div>
         <div className="flex flex-wrap gap-2 text-sm">
-          <Link to="/portal/keys" className="inline-flex h-11 items-center gap-2 rounded-lg border border-border bg-card px-3.5 font-medium shadow-xs transition-colors hover:bg-accent/60 focus-visible:outline-2 focus-visible:outline-primary md:h-9"><KeyRound className="h-4 w-4 text-muted-foreground" />{t('portal:keys')}<ArrowUpRight className="h-3.5 w-3.5 text-muted-foreground" /></Link>
-          <Link to="/portal/security" className="inline-flex h-11 items-center gap-2 rounded-lg border border-border bg-card px-3.5 font-medium shadow-xs transition-colors hover:bg-accent/60 focus-visible:outline-2 focus-visible:outline-primary md:h-9"><ShieldCheck className="h-4 w-4 text-muted-foreground" />{t('security:nav')}</Link>
+          <Link to="/portal/keys" className="inline-flex h-11 items-center gap-2 rounded-lg border border-border bg-card px-3.5 font-medium shadow-xs transition-[background-color] hover:bg-accent/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 md:h-9"><KeyRound className="h-4 w-4 text-muted-foreground" />{t('portal:keys')}<ArrowUpRight className="h-3.5 w-3.5 text-muted-foreground" /></Link>
+          <Link to="/portal/security" className="inline-flex h-11 items-center gap-2 rounded-lg border border-border bg-card px-3.5 font-medium shadow-xs transition-[background-color] hover:bg-accent/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 md:h-9"><ShieldCheck className="h-4 w-4 text-muted-foreground" />{t('security:nav')}</Link>
         </div>
       </section>
       <Tabs id="profile-tabs" variant="underline" ariaLabel={t('profile:sections')} active={tab}

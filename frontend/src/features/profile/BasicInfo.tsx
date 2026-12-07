@@ -100,10 +100,10 @@ function ProfileForm({ profile }: { profile: AccountProfile }) {
       </CardHeader>
       <CardContent className="space-y-5 pt-5">
         <dl className="divide-y divide-border/60 text-sm">
-          <div className="pb-3.5"><dt className="text-xs text-muted-foreground">{t('auth:email')}</dt><dd className="mt-1 break-all font-medium">{profile.email || '—'}</dd></div>
+          <div className="pb-3.5"><dt className="text-xs text-muted-foreground">{t('auth:email')}</dt><dd className="mt-1 break-words [overflow-wrap:anywhere] font-medium">{profile.email || '—'}</dd></div>
           <div className="pt-3.5"><dt className="text-xs text-muted-foreground">{t('profile:joined')}</dt><dd className="mt-1 tabular-nums">{new Date(profile.created_at).toLocaleDateString(i18n.language)}</dd></div>
         </dl>
-        <Link to="/portal/security" className="inline-flex h-11 items-center gap-2 rounded-lg border border-border bg-card px-3.5 text-sm font-medium shadow-xs transition-colors hover:bg-accent/60 focus-visible:outline-2 focus-visible:outline-primary md:h-9"><ShieldCheck className="h-4 w-4 text-muted-foreground" />{t('security:nav')}</Link>
+        <Link to="/portal/security" className="inline-flex h-11 items-center gap-2 rounded-lg border border-border bg-card px-3.5 text-sm font-medium shadow-xs transition-[background-color] hover:bg-accent/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 md:h-9"><ShieldCheck className="h-4 w-4 text-muted-foreground" />{t('security:nav')}</Link>
       </CardContent>
     </Card>
   </div>

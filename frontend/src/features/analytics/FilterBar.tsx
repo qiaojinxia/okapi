@@ -139,7 +139,7 @@ export function FilterBar({ search, scope, trailing }: {
                 {chips.length > 1 && (
                   <button
                     type="button"
-                    className="min-h-7 cursor-pointer rounded px-2 text-xs text-muted-foreground underline-offset-2 outline-none transition-colors hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-primary/40"
+                    className="min-h-7 cursor-pointer rounded px-2 text-xs text-muted-foreground underline-offset-2 outline-none transition-[color,background-color,border-color] hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
                     onClick={() =>
                       apply({ user_id: undefined, api_key_id: undefined, channel_id: undefined, model: undefined, group: undefined })
                     }

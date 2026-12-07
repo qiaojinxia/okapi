@@ -142,7 +142,7 @@ function SnippetBlock({ snippet }: { snippet: Snippet }) {
         </span>
         <CopyButton value={snippet.code} label={t('catalog:copyExample')} size="xs" />
       </div>
-      <pre tabIndex={0} className="max-h-72 min-w-0 overflow-auto bg-muted/15 p-3 text-xs leading-5 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40">
+      <pre tabIndex={0} className="max-h-72 min-w-0 overflow-auto bg-muted/15 p-3 text-xs leading-5 outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary/70">
         <code>{snippet.code}</code>
       </pre>
     </div>

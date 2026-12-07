@@ -43,7 +43,7 @@ export function StatisticsStatus({ query }: { query: UseQueryResult<TrendResp> }
     </div>
   )
   return <Tooltip content={detailCard}>
-    <button type="button" aria-label={label} className={cn('inline-flex min-h-11 items-center gap-1 rounded text-xs outline-none focus-visible:ring-2 focus-visible:ring-primary/40 sm:min-h-7', query.isError || delayed ? 'text-warning' : 'text-muted-foreground')}>
+    <button type="button" aria-label={label} className={cn('inline-flex min-h-11 items-center gap-1 rounded text-xs outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 sm:min-h-7', query.isError || delayed ? 'text-warning' : 'text-muted-foreground')}>
       <Icon aria-hidden className={cn('h-3 w-3 shrink-0', query.isFetching && !delayed && !query.isError && 'animate-spin motion-reduce:animate-none')} />
       {label}
     </button>

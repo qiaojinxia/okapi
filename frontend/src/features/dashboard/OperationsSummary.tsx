@@ -99,7 +99,7 @@ export function OperationsSummary({ days, range }: { days: number; range?: DateR
     return <div key={label} className="group relative flex min-w-0 flex-col gap-0.5 border-r border-border/60 px-3.5 py-2.5 has-[a]:hover:bg-muted/40">
       <dt className="text-xs text-muted-foreground">{label}</dt>
       <dd className={cn('text-[17px] leading-6 font-semibold tabular-nums', rate?.tone === 'warn' && 'text-warning', rate?.tone === 'bad' && 'text-destructive')}>
-        {measure ? <Tooltip content={hint ?? ''}><Link to="/admin/stats" search={{ ...search, measure }} aria-label={t('admin:dashboardOpenMetric', { label: name ?? label, value: shown })} className="outline-none transition-colors after:absolute after:inset-0 hover:text-primary focus-visible:after:rounded focus-visible:after:ring-2 focus-visible:after:ring-primary/40">
+        {measure ? <Tooltip content={hint ?? ''}><Link to="/admin/stats" search={{ ...search, measure }} aria-label={t('admin:dashboardOpenMetric', { label: name ?? label, value: shown })} className="outline-none transition-[color,background-color] after:absolute after:inset-0 hover:text-primary focus-visible:after:rounded focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-primary/70">
           {content}
         </Link></Tooltip> : content}
       </dd>
@@ -114,7 +114,7 @@ export function OperationsSummary({ days, range }: { days: number; range?: DateR
       <StatisticsStatus query={query} />
       <div className="ml-auto flex items-center gap-x-3">
         <Tooltip content={partialCost && !costExpanded ? t('admin:dashboardPartialCost') : ''}>
-          <button type="button" aria-expanded={costExpanded} aria-controls={costPanelId} onClick={() => setCostExpanded((expanded) => !expanded)} className="inline-flex min-h-11 items-center gap-1.5 rounded px-1 text-xs text-muted-foreground outline-none hover:bg-muted/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary/40 sm:min-h-7">
+          <button type="button" aria-expanded={costExpanded} aria-controls={costPanelId} onClick={() => setCostExpanded((expanded) => !expanded)} className="inline-flex min-h-11 items-center gap-1.5 rounded px-1 text-xs text-muted-foreground outline-none hover:bg-muted/60 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 sm:min-h-7">
             {partialCost && <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-warning" />}
             {t('admin:dashboardCostDetails')}
             <ChevronDown aria-hidden size={13} className={cn('transition-transform motion-reduce:transition-none', costExpanded && 'rotate-180')} />
@@ -135,7 +135,7 @@ export function OperationsSummary({ days, range }: { days: number; range?: DateR
           {costMetrics.map(renderMetric)}
         </dl>
         {partialCost && <Tooltip content={t('admin:dashboardPartialCost')}>
-          <button type="button" className="mx-3 mb-2 inline-flex min-h-11 items-center gap-1 rounded px-1 text-xs text-warning outline-none focus-visible:ring-2 focus-visible:ring-primary/40 sm:min-h-7">
+          <button type="button" className="mx-3 mb-2 inline-flex min-h-11 items-center gap-1 rounded px-1 text-xs text-warning outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 sm:min-h-7">
             <CircleHelp aria-hidden size={13} />{t('admin:dashboardPartialCostShort')}
           </button>
         </Tooltip>}

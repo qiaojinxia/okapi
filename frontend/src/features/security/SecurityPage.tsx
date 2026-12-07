@@ -9,6 +9,7 @@ import { CopyButton } from '@/components/ui/copy-button'
 import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { PageHeader } from '@/components/ui/page'
+import { PasswordInput } from '@/components/ui/password-input'
 import { ActiveSessionsCard } from './ActiveSessionsCard'
 import { RecentLoginsCard } from './RecentLoginsCard'
 import { toast } from '@/components/ui/toast'
@@ -102,7 +103,7 @@ export function SecurityPage() {
           role="region"
           aria-label={t('security:title')}
           tabIndex={0}
-          className="min-w-0 outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+          className="min-w-0 outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
         >
           <CardHeader className="border-b border-border/60 pb-4">
             <CardTitle className="flex items-center gap-2">
@@ -114,10 +115,9 @@ export function SecurityPage() {
           <CardContent className="flex flex-col gap-5 pt-5">
             <form className="max-w-md" onSubmit={(event) => event.preventDefault()}>
               <Field label={t('auth:password')} htmlFor="totp-password">
-                <Input
+                <PasswordInput
                   id="totp-password"
                   name="password"
-                  type="password"
                   autoComplete="current-password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}

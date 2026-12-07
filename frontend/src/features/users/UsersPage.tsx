@@ -139,7 +139,7 @@ export function UsersPage() {
                   <button
                     type="button"
                     onClick={() => setSelected(u.id)}
-                    className="block max-w-full cursor-pointer truncate rounded-sm text-left outline-none transition-colors hover:text-primary hover:underline hover:underline-offset-4 focus-visible:ring-2 focus-visible:ring-primary/40"
+                    className="block max-w-full cursor-pointer truncate rounded-sm text-left outline-none transition-[color,background-color,border-color] hover:text-primary hover:underline hover:underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
                     title={u.username}
                   >
                     {u.username}

@@ -26,7 +26,7 @@ import { apiFetch } from '@/lib/api'
 import { describeError } from '@/lib/i18n'
 
 function TraceView({ title, trace }: { title: string; trace: DecisionTrace }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const eff = trace.effective_policy
   const affinityKey =
     eff.affinity_mode === 'strict' || eff.affinity_mode === 'off'
@@ -116,7 +116,7 @@ function TraceView({ title, trace }: { title: string; trace: DecisionTrace }) {
                       {c.error_rate_milli !== undefined && c.error_rate_milli > 0
                         ? ` ${(c.error_rate_milli / 10).toFixed(1)}%`
                         : ''}
-                      {c.latency_ms !== undefined ? ` · ${c.latency_ms}ms` : ''}
+                      {c.latency_ms !== undefined ? ` · ${c.latency_ms.toLocaleString(i18n.language)} ms` : ''}
                     </Badge>
                   )}
                 </div>

@@ -98,7 +98,7 @@ export function KeyUsageSeries({ keyId, name }: { keyId: number; name: string })
                 aria-pressed={selected}
                 onClick={() => setMetric(key)}
                 className={cn(
-                  'min-w-0 rounded-lg border px-3 py-2 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-primary/40',
+                  'min-w-0 rounded-lg border px-3 py-2 text-left outline-none transition-[color,background-color,border-color] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70',
                   selected ? 'border-primary/40 bg-primary/5' : 'border-border bg-background hover:border-muted-foreground/40 hover:bg-muted/40',
                 )}
               >

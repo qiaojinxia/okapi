@@ -214,27 +214,31 @@ export function PortalOverviewPage() {
       <GettingStartedCard />
       <CheckinBanner />
       <section aria-label={t('portal:dashboardFilters')} className="flex min-w-0 flex-col gap-2 md:flex-row md:items-start md:justify-between md:gap-3">
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-1.5 md:gap-x-3 md:gap-y-2">
-          <UsageScope {...usageScope} onChange={(value) => {
-            usageScope.setScope(value)
-            void navigate({ search: (prev) => ({ ...prev, scope: value }) })
-          }} />
-          <DateFilterBar
-            ariaLabel={t('charts:period')}
-            value={range ? 0 : days}
-            onChange={(value) => void navigate({ search: (prev) => ({ ...prev, days: value, start_date: undefined, end_date: undefined }) })}
-            options={[1, 7, 30, 90].map((d) => ({ value: d, label: d === 1 ? t('charts:today') : t(`common:days_${d}`) }))}
-            custom={
-              <DateRangePicker
-                today={q.data?.window?.today ?? new Date().toISOString().slice(0, 10)}
-                value={range}
-                onApply={(value) => void navigate({ search: (prev) => ({ ...prev, start_date: value.start, end_date: value.end }) })}
-                onClear={() => void navigate({ search: (prev) => ({ ...prev, start_date: undefined, end_date: undefined }) })}
-              />
-            }
-          />
-          {win && <span data-slot="portal-calendar" className="text-[13px] tabular-nums text-muted-foreground/80">{win.start_date} — {win.end_date}{win.timezone ? ` · ${zoneLabel(win.timezone)}` : ''}</span>}
-          <LiveBadge live={live} scope={scope} />
+        <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1.5 md:gap-x-3">
+            <UsageScope {...usageScope} onChange={(value) => {
+              usageScope.setScope(value)
+              void navigate({ search: (prev) => ({ ...prev, scope: value }) })
+            }} />
+            <DateFilterBar
+              ariaLabel={t('charts:period')}
+              value={range ? 0 : days}
+              onChange={(value) => void navigate({ search: (prev) => ({ ...prev, days: value, start_date: undefined, end_date: undefined }) })}
+              options={[1, 7, 30, 90].map((d) => ({ value: d, label: d === 1 ? t('charts:today') : t(`common:days_${d}`) }))}
+              custom={
+                <DateRangePicker
+                  today={q.data?.window?.today ?? new Date().toISOString().slice(0, 10)}
+                  value={range}
+                  onApply={(value) => void navigate({ search: (prev) => ({ ...prev, start_date: value.start, end_date: value.end }) })}
+                  onClear={() => void navigate({ search: (prev) => ({ ...prev, start_date: undefined, end_date: undefined }) })}
+                />
+              }
+            />
+          </div>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] leading-5">
+            {win && <span data-slot="portal-calendar" className="tabular-nums text-muted-foreground/80">{win.start_date} — {win.end_date}{win.timezone ? ` · ${zoneLabel(win.timezone)}` : ''}</span>}
+            <LiveBadge live={live} scope={scope} />
+          </div>
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2">
           <Button variant="outline" loading={refreshing} onClick={() => void refresh()} className="h-9 rounded-lg px-3 text-sm">

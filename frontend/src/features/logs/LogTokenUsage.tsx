@@ -34,7 +34,7 @@ export function LogTokenUsage({ row, compact = false }: { row: Pick<LogRow, 'usa
   ) : hit ? t('logs:cacheHitHint', { n: number(read) })
     : read === 0 ? t('logs:cacheMissHint') : t('logs:cacheReadMissing', { state: missing })
   const writeHint = write === null ? t('logs:cacheWriteMissing', { state: missing }) : t('logs:cacheWriteHint', { n: number(write) })
-  const chip = 'inline-flex h-4 items-center gap-1 rounded border px-1 text-[11px] outline-none focus-visible:ring-2 focus-visible:ring-primary/40'
+  const chip = 'inline-flex h-4 items-center gap-1 rounded border px-1 text-[11px] outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70'
   const neutral = 'border-transparent bg-muted/60 text-muted-foreground'
   const unknown = 'border-dashed border-border bg-transparent text-muted-foreground'
 

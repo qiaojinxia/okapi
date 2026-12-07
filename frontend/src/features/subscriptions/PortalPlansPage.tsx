@@ -331,7 +331,7 @@ function CurrentSubscription({
                 to="/portal/models"
                 search={{ group: sub.group_code, available: true }}
                 title={t('portal:planGroupViewModels', { group: sub.group_code })}
-                className="inline-flex rounded-full outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                className="inline-flex rounded-full outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
               >
                 <Badge variant="info" className="hover:opacity-85">{t('portal:planWithGroup', { group: sub.group_code })}</Badge>
               </Link>
@@ -505,7 +505,7 @@ function PlanCard({
                 to="/portal/models"
                 search={{ group: plan.group_code, available: true }}
                 title={t('portal:planGroupViewModels', { group: plan.group_code })}
-                className="inline-flex rounded-full outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                className="inline-flex rounded-full outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
               >
                 <Badge variant="info" className="hover:opacity-85">
                   {t('portal:planWithGroup', { group: plan.group_code })}

@@ -149,7 +149,7 @@ function NoticeItem({ notice, unread, onOpen }: { notice: Notice; unread: boolea
   const Icon = open || !unread ? MailOpen : Mail
   return (
     <article data-slot="notice-item" data-unread={unread || undefined} className="letter transition-colors hover:border-foreground/15">
-      <button type="button" aria-expanded={open} className="flex w-full items-start gap-3 rounded-[inherit] p-3.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-primary/35"
+      <button type="button" aria-expanded={open} className="flex w-full items-start gap-3 rounded-[inherit] p-3.5 text-left outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary/70"
         onClick={() => {
           setOpen(!open)
           if (!open && unread) onOpen()
@@ -205,14 +205,14 @@ function NoticePopup({ pending, onRead }: { pending: Notice[]; onRead: (notice: 
               <p className="letter-muted text-xs tabular-nums">{time(notice.updated_at)}</p>
             </div>
             <span className="mt-0.5"><Stamp level={notice.level} /></span>
-            <Button size="icon" variant="ghost" className="letter-muted -mt-1 -mr-2 h-9 w-9 shrink-0 hover:bg-accent focus-visible:ring-primary/35" aria-label={t('common:close')} onClick={close}>
+            <Button size="icon" variant="ghost" className="letter-muted -mt-1 -mr-2 h-9 w-9 shrink-0 hover:bg-accent" aria-label={t('common:close')} onClick={close}>
               <X className="h-4 w-4" />
             </Button>
           </div>
           <p className="letter-lines min-h-0 overflow-y-auto overscroll-contain text-sm leading-6 text-foreground/90 whitespace-pre-line [overflow-wrap:anywhere]">{notice.body}</p>
           <div className="flex flex-wrap items-center justify-end gap-3 pt-1">
             {pending.length > 1 && <span className="letter-muted mr-auto text-xs">{t('common:noticeMorePending', { count: pending.length - 1 })}</span>}
-            <Button data-primary variant="ghost" className="letter-button min-h-10 px-4 text-sm font-medium focus-visible:ring-primary/35 sm:min-h-9" onClick={close}>{t('common:noticeGotIt')}</Button>
+            <Button data-primary variant="ghost" className="letter-button min-h-10 px-4 text-sm font-medium sm:min-h-9" onClick={close}>{t('common:noticeGotIt')}</Button>
           </div>
         </>
       )}

@@ -26,7 +26,7 @@ export function LiveStatus() {
   if (q.isError) return frame(<span role="alert" className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5 text-warning">
     <span aria-hidden className="size-[7px] shrink-0 rounded-full bg-warning" />
     {t('admin:dashboardLiveUnavailable', { reason: describeError(q.error) })}
-    <button type="button" onClick={() => void q.refetch()} className="rounded text-primary underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-primary/40">{t('common:retry')}</button>
+    <button type="button" onClick={() => void q.refetch()} className="rounded text-primary underline-offset-2 outline-none hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">{t('common:retry')}</button>
   </span>)
   const d = q.data
   if (!d) return frame(<span role="status" className="inline-flex items-center gap-1.5">
@@ -85,7 +85,7 @@ export function LiveStatus() {
     </div>
   )
   return frame(<Tooltip content={detailCard}>
-    <span tabIndex={0} className="inline-flex items-center gap-1.5 rounded outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
+    <span tabIndex={0} className="inline-flex items-center gap-1.5 rounded outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">
       <span aria-hidden className="size-[7px] shrink-0 rounded-full bg-success" />
       {hasRequests ? t('admin:dashboardLiveBusy', { n: formatCount(d.requests, locale), qps }) : t('admin:dashboardLiveIdle')}
     </span>

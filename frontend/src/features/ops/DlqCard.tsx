@@ -202,7 +202,7 @@ export function DlqCard() {
                   </Td>
                   <Td className="font-mono text-xs">{r.source}</Td>
                   {/* 错误原文不截断：判断"能不能重投"的唯一依据 */}
-                  <Td className="max-w-md text-xs whitespace-pre-wrap break-all">{r.error ?? '—'}</Td>
+                  <Td className="max-w-md text-xs whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{r.error ?? '—'}</Td>
                   <Td className="text-xs">{r.user_id === null ? '—' : `#${r.user_id}`}</Td>
                   <Td className="whitespace-nowrap font-mono text-xs">{r.model ?? '—'}</Td>
                   <Td className="whitespace-nowrap text-xs">

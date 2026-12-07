@@ -98,13 +98,13 @@ export function UserDrawer({ userId, onClose }: { userId: number; onClose: () =>
               {t('admin:usersRole')} {roleLabel(ov?.user.role ?? 1, t)}
             </Badge>
             {(ov?.groups ?? []).map((g) => (
-              <Link key={g.code} to="/admin/groups" className="inline-flex outline-none focus-visible:ring-2 focus-visible:ring-primary/40 rounded-full">
+              <Link key={g.code} to="/admin/groups" className="inline-flex outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 rounded-full">
                 <Badge variant="muted" className="hover:border-primary/40 hover:text-foreground">
                   {t('portal:group')} {g.code}
                 </Badge>
               </Link>
             ))}
-            <Link to="/admin/keys" search={{ user_id: userId }} className="inline-flex outline-none focus-visible:ring-2 focus-visible:ring-primary/40 rounded-full">
+            <Link to="/admin/keys" search={{ user_id: userId }} className="inline-flex outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 rounded-full">
               <Badge variant="muted" className="hover:border-primary/40 hover:text-foreground">
                 {t('portal:keys')} {(ov?.keys ?? []).length}
               </Badge>

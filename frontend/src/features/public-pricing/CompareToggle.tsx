@@ -16,7 +16,7 @@ export function CompareToggle({ model, compared, full, onToggle, className }: {
   return <button type="button" aria-pressed={compared} disabled={blocked} onClick={onToggle}
     aria-label={t(compared ? 'catalog:compareRemoveFor' : 'catalog:compareAddFor', { model: name })}
     title={blocked ? t('catalog:compareLimit', { n: MAX_COMPARE }) : t(compared ? 'catalog:compareRemove' : 'catalog:compareAdd')}
-    className={cn('flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border outline-none transition-colors focus-visible:ring-2 focus-visible:ring-primary/40 disabled:cursor-not-allowed disabled:opacity-40',
+    className={cn('flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border outline-none transition-[color,background-color,border-color] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 disabled:cursor-not-allowed disabled:opacity-40',
       compared ? 'border-primary/40 bg-primary/10 text-primary' : 'border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground', className)}>
     {compared ? <Check aria-hidden className="h-4 w-4" /> : <Scale aria-hidden className="h-4 w-4" />}
   </button>

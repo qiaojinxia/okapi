@@ -111,7 +111,7 @@ export function Popover({ trigger, label, open, onOpenChange, align = 'start', c
             // （全局把 transition 缩成 0.01ms）每个后代都要“过渡”一帧才变可见，这一帧里 focus() 会静默失败
             style={place === null ? { opacity: 0, pointerEvents: 'none' } : place}
             className={cn(
-              'fixed z-50 w-max max-w-[calc(100vw-1rem)] overflow-y-auto overscroll-contain rounded-xl border border-border bg-popover p-3 text-popover-foreground shadow-popover outline-none transition-none animate-zoom-in',
+              'fixed z-50 w-max max-w-[calc(100dvw-1rem)] overflow-y-auto overscroll-contain rounded-xl border border-border bg-popover p-3 text-popover-foreground shadow-popover outline-none transition-none animate-zoom-in',
               className,
             )}
           >

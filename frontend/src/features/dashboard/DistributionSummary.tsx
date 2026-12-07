@@ -45,12 +45,12 @@ function Ranking({ days, range, by, metric, onMetricChange }: { days: number; ra
         <span className="flex flex-wrap items-center text-xs text-muted-foreground">
           {dashboardPeriodLabel(days, range, t)} ·
           <select aria-label={t('admin:dashboardRankingSort', { by: t(by === 'model' ? 'admin:invModels' : 'admin:invChannels') })} value={metric}
-            onChange={(event) => onMetricChange(event.target.value as RankingMetric)} className="min-h-8 min-w-0 rounded border border-transparent bg-transparent px-1 text-base text-muted-foreground outline-none hover:bg-muted focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-primary/40 md:text-xs lg:min-h-6">
+            onChange={(event) => onMetricChange(event.target.value as RankingMetric)} className="min-h-8 min-w-0 rounded border border-transparent bg-transparent px-1 text-base text-muted-foreground outline-none hover:bg-muted focus-visible:border-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 md:text-xs lg:min-h-6">
             {(['amount', 'requests', 'tokens'] as const).map((value) => <option key={value} value={value}>{t(`charts:metric_${value}`)}</option>)}
           </select>
         </span>
         <Tooltip content={t('admin:dashboardRankingDenominator')}>
-          <span tabIndex={0} className="rounded text-lg leading-7 font-bold tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-primary/40">{totalText}</span>
+          <span tabIndex={0} className="rounded text-lg leading-7 font-bold tabular-nums outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">{totalText}</span>
         </Tooltip>
       </div>
       <Link to="/admin/stats" search={{ ...search, view: 'breakdown', by, metric: metric === 'amount' ? undefined : metric }} className={HEAD_LINK}>{t('admin:dashboardViewAll')}</Link>
@@ -75,7 +75,7 @@ function Ranking({ days, range, by, metric, onMetricChange }: { days: number; ra
           const canFocus = by === 'model' ? !!row.key : (row.channel_id ?? 0) > 0
           const description = `${name} · ${t('admin:dashboardRankingRequests', { n: formatCount(row.requests, locale) })}`
           return <li key={rowKey(row)} className="-mx-1.5 min-w-0">{canFocus
-            ? <Link to="/admin/stats" title={description} aria-label={`${description} · ${displayValue} · ${percent}`} search={{ ...search, measure: metric === 'amount' ? undefined : metric, ...(by === 'model' ? { model: row.key } : { channel_id: row.channel_id }) }} className={`${className} outline-none hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-primary/40`}>{content}</Link>
+            ? <Link to="/admin/stats" title={description} aria-label={`${description} · ${displayValue} · ${percent}`} search={{ ...search, measure: metric === 'amount' ? undefined : metric, ...(by === 'model' ? { model: row.key } : { channel_id: row.channel_id }) }} className={`${className} outline-none hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70`}>{content}</Link>
             : <div title={description} className={className}>{content}</div>}</li>
         })}
       </ol>

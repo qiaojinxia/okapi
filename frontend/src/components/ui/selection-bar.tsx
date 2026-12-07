@@ -24,7 +24,7 @@ export function SelectionBar({ count, onClear, children, className }: SelectionB
         role="toolbar"
         aria-label={t('common:selectedCount', { n: count })}
         className={cn(
-          'pointer-events-auto flex max-w-full flex-wrap items-center gap-2 rounded-xl border border-border/90 bg-popover/95 px-3 py-2 shadow-popover ring-1 ring-primary/10 backdrop-blur-md animate-fade-up',
+          'pointer-events-auto flex max-w-full flex-wrap items-center gap-2 rounded-xl border border-border/90 bg-popover px-3 py-2 shadow-popover ring-1 ring-primary/10 animate-fade-up',
           className,
         )}
       >

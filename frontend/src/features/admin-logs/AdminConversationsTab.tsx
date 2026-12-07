@@ -87,7 +87,7 @@ export function AdminConversationsTab() {
           value={searchDraft}
           onChange={(e) => setSearchDraft(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter') applyFilter()
+            if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) applyFilter()
           }}
         />
         <Input
@@ -97,7 +97,7 @@ export function AdminConversationsTab() {
           value={modelDraft}
           onChange={(e) => setModelDraft(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter') applyFilter()
+            if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) applyFilter()
           }}
         />
         <Segmented

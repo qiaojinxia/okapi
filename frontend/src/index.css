@@ -23,6 +23,7 @@
   --color-border: var(--border);
   --color-control-border: var(--border-control);
   --color-input: var(--input);
+  --color-switch-track: var(--switch-track);
   --color-scrim: var(--scrim);
   --color-ring: var(--primary);
   --color-primary: var(--primary);
@@ -195,10 +196,12 @@
   --muted-fg: oklch(0.48 0.006 70);
   --accent: oklch(0.948 0.003 85);
   --border: oklch(0.914 0.003 85);
-  /* 工具栏次级控件（outline 按钮、分段器、日期按钮）边框：衔接 --border 与 --input，消除同排权重割裂 */
-  --border-control: oklch(0.83 0.004 85);
-  /* 表单控件描边与开关未选中轨道独立令牌：保持 --border 柔和分隔，同时满足 WCAG 1.4.11 >= 3:1 */
-  --input: oklch(0.645 0.005 85);
+  /* 工具栏次级控件（outline 按钮、分段器、日期按钮）边框：衔接 --border 与 --input，同排视觉重量一致 */
+  --border-control: oklch(0.835 0.004 85);
+  /* 表单控件描边：柔和克制，与同排按钮/日期控件边框自然衔接，悬停加深、聚焦转主色 */
+  --input: oklch(0.815 0.0045 85);
+  /* 开关未选中轨道：独立于输入框描边，保证关闭态槽体清晰可辨 */
+  --switch-track: oklch(0.76 0.005 85);
   --scrim: oklch(0 0 0 / 0.42);
   --primary: oklch(0.47 0.11 258);
   --primary-fg: oklch(0.99 0 0);
@@ -281,8 +284,9 @@
   --muted-fg: oklch(0.67 0.008 255);
   --accent: oklch(0.285 0.011 260);
   --border: oklch(0.285 0.009 260);
-  --border-control: oklch(0.35 0.01 260);
-  --input: oklch(0.505 0.01 260);
+  --border-control: oklch(0.345 0.01 260);
+  --input: oklch(0.365 0.01 260);
+  --switch-track: oklch(0.39 0.01 260);
   --scrim: oklch(0 0 0 / 0.62);
   --primary: oklch(0.71 0.105 258);
   --primary-fg: oklch(0.145 0.014 260);
@@ -422,6 +426,20 @@
   .dark input[type="datetime-local"]::-webkit-calendar-picker-indicator,
   .dark input[type="date"]::-webkit-calendar-picker-indicator {
     opacity: 0.7;
+  }
+
+  /* 交互控件统一手型光标与消除移动端双击延迟（Tailwind v4 默认将 button 设为 default 光标） */
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  a[href],
+  select:not(:disabled),
+  summary {
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+  input,
+  textarea {
+    touch-action: manipulation;
   }
 
   @media (prefers-reduced-motion: reduce) {

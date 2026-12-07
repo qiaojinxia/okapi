@@ -61,7 +61,7 @@ export function PortalConversationsTab({ scope, keyId }: { scope: 'key' | 'user'
           value={searchDraft}
           onChange={(e) => setSearchDraft(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter') applyFilter()
+            if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) applyFilter()
           }}
         />
         <Input
@@ -71,7 +71,7 @@ export function PortalConversationsTab({ scope, keyId }: { scope: 'key' | 'user'
           value={modelDraft}
           onChange={(e) => setModelDraft(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter') applyFilter()
+            if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) applyFilter()
           }}
         />
         <Button className="h-11 px-3.5 md:h-9" onClick={applyFilter}>

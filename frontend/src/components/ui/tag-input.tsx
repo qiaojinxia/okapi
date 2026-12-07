@@ -119,7 +119,7 @@ export function TagInput({ value, onChange, placeholder, id, className, suggesti
                   type="button"
                   aria-label={t(isPending ? 'common:discardTag' : 'common:removeTag', { tag })}
                   tabIndex={tabEntry === tag ? 0 : -1}
-                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-destructive/10 hover:text-destructive focus-visible:ring-2 focus-visible:ring-primary/40 md:h-6 md:w-6"
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-destructive/10 hover:text-destructive focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 md:h-6 md:w-6"
                   // 删除只处理这一项，不让失焦把输入框里其他待确认的内容一并加入。
                   onPointerDown={(event) => event.preventDefault()}
                   onFocus={() => setActiveTag(tag)}

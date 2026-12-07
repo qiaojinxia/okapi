@@ -25,7 +25,7 @@ function SourceQuality({ total }: { total: Partial<CubeMetrics> }) {
     return input == null || output == null ? null : input + output
   }
   return <details className="group border-t border-border pt-1.5">
-    <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded text-xs outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
+    <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded text-xs outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">
       <span className="inline-flex items-center gap-1 font-medium"><CircleHelp aria-hidden size={12} />{t('logs:usageSource')}<span aria-hidden className="text-muted-foreground group-open:rotate-90">›</span></span>
       <span className="text-muted-foreground">{t('admin:dashboardSourcePreview', {
         upstream: count(sourceTotal('upstream')),
@@ -74,7 +74,7 @@ export function TokenSummary({ days, range }: { days: number; range?: DateRange 
     <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
       <div className="flex min-w-0 flex-col gap-0.5">
         <Tooltip content={t('admin:dashboardTokenHint')}>
-          <span tabIndex={0} className="rounded text-xs text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-primary/40">{dashboardPeriodLabel(days, range, t)} · {t('portal:tokenSnapshot')}</span>
+          <span tabIndex={0} className="rounded text-xs text-muted-foreground outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">{dashboardPeriodLabel(days, range, t)} · {t('portal:tokenSnapshot')}</span>
         </Tooltip>
         <span className="text-lg leading-7 font-bold tabular-nums" title={collected ? sum.toLocaleString(locale) : undefined}>
           {query.isSuccess && collected ? <>{count(sum)} <span className="text-xs font-normal text-muted-foreground">{t('common:tokens')}</span></> : '—'}

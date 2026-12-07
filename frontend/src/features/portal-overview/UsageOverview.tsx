@@ -79,7 +79,7 @@ export function UsageOverview({ data, logSearch, metric, onMetricChange, classNa
               const dimmed = active != null && active !== model.model
               return <li key={model.model} className="min-w-0 border-t border-border/60 first:border-t-0">
                 <Link to="/portal/logs" search={{ ...logSearch, model: model.model }} aria-label={t('portal:modelLogs', { model: model.model })} {...hover(model.model)}
-                  className={cn('group grid min-w-0 grid-cols-[1.25rem_minmax(0,1fr)_auto] gap-x-3 gap-y-1 rounded-md px-1 py-3.5 outline-none transition-[background-color,opacity] hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-primary/40', dimmed && 'opacity-60')}>
+                  className={cn('group grid min-w-0 grid-cols-[1.25rem_minmax(0,1fr)_auto] gap-x-3 gap-y-1 rounded-md px-1 py-3.5 outline-none transition-[background-color,opacity] hover:bg-muted/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70', dimmed && 'opacity-60')}>
                   <span aria-hidden className="pt-0.5 text-xs tabular-nums text-muted-foreground/70">{index + 1}</span>
                   <span className="flex min-w-0 items-center gap-2">
                     <span aria-hidden className="size-2 shrink-0 rounded-[2px]" style={{ background: color }} />

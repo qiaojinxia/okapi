@@ -247,8 +247,8 @@ function RechargeCard({ initialAmount }: { initialAmount?: string }) {
                     aria-pressed={on}
                     onClick={() => setUsd(String(v))}
                     className={cn(
-                      'flex h-11 items-center justify-center rounded-lg border text-sm font-semibold tabular-nums transition-colors outline-none',
-                      'focus-visible:ring-2 focus-visible:ring-primary/40',
+                      'flex h-11 items-center justify-center rounded-lg border text-sm font-semibold tabular-nums transition-[color,background-color,border-color] outline-none',
+                      'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70',
                       on
                         ? 'border-primary/65 bg-primary/[0.06] text-primary shadow-xs'
                         : 'border-border bg-card text-foreground hover:border-muted-foreground/40 hover:bg-accent/45',

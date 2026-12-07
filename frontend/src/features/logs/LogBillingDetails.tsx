@@ -34,18 +34,65 @@ export function LogBillingDetails({ row, status }: {
         {s ? <>
           {s.mode === 'per_call' && <p>{t('logs:perCallHint', { price: s.per_call_price_usd ?? '—', n: audioDuration ? 1 : s.media_units ?? 1 })}</p>}
           {s.media_units != null && <p>{t(audioDuration ? 'logs:audioDuration' : row.endpoint === '/v1/videos' ? 'logs:billedVideoSeconds' : 'logs:mediaQuantity')} · {s.media_units.toLocaleString(locale)}{audioDuration || row.endpoint === '/v1/videos' ? ' s' : ''}</p>}
-          <div className="flex flex-wrap gap-1.5 rounded-lg border border-border/70 bg-muted/25 p-3">
-            <Badge variant="muted">{t('logs:mode')} {t(`logs:mode_${s.mode}`, { defaultValue: s.mode })}</Badge>
-            {s.epoch != null && <Badge variant="muted">{t('logs:pricingVersion')} {s.epoch}</Badge>}
-            {s.service_tier && <Badge variant="info">{t('logs:serviceTier')} {s.service_tier}{s.tier_ratio != null ? ` ×${formatRatio(s.tier_ratio)}` : ''}</Badge>}
-            {s.mode !== 'per_call' && <Badge variant="muted">{t('catalog:pricingBasePreview', { price: s.base_price_per_1m_usd ?? 2 })}</Badge>}
-            <Badge variant="muted">{t('logs:group')} {s.group} ×{formatRatio(s.group_ratio)}</Badge>
-            <Badge variant="muted">{t('logs:userMultiplier')} ×{formatRatio(s.user_multiplier)}</Badge>
-            {s.model_ratio != null && <Badge variant="muted">{t('catalog:modelRatio')} ×{formatRatio(s.model_ratio)}</Badge>}
-            {s.completion_ratio != null && <Badge variant="muted">{t('catalog:completionRatio')} ×{formatRatio(s.completion_ratio)}</Badge>}
-            {s.cache_ratio != null && <Badge variant="muted">{t('logs:cacheRead')} ×{formatRatio(s.cache_ratio)}</Badge>}
-            {s.cache_write_ratio != null && <Badge variant="muted">{t('logs:cacheWrite')} ×{formatRatio(s.cache_write_ratio)}</Badge>}
-            {(s.rules ?? []).map((rule, i) => <Badge key={`${rule.code}-${i}`}>{rule.code} ×{formatRatio(rule.multiplier)}</Badge>)}
+          <div className="space-y-2.5 rounded-lg bg-muted/35 p-3">
+            <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-xs tabular-nums sm:grid-cols-3">
+              <div className="min-w-0">
+                <dt className="text-[11px] text-muted-foreground">{t('logs:mode')}</dt>{' '}
+                <dd className="mt-0.5 font-medium text-foreground">{t(`logs:mode_${s.mode}`, { defaultValue: s.mode })}</dd>
+              </div>
+              {s.epoch != null && (
+                <div className="min-w-0">
+                  <dt className="text-[11px] text-muted-foreground">{t('logs:pricingVersion')}</dt>{' '}
+                  <dd className="mt-0.5 font-medium text-foreground">{s.epoch}</dd>
+                </div>
+              )}
+              {s.service_tier && (
+                <div className="min-w-0">
+                  <dt className="text-[11px] text-muted-foreground">{t('logs:serviceTier')}</dt>{' '}
+                  <dd className="mt-0.5 font-medium text-primary">
+                    {s.service_tier}{s.tier_ratio != null ? ` ×${formatRatio(s.tier_ratio)}` : ''}
+                  </dd>
+                </div>
+              )}
+              <div className="min-w-0">
+                <dt className="text-[11px] text-muted-foreground">{t('logs:group')}</dt>{' '}
+                <dd className="mt-0.5 font-medium text-foreground">{s.group} ×{formatRatio(s.group_ratio)}</dd>
+              </div>
+              <div className="min-w-0">
+                <dt className="text-[11px] text-muted-foreground">{t('logs:userMultiplier')}</dt>{' '}
+                <dd className="mt-0.5 font-medium text-foreground">×{formatRatio(s.user_multiplier)}</dd>
+              </div>
+              {s.model_ratio != null && (
+                <div className="min-w-0">
+                  <dt className="text-[11px] text-muted-foreground">{t('catalog:modelRatio')}</dt>{' '}
+                  <dd className="mt-0.5 font-medium text-foreground">×{formatRatio(s.model_ratio)}</dd>
+                </div>
+              )}
+              {s.completion_ratio != null && (
+                <div className="min-w-0">
+                  <dt className="text-[11px] text-muted-foreground">{t('catalog:completionRatio')}</dt>{' '}
+                  <dd className="mt-0.5 font-medium text-foreground">×{formatRatio(s.completion_ratio)}</dd>
+                </div>
+              )}
+              {s.cache_ratio != null && (
+                <div className="min-w-0">
+                  <dt className="text-[11px] text-muted-foreground">{t('logs:cacheRead')}</dt>{' '}
+                  <dd className="mt-0.5 font-medium text-foreground">×{formatRatio(s.cache_ratio)}</dd>
+                </div>
+              )}
+              {s.cache_write_ratio != null && (
+                <div className="min-w-0">
+                  <dt className="text-[11px] text-muted-foreground">{t('logs:cacheWrite')}</dt>{' '}
+                  <dd className="mt-0.5 font-medium text-foreground">×{formatRatio(s.cache_write_ratio)}</dd>
+                </div>
+              )}
+            </dl>
+            {(s.mode !== 'per_call' || (s.rules?.length ?? 0) > 0) && (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-border/45 pt-2 text-[11.5px] text-muted-foreground tabular-nums">
+                {s.mode !== 'per_call' && <span>{t('catalog:pricingBasePreview', { price: s.base_price_per_1m_usd ?? 2 })}</span>}
+                {(s.rules ?? []).map((rule, i) => <Badge key={`${rule.code}-${i}`}>{rule.code} ×{formatRatio(rule.multiplier)}</Badge>)}
+              </div>
+            )}
           </div>
           {!lines.length && s.mode !== 'per_call' && <p className="text-xs text-muted-foreground">{t('logs:breakdownUnavailable')}</p>}
         </> : <p className="text-xs text-muted-foreground">{t('logs:noSnapshot')}</p>}

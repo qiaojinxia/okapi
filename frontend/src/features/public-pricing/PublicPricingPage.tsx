@@ -177,11 +177,11 @@ function ModelCatalogWorkspace({
           <div className="mb-3 flex items-center justify-between px-1"><h2 className="text-xs font-semibold text-muted-foreground">{t('catalog:vendors')}</h2><span className="text-xs text-muted-foreground lg:hidden">{t('catalog:swipeVendors')}</span></div>
           <nav ref={vendorNav} aria-label={t('catalog:vendors')} className="flex gap-1.5 overflow-x-auto pb-2 lg:max-h-[calc(100dvh-180px)] lg:flex-col lg:overflow-y-auto lg:pb-0">
             <button type="button" aria-pressed={!search.vendor} onClick={() => patch({ vendor: undefined })}
-              className={cn('flex min-h-11 shrink-0 items-center gap-2.5 rounded-xl px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-primary/40', !search.vendor ? 'bg-primary/10 font-semibold text-primary' : 'hover:bg-muted')}>
+              className={cn('flex min-h-11 shrink-0 items-center gap-2.5 rounded-xl px-3 text-sm outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70', !search.vendor ? 'bg-primary/10 font-semibold text-primary' : 'hover:bg-muted')}>
               <Boxes className="m-1.5 h-5 w-5" /><span className="flex-1 whitespace-nowrap text-left">{t('catalog:allVendors')}</span><span className="text-xs opacity-70">{catalog.stats.isSuccess ? totalModels : '—'}</span>
             </button>
             {vendors.map(({ vendor, count }) => <button key={vendor.id} type="button" aria-pressed={search.vendor === vendor.id} onClick={() => patch({ vendor: vendor.id })}
-              className={cn('flex min-h-11 shrink-0 items-center gap-2.5 rounded-xl px-3 py-1.5 text-sm outline-none focus-visible:ring-2 focus-visible:ring-primary/40', search.vendor === vendor.id ? 'bg-primary/10 font-semibold text-primary' : 'text-muted-foreground hover:bg-muted hover:text-foreground')}>
+              className={cn('flex min-h-11 shrink-0 items-center gap-2.5 rounded-xl px-3 py-1.5 text-sm outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70', search.vendor === vendor.id ? 'bg-primary/10 font-semibold text-primary' : 'text-muted-foreground hover:bg-muted hover:text-foreground')}>
               <VendorIcon vendor={vendor} size="sm" /><span className="min-w-0 flex-1 truncate text-left" title={vendor.name}>{vendor.name || t('catalog:otherVendor')}</span><span className="text-xs opacity-70">{count}</span>
             </button>)}
           </nav>
@@ -189,7 +189,7 @@ function ModelCatalogWorkspace({
         <div className="min-w-0 w-full flex-1">
           <SearchInput className="w-full max-w-xl" value={search.q ?? ''} onChange={(q) => patch({ q: q || undefined })} aria-label={t('pricing:searchHint')} placeholder={t('catalog:searchPlaceholder')} inputClassName="h-12 rounded-xl pl-10 text-base md:text-sm" />
           <button type="button" aria-expanded={filtersOpen} aria-controls="catalog-filters" onClick={() => setFiltersOpen((open) => !open)}
-            className="mt-3 flex min-h-11 w-full items-center gap-2 rounded-lg border border-border bg-card px-3 text-xs outline-none focus-visible:ring-2 focus-visible:ring-primary/40 sm:hidden">
+            className="mt-3 flex min-h-11 w-full items-center gap-2 rounded-lg border border-border bg-card px-3 text-xs outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 sm:hidden">
             <SlidersHorizontal className="h-4 w-4" /><span>{t('catalog:filtersAndPricing')}</span><span className="ml-auto truncate text-muted-foreground">{groupInfo ? groupName(groupInfo) : group || t('catalog:baseShort')} · USD / {unit}</span><ChevronDown className={cn('h-4 w-4 shrink-0', filtersOpen && 'rotate-180')} />
           </button>
           <div id="catalog-filters" className={cn(!filtersOpen && 'hidden sm:block')}>
@@ -205,12 +205,19 @@ function ModelCatalogWorkspace({
             />
             {active && <Button size="sm" variant="ghost" onClick={clear}><X className="h-3.5 w-3.5" />{t('catalog:clearFilters')}</Button>}
           </div>
-          <div className="flex flex-wrap items-end justify-between gap-3 rounded-xl border border-border bg-card p-3 shadow-card sm:p-4">
-            <div className="flex min-w-0 max-w-full flex-col gap-1.5"><Label htmlFor="catalog-group">{t('pricing:viewAsGroup')}</Label>
-              <Select id="catalog-group" className="w-64 max-w-full" value={group} onChange={(group) => patch({ group: group || undefined })} placeholder={t('pricing:baseGroup')}
-                disabled={!pricing.isSuccess} options={groups.map((g) => ({ value: g.code, label: `${groupName(g)} ×${formatRatio(g.ratio)}` }))} /></div>
-            <div className="flex flex-col gap-1.5"><Label>{t('catalog:currencyUnit')}</Label><Segmented ariaLabel={t('pricing:tokenUnit')} value={unit} onChange={(unit) => patch({ unit: unit === '1M' ? undefined : unit })} options={[{ value: '1M', label: '1M tokens' }, { value: '1K', label: '1K tokens' }]} /></div>
-            <p className="w-full text-xs leading-5 text-muted-foreground">{t(signedIn ? 'catalog:myGroupsHint' : 'catalog:publicGroupsHint')} {t('catalog:priceNote')}</p>
+          <div className="flex flex-col gap-2 rounded-xl bg-muted/35 px-3.5 py-2.5">
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+              <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
+                <Label htmlFor="catalog-group" className="shrink-0">{t('pricing:viewAsGroup')}</Label>
+                <Select id="catalog-group" size="sm" className="w-56 max-w-full" value={group} onChange={(group) => patch({ group: group || undefined })} placeholder={t('pricing:baseGroup')}
+                  disabled={!pricing.isSuccess} options={groups.map((g) => ({ value: g.code, label: `${groupName(g)} ×${formatRatio(g.ratio)}` }))} />
+              </div>
+              <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
+                <Label className="shrink-0">{t('catalog:currencyUnit')}</Label>
+                <Segmented size="sm" ariaLabel={t('pricing:tokenUnit')} value={unit} onChange={(unit) => patch({ unit: unit === '1M' ? undefined : unit })} options={[{ value: '1M', label: '1M tokens' }, { value: '1K', label: '1K tokens' }]} />
+              </div>
+            </div>
+            <p className="text-xs leading-5 text-muted-foreground">{t(signedIn ? 'catalog:myGroupsHint' : 'catalog:publicGroupsHint')} {t('catalog:priceNote')}</p>
           </div>
           </div>
           {pricing.isError ? <div className="mt-5"><ErrorState message={describeError(pricing.error)} onRetry={() => void pricing.refetch()} /></div> : (pricing.isPending || outOfRange) ? <LoadingState /> : <>

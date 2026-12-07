@@ -187,7 +187,7 @@ export function ChannelGridCard({
                 data-slot="channel-name"
                 onClick={() => onEdit('conn')}
                 className={cn(
-                  'min-w-0 cursor-pointer truncate rounded-sm text-left text-[14.5px] leading-5 font-semibold tracking-[-0.012em] underline-offset-2 outline-none transition-colors hover:text-primary hover:underline focus-visible:ring-2 focus-visible:ring-primary/40',
+                  'min-w-0 cursor-pointer truncate rounded-sm text-left text-[14.5px] leading-5 font-semibold tracking-[-0.012em] underline-offset-2 outline-none transition-[color,background-color,border-color] hover:text-primary hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70',
                   !enabled && 'text-muted-foreground',
                 )}
                 title={displayName}
@@ -320,7 +320,7 @@ export function ChannelGridCard({
               <button
                 type="button"
                 onClick={() => onEdit('pools')}
-                className="inline-flex min-h-[22px] shrink-0 cursor-pointer items-center rounded-md bg-destructive/10 px-2 py-0 text-[11px] font-medium whitespace-nowrap text-destructive ring-1 ring-inset ring-destructive/22 outline-none transition-colors hover:bg-destructive/16 focus-visible:ring-2 focus-visible:ring-primary/40"
+                className="inline-flex min-h-[22px] shrink-0 cursor-pointer items-center rounded-md bg-destructive/10 px-2 py-0 text-[11px] font-medium whitespace-nowrap text-destructive ring-1 ring-inset ring-destructive/22 outline-none transition-[color,background-color,border-color] hover:bg-destructive/16 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
               >
                 {t('admin:channelOrphan')}
               </button>
@@ -343,7 +343,7 @@ export function ChannelGridCard({
             <button
               type="button"
               onClick={() => onEdit('pools')}
-              className="inline-flex h-[19px] max-w-[8.5rem] shrink-0 cursor-pointer items-center truncate rounded-md bg-muted px-1.5 font-mono text-[11px] font-medium text-foreground/85 ring-1 ring-inset ring-border/75 outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary/40 dark:bg-white/[0.08]"
+              className="inline-flex h-[19px] max-w-[8.5rem] shrink-0 cursor-pointer items-center truncate rounded-md bg-muted px-1.5 font-mono text-[11px] font-medium text-foreground/85 ring-1 ring-inset ring-border/75 outline-none transition-[color,background-color,border-color] hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 dark:bg-white/[0.08]"
               title={pools.join(', ')}
             >
               {pools.length <= 2 ? pools.join(', ') : `${pools[0]} +${pools.length - 1}`}
@@ -355,7 +355,7 @@ export function ChannelGridCard({
               data-slot="channel-allowed-clients"
               onClick={() => onEdit('clients')}
               title={`${c.settings!.allowed_clients!.map(formatClientLabel).join(', ')} · ${t('admin:channelClickClients')}`}
-              className="inline-flex h-[19px] max-w-[10rem] shrink-0 cursor-pointer items-center gap-1 truncate rounded-md bg-primary/8 px-1.5 text-[11px] font-medium text-primary ring-1 ring-inset ring-primary/22 outline-none transition-colors hover:bg-primary/14 focus-visible:ring-2 focus-visible:ring-primary/40"
+              className="inline-flex h-[19px] max-w-[10rem] shrink-0 cursor-pointer items-center gap-1 truncate rounded-md bg-primary/8 px-1.5 text-[11px] font-medium text-primary ring-1 ring-inset ring-primary/22 outline-none transition-[color,background-color,border-color] hover:bg-primary/14 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
             >
               <ShieldCheck aria-hidden className="h-3 w-3 shrink-0" />
               <span className="truncate">
@@ -368,14 +368,14 @@ export function ChannelGridCard({
           <button
             type="button"
             onClick={() => onEdit('models')}
-            className="-mx-1 shrink-0 cursor-pointer rounded px-1 font-medium whitespace-nowrap text-foreground/80 outline-none transition-colors hover:bg-accent/80 hover:text-primary focus-visible:ring-2 focus-visible:ring-primary/40"
+            className="-mx-1 shrink-0 cursor-pointer rounded px-1 font-medium whitespace-nowrap text-foreground/80 outline-none transition-[color,background-color,border-color] hover:bg-accent/80 hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
           >
             {t('admin:channelModelCount', { n: c.models.length })}
           </button>
           <button
             type="button"
             onClick={() => onEdit('schedule')}
-            className="-mx-1 inline-flex shrink-0 cursor-pointer items-center gap-1 rounded px-1 whitespace-nowrap tabular-nums outline-none transition-colors hover:bg-accent/80 hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary/40"
+            className="-mx-1 inline-flex shrink-0 cursor-pointer items-center gap-1 rounded px-1 whitespace-nowrap tabular-nums outline-none transition-[color,background-color,border-color] hover:bg-accent/80 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
           >
             <span>
               {t('admin:priority')}{' '}
@@ -393,7 +393,7 @@ export function ChannelGridCard({
             <button
               type="button"
               onClick={() => onEdit('keys')}
-              className="inline-flex h-[19px] shrink-0 cursor-pointer items-center gap-1 rounded-md bg-muted/75 px-1.5 text-[11px] font-medium text-foreground/80 tabular-nums ring-1 ring-inset ring-border/60 outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary/40 dark:bg-white/[0.06]"
+              className="inline-flex h-[19px] shrink-0 cursor-pointer items-center gap-1 rounded-md bg-muted/75 px-1.5 text-[11px] font-medium text-foreground/80 tabular-nums ring-1 ring-inset ring-border/60 outline-none transition-[color,background-color,border-color] hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 dark:bg-white/[0.06]"
             >
               <KeyRound aria-hidden className="h-3 w-3 opacity-75" />
               {c.keys.length}
@@ -423,7 +423,7 @@ export function ChannelGridCard({
               type="button"
               data-slot="channel-egress"
               onClick={() => onEdit('egress')}
-              className="-mx-1 inline-flex min-w-0 cursor-pointer items-center gap-1 rounded px-1 outline-none transition-colors hover:bg-accent/80 hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary/40"
+              className="-mx-1 inline-flex min-w-0 cursor-pointer items-center gap-1 rounded px-1 outline-none transition-[color,background-color,border-color] hover:bg-accent/80 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
               aria-label={`${t('admin:channelStatusEgress')}: ${egress.label} · ${t('admin:channelClickEgress')}`}
             >
               <Globe aria-hidden className="h-3 w-3 shrink-0 text-muted-foreground/70" strokeWidth={1.8} />
@@ -480,7 +480,7 @@ export function ChannelGridCard({
                         type="button"
                         disabled={balancing}
                         onClick={onBalance}
-                        className="-ml-1.5 inline-flex w-fit cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium text-primary outline-none transition-colors hover:bg-primary/10 focus-visible:ring-2 focus-visible:ring-primary/40 disabled:cursor-wait disabled:opacity-60"
+                        className="-ml-1.5 inline-flex w-fit cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium text-primary outline-none transition-[color,background-color,border-color] hover:bg-primary/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 disabled:cursor-wait disabled:opacity-60"
                       >
                         {balancing ? (
                           <Loader2 aria-hidden className="h-3 w-3 animate-spin" />

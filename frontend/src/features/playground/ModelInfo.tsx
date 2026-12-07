@@ -35,7 +35,7 @@ export function ModelInfo({ model, factor }: { model: PricingModel; factor: numb
           <p className="truncate text-xs text-muted-foreground">{vendor.name || t('catalog:otherVendor')}</p>
         </div>
         <Link to="/pricing" search={{ model: model.model }} aria-label={t('portal:playgroundModelDetails', { model: model.display_name || model.model })}
-          className="inline-flex shrink-0 items-center gap-0.5 rounded-md px-1 text-xs text-primary outline-none hover:underline focus-visible:ring-2 focus-visible:ring-primary/40">
+          className="inline-flex shrink-0 items-center gap-0.5 rounded-md px-1 text-xs text-primary outline-none hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">
           {t('portal:playgroundViewModel')}<ArrowUpRight aria-hidden className="h-3 w-3" />
         </Link>
       </div>

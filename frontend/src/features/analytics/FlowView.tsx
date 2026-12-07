@@ -219,8 +219,8 @@ export function FlowView({ tabs, search }: { tabs?: React.ReactNode; search: Ana
                     aria-hidden
                     style={checked ? { backgroundColor: color, borderColor: color } : undefined}
                     className={cn(
-                      'flex h-3.5 w-3.5 items-center justify-center rounded-[4px] border transition-colors',
-                      'border-muted-foreground/35 bg-card peer-focus-visible:ring-2 peer-focus-visible:ring-primary/40',
+                      'flex h-3.5 w-3.5 items-center justify-center rounded-[4px] border transition-[color,background-color,border-color]',
+                      'border-muted-foreground/35 bg-card peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-primary/70',
                       checked && 'text-primary-foreground',
                       locked && 'opacity-70',
                     )}
@@ -415,7 +415,7 @@ export function FlowView({ tabs, search }: { tabs?: React.ReactNode; search: Ana
                                 <span className="h-2 w-2 rounded-full" style={{ backgroundColor: dst.other ? OTHER_COLOR : stageColor(dst.stage) }} />
                                 <span>{stageLabel[dst.stage]}</span>
                               </div>
-                              <p className="mt-1.5 break-all font-medium text-foreground">
+                              <p className="mt-1.5 break-words [overflow-wrap:anywhere] font-medium text-foreground">
                                 {nodeName(src)} → {nodeName(dst)}
                               </p>
                               <div className="mt-1.5 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 tabular-nums">
@@ -452,7 +452,7 @@ export function FlowView({ tabs, search }: { tabs?: React.ReactNode; search: Ana
         {missingNames && <p className="text-xs text-muted-foreground">{t('flow:missingHint')}</p>}
         {detailNodes.length > 0 && (
           <details open={hasNegativeFlows || undefined} className="group/flow-details overflow-hidden rounded-xl border border-border/80 bg-card">
-            <summary className="flex cursor-pointer list-none items-center gap-2 bg-muted/20 px-3.5 py-2.5 text-sm font-medium outline-none transition-colors hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40 [&::-webkit-details-marker]:hidden">
+            <summary className="flex cursor-pointer list-none items-center gap-2 bg-muted/20 px-3.5 py-2.5 text-sm font-medium outline-none transition-[color,background-color,border-color] hover:bg-muted/40 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary/70 [&::-webkit-details-marker]:hidden">
               <ChevronRight aria-hidden className="h-4 w-4 shrink-0 text-muted-foreground transition-transform duration-150 group-open/flow-details:rotate-90" />
               <span>{t('flow:details')} · {detailNodes.length}</span>
             </summary>
@@ -462,7 +462,7 @@ export function FlowView({ tabs, search }: { tabs?: React.ReactNode; search: Ana
                   type="button"
                   onClick={() => setDetailStage('all')}
                   className={cn(
-                    'h-6 cursor-pointer rounded-md px-2 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
+                    'h-6 cursor-pointer rounded-md px-2 transition-[color,background-color,border-color] outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70',
                     effectiveDetailStage === 'all'
                       ? 'bg-card font-medium text-foreground shadow-xs ring-1 ring-inset ring-border/70'
                       : 'text-muted-foreground hover:text-foreground',
@@ -478,7 +478,7 @@ export function FlowView({ tabs, search }: { tabs?: React.ReactNode; search: Ana
                       type="button"
                       onClick={() => setDetailStage(stage)}
                       className={cn(
-                        'inline-flex h-6 cursor-pointer items-center gap-1.5 rounded-md px-2 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
+                        'inline-flex h-6 cursor-pointer items-center gap-1.5 rounded-md px-2 transition-[color,background-color,border-color] outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70',
                         active
                           ? 'bg-card font-medium text-foreground shadow-xs ring-1 ring-inset ring-border/70'
                           : 'text-muted-foreground hover:text-foreground',
@@ -513,7 +513,7 @@ export function FlowView({ tabs, search }: { tabs?: React.ReactNode; search: Ana
                     <Td>
                       <button
                         type="button"
-                        className="cursor-pointer rounded-sm text-left font-medium outline-none transition-colors hover:text-primary hover:underline hover:underline-offset-4 focus-visible:ring-2 focus-visible:ring-primary/40 disabled:cursor-default disabled:text-muted-foreground disabled:no-underline"
+                        className="cursor-pointer rounded-sm text-left font-medium outline-none transition-[color,background-color,border-color] hover:text-primary hover:underline hover:underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 disabled:cursor-default disabled:text-muted-foreground disabled:no-underline"
                         disabled={n.other || !n.key || n.key === '0'}
                         onClick={() => focus(n)}
                       >

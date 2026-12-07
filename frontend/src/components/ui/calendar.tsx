@@ -141,7 +141,7 @@ export function Calendar({ today, mode = 'range', start = '', end = '', min = '1
   const bandLo = mode === 'range' && isDay(start) ? (isDay(end) ? start : preview !== '' && preview < start ? preview : start) : ''
   const bandHi = mode === 'range' && isDay(start) ? (isDay(end) ? end : preview !== '' && preview > start ? preview : start) : ''
 
-  const nav = 'inline-flex size-8 items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary/50 disabled:pointer-events-none disabled:opacity-35'
+  const nav = 'inline-flex size-8 items-center justify-center rounded-md text-muted-foreground outline-none transition-[color,background-color,border-color] hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 disabled:pointer-events-none disabled:opacity-35'
   return (
     <div data-slot="calendar" className={cn('w-[17.5rem] select-none', className)}>
       <div className="mb-2 flex items-center justify-between gap-1">
@@ -209,7 +209,7 @@ export function Calendar({ today, mode = 'range', start = '', end = '', min = '1
                         onPick(day)
                       }}
                       className={cn(
-                        'size-9 w-full rounded-md text-sm tabular-nums outline-none transition-colors focus-visible:ring-2 focus-visible:ring-primary/50',
+                        'size-9 w-full rounded-md text-sm tabular-nums outline-none transition-[color,background-color,border-color] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70',
                         edge ? 'bg-primary font-medium text-primary-foreground' : blocked ? 'cursor-not-allowed text-muted-foreground/40' : 'hover:bg-accent',
                         !edge && !blocked && day === today && 'font-semibold ring-1 ring-inset ring-primary/40',
                       )}

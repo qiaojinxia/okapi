@@ -89,7 +89,7 @@ function StateDot({
     'before:mr-1.5 before:inline-block before:size-1.5 before:shrink-0 before:rounded-full before:bg-current before:content-[""]',
     color,
     surface,
-    onClick && 'cursor-pointer transition-[filter,box-shadow] hover:brightness-95 dark:hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
+    onClick && 'cursor-pointer transition-[filter,box-shadow] hover:brightness-95 dark:hover:brightness-110 outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70',
   )
   if (onClick) {
     return (
@@ -182,11 +182,11 @@ export function KeyStateDetail({
     </>
   )
   const cls = cn(
-    'group/alert inline-flex max-w-full flex-wrap items-center gap-x-2 gap-y-1 rounded-lg px-2.5 py-1 text-left text-xs ring-1 ring-inset transition-colors',
+    'group/alert inline-flex max-w-full flex-wrap items-center gap-x-2 gap-y-1 rounded-lg px-2.5 py-1 text-left text-xs ring-1 ring-inset transition-[color,background-color,border-color]',
     critical
       ? 'bg-destructive/[0.06] ring-destructive/20 hover:bg-destructive/[0.1] dark:bg-destructive/[0.11]'
       : 'bg-warning/[0.08] ring-warning/22 hover:bg-warning/[0.14] dark:bg-warning/[0.12]',
-    onInspect && 'cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
+    onInspect && 'cursor-pointer outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70',
   )
   if (onInspect) {
     return (
@@ -282,7 +282,7 @@ export function LastProbe({
           data-slot="last-probe"
           disabled={probing}
           onClick={onProbe}
-          className="-mx-1.5 inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-0.5 whitespace-nowrap outline-none transition-colors hover:bg-accent/80 focus-visible:ring-2 focus-visible:ring-primary/40 disabled:cursor-wait disabled:opacity-70"
+          className="-mx-1.5 inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-0.5 whitespace-nowrap outline-none transition-[color,background-color,border-color] hover:bg-accent/80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 disabled:cursor-wait disabled:opacity-70"
         >
           {inner}
         </button>
@@ -330,7 +330,7 @@ export function LastBalance({
               type="button"
               disabled={refreshing}
               onClick={onRefresh}
-              className="-mr-1.5 inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] whitespace-nowrap text-muted-foreground/85 tabular-nums outline-none transition-colors hover:bg-accent/80 hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary/40 disabled:cursor-wait disabled:opacity-65"
+              className="-mr-1.5 inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] whitespace-nowrap text-muted-foreground/85 tabular-nums outline-none transition-[color,background-color,border-color] hover:bg-accent/80 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 disabled:cursor-wait disabled:opacity-65"
             >
               <span>{t('admin:channelBalanceAt', { at: stampOf(when) })}</span>
               <RefreshCw aria-hidden className={cn('h-3 w-3 opacity-70', refreshing && 'animate-spin opacity-100')} />
@@ -556,7 +556,7 @@ export function Health24h({
       <>
         <button
           type="button"
-          className="group/health flex w-full min-w-0 cursor-pointer flex-col gap-2 rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+          className="group/health flex w-full min-w-0 cursor-pointer flex-col gap-2 rounded-lg text-left outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
           title={idle ? t('admin:timelineOpen') : t('admin:health24hHint', { p95: stat.ttft_p95_ms })}
           onClick={() => setOpen(true)}
         >
@@ -611,7 +611,7 @@ export function Health24h({
     <>
       <button
         type="button"
-        className="group/health -mx-2 -my-1 flex w-[calc(100%+1rem)] min-w-0 cursor-pointer flex-col gap-1.5 rounded-lg px-2 py-1 text-left outline-none transition-colors hover:bg-accent/70 focus-visible:ring-2 focus-visible:ring-primary/40"
+        className="group/health -mx-2 -my-1 flex w-[calc(100%+1rem)] min-w-0 cursor-pointer flex-col gap-1.5 rounded-lg px-2 py-1 text-left outline-none transition-[color,background-color,border-color] hover:bg-accent/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
         title={idle ? t('admin:timelineOpen') : t('admin:health24hHint', { p95: stat.ttft_p95_ms })}
         onClick={() => setOpen(true)}
       >
@@ -802,7 +802,7 @@ export function ChannelUsage({
           to="/admin/logs"
           search={{ channel_id: channelId }}
           data-slot="channel-usage"
-          className="group/usage -mx-2 -my-1 flex w-[calc(100%+1rem)] min-w-0 flex-col items-start gap-0.5 rounded-lg px-2 py-1 outline-none transition-colors hover:bg-accent/70 focus-visible:ring-2 focus-visible:ring-primary/40 md:items-end"
+          className="group/usage -mx-2 -my-1 flex w-[calc(100%+1rem)] min-w-0 flex-col items-start gap-0.5 rounded-lg px-2 py-1 outline-none transition-[color,background-color,border-color] hover:bg-accent/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 md:items-end"
         >
           {inner}
         </Link>

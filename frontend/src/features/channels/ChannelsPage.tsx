@@ -104,7 +104,7 @@ export function ChannelsPage() {
             aria-pressed={page.focusingIssues}
             onClick={() => page.setAttentionOnly((v) => !v)}
             className={cn(
-              'inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-[11px] font-medium whitespace-nowrap tabular-nums ring-1 ring-inset outline-none transition-colors focus-visible:ring-2 focus-visible:ring-primary/40',
+              'inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-[11px] font-medium whitespace-nowrap tabular-nums ring-1 ring-inset outline-none transition-[color,background-color,border-color] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70',
               page.focusingIssues
                 ? 'bg-warning/15 text-warning ring-warning/35'
                 : 'bg-card text-muted-foreground ring-border/80 hover:border-warning/40 hover:text-foreground',
@@ -300,7 +300,7 @@ export function ChannelsPage() {
             >
               {page.viewMode === 'cards' ? (
                 <div className="flex flex-col gap-2">
-                  <div className="sticky top-0 z-10 bg-background/95 backdrop-blur-sm">
+                  <div className="sticky top-0 z-10 bg-background">
                     {listControlBar}
                   </div>
                   <div
@@ -320,7 +320,7 @@ export function ChannelsPage() {
                 >
                   <thead>
                     <tr>
-                      <th className="sticky top-0 z-10 bg-background/95 p-0 text-left font-normal backdrop-blur-sm">
+                      <th className="sticky top-0 z-10 bg-background p-0 text-left font-normal">
                         {listControlBar}
                       </th>
                     </tr>

@@ -98,7 +98,7 @@ export function GuidedWorkspace({
           )}
         </div>
 
-        <footer className="sticky bottom-0 z-10 flex flex-wrap items-center justify-end gap-3 border-t border-border/85 bg-card/95 px-5 py-3.5 shadow-[0_-4px_16px_-12px_var(--muted-fg)] backdrop-blur-sm sm:px-6 [&>button]:min-h-10 sm:[&>button]:min-h-9">
+        <footer className="sticky bottom-0 z-10 flex flex-wrap items-center justify-end gap-3 border-t border-border/85 bg-card px-5 py-3.5 shadow-[0_-4px_16px_-12px_var(--muted-fg)] sm:px-6 [&>button]:min-h-10 sm:[&>button]:min-h-9">
           <p
             role="status"
             data-slot="step-hint"
@@ -231,7 +231,7 @@ export function GuidedChecklist({ items }: { items: GuidedChecklistItem[] }) {
               <button
                 type="button"
                 onClick={item.onClick}
-                className="flex w-full cursor-pointer items-start gap-2 rounded-lg px-2 py-1.5 text-left transition-colors outline-none hover:bg-card focus-visible:ring-2 focus-visible:ring-primary/40"
+                className="flex w-full cursor-pointer items-start gap-2 rounded-lg px-2 py-1.5 text-left transition-[color,background-color,border-color] outline-none hover:bg-card focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
               >
                 {content}
               </button>

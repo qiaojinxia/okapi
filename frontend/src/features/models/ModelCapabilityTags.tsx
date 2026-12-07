@@ -25,7 +25,7 @@ export function ModelCapabilityTags({ value, onChange }: {
       {declared.length === 0 && <p className="text-xs leading-5 text-muted-foreground">{t('catalog:modelMeta.capabilitiesEmpty')}</p>}
     </div>
     <details id="model-capability-editor" className="group/capabilities rounded-lg border border-border">
-      <summary className="flex cursor-pointer list-none items-center justify-between gap-3 rounded-lg px-3 py-2 text-xs font-medium outline-none hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-primary/40 [&::-webkit-details-marker]:hidden">
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-3 rounded-lg px-3 py-2 text-xs font-medium outline-none hover:bg-muted/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 [&::-webkit-details-marker]:hidden">
         {t('catalog:modelMeta.editCapabilities')}
         <ChevronDown aria-hidden className="h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform group-open/capabilities:rotate-180" />
       </summary>

@@ -6,7 +6,7 @@ import { cn } from '@/lib/utils'
 // 空间不够该由父级工具栏换行解决，而不是让单个按钮变成两行高的方块
 const buttonVariants = cva(
   [
-    'relative inline-flex items-center justify-center gap-2 rounded-lg text-sm font-medium whitespace-nowrap',
+    'relative inline-flex cursor-pointer items-center justify-center gap-2 rounded-lg text-sm font-medium whitespace-nowrap',
     'transition-[color,background-color,border-color,box-shadow,transform] duration-150 select-none',
     'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70',
     'disabled:pointer-events-none disabled:opacity-50 enabled:active:scale-[0.985]',

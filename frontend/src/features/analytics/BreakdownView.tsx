@@ -236,7 +236,7 @@ export function BreakdownView({ tabs, search }: { tabs?: React.ReactNode; search
         type="button"
         onClick={() => setSortMetric(metric)}
         className={cn(
-          'inline-flex cursor-pointer items-center gap-1 rounded-sm outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary/40',
+          'inline-flex cursor-pointer items-center gap-1 rounded-sm outline-none transition-[color,background-color,border-color] hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70',
           align === 'right' && 'ml-auto flex-row-reverse',
           active && 'font-semibold text-primary',
         )}
@@ -340,7 +340,7 @@ export function BreakdownView({ tabs, search }: { tabs?: React.ReactNode; search
                   onBlur={() => setHoveredKey(null)}
                   onClick={() => { if (seg.focusable) focus(seg.row) }}
                   className={cn(
-                    'h-full rounded-[2px] transition-opacity duration-150 outline-none focus-visible:ring-2 focus-visible:ring-primary/50',
+                    'h-full rounded-[2px] transition-opacity duration-150 outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70',
                     seg.focusable ? 'cursor-pointer' : 'cursor-default',
                     dimmed ? 'opacity-25' : 'opacity-90 hover:opacity-100',
                   )}
@@ -368,7 +368,7 @@ export function BreakdownView({ tabs, search }: { tabs?: React.ReactNode; search
                   onMouseEnter={() => setHoveredKey(seg.key)}
                   onClick={() => { if (seg.focusable) focus(seg.row) }}
                   className={cn(
-                    'inline-flex max-w-52 items-center gap-1.5 rounded-sm text-left transition-opacity duration-150 outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
+                    'inline-flex max-w-52 items-center gap-1.5 rounded-sm text-left transition-opacity duration-150 outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70',
                     seg.focusable ? 'cursor-pointer hover:text-primary' : 'cursor-default',
                     dimmed && 'opacity-40',
                     active && 'text-foreground',
@@ -411,11 +411,11 @@ export function BreakdownView({ tabs, search }: { tabs?: React.ReactNode; search
             <Tr>
               <Th className="w-14 pl-4 sm:pl-5">#</Th>
               <Th>{dimLabel[by]}</Th>
-              <Th className={cn(sortMetric === 'amount' && 'min-w-44')}>{sortHeader('amount', t('analytics:kpiSpend'), 'left')}</Th>
+              <Th aria-sort={sortMetric === 'amount' ? 'descending' : 'none'} className={cn(sortMetric === 'amount' && 'min-w-44')}>{sortHeader('amount', t('analytics:kpiSpend'), 'left')}</Th>
               <Th>{t('analytics:colDelta')}</Th>
               {hasCost && <Th numeric>{t('analysis:coveredMargin')}</Th>}
-              <Th numeric className={cn(sortMetric === 'requests' && 'min-w-36')}>{sortHeader('requests', t('common:requests'))}</Th>
-              <Th numeric className={cn(sortMetric === 'tokens' && 'min-w-36')}>{sortHeader('tokens', t('common:tokens'))}</Th>
+              <Th numeric aria-sort={sortMetric === 'requests' ? 'descending' : 'none'} className={cn(sortMetric === 'requests' && 'min-w-36')}>{sortHeader('requests', t('common:requests'))}</Th>
+              <Th numeric aria-sort={sortMetric === 'tokens' ? 'descending' : 'none'} className={cn(sortMetric === 'tokens' && 'min-w-36')}>{sortHeader('tokens', t('common:tokens'))}</Th>
               <Th numeric>{t('analytics:kpiLatency')}</Th>
               <Th className="w-28 pr-4 text-right sm:pr-5">{t('common:actions')}</Th>
             </Tr>
@@ -469,7 +469,7 @@ export function BreakdownView({ tabs, search }: { tabs?: React.ReactNode; search
                             type="button"
                             onClick={() => focus(row)}
                             className={cn(
-                              'max-w-full cursor-pointer truncate rounded-sm text-left font-medium outline-none transition-colors hover:text-primary hover:underline hover:underline-offset-4 focus-visible:ring-2 focus-visible:ring-primary/40',
+                              'max-w-full cursor-pointer truncate rounded-sm text-left font-medium outline-none transition-[color,background-color,border-color] hover:text-primary hover:underline hover:underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70',
                               monoEntity && 'font-mono text-[12.5px]',
                             )}
                             title={by === 'channel' ? maskEmails(row.label ?? row.key) : row.label ?? row.key}

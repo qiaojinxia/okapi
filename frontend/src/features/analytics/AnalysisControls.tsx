@@ -35,7 +35,7 @@ function Choices({ label, values, onChange, model = false }: { label: string; va
     {values.length > 0 && <div className="flex max-h-28 flex-wrap gap-1.5 overflow-y-auto pt-0.5">
       {values.map((v) => <span key={v} className="inline-flex max-w-full items-center gap-1 rounded-lg bg-primary/10 py-0.5 pr-1 pl-2.5 text-xs font-medium text-primary ring-1 ring-inset ring-primary/15">
         <span className="min-w-0 truncate" title={v}>{v}</span>
-        <button type="button" aria-label={t('analytics:removeFilter', { name: v })} className="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-md outline-none transition-colors hover:bg-primary/15 focus-visible:ring-2 focus-visible:ring-primary/40" onClick={() => onChange(values.filter((x) => x !== v))}><X className="h-3 w-3" /></button>
+        <button type="button" aria-label={t('analytics:removeFilter', { name: v })} className="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-md outline-none transition-[color,background-color,border-color] hover:bg-primary/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70" onClick={() => onChange(values.filter((x) => x !== v))}><X className="h-3 w-3" /></button>
       </span>)}
     </div>}
   </div>
@@ -83,7 +83,7 @@ export function AnalysisControls({ value, onApply, today, className }: { value: 
           <button
             type="button"
             onClick={() => setOpen(true)}
-            className="min-w-0 cursor-pointer truncate rounded-sm text-left outline-none hover:underline hover:underline-offset-2 focus-visible:ring-2 focus-visible:ring-primary/40"
+            className="min-w-0 cursor-pointer truncate rounded-sm text-left outline-none hover:underline hover:underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
           >
             {chip.text}
           </button>
@@ -92,7 +92,7 @@ export function AnalysisControls({ value, onApply, today, className }: { value: 
             aria-label={t('analytics:removeFilter', { name: chip.text })}
             onClick={() => clearKeys(chip.removeKeys)}
             className={cn(
-              'flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-full outline-none transition-colors focus-visible:ring-2 focus-visible:ring-primary/40',
+              'flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-full outline-none transition-[color,background-color,border-color] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70',
               chip.primary ? 'hover:bg-primary/15' : 'text-muted-foreground hover:bg-muted hover:text-foreground',
             )}
           >

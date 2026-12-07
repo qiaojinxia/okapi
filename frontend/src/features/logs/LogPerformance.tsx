@@ -49,7 +49,7 @@ export function LogPerformance({ row, compact = false }: { row: Pick<LogRow, 'is
     <Tooltip className="w-full" content={tooltipContent}>
       <span data-slot="output-throughput" data-state={average == null ? 'missing' : 'measured'} tabIndex={0}
         aria-label={`${t('charts:throughput')} ${rate}`}
-        className={cn('inline-flex h-6 w-full items-center justify-center gap-1 rounded px-1.5 text-[11px] font-medium outline-none focus-visible:ring-2 focus-visible:ring-primary/40', average == null ? 'border border-dashed border-border text-muted-foreground' : 'bg-primary/8 text-foreground')}>
+        className={cn('inline-flex h-6 w-full items-center justify-center gap-1 rounded px-1.5 text-[11px] font-medium outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70', average == null ? 'border border-dashed border-border text-muted-foreground' : 'bg-primary/8 text-foreground')}>
         <Gauge aria-hidden className={cn('h-3 w-3 shrink-0', average != null && 'text-primary')} />{rate}
       </span>
     </Tooltip>

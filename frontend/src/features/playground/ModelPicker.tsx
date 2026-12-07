@@ -58,14 +58,14 @@ export function ModelPicker({ value, available, catalog, factor, locale, emptyHi
         if (!next) setQuery('')
       }}
       label={t('portal:playgroundPickModel')}
-      className="w-[min(22rem,calc(100vw-2rem))] p-2"
+      className="w-[min(22rem,calc(100dvw-2rem))] p-2"
       trigger={
         <button
           type="button"
           data-slot="playground-model-picker"
           aria-label={t('portal:playgroundPickModel')}
           title={value || t('portal:playgroundPickModel')}
-          className="inline-flex h-9 max-w-[min(20rem,56vw)] items-center gap-2 rounded-lg px-2.5 text-sm font-medium text-foreground outline-none transition-colors hover:bg-muted/80 focus-visible:ring-2 focus-visible:ring-primary/35"
+          className="inline-flex h-9 max-w-[min(20rem,56vw)] items-center gap-2 rounded-lg px-2.5 text-sm font-medium text-foreground outline-none transition-[background-color] hover:bg-muted/80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
         >
           {currentVendor ? (
             <VendorIcon vendor={currentVendor} size="sm" />
@@ -79,7 +79,7 @@ export function ModelPicker({ value, available, catalog, factor, locale, emptyHi
     >
       {({ close }) => (
         <div className="flex flex-col gap-1.5">
-          <div className="flex items-center gap-2 rounded-lg border border-input bg-background px-2.5 transition-[border-color,box-shadow] duration-150 focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/25">
+          <div className="flex items-center gap-2 rounded-lg border border-input bg-background px-2.5 transition-[border-color] duration-150 focus-within:border-primary focus-within:outline-2 focus-within:outline-offset-0 focus-within:outline-primary/45">
             <Search aria-hidden className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
             <input
               type="text"
@@ -90,6 +90,7 @@ export function ModelPicker({ value, available, catalog, factor, locale, emptyHi
               aria-label={t('portal:playgroundModelSearch')}
               onChange={(event) => setQuery(event.target.value)}
               onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
                 if (event.key !== 'Enter') return
                 event.preventDefault()
                 if (filtered.length > 0 && (trimmed === '' || filtered[0] === trimmed || filtered.length === 1)) {

@@ -83,7 +83,7 @@ export function QualityPage() {
       />
       {tab !== 'trend' && savedFilters && <div role="note" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
         <p className="min-w-0 flex-1">{t('analytics:qualitySavedFilters', { days })}</p>
-        <Link to="/admin/quality" search={{ ...search, tab: 'trend' }} className="inline-flex min-h-9 items-center rounded px-2 text-primary outline-none hover:underline focus-visible:ring-2 focus-visible:ring-primary/40">{t('analytics:qualityReturnTrend')}</Link>
+        <Link to="/admin/quality" search={{ ...search, tab: 'trend' }} className="inline-flex min-h-9 items-center rounded px-2 text-primary outline-none hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">{t('analytics:qualityReturnTrend')}</Link>
       </div>}
       <div id="quality-panel" role="tabpanel" aria-labelledby={`quality-tabs-${tab}`} className="min-w-0">
         {tab === 'trend' && <QualityTrend search={search} onChange={(next) => void navigate({ search: next })} onToday={setServerToday} />}
