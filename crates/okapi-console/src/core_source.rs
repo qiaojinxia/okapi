@@ -13,9 +13,11 @@
 //! - 不 join 任何测量子源。`prompt_tokens` 只有在存在历史字符口径（`historical_units`）
 //!   时才需要 `td` 校正，此时同样必须回退完整源。
 
+#[cfg(test)]
 const KEYS: &str = "hour, user_id, api_key_id, group_code, model, channel_id";
 
 /// (列名, 合并函数)。与 `analysis_source::METRICS` 中同名项完全一致，单测守住。
+#[cfg(test)]
 const COLUMNS: [(&str, &str); 10] = [
     ("requests", "countMerge"),
     ("financial_records", "countMerge"),
@@ -30,12 +32,30 @@ const COLUMNS: [(&str, &str); 10] = [
 ];
 
 /// 外层聚合；别名与完整源的 `analytics::AGG` 前九项一致。
+#[cfg(test)]
 pub(super) const AGG: &str = "sum(requests) AS reqs, sum(prompt_tokens) AS prompt, \
     sum(cached_tokens) AS cached, sum(completion_tokens) AS completion, \
     sum(reasoning_tokens) AS reasoning, sum(amount) AS spend, sum(discount) AS saved, \
     sum(upstream_cost) AS cost, sum(errors) AS errs";
 
+/// 单阶段直聚表达式：直接对 `mv_analysis_5min AS m` 做 `*Merge`，消除冗余的 6 维内层子查询与二次 GROUP BY。
+pub(super) const DIRECT_AGG: &str = "toInt64(countMerge(m.requests)) AS reqs, \
+    toInt64(sumMerge(m.prompt_tokens)) AS prompt, \
+    toInt64(sumMerge(m.cached_tokens)) AS cached, \
+    toInt64(sumMerge(m.completion_tokens)) AS completion, \
+    toInt64(sumMerge(m.reasoning_tokens)) AS reasoning, \
+    toInt64(sumMerge(m.amount)) AS spend, \
+    toInt64(sumMerge(m.discount)) AS saved, \
+    toInt64(sumMerge(m.upstream_cost)) AS cost, \
+    toInt64(sumMerge(m.errors)) AS errs";
+
+/// 仅金额 / 请求数 / 总 Token 三列直聚（breakdown 总计、上期名次、flow 流向图专用，只读 4 列）。
+pub(super) const DIRECT_SUMMARY_AGG: &str = "toInt64(sumMerge(m.amount)) AS spend, \
+    toInt64(countMerge(m.requests)) AS reqs, \
+    toInt64(sumMerge(m.prompt_tokens) + sumMerge(m.completion_tokens)) AS tokens";
+
 /// `window` 与 `scope` 是调用方已校验的 SQL（只含主键维度整数条件），与完整源同口径。
+#[cfg(test)]
 pub(super) fn source(window: &str, scope: &str) -> String {
     let predicate = format!("{window}{scope}");
     let projection = KEYS
@@ -121,6 +141,13 @@ mod tests {
             ("errors", "errs"),
         ] {
             assert!(AGG.contains(&format!("sum({name}) AS {alias}")), "{name}");
+            assert!(DIRECT_AGG.contains(&format!("AS {alias}")), "DIRECT_AGG missing {alias}");
+        }
+        for alias in ["spend", "reqs", "tokens"] {
+            assert!(
+                DIRECT_SUMMARY_AGG.contains(&format!("AS {alias}")),
+                "DIRECT_SUMMARY_AGG missing {alias}"
+            );
         }
     }
 

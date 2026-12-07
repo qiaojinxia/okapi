@@ -378,6 +378,7 @@ impl AppState {
                 self.routing.model_cache.invalidate_all();
                 self.routing.active_models_cache.invalidate_all();
                 self.routing.cand_cache.invalidate_all();
+                self.routing.routing_snapshot.mark_dirty();
                 self.routing.channel_cost_cache.invalidate_all();
                 self.routing.channel_control_cache.invalidate_all();
                 self.routing.margin_cache.invalidate_all();
@@ -388,6 +389,7 @@ impl AppState {
             }
             CacheInvalidation::Channels => {
                 self.routing.cand_cache.invalidate_all();
+                self.routing.routing_snapshot.mark_dirty();
                 self.routing.channel_cost_cache.invalidate_all();
                 self.routing.channel_control_cache.invalidate_all();
             }
@@ -395,9 +397,11 @@ impl AppState {
                 self.routing.model_cache.invalidate_all();
                 self.routing.active_models_cache.invalidate_all();
                 self.routing.cand_cache.invalidate_all();
+                self.routing.routing_snapshot.mark_dirty();
             }
             CacheInvalidation::Pools => {
                 self.routing.cand_cache.invalidate_all();
+                self.routing.routing_snapshot.mark_dirty();
                 self.routing.pool_policies.invalidate_all();
             }
             CacheInvalidation::Margin => {

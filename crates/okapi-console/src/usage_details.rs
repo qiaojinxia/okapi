@@ -6,24 +6,28 @@ use okapi_kernel::error::AppError;
 use okapi_store::ChClient;
 use serde_json::{Value, json};
 use std::collections::HashMap;
-use std::sync::{LazyLock, RwLock};
-use std::time::{Duration, Instant};
+use std::sync::LazyLock;
+use std::time::Duration;
 
-/// 日历时钟短缓存：同实例、同统计时区 5 秒内复用 ClickHouse `today()/timezone()/now()` 响应，
-/// 消除首页 / 分析页并发爆发时白打 5–8 趟时钟查询；接近跨日（23:59:45 之后）不缓存，避免日期滞后。
-const CALENDAR_CLOCK_TTL: Duration = Duration::from_secs(5);
-const CALENDAR_CACHE_CAP: usize = 32;
+/// 日历时钟短缓存：同实例、同统计时区 10 秒内单飞复用 ClickHouse `today()/timezone()/now()` 响应，
+/// 消除首页 / 分析页并发爆发时白打 5–8 趟时钟查询；接近跨日（23:59:45 之后）不保留缓存，避免日期滞后。
+const CALENDAR_CLOCK_TTL: Duration = Duration::from_secs(10);
+const CALENDAR_CACHE_CAP: u64 = 32;
 
 #[derive(Clone)]
 struct CachedClock {
     today: String,
     timezone: String,
     generated_at: String,
-    fetched_at: Instant,
 }
 
-static CALENDAR_CLOCK_CACHE: LazyLock<RwLock<HashMap<(String, String), CachedClock>>> =
-    LazyLock::new(|| RwLock::new(HashMap::new()));
+static CALENDAR_CLOCK_CACHE: LazyLock<moka::future::Cache<(String, String), CachedClock>> =
+    LazyLock::new(|| {
+        moka::future::Cache::builder()
+            .max_capacity(CALENDAR_CACHE_CAP)
+            .time_to_live(CALENDAR_CLOCK_TTL)
+            .build()
+    });
 
 fn near_midnight(generated_at: &str) -> bool {
     // 格式 "YYYY-MM-DD HH:MM:SS"
@@ -51,51 +55,39 @@ impl CalendarWindow {
             .unwrap_or_default()
             .to_owned();
         let cache_key = (ch.base_url().to_owned(), zone_key);
-        let clock = if let Ok(guard) = CALENDAR_CLOCK_CACHE.read()
-            && let Some(hit) = guard.get(&cache_key)
-            && hit.fetched_at.elapsed() < CALENDAR_CLOCK_TTL
-        {
-            Some(hit.clone())
-        } else {
-            None
-        };
-        let (today, timezone, generated_at) = if let Some(hit) = clock {
-            (hit.today, hit.timezone, hit.generated_at)
-        } else {
-            let rows = ch.query_json_each_row("SELECT toString(today()) AS today, timezone() AS timezone, toString(now()) AS generated_at").await?;
-            let meta = rows.first().ok_or_else(AppError::internal)?;
-            let today = meta["today"]
-                .as_str()
-                .ok_or_else(AppError::internal)?
-                .to_owned();
-            let timezone = meta["timezone"].as_str().unwrap_or("UTC").to_owned();
-            let generated_at = meta["generated_at"].as_str().unwrap_or_default().to_owned();
-            if !near_midnight(&generated_at)
-                && let Ok(mut guard) = CALENDAR_CLOCK_CACHE.write()
-            {
-                if guard.len() >= CALENDAR_CACHE_CAP {
-                    guard.clear();
-                }
-                guard.insert(
-                    cache_key,
-                    CachedClock {
-                        today: today.clone(),
-                        timezone: timezone.clone(),
-                        generated_at: generated_at.clone(),
-                        fetched_at: Instant::now(),
-                    },
-                );
-            }
-            (today, timezone, generated_at)
-        };
-        let current = parse_date(&today)?;
+        let clock = CALENDAR_CLOCK_CACHE
+            .try_get_with(cache_key.clone(), async {
+                let rows = ch
+                    .query_json_each_row(
+                        "SELECT toString(today()) AS today, timezone() AS timezone, toString(now()) AS generated_at",
+                    )
+                    .await?;
+                let meta = rows.first().ok_or_else(AppError::internal)?;
+                let today = meta["today"]
+                    .as_str()
+                    .ok_or_else(AppError::internal)?
+                    .to_owned();
+                let timezone = meta["timezone"].as_str().unwrap_or("UTC").to_owned();
+                let generated_at = meta["generated_at"].as_str().unwrap_or_default().to_owned();
+                Ok::<_, AppError>(CachedClock {
+                    today,
+                    timezone,
+                    generated_at,
+                })
+            })
+            .await
+            .map_err(|err| (*err).clone())?;
+        if near_midnight(&clock.generated_at) {
+            CALENDAR_CLOCK_CACHE.invalidate(&cache_key).await;
+        }
+        let current = parse_date(&clock.today)?;
         let (start, end) = Self::bounds(current, days, start, end)?;
         Ok(Self {
             start,
             end,
-            today,
-            timezone,
-            generated_at,
+            today: clock.today,
+            timezone: clock.timezone,
+            generated_at: clock.generated_at,
         })
     }
 

@@ -18,6 +18,9 @@ pub struct PageQuery {
     pub limit: Option<i64>,
     #[serde(default)]
     pub offset: i64,
+    /// Keyset 游标（`id < before_id`）：大表深度翻页 O(1) 定位，非空时忽略 `offset`。
+    #[serde(default)]
+    pub before_id: Option<i64>,
     /// 关键词（令牌：name/username；渠道：name/api_base；模型：model_name/display_name；
     /// 用户：username/email）。
     #[serde(default)]
@@ -44,6 +47,7 @@ impl PageQuery {
     /// 内部配置加载可直接使用 store 的 `Slice::ALL`。
     pub fn slice(&self) -> Slice {
         Slice::new(Some(self.limit.unwrap_or(DEFAULT_LIMIT)), self.offset)
+            .with_before_id(self.before_id)
     }
 
     /// 去空白后的关键词；空串视为不过滤。

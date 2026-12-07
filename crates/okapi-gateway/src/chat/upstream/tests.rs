@@ -42,6 +42,7 @@ fn test_state() -> crate::state::AppState {
             node: Arc::from("test"),
             ch: None,
             stats_query_cache: okapi_kernel::state::build_query_cache(),
+            console_caches: Arc::default(),
             nats: None,
             master_key: None,
             settings_cache: moka::future::Cache::builder().max_capacity(4).build(),
@@ -62,6 +63,7 @@ fn test_state() -> crate::state::AppState {
         routing: crate::state::RoutingCaches {
             model_cache: moka::future::Cache::builder().max_capacity(4).build(),
             cand_cache: moka::future::Cache::builder().max_capacity(4).build(),
+            routing_snapshot: Arc::default(),
             channel_cost_cache: moka::future::Cache::builder().max_capacity(4).build(),
             channel_control_cache: moka::future::Cache::builder().max_capacity(4).build(),
             margin_cache: moka::future::Cache::builder().max_capacity(1).build(),

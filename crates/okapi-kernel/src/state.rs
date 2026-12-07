@@ -13,19 +13,80 @@ use okapi_pricing::PriceBookHandle;
 use okapi_store::ChClient;
 use sqlx::PgPool;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
-/// 控制台看板查询缓存：SQL + 绑定参数 → 结果行。
-pub type QueryCache = Cache<String, Arc<Vec<serde_json::Value>>>;
+/// 看板查询缓存条目：支持 Stale-While-Revalidate（过期后先秒回旧值、后台单飞刷新）。
+#[derive(Clone, Debug)]
+pub struct CachedQueryRows {
+    pub rows: Arc<Vec<serde_json::Value>>,
+    pub fresh_until: Instant,
+}
+
+impl CachedQueryRows {
+    pub fn fresh(rows: Arc<Vec<serde_json::Value>>, fresh_ttl: Duration) -> Self {
+        Self {
+            rows,
+            fresh_until: Instant::now() + fresh_ttl,
+        }
+    }
+
+    pub fn is_fresh(&self) -> bool {
+        Instant::now() < self.fresh_until
+    }
+}
+
+/// 控制台看板查询缓存：SQL + 绑定参数 → 结果行（30s 新鲜窗 + 180s SWR 容忍窗）。
+pub type QueryCache = Cache<String, CachedQueryRows>;
+
+/// 控制台低开销高频短缓存（按 `CoreState` 实例隔离，避免测试串扰）：
+/// - `users` / `api_keys` / `channels`: 60s 显示名缓存，日志翻页免重复打 3 次 PG
+/// - `site_inventory`: 15s 站点资产计数缓存
+/// - `analysis_freshness`: 5s 水位与积压快照缓存
+#[derive(Clone)]
+pub struct ConsoleCaches {
+    pub users: Cache<i64, String>,
+    pub api_keys: Cache<i64, (String, String, i64)>,
+    pub channels: Cache<i64, (String, String)>,
+    pub site_inventory: Cache<u8, Arc<serde_json::Value>>,
+    pub analysis_freshness: Cache<u8, Arc<serde_json::Value>>,
+}
+
+impl Default for ConsoleCaches {
+    fn default() -> Self {
+        Self {
+            users: Cache::builder()
+                .max_capacity(8_192)
+                .time_to_live(Duration::from_secs(60))
+                .build(),
+            api_keys: Cache::builder()
+                .max_capacity(8_192)
+                .time_to_live(Duration::from_secs(60))
+                .build(),
+            channels: Cache::builder()
+                .max_capacity(2_048)
+                .time_to_live(Duration::from_secs(60))
+                .build(),
+            site_inventory: Cache::builder()
+                .max_capacity(4)
+                .time_to_live(Duration::from_secs(15))
+                .build(),
+            analysis_freshness: Cache::builder()
+                .max_capacity(4)
+                .time_to_live(Duration::from_secs(5))
+                .build(),
+        }
+    }
+}
 
 pub fn build_query_cache() -> QueryCache {
     Cache::builder()
         .max_capacity(16 * 1024 * 1024)
-        .weigher(|key: &String, rows: &Arc<Vec<serde_json::Value>>| {
-            let bytes = serde_json::to_vec(rows.as_ref()).map_or(usize::MAX, |v| v.len());
+        .weigher(|key: &String, entry: &CachedQueryRows| {
+            let bytes = serde_json::to_vec(entry.rows.as_ref()).map_or(usize::MAX, |v| v.len());
             u32::try_from(key.len().saturating_add(bytes)).unwrap_or(u32::MAX)
         })
-        // 运营概览每分钟自动刷新一次：15s 时每次都落空，多个管理员 / 标签页也各算一遍
-        .time_to_live(std::time::Duration::from_mins(1))
+        // SWR 容忍窗 3 分钟：30s 内直接命中，30–180s 秒回旧值并后台单飞刷新
+        .time_to_live(Duration::from_secs(180))
         .build()
 }
 
@@ -39,8 +100,10 @@ pub struct CoreState {
     pub node: Arc<str>,
     /// 统计查询（console 门户/管理用）；None = 统计接口 fail-closed 501。
     pub ch: Option<ChClient>,
-    /// 控制台看板查询的可选缓存（1 分钟 TTL、按字节限容、同键单飞；读写在 `console::stats_cache`）。
+    /// 控制台看板查询缓存（30s 新鲜窗 + 180s SWR、按字节限容、同键单飞；读写在 `console::stats_cache`）。
     pub stats_query_cache: QueryCache,
+    /// 控制台展示名 / 资产清点 / 新鲜度短缓存（按进程实例隔离；Arc 包装避免 CoreState 膨胀）。
+    pub console_caches: Arc<ConsoleCaches>,
     /// NATS（epoch 广播等）；None = 单机形态走轮询/直连。
     pub nats: Option<async_nats::Client>,
     /// 信封加密主密钥（hex）；None = TOTP 注册不可用（fail-closed）。

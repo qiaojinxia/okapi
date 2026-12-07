@@ -141,7 +141,7 @@ fn pick_member(members: &[EgressMember]) -> Option<&EgressMember> {
 }
 
 /// 候选查询带回的轮换成员 JSON → 解密后的成员表。
-fn rotation_members(
+pub(crate) fn rotation_members(
     master_key: Option<&str>,
     value: serde_json::Value,
 ) -> Result<Vec<EgressMember>, StoreError> {
@@ -171,7 +171,7 @@ fn rotation_members(
         .collect()
 }
 
-fn extra_headers_from(value: Option<serde_json::Value>) -> Vec<(String, String)> {
+pub(crate) fn extra_headers_from(value: Option<serde_json::Value>) -> Vec<(String, String)> {
     value
         .and_then(|v| v.as_object().cloned())
         .map(|obj| {
@@ -582,7 +582,7 @@ pub async fn candidates_for_model(
 }
 
 /// `channels.retry_policy` 的两个生效值：(同 key 重试次数, 首字窗口秒)。
-fn retry_knobs(policy: Option<&serde_json::Value>) -> (i16, u64) {
+pub(crate) fn retry_knobs(policy: Option<&serde_json::Value>) -> (i16, u64) {
     // 已 clamp 进 [min, max]，窄化不可能失败；try_from 只是免掉 `as` 的静默截断
     let same_key_retries =
         i16::try_from(retry_policy_i64(policy, "same_key_retries", 1, 0, 3)).unwrap_or(1);

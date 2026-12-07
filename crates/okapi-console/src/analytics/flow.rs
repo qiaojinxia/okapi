@@ -155,6 +155,49 @@ pub(super) async fn flow_identities(
     Ok(identities)
 }
 
+/// 构造流向图的两条查询：combos 常态下直聚 mv_analysis_5min 的 4 列，total 走 1 维最小分组保留完整指标。
+fn flow_queries(
+    q: &CubeQuery,
+    scope: &super::Scope,
+    model_col: &str,
+    order_col: &str,
+    probe: usize,
+) -> (String, String) {
+    let agg = aggregate_metrics();
+    let combo_sql = if q.coverage_for(false).historical_units {
+        format!(
+            "SELECT user_id, api_key_id, group_code, {model_col} AS flow_model, channel_id, node, \
+                    sum(requests) AS reqs, sum(amount) AS spend, \
+                    sum(prompt_tokens) + sum(completion_tokens) AS toks \
+             FROM {} WHERE {}{} \
+             GROUP BY user_id, api_key_id, group_code, flow_model, channel_id, node \
+             ORDER BY {order_col} DESC LIMIT {probe}",
+            q.source(false),
+            q.window(false),
+            scope.clause
+        )
+    } else {
+        format!(
+            "SELECT m.user_id AS user_id, m.api_key_id AS api_key_id, m.group_code AS group_code, \
+                    m.{model_col} AS flow_model, m.channel_id AS channel_id, m.node AS node, \
+                    toInt64(countMerge(m.requests)) AS reqs, \
+                    toInt64(sumMerge(m.amount)) AS spend, \
+                    toInt64(sumMerge(m.prompt_tokens) + sumMerge(m.completion_tokens)) AS toks \
+             FROM mv_analysis_5min AS m WHERE {}{} \
+             GROUP BY user_id, api_key_id, group_code, flow_model, channel_id, node \
+             ORDER BY {order_col} DESC LIMIT {probe}",
+            q.ts5_window(false),
+            scope.clause
+        )
+    };
+    let (total_source, total_where) = q.source_for_outer(false, &scope.clause, &["model"]);
+    let total_sql = format!(
+        "SELECT {agg}, sum(prompt_tokens) + sum(completion_tokens) AS toks \
+         FROM {total_source}{total_where}"
+    );
+    (combo_sql, total_sql)
+}
+
 /// GET /admin/stats/flow：桑基图数据（钱 / 请求 / token 从谁、经哪把 key、
 /// 哪个分组、哪个模型、流到哪条渠道）。
 ///
@@ -168,7 +211,9 @@ pub async fn flow(
 ) -> Result<Json<Value>, AppError> {
     super::super::admin::guard(&state, &headers, permissions::BILLING_READ).await?;
     let ch = ch_or_disabled(&state)?;
-    q.cached &= super::super::stats_cache::allowed(&headers);
+    let allow_cache = super::super::stats_cache::allowed(&headers);
+    q.no_cache = !allow_cache;
+    q.cached &= allow_cache;
     let per_stage = q.limit.unwrap_or(6).clamp(1, 20) as usize;
     let metric = match q.metric.as_deref().unwrap_or("amount") {
         "amount" => "amount",
@@ -191,8 +236,6 @@ pub async fn flow(
         return Err(AppError::bad_request().with_param("stages"));
     }
     q.prepare(&state).await?;
-    let agg = aggregate_metrics();
-    let current_source = q.source(false);
     let scope = q.scope();
     let params = scope.borrow();
     let stages: Vec<&str> = FLOW_STAGES
@@ -201,27 +244,16 @@ pub async fn flow(
         .filter(|s| selected.is_empty() || selected.iter().any(|v| v == s))
         .collect();
     let probe = FLOW_ROWS + 1;
-    let combo_sql = format!(
-        "SELECT user_id, api_key_id, group_code, {model_col} AS flow_model, channel_id, node, \
-                sum(requests) AS reqs, sum(amount) AS spend, \
-                sum(prompt_tokens) + sum(completion_tokens) AS toks \
-         FROM {current_source} WHERE {}{} \
-         GROUP BY user_id, api_key_id, group_code, flow_model, channel_id, node \
-         ORDER BY {order_col} DESC LIMIT {probe}",
-        q.window(false),
-        scope.clause
-    );
-    let total_sql = format!(
-        "SELECT {agg}, sum(prompt_tokens) + sum(completion_tokens) AS toks \
-         FROM {current_source} WHERE {}{}",
-        q.window(false),
-        scope.clause
-    );
-    let mut combos = ch.query_with_params(&combo_sql, &params).await?;
+    let (combo_sql, total_sql) = flow_queries(&q, &scope, model_col, order_col, probe);
+    let (combos_arc, total) = tokio::try_join!(
+        super::super::stats_cache::query(&state, &combo_sql, &params, q.cached),
+        super::super::stats_cache::query(&state, &total_sql, &params, q.cached),
+    )?;
+    let _ = ch;
+    let mut combos = (*combos_arc).clone();
     // 多取一行判断是否真的截断：恰好 FLOW_ROWS 个组合时不算截断
     let truncated = combos.len() > FLOW_ROWS;
     combos.truncate(FLOW_ROWS);
-    let total = ch.query_with_params(&total_sql, &params).await?;
     let total_metric = total.first().map_or(0, |r| ch_i64(r, order_col));
 
     let graph = FlowGraph::build(&combos, per_stage, order_col, &stages);

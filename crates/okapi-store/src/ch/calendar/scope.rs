@@ -16,22 +16,27 @@ pub(super) fn apply(sql: &str, predicate: &str, zone: &str) -> String {
         let Some(time) = population::calendar_time_key(name) else {
             continue;
         };
-        let first = if time == "day" {
-            "toDateTime(day,'UTC')".to_owned()
+        let scope = if matches!(zone, "UTC" | "Etc/UTC") && time != "day" {
+            // UTC 下无跨日偏移，直接用单调列函数避免 OR 展开干扰主键区间裁剪。
+            replace_day(predicate, &format!("toDate({time},'UTC')"))
         } else {
-            format!("toStartOfDay({time},'UTC')")
-        };
-        // Day recovery compares a complete UTC day with its retained hours.
-        // Clip all precisions to the same UTC-day envelope, never partial hours/days.
-        let low = replace_day(predicate, &format!("toDate({first},'{zone}')"));
-        let high = replace_day(
-            predicate,
-            &format!("toDate({first}+INTERVAL 86399 SECOND,'{zone}')"),
-        );
-        let scope = if low == high {
-            low
-        } else {
-            format!("({low}) OR ({high})")
+            let first = if time == "day" {
+                "toDateTime(day,'UTC')".to_owned()
+            } else {
+                format!("toStartOfDay({time},'UTC')")
+            };
+            // Day recovery compares a complete UTC day with its retained hours.
+            // Clip all precisions to the same UTC-day envelope, never partial hours/days.
+            let low = replace_day(predicate, &format!("toDate({first},'{zone}')"));
+            let high = replace_day(
+                predicate,
+                &format!("toDate({first}+INTERVAL 86399 SECOND,'{zone}')"),
+            );
+            if low == high {
+                low
+            } else {
+                format!("({low}) OR ({high})")
+            }
         };
         if !population::valid_scope(name, &scope) {
             continue;
@@ -122,5 +127,12 @@ mod tests {
             apply(unsupported, "requests>0", "Asia/Kolkata"),
             unsupported
         );
+        let utc = apply(
+            "SELECT * FROM mv_calendar_minute",
+            "user_id={user:Int64} AND day>={start:Date}",
+            "UTC",
+        );
+        assert!(utc.contains("toDate(minute,'UTC')>={start:Date}"));
+        assert!(!utc.contains(" OR "));
     }
 }

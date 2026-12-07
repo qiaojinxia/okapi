@@ -58,6 +58,15 @@ pub struct LogQuery {
     pub to: Option<String>,
     pub limit: Option<u32>,
     pub offset: Option<u32>,
+    /// Keyset 游标分页（可选）：传入上一页末尾的 `next_cursor.ts` 与 `next_cursor.request_id`
+    /// 实现 O(1) 深度翻页；提供游标时忽略 `offset`。
+    pub cursor_ts: Option<String>,
+    pub cursor_id: Option<String>,
+}
+
+/// 解析游标时间戳（支持 RFC3339 与 ClickHouse 输出的 `YYYY-MM-DD HH:MM:SS.mmm`）。
+fn ch_cursor_datetime(input: &str) -> Option<String> {
+    parse_ch_ts_utc(input).map(|t| t.format("%Y-%m-%d %H:%M:%S%.3f").to_string())
 }
 
 /// RFC3339 → CH DateTime64 参数字面量（UTC，秒精度足够——日志页不按毫秒对账）。
@@ -176,7 +185,43 @@ impl LogQuery {
             params.push(("p_reqid".to_owned(), id.to_string()));
         }
 
+        // Keyset 游标：(ts, request_id) < (cursor_ts, cursor_id)，与 ORDER BY ts DESC, request_id DESC 严格对齐。
+        let cursor_ts = self
+            .cursor_ts
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let cursor_id = self
+            .cursor_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        match (cursor_ts, cursor_id) {
+            (Some(raw_ts), Some(raw_id)) => {
+                let ts = ch_cursor_datetime(raw_ts)
+                    .ok_or_else(|| AppError::bad_request().with_param("cursor_ts"))?;
+                let id = uuid::Uuid::parse_str(raw_id)
+                    .map_err(|_| AppError::bad_request().with_param("cursor_id"))?;
+                clause.push_str(
+                    " AND (ts < {p_cursor_ts:DateTime64(3, 'UTC')} OR \
+                     (ts = {p_cursor_ts:DateTime64(3, 'UTC')} AND request_id < {p_cursor_id:UUID}))",
+                );
+                params.push(("p_cursor_ts".to_owned(), ts));
+                params.push(("p_cursor_id".to_owned(), id.to_string()));
+            }
+            (Some(_), None) | (None, Some(_)) => {
+                return Err(AppError::bad_request().with_param("cursor"));
+            }
+            (None, None) => {}
+        }
+
         Ok(Filters { clause, params })
+    }
+
+    fn has_cursor(&self) -> bool {
+        self.cursor_ts
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty())
     }
 }
 
@@ -185,6 +230,43 @@ fn borrow(params: &[(String, String)]) -> Vec<(&str, &str)> {
         .iter()
         .map(|(k, v)| (k.as_str(), v.as_str()))
         .collect()
+}
+
+/// 从 ClickHouse 日志行解析 UTC 时间戳，用于给 PostgreSQL 分区表 `billing_financial_records` 补 `created_at` 裁剪边界。
+fn parse_ch_ts_utc(raw: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(trimmed) {
+        return Some(dt.with_timezone(&chrono::Utc));
+    }
+    chrono::NaiveDateTime::parse_from_str(trimmed, "%Y-%m-%d %H:%M:%S%.f")
+        .or_else(|_| chrono::NaiveDateTime::parse_from_str(trimmed, "%Y-%m-%d %H:%M:%S"))
+        .ok()
+        .map(|naive| naive.and_utc())
+}
+
+/// 当本页不含退款行（`log_type == 6`，其原扣费单可能落在更早月份）且全部有效 `request_id` 行都能解析出时间戳时，
+/// 给出 `[min_ts - 1h, max_ts + 1h]` 的分区裁剪窗口，避免 PG 扫描全部历史月分区。
+fn billing_time_window(
+    rows: &[Value],
+) -> Option<(chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>)> {
+    let mut min_ts: Option<chrono::DateTime<chrono::Utc>> = None;
+    let mut max_ts: Option<chrono::DateTime<chrono::Utc>> = None;
+    for row in rows {
+        if ch_str(row, "request_id").parse::<uuid::Uuid>().is_err() {
+            continue;
+        }
+        if ch_i64(row, "log_type") == 6 {
+            return None;
+        }
+        let ts = parse_ch_ts_utc(ch_str(row, "ts"))?;
+        min_ts = Some(min_ts.map_or(ts, |cur| cur.min(ts)));
+        max_ts = Some(max_ts.map_or(ts, |cur| cur.max(ts)));
+    }
+    let margin = chrono::TimeDelta::hours(1);
+    Some((min_ts? - margin, max_ts? + margin))
 }
 
 async fn billing_states(
@@ -198,12 +280,24 @@ async fn billing_states(
     if ids.is_empty() {
         return Ok(HashMap::new());
     }
-    let states = sqlx::query_as::<_, (uuid::Uuid, i64, i16)>(
-        "SELECT request_id,user_id,status FROM billing_financial_records WHERE request_id=ANY($1)",
-    )
-    .bind(&ids)
-    .fetch_all(&state.pg)
-    .await
+    let states = if let Some((from_ts, to_ts)) = billing_time_window(rows) {
+        sqlx::query_as::<_, (uuid::Uuid, i64, i16)>(
+            "SELECT request_id,user_id,status FROM billing_financial_records \
+             WHERE request_id=ANY($1) AND created_at >= $2 AND created_at <= $3",
+        )
+        .bind(&ids)
+        .bind(from_ts)
+        .bind(to_ts)
+        .fetch_all(&state.pg)
+        .await
+    } else {
+        sqlx::query_as::<_, (uuid::Uuid, i64, i16)>(
+            "SELECT request_id,user_id,status FROM billing_financial_records WHERE request_id=ANY($1)",
+        )
+        .bind(&ids)
+        .fetch_all(&state.pg)
+        .await
+    }
     .map_err(okapi_store::StoreError::from)?;
     Ok(states
         .into_iter()
@@ -256,10 +350,10 @@ pub async fn search(
                 latency_ms, latency_reported, ttft_ms, ttft_reported, stream, request_type, retry_count, failover_count, sticky_layer, \
                 upstream_status, error_code, is_error, ratio_snapshot, diagnostics, upstream_cost_known, billing_status \
          FROM request_log_raw WHERE {} \
-         ORDER BY ts DESC LIMIT {} OFFSET {}",
+         ORDER BY ts DESC, request_id DESC LIMIT {} OFFSET {}",
         filters.clause,
         q.limit(),
-        q.offset(),
+        if q.has_cursor() { 0 } else { q.offset() },
     );
     let rows = ch.query_with_params(&sql, &borrow(&filters.params)).await?;
 
@@ -271,63 +365,18 @@ pub async fn search(
     let financial_states = financial_states?;
     let data: Vec<Value> = rows
         .iter()
-        .map(|r| {
-            let user_id = ch_i64(r, "user_id");
-            let api_key_id = ch_i64(r, "api_key_id");
-            let key = names.keys.get(&api_key_id);
-            let channel_id = ch_i64(r, "channel_id");
-            let usage = log_usage(r);
-            let mut item = json!({
-                "ts": ch_str(r, "ts"),
-                "request_id": ch_str(r, "request_id"),
-                "upstream_request_id": ch_str(r, "upstream_request_id"),
-                "log_type": ch_i64(r, "log_type"),
-                "user_id": user_id,
-                "username": names.users.get(&user_id).cloned().unwrap_or_default(),
-                "api_key_id": api_key_id,
-                "key_name": key.map(|(name, _, _)| name.as_str()).unwrap_or_default(),
-                "key_prefix": key.map(|(_, prefix, _)| prefix.as_str()).unwrap_or_default(),
-                "group": ch_str(r, "group_code"),
-                "model": ch_str(r, "model"),
-                "requested_model": ch_str(r, "requested_model"),
-                "upstream_model": ch_str(r, "upstream_model"),
-                "endpoint": ch_str(r, "endpoint"),
-                "upstream_endpoint": ch_str(r, "upstream_endpoint"),
-                "usage_details_recorded": !r["cache_write_tokens"].is_null(),
-                "channel_id": channel_id,
-                "channel_name": names.channel_name(channel_id),
-                "channel_key_id": ch_i64(r, "channel_key_id"),
-                // provider 取 PG 渠道行而非 CH 列：chsink 的 `build_ch_row` 把该列
-                // 硬编码为空串，读它只会给排障者一个永远空白的字段。
-                "provider": names.provider(channel_id),
-                "client_type": ch_str(r, "client_type"),
-                "client_ip": ch_str(r, "client_ip"),
-                "node": ch_str(r, "node"),
-                "usage": usage,
-                "amount_micro": ch_i64(r, "amount_micro"),
-                "original_amount_micro": ch_i64(r, "original_amount_micro"),
-                "discount_micro": ch_i64(r, "discount_micro"),
-                // 上游成本（§11.18）：管理面账单解释器展示毛利；门户接口不透出此字段
-                "upstream_cost_micro": ch_i64(r, "upstream_cost_micro"),
-                "latency_ms": observed_ms(r, "latency_ms", "latency_reported"),
-                "ttft_ms": observed_ms(r, "ttft_ms", "ttft_reported"),
-                "is_stream": ch_i64(r, "stream") == 1,
-                "retry_count": ch_i64(r, "retry_count"),
-                "failover_count": ch_i64(r, "failover_count"),
-                "sticky_layer": ch_i64(r, "sticky_layer"),
-                "upstream_status": ch_i64(r, "upstream_status"),
-                "error_code": ch_str(r, "error_code"),
-                "is_error": ch_i64(r, "is_error") == 1,
-                "ratio_snapshot": ch_str(r, "ratio_snapshot"),
-            });
-            item["request_type"] = json!(ch_str(r, "request_type"));
-            item["status"] = billing_status(r, &financial_states);
-            item["upstream_cost_known"] = json!(r["upstream_cost_known"].as_u64().map(|v| v == 1));
-            item["diagnostics"] =
-                serde_json::from_str::<Value>(ch_str(r, "diagnostics")).unwrap_or(Value::Null);
-            item
-        })
+        .map(|r| format_log_row(r, &names, &financial_states))
         .collect();
+
+    let next_cursor = (data.len() == q.limit() as usize)
+        .then(|| data.last())
+        .flatten()
+        .map(|last| {
+            json!({
+                "ts": last["ts"],
+                "request_id": last["request_id"],
+            })
+        });
 
     Ok(Json(json!({
         "scope": names.scope(&q),
@@ -335,9 +384,71 @@ pub async fn search(
         "from": q.from,
         "to": q.to,
         "limit": q.limit(),
-        "offset": q.offset(),
+        "offset": if q.has_cursor() { 0 } else { q.offset() },
+        "next_cursor": next_cursor,
         "data": data,
     })))
+}
+
+fn format_log_row(
+    r: &Value,
+    names: &Names,
+    financial_states: &HashMap<uuid::Uuid, (i64, i16)>,
+) -> Value {
+    let user_id = ch_i64(r, "user_id");
+    let api_key_id = ch_i64(r, "api_key_id");
+    let key = names.keys.get(&api_key_id);
+    let channel_id = ch_i64(r, "channel_id");
+    let usage = log_usage(r);
+    let mut item = json!({
+        "ts": ch_str(r, "ts"),
+        "request_id": ch_str(r, "request_id"),
+        "upstream_request_id": ch_str(r, "upstream_request_id"),
+        "log_type": ch_i64(r, "log_type"),
+        "user_id": user_id,
+        "username": names.users.get(&user_id).cloned().unwrap_or_default(),
+        "api_key_id": api_key_id,
+        "key_name": key.map(|(name, _, _)| name.as_str()).unwrap_or_default(),
+        "key_prefix": key.map(|(_, prefix, _)| prefix.as_str()).unwrap_or_default(),
+        "group": ch_str(r, "group_code"),
+        "model": ch_str(r, "model"),
+        "requested_model": ch_str(r, "requested_model"),
+        "upstream_model": ch_str(r, "upstream_model"),
+        "endpoint": ch_str(r, "endpoint"),
+        "upstream_endpoint": ch_str(r, "upstream_endpoint"),
+        "usage_details_recorded": !r["cache_write_tokens"].is_null(),
+        "channel_id": channel_id,
+        "channel_name": names.channel_name(channel_id),
+        "channel_key_id": ch_i64(r, "channel_key_id"),
+        // provider 取 PG 渠道行而非 CH 列：chsink 的 `build_ch_row` 把该列
+        // 硬编码为空串，读它只会给排障者一个永远空白的字段。
+        "provider": names.provider(channel_id),
+        "client_type": ch_str(r, "client_type"),
+        "client_ip": ch_str(r, "client_ip"),
+        "node": ch_str(r, "node"),
+        "usage": usage,
+        "amount_micro": ch_i64(r, "amount_micro"),
+        "original_amount_micro": ch_i64(r, "original_amount_micro"),
+        "discount_micro": ch_i64(r, "discount_micro"),
+        // 上游成本（§11.18）：管理面账单解释器展示毛利；门户接口不透出此字段
+        "upstream_cost_micro": ch_i64(r, "upstream_cost_micro"),
+        "latency_ms": observed_ms(r, "latency_ms", "latency_reported"),
+        "ttft_ms": observed_ms(r, "ttft_ms", "ttft_reported"),
+        "is_stream": ch_i64(r, "stream") == 1,
+        "retry_count": ch_i64(r, "retry_count"),
+        "failover_count": ch_i64(r, "failover_count"),
+        "sticky_layer": ch_i64(r, "sticky_layer"),
+        "upstream_status": ch_i64(r, "upstream_status"),
+        "error_code": ch_str(r, "error_code"),
+        "is_error": ch_i64(r, "is_error") == 1,
+        "ratio_snapshot": ch_str(r, "ratio_snapshot"),
+    });
+    item["request_type"] = json!(ch_str(r, "request_type"));
+    item["status"] = billing_status(r, financial_states);
+    item["upstream_cost_known"] = json!(r["upstream_cost_known"].as_u64().map(|v| v == 1));
+    item["diagnostics"] =
+        serde_json::from_str::<Value>(ch_str(r, "diagnostics")).unwrap_or(Value::Null);
+    item
 }
 
 fn log_usage(r: &Value) -> Value {
@@ -427,44 +538,66 @@ impl Names {
     }
 }
 
-/// 有界 PG 批量点查：当前页与已选 ID 一起解析，空结果也返回筛选名称。
+async fn split_cached<V: Clone + Send + Sync + 'static>(
+    cache: &moka::future::Cache<i64, V>,
+    ids: Vec<i64>,
+    out: &mut HashMap<i64, V>,
+) -> Vec<i64> {
+    let mut misses = Vec::new();
+    for id in ids {
+        if let Some(hit) = cache.get(&id).await {
+            out.insert(id, hit);
+        } else {
+            misses.push(id);
+        }
+    }
+    misses
+}
+
+fn collect_positive_ids(iter: impl Iterator<Item = i64>) -> Vec<i64> {
+    let mut ids: Vec<i64> = iter.filter(|id| *id > 0).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    ids
+}
+
+/// 有界 PG 批量点查 + 60s 展示名缓存：命中 `console_caches` 直接零 PG 往返，仅回源缺失 ID。
 async fn resolve_names(state: &CoreState, rows: &[Value], q: &LogQuery) -> Names {
-    let mut key_ids: Vec<i64> = rows
-        .iter()
-        .map(|r| ch_i64(r, "api_key_id"))
-        .chain(q.api_key_id)
-        .filter(|id| *id > 0)
-        .collect();
-    key_ids.sort_unstable();
-    key_ids.dedup();
-    let mut channel_ids: Vec<i64> = rows
-        .iter()
-        .map(|r| ch_i64(r, "channel_id"))
-        .chain(q.channel_id)
-        .filter(|id| *id > 0)
-        .collect();
-    channel_ids.sort_unstable();
-    channel_ids.dedup();
+    let key_ids = collect_positive_ids(
+        rows.iter()
+            .map(|r| ch_i64(r, "api_key_id"))
+            .chain(q.api_key_id),
+    );
+    let channel_ids = collect_positive_ids(
+        rows.iter()
+            .map(|r| ch_i64(r, "channel_id"))
+            .chain(q.channel_id),
+    );
+
     let mut names = Names::default();
+    let miss_keys = split_cached(&state.console_caches.api_keys, key_ids, &mut names.keys).await;
+    let miss_channels =
+        split_cached(&state.console_caches.channels, channel_ids, &mut names.channels).await;
+
     let (keys_res, channels_res) = tokio::join!(
         async {
-            if key_ids.is_empty() {
+            if miss_keys.is_empty() {
                 return Ok(Vec::new());
             }
             sqlx::query!(
                 r#"SELECT id, name, key_prefix, user_id FROM api_keys WHERE id = ANY($1)"#,
-                &key_ids
+                &miss_keys
             )
             .fetch_all(&state.pg)
             .await
         },
         async {
-            if channel_ids.is_empty() {
+            if miss_channels.is_empty() {
                 return Ok(Vec::new());
             }
             sqlx::query!(
                 r#"SELECT id, name, provider FROM channels WHERE id = ANY($1)"#,
-                &channel_ids
+                &miss_channels
             )
             .fetch_all(&state.pg)
             .await
@@ -472,41 +605,46 @@ async fn resolve_names(state: &CoreState, rows: &[Value], q: &LogQuery) -> Names
     );
     match keys_res {
         Ok(rows) => {
-            names.keys = rows
-                .into_iter()
-                .map(|r| (r.id, (r.name, r.key_prefix, r.user_id)))
-                .collect();
+            for r in rows {
+                let entry = (r.name, r.key_prefix, r.user_id);
+                state.console_caches.api_keys.insert(r.id, entry.clone()).await;
+                names.keys.insert(r.id, entry);
+            }
         }
         Err(error) => names_unavailable("api_keys", &error),
     }
     match channels_res {
         Ok(rows) => {
-            names.channels = rows
-                .into_iter()
-                .map(|r| (r.id, (r.name, r.provider)))
-                .collect();
+            for r in rows {
+                let entry = (r.name, r.provider);
+                state.console_caches.channels.insert(r.id, entry.clone()).await;
+                names.channels.insert(r.id, entry);
+            }
         }
         Err(error) => names_unavailable("channels", &error),
     }
-    let mut user_ids: Vec<i64> = rows
-        .iter()
-        .map(|r| ch_i64(r, "user_id"))
-        .chain(q.user_id)
-        .chain(names.keys.values().map(|(_, _, owner)| *owner))
-        .filter(|id| *id > 0)
-        .collect();
-    user_ids.sort_unstable();
-    user_ids.dedup();
 
-    if !user_ids.is_empty() {
+    let user_ids = collect_positive_ids(
+        rows.iter()
+            .map(|r| ch_i64(r, "user_id"))
+            .chain(q.user_id)
+            .chain(names.keys.values().map(|(_, _, owner)| *owner)),
+    );
+    let miss_users = split_cached(&state.console_caches.users, user_ids, &mut names.users).await;
+    if !miss_users.is_empty() {
         match sqlx::query!(
             r#"SELECT id, username FROM users WHERE id = ANY($1)"#,
-            &user_ids
+            &miss_users
         )
         .fetch_all(&state.pg)
         .await
         {
-            Ok(rows) => names.users = rows.into_iter().map(|r| (r.id, r.username)).collect(),
+            Ok(rows) => {
+                for r in rows {
+                    state.console_caches.users.insert(r.id, r.username.clone()).await;
+                    names.users.insert(r.id, r.username);
+                }
+            }
             Err(error) => names_unavailable("users", &error),
         }
     }
@@ -770,6 +908,25 @@ mod request_id_filter_tests {
             assert!(filters.params.iter().all(|(name, _)| name != "p_reqid"));
         }
     }
+
+    #[test]
+    fn keyset_cursor_builds_strict_tuple_predicate_and_rejects_half_cursor() {
+        let valid = LogQuery {
+            cursor_ts: Some("2026-08-15 10:00:00.123".to_owned()),
+            cursor_id: Some("0f8fad5b-d9cb-469f-a165-70867728950e".to_owned()),
+            ..LogQuery::default()
+        };
+        let filters = valid.filters().unwrap();
+        assert!(filters.clause.contains("ts < {p_cursor_ts:DateTime64(3, 'UTC')}"));
+        assert!(filters.clause.contains("request_id < {p_cursor_id:UUID}"));
+        assert!(valid.has_cursor());
+
+        let half = LogQuery {
+            cursor_ts: Some("2026-08-15 10:00:00.123".to_owned()),
+            ..LogQuery::default()
+        };
+        assert_eq!(half.filters().err().unwrap().param.as_deref(), Some("cursor"));
+    }
 }
 
 #[cfg(test)]
@@ -789,5 +946,26 @@ mod timing_tests {
         ] {
             assert_eq!(observed_ms(&row, "ms", "reported"), expected, "{row}");
         }
+    }
+
+    #[test]
+    fn billing_time_window_prunes_monthly_partitions_and_falls_back_on_refunds() {
+        let id1 = "0f8fad5b-d9cb-469f-a165-70867728950e";
+        let id2 = "1f8fad5b-d9cb-469f-a165-70867728950e";
+        let rows = vec![
+            json!({"request_id": id1, "log_type": 2, "ts": "2026-08-15 10:00:00.123"}),
+            json!({"request_id": id2, "log_type": 5, "ts": "2026-08-15 11:30:00"}),
+        ];
+        let (from, to) = super::billing_time_window(&rows).expect("valid charge rows yield window");
+        assert_eq!(from.format("%Y-%m-%d %H:%M:%S").to_string(), "2026-08-15 09:00:00");
+        assert_eq!(to.format("%Y-%m-%d %H:%M:%S").to_string(), "2026-08-15 12:30:00");
+
+        let refund_rows = vec![
+            json!({"request_id": id1, "log_type": 6, "ts": "2026-08-15 10:00:00.123"}),
+        ];
+        assert!(super::billing_time_window(&refund_rows).is_none());
+
+        let bad_ts_rows = vec![json!({"request_id": id1, "log_type": 2, "ts": "invalid"})];
+        assert!(super::billing_time_window(&bad_ts_rows).is_none());
     }
 }

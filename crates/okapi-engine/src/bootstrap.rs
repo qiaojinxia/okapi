@@ -114,6 +114,7 @@ fn build_routing_caches() -> state::RoutingCaches {
             .time_to_live(Duration::from_secs(5))
             .max_capacity(100_000)
             .build(),
+        routing_snapshot: Arc::default(),
         channel_cost_cache: moka::future::Cache::builder()
             .max_capacity(4096)
             .time_to_live(Duration::from_mins(1))
@@ -206,6 +207,7 @@ pub async fn build_state_with_clients(
             node: Arc::from(node),
             ch,
             stats_query_cache: okapi_kernel::state::build_query_cache(),
+            console_caches: Arc::default(),
             nats,
             master_key,
             settings_cache: moka::future::Cache::builder()

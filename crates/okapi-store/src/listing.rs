@@ -29,6 +29,8 @@ pub const MAX_PAGE: i64 = 200;
 pub struct Slice {
     pub limit: Option<i64>,
     pub offset: i64,
+    /// Keyset 游标（`id < before_id`）：大表深度翻页走 O(1) 索引范围扫描，非空时忽略 `offset`。
+    pub before_id: Option<i64>,
 }
 
 impl Slice {
@@ -36,6 +38,7 @@ impl Slice {
     pub const ALL: Self = Self {
         limit: None,
         offset: 0,
+        before_id: None,
     };
 
     #[must_use]
@@ -43,7 +46,17 @@ impl Slice {
         Self {
             limit: limit.map(|l| l.clamp(1, MAX_PAGE)),
             offset: offset.max(0),
+            before_id: None,
         }
+    }
+
+    #[must_use]
+    pub fn with_before_id(mut self, before_id: Option<i64>) -> Self {
+        self.before_id = before_id.filter(|id| *id > 0);
+        if self.before_id.is_some() {
+            self.offset = 0;
+        }
+        self
     }
 
     /// 大表专用的 limit：调用方没传也封顶到 `MAX_PAGE`，令牌 / 兑换码这类表不存在"回全量"。
@@ -55,7 +68,7 @@ impl Slice {
     /// 全量且从头取：此时 `data.len()` 就是 total，COUNT 那一遍可以省掉。
     #[must_use]
     pub fn is_all(self) -> bool {
-        self.limit.is_none() && self.offset == 0
+        self.limit.is_none() && self.offset == 0 && self.before_id.is_none()
     }
 }
 
@@ -414,17 +427,35 @@ pub async fn list_pools(pool: &PgPool, slice: Slice) -> Result<Page<PoolListRow>
             r"
         SELECT p.pool_code, p.description, p.routing_strategy, p.fallback_pool_code,
                p.policy, p.policy_version,
-               (SELECT COUNT(*) FROM pool_channels pc
-                  JOIN channels c ON c.id = pc.channel_id
-                 WHERE pc.pool_code = p.pool_code AND c.deleted_at IS NULL)
-                   AS channel_count,
-               (SELECT COUNT(*) FROM price_groups g WHERE g.pool_code = p.pool_code)
-                   AS group_count,
-               (SELECT COUNT(*) FROM api_keys k
-                 WHERE k.pool_override = p.pool_code AND k.deleted_at IS NULL) AS key_count,
-               (SELECT COUNT(*) FROM channel_pools f
-                 WHERE f.fallback_pool_code = p.pool_code) AS fallback_ref_count
+               COALESCE(pc.cnt, 0)::bigint AS channel_count,
+               COALESCE(pg.cnt, 0)::bigint AS group_count,
+               COALESCE(ak.cnt, 0)::bigint AS key_count,
+               COALESCE(fb.cnt, 0)::bigint AS fallback_ref_count
         FROM channel_pools p
+        LEFT JOIN (
+            SELECT pc.pool_code, COUNT(*) AS cnt
+            FROM pool_channels pc
+            JOIN channels c ON c.id = pc.channel_id
+            WHERE c.deleted_at IS NULL
+            GROUP BY pc.pool_code
+        ) pc ON pc.pool_code = p.pool_code
+        LEFT JOIN (
+            SELECT pool_code, COUNT(*) AS cnt
+            FROM price_groups
+            GROUP BY pool_code
+        ) pg ON pg.pool_code = p.pool_code
+        LEFT JOIN (
+            SELECT pool_override AS pool_code, COUNT(*) AS cnt
+            FROM api_keys
+            WHERE deleted_at IS NULL AND pool_override IS NOT NULL
+            GROUP BY pool_override
+        ) ak ON ak.pool_code = p.pool_code
+        LEFT JOIN (
+            SELECT fallback_pool_code AS pool_code, COUNT(*) AS cnt
+            FROM channel_pools
+            WHERE fallback_pool_code IS NOT NULL
+            GROUP BY fallback_pool_code
+        ) fb ON fb.pool_code = p.pool_code
         ORDER BY (p.pool_code <> 'default'), p.pool_code
         LIMIT $1 OFFSET $2
         ",
@@ -457,25 +488,49 @@ pub async fn list_pools(pool: &PgPool, slice: Slice) -> Result<Page<PoolListRow>
     Ok(Page { data, total })
 }
 
+#[derive(sqlx::FromRow)]
+struct GroupListRowDb {
+    group_code: String,
+    group_ratio: Option<String>,
+    description: Option<String>,
+    is_default: bool,
+    sort_order: i32,
+    pool_code: String,
+    self_select: bool,
+    rpm_limit: Option<i32>,
+    rph_limit: Option<i32>,
+    user_count: i64,
+    channel_count: i64,
+}
+
 pub async fn list_groups(pool: &PgPool, slice: Slice) -> Result<Page<GroupListRow>, StoreError> {
     let (rows, total) = tokio::try_join!(
-        sqlx::query!(
-            r#"
+        sqlx::query_as::<_, GroupListRowDb>(
+            r"
         SELECT g.group_code, g.group_ratio::text AS group_ratio, g.description,
                g.is_default, g.sort_order, g.pool_code, g.self_select,
                g.rpm_limit, g.rph_limit,
-               (SELECT COUNT(*) FROM user_groups ug WHERE ug.group_code = g.group_code)
-                   AS "user_count!",
-               (SELECT COUNT(*) FROM pool_channels pc
-                  JOIN channels c ON c.id = pc.channel_id
-                 WHERE pc.pool_code = g.pool_code AND c.deleted_at IS NULL) AS "channel_count!"
+               COALESCE(ug.cnt, 0)::bigint AS user_count,
+               COALESCE(pc.cnt, 0)::bigint AS channel_count
         FROM price_groups g
+        LEFT JOIN (
+            SELECT group_code, COUNT(*) AS cnt
+            FROM user_groups
+            GROUP BY group_code
+        ) ug ON ug.group_code = g.group_code
+        LEFT JOIN (
+            SELECT pc.pool_code, COUNT(*) AS cnt
+            FROM pool_channels pc
+            JOIN channels c ON c.id = pc.channel_id
+            WHERE c.deleted_at IS NULL
+            GROUP BY pc.pool_code
+        ) pc ON pc.pool_code = g.pool_code
         ORDER BY g.sort_order, g.group_code
         LIMIT $1 OFFSET $2
-        "#,
-            slice.limit,
-            slice.offset
+        ",
         )
+        .bind(slice.limit)
+        .bind(slice.offset)
         .fetch_all(pool),
         count_unless_all(
             slice,
@@ -540,9 +595,14 @@ pub async fn list_api_keys(
     query: Option<&str>,
     slice: Slice,
 ) -> Result<Page<ApiKeyListRow>, StoreError> {
-    let (limit, offset) = (slice.capped_limit(), slice.offset);
+    let limit = slice.capped_limit();
+    let offset = if slice.before_id.is_some() {
+        0
+    } else {
+        slice.offset
+    };
     let pattern = like_pattern(query);
-    // 大表 limit 永远被封顶，data.len() 不等于 total，COUNT 不能省——只并行
+    // 大表 limit 永远被封顶，data.len() 不等于 total，COUNT 不能省——只并行；带 before_id 时走 O(1) Keyset 扫描
     let (data, total) = tokio::try_join!(
         sqlx::query_as::<_, ApiKeyListRow>(
             r"
@@ -556,6 +616,7 @@ pub async fn list_api_keys(
         WHERE k.deleted_at IS NULL
           AND ($1::bigint IS NULL OR k.user_id = $1)
           AND ($2::text IS NULL OR k.name ILIKE $2 OR u.username ILIKE $2)
+          AND ($5::bigint IS NULL OR k.id < $5)
         ORDER BY k.id DESC
         LIMIT $3 OFFSET $4
         ",
@@ -564,6 +625,7 @@ pub async fn list_api_keys(
         .bind(pattern.as_deref())
         .bind(limit)
         .bind(offset)
+        .bind(slice.before_id)
         .fetch_all(pool),
         sqlx::query_scalar!(
             r#"SELECT COUNT(*)::bigint AS "c!"
@@ -579,7 +641,7 @@ pub async fn list_api_keys(
     Ok(Page { data, total })
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, sqlx::FromRow)]
 pub struct RedemptionListRow {
     pub id: i64,
     pub batch_id: uuid::Uuid,
@@ -602,25 +664,32 @@ pub async fn list_redemptions(
     status: Option<i16>,
     slice: Slice,
 ) -> Result<Page<RedemptionListRow>, StoreError> {
-    let (limit, offset) = (slice.capped_limit(), slice.offset);
-    let (rows, total) = tokio::try_join!(
-        sqlx::query!(
-            r#"
-        SELECT r.id, r.batch_id, r.amount_micro, r.status, p.plan_code AS "plan_code?",
+    let limit = slice.capped_limit();
+    let offset = if slice.before_id.is_some() {
+        0
+    } else {
+        slice.offset
+    };
+    let (data, total) = tokio::try_join!(
+        sqlx::query_as::<_, RedemptionListRow>(
+            r"
+        SELECT r.id, r.batch_id, r.amount_micro, r.status, p.plan_code,
                r.bind_user_id, r.max_per_ip, r.redeemed_by, r.redeemed_at,
                r.expires_at, r.created_at
         FROM redemption_codes r
         LEFT JOIN plans p ON p.id = r.plan_id
         WHERE ($1::uuid IS NULL OR r.batch_id = $1)
           AND ($2::smallint IS NULL OR r.status = $2)
+          AND ($5::bigint IS NULL OR r.id < $5)
         ORDER BY r.id DESC
         LIMIT $3 OFFSET $4
-        "#,
-            batch,
-            status,
-            limit,
-            offset
+        ",
         )
+        .bind(batch)
+        .bind(status)
+        .bind(limit)
+        .bind(offset)
+        .bind(slice.before_id)
         .fetch_all(pool),
         sqlx::query_scalar!(
             r#"SELECT COUNT(*)::bigint AS "c!" FROM redemption_codes
@@ -631,25 +700,7 @@ pub async fn list_redemptions(
         )
         .fetch_one(pool),
     )?;
-    Ok(Page {
-        data: rows
-            .into_iter()
-            .map(|r| RedemptionListRow {
-                id: r.id,
-                batch_id: r.batch_id,
-                amount_micro: r.amount_micro,
-                status: r.status,
-                plan_code: r.plan_code,
-                bind_user_id: r.bind_user_id,
-                max_per_ip: r.max_per_ip,
-                redeemed_by: r.redeemed_by,
-                redeemed_at: r.redeemed_at,
-                expires_at: r.expires_at,
-                created_at: r.created_at,
-            })
-            .collect(),
-        total,
-    })
+    Ok(Page { data, total })
 }
 
 #[derive(Debug, Serialize, sqlx::FromRow)]
@@ -684,9 +735,22 @@ pub async fn list_plans(pool: &PgPool, slice: Slice) -> Result<Page<PlanListRow>
                     p.balance_valid_days, p.price_micro, p.period, p.window_hours,
                     p.weekly_quota_micro, p.duration_days, p.sort_order,
                     p.description, p.status, p.created_at,
-                    (SELECT COUNT(*) FROM redemption_codes r WHERE r.plan_id = p.id)::bigint AS code_count,
-                    (SELECT COUNT(*) FROM user_subscriptions s WHERE s.plan_id = p.id AND s.status = 1)::bigint AS active_subscribers
-             FROM plans p ORDER BY p.id DESC
+                    COALESCE(rc.cnt, 0)::bigint AS code_count,
+                    COALESCE(us.cnt, 0)::bigint AS active_subscribers
+             FROM plans p
+             LEFT JOIN (
+                 SELECT plan_id, COUNT(*) AS cnt
+                 FROM redemption_codes
+                 WHERE plan_id IS NOT NULL
+                 GROUP BY plan_id
+             ) rc ON rc.plan_id = p.id
+             LEFT JOIN (
+                 SELECT plan_id, COUNT(*) AS cnt
+                 FROM user_subscriptions
+                 WHERE status = 1
+                 GROUP BY plan_id
+             ) us ON us.plan_id = p.id
+             ORDER BY p.id DESC
              LIMIT $1 OFFSET $2",
         )
         .bind(slice.limit)
@@ -807,5 +871,17 @@ mod tests {
         assert_eq!(like_pattern(Some(r"a\%")).as_deref(), Some(r"%a\\\%%"));
         assert_eq!(like_pattern(Some("   ")), None, "空白视为不过滤");
         assert_eq!(like_pattern(None), None);
+    }
+
+    #[test]
+    fn keyset_before_id_resets_offset_and_disables_is_all() {
+        let s = Slice::new(Some(20), 40).with_before_id(Some(999));
+        assert_eq!(s.before_id, Some(999));
+        assert_eq!(s.offset, 0);
+        assert!(!s.is_all());
+
+        let zero = Slice::ALL.with_before_id(Some(0));
+        assert_eq!(zero.before_id, None);
+        assert!(zero.is_all());
     }
 }

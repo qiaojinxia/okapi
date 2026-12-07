@@ -38,9 +38,10 @@ pub async fn resolve_model_cached(
     .map_err(|err| (*err).clone())
 }
 
-/// 模型在池链上的候选渠道。5s 进程缓存（热路径零 PG 读，同键 singleflight 防击穿；
-/// console 写路径主动失效，多副本靠广播 + TTL 收敛）；缓存键含池链：不同池的候选集合不同，
-/// 混用会把别的池的渠道发给用户。
+/// 模型在池链上的候选渠道：
+/// - 优先命中 `cand_cache`（零拷贝 `Arc::clone`，< 1 µs）；
+/// - 未命中或显式 `fresh` 时经 `ArcSwap<RoutingSnapshot>` 内存倒排快照 O(1) 查表：
+///   常规 TTL 到期走后台单飞 SWR，失效后 500+ 模型并发穿透自动折叠为 **1 次全量拓扑查询**。
 pub async fn cached_candidates(
     state: &AppState,
     model: &str,
@@ -53,13 +54,17 @@ pub async fn cached_candidates(
     }
     if fresh {
         let rows = Arc::new(
-            okapi_store::channels::candidates_for_model(
-                &state.pg,
-                model,
-                pool_chain,
-                state.master_key.as_deref(),
-            )
-            .await?,
+            state
+                .routing
+                .routing_snapshot
+                .candidates(
+                    &state.pg,
+                    state.master_key.as_deref(),
+                    model,
+                    pool_chain,
+                    true,
+                )
+                .await?,
         );
         state
             .routing
@@ -69,15 +74,19 @@ pub async fn cached_candidates(
         return Ok(rows);
     }
     Box::pin(state.routing.cand_cache.try_get_with(cache_key, async {
-        okapi_store::channels::candidates_for_model(
-            &state.pg,
-            model,
-            pool_chain,
-            state.master_key.as_deref(),
-        )
-        .await
-        .map(Arc::new)
-        .map_err(AppError::from)
+        state
+            .routing
+            .routing_snapshot
+            .candidates(
+                &state.pg,
+                state.master_key.as_deref(),
+                model,
+                pool_chain,
+                false,
+            )
+            .await
+            .map(Arc::new)
+            .map_err(AppError::from)
     }))
     .await
     .map_err(|err| (*err).clone())

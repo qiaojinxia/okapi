@@ -16,6 +16,7 @@ mod bootstrap;
 pub mod bridge;
 pub mod conversation_archive;
 pub mod diagnostics;
+pub mod routing_snapshot;
 pub mod settlement_retry;
 pub mod state;
 mod sync;

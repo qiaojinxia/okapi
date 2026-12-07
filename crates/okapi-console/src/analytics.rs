@@ -78,6 +78,9 @@ pub struct CubeQuery {
     coverage: super::measurement_coverage::Coverage,
     #[serde(skip)]
     previous_coverage: super::measurement_coverage::Coverage,
+    /// 请求是否显式带 `Cache-Control: no-cache`（默认 false = 允许全局元数据短缓存）。
+    #[serde(skip)]
+    pub(super) no_cache: bool,
     #[serde(default)]
     pub user_id: Option<i64>,
     #[serde(default)]
@@ -116,6 +119,7 @@ async fn read_both_coverages(
     previous_predicate: &str,
     params: &[(&str, &str)],
     cached: bool,
+    allow_global_cache: bool,
 ) -> Result<
     (
         super::measurement_coverage::Coverage,
@@ -124,8 +128,20 @@ async fn read_both_coverages(
     AppError,
 > {
     tokio::try_join!(
-        super::measurement_coverage::Coverage::read(state, current_predicate, params, cached),
-        super::measurement_coverage::Coverage::read(state, previous_predicate, params, cached),
+        super::measurement_coverage::Coverage::read(
+            state,
+            current_predicate,
+            params,
+            cached,
+            allow_global_cache,
+        ),
+        super::measurement_coverage::Coverage::read(
+            state,
+            previous_predicate,
+            params,
+            cached,
+            allow_global_cache,
+        ),
     )
 }
 
@@ -207,6 +223,7 @@ impl CubeQuery {
         let primary = self.primary_scope();
         let params = primary.borrow();
         let current_predicate = format!("{}{}", self.window(false), primary.clause);
+        let allow_global_cache = !self.no_cache;
         if self.compares() {
             let previous_predicate = format!("{}{}", self.window(true), primary.clause);
             let (coverage, previous_coverage) = Box::pin(read_both_coverages(
@@ -215,6 +232,7 @@ impl CubeQuery {
                 &previous_predicate,
                 &params,
                 self.cached,
+                allow_global_cache,
             ))
             .await?;
             self.coverage = coverage;
@@ -225,6 +243,7 @@ impl CubeQuery {
                 &current_predicate,
                 &params,
                 self.cached,
+                allow_global_cache,
             )
             .await?;
         }
@@ -264,17 +283,63 @@ impl CubeQuery {
         if !self.compares() {
             return Ok(std::sync::Arc::new(Vec::new()));
         }
-        let sql = format!(
-            "SELECT {agg} FROM {} WHERE {}{}",
-            self.source(true),
-            self.window(true),
-            scope.clause
-        );
+        // 常态下只按 model（1 维，保留 fixture_reqs 匹配）直聚，跳过 13 个高基数维度与二次过滤。
+        let (src, outer_where) = self.source_for_outer(true, &scope.clause, &["model"]);
+        let sql = format!("SELECT {agg} FROM {src}{outer_where}");
         super::stats_cache::query(state, &sql, &scope.borrow(), self.cached).await
     }
 
-    fn core_source(&self, previous: bool) -> String {
-        super::core_source::source(&self.window(previous), &self.base_scope())
+    fn stack_group_columns(&self) -> Result<Vec<&'static str>, AppError> {
+        let mut cols = vec!["hour", "model"];
+        if let Some(dim) = trimmed(self.stack.as_deref()) {
+            match dim {
+                "model" => cols.push(self.model_column()?),
+                "model_group" => {
+                    cols.push(self.model_column()?);
+                    cols.push("group_code");
+                }
+                _ => cols.push(breakdown_key(dim)?),
+            }
+        }
+        Ok(cols)
+    }
+
+    /// 供外层聚合使用的最小维度数据源：
+    /// - 常态（无历史语音字符校准）只按 `group_cols` 聚合，完整 `ts5` 与 `scope` 已下推到内层，外层无需重复 `WHERE`；
+    /// - 历史校准回退路径保留 14 维完整源与外层 `WHERE`。
+    fn source_for_outer(
+        &self,
+        previous: bool,
+        full_scope: &str,
+        group_cols: &[&str],
+    ) -> (String, String) {
+        let coverage = self.coverage_for(previous);
+        if coverage.historical_units {
+            (
+                self.source(previous),
+                format!(" WHERE {}{full_scope}", self.window(previous)),
+            )
+        } else {
+            let src = super::analysis_source::source_for_group(
+                &self.ts5_window(previous),
+                full_scope,
+                group_cols,
+                &self.window(previous),
+                &self.base_scope(),
+                coverage,
+            );
+            (src, String::new())
+        }
+    }
+
+    /// 直接作用在 `mv_analysis_5min` 排序键前缀 `ts5` 上的时间范围，触发主键与分区精准裁剪。
+    fn ts5_window(&self, previous: bool) -> String {
+        let (start, end) = if previous {
+            (&self.previous_start, &self.start)
+        } else {
+            (&self.start, &self.end)
+        };
+        format!("ts5 >= toDateTime('{start}') AND ts5 < toDateTime('{end}')")
     }
 
     fn model_column(&self) -> Result<&'static str, AppError> {
@@ -469,54 +534,98 @@ async fn resolve_names(
     groups: &[String],
 ) -> Result<Names, AppError> {
     let mut names = Names::default();
-    if !users.is_empty() {
-        for r in sqlx::query!(
-            r#"SELECT id, username FROM users WHERE id = ANY($1)"#,
-            users
-        )
-        .fetch_all(&state.pg)
-        .await
-        .map_err(okapi_store::StoreError::from)?
-        {
-            names.users.insert(r.id, r.username);
+    let mut miss_users = Vec::new();
+    for &id in users {
+        if let Some(hit) = state.console_caches.users.get(&id).await {
+            names.users.insert(id, hit);
+        } else {
+            miss_users.push(id);
         }
     }
-    if !keys.is_empty() {
-        for r in sqlx::query!(
-            r#"SELECT id, name, key_prefix, user_id FROM api_keys WHERE id = ANY($1)"#,
-            keys
-        )
-        .fetch_all(&state.pg)
-        .await
-        .map_err(okapi_store::StoreError::from)?
-        {
-            names.keys.insert(r.id, (r.name, r.key_prefix, r.user_id));
+    let mut miss_keys = Vec::new();
+    for &id in keys {
+        if let Some(hit) = state.console_caches.api_keys.get(&id).await {
+            names.keys.insert(id, hit);
+        } else {
+            miss_keys.push(id);
         }
     }
-    if !channels.is_empty() {
-        for r in sqlx::query!(
-            r#"SELECT id, name, provider FROM channels WHERE id = ANY($1)"#,
-            channels
-        )
-        .fetch_all(&state.pg)
-        .await
-        .map_err(okapi_store::StoreError::from)?
-        {
-            names.channels.insert(r.id, (r.name, r.provider));
+    let mut miss_channels = Vec::new();
+    for &id in channels {
+        if let Some(hit) = state.console_caches.channels.get(&id).await {
+            names.channels.insert(id, hit);
+        } else {
+            miss_channels.push(id);
         }
     }
-    if !groups.is_empty() {
-        for r in sqlx::query!(
-            r#"SELECT group_code, group_ratio::text AS "ratio!" FROM price_groups
-               WHERE group_code = ANY($1)"#,
-            groups
-        )
-        .fetch_all(&state.pg)
-        .await
-        .map_err(okapi_store::StoreError::from)?
-        {
-            names.groups.insert(r.group_code, r.ratio);
-        }
+
+    let (u_rows, k_rows, c_rows, g_rows) = tokio::try_join!(
+        async {
+            if miss_users.is_empty() {
+                return Ok(Vec::new());
+            }
+            sqlx::query!(
+                r#"SELECT id, username FROM users WHERE id = ANY($1)"#,
+                &miss_users
+            )
+            .fetch_all(&state.pg)
+            .await
+            .map_err(okapi_store::StoreError::from)
+        },
+        async {
+            if miss_keys.is_empty() {
+                return Ok(Vec::new());
+            }
+            sqlx::query!(
+                r#"SELECT id, name, key_prefix, user_id FROM api_keys WHERE id = ANY($1)"#,
+                &miss_keys
+            )
+            .fetch_all(&state.pg)
+            .await
+            .map_err(okapi_store::StoreError::from)
+        },
+        async {
+            if miss_channels.is_empty() {
+                return Ok(Vec::new());
+            }
+            sqlx::query!(
+                r#"SELECT id, name, provider FROM channels WHERE id = ANY($1)"#,
+                &miss_channels
+            )
+            .fetch_all(&state.pg)
+            .await
+            .map_err(okapi_store::StoreError::from)
+        },
+        async {
+            if groups.is_empty() {
+                return Ok(Vec::new());
+            }
+            sqlx::query_as::<_, (String, String)>(
+                "SELECT group_code, group_ratio::text FROM price_groups WHERE group_code = ANY($1)",
+            )
+            .bind(groups)
+            .fetch_all(&state.pg)
+            .await
+            .map_err(okapi_store::StoreError::from)
+        },
+    )?;
+
+    for r in u_rows {
+        state.console_caches.users.insert(r.id, r.username.clone()).await;
+        names.users.insert(r.id, r.username);
+    }
+    for r in k_rows {
+        let entry = (r.name, r.key_prefix, r.user_id);
+        state.console_caches.api_keys.insert(r.id, entry.clone()).await;
+        names.keys.insert(r.id, entry);
+    }
+    for r in c_rows {
+        let entry = (r.name, r.provider);
+        state.console_caches.channels.insert(r.id, entry.clone()).await;
+        names.channels.insert(r.id, entry);
+    }
+    for (group_code, ratio) in g_rows {
+        names.groups.insert(group_code, ratio);
     }
     Ok(names)
 }

@@ -25,7 +25,12 @@ pub async fn list_users(
     keyword: Option<&str>,
     slice: Slice,
 ) -> Result<Page<AdminUserRow>, StoreError> {
-    let (limit, offset) = (slice.capped_limit(), slice.offset);
+    let limit = slice.capped_limit();
+    let offset = if slice.before_id.is_some() {
+        0
+    } else {
+        slice.offset
+    };
     let needle = like_pattern(keyword);
     let (data, total) = tokio::try_join!(
         sqlx::query_as::<_, AdminUserRow>(
@@ -35,6 +40,7 @@ pub async fn list_users(
             FROM users
             WHERE deleted_at IS NULL
               AND ($1::text IS NULL OR username ILIKE $1 OR email ILIKE $1)
+              AND ($4::bigint IS NULL OR id < $4)
             ORDER BY id DESC
             LIMIT $2 OFFSET $3
             ",
@@ -42,6 +48,7 @@ pub async fn list_users(
         .bind(needle.as_deref())
         .bind(limit)
         .bind(offset)
+        .bind(slice.before_id)
         .fetch_all(pg),
         sqlx::query_scalar::<_, i64>(
             r"

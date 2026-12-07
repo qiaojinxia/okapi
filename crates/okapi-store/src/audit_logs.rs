@@ -52,8 +52,8 @@ macro_rules! audit_where {
               OR target ILIKE '%' || $10 || '%' ESCAPE '\'
               OR actor ILIKE '%' || $10 || '%' ESCAPE '\'
               OR action ILIKE '%' || $10 || '%' ESCAPE '\'
-              OR COALESCE(trace_id, '') ILIKE '%' || $10 || '%' ESCAPE '\'
-              OR COALESCE(user_agent, '') ILIKE '%' || $10 || '%' ESCAPE '\'
+              OR trace_id ILIKE '%' || $10 || '%' ESCAPE '\'
+              OR user_agent ILIKE '%' || $10 || '%' ESCAPE '\'
               OR COALESCE(detail::text, '') ILIKE '%' || $10 || '%' ESCAPE '\'
           )
         "

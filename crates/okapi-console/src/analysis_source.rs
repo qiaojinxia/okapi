@@ -211,6 +211,61 @@ pub fn source_with_coverage(
     )
 }
 
+/// 按外层真实需要的最小维度集合聚合 `mv_analysis_5min`：
+/// - 常态（无历史语音字符校准）下只按 `group_cols`（通常仅 1–3 列，而非全部 14 维）聚合，
+///   消除数百万中间分组行与未使用的 `event_at`/`ingested_at` 归并，并把完整过滤条件下推到 `mv_analysis_5min`；
+/// - 存在历史语音字符校准时自动回退完整的 14 维 `source_with_coverage`。
+pub fn source_for_group(
+    ts5_window: &str,
+    full_scope: &str,
+    group_cols: &[&str],
+    fallback_window: &str,
+    fallback_base_scope: &str,
+    coverage: super::measurement_coverage::Coverage,
+) -> String {
+    if coverage.historical_units {
+        return source_with_coverage(fallback_window, fallback_base_scope, coverage);
+    }
+    let mut cols: Vec<&str> = Vec::with_capacity(group_cols.len());
+    for &col in group_cols {
+        if !col.is_empty() && !cols.contains(&col) {
+            cols.push(col);
+        }
+    }
+    let needs_hour = cols.contains(&"hour");
+    let keys = cols.join(", ");
+    let merged = METRICS
+        .iter()
+        .map(|(name, _)| format!("{} AS {name}", wide_metric_expr(name)))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let with_clause = if needs_hour {
+        "WITH toStartOfHour(ts5) AS hour "
+    } else {
+        ""
+    };
+    let select_keys = if keys.is_empty() {
+        String::new()
+    } else {
+        format!("{keys}, ")
+    };
+    let group_clause = if keys.is_empty() {
+        String::new()
+    } else {
+        format!(" GROUP BY {keys}")
+    };
+    format!(
+        "({with_clause}SELECT {select_keys}{merged}, \
+               toInt64(sumMerge(m.cache_writes)) AS write_tokens, \
+               toInt64(countIfMerge(m.cache_write_n)) AS write_samples, \
+               toInt64(countIfMerge(m.cache_read_n)) AS read_samples, \
+               toInt64(countIfMerge(m.cost_known)) AS cost_samples, \
+               sumMerge(m.known_amount) AS covered_amount, \
+               sumMerge(m.known_cost) AS covered_cost \
+          FROM mv_analysis_5min AS m WHERE {ts5_window}{full_scope}{group_clause})"
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -259,6 +314,23 @@ mod tests {
         assert!(sql.contains("FROM mv_analysis_5min AS m WHERE "));
         assert!(!sql.contains("mv_cube_hour"));
         assert!(!sql.contains("mv_analysis_hour"));
+    }
+
+    #[test]
+    fn source_for_group_prunes_unused_dimensions_and_pushes_ts5_and_full_scope() {
+        let sql = source_for_group(
+            "ts5 >= toDateTime('2026-09-01') AND ts5 < toDateTime('2026-09-08')",
+            " AND endpoint = {p_endpoint:String}",
+            &["hour", "model", "model"],
+            "hour >= toDateTime('2026-09-01')",
+            "",
+            Coverage::default(),
+        );
+        assert!(balanced(&sql));
+        assert!(sql.contains("FROM mv_analysis_5min AS m WHERE ts5 >= toDateTime('2026-09-01')"));
+        assert!(sql.contains("AND endpoint = {p_endpoint:String}"));
+        assert!(sql.ends_with(" GROUP BY hour, model)"));
+        assert!(!sql.contains("maxMerge(m.last_event)"));
     }
 
     #[test]

@@ -21,17 +21,29 @@ pub const STATISTICS_LOG_TYPES: [i64; 3] = [2, 5, 6];
 
 const AGGREGATION_GUARD: &str = "max_size_to_preallocate_for_aggregation=8192&max_block_size=8192&max_insert_block_size=8192&min_insert_block_size_rows_for_materialized_views=8192&min_insert_block_size_bytes_for_materialized_views=4194304&input_format_parallel_parsing=0&max_threads=2";
 
-/// `join_algorithm`：partial_merge 限制并发分析查询的连接内存，不支持的连接回落到 hash；
-/// `enable_http_compression=1` 配合 `Accept-Encoding: gzip` 启用查询响应压缩。
-const QUERY_GUARD: &str = "max_execution_time=15&max_memory_usage=2000000000&max_query_size=1048576&max_size_to_preallocate_for_aggregation=8192&max_size_to_preallocate_for_joins=8192&max_block_size=8192&join_algorithm=partial_merge%2Chash&max_threads=2&enable_http_compression=1";
-
 /// 批写 JSONEachRow 超过此阈值即启用 `Content-Encoding: gzip` 压缩上行。
 const GZIP_REQUEST_THRESHOLD: usize = 512;
 
 /// ClickHouse 并发查询闸默认值及上下界（大查询 weight = 2，下限必须 >= 2 以防永久阻塞）。
-const DEFAULT_CH_MAX_CONCURRENCY: usize = 4;
+const DEFAULT_CH_MAX_CONCURRENCY: usize = 8;
 const MIN_CH_MAX_CONCURRENCY: usize = 2;
 const MAX_CH_MAX_CONCURRENCY: usize = 64;
+
+/// ClickHouse 单查询并行线程数默认值及上下界（可通过 `OKAPI_CH_MAX_THREADS` 调优）。
+const DEFAULT_CH_MAX_THREADS: usize = 4;
+const MIN_CH_MAX_THREADS: usize = 1;
+const MAX_CH_MAX_THREADS: usize = 16;
+
+/// 构造查询护栏参数：
+/// - `max_block_size=65536` 恢复 ClickHouse 默认 SIMD 向量块大小（8192 会把批处理吞吐压低数倍）
+/// - `join_algorithm=hash,partial_merge` 优先走内存 Hash Join，大表溢出时再退回 partial_merge
+/// - `optimize_read_in_order=1` / `optimize_aggregation_in_order=1` 让 Projection / 主键前缀有序扫描生效
+/// - `enable_http_compression=1` 配合 `Accept-Encoding: gzip` 启用响应压缩
+fn build_query_guard(max_threads: usize) -> String {
+    format!(
+        "max_execution_time=15&max_memory_usage=2000000000&max_query_size=1048576&max_size_to_preallocate_for_aggregation=65536&max_size_to_preallocate_for_joins=65536&max_block_size=65536&join_algorithm=hash%2Cpartial_merge&optimize_read_in_order=1&optimize_aggregation_in_order=1&max_threads={max_threads}&enable_http_compression=1"
+    )
+}
 
 #[derive(Clone)]
 pub struct ChClient {
@@ -39,6 +51,7 @@ pub struct ChClient {
     base: String,
     database: String,
     credentials: Option<(String, String)>,
+    query_guard: std::sync::Arc<str>,
     query_gate: std::sync::Arc<tokio::sync::Semaphore>,
     archive_table_ready: std::sync::Arc<std::sync::atomic::AtomicBool>,
     archive_table_lock: std::sync::Arc<tokio::sync::Mutex<()>>,
@@ -110,11 +123,17 @@ impl ChClient {
             DEFAULT_CH_MAX_CONCURRENCY,
             |v| (MIN_CH_MAX_CONCURRENCY..=MAX_CH_MAX_CONCURRENCY).contains(v),
         );
+        let max_threads = crate::env_config::number(
+            "OKAPI_CH_MAX_THREADS",
+            DEFAULT_CH_MAX_THREADS,
+            |v| (MIN_CH_MAX_THREADS..=MAX_CH_MAX_THREADS).contains(v),
+        );
         Ok(Self {
             http,
             base,
             database: database.to_owned(),
             credentials,
+            query_guard: std::sync::Arc::from(build_query_guard(max_threads)),
             query_gate: std::sync::Arc::new(tokio::sync::Semaphore::new(max_concurrency)),
             archive_table_ready: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             archive_table_lock: std::sync::Arc::new(tokio::sync::Mutex::new(())),
@@ -161,7 +180,7 @@ impl ChClient {
             "{}/?database={}&{}&session_timezone={}",
             self.base,
             self.database,
-            QUERY_GUARD,
+            self.query_guard,
             urlencode(zone)
         );
         for (name, value) in params {
@@ -280,28 +299,16 @@ impl ChClient {
 
         // Windows 检出（core.autocrlf）会带 CRLF，切不开则整份当作一条语句下发，
         // 而 ClickHouse HTTP 接口拒绝 multi-statement。
-        let schema = include_str!("ch_schema.sql").replace('\r', "");
-        let mut base_ddl = Vec::new();
-        let mut materialized_views = Vec::new();
-        for statement in schema.split(";\n") {
-            let sql = statement.trim();
-            if sql.is_empty() || sql.lines().all(|l| l.trim_start().starts_with("--")) {
-                continue;
-            }
-            if sql.lines().any(|line| {
-                let trimmed = line.trim_start();
-                !trimmed.starts_with("--") && trimmed.starts_with("CREATE MATERIALIZED VIEW")
-            }) {
-                materialized_views.push(sql.to_owned());
-            } else {
-                base_ddl.push(sql.to_owned());
-            }
-        }
+        let (base_ddl, materialized_views, post_mv_ddl) =
+            split_schema_statements(include_str!("ch_schema.sql"));
         for sql in base_ddl {
             self.execute(&sql).await?;
         }
         let read_views = population::read_views()?;
         self.execute_concurrent(materialized_views).await?;
+        for sql in post_mv_ddl {
+            self.execute(&sql).await?;
+        }
         self.execute_concurrent(read_views).await?;
         server_tools::schema::ensure(self).await?;
         // ch_schema.sql 已包含 conversation_archives 建表 DDL，跳过首次存档写入的冗余建表检查
@@ -376,6 +383,36 @@ impl ChClient {
         };
         parse_rows(&text)
     }
+}
+
+/// 按依赖顺序拆分 `ch_schema.sql`：
+/// 1. `base_ddl`：原始表、列迁移与原始表索引/投影；
+/// 2. `materialized_views`：全部 `CREATE MATERIALIZED VIEW`；
+/// 3. `post_mv_ddl`：依赖 MV 已存在的 `ALTER TABLE mv_...`（如跳过索引）。
+fn split_schema_statements(schema: &str) -> (Vec<String>, Vec<String>, Vec<String>) {
+    let normalized = schema.replace('\r', "");
+    let mut base_ddl = Vec::new();
+    let mut materialized_views = Vec::new();
+    let mut post_mv_ddl = Vec::new();
+    for statement in normalized.split(";\n") {
+        let sql = statement.trim();
+        if sql.is_empty() || sql.lines().all(|l| l.trim_start().starts_with("--")) {
+            continue;
+        }
+        let first_code_line = sql
+            .lines()
+            .map(str::trim_start)
+            .find(|line| !line.is_empty() && !line.starts_with("--"))
+            .unwrap_or_default();
+        if first_code_line.starts_with("CREATE MATERIALIZED VIEW") {
+            materialized_views.push(sql.to_owned());
+        } else if first_code_line.starts_with("ALTER TABLE mv_") {
+            post_mv_ddl.push(sql.to_owned());
+        } else {
+            base_ddl.push(sql.to_owned());
+        }
+    }
+    (base_ddl, materialized_views, post_mv_ddl)
 }
 
 /// A query can fail after HTTP headers and some rows have already been sent.
@@ -499,7 +536,41 @@ fn gzip_decompress(input: &[u8]) -> Result<String, StoreError> {
 
 #[cfg(test)]
 mod url_tests {
-    use super::{encode_json_each_row, gzip_compress, gzip_decompress, split_credentials};
+    use super::{
+        build_query_guard, encode_json_each_row, gzip_compress, gzip_decompress, split_credentials,
+    };
+
+    #[test]
+    fn query_guard_enables_simd_blocks_hash_join_and_in_order_optimizations() {
+        let guard = build_query_guard(6);
+        assert!(guard.contains("max_block_size=65536"));
+        assert!(guard.contains("join_algorithm=hash%2Cpartial_merge"));
+        assert!(guard.contains("optimize_read_in_order=1"));
+        assert!(guard.contains("optimize_aggregation_in_order=1"));
+        assert!(guard.contains("max_threads=6"));
+    }
+
+    #[test]
+    fn schema_splitter_orders_mv_indexes_after_materialized_views() {
+        let (base, mvs, post_mv) = super::split_schema_statements(include_str!("ch_schema.sql"));
+        assert_eq!(mvs.len(), 5, "core MV count stays converged at 5");
+        assert!(
+            base.iter().any(|s| s.contains("ADD PROJECTION IF NOT EXISTS proj_ts_desc")),
+            "raw log reverse-time projection must be in base_ddl"
+        );
+        assert!(
+            !base.iter().any(|s| s.contains("ALTER TABLE mv_")),
+            "MV alterations must never run before CREATE MATERIALIZED VIEW"
+        );
+        assert!(
+            post_mv.iter().any(|s| s.contains("ALTER TABLE mv_analysis_5min ADD INDEX")),
+            "mv_analysis_5min skipping indexes must run in post_mv_ddl"
+        );
+        assert!(
+            post_mv.iter().any(|s| s.contains("ALTER TABLE mv_calendar_minute ADD INDEX")),
+            "mv_calendar_minute skipping indexes must run in post_mv_ddl"
+        );
+    }
 
     #[test]
     fn encodes_json_each_row_directly_into_ndjson_bytes() {

@@ -85,9 +85,12 @@ pub async fn my_activity(
     let user_scope = matches!(q.scope, Some(Scope::User)) || key.key_id == 0;
     let owner = owner_filter(key.user_id, key.key_id, user_scope);
     // day 来自 CH 服务端时区，返回同源 today/timezone，避免浏览器跨日偏移。
+    // 直读 mv_calendar_minute 的 minute 最小值（跳过 mv_key_model_day 的全历史 9 列多维重聚合），
+    // 并配合 idx_cal_user / idx_cal_apikey 跳过索引大幅减少扫描行数。
     let metadata = ch.query_json_each_row(&format!(
         "SELECT toString(today()) AS today, timezone() AS timezone, \
-         toString(minOrNull(day)) AS first_day FROM mv_key_model_day WHERE {owner} AND day <= today()"
+         toString(toDate(minOrNull(minute), timezone())) AS first_day \
+         FROM mv_calendar_minute WHERE {owner} AND minute <= now()"
     )).await?;
     let meta = metadata.first().ok_or_else(AppError::internal)?;
     let today = meta["today"].as_str().ok_or_else(AppError::internal)?;

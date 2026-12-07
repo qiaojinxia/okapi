@@ -227,46 +227,64 @@ pub(super) fn breakdown_sql(
     } else {
         format!(" LIMIT {limit}")
     };
-    // 分母与上期排行只读 3 列：能走精简源就走（`core` 只决定当前排行是否也精简）。
-    let source = |previous: bool, key: Option<&str>| {
-        if q.core_source_ok(key, previous) {
-            q.core_source(previous)
-        } else {
-            q.source(previous)
-        }
-    };
-    let (cur_agg, cur_source) = if core {
-        (
-            super::super::core_source::AGG.to_owned(),
-            q.core_source(false),
-        )
-    } else {
-        (aggregate_metrics(), q.source(false))
-    };
-    let cur = format!(
-        "SELECT {key_col} AS k, {cur_agg}, sum(prompt_tokens) + sum(completion_tokens) AS tokens \
-         FROM {cur_source} WHERE {}{} \
-         GROUP BY k ORDER BY {order} DESC, k{sql_limit}",
-        q.window(false),
-        scope.clause
-    );
-    let total = format!(
-        "SELECT sum(amount) AS spend, sum(requests) AS reqs, \
-         sum(prompt_tokens) + sum(completion_tokens) AS tokens \
-         FROM {} WHERE {}{}",
-        source(false, None),
-        q.window(false),
-        scope.clause
-    );
-    let prev = q.compares().then(|| {
+    let cur = if core {
+        // 单阶段直聚 mv_analysis_5min + ts5 裸列裁剪，消除冗余内层 6 维 GROUP BY。
         format!(
-            "SELECT {key_col} AS k, sum(amount) AS spend, sum(requests) AS reqs, \
-             sum(prompt_tokens) + sum(completion_tokens) AS tokens \
-             FROM {} WHERE {}{} GROUP BY k ORDER BY {order} DESC, k",
-            source(true, Some(key_col)),
-            q.window(true),
+            "SELECT m.{key_col} AS k, {}, \
+             toInt64(sumMerge(m.prompt_tokens) + sumMerge(m.completion_tokens)) AS tokens \
+             FROM mv_analysis_5min AS m WHERE {}{} \
+             GROUP BY k ORDER BY {order} DESC, k{sql_limit}",
+            super::super::core_source::DIRECT_AGG,
+            q.ts5_window(false),
             scope.clause
         )
+    } else {
+        let (cur_source, cur_where) = q.source_for_outer(false, &scope.clause, &[key_col, "model"]);
+        format!(
+            "SELECT {key_col} AS k, {}, sum(prompt_tokens) + sum(completion_tokens) AS tokens \
+             FROM {cur_source}{cur_where} \
+             GROUP BY k ORDER BY {order} DESC, k{sql_limit}",
+            aggregate_metrics()
+        )
+    };
+    // 分母与上期排行只读 4 列：无历史语音校准时直接单阶段合并 mv_analysis_5min，省去全部内层子查询。
+    let total = if q.coverage_for(false).historical_units {
+        format!(
+            "SELECT sum(amount) AS spend, sum(requests) AS reqs, \
+             sum(prompt_tokens) + sum(completion_tokens) AS tokens \
+             FROM {} WHERE {}{}",
+            q.source(false),
+            q.window(false),
+            scope.clause
+        )
+    } else {
+        format!(
+            "SELECT {} FROM mv_analysis_5min AS m WHERE {}{}",
+            super::super::core_source::DIRECT_SUMMARY_AGG,
+            q.ts5_window(false),
+            scope.clause
+        )
+    };
+    let prev = q.compares().then(|| {
+        if q.coverage_for(true).historical_units {
+            format!(
+                "SELECT {key_col} AS k, sum(amount) AS spend, sum(requests) AS reqs, \
+                 sum(prompt_tokens) + sum(completion_tokens) AS tokens \
+                 FROM {} WHERE {}{} GROUP BY k ORDER BY {order} DESC, k",
+                q.source(true),
+                q.window(true),
+                scope.clause
+            )
+        } else {
+            format!(
+                "SELECT m.{key_col} AS k, {} \
+                 FROM mv_analysis_5min AS m WHERE {}{} \
+                 GROUP BY k ORDER BY {order} DESC, k",
+                super::super::core_source::DIRECT_SUMMARY_AGG,
+                q.ts5_window(true),
+                scope.clause
+            )
+        }
     });
     (cur, total, prev)
 }
@@ -328,7 +346,9 @@ pub async fn breakdown(
 ) -> Result<Json<Value>, AppError> {
     super::super::admin::guard(&state, &headers, permissions::BILLING_READ).await?;
     let metric = BreakdownMetric::parse(q.metric.as_deref())?;
-    q.cached &= super::super::stats_cache::allowed(&headers);
+    let allow_cache = super::super::stats_cache::allowed(&headers);
+    q.no_cache = !allow_cache;
+    q.cached &= allow_cache;
     let by = q.by.as_deref().unwrap_or("model");
     let key_col = if by == "model" {
         q.model_column()?

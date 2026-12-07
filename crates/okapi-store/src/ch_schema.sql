@@ -127,6 +127,19 @@ ALTER TABLE request_log_raw MODIFY COLUMN ingested_at DateTime64(3, 'UTC');
 ALTER TABLE legacy_speech_units_v1 MODIFY COLUMN ts DateTime64(3, 'UTC');
 ALTER TABLE legacy_speech_calibration_v1 MODIFY COLUMN cursor_ts DateTime64(3, 'UTC');
 
+-- 原始日志倒序投影与 Data Skipping Indexes（幂等）：
+-- 1. proj_ts_desc 让不带 user_id 的 `ORDER BY ts DESC LIMIT 50` 走倒序 read-in-order + 提前终止；
+-- 2. bloom_filter / set / minmax 跳过索引让按单号、渠道、密钥、模型、错误码检索跳过 99%+ 无关 granule。
+ALTER TABLE request_log_raw ADD PROJECTION IF NOT EXISTS proj_ts_desc (SELECT * ORDER BY ts, user_id, request_id);
+ALTER TABLE request_log_raw ADD INDEX IF NOT EXISTS idx_ts_minmax ts TYPE minmax GRANULARITY 1;
+ALTER TABLE request_log_raw ADD INDEX IF NOT EXISTS idx_req_id request_id TYPE bloom_filter(0.01) GRANULARITY 1;
+ALTER TABLE request_log_raw ADD INDEX IF NOT EXISTS idx_upstream_req_id upstream_request_id TYPE bloom_filter(0.01) GRANULARITY 1;
+ALTER TABLE request_log_raw ADD INDEX IF NOT EXISTS idx_channel_id channel_id TYPE set(256) GRANULARITY 4;
+ALTER TABLE request_log_raw ADD INDEX IF NOT EXISTS idx_api_key_id api_key_id TYPE bloom_filter(0.01) GRANULARITY 4;
+ALTER TABLE request_log_raw ADD INDEX IF NOT EXISTS idx_model model TYPE set(256) GRANULARITY 4;
+ALTER TABLE request_log_raw ADD INDEX IF NOT EXISTS idx_error_code error_code TYPE set(256) GRANULARITY 4;
+ALTER TABLE request_log_raw ADD INDEX IF NOT EXISTS idx_is_error is_error TYPE set(2) GRANULARITY 4;
+
 -- 1. 统一 14 维宽分析聚合（5 分钟粒度）：单表承载全部核心指标、性能、缓存、来源、模态、TTL、单位与速率。
 -- 调用/观测列内置 log_type IN (2, 5) 过滤（退款 log_type=6 只动财务列，不造请求数或观测样本）；
 -- financial_records / population_classified 用于读取守门视图在遇到未分类事件时 fail-closed。
@@ -351,3 +364,23 @@ CREATE TABLE IF NOT EXISTS conversation_archives (
 PARTITION BY toYYYYMMDD(created_at)
 ORDER BY (user_id, created_at, request_id)
 SETTINGS index_granularity = 8192, non_replicated_deduplication_window = 1000;
+
+-- 对话存档点查与非前缀过滤跳过索引（幂等）。
+ALTER TABLE conversation_archives ADD INDEX IF NOT EXISTS idx_archive_req_id request_id TYPE bloom_filter(0.01) GRANULARITY 1;
+ALTER TABLE conversation_archives ADD INDEX IF NOT EXISTS idx_archive_model model TYPE set(256) GRANULARITY 4;
+ALTER TABLE conversation_archives ADD INDEX IF NOT EXISTS idx_archive_created created_at TYPE minmax GRANULARITY 1;
+
+-- 物化视图 Data Skipping Indexes（在 CREATE MATERIALIZED VIEW 之后执行，幂等）：
+-- 让单用户 / 单密钥 / 单渠道 / 单模型查询直接跳过无关时间 granule，无需改变时间前缀主键。
+ALTER TABLE mv_analysis_5min ADD INDEX IF NOT EXISTS idx_ana_user user_id TYPE bloom_filter(0.01) GRANULARITY 1;
+ALTER TABLE mv_analysis_5min ADD INDEX IF NOT EXISTS idx_ana_apikey api_key_id TYPE bloom_filter(0.01) GRANULARITY 1;
+ALTER TABLE mv_analysis_5min ADD INDEX IF NOT EXISTS idx_ana_channel channel_id TYPE set(256) GRANULARITY 4;
+ALTER TABLE mv_analysis_5min ADD INDEX IF NOT EXISTS idx_ana_model model TYPE set(256) GRANULARITY 4;
+ALTER TABLE mv_analysis_5min ADD INDEX IF NOT EXISTS idx_ana_group group_code TYPE set(256) GRANULARITY 4;
+ALTER TABLE mv_analysis_5min ADD INDEX IF NOT EXISTS idx_ana_node node TYPE set(64) GRANULARITY 4;
+
+ALTER TABLE mv_calendar_minute ADD INDEX IF NOT EXISTS idx_cal_user user_id TYPE bloom_filter(0.01) GRANULARITY 1;
+ALTER TABLE mv_calendar_minute ADD INDEX IF NOT EXISTS idx_cal_apikey api_key_id TYPE bloom_filter(0.01) GRANULARITY 1;
+ALTER TABLE mv_calendar_minute ADD INDEX IF NOT EXISTS idx_cal_group group_code TYPE set(256) GRANULARITY 4;
+ALTER TABLE mv_calendar_minute ADD INDEX IF NOT EXISTS idx_cal_model model TYPE set(256) GRANULARITY 4;
+ALTER TABLE mv_calendar_minute ADD INDEX IF NOT EXISTS idx_cal_client client_type TYPE set(64) GRANULARITY 4;

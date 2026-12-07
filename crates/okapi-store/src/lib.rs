@@ -50,6 +50,7 @@ pub mod provision;
 pub mod reconcile;
 pub mod redis;
 pub mod reservations;
+pub mod routing_snapshot;
 pub mod subscriptions;
 pub mod teams;
 /// 集成测试的资源闸（只校验环境变量，不连任何服务）。不放在 feature 后面：dev-dependency 打开的 feature

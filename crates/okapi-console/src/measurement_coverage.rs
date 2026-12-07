@@ -17,13 +17,32 @@ pub(super) struct Coverage {
     pub historical_units: bool,
 }
 
+/// 全局存在性快速探测 SQL：全库无历史语音字符校准记录时（现代部署 99.9% 场景）命中短缓存直接短路，
+/// 避免每次带不同过滤条件的分析请求白跑 1–2 趟 `legacy_speech_units_v1 FINAL`。
+const GLOBAL_LEGACY_SPEECH_PROBE_SQL: &str = "SELECT toUInt64(1) AS n FROM legacy_speech_units_v1 FINAL WHERE basis='legacy_speech_contract_v1' LIMIT 1";
+
 impl Coverage {
+    async fn any_global_historical_units(
+        state: &CoreState,
+        allow_cache: bool,
+    ) -> Result<bool, AppError> {
+        let rows =
+            super::stats_cache::query(state, GLOBAL_LEGACY_SPEECH_PROBE_SQL, &[], allow_cache)
+                .await?;
+        Ok(rows.first().is_some_and(|row| ch_i64(row, "n") > 0))
+    }
+
     async fn has_historical_units(
         state: &CoreState,
         predicate: &str,
         params: &[(&str, &str)],
         cached: bool,
+        allow_global_cache: bool,
     ) -> Result<bool, AppError> {
+        // 先走全局空表短路：若整张历史校准表为空，任何窗口/过滤条件都必定无历史口径，0 额外 CH 查询。
+        if !Self::any_global_historical_units(state, allow_global_cache).await? {
+            return Ok(false);
+        }
         // 仅判定存在性：LIMIT 1 命中即停，不再全量 COUNT；允许缓存时复用 stats_query_cache 消除重复 FINAL 扫描。
         let history_sql = format!(
             "WITH toStartOfHour(ts) AS hour SELECT toUInt64(1) AS n FROM legacy_speech_units_v1 FINAL WHERE {predicate} AND basis='legacy_speech_contract_v1' LIMIT 1"
@@ -39,9 +58,17 @@ impl Coverage {
         predicate: &str,
         params: &[(&str, &str)],
         cached: bool,
+        allow_global_cache: bool,
     ) -> Result<Self, AppError> {
         Ok(Self {
-            historical_units: Self::has_historical_units(state, predicate, params, cached).await?,
+            historical_units: Self::has_historical_units(
+                state,
+                predicate,
+                params,
+                cached,
+                allow_global_cache,
+            )
+            .await?,
         })
     }
 }

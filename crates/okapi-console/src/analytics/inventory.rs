@@ -23,10 +23,29 @@ pub async fn inventory(
     headers: HeaderMap,
 ) -> Result<Json<Value>, AppError> {
     super::super::admin::guard(&state, &headers, permissions::BILLING_READ).await?;
-    let site = okapi_store::inventory::load_site_inventory(&state.pg).await?;
-    Ok(Json(
-        serde_json::to_value(site).map_err(|_| AppError::internal())?,
-    ))
+    let allow_cache = super::super::stats_cache::allowed(&headers);
+    let fetch = async {
+        let site = okapi_store::inventory::load_site_inventory(&state.pg).await?;
+        let val = serde_json::to_value(site).map_err(|_| AppError::internal())?;
+        Ok::<_, AppError>(std::sync::Arc::new(val))
+    };
+    let value = if allow_cache {
+        state
+            .console_caches
+            .site_inventory
+            .try_get_with(0, fetch)
+            .await
+            .map_err(|err| (*err).clone())?
+    } else {
+        let fresh = fetch.await?;
+        state
+            .console_caches
+            .site_inventory
+            .insert(0, std::sync::Arc::clone(&fresh))
+            .await;
+        fresh
+    };
+    Ok(Json((*value).clone()))
 }
 
 #[derive(Deserialize)]

@@ -2266,6 +2266,7 @@ dependencies = [
  "hmac",
  "md-5 0.10.6",
  "mime_guess",
+ "moka",
  "okapi-api",
  "okapi-domain",
  "okapi-engine",
@@ -2304,6 +2305,7 @@ name = "okapi-engine"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "arc-swap",
  "async-nats",
  "async-trait",
  "async_zip",

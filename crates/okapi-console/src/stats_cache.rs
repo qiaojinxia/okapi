@@ -2,11 +2,34 @@
 //! 缓存本体挂在 `CoreState` 上，类型与构造在 `kernel::state`（网关构造状态时不引用 console）。
 use axum::http::HeaderMap;
 use okapi_kernel::error::AppError;
-use okapi_kernel::state::{CoreState, QueryCache};
+use okapi_kernel::state::{CachedQueryRows, CoreState, QueryCache};
 #[cfg(test)]
 use okapi_kernel::state::build_query_cache as build;
 use serde_json::Value;
-use std::{future::Future, sync::Arc};
+use std::collections::HashSet;
+use std::future::Future;
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::Duration;
+
+/// 新鲜窗口：30s 内直接命中；30–180s 走 Stale-While-Revalidate（秒回旧值 + 后台单飞刷新）。
+const FRESH_TTL: Duration = Duration::from_secs(30);
+
+/// 后台 SWR 刷新去重集合：同键同一时刻最多放行 1 个后台刷新任务。
+static SWR_INFLIGHT: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
+
+struct SwrGuard(String);
+impl Drop for SwrGuard {
+    fn drop(&mut self) {
+        if let Ok(mut set) = SWR_INFLIGHT.lock() {
+            set.remove(&self.0);
+        }
+    }
+}
+
+fn try_claim_swr(key: &str) -> Option<SwrGuard> {
+    let mut set = SWR_INFLIGHT.lock().ok()?;
+    set.insert(key.to_owned()).then(|| SwrGuard(key.to_owned()))
+}
 
 pub(super) fn allowed(headers: &HeaderMap) -> bool {
     !headers
@@ -41,12 +64,18 @@ fn key(sql: &str, params: &[(&str, &str)]) -> String {
 async fn load(
     cache: &QueryCache,
     key: String,
+    fresh_ttl: Duration,
     fetch: impl Future<Output = Result<Vec<Value>, AppError>>,
 ) -> Result<Arc<Vec<Value>>, AppError> {
-    cache
-        .try_get_with(key, async { fetch.await.map(Arc::new) })
+    let entry = cache
+        .try_get_with(key, async {
+            fetch
+                .await
+                .map(|rows| CachedQueryRows::fresh(Arc::new(rows), fresh_ttl))
+        })
         .await
-        .map_err(|err| (*err).clone())
+        .map_err(|err| (*err).clone())?;
+    Ok(entry.rows)
 }
 
 /// 规划成本高的大 SQL（完整分析源、测量覆盖）：ClickHouse 24.8 光分析规划就要单核 ~2s，
@@ -54,6 +83,21 @@ async fn load(
 /// 进 ClickHouse 前在这里排队，排队不计入它的执行时限，几条按序各自 ~2s 跑完。
 const HEAVY_SQL_BYTES: usize = 16 * 1024;
 static HEAVY_QUERIES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+
+async fn execute_ch(
+    ch: &okapi_store::ChClient,
+    sql: &str,
+    params: &[(&str, &str)],
+) -> Result<Vec<Value>, AppError> {
+    let _permit = if sql.len() >= HEAVY_SQL_BYTES {
+        HEAVY_QUERIES.acquire().await.ok()
+    } else {
+        None
+    };
+    ch.query_with_params(sql, params)
+        .await
+        .map_err(AppError::from)
+}
 
 pub(super) async fn query(
     state: &CoreState,
@@ -67,23 +111,52 @@ pub(super) async fn query(
             okapi_api::codes::STATS_DISABLED,
         )
     })?;
-    let fetch = async {
-        let _permit = if sql.len() >= HEAVY_SQL_BYTES {
-            HEAVY_QUERIES.acquire().await.ok()
-        } else {
-            None
-        };
-        ch.query_with_params(sql, params)
-            .await
-            .map_err(AppError::from)
-    };
+    let cache_key = key(sql, params);
     if cached {
-        load(&state.stats_query_cache, key(sql, params), fetch).await
+        if let Some(entry) = state.stats_query_cache.get(&cache_key).await {
+            if !entry.is_fresh()
+                && let Some(guard) = try_claim_swr(&cache_key)
+                && let Ok(handle) = tokio::runtime::Handle::try_current()
+            {
+                // Stale-While-Revalidate：秒回旧值，后台单飞刷新热缓存条目。
+                let ch = ch.clone();
+                let cache = state.stats_query_cache.clone();
+                let refresh_key = cache_key.clone();
+                let owned_sql = sql.to_owned();
+                let owned_params: Vec<(String, String)> = params
+                    .iter()
+                    .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                    .collect();
+                handle.spawn(async move {
+                    let _guard = guard;
+                    let borrowed: Vec<(&str, &str)> = owned_params
+                        .iter()
+                        .map(|(k, v)| (k.as_str(), v.as_str()))
+                        .collect();
+                    if let Ok(rows) = execute_ch(&ch, &owned_sql, &borrowed).await {
+                        cache
+                            .insert(
+                                refresh_key,
+                                CachedQueryRows::fresh(Arc::new(rows), FRESH_TTL),
+                            )
+                            .await;
+                    }
+                });
+            }
+            return Ok(entry.rows);
+        }
+        load(
+            &state.stats_query_cache,
+            cache_key,
+            FRESH_TTL,
+            execute_ch(ch, sql, params),
+        )
+        .await
     } else {
         // Explicit refresh must also discard an older dashboard entry so navigating
         // back immediately cannot resurrect data that the user just refreshed.
-        state.stats_query_cache.invalidate(&key(sql, params)).await;
-        fetch.await.map(Arc::new)
+        state.stats_query_cache.invalidate(&cache_key).await;
+        execute_ch(ch, sql, params).await.map(Arc::new)
     }
 }
 
@@ -98,7 +171,7 @@ mod tests {
         let cache = build();
         let calls = AtomicUsize::new(0);
         let request = || {
-            load(&cache, "same".to_owned(), async {
+            load(&cache, "same".to_owned(), FRESH_TTL, async {
                 calls.fetch_add(1, Ordering::Relaxed);
                 tokio::task::yield_now().await;
                 Ok(vec![json!({"requests": 12})])
@@ -116,19 +189,31 @@ mod tests {
     async fn failures_are_not_retained() {
         let cache = build();
         assert!(
-            load(&cache, "failed".to_owned(), async {
+            load(&cache, "failed".to_owned(), FRESH_TTL, async {
                 Err(AppError::internal())
             })
             .await
             .is_err()
         );
         assert_eq!(
-            load(&cache, "failed".to_owned(), async { Ok(vec![json!(1)]) })
-                .await
-                .unwrap()
-                .as_slice(),
+            load(&cache, "failed".to_owned(), FRESH_TTL, async {
+                Ok(vec![json!(1)])
+            })
+            .await
+            .unwrap()
+            .as_slice(),
             &[json!(1)]
         );
+    }
+
+    #[test]
+    fn swr_inflight_guard_deduplicates_concurrent_refreshes() {
+        let key = "swr_test_key_unique";
+        let g1 = try_claim_swr(key);
+        assert!(g1.is_some());
+        assert!(try_claim_swr(key).is_none());
+        drop(g1);
+        assert!(try_claim_swr(key).is_some());
     }
 
     #[test]

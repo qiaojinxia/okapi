@@ -2,30 +2,56 @@
 use chrono::{DateTime, Utc};
 use okapi_kernel::error::AppError;
 use okapi_kernel::state::CoreState;
+use okapi_store::ChClient;
 use serde_json::{Value, json};
+use std::sync::Arc;
 
-pub async fn read(state: &CoreState) -> Result<Value, AppError> {
-    let Some(ch) = &state.ch else {
-        return Ok(Value::Null);
+/// 优先查最近 24h 分区/granule，仅在站点静默超 24h 时逐级放宽窗口，避免每次请求全历史扫 `mv_analysis_5min`。
+async fn read_ch_watermarks(ch: &ChClient) -> Result<(i64, i64), AppError> {
+    const WINDOWS: [&str; 3] = [
+        "SELECT toUnixTimestamp64Milli(maxMerge(last_event)) AS event_ms, toUnixTimestamp64Milli(maxMerge(last_ingested)) AS ingest_ms FROM mv_analysis_5min WHERE ts5 >= now() - INTERVAL 1 DAY",
+        "SELECT toUnixTimestamp64Milli(maxMerge(last_event)) AS event_ms, toUnixTimestamp64Milli(maxMerge(last_ingested)) AS ingest_ms FROM mv_analysis_5min WHERE ts5 >= now() - INTERVAL 30 DAY",
+        "SELECT toUnixTimestamp64Milli(maxMerge(last_event)) AS event_ms, toUnixTimestamp64Milli(maxMerge(last_ingested)) AS ingest_ms FROM mv_analysis_5min",
+    ];
+    let mut last = (0, 0);
+    for sql in WINDOWS {
+        let rows = ch.query_json_each_row(sql).await?;
+        let event_ms = rows
+            .first()
+            .map_or(0, |r| crate::ch_access::ch_i64(r, "event_ms"));
+        let ingest_ms = rows
+            .first()
+            .map_or(0, |r| crate::ch_access::ch_i64(r, "ingest_ms"));
+        last = (event_ms, ingest_ms);
+        if event_ms > 0 || ingest_ms > 0 {
+            break;
+        }
+    }
+    Ok(last)
+}
+
+async fn fetch_freshness(state: &CoreState, ch: &ChClient) -> Result<Value, AppError> {
+    let latest_outbox = async {
+        sqlx::query_scalar::<_, DateTime<Utc>>(
+            "SELECT created_at FROM billing_outbox ORDER BY id DESC LIMIT 1",
+        )
+        .fetch_optional(&state.pg)
+        .await
+        .map_err(|e| AppError::from(okapi_store::StoreError::from(e)))
     };
-    let rows = ch.query_json_each_row("SELECT toUnixTimestamp64Milli(maxMerge(last_event)) AS event_ms, toUnixTimestamp64Milli(maxMerge(last_ingested)) AS ingest_ms FROM mv_analysis_5min").await?;
-    let event_ms = rows
-        .first()
-        .map_or(0, |r| crate::ch_access::ch_i64(r, "event_ms"));
-    let ingest_ms = rows
-        .first()
-        .map_or(0, |r| crate::ch_access::ch_i64(r, "ingest_ms"));
-    let backlog = okapi_store::delivery::backlog(&state.pg).await?;
+    let backlog_fut = async {
+        okapi_store::delivery::backlog(&state.pg)
+            .await
+            .map_err(AppError::from)
+    };
+    let ((event_ms, ingest_ms), backlog, latest) =
+        tokio::try_join!(read_ch_watermarks(ch), backlog_fut, latest_outbox)?;
+
     let (pending, oldest, failed) = (
         backlog.pending_events,
         backlog.oldest_pending_at,
         backlog.failed_events,
     );
-    let latest: Option<DateTime<Utc>> =
-        sqlx::query_scalar("SELECT created_at FROM billing_outbox ORDER BY id DESC LIMIT 1")
-            .fetch_optional(&state.pg)
-            .await
-            .map_err(okapi_store::StoreError::from)?;
     let now = Utc::now();
     let age = oldest.map(|ts| (now - ts).num_seconds().max(0));
     let gap = latest.map(|ts| {
@@ -44,6 +70,33 @@ pub async fn read(state: &CoreState) -> Result<Value, AppError> {
         "stale": is_stale(age, gap, failed),
         "checked_at": now
     }))
+}
+
+pub async fn read(state: &CoreState) -> Result<Value, AppError> {
+    read_cached(state, true).await
+}
+
+/// 读取新鲜度快照：默认复用 5s 单飞内存缓存（远小于 60s 过期阈值），显式 `no-cache` 时强制回源。
+pub async fn read_cached(state: &CoreState, allow_cache: bool) -> Result<Value, AppError> {
+    let Some(ch) = &state.ch else {
+        return Ok(Value::Null);
+    };
+    if !allow_cache {
+        let fresh = fetch_freshness(state, ch).await?;
+        state
+            .console_caches
+            .analysis_freshness
+            .insert(0, Arc::new(fresh.clone()))
+            .await;
+        return Ok(fresh);
+    }
+    let cached = state
+        .console_caches
+        .analysis_freshness
+        .try_get_with(0, async { fetch_freshness(state, ch).await.map(Arc::new) })
+        .await
+        .map_err(|err| (*err).clone())?;
+    Ok((*cached).clone())
 }
 
 fn is_stale(queue_age: Option<i64>, event_gap: Option<i64>, failed: i64) -> bool {

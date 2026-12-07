@@ -89,6 +89,8 @@ pub struct RoutingCaches {
     pub model_cache: Cache<String, Arc<Option<ResolvedModel>>>,
     /// 渠道候选缓存（model|groups → 候选行，5s；渠道状态分钟级变化可容忍）。
     pub cand_cache: Cache<String, Arc<Vec<ChannelCandidate>>>,
+    /// 全量活跃路由拓扑无锁原子快照（Phase 4）：消除失效瞬间的多模型 PG 击穿风暴。
+    pub routing_snapshot: Arc<super::routing_snapshot::RoutingSnapshotHandle>,
     /// 渠道相对成本系数缓存（channel_id → 千分比，60s；结算路径折算上游成本用）。
     pub channel_cost_cache: Cache<i64, i64>,
     pub channel_control_cache: Cache<i64, Arc<super::account_control::policy::Policy>>,
@@ -176,6 +178,7 @@ impl AppState {
                 node: Arc::clone(&self.core.node),
                 ch: self.core.ch.clone(),
                 stats_query_cache: self.core.stats_query_cache.clone(),
+                console_caches: self.core.console_caches.clone(),
                 nats: self.core.nats.clone(),
                 master_key: self.core.master_key.clone(),
                 settings_cache: self.core.settings_cache.clone(),
@@ -258,6 +261,7 @@ pub(crate) mod tests {
                 node: Arc::from("test-node"),
                 ch: None,
                 stats_query_cache: okapi_kernel::state::build_query_cache(),
+                console_caches: Arc::default(),
                 nats: None,
                 master_key: None,
                 settings_cache: Cache::builder().max_capacity(16).build(),
@@ -278,6 +282,7 @@ pub(crate) mod tests {
             routing: RoutingCaches {
                 model_cache: Cache::builder().max_capacity(16).build(),
                 cand_cache: Cache::builder().max_capacity(16).build(),
+                routing_snapshot: Arc::default(),
                 channel_cost_cache: Cache::builder().max_capacity(16).build(),
                 channel_control_cache: Cache::builder().max_capacity(16).build(),
                 margin_cache: Cache::builder().max_capacity(1).build(),

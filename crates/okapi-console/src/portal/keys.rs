@@ -100,8 +100,10 @@ async fn key_aggregate_usage(ch: Option<&okapi_store::ChClient>, ids: &[i64]) ->
         .map(ToString::to_string)
         .collect::<Vec<_>>()
         .join(",");
+    // 直查 mv_calendar_minute（仍经 population_guard 守门 + bloom_filter 跳过无关密钥），
+    // 避开 mv_apikey_day 的按日时区展开与双层 GROUP BY（累计口径本就不需要按日切分）。
     let sql = format!(
-        "SELECT api_key_id, sumMerge(amount) AS amount_micro, countMerge(requests) AS requests FROM mv_apikey_day WHERE api_key_id IN ({ids}) GROUP BY api_key_id"
+        "SELECT api_key_id, sumMerge(amount) AS amount_micro, countMerge(requests) AS requests FROM mv_calendar_minute WHERE api_key_id IN ({ids}) GROUP BY api_key_id"
     );
     match ch.query_json_each_row(&sql).await {
         Ok(rows) => rows,
