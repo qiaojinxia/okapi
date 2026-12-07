@@ -18,7 +18,7 @@ pub fn valid_base_price(value: &serde_json::Value) -> Option<i64> {
         .filter(|v| (1..=book::MAX_BASE_PRICE_PER_1M_MICRO).contains(v))
 }
 
-fn parse_base_price(value: Option<serde_json::Value>) -> Result<i64, okapi_store::StoreError> {
+pub fn parse_base_price(value: Option<serde_json::Value>) -> Result<i64, okapi_store::StoreError> {
     match value {
         None => Ok(book::BASE_PRICE_PER_1M_MICRO),
         Some(value) => valid_base_price(&value).ok_or(okapi_store::StoreError::InvalidData(

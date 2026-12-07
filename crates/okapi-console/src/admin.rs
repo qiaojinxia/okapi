@@ -63,6 +63,7 @@ pub use self::groups::{
     upsert_pool,
 };
 use self::groups::{ensure_group_usable, ensure_pool_exists};
+pub(super) use self::groups::fresh_pricebook;
 pub use self::keys::{AdminPatchKeyReq, delete_api_key, patch_api_key};
 pub use self::models::{UpsertModelReq, upsert_model};
 pub use self::ops::{
@@ -70,7 +71,7 @@ pub use self::ops::{
 };
 pub use self::plans::{CreateRedemptionsReq, UpsertPlanReq, create_redemptions, upsert_plan};
 pub use self::pool_simulate::{SimulatePoolReq, simulate_pool_policy};
-pub(super) use self::pricing::publish_pricing_inner;
+pub(super) use self::pricing::{GroupDelta, publish_group_delta, publish_pricing_inner};
 pub use self::pricing::{
     ImportNewApiReq, PublishPricingQuery, UpsertRuleReq, delete_pricing_rule,
     import_newapi_pricing, list_pricing_rules, publish_pricing, upsert_pricing_rule,

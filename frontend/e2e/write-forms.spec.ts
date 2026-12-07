@@ -901,11 +901,11 @@ test('价格分组抽屉：倍率按字符串提交、池从后端清单选、�
   await page.getByRole('alert').getByRole('button', { name: '关闭', exact: true }).click()
   await page.route(/\/admin\/groups\/[^/?]+$/, (route) => {
     if (route.request().method() !== 'DELETE') return route.fallback()
-    return route.fulfill({ json: { ok: true } })
+    return route.fulfill({ json: { ok: true, requires_publish: false, epoch: 7 } })
   })
   await page.getByRole('row').filter({ hasText: 'empty' }).getByRole('button', { name: '删除', exact: true }).click()
   await page.getByRole('alertdialog').getByRole('button', { name: '删除', exact: true }).click()
-  await expect(page.getByRole('status').filter({ hasText: '需发布定价 epoch' })).toBeVisible()
+  await expect(page.getByRole('status').filter({ hasText: '操作成功' })).toBeVisible()
   await dismissToasts(page)
 
   await page.getByRole('row').filter({ hasText: 'vip' }).getByRole('button', { name: '编辑', exact: true }).click()
@@ -941,13 +941,15 @@ test('价格分组抽屉：倍率按字符串提交、池从后端清单选、�
     if (route.request().method() !== 'POST') return route.fallback()
     const body = route.request().postDataJSON() as Json
     posts.push(body)
-    // 新分组要发布进价簿才生效；改池 / 自选 / 限流即时生效
-    await route.fulfill({ json: { ok: true, requires_publish: body.group_code === 'team-a' } })
+    // 具备发布权限的管理员保存分组时增量热生效（requires_publish: false）；无发布权限的草稿角色仍返回 requires_publish: true
+    await route.fulfill({ json: { ok: true, requires_publish: body.group_code === 'team-a', epoch: body.group_code === 'team-a' ? null : 8 } })
   })
   const saved = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/admin/groups'))
   await edit.getByRole('button', { name: '保存', exact: true }).click()
   await saved
   await expect(edit).toBeHidden()
+  await expect(page.getByRole('status').filter({ hasText: '分组已保存并立即生效' })).toBeVisible()
+  await dismissToasts(page)
   // 只钉这五个字段的形状：分组抽屉还在长新字段（如分组级限流），用 toMatchObject 免得每加一列就红
   expect(posts).toHaveLength(1)
   expect(posts[0]).toMatchObject(
@@ -993,7 +995,7 @@ test('价格分组抽屉：倍率按字符串提交、池从后端清单选、�
   const created = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/admin/groups'))
   await save.click()
   await created
-  await expect(page.getByRole('status').filter({ hasText: '新分组或倍率改动要到「模型定价」发布定价后生效' })).toBeVisible()
+  await expect(page.getByRole('status').filter({ hasText: '已保存为草稿' })).toBeVisible()
   expect(posts[1]).toMatchObject({ group_code: 'team-a', group_ratio: '1', description: '', pool_code: 'default', self_select: false, rpm_limit: null, rph_limit: null })
 
   await page.route('**/admin/groups?*', (route) => {

@@ -412,8 +412,9 @@ export default {
   groupSelfSelectLabel: '允许用户自选此分组',
   groupSelfSelectBadge: '可自选',
   groupUnpublished: '未发布',
-  groupUnpublishedHint: '新建的分组要到「模型定价」发布一次定价才生效，发布前不能分配给用户，也不能给密钥选。',
-  groupRequiresPublish: '已保存。新分组或倍率改动要到「模型定价」发布定价后生效；调度池、自选和限流已立即生效。',
+  groupUnpublishedHint: '该分组尚未发布进价簿（通常因操作账号缺少发布权限或站点未首发布），发布前不能分配给用户或密钥。',
+  groupSavedLive: '分组已保存并立即生效，可直接用于套餐与用户分配。',
+  groupRequiresPublish: '已保存为草稿。该分组变动需具备发布权限的账号到「模型定价」发布后生效；调度池、自选和限流已立即生效。',
   groupRateLimit: '限流',
   groupRateLimitHint:
     '该分组内每个用户的请求上限（固定分钟窗 / 小时窗，对全部计费端点在预扣前检查）。留空 = 不限。下一请求即生效，不需要发布。',

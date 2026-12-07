@@ -34,13 +34,17 @@ export function GroupsPage() {
     queryKey: (page) => qk.adminGroupsPage(page),
     queryFn: (page) => apiFetch<Paged<GroupListRow>>(pagedPath('/admin/groups', page)),
   })
-  const invalidate = () => void queryClient.invalidateQueries({ queryKey: qk.adminGroups })
+  const invalidate = () => {
+    void queryClient.invalidateQueries({ queryKey: qk.adminGroups })
+    void queryClient.invalidateQueries({ queryKey: qk.publicPricing })
+  }
 
   const remove = useMutation({
     mutationFn: (code: string) =>
-      apiFetch(`/admin/groups/${encodeURIComponent(code)}`, { method: 'DELETE' }),
-    onSuccess: () => {
-      toast.warning(t('admin:requiresPublish'))
+      apiFetch<{ requires_publish?: boolean }>(`/admin/groups/${encodeURIComponent(code)}`, { method: 'DELETE' }),
+    onSuccess: (r) => {
+      if (r.requires_publish) toast.warning(t('admin:requiresPublish'))
+      else toast.success(t('common:success'))
       invalidate()
     },
     onError: (err) => toast.error(describeError(err)),
@@ -202,10 +206,7 @@ export function GroupsPage() {
         <GroupDrawer
           group={drawer.group}
           onClose={() => setDrawer(null)}
-          onDone={() => {
-            toast.warning(t('admin:requiresPublish'))
-            invalidate()
-          }}
+          onDone={invalidate}
         />
       )}
     </div>

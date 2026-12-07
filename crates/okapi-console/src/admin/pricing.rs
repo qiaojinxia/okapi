@@ -271,6 +271,112 @@ pub struct PublishPricingQuery {
     pub expected_base_per_1m_micro: Option<i64>,
 }
 
+/// 全量发布 / 分组增量发布 / 回滚共用的事务级建议锁键（ASCII "OKAPIPRC"），
+/// 防止并发写 `pricing_epochs` 时后写覆盖先写的增量分组快照。
+pub(super) const PRICING_PUBLISH_LOCK_KEY: i64 = 0x4F4B_4150_4950_5243;
+
+/// 分组增量发布动作：只把单条分组变动合并进当前已发布的最新快照，不连坐未发布的模型 / 规则 / 底价草稿。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GroupDelta<'a> {
+    Upsert { group_code: &'a str, ratio_scaled: i64 },
+    Delete { group_code: &'a str },
+}
+
+/// 将单条分组变动应用到已发布分组列表，返回是否有实质变更（无变更时不空增 epoch）。
+fn apply_group_delta(groups: &mut Vec<okapi_store::pricing::GroupRow>, op: GroupDelta<'_>) -> bool {
+    match op {
+        GroupDelta::Upsert {
+            group_code,
+            ratio_scaled,
+        } => {
+            if let Some(existing) = groups.iter_mut().find(|g| g.group_code == group_code) {
+                if existing.ratio_scaled == ratio_scaled {
+                    return false;
+                }
+                existing.ratio_scaled = ratio_scaled;
+                true
+            } else {
+                groups.push(okapi_store::pricing::GroupRow {
+                    group_code: group_code.to_owned(),
+                    ratio_scaled,
+                });
+                groups.sort_by(|a, b| a.group_code.cmp(&b.group_code));
+                true
+            }
+        }
+        GroupDelta::Delete { group_code } => {
+            let before = groups.len();
+            groups.retain(|g| g.group_code != group_code);
+            groups.len() != before
+        }
+    }
+}
+
+/// 将单条分组的增改删增量发布到最新 `pricing_epochs` 快照并热更全集群：
+/// - 站点尚未进行过首次定价发布（`epoch == 0`）时返回 `Ok(None)`，避免生成空模型快照；
+/// - 若目标分组在当前已发布快照中已具完全相同的倍率（如仅改池/描述/限流/自选）或本就不存在，则不空增 epoch，直接返回当前 `Some(epoch)`；
+/// - 仅更新该条分组，不动 `models` / `overrides` / `rules` / `base_price_per_1m_micro`，确保模型定价草稿绝不被误发。
+pub(crate) async fn publish_group_delta(
+    state: &AppState,
+    publisher_user_id: i64,
+    op: GroupDelta<'_>,
+) -> Result<Option<i64>, AppError> {
+    let mut tx = state
+        .pg
+        .begin()
+        .await
+        .map_err(okapi_store::StoreError::from)?;
+    sqlx::query("SELECT pg_advisory_xact_lock($1)")
+        .bind(PRICING_PUBLISH_LOCK_KEY)
+        .execute(&mut *tx)
+        .await
+        .map_err(okapi_store::StoreError::from)?;
+
+    let mut published = okapi_store::pricing::published_pricing(&mut tx).await?;
+    if published.source.epoch == 0 {
+        return Ok(None);
+    }
+    if !apply_group_delta(&mut published.source.groups, op) {
+        return Ok(Some(published.source.epoch));
+    }
+    let base = okapi_kernel::pricing_loader::parse_base_price(published.base_price_per_1m_micro)?;
+    if let Err(err) = okapi_kernel::pricing_loader::compile_rows(&published.source, base) {
+        tracing::warn!(error = %err, "分组增量定价编译失败，拒绝发布");
+        return Err(AppError::bad_request().with_param(format!("compile: {err}")));
+    }
+
+    let mut snapshot = serde_json::to_value(&published.source).map_err(|_| AppError::internal())?;
+    snapshot["base_price_per_1m_micro"] = json!(base);
+    let diff_summary = match op {
+        GroupDelta::Upsert {
+            group_code,
+            ratio_scaled,
+        } => json!({
+            "incremental_group": group_code,
+            "action": "upsert",
+            "ratio_scaled": ratio_scaled,
+        }),
+        GroupDelta::Delete { group_code } => json!({
+            "incremental_group": group_code,
+            "action": "delete",
+        }),
+    };
+    let epoch: i64 = sqlx::query_scalar(
+        "INSERT INTO pricing_epochs (snapshot, diff_summary, published_by) \
+         VALUES ($1, $2, $3) RETURNING epoch",
+    )
+    .bind(&snapshot)
+    .bind(&diff_summary)
+    .bind(publisher_user_id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(okapi_store::StoreError::from)?;
+    tx.commit().await.map_err(okapi_store::StoreError::from)?;
+
+    state.publish_pricing_epoch(epoch).await;
+    Ok(Some(epoch))
+}
+
 /// 发布定价的共用路径（REST [`publish_pricing`] 与 MCP `apply_pricing`），返回新的 epoch。
 /// 鉴权与审计归调用方。给了 `expected_base` 就和这里读到的底价比：校验与快照用同一次读取，
 /// 管理员确认过的底价不会在两次读之间被换掉。
@@ -279,6 +385,16 @@ pub(crate) async fn publish_pricing_inner(
     publisher_user_id: i64,
     expected_base: Option<i64>,
 ) -> Result<i64, AppError> {
+    let mut tx = state
+        .pg
+        .begin()
+        .await
+        .map_err(okapi_store::StoreError::from)?;
+    sqlx::query("SELECT pg_advisory_xact_lock($1)")
+        .bind(PRICING_PUBLISH_LOCK_KEY)
+        .execute(&mut *tx)
+        .await
+        .map_err(okapi_store::StoreError::from)?;
     let rows = okapi_store::pricing::load_pricing_source_rows(&state.pg).await?;
     let base = okapi_kernel::pricing_loader::draft_base_price(&state.pg).await?;
     if expected_base.is_some_and(|expected| expected != base) {
@@ -291,7 +407,15 @@ pub(crate) async fn publish_pricing_inner(
     let mut snapshot = serde_json::to_value(&rows).map_err(|_| AppError::internal())?;
     snapshot["base_price_per_1m_micro"] = json!(base);
 
-    let epoch = okapi_store::admin::publish_epoch(&state.pg, publisher_user_id, &snapshot).await?;
+    let epoch: i64 = sqlx::query_scalar(
+        "INSERT INTO pricing_epochs (snapshot, published_by) VALUES ($1, $2) RETURNING epoch",
+    )
+    .bind(&snapshot)
+    .bind(publisher_user_id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(okapi_store::StoreError::from)?;
+    tx.commit().await.map_err(okapi_store::StoreError::from)?;
     // 本进程立即热更 + NATS 广播（如有）+ Redis revision 递增（无 NATS 时 2s 收敛，30s 轮询兜底）
     state.publish_pricing_epoch(epoch).await;
     Ok(epoch)
@@ -459,4 +583,77 @@ pub async fn import_newapi_pricing(
     Ok(Json(
         json!({ "imported": imported, "skipped": skipped, "published": false }),
     ))
+}
+
+#[cfg(test)]
+mod group_delta_tests {
+    use super::{GroupDelta, apply_group_delta};
+    use okapi_store::pricing::GroupRow;
+
+    fn row(code: &str, ratio: i64) -> GroupRow {
+        GroupRow {
+            group_code: code.to_owned(),
+            ratio_scaled: ratio,
+        }
+    }
+
+    #[test]
+    fn incremental_group_delta_updates_sorts_and_skips_noops() {
+        let mut groups = vec![row("default", 1_000_000)];
+
+        // 新增分组并按字母序排序
+        assert!(apply_group_delta(
+            &mut groups,
+            GroupDelta::Upsert {
+                group_code: "vip",
+                ratio_scaled: 800_000,
+            }
+        ));
+        assert!(apply_group_delta(
+            &mut groups,
+            GroupDelta::Upsert {
+                group_code: "alpha",
+                ratio_scaled: 1_200_000,
+            }
+        ));
+        let codes: Vec<&str> = groups.iter().map(|g| g.group_code.as_str()).collect();
+        assert_eq!(codes, vec!["alpha", "default", "vip"]);
+
+        // 同倍率再次保存（如仅改池/限流/描述）不空增 epoch
+        assert!(!apply_group_delta(
+            &mut groups,
+            GroupDelta::Upsert {
+                group_code: "vip",
+                ratio_scaled: 800_000,
+            }
+        ));
+
+        // 改倍率触发变更
+        assert!(apply_group_delta(
+            &mut groups,
+            GroupDelta::Upsert {
+                group_code: "vip",
+                ratio_scaled: 750_000,
+            }
+        ));
+        assert_eq!(
+            groups
+                .iter()
+                .find(|g| g.group_code == "vip")
+                .map(|g| g.ratio_scaled),
+            Some(750_000)
+        );
+
+        // 删除已存在分组触发变更，重复删除为 no-op
+        assert!(apply_group_delta(
+            &mut groups,
+            GroupDelta::Delete { group_code: "vip" }
+        ));
+        assert!(!apply_group_delta(
+            &mut groups,
+            GroupDelta::Delete { group_code: "vip" }
+        ));
+        let remaining: Vec<&str> = groups.iter().map(|g| g.group_code.as_str()).collect();
+        assert_eq!(remaining, vec!["alpha", "default"]);
+    }
 }

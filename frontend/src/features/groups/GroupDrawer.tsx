@@ -45,7 +45,7 @@ export function GroupDrawer({
 
   const upsert = useMutation({
     mutationFn: () =>
-      apiFetch<{ requires_publish?: boolean }>('/admin/groups', {
+      apiFetch<{ requires_publish?: boolean; epoch?: number | null }>('/admin/groups', {
         method: 'POST',
         body: {
           group_code: form.group_code.trim(),
@@ -59,6 +59,7 @@ export function GroupDrawer({
       }),
     onSuccess: (r) => {
       if (r.requires_publish) toast.warning(t('admin:groupRequiresPublish'))
+      else toast.success(t('admin:groupSavedLive'))
       onDone()
       onClose()
     },

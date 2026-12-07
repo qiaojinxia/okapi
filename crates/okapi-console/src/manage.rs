@@ -885,16 +885,38 @@ pub async fn delete_group(
     if !mutate::delete_price_group(&state.pg, &code).await? {
         return Err(not_found());
     }
+    state.sched.auth_flush().await;
     state.invalidate_cache(okapi_engine::state::CacheInvalidation::Pools);
+    let published_epoch = if actor.has_permission(permissions::PRICING_PUBLISH) {
+        super::admin::publish_group_delta(
+            &state,
+            actor.actor_user_id(),
+            super::admin::GroupDelta::Delete { group_code: &code },
+        )
+        .await?
+    } else {
+        None
+    };
+    let requires_publish = super::admin::fresh_pricebook(&state)
+        .await
+        .has_group(&okapi_domain::GroupCode::from(code.as_str()));
     audit(
         &state,
         &actor,
         "pricing.delete_group",
         &code,
-        json!({ "deleted": prev }),
+        json!({
+            "deleted": prev,
+            "epoch": published_epoch,
+            "requires_publish": requires_publish,
+        }),
     )
     .await;
-    Ok(Json(json!({ "ok": true, "requires_publish": true })))
+    Ok(Json(json!({
+        "ok": true,
+        "requires_publish": requires_publish,
+        "epoch": published_epoch,
+    })))
 }
 
 pub async fn delete_plan(

@@ -440,6 +440,7 @@ async fn group_assignment_is_validated_and_billed_immediately() {
     assert_eq!(settlements(&bed.pg, bed.user_id, 1).await[0].0, 2400);
 
     let group = format!("cpwg{}", &Uuid::new_v4().simple().to_string()[..10]);
+    let draft_group = format!("cpwd{}", &Uuid::new_v4().simple().to_string()[..10]);
     // 运行期检查的查询：只在本用例里用，不值得为它进 .sqlx 离线缓存（CI 以 SQLX_OFFLINE=true 编译）
     let pool: String = sqlx::query_scalar(
         "SELECT COALESCE((SELECT pool_code FROM price_groups WHERE is_default LIMIT 1), 'default')",
@@ -447,25 +448,33 @@ async fn group_assignment_is_validated_and_billed_immediately() {
     .fetch_one(&bed.pg)
     .await
     .unwrap();
-    let (status, body) = post(
-        "/admin/groups".to_owned(),
-        json!({"group_code": group, "group_ratio": "0.5", "pool_code": pool}),
-    )
-    .await;
-    assert_eq!(status, 200, "建分组应成功：{body}");
 
-    // 未发布：拒绝，且用户照常按旧分组计价
+    // 1) 未发布的草稿分组（例如仅具备 pricing.write 权限或直写库）：仍然回 409 `group_not_published`
+    okapi_store::admin::upsert_price_group(
+        &bed.pg,
+        okapi_store::admin::PriceGroupInput {
+            group_code: &draft_group,
+            group_ratio: "0.5",
+            description: "draft",
+            pool_code: Some(&pool),
+            self_select: false,
+            rpm_limit: None,
+            rph_limit: None,
+        },
+    )
+    .await
+    .unwrap();
     let (status, body) = post(
         groups_path.clone(),
-        json!({"groups": [{"group_code": group, "priority": 10}]}),
+        json!({"groups": [{"group_code": draft_group, "priority": 10}]}),
     )
     .await;
     assert_eq!(status, 409, "未发布的分组不得分配给用户：{body}");
     assert_eq!(body["error"]["code"], "group_not_published", "{body}");
-    assert_eq!(body["error"]["param"], group, "{body}");
+    assert_eq!(body["error"]["param"], draft_group, "{body}");
     assert_eq!(chat(&bed).await, 200, "被拒的分配不得影响用户的请求");
 
-    // 不存在：拒绝（而不是撞外键回 500）
+    // 2) 不存在：拒绝（而不是撞外键回 500）
     let (status, body) = post(
         groups_path.clone(),
         json!({"groups": [{"group_code": "no-such-group-cpw", "priority": 1}]}),
@@ -474,15 +483,30 @@ async fn group_assignment_is_validated_and_billed_immediately() {
     assert_eq!(status, 400, "不存在的分组应 400 而不是 500：{body}");
     assert_eq!(body["error"]["param"], "group_code", "{body}");
 
-    // 发布后分配：不显式刷新价簿，由写入端按需追 epoch
-    let (status, body) = post("/admin/pricing/publish".to_owned(), json!({})).await;
-    assert_eq!(status, 200, "发布应成功：{body}");
+    // 3) 管理端建分组：具备 pricing.publish 权限时增量发布进价簿，不需再去模型定价页二次发布即可直接分配
+    let (status, body) = post(
+        "/admin/groups".to_owned(),
+        json!({"group_code": group, "group_ratio": "0.5", "pool_code": pool}),
+    )
+    .await;
+    assert_eq!(status, 200, "建分组应成功：{body}");
+    assert_eq!(body["requires_publish"], false, "应已增量发布：{body}");
+    assert!(body["epoch"].as_i64().is_some_and(|e| e > 0), "应返回新 epoch：{body}");
+
+    // 增量发布不会连坐未发布的 draft_group（也不连坐模型草稿）
+    let (status, body) = post(
+        groups_path.clone(),
+        json!({"groups": [{"group_code": draft_group, "priority": 10}]}),
+    )
+    .await;
+    assert_eq!(status, 409, "增量发布不得顺带放出其他未发布草稿分组：{body}");
+
     let (status, body) = post(
         groups_path,
         json!({"groups": [{"group_code": group, "priority": 10}]}),
     )
     .await;
-    assert_eq!(status, 200, "已发布的分组应能分配：{body}");
+    assert_eq!(status, 200, "增量发布的分组应立即可分配：{body}");
     assert_eq!(body["keys_reset"], 0, "没有绑在别组的 key：{body}");
 
     // 不存在的用户：404，与改角色 / 改倍率一致——此前非空分组会撞 user_id 外键回 500

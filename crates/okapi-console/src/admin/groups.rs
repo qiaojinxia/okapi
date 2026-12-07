@@ -83,6 +83,25 @@ pub async fn upsert_group(
     // 分组的池 / 限额变了，绑定该组的 key 鉴权缓存里还是旧值——与改角色同一动作，全量失效
     state.sched.auth_flush().await;
     state.invalidate_cache(okapi_engine::state::CacheInvalidation::Pools);
+    // 具备 pricing.publish 权限时，将单条分组变动增量合并进当前已发布价簿（不连坐模型定价草稿），
+    // 保存即刻可用于套餐 / 用户 / Key 分配；仅具备 pricing.write 权限或站点尚未首发布时仍留草稿提示发布。
+    let published_epoch = if actor.has_permission(permissions::PRICING_PUBLISH) {
+        super::publish_group_delta(
+            &state,
+            actor.actor_user_id(),
+            super::GroupDelta::Upsert {
+                group_code,
+                ratio_scaled: ratio.as_scaled(),
+            },
+        )
+        .await?
+    } else {
+        None
+    };
+    let requires_publish = fresh_pricebook(&state)
+        .await
+        .group_ratio(&okapi_domain::GroupCode::from(group_code))
+        != Some(ratio);
     audit(
         &state,
         &actor,
@@ -94,6 +113,8 @@ pub async fn upsert_group(
             "self_select": req.self_select,
             "rpm_limit": per_minute,
             "rph_limit": per_hour,
+            "epoch": published_epoch,
+            "requires_publish": requires_publish,
             "before": prev,
             "after": {
                 "group_ratio": req.group_ratio,
@@ -106,19 +127,16 @@ pub async fn upsert_group(
         }),
     )
     .await;
-    // 池、限额、自选即时生效；新分组与倍率要等发布进价簿，告诉前端提示去发布
-    let requires_publish = fresh_pricebook(&state)
-        .await
-        .group_ratio(&okapi_domain::GroupCode::from(group_code))
-        != Some(ratio);
-    Ok(Json(
-        json!({ "ok": true, "requires_publish": requires_publish }),
-    ))
+    Ok(Json(json!({
+        "ok": true,
+        "requires_publish": requires_publish,
+        "epoch": published_epoch,
+    })))
 }
 
 /// 追到最新已发布的价簿再读：本进程价簿可能落后（console 只订阅广播、未配 NATS 时从不刷新），
 /// 落后只会造成误拒，不会放进坏状态。
-pub(super) async fn fresh_pricebook(state: &AppState) -> Arc<okapi_pricing::PriceBook> {
+pub(crate) async fn fresh_pricebook(state: &AppState) -> Arc<okapi_pricing::PriceBook> {
     if let Err(err) = okapi_engine::refresh_pricebook_if_newer(state).await {
         tracing::warn!(error = %err, "刷新价簿失败，按当前价簿校验");
     }

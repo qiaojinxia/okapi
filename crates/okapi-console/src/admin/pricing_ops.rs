@@ -222,6 +222,11 @@ pub async fn rollback_pricing_epoch(
         .begin()
         .await
         .map_err(okapi_store::StoreError::from)?;
+    sqlx::query("SELECT pg_advisory_xact_lock($1)")
+        .bind(super::pricing::PRICING_PUBLISH_LOCK_KEY)
+        .execute(&mut *tx)
+        .await
+        .map_err(okapi_store::StoreError::from)?;
     restore_draft_in_tx(&mut tx, &rows, base, actor.actor_user_id()).await?;
 
     let mut snapshot = serde_json::to_value(&rows).map_err(|_| AppError::internal())?;

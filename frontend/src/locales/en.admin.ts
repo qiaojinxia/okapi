@@ -412,8 +412,9 @@ export default {
   groupSelfSelectLabel: 'Let users pick this group themselves',
   groupSelfSelectBadge: 'self-service',
   groupUnpublished: 'Unpublished',
-  groupUnpublishedHint: 'A new group takes effect once pricing is published from Model pricing. Until then it cannot be assigned to users or picked for keys.',
-  groupRequiresPublish: 'Saved. A new group or ratio change takes effect after you publish pricing from Model pricing; pool, self-service and rate limits apply now.',
+  groupUnpublishedHint: 'This group has not been published into the PriceBook yet (e.g. saved without publish permission or before the first pricing publish) and cannot be assigned until published.',
+  groupSavedLive: 'Group saved and active immediately — ready for plans and users.',
+  groupRequiresPublish: 'Saved as draft. Publishing from Model pricing is required before this group or ratio change takes effect; pool, self-service and rate limits apply now.',
   groupRateLimit: 'Rate limit',
   groupRateLimitHint:
     'Per-user request caps for everyone in this group (fixed minute / hour windows, applied to every billed endpoint before the balance is reserved). Empty = unlimited. Takes effect on the next request; no publish needed.',
