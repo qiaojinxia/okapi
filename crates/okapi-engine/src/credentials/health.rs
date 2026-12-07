@@ -47,6 +47,38 @@ pub async fn read(state: &AppState, key: i64) -> Option<RefreshHealth> {
     serde_json::from_str(payload.as_deref()?).ok()
 }
 
+/// 一次管道读齐多把 OAuth key 的刷新健康度（Cluster 安全，避免列表页逐 key 串行往返）。
+pub async fn read_many(
+    state: &AppState,
+    keys: &[i64],
+) -> std::collections::HashMap<i64, RefreshHealth> {
+    if keys.is_empty() {
+        return std::collections::HashMap::new();
+    }
+    let pipe = state.sched.client().pipeline();
+    for &key in keys {
+        if pipe
+            .get::<(), _>(format!("oauth:refresh:{key}"))
+            .await
+            .is_err()
+        {
+            return std::collections::HashMap::new();
+        }
+    }
+    let payloads: Vec<Option<String>> = match pipe.all().await {
+        Ok(values) => values,
+        Err(_) => return std::collections::HashMap::new(),
+    };
+    keys.iter()
+        .copied()
+        .zip(payloads)
+        .filter_map(|(key, payload)| {
+            let health: RefreshHealth = serde_json::from_str(payload.as_deref()?).ok()?;
+            Some((key, health))
+        })
+        .collect()
+}
+
 /// gateway 与 worker 会并发记同一把 key：读出原文、在本地算新值，只在原文没被别人改过时写回，
 /// 被抢先就重读再算。裸 GET→SET 会让并发的两次失败只记成一次，退避提前结束。
 pub async fn record(state: &AppState, key: i64, failure: Option<&str>) {

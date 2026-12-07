@@ -17,8 +17,14 @@ RUN cd frontend && pnpm build
 # 都要在没有缓存的层里重新下载一整套工具链
 FROM public.ecr.aws/docker/library/rust:1.99.0-slim-bookworm AS builder
 WORKDIR /src
-# cmake / make / clang / libclang / git：从源码编译 BoringSSL（Claude Code 外形的 TLS 握手，IMPLEMENTATION §11.42；boring-sys 用 git 打补丁）
-RUN apt-get update && apt-get install -y --no-install-recommends pkg-config libssl-dev cmake make clang libclang-dev git && rm -rf /var/lib/apt/lists/*
+# MIMIC_TLS=1（默认）：安装 cmake / clang / libclang / git 并从源码编译 BoringSSL（Claude Code TLS 握手，IMPLEMENTATION §11.42）；
+# MIMIC_TLS=0：跳过 C++ 工具链与 BoringSSL，纯 Rust 快速构建（不支持 Claude Code 定制 TLS 拟真，其余供应商与协议照常工作）。
+ARG MIMIC_TLS=1
+RUN apt-get update && if [ "$MIMIC_TLS" = "1" ]; then \
+      apt-get install -y --no-install-recommends pkg-config libssl-dev cmake make clang libclang-dev git; \
+    else \
+      apt-get install -y --no-install-recommends pkg-config libssl-dev; \
+    fi && rm -rf /var/lib/apt/lists/*
 COPY . .
 COPY --from=web /src/frontend/dist frontend/dist
 # 编译期 SQL 校验走离线快照（仓库内 .sqlx）
@@ -29,7 +35,11 @@ ENV SQLX_OFFLINE=true
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
     --mount=type=cache,target=/src/target,sharing=locked \
-    cargo build --release --locked --bin okapi --features embed-web \
+    if [ "$MIMIC_TLS" = "1" ]; then \
+      cargo build --release --locked --bin okapi --features embed-web; \
+    else \
+      cargo build --release --locked --bin okapi --no-default-features --features embed-web; \
+    fi \
     && cp target/release/okapi /usr/local/bin/okapi
 
 # ---- 运行时 ----

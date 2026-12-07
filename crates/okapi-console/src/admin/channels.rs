@@ -255,22 +255,42 @@ pub(super) async fn oauth_key_extras(
     keys: &[okapi_store::admin::ChannelKeyRow],
     providers: &std::collections::HashMap<i64, &str>,
 ) -> std::collections::HashMap<i64, serde_json::Map<String, Value>> {
-    let mut extras = std::collections::HashMap::new();
-    for k in keys
+    let oauth_keys: Vec<&okapi_store::admin::ChannelKeyRow> = keys
         .iter()
         .filter(|k| k.credential_kind == okapi_store::admin::CREDENTIAL_KIND_OAUTH)
-    {
+        .collect();
+    if oauth_keys.is_empty() {
+        return std::collections::HashMap::new();
+    }
+    let oauth_ids: Vec<i64> = oauth_keys.iter().map(|k| k.id).collect();
+    // 健康度（单管道）与密文解封（单条 ANY($1)）并行批量拉齐，消除逐 key 串行 N+1。
+    let (mut health_map, decrypted_res) = tokio::join!(
+        okapi_engine::credentials::health::read_many(state, &oauth_ids),
+        okapi_store::admin::read_key_credentials(&state.pg, &oauth_ids, state.master_key.as_deref()),
+    );
+    let decrypted = decrypted_res.unwrap_or_default();
+    let plan_inputs: Vec<(i64, &str, &str)> = oauth_keys
+        .iter()
+        .filter_map(|k| {
+            let provider = providers.get(&k.channel_id).copied()?;
+            let plain = decrypted.get(&k.id).map(String::as_str)?;
+            Some((k.id, provider, plain))
+        })
+        .collect();
+    let mut account_plans =
+        okapi_engine::account_control::quota::plan_many(state, &plan_inputs).await;
+
+    let mut extras = std::collections::HashMap::with_capacity(oauth_keys.len());
+    for k in oauth_keys {
         let mut fields = serde_json::Map::new();
-        if let Some(health) = okapi_engine::credentials::health::read(state, k.id).await {
+        if let Some(health) = health_map.remove(&k.id) {
             fields.insert(
                 "oauth_refresh".into(),
                 serde_json::to_value(health).unwrap_or_default(),
             );
         }
-        if let Ok(Some(plain)) =
-            okapi_store::admin::read_key_credential(&state.pg, k.id, state.master_key.as_deref())
-                .await
-            && let Some(cred) = okapi_store::credential::OAuthCredential::parse(&plain)
+        if let Some(plain) = decrypted.get(&k.id)
+            && let Some(cred) = okapi_store::credential::OAuthCredential::parse(plain)
         {
             if cred.expires_at > 0 {
                 fields.insert("credential_expires_at".into(), json!(cred.expires_at));
@@ -279,10 +299,7 @@ pub(super) async fn oauth_key_extras(
             if let Some(label) = cred.account_label {
                 fields.insert("account_label".into(), json!(label));
             }
-            if let Some(provider) = providers.get(&k.channel_id)
-                && let Some(plan) =
-                    okapi_engine::account_control::quota::plan(state, k.id, provider, &plain).await
-            {
+            if let Some(plan) = account_plans.remove(&k.id) {
                 fields.insert("account_plan".into(), json!(plan));
             }
         }
@@ -321,10 +338,12 @@ pub async fn list_channels(
         .iter()
         .map(|c| (c.id, c.provider.as_str()))
         .collect();
-    let mut oauth_extras = oauth_key_extras(&state, &keys, &providers).await;
-    // 最近测活 / 余额查询结果各一次 MGET 回填（Redis 30 天 TTL；没测过 / 已过期 = null）
-    let mut last_tests = state.sched.channel_test_get_many(&ids).await;
-    let mut last_balances = state.sched.channel_balance_get_many(&ids).await;
+    // OAuth 附加字段 + 最近测活 + 最近余额三路并行拉齐，减少列表页整体尾延迟
+    let (mut oauth_extras, mut last_tests, mut last_balances) = tokio::join!(
+        oauth_key_extras(&state, &keys, &providers),
+        state.sched.channel_test_get_many(&ids),
+        state.sched.channel_balance_get_many(&ids),
+    );
     let data: Vec<Value> = list
         .page
         .data

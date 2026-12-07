@@ -115,6 +115,7 @@ async fn read_both_coverages(
     current_predicate: &str,
     previous_predicate: &str,
     params: &[(&str, &str)],
+    cached: bool,
 ) -> Result<
     (
         super::measurement_coverage::Coverage,
@@ -123,8 +124,8 @@ async fn read_both_coverages(
     AppError,
 > {
     tokio::try_join!(
-        super::measurement_coverage::Coverage::read(state, current_predicate, params),
-        super::measurement_coverage::Coverage::read(state, previous_predicate, params),
+        super::measurement_coverage::Coverage::read(state, current_predicate, params, cached),
+        super::measurement_coverage::Coverage::read(state, previous_predicate, params, cached),
     )
 }
 
@@ -213,14 +214,19 @@ impl CubeQuery {
                 &current_predicate,
                 &previous_predicate,
                 &params,
+                self.cached,
             ))
             .await?;
             self.coverage = coverage;
             self.previous_coverage = previous_coverage;
         } else {
-            self.coverage =
-                super::measurement_coverage::Coverage::read(state, &current_predicate, &params)
-                    .await?;
+            self.coverage = super::measurement_coverage::Coverage::read(
+                state,
+                &current_predicate,
+                &params,
+                self.cached,
+            )
+            .await?;
         }
         Ok(())
     }

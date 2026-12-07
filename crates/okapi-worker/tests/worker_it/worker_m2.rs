@@ -2,7 +2,7 @@
 
 use chrono::{Datelike, Duration as ChronoDuration, Utc};
 use okapi_domain::Money;
-use okapi_engine as gateway;
+use okapi_engine as engine;
 use okapi_ledger::{BalanceLedger, LimitCaps, ReserveOutcome};
 use okapi_worker as worker;
 use sqlx::PgPool;
@@ -264,7 +264,7 @@ async fn pricebook_hot_reloads_on_new_epoch() {
     okapi_store::test_support::assert_isolated();
     let database_url = std::env::var("DATABASE_URL").unwrap();
     let redis_url = std::env::var("OKAPI_REDIS_URL").unwrap();
-    let state = gateway::build_state(&database_url, &redis_url, "test-node", None, None)
+    let state = engine::build_state(&database_url, &redis_url, "test-node", None, None)
         .await
         .unwrap();
     let before = state.pricebook.epoch();
@@ -287,7 +287,7 @@ async fn pricebook_hot_reloads_on_new_epoch() {
     assert!(new_epoch > before);
 
     // 并发安全断言：其他并行测试可能同时发布 epoch，只保证单调追平
-    let _ = gateway::refresh_pricebook_if_newer(&state).await.unwrap();
+    let _ = engine::refresh_pricebook_if_newer(&state).await.unwrap();
     assert!(
         state.pricebook.epoch() >= new_epoch,
         "热更后 epoch 必须追平已发布值（got {}, want >= {new_epoch}）",
@@ -296,7 +296,7 @@ async fn pricebook_hot_reloads_on_new_epoch() {
 
     // 稳定后再次刷新不应回退且幂等
     let epoch_now = state.pricebook.epoch();
-    let _ = gateway::refresh_pricebook_if_newer(&state).await.unwrap();
+    let _ = engine::refresh_pricebook_if_newer(&state).await.unwrap();
     assert!(state.pricebook.epoch() >= epoch_now, "epoch 不得回退");
 }
 

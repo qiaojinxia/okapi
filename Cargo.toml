@@ -25,14 +25,14 @@ license = "AGPL-3.0-only"
 okapi-domain = { path = "crates/okapi-domain" }
 okapi-pricing = { path = "crates/okapi-pricing" }
 okapi-ledger = { path = "crates/okapi-ledger" }
-okapi-providers = { path = "crates/okapi-providers" }
+okapi-providers = { path = "crates/okapi-providers", default-features = false }
 okapi-store = { path = "crates/okapi-store" }
 okapi-api = { path = "crates/okapi-api" }
 okapi-kernel = { path = "crates/okapi-kernel" }
-okapi-engine = { path = "crates/okapi-engine" }
-okapi-gateway = { path = "crates/okapi-gateway" }
-okapi-console = { path = "crates/okapi-console" }
-okapi-worker = { path = "crates/okapi-worker" }
+okapi-engine = { path = "crates/okapi-engine", default-features = false }
+okapi-gateway = { path = "crates/okapi-gateway", default-features = false }
+okapi-console = { path = "crates/okapi-console", default-features = false }
+okapi-worker = { path = "crates/okapi-worker", default-features = false }
 
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }

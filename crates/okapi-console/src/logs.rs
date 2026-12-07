@@ -263,12 +263,12 @@ pub async fn search(
     );
     let rows = ch.query_with_params(&sql, &borrow(&filters.params)).await?;
 
-    // id → 名字回填（用户/密钥/渠道），筛选对象即使没有命中行也要能识别。
-    // 与 stats::channels 同法——存 id、查询时 join，改名不脏历史。
-    let names = resolve_names(&state, &rows, &q).await;
-
-    // Refunds can change the ledger state after the immutable CH row was delivered.
-    let financial_states = billing_states(&state, &rows).await?;
+    // 名称回填（用户/密钥/渠道）与账务终态（退款状态）互不依赖，并行查 PG 减少一半往返延迟。
+    let (names, financial_states) = tokio::join!(
+        resolve_names(&state, &rows, &q),
+        billing_states(&state, &rows),
+    );
+    let financial_states = financial_states?;
     let data: Vec<Value> = rows
         .iter()
         .map(|r| {
@@ -437,23 +437,56 @@ async fn resolve_names(state: &AppState, rows: &[Value], q: &LogQuery) -> Names 
         .collect();
     key_ids.sort_unstable();
     key_ids.dedup();
+    let mut channel_ids: Vec<i64> = rows
+        .iter()
+        .map(|r| ch_i64(r, "channel_id"))
+        .chain(q.channel_id)
+        .filter(|id| *id > 0)
+        .collect();
+    channel_ids.sort_unstable();
+    channel_ids.dedup();
     let mut names = Names::default();
-    if !key_ids.is_empty() {
-        match sqlx::query!(
-            r#"SELECT id, name, key_prefix, user_id FROM api_keys WHERE id = ANY($1)"#,
-            &key_ids
-        )
-        .fetch_all(&state.pg)
-        .await
-        {
-            Ok(rows) => {
-                names.keys = rows
-                    .into_iter()
-                    .map(|r| (r.id, (r.name, r.key_prefix, r.user_id)))
-                    .collect();
+    let (keys_res, channels_res) = tokio::join!(
+        async {
+            if key_ids.is_empty() {
+                return Ok(Vec::new());
             }
-            Err(error) => names_unavailable("api_keys", &error),
+            sqlx::query!(
+                r#"SELECT id, name, key_prefix, user_id FROM api_keys WHERE id = ANY($1)"#,
+                &key_ids
+            )
+            .fetch_all(&state.pg)
+            .await
+        },
+        async {
+            if channel_ids.is_empty() {
+                return Ok(Vec::new());
+            }
+            sqlx::query!(
+                r#"SELECT id, name, provider FROM channels WHERE id = ANY($1)"#,
+                &channel_ids
+            )
+            .fetch_all(&state.pg)
+            .await
         }
+    );
+    match keys_res {
+        Ok(rows) => {
+            names.keys = rows
+                .into_iter()
+                .map(|r| (r.id, (r.name, r.key_prefix, r.user_id)))
+                .collect();
+        }
+        Err(error) => names_unavailable("api_keys", &error),
+    }
+    match channels_res {
+        Ok(rows) => {
+            names.channels = rows
+                .into_iter()
+                .map(|r| (r.id, (r.name, r.provider)))
+                .collect();
+        }
+        Err(error) => names_unavailable("channels", &error),
     }
     let mut user_ids: Vec<i64> = rows
         .iter()
@@ -464,14 +497,6 @@ async fn resolve_names(state: &AppState, rows: &[Value], q: &LogQuery) -> Names 
         .collect();
     user_ids.sort_unstable();
     user_ids.dedup();
-    let mut channel_ids: Vec<i64> = rows
-        .iter()
-        .map(|r| ch_i64(r, "channel_id"))
-        .chain(q.channel_id)
-        .filter(|id| *id > 0)
-        .collect();
-    channel_ids.sort_unstable();
-    channel_ids.dedup();
 
     if !user_ids.is_empty() {
         match sqlx::query!(
@@ -483,23 +508,6 @@ async fn resolve_names(state: &AppState, rows: &[Value], q: &LogQuery) -> Names 
         {
             Ok(rows) => names.users = rows.into_iter().map(|r| (r.id, r.username)).collect(),
             Err(error) => names_unavailable("users", &error),
-        }
-    }
-    if !channel_ids.is_empty() {
-        match sqlx::query!(
-            r#"SELECT id, name, provider FROM channels WHERE id = ANY($1)"#,
-            &channel_ids
-        )
-        .fetch_all(&state.pg)
-        .await
-        {
-            Ok(rows) => {
-                names.channels = rows
-                    .into_iter()
-                    .map(|r| (r.id, (r.name, r.provider)))
-                    .collect();
-            }
-            Err(error) => names_unavailable("channels", &error),
         }
     }
     names

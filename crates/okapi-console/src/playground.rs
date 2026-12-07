@@ -1,8 +1,8 @@
 //! Playground 试用台（IMPLEMENTATION §11.39）：同源流式中继 + 站点聊天预设。
 //!
 //! 数据面不开 CORS：gateway 与 console 分端口，浏览器直打 `/v1` 在所有单机形态下都是跨域。
-//! 中继在本进程内**直接调用 `gateway::chat::chat_completions` 处理器**（同一 `AppState`、同一把
-//! key），鉴权 / 限流 / 计费 / 日志与真实 SDK 调用逐字节一致——试用台看到的就是用户会看到的。
+//! 中继经 `state.data_plane()`（`DataPlaneBridge`：单机进程内直调、独立部署走内网 HTTP）转发到
+//! 数据面（同一把 key），鉴权 / 限流 / 计费 / 日志与真实 SDK 调用逐字节一致——试用台看到的就是用户会看到的。
 //! 中继只做三件事：强制 `stream: true`、请求体上限 1MB、按请求头选用同一用户的另一把令牌。
 
 use axum::Json;

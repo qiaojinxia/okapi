@@ -147,31 +147,44 @@ async fn query(
         .collect())
 }
 
-/// Rows already contain the authoritative request count from the original MV.
-/// Bound legacy scans to the requested time range and only the displayed keys.
-async fn enrich_kind(
+struct KindData {
+    aggregated: HashMap<String, Value>,
+    raw: HashMap<String, Value>,
+}
+
+pub(super) struct FetchedQuality {
+    keys: Vec<String>,
+    ttft: KindData,
+    latency: KindData,
+    rates: super::output_rate::QualityRates,
+}
+
+async fn fetch_kind(
     ch: &ChClient,
-    rows: &mut [Value],
+    keys: &[String],
+    requests_per_row: &[i64],
     scope: Scope,
     since: i64,
     kind: Kind,
-) -> Result<(), AppError> {
-    let keys: Vec<String> = rows.iter().map(|r| row_key(r, scope.row_key())).collect();
-    let aggregated = query(ch, scope, since, &keys, false, kind).await?;
-    let incomplete: Vec<String> = rows
+) -> Result<KindData, AppError> {
+    let aggregated = query(ch, scope, since, keys, false, kind).await?;
+    let incomplete: Vec<String> = requests_per_row
         .iter()
-        .zip(&keys)
-        .filter(|(row, key)| {
-            aggregated.get(*key).map(|r| ch_i64(r, "observed_requests"))
-                != Some(ch_i64(row, "requests"))
+        .zip(keys)
+        .filter(|(requests, key)| {
+            aggregated.get(*key).map(|r| ch_i64(r, "observed_requests")) != Some(**requests)
         })
         .map(|(_, key)| key.clone())
         .collect();
     let raw = query(ch, scope, since, &incomplete, true, kind).await?;
+    Ok(KindData { aggregated, raw })
+}
+
+fn apply_kind(rows: &mut [Value], keys: &[String], kind: Kind, data: &KindData) {
     for (row, key) in rows.iter_mut().zip(keys) {
         let requests = ch_i64(row, "requests");
-        let aggregate = aggregated.get(&key);
-        let recovered = raw.get(&key);
+        let aggregate = data.aggregated.get(key);
+        let recovered = data.raw.get(key);
         let (selected, source) =
             if aggregate.is_some_and(|r| ch_i64(r, "observed_requests") == requests) {
                 (aggregate, "aggregate")
@@ -220,7 +233,34 @@ async fn enrich_kind(
             };
         }
     }
-    Ok(())
+}
+
+/// 并行拉取 TTFT、端到端延迟与输出吞吐率三路质量指标（此前三路串行 3–6 次 CH 往返）。
+pub(super) async fn fetch_all(
+    ch: &ChClient,
+    rows: &[Value],
+    scope: Scope,
+    since: i64,
+) -> Result<FetchedQuality, AppError> {
+    let keys: Vec<String> = rows.iter().map(|r| row_key(r, scope.row_key())).collect();
+    let requests_per_row: Vec<i64> = rows.iter().map(|r| ch_i64(r, "requests")).collect();
+    let (ttft, latency, rates) = tokio::try_join!(
+        fetch_kind(ch, &keys, &requests_per_row, scope, since, Kind::Ttft),
+        fetch_kind(ch, &keys, &requests_per_row, scope, since, Kind::Latency),
+        super::output_rate::fetch_quality(ch, rows, scope, since),
+    )?;
+    Ok(FetchedQuality {
+        keys,
+        ttft,
+        latency,
+        rates,
+    })
+}
+
+pub(super) fn apply_all(rows: &mut [Value], fetched: &FetchedQuality) {
+    apply_kind(rows, &fetched.keys, Kind::Ttft, &fetched.ttft);
+    apply_kind(rows, &fetched.keys, Kind::Latency, &fetched.latency);
+    super::output_rate::apply_quality(rows, &fetched.rates);
 }
 
 pub(super) async fn enrich(
@@ -229,9 +269,7 @@ pub(super) async fn enrich(
     scope: Scope,
     since: i64,
 ) -> Result<(), AppError> {
-    for kind in [Kind::Ttft, Kind::Latency] {
-        enrich_kind(ch, rows, scope, since, kind).await?;
-    }
-    super::output_rate::enrich_quality(ch, rows, scope, since).await?;
+    let fetched = fetch_all(ch, rows, scope, since).await?;
+    apply_all(rows, &fetched);
     Ok(())
 }

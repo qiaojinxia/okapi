@@ -23,6 +23,16 @@ pub(super) fn allowed(headers: &HeaderMap) -> bool {
         })
 }
 
+/// 请求显式要求短缓存（`?cached=true` 或 `X-Okapi-Prefer-Cached: 1`）且未带 `Cache-Control: no-cache`。
+/// 让首页待办 / 渠道状态条保持原 URL 契约的同时按需命中服务端缓存，手动刷新带 `no-cache` 时强制回源。
+pub(super) fn prefer_cached(headers: &HeaderMap, query_cached: bool) -> bool {
+    let header_opt_in = headers
+        .get("x-okapi-prefer-cached")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.trim() == "1");
+    (query_cached || header_opt_in) && allowed(headers)
+}
+
 /// 同一条 SQL 在不同统计时区下切出的日 / 小时桶不同：时区是键的一部分，改时区后不会命中旧结果。
 fn key(sql: &str, params: &[(&str, &str)]) -> String {
     let zone = okapi_store::timezone::reporting_timezone().unwrap_or_default();
@@ -130,7 +140,13 @@ mod tests {
         );
         let mut headers = HeaderMap::new();
         assert!(allowed(&headers));
+        assert!(!prefer_cached(&headers, false));
+        assert!(prefer_cached(&headers, true));
+        headers.insert("x-okapi-prefer-cached", "1".parse().unwrap());
+        assert!(prefer_cached(&headers, false));
         headers.insert("cache-control", "private, no-cache".parse().unwrap());
         assert!(!allowed(&headers));
+        assert!(!prefer_cached(&headers, true));
+        assert!(!prefer_cached(&headers, false));
     }
 }

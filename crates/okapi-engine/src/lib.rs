@@ -1,43 +1,52 @@
-//! okapi-engine：三角色（gateway / console / worker）共享的运行时底座。
+//! okapi-engine：三角色（gateway / console / worker）共享的运行时与数据面执行底座。
 //!
-//! 承载 `AppState`、状态装配与后台广播同步、凭证管理与账号控制、选路缓存、结算重试、
-//! 以及需要被数据面和后台 worker 共用的异步媒体执行器；不包含 HTTP 路由表，使
-//! `okapi-gateway`、`okapi-console`、`okapi-worker` 成为平级兄弟 crate 并行编译。
+//! 职责明确拆为三层，均不含任何 HTTP 路由表，使 `okapi-gateway`、`okapi-console`、`okapi-worker`
+//! 保持平级兄弟 crate 并行编译：
+//! - **共享状态与同步**：`state`、`bridge`、`auth`、`conversation_archive`、`diagnostics`、`settlement_retry`、`user_turns`
+//! - **渠道凭证与账号治理**：`account_control`、`channel_*`、`credentials`、`key_gate`、`key_health`、`model_verify`、`oauth_cred`
+//! - **数据面执行与异步媒体**：`admission`、`candidates`、`dialect`、`execution_plan`、`extensions`、`failure`、
+//!   `ingress`、`openai_dialect`、`policy_pipeline`、`request_policy`、`rule_inputs`、`scheduler`、`server_tools`、
+//!   `stream_policy`、`upstream_cost`、`upstream_failure`、`images`、`videos`
 
-pub mod account_control;
-pub mod admission;
+// ---- 共享状态、桥接与后台落账 ----
 pub mod auth;
 pub mod bridge;
-pub mod candidates;
+pub mod conversation_archive;
+pub mod diagnostics;
+pub mod settlement_retry;
+pub mod state;
+pub mod user_turns;
+
+// ---- 渠道凭证、账号控制与验真 ----
+pub mod account_control;
 pub mod channel_balance;
 pub mod channel_permit;
 pub mod channel_probe;
 pub mod channel_test;
-pub mod conversation_archive;
 pub mod credentials;
-pub mod diagnostics;
+pub mod key_gate;
+pub mod key_health;
+pub mod model_verify;
+pub mod oauth_cred;
+
+// ---- 数据面准入、调度、协议执行与异步媒体 ----
+pub mod admission;
+pub mod candidates;
 pub mod dialect;
 pub mod execution_plan;
 pub mod extensions;
 pub mod failure;
 pub mod images;
 pub mod ingress;
-pub mod key_gate;
-pub mod key_health;
-pub mod model_verify;
-pub mod oauth_cred;
 pub mod openai_dialect;
 pub mod policy_pipeline;
 pub mod request_policy;
 pub mod rule_inputs;
 pub mod scheduler;
 pub mod server_tools;
-pub mod settlement_retry;
-pub mod state;
 pub mod stream_policy;
 pub mod upstream_cost;
 pub mod upstream_failure;
-pub mod user_turns;
 pub mod videos;
 
 use okapi_ledger::BalanceLedger;
@@ -1010,6 +1019,50 @@ mod tests {
                             "architecture boundary violation: `{crate_name}` must not depend on `{dep}` (allowed: {allowed:?})"
                         );
                     }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn sibling_role_sources_never_reference_gateway_or_alias_engine_as_gateway() {
+        fn visit_rs_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(dir)
+                .unwrap_or_else(|e| panic!("failed to read {}: {e}", dir.display()))
+            {
+                let path = entry.expect("dir entry").path();
+                if path.is_dir() {
+                    visit_rs_files(&path, out);
+                } else if path.extension().and_then(|s| s.to_str()) == Some("rs") {
+                    out.push(path);
+                }
+            }
+        }
+
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("crates dir");
+        for role_crate in ["okapi-console", "okapi-worker"] {
+            let mut files = Vec::new();
+            visit_rs_files(&root.join(role_crate).join("src"), &mut files);
+            assert!(!files.is_empty(), "{role_crate}/src must contain rust sources");
+            for path in files {
+                let content = std::fs::read_to_string(&path)
+                    .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
+                for (idx, line) in content.lines().enumerate() {
+                    let code = line.split("//").next().unwrap_or("");
+                    assert!(
+                        !code.contains("okapi_gateway"),
+                        "architecture boundary violation: {}:{} references `okapi_gateway` directly",
+                        path.display(),
+                        idx + 1
+                    );
+                    assert!(
+                        !(code.contains("okapi_engine") && code.contains("as gateway")),
+                        "naming boundary violation: {}:{} aliases `okapi_engine` as `gateway`",
+                        path.display(),
+                        idx + 1
+                    );
                 }
             }
         }

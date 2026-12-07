@@ -24,14 +24,19 @@ x-okapi-env: &okapi-env
   OKAPI_EDGE_KEY: ${OKAPI_EDGE_KEY:-}
   # 每个容器各开一套 PG 池，总连接 = Σ(副本数 × 本值)。本文件 multi profile 是
   # gateway 2 + console 1 + worker 1 = 4 个容器 × 12 = 48 条，PG 缺省 max_connections=100 够用；
-  # single profile 的 okapi-all 一个容器里三个角色各开一套池，占 3 × 12 = 36 条。
+  # single profile 的 okapi-all 拆成 gateway(12) + console/worker 共享后台池(默认 6) 共 18 条，
+  # 也可将 OKAPI_PG_BACKGROUND_POOL 设为 0 让三角色共用单个 PG 池（共 12 条）。
   # 扩 gateway 副本前重算连接预算。PgBouncer 仅支持 session 模式：账本使用会话级 advisory lock。
   OKAPI_PG_POOL: ${OKAPI_PG_POOL:-12}
+  OKAPI_PG_BACKGROUND_POOL: ${OKAPI_PG_BACKGROUND_POOL:-}
 
 x-okapi-image: &okapi-image
   build:
     context: ..
     dockerfile: deploy/Dockerfile
+    args:
+      # 设为 0 可跳过 BoringSSL C++ 编译，纯 Rust 快速构建（不支持 Claude Code 定制 TLS 拟真）
+      MIMIC_TLS: ${MIMIC_TLS:-1}
   restart: unless-stopped
   # SIGTERM 后排完在途 SSE（§14.3 口径 5min）再等后台结算落账；compose 缺省 10s 就 SIGKILL
   stop_grace_period: 5m30s

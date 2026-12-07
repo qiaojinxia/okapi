@@ -10,7 +10,7 @@ use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use okapi_engine as gateway;
+use okapi_engine as engine;
 use okapi_kernel::policies::{ChannelBalancePolicy, LowBalanceAction};
 use okapi_store::provision::{ChannelCreate, create_channel_configured};
 use okapi_worker::channel_balance::{RoundReport, refresh_round};
@@ -63,7 +63,7 @@ struct Chan {
 }
 
 struct Env {
-    state: gateway::state::AppState,
+    state: engine::state::AppState,
     redis: fred::clients::Client,
     notifier: Notifier,
     pg: PgPool,
@@ -81,7 +81,7 @@ impl Env {
         okapi_store::test_support::assert_isolated();
         let database_url = std::env::var("DATABASE_URL").expect("需要 DATABASE_URL");
         let redis_url = std::env::var("OKAPI_REDIS_URL").expect("需要 OKAPI_REDIS_URL");
-        let state = gateway::build_state(&database_url, &redis_url, "balance-node", None, None)
+        let state = engine::build_state(&database_url, &redis_url, "balance-node", None, None)
             .await
             .unwrap();
         let redis = okapi_store::connect_redis(&redis_url).await.unwrap();

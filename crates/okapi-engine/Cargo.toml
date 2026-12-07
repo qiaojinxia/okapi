@@ -6,6 +6,10 @@ license.workspace = true
 publish = false
 description = "Okapi 共享运行时底座：AppState、凭证与账号控制、选路缓存、结算重试、异步媒体执行器"
 
+[features]
+default = ["mimic-tls"]
+mimic-tls = ["okapi-providers/mimic-tls"]
+
 [dependencies]
 okapi-kernel = { workspace = true }
 okapi-api = { workspace = true }

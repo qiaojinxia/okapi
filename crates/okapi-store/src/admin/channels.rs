@@ -142,12 +142,14 @@ struct ChannelRowDb {
     egress_proxy_id: Option<i64>,
     egress_group_code: Option<String>,
     pinned_at: Option<DateTime<Utc>>,
-    pools: Vec<String>,
     pool_members: serde_json::Value,
 }
 
 impl From<ChannelRowDb> for ChannelRow {
     fn from(r: ChannelRowDb) -> Self {
+        let pool_members: Vec<PoolMember> =
+            serde_json::from_value(r.pool_members).unwrap_or_default();
+        let pools = pool_members.iter().map(|m| m.pool_code.clone()).collect();
         Self {
             id: r.id,
             name: r.name,
@@ -161,8 +163,8 @@ impl From<ChannelRowDb> for ChannelRow {
             trust_upstream_usage: r.trust_upstream_usage,
             owner_id: r.owner_id,
             settings: r.settings,
-            pools: r.pools,
-            pool_members: serde_json::from_value(r.pool_members).unwrap_or_default(),
+            pools,
+            pool_members,
             cost_milli: r.cost_milli,
             egress_mode: r.egress_mode,
             egress_proxy_id: r.egress_proxy_id,
@@ -196,11 +198,6 @@ pub async fn list_channels(
                COALESCE(c.settings, '{}'::jsonb) AS settings,
                GREATEST(COALESCE((c.upstream_unit_cost ->> 'relative_cost_milli')::bigint, 1000), 0) AS cost_milli,
                c.egress_mode, c.egress_proxy_id, c.egress_group_code, c.pinned_at,
-               COALESCE(
-                   (SELECT array_agg(pc.pool_code ORDER BY pc.pool_code)
-                      FROM pool_channels pc WHERE pc.channel_id = c.id),
-                   ARRAY[]::varchar[]
-               ) AS pools,
                COALESCE(
                    (SELECT jsonb_agg(jsonb_build_object(
                                'pool_code', pc.pool_code,
@@ -772,6 +769,31 @@ pub async fn read_key_credential(
     .await?;
     row.map(|c| crate::credential::open(master_key, &c))
         .transpose()
+}
+
+/// 批量读取并解封多把渠道 key 的凭证（消除渠道列表 OAuth 附加字段的逐 key N+1 查询）；
+/// 单把解封失败时跳过该 key，与单条调用方 `.ok()` 行为一致。
+pub async fn read_key_credentials(
+    pool: &PgPool,
+    channel_key_ids: &[i64],
+    master_key: Option<&str>,
+) -> Result<std::collections::HashMap<i64, String>, StoreError> {
+    if channel_key_ids.is_empty() {
+        return Ok(std::collections::HashMap::new());
+    }
+    let rows = sqlx::query_as::<_, (i64, Vec<u8>)>(
+        "SELECT id, credential_ciphertext FROM channel_keys WHERE id = ANY($1)",
+    )
+    .bind(channel_key_ids)
+    .fetch_all(pool)
+    .await?;
+    let mut out = std::collections::HashMap::with_capacity(rows.len());
+    for (id, cipher) in rows {
+        if let Ok(plain) = crate::credential::open(master_key, &cipher) {
+            out.insert(id, plain);
+        }
+    }
+    Ok(out)
 }
 
 /// 静默回写刷新后的凭证：**不动**状态机（与 `rotate_channel_credential` 相反）——

@@ -24,7 +24,7 @@ fn parse_flag(raw: &str) -> Option<bool> {
     }
 }
 
-/// 未设置 → `default`；解析成功且 `valid` → 该值；否则 WARN 后 `default`。
+/// 未设置或仅空白 → `default`；解析成功且 `valid` → 该值；否则 WARN 后 `default`。
 pub fn number<T>(name: &str, default: T, valid: impl Fn(&T) -> bool) -> T
 where
     T: FromStr + Copy + std::fmt::Display,
@@ -32,6 +32,9 @@ where
     let Ok(raw) = std::env::var(name) else {
         return default;
     };
+    if raw.trim().is_empty() {
+        return default;
+    }
     parse_number(&raw, &valid).unwrap_or_else(|| {
         tracing::warn!(name, value = %raw, %default, "invalid number; using the default");
         default
@@ -61,6 +64,8 @@ mod tests {
     fn numbers_must_parse_and_pass_validation() {
         assert_eq!(parse_number::<u32>(" 32 ", |v| *v > 0), Some(32));
         assert_eq!(parse_number::<u32>("0", |v| *v > 0), None);
+        assert_eq!(parse_number::<u32>("0", |_| true), Some(0));
         assert_eq!(parse_number::<u32>("16x", |v| *v > 0), None);
+        assert_eq!(parse_number::<u32>("   ", |_| true), None);
     }
 }

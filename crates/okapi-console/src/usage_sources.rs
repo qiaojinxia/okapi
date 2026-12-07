@@ -246,16 +246,24 @@ fn key(row: &Value, columns: &str) -> Vec<String> {
         .collect()
 }
 
+pub(super) struct FetchedSources {
+    keys: Vec<Vec<String>>,
+    sources: HashMap<Vec<String>, Value>,
+}
+
 /// Bound both legacy scans and aggregate reads to the displayed rows and same time scope.
-pub(super) async fn enrich(
+pub(super) async fn fetch(
     ch: &ChClient,
     columns: &str,
     table: &str,
     predicate: &str,
-    data: &mut [Value],
-) -> Result<(), AppError> {
+    data: &[Value],
+) -> Result<FetchedSources, AppError> {
     if data.is_empty() {
-        return Ok(());
+        return Ok(FetchedSources {
+            keys: Vec::new(),
+            sources: HashMap::new(),
+        });
     }
     let keys: Vec<_> = data.iter().map(|row| key(row, columns)).collect();
     let mut filters = Vec::new();
@@ -299,9 +307,16 @@ pub(super) async fn enrich(
         .into_iter()
         .map(|row| (key(&row, columns), row))
         .collect();
-    for (row, k) in data.iter_mut().zip(keys) {
+    Ok(FetchedSources { keys, sources })
+}
+
+pub(super) fn apply(data: &mut [Value], fetched: &FetchedSources) -> Result<(), AppError> {
+    if data.is_empty() {
+        return Ok(());
+    }
+    for (row, k) in data.iter_mut().zip(&fetched.keys) {
         let empty = json!({});
-        let source = sources.get(&k).unwrap_or(&empty);
+        let source = fetched.sources.get(k).unwrap_or(&empty);
         super::input_units::correct_totals(row, source)?;
         let total = |name| {
             row.get(name)
@@ -322,6 +337,17 @@ pub(super) async fn enrich(
         }
     }
     Ok(())
+}
+
+pub(super) async fn enrich(
+    ch: &ChClient,
+    columns: &str,
+    table: &str,
+    predicate: &str,
+    data: &mut [Value],
+) -> Result<(), AppError> {
+    let fetched = fetch(ch, columns, table, predicate, data).await?;
+    apply(data, &fetched)
 }
 
 /// PG ledger summary uses the same per-axis categories and explicitly reported cache pairs.

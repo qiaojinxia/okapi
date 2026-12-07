@@ -6,6 +6,10 @@ license.workspace = true
 publish = false
 description = "Okapi 数据面：鉴权准入、预扣 / 结算、选路、上游转发与流式"
 
+[features]
+default = ["mimic-tls"]
+mimic-tls = ["okapi-engine/mimic-tls", "okapi-providers/mimic-tls"]
+
 [dependencies]
 okapi-kernel = { workspace = true }
 okapi-engine = { workspace = true }

@@ -121,6 +121,12 @@ impl ChClient {
         })
     }
 
+    /// 供短缓存键区分不同 ClickHouse 实例（含测试中并发运行的临时 mock 服务）。
+    #[must_use]
+    pub fn base_url(&self) -> &str {
+        &self.base
+    }
+
     /// 单飞幂等确保对话存档表存在（按 `ChClient` 实例隔离，避免并发 DDL 风暴与跨库污染）。
     pub(crate) async fn ensure_archive_table(&self, ddl: &str) -> Result<(), StoreError> {
         use std::sync::atomic::Ordering;

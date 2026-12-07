@@ -40,6 +40,8 @@ rust-embed = { workspace = true, optional = true }
 mime_guess = { workspace = true, optional = true }
 
 [features]
+default = ["mimic-tls"]
+mimic-tls = ["okapi-engine/mimic-tls", "okapi-providers/mimic-tls"]
 # 发布形态：前端产物嵌入二进制（构建前需 `pnpm -C frontend build`）
 embed-web = ["dep:rust-embed", "dep:mime_guess"]
 

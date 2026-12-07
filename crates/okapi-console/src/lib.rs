@@ -72,7 +72,7 @@ use axum::http::{Method, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
-use okapi_engine::{self as gateway, state::AppState};
+use okapi_engine::state::AppState;
 use okapi_kernel::config::Config;
 use tower_http::trace::TraceLayer;
 
@@ -92,7 +92,7 @@ where
 }
 
 pub async fn run(cfg: Config) -> anyhow::Result<()> {
-    let state = gateway::build_state(
+    let state = okapi_engine::build_state(
         &cfg.database_url,
         &cfg.redis_url,
         &cfg.node,
@@ -116,7 +116,7 @@ where
     // console 也是多副本，各有各的缓存：管理员在 A 上改的配置，B 也得立刻弃用旧值，
     // 否则同一个后台在两个副本上会给出不一样的答案。定价与路由两条广播都要订。
     if spawn_sync {
-        gateway::spawn_state_sync(&state);
+        okapi_engine::spawn_state_sync(&state);
         state.spawn_metrics_publisher("console");
     }
     let settlements = state.settlements.clone();
@@ -131,11 +131,11 @@ where
     )
     .with_graceful_shutdown(stop)
     .await?;
-    // 同 gateway：Playground 中继与渠道试用走的是数据面处理器，结算在响应之后的后台任务里，
+    // 同 gateway：Playground 中继与渠道试用经 DataPlaneBridge 走数据面，结算在响应之后的后台任务里，
     // 连接排完不等于账已落，等它们归零再退出，免得滚动发布时留下只剩 Redis 预扣的请求
     settlements.drain();
-    settlements.wait_idle(gateway::SETTLE_DRAIN_CAP).await;
-    archive_batcher.drain(gateway::ARCHIVE_DRAIN_CAP).await;
+    settlements.wait_idle(okapi_engine::SETTLE_DRAIN_CAP).await;
+    archive_batcher.drain(okapi_engine::ARCHIVE_DRAIN_CAP).await;
     tracing::info!("okapi console 已下线");
     Ok(())
 }

@@ -520,6 +520,37 @@ pub async fn plan(state: &AppState, key: i64, provider: &str, plaintext: &str) -
     (identity(provider, &credential) == observation.identity).then_some(observation.plan)
 }
 
+/// 一次管道读齐多把 OAuth key 的订阅档位（Cluster 安全，与 [`plan`] 保持同一身份校验口径）。
+pub async fn plan_many(
+    state: &AppState,
+    entries: &[(i64, &str, &str)],
+) -> std::collections::HashMap<i64, String> {
+    if entries.is_empty() {
+        return std::collections::HashMap::new();
+    }
+    let pipe = state.sched.client().pipeline();
+    for &(key, _, _) in entries {
+        if pipe.get::<(), _>(format!("plan:ck:{key}")).await.is_err() {
+            return std::collections::HashMap::new();
+        }
+    }
+    let payloads: Vec<Option<String>> = match pipe.all().await {
+        Ok(values) => values,
+        Err(_) => return std::collections::HashMap::new(),
+    };
+    entries
+        .iter()
+        .copied()
+        .zip(payloads)
+        .filter_map(|((key, provider, plaintext), payload)| {
+            let observation: PlanObservation = serde_json::from_str(payload.as_deref()?).ok()?;
+            let credential = stored_credential(provider, plaintext).ok()?;
+            (identity(provider, &credential) == observation.identity)
+                .then_some((key, observation.plan))
+        })
+        .collect()
+}
+
 /// Probe failure is not inference failure; keep status intact and back off polling.
 async fn back_off(state: &AppState, key: i64, error: &okapi_providers::UpstreamError) {
     // INCR 与 EXPIRE 同一脚本原子完成：分两步时 EXPIRE 失败会留下永不过期的计数，退避从此卡在封顶

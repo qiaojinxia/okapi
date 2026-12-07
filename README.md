@@ -128,7 +128,13 @@ EOF
 docker compose --env-file deploy/.env -f deploy/docker-compose.yml --profile single up -d --build
 ```
 
-首次构建要编译 Rust 和 BoringSSL，视机器需要 15–40 分钟。起来之后：
+首次构建默认会编译 Rust 与 BoringSSL（Claude Code TLS 握手拟真），视机器需要 15–40 分钟；不需要 Claude Code 定制 TLS 拟真时可传 `MIMIC_TLS=0` 跳过 C++/BoringSSL 纯 Rust 快速构建：
+
+```bash
+MIMIC_TLS=0 docker compose --env-file deploy/.env -f deploy/docker-compose.yml --profile single up -d --build
+```
+
+起来之后：
 
 1. 打开控制台 <http://127.0.0.1:8081>，按向导创建超管（需要填 `deploy/.env` 里的 `OKAPI_SETUP_TOKEN`）。
 2. 在「渠道」里接入上游（填 API key，或用 OAuth 登录订阅账号）；在「模型定价」里给模型定价，点「发布定价」生效。
@@ -193,7 +199,7 @@ flowchart LR
 - [x] Google Vertex AI（服务账号 JWT 换 token；Claude rawPredict、Gemini generateContent）
 - [x] Claude Pro / Max、ChatGPT Codex 订阅凭证 OAuth 登录成渠道（实验性，只路由 chat 族）
 - [x] 出口代理：代理 / 代理组为一等资源，渠道按继承 / 直连 / 单个代理 / 代理组出站；一号一 IP 固定分配、后台探测、被动熔断、全局默认出口
-- [x] 渠道自定义请求头；请求字段剥离 / 注入；上游响应头白名单
+- [x] 渠道自定义请求头；声明式请求改写规则（`request_overrides`：嵌套路径与 Header 条件改写 + 安全护栏）与声明式 HTTP 路由映射（`advanced_routes`：JSON 对接非标准上游路径与转换器）；通配 / 正则模型映射与上游状态码映射；上游响应头白名单
 - [x] 上游模型发现（fetch-models）、上游余额查询、上游倍率在线同步（fetch / apply，不自动改价）
 - [x] 渠道凭证 AES-GCM 信封加密、上游 URL SSRF 校验
 - [x] 一个渠道挂多把 key：逐把增删、单独设上限、单独清冷却；批量设池 / 批量清冷却
@@ -230,12 +236,12 @@ flowchart LR
 - [x] 首字前跨渠道 failover；首字后同渠道换 key 重试，不串流
 - [x] 请求级路由偏好（OpenRouter 形状）、路由诊断器
 - [x] 结算积压背压闸（超上界 503，不预扣不打上游）、优雅下线（SIGTERM 排水后再退出）、后台任务统一监管（panic 后退避重启）
-- [x] 多副本一致：在途计数汇总、路由失效广播、定价 epoch 热更；周期任务走 Redis 维护租约（同一时刻只有一个副本在跑）；NATS 订阅断线自愈并补拉；key / 代理故障标记跨副本同步
+- [x] 多副本一致：在途计数汇总、NATS 路由失效 / 定价 epoch 广播与断线补拉、无 NATS 时 Redis 单调 revision 2s 轻量配置同步；周期任务走 Redis 维护租约（同一时刻只有一个副本在跑）；key / 代理故障标记跨副本同步
 
 </details>
 
 <details>
-<summary><b>计费与账本</b>（12 项，待办 1）</summary>
+<summary><b>计费与账本</b>（13 项）</summary>
 
 - [x] 三种计价模式（倍率 / 阶梯 / 按次）× 分组倍率 × 用户系数
 - [x] 四类修饰器规则（量级 / 时段 / 折扣 / 负载加价），每步落快照
@@ -249,7 +255,7 @@ flowchart LR
 - [x] 限流四件套：分组级 `[rpm, rph]`、key 级 RPD / 日 token 上限、用户×模型 RPM、无效 key 每 IP 限流
 - [x] 密钥周期预算：每把 key 可设日 / 月消费上限（按 UTC 自然日 / 自然月）
 - [x] 用户专属价：按用户 × 模型覆盖倍率或绝对单价，可设到期时间；模型别名
-- [ ] `reserve` 侧 Redis 缺键回源兜底
+- [x] `reserve` 侧 Redis 缺键自动回源 PG 账本重建自愈
 
 </details>
 
@@ -325,8 +331,10 @@ flowchart LR
 
 ## 本地开发
 
-编译需要 cmake、clang 与 git（Claude Code 渠道的 TLS 握手用 BoringSSL，随构建从源码编译）：
+默认编译包含 Claude Code 渠道的 BoringSSL TLS 握手，需要 cmake、clang 与 git：
 macOS `brew install cmake`，Debian/Ubuntu `apt install cmake make clang libclang-dev git`。
+本地迭代非 TLS 路径时可加 `--no-default-features` 跳过 BoringSSL（无需 C++/CMake 工具链）：
+`cargo run --bin okapi --no-default-features -- all`。
 
 ```bash
 bash scripts/dev-deps.sh up     # 起 PG + Redis + CH + NATS 开发容器（不在本机装服务）
@@ -368,9 +376,11 @@ kubectl apply -f deploy/k8s/okapi.yaml                                # K8s（ga
 
 **横向扩展前必须核三件事**：
 
-1. **连接数**。每个 pod 各开一套 PG 池，总连接 = Σ(副本数 × `OKAPI_PG_POOL`)；`all` 单进程模式里
-   gateway / console / worker 三个角色各开一套，一个进程就占 3 × `OKAPI_PG_POOL`。
-   走缺省 16 时 gateway 10 + console 2 + worker 1 就是 208 条，而 PG 缺省
+1. **连接数**。多角色部署时每个 pod 各开一套 PG 池，总连接 = Σ(副本数 × `OKAPI_PG_POOL`)；`all` 单进程模式
+   拆为 gateway（`OKAPI_PG_POOL`）与 console / worker 共用的紧凑后台池（`OKAPI_PG_BACKGROUND_POOL`，
+   缺省 `min(ceil(OKAPI_PG_POOL / 2), 8)`，如 16 → 16 + 8 = 24 条）；托管 PG 连接配额极紧时可设
+   `OKAPI_PG_BACKGROUND_POOL=0`，让三个角色共用单个 PG 池与同一道结算闸。
+   多副本走缺省 16 时 gateway 10 + console 2 + worker 1 就是 208 条，而 PG 缺省
    `max_connections=100`——扩到一半开始耗尽，且现象是 acquire 超时而非"连不上"。
    manifest 里已按副本上限配死（12 / 8 / 16），改 HPA 上限时记得一起改。
 2. **信任来源**。不配 `OKAPI_TRUSTED_PROXIES`，转发头一律不作数（只认 socket 对端），

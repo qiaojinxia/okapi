@@ -2,7 +2,7 @@
 
 use clap::{Parser, Subcommand};
 use okapi::config::Config;
-use okapi::{console, gateway, migrate, worker};
+use okapi::{console, engine, gateway, migrate, worker};
 
 #[derive(Parser)]
 #[command(name = "okapi", version, about = "Okapi AI API gateway")]
@@ -264,25 +264,43 @@ impl Drop for StopOnDrop {
     }
 }
 
-/// Run all three roles in one process with a shared runtime substrate and isolated PG pools
-/// (data-plane gateway pool vs. background console/worker pool), running migrations once.
+/// Run all three roles in one process with a shared runtime substrate, running migrations once.
+/// By default gateway gets `OKAPI_PG_POOL` and console/worker share an isolated compact background
+/// pool (`OKAPI_PG_BACKGROUND_POOL`, defaulting to `min(ceil(OKAPI_PG_POOL / 2), 8)`); setting
+/// `OKAPI_PG_BACKGROUND_POOL=0` shares the single PG pool and settlement gate across all three roles.
 async fn run_all(cfg: Config) -> anyhow::Result<()> {
     let gw_max = okapi_store::default_pg_pool_size();
     let bg_max = okapi_store::background_pg_pool_size();
     let gateway_pg = okapi_store::connect_pg_with_max(&cfg.database_url, gw_max).await?;
     okapi_store::run_migrations(&gateway_pg).await?;
-    let background_pg = okapi_store::connect_pg_with_max(&cfg.database_url, bg_max).await?;
     let redis = okapi_store::connect_redis(&cfg.redis_url).await?;
-    let nats = gateway::connect_nats_optional(cfg.nats_url.as_deref()).await;
-    let ch = gateway::build_ch_optional(cfg.clickhouse_url.as_deref())?;
+    let nats = engine::connect_nats_optional(cfg.nats_url.as_deref()).await;
+    let ch = engine::build_ch_optional(cfg.clickhouse_url.as_deref())?;
     let gateway_state =
         gateway::build_state_with_clients(gateway_pg, gw_max, redis.clone(), &cfg.node, ch, nats)
             .await?;
-    gateway::spawn_state_sync(&gateway_state);
+    engine::spawn_state_sync(&gateway_state);
     gateway_state.spawn_metrics_publisher("all");
 
-    let console_state = gateway_state.with_isolated_pg(background_pg, bg_max);
-    let worker_state = console_state.sharing_pg();
+    let (console_state, worker_state, total_pg) = if bg_max == 0 {
+        (
+            gateway_state.sharing_pg(),
+            gateway_state.sharing_pg(),
+            gw_max,
+        )
+    } else {
+        let background_pg = okapi_store::connect_pg_with_max(&cfg.database_url, bg_max).await?;
+        let console_state = gateway_state.with_isolated_pg(background_pg, bg_max);
+        let worker_state = console_state.sharing_pg();
+        (console_state, worker_state, gw_max.saturating_add(bg_max))
+    };
+    tracing::info!(
+        gateway_pg_pool = gw_max,
+        background_pg_pool = bg_max,
+        total_pg_pool = total_pg,
+        shared_pg_pool = bg_max == 0,
+        "okapi all PG 连接池规划已就绪"
+    );
 
     let (stop_tx, _) = tokio::sync::watch::channel(false);
     let _stop_guard = StopOnDrop(stop_tx.clone());

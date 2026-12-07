@@ -1,11 +1,16 @@
 //! 三方对账：billing_events 重放 ↔ Redis 热余额（含在途）↔ users.balance_micro。
 //! 网关的热余额自愈、控制台的手动对账与 worker 的定时对账共用；发现漂移后的告警在 worker（`reconcile_and_notify`）。
 use super::repair::SETTLE_WINDOW;
+use fred::{interfaces::KeysInterface, types::Expiration};
 use okapi_ledger::{BalanceLedger, Pool};
+use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 
+/// 最近一次全量三方对账快照的 Redis 键（供管理首页待办毫秒级读取，免每次切页全库重放）。
+pub const RECONCILE_SNAPSHOT_KEY: &str = "reconcile:snapshot:v1";
+
 /// 对账差异行（两池任一不平即入列，IMPLEMENTATION §11.28）。
-#[derive(Debug)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BalanceDrift {
     pub user_id: i64,
     /// Wallet truth: current events plus carried financial history (pool=0).
@@ -59,6 +64,37 @@ pub(super) async fn redis_effective(
 
 /// 一轮对账最多逐条记这么多个用户的差异，也是 `drift` 通知里带的用户数。
 pub const DRIFT_LOG_LIMIT: usize = 20;
+
+/// 写入最近一次全量对账结果快照（Redis 异常时静默跳过，不影响主对账/告警链路）。
+pub async fn store_snapshot(
+    redis: &fred::clients::Client,
+    drifts: &[BalanceDrift],
+    ttl_secs: i64,
+) {
+    let Ok(payload) = serde_json::to_string(drifts) else {
+        return;
+    };
+    let _: Result<Option<String>, _> = redis
+        .set(
+            RECONCILE_SNAPSHOT_KEY,
+            payload,
+            Some(Expiration::EX(ttl_secs.max(1))),
+            None,
+            false,
+        )
+        .await;
+}
+
+/// 读取最近一次全量对账结果快照；缺键、过期或 Redis 异常返回 `None`（由调用方回源实时扫描）。
+pub async fn load_snapshot(redis: &fred::clients::Client) -> Option<Vec<BalanceDrift>> {
+    let raw: Option<String> = redis.get(RECONCILE_SNAPSHOT_KEY).await.ok()?;
+    serde_json::from_str(raw.as_deref()?).ok()
+}
+
+/// 清除对账快照（修复漂移后调用，确保下一次首页待办立即看到新结果）。
+pub async fn clear_snapshot(redis: &fred::clients::Client) {
+    let _: Result<i64, _> = redis.del(RECONCILE_SNAPSHOT_KEY).await;
+}
 
 /// 差异逐条记 error 日志，超出 [`DRIFT_LOG_LIMIT`] 的合并成一条汇总。Redis 被清空 / 回滚到旧快照时
 /// 所有用户一起漂移，逐条记就是每轮（增量 5 分钟一次、全量每日）写出用户数那么多行 error，

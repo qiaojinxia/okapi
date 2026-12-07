@@ -206,12 +206,17 @@ pub(super) async fn enrich_model_days(
     Ok(())
 }
 
-pub(super) async fn enrich_quality(
+pub(super) struct QualityRates {
+    values: Vec<String>,
+    rows: Vec<Value>,
+}
+
+pub(super) async fn fetch_quality(
     ch: &okapi_store::ChClient,
-    rows: &mut [Value],
+    rows: &[Value],
     scope: super::ttft::Scope,
     since: i64,
-) -> Result<(), okapi_kernel::error::AppError> {
+) -> Result<QualityRates, okapi_kernel::error::AppError> {
     use super::ttft::Scope;
     let (key, row_key, table, predicate, kind) = match scope {
         Scope::Model => (
@@ -237,7 +242,10 @@ pub(super) async fn enrich_quality(
         ),
     };
     if rows.is_empty() {
-        return Ok(());
+        return Ok(QualityRates {
+            values: Vec::new(),
+            rows: Vec::new(),
+        });
     }
     let values: Vec<String> = rows
         .iter()
@@ -269,18 +277,37 @@ pub(super) async fn enrich_quality(
             &params,
         )
         .await?;
-    let map: std::collections::HashMap<_, _> = data
+    Ok(QualityRates { values, rows: data })
+}
+
+pub(super) fn apply_quality(rows: &mut [Value], fetched: &QualityRates) {
+    if rows.is_empty() {
+        return;
+    }
+    let map: std::collections::HashMap<_, _> = fetched
+        .rows
         .iter()
         .filter_map(|row| row["metric_key"].as_str().map(|key| (key, row)))
         .collect();
     let empty = json!({});
-    for (row, key) in rows.iter_mut().zip(values) {
+    for (row, key) in rows.iter_mut().zip(&fetched.values) {
         let rate = map.get(key.as_str()).copied().unwrap_or(&empty);
         let requests = ch_i64(row, "requests");
         if let Some(object) = row.as_object_mut() {
             object.extend(metrics(rate, requests));
         }
     }
+}
+
+#[allow(dead_code)]
+pub(super) async fn enrich_quality(
+    ch: &okapi_store::ChClient,
+    rows: &mut [Value],
+    scope: super::ttft::Scope,
+    since: i64,
+) -> Result<(), okapi_kernel::error::AppError> {
+    let fetched = fetch_quality(ch, rows, scope, since).await?;
+    apply_quality(rows, &fetched);
     Ok(())
 }
 

@@ -208,7 +208,9 @@ pub struct BalanceLedger {
 }
 
 impl BalanceLedger {
-    pub(crate) fn client(&self) -> &Client {
+    /// 借用底层 Redis 客户端（供同库对账快照等轻量复用）。
+    #[must_use]
+    pub fn client(&self) -> &Client {
         &self.client
     }
     #[must_use]

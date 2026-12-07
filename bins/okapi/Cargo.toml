@@ -32,6 +32,14 @@ sqlx.workspace = true
 chrono.workspace = true
 
 [features]
+default = ["mimic-tls"]
+# Claude Code 外形的 BoringSSL 出站握手（关闭后跳过 C++/CMake/BoringSSL 编译，纯 Rust 快速构建）
+mimic-tls = [
+    "okapi-engine/mimic-tls",
+    "okapi-gateway/mimic-tls",
+    "okapi-console/mimic-tls",
+    "okapi-worker/mimic-tls",
+]
 # 发布形态：前端产物嵌入二进制（构建前需 `pnpm -C frontend build`）
 embed-web = ["okapi-console/embed-web"]
 

@@ -22,11 +22,13 @@ impl Coverage {
         state: &AppState,
         predicate: &str,
         params: &[(&str, &str)],
+        cached: bool,
     ) -> Result<bool, AppError> {
+        // 仅判定存在性：LIMIT 1 命中即停，不再全量 COUNT；允许缓存时复用 stats_query_cache 消除重复 FINAL 扫描。
         let history_sql = format!(
-            "WITH toStartOfHour(ts) AS hour SELECT count() AS n FROM legacy_speech_units_v1 FINAL WHERE {predicate} AND basis='legacy_speech_contract_v1'"
+            "WITH toStartOfHour(ts) AS hour SELECT toUInt64(1) AS n FROM legacy_speech_units_v1 FINAL WHERE {predicate} AND basis='legacy_speech_contract_v1' LIMIT 1"
         );
-        let history = super::stats_cache::query(state, &history_sql, params, false).await?;
+        let history = super::stats_cache::query(state, &history_sql, params, cached).await?;
         Ok(history.first().is_some_and(|row| ch_i64(row, "n") > 0))
     }
 
@@ -36,9 +38,10 @@ impl Coverage {
         state: &AppState,
         predicate: &str,
         params: &[(&str, &str)],
+        cached: bool,
     ) -> Result<Self, AppError> {
         Ok(Self {
-            historical_units: Self::has_historical_units(state, predicate, params).await?,
+            historical_units: Self::has_historical_units(state, predicate, params, cached).await?,
         })
     }
 }

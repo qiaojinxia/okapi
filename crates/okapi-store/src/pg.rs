@@ -8,11 +8,28 @@ pub fn default_pg_pool_size() -> u32 {
     crate::env_config::number("OKAPI_PG_POOL", 16u32, |v| *v > 0)
 }
 
-/// `okapi all` 单机模式下 console / worker 共用的后台 PG 连接池上限（`OKAPI_PG_BACKGROUND_POOL`，缺省沿用 `OKAPI_PG_POOL`）。
+/// `okapi all` 单机模式下 console / worker 后台池的缺省上限：数据面池的一半且封顶 8（最小 1），
+/// 既保留前后台连接池隔离，又避免单机模式把总连接数直接翻倍。
+#[must_use]
+pub const fn default_background_pg_pool_size(gateway_pool: u32) -> u32 {
+    let half = gateway_pool.div_ceil(2);
+    if half == 0 {
+        1
+    } else if half > 8 {
+        8
+    } else {
+        half
+    }
+}
+
+/// `okapi all` 单机模式下 console / worker 后台 PG 连接池上限（`OKAPI_PG_BACKGROUND_POOL`）。
+///
+/// - 未设置：取 [`default_background_pg_pool_size`]（`ceil(OKAPI_PG_POOL / 2)` 且上限 8，如 `16 → 8`、`12 → 6`）；
+/// - 正整数：为 console / worker 建立独立后台池；
+/// - `0`：单池共享模式——gateway / console / worker 共用同一套 `OKAPI_PG_POOL` 与同一道结算闸。
 pub fn background_pg_pool_size() -> u32 {
-    crate::env_config::number("OKAPI_PG_BACKGROUND_POOL", default_pg_pool_size(), |v| {
-        *v > 0
-    })
+    let default = default_background_pg_pool_size(default_pg_pool_size());
+    crate::env_config::number("OKAPI_PG_BACKGROUND_POOL", default, |_| true)
 }
 
 /// 建立指定 `max_connections` 上限的 PG 连接池。
@@ -120,4 +137,21 @@ async fn migrate_in_utc(connection: &mut sqlx::PgConnection) -> Result<(), Store
         .await?;
     migrated?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::default_background_pg_pool_size;
+
+    #[test]
+    fn default_background_pool_is_bounded_and_proportional() {
+        assert_eq!(default_background_pg_pool_size(0), 1);
+        assert_eq!(default_background_pg_pool_size(1), 1);
+        assert_eq!(default_background_pg_pool_size(2), 1);
+        assert_eq!(default_background_pg_pool_size(6), 3);
+        assert_eq!(default_background_pg_pool_size(12), 6);
+        assert_eq!(default_background_pg_pool_size(16), 8);
+        assert_eq!(default_background_pg_pool_size(32), 8);
+        assert_eq!(default_background_pg_pool_size(64), 8);
+    }
 }

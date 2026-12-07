@@ -9,7 +9,7 @@ use axum::extract::{Json as ExtractJson, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
-use okapi_engine as gateway;
+use okapi_engine as engine;
 use okapi_kernel::policies::{ChannelProbeMode, ChannelProbePolicy};
 use okapi_worker::channel_probe::{RoundReport, probe_round};
 use serde_json::{Value, json};
@@ -55,7 +55,7 @@ async fn completions(State(mock): State<Mock>, ExtractJson(body): ExtractJson<Va
 }
 
 struct Env {
-    state: gateway::state::AppState,
+    state: engine::state::AppState,
     pg: PgPool,
     mock: Mock,
     base: String,
@@ -67,7 +67,7 @@ impl Env {
         okapi_store::test_support::assert_isolated();
         let database_url = std::env::var("DATABASE_URL").expect("需要 DATABASE_URL");
         let redis_url = std::env::var("OKAPI_REDIS_URL").expect("需要 OKAPI_REDIS_URL");
-        let state = gateway::build_state(&database_url, &redis_url, "probe-node", None, None)
+        let state = engine::build_state(&database_url, &redis_url, "probe-node", None, None)
             .await
             .unwrap();
         let mock = Mock {

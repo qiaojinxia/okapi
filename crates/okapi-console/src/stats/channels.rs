@@ -39,7 +39,14 @@ pub async fn channels(
     let limit = q.limit();
     let offset = q.offset();
 
-    let now_ts = chrono::Utc::now().timestamp();
+    let cached = super::super::stats_cache::prefer_cached(&headers, q.cached);
+    let raw_now = chrono::Utc::now().timestamp();
+    // 允许缓存时把起始时间按 60s 对齐（mv_channel_5min 本身就是 5 分钟桶），保证同分钟内稳定命中 stats_query_cache
+    let now_ts = if cached {
+        raw_now.div_euclid(60) * 60
+    } else {
+        raw_now
+    };
     let since = now_ts - i64::from(days) * 86_400;
     let hourly_start = (days == 1).then(|| {
         now_ts.div_euclid(SLOT_SECS) * SLOT_SECS
@@ -58,72 +65,22 @@ pub async fn channels(
          FROM mv_channel_5min WHERE ts5 >= fromUnixTimestamp({since}) \
          GROUP BY channel_id ORDER BY requests DESC, channel_id ASC LIMIT {limit} OFFSET {offset}"
     );
-    let rows = ch.query_json_each_row(&sql).await.map_err(AppError::from)?;
+    let rows = super::super::stats_cache::query(&state, &sql, &[], cached).await?;
     let summary = page_summary(ch, &rows, &format!(
         "SELECT uniqExact(channel_id) AS total_items FROM mv_channel_5min WHERE ts5 >= fromUnixTimestamp({since})"
     )).await?;
 
-    // 渠道名补齐（PG 点查；榜单 ≤100 行，与 leaderboard 同法）
     let ids: Vec<i64> = rows.iter().map(|r| ch_i64(r, "channel_id")).collect();
-    let named = sqlx::query!(
-        r#"SELECT id, name, provider FROM channels WHERE id = ANY($1)"#,
-        &ids
-    )
-    .fetch_all(&state.pg)
-    .await
-    .map_err(okapi_store::StoreError::from)?;
-    let meta: HashMap<i64, (String, String)> = named
-        .into_iter()
-        .map(|r| (r.id, (r.name, r.provider)))
-        .collect();
-
-    // 24h 视图附带每条渠道 48 个 30 分钟时段的请求与失败计数，一次批量聚合避免前端 N+1
-    let mut hourly_by_channel: HashMap<i64, HashMap<i64, (i64, i64)>> = HashMap::new();
-    if let Some(start_slot) = hourly_start
-        && !ids.is_empty()
-    {
-        let id_csv = ids
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join(",");
-        let hourly_sql = format!(
-            "SELECT channel_id, \
-                    intDiv(toUnixTimestamp(ts5), {SLOT_SECS}) * {SLOT_SECS} AS slot_ts, \
-                    countMerge(requests) AS requests, \
-                    sumMerge(errors) AS errors \
-             FROM mv_channel_5min \
-             WHERE channel_id IN ({id_csv}) AND ts5 >= fromUnixTimestamp({start_slot}) \
-             GROUP BY channel_id, slot_ts \
-             ORDER BY channel_id, slot_ts"
-        );
-        let hourly_rows = ch
-            .query_json_each_row(&hourly_sql)
-            .await
-            .map_err(AppError::from)?;
-        for hr in &hourly_rows {
-            let cid = ch_i64(hr, "channel_id");
-            let slot_ts = ch_i64(hr, "slot_ts");
-            let reqs = ch_i64(hr, "requests");
-            let errs = ch_i64(hr, "errors");
-            hourly_by_channel
-                .entry(cid)
-                .or_default()
-                .insert(slot_ts, (reqs, errs));
-        }
-    }
-
     let mut data: Vec<Value> = rows
         .iter()
         .map(|r| {
             let id = ch_i64(r, "channel_id");
             let requests = ch_i64(r, "requests");
             let errors = ch_i64(r, "errors");
-            let (name, provider) = meta.get(&id).cloned().unwrap_or_default();
-            let mut row = json!({
+            json!({
                 "channel_id": id,
-                "name": name,
-                "provider": provider,
+                "name": "",
+                "provider": "",
                 "requests": requests,
                 "errors": errors,
                 // 错误率与生成速度以基点/整数表达，避免前端拿到浮点再二次换算
@@ -136,25 +93,93 @@ pub async fn channels(
                 ),
                 "amount_micro": ch_i64(r, "amount_micro"),
                 "upstream_cost_micro": ch_i64(r, "upstream_cost_micro"),
-            });
-            if let (Some(start_hour), Some(obj)) = (hourly_start, row.as_object_mut()) {
+            })
+        })
+        .collect();
+
+    // PG 补名 + 24h 48 槽分段 + 质量分位（TTFT/延迟/吞吐三路并行）+ Token 来源四路并发拉齐，
+    // 把原来的 7 次串行往返压成 1 拍并发。
+    let names_fut = async {
+        if ids.is_empty() {
+            return Ok::<_, AppError>(HashMap::<i64, (String, String)>::new());
+        }
+        let named = sqlx::query!(
+            r#"SELECT id, name, provider FROM channels WHERE id = ANY($1)"#,
+            &ids
+        )
+        .fetch_all(&state.pg)
+        .await
+        .map_err(okapi_store::StoreError::from)?;
+        Ok(named
+            .into_iter()
+            .map(|r| (r.id, (r.name, r.provider)))
+            .collect())
+    };
+    let hourly_fut = async {
+        let mut hourly_by_channel: HashMap<i64, HashMap<i64, (i64, i64)>> = HashMap::new();
+        if let Some(start_slot) = hourly_start
+            && !ids.is_empty()
+        {
+            let id_csv = ids
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(",");
+            let hourly_sql = format!(
+                "SELECT channel_id, \
+                        intDiv(toUnixTimestamp(ts5), {SLOT_SECS}) * {SLOT_SECS} AS slot_ts, \
+                        countMerge(requests) AS requests, \
+                        sumMerge(errors) AS errors \
+                 FROM mv_channel_5min \
+                 WHERE channel_id IN ({id_csv}) AND ts5 >= fromUnixTimestamp({start_slot}) \
+                 GROUP BY channel_id, slot_ts \
+                 ORDER BY channel_id, slot_ts"
+            );
+            let hourly_rows =
+                super::super::stats_cache::query(&state, &hourly_sql, &[], cached).await?;
+            for hr in hourly_rows.iter() {
+                let cid = ch_i64(hr, "channel_id");
+                let slot_ts = ch_i64(hr, "slot_ts");
+                let reqs = ch_i64(hr, "requests");
+                let errs = ch_i64(hr, "errors");
+                hourly_by_channel
+                    .entry(cid)
+                    .or_default()
+                    .insert(slot_ts, (reqs, errs));
+            }
+        }
+        Ok::<_, AppError>(hourly_by_channel)
+    };
+    let sources_predicate = format!("ts5 >= fromUnixTimestamp({since})");
+    let (meta, hourly_by_channel, quality, sources) = tokio::try_join!(
+        names_fut,
+        hourly_fut,
+        super::super::ttft::fetch_all(ch, &data, super::super::ttft::Scope::Channel, since),
+        super::super::usage_sources::fetch(
+            ch,
+            "channel_id",
+            "mv_channel_5min",
+            &sources_predicate,
+            &data,
+        ),
+    )?;
+
+    for row in &mut data {
+        let id = ch_i64(row, "channel_id");
+        let (name, provider) = meta.get(&id).cloned().unwrap_or_default();
+        if let Some(obj) = row.as_object_mut() {
+            obj.insert("name".into(), json!(name));
+            obj.insert("provider".into(), json!(provider));
+            if let Some(start_hour) = hourly_start {
                 obj.insert(
                     "hourly".into(),
                     Value::Array(build_hourly_slots(start_hour, hourly_by_channel.get(&id))),
                 );
             }
-            row
-        })
-        .collect();
-    super::super::ttft::enrich(ch, &mut data, super::super::ttft::Scope::Channel, since).await?;
-    super::super::usage_sources::enrich(
-        ch,
-        "channel_id",
-        "mv_channel_5min",
-        &format!("ts5 >= fromUnixTimestamp({since})"),
-        &mut data,
-    )
-    .await?;
+        }
+    }
+    super::super::ttft::apply_all(&mut data, &quality);
+    super::super::usage_sources::apply(&mut data, &sources)?;
     let mut payload = json!({
         "days": days,
         "limit": limit,

@@ -59,7 +59,13 @@ pub struct ReconQuery {
     /// Users per page, not a cap on the complete reconciliation scan.
     #[serde(default = "default_limit")]
     pub limit: i64,
+    /// Opt-in short snapshot read (used by dashboard attention strip; default live scan).
+    #[serde(default)]
+    pub cached: bool,
 }
+
+/// 控制台侧写入对账快照的短 TTL（秒）：首页切页秒出，运维页及手动刷新始终实时扫描。
+const CONSOLE_RECON_SNAPSHOT_TTL_SECS: i64 = 120;
 
 pub(super) fn default_limit() -> i64 {
     1000
@@ -84,10 +90,9 @@ pub(super) const fn default_recon_limit() -> i64 {
 
 /// POST /admin/reconciliation/repair：按账本重建热余额与展示快照。
 ///
-/// 为什么需要：Redis 是唯一热账本且 `reserve.lua` 对缺键按余额 0 处理、不回源 PG，
-/// 所以「Redis 活着但数据没了」（没开持久化重启 / 切到空副本 / maxmemory 淘汰 /
-/// 手滑 FLUSHDB）会让全站付费请求静默拒服务，且**不会自愈**——对账任务此前只报不修，
-/// 全仓也没有第二个入口能把余额写回去，站长只能眼看着差额挂在页面上。
+/// 虽然 `AppState::reserve_for_key` 已对单用户缺键做了按账本自动回源重建，但热余额出现数值漂移、
+/// 字段损坏，或发生全站 Redis 重置 / 切空副本后需要一次性主动预热全部活跃用户时，仍需要该入口
+/// 执行全量或按用户定向修复。
 ///
 /// 权威源是 `billing_events` 求和，操作幂等；在途预扣保持不动（`avail + 在途 == 账本`）。
 pub async fn repair_reconciliation(
@@ -142,6 +147,8 @@ pub async fn repair_reconciliation(
         // 既没指定用户又没给 all：批量改余额不该是手滑的默认行为
         _ => return Err(AppError::bad_request().with_param("user_id_or_all")),
     };
+    // 修复后立即清掉对账快照，保证下一次首页待办看到最新结果
+    okapi_kernel::reconcile::clear_snapshot(state.sched.client()).await;
     audit(
         &state,
         &actor,
@@ -162,22 +169,40 @@ pub async fn reconciliation(
     Query(q): Query<ReconQuery>,
 ) -> Result<Json<Value>, AppError> {
     let _ = guard(&state, &headers, permissions::BILLING_READ).await?;
-    let drifts = okapi_kernel::reconcile::reconcile_balances(&state.pg, &state.ledger, q.limit)
-        .await
-        .map_err(|err| {
-            tracing::error!(error = %err, "对账查询失败");
-            AppError::internal()
-        })?;
-    // 带上用户名：漂移行只有 user_id 时，管理员还得去用户页反查一趟
+    let prefer_cached = super::super::stats_cache::prefer_cached(&headers, q.cached);
+    let drifts = if prefer_cached
+        && let Some(cached) =
+            okapi_kernel::reconcile::load_snapshot(state.sched.client()).await
+    {
+        cached
+    } else {
+        let live = okapi_kernel::reconcile::reconcile_balances(&state.pg, &state.ledger, q.limit)
+            .await
+            .map_err(|err| {
+                tracing::error!(error = %err, "对账查询失败");
+                AppError::internal()
+            })?;
+        okapi_kernel::reconcile::store_snapshot(
+            state.sched.client(),
+            &live,
+            CONSOLE_RECON_SNAPSHOT_TTL_SECS,
+        )
+        .await;
+        live
+    };
+    // 带上用户名：零漂移时直接跳过 PG 点查
     let ids: Vec<i64> = drifts.iter().map(|d| d.user_id).collect();
-    let names: std::collections::HashMap<i64, String> =
+    let names: std::collections::HashMap<i64, String> = if ids.is_empty() {
+        std::collections::HashMap::new()
+    } else {
         sqlx::query!(r#"SELECT id, username FROM users WHERE id = ANY($1)"#, &ids)
             .fetch_all(&state.pg)
             .await
             .map_err(okapi_store::StoreError::from)?
             .into_iter()
             .map(|r| (r.id, r.username))
-            .collect();
+            .collect()
+    };
     let data: Vec<Value> = drifts
         .iter()
         .map(|d| {

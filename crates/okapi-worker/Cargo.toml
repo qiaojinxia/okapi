@@ -6,6 +6,10 @@ license.workspace = true
 publish = false
 description = "Okapi 异步面：结算补写、统计落库、对账告警、到期与分区维护"
 
+[features]
+default = ["mimic-tls"]
+mimic-tls = ["okapi-engine/mimic-tls", "okapi-providers/mimic-tls"]
+
 [dependencies]
 okapi-kernel = { workspace = true }
 okapi-engine = { workspace = true }
