@@ -1,20 +1,23 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import dayjs from 'dayjs'
-import { ArrowRight, CalendarClock, Check, RefreshCw, Sparkles, Ticket } from 'lucide-react'
+import { ArrowRight, CalendarClock, Check, RefreshCw, Sparkles, Ticket, Wallet } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { useConfirm } from '@/components/ui/confirm'
 import { PageHeader } from '@/components/ui/page'
 import { Segmented } from '@/components/ui/segmented'
 import { TableSkeleton } from '@/components/ui/skeleton'
 import { EmptyState, ErrorState } from '@/components/ui/state'
 import { TBody, THead, Table, Td, Th, Tr } from '@/components/ui/table'
+import { toast } from '@/components/ui/toast'
 import { gotoPayment } from '@/features/topup/payment'
 import type { TopupResp } from '@/features/topup/payment'
+import { useMe } from '@/hooks/use-auth'
 import { apiFetch } from '@/lib/api'
 import { describeError } from '@/lib/i18n'
 import { formatMoney } from '@/lib/money'
@@ -27,7 +30,9 @@ export interface PublicPlan {
   quota_micro: number
   price_micro: number
   purchasable: boolean
-  period: 1 | 2 | 3
+  period: 1 | 2 | 3 | 4
+  window_hours: number | null
+  weekly_quota_micro: number | null
   duration_days: number
   group_code: string | null
   description: string | null
@@ -38,20 +43,38 @@ export interface SubscriptionView {
   id: number
   plan_code: string
   display_name: string
-  period: 1 | 2 | 3
+  period: 1 | 2 | 3 | 4
+  window_hours: number | null
   status: 1 | 2 | 3
   quota_micro: number
   remaining_micro: number
+  weekly_quota_micro: number | null
+  weekly_remaining_micro: number | null
   group_code: string | null
   granted_group: boolean
   starts_at: string
   expires_at: string
   window_start: string
   window_end: string
+  week_window_start: string | null
+  week_window_end: string | null
   /// 0 = 池当前不可用（滚窗前的短暂间隙）。
   pool_until_unix: number
   source: string
 }
+
+interface WalletCheckoutResp {
+  order_no: string
+  gateway: 'wallet'
+  paid: true
+  outcome: 'activated' | 'renewed'
+  plan_code: string
+  price_micro: number
+  balance_after_micro: number | null
+  pending: boolean
+}
+
+type CheckoutResp = TopupResp | WalletCheckoutResp
 
 /// 历史行（后端 store 结构直出，无 remaining）。
 interface SubscriptionHistory {
@@ -77,7 +100,9 @@ export function PortalPlansPage() {
   const { t, i18n } = useTranslation()
   const locale = i18n.language
   const queryClient = useQueryClient()
-  const [gateway, setGateway] = useState('epay')
+  const me = useMe()
+  const { confirm, dialog } = useConfirm()
+  const [gateway, setGateway] = useState<'wallet' | 'epay' | 'stripe'>('wallet')
   const [error, setError] = useState<string | null>(null)
 
   const plans = useQuery({
@@ -91,16 +116,26 @@ export function PortalPlansPage() {
     refetchInterval: 60_000,
   })
   const current = mine.data?.subscription ?? null
+  const walletBalanceMicro = me.data?.balance_micro ?? null
 
   const checkout = useMutation({
-    mutationFn: (plan_code: string) =>
-      apiFetch<TopupResp>('/api/me/subscriptions/checkout', {
+    mutationFn: ({ plan_code, gw }: { plan_code: string; gw: 'wallet' | 'epay' | 'stripe' }) =>
+      apiFetch<CheckoutResp>('/api/me/subscriptions/checkout', {
         method: 'POST',
-        body: { plan_code, gateway },
+        body: { plan_code, gateway: gw },
       }),
     onSuccess: (data) => {
       setError(null)
-      if (data.pay_url === null) {
+      if ('paid' in data && data.paid) {
+        toast.success(data.outcome === 'renewed' ? t('portal:subRenewed') : t('portal:subActivated'))
+        void Promise.all([
+          queryClient.invalidateQueries({ queryKey: qk.me }),
+          queryClient.invalidateQueries({ queryKey: qk.mySubscription }),
+          queryClient.invalidateQueries({ queryKey: qk.myLedger }),
+        ])
+        return
+      }
+      if (!('pay_url' in data) || data.pay_url === null) {
         setError(t('portal:topupNoUrl'))
         return
       }
@@ -109,20 +144,50 @@ export function PortalPlansPage() {
     onError: (err) => setError(describeError(err)),
   })
 
+  const startCheckout = (plan: PublicPlan) => {
+    if (gateway !== 'wallet') {
+      checkout.mutate({ plan_code: plan.plan_code, gw: gateway })
+      return
+    }
+    const isRenew = current?.plan_code === plan.plan_code
+    const balance = walletBalanceMicro ?? 0
+    const after = Math.max(0, balance - plan.price_micro)
+    confirm({
+      title: isRenew
+        ? t('portal:planWalletRenewTitle', { name: plan.display_name })
+        : t('portal:planWalletBuyTitle', { name: plan.display_name }),
+      description: t('portal:planWalletConfirmDesc', {
+        price: formatMoney(plan.price_micro, locale),
+        balance: formatMoney(balance, locale),
+        after: formatMoney(after, locale),
+      }),
+      confirmLabel: isRenew ? t('portal:planRenew') : t('portal:planBuy'),
+      onConfirm: () => checkout.mutate({ plan_code: plan.plan_code, gw: 'wallet' }),
+    })
+  }
+
   return (
     <div className="flex min-w-0 flex-col gap-5">
+      {dialog}
       <PageHeader
         title={t('portal:plansNav')}
         description={t('portal:plansDesc')}
         action={
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5">
+            {gateway === 'wallet' && walletBalanceMicro !== null && (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-muted/40 px-2.5 py-1 text-xs font-medium text-foreground tabular-nums">
+                <Wallet className="h-3.5 w-3.5 text-primary" />
+                {t('portal:planWalletBalance', { amount: formatMoney(walletBalanceMicro, locale) })}
+              </span>
+            )}
             <span className="text-xs font-medium text-muted-foreground">{t('portal:planPayWith')}</span>
             <Segmented
               size="field"
               ariaLabel={t('portal:planPayWith')}
               value={gateway}
-              onChange={setGateway}
+              onChange={(v) => setGateway(v as 'wallet' | 'epay' | 'stripe')}
               options={[
+                { value: 'wallet', label: t('portal:planPayWallet') },
                 { value: 'epay', label: 'epay' },
                 { value: 'stripe', label: 'Stripe' },
               ]}
@@ -151,8 +216,11 @@ export function PortalPlansPage() {
           <PlanCard
             plan={plans.data.data[0]}
             current={current}
-            busy={checkout.isPending && checkout.variables === plans.data.data[0].plan_code}
-            onBuy={() => checkout.mutate(plans.data.data[0].plan_code)}
+            gateway={gateway}
+            walletBalanceMicro={walletBalanceMicro}
+            busy={checkout.isPending && checkout.variables?.plan_code === plans.data.data[0].plan_code}
+            anyBusy={checkout.isPending}
+            onBuy={() => startCheckout(plans.data.data[0])}
             locale={locale}
           />
           <PlanGuideCard />
@@ -169,8 +237,11 @@ export function PortalPlansPage() {
               key={p.plan_code}
               plan={p}
               current={current}
-              busy={checkout.isPending && checkout.variables === p.plan_code}
-              onBuy={() => checkout.mutate(p.plan_code)}
+              gateway={gateway}
+              walletBalanceMicro={walletBalanceMicro}
+              busy={checkout.isPending && checkout.variables?.plan_code === p.plan_code}
+              anyBusy={checkout.isPending}
+              onBuy={() => startCheckout(p)}
               locale={locale}
             />
           ))}
@@ -255,9 +326,33 @@ function CurrentSubscription({
               <Badge variant="info">{t('portal:planWithGroup', { group: sub.group_code })}</Badge>
             )}
           </div>
-          <QuotaBar remaining={sub.remaining_micro} quota={sub.quota_micro} locale={locale} />
+          <div className={cn('grid gap-4', sub.weekly_quota_micro != null && 'md:grid-cols-2')}>
+            <QuotaBar
+              label={
+                sub.period === 4
+                  ? t('portal:subWindowRemainingHours', { hours: sub.window_hours ?? 5 })
+                  : t('portal:subRemaining')
+              }
+              remaining={sub.remaining_micro}
+              quota={sub.quota_micro}
+              footer={t('portal:subResetsAt', { at: fmt(sub.window_end) })}
+              locale={locale}
+            />
+            {sub.weekly_quota_micro != null && (
+              <QuotaBar
+                label={t('portal:subWeeklyRemaining')}
+                remaining={sub.weekly_remaining_micro ?? 0}
+                quota={sub.weekly_quota_micro}
+                footer={
+                  sub.week_window_end
+                    ? t('portal:subWeeklyResetsAt', { at: fmt(sub.week_window_end) })
+                    : undefined
+                }
+                locale={locale}
+              />
+            )}
+          </div>
           <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-muted-foreground">
-            <span>{t('portal:subResetsAt', { at: fmt(sub.window_end) })}</span>
             <span>{t('portal:subExpiresAt', { at: fmt(sub.expires_at) })}</span>
             {sub.pool_until_unix === 0 && <span className="text-warning">{t('portal:subPoolGap')}</span>}
           </div>
@@ -302,22 +397,34 @@ function CurrentSubscription({
 }
 
 /// 本窗剩余进度条：越界为负已由后端钳 0。
-function QuotaBar({ remaining, quota, locale }: { remaining: number; quota: number; locale: string }) {
-  const { t } = useTranslation()
+function QuotaBar({
+  label,
+  remaining,
+  quota,
+  footer,
+  locale,
+}: {
+  label: string
+  remaining: number
+  quota: number
+  footer?: string
+  locale: string
+}) {
   const pct = quota > 0 ? Math.min(100, Math.max(0, (remaining / quota) * 100)) : 0
   const tone = pct <= 10 ? 'bg-destructive' : pct <= 30 ? 'bg-warning' : 'bg-primary'
   return (
     <div className="flex flex-col gap-1.5">
-      <div className="flex items-baseline justify-between">
-        <span className="text-xs text-muted-foreground">{t('portal:subRemaining')}</span>
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="text-xs text-muted-foreground">{label}</span>
         <span className="text-sm font-semibold tabular-nums">
           {formatMoney(remaining, locale)}
           <span className="text-xs font-normal text-muted-foreground"> / {formatMoney(quota, locale)}</span>
         </span>
       </div>
-      <div className="h-2 w-full overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100}>
+      <div className="h-2 w-full overflow-hidden rounded-full bg-muted" role="progressbar" aria-label={label} aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100}>
         <div className={cn('h-full rounded-full transition-[width]', tone)} style={{ width: `${pct}%` }} />
       </div>
+      {footer && <span className="text-xs text-muted-foreground">{footer}</span>}
     </div>
   )
 }
@@ -325,19 +432,37 @@ function QuotaBar({ remaining, quota, locale }: { remaining: number; quota: numb
 function PlanCard({
   plan,
   current,
+  gateway,
+  walletBalanceMicro,
   busy,
+  anyBusy,
   onBuy,
   locale,
 }: {
   plan: PublicPlan
   current: SubscriptionView | null
+  gateway: 'wallet' | 'epay' | 'stripe'
+  walletBalanceMicro: number | null
   busy: boolean
+  anyBusy: boolean
   onBuy: () => void
   locale: string
 }) {
   const { t } = useTranslation()
   const isCurrent = current?.plan_code === plan.plan_code
   const blocked = current !== null && !isCurrent
+  const walletShortfall =
+    plan.purchasable && gateway === 'wallet' && walletBalanceMicro !== null && walletBalanceMicro < plan.price_micro
+      ? plan.price_micro - walletBalanceMicro
+      : 0
+  const periodTitle =
+    plan.period === 4
+      ? t('portal:planPerPeriod_4', {
+          amount: formatMoney(plan.quota_micro, locale),
+          hours: plan.window_hours ?? 5,
+        })
+      : t(`portal:planPerPeriod_${plan.period}`, { amount: formatMoney(plan.quota_micro, locale) })
+
   return (
     <Card className={cn('flex flex-col', isCurrent && 'border-primary/50 ring-1 ring-primary/20')}>
       <CardHeader>
@@ -354,15 +479,22 @@ function PlanCard({
       </CardHeader>
       <CardContent className="flex flex-1 flex-col gap-4 pt-0">
         <div className="flex flex-col">
-          <span className="text-2xl font-semibold tabular-nums">
-            {t(`portal:planPerPeriod_${plan.period}`, { amount: formatMoney(plan.quota_micro, locale) })}
-          </span>
+          <span className="text-2xl font-semibold tabular-nums">{periodTitle}</span>
           <span className="text-xs text-muted-foreground">{t('portal:planValidFor', { days: plan.duration_days })}</span>
         </div>
-        {plan.group_code !== null && (
-          <Badge variant="info" className="self-start">
-            {t('portal:planWithGroup', { group: plan.group_code })}
-          </Badge>
+        {(plan.weekly_quota_micro != null || plan.group_code !== null) && (
+          <div className="flex flex-wrap gap-1.5">
+            {plan.weekly_quota_micro != null && (
+              <Badge variant="muted">
+                {t('portal:planWeeklyCap', { amount: formatMoney(plan.weekly_quota_micro, locale) })}
+              </Badge>
+            )}
+            {plan.group_code !== null && (
+              <Badge variant="info">
+                {t('portal:planWithGroup', { group: plan.group_code })}
+              </Badge>
+            )}
+          </div>
         )}
         {plan.description !== null && plan.description !== '' && (
           <p className="text-sm text-muted-foreground">{plan.description}</p>
@@ -381,8 +513,14 @@ function PlanCard({
               size="sm"
               variant={isCurrent ? 'outline' : 'default'}
               loading={busy}
-              disabled={blocked}
-              title={blocked ? t('portal:planOtherActive') : undefined}
+              disabled={blocked || walletShortfall > 0 || anyBusy}
+              title={
+                blocked
+                  ? t('portal:planOtherActive')
+                  : walletShortfall > 0
+                    ? t('portal:planWalletInsufficient', { amount: formatMoney(walletShortfall, locale) })
+                    : undefined
+              }
               onClick={onBuy}
             >
               {isCurrent ? t('portal:planRenew') : t('portal:planBuy')}
@@ -397,6 +535,14 @@ function PlanCard({
         </div>
         {blocked && plan.purchasable && (
           <p className="text-xs text-muted-foreground">{t('portal:planOtherActive')}</p>
+        )}
+        {!blocked && walletShortfall > 0 && (
+          <p className="text-xs text-muted-foreground">
+            {t('portal:planWalletInsufficient', { amount: formatMoney(walletShortfall, locale) })}{' '}
+            <Link to="/portal/topup" className="text-primary hover:underline">
+              {t('portal:planWalletTopupLink')}
+            </Link>
+          </p>
         )}
       </CardContent>
     </Card>

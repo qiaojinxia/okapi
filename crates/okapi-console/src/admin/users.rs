@@ -214,6 +214,17 @@ pub struct UserUsageQuery {
 /// CH mv_key_model_day 用户前缀）与上次动过什么账（PG billing_events，含 actor——
 /// 这是管理面，谁调的账要看得见，与门户端点隐去管理员 id 相反）。
 /// CH 未启用时用量部分为空数组而非整体 501：余额变动史不依赖 CH，不该被连坐。
+#[derive(sqlx::FromRow)]
+struct UserLedgerEvent {
+    event_id: i64,
+    event_type: String,
+    delta_micro: i64,
+    balance_after_micro: Option<i64>,
+    payload: Option<Value>,
+    actor: String,
+    created_at: chrono::DateTime<chrono::Utc>,
+}
+
 pub async fn user_usage(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -270,15 +281,15 @@ pub async fn user_usage(
             .collect();
     }
 
-    let events = sqlx::query!(
-        r#"SELECT event_id, event_type, delta_micro, balance_after_micro, payload, actor, created_at
-           FROM billing_events
-           WHERE user_id = $1
-             AND event_type IN ('recharge', 'adjust', 'refund', 'expire')
-             AND delta_micro <> 0
-           ORDER BY event_id DESC LIMIT 10"#,
-        user_id
+    let events: Vec<UserLedgerEvent> = sqlx::query_as(
+        "SELECT event_id, event_type, delta_micro, balance_after_micro, payload, actor, created_at
+         FROM billing_events
+         WHERE user_id = $1
+           AND event_type IN ('recharge', 'adjust', 'refund', 'expire', 'sub_purchase', 'checkin')
+           AND delta_micro <> 0
+         ORDER BY event_id DESC LIMIT 10",
     )
+    .bind(user_id)
     .fetch_all(&state.pg)
     .await
     .map_err(okapi_store::StoreError::from)?;

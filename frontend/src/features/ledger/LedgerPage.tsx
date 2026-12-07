@@ -47,12 +47,21 @@ export function LedgerPage() {
 
 interface LedgerRow {
   event_id: number
-  event_type: 'recharge' | 'adjust' | 'refund' | 'expire' | 'sub_grant' | 'sub_reset' | 'sub_expire'
+  event_type:
+    | 'recharge'
+    | 'adjust'
+    | 'refund'
+    | 'expire'
+    | 'sub_grant'
+    | 'sub_reset'
+    | 'sub_expire'
+    | 'sub_purchase'
+    | 'checkin'
   delta_micro: number
   balance_after_micro: number | null
   /// 0 钱包 1 订阅池（§11.28）：订阅事件的"事后余额"是池余额而非钱包。
   pool: 0 | 1
-  source: 'payment' | 'redeem' | 'aff' | 'admin' | 'expiry' | 'migration' | 'system'
+  source: 'payment' | 'redeem' | 'aff' | 'admin' | 'expiry' | 'migration' | 'system' | 'wallet' | 'checkin'
   tags: string[]
   request_id: string | null
   created_at: string

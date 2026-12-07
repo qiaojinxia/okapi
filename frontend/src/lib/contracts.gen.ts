@@ -36,6 +36,7 @@ export const ERROR_CODES = {
   MARGIN_BLOCKED: 'margin_blocked',
   OVERLOADED: 'overloaded',
   AUTH_BACKEND_UNAVAILABLE: 'auth_backend_unavailable',
+  CONTENT_POLICY_VIOLATION: 'content_policy_violation',
 } as const
 
 export type ErrorCode = (typeof ERROR_CODES)[keyof typeof ERROR_CODES]

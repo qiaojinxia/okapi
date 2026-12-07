@@ -739,3 +739,130 @@ mod tests {
         }
     }
 }
+
+/// `settings.checkin_policy`：每日签到奖励策略（缺省关闭，纯整数 micro-USD）。
+pub const CHECKIN_POLICY_SETTING: &str = "checkin_policy";
+
+const MAX_CHECKIN_REWARD_MICRO: i64 = 100_000_000; // $100
+const MAX_CHECKIN_BONUS_MICRO: i64 = 50_000_000; // $50
+const CHECKIN_CENT_STEP_MICRO: i64 = 10_000; // $0.01
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct CheckinPolicy {
+    pub enabled: bool,
+    /// 基础奖励下限（micro-USD，≥ 1）。
+    pub min_reward_micro: i64,
+    /// 基础奖励上限（micro-USD，≥ min_reward_micro；相等表示固定奖励）。
+    pub max_reward_micro: i64,
+    /// 连续签到递增奖励（第 k 天额外加 `(min(k, max_streak_days) - 1) * streak_bonus_micro`；0 = 不递增）。
+    pub streak_bonus_micro: i64,
+    /// 连签奖励封顶天数（1..=365）。
+    pub max_streak_days: u16,
+}
+
+impl Default for CheckinPolicy {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            min_reward_micro: 100_000, // $0.10
+            max_reward_micro: 500_000, // $0.50
+            streak_bonus_micro: 0,
+            max_streak_days: 7,
+        }
+    }
+}
+
+impl CheckinPolicy {
+    /// 形状与取值域校验（设置写入与门户读取共用）。
+    #[must_use]
+    pub fn parse(value: &Value) -> Option<Self> {
+        let policy = if value.is_null() {
+            Self::default()
+        } else {
+            serde_json::from_value::<Self>(value.clone()).ok()?
+        };
+        let min_ok = (1..=MAX_CHECKIN_REWARD_MICRO).contains(&policy.min_reward_micro);
+        let max_ok = (policy.min_reward_micro..=MAX_CHECKIN_REWARD_MICRO)
+            .contains(&policy.max_reward_micro);
+        let bonus_ok = (0..=MAX_CHECKIN_BONUS_MICRO).contains(&policy.streak_bonus_micro);
+        let streak_ok = (1..=365).contains(&policy.max_streak_days);
+        if !(min_ok && max_ok && bonus_ok && streak_ok) {
+            return None;
+        }
+        let max_possible =
+            policy.compute_reward(policy.max_reward_micro, i32::from(policy.max_streak_days));
+        let total_ok = max_possible.2 <= okapi_ledger::holds::MAXIMUM_MICROS;
+        total_ok.then_some(policy)
+    }
+
+    /// 按给定的 64 位随机数抽取基础奖励（整数定点；若上下限均对齐 $0.01，则按美分步进抽取，数字更整洁）。
+    #[must_use]
+    pub fn pick_base_reward(&self, random_u64: u64) -> i64 {
+        let min = self.min_reward_micro;
+        let max = self.max_reward_micro.max(min);
+        if min == max {
+            return min;
+        }
+        let span = max - min;
+        let step = if span >= CHECKIN_CENT_STEP_MICRO
+            && min % CHECKIN_CENT_STEP_MICRO == 0
+            && max % CHECKIN_CENT_STEP_MICRO == 0
+        {
+            CHECKIN_CENT_STEP_MICRO
+        } else {
+            1
+        };
+        let buckets = u64::try_from(span / step).unwrap_or(0).saturating_add(1);
+        let offset = i64::try_from(random_u64 % buckets).unwrap_or(0);
+        min.saturating_add(offset.saturating_mul(step)).min(max)
+    }
+
+    /// 计算 `(基础奖励, 连签附加奖励, 合计奖励)`（micro-USD）。
+    #[must_use]
+    pub fn compute_reward(&self, base_micro: i64, streak_days: i32) -> (i64, i64, i64) {
+        let cap = i32::from(self.max_streak_days).max(1);
+        let effective_day = streak_days.clamp(1, cap);
+        let bonus_steps = i64::from(effective_day - 1);
+        let bonus = self.streak_bonus_micro.saturating_mul(bonus_steps);
+        let total = base_micro.saturating_add(bonus);
+        (base_micro, bonus, total)
+    }
+}
+
+#[cfg(test)]
+mod checkin_policy_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn checkin_policy_validates_bounds_and_computes_streaks() {
+        let p = CheckinPolicy::parse(&json!({
+            "enabled": true,
+            "min_reward_micro": 100_000,
+            "max_reward_micro": 300_000,
+            "streak_bonus_micro": 50_000,
+            "max_streak_days": 5,
+        }))
+        .expect("valid policy");
+
+        for r in 0..32u64 {
+            let picked = p.pick_base_reward(r);
+            assert!((100_000..=300_000).contains(&picked));
+            assert_eq!(picked % 10_000, 0);
+        }
+        assert_eq!(p.compute_reward(100_000, 1), (100_000, 0, 100_000));
+        assert_eq!(p.compute_reward(100_000, 3), (100_000, 100_000, 200_000));
+        assert_eq!(p.compute_reward(100_000, 10), (100_000, 200_000, 300_000));
+
+        for bad in [
+            json!({"min_reward_micro": 0}),
+            json!({"min_reward_micro": 500_000, "max_reward_micro": 100_000}),
+            json!({"streak_bonus_micro": -1}),
+            json!({"max_streak_days": 0}),
+            json!({"unknown_field": true}),
+        ] {
+            assert!(CheckinPolicy::parse(&bad).is_none(), "should reject {bad}");
+        }
+    }
+}

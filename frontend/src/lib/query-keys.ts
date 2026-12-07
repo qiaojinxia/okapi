@@ -174,6 +174,7 @@ export const qk = {
   logsStat: (filter: string) => [...logs, 'stat', filter] as const,
   myLedger: ['me', 'ledger'] as const,
   myOrders: ['me', 'orders'] as const,
+  myCheckin: ['me', 'checkin'] as const,
   /// 门户在售订阅套餐 + 我的订阅（§11.28）。
   publicPlans: ['plans'] as const,
   mySubscription: ['me', 'subscription'] as const,

@@ -1,7 +1,9 @@
 import { getRouteApi } from '@tanstack/react-router'
-import { Bell, Bot, Clock, Coins, Globe, Mail, Megaphone, ShieldCheck, SlidersHorizontal, UserPlus } from 'lucide-react'
+import { Bell, Bot, Clock, Coins, Globe, Mail, Megaphone, ShieldAlert, ShieldCheck, SlidersHorizontal, UserPlus } from 'lucide-react'
 import { useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
+import { CheckinCard } from '@/features/settings/CheckinCard'
+import { ContentFilterCard } from '@/features/settings/ContentFilterCard'
 import { DisplayCard } from '@/features/settings/DisplayCard'
 import { EgressSettings } from '@/features/settings/EgressSettings'
 import { NoticeCard } from '@/features/settings/NoticeCard'
@@ -47,6 +49,7 @@ export function SettingsPage() {
     { id: 'notify', label: t('admin:notify'), icon: Bell },
     { id: 'smtp', label: t('admin:smtpTitle'), icon: Mail },
     { id: 'privacy', label: t('admin:privacyTitle'), icon: ShieldCheck },
+    { id: 'compliance', label: t('admin:contentFilterTab'), icon: ShieldAlert },
     { id: 'timezone', label: t('analytics:tzTab'), icon: Clock },
     { id: 'display', label: t('admin:displayTab'), icon: Coins },
     { id: 'ai', label: t('admin:mcpTitle'), icon: Bot },
@@ -54,11 +57,17 @@ export function SettingsPage() {
     { id: 'values', label: t('admin:settingAdvanced'), icon: SlidersHorizontal },
   ]
   const panels = {
-    registration: <RegistrationCard />,
+    registration: (
+      <div className="flex flex-col gap-4">
+        <RegistrationCard />
+        <CheckinCard />
+      </div>
+    ),
     notice: <NoticeCard />,
     notify: <NotifyCard />,
     smtp: <SmtpCard />,
     privacy: <PrivacyCard />,
+    compliance: <ContentFilterCard />,
     timezone: <TimezoneCard />,
     display: <DisplayCard />,
     ai: <McpSettings />,

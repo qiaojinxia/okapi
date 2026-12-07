@@ -197,6 +197,21 @@ async fn handle(
         calc,
         estimated_tokens,
     } = prepare(state, key, &input).await?;
+    if task.is_none() {
+        crate::content_filter::enforce_text(
+            state,
+            headers,
+            key,
+            request_id,
+            endpoint,
+            &canonical,
+            |max_bytes| {
+                let prompt = input.prompt_text();
+                okapi_kernel::content_filter::extract_plain_text(&[prompt.as_str()], max_bytes)
+            },
+        )
+        .await?;
+    }
     let now = chrono::Utc::now();
     super::auth::check_member_limit(state, key).await?;
     super::admission::check_group_and_model_rates(state, key, &canonical).await?;

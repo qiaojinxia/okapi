@@ -154,6 +154,19 @@ async fn submit(state: &AppState, req: Request, id: Uuid) -> Result<Batch, AppEr
         .await
         .map_err(|_| AppError::internal())?;
     let prepared = super::prepare_model(state, &key, &input.model, units).await?;
+    crate::content_filter::enforce_text(
+        state,
+        &headers,
+        &key,
+        id,
+        "/v1/images/batches",
+        &prepared.canonical,
+        |max_bytes| {
+            let prompts: Vec<&str> = input.items.iter().map(|i| i.prompt.as_str()).collect();
+            okapi_kernel::content_filter::extract_plain_text(&prompts, max_bytes)
+        },
+    )
+    .await?;
     crate::auth::check_member_limit(state, &key).await?;
     let candidates = okapi_store::channels::candidates_for_model(
         &state.pg,

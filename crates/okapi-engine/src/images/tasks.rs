@@ -114,7 +114,25 @@ async fn submit(state: AppState, req: Request, edit: bool) -> Response {
         let input = super::request::read(req, &state, edit).await?;
         input.require_nonstream()?;
         // Validate access/pricing now; execution rechecks current permissions and prices.
-        super::prepare(&state, &key, &input).await?;
+        let prepared = super::prepare(&state, &key, &input).await?;
+        let endpoint = if edit {
+            "/v1/images/edits/async"
+        } else {
+            "/v1/images/generations/async"
+        };
+        crate::content_filter::enforce_text(
+            &state,
+            &headers,
+            &key,
+            request_id,
+            endpoint,
+            &prepared.canonical,
+            |max_bytes| {
+                let prompt = input.prompt_text();
+                okapi_kernel::content_filter::extract_plain_text(&[prompt.as_str()], max_bytes)
+            },
+        )
+        .await?;
         let payload = input.encode()?;
         if payload.len() > store::MAX_PAYLOAD_BYTES {
             return Err(

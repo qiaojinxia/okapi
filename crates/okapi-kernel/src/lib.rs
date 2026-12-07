@@ -8,6 +8,7 @@
 pub mod auth;
 pub mod clients;
 pub mod config;
+pub mod content_filter;
 pub mod error;
 pub mod extract;
 pub mod inflight;

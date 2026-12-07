@@ -95,6 +95,7 @@ pub async fn embeddings(
         started,
         &probe.model,
         "/embeddings",
+        &[&probe.input],
         || estimate_input_tokens(&probe.model, &[&probe.input]),
     )
     .await
@@ -120,6 +121,7 @@ pub async fn rerank(State(state): State<AppState>, headers: HeaderMap, body: Byt
         started,
         &probe.model,
         "/rerank",
+        &[&query, &probe.documents],
         || estimate_input_tokens(&probe.model, &[&query, &probe.documents]),
     )
     .await
@@ -139,6 +141,7 @@ async fn handle(
     started: Instant,
     requested_model: &str,
     upstream_path: &str,
+    filter_inputs: &[&serde_json::Value],
     estimate: impl FnOnce() -> u32,
 ) -> Result<Response, AppError> {
     let key = super::auth::authenticate_data_plane(state, headers).await?;
@@ -156,6 +159,17 @@ async fn handle(
             codes::MODEL_NOT_ALLOWED,
         ));
     }
+    let endpoint = format!("/v1{upstream_path}");
+    okapi_engine::content_filter::enforce_text(
+        state,
+        headers,
+        &key,
+        request_id,
+        &endpoint,
+        &canonical,
+        |max_bytes| okapi_kernel::content_filter::extract_json_values_text(filter_inputs, max_bytes),
+    )
+    .await?;
 
     let book = state.pricebook.load();
     let rules_in = super::rule_inputs::collect(state, &book, key.user_id).await;

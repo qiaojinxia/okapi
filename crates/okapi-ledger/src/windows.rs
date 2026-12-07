@@ -10,22 +10,45 @@ pub(crate) struct Window {
     pub until: i64,
 }
 
+type WindowRow = (
+    i64,
+    DateTime<Utc>,
+    Option<DateTime<Utc>>,
+    Option<DateTime<Utc>>,
+);
+
 pub(crate) async fn current(
     connection: &mut PgConnection,
     user_id: i64,
 ) -> Result<Option<Window>, LedgerError> {
-    let row = sqlx::query!(
-        "SELECT id,window_start,LEAST(window_end,expires_at) AS until_at FROM user_subscriptions WHERE user_id=$1 AND status=1 ORDER BY id DESC LIMIT 1",
-        user_id
-    ).fetch_optional(connection).await?;
-    Ok(row.map(|r| Window {
-        token: format!("{}:{}", r.id, r.window_start.timestamp_micros()),
-        until: if r.window_start <= Utc::now() {
-            r.until_at
-                .map_or(0, |until: DateTime<Utc>| until.timestamp())
-        } else {
-            0
-        },
+    let row: Option<WindowRow> = sqlx::query_as(
+            "SELECT id, window_start, week_window_start,
+                    LEAST(window_end, COALESCE(week_window_end, expires_at), expires_at) AS until_at
+             FROM user_subscriptions
+             WHERE user_id = $1 AND status = 1
+             ORDER BY id DESC
+             LIMIT 1",
+        )
+        .bind(user_id)
+        .fetch_optional(connection)
+        .await?;
+    Ok(row.map(|(id, window_start, week_window_start, until_at)| {
+        let token = match week_window_start {
+            Some(wws) => format!(
+                "{id}:{}:{}",
+                window_start.timestamp_micros(),
+                wws.timestamp_micros()
+            ),
+            None => format!("{id}:{}", window_start.timestamp_micros()),
+        };
+        Window {
+            token,
+            until: if window_start <= Utc::now() {
+                until_at.map_or(0, |until| until.timestamp())
+            } else {
+                0
+            },
+        }
     }))
 }
 

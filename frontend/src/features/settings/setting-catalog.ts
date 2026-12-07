@@ -8,10 +8,10 @@ export interface SettingRow {
 }
 
 /// 系统设置页的页签，顺序即显示顺序（高级设置固定在最后）；也是 `/admin/settings?tab=` 的合法值。
-export const SETTINGS_TABS = ['registration', 'notice', 'notify', 'smtp', 'privacy', 'timezone', 'display', 'ai', 'egress', 'values'] as const
+export const SETTINGS_TABS = ['registration', 'notice', 'notify', 'smtp', 'privacy', 'compliance', 'timezone', 'display', 'ai', 'egress', 'values'] as const
 export type SettingsTab = (typeof SETTINGS_TABS)[number]
 /// 有专用表单的页签：高级设置里对应的键给「前往设置」而不是通用编辑器。
-export type SettingsSection = 'registration' | 'notice' | 'notify' | 'smtp' | 'privacy' | 'timezone' | 'display' | 'egress'
+export type SettingsSection = 'registration' | 'notice' | 'notify' | 'smtp' | 'privacy' | 'compliance' | 'timezone' | 'display' | 'egress'
 export type SettingEditor = 'auto' | 'number' | 'price' | 'percent' | 'epay' | 'stripe' | 'limits' | 'ssrf' | 'oauth' | 'oauth_refresh'
 export type SettingGroup = 'payment' | 'identity' | 'traffic' | 'security' | 'other'
 
@@ -34,6 +34,7 @@ export interface SettingMeta {
 const CATALOG: Record<string, SettingMeta> = {
   pricing_base_per_1m_micro: { label: 'admin:pricingBase', description: 'admin:pricingBaseDesc', group: 'payment', editor: 'price' },
   aff_percent_bp: { label: 'admin:settingReferral', description: 'admin:settingReferralDesc', group: 'payment', editor: 'percent' },
+  checkin_policy: { label: 'admin:checkinTitle', description: 'admin:checkinDesc', group: 'payment', editor: 'auto', section: 'registration' },
   payment_epay: { label: 'admin:settingEpay', description: 'admin:settingEpayDesc', group: 'payment', editor: 'epay' },
   payment_stripe: { label: 'admin:settingStripe', description: 'admin:settingStripeDesc', group: 'payment', editor: 'stripe' },
   oauth_providers: { label: 'admin:settingOAuth', description: 'admin:settingOAuthDesc', group: 'identity', editor: 'oauth' },
@@ -57,6 +58,7 @@ const CATALOG: Record<string, SettingMeta> = {
   ssrf_policy: { label: 'admin:settingAccess', description: 'admin:settingAccessDesc', group: 'security', editor: 'ssrf' },
   record_ip_log: { label: 'admin:recordIpLog', description: 'admin:recordIpLogHint', group: 'security', editor: 'auto', section: 'privacy' },
   conversation_archive: { label: 'admin:archiveTitle', description: 'admin:archiveDesc', group: 'security', editor: 'auto', section: 'privacy' },
+  content_filter: { label: 'admin:contentFilterTitle', description: 'admin:contentFilterDesc', group: 'security', editor: 'auto', section: 'compliance' },
   reporting_timezone: { label: 'analytics:tzTitle', description: 'analytics:tzDesc', group: 'other', editor: 'auto', section: 'timezone' },
   money_decimal_places: { label: 'admin:moneyDecimalsTitle', description: 'admin:moneyDecimalsDesc', group: 'other', editor: 'number', section: 'display' },
 }

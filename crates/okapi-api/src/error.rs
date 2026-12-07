@@ -63,6 +63,8 @@ pub mod codes {
     pub const OVERLOADED: &str = "overloaded";
     /// 登录 key 要核对所属登录会话，但会话存储（Redis）暂不可达：服务端故障，不是凭证无效，稍后重试。
     pub const AUTH_BACKEND_UNAVAILABLE: &str = "auth_backend_unavailable";
+    /// 入站请求文本命中站点内容合规 / 敏感词策略，在转发上游前被拦截（param = `keyword` | `regex`）。
+    pub const CONTENT_POLICY_VIOLATION: &str = "content_policy_violation";
 
     /// 需要网页登录会话的操作缺少/失效会话时返回的错误码（不代表 Bearer API Key 失效）。
     pub const SESSION_AUTH: &[&str] = &[SESSION_REQUIRED, SESSION_EXPIRED];
@@ -107,6 +109,7 @@ pub mod codes {
         ("MARGIN_BLOCKED", MARGIN_BLOCKED),
         ("OVERLOADED", OVERLOADED),
         ("AUTH_BACKEND_UNAVAILABLE", AUTH_BACKEND_UNAVAILABLE),
+        ("CONTENT_POLICY_VIOLATION", CONTENT_POLICY_VIOLATION),
     ];
 
     /// 全部稳定错误码列表（与 `NAMED` 一一对应）。
@@ -146,6 +149,7 @@ pub mod codes {
         MARGIN_BLOCKED,
         OVERLOADED,
         AUTH_BACKEND_UNAVAILABLE,
+        CONTENT_POLICY_VIOLATION,
     ];
 }
 

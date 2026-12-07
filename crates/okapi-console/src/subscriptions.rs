@@ -83,22 +83,35 @@ pub async fn view(state: &AppState, sub: &Subscription) -> Result<Value, AppErro
         let (remaining, until) = state.ledger.sub_balance(sub.user_id).await?;
         (Some(remaining.as_micros().max(0)), Some(until))
     };
+    let weekly_remaining = match (sub.weekly_quota_micro, sub.week_window_start) {
+        (Some(_), _) if sub.status != 1 => Some(0),
+        (Some(weekly_cap), Some(week_start)) => {
+            let spent = store::pool_spent_since(&state.pg, sub.user_id, week_start).await?;
+            Some(weekly_cap.saturating_sub(spent).max(0))
+        }
+        _ => None,
+    };
     Ok(json!({
         "id": sub.id,
         "plan_code": sub.plan_code,
         "display_name": sub.display_name,
         "period": sub.period,
+        "window_hours": sub.window_hours,
         "status": sub.status,
         "quota_micro": sub.quota_micro,
         // 池允许单笔越界为负；对用户展示钳到 0
         "remaining_micro": remaining,
-        "pending":pending,
+        "weekly_quota_micro": sub.weekly_quota_micro,
+        "weekly_remaining_micro": weekly_remaining,
+        "pending": pending,
         "group_code": sub.group_code,
         "granted_group": sub.granted_group,
         "starts_at": sub.starts_at,
         "expires_at": sub.expires_at,
         "window_start": sub.window_start,
         "window_end": sub.window_end,
+        "week_window_start": sub.week_window_start,
+        "week_window_end": sub.week_window_end,
         // Redis 侧可用截止 unix 秒（0 = 池当前不可用：worker 滚窗前的最多 60s 间隙）
         "pool_until_unix": until,
         "source": sub.source,
@@ -108,7 +121,9 @@ pub async fn view(state: &AppState, sub: &Subscription) -> Result<Value, AppErro
 fn purchasable(p: &SubPlan) -> bool {
     (1..=okapi_ledger::holds::MAXIMUM_MICROS).contains(&p.price_micro)
         && (1..=okapi_ledger::holds::MAXIMUM_MICROS).contains(&p.quota_micro)
-        && (1..=3).contains(&p.period)
+        && store::Period::from_parts(p.period, p.window_hours).is_some()
+        && p.weekly_quota_micro
+            .is_none_or(|w| (1..=okapi_ledger::holds::MAXIMUM_MICROS).contains(&w) && p.period != 2)
         && store::expiry_after(chrono::Utc::now(), p.duration_days).is_ok()
 }
 
@@ -117,9 +132,11 @@ fn plan_view(p: &SubPlan) -> Value {
         "plan_code": p.plan_code,
         "display_name": p.display_name,
         "quota_micro": p.quota_micro,
+        "weekly_quota_micro": p.weekly_quota_micro,
         "price_micro": p.price_micro,
         "purchasable": purchasable(p),
         "period": p.period,
+        "window_hours": p.window_hours,
         "duration_days": p.duration_days,
         "group_code": p.group_code,
         "description": p.description,
@@ -191,11 +208,11 @@ pub async fn mine(
 #[derive(Deserialize)]
 pub struct CheckoutReq {
     pub plan_code: String,
-    /// epay | stripe
+    /// wallet | epay | stripe
     pub gateway: String,
 }
 
-/// POST /api/me/subscriptions/checkout：建订阅购买单（与 `/api/me/topup` 同响应形状）。
+/// POST /api/me/subscriptions/checkout：建订阅购买单（`epay`/`stripe` 跳外部支付；`wallet` 原子扣余额立即生效）。
 ///
 /// 激活期内买别的套餐直接 409（不让用户付了钱再被拒）；同套餐 = 续期，允许。
 pub async fn checkout(
@@ -214,10 +231,7 @@ pub async fn checkout(
     }
     let active = store::active_for_user(&state.pg, key.user_id).await?;
     if let Some(active) = &active
-        && (active.plan_id != plan.id
-            || active.quota_micro != plan.quota_micro
-            || active.period != plan.period
-            || active.group_code != plan.group_code)
+        && !active.matches_plan(&plan)
     {
         return Err(
             AppError::new(StatusCode::CONFLICT, SUBSCRIPTION_ACTIVE).with_param(&active.plan_code)
@@ -229,6 +243,41 @@ pub async fn checkout(
             plan.duration_days,
         )
         .map_err(|_| AppError::new(StatusCode::BAD_REQUEST, PLAN_NOT_PURCHASABLE))?;
+    }
+    if req.gateway == "wallet" {
+        let source = crate::idempotency::source(&headers, "wallet")?
+            .unwrap_or_else(|| format!("wallet:{}", uuid::Uuid::new_v4()));
+        let purchased = flow::purchase_with_wallet(
+            &state.pg,
+            &state.ledger,
+            key.user_id,
+            &plan,
+            &source,
+            "system:wallet_sub",
+        )
+        .await?;
+        state.sched.auth_flush().await;
+        let mut body = receipt_view(&state, &purchased.receipt).await?;
+        body["paid"] = json!(true);
+        body["gateway"] = json!("wallet");
+        body["price_micro"] = json!(plan.price_micro);
+        body["balance_after_micro"] = json!(purchased.balance_after.map(okapi_domain::Money::as_micros));
+        let actor = format!("user:{}", key.actor_user_id());
+        super::audit::record_event(
+            &state,
+            &actor,
+            "subscription.wallet_purchase",
+            &plan.plan_code,
+            json!({
+                "plan_code": plan.plan_code,
+                "price_micro": plan.price_micro,
+                "operation_id": purchased.receipt.id,
+                "pending": purchased.receipt.pending,
+            }),
+            Some(key.key_id),
+        )
+        .await;
+        return Ok(Json(body));
     }
     let order = super::pay::place_order(
         &state,

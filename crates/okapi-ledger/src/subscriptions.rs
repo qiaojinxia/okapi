@@ -3,7 +3,7 @@
 pub(crate) mod effects;
 mod grants;
 mod maintenance;
-pub use grants::{enqueue, finish, recover, request};
+pub use grants::{WalletPurchaseReceipt, enqueue, finish, purchase_with_wallet, recover, request};
 pub use maintenance::tick;
 
 use crate::error::LedgerError;
@@ -137,9 +137,11 @@ pub async fn roll(
         .await?
         .ok_or(LedgerError::UserNotFound)?;
     if current.status != 1
-        || current.window_end > now
+        || (current.window_end > now && current.week_window_end.is_none_or(|we| we > now))
         || current.window_start != sub.window_start
         || current.window_end != sub.window_end
+        || current.week_window_start != sub.week_window_start
+        || current.week_window_end != sub.week_window_end
     {
         return Ok(current);
     }
@@ -157,11 +159,74 @@ async fn roll_locked(
         return Err(LedgerError::InvalidHold("subscription_expired"));
     }
     let frozen = guard.subscription_frozen(ledger).await?;
-    let (ws, we) = store::advance_window(current.window_end, current.period(), now);
+    let (ws, we, window_advanced) = if current.window_end <= now {
+        let (ws, we) = store::advance_window(current.window_end, current.period(), now);
+        (ws, we, true)
+    } else {
+        (current.window_start, current.window_end, false)
+    };
+    let (wws, wwe, week_advanced) = match (current.week_window_start, current.week_window_end) {
+        (Some(_), Some(cur_end)) if cur_end <= now => {
+            let (next_start, next_end) = store::advance_window(cur_end, store::Period::Week, now);
+            (Some(next_start), Some(next_end), true)
+        }
+        (week_start, week_end) => (week_start, week_end, false),
+    };
     let mut tx = guard.connection()?.begin().await?;
-    sqlx::query!("UPDATE user_subscriptions SET window_start=$2,window_end=$3,updated_at=now(),maintenance_retry_after=NULL WHERE id=$1 AND status=1",current.id,ws,we).execute(&mut *tx).await?;
-    effects::reset(&mut tx,current.user_id,Money::from_micros(current.quota_micro),frozen,"sub_reset",actor,
-        serde_json::json!({"plan_code":current.plan_code,"subscription_id":current.id,"window_start":ws,"window_end":we})).await?;
+    let target_quota = if let Some(weekly_cap) = current.weekly_quota_micro {
+        let period_used = if window_advanced {
+            0
+        } else {
+            store::pool_spent_since(&mut *tx, current.user_id, ws).await?
+        };
+        let week_used = if week_advanced {
+            0
+        } else if let Some(week_start) = wws {
+            store::pool_spent_since(&mut *tx, current.user_id, week_start).await?
+        } else {
+            0
+        };
+        let period_remaining = current.quota_micro.saturating_sub(period_used).max(0);
+        let week_remaining = weekly_cap.saturating_sub(week_used).max(0);
+        period_remaining.min(week_remaining)
+    } else {
+        current.quota_micro
+    };
+    sqlx::query(
+        "UPDATE user_subscriptions
+         SET window_start = $2,
+             window_end = $3,
+             week_window_start = $4,
+             week_window_end = $5,
+             updated_at = now(),
+             maintenance_retry_after = NULL
+         WHERE id = $1 AND status = 1",
+    )
+    .bind(current.id)
+    .bind(ws)
+    .bind(we)
+    .bind(wws)
+    .bind(wwe)
+    .execute(&mut *tx)
+    .await?;
+    effects::reset(
+        &mut tx,
+        current.user_id,
+        Money::from_micros(target_quota),
+        frozen,
+        "sub_reset",
+        actor,
+        serde_json::json!({
+            "plan_code": current.plan_code,
+            "subscription_id": current.id,
+            "window_start": ws,
+            "window_end": we,
+            "week_window_start": wws,
+            "week_window_end": wwe,
+            "target_quota_micro": target_quota,
+        }),
+    )
+    .await?;
     tx.commit().await?;
     if let Err(error) = guard.synchronize(ledger).await {
         tracing::error!(subscription_id=current.id,%error,"subscription window awaiting balance recovery");
@@ -169,6 +234,8 @@ async fn roll_locked(
     Ok(Subscription {
         window_start: ws,
         window_end: we,
+        week_window_start: wws,
+        week_window_end: wwe,
         ..current
     })
 }

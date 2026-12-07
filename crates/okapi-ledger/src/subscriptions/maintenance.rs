@@ -37,7 +37,7 @@ async fn maintain(
             },
         );
     }
-    if current.window_end > now {
+    if current.window_end > now && current.week_window_end.is_none_or(|we| we > now) {
         return Ok(Changed::None);
     }
     roll_locked(&mut guard, ledger, current, now, "system:worker").await?;
@@ -67,10 +67,25 @@ pub async fn tick(
                 // Do not postpone an instance that another worker has already
                 // renewed or advanced since our scan. Failed retry bookkeeping
                 // is reported, but must not abort other users in this batch.
-                if let Err(save_error) = sqlx::query!(
-                    "UPDATE user_subscriptions SET maintenance_retry_after=$2::timestamptz+interval '60 seconds' WHERE id=$1 AND status=1 AND window_start=$3 AND window_end=$4 AND expires_at=$5",
-                    sub.id,now,sub.window_start,sub.window_end,sub.expires_at
-                ).execute(pg).await {
+                if let Err(save_error) = sqlx::query(
+                    "UPDATE user_subscriptions
+                     SET maintenance_retry_after = $2::timestamptz + interval '60 seconds'
+                     WHERE id = $1
+                       AND status = 1
+                       AND window_start = $3
+                       AND window_end = $4
+                       AND expires_at = $5
+                       AND week_window_end IS NOT DISTINCT FROM $6",
+                )
+                .bind(sub.id)
+                .bind(now)
+                .bind(sub.window_start)
+                .bind(sub.window_end)
+                .bind(sub.expires_at)
+                .bind(sub.week_window_end)
+                .execute(pg)
+                .await
+                {
                     tracing::error!(subscription_id=sub.id,%save_error,"subscription retry scheduling failed");
                 }
                 tracing::error!(subscription_id=sub.id,%error,"subscription maintenance deferred");

@@ -202,6 +202,22 @@ impl Input {
         Ok(())
     }
 
+    /// 提取图片生成 / 编辑请求里的文本提示词（JSON `prompt` 或 multipart `prompt` 字段）。
+    #[must_use]
+    pub fn prompt_text(&self) -> String {
+        match &self.body {
+            Payload::Json(bytes) => serde_json::from_slice::<Probe>(bytes)
+                .map(|p| p.prompt)
+                .unwrap_or_default(),
+            Payload::Multipart(parts) => parts
+                .iter()
+                .filter(|(name, _, _, _)| name == "prompt")
+                .map(|(_, _, _, bytes)| String::from_utf8_lossy(bytes).into_owned())
+                .collect::<Vec<_>>()
+                .join("\n"),
+        }
+    }
+
     pub async fn forward_stream(
         &self,
         state: &AppState,

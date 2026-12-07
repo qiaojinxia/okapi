@@ -219,6 +219,44 @@ impl UserGuard {
         }
         Ok(total)
     }
+    /// 钱包池在途冻结总额（普通预扣 + 持久 hold），用于钱包直购套餐时的可支配余额校验。
+    pub(crate) async fn wallet_frozen(
+        &mut self,
+        ledger: &BalanceLedger,
+    ) -> Result<Money, LedgerError> {
+        let mut total = Money::ZERO;
+        for reservation in ledger.list_reservations(self.user_id).await? {
+            if reservation.pool == crate::Pool::Wallet {
+                total = total
+                    .checked_add(reservation.amount)
+                    .ok_or(LedgerError::InvalidHold("wallet_amount"))?;
+            }
+        }
+        let mut active = hot::active(ledger, self.user_id).await?;
+        let rows: Vec<Hold> = sqlx::query_as(
+            "SELECT * FROM balance_holds WHERE user_id=$1 AND state IN ('pending','held')",
+        )
+        .bind(self.user_id)
+        .fetch_all(self.connection()?)
+        .await?;
+        for row in rows {
+            let hot = active.remove(&row.id);
+            let pool = match row.status {
+                Status::Held => Some(row.pool()?),
+                Status::Pending => hot
+                    .as_ref()
+                    .map(|h| crate::Pool::try_from(h.pool))
+                    .transpose()?,
+                _ => return Err(LedgerError::HoldConflict),
+            };
+            if pool == Some(crate::Pool::Wallet) {
+                total = total
+                    .checked_add(Money::from_micros(row.maximum_micro))
+                    .ok_or(LedgerError::InvalidHold("wallet_amount"))?;
+            }
+        }
+        Ok(total)
+    }
     /// Before changing a subscription window or mutating balance state, invalidate
     /// the user's zero-PG admission fast path and finish every already-committed recovery item.
     pub async fn synchronize(&mut self, ledger: &BalanceLedger) -> Result<(), LedgerError> {

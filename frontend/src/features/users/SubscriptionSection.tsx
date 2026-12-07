@@ -103,8 +103,25 @@ export function SubscriptionSection({ userId, onDone }: { userId: number; onDone
               </dd>
               <dt className="text-muted-foreground">{t('admin:planPeriod')}</dt>
               <dd>
-                {t(`admin:planPeriod_${current.period}`)} · {t('portal:subResetsAt', { at: fmt(current.window_end) })}
+                {current.period === 4
+                  ? t('admin:planPeriodHours', { hours: current.window_hours ?? 5 })
+                  : t(`admin:planPeriod_${current.period}`)}{' '}
+                · {t('portal:subResetsAt', { at: fmt(current.window_end) })}
               </dd>
+              {current.weekly_quota_micro != null && (
+                <>
+                  <dt className="text-muted-foreground">{t('portal:subWeeklyRemaining')}</dt>
+                  <dd className="tabular-nums">
+                    {formatMoney(current.weekly_remaining_micro ?? 0, locale)} /{' '}
+                    {formatMoney(current.weekly_quota_micro, locale)}
+                    {current.week_window_end && (
+                      <span className="ml-1.5 text-muted-foreground">
+                        · {t('portal:subResetsAt', { at: fmt(current.week_window_end) })}
+                      </span>
+                    )}
+                  </dd>
+                </>
+              )}
               <dt className="text-muted-foreground">{t('admin:userSubExpires')}</dt>
               <dd>{fmt(current.expires_at)}</dd>
               <dt className="text-muted-foreground">{t('portal:ledgerSource')}</dt>

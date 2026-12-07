@@ -39,6 +39,7 @@ pub struct SetSettingReq {
 }
 
 /// 全局设置写入（如 site_notices / model_rpm_limits）。
+#[allow(clippy::too_many_lines)]
 pub async fn set_setting(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -101,6 +102,18 @@ pub async fn set_setting(
         && okapi_kernel::policies::ConversationArchivePolicy::parse(&req.value).is_none()
     {
         return Err(AppError::bad_request().with_param("conversation_archive"));
+    }
+    if req.key == okapi_kernel::policies::CHECKIN_POLICY_SETTING
+        && okapi_kernel::policies::CheckinPolicy::parse(&req.value).is_none()
+    {
+        return Err(AppError::bad_request().with_param("checkin_policy"));
+    }
+    if req.key == okapi_kernel::content_filter::CONTENT_FILTER_SETTING {
+        let compiled = okapi_kernel::content_filter::CompiledContentFilter::from_value(&req.value)
+            .map_err(|err| AppError::bad_request().with_param(err.param()))?;
+        if !req.value.is_null() {
+            req.value = serde_json::to_value(compiled.policy()).map_err(|_| AppError::internal())?;
+        }
     }
     // 公告列表整份校验：坏值不落库（公开接口读到坏条目只会悄悄跳过，站长以为发布了）
     if req.key == super::super::notices::SETTING && !super::super::notices::valid(&req.value) {
@@ -273,6 +286,45 @@ pub async fn smtp_test(
     )
     .await;
     Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+pub struct ContentFilterTestReq {
+    pub text: String,
+    #[serde(default)]
+    pub policy: Option<Value>,
+}
+
+const MAX_CONTENT_FILTER_TEST_BYTES: usize = 2 * 1024 * 1024;
+
+/// POST /admin/settings/content-filter/test：后台内容合规试测（支持直接试测未保存草稿，
+/// 不传 `policy` 时读当前已保存配置；只读演练，不写审计兜底）。
+pub async fn test_content_filter(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    ExtractJson(req): ExtractJson<ContentFilterTestReq>,
+) -> Result<Json<Value>, AppError> {
+    let _actor = guard(&state, &headers, permissions::SETTINGS_WRITE).await?;
+    super::super::audit_fallback::note_audited();
+    if req.text.len() > MAX_CONTENT_FILTER_TEST_BYTES {
+        return Err(AppError::bad_request().with_param("text"));
+    }
+    let compiled = match req.policy {
+        Some(value) => okapi_kernel::content_filter::CompiledContentFilter::from_value(&value)
+            .map_err(|err| AppError::bad_request().with_param(err.param()))?,
+        None => match state
+            .setting_fresh(okapi_kernel::content_filter::CONTENT_FILTER_SETTING)
+            .await?
+        {
+            Some(value) => okapi_kernel::content_filter::CompiledContentFilter::from_value(&value)
+                .map_err(|err| AppError::bad_request().with_param(err.param()))?,
+            None => okapi_kernel::content_filter::CompiledContentFilter::disabled(),
+        },
+    };
+    let report = compiled.test_text(&req.text);
+    Ok(Json(
+        serde_json::to_value(report).map_err(|_| AppError::internal())?,
+    ))
 }
 
 #[cfg(test)]

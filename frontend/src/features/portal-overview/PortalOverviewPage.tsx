@@ -20,6 +20,7 @@ import { calendarDays, usageValue } from '@/features/portal-overview/usage-chart
 import type { BreakdownResp, Scope } from '@/features/portal-overview/types'
 import { runwayDays } from '@/features/portal-overview/types'
 import { GettingStartedCard } from '@/features/portal-guide/GettingStartedCard'
+import { CheckinBanner } from '@/features/portal-overview/CheckinBanner'
 import type { PortalLogSearch } from '@/features/logs/search'
 import type { Me } from '@/hooks/use-auth'
 import { useMe } from '@/hooks/use-auth'
@@ -204,6 +205,7 @@ export function PortalOverviewPage() {
       <h1 className="sr-only">{t('portal:dashboard')}</h1>
       {/* 新用户优先看到下一步；已完成接入的账户直接展示数据。 */}
       <GettingStartedCard />
+      <CheckinBanner />
       <section aria-label={t('portal:dashboardFilters')} className="flex min-w-0 flex-col gap-2 md:flex-row md:items-start md:justify-between md:gap-3">
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-2">
           <UsageScope {...usageScope} onChange={(value) => {

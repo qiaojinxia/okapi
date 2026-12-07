@@ -1,0 +1,413 @@
+import { expect, test } from '@playwright/test'
+import type { Page } from '@playwright/test'
+import { fileURLToPath } from 'node:url'
+
+const INDEX_HTML = fileURLToPath(new URL('../dist/index.html', import.meta.url))
+
+function installAuth(page: Page) {
+  return page.addInitScript(() => {
+    localStorage.setItem('okapi.key', 'wallet-checkin-e2e-key')
+    localStorage.setItem('okapi.lang', 'zh-CN')
+  })
+}
+
+test('管理端：新建每 5 小时 + 每周上限套餐，并在列表中展示双窗规则', async ({ page }) => {
+  await installAuth(page)
+  const posts: Record<string, unknown>[] = []
+  const plans: Record<string, unknown>[] = []
+
+  await page.route('**/*', async (route) => {
+    const req = route.request()
+    const url = new URL(req.url())
+    if (req.isNavigationRequest()) {
+      return route.fulfill({ path: INDEX_HTML, contentType: 'text/html' })
+    }
+    if (!/^\/(api|admin|auth)\//.test(url.pathname)) return route.continue()
+
+    if (url.pathname === '/api/me') {
+      return route.fulfill({
+        json: {
+          user_id: 1,
+          key_id: 1,
+          role: 2,
+          group: 'default',
+          permissions: ['*'],
+          balance_micro: 100_000_000,
+          subscription_remaining_micro: 0,
+          subscription_until_unix: 0,
+        },
+      })
+    }
+    if (url.pathname === '/admin/plans' && req.method() === 'GET') {
+      return route.fulfill({ json: { data: plans, total: plans.length } })
+    }
+    if (url.pathname === '/admin/plans' && req.method() === 'POST') {
+      const body = req.postDataJSON() as Record<string, unknown>
+      posts.push(body)
+      plans.push({
+        id: 101,
+        ...body,
+        group_code: body.group_code ?? null,
+        balance_valid_days: body.balance_valid_days ?? null,
+        window_hours: body.window_hours ?? null,
+        weekly_quota_micro: body.weekly_quota_micro ?? null,
+        description: body.description ?? null,
+        status: 1,
+        code_count: 0,
+        active_subscribers: 0,
+      })
+      return route.fulfill({ json: { plan_id: 101 } })
+    }
+    if (url.pathname === '/admin/groups') {
+      return route.fulfill({ json: { data: [{ group_code: 'default' }, { group_code: 'pro' }] } })
+    }
+    if (url.pathname === '/api/notice') {
+      return route.fulfill({ json: { notice: null } })
+    }
+    return route.fulfill({ json: { data: [] } })
+  })
+
+  await page.goto('/admin/plans')
+  await page.getByRole('button', { name: '新建套餐' }).first().click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toBeVisible()
+
+  await dialog.getByRole('group', { name: '类型', exact: true }).getByRole('button', { name: '订阅', exact: true }).click()
+  await dialog.locator('#p-code').fill('coding-5h')
+  await dialog.locator('#p-name').fill('Coding Pro 5H')
+  await dialog.locator('#p-quota').fill('15')
+  await dialog.getByRole('group', { name: '周期', exact: true }).getByRole('button', { name: '按小时', exact: true }).click()
+  await dialog.getByRole('button', { name: '5 小时', exact: true }).click()
+  await dialog.locator('#p-weekly-cap').fill('100')
+  await dialog.locator('#p-duration').fill('30')
+  await dialog.locator('#p-price').fill('20')
+
+  await expect(dialog.getByText(/每 5 小时重置 US\$15\.00，每周上限 US\$100\.00，有效 30 天/)).toBeVisible()
+  await dialog.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(dialog).toBeHidden()
+
+  expect(posts).toHaveLength(1)
+  expect(posts[0]).toMatchObject({
+    plan_code: 'coding-5h',
+    display_name: 'Coding Pro 5H',
+    kind: 1,
+    grant_micro: 15_000_000,
+    price_micro: 20_000_000,
+    period: 4,
+    window_hours: 5,
+    weekly_quota_micro: 100_000_000,
+    duration_days: 30,
+  })
+
+  const row = page.getByRole('row').filter({ hasText: 'coding-5h' })
+  await expect(row).toContainText('US$15.00')
+  await expect(row).toContainText('每 5 小时')
+  await expect(row).toContainText('周限 US$100.00')
+})
+
+test('管理端：在系统设置中开启并保存每日签到奖励策略', async ({ page }) => {
+  await installAuth(page)
+  const savedSettings: Record<string, unknown>[] = []
+  let checkinPolicy: Record<string, unknown> = {
+    enabled: false,
+    min_reward_micro: 100_000,
+    max_reward_micro: 500_000,
+    streak_bonus_micro: 50_000,
+    max_streak_days: 7,
+  }
+
+  await page.route('**/*', async (route) => {
+    const req = route.request()
+    const url = new URL(req.url())
+    if (req.isNavigationRequest()) {
+      return route.fulfill({ path: INDEX_HTML, contentType: 'text/html' })
+    }
+    if (!/^\/(api|admin|auth)\//.test(url.pathname)) return route.continue()
+
+    if (url.pathname === '/api/me') {
+      return route.fulfill({
+        json: {
+          user_id: 1,
+          key_id: 1,
+          role: 2,
+          group: 'default',
+          permissions: ['*'],
+          balance_micro: 100_000_000,
+          subscription_remaining_micro: 0,
+          subscription_until_unix: 0,
+        },
+      })
+    }
+    if (url.pathname === '/admin/settings/registration_policy') {
+      return route.fulfill({ json: { value: null } })
+    }
+    if (url.pathname === '/admin/settings/checkin_policy') {
+      return route.fulfill({ json: { value: checkinPolicy } })
+    }
+    if (url.pathname === '/admin/settings' && req.method() === 'POST') {
+      const body = req.postDataJSON() as { key: string; value: Record<string, unknown> }
+      savedSettings.push(body)
+      if (body.key === 'checkin_policy') checkinPolicy = body.value
+      return route.fulfill({ json: { ok: true } })
+    }
+    if (url.pathname === '/api/notice') {
+      return route.fulfill({ json: { notice: null } })
+    }
+    return route.fulfill({ json: { data: [] } })
+  })
+
+  await page.goto('/admin/settings')
+  await expect(page.getByText('每日签到奖励')).toBeVisible()
+
+  await page.getByRole('switch', { name: /启用每日签到/ }).click()
+  await page.locator('#checkin-min').fill('0.2')
+  await page.locator('#checkin-max').fill('0.8')
+  await page.locator('#checkin-bonus').fill('0.1')
+  await page.locator('#checkin-days').fill('7')
+
+  await expect(page.getByText(/第 1 天预计：US\$0\.20 – US\$0\.80/)).toBeVisible()
+  await expect(page.getByText(/连签满 7 天：US\$0\.80 – US\$1\.40/)).toBeVisible()
+
+  const card = page.locator('#checkin-min').locator('xpath=ancestor::div[contains(@class,"rounded")]').first()
+  await card.getByRole('button', { name: '保存', exact: true }).click()
+
+  await expect.poll(() => savedSettings.length).toBe(1)
+  expect(savedSettings[0]).toEqual({
+    key: 'checkin_policy',
+    value: {
+      enabled: true,
+      min_reward_micro: 200_000,
+      max_reward_micro: 800_000,
+      streak_bonus_micro: 100_000,
+      max_streak_days: 7,
+    },
+  })
+})
+
+test('门户：每日签到领取余额、钱包余额购买 5 小时+周限套餐并展示双窗进度与流水', async ({ page }) => {
+  await installAuth(page)
+  let walletBalance = 25_000_000
+  let checkedIn = false
+  let activeSub: Record<string, unknown> | null = null
+  const checkouts: Record<string, unknown>[] = []
+  const ledger: Record<string, unknown>[] = []
+
+  const plans = [
+    {
+      plan_code: 'coding-5h',
+      display_name: 'Coding Pro 5H',
+      quota_micro: 15_000_000,
+      price_micro: 20_000_000,
+      purchasable: true,
+      period: 4,
+      window_hours: 5,
+      weekly_quota_micro: 100_000_000,
+      duration_days: 30,
+      group_code: 'pro',
+      description: '每 5 小时重置，附带 7 天周限额。',
+      sort_order: 10,
+    },
+    {
+      plan_code: 'ultra-5h',
+      display_name: 'Coding Ultra 5H',
+      quota_micro: 40_000_000,
+      price_micro: 80_000_000,
+      purchasable: true,
+      period: 4,
+      window_hours: 5,
+      weekly_quota_micro: 250_000_000,
+      duration_days: 30,
+      group_code: 'pro',
+      description: null,
+      sort_order: 20,
+    },
+  ]
+
+  await page.route('**/*', async (route) => {
+    const req = route.request()
+    const url = new URL(req.url())
+    if (req.isNavigationRequest()) {
+      return route.fulfill({ path: INDEX_HTML, contentType: 'text/html' })
+    }
+    if (!/^\/(api|admin|auth)\//.test(url.pathname)) return route.continue()
+
+    if (url.pathname === '/api/me') {
+      return route.fulfill({
+        json: {
+          user_id: 2,
+          key_id: 1,
+          role: 1,
+          group: 'default',
+          permissions: [],
+          balance_micro: walletBalance,
+          subscription_remaining_micro: activeSub ? 15_000_000 : 0,
+          subscription_until_unix: activeSub ? 1_800_000_000 : 0,
+        },
+      })
+    }
+    if (url.pathname === '/api/me/checkin' && req.method() === 'GET') {
+      return route.fulfill({
+        json: {
+          enabled: true,
+          today: '2026-12-07',
+          timezone: 'Asia/Shanghai',
+          checked_in_today: checkedIn,
+          today_reward_micro: checkedIn ? 450_000 : null,
+          streak_days: checkedIn ? 3 : 2,
+          total_days: checkedIn ? 10 : 9,
+          total_reward_micro: checkedIn ? 3_450_000 : 3_000_000,
+          min_reward_micro: 200_000,
+          max_reward_micro: 500_000,
+          streak_bonus_micro: 50_000,
+          max_streak_days: 7,
+          recent: [],
+        },
+      })
+    }
+    if (url.pathname === '/api/me/checkin' && req.method() === 'POST') {
+      checkedIn = true
+      walletBalance += 450_000
+      ledger.unshift({
+        event_id: 9001,
+        event_type: 'checkin',
+        delta_micro: 450_000,
+        balance_after_micro: walletBalance,
+        pool: 0,
+        source: 'checkin',
+        tags: ['checkin'],
+        request_id: null,
+        created_at: '2026-12-07T08:00:00Z',
+      })
+      return route.fulfill({
+        json: {
+          checkin_date: '2026-12-07',
+          reward_micro: 450_000,
+          base_reward_micro: 350_000,
+          bonus_reward_micro: 100_000,
+          streak_days: 3,
+          balance_after_micro: walletBalance,
+          pending: false,
+          created_at: '2026-12-07T08:00:00Z',
+        },
+      })
+    }
+    if (url.pathname === '/api/plans') {
+      return route.fulfill({ json: { data: plans } })
+    }
+    if (url.pathname === '/api/me/subscription') {
+      return route.fulfill({ json: { subscription: activeSub, history: activeSub ? [activeSub] : [] } })
+    }
+    if (url.pathname === '/api/me/subscriptions/checkout' && req.method() === 'POST') {
+      const body = req.postDataJSON() as Record<string, unknown>
+      checkouts.push(body)
+      walletBalance -= 20_000_000
+      activeSub = {
+        id: 55,
+        plan_code: 'coding-5h',
+        display_name: 'Coding Pro 5H',
+        period: 4,
+        window_hours: 5,
+        status: 1,
+        quota_micro: 15_000_000,
+        remaining_micro: 15_000_000,
+        weekly_quota_micro: 100_000_000,
+        weekly_remaining_micro: 100_000_000,
+        group_code: 'pro',
+        granted_group: true,
+        starts_at: '2026-12-07T08:05:00Z',
+        expires_at: '2027-01-06T08:05:00Z',
+        window_start: '2026-12-07T08:05:00Z',
+        window_end: '2026-12-07T13:05:00Z',
+        week_window_start: '2026-12-07T08:05:00Z',
+        week_window_end: '2026-12-14T08:05:00Z',
+        pool_until_unix: 1_800_000_000,
+        source: 'wallet:wsub_1',
+      }
+      ledger.unshift({
+        event_id: 9002,
+        event_type: 'sub_purchase',
+        delta_micro: -20_000_000,
+        balance_after_micro: walletBalance,
+        pool: 0,
+        source: 'wallet',
+        tags: ['sub_purchase'],
+        request_id: null,
+        created_at: '2026-12-07T08:05:00Z',
+      })
+      return route.fulfill({
+        json: {
+          order_no: 'wsub_1',
+          gateway: 'wallet',
+          paid: true,
+          outcome: 'activated',
+          plan_code: 'coding-5h',
+          price_micro: 20_000_000,
+          balance_after_micro: walletBalance,
+          pending: false,
+          subscription: activeSub,
+        },
+      })
+    }
+    if (url.pathname === '/api/me/ledger') {
+      return route.fulfill({ json: { data: ledger, next_before: null } })
+    }
+    if (url.pathname === '/api/me/stats/breakdown') {
+      return route.fulfill({
+        json: {
+          days: 7,
+          data: [],
+          total: { tokens: 0, requests: 0, amount_micro: 0, discount_micro: 0, errors: 0 },
+          window: { start_date: '2026-12-01', end_date: '2026-12-07', today: '2026-12-07', timezone: 'Asia/Shanghai' },
+          live: null,
+        },
+      })
+    }
+    if (url.pathname === '/api/keys') {
+      return route.fulfill({ json: { data: [{ id: 1, name: 'default', status: 1, used_quota_micro: 1 }] } })
+    }
+    if (url.pathname === '/api/notice') {
+      return route.fulfill({ json: { notice: null } })
+    }
+    return route.fulfill({ json: { data: [] } })
+  })
+
+  // 1) 门户总览：签到领取奖励并刷新余额
+  await page.goto('/portal')
+  const banner = page.locator('[data-slot="portal-checkin"]')
+  await expect(banner).toBeVisible()
+  await expect(banner).toContainText('已连签 2 天')
+  await banner.getByRole('button', { name: '立即签到' }).click()
+  await expect(banner).toContainText('今日已签 +US$0.45')
+  await expect(banner).toContainText('已连签 3 天')
+
+  // 2) 门户套餐页：默认钱包余额支付；余额不足的档位禁点，足够档位弹窗确认后立即激活双窗进度
+  await page.goto('/portal/plans')
+  await expect(page.getByText('钱包余额 US$25.45')).toBeVisible()
+  await expect(page.getByText('US$15.00 / 每 5 小时')).toBeVisible()
+  await expect(page.getByText('每周上限 US$100.00')).toBeVisible()
+  await expect(page.getByText(/钱包余额不足/)).toBeVisible()
+
+  const buyButtons = page.getByRole('button', { name: '订阅', exact: true })
+  await expect(buyButtons.nth(0)).toBeEnabled()
+  await expect(buyButtons.nth(1)).toBeDisabled()
+
+  await buyButtons.nth(0).click()
+  const confirm = page.getByRole('alertdialog')
+  await expect(confirm).toContainText('使用钱包余额订阅「Coding Pro 5H」')
+  await expect(confirm).toContainText('US$20.00')
+  await expect(confirm).toContainText('US$5.45')
+  await confirm.getByRole('button', { name: '订阅', exact: true }).click()
+
+  await expect.poll(() => checkouts.length).toBe(1)
+  expect(checkouts[0]).toEqual({ plan_code: 'coding-5h', gateway: 'wallet' })
+  await expect(page.getByText('当前 5 小时窗口剩余')).toBeVisible()
+  await expect(page.getByText('7 天周限额剩余')).toBeVisible()
+  await expect(page.getByRole('progressbar')).toHaveCount(2)
+
+  // 3) 门户账户流水：展示签到奖励与余额买套餐两条记录
+  await page.goto('/portal/ledger')
+  await expect(page.getByText('余额购买订阅')).toBeVisible()
+  await expect(page.getByText('-US$20.00')).toBeVisible()
+  await expect(page.getByText('每日签到奖励')).toBeVisible()
+  await expect(page.getByText('+US$0.45')).toBeVisible()
+})

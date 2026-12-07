@@ -65,6 +65,7 @@ fn test_state() -> crate::state::AppState {
             channel_control_cache: moka::future::Cache::builder().max_capacity(4).build(),
             margin_cache: moka::future::Cache::builder().max_capacity(1).build(),
             request_policy: moka::future::Cache::builder().max_capacity(1).build(),
+            content_filter: moka::future::Cache::builder().max_capacity(1).build(),
             pool_policies: moka::future::Cache::builder().max_capacity(4).build(),
             active_models_cache: moka::future::Cache::builder().max_capacity(1).build(),
             sync_cursor: Arc::default(),

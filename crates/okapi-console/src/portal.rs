@@ -15,12 +15,14 @@ pub use pricing::{public_groups, public_models, public_pricing, public_statistic
 pub use usage_logs::{list as logs, series as logs_series, stat as logs_stat};
 mod alerts;
 mod billing;
+mod checkin;
 mod groups;
 mod keys;
 mod redeem;
 
 pub use self::alerts::{PutAlertsReq, get_alerts, put_alerts};
 pub use self::billing::{LedgerQuery, UsageQuery, ledger, orders, usage};
+pub use self::checkin::{checkin, checkin_status};
 pub(super) use self::groups::ensure_selectable;
 pub use self::groups::{aff, groups};
 pub use self::keys::{PatchKeyReq, delete_key, keys, patch_key, rotate_key};

@@ -48,6 +48,7 @@ const BUILTIN_ACTION_PREFIXES = [
   'proxy_group.',
   'margin_breaker.',
   'conversation_archive.',
+  'content_filter.',
   'notification.',
   'system.',
   'audit.',
@@ -147,8 +148,8 @@ function buildFilterParams(s: AuditSearch, extra?: Record<string, string>): stri
 /// 动作着色：删除 / 丢弃 / 停用 / 拒绝 / 封禁为高危红，失败 / 熔断 / 复制 / 退款为警示黄。
 function actionTone(action: string): 'destructive' | 'warning' | 'muted' | 'default' {
   const verb = action.split('.').pop() ?? ''
-  if (/^(delete|discard|revoke|ban)|denied/.test(verb)) return 'destructive'
-  if (/failed|disable|refund|flush|trip|copy|stop/.test(verb)) return 'warning'
+  if (/^(delete|discard|revoke|ban|block)|denied/.test(verb)) return 'destructive'
+  if (/failed|disable|refund|flush|trip|copy|stop|^audit$/.test(verb)) return 'warning'
   if (/^(create|upsert|publish|credit|set_|rotate|enable|settled|claim|setup)/.test(verb)) return 'default'
   return 'muted'
 }

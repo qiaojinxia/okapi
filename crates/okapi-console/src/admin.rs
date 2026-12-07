@@ -84,7 +84,10 @@ pub use self::pricing_ops::{
     rollback_pricing_epoch, simulate_pricing,
 };
 pub use self::roles::{AssignRoleReq, CreateRoleReq, assign_role, create_role, list_roles};
-pub use self::settings::{SetSettingReq, SmtpTestReq, get_setting, set_setting, smtp_test};
+pub use self::settings::{
+    ContentFilterTestReq, SetSettingReq, SmtpTestReq, get_setting, set_setting, smtp_test,
+    test_content_filter,
+};
 pub use self::users::{
     LeaderboardQuery, UserUsageQuery, leaderboard, list_users, user_overview, user_usage,
 };

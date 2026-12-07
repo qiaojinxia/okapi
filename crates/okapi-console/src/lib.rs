@@ -498,6 +498,10 @@ fn ops_routes() -> ConsoleRouter {
         )
         .route("/admin/settings/{key}", get(admin::get_setting))
         .route("/admin/settings/smtp/test", post(admin::smtp_test))
+        .route(
+            "/admin/settings/content-filter/test",
+            post(admin::test_content_filter),
+        )
         .route("/admin/leaderboard", get(admin::leaderboard))
         .route("/admin/stats/overview", get(stats::overview))
         .route("/admin/stats/channels", get(stats::channels))
@@ -615,6 +619,10 @@ fn portal_routes() -> ConsoleRouter {
         .route("/api/me/ledger", get(portal::ledger))
         .route("/api/me/orders", get(portal::orders))
         .route("/api/me/redeem", post(portal::redeem))
+        .route(
+            "/api/me/checkin",
+            get(portal::checkin_status).post(portal::checkin),
+        )
         .route("/api/me/aff", get(portal::aff))
         .route("/api/me/topup", post(pay::topup))
         .route("/api/plans", get(subscriptions::list_public))

@@ -33,6 +33,8 @@ sqlx.workspace = true
 chrono.workspace = true
 lettre = { workspace = true }
 reqwest = { workspace = true }
+regex = { workspace = true }
+aho-corasick = { workspace = true }
 
 [dev-dependencies]
 

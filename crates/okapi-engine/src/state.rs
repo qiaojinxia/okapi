@@ -151,6 +151,8 @@ pub struct RoutingCaches {
     pub margin_cache: Cache<u8, Arc<std::collections::HashSet<String>>>,
     /// 请求策略（`settings.request_policy`）的解析结果，10s；写设置时随路由缓存一起失效。
     pub request_policy: Cache<u8, Arc<okapi_kernel::policies::RequestPolicy>>,
+    /// 内容合规 / 敏感词过滤器的编译缓存（`settings.content_filter`），10s；写设置时定向失效。
+    pub content_filter: Cache<u8, Arc<okapi_kernel::content_filter::CompiledContentFilter>>,
     /// 渠道池策略文档缓存（pool_code → StoredPoolPolicy，5s；改池策略走 `routing.invalidate`，不再全站 auth_flush）。
     pub pool_policies: Cache<String, Arc<okapi_store::pool_policy::StoredPoolPolicy>>,
     /// 启用中模型目录缓存（`GET /v1/models`、`GET /v1beta/models` 与批量模型清单共用，60s；由 `Models` 作用域即时失效）。
@@ -461,6 +463,32 @@ impl AppState {
         .await
     }
 
+    /// 此刻生效的内容合规 / 敏感词编译器（10s 进程缓存，同键 singleflight）：
+    /// 没配 = 关闭态；配置损坏 = 退回关闭态并打日志，不让坏配置阻断全站流量。
+    pub async fn content_filter(
+        &self,
+    ) -> Arc<okapi_kernel::content_filter::CompiledContentFilter> {
+        use okapi_kernel::content_filter::{CONTENT_FILTER_SETTING, CompiledContentFilter};
+        if let Some(hit) = self.routing.content_filter.get(&0).await {
+            return hit;
+        }
+        Box::pin(self.routing.content_filter.get_with(0, async {
+            let setting = self.setting_cached(CONTENT_FILTER_SETTING).await;
+            let compiled = match setting.as_ref() {
+                None => CompiledContentFilter::disabled(),
+                Some(value) => CompiledContentFilter::from_value(value).unwrap_or_else(|err| {
+                    tracing::warn!(
+                        param = %err.param(),
+                        "invalid content_filter setting; disabled fallback in effect"
+                    );
+                    CompiledContentFilter::disabled()
+                }),
+            };
+            Arc::new(compiled)
+        }))
+        .await
+    }
+
     /// 此刻生效的负毛利熔断对（`<group>|<channel_id>`，10s 进程缓存，同键 singleflight；§11.34）。
     /// Redis 故障按空集处理（fail-open：熔断是止损手段，不该因缓存抖动把请求拒掉）。
     pub async fn margin_blocked_fields(&self) -> Arc<std::collections::HashSet<String>> {
@@ -718,6 +746,9 @@ impl AppState {
                 if key == okapi_kernel::policies::REQUEST_POLICY_SETTING {
                     self.routing.request_policy.invalidate_all();
                 }
+                if key == okapi_kernel::content_filter::CONTENT_FILTER_SETTING {
+                    self.routing.content_filter.invalidate_all();
+                }
             }
             other => self.invalidate_cache_local_sync(other),
         }
@@ -734,6 +765,7 @@ impl AppState {
                 self.routing.channel_control_cache.invalidate_all();
                 self.routing.margin_cache.invalidate_all();
                 self.routing.request_policy.invalidate_all();
+                self.routing.content_filter.invalidate_all();
                 self.routing.pool_policies.invalidate_all();
                 self.settings_cache.invalidate_all();
             }
@@ -758,6 +790,9 @@ impl AppState {
                 self.settings_cache.invalidate_all();
                 if key == okapi_kernel::policies::REQUEST_POLICY_SETTING {
                     self.routing.request_policy.invalidate_all();
+                }
+                if key == okapi_kernel::content_filter::CONTENT_FILTER_SETTING {
+                    self.routing.content_filter.invalidate_all();
                 }
             }
         }
@@ -885,6 +920,7 @@ pub(crate) mod tests {
                 channel_control_cache: Cache::builder().max_capacity(16).build(),
                 margin_cache: Cache::builder().max_capacity(1).build(),
                 request_policy: Cache::builder().max_capacity(1).build(),
+                content_filter: Cache::builder().max_capacity(1).build(),
                 pool_policies: Cache::builder().max_capacity(16).build(),
                 active_models_cache: Cache::builder().max_capacity(1).build(),
                 sync_cursor: Arc::default(),
@@ -987,6 +1023,7 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    #[allow(clippy::too_many_lines)]
     async fn scoped_cache_invalidation_preserves_unrelated_caches() {
         let state = test_app_state();
 
@@ -1019,6 +1056,14 @@ pub(crate) mod tests {
                 .await;
             state
                 .routing
+                .content_filter
+                .insert(
+                    0,
+                    Arc::new(okapi_kernel::content_filter::CompiledContentFilter::disabled()),
+                )
+                .await;
+            state
+                .routing
                 .pool_policies
                 .insert(
                     "default".into(),
@@ -1032,6 +1077,10 @@ pub(crate) mod tests {
             state
                 .settings_cache
                 .insert("request_policy".into(), Arc::new(None))
+                .await;
+            state
+                .settings_cache
+                .insert("content_filter".into(), Arc::new(None))
                 .await;
         };
 
@@ -1060,6 +1109,18 @@ pub(crate) mod tests {
             .await;
         assert!(state.settings_cache.get("request_policy").await.is_none());
         assert!(state.routing.request_policy.get(&0).await.is_none());
+        assert!(state.routing.content_filter.get(&0).await.is_some());
+        assert!(state.settings_cache.get("site_notices").await.is_some());
+        assert!(state.routing.cand_cache.get("gpt-5|default").await.is_some());
+
+        // 3b. Setting("content_filter") clears that key + content_filter cache only
+        seed_all().await;
+        state
+            .invalidate_cache_local(&CacheInvalidation::Setting("content_filter".to_owned()))
+            .await;
+        assert!(state.settings_cache.get("content_filter").await.is_none());
+        assert!(state.routing.content_filter.get(&0).await.is_none());
+        assert!(state.routing.request_policy.get(&0).await.is_some());
         assert!(state.settings_cache.get("site_notices").await.is_some());
         assert!(state.routing.cand_cache.get("gpt-5|default").await.is_some());
 

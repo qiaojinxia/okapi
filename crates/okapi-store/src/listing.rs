@@ -652,7 +652,7 @@ pub async fn list_redemptions(
     })
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, sqlx::FromRow)]
 pub struct PlanListRow {
     pub id: i64,
     pub plan_code: String,
@@ -664,6 +664,8 @@ pub struct PlanListRow {
     pub balance_valid_days: Option<i32>,
     pub price_micro: i64,
     pub period: Option<i16>,
+    pub window_hours: Option<i32>,
+    pub weekly_quota_micro: Option<i64>,
     pub duration_days: Option<i32>,
     pub sort_order: i32,
     pub description: Option<String>,
@@ -676,50 +678,26 @@ pub struct PlanListRow {
 }
 
 pub async fn list_plans(pool: &PgPool, slice: Slice) -> Result<Page<PlanListRow>, StoreError> {
-    let (rows, total) = tokio::try_join!(
-        sqlx::query!(
-            r#"
-        SELECT p.id, p.plan_code, p.display_name, p.kind, p.grant_micro, p.group_code,
-               p.balance_valid_days, p.price_micro, p.period, p.duration_days, p.sort_order,
-               p.description, p.status, p.created_at,
-               (SELECT COUNT(*) FROM redemption_codes r WHERE r.plan_id = p.id)
-                   AS "code_count!",
-               (SELECT COUNT(*) FROM user_subscriptions s WHERE s.plan_id = p.id AND s.status = 1)
-                   AS "active_subscribers!"
-        FROM plans p ORDER BY p.id DESC
-        LIMIT $1 OFFSET $2
-        "#,
-            slice.limit,
-            slice.offset
+    let (data, total) = tokio::try_join!(
+        sqlx::query_as::<_, PlanListRow>(
+            "SELECT p.id, p.plan_code, p.display_name, p.kind, p.grant_micro, p.group_code,
+                    p.balance_valid_days, p.price_micro, p.period, p.window_hours,
+                    p.weekly_quota_micro, p.duration_days, p.sort_order,
+                    p.description, p.status, p.created_at,
+                    (SELECT COUNT(*) FROM redemption_codes r WHERE r.plan_id = p.id)::bigint AS code_count,
+                    (SELECT COUNT(*) FROM user_subscriptions s WHERE s.plan_id = p.id AND s.status = 1)::bigint AS active_subscribers
+             FROM plans p ORDER BY p.id DESC
+             LIMIT $1 OFFSET $2",
         )
+        .bind(slice.limit)
+        .bind(slice.offset)
         .fetch_all(pool),
         count_unless_all(
             slice,
-            sqlx::query_scalar!(r#"SELECT COUNT(*)::bigint AS "c!" FROM plans"#).fetch_one(pool)
+            sqlx::query_scalar::<_, i64>("SELECT COUNT(*)::bigint FROM plans").fetch_one(pool)
         ),
     )?;
-    let total = total.unwrap_or_else(|| len_as_total(rows.len()));
-    let data = rows
-        .into_iter()
-        .map(|r| PlanListRow {
-            id: r.id,
-            plan_code: r.plan_code,
-            display_name: r.display_name,
-            kind: r.kind,
-            grant_micro: r.grant_micro,
-            group_code: r.group_code,
-            balance_valid_days: r.balance_valid_days,
-            price_micro: r.price_micro,
-            period: r.period,
-            duration_days: r.duration_days,
-            sort_order: r.sort_order,
-            description: r.description,
-            status: r.status,
-            created_at: r.created_at,
-            code_count: r.code_count,
-            active_subscribers: r.active_subscribers,
-        })
-        .collect();
+    let total = total.unwrap_or_else(|| len_as_total(data.len()));
     Ok(Page { data, total })
 }
 

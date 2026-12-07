@@ -74,6 +74,19 @@ pub struct LedgerQuery {
     pub before: Option<i64>,
 }
 
+#[derive(sqlx::FromRow)]
+struct LedgerDbRow {
+    event_id: i64,
+    event_type: String,
+    delta_micro: i64,
+    balance_after_micro: Option<i64>,
+    payload: Option<Value>,
+    actor: String,
+    request_id: Option<uuid::Uuid>,
+    created_at: chrono::DateTime<chrono::Utc>,
+    pool: i16,
+}
+
 /// GET /api/me/ledger：账户流水——余额的**非消费**变动（充值 / 兑换与补偿 /
 /// 管理调整 / 退款 / 过期清零），每条带变动后余额。
 ///
@@ -90,20 +103,21 @@ pub async fn ledger(
 ) -> Result<Json<Value>, AppError> {
     let key = authenticate(&state, &headers).await?;
     let limit = q.limit.clamp(1, 200);
-    let rows = sqlx::query!(
-        r#"SELECT event_id, event_type, delta_micro, balance_after_micro, payload, actor,
-                  request_id, created_at, pool
-           FROM billing_events
-           WHERE user_id = $1
-             AND event_type IN ('recharge', 'adjust', 'refund', 'expire',
-                                'sub_grant', 'sub_reset', 'sub_expire')
-             AND delta_micro <> 0
-             AND ($2::bigint IS NULL OR event_id < $2)
-           ORDER BY event_id DESC LIMIT $3"#,
-        key.user_id,
-        q.before,
-        limit
+    let rows: Vec<LedgerDbRow> = sqlx::query_as(
+        "SELECT event_id, event_type, delta_micro, balance_after_micro, payload, actor,
+                request_id, created_at, pool
+         FROM billing_events
+         WHERE user_id = $1
+           AND event_type IN ('recharge', 'adjust', 'refund', 'expire',
+                              'sub_grant', 'sub_reset', 'sub_expire',
+                              'sub_purchase', 'checkin')
+           AND delta_micro <> 0
+           AND ($2::bigint IS NULL OR event_id < $2)
+         ORDER BY event_id DESC LIMIT $3",
     )
+    .bind(key.user_id)
+    .bind(q.before)
+    .bind(limit)
     .fetch_all(&state.pg)
     .await
     .map_err(okapi_store::StoreError::from)?;
@@ -153,6 +167,8 @@ pub(super) fn ledger_source(actor: &str, tags: &[String], pool: i16) -> &'static
             "system:payment" => "payment",
             "system:redeem" => "redeem",
             "system:aff" => "aff",
+            "system:wallet_sub" => "wallet",
+            "system:checkin" => "checkin",
             // worker 既做余额到期也做订阅滚窗 / 到期（pool=1）：后者由 event_type 自述，
             // 来源只标"系统"，别把额度重置也写成"余额到期"
             "system:worker" if pool == 1 => "system",

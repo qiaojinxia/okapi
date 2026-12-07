@@ -107,6 +107,18 @@ async fn handle_create(
             codes::MODEL_NOT_ALLOWED,
         ));
     }
+    if let Some(prompt) = normalized.get("prompt") {
+        crate::content_filter::enforce_text(
+            state,
+            headers,
+            &key,
+            request_id,
+            "/v1/videos",
+            &canonical,
+            |max_bytes| okapi_kernel::content_filter::extract_json_values_text(&[prompt], max_bytes),
+        )
+        .await?;
+    }
 
     let book = state.pricebook.load();
     let rules_in = super::rule_inputs::collect(state, &book, key.user_id).await;

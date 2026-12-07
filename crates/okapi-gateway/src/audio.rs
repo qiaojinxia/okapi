@@ -85,6 +85,18 @@ async fn handle_speech(
             codes::MODEL_NOT_ALLOWED,
         ));
     }
+    okapi_engine::content_filter::enforce_text(
+        state,
+        headers,
+        &key,
+        request_id,
+        "/v1/audio/speech",
+        &canonical,
+        |max_bytes| {
+            okapi_kernel::content_filter::extract_plain_text(&[probe.input.as_str()], max_bytes)
+        },
+    )
+    .await?;
 
     // Physical character quantity is confined to quoting; Token counters stay empty.
     let chars = u32::try_from(probe.input.chars().count()).unwrap_or(u32::MAX);
@@ -286,6 +298,28 @@ async fn handle_transcriptions(
             StatusCode::FORBIDDEN,
             codes::MODEL_NOT_ALLOWED,
         ));
+    }
+    let has_prompt = parts.iter().any(|(name, _, _, _)| name == "prompt");
+    if has_prompt {
+        let endpoint = format!("/v1{path}");
+        okapi_engine::content_filter::enforce_text(
+            state,
+            headers,
+            &key,
+            request_id,
+            &endpoint,
+            &canonical,
+            |max_bytes| {
+                let prompts: Vec<String> = parts
+                    .iter()
+                    .filter(|(name, _, _, _)| name == "prompt")
+                    .map(|(_, _, _, data)| String::from_utf8_lossy(data).into_owned())
+                    .collect();
+                let refs: Vec<&str> = prompts.iter().map(String::as_str).collect();
+                okapi_kernel::content_filter::extract_plain_text(&refs, max_bytes)
+            },
+        )
+        .await?;
     }
 
     // per_call：预扣即终额（时长无法本地解码，§4.4 定案）

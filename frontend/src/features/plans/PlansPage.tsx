@@ -29,7 +29,9 @@ interface PlanRow {
   group_code: string | null
   balance_valid_days: number | null
   price_micro: number
-  period: 1 | 2 | 3 | null
+  period: 1 | 2 | 3 | 4 | null
+  window_hours: number | null
+  weekly_quota_micro: number | null
   duration_days: number | null
   sort_order: number
   description: string | null
@@ -121,12 +123,23 @@ export function PlansPage() {
                   </Badge>
                 </Td>
                 <Td numeric>
-                  {formatMoney(p.grant_micro, i18n.language)}
-                  {p.kind === 1 && p.period !== null && (
-                    <span className="text-xs text-muted-foreground">
-                      {' / '}
-                      {t(`admin:planPeriod_${p.period}`)}
-                    </span>
+                  <div>
+                    {formatMoney(p.grant_micro, i18n.language)}
+                    {p.kind === 1 && p.period !== null && (
+                      <span className="text-xs text-muted-foreground">
+                        {' / '}
+                        {p.period === 4
+                          ? t('admin:planPeriodHours', { hours: p.window_hours ?? 5 })
+                          : t(`admin:planPeriod_${p.period}`)}
+                      </span>
+                    )}
+                  </div>
+                  {p.kind === 1 && p.weekly_quota_micro != null && (
+                    <div className="text-[11px] text-muted-foreground">
+                      {t('admin:planWeeklyCapShort', {
+                        amount: formatMoney(p.weekly_quota_micro, i18n.language),
+                      })}
+                    </div>
                   )}
                 </Td>
                 <Td numeric>

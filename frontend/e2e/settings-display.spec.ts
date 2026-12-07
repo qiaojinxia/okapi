@@ -80,18 +80,23 @@ async function prepare(page: Page, initial: number | null = null) {
               channel_id: 1,
               channel_name: 'co',
               status: 20,
-              prompt_tokens: 100,
-              completion_tokens: 50,
-              cached_tokens: 0,
-              cache_write_tokens: 0,
+              usage: {
+                prompt_tokens: 100,
+                completion_tokens: 50,
+                cached_tokens: 0,
+                cache_write_tokens: 0,
+                reasoning_tokens: 0,
+                input_unit: 'tokens',
+              },
               amount_micro: 316_447,
               original_amount_micro: 316_447,
               discount_micro: 0,
               upstream_cost_micro: 200_000,
               latency_ms: 800,
               ttft_ms: 200,
-              stream: true,
+              is_stream: true,
               client_type: 'claude_code',
+              ts: '2026-12-07 03:00:00',
               created_at: '2026-12-07T03:00:00Z',
             },
           ],
@@ -139,7 +144,7 @@ test('显示设置：默认 2 位小数，切换 4 位 / 6 位 / 0 位即时生�
   await expect(preview).toContainText('US$10.00')
 
   // 顶栏余额默认展示 2 位小数
-  await expect(page.locator('header')).toContainText('US$650.12')
+  await expect(page.locator('header').first()).toContainText('US$650.12')
 
   const save = page.getByRole('button', { name: '保存', exact: true })
   await expect(save).toBeDisabled()
@@ -151,7 +156,7 @@ test('显示设置：默认 2 位小数，切换 4 位 / 6 位 / 0 位即时生�
   await expect(preview).toContainText('US$10.00')
   await save.click()
   await expect.poll(() => state.posts).toEqual([{ key: 'money_decimal_places', value: 4 }])
-  await expect(page.locator('header')).toContainText('US$650.1179')
+  await expect(page.locator('header').first()).toContainText('US$650.1179')
   await expect(save).toBeDisabled()
 
   // 改为 6 位小数后切到日志页，消费列展示完整 6 位小数
@@ -169,7 +174,7 @@ test('显示设置：默认 2 位小数，切换 4 位 / 6 位 / 0 位即时生�
   await expect(select).toHaveValue('2')
   await save.click()
   await expect.poll(() => state.posts.at(-1)).toEqual({ key: 'money_decimal_places', value: 2 })
-  await expect(page.locator('header')).toContainText('US$650.12')
+  await expect(page.locator('header').first()).toContainText('US$650.12')
 
   await page.goto('/admin/logs')
   await expect(page.locator('tbody')).toContainText('US$0.32')

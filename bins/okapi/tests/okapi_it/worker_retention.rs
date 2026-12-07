@@ -240,6 +240,8 @@ impl Bed {
                 balance_valid_days: None,
                 price_micro: 1_000_000,
                 period: Some(1),
+                window_hours: None,
+                weekly_quota_micro: None,
                 duration_days: Some(30),
                 sort_order: 0,
                 description: None,

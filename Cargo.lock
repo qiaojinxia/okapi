@@ -2382,6 +2382,7 @@ dependencies = [
 name = "okapi-kernel"
 version = "0.1.0"
 dependencies = [
+ "aho-corasick",
  "anyhow",
  "async-nats",
  "axum",
@@ -2397,6 +2398,7 @@ dependencies = [
  "okapi-ledger",
  "okapi-pricing",
  "okapi-store",
+ "regex",
  "reqwest",
  "rustix",
  "serde",

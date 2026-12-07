@@ -19,8 +19,11 @@ pub async fn enqueue(
         || source.len() > 96
         || actor.len() > 64
         || plan.duration_days <= 0
-        || !(1..=3).contains(&plan.period)
+        || store::Period::from_parts(plan.period, plan.window_hours).is_none()
         || !(1..=crate::holds::MAXIMUM_MICROS).contains(&plan.quota_micro)
+        || plan.weekly_quota_micro.is_some_and(|w| {
+            !(1..=crate::holds::MAXIMUM_MICROS).contains(&w) || plan.period == 2
+        })
     {
         return Err(LedgerError::InvalidHold("subscription_grant"));
     }
@@ -42,7 +45,26 @@ pub async fn enqueue(
     let now = chrono::Utc::now();
     store::expiry_after(now, plan.duration_days)?;
     if !defer_conflict {
-        let active=sqlx::query!("SELECT plan_id,plan_code_snapshot,quota_micro,period_snapshot,group_code_snapshot,expires_at FROM user_subscriptions WHERE user_id=$1 AND status=1",uid).fetch_optional(&mut **tx).await?;
+        #[derive(sqlx::FromRow)]
+        struct ActiveTerms {
+            plan_id: i64,
+            plan_code_snapshot: String,
+            quota_micro: i64,
+            period_snapshot: i16,
+            window_hours_snapshot: Option<i32>,
+            weekly_quota_micro: Option<i64>,
+            group_code_snapshot: Option<String>,
+            expires_at: chrono::DateTime<chrono::Utc>,
+        }
+        let active: Option<ActiveTerms> = sqlx::query_as(
+            "SELECT plan_id, plan_code_snapshot, quota_micro, period_snapshot,
+                    window_hours_snapshot, weekly_quota_micro, group_code_snapshot, expires_at
+             FROM user_subscriptions
+             WHERE user_id = $1 AND status = 1",
+        )
+        .bind(uid)
+        .fetch_optional(&mut **tx)
+        .await?;
         if let Some(active) = &active {
             store::expiry_after(active.expires_at.max(now), plan.duration_days)?;
         }
@@ -50,6 +72,8 @@ pub async fn enqueue(
             && (active.plan_id != plan.id
                 || active.quota_micro != plan.quota_micro
                 || active.period_snapshot != plan.period
+                || active.window_hours_snapshot != plan.window_hours
+                || active.weekly_quota_micro != plan.weekly_quota_micro
                 || active.group_code_snapshot != plan.group_code)
         {
             return Err(LedgerError::SubscriptionActive(active.plan_code_snapshot));
@@ -61,6 +85,98 @@ pub async fn enqueue(
     sqlx::query!("INSERT INTO subscription_grants(id,user_id,source,plan_snapshot,actor) VALUES($1,$2,$3,$4,$5)",id,uid,source,snapshot,actor)
         .execute(&mut **tx).await?;
     Ok(id)
+}
+
+pub struct WalletPurchaseReceipt {
+    pub receipt: Receipt,
+    pub balance_after: Option<Money>,
+}
+
+/// 使用钱包余额原子购买 / 续期订阅套餐：
+/// 同一用户级锁（`UserGuard`）+ 单 PG 事务内校验可支配余额（扣除在途冻结与过期余额）、
+/// 校验异套餐冲突、扣减钱包并入队订阅授予，再同步热账本。相同 `source` 幂等重放不重复扣款。
+pub async fn purchase_with_wallet(
+    pg: &PgPool,
+    ledger: &BalanceLedger,
+    uid: i64,
+    plan: &SubPlan,
+    source: &str,
+    actor: &str,
+) -> Result<WalletPurchaseReceipt, LedgerError> {
+    if plan.price_micro <= 0 || plan.price_micro > crate::holds::MAXIMUM_MICROS {
+        return Err(LedgerError::InvalidHold("subscription_price"));
+    }
+    let mut guard = UserGuard::acquire(pg, uid).await?;
+    guard.synchronize(ledger).await?;
+    let wallet_frozen = guard.wallet_frozen(ledger).await?;
+
+    let mut tx = guard.connection()?.begin().await?;
+    // 幂等重放检查必须在扣钱包前完成，避免重试扣两次钱
+    let existing: Option<(Uuid, serde_json::Value)> = sqlx::query_as(
+        "SELECT id, plan_snapshot FROM subscription_grants WHERE user_id = $1 AND source = $2",
+    )
+    .bind(uid)
+    .bind(source)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    let id = if let Some((existing_id, snapshot)) = existing {
+        let accepted: SubPlan = serde_json::from_value(snapshot)
+            .map_err(|_| LedgerError::InvalidHold("subscription_snapshot"))?;
+        if accepted.id != plan.id {
+            return Err(LedgerError::ReservationConflict);
+        }
+        tx.commit().await?;
+        existing_id
+    } else {
+        let user_row: Option<(i64, Option<chrono::DateTime<chrono::Utc>>)> = sqlx::query_as(
+            "SELECT balance_micro, balance_expires_at FROM users WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
+        )
+        .bind(uid)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some((balance_micro, balance_expires_at)) = user_row else {
+            return Err(LedgerError::UserNotFound);
+        };
+        let now = chrono::Utc::now();
+        if balance_expires_at.is_some_and(|at| at <= now) {
+            return Err(LedgerError::InsufficientQuota);
+        }
+        let spendable = balance_micro.saturating_sub(wallet_frozen.as_micros());
+        if spendable < plan.price_micro {
+            return Err(LedgerError::InsufficientQuota);
+        }
+        // 先校验并入队订阅授予（若异套餐冲突直接返回 409，不动钱包）
+        let grant_id = enqueue(&mut tx, uid, plan, source, actor, false).await?;
+        // 同事务扣减钱包余额并写入 fund_transfers 待热同步
+        crate::transfers::credit_in_tx(
+            &mut tx,
+            uid,
+            Money::from_micros(-plan.price_micro),
+            "sub_purchase",
+            actor,
+            serde_json::json!({
+                "plan_code": plan.plan_code,
+                "source": source,
+                "price_micro": plan.price_micro,
+                "operation_id": grant_id,
+            }),
+        )
+        .await?;
+        tx.commit().await?;
+        grant_id
+    };
+
+    let receipt = finish(&mut guard, ledger, uid, id).await;
+    let balance_after = if receipt.pending {
+        None
+    } else {
+        ledger.balance(uid).await.ok()
+    };
+    Ok(WalletPurchaseReceipt {
+        receipt,
+        balance_after,
+    })
 }
 
 pub async fn request(
@@ -170,8 +286,24 @@ async fn apply(
         store::activate_in_tx(&mut tx, uid, &plan, chrono::Utc::now(), &row.source).await?;
     let (sub, kind) = match outcome {
         ActivateOutcome::Activated(sub) => {
-            effects::reset(&mut tx,uid,Money::from_micros(sub.quota_micro),frozen,"sub_grant",&row.actor,
-                serde_json::json!({"plan_code":plan.plan_code,"source":row.source,"subscription_id":sub.id,"operation_id":id})).await?;
+            let initial_quota = Money::from_micros(plan.initial_pool_quota());
+            effects::reset(
+                &mut tx,
+                uid,
+                initial_quota,
+                frozen,
+                "sub_grant",
+                &row.actor,
+                serde_json::json!({
+                    "plan_code": plan.plan_code,
+                    "source": row.source,
+                    "subscription_id": sub.id,
+                    "operation_id": id,
+                    "window_hours": plan.window_hours,
+                    "weekly_quota_micro": plan.weekly_quota_micro,
+                }),
+            )
+            .await?;
             (sub, "activated")
         }
         ActivateOutcome::Renewed(sub) => {

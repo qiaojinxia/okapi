@@ -65,4 +65,8 @@ pub enum LedgerError {
     /// 激活期内换别的套餐（IMPLEMENTATION §11.28；升降级 backlog）。携带当前套餐码。
     #[error("subscription_active: {0}")]
     SubscriptionActive(String),
+
+    /// 钱包可用余额不足（扣除在途预扣后低于目标金额）。
+    #[error("insufficient_quota")]
+    InsufficientQuota,
 }

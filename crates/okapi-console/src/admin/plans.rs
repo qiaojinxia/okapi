@@ -28,9 +28,15 @@ pub struct UpsertPlanReq {
     /// kind 1：售价（0 = 不可自助购买）。
     #[serde(default)]
     pub price_micro: i64,
-    /// kind 1 必填：1 日 2 周 3 月。
+    /// kind 1 必填：1 日 2 周 3 月 4 按 N 小时。
     #[serde(default)]
     pub period: Option<i16>,
+    /// kind 1 且 period = 4 必填：每窗小时数（1..=168，如 5 小时）。
+    #[serde(default)]
+    pub window_hours: Option<i32>,
+    /// kind 1 可选（period ≠ 2）：7 天滚动周限额（micro）。
+    #[serde(default)]
+    pub weekly_quota_micro: Option<i64>,
     /// kind 1 必填：有效期（天）。
     #[serde(default)]
     pub duration_days: Option<i32>,
@@ -41,6 +47,7 @@ pub struct UpsertPlanReq {
 }
 
 /// 建/改套餐（#1790-5；plan_code 幂等 upsert；订阅形态字段校验见 §11.28）。
+#[allow(clippy::too_many_lines)]
 pub async fn upsert_plan(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -62,18 +69,41 @@ pub async fn upsert_plan(
     if !(0..=okapi_ledger::holds::MAXIMUM_MICROS).contains(&req.price_micro) {
         return Err(AppError::bad_request().with_param("price_micro"));
     }
-    let (period, duration_days, balance_valid_days) = match req.kind {
-        0 => (None, None, req.balance_valid_days),
+    let (period, window_hours, weekly_quota_micro, duration_days, balance_valid_days) = match req.kind {
+        0 => (None, None, None, None, req.balance_valid_days),
         1 => {
-            let Some(period) = req.period.filter(|p| (1..=3).contains(p)) else {
+            let Some(period) = req.period.filter(|p| (1..=4).contains(p)) else {
                 return Err(AppError::bad_request().with_param("period"));
+            };
+            let window_hours = if period == okapi_store::subscriptions::HOURS_PERIOD {
+                let Some(hours) = req
+                    .window_hours
+                    .filter(|h| (1..=okapi_store::subscriptions::MAX_WINDOW_HOURS).contains(h))
+                else {
+                    return Err(AppError::bad_request().with_param("window_hours"));
+                };
+                Some(hours)
+            } else {
+                if req.window_hours.is_some() {
+                    return Err(AppError::bad_request().with_param("window_hours"));
+                }
+                None
+            };
+            let weekly_quota_micro = match req.weekly_quota_micro {
+                None => None,
+                Some(w)
+                    if period != 2 && (1..=okapi_ledger::holds::MAXIMUM_MICROS).contains(&w) =>
+                {
+                    Some(w)
+                }
+                Some(_) => return Err(AppError::bad_request().with_param("weekly_quota_micro")),
             };
             let Some(days) = req.duration_days.filter(|d| *d > 0) else {
                 return Err(AppError::bad_request().with_param("duration_days"));
             };
             okapi_store::subscriptions::expiry_after(chrono::Utc::now(), days)
                 .map_err(|_| AppError::bad_request().with_param("duration_days"))?;
-            (Some(period), Some(days), None)
+            (Some(period), window_hours, weekly_quota_micro, Some(days), None)
         }
         _ => return Err(AppError::bad_request().with_param("kind")),
     };
@@ -93,6 +123,8 @@ pub async fn upsert_plan(
             balance_valid_days,
             price_micro: req.price_micro,
             period,
+            window_hours,
+            weekly_quota_micro,
             duration_days,
             sort_order: req.sort_order,
             description: req
@@ -115,6 +147,8 @@ pub async fn upsert_plan(
             "balance_valid_days": balance_valid_days,
             "price_micro": req.price_micro,
             "period": period,
+            "window_hours": window_hours,
+            "weekly_quota_micro": weekly_quota_micro,
             "duration_days": duration_days,
         }),
     )

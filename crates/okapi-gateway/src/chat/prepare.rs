@@ -119,6 +119,18 @@ pub(super) async fn prepare_chat(
         None
     };
     let parsed = parsed.or(owned_parsed.as_ref());
+    if let Some(value) = parsed {
+        okapi_engine::content_filter::enforce_text(
+            state,
+            headers,
+            &key,
+            request_id,
+            ingress.endpoint(),
+            &canonical,
+            |max_bytes| okapi_kernel::content_filter::extract_chat_text(value, max_bytes),
+        )
+        .await?;
+    }
 
     let book = state.pricebook.load();
     let pin = super::super::channel_test::current();

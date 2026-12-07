@@ -32,6 +32,7 @@ pub mod oauth_cred;
 // ---- 数据面准入、调度、协议执行与异步媒体 ----
 pub mod admission;
 pub mod candidates;
+pub mod content_filter;
 pub mod dialect;
 pub mod execution_plan;
 pub mod extensions;
@@ -230,6 +231,10 @@ pub async fn build_state_with_clients(
                 .time_to_live(Duration::from_secs(10))
                 .build(),
             request_policy: moka::future::Cache::builder()
+                .max_capacity(1)
+                .time_to_live(Duration::from_secs(10))
+                .build(),
+            content_filter: moka::future::Cache::builder()
                 .max_capacity(1)
                 .time_to_live(Duration::from_secs(10))
                 .build(),

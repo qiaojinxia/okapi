@@ -219,6 +219,9 @@ impl From<LedgerError> for AppError {
             LedgerError::SubscriptionActive(plan_code) => {
                 Self::new(StatusCode::CONFLICT, "subscription_active").with_param(plan_code)
             }
+            LedgerError::InsufficientQuota => {
+                Self::new(StatusCode::PAYMENT_REQUIRED, codes::INSUFFICIENT_QUOTA)
+            }
             LedgerError::Store(err) => Self::from(err),
             LedgerError::UserNotFound => {
                 Self::new(StatusCode::NOT_FOUND, codes::NOT_FOUND).with_param("user_id")

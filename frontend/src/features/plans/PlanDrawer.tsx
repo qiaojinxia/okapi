@@ -15,6 +15,8 @@ import { describeError } from '@/lib/i18n'
 import { formatMoney } from '@/lib/money'
 import { qk } from '@/lib/query-keys'
 
+import { scaledInteger } from '@/features/settings/setting-catalog'
+
 /// 套餐抽屉；`initial` 给出即为编辑（plan_code 锁定，后端按 code upsert）。
 /// 编辑态回填所需的最小字段（与 PlansPage 的 PlanRow 兼容）。
 export interface PlanInitial {
@@ -26,13 +28,16 @@ export interface PlanInitial {
   group_code: string | null
   balance_valid_days: number | null
   price_micro: number
-  period: 1 | 2 | 3 | null
+  period: 1 | 2 | 3 | 4 | null
+  window_hours: number | null
+  weekly_quota_micro: number | null
   duration_days: number | null
   sort_order: number
   description: string | null
 }
 
-const PERIODS = [1, 2, 3] as const
+const PERIODS = [4, 1, 2, 3] as const
+const HOUR_PRESETS = [3, 5, 12, 24] as const
 
 function usdInput(micro: number): string {
   return String(micro / 1_000_000)
@@ -40,6 +45,16 @@ function usdInput(micro: number): string {
 
 function toMicro(usd: string): number {
   return Math.round((Number(usd) || 0) * 1_000_000)
+}
+
+function optionalPositiveMicro(raw: string): { value: number | undefined; invalid: boolean } {
+  const trimmed = raw.trim()
+  if (trimmed === '') return { value: undefined, invalid: false }
+  const text = /^\d+\.$/.test(trimmed) ? trimmed.slice(0, -1) : trimmed.replace(/^\.(?=\d)/, '0.')
+  if (!/^\d+(?:\.\d{1,6})?$/.test(text)) return { value: undefined, invalid: true }
+  const micro = scaledInteger(text, 6)
+  if (micro === null || micro <= 0) return { value: undefined, invalid: true }
+  return { value: micro, invalid: false }
 }
 
 function intOrUndef(raw: string): number | undefined {
@@ -68,7 +83,10 @@ export function PlanDrawer({
     group_code: initial?.group_code ?? '',
     balance_valid_days: initial?.balance_valid_days == null ? '' : String(initial.balance_valid_days),
     price_usd: initial && initial.price_micro > 0 ? usdInput(initial.price_micro) : '',
-    period: initial?.period ?? 3,
+    period: (initial?.period ?? 3) as 1 | 2 | 3 | 4,
+    window_hours: initial?.window_hours == null ? '5' : String(initial.window_hours),
+    weekly_quota_usd:
+      initial?.weekly_quota_micro != null ? usdInput(initial.weekly_quota_micro) : '',
     duration_days: initial?.duration_days == null ? '30' : String(initial.duration_days),
     sort_order: String(initial?.sort_order ?? 0),
     description: initial?.description ?? '',
@@ -83,7 +101,21 @@ export function PlanDrawer({
   const grantMicro = toMicro(form.grant_usd)
   const priceMicro = form.price_usd.trim() === '' ? 0 : toMicro(form.price_usd)
   const durationDays = intOrUndef(form.duration_days)
-  const subscriptionInvalid = kind === 1 && (durationDays === undefined || priceMicro < 0)
+  const windowHoursRaw = intOrUndef(form.window_hours)
+  const windowHours =
+    form.period === 4 && windowHoursRaw !== undefined && windowHoursRaw >= 1 && windowHoursRaw <= 168
+      ? windowHoursRaw
+      : undefined
+  const weeklyCap =
+    form.period === 2
+      ? { value: undefined, invalid: false }
+      : optionalPositiveMicro(form.weekly_quota_usd)
+  const subscriptionInvalid =
+    kind === 1 &&
+    (durationDays === undefined ||
+      priceMicro < 0 ||
+      (form.period === 4 && windowHours === undefined) ||
+      weeklyCap.invalid)
   // 编辑时 code 锁定，只在新建时按机器标识规则校验（后端 ensure_code，最长 64）
   const codeInvalid = !editing && form.plan_code.trim() !== '' && !isMachineCode(form.plan_code, 64)
 
@@ -100,6 +132,8 @@ export function PlanDrawer({
           balance_valid_days: kind === 0 ? intOrUndef(form.balance_valid_days) : undefined,
           price_micro: kind === 1 ? priceMicro : 0,
           period: kind === 1 ? form.period : undefined,
+          window_hours: kind === 1 && form.period === 4 ? windowHours : undefined,
+          weekly_quota_micro: kind === 1 && form.period !== 2 ? weeklyCap.value : undefined,
           duration_days: kind === 1 ? durationDays : undefined,
           sort_order: Math.trunc(Number(form.sort_order) || 0),
           description: form.description.trim() === '' ? undefined : form.description.trim(),
@@ -113,7 +147,11 @@ export function PlanDrawer({
   })
 
   const money = (micro: number) => formatMoney(micro, i18n.language)
-  const periodLabel = (p: 1 | 2 | 3) => t(`admin:planPeriod_${p}`)
+  const periodLabel = (p: 1 | 2 | 3 | 4) => t(`admin:planPeriod_${p}`)
+  const periodSummaryLabel =
+    form.period === 4 && windowHours !== undefined
+      ? t('admin:planPeriodHours', { hours: windowHours })
+      : periodLabel(form.period)
 
   return (
     <Drawer
@@ -259,14 +297,72 @@ export function PlanDrawer({
                 />
               </div>
             </div>
+            {form.period === 4 && (
+              <div className="flex flex-wrap items-end gap-3">
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="p-window-hours">{t('admin:planWindowHours')}</Label>
+                  <Input
+                    id="p-window-hours"
+                    className="w-28"
+                    inputMode="numeric"
+                    value={form.window_hours}
+                    aria-invalid={windowHours === undefined || undefined}
+                    onChange={(e) => setForm((f) => ({ ...f, window_hours: e.target.value }))}
+                  />
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5 pb-0.5">
+                  {HOUR_PRESETS.map((h) => (
+                    <Button
+                      key={h}
+                      type="button"
+                      size="sm"
+                      variant={windowHours === h ? 'secondary' : 'outline'}
+                      onClick={() => setForm((f) => ({ ...f, window_hours: String(h) }))}
+                    >
+                      {t('admin:planWindowHoursPreset', { hours: h })}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+            )}
+            {form.period !== 2 && (
+              <div className="flex flex-wrap items-end gap-3">
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="p-weekly-cap">{t('admin:planWeeklyCap')}</Label>
+                  <Input
+                    id="p-weekly-cap"
+                    className="w-36"
+                    inputMode="decimal"
+                    value={form.weekly_quota_usd}
+                    placeholder={t('admin:planWeeklyCapUnset')}
+                    aria-invalid={weeklyCap.invalid || undefined}
+                    onChange={(e) => setForm((f) => ({ ...f, weekly_quota_usd: e.target.value }))}
+                  />
+                </div>
+                <p className="min-w-48 flex-1 pb-2 text-xs text-muted-foreground">
+                  {t('admin:planWeeklyCapHint')}
+                </p>
+              </div>
+            )}
             <p className="text-xs text-muted-foreground">
               {durationDays === undefined
                 ? t('admin:planDurationRequired')
-                : t('admin:planSubSummary', {
-                    quota: money(grantMicro),
-                    period: periodLabel(form.period),
-                    days: durationDays,
-                  })}
+                : form.period === 4 && windowHours === undefined
+                  ? t('admin:planWindowHoursRequired')
+                  : weeklyCap.invalid
+                    ? t('admin:planWeeklyCapInvalid')
+                    : weeklyCap.value !== undefined
+                      ? t('admin:planSubSummaryWithWeekly', {
+                          quota: money(grantMicro),
+                          period: periodSummaryLabel,
+                          weekly: money(weeklyCap.value),
+                          days: durationDays,
+                        })
+                      : t('admin:planSubSummary', {
+                          quota: money(grantMicro),
+                          period: periodSummaryLabel,
+                          days: durationDays,
+                        })}
             </p>
           </FieldGroup>
 

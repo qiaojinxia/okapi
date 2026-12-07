@@ -203,8 +203,12 @@ pub struct PlanSpec<'a> {
     pub balance_valid_days: Option<i32>,
     /// kind 1：售价（0 = 不可自助购买）。
     pub price_micro: i64,
-    /// kind 1 必填：1 日 2 周 3 月。
+    /// kind 1 必填：1 日 2 周 3 月 4 按 N 小时。
     pub period: Option<i16>,
+    /// kind 1 & period = 4 必填：小时数（1..=168）。
+    pub window_hours: Option<i32>,
+    /// kind 1 可选：7 天滚动周限额（micro）。
+    pub weekly_quota_micro: Option<i64>,
     /// kind 1 必填：有效期（天）。
     pub duration_days: Option<i32>,
     pub sort_order: i32,
@@ -213,37 +217,39 @@ pub struct PlanSpec<'a> {
 
 /// 建/改套餐（plan_code 幂等 upsert；改动不影响存量订阅——它们存的是快照）。
 pub async fn create_plan(pool: &PgPool, spec: &PlanSpec<'_>) -> Result<i64, StoreError> {
-    let id = sqlx::query_scalar!(
-        r#"
-        INSERT INTO plans (plan_code, display_name, kind, grant_micro, group_code, balance_valid_days,
-                           price_micro, period, duration_days, sort_order, description)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-        ON CONFLICT (plan_code) DO UPDATE
-            SET display_name = EXCLUDED.display_name,
-                kind = EXCLUDED.kind,
-                grant_micro = EXCLUDED.grant_micro,
-                group_code = EXCLUDED.group_code,
-                balance_valid_days = EXCLUDED.balance_valid_days,
-                price_micro = EXCLUDED.price_micro,
-                period = EXCLUDED.period,
-                duration_days = EXCLUDED.duration_days,
-                sort_order = EXCLUDED.sort_order,
-                description = EXCLUDED.description,
-                status = 1
-        RETURNING id
-        "#,
-        spec.plan_code,
-        spec.display_name,
-        spec.kind,
-        spec.grant_micro,
-        spec.group_code,
-        spec.balance_valid_days,
-        spec.price_micro,
-        spec.period,
-        spec.duration_days,
-        spec.sort_order,
-        spec.description
+    let id: i64 = sqlx::query_scalar(
+        "INSERT INTO plans (plan_code, display_name, kind, grant_micro, group_code, balance_valid_days,
+                            price_micro, period, window_hours, weekly_quota_micro, duration_days, sort_order, description)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+         ON CONFLICT (plan_code) DO UPDATE
+             SET display_name = EXCLUDED.display_name,
+                 kind = EXCLUDED.kind,
+                 grant_micro = EXCLUDED.grant_micro,
+                 group_code = EXCLUDED.group_code,
+                 balance_valid_days = EXCLUDED.balance_valid_days,
+                 price_micro = EXCLUDED.price_micro,
+                 period = EXCLUDED.period,
+                 window_hours = EXCLUDED.window_hours,
+                 weekly_quota_micro = EXCLUDED.weekly_quota_micro,
+                 duration_days = EXCLUDED.duration_days,
+                 sort_order = EXCLUDED.sort_order,
+                 description = EXCLUDED.description,
+                 status = 1
+         RETURNING id",
     )
+    .bind(spec.plan_code)
+    .bind(spec.display_name)
+    .bind(spec.kind)
+    .bind(spec.grant_micro)
+    .bind(spec.group_code)
+    .bind(spec.balance_valid_days)
+    .bind(spec.price_micro)
+    .bind(spec.period)
+    .bind(spec.window_hours)
+    .bind(spec.weekly_quota_micro)
+    .bind(spec.duration_days)
+    .bind(spec.sort_order)
+    .bind(spec.description)
     .fetch_one(pool)
     .await?;
     Ok(id)

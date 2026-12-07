@@ -13,7 +13,7 @@ import { usePermission } from '@/hooks/use-auth'
 import { apiFetch } from '@/lib/api'
 import { describeError } from '@/lib/i18n'
 import { invalidateSetting } from '@/lib/invalidate'
-import { setMoneyDecimalPlaces } from '@/lib/money'
+import { formatMoney, setMoneyDecimalPlaces } from '@/lib/money'
 import { qk } from '@/lib/query-keys'
 import { cn } from '@/lib/utils'
 import { Link } from '@tanstack/react-router'
@@ -141,6 +141,30 @@ function SettingSummary({ row }: { row: SettingRow }) {
   if (row.key === 'pricing_base_per_1m_micro' && typeof value === 'number') return <div className="space-y-1 tabular-nums"><p className="font-semibold">${value / 1_000_000} / 1M tokens</p><p className="text-xs text-muted-foreground">{t('admin:pricingBasePublished', { price: (row.published_value ?? 2_000_000) / 1_000_000 })}</p></div>
   if (row.key === 'aff_percent_bp' && typeof value === 'number') return <span className="font-semibold tabular-nums">{(value / 100).toLocaleString(i18n.language, { maximumFractionDigits: 2 })}% <span className="font-normal text-muted-foreground">{t('admin:settingRebateUnit')}</span></span>
   if (row.key === 'money_decimal_places' && typeof value === 'number') return <span className="font-semibold tabular-nums">{t('admin:moneyDecimalsSummary', { n: value })}</span>
+  if (row.key === 'checkin_policy' && isRecord(value)) {
+    const enabled = value.enabled === true
+    const min = typeof value.min_reward_micro === 'number' ? value.min_reward_micro : 100_000
+    const max = typeof value.max_reward_micro === 'number' ? value.max_reward_micro : min
+    const range = min === max ? formatMoney(min, i18n.language) : `${formatMoney(min, i18n.language)} – ${formatMoney(max, i18n.language)}`
+    return <>
+      <Badge variant={enabled ? 'success' : 'muted'} dot>{t(enabled ? 'common:enabled' : 'common:disabled')}</Badge>
+      <span className="text-xs text-muted-foreground tabular-nums">{range}</span>
+    </>
+  }
+  if (row.key === 'content_filter' && isRecord(value)) {
+    const enabled = value.enabled === true
+    const action = value.action === 'audit' ? 'audit' : 'block'
+    const words = Array.isArray(value.words) ? value.words.length : 0
+    const regexes = Array.isArray(value.regex_patterns) ? value.regex_patterns.length : 0
+    return <>
+      <Badge variant={!enabled ? 'muted' : action === 'block' ? 'destructive' : 'warning'} dot>
+        {!enabled ? t('admin:contentFilterStatusOff') : action === 'block' ? t('admin:contentFilterStatusBlock') : t('admin:contentFilterStatusAudit')}
+      </Badge>
+      <span className="text-xs text-muted-foreground tabular-nums">
+        {t('admin:contentFilterSummaryCounts', { words, regexes })}
+      </span>
+    </>
+  }
   if (row.key === 'ssrf_policy' && isRecord(value)) return <>
     <Badge variant={value.allow_http_upstream === false ? 'muted' : 'warning'}>{t(value.allow_http_upstream === false ? 'admin:settingUpstreamHttpsOnly' : 'admin:settingUpstreamHttpAllowed')}</Badge>
     <Badge variant={value.allow_http ? 'warning' : 'muted'}>{t(value.allow_http ? 'admin:settingHttpAllowed' : 'admin:settingHttpsOnly')}</Badge>
