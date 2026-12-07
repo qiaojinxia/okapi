@@ -36,8 +36,10 @@ async fn first_candidate(
     state: &AppState,
     canonical: &str,
     key: &okapi_store::AuthedKey,
+    client_type: &str,
 ) -> Result<okapi_store::ChannelCandidate, AppError> {
-    let candidates = super::candidates::media(state, key, canonical, MediaSurface::Audio).await?;
+    let candidates =
+        super::candidates::media(state, key, canonical, MediaSurface::Audio, client_type).await?;
     // 只发一次（不 failover）：取第一个过得了 key 级 RPM / 当日消费闸的候选
     for cand in candidates {
         if super::key_gate::check(state, &cand).await.is_ok() {
@@ -113,7 +115,7 @@ async fn handle_speech(
         source_window.as_deref(),
         &origin,
     );
-    let cand = match first_candidate(state, &canonical, &key).await {
+    let cand = match first_candidate(state, &canonical, &key, origin.client_type).await {
         Ok(c) => c,
         Err(err) => {
             let _ = state
@@ -321,7 +323,7 @@ async fn handle_transcriptions(
         source_window.as_deref(),
         &origin,
     );
-    let cand = match first_candidate(state, &canonical, &key).await {
+    let cand = match first_candidate(state, &canonical, &key, origin.client_type).await {
         Ok(c) => c,
         Err(err) => {
             let _ = state

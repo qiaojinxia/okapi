@@ -138,15 +138,22 @@ async fn handle_create(
         &origin,
     );
     // —— 预扣已建立 ——
-    let candidates =
-        match super::candidates::media(state, &key, &canonical, MediaSurface::Videos).await {
-            Ok(candidates) => candidates,
-            Err(error) => {
-                refund(state, &key, request_id, "videos").await;
-                failure.error(&error);
-                return Err(error);
-            }
-        };
+    let candidates = match super::candidates::media(
+        state,
+        &key,
+        &canonical,
+        MediaSurface::Videos,
+        origin.client_type,
+    )
+    .await
+    {
+        Ok(candidates) => candidates,
+        Err(error) => {
+            refund(state, &key, request_id, "videos").await;
+            failure.error(&error);
+            return Err(error);
+        }
+    };
 
     let mut failover: i16 = 0;
     let mut last_err: Option<AppError> = None;

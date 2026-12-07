@@ -224,6 +224,7 @@ async fn handle(
         body,
         request_id,
         est_prompt,
+        origin.client_type,
     )
     .await
     {
@@ -413,11 +414,13 @@ async fn forward(
     body: &Bytes,
     request_id: Uuid,
     est_prompt: u32,
+    client_type: &str,
 ) -> Result<ForwardOk, (AppError, Option<(i64, i64, String)>, i16)> {
     // rerank 与 embeddings 是同一条 OpenAI 形态的 JSON 中继，按同一面选渠道
-    let candidates = super::candidates::media(state, key, canonical, MediaSurface::Embeddings)
-        .await
-        .map_err(|e| (e, None, 0))?;
+    let candidates =
+        super::candidates::media(state, key, canonical, MediaSurface::Embeddings, client_type)
+            .await
+            .map_err(|e| (e, None, 0))?;
 
     let mut failover: i16 = 0;
     let mut last: Option<(i64, i64, String)> = None;

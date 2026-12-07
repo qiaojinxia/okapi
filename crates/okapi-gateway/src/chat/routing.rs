@@ -71,6 +71,19 @@ pub(super) async fn eligible_candidates(
             ));
         }
     }
+    // 渠道级客户端白名单（settings.allowed_clients）：不满足的渠道跳过让其它渠道承接；
+    // 全被挡下时返回 403 client_not_allowed（管理员点名测试不受此限）。
+    if bill.pin.is_none() {
+        let before = candidates.len();
+        candidates.retain(|c| c.allows_client(bill.client_type));
+        if before > 0 && candidates.is_empty() {
+            return Err(ForwardFailure::app(
+                okapi_kernel::clients::client_not_allowed_error(bill.client_type),
+                0,
+                None,
+            ));
+        }
+    }
     // 账号测试是管理员点名测这条渠道，不受「仅限真机」约束
     if !bill.claude_code_native && bill.pin.is_none() {
         let before = candidates.len();

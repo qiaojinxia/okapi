@@ -1,6 +1,7 @@
 import type { PoolMember } from '@/features/pools/types'
 import type { EgressBinding } from '@/features/proxies/types'
 import {
+  KNOWN_CLIENT_TYPES,
   OVERRIDE_MATCHERS,
   OVERRIDE_OPS,
   TOOL_LOSS_POLICIES,
@@ -10,6 +11,7 @@ import {
   type ChannelSettingsPatch,
   type ClientProfile,
   type CodexClientGate,
+  type KnownClientType,
   type LocalPeriod,
   type LowBalanceRule,
   type OverrideCondition,
@@ -20,6 +22,7 @@ import {
 } from '@/lib/contracts.gen'
 
 export {
+  KNOWN_CLIENT_TYPES,
   OVERRIDE_MATCHERS,
   OVERRIDE_OPS,
   TOOL_LOSS_POLICIES,
@@ -29,6 +32,7 @@ export {
   type ChannelSettingsPatch,
   type ClientProfile,
   type CodexClientGate,
+  type KnownClientType,
   type LocalPeriod,
   type LowBalanceRule,
   type OverrideCondition,
@@ -167,9 +171,16 @@ export interface ChannelKeyRow {
 
 
 export function channelSettingsForSave(settings: ChannelSettings): ChannelSettings {
-  if (!settings.account_control) return settings
-  const { usage: _retired, ...account_control } = settings.account_control
-  return { ...settings, account_control }
+  const { allowed_clients, ...rest } = settings
+  const cleanedClients = Array.isArray(allowed_clients)
+    ? [...new Set(allowed_clients.map((v) => v.trim()).filter(Boolean))]
+    : []
+  const base: ChannelSettings = cleanedClients.length > 0
+    ? { ...rest, allowed_clients: cleanedClients }
+    : rest
+  if (!base.account_control) return base
+  const { usage: _retired, ...account_control } = base.account_control
+  return { ...base, account_control }
 }
 
 
@@ -237,6 +248,9 @@ export function readSettings(raw: Partial<ChannelSettings> | null): ChannelSetti
     thinking_to_content: raw?.thinking_to_content ?? false,
     bill_by_response_model: raw?.bill_by_response_model ?? false,
     strip_request_fields: raw?.strip_request_fields ?? [],
+    ...(Array.isArray(raw?.allowed_clients) && raw.allowed_clients.length > 0
+      ? { allowed_clients: raw.allowed_clients.filter((v): v is string => typeof v === 'string' && v.trim() !== '') }
+      : {}),
     // 不在这里补缺省：未配置就保持 undefined，保存回去仍是"跟随协议缺省"，
     // 站长改协议时不会被一个早先写死的布尔值绊住
     ...(typeof raw?.responses_native === 'boolean' ? { responses_native: raw.responses_native } : {}),

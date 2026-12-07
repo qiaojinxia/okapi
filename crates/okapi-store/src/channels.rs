@@ -36,6 +36,8 @@ pub struct ChannelCandidate {
     /// 不透传给上游的请求顶层字段（channels.settings.strip_request_fields，
     /// new-api rc.23 #6847 对齐；model/messages/stream 受保护不可剥）。
     pub strip_request_fields: Vec<String>,
+    /// 允许接入的客户端白名单（channels.settings.allowed_clients）；空列表 = 不限制。
+    pub allowed_clients: Vec<String>,
     /// 强制写入请求顶层的字段（channels.settings.inject_request_fields）；
     /// 在 strip 之后浅合并。model/messages/stream/provider 受保护。
     pub inject_request_fields: serde_json::Map<String, serde_json::Value>,
@@ -221,6 +223,18 @@ impl ChannelCandidate {
         crate::model_mapping::resolve(&self.model_mapping, model)
     }
 
+    /// 渠道级客户端白名单（`settings.allowed_clients`）：空列表表示不限制；非空时只放行
+    /// 识别结果命中白名单的请求（未识别出的空串 `""` 一律拒绝）。
+    #[must_use]
+    pub fn allows_client(&self, client_type: &str) -> bool {
+        self.allowed_clients.is_empty()
+            || (!client_type.is_empty()
+                && self
+                    .allowed_clients
+                    .iter()
+                    .any(|allowed| allowed == client_type))
+    }
+
     /// 渠道级上游错误状态码归一化（`settings.status_code_mapping`）：未命中或非法时原样返回。
     #[must_use]
     pub fn mapped_error_status(&self, upstream_status: u16) -> u16 {
@@ -244,6 +258,7 @@ struct MemberMeta {
     enabled: bool,
     tags: Vec<String>,
     model_filter: Option<Vec<String>>,
+    allowed_clients: Vec<String>,
     request_overrides: serde_json::Value,
     status_code_mapping: serde_json::Value,
     advanced_routes: serde_json::Value,
@@ -355,9 +370,11 @@ pub async fn candidates_for_model(
                 Option<serde_json::Value>,
                 Option<serde_json::Value>,
                 Option<serde_json::Value>,
+                Option<serde_json::Value>,
             ),
         >(
             r"SELECT pc.pool_code, pc.channel_id, pc.role, pc.enabled, pc.tags, pc.model_filter,
+                     c.settings -> 'allowed_clients',
                      c.settings -> 'request_overrides',
                      c.settings -> 'status_code_mapping',
                      c.settings -> 'advanced_routes'
@@ -378,6 +395,7 @@ pub async fn candidates_for_model(
         enabled,
         tags,
         model_filter,
+        allowed_clients,
         request_overrides,
         status_code_mapping,
         advanced_routes,
@@ -386,6 +404,18 @@ pub async fn candidates_for_model(
         let tags: Vec<String> = serde_json::from_value(tags).unwrap_or_default();
         let model_filter: Option<Vec<String>> =
             model_filter.and_then(|v| serde_json::from_value(v).ok());
+        let allowed_clients: Vec<String> = allowed_clients
+            .and_then(|v| {
+                if v.is_null() {
+                    return Some(Vec::new());
+                }
+                serde_json::from_value(v)
+                    .inspect_err(|error| {
+                        tracing::warn!(channel_id, %error, "settings.allowed_clients is not a string list; ignored");
+                    })
+                    .ok()
+            })
+            .unwrap_or_default();
         meta_map.insert(
             (pool_code, channel_id),
             MemberMeta {
@@ -393,6 +423,7 @@ pub async fn candidates_for_model(
                 enabled,
                 tags,
                 model_filter,
+                allowed_clients,
                 request_overrides: request_overrides.unwrap_or(serde_json::Value::Null),
                 status_code_mapping: status_code_mapping.unwrap_or(serde_json::Value::Null),
                 advanced_routes: advanced_routes.unwrap_or(serde_json::Value::Null),
@@ -420,6 +451,7 @@ pub async fn candidates_for_model(
                 pool_role,
                 pool_tags,
                 pool_model_filter,
+                allowed_clients,
                 request_overrides,
                 status_code_mapping,
                 advanced_routes,
@@ -429,6 +461,7 @@ pub async fn candidates_for_model(
                         "primary".to_owned(),
                         Vec::new(),
                         None,
+                        Vec::new(),
                         serde_json::Value::Null,
                         serde_json::Value::Null,
                         serde_json::Value::Null,
@@ -439,6 +472,7 @@ pub async fn candidates_for_model(
                         m.role.clone(),
                         m.tags.clone(),
                         m.model_filter.clone(),
+                        m.allowed_clients.clone(),
                         m.request_overrides.clone(),
                         m.status_code_mapping.clone(),
                         m.advanced_routes.clone(),
@@ -450,6 +484,7 @@ pub async fn candidates_for_model(
                 pool_role,
                 pool_tags,
                 pool_model_filter,
+                allowed_clients,
                 request_overrides,
                 status_code_mapping,
                 advanced_routes,
@@ -461,6 +496,7 @@ pub async fn candidates_for_model(
                 pool_role,
                 pool_tags,
                 pool_model_filter,
+                allowed_clients,
                 request_overrides,
                 status_code_mapping,
                 advanced_routes,
@@ -520,6 +556,7 @@ pub async fn candidates_for_model(
                             .ok()
                     })
                     .unwrap_or_default(),
+                allowed_clients,
                 inject_request_fields: r
                     .inject_request_fields
                     .and_then(|v| v.as_object().cloned())

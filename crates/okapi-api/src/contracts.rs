@@ -10,6 +10,58 @@ use std::fmt::Write as _;
 
 pub const TOOL_LOSS_POLICIES: &[&str] = &["safe", "strict", "allow"];
 
+/// 网关识别层输出的规范客户端类型清单（前后端唯一真源）。
+/// 分组顺序：编码智能体 / CLI / IDE → 桌面与 Web 聊天客户端 → 官方与编排 SDK → 通用 HTTP 客户端。
+pub const KNOWN_CLIENT_TYPES: &[&str] = &[
+    // Coding Agents / CLI / IDE
+    "claude-code",
+    "codex-cli",
+    "gemini-cli",
+    "zcode",
+    "opencode",
+    "cursor",
+    "cline",
+    "roo-code",
+    "kilo-code",
+    "droid-cli",
+    "aider",
+    "continue",
+    "windsurf",
+    "zed",
+    "kiro",
+    "trae",
+    "qoder",
+    "amp",
+    "goose",
+    "augment",
+    // Desktop / Web Chat Clients
+    "claude-desktop",
+    "cherry-studio",
+    "lobechat",
+    "chatbox",
+    "nextchat",
+    "sillytavern",
+    "immersive-translate",
+    "dify",
+    // Official & Agent SDKs
+    "openai-python",
+    "openai-node",
+    "anthropic-python",
+    "anthropic-node",
+    "vercel-ai-sdk",
+    "langchain",
+    "litellm",
+    // Generic HTTP Clients
+    "postman",
+    "python-requests",
+    "python-httpx",
+    "axios",
+    "node",
+    "go",
+    "okhttp",
+    "curl",
+];
+
 pub const OVERRIDE_OPS: &[&str] = &[
     "set",
     "delete",
@@ -23,17 +75,7 @@ pub const OVERRIDE_OPS: &[&str] = &[
 ];
 
 pub const OVERRIDE_MATCHERS: &[&str] = &[
-    "eq",
-    "neq",
-    "prefix",
-    "suffix",
-    "contains",
-    "regex",
-    "exists",
-    "missing",
-    "gt",
-    "gte",
-    "lt",
+    "eq", "neq", "prefix", "suffix", "contains", "regex", "exists", "missing", "gt", "gte", "lt",
     "lte",
 ];
 
@@ -253,6 +295,8 @@ pub struct ChannelSettingsDto {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub strip_request_fields: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub allowed_clients: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub responses_native: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tool_loss_policy: Option<ToolLossPolicyDto>,
@@ -363,6 +407,11 @@ pub fn render_typescript() -> String {
     out.push_str("] as const\n");
     out.push_str("export type ToolLossPolicy = (typeof TOOL_LOSS_POLICIES)[number]\n\n");
 
+    out.push_str("export const KNOWN_CLIENT_TYPES = [\n");
+    push_string_list(&mut out, KNOWN_CLIENT_TYPES, "  ");
+    out.push_str("] as const\n");
+    out.push_str("export type KnownClientType = (typeof KNOWN_CLIENT_TYPES)[number]\n\n");
+
     out.push_str("export const OVERRIDE_OPS = [\n");
     push_string_list(&mut out, OVERRIDE_OPS, "  ");
     out.push_str("] as const\n");
@@ -411,10 +460,10 @@ pub fn render_typescript() -> String {
         "export interface ChannelExtensions {\n  client_profile?: ClientProfile\n  codex_client?: CodexClientGate\n}\n\n",
     );
     out.push_str(
-        "export interface ChannelSettings {\n  account_control?: AccountControl\n  thinking_to_content: boolean\n  bill_by_response_model: boolean\n  strip_request_fields: string[]\n  responses_native?: boolean\n  tool_loss_policy?: ToolLossPolicy\n  api_version?: string\n  aws_region?: string\n  oauth_token_url?: string\n  balance_refresh?: 'on' | 'off'\n  health_probe?: 'on' | 'off'\n  image_stream_usage?: 'cumulative' | 'per_image'\n  low_balance?: LowBalanceRule\n  extra_headers?: Record<string, string>\n  inject_request_fields?: Record<string, unknown>\n  request_overrides?: RequestOverrideRule[]\n  status_code_mapping?: Record<string, number>\n  advanced_routes?: AdvancedRoute[]\n  extensions?: ChannelExtensions\n}\n\n",
+        "export interface ChannelSettings {\n  account_control?: AccountControl\n  thinking_to_content: boolean\n  bill_by_response_model: boolean\n  strip_request_fields: string[]\n  allowed_clients?: string[]\n  responses_native?: boolean\n  tool_loss_policy?: ToolLossPolicy\n  api_version?: string\n  aws_region?: string\n  oauth_token_url?: string\n  balance_refresh?: 'on' | 'off'\n  health_probe?: 'on' | 'off'\n  image_stream_usage?: 'cumulative' | 'per_image'\n  low_balance?: LowBalanceRule\n  extra_headers?: Record<string, string>\n  inject_request_fields?: Record<string, unknown>\n  request_overrides?: RequestOverrideRule[]\n  status_code_mapping?: Record<string, number>\n  advanced_routes?: AdvancedRoute[]\n  extensions?: ChannelExtensions\n}\n\n",
     );
     out.push_str(
-        "export interface ChannelSettingsPatch {\n  account_control?: Partial<{ [K in keyof AccountControl]: AccountControl[K] | null }> | null\n  thinking_to_content?: boolean | null\n  bill_by_response_model?: boolean | null\n  strip_request_fields?: string[] | null\n  responses_native?: boolean | null\n  tool_loss_policy?: ToolLossPolicy | null\n  api_version?: string | null\n  aws_region?: string | null\n  oauth_token_url?: string | null\n  balance_refresh?: 'on' | 'off' | null\n  health_probe?: 'on' | 'off' | null\n  image_stream_usage?: 'cumulative' | 'per_image' | null\n  low_balance?: LowBalanceRule | null\n  extra_headers?: Record<string, string> | null\n  inject_request_fields?: Record<string, unknown> | null\n  request_overrides?: RequestOverrideRule[] | null\n  status_code_mapping?: Record<string, number> | null\n  advanced_routes?: AdvancedRoute[] | null\n  extensions?: {\n    client_profile?: ClientProfile | null\n    codex_client?: CodexClientGate | null\n  } | null\n}\n",
+        "export interface ChannelSettingsPatch {\n  account_control?: Partial<{ [K in keyof AccountControl]: AccountControl[K] | null }> | null\n  thinking_to_content?: boolean | null\n  bill_by_response_model?: boolean | null\n  strip_request_fields?: string[] | null\n  allowed_clients?: string[] | null\n  responses_native?: boolean | null\n  tool_loss_policy?: ToolLossPolicy | null\n  api_version?: string | null\n  aws_region?: string | null\n  oauth_token_url?: string | null\n  balance_refresh?: 'on' | 'off' | null\n  health_probe?: 'on' | 'off' | null\n  image_stream_usage?: 'cumulative' | 'per_image' | null\n  low_balance?: LowBalanceRule | null\n  extra_headers?: Record<string, string> | null\n  inject_request_fields?: Record<string, unknown> | null\n  request_overrides?: RequestOverrideRule[] | null\n  status_code_mapping?: Record<string, number> | null\n  advanced_routes?: AdvancedRoute[] | null\n  extensions?: {\n    client_profile?: ClientProfile | null\n    codex_client?: CodexClientGate | null\n  } | null\n}\n",
     );
 
     out

@@ -53,6 +53,9 @@ pub mod codes {
     /// 该模型的候选渠道都只接受 Codex 官方客户端（渠道 `extensions.codex_client`），请求不是
     /// 官方客户端或版本不在窗口里；param 是 `official_client` / `client_version` / `min_version:x` / `max_version:x`。
     pub const CODEX_CLIENT_REQUIRED: &str = "codex_client_required";
+    /// 该模型的候选渠道都限制了允许接入的客户端类型（渠道 `settings.allowed_clients`），
+    /// 当前识别到的客户端不在白名单内；param 为当前识别到的客户端标识（未识别时为 `unknown`）。
+    pub const CLIENT_NOT_ALLOWED: &str = "client_not_allowed";
     /// 该分组对此模型的全部候选渠道都因负毛利被熔断（IMPLEMENTATION §11.34；param = 摘掉的候选数）。
     pub const MARGIN_BLOCKED: &str = "margin_blocked";
     /// 本进程的后台结算积压超过上界（IMPLEMENTATION §12.2）：数据面在鉴权前拒绝，
@@ -100,6 +103,7 @@ pub mod codes {
         ("TOOL_CONVERSION_UNSUPPORTED", TOOL_CONVERSION_UNSUPPORTED),
         ("CLAUDE_CODE_CLIENT_REQUIRED", CLAUDE_CODE_CLIENT_REQUIRED),
         ("CODEX_CLIENT_REQUIRED", CODEX_CLIENT_REQUIRED),
+        ("CLIENT_NOT_ALLOWED", CLIENT_NOT_ALLOWED),
         ("MARGIN_BLOCKED", MARGIN_BLOCKED),
         ("OVERLOADED", OVERLOADED),
         ("AUTH_BACKEND_UNAVAILABLE", AUTH_BACKEND_UNAVAILABLE),
@@ -138,6 +142,7 @@ pub mod codes {
         TOOL_CONVERSION_UNSUPPORTED,
         CLAUDE_CODE_CLIENT_REQUIRED,
         CODEX_CLIENT_REQUIRED,
+        CLIENT_NOT_ALLOWED,
         MARGIN_BLOCKED,
         OVERLOADED,
         AUTH_BACKEND_UNAVAILABLE,

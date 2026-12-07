@@ -512,6 +512,9 @@ pub struct DiagnoseQuery {
     /// 直接钉住某池（模拟令牌 pool_override，优先于分组的池）。
     #[serde(default)]
     pub pool: Option<String>,
+    /// 可选模拟客户端标识（如 `claude-code` / `zcode` / `unknown`），用于核对渠道级 `allowed_clients`。
+    #[serde(default)]
+    pub client: Option<String>,
 }
 
 /// key 静态淘汰原因（与生产过滤 `ck.status = 1 AND cooldown 过期 AND subset 允许 AND 出口可用`
@@ -556,6 +559,11 @@ pub async fn diagnose_route(
     if requested.is_empty() {
         return Err(AppError::bad_request().with_param("model"));
     }
+    let diag_client = q.client.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    if diag_client.is_some_and(|c| !okapi_kernel::clients::is_valid_client_id(c)) {
+        return Err(AppError::bad_request().with_param("client"));
+    }
+    let effective_client = diag_client.map(|c| if c == "unknown" { "" } else { c });
 
     // 环节 1：模型身份（别名感知、不过滤 status——"已停用"与"不存在"是两种病）
     // 别名通配只认 `*`（与 okapi_store::channels::resolve_model 同一写法）
@@ -627,6 +635,7 @@ pub async fn diagnose_route(
                        "pool_code": pool_code, "pool_source": pool_source,
                        "pool_chain": pool_chain, "routing_strategy": routing_strategy},
             "ingress": q.ingress, "endpoint": q.ingress.endpoint(), "available_endpoints": [],
+            "client": diag_client,
             "channels": [], "candidates": 0,
             "verdict": "model_not_found", "fallbacks": []
         })));
@@ -638,6 +647,28 @@ pub async fn diagnose_route(
 
     // 环节 3：渠道与 key 全集（不过滤）+ 生产口径的幸存者集合
     let channels = okapi_store::channels::diagnose_channels(&state.pg, &canonical).await?;
+    let channel_ids: Vec<i64> = channels.iter().map(|ch| ch.channel_id).collect();
+    let allowed_clients_map: std::collections::HashMap<i64, Vec<String>> = if channel_ids.is_empty()
+    {
+        std::collections::HashMap::new()
+    } else {
+        sqlx::query_as::<_, (i64, Option<Value>)>(
+            "SELECT id, settings -> 'allowed_clients' FROM channels WHERE id = ANY($1)",
+        )
+        .bind(&channel_ids)
+        .fetch_all(&state.pg)
+        .await
+        .map_err(okapi_store::StoreError::from)?
+        .into_iter()
+        .map(|(id, val)| {
+            let list: Vec<String> = val
+                .filter(|v| !v.is_null())
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_default();
+            (id, list)
+        })
+        .collect()
+    };
     let raw = okapi_store::channels::candidates_for_model(
         &state.pg,
         &canonical,
@@ -647,9 +678,14 @@ pub async fn diagnose_route(
     .await
     .map_err(AppError::from)?;
     let available_endpoints = Ingress::available_endpoints(&raw, &canonical);
+    let ingress_ok_count = raw
+        .iter()
+        .filter(|c| q.ingress.accepts(c, &canonical))
+        .count();
     let survivors: std::collections::HashSet<i64> = raw
         .iter()
         .filter(|c| q.ingress.accepts(c, &canonical))
+        .filter(|c| effective_client.is_none_or(|ct| c.allows_client(ct)))
         .map(|c| c.channel_key_id)
         .collect();
 
@@ -657,6 +693,10 @@ pub async fn diagnose_route(
     let channel_reports: Vec<Value> = channels
         .iter()
         .map(|ch| {
+            let allowed_clients = allowed_clients_map
+                .get(&ch.channel_id)
+                .cloned()
+                .unwrap_or_default();
             let excluded = if ch.status != 1 {
                 Some("channel_disabled")
             } else if ch.pools.is_empty() {
@@ -670,6 +710,13 @@ pub async fn diagnose_route(
                     .any(|c| c.channel_id == ch.channel_id && q.ingress.accepts(c, &canonical))
             {
                 Some(codes::UNSUPPORTED_ENDPOINT)
+            } else if let Some(ct) = effective_client
+                && raw
+                    .iter()
+                    .any(|c| c.channel_id == ch.channel_id && q.ingress.accepts(c, &canonical))
+                && !okapi_kernel::clients::client_is_allowed(ct, &allowed_clients)
+            {
+                Some(codes::CLIENT_NOT_ALLOWED)
             } else {
                 None
             };
@@ -699,6 +746,7 @@ pub async fn diagnose_route(
             json!({
                 "channel_id": ch.channel_id, "name": &ch.name, "provider": &ch.provider,
                 "status": ch.status, "priority": ch.priority, "pools": &ch.pools,
+                "allowed_clients": allowed_clients,
                 "via_fallback": via_fallback,
                 "excluded": excluded, "keys": keys,
             })
@@ -729,14 +777,21 @@ pub async fn diagnose_route(
             )
             .await
             .map_err(AppError::from)?;
-            let fb_candidates = fb_raw
+            let fb_ingress = fb_raw
                 .iter()
                 .filter(|c| q.ingress.accepts(c, &m.canonical))
                 .count();
+            let fb_candidates = fb_raw
+                .iter()
+                .filter(|c| q.ingress.accepts(c, &m.canonical))
+                .filter(|c| effective_client.is_none_or(|ct| c.allows_client(ct)))
+                .count();
             let reason = if !priced {
                 Some("unpriced")
-            } else if fb_candidates == 0 && !fb_raw.is_empty() {
+            } else if fb_ingress == 0 && !fb_raw.is_empty() {
                 Some(codes::UNSUPPORTED_ENDPOINT)
+            } else if fb_candidates == 0 && fb_ingress > 0 {
+                Some(codes::CLIENT_NOT_ALLOWED)
             } else if fb_candidates == 0 {
                 Some("no_available_channel")
             } else {
@@ -756,8 +811,10 @@ pub async fn diagnose_route(
         "model_unpriced"
     } else if channels.is_empty() {
         "no_channel_serves_model"
-    } else if candidates == 0 && !raw.is_empty() {
+    } else if ingress_ok_count == 0 && !raw.is_empty() {
         codes::UNSUPPORTED_ENDPOINT
+    } else if candidates == 0 && ingress_ok_count > 0 {
+        codes::CLIENT_NOT_ALLOWED
     } else if candidates == 0 {
         "no_available_channel"
     } else {
@@ -775,6 +832,7 @@ pub async fn diagnose_route(
         "ingress": q.ingress,
         "endpoint": q.ingress.endpoint(),
         "available_endpoints": available_endpoints,
+        "client": diag_client,
         "candidates": candidates,
         "verdict": verdict,
         "fallbacks": fallbacks,

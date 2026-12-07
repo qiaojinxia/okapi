@@ -13,7 +13,7 @@ use axum::response::Response;
 use bytes::Bytes;
 use okapi_api::codes;
 use okapi_domain::{ModelCode, TokenUsage};
-use okapi_kernel::clients::detect_client_type;
+use okapi_kernel::clients::ClientIdentity;
 use okapi_kernel::error::AppError;
 use okapi_kernel::sched_redis::response_affinity;
 use okapi_providers::reasoning::{self, ReasoningDirective};
@@ -427,6 +427,10 @@ pub(super) async fn prepare_chat(
             ),
         })
     });
+    let claude_code_native = ingress == Ingress::Anthropic
+        && okapi_providers::profiles::is_native_claude_code(body, user_agent(headers));
+    let client_identity =
+        ClientIdentity::detect(headers).with_claude_code_native(claude_code_native);
     let bill = RequestBilling {
         trace,
         state: state.clone(),
@@ -457,9 +461,8 @@ pub(super) async fn prepare_chat(
         started,
         response_parent,
         session: info.session.clone(),
-        client_type: detect_client_type(headers),
-        claude_code_native: ingress == Ingress::Anthropic
-            && okapi_providers::profiles::is_native_claude_code(body, user_agent(headers)),
+        client_type: client_identity.as_str(),
+        claude_code_native,
         codex_client: okapi_providers::profiles::codex_client::detect(headers),
         client_ip: okapi_kernel::clients::detect_client_ip(headers),
         client_headers: Arc::new(super::super::oauth_cred::client_headers(headers)),
@@ -503,6 +506,7 @@ pub(super) async fn forward(
                 | codes::UNSUPPORTED_ENDPOINT
                 | codes::CLAUDE_CODE_CLIENT_REQUIRED
                 | codes::CODEX_CLIENT_REQUIRED
+                | codes::CLIENT_NOT_ALLOWED
         )
     );
     if !zero_candidates || bill.fallback_models.is_empty() || bill.response_parent.is_some() {
@@ -525,6 +529,7 @@ pub(super) async fn forward(
                         | codes::UNSUPPORTED_ENDPOINT
                         | codes::CLAUDE_CODE_CLIENT_REQUIRED
                         | codes::CODEX_CLIENT_REQUIRED
+                        | codes::CLIENT_NOT_ALLOWED
                 ) => {}
             // 成功或真实上游失败：终止。降级只救"无人可打"，不救"打了没打通"
             other => return other,

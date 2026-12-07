@@ -221,15 +221,22 @@ async fn handle(
         &origin,
     );
     // —— 预扣已建立 ——
-    let candidates =
-        match super::candidates::media(state, key, &canonical, MediaSurface::Images).await {
-            Ok(candidates) => candidates,
-            Err(error) => {
-                let _ = refund(state, key, request_id, task).await;
-                failure.error(&error);
-                return Err(error);
-            }
-        };
+    let candidates = match super::candidates::media(
+        state,
+        key,
+        &canonical,
+        MediaSurface::Images,
+        origin.client_type,
+    )
+    .await
+    {
+        Ok(candidates) => candidates,
+        Err(error) => {
+            let _ = refund(state, key, request_id, task).await;
+            failure.error(&error);
+            return Err(error);
+        }
+    };
 
     if input.stream {
         // The tracked stream pump owns terminal cleanup from this point.

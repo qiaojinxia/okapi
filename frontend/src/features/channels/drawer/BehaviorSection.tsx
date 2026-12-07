@@ -2,6 +2,7 @@ import { useTranslation } from 'react-i18next'
 import type { ChannelRow } from '@/features/channels/types'
 import { Label } from '@/components/ui/input'
 import { OptionalSection } from '@/components/ui/optional-section'
+import { AllowedClientsEditor } from '@/features/channels/AllowedClientsEditor'
 import { ClientProfileEditor } from '@/features/channels/ClientProfileEditor'
 import { CodexClientEditor } from '@/features/channels/CodexClientEditor'
 import { defaultResponsesNative, speaksOpenAi, TOOL_LOSS_POLICIES } from '@/features/channels/types'
@@ -17,9 +18,10 @@ import { StatusCodeMappingEditor } from './StatusCodeMappingEditor'
 const STATIC_KEY_PROVIDERS = new Set(['openai', 'openai_compat', 'anthropic', 'gemini', 'azure'])
 
 /// 「请求与计费行为」（只在编辑时有）：客户端模拟、思考内容、按响应模型计费、请求改写。
-export function BehaviorSection({ f, channel }: {
+export function BehaviorSection({ f, channel, clientsOpen }: {
   f: ChannelForm
   channel: ChannelRow
+  clientsOpen?: boolean
 }) {
   const { t } = useTranslation()
   const { form, settings, setSettings } = f
@@ -33,6 +35,7 @@ export function BehaviorSection({ f, channel }: {
     || (settings.advanced_routes?.length ?? 0) > 0
   return (
     <>
+      <AllowedClientsEditor settings={settings} onChange={setSettings} defaultOpen={clientsOpen} />
       {(channel.provider === 'anthropic' || channel.provider === 'anthropic_max') && (
         <ClientProfileEditor settings={settings} onChange={setSettings} />
       )}

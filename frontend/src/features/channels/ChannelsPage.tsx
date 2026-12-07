@@ -32,6 +32,7 @@ import { useTranslation } from 'react-i18next'
 import type { ChannelBalance, ChannelRow, ChannelTab } from '@/features/channels/types'
 import { Button } from '@/components/ui/button'
 import { ActionGroup, ICON_BUTTON_CLASS, IconButton } from '@/components/ui/icon-button'
+import { formatClientLabel } from '@/features/channels/AllowedClientsEditor'
 import { ChannelQuotaCell } from '@/features/channels/account-controls/ChannelQuotaCell'
 import { BatchChannelsDrawer } from '@/features/channels/BatchChannelsDrawer'
 import { ChannelCreateWorkspace } from '@/features/channels/ChannelCreateWorkspace'
@@ -1173,6 +1174,7 @@ function ChannelIdentity({
   const host = !SUBSCRIPTION_PROVIDERS.has(c.provider) && c.api_base ? hostOf(c.api_base) : null
   const enabled = c.status === 1
   const pools = c.pools ?? []
+  const allowedClients = c.settings?.allowed_clients ?? []
   const hasConnectionMeta = extra.length > 0 || host !== null || egress !== undefined
 
   return (
@@ -1328,6 +1330,23 @@ function ChannelIdentity({
                 )}
               </button>
             </Tooltip>
+            {allowedClients.length > 0 && (
+              <Tooltip content={`${allowedClients.map(formatClientLabel).join(', ')} · ${t('admin:channelClickClients')}`}>
+                <button
+                  type="button"
+                  data-slot="channel-allowed-clients"
+                  onClick={() => onEdit('clients')}
+                  className="inline-flex h-[19px] max-w-[11rem] shrink-0 cursor-pointer items-center gap-1 truncate rounded-md bg-primary/8 px-1.5 text-[11px] font-medium text-primary ring-1 ring-inset ring-primary/22 outline-none transition-colors hover:bg-primary/14 focus-visible:ring-2 focus-visible:ring-primary/40"
+                >
+                  <ShieldCheck aria-hidden className="h-3 w-3 shrink-0" />
+                  <span className="truncate">
+                    {allowedClients.length <= 2
+                      ? allowedClients.map(formatClientLabel).join(', ')
+                      : `${formatClientLabel(allowedClients[0]!)} +${allowedClients.length - 1}`}
+                  </span>
+                </button>
+              </Tooltip>
+            )}
             {c.keys.length > 1 && (
               <Tooltip content={t('admin:keyStateAllActive', { n: c.keys.length })}>
                 <button

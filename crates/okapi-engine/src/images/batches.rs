@@ -162,10 +162,16 @@ async fn submit(state: &AppState, req: Request, id: Uuid) -> Result<Batch, AppEr
         state.master_key.as_deref(),
     )
     .await?;
+    let client_type = okapi_kernel::clients::detect_client_type(&headers);
     let mut candidates: Vec<_> = crate::scheduler::order_candidates(candidates)
         .into_iter()
         .filter(|c| binding::eligible(c, input.provider.as_deref()))
         .collect();
+    let before_client = candidates.len();
+    candidates.retain(|c| c.allows_client(client_type));
+    if before_client > 0 && candidates.is_empty() {
+        return Err(okapi_kernel::clients::client_not_allowed_error(client_type));
+    }
     state
         .retain_margin_ok(&key.group_code, &mut candidates)
         .await;
@@ -266,7 +272,7 @@ async fn submit(state: &AppState, req: Request, id: Uuid) -> Result<Batch, AppEr
             binding: &serialized,
             items: &items,
             client_ip: ip.as_deref(),
-            client_type: okapi_kernel::clients::detect_client_type(&headers),
+            client_type,
         },
         store::Limits {
             per_key_active: key

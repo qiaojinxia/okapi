@@ -146,7 +146,7 @@ export function FilterBar({
                   {text('request_id', 'uuid', 'sm:col-span-2')}
                   {text('group')}
                   {text('upstream_request_id', undefined, 'sm:col-span-2')}
-                  {text('client_type', 'codex / claude_code / curl')}
+                  {text('client_type', 'claude-code / codex-cli / zcode')}
                   <Field label={label.log_type} htmlFor="lf-log_type">
                     <Select id="lf-log_type" className="w-full" value={draft.log_type} onChange={(log_type) => onChange({ ...draft, log_type })}
                       placeholder={t('common:all')} options={[1, 2, 3, 4, 5, 6, 7].map(type => ({ value: String(type), label: t(`logs:logType_${type}`) }))} />

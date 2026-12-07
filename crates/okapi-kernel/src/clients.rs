@@ -1,8 +1,13 @@
-//! client_type 识别（#5277）：UA 解析为稳定枚举串，进 billing_records 与 CH 维度列。
-//!
-//! 规则按**特异性降序**排列且取首次命中：专用工具（Claude Code / Codex CLI / IDE
-//! 插件）在前，它们的 UA 往往同时带着底层 SDK 的标识（Claude Code 走
-//! anthropic SDK、Cursor 走 openai SDK），先匹配 SDK 会把工具归错类。
+//! 客户端识别与来源 IP 信任策略：
+//! - 客户端识别层封装在 [`recognition`] 子模块（多维信号识别、白名单判定、统一 403 错误构造）；
+//! - 来源 IP 识别与反代/边缘信任策略（§14.2）在本文件维护。
+
+pub mod recognition;
+
+pub use recognition::{
+    ClientIdentity, ClientRecognizer, ClientSignal, client_is_allowed, client_not_allowed_error,
+    client_param_label, detect_client_identity, detect_client_type, is_valid_client_id,
+};
 
 use axum::http::HeaderMap;
 
@@ -19,67 +24,6 @@ pub fn request_span(request: &axum::extract::Request) -> tracing::Span {
         trace_id = trace.map_or("", |t| t.trace_id.as_str()),
         span_id = trace.map_or("", |t| t.span_id.as_str()),
     )
-}
-
-const RULES: &[(&str, &str)] = &[
-    // 编码智能体 / CLI
-    // 真机 UA 是 `claude-cli/<版本> (external, cli)`；桌面版内嵌的 Claude Code 也是这个形状
-    ("claude-cli", "claude-code"),
-    ("claude-code", "claude-code"),
-    ("claude_cli", "claude-code"),
-    ("codex", "codex-cli"),
-    ("gemini-cli", "gemini-cli"),
-    ("cursor", "cursor"),
-    ("cline", "cline"),
-    ("continue", "continue"),
-    // 桌面 / Web 聊天客户端
-    // Claude 桌面版（Electron）：`Mozilla/5.0 … Claude/<版本> Chrome/… Electron/…`
-    ("claude/", "claude-desktop"),
-    ("lobechat", "lobechat"),
-    ("lobe-chat", "lobechat"),
-    ("cherry", "cherry-studio"),
-    ("chatbox", "chatbox"),
-    ("nextchat", "nextchat"),
-    ("chatgpt-next-web", "nextchat"),
-    ("sillytavern", "sillytavern"),
-    ("immersive", "immersive-translate"),
-    ("dify", "dify"),
-    // 官方 SDK（Stainless 生成，UA 形如 `OpenAI/Python 1.x` / `Anthropic/JS 0.x`）
-    ("openai/python", "openai-python"),
-    ("openai-python", "openai-python"),
-    ("openai/js", "openai-node"),
-    ("openai-node", "openai-node"),
-    ("anthropic/python", "anthropic-python"),
-    ("anthropic/js", "anthropic-node"),
-    ("langchain", "langchain"),
-    ("litellm", "litellm"),
-    // 通用 HTTP 客户端（最后兜底：任何专用工具都可能建在它们之上）
-    ("postmanruntime", "postman"),
-    ("python-requests", "python-requests"),
-    ("python-httpx", "python-httpx"),
-    ("axios", "axios"),
-    ("node-fetch", "node"),
-    ("undici", "node"),
-    ("go-http-client", "go"),
-    ("okhttp", "okhttp"),
-    ("curl", "curl"),
-];
-
-#[must_use]
-pub fn detect_client_type(headers: &HeaderMap) -> &'static str {
-    let Some(ua) = headers
-        .get(axum::http::header::USER_AGENT)
-        .and_then(|v| v.to_str().ok())
-    else {
-        return "";
-    };
-    let ua = ua.to_ascii_lowercase();
-    for (needle, label) in RULES {
-        if ua.contains(needle) {
-            return label;
-        }
-    }
-    ""
 }
 
 /// 对端 socket 地址经中间件写入的内部头。入口先剥掉客户端可能伪造的同名头再写入，

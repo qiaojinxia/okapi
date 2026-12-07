@@ -168,6 +168,7 @@ pub(crate) async fn validate_channel_settings(
     }
     ensure_settings_api_version(settings)?;
     ensure_settings_outbound(settings)?;
+    ensure_settings_allowed_clients(settings)?;
     ensure_settings_oauth_token_url(state, settings).await?;
     ensure_settings_mimic(settings)?;
     ensure_settings_tool_loss_policy(settings)?;
@@ -176,6 +177,29 @@ pub(crate) async fn validate_channel_settings(
     ensure_settings_advanced_routes(provider, settings)?;
     ensure_request_extensions(provider, settings)?;
     ensure_account_control(settings)
+}
+
+/// `settings.allowed_clients`（渠道允许接入的客户端白名单）：缺省 / null / 空数组表示不限制；
+/// 非空时最多 32 项，每项须为合法的小写 ASCII 客户端标识（见 `okapi_kernel::clients::is_valid_client_id`）。
+pub(super) fn ensure_settings_allowed_clients(settings: Option<&Value>) -> Result<(), AppError> {
+    let Some(value) = settings
+        .and_then(|s| s.get("allowed_clients"))
+        .filter(|v| !v.is_null())
+    else {
+        return Ok(());
+    };
+    let ok = value.as_array().is_some_and(|arr| {
+        arr.len() <= 32
+            && arr.iter().all(|item| {
+                item.as_str()
+                    .is_some_and(okapi_kernel::clients::is_valid_client_id)
+            })
+    });
+    if ok {
+        Ok(())
+    } else {
+        Err(AppError::bad_request().with_param("allowed_clients"))
+    }
 }
 
 /// `settings.advanced_routes`（声明式路由映射）写入校验：路径安全、转换器存在且与入口匹配、仅允许静态密钥渠道。
@@ -213,7 +237,7 @@ pub(super) async fn ensure_settings_oauth_token_url(
 
 /// `inject_request_fields`：对象、最多 32 键 / 4KB，受保护键不可写。
 pub(super) fn inject_request_fields_ok(value: &Value) -> bool {
-    // 与网关注入时跳过的键（`gateway::chat::adjust_request_fields`）同一份：少两键时能存、却静默不生效
+    // 与数据面注入时跳过的受保护键（`chat::upstream::adjust_request_fields_value`）保持一致：少两键时能存、却静默不生效
     const PROTECTED: &[&str] = &[
         "model",
         "messages",
@@ -325,6 +349,33 @@ mod request_extension_tests {
             }]
         });
         assert!(ensure_settings_advanced_routes("openai_compat", Some(&invalid)).is_err());
+    }
+
+    #[test]
+    fn allowed_clients_validation_checks_shape_bounds_and_slugs() {
+        assert!(ensure_settings_allowed_clients(None).is_ok());
+        assert!(ensure_settings_allowed_clients(Some(&json!({"allowed_clients": null}))).is_ok());
+        assert!(ensure_settings_allowed_clients(Some(&json!({"allowed_clients": []}))).is_ok());
+        assert!(
+            ensure_settings_allowed_clients(Some(
+                &json!({"allowed_clients": ["claude-code", "zcode", "codex-cli"]})
+            ))
+            .is_ok()
+        );
+        for bad in [
+            json!({"allowed_clients": "claude-code"}),
+            json!({"allowed_clients": [""]}),
+            json!({"allowed_clients": ["Claude-Code"]}),
+            json!({"allowed_clients": ["z code"]}),
+            json!({"allowed_clients": ["-bad"]}),
+            json!({"allowed_clients": [123]}),
+            json!({"allowed_clients": (0..33).map(|i| format!("c{i}")).collect::<Vec<_>>()}),
+        ] {
+            assert!(
+                ensure_settings_allowed_clients(Some(&bad)).is_err(),
+                "expected invalid allowed_clients: {bad}"
+            );
+        }
     }
 }
 

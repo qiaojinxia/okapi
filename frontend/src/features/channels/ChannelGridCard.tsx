@@ -22,6 +22,7 @@ import { ActionGroup, ICON_BUTTON_CLASS, IconButton } from '@/components/ui/icon
 import { Menu, MenuItem, MenuSeparator } from '@/components/ui/menu'
 import { Switch } from '@/components/ui/switch'
 import { Tooltip } from '@/components/ui/tooltip'
+import { formatClientLabel } from '@/features/channels/AllowedClientsEditor'
 import { ChannelQuotaCell } from '@/features/channels/account-controls/ChannelQuotaCell'
 import type { ChannelEditFocus } from '@/features/channels/ChannelDrawer'
 import {
@@ -344,6 +345,22 @@ export function ChannelGridCard({
               title={pools.join(', ')}
             >
               {pools.length <= 2 ? pools.join(', ') : `${pools[0]} +${pools.length - 1}`}
+            </button>
+          )}
+          {(c.settings?.allowed_clients?.length ?? 0) > 0 && (
+            <button
+              type="button"
+              data-slot="channel-allowed-clients"
+              onClick={() => onEdit('clients')}
+              title={`${c.settings!.allowed_clients!.map(formatClientLabel).join(', ')} · ${t('admin:channelClickClients')}`}
+              className="inline-flex h-[19px] max-w-[10rem] shrink-0 cursor-pointer items-center gap-1 truncate rounded-md bg-primary/8 px-1.5 text-[11px] font-medium text-primary ring-1 ring-inset ring-primary/22 outline-none transition-colors hover:bg-primary/14 focus-visible:ring-2 focus-visible:ring-primary/40"
+            >
+              <ShieldCheck aria-hidden className="h-3 w-3 shrink-0" />
+              <span className="truncate">
+                {c.settings!.allowed_clients!.length <= 2
+                  ? c.settings!.allowed_clients!.map(formatClientLabel).join(', ')
+                  : `${formatClientLabel(c.settings!.allowed_clients![0]!)} +${c.settings!.allowed_clients!.length - 1}`}
+              </span>
             </button>
           )}
           <button

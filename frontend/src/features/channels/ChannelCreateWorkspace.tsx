@@ -13,6 +13,7 @@ import {
 } from '@/components/ui/guided-workspace'
 import { Segmented } from '@/components/ui/segmented'
 import { toast } from '@/components/ui/toast'
+import { AllowedClientsEditor, formatClientLabel } from '@/features/channels/AllowedClientsEditor'
 import { OAuthLoginSteps, useOAuthLogin } from '@/features/channels/OAuthLoginCard'
 import { ProviderChip, ProviderMark } from '@/features/channels/ProviderChip'
 import { channelSettingsForSave, type ChannelRow } from '@/features/channels/types'
@@ -341,6 +342,12 @@ export function ChannelCreateWorkspace({
               : t('admin:channelPreviewModelsEmpty')
           }
         />
+        {(settings.allowed_clients?.length ?? 0) > 0 && (
+          <GuidedSummaryRow
+            label={t('admin:allowedClients')}
+            value={settings.allowed_clients!.map(formatClientLabel).join(', ')}
+          />
+        )}
       </div>
 
       {models.length > 0 && (
@@ -518,6 +525,7 @@ export function ChannelCreateWorkspace({
           )}
           <ModelsSection f={f} channel={undefined} discover={discover} onDone={onCreated} />
           <ScheduleSection f={f} channel={undefined} onDone={onCreated} />
+          <AllowedClientsEditor settings={settings} onChange={f.setSettings} />
         </div>
 
         {loginFlow && (

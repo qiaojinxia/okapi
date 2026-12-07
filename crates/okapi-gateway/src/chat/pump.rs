@@ -523,6 +523,7 @@ mod upstream_endpoint_tests {
             thinking_to_content: false,
             bill_by_response_model: false,
             strip_request_fields: Vec::new(),
+            allowed_clients: Vec::new(),
             inject_request_fields: serde_json::Map::new(),
             request_overrides: serde_json::Value::Null,
             status_code_mapping: serde_json::Value::Null,

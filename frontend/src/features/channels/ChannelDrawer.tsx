@@ -21,7 +21,7 @@ import { useChannelForm } from './drawer/use-channel-form'
 
 const EDIT_TABS = ['conn', 'models', 'sched', 'behavior'] as const
 type EditTab = (typeof EDIT_TABS)[number]
-export type ChannelEditFocus = 'conn' | 'egress' | 'models' | 'pools' | 'schedule' | 'keys' | 'limits'
+export type ChannelEditFocus = 'conn' | 'egress' | 'models' | 'pools' | 'schedule' | 'keys' | 'limits' | 'clients'
 
 function initialTabFor(focus: ChannelEditFocus | undefined): EditTab {
   switch (focus) {
@@ -32,6 +32,8 @@ function initialTabFor(focus: ChannelEditFocus | undefined): EditTab {
     case 'keys':
     case 'limits':
       return 'sched'
+    case 'clients':
+      return 'behavior'
     default:
       return 'conn'
   }
@@ -42,6 +44,7 @@ const FOCUS_SECTION_ID: Partial<Record<ChannelEditFocus, string>> = {
   pools: 'channel-pools',
   schedule: 'channel-schedule-options',
   limits: 'channel-quota-limits',
+  clients: 'channel-allowed-clients',
 }
 
 /// 已有渠道快速编辑抽屉：与 `ChannelCreateWorkspace` 共用 `useChannelForm` 及分区组件；
@@ -257,7 +260,9 @@ export function ChannelDrawer({
               onDone={onDone}
             />
           )}
-          {tab === 'behavior' && <BehaviorSection f={f} channel={channel} />}
+          {tab === 'behavior' && (
+            <BehaviorSection f={f} channel={channel} clientsOpen={focus === 'clients'} />
+          )}
         </div>
       </div>
     </Drawer>

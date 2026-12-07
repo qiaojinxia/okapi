@@ -14,7 +14,9 @@ import { describeError } from '@/lib/i18n'
 import { formatRatio } from '@/lib/money'
 import { qk } from '@/lib/query-keys'
 import { poolOptions } from '@/features/pools/pool-options'
+import { formatClientLabel } from '@/features/channels/AllowedClientsEditor'
 import { ProviderChip, ProviderMark } from '@/features/channels/ProviderChip'
+import { KNOWN_CLIENT_TYPES } from '@/features/channels/types'
 import { maskEmails } from '@/lib/mask'
 
 interface DiagKeyReport {
@@ -33,6 +35,7 @@ interface DiagChannelReport {
   status: number
   priority: number
   pools: string[]
+  allowed_clients?: string[]
   /// 经降级池才可见（正常时不接流量）。
   via_fallback: boolean
   excluded: string | null
@@ -74,6 +77,7 @@ const VERDICT_LABEL: Record<string, string> = {
   no_channel_serves_model: 'admin:diagVerdictNoChannelServes',
   no_available_channel: 'admin:diagVerdictNoAvailable',
   unsupported_endpoint: 'admin:diagUnsupportedEndpoint',
+  client_not_allowed: 'admin:diagClientNotAllowed',
 }
 
 const REASON_LABEL: Record<string, string> = {
@@ -93,6 +97,7 @@ const REASON_LABEL: Record<string, string> = {
   no_available_channel: 'admin:diagVerdictNoAvailable',
   missing_or_disabled: 'admin:diagReasonMissingOrDisabled',
   unsupported_endpoint: 'admin:diagUnsupportedEndpoint',
+  client_not_allowed: 'admin:diagClientNotAllowed',
 }
 
 /// 路由诊断抽屉："为什么这个请求没有候选"。
@@ -106,6 +111,7 @@ export function RouteDiagnosisDrawer({ onClose }: { onClose: () => void }) {
   const [group, setGroup] = useState('')
   const [pool, setPool] = useState('')
   const [ingress, setIngress] = useState('chat_completions')
+  const [client, setClient] = useState('')
   const [report, setReport] = useState<DiagReport | null>(null)
 
   const groups = useQuery({
@@ -119,6 +125,7 @@ export function RouteDiagnosisDrawer({ onClose }: { onClose: () => void }) {
       const params = new URLSearchParams({ model: model.trim(), ingress })
       if (group !== '') params.set('group', group)
       if (pool !== '') params.set('pool', pool)
+      if (client !== '') params.set('client', client)
       return apiFetch<DiagReport>(`/admin/diagnose/route?${params.toString()}`)
     },
     onSuccess: (r) => {
@@ -201,6 +208,23 @@ export function RouteDiagnosisDrawer({ onClose }: { onClose: () => void }) {
               }))}
             />
           </div>
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="diag-client">{t('admin:diagClient')}</Label>
+          <Select
+            id="diag-client"
+            disabled={run.isPending}
+            value={client}
+            onChange={(value) => { setClient(value); setReport(null) }}
+            placeholder={t('admin:diagClientAny')}
+            options={[
+              { value: 'unknown', label: t('admin:diagClientUnknown') },
+              ...KNOWN_CLIENT_TYPES.map((id) => ({
+                value: id,
+                label: `${formatClientLabel(id)} (${id})`,
+              })),
+            ]}
+          />
         </div>
       </FieldGroup>
 
@@ -286,6 +310,13 @@ export function RouteDiagnosisDrawer({ onClose }: { onClose: () => void }) {
                               {p}
                             </Badge>
                           ))}
+                          {(ch.allowed_clients?.length ?? 0) > 0 && (
+                            <Badge variant="muted" className="text-[11px]">
+                              {t('admin:diagChannelClients', {
+                                list: ch.allowed_clients!.map(formatClientLabel).join(', '),
+                              })}
+                            </Badge>
+                          )}
                           {ch.excluded !== null && (
                             <Badge variant="destructive" dot>{reasonText(ch.excluded)}</Badge>
                           )}

@@ -129,8 +129,9 @@ pub async fn media(
     key: &AuthedKey,
     model: &str,
     surface: MediaSurface,
+    client_type: &str,
 ) -> Result<Vec<ChannelCandidate>, AppError> {
-    Box::pin(media_inner(state, key, model, surface)).await
+    Box::pin(media_inner(state, key, model, surface, client_type)).await
 }
 
 async fn media_inner(
@@ -138,6 +139,7 @@ async fn media_inner(
     key: &AuthedKey,
     model: &str,
     surface: MediaSurface,
+    client_type: &str,
 ) -> Result<Vec<ChannelCandidate>, AppError> {
     let primary_pool = key
         .pool_code
@@ -155,6 +157,11 @@ async fn media_inner(
     let (mut candidates, _) =
         policy_pipeline::build_queue(state, raw, model, &effective, None).await;
     candidates.retain(|c| serves(c, surface));
+    let before_client = candidates.len();
+    candidates.retain(|c| c.allows_client(client_type));
+    if before_client > 0 && candidates.is_empty() {
+        return Err(okapi_kernel::clients::client_not_allowed_error(client_type));
+    }
     let margin_removed = state
         .retain_margin_ok_ordered(
             &key.group_code,
@@ -267,5 +274,21 @@ mod tests {
             &gemini(json!({"realtime": false})),
             MediaSurface::ImageBatches
         ));
+    }
+
+    #[test]
+    fn channel_candidate_allows_client_enforces_allowlist() {
+        let mut c = cand(0, 1, 1000);
+        // 空白名单：任意客户端（含未识别空串）均放行
+        assert!(c.allows_client(""));
+        assert!(c.allows_client("curl"));
+        assert!(c.allows_client("claude-code"));
+
+        c.allowed_clients = vec!["claude-code".to_owned(), "zcode".to_owned()];
+        assert!(c.allows_client("claude-code"));
+        assert!(c.allows_client("zcode"));
+        assert!(!c.allows_client("codex-cli"));
+        assert!(!c.allows_client("curl"));
+        assert!(!c.allows_client(""));
     }
 }

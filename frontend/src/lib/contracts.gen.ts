@@ -32,6 +32,7 @@ export const ERROR_CODES = {
   TOOL_CONVERSION_UNSUPPORTED: 'tool_conversion_unsupported',
   CLAUDE_CODE_CLIENT_REQUIRED: 'claude_code_client_required',
   CODEX_CLIENT_REQUIRED: 'codex_client_required',
+  CLIENT_NOT_ALLOWED: 'client_not_allowed',
   MARGIN_BLOCKED: 'margin_blocked',
   OVERLOADED: 'overloaded',
   AUTH_BACKEND_UNAVAILABLE: 'auth_backend_unavailable',
@@ -77,6 +78,53 @@ export const TOOL_LOSS_POLICIES = [
   'allow',
 ] as const
 export type ToolLossPolicy = (typeof TOOL_LOSS_POLICIES)[number]
+
+export const KNOWN_CLIENT_TYPES = [
+  'claude-code',
+  'codex-cli',
+  'gemini-cli',
+  'zcode',
+  'opencode',
+  'cursor',
+  'cline',
+  'roo-code',
+  'kilo-code',
+  'droid-cli',
+  'aider',
+  'continue',
+  'windsurf',
+  'zed',
+  'kiro',
+  'trae',
+  'qoder',
+  'amp',
+  'goose',
+  'augment',
+  'claude-desktop',
+  'cherry-studio',
+  'lobechat',
+  'chatbox',
+  'nextchat',
+  'sillytavern',
+  'immersive-translate',
+  'dify',
+  'openai-python',
+  'openai-node',
+  'anthropic-python',
+  'anthropic-node',
+  'vercel-ai-sdk',
+  'langchain',
+  'litellm',
+  'postman',
+  'python-requests',
+  'python-httpx',
+  'axios',
+  'node',
+  'go',
+  'okhttp',
+  'curl',
+] as const
+export type KnownClientType = (typeof KNOWN_CLIENT_TYPES)[number]
 
 export const OVERRIDE_OPS = [
   'set',
@@ -213,6 +261,7 @@ export interface ChannelSettings {
   thinking_to_content: boolean
   bill_by_response_model: boolean
   strip_request_fields: string[]
+  allowed_clients?: string[]
   responses_native?: boolean
   tool_loss_policy?: ToolLossPolicy
   api_version?: string
@@ -235,6 +284,7 @@ export interface ChannelSettingsPatch {
   thinking_to_content?: boolean | null
   bill_by_response_model?: boolean | null
   strip_request_fields?: string[] | null
+  allowed_clients?: string[] | null
   responses_native?: boolean | null
   tool_loss_policy?: ToolLossPolicy | null
   api_version?: string | null

@@ -41,10 +41,12 @@ pub async fn messages_count_tokens(
     }
 }
 
-/// count_tokens 不带 metadata：仅限真机的渠道只认 UA，不收就退本地估算。
+/// count_tokens 不带 metadata：仅限真机的渠道只认 UA，同时遵循渠道级客户端白名单；不收就退本地估算。
 pub(super) fn counts_for(c: &ChannelCandidate, headers: &HeaderMap) -> bool {
-    !okapi_providers::profiles::native_only(&c.extensions)
-        || user_agent(headers).is_some_and(|ua| ua.starts_with("claude-cli/"))
+    let client_type = okapi_kernel::clients::detect_client_type(headers);
+    c.allows_client(client_type)
+        && (!okapi_providers::profiles::native_only(&c.extensions)
+            || user_agent(headers).is_some_and(|ua| ua.starts_with("claude-cli/")))
 }
 
 pub(super) fn user_agent(headers: &HeaderMap) -> Option<&str> {

@@ -1016,3 +1016,78 @@ test('Codex channel can accept only official clients within a version window', a
   await expect.poll(() => saved).toMatchObject({ settings: { extensions: { codex_client: { official_only: true, min_version: '0.150.0' } } } })
   expect((saved as { settings: { extensions: { codex_client: Json } } }).settings.extensions.codex_client).not.toHaveProperty('max_version')
 })
+
+test('any channel can restrict allowed clients on create and edit, shows a card badge, and clears cleanly', async ({ page }) => {
+  const drawer = await newChannel(page, 'openai', false)
+  let created: Json | undefined
+  await page.route('**/admin/channels', async (route) => {
+    if (route.request().method() === 'GET') return route.fallback()
+    created = route.request().postDataJSON()
+    return route.fulfill({ json: { channel_id: 42, channel_key_id: 7 } })
+  })
+  const section = drawer.locator('#channel-allowed-clients')
+  await section.locator('> summary').click()
+  await section.locator('[data-client-id="claude-code"]').click()
+  await section.locator('[data-client-id="zcode"]').click()
+  await expect(section.locator('> summary')).toContainText('仅限 Claude Code, ZCode')
+  await drawer.getByRole('button', { name: '新建', exact: true }).click()
+  await expect.poll(() => created).toMatchObject({
+    settings: { allowed_clients: ['claude-code', 'zcode'] },
+  })
+
+  await prepare(page, [{ ...channel, settings: { allowed_clients: ['claude-code', 'zcode'] } }])
+  let patched: Json | undefined
+  await page.route('**/admin/channels/42', async (route) => {
+    patched = route.request().postDataJSON()
+    return route.fulfill({ json: { ok: true } })
+  })
+  const badge = page.getByRole('row').filter({ hasText: channel.name }).locator('[data-slot="channel-allowed-clients"]')
+  await expect(badge).toContainText('Claude Code, ZCode')
+  await badge.click()
+  const editDrawer = page.getByRole('dialog')
+  const editSection = editDrawer.locator('#channel-allowed-clients')
+  await expect(editSection.locator('[data-client-id="claude-code"]')).toHaveAttribute('aria-pressed', 'true')
+  await editSection.locator('#d-allowed-clients-custom').fill('Bad Client')
+  await expect(editSection.locator('#d-allowed-clients-custom')).toHaveAttribute('aria-invalid', 'true')
+  await editSection.locator('#d-allowed-clients-custom').fill('my-agent')
+  await editSection.getByRole('button', { name: '添加', exact: true }).click()
+  await expect(editSection.locator('> summary')).toContainText('仅限 3 个客户端')
+  await editSection.getByRole('button', { name: '清空限制', exact: true }).click()
+  await expect(editSection.locator('> summary')).toContainText('默认')
+  await editDrawer.getByRole('button', { name: '保存', exact: true }).last().click()
+  await expect.poll(() => patched).toBeDefined()
+  expect((patched as { settings: Json }).settings).not.toHaveProperty('allowed_clients')
+})
+
+test('route diagnosis lets simulating a client and reports client_not_allowed', async ({ page }) => {
+  await prepare(page, [{ ...channel, settings: { allowed_clients: ['zcode'] } }])
+  let diagUrl = ''
+  await page.route('**/admin/diagnose/route*', async (route) => {
+    diagUrl = route.request().url()
+    return route.fulfill({
+      json: {
+        endpoint: '/v1/chat/completions',
+        available_endpoints: ['/v1/chat/completions'],
+        client: 'curl',
+        model: { requested: 'mock-model', canonical: 'mock-model', active: true, priced: true, via_alias: false, fallback_models: [] },
+        scope: { group_code: null, group_ratio: null, pool_code: 'default', pool_source: 'default', pool_chain: ['default'], routing_strategy: 'priority_weighted' },
+        channels: [{
+          channel_id: 42, name: channel.name, provider: 'openai', status: 1, priority: 0, pools: ['default'],
+          allowed_clients: ['zcode'], via_fallback: false, excluded: 'client_not_allowed',
+          keys: [{ key_id: 7, status: 1, cooldown_until: null, weight: 1, ok: false, reason: 'client_not_allowed' }],
+        }],
+        candidates: 0,
+        verdict: 'client_not_allowed',
+        fallbacks: [],
+      },
+    })
+  })
+  await page.getByRole('button', { name: '路由诊断', exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.locator('#diag-model').fill('mock-model')
+  await dialog.locator('#diag-client').selectOption('curl')
+  await dialog.getByRole('button', { name: '诊断', exact: true }).click()
+  await expect.poll(() => new URL(diagUrl).searchParams.get('client')).toBe('curl')
+  await expect(dialog).toContainText('渠道客户端白名单不放行所选客户端')
+  await expect(dialog).toContainText('限客户端：ZCode')
+})

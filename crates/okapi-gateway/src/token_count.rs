@@ -171,6 +171,12 @@ async fn count_authorized(
             codes::NO_AVAILABLE_CHANNEL,
         ));
     }
+    let client_type = okapi_kernel::clients::detect_client_type(headers);
+    let before_client = candidates.len();
+    candidates.retain(|c| c.allows_client(client_type));
+    if before_client > 0 && candidates.is_empty() {
+        return Err(okapi_kernel::clients::client_not_allowed_error(client_type));
+    }
     if let Some(parent) = parent {
         candidates.retain(|c| parent.binding.matches(c));
         if candidates.is_empty() {

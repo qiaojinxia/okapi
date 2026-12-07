@@ -88,8 +88,9 @@ pub async fn realtime(
         Err(err) => return err.into_response_with(Some(request_id)),
     };
 
+    let detected_client = okapi_kernel::clients::detect_client_type(&headers);
     let origin = super::admission::Origin::labeled("realtime", &headers);
-    match prepare(&state, &key, &q.model, request_id, origin).await {
+    match prepare(&state, &key, &q.model, request_id, origin, detected_client).await {
         Ok(mut prep) => {
             prep.auth_headers = auth_headers.unwrap_or_default();
             ws.protocols(["realtime"])
@@ -167,6 +168,7 @@ async fn prepare(
     requested_model: &str,
     request_id: Uuid,
     origin: super::admission::Origin,
+    detected_client: &str,
 ) -> Result<Prep, AppError> {
     let meta = super::candidates::resolve_model_cached(state, requested_model).await?;
     let Some(meta) = meta.as_ref() else {
@@ -261,15 +263,22 @@ async fn prepare(
 
     // 候选：注册表里声明了 Realtime 的渠道（openai / openai_compat）。azure 的 Realtime 是
     // `wss://.../openai/realtime?deployment=&api-version=` 另一种握手 URL，本期不接（IMPLEMENTATION §11.29）
-    let candidates =
-        match super::candidates::media(state, key, &canonical, MediaSurface::Realtime).await {
-            Ok(candidates) => candidates,
-            Err(err) => {
-                admission.disarm();
-                release_reservation_and_slot(state, key, request_id, reservation_pool).await;
-                return Err(err);
-            }
-        };
+    let candidates = match super::candidates::media(
+        state,
+        key,
+        &canonical,
+        MediaSurface::Realtime,
+        detected_client,
+    )
+    .await
+    {
+        Ok(candidates) => candidates,
+        Err(err) => {
+            admission.disarm();
+            release_reservation_and_slot(state, key, request_id, reservation_pool).await;
+            return Err(err);
+        }
+    };
     // 一条会话只接一个上游：取第一个过得了 key 级 RPM / 当日消费闸的候选
     let mut picked = None;
     for cand in candidates {
