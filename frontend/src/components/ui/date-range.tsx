@@ -1,13 +1,16 @@
 import { CalendarDays, ChevronDown } from 'lucide-react'
 import { useState } from 'react'
-import type { ButtonHTMLAttributes } from 'react'
+import type { ButtonHTMLAttributes, KeyboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from './button'
 import { Calendar, dayCount, isDay } from './calendar'
+import { Field } from './field'
+import { Input, inputClass } from './input'
 import { Popover } from './popover'
 import { cn } from '@/lib/utils'
 
 export interface DateRange { start: string; end: string }
+export interface DateTimeRange { from: string; to: string }
 
 const EARLIEST = '1970-01-01'
 const MAX_DAYS = 366
@@ -19,16 +22,49 @@ export function validRange(range: DateRange, today: string): boolean {
   return end <= today && start >= EARLIEST && end >= start && dayCount(start, end) <= MAX_DAYS
 }
 
-const TRIGGER =
-  'inline-flex h-9 min-w-0 max-w-full items-center gap-2 rounded-lg border border-border bg-card px-3 text-sm outline-none transition-colors hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-primary/40 aria-expanded:border-primary/50'
+/// 精确时间范围合法：起点为有效日期时间；终点可留空（表示至今），填写时不得早于起点。
+export function validDateTimeRange(range: DateTimeRange): boolean {
+  if (!range.from) return false
+  const from = Date.parse(range.from)
+  if (!Number.isFinite(from)) return false
+  if (!range.to) return true
+  const to = Date.parse(range.to)
+  return Number.isFinite(to) && to >= from
+}
 
-/// 日期弹出框的触发按钮：日历图标 + 一句文字（没选时是「自定义日期」，选了是起止）。
-/// `active` = 已经按自定义日期在过滤，按钮淡淡染一层主色提示。
+/// 压缩展示 `datetime-local` 值：`2026-09-10T08:00:00.000` → `2026-09-10 08:00`；非零秒才保留 `:ss`。
+function formatDateTimeLabel(value: string): string {
+  const plain = value.replace('T', ' ')
+  const match = /^(\d{4}-\d{2}-\d{2} \d{2}:\d{2})(?::(\d{2}))?(?:\.(\d+))?$/.exec(plain)
+  if (!match) return plain
+  const [, hm, sec, ms] = match
+  const hasSec = Boolean(sec && sec !== '00')
+  const hasMs = Boolean(ms && /[1-9]/.test(ms))
+  if (hasSec || hasMs) return `${hm}:${sec ?? '00'}`
+  return hm
+}
+
+const TRIGGER =
+  'inline-flex h-11 md:h-9 min-w-0 max-w-full items-center gap-2 rounded-lg border border-border bg-card px-3 text-sm font-medium text-foreground shadow-[0_1px_2px_oklch(0.24_0.015_70/0.04)] outline-none transition-[color,background-color,border-color,box-shadow] duration-150 hover:border-muted-foreground/35 hover:bg-accent/55 focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-primary/25 aria-expanded:border-primary/50 dark:shadow-[inset_0_1px_0_oklch(1_0_0/0.04)]'
+
+const POPOVER_FOOTER =
+  'sticky bottom-0 z-10 flex items-center justify-end gap-2 border-t border-border bg-popover px-3 py-2.5'
+
+/// 日期弹出框的触发按钮：日历图标 + 一句文字（没选时是「自定义日期 / 自定义时间」，选了是起止）。
+/// `active` = 已经按自定义区间在过滤，按钮轻染一层低饱和主色提示。
 export function DateTrigger({ active = false, className, children, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { active?: boolean }) {
   return (
-    <button type="button" {...props} className={cn(TRIGGER, active && 'border-primary/40 bg-primary/5', className)}>
-      <CalendarDays aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-      <span className="truncate">{children}</span>
+    <button
+      type="button"
+      {...props}
+      className={cn(
+        TRIGGER,
+        active && 'border-primary/40 bg-primary/[0.06] hover:border-primary/55 hover:bg-primary/[0.09]',
+        className,
+      )}
+    >
+      <CalendarDays aria-hidden className={cn('size-4 shrink-0', active ? 'text-primary' : 'text-muted-foreground')} />
+      <span className={cn('truncate', active && 'tabular-nums')}>{children}</span>
     </button>
   )
 }
@@ -43,7 +79,7 @@ function RangePanel({ today, draft, onDraft, onSubmit, onCancel, submitLabel, on
   onSubmit: () => void
   onCancel: () => void
   submitLabel: string
-  /// 给了才显示「清除」：把范围清空（表单里的可选日期范围用）。
+  /// 给了才显示「清除」：把范围清空。
   onClear?: () => void
 }) {
   const { t } = useTranslation()
@@ -64,32 +100,37 @@ function RangePanel({ today, draft, onDraft, onSubmit, onCancel, submitLabel, on
   }
   return (
     <form
-      className="grid w-[17.5rem] gap-3"
+      className="flex w-[min(19rem,calc(100vw-1.25rem))] flex-col"
       onSubmit={(event) => {
         event.preventDefault()
         if (valid) onSubmit()
       }}
     >
-      <div className="grid grid-cols-2 gap-2">
-        {(['start', 'end'] as const).map((field) => (
-          <label key={field} className="grid min-w-0 gap-1 text-xs text-muted-foreground">
-            {t(`charts:range_${field}`)}
-            <input
-              type="date"
-              value={draft[field]}
-              min={EARLIEST}
-              max={today}
-              onChange={(event) => type(field, event.target.value)}
-              // 日历图标藏掉：弹出框里已经有月历，不要再从输入框里弹出第二层原生日历
-              className="h-9 w-full min-w-0 rounded-md border border-border bg-card px-2 text-sm text-foreground outline-none focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-primary/25 dark:[color-scheme:dark] [&::-webkit-calendar-picker-indicator]:hidden"
-            />
-          </label>
-        ))}
+      <div className="grid gap-3 p-3">
+        <div className="grid grid-cols-2 gap-2">
+          {(['start', 'end'] as const).map((field) => (
+            <label key={field} className="grid min-w-0 gap-1 text-xs font-medium text-muted-foreground">
+              {t(`charts:range_${field}`)}
+              <input
+                type="date"
+                value={draft[field]}
+                min={EARLIEST}
+                max={today}
+                onChange={(event) => type(field, event.target.value)}
+                // 日历图标藏掉：弹出框里已经有月历，不要再从输入框里弹出第二层原生日历
+                className={cn(
+                  inputClass,
+                  'h-9 w-full min-w-0 px-2 text-sm tabular-nums text-foreground dark:[color-scheme:dark] [&::-webkit-calendar-picker-indicator]:hidden',
+                )}
+              />
+            </label>
+          ))}
+        </div>
+        <Calendar today={today} mode="range" start={draft.start} end={draft.end} onPick={pick} className="w-full" />
+        <p className="text-xs leading-5 text-muted-foreground">{t('charts:rangeHint')}</p>
       </div>
-      <Calendar today={today} mode="range" start={draft.start} end={draft.end} onPick={pick} />
-      <p className="text-xs leading-5 text-muted-foreground">{t('charts:rangeHint')}</p>
-      {/* 窗口放不下整块浮层时浮层自己滚动；操作按钮钉在底部（-bottom-3 抵掉浮层的内边距，内容不会从缝里透出来），不用先滚到底才找得到「应用」 */}
-      <div className="sticky -bottom-3 z-10 -mx-3 -mb-3 flex items-center justify-end gap-2 border-t border-border bg-popover px-3 py-2.5">
+      {/* 窗口放不下整块浮层时浮层自己滚动；操作按钮钉在底部，不用先滚到底才找得到「应用」 */}
+      <div className={POPOVER_FOOTER}>
         {onClear !== undefined && (
           <Button type="button" variant="ghost" size="sm" className="mr-auto text-muted-foreground" onClick={onClear}>
             {t('common:clear')}
@@ -104,10 +145,13 @@ function RangePanel({ today, draft, onDraft, onSubmit, onCancel, submitLabel, on
 
 /// 自定义日期：页面上只有一个触发按钮（没选时写「自定义日期」，选了写起止日期），
 /// 点开是弹出框，应用才生效——不再把日期输入展开在页面里挤开版面。
-export function DateRangePicker({ today, value, onApply, className }: {
+export function DateRangePicker({ today, value, onApply, onClear, align, className }: {
   today: string
   value: DateRange | null
   onApply: (range: DateRange) => void
+  /// 给了且当前处于自定义区间时，浮层左下角显示「清空」按钮。
+  onClear?: () => void
+  align?: 'start' | 'end'
   className?: string
 }) {
   const { t } = useTranslation()
@@ -124,6 +168,8 @@ export function DateRangePicker({ today, value, onApply, className }: {
     <Popover
       open={open}
       onOpenChange={change}
+      align={align}
+      className="p-0"
       label={t('charts:customRange')}
       trigger={<DateTrigger active={value !== null} className={className}>{value ? `${value.start} — ${value.end}` : t('charts:customRange')}</DateTrigger>}
     >
@@ -134,12 +180,151 @@ export function DateRangePicker({ today, value, onApply, className }: {
           onDraft={setDraft}
           submitLabel={t('charts:applyRange')}
           onCancel={close}
+          onClear={value !== null && onClear !== undefined ? () => {
+            onClear()
+            close()
+          } : undefined}
           onSubmit={() => {
             onApply(draft)
             close()
           }}
         />
       )}
+    </Popover>
+  )
+}
+
+/// 自定义精确时间区间（如全站日志、审计日志）：同款 `DateTrigger` + `Popover` + 底部固定操作栏，
+/// 每次打开以当前已生效起止为草稿，Esc / 点外面 / 取消自动丢弃未提交输入。
+export function DateTimeRangePicker({
+  value,
+  onApply,
+  onClear,
+  fromId,
+  toId,
+  fromLabel,
+  toLabel,
+  label,
+  applyLabel,
+  untilNowLabel,
+  hint,
+  invalidMessage,
+  step,
+  isValid = validDateTimeRange,
+  align,
+  className,
+}: {
+  value: DateTimeRange
+  onApply: (range: DateTimeRange) => void
+  onClear?: () => void
+  fromId: string
+  toId: string
+  fromLabel: string
+  toLabel: string
+  label: string
+  applyLabel: string
+  untilNowLabel: string
+  hint: string
+  invalidMessage: string
+  step?: string | number
+  isValid?: (range: DateTimeRange) => boolean
+  align?: 'start' | 'end'
+  className?: string
+}) {
+  const { t } = useTranslation()
+  const [open, setOpen] = useState(false)
+  const [draft, setDraft] = useState<DateTimeRange>(value)
+  const active = value.from !== ''
+  const change = (next: boolean) => {
+    if (next) setDraft({ from: value.from, to: value.to })
+    setOpen(next)
+  }
+  const valid = isValid(draft)
+  const triggerText = active
+    ? `${formatDateTimeLabel(value.from)} — ${value.to ? formatDateTimeLabel(value.to) : untilNowLabel}`
+    : label
+  return (
+    <Popover
+      open={open}
+      onOpenChange={change}
+      align={align}
+      className="p-0"
+      label={label}
+      trigger={<DateTrigger active={active} className={className}>{triggerText}</DateTrigger>}
+    >
+      {({ close }) => {
+        const submit = () => {
+          if (!valid) return
+          onApply(draft)
+          close()
+        }
+        const onKeyDown = (event: KeyboardEvent) => {
+          if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+            event.preventDefault()
+            submit()
+          }
+        }
+        return (
+          <form
+            className="flex w-[min(35rem,calc(100vw-1rem))] flex-col"
+            onSubmit={(event) => {
+              event.preventDefault()
+              submit()
+            }}
+          >
+            <div className="grid gap-3 p-3">
+              <div className="grid min-w-0 gap-3 sm:grid-cols-2">
+                <Field label={fromLabel} htmlFor={fromId}>
+                  <Input
+                    id={fromId}
+                    type="datetime-local"
+                    step={step}
+                    className="h-11 min-w-0 w-full font-mono text-sm tabular-nums md:h-9 md:text-xs"
+                    aria-label={fromLabel}
+                    value={draft.from}
+                    onChange={(event) => setDraft((prev) => ({ ...prev, from: event.target.value }))}
+                    onKeyDown={onKeyDown}
+                  />
+                </Field>
+                <Field label={toLabel} htmlFor={toId}>
+                  <Input
+                    id={toId}
+                    type="datetime-local"
+                    step={step}
+                    className="h-11 min-w-0 w-full font-mono text-sm tabular-nums md:h-9 md:text-xs"
+                    aria-label={toLabel}
+                    value={draft.to}
+                    onChange={(event) => setDraft((prev) => ({ ...prev, to: event.target.value }))}
+                    onKeyDown={onKeyDown}
+                  />
+                </Field>
+              </div>
+              <p className="text-xs leading-5 text-muted-foreground">{hint}</p>
+              {(draft.from || draft.to) && !valid && (
+                <p role="alert" className="text-xs text-destructive">{invalidMessage}</p>
+              )}
+            </div>
+            <div className={POPOVER_FOOTER}>
+              {active && onClear !== undefined && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="mr-auto text-muted-foreground"
+                  onClick={() => {
+                    onClear()
+                    close()
+                  }}
+                >
+                  {t('common:clear')}
+                </Button>
+              )}
+              <Button type="button" variant="outline" size="sm" onClick={close}>{t('common:cancel')}</Button>
+              <Button type="submit" size="sm" disabled={!valid}>{applyLabel}</Button>
+            </div>
+          </form>
+        )
+      }}
     </Popover>
   )
 }
@@ -169,12 +354,13 @@ export function DateRangeField({ today, value, onChange, placeholder, label, id,
     <Popover
       open={open}
       onOpenChange={change}
+      className="p-0"
       label={label}
       trigger={
-        <button id={id} type="button" aria-label={`${label} ${text === '' ? placeholder : text}`} className={cn(TRIGGER, 'w-full justify-between', className)}>
+        <button id={id} type="button" aria-label={`${label} ${text === '' ? placeholder : text}`} className={cn(TRIGGER, 'w-full justify-between font-normal', className)}>
           <span className="flex min-w-0 items-center gap-2">
-            <CalendarDays aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-            <span className={cn('truncate', text === '' && 'text-muted-foreground')}>{text === '' ? placeholder : text}</span>
+            <CalendarDays aria-hidden className={cn('size-4 shrink-0', text !== '' ? 'text-primary' : 'text-muted-foreground')} />
+            <span className={cn('truncate', text === '' ? 'text-muted-foreground' : 'font-medium tabular-nums')}>{text === '' ? placeholder : text}</span>
           </span>
           <ChevronDown aria-hidden className="size-4 shrink-0 text-muted-foreground" />
         </button>

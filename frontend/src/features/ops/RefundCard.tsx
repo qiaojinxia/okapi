@@ -1,12 +1,13 @@
 import dayjs from 'dayjs'
 import { useMutation } from '@tanstack/react-query'
+import { Undo2 } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Badge } from '@/components/ui/badge'
 import { ErrorState } from '@/components/ui/state'
 import { toast } from '@/components/ui/toast'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input, Label } from '@/components/ui/input'
 import { apiFetch } from '@/lib/api'
 import { describeError } from '@/lib/i18n'
@@ -90,19 +91,22 @@ export function RefundCard() {
   }
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>{t('admin:refundTitle')}</CardTitle>
+    <Card className="max-w-3xl">
+      <CardHeader className="border-b border-border/60 pb-4">
+        <CardTitle className="flex items-center gap-2">
+          <Undo2 className="h-4 w-4 text-primary" />
+          {t('admin:refundTitle')}
+        </CardTitle>
+        <CardDescription>{t('admin:refundHint')}</CardDescription>
       </CardHeader>
-      <CardContent className="flex flex-col gap-3">
+      <CardContent className="flex flex-col gap-4 pt-5">
         {dialog}
-        <p className="text-xs text-muted-foreground">{t('admin:refundHint')}</p>
         <div className="flex flex-wrap items-end gap-3">
-          <div className="flex flex-col gap-1.5">
+          <div className="flex min-w-0 flex-1 flex-col gap-1.5 sm:max-w-sm">
             <Label htmlFor="rid">{t('admin:refundRequestId')}</Label>
             <Input
               id="rid"
-              className="w-80 font-mono text-xs"
+              className="w-full font-mono text-xs"
               value={requestId}
               placeholder="00000000-0000-0000-0000-000000000000"
               onChange={(e) => {
@@ -122,7 +126,7 @@ export function RefundCard() {
         </div>
 
         {preview !== null && (
-          <div className="flex flex-col gap-2 rounded-md border border-border p-3">
+          <div className="flex flex-col gap-3 rounded-xl border border-border/80 bg-muted/25 p-4">
             <div className="flex flex-wrap items-center gap-2 text-sm">
               {statusBadge(preview)}
               <Badge variant="muted">

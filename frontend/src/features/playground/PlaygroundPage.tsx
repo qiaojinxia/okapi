@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { ArrowDown, Bot, ChevronDown, ChevronRight, Download, Eraser, FileDown, RotateCcw, Save, Send, SlidersHorizontal, Square, Trash2, Wrench } from 'lucide-react'
+import { ArrowDown, Bot, ChevronRight, Download, Eraser, FileDown, RotateCcw, Save, Send, SlidersHorizontal, Square, Trash2, Wrench } from 'lucide-react'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { estimateCost, outputSpeed } from './cost'
@@ -7,12 +7,9 @@ import { conversationMarkdown, downloadText } from './export'
 import { modelsForKey, usePlaygroundKeys } from './keys'
 import type { KeyBlock, KeyChoice } from './keys'
 import { Markdown } from './markdown'
-import { ToolCallList } from './ToolCalls'
-import { EXAMPLE_TOOLS, parseTools } from './tools'
 import { ModelInfo } from './ModelInfo'
+import { ModelPicker } from './ModelPicker'
 import { DEFAULT_PARAMETERS, loadParameters, samplingAllowed } from './parameters'
-import type { SendOptions, Turn } from './use-chat-stream'
-import { useChatStream } from './use-chat-stream'
 import {
   DEFAULT_TEMPERATURE,
   DEFAULT_TOP_P,
@@ -24,16 +21,21 @@ import {
 } from './presets'
 import type { Preset } from './presets'
 import { readSettings, writeSettings } from './settings'
+import { ToolCallList } from './ToolCalls'
+import { EXAMPLE_TOOLS, parseTools } from './tools'
+import type { SendOptions, Turn } from './use-chat-stream'
+import { useChatStream } from './use-chat-stream'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { CopyButton } from '@/components/ui/copy-button'
+import { Drawer, FieldGroup } from '@/components/ui/drawer'
 import { Field } from '@/components/ui/field'
 import { IconButton } from '@/components/ui/icon-button'
 import { Input } from '@/components/ui/input'
-import { PageHeader } from '@/components/ui/page'
 import { Select } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 import { toast } from '@/components/ui/toast'
+import { Tooltip } from '@/components/ui/tooltip'
 import { nonnegative } from '@/features/public-pricing/catalog-data'
 import { loadCatalog } from '@/features/public-pricing/catalog-loader'
 import { useMe } from '@/hooks/use-auth'
@@ -41,13 +43,12 @@ import { ApiError, getKey } from '@/lib/api'
 import { describeError } from '@/lib/i18n'
 import { formatCount, formatMoney } from '@/lib/money'
 import { qk } from '@/lib/query-keys'
-import { cn } from '@/lib/utils'
 
-/// 试用台（IMPLEMENTATION §11.39）：左栏模型 + 系统提示词 + 采样参数，右栏流式对话。
+/// 试用台（IMPLEMENTATION §11.39）：轻量级单栏对话 Agent 形态。
 ///
-/// 请求经同源中继打到数据面同一处理器，账单落在登录 key 上——这里看到的通不通、多少钱，
-/// 就是用户接 SDK 会看到的。助手回复按 markdown 渲染（代码块可复制），每条标出首字耗时、
-/// 输出速度与估算费用；对话留在本标签页（刷新 / 去模型广场看价再回来不丢），参数与预设留在本机。
+/// 默认界面仅保留顶栏模型选择与居中对话流，其余高级项（指定密钥、系统提示词、工具定义、
+/// 采样参数与预设）按需从右上角抽屉展开。请求经同源中继打到数据面同一处理器，
+/// 助手回复按 markdown 渲染并标注首字耗时、输出速度与估算费用。
 export function PlaygroundPage() {
   const me = useMe()
   // 用户身份到达后整体重建：对话与参数都按用户从存储里恢复，不在 effect 里补读
@@ -61,7 +62,7 @@ function formatDuration(ms: number): string {
 function Workspace({ userId, group }: { userId: number | undefined; group: string }) {
   const { t, i18n } = useTranslation()
   const locale = i18n.language
-  const ids = { key: useId(), model: useId(), list: useId(), system: useId(), temp: useId(), topP: useId(), max: useId(), effort: useId(), budget: useId(), tools: useId(), preset: useId(), input: useId(), config: useId() }
+  const ids = { key: useId(), model: useId(), list: useId(), system: useId(), temp: useId(), topP: useId(), max: useId(), effort: useId(), budget: useId(), tools: useId(), preset: useId(), input: useId() }
   const chat = useChatStream(userId)
 
   const [saved] = useState(() => readSettings(userId))
@@ -80,7 +81,7 @@ function Workspace({ userId, group }: { userId: number | undefined; group: strin
   const [keyId, setKeyId] = useState(saved?.keyId ?? '')
   const [presetName, setPresetName] = useState('')
   const [draft, setDraft] = useState('')
-  // 窄屏：配置栏默认收起，对话在前（否则要先翻过整张表单才看得到聊天）
+  // 高级设置抽屉默认收起：主界面保持极简，仅选模型即可对话
   const [configOpen, setConfigOpen] = useState(false)
 
   // 模型候选：本分组可用（模型广场与接入指南同口径），允许手输——目录缓存可能落后于站长刚加的模型
@@ -132,6 +133,17 @@ function Workspace({ userId, group }: { userId: number | undefined; group: strin
   const maxOk = maxNum === null || (Number.isInteger(maxNum) && maxNum > 0)
   const paramsOk = tempOk && topPOk && maxOk && budgetOk && toolsParsed.error === null && modelValue.trim() !== '' && !keyPending && !parameters.isFetching
 
+  const hasCustomSettings = Boolean(
+    selectedKey ||
+      system.trim() !== '' ||
+      tools.trim() !== '' ||
+      tempNum !== null ||
+      topPNum !== null ||
+      maxNum !== null ||
+      effortValue !== '' ||
+      budgetNum !== null,
+  )
+
   // 记住当前这套参数：只存用户改过的值（model 为空 = 仍跟随目录首项，不把自动选中的值固化下来）
   useEffect(() => {
     if (userId !== undefined) writeSettings(userId, { model, system, temperature, topP, maxTokens, keyId, reasoningEffort, thinkingBudget, tools })
@@ -148,6 +160,11 @@ function Workspace({ userId, group }: { userId: number | undefined; group: strin
   }, [parameters.data, tempEnabled, topPEnabled, profile.efforts, profile.budget_min, reasoningEffort])
 
   const resetParameters = () => { setTemperature(''); setTopP(''); setMaxTokens(''); setReasoningEffort(''); setThinkingBudget('') }
+
+  const changeModel = (next: string) => {
+    resetParameters()
+    setModel(next)
+  }
 
   const applyPreset = (p: Preset) => {
     setModel(p.model)
@@ -233,147 +250,319 @@ function Workspace({ userId, group }: { userId: number | undefined; group: strin
   const lastAssistant = chat.turns.map((turn) => turn.role).lastIndexOf('assistant')
 
   return (
-    <div className="flex min-h-0 flex-col gap-4 max-lg:overflow-y-auto lg:h-full">
-      <PageHeader
-        className="shrink-0"
-        title={t('portal:playgroundTitle')}
-        description={t('portal:playgroundDesc')}
-        action={
-          <div className="flex items-center gap-2">
-            <Button variant="outline" size="sm" disabled={chat.turns.length === 0} onClick={exportChat}>
-              <FileDown className="h-3.5 w-3.5" />
-              {t('portal:playgroundExport')}
-            </Button>
-            <Button variant="outline" size="sm" disabled={chat.turns.length === 0} onClick={chat.clear}>
-              <Eraser className="h-3.5 w-3.5" />
-              {t('portal:playgroundClear')}
-            </Button>
-          </div>
-        }
-      />
+    <div className="flex h-full min-h-0 flex-col">
+      <h1 className="sr-only">{t('portal:playgroundTitle')}</h1>
 
-      <button
-        type="button"
-        aria-expanded={configOpen}
-        aria-controls={ids.config}
-        onClick={() => setConfigOpen((open) => !open)}
-        className="flex shrink-0 items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-primary/40 lg:hidden"
-      >
-        <SlidersHorizontal aria-hidden className="h-4 w-4 shrink-0 text-muted-foreground" />
-        <span className="shrink-0 font-medium">{t('portal:playgroundSettings')}</span>
-        <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground">{modelValue}</span>
-        <ChevronDown aria-hidden className={cn('h-4 w-4 shrink-0 text-muted-foreground transition-transform', configOpen && 'rotate-180')} />
-      </button>
-
-      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[20rem_minmax(0,1fr)]">
-        {/* 左栏：配置与预设 */}
-        <aside
-          id={ids.config}
-          className={cn('min-h-0 flex-col gap-4 overflow-y-auto rounded-lg border border-border bg-card p-4 lg:flex', configOpen ? 'flex' : 'hidden')}
-        >
-          <Field label={t('portal:playgroundKey')} htmlFor={ids.key} hint={t('portal:playgroundKeyHint')}>
-            <Select id={ids.key} className="w-full" value={selectedKey ? String(selectedKey.id) : ''} options={keyOptions} onChange={changeKey} />
-          </Field>
-          {selectedKey && (
-            <div className="-mt-2 flex flex-wrap gap-1" data-slot="playground-key-info">
-              <Badge variant="muted">{t('portal:playgroundKeyGroup', { group: effectiveGroup || '—' })}</Badge>
-              <Badge variant="muted">
-                {selectedKey.allowlist === null ? t('portal:playgroundKeyNoAllowlist') : t('portal:playgroundKeyAllowlist', { n: selectedKey.allowlist.length })}
-              </Badge>
-              {selectedKey.quotaLeftMicro !== null && <Badge variant="muted">{t('portal:playgroundKeyQuotaLeft', { amount: formatMoney(selectedKey.quotaLeftMicro, locale) })}</Badge>}
-            </div>
-          )}
-          {keyGone && <p className="-mt-2 text-xs text-warning">{t('portal:playgroundKeyGone')}</p>}
-          {keys.choices.some((k) => k.blocked === 'not_saved') && <p className="-mt-2 text-xs text-muted-foreground">{t('portal:playgroundKeyNotSavedHint')}</p>}
-          <Field label={t('portal:guideModel')} htmlFor={ids.model} hint={pricing.isSuccess && available.length === 0 ? t('portal:playgroundNoModels') : t('portal:playgroundModelHint')}>
-            <Input
-              id={ids.model}
-              list={ids.list}
+      <section className="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card shadow-card">
+        {/* 顶栏：仅留模型选择与极简动作图标 */}
+        <header className="flex shrink-0 items-center justify-between gap-2 border-b border-border/70 px-3 py-2 sm:px-4">
+          <div className="flex min-w-0 items-center gap-2">
+            <ModelPicker
               value={modelValue}
-              spellCheck={false}
-              placeholder={t('portal:guideModelPlaceholder')}
-              onChange={(e) => { resetParameters(); setModel(e.target.value) }}
+              available={available}
+              catalog={catalog}
+              factor={factor}
+              locale={locale}
+              emptyHint={t('portal:playgroundNoModels')}
+              onSelect={changeModel}
             />
-            <datalist id={ids.list}>
-              {available.map((m) => <option key={m} value={m} />)}
-            </datalist>
-          </Field>
-          {modelEntry
-            ? <ModelInfo model={modelEntry} factor={factor} />
-            : pricing.isSuccess && modelValue.trim() !== '' && <p className="-mt-2 text-xs text-warning">{t('portal:playgroundModelUnlisted')}</p>}
-          {modelDenied && <p className="-mt-2 text-xs text-warning" role="status">{t('portal:playgroundModelDenied')}</p>}
-          <Field label={t('portal:playgroundSystem')} htmlFor={ids.system}>
-            <Textarea
-              id={ids.system}
-              rows={5}
-              className="font-sans"
-              value={system}
-              placeholder={t('portal:playgroundSystemPlaceholder')}
-              onChange={(e) => setSystem(e.target.value)}
-            />
-          </Field>
-          <details
-            open={toolsOpen}
-            onToggle={(event) => setToolsOpen(event.currentTarget.open)}
-            data-slot="playground-tools"
-            className="group rounded-md border border-border"
-          >
-            <summary className="flex cursor-pointer list-none items-center gap-2 rounded-md px-3 py-2 text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-primary/40 [&::-webkit-details-marker]:hidden">
-              <ChevronRight aria-hidden className="h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform group-open:rotate-90" />
-              <Wrench aria-hidden className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-              <span className="flex-1">{t('portal:playgroundTools')}</span>
-              {toolsParsed.tools !== null && <Badge variant="muted">{t('portal:playgroundToolsCount', { n: toolsParsed.tools.length })}</Badge>}
-            </summary>
-            <div className="flex flex-col gap-2 border-t border-border p-3">
-              <Field
-                label={t('portal:playgroundToolsJson')}
-                htmlFor={ids.tools}
-                hint={t('portal:playgroundToolsHint')}
-                error={toolsParsed.error === null ? null : t(toolsParsed.error === 'syntax' ? 'portal:playgroundToolsSyntax' : 'portal:playgroundToolsShape')}
+            {selectedKey && (
+              <button
+                type="button"
+                onClick={() => setConfigOpen(true)}
+                className="hidden items-center rounded-md border border-border/80 bg-muted/40 px-2 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground sm:inline-flex"
               >
-                <Textarea
-                  id={ids.tools}
-                  rows={8}
-                  spellCheck={false}
-                  value={tools}
-                  aria-invalid={toolsParsed.error !== null}
-                  placeholder='[{"type":"function","function":{"name":"get_weather","parameters":{}}}]'
-                  onChange={(e) => setTools(e.target.value)}
-                />
-              </Field>
-              <div className="flex gap-2">
-                <Button type="button" variant="outline" size="sm" onClick={() => setTools(EXAMPLE_TOOLS)}>{t('portal:playgroundToolsExample')}</Button>
-                <Button type="button" variant="ghost" size="sm" disabled={tools === ''} onClick={() => setTools('')}>{t('portal:playgroundToolsClear')}</Button>
-              </div>
-            </div>
-          </details>
-          <div className="rounded-md border border-border bg-muted/30 p-3 text-xs text-muted-foreground" role="status">
-            {parameters.isFetching ? t('portal:playgroundParametersLoading') : parameters.isError ? t('portal:playgroundParametersUnavailable') : profile.known ? t('portal:playgroundParametersAuto') : t('portal:playgroundParametersUnknown')}
-          </div>
-          {profile.efforts.length > 0 && <Field label={t('portal:playgroundEffort')} htmlFor={ids.effort} hint={t('portal:playgroundEffortHint')}>
-            <Select id={ids.effort} className="w-full" value={effortValue} onChange={setReasoningEffort} options={[
-              { value: '', label: t('portal:playgroundFollowModel', { level: profile.default_effort ?? '—' }) },
-              ...profile.efforts.map((e) => ({ value: e, label: t(`portal:playgroundEffort_${e}`, { defaultValue: e }) })),
-            ]} />
-          </Field>}
-          {profile.budget_min !== null && <Field label={t('portal:playgroundThinkingBudget')} htmlFor={ids.budget}
-            hint={t('portal:playgroundBudgetHint')} error={budgetOk ? null : t('portal:playgroundBudgetRange', { min: profile.budget_min, max: profile.budget_max })}>
-            <Input id={ids.budget} inputMode="numeric" value={thinkingBudget} placeholder={t('portal:playgroundAuto')} aria-invalid={!budgetOk} onChange={(e) => setThinkingBudget(e.target.value)} />
-          </Field>}
-          <div className="grid grid-cols-2 gap-2">
-            <Field label="temperature" htmlFor={ids.temp} error={tempOk ? null : t('portal:playgroundRange', { min: 0, max: profile.temperature_max })}>
-              <Input id={ids.temp} inputMode="decimal" disabled={!tempEnabled} value={tempEnabled ? temperature : ''} placeholder={tempEnabled ? t('portal:playgroundAuto') : t('portal:playgroundParameterManaged')} aria-invalid={!tempOk} onChange={(e) => setTemperature(e.target.value)} />
-            </Field>
-            <Field label="top_p" htmlFor={ids.topP} error={topPOk ? null : t('portal:playgroundRange', { min: 0, max: 1 })}>
-              <Input id={ids.topP} inputMode="decimal" disabled={!topPEnabled} value={topPEnabled ? topP : ''} placeholder={topPEnabled ? t('portal:playgroundAuto') : t('portal:playgroundParameterManaged')} aria-invalid={!topPOk} onChange={(e) => setTopP(e.target.value)} />
-            </Field>
-            <Field className="col-span-2" label={t('portal:playgroundOutputCap')} htmlFor={ids.max} error={maxOk ? null : t('portal:playgroundPositiveInt')}>
-              <Input id={ids.max} inputMode="numeric" value={maxTokens} placeholder={t('portal:playgroundAuto')} aria-invalid={!maxOk} onChange={(e) => setMaxTokens(e.target.value)} />
-            </Field>
+                {t('portal:playgroundVia', { name: keyLabel(selectedKey) })}
+              </button>
+            )}
           </div>
 
-          <div className="flex flex-col gap-2 border-t border-border pt-4">
-            <span className="text-xs font-medium text-muted-foreground">{t('portal:playgroundPresets')}</span>
+          <div className="flex shrink-0 items-center gap-1">
+            <IconButton icon={FileDown} label={t('portal:playgroundExport')} disabled={chat.turns.length === 0} onClick={exportChat} />
+            <IconButton icon={Eraser} label={t('portal:playgroundClear')} disabled={chat.turns.length === 0} onClick={chat.clear} />
+            <Tooltip content={t('portal:playgroundSettings')}>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                aria-label={t('portal:playgroundSettings')}
+                aria-expanded={configOpen}
+                onClick={() => setConfigOpen(true)}
+                className="relative h-11 w-11 rounded-md text-muted-foreground hover:bg-accent hover:text-foreground md:h-8 md:w-8"
+              >
+                <SlidersHorizontal className="h-4 w-4" />
+                {hasCustomSettings && (
+                  <span aria-hidden className="absolute top-2 right-2 h-1.5 w-1.5 rounded-full bg-primary md:top-1.5 md:right-1.5" />
+                )}
+              </Button>
+            </Tooltip>
+          </div>
+        </header>
+
+        {/* 对话区：居中单栏阅读宽度 */}
+        <div
+          ref={logRef}
+          onScroll={() => {
+            const el = logRef.current
+            if (!el) return
+            const gap = el.scrollHeight - el.scrollTop - el.clientHeight
+            stick.current = gap < 80
+            setAway(gap >= 80)
+          }}
+          className="flex min-h-0 flex-1 flex-col overflow-y-auto"
+          aria-live="polite"
+        >
+          <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-5 px-4 py-6 sm:px-6">
+            {chat.turns.length === 0 ? (
+              <div className="m-auto flex w-full max-w-lg flex-col items-center gap-5 text-center">
+                <div className="flex flex-col items-center gap-2.5">
+                  <span aria-hidden className="flex h-10 w-10 items-center justify-center rounded-xl border border-border bg-muted/50 text-foreground/75">
+                    <Bot className="h-5 w-5" />
+                  </span>
+                  <div className="space-y-1">
+                    <p className="text-base font-medium tracking-[-0.01em] text-foreground">
+                      {modelEntry?.display_name || modelValue || t('portal:playgroundTitle')}
+                    </p>
+                    <p className="text-xs text-muted-foreground">{t('portal:playgroundEmpty')}</p>
+                  </div>
+                </div>
+                <ul className="grid w-full gap-2" aria-label={t('portal:playgroundStartersLabel')}>
+                  {starters.map((starter) => (
+                    <li key={starter}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDraft(starter)
+                          document.getElementById(ids.input)?.focus()
+                        }}
+                        className="w-full rounded-xl border border-border/80 bg-background/60 px-3.5 py-2.5 text-left text-[13px] text-foreground/85 outline-none transition-colors hover:border-foreground/15 hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-primary/35"
+                      >
+                        {starter}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : (
+              chat.turns.map((turn, index) => (
+                <TurnBubble
+                  key={turn.id}
+                  turn={turn}
+                  locale={locale}
+                  cost={turn.role === 'assistant' ? estimateCost(catalog.find((m) => m.model === turn.requested), factorOf(turn.group ?? group), turn.usage) : null}
+                  onRegenerate={index === lastAssistant && !chat.busy && paramsOk ? regenerate : undefined}
+                  onToolResults={index === lastAssistant && !chat.busy && paramsOk ? (results) => { chat.submitToolResults(turn.id, results, options()); toBottom() } : undefined}
+                />
+              ))
+            )}
+          </div>
+        </div>
+
+        {away && chat.turns.length > 0 && (
+          <button
+            type="button"
+            onClick={toBottom}
+            aria-label={t('portal:playgroundJumpLatest')}
+            className="absolute bottom-28 left-1/2 inline-flex h-8 -translate-x-1/2 items-center gap-1 rounded-full border border-border bg-card px-3 text-xs text-muted-foreground shadow-popover outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary/35"
+          >
+            <ArrowDown aria-hidden className="h-3.5 w-3.5" />
+            {t('portal:playgroundJumpLatest')}
+          </button>
+        )}
+
+        {/* 底部一体化圆角输入框 */}
+        <div className="shrink-0 px-3 pt-2 pb-3 sm:px-6 sm:pb-4">
+          <div className="mx-auto flex w-full max-w-3xl flex-col gap-2">
+            {(keyGone || modelDenied || toolsParsed.error !== null) && (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-xs text-warning" role="status">
+                {keyGone && <span>{t('portal:playgroundKeyGone')}</span>}
+                {modelDenied && <span>{t('portal:playgroundModelDenied')}</span>}
+                {toolsParsed.error !== null && (
+                  <button type="button" className="underline underline-offset-2" onClick={() => setConfigOpen(true)}>
+                    {t(toolsParsed.error === 'syntax' ? 'portal:playgroundToolsSyntax' : 'portal:playgroundToolsShape')}
+                  </button>
+                )}
+              </div>
+            )}
+
+            <form
+              className="rounded-2xl border border-border bg-background/60 shadow-card transition-colors focus-within:border-foreground/25 focus-within:bg-card"
+              onSubmit={(e) => {
+                e.preventDefault()
+                submit()
+              }}
+            >
+              <textarea
+                id={ids.input}
+                rows={2}
+                className="block w-full resize-none bg-transparent px-4 pt-3 pb-1.5 font-sans text-sm leading-6 text-foreground outline-none placeholder:text-muted-foreground"
+                value={draft}
+                placeholder={t('portal:playgroundInputPlaceholder')}
+                aria-label={t('portal:playgroundInputPlaceholder')}
+                onChange={(e) => setDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  // 回车发送、Shift+回车换行（与主流聊天客户端一致）
+                  if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                    e.preventDefault()
+                    submit()
+                  }
+                }}
+              />
+              <div className="flex items-center justify-between gap-2 px-3 pt-1 pb-2.5">
+                <div className="flex min-w-0 items-center gap-2 text-[11px] text-muted-foreground">
+                  {modelValue && <span className="truncate font-mono">{modelValue}</span>}
+                  {hasCustomSettings && (
+                    <button
+                      type="button"
+                      onClick={() => setConfigOpen(true)}
+                      className="shrink-0 rounded-md bg-muted/70 px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                    >
+                      {t('portal:playgroundCustomized')}
+                    </button>
+                  )}
+                </div>
+                {chat.busy ? (
+                  <Button type="button" variant="outline" size="sm" className="h-8 rounded-xl px-3" onClick={chat.stop}>
+                    <Square className="h-3.5 w-3.5" />
+                    {t('portal:playgroundStop')}
+                  </Button>
+                ) : (
+                  <Button type="submit" size="sm" className="h-8 rounded-xl px-3.5" disabled={!paramsOk || draft.trim() === ''}>
+                    <Send className="h-3.5 w-3.5" />
+                    {t('portal:playgroundSend')}
+                  </Button>
+                )}
+              </div>
+            </form>
+          </div>
+        </div>
+      </section>
+
+      {/* 高级设置抽屉：默认收起，保留完整的密钥、自定义模型 ID、系统提示词、工具定义、采样参数与预设能力 */}
+      <Drawer
+        open={configOpen}
+        onClose={() => setConfigOpen(false)}
+        title={t('portal:playgroundSettings')}
+        description={t('portal:playgroundDesc')}
+        size="md"
+      >
+        <div className="form-sections">
+          <FieldGroup title={t('portal:playgroundSectionModel')}>
+            <Field label={t('portal:playgroundKey')} htmlFor={ids.key} hint={t('portal:playgroundKeyHint')}>
+              <Select id={ids.key} className="w-full" value={selectedKey ? String(selectedKey.id) : ''} options={keyOptions} onChange={changeKey} />
+            </Field>
+            {selectedKey && (
+              <div className="-mt-1 flex flex-wrap gap-1" data-slot="playground-key-info">
+                <Badge variant="muted">{t('portal:playgroundKeyGroup', { group: effectiveGroup || '—' })}</Badge>
+                <Badge variant="muted">
+                  {selectedKey.allowlist === null ? t('portal:playgroundKeyNoAllowlist') : t('portal:playgroundKeyAllowlist', { n: selectedKey.allowlist.length })}
+                </Badge>
+                {selectedKey.quotaLeftMicro !== null && <Badge variant="muted">{t('portal:playgroundKeyQuotaLeft', { amount: formatMoney(selectedKey.quotaLeftMicro, locale) })}</Badge>}
+              </div>
+            )}
+            {keyGone && <p className="-mt-1 text-xs text-warning">{t('portal:playgroundKeyGone')}</p>}
+            {keys.choices.some((k) => k.blocked === 'not_saved') && <p className="-mt-1 text-xs text-muted-foreground">{t('portal:playgroundKeyNotSavedHint')}</p>}
+
+            <Field label={t('portal:guideModel')} htmlFor={ids.model} hint={pricing.isSuccess && available.length === 0 ? t('portal:playgroundNoModels') : t('portal:playgroundModelHint')}>
+              <Input
+                id={ids.model}
+                list={ids.list}
+                value={modelValue}
+                spellCheck={false}
+                placeholder={t('portal:guideModelPlaceholder')}
+                onChange={(e) => changeModel(e.target.value)}
+              />
+              <datalist id={ids.list}>
+                {available.map((m) => <option key={m} value={m} />)}
+              </datalist>
+            </Field>
+            {modelEntry
+              ? <ModelInfo model={modelEntry} factor={factor} />
+              : pricing.isSuccess && modelValue.trim() !== '' && <p className="-mt-1 text-xs text-warning">{t('portal:playgroundModelUnlisted')}</p>}
+            {modelDenied && <p className="-mt-1 text-xs text-warning" role="status">{t('portal:playgroundModelDenied')}</p>}
+          </FieldGroup>
+
+          <FieldGroup title={t('portal:playgroundSectionPrompt')}>
+            <Field label={t('portal:playgroundSystem')} htmlFor={ids.system}>
+              <Textarea
+                id={ids.system}
+                rows={4}
+                className="font-sans"
+                value={system}
+                placeholder={t('portal:playgroundSystemPlaceholder')}
+                onChange={(e) => setSystem(e.target.value)}
+              />
+            </Field>
+            <details
+              open={toolsOpen}
+              data-slot="playground-tools"
+              className="group rounded-lg border border-border bg-card"
+            >
+              <summary
+                onClick={(event) => {
+                  event.preventDefault()
+                  setToolsOpen((open) => !open)
+                }}
+                className="flex cursor-pointer list-none items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-primary/35 [&::-webkit-details-marker]:hidden"
+              >
+                <ChevronRight aria-hidden className="h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform group-open:rotate-90" />
+                <Wrench aria-hidden className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                <span className="flex-1">{t('portal:playgroundTools')}</span>
+                {toolsParsed.tools !== null && <Badge variant="muted">{t('portal:playgroundToolsCount', { n: toolsParsed.tools.length })}</Badge>}
+              </summary>
+              <div className="flex flex-col gap-2 border-t border-border p-3">
+                <Field
+                  label={t('portal:playgroundToolsJson')}
+                  htmlFor={ids.tools}
+                  hint={t('portal:playgroundToolsHint')}
+                  error={toolsParsed.error === null ? null : t(toolsParsed.error === 'syntax' ? 'portal:playgroundToolsSyntax' : 'portal:playgroundToolsShape')}
+                >
+                  <Textarea
+                    id={ids.tools}
+                    rows={7}
+                    spellCheck={false}
+                    value={tools}
+                    aria-invalid={toolsParsed.error !== null}
+                    placeholder='[{"type":"function","function":{"name":"get_weather","parameters":{}}}]'
+                    onChange={(e) => setTools(e.target.value)}
+                  />
+                </Field>
+                <div className="flex gap-2">
+                  <Button type="button" variant="outline" size="sm" onClick={() => setTools(EXAMPLE_TOOLS)}>{t('portal:playgroundToolsExample')}</Button>
+                  <Button type="button" variant="ghost" size="sm" disabled={tools === ''} onClick={() => setTools('')}>{t('portal:playgroundToolsClear')}</Button>
+                </div>
+              </div>
+            </details>
+          </FieldGroup>
+
+          <FieldGroup title={t('portal:playgroundSectionParams')}>
+            <div className="rounded-lg border border-border bg-muted/30 p-2.5 text-xs text-muted-foreground" role="status">
+              {parameters.isFetching ? t('portal:playgroundParametersLoading') : parameters.isError ? t('portal:playgroundParametersUnavailable') : profile.known ? t('portal:playgroundParametersAuto') : t('portal:playgroundParametersUnknown')}
+            </div>
+            {profile.efforts.length > 0 && <Field label={t('portal:playgroundEffort')} htmlFor={ids.effort} hint={t('portal:playgroundEffortHint')}>
+              <Select id={ids.effort} className="w-full" value={effortValue} onChange={setReasoningEffort} options={[
+                { value: '', label: t('portal:playgroundFollowModel', { level: profile.default_effort ?? '—' }) },
+                ...profile.efforts.map((e) => ({ value: e, label: t(`portal:playgroundEffort_${e}`, { defaultValue: e }) })),
+              ]} />
+            </Field>}
+            {profile.budget_min !== null && <Field label={t('portal:playgroundThinkingBudget')} htmlFor={ids.budget}
+              hint={t('portal:playgroundBudgetHint')} error={budgetOk ? null : t('portal:playgroundBudgetRange', { min: profile.budget_min, max: profile.budget_max })}>
+              <Input id={ids.budget} inputMode="numeric" value={thinkingBudget} placeholder={t('portal:playgroundAuto')} aria-invalid={!budgetOk} onChange={(e) => setThinkingBudget(e.target.value)} />
+            </Field>}
+            <div className="grid grid-cols-2 gap-2">
+              <Field label="temperature" htmlFor={ids.temp} error={tempOk ? null : t('portal:playgroundRange', { min: 0, max: profile.temperature_max })}>
+                <Input id={ids.temp} inputMode="decimal" disabled={!tempEnabled} value={tempEnabled ? temperature : ''} placeholder={tempEnabled ? t('portal:playgroundAuto') : t('portal:playgroundParameterManaged')} aria-invalid={!tempOk} onChange={(e) => setTemperature(e.target.value)} />
+              </Field>
+              <Field label="top_p" htmlFor={ids.topP} error={topPOk ? null : t('portal:playgroundRange', { min: 0, max: 1 })}>
+                <Input id={ids.topP} inputMode="decimal" disabled={!topPEnabled} value={topPEnabled ? topP : ''} placeholder={topPEnabled ? t('portal:playgroundAuto') : t('portal:playgroundParameterManaged')} aria-invalid={!topPOk} onChange={(e) => setTopP(e.target.value)} />
+              </Field>
+              <Field className="col-span-2" label={t('portal:playgroundOutputCap')} htmlFor={ids.max} error={maxOk ? null : t('portal:playgroundPositiveInt')}>
+                <Input id={ids.max} inputMode="numeric" value={maxTokens} placeholder={t('portal:playgroundAuto')} aria-invalid={!maxOk} onChange={(e) => setMaxTokens(e.target.value)} />
+              </Field>
+            </div>
+          </FieldGroup>
+
+          <FieldGroup title={t('portal:playgroundPresets')}>
             <div className="flex items-end gap-2">
               <Field label={t('portal:playgroundPresetName')} htmlFor={ids.preset} className="flex-1">
                 <Input id={ids.preset} value={presetName} placeholder={t('portal:playgroundPresetPlaceholder')} onChange={(e) => setPresetName(e.target.value)} />
@@ -397,7 +586,7 @@ function Workspace({ userId, group }: { userId: number | undefined; group: strin
             {userPresets.length > 0 && (
               <ul className="flex flex-col gap-1">
                 {userPresets.map((p) => (
-                  <li key={p.name} className="flex items-center gap-1 rounded-md border border-border px-2 py-1">
+                  <li key={p.name} className="flex items-center gap-1 rounded-md border border-border bg-card px-2 py-1">
                     <button type="button" className="min-w-0 flex-1 truncate text-left text-sm hover:text-primary" onClick={() => applyPreset(p)}>
                       {p.name}
                       <span className="ml-2 font-mono text-xs text-muted-foreground">{p.model}</span>
@@ -414,10 +603,10 @@ function Workspace({ userId, group }: { userId: number | undefined; group: strin
             )}
             {(sitePresets.data?.data.length ?? 0) > 0 && (
               <>
-                <span className="mt-2 text-xs font-medium text-muted-foreground">{t('portal:playgroundSitePresets')}</span>
+                <span className="mt-1 text-xs font-medium text-muted-foreground">{t('portal:playgroundSitePresets')}</span>
                 <ul className="flex flex-col gap-1">
                   {sitePresets.data?.data.map((p) => (
-                    <li key={p.name} className="flex items-center gap-1 rounded-md border border-dashed border-border px-2 py-1">
+                    <li key={p.name} className="flex items-center gap-1 rounded-md border border-dashed border-border bg-card px-2 py-1">
                       <span className="min-w-0 flex-1 truncate text-sm">
                         {p.name}
                         <span className="ml-2 font-mono text-xs text-muted-foreground">{p.model}</span>
@@ -438,105 +627,9 @@ function Workspace({ userId, group }: { userId: number | undefined; group: strin
                 </ul>
               </>
             )}
-          </div>
-        </aside>
-
-        {/* 右栏：对话 */}
-        <section className="relative flex h-[min(78dvh,46rem)] min-h-[22rem] flex-col rounded-lg border border-border bg-card lg:h-auto lg:min-h-0">
-          <div
-            ref={logRef}
-            onScroll={() => {
-              const el = logRef.current
-              if (!el) return
-              const gap = el.scrollHeight - el.scrollTop - el.clientHeight
-              stick.current = gap < 80
-              setAway(gap >= 80)
-            }}
-            className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4"
-            aria-live="polite"
-          >
-            {chat.turns.length === 0 ? (
-              <div className="m-auto flex w-full max-w-md flex-col items-center gap-3 text-center">
-                <span aria-hidden className="flex h-12 w-12 items-center justify-center rounded-2xl bg-primary/10 text-primary"><Bot className="h-6 w-6" /></span>
-                <p className="text-sm text-muted-foreground">{t('portal:playgroundEmpty')}</p>
-                <ul className="flex w-full flex-col gap-2" aria-label={t('portal:playgroundStartersLabel')}>
-                  {starters.map((starter) => (
-                    <li key={starter}>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setDraft(starter)
-                          document.getElementById(ids.input)?.focus()
-                        }}
-                        className="w-full rounded-lg border border-border bg-background px-3 py-2 text-left text-sm outline-none transition-colors hover:border-primary/40 hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-primary/40"
-                      >
-                        {starter}
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ) : (
-              chat.turns.map((turn, index) => (
-                <TurnBubble
-                  key={turn.id}
-                  turn={turn}
-                  locale={locale}
-                  cost={turn.role === 'assistant' ? estimateCost(catalog.find((m) => m.model === turn.requested), factorOf(turn.group ?? group), turn.usage) : null}
-                  onRegenerate={index === lastAssistant && !chat.busy && paramsOk ? regenerate : undefined}
-                  onToolResults={index === lastAssistant && !chat.busy && paramsOk ? (results) => { chat.submitToolResults(turn.id, results, options()); toBottom() } : undefined}
-                />
-              ))
-            )}
-          </div>
-          {away && chat.turns.length > 0 && (
-            <button
-              type="button"
-              onClick={toBottom}
-              aria-label={t('portal:playgroundJumpLatest')}
-              className="absolute bottom-24 right-5 inline-flex h-8 items-center gap-1 rounded-full border border-border bg-card px-3 text-xs shadow-md outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-primary/40"
-            >
-              <ArrowDown aria-hidden className="h-3.5 w-3.5" />
-              {t('portal:playgroundJumpLatest')}
-            </button>
-          )}
-          <form
-            className="flex items-end gap-2 border-t border-border p-3"
-            onSubmit={(e) => {
-              e.preventDefault()
-              submit()
-            }}
-          >
-            <Textarea
-              id={ids.input}
-              rows={2}
-              className="flex-1 font-sans text-sm"
-              value={draft}
-              placeholder={t('portal:playgroundInputPlaceholder')}
-              aria-label={t('portal:playgroundInputPlaceholder')}
-              onChange={(e) => setDraft(e.target.value)}
-              onKeyDown={(e) => {
-                // 回车发送、Shift+回车换行（与主流聊天客户端一致）
-                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                  e.preventDefault()
-                  submit()
-                }
-              }}
-            />
-            {chat.busy ? (
-              <Button type="button" variant="outline" onClick={chat.stop}>
-                <Square className="h-3.5 w-3.5" />
-                {t('portal:playgroundStop')}
-              </Button>
-            ) : (
-              <Button type="submit" disabled={!paramsOk || draft.trim() === ''}>
-                <Send className="h-3.5 w-3.5" />
-                {t('portal:playgroundSend')}
-              </Button>
-            )}
-          </form>
-        </section>
-      </div>
+          </FieldGroup>
+        </div>
+      </Drawer>
     </div>
   )
 }
@@ -546,21 +639,23 @@ function TurnBubble({ turn, locale, cost, onRegenerate, onToolResults }: { turn:
   if (turn.role === 'user') {
     return (
       <div className="flex justify-end" data-role="user">
-        <div className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-tr-sm bg-primary px-3.5 py-2 text-sm text-primary-foreground [overflow-wrap:anywhere]">{turn.content}</div>
+        <div className="max-w-[82%] whitespace-pre-wrap break-words rounded-2xl rounded-tr-sm bg-muted px-4 py-2.5 text-sm leading-6 text-foreground [overflow-wrap:anywhere]">{turn.content}</div>
       </div>
     )
   }
   const done = !turn.streaming && turn.error === undefined
   const speed = turn.usage ? outputSpeed(turn.usage.completion_tokens, turn.ttftMs, turn.durationMs) : null
   return (
-    <div className="flex items-start gap-2.5" data-role="assistant">
-      <span aria-hidden className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary"><Bot className="h-4 w-4" /></span>
-      <div className="min-w-0 max-w-[88%] space-y-1.5">
-        <div className="min-w-0 rounded-2xl rounded-tl-sm bg-accent/60 px-3.5 py-2.5 text-sm">
+    <div className="flex items-start gap-3" data-role="assistant">
+      <span aria-hidden className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-border bg-muted/40 text-foreground/75">
+        <Bot className="h-3.5 w-3.5" />
+      </span>
+      <div className="min-w-0 flex-1 space-y-2">
+        <div className="min-w-0 text-sm leading-6 text-foreground">
           {turn.reasoning !== undefined && turn.reasoning !== '' && (
-            <details className="mb-2 text-xs text-muted-foreground">
-              <summary className="cursor-pointer">{t('portal:playgroundReasoning')}</summary>
-              <div className="mt-1 whitespace-pre-wrap">{turn.reasoning}</div>
+            <details className="mb-2.5 rounded-lg border border-border/70 bg-muted/25 px-3 py-2 text-xs text-muted-foreground">
+              <summary className="cursor-pointer font-medium">{t('portal:playgroundReasoning')}</summary>
+              <div className="mt-1.5 whitespace-pre-wrap leading-5">{turn.reasoning}</div>
             </details>
           )}
           {turn.content !== '' && <Markdown source={turn.content} />}
@@ -569,16 +664,16 @@ function TurnBubble({ turn, locale, cost, onRegenerate, onToolResults }: { turn:
           )}
           {turn.streaming && <span className="ml-0.5 inline-block h-3.5 w-1.5 animate-pulse bg-current align-text-bottom" aria-hidden />}
           {turn.error !== undefined && (
-            <p className="mt-1 text-xs text-destructive" role="alert">
+            <p className="mt-1.5 rounded-lg border border-destructive/20 bg-destructive/5 px-3 py-2 text-xs text-destructive" role="alert">
               {describeError(new ApiError(turn.error.status, turn.error.code, turn.error.param))}
               {turn.error.message && <span className="mt-1 block whitespace-pre-wrap">{turn.error.message}</span>}
             </p>
           )}
         </div>
         {(done || turn.error !== undefined) && (
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-1 text-[11px] text-muted-foreground">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-muted-foreground">
             {turn.via && <Badge variant="outline">{t('portal:playgroundVia', { name: turn.via })}</Badge>}
-            {done && turn.model && <Badge variant="outline" className="font-mono">{turn.model}</Badge>}
+            {done && turn.model && <span className="font-mono text-foreground/75">{turn.model}</span>}
             {done && turn.usage && (
               <span>
                 {t('portal:playgroundUsage', {

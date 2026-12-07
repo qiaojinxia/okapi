@@ -32,7 +32,7 @@ function Choices({ label, values, onChange, model = false }: { label: string; va
         : <Input id={id} value={input} maxLength={256} disabled={disabled} className="min-w-0 flex-1" onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (!e.nativeEvent.isComposing) add() } }} placeholder={t('analysis:enterValue')} />}
       <Button variant="outline" onClick={() => add()} disabled={!input.trim() || disabled || values.includes(input.trim())}>{t('analytics:addFilter')}</Button>
     </div>
-    {values.length > 0 && <div className="flex max-h-28 flex-wrap gap-1.5 overflow-y-auto overscroll-contain pt-0.5">
+    {values.length > 0 && <div className="flex max-h-28 flex-wrap gap-1.5 overflow-y-auto pt-0.5">
       {values.map((v) => <span key={v} className="inline-flex max-w-full items-center gap-1 rounded-lg bg-primary/10 py-0.5 pr-1 pl-2.5 text-xs font-medium text-primary ring-1 ring-inset ring-primary/15">
         <span className="min-w-0 truncate" title={v}>{v}</span>
         <button type="button" aria-label={t('analytics:removeFilter', { name: v })} className="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-md outline-none transition-colors hover:bg-primary/15 focus-visible:ring-2 focus-visible:ring-primary/40" onClick={() => onChange(values.filter((x) => x !== v))}><X className="h-3 w-3" /></button>

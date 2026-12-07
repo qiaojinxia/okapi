@@ -83,7 +83,7 @@ export function Table({
           <button type="button" aria-label={t('common:nextColumns')} aria-controls={scrollId} disabled={!scroll.forward} onClick={() => move(1)} className="flex h-11 w-11 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40 disabled:opacity-35 md:h-8 md:w-8"><ChevronRight aria-hidden className="h-4 w-4" /></button>
         </div>
       </div>}
-      <div ref={wrapper} id={scrollId} data-slot="table-viewport" className="min-h-0 min-w-0 w-full flex-1 overflow-auto overscroll-contain focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary/40"
+      <div ref={wrapper} id={scrollId} data-slot="table-viewport" className="min-h-0 min-w-0 w-full flex-1 overflow-auto overscroll-x-contain focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary/40"
         tabIndex={scroll.horizontal || scroll.vertical ? 0 : undefined}
         role={scroll.horizontal || scroll.vertical ? 'region' : undefined}
         aria-label={scroll.horizontal || scroll.vertical ? t('common:scrollableTable', { name: props['aria-label'] ?? t('common:table') }) : undefined}

@@ -1,5 +1,5 @@
 import { useMutation } from '@tanstack/react-query'
-import { KeyRound, Smartphone } from 'lucide-react'
+import { KeyRound, ShieldAlert, ShieldCheck, Smartphone } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Alert } from '@/components/ui/alert'
@@ -90,27 +90,38 @@ export function SecurityPage() {
   const step = done ? 3 : enrolled ? 2 : 1
 
   return (
-    <div className="flex min-w-0 flex-col gap-4 lg:h-full lg:min-h-0">
+    <div className="flex min-w-0 max-w-5xl flex-col gap-5">
       <PageHeader title={t('security:nav')} description={t('security:desc')} />
 
-      <div data-slot="security-grid" className="grid min-w-0 gap-4 lg:min-h-0 lg:flex-1 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] lg:grid-rows-[minmax(0,1fr)]">
+      <div data-slot="security-grid" className="grid min-w-0 items-start gap-5 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
         <Card
           data-slot="security-totp"
           role="region"
           aria-label={t('security:title')}
           tabIndex={0}
-          className="min-w-0 outline-none focus-visible:ring-2 focus-visible:ring-primary/40 lg:min-h-0 lg:overflow-y-auto lg:overscroll-contain"
+          className="min-w-0 outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
         >
-          <CardHeader>
-            <CardTitle>{t('security:title')}</CardTitle>
-            <CardDescription>{t('security:hint')}</CardDescription>
+          <CardHeader className="border-b border-border/60 pb-4">
+            <CardTitle className="flex items-center gap-2">
+              <ShieldCheck className="h-4 w-4 text-primary" />
+              {t('security:title')}
+            </CardTitle>
+            <CardDescription className="leading-5">{t('security:hint')}</CardDescription>
           </CardHeader>
-          <CardContent className="flex flex-col gap-5 pt-3">
-            <form onSubmit={(event) => event.preventDefault()}>
+          <CardContent className="flex flex-col gap-5 pt-5">
+            <form className="max-w-sm" onSubmit={(event) => event.preventDefault()}>
               <Field label={t('auth:password')} htmlFor="totp-password">
-                <Input id="totp-password" name="password" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+                <Input
+                  id="totp-password"
+                  name="password"
+                  type="password"
+                  autoComplete="current-password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                />
               </Field>
             </form>
+
             {needSession ? (
               <Alert tone="warning">{t('security:sessionRequired')}</Alert>
             ) : done ? (
@@ -118,8 +129,15 @@ export function SecurityPage() {
                 {t('security:enabledHint')}
               </Alert>
             ) : (
-              <>
-                <Step n={1} active={step === 1} done={step > 1} title={t('security:step1Title')} hint={t('security:step1Hint')}>
+              <div className="flex flex-col">
+                <Step
+                  n={1}
+                  active={step === 1}
+                  done={step > 1}
+                  connector
+                  title={t('security:step1Title')}
+                  hint={t('security:step1Hint')}
+                >
                   {step === 1 && (
                     <Button loading={enroll.isPending} disabled={!password} onClick={() => enroll.mutate()}>
                       <Smartphone className="h-4 w-4" />
@@ -127,10 +145,16 @@ export function SecurityPage() {
                     </Button>
                   )}
                 </Step>
-                <Step n={2} active={step === 2} done={false} title={t('security:step2Title')} hint={t('security:otpauthHint')}>
+                <Step
+                  n={2}
+                  active={step === 2}
+                  done={false}
+                  title={t('security:step2Title')}
+                  hint={t('security:otpauthHint')}
+                >
                   {enrolled !== null && (
-                    <div className="flex flex-col gap-4">
-                      <div className="flex items-center gap-2 rounded-lg border border-border bg-muted/40 p-3">
+                    <div className="flex w-full flex-col gap-4">
+                      <div className="flex items-center gap-2 rounded-lg border border-border/80 bg-muted/35 px-3 py-2.5">
                         <code className="min-w-0 flex-1 font-mono text-xs break-all">
                           {enrolled.otpauth_url}
                         </code>
@@ -169,29 +193,56 @@ export function SecurityPage() {
                     </div>
                   )}
                 </Step>
-              </>
+              </div>
             )}
+
             {!needSession && (
-              <form className="flex flex-wrap items-end gap-3" onSubmit={(e) => { e.preventDefault(); disable.mutate() }}>
-                <Field label={t('auth:totpCode')} htmlFor="totp-disable-code">
-                  <Input id="totp-disable-code" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={disableCode} onChange={(e) => setDisableCode(e.target.value)} />
-                </Field>
-                <Button variant="outline" type="submit" loading={disable.isPending} disabled={!password || disableCode.trim().length !== 6}>{t('security:disable')}</Button>
-              </form>
+              <div className="border-t border-border/60 pt-5">
+                <form
+                  className="flex flex-wrap items-end gap-3 rounded-xl border border-border/70 bg-muted/25 p-4"
+                  onSubmit={(e) => {
+                    e.preventDefault()
+                    disable.mutate()
+                  }}
+                >
+                  <Field label={t('auth:totpCode')} htmlFor="totp-disable-code">
+                    <Input
+                      id="totp-disable-code"
+                      className="w-40 font-mono tracking-[0.25em]"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      maxLength={6}
+                      value={disableCode}
+                      onChange={(e) => setDisableCode(e.target.value)}
+                    />
+                  </Field>
+                  <Button
+                    variant="outline"
+                    type="submit"
+                    loading={disable.isPending}
+                    disabled={!password || disableCode.trim().length !== 6}
+                  >
+                    {t('security:disable')}
+                  </Button>
+                </form>
+              </div>
             )}
+
             {error !== null && enrolled === null && !needSession && (
               <Alert tone="destructive">{error}</Alert>
             )}
           </CardContent>
         </Card>
 
-        {/* Short windows can scroll the previews while the full lists live in the profile. */}
-        <div data-slot="security-sidebar" className="grid min-w-0 gap-4 lg:min-h-0 lg:grid-rows-[auto_auto_minmax(8rem,1fr)] lg:overflow-y-auto lg:overscroll-contain">
-          <Card className="bg-muted/30">
-            <CardHeader>
-              <CardTitle>{t('security:whyTitle')}</CardTitle>
+        <div data-slot="security-sidebar" className="flex min-w-0 flex-col gap-4">
+          <Card className="border-border/80 bg-muted/30 shadow-none">
+            <CardHeader className="pb-2">
+              <CardTitle className="flex items-center gap-2">
+                <ShieldAlert className="h-4 w-4 text-primary" />
+                {t('security:whyTitle')}
+              </CardTitle>
             </CardHeader>
-            <CardContent className="flex flex-col gap-3 pt-2 text-sm text-muted-foreground">
+            <CardContent className="flex flex-col gap-2.5 pt-1 text-[13px] leading-6 text-muted-foreground">
               <p>{t('security:why1')}</p>
               <p>{t('security:why2')}</p>
             </CardContent>
@@ -208,6 +259,7 @@ function Step({
   n,
   active,
   done,
+  connector = false,
   title,
   hint,
   children,
@@ -215,23 +267,29 @@ function Step({
   n: number
   active: boolean
   done: boolean
+  connector?: boolean
   title: string
   hint: string
   children?: React.ReactNode
 }) {
   return (
-    <div className={cn('flex gap-4', !active && !done && 'opacity-60')}>
-      <span
-        className={cn(
-          'flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold',
-          active || done ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground',
-        )}
-      >
-        {done ? '✓' : n}
-      </span>
-      <div className="flex min-w-0 flex-1 flex-col items-start gap-2 [&>form]:w-full">
-        <div className="flex flex-col gap-0.5 pt-1">
-          <span className="text-sm font-medium">{title}</span>
+    <div className={cn('flex gap-3.5', !active && !done && 'opacity-65')}>
+      <div className="flex flex-col items-center">
+        <span
+          className={cn(
+            'flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold tabular-nums',
+            active || done
+              ? 'bg-primary text-primary-foreground shadow-xs'
+              : 'border border-border bg-muted/60 text-muted-foreground',
+          )}
+        >
+          {done ? '✓' : n}
+        </span>
+        {connector && <span aria-hidden className="my-1.5 w-px flex-1 bg-border/80" />}
+      </div>
+      <div className={cn('flex min-w-0 flex-1 flex-col items-start gap-2.5 [&>form]:w-full', connector && 'pb-5')}>
+        <div className="flex flex-col gap-0.5 pt-0.5">
+          <span className="text-sm font-medium text-foreground">{title}</span>
           <span className="text-xs leading-5 text-muted-foreground">{hint}</span>
         </div>
         {children}

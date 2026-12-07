@@ -1,10 +1,11 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
+import { Scale } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useConfirm } from '@/components/ui/confirm'
 import { Badge } from '@/components/ui/badge'
 import { toast } from '@/components/ui/toast'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { ErrorState } from '@/components/ui/state'
 import { TBody, THead, Table, Td, Th, Tr } from '@/components/ui/table'
 import { apiFetch } from '@/lib/api'
@@ -65,9 +66,12 @@ export function ReconciliationCard() {
 
   return (
     <Card>
-      <CardHeader className="flex-row items-center justify-between">
-        <CardTitle>{t('admin:reconciliation')}</CardTitle>
-        <div className="flex items-center gap-2">
+      <CardHeader className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 border-b border-border/60 pb-4">
+        <CardTitle className="flex items-center gap-2">
+          <Scale className="h-4 w-4 text-primary" />
+          {t('admin:reconciliation')}
+        </CardTitle>
+        <div className="flex flex-wrap items-center gap-2">
           <Button size="sm" variant="outline" onClick={() => flush.mutate()}>
             {t('admin:cacheFlush')}
           </Button>
@@ -92,14 +96,14 @@ export function ReconciliationCard() {
             </Button>
           )}
         </div>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-3">
         {/* 三列钱各自是什么、以谁为准：不解释清楚，出漂移时管理员不知道该信哪列 */}
-        <p className="text-xs text-muted-foreground">{t('admin:reconLegend')}</p>
+        <CardDescription className="col-span-2">{t('admin:reconLegend')}</CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-3 pt-4">
         {recon.isError ? (
           <ErrorState message={describeError(recon.error)} />
         ) : drifts.length === 0 ? (
-          <p className="text-sm text-success">{t('admin:reconOk')}</p>
+          <p className="rounded-lg border border-success/25 bg-success/[0.06] px-3.5 py-2.5 text-sm text-success">{t('admin:reconOk')}</p>
         ) : (
           <>
             <p className="text-xs text-warning">{t('admin:reconDriftHint')}</p>

@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { ArrowDown, ChevronDown, Crosshair, GitFork, ScrollText } from 'lucide-react'
 import { useState } from 'react'
@@ -106,6 +106,7 @@ export function BreakdownView({ tabs, search }: { tabs?: React.ReactNode; search
   const q = useQuery({
     queryKey: qk.statsBreakdown(params),
     queryFn: () => apiFetch<BreakdownResp>(`/admin/stats/breakdown?${params}`),
+    placeholderData: keepPreviousData,
     retry: false,
   })
 

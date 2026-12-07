@@ -21,10 +21,11 @@ export interface NavGroup {
 }
 
 // nav 已在 Shell 按权限裁剪；检索名称、分组和路径不会暴露无权访问的入口。
-export function SidebarNav({ nav, rail, pathname, onExpand, onNavigate }: {
+export function SidebarNav({ nav, rail, pathname, pendingPathname, onExpand, onNavigate }: {
   nav: NavGroup[]
   rail: boolean
   pathname: string
+  pendingPathname?: string | null
   onExpand: () => void
   onNavigate: () => void
 }) {
@@ -129,7 +130,15 @@ export function SidebarNav({ nav, rail, pathname, onExpand, onNavigate }: {
             ) : (
               <span className="mb-1 px-3 text-[10.5px] font-semibold tracking-[0.07em] text-muted-foreground/70 uppercase">{group.title}</span>
             ))}
-            {group.items.map((item) => <NavLink key={item.to} item={item} rail={rail} onClick={finish} />)}
+            {group.items.map((item) => (
+              <NavLink
+                key={item.to}
+                item={item}
+                rail={rail}
+                pending={pendingPathname === item.to}
+                onClick={finish}
+              />
+            ))}
           </div>
         ))}
         {filtered.length === 0 && (
@@ -140,7 +149,10 @@ export function SidebarNav({ nav, rail, pathname, onExpand, onNavigate }: {
   )
 }
 
-export function NavLink({ item, rail, onClick }: { item: NavItem; rail: boolean; onClick?: () => void }) {
+const ACTIVE_NAV_CLASS =
+  'bg-card font-medium text-foreground shadow-[0_1px_2px_oklch(0.22_0.004_260/0.06)] ring-1 ring-inset ring-border/75 dark:bg-sidebar-accent dark:shadow-[inset_0_1px_0_oklch(1_0_0/0.05)] dark:ring-border/80 [&>svg]:text-primary [&>svg]:opacity-100 before:absolute before:top-2 before:bottom-2 before:left-1 before:w-[3px] before:rounded-full before:bg-primary/80'
+
+export function NavLink({ item, rail, pending = false, onClick }: { item: NavItem; rail: boolean; pending?: boolean; onClick?: () => void }) {
   return (
     <Tooltip content={rail ? item.label : ''} className="w-full">
       <Link
@@ -149,17 +161,17 @@ export function NavLink({ item, rail, onClick }: { item: NavItem; rail: boolean;
         onClick={onClick}
         activeOptions={{ exact: true }}
         className={cn(
-          'relative flex min-h-11 w-full items-center gap-2.5 rounded-lg py-2 text-sm text-sidebar-foreground/85 transition-[color,background-color,box-shadow] duration-150 outline-none md:min-h-9',
-          'hover:bg-sidebar-accent/80 hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/60',
+          'relative flex min-h-11 w-full items-center gap-2.5 rounded-lg py-2 text-sm text-sidebar-foreground/85 transition-all duration-200 ease-out outline-none md:min-h-9',
+          'hover:bg-sidebar-accent/80 hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/50',
           rail ? 'justify-center px-0' : 'px-3',
+          pending && ACTIVE_NAV_CLASS,
         )}
         activeProps={{
           'aria-current': 'page',
-          className:
-            'bg-card font-medium text-foreground shadow-[0_1px_2px_oklch(0.24_0.015_70/0.06)] ring-1 ring-inset ring-border/75 dark:bg-sidebar-accent dark:shadow-[inset_0_1px_0_oklch(1_0_0/0.05)] dark:ring-border/80 [&>svg]:text-primary [&>svg]:opacity-100 before:absolute before:top-2 before:bottom-2 before:left-1 before:w-[3px] before:rounded-full before:bg-primary',
+          className: ACTIVE_NAV_CLASS,
         }}
       >
-        {item.icon ? <item.icon aria-hidden className="h-4 w-4 shrink-0 opacity-90" /> : <span className="h-4 w-4 shrink-0" />}
+        {item.icon ? <item.icon aria-hidden className="h-4 w-4 shrink-0 opacity-90 transition-colors duration-200" /> : <span className="h-4 w-4 shrink-0" />}
         {!rail && <span className="truncate">{item.label}</span>}
       </Link>
     </Tooltip>

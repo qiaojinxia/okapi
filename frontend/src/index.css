@@ -63,6 +63,8 @@
      fixed 定位子元素（确认框 / 提示）的包含块，弹层就会被困在抽屉里 */
   --animate-fade-in: fade-in 0.18s ease-out;
   --animate-fade-up: fade-up 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+  --animate-page-enter: page-enter 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+  --animate-nav-progress: nav-progress 1.1s cubic-bezier(0.4, 0, 0.2, 1) infinite;
   --animate-slide-in-right: slide-in-right 0.26s cubic-bezier(0.16, 1, 0.3, 1);
   --animate-slide-in-left: slide-in-left 0.26s cubic-bezier(0.16, 1, 0.3, 1);
   --animate-zoom-in: zoom-in 0.18s cubic-bezier(0.16, 1, 0.3, 1);
@@ -86,6 +88,27 @@
   to {
     opacity: 1;
     transform: translateY(0);
+  }
+}
+@keyframes page-enter {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@keyframes nav-progress {
+  0% {
+    transform: translateX(-100%) scaleX(0.35);
+  }
+  50% {
+    transform: translateX(40%) scaleX(0.65);
+  }
+  100% {
+    transform: translateX(220%) scaleX(0.35);
   }
 }
 @keyframes slide-in-right {
@@ -146,78 +169,74 @@
   --table-min-height: 10rem;
   --table-radius: var(--radius-xl);
   color-scheme: light;
-  /* 浅色主题是「纸」：页底是暖一点的米白，卡片 / 表格是纸白，线条与悬停底是暖灰（色相 85 / 70，
-     色度只有 0.004–0.012，几乎看不出偏色，只让整体不再发冷发蓝）。语义色（主色 / 成功 / 警告 /
-     危险）不跟着变——纸面是底，颜色是信息。次级文字在页底上 ≥5.6:1。 */
-  --bg: oklch(0.964 0.004 85);
-  --fg: oklch(0.205 0.012 70);
-  --card: oklch(0.996 0.002 85);
-  --popover: oklch(0.997 0.002 85);
-  --muted: oklch(0.946 0.005 85);
-  --muted-fg: oklch(0.475 0.012 70);
-  --accent: oklch(0.938 0.006 85);
-  --border: oklch(0.905 0.006 85);
-  --primary: oklch(0.515 0.175 262);
+  /* 浅色主题：低饱和中性纸白与柔和层次，减少色偏与视觉噪点。语义色克制降彩度，保证对比度同时更耐看。 */
+  --bg: oklch(0.968 0.0035 85);
+  --fg: oklch(0.205 0.005 70);
+  --card: oklch(0.998 0.001 85);
+  --popover: oklch(0.999 0.001 85);
+  --muted: oklch(0.955 0.002 85);
+  --muted-fg: oklch(0.48 0.006 70);
+  --accent: oklch(0.948 0.003 85);
+  --border: oklch(0.914 0.003 85);
+  --primary: oklch(0.47 0.11 258);
   --primary-fg: oklch(0.99 0 0);
-  --destructive: oklch(0.585 0.205 24);
-  --success: oklch(0.575 0.155 155);
-  --warning: oklch(0.655 0.155 72);
-  --info: oklch(0.585 0.135 218);
+  --destructive: oklch(0.55 0.145 24);
+  --success: oklch(0.535 0.105 155);
+  --warning: oklch(0.61 0.11 72);
+  --info: oklch(0.54 0.09 224);
   --card-shadow:
-    0 1px 2px 0 oklch(0.28 0.015 70 / 0.045),
-    0 4px 12px -4px oklch(0.28 0.015 70 / 0.045);
+    0 1px 2px 0 oklch(0.22 0.004 260 / 0.04),
+    0 4px 12px -4px oklch(0.22 0.004 260 / 0.035);
   --popover-shadow:
-    0 8px 24px -6px oklch(0.24 0.018 70 / 0.12),
-    0 2px 6px -2px oklch(0.24 0.018 70 / 0.07);
+    0 8px 24px -6px oklch(0.2 0.005 260 / 0.1),
+    0 2px 6px -2px oklch(0.2 0.005 260 / 0.055);
   --drawer-shadow:
-    -16px 0 44px -12px oklch(0.22 0.015 70 / 0.18),
-    -1px 0 0 0 oklch(0.22 0.015 70 / 0.04);
+    -16px 0 44px -12px oklch(0.2 0.005 260 / 0.14),
+    -1px 0 0 0 oklch(0.2 0.005 260 / 0.04);
   /* 悬浮提示卡：与菜单 / 弹层同源的克制白底，清晰对比、零装饰 */
   --note: var(--popover);
   --note-fg: var(--fg);
   --note-border: var(--border);
-  /* 信纸：站点公告（components/notice-center.tsx）。和便签同一个纸面家族，但更白一点、更安静——
-     便签是贴上去的黄色小纸片，信纸是象牙色的一整张；边线、横格线、印章都是暖褐色的墨，不用主色蓝 */
-  --letter: oklch(0.986 0.011 88);
-  --letter-fg: oklch(0.27 0.02 65);
-  --letter-muted: oklch(0.5 0.022 65);
-  --letter-border: oklch(0.875 0.024 82);
-  --letter-rule: oklch(0.915 0.02 82);
-  --letter-ink: oklch(0.42 0.06 55);
-  --letter-shadow: oklch(0.38 0.04 70);
-  --letter-stamp-warning: oklch(0.55 0.12 62);
-  --letter-seal: oklch(0.52 0.17 27);
-  --letter-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.36  0 0 0 0 0.27  0 0 0 0 0.17  0.42 0 0 0 -0.16'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23g)'/%3E%3C/svg%3E");
-  --sidebar: oklch(0.974 0.004 85);
-  --sidebar-fg: oklch(0.3 0.01 70);
-  --sidebar-accent: oklch(0.94 0.006 85);
-  --sidebar-border: oklch(0.925 0.006 85);
-  --chart-1: oklch(0.58 0.15 260);
-  --chart-2: oklch(0.58 0.13 185);
-  --chart-3: oklch(0.62 0.15 50);
-  --chart-4: oklch(0.58 0.15 310);
-  --chart-5: oklch(0.6 0.13 215);
-  --chart-6: oklch(0.6 0.15 350);
-  --chart-7: oklch(0.62 0.13 115);
-  --chart-8: oklch(0.55 0.13 235);
+  /* 站点公告（components/notice-center.tsx）：与主界面统一的极简中性卡片，去纸纹、去高饱和暖褐调 */
+  --letter: var(--card);
+  --letter-fg: var(--fg);
+  --letter-muted: var(--muted-fg);
+  --letter-border: var(--border);
+  --letter-rule: var(--border);
+  --letter-ink: var(--muted-fg);
+  --letter-shadow: oklch(0.22 0.004 260);
+  --letter-stamp-warning: var(--warning);
+  --letter-seal: var(--destructive);
+  --sidebar: oklch(0.982 0.002 85);
+  --sidebar-fg: oklch(0.305 0.005 70);
+  --sidebar-accent: oklch(0.948 0.003 85);
+  --sidebar-border: oklch(0.93 0.003 85);
+  --chart-1: oklch(0.56 0.11 258);
+  --chart-2: oklch(0.56 0.095 185);
+  --chart-3: oklch(0.6 0.105 55);
+  --chart-4: oklch(0.56 0.105 305);
+  --chart-5: oklch(0.58 0.095 218);
+  --chart-6: oklch(0.58 0.105 348);
+  --chart-7: oklch(0.6 0.095 125);
+  --chart-8: oklch(0.54 0.095 238);
 }
 
 .dark {
   color-scheme: dark;
-  --bg: oklch(0.155 0.014 260);
-  --fg: oklch(0.935 0.005 250);
-  --card: oklch(0.2 0.015 260);
-  --popover: oklch(0.225 0.016 260);
-  --muted: oklch(0.255 0.015 260);
-  --muted-fg: oklch(0.665 0.011 255);
-  --accent: oklch(0.285 0.018 260);
-  --border: oklch(0.285 0.015 260);
-  --primary: oklch(0.71 0.155 262);
-  --primary-fg: oklch(0.145 0.02 260);
-  --destructive: oklch(0.66 0.2 25);
-  --success: oklch(0.7 0.145 155);
-  --warning: oklch(0.76 0.145 75);
-  --info: oklch(0.72 0.125 215);
+  --bg: oklch(0.155 0.008 260);
+  --fg: oklch(0.935 0.004 250);
+  --card: oklch(0.2 0.009 260);
+  --popover: oklch(0.225 0.01 260);
+  --muted: oklch(0.255 0.009 260);
+  --muted-fg: oklch(0.67 0.008 255);
+  --accent: oklch(0.285 0.011 260);
+  --border: oklch(0.285 0.009 260);
+  --primary: oklch(0.71 0.105 258);
+  --primary-fg: oklch(0.145 0.014 260);
+  --destructive: oklch(0.66 0.145 25);
+  --success: oklch(0.69 0.1 155);
+  --warning: oklch(0.74 0.105 75);
+  --info: oklch(0.71 0.085 220);
   --card-shadow:
     inset 0 1px 0 0 oklch(1 0 0 / 0.045),
     0 1px 2px 0 oklch(0 0 0 / 0.3),
@@ -232,30 +251,29 @@
   /* 暗色悬浮提示卡：比卡片亮一档的深板，细边轻投影自然浮起 */
   --note: var(--popover);
   --note-fg: var(--fg);
-  --note-border: oklch(0.32 0.016 260);
-  /* 暗色下的信纸：暖调深纸，比卡片亮一档；墨色反过来是浅的 */
-  --letter: oklch(0.255 0.012 80);
-  --letter-fg: oklch(0.93 0.01 85);
-  --letter-muted: oklch(0.72 0.015 80);
-  --letter-border: oklch(0.37 0.022 80);
-  --letter-rule: oklch(0.305 0.014 80);
-  --letter-ink: oklch(0.8 0.05 75);
+  --note-border: oklch(0.32 0.01 260);
+  /* 暗色公告卡片：与系统卡片一致的中性深灰 */
+  --letter: var(--card);
+  --letter-fg: var(--fg);
+  --letter-muted: var(--muted-fg);
+  --letter-border: var(--border);
+  --letter-rule: var(--border);
+  --letter-ink: var(--muted-fg);
   --letter-shadow: oklch(0 0 0);
-  --letter-stamp-warning: oklch(0.78 0.11 75);
-  --letter-seal: oklch(0.64 0.17 27);
-  --letter-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1  0 0 0 0 0.95  0 0 0 0 0.86  0.22 0 0 0 -0.085'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23g)'/%3E%3C/svg%3E");
-  --sidebar: oklch(0.185 0.015 260);
-  --sidebar-fg: oklch(0.8 0.008 255);
-  --sidebar-accent: oklch(0.27 0.018 260);
-  --sidebar-border: oklch(0.26 0.015 260);
-  --chart-1: oklch(0.72 0.14 260);
-  --chart-2: oklch(0.72 0.12 185);
-  --chart-3: oklch(0.75 0.14 50);
-  --chart-4: oklch(0.72 0.14 310);
-  --chart-5: oklch(0.74 0.12 215);
-  --chart-6: oklch(0.74 0.14 350);
-  --chart-7: oklch(0.76 0.12 115);
-  --chart-8: oklch(0.7 0.12 235);
+  --letter-stamp-warning: var(--warning);
+  --letter-seal: var(--destructive);
+  --sidebar: oklch(0.185 0.009 260);
+  --sidebar-fg: oklch(0.8 0.006 255);
+  --sidebar-accent: oklch(0.27 0.011 260);
+  --sidebar-border: oklch(0.26 0.009 260);
+  --chart-1: oklch(0.71 0.105 258);
+  --chart-2: oklch(0.71 0.09 185);
+  --chart-3: oklch(0.74 0.1 55);
+  --chart-4: oklch(0.71 0.1 305);
+  --chart-5: oklch(0.73 0.09 218);
+  --chart-6: oklch(0.73 0.1 348);
+  --chart-7: oklch(0.75 0.09 125);
+  --chart-8: oklch(0.69 0.09 238);
 }
 
 @layer base {
@@ -268,6 +286,8 @@
     /* 数字等宽：KPI / 表格里的金额跳动时不会左右抖 */
     font-variant-numeric: tabular-nums;
     text-rendering: optimizeLegibility;
+    /* 保留滚动条槽位：在长滚动页与 fitViewport 满屏页之间切换时不产生横向微抖 */
+    scrollbar-gutter: stable;
   }
 
   body {
@@ -366,20 +386,14 @@
     font-variant-numeric: tabular-nums;
   }
 
-  /* 信纸：公告的弹窗、列表里的每一封、后台的预览。一张象牙色的纸：极淡的纸纹、暖褐细边、两层很浅的投影；
-     标题用衬线体（.letter-title），正文落在横格线上（.letter-lines），信头下面一道双线（.letter-rule）。
-     级别不靠底色区分：提醒 / 重大是右上角一枚斜着盖的墨色印章（.letter-stamp），普通通知不盖章；
-     没看过的那封封口上有一枚火漆（.letter-seal）。 */
+  /* 站点公告卡片（弹窗、列表、后台预览）：极简中性卡片，无纸纹噪点、无衬线与横格线、水平低饱和徽章。 */
   .letter {
     position: relative;
     color: var(--letter-fg);
     background-color: var(--letter);
-    background-image: var(--letter-grain);
     border: 1px solid var(--letter-border);
-    border-radius: 0.375rem;
-    box-shadow:
-      0 1px 1px color-mix(in oklch, var(--letter-shadow) 10%, transparent),
-      0 12px 24px -16px color-mix(in oklch, var(--letter-shadow) 50%, transparent);
+    border-radius: 0.75rem;
+    box-shadow: var(--card-shadow);
   }
   .letter-muted {
     color: var(--letter-muted);
@@ -388,61 +402,54 @@
     color: var(--letter-ink);
   }
   .letter-title {
-    font-family: ui-serif, "Songti SC", "STSong", "Noto Serif SC", "Source Han Serif SC", Georgia, serif;
-    letter-spacing: 0.01em;
+    font-family: var(--font-sans);
+    letter-spacing: -0.01em;
   }
   .letter-rule {
-    border-bottom: 3px double color-mix(in oklch, var(--letter-ink) 28%, transparent);
+    border-bottom: 1px solid color-mix(in oklch, var(--letter-rule) 85%, transparent);
   }
   .letter-fold {
-    border-top: 1px dashed color-mix(in oklch, var(--letter-ink) 30%, transparent);
+    border-top: 1px solid color-mix(in oklch, var(--letter-rule) 75%, transparent);
   }
-  /* 横格线：每行一条，跟着正文滚动；线落在 content-box 上，内边距不会把它错开半行。
-     行高要和 --letter-line 相同：用的地方带上 leading-7（text-sm 这类字号工具类会顺带改行高，组件层压不过它） */
   .letter-lines {
-    --letter-line: 1.75rem;
-    background-image: linear-gradient(to bottom, transparent calc(var(--letter-line) - 1px), var(--letter-rule) calc(var(--letter-line) - 1px));
-    background-size: 100% var(--letter-line);
-    background-origin: content-box;
-    background-attachment: local;
+    line-height: 1.625;
   }
   .letter-stamp {
     display: inline-flex;
     flex-shrink: 0;
     align-items: center;
-    border: 1.5px solid currentColor;
-    border-radius: 0.25rem;
-    padding: 0 0.4rem;
+    border: 1px solid transparent;
+    border-radius: 0.375rem;
+    padding: 0.0625rem 0.4375rem;
     font-size: 11px;
-    font-weight: 600;
+    font-weight: 500;
     line-height: 1.125rem;
-    letter-spacing: 0.14em;
-    transform: rotate(-6deg);
-    opacity: 0.82;
   }
   .letter-stamp[data-level="warning"] {
     color: var(--letter-stamp-warning);
+    background-color: color-mix(in oklch, var(--letter-stamp-warning) 10%, transparent);
+    border-color: color-mix(in oklch, var(--letter-stamp-warning) 22%, transparent);
   }
   .letter-stamp[data-level="critical"] {
     color: var(--letter-seal);
+    background-color: color-mix(in oklch, var(--letter-seal) 10%, transparent);
+    border-color: color-mix(in oklch, var(--letter-seal) 22%, transparent);
   }
   .letter-seal {
     display: inline-block;
     flex-shrink: 0;
-    width: 0.625rem;
-    height: 0.625rem;
+    width: 0.4375rem;
+    height: 0.4375rem;
     border-radius: 9999px;
-    background: radial-gradient(circle at 35% 30%, color-mix(in oklch, var(--letter-seal) 55%, white), var(--letter-seal) 62%);
-    box-shadow: 0 1px 1px color-mix(in oklch, var(--letter-shadow) 30%, transparent);
+    background-color: var(--letter-seal);
   }
-  /* 信纸上的按钮：墨色描边，不用主色蓝 */
   .letter-button {
-    border: 1px solid color-mix(in oklch, var(--letter-ink) 45%, transparent);
-    background: color-mix(in oklch, var(--letter-ink) 6%, transparent);
-    color: var(--letter-fg);
+    border: 1px solid var(--border);
+    background: var(--muted);
+    color: var(--fg);
   }
   .letter-button:hover {
-    background: color-mix(in oklch, var(--letter-ink) 12%, transparent);
+    background: var(--accent);
   }
 }
 

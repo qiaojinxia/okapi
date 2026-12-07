@@ -284,6 +284,61 @@ test('分析页的起止日期是弹出框字段：确定只写进草稿，不�
   await expect(page).not.toHaveURL(/start_date/)
 })
 
+test('审计日志的自定义时间复用统一时间窗弹出框：页面无裸日期输入，Esc 丢弃草稿，应用与清空生效', async ({ page }) => {
+  await prepare(page)
+  await page.goto('/admin/audit')
+  const range = page.getByRole('region', { name: '时间窗' })
+  const trigger = range.getByRole('button', { name: '自定义时间', exact: true })
+  const panel = page.getByRole('dialog', { name: '自定义时间' })
+  await expect(page.locator('#au-from')).toHaveCount(0)
+  await expect(page.locator('input[type="datetime-local"]')).toHaveCount(0)
+  await trigger.click()
+  await settled(panel)
+  await page.locator('#au-from').fill('2026-09-10T08:00')
+  await page.locator('#au-to').fill('2026-09-11T08:00')
+  await page.keyboard.press('Escape')
+  await expect(panel).toHaveCount(0)
+  await expect(trigger).toBeFocused()
+  await expect(page).not.toHaveURL(/from=/)
+  await trigger.click()
+  await expect(page.locator('#au-from')).toHaveValue('')
+  await page.locator('#au-from').fill('2026-09-10T08:00')
+  await page.locator('#au-to').fill('2026-09-11T08:00')
+  await panel.getByRole('button', { name: '应用区间', exact: true }).click()
+  await expect(panel).toHaveCount(0)
+  await expect(page).toHaveURL(/from=/)
+  const activeTrigger = range.locator('button[aria-haspopup=dialog]')
+  await expect(activeTrigger).toContainText('2026-09-10 08:00')
+  await activeTrigger.click()
+  await settled(panel)
+  await panel.getByRole('button', { name: '清空', exact: true }).click()
+  await expect(panel).toHaveCount(0)
+  await expect(page).not.toHaveURL(/from=/)
+  await expect(range.getByRole('button', { name: '自定义时间', exact: true })).toBeVisible()
+})
+
+test('用量分析页头提供统一自定义日期弹出框，应用后与高级筛选标签同步且可一键清空', async ({ page }) => {
+  await prepare(page)
+  await page.goto('/admin/stats')
+  const trigger = page.getByRole('button', { name: '自定义日期', exact: true })
+  await trigger.click()
+  const panel = page.getByRole('dialog', { name: '自定义日期' })
+  await settled(panel)
+  await panel.getByLabel('开始日期').fill('2026-09-03')
+  await panel.getByLabel('结束日期').fill('2026-09-09')
+  await panel.getByRole('button', { name: '应用日期', exact: true }).click()
+  await expect(panel).toHaveCount(0)
+  await expect(page).toHaveURL(/start_date=2026-09-03&end_date=2026-09-09/)
+  await expect(appliedConditions(page)).toContainText('2026-09-03 — 2026-09-09')
+  const activeTrigger = page.locator('[data-slot="date-filter-bar"]').getByRole('button', { name: '2026-09-03 — 2026-09-09', exact: true })
+  await activeTrigger.click()
+  await settled(panel)
+  await panel.getByRole('button', { name: '清空', exact: true }).click()
+  await expect(panel).toHaveCount(0)
+  await expect(page).not.toHaveURL(/start_date=/)
+  await expect(page.getByRole('button', { name: '自定义日期', exact: true })).toBeVisible()
+})
+
 test('筛选里的日期输入只出现在弹出框的内容里，页面上不再直接铺日期输入', () => {
   const root = fileURLToPath(new URL('../src/', import.meta.url))
   const files: string[] = []
@@ -296,10 +351,9 @@ test('筛选里的日期输入只出现在弹出框的内容里，页面上不�
   }
   walk(root)
   const hits = files.filter((file) => /type=["'](date|datetime-local|time|month|week)["']/.test(readFileSync(file, 'utf8'))).map((file) => relative(root, file).replaceAll('\\', '/')).sort()
-  // 新加日期输入请放进 Popover（见 components/ui/date-range.tsx），再把文件登记到这里
+  // 所有筛选类日期 / 时间输入统一收口在 components/ui/date-range.tsx 的 Popover 内
   expect(hits).toEqual([
     'components/ui/date-range.tsx',
-    'features/admin-logs/RangePicker.tsx',
     // 表单里的单个到期时间 / 日期（点输入框本身弹原生选择器），不是筛选里的“自定义日期”
     'features/codes/GenerateDrawer.tsx',
     'features/portal-keys/KeyLimitsFields.tsx',

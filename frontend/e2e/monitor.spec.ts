@@ -248,3 +248,42 @@ test('运维监控：窄屏不出横向滚动', async ({ page }) => {
   expect(overflow).toBeLessThanOrEqual(0)
   await shot(page, 'mobile')
 })
+
+test('运维监控：指标页长表格存在横向滚动时，鼠标停在表内仍可向页面外层上下滚动', async ({ page }) => {
+  await page.setViewportSize({ width: 920, height: 800 })
+  await prepare(page, [])
+  const manyRoutes = Array.from({ length: 30 }, (_, i) => ({
+    role: i % 2 === 0 ? 'gateway' : 'console',
+    route: `/v1/long/endpoint/route/path/item/${i + 1}/details`,
+    total: 1000 - i * 20,
+    s2xx: 950 - i * 20,
+    s4xx: 40,
+    s5xx: i % 5 === 0 ? 10 : 0,
+    latency_ms: { avg: 42.3, p50: 18.1, p95: 120.4, p99: 280.9 },
+  }))
+  await page.route('**/admin/monitor/metrics', (route) =>
+    route.fulfill({ json: { ...metricsResp, routes: manyRoutes } }),
+  )
+  await page.getByRole('tab', { name: '指标' }).click()
+  const table = page.getByRole('table', { name: /HTTP 路由延迟与状态/ })
+  await expect(table).toBeVisible()
+  const viewport = table.locator('..')
+  await table.scrollIntoViewIfNeeded()
+  await page.evaluate(() => window.scrollBy(0, 500))
+  const before = await page.evaluate(() => window.scrollY)
+  expect(before).toBeGreaterThan(200)
+
+  const styles = await viewport.evaluate((el) => ({
+    x: getComputedStyle(el).overscrollBehaviorX,
+    y: getComputedStyle(el).overscrollBehaviorY,
+    horizontalOverflow: el.scrollWidth > el.clientWidth,
+  }))
+  expect(styles.x).toBe('contain')
+  expect(styles.y).toBe('auto')
+  expect(styles.horizontalOverflow).toBe(true)
+
+  const box = (await viewport.boundingBox())!
+  await page.mouse.move(box.x + box.width / 2, Math.max(120, Math.min(box.y + box.height / 2, 500)))
+  await page.mouse.wheel(0, -400)
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeLessThan(before - 100)
+})

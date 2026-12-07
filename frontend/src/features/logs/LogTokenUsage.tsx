@@ -6,7 +6,7 @@ import { cacheRead, cacheReadShare, cacheWrite } from './types'
 import type { LogRow } from './types'
 
 /** Cache quantities are input subsets, not additional tokens or guaranteed savings. */
-export function LogTokenUsage({ row }: { row: Pick<LogRow, 'usage' | 'usage_details_recorded'> }) {
+export function LogTokenUsage({ row, compact = false }: { row: Pick<LogRow, 'usage' | 'usage_details_recorded'>; compact?: boolean }) {
   const { t, i18n } = useTranslation(), locale = i18n.language
   const read = cacheRead(row), write = cacheWrite(row)
   const hit = read !== null && read > 0, writing = write !== null && write > 0
@@ -14,7 +14,7 @@ export function LogTokenUsage({ row }: { row: Pick<LogRow, 'usage' | 'usage_deta
   const missing = t(row.usage_details_recorded ? 'logs:unreported' : 'logs:notRecorded')
   const number = (value: number) => value.toLocaleString(locale)
   // 按字符计费的行与按 Token 计费的行共用同一套外壳、图标块和字号，列表里上下两行读起来是同一种东西。
-  if (row.usage.input_unit === 'characters') return <div data-slot="log-character-usage" className="grid w-full min-w-72 gap-0.5 text-left text-xs leading-4 tabular-nums whitespace-nowrap">
+  if (row.usage.input_unit === 'characters') return <div data-slot="log-character-usage" className={cn('grid w-full gap-0.5 text-left text-xs leading-4 tabular-nums whitespace-nowrap', compact ? 'min-w-52' : 'min-w-72')}>
     <span className="inline-flex items-center gap-1.5">
       <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded bg-info/10 text-info"><ArrowDown aria-hidden className="h-3 w-3" /></span>
       <span className="text-muted-foreground">{t('logs:inputCharacters')}</span>
@@ -38,8 +38,8 @@ export function LogTokenUsage({ row }: { row: Pick<LogRow, 'usage' | 'usage_deta
   const neutral = 'border-transparent bg-muted/60 text-muted-foreground'
   const unknown = 'border-dashed border-border bg-transparent text-muted-foreground'
 
-  return <div data-slot="log-token-usage" className="grid w-full min-w-72 gap-0.5 text-left text-xs leading-4 tabular-nums whitespace-nowrap">
-    <div className="grid grid-cols-2 items-center gap-4">
+  return <div data-slot="log-token-usage" className={cn('grid w-full gap-0.5 text-left text-xs leading-4 tabular-nums whitespace-nowrap', compact ? 'min-w-52' : 'min-w-72')}>
+    <div className={cn('grid items-center', compact ? 'grid-cols-[minmax(6.75rem,auto)_minmax(0,1fr)] gap-x-2.5' : 'grid-cols-2 gap-4')}>
       <span data-slot="token-input" className="inline-flex items-center gap-1.5">
         <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded bg-info/10 text-info"><ArrowDown aria-hidden className="h-3 w-3" /></span>
         <span className="text-muted-foreground">{t('logs:inputShort')}</span>

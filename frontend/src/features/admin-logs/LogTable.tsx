@@ -2,8 +2,9 @@ import { useEffect, useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Badge } from '@/components/ui/badge'
 import { Drawer } from '@/components/ui/drawer'
+import { formatClientLabel } from '@/features/channels/AllowedClientsEditor'
 import { LogTokenUsage } from '@/features/logs/LogTokenUsage'
-import { LogPerformance } from '@/features/logs/LogPerformance'
+import { LogPerformance, LogStreamBadge } from '@/features/logs/LogPerformance'
 import { logMoney } from '@/features/logs/types'
 import { Pagination } from '@/components/ui/pagination'
 import { RowExpander } from '@/components/ui/row-expander'
@@ -38,11 +39,11 @@ export function LogTable({ applied, pager, q }: { applied: Draft; pager: Pager; 
       {rows.length === 0 ? (
         <EmptyState hint={t('admin:logsEmptyHint')} />
       ) : (
-        <Table dense stickyHeader aria-label={t('admin:logsNav')} scrollResetKey={params} className="min-w-[84rem] table-fixed" wrapperClassName="[container-type:inline-size]">
+        <Table dense stickyHeader aria-label={t('admin:logsNav')} scrollResetKey={params} className="min-w-[79rem] table-fixed [&_td:not(:first-child)]:px-2.5 [&_th:not(:first-child)]:px-2.5" wrapperClassName="[container-type:inline-size]">
           <colgroup>
-            <col className="w-6" /><col className="w-32" /><col className="w-26" /><col className="w-30" />
-            {/* Model and channel share the space left by the fixed metric columns. */}
-            <col /><col /><col className="w-78" /><col className="w-28" /><col className="w-64" /><col className="w-16" />
+            <col className="w-6" /><col className="w-28" /><col className="w-26" /><col className="w-30" />
+            {/* Model (+ stream mode) takes remaining width; generous gutters keep numeric & client columns crisp. */}
+            <col /><col className="w-24" /><col className="w-59" /><col className="w-27" /><col className="w-54" /><col className="w-29" />
           </colgroup>
           <THead>
             <Tr>
@@ -71,7 +72,7 @@ export function LogTable({ applied, pager, q }: { applied: Draft; pager: Pager; 
                   <Td className="px-1 text-muted-foreground">
                     <RowExpander open={open} name={r.request_id} controls={detailId} onToggle={() => setExpanded(open ? null : r.request_id)} />
                   </Td>
-                  <Td className="whitespace-nowrap font-mono text-xs text-muted-foreground">{new Date(r.ts).toLocaleString(locale, { timeZone: 'UTC', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })}</Td>
+                  <Td className="whitespace-nowrap tabular-nums text-muted-foreground">{new Date(r.ts).toLocaleString(locale, { timeZone: 'UTC', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })}</Td>
                   <Td className="py-1">
                     <div className="flex min-w-0 flex-col items-start leading-tight">
                       <Badge dot variant={r.is_error ? 'destructive' : 'success'} className={r.error_code ? 'min-h-5 py-0' : undefined}>
@@ -83,19 +84,29 @@ export function LogTable({ applied, pager, q }: { applied: Draft; pager: Pager; 
                   <Td className="truncate text-xs" title={r.username || undefined}>
                     {r.username || `ID ${r.user_id}`}
                   </Td>
-                  <Td className="truncate font-mono text-xs" title={r.model}>{r.model}</Td>
-                  <Td className="truncate text-xs" title={r.channel_name ? maskEmails(r.channel_name) : undefined}>
+                  <Td className="py-1" title={r.model}>
+                    <div className="flex min-w-0 flex-col items-start gap-0.5 leading-4">
+                      <span className="max-w-full truncate font-mono text-xs font-medium text-foreground">{r.model}</span>
+                      <LogStreamBadge stream={r.is_stream} />
+                    </div>
+                  </Td>
+                  <Td className="truncate text-xs text-muted-foreground" title={r.channel_name ? maskEmails(r.channel_name) : undefined}>
                     {r.channel_name ? maskEmails(r.channel_name) : (r.channel_id > 0 ? `ID ${r.channel_id}` : t('admin:dashboardUnassignedChannel'))}
                   </Td>
-                  <Td className="py-1"><LogTokenUsage row={r} /></Td>
+                  <Td className="py-1"><LogTokenUsage row={r} compact /></Td>
                   <Td numeric className="whitespace-nowrap font-medium">{logMoney(r.amount_micro, locale)}</Td>
-                  <Td numeric className="py-1"><LogPerformance row={r} /></Td>
-                  <Td className="truncate text-xs text-muted-foreground" title={r.client_type || undefined}>
+                  <Td numeric className="py-1"><LogPerformance row={r} compact /></Td>
+                  <Td className="py-1 text-xs" title={r.client_type || undefined}>
                     {r.client_type ? (
-                      <span className="inline-block max-w-full truncate rounded bg-muted/75 px-1.5 py-0.5 text-[11px] text-muted-foreground">
-                        {r.client_type}
+                      <span
+                        data-slot="log-client-badge"
+                        className="inline-flex h-5 max-w-full items-center rounded-md border border-border/75 bg-muted/55 px-1.5 text-[11px] font-medium text-foreground/85"
+                      >
+                        <span className="truncate">{formatClientLabel(r.client_type)}</span>
                       </span>
-                    ) : '—'}
+                    ) : (
+                      <span className="text-muted-foreground">—</span>
+                    )}
                   </Td>
                 </Tr>
 

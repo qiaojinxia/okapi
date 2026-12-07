@@ -29,18 +29,13 @@ async function prepare(page: Page, { language = 'zh-CN', devices = 10, empty = f
   })
 }
 
-async function expectWithinViewport(page: Page) {
-  expect(await page.evaluate(() => ({
-    horizontal: document.documentElement.scrollWidth > innerWidth + 1,
-    vertical: document.documentElement.scrollHeight > innerHeight + 1,
-  }))).toEqual({ horizontal: false, vertical: false })
+async function expectBalancedLayout(page: Page) {
+  expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)).toBe(false)
   const left = (await page.locator('[data-slot="security-totp"]').boundingBox())!
   const right = (await page.locator('[data-slot="security-sidebar"]').boundingBox())!
+  // 两栏顶部对齐、左右并排不重叠，且卡片随内容自然收拢，不再拉满整屏制造大块空白
   expect(Math.abs(left.y - right.y)).toBeLessThanOrEqual(1)
-  expect(Math.abs(left.height - right.height)).toBeLessThanOrEqual(1)
-  const height = page.viewportSize()!.height
-  expect(right.y + right.height).toBeLessThanOrEqual(height - 19)
-  expect(right.y + right.height).toBeGreaterThanOrEqual(height - 21)
+  expect(left.x + left.width).toBeLessThan(right.x)
 }
 
 for (const { width, height, language, devices } of [
@@ -49,7 +44,7 @@ for (const { width, height, language, devices } of [
   { width: 1024, height: 768, language: 'zh-CN', devices: 10 },
   { width: 1280, height: 720, language: 'en', devices: 10 },
 ]) {
-  test(`安全页高度 ${width}x${height} ${language}：两栏对齐，登录与会话仅保留三条摘要`, async ({ page }) => {
+  test(`安全页布局 ${width}x${height} ${language}：两栏顶对齐自然流式排版，登录与会话仅保留三条摘要`, async ({ page }) => {
     await prepare(page, { language, devices })
     await page.setViewportSize({ width, height })
     await page.goto('/portal/security')
@@ -57,10 +52,7 @@ for (const { width, height, language, devices } of [
     const sessions = page.locator('[data-slot="security-sessions"]')
     await expect(logins.getByRole('listitem')).toHaveCount(3)
     await expect(sessions.getByRole('listitem')).toHaveCount(Math.min(devices, 3))
-    await expectWithinViewport(page)
-    const bounds = (await logins.boundingBox())!
-    const right = (await page.locator('[data-slot="security-sidebar"]').boundingBox())!
-    expect(Math.abs(bounds.y + bounds.height - right.y - right.height)).toBeLessThanOrEqual(1)
+    await expectBalancedLayout(page)
     await expect(sessions.getByRole('button')).toHaveCount(0)
     await expect(logins.getByRole('button')).toHaveCount(0)
     const sessionsLink = sessions.getByRole('link', { name: language === 'en' ? 'View all sessions' : '查看全部会话', exact: true })
@@ -71,41 +63,34 @@ for (const { width, height, language, devices } of [
     await loginsLink.scrollIntoViewIfNeeded()
     await expect(loginsLink).toBeInViewport({ ratio: 1 })
     await expect(loginsLink).toHaveAttribute('href', '/portal/profile?tab=signins#profile-logins')
-    await expectWithinViewport(page)
-    await logins.focus()
-    await logins.press('Home')
-    await logins.evaluate((node) => { node.scrollTop = 0 })
-    await sessions.evaluate((node) => { node.scrollTop = 0 })
     await page.screenshot({ path: `test-results/security-fit-${width}-${language}.png`, animations: 'disabled' })
   })
 }
 
-test('低矮窗口与公告：仅内容区内部滚动，底部记录和操作仍可到达', async ({ page }) => {
+test('低矮窗口与公告：自然滚动无横向溢出，底部记录和操作均可到达', async ({ page }) => {
   await prepare(page, { notice: true })
   await page.setViewportSize({ width: 1280, height: 600 })
   await page.goto('/portal/security')
   await expect(page.locator('[data-slot="notice-dot"]')).toBeVisible()
   await expect(page.locator('[data-slot="security-logins"] li')).toHaveCount(3)
-  await expectWithinViewport(page)
+  await expectBalancedLayout(page)
   const side = page.locator('[data-slot="security-sidebar"]')
-  expect(await side.evaluate((node) => node.scrollHeight > node.clientHeight)).toBe(true)
-  const sessions = side.locator('[data-slot="security-sessions"]')
-  expect((await sessions.boundingBox())!.height).toBeGreaterThanOrEqual(160)
-  const sessionsLink = sessions.getByRole('link', { name: '查看全部会话', exact: true })
+  const sessionsLink = side.locator('[data-slot="security-sessions"]').getByRole('link', { name: '查看全部会话', exact: true })
   await sessionsLink.scrollIntoViewIfNeeded()
   await expect(sessionsLink).toBeInViewport({ ratio: 1 })
   const loginsLink = side.getByRole('link', { name: '查看全部登录记录', exact: true })
   await loginsLink.scrollIntoViewIfNeeded()
   await expect(loginsLink).toBeInViewport({ ratio: 1 })
-  await expectWithinViewport(page)
 })
 
-test('空记录仍填满右栏，手机单列正常滚动而不裁掉内容', async ({ page }) => {
+test('空记录保持紧凑不留大块空白，手机单列正常滚动而不裁掉内容', async ({ page }) => {
   await prepare(page, { empty: true })
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/portal/security')
   await expect(page.getByText('还没有登录记录（API Key 登录不计入）。')).toBeVisible()
-  await expectWithinViewport(page)
+  await expectBalancedLayout(page)
+  const left = (await page.locator('[data-slot="security-totp"]').boundingBox())!
+  expect(left.height).toBeLessThan(620)
   await page.setViewportSize({ width: 390, height: 844 })
   const recent = page.locator('[data-slot="security-logins"]')
   await recent.scrollIntoViewIfNeeded()

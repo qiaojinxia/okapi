@@ -188,7 +188,7 @@ export function Calendar({ today, mode = 'range', start = '', end = '', min = '1
                     aria-selected={edge || (inBand && day !== bandLo && day !== bandHi) || undefined}
                     className={cn(
                       'p-0 text-center',
-                      inBand && 'bg-primary/10',
+                      inBand && 'bg-primary/[0.08]',
                       inBand && day === bandLo && 'rounded-l-md',
                       inBand && day === bandHi && 'rounded-r-md',
                     )}

@@ -65,8 +65,8 @@ export function ProfilePage() {
           </div>
         </div>
         <div className="flex flex-wrap gap-2 text-sm">
-          <Link to="/portal/keys" className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-border px-3 hover:bg-accent focus-visible:outline-2 focus-visible:outline-primary"><KeyRound className="h-4 w-4" />{t('portal:keys')}<ArrowUpRight className="h-3.5 w-3.5 text-muted-foreground" /></Link>
-          <Link to="/portal/security" className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-border px-3 hover:bg-accent focus-visible:outline-2 focus-visible:outline-primary"><ShieldCheck className="h-4 w-4" />{t('security:nav')}</Link>
+          <Link to="/portal/keys" className="inline-flex h-11 items-center gap-2 rounded-lg border border-border bg-card px-3.5 font-medium shadow-xs transition-colors hover:bg-accent/60 focus-visible:outline-2 focus-visible:outline-primary md:h-9"><KeyRound className="h-4 w-4 text-muted-foreground" />{t('portal:keys')}<ArrowUpRight className="h-3.5 w-3.5 text-muted-foreground" /></Link>
+          <Link to="/portal/security" className="inline-flex h-11 items-center gap-2 rounded-lg border border-border bg-card px-3.5 font-medium shadow-xs transition-colors hover:bg-accent/60 focus-visible:outline-2 focus-visible:outline-primary md:h-9"><ShieldCheck className="h-4 w-4 text-muted-foreground" />{t('security:nav')}</Link>
         </div>
       </section>
       <Tabs id="profile-tabs" variant="underline" ariaLabel={t('profile:sections')} active={tab}
@@ -104,7 +104,7 @@ export function ProfilePage() {
       </TabPanel>
       <TabPanel id="profile-info" labelledBy="profile-tabs-info" active={tab === 'info'}><BasicInfo active={tab === 'info'} /></TabPanel>
       <TabPanel id="profile-signins" labelledBy="profile-tabs-signins" active={tab === 'signins'}>
-        <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+        <div className="grid min-w-0 max-w-5xl items-start gap-5 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
           <RecentLoginsCard active={tab === 'signins'} />
           <ActiveSessionsCard active={tab === 'signins'} />
         </div>
@@ -153,7 +153,7 @@ function ActivityContent({ data }: { data: ActivityResponse }) {
           <div className="flex items-center gap-2 text-sm text-muted-foreground">
             <span aria-hidden>{t('profile:chooseDay')}</span>
             <DateField label={t('profile:chooseDay')} today={data.today} value={selected} min={`${data.year}-01-01`} max={lastDay}
-              isDisabled={(value) => !activity.lookup.has(value)} onChange={setSelected} className="h-11 text-foreground" />
+              isDisabled={(value) => !activity.lookup.has(value)} onChange={setSelected} className="text-foreground" />
           </div>
         </div>
         <DayDetails day={day} />

@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import dayjs from 'dayjs'
-import { ArrowUpRight } from 'lucide-react'
+import { ArrowUpRight, History } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Badge } from '@/components/ui/badge'
@@ -59,13 +59,27 @@ export function RecentLoginsCard({ preview = false, active = true }: { preview?:
       role="region"
       aria-label={t('portal:loginsTitle')}
       tabIndex={0}
-      className={cn('min-w-0 scroll-mt-24 outline-none focus-visible:ring-2 focus-visible:ring-primary/40', preview && 'lg:min-h-0 lg:overflow-y-auto lg:overscroll-contain')}
+      className="min-w-0 scroll-mt-24 outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
     >
-      <CardHeader>
-        <CardTitle>{t('portal:loginsTitle')}</CardTitle>
-        <CardDescription>{preview ? t('portal:loginsDesc') : t('security:loginsFullDesc')}</CardDescription>
+      <CardHeader className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 border-b border-border/60 pb-3.5">
+        <CardTitle className="flex items-center gap-2">
+          <History className="h-4 w-4 text-primary" />
+          {t('portal:loginsTitle')}
+        </CardTitle>
+        {preview && (
+          <Link
+            to="/portal/profile"
+            search={{ tab: 'signins' }}
+            hash="profile-logins"
+            className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-medium text-primary hover:underline"
+          >
+            {t('security:viewAllLogins')}
+            <ArrowUpRight className="h-3.5 w-3.5" />
+          </Link>
+        )}
+        <CardDescription className="col-span-2">{preview ? t('portal:loginsDesc') : t('security:loginsFullDesc')}</CardDescription>
       </CardHeader>
-      <CardContent className="flex flex-col gap-3 pt-2">
+      <CardContent className="flex flex-col gap-3 pt-4">
         {!preview && failedCount > 0 && (
           <div className="flex flex-wrap items-center gap-2">
             <Button
@@ -80,11 +94,11 @@ export function RecentLoginsCard({ preview = false, active = true }: { preview?:
           </div>
         )}
         {q.isPending ? <LoadingState className="py-4" /> : q.isError ? <ErrorState message={describeError(q.error)} onRetry={() => void q.refetch()} /> : filtered.length === 0 ? (
-          <p className="text-xs text-muted-foreground">{t('portal:loginsEmpty')}</p>
+          <p className="rounded-lg border border-dashed border-border/80 bg-muted/25 px-3.5 py-3 text-xs leading-5 text-muted-foreground">{t('portal:loginsEmpty')}</p>
         ) : (
-          <ul className="flex flex-col divide-y divide-border text-xs">
+          <ul className="flex flex-col divide-y divide-border/70 text-xs">
             {shown.map((r, i) => (
-              <li key={`${r.at}-${i}`} className={cn('flex flex-wrap items-center gap-2', preview ? 'py-1.5' : 'py-3')}>
+              <li key={`${r.at}-${i}`} className={cn('flex flex-wrap items-center gap-2', preview ? 'py-2 first:pt-0 last:pb-0' : 'py-3 first:pt-0 last:pb-0')}>
                 <Badge variant={r.ok ? 'success' : 'destructive'}>
                   {r.ok ? t('portal:loginsOk') : t('portal:loginsFailed')}
                 </Badge>
@@ -109,9 +123,6 @@ export function RecentLoginsCard({ preview = false, active = true }: { preview?:
         )}
         {!preview && q.isSuccess && <Pagination total={filtered.length} limit={pageSize} offset={offset} onOffset={setOffset}
           pageSizes={[5, 10]} onLimit={(next) => { setPageSize(next); setOffset(0) }} disabled={q.isFetching} className="rounded-lg shadow-none" />}
-        {preview && <Link to="/portal/profile" search={{ tab: 'signins' }} hash="profile-logins" className="inline-flex min-h-9 items-center gap-1 self-start text-xs font-medium text-primary hover:underline">
-          {t('security:viewAllLogins')}<ArrowUpRight className="h-3.5 w-3.5" />
-        </Link>}
       </CardContent>
     </Card>
   )

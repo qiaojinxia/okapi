@@ -146,8 +146,8 @@ function useAnchoredPosition(
     const flip = height > below && above > below
     const left = Math.max(margin, Math.min(align === 'end' ? trigger.right - width : trigger.left, window.innerWidth - width - margin))
     const next: Place = flip
-      ? { left, bottom: window.innerHeight - trigger.top + gap, maxHeight: Math.max(160, above) }
-      : { left, top: trigger.bottom + gap, maxHeight: Math.max(160, below) }
+      ? { left, bottom: window.innerHeight - trigger.top + gap, maxHeight: Math.max(80, above) }
+      : { left, top: trigger.bottom + gap, maxHeight: Math.max(80, below) }
     setPlace((prev) =>
       prev !== null && prev.left === next.left && prev.top === next.top && prev.bottom === next.bottom && prev.maxHeight === next.maxHeight ? prev : next,
     )

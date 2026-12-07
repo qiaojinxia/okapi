@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { ChevronRight, TriangleAlert } from 'lucide-react'
 import { useEffect, useId, useState } from 'react'
@@ -11,7 +11,7 @@ import { loadAll } from '@/lib/load-all'
 import { qk } from '@/lib/query-keys'
 import { cn } from '@/lib/utils'
 import type { QualitySearch } from '@/features/quality/search'
-import { useDashboardInventory } from './data'
+import { dashboardCachedFetch, useDashboardInventory } from './data'
 import { maskEmails } from '@/lib/mask'
 
 /// 与 /admin/stats/channels 的行形状对齐（渠道名字段是 `name`，不是 `channel_name`——
@@ -57,6 +57,7 @@ function useDashboardHealth() {
   return useQuery({
     queryKey: qk.diagnose,
     queryFn: () => apiFetch<Diagnose>('/admin/diagnose'),
+    staleTime: 15_000,
     refetchInterval: 30_000,
     retry: false,
   })
@@ -138,7 +139,9 @@ function useAttention(days: number) {
 
   const channels = useQuery({
     queryKey: qk.statsChannels(days),
-    queryFn: () => apiFetch<{ data: ChannelStat[] }>(`/admin/stats/channels?days=${days}`),
+    queryFn: () => dashboardCachedFetch<{ data: ChannelStat[] }>(`/admin/stats/channels?days=${days}`),
+    staleTime: 60_000,
+    placeholderData: keepPreviousData,
     retry: false,
   })
   const models = useQuery({
@@ -146,18 +149,21 @@ function useAttention(days: number) {
     // 只要「未定价」的第一个名字和数量：交给后端筛（`unpriced` 与下面的 `pricing_mode === null` 同一判据）。
     // 不传 limit 只回第一页 20 个，第 21 个以后的未定价模型原先看不到名字
     queryFn: () => apiFetch<{ data: ModelRow[]; unpriced?: number }>('/admin/models?unpriced=true&limit=1'),
+    staleTime: 60_000,
     retry: false,
   })
   const pools = useQuery({
     queryKey: qk.adminPools,
     // 逐页拿全：只看第一页时第 21 个以后的空池子不会被提醒
     queryFn: async () => ({ data: await loadAll<PoolRow>('/admin/pools', (p) => p.pool_code) }),
+    staleTime: 60_000,
     retry: false,
   })
   const drift = useQuery({
     queryKey: qk.reconciliation,
-    // 该端点返回 { drift_count, drifts }，不是通用的 { data } 形状
-    queryFn: () => apiFetch<ReconResp>('/admin/reconciliation'),
+    // 该端点返回 { drift_count, drifts }；首页待办优先命中 worker 写进 Redis 的对账快照，点刷新才现场重算
+    queryFn: () => dashboardCachedFetch<ReconResp>('/admin/reconciliation'),
+    staleTime: 60_000,
     retry: false,
   })
   // 全链路健康（与 MCP diagnose 同一函数）：组件不可达与积压是最紧急的一类待办，

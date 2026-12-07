@@ -1,6 +1,8 @@
 import { getRouteApi, Link } from '@tanstack/react-router'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { withFilters } from '@/hooks/use-paged-query'
+import { dayCount } from '@/components/ui/calendar'
 import { PageHeader } from '@/components/ui/page'
 import { Tabs } from '@/components/ui/tabs'
 import { ChannelHealthCard } from '@/features/stats/ChannelHealthCard'
@@ -26,6 +28,9 @@ export function QualityPage() {
   const { days = 7, tab = 'trend' } = search
   const navigate = routeApi.useNavigate()
   const customRange = !!search.start_date || !!search.end_date
+  const range = tab === 'trend' && search.start_date && search.end_date ? { start: search.start_date, end: search.end_date } : null
+  const [serverToday, setServerToday] = useState<string | undefined>(undefined)
+  const today = serverToday ?? new Date().toISOString().slice(0, 10)
   const savedFilters = ADVANCED_KEYS.some((key) => search[key] !== undefined && !(Array.isArray(search[key]) && !search[key]?.length))
 
   const labels: Record<QualityTab, string> = {
@@ -41,7 +46,32 @@ export function QualityPage() {
       <PageHeader
         title={t('analytics:qualityTitle')}
         description={t('analytics:qualityDesc')}
-        action={<DaysPicker days={tab === 'trend' && customRange ? 0 : days} onPick={(value) => void navigate({ search: withFilters({ days: value, start_date: undefined, end_date: undefined }) })} />}
+        action={
+          <DaysPicker
+            days={tab === 'trend' && customRange ? 0 : days}
+            onPick={(value) => void navigate({ search: withFilters({ days: value, start_date: undefined, end_date: undefined }) })}
+            range={tab === 'trend' ? range : undefined}
+            today={tab === 'trend' ? today : undefined}
+            onRange={
+              tab === 'trend'
+                ? (next) =>
+                    void navigate({
+                      search: (prev) => ({
+                        ...prev,
+                        start_date: next.start,
+                        end_date: next.end,
+                        granularity: dayCount(next.start, next.end) > 31 ? undefined : prev.granularity,
+                      }),
+                    })
+                : undefined
+            }
+            onClearRange={
+              tab === 'trend'
+                ? () => void navigate({ search: withFilters({ start_date: undefined, end_date: undefined }) })
+                : undefined
+            }
+          />
+        }
       />
       <Tabs
         id="quality-tabs"
@@ -55,7 +85,7 @@ export function QualityPage() {
         <Link to="/admin/quality" search={{ ...search, tab: 'trend' }} className="inline-flex min-h-9 items-center rounded px-2 text-primary outline-none hover:underline focus-visible:ring-2 focus-visible:ring-primary/40">{t('analytics:qualityReturnTrend')}</Link>
       </div>}
       <div id="quality-panel" role="tabpanel" aria-labelledby={`quality-tabs-${tab}`} className="min-w-0">
-        {tab === 'trend' && <QualityTrend search={search} onChange={(next) => void navigate({ search: next })} />}
+        {tab === 'trend' && <QualityTrend search={search} onChange={(next) => void navigate({ search: next })} onToday={setServerToday} />}
         {tab === 'channels' && <ChannelHealthCard days={days} />}
         {tab === 'models' && <ModelLatencyCard days={days} />}
         {tab === 'errors' && <ErrorBreakdownCard days={days} />}

@@ -145,15 +145,34 @@ test('工具调用增量：index 超界、非整数或 Infinity 的整条丢弃�
   expect(calls([call(2), call(1e9), call(3)]).map((c) => c.index)).toEqual([2, 3])
 })
 
-test('模型下拉只列本分组可用，发送后流式内容与 usage 脚注出现', async ({ page }) => {
+const openSettings = async (page: Page) => {
+  const toggle = page.getByRole('button', { name: 'Model & parameters' })
+  if ((await toggle.getAttribute('aria-expanded')) !== 'true') {
+    await toggle.click()
+    await expect(page.getByRole('dialog', { name: 'Model & parameters' })).toBeVisible()
+  }
+}
+
+const closeSettings = async (page: Page) => {
+  const dialog = page.getByRole('dialog', { name: 'Model & parameters' })
+  if (await dialog.isVisible()) {
+    await page.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0)
+  }
+}
+
+test('模型选择器只列本分组可用，发送后流式内容与 usage 脚注出现', async ({ page }) => {
   await prepare(page)
   await page.goto('/portal/playground')
 
-  // vip 分组可用的只有 gpt-5（claude 仅 default）；输入框默认选它，datalist 不含 claude
-  const model = page.getByLabel('Model ID', { exact: true })
-  await expect(model).toHaveValue('gpt-5')
-  const options = await page.locator('datalist option').evaluateAll((els) => els.map((e) => (e as HTMLOptionElement).value))
-  expect(options).toEqual(['gpt-5'])
+  // vip 分组可用的只有 gpt-5（claude 仅 default）；顶栏默认选中它，模型选择器里不含 claude
+  const picker = page.locator('[data-slot="playground-model-picker"]')
+  await expect(picker).toContainText('GPT-5')
+  await picker.click()
+  const listbox = page.getByRole('listbox', { name: 'Select model' })
+  await expect(listbox.getByRole('option')).toHaveCount(1)
+  await expect(listbox.getByRole('option').first()).toContainText('GPT-5')
+  await page.keyboard.press('Escape')
 
   const input = page.getByPlaceholder(/Enter to send/)
   await input.fill('hi there')
@@ -191,6 +210,7 @@ test('停止按钮中断在途流式', async ({ page }) => {
 test('预设保存 / 载入，站点预设一键导入', async ({ page }) => {
   await prepare(page)
   await page.goto('/portal/playground')
+  await openSettings(page)
 
   await page.getByLabel('System prompt').fill('be terse')
   await page.getByLabel('Preset name').fill('Mine')
@@ -356,8 +376,10 @@ test('失败的回复可以重试；重试成功后错误消失', async ({ page 
 test('刷新后对话与参数仍在，清空后不再恢复', async ({ page }) => {
   await prepare(page)
   await page.goto('/portal/playground')
+  await openSettings(page)
   await page.getByLabel('System prompt').fill('be terse')
   await page.getByLabel('temperature').fill('0.3')
+  await closeSettings(page)
   await send(page, 'remember me')
   await expect(page.locator('[data-role="assistant"]')).toContainText('Hello playground')
 
@@ -365,21 +387,26 @@ test('刷新后对话与参数仍在，清空后不再恢复', async ({ page }) 
   await expect(page.locator('[data-role="user"]')).toHaveText('remember me')
   await expect(page.locator('[data-role="assistant"]')).toContainText('Hello playground')
   await expect(page.locator('[data-role="assistant"]')).toContainText('100 in · 20 out')
-  await expect(page.getByLabel('System prompt')).toHaveValue('be terse')
-  await expect(page.getByLabel('temperature')).toHaveValue('0.3')
   // 恢复出来的不是"生成中"：能直接发下一条
   await expect(page.getByRole('button', { name: 'Send' })).toBeVisible()
+
+  await openSettings(page)
+  await expect(page.getByLabel('System prompt')).toHaveValue('be terse')
+  await expect(page.getByLabel('temperature')).toHaveValue('0.3')
+  await closeSettings(page)
 
   await page.getByRole('button', { name: 'Clear conversation' }).click()
   await expect(page.locator('[data-role]')).toHaveCount(0)
   await page.reload()
   await expect(page.locator('[data-role]')).toHaveCount(0)
+  await openSettings(page)
   await expect(page.getByLabel('System prompt')).toHaveValue('be terse')
 })
 
 test('模型信息卡：厂商 / 本分组价目 / 上下文；目录外的模型给出提示而不是空白', async ({ page }) => {
   await prepare(page)
   await page.goto('/portal/playground')
+  await openSettings(page)
   const card = page.locator('[data-slot="playground-model-info"]')
   await expect(card).toContainText('GPT-5')
   await expect(card).toContainText('OpenAI')
@@ -390,6 +417,7 @@ test('模型信息卡：厂商 / 本分组价目 / 上下文；目录外的模�
   await page.getByLabel('Model ID', { exact: true }).fill('my-custom-model')
   await expect(card).toHaveCount(0)
   await expect(page.getByText('not in the catalog')).toBeVisible()
+  await closeSettings(page)
   // 仍然可以发：手输的模型原样请求
   await expect(page.getByPlaceholder(/Enter to send/)).toBeVisible()
 })
@@ -421,19 +449,19 @@ test('导出对话为 Markdown：含双方原文与模型脚注，失败的回�
   expect(text).toBe('# Playground conversation\n\n## User\n\nhi there\n\n## Assistant\n\nHello playground\n\n> gpt-4o-mock · 100 in · 20 out\n')
 })
 
-test('窄屏：配置栏默认收起、可展开；对话与输入框不超出屏幕', async ({ page }) => {
+test('窄屏：配置抽屉默认收起、可展开；对话与输入框不超出屏幕', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 860 })
   await prepare(page, { reply: '```\nconst veryLongLine = "x".repeat(200); console.log(veryLongLine, veryLongLine)\n```' })
   await page.goto('/portal/playground')
   const model = page.getByLabel('Model ID', { exact: true })
-  await expect(model).toBeHidden()
+  await expect(model).toHaveCount(0)
   const toggle = page.getByRole('button', { name: /Model & parameters/ })
   await expect(toggle).toHaveAttribute('aria-expanded', 'false')
   await toggle.click()
   await expect(model).toBeVisible()
   await expect(toggle).toHaveAttribute('aria-expanded', 'true')
-  await toggle.click()
-  await expect(model).toBeHidden()
+  await closeSettings(page)
+  await expect(model).toHaveCount(0)
 
   await send(page, 'long code please')
   await expect(page.locator('[data-role="assistant"] pre')).toBeVisible()
@@ -449,6 +477,7 @@ const keySelect = (page: Page) => page.getByLabel('API key to use')
 test('选用密钥：登录会话为默认，停用 / 过期 / 未保存明文的密钥列出但不可选，并说明原因', async ({ page }) => {
   await prepare(page, { keys: KEYS })
   await page.goto('/portal/playground')
+  await openSettings(page)
   const select = keySelect(page)
   await expect(select).toHaveValue('')
   await expect(select.locator('option')).toHaveText([
@@ -469,6 +498,7 @@ test('选用密钥：登录会话为默认，停用 / 过期 / 未保存明文�
 test('选用密钥：模型候选按该密钥的分组与白名单收窄，请求带上密钥 id，脚注标明用的哪把并按它的分组估价', async ({ page }) => {
   const bodies = await prepare(page, { keys: KEYS })
   await page.goto('/portal/playground')
+  await openSettings(page)
   const model = page.getByLabel('Model ID', { exact: true })
   const candidates = () => page.locator('datalist option').evaluateAll((els) => els.map((e) => (e as HTMLOptionElement).value))
   // 账号分组 vip：只有 gpt-5
@@ -484,6 +514,7 @@ test('选用密钥：模型候选按该密钥的分组与白名单收窄，请�
   await expect(info).toContainText('1 allowed models')
   await expect(info).toContainText('$3.75 left')
   await expect(page.locator('[data-slot="playground-model-info"]')).toContainText('Claude Sonnet 4')
+  await closeSettings(page)
 
   await send(page, 'via key')
   const assistant = page.locator('[data-role="assistant"]')
@@ -495,9 +526,11 @@ test('选用密钥：模型候选按该密钥的分组与白名单收窄，请�
   await expect(assistant.getByText(/^≈ \$0\.0006$/)).toBeVisible()
 
   // 换回登录会话：claude 在 vip 下不可用，模型回到 gpt-5；请求不再带密钥头
+  await openSettings(page)
   await keySelect(page).selectOption('')
   await expect(model).toHaveValue('gpt-5')
   expect(await candidates()).toEqual(['gpt-5'])
+  await closeSettings(page)
   await send(page, 'via login')
   await expect.poll(() => bodies.length).toBe(2)
   expect(bodies[1].keyHeader).toBeNull()
@@ -506,6 +539,7 @@ test('选用密钥：模型候选按该密钥的分组与白名单收窄，请�
 test('选用密钥：未钉分组且无白名单的密钥跟随账号分组；手输的目录外模型换密钥时保留；目录里有但此密钥用不了时给出警告', async ({ page }) => {
   await prepare(page, { keys: KEYS })
   await page.goto('/portal/playground')
+  await openSettings(page)
   const model = page.getByLabel('Model ID', { exact: true })
   await keySelect(page).selectOption('12')
   await expect(page.locator('[data-slot="playground-key-info"]')).toContainText('Group vip')
@@ -513,9 +547,9 @@ test('选用密钥：未钉分组且无白名单的密钥跟随账号分组；�
   expect(await page.locator('datalist option').evaluateAll((els) => els.map((e) => (e as HTMLOptionElement).value))).toEqual(['gpt-5'])
 
   await model.fill('claude-sonnet-4')
-  await expect(page.getByRole('status').filter({ hasText: 'cannot call this model' })).toBeVisible()
+  await expect(page.getByRole('dialog').getByRole('status').filter({ hasText: 'cannot call this model' })).toBeVisible()
   await model.fill('gpt-5')
-  await expect(page.getByRole('status').filter({ hasText: 'cannot call this model' })).toHaveCount(0)
+  await expect(page.getByRole('dialog').getByRole('status').filter({ hasText: 'cannot call this model' })).toHaveCount(0)
 
   await model.fill('my-custom-model')
   await keySelect(page).selectOption('11')
@@ -525,23 +559,28 @@ test('选用密钥：未钉分组且无白名单的密钥跟随账号分组；�
 test('选用密钥：选择刷新后保留；已被删除 / 停用的密钥回到登录会话并提示；密钥列表失败时只剩登录会话', async ({ page }) => {
   await prepare(page, { keys: KEYS })
   await page.goto('/portal/playground')
+  await openSettings(page)
   await keySelect(page).selectOption('11')
   await page.reload()
+  await openSettings(page)
   await expect(keySelect(page)).toHaveValue('11')
   await expect(page.getByLabel('Model ID', { exact: true })).toHaveValue('claude-sonnet-4')
 
   // 上次选的 ci-bot 现在被停用了
   await page.route('**/api/me/keys?*', (route) => route.fulfill({ json: { total: 1, data: [{ ...KEYS[0], status: 2 }] } }))
   await page.reload()
+  await openSettings(page)
   await expect(keySelect(page)).toHaveValue('')
-  await expect(page.getByText('no longer available')).toBeVisible()
+  await expect(page.getByRole('dialog').getByText('no longer available')).toBeVisible()
   // 模型本是"跟随该密钥的第一个可用模型"，回到登录会话（vip 分组）后跟随 gpt-5
   await expect(page.getByLabel('Model ID', { exact: true })).toHaveValue('gpt-5')
 
   // 列表接口失败：降级为只用登录会话，页面照常可用
   await page.route('**/api/me/keys?*', (route) => route.fulfill({ status: 500, json: { error: { code: 'internal_error' } } }))
   await page.reload()
+  await openSettings(page)
   await expect(keySelect(page).locator('option')).toHaveText(['Login session (default)'])
+  await closeSettings(page)
   await expect(page.getByPlaceholder(/Enter to send/)).toBeVisible()
 })
 
@@ -563,17 +602,21 @@ test('选用密钥：密钥列表还没回来时不能发送，避免把本该�
 test('采样参数默认使用模型缺省，显式参数按原值发送', async ({ page }) => {
   const bodies = await prepare(page)
   await page.goto('/portal/playground')
+  await openSettings(page)
   await expect(page.getByLabel('temperature')).toHaveValue('')
   await expect(page.getByLabel('top_p')).toHaveValue('')
+  await closeSettings(page)
   await send(page, 'model defaults')
   await expect(page.locator('[data-role="assistant"]')).toContainText('Hello playground')
   expect(bodies[0]).not.toHaveProperty('temperature')
   expect(bodies[0]).not.toHaveProperty('top_p')
   expect(bodies[0]).not.toHaveProperty('max_tokens')
 
+  await openSettings(page)
   await page.getByLabel('temperature').fill('0')
   await page.getByLabel('top_p').fill('0.95')
   await page.getByLabel('Output token cap').fill('128')
+  await closeSettings(page)
   await send(page, 'explicit sampling')
   await expect(page.locator('[data-role="assistant"]').last()).toContainText('Hello playground')
   expect(bodies[1]).toMatchObject({ temperature: 0, top_p: 0.95, max_tokens: 128 })
@@ -619,18 +662,22 @@ test('Kimi 参数自动适配：固定参数禁用、努力程度只列支持值
     await route.fulfill({ contentType: 'text/event-stream', body: reasoning + sseBody('Kimi reply') })
   })
   await page.goto('/portal/playground')
+  await openSettings(page)
   await page.getByLabel('Model ID').fill('kimi-k3')
   await expect(page.getByLabel('Reasoning effort')).toBeVisible()
   await expect(page.getByLabel('temperature')).toBeDisabled()
   await expect(page.getByLabel('top_p')).toBeDisabled()
   await expect(page.getByLabel('Thinking budget')).toHaveCount(0)
+  await closeSettings(page)
   await send(page, 'first')
   await expect(page.locator('[data-role="assistant"]')).toContainText('Kimi reply')
   expect(bodies[0]).not.toHaveProperty('reasoning_effort')
   expect(bodies[0]).not.toHaveProperty('temperature')
   expect(bodies[0]).not.toHaveProperty('top_p')
+  await openSettings(page)
   await expect(page.getByRole('option', { name: 'Medium · medium', exact: true })).toHaveCount(0)
   await page.getByLabel('Reasoning effort').selectOption('max')
+  await closeSettings(page)
   await send(page, 'next')
   await expect.poll(() => bodies.length).toBe(2)
   expect(bodies[1].reasoning_effort).toBe('max')
@@ -640,19 +687,23 @@ test('Kimi 参数自动适配：固定参数禁用、努力程度只列支持值
 test('推理模型仅 none 可采样，模型切换清空旧参数和努力程度', async ({ page }) => {
   const bodies = await prepare(page, { profiles: { 'gpt-6-sol': GPT_PROFILE, 'kimi-k3': KIMI_PROFILE } })
   await page.goto('/portal/playground')
+  await openSettings(page)
   await page.getByLabel('Model ID').fill('gpt-6-sol')
   await expect(page.getByLabel('Reasoning effort')).toBeVisible()
   await expect(page.getByLabel('temperature')).toBeDisabled()
   await page.getByLabel('Reasoning effort').selectOption('none')
   await expect(page.getByLabel('temperature')).toBeEnabled()
   await page.getByLabel('temperature').fill('0.7')
+  await closeSettings(page)
   await send(page, 'none sampling')
   await expect.poll(() => bodies.length).toBe(1)
   expect(bodies[0]).toMatchObject({ temperature: 0.7, reasoning_effort: 'none' })
   await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeVisible()
+  await openSettings(page)
   await page.getByLabel('Model ID').fill('kimi-k3')
   await expect(page.getByLabel('Reasoning effort')).toContainText('default max')
   await expect(page.getByLabel('temperature')).toHaveValue('')
+  await closeSettings(page)
   await send(page, 'model defaults')
   await expect.poll(() => bodies.length).toBe(2)
   expect(bodies[1]).not.toHaveProperty('temperature')
@@ -662,6 +713,7 @@ test('推理模型仅 none 可采样，模型切换清空旧参数和努力程�
 test('预算型模型显示预算而非努力程度，验证输出上限且请求传统一预算', async ({ page }) => {
   const bodies = await prepare(page, { profiles: { 'budget-model': { ...GPT_PROFILE, sampling_requires_none: false, sampling_requires_no_budget: true, efforts: [], default_effort: null, budget_min: 1024, budget_max: 32000 } } })
   await page.goto('/portal/playground')
+  await openSettings(page)
   await page.getByLabel('Model ID').fill('budget-model')
   await expect(page.getByLabel('Thinking budget')).toBeVisible()
   await expect(page.getByLabel('Reasoning effort')).toHaveCount(0)
@@ -669,9 +721,12 @@ test('预算型模型显示预算而非努力程度，验证输出上限且请�
   await page.getByLabel('Thinking budget').fill('2048')
   await expect(page.getByLabel('temperature')).toBeDisabled()
   await page.getByLabel('Output token cap').fill('1024')
-  await page.locator('textarea').last().fill('budget')
+  await closeSettings(page)
+  await page.getByPlaceholder(/Enter to send/).fill('budget')
   await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeDisabled()
+  await openSettings(page)
   await page.getByLabel('Output token cap').fill('4096')
+  await closeSettings(page)
   await send(page, 'budget')
   await expect.poll(() => bodies.length).toBe(1)
   expect(bodies[0]).toMatchObject({ reasoning: { max_tokens: 2048 }, max_tokens: 4096 })
@@ -694,8 +749,10 @@ test('模型目录同时读取后续模型页和分组页，不把第一页当�
     } })
   })
   await page.goto('/portal/playground')
-  await expect(page.locator('datalist option')).toHaveCount(2)
-  expect(await page.locator('datalist option').evaluateAll((options) => options.map((o) => o.getAttribute('value')))).toContain('kimi-k3')
+  await page.locator('[data-slot="playground-model-picker"]').click()
+  const options = page.getByRole('listbox', { name: 'Select model' }).getByRole('option')
+  await expect(options).toHaveCount(2)
+  await expect(page.getByRole('listbox', { name: 'Select model' })).toContainText('kimi-k3')
   expect(requests.some((r) => r.includes('group_offset=1'))).toBe(true)
   expect(requests.some((r) => r.includes('offset=1'))).toBe(true)
 })
@@ -705,8 +762,10 @@ test('旧后端缺少规则时禁用采样，不发送存储中的旧参数', as
   await page.addInitScript(() => localStorage.setItem('okapi.playground.settings.7', JSON.stringify({ model: 'kimi-k3', system: '', temperature: '1', topP: '1', maxTokens: '', keyId: '', reasoningEffort: 'medium' })))
   await page.route('**/api/me/playground/parameters**', (route) => route.fulfill({ status: 404, json: { error: { code: 'not_found' } } }))
   await page.goto('/portal/playground')
+  await openSettings(page)
   await expect(page.getByText('Parameter rules unavailable.', { exact: false })).toBeVisible()
   await expect(page.getByLabel('temperature')).toBeDisabled()
+  await closeSettings(page)
   await send(page, 'safe defaults')
   await expect.poll(() => bodies.length).toBe(1)
   expect(bodies[0]).not.toHaveProperty('temperature')
@@ -744,21 +803,28 @@ test('工具调用：以折叠卡片显示函数名与参数预览，展开是�
 test('工具定义：折叠区里填 JSON，非法时报错并禁发，合法时随请求发出；清空则不带 tools', async ({ page }) => {
   const bodies = await prepare(page)
   await page.goto('/portal/playground')
+  await page.getByPlaceholder(/Enter to send/).fill('hello')
+  await openSettings(page)
   const section = page.locator('[data-slot="playground-tools"]')
   await expect(section).not.toHaveAttribute('open', '')
   await section.locator('summary').click()
   const box = page.getByLabel('Tools (JSON array)')
-  await page.getByPlaceholder(/Enter to send/).fill('hello')
 
   await box.fill('{not json')
-  await expect(page.getByText('Not valid JSON.')).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Send' })).toBeDisabled()
-  await box.fill('[{"type":"function"}]')
-  await expect(page.getByText(/Must be a non-empty array/)).toBeVisible()
+  await expect(page.getByRole('dialog').getByText('Not valid JSON.')).toBeVisible()
+  await closeSettings(page)
   await expect(page.getByRole('button', { name: 'Send' })).toBeDisabled()
 
+  await openSettings(page)
+  await box.fill('[{"type":"function"}]')
+  await expect(page.getByRole('dialog').getByText(/Must be a non-empty array/)).toBeVisible()
+  await closeSettings(page)
+  await expect(page.getByRole('button', { name: 'Send' })).toBeDisabled()
+
+  await openSettings(page)
   await section.getByRole('button', { name: 'Insert example' }).click()
   await expect(section.locator('summary')).toContainText('1 tools')
+  await closeSettings(page)
   await expect(page.getByRole('button', { name: 'Send' })).toBeEnabled()
   await page.getByRole('button', { name: 'Send' }).click()
   await expect(page.locator('[data-role="assistant"]')).toContainText('Hello playground')
@@ -766,12 +832,16 @@ test('工具定义：折叠区里填 JSON，非法时报错并禁发，合法时
   expect(bodies[0].tools![0].function.name).toBe('get_weather')
 
   // 清空后不再带 tools；刷新后工具定义仍在（折叠区有内容时默认展开）
+  await openSettings(page)
   await section.getByRole('button', { name: 'Clear', exact: true }).click()
+  await closeSettings(page)
   await send(page, 'again')
   await expect.poll(() => bodies.length).toBe(2)
   expect(bodies[1]).not.toHaveProperty('tools')
+  await openSettings(page)
   await box.fill(TOOLS_JSON)
   await page.reload()
+  await openSettings(page)
   await expect(page.locator('[data-slot="playground-tools"]')).toHaveAttribute('open', '')
   await expect(page.getByLabel('Tools (JSON array)')).toHaveValue(TOOLS_JSON)
 })

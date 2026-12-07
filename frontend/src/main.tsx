@@ -9,13 +9,26 @@ import './index.css'
 
 const queryClient = new QueryClient({
   defaultOptions: {
-    queries: { retry: 1, refetchOnWindowFocus: false },
+    queries: {
+      retry: 1,
+      refetchOnWindowFocus: false,
+      // 切页短缓存：20s 内在侧栏来回切页直接秒出缓存，写操作由各页 invalidateQueries 即时刷新
+      staleTime: 20_000,
+      gcTime: 10 * 60_000,
+    },
   },
 })
 
 registerAuthReset(() => { void queryClient.cancelQueries(); queryClient.clear() })
 
-const router = createRouter({ routeTree })
+// 悬停/聚焦导航项时零延迟预加载对应路由 JS chunk，开启滚动位置恢复，点击瞬间平滑出页
+const router = createRouter({
+  routeTree,
+  scrollRestoration: true,
+  defaultPreload: 'intent',
+  defaultPreloadDelay: 0,
+  defaultPreloadStaleTime: 60_000,
+})
 
 declare module '@tanstack/react-router' {
   interface Register {

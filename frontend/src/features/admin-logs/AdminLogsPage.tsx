@@ -106,8 +106,7 @@ export function AdminLogsPage() {
             range={<RangePicker
               draft={draft}
               onPreset={(h) => commit({ ...draft, hours: h, from: '', to: '' })}
-              onRange={(from, to) => setDraft({ ...draft, from, to })}
-              onApplyRange={() => commit(draft)}
+              onApplyRange={(from, to) => commit({ ...draft, from, to })}
             />} />
           <StatBar applied={applied} />
           <LogTable applied={applied} pager={pager} q={logs} />

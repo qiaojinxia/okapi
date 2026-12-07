@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { Check, ChevronRight } from 'lucide-react'
 import { useMemo, useState } from 'react'
@@ -49,6 +49,7 @@ export function FlowView({ tabs, search }: { tabs?: React.ReactNode; search: Ana
   const q = useQuery({
     queryKey: qk.statsFlow(params),
     queryFn: () => apiFetch<FlowResp>(`/admin/stats/flow?${params}`),
+    placeholderData: keepPreviousData,
     retry: false,
   })
 

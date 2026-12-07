@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button'
 import { useConfirm } from '@/components/ui/confirm'
 import { Drawer } from '@/components/ui/drawer'
 import { Input } from '@/components/ui/input'
-import { Select } from '@/components/ui/select'
+import { Segmented } from '@/components/ui/segmented'
 import { TableSkeleton } from '@/components/ui/skeleton'
 import { EmptyState, ErrorState } from '@/components/ui/state'
 import { TBody, THead, Table, Td, Th, Tr } from '@/components/ui/table'
@@ -98,9 +98,9 @@ export function AdminConversationsTab() {
             if (e.key === 'Enter') applyFilter()
           }}
         />
-        <Select
-          aria-label={t('admin:archiveRangeLabel')}
-          className="h-9 w-36"
+        <Segmented
+          size="field"
+          ariaLabel={t('admin:archiveRangeLabel')}
           value={hours}
           onChange={(v) => {
             setHours(v)

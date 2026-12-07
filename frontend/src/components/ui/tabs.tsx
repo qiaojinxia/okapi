@@ -115,8 +115,8 @@ export function Tabs({
               root.current?.querySelectorAll<HTMLButtonElement>('[role=tab]')[next]?.focus({ preventScroll: true })
             }}
             className={cn(
-              'group/tab inline-flex min-h-11 shrink-0 items-center gap-1.5 px-3 text-sm whitespace-nowrap transition-colors outline-none md:min-h-8',
-              'focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/60',
+              'group/tab inline-flex min-h-11 shrink-0 items-center gap-1.5 px-3 text-sm whitespace-nowrap transition-all duration-200 ease-out outline-none md:min-h-8',
+              'focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/50',
               underline
                 ? cn('-mb-px border-b-2 py-2', on
                     ? 'border-primary font-medium text-foreground'

@@ -1,10 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import dayjs from 'dayjs'
+import { TrendingDown } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input, Label } from '@/components/ui/input'
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/state'
 import { Switch } from '@/components/ui/switch'
@@ -157,44 +158,44 @@ export function MarginBreakerCard() {
   }
 
   const numberField = (id: keyof Omit<Draft, 'enabled'>, label: string, hint?: string) => (
-    <div className="flex flex-col gap-1.5">
+    <div className="flex min-w-0 flex-col gap-1.5">
       <Label htmlFor={`mb-${id}`}>{label}</Label>
       <Input
         id={`mb-${id}`}
-        className="w-40"
+        className="w-full tabular-nums"
         inputMode="decimal"
         value={form?.[id] ?? ''}
         disabled={!canConfigure || form === null}
         onChange={(e) => patch({ [id]: e.target.value })}
       />
-      {hint && <p className="max-w-xs text-xs text-muted-foreground">{hint}</p>}
+      {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
     </div>
   )
 
   return (
     <Card>
-      <CardHeader className="flex-row items-center justify-between">
-        <CardTitle>
+      <CardHeader className="border-b border-border/60 pb-4">
+        <CardTitle className="flex items-center gap-2">
+          <TrendingDown className="h-4 w-4 text-primary" />
           {t('admin:marginBreakerTitle')}
           {q.data && (
-            <Badge variant={q.data.config.enabled ? 'success' : 'muted'} className="ml-2">
+            <Badge variant={q.data.config.enabled ? 'success' : 'muted'}>
               {q.data.config.enabled ? t('common:enabled') : t('common:disabled')}
             </Badge>
           )}
         </CardTitle>
+        <CardDescription>{t('admin:marginBreakerDesc')}</CardDescription>
       </CardHeader>
-      <CardContent className="flex flex-col gap-4">
-        <p className="text-xs leading-5 text-muted-foreground">{t('admin:marginBreakerDesc')}</p>
-
+      <CardContent className="flex flex-col gap-4 pt-5">
         {form && (
-          <div className="flex flex-col gap-3 rounded-lg border border-border p-4">
+          <div className="flex max-w-3xl flex-col gap-4 rounded-xl border border-border/80 bg-muted/20 p-4">
             <Switch
               label={t('admin:marginBreakerEnabled')}
               checked={form.enabled}
               disabled={!canConfigure}
               onChange={(v) => patch({ enabled: v })}
             />
-            <div className="flex flex-wrap gap-4">
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               {numberField('window_hours', t('admin:marginBreakerWindow'))}
               {numberField('min_requests', t('admin:marginBreakerMinRequests'))}
               {numberField('min_cost_usd', t('admin:marginBreakerMinCost'))}

@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { getRouteApi, useNavigate } from '@tanstack/react-router'
 import { BarChart3, GitFork, TrendingUp } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -6,6 +6,7 @@ import type { AnalyticsView, FlowMetric } from '@/features/analytics/route-state
 import { ANALYTICS_VIEWS } from '@/features/analytics/route-state'
 import type { TrendMetric } from '@/features/analytics/trend-data'
 import { PageHeader } from '@/components/ui/page'
+import { dayCount } from '@/components/ui/calendar'
 import { Tabs } from '@/components/ui/tabs'
 import { Tooltip } from '@/components/ui/tooltip'
 import { BreakdownView } from '@/features/analytics/BreakdownView'
@@ -45,6 +46,7 @@ export function AnalyticsPage() {
   const trend = useQuery({
     queryKey: qk.statsTrend(trendParams),
     queryFn: () => apiFetch<TrendResp>(`/admin/stats/trend?${trendParams}`),
+    placeholderData: keepPreviousData,
     retry: false,
   })
 
@@ -66,6 +68,8 @@ export function AnalyticsPage() {
   }
 
   const win = trend.isError ? undefined : trend.data?.window
+  const range = search.start_date && search.end_date ? { start: search.start_date, end: search.end_date } : null
+  const today = win?.today ?? new Date().toISOString().slice(0, 10)
   const freshness = win?.freshness
   const fmtFreshTime = (v: string | null) => (v ? new Date(v).toLocaleString(i18n.language) : t('analysis:notCollected'))
 
@@ -120,8 +124,27 @@ export function AnalyticsPage() {
         meta={headerMeta}
         action={
           <DaysPicker
-            days={search.start_date ? 0 : days}
+            days={range ? 0 : days}
+            range={range}
+            today={today}
             onPick={(d) => void navigate({ search: (prev) => cleanSearch({ ...prev, days: d, start_date: undefined, end_date: undefined, granularity: undefined }) })}
+            onRange={(next) =>
+              void navigate({
+                search: (prev) =>
+                  cleanSearch({
+                    ...prev,
+                    days: undefined,
+                    start_date: next.start,
+                    end_date: next.end,
+                    granularity: dayCount(next.start, next.end) > 31 ? undefined : prev.granularity,
+                  }),
+              })
+            }
+            onClearRange={() =>
+              void navigate({
+                search: (prev) => cleanSearch({ ...prev, start_date: undefined, end_date: undefined }),
+              })
+            }
           />
         }
       />
@@ -145,18 +168,20 @@ export function AnalyticsPage() {
         activeMetric={trend.isError ? undefined : activeKpiMetric}
         onPickMetric={trend.isError ? undefined : pickKpiMetric}
       />
-      {view === 'trend' && (
-        <TrendView
-          tabs={workspaceTabs}
-          search={search}
-          resp={trend.data}
-          isLoading={trend.isLoading}
-          error={trend.error}
-          onRetry={() => void trend.refetch()}
-        />
-      )}
-      {view === 'breakdown' && <BreakdownView tabs={workspaceTabs} search={search} />}
-      {view === 'flow' && <FlowView tabs={workspaceTabs} search={search} />}
+      <div key={view} className="animate-page-enter">
+        {view === 'trend' && (
+          <TrendView
+            tabs={workspaceTabs}
+            search={search}
+            resp={trend.data}
+            isLoading={trend.isLoading}
+            error={trend.error}
+            onRetry={() => void trend.refetch()}
+          />
+        )}
+        {view === 'breakdown' && <BreakdownView tabs={workspaceTabs} search={search} />}
+        {view === 'flow' && <FlowView tabs={workspaceTabs} search={search} />}
+      </div>
     </div>
   )
 }

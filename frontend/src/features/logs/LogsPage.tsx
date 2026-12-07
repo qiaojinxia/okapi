@@ -30,7 +30,7 @@ import { describeError } from '@/lib/i18n'
 import { qk } from '@/lib/query-keys'
 import { LogDetail, LogStatus } from './LogDetail'
 import { LogSummary } from './LogSummary'
-import { LogPerformance } from './LogPerformance'
+import { LogPerformance, LogStreamBadge } from './LogPerformance'
 import { LogTokenUsage } from './LogTokenUsage'
 import { PortalConversationsTab } from './PortalConversationsTab'
 import { PortalKeyFilter } from './PortalKeyFilter'
@@ -101,8 +101,13 @@ export function LogsPage() {
         value={draft.model} placeholder={t('portal:logsModelHint')} onChange={(model) => setDraft({ ...draft, model })}
         onChoose={(model) => commit({ ...draft, model })} onSubmit={() => commit(draft)} />
       {applied.scope === 'user' && <PortalKeyFilter className="w-full sm:w-56" value={draft.keyId} onChange={(keyId) => setDraft({ ...draft, keyId })} onChoose={(keyId) => commit({ ...draft, keyId })} onSubmit={() => commit(draft)} />}
-      <section aria-label={t('charts:period')} className="flex min-w-0 max-w-full items-center gap-1">
-        <DateRangePicker className="h-11 md:h-9" today={todayInTimezone(applied.timezone)} value={applied.range} onApply={(range) => commit({ ...draft, range })} />
+      <section aria-label={t('charts:period')} className="flex min-w-0 max-w-full items-center gap-1.5">
+        <DateRangePicker
+          today={todayInTimezone(applied.timezone)}
+          value={applied.range}
+          onApply={(range) => commit({ ...draft, range })}
+          onClear={() => commit({ ...applied, range: null })}
+        />
         {applied.range && <Button size="sm" variant="ghost" onClick={() => commit({ ...applied, range: null })}>{t('portal:logsClearDates')}</Button>}
       </section>
       <Input className="h-11 w-full min-w-0 font-mono sm:w-80 md:h-9" aria-label={t('logs:requestId')} placeholder={t('logs:requestFilterHint')} value={draft.requestId}
@@ -221,7 +226,12 @@ function LogList({ filter, ready, limit, onLimit, filters }: { filter: Filter; r
             <Td className="whitespace-nowrap tabular-nums text-muted-foreground" title={new Date(row.created_at).toLocaleString(locale, { timeZone: filter.timezone })}>{new Date(row.created_at).toLocaleString(locale, { timeZone: filter.timezone, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })}</Td>
             <Td><LogStatus row={row} /></Td>
             {showKey && <Td className="max-w-28 truncate" title={row.key_name || undefined}>{row.key_name || (row.api_key_id !== null ? `#${row.api_key_id}` : '—')}</Td>}
-            <Td className="max-w-52 truncate font-mono" title={row.model}>{row.model}</Td>
+            <Td className="max-w-56 py-1" title={row.model}>
+              <div className="flex min-w-0 flex-col items-start gap-0.5 leading-4">
+                <span className="max-w-full truncate font-mono text-xs font-medium text-foreground">{row.model}</span>
+                <LogStreamBadge stream={row.is_stream} />
+              </div>
+            </Td>
             <Td className="py-1"><LogTokenUsage row={row} /></Td>
             <Td numeric className="font-medium">{logMoney(netAmount(row), locale)}</Td>
             <Td numeric className="py-1"><LogPerformance row={row} /></Td>

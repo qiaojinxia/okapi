@@ -4,10 +4,10 @@ import dayjs from 'dayjs'
 import { ArrowUpRight, RefreshCw } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { DateFilterBar } from '@/components/date-filter-bar'
 import { ErrorState, LoadingState } from '@/components/ui/state'
 import { Button } from '@/components/ui/button'
 import { DateRangePicker } from '@/components/ui/date-range'
-import { Segmented } from '@/components/ui/segmented'
 import { UsageScope } from '@/components/usage-scope'
 import { useUsageScope } from '@/hooks/use-usage-scope'
 import { KpiStrip } from '@/features/portal-overview/KpiStrip'
@@ -210,23 +210,28 @@ export function PortalOverviewPage() {
             usageScope.setScope(value)
             void navigate({ search: (prev) => ({ ...prev, scope: value }) })
           }} />
-          <Segmented
-            size="sm"
+          <DateFilterBar
             ariaLabel={t('charts:period')}
             value={range ? 0 : days}
             onChange={(value) => void navigate({ search: (prev) => ({ ...prev, days: value, start_date: undefined, end_date: undefined }) })}
             options={[1, 7, 30, 90].map((d) => ({ value: d, label: d === 1 ? t('charts:today') : t(`common:days_${d}`) }))}
+            custom={
+              <DateRangePicker
+                today={q.data?.window?.today ?? new Date().toISOString().slice(0, 10)}
+                value={range}
+                onApply={(value) => void navigate({ search: (prev) => ({ ...prev, start_date: value.start, end_date: value.end }) })}
+                onClear={() => void navigate({ search: (prev) => ({ ...prev, start_date: undefined, end_date: undefined }) })}
+              />
+            }
           />
-          <DateRangePicker today={q.data?.window?.today ?? new Date().toISOString().slice(0, 10)} value={range} className="h-[34px] text-[13px]"
-            onApply={(value) => void navigate({ search: (prev) => ({ ...prev, start_date: value.start, end_date: value.end }) })} />
           {win && <span data-slot="portal-calendar" className="text-[13px] tabular-nums text-muted-foreground/80">{win.start_date} — {win.end_date}{win.timezone ? ` · ${zoneLabel(win.timezone)}` : ''}</span>}
           <LiveBadge live={live} scope={scope} />
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          <Button variant="outline" loading={refreshing} onClick={() => void refresh()} className="h-[34px] rounded-lg px-3.5 text-[13px]">
+          <Button variant="outline" loading={refreshing} onClick={() => void refresh()} className="h-11 rounded-lg px-3.5 text-sm md:h-9">
             {!refreshing && <RefreshCw className="h-[15px] w-[15px]" />}{t('common:refresh')}
           </Button>
-          <Link to="/portal/logs" search={logSearch} className="inline-flex h-[34px] items-center gap-1.5 rounded-lg bg-primary px-3.5 text-[13px] font-medium text-primary-foreground shadow-[inset_0_1px_0_oklch(1_0_0/0.22),0_1px_2px_oklch(0_0_0/0.1),0_6px_16px_-10px_var(--primary)] outline-none transition-[background-color,box-shadow] hover:bg-primary/92 focus-visible:ring-2 focus-visible:ring-primary/40">
+          <Link to="/portal/logs" search={logSearch} className="inline-flex h-11 items-center gap-1.5 rounded-lg bg-primary px-3.5 text-sm font-medium text-primary-foreground shadow-[inset_0_1px_0_oklch(1_0_0/0.22),0_1px_2px_oklch(0_0_0/0.1),0_6px_16px_-10px_var(--primary)] outline-none transition-[background-color,box-shadow] hover:bg-primary/92 focus-visible:ring-2 focus-visible:ring-primary/40 md:h-9">
             {t('portal:usageDetails')}<ArrowUpRight className="h-[13px] w-[13px]" />
           </Link>
         </div>

@@ -1,11 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import dayjs from 'dayjs'
+import { Inbox } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Badge } from '@/components/ui/badge'
 import { toast } from '@/components/ui/toast'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
 import { useConfirm } from '@/components/ui/confirm'
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/state'
@@ -87,11 +88,12 @@ export function DlqCard() {
 
   return (
     <Card>
-      <CardHeader className="flex-row items-center justify-between">
-        <CardTitle>
+      <CardHeader className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 border-b border-border/60 pb-4">
+        <CardTitle className="flex items-center gap-2">
+          <Inbox className="h-4 w-4 text-primary" />
           {t('admin:dlqTitle')}
           {q.data && (
-            <Badge variant={q.data.pending > 0 ? 'destructive' : 'success'} className="ml-2">
+            <Badge variant={q.data.pending > 0 ? 'destructive' : 'success'}>
               {t('admin:dlqPending', { n: q.data.pending })}
             </Badge>
           )}
@@ -100,10 +102,10 @@ export function DlqCard() {
           <Checkbox checked={showAll} onChange={(v) => setShowAll(v)} />
           {t('admin:dlqShowResolved')}
         </label>
+        <CardDescription className="col-span-2">{t('admin:dlqHint')}</CardDescription>
       </CardHeader>
-      <CardContent className="flex flex-col gap-3">
+      <CardContent className="flex flex-col gap-3 pt-4">
         {dialog}
-        <p className="text-xs text-muted-foreground">{t('admin:dlqHint')}</p>
 
         {canWrite && (
           <div className="flex flex-wrap items-center gap-2">

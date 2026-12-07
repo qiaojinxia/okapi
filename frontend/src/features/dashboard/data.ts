@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { cubeParams } from '@/lib/cube'
 import type { InventoryResp, TrendResp } from '@/lib/cube'
 import { apiFetch } from '@/lib/api'
@@ -46,6 +46,15 @@ export function dashboardFetch<T>(path: string) {
   return apiFetch<T>(path, { fresh: freshQueries > 0 })
 }
 
+/// 首页待办 / 状态条优先命中服务端短缓存快照（保持 URL 契约不变），手动刷新时退回 `Cache-Control: no-cache`。
+export function dashboardCachedFetch<T>(path: string) {
+  const fresh = freshQueries > 0
+  return apiFetch<T>(path, {
+    fresh,
+    headers: fresh ? undefined : { 'X-Okapi-Prefer-Cached': '1' },
+  })
+}
+
 export function useDashboardInventory() {
   return useQuery({
     queryKey: qk.statsInventory,
@@ -57,7 +66,7 @@ export function useDashboardInventory() {
 
 export function useDashboardOverview(days: number, range?: DateRange | null) {
   const params = cubeParams(dashboardSearch(days, range), { cached: 'true' })
-  return useQuery({ queryKey: dashboardOverviewKey(days, range), queryFn: () => dashboardFetch<OverviewResp>(`/admin/stats/overview?${params}`), staleTime: DASHBOARD_STALE_TIME, retry: false })
+  return useQuery({ queryKey: dashboardOverviewKey(days, range), queryFn: () => dashboardFetch<OverviewResp>(`/admin/stats/overview?${params}`), staleTime: DASHBOARD_STALE_TIME, placeholderData: keepPreviousData, retry: false })
 }
 
 /// 上一个等长周期的汇总，只给指标卡算环比。今天视角不用（今天没过完，和昨天全天比没意义）；
@@ -69,6 +78,7 @@ export function useDashboardPreviousOverview(days: number, current?: OverviewRes
     queryFn: () => dashboardFetch<OverviewResp>(`/admin/stats/overview?${cubeParams(dashboardSearch(days, range), { cached: 'true' })}`),
     enabled: range !== null,
     staleTime: 5 * 60_000,
+    placeholderData: keepPreviousData,
     retry: false,
   })
 }
@@ -82,11 +92,11 @@ function previousRange(start: string, days: number): DateRange | null {
 
 export function useDashboardChart(days: number, range?: DateRange | null) {
   const params = dashboardChartParams(days, range)
-  return useQuery({ queryKey: qk.statsTrend(params), queryFn: () => dashboardFetch<TrendResp>(`/admin/stats/trend?${params}`), staleTime: DASHBOARD_STALE_TIME, retry: false })
+  return useQuery({ queryKey: qk.statsTrend(params), queryFn: () => dashboardFetch<TrendResp>(`/admin/stats/trend?${params}`), staleTime: DASHBOARD_STALE_TIME, placeholderData: keepPreviousData, retry: false })
 }
 
 // 费用、质量与 Token 构成共用一次完整汇总查询，保持相同时间窗与数据口径。
 export function useDashboardUsage(days: number, range?: DateRange | null) {
   const params = dashboardTrendParams(days, range)
-  return useQuery({ queryKey: qk.statsTrend(params), queryFn: () => dashboardFetch<TrendResp>(`/admin/stats/trend?${params}`), staleTime: DASHBOARD_STALE_TIME, retry: false })
+  return useQuery({ queryKey: qk.statsTrend(params), queryFn: () => dashboardFetch<TrendResp>(`/admin/stats/trend?${params}`), staleTime: DASHBOARD_STALE_TIME, placeholderData: keepPreviousData, retry: false })
 }

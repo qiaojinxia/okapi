@@ -31,11 +31,13 @@ export function OpsPage() {
     <div className="flex flex-col gap-4">
       <PageHeader title={t('admin:opsTitle')} description={t('admin:opsDesc')} />
       <Tabs variant="underline" items={items} active={tab} onChange={(id) => setTab(id as OpsTab)} />
-      {tab === 'refund' && <RefundCard />}
-      {tab === 'dlq' && <DlqCard />}
-      {tab === 'reconciliation' && <ReconciliationCard />}
-      {tab === 'retention' && <RetentionCard />}
-      {tab === 'margin' && <MarginBreakerCard />}
+      <div key={tab} className="animate-page-enter">
+        {tab === 'refund' && <RefundCard />}
+        {tab === 'dlq' && <DlqCard />}
+        {tab === 'reconciliation' && <ReconciliationCard />}
+        {tab === 'retention' && <RetentionCard />}
+        {tab === 'margin' && <MarginBreakerCard />}
+      </div>
     </div>
   )
 }

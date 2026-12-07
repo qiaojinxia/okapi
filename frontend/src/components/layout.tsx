@@ -1,4 +1,4 @@
-import { Link, useNavigate, useRouterState } from '@tanstack/react-router'
+import { Link, useNavigate, useRouter, useRouterState } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 import {
   ChevronRight,
@@ -67,7 +67,18 @@ export function Shell({ nav: rawNav, workspace, children, fitViewport = false, o
   // 图标栏只是桌面形态；移动端同一状态渲染成全宽抽屉
   // 未作选择时为小桌面让出内容空间；显式展开或收起后始终尊重该偏好。
   const rail = desktop && (collapsedPref ?? !wideDesktop)
-  const pathname = useRouterState({ select: (s) => s.location.pathname })
+  const router = useRouter()
+  const { pathname, pendingPathname, navigating } = useRouterState({
+    select: (s) => {
+      const resolved = s.resolvedLocation?.pathname ?? s.location.pathname
+      const pending = s.status === 'pending' && s.location.pathname !== resolved ? s.location.pathname : null
+      return {
+        pathname: resolved,
+        pendingPathname: pending,
+        navigating: s.status === 'pending',
+      }
+    },
+  })
   const can = usePermission()
   const panel = useRef<HTMLElement>(null)
   const mobileOpen = open && !desktop
@@ -101,10 +112,40 @@ export function Shell({ nav: rawNav, workspace, children, fitViewport = false, o
     }))
     .filter((g) => g.items.length > 0)
 
-  // 当前页标题：取最长匹配的导航项，避免 /admin 抢走 /admin/channels
+  // 首屏稳定空闲后静默预热当前工作区侧栏路由的 JS chunk（路由无 loader，不触发任何后端请求），
+  // 让后续点击侧栏切换页面零下载等待、直接平滑过渡。
+  const navTargetsKey = nav.flatMap((g) => g.items.map((i) => i.to)).join('|')
+  useEffect(() => {
+    const targets = navTargetsKey ? navTargetsKey.split('|') : []
+    if (targets.length === 0) return undefined
+    let cancelled = false
+    const warm = () => {
+      if (cancelled) return
+      for (const to of targets) {
+        if (to === pathname) continue
+        void router.preloadRoute({ to }).catch(() => undefined)
+      }
+    }
+    const timer = window.setTimeout(() => {
+      if (typeof window.requestIdleCallback === 'function') {
+        window.requestIdleCallback(warm, { timeout: 2000 })
+      } else {
+        warm()
+      }
+    }, 900)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+    // 仅在工作区可见导航集变化时预热一次，不在每次换页重复触发
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [navTargetsKey, router])
+
+  // 当前页标题：切页中优先响应目标路径，减少等待迟滞；取最长匹配，避免 /admin 抢走 /admin/channels
+  const activePath = pendingPathname ?? pathname
   const current = nav
     .flatMap((g) => g.items)
-    .filter((i) => pathname === i.to || pathname.startsWith(`${i.to}/`))
+    .filter((i) => activePath === i.to || activePath.startsWith(`${i.to}/`))
     .sort((a, b) => b.to.length - a.to.length)[0]
 
   return (
@@ -172,6 +213,7 @@ export function Shell({ nav: rawNav, workspace, children, fitViewport = false, o
 
         <SidebarNav
           pathname={pathname}
+          pendingPathname={pendingPathname}
           nav={nav}
           rail={rail}
           onExpand={toggleCollapsed}
@@ -189,8 +231,9 @@ export function Shell({ nav: rawNav, workspace, children, fitViewport = false, o
 
       <div className="flex min-w-0 flex-1 flex-col" inert={mobileOpen}>
         <TopBar
-          title={pathname === '/portal/profile' ? t('profile:title') : current?.label ?? ''}
+          title={activePath === '/portal/profile' ? t('profile:title') : current?.label ?? ''}
           navOpen={mobileOpen}
+          navigating={navigating}
           onOpenNav={() => setOpen(true)}
           collapsed={rail}
           onToggleNav={toggleCollapsed}
@@ -198,7 +241,8 @@ export function Shell({ nav: rawNav, workspace, children, fitViewport = false, o
         />
         <main id="main-content" tabIndex={-1} className={cn('flex flex-1 flex-col scroll-mt-16 px-4 py-5 outline-none sm:px-6 lg:px-8', fitViewport && 'min-h-0')}>
           <div className={cn('mx-auto flex w-full max-w-[1600px] flex-col gap-4', fitViewport && 'min-h-0 flex-1 [&>*]:shrink-0')}>
-            <div key={pathname} className={cn('animate-fade-up', fitViewport && 'min-h-0 flex-1')}>
+            {/* 仅按 pathname 触发轻柔入场过渡：同页筛选/分页/切参数不重播，跨页切换丝滑柔和 */}
+            <div key={pathname} className={cn('animate-page-enter', fitViewport && 'min-h-0 flex-1')}>
               {children}
             </div>
           </div>
@@ -255,9 +299,10 @@ function SidebarFooter({ rail, onNavigate }: { rail: boolean; onNavigate: () => 
 /// "我在哪个价格组"，放在常驻位置省掉一次跳转。
 /// 侧栏收放也在这里：窄屏是抽屉菜单，桌面是收起/展开切换——同一位置一个按钮
 /// 只随断点换职责，比塞在侧栏底部更符合"控制不在它所控制的东西里面"的直觉。
-function TopBar({ title, navOpen, onOpenNav, collapsed, onToggleNav, onHelp }: {
+function TopBar({ title, navOpen, navigating, onOpenNav, collapsed, onToggleNav, onHelp }: {
   title: string
   navOpen: boolean
+  navigating: boolean
   onOpenNav: () => void
   collapsed: boolean
   onToggleNav: () => void
@@ -286,6 +331,11 @@ function TopBar({ title, navOpen, onOpenNav, collapsed, onToggleNav, onHelp }: {
 
   return (
     <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center gap-2 border-b border-border bg-background/85 px-4 backdrop-blur-md sm:px-6 lg:px-8">
+      {navigating && (
+        <span aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] overflow-hidden">
+          <span className="block h-full w-1/2 rounded-full bg-primary/65 animate-nav-progress" />
+        </span>
+      )}
       <Button
         variant="ghost"
         size="icon"
@@ -308,7 +358,7 @@ function TopBar({ title, navOpen, onOpenNav, collapsed, onToggleNav, onHelp }: {
         {collapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
       </Button>
       {/* 顶栏只是「当前页」标签；页内 PageHeader 才是唯一的 h1，避免一页两个一级标题 */}
-      <p className="min-w-0 flex-1 truncate text-sm font-semibold">{title}</p>
+      <p key={title} className="min-w-0 flex-1 truncate text-sm font-semibold animate-fade-in">{title}</p>
 
       {me.data && (
         <div className="hidden items-center gap-1.5 sm:flex">

@@ -1,10 +1,10 @@
 import { Link } from '@tanstack/react-router'
 import { ArrowUpRight, CircleHelp, RefreshCw } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { DateFilterBar } from '@/components/date-filter-bar'
 import { Button } from '@/components/ui/button'
 import { DateRangePicker } from '@/components/ui/date-range'
 import type { DateRange } from '@/components/ui/date-range'
-import { Segmented } from '@/components/ui/segmented'
 import { Tooltip } from '@/components/ui/tooltip'
 import { HealthSummary } from './AttentionCard'
 import { LiveStatus } from './LiveStatus'
@@ -43,17 +43,22 @@ export function DashboardHeader({ title, days, range, calendar, today, refreshin
       </div>
     </div>
     <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
-      <Segmented size="sm" ariaLabel={t('charts:period')} value={range ? 'custom' : String(days)}
+      <DateFilterBar
+        ariaLabel={t('charts:period')}
+        value={range ? 'custom' : String(days)}
         onChange={(value) => onPeriod(Number(value))}
-        options={[1, 7, 30].map((value) => ({ value: String(value), label: value === 1 ? t('admin:kpiToday') : t('admin:lastDays', { days: value }) }))} />
-      <Tooltip content={t('admin:dashboardPeriodHint')}>
-        <button type="button" aria-label={t('admin:dashboardScope')} className="flex h-8 w-8 items-center justify-center rounded text-muted-foreground outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-primary/40"><CircleHelp className="h-4 w-4" /></button>
-      </Tooltip>
-      {today && <DateRangePicker today={today} value={range} onApply={onRange} className="h-[34px] text-[13px]" />}
-      <Button variant="outline" size="icon" loading={refreshing} aria-label={t('common:refresh')} title={t('common:refresh')} onClick={onRefresh} className="size-[34px] rounded-lg">
+        options={[1, 7, 30].map((value) => ({ value: String(value), label: value === 1 ? t('admin:kpiToday') : t('admin:lastDays', { days: value }) }))}
+        between={
+          <Tooltip content={t('admin:dashboardPeriodHint')}>
+            <button type="button" aria-label={t('admin:dashboardScope')} className="flex size-9 items-center justify-center rounded-lg text-muted-foreground outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-primary/40"><CircleHelp className="h-4 w-4" /></button>
+          </Tooltip>
+        }
+        custom={today && <DateRangePicker today={today} value={range} onApply={onRange} onClear={() => onPeriod(7)} align="end" />}
+      />
+      <Button variant="outline" size="icon" loading={refreshing} aria-label={t('common:refresh')} title={t('common:refresh')} onClick={onRefresh} className="size-11 rounded-lg md:size-9">
         {!refreshing && <RefreshCw className="h-[15px] w-[15px]" />}
       </Button>
-      <Link to="/admin/stats" search={dashboardSearch(days, range)} className="inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-primary px-3.5 text-[13px] font-medium text-primary-foreground shadow-[inset_0_1px_0_oklch(1_0_0/0.22),0_1px_2px_oklch(0_0_0/0.1),0_6px_16px_-10px_var(--primary)] outline-none transition-[background-color,box-shadow] hover:bg-primary/92 focus-visible:ring-2 focus-visible:ring-primary/40 md:min-h-[34px]">
+      <Link to="/admin/stats" search={dashboardSearch(days, range)} className="inline-flex h-11 items-center gap-1.5 rounded-lg bg-primary px-3.5 text-sm font-medium text-primary-foreground shadow-[inset_0_1px_0_oklch(1_0_0/0.22),0_1px_2px_oklch(0_0_0/0.1),0_6px_16px_-10px_var(--primary)] outline-none transition-[background-color,box-shadow] hover:bg-primary/92 focus-visible:ring-2 focus-visible:ring-primary/40 md:h-9">
         {t('admin:dashboardAnalyze')}<ArrowUpRight className="h-[13px] w-[13px]" />
       </Link>
     </div>

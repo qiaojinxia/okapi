@@ -116,7 +116,7 @@ export function GroupsSection({
               search
             />
           </div>
-          <ol aria-label={t('admin:userGroupsSelected')} className="flex max-h-80 min-w-0 flex-col gap-2 overflow-y-auto overscroll-contain">
+          <ol aria-label={t('admin:userGroupsSelected')} className="flex max-h-80 min-w-0 flex-col gap-2 overflow-y-auto">
             {codes.map((code, index) => {
               const group = byCode.get(code)
               return <li key={code} className="flex min-w-0 items-center gap-2 rounded-lg border border-border bg-card p-2">

@@ -1,4 +1,4 @@
-import { Gauge } from 'lucide-react'
+import { Gauge, Radio } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Tooltip } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
@@ -7,7 +7,26 @@ import { formatOutputRate, outputRates } from './performance'
 import { duration } from './types'
 import type { LogRow } from './types'
 
-export function LogPerformance({ row }: { row: Pick<LogRow, 'is_stream' | 'ttft_ms' | 'latency_ms' | 'usage'> }) {
+export function LogStreamBadge({ stream }: { stream: boolean }) {
+  const { t } = useTranslation()
+  return (
+    <span
+      data-slot="log-stream-badge"
+      data-stream={stream ? 'true' : 'false'}
+      className={cn(
+        'inline-flex h-4 w-fit max-w-full shrink-0 items-center gap-1 rounded px-1.5 text-[10.5px] leading-none font-medium',
+        stream
+          ? 'bg-info/10 text-[color-mix(in_oklab,var(--info)_78%,var(--fg))] dark:text-info'
+          : 'bg-muted/75 text-muted-foreground',
+      )}
+    >
+      {stream && <Radio aria-hidden className="h-2.5 w-2.5 shrink-0" />}
+      <span>{t(stream ? 'logs:streaming' : 'logs:nonStreaming')}</span>
+    </span>
+  )
+}
+
+export function LogPerformance({ row, compact = false }: { row: Pick<LogRow, 'is_stream' | 'ttft_ms' | 'latency_ms' | 'usage'>; compact?: boolean }) {
   const { t, i18n } = useTranslation()
   const { average } = outputRates(row), rate = formatOutputRate(average, i18n.language, true)
   const tooltipContent = (
@@ -26,7 +45,7 @@ export function LogPerformance({ row }: { row: Pick<LogRow, 'is_stream' | 'ttft_
       <p className="text-[11px] leading-relaxed text-muted-foreground">{t('logs:outputThroughputHint')}</p>
     </div>
   )
-  return <div data-slot="log-performance" className="ml-auto grid w-58 grid-cols-[6rem_minmax(0,1fr)] items-center gap-x-2 text-xs leading-4 tabular-nums whitespace-nowrap">
+  return <div data-slot="log-performance" className={cn('ml-auto grid items-center text-xs leading-4 tabular-nums whitespace-nowrap', compact ? 'w-48 grid-cols-[5.5rem_minmax(0,1fr)] gap-x-2' : 'w-54 grid-cols-[5.75rem_minmax(0,1fr)] gap-x-2')}>
     <Tooltip className="w-full" content={tooltipContent}>
       <span data-slot="output-throughput" data-state={average == null ? 'missing' : 'measured'} tabIndex={0}
         aria-label={`${t('charts:throughput')} ${rate}`}
@@ -34,9 +53,9 @@ export function LogPerformance({ row }: { row: Pick<LogRow, 'is_stream' | 'ttft_
         <Gauge aria-hidden className={cn('h-3 w-3 shrink-0', average != null && 'text-primary')} />{rate}
       </span>
     </Tooltip>
-    <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 text-right">
+    <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-1.5 text-right">
       <dt className="text-left text-muted-foreground">{t('logs:ttft')}</dt>
-      <dd>{row.is_stream ? duration(row.ttft_ms, i18n.language) : t('logs:nonStreaming')}</dd>
+      <dd className={row.is_stream ? undefined : 'text-muted-foreground'}>{row.is_stream ? duration(row.ttft_ms, i18n.language) : '—'}</dd>
       <dt className="text-left text-muted-foreground">{t('logs:totalShort')}</dt>
       <dd>{duration(row.latency_ms, i18n.language)}</dd>
     </dl>

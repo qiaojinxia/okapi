@@ -55,8 +55,8 @@ function Delta({
       className={cn(
         DELTA_PILL,
         good
-          ? 'bg-success/12 text-success ring-1 ring-inset ring-success/20'
-          : 'bg-destructive/10 text-destructive ring-1 ring-inset ring-destructive/20',
+          ? 'bg-success/10 text-success'
+          : 'bg-destructive/8 text-destructive',
       )}
     >
       {up ? '▲' : '▼'} {text}
@@ -118,8 +118,15 @@ function MetricCell({
       onClick={onClick}
       className={cn(
         'group/kpi relative flex min-w-0 flex-col bg-card px-4 py-3.5 text-left transition-colors outline-none',
-        onClick && 'cursor-pointer hover:bg-muted/35 focus-visible:z-10 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/50',
-        active && 'bg-primary/[0.03] before:pointer-events-none before:absolute before:inset-x-0 before:top-0 before:h-[2px] before:bg-primary dark:bg-primary/[0.07]',
+        // 使用不透明 color-mix 混色，避免半透明底色透出外层 gap-px 的 bg-border 分隔底色而发灰发脏
+        onClick &&
+          !active &&
+          'cursor-pointer hover:bg-[color-mix(in_oklch,var(--muted)_42%,var(--card))] focus-visible:z-10 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/35',
+        onClick &&
+          active &&
+          'cursor-pointer focus-visible:z-10 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/35',
+        active &&
+          'bg-[color-mix(in_oklch,var(--primary)_4%,var(--card))] after:pointer-events-none after:absolute after:inset-x-4 after:bottom-0 after:h-[2px] after:rounded-full after:bg-primary/55 dark:bg-[color-mix(in_oklch,var(--primary)_9%,var(--card))]',
       )}
     >
       <Icon
@@ -131,7 +138,7 @@ function MetricCell({
             : tone === 'warn'
               ? 'text-warning'
               : active
-                ? 'text-primary'
+                ? 'text-primary/80'
                 : 'text-muted-foreground/45 group-hover/kpi:text-muted-foreground',
         )}
       />
@@ -139,7 +146,7 @@ function MetricCell({
       <span
         className={cn(
           'pr-5 text-xs leading-4 font-medium transition-colors',
-          active ? 'text-primary' : 'text-muted-foreground group-hover/kpi:text-foreground/85',
+          active ? 'text-foreground' : 'text-muted-foreground group-hover/kpi:text-foreground/85',
         )}
       >
         {label}
@@ -166,7 +173,7 @@ function MetricCell({
 ///
 /// 桌面端以一整条 6 格分隔式仪表带呈现（而非 6 张零散悬浮卡）：
 /// 1. 省去卡片间缝隙后每格增宽约 25px，毛利与缓存明细不再被中途截断；
-/// 2. 顶部 2px 色条 + 极浅底色直接传达「可点击切换下方趋势/排序指标」的标签栏心智。
+/// 2. 极浅不透明底色 + 底部内缩细指示条传达「可点击切换下方趋势/排序指标」的标签栏心智。
 export function KpiStrip({
   total,
   previous,

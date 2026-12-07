@@ -7,7 +7,6 @@ import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { Field } from '@/components/ui/field'
 import { PageHeader } from '@/components/ui/page'
 import { Segmented } from '@/components/ui/segmented'
 import { TableSkeleton } from '@/components/ui/skeleton'
@@ -110,14 +109,15 @@ export function PortalPlansPage() {
   })
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex min-w-0 max-w-5xl flex-col gap-5">
       <PageHeader
         title={t('portal:plansNav')}
         description={t('portal:plansDesc')}
         action={
-          <Field label={t('portal:planPayWith')}>
+          <div className="flex items-center gap-2.5">
+            <span className="text-xs font-medium text-muted-foreground">{t('portal:planPayWith')}</span>
             <Segmented
-              className="h-9"
+              size="field"
               ariaLabel={t('portal:planPayWith')}
               value={gateway}
               onChange={setGateway}
@@ -126,7 +126,7 @@ export function PortalPlansPage() {
                 { value: 'stripe', label: 'Stripe' },
               ]}
             />
-          </Field>
+          </div>
         }
       />
 
@@ -183,7 +183,7 @@ function CurrentSubscription({
 
   return (
     <Card>
-      <CardHeader className="flex flex-row items-start justify-between gap-3">
+      <CardHeader className={cn('flex flex-row items-center justify-between gap-3', sub !== null && 'border-b border-border/60 pb-4', sub === null && 'py-4')}>
         <div className="flex flex-col gap-1">
           <CardTitle className="flex items-center gap-2">
             <CalendarClock className="h-4 w-4 text-primary" />
@@ -191,12 +191,12 @@ function CurrentSubscription({
           </CardTitle>
           {sub === null && <CardDescription>{t('portal:subNone')}</CardDescription>}
         </div>
-        <Button variant="ghost" size="sm" onClick={onRefresh} aria-label={t('common:refresh')}>
+        <Button variant="outline" size="icon" onClick={onRefresh} aria-label={t('common:refresh')}>
           <RefreshCw className="h-4 w-4" />
         </Button>
       </CardHeader>
       {sub !== null && (
-        <CardContent className="flex flex-col gap-4 pt-0">
+        <CardContent className="flex flex-col gap-4 pt-4">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-base font-semibold">{sub.display_name}</span>
             <Badge variant="muted" className="font-mono">{sub.plan_code}</Badge>

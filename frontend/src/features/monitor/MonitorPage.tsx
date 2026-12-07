@@ -57,10 +57,12 @@ export function MonitorPage() {
         }
       />
       <Tabs variant="underline" items={items} active={tab} onChange={(id) => setTab(id as MonitorTab)} />
-      {tab === 'overview' && <OverviewTab interval={interval} />}
-      {tab === 'metrics' && <MetricsTab interval={interval} />}
-      {tab === 'trends' && <TrendsTab interval={interval} />}
-      {tab === 'logs' && <LogsTab interval={interval} />}
+      <div key={tab} className="animate-page-enter">
+        {tab === 'overview' && <OverviewTab interval={interval} />}
+        {tab === 'metrics' && <MetricsTab interval={interval} />}
+        {tab === 'trends' && <TrendsTab interval={interval} />}
+        {tab === 'logs' && <LogsTab interval={interval} />}
+      </div>
     </div>
   )
 }

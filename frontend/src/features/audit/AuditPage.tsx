@@ -8,12 +8,13 @@ import type { AuditSearch } from '@/routes/admin.audit'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { CopyButton } from '@/components/ui/copy-button'
+import { DateFilterBar } from '@/components/date-filter-bar'
+import { DateTimeRangePicker } from '@/components/ui/date-range'
 import { Drawer, FieldGroup } from '@/components/ui/drawer'
 import { Input } from '@/components/ui/input'
 import { Pagination } from '@/components/ui/pagination'
 import { PageHeader, Toolbar } from '@/components/ui/page'
 import { RowExpander } from '@/components/ui/row-expander'
-import { Segmented } from '@/components/ui/segmented'
 import { Select } from '@/components/ui/select'
 import { TableSkeleton } from '@/components/ui/skeleton'
 import { EmptyState, ErrorState } from '@/components/ui/state'
@@ -403,18 +404,34 @@ export function AuditPage() {
                 onChange={(e) => setDraft((d) => ({ ...d, actor: e.target.value }))}
                 onKeyDown={(e) => { if (e.key === 'Enter') submit(draft) }}
               />
-              <Segmented
+              <DateFilterBar
+                regionLabel={t('admin:logsRange')}
+                ariaLabel={t('admin:logsRange')}
                 options={HOURS.map((h) => ({ value: h, label: hoursLabel(h) }))}
                 value={draft.from ? -1 : draft.hours}
                 onChange={(h) => submit({ ...draft, hours: h, from: '', to: '' })}
-                size="field"
-                ariaLabel={t('admin:logsRange')}
+                custom={
+                  <DateTimeRangePicker
+                    value={{ from: draft.from, to: draft.to }}
+                    onApply={(next) => submit({ ...draft, from: next.from, to: next.to })}
+                    onClear={() => submit({ ...draft, from: '', to: '' })}
+                    fromId="au-from"
+                    toId="au-to"
+                    fromLabel={t('admin:auditFrom')}
+                    toLabel={t('admin:auditTo')}
+                    label={t('admin:logsCustomRange')}
+                    applyLabel={t('admin:logsApplyRange')}
+                    untilNowLabel={t('admin:logsUntilNow')}
+                    hint={t('admin:logsLocalTime')}
+                    invalidMessage={t('admin:logsInvalidRange')}
+                  />
+                }
               />
-              <Button size="sm" variant="outline" onClick={() => submit(draft)}>
+              <Button size="sm" variant="outline" className="h-11 md:h-9" onClick={() => submit(draft)}>
                 {t('common:search')}
               </Button>
               {hasAnyFilter && (
-                <Button size="sm" variant="ghost" onClick={resetAll} title={t('admin:auditResetFilters')}>
+                <Button size="sm" variant="ghost" className="h-11 md:h-9" onClick={resetAll} title={t('admin:auditResetFilters')}>
                   <RotateCcw className="mr-1 h-3.5 w-3.5" />
                   {t('admin:auditResetFilters')}
                 </Button>
@@ -448,26 +465,6 @@ export function AuditPage() {
                 onChange={(e) => setDraft((d) => ({ ...d, trace_id: e.target.value }))}
                 onKeyDown={(e) => { if (e.key === 'Enter') submit(draft) }}
               />
-              <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                <span className="whitespace-nowrap">{t('admin:auditFrom')}</span>
-                <Input
-                  id="au-from"
-                  type="datetime-local"
-                  className="w-44 font-mono text-xs"
-                  value={draft.from}
-                  onChange={(e) => setDraft((d) => ({ ...d, from: e.target.value }))}
-                />
-              </label>
-              <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                <span className="whitespace-nowrap">{t('admin:auditTo')}</span>
-                <Input
-                  id="au-to"
-                  type="datetime-local"
-                  className="w-44 font-mono text-xs"
-                  value={draft.to}
-                  onChange={(e) => setDraft((d) => ({ ...d, to: e.target.value }))}
-                />
-              </label>
             </div>
           </div>
         }

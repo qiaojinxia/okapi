@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
-import { Save, ShieldCheck } from 'lucide-react'
+import { Save, ShieldCheck, UserRound } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Alert } from '@/components/ui/alert'
@@ -63,11 +63,17 @@ function ProfileForm({ profile }: { profile: AccountProfile }) {
     },
     onError: (err) => setError(describeError(err)),
   })
-  return <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+  return <div className="grid min-w-0 max-w-5xl items-start gap-5 xl:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
     <Card className="min-w-0">
-      <CardHeader><CardTitle>{t('profile:basicInfo')}</CardTitle><CardDescription>{t('profile:basicInfoHint')}</CardDescription></CardHeader>
-      <CardContent>
-        <form className="space-y-5" onSubmit={(event) => { event.preventDefault(); if (valid && dirty && !save.isPending) save.mutate() }}>
+      <CardHeader className="border-b border-border/60 pb-4">
+        <CardTitle className="flex items-center gap-2">
+          <UserRound className="h-4 w-4 text-primary" />
+          {t('profile:basicInfo')}
+        </CardTitle>
+        <CardDescription>{t('profile:basicInfoHint')}</CardDescription>
+      </CardHeader>
+      <CardContent className="pt-5">
+        <form className="max-w-md space-y-5" onSubmit={(event) => { event.preventDefault(); if (valid && dirty && !save.isPending) save.mutate() }}>
           <Field label={t('auth:username')} htmlFor="profile-username" hint={t('profile:usernameHint')} error={!valid ? t('profile:invalidUsername') : undefined}>
             <Input id="profile-username" autoComplete="nickname" value={username} disabled={save.isPending} aria-invalid={!valid} onChange={(event) => { setUsername(event.target.value); setError(null) }} />
           </Field>
@@ -77,7 +83,7 @@ function ProfileForm({ profile }: { profile: AccountProfile }) {
             ]} />
           </Field>
           {error && <Alert tone="destructive">{error}</Alert>}
-          <div className="flex flex-wrap items-center gap-2 border-t border-border pt-4">
+          <div className="flex flex-wrap items-center gap-2 border-t border-border/60 pt-4">
             <Button type="submit" loading={save.isPending} disabled={!valid || !dirty}><Save className="h-4 w-4" />{t('common:save')}</Button>
             <Button type="button" variant="ghost" disabled={!dirty || save.isPending} onClick={() => { setUsername(profile.username); setLanguage(profile.language); setError(null) }}>{t('profile:reset')}</Button>
           </div>
@@ -85,13 +91,19 @@ function ProfileForm({ profile }: { profile: AccountProfile }) {
       </CardContent>
     </Card>
     <Card className="min-w-0 self-start">
-      <CardHeader><CardTitle>{t('profile:account')}</CardTitle><CardDescription>{t('profile:accountHint')}</CardDescription></CardHeader>
-      <CardContent className="space-y-5">
-        <dl className="space-y-4 text-sm">
-          <div><dt className="text-xs text-muted-foreground">{t('auth:email')}</dt><dd className="mt-1 break-all">{profile.email || '—'}</dd></div>
-          <div><dt className="text-xs text-muted-foreground">{t('profile:joined')}</dt><dd className="mt-1">{new Date(profile.created_at).toLocaleDateString(i18n.language)}</dd></div>
+      <CardHeader className="border-b border-border/60 pb-4">
+        <CardTitle className="flex items-center gap-2">
+          <ShieldCheck className="h-4 w-4 text-primary" />
+          {t('profile:account')}
+        </CardTitle>
+        <CardDescription>{t('profile:accountHint')}</CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-5 pt-5">
+        <dl className="divide-y divide-border/60 text-sm">
+          <div className="pb-3.5"><dt className="text-xs text-muted-foreground">{t('auth:email')}</dt><dd className="mt-1 break-all font-medium">{profile.email || '—'}</dd></div>
+          <div className="pt-3.5"><dt className="text-xs text-muted-foreground">{t('profile:joined')}</dt><dd className="mt-1 tabular-nums">{new Date(profile.created_at).toLocaleDateString(i18n.language)}</dd></div>
         </dl>
-        <Link to="/portal/security" className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-border px-3 text-sm hover:bg-accent focus-visible:outline-2 focus-visible:outline-primary"><ShieldCheck className="h-4 w-4" />{t('security:nav')}</Link>
+        <Link to="/portal/security" className="inline-flex h-11 items-center gap-2 rounded-lg border border-border bg-card px-3.5 text-sm font-medium shadow-xs transition-colors hover:bg-accent/60 focus-visible:outline-2 focus-visible:outline-primary md:h-9"><ShieldCheck className="h-4 w-4 text-muted-foreground" />{t('security:nav')}</Link>
       </CardContent>
     </Card>
   </div>

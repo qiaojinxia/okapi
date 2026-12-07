@@ -2,6 +2,7 @@ import { useTranslation } from 'react-i18next'
 import { Fingerprint, KeyRound, Route, Server, User, Wallet } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { LogPerformanceDetails } from '@/features/logs/LogPerformance'
+import { formatClientLabel } from '@/features/channels/AllowedClientsEditor'
 import { LogErrorDetails } from '@/features/logs/LogErrorDetails'
 import { DetailAmount, DetailBody, DetailSection, IdRow, InfoGrid, InfoItem } from '@/features/logs/detail-ui'
 import { LogRequestDetails } from '@/features/logs/LogRequestDetails'
@@ -59,6 +60,14 @@ export function RowDetail({ row }: { row: LogRow }) {
             {row.upstream_request_id && <IdRow label={t('logs:upstreamId')} value={row.upstream_request_id} />}
           </div>
           {item(t('admin:logsNode'), row.node || '—')}
+          {item(
+            t('admin:logsClient'),
+            row.client_type
+              ? formatClientLabel(row.client_type) === row.client_type
+                ? row.client_type
+                : `${formatClientLabel(row.client_type)} (${row.client_type})`
+              : '—',
+          )}
           {row.client_ip && item('IP', row.client_ip)}
           {item(t('logs:group'), row.group)}
         </>,
@@ -72,6 +81,7 @@ export function RowDetail({ row }: { row: LogRow }) {
           {item(t('logs:upstreamModel'), row.upstream_model || t('logs:notRecorded'))}
           {item(t('logs:endpoint'), row.endpoint || t('logs:notRecorded'))}
           {item(t('logs:upstreamEndpoint'), row.upstream_endpoint || t('logs:notRecorded'))}
+          {item(t('logs:responseMode'), t(row.is_stream ? 'logs:streaming' : 'logs:nonStreaming'))}
           {item(t('logs:channelKey'), row.channel_key_id > 0 ? `ID ${row.channel_key_id}` : '—')}
           {item(t('logs:upstreamStatus'), String(row.upstream_status || '—'))}
           {item(t('admin:logsRetries'), String(row.retry_count))}

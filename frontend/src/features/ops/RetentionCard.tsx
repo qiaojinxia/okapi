@@ -1,9 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Archive } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
 import { toast } from '@/components/ui/toast'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input, Label } from '@/components/ui/input'
 import { apiFetch } from '@/lib/api'
 import { describeError } from '@/lib/i18n'
@@ -49,16 +50,19 @@ export function RetentionCard() {
     parsed < current.data.value
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>{t('admin:retention')}</CardTitle>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-3">
-        {dialog}
-        <p className="text-xs text-muted-foreground">
+    <Card className="max-w-3xl">
+      <CardHeader className="border-b border-border/60 pb-4">
+        <CardTitle className="flex items-center gap-2">
+          <Archive className="h-4 w-4 text-primary" />
+          {t('admin:retention')}
+        </CardTitle>
+        <CardDescription>
           {t('admin:retentionHint', { current: current.data?.value ?? 0 })}
-        </p>
-        <div className="flex items-end gap-3">
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-4 pt-5">
+        {dialog}
+        <div className="flex flex-wrap items-end gap-3">
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="retention">{t('admin:retentionMonths')}</Label>
             <Input

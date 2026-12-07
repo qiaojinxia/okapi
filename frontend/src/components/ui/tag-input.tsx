@@ -103,7 +103,7 @@ export function TagInput({ value, onChange, placeholder, id, className, suggesti
           {t('common:tagsAdded', { count: selected.length })}
           {pending.length > 0 && <span className="text-primary">{' · '}{t('common:tagsPending', { count: pending.length })}</span>}
         </p>
-        <div ref={list} role="group" aria-label={t('common:tagKeyboardHint')} className="flex max-h-36 flex-wrap items-center gap-1.5 overflow-y-auto overscroll-contain">
+        <div ref={list} role="group" aria-label={t('common:tagKeyboardHint')} className="flex max-h-36 flex-wrap items-center gap-1.5 overflow-y-auto">
           {displayed.map((tag) => {
             const isPending = !value.includes(tag)
             return (

@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import dayjs from 'dayjs'
-import { ArrowUpRight } from 'lucide-react'
+import { ArrowUpRight, Monitor } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Badge } from '@/components/ui/badge'
@@ -125,22 +125,36 @@ export function ActiveSessionsCard({ preview = false, active = true }: { preview
       role="region"
       aria-label={t('security:sessionsTitle')}
       tabIndex={0}
-      className={cn('min-w-0 scroll-mt-24 outline-none focus-visible:ring-2 focus-visible:ring-primary/40', preview && 'lg:min-h-40 lg:overflow-y-auto lg:overscroll-contain')}
+      className="min-w-0 scroll-mt-24 outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
     >
-      <CardHeader>
-        <CardTitle>{t('security:sessionsTitle')}</CardTitle>
-        <CardDescription>
+      <CardHeader className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 border-b border-border/60 pb-3.5">
+        <CardTitle className="flex items-center gap-2">
+          <Monitor className="h-4 w-4 text-primary" />
+          {t('security:sessionsTitle')}
+        </CardTitle>
+        {preview && (
+          <Link
+            to="/portal/profile"
+            search={{ tab: 'signins' }}
+            hash="profile-sessions"
+            className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-medium text-primary hover:underline"
+          >
+            {t('security:viewAllSessions')}
+            <ArrowUpRight className="h-3.5 w-3.5" />
+          </Link>
+        )}
+        <CardDescription className="col-span-2">
           {t('security:sessionsDesc')}
           {limit !== null && <> {t('security:sessionsLimitHint', { n: limit })}</>}
         </CardDescription>
       </CardHeader>
-      <CardContent className="flex flex-col gap-3 pt-2">
+      <CardContent className="flex flex-col gap-3 pt-4">
         {q.isPending ? <LoadingState className="py-4" /> : q.isError ? <ErrorState message={describeError(q.error)} onRetry={() => void q.refetch()} /> : devices.length === 0 ? (
-          <p className="text-xs text-muted-foreground">{t('security:sessionsEmpty')}</p>
+          <p className="rounded-lg border border-dashed border-border/80 bg-muted/25 px-3.5 py-3 text-xs leading-5 text-muted-foreground">{t('security:sessionsEmpty')}</p>
         ) : (
-          <ul className="flex flex-col divide-y divide-border text-xs">
+          <ul className="flex flex-col divide-y divide-border/70 text-xs">
             {shown.map((d) => (
-              <li key={d.key} className={cn('flex flex-wrap items-center gap-2', preview ? 'py-1.5' : 'py-3')}>
+              <li key={d.key} className={cn('flex flex-wrap items-center gap-2', preview ? 'py-2 first:pt-0 last:pb-0' : 'py-3 first:pt-0 last:pb-0')}>
                 {d.current && <Badge variant="success">{t('security:sessionsCurrent')}</Badge>}
                 <span className="tabular-nums text-muted-foreground">
                   {d.latest > 0 ? dayjs.unix(d.latest).format(preview ? 'MM-DD HH:mm' : 'YYYY-MM-DD HH:mm:ss') : '—'}
@@ -154,7 +168,7 @@ export function ActiveSessionsCard({ preview = false, active = true }: { preview
                 {!preview && <Button
                   type="button"
                   variant="ghost"
-                  className="h-7 px-2 text-xs"
+                  className="ml-auto h-7 px-2 text-xs"
                   loading={revokeDevice.isPending && revokeDevice.variables?.key === d.key}
                   disabled={q.isFetching || revokeAll.isPending || revokeDevice.isPending}
                   onClick={() => revokeDevice.mutate(d)}
@@ -182,9 +196,6 @@ export function ActiveSessionsCard({ preview = false, active = true }: { preview
             {t('security:sessionsRevokeAll')}
           </Button>
         )}
-        {preview && <Link to="/portal/profile" search={{ tab: 'signins' }} hash="profile-sessions" className="inline-flex min-h-9 items-center gap-1 self-start text-xs font-medium text-primary hover:underline">
-          {t('security:viewAllSessions')}<ArrowUpRight className="h-3.5 w-3.5" />
-        </Link>}
       </CardContent>
     </Card>
   )

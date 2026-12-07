@@ -367,7 +367,9 @@ export function useChannelHealth24h() {
   return useQuery({
     queryKey: qk.statsChannels(1, 100),
     queryFn: () =>
-      apiFetch<{ data: ChannelStatRow[]; hourly_start?: number }>('/admin/stats/channels?days=1&limit=100'),
+      apiFetch<{ data: ChannelStatRow[]; hourly_start?: number }>('/admin/stats/channels?days=1&limit=100', {
+        headers: { 'X-Okapi-Prefer-Cached': '1' },
+      }),
     retry: false,
     staleTime: 60_000,
   })

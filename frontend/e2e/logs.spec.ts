@@ -1425,3 +1425,69 @@ test('新增高级筛选：URL和后端查询保留分组、客户端、日志�
   await openMoreFilters(page)
   await expect(page.getByLabel('分组', { exact: true })).toHaveValue('vip')
 })
+
+test('管理日志排版：客户端完整可见不截断，流式与非流式直出列表与详情', async ({ page }) => {
+  await prepare(page)
+  await page.setViewportSize({ width: 1600, height: 900 })
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  const rows = [
+    {
+      ...detailedLog,
+      id: 31,
+      request_id: 'req-stream-cc',
+      username: 'qiao1234',
+      model: 'claude-sonnet-4-6',
+      channel_name: 'co',
+      client_type: 'claude-code',
+      is_stream: true,
+      usage: { ...detailedLog.usage, prompt_tokens: 263_453, cached_tokens: 262_242, completion_tokens: 15_549, cache_write_tokens: 1_209 },
+      amount_micro: 316_447,
+      ttft_ms: 7_380,
+      latency_ms: 122_600,
+    },
+    {
+      ...detailedLog,
+      id: 32,
+      request_id: 'req-nonstream-zcode',
+      username: 'qiao1234',
+      model: 'claude-sonnet-4-6',
+      channel_name: 'co',
+      client_type: 'zcode',
+      is_stream: false,
+      usage: { ...detailedLog.usage, prompt_tokens: 142_847, cached_tokens: 0, completion_tokens: 197, cache_write_tokens: 125_669 },
+      amount_micro: 525_747,
+      ttft_ms: null,
+      latency_ms: 6_190,
+    },
+  ]
+  await page.route('**/admin/logs?*', (route) =>
+    route.request().isNavigationRequest() ? route.fallback() : route.fulfill({ json: { data: rows } }),
+  )
+  await page.goto('/admin/logs')
+  const tr = page.getByRole('table', { name: '日志', exact: true }).locator('tbody tr')
+  await expect(tr).toHaveCount(2)
+
+  // 客户端完整显示（不再裁成 cla...）
+  const firstClient = tr.nth(0).locator('[data-slot="log-client-badge"] > span')
+  await expect(firstClient).toHaveText('Claude Code')
+  expect(await firstClient.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+  const secondClient = tr.nth(1).locator('[data-slot="log-client-badge"] > span')
+  await expect(secondClient).toHaveText('ZCode')
+  expect(await secondClient.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+
+  // 流式 / 非流式标签直出
+  await expect(tr.nth(0).locator('[data-slot="log-stream-badge"]')).toHaveText('流式')
+  await expect(tr.nth(1).locator('[data-slot="log-stream-badge"]')).toHaveText('非流式')
+
+  // 行高维持 44px 紧凑节奏
+  for (const row of await tr.all()) {
+    expect(Math.abs((await row.boundingBox())!.height - 44)).toBeLessThanOrEqual(1)
+  }
+  await page.screenshot({ path: 'test-results/admin-logs-polished-1440.png', animations: 'disabled' })
+
+  // 详情抽屉同样展示客户端与响应方式
+  await tr.nth(0).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.locator('dt').filter({ hasText: /^客户端$/ }).locator('..').locator('dd')).toHaveText('Claude Code (claude-code)')
+  await expect(dialog.locator('dt').filter({ hasText: /^响应方式$/ }).locator('..').locator('dd')).toHaveText('流式')
+})

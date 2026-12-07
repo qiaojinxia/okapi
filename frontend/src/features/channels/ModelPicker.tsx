@@ -88,7 +88,7 @@ export function ModelPicker({
             onClick={() => onChange(value.filter((name) => !matchedNames.has(name)))}>{t('admin:clearMatchedModels')}</Button>
         </div>
       </div>
-      <div className="flex max-h-72 min-w-0 flex-col gap-4 overflow-y-auto overscroll-contain pr-1 [scrollbar-gutter:stable]">
+      <div className="flex max-h-72 min-w-0 flex-col gap-4 overflow-y-auto pr-1 [scrollbar-gutter:stable]">
         {ordered.length === 0 ? (
           <span className="px-2 py-4 text-center text-xs leading-5 text-muted-foreground">{t(models.isPending ? 'common:loading' : search.trim() ? 'common:noResults' : selectedOnly ? 'admin:pickSelectedEmpty' : 'admin:pickModelsEmpty')}</span>
         ) : (

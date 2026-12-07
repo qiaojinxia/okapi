@@ -142,37 +142,36 @@ function useNoticeTime() {
   }
 }
 
-/// 列表里的一封：收起时是信封——标题、时间和两行摘要，没看过的封口上有一枚火漆；点开是信纸，正文落在横格线上。
-/// 点开过才算看过（火漆与入口上的红点随之消失）。
+/// 列表里的一条公告：简洁中性卡片，未读带小红点，点开展开正文并标记已读。
 function NoticeItem({ notice, unread, onOpen }: { notice: Notice; unread: boolean; onOpen: () => void }) {
   const { t } = useTranslation()
   const time = useNoticeTime()
   const [open, setOpen] = useState(false)
   const Icon = open || !unread ? MailOpen : Mail
   return (
-    <article data-slot="notice-item" data-unread={unread || undefined} className="letter">
-      <button type="button" aria-expanded={open} className="flex w-full items-start gap-3 rounded-[inherit] p-3.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-[var(--letter-ink)]/40"
+    <article data-slot="notice-item" data-unread={unread || undefined} className="letter transition-colors hover:border-foreground/15">
+      <button type="button" aria-expanded={open} className="flex w-full items-start gap-3 rounded-[inherit] p-3.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-primary/35"
         onClick={() => {
           setOpen(!open)
           if (!open && unread) onOpen()
         }}>
-        <Icon aria-hidden className="letter-ink mt-0.5 h-4 w-4 shrink-0 opacity-80" />
+        <Icon aria-hidden className="letter-ink mt-0.5 h-4 w-4 shrink-0" />
         <span className="flex min-w-0 flex-1 flex-col gap-1">
           <span className="flex items-center gap-2">
-            <span className={cn('letter-title min-w-0 text-[15px] leading-6 [overflow-wrap:anywhere]', unread ? 'font-semibold' : 'font-medium')}>{notice.title || t('common:noticeUntitled')}</span>
+            <span className={cn('letter-title min-w-0 text-sm leading-5 [overflow-wrap:anywhere]', unread ? 'font-semibold text-foreground' : 'font-medium text-foreground/90')}>{notice.title || t('common:noticeUntitled')}</span>
             {unread && <span data-slot="notice-unread" role="img" aria-label={t('common:noticeUnread')} className="letter-seal" />}
           </span>
           <span className="letter-muted text-xs tabular-nums">{time(notice.updated_at)}</span>
           {!open && <span className="letter-muted line-clamp-2 text-xs leading-5 [overflow-wrap:anywhere]">{notice.body}</span>}
         </span>
-        <span className="flex shrink-0 items-start gap-2">
+        <span className="flex shrink-0 items-center gap-2 pt-0.5">
           <Stamp level={notice.level} />
-          <ChevronDown aria-hidden className={cn('letter-muted mt-0.5 h-4 w-4 transition-transform', open && 'rotate-180')} />
+          <ChevronDown aria-hidden className={cn('letter-muted h-4 w-4 transition-transform', open && 'rotate-180')} />
         </span>
       </button>
       {/* 正文保留换行：公告常是几条要点，一坨横排读不下去 */}
-      {open && <div className="letter-fold mx-3.5 pt-1 pb-3.5">
-        <p className="letter-lines pl-7 text-sm leading-7 whitespace-pre-line [overflow-wrap:anywhere]">{notice.body}</p>
+      {open && <div className="letter-fold mx-3.5 pt-3 pb-3.5">
+        <p className="letter-lines pl-7 text-sm leading-6 text-foreground/90 whitespace-pre-line [overflow-wrap:anywhere]">{notice.body}</p>
       </div>}
     </article>
   )
@@ -197,25 +196,24 @@ function NoticePopup({ pending, onRead }: { pending: Notice[]; onRead: (notice: 
   const title = notice.title || t('common:noticeUntitled')
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <button type="button" aria-label={t('common:close')} className="absolute inset-0 bg-black/45 backdrop-blur-[2px] animate-fade-in" onClick={close} />
-      {/* 一张信纸：信头（信箱图标、衬线标题、日期、印章）一道双线，正文在横格线上 */}
+      <button type="button" aria-label={t('common:close')} className="absolute inset-0 bg-black/40 backdrop-blur-[2px] animate-fade-in" onClick={close} />
       <div ref={panel} role="dialog" aria-modal="true" aria-label={title} data-slot="notice-popup"
-        className="letter relative z-10 flex max-h-[min(36rem,calc(100dvh-2rem))] w-full max-w-lg flex-col gap-4 px-6 pt-5 pb-5 animate-zoom-in">
+        className="letter relative z-10 flex max-h-[min(36rem,calc(100dvh-2rem))] w-full max-w-lg flex-col gap-4 px-5 pt-5 pb-4 shadow-popover animate-zoom-in">
         <div className="letter-rule flex items-start gap-3 pb-3">
-          <Mailbox aria-hidden className="letter-ink mt-1 h-5 w-5 shrink-0 opacity-75" />
+          <Mailbox aria-hidden className="letter-ink mt-0.5 h-4 w-4 shrink-0" />
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <h2 className="letter-title text-lg leading-7 font-semibold [overflow-wrap:anywhere]">{title}</h2>
+            <h2 className="letter-title text-base leading-6 font-semibold [overflow-wrap:anywhere]">{title}</h2>
             <p className="letter-muted text-xs tabular-nums">{time(notice.updated_at)}</p>
           </div>
-          <span className="mt-1.5"><Stamp level={notice.level} /></span>
-          <Button size="icon" variant="ghost" className="letter-muted -mt-1 -mr-3 h-10 w-10 shrink-0 hover:bg-[var(--letter-ink)]/10 focus-visible:ring-[var(--letter-ink)]/40" aria-label={t('common:close')} onClick={close}>
+          <span className="mt-0.5"><Stamp level={notice.level} /></span>
+          <Button size="icon" variant="ghost" className="letter-muted -mt-1 -mr-2 h-9 w-9 shrink-0 hover:bg-accent focus-visible:ring-primary/35" aria-label={t('common:close')} onClick={close}>
             <X className="h-4 w-4" />
           </Button>
         </div>
-        <p className="letter-lines min-h-0 overflow-y-auto overscroll-contain text-sm leading-7 whitespace-pre-line [overflow-wrap:anywhere]">{notice.body}</p>
+        <p className="letter-lines min-h-0 overflow-y-auto overscroll-contain text-sm leading-6 text-foreground/90 whitespace-pre-line [overflow-wrap:anywhere]">{notice.body}</p>
         <div className="flex flex-wrap items-center justify-end gap-3 pt-1">
           {pending.length > 1 && <span className="letter-muted mr-auto text-xs">{t('common:noticeMorePending', { count: pending.length - 1 })}</span>}
-          <Button data-primary variant="ghost" className="letter-button min-h-11 px-5 focus-visible:ring-[var(--letter-ink)]/40 focus-visible:ring-offset-[var(--letter)] sm:min-h-9" onClick={close}>{t('common:noticeGotIt')}</Button>
+          <Button data-primary variant="ghost" className="letter-button min-h-10 px-4 text-sm font-medium focus-visible:ring-primary/35 sm:min-h-9" onClick={close}>{t('common:noticeGotIt')}</Button>
         </div>
       </div>
     </div>,
@@ -223,16 +221,16 @@ function NoticePopup({ pending, onRead }: { pending: Notice[]; onRead: (notice: 
   )
 }
 
-/// 一条公告的展示（后台编辑时的预览用）：和用户看到的同一张信纸。
+/// 一条公告的展示（后台编辑时的预览用）：与用户侧一致的简洁中性卡片。
 export function NoticeMessage({ notice, className }: { notice: Pick<Notice, 'title' | 'body' | 'level'>; className?: string }) {
   return (
-    <div className={cn('letter flex min-w-0 flex-col gap-2 px-4 pt-3 pb-3.5', className)}>
-      <div className="letter-rule flex items-start gap-3 pb-2">
-        <Mailbox aria-hidden className="letter-ink mt-0.5 h-4 w-4 shrink-0 opacity-75" />
-        <span className="letter-title min-w-0 flex-1 text-[15px] leading-6 font-semibold [overflow-wrap:anywhere]">{notice.title}</span>
+    <div className={cn('letter flex min-w-0 flex-col gap-2.5 px-4 pt-3.5 pb-3.5', className)}>
+      <div className="letter-rule flex items-start gap-2.5 pb-2.5">
+        <Mailbox aria-hidden className="letter-ink mt-0.5 h-4 w-4 shrink-0" />
+        <span className="letter-title min-w-0 flex-1 text-sm leading-5 font-semibold [overflow-wrap:anywhere]">{notice.title}</span>
         <Stamp level={notice.level} />
       </div>
-      <p className="letter-lines text-sm leading-7 whitespace-pre-line [overflow-wrap:anywhere]">{notice.body}</p>
+      <p className="letter-lines text-sm leading-6 text-foreground/90 whitespace-pre-line [overflow-wrap:anywhere]">{notice.body}</p>
     </div>
   )
 }

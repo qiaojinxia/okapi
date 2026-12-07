@@ -43,7 +43,7 @@ export function TopupPage() {
   const { t, i18n } = useTranslation()
   const me = useMe()
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex min-w-0 max-w-5xl flex-col gap-5">
       <PageHeader
         title={t('portal:topupNav')}
         description={t('portal:topupDesc')}
@@ -55,7 +55,7 @@ export function TopupPage() {
           </Link>
         }
       />
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
         <RechargeCard />
         <RedeemCard />
       </div>
@@ -93,16 +93,16 @@ function RedeemCard() {
 
   return (
     <Card className="self-start">
-      <CardHeader>
+      <CardHeader className="border-b border-border/60 pb-4">
         <CardTitle className="flex items-center gap-2">
           <Ticket className="h-4 w-4 text-primary" />
           {t('portal:redeemTitle')}
         </CardTitle>
         <CardDescription>{t('portal:redeemHint')}</CardDescription>
       </CardHeader>
-      <CardContent className="flex flex-col gap-4 pt-3">
+      <CardContent className="flex flex-col gap-4 pt-5">
         <form
-          className="flex flex-col gap-3"
+          className="flex flex-col gap-3.5"
           onSubmit={(e) => {
             e.preventDefault()
             if (code.trim() !== '') redeem.mutate()
@@ -121,7 +121,7 @@ function RedeemCard() {
               }}
             />
           </Field>
-          <Button type="submit" variant="secondary" loading={redeem.isPending} disabled={code.trim().length === 0}>
+          <Button type="submit" variant={code.trim().length > 0 ? 'default' : 'outline'} className="self-start" loading={redeem.isPending} disabled={code.trim().length === 0}>
             {t('portal:redeemSubmit')}
           </Button>
         </form>
@@ -216,14 +216,14 @@ function RechargeCard() {
 
   return (
     <Card>
-      <CardHeader>
+      <CardHeader className="border-b border-border/60 pb-4">
         <CardTitle className="flex items-center gap-2">
           <CreditCard className="h-4 w-4 text-primary" />
           {t('portal:topupTitle')}
         </CardTitle>
         <CardDescription>{t('portal:topupHint', { min: MIN_TOPUP_USD })}</CardDescription>
       </CardHeader>
-      <CardContent className="flex flex-col gap-5 pt-3">
+      <CardContent className="flex flex-col gap-5 pt-5">
         <form
           className="flex flex-col gap-5"
           onSubmit={(e) => {
@@ -244,11 +244,11 @@ function RechargeCard() {
                     aria-pressed={on}
                     onClick={() => setUsd(String(v))}
                     className={cn(
-                      'flex h-12 items-center justify-center rounded-lg border text-sm font-semibold tabular-nums transition-colors outline-none',
+                      'flex h-11 items-center justify-center rounded-lg border text-sm font-semibold tabular-nums transition-colors outline-none',
                       'focus-visible:ring-2 focus-visible:ring-primary/40',
                       on
-                        ? 'border-primary bg-primary/8 text-primary'
-                        : 'border-border bg-card text-foreground hover:border-muted-foreground/40 hover:bg-accent/40',
+                        ? 'border-primary/65 bg-primary/[0.06] text-primary shadow-xs'
+                        : 'border-border bg-card text-foreground hover:border-muted-foreground/40 hover:bg-accent/45',
                     )}
                   >
                     ${v}
@@ -279,7 +279,8 @@ function RechargeCard() {
             </Field>
             <Field label={t('portal:topupGateway')}>
               <Segmented
-                className="h-9 w-full [&>button]:flex-1"
+                size="field"
+                className="w-full [&>button]:flex-1"
                 ariaLabel={t('portal:topupGateway')}
                 value={gateway}
                 onChange={setGateway}
@@ -293,7 +294,7 @@ function RechargeCard() {
 
           {error !== null && <Alert tone="destructive">{error}</Alert>}
 
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-muted/50 px-4 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/70 bg-muted/35 px-4 py-3.5">
             <div className="flex flex-col">
               <span className="text-xs text-muted-foreground">{t('portal:topupWillCredit')}</span>
               <span className="text-lg font-semibold tabular-nums">
