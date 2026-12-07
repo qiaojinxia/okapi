@@ -6,7 +6,7 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::HeaderMap;
 use okapi_api::permissions;
-use okapi_engine::state::AppState;
+use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use okapi_store::ChClient;
 use serde::Deserialize;
@@ -40,7 +40,7 @@ pub(super) async fn channel_key_status_counts(pg: &sqlx::PgPool) -> Result<Value
 /// 全部 PG 计数、不碰 CH——最小部署（无 CH）的落地页此前除了实时条什么数字
 /// 都没有。"多少用户、几把 key、几条渠道健康"是站长打开后台的第一眼。
 pub async fn inventory(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, AppError> {
     super::super::admin::guard(&state, &headers, permissions::BILLING_READ).await?;
@@ -157,7 +157,7 @@ pub struct EntityUsageQuery {
 /// id 取），比"点进去才看得到"少一次跳转；这里同法：前端把当页 id 一次带来，
 /// 单维 MV（mv_user_day / mv_apikey_day）按主键前缀点查，与请求量无关。
 pub async fn entity_usage(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Query(q): Query<EntityUsageQuery>,
 ) -> Result<Json<Value>, AppError> {

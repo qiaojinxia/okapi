@@ -7,13 +7,13 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::HeaderMap;
 use okapi_api::permissions;
-use okapi_engine::state::AppState;
+use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use okapi_kernel::extract::Path;
 use serde_json::{Value, json};
 
 pub async fn list_models(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Query(q): Query<PageQuery>,
 ) -> Result<Json<Value>, AppError> {
@@ -29,7 +29,7 @@ pub async fn list_models(
 }
 
 pub async fn list_groups(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Query(q): Query<PageQuery>,
 ) -> Result<Json<Value>, AppError> {
@@ -54,7 +54,7 @@ pub async fn list_groups(
 }
 
 pub async fn list_plans(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Query(q): Query<PageQuery>,
 ) -> Result<Json<Value>, AppError> {
@@ -64,7 +64,7 @@ pub async fn list_plans(
 }
 
 pub async fn list_redemptions(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Query(q): Query<PageQuery>,
 ) -> Result<Json<Value>, AppError> {
@@ -75,7 +75,7 @@ pub async fn list_redemptions(
 }
 
 pub async fn list_keys(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Query(q): Query<PageQuery>,
 ) -> Result<Json<Value>, AppError> {
@@ -87,7 +87,7 @@ pub async fn list_keys(
 
 /// 权限点清单（前端角色编辑器的选项来源，避免前端硬编码与后端漂移）。
 pub async fn list_permissions(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, AppError> {
     guard(&state, &headers, permissions::ROLE_MANAGE).await?;
@@ -96,7 +96,7 @@ pub async fn list_permissions(
 
 /// 渠道池列表：带渠道数与引用数，前端据此提示"被 N 个分组引用，先解绑"。
 pub async fn list_pools(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Query(q): Query<PageQuery>,
 ) -> Result<Json<Value>, AppError> {
@@ -123,7 +123,7 @@ pub async fn list_pools(
 /// 池详情：成员渠道（含覆盖）、能服务的模型并集、引用它的分组。
 /// 分组抽屉据此把"分组 → 池 → 渠道 → 模型"三跳在一处展示，不必跨三个页面拼。
 pub async fn pool_detail(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Path(code): Path<String>,
 ) -> Result<Json<Value>, AppError> {

@@ -9,7 +9,7 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::HeaderMap;
 use okapi_api::permissions;
-use okapi_engine::state::AppState;
+use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -40,7 +40,7 @@ fn catalog() -> Result<&'static okapi_pricing::catalog::Catalog, AppError> {
 
 /// GET /admin/pricing/catalog/lookup?model=gpt-4o：这个名字在目录里的建议；目录没有就是 `null`。
 pub async fn lookup(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Query(query): Query<LookupQuery>,
 ) -> Result<Json<Value>, AppError> {
@@ -58,7 +58,7 @@ pub async fn lookup(
 
 /// GET /admin/pricing/catalog/search?q=claude-opus&limit=20：按名字联想，每个 id 一条。
 pub async fn search(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Query(query): Query<SearchQuery>,
 ) -> Result<Json<Value>, AppError> {

@@ -52,6 +52,14 @@ impl std::ops::DerefMut for AppState {
     }
 }
 
+/// 接口隔离（ISP）：仅依赖 `CoreState` 的控制面处理器可直接提取 `State<CoreState>`，
+/// 无需暴露数据面路由缓存、上游连接池或流控状态。
+impl axum::extract::FromRef<AppState> for CoreState {
+    fn from_ref(state: &AppState) -> Self {
+        state.core.clone()
+    }
+}
+
 /// 上游客户端：共享 HTTP 连接池、各家协议客户端、签名与鉴权，以及订阅凭证刷新的单飞闸。
 #[derive(Clone)]
 pub struct Upstreams {

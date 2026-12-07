@@ -6,7 +6,7 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use okapi_engine::state::AppState;
+use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use okapi_kernel::extract::Json as ExtractJson;
 use okapi_kernel::extract::Path;
@@ -26,7 +26,7 @@ pub struct LoginReq {
 }
 
 pub async fn login(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     conn: MaybeConnectInfo,
     headers: HeaderMap,
     ExtractJson(req): ExtractJson<LoginReq>,
@@ -77,7 +77,7 @@ pub async fn login(
 /// 建一条 web 会话并按 `settings.web_session_limit` 裁剪该用户的旧会话（§11.37）。
 /// 登录与 OAuth 回调都经这里：上限只有一处生效点，刚建的这条永不被踢。
 pub(crate) async fn open_web_session(
-    state: &AppState,
+    state: &CoreState,
     user_id: i64,
     ip: Option<&str>,
     headers: &HeaderMap,
@@ -107,7 +107,7 @@ pub(super) const DEFAULT_WEB_SESSION_LIMIT: i64 = 10;
 
 /// `settings.web_session_limit`：未配置 = [`DEFAULT_WEB_SESSION_LIMIT`]，
 /// **显式配 0 仍是"不限"**——保留这个逃生口，但它得是站长主动选的。
-pub(crate) async fn web_session_limit(state: &AppState) -> i64 {
+pub(crate) async fn web_session_limit(state: &CoreState) -> i64 {
     state
         .setting_cached("web_session_limit")
         .await
@@ -141,7 +141,7 @@ pub(super) fn session_cookie_with_security(sid: &str, secure: bool) -> String {
 
 /// 密码 + TOTP 校验；`Err((审计原因, 对外错误))`。
 pub(super) async fn verify_login(
-    state: &AppState,
+    state: &CoreState,
     email: &str,
     req: &LoginReq,
 ) -> Result<identity::LoginUser, (&'static str, AppError)> {
@@ -187,7 +187,7 @@ pub(super) async fn verify_login(
     Ok(user)
 }
 
-pub async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Json<Value> {
+pub async fn logout(State(state): State<CoreState>, headers: HeaderMap) -> Json<Value> {
     if let Some(sid) = session_id(&headers) {
         let user_id = super::session_user(&state, &sid).await.ok();
         state.sched.web_session_del(&sid).await;
@@ -220,7 +220,7 @@ pub async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Json<V
 /// 吊销 web 会话是安全相关的写操作：留一条审计，记下是哪把 key 把哪个会话踢掉的
 /// （门户 API key 鉴权下，持 key 的一方就能做这件事，事后要能查到）。
 pub(super) async fn audit_session_revoke(
-    state: &AppState,
+    state: &CoreState,
     key: &okapi_store::auth::AuthedKey,
     action: &str,
     target: &str,
@@ -238,7 +238,7 @@ pub(super) async fn audit_session_revoke(
 
 /// GET /api/me/sessions：当前用户仍有效的 web 会话（门户 API key 鉴权）。
 pub async fn list_sessions(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, AppError> {
     let key = crate::console_auth::authenticate(&state, &headers).await?;
@@ -267,7 +267,7 @@ pub async fn list_sessions(
 
 /// DELETE /api/me/sessions/{sid}
 pub async fn revoke_session(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Path(sid): Path<String>,
 ) -> Result<Json<Value>, AppError> {
@@ -308,7 +308,7 @@ pub(super) fn session_fingerprint(sid: &str) -> String {
 
 /// DELETE /api/me/sessions：吊销该用户全部 web 会话。
 pub async fn revoke_all_sessions(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, AppError> {
     let key = crate::console_auth::authenticate(&state, &headers).await?;

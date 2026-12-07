@@ -10,7 +10,7 @@ use axum::extract::{ConnectInfo, MatchedPath, Request, State};
 use axum::http::{Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::Response;
-use okapi_engine::state::AppState;
+use okapi_kernel::state::CoreState;
 use okapi_store::admin::{AUDIT_UA_MAX_CHARS, AuditMeta, truncate_chars};
 use serde_json::json;
 use std::cell::RefCell;
@@ -117,7 +117,7 @@ fn extract_request_meta(request: &Request) -> (Option<IpAddr>, Option<String>, O
     (ip, user_agent, trace_id)
 }
 
-pub(super) async fn layer(State(state): State<AppState>, request: Request, next: Next) -> Response {
+pub(super) async fn layer(State(state): State<CoreState>, request: Request, next: Next) -> Response {
     let (ip, user_agent, trace_id) = extract_request_meta(&request);
     let route = request
         .extensions()

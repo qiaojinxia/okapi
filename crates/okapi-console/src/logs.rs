@@ -15,7 +15,7 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::HeaderMap;
 use okapi_api::permissions;
-use okapi_engine::state::AppState;
+use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -188,7 +188,7 @@ fn borrow(params: &[(String, String)]) -> Vec<(&str, &str)> {
 }
 
 async fn billing_states(
-    state: &AppState,
+    state: &CoreState,
     rows: &[Value],
 ) -> Result<HashMap<uuid::Uuid, (i64, i16)>, AppError> {
     let ids: Vec<uuid::Uuid> = rows
@@ -229,7 +229,7 @@ fn billing_status(row: &Value, states: &HashMap<uuid::Uuid, (i64, i16)>) -> Valu
 /// 只会造出"能看日志但不能看钱"的空档位——而这里没有一行是不含钱的
 /// （与 §11.6"统计不另立 stats.read"同一判据）。
 pub async fn search(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Query(q): Query<LogQuery>,
 ) -> Result<Json<Value>, AppError> {
@@ -428,7 +428,7 @@ impl Names {
 }
 
 /// 有界 PG 批量点查：当前页与已选 ID 一起解析，空结果也返回筛选名称。
-async fn resolve_names(state: &AppState, rows: &[Value], q: &LogQuery) -> Names {
+async fn resolve_names(state: &CoreState, rows: &[Value], q: &LogQuery) -> Names {
     let mut key_ids: Vec<i64> = rows
         .iter()
         .map(|r| ch_i64(r, "api_key_id"))
@@ -536,7 +536,7 @@ fn cache_hit(row: &Value, requests: i64, prompt: i64, cached: i64) -> Value {
 }
 
 pub async fn stat(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Query(q): Query<LogQuery>,
 ) -> Result<Json<Value>, AppError> {

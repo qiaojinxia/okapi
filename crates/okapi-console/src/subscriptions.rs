@@ -11,6 +11,7 @@ use axum::http::{HeaderMap, StatusCode};
 use okapi_api::{codes, permissions};
 use okapi_engine::state::AppState;
 use okapi_kernel::error::AppError;
+use okapi_kernel::state::CoreState;
 use okapi_kernel::extract::Path;
 use okapi_kernel::extract::{Json as ExtractJson, Query};
 use okapi_ledger::subscriptions::{self as flow, Receipt};
@@ -25,7 +26,7 @@ pub const SUBSCRIPTION_ACTIVE: &str = "subscription_active";
 
 /// 激活 / 续期（支付回调、兑换码核销、管理员发放共用）+ 鉴权缓存失效。
 pub async fn grant(
-    state: &AppState,
+    state: &CoreState,
     user_id: i64,
     plan: &SubPlan,
     source: &str,
@@ -36,7 +37,7 @@ pub async fn grant(
     Ok(receipt)
 }
 
-pub async fn receipt_view(state: &AppState, receipt: &Receipt) -> Result<Value, AppError> {
+pub async fn receipt_view(state: &CoreState, receipt: &Receipt) -> Result<Value, AppError> {
     let subscription = match &receipt.granted {
         Some(granted) if !receipt.pending => view(state, granted.subscription()).await?,
         Some(granted) => {
@@ -54,7 +55,7 @@ pub async fn receipt_view(state: &AppState, receipt: &Receipt) -> Result<Value, 
 
 /// 结束订阅（3 取消）+ 鉴权缓存失效。
 async fn cancel(
-    state: &AppState,
+    state: &CoreState,
     subscription_id: i64,
     actor: &str,
 ) -> Result<Option<Subscription>, AppError> {
@@ -66,7 +67,7 @@ async fn cancel(
 }
 
 /// 门户 / 管理端共用的订阅视图：PG 行 + Redis 池实时值。
-pub async fn view(state: &AppState, sub: &Subscription) -> Result<Value, AppError> {
+pub async fn view(state: &CoreState, sub: &Subscription) -> Result<Value, AppError> {
     let pending = sqlx::query_scalar!(
         r#"SELECT EXISTS(SELECT 1 FROM subscription_sync WHERE user_id=$1) AS "pending!""#,
         sub.user_id
@@ -149,7 +150,7 @@ pub struct SubscriptionQuery {
     pub pending_before: Option<i64>,
 }
 async fn current_and_history(
-    state: &AppState,
+    state: &CoreState,
     user_id: i64,
     before: Option<i64>,
 ) -> Result<Value, AppError> {
@@ -183,7 +184,7 @@ async fn current_and_history(
 
 /// GET /api/plans：启用中的订阅套餐（门户套餐页；需登录以免暴露商业配置）。
 pub async fn list_public(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, AppError> {
     authenticate(&state, &headers).await?;
@@ -195,7 +196,7 @@ pub async fn list_public(
 
 /// GET /api/me/subscription：当前订阅（无则 `subscription: null`）+ 最近历史。
 pub async fn mine(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Query(query): Query<SubscriptionQuery>,
 ) -> Result<Json<Value>, AppError> {
@@ -295,7 +296,7 @@ pub async fn checkout(
 
 /// GET /admin/users/{id}/subscription
 pub async fn admin_get(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Path(user_id): Path<i64>,
     Query(query): Query<SubscriptionQuery>,
@@ -313,7 +314,7 @@ pub struct AdminGrantReq {
 
 /// POST /admin/users/{id}/subscription：发放 / 续期（免费；走 `USER_BALANCE_ADJUST`——它就是在给钱）。
 pub async fn admin_grant(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Path(user_id): Path<i64>,
     ExtractJson(req): ExtractJson<AdminGrantReq>,
@@ -368,7 +369,7 @@ pub async fn admin_grant(
 
 /// DELETE /admin/users/{id}/subscription：立即结束（status 3）。无激活订阅 → 404。
 pub async fn admin_cancel(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Path(user_id): Path<i64>,
 ) -> Result<Json<Value>, AppError> {

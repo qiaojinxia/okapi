@@ -1,7 +1,7 @@
 //! 渠道管理：创建 / 列表 / 改 / 删、启停与池归属、key 调度参数、凭证轮换、用量。
 use super::super::query::{PageQuery, Query};
 use super::{
-    audit, ensure_azure_api_base, ensure_channel_owner, ensure_request_extensions, guard_scoped,
+    audit, ensure_channel_owner, ensure_provider_api_base, ensure_request_extensions, guard_scoped,
     validate_channel_settings,
 };
 use axum::Json;
@@ -193,7 +193,7 @@ pub async fn create_channel(
     let api_base =
         super::super::channel_creation::endpoint(&state, &req.provider, Some(&req.api_base))
             .await?;
-    ensure_azure_api_base(&req.provider, Some(api_base))?;
+    ensure_provider_api_base(&req.provider, Some(api_base))?;
     okapi_engine::credentials::validate_credential(&state.pg, &req.credential).await?;
     let prepared =
         super::super::channel_creation::prepare(&state, &req.provider, req.options, scope).await?;
@@ -670,15 +670,14 @@ pub async fn update_channel(
         }
     }
 
-    // 空地址已被上面的 SSRF 校验拦下（scheme 不合法）。要地址的三家（azure / bedrock / vertex）：
-    // 本次给了地址就按新协议校验形状；改协议但没给地址则回源看现有地址合不合新协议
-    if let Some(provider) = req
-        .provider
-        .as_deref()
-        .filter(|p| matches!(*p, "azure" | "bedrock" | "vertex"))
-    {
+    // 空地址已被上面的 SSRF 校验拦下（scheme 不合法）。强制要求地址的协议（由注册表
+    // `requires_api_base` 声明）：本次给了地址就按新协议校验形状；改协议但没给地址则回源看现有地址合不合新协议
+    if let Some(provider) = req.provider.as_deref().filter(|p| {
+        okapi_providers::registry::lookup(p)
+            .is_some_and(okapi_providers::registry::ProviderDescriptor::requires_api_base)
+    }) {
         if req.api_base.is_some() {
-            ensure_azure_api_base(provider, req.api_base.as_deref())?;
+            ensure_provider_api_base(provider, req.api_base.as_deref())?;
         } else {
             let current = sqlx::query_scalar!(
                 r#"SELECT api_base FROM channels WHERE id = $1 AND deleted_at IS NULL"#,
@@ -688,12 +687,12 @@ pub async fn update_channel(
             .await
             .map_err(okapi_store::StoreError::from)?
             .ok_or_else(|| AppError::new(StatusCode::NOT_FOUND, okapi_api::codes::NOT_FOUND))?;
-            ensure_azure_api_base(provider, current.as_deref())?;
+            ensure_provider_api_base(provider, current.as_deref())?;
         }
     } else if req.provider.is_none()
         && let Some(api_base) = req.api_base.as_deref()
     {
-        // 只改地址不改协议：vertex 渠道的新地址仍要满足形状（其它协议无形状约束）
+        // 只改地址不改协议：统一交由注册表按当前协议校验形状（无约束的协议直接放行）
         let provider = sqlx::query_scalar!(
             r#"SELECT provider FROM channels WHERE id = $1 AND deleted_at IS NULL"#,
             id
@@ -702,9 +701,7 @@ pub async fn update_channel(
         .await
         .map_err(okapi_store::StoreError::from)?
         .ok_or_else(|| AppError::new(StatusCode::NOT_FOUND, okapi_api::codes::NOT_FOUND))?;
-        if provider == "vertex" {
-            ensure_azure_api_base("vertex", Some(api_base))?;
-        }
+        ensure_provider_api_base(&provider, Some(api_base))?;
     }
     let model_mapping = req
         .model_mapping

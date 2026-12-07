@@ -8,8 +8,8 @@ use crate::console_auth::authenticate;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use okapi_api::{codes, permissions};
-use okapi_engine::state::AppState;
 use okapi_kernel::error::AppError;
+use okapi_kernel::state::CoreState;
 use okapi_store::AuthedKey;
 use okapi_store::auth::PermScope;
 use serde_json::Value;
@@ -47,7 +47,7 @@ pub use self::channel_probe::{
     DraftModelsReq, TestChannelReq, fetch_channel_models, fetch_draft_models, test_channel,
 };
 use self::channel_settings::ensure_request_extensions;
-pub(super) use self::channel_settings::{ensure_azure_api_base, validate_channel_settings};
+pub(super) use self::channel_settings::{ensure_provider_api_base, validate_channel_settings};
 pub use self::channels::{
     ChannelUsageQuery, CreateChannelReq, PatchChannelReq, PoolMemberReq, RotateCredentialReq,
     SetPinnedReq, SetPoolsReq, SetStatusReq, channel_providers, channel_usage, create_channel,
@@ -95,7 +95,7 @@ pub use self::users::{
 
 /// 权限点守卫（IMPLEMENTATION §6.2）：403 时 param 携带缺失的权限点，便于排障。
 pub(super) async fn guard(
-    state: &AppState,
+    state: &CoreState,
     headers: &HeaderMap,
     permission: &str,
 ) -> Result<Arc<AuthedKey>, AppError> {
@@ -119,7 +119,7 @@ pub(super) async fn guard(
 /// `/admin/` 下全是要登录的接口：先鉴权再交给处理器。请求体 / 查询串提取器跑在处理器体之前，
 /// 不先鉴权的话，匿名请求带坏请求体拿到的是 400 而不是 401。权限点仍由处理器里的 [`guard`] 查。
 pub(super) async fn authenticate_first(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     request: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> axum::response::Response {
@@ -134,7 +134,7 @@ pub(super) async fn authenticate_first(
 
 /// 带 own/all 范围的守卫（#6267）：Denied → 403；返回范围供 handler 做属主过滤。
 pub(super) async fn guard_scoped(
-    state: &AppState,
+    state: &CoreState,
     headers: &HeaderMap,
     base: &str,
 ) -> Result<(Arc<AuthedKey>, PermScope), AppError> {
@@ -156,7 +156,7 @@ pub(super) async fn guard_scoped(
 
 /// own 范围下的渠道属主校验。
 pub(super) async fn ensure_channel_owner(
-    state: &AppState,
+    state: &CoreState,
     channel_id: i64,
     actor: &AuthedKey,
     scope: PermScope,
@@ -183,7 +183,7 @@ pub(super) async fn ensure_channel_owner(
 
 /// 角色管理强制 super_admin：防止"默认全权 admin"给自己发角色形成提权链。
 pub(super) async fn guard_super_admin(
-    state: &AppState,
+    state: &CoreState,
     headers: &HeaderMap,
 ) -> Result<Arc<AuthedKey>, AppError> {
     let key = guard(state, headers, permissions::ROLE_MANAGE).await?;
@@ -203,7 +203,7 @@ pub(super) async fn guard_super_admin(
 }
 
 pub(super) async fn audit(
-    state: &AppState,
+    state: &CoreState,
     actor: &AuthedKey,
     action: &str,
     target: &str,

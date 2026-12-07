@@ -55,21 +55,22 @@ pub fn probe_request(
     model: Option<&str>,
     api_version: Option<&str>,
 ) -> Result<(axum::http::Method, String, bytes::Bytes), AppError> {
+    let kind = registry::lookup(provider).map(|adapter| adapter.kind);
     let Some(m) = model else {
-        let url = match provider {
-            "custom_pass" => base.to_owned(),
-            "azure" => azure_deployments_url(base),
+        let url = match kind {
+            Some(AdapterKind::CustomPass) => base.to_owned(),
+            Some(AdapterKind::Azure) => azure_deployments_url(base),
             _ => format!("{base}/models"),
         };
         return Ok((axum::http::Method::GET, url, bytes::Bytes::new()));
     };
-    let (url, payload) = match provider {
-        "anthropic" => (
+    let (url, payload) = match kind {
+        Some(AdapterKind::Anthropic) => (
             format!("{base}/messages"),
             json!({"model": m, "max_tokens": PROBE_MAX_TOKENS,
                    "messages": [{"role": "user", "content": "ping"}]}),
         ),
-        "gemini" => (
+        Some(AdapterKind::Gemini) => (
             format!(
                 "{base}/models/{}:generateContent",
                 okapi_providers::gemini::path_segment(m)
@@ -77,7 +78,7 @@ pub fn probe_request(
             json!({"contents": [{"parts": [{"text": "ping"}]}],
                    "generationConfig": {"maxOutputTokens": PROBE_MAX_TOKENS}}),
         ),
-        "azure" => (
+        Some(AdapterKind::Azure) => (
             okapi_providers::azure::deployment_url(
                 base,
                 m,
@@ -88,7 +89,7 @@ pub fn probe_request(
                    "messages": [{"role": "user", "content": "ping"}]}),
         ),
         // custom_pass 是任意路径透传，没有「一次最小补全」的通用形状
-        "custom_pass" => {
+        Some(AdapterKind::CustomPass) => {
             return Err(AppError::bad_request().with_param("model_probe_unsupported"));
         }
         _ => (
@@ -110,7 +111,7 @@ pub fn with_protocol_headers(
     provider: &str,
     mut headers: Vec<(String, String)>,
 ) -> Vec<(String, String)> {
-    if provider == "anthropic"
+    if registry::lookup(provider).is_some_and(|adapter| adapter.kind == AdapterKind::Anthropic)
         && !headers
             .iter()
             .any(|(name, _)| name.eq_ignore_ascii_case("anthropic-version"))

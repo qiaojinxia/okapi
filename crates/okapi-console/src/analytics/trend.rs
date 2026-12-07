@@ -10,7 +10,7 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::HeaderMap;
 use okapi_api::permissions;
-use okapi_engine::state::AppState;
+use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -20,7 +20,7 @@ use std::collections::HashMap;
 /// 单日 / 两日窗口按小时出桶（"今天几点开始烧钱"），更长按天。`total` 与
 /// `previous` 是同长度的两段，前端据此给每张 KPI 卡标环比箭头。
 pub async fn trend(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Query(mut q): Query<CubeQuery>,
 ) -> Result<Json<Value>, AppError> {
@@ -127,7 +127,7 @@ pub async fn trend(
 
 /// `fields=core` 的趋势：逐桶与总计只含核心指标，不查测量口径，也不查上一窗口。
 pub(super) async fn core_trend(
-    state: &AppState,
+    state: &CoreState,
     q: &CubeQuery,
     scope: &Scope,
     bucket_expr: &str,
@@ -229,7 +229,7 @@ pub(super) fn fold_stacked(rows: &[Value], limit: usize, rank: &str) -> (Vec<Str
 
 /// 堆叠序列的展示名：user / api_key / channel 从 PG 回填，其余键即名。
 pub(super) async fn stack_labels(
-    state: &AppState,
+    state: &CoreState,
     stack: &str,
     keys: &[String],
 ) -> Result<HashMap<String, String>, AppError> {

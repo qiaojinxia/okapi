@@ -468,7 +468,7 @@ async fn mcp_audit(state: &AppState, key: &AuthedKey, action: &str, target: &str
 /// 全链路健康检查（对标老仓库 make diagnose）。
 /// 全链路健康快照。MCP `diagnose` 工具与 HTTP `GET /admin/diagnose` 共用——
 /// AI 远程巡检与站长后台看到的必须是同一份事实。
-pub(super) async fn diagnose(state: &AppState) -> Result<Value, AppError> {
+pub(super) async fn diagnose(state: &okapi_kernel::state::CoreState) -> Result<Value, AppError> {
     let pg_ok = sqlx::query_scalar!(r#"SELECT 1 AS "one!""#)
         .fetch_one(&state.pg)
         .await

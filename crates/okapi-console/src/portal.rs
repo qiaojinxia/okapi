@@ -37,7 +37,7 @@ use crate::console_auth::authenticate;
 use axum::Json;
 use axum::extract::State;
 use axum::http::HeaderMap;
-use okapi_engine::state::AppState;
+use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -48,7 +48,7 @@ use serde_json::{Value, json};
 /// 一个只读运维角色看到十个改配置的按钮，每个都点不动，是很糟的体验。
 /// 语义与后端 `AuthedKey::has_permission` 一致：`["*"]` 表示全权。
 pub async fn me(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, AppError> {
     let key = authenticate(&state, &headers).await?;
@@ -218,7 +218,7 @@ fn default_limit() -> i64 {
 ///
 /// 存 `settings.site_notices`（一个列表，见 [`crate::notices`]），经 60s 进程缓存读取——
 /// 发布后本机立刻可见（写入时按键失效），其余副本一分钟内跟上。只透出已发布的条目和白名单字段。
-pub async fn notices(State(state): State<AppState>) -> Json<Value> {
+pub async fn notices(State(state): State<CoreState>) -> Json<Value> {
     let raw = state.setting_cached(crate::notices::SETTING).await;
     Json(json!({ "data": crate::notices::published(raw.as_ref().as_ref()) }))
 }

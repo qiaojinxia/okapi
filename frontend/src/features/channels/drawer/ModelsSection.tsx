@@ -10,6 +10,7 @@ import { isCloudManaged } from '@/features/channels/types'
 import { PoolMembership, PoolMembershipEditor } from '@/features/channels/PoolMembership'
 import type { ChannelForm } from './use-channel-form'
 import { ModelMappingEditor } from './ModelMappingEditor'
+import { providerFormSpec } from './provider-form-spec'
 
 /// 「模型与渠道池」：服务的模型（手填 / 从上游拉取）、模型映射与池成员关系。
 export function ModelsSection({ f, channel, poolsOpen, discover, onDone, onPoolsDirtyChange }: {
@@ -23,13 +24,14 @@ export function ModelsSection({ f, channel, poolsOpen, discover, onDone, onPools
   const { t } = useTranslation()
   const isEdit = channel !== undefined
   const { canManagePools, form, account, models, setModels, modelMapping, setModelMapping, newPools, setNewPools, oauth, canDiscover, unknownModels } = f
+  const modelsHintKey = providerFormSpec(form.provider).modelsHintKey
   return (
     <>
       <FieldGroup
         title={t('admin:groupModels')}
         hint={
-          form.provider === 'azure'
-            ? t('admin:azureModelsHint')
+          modelsHintKey
+            ? t(modelsHintKey)
             : isCloudManaged(form.provider, account.descriptor)
               ? t('admin:cloudModelsHint')
               : oauth

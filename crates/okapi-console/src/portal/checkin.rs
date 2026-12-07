@@ -8,7 +8,7 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use chrono::NaiveDate;
 use okapi_domain::Money;
-use okapi_engine::state::AppState;
+use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use okapi_kernel::policies::{CHECKIN_POLICY_SETTING, CheckinPolicy};
 use okapi_ledger::Pool;
@@ -16,7 +16,7 @@ use okapi_ledger::holds::UserGuard;
 use serde_json::{Value, json};
 use sqlx::Connection;
 
-async fn load_policy(state: &AppState) -> CheckinPolicy {
+async fn load_policy(state: &CoreState) -> CheckinPolicy {
     let raw = state.setting_cached(CHECKIN_POLICY_SETTING).await;
     raw.as_ref()
         .as_ref()
@@ -42,7 +42,7 @@ where
 
 /// GET /api/me/checkin：返回当前签到策略、今日是否已签、当前连签天数、累计统计与近期记录。
 pub async fn checkin_status(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, AppError> {
     let key = authenticate(&state, &headers).await?;
@@ -111,7 +111,7 @@ pub async fn checkin_status(
 
 /// POST /api/me/checkin：每日签到领余额（按站点时区自然日唯一，原子写 `user_checkins` + 钱包入账）。
 pub async fn checkin(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     conn: crate::auth_web::MaybeConnectInfo,
     headers: HeaderMap,
 ) -> Result<Json<Value>, AppError> {

@@ -5,7 +5,7 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use okapi_api::{codes, permissions};
-use okapi_engine::state::AppState;
+use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use okapi_kernel::extract::Json as ExtractJson;
 use okapi_kernel::extract::Path;
@@ -23,7 +23,7 @@ pub struct CreateRoleReq {
 }
 
 pub async fn create_role(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     ExtractJson(req): ExtractJson<CreateRoleReq>,
 ) -> Result<Json<Value>, AppError> {
@@ -87,7 +87,7 @@ pub struct AssignRoleReq {
 }
 
 pub async fn assign_role(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Path(user_id): Path<i64>,
     ExtractJson(req): ExtractJson<AssignRoleReq>,
@@ -145,7 +145,7 @@ pub async fn assign_role(
 
 /// GET /admin/roles：自定义管理角色列表，默认每页 20 条并返回总数。
 pub async fn list_roles(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Query(q): Query<PageQuery>,
 ) -> Result<Json<Value>, AppError> {

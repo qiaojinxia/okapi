@@ -7,8 +7,8 @@
 //! 登录与会话管理在 sessions，会话 key / TOTP / 自建 key 在 credentials。
 
 use axum::http::{HeaderMap, StatusCode};
-use okapi_engine::state::AppState;
 use okapi_kernel::error::AppError;
+use okapi_kernel::state::CoreState;
 use rand::RngExt;
 use rand::distr::Alphanumeric;
 use serde_json::Value;
@@ -62,7 +62,7 @@ where
 /// `settings.critical_rate_limits`（对象，键=scope，0=关闭），缺省见调用点。
 /// IP 取 CDN 头，缺省回退直连 socket；两者皆无（纯测试环境）放行。
 pub async fn critical_rate_guard(
-    state: &AppState,
+    state: &CoreState,
     headers: &HeaderMap,
     conn: Option<&std::net::SocketAddr>,
     scope: &str,
@@ -105,7 +105,7 @@ pub(crate) fn rand_token(len: usize) -> String {
 
 /// 会话鉴权：Cookie → Redis → user_id。
 pub(super) async fn require_session(
-    state: &AppState,
+    state: &CoreState,
     headers: &HeaderMap,
 ) -> Result<i64, AppError> {
     let sid = session_id(headers)
@@ -115,7 +115,7 @@ pub(super) async fn require_session(
 
 /// 会话 id → 用户。会话存储不可达是服务端故障：报 503，不伪装成 401——前端把 401 当成
 /// 「登录失效」直接踢回登录页，Redis 抖一下全站用户都被登出；数据面鉴权同样把两者分开。
-pub(super) async fn session_user(state: &AppState, sid: &str) -> Result<i64, AppError> {
+pub(super) async fn session_user(state: &CoreState, sid: &str) -> Result<i64, AppError> {
     session_outcome(state.sched.web_session_check(sid).await)
 }
 
@@ -134,7 +134,7 @@ fn session_outcome(checked: Result<Option<i64>, fred::error::Error>) -> Result<i
 }
 
 /// 邮件里的站点名：settings.site_name，缺省 "Okapi"。
-async fn site_name(state: &AppState) -> String {
+async fn site_name(state: &CoreState) -> String {
     state
         .setting_cached("site_name")
         .await
@@ -150,7 +150,7 @@ async fn site_name(state: &AppState) -> String {
 }
 
 /// Authentication links must use a configured canonical URL, never request headers.
-pub(crate) async fn site_base_url(state: &AppState) -> Result<String, AppError> {
+pub(crate) async fn site_base_url(state: &CoreState) -> Result<String, AppError> {
     let setting = state.setting_fresh("site_url").await?;
     let base = setting
         .as_ref()

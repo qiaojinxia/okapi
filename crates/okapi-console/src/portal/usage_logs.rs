@@ -5,7 +5,7 @@ use super::{LogWindow, LogsQuery};
 use crate::console_auth::authenticate;
 use crate::query::Query;
 use axum::{Json, extract::State, http::HeaderMap};
-use okapi_engine::state::AppState;
+use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use serde_json::{Value, json};
 use sqlx::{Postgres, QueryBuilder};
@@ -58,7 +58,7 @@ fn filtered(
 }
 
 pub async fn list(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Query(q): Query<LogsQuery>,
 ) -> Result<Json<Value>, AppError> {
@@ -146,7 +146,7 @@ pub async fn list(
 }
 
 pub async fn stat(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Query(q): Query<LogsQuery>,
 ) -> Result<Json<Value>, AppError> {
@@ -270,7 +270,7 @@ pub struct SeriesQuery {
 /// 口径：`requests` 是账本行数，`tokens` 是输入 + 输出，`amount_micro` 只计已结算（status=20，
 /// 退款行不计，同 `stat.amount_micro`），`errors` 与 `stat.errors` 同一判定。
 pub async fn series(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Query(q): Query<SeriesQuery>,
 ) -> Result<Json<Value>, AppError> {

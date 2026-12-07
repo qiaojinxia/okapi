@@ -1,7 +1,7 @@
 //! Actor-aware user management shared by HTTP and MCP.
 use axum::http::StatusCode;
 use okapi_api::codes;
-use okapi_engine::state::AppState;
+use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use okapi_store::{
     auth::AuthedKey,
@@ -9,7 +9,7 @@ use okapi_store::{
 };
 
 pub(super) async fn validate(
-    state: &AppState,
+    state: &CoreState,
     actor: &AuthedKey,
     target: i64,
     action: UserAction,
@@ -39,7 +39,7 @@ pub(super) async fn validate(
 }
 
 pub(super) async fn apply(
-    state: &AppState,
+    state: &CoreState,
     actor: &AuthedKey,
     target: i64,
     action: UserAction,

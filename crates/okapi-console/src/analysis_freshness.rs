@@ -1,10 +1,10 @@
 //! 展示真实消费水位与积压，查询时刻不充当数据更新时间。
 use chrono::{DateTime, Utc};
-use okapi_engine::state::AppState;
 use okapi_kernel::error::AppError;
+use okapi_kernel::state::CoreState;
 use serde_json::{Value, json};
 
-pub async fn read(state: &AppState) -> Result<Value, AppError> {
+pub async fn read(state: &CoreState) -> Result<Value, AppError> {
     let Some(ch) = &state.ch else {
         return Ok(Value::Null);
     };

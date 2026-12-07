@@ -225,6 +225,12 @@ impl ProviderDescriptor {
         (self.validate_api_base)(trimmed)
     }
 
+    /// 该适配器是否强制要求显式 `api_base`（无缺省官方端点）。
+    #[must_use]
+    pub fn requires_api_base(&self) -> bool {
+        !self.api_base_valid(None)
+    }
+
     #[must_use]
     pub const fn is_oauth(&self) -> bool {
         matches!(self.credential, CredentialKind::OAuth(_))
@@ -734,11 +740,21 @@ mod tests {
             assert_eq!(meta["auth_mode"], d.credential.as_str());
             assert_eq!(meta["needs_version_segment"], d.needs_version_segment);
             assert_eq!(meta["supports_balance"], d.supports_balance);
+            assert_eq!(d.requires_api_base(), !d.api_base_valid(None));
             assert_ne!(
                 meta["api_base_placeholder"].as_str().unwrap_or_default(),
                 ""
             );
         }
+        let image_batch_ids: Vec<&str> = BUILT_INS
+            .iter()
+            .filter(|d| d.serves(MediaSurface::ImageBatches))
+            .map(|d| d.id)
+            .collect();
+        assert_eq!(
+            image_batch_ids,
+            okapi_domain::provider_contract::IMAGE_BATCH_PROVIDERS
+        );
         assert!(!lookup("azure").unwrap().api_base_valid(None));
         assert!(lookup("azure").unwrap().api_base_valid(Some("https://r.openai.azure.com")));
         assert!(!lookup("bedrock").unwrap().api_base_valid(Some("   ")));

@@ -4,7 +4,7 @@ use super::{WindowQuery, ch_i64, ch_or_disabled, rate_bp, scaled_ratio};
 use axum::Json;
 use axum::extract::State;
 use axum::http::HeaderMap;
-use okapi_engine::state::AppState;
+use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -31,7 +31,7 @@ pub struct BreakdownQuery {
 /// 两者都是前缀扫描。user_id 一律取自鉴权主体，与 my_daily 同一越权防线。
 #[allow(clippy::too_many_lines)]
 pub async fn my_breakdown(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Query(q): Query<BreakdownQuery>,
 ) -> Result<Json<Value>, AppError> {
@@ -190,7 +190,7 @@ pub async fn my_breakdown(
 /// 对齐 new-api「我的用量按日统计」；只看自己——user_id 取自已鉴权主体而非
 /// 请求参数，从根上排除越权查他人用量。
 pub async fn my_daily(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Query(q): Query<WindowQuery>,
 ) -> Result<Json<Value>, AppError> {

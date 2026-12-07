@@ -111,8 +111,10 @@ async fn prepare(
     if pools.is_empty() {
         return Err(AppError::bad_request().with_param("channel_orphan"));
     }
-    // Codex 订阅只服务 Responses 入口；其余协议走 chat，由网关转换
-    let responses = provider == "codex";
+    // 强制原生 Responses 的协议（如 Codex 订阅）走 /v1/responses；其余协议走 chat，由网关转换
+    let responses = okapi_providers::registry::lookup(&provider).is_some_and(|adapter| {
+        adapter.native_responses == okapi_providers::registry::NativeResponses::Required
+    });
     let body = if responses {
         json!({"model": model, "stream": true, "store": false,
                "max_output_tokens": MAX_OUTPUT_TOKENS,

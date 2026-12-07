@@ -4,7 +4,7 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use okapi_api::codes;
-use okapi_engine::state::AppState;
+use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use serde_json::{Value, json};
 
@@ -22,7 +22,7 @@ pub(crate) struct SelectableGroup {
 }
 
 pub(crate) async fn selectable_groups(
-    state: &AppState,
+    state: &CoreState,
     user_id: i64,
 ) -> Result<Vec<SelectableGroup>, AppError> {
     let rows = okapi_store::admin::selectable_groups(&state.pg, user_id).await?;
@@ -52,7 +52,7 @@ pub(crate) async fn selectable_groups(
 /// 校验用户想给 key 选的分组是否在可选集合内；不在 → 403 `group_not_selectable`。
 /// 不是 404：组可能存在，只是他没资格选——两种事要分开说。
 pub(crate) async fn ensure_selectable(
-    state: &AppState,
+    state: &CoreState,
     user_id: i64,
     group_code: &str,
 ) -> Result<(), AppError> {
@@ -73,7 +73,7 @@ pub(crate) async fn ensure_selectable(
 /// GET /api/me/groups：我能选的分组 + 当前生效分组。
 /// 门户建 key / 改 key 的档位下拉据此渲染；空的 self_select 站点只会看到自己被分配的组。
 pub async fn groups(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, AppError> {
     let key = authenticate(&state, &headers).await?;
@@ -88,7 +88,7 @@ pub async fn groups(
 
 /// 惰性生成邀请码：8 位小写字母数字。只有唯一索引冲突才换码重试，且有次数上限——曾把一切
 /// PG 错误都当成冲突、无上限地重试（读回失败或账号已删也会一直转），库故障时在这里热循环打库。
-pub(super) async fn generate_aff_code(state: &AppState, user_id: i64) -> Result<String, AppError> {
+pub(super) async fn generate_aff_code(state: &CoreState, user_id: i64) -> Result<String, AppError> {
     const ATTEMPTS: usize = 8;
     for _ in 0..ATTEMPTS {
         let candidate: String = {
@@ -131,7 +131,7 @@ pub(super) async fn generate_aff_code(state: &AppState, user_id: i64) -> Result<
 
 /// GET /api/me/aff：邀请码（惰性生成）+ 邀请人数 + 累计返利（M4 aff）。
 pub async fn aff(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, AppError> {
     let key = authenticate(&state, &headers).await?;

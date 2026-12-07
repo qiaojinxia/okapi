@@ -7,7 +7,7 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use okapi_api::{codes, permissions};
-use okapi_engine::state::AppState;
+use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use okapi_kernel::extract::Path;
 use okapi_store::conversation_archive::{
@@ -57,7 +57,7 @@ fn parse_path_uuid(raw: &str) -> Result<Uuid, AppError> {
 }
 
 async fn enrich_admin_summaries(
-    state: &AppState,
+    state: &CoreState,
     rows: &[ArchiveSummary],
 ) -> Result<Vec<Value>, AppError> {
     let mut user_ids: Vec<i64> = rows.iter().map(|r| r.user_id).filter(|&id| id > 0).collect();
@@ -125,7 +125,7 @@ async fn enrich_admin_summaries(
 
 /// GET /admin/conversations：管理员检索全站对话存档列表（ClickHouse 与纯 PG 模式均可用）。
 pub async fn admin_list(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Query(q): Query<AdminArchiveQuery>,
 ) -> Result<Json<Value>, AppError> {
@@ -152,7 +152,7 @@ pub async fn admin_list(
 
 /// GET /admin/conversations/stats：当前存档后端、条数、时间跨度及生效策略。
 pub async fn admin_stats(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, AppError> {
     let _ = guard(&state, &headers, permissions::BILLING_READ).await?;
@@ -172,7 +172,7 @@ pub async fn admin_stats(
 
 /// POST /admin/conversations/cleanup：按当前 `retention_days` 立即清理过期对话存档。
 pub async fn admin_cleanup(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, AppError> {
     let actor = guard(&state, &headers, permissions::SETTINGS_WRITE).await?;
@@ -215,7 +215,7 @@ pub async fn admin_cleanup(
 
 /// GET /admin/logs/{request_id}/conversation：按请求 ID 读取完整对话存档。
 pub async fn admin_get(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Path(raw_id): Path<String>,
 ) -> Result<Json<Value>, AppError> {
@@ -230,7 +230,7 @@ pub async fn admin_get(
 
 /// DELETE /admin/conversations/{request_id}：删除指定单条对话存档（同时清理 PG 与 CH）。
 pub async fn admin_delete(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Path(raw_id): Path<String>,
 ) -> Result<Json<Value>, AppError> {
@@ -250,7 +250,7 @@ pub async fn admin_delete(
 
 /// GET /api/me/conversations/policy：门户查询是否允许查看本人对话存档。
 pub async fn portal_policy(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, AppError> {
     let _ = authenticate(&state, &headers).await?;
@@ -263,7 +263,7 @@ pub async fn portal_policy(
 
 /// GET /api/me/conversations：门户用户分页查询自己的对话存档（需 `allow_user_view = true`）。
 pub async fn portal_list(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Query(q): Query<PortalArchiveQuery>,
 ) -> Result<Json<Value>, AppError> {
@@ -299,7 +299,7 @@ pub async fn portal_list(
 
 /// GET /api/me/logs/{request_id}/conversation：门户用户读取自己某笔请求的对话存档。
 pub async fn portal_get(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Path(raw_id): Path<String>,
 ) -> Result<Json<Value>, AppError> {

@@ -14,7 +14,7 @@
 
 use crate::ch_access::{ch_or_disabled, ch_str};
 use chrono::Days;
-use okapi_engine::state::AppState;
+use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -111,7 +111,7 @@ pub struct CubeQuery {
 }
 
 async fn read_both_coverages(
-    state: &AppState,
+    state: &CoreState,
     current_predicate: &str,
     previous_predicate: &str,
     params: &[(&str, &str)],
@@ -149,7 +149,7 @@ impl CubeQuery {
         self.days.unwrap_or(7).clamp(1, 366)
     }
 
-    async fn prepare(&mut self, state: &AppState) -> Result<(), AppError> {
+    async fn prepare(&mut self, state: &CoreState) -> Result<(), AppError> {
         // 负数 id 在拼条件时会被跳过：界面上显示「已限定某用户」，数字却是全站的。0 是「未归属」，合法
         for (param, value) in [
             ("user_id", self.user_id),
@@ -257,7 +257,7 @@ impl CubeQuery {
     /// 上一窗口的汇总，只服务环比；调用方不展示环比（compare=false）时整条不查。
     async fn previous_totals(
         &self,
-        state: &AppState,
+        state: &CoreState,
         agg: &str,
         scope: &Scope,
     ) -> Result<std::sync::Arc<Vec<Value>>, AppError> {
@@ -462,7 +462,7 @@ struct Names {
 }
 
 async fn resolve_names(
-    state: &AppState,
+    state: &CoreState,
     users: &[i64],
     keys: &[i64],
     channels: &[i64],
@@ -523,7 +523,7 @@ async fn resolve_names(
 
 /// 过滤条件的名字回填：前端过滤芯片显示"用户 alice"而不是"用户 #42"。
 /// 实体已删时名字为 null（芯片退回显示 id），不 404——过滤仍然成立，历史数据还在。
-async fn describe_scope(state: &AppState, q: &CubeQuery) -> Result<Value, AppError> {
+async fn describe_scope(state: &CoreState, q: &CubeQuery) -> Result<Value, AppError> {
     let users: Vec<i64> = q.user_id.into_iter().collect();
     let keys: Vec<i64> = q.api_key_id.into_iter().collect();
     let channels: Vec<i64> = q.channel_id.into_iter().collect();

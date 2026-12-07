@@ -1,14 +1,14 @@
 //! 只读工具：余额 / 用量 / key / 价目、账单解释、平台 KPI、渠道健康、日志检索、对账与死信。
 
 use okapi_api::permissions;
-use okapi_engine::state::AppState;
+use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use okapi_store::auth::{AuthedKey, PermScope};
 use serde_json::{Value, json};
 
 // ---- 用户级工具 ----
 
-pub(super) async fn query_balance(state: &AppState, key: &AuthedKey) -> Result<Value, AppError> {
+pub(super) async fn query_balance(state: &CoreState, key: &AuthedKey) -> Result<Value, AppError> {
     let balance = state.ledger.balance(key.user_id).await?;
     Ok(json!({
         "user_id": key.user_id,
@@ -18,7 +18,7 @@ pub(super) async fn query_balance(state: &AppState, key: &AuthedKey) -> Result<V
 }
 
 pub(super) async fn query_usage(
-    state: &AppState,
+    state: &CoreState,
     key: &AuthedKey,
     args: &Value,
 ) -> Result<Value, AppError> {
@@ -51,7 +51,7 @@ pub(super) async fn query_usage(
     Ok(json!({"scope": scope, "days": days, "data": rows}))
 }
 
-pub(super) async fn list_my_keys(state: &AppState, key: &AuthedKey) -> Result<Value, AppError> {
+pub(super) async fn list_my_keys(state: &CoreState, key: &AuthedKey) -> Result<Value, AppError> {
     let rows = sqlx::query!(
         r#"SELECT id, name, key_prefix, status, used_micro FROM api_keys
            WHERE user_id = $1 AND deleted_at IS NULL ORDER BY id"#,
@@ -70,7 +70,7 @@ pub(super) async fn list_my_keys(state: &AppState, key: &AuthedKey) -> Result<Va
     Ok(json!({"data": data}))
 }
 
-pub(super) async fn list_models_pricing(state: &AppState) -> Result<Value, AppError> {
+pub(super) async fn list_models_pricing(state: &CoreState) -> Result<Value, AppError> {
     let rows = sqlx::query!(
         r#"SELECT m.model_name, p.pricing_mode,
                   p.model_ratio::text AS model_ratio,
@@ -96,7 +96,7 @@ pub(super) async fn list_models_pricing(state: &AppState) -> Result<Value, AppEr
 
 /// 账单解释：非管理员只能看自己的记录（own 语义）。
 pub(super) async fn explain_bill(
-    state: &AppState,
+    state: &CoreState,
     key: &AuthedKey,
     args: &Value,
 ) -> Result<Value, AppError> {
@@ -148,7 +148,7 @@ pub(super) async fn explain_bill(
 
 // ---- 管理查询工具 ----
 
-pub(super) async fn platform_kpi(state: &AppState) -> Result<Value, AppError> {
+pub(super) async fn platform_kpi(state: &CoreState) -> Result<Value, AppError> {
     let ch = state
         .ch
         .as_ref()
@@ -164,7 +164,7 @@ pub(super) async fn platform_kpi(state: &AppState) -> Result<Value, AppError> {
     Ok(json!({"today": rows.first().cloned().unwrap_or_else(|| json!({}))}))
 }
 
-pub(super) async fn channel_health(state: &AppState) -> Result<Value, AppError> {
+pub(super) async fn channel_health(state: &CoreState) -> Result<Value, AppError> {
     let channels = okapi_store::admin::list_channels(
         &state.pg,
         okapi_store::admin::ChannelFilter::default(),
@@ -192,7 +192,7 @@ pub(super) async fn channel_health(state: &AppState) -> Result<Value, AppError> 
 }
 
 /// 参数化维度模板（不暴露裸 SQL，继承 CH 查询护栏）。
-pub(super) async fn usage_stats(state: &AppState, args: &Value) -> Result<Value, AppError> {
+pub(super) async fn usage_stats(state: &CoreState, args: &Value) -> Result<Value, AppError> {
     let ch = state
         .ch
         .as_ref()
@@ -235,7 +235,7 @@ pub(super) type LogRow = (
     chrono::DateTime<chrono::Utc>,
 );
 
-pub(super) async fn search_logs(state: &AppState, args: &Value) -> Result<Value, AppError> {
+pub(super) async fn search_logs(state: &CoreState, args: &Value) -> Result<Value, AppError> {
     let limit = args
         .get("limit")
         .and_then(Value::as_i64)
@@ -290,7 +290,7 @@ pub(super) async fn search_logs(state: &AppState, args: &Value) -> Result<Value,
 }
 
 pub(super) async fn reconciliation_status(
-    state: &AppState,
+    state: &CoreState,
     args: &Value,
 ) -> Result<Value, AppError> {
     let limit = args
@@ -315,7 +315,7 @@ pub(super) async fn reconciliation_status(
     Ok(json!({"drift_count": data.len(), "drifts": data}))
 }
 
-pub(super) async fn dlq_list(state: &AppState, args: &Value) -> Result<Value, AppError> {
+pub(super) async fn dlq_list(state: &CoreState, args: &Value) -> Result<Value, AppError> {
     let limit = args
         .get("limit")
         .and_then(Value::as_i64)

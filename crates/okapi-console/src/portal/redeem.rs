@@ -3,7 +3,7 @@ use crate::console_auth::authenticate;
 use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
-use okapi_engine::state::AppState;
+use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use okapi_kernel::extract::Json as ExtractJson;
 use serde::Deserialize;
@@ -17,7 +17,7 @@ pub struct RedeemReq {
 
 /// POST /api/me/redeem：兑换码核销（行级原子，一次性；credit 事件 actor=system:redeem）。
 pub async fn redeem(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     conn: crate::auth_web::MaybeConnectInfo,
     headers: HeaderMap,
     ExtractJson(req): ExtractJson<RedeemReq>,
@@ -106,7 +106,7 @@ pub async fn redeem(
 }
 
 async fn audit_redemption_claim(
-    state: &AppState,
+    state: &CoreState,
     key: &okapi_store::auth::AuthedKey,
     claimed: &okapi_store::admin::ClaimedRedemption,
     kind: &str,
@@ -138,7 +138,7 @@ pub(super) enum Accepted {
 
 /// 锁用户、翻转兑换码并在同一事务里入账，一直到提交。返回 Err 时兑换码没有被用掉。
 pub(super) async fn accept_redemption(
-    state: &AppState,
+    state: &CoreState,
     user_id: i64,
     code: &str,
 ) -> Result<

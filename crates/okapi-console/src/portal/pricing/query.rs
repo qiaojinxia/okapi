@@ -329,7 +329,7 @@ struct StatisticsPage {
 
 /// Counts/facets only: never expand model records or their channel routes.
 pub async fn public_statistics(
-    axum::extract::State(state): axum::extract::State<super::AppState>,
+    axum::extract::State(state): axum::extract::State<super::CoreState>,
     super::Query(query): super::Query<CatalogQuery>,
     headers: axum::http::HeaderMap,
     method: axum::http::Method,

@@ -10,7 +10,7 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::HeaderMap;
 use okapi_api::permissions;
-use okapi_engine::state::AppState;
+use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -112,7 +112,7 @@ impl FlowGraph {
 /// Flow identities include lifecycle/context so absent names never masquerade as readable labels.
 /// Read only display names and safe key prefixes; credentials never enter this response.
 pub(super) async fn flow_identities(
-    state: &AppState,
+    state: &CoreState,
     users: &[i64],
     keys: &[i64],
     channels: &[i64],
@@ -162,7 +162,7 @@ pub(super) async fn flow_identities(
 /// Top N 节点、其余折进"其他"。`coverage_bp` 标注所取组合覆盖了窗口内多大比例的
 /// 度量——组合数超过上限时图是"头部的流向"而非全量，得让人知道。
 pub async fn flow(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Query(mut q): Query<CubeQuery>,
 ) -> Result<Json<Value>, AppError> {

@@ -20,6 +20,7 @@ import { Tabs } from '@/components/ui/tabs'
 import { cn } from '@/lib/utils'
 import type { ChannelForm } from './use-channel-form'
 import { CredentialStatus } from './key-panels'
+import { providerFormSpec } from './provider-form-spec'
 
 export const PROVIDER_LABELS: Record<string, string> = {
   anthropic_max: 'admin:providerClaudeSubscription',
@@ -47,6 +48,8 @@ export function ConnectionSection({
   const isEdit = channel !== undefined
   const { form, setForm, account, authorization, accountReady, models, credential, setCredential, oauthInput, setOauthInput, rotationKeyId, setRotationKeyId, settings, setSettings, controlValid, concurrencyValid, newEgress, setNewEgress, oauth, importToken, defaultBase, endpointRequired } = f
   const providerIds = account.data?.data.length ? account.data.data.map((item) => item.id) : [...PROVIDERS]
+  const formSpec = providerFormSpec(form.provider)
+  const extraSetting = formSpec.extraSetting
   const providerLabel = (p: string) => (PROVIDER_LABELS[p] ? t(PROVIDER_LABELS[p]!) : p)
   const selectProvider = (v: string) => {
     setForm((prev) => ({ ...prev, provider: v }))
@@ -62,9 +65,7 @@ export function ConnectionSection({
       <p role="note" className="text-xs text-warning">{t('admin:apiBaseVersionHint', { example: apiBasePlaceholder(form.provider, account.descriptor) })}</p>
     )}
     {/^http:\/\//i.test(form.api_base.trim()) && <p role="note" className="text-xs text-warning">{t('admin:apiBaseHttpWarning')}</p>}
-    {form.provider === 'azure' && <p className="text-xs text-muted-foreground">{t('admin:azureApiBaseHint')}</p>}
-    {form.provider === 'bedrock' && <p className="text-xs text-muted-foreground">{t('admin:bedrockApiBaseHint')}</p>}
-    {form.provider === 'vertex' && <p className="text-xs text-muted-foreground">{t('admin:vertexApiBaseHint')}</p>}
+    {formSpec.apiBaseHintKey && <p className="text-xs text-muted-foreground">{t(formSpec.apiBaseHintKey)}</p>}
   </div>
   return (
     <>
@@ -128,55 +129,38 @@ export function ConnectionSection({
           {endpointRequired && <div className="sm:col-span-2">{baseField}</div>}
         </div>
       </FieldGroup>
-      {(!endpointRequired || form.provider === 'bedrock' || form.provider === 'azure') && (
+      {(!endpointRequired || extraSetting !== undefined) && (
         <OptionalSection key={form.provider} id="channel-connection-options" title={t('admin:channelConnectionOptions')}
           summary={t(!endpointRequired && form.api_base.trim() !== '' && form.api_base.replace(/\/$/, '') !== defaultBase?.replace(/\/$/, '')
-            || form.provider === 'bedrock' && settings.aws_region || form.provider === 'azure' && settings.api_version
+            || (extraSetting !== undefined && Boolean(settings[extraSetting.key]))
             ? 'admin:channelOptionsCustomized' : endpointRequired ? 'admin:channelOptionsDefault' : 'admin:channelConnectionDefault')}
           hint={t('admin:channelConnectionOptionsHint')}>
           {!endpointRequired && baseField}
-          {form.provider === 'codex' && <p role="note" className="text-xs leading-5 text-muted-foreground">{t('admin:codexEndpointHint')}</p>}
-          {form.provider === 'bedrock' && (
+          {formSpec.endpointNoteKey && <p role="note" className="text-xs leading-5 text-muted-foreground">{t(formSpec.endpointNoteKey)}</p>}
+          {extraSetting && (
             <div className="col-span-2">
               <Field
-                label={t('admin:bedrockRegion')}
-                htmlFor="d-aws-region"
-                hint={t('admin:bedrockRegionHint')}
+                label={t(extraSetting.labelKey)}
+                htmlFor={extraSetting.id}
+                hint={t(extraSetting.hintKey)}
               >
                 <Input
-                  id="d-aws-region"
+                  id={extraSetting.id}
                   className="w-56"
-                  value={settings.aws_region ?? ''}
-                  placeholder="us-east-1"
+                  value={settings[extraSetting.key] ?? ''}
+                  placeholder={extraSetting.placeholder}
                   onChange={(e) => {
                     const v = e.target.value.trim()
-                    // 空 = 从 api_base 主机名解析：删键而不是存空串
-                    setSettings(({ aws_region: _drop, ...s }) =>
-                      v === '' ? s : { ...s, aws_region: v },
-                    )
-                  }}
-                />
-              </Field>
-            </div>
-          )}
-          {form.provider === 'azure' && (
-            <div className="col-span-2">
-              <Field
-                label={t('admin:azureApiVersion')}
-                htmlFor="d-api-version"
-                hint={t('admin:azureApiVersionHint')}
-              >
-                <Input
-                  id="d-api-version"
-                  className="w-56"
-                  value={settings.api_version ?? ''}
-                  placeholder="2024-10-21"
-                  onChange={(e) => {
-                    const v = e.target.value.trim()
-                    // 空 = 跟随后端缺省：把键删掉，而不是存一个空串让后端去猜
-                    setSettings(({ api_version: _drop, ...s }) =>
-                      v === '' ? s : { ...s, api_version: v },
-                    )
+                    // 空 = 跟随后端缺省/主机解析：把键删掉，而不是存一个空串
+                    setSettings((s) => {
+                      const next = { ...s }
+                      if (v === '') {
+                        delete next[extraSetting.key]
+                      } else {
+                        next[extraSetting.key] = v
+                      }
+                      return next
+                    })
                   }}
                 />
               </Field>
@@ -240,21 +224,11 @@ export function ConnectionSection({
               type={importToken ? 'password' : 'text'}
               autoComplete="off"
               value={credential}
-              placeholder={
-                importToken ? 'sk-ant-oat01-…'
-                : form.provider === 'bedrock'
-                  ? 'AKIA…:SECRET[:SESSION_TOKEN]'
-                  : form.provider === 'vertex'
-                    ? '{"type":"service_account",…}'
-                    : 'sk-...'
-              }
+              placeholder={importToken ? 'sk-ant-oat01-…' : formSpec.credentialPlaceholder}
               onChange={(e) => setCredential(e.target.value)}
             />
-            {form.provider === 'bedrock' && (
-              <p className="text-xs text-muted-foreground">{t('admin:bedrockCredentialHint')}</p>
-            )}
-            {form.provider === 'vertex' && (
-              <p className="text-xs text-muted-foreground">{t('admin:vertexCredentialHint')}</p>
+            {formSpec.credentialHintKey && (
+              <p className="text-xs text-muted-foreground">{t(formSpec.credentialHintKey)}</p>
             )}
           </div>
           {isEdit && (

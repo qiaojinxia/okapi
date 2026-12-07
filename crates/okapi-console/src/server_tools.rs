@@ -7,7 +7,7 @@ use axum::{
     http::{HeaderMap, StatusCode},
 };
 use okapi_api::{codes, permissions};
-use okapi_engine::state::AppState;
+use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use okapi_store::ch::server_tools::{
     self, Breakdown, Filters, Granularity, ModelSource, StatisticsQuery,
@@ -76,7 +76,7 @@ fn validate(q: &ToolQuery) -> Result<(), AppError> {
     Ok(())
 }
 
-async fn response(state: &AppState, q: ToolQuery) -> Result<Json<Value>, AppError> {
+async fn response(state: &CoreState, q: ToolQuery) -> Result<Json<Value>, AppError> {
     validate(&q)?;
     let ch = state
         .ch
@@ -123,7 +123,7 @@ async fn response(state: &AppState, q: ToolQuery) -> Result<Json<Value>, AppErro
 }
 
 pub async fn admin(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Query(q): Query<ToolQuery>,
 ) -> Result<Json<Value>, AppError> {
@@ -135,7 +135,7 @@ pub async fn admin(
 }
 
 pub async fn mine(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Query(mut q): Query<ToolQuery>,
 ) -> Result<Json<Value>, AppError> {

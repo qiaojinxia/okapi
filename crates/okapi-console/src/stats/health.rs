@@ -5,7 +5,7 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::HeaderMap;
 use okapi_api::permissions;
-use okapi_engine::state::AppState;
+use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -16,7 +16,7 @@ use std::collections::HashMap;
 /// 这里回答"坏在哪"——按错误码聚合并带上出问题最多的渠道，
 /// 使"降级 / 加容量 / 换供应商"成为可判断的下一步而不是猜。
 pub async fn errors(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Query(q): Query<WindowQuery>,
 ) -> Result<Json<Value>, AppError> {
@@ -87,7 +87,7 @@ pub async fn errors(
 /// prompt cache 透传的重要性（编码智能体的账单大头是缓存命中）。
 /// `users` 是去重用户数：请求数说"谁在刷"，用户数说"谁在用"。
 pub async fn clients(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Query(q): Query<WindowQuery>,
 ) -> Result<Json<Value>, AppError> {
@@ -147,7 +147,7 @@ pub async fn clients(
 /// 反而看不到；落地页"需要注意"面板据此报组件不可达与积压。
 /// 权限沿用 billing.read：其中的 DLQ/outbox 都是账务链路状态。
 pub async fn diagnose(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, AppError> {
     super::super::admin::guard(&state, &headers, permissions::BILLING_READ).await?;

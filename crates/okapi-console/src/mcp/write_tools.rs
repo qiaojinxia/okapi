@@ -30,7 +30,7 @@ pub(super) async fn channel_create(
         args.get("api_base").and_then(Value::as_str),
     )
     .await?;
-    super::super::admin::ensure_azure_api_base(provider, Some(api_base))?;
+    super::super::admin::ensure_provider_api_base(provider, Some(api_base))?;
     let credential = args
         .get("credential")
         .and_then(Value::as_str)

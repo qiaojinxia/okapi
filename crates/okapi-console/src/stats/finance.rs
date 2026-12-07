@@ -5,7 +5,7 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::HeaderMap;
 use okapi_api::permissions;
-use okapi_engine::state::AppState;
+use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -14,7 +14,7 @@ use std::collections::HashMap;
 /// 控制面无出口）。价格分组是站长的商业分层（free / default / vip），
 /// "哪个分组在贡献收入、哪个分组错误率高"是运营决策的直接输入。
 pub async fn groups(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Query(q): Query<WindowQuery>,
 ) -> Result<Json<Value>, AppError> {
@@ -104,7 +104,7 @@ pub async fn groups(
 /// 数据源 billing_events（PG）：入账事件低频（对齐 §3.5"充值/管理落 PG"），
 /// 聚合无需 CH——最小部署（无 CH）也能看到资金面，这是刻意保留的性质。
 pub async fn cashflow(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Query(q): Query<WindowQuery>,
 ) -> Result<Json<Value>, AppError> {
@@ -160,7 +160,7 @@ pub async fn cashflow(
 }
 
 pub async fn margin(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Query(q): Query<WindowQuery>,
 ) -> Result<Json<Value>, AppError> {

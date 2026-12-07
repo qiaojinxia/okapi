@@ -12,7 +12,7 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::HeaderMap;
 use okapi_api::permissions;
-use okapi_engine::state::AppState;
+use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use okapi_kernel::extract::Json as ExtractJson;
 use serde::Deserialize;
@@ -33,7 +33,7 @@ pub struct DlqQuery {
 /// GET /admin/dlq：死信列表，带 payload 摘要（这是哪笔账：请求 ID / 用户 / 模型 / 金额）。
 /// 只看 id 与错误串没法判断"能不能重投"——看到是哪个用户哪个模型的账才敢下手。
 pub async fn list(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Query(q): Query<DlqQuery>,
 ) -> Result<Json<Value>, AppError> {
@@ -95,7 +95,7 @@ pub struct IdsReq {
 
 /// POST /admin/dlq/requeue：payload 重入 outbox 并删除 DLQ 行（与 MCP 同一函数）。
 pub async fn requeue_handler(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     ExtractJson(req): ExtractJson<IdsReq>,
 ) -> Result<Json<Value>, AppError> {
@@ -120,7 +120,7 @@ pub async fn requeue_handler(
 
 /// POST /admin/dlq/discard：标记已处理；冻结批次必须整体处理。
 pub async fn discard_handler(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     ExtractJson(req): ExtractJson<IdsReq>,
 ) -> Result<Json<Value>, AppError> {

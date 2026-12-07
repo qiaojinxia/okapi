@@ -1,5 +1,5 @@
 //! Public catalog with bounded, independent model/group/vendor pages.
-use super::{AppError, AppState};
+use super::{AppError, CoreState};
 use crate::query::Query;
 use axum::{
     Json,
@@ -174,7 +174,7 @@ async fn routes(
 
 /// Both public entry points default to bounded pages; paged=false is not an unbounded export.
 pub async fn public_pricing(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     Query(query): Query<CatalogQuery>,
     headers: HeaderMap,
     method: Method,
@@ -190,7 +190,7 @@ pub async fn public_pricing(
 
 /// Public configured availability, with server-side filters and default 20/max 100 models.
 pub async fn public_models(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     Query(query): Query<CatalogQuery>,
     headers: HeaderMap,
     method: Method,
@@ -206,7 +206,7 @@ pub async fn public_models(
 
 // Match the portal's API-key identity. No credentials means public tiers only;
 // invalid credentials must never silently downgrade to an anonymous response.
-async fn viewer(state: &AppState, headers: &HeaderMap) -> Result<Option<i64>, AppError> {
+async fn viewer(state: &CoreState, headers: &HeaderMap) -> Result<Option<i64>, AppError> {
     if [
         header::AUTHORIZATION.as_str(),
         "x-api-key",
@@ -231,7 +231,7 @@ fn private_response(response: &mut Response) {
 }
 
 async fn snapshot(
-    state: &AppState,
+    state: &CoreState,
 ) -> Result<sqlx::Transaction<'static, sqlx::Postgres>, AppError> {
     let mut tx = state
         .pg
@@ -255,7 +255,7 @@ fn empty_response() -> Response {
 }
 
 async fn fetch(
-    state: &AppState,
+    state: &CoreState,
     mut selection: Selection,
     user_id: Option<i64>,
     method: Method,

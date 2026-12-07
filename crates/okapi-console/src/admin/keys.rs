@@ -4,7 +4,7 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use okapi_api::{codes, permissions};
-use okapi_engine::state::AppState;
+use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use okapi_kernel::extract::Json as ExtractJson;
 use okapi_kernel::extract::Path;
@@ -64,7 +64,7 @@ pub(super) fn ensure_positive(field: &str, value: Option<Option<i64>>) -> Result
 
 /// PATCH /admin/keys/{id}：管理面改任意用户 key 的全部可写字段（含限额与分组覆盖）。
 pub async fn patch_api_key(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Path(id): Path<i64>,
     ExtractJson(req): ExtractJson<AdminPatchKeyReq>,
@@ -166,7 +166,7 @@ pub async fn patch_api_key(
 
 /// DELETE /admin/keys/{id}：管理面吊销任意 key。
 pub async fn delete_api_key(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Path(id): Path<i64>,
 ) -> Result<Json<Value>, AppError> {

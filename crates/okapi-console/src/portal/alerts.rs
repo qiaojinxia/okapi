@@ -4,7 +4,7 @@ use crate::console_auth::authenticate;
 use axum::Json;
 use axum::extract::State;
 use axum::http::HeaderMap;
-use okapi_engine::state::AppState;
+use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use okapi_kernel::extract::Json as ExtractJson;
 use serde::Deserialize;
@@ -25,7 +25,7 @@ struct AlertPrefRow {
     updated_at: chrono::DateTime<chrono::Utc>,
 }
 
-async fn owner_session(state: &AppState, headers: &HeaderMap) -> Result<i64, AppError> {
+async fn owner_session(state: &CoreState, headers: &HeaderMap) -> Result<i64, AppError> {
     let key = authenticate(state, headers).await?;
     let user_id = super::super::auth_web::require_session(state, headers).await?;
     if user_id != key.actor_user_id() {
@@ -59,7 +59,7 @@ fn serialize_pref(row: Option<AlertPrefRow>) -> Value {
 
 /// GET /api/me/alerts：读取当前用户的告警偏好（密钥不回显明文）。
 pub async fn get_alerts(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, AppError> {
     let user_id = owner_session(&state, &headers).await?;
@@ -113,7 +113,7 @@ fn normalize_secret(raw: Option<Option<String>>) -> Result<(bool, Option<String>
 
 /// PUT /api/me/alerts：保存个人告警偏好；Webhook 走全站 SSRF 策略校验，邮箱开关要求已绑定邮箱。
 pub async fn put_alerts(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     ExtractJson(req): ExtractJson<PutAlertsReq>,
 ) -> Result<Json<Value>, AppError> {

@@ -287,7 +287,7 @@ pub(super) fn status_code_mapping_ok(value: &Value) -> bool {
 
 /// 渠道地址合法性校验，规则由 `okapi_providers::registry` 统一持有
 /// （无缺省地址的云厂商 / Azure 必填；Vertex 还要求 `/projects/{p}/locations/{l}`）。
-pub(crate) fn ensure_azure_api_base(
+pub(crate) fn ensure_provider_api_base(
     provider: &str,
     api_base: Option<&str>,
 ) -> Result<(), AppError> {

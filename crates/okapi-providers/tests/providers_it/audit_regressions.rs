@@ -339,6 +339,12 @@ async fn new_inference_transport_requires_only_a_registration() {
     };
     struct Fixture;
     impl Transport for Fixture {
+        fn capabilities(&self) -> inference::Capabilities {
+            inference::Capabilities {
+                surfaces: &[inference::Surface::Chat],
+                requires_api_base: false,
+            }
+        }
         fn infer<'a>(
             &'a self,
             request: Request<'a>,

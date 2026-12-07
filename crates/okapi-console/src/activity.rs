@@ -6,7 +6,7 @@ use axum::{
     http::{HeaderMap, StatusCode},
 };
 use okapi_api::codes;
-use okapi_engine::state::AppState;
+use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -73,7 +73,7 @@ fn normalize_row(row: &Value) -> Value {
 /// GET /api/me/stats/activity?year=2026&scope=key|user
 /// 沿用门户默认 Key 口径；只从已认证身份取 user_id/key_id。
 pub async fn my_activity(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Query(q): Query<ActivityQuery>,
 ) -> Result<Json<Value>, AppError> {

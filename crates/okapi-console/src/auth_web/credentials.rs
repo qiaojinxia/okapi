@@ -7,7 +7,7 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use okapi_engine::state::AppState;
+use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use okapi_kernel::extract::Json as ExtractJson;
 use okapi_store::identity;
@@ -29,7 +29,7 @@ pub struct SessionKeyReq {
 /// （明文只在这一刻返回，也不存可复制的密文）；顺手作废该用户已失效会话留下的登录 key。
 /// 门户密钥列表不显示登录 key——它们在「登录设备」里随会话管理。
 pub async fn session_key(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     body: Option<Json<SessionKeyReq>>,
 ) -> Result<Response, AppError> {
@@ -119,7 +119,7 @@ pub(super) fn totp_binding(
 }
 
 pub async fn totp_enroll(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     conn: MaybeConnectInfo,
     headers: HeaderMap,
     ExtractJson(req): ExtractJson<TotpPasswordReq>,
@@ -160,7 +160,7 @@ pub struct TotpConfirmReq {
 }
 
 pub async fn totp_confirm(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     conn: MaybeConnectInfo,
     headers: HeaderMap,
     ExtractJson(req): ExtractJson<TotpConfirmReq>,
@@ -219,7 +219,7 @@ pub struct TotpDisableReq {
 }
 
 pub async fn totp_disable(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     conn: MaybeConnectInfo,
     headers: HeaderMap,
     ExtractJson(req): ExtractJson<TotpDisableReq>,
@@ -325,7 +325,7 @@ pub struct CreateKeyReq {
 }
 
 pub async fn create_key(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     ExtractJson(req): ExtractJson<CreateKeyReq>,
 ) -> Result<Response, AppError> {
@@ -423,7 +423,7 @@ pub async fn create_key(
 
 #[allow(clippy::too_many_arguments)]
 async fn audit_key_created(
-    state: &AppState,
+    state: &CoreState,
     user_id: i64,
     key_id: i64,
     name: &str,

@@ -6,7 +6,7 @@ use super::query::{PageQuery, Query};
 use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
-use okapi_engine::state::AppState;
+use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use okapi_kernel::extract::Json as ExtractJson;
 use okapi_kernel::extract::Path;
@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 /// Cookie 会话 → user_id（复用 auth_web 的会话鉴权：存储不可达回 503，不是 401）。
-async fn require_session(state: &AppState, headers: &HeaderMap) -> Result<i64, AppError> {
+async fn require_session(state: &CoreState, headers: &HeaderMap) -> Result<i64, AppError> {
     super::auth_web::require_session(state, headers).await
 }
 
@@ -35,7 +35,7 @@ pub struct CreateTeamReq {
 
 /// POST /api/teams：建 team 用户（kind=team）+ 创建人入 owner。
 pub async fn create_team(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     ExtractJson(req): ExtractJson<CreateTeamReq>,
 ) -> Result<Json<Value>, AppError> {
@@ -73,7 +73,7 @@ fn display_name(username: &str) -> String {
 /// GET /api/teams：我所属的团队列表（UI 入口——没有它前端无从知道自己在哪些团）；
 /// `limit/offset` 分页，默认每页 20 条并返回当前成员可见的团队总数。
 pub async fn list_my_teams(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Query(q): Query<PageQuery>,
 ) -> Result<Json<Value>, AppError> {
@@ -112,7 +112,7 @@ fn default_member_role() -> String {
 
 /// POST /api/teams/{id}/members：owner/admin 加人或调限额（upsert）。
 pub async fn upsert_member(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Path(team_id): Path<i64>,
     ExtractJson(req): ExtractJson<AddMemberReq>,
@@ -184,7 +184,7 @@ pub struct TeamKeyReq {
 
 /// POST /api/teams/{id}/keys：任意成员给自己发团 key（扣团钱包，明文一次）。
 pub async fn create_team_key(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Path(team_id): Path<i64>,
     ExtractJson(req): ExtractJson<TeamKeyReq>,
@@ -248,7 +248,7 @@ pub async fn create_team_key(
 
 /// GET /api/teams/{id}/usage：按成员分账（PG used_micro 累计 + 本月 Redis 计数）。
 pub async fn team_usage(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Path(team_id): Path<i64>,
 ) -> Result<Json<Value>, AppError> {

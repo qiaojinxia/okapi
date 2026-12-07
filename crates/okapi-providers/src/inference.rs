@@ -7,13 +7,28 @@ use std::{collections::HashMap, sync::Arc};
 mod builtin;
 pub use builtin::{anthropic, azure, bedrock, claude, codex, gemini, openai, vertex};
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Surface {
     Chat,
     Messages,
     Generate,
     Responses { compact: bool },
 }
+
+/// 传输插件显式声明的支持范围与前置条件（LSP 契约：与 `ProviderDescriptor` 保持一致）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Capabilities {
+    pub surfaces: &'static [Surface],
+    pub requires_api_base: bool,
+}
+
+impl Capabilities {
+    #[must_use]
+    pub fn supports(&self, surface: Surface) -> bool {
+        self.surfaces.contains(&surface)
+    }
+}
+
 pub struct Request<'a> {
     pub surface: Surface,
     pub base: &'a str,
@@ -32,6 +47,8 @@ pub enum Response {
     Gemini(crate::gemini::GeminiResponse),
 }
 pub trait Transport: Send + Sync {
+    fn capabilities(&self) -> Capabilities;
+
     fn infer<'a>(&'a self, request: Request<'a>) -> BoxFuture<'a, Result<Response, UpstreamError>>;
 }
 // Resource construction is owned by the provider package. New transports can
@@ -86,22 +103,78 @@ impl Registry {
             transports: Arc::new(transports),
         })
     }
+
+    #[must_use]
+    pub fn capabilities(&self, provider: &str) -> Option<Capabilities> {
+        self.transports.get(provider).map(|t| t.capabilities())
+    }
+
     pub async fn infer(
         &self,
         provider: &str,
         request: Request<'_>,
     ) -> Result<Response, UpstreamError> {
-        self.transports
+        let transport = self
+            .transports
             .get(provider)
-            .ok_or_else(|| UpstreamError::Build("adapter_unregistered".into()))?
-            .infer(request)
-            .await
+            .ok_or_else(|| UpstreamError::Build("adapter_unregistered".into()))?;
+        let caps = transport.capabilities();
+        if !caps.supports(request.surface) {
+            return Err(UpstreamError::Build("unsupported_endpoint".into()));
+        }
+        if caps.requires_api_base && request.base.trim().is_empty() {
+            return Err(UpstreamError::Build("api_base_missing".into()));
+        }
+        transport.infer(request).await
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::Resources;
+    use super::{Registry, Request, Resources, Surface};
+    use crate::registry::{BUILT_INS, Dialect, NativeResponses, ProviderDescriptor};
+    use crate::{Outbound, UpstreamError};
+    use bytes::Bytes;
+
+    const ALL_SURFACES: &[Surface] = &[
+        Surface::Chat,
+        Surface::Messages,
+        Surface::Generate,
+        Surface::Responses { compact: false },
+        Surface::Responses { compact: true },
+    ];
+
+    fn expected_surfaces_for(descriptor: &ProviderDescriptor) -> Vec<Surface> {
+        // 采样覆盖单方言与云端多方言（Vertex 同时支持 Claude 与 Gemini）
+        let mut dialects = Vec::new();
+        for sample in ["gpt-5", "claude-sonnet-4-5@20250929", "gemini-2.5-pro"] {
+            let d = descriptor.dialect(sample);
+            if !dialects.contains(&d) {
+                dialects.push(d);
+            }
+        }
+        let mut surfaces = Vec::new();
+        for dialect in dialects {
+            match dialect {
+                Dialect::OpenAi => match descriptor.native_responses {
+                    NativeResponses::Unsupported => surfaces.push(Surface::Chat),
+                    NativeResponses::Optional { .. } => {
+                        surfaces.push(Surface::Chat);
+                        surfaces.push(Surface::Responses { compact: false });
+                        surfaces.push(Surface::Responses { compact: true });
+                    }
+                    NativeResponses::Required => {
+                        surfaces.push(Surface::Responses { compact: false });
+                        surfaces.push(Surface::Responses { compact: true });
+                    }
+                },
+                Dialect::Anthropic => surfaces.push(Surface::Messages),
+                Dialect::Gemini => surfaces.push(Surface::Generate),
+                Dialect::Opaque => {}
+            }
+        }
+        surfaces
+    }
 
     #[test]
     fn resources_share_one_http_pool_across_all_upstreams() {
@@ -111,5 +184,107 @@ mod tests {
         assert!(resources.http.ptr_eq(&resources.gemini.http));
         assert!(resources.http.ptr_eq(&resources.bedrock.http));
         assert!(resources.http.ptr_eq(&resources.vertex.http));
+    }
+
+    #[test]
+    fn builtin_transports_match_provider_descriptor_contracts() {
+        let resources = Resources::new().expect("resources build");
+        let registry = Registry::builtin(&resources).expect("builtin registry");
+        for descriptor in BUILT_INS {
+            let caps = registry.capabilities(descriptor.id);
+            if descriptor.inference.is_none() {
+                assert!(caps.is_none(), "{} should not register inference", descriptor.id);
+                continue;
+            }
+            let caps = caps.unwrap_or_else(|| panic!("missing transport for {}", descriptor.id));
+            assert_eq!(
+                caps.requires_api_base,
+                descriptor.requires_api_base(),
+                "requires_api_base mismatch for {}",
+                descriptor.id
+            );
+            let expected = expected_surfaces_for(descriptor);
+            assert_eq!(
+                caps.surfaces.len(),
+                expected.len(),
+                "supported surface count mismatch for {}: got {:?}, expected {:?}",
+                descriptor.id,
+                caps.surfaces,
+                expected
+            );
+            for surface in &expected {
+                assert!(
+                    caps.supports(*surface),
+                    "transport for {} missing descriptor-declared surface {:?}",
+                    descriptor.id,
+                    surface
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn builtin_transports_enforce_surface_and_api_base_preconditions() {
+        let resources = Resources::new().expect("resources build");
+        let registry = Registry::builtin(&resources).expect("builtin registry");
+        let outbound = Outbound::default();
+        for descriptor in BUILT_INS {
+            let Some(caps) = registry.capabilities(descriptor.id) else {
+                continue;
+            };
+            for &surface in ALL_SURFACES {
+                if caps.supports(surface) {
+                    continue;
+                }
+                let err = registry
+                    .infer(
+                        descriptor.id,
+                        Request {
+                            surface,
+                            base: "https://example.invalid",
+                            model: "test-model",
+                            credential: "test-cred",
+                            account_id: None,
+                            region: None,
+                            api_version: None,
+                            body: Bytes::from_static(b"{}"),
+                            stream: false,
+                            outbound: &outbound,
+                        },
+                    )
+                    .await;
+                assert!(
+                    matches!(err, Err(UpstreamError::Build(ref code)) if code == "unsupported_endpoint"),
+                    "expected unsupported_endpoint for {} on {:?}",
+                    descriptor.id,
+                    surface
+                );
+            }
+            if caps.requires_api_base {
+                let surface = caps.surfaces[0];
+                let err = registry
+                    .infer(
+                        descriptor.id,
+                        Request {
+                            surface,
+                            base: "   ",
+                            model: "test-model",
+                            credential: "test-cred",
+                            account_id: None,
+                            region: None,
+                            api_version: None,
+                            body: Bytes::from_static(b"{}"),
+                            stream: false,
+                            outbound: &outbound,
+                        },
+                    )
+                    .await;
+                assert!(
+                    matches!(err, Err(UpstreamError::Build(ref code)) if code == "api_base_missing"),
+                    "expected api_base_missing for {} with blank base",
+                    descriptor.id
+                );
+            }
+        }
     }
 }

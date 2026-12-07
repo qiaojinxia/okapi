@@ -9,13 +9,14 @@ use axum::response::{IntoResponse as _, Response};
 use okapi_api::permissions;
 use okapi_engine::state::AppState;
 use okapi_kernel::error::AppError;
+use okapi_kernel::state::CoreState;
 use okapi_kernel::metrics::{self, ClusterMetricsResponse, NodeMetricsRates};
 use okapi_kernel::ops::{host, logbuf, metrics_sync, probes::Probes, sampler};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::time::Duration;
 
-fn probes(state: &AppState) -> Probes {
+fn probes(state: &CoreState) -> Probes {
     Probes {
         pg: state.pg.clone(),
         redis: state.sched.client().clone(),
@@ -26,7 +27,7 @@ fn probes(state: &AppState) -> Probes {
 
 /// GET /admin/monitor/overview：本进程所在机器的压力 + 各中间件占用（现查，约 0.5 秒）。
 pub async fn overview(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, AppError> {
     super::admin::guard(&state, &headers, permissions::SETTINGS_READ).await?;
@@ -92,7 +93,7 @@ pub struct HistoryQuery {
 
 /// GET /admin/monitor/history?hours=1..24：worker 每分钟一个点。
 pub async fn history(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Query(q): Query<HistoryQuery>,
 ) -> Result<Json<Value>, AppError> {
@@ -122,7 +123,7 @@ pub struct LogsQuery {
 
 /// GET /admin/monitor/logs：各进程汇总的 WARN / ERROR（新的在前）。
 pub async fn logs(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Query(q): Query<LogsQuery>,
 ) -> Result<Json<Value>, AppError> {

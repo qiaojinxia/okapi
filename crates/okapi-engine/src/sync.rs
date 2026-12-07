@@ -89,7 +89,9 @@ pub fn spawn_ssrf_policy_sync(state: AppState) {
 
 /// PriceBook 热更兜底：PG 最新 epoch 比当前新则重载替换。
 /// M2 的 NATS 广播是主通道，本轮询是丢广播时的 30s 自校验（DESIGN §3.3 失效路径）。
-pub async fn refresh_pricebook_if_newer(state: &AppState) -> anyhow::Result<bool> {
+pub async fn refresh_pricebook_if_newer(
+    state: &okapi_kernel::state::CoreState,
+) -> anyhow::Result<bool> {
     // 空表读作 0，与 `load_pricing_source_rows` 一致：首次发布（epoch 1）才判得出"更新"
     let latest = sqlx::query_scalar!(
         r#"SELECT COALESCE(MAX(epoch), 0)::bigint AS "epoch!" FROM pricing_epochs"#

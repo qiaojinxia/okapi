@@ -1,5 +1,5 @@
 //! Each built-in owns only its transport/protocol behavior.
-use super::{Factory, Request, Resources, Response, Surface, Transport};
+use super::{Capabilities, Factory, Request, Resources, Response, Surface, Transport};
 use crate::UpstreamError;
 use futures::future::BoxFuture;
 use std::sync::Arc;
@@ -12,9 +12,12 @@ fn required_base<'a>(request: &Request<'a>) -> Result<&'a str, UpstreamError> {
         .ok_or_else(|| UpstreamError::Build("api_base_missing".into()))
 }
 macro_rules! plugin {
-    ($factory:ident, $name:ident, $client:ty, $make:expr, $this:ident, $request:ident, $body:block) => {
+    ($factory:ident, $name:ident, $client:ty, $caps:expr, $make:expr, $this:ident, $request:ident, $body:block) => {
         struct $name($client);
         impl Transport for $name {
+            fn capabilities(&self) -> Capabilities {
+                $caps
+            }
             fn infer<'a>(&'a self, $request: Request<'a>) -> BoxFuture<'a,Result<Response,UpstreamError>> {
                 let $this = &self.0;
                 Box::pin(async move $body)
@@ -27,6 +30,14 @@ plugin!(
     openai,
     OpenAi,
     crate::OpenAiUpstream,
+    Capabilities {
+        surfaces: &[
+            Surface::Chat,
+            Surface::Responses { compact: false },
+            Surface::Responses { compact: true },
+        ],
+        requires_api_base: false,
+    },
     |r: &Resources| r.openai.clone(),
     client,
     r,
@@ -56,6 +67,10 @@ plugin!(
     azure,
     Azure,
     crate::AzureUpstream,
+    Capabilities {
+        surfaces: &[Surface::Chat],
+        requires_api_base: true,
+    },
     |r: &Resources| crate::AzureUpstream::new(r.openai.clone()),
     client,
     r,
@@ -83,6 +98,10 @@ plugin!(
     anthropic,
     Anthropic,
     crate::AnthropicUpstream,
+    Capabilities {
+        surfaces: &[Surface::Messages],
+        requires_api_base: false,
+    },
     |r: &Resources| r.anthropic.clone(),
     client,
     r,
@@ -101,6 +120,10 @@ plugin!(
     gemini,
     Gemini,
     crate::GeminiUpstream,
+    Capabilities {
+        surfaces: &[Surface::Generate],
+        requires_api_base: false,
+    },
     |r: &Resources| r.gemini.clone(),
     client,
     r,
@@ -119,6 +142,10 @@ plugin!(
     bedrock,
     Bedrock,
     crate::BedrockUpstream,
+    Capabilities {
+        surfaces: &[Surface::Messages],
+        requires_api_base: true,
+    },
     |r: &Resources| r.bedrock.clone(),
     client,
     r,
@@ -147,6 +174,10 @@ plugin!(
     vertex,
     Vertex,
     crate::VertexUpstream,
+    Capabilities {
+        surfaces: &[Surface::Messages, Surface::Generate],
+        requires_api_base: true,
+    },
     |r: &Resources| r.vertex.clone(),
     client,
     r,
@@ -171,6 +202,10 @@ plugin!(
     claude,
     Claude,
     crate::HttpPool,
+    Capabilities {
+        surfaces: &[Surface::Messages],
+        requires_api_base: false,
+    },
     |r: &Resources| r.http.clone(),
     http,
     r,
@@ -196,6 +231,13 @@ plugin!(
     codex,
     Codex,
     crate::HttpPool,
+    Capabilities {
+        surfaces: &[
+            Surface::Responses { compact: false },
+            Surface::Responses { compact: true },
+        ],
+        requires_api_base: false,
+    },
     |r: &Resources| r.http.clone(),
     http,
     r,

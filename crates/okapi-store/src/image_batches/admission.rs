@@ -27,7 +27,7 @@ fn validate(input: &NewBatch<'_>) -> Result<(i32, i64), Error> {
         || !bounded(input.upstream_model, 256, false)
         || !bounded(input.task_name, 256, true)
         || !bounded(input.client_type, 128, true)
-        || !matches!(input.provider, "gemini" | "vertex")
+        || !okapi_domain::provider_contract::supports_image_batches(input.provider)
         || input.input.is_empty()
         || input.input.len() > MAX_INPUT_BYTES
         || input.binding.is_empty()

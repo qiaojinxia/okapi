@@ -5,7 +5,7 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use okapi_api::{codes, permissions};
-use okapi_engine::state::AppState;
+use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use okapi_kernel::extract::Path;
 use serde::Deserialize;
@@ -21,7 +21,7 @@ pub struct LeaderboardQuery {
 
 /// GET /admin/leaderboard：用户消费排行（#1790-11，CH mv_user_day 聚合 + PG 补用户名）。
 pub async fn leaderboard(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Query(q): Query<LeaderboardQuery>,
 ) -> Result<Json<Value>, AppError> {
@@ -84,7 +84,7 @@ pub async fn leaderboard(
 /// `user.manage`，只读运营角色在侧栏看得见"用户"却点进去 403——文档、导航与后端三处
 /// 里后端是那个错的。管理动作（manage/credit/role/groups）仍要 `user.manage`。
 pub async fn list_users(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Query(q): Query<PageQuery>,
 ) -> Result<Json<Value>, AppError> {
@@ -143,7 +143,7 @@ pub async fn list_users(
 }
 
 pub async fn user_overview(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Path(user_id): Path<i64>,
 ) -> Result<Json<Value>, AppError> {
@@ -226,7 +226,7 @@ struct UserLedgerEvent {
 }
 
 pub async fn user_usage(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Path(user_id): Path<i64>,
     Query(q): Query<UserUsageQuery>,

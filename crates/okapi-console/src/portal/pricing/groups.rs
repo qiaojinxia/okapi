@@ -1,4 +1,4 @@
-use super::{AppError, AppState, Group, Query, empty_response, paging, snapshot};
+use super::{AppError, CoreState, Group, Query, empty_response, paging, snapshot};
 use axum::{
     Json,
     extract::State,
@@ -97,7 +97,7 @@ struct Catalog {
 
 /// Searchable public groups, optionally restricted to one configured model's pool chain.
 pub async fn public_groups(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     Query(query): Query<GroupQuery>,
     headers: HeaderMap,
     method: Method,

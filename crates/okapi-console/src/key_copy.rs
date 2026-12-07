@@ -6,7 +6,7 @@ use axum::{
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
 };
-use okapi_engine::state::AppState;
+use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use serde_json::{Value, json};
 
@@ -19,7 +19,7 @@ struct CopyKeyRow {
 }
 
 pub async fn copy(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     Path(id): Path<i64>,
     conn: MaybeConnectInfo,
     headers: HeaderMap,
@@ -37,7 +37,7 @@ pub async fn copy(
 }
 
 async fn read(
-    state: &AppState,
+    state: &CoreState,
     id: i64,
     conn: MaybeConnectInfo,
     headers: &HeaderMap,

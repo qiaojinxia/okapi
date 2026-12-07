@@ -10,9 +10,9 @@ use axum::http::{HeaderMap, Method, Request, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use okapi_api::codes;
-use okapi_engine::state::AppState;
 use okapi_kernel::auth::session_id;
 use okapi_kernel::error::AppError;
+use okapi_kernel::state::CoreState;
 use okapi_store::AuthedKey;
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
@@ -37,7 +37,7 @@ fn has_api_key_header(headers: &HeaderMap) -> bool {
 
 /// 控制面统一鉴权：优先走显式 API key；未带 key 时接受有效的 `HttpOnly` `okapi_session` Cookie。
 pub(crate) async fn authenticate(
-    state: &AppState,
+    state: &CoreState,
     headers: &HeaderMap,
 ) -> Result<Arc<AuthedKey>, AppError> {
     if has_api_key_header(headers) {

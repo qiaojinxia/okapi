@@ -136,7 +136,9 @@ pub async fn upsert_group(
 
 /// 追到最新已发布的价簿再读：本进程价簿可能落后（console 只订阅广播、未配 NATS 时从不刷新），
 /// 落后只会造成误拒，不会放进坏状态。
-pub(crate) async fn fresh_pricebook(state: &AppState) -> Arc<okapi_pricing::PriceBook> {
+pub(crate) async fn fresh_pricebook(
+    state: &okapi_kernel::state::CoreState,
+) -> Arc<okapi_pricing::PriceBook> {
     if let Err(err) = okapi_engine::refresh_pricebook_if_newer(state).await {
         tracing::warn!(error = %err, "刷新价簿失败，按当前价簿校验");
     }
@@ -146,7 +148,7 @@ pub(crate) async fn fresh_pricebook(state: &AppState) -> Arc<okapi_pricing::Pric
 /// 分组存在且已发布进价簿。分组写进 `price_groups` 要等下一次发布才进价簿；把用户或 key 放进价簿
 /// 还不认识的分组，之后每笔请求都会在计价处撞 `UnknownGroup`（fail-closed 回 500），直到有人发布。
 pub(super) async fn ensure_group_usable(
-    state: &AppState,
+    state: &okapi_kernel::state::CoreState,
     group_code: &str,
     param: &'static str,
 ) -> Result<(), AppError> {
@@ -167,7 +169,10 @@ pub(super) async fn ensure_group_usable(
 }
 
 /// 池存在性校验：不存在回 404 带 param，而不是让外键违约变成 500。
-pub(super) async fn ensure_pool_exists(state: &AppState, pool_code: &str) -> Result<(), AppError> {
+pub(super) async fn ensure_pool_exists(
+    state: &okapi_kernel::state::CoreState,
+    pool_code: &str,
+) -> Result<(), AppError> {
     let exists = sqlx::query_scalar!(
         r#"SELECT EXISTS(SELECT 1 FROM channel_pools WHERE pool_code = $1) AS "e!""#,
         pool_code

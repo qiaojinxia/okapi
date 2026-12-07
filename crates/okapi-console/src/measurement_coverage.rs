@@ -4,8 +4,8 @@
 //! 开发阶段不保留旧历史的兼容（库可以重置），所以不再有「逐粒度对账 → 回原始表补齐」
 //! 的恢复路径：那条路径把一次查询膨胀到几十 KB，ClickHouse 光规划就要秒级。
 use crate::ch_access::ch_i64;
-use okapi_engine::state::AppState;
 use okapi_kernel::error::AppError;
+use okapi_kernel::state::CoreState;
 
 /// 预聚合来源：`aggregate` 是不带 GROUP BY 的 `SELECT {keys}, … FROM mv_… WHERE …`。
 pub(super) fn aggregate_source(keys: &str, aggregate: &str) -> String {
@@ -19,7 +19,7 @@ pub(super) struct Coverage {
 
 impl Coverage {
     async fn has_historical_units(
-        state: &AppState,
+        state: &CoreState,
         predicate: &str,
         params: &[(&str, &str)],
         cached: bool,
@@ -35,7 +35,7 @@ impl Coverage {
     /// 唯一还要探测的是窗口里有没有历史字符口径（老语音计费）：有的话 `prompt_tokens`
     /// 要做字符校正。
     pub async fn read(
-        state: &AppState,
+        state: &CoreState,
         predicate: &str,
         params: &[(&str, &str)],
         cached: bool,

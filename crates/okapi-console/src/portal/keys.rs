@@ -7,7 +7,7 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use okapi_api::codes;
-use okapi_engine::state::AppState;
+use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use okapi_kernel::extract::Json as ExtractJson;
 use okapi_kernel::extract::Path;
@@ -18,7 +18,7 @@ use sha2::{Digest, Sha256};
 /// GET /api/me/keys：本用户的 key 及累计分账（合作商查员工用量）；`limit/offset` 可选切片，
 /// 默认每页 20 条并返回总数。
 pub async fn keys(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Query(q): Query<PageQuery>,
 ) -> Result<Json<Value>, AppError> {
@@ -432,7 +432,7 @@ async fn ensure_rate_tighten_only(
 
 /// PATCH /api/me/keys/{id}：改自己 key 的名称/启停/过期/白名单/周期预算与收紧型限速。
 pub async fn patch_key(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Path(id): Path<i64>,
     ExtractJson(req): ExtractJson<PatchKeyReq>,
@@ -537,7 +537,7 @@ pub async fn patch_key(
 }
 
 async fn audit_self_key_update(
-    state: &AppState,
+    state: &CoreState,
     key: &okapi_store::auth::AuthedKey,
     id: i64,
     prev: Option<&Value>,
@@ -563,7 +563,7 @@ async fn audit_self_key_update(
 /// POST /api/me/keys/{id}/rotate：一键原子轮换密钥（保留全部原配置/限额/白名单，旧明文立废）。
 /// 需要主账户 Web Session（签发新明文密钥，安全等级与 POST /auth/keys 一致）。
 pub async fn rotate_key(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Path(id): Path<i64>,
 ) -> Result<Response, AppError> {
@@ -637,7 +637,7 @@ pub async fn rotate_key(
 /// DELETE /api/me/keys/{id}：吊销自己的 key（软删除，明文 key 立即失效）。
 /// 当前请求自己用的那把不能删：删了当前登录立刻失效，界面上所有请求都会变成 invalid_api_key。
 pub async fn delete_key(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Path(id): Path<i64>,
 ) -> Result<Json<Value>, AppError> {

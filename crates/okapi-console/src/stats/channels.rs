@@ -5,7 +5,7 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::HeaderMap;
 use okapi_api::permissions;
-use okapi_engine::state::AppState;
+use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -29,7 +29,7 @@ fn build_hourly_slots(start_slot: i64, by_slot: Option<&HashMap<i64, (i64, i64)>
 /// 数据源 mv_channel_5min——此前该视图的 errors 与分位数列无任何查询出口。
 #[allow(clippy::too_many_lines)]
 pub async fn channels(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Query(q): Query<WindowQuery>,
 ) -> Result<Json<Value>, AppError> {
@@ -198,7 +198,7 @@ pub async fn channels(
 /// 健康榜单（`/admin/stats/channels`）按请求数分页、来自 `mv_channel_5min`，没有输入 token；
 /// 这里一次给全部有流量的渠道，列表按 id 对上即可。`mv_cube_hour` 小时粒度，窗口起点取整到小时。
 pub async fn channel_usage(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Query(q): Query<WindowQuery>,
 ) -> Result<Json<Value>, AppError> {
@@ -251,7 +251,7 @@ pub struct TimelineQuery {
 /// 本就按 5 分钟聚合，24h = 288 个点，直接出图（Sub2API 账号统计弹窗 /
 /// 老 ok-api ChannelHealthGrid 都有单渠道时间轴，我们此前只有整窗汇总一行）。
 pub async fn channel_timeline(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     axum::extract::Path(id): axum::extract::Path<i64>,
     Query(q): Query<TimelineQuery>,

@@ -6,7 +6,7 @@
 use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
-use okapi_engine::state::AppState;
+use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use okapi_kernel::extract::Json as ExtractJson;
 use rand::RngExt;
@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 /// GET /api/setup/status：users 表空 = 待初始化。
-pub async fn status(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
+pub async fn status(State(state): State<CoreState>) -> Result<Json<Value>, AppError> {
     let users = sqlx::query_scalar!(r#"SELECT COUNT(*)::bigint AS "c!" FROM users"#)
         .fetch_one(&state.pg)
         .await
@@ -33,7 +33,7 @@ pub struct SetupReq {
 
 /// POST /api/setup：创建超管（role=100）与首个 key。
 pub async fn run(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     conn: super::auth_web::MaybeConnectInfo,
     headers: HeaderMap,
     ExtractJson(req): ExtractJson<SetupReq>,

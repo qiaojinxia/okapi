@@ -39,6 +39,14 @@ pub const CODEX: ProtocolDefaults = ProtocolDefaults {
 };
 pub const PROTOCOL_DEFAULTS: &[ProtocolDefaults] = &[OPENAI, OPENAI_COMPAT, CODEX];
 
+/// 异步图片批量接口（`/v1/batches` 图片任务）的受支持协议目录，由存储准入校验与供应商注册表共用。
+pub const IMAGE_BATCH_PROVIDERS: &[&str] = &["gemini", "vertex"];
+
+#[must_use]
+pub fn supports_image_batches(provider: &str) -> bool {
+    IMAGE_BATCH_PROVIDERS.contains(&provider)
+}
+
 #[must_use]
 pub fn native_responses_for(provider: &str) -> NativeResponses {
     PROTOCOL_DEFAULTS
@@ -62,5 +70,8 @@ mod tests {
         assert!(native_responses_for(OPENAI.id).enabled(None));
         assert!(!native_responses_for(OPENAI_COMPAT.id).enabled(None));
         assert!(native_responses_for(CODEX.id).enabled(Some(false)));
+        assert!(supports_image_batches("gemini"));
+        assert!(supports_image_batches("vertex"));
+        assert!(!supports_image_batches("openai"));
     }
 }

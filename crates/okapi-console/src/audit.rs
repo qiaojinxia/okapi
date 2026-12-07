@@ -13,7 +13,7 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use okapi_api::permissions;
-use okapi_engine::state::AppState;
+use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use okapi_store::audit_logs::{self as store, AuditLogFilter, AuditLogRow};
 use serde::Deserialize;
@@ -119,7 +119,7 @@ fn normalize_filters(q: &AuditQuery) -> Result<AuditLogFilter, AppError> {
 /// 操作者标签回填：`admin:42` → 用户名；`mcp:3` → key 名 + 属主；`user:7` → 用户名；
 /// `worker` / `system:*` 标注种类。原文保留在 `actor` 字段。
 async fn resolve_actors(
-    state: &AppState,
+    state: &CoreState,
     actors: &[String],
 ) -> Result<HashMap<String, Value>, AppError> {
     let mut user_ids: Vec<i64> = Vec::new();
@@ -184,7 +184,7 @@ fn serialize_row(r: &AuditLogRow, labels: &HashMap<String, Value>) -> Value {
 
 /// GET /admin/audit：审计检索（倒序、页码 / 游标翻页、多维过滤），带过滤后的 `total`。
 pub async fn list(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Query(q): Query<AuditQuery>,
 ) -> Result<Json<Value>, AppError> {
@@ -287,7 +287,7 @@ fn render_csv(rows: &[AuditLogRow], labels: &HashMap<String, Value>) -> String {
 /// GET /admin/audit/export：按筛选条件导出审计日志（`format=csv|json`，单次上限 5000 条），
 /// 导出行为本身也记入 `audit.export` 审计。
 pub async fn export(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Query(q): Query<AuditExportQuery>,
 ) -> Result<Response, AppError> {
@@ -379,7 +379,7 @@ pub async fn export(
 /// GET /admin/audit/actions：近 90 天出现过的动作名（过滤下拉的数据源）。
 /// 动作名散落在各处理函数里，没有一份静态清单；从数据反推比维护常量表更不会漂移。
 pub async fn actions(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, AppError> {
     super::admin::guard(&state, &headers, permissions::AUDIT_READ).await?;
@@ -400,7 +400,7 @@ fn login_target(email: &str) -> String {
 /// 统一审计写入入口：自动从当前 HTTP 请求上下文补充 `ip` / `user_agent` / `trace_id` / `actor_key_id`，
 /// 标记请求已审计（防兜底重复写）；写失败只打日志不拖垮主流程。
 pub(crate) async fn record_event(
-    state: &AppState,
+    state: &CoreState,
     actor: &str,
     action: &str,
     target: &str,
@@ -414,7 +414,7 @@ pub(crate) async fn record_event(
 
 /// 使用预捕获的请求上下文写入审计（供 `tokio::spawn` 等脱离原请求 task 的异步流程使用）。
 pub(crate) async fn record_event_with_meta(
-    state: &AppState,
+    state: &CoreState,
     actor: &str,
     action: &str,
     target: &str,
@@ -433,7 +433,7 @@ pub(crate) async fn record_event_with_meta(
 /// "有人在试我的密码"，所以只要邮箱存在就记到该用户名下；邮箱不存在记 `anon`。
 /// 写失败只打日志——审计不能反过来把登录拖垮。
 pub async fn record_login(
-    state: &AppState,
+    state: &CoreState,
     email: &str,
     user_id: Option<i64>,
     ok: bool,
@@ -483,7 +483,7 @@ pub async fn record_login(
 
 /// GET /api/me/logins：我最近的登录记录（含密码登录与 OAuth 登录，成功与失败各带 IP / UA / 时间）。
 pub async fn my_logins(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, AppError> {
     let key = crate::console_auth::authenticate(&state, &headers).await?;

@@ -5,7 +5,7 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use okapi_api::{codes, permissions};
 use okapi_domain::Money;
-use okapi_engine::state::AppState;
+use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use okapi_kernel::extract::Json as ExtractJson;
 use okapi_kernel::extract::Path;
@@ -36,7 +36,7 @@ pub struct SetMultiplierReq {
 /// 取值 [0, 1000]：0 = 免单（内部账号常用），上限只是防手滑把小数点点丢。
 /// 改完必须刷鉴权缓存——系数随 `AuthedKey` 缓存，不刷的话最长一分钟仍按旧价计费。
 pub async fn set_user_multiplier(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Path(user_id): Path<i64>,
     ExtractJson(req): ExtractJson<SetMultiplierReq>,
@@ -102,7 +102,7 @@ pub(crate) fn ensure_adjust_amount(amount_micro: i64) -> Result<(), AppError> {
 }
 
 pub async fn credit_user(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Path(user_id): Path<i64>,
     ExtractJson(req): ExtractJson<CreditReq>,
@@ -188,7 +188,7 @@ pub struct BalanceExpiryReq {
 
 /// 设置/取消余额有效期（#1790-6）：到期由 worker 清零并事件留痕。
 pub async fn set_balance_expiry(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Path(user_id): Path<i64>,
     ExtractJson(req): ExtractJson<BalanceExpiryReq>,
@@ -236,7 +236,7 @@ pub struct RefundReq {
 /// 让管理员先看清"退的是谁的哪笔、多少钱、当前什么状态"，而不是对着一个
 /// UUID 盲按退款按钮。LEFT JOIN 用户名，退款资格由 status 判定。
 pub async fn billing_record_lookup(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Path(request_id): Path<Uuid>,
 ) -> Result<Json<Value>, AppError> {
@@ -287,7 +287,7 @@ pub async fn billing_record_lookup(
 /// - 存在但未成功扣费（失败/预扣中）→ 409 refund_not_committed（无款可退）；
 /// - 不存在 → 404。
 pub async fn refund_by_request(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     ExtractJson(req): ExtractJson<RefundReq>,
 ) -> Result<Json<Value>, AppError> {

@@ -11,7 +11,7 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
 use okapi_domain::Money;
-use okapi_engine::state::AppState;
+use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -58,7 +58,7 @@ pub struct RegistrationPolicy {
 impl RegistrationPolicy {
     /// Only genuinely missing settings use defaults. Unavailable or malformed
     /// registration policy must not reopen a closed installation.
-    pub async fn load(state: &AppState) -> Result<Self, AppError> {
+    pub async fn load(state: &CoreState) -> Result<Self, AppError> {
         let setting = state.try_setting_cached(SETTING_KEY).await?;
         match setting.as_ref() {
             None => Ok(Self::default()),
@@ -109,7 +109,7 @@ pub fn check(policy: &RegistrationPolicy, email: &str) -> Result<(), AppError> {
 
 /// 邀请码解析：存在且不是自己 → Some(inviter_id)。invite_only 模式下 None 即拒绝。
 pub async fn resolve_inviter(
-    state: &AppState,
+    state: &CoreState,
     aff_code: Option<&str>,
 ) -> Result<Option<i64>, AppError> {
     let Some(code) = aff_code.map(str::trim).filter(|c| !c.is_empty()) else {
@@ -129,7 +129,7 @@ pub async fn resolve_inviter(
 /// 走与管理员入账相同的 Redis 账本 + billing_events 双写；actor 标 `system:register`，
 /// 事件 payload 带 tag，资金流入概要里按 adjust 正向归到"送出"桶，不会被误读成充值。
 pub async fn grant_credits(
-    state: &AppState,
+    state: &CoreState,
     policy: &RegistrationPolicy,
     user_id: i64,
     inviter_id: Option<i64>,
@@ -160,7 +160,7 @@ pub async fn grant_credits(
     }
 }
 
-async fn credit(state: &AppState, user_id: i64, micro: i64, payload: Value) {
+async fn credit(state: &CoreState, user_id: i64, micro: i64, payload: Value) {
     let amount = Money::from_micros(micro);
     if let Err(err) = okapi_ledger::operations::credit(
         &state.pg,
@@ -179,7 +179,7 @@ async fn credit(state: &AppState, user_id: i64, micro: i64, payload: Value) {
 
 /// GET /api/registration：登录页据此决定注册页签怎么画——关闭时不摆一个必然失败的表单，
 /// 邀请制时把邀请码变成必填，有赠送时把"注册即送 $X"写出来（new-api 注册页同有）。
-pub async fn public_policy(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
+pub async fn public_policy(State(state): State<CoreState>) -> Result<Json<Value>, AppError> {
     let policy = RegistrationPolicy::load(&state).await?;
     let raw_decimals = state
         .setting_cached(crate::admin::settings::MONEY_DECIMAL_PLACES_SETTING)

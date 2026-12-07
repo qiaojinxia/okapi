@@ -5,7 +5,7 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::HeaderMap;
 use okapi_api::permissions;
-use okapi_engine::state::AppState;
+use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -28,7 +28,7 @@ pub(super) const OVERVIEW_COLS: &str = "countMerge(financial_records) AS financi
                              uniqExactIf(user_id, finalizeAggregation(u.requests)>0) AS active_users";
 
 pub(super) async fn overview_sources(
-    state: &AppState,
+    state: &CoreState,
     predicate: &str,
     cached: bool,
 ) -> Result<Vec<Value>, AppError> {
@@ -120,7 +120,7 @@ pub struct OverviewQuery {
 /// GET /admin/stats/overview：所选日历窗口 KPI，另附今日与昨日全天参考。
 /// 与 `margin` 的按日趋势同源；日期校验、时区及边界复用分析页的口径。
 pub async fn overview(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Query(q): Query<OverviewQuery>,
 ) -> Result<Json<Value>, AppError> {
@@ -183,7 +183,7 @@ pub async fn overview(
 ///
 /// CH 未启用也照常工作：实时档只依赖 Redis，而 Redis 是必须组件。
 pub async fn realtime(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Query(q): Query<RealtimeQuery>,
 ) -> Result<Json<Value>, AppError> {

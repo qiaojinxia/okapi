@@ -5,7 +5,7 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::HeaderMap;
 use okapi_api::permissions;
-use okapi_engine::state::AppState;
+use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use serde_json::{Value, json};
 
@@ -112,7 +112,7 @@ pub(crate) fn restore_redacted(incoming: Value, stored: Option<&Value>) -> Resul
 }
 
 pub async fn list_settings(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, AppError> {
     guard(&state, &headers, permissions::SETTINGS_READ).await?;

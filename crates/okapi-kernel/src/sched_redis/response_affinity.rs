@@ -47,13 +47,11 @@ impl ResponseBinding {
 }
 
 fn upstream_digest(candidate: &ChannelCandidate) -> [u8; 32] {
-    let account = if candidate.provider == "codex" {
-        okapi_store::credential::OAuthCredential::parse(&candidate.credential)
-            .and_then(|c| c.account_id)
-            .filter(|id| !id.is_empty())
-    } else {
-        None
-    };
+    // OAuth 订阅凭证的 access_token 会周期轮换，稳定的 account_id 才是上游账号标识；
+    // 静态 key 不是 OAuth JSON，parse 返回 None，直接按 credential 原文摘要。
+    let account = okapi_store::credential::OAuthCredential::parse(&candidate.credential)
+        .and_then(|c| c.account_id)
+        .filter(|id| !id.is_empty());
     // base / provider / org-project 头也属于上游历史空间，配置变更不能沿用旧映射。
     let mut headers = candidate.extra_headers.clone();
     headers.sort();

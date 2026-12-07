@@ -5,7 +5,7 @@ use axum::{
     extract::State,
     http::{HeaderMap, StatusCode},
 };
-use okapi_engine::state::AppState;
+use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use okapi_kernel::extract::Json as ExtractJson;
 use serde::{Deserialize, Serialize};
@@ -19,7 +19,7 @@ struct Profile {
     created_at: chrono::DateTime<chrono::Utc>,
 }
 
-async fn owner(state: &AppState, headers: &HeaderMap) -> Result<i64, AppError> {
+async fn owner(state: &CoreState, headers: &HeaderMap) -> Result<i64, AppError> {
     let key = authenticate(state, headers).await?;
     let user_id = super::auth_web::require_session(state, headers).await?;
     if user_id != key.actor_user_id() {
@@ -29,7 +29,7 @@ async fn owner(state: &AppState, headers: &HeaderMap) -> Result<i64, AppError> {
 }
 
 pub async fn get(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, AppError> {
     let user_id = owner(&state, &headers).await?;
@@ -47,7 +47,7 @@ pub struct UpdateProfile {
 }
 
 pub async fn update(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     ExtractJson(req): ExtractJson<UpdateProfile>,
 ) -> Result<Json<Value>, AppError> {

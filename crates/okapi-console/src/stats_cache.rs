@@ -1,9 +1,8 @@
 //! Opt-in dashboard query cache. Guards run before this helper; errors aren't cached.
 //! 缓存本体挂在 `CoreState` 上，类型与构造在 `kernel::state`（网关构造状态时不引用 console）。
 use axum::http::HeaderMap;
-use okapi_engine::state::AppState;
 use okapi_kernel::error::AppError;
-use okapi_kernel::state::QueryCache;
+use okapi_kernel::state::{CoreState, QueryCache};
 #[cfg(test)]
 use okapi_kernel::state::build_query_cache as build;
 use serde_json::Value;
@@ -57,7 +56,7 @@ const HEAVY_SQL_BYTES: usize = 16 * 1024;
 static HEAVY_QUERIES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 
 pub(super) async fn query(
-    state: &AppState,
+    state: &CoreState,
     sql: &str,
     params: &[(&str, &str)],
     cached: bool,

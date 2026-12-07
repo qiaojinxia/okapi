@@ -4,7 +4,7 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::HeaderMap;
 use okapi_api::permissions;
-use okapi_engine::state::AppState;
+use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use okapi_kernel::extract::Json as ExtractJson;
 use serde::Deserialize;
@@ -49,7 +49,7 @@ pub struct UpsertPlanReq {
 /// 建/改套餐（#1790-5；plan_code 幂等 upsert；订阅形态字段校验见 §11.28）。
 #[allow(clippy::too_many_lines)]
 pub async fn upsert_plan(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     ExtractJson(req): ExtractJson<UpsertPlanReq>,
 ) -> Result<Json<Value>, AppError> {
@@ -175,7 +175,7 @@ pub struct CreateRedemptionsReq {
 
 /// 批量生成兑换码（明文仅本次返回；核销走门户 /api/me/redeem）。
 pub async fn create_redemptions(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     ExtractJson(req): ExtractJson<CreateRedemptionsReq>,
 ) -> Result<Json<Value>, AppError> {

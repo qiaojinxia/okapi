@@ -10,7 +10,7 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::HeaderMap;
 use okapi_api::permissions;
-use okapi_engine::state::AppState;
+use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -322,7 +322,7 @@ pub(super) fn ranked_metrics(
 /// 排行榜页的 share / growth / previous_rank 三个字段；`provider` 维度由渠道行
 /// 按 PG 里的 provider 折叠得到（provider 不进立方体键，见 database.md §3.2）。
 pub async fn breakdown(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Query(mut q): Query<CubeQuery>,
 ) -> Result<Json<Value>, AppError> {

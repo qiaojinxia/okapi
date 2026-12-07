@@ -5,14 +5,14 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::HeaderMap;
 use okapi_api::permissions;
-use okapi_engine::state::AppState;
+use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
 /// GET /admin/stats/models：模型时延分位与生成速度（mv_model_hour，此前完全无出口）。
 pub async fn models(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Query(q): Query<WindowQuery>,
 ) -> Result<Json<Value>, AppError> {
@@ -77,7 +77,7 @@ pub(super) const OTHER_BUCKET: &str = "__other";
 /// 全画进堆叠图只会得到一坨图例。折叠在 Rust 侧完成——模型名不进 SQL
 /// （虽然它来自 CH 自身，但拼进 IN 列表就得处理引号转义，绑定参数又不支持数组）。
 pub async fn model_trend(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Query(q): Query<WindowQuery>,
 ) -> Result<Json<Value>, AppError> {
