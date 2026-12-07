@@ -20,30 +20,36 @@ pub struct Guard {
     armed: bool,
     trace: Option<super::diagnostics::Trace>,
 }
+/// 构造 [`Guard`] 的请求与预扣元数据，避免 10 参数位置传参错位。
+#[derive(Clone, Copy)]
+pub struct GuardSpec<'a> {
+    pub request_id: Uuid,
+    pub model: &'a str,
+    pub requested_model: &'a str,
+    pub endpoint: &'a str,
+    pub started: Instant,
+    pub pool: Pool,
+    pub source_window: Option<&'a str>,
+    pub origin: &'a Origin,
+}
+
 impl Guard {
-    #[allow(clippy::too_many_arguments)]
-    pub fn new(
-        state: &AppState,
-        key: &okapi_store::AuthedKey,
-        id: Uuid,
-        model: &str,
-        requested: &str,
-        endpoint: &str,
-        started: Instant,
-        pool: Pool,
-        window: Option<&str>,
-        origin: &Origin,
-    ) -> Self {
+    pub fn new(state: &AppState, key: &okapi_store::AuthedKey, spec: GuardSpec<'_>) -> Self {
         Self {
             state: state.clone(),
             key: key.clone(),
-            id,
-            origin: origin.clone(),
-            model: model.to_owned(),
-            dimensions: okapi_ledger::pg::UsageDimensions::new(requested, "", endpoint, endpoint),
-            started,
-            pool,
-            window: window.map(str::to_owned),
+            id: spec.request_id,
+            origin: spec.origin.clone(),
+            model: spec.model.to_owned(),
+            dimensions: okapi_ledger::pg::UsageDimensions::new(
+                spec.requested_model,
+                "",
+                spec.endpoint,
+                spec.endpoint,
+            ),
+            started: spec.started,
+            pool: spec.pool,
+            window: spec.source_window.map(str::to_owned),
             channel: None,
             error_code: okapi_api::codes::UPSTREAM_ERROR.to_owned(),
             armed: true,

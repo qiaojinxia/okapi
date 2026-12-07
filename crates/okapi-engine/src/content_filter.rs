@@ -18,15 +18,20 @@ use okapi_store::admin::{AUDIT_UA_MAX_CHARS, AuditMeta, truncate_chars};
 use serde_json::json;
 use uuid::Uuid;
 
+/// 入站内容合规扫描的请求上下文，收敛多端点重复位置参数。
+#[derive(Clone, Copy)]
+pub struct FilterContext<'a> {
+    pub headers: &'a HeaderMap,
+    pub key: &'a AuthedKey,
+    pub request_id: Uuid,
+    pub endpoint: &'a str,
+    pub model: &'a str,
+}
+
 /// 对入站请求的提取文本执行内容合规策略检查。
-#[allow(clippy::too_many_arguments)]
 pub async fn enforce_text<F>(
     state: &AppState,
-    headers: &HeaderMap,
-    key: &AuthedKey,
-    request_id: Uuid,
-    endpoint: &str,
-    model: &str,
+    ctx: FilterContext<'_>,
     extract: F,
 ) -> Result<(), AppError>
 where
@@ -41,7 +46,7 @@ where
     if !filter.is_active() {
         return Ok(());
     }
-    if filter.is_exempt(key.is_admin(), &key.group_code) {
+    if filter.is_exempt(ctx.key.is_admin(), &ctx.key.group_code) {
         return Ok(());
     }
 
@@ -52,30 +57,19 @@ where
 
     let action = filter.action();
     tracing::warn!(
-        request_id = %request_id,
-        user_id = key.actor_user_id(),
-        key_id = key.key_id,
-        group = %key.group_code,
-        endpoint = %endpoint,
-        model = %model,
+        request_id = %ctx.request_id,
+        user_id = ctx.key.actor_user_id(),
+        key_id = ctx.key.key_id,
+        group = %ctx.key.group_code,
+        endpoint = %ctx.endpoint,
+        model = %ctx.model,
         action = action.as_str(),
         match_kind = hit.kind.as_str(),
         rule = %hit.rule,
         "content filter matched inbound request"
     );
 
-    spawn_hit_audit(
-        state,
-        headers,
-        key,
-        request_id,
-        endpoint,
-        model,
-        action,
-        &hit,
-        extracted.scanned_bytes,
-        extracted.truncated,
-    );
+    spawn_hit_audit(state, &ctx, action, &hit, &extracted);
 
     match action {
         ContentFilterAction::Block => Err(content_policy_error(&hit)),
@@ -83,42 +77,38 @@ where
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn spawn_hit_audit(
     state: &AppState,
-    headers: &HeaderMap,
-    key: &AuthedKey,
-    request_id: Uuid,
-    endpoint: &str,
-    model: &str,
+    ctx: &FilterContext<'_>,
     action: ContentFilterAction,
     hit: &ContentFilterHit,
-    scanned_bytes: usize,
-    truncated: bool,
+    extracted: &ExtractedText,
 ) {
     let pg = state.pg.clone();
-    let actor = if key.is_admin() {
-        format!("admin:{}", key.actor_user_id())
+    let actor = if ctx.key.is_admin() {
+        format!("admin:{}", ctx.key.actor_user_id())
     } else {
-        format!("user:{}", key.actor_user_id())
+        format!("user:{}", ctx.key.actor_user_id())
     };
     let audit_action = match action {
         ContentFilterAction::Block => "content_filter.block",
         ContentFilterAction::Audit => "content_filter.audit",
     };
-    let target = if model.trim().is_empty() {
-        endpoint.to_owned()
+    let target = if ctx.model.trim().is_empty() {
+        ctx.endpoint.to_owned()
     } else {
-        model.to_owned()
+        ctx.model.to_owned()
     };
-    let ip = okapi_kernel::clients::client_ip(headers);
-    let user_agent = headers
+    let ip = okapi_kernel::clients::client_ip(ctx.headers);
+    let user_agent = ctx
+        .headers
         .get(header::USER_AGENT)
         .and_then(|v| v.to_str().ok())
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(|s| truncate_chars(s, AUDIT_UA_MAX_CHARS).to_owned());
-    let trace_id = headers
+    let trace_id = ctx
+        .headers
         .get(okapi_kernel::trace_context::TRACEPARENT_HEADER)
         .and_then(|v| v.to_str().ok())
         .and_then(okapi_kernel::trace_context::parse_traceparent)
@@ -127,20 +117,20 @@ fn spawn_hit_audit(
         ip,
         user_agent,
         trace_id,
-        actor_key_id: Some(key.key_id),
+        actor_key_id: Some(ctx.key.key_id),
     };
     let detail = json!({
-        "request_id": request_id.to_string(),
-        "endpoint": endpoint,
-        "model": model,
-        "group_code": key.group_code,
+        "request_id": ctx.request_id.to_string(),
+        "endpoint": ctx.endpoint,
+        "model": ctx.model,
+        "group_code": ctx.key.group_code,
         "action": action.as_str(),
         "match_kind": hit.kind.as_str(),
         "rule": hit.rule,
         "matched": hit.matched,
         "excerpt": hit.excerpt,
-        "scanned_bytes": scanned_bytes,
-        "truncated": truncated,
+        "scanned_bytes": extracted.scanned_bytes,
+        "truncated": extracted.truncated,
     });
     tokio::spawn(async move {
         if let Err(error) = okapi_store::admin::record_audit_with_meta(

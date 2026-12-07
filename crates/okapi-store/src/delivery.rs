@@ -1,7 +1,12 @@
-//! Statistics backlog across direct and NATS handoff, counted once per event.
+//! Statistics backlog and frozen ClickHouse delivery batch persistence.
 use crate::StoreError;
 use chrono::{DateTime, Utc};
-use sqlx::PgPool;
+use serde_json::{Value, json};
+use sqlx::{PgConnection, PgPool};
+use std::collections::HashSet;
+use uuid::Uuid;
+
+pub const MAX_ADMIT_BATCH: usize = 500;
 
 pub struct Backlog {
     pub pending_events: i64,
@@ -52,4 +57,222 @@ pub async fn backlog(pg: &PgPool) -> Result<Backlog, StoreError> {
         ch_pending_events: r.ch_pending,
         oldest_pending_at: r.oldest,
     })
+}
+
+/// 待入批的事件载体（由 `okapi-worker` 在提交 PG 事务前冻结为不可变 CH 批次）。
+pub struct AdmitEvent {
+    pub key: String,
+    pub payload: Value,
+    pub row: Value,
+}
+
+/// 在调用方事务内去重认领事件键并冻结为 ClickHouse 投递批次。
+///
+/// 排序后插入避免锁顺序反转；只有统计类型（`ch::STATISTICS_LOG_TYPES`）会进入 `rows/payloads`，
+/// 其余事件仍保留认领回执以防 outbox 反复重投。
+pub async fn admit_batch(
+    tx: &mut PgConnection,
+    mut events: Vec<AdmitEvent>,
+) -> Result<(), StoreError> {
+    if events.len() > MAX_ADMIT_BATCH {
+        return Err(StoreError::InvalidData(
+            "delivery admission exceeds batch limit",
+        ));
+    }
+    if events.is_empty() {
+        return Ok(());
+    }
+    events.sort_by(|a, b| a.key.cmp(&b.key));
+    events.dedup_by(|a, b| a.key == b.key);
+    let id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO billing_ch_batches (id,event_count,rows,payloads) VALUES ($1,0,'[]','[]')",
+    )
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
+    let keys: Vec<String> = events.iter().map(|e| e.key.clone()).collect();
+    let claimed = sqlx::query_scalar::<_, String>(
+        "INSERT INTO billing_ch_events (event_key,batch_id) \
+         SELECT k,$2 FROM unnest($1::text[]) AS k ORDER BY k \
+         ON CONFLICT (event_key) DO NOTHING RETURNING event_key",
+    )
+    .bind(&keys)
+    .bind(id)
+    .fetch_all(&mut *tx)
+    .await?;
+    if claimed.is_empty() {
+        sqlx::query("DELETE FROM billing_ch_batches WHERE id=$1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        return Ok(());
+    }
+    let claimed: HashSet<String> = claimed.into_iter().collect();
+    let events: Vec<AdmitEvent> = events
+        .into_iter()
+        .filter(|e| claimed.contains(&e.key))
+        .collect();
+    let mut rows = Vec::with_capacity(events.len());
+    let mut payloads = Vec::with_capacity(events.len());
+    for event in &events {
+        match event.row.get("log_type").and_then(Value::as_i64) {
+            Some(kind) if crate::ch::STATISTICS_LOG_TYPES.contains(&kind) => {
+                rows.push(event.row.clone());
+                payloads.push(json!({"key": event.key, "payload": event.payload}));
+            }
+            kind => tracing::warn!(
+                event = %event.key,
+                log_type = ?kind,
+                "billing event type is not a statistics type; not written to ClickHouse"
+            ),
+        }
+    }
+    let count =
+        i32::try_from(rows.len()).map_err(|_| StoreError::InvalidData("delivery count overflow"))?;
+    let rows = Value::Array(rows);
+    let payloads = Value::Array(payloads);
+    sqlx::query("UPDATE billing_ch_batches SET event_count=$2,rows=$3,payloads=$4 WHERE id=$1")
+        .bind(id)
+        .bind(count)
+        .bind(rows)
+        .bind(payloads)
+        .execute(&mut *tx)
+        .await?;
+    Ok(())
+}
+
+#[derive(Debug, sqlx::FromRow)]
+pub struct ClaimedBatch {
+    pub id: Uuid,
+    pub event_count: i32,
+    pub rows: Value,
+    pub next_retry_at: Option<DateTime<Utc>>,
+}
+
+/// 抢占一个待投递批次并加 5 分钟租约（`<1ms` 短事务，随后立即释放 PG 连接与行锁）。
+pub async fn claim_next_batch(pg: &PgPool) -> Result<Option<ClaimedBatch>, StoreError> {
+    let claimed = sqlx::query_as::<_, ClaimedBatch>(
+        "UPDATE billing_ch_batches b
+         SET next_retry_at = now() + interval '5 minutes'
+         FROM (
+             SELECT id FROM billing_ch_batches
+             WHERE status = 0 AND (next_retry_at IS NULL OR next_retry_at <= now())
+             ORDER BY created_at, id
+             LIMIT 1
+             FOR UPDATE SKIP LOCKED
+         ) c
+         WHERE b.id = c.id
+         RETURNING b.id, b.event_count, b.rows, b.next_retry_at",
+    )
+    .fetch_optional(pg)
+    .await?;
+    Ok(claimed)
+}
+
+/// 主动释放批次租约（当回写 PG 失败时避免空等 5 分钟）。
+pub async fn release_batch_lease(
+    pg: &PgPool,
+    id: Uuid,
+    lease_at: DateTime<Utc>,
+) -> Result<(), StoreError> {
+    sqlx::query(
+        "UPDATE billing_ch_batches
+         SET next_retry_at = NULL
+         WHERE id = $1 AND status = 0 AND next_retry_at = $2",
+    )
+    .bind(id)
+    .bind(lease_at)
+    .execute(pg)
+    .await?;
+    Ok(())
+}
+
+/// 标记批次投递完成、压缩冻结载荷并回写对应 `billing_outbox`。
+pub async fn complete_batch(pg: &PgPool, id: Uuid) -> Result<(), StoreError> {
+    let mut tx = pg.begin().await?;
+    // Compaction is atomic with completion; rollback restores the exact frozen rows.
+    let completed = sqlx::query_scalar::<_, Uuid>(
+        "UPDATE billing_ch_batches
+         SET status = 1, completed_at = now(), next_retry_at = NULL, rows = '[]', payloads = '[]'
+         WHERE id = $1 AND status = 0
+         RETURNING id",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if completed.is_some() {
+        sqlx::query(
+            "UPDATE billing_outbox o
+             SET status = 1, published_at = COALESCE(o.published_at, now()),
+                 ch_batch_id = $1, next_retry_at = NULL
+             FROM billing_ch_events e
+             WHERE e.batch_id = $1
+               AND o.event_id = CASE WHEN e.event_key LIKE 'outbox:%'
+                   THEN substring(e.event_key FROM 8)::uuid END",
+        )
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+/// CAS 推进失败重试计数与退避时间，并在达到 `max_retry` 时转入 `billing_dlq`。
+pub async fn record_batch_failure(
+    pg: &PgPool,
+    id: Uuid,
+    max_retry: i32,
+    lease_at: DateTime<Utc>,
+    error: &str,
+) -> Result<(), StoreError> {
+    let mut tx = pg.begin().await?;
+    // CAS 校验租约归属：若租约已过期并被其他副本接管或完成，放弃写入以免重复累加 retry_count。
+    let updated = sqlx::query_scalar::<_, Uuid>(
+        "UPDATE billing_ch_batches
+         SET retry_count = retry_count + 1,
+             next_retry_at = now() + make_interval(secs => least(300, 5 * power(2, retry_count))),
+             status = CASE WHEN retry_count + 1 >= $2 THEN 2 ELSE 0 END
+         WHERE id = $1 AND status = 0 AND next_retry_at = $3
+         RETURNING id",
+    )
+    .bind(id)
+    .bind(max_retry)
+    .bind(lease_at)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if updated.is_none() {
+        tx.commit().await?;
+        return Ok(());
+    }
+    sqlx::query(
+        "UPDATE billing_outbox o
+         SET status = CASE WHEN b.status = 2 THEN 2 ELSE o.status END,
+             retry_count = b.retry_count,
+             next_retry_at = b.next_retry_at,
+             ch_batch_id = b.id
+         FROM billing_ch_events e
+         JOIN billing_ch_batches b ON b.id = e.batch_id
+         WHERE b.id = $1
+           AND o.event_id = CASE WHEN e.event_key LIKE 'outbox:%'
+               THEN substring(e.event_key FROM 8)::uuid END",
+    )
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO billing_dlq (source, payload, error, retry_count, ch_batch_id, event_key)
+         SELECT 'chsink', v->'payload', $2, b.retry_count, b.id, v->>'key'
+         FROM billing_ch_batches b
+         CROSS JOIN LATERAL jsonb_array_elements(b.payloads) v
+         WHERE b.id = $1 AND b.status = 2
+         ON CONFLICT (event_key) WHERE event_key IS NOT NULL DO NOTHING",
+    )
+    .bind(id)
+    .bind(error)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(())
 }

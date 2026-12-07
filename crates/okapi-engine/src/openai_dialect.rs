@@ -47,8 +47,11 @@ pub fn openai_base(cand: &ChannelCandidate) -> String {
         .unwrap_or_else(|| DEFAULT_OPENAI_BASE.to_owned())
 }
 
-/// Azure 渠道的（端点, api-version）；端点缺失即构造错误。
-fn azure_target(cand: &ChannelCandidate) -> Result<(&str, &str), UpstreamError> {
+/// 构造 Azure 部署目标；端点缺失即构造错误。
+fn azure_target<'a>(
+    cand: &'a ChannelCandidate,
+    deployment: &'a str,
+) -> Result<azure::AzureTarget<'a>, UpstreamError> {
     let endpoint = cand
         .api_base
         .as_deref()
@@ -58,7 +61,12 @@ fn azure_target(cand: &ChannelCandidate) -> Result<(&str, &str), UpstreamError> 
         .api_version
         .as_deref()
         .unwrap_or(azure::DEFAULT_API_VERSION);
-    Ok((endpoint, api_version))
+    Ok(azure::AzureTarget {
+        endpoint,
+        api_version,
+        deployment,
+        credential: &cand.credential,
+    })
 }
 
 impl AppState {
@@ -71,18 +79,10 @@ impl AppState {
     ) -> Result<okapi_providers::image_stream::ImageResponse, UpstreamError> {
         super::account_control::execute(self, cand, model, path, async {
             if is_azure(cand) {
-                let (endpoint, version) = azure_target(cand)?;
+                let target = azure_target(cand, model)?;
                 self.upstreams
                     .azure
-                    .image_stream(
-                        endpoint,
-                        version,
-                        model,
-                        path,
-                        &cand.credential,
-                        body,
-                        &outbound(cand),
-                    )
+                    .image_stream(target, path, body, &outbound(cand))
                     .await
             } else {
                 self.upstreams
@@ -160,18 +160,10 @@ impl AppState {
         }
         super::account_control::execute(self, cand, upstream_model, path, async {
             if is_azure(cand) {
-                let (endpoint, api_version) = azure_target(cand)?;
+                let target = azure_target(cand, upstream_model)?;
                 self.upstreams
                     .azure
-                    .json_relay(
-                        endpoint,
-                        api_version,
-                        upstream_model,
-                        path,
-                        &cand.credential,
-                        body,
-                        &outbound(cand),
-                    )
+                    .json_relay(target, path, body, &outbound(cand))
                     .await
             } else {
                 self.upstreams
@@ -198,17 +190,10 @@ impl AppState {
     ) -> Result<(u16, String, Bytes), UpstreamError> {
         super::account_control::execute(self, cand, upstream_model, "/v1/audio/speech", async {
             if is_azure(cand) {
-                let (endpoint, api_version) = azure_target(cand)?;
+                let target = azure_target(cand, upstream_model)?;
                 self.upstreams
                     .azure
-                    .speech(
-                        endpoint,
-                        api_version,
-                        upstream_model,
-                        &cand.credential,
-                        body,
-                        &outbound(cand),
-                    )
+                    .speech(target, body, &outbound(cand))
                     .await
             } else {
                 self.upstreams
@@ -230,18 +215,10 @@ impl AppState {
     ) -> Result<EmbeddingsResponse, UpstreamError> {
         super::account_control::execute(self, cand, upstream_model, path, async {
             if is_azure(cand) {
-                let (endpoint, api_version) = azure_target(cand)?;
+                let target = azure_target(cand, upstream_model)?;
                 self.upstreams
                     .azure
-                    .audio_multipart(
-                        endpoint,
-                        api_version,
-                        upstream_model,
-                        path,
-                        &cand.credential,
-                        parts,
-                        &outbound(cand),
-                    )
+                    .audio_multipart(target, path, parts, &outbound(cand))
                     .await
             } else {
                 self.upstreams

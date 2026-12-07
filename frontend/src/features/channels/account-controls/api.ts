@@ -27,6 +27,7 @@ export interface ProviderDescriptor {
   native_responses?: NativeResponsesMetadata
   extensions?: string[]
   needs_version_segment?: boolean
+  supports_balance?: boolean
   api_base_placeholder?: string
 }
 export interface UsageResponse {

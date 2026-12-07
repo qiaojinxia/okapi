@@ -55,6 +55,15 @@ fn percent_encode(raw: &str) -> String {
     out
 }
 
+/// Azure OpenAI 部署目标（端点、API 版本、部署名与凭证），收敛多方法重复参数表。
+#[derive(Clone, Copy, Debug)]
+pub struct AzureTarget<'a> {
+    pub endpoint: &'a str,
+    pub api_version: &'a str,
+    pub deployment: &'a str,
+    pub credential: &'a str,
+}
+
 /// Azure OpenAI 上游：薄封装，持有共享的 [`OpenAiUpstream`]。
 #[derive(Clone)]
 pub struct AzureUpstream {
@@ -63,20 +72,18 @@ pub struct AzureUpstream {
 
 impl AzureUpstream {
     /// 与 OpenAI 客户端共用 reqwest client（gateway 只维护一个连接池）。
+    #[must_use]
     pub fn new(inner: OpenAiUpstream) -> Self {
         Self { inner }
     }
 
     pub(crate) fn post(
         &self,
-        endpoint: &str,
-        deployment: &str,
+        target: AzureTarget<'_>,
         path: &str,
-        api_version: &str,
-        credential: &str,
         outbound: &Outbound,
     ) -> Result<reqwest::RequestBuilder, UpstreamError> {
-        let url = deployment_url(endpoint, deployment, path, api_version);
+        let url = deployment_url(target.endpoint, target.deployment, path, target.api_version);
         let request = if image_response_limit(path).is_some() {
             self.inner
                 .http
@@ -84,54 +91,32 @@ impl AzureUpstream {
         } else {
             self.inner.http.post(outbound, url)?
         };
-        Ok(request.header("api-key", credential))
+        Ok(request.header("api-key", target.credential))
     }
 
     /// chat completions：`body` 的 `model` 已被重写为部署名（Azure 忽略该字段，但保持一致）。
-    #[allow(clippy::too_many_arguments)]
     pub async fn chat(
         &self,
-        endpoint: &str,
-        api_version: &str,
-        deployment: &str,
-        credential: &str,
+        target: AzureTarget<'_>,
         body: Bytes,
         stream: bool,
         outbound: &Outbound,
     ) -> Result<ChatResponse, UpstreamError> {
-        let req = self.post(
-            endpoint,
-            deployment,
-            "/chat/completions",
-            api_version,
-            credential,
-            outbound,
-        )?;
+        let req = self.post(target, "/chat/completions", outbound)?;
         self.inner
             .send_chat(req, outbound.proxy_url.as_deref(), body, stream)
             .await
     }
 
     /// 非流式 JSON 端点（embeddings / images/generations 等），`path` 为部署之后的相对路径。
-    #[allow(clippy::too_many_arguments)]
     pub async fn json_relay(
         &self,
-        endpoint: &str,
-        api_version: &str,
-        deployment: &str,
+        target: AzureTarget<'_>,
         path: &str,
-        credential: &str,
         body: Bytes,
         outbound: &Outbound,
     ) -> Result<EmbeddingsResponse, UpstreamError> {
-        let req = self.post(
-            endpoint,
-            deployment,
-            path,
-            api_version,
-            credential,
-            outbound,
-        )?;
+        let req = self.post(target, path, outbound)?;
         self.inner
             .send_json(
                 req,
@@ -145,46 +130,25 @@ impl AzureUpstream {
     /// audio/speech：JSON 入、二进制音频出。
     pub async fn speech(
         &self,
-        endpoint: &str,
-        api_version: &str,
-        deployment: &str,
-        credential: &str,
+        target: AzureTarget<'_>,
         body: Bytes,
         outbound: &Outbound,
     ) -> Result<(u16, String, Bytes), UpstreamError> {
-        let req = self.post(
-            endpoint,
-            deployment,
-            "/audio/speech",
-            api_version,
-            credential,
-            outbound,
-        )?;
+        let req = self.post(target, "/audio/speech", outbound)?;
         self.inner
             .send_speech(req, outbound.proxy_url.as_deref(), body)
             .await
     }
 
     /// audio/transcriptions | translations：multipart 入、JSON 出。
-    #[allow(clippy::too_many_arguments)]
     pub async fn audio_multipart(
         &self,
-        endpoint: &str,
-        api_version: &str,
-        deployment: &str,
+        target: AzureTarget<'_>,
         path: &str,
-        credential: &str,
         parts: Vec<(String, Option<String>, Option<String>, Bytes)>,
         outbound: &Outbound,
     ) -> Result<EmbeddingsResponse, UpstreamError> {
-        let req = self.post(
-            endpoint,
-            deployment,
-            path,
-            api_version,
-            credential,
-            outbound,
-        )?;
+        let req = self.post(target, path, outbound)?;
         self.inner
             .send_multipart(
                 req,

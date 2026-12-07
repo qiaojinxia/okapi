@@ -14,6 +14,7 @@ use fred::interfaces::KeysInterface;
 use fred::types::{Expiration, SetOptions};
 use futures::StreamExt as _;
 use okapi_store::CachedScript;
+use okapi_store::notify as store;
 use serde_json::Value;
 use sqlx::PgPool;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -46,12 +47,7 @@ impl Notifier {
 
     /// 事件分发：读通道配置 → 订阅过滤 → 频率闸 → webhook POST。
     pub async fn dispatch(&self, event: &str, payload: &Value) {
-        let channels = match sqlx::query_scalar!(
-            r#"SELECT value FROM settings WHERE key = 'notify_channels'"#
-        )
-        .fetch_optional(&self.pg)
-        .await
-        {
+        let channels = match store::notify_channels_config(&self.pg).await {
             Ok(channels) => channels,
             Err(error) => {
                 tracing::error!(event, %error, "notification configuration could not be read");
@@ -174,12 +170,7 @@ impl Notifier {
             ch.get("lang").and_then(Value::as_str),
             None,
         );
-        let site = match sqlx::query_scalar!(
-            r#"SELECT value #>> '{}' AS "v!" FROM settings WHERE key = 'site_name'"#
-        )
-        .fetch_optional(&self.pg)
-        .await
-        {
+        let site = match store::site_name(&self.pg).await {
             Ok(site) => site,
             Err(error) => {
                 tracing::error!(event, %error, "notification site name could not be read");
@@ -310,25 +301,11 @@ fn notification_payload(ch: &Value, event: &str, payload: &Value) -> Value {
 /// 同额再按 id 降序兜底排序：没有 tie-break 时 `LIMIT 20` 从同额用户里取谁由 PG 自由决定，
 /// 同一批数据两次轮询能给出不同的 20 个人，通知收件人随机漂移。
 pub async fn scan_balance_low(pg: &PgPool) -> anyhow::Result<Vec<(i64, i64)>> {
-    let threshold = sqlx::query_scalar!(
-        r#"SELECT (value #>> '{}')::bigint AS "v!" FROM settings
-           WHERE key = 'balance_low_threshold_micro'"#
-    )
-    .fetch_optional(pg)
-    .await?
-    .unwrap_or(0);
+    let threshold = store::balance_low_threshold_micro(pg).await?;
     if threshold <= 0 {
         return Ok(Vec::new());
     }
-    let rows = sqlx::query!(
-        r#"SELECT id, balance_micro FROM users
-           WHERE deleted_at IS NULL AND balance_micro < $1 AND balance_micro >= 0
-           ORDER BY balance_micro DESC, id DESC LIMIT 20"#,
-        threshold
-    )
-    .fetch_all(pg)
-    .await?;
-    Ok(rows.into_iter().map(|r| (r.id, r.balance_micro)).collect())
+    Ok(store::list_low_balance_users(pg, threshold, 20).await?)
 }
 
 /// 扫一轮低余额并派发 `balance_low`；阈值关闭或无人低于阈值时不吵。
@@ -359,10 +336,7 @@ pub async fn manual_queues_and_notify(
     notifier: &Notifier,
 ) -> anyhow::Result<(i64, i64)> {
     use fred::interfaces::HashesInterface;
-    let dlq =
-        sqlx::query_scalar!(r#"SELECT COUNT(*)::bigint AS "c!" FROM billing_dlq WHERE status = 0"#)
-            .fetch_one(pg)
-            .await?;
+    let dlq = store::pending_dlq_count(pg).await?;
     if dlq > 0 {
         notifier
             .dispatch("dlq_backlog", &serde_json::json!({ "pending": dlq }))
@@ -386,11 +360,7 @@ pub async fn manual_queues_and_notify(
 pub async fn channel_cooldown_and_notify(pg: &PgPool, notifier: &Notifier) -> anyhow::Result<i64> {
     let cooling = count_cooling_keys(pg).await?;
     if cooling > 0 {
-        let keys = sqlx::query_scalar!(
-            "SELECT id FROM channel_keys WHERE status IN (2, 3, 4, 6) ORDER BY id LIMIT 20"
-        )
-        .fetch_all(pg)
-        .await?;
+        let keys = store::sample_cooling_key_ids(pg, 20).await?;
         notifier
             .dispatch(
                 "channel_cooldown",
@@ -403,10 +373,5 @@ pub async fn channel_cooldown_and_notify(pg: &PgPool, notifier: &Notifier) -> an
 
 /// 当前处于冷却/受限/凭证失效状态的 key 数（channel_cooldown 事件源）。
 pub async fn count_cooling_keys(pg: &PgPool) -> anyhow::Result<i64> {
-    let n = sqlx::query_scalar!(
-        r#"SELECT COUNT(*) AS "n!" FROM channel_keys WHERE status IN (2, 3, 4, 6)"#
-    )
-    .fetch_one(pg)
-    .await?;
-    Ok(n)
+    Ok(store::count_cooling_keys(pg).await?)
 }

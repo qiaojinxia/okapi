@@ -122,11 +122,13 @@ async fn submit(state: AppState, req: Request, edit: bool) -> Response {
         };
         crate::content_filter::enforce_text(
             &state,
-            &headers,
-            &key,
-            request_id,
-            endpoint,
-            &prepared.canonical,
+            crate::content_filter::FilterContext {
+                headers: &headers,
+                key: &key,
+                request_id,
+                endpoint,
+                model: &prepared.canonical,
+            },
             |max_bytes| {
                 let prompt = input.prompt_text();
                 okapi_kernel::content_filter::extract_plain_text(&[prompt.as_str()], max_bytes)

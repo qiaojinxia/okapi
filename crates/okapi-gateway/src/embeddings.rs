@@ -153,11 +153,13 @@ async fn handle(
     let endpoint = format!("/v1{upstream_path}");
     okapi_engine::content_filter::enforce_text(
         state,
-        headers,
-        &key,
-        request_id,
-        &endpoint,
-        &canonical,
+        okapi_engine::content_filter::FilterContext {
+            headers,
+            key: &key,
+            request_id,
+            endpoint: &endpoint,
+            model: &canonical,
+        },
         |max_bytes| okapi_kernel::content_filter::extract_json_values_text(filter_inputs, max_bytes),
     )
     .await?;

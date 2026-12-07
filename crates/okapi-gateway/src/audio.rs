@@ -79,11 +79,13 @@ async fn handle_speech(
         .canonical;
     okapi_engine::content_filter::enforce_text(
         state,
-        headers,
-        &key,
-        request_id,
-        "/v1/audio/speech",
-        &canonical,
+        okapi_engine::content_filter::FilterContext {
+            headers,
+            key: &key,
+            request_id,
+            endpoint: "/v1/audio/speech",
+            model: &canonical,
+        },
         |max_bytes| {
             okapi_kernel::content_filter::extract_plain_text(&[probe.input.as_str()], max_bytes)
         },
@@ -270,11 +272,13 @@ async fn handle_transcriptions(
         let endpoint = format!("/v1{path}");
         okapi_engine::content_filter::enforce_text(
             state,
-            headers,
-            &key,
-            request_id,
-            &endpoint,
-            &canonical,
+            okapi_engine::content_filter::FilterContext {
+                headers,
+                key: &key,
+                request_id,
+                endpoint: &endpoint,
+                model: &canonical,
+            },
             |max_bytes| {
                 let prompts: Vec<String> = parts
                     .iter()

@@ -134,14 +134,16 @@ async fn handle(
     let mut failure = super::failure::Guard::new(
         state,
         &key,
-        request_id,
-        billing_model,
-        "",
-        "/pass/{path}",
-        started,
-        reservation_pool,
-        source_window.as_deref(),
-        &origin,
+        super::failure::GuardSpec {
+            request_id,
+            model: billing_model,
+            requested_model: "",
+            endpoint: "/pass/{path}",
+            started,
+            pool: reservation_pool,
+            source_window: source_window.as_deref(),
+            origin: &origin,
+        },
     );
     let payer = Payer::new(
         state,

@@ -6,6 +6,7 @@
 
 pub mod admin;
 pub mod api_key_secret;
+pub mod audit_logs;
 pub mod audit_snapshots;
 pub mod auth;
 pub mod ch;
@@ -30,15 +31,18 @@ pub mod model_config;
 pub mod model_mapping;
 pub mod mutate;
 pub mod netmatch;
+pub mod notify;
 pub mod oauth_credentials;
 pub mod payments;
 pub mod pg;
 pub mod pool_policy;
 pub mod pricing;
+pub mod pricing_entities;
 pub mod pricing_epochs;
 pub mod provision;
 pub mod redis;
 pub mod subscriptions;
+pub mod teams;
 /// 集成测试的资源闸（只校验环境变量，不连任何服务）。不放在 feature 后面：dev-dependency 打开的 feature
 /// 会让 `cargo build` 与 `cargo test` 各编一份 store 及其全部下游。
 #[doc(hidden)]

@@ -10,6 +10,7 @@ use okapi_engine::state::AppState;
 use okapi_kernel::error::AppError;
 use okapi_kernel::extract::Json as ExtractJson;
 use okapi_kernel::extract::Path;
+use okapi_store::teams::{self as store, NewTeamKey, UpsertMemberOutcome};
 use rand::RngExt;
 use rand::distr::Alphanumeric;
 use serde::Deserialize;
@@ -19,19 +20,6 @@ use sha2::{Digest, Sha256};
 /// Cookie 会话 → user_id（复用 auth_web 的会话鉴权：存储不可达回 503，不是 401）。
 async fn require_session(state: &AppState, headers: &HeaderMap) -> Result<i64, AppError> {
     super::auth_web::require_session(state, headers).await
-}
-
-/// 成员角色查询；None = 非成员。
-async fn member_role(state: &AppState, team: i64, member: i64) -> Result<Option<String>, AppError> {
-    let role = sqlx::query_scalar!(
-        r#"SELECT role FROM team_members WHERE team_user_id = $1 AND member_user_id = $2"#,
-        team,
-        member
-    )
-    .fetch_optional(&state.pg)
-    .await
-    .map_err(okapi_store::StoreError::from)?;
-    Ok(role)
 }
 
 fn can_manage(role: Option<&str>) -> bool {
@@ -60,27 +48,7 @@ pub async fn create_team(
         "team:{name}:{}",
         &uuid::Uuid::new_v4().simple().to_string()[..6]
     );
-    let mut tx = state
-        .pg
-        .begin()
-        .await
-        .map_err(okapi_store::StoreError::from)?;
-    let team_id = sqlx::query_scalar!(
-        r#"INSERT INTO users (username, kind) VALUES ($1, 'team') RETURNING id"#,
-        unique
-    )
-    .fetch_one(&mut *tx)
-    .await
-    .map_err(okapi_store::StoreError::from)?;
-    sqlx::query!(
-        r#"INSERT INTO team_members (team_user_id, member_user_id, role) VALUES ($1, $2, 'owner')"#,
-        team_id,
-        creator
-    )
-    .execute(&mut *tx)
-    .await
-    .map_err(okapi_store::StoreError::from)?;
-    tx.commit().await.map_err(okapi_store::StoreError::from)?;
+    let team_id = store::create_team(&state.pg, &unique, creator).await?;
     super::audit::record_event(
         &state,
         &format!("user:{creator}"),
@@ -110,39 +78,9 @@ pub async fn list_my_teams(
     Query(q): Query<PageQuery>,
 ) -> Result<Json<Value>, AppError> {
     let me = require_session(&state, &headers).await?;
-    let slice = q.slice();
-    let (rows, total) = tokio::try_join!(
-        sqlx::query!(
-            r#"
-        SELECT tm.team_user_id, u.username, tm.role, tm.monthly_spend_limit_micro,
-               (SELECT COUNT(*) FROM team_members x WHERE x.team_user_id = tm.team_user_id)
-                   AS "member_count!"
-        FROM team_members tm
-        JOIN users u ON u.id = tm.team_user_id
-        WHERE tm.member_user_id = $1 AND u.deleted_at IS NULL
-        ORDER BY tm.team_user_id
-        LIMIT $2 OFFSET $3
-        "#,
-            me,
-            slice.limit,
-            slice.offset
-        )
-        .fetch_all(&state.pg),
-        okapi_store::listing::count_unless_all(
-            slice,
-            sqlx::query_scalar!(
-                r#"SELECT COUNT(*)::bigint AS "c!"
-           FROM team_members tm JOIN users u ON u.id = tm.team_user_id
-           WHERE tm.member_user_id = $1 AND u.deleted_at IS NULL"#,
-                me
-            )
-            .fetch_one(&state.pg)
-        ),
-    )
-    .map_err(okapi_store::StoreError::from)?;
-    let total = total.unwrap_or_else(|| okapi_store::listing::len_as_total(rows.len()));
-    let mut data = Vec::with_capacity(rows.len());
-    for r in rows {
+    let page = store::list_user_teams(&state.pg, me, q.slice()).await?;
+    let mut data = Vec::with_capacity(page.data.len());
+    for r in page.data {
         // 团钱包余额走热账本（团数量少，逐个查可接受）
         let balance = state.ledger.balance(r.team_user_id).await?;
         data.push(json!({
@@ -154,7 +92,7 @@ pub async fn list_my_teams(
             "balance_micro": balance.as_micros(),
         }));
     }
-    Ok(Json(json!({ "data": data, "total": total })))
+    Ok(Json(json!({ "data": data, "total": page.total })))
 }
 
 // ---- 成员管理 ----
@@ -180,7 +118,7 @@ pub async fn upsert_member(
     ExtractJson(req): ExtractJson<AddMemberReq>,
 ) -> Result<Json<Value>, AppError> {
     let actor = require_session(&state, &headers).await?;
-    let role = member_role(&state, team_id, actor).await?;
+    let role = store::member_role(&state.pg, team_id, actor).await?;
     if !can_manage(role.as_deref()) {
         return Err(AppError::new(
             StatusCode::FORBIDDEN,
@@ -194,39 +132,28 @@ pub async fn upsert_member(
     if req.monthly_spend_limit_micro.is_some_and(|v| v < 0) {
         return Err(AppError::bad_request().with_param("monthly_spend_limit_micro"));
     }
-    let changed = sqlx::query!(
-        r#"
-        INSERT INTO team_members (team_user_id, member_user_id, role, monthly_spend_limit_micro)
-        VALUES ($1, $2, $3, $4)
-        ON CONFLICT (team_user_id, member_user_id) DO UPDATE SET
-            role = EXCLUDED.role,
-            monthly_spend_limit_micro = EXCLUDED.monthly_spend_limit_micro
-        WHERE team_members.role <> 'owner'
-        "#,
+    match store::upsert_member(
+        &state.pg,
         team_id,
         req.user_id,
-        req.role,
-        req.monthly_spend_limit_micro
+        &req.role,
+        req.monthly_spend_limit_micro,
     )
-    .execute(&state.pg)
-    .await
-    .map_err(|error| {
-        // member_user_id 的外键：加一个不存在的用户是调用方的输入问题（曾直接 500）。
-        // 团队本身已由上面的 member_role 校验过，这里的 23503 只可能来自成员 id。
-        if error
-            .as_database_error()
-            .is_some_and(|database| database.code().as_deref() == Some("23503"))
-        {
-            AppError::new(StatusCode::NOT_FOUND, okapi_api::codes::NOT_FOUND).with_param("user_id")
-        } else {
-            okapi_store::StoreError::from(error).into()
+    .await?
+    {
+        UpsertMemberOutcome::UserNotFound => {
+            return Err(
+                AppError::new(StatusCode::NOT_FOUND, okapi_api::codes::NOT_FOUND)
+                    .with_param("user_id"),
+            );
         }
-    })?;
-    if changed.rows_affected() == 0 {
-        return Err(
-            AppError::new(StatusCode::FORBIDDEN, okapi_api::codes::PERMISSION_DENIED)
-                .with_param("team_owner"),
-        );
+        UpsertMemberOutcome::ProtectedOwner => {
+            return Err(
+                AppError::new(StatusCode::FORBIDDEN, okapi_api::codes::PERMISSION_DENIED)
+                    .with_param("team_owner"),
+            );
+        }
+        UpsertMemberOutcome::Updated => {}
     }
     // 团 key 的鉴权缓存（含限额快照）失效
     state.sched.auth_flush().await;
@@ -263,7 +190,10 @@ pub async fn create_team_key(
     ExtractJson(req): ExtractJson<TeamKeyReq>,
 ) -> Result<Json<Value>, AppError> {
     let member = require_session(&state, &headers).await?;
-    if member_role(&state, team_id, member).await?.is_none() {
+    if store::member_role(&state.pg, team_id, member)
+        .await?
+        .is_none()
+    {
         return Err(AppError::new(
             StatusCode::FORBIDDEN,
             okapi_api::codes::PERMISSION_DENIED,
@@ -283,18 +213,17 @@ pub async fn create_team_key(
         None => "team",
     };
     let key_prefix: String = token.chars().take(16).collect();
-    let key_id = sqlx::query_scalar!(
-        r#"INSERT INTO api_keys (user_id, key_hash, key_prefix, name, member_user_id)
-           VALUES ($1, $2, $3, $4, $5) RETURNING id"#,
-        team_id,
-        key_hash,
-        key_prefix,
-        name,
-        member
+    let key_id = store::create_team_key(
+        &state.pg,
+        &NewTeamKey {
+            team_id,
+            member_user_id: member,
+            key_hash: &key_hash,
+            key_prefix: &key_prefix,
+            name,
+        },
     )
-    .fetch_one(&state.pg)
-    .await
-    .map_err(okapi_store::StoreError::from)?;
+    .await?;
     super::audit::record_event(
         &state,
         &format!("user:{member}"),
@@ -324,30 +253,16 @@ pub async fn team_usage(
     Path(team_id): Path<i64>,
 ) -> Result<Json<Value>, AppError> {
     let actor = require_session(&state, &headers).await?;
-    if member_role(&state, team_id, actor).await?.is_none() {
+    if store::member_role(&state.pg, team_id, actor)
+        .await?
+        .is_none()
+    {
         return Err(AppError::new(
             StatusCode::FORBIDDEN,
             okapi_api::codes::PERMISSION_DENIED,
         ));
     }
-    let rows = sqlx::query!(
-        r#"
-        SELECT tm.member_user_id, u.username, tm.role, tm.monthly_spend_limit_micro,
-               COALESCE(SUM(k.used_micro), 0)::bigint AS "used_micro!"
-        FROM team_members tm
-        JOIN users u ON u.id = tm.member_user_id
-        LEFT JOIN api_keys k
-               ON k.user_id = tm.team_user_id AND k.member_user_id = tm.member_user_id
-              AND k.deleted_at IS NULL
-        WHERE tm.team_user_id = $1
-        GROUP BY tm.member_user_id, u.username, tm.role, tm.monthly_spend_limit_micro
-        ORDER BY tm.member_user_id
-        "#,
-        team_id
-    )
-    .fetch_all(&state.pg)
-    .await
-    .map_err(okapi_store::StoreError::from)?;
+    let rows = store::list_team_member_usage(&state.pg, team_id).await?;
     let mut data = Vec::with_capacity(rows.len());
     for r in rows {
         let month_spend = state

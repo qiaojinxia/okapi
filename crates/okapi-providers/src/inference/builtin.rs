@@ -65,10 +65,12 @@ plugin!(
         }
         let response = client
             .chat(
-                required_base(&r)?,
-                r.api_version.unwrap_or(crate::azure::DEFAULT_API_VERSION),
-                r.model,
-                r.credential,
+                crate::azure::AzureTarget {
+                    endpoint: required_base(&r)?,
+                    api_version: r.api_version.unwrap_or(crate::azure::DEFAULT_API_VERSION),
+                    deployment: r.model,
+                    credential: r.credential,
+                },
                 r.body,
                 r.stream,
                 r.outbound,
@@ -127,10 +129,12 @@ plugin!(
         Ok(Response::Messages(
             client
                 .messages(
-                    required_base(&r)?,
-                    r.region,
-                    r.credential,
-                    r.model,
+                    crate::bedrock::BedrockTarget {
+                        api_base: required_base(&r)?,
+                        region: r.region,
+                        credential: r.credential,
+                        model_id: r.model,
+                    },
                     r.body,
                     r.stream,
                     r.outbound,

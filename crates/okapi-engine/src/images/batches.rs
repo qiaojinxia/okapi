@@ -156,11 +156,13 @@ async fn submit(state: &AppState, req: Request, id: Uuid) -> Result<Batch, AppEr
     let prepared = super::prepare_model(state, &key, &input.model, units).await?;
     crate::content_filter::enforce_text(
         state,
-        &headers,
-        &key,
-        id,
-        "/v1/images/batches",
-        &prepared.canonical,
+        crate::content_filter::FilterContext {
+            headers: &headers,
+            key: &key,
+            request_id: id,
+            endpoint: "/v1/images/batches",
+            model: &prepared.canonical,
+        },
         |max_bytes| {
             let prompts: Vec<&str> = input.items.iter().map(|i| i.prompt.as_str()).collect();
             okapi_kernel::content_filter::extract_plain_text(&prompts, max_bytes)

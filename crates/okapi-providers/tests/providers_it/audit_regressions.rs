@@ -310,10 +310,12 @@ async fn bedrock_partial_frame_at_eof_is_an_error() {
     let response = okapi_providers::BedrockUpstream::new()
         .unwrap()
         .messages(
-            &base,
-            Some("us-east-1"),
-            "synthetic",
-            "claude",
+            okapi_providers::bedrock::BedrockTarget {
+                api_base: &base,
+                region: Some("us-east-1"),
+                credential: "synthetic",
+                model_id: "claude",
+            },
             Bytes::from_static(br#"{"messages":[]}"#),
             true,
             &okapi_providers::Outbound::default(),

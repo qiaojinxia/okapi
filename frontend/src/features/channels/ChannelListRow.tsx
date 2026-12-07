@@ -80,9 +80,11 @@ export function ChannelListRow({
   onDelete,
 }: ChannelListRowProps) {
   const { t } = useTranslation()
+  const { descriptor } = useAccountCapabilities(c.provider)
   const pinned = Boolean(c.pinned)
   const hasKeyAlert = enabled && c.keys.length > 0 && c.keys.some((k) => k.status !== 1)
-  const canQueryBalance = enabled && balanceSupported(c.provider)
+  const supportsBalance = balanceSupported(c.provider, descriptor)
+  const canQueryBalance = enabled && supportsBalance
 
   return (
     <tr
@@ -231,7 +233,7 @@ export function ChannelListRow({
                       <MenuItem icon={ShieldCheck} onSelect={onVerify}>
                         {t('admin:channelVerifyAction')}
                       </MenuItem>
-                      {balanceSupported(c.provider) && (
+                      {supportsBalance && (
                         <MenuItem icon={Wallet} disabled={balancing} onSelect={onBalance}>
                           {t('admin:balanceQuery')}
                         </MenuItem>
@@ -324,7 +326,7 @@ export function ChannelListRow({
                 <LastBalance
                   balance={c.last_balance}
                   refreshing={balancing}
-                  onRefresh={balanceSupported(c.provider) ? onBalance : undefined}
+                  onRefresh={supportsBalance ? onBalance : undefined}
                 />
               </div>
 

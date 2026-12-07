@@ -15,6 +15,7 @@ use axum::response::{IntoResponse, Response};
 use okapi_api::permissions;
 use okapi_engine::state::AppState;
 use okapi_kernel::error::AppError;
+use okapi_store::audit_logs::{self as store, AuditLogFilter, AuditLogRow};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -69,33 +70,6 @@ pub struct AuditExportQuery {
     pub format: Option<String>,
 }
 
-#[derive(sqlx::FromRow)]
-struct AuditDbRow {
-    id: i64,
-    actor: String,
-    action: String,
-    target: Option<String>,
-    detail: Option<Value>,
-    ip: Option<String>,
-    user_agent: Option<String>,
-    trace_id: Option<String>,
-    actor_key_id: Option<i64>,
-    created_at: chrono::DateTime<chrono::Utc>,
-}
-
-struct NormalizedFilters {
-    from: chrono::DateTime<chrono::Utc>,
-    to: Option<chrono::DateTime<chrono::Utc>>,
-    actor: Option<String>,
-    action: Option<String>,
-    target: Option<String>,
-    ip: Option<String>,
-    keyword: Option<String>,
-    trace_id: Option<String>,
-    actor_key_id: Option<i64>,
-    before: Option<i64>,
-}
-
 fn trimmed(v: Option<&str>) -> Option<String> {
     v.map(str::trim)
         .filter(|s| !s.is_empty())
@@ -112,7 +86,7 @@ fn validate_ip_filter(raw: Option<&str>) -> Result<Option<String>, AppError> {
     Ok(Some(s))
 }
 
-fn normalize_filters(q: &AuditQuery) -> Result<NormalizedFilters, AppError> {
+fn normalize_filters(q: &AuditQuery) -> Result<AuditLogFilter, AppError> {
     let hours = i64::from(q.hours.unwrap_or(168).clamp(1, 24 * 90));
     let from = q
         .from
@@ -128,7 +102,7 @@ fn normalize_filters(q: &AuditQuery) -> Result<NormalizedFilters, AppError> {
         okapi_store::listing::escape_like(&capped)
     });
     let trace_id = trimmed(q.trace_id.as_deref());
-    Ok(NormalizedFilters {
+    Ok(AuditLogFilter {
         from,
         to: q.to,
         actor,
@@ -140,88 +114,6 @@ fn normalize_filters(q: &AuditQuery) -> Result<NormalizedFilters, AppError> {
         actor_key_id: q.actor_key_id,
         before: q.before,
     })
-}
-
-/// 列表、计数与导出共用的过滤条件（$1–$10，绑定顺序见 [`bind_filters`]）。
-macro_rules! audit_where {
-    () => {
-        r"
-        WHERE created_at >= $1
-          AND ($2::timestamptz IS NULL OR created_at < $2)
-          AND ($3::text IS NULL OR actor = $3)
-          AND ($4::text IS NULL OR action LIKE $4 || '%' ESCAPE '\')
-          AND ($5::text IS NULL OR target = $5)
-          AND ($6::bigint IS NULL OR id < $6)
-          AND ($7::text IS NULL OR ip <<= $7::inet OR (ip IS NULL AND detail->>'ip' = $7))
-          AND ($8::text IS NULL OR trace_id = $8)
-          AND ($9::bigint IS NULL OR actor_key_id = $9)
-          AND (
-              $10::text IS NULL
-              OR target ILIKE '%' || $10 || '%' ESCAPE '\'
-              OR actor ILIKE '%' || $10 || '%' ESCAPE '\'
-              OR action ILIKE '%' || $10 || '%' ESCAPE '\'
-              OR COALESCE(trace_id, '') ILIKE '%' || $10 || '%' ESCAPE '\'
-              OR COALESCE(user_agent, '') ILIKE '%' || $10 || '%' ESCAPE '\'
-              OR COALESCE(detail::text, '') ILIKE '%' || $10 || '%' ESCAPE '\'
-          )
-        "
-    };
-}
-
-fn bind_filters<'q, O>(
-    query: sqlx::query::QueryAs<'q, sqlx::Postgres, O, sqlx::postgres::PgArguments>,
-    f: &'q NormalizedFilters,
-) -> sqlx::query::QueryAs<'q, sqlx::Postgres, O, sqlx::postgres::PgArguments> {
-    query
-        .bind(f.from)
-        .bind(f.to)
-        .bind(&f.actor)
-        .bind(&f.action)
-        .bind(&f.target)
-        .bind(f.before)
-        .bind(&f.ip)
-        .bind(&f.trace_id)
-        .bind(f.actor_key_id)
-        .bind(&f.keyword)
-}
-
-async fn fetch_audit_rows(
-    state: &AppState,
-    f: &NormalizedFilters,
-    limit: i64,
-    offset: i64,
-) -> Result<Vec<AuditDbRow>, AppError> {
-    let query = sqlx::query_as::<_, AuditDbRow>(concat!(
-        r"
-        SELECT id, actor, action, target, detail, host(ip) AS ip,
-               user_agent, trace_id, actor_key_id, created_at
-        FROM audit_logs",
-        audit_where!(),
-        r"
-        ORDER BY id DESC
-        LIMIT $11 OFFSET $12
-        ",
-    ));
-    let rows = bind_filters(query, f)
-        .bind(limit)
-        .bind(offset)
-        .fetch_all(&state.pg)
-        .await
-        .map_err(okapi_store::StoreError::from)?;
-    Ok(rows)
-}
-
-/// 过滤后的总条数（页码用）。审计表按月分区、按保留期清理，量级在万条以内。
-async fn count_audit_rows(state: &AppState, f: &NormalizedFilters) -> Result<i64, AppError> {
-    let query = sqlx::query_as::<_, (i64,)>(concat!(
-        "SELECT COUNT(*)::bigint FROM audit_logs",
-        audit_where!()
-    ));
-    let (total,) = bind_filters(query, f)
-        .fetch_one(&state.pg)
-        .await
-        .map_err(okapi_store::StoreError::from)?;
-    Ok(total)
 }
 
 /// 操作者标签回填：`admin:42` → 用户名；`mcp:3` → key 名 + 属主；`user:7` → 用户名；
@@ -248,35 +140,10 @@ async fn resolve_actors(
     key_ids.sort_unstable();
     key_ids.dedup();
 
-    let users: HashMap<i64, String> = if user_ids.is_empty() {
-        HashMap::new()
-    } else {
-        sqlx::query!(
-            r#"SELECT id, username FROM users WHERE id = ANY($1)"#,
-            &user_ids
-        )
-        .fetch_all(&state.pg)
-        .await
-        .map_err(okapi_store::StoreError::from)?
-        .into_iter()
-        .map(|r| (r.id, r.username))
-        .collect()
-    };
-    let keys: HashMap<i64, (String, String)> = if key_ids.is_empty() {
-        HashMap::new()
-    } else {
-        sqlx::query!(
-            r#"SELECT k.id, k.name, u.username FROM api_keys k JOIN users u ON u.id = k.user_id
-               WHERE k.id = ANY($1)"#,
-            &key_ids
-        )
-        .fetch_all(&state.pg)
-        .await
-        .map_err(okapi_store::StoreError::from)?
-        .into_iter()
-        .map(|r| (r.id, (r.name, r.username)))
-        .collect()
-    };
+    let (users, keys) = tokio::try_join!(
+        store::resolve_usernames(&state.pg, &user_ids),
+        store::resolve_api_keys(&state.pg, &key_ids),
+    )?;
 
     Ok(actors
         .iter()
@@ -299,7 +166,7 @@ async fn resolve_actors(
         .collect())
 }
 
-fn serialize_row(r: &AuditDbRow, labels: &HashMap<String, Value>) -> Value {
+fn serialize_row(r: &AuditLogRow, labels: &HashMap<String, Value>) -> Value {
     json!({
         "id": r.id,
         "actor": r.actor,
@@ -329,8 +196,8 @@ pub async fn list(
     let offset = q.offset.unwrap_or(0).max(0);
     let filters = normalize_filters(&q)?;
     let (rows, total) = tokio::try_join!(
-        fetch_audit_rows(&state, &filters, limit, offset),
-        count_audit_rows(&state, &filters),
+        store::fetch_rows(&state.pg, &filters, limit, offset),
+        store::count_rows(&state.pg, &filters),
     )?;
 
     let actors: Vec<String> = rows.iter().map(|r| r.actor.clone()).collect();
@@ -367,7 +234,7 @@ fn csv_cell(raw: &str) -> String {
     }
 }
 
-fn render_csv(rows: &[AuditDbRow], labels: &HashMap<String, Value>) -> String {
+fn render_csv(rows: &[AuditLogRow], labels: &HashMap<String, Value>) -> String {
     let mut out = String::from(
         "\u{FEFF}id,created_at,actor,actor_label,action,target,ip,actor_key_id,trace_id,user_agent,detail\n",
     );
@@ -437,7 +304,7 @@ pub async fn export(
     }
     let limit = q.query.limit.unwrap_or(2000).clamp(1, 5000);
     let filters = normalize_filters(&q.query)?;
-    let mut rows = fetch_audit_rows(&state, &filters, limit + 1, 0).await?;
+    let mut rows = store::fetch_rows(&state.pg, &filters, limit + 1, 0).await?;
     let truncated = i64::try_from(rows.len()).unwrap_or(0) > limit;
     if truncated {
         rows.truncate(usize::try_from(limit).unwrap_or(2000));
@@ -516,13 +383,7 @@ pub async fn actions(
     headers: HeaderMap,
 ) -> Result<Json<Value>, AppError> {
     super::admin::guard(&state, &headers, permissions::AUDIT_READ).await?;
-    let rows = sqlx::query_scalar!(
-        r#"SELECT DISTINCT action FROM audit_logs
-           WHERE created_at >= now() - interval '90 days' ORDER BY action"#
-    )
-    .fetch_all(&state.pg)
-    .await
-    .map_err(okapi_store::StoreError::from)?;
+    let rows = store::recent_actions(&state.pg).await?;
     Ok(Json(json!({ "data": rows })))
 }
 
@@ -583,14 +444,10 @@ pub async fn record_login(
     let resolved = if user_id.is_some() {
         user_id
     } else {
-        sqlx::query_scalar!(
-            r#"SELECT id FROM users WHERE email = $1 AND deleted_at IS NULL"#,
-            email
-        )
-        .fetch_optional(&state.pg)
-        .await
-        .ok()
-        .flatten()
+        store::active_user_id_by_email(&state.pg, email)
+            .await
+            .ok()
+            .flatten()
     };
     let actor = resolved.map_or_else(|| "anon".to_owned(), |id| format!("user:{id}"));
     let ua = headers
@@ -624,15 +481,6 @@ pub async fn record_login(
     .await;
 }
 
-#[derive(sqlx::FromRow)]
-struct MyLoginRow {
-    action: String,
-    detail: Option<Value>,
-    ip: Option<String>,
-    user_agent: Option<String>,
-    created_at: chrono::DateTime<chrono::Utc>,
-}
-
 /// GET /api/me/logins：我最近的登录记录（含密码登录与 OAuth 登录，成功与失败各带 IP / UA / 时间）。
 pub async fn my_logins(
     State(state): State<AppState>,
@@ -640,16 +488,7 @@ pub async fn my_logins(
 ) -> Result<Json<Value>, AppError> {
     let key = crate::console_auth::authenticate(&state, &headers).await?;
     let actor = format!("user:{}", key.user_id);
-    let rows = sqlx::query_as::<_, MyLoginRow>(
-        "SELECT action, detail, host(ip) AS ip, user_agent, created_at
-         FROM audit_logs
-         WHERE actor = $1 AND action IN ('user.login', 'user.login_failed')
-         ORDER BY id DESC LIMIT 20",
-    )
-    .bind(actor)
-    .fetch_all(&state.pg)
-    .await
-    .map_err(okapi_store::StoreError::from)?;
+    let rows = store::list_recent_user_logins(&state.pg, &actor, 20).await?;
     let data: Vec<Value> = rows
         .into_iter()
         .map(|r| {

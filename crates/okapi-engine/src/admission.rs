@@ -262,14 +262,16 @@ pub async fn admit_and_reserve(
     let failure = super::failure::Guard::new(
         state,
         key,
-        spec.request_id,
-        spec.canonical,
-        spec.requested_model,
-        spec.endpoint,
-        spec.started,
-        pool,
-        source_window.as_deref(),
-        &origin,
+        super::failure::GuardSpec {
+            request_id: spec.request_id,
+            model: spec.canonical,
+            requested_model: spec.requested_model,
+            endpoint: spec.endpoint,
+            started: spec.started,
+            pool,
+            source_window: source_window.as_deref(),
+            origin: &origin,
+        },
     );
     Ok(AdmittedReservation {
         pool,

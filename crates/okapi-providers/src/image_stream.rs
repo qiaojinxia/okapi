@@ -52,23 +52,14 @@ impl OpenAiUpstream {
 }
 
 impl AzureUpstream {
-    #[allow(clippy::too_many_arguments)]
     pub async fn image_stream(
         &self,
-        endpoint: &str,
-        version: &str,
-        deployment: &str,
+        target: crate::azure::AzureTarget<'_>,
         path: &str,
-        credential: &str,
         body: ImageBody,
         outbound: &Outbound,
     ) -> Result<ImageResponse, UpstreamError> {
-        send(
-            self.post(endpoint, deployment, path, version, credential, outbound)?,
-            body,
-            outbound,
-        )
-        .await
+        send(self.post(target, path, outbound)?, body, outbound).await
     }
 }
 

@@ -56,7 +56,20 @@ pub(super) async fn start(
     let pending = ctx.state.settlements.clone();
     // Track the entire dispatch: cancellation while awaiting upstream headers must not orphan a bill.
     pending.spawn(async move {
-        let mut failure = super::super::failure::Guard::new(&ctx.state,&ctx.key,ctx.request_id,&ctx.prepared.canonical,&ctx.input.model,&ctx.endpoint,ctx.started,ctx.reserved_pool,ctx.source_window.as_deref(),&ctx.origin);
+        let mut failure = super::super::failure::Guard::new(
+            &ctx.state,
+            &ctx.key,
+            super::super::failure::GuardSpec {
+                request_id: ctx.request_id,
+                model: &ctx.prepared.canonical,
+                requested_model: &ctx.input.model,
+                endpoint: &ctx.endpoint,
+                started: ctx.started,
+                pool: ctx.reserved_pool,
+                source_window: ctx.source_window.as_deref(),
+                origin: &ctx.origin,
+            },
+        );
         let mut sender = Some(tx);
         let opened = tokio::time::timeout_at(deadline(&ctx), open(&ctx, candidates)).await
             .unwrap_or_else(|_| Err(AppError::new(StatusCode::GATEWAY_TIMEOUT, codes::UPSTREAM_TIMEOUT)));

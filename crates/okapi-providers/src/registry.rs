@@ -172,6 +172,7 @@ pub struct ProviderPublicMetadata {
     pub native_responses: NativeResponsesDescriptor,
     pub extensions: Vec<&'static str>,
     pub needs_version_segment: bool,
+    pub supports_balance: bool,
     pub api_base_placeholder: &'static str,
 }
 
@@ -187,6 +188,8 @@ pub struct ProviderDescriptor {
     pub default_base: Option<&'static str>,
     pub api_base_placeholder: &'static str,
     pub needs_version_segment: bool,
+    /// Whether this adapter exposes a queryable upstream account balance endpoint.
+    pub supports_balance: bool,
     pub native_responses: NativeResponses,
     pub ingress: &'static [ApiFormat],
     pub transports: &'static [WireTransport],
@@ -256,6 +259,7 @@ impl ProviderDescriptor {
                 .map(|ext| ext.as_str())
                 .collect(),
             needs_version_segment: self.needs_version_segment,
+            supports_balance: self.supports_balance,
             api_base_placeholder: self.api_base_placeholder,
         }
     }
@@ -386,6 +390,7 @@ pub const BUILT_INS: &[ProviderDescriptor] = &[
         default_base: Some("https://api.openai.com/v1"),
         api_base_placeholder: "https://api.openai.com/v1",
         needs_version_segment: false,
+        supports_balance: true,
         native_responses: okapi_domain::provider_contract::OPENAI.native_responses,
         ingress: CHAT_FORMATS,
         transports: HTTP_AND_WS,
@@ -405,6 +410,7 @@ pub const BUILT_INS: &[ProviderDescriptor] = &[
         default_base: Some("https://api.openai.com/v1"),
         api_base_placeholder: "https://api.openai.com/v1",
         needs_version_segment: false,
+        supports_balance: true,
         native_responses: okapi_domain::provider_contract::OPENAI_COMPAT.native_responses,
         ingress: CHAT_FORMATS,
         // Preserve the existing WS ingress boundary; compatibility requires separate verification.
@@ -425,6 +431,7 @@ pub const BUILT_INS: &[ProviderDescriptor] = &[
         default_base: None,
         api_base_placeholder: "https://{resource}.openai.azure.com",
         needs_version_segment: false,
+        supports_balance: false,
         native_responses: NativeResponses::Unsupported,
         ingress: CHAT_FORMATS,
         transports: HTTP,
@@ -444,6 +451,7 @@ pub const BUILT_INS: &[ProviderDescriptor] = &[
         default_base: Some("https://api.anthropic.com/v1"),
         api_base_placeholder: "https://api.anthropic.com/v1",
         needs_version_segment: true,
+        supports_balance: false,
         native_responses: NativeResponses::Unsupported,
         ingress: CHAT_FORMATS,
         transports: HTTP,
@@ -463,6 +471,7 @@ pub const BUILT_INS: &[ProviderDescriptor] = &[
         default_base: Some("https://generativelanguage.googleapis.com/v1beta"),
         api_base_placeholder: "https://generativelanguage.googleapis.com/v1beta",
         needs_version_segment: true,
+        supports_balance: false,
         native_responses: NativeResponses::Unsupported,
         ingress: CHAT_FORMATS,
         transports: HTTP,
@@ -482,6 +491,7 @@ pub const BUILT_INS: &[ProviderDescriptor] = &[
         default_base: None,
         api_base_placeholder: "https://bedrock-runtime.us-east-1.amazonaws.com",
         needs_version_segment: false,
+        supports_balance: false,
         native_responses: NativeResponses::Unsupported,
         ingress: CHAT_FORMATS,
         transports: HTTP,
@@ -501,6 +511,7 @@ pub const BUILT_INS: &[ProviderDescriptor] = &[
         default_base: None,
         api_base_placeholder: "https://us-central1-aiplatform.googleapis.com/v1/projects/{project}/locations/us-central1",
         needs_version_segment: false,
+        supports_balance: false,
         native_responses: NativeResponses::Unsupported,
         ingress: CHAT_FORMATS,
         transports: HTTP,
@@ -520,6 +531,7 @@ pub const BUILT_INS: &[ProviderDescriptor] = &[
         default_base: Some(crate::oauth::anthropic_max::DEFAULT_API_BASE),
         api_base_placeholder: crate::oauth::anthropic_max::DEFAULT_API_BASE,
         needs_version_segment: false,
+        supports_balance: false,
         native_responses: NativeResponses::Unsupported,
         ingress: CHAT_FORMATS,
         transports: HTTP,
@@ -539,6 +551,7 @@ pub const BUILT_INS: &[ProviderDescriptor] = &[
         default_base: Some(crate::oauth::codex::DEFAULT_API_BASE),
         api_base_placeholder: crate::oauth::codex::DEFAULT_API_BASE,
         needs_version_segment: false,
+        supports_balance: false,
         native_responses: okapi_domain::provider_contract::CODEX.native_responses,
         ingress: RESPONSES_FORMATS,
         transports: HTTP_AND_WS,
@@ -558,6 +571,7 @@ pub const BUILT_INS: &[ProviderDescriptor] = &[
         default_base: None,
         api_base_placeholder: "https://upstream.example.com",
         needs_version_segment: false,
+        supports_balance: false,
         native_responses: NativeResponses::Unsupported,
         ingress: &[],
         transports: HTTP,
@@ -719,6 +733,7 @@ mod tests {
             assert!(meta.get("credential").is_none(), "never expose credential key");
             assert_eq!(meta["auth_mode"], d.credential.as_str());
             assert_eq!(meta["needs_version_segment"], d.needs_version_segment);
+            assert_eq!(meta["supports_balance"], d.supports_balance);
             assert_ne!(
                 meta["api_base_placeholder"].as_str().unwrap_or_default(),
                 ""

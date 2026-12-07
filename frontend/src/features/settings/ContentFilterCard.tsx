@@ -1,14 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import {
-  ArrowUpRight,
-  CheckCircle2,
-  FlaskConical,
-  RotateCcw,
-  ShieldAlert,
-  Sparkles,
-  Upload,
-} from 'lucide-react'
+import { ArrowUpRight, RotateCcw, ShieldAlert, Sparkles, Upload } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Badge } from '@/components/ui/badge'
@@ -26,91 +18,28 @@ import { apiFetch } from '@/lib/api'
 import { describeError } from '@/lib/i18n'
 import { commitSetting, invalidateSettingViews } from '@/lib/invalidate'
 import { qk } from '@/lib/query-keys'
+import { ContentFilterSandbox } from './content-filter/ContentFilterSandbox'
+import {
+  CONTENT_FILTER_KEY,
+  DEFAULT_POLICY,
+  MAX_REGEX_PATTERNS,
+  MAX_WORDS,
+  SCAN_KB_OPTIONS,
+  normalizePolicy,
+  parseLines,
+  policyEquals,
+  type ContentFilterAction,
+  type ContentFilterPolicy,
+} from './content-filter/types'
 import { useAdminSetting } from './use-setting'
 
-export const CONTENT_FILTER_KEY = 'content_filter'
-
-export type ContentFilterAction = 'block' | 'audit'
-
-export interface ContentFilterPolicy {
-  enabled: boolean
-  action: ContentFilterAction
-  words: string[]
-  regex_patterns: string[]
-  normalize: boolean
-  exempt_admins: boolean
-  exempt_groups: string[]
-  max_scan_kb: number
-}
-
-export interface ContentFilterHit {
-  kind: 'keyword' | 'regex'
-  rule: string
-  matched: string
-  excerpt: string
-}
-
-export interface ContentFilterTestReport {
-  enabled: boolean
-  action: ContentFilterAction
-  matched: boolean
-  scanned_bytes: number
-  truncated: boolean
-  normalized_preview: string
-  hits: ContentFilterHit[]
-}
-
-const DEFAULT_POLICY: ContentFilterPolicy = {
-  enabled: false,
-  action: 'block',
-  words: [],
-  regex_patterns: [],
-  normalize: true,
-  exempt_admins: false,
-  exempt_groups: [],
-  max_scan_kb: 256,
-}
-
-const MAX_WORDS = 5000
-const MAX_REGEX_PATTERNS = 64
-const SCAN_KB_OPTIONS = [64, 128, 256, 512, 1024, 2048] as const
-
-function parseLines(text: string): string[] {
-  const seen = new Set<string>()
-  const result: string[] = []
-  for (const raw of text.split(/\r?\n/)) {
-    const trimmed = raw.trim()
-    if (!trimmed || seen.has(trimmed)) continue
-    seen.add(trimmed)
-    result.push(trimmed)
-  }
-  return result
-}
-
-function normalizePolicy(raw: Partial<ContentFilterPolicy> | null | undefined): ContentFilterPolicy {
-  if (!raw || typeof raw !== 'object') return DEFAULT_POLICY
-  return {
-    enabled: raw.enabled === true,
-    action: raw.action === 'audit' ? 'audit' : 'block',
-    words: Array.isArray(raw.words) ? raw.words.filter((w): w is string => typeof w === 'string') : [],
-    regex_patterns: Array.isArray(raw.regex_patterns)
-      ? raw.regex_patterns.filter((r): r is string => typeof r === 'string')
-      : [],
-    normalize: raw.normalize !== false,
-    exempt_admins: raw.exempt_admins === true,
-    exempt_groups: Array.isArray(raw.exempt_groups)
-      ? raw.exempt_groups.filter((g): g is string => typeof g === 'string')
-      : [],
-    max_scan_kb:
-      typeof raw.max_scan_kb === 'number' && Number.isInteger(raw.max_scan_kb) && raw.max_scan_kb >= 8 && raw.max_scan_kb <= 2048
-        ? raw.max_scan_kb
-        : DEFAULT_POLICY.max_scan_kb,
-  }
-}
-
-function policyEquals(a: ContentFilterPolicy, b: ContentFilterPolicy): boolean {
-  return JSON.stringify(a) === JSON.stringify(b)
-}
+export {
+  CONTENT_FILTER_KEY,
+  type ContentFilterAction,
+  type ContentFilterHit,
+  type ContentFilterPolicy,
+  type ContentFilterTestReport,
+} from './content-filter/types'
 
 /// 内容合规 / 敏感词过滤配置页（settings.content_filter）与在线试测台。
 export function ContentFilterCard() {
@@ -139,9 +68,6 @@ export function ContentFilterCard() {
   const [maxScanKb, setMaxScanKb] = useState(DEFAULT_POLICY.max_scan_kb)
   const [wordsText, setWordsText] = useState('')
   const [regexText, setRegexText] = useState('')
-
-  const [sampleText, setSampleText] = useState('')
-  const [testResult, setTestResult] = useState<ContentFilterTestReport | null>(null)
 
   const applySaved = (policy: ContentFilterPolicy) => {
     setEnabled(policy.enabled)
@@ -201,16 +127,6 @@ export function ContentFilterCard() {
       void invalidateSettingViews(queryClient, CONTENT_FILTER_KEY)
       toast.success(t('admin:saved'))
     },
-    onError: (err) => toast.error(describeError(err)),
-  })
-
-  const runTest = useMutation({
-    mutationFn: () =>
-      apiFetch<ContentFilterTestReport>('/admin/settings/content-filter/test', {
-        method: 'POST',
-        body: { text: sampleText, policy: draftPolicy },
-      }),
-    onSuccess: (report) => setTestResult(report),
     onError: (err) => toast.error(describeError(err)),
   })
 
@@ -477,111 +393,12 @@ export function ContentFilterCard() {
         </div>
       )}
 
-      <Card data-slot="content-filter-sandbox-card">
-        <CardHeader>
-          <div className="flex items-center gap-2">
-            <FlaskConical aria-hidden className="h-4 w-4 text-primary" />
-            <CardTitle>{t('admin:contentFilterTestTitle')}</CardTitle>
-          </div>
-          <CardDescription>{t('admin:contentFilterTestDesc')}</CardDescription>
-        </CardHeader>
-        <CardContent className="flex flex-col gap-4">
-          <Textarea
-            id="content-filter-test-input"
-            aria-label={t('admin:contentFilterTestTitle')}
-            rows={4}
-            className="font-sans text-sm"
-            value={sampleText}
-            placeholder={t('admin:contentFilterTestPlaceholder')}
-            onChange={(e) => setSampleText(e.target.value)}
-          />
-          <div className="flex flex-wrap items-center gap-3">
-            <Button
-              type="button"
-              variant="secondary"
-              disabled={!canWrite || sampleText.trim() === '' || wordsOverLimit || regexOverLimit || runTest.isPending}
-              onClick={() => runTest.mutate()}
-            >
-              <FlaskConical aria-hidden className="h-3.5 w-3.5" />
-              {t('admin:contentFilterTestRun')}
-            </Button>
-            <span className="text-xs text-muted-foreground">{t('admin:contentFilterTestDraftHint')}</span>
-          </div>
-
-          {testResult && (
-            <div
-              data-testid="content-filter-test-result"
-              className="flex flex-col gap-3 rounded-lg border border-border bg-muted/20 p-3.5"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  {!testResult.matched ? (
-                    <Badge variant="success" dot>
-                      <CheckCircle2 aria-hidden className="h-3 w-3" />
-                      {t('admin:contentFilterVerdictPass')}
-                    </Badge>
-                  ) : !testResult.enabled ? (
-                    <Badge variant="muted" dot>
-                      {t('admin:contentFilterVerdictMatchedOff')}
-                    </Badge>
-                  ) : testResult.action === 'block' ? (
-                    <Badge variant="destructive" dot>
-                      {t('admin:contentFilterVerdictBlock')}
-                    </Badge>
-                  ) : (
-                    <Badge variant="warning" dot>
-                      {t('admin:contentFilterVerdictAudit')}
-                    </Badge>
-                  )}
-                  <span className="text-xs text-muted-foreground tabular-nums">
-                    {t('admin:contentFilterScannedBytes', { n: testResult.scanned_bytes })}
-                    {testResult.truncated ? ` · ${t('admin:contentFilterTruncated')}` : ''}
-                  </span>
-                </div>
-              </div>
-
-              {testResult.hits.length > 0 && (
-                <div className="flex flex-col gap-2">
-                  {testResult.hits.map((hit, idx) => (
-                    <div
-                      key={`${hit.kind}-${hit.rule}-${idx}`}
-                      className="flex flex-col gap-1 rounded-md border border-border/80 bg-card px-3 py-2 text-xs"
-                    >
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Badge variant={hit.kind === 'regex' ? 'info' : 'warning'}>
-                          {hit.kind === 'regex'
-                            ? t('admin:contentFilterKindRegex')
-                            : t('admin:contentFilterKindKeyword')}
-                        </Badge>
-                        <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-foreground break-all">
-                          {hit.rule}
-                        </code>
-                        <span className="text-muted-foreground">
-                          {t('admin:contentFilterMatchedSnippet', { text: hit.matched })}
-                        </span>
-                      </div>
-                      <p className="text-muted-foreground break-words [overflow-wrap:anywhere]">
-                        {hit.excerpt}
-                      </p>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {normalize && testResult.normalized_preview && (
-                <div className="flex flex-col gap-1">
-                  <span className="text-[11px] font-medium text-muted-foreground">
-                    {t('admin:contentFilterNormalizedPreview')}
-                  </span>
-                  <pre className="max-h-32 overflow-auto rounded-md border border-border/70 bg-card p-2.5 font-mono text-xs whitespace-pre-wrap break-words text-muted-foreground">
-                    {testResult.normalized_preview}
-                  </pre>
-                </div>
-              )}
-            </div>
-          )}
-        </CardContent>
-      </Card>
+      <ContentFilterSandbox
+        canWrite={canWrite}
+        draftPolicy={draftPolicy}
+        normalize={normalize}
+        disabled={wordsOverLimit || regexOverLimit}
+      />
     </div>
   )
 }

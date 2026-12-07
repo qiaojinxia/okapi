@@ -57,6 +57,15 @@ pub fn invoke_body(body: &[u8]) -> Result<Vec<u8>, UpstreamError> {
     serde_json::to_vec(&value).map_err(|e| UpstreamError::Build(e.to_string()))
 }
 
+/// Amazon Bedrock 推理调用目标（区域运行时端点、可选显式 region、凭证与上游模型 ID）。
+#[derive(Clone, Copy, Debug)]
+pub struct BedrockTarget<'a> {
+    pub api_base: &'a str,
+    pub region: Option<&'a str>,
+    pub credential: &'a str,
+    pub model_id: &'a str,
+}
+
 impl BedrockUpstream {
     pub fn new() -> Result<Self, UpstreamError> {
         Ok(Self::with_http(crate::http::HttpPool::new()?))
@@ -70,14 +79,9 @@ impl BedrockUpstream {
 
     /// Anthropic Messages → InvokeModel。`api_base` = `https://bedrock-runtime.{region}.amazonaws.com`；
     /// `region` 为 None 时从主机名解析。`model_id` 是上游模型 ID（映射后的值）。
-    // 与 anthropic::messages 同形的参数表再加 region / model_id 两项；收成结构体只会让唯一调用方更绕
-    #[allow(clippy::too_many_arguments)]
     pub async fn messages(
         &self,
-        api_base: &str,
-        region: Option<&str>,
-        credential: &str,
-        model_id: &str,
+        target: BedrockTarget<'_>,
         body: Bytes,
         stream: bool,
         outbound: &crate::http::Outbound,
@@ -89,12 +93,12 @@ impl BedrockUpstream {
         };
         let url = format!(
             "{}/model/{}/{action}",
-            api_base.trim_end_matches('/'),
-            aws_sigv4::uri_encode(model_id)
+            target.api_base.trim_end_matches('/'),
+            aws_sigv4::uri_encode(target.model_id)
         );
         let payload = invoke_body(&body)?;
         let resp = self
-            .send_signed(&url, region, credential, payload, stream, outbound)
+            .send_signed(&url, target.region, target.credential, payload, stream, outbound)
             .await?;
         let status = resp.status().as_u16();
         let upstream_request_id = resp

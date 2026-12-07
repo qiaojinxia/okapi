@@ -9,7 +9,12 @@ import { OAuthLoginCard } from '@/features/channels/OAuthLoginCard'
 import { ClientProfileEditor } from '@/features/channels/ClientProfileEditor'
 import { ChannelEgress, NewChannelEgress } from '@/features/channels/ChannelEgress'
 import { ProviderMark } from '@/features/channels/ProviderChip'
-import { PROVIDERS, apiBasePlaceholder, needsVersionSegment } from '@/features/channels/types'
+import {
+  PROVIDERS,
+  apiBasePlaceholder,
+  needsVersionSegment,
+  supportsExtension,
+} from '@/features/channels/types'
 import { Select } from '@/components/ui/select'
 import { Tabs } from '@/components/ui/tabs'
 import { cn } from '@/lib/utils'
@@ -265,7 +270,7 @@ export function ConnectionSection({
         </div>
       </FieldGroup>
       )}
-      {!isEdit && (form.provider === 'anthropic' || form.provider === 'anthropic_max')
+      {!isEdit && supportsExtension(form.provider, 'claude_code', account.descriptor)
         && (!oauth || importToken) && (
         <ClientProfileEditor settings={settings} onChange={setSettings} />
       )}

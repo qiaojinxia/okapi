@@ -122,11 +122,13 @@ pub(super) async fn prepare_chat(
     if let Some(value) = parsed {
         okapi_engine::content_filter::enforce_text(
             state,
-            headers,
-            &key,
-            request_id,
-            ingress.endpoint(),
-            &canonical,
+            okapi_engine::content_filter::FilterContext {
+                headers,
+                key: &key,
+                request_id,
+                endpoint: ingress.endpoint(),
+                model: &canonical,
+            },
             |max_bytes| okapi_kernel::content_filter::extract_chat_text(value, max_bytes),
         )
         .await?;

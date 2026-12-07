@@ -102,11 +102,13 @@ async fn handle_create(
     if let Some(prompt) = normalized.get("prompt") {
         crate::content_filter::enforce_text(
             state,
-            headers,
-            &key,
-            request_id,
-            "/v1/videos",
-            &canonical,
+            crate::content_filter::FilterContext {
+                headers,
+                key: &key,
+                request_id,
+                endpoint: "/v1/videos",
+                model: &canonical,
+            },
             |max_bytes| okapi_kernel::content_filter::extract_json_values_text(&[prompt], max_bytes),
         )
         .await?;

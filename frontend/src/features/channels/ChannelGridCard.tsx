@@ -121,7 +121,8 @@ export function ChannelGridCard({
   const host = !isOAuthProvider(c.provider, descriptor) && c.api_base ? hostOf(c.api_base) : null
   const pools = c.pools ?? []
   const hasKeyAlert = enabled && c.keys.length > 0 && c.keys.some((k) => k.status !== 1)
-  const canQueryBalance = enabled && balanceSupported(c.provider)
+  const supportsBalance = balanceSupported(c.provider, descriptor)
+  const canQueryBalance = enabled && supportsBalance
   const pinned = Boolean(c.pinned)
 
   return (
@@ -271,7 +272,7 @@ export function ChannelGridCard({
                 <MenuItem icon={ShieldCheck} onSelect={onVerify}>
                   {t('admin:channelVerifyAction')}
                 </MenuItem>
-                {balanceSupported(c.provider) && (
+                {supportsBalance && (
                   <MenuItem icon={Wallet} disabled={balancing} onSelect={onBalance}>
                     {t('admin:balanceQuery')}
                   </MenuItem>
@@ -503,7 +504,7 @@ export function ChannelGridCard({
             <LastBalance
               balance={c.last_balance}
               refreshing={balancing}
-              onRefresh={balanceSupported(c.provider) ? onBalance : undefined}
+              onRefresh={supportsBalance ? onBalance : undefined}
             />
           </div>
           <div className="flex min-w-0 flex-col justify-center">

@@ -24,9 +24,9 @@ pub enum Probe {
 }
 
 impl Probe {
-    /// 按协议与主机选探针；None = 该渠道没有可查的余额接口。
+    /// 按协议注册表与主机选探针；None = 该渠道没有可查的余额接口。
     pub fn for_channel(provider: &str, api_base: &str) -> Option<Self> {
-        if !matches!(provider, "openai" | "openai_compat") {
+        if !okapi_providers::registry::lookup(provider).is_some_and(|d| d.supports_balance) {
             return None;
         }
         let host = reqwest::Url::parse(api_base)

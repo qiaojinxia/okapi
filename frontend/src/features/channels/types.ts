@@ -67,6 +67,7 @@ export interface ProviderDescriptorHints {
   native_responses?: { mode: 'unsupported' | 'optional' | 'required'; default: boolean }
   extensions?: string[]
   needs_version_segment?: boolean
+  supports_balance?: boolean
   api_base_placeholder?: string
 }
 
@@ -256,9 +257,12 @@ export interface ChannelBalance {
   at: string
 }
 
-/// 哪些协议有可查的余额接口（与后端 `Probe::for_channel` 一致）：
-/// anthropic / gemini / azure / custom_pass 没有公开余额接口，按钮不显示。
-export function balanceSupported(provider: string): boolean {
+/// 哪些协议有可查的余额接口（与后端注册表 `supports_balance` 一致）：
+/// 优先使用 `/admin/channels/providers` 元数据，目录尚未到达时回退本地默认值。
+export function balanceSupported(provider: string, descriptor?: ProviderDescriptorHints): boolean {
+  if (descriptor?.supports_balance !== undefined) {
+    return descriptor.supports_balance
+  }
   return provider === 'openai' || provider === 'openai_compat'
 }
 
