@@ -248,6 +248,25 @@ impl ChClient {
         Ok(text)
     }
 
+    /// 解析隐式存储物化视图（`ENGINE = AggregatingMergeTree`）的底层真实表名：
+    /// ClickHouse 24.x 拒绝直接对 `MaterializedView` 执行 `ALTER TABLE ... ADD INDEX`（Code 48），
+    /// 必须把 Data Skipping Index 建在其隐式底层表 `` `.inner_id.<uuid>` ``（Atomic 库）或 `` `.inner.<mv>` `` 上。
+    async fn resolve_mv_storage_table(&self, mv_name: &str) -> Result<String, StoreError> {
+        let url = format!(
+            "{}/?database={}&session_timezone=UTC&{}",
+            self.base, self.database, AGGREGATION_GUARD
+        );
+        let sql = format!(
+            "SELECT toString(uuid) FROM system.tables WHERE database = currentDatabase() AND name = '{mv_name}' LIMIT 1 FORMAT TabSeparated"
+        );
+        let uuid = self.post(url, sql).await?.trim().to_owned();
+        if !uuid.is_empty() && uuid != "00000000-0000-0000-0000-000000000000" {
+            Ok(format!("`.inner_id.{uuid}`"))
+        } else {
+            Ok(format!("`.inner.{mv_name}`"))
+        }
+    }
+
     /// 执行单条 DDL/DML（database 已限定）。
     pub async fn execute(&self, sql: &str) -> Result<(), StoreError> {
         let url = format!(
@@ -306,8 +325,21 @@ impl ChClient {
         }
         let read_views = population::read_views()?;
         self.execute_concurrent(materialized_views).await?;
+        let mut mv_storage = std::collections::HashMap::<String, String>::new();
         for sql in post_mv_ddl {
-            self.execute(&sql).await?;
+            let rewritten = if let Some(mv_name) = extract_alter_mv_name(&sql) {
+                let target = if let Some(cached) = mv_storage.get(mv_name) {
+                    cached.clone()
+                } else {
+                    let resolved = self.resolve_mv_storage_table(mv_name).await?;
+                    mv_storage.insert(mv_name.to_owned(), resolved.clone());
+                    resolved
+                };
+                rewrite_mv_alter_target(&sql, mv_name, &target)
+            } else {
+                sql
+            };
+            self.execute(&rewritten).await?;
         }
         self.execute_concurrent(read_views).await?;
         server_tools::schema::ensure(self).await?;
@@ -413,6 +445,24 @@ fn split_schema_statements(schema: &str) -> (Vec<String>, Vec<String>, Vec<Strin
         }
     }
     (base_ddl, materialized_views, post_mv_ddl)
+}
+
+fn extract_alter_mv_name(sql: &str) -> Option<&str> {
+    let line = sql
+        .lines()
+        .map(str::trim_start)
+        .find(|line| !line.is_empty() && !line.starts_with("--"))?;
+    let rest = line.strip_prefix("ALTER TABLE ")?.trim_start();
+    let name = rest.split_whitespace().next()?;
+    name.starts_with("mv_").then_some(name)
+}
+
+fn rewrite_mv_alter_target(sql: &str, mv_name: &str, storage_table: &str) -> String {
+    sql.replacen(
+        &format!("ALTER TABLE {mv_name}"),
+        &format!("ALTER TABLE {storage_table}"),
+        1,
+    )
 }
 
 /// A query can fail after HTTP headers and some rows have already been sent.
@@ -555,8 +605,18 @@ mod url_tests {
         let (base, mvs, post_mv) = super::split_schema_statements(include_str!("ch_schema.sql"));
         assert_eq!(mvs.len(), 5, "core MV count stays converged at 5");
         assert!(
-            base.iter().any(|s| s.contains("ADD PROJECTION IF NOT EXISTS proj_ts_desc")),
-            "raw log reverse-time projection must be in base_ddl"
+            base.iter()
+                .any(|s| s.contains("MODIFY SETTING deduplicate_merge_projection_mode = 'rebuild'")),
+            "CH 24.8 projection setting must be applied before ADD PROJECTION"
+        );
+        assert!(
+            base.iter()
+                .any(|s| s.contains("ADD PROJECTION IF NOT EXISTS proj_ts_keys")),
+            "raw log compact reverse-time projection must be in base_ddl"
+        );
+        assert!(
+            !base.iter().any(|s| s.contains("SELECT * ORDER BY")),
+            "projections must use explicit compact columns rather than SELECT *"
         );
         assert!(
             !base.iter().any(|s| s.contains("ALTER TABLE mv_")),
@@ -570,6 +630,14 @@ mod url_tests {
             post_mv.iter().any(|s| s.contains("ALTER TABLE mv_calendar_minute ADD INDEX")),
             "mv_calendar_minute skipping indexes must run in post_mv_ddl"
         );
+        for stmt in &post_mv {
+            let mv = super::extract_alter_mv_name(stmt).expect("post_mv stmt must name mv_*");
+            let rewritten = super::rewrite_mv_alter_target(stmt, mv, "`.inner_id.test-uuid`");
+            assert!(
+                rewritten.contains("ALTER TABLE `.inner_id.test-uuid` ADD INDEX"),
+                "rewritten DDL must target MV inner storage table: {rewritten}"
+            );
+        }
     }
 
     #[test]
