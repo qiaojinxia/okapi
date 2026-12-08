@@ -58,17 +58,21 @@ impl Meta {
             next_offset: (next < total).then_some(next),
         }
     }
-    pub fn headers(&self, response: &mut Response) -> Result<(), AppError> {
-        for (name, value) in [
-            ("x-total-count", self.total),
-            ("x-page-limit", self.limit),
-            ("x-page-offset", self.offset),
-        ] {
-            response.headers_mut().insert(
-                name,
-                HeaderValue::from_str(&value.to_string()).map_err(|_| AppError::internal())?,
-            );
-        }
-        Ok(())
+}
+
+pub(super) fn write_headers(
+    (total, limit, offset): (i64, i64, i64),
+    response: &mut Response,
+) -> Result<(), AppError> {
+    for (name, value) in [
+        ("x-total-count", total),
+        ("x-page-limit", limit),
+        ("x-page-offset", offset),
+    ] {
+        response.headers_mut().insert(
+            name,
+            HeaderValue::from_str(&value.to_string()).map_err(|_| AppError::internal())?,
+        );
     }
+    Ok(())
 }

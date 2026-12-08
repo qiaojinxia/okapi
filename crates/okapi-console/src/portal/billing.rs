@@ -12,6 +12,8 @@ use serde_json::{Value, json};
 
 #[derive(Deserialize)]
 pub struct UsageQuery {
+    #[serde(default)]
+    pub cached: bool,
     #[serde(default = "default_days")]
     pub days: u16,
     /// key（默认：当前 key 视角，员工子账户语义）| user（钱包主体汇总）。
@@ -34,8 +36,9 @@ pub async fn usage(
     Query(q): Query<UsageQuery>,
 ) -> Result<Json<Value>, AppError> {
     let key = authenticate(&state, &headers).await?;
-    let ch = ch_or_disabled(&state)?;
+    let _ = ch_or_disabled(&state)?;
     let days = q.days.clamp(1, 90);
+    let cached = crate::stats_cache::prefer_cached(&headers, q.cached);
 
     let user_scope = q.scope == "user" || key.key_id == 0;
     let sql = if user_scope {
@@ -55,13 +58,13 @@ pub async fn usage(
             key.key_id
         )
     };
-    let rows = ch.query_json_each_row(&sql).await.map_err(AppError::from)?;
+    let rows = crate::stats_cache::query(&state, &sql, &[], cached).await?;
     let total: i64 = rows.iter().map(|r| ch_i64(r, "amount_micro")).sum();
     Ok(Json(json!({
         "scope": if user_scope { "user" } else { "key" },
         "days": days,
         "total_amount_micro": total,
-        "data": rows,
+        "data": *rows,
     })))
 }
 
@@ -108,6 +111,7 @@ pub async fn ledger(
                 request_id, created_at, pool
          FROM billing_events
          WHERE user_id = $1
+           AND event_type <> 'commit'
            AND event_type IN ('recharge', 'adjust', 'refund', 'expire',
                               'sub_grant', 'sub_reset', 'sub_expire',
                               'sub_purchase', 'checkin')

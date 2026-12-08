@@ -15,46 +15,122 @@ use okapi_providers::{
 use okapi_store::ChannelCandidate;
 use std::borrow::Cow;
 
-/// 写时复制请求体：未发生任何改写时直接透传原始 `Bytes`，一旦需要改写才克隆/替换 `Value`，
+/// 写时复制请求体：未发生任何改写时直接透传原始 `Bytes`；若调用方移交了已解析的所有权
+/// `Cow::Owned(Value)`（如首跳请求），首次改写前仅提取约 80 字节的推理/上限原始提示字段，
+/// 然后直接原地修改 `Value`（避免深拷贝 500KB–1MB `messages`/`tools`/`input`），
 /// 并在管线末端最多序列化一次，消除中间环节的多次 JSON 编解码与键重排。
 struct WorkingBody<'a> {
     raw: Bytes,
-    source: Cow<'a, serde_json::Value>,
-    modified: Option<serde_json::Value>,
+    value: Cow<'a, serde_json::Value>,
+    effort_hints: Option<serde_json::Value>,
+    dirty: bool,
+}
+
+/// 抽取 `model_parameters::{plan_effort, apply_effort_plan}` 从原始请求体读取的少量标量/头部键，
+/// 避免为保留原值而在原地改写前克隆整棵 `messages` / `tools` / `input` JSON 树。
+fn extract_effort_source_hints(source: &serde_json::Value) -> serde_json::Value {
+    let Some(obj) = source.as_object() else {
+        return serde_json::Value::Null;
+    };
+    let mut hints = serde_json::Map::new();
+    for key in ["max_completion_tokens", "max_tokens"] {
+        if let Some(val) = obj.get(key) {
+            let scalar = val
+                .as_u64()
+                .map_or(serde_json::Value::Null, serde_json::Value::from);
+            hints.insert(key.into(), scalar);
+        }
+    }
+    if let Some(val) = obj.get("reasoning_effort") {
+        let scalar = val.as_str().map_or(serde_json::Value::Null, |s| {
+            serde_json::Value::String(s.to_owned())
+        });
+        hints.insert("reasoning_effort".into(), scalar);
+    }
+    if let Some(effort) = source.pointer("/reasoning/effort") {
+        let scalar = effort.as_str().map_or(serde_json::Value::Null, |s| {
+            serde_json::Value::String(s.to_owned())
+        });
+        hints.insert("reasoning".into(), serde_json::json!({ "effort": scalar }));
+    }
+    if source
+        .pointer("/output_config/effort")
+        .is_some_and(serde_json::Value::is_string)
+    {
+        hints.insert("output_config".into(), serde_json::json!({ "effort": "" }));
+    }
+    if obj.contains_key("thinking") {
+        hints.insert("thinking".into(), serde_json::Value::Bool(true));
+    }
+    if source
+        .get("generationConfig")
+        .or_else(|| source.get("generation_config"))
+        .and_then(|c| c.get("thinkingConfig").or_else(|| c.get("thinking_config")))
+        .is_some_and(serde_json::Value::is_object)
+    {
+        hints.insert(
+            "generationConfig".into(),
+            serde_json::json!({ "thinkingConfig": {} }),
+        );
+    }
+    serde_json::Value::Object(hints)
 }
 
 impl<'a> WorkingBody<'a> {
-    fn new(raw: Bytes, source: Cow<'a, serde_json::Value>) -> Self {
+    fn new(raw: Bytes, value: Cow<'a, serde_json::Value>) -> Self {
         Self {
             raw,
-            source,
-            modified: None,
+            value,
+            effort_hints: None,
+            dirty: false,
         }
     }
 
     fn as_value(&self) -> &serde_json::Value {
-        self.modified.as_ref().unwrap_or(self.source.as_ref())
+        self.value.as_ref()
+    }
+
+    fn effort_source(&self) -> &serde_json::Value {
+        self.effort_hints
+            .as_ref()
+            .unwrap_or_else(|| self.value.as_ref())
     }
 
     fn as_mut(&mut self) -> &mut serde_json::Value {
-        if self.modified.is_none() {
-            self.modified = Some(self.source.as_ref().clone());
+        if self.effort_hints.is_none() {
+            self.effort_hints = Some(extract_effort_source_hints(self.value.as_ref()));
         }
-        self.modified
-            .as_mut()
-            .expect("modified initialized just above")
+        self.dirty = true;
+        self.value.to_mut()
+    }
+
+    fn as_mut_with_effort_source(&mut self) -> (&mut serde_json::Value, &serde_json::Value) {
+        if self.effort_hints.is_none() {
+            self.effort_hints = Some(extract_effort_source_hints(self.value.as_ref()));
+        }
+        self.dirty = true;
+        let hints = self
+            .effort_hints
+            .as_ref()
+            .expect("effort_hints initialized just above");
+        (self.value.to_mut(), hints)
     }
 
     fn replace(&mut self, value: serde_json::Value) {
-        self.modified = Some(value);
+        if self.effort_hints.is_none() {
+            self.effort_hints = Some(extract_effort_source_hints(self.value.as_ref()));
+        }
+        self.value = Cow::Owned(value);
+        self.dirty = true;
     }
 
     fn into_bytes(self) -> Result<Bytes, UpstreamError> {
-        match self.modified {
-            Some(value) => serde_json::to_vec(&value)
+        if self.dirty {
+            serde_json::to_vec(self.value.as_ref())
                 .map(Bytes::from)
-                .map_err(|e| UpstreamError::Build(e.to_string())),
-            None => Ok(self.raw),
+                .map_err(|e| UpstreamError::Build(e.to_string()))
+        } else {
+            Ok(self.raw)
         }
     }
 }
@@ -66,6 +142,43 @@ pub(super) fn build_upstream_body(
     source: &Bytes,
     upstream_model: &str,
     source_value: Option<&serde_json::Value>,
+) -> Result<Bytes, UpstreamError> {
+    let parsed_source = match source_value {
+        Some(v) => Cow::Borrowed(v),
+        None => Cow::Owned(
+            serde_json::from_slice::<serde_json::Value>(source)
+                .map_err(|e| UpstreamError::Build(e.to_string()))?,
+        ),
+    };
+    build_upstream_body_cow(bill, info, cand, source, upstream_model, parsed_source)
+}
+
+/// 与 [`build_upstream_body`] 语义一致，但接管已解析的 `Value` 所有权，首跳改写免深拷贝。
+pub(super) fn build_upstream_body_owned(
+    bill: &RequestBilling,
+    info: &ProbeInfo,
+    cand: &ChannelCandidate,
+    source: &Bytes,
+    upstream_model: &str,
+    source_value: Option<serde_json::Value>,
+) -> Result<Bytes, UpstreamError> {
+    let parsed_source = match source_value {
+        Some(v) => Cow::Owned(v),
+        None => Cow::Owned(
+            serde_json::from_slice::<serde_json::Value>(source)
+                .map_err(|e| UpstreamError::Build(e.to_string()))?,
+        ),
+    };
+    build_upstream_body_cow(bill, info, cand, source, upstream_model, parsed_source)
+}
+
+fn build_upstream_body_cow(
+    bill: &RequestBilling,
+    info: &ProbeInfo,
+    cand: &ChannelCandidate,
+    source: &Bytes,
+    upstream_model: &str,
+    parsed_source: Cow<'_, serde_json::Value>,
 ) -> Result<Bytes, UpstreamError> {
     let plan = ExecutionPlan::compile(
         bill.ingress,
@@ -79,13 +192,6 @@ pub(super) fn build_upstream_body(
     )?;
     let native_responses = plan.native_responses();
     let dialect = plan.dialect.as_str();
-    let parsed_source = match source_value {
-        Some(v) => Cow::Borrowed(v),
-        None => Cow::Owned(
-            serde_json::from_slice::<serde_json::Value>(source)
-                .map_err(|e| UpstreamError::Build(e.to_string()))?,
-        ),
-    };
     record_conversion_loss(bill, info, plan, parsed_source.as_ref());
     let mut working = WorkingBody::new(source.clone(), parsed_source);
 
@@ -101,8 +207,8 @@ pub(super) fn build_upstream_body(
     // 缺省输出上限写进入口方言的原文，由下面的出向转换器翻译成上游自己的字段：写在转换之后，
     // 跨方言时就落成上游不认的键（Gemini 上游的顶层 max_tokens，Anthropic / chat 上游的
     // max_output_tokens 与 generationConfig），推理模型的 chat 上游还会在 completion_cap
-    // 改名之后收到被拒的 max_tokens。`working.source` 仍是客户端原文：后面判断"客户端自己写没写
-    // 上限"要看它，补上的缺省不能被当成客户端的硬上限。
+    // 改名之后收到被拒的 max_tokens。`working.effort_source()` 保留客户端原文提示：后面判断
+    // "客户端自己写没写上限/推理档"要看它，补上的缺省不能被当成客户端的硬上限。
     if needs_default_output_bound(bill.ingress, bill.default_output_cap, working.as_value()) {
         bound_default_output_value(bill.ingress, bill.default_output_cap, working.as_mut());
     }
@@ -136,7 +242,7 @@ pub(super) fn build_upstream_body(
             &profile,
             dialect,
             working.as_value(),
-            working.source.as_ref(),
+            working.effort_source(),
             bill.directive,
             native_responses,
         )?;
@@ -146,19 +252,12 @@ pub(super) fn build_upstream_body(
                 return working.into_bytes();
             }
             plan_to_apply => {
-                // Separate borrows: take `working.as_mut()` cleanly against immutable `working.source`.
-                if working.modified.is_none() {
-                    working.modified = Some(working.source.as_ref().clone());
-                }
-                let target = working
-                    .modified
-                    .as_mut()
-                    .expect("modified initialized just above");
+                let (target, effort_source) = working.as_mut_with_effort_source();
                 okapi_providers::model_parameters::apply_effort_plan(
                     plan_to_apply,
                     dialect,
                     target,
-                    working.source.as_ref(),
+                    effort_source,
                     native_responses,
                 )?;
                 return working.into_bytes();

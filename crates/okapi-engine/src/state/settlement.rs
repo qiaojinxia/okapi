@@ -161,11 +161,20 @@ impl AppState {
         self.prepare_upstream_cost(input).await;
     }
 
-    /// 成功落账的金额记进渠道 key 的当日消费（`spend:ck:*`，日消费上限闸与 least_usage 选路的输入）。
+    /// 成功落账的金额记进渠道 key 的当日消费（`spend:ck:*`，日消费上限闸与 least_usage 选路的输入），
+    /// 并即时失效该渠道的本地周期用量短缓存，确保下一次请求立即感知最新消费/token 累计。
     /// 七个计费端点与补写路径都在落账成功处调它，同一 request_id 只会落账一次，所以不会重复累加。
     pub(crate) async fn record_key_spend(&self, input: &SettlementInput<'_>) {
         if input.log_type != 2 {
             return;
+        }
+        if let Some(channel_id) = input.channel_id {
+            for period in ["day", "week", "month", "total"] {
+                self.routing
+                    .channel_local_usage_cache
+                    .invalidate(&(channel_id, period))
+                    .await;
+            }
         }
         if let Some(key) = input.channel_key_id
             && input.amount.as_micros() > 0

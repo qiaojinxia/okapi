@@ -42,24 +42,32 @@ use okapi_kernel::error::AppError;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-/// GET /api/me：身份、余额与**生效权限点**（热余额为准，快照列对账用）。
-///
-/// 权限点给前端用来决定"哪些入口该出现"，而不是让用户点进去再吃 403——
-/// 一个只读运维角色看到十个改配置的按钮，每个都点不动，是很糟的体验。
-/// 语义与后端 `AuthedKey::has_permission` 一致：`["*"]` 表示全权。
-pub async fn me(
-    State(state): State<CoreState>,
-    headers: HeaderMap,
-) -> Result<Json<Value>, AppError> {
-    let key = authenticate(&state, &headers).await?;
-    let balance = state.ledger.balance(key.user_id).await?;
-    let has_web_session = super::auth_web::require_session(&state, &headers)
-        .await
-        .is_ok_and(|user_id| user_id == key.actor_user_id());
-    let key_info: Option<(String, String, String, Option<i64>, i64)> = if key.key_id > 0 {
+type KeyProfileRow = (
+    String,
+    String,
+    String,
+    Option<i64>,
+    i64,
+    Option<chrono::DateTime<chrono::Utc>>,
+);
+
+type MeProfile = (
+    Option<(String, String, Option<i64>, i64)>,
+    Option<String>,
+    Option<chrono::DateTime<chrono::Utc>>,
+);
+
+async fn load_me_profile(
+    state: &CoreState,
+    key: &okapi_store::AuthedKey,
+) -> Result<MeProfile, AppError> {
+    let key_row: Option<KeyProfileRow> = if key.key_id > 0 {
         sqlx::query_as(
-            "SELECT k.name, k.key_prefix, u.username, k.quota_micro, k.used_micro \
-             FROM api_keys k JOIN users u ON u.id = COALESCE(k.member_user_id,k.user_id) \
+            "SELECT k.name, k.key_prefix, actor.username, k.quota_micro, k.used_micro, \
+                    wallet.balance_expires_at \
+             FROM api_keys k \
+             JOIN users actor ON actor.id = COALESCE(k.member_user_id, k.user_id) \
+             JOIN users wallet ON wallet.id = k.user_id \
              WHERE k.id = $1 AND k.user_id = $2",
         )
         .bind(key.key_id)
@@ -70,28 +78,62 @@ pub async fn me(
     } else {
         None
     };
-    let username: Option<String> = if let Some(info) = &key_info {
-        Some(info.2.clone())
-    } else {
-        sqlx::query_scalar("SELECT username FROM users WHERE id = $1")
+    if let Some((name, prefix, username, quota, used, expires)) = key_row {
+        return Ok((Some((name, prefix, quota, used)), Some(username), expires));
+    }
+    let (username, expires): (Option<String>, Option<chrono::DateTime<chrono::Utc>>) =
+        if key.actor_user_id() == key.user_id {
+            sqlx::query_as("SELECT username, balance_expires_at FROM users WHERE id = $1")
+                .bind(key.user_id)
+                .fetch_optional(&state.pg)
+                .await
+                .map_err(okapi_store::StoreError::from)?
+                .map_or((None, None), |(u, e)| (Some(u), e))
+        } else {
+            sqlx::query_as(
+                "SELECT (SELECT username FROM users WHERE id = $1), \
+                        (SELECT balance_expires_at FROM users WHERE id = $2)",
+            )
             .bind(key.actor_user_id())
-            .fetch_optional(&state.pg)
+            .bind(key.user_id)
+            .fetch_one(&state.pg)
             .await
             .map_err(okapi_store::StoreError::from)?
-    };
+        };
+    Ok((None, username, expires))
+}
+
+/// GET /api/me：身份、余额与**生效权限点**（热余额为准，快照列对账用）。
+///
+/// 权限点给前端用来决定"哪些入口该出现"，而不是让用户点进去再吃 403——
+/// 一个只读运维角色看到十个改配置的按钮，每个都点不动，是很糟的体验。
+/// 语义与后端 `AuthedKey::has_permission` 一致：`["*"]` 表示全权。
+pub async fn me(
+    State(state): State<CoreState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, AppError> {
+    let key = authenticate(&state, &headers).await?;
+    // 余额、订阅池、Web 会话态、合并后的用户/密钥/余额有效期 PG 点查、金额小数位设置五路并行，
+    // 把原先 6-7 拍串行往返压成 1 拍并发，且消除余额有效期的重复 users 表点查。
+    let (balance, sub_res, has_web_session, profile_res, raw_decimals) = Box::pin(async {
+        tokio::join!(
+            state.ledger.balance(key.user_id),
+            state.ledger.sub_balance(key.user_id),
+            async {
+                super::auth_web::require_session(&state, &headers)
+                    .await
+                    .is_ok_and(|user_id| user_id == key.actor_user_id())
+            },
+            load_me_profile(&state, &key),
+            state.setting_cached(crate::admin::settings::MONEY_DECIMAL_PLACES_SETTING),
+        )
+    })
+    .await;
+    let balance = balance?;
     // 订阅池（§11.28）：热值一次 HMGET；窗口外 / 越界为负对用户都显示 0
-    let (sub, sub_until) = state.ledger.sub_balance(key.user_id).await?;
+    let (sub, sub_until) = sub_res?;
     let sub_active = sub_until > chrono::Utc::now().timestamp();
-    // 余额有效期（#1790-6）是本站独有的机制：钱会在某一天被清零，用户必须能在
-    // 首页看到那一天——不在鉴权缓存里（低频字段），点查 PG 一次。
-    let balance_expires_at = sqlx::query_scalar!(
-        r#"SELECT balance_expires_at FROM users WHERE id = $1"#,
-        key.user_id
-    )
-    .fetch_optional(&state.pg)
-    .await
-    .map_err(okapi_store::StoreError::from)?
-    .flatten();
+    let (key_info, username, balance_expires_at) = profile_res?;
     // super_admin 与"未绑定自定义角色的 admin"都是全权（对齐 new-api 迁移习惯）
     let permissions: Vec<String> = if key.role >= 100 {
         vec!["*".to_owned()]
@@ -102,9 +144,6 @@ pub async fn me(
     } else {
         Vec::new()
     };
-    let raw_decimals = state
-        .setting_cached(crate::admin::settings::MONEY_DECIMAL_PLACES_SETTING)
-        .await;
     let money_decimal_places =
         crate::admin::settings::parse_money_decimal_places(raw_decimals.as_ref().as_ref());
     Ok(Json(json!({
@@ -119,10 +158,10 @@ pub async fn me(
         "pool": key.pool_code,
         "key_limits": (key.key_id > 0).then(|| json!({
             "restricted": key.is_restricted(),
-            "quota_micro": key_info.as_ref().and_then(|info| info.3),
+            "quota_micro": key_info.as_ref().and_then(|info| info.2),
             "daily_quota_micro": key.daily_quota_micro,
             "monthly_quota_micro": key.monthly_quota_micro,
-            "used_micro": key_info.as_ref().map_or(0, |info| info.4),
+            "used_micro": key_info.as_ref().map_or(0, |info| info.3),
             "rpm_limit": key.rpm_limit,
             "tpm_limit": key.tpm_limit,
             "rpd_limit": key.rpd_limit,

@@ -144,22 +144,22 @@ pub(super) fn metrics(row: &Value, requests: i64) -> Map<String, Value> {
 }
 
 pub(super) async fn fetch_entities(
-    ch: &okapi_store::ChClient,
+    state: &okapi_kernel::state::CoreState,
     rows: &[Value],
     key: &str,
     table: &str,
     predicate: &str,
     historical: bool,
+    cached: bool,
 ) -> Result<Vec<Value>, okapi_kernel::error::AppError> {
     if rows.is_empty() {
         return Ok(Vec::new());
     }
     let source = prepared_with_calibration(key, table, predicate, historical);
-    ch.query_json_each_row(&format!(
-        "SELECT toString({key}) AS metric_key, * FROM {source}"
-    ))
-    .await
-    .map_err(Into::into)
+    let sql = format!("SELECT toString({key}) AS metric_key, * FROM {source}");
+    super::stats_cache::query(state, &sql, &[], cached)
+        .await
+        .map(std::sync::Arc::unwrap_or_clone)
 }
 
 pub(super) fn apply_entities(rows: &mut [Value], key: &str, data: &[Value]) {
@@ -181,19 +181,21 @@ pub(super) fn apply_entities(rows: &mut [Value], key: &str, data: &[Value]) {
 }
 
 pub(super) async fn fetch_model_days(
-    ch: &okapi_store::ChClient,
+    state: &okapi_kernel::state::CoreState,
     rows: &[Value],
     table: &str,
     predicate: &str,
     historical: bool,
+    cached: bool,
 ) -> Result<Vec<Value>, okapi_kernel::error::AppError> {
     if rows.is_empty() {
         return Ok(Vec::new());
     }
     let source = prepared_with_calibration("day, model", table, predicate, historical);
-    ch.query_json_each_row(&format!("SELECT * FROM {source}"))
+    let sql = format!("SELECT * FROM {source}");
+    super::stats_cache::query(state, &sql, &[], cached)
         .await
-        .map_err(Into::into)
+        .map(std::sync::Arc::unwrap_or_clone)
 }
 
 pub(super) fn apply_model_days(rows: &mut [Value], data: &[Value]) {
@@ -220,11 +222,12 @@ pub(super) struct QualityRates {
 }
 
 pub(super) async fn fetch_quality(
-    ch: &okapi_store::ChClient,
+    state: &okapi_kernel::state::CoreState,
     rows: &[Value],
     scope: super::ttft::Scope,
     since: i64,
     historical: bool,
+    cached: bool,
 ) -> Result<QualityRates, okapi_kernel::error::AppError> {
     use super::ttft::Scope;
     let (key, row_key, table, predicate, kind) = match scope {
@@ -281,12 +284,10 @@ pub(super) async fn fetch_quality(
         &format!("{predicate} AND {key} IN ({bindings})"),
         historical,
     );
-    let data = ch
-        .query_with_params(
-            &format!("SELECT toString({key}) AS metric_key, * FROM {source}"),
-            &params,
-        )
-        .await?;
+    let sql = format!("SELECT toString({key}) AS metric_key, * FROM {source}");
+    let data = super::stats_cache::query(state, &sql, &params, cached)
+        .await
+        .map(std::sync::Arc::unwrap_or_clone)?;
     Ok(QualityRates { values, rows: data })
 }
 
@@ -311,13 +312,14 @@ pub(super) fn apply_quality(rows: &mut [Value], fetched: &QualityRates) {
 
 #[allow(dead_code)]
 pub(super) async fn enrich_quality(
-    ch: &okapi_store::ChClient,
+    state: &okapi_kernel::state::CoreState,
     rows: &mut [Value],
     scope: super::ttft::Scope,
     since: i64,
     historical: bool,
+    cached: bool,
 ) -> Result<(), okapi_kernel::error::AppError> {
-    let fetched = fetch_quality(ch, rows, scope, since, historical).await?;
+    let fetched = fetch_quality(state, rows, scope, since, historical, cached).await?;
     apply_quality(rows, &fetched);
     Ok(())
 }

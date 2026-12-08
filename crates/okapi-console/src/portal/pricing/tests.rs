@@ -87,3 +87,61 @@ fn orphan_visibility_and_public_group_serialization_keep_contract() {
         json!({"code": "public", "name": null, "ratio": "1.000000", "self_select": false, "is_default": false})
     );
 }
+
+#[tokio::test]
+async fn catalog_singleflight_coalesces_concurrent_requests_without_stale_sequential_reads() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let inflight = Arc::new(Mutex::new(HashMap::new()));
+    let runs = Arc::new(AtomicUsize::new(0));
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let started = Arc::new(tokio::sync::Notify::new());
+
+    let mut tasks = Vec::new();
+    for _ in 0..5 {
+        let inflight = Arc::clone(&inflight);
+        let runs = Arc::clone(&runs);
+        let gate = Arc::clone(&gate);
+        let started = Arc::clone(&started);
+        tasks.push(tokio::spawn(async move {
+            singleflight_catalog(&inflight, "pricing:default".to_owned(), async move {
+                let n = runs.fetch_add(1, Ordering::SeqCst) + 1;
+                started.notify_one();
+                gate.notified().await;
+                Ok(Arc::new(CachedCatalogResponse {
+                    body: axum::body::Bytes::from(format!("{{\"run\":{n}}}")),
+                    page_headers: Some((10, 20, 0)),
+                }))
+            })
+            .await
+            .expect("singleflight succeeds")
+        }));
+    }
+    started.notified().await;
+    // Wait briefly so the 4 concurrent waiters register on the in-flight watch slot.
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    gate.notify_waiters();
+
+    for task in tasks {
+        let res = task.await.expect("join");
+        assert_eq!(res.body.as_ref(), br#"{"run":1}"#);
+        assert_eq!(res.page_headers, Some((10, 20, 0)));
+    }
+    assert_eq!(
+        runs.load(Ordering::SeqCst),
+        1,
+        "并发同键请求必须合并为 1 次回源"
+    );
+
+    // 紧随其后的顺序请求必须重新执行（零 TTL、不返回陈旧读）。
+    let next = singleflight_catalog(&inflight, "pricing:default".to_owned(), async {
+        let n = runs.fetch_add(1, Ordering::SeqCst) + 1;
+        Ok(Arc::new(CachedCatalogResponse {
+            body: axum::body::Bytes::from(format!("{{\"run\":{n}}}")),
+            page_headers: Some((11, 20, 0)),
+        }))
+    })
+    .await
+    .expect("sequential singleflight succeeds");
+    assert_eq!(next.body.as_ref(), br#"{"run":2}"#);
+    assert_eq!(runs.load(Ordering::SeqCst), 2);
+}

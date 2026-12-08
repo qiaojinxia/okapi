@@ -12,7 +12,6 @@
 use crate::ch_access::{ch_i64, ch_or_disabled};
 use okapi_kernel::error::AppError;
 use okapi_kernel::state::CoreState;
-use okapi_store::ChClient;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -58,15 +57,19 @@ impl WindowQuery {
 
 // Window totals are computed before LIMIT. An out-of-range page has no row to
 // carry them, so recover just the totals instead of reporting an empty dataset.
-async fn page_summary(ch: &ChClient, rows: &[Value], sql: &str) -> Result<Value, AppError> {
+async fn page_summary(
+    state: &CoreState,
+    rows: &[Value],
+    sql: &str,
+    cached: bool,
+) -> Result<Value, AppError> {
     if let Some(row) = rows.first() {
         return Ok(row.clone());
     }
-    Ok(ch
-        .query_json_each_row(sql)
+    Ok(super::stats_cache::query(state, sql, &[], cached)
         .await?
-        .into_iter()
-        .next()
+        .first()
+        .cloned()
         .unwrap_or_else(|| json!({})))
 }
 

@@ -124,6 +124,10 @@ fn build_routing_caches() -> state::RoutingCaches {
             .max_capacity(4096)
             .time_to_live(Duration::from_secs(5))
             .build(),
+        channel_local_usage_cache: moka::future::Cache::builder()
+            .max_capacity(4096)
+            .time_to_live(Duration::from_secs(3))
+            .build(),
         margin_cache: moka::future::Cache::builder()
             .max_capacity(1)
             .time_to_live(Duration::from_secs(10))

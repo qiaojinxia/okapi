@@ -71,8 +71,10 @@ async fn base_price_requires_publish_and_survives_reload() {
         .json::<Value>()
         .await
         .unwrap();
-    assert!(published["epoch"].as_i64().unwrap() > 0);
-    assert!(gateway::refresh_pricebook_if_newer(&state).await.unwrap());
+    let epoch = published["epoch"].as_i64().unwrap();
+    assert!(epoch > 0);
+    assert_eq!(state.pricebook.epoch(), epoch);
+    assert!(!gateway::refresh_pricebook_if_newer(&state).await.unwrap());
     assert_eq!(state.pricebook.load().base_price_per_1m_micro(), 3_000_000);
     assert_eq!(loaded_base(&state.pg).await, 3_000_000);
     let public = response_json(client.get(format!("{root}/api/pricing"))).await;

@@ -2,10 +2,47 @@
 use super::SchedulerRedis;
 use fred::interfaces::KeysInterface;
 use fred::types::Expiration;
+use okapi_store::CachedScript;
 use sha2::{Digest, Sha256};
 
 /// 会话亲和 TTL（滑动续期）。
 const SESSION_TTL_SECS: i64 = 3600;
+
+/// 单 RTT 读取 + 条件滑动续期（单版本 v1）：两键共享 `{user_id}` hash-tag，Cluster 安全。
+static STICKY_GET_V1_SCRIPT: CachedScript = CachedScript::new(
+    r"
+local k = redis.call('GET', KEYS[1])
+if not k then return nil end
+local at = redis.call('GET', KEYS[2])
+local ttl = tonumber(ARGV[1])
+redis.call('EXPIRE', KEYS[1], ttl)
+if at then redis.call('EXPIRE', KEYS[2], ttl) end
+return {k, at or ''}
+",
+);
+
+/// 单 RTT 读取 + 条件滑动续期（v2 优先、v1 兼容回退）：四键共享 `{user_id}` hash-tag，
+/// 将原先「1 次 pipeline GET + 2 次串行 EXPIRE（3 RTT）」压成 1 次原子 RTT，直降对话首字延迟。
+static STICKY_GET_MODEL_SCRIPT: CachedScript = CachedScript::new(
+    r"
+local ttl = tonumber(ARGV[1])
+local k2 = redis.call('GET', KEYS[1])
+if k2 then
+    local at2 = redis.call('GET', KEYS[2])
+    redis.call('EXPIRE', KEYS[1], ttl)
+    if at2 then redis.call('EXPIRE', KEYS[2], ttl) end
+    return {k2, at2 or ''}
+end
+local k1 = redis.call('GET', KEYS[3])
+if k1 then
+    local at1 = redis.call('GET', KEYS[4])
+    redis.call('EXPIRE', KEYS[3], ttl)
+    if at1 then redis.call('EXPIRE', KEYS[4], ttl) end
+    return {k1, at1 or ''}
+end
+return nil
+",
+);
 
 /// 将规范模型名压成短十六进制标签（隔离 Redis 键且不受 `/` / `:` / `@` 等字符影响）。
 fn model_tag(model: &str) -> String {
@@ -60,26 +97,26 @@ impl SchedulerRedis {
         format!("stick:sess:{{{user_id}}}:v2:{}:{hash}:at", model_tag(model))
     }
 
-    /// 读会话粘性映射并滑动续期（GET + EXPIRE 两步；续期非关键路径无需原子）。
+    /// 读会话粘性映射并滑动续期（单次原子 Lua：GET + 条件 EXPIRE，1 RTT）。
     /// 一并带回上一次成功请求的时刻：额度准入据此判断提示缓存是否还热。
     pub async fn sticky_get(&self, user_id: i64, session_hash: &str) -> Option<StickyHit> {
         let key = Self::sess_key(user_id, session_hash);
         let at_key = Self::sess_at_key(user_id, session_hash);
-        let pipe = self.client.pipeline();
-        let _: () = pipe.get(&key).await.ok()?;
-        let _: () = pipe.get(&at_key).await.ok()?;
-        let values: Vec<Option<String>> = pipe.all().await.ok()?;
-        let hit = StickyHit::parse(
-            values.first()?.as_deref()?,
-            values.get(1).and_then(|v| v.as_deref()),
-        )?;
-        // 两个键同寿：映射被读续期，时刻不能先过期，否则热会话会被当成「时刻未知」
-        let _: Result<bool, _> = self.client.expire(&key, SESSION_TTL_SECS, None).await;
-        let _: Result<bool, _> = self.client.expire(&at_key, SESSION_TTL_SECS, None).await;
-        Some(hit)
+        let pair: Option<Vec<String>> = STICKY_GET_V1_SCRIPT
+            .eval(
+                &self.client,
+                vec![key, at_key],
+                vec![SESSION_TTL_SECS.to_string()],
+            )
+            .await
+            .ok()?;
+        let pair = pair?;
+        let key_str = pair.first()?.as_str();
+        let at_str = pair.get(1).map(String::as_str).filter(|s| !s.is_empty());
+        StickyHit::parse(key_str, at_str)
     }
 
-    /// 按模型隔离读会话粘性映射（单次 pipeline 同时查 v2 与兼容 v1）：
+    /// 按模型隔离读会话粘性映射（单次 Lua 同时查 v2 与兼容 v1 并滑动续期，1 RTT）：
     /// 优先命中模型专属 `v2`；滚动升级期间若 `v2` 尚无记录则回退读旧 `v1`，零丢温。
     pub async fn sticky_get_for_model(
         &self,
@@ -91,28 +128,18 @@ impl SchedulerRedis {
         let v2_at = Self::sess_model_at_key(user_id, model, session_hash);
         let v1_key = Self::sess_key(user_id, session_hash);
         let v1_at = Self::sess_at_key(user_id, session_hash);
-        let pipe = self.client.pipeline();
-        let _: () = pipe.get(&v2_key).await.ok()?;
-        let _: () = pipe.get(&v2_at).await.ok()?;
-        let _: () = pipe.get(&v1_key).await.ok()?;
-        let _: () = pipe.get(&v1_at).await.ok()?;
-        let values: Vec<Option<String>> = pipe.all().await.ok()?;
-        if let Some(hit) = values
-            .first()
-            .and_then(|v| v.as_deref())
-            .and_then(|k| StickyHit::parse(k, values.get(1).and_then(|v| v.as_deref())))
-        {
-            let _: Result<bool, _> = self.client.expire(&v2_key, SESSION_TTL_SECS, None).await;
-            let _: Result<bool, _> = self.client.expire(&v2_at, SESSION_TTL_SECS, None).await;
-            return Some(hit);
-        }
-        let hit = values
-            .get(2)
-            .and_then(|v| v.as_deref())
-            .and_then(|k| StickyHit::parse(k, values.get(3).and_then(|v| v.as_deref())))?;
-        let _: Result<bool, _> = self.client.expire(&v1_key, SESSION_TTL_SECS, None).await;
-        let _: Result<bool, _> = self.client.expire(&v1_at, SESSION_TTL_SECS, None).await;
-        Some(hit)
+        let pair: Option<Vec<String>> = STICKY_GET_MODEL_SCRIPT
+            .eval(
+                &self.client,
+                vec![v2_key, v2_at, v1_key, v1_at],
+                vec![SESSION_TTL_SECS.to_string()],
+            )
+            .await
+            .ok()?;
+        let pair = pair?;
+        let key_str = pair.first()?.as_str();
+        let at_str = pair.get(1).map(String::as_str).filter(|s| !s.is_empty());
+        StickyHit::parse(key_str, at_str)
     }
 
     /// 建立/刷新会话粘性映射（尽力而为：失败仅降低 cache 命中，不影响正确性）。

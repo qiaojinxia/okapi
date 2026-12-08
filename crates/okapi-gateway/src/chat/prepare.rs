@@ -46,25 +46,29 @@ pub(super) async fn handle_chat(
     state: &AppState,
     headers: &HeaderMap,
     body: &Bytes,
-    parsed: Option<&serde_json::Value>,
+    mut parsed: Option<serde_json::Value>,
     request_id: Uuid,
     started: Instant,
     ingress: Ingress,
     info: &ProbeInfo,
 ) -> Result<Response, AppError> {
-    let owned_parsed: Option<serde_json::Value> = if parsed.is_none() {
-        serde_json::from_slice(body).ok()
-    } else {
-        None
-    };
-    let parsed_ref = parsed.or(owned_parsed.as_ref());
+    if parsed.is_none() {
+        parsed = serde_json::from_slice(body).ok();
+    }
     let bill = prepare_chat(
-        state, headers, body, parsed_ref, request_id, started, ingress, info,
+        state,
+        headers,
+        body,
+        parsed.as_ref(),
+        request_id,
+        started,
+        ingress,
+        info,
     )
     .await?;
     // 预扣已建立且两行之间没有 await：此后 handler 被丢弃也会退款
     let cancel = CancelRefund::arm(&bill);
-    let outcome = match Box::pin(forward(&bill, info, body, parsed_ref)).await {
+    let outcome = match Box::pin(forward(&bill, info, body, parsed)).await {
         Ok(resp) => Ok(resp),
         Err(failure) => {
             settle_failure(&bill, &failure).await;
@@ -509,9 +513,9 @@ pub(super) async fn forward(
     bill: &RequestBilling,
     info: &ProbeInfo,
     body: &Bytes,
-    parsed: Option<&serde_json::Value>,
+    mut parsed: Option<serde_json::Value>,
 ) -> Result<Response, ForwardFailure> {
-    let first = try_model(bill, info, body, parsed).await;
+    let first = try_model(bill, info, body, &mut parsed).await;
     let zero_candidates = matches!(
         &first,
         Err(f) if matches!(
@@ -534,7 +538,7 @@ pub(super) async fn forward(
             fallback = %fb_bill.model,
             "请求模型零可用候选，模型级降级"
         );
-        match try_model(&fb_bill, info, body, parsed).await {
+        match try_model(&fb_bill, info, body, &mut parsed).await {
             // 降级模型同样零候选 → 链上下一个
             Err(f)
                 if matches!(

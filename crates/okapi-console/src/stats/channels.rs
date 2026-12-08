@@ -34,7 +34,7 @@ pub async fn channels(
     Query(q): Query<WindowQuery>,
 ) -> Result<Json<Value>, AppError> {
     super::super::admin::guard(&state, &headers, permissions::BILLING_READ).await?;
-    let ch = ch_or_disabled(&state)?;
+    let _ = ch_or_disabled(&state)?;
     let days = q.days();
     let limit = q.limit();
     let offset = q.offset();
@@ -73,9 +73,15 @@ pub async fn channels(
             allow_cache,
         ),
     )?;
-    let summary = page_summary(ch, &rows, &format!(
-        "SELECT uniqExact(channel_id) AS total_items FROM mv_channel_5min WHERE ts5 >= fromUnixTimestamp({since})"
-    )).await?;
+    let summary = page_summary(
+        &state,
+        &rows,
+        &format!(
+            "SELECT uniqExact(channel_id) AS total_items FROM mv_channel_5min WHERE ts5 >= fromUnixTimestamp({since})"
+        ),
+        cached,
+    )
+    .await?;
 
     let ids: Vec<i64> = rows.iter().map(|r| ch_i64(r, "channel_id")).collect();
     let mut data: Vec<Value> = rows
@@ -147,19 +153,21 @@ pub async fn channels(
         names_fut,
         hourly_fut,
         super::super::ttft::fetch_all(
-            ch,
+            &state,
             &data,
             super::super::ttft::Scope::Channel,
             since,
             historical,
+            cached,
         ),
         super::super::usage_sources::fetch(
-            ch,
+            &state,
             "channel_id",
             "mv_channel_5min",
             &sources_predicate,
             &data,
             historical,
+            cached,
         ),
     )?;
 
@@ -202,23 +210,28 @@ pub async fn channel_usage(
     Query(q): Query<WindowQuery>,
 ) -> Result<Json<Value>, AppError> {
     super::super::admin::guard(&state, &headers, permissions::BILLING_READ).await?;
-    let ch = ch_or_disabled(&state)?;
+    let _ = ch_or_disabled(&state)?;
     let days = q.days.unwrap_or(30).clamp(1, 90);
-    let since = chrono::Utc::now().timestamp() - i64::from(days) * 86_400;
-    let rows = ch
-        .query_json_each_row(&format!(
-            "SELECT channel_id, \
-                    countMerge(requests) AS requests, \
-                    sumMerge(prompt_tokens) AS prompt_tokens, \
-                    sumMerge(cached_tokens) AS cached_tokens, \
-                    sumMerge(completion_tokens) AS completion_tokens, \
-                    sumMerge(amount) AS amount_micro, \
-                    sumMerge(upstream_cost) AS upstream_cost_micro \
-             FROM mv_analysis_5min WHERE ts5 >= toStartOfHour(fromUnixTimestamp({since})) \
-             GROUP BY channel_id ORDER BY channel_id LIMIT 10000"
-        ))
-        .await
-        .map_err(AppError::from)?;
+    let cached = super::super::stats_cache::prefer_cached(&headers, q.cached);
+    let raw_now = chrono::Utc::now().timestamp();
+    let now_ts = if cached {
+        raw_now.div_euclid(3_600) * 3_600
+    } else {
+        raw_now
+    };
+    let since = now_ts - i64::from(days) * 86_400;
+    let sql = format!(
+        "SELECT channel_id, \
+                countMerge(requests) AS requests, \
+                sumMerge(prompt_tokens) AS prompt_tokens, \
+                sumMerge(cached_tokens) AS cached_tokens, \
+                sumMerge(completion_tokens) AS completion_tokens, \
+                sumMerge(amount) AS amount_micro, \
+                sumMerge(upstream_cost) AS upstream_cost_micro \
+         FROM mv_analysis_5min WHERE ts5 >= toStartOfHour(fromUnixTimestamp({since})) \
+         GROUP BY channel_id ORDER BY channel_id LIMIT 10000"
+    );
+    let rows = super::super::stats_cache::query(&state, &sql, &[], cached).await?;
     let data: Vec<Value> = rows
         .iter()
         .map(|r| {
@@ -238,6 +251,8 @@ pub async fn channel_usage(
 
 #[derive(Deserialize)]
 pub struct TimelineQuery {
+    #[serde(default)]
+    pub cached: bool,
     /// 回看小时数（1–168，缺省 24）。
     #[serde(default)]
     pub hours: Option<u32>,
@@ -256,13 +271,20 @@ pub async fn channel_timeline(
     Query(q): Query<TimelineQuery>,
 ) -> Result<Json<Value>, AppError> {
     super::super::admin::guard(&state, &headers, permissions::BILLING_READ).await?;
-    let ch = ch_or_disabled(&state)?;
+    let _ = ch_or_disabled(&state)?;
     let hours = q.hours.unwrap_or(24).clamp(1, 168);
     let id = id.max(0);
 
     // 别名不与 MV 原始列同名（ts5 → bucket、errors → errs），GROUP/ORDER 用原始列
-    let since = chrono::Utc::now().timestamp() - i64::from(hours) * 3_600;
     let allow_cache = super::super::stats_cache::allowed(&headers);
+    let cached = super::super::stats_cache::prefer_cached(&headers, q.cached);
+    let raw_now = chrono::Utc::now().timestamp();
+    let now_ts = if cached {
+        raw_now.div_euclid(60) * 60
+    } else {
+        raw_now
+    };
+    let since = now_ts - i64::from(hours) * 3_600;
     let sql = format!(
         "SELECT toString(ts5) AS bucket, \
                 countMerge(requests) AS reqs, \
@@ -274,7 +296,7 @@ pub async fn channel_timeline(
          GROUP BY ts5 ORDER BY ts5"
     );
     let (rows, historical) = tokio::try_join!(
-        async { ch.query_json_each_row(&sql).await.map_err(AppError::from) },
+        super::super::stats_cache::query(&state, &sql, &[], cached),
         super::super::measurement_coverage::Coverage::any_global_historical_units(
             &state,
             allow_cache,
@@ -302,19 +324,21 @@ pub async fn channel_timeline(
     let predicate = format!("channel_id = {id} AND ts5 >= fromUnixTimestamp({since})");
     let (quality, sources) = tokio::try_join!(
         super::super::ttft::fetch_all(
-            ch,
+            &state,
             &data,
             super::super::ttft::Scope::Timeline(id),
             since,
             historical,
+            cached,
         ),
         super::super::usage_sources::fetch(
-            ch,
+            &state,
             "ts5",
             "mv_channel_5min",
             &predicate,
             &data,
             historical,
+            cached,
         ),
     )?;
     super::super::ttft::apply_all(&mut data, &quality);

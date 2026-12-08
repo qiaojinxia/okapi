@@ -38,10 +38,32 @@ impl CachedQueryRows {
 /// 控制台看板查询缓存：SQL + 绑定参数 → 结果行（30s 新鲜窗 + 180s SWR 容忍窗）。
 pub type QueryCache = Cache<String, CachedQueryRows>;
 
+/// 已发布定价快照（按不可变 `epoch` 缓存在内存，避免公开目录每次重复传输并序列化数百 KB JSONB）。
+#[derive(Clone, Debug)]
+pub struct CachedPublishedPricing {
+    pub epoch: i64,
+    pub published_json: Arc<serde_json::Value>,
+    pub base_price_per_1m_micro: i64,
+}
+
+/// 公开价目/模型/分组/统计 API 的序列化响应载荷，供并发 singleflight 去重与可选短缓存复用。
+#[derive(Clone, Debug)]
+pub struct CachedCatalogResponse {
+    pub body: axum::body::Bytes,
+    pub page_headers: Option<(i64, i64, i64)>,
+}
+
+/// 公开目录请求并发 singleflight 在途槽位（零 TTL：请求结束后立刻移除，顺序读取零陈旧）。
+pub type CatalogInflightSlot =
+    tokio::sync::watch::Receiver<Option<Result<Arc<CachedCatalogResponse>, AppError>>>;
+
 /// 控制台低开销高频短缓存（按 `CoreState` 实例隔离，避免测试串扰）：
 /// - `users` / `api_keys` / `channels`: 60s 显示名缓存，日志翻页免重复打 3 次 PG
 /// - `site_inventory`: 15s 站点资产计数缓存
 /// - `analysis_freshness`: 5s 水位与积压快照缓存
+/// - `published_pricing`: 不可变 `pricing_epochs` 快照按 epoch 缓存
+/// - `public_catalog`: 公开价目/模型/分组/统计的可选 15s 响应缓存（由 `routing.invalidate` 即时失效）
+/// - `catalog_inflight`: 公开目录零 TTL 并发 singleflight 合并表
 #[derive(Clone)]
 pub struct ConsoleCaches {
     pub users: Cache<i64, String>,
@@ -49,6 +71,10 @@ pub struct ConsoleCaches {
     pub channels: Cache<i64, (String, String)>,
     pub site_inventory: Cache<u8, Arc<serde_json::Value>>,
     pub analysis_freshness: Cache<u8, Arc<serde_json::Value>>,
+    pub published_pricing: Cache<i64, Arc<CachedPublishedPricing>>,
+    pub public_catalog: Cache<String, Arc<CachedCatalogResponse>>,
+    pub catalog_inflight:
+        Arc<std::sync::Mutex<std::collections::HashMap<String, CatalogInflightSlot>>>,
 }
 
 impl Default for ConsoleCaches {
@@ -74,6 +100,19 @@ impl Default for ConsoleCaches {
                 .max_capacity(4)
                 .time_to_live(Duration::from_secs(5))
                 .build(),
+            published_pricing: Cache::builder()
+                .max_capacity(8)
+                .time_to_live(Duration::from_secs(300))
+                .build(),
+            public_catalog: Cache::builder()
+                .max_capacity(8 * 1024 * 1024)
+                .weigher(|key: &String, entry: &Arc<CachedCatalogResponse>| {
+                    u32::try_from(key.len().saturating_add(entry.body.len()).max(1))
+                        .unwrap_or(u32::MAX)
+                })
+                .time_to_live(Duration::from_secs(15))
+                .build(),
+            catalog_inflight: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
         }
     }
 }

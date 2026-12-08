@@ -14,6 +14,8 @@ use serde_json::{Value, json};
 #[derive(Deserialize)]
 pub struct LeaderboardQuery {
     #[serde(default)]
+    pub cached: bool,
+    #[serde(default)]
     pub days: Option<u32>,
     #[serde(default)]
     pub limit: Option<u32>,
@@ -26,21 +28,23 @@ pub async fn leaderboard(
     Query(q): Query<LeaderboardQuery>,
 ) -> Result<Json<Value>, AppError> {
     let _ = guard(&state, &headers, permissions::BILLING_READ).await?;
-    let Some(ch) = state.ch.as_ref() else {
+    if state.ch.is_none() {
         return Err(AppError::new(
             StatusCode::NOT_IMPLEMENTED,
             codes::STATS_DISABLED,
         ));
-    };
+    }
     let days = q.days.unwrap_or(7).clamp(1, 90);
     let limit = q.limit.unwrap_or(20).clamp(1, 100);
+    let cached = crate::stats_cache::prefer_cached(&headers, q.cached);
     let sql = format!(
         "SELECT user_id, countMerge(requests) AS requests, \
                 sumMerge(tokens) AS tokens, sumMerge(amount) AS amount_micro \
          FROM mv_user_day WHERE day >= today() - {days} \
          GROUP BY user_id ORDER BY amount_micro DESC LIMIT {limit}"
     );
-    let rows = ch.query_json_each_row(&sql).await.map_err(AppError::from)?;
+    let rows = crate::stats_cache::query(&state, &sql, &[], cached).await?;
+    let rows = std::sync::Arc::unwrap_or_clone(rows);
 
     // 用户名补齐（PG 点查；榜单 ≤100 行）
     let ids: Vec<i64> = rows
@@ -147,6 +151,8 @@ pub async fn user_overview(
 #[derive(Deserialize)]
 pub struct UserUsageQuery {
     #[serde(default)]
+    pub cached: bool,
+    #[serde(default)]
     pub days: Option<u32>,
 }
 
@@ -165,24 +171,24 @@ pub async fn user_usage(
 ) -> Result<Json<Value>, AppError> {
     let actor = guard(&state, &headers, permissions::USER_ASSIST).await?;
     let days = q.days.unwrap_or(7).clamp(1, 90);
+    let cached = crate::stats_cache::prefer_cached(&headers, q.cached);
 
     let mut daily: Vec<Value> = Vec::new();
     let mut by_model: Vec<Value> = Vec::new();
-    if let Some(ch) = state.ch.as_ref() {
-        let rows = ch
-            .query_json_each_row(&format!(
-                "SELECT day, model, countMerge(requests) AS reqs, sumMerge(amount) AS spend, \
-                        sumMerge(prompt_tokens) + sumMerge(completion_tokens) AS toks \
-                 FROM mv_key_model_day WHERE user_id = {user_id} AND day >= today() - {days} \
-                 GROUP BY day, model ORDER BY day"
-            ))
-            .await?;
+    if state.ch.is_some() {
+        let sql = format!(
+            "SELECT day, model, countMerge(requests) AS reqs, sumMerge(amount) AS spend, \
+                    sumMerge(prompt_tokens) + sumMerge(completion_tokens) AS toks \
+             FROM mv_key_model_day WHERE user_id = {user_id} AND day >= today() - {days} \
+             GROUP BY day, model ORDER BY day"
+        );
+        let rows = crate::stats_cache::query(&state, &sql, &[], cached).await?;
         // BTreeMap：按日键有序输出，前端直接画不用再排
         let mut per_day: std::collections::BTreeMap<String, (i64, i64)> =
             std::collections::BTreeMap::new();
         let mut per_model: std::collections::HashMap<String, (i64, i64, i64)> =
             std::collections::HashMap::new();
-        for r in &rows {
+        for r in rows.iter() {
             let day = r.get("day").and_then(Value::as_str).unwrap_or_default();
             let model = r.get("model").and_then(Value::as_str).unwrap_or_default();
             let (reqs, spend, toks) = (

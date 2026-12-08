@@ -7,6 +7,8 @@ use sqlx::PgConnection;
 #[derive(Default, Deserialize)]
 pub struct CatalogQuery {
     #[serde(default)]
+    pub cached: bool,
+    #[serde(default)]
     #[serde(rename = "paged")]
     _paged: bool,
     limit: Option<i64>,
@@ -39,7 +41,7 @@ pub(super) struct Selection {
     pub sort: Sort,
 }
 
-#[derive(Default)]
+#[derive(Default, Serialize)]
 pub(super) enum Sort {
     #[default]
     Configured,
@@ -49,7 +51,7 @@ pub(super) enum Sort {
     Context,
 }
 
-#[derive(Default)]
+#[derive(Default, Serialize)]
 pub(super) struct Filter {
     pub user_id: Option<i64>,
     pattern: Option<String>,
@@ -62,6 +64,24 @@ pub(super) struct Filter {
     available: bool,
     vendors: Option<Vec<String>>,
     price_group: Option<String>,
+}
+
+impl Selection {
+    pub(super) fn cache_key(&self, endpoint: &str, is_head: bool) -> String {
+        serde_json::to_string(&(
+            endpoint,
+            is_head,
+            self.slice.capped_limit(),
+            self.slice.offset,
+            &self.filter,
+            self.groups.key_parts(),
+            self.vendor_slice.capped_limit(),
+            self.vendor_slice.offset,
+            self.vendor_pattern.as_deref(),
+            &self.sort,
+        ))
+        .expect("selection key tuple is JSON serializable")
+    }
 }
 
 impl CatalogQuery {
@@ -147,7 +167,7 @@ pub(super) async fn models(
     slice: Slice,
     sort: &Sort,
     published: &serde_json::Value,
-) -> Result<Vec<PricingRow>, AppError> {
+) -> Result<(Vec<PricingRow>, Option<i64>), AppError> {
     let mut sql = sqlx::QueryBuilder::<sqlx::Postgres>::new(
         r"SELECT m.model_name, m.display_name, m.vendor, p.pricing_mode,
         m.capabilities, m.context_window, m.max_output, m.catalog_config,
@@ -158,13 +178,14 @@ pub(super) async fn models(
         (p.audio_ratio_scaled / 1000000::numeric)::numeric(12,6)::text AS audio_ratio,
         (p.audio_completion_ratio_scaled / 1000000::numeric)::numeric(12,6)::text AS audio_completion_ratio,
         (p.image_ratio_scaled / 1000000::numeric)::numeric(12,6)::text AS image_ratio,
-        p.modality_ratios, p.server_tool_prices, p.per_call_price_micro
+        p.modality_ratios, p.server_tool_prices, p.per_call_price_micro,
+        COUNT(*) OVER() AS total_count
         ",
     );
     sql.push(FROM)
         .push(order(sort))
         .push(" LIMIT $13 OFFSET $14");
-    Ok(sql
+    let rows: Vec<PricingRow> = sql
         .build_query_as()
         .bind(&filter.pattern)
         .bind(&filter.vendor)
@@ -182,6 +203,37 @@ pub(super) async fn models(
         .bind(slice.offset)
         .fetch_all(conn)
         .await
+        .map_err(okapi_store::StoreError::from)?;
+    let known_total = rows
+        .first()
+        .map(|row| row.total_count)
+        .or_else(|| (slice.offset == 0).then_some(0));
+    Ok((rows, known_total))
+}
+
+pub(super) async fn models_count(
+    conn: &mut PgConnection,
+    filter: &Filter,
+    published: &serde_json::Value,
+) -> Result<i64, AppError> {
+    let mut count_query = sqlx::QueryBuilder::<sqlx::Postgres>::new("SELECT COUNT(*) ");
+    count_query.push(FROM);
+    Ok(count_query
+        .build_query_scalar()
+        .bind(&filter.pattern)
+        .bind(&filter.vendor)
+        .bind(&filter.capability)
+        .bind(&filter.model)
+        .bind(&filter.group)
+        .bind(filter.endpoint)
+        .bind(filter.user_id)
+        .bind(published)
+        .bind(&filter.mode)
+        .bind(filter.available)
+        .bind(&filter.vendors)
+        .bind(&filter.price_group)
+        .fetch_one(conn)
+        .await
         .map_err(okapi_store::StoreError::from)?)
 }
 
@@ -189,6 +241,8 @@ pub(super) async fn models(
 pub(super) struct VendorCount {
     vendor: Option<String>,
     count: i64,
+    #[serde(skip)]
+    total_count: i64,
 }
 
 #[derive(Serialize)]
@@ -203,28 +257,13 @@ pub(super) async fn metadata(
     conn: &mut PgConnection,
     selection: &Selection,
     count: usize,
+    known_total: Option<i64>,
     published: &serde_json::Value,
 ) -> Result<PageMeta, AppError> {
-    let filter = &selection.filter;
-    let mut count_query = sqlx::QueryBuilder::<sqlx::Postgres>::new("SELECT COUNT(*) ");
-    count_query.push(FROM);
-    let total: i64 = count_query
-        .build_query_scalar()
-        .bind(&filter.pattern)
-        .bind(&filter.vendor)
-        .bind(&filter.capability)
-        .bind(&filter.model)
-        .bind(&filter.group)
-        .bind(filter.endpoint)
-        .bind(filter.user_id)
-        .bind(published)
-        .bind(&filter.mode)
-        .bind(filter.available)
-        .bind(&filter.vendors)
-        .bind(&filter.price_group)
-        .fetch_one(&mut *conn)
-        .await
-        .map_err(okapi_store::StoreError::from)?;
+    let total = match known_total {
+        Some(total) => total,
+        None => models_count(&mut *conn, &selection.filter, published).await?,
+    };
     let (vendors, vendors_page) = vendors(conn, selection, published).await?;
     Ok(PageMeta {
         page: Meta::new(total, selection.slice, count),
@@ -240,25 +279,6 @@ async fn vendors(
 ) -> Result<(Vec<VendorCount>, Meta), AppError> {
     let filter = &selection.filter;
     // Keep all model filters except the selected vendor; facet search and paging are independent.
-    let mut count_query = vendor_sql(true);
-    let total: i64 = count_query
-        .build_query_scalar()
-        .bind(&filter.pattern)
-        .bind(Option::<&str>::None)
-        .bind(&filter.capability)
-        .bind(&filter.model)
-        .bind(&filter.group)
-        .bind(filter.endpoint)
-        .bind(filter.user_id)
-        .bind(published)
-        .bind(&filter.mode)
-        .bind(filter.available)
-        .bind(Option::<Vec<String>>::None)
-        .bind(&filter.price_group)
-        .bind(&selection.vendor_pattern)
-        .fetch_one(&mut *conn)
-        .await
-        .map_err(okapi_store::StoreError::from)?;
     let mut data_query = vendor_sql(false);
     let vendors: Vec<VendorCount> = data_query
         .build_query_as()
@@ -277,18 +297,47 @@ async fn vendors(
         .bind(&selection.vendor_pattern)
         .bind(selection.vendor_slice.capped_limit())
         .bind(selection.vendor_slice.offset)
-        .fetch_all(conn)
+        .fetch_all(&mut *conn)
         .await
         .map_err(okapi_store::StoreError::from)?;
+    let total = match vendors.first() {
+        Some(first) => first.total_count,
+        None if selection.vendor_slice.offset == 0 => 0,
+        None => {
+            let mut count_query = vendor_sql(true);
+            count_query
+                .build_query_scalar()
+                .bind(&filter.pattern)
+                .bind(Option::<&str>::None)
+                .bind(&filter.capability)
+                .bind(&filter.model)
+                .bind(&filter.group)
+                .bind(filter.endpoint)
+                .bind(filter.user_id)
+                .bind(published)
+                .bind(&filter.mode)
+                .bind(filter.available)
+                .bind(Option::<Vec<String>>::None)
+                .bind(&filter.price_group)
+                .bind(&selection.vendor_pattern)
+                .fetch_one(conn)
+                .await
+                .map_err(okapi_store::StoreError::from)?
+        }
+    };
     let page = Meta::new(total, selection.vendor_slice, vendors.len());
     Ok((vendors, page))
 }
 
 fn vendor_sql(count: bool) -> sqlx::QueryBuilder<sqlx::Postgres> {
     let mut sql = sqlx::QueryBuilder::new(if count { "SELECT COUNT(*) FROM (" } else { "" });
-    sql.push("SELECT NULLIF(lower(btrim(m.vendor)), '') AS vendor, COUNT(*) AS count ")
-        .push(FROM)
-        .push(r" AND ($13::text IS NULL OR m.vendor ILIKE $13 ESCAPE E'\\') GROUP BY 1");
+    sql.push(if count {
+        "SELECT NULLIF(lower(btrim(m.vendor)), '') AS vendor, COUNT(*) AS count "
+    } else {
+        "SELECT NULLIF(lower(btrim(m.vendor)), '') AS vendor, COUNT(*) AS count, COUNT(*) OVER() AS total_count "
+    })
+    .push(FROM)
+    .push(r" AND ($13::text IS NULL OR m.vendor ILIKE $13 ESCAPE E'\\') GROUP BY 1");
     sql.push(if count {
         ") facets"
     } else {
@@ -334,28 +383,44 @@ pub async fn public_statistics(
     headers: axum::http::HeaderMap,
     method: axum::http::Method,
 ) -> Result<axum::response::Response, AppError> {
-    use axum::response::IntoResponse;
+    let query_cached = query.cached;
     let mut selection = query.validate()?;
     selection.filter.user_id = super::viewer(&state, &headers).await?;
-    let mut tx = super::snapshot(&state).await?;
-    let publication = okapi_store::pricing::published_pricing(&mut tx).await?;
-    let published = serde_json::to_value(&publication.source).map_err(|_| AppError::internal())?;
-    let summary = statistics(&mut tx, &selection.filter, &published).await?;
-    let (vendors, vendors_page) = vendors(&mut tx, &selection, &published).await?;
-    tx.commit().await.map_err(okapi_store::StoreError::from)?;
-    let body = StatisticsPage {
-        summary,
-        vendors,
-        vendors_page,
-        pricing_epoch: publication.source.epoch,
-    };
-    let mut response = if method == axum::http::Method::HEAD {
-        super::empty_response()
-    } else {
-        axum::Json(body).into_response()
-    };
-    super::private_response(&mut response);
-    Ok(response)
+    let is_head = method == axum::http::Method::HEAD;
+    let key = selection.cache_key("stats", is_head);
+    let state_ref = &state;
+    super::serve_catalog(state_ref, &headers, query_cached, key, is_head, async move {
+        let mut tx = super::snapshot(state_ref).await?;
+        let publication = super::load_published_pricing_cached(state_ref, &mut tx).await?;
+        let published = publication.published_json.as_ref();
+        if is_head {
+            tx.commit().await.map_err(okapi_store::StoreError::from)?;
+            return Ok(std::sync::Arc::new(
+                okapi_kernel::state::CachedCatalogResponse {
+                    body: axum::body::Bytes::new(),
+                    page_headers: None,
+                },
+            ));
+        }
+        let summary = statistics(&mut tx, &selection.filter, published).await?;
+        let (vendors, vendors_page) = vendors(&mut tx, &selection, published).await?;
+        tx.commit().await.map_err(okapi_store::StoreError::from)?;
+        let body = serde_json::to_vec(&StatisticsPage {
+            summary,
+            vendors,
+            vendors_page,
+            pricing_epoch: publication.epoch,
+        })
+        .map(axum::body::Bytes::from)
+        .map_err(|_| AppError::internal())?;
+        Ok(std::sync::Arc::new(
+            okapi_kernel::state::CachedCatalogResponse {
+                body,
+                page_headers: None,
+            },
+        ))
+    })
+    .await
 }
 
 async fn statistics(

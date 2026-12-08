@@ -295,6 +295,7 @@ impl AppState {
     /// 广播新发布的定价 epoch：本进程立即热更 PriceBook，同时并行发 NATS `pricing.epoch`
     ///（若已配置）并递增 Redis `sync:revisions["pricing"]`（无 NATS 时 2s 收敛，有 NATS 时丢广播兜底）。
     pub async fn publish_pricing_epoch(&self, epoch: i64) {
+        self.console_caches.public_catalog.invalidate_all();
         let local_refreshed = match crate::refresh_pricebook_if_newer(self).await {
             Ok(_) => true,
             Err(err) => {
@@ -382,17 +383,21 @@ impl AppState {
                 self.routing.routing_snapshot.mark_dirty();
                 self.routing.channel_cost_cache.invalidate_all();
                 self.routing.channel_control_cache.invalidate_all();
+                self.routing.channel_local_usage_cache.invalidate_all();
                 self.routing.margin_cache.invalidate_all();
                 self.routing.request_policy.invalidate_all();
                 self.routing.content_filter.invalidate_all();
                 self.routing.pool_policies.invalidate_all();
                 self.settings_cache.invalidate_all();
+                self.console_caches.public_catalog.invalidate_all();
             }
             CacheInvalidation::Channels => {
                 self.routing.cand_cache.invalidate_all();
                 self.routing.routing_snapshot.mark_dirty();
                 self.routing.channel_cost_cache.invalidate_all();
                 self.routing.channel_control_cache.invalidate_all();
+                self.routing.channel_local_usage_cache.invalidate_all();
+                self.console_caches.public_catalog.invalidate_all();
             }
             CacheInvalidation::Models => {
                 self.routing.model_cache.invalidate_all();
@@ -400,11 +405,13 @@ impl AppState {
                 self.routing.active_models_cache.invalidate_all();
                 self.routing.cand_cache.invalidate_all();
                 self.routing.routing_snapshot.mark_dirty();
+                self.console_caches.public_catalog.invalidate_all();
             }
             CacheInvalidation::Pools => {
                 self.routing.cand_cache.invalidate_all();
                 self.routing.routing_snapshot.mark_dirty();
                 self.routing.pool_policies.invalidate_all();
+                self.console_caches.public_catalog.invalidate_all();
             }
             CacheInvalidation::Margin => {
                 self.routing.margin_cache.invalidate_all();

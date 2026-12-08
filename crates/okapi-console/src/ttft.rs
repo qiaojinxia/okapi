@@ -5,7 +5,6 @@
 use super::stats::rate_bp;
 use crate::ch_access::ch_i64;
 use okapi_kernel::error::AppError;
-use okapi_store::ChClient;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
@@ -70,12 +69,13 @@ fn row_key(row: &Value, key: &str) -> String {
 }
 
 async fn query(
-    ch: &ChClient,
+    state: &okapi_kernel::state::CoreState,
     scope: Scope,
     since: i64,
     keys: &[String],
     raw: bool,
     kind: Kind,
+    cached: bool,
 ) -> Result<HashMap<String, Value>, AppError> {
     if keys.is_empty() {
         return Ok(HashMap::new());
@@ -139,11 +139,10 @@ async fn query(
         scope.table(raw),
         scope.time(raw),
     );
-    Ok(ch
-        .query_with_params(&sql, &params)
-        .await?
-        .into_iter()
-        .map(|row| (row_key(&row, "metric_key"), row))
+    let rows = super::stats_cache::query(state, &sql, &params, cached).await?;
+    Ok(rows
+        .iter()
+        .map(|row| (row_key(row, "metric_key"), row.clone()))
         .collect())
 }
 
@@ -160,14 +159,15 @@ pub(super) struct FetchedQuality {
 }
 
 async fn fetch_kind(
-    ch: &ChClient,
+    state: &okapi_kernel::state::CoreState,
     keys: &[String],
     requests_per_row: &[i64],
     scope: Scope,
     since: i64,
     kind: Kind,
+    cached: bool,
 ) -> Result<KindData, AppError> {
-    let aggregated = query(ch, scope, since, keys, false, kind).await?;
+    let aggregated = query(state, scope, since, keys, false, kind, cached).await?;
     let incomplete: Vec<String> = requests_per_row
         .iter()
         .zip(keys)
@@ -176,7 +176,7 @@ async fn fetch_kind(
         })
         .map(|(_, key)| key.clone())
         .collect();
-    let raw = query(ch, scope, since, &incomplete, true, kind).await?;
+    let raw = query(state, scope, since, &incomplete, true, kind, cached).await?;
     Ok(KindData { aggregated, raw })
 }
 
@@ -237,19 +237,39 @@ fn apply_kind(rows: &mut [Value], keys: &[String], kind: Kind, data: &KindData) 
 
 /// 并行拉取 TTFT、端到端延迟与输出吞吐率三路质量指标（此前三路串行 3–6 次 CH 往返）。
 pub(super) async fn fetch_all(
-    ch: &ChClient,
+    state: &okapi_kernel::state::CoreState,
     rows: &[Value],
     scope: Scope,
     since: i64,
     historical: bool,
+    cached: bool,
 ) -> Result<FetchedQuality, AppError> {
     let keys: Vec<String> = rows.iter().map(|r| row_key(r, scope.row_key())).collect();
     let requests_per_row: Vec<i64> = rows.iter().map(|r| ch_i64(r, "requests")).collect();
-    let (ttft, latency, rates) = tokio::try_join!(
-        fetch_kind(ch, &keys, &requests_per_row, scope, since, Kind::Ttft),
-        fetch_kind(ch, &keys, &requests_per_row, scope, since, Kind::Latency),
-        super::output_rate::fetch_quality(ch, rows, scope, since, historical),
-    )?;
+    let (ttft, latency, rates) = Box::pin(async {
+        tokio::try_join!(
+            fetch_kind(
+                state,
+                &keys,
+                &requests_per_row,
+                scope,
+                since,
+                Kind::Ttft,
+                cached
+            ),
+            fetch_kind(
+                state,
+                &keys,
+                &requests_per_row,
+                scope,
+                since,
+                Kind::Latency,
+                cached
+            ),
+            super::output_rate::fetch_quality(state, rows, scope, since, historical, cached),
+        )
+    })
+    .await?;
     Ok(FetchedQuality {
         keys,
         ttft,
@@ -266,13 +286,14 @@ pub(super) fn apply_all(rows: &mut [Value], fetched: &FetchedQuality) {
 
 #[allow(dead_code)]
 pub(super) async fn enrich(
-    ch: &ChClient,
+    state: &okapi_kernel::state::CoreState,
     rows: &mut [Value],
     scope: Scope,
     since: i64,
     historical: bool,
+    cached: bool,
 ) -> Result<(), AppError> {
-    let fetched = fetch_all(ch, rows, scope, since, historical).await?;
+    let fetched = fetch_all(state, rows, scope, since, historical, cached).await?;
     apply_all(rows, &fetched);
     Ok(())
 }

@@ -33,26 +33,34 @@ pub async fn keys(
     let total = page.total;
 
     let key_ids: Vec<i64> = rows.iter().map(|r| r.id).collect();
-    let saved_ids = okapi_store::api_key_secret::saved_ids(&state.pg, key.user_id, &key_ids)
-        .await
-        .map_err(|err| tracing::warn!(error = %err, "key copy metadata unavailable"))
-        .ok();
-    let trends = key_trends::load(
-        &state.pg,
-        key.user_id,
-        &key_ids,
-        chrono::Utc::now().date_naive(),
-    )
-    .await
-    .map_err(|err| tracing::warn!(error = %err, "key Token trends unavailable"))
-    .ok();
-
-    let ch_usage = key_aggregate_usage(state.ch.as_ref(), &key_ids).await;
+    let today = chrono::Utc::now().date_naive();
+    let (saved_ids, trends, ch_usage) = Box::pin(async {
+        tokio::join!(
+            async {
+                okapi_store::api_key_secret::saved_ids(&state.pg, key.user_id, &key_ids)
+                    .await
+                    .map_err(|err| tracing::warn!(error = %err, "key copy metadata unavailable"))
+                    .ok()
+            },
+            async {
+                key_trends::load(&state.pg, key.user_id, &key_ids, today)
+                    .await
+                    .map_err(|err| tracing::warn!(error = %err, "key Token trends unavailable"))
+                    .ok()
+            },
+            key_aggregate_usage(state.ch.as_ref(), &key_ids),
+        )
+    })
+    .await;
+    let usage_by_key: std::collections::HashMap<i64, &Value> = ch_usage
+        .iter()
+        .map(|u| (ch_i64(u, "api_key_id"), u))
+        .collect();
 
     let data: Vec<Value> = rows
         .into_iter()
         .map(|r| {
-            let agg = ch_usage.iter().find(|u| ch_i64(u, "api_key_id") == r.id);
+            let agg = usage_by_key.get(&r.id).copied();
             json!({
                 "id": r.id,
                 "name": r.name,

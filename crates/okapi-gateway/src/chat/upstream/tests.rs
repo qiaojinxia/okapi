@@ -67,6 +67,7 @@ fn test_state() -> crate::state::AppState {
             routing_snapshot: Arc::default(),
             channel_cost_cache: moka::future::Cache::builder().max_capacity(4).build(),
             channel_control_cache: moka::future::Cache::builder().max_capacity(4).build(),
+            channel_local_usage_cache: moka::future::Cache::builder().max_capacity(4).build(),
             margin_cache: moka::future::Cache::builder().max_capacity(1).build(),
             request_policy: moka::future::Cache::builder().max_capacity(1).build(),
             content_filter: moka::future::Cache::builder().max_capacity(1).build(),
@@ -692,4 +693,56 @@ async fn advanced_routes_pass_through_body_skips_auto_mutations_and_responses_wr
         response_writer(&resp_bill, &compat_downgraded_via_route).is_none(),
         "advanced_routes 把 /v1/responses 转成 Chat 时不应写 L1 原生 Responses 绑定"
     );
+}
+
+#[tokio::test]
+async fn build_upstream_body_owned_matches_borrowed_and_preserves_effort_hints() {
+    // 1. 网关补上的 default_output_cap 不应被 plan_effort 当作客户端显式 max_tokens，
+    //    即使 owned 模式先原地写入了 max_tokens（effort_hints 必须记录改写前原文）。
+    let (mut bill, info) = test_billing(Ingress::Anthropic, "claude-sonnet-4-5-thinking-4096");
+    bill.default_output_cap = Some(2048);
+    bill.completion_cap = 8192;
+    bill.directive = Some(ReasoningDirective {
+        effort: None,
+        budget_tokens: Some(4096),
+    });
+    let cand = candidate("anthropic", None);
+    let raw = Bytes::from_static(
+        br#"{"model":"claude-sonnet-4-5-thinking-4096","messages":[{"role":"user","content":"hi"}]}"#,
+    );
+    let parsed: serde_json::Value = serde_json::from_slice(&raw).expect("json");
+    let borrowed =
+        build_upstream_body(&bill, &info, &cand, &raw, "claude-sonnet-4-5", Some(&parsed))
+            .expect("borrowed build succeeds");
+    let owned = build_upstream_body_owned(
+        &bill,
+        &info,
+        &cand,
+        &raw,
+        "claude-sonnet-4-5",
+        Some(parsed),
+    )
+    .expect("owned build succeeds");
+    assert_eq!(
+        owned, borrowed,
+        "owned 原地改写必须与 borrowed 结果完全一致且保留原始 effort_hints"
+    );
+
+    // 2. 无需改写时直接透传原始 raw Bytes（保持字节级原样）。
+    let (plain_bill, plain_info) = test_billing(Ingress::OpenAi, "gpt-4o");
+    let openai_cand = candidate("openai_compat", None);
+    let raw_plain = Bytes::from_static(
+        br#"{"messages": [{"role": "user", "content": "hi"}], "model": "gpt-4o", "max_tokens": 128}"#,
+    );
+    let parsed_plain: serde_json::Value = serde_json::from_slice(&raw_plain).expect("json");
+    let passthrough = build_upstream_body_owned(
+        &plain_bill,
+        &plain_info,
+        &openai_cand,
+        &raw_plain,
+        "gpt-4o",
+        Some(parsed_plain),
+    )
+    .expect("unmodified owned build succeeds");
+    assert_eq!(passthrough, raw_plain);
 }

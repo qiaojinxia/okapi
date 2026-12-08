@@ -20,10 +20,18 @@ pub async fn errors(
     Query(q): Query<WindowQuery>,
 ) -> Result<Json<Value>, AppError> {
     super::super::admin::guard(&state, &headers, permissions::BILLING_READ).await?;
-    let ch = ch_or_disabled(&state)?;
+    let _ = ch_or_disabled(&state)?;
     let days = q.days();
     let limit = q.limit();
     let offset = q.offset();
+    let cached = super::super::stats_cache::prefer_cached(&headers, q.cached);
+    let window_filter = if cached {
+        let now_ts = chrono::Utc::now().timestamp().div_euclid(60) * 60;
+        let since = now_ts - i64::from(days) * 86_400;
+        format!("hour >= fromUnixTimestamp({since})")
+    } else {
+        format!("hour >= now() - INTERVAL {days} DAY")
+    };
 
     // 子查询列名（errs/ustatus）刻意与外层别名错开：ClickHouse 会把
     // `argMax(channel_id, errors)` 里的 errors 解析成外层 `sum(...) AS errors`
@@ -38,14 +46,20 @@ pub async fn errors(
              SELECT error_code, channel_id, model, \
                     countMerge(errors) AS errs, \
                     maxMerge(upstream_status) AS ustatus \
-             FROM mv_error_hour WHERE hour >= now() - INTERVAL {days} DAY \
+             FROM mv_error_hour WHERE {window_filter} \
              GROUP BY error_code, channel_id, model \
          ) GROUP BY error_code ORDER BY errors DESC, error_code ASC LIMIT {limit} OFFSET {offset}"
     );
-    let rows = ch.query_json_each_row(&sql).await.map_err(AppError::from)?;
-    let summary = page_summary(ch, &rows, &format!(
-        "SELECT uniqExact(error_code) AS total_items, countMerge(errors) AS total_errors FROM mv_error_hour WHERE hour >= now() - INTERVAL {days} DAY"
-    )).await?;
+    let rows = super::super::stats_cache::query(&state, &sql, &[], cached).await?;
+    let summary = page_summary(
+        &state,
+        &rows,
+        &format!(
+            "SELECT uniqExact(error_code) AS total_items, countMerge(errors) AS total_errors FROM mv_error_hour WHERE {window_filter}"
+        ),
+        cached,
+    )
+    .await?;
 
     let ids: Vec<i64> = rows.iter().map(|r| ch_i64(r, "top_channel_id")).collect();
     let channel_meta = super::load_channel_meta(&state, &ids).await?;
@@ -123,10 +137,17 @@ pub async fn clients(
              GROUP BY client_type ORDER BY reqs DESC, client_type ASC LIMIT {limit} OFFSET {offset}"
         )
     };
-    let rows = ch.query_json_each_row(&sql).await.map_err(AppError::from)?;
-    let summary = page_summary(ch, &rows, &format!(
-        "SELECT uniqExact(client_type) AS total_items, countMerge(requests) AS total_requests FROM mv_client_day WHERE {range}"
-    )).await?;
+    let cached = super::super::stats_cache::prefer_cached(&headers, q.cached);
+    let rows = super::super::stats_cache::query(&state, &sql, &[], cached).await?;
+    let summary = page_summary(
+        &state,
+        &rows,
+        &format!(
+            "SELECT uniqExact(client_type) AS total_items, countMerge(requests) AS total_requests FROM mv_client_day WHERE {range}"
+        ),
+        cached,
+    )
+    .await?;
 
     let total_requests = ch_i64(&summary, "total_requests");
     let total_clients = ch_i64(&summary, "total_items");

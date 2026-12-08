@@ -12,6 +12,8 @@ use serde_json::{Value, json};
 #[derive(Deserialize)]
 pub struct BreakdownQuery {
     #[serde(default)]
+    pub cached: bool,
+    #[serde(default)]
     pub days: Option<u32>,
     /// `key`（缺省：只看当前这把 key，合作商员工视角）| `user`（钱包主体汇总）。
     #[serde(default)]
@@ -101,14 +103,11 @@ pub async fn my_breakdown(
             }))
         }
     };
+    let cached = super::super::stats_cache::prefer_cached(&headers, q.cached);
     let (rows, details, wallet_rows, live) = tokio::try_join!(
-        async { ch.query_json_each_row(&sql).await.map_err(AppError::from) },
-        super::super::usage_details::fetch_enrich(ch, &owner, &range, historical),
-        async {
-            ch.query_json_each_row(&wallet_sql)
-                .await
-                .map_err(AppError::from)
-        },
+        super::super::stats_cache::query(&state, &sql, &[], cached),
+        super::super::usage_details::fetch_enrich(&state, &owner, &range, historical, cached),
+        super::super::stats_cache::query(&state, &wallet_sql, &[], cached),
         live_fut,
     )?;
 
@@ -224,7 +223,8 @@ pub async fn my_daily(
          GROUP BY day, model ORDER BY day, amount_micro DESC",
         key.user_id
     );
-    let rows = ch.query_json_each_row(&sql).await?;
+    let cached = super::super::stats_cache::prefer_cached(&headers, q.cached);
+    let rows = super::super::stats_cache::query(&state, &sql, &[], cached).await?;
     let mut data: Vec<Value> = rows
         .iter()
         .map(|r| {
@@ -241,19 +241,21 @@ pub async fn my_daily(
     let predicate = format!("user_id = {} AND {range}", key.user_id);
     let (sources, rates) = tokio::try_join!(
         super::super::usage_sources::fetch(
-            ch,
+            &state,
             "day, model",
             "mv_user_model_day",
             &predicate,
             &data,
             historical,
+            cached,
         ),
         super::super::output_rate::fetch_model_days(
-            ch,
+            &state,
             &data,
             "mv_user_model_day",
             &predicate,
             historical,
+            cached,
         ),
     )?;
     super::super::usage_sources::apply(&mut data, &sources)?;

@@ -141,10 +141,11 @@ fn row_key(row: &Value) -> (String, String) {
 }
 
 async fn source_rows(
-    ch: &ChClient,
+    state: &okapi_kernel::state::CoreState,
     owner: &str,
     range: &str,
     historical: bool,
+    cached: bool,
 ) -> Result<HashMap<(String, String), Value>, AppError> {
     let source_sql = super::token_details::with_provenance(
         "day, model",
@@ -152,10 +153,9 @@ async fn source_rows(
         &format!("{owner} AND {range}"),
         historical,
     );
-    let sources = ch
-        .query_json_each_row(&format!("SELECT * FROM {source_sql}"))
-        .await?;
-    Ok(sources.into_iter().map(|r| (row_key(&r), r)).collect())
+    let sql = format!("SELECT * FROM {source_sql}");
+    let sources = super::stats_cache::query(state, &sql, &[], cached).await?;
+    Ok(sources.iter().map(|r| (row_key(r), r.clone())).collect())
 }
 
 type ModelDayRows = HashMap<(String, String), Value>;
@@ -250,10 +250,11 @@ fn cache_write_metrics(
 }
 
 async fn metrics_rows(
-    ch: &ChClient,
+    state: &okapi_kernel::state::CoreState,
     owner: &str,
     range: &str,
     historical: bool,
+    cached: bool,
 ) -> Result<(ModelDayRows, ModelDayRows), AppError> {
     let predicate = format!("{owner} AND {range}");
     let combined_sql = format!(
@@ -281,37 +282,40 @@ async fn metrics_rows(
         )
     );
     let (combined, rate) = tokio::try_join!(
-        ch.query_json_each_row(&combined_sql),
-        ch.query_json_each_row(&rate_sql),
+        super::stats_cache::query(state, &combined_sql, &[], cached),
+        super::stats_cache::query(state, &rate_sql, &[], cached),
     )?;
     Ok((
         combined
-            .into_iter()
-            .map(|row| (row_key(&row), row))
+            .iter()
+            .map(|row| (row_key(row), row.clone()))
             .collect(),
-        rate.into_iter().map(|row| (row_key(&row), row)).collect(),
+        rate.iter().map(|row| (row_key(row), row.clone())).collect(),
     ))
 }
 
 /// owner/range 只来自认证整数与校验后的日期，不接受用户 SQL。
 pub(super) async fn fetch_enrich(
-    ch: &ChClient,
+    state: &okapi_kernel::state::CoreState,
     owner: &str,
     range: &str,
     historical: bool,
+    cached: bool,
 ) -> Result<FetchedDetails, AppError> {
     if !historical {
-        let rows = ch
-            .query_json_each_row(&unified_details_sql(owner, range))
-            .await?;
+        let sql = unified_details_sql(owner, range);
+        let rows = super::stats_cache::query(state, &sql, &[], cached).await?;
         return Ok(FetchedDetails::Unified(
-            rows.into_iter().map(|row| (row_key(&row), row)).collect(),
+            rows.iter().map(|row| (row_key(row), row.clone())).collect(),
         ));
     }
-    let (sources, (perf, rates)) = tokio::try_join!(
-        source_rows(ch, owner, range, true),
-        metrics_rows(ch, owner, range, true),
-    )?;
+    let (sources, (perf, rates)) = Box::pin(async {
+        tokio::try_join!(
+            source_rows(state, owner, range, true, cached),
+            metrics_rows(state, owner, range, true, cached),
+        )
+    })
+    .await?;
     Ok(FetchedDetails::Split {
         sources,
         perf,
@@ -416,16 +420,17 @@ pub(super) fn apply_enrich(data: &mut [Value], fetched: &FetchedDetails) -> Resu
 #[allow(dead_code)]
 /// owner/range 只来自认证整数与校验后的日期，不接受用户 SQL。
 pub async fn enrich(
-    ch: &ChClient,
+    state: &okapi_kernel::state::CoreState,
     owner: &str,
     range: &str,
     data: &mut [Value],
     historical: bool,
+    cached: bool,
 ) -> Result<Value, AppError> {
     if data.is_empty() {
         return Ok(total_metrics([0; 14], &json!({})));
     }
-    let fetched = fetch_enrich(ch, owner, range, historical).await?;
+    let fetched = fetch_enrich(state, owner, range, historical, cached).await?;
     apply_enrich(data, &fetched)
 }
 

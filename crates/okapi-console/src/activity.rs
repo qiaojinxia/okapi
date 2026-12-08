@@ -20,6 +20,8 @@ pub enum Scope {
 
 #[derive(Deserialize)]
 pub struct ActivityQuery {
+    #[serde(default)]
+    pub cached: bool,
     pub year: Option<u16>,
     pub scope: Option<Scope>,
 }
@@ -78,7 +80,7 @@ pub async fn my_activity(
     Query(q): Query<ActivityQuery>,
 ) -> Result<Json<Value>, AppError> {
     let key = crate::console_auth::authenticate(&state, &headers).await?;
-    let ch = state
+    let _ = state
         .ch
         .as_ref()
         .ok_or_else(|| AppError::new(StatusCode::NOT_IMPLEMENTED, codes::STATS_DISABLED))?;
@@ -88,13 +90,14 @@ pub async fn my_activity(
     // 直读 mv_calendar_minute 的 minute 最小值（跳过 mv_key_model_day 的全历史 9 列多维重聚合），
     // 并配合 idx_cal_user / idx_cal_apikey 跳过索引大幅减少扫描行数。
     let allow_cache = super::stats_cache::allowed(&headers);
+    let cached = super::stats_cache::prefer_cached(&headers, q.cached);
     let meta_sql = format!(
         "SELECT toString(today()) AS today, timezone() AS timezone, \
          toString(toDate(minOrNull(minute), timezone())) AS first_day \
          FROM mv_calendar_minute WHERE {owner} AND toDate(minute, timezone()) <= today()"
     );
     let (metadata, historical) = tokio::try_join!(
-        async { ch.query_json_each_row(&meta_sql).await.map_err(AppError::from) },
+        super::stats_cache::query(&state, &meta_sql, &[], cached),
         super::measurement_coverage::Coverage::any_global_historical_units(&state, allow_cache),
     )?;
     let meta = metadata.first().ok_or_else(AppError::internal)?;
@@ -115,8 +118,8 @@ pub async fn my_activity(
     );
     let data_sql = year_sql(&owner, year);
     let (rows, details) = tokio::try_join!(
-        async { ch.query_json_each_row(&data_sql).await.map_err(AppError::from) },
-        super::usage_details::fetch_enrich(ch, &owner, &range, historical),
+        super::stats_cache::query(&state, &data_sql, &[], cached),
+        super::usage_details::fetch_enrich(&state, &owner, &range, historical, cached),
     )?;
     let mut data: Vec<Value> = rows.iter().map(normalize_row).collect();
     super::usage_details::apply_enrich(&mut data, &details)?;

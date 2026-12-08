@@ -210,9 +210,22 @@ async fn local_usage(
     channel: i64,
     period: LocalPeriod,
 ) -> Result<LocalUsage, UpstreamError> {
-    okapi_store::channel_usage::local_usage(&state.pg, channel, period.name())
-        .await
-        .map_err(|_| blocked("local_usage_unavailable"))
+    let key = (channel, period.name());
+    if let Some(hit) = state.routing.channel_local_usage_cache.get(&key).await {
+        return Ok(hit);
+    }
+    Box::pin(
+        state
+            .routing
+            .channel_local_usage_cache
+            .try_get_with(key, async {
+                okapi_store::channel_usage::local_usage(&state.pg, channel, period.name())
+                    .await
+                    .map_err(|_| "local_usage_unavailable")
+            }),
+    )
+    .await
+    .map_err(|reason| blocked(*reason))
 }
 
 /// 渠道的本地上限（`local_cost` / `local_tokens`）到了没有：读这条渠道已落账的用量，周期内到了上限就不再接新请求。

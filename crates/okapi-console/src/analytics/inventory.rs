@@ -8,10 +8,9 @@ use axum::http::HeaderMap;
 use okapi_api::permissions;
 use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
-use okapi_store::ChClient;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 
 /// GET /admin/stats/inventory：站点规模（Sub2API DashboardStats 的实体计数区 +
 /// 老 ok-api Overview 的 channels total/active/healthy）。
@@ -50,6 +49,8 @@ pub async fn inventory(
 
 #[derive(Deserialize)]
 pub struct EntityUsageQuery {
+    #[serde(default)]
+    pub cached: bool,
     /// user | api_key
     pub kind: String,
     /// 逗号分隔 id（≤100，列表页一页的量）。
@@ -69,7 +70,7 @@ pub async fn entity_usage(
     Query(q): Query<EntityUsageQuery>,
 ) -> Result<Json<Value>, AppError> {
     super::super::admin::guard(&state, &headers, permissions::BILLING_READ).await?;
-    let ch = ch_or_disabled(&state)?;
+    let _ = ch_or_disabled(&state)?;
     let (table, col) = match q.kind.as_str() {
         "user" => ("mv_user_day", "user_id"),
         "api_key" => ("mv_apikey_day", "api_key_id"),
@@ -82,7 +83,7 @@ pub async fn entity_usage(
         .filter_map(|s| s.trim().parse::<i64>().ok())
         .filter(|v| *v > 0)
         .take(100)
-        .collect::<HashSet<_>>()
+        .collect::<std::collections::BTreeSet<_>>()
         .into_iter()
         .collect();
     if ids.is_empty() {
@@ -105,8 +106,9 @@ pub async fn entity_usage(
          GROUP BY k, is_today"
     );
     let allow_cache = super::super::stats_cache::allowed(&headers);
+    let cached = super::super::stats_cache::prefer_cached(&headers, q.cached);
     let (rows, historical) = tokio::try_join!(
-        async { ch.query_json_each_row(&sql).await.map_err(AppError::from) },
+        super::super::stats_cache::query(&state, &sql, &[], cached),
         super::super::measurement_coverage::Coverage::any_global_historical_units(
             &state,
             allow_cache,
@@ -114,7 +116,7 @@ pub async fn entity_usage(
     )?;
 
     let mut data: BTreeMap<String, Value> = BTreeMap::new();
-    for r in &rows {
+    for r in rows.iter() {
         let k = ch_i64(r, "k").to_string();
         let is_today = ch_i64(r, "is_today") == 1;
         let spend = ch_i64(r, "spend");
@@ -140,17 +142,18 @@ pub async fn entity_usage(
             obj.insert("last_day".into(), json!(last_day));
         }
     }
-    enrich_entities(ch, &mut data, col, table, &predicate, historical).await?;
+    enrich_entities(&state, &mut data, col, table, &predicate, historical, cached).await?;
     Ok(Json(json!({ "days": days, "data": data })))
 }
 
 pub(super) async fn enrich_entities(
-    ch: &ChClient,
+    state: &CoreState,
     data: &mut BTreeMap<String, Value>,
     column: &str,
     table: &str,
     predicate: &str,
     historical: bool,
+    cached: bool,
 ) -> Result<(), AppError> {
     if data.is_empty() {
         return Ok(());
@@ -164,8 +167,12 @@ pub(super) async fn enrich_entities(
         })
         .collect();
     let (sources, rates) = tokio::try_join!(
-        super::super::usage_sources::fetch(ch, column, table, predicate, &rows, historical),
-        super::super::output_rate::fetch_entities(ch, &rows, column, table, predicate, historical),
+        super::super::usage_sources::fetch(
+            state, column, table, predicate, &rows, historical, cached
+        ),
+        super::super::output_rate::fetch_entities(
+            state, &rows, column, table, predicate, historical, cached
+        ),
     )?;
     super::super::usage_sources::apply(&mut rows, &sources)?;
     super::super::output_rate::apply_entities(&mut rows, column, &rates);

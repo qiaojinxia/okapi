@@ -1,15 +1,21 @@
-use super::{AppError, CoreState, Group, Query, empty_response, paging, snapshot};
+use super::{
+    AppError, CoreState, Group, Query, load_published_pricing_cached, paging, serve_catalog,
+    snapshot,
+};
 use axum::{
-    Json,
     extract::State,
     http::{HeaderMap, Method},
-    response::{IntoResponse, Response},
+    response::Response,
 };
+use okapi_kernel::state::CachedCatalogResponse;
 use okapi_store::listing::Slice;
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 #[derive(Default, Deserialize)]
 pub struct GroupQuery {
+    #[serde(default)]
+    cached: bool,
     limit: Option<i64>,
     offset: Option<i64>,
     q: Option<String>,
@@ -22,6 +28,46 @@ pub(super) struct Selection {
     pub pattern: Option<String>,
     pub code: Option<String>,
     pub model: Option<String>,
+}
+
+impl Selection {
+    pub(super) fn key_parts(
+        &self,
+    ) -> (i64, i64, Option<&str>, Option<&str>, Option<&str>) {
+        (
+            self.slice.capped_limit(),
+            self.slice.offset,
+            self.pattern.as_deref(),
+            self.code.as_deref(),
+            self.model.as_deref(),
+        )
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct GroupPageRow {
+    code: String,
+    name: Option<String>,
+    ratio: String,
+    pool_code: String,
+    self_select: bool,
+    is_default: bool,
+    fallback_pool_code: Option<String>,
+    total_count: i64,
+}
+
+impl GroupPageRow {
+    fn into_group(self) -> Group {
+        Group {
+            code: self.code,
+            name: self.name,
+            ratio: self.ratio,
+            pool_code: self.pool_code,
+            self_select: self.self_select,
+            is_default: self.is_default,
+            fallback_pool_code: self.fallback_pool_code,
+        }
+    }
 }
 
 const FROM: &str = r"FROM price_groups g
@@ -47,31 +93,39 @@ const FROM: &str = r"FROM price_groups g
         AND pc.pool_code IN (g.pool_code, p.fallback_pool_code)
     ))";
 
-pub(super) async fn read(
+async fn count_only(
     conn: &mut sqlx::PgConnection,
     selection: &Selection,
     user_id: Option<i64>,
     published: &serde_json::Value,
-) -> Result<(Vec<Group>, paging::Meta), AppError> {
+) -> Result<i64, AppError> {
     let mut count_query = sqlx::QueryBuilder::<sqlx::Postgres>::new("SELECT COUNT(*) ");
     count_query.push(FROM);
-    let total: i64 = count_query
+    Ok(count_query
         .build_query_scalar()
         .bind(&selection.pattern)
         .bind(&selection.code)
         .bind(&selection.model)
         .bind(user_id)
         .bind(published)
-        .fetch_one(&mut *conn)
+        .fetch_one(conn)
         .await
-        .map_err(okapi_store::StoreError::from)?;
+        .map_err(okapi_store::StoreError::from)?)
+}
+
+pub(super) async fn read(
+    conn: &mut sqlx::PgConnection,
+    selection: &Selection,
+    user_id: Option<i64>,
+    published: &serde_json::Value,
+) -> Result<(Vec<Group>, paging::Meta), AppError> {
     let mut data_query = sqlx::QueryBuilder::<sqlx::Postgres>::new(
-        "SELECT g.group_code AS code, g.description AS name, (pg.ratio_scaled / 1000000::numeric)::numeric(12,6)::text AS ratio, g.pool_code, g.self_select, g.is_default, p.fallback_pool_code ",
+        "SELECT g.group_code AS code, g.description AS name, (pg.ratio_scaled / 1000000::numeric)::numeric(12,6)::text AS ratio, g.pool_code, g.self_select, g.is_default, p.fallback_pool_code, COUNT(*) OVER() AS total_count ",
     );
     data_query
         .push(FROM)
         .push(" ORDER BY g.sort_order, g.group_code LIMIT $6 OFFSET $7");
-    let groups: Vec<Group> = data_query
+    let rows: Vec<GroupPageRow> = data_query
         .build_query_as()
         .bind(&selection.pattern)
         .bind(&selection.code)
@@ -80,9 +134,15 @@ pub(super) async fn read(
         .bind(published)
         .bind(selection.slice.capped_limit())
         .bind(selection.slice.offset)
-        .fetch_all(conn)
+        .fetch_all(&mut *conn)
         .await
         .map_err(okapi_store::StoreError::from)?;
+    let total = match rows.first() {
+        Some(first) => first.total_count,
+        None if selection.slice.offset == 0 => 0,
+        None => count_only(conn, selection, user_id, published).await?,
+    };
+    let groups: Vec<Group> = rows.into_iter().map(GroupPageRow::into_group).collect();
     let page = paging::Meta::new(total, selection.slice, groups.len());
     Ok((groups, page))
 }
@@ -102,6 +162,7 @@ pub async fn public_groups(
     headers: HeaderMap,
     method: Method,
 ) -> Result<Response, AppError> {
+    let query_cached = query.cached;
     let selection = Selection {
         slice: paging::bounded(query.limit, query.offset, "limit", "offset")?,
         pattern: paging::pattern(paging::trimmed(query.q, 256, "q")?),
@@ -109,22 +170,40 @@ pub async fn public_groups(
         model: paging::trimmed(query.model, 256, "model")?,
     };
     let user_id = super::viewer(&state, &headers).await?;
-    let mut tx = snapshot(&state).await?;
-    let publication = okapi_store::pricing::published_pricing(&mut tx).await?;
-    let published = serde_json::to_value(&publication.source).map_err(|_| AppError::internal())?;
-    let (groups, page) = read(&mut tx, &selection, user_id, &published).await?;
-    tx.commit().await.map_err(okapi_store::StoreError::from)?;
-    let body = Catalog {
-        groups,
-        page,
-        pricing_epoch: publication.source.epoch,
-    };
-    let mut response = if method == Method::HEAD {
-        empty_response()
-    } else {
-        Json(&body).into_response()
-    };
-    body.page.headers(&mut response)?;
-    super::private_response(&mut response);
-    Ok(response)
+    let is_head = method == Method::HEAD;
+    let key = serde_json::to_string(&("groups", is_head, user_id, selection.key_parts()))
+        .map_err(|_| AppError::internal())?;
+    let state_ref = &state;
+    serve_catalog(state_ref, &headers, query_cached, key, is_head, async move {
+        let mut tx = snapshot(state_ref).await?;
+        let publication = load_published_pricing_cached(state_ref, &mut tx).await?;
+        let published = publication.published_json.as_ref();
+        if is_head {
+            let total = count_only(&mut tx, &selection, user_id, published).await?;
+            tx.commit().await.map_err(okapi_store::StoreError::from)?;
+            return Ok(Arc::new(CachedCatalogResponse {
+                body: axum::body::Bytes::new(),
+                page_headers: Some((
+                    total,
+                    selection.slice.capped_limit(),
+                    selection.slice.offset,
+                )),
+            }));
+        }
+        let (groups, page) = read(&mut tx, &selection, user_id, published).await?;
+        tx.commit().await.map_err(okapi_store::StoreError::from)?;
+        let headers_meta = (page.total, page.limit, page.offset);
+        let body = serde_json::to_vec(&Catalog {
+            groups,
+            page,
+            pricing_epoch: publication.epoch,
+        })
+        .map(axum::body::Bytes::from)
+        .map_err(|_| AppError::internal())?;
+        Ok(Arc::new(CachedCatalogResponse {
+            body,
+            page_headers: Some(headers_meta),
+        }))
+    })
+    .await
 }

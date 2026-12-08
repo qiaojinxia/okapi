@@ -169,51 +169,88 @@ pub(super) async fn eligible_candidates(
         &bill.effective_policy,
         bill.est_prompt,
     );
-    // L2 会话粘性映射：额度准入要先知道缓存还热不热（热会话可以用到保留线，冷请求按整段 prompt
-    // 估增量），所以读取放在准入之前；把它提到候选首位仍在准入之后——被额度挡下的账号，
-    // 亲和不越过准入。
+    // L2 会话粘性映射、`(channel_key, model)` Redis 冷却与额度准入（无额度钩子时）相互独立，
+    // 并发收敛以压平首字前 Redis RTT；有额度观测的订阅渠道需要先读热会话再估价。
     let affinity_enabled = bill.pin.is_none() && bill.effective_policy.affinity_mode != "off";
-    let sticky_hit = match bill.session.as_ref().filter(|_| affinity_enabled) {
-        Some(session) => {
+    let sticky_session = bill.session.as_deref().filter(|_| affinity_enabled);
+    let cooldown_key_ids: Vec<i64> = if bill.pin.is_none() && !candidates.is_empty() {
+        candidates.iter().map(|c| c.channel_key_id).collect()
+    } else {
+        Vec::new()
+    };
+    let has_quota_hook = candidates
+        .iter()
+        .any(|c| super::super::account_control::has_quota_hook(&c.provider));
+    let sticky_fut = async {
+        match sticky_session {
+            Some(session) => {
+                bill.state
+                    .sched
+                    .sticky_get_for_model(bill.user_id, &bill.model, session)
+                    .await
+            }
+            None => None,
+        }
+    };
+    let cooldown_fut = async {
+        if cooldown_key_ids.is_empty() {
+            std::collections::HashMap::new()
+        } else {
             bill.state
                 .sched
-                .sticky_get_for_model(bill.user_id, &bill.model, session)
+                .model_cooldown_active(&bill.model, &cooldown_key_ids)
                 .await
         }
-        None => None,
     };
-    let warm_key = sticky_hit
-        .filter(|hit| {
-            hit.is_warm(
-                chrono::Utc::now().timestamp(),
-                super::super::account_control::forecast::WARM_WINDOW_SECS,
-            )
+    let (sticky_hit, active_cooldowns, warm_key, retained) = if has_quota_hook {
+        let (sticky_hit, active_cooldowns) = Box::pin(async {
+            tokio::join!(sticky_fut, cooldown_fut)
         })
-        .map(|hit| hit.key);
-    // 额度预判只对有额度观测的订阅渠道有意义；候选里没有就不必估价
-    let shape = candidates
-        .iter()
-        .any(|c| super::super::account_control::has_quota_hook(&c.provider))
-        .then(|| forecast_shape(bill, warm_key))
-        .flatten();
-    let retained = bill
-        .state
-        .retain_margin_ok_ordered(&bill.group, &mut candidates, quota_order, shape.as_ref())
         .await;
+        let warm_key = sticky_hit
+            .filter(|hit| {
+                hit.is_warm(
+                    chrono::Utc::now().timestamp(),
+                    super::super::account_control::forecast::WARM_WINDOW_SECS,
+                )
+            })
+            .map(|hit| hit.key);
+        let shape = forecast_shape(bill, warm_key);
+        let retained = bill
+            .state
+            .retain_margin_ok_ordered(&bill.group, &mut candidates, quota_order, shape.as_ref())
+            .await;
+        (sticky_hit, active_cooldowns, warm_key, retained)
+    } else {
+        let (sticky_hit, active_cooldowns, retained) = Box::pin(async {
+            let retain_fut = bill.state.retain_margin_ok_ordered(
+                &bill.group,
+                &mut candidates,
+                quota_order,
+                None,
+            );
+            tokio::join!(sticky_fut, cooldown_fut, retain_fut)
+        })
+        .await;
+        let warm_key = sticky_hit
+            .filter(|hit| {
+                hit.is_warm(
+                    chrono::Utc::now().timestamp(),
+                    super::super::account_control::forecast::WARM_WINDOW_SECS,
+                )
+            })
+            .map(|hit| hit.key);
+        (sticky_hit, active_cooldowns, warm_key, retained)
+    };
     // 跳过处于 `(channel_key, model)` Redis 冷却中的候选（如 model_not_found / 地区限制），
     // 不影响同一把 key 上的其它模型；管理员点名测试（pin）不受冷却过滤。
     let mut next_model_cooldown: Option<i64> = None;
-    if bill.pin.is_none() && !candidates.is_empty() {
-        let key_ids: Vec<i64> = candidates.iter().map(|c| c.channel_key_id).collect();
-        let active = bill
-            .state
-            .sched
-            .model_cooldown_active(&bill.model, &key_ids)
-            .await;
-        if !active.is_empty() {
-            next_model_cooldown = active.values().copied().min();
-            candidates.retain(|c| !active.contains_key(&c.channel_key_id));
-        }
+    if !active_cooldowns.is_empty() && !candidates.is_empty() {
+        next_model_cooldown = candidates
+            .iter()
+            .filter_map(|c| active_cooldowns.get(&c.channel_key_id).copied())
+            .min();
+        candidates.retain(|c| !active_cooldowns.contains_key(&c.channel_key_id));
     }
     if candidates.is_empty() {
         let mut err = AppError::new(

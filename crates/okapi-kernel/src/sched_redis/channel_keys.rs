@@ -236,8 +236,10 @@ impl SchedulerRedis {
                 return std::collections::HashMap::new();
             }
         }
-        let counts: Vec<Vec<Option<u32>>> = pipe.all().await.unwrap_or_default();
-        let latencies = self.channel_key_latencies(ids.iter().copied()).await;
+        let (counts, latencies) = tokio::join!(
+            async { pipe.all::<Vec<Vec<Option<u32>>>>().await.unwrap_or_default() },
+            self.channel_key_latencies(ids.iter().copied()),
+        );
 
         let mut out = std::collections::HashMap::with_capacity(ids.len());
         for (idx, id) in ids.into_iter().enumerate() {

@@ -2,7 +2,6 @@
 use super::stats::scaled_ratio;
 use crate::ch_access::ch_i64;
 use okapi_kernel::error::AppError;
-use okapi_store::ChClient;
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 
@@ -203,10 +202,11 @@ pub(super) fn accumulate(total: &mut Value, row: &Value) {
 }
 
 pub(super) async fn fetch_trend(
-    ch: &ChClient,
+    state: &okapi_kernel::state::CoreState,
     bucket_expression: &str,
     predicate: &str,
     historical: bool,
+    cached: bool,
 ) -> Result<HashMap<(String, String), Value>, AppError> {
     let source = prepared("hour, model", "mv_model_hour", predicate, historical);
     let sums = sum_sql();
@@ -214,12 +214,8 @@ pub(super) async fn fetch_trend(
         "SELECT {bucket_expression} AS bucket, model, {sums} FROM {source} GROUP BY bucket, model"
     );
     let key = |row: &Value| (row["bucket"].to_string(), row["model"].to_string());
-    Ok(ch
-        .query_json_each_row(&sql)
-        .await?
-        .into_iter()
-        .map(|row| (key(&row), row))
-        .collect())
+    let rows = super::stats_cache::query(state, &sql, &[], cached).await?;
+    Ok(rows.iter().map(|row| (key(row), row.clone())).collect())
 }
 
 pub(super) fn apply_trend(rows: &mut [Value], measured: &HashMap<(String, String), Value>) {

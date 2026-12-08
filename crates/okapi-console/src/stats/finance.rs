@@ -53,7 +53,8 @@ pub async fn groups(
              GROUP BY group_code ORDER BY spend DESC LIMIT 50"
         )
     };
-    let rows = ch.query_json_each_row(&sql).await.map_err(AppError::from)?;
+    let cached = super::super::stats_cache::prefer_cached(&headers, q.cached);
+    let rows = super::super::stats_cache::query(&state, &sql, &[], cached).await?;
 
     // 分组倍率从 PG 补齐：同一张表里看得到"vip 倍率 0.8 却贡献六成收入"这类事
     let codes: Vec<String> = rows
@@ -199,18 +200,19 @@ pub async fn margin(
          GROUP BY day ORDER BY day"
     );
     let allow_cache = super::super::stats_cache::allowed(&headers);
+    let cached = super::super::stats_cache::prefer_cached(&headers, q.cached);
     let coverage_sql = format!(
         "SELECT toDate(ts5) AS day, countIfMerge(cost_known) AS known, sumMerge(known_amount) AS revenue, sumMerge(known_cost) AS cost FROM mv_analysis_5min WHERE {range} GROUP BY day"
     );
     let (rows, coverage, freshness) = tokio::try_join!(
-        async { ch.query_json_each_row(&sql).await.map_err(AppError::from) },
-        async {
-            ch.query_json_each_row(&coverage_sql)
-                .await
-                .map_err(AppError::from)
-        },
+        super::super::stats_cache::query(&state, &sql, &[], cached),
+        super::super::stats_cache::query(&state, &coverage_sql, &[], cached),
         super::super::analysis_freshness::read_cached(&state, allow_cache),
     )?;
+    let coverage_by_day: HashMap<&str, &Value> = coverage
+        .iter()
+        .filter_map(|c| c["day"].as_str().map(|d| (d, c)))
+        .collect();
     let mut known_totals = [0_i64; 3];
     let mut total_amount = 0_i64;
     let mut total_cost = 0_i64;
@@ -231,7 +233,7 @@ pub async fn margin(
             total_records = total_records.saturating_add(ch_i64(r, "financial_records"));
             total_errors = total_errors.saturating_add(ch_i64(r, "errors"));
             let day = r.get("day").and_then(Value::as_str).unwrap_or_default();
-            let known = coverage.iter().find(|c| c["day"] == day);
+            let known = coverage_by_day.get(day).copied();
             let values =
                 ["known", "revenue", "cost"].map(|field| known.map_or(0, |c| ch_i64(c, field)));
             for (acc, v) in known_totals.iter_mut().zip(values) {

@@ -37,14 +37,38 @@ pub async fn rpm_ok(state: &AppState, cand: &ChannelCandidate) -> bool {
 }
 
 /// 会产生费用的请求用的整套闸：RPM + 当日消费。
+/// 两项上限同时存在时并发查 Redis（1 RTT 替代 2 串行 RTT），且保持 RPM 优先的拒绝语义。
 pub async fn check(state: &AppState, cand: &ChannelCandidate) -> Result<(), Closed> {
-    if !rpm_ok(state, cand).await {
-        return Err(Closed::Rpm);
+    let has_rpm = cand.rpm_limit.is_some_and(|n| n > 0);
+    match (has_rpm, cand.daily_spend_cap_micro) {
+        (false, None) => Ok(()),
+        (true, None) => {
+            if !rpm_ok(state, cand).await {
+                return Err(Closed::Rpm);
+            }
+            Ok(())
+        }
+        (false, Some(cap)) => {
+            if state.sched.channel_key_spend_get(cand.channel_key_id).await >= cap {
+                return Err(Closed::DailySpend);
+            }
+            Ok(())
+        }
+        (true, Some(cap)) => {
+            let (rpm_allowed, spent) = Box::pin(async {
+                tokio::join!(
+                    rpm_ok(state, cand),
+                    state.sched.channel_key_spend_get(cand.channel_key_id),
+                )
+            })
+            .await;
+            if !rpm_allowed {
+                return Err(Closed::Rpm);
+            }
+            if spent >= cap {
+                return Err(Closed::DailySpend);
+            }
+            Ok(())
+        }
     }
-    if let Some(cap) = cand.daily_spend_cap_micro
-        && state.sched.channel_key_spend_get(cand.channel_key_id).await >= cap
-    {
-        return Err(Closed::DailySpend);
-    }
-    Ok(())
 }

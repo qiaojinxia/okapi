@@ -3,8 +3,8 @@ use super::super::execution_plan::{ExecutionPlan, Requirements};
 use super::super::ingress::Ingress;
 use super::{
     AttemptError, FailureReply, ForwardFailure, ProbeInfo, RequestBilling, attempt_json,
-    attempt_stream, build_upstream_body, eligible_candidates, failure_kind_of, lost_tools,
-    recovery_secs, retriable, upstream_endpoint,
+    attempt_stream, build_upstream_body, build_upstream_body_owned, eligible_candidates,
+    failure_kind_of, lost_tools, recovery_secs, retriable, upstream_endpoint,
 };
 use axum::http::StatusCode;
 use axum::response::Response;
@@ -21,7 +21,7 @@ pub(super) async fn try_model(
     bill: &RequestBilling,
     info: &ProbeInfo,
     body: &Bytes,
-    parsed: Option<&serde_json::Value>,
+    parsed: &mut Option<serde_json::Value>,
 ) -> Result<Response, ForwardFailure> {
     let (candidates, sticky_key) = eligible_candidates(bill, info, false).await?;
 
@@ -55,8 +55,14 @@ pub(super) async fn try_model(
         attempted += 1;
 
         let upstream_model = cand.upstream_model(&bill.model).into_owned();
-        let mut body_up =
-            match build_upstream_body(bill, info, &cand, body, &upstream_model, parsed) {
+        let mut body_up = match build_upstream_body_owned(
+            bill,
+            info,
+            &cand,
+            body,
+            &upstream_model,
+            parsed.take(),
+        ) {
             Ok(body_up) => body_up,
             Err(err) => {
                 let rejection = match &err {
@@ -253,7 +259,7 @@ pub(super) async fn try_model(
                     "上游无 /responses，本次改走降级链（可在渠道设置关闭 responses_native）"
                 );
                 cand.responses_native = false;
-                match build_upstream_body(bill, info, &cand, body, &upstream_model, parsed) {
+                match build_upstream_body(bill, info, &cand, body, &upstream_model, None) {
                     Ok(b) => {
                         body_up = b;
                         last_upstream = Some((

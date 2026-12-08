@@ -17,13 +17,20 @@ pub async fn models(
     Query(q): Query<WindowQuery>,
 ) -> Result<Json<Value>, AppError> {
     super::super::admin::guard(&state, &headers, permissions::BILLING_READ).await?;
-    let ch = ch_or_disabled(&state)?;
+    let _ = ch_or_disabled(&state)?;
     let days = q.days();
     let limit = q.limit();
     let offset = q.offset();
 
-    let since = chrono::Utc::now().timestamp() - i64::from(days) * 86_400;
     let allow_cache = super::super::stats_cache::allowed(&headers);
+    let cached = super::super::stats_cache::prefer_cached(&headers, q.cached);
+    let raw_now = chrono::Utc::now().timestamp();
+    let now_ts = if cached {
+        raw_now.div_euclid(60) * 60
+    } else {
+        raw_now
+    };
+    let since = now_ts - i64::from(days) * 86_400;
     let sql = format!(
         "SELECT model, \
                 countMerge(requests) AS requests, \
@@ -34,15 +41,21 @@ pub async fn models(
          GROUP BY model ORDER BY requests DESC, model ASC LIMIT {limit} OFFSET {offset}"
     );
     let (rows, historical) = tokio::try_join!(
-        async { ch.query_json_each_row(&sql).await.map_err(AppError::from) },
+        super::super::stats_cache::query(&state, &sql, &[], cached),
         super::super::measurement_coverage::Coverage::any_global_historical_units(
             &state,
             allow_cache,
         ),
     )?;
-    let summary = page_summary(ch, &rows, &format!(
-        "SELECT uniqExact(model) AS total_items FROM mv_model_hour WHERE hour >= fromUnixTimestamp({since})"
-    )).await?;
+    let summary = page_summary(
+        &state,
+        &rows,
+        &format!(
+            "SELECT uniqExact(model) AS total_items FROM mv_model_hour WHERE hour >= fromUnixTimestamp({since})"
+        ),
+        cached,
+    )
+    .await?;
 
     let mut data: Vec<Value> = rows
         .iter()
@@ -58,19 +71,21 @@ pub async fn models(
     let predicate = format!("hour >= fromUnixTimestamp({since})");
     let (quality, sources) = tokio::try_join!(
         super::super::ttft::fetch_all(
-            ch,
+            &state,
             &data,
             super::super::ttft::Scope::Model,
             since,
             historical,
+            cached,
         ),
         super::super::usage_sources::fetch(
-            ch,
+            &state,
             "model",
             "mv_model_hour",
             &predicate,
             &data,
             historical,
+            cached,
         ),
     )?;
     super::super::ttft::apply_all(&mut data, &quality);
@@ -100,7 +115,7 @@ pub async fn model_trend(
     Query(q): Query<WindowQuery>,
 ) -> Result<Json<Value>, AppError> {
     super::super::admin::guard(&state, &headers, permissions::BILLING_READ).await?;
-    let ch = ch_or_disabled(&state)?;
+    let _ = ch_or_disabled(&state)?;
     let days = q.days();
     // 堆叠图例的可读上限远低于表格，缺省 8、封顶 20
     let limit = q.limit.unwrap_or(8).clamp(1, 20) as usize;
@@ -111,8 +126,15 @@ pub async fn model_trend(
     } else {
         ("toString(toDate(hour))", "day")
     };
-    let predicate = format!("hour >= now() - INTERVAL {days} DAY");
     let allow_cache = super::super::stats_cache::allowed(&headers);
+    let cached = super::super::stats_cache::prefer_cached(&headers, q.cached);
+    let predicate = if cached {
+        let now_ts = chrono::Utc::now().timestamp().div_euclid(60) * 60;
+        let since = now_ts - i64::from(days) * 86_400;
+        format!("hour >= fromUnixTimestamp({since})")
+    } else {
+        format!("hour >= now() - INTERVAL {days} DAY")
+    };
     let historical = super::super::measurement_coverage::Coverage::any_global_historical_units(
         &state,
         allow_cache,
@@ -124,10 +146,17 @@ pub async fn model_trend(
          FROM mv_model_hour WHERE {predicate} \
          GROUP BY bucket, model ORDER BY bucket"
     );
-    let (mut rows, details) = tokio::try_join!(
-        async { ch.query_json_each_row(&sql).await.map_err(AppError::from) },
-        super::super::token_details::fetch_trend(ch, bucket_expr, &predicate, historical),
+    let (rows, details) = tokio::try_join!(
+        super::super::stats_cache::query(&state, &sql, &[], cached),
+        super::super::token_details::fetch_trend(
+            &state,
+            bucket_expr,
+            &predicate,
+            historical,
+            cached
+        ),
     )?;
+    let mut rows = std::sync::Arc::unwrap_or_clone(rows);
     super::super::token_details::apply_trend(&mut rows, &details);
     let (series, data) = fold_model_trend(&rows, limit);
 

@@ -333,10 +333,17 @@ async fn pricing_publish_hot_reload_e2e() {
     assert_eq!(r.status(), 200);
     let r = console_post(&env, &super_token, "/admin/pricing/publish", json!({})).await;
     assert_eq!(r.status(), 200);
+    let published: Value = r.json().await.unwrap();
+    let published_epoch = published["epoch"].as_i64().unwrap();
+    assert_eq!(
+        env.state.pricebook.epoch(),
+        published_epoch,
+        "发布后本进程应立即热更"
+    );
     let swapped = gateway::refresh_pricebook_if_newer(&env.state)
         .await
         .unwrap();
-    assert!(swapped, "发布后应热更");
+    assert!(!swapped, "本进程已由 publish 热更，再次轮询应幂等跳过");
     let amount2 = chat_and_settle(&env, &user_token, &model).await;
     assert_eq!(amount2, 480, "倍率 2 应精确翻倍");
 

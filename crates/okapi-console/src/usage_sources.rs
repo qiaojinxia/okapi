@@ -2,9 +2,8 @@
 use super::stats::rate_bp;
 use crate::ch_access::ch_i64;
 use okapi_kernel::error::AppError;
-use okapi_store::ChClient;
 use serde_json::{Map, Value, json};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 pub(super) const FIELDS: [&str; 20] = [
     "source_observed",
@@ -263,12 +262,13 @@ pub(super) struct FetchedSources {
 
 /// Bound both legacy scans and aggregate reads to the displayed rows and same time scope.
 pub(super) async fn fetch(
-    ch: &ChClient,
+    state: &okapi_kernel::state::CoreState,
     columns: &str,
     table: &str,
     predicate: &str,
     data: &[Value],
     historical: bool,
+    cached: bool,
 ) -> Result<FetchedSources, AppError> {
     if data.is_empty() {
         return Ok(FetchedSources {
@@ -287,7 +287,7 @@ pub(super) async fn fetch(
             "ts5" => "DateTime",
             _ => "String",
         };
-        let values: HashSet<_> = keys.iter().map(|k| k[index].clone()).collect();
+        let values: std::collections::BTreeSet<_> = keys.iter().map(|k| k[index].clone()).collect();
         let bindings: Vec<_> = values
             .into_iter()
             .enumerate()
@@ -312,11 +312,11 @@ pub(super) async fn fetch(
     } else {
         "*"
     };
-    let sources: HashMap<_, _> = ch
-        .query_with_params(&format!("SELECT {projection} FROM {sql}"), &params)
-        .await?
-        .into_iter()
-        .map(|row| (key(&row, columns), row))
+    let full_sql = format!("SELECT {projection} FROM {sql}");
+    let rows = super::stats_cache::query(state, &full_sql, &params, cached).await?;
+    let sources: HashMap<_, _> = rows
+        .iter()
+        .map(|row| (key(row, columns), row.clone()))
         .collect();
     Ok(FetchedSources { keys, sources })
 }
@@ -352,14 +352,15 @@ pub(super) fn apply(data: &mut [Value], fetched: &FetchedSources) -> Result<(), 
 
 #[allow(dead_code)]
 pub(super) async fn enrich(
-    ch: &ChClient,
+    state: &okapi_kernel::state::CoreState,
     columns: &str,
     table: &str,
     predicate: &str,
     data: &mut [Value],
     historical: bool,
+    cached: bool,
 ) -> Result<(), AppError> {
-    let fetched = fetch(ch, columns, table, predicate, data, historical).await?;
+    let fetched = fetch(state, columns, table, predicate, data, historical, cached).await?;
     apply(data, &fetched)
 }
 
