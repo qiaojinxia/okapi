@@ -194,7 +194,7 @@ fn unified_details_sql(owner: &str, range: &str) -> String {
                 toInt64(0) AS legacy_character_n \
          FROM mv_analysis_5min WHERE {predicate} GROUP BY day, model",
         super::cache_usage::MERGED,
-        super::usage_sources::merged_sql(),
+        super::usage_sources::merged_sql_reusing_cache_read(),
         super::token_details::merged_sql(&super::token_details::FIELDS),
         super::input_units::MERGED,
         super::output_rate::MERGED,
@@ -606,17 +606,32 @@ mod tests {
             .and_then(|s| s.split(" FROM ").next())
             .expect("SELECT body");
         let mut seen = std::collections::HashSet::new();
+        let mut exprs: Vec<(&str, &str)> = Vec::new();
         for part in select_body.split(',') {
-            let alias = part
-                .split(" AS ")
-                .nth(1)
-                .map_or_else(|| part.trim(), str::trim);
+            let mut split = part.split(" AS ");
+            let expr = split.next().unwrap_or("").trim();
+            let alias = split.next().map_or(expr, str::trim);
             assert!(
                 seen.insert(alias.to_owned()),
                 "duplicate alias `{alias}` in unified_details_sql"
             );
+            exprs.push((expr, alias));
+        }
+        // ClickHouse 解析同一 SELECT 列表内的别名：若某列已 `AS <col>` 成标量，
+        // 另一表达式再写 `*Merge(<col>)` 会触发 Code 43（Illegal type UInt64 of argument for *Merge）。
+        for (expr, alias) in &exprs {
+            if let Some(idx) = expr.find("Merge(") {
+                let after = &expr[idx + "Merge(".len()..];
+                if let Some(arg) = after.split(')').next().map(str::trim) {
+                    assert!(
+                        arg == *alias || !seen.contains(arg),
+                        "expression `{expr} AS {alias}` calls *Merge({arg}) which collides with scalar SELECT alias `{arg}`"
+                    );
+                }
+            }
         }
         assert!(seen.contains("source_prompt_total"));
+        assert!(seen.contains("source_read_n"));
         assert!(seen.contains("detail_observed"));
         assert!(seen.contains("unit_observed"));
         assert!(seen.contains("output_rate_observed"));

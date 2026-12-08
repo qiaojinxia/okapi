@@ -78,7 +78,7 @@ pub(super) fn sum_sql() -> String {
         .join(", ")
 }
 
-pub(super) fn merged_sql() -> String {
+fn merged_sql_with_read(read_expr: &str) -> String {
     FIELDS
         .map(|field| {
             let expression = match field {
@@ -86,13 +86,23 @@ pub(super) fn merged_sql() -> String {
                 "source_prompt_total" => "sumMerge(prompt_tokens)".to_owned(),
                 "source_completion_total" => "sumMerge(completion_tokens)".to_owned(),
                 "source_cached_total" => "sumMerge(cached_tokens)".to_owned(),
-                "source_read_n" => "countIfMerge(cache_read_n)".to_owned(),
+                "source_read_n" => read_expr.to_owned(),
                 _ if field.ends_with("_n") => format!("countIfMerge({field})"),
                 _ => format!("sumIfMerge({field})"),
             };
             format!("{expression} AS {field}")
         })
         .join(", ")
+}
+
+pub(super) fn merged_sql() -> String {
+    merged_sql_with_read("countIfMerge(cache_read_n)")
+}
+
+/// 当同一 SELECT 已先计算 `countIfMerge(cache_read_n) AS cache_read_n` 时复用其结果：
+/// ClickHouse 会将后续 `countIfMerge(cache_read_n)` 里的参数解析为前序 UInt64 别名并报 Code 43。
+pub(super) fn merged_sql_reusing_cache_read() -> String {
+    merged_sql_with_read("cache_read_n")
 }
 
 fn ratio(part: i64, total: i64) -> Value {
