@@ -115,7 +115,7 @@ export function LogsPage() {
         />
         {applied.range && <Button size="sm" variant="ghost" onClick={() => commit({ ...applied, range: null })}>{t('portal:logsClearDates')}</Button>}
       </section>
-      <Input className="h-11 w-full min-w-0 font-mono sm:w-80 md:h-9" aria-label={t('logs:requestId')} placeholder={t('logs:requestFilterHint')} value={draft.requestId}
+      <Input className="h-11 w-full min-w-0 font-mono sm:w-56 lg:w-64 md:h-9" aria-label={t('logs:requestId')} placeholder={t('logs:requestFilterHint')} value={draft.requestId}
         maxLength={36} aria-invalid={!validRequest(draft.requestId)} aria-describedby={!valid ? 'log-lookup-error' : undefined} onChange={(e) => setDraft({ ...draft, requestId: e.target.value })}
         onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) commit(draft) }} />
       <Switch checked={draft.errorsOnly} onChange={(errorsOnly) => commit({ ...draft, errorsOnly })} label={t('logs:errorsOnly')} />

@@ -156,7 +156,7 @@ export function OAuthLoginSteps({ login, codeId, action }: { login: OAuthLogin; 
               {started ? t('admin:oauthReopen') : t('admin:oauthStart')}
             </Button>
             {started && (
-              <a href={started.authorize_url} target="_blank" rel="noreferrer noopener" className="inline-flex items-center gap-1 text-xs text-primary hover:underline">
+              <a href={started.authorize_url} target="_blank" rel="noreferrer noopener" className="inline-flex items-center gap-1 rounded-sm text-xs text-primary-ink outline-none hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">
                 <ExternalLink className="h-3.5 w-3.5" />
                 {t('admin:oauthOpenLink')}
               </a>

@@ -131,7 +131,7 @@ export function SettingEditorDrawer({ row, pending, onCancel, onSave }: {
               <div className="flex items-center justify-between gap-2"><h3 className="text-sm font-medium">{t('admin:settingProviderNumber', { n: index + 1 })}</h3><Button variant="ghost" size="icon" aria-label={t('admin:settingRemoveProvider', { n: index + 1 })} onClick={() => { setDirty(true); setProviders(providers.filter((item) => item.id !== provider.id)) }}><Trash2 aria-hidden className="h-4 w-4" /></Button></div>
               <ObjectFields fields={OAUTH_FIELDS} draft={provider.value} prefix={`${formId}-${provider.id}`} onChange={(key, value) => { setDirty(true); setProviders(providers.map((item) => item.id === provider.id ? { ...item, value: { ...item.value, [key]: value } } : item)) }} />
               <details className="min-w-0" open={!['github', 'discord', 'linuxdo'].includes(String(provider.value.code)) || undefined}>
-                <summary className="cursor-pointer py-2 text-xs text-primary">{t('admin:settingProviderAdvanced')}</summary>
+                <summary className="cursor-pointer rounded-sm py-2 text-xs text-primary-ink outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">{t('admin:settingProviderAdvanced')}</summary>
                 <p className="mb-3 text-xs leading-5 text-muted-foreground">{t('admin:settingProviderPresetHint')}</p>
                 <ObjectFields fields={OAUTH_OPTIONAL_FIELDS} draft={provider.value} prefix={`${formId}-${provider.id}`} onChange={(key, value) => { setDirty(true); setProviders(providers.map((item) => item.id === provider.id ? { ...item, value: { ...item.value, [key]: value } } : item)) }} />
               </details>

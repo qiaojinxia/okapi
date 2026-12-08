@@ -161,7 +161,7 @@ export function SidebarNav({ nav, rail, pathname, pendingPathname, onExpand, onN
         layoutScroll
         aria-label={t('common:navigation')}
         className={cn(
-          'flex min-h-0 flex-1 flex-col gap-4 overflow-x-hidden overflow-y-auto overscroll-contain pt-2.5 pb-4 [mask-image:linear-gradient(to_bottom,transparent,black_8px,black_calc(100%-8px),transparent)]',
+          'flex min-h-0 flex-1 flex-col gap-4 overflow-x-hidden overflow-y-auto overscroll-contain pt-2.5 pb-5 [mask-image:linear-gradient(to_bottom,transparent,black_8px,black_calc(100%-20px),transparent)]',
           rail ? 'px-2.5' : 'px-3',
         )}
       >

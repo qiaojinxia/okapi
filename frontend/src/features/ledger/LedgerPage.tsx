@@ -158,7 +158,7 @@ function LedgerTable() {
                     <Link
                       to="/portal/logs"
                       search={{ request_id: r.request_id }}
-                      className="font-mono text-muted-foreground underline decoration-dotted hover:text-primary"
+                      className="rounded-sm font-mono text-muted-foreground underline decoration-dotted outline-none hover:text-primary-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
                       title={r.request_id}
                     >
                       {r.request_id.slice(0, 8)}…

@@ -53,7 +53,10 @@ export function FlowView({ tabs, search }: { tabs?: React.ReactNode; search: Ana
     retry: false,
   })
 
-  const stages = q.data?.stages?.length ? STAGE_ORDER.filter((s) => q.data?.stages.includes(s)) : configuredStages
+  // 切换阶段查询在途时 placeholderData 仍带着旧响应的 stages，复选框应立刻反映用户当前勾选的 configuredStages。
+  const stages = !q.isPlaceholderData && q.data?.stages?.length
+    ? STAGE_ORDER.filter((s) => q.data?.stages.includes(s))
+    : configuredStages
 
   const metricLabel: Record<FlowMetric, string> = {
     amount: t('analytics:kpiSpend'),
@@ -203,6 +206,7 @@ export function FlowView({ tabs, search }: { tabs?: React.ReactNode; search: Ana
                     disabled={locked}
                     onChange={(e) =>
                       void navigate({
+                        resetScroll: false,
                         search: (prev) =>
                           cleanSearch({
                             ...prev,
@@ -513,7 +517,7 @@ export function FlowView({ tabs, search }: { tabs?: React.ReactNode; search: Ana
                     <Td>
                       <button
                         type="button"
-                        className="cursor-pointer rounded-sm text-left font-medium outline-none transition-[color,background-color,border-color] hover:text-primary hover:underline hover:underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 disabled:cursor-default disabled:text-muted-foreground disabled:no-underline"
+                        className="cursor-pointer rounded-sm text-left font-medium outline-none transition-[color,background-color,border-color] hover:text-primary-ink hover:underline hover:underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 disabled:cursor-default disabled:text-muted-foreground disabled:no-underline"
                         disabled={n.other || !n.key || n.key === '0'}
                         onClick={() => focus(n)}
                       >

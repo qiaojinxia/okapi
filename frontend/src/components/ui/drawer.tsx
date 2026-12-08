@@ -132,6 +132,7 @@ function DrawerLayer({
   return (
     <div
       aria-hidden={!isPresent || undefined}
+      inert={!isPresent || undefined}
       className={cn('fixed inset-0 z-40 flex justify-end', !isPresent && 'pointer-events-none')}
     >
       <m.button

@@ -88,13 +88,14 @@ export function AdminKeysPage() {
     setFilterError(false)
     void navigate({
       search: withFilters({ q: text(draft), user_id: posInt(userIdDraft) }),
+      resetScroll: false,
     })
   }
   const clearFilters = () => {
     setDraft('')
     setUserIdDraft('')
     setFilterError(false)
-    void navigate({ search: withFilters({ q: undefined, user_id: undefined }) })
+    void navigate({ search: withFilters({ q: undefined, user_id: undefined }), resetScroll: false })
   }
 
   const setStatus = useMutation({

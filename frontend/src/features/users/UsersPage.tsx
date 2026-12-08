@@ -51,7 +51,7 @@ export function UsersPage() {
   const [selected, setSelected] = useState<number | null>(null)
   // 搜索词与页码同一次导航更新：只按"新词 + 第一页"请求一次，不会先按旧页码空跑一趟
   const applySearch = (value: string) =>
-    void navigate({ search: withFilters({ q: text(value) }) })
+    void navigate({ search: withFilters({ q: text(value) }), resetScroll: false })
 
   const { query: users, pager, rows } = usePagedQuery({
     queryKey: (page) => qk.adminUsersPage(query, page),
@@ -124,7 +124,7 @@ export function UsersPage() {
           />
         }
       >
-        <Table stickyHeader>
+        <Table stickyHeader scrollResetKey={`${query}:${pager.offset}:${pager.limit}`}>
           <THead>
             <Tr>
               <Th>ID</Th>

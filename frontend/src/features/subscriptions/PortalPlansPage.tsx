@@ -560,7 +560,7 @@ function PlanCard({
             <Link
               to="/portal/topup"
               search={{ amount: Math.ceil(walletShortfall / 10_000) / 100 }}
-              className="text-primary hover:underline"
+              className="rounded-sm text-primary-ink outline-none hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
             >
               {t('portal:planWalletTopupLink')}
             </Link>

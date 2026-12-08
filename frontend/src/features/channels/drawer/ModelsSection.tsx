@@ -60,7 +60,7 @@ export function ModelsSection({ f, channel, poolsOpen, discover, onDone, onPools
         {unknownModels.length > 0 && (
           <p role="status" data-testid="discovered-unpriced" className="rounded-lg bg-muted/60 p-3 text-xs leading-5 text-muted-foreground">
             {t('admin:discoveredUnknown', { n: unknownModels.length, first: unknownModels.slice(0, 3).join(', ') })}{' '}
-            <a href="/admin/pricing" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">{t('admin:discoveredUnknownGo')}</a>
+            <a href="/admin/pricing" target="_blank" rel="noopener noreferrer" className="rounded-sm text-primary-ink outline-none hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">{t('admin:discoveredUnknownGo')}</a>
           </p>
         )}
       </FieldGroup>

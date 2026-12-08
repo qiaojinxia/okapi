@@ -74,8 +74,8 @@ export function Shell({ nav: rawNav, workspace, children, fitViewport = false, o
   nav: NavGroup[]
   workspace?: NavItem
   children: React.ReactNode
-  /// 表格工作区由内容区内部分配高度，页头、筛选和分页保持在视口内。
-  fitViewport?: boolean
+  /// 表格工作区由内容区内部分配高度，页头、筛选和分页保持在视口内；`'desktop'` 表示仅桌面端锁高、移动端自然滚动。
+  fitViewport?: boolean | 'desktop'
   /// 顶栏常驻的"新手引导"入口（门户传入；管理端没有）。
   onHelp?: () => void
 }) {
@@ -174,8 +174,17 @@ export function Shell({ nav: rawNav, workspace, children, fitViewport = false, o
     document.title = pageTitle ? `${pageTitle} · Okapi` : 'Okapi'
   }, [pageTitle])
 
+  const fitActive = fitViewport === true || fitViewport === 'desktop'
+
   return (
-    <div className={cn('flex min-h-dvh bg-background', fitViewport && 'h-dvh')}>
+    <div
+      data-fit-viewport={fitViewport === 'desktop' ? 'desktop' : fitViewport ? 'all' : undefined}
+      className={cn(
+        'flex min-h-dvh bg-background',
+        fitViewport === true && 'h-dvh',
+        fitViewport === 'desktop' && 'md:h-dvh',
+      )}
+    >
       <a
         href="#main-content"
         className="sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:w-auto focus:rounded-md focus:bg-primary focus:p-3 focus:text-primary-foreground focus:not-sr-only"
@@ -262,10 +271,10 @@ export function Shell({ nav: rawNav, workspace, children, fitViewport = false, o
           onToggleNav={toggleCollapsed}
           onHelp={onHelp}
         />
-        <main id="main-content" tabIndex={-1} className={cn('flex flex-1 flex-col scroll-mt-16 px-4 py-5 outline-none sm:px-6 lg:px-8', fitViewport && 'min-h-0')}>
-          <div className={cn('mx-auto flex w-full max-w-[1600px] flex-col gap-4', fitViewport && 'min-h-0 flex-1 [&>*]:shrink-0')}>
+        <main id="main-content" tabIndex={-1} className={cn('flex flex-1 flex-col scroll-mt-16 px-4 py-5 outline-none sm:px-6 lg:px-8', fitActive && 'min-h-0')}>
+          <div className={cn('mx-auto flex w-full max-w-[1600px] flex-col gap-4', fitActive && 'min-h-0 flex-1 [&>*]:shrink-0')}>
             {/* 仅按 pathname 触发轻柔入场过渡：同页筛选/分页/切参数不重播，跨页切换丝滑柔和 */}
-            <div key={pathname} className={cn('animate-page-enter', fitViewport && 'min-h-0 flex-1')}>
+            <div key={pathname} className={cn('animate-page-enter', fitActive && 'min-h-0 flex-1')}>
               {children}
             </div>
           </div>

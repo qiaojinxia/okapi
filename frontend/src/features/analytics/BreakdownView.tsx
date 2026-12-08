@@ -238,7 +238,7 @@ export function BreakdownView({ tabs, search }: { tabs?: React.ReactNode; search
         className={cn(
           'inline-flex cursor-pointer items-center gap-1 rounded-sm outline-none transition-[color,background-color,border-color] hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70',
           align === 'right' && 'ml-auto flex-row-reverse',
-          active && 'font-semibold text-primary',
+          active && 'font-semibold text-primary-ink',
         )}
       >
         <span>{label}</span>
@@ -369,7 +369,7 @@ export function BreakdownView({ tabs, search }: { tabs?: React.ReactNode; search
                   onClick={() => { if (seg.focusable) focus(seg.row) }}
                   className={cn(
                     'inline-flex max-w-52 items-center gap-1.5 rounded-sm text-left transition-opacity duration-150 outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70',
-                    seg.focusable ? 'cursor-pointer hover:text-primary' : 'cursor-default',
+                    seg.focusable ? 'cursor-pointer hover:text-primary-ink' : 'cursor-default',
                     dimmed && 'opacity-40',
                     active && 'text-foreground',
                   )}
@@ -469,7 +469,7 @@ export function BreakdownView({ tabs, search }: { tabs?: React.ReactNode; search
                             type="button"
                             onClick={() => focus(row)}
                             className={cn(
-                              'max-w-full cursor-pointer truncate rounded-sm text-left font-medium outline-none transition-[color,background-color,border-color] hover:text-primary hover:underline hover:underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70',
+                              'max-w-full cursor-pointer truncate rounded-sm text-left font-medium outline-none transition-[color,background-color,border-color] hover:text-primary-ink hover:underline hover:underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70',
                               monoEntity && 'font-mono text-[12.5px]',
                             )}
                             title={by === 'channel' ? maskEmails(row.label ?? row.key) : row.label ?? row.key}

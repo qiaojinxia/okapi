@@ -187,7 +187,7 @@ export function ChannelGridCard({
                 data-slot="channel-name"
                 onClick={() => onEdit('conn')}
                 className={cn(
-                  'min-w-0 cursor-pointer truncate rounded-sm text-left text-[14.5px] leading-5 font-semibold tracking-[-0.012em] underline-offset-2 outline-none transition-[color,background-color,border-color] hover:text-primary hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70',
+                  'min-w-0 cursor-pointer truncate rounded-sm text-left text-[14.5px] leading-5 font-semibold tracking-[-0.012em] underline-offset-2 outline-none transition-[color,background-color,border-color] hover:text-primary-ink hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70',
                   !enabled && 'text-muted-foreground',
                 )}
                 title={displayName}
@@ -368,7 +368,7 @@ export function ChannelGridCard({
           <button
             type="button"
             onClick={() => onEdit('models')}
-            className="-mx-1 shrink-0 cursor-pointer rounded px-1 font-medium whitespace-nowrap text-foreground/80 outline-none transition-[color,background-color,border-color] hover:bg-accent/80 hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
+            className="-mx-1 shrink-0 cursor-pointer rounded px-1 font-medium whitespace-nowrap text-foreground/80 outline-none transition-[color,background-color,border-color] hover:bg-accent/80 hover:text-primary-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
           >
             {t('admin:channelModelCount', { n: c.models.length })}
           </button>
@@ -480,7 +480,7 @@ export function ChannelGridCard({
                         type="button"
                         disabled={balancing}
                         onClick={onBalance}
-                        className="-ml-1.5 inline-flex w-fit cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium text-primary outline-none transition-[color,background-color,border-color] hover:bg-primary-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 disabled:cursor-wait disabled:opacity-60"
+                        className="-ml-1.5 inline-flex w-fit cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium text-primary-ink outline-none transition-[color,background-color,border-color] hover:bg-primary-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 disabled:cursor-wait disabled:opacity-60"
                       >
                         {balancing ? (
                           <Loader2 aria-hidden className="h-3 w-3 animate-spin" />

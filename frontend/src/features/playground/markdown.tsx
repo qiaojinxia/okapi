@@ -116,7 +116,7 @@ const INLINE = new RegExp(
   'g',
 )
 
-const LINK_CLASS = 'text-primary underline underline-offset-2 break-all hover:opacity-80'
+const LINK_CLASS = 'text-primary-ink underline underline-offset-2 break-all hover:opacity-80'
 
 /// 行内语法：行内代码 / 加粗 / 斜体 / 链接。代码内不再解析；加粗、斜体、链接文字可嵌套。
 export function renderInline(text: string, keyPrefix = 'i'): ReactNode[] {

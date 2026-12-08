@@ -62,7 +62,7 @@ export function GroupsSection({
       })
     },
     onSuccess: (r) => {
-      toast.success(r.keys_reset ? t('admin:userGroupsKeysReset', { n: r.keys_reset }) : t('common:success'))
+      toast.success(r.keys_reset ? t('admin:userGroupsKeysReset', { n: r.keys_reset }) : t('common:saved'))
       onDone()
     },
     onError: (err) => {

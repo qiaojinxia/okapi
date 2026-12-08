@@ -10,7 +10,7 @@ import { pageSearch } from '@/hooks/use-pagination'
 import { oneOf, text } from '@/lib/search-params'
 
 export const Route = createFileRoute('/admin/channels')({
-  staticData: { fitViewport: true },
+  staticData: { fitViewport: 'desktop' },
   validateSearch: (search: Record<string, unknown>): ChannelsSearch => ({
     ...pageSearch(search),
     tab: oneOf(search.tab, CHANNEL_TABS),

@@ -629,7 +629,7 @@ test('默认精简表单：基础单价直接填写，高级折叠，按非默�
 
 test('文本模型首屏仅五个常用控件，不适用多模态不展开，缓存默认只填通用读写', async ({ page }) => {
   const posts = await setup(page)
-  await page.getByRole('button', { name: '新建模型', exact: true }).click()
+  await page.getByRole('button', { name: '新建模型', exact: true }).first().click()
   const d = page.getByRole('dialog')
   // 抽屉打开后会把焦点移到首个控件；等它落定再输入，否则焦点跳走会收起候选
   await expect(d.locator(':focus')).toHaveCount(1)

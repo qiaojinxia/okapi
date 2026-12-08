@@ -69,6 +69,7 @@ export function ModelPricingPage() {
         ...('q' in next ? { q: text(next.q) } : {}),
         ...('unpriced' in next ? { unpriced: next.unpriced ? true : undefined } : {}),
       }),
+      resetScroll: false,
     })
 
   const { query: models, pager, rows } = usePagedQuery({
@@ -244,6 +245,7 @@ export function ModelPricingPage() {
       >
         <Table
           stickyHeader
+          scrollResetKey={`${query}:${onlyUnpriced}:${pager.offset}:${pager.limit}`}
           aria-label={t('admin:modelListTitle')}
           className="[&_th]:px-2 [&_td]:px-2 [&_th:first-child]:pl-3 [&_td:first-child]:pl-3 [&_th:last-child]:pr-3 [&_td:last-child]:pr-3"
         >

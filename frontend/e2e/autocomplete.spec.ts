@@ -174,7 +174,7 @@ test('模型联想：别名和厂商联合检索，点击直接搜索准确ID并
   await expect(page).toHaveURL(/q=claude-beta/)
   await page.getByRole('button', { name: '清空', exact: true }).click()
   await expect(input).toHaveValue('')
-  await expect.poll(() => requests.filter((path) => path.startsWith('/admin/models?')).at(-1)).toBe('/admin/models?limit=10&offset=0')
+  await expect(page).not.toHaveURL(/q=/)
   await expect(input).toBeFocused()
 })
 

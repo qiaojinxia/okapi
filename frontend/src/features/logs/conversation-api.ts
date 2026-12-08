@@ -1,4 +1,5 @@
 import { apiFetch } from '@/lib/api'
+import { maskEmails } from '@/lib/mask'
 
 export interface ConversationArchivePolicy {
   enabled: boolean
@@ -106,13 +107,22 @@ export function deleteAdminConversation(requestId: string): Promise<{ ok: boolea
   })
 }
 
-export function fetchAdminConversations(params: URLSearchParams): Promise<{
+function maskSummary(row: ArchiveSummary): ArchiveSummary {
+  return row.channel_name ? { ...row, channel_name: maskEmails(row.channel_name) } : row
+}
+
+export async function fetchAdminConversations(params: URLSearchParams): Promise<{
   data: ArchiveSummary[]
   backend: 'clickhouse' | 'postgres'
   clickhouse_enabled: boolean
 }> {
   const qs = params.toString()
-  return apiFetch(`/admin/conversations${qs ? `?${qs}` : ''}`)
+  const resp = await apiFetch<{
+    data: ArchiveSummary[]
+    backend: 'clickhouse' | 'postgres'
+    clickhouse_enabled: boolean
+  }>(`/admin/conversations${qs ? `?${qs}` : ''}`)
+  return { ...resp, data: resp.data.map(maskSummary) }
 }
 
 export function fetchPortalArchivePolicy(): Promise<{ enabled: boolean; allow_user_view: boolean }> {
@@ -123,12 +133,16 @@ export function fetchPortalConversation(requestId: string): Promise<{ data: Arch
   return apiFetch<{ data: ArchiveRecord }>(`/api/me/logs/${encodeURIComponent(requestId)}/conversation`)
 }
 
-export function fetchPortalConversations(params: URLSearchParams): Promise<{
+export async function fetchPortalConversations(params: URLSearchParams): Promise<{
   data: ArchiveSummary[]
   backend: 'clickhouse' | 'postgres'
 }> {
   const qs = params.toString()
-  return apiFetch(`/api/me/conversations${qs ? `?${qs}` : ''}`)
+  const resp = await apiFetch<{
+    data: ArchiveSummary[]
+    backend: 'clickhouse' | 'postgres'
+  }>(`/api/me/conversations${qs ? `?${qs}` : ''}`)
+  return { ...resp, data: resp.data.map(maskSummary) }
 }
 
 function stringifyContent(content: unknown): string {

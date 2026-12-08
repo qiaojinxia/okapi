@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import { useConfirm } from '@/components/ui/confirm'
 import { Drawer } from '@/components/ui/drawer'
 import { Input } from '@/components/ui/input'
+import { Pagination } from '@/components/ui/pagination'
 import { RowExpander } from '@/components/ui/row-expander'
 import { Segmented } from '@/components/ui/segmented'
 import { TableSkeleton } from '@/components/ui/skeleton'
@@ -71,10 +72,20 @@ export function AdminConversationsTab() {
   })
 
   const applyFilter = () => {
+    setSelected(null)
     setApplied({ search: searchDraft, model: modelDraft, hours, offset: 0 })
+  }
+  const clearFilters = () => {
+    setSearchDraft('')
+    setModelDraft('')
+    setHours('168')
+    setSelected(null)
+    setApplied({ search: '', model: '', hours: '168', offset: 0 })
   }
 
   const rows = query.data?.data ?? []
+  const filtered = applied.search.trim() !== '' || applied.model.trim() !== '' || applied.hours !== '168'
+  const hasDraftOrFilter = filtered || searchDraft.trim() !== '' || modelDraft.trim() !== ''
 
   return (
     <div data-slot="admin-conversations-tab" className="list-page-section">
@@ -114,6 +125,11 @@ export function AdminConversationsTab() {
           <Search className="size-4" />
           {t('common:search')}
         </Button>
+        {hasDraftOrFilter && (
+          <Button variant="ghost" className="h-11 px-3 md:h-9" onClick={clearFilters}>
+            {t('common:clearFilters')}
+          </Button>
+        )}
         <Button
           variant="outline"
           className="h-11 px-3 md:h-9"
@@ -140,9 +156,18 @@ export function AdminConversationsTab() {
       ) : query.isPending ? (
         <TableSkeleton dense rows={8} cols={6} />
       ) : rows.length === 0 ? (
-        <EmptyState hint={t('admin:archiveEmptyHint')} />
+        <EmptyState
+          title={filtered ? t('common:noResults') : undefined}
+          hint={filtered ? t('common:noResultsHint') : t('admin:archiveEmptyHint')}
+          action={filtered ? <Button variant="outline" onClick={clearFilters}>{t('common:clearFilters')}</Button> : undefined}
+        />
       ) : (
-        <Table dense stickyHeader aria-label={t('admin:archiveTabLabel')}>
+        <Table
+          dense
+          stickyHeader
+          scrollResetKey={`${applied.search}:${applied.model}:${applied.hours}:${applied.offset}`}
+          aria-label={t('admin:archiveTabLabel')}
+        >
           <THead>
             <Tr>
               <Th className="w-6" />
@@ -204,27 +229,17 @@ export function AdminConversationsTab() {
         </Table>
       )}
 
-      {rows.length > 0 && (
-        <div className="flex items-center justify-end gap-2">
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={applied.offset === 0}
-            onClick={() =>
-              setApplied((prev) => ({ ...prev, offset: Math.max(0, prev.offset - 50) }))
-            }
-          >
-            {t('common:prevPage', { defaultValue: '←' })}
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={rows.length < 50}
-            onClick={() => setApplied((prev) => ({ ...prev, offset: prev.offset + 50 }))}
-          >
-            {t('common:nextPage', { defaultValue: '→' })}
-          </Button>
-        </div>
+      {(rows.length > 0 || applied.offset > 0) && (
+        <Pagination
+          hasMore={rows.length >= 50}
+          limit={50}
+          offset={applied.offset}
+          disabled={query.isFetching}
+          onOffset={(offset) => {
+            setSelected(null)
+            setApplied((prev) => ({ ...prev, offset }))
+          }}
+        />
       )}
 
       {selected !== null && (
@@ -241,7 +256,7 @@ export function AdminConversationsTab() {
               <Button
                 variant="outline"
                 size="sm"
-                className="text-destructive-ink hover:bg-destructive-soft"
+                className="border-destructive-soft-border text-destructive-ink hover:bg-destructive-soft"
                 disabled={remove.isPending}
                 onClick={() =>
                   confirm({

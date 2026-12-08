@@ -315,7 +315,7 @@ export function PoolDrawer({
                           <Link
                             to="/admin/channels"
                             search={{ q: m.name }}
-                            className="inline-flex items-center gap-1 font-medium text-foreground hover:text-primary hover:underline"
+                            className="inline-flex items-center gap-1 rounded-sm font-medium text-foreground outline-none hover:text-primary-ink hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
                             onClick={onClose}
                           >
                             {m.name}

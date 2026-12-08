@@ -24,6 +24,7 @@ import type {
 } from '@/features/pools/types'
 import { apiFetch } from '@/lib/api'
 import { describeError } from '@/lib/i18n'
+import { maskEmails } from '@/lib/mask'
 
 function TraceView({ title, trace }: { title: string; trace: DecisionTrace }) {
   const { t, i18n } = useTranslation()
@@ -91,7 +92,7 @@ function TraceView({ title, trace }: { title: string; trace: DecisionTrace }) {
               >
                 <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                   <span className="w-5 shrink-0 font-mono text-muted-foreground tabular-nums">#{idx + 1}</span>
-                  <span className="font-medium text-foreground">{c.channel_name}</span>
+                  <span className="font-medium text-foreground">{maskEmails(c.channel_name)}</span>
                   <span className="font-mono text-[11px] text-muted-foreground">{c.provider}</span>
                   <Badge variant={c.pool_role === 'canary' ? 'default' : 'muted'} className="min-h-5 px-1.5 py-0 text-[10.5px]">
                     {t(ROLE_LABEL[roleOf(c.pool_role)])}
@@ -143,7 +144,7 @@ function TraceView({ title, trace }: { title: string; trace: DecisionTrace }) {
                 className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 text-xs"
               >
                 <span className="text-muted-foreground">
-                  {r.channel_name} ({r.provider})
+                  {maskEmails(r.channel_name)} ({r.provider})
                 </span>
                 <Badge variant="destructive" className="text-[10px]">
                   {reasonLabel(r.reason)}

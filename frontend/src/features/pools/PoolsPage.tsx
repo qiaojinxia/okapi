@@ -77,7 +77,7 @@ export function PoolsPage() {
           />
         }
       >
-        <Table stickyHeader>
+        <Table stickyHeader scrollResetKey={`${pager.offset}:${pager.limit}`}>
           <THead>
             <Tr>
               <Th>{t('admin:poolCode')}</Th>

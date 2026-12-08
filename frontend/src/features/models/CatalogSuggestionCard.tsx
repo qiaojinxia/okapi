@@ -44,7 +44,7 @@ export function CatalogSuggestionCard({ suggestion, snapshot, canApplyPrice, onA
         <span className="ml-1.5 font-normal text-muted-foreground">{t('admin:modelCatalog.unverified')}</span></span>
       <span className="inline-flex items-center gap-2 text-muted-foreground">
         {t('admin:modelCatalog.snapshot', { date: snapshot.generated_at })}
-        {s.source_url && <a className="inline-flex items-center gap-1 hover:text-primary" href={s.source_url} target="_blank" rel="noopener noreferrer">
+        {s.source_url && <a className="inline-flex items-center gap-1 rounded-sm outline-none hover:text-primary-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70" href={s.source_url} target="_blank" rel="noopener noreferrer">
           {t('admin:modelCatalog.source')}<ExternalLink aria-hidden className="h-3 w-3" /></a>}
       </span>
     </div>
@@ -80,7 +80,7 @@ export function CatalogSuggestionCard({ suggestion, snapshot, canApplyPrice, onA
       {t(`admin:modelCatalog.notes.${note.code}`, Object.fromEntries(NOTE_PARAMS.map((name) => [name, note.params?.[name] ?? '—'])))}
     </p>)}
     {s.alternatives.length > 0 && <details className="text-xs leading-5 text-muted-foreground">
-      <summary className="cursor-pointer text-primary">{t('admin:modelCatalog.alternatives')} {s.alternatives.length}</summary>
+      <summary className="cursor-pointer rounded-sm text-primary-ink outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">{t('admin:modelCatalog.alternatives')} {s.alternatives.length}</summary>
       <ul className="mt-1 space-y-0.5 font-mono">
         {s.alternatives.map((alternative) => <li key={alternative.key} className="break-all">
           {alternative.key} · {alternative.provider}

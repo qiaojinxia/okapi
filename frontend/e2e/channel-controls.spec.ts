@@ -259,7 +259,10 @@ async function openPools(page: Page) {
 
 async function showPools(drawer: ReturnType<Page['getByRole']>) {
   await drawer.getByRole('tab', { name: '模型与调度池', exact: true }).click()
-  await drawer.locator('#channel-pools > summary').click()
+  const section = drawer.locator('#channel-pools')
+  if ((await section.getAttribute('open')) === null) {
+    await section.locator('> summary').click()
+  }
 }
 
 test('a single credential hides its internal id and creates a selected pool without losing channel edits', async ({ page }) => {

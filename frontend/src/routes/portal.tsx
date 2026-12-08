@@ -34,7 +34,9 @@ export const Route = createFileRoute('/portal')({
 
 function PortalLayout() {
   const { t } = useTranslation()
-  const fitViewport = useMatches({ select: (matches) => matches.some((match) => match.staticData.fitViewport) })
+  const fitViewport = useMatches({
+    select: (matches) => matches.find((match) => match.staticData.fitViewport)?.staticData.fitViewport ?? false,
+  })
   const me = useMe()
   // 引导抽屉挂在外壳层：顶栏 ?、总览卡、密钥页都能打开同一个实例；
   // 点了抽屉里的深链（管理密钥 / 用量日志）即关，不然抽屉会盖在目标页上

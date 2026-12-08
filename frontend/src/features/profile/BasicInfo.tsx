@@ -35,7 +35,7 @@ export function BasicInfo({ active }: { active: boolean }) {
       client.clear()
       void navigate({ to: '/' })
     })
-  }} className="font-medium text-primary hover:underline">{t('auth:tabPassword')}</Link>}>{t('profile:sessionRequired')}</Alert>
+  }} className="rounded-sm font-medium text-primary-ink outline-none hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">{t('auth:tabPassword')}</Link>}>{t('profile:sessionRequired')}</Alert>
   if (query.isError) return <ErrorState message={describeError(query.error)} onRetry={() => void query.refetch()} />
   if (!query.data) return <LoadingState />
   return <ProfileForm profile={query.data} />

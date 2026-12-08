@@ -6,6 +6,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Drawer } from '@/components/ui/drawer'
 import { Input } from '@/components/ui/input'
+import { Pagination } from '@/components/ui/pagination'
 import { RowExpander } from '@/components/ui/row-expander'
 import { TableSkeleton } from '@/components/ui/skeleton'
 import { EmptyState, ErrorState } from '@/components/ui/state'
@@ -46,10 +47,19 @@ export function PortalConversationsTab({ scope, keyId }: { scope: 'key' | 'user'
   })
 
   const applyFilter = () => {
+    setSelected(null)
     setApplied({ search: searchDraft, model: modelDraft, offset: 0 })
+  }
+  const clearFilters = () => {
+    setSearchDraft('')
+    setModelDraft('')
+    setSelected(null)
+    setApplied({ search: '', model: '', offset: 0 })
   }
 
   const rows = query.data?.data ?? []
+  const filtered = applied.search.trim() !== '' || applied.model.trim() !== ''
+  const hasDraftOrFilter = filtered || searchDraft.trim() !== '' || modelDraft.trim() !== ''
 
   return (
     <div data-slot="portal-conversations-tab" className="list-page-section">
@@ -78,6 +88,11 @@ export function PortalConversationsTab({ scope, keyId }: { scope: 'key' | 'user'
           <Search className="size-4" />
           {t('common:search')}
         </Button>
+        {hasDraftOrFilter && (
+          <Button variant="ghost" className="h-11 px-3 md:h-9" onClick={clearFilters}>
+            {t('common:clearFilters')}
+          </Button>
+        )}
         <Button
           variant="outline"
           className="h-11 px-3 md:h-9"
@@ -94,9 +109,18 @@ export function PortalConversationsTab({ scope, keyId }: { scope: 'key' | 'user'
       ) : query.isPending ? (
         <TableSkeleton dense rows={6} cols={4} />
       ) : rows.length === 0 ? (
-        <EmptyState hint={t('logs:conversationEmptyHint')} />
+        <EmptyState
+          title={filtered ? t('common:noResults') : undefined}
+          hint={filtered ? t('common:noResultsHint') : t('logs:conversationEmptyHint')}
+          action={filtered ? <Button variant="outline" onClick={clearFilters}>{t('common:clearFilters')}</Button> : undefined}
+        />
       ) : (
-        <Table dense stickyHeader aria-label={t('logs:conversationTitle')}>
+        <Table
+          dense
+          stickyHeader
+          scrollResetKey={`${scope}:${keyId}:${applied.search}:${applied.model}:${applied.offset}`}
+          aria-label={t('logs:conversationTitle')}
+        >
           <THead>
             <Tr>
               <Th className="w-6" />
@@ -148,6 +172,19 @@ export function PortalConversationsTab({ scope, keyId }: { scope: 'key' | 'user'
             ))}
           </TBody>
         </Table>
+      )}
+
+      {(rows.length > 0 || applied.offset > 0) && (
+        <Pagination
+          hasMore={rows.length >= 50}
+          limit={50}
+          offset={applied.offset}
+          disabled={query.isFetching}
+          onOffset={(offset) => {
+            setSelected(null)
+            setApplied((prev) => ({ ...prev, offset }))
+          }}
+        />
       )}
 
       {selected !== null && (

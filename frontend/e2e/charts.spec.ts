@@ -841,7 +841,7 @@ test('流向隐藏阶段会重新查询路径，日期校验阻止误提交', as
   await expect(page.getByRole('alert')).toBeVisible()
   expect(queries.length).toBe(count)
   await page.getByRole('button', { name: 'Reset advanced filters' }).click()
-  await page.getByText('Advanced filters & comparison', { exact: true }).click()
+  await page.getByRole('button', { name: 'Advanced filters & comparison' }).click()
   await page.screenshot({ path: 'test-results/advanced-flow-desktop.png', fullPage: true, animations: 'disabled' })
 })
 

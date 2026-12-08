@@ -116,7 +116,7 @@ export function UserDrawer({ userId, onClose }: { userId: number; onClose: () =>
             <Link
               to="/admin/logs"
               search={{ user_id: userId, hours: 168 }}
-              className="inline-flex items-center gap-1 text-xs text-primary underline decoration-dotted"
+              className="inline-flex items-center gap-1 rounded-sm text-xs text-primary-ink underline decoration-dotted outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
             >
               <ScrollText className="h-3 w-3" />
               {t('admin:userViewLogs')}

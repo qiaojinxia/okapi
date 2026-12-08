@@ -200,7 +200,7 @@ export function AllowedClientsEditor({
               {customSelected.map((id) => (
                 <span
                   key={id}
-                  className="inline-flex items-center gap-1 rounded-md border border-primary-subtle-border bg-card px-2 py-0.5 font-mono text-[11px] text-primary"
+                  className="inline-flex items-center gap-1 rounded-md border border-primary-subtle-border bg-card px-2 py-0.5 font-mono text-[11px] text-primary-ink"
                 >
                   {id}
                   <button

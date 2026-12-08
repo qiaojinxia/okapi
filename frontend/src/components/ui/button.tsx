@@ -21,7 +21,7 @@ const buttonVariants = cva(
         outline:
           'border border-control-border bg-card shadow-control hover:bg-accent/55 hover:border-muted-foreground/50',
         ghost: 'hover:bg-accent/70 text-foreground',
-        link: 'h-auto px-0 text-primary underline-offset-4 hover:underline',
+        link: 'h-auto px-0 text-primary-ink underline-offset-4 hover:underline',
         destructive:
           'bg-destructive text-primary-foreground shadow-destructive hover:bg-destructive/92',
       },

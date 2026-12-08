@@ -686,6 +686,13 @@ select:not(.appearance-none, [multiple], [size]) {
     min-height: var(--table-min-height);
     max-height: none;
   }
+  @media (max-width: 767.98px) {
+    [data-fit-viewport="desktop"] .list-page { height: auto; }
+    [data-fit-viewport="desktop"] .list-page > :is([data-slot="table-frame"], [data-slot="table-skeleton"], [data-slot="empty-state"], .list-page-section),
+    [data-fit-viewport="desktop"] .list-page-section > :is([data-slot="table-frame"], [data-slot="table-skeleton"], [data-slot="empty-state"]) {
+      flex: 0 0 auto;
+    }
+  }
   [data-slot="table-frame"],
   [data-slot="table-skeleton"] { border-radius: var(--table-radius); }
   [data-slot="table-viewport"] { scrollbar-gutter: stable; }

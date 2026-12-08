@@ -415,7 +415,7 @@ test('英文与深色主题沿用表格尺寸，窄屏下可完整访问操作�
   await expect(table.locator('th').first()).toHaveCSS('height', '40px')
   const viewport = table.locator('..')
   await viewport.evaluate((element) => { element.scrollLeft = element.scrollWidth })
-  await expect(table.locator('tbody tr').first().getByRole('button').first()).toBeInViewport({ ratio: 1 })
+  await expect(table.locator('tbody tr').first().getByRole('button').last()).toBeInViewport({ ratio: 1 })
   await page.locator('[data-slot="pagination"]').scrollIntoViewIfNeeded()
   await expect(page.locator('[data-slot="pagination"]')).toBeInViewport({ ratio: 1 })
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)

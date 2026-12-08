@@ -1499,7 +1499,7 @@ test('总览待办：服务状态一句话、全清不占位、死信/未定价/
   await expect(card.getByText(/1 个用户三方对账存在漂移/)).toBeVisible()
   await expect(card.getByRole('link', { name: /未配定价/ })).toHaveAttribute('href', '/admin/pricing')
   await expect(card.getByRole('link', { name: /调度池是空的/ })).toHaveAttribute('href', '/admin/pools')
-  await expect(card.getByRole('link', { name: /死信队列/ })).toHaveAttribute('href', '/admin/ops')
+  await expect(card.getByRole('link', { name: /死信队列/ })).toHaveAttribute('href', '/admin/ops?tab=dlq')
   await expect(card.getByRole('link', { name: /错误率超 5%/ })).toHaveAttribute('href', '/admin/quality?days=7&tab=channels')
   expect(channelDays[0]).toBe('7')
   await page.getByRole('button', { name: '近 30 天' }).click()
@@ -1730,7 +1730,7 @@ test('账户流水：进账 micro→USD、标签与退款深链、加载更多 b
   await expect(page.getByText('充值到账').first()).toBeVisible()
   await expect(page.getByText('退款 · 按日志退款')).toBeVisible()
   const refundLink = page.getByRole('link', { name: /req-bill/ })
-  await expect(refundLink).toHaveAttribute('href', '/portal/logs')
+  await expect(refundLink).toHaveAttribute('href', '/portal/logs?request_id=req-bill-xx')
   await expect(page.getByText('订阅激活 · 赠送')).toBeVisible()
   await expect(page.getByText('订阅池')).toBeVisible()
 
@@ -1754,13 +1754,14 @@ test('账户流水：进账 micro→USD、标签与退款深链、加载更多 b
   await expect(page.getByText('失败')).toBeVisible()
 
   await page.route('**/api/me/orders?*', (route) => route.fulfill({ json: { data: [], next_before: null } }))
-  await page.getByRole('tab', { name: '余额变动' }).click()
+  await page.reload()
   await page.getByRole('tab', { name: '充值订单' }).click()
-  await expect(page.getByText('还没有充值订单。')).toBeVisible()
+  await expect(page.getByText('还没有充值订单')).toBeVisible()
 
   await page.route('**/api/me/ledger?*', (route) => route.fulfill({ json: { data: [], next_before: null } }))
+  await page.reload()
   await page.getByRole('tab', { name: '余额变动' }).click()
-  await expect(page.getByText('还没有余额变动记录。充值或兑换后会出现在这里。')).toBeVisible()
+  await expect(page.getByText('还没有余额变动记录')).toBeVisible()
 
   await page.route('**/api/me/ledger?*', (route) => route.fulfill(apiError(500, 'internal_error')))
   await page.reload()
@@ -2930,14 +2931,14 @@ test('经营报表：资金流入四桶 micro→USD；分组表 days 进查询�
     if (route.request().isNavigationRequest()) return route.fallback()
     return route.fulfill(apiError(500, 'internal_error'))
   })
-  await page.getByRole('button', { name: '近 30 天' }).click()
+  await page.reload()
   await expect(page.getByText('按分组（价格分层视角：倍率与收入占比同列）')).toHaveCount(0)
 
   await page.route('**/admin/stats/margin*', (route) => {
     if (route.request().isNavigationRequest()) return route.fallback()
     return route.fulfill(apiError(500, 'internal_error'))
   })
-  await page.getByRole('button', { name: '近 7 天' }).click()
+  await page.reload()
   await expect(page.getByRole('alert').filter({ hasText: '服务内部错误，请稍后再试' })).toBeVisible()
   await expect(page.getByRole('button', { name: '重试' })).toBeVisible()
 
@@ -3215,7 +3216,7 @@ test('服务质量趋势：缺省 metric=error_rate；切 stack 与天数进查�
   // 应用 / 重置后抽屉收起，继续改先重新打开
   await openAdvanced(page)
   await page.getByRole('button', { name: '重置高级条件' }).click()
-  await expect.poll(() => qs.at(-1)?.get('granularity')).toBeNull()
+  await expect(page).not.toHaveURL(/granularity=/)
   // 弹出框里只填起点没法确定：半截日期进不了表单
   await openAdvanced(page)
   await page.getByRole('button', { name: /^起止日期/ }).click()

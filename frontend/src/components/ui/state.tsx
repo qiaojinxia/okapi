@@ -33,7 +33,7 @@ export function EmptyState({
       </span>
       <span className="mt-1 text-sm font-semibold text-foreground">{title ?? t('common:empty')}</span>
       {hint !== undefined && (
-        <span className="max-w-md text-xs leading-5 text-muted-foreground">{hint}</span>
+        <span className="max-w-md text-xs leading-5 text-balance text-muted-foreground">{hint}</span>
       )}
       {action !== undefined && <div className="mt-2">{action}</div>}
     </div>

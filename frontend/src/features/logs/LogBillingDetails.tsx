@@ -49,7 +49,7 @@ export function LogBillingDetails({ row, status }: {
               {s.service_tier && (
                 <div className="min-w-0">
                   <dt className="text-[11px] text-muted-foreground">{t('logs:serviceTier')}</dt>{' '}
-                  <dd className="mt-0.5 font-medium text-primary">
+                  <dd className="mt-0.5 font-medium text-primary-ink">
                     {s.service_tier}{s.tier_ratio != null ? ` ×${formatRatio(s.tier_ratio)}` : ''}
                   </dd>
                 </div>

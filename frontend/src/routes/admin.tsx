@@ -45,7 +45,7 @@ function AdminLayout() {
   const me = useMe()
   // 哪些页面要撑满视口由叶子路由的 staticData 说了算（见 main.tsx 的类型声明）
   const fitViewport = useMatches({
-    select: (matches) => matches.some((m) => m.staticData.fitViewport === true),
+    select: (matches) => matches.find((m) => m.staticData.fitViewport)?.staticData.fitViewport ?? false,
   })
   // 分组顺序即运维动线：先看总览 → 接入供应商 → 配模型价 → 管用户 → 看数 → 调系统
   const nav: NavGroup[] = [

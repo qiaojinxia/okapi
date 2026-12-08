@@ -78,7 +78,7 @@ export function GroupList() {
                       <button
                         type="button"
                         onClick={() => setDrawer({ group: g })}
-                        className="cursor-pointer rounded-sm text-left font-medium outline-none transition-[color,background-color,border-color] hover:text-primary hover:underline hover:underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
+                        className="cursor-pointer rounded-sm text-left font-medium outline-none transition-[color,background-color,border-color] hover:text-primary-ink hover:underline hover:underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
                       >
                         {g.name}
                       </button>

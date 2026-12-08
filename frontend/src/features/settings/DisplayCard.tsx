@@ -100,7 +100,7 @@ export function DisplayCard() {
           {canWrite && selected !== DEFAULT_MONEY_DECIMAL_PLACES && (
             <button
               type="button"
-              className="self-start text-xs text-primary hover:underline disabled:opacity-50"
+              className="self-start rounded-sm text-xs text-primary-ink outline-none hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 disabled:opacity-50"
               disabled={save.isPending}
               onClick={() => setDraft(DEFAULT_MONEY_DECIMAL_PLACES)}
             >
