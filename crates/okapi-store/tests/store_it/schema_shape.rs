@@ -90,7 +90,15 @@ const REQUIRED: &[(&str, &[&str])] = &[
     ("model_aliases", &["pattern", "target_model"]),
     (
         "audit_logs",
-        &["actor", "action", "ip", "user_agent", "trace_id", "actor_key_id"],
+        &[
+            "actor",
+            "action",
+            "ip",
+            "user_agent",
+            "trace_id",
+            "actor_key_id",
+            "search_text",
+        ],
     ),
     // 出口代理（0037，§11.41）：地址只存信封、绑定三列、固定分配挂在 key 上
     (

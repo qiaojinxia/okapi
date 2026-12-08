@@ -87,6 +87,8 @@ pub struct Upstreams {
 pub struct RoutingCaches {
     /// 模型解析缓存（canonical + max_output，60s）。
     pub model_cache: Cache<String, Arc<Option<ResolvedModel>>>,
+    /// 全量活跃模型目录与别名无锁原子快照（Wave 2）：消除模型失效瞬间的多键 PG 击穿。
+    pub model_catalog: Arc<super::routing_snapshot::ModelCatalogHandle>,
     /// 渠道候选缓存（model|groups → 候选行，5s；渠道状态分钟级变化可容忍）。
     pub cand_cache: Cache<String, Arc<Vec<ChannelCandidate>>>,
     /// 全量活跃路由拓扑无锁原子快照（Phase 4）：消除失效瞬间的多模型 PG 击穿风暴。
@@ -281,6 +283,7 @@ pub(crate) mod tests {
             },
             routing: RoutingCaches {
                 model_cache: Cache::builder().max_capacity(16).build(),
+                model_catalog: Arc::default(),
                 cand_cache: Cache::builder().max_capacity(16).build(),
                 routing_snapshot: Arc::default(),
                 channel_cost_cache: Cache::builder().max_capacity(16).build(),

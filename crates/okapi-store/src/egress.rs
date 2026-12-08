@@ -128,7 +128,7 @@ pub struct ProxyPatch<'a> {
 }
 
 /// 代理列表行（不含 URL 密文）。
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
 pub struct ProxyRow {
     pub id: i64,
     pub name: String,
@@ -495,34 +495,52 @@ pub async fn list_proxies(
     slice: Slice,
 ) -> Result<Page<ProxyRow>, StoreError> {
     let pattern = crate::listing::like_pattern(query);
-    let (rows, total) = tokio::try_join!(
-        sqlx::query!(
-            r#"
+    let (data, total) = tokio::try_join!(
+        sqlx::query_as::<_, ProxyRow>(
+            r"
             SELECT p.id, p.name, p.owner_id, p.scheme, p.host, p.port, p.username, p.status,
                    p.max_keys, p.max_concurrency, p.failed_count, p.cooldown_until, p.last_error,
                    p.exit_ip, p.exit_country, p.latency_ms, p.checked_at, p.previous_exit_ip,
                    p.exit_ip_changed_at, p.note, p.created_at, p.updated_at,
-                   (SELECT COUNT(*) FROM channels c
-                     WHERE c.egress_proxy_id = p.id AND c.deleted_at IS NULL) AS "channel_count!",
-                   (SELECT COUNT(*) FROM channel_keys k JOIN channels c ON c.id = k.channel_id
-                     WHERE k.egress_proxy_id = p.id AND c.deleted_at IS NULL) AS "assigned_keys!",
-                   COALESCE((SELECT array_agg(m.group_code ORDER BY m.group_code)
-                               FROM proxy_group_members m WHERE m.proxy_id = p.id),
-                            ARRAY[]::varchar[]) AS "groups!",
-                   EXISTS (SELECT 1 FROM settings
-                            WHERE key = 'egress_default' AND value ->> 'mode' = 'proxy'
-                              AND value ->> 'proxy_id' = p.id::text) AS "is_default!"
+                   COALESCE(ch.channel_count, 0)::bigint AS channel_count,
+                   COALESCE(ak.assigned_keys, 0)::bigint AS assigned_keys,
+                   COALESCE(gm.groups, ARRAY[]::text[]) AS groups,
+                   COALESCE(p.id::text = def.proxy_id, false) AS is_default
             FROM proxies p
+            LEFT JOIN (
+                SELECT egress_proxy_id, COUNT(*)::bigint AS channel_count
+                FROM channels
+                WHERE deleted_at IS NULL AND egress_proxy_id IS NOT NULL
+                GROUP BY egress_proxy_id
+            ) ch ON ch.egress_proxy_id = p.id
+            LEFT JOIN (
+                SELECT k.egress_proxy_id, COUNT(*)::bigint AS assigned_keys
+                FROM channel_keys k
+                JOIN channels c ON c.id = k.channel_id
+                WHERE c.deleted_at IS NULL AND k.egress_proxy_id IS NOT NULL
+                GROUP BY k.egress_proxy_id
+            ) ak ON ak.egress_proxy_id = p.id
+            LEFT JOIN (
+                SELECT proxy_id, array_agg(group_code::text ORDER BY group_code) AS groups
+                FROM proxy_group_members
+                GROUP BY proxy_id
+            ) gm ON gm.proxy_id = p.id
+            LEFT JOIN (
+                SELECT value ->> 'proxy_id' AS proxy_id
+                FROM settings
+                WHERE key = 'egress_default' AND value ->> 'mode' = 'proxy'
+                LIMIT 1
+            ) def ON TRUE
             WHERE ($1::bigint IS NULL OR p.owner_id = $1)
               AND ($2::text IS NULL OR p.name ILIKE $2 OR p.host ILIKE $2)
             ORDER BY p.id
             LIMIT $3 OFFSET $4
-            "#,
-            owner,
-            pattern.as_deref(),
-            slice.limit,
-            slice.offset
+            ",
         )
+        .bind(owner)
+        .bind(pattern.as_deref())
+        .bind(slice.limit)
+        .bind(slice.offset)
         .fetch_all(pool),
         count_unless_all(
             slice,
@@ -536,38 +554,7 @@ pub async fn list_proxies(
             .fetch_one(pool)
         ),
     )?;
-    let total = total.unwrap_or_else(|| len_as_total(rows.len()));
-    let data = rows
-        .into_iter()
-        .map(|r| ProxyRow {
-            id: r.id,
-            name: r.name,
-            owner_id: r.owner_id,
-            scheme: r.scheme,
-            host: r.host,
-            port: r.port,
-            username: r.username,
-            status: r.status,
-            max_keys: r.max_keys,
-            max_concurrency: r.max_concurrency,
-            failed_count: r.failed_count,
-            cooldown_until: r.cooldown_until,
-            last_error: r.last_error,
-            exit_ip: r.exit_ip,
-            exit_country: r.exit_country,
-            latency_ms: r.latency_ms,
-            checked_at: r.checked_at,
-            previous_exit_ip: r.previous_exit_ip,
-            exit_ip_changed_at: r.exit_ip_changed_at,
-            note: r.note,
-            channel_count: r.channel_count,
-            assigned_keys: r.assigned_keys,
-            groups: r.groups,
-            is_default: r.is_default,
-            created_at: r.created_at,
-            updated_at: r.updated_at,
-        })
-        .collect();
+    let total = total.unwrap_or_else(|| len_as_total(data.len()));
     Ok(Page { data, total })
 }
 

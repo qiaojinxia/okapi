@@ -37,13 +37,19 @@ pub async fn my_breakdown(
 ) -> Result<Json<Value>, AppError> {
     let key = crate::console_auth::authenticate(&state, &headers).await?;
     let ch = ch_or_disabled(&state)?;
-    let window = super::super::usage_details::CalendarWindow::read(
-        ch,
-        q.days.unwrap_or(7),
-        q.start_date.as_deref(),
-        q.end_date.as_deref(),
-    )
-    .await?;
+    let allow_cache = super::super::stats_cache::allowed(&headers);
+    let (window, historical) = tokio::try_join!(
+        super::super::usage_details::CalendarWindow::read(
+            ch,
+            q.days.unwrap_or(7),
+            q.start_date.as_deref(),
+            q.end_date.as_deref(),
+        ),
+        super::super::measurement_coverage::Coverage::any_global_historical_units(
+            &state,
+            allow_cache,
+        ),
+    )?;
     let days = window.days();
     let range = window.day_filter();
     let user_scope = q.scope.as_deref() == Some("user") || key.key_id == 0;
@@ -52,6 +58,7 @@ pub async fn my_breakdown(
     } else {
         format!(" AND api_key_id = {}", key.key_id)
     };
+    let owner = format!("user_id = {}{key_filter}", key.user_id);
 
     let sql = format!(
         "SELECT day, model, countMerge(requests) AS reqs, \
@@ -59,11 +66,51 @@ pub async fn my_breakdown(
                 sumMerge(completion_tokens) AS completion, sumMerge(reasoning_tokens) AS reasoning, \
                 sumMerge(amount) AS spend, sumMerge(discount) AS saved, sumMerge(errors) AS errs \
          FROM mv_key_model_day \
-         WHERE user_id = {}{key_filter} AND {range} \
-         GROUP BY day, model ORDER BY day, spend DESC",
+         WHERE {owner} AND {range} \
+         GROUP BY day, model ORDER BY day, spend DESC"
+    );
+    // 钱包级窗口消费（与 scope 无关，恒按用户聚合）：余额是钱包的属性，"还能撑几天"
+    // 必须用整个钱包的日均消费算——合作商员工在 key 视角下若按自己那把 key 估，
+    // 会把公司钱包的寿命高估好几倍。mv_user_day 主键前缀点查，≤ days 行。
+    let wallet_sql = format!(
+        "SELECT sumMerge(amount) AS spend FROM mv_user_day \
+         WHERE user_id = {} AND {range}",
         key.user_id
     );
-    let rows = ch.query_json_each_row(&sql).await?;
+    // 主表聚合 + 单次 mv_analysis_5min 明细增强 + 钱包窗口消费 + Redis 实时速率四路并行拉齐，
+    // 把原先 4 拍串行往返压成 1 拍并发。
+    let live_fut = async {
+        if user_scope {
+            Ok::<_, AppError>(Value::Null)
+        } else {
+            let ((rpm, tpm, rpd), tpd) = tokio::join!(
+                state.sched.key_rate_snapshot(key.user_id, key.key_id),
+                state.sched.key_daily_tokens(key.user_id, key.key_id),
+            );
+            Ok(json!({
+                "rpm": rpm,
+                "tpm": tpm,
+                "rpd": rpd,
+                "tpd": tpd,
+                "rate_basis": "admission_estimate",
+                "rate_window": "calendar_minute",
+                "rpm_limit": key.rpm_limit,
+                "tpm_limit": key.tpm_limit,
+                "rpd_limit": key.rpd_limit,
+                "daily_token_limit": key.daily_token_limit,
+            }))
+        }
+    };
+    let (rows, details, wallet_rows, live) = tokio::try_join!(
+        async { ch.query_json_each_row(&sql).await.map_err(AppError::from) },
+        super::super::usage_details::fetch_enrich(ch, &owner, &range, historical),
+        async {
+            ch.query_json_each_row(&wallet_sql)
+                .await
+                .map_err(AppError::from)
+        },
+        live_fut,
+    )?;
 
     let mut data: Vec<Value> = rows
         .iter()
@@ -92,8 +139,7 @@ pub async fn my_breakdown(
         })
         .collect();
 
-    let owner = format!("user_id = {}{key_filter}", key.user_id);
-    let extra = super::super::usage_details::enrich(ch, &owner, &range, &mut data).await?;
+    let extra = super::super::usage_details::apply_enrich(&mut data, &details)?;
     let mut total = [0_i64; 7]; // reqs, prompt, cached, completion, reasoning, spend, saved
     for row in &data {
         for (acc, field) in total.iter_mut().zip([
@@ -113,44 +159,7 @@ pub async fn my_breakdown(
     // 用百万分位：个人用户一天 2 笔 = 0.0007/min，千分位仍截成 0。
     let minutes = days * 1_440;
     let tokens = total[1].saturating_add(total[3]);
-
-    // 钱包级窗口消费（与 scope 无关，恒按用户聚合）：余额是钱包的属性，"还能撑几天"
-    // 必须用整个钱包的日均消费算——合作商员工在 key 视角下若按自己那把 key 估，
-    // 会把公司钱包的寿命高估好几倍。mv_user_day 主键前缀点查，≤ days 行。
-    let wallet_sql = format!(
-        "SELECT sumMerge(amount) AS spend FROM mv_user_day \
-         WHERE user_id = {} AND {range}",
-        key.user_id
-    );
-    let wallet_spend = ch
-        .query_json_each_row(&wallet_sql)
-        .await?
-        .first()
-        .map_or(0, |r| ch_i64(r, "spend"));
-
-    // 当前速率（老 ok-api 用户页的 RPM/TPM 取法）+ 该 key 的上限：
-    // 直接回答"我离限流还有多远"。只在 key 视角给——上限是 key 级属性，
-    // 合作商汇总视角下没有单一上限可对照。
-    let live = if user_scope {
-        Value::Null
-    } else {
-        let ((rpm, tpm, rpd), tpd) = tokio::join!(
-            state.sched.key_rate_snapshot(key.user_id, key.key_id),
-            state.sched.key_daily_tokens(key.user_id, key.key_id),
-        );
-        json!({
-            "rpm": rpm,
-            "tpm": tpm,
-            "rpd": rpd,
-            "tpd": tpd,
-            "rate_basis": "admission_estimate",
-            "rate_window": "calendar_minute",
-            "rpm_limit": key.rpm_limit,
-            "tpm_limit": key.tpm_limit,
-            "rpd_limit": key.rpd_limit,
-            "daily_token_limit": key.daily_token_limit,
-        })
-    };
+    let wallet_spend = wallet_rows.first().map_or(0, |r| ch_i64(r, "spend"));
 
     let errors: i64 = data.iter().map(|row| ch_i64(row, "errors")).sum();
     let mut response = json!({
@@ -196,8 +205,14 @@ pub async fn my_daily(
 ) -> Result<Json<Value>, AppError> {
     let key = crate::console_auth::authenticate(&state, &headers).await?;
     let ch = ch_or_disabled(&state)?;
-    let calendar =
-        super::super::usage_details::CalendarWindow::read(ch, q.days(), None, None).await?;
+    let allow_cache = super::super::stats_cache::allowed(&headers);
+    let (calendar, historical) = tokio::try_join!(
+        super::super::usage_details::CalendarWindow::read(ch, q.days(), None, None),
+        super::super::measurement_coverage::Coverage::any_global_historical_units(
+            &state,
+            allow_cache,
+        ),
+    )?;
     let days = calendar.days();
     let range = calendar.day_filter();
     let sql = format!(
@@ -223,21 +238,26 @@ pub async fn my_daily(
             })
         })
         .collect();
-    super::super::usage_sources::enrich(
-        ch,
-        "day, model",
-        "mv_user_model_day",
-        &format!("user_id = {} AND {range}", key.user_id),
-        &mut data,
-    )
-    .await?;
-    super::super::output_rate::enrich_model_days(
-        ch,
-        &mut data,
-        "mv_user_model_day",
-        &format!("user_id = {} AND {range}", key.user_id),
-    )
-    .await?;
+    let predicate = format!("user_id = {} AND {range}", key.user_id);
+    let (sources, rates) = tokio::try_join!(
+        super::super::usage_sources::fetch(
+            ch,
+            "day, model",
+            "mv_user_model_day",
+            &predicate,
+            &data,
+            historical,
+        ),
+        super::super::output_rate::fetch_model_days(
+            ch,
+            &data,
+            "mv_user_model_day",
+            &predicate,
+            historical,
+        ),
+    )?;
+    super::super::usage_sources::apply(&mut data, &sources)?;
+    super::super::output_rate::apply_model_days(&mut data, &rates);
     Ok(Json(
         json!({ "days": days, "window": calendar.json(), "data": data }),
     ))

@@ -6,6 +6,7 @@ const CLASSIFIED: &str = "log_type IN (2, 5, 6)";
 
 pub(in crate::ch) struct Column {
     pub name: String,
+    #[cfg(test)]
     pub merge: String,
     pub financial: bool,
 }
@@ -88,8 +89,10 @@ fn aggregate(expression: &str, name: &str) -> Result<Column, StoreError> {
             | "last_ingested"
             | "financial_records"
     );
+    let _ = (state_fn, parameters);
     Ok(Column {
         name: name.to_owned(),
+        #[cfg(test)]
         merge: format!("{}{parameters}", state_fn.replace("State", "MergeState")),
         financial,
     })

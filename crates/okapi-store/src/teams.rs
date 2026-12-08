@@ -62,10 +62,14 @@ pub async fn list_user_teams(
         sqlx::query_as::<_, UserTeamRow>(
             r"
             SELECT tm.team_user_id, u.username, tm.role, tm.monthly_spend_limit_micro,
-                   (SELECT COUNT(*) FROM team_members x WHERE x.team_user_id = tm.team_user_id)::bigint
-                       AS member_count
+                   COALESCE(mc.member_count, 0)::bigint AS member_count
             FROM team_members tm
             JOIN users u ON u.id = tm.team_user_id
+            LEFT JOIN (
+                SELECT team_user_id, COUNT(*)::bigint AS member_count
+                FROM team_members
+                GROUP BY team_user_id
+            ) mc ON mc.team_user_id = tm.team_user_id
             WHERE tm.member_user_id = $1 AND u.deleted_at IS NULL
             ORDER BY tm.team_user_id
             LIMIT $2 OFFSET $3

@@ -150,6 +150,10 @@ pub struct LogsQuery {
     /// 游标：上一页最后一行的 id；按 (created_at, id) 倒序取它之后的记录。
     #[serde(default)]
     pub before: Option<i64>,
+    /// 可选分区剪枝时间戳游标（上一页最后一行的 `created_at`）：与 `before` 同时传入时
+    /// 直接生成 `(b.created_at, b.id) < ($before_ts, $before)`，跳过跨月分区子查询。
+    #[serde(default)]
+    pub before_ts: Option<chrono::DateTime<chrono::Utc>>,
     /// `key`（缺省）| `user`：与 /api/me/usage 同一语义——合作商员工缺省只见自己那把 key。
     #[serde(default)]
     pub scope: Option<String>,

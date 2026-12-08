@@ -15,7 +15,8 @@ use okapi_providers::registry::{self, MediaSurface};
 use okapi_store::{AuthedKey, ChannelCandidate};
 use std::sync::Arc;
 
-/// 模型解析（60s 进程缓存；miss 回源 PG，同键 singleflight 合并并发请求）。
+/// 模型解析（60s 进程缓存；miss 走无锁 `ArcSwap<ModelCatalogSnapshot>` 内存目录，
+/// 失效瞬间百级并发模型穿透自动折叠为 **1 次目录快照加载**）。
 pub async fn resolve_model_cached(
     state: &AppState,
     requested: &str,
@@ -28,7 +29,10 @@ pub async fn resolve_model_cached(
             .routing
             .model_cache
             .try_get_with(requested.to_owned(), async {
-                okapi_store::channels::resolve_model(&state.pg, requested)
+                state
+                    .routing
+                    .model_catalog
+                    .resolve(&state.pg, requested)
                     .await
                     .map(Arc::new)
                     .map_err(AppError::from)

@@ -241,13 +241,14 @@ pub(super) async fn fetch_all(
     rows: &[Value],
     scope: Scope,
     since: i64,
+    historical: bool,
 ) -> Result<FetchedQuality, AppError> {
     let keys: Vec<String> = rows.iter().map(|r| row_key(r, scope.row_key())).collect();
     let requests_per_row: Vec<i64> = rows.iter().map(|r| ch_i64(r, "requests")).collect();
     let (ttft, latency, rates) = tokio::try_join!(
         fetch_kind(ch, &keys, &requests_per_row, scope, since, Kind::Ttft),
         fetch_kind(ch, &keys, &requests_per_row, scope, since, Kind::Latency),
-        super::output_rate::fetch_quality(ch, rows, scope, since),
+        super::output_rate::fetch_quality(ch, rows, scope, since, historical),
     )?;
     Ok(FetchedQuality {
         keys,
@@ -263,13 +264,15 @@ pub(super) fn apply_all(rows: &mut [Value], fetched: &FetchedQuality) {
     super::output_rate::apply_quality(rows, &fetched.rates);
 }
 
+#[allow(dead_code)]
 pub(super) async fn enrich(
     ch: &ChClient,
     rows: &mut [Value],
     scope: Scope,
     since: i64,
+    historical: bool,
 ) -> Result<(), AppError> {
-    let fetched = fetch_all(ch, rows, scope, since).await?;
+    let fetched = fetch_all(ch, rows, scope, since, historical).await?;
     apply_all(rows, &fetched);
     Ok(())
 }

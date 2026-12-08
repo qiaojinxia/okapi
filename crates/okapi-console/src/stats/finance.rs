@@ -20,23 +20,39 @@ pub async fn groups(
 ) -> Result<Json<Value>, AppError> {
     super::super::admin::guard(&state, &headers, permissions::BILLING_READ).await?;
     let ch = ch_or_disabled(&state)?;
-    let calendar =
-        super::super::usage_details::CalendarWindow::read(ch, q.days(), None, None).await?;
+    let allow_cache = super::super::stats_cache::allowed(&headers);
+    let (calendar, historical) = tokio::try_join!(
+        super::super::usage_details::CalendarWindow::read(ch, q.days(), None, None),
+        super::super::measurement_coverage::Coverage::any_global_historical_units(
+            &state,
+            allow_cache,
+        ),
+    )?;
     let days = calendar.days();
     let range = calendar.day_filter();
 
-    let correction = super::super::input_units::correction_source("group_code", &range);
-    let tokens = super::super::input_units::corrected_sql(
-        "sumMerge(tokens)",
-        "max(ifNull(c.legacy_characters,0))",
-    );
-    let sql = format!(
-        "SELECT group_code, countMerge(requests) AS reqs, {tokens} AS toks, \
-                sumMerge(amount) AS spend, sumMerge(discount) AS saved, sumMerge(errors) AS errs, \
-                sum(sumMerge(amount)) OVER () AS total_spend, count() OVER () AS total_groups \
-         FROM mv_group_day LEFT JOIN {correction} c USING (group_code) WHERE {range} \
-         GROUP BY group_code ORDER BY spend DESC LIMIT 50"
-    );
+    let sql = if historical {
+        let correction = super::super::input_units::correction_source("group_code", &range);
+        let tokens = super::super::input_units::corrected_sql(
+            "sumMerge(tokens)",
+            "max(ifNull(c.legacy_characters,0))",
+        );
+        format!(
+            "SELECT group_code, countMerge(requests) AS reqs, {tokens} AS toks, \
+                    sumMerge(amount) AS spend, sumMerge(discount) AS saved, sumMerge(errors) AS errs, \
+                    sum(sumMerge(amount)) OVER () AS total_spend, count() OVER () AS total_groups \
+             FROM mv_group_day LEFT JOIN {correction} c USING (group_code) WHERE {range} \
+             GROUP BY group_code ORDER BY spend DESC LIMIT 50"
+        )
+    } else {
+        format!(
+            "SELECT group_code, countMerge(requests) AS reqs, sumMerge(tokens) AS toks, \
+                    sumMerge(amount) AS spend, sumMerge(discount) AS saved, sumMerge(errors) AS errs, \
+                    sum(sumMerge(amount)) OVER () AS total_spend, count() OVER () AS total_groups \
+             FROM mv_group_day WHERE {range} \
+             GROUP BY group_code ORDER BY spend DESC LIMIT 50"
+        )
+    };
     let rows = ch.query_json_each_row(&sql).await.map_err(AppError::from)?;
 
     // 分组倍率从 PG 补齐：同一张表里看得到"vip 倍率 0.8 却贡献六成收入"这类事

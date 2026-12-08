@@ -47,15 +47,7 @@ macro_rules! audit_where {
           AND ($7::text IS NULL OR ip <<= $7::inet OR (ip IS NULL AND detail->>'ip' = $7))
           AND ($8::text IS NULL OR trace_id = $8)
           AND ($9::bigint IS NULL OR actor_key_id = $9)
-          AND (
-              $10::text IS NULL
-              OR target ILIKE '%' || $10 || '%' ESCAPE '\'
-              OR actor ILIKE '%' || $10 || '%' ESCAPE '\'
-              OR action ILIKE '%' || $10 || '%' ESCAPE '\'
-              OR trace_id ILIKE '%' || $10 || '%' ESCAPE '\'
-              OR user_agent ILIKE '%' || $10 || '%' ESCAPE '\'
-              OR COALESCE(detail::text, '') ILIKE '%' || $10 || '%' ESCAPE '\'
-          )
+          AND ($10::text IS NULL OR search_text ILIKE '%' || $10 || '%' ESCAPE '\')
         "
     };
 }

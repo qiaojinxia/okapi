@@ -57,6 +57,40 @@ fn filtered(
     Ok(query)
 }
 
+fn push_keyset_cursor(
+    query: &mut QueryBuilder<Postgres>,
+    before: Option<i64>,
+    before_ts: Option<chrono::DateTime<chrono::Utc>>,
+    user_id: i64,
+) -> Result<(), AppError> {
+    match (before, before_ts) {
+        (Some(before), Some(before_ts)) => {
+            // 显式 (created_at, id) 复合游标：直接触发月分区剪枝 + idx_br_user_time 倒序范围扫描，
+            // 无需先跨分区点查游标行。
+            query
+                .push(" AND (b.created_at, b.id) < (")
+                .push_bind(before_ts)
+                .push(", ")
+                .push_bind(before)
+                .push(")");
+        }
+        (Some(before), None) => {
+            // 兼容旧客户端仅传 `before`：通过同用户子查询还原 (created_at, id)。
+            query
+                .push(" AND (b.created_at, b.id) < (SELECT c.created_at, c.id FROM billing_records c WHERE c.id = ")
+                .push_bind(before)
+                .push(" AND c.user_id = ")
+                .push_bind(user_id)
+                .push(")");
+        }
+        (None, Some(_)) => {
+            return Err(AppError::bad_request().with_param("before"));
+        }
+        (None, None) => {}
+    }
+    Ok(())
+}
+
 pub async fn list(
     State(state): State<CoreState>,
     headers: HeaderMap,
@@ -103,17 +137,7 @@ pub async fn list(
             'is_stream', b.is_stream, 'created_at', b.created_at
         )";
     let mut query = filtered(select, &q, window.as_ref(), key.user_id, key.key_id)?;
-    if let Some(before) = q.before {
-        // Keyset on (created_at, id) so the page walks idx_br_user_time instead of sorting
-        // every matching row by id. The cursor row is resolved under the same owner; an
-        // unknown cursor yields an empty page rather than restarting from the top.
-        query
-            .push(" AND (b.created_at, b.id) < (SELECT c.created_at, c.id FROM billing_records c WHERE c.id = ")
-            .push_bind(before)
-            .push(" AND c.user_id = ")
-            .push_bind(key.user_id)
-            .push(")");
-    }
+    push_keyset_cursor(&mut query, q.before, q.before_ts, key.user_id)?;
     let limit = q.limit.clamp(1, 200);
     // Fetch one extra row so exactly-full final pages do not advertise another page.
     query
@@ -138,10 +162,19 @@ pub async fn list(
     } else {
         None
     };
+    let next_before_ts = if has_more {
+        data.last()
+            .and_then(|r| r["created_at"].as_str())
+            .map(str::to_owned)
+    } else {
+        None
+    };
     Ok(Json(json!({
         "scope": if q.scope.as_deref() == Some("user") || key.key_id == 0 { "user" } else { "key" },
         "window": window.map(|w| json!({ "start_date": w.start, "end_date": w.end, "timezone": w.timezone })),
-        "data": data, "next_before": next_before,
+        "data": data,
+        "next_before": next_before,
+        "next_before_ts": next_before_ts,
     })))
 }
 
@@ -298,6 +331,7 @@ pub async fn series(
     let filter = LogsQuery {
         limit: 0,
         before: None,
+        before_ts: None,
         scope: q.scope.clone(),
         model: None,
         errors_only: None,
@@ -365,4 +399,38 @@ pub async fn series(
         "total": { "requests": total[0], "errors": total[1], "tokens": total[2], "amount_micro": total[3] },
         "data": data,
     })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::TimeZone;
+
+    #[test]
+    fn keyset_cursor_uses_direct_tuple_when_timestamp_present_and_rejects_half_cursor() {
+        let ts = chrono::Utc.with_ymd_and_hms(2026, 12, 7, 12, 0, 0).unwrap();
+
+        let mut direct = QueryBuilder::<Postgres>::new("SELECT 1 FROM billing_records b WHERE 1=1");
+        push_keyset_cursor(&mut direct, Some(42), Some(ts), 7).unwrap();
+        let direct_sql = direct.sql();
+        let sql = direct_sql.as_str();
+        assert!(sql.contains("(b.created_at, b.id) < ($1, $2)"));
+        assert!(!sql.contains("SELECT c.created_at"));
+
+        let mut legacy = QueryBuilder::<Postgres>::new("SELECT 1 FROM billing_records b WHERE 1=1");
+        push_keyset_cursor(&mut legacy, Some(42), None, 7).unwrap();
+        assert!(
+            legacy
+                .sql()
+                .as_str()
+                .contains("SELECT c.created_at, c.id FROM billing_records c")
+        );
+
+        let mut half = QueryBuilder::<Postgres>::new("SELECT 1 FROM billing_records b WHERE 1=1");
+        assert!(push_keyset_cursor(&mut half, None, Some(ts), 7).is_err());
+
+        let mut empty = QueryBuilder::<Postgres>::new("SELECT 1 FROM billing_records b WHERE 1=1");
+        push_keyset_cursor(&mut empty, None, None, 7).unwrap();
+        assert!(!empty.sql().as_str().contains("(b.created_at, b.id)"));
+    }
 }

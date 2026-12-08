@@ -31,12 +31,14 @@ pub(super) async fn overview_sources(
     state: &CoreState,
     predicate: &str,
     cached: bool,
+    historical: bool,
 ) -> Result<Vec<Value>, AppError> {
     // Calendar conversion may replace the daily table with an aliased subquery.
     // Give the outer facts their own alias so that conversion cannot add two aliases.
     let totals_sql =
         format!("SELECT {OVERVIEW_COLS} FROM (SELECT * FROM mv_user_day WHERE {predicate}) AS u");
-    let source = super::super::token_details::with_provenance("", "mv_user_day", predicate);
+    let source =
+        super::super::token_details::with_provenance("", "mv_user_day", predicate, historical);
     let sources_sql = format!("SELECT * FROM {source}");
     let (rows, sources) = tokio::try_join!(
         super::super::stats_cache::query(state, &totals_sql, &[], cached),
@@ -126,18 +128,24 @@ pub async fn overview(
 ) -> Result<Json<Value>, AppError> {
     super::super::admin::guard(&state, &headers, permissions::BILLING_READ).await?;
     let ch = ch_or_disabled(&state)?;
-    let calendar = super::super::usage_details::CalendarWindow::read(
-        ch,
-        q.days.unwrap_or(7).clamp(1, 366),
-        q.start_date.as_deref(),
-        q.end_date.as_deref(),
-    )
-    .await?;
+    let allow_cache = super::super::stats_cache::allowed(&headers);
+    let (calendar, historical) = tokio::try_join!(
+        super::super::usage_details::CalendarWindow::read(
+            ch,
+            q.days.unwrap_or(7).clamp(1, 366),
+            q.start_date.as_deref(),
+            q.end_date.as_deref(),
+        ),
+        super::super::measurement_coverage::Coverage::any_global_historical_units(
+            &state,
+            allow_cache,
+        ),
+    )?;
     let days = calendar.days();
     let range = calendar.day_filter();
 
     // 取实际昨日全天，而非自定义区间终点的前一天；仅作参考，不计算今日涨跌。
-    let cached = q.cached && super::super::stats_cache::allowed(&headers);
+    let cached = q.cached && allow_cache;
     let today_date = chrono::NaiveDate::parse_from_str(&calendar.today, "%Y-%m-%d")
         .map_err(|_| AppError::internal())?;
     let yesterday_date = (today_date - chrono::Days::new(1)).to_string();
@@ -147,9 +155,9 @@ pub async fn overview(
         "SELECT toDate(ts5) AS day, countIfMerge(cost_known) AS known, sumMerge(known_amount) AS revenue, sumMerge(known_cost) AS cost FROM mv_analysis_5min WHERE {range} OR {today_filter} OR {yesterday_filter} GROUP BY day"
     );
     let (today, yesterday, window, coverage) = tokio::try_join!(
-        overview_sources(&state, &today_filter, cached),
-        overview_sources(&state, &yesterday_filter, cached),
-        overview_sources(&state, &range, cached),
+        overview_sources(&state, &today_filter, cached, historical),
+        overview_sources(&state, &yesterday_filter, cached, historical),
+        overview_sources(&state, &range, cached, historical),
         super::super::stats_cache::query(&state, &coverage_sql, &[], cached),
     )?;
     let known_for = |start: &str, end: &str| {

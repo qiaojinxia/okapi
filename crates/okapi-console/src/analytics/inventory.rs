@@ -104,7 +104,14 @@ pub async fn entity_usage(
          FROM {table} WHERE {predicate} \
          GROUP BY k, is_today"
     );
-    let rows = ch.query_json_each_row(&sql).await?;
+    let allow_cache = super::super::stats_cache::allowed(&headers);
+    let (rows, historical) = tokio::try_join!(
+        async { ch.query_json_each_row(&sql).await.map_err(AppError::from) },
+        super::super::measurement_coverage::Coverage::any_global_historical_units(
+            &state,
+            allow_cache,
+        ),
+    )?;
 
     let mut data: BTreeMap<String, Value> = BTreeMap::new();
     for r in &rows {
@@ -133,7 +140,7 @@ pub async fn entity_usage(
             obj.insert("last_day".into(), json!(last_day));
         }
     }
-    enrich_entities(ch, &mut data, col, table, &predicate).await?;
+    enrich_entities(ch, &mut data, col, table, &predicate, historical).await?;
     Ok(Json(json!({ "days": days, "data": data })))
 }
 
@@ -143,7 +150,11 @@ pub(super) async fn enrich_entities(
     column: &str,
     table: &str,
     predicate: &str,
+    historical: bool,
 ) -> Result<(), AppError> {
+    if data.is_empty() {
+        return Ok(());
+    }
     let mut rows: Vec<Value> = data
         .iter()
         .map(|(id, value)| {
@@ -152,8 +163,12 @@ pub(super) async fn enrich_entities(
             row
         })
         .collect();
-    super::super::usage_sources::enrich(ch, column, table, predicate, &mut rows).await?;
-    super::super::output_rate::enrich_entities(ch, &mut rows, column, table, predicate).await?;
+    let (sources, rates) = tokio::try_join!(
+        super::super::usage_sources::fetch(ch, column, table, predicate, &rows, historical),
+        super::super::output_rate::fetch_entities(ch, &rows, column, table, predicate, historical),
+    )?;
+    super::super::usage_sources::apply(&mut rows, &sources)?;
+    super::super::output_rate::apply_entities(&mut rows, column, &rates);
     for mut row in rows {
         let id = row[column].as_str().unwrap_or_default().to_owned();
         if let Some(fields) = row.as_object_mut() {

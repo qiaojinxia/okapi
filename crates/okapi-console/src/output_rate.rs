@@ -44,10 +44,6 @@ pub(super) fn accumulate(total: &mut Value, row: &Value) {
     }
 }
 
-pub(super) fn prepared(keys: &str, table: &str, predicate: &str) -> String {
-    prepared_with_calibration(keys, table, predicate, true)
-}
-
 pub(super) fn prepared_with_calibration(
     keys: &str,
     table: &str,
@@ -147,19 +143,26 @@ pub(super) fn metrics(row: &Value, requests: i64) -> Map<String, Value> {
     }).as_object().cloned().unwrap_or_default()
 }
 
-pub(super) async fn enrich_entities(
+pub(super) async fn fetch_entities(
     ch: &okapi_store::ChClient,
-    rows: &mut [Value],
+    rows: &[Value],
     key: &str,
     table: &str,
     predicate: &str,
-) -> Result<(), okapi_kernel::error::AppError> {
-    let source = prepared(key, table, predicate);
-    let data = ch
-        .query_json_each_row(&format!(
-            "SELECT toString({key}) AS metric_key, * FROM {source}"
-        ))
-        .await?;
+    historical: bool,
+) -> Result<Vec<Value>, okapi_kernel::error::AppError> {
+    if rows.is_empty() {
+        return Ok(Vec::new());
+    }
+    let source = prepared_with_calibration(key, table, predicate, historical);
+    ch.query_json_each_row(&format!(
+        "SELECT toString({key}) AS metric_key, * FROM {source}"
+    ))
+    .await
+    .map_err(Into::into)
+}
+
+pub(super) fn apply_entities(rows: &mut [Value], key: &str, data: &[Value]) {
     let rates: std::collections::HashMap<_, _> = data
         .iter()
         .filter_map(|row| row["metric_key"].as_str().map(|id| (id, row)))
@@ -175,19 +178,25 @@ pub(super) async fn enrich_entities(
             object.extend(metrics(rate, requests));
         }
     }
-    Ok(())
 }
 
-pub(super) async fn enrich_model_days(
+pub(super) async fn fetch_model_days(
     ch: &okapi_store::ChClient,
-    rows: &mut [Value],
+    rows: &[Value],
     table: &str,
     predicate: &str,
-) -> Result<(), okapi_kernel::error::AppError> {
-    let source = prepared("day, model", table, predicate);
-    let data = ch
-        .query_json_each_row(&format!("SELECT * FROM {source}"))
-        .await?;
+    historical: bool,
+) -> Result<Vec<Value>, okapi_kernel::error::AppError> {
+    if rows.is_empty() {
+        return Ok(Vec::new());
+    }
+    let source = prepared_with_calibration("day, model", table, predicate, historical);
+    ch.query_json_each_row(&format!("SELECT * FROM {source}"))
+        .await
+        .map_err(Into::into)
+}
+
+pub(super) fn apply_model_days(rows: &mut [Value], data: &[Value]) {
     let key = |row: &Value| {
         (
             row["day"].as_str().unwrap_or_default().to_owned(),
@@ -203,7 +212,6 @@ pub(super) async fn enrich_model_days(
             object.extend(metrics(rate, requests));
         }
     }
-    Ok(())
 }
 
 pub(super) struct QualityRates {
@@ -216,6 +224,7 @@ pub(super) async fn fetch_quality(
     rows: &[Value],
     scope: super::ttft::Scope,
     since: i64,
+    historical: bool,
 ) -> Result<QualityRates, okapi_kernel::error::AppError> {
     use super::ttft::Scope;
     let (key, row_key, table, predicate, kind) = match scope {
@@ -266,10 +275,11 @@ pub(super) async fn fetch_quality(
         .zip(&values)
         .map(|(name, value)| (name.as_str(), value.as_str()))
         .collect();
-    let source = prepared(
+    let source = prepared_with_calibration(
         key,
         table,
         &format!("{predicate} AND {key} IN ({bindings})"),
+        historical,
     );
     let data = ch
         .query_with_params(
@@ -305,8 +315,9 @@ pub(super) async fn enrich_quality(
     rows: &mut [Value],
     scope: super::ttft::Scope,
     since: i64,
+    historical: bool,
 ) -> Result<(), okapi_kernel::error::AppError> {
-    let fetched = fetch_quality(ch, rows, scope, since).await?;
+    let fetched = fetch_quality(ch, rows, scope, since, historical).await?;
     apply_quality(rows, &fetched);
     Ok(())
 }
@@ -338,5 +349,17 @@ mod tests {
         assert_eq!(metrics(&row, 2)["tokens_per_1k_sec"], 100_000_000);
         row["output_rate_samples"] = json!(2);
         assert!(metrics(&row, 2)["observed_output_tps_milli"].is_null());
+    }
+
+    #[test]
+    fn non_historical_output_rate_omits_legacy_final_and_expected_joins() {
+        let fast = prepared_with_calibration("day, model", "mv_analysis_5min", "day = today()", false);
+        assert!(!fast.contains("legacy_speech_units_v1"));
+        assert!(!fast.contains("LEFT JOIN"));
+        assert!(fast.contains("mv_analysis_5min"));
+
+        let slow = prepared_with_calibration("day, model", "mv_analysis_5min", "day = today()", true);
+        assert!(slow.contains("legacy_speech_units_v1 FINAL"));
+        assert!(slow.contains("LEFT JOIN"));
     }
 }

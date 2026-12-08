@@ -258,6 +258,7 @@ pub(super) async fn fetch(
     table: &str,
     predicate: &str,
     data: &[Value],
+    historical: bool,
 ) -> Result<FetchedSources, AppError> {
     if data.is_empty() {
         return Ok(FetchedSources {
@@ -290,7 +291,7 @@ pub(super) async fn fetch(
         filters.push(format!("{column} IN ({})", bindings.join(",")));
     }
     let predicate = format!("{predicate} AND {}", filters.join(" AND "));
-    let sql = super::token_details::with_provenance(columns, table, &predicate);
+    let sql = super::token_details::with_provenance(columns, table, &predicate, historical);
     let params: Vec<_> = params
         .iter()
         .map(|(name, value)| (name.as_str(), value.as_str()))
@@ -339,14 +340,16 @@ pub(super) fn apply(data: &mut [Value], fetched: &FetchedSources) -> Result<(), 
     Ok(())
 }
 
+#[allow(dead_code)]
 pub(super) async fn enrich(
     ch: &ChClient,
     columns: &str,
     table: &str,
     predicate: &str,
     data: &mut [Value],
+    historical: bool,
 ) -> Result<(), AppError> {
-    let fetched = fetch(ch, columns, table, predicate, data).await?;
+    let fetched = fetch(ch, columns, table, predicate, data, historical).await?;
     apply(data, &fetched)
 }
 

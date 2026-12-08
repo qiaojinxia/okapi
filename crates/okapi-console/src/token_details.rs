@@ -59,10 +59,6 @@ pub(super) fn merged_sql(fields: &[&str]) -> String {
         .join(", ")
 }
 
-pub(super) fn source(keys: &str, table: &str, predicate: &str) -> String {
-    prepared(keys, table, predicate, true)
-}
-
 /// Keys, table and predicate are validated/internal SQL; user strings stay bound.
 /// Single-table read from unified `mv_analysis_5min` (no 3-way MV join).
 pub(super) fn prepared(keys: &str, table: &str, predicate: &str, historical: bool) -> String {
@@ -140,7 +136,14 @@ fn calibrate_units(
 }
 
 /// Combine provenance, token details, TTL and input units in one single-MV scan.
-pub(super) fn with_provenance(keys: &str, table: &str, predicate: &str) -> String {
+/// When `historical` is false (no rows in `legacy_speech_units_v1`), skips both the
+/// `FINAL` calibration join and the extra expected-count MV join.
+pub(super) fn with_provenance(
+    keys: &str,
+    table: &str,
+    predicate: &str,
+    historical: bool,
+) -> String {
     let keys = if keys.is_empty() {
         "source_scope"
     } else {
@@ -157,6 +160,12 @@ pub(super) fn with_provenance(keys: &str, table: &str, predicate: &str) -> Strin
          SELECT {keys}, {all_merged} FROM mv_analysis_5min WHERE {predicate}"
     );
     let base = super::measurement_coverage::aggregate_source(keys, &aggregate);
+    if !historical {
+        return format!(
+            "(SELECT u.*, toInt64(0) AS legacy_characters, toInt64(0) AS legacy_character_n FROM {} u)",
+            super::analysis_source::as_view(&base),
+        );
+    }
     calibrate_units(
         keys,
         table,
@@ -193,27 +202,28 @@ pub(super) fn accumulate(total: &mut Value, row: &Value) {
     }
 }
 
-pub(super) async fn enrich_trend(
+pub(super) async fn fetch_trend(
     ch: &ChClient,
     bucket_expression: &str,
     predicate: &str,
-    rows: &mut [Value],
-) -> Result<(), AppError> {
-    if rows.is_empty() {
-        return Ok(());
-    }
-    let source = source("hour, model", "mv_model_hour", predicate);
+    historical: bool,
+) -> Result<HashMap<(String, String), Value>, AppError> {
+    let source = prepared("hour, model", "mv_model_hour", predicate, historical);
     let sums = sum_sql();
     let sql = format!(
         "SELECT {bucket_expression} AS bucket, model, {sums} FROM {source} GROUP BY bucket, model"
     );
     let key = |row: &Value| (row["bucket"].to_string(), row["model"].to_string());
-    let measured: HashMap<_, _> = ch
+    Ok(ch
         .query_json_each_row(&sql)
         .await?
         .into_iter()
         .map(|row| (key(&row), row))
-        .collect();
+        .collect())
+}
+
+pub(super) fn apply_trend(rows: &mut [Value], measured: &HashMap<(String, String), Value>) {
+    let key = |row: &Value| (row["bucket"].to_string(), row["model"].to_string());
     for row in rows {
         if let Some(details) = measured.get(&key(row)) {
             for field in FIELDS.into_iter().chain(super::input_units::FIELDS) {
@@ -221,5 +231,28 @@ pub(super) async fn enrich_trend(
             }
         }
     }
-    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn non_historical_sources_omit_legacy_final_and_expected_joins() {
+        let fast_prepared = prepared("hour, model", "mv_model_hour", "hour >= now() - INTERVAL 7 DAY", false);
+        assert!(!fast_prepared.contains("legacy_speech_units_v1"));
+        assert!(!fast_prepared.contains("LEFT JOIN"));
+        assert!(fast_prepared.contains("toInt64(0) AS legacy_characters"));
+        assert!(fast_prepared.contains("toInt64(0) AS legacy_character_n"));
+
+        let fast_prov = with_provenance("", "mv_user_day", "day = today()", false);
+        assert!(!fast_prov.contains("legacy_speech_units_v1"));
+        assert!(!fast_prov.contains("LEFT JOIN"));
+        assert!(fast_prov.contains("source_prompt_total"));
+        assert!(fast_prov.contains("toInt64(0) AS legacy_characters"));
+
+        let calibrated = with_provenance("", "mv_user_day", "day = today()", true);
+        assert!(calibrated.contains("legacy_speech_units_v1 FINAL"));
+        assert!(calibrated.contains("LEFT JOIN"));
+    }
 }

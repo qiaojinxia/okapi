@@ -7,14 +7,18 @@
 use arc_swap::ArcSwapOption;
 use chrono::Utc;
 use okapi_store::ChannelCandidate;
+use okapi_store::channels::ResolvedModel;
 use okapi_store::error::StoreError;
-use okapi_store::routing_snapshot::{RoutingSnapshot, load_routing_snapshot};
+use okapi_store::routing_snapshot::{
+    ModelCatalogSnapshot, RoutingSnapshot, load_model_catalog_snapshot, load_routing_snapshot,
+};
 use sqlx::PgPool;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 const DEFAULT_SNAPSHOT_TTL: Duration = Duration::from_secs(5);
+const DEFAULT_MODEL_CATALOG_TTL: Duration = Duration::from_secs(60);
 
 pub struct RoutingSnapshotHandle {
     snapshot: ArcSwapOption<RoutingSnapshot>,
@@ -118,7 +122,20 @@ impl RoutingSnapshotHandle {
         Ok(snap)
     }
 
+    /// 非阻塞后台预热（启动或失效广播后调用）：若快照缺失、已标脏或超期则后台单飞重载，
+    /// 让首个到达的数据面请求直接命中无锁内存快照。
+    pub fn warm_background(self: &Arc<Self>, pg: PgPool, master_key: Option<String>) {
+        if !self.is_dirty() && self.current().is_some_and(|snap| snap.age() < self.ttl) {
+            return;
+        }
+        self.spawn_refresh(pg, master_key, false);
+    }
+
     fn spawn_swr_refresh(self: &Arc<Self>, pg: PgPool, master_key: Option<String>) {
+        self.spawn_refresh(pg, master_key, true);
+    }
+
+    fn spawn_refresh(self: &Arc<Self>, pg: PgPool, master_key: Option<String>, force: bool) {
         if self
             .swr_inflight
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
@@ -133,10 +150,129 @@ impl RoutingSnapshotHandle {
         let this = Arc::clone(self);
         handle.spawn(async move {
             let result = this
-                .refresh_singleflight(&pg, master_key.as_deref(), true)
+                .refresh_singleflight(&pg, master_key.as_deref(), force)
                 .await;
             if let Err(error) = result {
-                tracing::debug!(%error, "routing snapshot background SWR refresh failed");
+                tracing::debug!(%error, "routing snapshot background refresh failed");
+            }
+            this.swr_inflight.store(false, Ordering::Release);
+        });
+    }
+}
+
+/// 活跃模型目录与别名的无锁原子快照句柄（Wave 2）：
+/// - 采用与 [`RoutingSnapshotHandle`] 相同的 `(desired_gen, applied_gen)` 单调代际栅栏与单飞刷新；
+/// - `CacheInvalidation::Models` 失效瞬间将数百个并发模型的 PG 击穿折叠为 **1 次轻量目录重载**。
+pub struct ModelCatalogHandle {
+    snapshot: ArcSwapOption<ModelCatalogSnapshot>,
+    desired_gen: AtomicU64,
+    applied_gen: AtomicU64,
+    swr_inflight: AtomicBool,
+    refresh_lock: tokio::sync::Mutex<()>,
+    ttl: Duration,
+}
+
+impl Default for ModelCatalogHandle {
+    fn default() -> Self {
+        Self::with_ttl(DEFAULT_MODEL_CATALOG_TTL)
+    }
+}
+
+impl ModelCatalogHandle {
+    #[must_use]
+    pub fn with_ttl(ttl: Duration) -> Self {
+        Self {
+            snapshot: ArcSwapOption::empty(),
+            desired_gen: AtomicU64::new(0),
+            applied_gen: AtomicU64::new(0),
+            swr_inflight: AtomicBool::new(false),
+            refresh_lock: tokio::sync::Mutex::new(()),
+            ttl,
+        }
+    }
+
+    pub fn mark_dirty(&self) {
+        self.desired_gen.fetch_add(1, Ordering::Release);
+    }
+
+    #[must_use]
+    pub fn is_dirty(&self) -> bool {
+        self.applied_gen.load(Ordering::Acquire) < self.desired_gen.load(Ordering::Acquire)
+    }
+
+    #[must_use]
+    pub fn current(&self) -> Option<Arc<ModelCatalogSnapshot>> {
+        self.snapshot.load_full()
+    }
+
+    pub fn store(&self, snapshot: Arc<ModelCatalogSnapshot>) {
+        let target = self.desired_gen.load(Ordering::Acquire);
+        self.snapshot.store(Some(snapshot));
+        self.applied_gen.fetch_max(target, Ordering::Release);
+    }
+
+    pub async fn resolve(
+        self: &Arc<Self>,
+        pg: &PgPool,
+        requested: &str,
+    ) -> Result<Option<ResolvedModel>, StoreError> {
+        if !self.is_dirty()
+            && let Some(snap) = self.current()
+        {
+            if snap.age() >= self.ttl {
+                self.spawn_refresh(pg.clone(), true);
+            }
+            return Ok(snap.resolve(requested));
+        }
+        let snap = self.refresh_singleflight(pg, false).await?;
+        Ok(snap.resolve(requested))
+    }
+
+    pub fn warm_background(self: &Arc<Self>, pg: PgPool) {
+        if !self.is_dirty() && self.current().is_some_and(|snap| snap.age() < self.ttl) {
+            return;
+        }
+        self.spawn_refresh(pg, false);
+    }
+
+    async fn refresh_singleflight(
+        &self,
+        pg: &PgPool,
+        force: bool,
+    ) -> Result<Arc<ModelCatalogSnapshot>, StoreError> {
+        let _guard = self.refresh_lock.lock().await;
+        let target_gen = self.desired_gen.load(Ordering::Acquire);
+        if !force
+            && self.applied_gen.load(Ordering::Acquire) >= target_gen
+            && let Some(snap) = self.current()
+            && snap.age() < self.ttl
+        {
+            return Ok(snap);
+        }
+        let loaded = load_model_catalog_snapshot(pg).await?;
+        let snap = Arc::new(loaded);
+        self.snapshot.store(Some(Arc::clone(&snap)));
+        self.applied_gen.fetch_max(target_gen, Ordering::Release);
+        Ok(snap)
+    }
+
+    fn spawn_refresh(self: &Arc<Self>, pg: PgPool, force: bool) {
+        if self
+            .swr_inflight
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return;
+        }
+        let Ok(handle) = tokio::runtime::Handle::try_current() else {
+            self.swr_inflight.store(false, Ordering::Release);
+            return;
+        };
+        let this = Arc::clone(self);
+        handle.spawn(async move {
+            let result = this.refresh_singleflight(&pg, force).await;
+            if let Err(error) = result {
+                tracing::debug!(%error, "model catalog snapshot background refresh failed");
             }
             this.swr_inflight.store(false, Ordering::Release);
         });
@@ -239,6 +375,45 @@ mod tests {
         handle.mark_dirty();
         assert!(handle.is_dirty());
         handle.store(Arc::new(RoutingSnapshot::from_entries(Vec::new())));
+        assert!(!handle.is_dirty());
+    }
+
+    #[tokio::test]
+    async fn warm_model_catalog_resolves_lock_free_without_touching_pg() {
+        let pg = sqlx::PgPool::connect_lazy("postgres://127.0.0.1:1/never_connected").unwrap();
+        let handle = Arc::new(ModelCatalogHandle::with_ttl(Duration::from_secs(60)));
+        handle.store(Arc::new(ModelCatalogSnapshot::from_parts(
+            vec![ResolvedModel {
+                canonical: "gpt-5".to_owned(),
+                max_output: Some(16_384),
+                fallback_models: vec!["gpt-4o".to_owned()],
+            }],
+            vec![("gpt-5-*".to_owned(), "gpt-5".to_owned())],
+        )));
+
+        let direct = handle
+            .resolve(&pg, "gpt-5")
+            .await
+            .expect("must hit in-memory model catalog without PG")
+            .expect("model exists");
+        assert_eq!(direct.canonical, "gpt-5");
+        assert_eq!(direct.max_output, Some(16_384));
+
+        let aliased = handle
+            .resolve(&pg, "gpt-5-mini")
+            .await
+            .expect("wildcard alias hits in-memory catalog")
+            .expect("alias matches");
+        assert_eq!(aliased.canonical, "gpt-5");
+
+        assert!(handle.resolve(&pg, "missing").await.unwrap().is_none());
+
+        handle.mark_dirty();
+        assert!(handle.is_dirty());
+        handle.store(Arc::new(ModelCatalogSnapshot::from_parts(
+            Vec::new(),
+            Vec::new(),
+        )));
         assert!(!handle.is_dirty());
     }
 }

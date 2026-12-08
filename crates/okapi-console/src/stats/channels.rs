@@ -39,6 +39,7 @@ pub async fn channels(
     let limit = q.limit();
     let offset = q.offset();
 
+    let allow_cache = super::super::stats_cache::allowed(&headers);
     let cached = super::super::stats_cache::prefer_cached(&headers, q.cached);
     let raw_now = chrono::Utc::now().timestamp();
     // 允许缓存时把起始时间按 60s 对齐（mv_channel_5min 本身就是 5 分钟桶），保证同分钟内稳定命中 stats_query_cache
@@ -65,7 +66,13 @@ pub async fn channels(
          FROM mv_channel_5min WHERE ts5 >= fromUnixTimestamp({since}) \
          GROUP BY channel_id ORDER BY requests DESC, channel_id ASC LIMIT {limit} OFFSET {offset}"
     );
-    let rows = super::super::stats_cache::query(&state, &sql, &[], cached).await?;
+    let (rows, historical) = tokio::try_join!(
+        super::super::stats_cache::query(&state, &sql, &[], cached),
+        super::super::measurement_coverage::Coverage::any_global_historical_units(
+            &state,
+            allow_cache,
+        ),
+    )?;
     let summary = page_summary(ch, &rows, &format!(
         "SELECT uniqExact(channel_id) AS total_items FROM mv_channel_5min WHERE ts5 >= fromUnixTimestamp({since})"
     )).await?;
@@ -97,24 +104,9 @@ pub async fn channels(
         })
         .collect();
 
-    // PG 补名 + 24h 48 槽分段 + 质量分位（TTFT/延迟/吞吐三路并行）+ Token 来源四路并发拉齐，
+    // 60s 展示名缓存 + 24h 48 槽分段 + 质量分位（TTFT/延迟/吞吐三路并行）+ Token 来源四路并发拉齐，
     // 把原来的 7 次串行往返压成 1 拍并发。
-    let names_fut = async {
-        if ids.is_empty() {
-            return Ok::<_, AppError>(HashMap::<i64, (String, String)>::new());
-        }
-        let named = sqlx::query!(
-            r#"SELECT id, name, provider FROM channels WHERE id = ANY($1)"#,
-            &ids
-        )
-        .fetch_all(&state.pg)
-        .await
-        .map_err(okapi_store::StoreError::from)?;
-        Ok(named
-            .into_iter()
-            .map(|r| (r.id, (r.name, r.provider)))
-            .collect())
-    };
+    let names_fut = super::load_channel_meta(&state, &ids);
     let hourly_fut = async {
         let mut hourly_by_channel: HashMap<i64, HashMap<i64, (i64, i64)>> = HashMap::new();
         if let Some(start_slot) = hourly_start
@@ -154,13 +146,20 @@ pub async fn channels(
     let (meta, hourly_by_channel, quality, sources) = tokio::try_join!(
         names_fut,
         hourly_fut,
-        super::super::ttft::fetch_all(ch, &data, super::super::ttft::Scope::Channel, since),
+        super::super::ttft::fetch_all(
+            ch,
+            &data,
+            super::super::ttft::Scope::Channel,
+            since,
+            historical,
+        ),
         super::super::usage_sources::fetch(
             ch,
             "channel_id",
             "mv_channel_5min",
             &sources_predicate,
             &data,
+            historical,
         ),
     )?;
 
@@ -263,6 +262,7 @@ pub async fn channel_timeline(
 
     // 别名不与 MV 原始列同名（ts5 → bucket、errors → errs），GROUP/ORDER 用原始列
     let since = chrono::Utc::now().timestamp() - i64::from(hours) * 3_600;
+    let allow_cache = super::super::stats_cache::allowed(&headers);
     let sql = format!(
         "SELECT toString(ts5) AS bucket, \
                 countMerge(requests) AS reqs, \
@@ -273,7 +273,13 @@ pub async fn channel_timeline(
          WHERE channel_id = {id} AND ts5 >= fromUnixTimestamp({since}) \
          GROUP BY ts5 ORDER BY ts5"
     );
-    let rows = ch.query_json_each_row(&sql).await.map_err(AppError::from)?;
+    let (rows, historical) = tokio::try_join!(
+        async { ch.query_json_each_row(&sql).await.map_err(AppError::from) },
+        super::super::measurement_coverage::Coverage::any_global_historical_units(
+            &state,
+            allow_cache,
+        ),
+    )?;
 
     let mut total_reqs = 0_i64;
     let mut total_errs = 0_i64;
@@ -293,21 +299,26 @@ pub async fn channel_timeline(
             })
         })
         .collect();
-    super::super::ttft::enrich(
-        ch,
-        &mut data,
-        super::super::ttft::Scope::Timeline(id),
-        since,
-    )
-    .await?;
-    super::super::usage_sources::enrich(
-        ch,
-        "ts5",
-        "mv_channel_5min",
-        &format!("channel_id = {id} AND ts5 >= fromUnixTimestamp({since})"),
-        &mut data,
-    )
-    .await?;
+    let predicate = format!("channel_id = {id} AND ts5 >= fromUnixTimestamp({since})");
+    let (quality, sources) = tokio::try_join!(
+        super::super::ttft::fetch_all(
+            ch,
+            &data,
+            super::super::ttft::Scope::Timeline(id),
+            since,
+            historical,
+        ),
+        super::super::usage_sources::fetch(
+            ch,
+            "ts5",
+            "mv_channel_5min",
+            &predicate,
+            &data,
+            historical,
+        ),
+    )?;
+    super::super::ttft::apply_all(&mut data, &quality);
+    super::super::usage_sources::apply(&mut data, &sources)?;
 
     Ok(Json(json!({
         "channel_id": id,

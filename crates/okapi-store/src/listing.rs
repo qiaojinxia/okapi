@@ -342,11 +342,15 @@ pub async fn pool_detail(pool: &PgPool, pool_code: &str) -> Result<Option<PoolDe
         SELECT c.id AS channel_id, c.name, c.provider, c.status, c.priority, c.models,
                pc.priority_override, pc.weight_override,
                pc.role, pc.enabled, pc.tags, pc.model_filter,
-               (SELECT COUNT(*) FROM channel_keys k
-                 WHERE k.channel_id = c.id AND k.status = 1
-                   AND (k.cooldown_until IS NULL OR k.cooldown_until < now())) AS active_keys
+               COALESCE(ak.active_keys, 0)::bigint AS active_keys
         FROM pool_channels pc
         JOIN channels c ON c.id = pc.channel_id
+        LEFT JOIN (
+            SELECT channel_id, COUNT(*)::bigint AS active_keys
+            FROM channel_keys
+            WHERE status = 1 AND (cooldown_until IS NULL OR cooldown_until < now())
+            GROUP BY channel_id
+        ) ak ON ak.channel_id = c.id
         WHERE pc.pool_code = $1 AND c.deleted_at IS NULL
         ORDER BY COALESCE(pc.priority_override, c.priority) DESC, c.id
         ",

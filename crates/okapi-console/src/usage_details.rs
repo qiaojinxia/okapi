@@ -144,11 +144,13 @@ async fn source_rows(
     ch: &ChClient,
     owner: &str,
     range: &str,
+    historical: bool,
 ) -> Result<HashMap<(String, String), Value>, AppError> {
     let source_sql = super::token_details::with_provenance(
         "day, model",
         "mv_key_model_day",
         &format!("{owner} AND {range}"),
+        historical,
     );
     let sources = ch
         .query_json_each_row(&format!("SELECT * FROM {source_sql}"))
@@ -157,6 +159,47 @@ async fn source_rows(
 }
 
 type ModelDayRows = HashMap<(String, String), Value>;
+
+pub(super) enum FetchedDetails {
+    /// 无历史语音字符校准：单次扫描 `mv_analysis_5min` 同时拉齐 provenance / token_details /
+    /// input_units / perf / cache / output_rate（把原先 3 次查询 + 4 次 JOIN 压成 1 次扫描）。
+    Unified(ModelDayRows),
+    /// 含历史语音字符校准：保留旧的三路查询 + `legacy_speech_units_v1 FINAL` 校准路径。
+    Split {
+        sources: ModelDayRows,
+        perf: ModelDayRows,
+        rates: ModelDayRows,
+    },
+}
+
+fn unified_details_sql(owner: &str, range: &str) -> String {
+    let predicate = format!("{owner} AND {range}");
+    format!(
+        "WITH toStartOfHour(ts5) AS hour, toDate(ts5) AS day \
+         SELECT day, model, \
+                toInt64(countMerge(requests)) AS latency_observed, \
+                toInt64(sumIfMerge(latency_sum)) AS latency_sum, \
+                toInt64(countIfMerge(latency_samples)) AS latency_samples, \
+                toInt64(sumIfMerge(latency_output)) AS latency_output, \
+                toInt64(countMerge(requests)) AS ttft_observed, \
+                toInt64(sumIfMerge(ttft_sum)) AS ttft_sum, \
+                toInt64(countIfMerge(ttft_samples)) AS ttft_samples, \
+                {}, \
+                toInt64(countMerge(requests)) AS cache_expected, \
+                {}, \
+                {}, \
+                {}, \
+                {}, \
+                toInt64(0) AS legacy_characters, \
+                toInt64(0) AS legacy_character_n \
+         FROM mv_analysis_5min WHERE {predicate} GROUP BY day, model",
+        super::cache_usage::MERGED,
+        super::usage_sources::merged_sql(),
+        super::token_details::merged_sql(&super::token_details::FIELDS),
+        super::input_units::MERGED,
+        super::output_rate::MERGED,
+    )
+}
 
 fn cache_write_metrics(
     writes: i64,
@@ -210,6 +253,7 @@ async fn metrics_rows(
     ch: &ChClient,
     owner: &str,
     range: &str,
+    historical: bool,
 ) -> Result<(ModelDayRows, ModelDayRows), AppError> {
     let predicate = format!("{owner} AND {range}");
     let combined_sql = format!(
@@ -229,7 +273,12 @@ async fn metrics_rows(
     );
     let rate_sql = format!(
         "SELECT * FROM {}",
-        super::output_rate::prepared("day, model", "mv_analysis_5min", &predicate)
+        super::output_rate::prepared_with_calibration(
+            "day, model",
+            "mv_analysis_5min",
+            &predicate,
+            historical,
+        )
     );
     let (combined, rate) = tokio::try_join!(
         ch.query_json_each_row(&combined_sql),
@@ -245,24 +294,54 @@ async fn metrics_rows(
 }
 
 /// owner/range 只来自认证整数与校验后的日期，不接受用户 SQL。
-pub async fn enrich(
+pub(super) async fn fetch_enrich(
     ch: &ChClient,
     owner: &str,
     range: &str,
-    data: &mut [Value],
-) -> Result<Value, AppError> {
+    historical: bool,
+) -> Result<FetchedDetails, AppError> {
+    if !historical {
+        let rows = ch
+            .query_json_each_row(&unified_details_sql(owner, range))
+            .await?;
+        return Ok(FetchedDetails::Unified(
+            rows.into_iter().map(|row| (row_key(&row), row)).collect(),
+        ));
+    }
     let (sources, (perf, rates)) = tokio::try_join!(
-        source_rows(ch, owner, range),
-        metrics_rows(ch, owner, range),
+        source_rows(ch, owner, range, true),
+        metrics_rows(ch, owner, range, true),
     )?;
+    Ok(FetchedDetails::Split {
+        sources,
+        perf,
+        rates,
+    })
+}
+
+#[allow(clippy::too_many_lines)]
+pub(super) fn apply_enrich(data: &mut [Value], fetched: &FetchedDetails) -> Result<Value, AppError> {
     let mut source_totals = json!({});
     let mut counts = [0_i64; 14]; // requests, known writes, writes, perf samples, latency, ttft, ttft samples, output, known reads, prompt, cached, ttft observed, latency observed
+    let empty = json!({});
     for row in data {
         let key = row_key(row);
-        let empty = json!({});
-        let provenance = sources.get(&key).unwrap_or(&empty);
+        let (provenance, perf, rate) = match fetched {
+            FetchedDetails::Unified(rows) => {
+                let hit = rows.get(&key);
+                (hit.unwrap_or(&empty), hit, hit.unwrap_or(&empty))
+            }
+            FetchedDetails::Split {
+                sources,
+                perf,
+                rates,
+            } => (
+                sources.get(&key).unwrap_or(&empty),
+                perf.get(&key),
+                rates.get(&key).unwrap_or(&empty),
+            ),
+        };
         super::input_units::correct_totals(row, provenance)?;
-        let perf = perf.get(&key);
         let requests = ch_i64(row, "requests");
         let known = perf.map_or(0, |r| ch_i64(r, "cache_write_n"));
         let read_known = perf.map_or(0, |r| ch_i64(r, "cache_read_n"));
@@ -283,7 +362,6 @@ pub async fn enrich(
             row[name] = value;
         }
         row["cache_read_known_requests"] = json!(read_known);
-        let rate = rates.get(&key).unwrap_or(&empty);
         super::output_rate::accumulate(&mut source_totals, rate);
         super::usage_sources::accumulate(&mut source_totals, provenance);
         super::token_details::accumulate(&mut source_totals, provenance);
@@ -333,6 +411,22 @@ pub async fn enrich(
         }
     }
     Ok(total_metrics(counts, &source_totals))
+}
+
+#[allow(dead_code)]
+/// owner/range 只来自认证整数与校验后的日期，不接受用户 SQL。
+pub async fn enrich(
+    ch: &ChClient,
+    owner: &str,
+    range: &str,
+    data: &mut [Value],
+    historical: bool,
+) -> Result<Value, AppError> {
+    if data.is_empty() {
+        return Ok(total_metrics([0; 14], &json!({})));
+    }
+    let fetched = fetch_enrich(ch, owner, range, historical).await?;
+    apply_enrich(data, &fetched)
 }
 
 fn total_metrics(counts: [i64; 14], source_totals: &Value) -> Value {
@@ -498,5 +592,37 @@ mod tests {
         assert!(near_midnight("2026-12-05 23:59:45"));
         assert!(near_midnight("2026-12-05 23:59:59"));
         assert!(!near_midnight("2026-12-06 00:00:00"));
+    }
+
+    #[test]
+    fn unified_details_sql_has_single_mv_scan_and_no_duplicate_aliases() {
+        let sql = unified_details_sql("user_id = 7", "day >= toDate('2026-12-01')");
+        assert!(!sql.contains("legacy_speech_units_v1"));
+        assert!(!sql.contains("JOIN"));
+        assert_eq!(sql.matches("FROM mv_analysis_5min").count(), 1);
+        let select_body = sql
+            .split("SELECT ")
+            .nth(1)
+            .and_then(|s| s.split(" FROM ").next())
+            .expect("SELECT body");
+        let mut seen = std::collections::HashSet::new();
+        for part in select_body.split(',') {
+            let alias = part
+                .split(" AS ")
+                .nth(1)
+                .map_or_else(|| part.trim(), str::trim);
+            assert!(
+                seen.insert(alias.to_owned()),
+                "duplicate alias `{alias}` in unified_details_sql"
+            );
+        }
+        assert!(seen.contains("source_prompt_total"));
+        assert!(seen.contains("detail_observed"));
+        assert!(seen.contains("unit_observed"));
+        assert!(seen.contains("output_rate_observed"));
+        assert!(seen.contains("cache_writes"));
+        assert!(seen.contains("latency_sum"));
+        assert!(seen.contains("ttft_sum"));
+        assert!(seen.contains("legacy_characters"));
     }
 }

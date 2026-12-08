@@ -4,8 +4,8 @@
 //! （< 20 µs、零 SQL、零缓存失效风暴），且在内存中实时评估 `cooldown_until < now`。
 
 use crate::channels::{
-    ChannelCandidate, DEFAULT_POOL, extra_headers_from, responses_native_for, retry_knobs,
-    rotation_members,
+    ChannelCandidate, DEFAULT_POOL, ResolvedModel, extra_headers_from, responses_native_for,
+    retry_knobs, rotation_members,
 };
 use crate::egress::Resolved;
 use crate::error::StoreError;
@@ -420,6 +420,138 @@ pub async fn load_routing_snapshot(
     Ok(RoutingSnapshot::from_entries(items))
 }
 
+/// 全量活跃模型目录与别名规则的内存快照（Wave 2）：
+/// 消除 `CacheInvalidation::Models` 失效瞬间百级模型并发穿透与未知模型请求导致的 PG `model_aliases LIKE` 全扫。
+#[derive(Debug)]
+pub struct ModelCatalogSnapshot {
+    models: HashMap<String, ResolvedModel>,
+    /// 全部启用别名的精确映射（`pattern -> target_model`），优先级高于通配。
+    exact_aliases: HashMap<String, String>,
+    /// 含 `*` 通配符的启用别名，已按 PG 侧 `priority DESC, pattern ASC` 排好序。
+    wildcard_aliases: Vec<(String, String)>,
+    built_at: Instant,
+}
+
+/// 零分配 O(N+M) 星号通配匹配：仅 `*` 匹配任意 0+ 字符，其余字符（含 `%`/`_`/`\`）按字面匹配；
+/// 因 UTF-8 自同步性质且 `*`（0x2A）永不出现在多字节序列内部，按字节双指针与按字符完全等价。
+fn wildcard_match(pattern: &str, text: &str) -> bool {
+    let p = pattern.as_bytes();
+    let t = text.as_bytes();
+    let (mut pat_idx, mut txt_idx) = (0, 0);
+    let mut star_pat: Option<usize> = None;
+    let mut star_txt = 0;
+
+    while txt_idx < t.len() {
+        if pat_idx < p.len() && p[pat_idx] == b'*' {
+            star_pat = Some(pat_idx);
+            pat_idx += 1;
+            star_txt = txt_idx;
+        } else if pat_idx < p.len() && p[pat_idx] == t[txt_idx] {
+            pat_idx += 1;
+            txt_idx += 1;
+        } else if let Some(sp) = star_pat {
+            pat_idx = sp + 1;
+            star_txt += 1;
+            txt_idx = star_txt;
+        } else {
+            return false;
+        }
+    }
+    while pat_idx < p.len() && p[pat_idx] == b'*' {
+        pat_idx += 1;
+    }
+    pat_idx == p.len()
+}
+
+impl ModelCatalogSnapshot {
+    /// 从已按 `priority DESC, pattern ASC` 排序的启用别名与活跃模型列表构建内存索引。
+    #[must_use]
+    pub fn from_parts(models: Vec<ResolvedModel>, aliases: Vec<(String, String)>) -> Self {
+        let mut model_map = HashMap::with_capacity(models.len());
+        for m in models {
+            model_map.insert(m.canonical.clone(), m);
+        }
+        let mut exact_aliases = HashMap::with_capacity(aliases.len());
+        let mut wildcard_aliases = Vec::new();
+        for (pattern, target) in aliases {
+            exact_aliases
+                .entry(pattern.clone())
+                .or_insert_with(|| target.clone());
+            if pattern.contains('*') {
+                wildcard_aliases.push((pattern, target));
+            }
+        }
+        Self {
+            models: model_map,
+            exact_aliases,
+            wildcard_aliases,
+            built_at: Instant::now(),
+        }
+    }
+
+    #[must_use]
+    pub fn age(&self) -> Duration {
+        self.built_at.elapsed()
+    }
+
+    #[must_use]
+    pub fn model_count(&self) -> usize {
+        self.models.len()
+    }
+
+    /// 与 [`crate::channels::resolve_model`] SQL 严格同语义：
+    /// 1. 活跃模型真名直命中优先（O(1)）；
+    /// 2. 否则按别名优先级（精确 > 通配，同级 `priority DESC, pattern ASC`）选出唯一最高优别名；
+    ///    若该别名指向未启用/不存在模型，直接返回 `None`（与 PG `LIMIT 1` 子查询一致，不越级降落到低优通配）。
+    #[must_use]
+    pub fn resolve(&self, requested: &str) -> Option<ResolvedModel> {
+        if let Some(direct) = self.models.get(requested) {
+            return Some(direct.clone());
+        }
+        if let Some(target) = self.exact_aliases.get(requested) {
+            return self.models.get(target).cloned();
+        }
+        for (pattern, target) in &self.wildcard_aliases {
+            if wildcard_match(pattern, requested) {
+                return self.models.get(target).cloned();
+            }
+        }
+        None
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct ActiveModelDb {
+    canonical: String,
+    max_output: Option<i32>,
+    fallback_models: serde_json::Value,
+}
+
+/// 并行拉取全部启用模型与启用别名，构建无锁内存目录快照（通常 < 1 ms）。
+pub async fn load_model_catalog_snapshot(pool: &PgPool) -> Result<ModelCatalogSnapshot, StoreError> {
+    let (model_rows, aliases) = tokio::try_join!(
+        sqlx::query_as::<_, ActiveModelDb>(
+            "SELECT model_name AS canonical, max_output, fallback_models \
+             FROM models WHERE status = 1",
+        )
+        .fetch_all(pool),
+        sqlx::query_as::<_, (String, String)>(
+            "SELECT pattern, target_model FROM model_aliases \
+             WHERE enabled ORDER BY priority DESC, pattern ASC",
+        )
+        .fetch_all(pool),
+    )?;
+    let models = model_rows
+        .into_iter()
+        .map(|r| ResolvedModel {
+            canonical: r.canonical,
+            max_output: r.max_output,
+            fallback_models: serde_json::from_value(r.fallback_models).unwrap_or_default(),
+        })
+        .collect();
+    Ok(ModelCatalogSnapshot::from_parts(models, aliases))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -550,5 +682,53 @@ mod tests {
         let got = snap.candidates_for_model("gpt-5", &[], Utc::now());
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].channel_key_id, 1);
+    }
+
+    #[test]
+    fn model_catalog_matches_pg_precedence_and_literal_like_escapes() {
+        let model = |name: &str, max_output: Option<i32>| ResolvedModel {
+            canonical: name.to_owned(),
+            max_output,
+            fallback_models: Vec::new(),
+        };
+        let catalog = ModelCatalogSnapshot::from_parts(
+            vec![
+                model("gpt-5", Some(16_384)),
+                model("claude-4", Some(8_192)),
+                model("gpt-underscore", Some(4_096)),
+            ],
+            vec![
+                // 已按 priority DESC, pattern ASC 排好序
+                ("gpt-5".to_owned(), "claude-4".to_owned()),
+                ("dead-exact".to_owned(), "inactive-target".to_owned()),
+                ("dead-*".to_owned(), "gpt-5".to_owned()),
+                ("gpt_4*".to_owned(), "gpt-underscore".to_owned()),
+                ("claude-*".to_owned(), "claude-4".to_owned()),
+                ("a**b*c".to_owned(), "gpt-5".to_owned()),
+            ],
+        );
+
+        // 1. 活跃模型真名直命中优先于同名精确别名
+        assert_eq!(catalog.resolve("gpt-5").unwrap().canonical, "gpt-5");
+        assert_eq!(catalog.resolve("gpt-5").unwrap().max_output, Some(16_384));
+
+        // 2. 精确别名即使指向停用模型也阻断低优通配（对齐 PG LIMIT 1 子查询）
+        assert!(catalog.resolve("dead-exact").is_none());
+        assert_eq!(catalog.resolve("dead-other").unwrap().canonical, "gpt-5");
+
+        // 3. `_` / `%` / `\` 按字面匹配，仅 `*` 作通配符
+        assert_eq!(
+            catalog.resolve("gpt_4o").unwrap().canonical,
+            "gpt-underscore"
+        );
+        assert!(catalog.resolve("gpt-4o").is_none());
+
+        // 4. 正常通配与多星号/UTF-8 匹配
+        assert_eq!(
+            catalog.resolve("claude-sonnet-4").unwrap().canonical,
+            "claude-4"
+        );
+        assert_eq!(catalog.resolve("a中b文c").unwrap().canonical, "gpt-5");
+        assert!(catalog.resolve("unknown-model").is_none());
     }
 }

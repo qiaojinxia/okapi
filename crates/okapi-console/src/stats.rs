@@ -11,9 +11,11 @@
 
 use crate::ch_access::{ch_i64, ch_or_disabled};
 use okapi_kernel::error::AppError;
+use okapi_kernel::state::CoreState;
 use okapi_store::ChClient;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::collections::{HashMap, HashSet};
 
 mod channels;
 mod finance;
@@ -112,4 +114,43 @@ fn apply_cost_coverage(row: &mut Value, records: i64, values: [i64; 3]) {
     } else {
         Value::Null
     };
+}
+
+/// 批量加载渠道展示名 `(name, provider)`：优先命中 60s `console_caches.channels`，仅回源 PG 缺失 ID。
+pub(super) async fn load_channel_meta(
+    state: &CoreState,
+    ids: &[i64],
+) -> Result<HashMap<i64, (String, String)>, AppError> {
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let unique: Vec<i64> = ids
+        .iter()
+        .copied()
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+    let mut found = HashMap::with_capacity(unique.len());
+    let mut missing = Vec::new();
+    for id in unique {
+        if let Some(hit) = state.console_caches.channels.get(&id).await {
+            found.insert(id, hit);
+        } else {
+            missing.push(id);
+        }
+    }
+    if !missing.is_empty() {
+        let rows: Vec<(i64, String, String)> =
+            sqlx::query_as("SELECT id, name, provider FROM channels WHERE id = ANY($1)")
+                .bind(&missing)
+                .fetch_all(&state.pg)
+                .await
+                .map_err(okapi_store::StoreError::from)?;
+        for (id, name, provider) in rows {
+            let entry = (name, provider);
+            state.console_caches.channels.insert(id, entry.clone()).await;
+            found.insert(id, entry);
+        }
+    }
+    Ok(found)
 }

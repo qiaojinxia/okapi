@@ -114,9 +114,32 @@ fn next_nats_backoff(current: Duration, ran_for: Duration) -> Duration {
     }
 }
 
+fn warm_snapshots_for_scope(state: &AppState, scope: &state::CacheInvalidation) {
+    match scope {
+        state::CacheInvalidation::All | state::CacheInvalidation::Models => {
+            state.routing.routing_snapshot.warm_background(
+                state.pg.clone(),
+                state.master_key.as_deref().map(str::to_owned),
+            );
+            state
+                .routing
+                .model_catalog
+                .warm_background(state.pg.clone());
+        }
+        state::CacheInvalidation::Channels | state::CacheInvalidation::Pools => {
+            state.routing.routing_snapshot.warm_background(
+                state.pg.clone(),
+                state.master_key.as_deref().map(str::to_owned),
+            );
+        }
+        state::CacheInvalidation::Margin | state::CacheInvalidation::Setting(_) => {}
+    }
+}
+
 async fn apply_invalidation_scope(state: &AppState, scope: &state::CacheInvalidation) {
     // 只清本地：清完再广播/递增 revision 会打环
     state.invalidate_cache_local(scope).await;
+    warm_snapshots_for_scope(state, scope);
     match scope {
         state::CacheInvalidation::All => {
             sync_ssrf_policy(state).await;
@@ -329,8 +352,9 @@ pub fn spawn_routing_invalidate_subscriber(state: AppState) {
                     match subscribed {
                         Ok(mut sub) => {
                             if attempt > 0 {
-                                // 断流期间可能漏过广播：重订后立刻补刷一次本地状态
+                                // 断流期间可能漏过广播：重订后立刻补刷一次本地状态并后台预热快照
                                 state.invalidate_routing_caches_local();
+                                warm_snapshots_for_scope(&state, &state::CacheInvalidation::All);
                                 sync_ssrf_policy(&state).await;
                                 tracing::info!(
                                     attempt,

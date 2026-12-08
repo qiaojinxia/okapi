@@ -23,6 +23,7 @@ pub async fn models(
     let offset = q.offset();
 
     let since = chrono::Utc::now().timestamp() - i64::from(days) * 86_400;
+    let allow_cache = super::super::stats_cache::allowed(&headers);
     let sql = format!(
         "SELECT model, \
                 countMerge(requests) AS requests, \
@@ -32,7 +33,13 @@ pub async fn models(
          FROM mv_model_hour WHERE hour >= fromUnixTimestamp({since}) \
          GROUP BY model ORDER BY requests DESC, model ASC LIMIT {limit} OFFSET {offset}"
     );
-    let rows = ch.query_json_each_row(&sql).await.map_err(AppError::from)?;
+    let (rows, historical) = tokio::try_join!(
+        async { ch.query_json_each_row(&sql).await.map_err(AppError::from) },
+        super::super::measurement_coverage::Coverage::any_global_historical_units(
+            &state,
+            allow_cache,
+        ),
+    )?;
     let summary = page_summary(ch, &rows, &format!(
         "SELECT uniqExact(model) AS total_items FROM mv_model_hour WHERE hour >= fromUnixTimestamp({since})"
     )).await?;
@@ -48,15 +55,26 @@ pub async fn models(
             })
         })
         .collect();
-    super::super::ttft::enrich(ch, &mut data, super::super::ttft::Scope::Model, since).await?;
-    super::super::usage_sources::enrich(
-        ch,
-        "model",
-        "mv_model_hour",
-        &format!("hour >= fromUnixTimestamp({since})"),
-        &mut data,
-    )
-    .await?;
+    let predicate = format!("hour >= fromUnixTimestamp({since})");
+    let (quality, sources) = tokio::try_join!(
+        super::super::ttft::fetch_all(
+            ch,
+            &data,
+            super::super::ttft::Scope::Model,
+            since,
+            historical,
+        ),
+        super::super::usage_sources::fetch(
+            ch,
+            "model",
+            "mv_model_hour",
+            &predicate,
+            &data,
+            historical,
+        ),
+    )?;
+    super::super::ttft::apply_all(&mut data, &quality);
+    super::super::usage_sources::apply(&mut data, &sources)?;
     Ok(Json(
         json!({ "days": days, "limit": limit, "offset": offset, "total_items": ch_i64(&summary, "total_items"), "data": data }),
     ))
@@ -94,14 +112,23 @@ pub async fn model_trend(
         ("toString(toDate(hour))", "day")
     };
     let predicate = format!("hour >= now() - INTERVAL {days} DAY");
+    let allow_cache = super::super::stats_cache::allowed(&headers);
+    let historical = super::super::measurement_coverage::Coverage::any_global_historical_units(
+        &state,
+        allow_cache,
+    )
+    .await?;
     let sql = format!(
         "SELECT {bucket_expr} AS bucket, model, \
                 sumMerge(amount) AS spend, countMerge(requests) AS reqs \
          FROM mv_model_hour WHERE {predicate} \
          GROUP BY bucket, model ORDER BY bucket"
     );
-    let mut rows = ch.query_json_each_row(&sql).await.map_err(AppError::from)?;
-    super::super::token_details::enrich_trend(ch, bucket_expr, &predicate, &mut rows).await?;
+    let (mut rows, details) = tokio::try_join!(
+        async { ch.query_json_each_row(&sql).await.map_err(AppError::from) },
+        super::super::token_details::fetch_trend(ch, bucket_expr, &predicate, historical),
+    )?;
+    super::super::token_details::apply_trend(&mut rows, &details);
     let (series, data) = fold_model_trend(&rows, limit);
 
     Ok(Json(

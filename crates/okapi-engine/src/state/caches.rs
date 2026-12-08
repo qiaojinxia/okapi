@@ -376,6 +376,7 @@ impl AppState {
         match scope {
             CacheInvalidation::All => {
                 self.routing.model_cache.invalidate_all();
+                self.routing.model_catalog.mark_dirty();
                 self.routing.active_models_cache.invalidate_all();
                 self.routing.cand_cache.invalidate_all();
                 self.routing.routing_snapshot.mark_dirty();
@@ -395,6 +396,7 @@ impl AppState {
             }
             CacheInvalidation::Models => {
                 self.routing.model_cache.invalidate_all();
+                self.routing.model_catalog.mark_dirty();
                 self.routing.active_models_cache.invalidate_all();
                 self.routing.cand_cache.invalidate_all();
                 self.routing.routing_snapshot.mark_dirty();
@@ -560,24 +562,29 @@ mod tests {
         assert!(state.settings_cache.get("site_notices").await.is_some());
         assert!(state.routing.cand_cache.get("gpt-5|default").await.is_some());
 
-        // 4. Channels scope preserves model_cache / pool_policies / settings_cache
+        // 4. Channels scope preserves model_cache / model_catalog / pool_policies / settings_cache
         seed_all_caches(&state).await;
+        state.routing.model_catalog.store(Arc::new(
+            okapi_store::routing_snapshot::ModelCatalogSnapshot::from_parts(Vec::new(), Vec::new()),
+        ));
         state
             .invalidate_cache_local(&CacheInvalidation::Channels)
             .await;
         assert!(state.routing.cand_cache.get("gpt-5|default").await.is_none());
         assert!(state.routing.channel_cost_cache.get(&1).await.is_none());
         assert!(state.routing.model_cache.get("gpt-5").await.is_some());
+        assert!(!state.routing.model_catalog.is_dirty());
         assert!(state.routing.active_models_cache.get(&0).await.is_some());
         assert!(state.routing.pool_policies.get("default").await.is_some());
         assert!(state.settings_cache.get("site_notices").await.is_some());
 
-        // 5. Models scope clears model_cache + active_models_cache + cand_cache, preserves channel_cost + pool_policies
+        // 5. Models scope clears model_cache + model_catalog + active_models_cache + cand_cache, preserves channel_cost + pool_policies
         seed_all_caches(&state).await;
         state
             .invalidate_cache_local(&CacheInvalidation::Models)
             .await;
         assert!(state.routing.model_cache.get("gpt-5").await.is_none());
+        assert!(state.routing.model_catalog.is_dirty());
         assert!(state.routing.active_models_cache.get(&0).await.is_none());
         assert!(state.routing.cand_cache.get("gpt-5|default").await.is_none());
         assert!(state.routing.channel_cost_cache.get(&1).await.is_some());

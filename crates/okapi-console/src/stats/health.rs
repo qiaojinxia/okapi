@@ -8,7 +8,6 @@ use okapi_api::permissions;
 use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use serde_json::{Value, json};
-use std::collections::HashMap;
 
 /// GET /admin/stats/errors：错误码分布（mv_error_hour）。
 ///
@@ -49,14 +48,7 @@ pub async fn errors(
     )).await?;
 
     let ids: Vec<i64> = rows.iter().map(|r| ch_i64(r, "top_channel_id")).collect();
-    let channel_names: HashMap<i64, String> =
-        sqlx::query!(r#"SELECT id, name FROM channels WHERE id = ANY($1)"#, &ids)
-            .fetch_all(&state.pg)
-            .await
-            .map_err(okapi_store::StoreError::from)?
-            .into_iter()
-            .map(|r| (r.id, r.name))
-            .collect();
+    let channel_meta = super::load_channel_meta(&state, &ids).await?;
 
     let total = ch_i64(&summary, "total_errors");
     let data: Vec<Value> = rows
@@ -70,7 +62,10 @@ pub async fn errors(
                 "share_bp": rate_bp(errors, total),
                 "upstream_status": ch_i64(r, "upstream_status"),
                 "top_channel_id": channel_id,
-                "top_channel_name": channel_names.get(&channel_id).cloned().unwrap_or_default(),
+                "top_channel_name": channel_meta
+                    .get(&channel_id)
+                    .map(|(name, _)| name.clone())
+                    .unwrap_or_default(),
                 "top_model": r.get("top_model").and_then(Value::as_str).unwrap_or_default(),
             })
         })
@@ -93,25 +88,41 @@ pub async fn clients(
 ) -> Result<Json<Value>, AppError> {
     super::super::admin::guard(&state, &headers, permissions::BILLING_READ).await?;
     let ch = ch_or_disabled(&state)?;
-    let calendar =
-        super::super::usage_details::CalendarWindow::read(ch, q.days(), None, None).await?;
+    let allow_cache = super::super::stats_cache::allowed(&headers);
+    let (calendar, historical) = tokio::try_join!(
+        super::super::usage_details::CalendarWindow::read(ch, q.days(), None, None),
+        super::super::measurement_coverage::Coverage::any_global_historical_units(
+            &state,
+            allow_cache,
+        ),
+    )?;
     let days = calendar.days();
     let range = calendar.day_filter();
     let limit = q.limit();
     let offset = q.offset();
 
-    let correction = super::super::input_units::correction_source("client_type", &range);
-    let tokens = super::super::input_units::corrected_sql(
-        "sumMerge(tokens)",
-        "max(ifNull(c.legacy_characters,0))",
-    );
-    let sql = format!(
-        "SELECT client_type, countMerge(requests) AS reqs, {tokens} AS toks, \
-                sumMerge(amount) AS spend, sumMerge(errors) AS errs, uniqMerge(users) AS uniq_users, \
-                sum(countMerge(requests)) OVER () AS total_requests, count() OVER () AS total_items \
-         FROM mv_client_day LEFT JOIN {correction} c USING (client_type) WHERE {range} \
-         GROUP BY client_type ORDER BY reqs DESC, client_type ASC LIMIT {limit} OFFSET {offset}"
-    );
+    let sql = if historical {
+        let correction = super::super::input_units::correction_source("client_type", &range);
+        let tokens = super::super::input_units::corrected_sql(
+            "sumMerge(tokens)",
+            "max(ifNull(c.legacy_characters,0))",
+        );
+        format!(
+            "SELECT client_type, countMerge(requests) AS reqs, {tokens} AS toks, \
+                    sumMerge(amount) AS spend, sumMerge(errors) AS errs, uniqMerge(users) AS uniq_users, \
+                    sum(countMerge(requests)) OVER () AS total_requests, count() OVER () AS total_items \
+             FROM mv_client_day LEFT JOIN {correction} c USING (client_type) WHERE {range} \
+             GROUP BY client_type ORDER BY reqs DESC, client_type ASC LIMIT {limit} OFFSET {offset}"
+        )
+    } else {
+        format!(
+            "SELECT client_type, countMerge(requests) AS reqs, sumMerge(tokens) AS toks, \
+                    sumMerge(amount) AS spend, sumMerge(errors) AS errs, uniqMerge(users) AS uniq_users, \
+                    sum(countMerge(requests)) OVER () AS total_requests, count() OVER () AS total_items \
+             FROM mv_client_day WHERE {range} \
+             GROUP BY client_type ORDER BY reqs DESC, client_type ASC LIMIT {limit} OFFSET {offset}"
+        )
+    };
     let rows = ch.query_json_each_row(&sql).await.map_err(AppError::from)?;
     let summary = page_summary(ch, &rows, &format!(
         "SELECT uniqExact(client_type) AS total_items, countMerge(requests) AS total_requests FROM mv_client_day WHERE {range}"

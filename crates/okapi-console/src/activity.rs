@@ -87,11 +87,16 @@ pub async fn my_activity(
     // day 来自 CH 服务端时区，返回同源 today/timezone，避免浏览器跨日偏移。
     // 直读 mv_calendar_minute 的 minute 最小值（跳过 mv_key_model_day 的全历史 9 列多维重聚合），
     // 并配合 idx_cal_user / idx_cal_apikey 跳过索引大幅减少扫描行数。
-    let metadata = ch.query_json_each_row(&format!(
+    let allow_cache = super::stats_cache::allowed(&headers);
+    let meta_sql = format!(
         "SELECT toString(today()) AS today, timezone() AS timezone, \
          toString(toDate(minOrNull(minute), timezone())) AS first_day \
          FROM mv_calendar_minute WHERE {owner} AND toDate(minute, timezone()) <= today()"
-    )).await?;
+    );
+    let (metadata, historical) = tokio::try_join!(
+        async { ch.query_json_each_row(&meta_sql).await.map_err(AppError::from) },
+        super::measurement_coverage::Coverage::any_global_historical_units(&state, allow_cache),
+    )?;
     let meta = metadata.first().ok_or_else(AppError::internal)?;
     let today = meta["today"].as_str().ok_or_else(AppError::internal)?;
     let current = today
@@ -104,13 +109,17 @@ pub async fn my_activity(
         .and_then(|s| s.get(..4))
         .and_then(|s| s.parse::<u16>().ok())
         .unwrap_or(current);
-    let rows = ch.query_json_each_row(&year_sql(&owner, year)).await?;
-    let mut data: Vec<Value> = rows.iter().map(normalize_row).collect();
     let range = format!(
         "day >= toDate('{year}-01-01') AND day < toDate('{}-01-01') AND day <= today()",
         year + 1
     );
-    super::usage_details::enrich(ch, &owner, &range, &mut data).await?;
+    let data_sql = year_sql(&owner, year);
+    let (rows, details) = tokio::try_join!(
+        async { ch.query_json_each_row(&data_sql).await.map_err(AppError::from) },
+        super::usage_details::fetch_enrich(ch, &owner, &range, historical),
+    )?;
+    let mut data: Vec<Value> = rows.iter().map(normalize_row).collect();
+    super::usage_details::apply_enrich(&mut data, &details)?;
     Ok(Json(json!({
         "scope": if user_scope { "user" } else { "key" },
         "year": year, "today": today, "timezone": meta["timezone"],

@@ -129,6 +129,86 @@ pub async fn group_owner(pool: &PgPool, code: &str) -> Result<Option<Option<i64>
     Ok(row.map(|r| r.owner_id))
 }
 
+#[derive(sqlx::FromRow)]
+struct GroupRowDb {
+    code: String,
+    name: String,
+    mode: String,
+    owner_id: Option<i64>,
+    description: Option<String>,
+    created_at: chrono::DateTime<chrono::Utc>,
+    updated_at: chrono::DateTime<chrono::Utc>,
+    members: serde_json::Value,
+    channel_count: i64,
+    unassigned_keys: i64,
+    is_default: bool,
+}
+
+const LIST_GROUPS_SQL: &str = r"
+WITH member_assigned AS (
+    SELECT e.group_code, k.egress_proxy_id AS proxy_id, COUNT(*)::bigint AS assigned_keys
+    FROM channel_keys k
+    JOIN channel_egress e ON e.channel_id = k.channel_id
+    JOIN channels c ON c.id = k.channel_id
+    WHERE e.mode = 'group' AND c.deleted_at IS NULL AND k.egress_proxy_id IS NOT NULL
+    GROUP BY e.group_code, k.egress_proxy_id
+),
+members_agg AS (
+    SELECT m.group_code,
+           jsonb_agg(
+               jsonb_build_object(
+                   'proxy_id', p.id, 'name', p.name, 'status', p.status,
+                   'cooling', COALESCE(p.cooldown_until > now(), false),
+                   'priority', m.priority, 'weight', m.weight,
+                   'max_keys', p.max_keys,
+                   'assigned_keys', COALESCE(ma.assigned_keys, 0)
+               )
+               ORDER BY m.priority DESC, p.id
+           ) AS members
+    FROM proxy_group_members m
+    JOIN proxies p ON p.id = m.proxy_id
+    LEFT JOIN member_assigned ma
+      ON ma.group_code = m.group_code AND ma.proxy_id = p.id
+    GROUP BY m.group_code
+),
+chan_counts AS (
+    SELECT egress_group_code AS group_code, COUNT(*)::bigint AS channel_count
+    FROM channels
+    WHERE deleted_at IS NULL AND egress_group_code IS NOT NULL
+    GROUP BY egress_group_code
+),
+unassigned_counts AS (
+    SELECT e.group_code, COUNT(*)::bigint AS unassigned_keys
+    FROM channel_keys k
+    JOIN channel_egress e ON e.channel_id = k.channel_id
+    JOIN channels c ON c.id = k.channel_id
+    WHERE e.mode = 'group' AND c.deleted_at IS NULL AND k.egress_proxy_id IS NULL
+    GROUP BY e.group_code
+),
+default_group AS (
+    SELECT value ->> 'group_code' AS group_code
+    FROM settings
+    WHERE key = 'egress_default' AND value ->> 'mode' = 'group'
+    LIMIT 1
+)
+SELECT g.code, g.name, g.mode, g.owner_id, g.description, g.created_at, g.updated_at,
+       COALESCE(ma.members, '[]'::jsonb) AS members,
+       COALESCE(cc.channel_count, 0)::bigint AS channel_count,
+       CASE WHEN g.mode = 'pinned'
+            THEN COALESCE(uc.unassigned_keys, 0)::bigint
+            ELSE 0::bigint
+       END AS unassigned_keys,
+       COALESCE(g.code = dg.group_code, false) AS is_default
+FROM proxy_groups g
+LEFT JOIN members_agg ma ON ma.group_code = g.code
+LEFT JOIN chan_counts cc ON cc.group_code = g.code
+LEFT JOIN unassigned_counts uc ON uc.group_code = g.code
+LEFT JOIN default_group dg ON TRUE
+WHERE ($1::bigint IS NULL OR g.owner_id = $1)
+ORDER BY g.code
+LIMIT $2 OFFSET $3
+";
+
 /// 代理组列表（成员内联；组的数量是配置级规模，不分页也无妨，但仍按 `slice` 切）。
 pub async fn list_groups(
     pool: &PgPool,
@@ -136,45 +216,11 @@ pub async fn list_groups(
     slice: Slice,
 ) -> Result<Page<GroupRow>, StoreError> {
     let (rows, total) = tokio::try_join!(
-        sqlx::query!(
-            r#"
-            SELECT g.code, g.name, g.mode, g.owner_id, g.description, g.created_at, g.updated_at,
-                   COALESCE((
-                       SELECT jsonb_agg(jsonb_build_object(
-                                  'proxy_id', p.id, 'name', p.name, 'status', p.status,
-                                  'cooling', COALESCE(p.cooldown_until > now(), false),
-                                  'priority', m.priority, 'weight', m.weight,
-                                  'max_keys', p.max_keys,
-                                  'assigned_keys', (
-                                      SELECT COUNT(*) FROM channel_keys k
-                                      JOIN channel_egress e ON e.channel_id = k.channel_id
-                                      JOIN channels c ON c.id = k.channel_id
-                                      WHERE k.egress_proxy_id = p.id AND e.mode = 'group'
-                                        AND e.group_code = g.code AND c.deleted_at IS NULL))
-                              ORDER BY m.priority DESC, p.id)
-                       FROM proxy_group_members m JOIN proxies p ON p.id = m.proxy_id
-                       WHERE m.group_code = g.code),
-                       '[]'::jsonb) AS "members!",
-                   (SELECT COUNT(*) FROM channels c
-                     WHERE c.egress_group_code = g.code AND c.deleted_at IS NULL) AS "channel_count!",
-                   (SELECT COUNT(*) FROM channel_keys k
-                      JOIN channel_egress e ON e.channel_id = k.channel_id
-                      JOIN channels c ON c.id = k.channel_id
-                     WHERE g.mode = 'pinned' AND e.mode = 'group' AND e.group_code = g.code
-                       AND c.deleted_at IS NULL AND k.egress_proxy_id IS NULL) AS "unassigned_keys!",
-                   EXISTS (SELECT 1 FROM settings
-                            WHERE key = 'egress_default' AND value ->> 'mode' = 'group'
-                              AND value ->> 'group_code' = g.code) AS "is_default!"
-            FROM proxy_groups g
-            WHERE ($1::bigint IS NULL OR g.owner_id = $1)
-            ORDER BY g.code
-            LIMIT $2 OFFSET $3
-            "#,
-            owner,
-            slice.limit,
-            slice.offset
-        )
-        .fetch_all(pool),
+        sqlx::query_as::<_, GroupRowDb>(LIST_GROUPS_SQL)
+            .bind(owner)
+            .bind(slice.limit)
+            .bind(slice.offset)
+            .fetch_all(pool),
         count_unless_all(
             slice,
             sqlx::query_scalar!(

@@ -51,35 +51,31 @@ fn guard_view_name(name: &str) -> String {
 
 fn guard_view(spec: &Spec) -> String {
     let dims = &spec.dimensions;
-    let merge = spec
-        .columns
-        .iter()
-        .map(|c| format!("{}(v.{}) AS {}", c.merge, c.name, c.name))
-        .collect::<Vec<_>>()
-        .join(",");
+    // Mathematical equivalence on AggregatingMergeTree:
+    // Every inserted row increments `financial_records` by 1 and `population_classified` by 0 or 1,
+    // so `0 <= finalizeAggregation(population_classified) <= finalizeAggregation(financial_records)`
+    // holds on EVERY physical row (merged or unmerged). Therefore:
+    //   sum(classified) < sum(financial)  <=>  exists row with classified < financial.
+    // Checking per row eliminates the inner 14-dim / 6-dim `GROUP BY {dims}` + double `MergeState`
+    // aggregation on every single analytics & dashboard query while preserving exact fail-closed
+    // semantics (and financial-only queries still prune the guard expression completely).
+    let guard = format!(
+        "throwIf(finalizeAggregation(v.population_classified)<finalizeAggregation(v.financial_records),'{HISTORY}')"
+    );
     let outer_cols = spec
         .columns
         .iter()
         .map(|c| {
             if c.financial {
-                format!("{} AS {}", c.name, c.name)
+                format!("v.{} AS {}", c.name, c.name)
             } else {
-                format!(
-                    "arrayElement([{}],1+throwIf(classified_n<financial_n,'{HISTORY}')) AS {}",
-                    c.name, c.name
-                )
+                format!("arrayElement([v.{}],1+{guard}) AS {}", c.name, c.name)
             }
         })
         .collect::<Vec<_>>()
         .join(",");
     format!(
-        "CREATE OR REPLACE VIEW {} AS \
-         SELECT {dims},{outer_cols} FROM (\
-             SELECT {dims},{merge},\
-                 countMerge(v.financial_records) AS financial_n,\
-                 countMerge(v.population_classified) AS classified_n \
-             FROM {} AS v GROUP BY {dims}\
-         )",
+        "CREATE OR REPLACE VIEW {} AS SELECT {dims},{outer_cols} FROM {} AS v",
         guard_view_name(&spec.name),
         spec.name,
     )
@@ -134,6 +130,14 @@ mod tests {
                 .all(|v| !v.contains("CREATE MATERIALIZED VIEW"))
         );
         assert!(views.iter().all(|v| !v.contains("population_v1_")));
+        // Streaming row-level guard views must NOT force an inner GROUP BY across all MV dimensions.
+        assert!(views.iter().all(|v| !v.contains("GROUP BY")));
+        assert!(
+            views
+                .iter()
+                .skip(1)
+                .all(|v| v.contains("finalizeAggregation(v.population_classified)<finalizeAggregation(v.financial_records)"))
+        );
         let rewritten =
             sql("SELECT countMerge(requests) FROM mv_analysis_5min WHERE user_id = 7").unwrap();
         assert!(rewritten.contains("FROM population_guard_mv_analysis_5min "));
