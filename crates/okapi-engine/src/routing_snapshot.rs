@@ -2,7 +2,8 @@
 //! - 热路径通过 `ArcSwapOption<RoutingSnapshot>` 无锁 O(1) 读取，零 PG 连接、零加密开销；
 //! - 失效（`mark_dirty`）时由单飞互斥锁将数百个并发模型的缓存穿透合并为 **1 次全量快照重载**，
 //!   彻底消除 `cand_cache.invalidate_all()` 引发的 PG 连接池雪崩；
-//! - 常规 TTL 到期走 Stale-While-Revalidate（热路径秒回内存快照，后台单飞刷新）。
+//! - 快照过了 TTL 的六成就后台单飞提前刷新（热路径照样秒回内存快照）；到了 TTL 还没刷新上就在请求里
+//!   同步重载——交给请求的快照绝不比 TTL 更旧。
 
 use arc_swap::ArcSwapOption;
 use chrono::Utc;
@@ -15,10 +16,82 @@ use okapi_store::routing_snapshot::{
 use sqlx::PgPool;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::Duration;
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 const DEFAULT_SNAPSHOT_TTL: Duration = Duration::from_secs(5);
 const DEFAULT_MODEL_CATALOG_TTL: Duration = Duration::from_secs(60);
+/// 快照的 TTL 是硬上限：key 的冷却 / 恢复 / 封禁、worker 改的状态只写 PG、不广播失效，全靠 TTL
+/// 刷新带进快照（与改快照前 5 秒候选缓存的可见性一致）。旧过 TTL 还照样交出去的话，空闲很久后的
+/// 第一个请求拿到的是很久以前的拓扑：已恢复的唯一账号被当成不存在（整站 503），已封禁、额度耗尽的
+/// key 继续接流量。持续有流量时提前在后台刷新，热路径基本碰不到同步重载。
+fn revalidate_after(ttl: Duration) -> Duration {
+    ttl * 3 / 5
+}
+
+/// 非 `fresh`、未标脏且已有快照时，这份快照怎么用。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Freshness {
+    /// 还新：直接用。
+    Serve,
+    /// 过了 TTL 的六成：先用，后台单飞刷新。
+    ServeAndRevalidate,
+    /// 到了 TTL：在请求里同步重载。
+    Reload,
+}
+
+fn freshness(age: Duration, ttl: Duration) -> Freshness {
+    if age < revalidate_after(ttl) {
+        Freshness::Serve
+    } else if age < ttl {
+        Freshness::ServeAndRevalidate
+    } else {
+        Freshness::Reload
+    }
+}
+
+/// 快照给出空候选、且已旧过这个时长时，先同步重载确认一次：空结果就是这次请求直接 503，还会被 5 秒的
+/// 候选缓存放大到同一模型的所有请求。刚加载的快照不重复确认，所以确认频率最多每个时长一次。
+fn empty_recheck_age(ttl: Duration) -> Duration {
+    ttl / 5
+}
+
+/// 最近一次全量加载：排队等锁的请求据此沿用别人刚做完的加载，加载刚失败时据此退避。
+struct RefreshAttempt {
+    started: Instant,
+    finished: Instant,
+    error: Option<String>,
+}
+
+fn recent_failure(what: &str, error: &str, finished: Instant) -> StoreError {
+    StoreError::Sqlx(sqlx::Error::Protocol(format!(
+        "{what} reload failed {}ms ago and is backing off: {error}",
+        finished.elapsed().as_millis()
+    )))
+}
+
+/// 模型目录查不到请求的模型、而目录已旧过这个时长时，先重载确认：新加的模型 / 别名不必等 TTL 或别的
+/// 副本的失效广播（改快照前未缓存过的名字是直接查库的）。刚加载的目录不重复确认，所以每个进程每秒
+/// 最多因此重载一次，乱填模型名的请求放大不了 PG 负载。
+const CATALOG_MISS_RECHECK_AGE: Duration = Duration::from_secs(1);
+/// 模型目录加载失败后，这段时间内请求不再各自重试。
+const CATALOG_FAILURE_BACKOFF: Duration = Duration::from_secs(1);
+
+#[cfg(test)]
+type TestCatalogLoader = Arc<
+    dyn Fn() -> std::pin::Pin<
+            Box<dyn std::future::Future<Output = Result<ModelCatalogSnapshot, StoreError>> + Send>,
+        > + Send
+        + Sync,
+>;
+
+#[cfg(test)]
+type TestLoader = Arc<
+    dyn Fn() -> std::pin::Pin<
+            Box<dyn std::future::Future<Output = Result<RoutingSnapshot, StoreError>> + Send>,
+        > + Send
+        + Sync,
+>;
 
 pub struct RoutingSnapshotHandle {
     snapshot: ArcSwapOption<RoutingSnapshot>,
@@ -29,6 +102,11 @@ pub struct RoutingSnapshotHandle {
     swr_inflight: AtomicBool,
     refresh_lock: tokio::sync::Mutex<()>,
     ttl: Duration,
+    last_attempt: Mutex<Option<RefreshAttempt>>,
+    /// 全量加载次数（含失败），测试与排查用。
+    loads: AtomicU64,
+    #[cfg(test)]
+    test_loader: Mutex<Option<TestLoader>>,
 }
 
 impl Default for RoutingSnapshotHandle {
@@ -47,6 +125,10 @@ impl RoutingSnapshotHandle {
             swr_inflight: AtomicBool::new(false),
             refresh_lock: tokio::sync::Mutex::new(()),
             ttl,
+            last_attempt: Mutex::new(None),
+            loads: AtomicU64::new(0),
+            #[cfg(test)]
+            test_loader: Mutex::new(None),
         }
     }
 
@@ -74,8 +156,10 @@ impl RoutingSnapshotHandle {
     }
 
     /// 热路径候选查询：
-    /// 1. 常规请求且快照未标脏：无锁 O(1) 命中内存倒排表；超过 TTL 时触发后台单飞 SWR 刷新；
-    /// 2. 首次冷启、已标脏或显式 `fresh`：进入单飞锁只向 PG 发 **1 条全量拓扑 SQL**，原子替换后返回。
+    /// 1. 常规请求、未标脏且快照没过 TTL：无锁 O(1) 命中内存倒排表，过了六成时顺带后台单飞刷新；
+    /// 2. 到了 TTL：在请求里同步重载，重载失败（PG 不可用）才退回旧快照接着选路；
+    /// 3. 旧快照给出空候选时先同步重载确认一次（见 `empty_recheck_age`）；
+    /// 4. 首次冷启、已标脏或显式 `fresh`：进单飞锁做 **1 次全量拓扑加载**，原子替换后返回。
     pub async fn candidates(
         self: &Arc<Self>,
         pg: &PgPool,
@@ -84,42 +168,130 @@ impl RoutingSnapshotHandle {
         pool_chain: &[&str],
         fresh: bool,
     ) -> Result<Vec<ChannelCandidate>, StoreError> {
+        let arrived = Instant::now();
         if !fresh
             && !self.is_dirty()
             && let Some(snap) = self.current()
         {
-            if snap.age() >= self.ttl {
-                self.spawn_swr_refresh(pg.clone(), master_key.map(str::to_owned));
-            }
-            return Ok(snap.candidates_for_model(model, pool_chain, Utc::now()));
+            let age = snap.age();
+            let force = match freshness(age, self.ttl) {
+                Freshness::Reload => false,
+                serve => {
+                    if serve == Freshness::ServeAndRevalidate {
+                        self.spawn_refresh(pg.clone(), master_key.map(str::to_owned));
+                    }
+                    let found = snap.candidates_for_model(model, pool_chain, Utc::now());
+                    if !found.is_empty() || age < empty_recheck_age(self.ttl) {
+                        return Ok(found);
+                    }
+                    // 空候选：哪怕没过 TTL 也要拿新拓扑确认
+                    true
+                }
+            };
+            // PG 不可用时宁可按旧快照选路，也别让整站报错（加载失败已在 `refresh_singleflight` 里记过）
+            let current = match self
+                .refresh_singleflight(pg, master_key, arrived, force)
+                .await
+            {
+                Ok(reloaded) => reloaded,
+                Err(_) => snap,
+            };
+            return Ok(current.candidates_for_model(model, pool_chain, Utc::now()));
         }
-        let snap = self.refresh_singleflight(pg, master_key, fresh).await?;
+        let snap = self
+            .refresh_singleflight(pg, master_key, arrived, fresh)
+            .await?;
         Ok(snap.candidates_for_model(model, pool_chain, Utc::now()))
     }
 
+    /// `arrived` 是调用方开始等快照的时刻：在它之后才开始的加载，结果对调用方就算够新。
     async fn refresh_singleflight(
         &self,
         pg: &PgPool,
         master_key: Option<&str>,
+        arrived: Instant,
         force: bool,
     ) -> Result<Arc<RoutingSnapshot>, StoreError> {
         let _guard = self.refresh_lock.lock().await;
+        if let Some(settled) = self.settled_since(arrived) {
+            return settled;
+        }
         let target_gen = self.desired_gen.load(Ordering::Acquire);
         if !force
             && self.applied_gen.load(Ordering::Acquire) >= target_gen
             && let Some(snap) = self.current()
-            && snap.age() < self.ttl
+            && snap.age() < revalidate_after(self.ttl)
         {
             return Ok(snap);
         }
         // 在查询 PG 前拍下 target_gen；仅当新快照真正写入 ArcSwap 后才推进 applied_gen：
         // - 查询期间并发请求仍看到 is_dirty()==true，不会读到旧快照里已停用的渠道；
         // - 查询期间若再次 mark_dirty()（desired_gen > target_gen），applied_gen < desired_gen 保持为真，绝不丢失效。
-        let loaded = load_routing_snapshot(pg, master_key).await?;
-        let snap = Arc::new(loaded);
+        let started = Instant::now();
+        self.loads.fetch_add(1, Ordering::Relaxed);
+        let loaded = self.load(pg, master_key).await;
+        self.record_attempt(started, loaded.as_ref().err());
+        let snap = Arc::new(loaded.inspect_err(|error| {
+            tracing::warn!(%error, "routing snapshot reload failed");
+        })?);
         self.snapshot.store(Some(Arc::clone(&snap)));
         self.applied_gen.fetch_max(target_gen, Ordering::Release);
         Ok(snap)
+    }
+
+    /// 拿到锁时先看最近一次加载：
+    /// - 它在调用方到达之后才开始：直接沿用它的结果（成功就用它装好的快照，失败就报同一个错）。
+    ///   一串同时到达的 `fresh` 请求（Codex WebSocket 每一轮都是）因此合用一次全量加载，
+    ///   而不是在锁上排队各做一遍；
+    /// - 它刚失败（一个 TTL 内）：直接报错退避，别让排队的请求一个接一个等 PG 连接超时。
+    fn settled_since(&self, arrived: Instant) -> Option<Result<Arc<RoutingSnapshot>, StoreError>> {
+        let last = self
+            .last_attempt
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let attempt = last.as_ref()?;
+        match &attempt.error {
+            None if attempt.started >= arrived => self.current().map(Ok),
+            Some(error) if attempt.started >= arrived || attempt.finished.elapsed() < self.ttl => {
+                Some(Err(recent_failure(
+                    "routing snapshot",
+                    error,
+                    attempt.finished,
+                )))
+            }
+            _ => None,
+        }
+    }
+
+    fn record_attempt(&self, started: Instant, error: Option<&StoreError>) {
+        let attempt = RefreshAttempt {
+            started,
+            finished: Instant::now(),
+            error: error.map(ToString::to_string),
+        };
+        *self
+            .last_attempt
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(attempt);
+    }
+
+    async fn load(
+        &self,
+        pg: &PgPool,
+        master_key: Option<&str>,
+    ) -> Result<RoutingSnapshot, StoreError> {
+        #[cfg(test)]
+        {
+            let loader = self
+                .test_loader
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone();
+            if let Some(loader) = loader {
+                return loader().await;
+            }
+        }
+        load_routing_snapshot(pg, master_key).await
     }
 
     /// 非阻塞后台预热（启动或失效广播后调用）：若快照缺失、已标脏或超期则后台单飞重载，
@@ -128,14 +300,11 @@ impl RoutingSnapshotHandle {
         if !self.is_dirty() && self.current().is_some_and(|snap| snap.age() < self.ttl) {
             return;
         }
-        self.spawn_refresh(pg, master_key, false);
+        self.spawn_refresh(pg, master_key);
     }
 
-    fn spawn_swr_refresh(self: &Arc<Self>, pg: PgPool, master_key: Option<String>) {
-        self.spawn_refresh(pg, master_key, true);
-    }
-
-    fn spawn_refresh(self: &Arc<Self>, pg: PgPool, master_key: Option<String>, force: bool) {
+    fn spawn_refresh(self: &Arc<Self>, pg: PgPool, master_key: Option<String>) {
+        let arrived = Instant::now();
         if self
             .swr_inflight
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
@@ -150,7 +319,7 @@ impl RoutingSnapshotHandle {
         let this = Arc::clone(self);
         handle.spawn(async move {
             let result = this
-                .refresh_singleflight(&pg, master_key.as_deref(), force)
+                .refresh_singleflight(&pg, master_key.as_deref(), arrived, false)
                 .await;
             if let Err(error) = result {
                 tracing::debug!(%error, "routing snapshot background refresh failed");
@@ -170,6 +339,11 @@ pub struct ModelCatalogHandle {
     swr_inflight: AtomicBool,
     refresh_lock: tokio::sync::Mutex<()>,
     ttl: Duration,
+    last_failure: Mutex<Option<(Instant, String)>>,
+    /// 目录加载次数（含失败），测试与排查用。
+    loads: AtomicU64,
+    #[cfg(test)]
+    test_loader: Mutex<Option<TestCatalogLoader>>,
 }
 
 impl Default for ModelCatalogHandle {
@@ -188,6 +362,10 @@ impl ModelCatalogHandle {
             swr_inflight: AtomicBool::new(false),
             refresh_lock: tokio::sync::Mutex::new(()),
             ttl,
+            last_failure: Mutex::new(None),
+            loads: AtomicU64::new(0),
+            #[cfg(test)]
+            test_loader: Mutex::new(None),
         }
     }
 
@@ -211,20 +389,38 @@ impl ModelCatalogHandle {
         self.applied_gen.fetch_max(target, Ordering::Release);
     }
 
+    /// 与路由快照同一套陈旧度规则（`freshness`）：过了 TTL 的六成后台刷新，到了 TTL 在请求里同步重载
+    /// （失败才退回旧目录）；另外查不到时按 `CATALOG_MISS_RECHECK_AGE` 先重载确认。
     pub async fn resolve(
         self: &Arc<Self>,
         pg: &PgPool,
         requested: &str,
     ) -> Result<Option<ResolvedModel>, StoreError> {
+        let arrived = Instant::now();
         if !self.is_dirty()
             && let Some(snap) = self.current()
         {
-            if snap.age() >= self.ttl {
-                self.spawn_refresh(pg.clone(), true);
-            }
-            return Ok(snap.resolve(requested));
+            let age = snap.age();
+            let force = match freshness(age, self.ttl) {
+                Freshness::Reload => false,
+                serve => {
+                    if serve == Freshness::ServeAndRevalidate {
+                        self.spawn_refresh(pg.clone());
+                    }
+                    let found = snap.resolve(requested);
+                    if found.is_some() || age < CATALOG_MISS_RECHECK_AGE {
+                        return Ok(found);
+                    }
+                    true
+                }
+            };
+            let current = self
+                .refresh_singleflight(pg, arrived, force)
+                .await
+                .unwrap_or(snap);
+            return Ok(current.resolve(requested));
         }
-        let snap = self.refresh_singleflight(pg, false).await?;
+        let snap = self.refresh_singleflight(pg, arrived, false).await?;
         Ok(snap.resolve(requested))
     }
 
@@ -232,31 +428,68 @@ impl ModelCatalogHandle {
         if !self.is_dirty() && self.current().is_some_and(|snap| snap.age() < self.ttl) {
             return;
         }
-        self.spawn_refresh(pg, false);
+        self.spawn_refresh(pg);
     }
 
+    /// `arrived` 之后才装好的目录（排队期间别人刚重载过）直接沿用，不再各自重载一遍。
     async fn refresh_singleflight(
         &self,
         pg: &PgPool,
+        arrived: Instant,
         force: bool,
     ) -> Result<Arc<ModelCatalogSnapshot>, StoreError> {
         let _guard = self.refresh_lock.lock().await;
         let target_gen = self.desired_gen.load(Ordering::Acquire);
-        if !force
-            && self.applied_gen.load(Ordering::Acquire) >= target_gen
+        if self.applied_gen.load(Ordering::Acquire) >= target_gen
             && let Some(snap) = self.current()
-            && snap.age() < self.ttl
+            && (snap.age() < arrived.elapsed()
+                || (!force && snap.age() < revalidate_after(self.ttl)))
         {
             return Ok(snap);
         }
-        let loaded = load_model_catalog_snapshot(pg).await?;
-        let snap = Arc::new(loaded);
+        if let Some((failed_at, error)) = self
+            .last_failure
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            && failed_at.elapsed() < CATALOG_FAILURE_BACKOFF
+        {
+            return Err(recent_failure("model catalog", error, *failed_at));
+        }
+        self.loads.fetch_add(1, Ordering::Relaxed);
+        let loaded = self.load(pg).await;
+        *self
+            .last_failure
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = loaded
+            .as_ref()
+            .err()
+            .map(|error| (Instant::now(), error.to_string()));
+        let snap = Arc::new(loaded.inspect_err(|error| {
+            tracing::warn!(%error, "model catalog reload failed");
+        })?);
         self.snapshot.store(Some(Arc::clone(&snap)));
         self.applied_gen.fetch_max(target_gen, Ordering::Release);
         Ok(snap)
     }
 
-    fn spawn_refresh(self: &Arc<Self>, pg: PgPool, force: bool) {
+    async fn load(&self, pg: &PgPool) -> Result<ModelCatalogSnapshot, StoreError> {
+        #[cfg(test)]
+        {
+            let loader = self
+                .test_loader
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone();
+            if let Some(loader) = loader {
+                return loader().await;
+            }
+        }
+        load_model_catalog_snapshot(pg).await
+    }
+
+    fn spawn_refresh(self: &Arc<Self>, pg: PgPool) {
+        let arrived = Instant::now();
         if self
             .swr_inflight
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
@@ -270,7 +503,7 @@ impl ModelCatalogHandle {
         };
         let this = Arc::clone(self);
         handle.spawn(async move {
-            let result = this.refresh_singleflight(&pg, force).await;
+            let result = this.refresh_singleflight(&pg, arrived, false).await;
             if let Err(error) = result {
                 tracing::debug!(%error, "model catalog snapshot background refresh failed");
             }
@@ -376,6 +609,266 @@ mod tests {
         assert!(handle.is_dirty());
         handle.store(Arc::new(RoutingSnapshot::from_entries(Vec::new())));
         assert!(!handle.is_dirty());
+    }
+
+    fn snapshot_serving(models: &[&str], key_id: i64) -> RoutingSnapshot {
+        RoutingSnapshot::from_entries(vec![(
+            "default".to_owned(),
+            models.iter().map(|m| (*m).to_owned()).collect(),
+            None,
+            sample_candidate(1, key_id, 10),
+        )])
+    }
+
+    /// 替换全量加载：成功时给出 key 999 同时服务 gpt-5 与 claude-4 的新拓扑，失败时报错；先等 `delay`。
+    fn install_loader(handle: &RoutingSnapshotHandle, fail: bool, delay: Duration) {
+        let loader: TestLoader = Arc::new(move || {
+            Box::pin(async move {
+                tokio::time::sleep(delay).await;
+                if fail {
+                    Err(StoreError::InvalidData("test_reload_failed"))
+                } else {
+                    Ok(snapshot_serving(&["gpt-5", "claude-4"], 999))
+                }
+            })
+        });
+        *handle.test_loader.lock().unwrap() = Some(loader);
+    }
+
+    async fn key_ids(
+        handle: &Arc<RoutingSnapshotHandle>,
+        model: &str,
+        fresh: bool,
+    ) -> Result<Vec<i64>, StoreError> {
+        let pg = sqlx::PgPool::connect_lazy("postgres://127.0.0.1:1/never_connected").unwrap();
+        let found = handle
+            .candidates(&pg, None, model, &["default"], fresh)
+            .await?;
+        Ok(found.iter().map(|c| c.channel_key_id).collect())
+    }
+
+    fn loads(handle: &RoutingSnapshotHandle) -> u64 {
+        handle.loads.load(Ordering::Relaxed)
+    }
+
+    #[test]
+    fn freshness_bounds_how_stale_a_served_snapshot_can_be() {
+        let ttl = Duration::from_secs(5);
+        assert_eq!(freshness(Duration::ZERO, ttl), Freshness::Serve);
+        assert_eq!(
+            freshness(Duration::from_millis(2_999), ttl),
+            Freshness::Serve
+        );
+        assert_eq!(
+            freshness(Duration::from_secs(3), ttl),
+            Freshness::ServeAndRevalidate
+        );
+        assert_eq!(
+            freshness(Duration::from_millis(4_999), ttl),
+            Freshness::ServeAndRevalidate
+        );
+        assert_eq!(freshness(ttl, ttl), Freshness::Reload);
+        assert_eq!(freshness(Duration::from_hours(3), ttl), Freshness::Reload);
+    }
+
+    #[tokio::test]
+    async fn snapshot_past_the_stale_bound_is_reloaded_inside_the_request() {
+        let handle = Arc::new(RoutingSnapshotHandle::with_ttl(Duration::from_millis(200)));
+        install_loader(&handle, false, Duration::ZERO);
+        handle.store(Arc::new(snapshot_serving(&["gpt-5"], 101)));
+        assert_eq!(key_ids(&handle, "gpt-5", false).await.unwrap(), vec![101]);
+        assert_eq!(
+            loads(&handle),
+            0,
+            "a snapshot within its TTL is served without loading"
+        );
+
+        // 到了 TTL（线上是空闲几小时后的第一个请求）：请求自己重载，不再把旧拓扑交出去
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        assert_eq!(key_ids(&handle, "gpt-5", false).await.unwrap(), vec![999]);
+        assert_eq!(loads(&handle), 1);
+    }
+
+    #[tokio::test]
+    async fn snapshot_within_the_bound_is_served_while_revalidating_in_background() {
+        let handle = Arc::new(RoutingSnapshotHandle::with_ttl(Duration::from_millis(
+            1_000,
+        )));
+        install_loader(&handle, false, Duration::ZERO);
+        handle.store(Arc::new(snapshot_serving(&["gpt-5"], 101)));
+        tokio::time::sleep(Duration::from_millis(700)).await;
+
+        assert_eq!(key_ids(&handle, "gpt-5", false).await.unwrap(), vec![101]);
+        for _ in 0..100 {
+            if loads(&handle) == 1 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert_eq!(
+            loads(&handle),
+            1,
+            "the stale hit kicks off one background reload"
+        );
+        assert_eq!(key_ids(&handle, "gpt-5", false).await.unwrap(), vec![999]);
+    }
+
+    #[tokio::test]
+    async fn empty_candidates_from_an_aging_snapshot_are_confirmed_by_a_reload() {
+        let handle = Arc::new(RoutingSnapshotHandle::with_ttl(Duration::from_millis(500)));
+        install_loader(&handle, false, Duration::ZERO);
+        handle.store(Arc::new(snapshot_serving(&["gpt-5"], 101)));
+        assert_eq!(
+            key_ids(&handle, "claude-4", false).await.unwrap(),
+            Vec::<i64>::new()
+        );
+        assert_eq!(
+            loads(&handle),
+            0,
+            "a just-loaded snapshot is trusted to be empty"
+        );
+
+        // 快照已有些旧、又说一个候选都没有：先重载确认（线上就是刚恢复的唯一账号），别直接 503
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert_eq!(
+            key_ids(&handle, "claude-4", false).await.unwrap(),
+            vec![999]
+        );
+        assert_eq!(loads(&handle), 1);
+        assert_eq!(key_ids(&handle, "gpt-5", false).await.unwrap(), vec![999]);
+        assert_eq!(
+            loads(&handle),
+            1,
+            "non-empty answers never trigger the recheck"
+        );
+    }
+
+    #[tokio::test]
+    async fn concurrent_fresh_requests_share_reloads_instead_of_one_each() {
+        let handle = Arc::new(RoutingSnapshotHandle::with_ttl(Duration::from_secs(5)));
+        install_loader(&handle, false, Duration::from_millis(50));
+        handle.store(Arc::new(snapshot_serving(&["gpt-5"], 101)));
+
+        let tasks: Vec<_> = (0..8)
+            .map(|_| {
+                let handle = Arc::clone(&handle);
+                tokio::spawn(async move { key_ids(&handle, "gpt-5", true).await })
+            })
+            .collect();
+        for task in tasks {
+            assert_eq!(task.await.unwrap().unwrap(), vec![999]);
+        }
+        // 第一个请求的加载在其余请求到达前就开始了，其余 7 个合用紧接着的那一次
+        assert!(
+            loads(&handle) <= 2,
+            "8 fresh requests ran {} full loads",
+            loads(&handle)
+        );
+    }
+
+    #[tokio::test]
+    async fn failed_reload_routes_on_the_last_snapshot_and_backs_off() {
+        let handle = Arc::new(RoutingSnapshotHandle::with_ttl(Duration::from_millis(300)));
+        install_loader(&handle, true, Duration::ZERO);
+        handle.store(Arc::new(snapshot_serving(&["gpt-5"], 101)));
+        tokio::time::sleep(Duration::from_millis(650)).await;
+
+        // PG 不可用：普通请求按旧快照选路，不让整站报错
+        assert_eq!(key_ids(&handle, "gpt-5", false).await.unwrap(), vec![101]);
+        assert_eq!(loads(&handle), 1);
+        // 刚失败的一个 TTL 内不再重试：fresh 请求直接拿到错误，而不是再排队等一次超时
+        assert!(key_ids(&handle, "gpt-5", true).await.is_err());
+        assert_eq!(loads(&handle), 1);
+        tokio::time::sleep(Duration::from_millis(350)).await;
+        assert!(key_ids(&handle, "gpt-5", true).await.is_err());
+        assert_eq!(
+            loads(&handle),
+            2,
+            "after the backoff the next request tries again"
+        );
+    }
+
+    fn catalog_of(models: &[&str]) -> ModelCatalogSnapshot {
+        ModelCatalogSnapshot::from_parts(
+            models
+                .iter()
+                .map(|m| ResolvedModel {
+                    canonical: (*m).to_owned(),
+                    max_output: None,
+                    fallback_models: Vec::new(),
+                })
+                .collect(),
+            Vec::new(),
+        )
+    }
+
+    /// 替换目录加载：成功时给出含 gpt-5 与 fresh-model 的新目录，失败时报错。
+    fn install_catalog_loader(handle: &ModelCatalogHandle, fail: bool) {
+        let loader: TestCatalogLoader = Arc::new(move || {
+            Box::pin(async move {
+                if fail {
+                    Err(StoreError::InvalidData("test_catalog_reload_failed"))
+                } else {
+                    Ok(catalog_of(&["gpt-5", "fresh-model"]))
+                }
+            })
+        });
+        *handle.test_loader.lock().unwrap() = Some(loader);
+    }
+
+    async fn resolves(handle: &Arc<ModelCatalogHandle>, model: &str) -> Option<String> {
+        let pg = sqlx::PgPool::connect_lazy("postgres://127.0.0.1:1/never_connected").unwrap();
+        handle
+            .resolve(&pg, model)
+            .await
+            .unwrap()
+            .map(|resolved| resolved.canonical)
+    }
+
+    #[tokio::test]
+    async fn catalog_miss_is_confirmed_by_a_reload_once_the_catalog_is_not_brand_new() {
+        let handle = Arc::new(ModelCatalogHandle::with_ttl(Duration::from_secs(60)));
+        install_catalog_loader(&handle, false);
+        handle.store(Arc::new(catalog_of(&["gpt-5"])));
+        assert_eq!(resolves(&handle, "fresh-model").await, None);
+        assert_eq!(
+            handle.loads.load(Ordering::Relaxed),
+            0,
+            "a brand-new catalog is trusted"
+        );
+
+        // 别的副本刚加的模型 / 别名：查不到时先重载确认，不必等 60 秒 TTL 或失效广播
+        tokio::time::sleep(CATALOG_MISS_RECHECK_AGE + Duration::from_millis(100)).await;
+        assert_eq!(
+            resolves(&handle, "fresh-model").await.as_deref(),
+            Some("fresh-model")
+        );
+        assert_eq!(handle.loads.load(Ordering::Relaxed), 1);
+        assert_eq!(resolves(&handle, "gpt-5").await.as_deref(), Some("gpt-5"));
+        assert_eq!(handle.loads.load(Ordering::Relaxed), 1, "hits never reload");
+    }
+
+    #[tokio::test]
+    async fn catalog_past_its_ttl_is_reloaded_and_failures_back_off() {
+        let handle = Arc::new(ModelCatalogHandle::with_ttl(Duration::from_millis(300)));
+        install_catalog_loader(&handle, true);
+        handle.store(Arc::new(catalog_of(&["gpt-5"])));
+        tokio::time::sleep(Duration::from_millis(350)).await;
+
+        // 到了 TTL 在请求里重载；PG 不可用时退回旧目录照常解析
+        assert_eq!(resolves(&handle, "gpt-5").await.as_deref(), Some("gpt-5"));
+        assert_eq!(handle.loads.load(Ordering::Relaxed), 1);
+        // 刚失败：退避期内不再重试
+        assert_eq!(resolves(&handle, "gpt-5").await.as_deref(), Some("gpt-5"));
+        assert_eq!(handle.loads.load(Ordering::Relaxed), 1);
+
+        install_catalog_loader(&handle, false);
+        tokio::time::sleep(CATALOG_FAILURE_BACKOFF + Duration::from_millis(100)).await;
+        assert_eq!(
+            resolves(&handle, "fresh-model").await.as_deref(),
+            Some("fresh-model")
+        );
+        assert_eq!(handle.loads.load(Ordering::Relaxed), 2);
     }
 
     #[tokio::test]

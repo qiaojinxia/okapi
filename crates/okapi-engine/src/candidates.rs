@@ -45,7 +45,7 @@ pub async fn resolve_model_cached(
 /// 模型在池链上的候选渠道：
 /// - 优先命中 `cand_cache`（零拷贝 `Arc::clone`，< 1 µs）；
 /// - 未命中或显式 `fresh` 时经 `ArcSwap<RoutingSnapshot>` 内存倒排快照 O(1) 查表：
-///   常规 TTL 到期走后台单飞 SWR，失效后 500+ 模型并发穿透自动折叠为 **1 次全量拓扑查询**。
+///   过了 TTL 六成后台单飞刷新、到了 TTL 同步重载，失效后 500+ 模型并发穿透自动折叠为 **1 次全量拓扑查询**。
 pub async fn cached_candidates(
     state: &AppState,
     model: &str,

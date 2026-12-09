@@ -379,8 +379,9 @@ impl AppState {
                 self.routing.model_cache.invalidate_all();
                 self.routing.model_catalog.mark_dirty();
                 self.routing.active_models_cache.invalidate_all();
-                self.routing.cand_cache.invalidate_all();
+                // 先标脏再清候选缓存：反过来的话，夹在中间的请求会拿没标脏的旧快照把候选缓存又填回去、再管 5 秒
                 self.routing.routing_snapshot.mark_dirty();
+                self.routing.cand_cache.invalidate_all();
                 self.routing.channel_cost_cache.invalidate_all();
                 self.routing.channel_control_cache.invalidate_all();
                 self.routing.channel_local_usage_cache.invalidate_all();
@@ -392,8 +393,8 @@ impl AppState {
                 self.console_caches.public_catalog.invalidate_all();
             }
             CacheInvalidation::Channels => {
-                self.routing.cand_cache.invalidate_all();
                 self.routing.routing_snapshot.mark_dirty();
+                self.routing.cand_cache.invalidate_all();
                 self.routing.channel_cost_cache.invalidate_all();
                 self.routing.channel_control_cache.invalidate_all();
                 self.routing.channel_local_usage_cache.invalidate_all();
@@ -403,13 +404,13 @@ impl AppState {
                 self.routing.model_cache.invalidate_all();
                 self.routing.model_catalog.mark_dirty();
                 self.routing.active_models_cache.invalidate_all();
-                self.routing.cand_cache.invalidate_all();
                 self.routing.routing_snapshot.mark_dirty();
+                self.routing.cand_cache.invalidate_all();
                 self.console_caches.public_catalog.invalidate_all();
             }
             CacheInvalidation::Pools => {
-                self.routing.cand_cache.invalidate_all();
                 self.routing.routing_snapshot.mark_dirty();
+                self.routing.cand_cache.invalidate_all();
                 self.routing.pool_policies.invalidate_all();
                 self.console_caches.public_catalog.invalidate_all();
             }
