@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import dayjs from 'dayjs'
 import { ArrowRight, CalendarClock, Check, RefreshCw, Sparkles, Ticket, Wallet } from 'lucide-react'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -21,6 +21,7 @@ import { useMe } from '@/hooks/use-auth'
 import { apiFetch } from '@/lib/api'
 import { describeError } from '@/lib/i18n'
 import { formatMoney } from '@/lib/money'
+import { newOperationKey } from '@/lib/operation-key'
 import { qk } from '@/lib/query-keys'
 import { cn } from '@/lib/utils'
 
@@ -118,15 +119,26 @@ export function PortalPlansPage() {
   const current = mine.data?.subscription ?? null
   const walletBalanceMicro = me.data?.balance_micro ?? null
 
+  // 钱包结账的幂等键：同一套餐在成功前的重试（代理超时但后端已扣款、再点一次）共用一个键，后端不会扣第二次；
+  // 成功或换了套餐才换新键
+  const walletAttempt = useRef<{ plan: string; key: string } | null>(null)
   const checkout = useMutation({
-    mutationFn: ({ plan_code, gw }: { plan_code: string; gw: 'wallet' | 'epay' | 'stripe' }) =>
-      apiFetch<CheckoutResp>('/api/me/subscriptions/checkout', {
+    mutationFn: ({ plan_code, gw }: { plan_code: string; gw: 'wallet' | 'epay' | 'stripe' }) => {
+      let headers: Record<string, string> | undefined
+      if (gw === 'wallet') {
+        if (walletAttempt.current?.plan !== plan_code) walletAttempt.current = { plan: plan_code, key: newOperationKey() }
+        headers = { 'Idempotency-Key': walletAttempt.current.key }
+      }
+      return apiFetch<CheckoutResp>('/api/me/subscriptions/checkout', {
         method: 'POST',
         body: { plan_code, gateway: gw },
-      }),
+        headers,
+      })
+    },
     onSuccess: (data) => {
       setError(null)
       if ('paid' in data && data.paid) {
+        walletAttempt.current = null
         toast.success(data.outcome === 'renewed' ? t('portal:subRenewed') : t('portal:subActivated'))
         void Promise.all([
           queryClient.invalidateQueries({ queryKey: qk.me }),
@@ -559,7 +571,8 @@ function PlanCard({
             {t('portal:planWalletInsufficient', { amount: formatMoney(walletShortfall, locale) })}{' '}
             <Link
               to="/portal/topup"
-              search={{ amount: Math.ceil(walletShortfall / 10_000) / 100 }}
+              // 充值页起充 $1：差额不到 $1 时预填 $1，别把人带到一打开就报「最低 $1」的表单
+              search={{ amount: Math.max(1, Math.ceil(walletShortfall / 10_000) / 100) }}
               className="rounded-sm text-primary-ink outline-none hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
             >
               {t('portal:planWalletTopupLink')}

@@ -117,7 +117,7 @@ export function FilterBar({ search, scope, trailing }: {
               className="h-9 min-w-36 flex-1 sm:max-w-80"
               onChange={(e) => changeValue(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter' && e.nativeEvent.isComposing) e.preventDefault()
+                if (e.key === 'Enter' && (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229)) e.preventDefault()
               }}
             /> : <EntitySearchInput id={inputId} kind={kinds[dim]} knownOptions={known[kinds[dim]]}
               aria-label={dimLabel[dim]} value={value} onChange={changeValue} onSubmit={add}

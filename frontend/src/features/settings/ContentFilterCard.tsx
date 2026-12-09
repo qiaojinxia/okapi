@@ -17,6 +17,7 @@ import { usePermission } from '@/hooks/use-auth'
 import { apiFetch } from '@/lib/api'
 import { describeError } from '@/lib/i18n'
 import { commitSetting, invalidateSettingViews } from '@/lib/invalidate'
+import { loadAll } from '@/lib/load-all'
 import { qk } from '@/lib/query-keys'
 import { ContentFilterSandbox } from './content-filter/ContentFilterSandbox'
 import {
@@ -53,7 +54,8 @@ export function ContentFilterCard() {
 
   const groupsQuery = useQuery({
     queryKey: qk.adminGroupOptions,
-    queryFn: () => apiFetch<{ data: { group_code: string; description?: string | null }[] }>('/admin/groups'),
+    // 与用户抽屉的分组选择共用这个 key，取法也要一样：逐页拿全。只取第一页（20 条）会让对面把第 21 个以后的分组当成不存在
+    queryFn: async () => ({ data: await loadAll<{ group_code: string; description?: string | null }>('/admin/groups', (g) => g.group_code) }),
     enabled: can('pricing.read'),
     staleTime: 60_000,
   })

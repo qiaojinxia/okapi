@@ -156,6 +156,8 @@ export function ChannelDrawer({
       const found = await queryClient.fetchQuery({
         queryKey: qk.channelModels(channel.id),
         queryFn: () => apiFetch<{ models: string[] }>(`/admin/channels/${channel.id}/fetch-models`),
+        // 点「拉取」就是要问上游当下的模型：不吃全局 20 秒缓存，否则刚轮换完凭据再拉还是旧列表
+        staleTime: 0,
       })
       const priced = await queryClient
         .fetchQuery(configuredModelsOptions())

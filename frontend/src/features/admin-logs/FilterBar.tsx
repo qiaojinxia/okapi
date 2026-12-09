@@ -101,7 +101,7 @@ export function FilterBar({
           e.preventDefault()
           if (!invalid) onApply()
         }}
-        onKeyDown={(event) => { if (event.key === 'Enter' && event.nativeEvent.isComposing) event.preventDefault() }}
+        onKeyDown={(event) => { if (event.key === 'Enter' && (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)) event.preventDefault() }}
       >
         <ModelSearchInput id="lf-model" className="w-full sm:w-56" aria-label={t('pricing:model')}
           inputClassName="h-11 md:h-9" placeholder={t('portal:logsModelHint')}
@@ -137,7 +137,7 @@ export function FilterBar({
             return (
               // 焦点先落在表单本身：第一个字段是带候选的检索框，一聚焦就弹候选，会盖住下面几行
               <form tabIndex={-1} data-autofocus className="flex min-w-0 flex-col gap-4 outline-none" onSubmit={(e) => { e.preventDefault(); submit() }}
-                onKeyDown={(event) => { if (event.key === 'Enter' && event.nativeEvent.isComposing) event.preventDefault() }}>
+                onKeyDown={(event) => { if (event.key === 'Enter' && (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)) event.preventDefault() }}>
                 <div data-slot="admin-log-advanced" className="grid min-w-0 items-start gap-x-3 gap-y-3 sm:grid-cols-3">
                   {entity('user_id', submit)}
                   {entity('api_key_id', submit)}

@@ -18,7 +18,7 @@ export interface AuditSearch extends PageSearch {
 }
 
 export const Route = createFileRoute('/admin/audit')({
-  staticData: { fitViewport: true },
+  staticData: { fitViewport: 'desktop' },
   validateSearch: (search: Record<string, unknown>): AuditSearch => ({
     ...pageSearch(search),
     actor: text(search.actor),

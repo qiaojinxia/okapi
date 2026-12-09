@@ -1,4 +1,4 @@
-import { formatMoney } from '@/lib/money'
+import { formatMoneyAggregate } from '@/lib/money'
 
 export interface Snapshot {
   input_unit?: string | null
@@ -149,8 +149,9 @@ export function cacheReadShare(row: Pick<LogRow, 'usage'>, locale: string): stri
   return share < 0.001 ? `<${format(0.001)}` : share > 0.999 && share < 1 ? `>${format(0.999)}` : format(share)
 }
 
-// Six decimal places preserve the ledger's micro-USD precision, including tiny calls.
-export const logMoney = (micro: number, locale: string) => formatMoney(micro, locale)
+// 跟随后台的金额小数位；但单笔调用常常不到最小显示单位，这种非零小额保留有效位（最多 6 位小数），
+// 否则缺省 2 位会把 $0.0034 的请求显示成 $0.00，看起来像免费。
+export const logMoney = (micro: number, locale: string) => formatMoneyAggregate(micro, locale, true)
 export const duration = (ms: number | null | undefined, locale: string) => ms == null || ms < 0 ? '—' : ms < 1000 ? `${Math.round(ms).toLocaleString(locale)} ms` : `${(ms / 1000).toLocaleString(locale, { maximumFractionDigits: 2 })} s`
 
 // Display-only reference amounts. Never used to charge a request; never read live prices.

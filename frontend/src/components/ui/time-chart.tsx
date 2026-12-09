@@ -8,6 +8,7 @@ import { Table, THead, TBody, Tr, Th, Td } from '@/components/ui/table'
 import { Pagination } from '@/components/ui/pagination'
 import { clampOffset, DEFAULT_PAGE_SIZE, PAGE_SIZES } from '@/hooks/use-pagination'
 import { downloadCsv } from '@/lib/csv'
+import { percentCeiling } from '@/lib/chart'
 import { cn } from '@/lib/utils'
 
 /// 柱子数不超过它时在柱顶标数值。
@@ -24,7 +25,7 @@ export function chartNumber(n: number, locale: string): string {
   }).format(n)
 }
 
-export function TimeChart({ data, series, format, unit, label, stacked = false, line = false, percent = false, defaultType = 'bar', compact = false, fill = false, minPlotHeight = 144, controls = true, paginateTable = false, secondaryAxis, partialBucket, legendDetail, legendExtra, header, resetKey }: {
+export function TimeChart({ data, series, format, unit, label, stacked = false, line = false, percent = false, percentAxis = 'auto', defaultType = 'bar', compact = false, fill = false, minPlotHeight = 144, controls = true, paginateTable = false, secondaryAxis, partialBucket, legendDetail, legendExtra, header, resetKey }: {
   data: ChartPoint[]
   series: ChartSeries[]
   format: (value: number) => string
@@ -33,6 +34,8 @@ export function TimeChart({ data, series, format, unit, label, stacked = false, 
   stacked?: boolean
   line?: boolean
   percent?: boolean
+  /// 比率图纵轴：`auto` 按数据收紧上限（见 `percentCeiling`）；`full` 固定 0–100%，给 CPU / 内存这类「离满还有多远」的占用率。
+  percentAxis?: 'auto' | 'full'
   defaultType?: 'area' | 'bar'
   compact?: boolean
   /// 桌面端让绘图区撑满父级剩余高度（父级需为 flex 列），避免同排卡片更高时图下方留白。
@@ -149,7 +152,7 @@ export function TimeChart({ data, series, format, unit, label, stacked = false, 
               <defs>{series.map((s, i) => <linearGradient key={s.key} id={`${id}-${i}`} x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor={s.color} stopOpacity={0.28} /><stop offset="100%" stopColor={s.color} stopOpacity={0.025} /></linearGradient>)}</defs>
               <CartesianGrid vertical={false} stroke="var(--color-border)" strokeOpacity={0.4} />
               <XAxis dataKey="bucket" tickFormatter={(value: string) => value.length > 10 ? `${value.slice(5, 10)} ${value.slice(11, 16)}` : value.slice(5)} tick={{ fontSize: 11, fill: 'var(--color-muted-foreground)' }} axisLine={false} tickLine={false} minTickGap={32} tickMargin={10} />
-              <YAxis width={64} domain={percent ? [0, 100] : [axisMinimum(), 'auto']} tick={{ fontSize: 11, fill: 'var(--color-muted-foreground)' }} tickFormatter={(n) => unit === 'USD' ? `$${chartNumber(Number(n), i18n.language)}` : `${chartNumber(Number(n), i18n.language)}${percent ? '%' : ''}`} axisLine={false} tickLine={false} tickMargin={8} />
+              <YAxis width={64} domain={percent ? [0, percentAxis === 'full' ? 100 : percentCeiling] : [axisMinimum(), 'auto']} tick={{ fontSize: 11, fill: 'var(--color-muted-foreground)' }} tickFormatter={(n) => unit === 'USD' ? `$${chartNumber(Number(n), i18n.language)}` : `${chartNumber(Number(n), i18n.language)}${percent ? '%' : ''}`} axisLine={false} tickLine={false} tickMargin={8} />
               {secondaryAxis && <YAxis yAxisId="right" orientation="right" width={56} domain={[axisMinimum(true), 'auto']} tick={{ fontSize: 11, fill: 'var(--color-muted-foreground)' }} tickFormatter={(n) => secondaryAxis.unit === 'USD' ? `$${chartNumber(Number(n), i18n.language)}` : chartNumber(Number(n), i18n.language)} axisLine={false} tickLine={false} tickMargin={8} />}
               <Tooltip cursor={{ stroke: 'var(--color-muted-foreground)', strokeDasharray: '4 4', fill: 'var(--color-muted)', fillOpacity: 0.25 }} content={({ active, payload, label: date }) => {
                 if (!active || !payload?.length) return null

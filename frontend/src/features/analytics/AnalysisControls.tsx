@@ -29,7 +29,7 @@ function Choices({ label, values, onChange, model = false }: { label: string; va
     <label htmlFor={id} className="block text-xs font-medium text-foreground/85">{label}</label>
     <div className="flex min-w-0 gap-2">
       {model ? <ModelInput id={id} value={input} maxLength={256} disabled={disabled} onChange={setInput} onChoose={add} onSubmit={() => add()} className="min-w-0 flex-1" placeholder={t('admin:pickModelsSearch')} />
-        : <Input id={id} value={input} maxLength={256} disabled={disabled} className="min-w-0 flex-1" onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (!e.nativeEvent.isComposing) add() } }} placeholder={t('analysis:enterValue')} />}
+        : <Input id={id} value={input} maxLength={256} disabled={disabled} className="min-w-0 flex-1" onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (!e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) add() } }} placeholder={t('analysis:enterValue')} />}
       <Button variant="outline" onClick={() => add()} disabled={!input.trim() || disabled || values.includes(input.trim())}>{t('analytics:addFilter')}</Button>
     </div>
     {values.length > 0 && <div className="flex max-h-28 flex-wrap gap-1.5 overflow-y-auto pt-0.5">

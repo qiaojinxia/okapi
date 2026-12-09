@@ -10,8 +10,11 @@ import { ErrorState, LoadingState } from '@/components/ui/state'
 import { TBody, THead, Table, Td, Th, Tr } from '@/components/ui/table'
 import { apiFetch } from '@/lib/api'
 import { describeError } from '@/lib/i18n'
-import { formatMoney } from '@/lib/money'
+import { formatMoneyAggregate } from '@/lib/money'
 import { qk } from '@/lib/query-keys'
+
+// 对账看的是 micro 级差额：不足最小显示单位的非零差额保留有效位，否则几十 micro 的不一致会显示成 $0.00。
+const microMoney = (micro: number, locale: string) => formatMoneyAggregate(micro, locale, true)
 
 export interface DriftRow {
   user_id: number
@@ -129,16 +132,16 @@ export function ReconciliationCard() {
                         {d.username ?? '?'}{' '}
                         <span className="text-xs text-muted-foreground">#{d.user_id}</span>
                       </Td>
-                      <Td numeric>{formatMoney(d.events_sum_micro, i18n.language)}</Td>
-                      <Td numeric>{formatMoney(d.redis_effective_micro, i18n.language)}</Td>
+                      <Td numeric>{microMoney(d.events_sum_micro, i18n.language)}</Td>
+                      <Td numeric>{microMoney(d.redis_effective_micro, i18n.language)}</Td>
                       <Td numeric>
                         <Badge variant={delta === 0 ? 'muted' : 'destructive'}>
                           {delta > 0 ? '+' : ''}
-                          {formatMoney(delta, i18n.language)}
+                          {microMoney(delta, i18n.language)}
                         </Badge>
                       </Td>
                       <Td numeric className="text-muted-foreground">
-                        {formatMoney(d.pg_snapshot_micro, i18n.language)}
+                        {microMoney(d.pg_snapshot_micro, i18n.language)}
                       </Td>
                       <Td>
                         <Button

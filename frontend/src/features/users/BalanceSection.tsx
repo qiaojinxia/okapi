@@ -8,19 +8,13 @@ import { toast } from '@/components/ui/toast'
 import { apiFetch } from '@/lib/api'
 import { describeError } from '@/lib/i18n'
 import { formatMoney, usdToMicro } from '@/lib/money'
+import { newOperationKey } from '@/lib/operation-key'
 
 /// 余额分区：充值/扣减 + 余额有效期。
 ///
 /// 有效期用日期选择器而非手写 ISO8601——此前占位符是 2026-12-31T00:00:00Z，
 /// 格式差一个字符后端就 400。选中的日期含当天：按管理员本地时间当天结束提交，
 /// 门户也按本地日期显示到期日；提交 UTC 零点会在东八区当天早上就清零。
-/// 一次充值 / 扣减的幂等键：同一次操作的重复提交（双击、超时后重发）共用它，后端只动一次钱。
-/// `crypto.randomUUID` 只在安全上下文里有（站点按 IP 走 http 时没有），`getRandomValues` 到处都有。
-function newOperationKey(): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(16))
-  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
-}
-
 export function BalanceSection({
   userId,
   onDone,

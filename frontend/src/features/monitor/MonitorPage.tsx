@@ -378,7 +378,7 @@ function TrendsTab({ interval }: { interval: number | false }) {
             <Card key={c.title}>
               <CardHeader><CardTitle className="text-base">{c.title}</CardTitle></CardHeader>
               <CardContent>
-                <TimeChart compact line percent={c.percent} data={c.data} series={c.series} unit={c.unit} label={c.title} format={c.format} />
+                <TimeChart compact line percent={c.percent} percentAxis="full" data={c.data} series={c.series} unit={c.unit} label={c.title} format={c.format} />
               </CardContent>
             </Card>
           ))}

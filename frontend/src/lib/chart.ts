@@ -18,3 +18,13 @@ export const OTHER_COLOR = 'color-mix(in oklch, var(--color-muted-foreground) 45
 export function chartColor(idx: number): string {
   return CHART_PALETTE[idx % CHART_PALETTE.length]
 }
+
+/// 比率图纵轴上限。错误率这类小比率（0.8%）若固定画到 100%，曲线会压成贴底的一条线、看不出起伏；
+/// 最大值不到一半时按数据取一个整齐的上限（1 / 2 / 2.5 / 5 × 10ⁿ，留约两成余量），否则仍画到 100%。
+export function percentCeiling(max: number): number {
+  if (!Number.isFinite(max) || max <= 0 || max >= 50) return 100
+  const target = max * 1.2
+  const step = 10 ** Math.floor(Math.log10(target))
+  const nice = [1, 2, 2.5, 5, 10].map((m) => m * step).find((v) => v >= target - 1e-9) ?? 10 * step
+  return Math.min(100, nice)
+}

@@ -42,7 +42,7 @@ import { loadCatalog } from '@/features/public-pricing/catalog-loader'
 import { useMe } from '@/hooks/use-auth'
 import { ApiError, getKey } from '@/lib/api'
 import { describeError } from '@/lib/i18n'
-import { formatCount, formatMoney } from '@/lib/money'
+import { formatCount, formatMoney, formatMoneyAggregate } from '@/lib/money'
 import { qk } from '@/lib/query-keys'
 
 /// 试用台（IMPLEMENTATION §11.39）：轻量级单栏对话 Agent 形态。
@@ -414,7 +414,8 @@ function Workspace({ userId, group }: { userId: number | undefined; group: strin
                 onChange={(e) => setDraft(e.target.value)}
                 onKeyDown={(e) => {
                   // 回车发送、Shift+回车换行（与主流聊天客户端一致）
-                  if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  // Safari 确认候选词那一下回车时 compositionend 已先触发、isComposing 为 false，只能靠 keyCode 229 认出
+                  if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) {
                     e.preventDefault()
                     submit()
                   }
@@ -725,7 +726,7 @@ function TurnBubble({ turn, locale, cost, onRegenerate, onToolResults }: { turn:
             )}
             {done && turn.ttftMs !== undefined && <span title={t('portal:playgroundTtftHint')}>{t('portal:playgroundTtft', { time: formatDuration(turn.ttftMs) })}</span>}
             {done && speed !== null && <span>{t('portal:playgroundSpeed', { n: speed.toFixed(speed >= 100 ? 0 : 1) })}</span>}
-            {done && cost !== null && <span title={t('portal:playgroundCostHint')}>{t('portal:playgroundCost', { cost: formatMoney(cost, locale) })}</span>}
+            {done && cost !== null && <span title={t('portal:playgroundCostHint')}>{t('portal:playgroundCost', { cost: formatMoneyAggregate(cost, locale, true) })}</span>}
             <span className="ml-auto flex items-center gap-0.5">
               {done && turn.content !== '' && <CopyButton value={turn.content} label={t('portal:playgroundCopyReply')} size="xs" />}
               {onRegenerate && turn.error === undefined && (
