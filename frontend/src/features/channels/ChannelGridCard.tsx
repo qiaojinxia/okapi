@@ -238,7 +238,7 @@ export function ChannelGridCard({
                 loading={pinning}
                 onClick={onTogglePin}
                 className={cn(
-                  pinned && 'text-primary hover:bg-primary-soft hover:text-primary [&_svg]:fill-current',
+                  pinned && 'text-primary-ink hover:bg-primary-soft hover:text-primary-ink [&_svg]:fill-current',
                 )}
               />
               <IconButton

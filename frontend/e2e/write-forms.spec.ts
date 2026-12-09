@@ -497,7 +497,8 @@ test('渠道抽屉键值行：删掉中间一行后剩余行与焦点都不串�
   await drawer.getByRole('tab', { name: '请求与计费行为' }).click()
 
   const headerNames = drawer.getByPlaceholder('OpenAI-Organization')
-  for (const [name, value] of [['X-B', 'b'], ['X-C', 'c']]) {
+  // 头名带首尾空格：输入框保留原样，提交时去掉（后端按原样校验 HeaderName，带空格会 400）
+  for (const [name, value] of [['X-B', 'b'], [' X-C ', 'c']]) {
     await drawer.getByRole('button', { name: '添加请求头' }).click()
     await headerNames.last().fill(name)
     await drawer.getByPlaceholder('org-…').last().fill(value)
@@ -505,7 +506,7 @@ test('渠道抽屉键值行：删掉中间一行后剩余行与焦点都不串�
   await headerNames.nth(1).locator('..').getByRole('button', { name: '×' }).click()
   await page.keyboard.press('Enter')
   await expect(headerNames).toHaveCount(2)
-  expect(await headerNames.evaluateAll((inputs) => inputs.map((input) => (input as HTMLInputElement).value))).toEqual(['OpenAI-Organization', 'X-C'])
+  expect(await headerNames.evaluateAll((inputs) => inputs.map((input) => (input as HTMLInputElement).value))).toEqual(['OpenAI-Organization', ' X-C '])
 
   const fieldNames = drawer.getByPlaceholder('temperature')
   for (const [name, value] of [['a', '1'], ['b', '2'], ['c', '3']]) {

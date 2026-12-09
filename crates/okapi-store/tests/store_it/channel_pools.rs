@@ -565,3 +565,37 @@ async fn deleting_group_or_pool_ignores_soft_deleted_key_overrides() {
     .unwrap();
     assert!(dangling.is_none(), "墓碑上的死引用要一并清掉");
 }
+
+/// 凭证解不开的 key 只摘掉它自己，不拖垮同模型的其他候选（与路由快照同样的故障隔离）：
+/// count_tokens、试用台、图片批任务都走这条查询。全部候选都解不开才报错（多半是主密钥配错）。
+#[tokio::test]
+async fn unreadable_key_is_skipped_unless_every_candidate_fails() {
+    let env = setup().await;
+    let chain = [env.stable_pool.as_str()];
+    // 未封装且不是合法 UTF-8：credential::open 报 InvalidData，与密文损坏走同一条错误路径
+    let corrupt = |channel_id: i64| {
+        sqlx::query("UPDATE channel_keys SET credential_ciphertext = $1 WHERE channel_id = $2")
+            .bind(vec![0xff_u8, 0xfe])
+            .bind(channel_id)
+            .execute(&env.pg)
+    };
+
+    corrupt(env.stable_only).await.unwrap();
+    let left = candidate_channels(&env.pg, &env.model, &chain).await;
+    assert!(
+        !left.contains(&env.stable_only),
+        "解不开的 key 应被跳过：{left:?}"
+    );
+    assert_eq!(left, vec![env.both], "同模型的其他渠道照常可选");
+
+    corrupt(env.both).await.unwrap();
+    let all_failed =
+        okapi_store::channels::candidates_for_model(&env.pg, &env.model, &chain, None).await;
+    assert!(
+        matches!(
+            all_failed,
+            Err(okapi_store::error::StoreError::InvalidData(_))
+        ),
+        "全部候选都解不开时应报错，而不是返回空列表"
+    );
+}

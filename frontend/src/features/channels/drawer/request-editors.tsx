@@ -25,7 +25,8 @@ export function ExtraHeadersEditor({
   const [draft, setDraft] = useState<KeyValueRow[]>(() => Object.entries(value).map(([name, val]) => ({ id: nextId.current++, name, val })))
   const commit = (next: KeyValueRow[]) => {
     setDraft(next)
-    onChange(Object.fromEntries(next.filter((row) => row.name.trim() !== '').map((row) => [row.name, row.val])))
+    // 头名要去掉首尾空格：后端按原样校验 HeaderName，带空格的名字会让整个渠道保存失败（400）
+    onChange(Object.fromEntries(next.filter((row) => row.name.trim() !== '').map((row) => [row.name.trim(), row.val])))
   }
   const setRow = (id: number, patch: Partial<KeyValueRow>) => commit(draft.map((row) => (row.id === id ? { ...row, ...patch } : row)))
   const removeRow = (id: number) => commit(draft.filter((row) => row.id !== id))

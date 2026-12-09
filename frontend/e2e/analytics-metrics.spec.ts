@@ -108,6 +108,17 @@ test('分析窗口超过日志页 90 天上限时，调用明细深链改用绝�
   expect(long.get('model')).toBe('measured-zero')
 })
 
+test('分析按分组筛选时，调用明细深链带上同一分组，明细不混进其他分组', async ({ page }) => {
+  await prepare(page)
+  await page.goto('/admin/stats?view=breakdown&group=vip')
+  await page.getByRole('row').filter({ hasText: 'measured-zero' })
+    .getByRole('button', { name: '查看这一行的调用明细' }).click()
+  await expect(page).toHaveURL(/\/admin\/logs\?/)
+  const params = new URL(page.url()).searchParams
+  expect(params.get('group')).toBe('vip')
+  expect(params.get('model')).toBe('measured-zero')
+})
+
 test('分析 KPI 区分明确零缓存与未知缓存，缺失当前时延不显示负百分百', async ({ page }) => {
   let data = report({ ...metrics, cache_hit_bp: 0, cached_tokens: 0 })
   await prepare(page, () => data)

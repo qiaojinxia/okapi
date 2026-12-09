@@ -434,7 +434,12 @@ pub async fn candidates_for_model(
     // 同一把 key 经两个池各出一行：先跳过在当前池被摘流（enabled = false）的行，
     // 再保留池序靠前的那行（SQL 已按池序排好），这样在主池摘流不影响其在降级池继续服务。
     let mut seen = std::collections::HashSet::new();
-    rows.into_iter()
+    // 故障隔离与路由快照（routing_snapshot::load）一致：单把凭证或代理密文解不开的 key 只摘掉这一行
+    // 并记错误日志；只有全部候选行都解不开（例如 master_key 缺失或配错）才向上报错。
+    let mut candidate_rows = 0_usize;
+    let mut first_row_error: Option<StoreError> = None;
+    let candidates: Vec<ChannelCandidate> = rows
+        .into_iter()
         .filter_map(|r| {
             let pool_code = usize::try_from(r.pool_rank)
                 .ok()
@@ -490,7 +495,7 @@ pub async fn candidates_for_model(
                 advanced_routes,
             ))
         })
-        .map(
+        .filter_map(
             |(
                 r,
                 pool_role,
@@ -501,7 +506,20 @@ pub async fn candidates_for_model(
                 status_code_mapping,
                 advanced_routes,
             )| {
-            let credential = crate::credential::open(master_key, &r.credential_ciphertext)?;
+            candidate_rows += 1;
+            let credential = match crate::credential::open(master_key, &r.credential_ciphertext) {
+                Ok(credential) => credential,
+                Err(error) => {
+                    tracing::error!(
+                        channel_id = r.channel_id,
+                        channel_key_id = r.channel_key_id,
+                        %error,
+                        "skipping unreadable channel key credential in candidate lookup"
+                    );
+                    first_row_error.get_or_insert(error);
+                    return None;
+                }
+            };
             let responses_native = responses_native_for(&r.provider, r.responses_native);
             let (same_key_retries, first_output_timeout_secs) =
                 retry_knobs(r.retry_policy.as_ref());
@@ -510,17 +528,38 @@ pub async fn candidates_for_model(
                 &r.egress_mode,
                 r.egress_proxy_id,
                 r.egress_url.as_deref(),
-            )? {
-                Resolved::Proxy { id, url } => (Some(url), Some(id)),
-                Resolved::Direct | Resolved::Unavailable => (None, None),
+            ) {
+                Ok(Resolved::Proxy { id, url }) => (Some(url), Some(id)),
+                Ok(Resolved::Direct | Resolved::Unavailable) => (None, None),
+                Err(error) => {
+                    tracing::error!(
+                        channel_id = r.channel_id,
+                        channel_key_id = r.channel_key_id,
+                        %error,
+                        "skipping channel key with unreadable egress credential in candidate lookup"
+                    );
+                    first_row_error.get_or_insert(error);
+                    return None;
+                }
             };
-            let egress_rotation = r
+            let egress_rotation = match r
                 .egress_members
                 .map(|members| rotation_members(master_key, members))
-                .transpose()?
-                .filter(|members| !members.is_empty())
-                .map(Arc::from);
-            Ok(ChannelCandidate {
+                .transpose()
+            {
+                Ok(members) => members.filter(|m| !m.is_empty()).map(Arc::from),
+                Err(error) => {
+                    tracing::error!(
+                        channel_id = r.channel_id,
+                        channel_key_id = r.channel_key_id,
+                        %error,
+                        "skipping channel key with unreadable rotation egress in candidate lookup"
+                    );
+                    first_row_error.get_or_insert(error);
+                    return None;
+                }
+            };
+            Some(ChannelCandidate {
                 api_version: r.api_version,
                 aws_region: r.aws_region,
                 oauth_token_url: r.oauth_token_url,
@@ -578,7 +617,14 @@ pub async fn candidates_for_model(
                 warm_affinity: false,
             })
         })
-        .collect()
+        .collect();
+    if candidate_rows > 0
+        && candidates.is_empty()
+        && let Some(err) = first_row_error
+    {
+        return Err(err);
+    }
+    Ok(candidates)
 }
 
 /// `channels.retry_policy` 的两个生效值：(同 key 重试次数, 首字窗口秒)。

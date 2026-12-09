@@ -159,6 +159,8 @@ export function BreakdownView({ tabs, search }: { tabs?: React.ReactNode; search
       user_id: search.user_id,
       api_key_id: search.api_key_id,
       channel_id: search.channel_id,
+      // 分组筛选也要带过去：两边都按 group_code 过滤，漏掉它明细会混进其他分组
+      group: search.group,
       // 超过日志页 90 天上限的窗口改用绝对起点：hours 会被后端静默钳到 2160，对账漏掉更早的记录
       ...logsWindow(effectiveDays(search)),
     }

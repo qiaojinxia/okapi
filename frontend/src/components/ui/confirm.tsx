@@ -124,6 +124,8 @@ function ConfirmLayer({
   return (
     <div
       aria-hidden={!isPresent || undefined}
+      // 退场动画期间整层不可聚焦：只设 aria-hidden 时 Tab 仍能落到即将消失的按钮上（同 drawer）
+      inert={!isPresent || undefined}
       className={cn(
         'fixed inset-0 z-50 flex items-center justify-center p-4',
         !isPresent && 'pointer-events-none',

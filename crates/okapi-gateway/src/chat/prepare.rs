@@ -400,6 +400,9 @@ pub(super) async fn prepare_chat(
     member_limit_result?;
     // 分组级 [rpm, rph] + 用户×模型 RPM：单次原子 Lua 往返（任一超限不空耗其他轴配额）
     super::super::admission::check_group_and_model_rates(state, &key, &canonical).await?;
+    // 存档策略在预扣之前读：设置缓存未命中会查 PG 而挂起。调用方拿到 bill 后才装 CancelRefund，
+    // 预扣之后若还有 await，客户端恰在此时断开，预扣和并发槽就要悬到 TTL 过期才释放。
+    let archive_policy = state.conversation_archive_policy().await;
 
     // 预扣（余额 + RPM/TPM/RPD + 并发，单 Lua 原子）
     let super::super::admission::Reserved {
@@ -415,7 +418,7 @@ pub(super) async fn prepare_chat(
     )
     .await?;
 
-    // —— 预扣已建立：此后一切失败路径必须退款（settle_failure）——
+    // —— 预扣已建立：此后一切失败路径必须退款（settle_failure），返回 bill 之前不能再有 await ——
     let bill_model_for_tier = canonical.clone();
     let trace = super::super::diagnostics::Trace::current()
         .unwrap_or_else(|| super::super::diagnostics::Trace::new(headers));
@@ -432,7 +435,6 @@ pub(super) async fn prepare_chat(
         );
     }
     let effective_strategy = Some(effective_policy.strategy.clone());
-    let archive_policy = state.conversation_archive_policy().await;
     let archive = (archive_policy.enabled && pin.is_none()).then(|| {
         Arc::new(match parsed {
             Some(value) => okapi_engine::conversation_archive::prepare_request_value(
