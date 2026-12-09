@@ -97,6 +97,27 @@ async fn mock_truncated(_body: axum::body::Bytes) -> axum::response::Response {
     sse_response(sse_body(&[role_chunk()], false))
 }
 
+/// 先回角色块，之后每 500ms 回一个没有正文的块（像看不到内容的长思考期间只有心跳），7 秒后才出正文。
+async fn mock_silent(_body: axum::body::Bytes) -> axum::response::Response {
+    use futures::StreamExt as _;
+    let heartbeat = json!({"id":"c","object":"chat.completion.chunk",
+        "choices":[{"index":0,"delta":{}}]});
+    let mut frames: Vec<(u64, String)> = vec![(0, format!("data: {}\n\n", role_chunk()))];
+    frames.extend((0..14).map(|_| (500, format!("data: {heartbeat}\n\n"))));
+    frames.push((0, format!("data: {}\n\n", content_chunk("Hello"))));
+    frames.push((0, format!("data: {}\n\n", usage_chunk(100, 0, 20))));
+    frames.push((0, "data: [DONE]\n\n".to_owned()));
+    let body = futures::stream::iter(frames).then(|(delay_ms, frame)| async move {
+        tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+        Ok::<_, std::convert::Infallible>(bytes::Bytes::from(frame))
+    });
+    (
+        [(axum::http::header::CONTENT_TYPE, "text/event-stream")],
+        axum::body::Body::from_stream(body),
+    )
+        .into_response()
+}
+
 async fn mock_fail(_body: axum::body::Bytes) -> axum::response::Response {
     (
         axum::http::StatusCode::INTERNAL_SERVER_ERROR,
@@ -111,6 +132,7 @@ async fn spawn_mock() -> SocketAddr {
         .route("/cache/v1/chat/completions", post(mock_cache))
         .route("/empty/v1/chat/completions", post(mock_empty))
         .route("/truncated/v1/chat/completions", post(mock_truncated))
+        .route("/silent/v1/chat/completions", post(mock_silent))
         .route("/fail/v1/chat/completions", post(mock_fail));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -182,6 +204,14 @@ async fn setup(pricing: (&str, &str, &str), balance: Money, channels: &[(&str, i
         .execute(&pg)
         .await
         .unwrap();
+        if *path == "/silent/v1" {
+            // 首字窗口取允许的最小值 5 秒，测试不必等缺省的 30 秒
+            sqlx::query("UPDATE channels SET retry_policy = '{\"first_output_timeout_secs\":5}'::jsonb WHERE id = $1")
+                .bind(channel_id)
+                .execute(&pg)
+                .await
+                .unwrap();
+        }
     }
 
     published_pricing::publish(&pg, user_id).await;
@@ -302,9 +332,11 @@ async fn stream_happy_path_bills_exactly() {
     assert_eq!(balance.as_micros(), 10_000_000 - 240);
 }
 
-/// 空回复不计费：干净错误 + 全额退款（§3.7-2）。
+/// 上游正常收尾的空回复（只有角色块 + `[DONE]`）是这个请求本身的结果：已经没有别的候选时原样交给客户端、
+/// 按上游给的（这里是估算的）用量结算，不回 502——客户端拿到 502 会把同一个请求原样重发，每次都一样，
+/// Claude Code 一连重试十次（2026-12-09 线上）。
 #[tokio::test]
-async fn empty_completion_is_free_and_clean_error() {
+async fn a_normally_finished_empty_reply_reaches_the_client_on_the_last_candidate() {
     let env = setup(
         ("1", "1", "1"),
         Money::from_micros(10_000_000),
@@ -312,22 +344,41 @@ async fn empty_completion_is_free_and_clean_error() {
     )
     .await;
     let resp = post_chat(&env, true).await;
-    assert_eq!(resp.status(), 502);
+    assert_eq!(resp.status(), 200);
     let request_id = request_id_of(&resp);
-    let body: Value = resp.json().await.unwrap();
-    assert_eq!(body["error"]["code"], "empty_completion");
+    let text = resp.text().await.unwrap();
+    assert!(text.contains(r#""role":"assistant""#), "{text}");
+    assert!(text.contains("[DONE]"), "{text}");
 
     let rec = wait_record(&env.pg, request_id).await;
-    assert_eq!(rec.amount_micro, 0);
-    assert_eq!(rec.status, 40, "failed");
-    assert_eq!(rec.log_type, 5, "错误日志");
-    let balance = env.ledger.balance(env.user_id).await.unwrap();
-    assert_eq!(balance.as_micros(), 10_000_000, "余额分毫未动");
+    assert_eq!((rec.status, rec.log_type), (20, 2), "按成功结算");
+    assert_eq!(rec.failover_count, 0);
+}
+
+/// 还有别的候选时，空回复照旧无痕换渠道：多渠道部署里坏掉的中转站回「200 + 空内容」也不会漏给客户端。
+#[tokio::test]
+async fn an_empty_reply_still_fails_over_while_another_candidate_is_left() {
+    let env = setup(
+        ("1", "1", "1"),
+        Money::from_micros(10_000_000),
+        &[("/empty/v1", 10), ("/ok/v1", 0)],
+    )
+    .await;
+    let resp = post_chat(&env, true).await;
+    assert_eq!(resp.status(), 200);
+    let request_id = request_id_of(&resp);
+    let text = resp.text().await.unwrap();
+    assert!(text.contains("Hello"), "{text}");
+
+    let rec = wait_record(&env.pg, request_id).await;
+    assert_eq!(rec.status, 20);
+    assert_eq!(rec.failover_count, 1);
+    assert_eq!(rec.amount_micro, 240);
 }
 
 /// 空回复对 key 健康的两种含义：上游正常收尾（带 `[DONE]`）的空回复是这个请求自己的结果，
 /// 客户端重发多少次都一样，不能把 key 打进冷却——渠道里只有这一把时，那会让所有请求 503（2026-11-21 线上）；
-/// 流被截断（没有终止事件）的空回复才按瞬态失败连续计数、到阈值冷却。
+/// 它现在原样交给客户端。流被截断（没有终止事件）的空回复才按瞬态失败连续计数、到阈值冷却。
 #[tokio::test]
 async fn only_a_truncated_empty_stream_counts_against_the_key() {
     async fn key_state(env: &TestEnv) -> (i16, i32, bool) {
@@ -340,7 +391,7 @@ async fn only_a_truncated_empty_stream_counts_against_the_key() {
         .await
         .unwrap()
     }
-    for (path, cooled) in [("/empty/v1", false), ("/truncated/v1", true)] {
+    for (path, truncated) in [("/empty/v1", false), ("/truncated/v1", true)] {
         let env = setup(
             ("1", "1", "1"),
             Money::from_micros(10_000_000),
@@ -349,12 +400,17 @@ async fn only_a_truncated_empty_stream_counts_against_the_key() {
         .await;
         for _ in 0..3 {
             let resp = post_chat(&env, true).await;
-            assert_eq!(resp.status(), 502, "{path}");
-            let body: Value = resp.json().await.unwrap();
-            assert_eq!(body["error"]["code"], "empty_completion", "{path}");
+            if truncated {
+                assert_eq!(resp.status(), 502, "{path}");
+                let body: Value = resp.json().await.unwrap();
+                assert_eq!(body["error"]["code"], "empty_completion", "{path}");
+            } else {
+                assert_eq!(resp.status(), 200, "{path}");
+                let _ = resp.text().await.unwrap();
+            }
         }
         let (status, failed, cooling) = key_state(&env).await;
-        if cooled {
+        if truncated {
             assert_eq!((status, cooling), (2, true), "{path}: 截断三次 → 冷却");
         } else {
             assert_eq!(
@@ -364,6 +420,44 @@ async fn only_a_truncated_empty_stream_counts_against_the_key() {
             );
         }
     }
+}
+
+/// 上游一直在回事件、过了首字窗口仍没有正文（长上下文里看不到内容的长思考）：不再扣着，先把响应头和已有事件
+/// 交给客户端，正文出来后照常接上；首字时间按正文出现的时刻记。以前要等到正文或缓冲撑满，客户端五分多钟
+/// 收不到一个字节，自己断开重发（2026-12-09 线上）。
+#[tokio::test]
+async fn a_long_silent_start_is_forwarded_once_the_first_output_window_passes() {
+    let env = setup(
+        ("1", "1", "1"),
+        Money::from_micros(10_000_000),
+        &[("/silent/v1", 0)],
+    )
+    .await;
+    let started = std::time::Instant::now();
+    let resp = post_chat(&env, true).await;
+    let headers_after = started.elapsed();
+    assert_eq!(resp.status(), 200);
+    assert!(
+        headers_after < Duration::from_millis(6_500),
+        "响应头要在正文（第 7 秒）出来之前到：{headers_after:?}"
+    );
+    let request_id = request_id_of(&resp);
+    let text = resp.text().await.unwrap();
+    assert!(text.contains("Hello"), "{text}");
+    assert!(text.contains("[DONE]"), "{text}");
+
+    let rec = wait_record(&env.pg, request_id).await;
+    assert_eq!(rec.status, 20);
+    let ttft: Option<i32> =
+        sqlx::query_scalar("SELECT ttft_ms FROM billing_records WHERE request_id = $1")
+            .bind(request_id)
+            .fetch_one(&env.pg)
+            .await
+            .unwrap();
+    assert!(
+        ttft.is_some_and(|ms| ms >= 6_900),
+        "首字时间按正文出现的时刻记：{ttft:?}"
+    );
 }
 
 /// 首字前失败 failover：客户端无感拿到完整流，failover_count=1。

@@ -37,7 +37,8 @@ pub(super) async fn try_model(
     let mut stopped_early = false;
 
     let attempt_cap = bill.attempt_cap();
-    for mut cand in candidates {
+    let total = super::super::scheduler::CandidateSet::len(&candidates);
+    for (index, mut cand) in candidates.into_iter().enumerate() {
         if attempted >= attempt_cap {
             stopped_early = true;
             break;
@@ -53,6 +54,11 @@ pub(super) async fn try_model(
             continue;
         }
         attempted += 1;
+        // 之后不会再试别的候选：最后一个、次数用尽，或请求不许改投（见 `attempt_stream` 的空回复处理）
+        let last_resort = index + 1 == total
+            || attempted >= attempt_cap
+            || !bill.prefs.allow_fallbacks
+            || bill.response_parent.is_some();
 
         let upstream_model = cand.upstream_model(&bill.model).into_owned();
         let mut body_up = match build_upstream_body_owned(
@@ -143,6 +149,7 @@ pub(super) async fn try_model(
                         failover,
                         sticky_layer,
                         retry,
+                        last_resort,
                     )
                     .await
                 } else {

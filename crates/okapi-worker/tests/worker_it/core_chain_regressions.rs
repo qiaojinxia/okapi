@@ -1214,17 +1214,26 @@ async fn concurrent_failures_trigger_one_base_pause() {
     assert!(pause <= 60, "one base pause, not an escalated one: {pause}");
 }
 
-/// 预算耗尽的空流照旧不计费、换渠道，但不记成 key 故障；被截断又说不出原因的空流仍然计数。
+/// 预算耗尽的空流（`finish_reason=length`、没有可见输出）正常收尾：已经没有别的候选时原样交给客户端——
+/// 直连上游拿到的也是这个结局，客户端认得出是预算用完——按上游给的用量结算，不记成 key 故障；
+/// 被截断又说不出原因的空流仍然回 502 并计数。
 #[tokio::test]
 async fn request_caused_empty_stream_does_not_penalize_the_key() {
     let env = setup("length", None).await;
     let resp = post_chat(&env, true, None).await.unwrap();
-    assert_eq!(resp.status(), 502);
-    let body: Value = resp.json().await.unwrap();
-    assert_eq!(body["error"]["code"], "empty_completion");
+    assert_eq!(resp.status(), 200);
+    let text = resp.text().await.unwrap();
+    assert!(text.contains(r#""finish_reason":"length""#), "{text}");
     assert_eq!(key_state(&env.pg, env.channel_key).await, (1, 0));
-    let balance = env.ledger.balance(env.user_id).await.unwrap();
-    assert_eq!(balance.as_micros(), BALANCE, "still not billed");
+    let mut balance = env.ledger.balance(env.user_id).await.unwrap().as_micros();
+    for _ in 0..50 {
+        if balance < BALANCE {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        balance = env.ledger.balance(env.user_id).await.unwrap().as_micros();
+    }
+    assert!(balance < BALANCE, "billed by the upstream usage: {balance}");
 
     let broken = setup("empty", None).await;
     let resp = post_chat(&broken, true, None).await.unwrap();

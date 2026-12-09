@@ -42,6 +42,8 @@ pub(super) fn first_output_buffer_full(buffered: &[ChatEvent]) -> bool {
             > 16 * 1024 * 1024
 }
 
+/// `last_resort`：这是本请求最后一个会去试的候选（没有别的候选、次数用尽或请求不许改投）。
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn attempt_stream(
     bill: &RequestBilling,
     cand: &ChannelCandidate,
@@ -50,6 +52,7 @@ pub(super) async fn attempt_stream(
     failover: i16,
     sticky_layer: i16,
     retry: i16,
+    last_resort: bool,
 ) -> Result<Response, AttemptError> {
     let channel = (cand.channel_id, cand.channel_key_id);
     let connect = capture_relayed(dispatch_chat(bill, cand, base, body, true));
@@ -86,52 +89,74 @@ pub(super) async fn attempt_stream(
     )
     .await;
 
-    match first {
+    let ttft_known = match first {
         Err(_) => {
             // 超时前收到了几个事件：0 = 上游挂死；>0 = 已开始处理但空闲超过窗口
             bill.trace
                 .set("first_output_events", serde_json::json!(buffered.len()));
             bill.trace.failure(&UpstreamError::Timeout);
-            Err(AttemptError::Retriable {
+            return Err(AttemptError::Retriable {
                 code: codes::UPSTREAM_TIMEOUT,
                 upstream_status: None,
                 failure_kind: KeyFailure::Request,
                 model_fault: None,
-            })
+            });
         }
-        Ok(Err(err)) => Err(classify_fatal(err, failover, channel)),
+        Ok(Err(err)) => return Err(classify_fatal(err, failover, channel)),
         Ok(Ok(FirstOutput::Empty { completed })) => {
-            Err(empty_stream(bill, &buffered, note, completed))
-        }
-        Ok(Ok(FirstOutput::Output)) => {
-            let mut writer = response_writer(bill, cand);
-            for event in &buffered {
-                capture_response_event(&mut writer, bill, event)
-                    .await
-                    .map_err(|err| {
-                        AttemptError::Fatal(ForwardFailure::app(err, failover, Some(channel)))
-                    })?;
+            if !(completed && note.is_none() && last_resort) {
+                return Err(empty_stream(bill, &buffered, note, completed));
             }
-            let resp = spawn_stream_pump(
-                bill.clone(),
-                cand_info(
-                    cand,
-                    &bill.model,
-                    bill.is_stream,
-                    bill.ingress,
-                    sticky_layer,
-                    retry,
-                ),
-                handle,
-                buffered,
-                writer,
-                elapsed_ms_i32(bill.started),
-                failover,
-            )
-            .await;
-            Ok(with_relayed(resp, cand, bill, relayed))
+            // 上游正常收尾、什么也没说的空回复（如 Anthropic 对某些对话回空的 `end_turn`）是这个
+            // 请求本身的结果，已经没有别的候选可换时原样交给客户端——直连上游拿到的也是它。回 502 的话
+            // 客户端会把同一个请求原样重发、每次都一样，Claude Code 一连重试十次（2026-12-09 线上）。
+            bill.trace.set(
+                "empty_stream",
+                serde_json::json!({
+                    "completed": true,
+                    "stop_reason": stop_reason(&buffered),
+                    "events": buffered.len(),
+                    "passed_through": true,
+                }),
+            );
+            buffered.push(ChatEvent::Done);
+            true
         }
+        Ok(Ok(FirstOutput::Output)) => true,
+        Ok(Ok(FirstOutput::Silent)) => {
+            bill.trace.set(
+                "first_output_committed_silent",
+                serde_json::json!(buffered.len()),
+            );
+            false
+        }
+    };
+    let mut writer = response_writer(bill, cand);
+    for event in &buffered {
+        capture_response_event(&mut writer, bill, event)
+            .await
+            .map_err(|err| {
+                AttemptError::Fatal(ForwardFailure::app(err, failover, Some(channel)))
+            })?;
     }
+    let resp = spawn_stream_pump(
+        bill.clone(),
+        cand_info(
+            cand,
+            &bill.model,
+            bill.is_stream,
+            bill.ingress,
+            sticky_layer,
+            retry,
+        ),
+        handle,
+        buffered,
+        writer,
+        ttft_known.then(|| elapsed_ms_i32(bill.started)),
+        failover,
+    )
+    .await;
+    Ok(with_relayed(resp, cand, bill, relayed))
 }
 
 /// 上游给的、Codex CLI 要读的头回给客户端：轮内粘性令牌带账号标签（见
@@ -202,6 +227,9 @@ pub(super) fn stream_failure_in(
 /// 首字前只缓冲：窗口内失败/空回复对客户端无痕（§3.7-1/2）
 /// 窗口分两段：一个事件都没有按渠道的首字窗口判挂死；上游已经开始回事件（message_start、
 /// ping）说明在处理，长上下文的预填充与思考常超过 30 秒，改按空闲计、每来一个事件重新计时。
+/// 但不能一直扣着：上游在回事件、过了首字窗口仍没有正文时就不再缓冲（`FirstOutput::Silent`），
+/// 否则客户端几分钟收不到一个字节，自己断开重发（2026-12-09 线上：看不到内容的长思考五分多钟，
+/// 256 个事件撑满首字缓冲后判失败重来）。代价是这一次放弃首字前的无痕换渠道。
 async fn wait_first_output<S>(
     events: &mut S,
     first_output_window: std::time::Duration,
@@ -211,6 +239,7 @@ async fn wait_first_output<S>(
 where
     S: futures::Stream<Item = Result<ChatEvent, UpstreamError>> + Unpin,
 {
+    let started = tokio::time::Instant::now();
     let mut window = first_output_window;
     loop {
         match tokio::time::timeout(window, events.next()).await? {
@@ -235,6 +264,9 @@ where
                 if has_output {
                     return Ok(Ok(FirstOutput::Output));
                 }
+                if started.elapsed() >= first_output_window {
+                    return Ok(Ok(FirstOutput::Silent));
+                }
             }
             end @ (Some(Ok(ChatEvent::Done)) | None) => {
                 return Ok(Ok(FirstOutput::Empty {
@@ -246,10 +278,12 @@ where
     }
 }
 
-/// 首字等待的结局：有输出；或一个字没出就结束了——`completed` 区分上游正常收尾（发了终止事件：
-/// Anthropic `message_stop`、OpenAI `[DONE]`）与流直接断掉（截断），两者对 key 健康的含义不同（见 `empty_completion`）。
+/// 首字等待的结局：有输出；上游一直在回事件、过了首字窗口仍没有正文（不再缓冲，开始往客户端转）；
+/// 或一个字没出就结束了——`completed` 区分上游正常收尾（发了终止事件：Anthropic `message_stop`、
+/// OpenAI `[DONE]`）与流直接断掉（截断），两者对 key 健康的含义不同（见 `empty_completion`）。
 enum FirstOutput {
     Output,
+    Silent,
     Empty { completed: bool },
 }
 

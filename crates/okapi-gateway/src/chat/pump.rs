@@ -94,15 +94,15 @@ pub(super) async fn spawn_stream_pump(
     mut handle: StreamHandle,
     buffered: Vec<ChatEvent>,
     mut writer: Option<ResponseWriter>,
-    ttft_ms: i32,
+    // None：首字缓冲没等到正文就开始转发（`FirstOutput::Silent`），首字时间等第一段正文出来再记
+    ttft_ms: Option<i32>,
     failover: i16,
 ) -> Response {
     let setting = bill.state.setting_cached("streaming_policy").await;
     let policy = super::super::stream_policy::StreamPolicy::from_setting(setting.as_ref().as_ref());
-    okapi_kernel::metrics::global().record_upstream_ttft(
-        &info.provider,
-        Duration::from_millis(u64::try_from(ttft_ms.max(0)).unwrap_or(0)),
-    );
+    if let Some(ttft_ms) = ttft_ms {
+        record_ttft(&info.provider, ttft_ms);
+    }
     if failover > 0 {
         okapi_kernel::metrics::global().record_upstream_failover();
     }
@@ -127,7 +127,11 @@ pub(super) async fn spawn_stream_pump(
 
         let mut terminal = Vec::new();
         let mut terminal_gate = TerminalGate::new(bill.ingress, bill.choices);
+        let mut ttft_ms = ttft_ms;
+        // 正常收尾的空回复原样转发时，终止事件已在缓冲里
+        let mut saw_done = false;
         for event in buffered {
+            saw_done |= matches!(event, ChatEvent::Done);
             if let ChatEvent::Data { raw, .. } = &event {
                 bill.trace.stream_event(raw);
                 if let Some(collector) = archive_collector.as_mut() {
@@ -156,7 +160,6 @@ pub(super) async fn spawn_stream_pump(
                 break;
             }
         }
-        let mut saw_done = false;
         while !client_gone && !saw_done {
             let next = tokio::time::timeout_at(policy.deadline(bill.deadline()), handle.events.next()).await
                 .unwrap_or(Some(Err(UpstreamError::Timeout)));
@@ -179,6 +182,11 @@ pub(super) async fn spawn_stream_pump(
                         break;
                     }
                     saw_done = matches!(event, ChatEvent::Done);
+                    if ttft_ms.is_none() && matches!(event, ChatEvent::Data { has_output: true, .. }) {
+                        let first_output = super::elapsed_ms_i32(bill.started);
+                        record_ttft(&info.provider, first_output);
+                        ttft_ms = Some(first_output);
+                    }
                     if terminal_gate.defer(&event) {
                         capture_terminal_usage(&event, &mut usage, &mut content_chars);
                         if terminal.len() >= 16 { break; }
@@ -227,7 +235,8 @@ pub(super) async fn spawn_stream_pump(
             &info,
             usage,
             content_chars,
-            ttft_ms,
+            // 一直没等到正文（沉默转发后又空着收尾）：首字时间记成整段耗时
+            ttft_ms.unwrap_or_else(|| super::elapsed_ms_i32(bill.started)),
             failover,
             client_gone,
             resp_meta,
@@ -460,6 +469,13 @@ pub(super) async fn push_event(
     tokio::time::timeout(Duration::from_secs(10), tx.send(Ok(sse_event)))
         .await
         .is_ok_and(|result| result.is_ok())
+}
+
+fn record_ttft(provider: &str, ttft_ms: i32) {
+    okapi_kernel::metrics::global().record_upstream_ttft(
+        provider,
+        Duration::from_millis(u64::try_from(ttft_ms.max(0)).unwrap_or(0)),
+    );
 }
 
 #[allow(clippy::too_many_arguments)]
