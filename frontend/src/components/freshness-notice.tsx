@@ -12,6 +12,6 @@ export function FreshnessNotice({ value }: { value?: Freshness }) {
     </span>
     <span>{t('analysis:lastIngested', { time: time(value.last_ingested_at) })}</span>
     {(value.pending_events > 0 || value.failed_events > 0 || value.stale) && <span>{t('analysis:backlog', { n: value.pending_events, failed: value.failed_events, age: value.queue_age_seconds ?? value.event_gap_seconds ?? 0 })}</span>}
-    <span className="ml-auto opacity-80">{t(value.stale ? 'analysis:delayed' : 'analysis:siteFreshness')}</span>
+    <span className="ml-auto">{t(value.stale ? 'analysis:delayed' : 'analysis:siteFreshness')}</span>
   </div>
 }

@@ -74,7 +74,7 @@ export function GroupsPage() {
           <EmptyState
             hint={t('admin:groupsDesc')}
             action={
-              <Button onClick={() => setDrawer({})}>
+              <Button variant="outline" onClick={() => setDrawer({})}>
                 <Plus className="h-4 w-4" />
                 {t('admin:groupCreate')}
               </Button>

@@ -214,7 +214,7 @@ export function KpiStrip({
 
   const cur = total ?? {}
   const prev = previous ?? {}
-  const vsPrev = <span className="truncate text-[11px] leading-4 text-muted-foreground/85">{t('analytics:vsPrevious', { days })}</span>
+  const vsPrev = <span className="truncate text-[11px] leading-4 text-muted-foreground">{t('analytics:vsPrevious', { days })}</span>
   const errBp = cur.error_rate_bp ?? 0
   const pick = (metric: TrendMetric) => (onPickMetric ? () => onPickMetric(metric) : undefined)
 
@@ -263,7 +263,7 @@ export function KpiStrip({
                 <span
                   title={cur.known_margin_micro != null ? `${spendMeta} — ${t('analysis:costHint')}` : spendMeta}
                   className={cn(
-                    'block line-clamp-2 text-[11px] leading-4 text-muted-foreground/85 tabular-nums',
+                    'block line-clamp-2 text-[11px] leading-4 text-muted-foreground tabular-nums',
                     cur.known_margin_micro != null && cur.known_margin_micro < 0 && 'text-destructive-ink',
                   )}
                 >
@@ -285,7 +285,7 @@ export function KpiStrip({
               <span className="flex min-w-0 items-center gap-1.5">
                 <Delta cur={cur.tokens ?? 0} prev={prev.tokens} kind="count" locale={locale} />
               </span>
-              <span title={tokenMixText} className="block truncate text-[11px] leading-4 text-muted-foreground/85 tabular-nums">
+              <span title={tokenMixText} className="block truncate text-[11px] leading-4 text-muted-foreground tabular-nums">
                 {tokenMixText}
               </span>
             </>
@@ -302,7 +302,7 @@ export function KpiStrip({
           sub={
             <span className="flex min-w-0 items-center gap-1.5">
               {(cur.requests ?? 0) > 0 && (prev.requests ?? 0) > 0 && <Delta cur={errBp} prev={prev.error_rate_bp} kind="bp" invert locale={locale} />}
-              <span className="truncate text-[11px] leading-4 text-muted-foreground/85 tabular-nums">
+              <span className="truncate text-[11px] leading-4 text-muted-foreground tabular-nums">
                 {t('analytics:kpiErrors', { n: formatCount(cur.errors ?? 0, locale) })}
               </span>
             </span>
@@ -322,7 +322,7 @@ export function KpiStrip({
                   <Delta cur={cur.cache_hit_bp} prev={prev.cache_hit_bp} kind="bp" locale={locale} />
                 </span>
               )}
-              <span title={cachedText} className="block truncate text-[11px] leading-4 text-muted-foreground/85 tabular-nums">
+              <span title={cachedText} className="block truncate text-[11px] leading-4 text-muted-foreground tabular-nums">
                 {cachedText}
               </span>
             </>
@@ -356,7 +356,7 @@ export function KpiStrip({
                 />
               )}
               {cur.avg_ttft_ms != null && (cur.ttft_samples ?? cur.avg_ttft_ms) > 0 ? (
-                <span className="truncate text-[11px] leading-4 text-muted-foreground/85 tabular-nums">
+                <span className="truncate text-[11px] leading-4 text-muted-foreground tabular-nums">
                   {t('analytics:kpiTtft', { v: formatCount(cur.avg_ttft_ms, locale) })}
                 </span>
               ) : (

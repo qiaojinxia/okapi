@@ -71,7 +71,7 @@ export function SearchInput({
       {value === '' && shortcut !== undefined && (
         <kbd
           aria-hidden
-          className="pointer-events-none absolute right-2 hidden items-center rounded border border-border/80 bg-muted/60 px-1.5 py-0.5 font-sans text-[10px] font-medium leading-none text-muted-foreground/85 group-focus-within/search:hidden md:inline-flex"
+          className="pointer-events-none absolute right-2 hidden items-center rounded border border-border/80 bg-muted/60 px-1.5 py-0.5 font-sans text-[10px] font-medium leading-none text-muted-foreground group-focus-within/search:hidden md:inline-flex"
         >
           {shortcut}
         </kbd>

@@ -75,7 +75,7 @@ export function KeyUsageSparkline({ trend, name, id, onClick }: {
         })}
       </div>
 
-      <div className="flex items-center justify-between gap-2 border-t border-border/60 pt-2 text-[10.5px] leading-snug text-muted-foreground/85">
+      <div className="flex items-center justify-between gap-2 border-t border-border/60 pt-2 text-[10.5px] leading-snug text-muted-foreground">
         <span>{t('portal:keyTrendBasis')}</span>
       </div>
     </div>

@@ -82,7 +82,7 @@ export function AnalyticsPage() {
       </span>
       {freshness && !freshness.stale && (
         <>
-          <span aria-hidden className="text-border">·</span>
+          <span aria-hidden className="text-muted-foreground">·</span>
           <Tooltip
             content={
               <div className="space-y-1 text-left text-[11.5px] tabular-nums">
@@ -95,7 +95,7 @@ export function AnalyticsPage() {
               </div>
             }
           >
-            <span role="status" tabIndex={0} className="inline-flex cursor-default items-center gap-1.5 rounded-sm text-muted-foreground/90 outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">
+            <span role="status" tabIndex={0} className="inline-flex cursor-default items-center gap-1.5 rounded-sm text-muted-foreground outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">
               <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-success/80" />
               <span>{t('analysis:lastEvent', { time: fmtFreshTime(freshness.last_event_at) })}</span>
             </span>

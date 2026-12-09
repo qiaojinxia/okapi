@@ -411,7 +411,7 @@ export function ChannelGridCard({
             host !== null && (
               <span
                 data-slot="channel-host"
-                className="max-w-[11rem] truncate font-mono text-[11px] text-muted-foreground/85"
+                className="max-w-[11rem] truncate font-mono text-[11px] text-muted-foreground"
                 title={c.api_base ?? undefined}
               >
                 {host}

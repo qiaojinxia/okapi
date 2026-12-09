@@ -185,7 +185,7 @@ export function RulesPage() {
           <EmptyState
             hint={t('admin:rulesEmptyHint')}
             action={
-              <Button onClick={() => setDrawer('create')}>
+              <Button variant="outline" onClick={() => setDrawer('create')}>
                 <Plus className="h-4 w-4" />
                 {t('admin:ruleCreate')}
               </Button>

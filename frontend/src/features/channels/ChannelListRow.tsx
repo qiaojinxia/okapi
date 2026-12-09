@@ -389,7 +389,7 @@ function ModelPreviewCard({ models, title, hint }: { models: string[]; title: st
           </span>
         )}
       </div>
-      <div className="border-t border-border/55 pt-1.5 text-[11px] text-muted-foreground/85">{hint}</div>
+      <div className="border-t border-border/55 pt-1.5 text-[11px] text-muted-foreground">{hint}</div>
     </div>
   )
 }
@@ -411,7 +411,7 @@ function PoolsPreviewCard({ pools, title, hint }: { pools: string[]; title: stri
           </code>
         ))}
       </div>
-      <div className="border-t border-border/55 pt-1.5 text-[11px] text-muted-foreground/85">{hint}</div>
+      <div className="border-t border-border/55 pt-1.5 text-[11px] text-muted-foreground">{hint}</div>
     </div>
   )
 }
@@ -513,7 +513,7 @@ function ChannelIdentity({
             host !== null && (
               <span
                 data-slot="channel-host"
-                className="max-w-[14rem] truncate font-mono text-[11.5px] text-muted-foreground/90"
+                className="max-w-[14rem] truncate font-mono text-[11.5px] text-muted-foreground"
                 title={c.api_base ?? undefined}
               >
                 {host}
@@ -529,7 +529,7 @@ function ChannelIdentity({
               className="-mx-1 inline-flex min-w-0 cursor-pointer items-center gap-1 rounded px-1 outline-none transition-[color,background-color,border-color] hover:bg-accent/80 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
               aria-label={`${t('admin:channelStatusEgress')}: ${egress.label} · ${t('admin:channelClickEgress')}`}
             >
-              <span className="inline-flex shrink-0 text-muted-foreground/70" title={t('admin:channelStatusEgress')}>
+              <span className="inline-flex shrink-0 text-muted-foreground" title={t('admin:channelStatusEgress')}>
                 <Globe aria-hidden className="h-3 w-3" strokeWidth={1.8} />
                 <span className="sr-only">{t('admin:channelStatusEgress')}</span>
               </span>

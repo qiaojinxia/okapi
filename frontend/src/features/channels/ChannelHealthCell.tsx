@@ -172,7 +172,7 @@ export function KeyStateDetail({
         </span>
       )}
       {firstError && (
-        <span className="max-w-[26rem] truncate font-mono text-[11px] text-muted-foreground/85" title={firstError}>
+        <span className="max-w-[26rem] truncate font-mono text-[11px] text-muted-foreground" title={firstError}>
           · {firstError}
         </span>
       )}
@@ -321,7 +321,7 @@ export function LastBalance({
   return (
     <div data-slot="channel-balance" className="flex min-w-0 flex-col gap-1" title={t('admin:balanceProbe', { probe: balance.probe })}>
       <div className="flex min-w-0 items-center justify-between gap-2">
-        <span className="text-[11px] leading-4 font-medium text-muted-foreground/85">
+        <span className="text-[11px] leading-4 font-medium text-muted-foreground">
           {t('admin:channelBalanceLabel')}
         </span>
         {onRefresh ? (
@@ -330,7 +330,7 @@ export function LastBalance({
               type="button"
               disabled={refreshing}
               onClick={onRefresh}
-              className="-mr-1.5 inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] whitespace-nowrap text-muted-foreground/85 tabular-nums outline-none transition-[color,background-color,border-color] hover:bg-accent/80 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 disabled:cursor-wait disabled:opacity-65"
+              className="-mr-1.5 inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] whitespace-nowrap text-muted-foreground tabular-nums outline-none transition-[color,background-color,border-color] hover:bg-accent/80 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 disabled:cursor-wait disabled:opacity-65"
             >
               <span>{t('admin:channelBalanceAt', { at: stampOf(when) })}</span>
               <RefreshCw aria-hidden className={cn('h-3 w-3 opacity-70', refreshing && 'animate-spin opacity-100')} />
@@ -469,7 +469,7 @@ export function SuccessRate24hBars({
             </span>
           </div>
         )}
-        <div className="border-t border-border/55 pt-1 text-[10.5px] text-muted-foreground/85">
+        <div className="border-t border-border/55 pt-1 text-[10.5px] text-muted-foreground">
           {t('admin:timelineOpen')}
         </div>
       </div>
@@ -561,7 +561,7 @@ export function Health24h({
           onClick={() => setOpen(true)}
         >
           <span className="flex w-full min-w-0 items-baseline justify-between gap-2 tabular-nums">
-            <span className="inline-flex items-center gap-1 text-[11px] leading-4 font-medium text-muted-foreground/85">
+            <span className="inline-flex items-center gap-1 text-[11px] leading-4 font-medium text-muted-foreground">
               <span>{t('admin:health24hSuccessRate')}</span>
               <ChevronRight
                 aria-hidden
@@ -616,7 +616,7 @@ export function Health24h({
         onClick={() => setOpen(true)}
       >
         <span data-slot="health-24h" className="flex min-w-0 flex-col gap-0.5 tabular-nums">
-          <span className="inline-flex items-center gap-1 text-[11px] leading-4 font-medium text-muted-foreground/85">
+          <span className="inline-flex items-center gap-1 text-[11px] leading-4 font-medium text-muted-foreground">
             <span>{t('admin:channelStatus24h')}</span>
             <ChevronRight
               aria-hidden
@@ -758,7 +758,7 @@ export function ChannelUsage({
         </div>
         {usage.cached_tokens > 0 && (
           <div className="flex items-baseline justify-between gap-3 pl-2.5 text-[11px]">
-            <span className="text-muted-foreground/85">{t('logs:cacheRead')}</span>
+            <span className="text-muted-foreground">{t('logs:cacheRead')}</span>
             <span className="font-medium text-success-ink">
               {formatCount(usage.cached_tokens, lang)}
               {cachePct && <span className="ml-1 text-muted-foreground font-normal">({cachePct})</span>}
@@ -770,14 +770,14 @@ export function ChannelUsage({
           <span className="text-foreground/90">{formatCount(usage.completion_tokens, lang)}</span>
         </div>
       </div>
-      <div className="border-t border-border/55 pt-1.5 text-[11px] text-muted-foreground/85">
+      <div className="border-t border-border/55 pt-1.5 text-[11px] text-muted-foreground">
         {t('admin:channelClickLogs')}
       </div>
     </div>
   )
   const inner = (
     <>
-      <span className="inline-flex items-center gap-1 text-[11px] leading-4 font-medium whitespace-nowrap text-muted-foreground/85">
+      <span className="inline-flex items-center gap-1 text-[11px] leading-4 font-medium whitespace-nowrap text-muted-foreground">
         {channelId !== undefined && (
           <ArrowUpRight
             aria-hidden

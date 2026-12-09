@@ -173,7 +173,7 @@ function ModelCatalogWorkspace({
             <h1 className="text-2xl font-semibold tracking-tight text-balance sm:text-4xl">{t('pricing:title')}</h1>
             <p className="mt-2.5 hidden text-sm leading-6 text-muted-foreground sm:block">{t('catalog:subtitle')}</p>
           </div>
-          {catalog.stats.isSuccess && <p className="flex items-baseline gap-1.5 text-xs text-muted-foreground sm:gap-2 sm:text-sm"><strong className="font-semibold text-foreground sm:text-xl">{totalModels.toLocaleString(i18n.language)}</strong>{t('catalog:modelsUnit')}<span className="mx-1 text-border sm:mx-2">/</span><strong className="font-semibold text-foreground sm:text-xl">{vendors.filter((v) => v.vendor.id !== 'other').length}</strong>{t('catalog:vendorsUnit')}</p>}
+          {catalog.stats.isSuccess && <p className="flex items-baseline gap-1.5 text-xs text-muted-foreground sm:gap-2 sm:text-sm"><strong className="font-semibold text-foreground sm:text-xl">{totalModels.toLocaleString(i18n.language)}</strong>{t('catalog:modelsUnit')}<span aria-hidden className="mx-1 text-muted-foreground sm:mx-2">/</span><strong className="font-semibold text-foreground sm:text-xl">{vendors.filter((v) => v.vendor.id !== 'other').length}</strong>{t('catalog:vendorsUnit')}</p>}
         </div>
       )}
       <div className="flex flex-col items-start gap-6 lg:flex-row lg:gap-8">

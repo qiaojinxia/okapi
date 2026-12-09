@@ -285,7 +285,7 @@ export function ChannelsPage() {
               icon={Server}
               hint={t('admin:channelsEmptyHint')}
               action={
-                <Button onClick={page.openCreate}>
+                <Button variant="outline" onClick={page.openCreate}>
                   <Plus className="h-4 w-4" />
                   {t('admin:createChannel')}
                 </Button>

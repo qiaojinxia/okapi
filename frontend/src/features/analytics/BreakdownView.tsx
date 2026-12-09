@@ -79,7 +79,7 @@ function RankChange({ row }: { row: BreakdownRow }) {
     return <span className="text-[10px] font-medium text-primary-ink">{t('analytics:deltaNew')}</span>
   }
   const d = row.previous_rank - row.rank
-  if (d === 0) return <span className="text-[10px] text-muted-foreground/65">—</span>
+  if (d === 0) return <span className="text-[10px] text-muted-foreground">—</span>
   return (
     <span className={cn('text-[10px] font-medium tabular-nums', d > 0 ? 'text-success-ink' : 'text-destructive-ink')}>
       {d > 0 ? `▲${d}` : `▼${-d}`}
@@ -257,7 +257,7 @@ export function BreakdownView({ tabs, search }: { tabs?: React.ReactNode; search
       </span>
       {rows.length > 0 && (
         <>
-          <span aria-hidden className="text-border">·</span>
+          <span aria-hidden className="text-muted-foreground">·</span>
           <span>{t('analytics:breakdownItems', { n: rows.length })}</span>
         </>
       )}

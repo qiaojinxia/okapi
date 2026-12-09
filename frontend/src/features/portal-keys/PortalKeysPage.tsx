@@ -281,7 +281,7 @@ export function PortalKeysPage() {
             icon={KeyRound}
             hint={t('portal:keysEmptyHint')}
             action={
-              <Button disabled={noWebSession} onClick={() => openEditor({ mode: 'create' })}>
+              <Button variant="outline" disabled={noWebSession} onClick={() => openEditor({ mode: 'create' })}>
                 <Plus className="h-4 w-4" />
                 {t('portal:keyCreate')}
               </Button>

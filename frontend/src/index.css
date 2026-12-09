@@ -265,10 +265,12 @@
   --info-soft-border: color-mix(in oklch, var(--info) 20%, transparent);
   --info-subtle: color-mix(in oklch, var(--info) 6%, transparent);
   --info-subtle-border: color-mix(in oklch, var(--info) 25%, transparent);
+  /* 厂商标签色：每个色相离状态色（红 24 / 琥珀 68 / 绿 155 / 青蓝 224）与主色 258 至少 15°，
+     免得「OpenAI」读成「正常」、「Bedrock」读成「警告」 */
   --vendor-anthropic: oklch(0.475 0.11 45);
-  --vendor-openai: oklch(0.475 0.1 160);
+  --vendor-openai: oklch(0.475 0.08 182);
   --vendor-vertex: oklch(0.47 0.105 290);
-  --vendor-bedrock: oklch(0.485 0.1 72);
+  --vendor-bedrock: oklch(0.485 0.092 98);
   --card-shadow:
     0 1px 2px 0 oklch(0.205 0.005 70 / 0.04),
     0 4px 12px -4px oklch(0.205 0.005 70 / 0.035);
@@ -381,9 +383,9 @@
   --info-subtle: color-mix(in oklch, var(--info) 10%, transparent);
   --info-subtle-border: color-mix(in oklch, var(--info) 30%, transparent);
   --vendor-anthropic: oklch(0.78 0.1 50);
-  --vendor-openai: oklch(0.79 0.095 160);
+  --vendor-openai: oklch(0.79 0.095 182);
   --vendor-vertex: oklch(0.78 0.095 290);
-  --vendor-bedrock: oklch(0.81 0.095 75);
+  --vendor-bedrock: oklch(0.81 0.095 98);
   /* 暗色下静态卡片以明度阶梯 + 顶部高光为主，收敛外投影；浮层/抽屉仍保留真实层次投影 */
   --card-shadow:
     inset 0 1px 0 0 oklch(1 0 0 / 0.045),

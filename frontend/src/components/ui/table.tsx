@@ -143,7 +143,7 @@ export function Th({ className, numeric = false, ...props }: ThProps) {
   return (
     <th
       className={cn(
-        'h-[var(--table-header-height)] px-3 py-2 text-left text-xs leading-4 font-medium tracking-[0.015em] align-middle whitespace-nowrap text-muted-foreground/85',
+        'h-[var(--table-header-height)] px-3 py-2 text-left text-xs leading-4 font-medium tracking-[0.015em] align-middle whitespace-nowrap text-muted-foreground',
         numeric && 'text-right',
         className,
       )}

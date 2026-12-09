@@ -145,7 +145,7 @@ export function RedemptionsPage() {
               hint={t('admin:codesEmptyHint')}
               action={
                 canCreate && (
-                  <Button onClick={() => setDrawer(true)}>
+                  <Button variant="outline" onClick={() => setDrawer(true)}>
                     <Plus className="h-4 w-4" />
                     {t('admin:redeemGenerate')}
                   </Button>

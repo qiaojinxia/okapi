@@ -220,7 +220,7 @@ export function GuidedChecklist({ items }: { items: GuidedChecklistItem[] }) {
                 {item.label}
               </span>
               {item.detail !== undefined && (
-                <span className="truncate text-[11px] text-muted-foreground/85">{item.detail}</span>
+                <span className="truncate text-[11px] text-muted-foreground">{item.detail}</span>
               )}
             </span>
           </>

@@ -396,7 +396,7 @@ export function FlowView({ tabs, search }: { tabs?: React.ReactNode; search: Ana
                               <p className="mt-0.5 truncate text-[11px] text-muted-foreground">{identity.detail}</p>
                             )}
                             {nodeClickable(n) && (
-                              <p className="mt-1.5 border-t border-border/50 pt-1.5 text-[11px] text-muted-foreground/85">
+                              <p className="mt-1.5 border-t border-border/50 pt-1.5 text-[11px] text-muted-foreground">
                                 {t('analytics:flowClickFilter')}
                               </p>
                             )}

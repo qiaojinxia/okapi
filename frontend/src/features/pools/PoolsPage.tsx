@@ -69,7 +69,7 @@ export function PoolsPage() {
           <EmptyState
             hint={t('admin:poolsEmptyHint')}
             action={
-              <Button onClick={() => setDrawer({})}>
+              <Button variant="outline" onClick={() => setDrawer({})}>
                 <Plus className="h-4 w-4" />
                 {t('admin:poolCreate')}
               </Button>

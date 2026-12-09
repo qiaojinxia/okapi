@@ -90,7 +90,7 @@ export function PlansPage() {
           <EmptyState
             hint={t('admin:plansEmptyHint')}
             action={
-              <Button onClick={() => setDrawer('create')}>
+              <Button variant="outline" onClick={() => setDrawer('create')}>
                 <Plus className="h-4 w-4" />
                 {t('admin:planCreate')}
               </Button>

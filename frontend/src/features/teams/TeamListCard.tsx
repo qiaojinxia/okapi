@@ -41,7 +41,7 @@ export function TeamListCard({
       <EmptyState
         icon={Users}
         hint={t('team:emptyHint')}
-        action={<Button onClick={onCreate}>{t('team:create')}</Button>}
+        action={<Button variant="outline" onClick={onCreate}>{t('team:create')}</Button>}
       />
     )
   }

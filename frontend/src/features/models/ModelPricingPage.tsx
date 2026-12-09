@@ -146,7 +146,7 @@ export function ModelPricingPage() {
               <Upload className="h-4 w-4" />
               {t('admin:importTitle')}
             </Button>
-            <Button onClick={() => setDrawer({})}>
+            <Button variant="outline" onClick={() => setDrawer({})}>
               <Plus className="h-4 w-4" />
               {t('admin:createModel')}
             </Button>
@@ -233,7 +233,7 @@ export function ModelPricingPage() {
                     <Upload className="h-4 w-4" />
                     {t('admin:importTitle')}
                   </Button>
-                  <Button onClick={() => setDrawer({})}>
+                  <Button variant="outline" onClick={() => setDrawer({})}>
                     <Plus className="h-4 w-4" />
                     {t('admin:createModel')}
                   </Button>

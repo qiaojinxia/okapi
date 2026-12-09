@@ -70,7 +70,7 @@ export function TrendView({
             )}
             {peak.v > 0 && (
               <>
-                {avg !== null && <span aria-hidden className="text-border">·</span>}
+                {avg !== null && <span aria-hidden className="text-muted-foreground">·</span>}
                 <span>
                   {t('analytics:trendPeak')}{' '}
                   <b className="font-semibold text-foreground">{formatTrendValue(peak.v, metric, locale)}</b>
