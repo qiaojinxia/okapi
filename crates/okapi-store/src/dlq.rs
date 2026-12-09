@@ -10,7 +10,8 @@ use uuid::Uuid;
 pub struct DlqRow {
     pub id: i64,
     pub source: String,
-    pub error: String,
+    /// 表里可空（`billing_dlq.error text`）：写成 `String` 时一行空值就让整页解码失败、`/admin/dlq` 回 500
+    pub error: Option<String>,
     pub retry_count: i32,
     pub status: i16,
     pub created_at: DateTime<Utc>,

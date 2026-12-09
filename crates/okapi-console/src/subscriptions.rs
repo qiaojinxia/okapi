@@ -246,6 +246,14 @@ pub async fn checkout(
         .map_err(|_| AppError::new(StatusCode::BAD_REQUEST, PLAN_NOT_PURCHASABLE))?;
     }
     if req.gateway == "wallet" {
+        // 团队成员 key 花的是团队主账户的钱包：推理走成员月限额，这里一次就能把余额换成订阅、绕过限额，
+        // 所以和轮换密钥一样只许主账户自己的 key
+        if key.member_user_id.is_some() {
+            return Err(AppError::new(
+                StatusCode::FORBIDDEN,
+                codes::PERMISSION_DENIED,
+            ));
+        }
         let source = crate::idempotency::source(&headers, "wallet")?
             .unwrap_or_else(|| format!("wallet:{}", uuid::Uuid::new_v4()));
         let purchased = flow::purchase_with_wallet(
