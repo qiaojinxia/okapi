@@ -302,7 +302,7 @@ impl RoutingSnapshotHandle {
         load_routing_snapshot(pg, master_key).await
     }
 
-    /// 非阻塞后台预热（启动或失效广播后调用）：若快照缺失、已标脏或超期则后台单飞重载，
+    /// 非阻塞后台预热（失效广播后调用）：若快照缺失、已标脏或超期则后台单飞重载，
     /// 让首个到达的数据面请求直接命中无锁内存快照。
     pub fn warm_background(self: &Arc<Self>, pg: PgPool, master_key: Option<String>) {
         if !self.is_dirty() && self.current().is_some_and(|snap| snap.age() < self.ttl) {

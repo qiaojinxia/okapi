@@ -242,20 +242,6 @@ async fn setup() -> Bed {
         .unwrap();
     let gateway = serve(gateway::router(state.clone())).await;
     let console = serve(console::router(state.clone())).await;
-    // 主密钥是构建之后才装上的，而构建时派出的后台预热带的是环境变量里的密钥：用当前密钥同步全量加载一次，
-    // 预热还没开始就会沿用这次的结果，正在加载就排在它后面（光标脏可能被它抢先「满足」）
-    state
-        .routing
-        .routing_snapshot
-        .candidates(
-            &state.pg,
-            state.master_key.as_deref(),
-            &model,
-            &["default"],
-            true,
-        )
-        .await
-        .unwrap();
     Bed {
         state,
         pg,

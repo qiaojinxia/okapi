@@ -237,14 +237,7 @@ pub async fn build_state_with_clients(
     };
     // 出站连接的 SSRF 校验从第一个请求起就按库里的策略走，而不是先严格 / 先宽松再等第一次轮询
     crate::sync::sync_ssrf_policy(&state).await;
-    // 启动后非阻塞预热全量路由拓扑与模型目录快照，使首批数据面请求零冷启动 PG 往返
-    state.routing.routing_snapshot.warm_background(
-        state.pg.clone(),
-        state.master_key.as_deref().map(str::to_owned),
-    );
-    state
-        .routing
-        .model_catalog
-        .warm_background(state.pg.clone());
+    // 路由拓扑与模型目录快照不在启动时预热：第一个请求单飞加载（多等几十毫秒，每个进程一次）。后台预热与启动后的
+    // 写入谁先谁后说不准，同一份「刚改的库」有时看得见、有时要等 TTL；按需加载时，快照就是第一个请求那一刻的库
     Ok(state)
 }
