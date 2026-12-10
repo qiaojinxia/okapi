@@ -663,23 +663,10 @@ async fn settle_session(state: &AppState, prep: &Prep, usage: TokenUsage, respon
         event_type: "commit",
         ..payer(state, prep).settlement(&prep.canonical, prep.dimensions.clone())
     };
-    match state.settle_success(input).await {
-        Ok(true) => {}
-        Ok(false) => return,
-        Err(error) => {
-            tracing::error!(request_id=%prep.request_id, ?error, "realtime usage persistence failed");
-            return;
-        }
+    // 落账后的计数（成员 / key 周期消费等）由 `after_persisted` 统一记
+    if let Err(error) = state.settle_success(input).await {
+        tracing::error!(request_id=%prep.request_id, ?error, "realtime usage persistence failed");
     }
-    super::auth::record_settlement_counters(
-        state,
-        prep.key.user_id,
-        prep.key.key_id,
-        prep.key.member_user_id,
-        quote.amount.as_micros(),
-        usage.total_raw(),
-    )
-    .await;
 }
 
 /// 这条会话落账的身份字段（见 `admission::Payer`）。

@@ -284,21 +284,11 @@ async fn handle(
                         )
                     };
                     failure.disarm();
-                    if state
+                    // 落账后的计数（成员 / key 周期消费等）由 `after_persisted` 统一记
+                    state
                         .settle_success(input)
                         .await
-                        .inspect_err(|error| failure.settlement_failed(error))?
-                    {
-                        super::auth::record_settlement_counters(
-                            state,
-                            key.user_id,
-                            key.key_id,
-                            key.member_user_id,
-                            quote.amount.as_micros(),
-                            usage.total_raw(),
-                        )
-                        .await;
-                    }
+                        .inspect_err(|error| failure.settlement_failed(error))?;
                 }
                 Err(err) => return Err(failure.fail_refund(err).await),
             }

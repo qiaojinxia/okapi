@@ -135,7 +135,6 @@ async fn handle_speech(
             super::key_health::success(state, &cand).await;
             settle(
                 state,
-                &key,
                 Payer::new(
                     state,
                     &key,
@@ -357,7 +356,6 @@ async fn handle_transcriptions(
                 });
             settle(
                 state,
-                &key,
                 Payer::new(
                     state,
                     &key,
@@ -411,7 +409,6 @@ async fn handle_transcriptions(
 #[allow(clippy::too_many_arguments)]
 async fn settle(
     state: &AppState,
-    key: &okapi_store::AuthedKey,
     payer: Payer<'_>,
     canonical: &str,
     requested_model: &str,
@@ -465,21 +462,10 @@ async fn settle(
         )
     };
     failure.disarm();
-    if !state
+    // 落账后的计数（成员 / key 周期消费等）由 `after_persisted` 统一记
+    state
         .settle_success(input)
         .await
-        .inspect_err(|error| failure.settlement_failed(error))?
-    {
-        return Ok(());
-    }
-    super::auth::record_settlement_counters(
-        state,
-        key.user_id,
-        key.key_id,
-        key.member_user_id,
-        quote.amount.as_micros(),
-        usage.total_raw(),
-    )
-    .await;
+        .inspect_err(|error| failure.settlement_failed(error))?;
     Ok(())
 }

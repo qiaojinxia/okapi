@@ -61,6 +61,7 @@ impl Bed {
             log_type: 2,
             user_id: self.user_id,
             api_key_id: self.key_id,
+            member_user_id: None,
             group_code: "default",
             model_name: "gpt-5",
             channel_id: Some(self.user_id),

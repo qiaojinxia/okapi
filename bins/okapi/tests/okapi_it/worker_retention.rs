@@ -197,6 +197,7 @@ impl Bed {
             log_type: 2,
             user_id: self.uid,
             api_key_id: self.kid,
+            member_user_id: None,
             group_code: "default",
             model_name: "test",
             channel_id: None,

@@ -135,13 +135,20 @@ async fn queued_request_survives_a_new_worker_state_and_retries_are_idempotent()
     assert_eq!(done["result"]["data"].as_array().unwrap().len(), 1);
     let request_id = Uuid::parse_str(done["request_id"].as_str().unwrap()).unwrap();
     assert_ne!(request_id, id(&task));
-    let amount: i64 =
-        sqlx::query_scalar("SELECT amount_micro FROM billing_records WHERE request_id=$1")
-            .bind(request_id)
-            .fetch_one(&env.state.pg)
-            .await
-            .unwrap();
+    let (amount, channel_key): (i64, i64) = sqlx::query_as(
+        "SELECT amount_micro, channel_key_id FROM billing_records WHERE request_id=$1",
+    )
+    .bind(request_id)
+    .fetch_one(&env.state.pg)
+    .await
+    .unwrap();
     assert_eq!(amount, PRICE);
+    // 异步任务在自己的事务里落账，落账后的计数与在线请求同一个出口：渠道 key 当日消费（日消费上限闸）
+    // 也要计上（以前这条路漏了它）
+    assert_eq!(
+        env.state.sched.channel_key_spend_get(channel_key).await,
+        PRICE
+    );
     assert_eq!(
         submit(&env, env.body(3), "same-request").await["status"],
         "completed"

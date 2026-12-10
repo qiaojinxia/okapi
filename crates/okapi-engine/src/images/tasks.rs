@@ -342,12 +342,13 @@ async fn artifacts(
     Ok((value, artifacts))
 }
 
+/// 在任务行锁内落账并写任务结果；返回这笔账是不是新落的（落账后的计数只在新落时记）。
 pub(super) async fn complete(
     state: &AppState,
     lease: Lease,
     body: &[u8],
-    input: okapi_ledger::SettlementInput<'_>,
-) -> Result<(), AppError> {
+    input: &okapi_ledger::SettlementInput<'_>,
+) -> Result<bool, AppError> {
     use sqlx::Connection as _;
     let (result, artifacts) = artifacts(state, lease.id, body).await?;
     let mut guard = okapi_ledger::holds::UserGuard::acquire(&state.pg, input.user_id).await?;
@@ -359,7 +360,7 @@ pub(super) async fn complete(
     if !store::lock_live(&mut tx, lease.id, lease.token).await? {
         return Err(AppError::internal().with_param("image_task_lease_lost"));
     }
-    okapi_ledger::sync::record_in_tx(&mut tx, input.clone()).await?;
+    let inserted = okapi_ledger::sync::record_in_tx(&mut tx, input.clone()).await?;
     store::complete(
         &mut tx,
         lease.id,
@@ -372,5 +373,5 @@ pub(super) async fn complete(
     if let Err(error) = guard.synchronize(&state.ledger).await {
         tracing::error!(request_id=%input.request_id,%error,"image bill awaiting Redis recovery");
     }
-    Ok(())
+    Ok(inserted)
 }

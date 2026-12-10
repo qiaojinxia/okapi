@@ -350,9 +350,13 @@ impl AppState {
             .map_err(|_| okapi_kernel::error::AppError::internal())?
     }
 
-    /// 落账之后的统计与清理：运营 KPI、渠道 key 当日消费与烧速、重试日志。都是 Redis 上的计数，跟账务持久性
-    /// 无关、互不依赖，一起发；不压在客户端的结尾帧前面。
-    async fn after_persisted(&self, input: &SettlementInput<'_>, inserted: bool) {
+    /// 落账之后的统计与清理，所有成功落账的路径（`settle_success`、后台补写、重试日志重放、异步图片任务）
+    /// 都只经这一处：运营 KPI、渠道 key 当日消费与烧速、团队成员消费、API key 周期消费与按量规则输入、
+    /// 重试日志。只在这笔是新落的（`inserted`）时计数，同一 request_id 不会重复累加。都是 Redis 上的计数，
+    /// 跟账务持久性无关、互不依赖，一起发；不压在客户端的结尾帧前面。
+    ///
+    /// 以前后一半由各入口在 `settle_success` 返回后自己调（八处），后台补写与异步图片任务各漏了几项。
+    pub(crate) async fn after_persisted(&self, input: &SettlementInput<'_>, inserted: bool) {
         let counters = async {
             if inserted {
                 tokio::join!(
@@ -360,6 +364,14 @@ impl AppState {
                         .kpi_record(input.usage.total_raw(), input.amount.as_micros(), false),
                     self.record_key_spend(input),
                     self.record_key_burn(input),
+                    super::super::auth::record_settlement_counters(
+                        self,
+                        input.user_id,
+                        input.api_key_id,
+                        input.member_user_id,
+                        input.amount.as_micros(),
+                        input.usage.total_raw(),
+                    ),
                 );
             }
         };
@@ -433,12 +445,7 @@ impl AppState {
             delay = (delay * 2).min(BACKGROUND_SETTLEMENT_MAX_DELAY);
             match Box::pin(self.persist_success(input.clone())).await {
                 Ok(inserted) => {
-                    if inserted {
-                        self.sched
-                            .kpi_record(input.usage.total_raw(), input.amount.as_micros(), false)
-                            .await;
-                        self.record_key_spend(&input).await;
-                    }
+                    Box::pin(self.after_persisted(&input, inserted)).await;
                     tracing::warn!(request_id=%input.request_id, waited_secs = started.elapsed().as_secs(), "background settlement persisted");
                     return;
                 }

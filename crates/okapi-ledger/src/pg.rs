@@ -45,6 +45,8 @@ pub struct SettlementInput<'a> {
     pub log_type: i16,
     pub user_id: i64,
     pub api_key_id: i64,
+    /// 团队 key 上实际发起请求的成员（`api_keys.member_user_id`）；不入库，只给落账后的成员消费计数用。
+    pub member_user_id: Option<i64>,
     pub group_code: &'a str,
     pub model_name: &'a str,
     pub channel_id: Option<i64>,
@@ -105,6 +107,10 @@ pub struct OwnedSettlementInput {
     pub log_type: i16,
     pub user_id: i64,
     pub api_key_id: i64,
+    /// 旧版本写进重试日志的负载没有这个字段：按 None 读（重放时再查一次库）。
+    #[serde(default)]
+    /// 团队 key 上实际发起请求的成员（`api_keys.member_user_id`）；不入库，只给落账后的成员消费计数用。
+    pub member_user_id: Option<i64>,
     pub group_code: String,
     pub model_name: String,
     pub channel_id: Option<i64>,
@@ -161,6 +167,7 @@ impl From<SettlementInput<'_>> for OwnedSettlementInput {
             log_type: input.log_type,
             user_id: input.user_id,
             api_key_id: input.api_key_id,
+            member_user_id: input.member_user_id,
             group_code: input.group_code.to_owned(),
             model_name: input.model_name.to_owned(),
             channel_id: input.channel_id,
@@ -203,6 +210,7 @@ impl OwnedSettlementInput {
             log_type: self.log_type,
             user_id: self.user_id,
             api_key_id: self.api_key_id,
+            member_user_id: self.member_user_id,
             group_code: self.group_code.as_str(),
             model_name: self.model_name.as_str(),
             channel_id: self.channel_id,

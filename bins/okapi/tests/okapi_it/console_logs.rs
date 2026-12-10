@@ -838,6 +838,7 @@ async fn realtime_kpi_counts_settlements() {
                 pool: okapi_ledger::Pool::Wallet,
                 user_id: env.user_id,
                 api_key_id: env.user_key_id,
+                member_user_id: None,
                 group_code: "default",
                 model_name: &env.model,
                 channel_id: None,

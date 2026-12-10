@@ -224,28 +224,16 @@ pub(super) async fn settle_commit(
     if !bill.state.settle_success(input).await? {
         return Ok(());
     }
-    // 软实时计数（令牌周期预算、按量规则输入）与选路反馈（时延 EWMA 供 least_latency 池排序；只有成功请求
-    // 计入样本，key 日消费在落账时已累加）：都是 Redis 上的计数，不压在客户端的结尾帧前面，交给结算跟踪器
-    // 接着做（进程退出时照样等它们写完）
+    // 落账后的计数（成员 / key 周期消费、按量规则输入等）由 `after_persisted` 统一记。这里只剩选路反馈：
+    // 时延 EWMA 供 least_latency 池排序，只有成功的对话请求计入样本。Redis 上的计数，不压在客户端的结尾帧
+    // 前面，交给结算跟踪器接着做（进程退出时照样等它写完）
     let state = bill.state.clone();
-    let (user_id, key_id, member, amount, tokens) = (
-        bill.user_id,
-        bill.key_id,
-        bill.member_user_id,
-        quote.amount.as_micros(),
-        usage.total_raw(),
-    );
     let (channel_key, latency) = (
         info.key,
         ttft_ms.unwrap_or_else(|| elapsed_ms_i32(bill.started)),
     );
     bill.state.settlements.spawn(async move {
-        tokio::join!(
-            super::super::auth::record_settlement_counters(
-                &state, user_id, key_id, member, amount, tokens
-            ),
-            super::super::auth::record_channel_key_latency(&state, channel_key, latency),
-        );
+        super::super::auth::record_channel_key_latency(&state, channel_key, latency).await;
     });
     Ok(())
 }
@@ -309,6 +297,7 @@ fn payer(bill: &RequestBilling) -> Payer<'_> {
         request_id: bill.request_id,
         user_id: bill.user_id,
         api_key_id: bill.key_id,
+        member_user_id: bill.member_user_id,
         group_code: &bill.group,
         node: bill.state.node.as_ref(),
         client_type: bill.client_type,

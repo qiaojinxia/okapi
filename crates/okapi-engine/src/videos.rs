@@ -311,7 +311,6 @@ async fn finalize_video_create(
     commit_and_record(
         state,
         VideoCommitContext {
-            key: &prepared.key,
             canonical: &prepared.canonical,
             requested_model: &prepared.requested_model,
             quote: &prepared.quote,
@@ -526,7 +525,6 @@ async fn download_response(
 }
 
 struct VideoCommitContext<'a> {
-    key: &'a okapi_store::AuthedKey,
     canonical: &'a str,
     requested_model: &'a str,
     quote: &'a Quote,
@@ -576,22 +574,11 @@ async fn commit_and_record(
         )
     };
     failure.disarm();
-    if !state
+    // 落账后的计数（成员 / key 周期消费等）由 `after_persisted` 统一记
+    state
         .settle_success(input)
         .await
-        .inspect_err(|error| failure.settlement_failed(error))?
-    {
-        return Ok(());
-    }
-    super::auth::record_settlement_counters(
-        state,
-        ctx.key.user_id,
-        ctx.key.key_id,
-        ctx.key.member_user_id,
-        ctx.quote.amount.as_micros(),
-        0,
-    )
-    .await;
+        .inspect_err(|error| failure.settlement_failed(error))?;
     Ok(())
 }
 

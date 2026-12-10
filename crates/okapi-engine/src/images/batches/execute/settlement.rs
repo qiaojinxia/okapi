@@ -40,6 +40,7 @@ pub(super) async fn settle(
         log_type: if units > 0 { 2 } else { 5 },
         user_id: row.user_id,
         api_key_id: row.api_key_id,
+        member_user_id: None,
         group_code: &row.group_code,
         model_name: &row.model_name,
         channel_id: Some(row.channel_id),

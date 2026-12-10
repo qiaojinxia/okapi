@@ -219,7 +219,6 @@ async fn settle(
     };
     commit_and_record(
         &ctx.state,
-        &ctx.key,
         &p.canonical,
         &ctx.input.model,
         &quote,

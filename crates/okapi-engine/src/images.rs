@@ -339,7 +339,6 @@ async fn handle(
                 };
                 commit_and_record(
                     state,
-                    key,
                     &canonical,
                     model,
                     &actual_quote,
@@ -431,7 +430,6 @@ async fn handle(
 #[allow(clippy::too_many_arguments)]
 async fn commit_and_record(
     state: &AppState,
-    key: &okapi_store::AuthedKey,
     canonical: &str,
     requested_model: &str,
     quote: &Quote,
@@ -499,11 +497,10 @@ async fn commit_and_record(
     };
     if let Some(task) = task {
         state.prepare_settlement(&mut input).await;
-        tasks::complete(state, task, &upstream.body, input).await?;
-        state
-            .sched
-            .kpi_record(usage.total_raw(), quote.amount.as_micros(), false)
-            .await;
+        let inserted = tasks::complete(state, task, &upstream.body, &input).await?;
+        // 任务在自己的事务里落账（同时写任务结果），不经 settle_success：落账后的计数走同一个出口。
+        // 以前这里只记了 KPI 与成员 / key 周期消费，漏了渠道 key 当日消费（日消费上限闸）与烧速
+        Box::pin(state.after_persisted(&input, inserted)).await;
     } else {
         let mut failure = failure;
         if let Some(failure) = failure.as_deref_mut() {
@@ -518,14 +515,5 @@ async fn commit_and_record(
             return Ok(());
         }
     }
-    super::auth::record_settlement_counters(
-        state,
-        key.user_id,
-        key.key_id,
-        key.member_user_id,
-        quote.amount.as_micros(),
-        usage.total_raw(),
-    )
-    .await;
     Ok(())
 }

@@ -213,32 +213,22 @@ async fn recover_one(state: &AppState, id: String) -> anyhow::Result<Option<Stri
     };
     match result {
         Ok(inserted) => {
-            if inserted {
-                let member = sqlx::query_scalar!(
-                    "SELECT member_user_id FROM api_keys WHERE id=$1",
-                    input.api_key_id
-                )
-                .fetch_optional(&state.pg)
-                .await
-                .ok()
-                .flatten()
-                .flatten();
-                super::auth::record_settlement_counters(
-                    state,
-                    input.user_id,
-                    input.api_key_id,
-                    member,
-                    input.amount.as_micros(),
-                    input.usage.total_raw(),
-                )
-                .await;
-                // 网关在这笔落账前就放弃了：日消费上限照样要计入
-                state.record_key_spend(&input).await;
-                state
-                    .sched
-                    .kpi_record(input.usage.total_raw(), input.amount.as_micros(), false)
-                    .await;
-                state.record_key_burn(&input).await;
+            // 网关在这笔落账前就放弃了：各项计数照样要计入，与在线落账同一个出口。
+            // 旧版本写进日志的负载没有成员 id：重放时查一次库补上
+            if inserted && input.log_type == 2 {
+                let mut input = input;
+                if input.member_user_id.is_none() {
+                    input.member_user_id = sqlx::query_scalar!(
+                        "SELECT member_user_id FROM api_keys WHERE id=$1",
+                        input.api_key_id
+                    )
+                    .fetch_optional(&state.pg)
+                    .await
+                    .ok()
+                    .flatten()
+                    .flatten();
+                }
+                Box::pin(state.after_persisted(&input, inserted)).await;
             }
             Ok(Some(id))
         }
@@ -382,6 +372,7 @@ mod tests {
             log_type: 2,
             user_id: user,
             api_key_id: kid,
+            member_user_id: None,
             group_code: "default",
             model_name: "test",
             channel_id: Some(channel),
@@ -642,6 +633,7 @@ mod tests {
             log_type: 2,
             user_id: user,
             api_key_id: kid,
+            member_user_id: None,
             group_code: "default",
             model_name: "test",
             channel_id: Some(channel),

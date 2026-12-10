@@ -14,6 +14,7 @@ fn settlement(env: &Env, request_id: Uuid) -> okapi_ledger::SettlementInput<'_> 
         log_type: 2,
         user_id: env.user,
         api_key_id: env.key,
+        member_user_id: None,
         group_code: "default",
         model_name: &env.model,
         channel_id: Some(env.channels[0]),

@@ -42,7 +42,7 @@ pub async fn custom_pass(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let request_id = Uuid::now_v7();
+    let request_id = okapi_kernel::clients::new_request_id();
     let started = Instant::now();
     match handle(
         &state, channel_id, &path, &method, &uri, &headers, body, request_id, started,
@@ -357,23 +357,15 @@ async fn settle(
             okapi_ledger::pg::UsageDimensions::new("", "", "/pass/{path}", "/{custom_path}"),
         )
     };
-    if !success {
+    if success {
+        // 落账后的计数（成员 / key 周期消费等）由 `after_persisted` 统一记
+        state
+            .settle_success(input)
+            .await
+            .inspect_err(|error| failure.settlement_failed(error))?;
+    } else {
         state.settle_write(input).await;
         failure.disarm();
-    } else if state
-        .settle_success(input)
-        .await
-        .inspect_err(|error| failure.settlement_failed(error))?
-    {
-        super::auth::record_settlement_counters(
-            state,
-            key.user_id,
-            key.key_id,
-            key.member_user_id,
-            amount.as_micros(),
-            0,
-        )
-        .await;
     }
     Ok(())
 }
