@@ -182,6 +182,38 @@ pub fn non_json_failure(kind: &str, len: usize) -> UpstreamError {
     UpstreamError::Stream(format!("upstream_not_json ({kind}, {len} bytes)"))
 }
 
+/// 上游明确拒绝了这次请求（不重试的 4xx：输入超长、内容策略、尺寸不对……）时的状态与原文。
+/// 这类错误换渠道也一样、重试也一样，原因要让客户端看到：包成 502 会让 SDK 当成网关故障反复重试。
+#[must_use]
+pub fn client_rejection(err: &UpstreamError) -> Option<(u16, Bytes)> {
+    match err {
+        UpstreamError::Status { status, body, .. } if (400..500).contains(status) => {
+            Some((*status, body.clone()))
+        }
+        _ => None,
+    }
+}
+
+/// 把上游拒绝回给 OpenAI 形态入口的客户端：状态照旧，错误体转成 OpenAI 错误壳（保留 message / param / code）。
+#[must_use]
+pub fn rejection_response(
+    status: u16,
+    body: &[u8],
+    request_id: uuid::Uuid,
+) -> axum::response::Response {
+    use axum::response::IntoResponse as _;
+    let rendered = okapi_providers::error_normalize::NormalizedError::parse(status, body)
+        .render_openai(status);
+    let resp = axum::response::Response::builder()
+        .status(
+            axum::http::StatusCode::from_u16(status).unwrap_or(axum::http::StatusCode::BAD_GATEWAY),
+        )
+        .header(axum::http::header::CONTENT_TYPE, "application/json")
+        .body(axum::body::Body::from(rendered))
+        .unwrap_or_else(|_| axum::http::StatusCode::BAD_GATEWAY.into_response());
+    okapi_kernel::error::with_request_id(resp, request_id)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

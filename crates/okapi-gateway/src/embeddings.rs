@@ -310,7 +310,12 @@ async fn handle(
                 .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
             Ok(with_request_id(resp, request_id))
         }
-        Err((err, channel, failover)) => {
+        Err(ForwardErr {
+            error: err,
+            upstream,
+            channel,
+            failover,
+        }) => {
             failure.error(&err);
             let pool = match state
                 .ledger
@@ -331,6 +336,9 @@ async fn handle(
                 latency_ms: elapsed_ms(started),
                 failover_count: failover,
                 error_code: Some(err.code.as_str()),
+                upstream_status: upstream
+                    .as_ref()
+                    .and_then(|(status, _)| i16::try_from(*status).ok()),
                 pool,
                 ..payer.settlement(
                     &canonical,
@@ -348,7 +356,12 @@ async fn handle(
             };
             state.settle_write(input).await;
             failure.disarm();
-            Err(err)
+            match upstream {
+                Some((status, body)) => Ok(super::upstream_failure::rejection_response(
+                    status, &body, request_id,
+                )),
+                None => Err(err),
+            }
         }
     }
 }
@@ -409,12 +422,12 @@ async fn forward(
     request_id: Uuid,
     est_prompt: u32,
     client_type: &str,
-) -> Result<ForwardOk, (AppError, Option<(i64, i64, String)>, i16)> {
+) -> Result<ForwardOk, ForwardErr> {
     // rerank 与 embeddings 是同一条 OpenAI 形态的 JSON 中继，按同一面选渠道
     let candidates =
         super::candidates::media(state, key, canonical, MediaSurface::Embeddings, client_type)
             .await
-            .map_err(|e| (e, None, 0))?;
+            .map_err(|e| ForwardErr::app(e, None, 0))?;
 
     let mut failover: i16 = 0;
     let mut last: Option<(i64, i64, String)> = None;
@@ -431,7 +444,7 @@ async fn forward(
         attempted += 1;
         let upstream_model = cand.upstream_model(canonical).into_owned();
         let Ok(body_up) = rewrite_model(body, requested_model, &upstream_model) else {
-            return Err((
+            return Err(ForwardErr::app(
                 AppError::bad_request(),
                 Some((cand.channel_id, cand.channel_key_id, String::new())),
                 failover,
@@ -451,7 +464,7 @@ async fn forward(
                 }
                 super::key_health::success(state, &cand).await;
                 let usage = validated_usage(resp.usage, est_prompt)
-                    .map_err(|error| (error, last.clone(), failover))?;
+                    .map_err(|error| ForwardErr::app(error, last.clone(), failover))?;
                 return Ok((
                     resp.body,
                     resp.status,
@@ -474,16 +487,19 @@ async fn forward(
                     code = err.error_code(), "embeddings 失败，failover 下一候选");
                 failover = failover.saturating_add(1);
             }
-            Err(UpstreamError::Status { status, .. }) => {
-                return Err((
+            Err(err @ UpstreamError::Status { status, .. }) => {
+                let mut failure = ForwardErr::app(
                     AppError::new(StatusCode::BAD_GATEWAY, codes::UPSTREAM_ERROR)
                         .with_param(format!("upstream_status_{status}")),
                     last,
                     failover,
-                ));
+                );
+                // 上游明确拒绝：同样的状态与上游原因回给客户端，与对话端点一致
+                failure.upstream = super::upstream_failure::client_rejection(&err);
+                return Err(failure);
             }
             Err(_) => {
-                return Err((
+                return Err(ForwardErr::app(
                     AppError::new(StatusCode::BAD_GATEWAY, codes::UPSTREAM_ERROR),
                     last,
                     failover,
@@ -494,7 +510,26 @@ async fn forward(
     if attempted == 0 {
         last_error = AppError::new(StatusCode::SERVICE_UNAVAILABLE, codes::NO_AVAILABLE_CHANNEL);
     }
-    Err((last_error, last, failover))
+    Err(ForwardErr::app(last_error, last, failover))
+}
+
+/// 转发失败：`error` 记账与（没有上游原文时）回给客户端；`upstream` 是上游明确拒绝时的状态与原文。
+struct ForwardErr {
+    error: AppError,
+    upstream: Option<(u16, Bytes)>,
+    channel: Option<(i64, i64, String)>,
+    failover: i16,
+}
+
+impl ForwardErr {
+    fn app(error: AppError, channel: Option<(i64, i64, String)>, failover: i16) -> Self {
+        Self {
+            error,
+            upstream: None,
+            channel,
+            failover,
+        }
+    }
 }
 
 fn elapsed_ms(started: Instant) -> i32 {

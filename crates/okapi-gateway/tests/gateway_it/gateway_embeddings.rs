@@ -34,6 +34,20 @@ async fn mock_fail() -> axum::response::Response {
         .into_response()
 }
 
+/// 上游明确拒绝（输入超长）：不重试的 4xx。
+async fn mock_reject() -> axum::response::Response {
+    (
+        axum::http::StatusCode::BAD_REQUEST,
+        axum::Json(json!({"error": {
+            "message": "This model's maximum context length is 8192 tokens",
+            "type": "invalid_request_error",
+            "param": "input",
+            "code": "context_length_exceeded"
+        }})),
+    )
+        .into_response()
+}
+
 async fn mock_rerank(body: axum::body::Bytes) -> axum::response::Response {
     let req: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(req["query"], "best llm gateway", "请求体原样透传");
@@ -55,7 +69,8 @@ async fn spawn_mock() -> SocketAddr {
         .route("/ok/v1/embeddings", post(mock_ok))
         .route("/ok/v1/rerank", post(mock_rerank))
         .route("/slow/v1/embeddings", post(mock_slow))
-        .route("/fail/v1/embeddings", post(mock_fail));
+        .route("/fail/v1/embeddings", post(mock_fail))
+        .route("/reject/v1/embeddings", post(mock_reject));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move {
@@ -277,6 +292,43 @@ async fn rerank_bills_prompt_only() {
     assert_eq!(status, 20);
     assert_eq!(prompt, 120);
     assert_eq!(amount, 240);
+}
+
+/// 上游明确拒绝（不重试的 4xx）：客户端拿到同样的 400 和上游原因（与对话端点一致），不扣费；
+/// 以前一律包成 502 `upstream_error`，SDK 当成网关故障反复重试，用户也看不到是输入超长。
+#[tokio::test]
+async fn embeddings_relay_an_upstream_rejection_with_its_reason() {
+    let env = setup(&[("/reject/v1", 0)]).await;
+    let resp = post_embeddings(&env).await;
+    assert_eq!(resp.status(), 400);
+    assert!(resp.headers().get("x-okapi-request-id").is_some());
+    let body: Value = resp.json().await.unwrap();
+    assert_eq!(body["error"]["code"], "context_length_exceeded", "{body}");
+    assert_eq!(body["error"]["param"], "input", "{body}");
+    assert!(
+        body["error"]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("maximum context length")),
+        "{body}"
+    );
+    let mut row = None;
+    for _ in 0..50 {
+        row = sqlx::query_as::<_, (i64, Option<i16>)>(
+            "SELECT amount_micro, upstream_status FROM billing_records
+              WHERE user_id = $1 AND log_type = 5",
+        )
+        .bind(env.user_id)
+        .fetch_optional(&env.pg)
+        .await
+        .unwrap();
+        if row.is_some() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    let (amount, upstream_status) = row.expect("失败账单");
+    assert_eq!(amount, 0);
+    assert_eq!(upstream_status, Some(400), "失败账单记上游状态");
 }
 
 /// 5xx failover 到次优先级渠道，客户端无感。
