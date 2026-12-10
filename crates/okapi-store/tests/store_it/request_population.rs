@@ -190,10 +190,13 @@ async fn unclassified_history_only_blocks_the_selected_scope_and_window() {
     }
     // A complex financial parent must keep its recovery path without blocking
     // an independently proven call scope, or granting that parent call proof.
-    let mixed = ch.query_with_params(
+    let mut mixed = ch.query_with_params(
         "SELECT 'calls' AS kind,toInt128(sumMerge(tokens)) AS n FROM mv_user_day WHERE user_id={user:Int64} AND day={day:Date} UNION ALL SELECT 'finance' AS kind,toInt128(sumMerge(amount)) AS n FROM mv_user_day older WHERE older.user_id=9 AND older.day={day:Date} ORDER BY kind",
         &[("user", "7"), ("day", "2026-09-30")],
     ).await.unwrap();
+    // ClickHouse applies an unparenthesized trailing ORDER BY to the last UNION ALL branch only,
+    // so the two branches arrive in either order; compare them sorted.
+    mixed.sort_by(|a, b| a["kind"].as_str().cmp(&b["kind"].as_str()));
     assert_eq!(
         mixed,
         vec![
