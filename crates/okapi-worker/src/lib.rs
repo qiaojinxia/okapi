@@ -31,8 +31,7 @@ pub mod user_alerts;
 
 pub use self::housekeeping::{
     ExpiredBalance, drop_expired_partitions, ensure_next_month_partitions, expire_balances,
-    load_conversation_archive_policy, prune_conversation_archives, recover_cooled_keys,
-    subscriptions_tick,
+    load_conversation_archive_policy, prune_conversation_archives, subscriptions_tick,
 };
 use self::maintenance::{
     ChSink, JsSink, MaintenanceContext, MaintenanceJob, run_maintenance, run_recovery,
@@ -329,6 +328,7 @@ where
     );
 
     let maintenance = std::sync::Arc::new(MaintenanceContext {
+        state: image_state.clone(),
         pg,
         ledger,
         redis,

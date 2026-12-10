@@ -248,7 +248,9 @@ async fn cooled_keys_recover_after_deadline() {
     .await
     .unwrap();
 
-    let recovered = worker::recover_cooled_keys(&pg).await.unwrap();
+    let recovered = okapi_store::housekeeping::recover_cooled_keys(&pg)
+        .await
+        .unwrap();
     assert!(recovered >= 1);
 
     let status = sqlx::query_scalar!(r#"SELECT status FROM channel_keys WHERE id = $1"#, key_id)

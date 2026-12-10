@@ -1158,7 +1158,9 @@ async fn cooling_ignores_late_failures_and_relapse_doubles_the_pause() {
     .execute(&env.pg)
     .await
     .unwrap();
-    worker::recover_cooled_keys(&env.pg).await.unwrap();
+    okapi_store::housekeeping::recover_cooled_keys(&env.pg)
+        .await
+        .unwrap();
     assert_eq!(key_state(&env.pg, key).await, (1, 3));
     mark_key_failure(&env.pg, key, "relapse", KeyFailure::Transient)
         .await
@@ -1175,7 +1177,9 @@ async fn cooling_ignores_late_failures_and_relapse_doubles_the_pause() {
     .execute(&env.pg)
     .await
     .unwrap();
-    worker::recover_cooled_keys(&env.pg).await.unwrap();
+    okapi_store::housekeeping::recover_cooled_keys(&env.pg)
+        .await
+        .unwrap();
     assert_eq!(key_state(&env.pg, key).await, (1, 4));
     mark_key_failure(&env.pg, key, "sporadic", KeyFailure::Transient)
         .await

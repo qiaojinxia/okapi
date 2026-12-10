@@ -221,7 +221,7 @@ async fn probe_one(state: &AppState, key: ProbeKey) -> Verdict {
     if key.key_status == 1 && !matches!(kind, KeyFailure::Request | KeyFailure::Unreachable { .. })
     {
         if let Err(store_error) =
-            channels::mark_key_failure(&state.pg, key_id, error.error_code(), kind).await
+            okapi_engine::key_health::mark_failed(state, key_id, error.error_code(), kind).await
         {
             tracing::warn!(key_id, %store_error, "probe failure could not be recorded");
         } else {
@@ -243,7 +243,7 @@ async fn restore_or_confirm(state: &AppState, key: &ProbeKey) -> Verdict {
         }
         return Verdict::Healthy;
     }
-    match channels::restore_key_after_probe(&state.pg, key.channel_key_id).await {
+    match okapi_engine::key_health::restore_after_probe(state, key.channel_key_id).await {
         Ok(true) => {
             tracing::info!(
                 key_id = key.channel_key_id,

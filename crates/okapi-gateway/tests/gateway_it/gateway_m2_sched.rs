@@ -354,6 +354,8 @@ async fn model_alias_resolves_to_canonical() {
     .execute(&env.pg)
     .await
     .unwrap();
+    // 直接写库加了别名：补上控制台接口会发的失效
+    env.state.invalidate_routing_caches_local();
 
     // 精确别名
     let resp = post_chat(&env, &exact, None).await;
@@ -379,6 +381,7 @@ async fn model_alias_resolves_to_canonical() {
         .execute(&env.pg)
         .await
         .unwrap();
+    env.state.invalidate_routing_caches_local();
     let resp = post_chat(&env, &format!("{literal}-x"), None).await;
     assert_eq!(resp.status(), 200);
     let _ = resp.text().await.unwrap();
@@ -625,6 +628,35 @@ async fn key_state_machine_branches() {
     assert!(row.cooldown_until.is_none());
 }
 
+/// 网关自己把 key 摘出轮转（这里是 429 限流）后，紧接着的下一个请求就不再选它：
+/// 选路快照只收正常的 key，摘出时要通知快照；没通知的话快照要等 TTL 才知道，
+/// 这段时间里每个请求都先在这把 key 上再撞一次 429、再改投。
+#[tokio::test]
+async fn a_key_the_gateway_takes_out_of_rotation_is_skipped_by_the_next_request() {
+    let env = setup(&[("/r429/v1", 10), ("/ok/v1", 0)]).await;
+    let limited = env.channel_keys[0];
+
+    let resp = post_chat(&env, &env.model, None).await;
+    assert_eq!(resp.status(), 200, "限流的 key 改投下一个渠道");
+    let _ = resp.text().await.unwrap();
+    assert_eq!(
+        key_row(&env, limited).await,
+        (3, 1, true),
+        "429 应转 rate_limited"
+    );
+
+    for _ in 0..3 {
+        let resp = post_chat(&env, &env.model, None).await;
+        assert_eq!(resp.status(), 200);
+        let _ = resp.text().await.unwrap();
+    }
+    assert_eq!(
+        key_row(&env, limited).await.1,
+        1,
+        "限流中的 key 不该再被选中（每撞一次 429 失败计数加一）"
+    );
+}
+
 /// 一把 key 的 (status, failed_count, 是否在冷却)。运行时查询：不给 `.sqlx` 缓存添新条目。
 async fn key_row(env: &TestEnv, key: i64) -> (i64, i64, bool) {
     sqlx::query_as(
@@ -789,6 +821,8 @@ async fn pin_to_pool(env: &TestEnv, strategy: &str) {
         .execute(&env.pg)
         .await
         .unwrap();
+    // 直接写库改了池：补上控制台接口会发的失效，否则选路快照要等 TTL 才看见
+    env.state.invalidate_routing_caches_local();
 }
 
 async fn redis() -> fred::clients::Client {

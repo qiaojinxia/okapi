@@ -103,11 +103,3 @@ pub async fn prune_conversation_archives(
     let policy = load_conversation_archive_policy(pg).await?;
     Ok(okapi_store::conversation_archive::prune(pg, ch, policy.retention_days, now).await?)
 }
-
-/// 冷却到期自动恢复 active（§3.4）：cooling(2)/rate_limited(3)/quota_exhausted(4)。
-/// banned(5)/invalid(6) 仅人工恢复。
-/// cooling 恢复保留连续失败计数（半开）：恢复后很快再失败才能逐轮翻倍退避，
-/// 下一次成功会把它清零（`channels::clear_key_failures`）；限流 / 配额冷却与 5xx 无关，照旧清零。
-pub async fn recover_cooled_keys(pg: &PgPool) -> anyhow::Result<u64> {
-    Ok(store::recover_cooled_keys(pg).await?)
-}

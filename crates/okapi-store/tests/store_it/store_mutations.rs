@@ -313,6 +313,79 @@ async fn retention_indexes_and_schema_guards_from_migration_0005(pool: PgPool) {
     );
 }
 
+/// `mark_key_failure` 只在把一把正常的 key 摘出轮转的那次写入时报 true：调用方据此通知选路快照，
+/// 报多了每次失败都让所有网关重载快照，报漏了快照要等 TTL 才知道 key 已经不能用。
+#[sqlx::test(migrations = "./migrations")]
+async fn key_failure_reports_only_the_write_that_takes_an_active_key_out_of_rotation(pool: PgPool) {
+    let (_, key) = channel(&pool, "rotation").await;
+    let activate = || async {
+        sqlx::query(
+            "UPDATE channel_keys SET status = 1, cooldown_until = NULL, failed_count = 0 WHERE id = $1",
+        )
+        .bind(key)
+        .execute(&pool)
+        .await
+        .unwrap();
+    };
+    let mark = |failure| channels::mark_key_failure(&pool, key, "e", failure);
+
+    activate().await;
+    assert!(
+        !mark(KeyFailure::Request).await.unwrap(),
+        "请求级失败不动 key"
+    );
+    assert!(
+        !mark(KeyFailure::Unreachable { proxy_hop: false })
+            .await
+            .unwrap()
+    );
+    // 缺省连续 3 次瞬态失败才进冷却
+    assert!(!mark(KeyFailure::Transient).await.unwrap());
+    assert!(!mark(KeyFailure::Transient).await.unwrap());
+    assert!(mark(KeyFailure::Transient).await.unwrap(), "第 3 次进冷却");
+    assert!(
+        !mark(KeyFailure::Transient).await.unwrap(),
+        "冷却中的迟到失败不计数"
+    );
+    assert!(
+        !mark(KeyFailure::RateLimited {
+            retry_after_secs: Some(5)
+        })
+        .await
+        .unwrap(),
+        "已不在轮转"
+    );
+
+    activate().await;
+    assert!(
+        mark(KeyFailure::RateLimited {
+            retry_after_secs: Some(5)
+        })
+        .await
+        .unwrap()
+    );
+    assert!(
+        !mark(KeyFailure::QuotaExhausted).await.unwrap(),
+        "限流转配额耗尽：本来就不在轮转"
+    );
+
+    activate().await;
+    assert!(mark(KeyFailure::QuotaExhausted).await.unwrap());
+
+    activate().await;
+    assert!(mark(KeyFailure::Invalid).await.unwrap());
+    assert!(
+        !mark(KeyFailure::Invalid).await.unwrap(),
+        "失效的 key 不再改"
+    );
+    let status: i16 = sqlx::query_scalar("SELECT status FROM channel_keys WHERE id = $1")
+        .bind(key)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(status, 6);
+}
+
 /// 配额耗尽的冷却写明「次日 0 点（UTC）」，与文档、与 `spend:ck:*` 的 UTC 日同一条边界。
 /// 生产池的会话时区是本机时区（`connect_pg` 的 after_connect）：不显式换算的 `date_trunc('day', ..)`
 /// 会落在本地午夜，偏出时区偏移那么多小时。

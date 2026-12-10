@@ -4,7 +4,7 @@ use super::{
     RECONCILE_BATCH, RECONCILE_FULL_INTERVAL, RECONCILE_OVERLAP, SWEEP_INTERVAL,
     drop_expired_partitions, ensure_next_month_partitions, expire_balances, legacy_speech,
     load_conversation_archive_policy, margin_breaker, nats_relay, notify,
-    prune_conversation_archives, reconcile_and_notify, recover_cooled_keys, subscriptions_tick,
+    prune_conversation_archives, reconcile_and_notify, subscriptions_tick,
     sweep_expired_reservations, transport_tick,
 };
 use okapi_kernel::sched_redis::{MaintenanceLease, ReconcileCheckpoint, SchedulerRedis};
@@ -16,6 +16,8 @@ pub(crate) const MAINT_LOCK_TTL_SECS: i64 = 120;
 pub(super) const JS_RETRY_INTERVAL: Duration = Duration::from_secs(15);
 
 pub(super) struct MaintenanceContext {
+    /// 冷却到期恢复 key 要经它通知选路快照（`okapi_engine::key_health`）。
+    pub(super) state: okapi_engine::state::AppState,
     pub(super) pg: PgPool,
     pub(super) ledger: BalanceLedger,
     pub(super) redis: fred::clients::Client,
@@ -472,7 +474,7 @@ async fn run_cooldown(ctx: &MaintenanceContext) {
     if let Err(error) = okapi_store::channel_usage::prune(&ctx.pg).await {
         tracing::warn!(%error, "channel usage window pruning failed");
     }
-    match recover_cooled_keys(&ctx.pg).await {
+    match okapi_engine::key_health::recover_cooled(&ctx.state).await {
         Ok(0) => {}
         Ok(n) => tracing::info!(recovered = n, "渠道 key 冷却到期恢复"),
         Err(err) => tracing::error!(error = %err, "冷却恢复失败"),

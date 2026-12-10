@@ -62,8 +62,10 @@ pub async fn load_setting(pg: &PgPool, key: &str) -> Result<Option<Value>, Store
     crate::admin::get_setting(pg, key).await
 }
 
-/// 将冷却期已过的渠道 key（`cooling(2)/rate_limited(3)/quota_exhausted(4)`）恢复为 `active(1)`；
-/// `cooling(2)` 保留连续失败计数（半开探测），限流与配额冷却清零失败计数。
+/// 将冷却期已过的渠道 key（`cooling(2)/rate_limited(3)/quota_exhausted(4)`）恢复为 `active(1)`（§3.4）；
+/// banned(5)/invalid(6) 仅人工恢复。`cooling(2)` 保留连续失败计数（半开：恢复后很快再失败才能逐轮翻倍退避，
+/// 下一次成功由 `channels::clear_key_failures` 清零），限流与配额冷却清零失败计数。
+/// worker 经 `okapi_engine::key_health::recover_cooled` 调用，由它通知选路快照。
 pub async fn recover_cooled_keys(pg: &PgPool) -> Result<u64, StoreError> {
     let result = sqlx::query(
         r"

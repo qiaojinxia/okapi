@@ -38,54 +38,18 @@ pub async fn clear_key_failures(pool: &PgPool, channel_key_id: i64) -> Result<bo
 }
 
 /// key 级失败登记：按类别驱动状态机转移（cooling/rate_limited/quota_exhausted/invalid）。
+///
+/// 返回这次写入是否把一把正常（active）的 key 摘出了轮转。选路快照只收正常的 key，摘出时要通知快照，
+/// 所以网关 / worker 都经 `okapi_engine::key_health` 调用，由它负责通知；直接调用的话快照要等 TTL 才知道。
 pub async fn mark_key_failure(
     pool: &PgPool,
     channel_key_id: i64,
     error: &str,
     failure: KeyFailure,
-) -> Result<(), StoreError> {
+) -> Result<bool, StoreError> {
     match failure {
-        KeyFailure::Request | KeyFailure::Unreachable { .. } => return Ok(()),
-        KeyFailure::Transient => {
-            let settings: serde_json::Value = sqlx::query_scalar("SELECT c.settings FROM channels c JOIN channel_keys k ON k.channel_id=c.id WHERE k.id=$1").bind(channel_key_id).fetch_one(pool).await?;
-            let control = settings.get("account_control");
-            let threshold = control
-                .and_then(|p| p.get("failure_threshold"))
-                .and_then(serde_json::Value::as_i64)
-                .unwrap_or(3)
-                .clamp(1, 20);
-            let base = control
-                .and_then(|p| p.get("failure_cooldown_secs"))
-                .and_then(serde_json::Value::as_i64)
-                .unwrap_or(60)
-                .clamp(1, 7200);
-            // 只有 active(1) 计数：冷却中的 key 已出轮转，迟到失败不能续长冷却。
-            // 从冷却恢复的 key 保留计数（半开）：恢复后很快再失败 → 下一轮冷却翻倍；
-            // 距上次冷却结束已久的旧计数从 1 重新开始，避免陈旧计数一击即冷却。
-            sqlx::query(
-                r"WITH next AS (
-                    SELECT id, CASE
-                        WHEN failed_count >= $3::bigint AND (cooldown_until IS NULL
-                             OR cooldown_until < now() - make_interval(secs => $5::bigint::double precision))
-                        THEN 1 ELSE failed_count + 1 END AS failed
-                    FROM channel_keys WHERE id = $1 AND status = 1 FOR UPDATE)
-                UPDATE channel_keys k SET failed_count = next.failed, last_error = $2,
-                    status = CASE WHEN next.failed >= $3::bigint THEN 2 ELSE k.status END,
-                    cooldown_until = CASE WHEN next.failed >= $3::bigint
-                        THEN now() + make_interval(secs => least(7200, $4::bigint::double precision
-                             * power(2, least(20, greatest(0, next.failed - $3::bigint)))))
-                        ELSE k.cooldown_until END,
-                    updated_at = now()
-                FROM next WHERE k.id = next.id",
-            )
-            .bind(channel_key_id)
-            .bind(error)
-            .bind(threshold)
-            .bind(base)
-            .bind(HALF_OPEN_WINDOW_SECS)
-            .execute(pool)
-            .await?;
-        }
+        KeyFailure::Request | KeyFailure::Unreachable { .. } => Ok(false),
+        KeyFailure::Transient => count_transient_failure(pool, channel_key_id, error).await,
         KeyFailure::RateLimited { retry_after_secs } => {
             let settings: serde_json::Value = sqlx::query_scalar("SELECT c.settings FROM channels c JOIN channel_keys k ON k.channel_id=c.id WHERE k.id=$1").bind(channel_key_id).fetch_one(pool).await?;
             let fallback = settings
@@ -93,52 +57,103 @@ pub async fn mark_key_failure(
                 .and_then(serde_json::Value::as_i64)
                 .unwrap_or(60);
             let secs = retry_after_secs.unwrap_or(fallback).clamp(1, 7 * 24 * 3600);
-            sqlx::query(r"UPDATE channel_keys SET failed_count=failed_count+1,last_error=$2,status=3,
-                cooldown_until=greatest(cooldown_until,now()+make_interval(secs=>$3::bigint::double precision)),updated_at=now()
-                WHERE id=$1 AND status IN (1,2,3,4)").bind(channel_key_id).bind(error).bind(secs).execute(pool).await?;
+            take_out_of_rotation(pool, channel_key_id, error, 3, secs).await
         }
-        KeyFailure::QuotaExhausted => {
-            // 「次日 0 点」按 UTC 算，与文档、与 `spend:ck:*` 的 UTC 日同一条边界。连接池的会话时区是本机时区
-            // （pg.rs），`date_trunc('day', now())` 会落在本地午夜；先换成 UTC 的无时区时间再截断 / 加一天，
-            // 本地时区的夏令时也就碰不到这个「+1 day」
-            sqlx::query!(
-                r#"
-                UPDATE channel_keys
-                SET failed_count = failed_count + 1,
-                    last_error = $2,
-                    status = 4,
-                    cooldown_until = greatest(
-                        cooldown_until,
-                        (date_trunc('day', now() AT TIME ZONE 'UTC') + interval '1 day') AT TIME ZONE 'UTC'
-                    ),
-                    updated_at = now()
-                WHERE id = $1 AND status IN (1, 2, 3, 4)
-                "#,
-                channel_key_id,
-                error
-            )
-            .execute(pool)
-            .await?;
-        }
-        KeyFailure::Invalid => {
-            sqlx::query!(
-                r#"
-                UPDATE channel_keys
-                SET failed_count = failed_count + 1,
-                    last_error = $2,
-                    status = 6,
-                    cooldown_until = NULL,
-                    updated_at = now()
-                WHERE id = $1 AND status IN (1, 2, 3, 4)
-                "#,
-                channel_key_id,
-                error
-            )
-            .execute(pool)
-            .await?;
-        }
+        KeyFailure::QuotaExhausted => take_out_of_rotation(pool, channel_key_id, error, 4, 0).await,
+        KeyFailure::Invalid => take_out_of_rotation(pool, channel_key_id, error, 6, 0).await,
     }
-    Ok(())
+}
+
+/// 瞬态失败：连续 `failure_threshold` 次进 cooling（见 [`KeyFailure::Transient`]）。返回是否这次进了冷却。
+async fn count_transient_failure(
+    pool: &PgPool,
+    channel_key_id: i64,
+    error: &str,
+) -> Result<bool, StoreError> {
+    let settings: serde_json::Value = sqlx::query_scalar(
+        "SELECT c.settings FROM channels c JOIN channel_keys k ON k.channel_id=c.id WHERE k.id=$1",
+    )
+    .bind(channel_key_id)
+    .fetch_one(pool)
+    .await?;
+    let control = settings.get("account_control");
+    let threshold = control
+        .and_then(|p| p.get("failure_threshold"))
+        .and_then(serde_json::Value::as_i64)
+        .unwrap_or(3)
+        .clamp(1, 20);
+    let base = control
+        .and_then(|p| p.get("failure_cooldown_secs"))
+        .and_then(serde_json::Value::as_i64)
+        .unwrap_or(60)
+        .clamp(1, 7200);
+    // 只有 active(1) 计数：冷却中的 key 已出轮转，迟到失败不能续长冷却。
+    // 从冷却恢复的 key 保留计数（半开）：恢复后很快再失败 → 下一轮冷却翻倍；
+    // 距上次冷却结束已久的旧计数从 1 重新开始，避免陈旧计数一击即冷却。
+    let cooled: Option<bool> = sqlx::query_scalar(
+        r"WITH next AS (
+            SELECT id, CASE
+                WHEN failed_count >= $3::bigint AND (cooldown_until IS NULL
+                     OR cooldown_until < now() - make_interval(secs => $5::bigint::double precision))
+                THEN 1 ELSE failed_count + 1 END AS failed
+            FROM channel_keys WHERE id = $1 AND status = 1 FOR UPDATE)
+        UPDATE channel_keys k SET failed_count = next.failed, last_error = $2,
+            status = CASE WHEN next.failed >= $3::bigint THEN 2 ELSE k.status END,
+            cooldown_until = CASE WHEN next.failed >= $3::bigint
+                THEN now() + make_interval(secs => least(7200, $4::bigint::double precision
+                     * power(2, least(20, greatest(0, next.failed - $3::bigint)))))
+                ELSE k.cooldown_until END,
+            updated_at = now()
+        FROM next WHERE k.id = next.id
+        RETURNING k.status <> 1",
+    )
+    .bind(channel_key_id)
+    .bind(error)
+    .bind(threshold)
+    .bind(base)
+    .bind(HALF_OPEN_WINDOW_SECS)
+    .fetch_optional(pool)
+    .await?;
+    Ok(cooled.unwrap_or(false))
+}
+
+/// 限流（3，冷却 `rate_limit_secs` 秒）/ 配额耗尽（4，冷却到次日 0 点 UTC）/ 凭证失效（6，无冷却期、仅人工恢复）。
+/// 只动还没被人工处置的 key（1–4）；冷却期取已有与新算的较晚者。返回是否把一把正常的 key 摘出了轮转。
+///
+/// 「次日 0 点」按 UTC 算，与文档、与 `spend:ck:*` 的 UTC 日同一条边界。连接池的会话时区是本机时区
+/// （pg.rs），`date_trunc('day', now())` 会落在本地午夜；先换成 UTC 的无时区时间再截断 / 加一天，
+/// 本地时区的夏令时也就碰不到这个「+1 day」。
+async fn take_out_of_rotation(
+    pool: &PgPool,
+    channel_key_id: i64,
+    error: &str,
+    status: i16,
+    rate_limit_secs: i64,
+) -> Result<bool, StoreError> {
+    let was_active: Option<bool> = sqlx::query_scalar(
+        r"WITH old AS (SELECT id, status FROM channel_keys
+                       WHERE id = $1 AND status IN (1, 2, 3, 4) FOR UPDATE)
+        UPDATE channel_keys k
+        SET failed_count = k.failed_count + 1,
+            last_error = $2,
+            status = $3,
+            cooldown_until = CASE $3
+                WHEN 3 THEN greatest(k.cooldown_until,
+                    now() + make_interval(secs => $4::bigint::double precision))
+                WHEN 4 THEN greatest(k.cooldown_until,
+                    (date_trunc('day', now() AT TIME ZONE 'UTC') + interval '1 day') AT TIME ZONE 'UTC')
+                ELSE NULL END,
+            updated_at = now()
+        FROM old WHERE k.id = old.id
+        RETURNING old.status = 1",
+    )
+    .bind(channel_key_id)
+    .bind(error)
+    .bind(status)
+    .bind(rate_limit_secs)
+    .fetch_optional(pool)
+    .await?;
+    Ok(was_active.unwrap_or(false))
 }
 
 /// 后台探测的一个目标：一把静态 key，加上探它所需的渠道信息和一个能探的模型。
@@ -210,7 +225,7 @@ pub async fn probe_keys(
 /// 探通的 key 放回轮转，口径同「冷却到期自动恢复」：冷却（2）保留失败计数（半开——恢复后很快再失败，下一轮冷却照样翻倍，
 /// 不会因为被探测救回来一次就从头算），限流 / 配额 / 失效清零；失效的同时清掉最近错误，和控制面的「重新启用」一样。
 /// 条件与 [`probe_keys`] 的选取一致：人工停用（冷却期为空的 2）和已经正常的 key 不碰，探测期间管理员的手动操作优先。
-/// 返回是否真的改了。
+/// 返回是否真的改了（改了就是放回了轮转：经 `okapi_engine::key_health` 调用，由它通知选路快照）。
 pub async fn restore_key_after_probe(
     pool: &PgPool,
     channel_key_id: i64,

@@ -4,6 +4,9 @@
 //! 瞬态失败时才回 PG，健康 key 的成功请求不多一次往返。其它副本各清自己见过的；
 //! 遗漏的旧计数由存储层的半开窗口衰减，不会长期累积。
 //!
+//! key 进出轮转（冷却 / 限流 / 配额耗尽 / 失效，以及探测恢复、冷却到期恢复）都经这里写：选路快照只收
+//! 正常的 key，这里写完就通知快照（本进程立即、其它副本经广播），网关和 worker 不用各自记得去失效。
+//!
 //! 出口代理（IMPLEMENTATION §11.41）同一套做法：连接阶段失败（`KeyFailure::Unreachable`）不动
 //! key——请求没送到上游，凭证无从判断。这次尝试走了代理时：确定坏在代理这一跳的（连不上代理 /
 //! 代理拒绝认证）记到代理的被动熔断上；分不清是代理还是目标的（隧道中断、目标 TLS 失败、超时）
@@ -83,8 +86,7 @@ pub async fn failure(state: &AppState, cand: &ChannelCandidate, code: &str, kind
     };
     okapi_kernel::metrics::global().record_upstream_outcome(&cand.provider, outcome);
     // 登记失败不阻断请求，但要留痕：计数丢了，熔断和冷却就不会触发，坏 key 会继续接流量
-    if let Err(error) = channels::mark_key_failure(&state.pg, cand.channel_key_id, code, kind).await
-    {
+    if let Err(error) = mark_failed(state, cand.channel_key_id, code, kind).await {
         tracing::warn!(channel_key_id = cand.channel_key_id, code, %error, "channel key failure could not be recorded");
     }
     if matches!(kind, KeyFailure::Transient) {
@@ -110,6 +112,40 @@ pub async fn failure(state: &AppState, cand: &ChannelCandidate, code: &str, kind
         ))
         .await;
     }
+}
+
+/// 登记一次 key 级失败（状态机见 [`KeyFailure`]）；这次写入把 key 摘出轮转时通知选路快照。
+pub async fn mark_failed(
+    state: &AppState,
+    channel_key_id: i64,
+    code: &str,
+    kind: KeyFailure,
+) -> Result<(), okapi_store::StoreError> {
+    if channels::mark_key_failure(&state.pg, channel_key_id, code, kind).await? {
+        state.invalidate_cache(crate::state::CacheInvalidation::Channels);
+    }
+    Ok(())
+}
+
+/// 探通的 key 放回轮转（口径见 `channels::restore_key_after_probe`）；放回了就通知选路快照。
+pub async fn restore_after_probe(
+    state: &AppState,
+    channel_key_id: i64,
+) -> Result<bool, okapi_store::StoreError> {
+    let restored = channels::restore_key_after_probe(&state.pg, channel_key_id).await?;
+    if restored {
+        state.invalidate_cache(crate::state::CacheInvalidation::Channels);
+    }
+    Ok(restored)
+}
+
+/// 冷却期已过的 key 放回轮转（口径见 `housekeeping::recover_cooled_keys`）；有放回的就通知选路快照。
+pub async fn recover_cooled(state: &AppState) -> Result<u64, okapi_store::StoreError> {
+    let recovered = okapi_store::housekeeping::recover_cooled_keys(&state.pg).await?;
+    if recovered > 0 {
+        state.invalidate_cache(crate::state::CacheInvalidation::Channels);
+    }
+    Ok(recovered)
 }
 
 /// 一次经代理的连接阶段失败（HTTP 与 WebSocket 路径共用）。`proxy_hop` 见
