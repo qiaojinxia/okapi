@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react'
+import { memo, useCallback, useEffect, useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Badge } from '@/components/ui/badge'
 import { Drawer } from '@/components/ui/drawer'
@@ -13,19 +13,22 @@ import { EmptyState, ErrorState } from '@/components/ui/state'
 import { TBody, THead, Table, Td, Th, Tr } from '@/components/ui/table'
 import type { Pager } from '@/hooks/use-pagination'
 import { describeError } from '@/lib/i18n'
+import { dateTimeFormat } from '@/lib/intl-cache'
 import { maskEmails } from '@/lib/mask'
 import { RowDetail } from './RowDetail'
 import { useAdminLogs } from './api'
+import type { LogRow as AdminLogRowData } from './types'
 import { toParams } from './search'
 import type { Draft } from './search'
 
 export function LogTable({ applied, pager, q }: { applied: Draft; pager: Pager; q: ReturnType<typeof useAdminLogs> }) {
-  const { t, i18n } = useTranslation()
-  const locale = i18n.language
+  const { t } = useTranslation()
   const [expanded, setExpanded] = useState<string | null>(null)
   const detailId = useId()
   const params = toParams(applied, pager.offset, pager.limit)
   useEffect(() => { setExpanded(null) }, [params])
+  // 稳定的切换回调：行组件 memo 后，展开一行 / 筛选框敲字时其余行都不重渲染
+  const toggle = useCallback((id: string) => setExpanded((current) => current === id ? null : id), [])
 
   if (q.isError) {
     return <ErrorState message={describeError(q.error)} onRetry={() => void q.refetch()} />
@@ -60,58 +63,7 @@ export function LogTable({ applied, pager, q }: { applied: Draft; pager: Pager; 
             </Tr>
           </THead>
           <TBody>
-            {rows.map((r) => {
-              const open = expanded === r.request_id
-              return (
-                <Tr key={r.request_id}
-                  className="cursor-pointer"
-                  selected={open}
-                  aria-expanded={open}
-                  onClick={() => setExpanded(open ? null : r.request_id)}
-                >
-                  <Td className="px-1 text-muted-foreground">
-                    <RowExpander open={open} name={r.request_id} controls={detailId} onToggle={() => setExpanded(open ? null : r.request_id)} />
-                  </Td>
-                  <Td className="whitespace-nowrap tabular-nums text-muted-foreground">{new Date(r.ts).toLocaleString(locale, { timeZone: 'UTC', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })}</Td>
-                  <Td className="py-1">
-                    <div className="flex min-w-0 flex-col items-start leading-tight">
-                      <Badge dot variant={r.is_error ? 'destructive' : 'success'} className={r.error_code ? 'min-h-5 py-0' : undefined}>
-                        {t(r.is_error ? 'logs:failed' : 'logs:ok')}
-                      </Badge>
-                      {r.error_code && <span className="max-w-full truncate font-mono text-[11px] leading-[14px] text-muted-foreground" title={r.error_code}>{r.error_code}</span>}
-                    </div>
-                  </Td>
-                  <Td className="truncate text-xs" title={r.username || undefined}>
-                    {r.username || `ID ${r.user_id}`}
-                  </Td>
-                  <Td className="py-1" title={r.model}>
-                    <div className="flex min-w-0 flex-col items-start gap-0.5 leading-4">
-                      <span className="max-w-full truncate font-mono text-xs font-medium text-foreground">{r.model}</span>
-                      <LogStreamBadge stream={r.is_stream} />
-                    </div>
-                  </Td>
-                  <Td className="truncate text-xs text-muted-foreground" title={r.channel_name ? maskEmails(r.channel_name) : undefined}>
-                    {r.channel_name ? maskEmails(r.channel_name) : (r.channel_id > 0 ? `ID ${r.channel_id}` : t('admin:dashboardUnassignedChannel'))}
-                  </Td>
-                  <Td className="py-1"><LogTokenUsage row={r} compact /></Td>
-                  <Td numeric className="whitespace-nowrap font-medium">{logMoney(r.amount_micro, locale)}</Td>
-                  <Td numeric className="py-1"><LogPerformance row={r} compact /></Td>
-                  <Td className="py-1 text-xs" title={r.client_type || undefined}>
-                    {r.client_type ? (
-                      <span
-                        data-slot="log-client-badge"
-                        className="inline-flex h-5 max-w-full items-center rounded-md border border-border/75 bg-muted/55 px-1.5 text-[11px] font-medium text-foreground/85"
-                      >
-                        <span className="truncate">{formatClientLabel(r.client_type)}</span>
-                      </span>
-                    ) : (
-                      <span className="text-muted-foreground">—</span>
-                    )}
-                  </Td>
-                </Tr>
-
-              )
-            })}
+            {rows.map((r) => <AdminLogRow key={r.request_id} row={r} open={expanded === r.request_id} detailId={detailId} onToggle={toggle} />)}
           </TBody>
         </Table>
       )}
@@ -124,3 +76,56 @@ export function LogTable({ applied, pager, q }: { applied: Draft; pager: Pager; 
     </div>
   )
 }
+
+const AdminLogRow = memo(function AdminLogRow({ row: r, open, detailId, onToggle }: { row: AdminLogRowData; open: boolean; detailId: string; onToggle: (id: string) => void }) {
+  const { t, i18n } = useTranslation()
+  const locale = i18n.language
+  return (
+    <Tr
+      className="cursor-pointer"
+      selected={open}
+      aria-expanded={open}
+      onClick={() => onToggle(r.request_id)}
+    >
+      <Td className="px-1 text-muted-foreground">
+        <RowExpander open={open} name={r.request_id} controls={detailId} onToggle={() => onToggle(r.request_id)} />
+      </Td>
+      <Td className="whitespace-nowrap tabular-nums text-muted-foreground">{dateTimeFormat(locale, { timeZone: 'UTC', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).format(new Date(r.ts))}</Td>
+      <Td className="py-1">
+        <div className="flex min-w-0 flex-col items-start leading-tight">
+          <Badge dot variant={r.is_error ? 'destructive' : 'success'} className={r.error_code ? 'min-h-5 py-0' : undefined}>
+            {t(r.is_error ? 'logs:failed' : 'logs:ok')}
+          </Badge>
+          {r.error_code && <span className="max-w-full truncate font-mono text-[11px] leading-[14px] text-muted-foreground" title={r.error_code}>{r.error_code}</span>}
+        </div>
+      </Td>
+      <Td className="truncate text-xs" title={r.username || undefined}>
+        {r.username || `ID ${r.user_id}`}
+      </Td>
+      <Td className="py-1" title={r.model}>
+        <div className="flex min-w-0 flex-col items-start gap-0.5 leading-4">
+          <span className="max-w-full truncate font-mono text-xs font-medium text-foreground">{r.model}</span>
+          <LogStreamBadge stream={r.is_stream} />
+        </div>
+      </Td>
+      <Td className="truncate text-xs text-muted-foreground" title={r.channel_name ? maskEmails(r.channel_name) : undefined}>
+        {r.channel_name ? maskEmails(r.channel_name) : (r.channel_id > 0 ? `ID ${r.channel_id}` : t('admin:dashboardUnassignedChannel'))}
+      </Td>
+      <Td className="py-1"><LogTokenUsage row={r} compact /></Td>
+      <Td numeric className="whitespace-nowrap font-medium">{logMoney(r.amount_micro, locale)}</Td>
+      <Td numeric className="py-1"><LogPerformance row={r} compact /></Td>
+      <Td className="py-1 text-xs" title={r.client_type || undefined}>
+        {r.client_type ? (
+          <span
+            data-slot="log-client-badge"
+            className="inline-flex h-5 max-w-full items-center rounded-md border border-border/75 bg-muted/55 px-1.5 text-[11px] font-medium text-foreground/85"
+          >
+            <span className="truncate">{formatClientLabel(r.client_type)}</span>
+          </span>
+        ) : (
+          <span className="text-muted-foreground">—</span>
+        )}
+      </Td>
+    </Tr>
+  )
+})

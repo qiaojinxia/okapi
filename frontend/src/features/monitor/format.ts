@@ -1,4 +1,5 @@
 import type { StatTone } from '@/components/ui/stat'
+import { numberFormat } from '@/lib/intl-cache'
 
 const UNITS = ['B', 'KB', 'MB', 'GB', 'TB', 'PB']
 
@@ -11,7 +12,7 @@ export function formatBytes(n: number | null | undefined, locale: string): strin
     unit += 1
   }
   const digits = unit === 0 || value >= 100 ? 0 : 1
-  return `${n < 0 ? '-' : ''}${new Intl.NumberFormat(locale, { maximumFractionDigits: digits }).format(value)} ${UNITS[unit]}`
+  return `${n < 0 ? '-' : ''}${numberFormat(locale, { maximumFractionDigits: digits }).format(value)} ${UNITS[unit]}`
 }
 
 /// 一组字节数共用的显示单位：按最大值挑，整组除以同一个基数（图表纵轴用）。
@@ -29,12 +30,12 @@ export function formatRate(bps: number | null | undefined, locale: string): stri
 
 export function formatPercent(n: number | null | undefined, locale: string, digits = 1): string {
   if (n == null || !Number.isFinite(n)) return '—'
-  return `${new Intl.NumberFormat(locale, { maximumFractionDigits: digits }).format(n)}%`
+  return `${numberFormat(locale, { maximumFractionDigits: digits }).format(n)}%`
 }
 
 export function formatCount(n: number | null | undefined, locale: string): string {
   if (n == null || !Number.isFinite(n)) return '—'
-  return new Intl.NumberFormat(locale, { notation: Math.abs(n) >= 100_000 ? 'compact' : 'standard', maximumFractionDigits: 1 }).format(n)
+  return numberFormat(locale, { notation: Math.abs(n) >= 100_000 ? 'compact' : 'standard', maximumFractionDigits: 1 }).format(n)
 }
 
 /// 运行时长：取最大的两级单位（3 天 4 小时 / 5 分钟）。
@@ -63,9 +64,9 @@ export function ratio(used: number | null | undefined, total: number | null | un
 export function formatMs(ms: number | null | undefined, locale: string): string {
   if (ms == null || !Number.isFinite(ms)) return '—'
   if (ms >= 1000) {
-    return `${new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }).format(ms / 1000)} s`
+    return `${numberFormat(locale, { maximumFractionDigits: 2 }).format(ms / 1000)} s`
   }
-  return `${new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(ms)} ms`
+  return `${numberFormat(locale, { maximumFractionDigits: 1 }).format(ms)} ms`
 }
 
 export function errorRateTone(percent: number | null | undefined): StatTone {

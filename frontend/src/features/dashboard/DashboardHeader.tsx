@@ -3,15 +3,17 @@ import { ArrowUpRight, CircleHelp, RefreshCw } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { DateFilterBar } from '@/components/date-filter-bar'
 import { Button, buttonVariants } from '@/components/ui/button'
-import { DateRangePicker } from '@/components/ui/date-range'
+import { DateRangePicker, DateTrigger } from '@/components/ui/date-range'
 import type { DateRange } from '@/components/ui/date-range'
 import { Tooltip } from '@/components/ui/tooltip'
 import { HealthSummary } from './AttentionCard'
 import { LiveStatus } from './LiveStatus'
 import { dashboardSearch } from './period'
 
-/// 页头：标题、状态副行（统计日历、实时流量、服务健康）、周期选择与操作。
+/// 页头：标题与周期操作同一行，状态副行（统计日历、实时流量、服务健康）独占下一行。
 /// 日历日期来自服务端（不是浏览器的日期），实时和健康是当前状态，不随历史日期切换。
+/// 副行独占整行而不和工具栏挤同一列：数据到达后三段文字变长，挤在一列时会折成两行把下面整页推下去；
+/// 自定义日期按钮在 `today` 到达前先放一个禁用的占位，工具栏宽度从第一帧起就不变。
 /// 各段状态以固定间距分隔而不再插独立圆点，避免窄宽折行时行首出现孤立标点。
 export function DashboardHeader({ title, days, range, calendar, today, refreshing, onRefresh, onPeriod, onRange }: {
   title: string
@@ -25,18 +27,10 @@ export function DashboardHeader({ title, days, range, calendar, today, refreshin
   onRange: (range: DateRange) => void
 }) {
   const { t } = useTranslation()
-  return <header data-slot="dashboard-header" className="flex flex-wrap items-end gap-x-4 gap-y-3">
-    <div className="flex min-w-[16rem] flex-1 flex-col gap-1.5">
-      <h1 className="text-xl leading-7 font-semibold tracking-tight text-balance">{title}</h1>
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] leading-5 text-muted-foreground">
-        {calendar && (
-          <span data-slot="dashboard-calendar" className="tabular-nums">{t('admin:dashboardCalendar', { start: calendar.start, end: calendar.end, timezone: calendar.timezone })}</span>
-        )}
-        <LiveStatus />
-        <HealthSummary />
-      </div>
-    </div>
-    <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
+  return <header data-slot="dashboard-header" className="flex flex-wrap items-center gap-x-4 gap-y-2">
+    <h1 className="min-w-[16rem] flex-1 text-xl leading-7 font-semibold tracking-tight text-balance">{title}</h1>
+    {/* 窄屏时工具栏排在副行之后，阅读顺序与原来一致：标题 → 状态 → 操作 */}
+    <div className="order-last flex min-w-0 max-w-full flex-wrap items-center gap-2 sm:order-none">
       <DateFilterBar
         ariaLabel={t('charts:period')}
         value={range ? 'custom' : String(days)}
@@ -47,7 +41,9 @@ export function DashboardHeader({ title, days, range, calendar, today, refreshin
             <button type="button" aria-label={t('admin:dashboardScope')} className="flex size-9 items-center justify-center rounded-lg text-muted-foreground outline-none hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"><CircleHelp className="h-4 w-4" /></button>
           </Tooltip>
         }
-        custom={today && <DateRangePicker today={today} value={range} onApply={onRange} onClear={() => onPeriod(7)} align="end" />}
+        custom={today
+          ? <DateRangePicker today={today} value={range} onApply={onRange} onClear={() => onPeriod(7)} align="end" />
+          : <DateTrigger disabled aria-busy>{t('charts:customRange')}</DateTrigger>}
       />
       <Button variant="outline" size="icon" loading={refreshing} aria-label={t('common:refresh')} title={t('common:refresh')} onClick={onRefresh} className="size-11 rounded-lg md:size-9">
         {!refreshing && <RefreshCw className="h-[15px] w-[15px]" />}
@@ -55,6 +51,13 @@ export function DashboardHeader({ title, days, range, calendar, today, refreshin
       <Link to="/admin/stats" search={dashboardSearch(days, range)} className={buttonVariants({ variant: 'outline', className: 'h-11 gap-1.5 md:h-9' })}>
         {t('admin:dashboardAnalyze')}<ArrowUpRight className="h-[13px] w-[13px] text-muted-foreground" />
       </Link>
+    </div>
+    <div className="-mt-0.5 flex min-h-5 basis-full flex-wrap items-center gap-x-4 gap-y-1 text-[13px] leading-5 text-muted-foreground">
+      {calendar && (
+        <span data-slot="dashboard-calendar" className="tabular-nums">{t('admin:dashboardCalendar', { start: calendar.start, end: calendar.end, timezone: calendar.timezone })}</span>
+      )}
+      <LiveStatus />
+      <HealthSummary />
     </div>
   </header>
 }

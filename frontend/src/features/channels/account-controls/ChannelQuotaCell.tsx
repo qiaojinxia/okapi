@@ -5,6 +5,7 @@ import type { AccountControl } from '../types'
 import { useAccountCapabilities, useAccountUsage } from './api'
 import type { UsageResponse } from './api'
 import { CompactMeter, QuotaMeters, useResetSpan } from './QuotaMeters'
+import { numberFormat } from '@/lib/intl-cache'
 
 /// 列表卡片里的额度区：订阅渠道是上游各窗口的用量条（配了百分比上限的窗口带一道刻度），
 /// 设了成本 / Token 上限的渠道再加「已用 / 上限」的仪表。只有这两种情况才查询，与编辑抽屉共用同一份查询缓存。
@@ -44,7 +45,7 @@ export function ChannelQuotaCell({ channelId, provider, control, enabled = true,
 function LocalCapMeters({ control, usage }: { control?: Partial<AccountControl>; usage: UsageResponse }) {
   const { t, i18n } = useTranslation()
   const resetSpan = useResetSpan()
-  const compact = (n: number) => new Intl.NumberFormat(i18n.language, { notation: 'compact', maximumFractionDigits: 1 }).format(n)
+  const compact = (n: number) => numberFormat(i18n.language, { notation: 'compact', maximumFractionDigits: 1 }).format(n)
   const rows = [
     control?.local_cost && usage.cost_usage ? {
       key: 'cost', name: t('admin:channelCapCost'), period: control.local_cost.period ?? 'total',

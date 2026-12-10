@@ -1,3 +1,4 @@
+import { memo } from 'react'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { CopyButton } from '@/components/ui/copy-button'
@@ -154,7 +155,8 @@ function CodeBlock({ lang, text }: { lang: string; text: string }) {
 const HEADING_SIZE = ['text-base', 'text-base', 'text-sm', 'text-sm', 'text-sm', 'text-sm']
 
 /// 渲染一整段回复。每个块各占一个元素，块间距由 `space-y` 统一。
-export function Markdown({ source }: { source: string }) {
+/// 按原文记忆：流式输出时只有最后一条在变，前面的回复不再每个字重新解析一遍。
+export const Markdown = memo(function Markdown({ source }: { source: string }) {
   const blocks = parseBlocks(source)
   return (
     <div className="space-y-2 break-words [overflow-wrap:anywhere]">
@@ -200,4 +202,4 @@ export function Markdown({ source }: { source: string }) {
       })}
     </div>
   )
-}
+})

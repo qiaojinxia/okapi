@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { ArrowDown, Bot, ChevronRight, Download, Eraser, FileDown, RotateCcw, Save, Send, SlidersHorizontal, Square, Trash2, Wrench } from 'lucide-react'
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { memo, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { estimateCost, outputSpeed } from './cost'
 import { conversationMarkdown, downloadText } from './export'
@@ -661,7 +661,8 @@ function Workspace({ userId, group }: { userId: number | undefined; group: strin
   )
 }
 
-function TurnBubble({ turn, locale, cost, onRegenerate, onToolResults }: { turn: Turn; locale: string; cost: number | null; onRegenerate?: () => void; onToolResults?: (results: Record<string, string>) => void }) {
+/// 一条消息气泡。流式时只有最后一条的 `turn` 引用在变；其余气泡（以及打字时的整页重渲染）直接跳过。
+const TurnBubble = memo(function TurnBubble({ turn, locale, cost, onRegenerate, onToolResults }: { turn: Turn; locale: string; cost: number | null; onRegenerate?: () => void; onToolResults?: (results: Record<string, string>) => void }) {
   const { t } = useTranslation()
   if (turn.role === 'user') {
     return (
@@ -738,4 +739,4 @@ function TurnBubble({ turn, locale, cost, onRegenerate, onToolResults }: { turn:
       </div>
     </div>
   )
-}
+})

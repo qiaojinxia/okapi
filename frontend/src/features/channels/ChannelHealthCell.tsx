@@ -14,6 +14,7 @@ import { apiFetch } from '@/lib/api'
 import { formatBp, formatCount, formatMoneyAggregate, formatUpstreamBalance } from '@/lib/money'
 import { qk } from '@/lib/query-keys'
 import { cn } from '@/lib/utils'
+import { numberFormat } from '@/lib/intl-cache'
 
 // 时间线抽屉带着 recharts：点开才加载，渠道列表的首包不背它
 const ChannelTimelineDrawer = lazy(() => import('@/features/channels/ChannelTimelineDrawer').then((m) => ({ default: m.ChannelTimelineDrawer })))
@@ -718,7 +719,7 @@ export function ChannelUsage({
   }
   const lang = i18n.language
   const total = usage.prompt_tokens + usage.completion_tokens
-  const compact = new Intl.NumberFormat(lang, { notation: 'compact', maximumFractionDigits: 1 })
+  const compact = numberFormat(lang, { notation: 'compact', maximumFractionDigits: 1 })
   const amount = formatMoneyAggregate(usage.amount_micro, lang, false, true)
   const upstreamCost = formatMoneyAggregate(usage.upstream_cost_micro, lang, false, true)
   const cachePct = usage.prompt_tokens > 0 && usage.cached_tokens > 0

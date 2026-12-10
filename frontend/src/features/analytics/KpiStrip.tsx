@@ -7,6 +7,7 @@ import type { TrendMetric } from '@/features/analytics/trend-data'
 import type { CubeMetrics } from '@/lib/cube'
 import { formatBp, formatCount, formatMoneyAggregate } from '@/lib/money'
 import { cn } from '@/lib/utils'
+import { numberFormat } from '@/lib/intl-cache'
 
 const DELTA_PILL = 'inline-flex shrink-0 items-center rounded-full px-1.5 py-px text-[11px] leading-4 font-medium tabular-nums'
 
@@ -68,7 +69,7 @@ function Delta({
 function kpiMoney(micro: number, locale: string): string {
   const usd = micro / 1_000_000
   if (Math.abs(usd) >= 10_000) {
-    return new Intl.NumberFormat(locale, {
+    return numberFormat(locale, {
       style: 'currency',
       currency: 'USD',
       notation: 'compact',

@@ -1,6 +1,6 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getRouteApi } from '@tanstack/react-router'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { ChannelEditFocus } from '@/features/channels/ChannelDrawer'
 import {
@@ -63,6 +63,13 @@ export interface EnrichedChannelRow {
   rowStat: ChannelStatRow | undefined
   rowUsage: ChannelUsageRow | undefined
   rowHealth: 'normal' | 'warning' | 'destructive' | 'disabled'
+  egress: ChannelEgressBadge | undefined
+}
+
+export interface ChannelEgressBadge {
+  label: string
+  title: string
+  mono: boolean
 }
 
 interface ProbeResponse {
@@ -312,45 +319,56 @@ export function useChannelsPage() {
     onError: fail,
   })
 
-  const rows = channels.data?.data ?? []
+  const rows = useMemo(() => channels.data?.data ?? [], [channels.data])
   const total = channels.data?.total ?? 0
   const enabledCount = channels.data?.enabled ?? 0
-  const enriched: EnrichedChannelRow[] = rows.map((c) => {
-    const enabled = c.status === 1
-    const pools = c.pools ?? []
-    const orphan = enabled && pools.length === 0
-    const rowStat = health.data?.data.find((s) => s.channel_id === c.id)
-    const rowUsage = usage.data?.data.find((u) => u.channel_id === c.id)
-    const rowHealth = channelRowHealth(c.keys, enabled, orphan, rowStat)
-    return { channel: c, enabled, pools, orphan, rowStat, rowUsage, rowHealth }
-  })
+  // 行数据按查询结果记忆：查询结构共享让没变的渠道保持同一引用，列表行据此跳过重渲染
+  // （筛选框每敲一个字、勾选一行、测活进度变化时，其余几十行都不用重算）。
+  const enriched = useMemo<EnrichedChannelRow[]>(() => {
+    // 与原先逐行 find 同义：同一渠道出现多次时取第一条
+    const statById = new Map<number, ChannelStatRow>()
+    for (const s of health.data?.data ?? []) if (!statById.has(s.channel_id)) statById.set(s.channel_id, s)
+    const usageById = new Map<number, ChannelUsageRow>()
+    for (const u of usage.data?.data ?? []) if (!usageById.has(u.channel_id)) usageById.set(u.channel_id, u)
+    const egressBadge = (c: ChannelRow): ChannelEgressBadge | undefined => {
+      const egress = c.egress
+      if (egress === undefined || egress.mode === 'inherit') return undefined
+      const label =
+        egress.mode === 'proxy'
+          ? (proxies.data?.find((proxy) => proxy.id === egress.proxy_id)?.name ?? `#${egress.proxy_id}`)
+          : egress.mode === 'group'
+            ? (proxyGroups.data?.find((group) => group.code === egress.group_code)?.name ?? egress.group_code)
+            : describeEgress(t, egress, proxies.data, proxyGroups.data)
+      return {
+        label,
+        title: describeEgress(t, egress, proxies.data, proxyGroups.data),
+        mono: egress.mode === 'proxy',
+      }
+    }
+    return rows.map((c) => {
+      const enabled = c.status === 1
+      const pools = c.pools ?? []
+      const orphan = enabled && pools.length === 0
+      const rowStat = statById.get(c.id)
+      const rowUsage = usageById.get(c.id)
+      const rowHealth = channelRowHealth(c.keys, enabled, orphan, rowStat)
+      return { channel: c, enabled, pools, orphan, rowStat, rowUsage, rowHealth, egress: egressBadge(c) }
+    })
+  }, [rows, health.data, usage.data, proxies.data, proxyGroups.data, t])
   const issueCount = enriched.filter(
     (r) => r.rowHealth === 'warning' || r.rowHealth === 'destructive',
   ).length
   const focusingIssues = attentionOnly && issueCount > 0
-  const visibleRows = focusingIssues
-    ? enriched.filter((r) => r.rowHealth === 'warning' || r.rowHealth === 'destructive')
-    : enriched
+  const visibleRows = useMemo(
+    () => focusingIssues
+      ? enriched.filter((r) => r.rowHealth === 'warning' || r.rowHealth === 'destructive')
+      : enriched,
+    [enriched, focusingIssues],
+  )
 
   const allPicked = visibleRows.length > 0 && visibleRows.every((r) => picked.has(r.channel.id))
   const somePicked = visibleRows.some((r) => picked.has(r.channel.id))
   const filtered = query !== '' || providerFilter !== '' || statusFilter !== ''
-
-  const egressBadge = (c: ChannelRow) => {
-    const egress = c.egress
-    if (egress === undefined || egress.mode === 'inherit') return undefined
-    const label =
-      egress.mode === 'proxy'
-        ? (proxies.data?.find((proxy) => proxy.id === egress.proxy_id)?.name ?? `#${egress.proxy_id}`)
-        : egress.mode === 'group'
-          ? (proxyGroups.data?.find((group) => group.code === egress.group_code)?.name ?? egress.group_code)
-          : describeEgress(t, egress, proxies.data, proxyGroups.data)
-    return {
-      label,
-      title: describeEgress(t, egress, proxies.data, proxyGroups.data),
-      mono: egress.mode === 'proxy',
-    }
-  }
 
   const togglePick = (id: number) =>
     setPicked((prev) => {
@@ -425,7 +443,6 @@ export function useChannelsPage() {
     somePicked,
     togglePick,
     togglePickAll,
-    egressBadge,
     drawer,
     setDrawer,
     editingChannel,

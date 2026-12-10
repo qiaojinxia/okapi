@@ -1,4 +1,4 @@
-import { queryOptions } from '@tanstack/react-query'
+import { keepPreviousData, queryOptions } from '@tanstack/react-query'
 import { apiFetch } from '@/lib/api'
 import { loadAll } from '@/lib/load-all'
 import { qk } from '@/lib/query-keys'
@@ -32,4 +32,5 @@ export const proxyTrafficOptions = (range: TrafficRange) =>
     queryFn: () => apiFetch<TrafficResp>(`/admin/proxies/traffic?range=${range}`),
     staleTime: 60_000,
     refetchInterval: 60_000,
+    placeholderData: keepPreviousData,
   })

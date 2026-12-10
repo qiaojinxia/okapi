@@ -49,13 +49,16 @@ export function DashboardPage() {
     if (withUsage) usageRefreshedAt.current = Date.now()
     try {
       // 只刷新本页已挂载的查询，避免牵动其他页面的缓存。
-      await withFreshDashboardQueries(async () => { await Promise.all([
+      const refetch = async () => { await Promise.all([
         qk.statsRealtime, dashboardOverviewKey(days, range), qk.statsInventory,
         qk.statsChannels(days), qk.adminModels, qk.adminPools, qk.reconciliation, qk.diagnose,
         ...(withUsage ? [qk.statsTrend(dashboardTrendParams(days, range))] : []), qk.statsTrend(dashboardChartParams(days, range)),
         qk.statsBreakdown(dashboardBreakdownParams(days, 'model', model_rank, range)),
         qk.statsBreakdown(dashboardBreakdownParams(days, 'channel', channel_rank, range)),
-      ].map((queryKey) => queryClient.refetchQueries({ queryKey, exact: true, type: 'active' }))) })
+      ].map((queryKey) => queryClient.refetchQueries({ queryKey, exact: true, type: 'active' }))) }
+      // 只有手动点刷新才绕过服务端缓存（no-cache）重跑全部统计与对账；每分钟的自动刷新和首次打开一样走缓存，
+      // 否则开着首页的每个标签页每分钟都要清缓存重跑十几条 ClickHouse 聚合和一次全量对账。
+      await (auto ? refetch() : withFreshDashboardQueries(refetch))
     } finally { if (!auto) setRefreshing(false) }
   }, [days, start_date, end_date, model_rank, channel_rank, queryClient])
 

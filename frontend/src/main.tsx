@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { Link, RouterProvider, createRouter } from '@tanstack/react-router'
-import { domMax, LazyMotion, MotionConfig } from 'motion/react'
+import { LazyMotion, MotionConfig } from 'motion/react'
+import type { FeatureBundle, LazyFeatureBundle } from 'motion/react'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { useTranslation } from 'react-i18next'
@@ -81,12 +82,12 @@ declare module '@tanstack/react-router' {
   }
 }
 
-function mount(): void {
+function mount(features: FeatureBundle | LazyFeatureBundle): void {
   const rootEl = document.getElementById('root')
   if (!rootEl) return
   createRoot(rootEl).render(
     <StrictMode>
-      <LazyMotion features={domMax} strict>
+      <LazyMotion features={features} strict>
         <MotionConfig reducedMotion="user" transition={SPRING_SNAPPY}>
           <QueryClientProvider client={queryClient}>
             <RouterProvider router={router} />
@@ -97,6 +98,28 @@ function mount(): void {
   )
 }
 
+/// 首屏地址各层路由的代码块现在就开始下载：路由要等语言包到了、React 挂上、beforeLoad 跑完才去拉，
+/// 每一步都是一次往返。这里只发请求不等结果，下载失败交给路由自己的加载重试。
+function warmInitialRoute(): void {
+  try {
+    for (const route of router.getMatchedRoutes(router.latestLocation.pathname)[0]) {
+      void router.loadRouteChunk(route)?.catch(() => undefined)
+    }
+  } catch {
+    // 预热只是提速，匹配失败照常走路由自己的加载
+  }
+}
+
 // 语言包是单独的块：下载完再挂 React，第一帧就是译好的文案。下载失败也照样挂（文案退成原始键），
 // 页面至少能用、能刷新重试，失败原因留在控制台。
-void initI18n().finally(mount)
+// 动画特性包（含布局动画）也不进入口：和语言包并行下载，挂载前一起到位，首帧动画行为不变。
+const loadMotionFeatures = () => import('@/lib/motion-features').then((mod) => mod.default)
+const motionFeatures = loadMotionFeatures()
+warmInitialRoute()
+void Promise.allSettled([
+  initI18n({ admin: router.latestLocation.pathname.startsWith('/admin') }),
+  motionFeatures,
+]).then(([, features]) => {
+  // 特性包没拉下来也照样挂：交给 LazyMotion 自己再取一次，取到之前组件静态渲染、没有动画
+  mount(features.status === 'fulfilled' ? features.value : loadMotionFeatures)
+})

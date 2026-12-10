@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ChevronDown } from 'lucide-react'
@@ -27,6 +27,7 @@ export function StatBar({ applied }: { applied: Draft }) {
     queryFn: () => apiFetch<StatResp>(`/admin/logs/stat?${params}`),
     refetchInterval: 15_000,
     retry: false,
+    placeholderData: keepPreviousData,
   })
 
   if (q.isError) {

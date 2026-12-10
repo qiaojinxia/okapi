@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { getRouteApi, Link } from '@tanstack/react-router'
 import dayjs from 'dayjs'
 import { ArrowUpRight, RefreshCw } from 'lucide-react'
@@ -56,14 +56,22 @@ export function PortalOverviewPage() {
   const onboarding = !guideDismissed && !guideProgress.loading && guideProgress.completed < GUIDE_STEPS.length
   const rangeParams = range ? `&start_date=${range.start}&end_date=${range.end}` : ''
 
+  // 轮询和首次打开都让服务端用 ClickHouse 聚合的短缓存（`cached=true`，限流实时计数不进缓存、每次现读）；
+  // 只有点「刷新」那一次带 no-cache 回源
+  const freshNext = useRef(false)
   const q = useQuery({
     queryKey: qk.myBreakdown(scope, days, rangeParams),
-    queryFn: () =>
-      apiFetch<BreakdownResp>(`/api/me/stats/breakdown?scope=${scope}&days=${days}${rangeParams}`),
+    queryFn: () => {
+      const fresh = freshNext.current
+      freshNext.current = false
+      return apiFetch<BreakdownResp>(`/api/me/stats/breakdown?scope=${scope}&days=${days}${rangeParams}&cached=true`, { fresh })
+    },
     // CH 未启用时 501 属预期；限流器计数每分钟翻桶，30s 刷一次够
     retry: false,
     enabled: usageScope.ready,
     refetchInterval: 30_000,
+    // 切范围 / 口径时留着上一份数字，新数据到了再换，不闪回骨架
+    placeholderData: keepPreviousData,
   })
   const total = q.isError ? undefined : q.data?.total
   const live = q.isError ? null : q.data?.live ?? null
@@ -84,6 +92,7 @@ export function PortalOverviewPage() {
   const recentWalletSpend = q.isError || (range && q.data?.window?.end_date !== q.data?.window?.today) ? undefined : q.data?.wallet_window_spend_micro
   const refresh = async () => {
     setRefreshing(true)
+    freshNext.current = true
     try { await Promise.all([q.refetch(), me.refetch()]) }
     finally { setRefreshing(false) }
   }
@@ -94,7 +103,7 @@ export function PortalOverviewPage() {
   const prevRange = win ? previousWindow(win.start_date, span) : null
   const prev = useQuery({
     queryKey: qk.myBreakdown(scope, span, `prev:${prevRange?.start}`),
-    queryFn: () => apiFetch<BreakdownResp>(`/api/me/stats/breakdown?scope=${scope}&start_date=${prevRange!.start}&end_date=${prevRange!.end}`),
+    queryFn: () => apiFetch<BreakdownResp>(`/api/me/stats/breakdown?scope=${scope}&start_date=${prevRange!.start}&end_date=${prevRange!.end}&cached=true`),
     enabled: usageScope.ready && prevRange !== null,
     retry: false,
     staleTime: 5 * 60_000,

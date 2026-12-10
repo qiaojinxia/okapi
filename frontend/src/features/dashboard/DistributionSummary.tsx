@@ -1,5 +1,5 @@
 import { useId } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 import { ErrorState, LoadingState } from '@/components/ui/state'
@@ -24,7 +24,7 @@ function Ranking({ days, range, by, metric, onMetricChange }: { days: number; ra
   const locale = i18n.language
   const params = dashboardBreakdownParams(days, by, metric, range)
   const search = dashboardSearch(days, range)
-  const query = useQuery({ queryKey: qk.statsBreakdown(params), queryFn: () => dashboardFetch<BreakdownResp>(`/admin/stats/breakdown?${params}`), staleTime: DASHBOARD_STALE_TIME, retry: false })
+  const query = useQuery({ queryKey: qk.statsBreakdown(params), queryFn: () => dashboardFetch<BreakdownResp>(`/admin/stats/breakdown?${params}`), staleTime: DASHBOARD_STALE_TIME, placeholderData: keepPreviousData, retry: false })
   const title = metric === 'amount' ? t(by === 'model' ? 'portal:modelSnapshot' : 'admin:dashboardChannelRanking') : t(`admin:dashboardRanking_${by}_${metric}`)
   const data = query.isError ? undefined : query.data
   const rows = data?.data ?? []

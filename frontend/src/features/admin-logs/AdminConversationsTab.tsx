@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Database, MessageSquareText, RotateCw, Search, Trash2 } from 'lucide-react'
 import { useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -53,6 +53,7 @@ export function AdminConversationsTab() {
       if (applied.hours !== '') p.set('hours', applied.hours)
       return fetchAdminConversations(p)
     },
+    placeholderData: keepPreviousData,
   })
 
   const detail = useQuery({

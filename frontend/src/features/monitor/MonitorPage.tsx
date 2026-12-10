@@ -1,7 +1,7 @@
-import { useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import dayjs from 'dayjs'
 import { Activity, Cpu, Gauge, HardDrive, MemoryStick, Network, RotateCw, ScrollText, TrendingUp } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { memo, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -23,7 +23,7 @@ import { byteScale, formatBytes, formatCount, formatMs, formatPercent, formatRat
 import { getRouteApi } from '@tanstack/react-router'
 import type { MonitorTab } from '@/routes/admin.monitor'
 import { MetricsTab } from './MetricsTab'
-import type { LogsResp, Overview, Probe, Sample, TableSize } from './types'
+import type { LogEntry, LogsResp, Overview, Probe, Sample, TableSize } from './types'
 
 const routeApi = getRouteApi('/admin/monitor')
 const REFRESH = [0, 10, 30] as const
@@ -271,6 +271,7 @@ function TrendsTab({ interval }: { interval: number | false }) {
     queryFn: () => apiFetch<{ data: Sample[] }>(`/admin/monitor/history?hours=${hours}`),
     // 一分钟一个点：刷新再快也没有新数据
     refetchInterval: interval === false ? false : 60_000,
+    placeholderData: keepPreviousData,
   })
   const header = (
     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -417,6 +418,7 @@ function LogsTab({ interval }: { interval: number | false }) {
     queryKey: qk.monitorLogs(level, term),
     queryFn: () => apiFetch<LogsResp>(`/admin/monitor/logs?limit=500${level === 'error' ? '&level=error' : ''}${term ? `&q=${encodeURIComponent(term)}` : ''}`),
     refetchInterval: interval,
+    placeholderData: keepPreviousData,
   })
   const hasFilter = level !== 'all' || search.trim() !== ''
   const clearLogsFilter = () => {
@@ -448,17 +450,37 @@ function LogsTab({ interval }: { interval: number | false }) {
               <Table dense stickyHeader wrapperClassName="max-h-[70dvh]" aria-label={t('monitor:tabLogs')}>
                 <THead><Tr><Th className="w-36">{t('monitor:logTime')}</Th><Th className="w-20">{t('monitor:logLevel')}</Th><Th className="w-40">{t('monitor:logSource')}</Th><Th>{t('monitor:logMessage')}</Th></Tr></THead>
                 <TBody>
-                  {q.data.data.map((e, i) => (
-                    <Tr key={`${e.ts}-${i}`}>
-                      <Td className="whitespace-nowrap align-top text-xs tabular-nums text-muted-foreground" title={e.ts}>{dayjs(e.ts).format('MM-DD HH:mm:ss')}</Td>
-                      <Td className="align-top"><Badge variant={e.level === 'ERROR' ? 'destructive' : 'warning'}>{e.level}</Badge></Td>
-                      <Td className="align-top text-xs"><div className="truncate" title={e.node}>{e.node || '—'}</div><div className="text-muted-foreground">{e.role}</div></Td>
-                      <Td className="align-top"><div className="font-mono text-xs break-all whitespace-pre-wrap">{e.message}</div><div className="mt-0.5 font-mono text-[11px] text-muted-foreground">{e.target}</div></Td>
-                    </Tr>
-                  ))}
+                  {logRowKeys(q.data.data).map(([key, e]) => <MonitorLogRow key={key} entry={e} />)}
                 </TBody>
               </Table>
             )}
     </div>
   )
 }
+
+/// 日志行的 key 取内容而不是下标：每 10 秒刷新时新日志插在最前面，按下标做 key 会让 500 行整体错位、全部重挂。
+/// 完全相同的几条（同一时刻同一条消息）按从旧到新的出现次序编号，已有的行刷新后 key 不变。
+function logRowKeys(entries: LogEntry[]): [string, LogEntry][] {
+  const bases = entries.map((e) => `${e.ts}\u0000${e.level}\u0000${e.node}\u0000${e.target}\u0000${e.message}`)
+  const seen = new Map<string, number>()
+  const keys = bases.map(() => '')
+  for (let i = bases.length - 1; i >= 0; i--) {
+    const n = seen.get(bases[i]) ?? 0
+    seen.set(bases[i], n + 1)
+    keys[i] = n === 0 ? bases[i] : `${bases[i]}\u0000${n}`
+  }
+  return entries.map((e, i) => [keys[i], e])
+}
+
+/// 刷新回来的是新对象，按字段比较：内容没变的行不重渲染（也不重新格式化时间）。
+const MonitorLogRow = memo(function MonitorLogRow({ entry: e }: { entry: LogEntry }) {
+  return (
+    <Tr>
+      <Td className="whitespace-nowrap align-top text-xs tabular-nums text-muted-foreground" title={e.ts}>{dayjs(e.ts).format('MM-DD HH:mm:ss')}</Td>
+      <Td className="align-top"><Badge variant={e.level === 'ERROR' ? 'destructive' : 'warning'}>{e.level}</Badge></Td>
+      <Td className="align-top text-xs"><div className="truncate" title={e.node}>{e.node || '—'}</div><div className="text-muted-foreground">{e.role}</div></Td>
+      <Td className="align-top"><div className="font-mono text-xs break-all whitespace-pre-wrap">{e.message}</div><div className="mt-0.5 font-mono text-[11px] text-muted-foreground">{e.target}</div></Td>
+    </Tr>
+  )
+}, (a, b) => a.entry.ts === b.entry.ts && a.entry.level === b.entry.level && a.entry.node === b.entry.node
+  && a.entry.role === b.entry.role && a.entry.target === b.entry.target && a.entry.message === b.entry.message)

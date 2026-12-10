@@ -1,8 +1,8 @@
-import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { InfiniteData } from '@tanstack/react-query'
 import { getRouteApi } from '@tanstack/react-router'
 import { CircleHelp, Download, FileText, MessageSquareText, RotateCw, Search } from 'lucide-react'
-import { useEffect, useId, useState } from 'react'
+import { memo, useEffect, useId, useState } from 'react'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
@@ -27,7 +27,9 @@ import { apiFetch } from '@/lib/api'
 import { todayInTimezone } from '@/lib/calendar-range'
 import { downloadCsv, microToUsd } from '@/lib/csv'
 import { describeError } from '@/lib/i18n'
+import { dateTimeFormat } from '@/lib/intl-cache'
 import { qk } from '@/lib/query-keys'
+import { cn } from '@/lib/utils'
 import { LogDetail, LogStatus } from './LogDetail'
 import { LogSummary } from './LogSummary'
 import { LogPerformance, LogStreamBadge } from './LogPerformance'
@@ -99,7 +101,7 @@ export function LogsPage() {
     void navigate({ search: (prev) => ({ ...prev, view: next === 'conversations' ? 'conversations' : undefined }), replace: true })
   const hasFilters = Boolean(applied.model || applied.errorsOnly || applied.requestId || applied.keyId || applied.range)
   const resetFilters = () => commit({ ...applied, model: '', errorsOnly: false, requestId: '', keyId: '', range: null })
-  return <LogList key={`${appliedKey}:${limit}`} filter={applied} ready={usageScope.ready} limit={limit} onLimit={setLimit} view={view} onView={setView} onResetFilters={hasFilters ? resetFilters : undefined} filters={
+  return <LogList filter={applied} ready={usageScope.ready} limit={limit} onLimit={setLimit} view={view} onView={setView} onResetFilters={hasFilters ? resetFilters : undefined} filters={
     <section aria-label={t('logs:filters')} data-slot="log-filters" className="flex min-w-0 shrink-0 flex-wrap items-center gap-x-3 gap-y-2">
       <UsageScope {...usageScope} scope={applied.scope} onChange={(scope) => commit({ ...applied, scope, keyId: '' })} />
       <PublicModelSearchInput className="w-full sm:w-64" inputClassName="h-11 md:h-9" aria-label={t('pricing:model')}
@@ -133,6 +135,16 @@ function LogList({ filter, ready, limit, onLimit, view, onView, onResetFilters, 
   const client = useQueryClient()
   const [page, setPage] = useState(0)
   const [selected, setSelected] = useState<number | null>(null)
+  const detailId = useId(), filterKey = params(filter)
+  // 换筛选 / 每页条数：页码和选中行回到起点。在渲染期调整而不是给整个列表换 key 重挂——
+  // 重挂会连筛选框一起拆掉（刚按回车的输入框丢焦点），表格也要先闪一遍骨架。
+  const resetKey = `${filterKey}:${limit}`
+  const [seenReset, setSeenReset] = useState(resetKey)
+  if (seenReset !== resetKey) {
+    setSeenReset(resetKey)
+    setPage(0)
+    setSelected(null)
+  }
   const archivePolicy = useQuery({
     queryKey: qk.portalConversationPolicy,
     queryFn: fetchPortalArchivePolicy,
@@ -141,7 +153,6 @@ function LogList({ filter, ready, limit, onLimit, view, onView, onResetFilters, 
     retry: false,
   })
   const allowUserConversations = archivePolicy.data?.allow_user_view === true
-  const detailId = useId(), filterKey = params(filter)
   const queryKey = qk.logsPaged(params(filter, null, limit))
   const q = useInfiniteQuery({
     queryKey,
@@ -149,11 +160,14 @@ function LogList({ filter, ready, limit, onLimit, view, onView, onResetFilters, 
     initialPageParam: null as number | null,
     getNextPageParam: (last) => last.data.length < limit ? undefined : last.next_before,
     enabled: ready, retry: false,
+    // 新筛选的第一页回来之前留着上一份，变淡表示在查
+    placeholderData: keepPreviousData,
   })
   const stats = useQuery({
     queryKey: qk.logsStat(filterKey),
     queryFn: () => apiFetch<LogStats>(`/api/me/logs/stat?${filterKey}`),
     enabled: ready, retry: false, staleTime: 30_000,
+    placeholderData: keepPreviousData,
   })
   const current = q.data?.pages[page]
   const rows = current?.data ?? []
@@ -218,7 +232,8 @@ function LogList({ filter, ready, limit, onLimit, view, onView, onResetFilters, 
         hint={onResetFilters ? t('logs:filteredEmptyHint') : t('portal:emptyUsageHint')}
         action={onResetFilters ? <Button size="sm" variant="outline" onClick={onResetFilters}>{t('common:clearFilters')}</Button> : undefined}
       /> :
-        <Table dense stickyHeader scrollResetKey={`${filterKey}:${page}:${limit}`} aria-label={t('logs:title')}>
+        <Table dense stickyHeader scrollResetKey={`${filterKey}:${page}:${limit}`} aria-label={t('logs:title')} aria-busy={q.isPlaceholderData || undefined}
+          className={cn('transition-opacity duration-150', q.isPlaceholderData && 'opacity-60')}>
           <THead><Tr><Th className="w-6" /><Th>{t('logs:time')}</Th><Th>{t('logs:billingState')}</Th>{showKey && <Th>{t('portal:keys')}</Th>}
             <Th>{t('pricing:model')}</Th><Th className="w-px">
               <Tooltip content={t('logs:tokenUsageHint')}>
@@ -228,21 +243,7 @@ function LogList({ filter, ready, limit, onLimit, view, onView, onResetFilters, 
               </Tooltip>
             </Th><Th numeric>{t('logs:netSpend')}</Th><Th numeric>{t('logs:performance')}</Th>
           </Tr></THead>
-          <TBody>{rows.map((row) => <Tr key={row.id} className="cursor-pointer" selected={selected === row.id} onClick={() => setSelected(row.id)}>
-            <Td className="px-1"><RowExpander open={selected === row.id} name={row.request_id} controls={detailId} onToggle={() => setSelected(row.id)} /></Td>
-            <Td className="whitespace-nowrap tabular-nums text-muted-foreground" title={new Date(row.created_at).toLocaleString(locale, { timeZone: filter.timezone })}>{new Date(row.created_at).toLocaleString(locale, { timeZone: filter.timezone, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })}</Td>
-            <Td><LogStatus row={row} /></Td>
-            {showKey && <Td className="max-w-28 truncate" title={row.key_name || undefined}>{row.key_name || (row.api_key_id !== null ? `#${row.api_key_id}` : '—')}</Td>}
-            <Td className="max-w-56 py-1" title={row.model}>
-              <div className="flex min-w-0 flex-col items-start gap-0.5 leading-4">
-                <span className="max-w-full truncate font-mono text-xs font-medium text-foreground">{row.model}</span>
-                <LogStreamBadge stream={row.is_stream} />
-              </div>
-            </Td>
-            <Td className="py-1"><LogTokenUsage row={row} /></Td>
-            <Td numeric className="font-medium">{logMoney(netAmount(row), locale)}</Td>
-            <Td numeric className="py-1"><LogPerformance row={row} /></Td>
-          </Tr>)}</TBody>
+          <TBody>{rows.map((row) => <PortalLogRow key={row.id} row={row} selected={selected === row.id} showKey={showKey} timezone={filter.timezone} detailId={detailId} onSelect={setSelected} />)}</TBody>
         </Table>}
     <Pagination limit={limit} offset={page * limit} hasMore={hasMore} pageSizes={PAGE_SIZES} onLimit={onLimit}
       disabled={!ready || q.isFetching} onOffset={(offset) => void changePage(offset)}
@@ -272,3 +273,23 @@ function exportCsv(rows: LogRow[], withKey: boolean) {
       microToUsd(netAmount(row)), microToUsd(row.amount_micro), microToUsd(row.original_amount_micro), microToUsd(row.discount_micro), microToUsd(row.status === 30 ? row.amount_micro : 0),
       row.latency_ms, row.is_stream ? row.ttft_ms : null, row.error_code, row.request_id]))
 }
+
+/// 一行用量日志：选中另一行、筛选框敲字时，内容没变的行跳过渲染。
+const PortalLogRow = memo(function PortalLogRow({ row, selected, showKey, timezone, detailId, onSelect }: { row: LogRow; selected: boolean; showKey: boolean; timezone: string; detailId: string; onSelect: (id: number) => void }) {
+  const { i18n } = useTranslation(), locale = i18n.language
+  return <Tr className="cursor-pointer" selected={selected} onClick={() => onSelect(row.id)}>
+            <Td className="px-1"><RowExpander open={selected} name={row.request_id} controls={detailId} onToggle={() => onSelect(row.id)} /></Td>
+            <Td className="whitespace-nowrap tabular-nums text-muted-foreground" title={dateTimeFormat(locale, { timeZone: timezone, year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' }).format(new Date(row.created_at))}>{dateTimeFormat(locale, { timeZone: timezone, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).format(new Date(row.created_at))}</Td>
+            <Td><LogStatus row={row} /></Td>
+            {showKey && <Td className="max-w-28 truncate" title={row.key_name || undefined}>{row.key_name || (row.api_key_id !== null ? `#${row.api_key_id}` : '—')}</Td>}
+            <Td className="max-w-56 py-1" title={row.model}>
+              <div className="flex min-w-0 flex-col items-start gap-0.5 leading-4">
+                <span className="max-w-full truncate font-mono text-xs font-medium text-foreground">{row.model}</span>
+                <LogStreamBadge stream={row.is_stream} />
+              </div>
+            </Td>
+            <Td className="py-1"><LogTokenUsage row={row} /></Td>
+            <Td numeric className="font-medium">{logMoney(netAmount(row), locale)}</Td>
+            <Td numeric className="py-1"><LogPerformance row={row} /></Td>
+          </Tr>
+})

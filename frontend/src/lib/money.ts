@@ -1,3 +1,5 @@
+import { numberFormat } from './intl-cache'
+
 // 金额统一入口：后端一律 micro-USD 整数（$1 = 1_000_000），
 // quota 视图 = USD × 500_000（仅展示层，DESIGN §3）。组件禁手写换算。
 
@@ -76,7 +78,7 @@ export function formatMoney(micro: number, locale: string, decimals = moneyDecim
   if (!Number.isFinite(micro)) return '—'
   const usd = micro / 1_000_000
   const d = normalizeMoneyDecimalPlaces(decimals)
-  return new Intl.NumberFormat(locale, {
+  return numberFormat(locale, {
     style: 'currency',
     currency: 'USD',
     minimumFractionDigits: Math.min(2, d),
@@ -95,7 +97,7 @@ export function formatUpstreamBalance(
 ): string {
   if (!Number.isFinite(micro)) return '—'
   const d = normalizeMoneyDecimalPlaces(decimals)
-  return new Intl.NumberFormat(locale, {
+  return numberFormat(locale, {
     style: 'currency',
     currency,
     currencyDisplay: narrowSymbol ? 'narrowSymbol' : 'symbol',
@@ -108,7 +110,7 @@ export function formatUpstreamBalance(
 export function formatUnitPrice(micro: number | null, locale: string): string {
   if (micro === null || !Number.isFinite(micro) || micro < 0) return '—'
   const thresholdMicro = 0.01
-  const formatted = new Intl.NumberFormat(locale, {
+  const formatted = numberFormat(locale, {
     style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 8,
   }).format((micro > 0 && micro < thresholdMicro ? thresholdMicro : micro) / 1_000_000)
   return micro > 0 && micro < thresholdMicro ? `<${formatted}` : formatted
@@ -131,7 +133,7 @@ export function formatMoneyAggregate(
   const compact = Math.abs(usd) >= 1_000_000
   const threshold = 10 ** -d
   const tiny = preserveSmallAmounts && Math.abs(usd) > 0 && Math.abs(usd) < threshold
-  return new Intl.NumberFormat(locale, {
+  return numberFormat(locale, {
     style: 'currency',
     currency: 'USD',
     currencyDisplay: narrowSymbol ? 'narrowSymbol' : 'symbol',
@@ -144,11 +146,11 @@ export function formatMoneyAggregate(
 export function formatQuota(micro: number, locale: string): string {
   if (!Number.isFinite(micro)) return '—'
   const quota = (micro / 1_000_000) * QUOTA_PER_USD
-  return new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(quota)
+  return numberFormat(locale, { maximumFractionDigits: 0 }).format(quota)
 }
 
 export function formatCount(n: number, locale: string): string {
-  return new Intl.NumberFormat(locale, { notation: n >= 100_000 ? 'compact' : 'standard' }).format(n)
+  return numberFormat(locale, { notation: n >= 100_000 ? 'compact' : 'standard' }).format(n)
 }
 
 /// 倍率展示：后端 NUMERIC 原样下发（"1.000000" / "0.9000"），表格里一列六位零
@@ -165,7 +167,7 @@ export function formatRatio(raw: string | number | null | undefined): string {
 
 /// 后端占比一律以基点（万分之一）整数下发，展示层统一转百分比。
 export function formatBp(bp: number, locale: string): string {
-  return new Intl.NumberFormat(locale, {
+  return numberFormat(locale, {
     style: 'percent',
     minimumFractionDigits: 1,
     maximumFractionDigits: 2,
@@ -174,7 +176,7 @@ export function formatBp(bp: number, locale: string): string {
 
 /// 生成速度后端下发「每千秒 token 数」整数（避免浮点），展示层还原 tok/s。
 export function formatTokensPerSec(per1kSec: number, locale: string): string {
-  return new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(per1kSec / 1_000)
+  return numberFormat(locale, { maximumFractionDigits: 1 }).format(per1kSec / 1_000)
 }
 
 export interface SimulatorInput {

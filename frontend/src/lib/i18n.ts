@@ -65,7 +65,9 @@ function syncDocumentLang(lang: string): void {
 }
 
 /// 当前语言的通用语言包下载完才 resolve：调用方等它再挂 React，第一帧就不会露出原始键。
-export async function initI18n(): Promise<typeof i18n> {
+/// `admin`：首屏地址就在 /admin 下时，管理端文案和通用包同时下载，不等路由 beforeLoad 再发第二轮请求。
+export async function initI18n({ admin = false }: { admin?: boolean } = {}): Promise<typeof i18n> {
+  adminWanted ||= admin
   active = initialLanguage()
   syncDocumentLang(active)
   await i18n.use(initReactI18next).init({

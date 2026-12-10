@@ -12,6 +12,7 @@ import {
   SlidersHorizontal,
   Trash2,
 } from 'lucide-react'
+import { memo, useLayoutEffect, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -29,7 +30,7 @@ import { BatchChannelsDrawer } from '@/features/channels/BatchChannelsDrawer'
 import { ChannelCreateWorkspace } from '@/features/channels/ChannelCreateWorkspace'
 import { ChannelDrawer } from '@/features/channels/ChannelDrawer'
 import { BatchEgressDrawer } from '@/features/channels/ChannelEgress'
-import { ChannelGridCard, type ChannelGridCardProps } from '@/features/channels/ChannelGridCard'
+import { ChannelGridCard } from '@/features/channels/ChannelGridCard'
 import { ChannelListRow } from '@/features/channels/ChannelListRow'
 import { ChannelTryDrawer } from '@/features/channels/ChannelTryDrawer'
 import { ChannelVerifyDrawer } from '@/features/channels/ChannelVerifyDrawer'
@@ -40,7 +41,8 @@ import {
   type ChannelViewMode,
   type EnrichedChannelRow,
 } from '@/features/channels/useChannelsPage'
-import { PROVIDERS, type ChannelTab } from '@/features/channels/types'
+import { PROVIDERS, type ChannelRow, type ChannelTab } from '@/features/channels/types'
+import type { ChannelEditFocus } from '@/features/channels/ChannelDrawer'
 import { describeError } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 
@@ -50,42 +52,44 @@ export function ChannelsPage() {
   const { confirm, dialog } = useConfirm()
   const page = useChannelsPage()
 
-  const buildRowProps = (item: EnrichedChannelRow): ChannelGridCardProps => {
-    const { channel: c, enabled, orphan, rowStat, rowUsage, rowHealth } = item
-    return {
-      channel: c,
-      enabled,
-      orphan,
-      selected: page.picked.has(c.id),
-      rowHealth,
-      rowStat,
-      hourlyStart: page.health.data?.hourly_start,
-      rowUsage,
-      usageSettled: page.usage.data !== undefined,
-      egress: page.egressBadge(c),
-      testing: page.testingId === c.id,
-      balancing: page.balancingId === c.id,
-      pinning: page.pinningId === c.id,
-      statusPending: page.setStatus.isPending,
-      onTogglePick: () => page.togglePick(c.id),
-      onToggleStatus: (on) => page.setStatus.mutate({ id: c.id, status: on ? 1 : 2 }),
-      onTogglePin: () => page.setPinned.mutate({ id: c.id, pinned: !c.pinned }),
-      onTest: () => page.test.mutate(c),
-      onBalance: () => page.balance.mutate(c),
-      onEdit: (focus) => page.openEdit(c, focus),
-      onTry: () => page.setTrying(c),
-      onVerify: () => page.setVerifying(c),
-      onDuplicate: () => page.duplicate.mutate(c),
-      onUseAsTemplate: () => page.openCreateFromTemplate(c),
-      onDelete: () =>
-        confirm({
-          title: t('common:confirmDeleteTitle', { name: shownChannelName(c) }),
-          description: t('common:confirmChannelDelete'),
-          requireText: shownChannelName(c),
-          onConfirm: () => page.remove.mutate(c.id),
-        }),
-    }
-  }
+  // 行操作收成一个引用稳定的对象，内部总是读最新的 page / confirm：
+  // 每次渲染给每行新建十几个回调会让行组件的 memo 形同虚设，敲一个字几十行全部重渲染。
+  const latest = useRef({ page, confirm, t })
+  useLayoutEffect(() => {
+    latest.current = { page, confirm, t }
+  })
+  const actions = useMemo<ChannelRowActions>(() => ({
+    togglePick: (c) => latest.current.page.togglePick(c.id),
+    toggleStatus: (c, on) => latest.current.page.setStatus.mutate({ id: c.id, status: on ? 1 : 2 }),
+    togglePin: (c) => latest.current.page.setPinned.mutate({ id: c.id, pinned: !c.pinned }),
+    test: (c) => latest.current.page.test.mutate(c),
+    balance: (c) => latest.current.page.balance.mutate(c),
+    edit: (c, focus) => latest.current.page.openEdit(c, focus),
+    tryOut: (c) => latest.current.page.setTrying(c),
+    verify: (c) => latest.current.page.setVerifying(c),
+    duplicate: (c) => latest.current.page.duplicate.mutate(c),
+    useAsTemplate: (c) => latest.current.page.openCreateFromTemplate(c),
+    remove: (c) => {
+      const { confirm: ask, page: current, t: tr } = latest.current
+      ask({
+        title: tr('common:confirmDeleteTitle', { name: shownChannelName(c) }),
+        description: tr('common:confirmChannelDelete'),
+        requireText: shownChannelName(c),
+        onConfirm: () => current.remove.mutate(c.id),
+      })
+    },
+  }), [])
+  const rowState = (item: EnrichedChannelRow) => ({
+    item,
+    selected: page.picked.has(item.channel.id),
+    hourlyStart: page.health.data?.hourly_start,
+    usageSettled: page.usage.data !== undefined,
+    testing: page.testingId === item.channel.id,
+    balancing: page.balancingId === item.channel.id,
+    pinning: page.pinningId === item.channel.id,
+    statusPending: page.setStatus.isPending,
+    actions,
+  })
 
   const listControlBar = (
     <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-1 sm:px-5">
@@ -309,7 +313,7 @@ export function ChannelsPage() {
                     className="grid grid-cols-1 gap-3 lg:grid-cols-2 2xl:grid-cols-3"
                   >
                     {page.visibleRows.map((item) => (
-                      <ChannelGridCard key={item.channel.id} {...buildRowProps(item)} />
+                      <ChannelRowView key={item.channel.id} view="cards" {...rowState(item)} />
                     ))}
                   </div>
                 </div>
@@ -327,7 +331,7 @@ export function ChannelsPage() {
                   </thead>
                   <tbody>
                     {page.visibleRows.map((item) => (
-                      <ChannelListRow key={item.channel.id} {...buildRowProps(item)} />
+                      <ChannelRowView key={item.channel.id} view="list" {...rowState(item)} />
                     ))}
                   </tbody>
                 </table>
@@ -422,3 +426,61 @@ export function ChannelsPage() {
     </div>
   )
 }
+
+interface ChannelRowActions {
+  togglePick: (c: ChannelRow) => void
+  toggleStatus: (c: ChannelRow, on: boolean) => void
+  togglePin: (c: ChannelRow) => void
+  test: (c: ChannelRow) => void
+  balance: (c: ChannelRow) => void
+  edit: (c: ChannelRow, focus?: ChannelEditFocus) => void
+  tryOut: (c: ChannelRow) => void
+  verify: (c: ChannelRow) => void
+  duplicate: (c: ChannelRow) => void
+  useAsTemplate: (c: ChannelRow) => void
+  remove: (c: ChannelRow) => void
+}
+
+/// 一行渠道（列表行或卡片）：入参都是原始值或引用稳定的对象，没变就整行跳过渲染。
+const ChannelRowView = memo(function ChannelRowView({ view, item, selected, hourlyStart, usageSettled, testing, balancing, pinning, statusPending, actions }: {
+  view: ChannelViewMode
+  item: EnrichedChannelRow
+  selected: boolean
+  hourlyStart?: number
+  usageSettled: boolean
+  testing: boolean
+  balancing: boolean
+  pinning: boolean
+  statusPending: boolean
+  actions: ChannelRowActions
+}) {
+  const c = item.channel
+  const props = {
+    channel: c,
+    enabled: item.enabled,
+    orphan: item.orphan,
+    selected,
+    rowHealth: item.rowHealth,
+    rowStat: item.rowStat,
+    hourlyStart,
+    rowUsage: item.rowUsage,
+    usageSettled,
+    egress: item.egress,
+    testing,
+    balancing,
+    pinning,
+    statusPending,
+    onTogglePick: () => actions.togglePick(c),
+    onToggleStatus: (on: boolean) => actions.toggleStatus(c, on),
+    onTogglePin: () => actions.togglePin(c),
+    onTest: () => actions.test(c),
+    onBalance: () => actions.balance(c),
+    onEdit: (focus?: ChannelEditFocus) => actions.edit(c, focus),
+    onTry: () => actions.tryOut(c),
+    onVerify: () => actions.verify(c),
+    onDuplicate: () => actions.duplicate(c),
+    onUseAsTemplate: () => actions.useAsTemplate(c),
+    onDelete: () => actions.remove(c),
+  }
+  return view === 'cards' ? <ChannelGridCard {...props} /> : <ChannelListRow {...props} />
+})

@@ -1,3 +1,6 @@
+// 相对路径：e2e 纯逻辑用例直接 import 本文件，那里不解析 @/ 别名
+import { numberFormat } from './intl-cache'
+
 /// 图表分类色板：引设计令牌（index.css `--color-chart-*`），亮/暗主题各一套亮度，
 /// 组件禁硬编码色值的规则对图表同样成立。堆叠图按序列顺序取色，超出 8 档循环。
 export const CHART_PALETTE = [
@@ -27,4 +30,13 @@ export function percentCeiling(max: number): number {
   const step = 10 ** Math.floor(Math.log10(target))
   const nice = [1, 2, 2.5, 5, 10].map((m) => m * step).find((v) => v >= target - 1e-9) ?? 10 * step
   return Math.min(100, nice)
+}
+
+/// 坐标轴 / 提示里的数字：一万以上用紧凑写法，极小值用科学计数，其余最多两位小数。
+export function chartNumber(n: number, locale: string): string {
+  const magnitude = Math.abs(n)
+  return numberFormat(locale, {
+    notation: magnitude >= 10_000 ? 'compact' : magnitude > 0 && magnitude < 0.0001 ? 'scientific' : 'standard',
+    ...(magnitude > 0 && magnitude < 0.01 ? { maximumSignificantDigits: 2 } : { maximumFractionDigits: 2 }),
+  }).format(n)
 }

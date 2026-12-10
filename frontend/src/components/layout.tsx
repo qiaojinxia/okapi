@@ -1,4 +1,4 @@
-import { Link, useNavigate, useRouter, useRouterState } from '@tanstack/react-router'
+import { Link, useMatches, useNavigate, useRouter, useRouterState } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 import {
   ChevronRight,
@@ -88,17 +88,19 @@ export function Shell({ nav: rawNav, workspace, children, fitViewport = false, o
   // 未作选择时为小桌面让出内容空间；显式展开或收起后始终尊重该偏好。
   const rail = desktop && (collapsedPref ?? !wideDesktop)
   const router = useRouter()
-  const { pathname, pendingPathname, navigating } = useRouterState({
+  // 三个原始值各订阅一次：路由状态在一次切页里会变十几次，返回对象的 selector 每次都是新引用，
+  // 整个外壳（侧栏 / 顶栏）跟着重渲染；原始值没变就不渲染。
+  const pathname = useRouterState({ select: (s) => s.resolvedLocation?.pathname ?? s.location.pathname })
+  const pendingPathname = useRouterState({
     select: (s) => {
       const resolved = s.resolvedLocation?.pathname ?? s.location.pathname
-      const pending = s.status === 'pending' && s.location.pathname !== resolved ? s.location.pathname : null
-      return {
-        pathname: resolved,
-        pendingPathname: pending,
-        navigating: s.status === 'pending',
-      }
+      return s.status === 'pending' && s.location.pathname !== resolved ? s.location.pathname : null
     },
   })
+  const navigating = useRouterState({ select: (s) => s.status === 'pending' })
+  // 入场动画的 key 跟着「正在渲染的叶子路由」走，而不是 resolvedLocation：路由库先把新页面渲染出来，
+  // 之后才更新 resolvedLocation，按后者做 key 会让新页面刚挂上就被拆掉重挂一遍。
+  const pageKey = useMatches({ select: (matches) => matches[matches.length - 1]?.pathname ?? '' })
   const can = usePermission()
   const panel = useRef<HTMLElement>(null)
   const mobileOpen = open && !desktop
@@ -133,32 +135,30 @@ export function Shell({ nav: rawNav, workspace, children, fitViewport = false, o
     .filter((g) => g.items.length > 0)
 
   // 首屏稳定空闲后静默预热当前工作区侧栏路由的 JS chunk（路由无 loader，不触发任何后端请求），
-  // 让后续点击侧栏切换页面零下载等待、直接平滑过渡。
+  // 让后续点击侧栏切换页面零下载等待。一次只预热一个、每个之间再等一次空闲：
+  // 一口气全拉会在用户刚开始操作时连着解析执行两百多 KB，滚动和点击都会卡一下。
+  // 省流量模式不预热，悬停时的 intent 预加载照常。
   const navTargetsKey = nav.flatMap((g) => g.items.map((i) => i.to)).join('|')
   useEffect(() => {
-    const targets = navTargetsKey ? navTargetsKey.split('|') : []
-    if (targets.length === 0) return undefined
+    const targets = navTargetsKey ? navTargetsKey.split('|').filter((to) => to !== router.latestLocation.pathname) : []
+    const saveData = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData === true
+    if (targets.length === 0 || saveData) return undefined
     let cancelled = false
-    const warm = () => {
-      if (cancelled) return
-      for (const to of targets) {
-        if (to === pathname) continue
-        void router.preloadRoute({ to }).catch(() => undefined)
-      }
+    const idle = (fn: () => void) => {
+      if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(fn, { timeout: 3000 })
+      else window.setTimeout(fn, 200)
     }
-    const timer = window.setTimeout(() => {
-      if (typeof window.requestIdleCallback === 'function') {
-        window.requestIdleCallback(warm, { timeout: 2000 })
-      } else {
-        warm()
-      }
-    }, 900)
+    const warm = (index: number) => {
+      if (cancelled || index >= targets.length) return
+      void router.preloadRoute({ to: targets[index] })
+        .catch(() => undefined)
+        .finally(() => idle(() => warm(index + 1)))
+    }
+    const timer = window.setTimeout(() => idle(() => warm(0)), 1500)
     return () => {
       cancelled = true
       window.clearTimeout(timer)
     }
-    // 仅在工作区可见导航集变化时预热一次，不在每次换页重复触发
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [navTargetsKey, router])
 
   // 当前页标题：切页中优先响应目标路径，减少等待迟滞；取最长匹配，避免 /admin 抢走 /admin/channels
@@ -273,8 +273,8 @@ export function Shell({ nav: rawNav, workspace, children, fitViewport = false, o
         />
         <main id="main-content" tabIndex={-1} className={cn('flex flex-1 flex-col scroll-mt-16 px-4 py-5 outline-none sm:px-6 lg:px-8', fitActive && 'min-h-0')}>
           <div className={cn('mx-auto flex w-full max-w-[1600px] flex-col gap-4', fitActive && 'min-h-0 flex-1 [&>*]:shrink-0')}>
-            {/* 仅按 pathname 触发轻柔入场过渡：同页筛选/分页/切参数不重播，跨页切换丝滑柔和 */}
-            <div key={pathname} className={cn('animate-page-enter', fitActive && 'min-h-0 flex-1')}>
+            {/* 仅换页时重播入场过渡：同页筛选 / 分页 / 切参数不重播 */}
+            <div key={pageKey} className={cn('animate-page-enter', fitActive && 'min-h-0 flex-1')}>
               {children}
             </div>
           </div>

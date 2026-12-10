@@ -40,6 +40,9 @@ export function Tooltip({ content, side = 'top', children, className }: TooltipP
   const hovered = useRef(false)
   const id = useId()
   const [open, setOpen] = useState(false)
+  // 弹层（portal + AnimatePresence）只在显示和退场动画期间挂着：表格里一行常有五六个提示，
+  // 常驻的话几十行就是几百个空 portal，列表挂载和每次重渲染都要白白多走一遍。
+  const [mounted, setMounted] = useState(false)
   const empty = content === '' || content === null || content === undefined || content === false
   const visible = open && !empty
   const cancelClose = () => { if (timer.current !== null) clearTimeout(timer.current); timer.current = null }
@@ -61,6 +64,7 @@ export function Tooltip({ content, side = 'top', children, className }: TooltipP
     if (empty) return
     if (dismissActiveTooltip && dismissActiveTooltip !== dismissRef.current) dismissActiveTooltip()
     dismissActiveTooltip = dismissRef.current
+    setMounted(true)
     setOpen(true)
   }
   const showOnHover = () => {
@@ -101,7 +105,9 @@ export function Tooltip({ content, side = 'top', children, className }: TooltipP
       const height = (viewport?.height ?? window.innerHeight) - 16
       tip.style.maxWidth = `${Math.max(0, Math.min(320, width))}px`
       tip.style.maxHeight = `${Math.max(0, height)}px`
-      const target = trigger.getBoundingClientRect(), box = tip.getBoundingClientRect()
+      // 提示卡的尺寸取布局尺寸（offset*），不取 getBoundingClientRect：入场动画期间它缩放在 96%，
+      // 按缩小后的宽度贴边夹位，放大到 100% 时会探出视口几个像素。
+      const target = trigger.getBoundingClientRect(), box = { width: tip.offsetWidth, height: tip.offsetHeight }
       const above = target.top - top - 6, below = top + height - target.bottom - 6
       const onTop = side === 'top' ? above >= box.height || above >= below : below < box.height && above > below
       const x = Math.max(left, Math.min(target.left + (target.width - box.width) / 2, left + width - box.width))
@@ -165,8 +171,8 @@ export function Tooltip({ content, side = 'top', children, className }: TooltipP
       >
         {trigger}
       </span>
-      {createPortal(
-        <AnimatePresence>
+      {(mounted || visible) && createPortal(
+        <AnimatePresence onExitComplete={() => setMounted(false)}>
           {visible && (
             <TooltipPopup
               key="tooltip-popup"
