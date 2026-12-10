@@ -24,7 +24,7 @@ pub async fn messages_count_tokens(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let request_id = Uuid::new_v4();
+    let request_id = Uuid::now_v7();
     match tokio::time::timeout(
         Duration::from_mins(1),
         count_tokens_inner(&state, &headers, body),

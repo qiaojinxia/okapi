@@ -65,7 +65,7 @@ pub async fn realtime(
     headers: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> Response {
-    let request_id = Uuid::new_v4();
+    let request_id = Uuid::now_v7();
     // 鉴权在升级前完成：拒绝直接走 HTTP 错误（客户端拿到 401/403 而非握手失败裸断）
     // 会话期间每 20s 拿同一份鉴权头复查 key（见 `session_alive`）
     let auth_headers = if headers.contains_key(axum::http::header::AUTHORIZATION) {

@@ -42,7 +42,7 @@ pub async fn custom_pass(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let request_id = Uuid::new_v4();
+    let request_id = Uuid::now_v7();
     let started = Instant::now();
     match handle(
         &state, channel_id, &path, &method, &uri, &headers, body, request_id, started,

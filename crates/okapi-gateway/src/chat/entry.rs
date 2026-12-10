@@ -18,7 +18,7 @@ pub async fn chat_completions(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let request_id = Uuid::new_v4();
+    let request_id = Uuid::now_v7();
     let started = Instant::now();
     let authenticated = match super::super::auth::authenticate_data_plane(&state, &headers).await {
         Ok(key) => key,
@@ -106,7 +106,7 @@ pub(super) async fn responses_entry(
     body: Bytes,
     ingress: Ingress,
 ) -> Response {
-    let request_id = Uuid::new_v4();
+    let request_id = Uuid::now_v7();
     let started = Instant::now();
     let authenticated = match super::super::auth::authenticate_data_plane(&state, &headers).await {
         Ok(key) => key,
@@ -217,7 +217,7 @@ pub async fn gemini_generate(
     mut headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let request_id = Uuid::new_v4();
+    let request_id = Uuid::now_v7();
     let started = Instant::now();
     // 自己解析查询串：axum 的 Query 拒绝时回框架的纯文本 400（如重复的 `?key=`），不走 Gemini 错误壳
     let query: GeminiQuery = match okapi_kernel::extract::query_from_uri(&uri) {
@@ -310,7 +310,7 @@ pub async fn gemini_generate(
 
 /// Anthropic /v1/messages 入口（§4.4：入口协议 + 上游方向双向）。
 pub async fn messages(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
-    let request_id = Uuid::new_v4();
+    let request_id = Uuid::now_v7();
     let started = Instant::now();
     let authenticated = match super::super::auth::authenticate_data_plane(&state, &headers).await {
         Ok(key) => key,

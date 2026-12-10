@@ -55,7 +55,7 @@ async fn first_candidate(
 // ---- speech ----
 
 pub async fn speech(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
-    let request_id = Uuid::new_v4();
+    let request_id = Uuid::now_v7();
     let started = Instant::now();
     match handle_speech(&state, &headers, &body, request_id, started).await {
         Ok(resp) => resp,
@@ -191,7 +191,7 @@ pub async fn transcriptions(
     headers: HeaderMap,
     Multipart(multipart): Multipart,
 ) -> Response {
-    let request_id = Uuid::new_v4();
+    let request_id = Uuid::now_v7();
     let started = Instant::now();
     match handle_transcriptions(
         &state,
@@ -214,7 +214,7 @@ pub async fn translations(
     headers: HeaderMap,
     Multipart(multipart): Multipart,
 ) -> Response {
-    let request_id = Uuid::new_v4();
+    let request_id = Uuid::now_v7();
     let started = Instant::now();
     match handle_transcriptions(
         &state,
