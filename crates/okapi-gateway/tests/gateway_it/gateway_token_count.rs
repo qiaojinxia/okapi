@@ -695,6 +695,15 @@ async fn count_concurrency_releases_on_success_failure_and_timeout() {
     env.assert_no_billing().await;
 }
 
+/// 限速按自然分钟分桶（`now / 60`）：一对请求跨过整分钟，第二笔会落进新窗口而放行。离下一分钟不到 10 秒就先等过去。
+async fn wait_out_minute_boundary() {
+    let into = chrono::Utc::now().timestamp().rem_euclid(60);
+    if into >= 50 {
+        let left = u64::try_from(61 - into).unwrap_or(1);
+        tokio::time::sleep(std::time::Duration::from_secs(left)).await;
+    }
+}
+
 #[tokio::test]
 async fn counting_obeys_group_model_and_channel_rate_limits() {
     let env = setup("openai").await;
@@ -705,6 +714,7 @@ async fn counting_obeys_group_model_and_channel_rate_limits() {
             Arc::new(Some(json!({env.model.as_str():1}))),
         )
         .await;
+    wait_out_minute_boundary().await;
     assert_eq!(env.post(&env.body()).await.status(), 200);
     let limited = env.post(&env.body()).await;
     assert_eq!(limited.status(), 429);
@@ -737,6 +747,7 @@ async fn counting_obeys_group_model_and_channel_rate_limits() {
         .execute(&env.pg)
         .await
         .unwrap();
+    wait_out_minute_boundary().await;
     assert_eq!(env.post(&env.body()).await.status(), 200);
     let limited = env.post(&env.body()).await;
     assert_eq!(limited.status(), 429);
@@ -753,6 +764,7 @@ async fn counting_obeys_group_model_and_channel_rate_limits() {
         .execute(&env.pg)
         .await
         .unwrap();
+    wait_out_minute_boundary().await;
     assert_eq!(env.post(&env.body()).await.status(), 200);
     let limited = env.post(&env.body()).await;
     assert_eq!(limited.status(), 429);
