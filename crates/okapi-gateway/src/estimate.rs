@@ -13,13 +13,17 @@ use okapi_domain::{TokenUsage, UpstreamTokenCounts};
 use std::sync::OnceLock;
 use tiktoken_rs::CoreBPE;
 
-/// 单次请求最多精确分词的字节数，超出部分按已测 字节/token 比外推。
+/// 单次请求最多精确分词的字节数；正文更长时改为在全文均匀抽样测密度再外推。
 ///
-/// BPE 是线性但常数不小的 CPU 开销，热路径上不能让一个 10MB 的 prompt 把工作
-/// 线程占住。取 128KB：覆盖绝大多数真实请求（远超常见 128k 上下文的字节数
-/// 量级中位），又把最坏情况钉在毫秒级。外推段的误差不影响结算——结算走上游
-/// usage；它只影响预扣占用量。
-const EXACT_TOKENIZE_BUDGET: usize = 128 * 1024;
+/// BPE 是线性但常数不小的 CPU 开销（tiktoken 的预切分正则带回溯），热路径上不能让大 prompt
+/// 把工作线程占住：实测 640 KB 的 Claude Code 请求里，旧的「前 128 KB 精确分词」约占网关处理
+/// CPU 的七成（~2 ms）。取 32 KB：普通请求仍全文精确，大请求只抽 32 KB。
+const EXACT_TOKENIZE_BUDGET: usize = 32 * 1024;
+
+/// 超出预算时的抽样窗口数：把正文（各片段首尾相接）按字节均分成这么多段，每段中间取一个窗口。
+/// 均匀抽样比只看开头更准——Claude Code 的请求开头是英文 system 与工具定义，后面才是代码与中文对话，
+/// 只按开头的密度外推会系统性偏低。窗口位置只由各片段长度决定，同一请求永远得到同一个数。
+const SAMPLE_WINDOWS: usize = 16;
 
 /// 每条消息的协议固定开销（role/分隔符；OpenAI 计费口径约 3-4）。
 const PER_MESSAGE_OVERHEAD: usize = 4;
@@ -53,48 +57,89 @@ fn encoding_for(model: &str) -> Option<&'static CoreBPE> {
     if legacy { cl100k() } else { o200k() }
 }
 
-/// 一段文本的 token 数：预算内精确分词，超出部分按已测比例外推。
-fn count_segment(bpe: &CoreBPE, text: &str, budget: usize) -> usize {
-    if text.len() <= budget {
-        return bpe.encode_ordinary(text).len();
+/// 往回退到字符边界（不把多字节字符劈开喂给分词器）。
+fn char_floor(text: &str, mut at: usize) -> usize {
+    at = at.min(text.len());
+    while at > 0 && !text.is_char_boundary(at) {
+        at -= 1;
     }
-    // 截到字符边界，避免把多字节字符劈开喂给分词器
-    let mut cut = budget.min(text.len());
-    while cut > 0 && !text.is_char_boundary(cut) {
-        cut -= 1;
+    at
+}
+
+/// 一次估算要精确分词的文本：正文不超过预算时就是全部片段；超出时是均匀抽出的窗口
+/// （见 [`SAMPLE_WINDOWS`]），结果再按 `total / sampled` 放大。
+struct Plan<'a> {
+    slices: Vec<&'a str>,
+    total: usize,
+    sampled: bool,
+}
+
+/// 正文超出精确预算时：按字节分层均匀抽 [`SAMPLE_WINDOWS`] 个窗口。窗口落在哪个片段就取那个片段里的一截
+/// （片段末尾截短），不跨片段拼接。
+fn plan<'a>(texts: &[&'a str]) -> Plan<'a> {
+    let total = texts
+        .iter()
+        .fold(0usize, |sum, s| sum.saturating_add(s.len()));
+    if total <= EXACT_TOKENIZE_BUDGET {
+        return Plan {
+            slices: texts.to_vec(),
+            total,
+            sampled: false,
+        };
     }
-    if cut == 0 {
-        return text.chars().count().div_ceil(FALLBACK_CHARS_PER_TOKEN);
+    let window = EXACT_TOKENIZE_BUDGET / SAMPLE_WINDOWS;
+    let stride = total / SAMPLE_WINDOWS;
+    let mut slices = Vec::with_capacity(SAMPLE_WINDOWS);
+    let mut index = 0usize;
+    let mut segment_start = 0usize;
+    for stratum in 0..SAMPLE_WINDOWS {
+        let target = (stratum * stride + stride / 2).saturating_sub(window / 2);
+        while index < texts.len() && segment_start + texts[index].len() <= target {
+            segment_start += texts[index].len();
+            index += 1;
+        }
+        let Some(text) = texts.get(index) else {
+            break;
+        };
+        let start = char_floor(text, target - segment_start);
+        let end = char_floor(text, start + window);
+        if end > start {
+            slices.push(&text[start..end]);
+        }
     }
-    let head = &text[..cut];
-    let measured = bpe.encode_ordinary(head).len();
-    if measured == 0 || cut == 0 {
-        return text.len() / FALLBACK_CHARS_PER_TOKEN;
+    Plan {
+        slices,
+        total,
+        sampled: true,
     }
-    // measured/cut 即本文本自己的 token/字节 密度，比任何全局常数都贴合
-    let remaining = text.len() - cut;
-    measured + remaining * measured / cut
+}
+
+/// 把分词结果换算成整段正文的 token 数。
+fn scale(tokens: usize, sampled_bytes: usize, total: usize, sampled: bool) -> usize {
+    if !sampled {
+        return tokens;
+    }
+    if tokens == 0 || sampled_bytes == 0 {
+        return total / FALLBACK_CHARS_PER_TOKEN;
+    }
+    usize::try_from(total as u128 * tokens as u128 / sampled_bytes as u128).unwrap_or(usize::MAX)
+}
+
+fn tokenize<S: AsRef<str>>(bpe: &CoreBPE, slices: &[S]) -> usize {
+    slices
+        .iter()
+        .map(|s| bpe.encode_ordinary(s.as_ref()).len())
+        .fold(0usize, usize::saturating_add)
 }
 
 /// 文本片段集合的 token 数（无分词器时退字符启发式）。
 fn count_texts<S: AsRef<str>>(model: &str, segments: &[S]) -> usize {
     match encoding_for(model) {
         Some(bpe) => {
-            let total = segments
-                .iter()
-                .fold(0usize, |sum, s| sum.saturating_add(s.as_ref().len()));
-            segments
-                .iter()
-                .map(|s| {
-                    let s = s.as_ref();
-                    let budget = if total <= EXACT_TOKENIZE_BUDGET {
-                        s.len()
-                    } else {
-                        ((EXACT_TOKENIZE_BUDGET as u128 * s.len() as u128) / total as u128) as usize
-                    };
-                    count_segment(bpe, s, budget)
-                })
-                .fold(0usize, usize::saturating_add)
+            let texts: Vec<&str> = segments.iter().map(AsRef::as_ref).collect();
+            let plan = plan(&texts);
+            let bytes = plan.slices.iter().map(|s| s.len()).sum();
+            scale(tokenize(bpe, &plan.slices), bytes, plan.total, plan.sampled)
         }
         None => segments
             .iter()
@@ -103,8 +148,46 @@ fn count_texts<S: AsRef<str>>(model: &str, segments: &[S]) -> usize {
     }
 }
 
+/// 只有这么多字节以内才在调用方线程上直接分词；更大的正文把要分词的那几截（≤ 精确预算）
+/// 拷进阻塞线程池算，不占异步工作线程（规范：CPU 重活走 `spawn_blocking`）。
+const INLINE_TOKENIZE_BYTES: usize = 8 * 1024;
+
+/// 同 [`estimate_prompt_tokens`]，大正文的分词放进阻塞线程池；结果与同步版本逐位相同。
+pub async fn estimate_prompt_tokens_offloaded<S: AsRef<str>>(
+    model: &str,
+    segments: &[S],
+    message_count: usize,
+) -> u32 {
+    let Some(bpe) = encoding_for(model) else {
+        return estimate_prompt_tokens(model, segments, message_count);
+    };
+    let texts: Vec<&str> = segments.iter().map(AsRef::as_ref).collect();
+    let plan = plan(&texts);
+    let bytes: usize = plan.slices.iter().map(|s| s.len()).sum();
+    if bytes <= INLINE_TOKENIZE_BYTES {
+        return estimate_prompt_tokens(model, segments, message_count);
+    }
+    let owned: Vec<String> = plan.slices.iter().map(|s| (*s).to_owned()).collect();
+    let tokens = match tokio::task::spawn_blocking(move || tokenize(bpe, &owned)).await {
+        Ok(tokens) => tokens,
+        // 阻塞池被关（进程退出中）：就地算，结果一样
+        Err(_) => tokenize(bpe, &plan.slices),
+    };
+    with_overhead(
+        scale(tokens, bytes, plan.total, plan.sampled),
+        message_count,
+    )
+}
+
+fn with_overhead(body: usize, message_count: usize) -> u32 {
+    let overhead = message_count
+        .saturating_mul(PER_MESSAGE_OVERHEAD)
+        .saturating_add(REQUEST_OVERHEAD);
+    u32::try_from(body.saturating_add(overhead)).unwrap_or(u32::MAX)
+}
+
 /// 启动时把 BPE 表建起来。首次分词要建表（实测 ~2.5ms），不预热就由线上第一个
-/// 请求承担；分词本身典型 37-66µs，超长 prompt 被 `EXACT_TOKENIZE_BUDGET` 钉在 ~3ms。
+/// 请求承担；分词本身典型 37-66µs，超长 prompt 被 `EXACT_TOKENIZE_BUDGET` 钉在亚毫秒级。
 pub fn warm_up() {
     let _ = o200k();
     let _ = cl100k();
@@ -117,11 +200,7 @@ pub fn estimate_prompt_tokens<S: AsRef<str>>(
     segments: &[S],
     message_count: usize,
 ) -> u32 {
-    let body = count_texts(model, segments);
-    let overhead = message_count
-        .saturating_mul(PER_MESSAGE_OVERHEAD)
-        .saturating_add(REQUEST_OVERHEAD);
-    u32::try_from(body.saturating_add(overhead)).unwrap_or(u32::MAX)
+    with_overhead(count_texts(model, segments), message_count)
 }
 
 /// 本次请求实测的 token/字符 密度（每 1000 字符的 token 数，定点整数）。
@@ -284,6 +363,51 @@ mod tests {
         assert!(
             n > head_only * 2,
             "外推后应约为头部的三倍，实得 {n} vs 头部 {head_only}"
+        );
+    }
+
+    /// 抽样估算对接近 Claude Code 结构的大请求（开头英文 system / 工具与代码，中间 JSON，后面中文文档）
+    /// 与全文精确分词相差不超过 5%；同一请求两次估算结果完全相同。
+    #[test]
+    fn sampled_estimate_tracks_exact_tokenization_on_mixed_large_prompts() {
+        let english = include_str!("../../../frontend/src/locales/en.ts");
+        let code = include_str!("chat/upstream.rs");
+        let json = include_str!("../../../docs/api-surface.json");
+        let chinese = include_str!("../../../frontend/src/locales/zh-CN.ts");
+        let docs = include_str!("../../../docs/database.md");
+        // 多个片段：模拟多轮对话里大小不一的消息
+        let mut segments: Vec<&str> = Vec::new();
+        for text in [english, code, json, chinese, docs] {
+            let mut rest = text;
+            while !rest.is_empty() {
+                let cut = char_floor(rest, 7_000.min(rest.len()));
+                let cut = if cut == 0 { rest.len() } else { cut };
+                segments.push(&rest[..cut]);
+                rest = &rest[cut..];
+            }
+        }
+        let total: usize = segments.iter().map(|s| s.len()).sum();
+        assert!(total > EXACT_TOKENIZE_BUDGET * 8, "要真正走抽样：{total}");
+        let bpe = o200k().unwrap();
+        let exact: usize = segments.iter().map(|s| bpe.encode_ordinary(s).len()).sum();
+        let sampled = count_texts("gpt-4o", &segments);
+        // 误差 < 5%（整数比较，不经浮点）
+        assert!(
+            sampled.abs_diff(exact) * 100 < exact * 5,
+            "抽样 {sampled} vs 精确 {exact}"
+        );
+        assert_eq!(
+            sampled,
+            count_texts("gpt-4o", &segments),
+            "同一请求结果固定"
+        );
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        assert_eq!(
+            runtime.block_on(estimate_prompt_tokens_offloaded("gpt-4o", &segments, 7)),
+            estimate_prompt_tokens("gpt-4o", &segments, 7),
+            "放进阻塞线程池算的结果与同步版本逐位相同"
         );
     }
 

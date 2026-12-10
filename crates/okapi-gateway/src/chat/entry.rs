@@ -1,5 +1,5 @@
 //! HTTP 入口：chat completions / responses（含 compact）/ gemini generateContent / messages。
-use super::super::estimate::estimate_prompt_tokens;
+use super::super::estimate::estimate_prompt_tokens_offloaded;
 use super::super::ingress::Ingress;
 use super::super::state::AppState;
 use super::{ProbeInfo, check_input, handle_chat, request_features};
@@ -35,18 +35,24 @@ pub async fn chat_completions(
         return error.into_response_with(Some(request_id));
     }
     let features = request_features(Ingress::OpenAi, &value);
+    // 分段只算一次：token 估算（大正文进阻塞线程池）与字符数共用同一份
+    let (prompt_tokens, prompt_chars) = {
+        let segments = probe.prompt_segments();
+        let tokens =
+            estimate_prompt_tokens_offloaded(&probe.model, &segments, probe.messages.len()).await;
+        (
+            tokens,
+            segments.iter().map(|s| s.chars().count()).sum::<usize>(),
+        )
+    };
     let info = ProbeInfo {
         authenticated: Some(authenticated),
         requested_model: probe.model.clone(),
         stream: probe.stream,
         completion_cap_req: probe.max_completion_tokens.or(probe.max_tokens),
         choices: probe.choices(),
-        prompt_tokens: estimate_prompt_tokens(
-            &probe.model,
-            &probe.prompt_segments(),
-            probe.messages.len(),
-        ),
-        prompt_chars: probe.prompt_chars(),
+        prompt_tokens,
+        prompt_chars,
         session: session_hash_with_prefix(
             &headers,
             probe.prompt_cache_key.as_deref(),
@@ -146,18 +152,25 @@ pub(super) async fn responses_entry(
     };
     let input_messages = probe.input_messages();
     let features = request_features(ingress, &value);
+    // 分段只算一次：token 估算（大正文进阻塞线程池）与字符数共用同一份
+    let (prompt_tokens, prompt_chars) = {
+        let segments = probe.prompt_segments();
+        let tokens =
+            estimate_prompt_tokens_offloaded(&probe.model, &segments, input_messages.len().max(1))
+                .await;
+        (
+            tokens,
+            segments.iter().map(|s| s.chars().count()).sum::<usize>(),
+        )
+    };
     let info = ProbeInfo {
         authenticated: Some(authenticated),
         requested_model: probe.model.clone(),
         stream: probe.stream,
         completion_cap_req: probe.completion_cap_req(),
         choices: 1,
-        prompt_tokens: estimate_prompt_tokens(
-            &probe.model,
-            &probe.prompt_segments(),
-            input_messages.len().max(1),
-        ),
-        prompt_chars: probe.prompt_chars(),
+        prompt_tokens,
+        prompt_chars,
         session: session_hash_with_prefix(
             &headers,
             probe.prompt_cache_key.as_deref(),
@@ -249,18 +262,24 @@ pub async fn gemini_generate(
     }
     let input_messages = probe.input_messages();
     let features = request_features(Ingress::Gemini, &value);
+    // 分段只算一次：token 估算（大正文进阻塞线程池）与字符数共用同一份
+    let (prompt_tokens, prompt_chars) = {
+        let segments = probe.prompt_segments();
+        let tokens =
+            estimate_prompt_tokens_offloaded(model, &segments, input_messages.len().max(1)).await;
+        (
+            tokens,
+            segments.iter().map(|s| s.chars().count()).sum::<usize>(),
+        )
+    };
     let info = ProbeInfo {
         authenticated: Some(authenticated),
         requested_model: model.to_owned(),
         stream,
         completion_cap_req: probe.completion_cap_req(),
         choices: probe.choices(),
-        prompt_tokens: estimate_prompt_tokens(
-            model,
-            &probe.prompt_segments(),
-            input_messages.len().max(1),
-        ),
-        prompt_chars: probe.prompt_chars(),
+        prompt_tokens,
+        prompt_chars,
         session: session_hash_with_prefix(
             &headers,
             probe.cached_content.as_deref(),
@@ -308,18 +327,24 @@ pub async fn messages(State(state): State<AppState>, headers: HeaderMap, body: B
         return error.into_anthropic_response_with(Some(request_id));
     }
     let features = request_features(Ingress::Anthropic, &value);
+    // 分段只算一次：token 估算（大正文进阻塞线程池）与字符数共用同一份
+    let (prompt_tokens, prompt_chars) = {
+        let segments = probe.prompt_segments();
+        let tokens =
+            estimate_prompt_tokens_offloaded(&probe.model, &segments, probe.messages.len()).await;
+        (
+            tokens,
+            segments.iter().map(|s| s.chars().count()).sum::<usize>(),
+        )
+    };
     let info = ProbeInfo {
         authenticated: Some(authenticated),
         requested_model: probe.model.clone(),
         stream: probe.stream,
         completion_cap_req: probe.max_tokens,
         choices: 1,
-        prompt_tokens: estimate_prompt_tokens(
-            &probe.model,
-            &probe.prompt_segments(),
-            probe.messages.len(),
-        ),
-        prompt_chars: probe.prompt_chars(),
+        prompt_tokens,
+        prompt_chars,
         session: session_hash_with_prefix(
             &headers,
             probe.client_session_id().as_deref(),
