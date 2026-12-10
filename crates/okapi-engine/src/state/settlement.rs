@@ -4,11 +4,9 @@ use okapi_ledger::sync::BatchOutcome;
 use okapi_ledger::{BalanceLedger, LedgerError, SettlementInput};
 use sqlx::{Connection as _, PgPool};
 use std::sync::Arc;
-use std::time::Duration;
 use tokio::sync::{OnceCell, Semaphore, mpsc, oneshot};
 
 const BATCH_MAX_ITEMS: usize = 64;
-const BATCH_COALESCE_WINDOW: Duration = Duration::from_millis(2);
 const BATCH_QUEUE_CAPACITY: usize = 2048;
 
 struct BatchSubmit {
@@ -16,7 +14,7 @@ struct BatchSubmit {
     reply: oneshot::Sender<Result<BatchOutcome, LedgerError>>,
 }
 
-/// 普通成功结算的进程内微批组提交器：把 2ms 窗口内（最多 64 笔）的普通结算合并成一次
+/// 普通成功结算的进程内微批组提交器：把上一批写库期间攒下的（最多 64 笔）普通结算合并成一次
 /// PG `UNNEST` 组提交事务 + 一次并发 Redis `commit_in_source` + 一次批量 `DELETE billing_sync`。
 /// 被 `UserGuard` 阻塞的个别用户或特殊条目通过 `BatchOutcome::Fallback` 即刻退回调用方单笔路径，
 /// 不拖累同批其他用户。
@@ -68,19 +66,12 @@ async fn run_batcher(
     let mut pending: Vec<BatchSubmit> = Vec::with_capacity(BATCH_MAX_ITEMS);
     while let Some(first) = rx.recv().await {
         pending.push(first);
+        // 自然组提交：只收此刻已在队列里的（上一批写库期间到达的），不为凑批干等。原来固定再等 2 ms，
+        // 线上几乎每批只有一笔，这 2 ms 每次都压在客户端的结尾帧前面
         while pending.len() < BATCH_MAX_ITEMS {
             match rx.try_recv() {
                 Ok(item) => pending.push(item),
                 Err(_) => break,
-            }
-        }
-        if pending.len() < BATCH_MAX_ITEMS {
-            let deadline = tokio::time::Instant::now() + BATCH_COALESCE_WINDOW;
-            while pending.len() < BATCH_MAX_ITEMS {
-                match tokio::time::timeout_at(deadline, rx.recv()).await {
-                    Ok(Some(item)) => pending.push(item),
-                    Ok(None) | Err(_) => break,
-                }
             }
         }
         let batch = std::mem::take(&mut pending);
@@ -122,6 +113,14 @@ async fn run_batcher(
             }
         }
     }
+}
+
+/// 一笔普通结算的去向。
+enum Settled {
+    /// 已落 PG；`true` = 这次插入了新账（重复请求是 `false`）。
+    Persisted(bool),
+    /// 没落上，交给重试日志或后台重试。
+    HandedOff,
 }
 
 impl AppState {
@@ -317,17 +316,45 @@ impl AppState {
         let (done, result) = tokio::sync::oneshot::channel();
         let state = self.clone();
         self.settlements.spawn(async move {
-            let _ = done.send(state.settle_success_attached(owned.as_input()).await);
+            let settled = state.settle_success_attached(owned.as_input()).await;
+            let persisted = match &settled {
+                Ok(Settled::Persisted(inserted)) => Some(*inserted),
+                _ => None,
+            };
+            // 落账一完成就放行调用方（流式结尾帧 / 非流式响应体）；统计计数与清理留在这个受跟踪的任务里接着做
+            let _ = done.send(settled.map(|settled| matches!(settled, Settled::Persisted(true))));
+            if let Some(inserted) = persisted {
+                Box::pin(state.after_persisted(&owned.as_input(), inserted)).await;
+            }
         });
         result
             .await
             .map_err(|_| okapi_kernel::error::AppError::internal())?
     }
 
+    /// 落账之后的统计与清理：运营 KPI、渠道 key 当日消费与烧速、重试日志。都是 Redis 上的计数，跟账务持久性
+    /// 无关、互不依赖，一起发；不压在客户端的结尾帧前面。
+    async fn after_persisted(&self, input: &SettlementInput<'_>, inserted: bool) {
+        let counters = async {
+            if inserted {
+                tokio::join!(
+                    self.sched
+                        .kpi_record(input.usage.total_raw(), input.amount.as_micros(), false),
+                    self.record_key_spend(input),
+                    self.record_key_burn(input),
+                );
+            }
+        };
+        let ((), _) = tokio::join!(
+            counters,
+            super::super::settlement_retry::remove(self, input.request_id)
+        );
+    }
+
     async fn settle_success_attached(
         &self,
         mut input: SettlementInput<'_>,
-    ) -> Result<bool, okapi_kernel::error::AppError> {
+    ) -> Result<Settled, okapi_kernel::error::AppError> {
         let _backlog = super::BacklogGuard::enter(&self.flow.settle_backlog);
         self.prepare_settlement(&mut input).await;
         let journaled = super::super::settlement_retry::save_in_flight(self, &input)
@@ -336,17 +363,7 @@ impl AppState {
         let mut delay = std::time::Duration::from_millis(200);
         for attempt in 0..3u8 {
             match Box::pin(self.persist_success(input.clone())).await {
-                Ok(inserted) => {
-                    if inserted {
-                        self.sched
-                            .kpi_record(input.usage.total_raw(), input.amount.as_micros(), false)
-                            .await;
-                        self.record_key_spend(&input).await;
-                        self.record_key_burn(&input).await;
-                    }
-                    let _ = super::super::settlement_retry::remove(self, input.request_id).await;
-                    return Ok(inserted);
-                }
+                Ok(inserted) => return Ok(Settled::Persisted(inserted)),
                 Err(error) => {
                     tracing::error!(request_id=%input.request_id, %error, attempt, "durable settlement persistence failed");
                     if attempt < 2 {
@@ -357,7 +374,7 @@ impl AppState {
                             tracing::warn!(request_id=%input.request_id, "settlement retained in retry journal");
                             let _ = super::super::settlement_retry::due_now(self, input.request_id)
                                 .await;
-                            return Ok(false);
+                            return Ok(Settled::HandedOff);
                         }
                         // 开头没留住底（Redis 不可达 / journal 满 / 载荷超限）：再试一次立即留底
                         if super::super::settlement_retry::save(self, &input)
@@ -365,7 +382,7 @@ impl AppState {
                             .is_ok()
                         {
                             tracing::warn!(request_id=%input.request_id, "settlement handed to retry journal after persistence failed");
-                            return Ok(false);
+                            return Ok(Settled::HandedOff);
                         }
                         // 仍留不住：不立刻退款放弃计费，交给后台在保护窗内继续重试落账与留底。
                         // 调用方按「已交接」处理（与进 journal 相同），上游成本已经发生，账不能就此作废。
@@ -375,7 +392,7 @@ impl AppState {
                         self.settlements.spawn(async move {
                             state.settle_in_background(owned.as_input()).await;
                         });
-                        return Ok(false);
+                        return Ok(Settled::HandedOff);
                     }
                 }
             }
