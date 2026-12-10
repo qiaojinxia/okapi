@@ -1475,6 +1475,8 @@ async fn stats_surface_exposes_clickhouse_views() {
         "/admin/stats/overview?days=30",
         "/admin/stats/models?days=7",
         "/admin/stats/channels?days=1&limit=5",
+        // 首页待办：先按错误率筛再分页（HAVING 用与列同名的聚合别名）
+        "/admin/stats/channels?days=30&limit=100&min_error_bp=500",
         "/admin/stats/margin?days=3",
     ] {
         let (status, body) = get(env.console, path, t).await;

@@ -53,6 +53,13 @@ pub async fn channels(
         now_ts.div_euclid(SLOT_SECS) * SLOT_SECS
             - (i64::try_from(HOURLY_SLOTS).unwrap_or(48) - 1) * SLOT_SECS
     });
+    // 别名与列同名（`errors` / `requests`）：HAVING 里按别名取聚合后的值，不能再套 sumMerge
+    let having = q.min_error_bp.map_or_else(String::new, |bp| {
+        format!(
+            " HAVING errors > 0 AND errors * 10000 >= {} * requests",
+            bp.min(10_000)
+        )
+    });
     let sql = format!(
         "SELECT channel_id, \
                 countMerge(requests) AS requests, \
@@ -64,7 +71,7 @@ pub async fn channels(
                 countIfMerge(sticky_sess_hits) AS sticky_sess_hits, \
                 sumMerge(completion_tokens_sum) AS completion_tokens, count() OVER () AS total_items \
          FROM mv_channel_5min WHERE ts5 >= fromUnixTimestamp({since}) \
-         GROUP BY channel_id ORDER BY requests DESC, channel_id ASC LIMIT {limit} OFFSET {offset}"
+         GROUP BY channel_id{having} ORDER BY requests DESC, channel_id ASC LIMIT {limit} OFFSET {offset}"
     );
     let (rows, historical) = tokio::try_join!(
         super::super::stats_cache::query(&state, &sql, &[], cached),
@@ -76,9 +83,17 @@ pub async fn channels(
     let summary = page_summary(
         &state,
         &rows,
-        &format!(
-            "SELECT uniqExact(channel_id) AS total_items FROM mv_channel_5min WHERE ts5 >= fromUnixTimestamp({since})"
-        ),
+        &if having.is_empty() {
+            format!(
+                "SELECT uniqExact(channel_id) AS total_items FROM mv_channel_5min WHERE ts5 >= fromUnixTimestamp({since})"
+            )
+        } else {
+            format!(
+                "SELECT count() AS total_items FROM (SELECT channel_id, countMerge(requests) AS requests, \
+                 sumMerge(errors) AS errors FROM mv_channel_5min WHERE ts5 >= fromUnixTimestamp({since}) \
+                 GROUP BY channel_id{having})"
+            )
+        },
         cached,
     )
     .await?;

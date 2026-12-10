@@ -41,6 +41,10 @@ pub struct WindowQuery {
     pub limit: Option<u32>,
     #[serde(default)]
     pub offset: i64,
+    /// 只回有失败、且错误率不低于这个基点数的行（渠道健康的「待办」用）：先筛再分页，
+    /// 请求量排不进前 N 的故障渠道也不会漏。缺省不筛。
+    #[serde(default)]
+    pub min_error_bp: Option<u32>,
 }
 
 impl WindowQuery {

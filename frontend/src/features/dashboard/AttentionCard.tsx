@@ -126,6 +126,9 @@ export function HealthSummary() {
   </Tooltip>)
 }
 
+/// 渠道错误率到这个基点数（5%）就进待办。
+const CHANNEL_ALERT_BP = 500
+
 /// 待办汇总。
 ///
 /// 落地页的价值不是把所有数字摆出来，而是回答"我现在该做什么"。此前这里是一张
@@ -137,8 +140,10 @@ function useAttention(days: number) {
   const inventory = useDashboardInventory()
 
   const channels = useQuery({
-    queryKey: qk.statsChannels(days),
-    queryFn: () => dashboardCachedFetch<{ data: ChannelStat[] }>(`/admin/stats/channels?days=${days}`),
+    queryKey: qk.statsChannelAlerts(days),
+    // 只要错误率 ≥ 5% 的渠道（含没选到渠道的 id=0 桶）：交给后端先筛再取前 100。以前取请求量前 20
+    // 再在这里筛，排在 20 名以外的故障渠道永远不提醒
+    queryFn: () => dashboardCachedFetch<{ data: ChannelStat[] }>(`/admin/stats/channels?days=${days}&limit=100&min_error_bp=${CHANNEL_ALERT_BP}`),
     staleTime: 60_000,
     placeholderData: keepPreviousData,
     retry: false,
@@ -278,7 +283,7 @@ function useAttention(days: number) {
   // 单列一条，不算进"N 个渠道"。
   const span = days === 1 ? t('admin:attnWindow24h') : t('admin:lastDays', { days })
   const channelStats = channels.data?.data ?? []
-  const bad = channelStats.filter((c) => c.channel_id > 0 && c.error_rate_bp >= 500)
+  const bad = channelStats.filter((c) => c.channel_id > 0 && c.error_rate_bp >= CHANNEL_ALERT_BP)
   if (bad.length > 0) {
     items.push({
       key: 'bad-channel',

@@ -125,6 +125,8 @@ export const qk = {
   teamUsage: (id: number) => ['team', 'usage', id] as const,
   // 首页摘要、质量分页和渠道列表必须区分页宽与偏移，避免复用另一页的数据。
   statsChannels: (days: number, limit = 20, offset = 0) => ['admin', 'stats', 'channels', days, limit, offset] as const,
+  /// 首页待办：服务端先按错误率筛（min_error_bp）再分页，请求量排不进前 N 的故障渠道也不漏
+  statsChannelAlerts: (days: number) => ['admin', 'stats', 'channels', 'alerts', days] as const,
   statsChannelUsage: (days: number) => ['admin', 'stats', 'channel-usage', days] as const,
   statsModels: (days: number, limit = 20, offset = 0) => ['admin', 'stats', 'models', days, limit, offset] as const,
   statsMargin: (days: number) => ['admin', 'stats', 'margin', days] as const,

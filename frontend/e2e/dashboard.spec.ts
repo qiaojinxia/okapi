@@ -704,7 +704,7 @@ test('Dashboard 待办条共用检查数据，可从首屏直接进入处理页�
   await expect(actions).toBeInViewport({ ratio: 1 })
   await expect(actions.getByRole('link')).toHaveCount(4)
   await expect(actions.getByRole('link', { name: /Redis/ })).toContainText('服务连接异常')
-  for (const endpoint of ['/admin/diagnose', '/admin/reconciliation', '/admin/models?unpriced=true&limit=1', '/admin/pools', '/admin/stats/channels?days=30']) {
+  for (const endpoint of ['/admin/diagnose', '/admin/reconciliation', '/admin/models?unpriced=true&limit=1', '/admin/pools', '/admin/stats/channels?days=30&limit=100&min_error_bp=500']) {
     expect(requests.filter((url) => url === endpoint)).toHaveLength(1)
   }
   // 页头的服务状态与待办条共用同一次诊断：一行文字，逐项状态在悬停说明里，键盘可读可关

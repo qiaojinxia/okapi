@@ -51,7 +51,7 @@ export function DashboardPage() {
       // 只刷新本页已挂载的查询，避免牵动其他页面的缓存。
       const refetch = async () => { await Promise.all([
         qk.statsRealtime, dashboardOverviewKey(days, range), qk.statsInventory,
-        qk.statsChannels(days), qk.adminModels, qk.adminPools, qk.reconciliation, qk.diagnose,
+        qk.statsChannelAlerts(days), qk.adminModels, qk.adminPools, qk.reconciliation, qk.diagnose,
         ...(withUsage ? [qk.statsTrend(dashboardTrendParams(days, range))] : []), qk.statsTrend(dashboardChartParams(days, range)),
         qk.statsBreakdown(dashboardBreakdownParams(days, 'model', model_rank, range)),
         qk.statsBreakdown(dashboardBreakdownParams(days, 'channel', channel_rank, range)),
