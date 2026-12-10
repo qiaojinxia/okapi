@@ -40,7 +40,7 @@ pub async fn leaderboard(
     let sql = format!(
         "SELECT user_id, countMerge(requests) AS requests, \
                 sumMerge(tokens) AS tokens, sumMerge(amount) AS amount_micro \
-         FROM mv_user_day WHERE day >= today() - {days} \
+         FROM mv_user_day WHERE day > today() - {days} \
          GROUP BY user_id ORDER BY amount_micro DESC LIMIT {limit}"
     );
     let rows = crate::stats_cache::query(&state, &sql, &[], cached).await?;
@@ -179,7 +179,7 @@ pub async fn user_usage(
         let sql = format!(
             "SELECT day, model, countMerge(requests) AS reqs, sumMerge(amount) AS spend, \
                     sumMerge(prompt_tokens) + sumMerge(completion_tokens) AS toks \
-             FROM mv_key_model_day WHERE user_id = {user_id} AND day >= today() - {days} \
+             FROM mv_key_model_day WHERE user_id = {user_id} AND day > today() - {days} \
              GROUP BY day, model ORDER BY day"
         );
         let rows = crate::stats_cache::query(&state, &sql, &[], cached).await?;

@@ -36,14 +36,14 @@ pub(super) async fn query_usage(
         format!(
             "SELECT day, countMerge(requests) AS requests, sumMerge(tokens) AS tokens, \
              sumMerge(amount) AS amount_micro FROM mv_user_day \
-             WHERE user_id = {} AND day >= today() - {days} GROUP BY day ORDER BY day",
+             WHERE user_id = {} AND day > today() - {days} GROUP BY day ORDER BY day",
             key.user_id
         )
     } else {
         format!(
             "SELECT day, countMerge(requests) AS requests, sumMerge(tokens) AS tokens, \
              sumMerge(amount) AS amount_micro FROM mv_apikey_day \
-             WHERE api_key_id = {} AND day >= today() - {days} GROUP BY day ORDER BY day",
+             WHERE api_key_id = {} AND day > today() - {days} GROUP BY day ORDER BY day",
             key.key_id
         )
     };
@@ -213,7 +213,7 @@ pub(super) async fn usage_stats(state: &CoreState, args: &Value) -> Result<Value
     let time_col = if mv == "mv_channel_5min" {
         format!("ts5 >= now() - INTERVAL {days} DAY")
     } else {
-        format!("day >= today() - {days}")
+        format!("day > today() - {days}")
     };
     let sql = format!(
         "SELECT {dim} AS dim, countMerge(requests) AS requests, \

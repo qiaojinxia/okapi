@@ -41,11 +41,12 @@ pub async fn usage(
     let cached = crate::stats_cache::prefer_cached(&headers, q.cached);
 
     let user_scope = q.scope == "user" || key.key_id == 0;
+    // 「近 N 天」= 含今天在内的 N 个自然日（与总览、库存同口径）：`day > today() - N`
     let sql = if user_scope {
         format!(
             "SELECT day, countMerge(requests) AS requests, sumMerge(tokens) AS tokens, \
                     sumMerge(amount) AS amount_micro \
-             FROM mv_user_day WHERE user_id = {} AND day >= today() - {days} \
+             FROM mv_user_day WHERE user_id = {} AND day > today() - {days} \
              GROUP BY day ORDER BY day",
             key.user_id
         )
@@ -53,7 +54,7 @@ pub async fn usage(
         format!(
             "SELECT day, countMerge(requests) AS requests, sumMerge(tokens) AS tokens, \
                     sumMerge(amount) AS amount_micro \
-             FROM mv_apikey_day WHERE api_key_id = {} AND day >= today() - {days} \
+             FROM mv_apikey_day WHERE api_key_id = {} AND day > today() - {days} \
              GROUP BY day ORDER BY day",
             key.key_id
         )
