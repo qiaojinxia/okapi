@@ -2,7 +2,7 @@
 //! between Redis closure and the durable bill. UserGuard also fences repairs,
 //! subscription windows and expiry while a completion is being persisted.
 mod batch;
-pub use batch::{BatchOutcome, record_batch};
+pub use batch::{BatchFinish, BatchOutcome, record_batch, record_batch_then_finish};
 
 use crate::{BalanceLedger, CommitOutcome, LedgerError, SettlementInput, holds::UserGuard};
 use okapi_domain::{BillingState, Money};

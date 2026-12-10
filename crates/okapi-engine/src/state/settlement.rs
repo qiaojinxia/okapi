@@ -82,10 +82,10 @@ async fn run_batcher(
         let started = std::time::Instant::now();
         // 单批 panic 兜底：不让微批协程永久退出（退出会导致后续所有提交永久退化为单笔路径）
         let outcomes = futures::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(
-            okapi_ledger::sync::record_batch(&pg, &ledger, &inputs),
+            okapi_ledger::sync::record_batch_then_finish(&pg, &ledger, &inputs),
         ))
         .await;
-        if let Ok(outcomes) = outcomes {
+        if let Ok((outcomes, finish)) = outcomes {
             let fallbacks = outcomes
                 .iter()
                 .filter(|o| matches!(o, Ok(BatchOutcome::Fallback) | Err(_)))
@@ -95,8 +95,20 @@ async fn run_batcher(
                 started.elapsed(),
                 fallbacks,
             );
+            // PG 已提交、Redis 已结账（余额已是结算后的数）就先回复：billing_sync 清理（一次往返 + 一次
+            // 单独提交的落盘）与结账失败的恢复不再压在客户端的结尾帧前面。仍在本批的许可内做完，
+            // 下一批照旧排在它后面。
             for (reply, outcome) in replies.into_iter().zip(outcomes) {
                 let _ = reply.send(outcome);
+            }
+            if futures::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(finish.run()))
+                .await
+                .is_err()
+            {
+                tracing::error!(
+                    batch_len,
+                    "settlement batch cleanup panicked; billing_sync rows remain for recovery"
+                );
             }
         } else {
             tracing::error!(

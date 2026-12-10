@@ -53,6 +53,24 @@ pub async fn record_batch(
     ledger: &BalanceLedger,
     items: &[OwnedSettlementInput],
 ) -> Vec<Result<BatchOutcome, LedgerError>> {
+    let (results, finish) = record_batch_then_finish(pg, ledger, items).await;
+    finish.run().await;
+    results
+}
+
+/// [`record_batch`] 拆成两段：返回时 PG 事务已提交、Redis 已逐条结账（余额已是结算后的数），
+/// 调用方可以先回复请求；返回的 [`BatchFinish`] 再删 `billing_sync`、按需恢复（先结账后删，两阶段同步不变）。
+/// 回复后、删除前进程退出，`billing_sync` 行留着由恢复流程认领——与「结账后、删除前」崩溃的处理相同。
+pub async fn record_batch_then_finish<'a>(
+    pg: &'a PgPool,
+    ledger: &'a BalanceLedger,
+    items: &'a [OwnedSettlementInput],
+) -> (Vec<Result<BatchOutcome, LedgerError>>, BatchFinish<'a>) {
+    let mut finish = BatchFinish {
+        pg,
+        ledger,
+        committed: None,
+    };
     let mut results: Vec<Option<Result<BatchOutcome, LedgerError>>> =
         (0..items.len()).map(|_| None).collect();
     let mut prepared = Vec::with_capacity(items.len());
@@ -80,7 +98,7 @@ pub async fn record_batch(
     }
 
     if prepared.is_empty() {
-        return finalize_results(results);
+        return (finalize_results(results), finish);
     }
 
     let committed = match commit_pg_batch(pg, items, &prepared, &mut results).await {
@@ -93,19 +111,35 @@ pub async fn record_batch(
                     results[row.index] = Some(Ok(BatchOutcome::Fallback));
                 }
             }
-            return finalize_results(results);
+            return (finalize_results(results), finish);
         }
     };
 
     if committed.is_empty() {
-        return finalize_results(results);
+        return (finalize_results(results), finish);
     }
 
-    finish_redis_batch(pg, ledger, items, &committed).await;
+    finish.committed = Some(commit_redis(ledger, items, &committed).await);
     for &idx in &committed {
         results[idx] = Some(Ok(BatchOutcome::Inserted));
     }
-    finalize_results(results)
+    (finalize_results(results), finish)
+}
+
+/// 批量落账的第二段：`billing_sync` 清理与结账失败的恢复（见 [`record_batch_then_finish`]）。
+#[must_use = "结账后的 billing_sync 清理与恢复必须执行"]
+pub struct BatchFinish<'a> {
+    pg: &'a PgPool,
+    ledger: &'a BalanceLedger,
+    committed: Option<RedisCommitted>,
+}
+
+impl BatchFinish<'_> {
+    pub async fn run(self) {
+        if let Some(done) = self.committed {
+            cleanup_after_commit(self.pg, self.ledger, done).await;
+        }
+    }
 }
 
 fn finalize_results(
@@ -548,12 +582,12 @@ async fn execute_unnest_write(
     Ok(user_rows == expected_users && key_rows == expected_keys)
 }
 
-async fn finish_redis_batch(
-    pg: &PgPool,
+/// 逐条 Redis 结账（并发）。回复前做完：余额在客户端收到响应时就是结算后的数。
+async fn commit_redis(
     ledger: &BalanceLedger,
     items: &[OwnedSettlementInput],
     committed: &[usize],
-) {
+) -> RedisCommitted {
     let mut set = JoinSet::new();
     for &idx in committed {
         let item = &items[idx];
@@ -571,32 +605,49 @@ async fn finish_redis_batch(
         });
     }
 
-    let mut synced_ids = Vec::with_capacity(committed.len());
-    let mut synced_users = Vec::with_capacity(committed.len());
-    let mut recover_users: HashSet<i64> = HashSet::new();
+    let mut done = RedisCommitted {
+        synced_ids: Vec::with_capacity(committed.len()),
+        synced_users: Vec::with_capacity(committed.len()),
+        recover_users: HashSet::new(),
+    };
 
     while let Some(joined) = set.join_next().await {
         if let Ok((user_id, request_id, expected_pool, outcome)) = joined {
             match outcome {
                 Ok(CommitOutcome::Committed { pool, .. }) if pool == expected_pool => {
-                    synced_ids.push(request_id);
-                    synced_users.push(user_id);
+                    done.synced_ids.push(request_id);
+                    done.synced_users.push(user_id);
                 }
                 Ok(CommitOutcome::Committed { .. }) => {
                     tracing::error!(%request_id, user_id, "batch settlement pool mismatch; deferring recovery");
-                    recover_users.insert(user_id);
+                    done.recover_users.insert(user_id);
                 }
                 Ok(CommitOutcome::NoReservation) => {
-                    recover_users.insert(user_id);
+                    done.recover_users.insert(user_id);
                 }
                 Err(error) => {
                     tracing::error!(%request_id, user_id, %error, "batch settlement Redis commit failed; deferring recovery");
-                    recover_users.insert(user_id);
+                    done.recover_users.insert(user_id);
                 }
             }
         }
     }
+    // 结账没对上的用户在回复前就作废准入快速通道：回复一出去客户端就可能发下一个请求，
+    // 不能让它在恢复完成前沿用这份没对上的 Redis 状态。按 PG 重新同步放在回复之后。
+    for &user_id in &done.recover_users {
+        let _ = ledger.invalidate_admission_fast_path(user_id).await;
+    }
+    done
+}
 
+/// Redis 结账之后的收尾，客户端看不见，放在回复之后做：删已同步条目的 `billing_sync`
+/// （单独一次提交，多一次落盘），结账失败的用户按 PG 重新同步 Redis。
+async fn cleanup_after_commit(pg: &PgPool, ledger: &BalanceLedger, done: RedisCommitted) {
+    let RedisCommitted {
+        synced_ids,
+        synced_users,
+        recover_users,
+    } = done;
     if !synced_ids.is_empty()
         && let Err(error) =
             sqlx::query("DELETE FROM billing_sync WHERE request_id = ANY($1::uuid[])")
@@ -611,7 +662,6 @@ async fn finish_redis_batch(
     }
 
     for user_id in recover_users {
-        let _ = ledger.invalidate_admission_fast_path(user_id).await;
         match UserGuard::acquire(pg, user_id).await {
             Ok(mut guard) => {
                 if let Err(error) = guard.synchronize(ledger).await {
@@ -623,4 +673,10 @@ async fn finish_redis_batch(
             }
         }
     }
+}
+
+struct RedisCommitted {
+    synced_ids: Vec<Uuid>,
+    synced_users: Vec<i64>,
+    recover_users: HashSet<i64>,
 }

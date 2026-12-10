@@ -271,7 +271,7 @@ impl Drop for StopOnDrop {
 async fn run_all(cfg: Config) -> anyhow::Result<()> {
     let gw_max = okapi_store::default_pg_pool_size();
     let bg_max = okapi_store::background_pg_pool_size();
-    let gateway_pg = okapi_store::connect_pg_with_max(&cfg.database_url, gw_max).await?;
+    let gateway_pg = okapi_store::connect_hot_pg(&cfg.database_url, gw_max).await?;
     okapi_store::run_migrations(&gateway_pg).await?;
     let redis = okapi_store::connect_redis(&cfg.redis_url).await?;
     let nats = engine::connect_nats_optional(cfg.nats_url.as_deref()).await;

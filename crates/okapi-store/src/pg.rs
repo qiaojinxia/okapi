@@ -50,6 +50,13 @@ pub async fn connect_pg_with_max(database_url: &str, max: u32) -> Result<PgPool,
     connect_pg_with_limits(database_url, max, None).await
 }
 
+/// 数据面（网关）用的池：取连接时不先 ping。sqlx 缺省每次取用前发一次 ping，结算一笔要取两次连接，
+/// 就是两次额外往返压在结尾帧前面。失效连接（PG 重启、网络闪断）改由出错时丢弃：结算路径本就有重试，
+/// 连接也会按空闲时长与最长寿命定期轮换。控制台 / worker 的后台池仍保留 ping。
+pub async fn connect_hot_pg(database_url: &str, max: u32) -> Result<PgPool, StoreError> {
+    connect(database_url, max, None, false).await
+}
+
 /// 同 [`connect_pg_with_max`]，并给池里每条连接设会话缺省的 `statement_timeout`。
 /// 用连接启动参数而不是连上后 `SET`：这样它就是会话的缺省值，`RESET` / `reset_val` 回到的也是它
 /// （账本的用户锁释放时据此复位，见 `okapi_ledger::holds`）。
@@ -58,6 +65,15 @@ pub async fn connect_pg_with_limits(
     max: u32,
     statement_timeout: Option<Duration>,
 ) -> Result<PgPool, StoreError> {
+    connect(database_url, max, statement_timeout, true).await
+}
+
+async fn connect(
+    database_url: &str,
+    max: u32,
+    statement_timeout: Option<Duration>,
+    ping_on_acquire: bool,
+) -> Result<PgPool, StoreError> {
     let max = max.max(1);
     let mut connect = database_url.parse::<sqlx::postgres::PgConnectOptions>()?;
     if let Some(timeout) = statement_timeout {
@@ -65,6 +81,7 @@ pub async fn connect_pg_with_limits(
     }
     let pool = PgPoolOptions::new()
         .max_connections(max)
+        .test_before_acquire(ping_on_acquire)
         .acquire_timeout(Duration::from_secs(5))
         // 后台改了统计时区：之前建立的连接会话时区还是旧的，取用时丢掉，池子按新时区重连
         // （没改过时只是一次原子读）。
@@ -86,6 +103,7 @@ pub async fn connect_pg_with_limits(
     tracing::info!(
         max_connections = max,
         statement_timeout_ms = statement_timeout.map(|t| t.as_millis()),
+        ping_on_acquire,
         "PG 连接池已建立（多副本部署：总连接数 = Σ 副本数 × 本值；okapi all 拆为 gateway 与 console/worker 两个隔离池）"
     );
     Ok(pool)

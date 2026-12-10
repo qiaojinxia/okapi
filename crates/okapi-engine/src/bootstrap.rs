@@ -74,7 +74,7 @@ pub async fn build_state(
     nats_url: Option<&str>,
 ) -> anyhow::Result<AppState> {
     let pool_max = okapi_store::default_pg_pool_size();
-    let pg = okapi_store::connect_pg_with_max(database_url, pool_max).await?;
+    let pg = okapi_store::connect_hot_pg(database_url, pool_max).await?;
     okapi_store::run_migrations(&pg).await?;
     let redis = okapi_store::connect_redis(redis_url).await?;
     let ch = build_ch_optional(clickhouse_url)?;
