@@ -53,11 +53,12 @@ export function useAccountCapabilities(provider: string) {
 }
 
 /// 用量各按自己的周期查：列表行和抽屉用同样的周期时共用一份缓存。
-export function useAccountUsage(channelId: number | undefined, periods: { tokens: LocalPeriod; cost: LocalPeriod }, enabled: boolean) {
+/// `refetchMs`：列表行传得长一些（每行各一条请求），打开的抽屉用缺省的 30 秒；同一份缓存取最短的那个。
+export function useAccountUsage(channelId: number | undefined, periods: { tokens: LocalPeriod; cost: LocalPeriod }, enabled: boolean, refetchMs = 30_000) {
   return useQuery({
     queryKey: qk.channelControlUsage(channelId, periods.tokens, periods.cost),
     enabled: channelId !== undefined && enabled,
     queryFn: () => apiFetch<UsageResponse>(`/admin/channels/${channelId}/usage?token_period=${periods.tokens}&cost_period=${periods.cost}`),
-    refetchInterval: 30_000,
+    refetchInterval: refetchMs,
   })
 }

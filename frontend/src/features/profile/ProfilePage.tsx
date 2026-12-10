@@ -18,7 +18,7 @@ import { roleLabel } from '@/lib/roles'
 import { ActiveSessionsCard } from '@/features/security/ActiveSessionsCard'
 import { RecentLoginsCard } from '@/features/security/RecentLoginsCard'
 import { useMe } from '@/hooks/use-auth'
-import { apiFetch } from '@/lib/api'
+import { apiFetch, PREFER_CACHED } from '@/lib/api'
 import { describeError } from '@/lib/i18n'
 import { formatCount, formatMoney } from '@/lib/money'
 import { qk } from '@/lib/query-keys'
@@ -41,10 +41,11 @@ export function ProfilePage() {
   const [year, setYear] = useState<number>()
   const query = useQuery({
     queryKey: qk.myActivity(scope, year),
-    queryFn: () => apiFetch<ActivityResponse>(`/api/me/stats/activity?scope=${scope}${year === undefined ? '' : `&year=${year}`}`),
+    // 一整年的日历热力图：服务端短缓存即可（`X-Okapi-Prefer-Cached`，URL 契约不变），停留时 5 分钟补一次就够
+    queryFn: () => apiFetch<ActivityResponse>(`/api/me/stats/activity?scope=${scope}${year === undefined ? '' : `&year=${year}`}`, { headers: PREFER_CACHED }),
     retry: false,
     enabled: usageScope.ready && tab === 'activity',
-    refetchInterval: 60_000,
+    refetchInterval: 5 * 60_000,
   })
   const currentYear = Number(query.data?.today.slice(0, 4) ?? new Date().getUTCFullYear())
   const selectedYear = year ?? query.data?.year ?? currentYear

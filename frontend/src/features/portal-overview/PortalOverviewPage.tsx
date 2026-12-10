@@ -25,7 +25,7 @@ import { CheckinBanner } from '@/features/portal-overview/CheckinBanner'
 import type { PortalLogSearch } from '@/features/logs/search'
 import type { Me } from '@/hooks/use-auth'
 import { useMe } from '@/hooks/use-auth'
-import { apiFetch } from '@/lib/api'
+import { apiFetch, PREFER_CACHED } from '@/lib/api'
 import { describeError } from '@/lib/i18n'
 import { formatBp, formatCount, formatTokensPerSec } from '@/lib/money'
 import { delta, formatDuration, formatUsd } from './format'
@@ -56,7 +56,7 @@ export function PortalOverviewPage() {
   const onboarding = !guideDismissed && !guideProgress.loading && guideProgress.completed < GUIDE_STEPS.length
   const rangeParams = range ? `&start_date=${range.start}&end_date=${range.end}` : ''
 
-  // 轮询和首次打开都让服务端用 ClickHouse 聚合的短缓存（`cached=true`，限流实时计数不进缓存、每次现读）；
+  // 轮询和首次打开都让服务端用 ClickHouse 聚合的短缓存（`X-Okapi-Prefer-Cached`，限流实时计数不进缓存、每次现读）；
   // 只有点「刷新」那一次带 no-cache 回源
   const freshNext = useRef(false)
   const q = useQuery({
@@ -64,7 +64,7 @@ export function PortalOverviewPage() {
     queryFn: () => {
       const fresh = freshNext.current
       freshNext.current = false
-      return apiFetch<BreakdownResp>(`/api/me/stats/breakdown?scope=${scope}&days=${days}${rangeParams}&cached=true`, { fresh })
+      return apiFetch<BreakdownResp>(`/api/me/stats/breakdown?scope=${scope}&days=${days}${rangeParams}`, fresh ? { fresh } : { headers: PREFER_CACHED })
     },
     // CH 未启用时 501 属预期；限流器计数每分钟翻桶，30s 刷一次够
     retry: false,
@@ -103,7 +103,7 @@ export function PortalOverviewPage() {
   const prevRange = win ? previousWindow(win.start_date, span) : null
   const prev = useQuery({
     queryKey: qk.myBreakdown(scope, span, `prev:${prevRange?.start}`),
-    queryFn: () => apiFetch<BreakdownResp>(`/api/me/stats/breakdown?scope=${scope}&start_date=${prevRange!.start}&end_date=${prevRange!.end}&cached=true`),
+    queryFn: () => apiFetch<BreakdownResp>(`/api/me/stats/breakdown?scope=${scope}&start_date=${prevRange!.start}&end_date=${prevRange!.end}`, { headers: PREFER_CACHED }),
     enabled: usageScope.ready && prevRange !== null,
     retry: false,
     staleTime: 5 * 60_000,

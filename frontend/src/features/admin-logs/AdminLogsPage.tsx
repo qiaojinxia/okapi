@@ -14,7 +14,7 @@ import { AdminConversationsTab } from './AdminConversationsTab'
 import { FilterBar } from './FilterBar'
 import { LogTable } from './LogTable'
 import { RangePicker } from './RangePicker'
-import { StatBar } from './StatBar'
+import { refreshStatNext, StatBar } from './StatBar'
 import { useAdminLogs } from './api'
 import { exportCsv } from './export-csv'
 import { fromSearch, invalidId, numericFilters, routeApi, toParams, toSearch, validRange } from './search'
@@ -81,6 +81,7 @@ export function AdminLogsPage() {
               </Button>
               <Button variant="outline" className="px-3" loading={logs.isFetching} onClick={() => {
                 void logs.refetch()
+                refreshStatNext()
                 void client.invalidateQueries({ queryKey: qk.adminLogStat(toParams(applied, 0, DEFAULT_PAGE_SIZE)) })
               }}>
                 {!logs.isFetching && <RotateCw className="size-4" />}{t('common:refresh')}

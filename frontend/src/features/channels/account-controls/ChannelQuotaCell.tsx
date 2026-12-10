@@ -22,8 +22,9 @@ export function ChannelQuotaCell({ channelId, provider, control, enabled = true,
   const { capabilities } = useAccountCapabilities(provider)
   const cost = control?.local_cost ?? undefined, tokens = control?.local_tokens ?? undefined
   const capped = Boolean(cost || tokens)
+  // 列表里每行各查一次：一分钟刷一次就够（额度观测由 worker 维护、网关每次请求顺带更新，最长保留 10 分钟）
   const usage = useAccountUsage(channelId, { tokens: tokens?.period ?? 'total', cost: cost?.period ?? 'total' },
-    enabled && (Boolean(capabilities?.quota) || capped))
+    enabled && (Boolean(capabilities?.quota) || capped), 60_000)
   // 列表里只是附加信息：响应缺字段或格式不对时不显示，绝不影响整张表
   const quota = enabled && capabilities?.quota && Array.isArray(usage.data?.quotas)
     ? usage.data.quotas.find((entry) => entry.quota)?.quota

@@ -469,40 +469,66 @@ async fn mcp_audit(state: &AppState, key: &AuthedKey, action: &str, target: &str
 /// 全链路健康快照。MCP `diagnose` 工具与 HTTP `GET /admin/diagnose` 共用——
 /// AI 远程巡检与站长后台看到的必须是同一份事实。
 pub(super) async fn diagnose(state: &okapi_kernel::state::CoreState) -> Result<Value, AppError> {
-    let pg_ok = sqlx::query_scalar!(r#"SELECT 1 AS "one!""#)
+    // 七个探针并发时要同时持有各自的查询状态（二十多 KB），装箱后调用方的 future 只存一个指针
+    Box::pin(probe_all(state)).await
+}
+
+async fn probe_all(state: &okapi_kernel::state::CoreState) -> Result<Value, AppError> {
+    // 各探针互不依赖，并发跑、各自限时：串行时总耗时是七项之和，任何一项卡住（PG 池满、
+    // ClickHouse 不通）都会把首页待办条和 MCP 巡检一起拖住。超时按失败计（与连接不上同一口径）。
+    let pg_ok = async {
+        sqlx::query_scalar!(r#"SELECT 1 AS "one!""#)
+            .fetch_one(&state.pg)
+            .await
+            .is_ok()
+    };
+    // Redis 探活：随手读一个余额（错误 = 不可达）
+    let redis_ok = async { state.ledger.balance(0).await.is_ok() };
+    let ch_ok = async {
+        match &state.ch {
+            Some(ch) => Some(bounded(ch.ping(), false).await),
+            None => None,
+        }
+    };
+    let outbox_pending = async {
+        sqlx::query_scalar!(
+            r#"SELECT COUNT(*)::bigint AS "c!" FROM billing_outbox WHERE status = 0"#
+        )
         .fetch_one(&state.pg)
         .await
-        .is_ok();
-    // Redis 探活：随手读一个余额（错误 = 不可达）
-    let redis_ok = state.ledger.balance(0).await.is_ok();
-    let ch_ok = match &state.ch {
-        Some(ch) => Some(ch.ping().await),
-        None => None,
+        .unwrap_or(-1)
     };
-    let outbox_pending = sqlx::query_scalar!(
-        r#"SELECT COUNT(*)::bigint AS "c!" FROM billing_outbox WHERE status = 0"#
-    )
-    .fetch_one(&state.pg)
-    .await
-    .unwrap_or(-1);
     // 只数未处理的：已丢弃的毒消息不该让健康面板永远红
-    let dlq_depth = super::dlq::pending_depth(&state.pg).await.unwrap_or(-1);
-    let delivery = okapi_store::delivery::backlog(&state.pg)
-        .await
-        .ok()
-        .map(|b| {
-            json!({
-                "pending_events":b.pending_events,"failed_events":b.failed_events,
-                "ch_pending_events":b.ch_pending_events,"oldest_pending_at":b.oldest_pending_at
+    let dlq_depth = async { super::dlq::pending_depth(&state.pg).await.unwrap_or(-1) };
+    let delivery = async {
+        okapi_store::delivery::backlog(&state.pg)
+            .await
+            .ok()
+            .map(|b| {
+                json!({
+                    "pending_events":b.pending_events,"failed_events":b.failed_events,
+                    "ch_pending_events":b.ch_pending_events,"oldest_pending_at":b.oldest_pending_at
+                })
             })
-        });
-    let cooling_keys = sqlx::query_scalar!(
-        r#"SELECT COUNT(*)::bigint AS "c!" FROM channel_keys
+    };
+    let cooling_keys = async {
+        sqlx::query_scalar!(
+            r#"SELECT COUNT(*)::bigint AS "c!" FROM channel_keys
            WHERE status <> 1 AND cooldown_until > now()"#
-    )
-    .fetch_one(&state.pg)
-    .await
-    .unwrap_or(-1);
+        )
+        .fetch_one(&state.pg)
+        .await
+        .unwrap_or(-1)
+    };
+    let (pg_ok, redis_ok, ch_ok, outbox_pending, dlq_depth, delivery, cooling_keys) = tokio::join!(
+        bounded(pg_ok, false),
+        bounded(redis_ok, false),
+        ch_ok,
+        bounded(outbox_pending, -1),
+        bounded(dlq_depth, -1),
+        bounded(delivery, None),
+        bounded(cooling_keys, -1),
+    );
     Ok(json!({
         "postgres": pg_ok,
         "redis": redis_ok,
@@ -514,4 +540,14 @@ pub(super) async fn diagnose(state: &okapi_kernel::state::CoreState) -> Result<V
         "cooling_keys": cooling_keys,
         "pricebook_epoch": state.pricebook.epoch(),
     }))
+}
+
+/// 诊断探针的单项时限：比监控概览的探针（3 s）略短，整份诊断最坏也在几秒内返回。
+const DIAGNOSE_PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(2_500);
+
+/// 限时跑一个探针；超时返回 `fallback`（与探针自己失败时的取值一致）。
+async fn bounded<T>(probe: impl std::future::Future<Output = T>, fallback: T) -> T {
+    tokio::time::timeout(DIAGNOSE_PROBE_TIMEOUT, probe)
+        .await
+        .unwrap_or(fallback)
 }

@@ -62,6 +62,10 @@ pub struct LogQuery {
     /// 实现 O(1) 深度翻页；提供游标时忽略 `offset`。
     pub cursor_ts: Option<String>,
     pub cursor_id: Option<String>,
+    /// 统计条（`/admin/logs/stat`）接受服务端短缓存（30 s 新鲜 + 过期后秒回旧值并后台刷新）；
+    /// 带 `Cache-Control: no-cache`（页头「刷新」）时照旧回源。明细列表不看这个参数。
+    #[serde(default)]
+    pub cached: bool,
 }
 
 /// 解析游标时间戳（支持 RFC3339 与 ClickHouse 输出的 `YYYY-MM-DD HH:MM:SS.mmm`）。
@@ -750,17 +754,20 @@ pub async fn stat(
         "SELECT count() AS financial_records,countIf(log_type NOT IN (2,5,6)) AS unclassified_records,sum(amount_micro) AS amount,sum(discount_micro) AS saved FROM request_log_raw WHERE {}",
         filters.clause
     );
-    let (mut rows, financial) = tokio::try_join!(
-        ch.query_with_params(&sql, &params),
-        ch.query_with_params(&finance_sql, &params)
+    // 两条全窗口聚合走统计短缓存：统计条每 15 秒轮询一次，多开几个标签页就是成倍的全窗口扫描。
+    // 最近 60 秒的 RPM / TPM 下面单独现查，不进缓存。
+    let cached = super::stats_cache::prefer_cached(&headers, q.cached);
+    let (rows, financial) = tokio::try_join!(
+        super::stats_cache::query(&state, &sql, &params, cached),
+        super::stats_cache::query(&state, &finance_sql, &params, cached)
     )?;
     ensure_classified_summary(&financial)?;
-    if let (Some(row), Some(finance)) = (rows.first_mut(), financial.first()) {
+    let mut row = rows.first().cloned().unwrap_or(Value::Null);
+    if let (Some(object), Some(finance)) = (row.as_object_mut(), financial.first()) {
         for field in ["financial_records", "amount", "saved"] {
-            row[field] = finance[field].clone();
+            object.insert(field.to_owned(), finance[field].clone());
         }
     }
-    let row = rows.first().cloned().unwrap_or(Value::Null);
 
     let filtered = !filters.params.is_empty()
         || q.user_id.is_some()

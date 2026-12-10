@@ -215,11 +215,38 @@ pub fn host() -> Host {
     }
 }
 
-/// 隔一小段时间读两次，得出当前的 CPU 占用与网卡速率（实时面板用）。
+/// 隔一小段时间读两次，得出当前的 CPU 占用与网卡速率。
 pub async fn rates_now(window: Duration) -> Rates {
     let first = reading();
     tokio::time::sleep(window).await;
     Rates::between(&first, &reading())
+}
+
+/// 实时面板上一次读数最多能用多久：面板按几秒到半分钟轮询，超过一分钟就当作重新打开。
+const RECENT_MAX_AGE: Duration = Duration::from_mins(1);
+static LAST_PANEL_READING: std::sync::Mutex<Option<Reading>> = std::sync::Mutex::new(None);
+
+/// 实时面板用：和本进程上一次面板读数相减，间隔在 `min_window` 到一分钟之间就直接算，不再等待；
+/// 没有可用的上一次读数（首次打开、停了很久、两个标签页同时刷新）才现场隔 `min_window` 补读一次。
+/// 面板轮询时得到的是两次刷新之间的平均占用，比 0.5 秒的瞬时值更稳，接口也不再每次固定多等半秒。
+pub async fn rates_recent(min_window: Duration) -> Rates {
+    let now = reading();
+    let previous = LAST_PANEL_READING
+        .lock()
+        .ok()
+        .and_then(|mut last| last.replace(now));
+    if let Some(previous) = previous {
+        let age = now.at.saturating_duration_since(previous.at);
+        if age >= min_window && age <= RECENT_MAX_AGE {
+            return Rates::between(&previous, &now);
+        }
+    }
+    tokio::time::sleep(min_window).await;
+    let later = reading();
+    if let Ok(mut last) = LAST_PANEL_READING.lock() {
+        *last = Some(later);
+    }
+    Rates::between(&now, &later)
 }
 
 #[must_use]
@@ -237,6 +264,24 @@ mod tests {
     use super::*;
 
     const STAT: &str = "cpu  100 0 50 800 50 0 0 0 0 0\ncpu0 50 0 25 400 25 0 0 0 0 0\ncpu1 50 0 25 400 25 0 0 0 0 0\nintr 1\n";
+
+    #[tokio::test]
+    async fn panel_rates_reuse_the_previous_reading_instead_of_sleeping() {
+        let window = Duration::from_millis(200);
+        // 第一次没有上一次读数：现场等一个窗口
+        let first = Instant::now();
+        rates_recent(window).await;
+        assert!(first.elapsed() >= window, "首次要现场补采");
+        tokio::time::sleep(window).await;
+        // 距上一次读数已过一个窗口：直接相减，不再等待
+        let second = Instant::now();
+        rates_recent(window).await;
+        assert!(
+            second.elapsed() < window / 2,
+            "间隔够长时应复用上一次读数，实际耗时 {:?}",
+            second.elapsed()
+        );
+    }
 
     #[test]
     fn cpu_counts_iowait_as_idle_and_counts_cores() {

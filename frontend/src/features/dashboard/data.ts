@@ -1,7 +1,7 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { cubeParams } from '@/lib/cube'
 import type { InventoryResp, TrendResp } from '@/lib/cube'
-import { apiFetch } from '@/lib/api'
+import { apiFetch, PREFER_CACHED } from '@/lib/api'
 import { qk } from '@/lib/query-keys'
 import type { RankingMetric } from './types'
 import type { OverviewResp } from './types'
@@ -51,7 +51,7 @@ export function dashboardCachedFetch<T>(path: string) {
   const fresh = freshQueries > 0
   return apiFetch<T>(path, {
     fresh,
-    headers: fresh ? undefined : { 'X-Okapi-Prefer-Cached': '1' },
+    headers: fresh ? undefined : PREFER_CACHED,
   })
 }
 

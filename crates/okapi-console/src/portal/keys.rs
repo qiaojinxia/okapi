@@ -48,7 +48,7 @@ pub async fn keys(
                     .map_err(|err| tracing::warn!(error = %err, "key Token trends unavailable"))
                     .ok()
             },
-            key_aggregate_usage(state.ch.as_ref(), &key_ids),
+            key_aggregate_usage(&state, &key_ids, crate::stats_cache::allowed(&headers)),
         )
     })
     .await;
@@ -99,10 +99,13 @@ pub async fn keys(
 }
 
 /// CH unavailable preserves the existing PG-only key listing behavior.
-async fn key_aggregate_usage(ch: Option<&okapi_store::ChClient>, ids: &[i64]) -> Vec<Value> {
-    let Some(ch) = ch.filter(|_| !ids.is_empty()) else {
+///
+/// 累计口径要扫这些密钥的全部历史，而密钥页每 30 秒轮询一次：默认走统计短缓存
+/// （30 s 新鲜，过期后秒回旧值并后台刷新），带 `Cache-Control: no-cache` 时回源。
+async fn key_aggregate_usage(state: &CoreState, ids: &[i64], cached: bool) -> Vec<Value> {
+    if state.ch.is_none() || ids.is_empty() {
         return Vec::new();
-    };
+    }
     let ids = ids
         .iter()
         .map(ToString::to_string)
@@ -113,11 +116,11 @@ async fn key_aggregate_usage(ch: Option<&okapi_store::ChClient>, ids: &[i64]) ->
     let sql = format!(
         "SELECT api_key_id, sumMerge(amount) AS amount_micro, countMerge(requests) AS requests FROM mv_calendar_minute WHERE api_key_id IN ({ids}) GROUP BY api_key_id"
     );
-    match ch.query_json_each_row(&sql).await {
-        Ok(rows) => rows,
+    match crate::stats_cache::query(state, &sql, &[], cached).await {
+        Ok(rows) => rows.as_ref().clone(),
         Err(err) => {
             // 读不到就先按 0 显示（列表本身照常），但要留痕：此前错误被整个吞掉，花费恒为 0 也看不出原因
-            tracing::warn!(error = %err, "密钥用量读 ClickHouse 失败，花费与请求数暂按 0 显示");
+            tracing::warn!(error = ?err, "密钥用量读 ClickHouse 失败，花费与请求数暂按 0 显示");
             Vec::new()
         }
     }

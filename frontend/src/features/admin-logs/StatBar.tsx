@@ -6,13 +6,19 @@ import { Badge } from '@/components/ui/badge'
 import { Card } from '@/components/ui/card'
 import { InlineStat } from '@/components/ui/stat'
 import { DEFAULT_PAGE_SIZE } from '@/hooks/use-pagination'
-import { apiFetch } from '@/lib/api'
+import { apiFetch, PREFER_CACHED } from '@/lib/api'
 import { formatBp, formatCount, formatMoneyAggregate } from '@/lib/money'
 import { qk } from '@/lib/query-keys'
 import { ExtraMetrics } from '@/features/logs/LogSummary'
 import type { StatResp } from './types'
 import { toParams } from './search'
 import type { Draft } from './search'
+
+/// 页头「刷新」：下一次统计请求带 no-cache 回源；平时 15 秒的轮询走服务端短缓存（`X-Okapi-Prefer-Cached`）。
+let freshNext = false
+export function refreshStatNext() {
+  freshNext = true
+}
 
 /// 统计条：消耗 / 请求 / 错误率 / 缓存命中 / RPM / TPM 一行速览
 /// （new-api 日志页 Stat 语义；RPM/TPM 数据源由后端按"是否带过滤"切换）。
@@ -24,7 +30,11 @@ export function StatBar({ applied }: { applied: Draft }) {
   const params = toParams(applied, 0, DEFAULT_PAGE_SIZE)
   const q = useQuery({
     queryKey: qk.adminLogStat(params),
-    queryFn: () => apiFetch<StatResp>(`/admin/logs/stat?${params}`),
+    queryFn: () => {
+      const fresh = freshNext
+      freshNext = false
+      return apiFetch<StatResp>(`/admin/logs/stat?${params}`, fresh ? { fresh } : { headers: PREFER_CACHED })
+    },
     refetchInterval: 15_000,
     retry: false,
     placeholderData: keepPreviousData,

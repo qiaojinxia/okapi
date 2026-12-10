@@ -72,6 +72,10 @@ interface ErrorEnvelope {
   error?: { code?: string; param?: string; type?: string; message?: string }
 }
 
+/// 统计类 GET 声明接受服务端短缓存（30 s 新鲜 + 过期后秒回旧值并后台刷新），URL 契约不变；
+/// 手动刷新改传 `fresh`（`Cache-Control: no-cache`）回源。
+export const PREFER_CACHED: Readonly<Record<string, string>> = { 'X-Okapi-Prefer-Cached': '1' }
+
 export async function apiFetch<T>(
   path: string,
   init?: {

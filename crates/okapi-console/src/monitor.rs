@@ -25,7 +25,8 @@ fn probes(state: &CoreState) -> Probes {
     }
 }
 
-/// GET /admin/monitor/overview：本进程所在机器的压力 + 各中间件占用（现查，约 0.5 秒）。
+/// GET /admin/monitor/overview：本进程所在机器的压力 + 各中间件占用（现查；CPU / 网卡速率取与上一次
+/// 面板刷新之间的平均值，首次打开时现场补采 0.5 秒）。
 pub async fn overview(
     State(state): State<CoreState>,
     headers: HeaderMap,
@@ -33,7 +34,7 @@ pub async fn overview(
     super::admin::guard(&state, &headers, permissions::SETTINGS_READ).await?;
     let probes = probes(&state);
     let (rates, middleware) = tokio::join!(
-        host::rates_now(Duration::from_millis(500)),
+        host::rates_recent(Duration::from_millis(500)),
         probes.snapshot()
     );
     let mut body = json!({
