@@ -105,6 +105,8 @@ def extract(source, surface, filename):
             raise ValueError(f'Unsupported router composition in {filename}: {items[i + 1].text}')
         if token.text != '.' or i + 1 >= len(items) or items[i + 1].text != 'route':
             continue
+        if i + 2 < len(items) and items[i + 2].text in ('.', ')', ']', '}', ',', ';', '=', '|', '&', '<', '>', '?'):
+            continue  # a field named `route` (e.g. `req.route.clone()`), not a call
         if i + 2 >= len(items) or items[i + 2].text != '(':
             raise ValueError(f'Unsupported route call in {filename}')
         end = close_at(items, i + 2)

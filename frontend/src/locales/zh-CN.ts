@@ -1656,6 +1656,8 @@ export default {
     group_not_published: '分组 {{param}} 还没发布：新建的分组要到「模型定价」发布一次定价才能使用。',
     key_quota_exceeded: '这把密钥的剩余额度不足（包含在途请求预占），请调整额度或换用其他密钥。',
     key_limits_session_required: '修改受限密钥的访问权限需登录所属账号，请使用邮箱密码登录后再操作。',
+    key_limit_tighten_only: '这项上限（{{param}}）由管理员设定，只能调低，不能调高或取消。',
+    channel_last_key: '这是渠道里最后一个 key，不能删除；不再使用这个渠道请直接停用或删除渠道。',
     registration_closed: '本站暂不开放注册',
     registration_policy_invalid: '注册策略配置无效，请联系管理员',
     invite_required: '本站为邀请制，需要有效的邀请码',

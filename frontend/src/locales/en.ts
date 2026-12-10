@@ -1655,6 +1655,8 @@ export default {
     profile_username_taken: "This username is already in use. Choose another.",
     key_quota_exceeded: 'This key has insufficient remaining budget, including in-flight reservations. Adjust its limit or use another key.',
     key_limits_session_required: 'Changing restricted key permissions requires an account session. Sign in to the owning account with email and password.',
+    key_limit_tighten_only: 'This limit ({{param}}) was set by an administrator. You can lower it, but not raise or remove it.',
+    channel_last_key: 'This is the last key on the channel and cannot be deleted. Disable or delete the channel instead.',
     ip_not_allowed: "Source IP {{param}} is not on this key's allowlist",
     reconcile_unstable: 'That account is mid-settlement and its numbers are still moving — retry the repair in a few seconds',
     group_in_use: 'Group is still referenced by users / keys / channels / plans — unbind first',

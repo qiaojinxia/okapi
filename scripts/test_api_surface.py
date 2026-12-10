@@ -51,6 +51,12 @@ class ApiSurfaceTest(unittest.TestCase):
             with self.subTest(source=source), self.assertRaises((ValueError, IndexError)):
                 self.extract(source)
 
+    def test_a_field_named_route_is_not_a_route_call(self):
+        source = '''let key = (req.role.clone(), req.route.clone());
+        rows.sort_by(|a, b| a.route.cmp(&b.route));
+        let r = Stat { route: x.route, other: 1 };'''
+        self.assertEqual(self.extract(source, role='kernel'), [])
+
 
 if __name__ == '__main__':
     unittest.main()
