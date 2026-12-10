@@ -187,7 +187,7 @@ async fn insufficient_balance_and_tpm_reject_before_upstream() {
         .execute(&env.state.pg)
         .await
         .unwrap();
-    // 直接改库绕过了控制台：照控制台写路径的做法失效选路缓存（模型缓存后面还有模型目录快照）
+    // 直接改库绕过了控制台：照控制台写路径的做法失效选路快照（模型目录里有 max_output）
     env.state.invalidate_routing_caches_local();
     let reply = env.request(false).json(&env.body(1)).send().await.unwrap();
     assert_eq!(reply.status(), 429);

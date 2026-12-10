@@ -8,7 +8,7 @@
 //! 首字后）或 json（非流式）→ settle（结算）；另有 count（count_tokens）与 limits（上限）。
 //! 子模块的条目都从这里原路径再导出，媒体端点、WebSocket 与控制面的引用不变。
 
-use super::candidates::{cached_candidates, resolve_model_cached};
+use super::candidates::{model_candidates, resolve_model};
 use super::estimate::estimate_prompt_tokens;
 use super::state::AppState;
 use super::upstream_failure::{failure_kind_of, non_json_failure, non_json_kind, retriable};

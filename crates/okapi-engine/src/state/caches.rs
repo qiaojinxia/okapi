@@ -7,7 +7,7 @@ use std::sync::Arc;
 pub const ROUTING_INVALIDATE_SUBJECT: &str = "routing.invalidate";
 
 /// `routing.invalidate` 广播的作用域：按变更域定向失效，避免改一条无关设置（如公告、存档策略）
-/// 或单次毛利熔断把全集群所有网关的 `cand_cache` / `model_cache` / `settings_cache` 一锅端。
+/// 或单次毛利熔断让全集群所有网关重载路由快照、清空 `settings_cache`。
 ///
 /// 线协议兼容旧副本：旧版本发 `"1"` 或空串一律解析为 [`Self::All`]。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -373,12 +373,9 @@ impl AppState {
         okapi_kernel::metrics::global().record_routing_invalidation(false);
         match scope {
             CacheInvalidation::All => {
-                self.routing.model_cache.invalidate_all();
                 self.routing.model_catalog.mark_dirty();
                 self.routing.active_models_cache.invalidate_all();
-                // 先标脏再清候选缓存：反过来的话，夹在中间的请求会拿没标脏的旧快照把候选缓存又填回去、再管 5 秒
                 self.routing.routing_snapshot.mark_dirty();
-                self.routing.cand_cache.invalidate_all();
                 self.routing.channel_cost_cache.invalidate_all();
                 self.routing.channel_control_cache.invalidate_all();
                 self.routing.channel_local_usage_cache.invalidate_all();
@@ -391,23 +388,19 @@ impl AppState {
             }
             CacheInvalidation::Channels => {
                 self.routing.routing_snapshot.mark_dirty();
-                self.routing.cand_cache.invalidate_all();
                 self.routing.channel_cost_cache.invalidate_all();
                 self.routing.channel_control_cache.invalidate_all();
                 self.routing.channel_local_usage_cache.invalidate_all();
                 self.console_caches.public_catalog.invalidate_all();
             }
             CacheInvalidation::Models => {
-                self.routing.model_cache.invalidate_all();
                 self.routing.model_catalog.mark_dirty();
                 self.routing.active_models_cache.invalidate_all();
                 self.routing.routing_snapshot.mark_dirty();
-                self.routing.cand_cache.invalidate_all();
                 self.console_caches.public_catalog.invalidate_all();
             }
             CacheInvalidation::Pools => {
                 self.routing.routing_snapshot.mark_dirty();
-                self.routing.cand_cache.invalidate_all();
                 self.routing.pool_policies.invalidate_all();
                 self.console_caches.public_catalog.invalidate_all();
             }
@@ -467,18 +460,8 @@ mod tests {
     async fn seed_all_caches(state: &AppState) {
         state
             .routing
-            .model_cache
-            .insert("gpt-5".into(), Arc::new(None))
-            .await;
-        state
-            .routing
             .active_models_cache
             .insert(0, Arc::new(Vec::new()))
-            .await;
-        state
-            .routing
-            .cand_cache
-            .insert("gpt-5|default".into(), Arc::new(Vec::new()))
             .await;
         state.routing.channel_cost_cache.insert(1, 1000).await;
         state
@@ -510,25 +493,42 @@ mod tests {
                 Arc::new(okapi_store::pool_policy::StoredPoolPolicy::fallback_default("default")),
             )
             .await;
-        state
-            .settings_cache
-            .insert("site_notices".into(), Arc::new(None))
-            .await;
-        state
-            .settings_cache
-            .insert("request_policy".into(), Arc::new(None))
-            .await;
-        state
-            .settings_cache
-            .insert("content_filter".into(), Arc::new(None))
-            .await;
+        for key in ["site_notices", "request_policy", "content_filter"] {
+            state
+                .settings_cache
+                .insert(key.into(), Arc::new(None))
+                .await;
+        }
     }
 
-    // rustfmt 展开后过了 100 行（原先靠写得紧凑压在上限内）；拆分留到改这里的时候做
-    #[allow(clippy::too_many_lines)]
+    /// 失效一次后两份快照（路由拓扑、模型目录）的版本号各涨了没有。
+    async fn bumped(state: &AppState, scope: CacheInvalidation) -> (bool, bool) {
+        let routing = state.routing.routing_snapshot.generation();
+        let catalog = state.routing.model_catalog.generation();
+        state.invalidate_cache_local(&scope).await;
+        (
+            state.routing.routing_snapshot.generation() > routing,
+            state.routing.model_catalog.generation() > catalog,
+        )
+    }
+
     #[tokio::test]
     async fn scoped_cache_invalidation_preserves_unrelated_caches() {
         let state = test_app_state();
+        let setting = |key: &str| CacheInvalidation::Setting(key.to_owned());
+
+        // 哪些作用域让哪份快照重载：(路由拓扑, 模型目录)
+        for (scope, expected) in [
+            (CacheInvalidation::Margin, (false, false)),
+            (setting("site_notices"), (false, false)),
+            (setting("request_policy"), (false, false)),
+            (CacheInvalidation::Channels, (true, false)),
+            (CacheInvalidation::Pools, (true, false)),
+            (CacheInvalidation::Models, (true, true)),
+            (CacheInvalidation::All, (true, true)),
+        ] {
+            assert_eq!(bumped(&state, scope.clone()).await, expected, "{scope:?}");
+        }
 
         // 1. Margin scope only clears margin_cache
         seed_all_caches(&state).await;
@@ -536,127 +536,60 @@ mod tests {
             .invalidate_cache_local(&CacheInvalidation::Margin)
             .await;
         assert!(state.routing.margin_cache.get(&0).await.is_none());
-        assert!(
-            state
-                .routing
-                .cand_cache
-                .get("gpt-5|default")
-                .await
-                .is_some()
-        );
-        assert!(state.routing.model_cache.get("gpt-5").await.is_some());
         assert!(state.settings_cache.get("site_notices").await.is_some());
 
         // 2. Setting("site_notices") only clears that single settings key
         seed_all_caches(&state).await;
-        state
-            .invalidate_cache_local(&CacheInvalidation::Setting("site_notices".to_owned()))
-            .await;
+        state.invalidate_cache_local(&setting("site_notices")).await;
         assert!(state.settings_cache.get("site_notices").await.is_none());
         assert!(state.settings_cache.get("request_policy").await.is_some());
         assert!(state.routing.request_policy.get(&0).await.is_some());
-        assert!(
-            state
-                .routing
-                .cand_cache
-                .get("gpt-5|default")
-                .await
-                .is_some()
-        );
 
         // 3. Setting("request_policy") clears that key + request_policy cache only
         seed_all_caches(&state).await;
         state
-            .invalidate_cache_local(&CacheInvalidation::Setting("request_policy".to_owned()))
+            .invalidate_cache_local(&setting("request_policy"))
             .await;
         assert!(state.settings_cache.get("request_policy").await.is_none());
         assert!(state.routing.request_policy.get(&0).await.is_none());
         assert!(state.routing.content_filter.get(&0).await.is_some());
         assert!(state.settings_cache.get("site_notices").await.is_some());
-        assert!(
-            state
-                .routing
-                .cand_cache
-                .get("gpt-5|default")
-                .await
-                .is_some()
-        );
 
         // 3b. Setting("content_filter") clears that key + content_filter cache only
         seed_all_caches(&state).await;
         state
-            .invalidate_cache_local(&CacheInvalidation::Setting("content_filter".to_owned()))
+            .invalidate_cache_local(&setting("content_filter"))
             .await;
         assert!(state.settings_cache.get("content_filter").await.is_none());
         assert!(state.routing.content_filter.get(&0).await.is_none());
         assert!(state.routing.request_policy.get(&0).await.is_some());
         assert!(state.settings_cache.get("site_notices").await.is_some());
-        assert!(
-            state
-                .routing
-                .cand_cache
-                .get("gpt-5|default")
-                .await
-                .is_some()
-        );
 
-        // 4. Channels scope preserves model_cache / model_catalog / pool_policies / settings_cache
+        // 4. Channels scope clears channel_cost, preserves active models / pool_policies / settings
         seed_all_caches(&state).await;
-        state.routing.model_catalog.store(Arc::new(
-            okapi_store::routing_snapshot::ModelCatalogSnapshot::from_parts(Vec::new(), Vec::new()),
-        ));
         state
             .invalidate_cache_local(&CacheInvalidation::Channels)
             .await;
-        assert!(
-            state
-                .routing
-                .cand_cache
-                .get("gpt-5|default")
-                .await
-                .is_none()
-        );
         assert!(state.routing.channel_cost_cache.get(&1).await.is_none());
-        assert!(state.routing.model_cache.get("gpt-5").await.is_some());
-        assert!(!state.routing.model_catalog.is_dirty());
         assert!(state.routing.active_models_cache.get(&0).await.is_some());
         assert!(state.routing.pool_policies.get("default").await.is_some());
         assert!(state.settings_cache.get("site_notices").await.is_some());
 
-        // 5. Models scope clears model_cache + model_catalog + active_models_cache + cand_cache, preserves channel_cost + pool_policies
+        // 5. Models scope clears active models, preserves channel_cost + pool_policies
         seed_all_caches(&state).await;
         state
             .invalidate_cache_local(&CacheInvalidation::Models)
             .await;
-        assert!(state.routing.model_cache.get("gpt-5").await.is_none());
-        assert!(state.routing.model_catalog.is_dirty());
         assert!(state.routing.active_models_cache.get(&0).await.is_none());
-        assert!(
-            state
-                .routing
-                .cand_cache
-                .get("gpt-5|default")
-                .await
-                .is_none()
-        );
         assert!(state.routing.channel_cost_cache.get(&1).await.is_some());
         assert!(state.routing.pool_policies.get("default").await.is_some());
 
-        // 6. Pools scope clears cand_cache + pool_policies, preserves model_cache + active_models_cache + channel_cost
+        // 6. Pools scope clears pool_policies, preserves active models + channel_cost
         seed_all_caches(&state).await;
         state
             .invalidate_cache_local(&CacheInvalidation::Pools)
             .await;
-        assert!(
-            state
-                .routing
-                .cand_cache
-                .get("gpt-5|default")
-                .await
-                .is_none()
-        );
         assert!(state.routing.pool_policies.get("default").await.is_none());
-        assert!(state.routing.model_cache.get("gpt-5").await.is_some());
         assert!(state.routing.active_models_cache.get(&0).await.is_some());
         assert!(state.routing.channel_cost_cache.get(&1).await.is_some());
     }

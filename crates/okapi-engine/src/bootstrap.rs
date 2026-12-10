@@ -106,17 +106,7 @@ pub async fn build_state_with_resources(
 
 fn build_routing_caches() -> state::RoutingCaches {
     state::RoutingCaches {
-        model_cache: moka::future::Cache::builder()
-            .time_to_live(Duration::from_mins(1))
-            .max_capacity(100_000)
-            .build(),
         model_catalog: Arc::default(),
-        // 只为同一模型的突发请求省掉候选克隆：快照本身在内存里、有自己的 TTL，这层再叠 5 秒会让 PG 里的
-        // key 状态变化（冷却恢复、限额）晚到两倍时间才生效
-        cand_cache: moka::future::Cache::builder()
-            .time_to_live(Duration::from_secs(1))
-            .max_capacity(100_000)
-            .build(),
         routing_snapshot: Arc::default(),
         channel_cost_cache: moka::future::Cache::builder()
             .max_capacity(4096)

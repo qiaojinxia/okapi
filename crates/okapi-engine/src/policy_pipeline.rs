@@ -3,7 +3,7 @@
 //! 统一承接「策略求值 → 灰度一致性分桶 → 成员级模型过滤与池护栏硬过滤 →
 //! `(pool_rank, role_tier, priority)` 分层 → 层内选路 → Dry-Run 决策追踪」。
 
-use crate::candidates::{cached_candidates, queue_with_options};
+use crate::candidates::{model_candidates, queue_with_options};
 use crate::scheduler::{CandidateQueue, CandidateSet as _, LayerOptions, Strategy, role_rank};
 use crate::state::AppState;
 use okapi_domain::pool_policy::{
@@ -355,7 +355,7 @@ pub async fn simulate(
         .iter()
         .map(String::as_str)
         .collect();
-    let raw = cached_candidates(state, features.model, &chain, true).await?;
+    let raw = model_candidates(state, features.model, &chain, true).await?;
     let canary_active = canary_selected(features.session_key, effective_policy.canary_percent);
     let mut rejected_candidates = Vec::new();
     let filtered = filter_raw(

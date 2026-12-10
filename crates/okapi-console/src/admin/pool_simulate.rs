@@ -48,11 +48,9 @@ pub async fn simulate_pool_policy(
         })?;
 
     // 与真实请求同一套模型别名归一；未入模型的名字允许原样试跑，便于上线前预检。
-    let canonical = okapi_engine::candidates::resolve_model_cached(&state, requested)
+    let canonical = okapi_engine::candidates::resolve_model(&state, requested)
         .await?
-        .as_ref()
-        .as_ref()
-        .map_or_else(|| requested.to_owned(), |m| m.canonical.clone());
+        .map_or_else(|| requested.to_owned(), |m| m.canonical);
 
     let features = RequestFeatures {
         model: &canonical,

@@ -238,7 +238,7 @@ pub async fn models(State(state): State<AppState>, headers: HeaderMap) -> Respon
                 continue;
             }
             let rows =
-                crate::candidates::cached_candidates(&state, name, &pool_chain, false).await?;
+                crate::candidates::model_candidates(&state, name, &pool_chain, false).await?;
             let providers: std::collections::BTreeSet<_> = rows
                 .iter()
                 .filter(|c| super::binding::eligible(c, None))

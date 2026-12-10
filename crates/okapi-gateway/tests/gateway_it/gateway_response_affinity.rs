@@ -391,7 +391,7 @@ async fn continuation_revalidates_live_key_channel_pool_and_credential() {
     let previous = env.first(false).await;
     let before = env.balance().await;
     let pg = &env.state.pg;
-    // 不清进程候选缓存：续聊必须直接验证现状。
+    // 不清选路快照：续聊必须自己重载、验证现状。
     let mutations = [
         (
             "UPDATE channel_keys SET status=5 WHERE id=$1",

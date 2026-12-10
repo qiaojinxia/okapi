@@ -1,5 +1,5 @@
-//! 模型解析与候选渠道（各入口共用）：60 秒的模型缓存、5 秒的候选缓存、按池的选路策略排 failover 序，
-//! 以及媒体端点按注册表选渠道。
+//! 模型解析与候选渠道（各入口共用）：直接读模型目录与路由拓扑两份快照（`routing_snapshot`，
+//! 前面不再叠进程缓存），按池的选路策略排 failover 序，以及媒体端点按注册表选渠道。
 //!
 //! 媒体端点只选注册表里声明了这一面的 provider（`registry::MediaSurface`），渠道还能用
 //! `capabilities.<面> = false` 单独关掉。此前 embeddings / audio / images / videos / realtime 各写一份
@@ -15,85 +15,40 @@ use okapi_providers::registry::{self, MediaSurface};
 use okapi_store::{AuthedKey, ChannelCandidate};
 use std::sync::Arc;
 
-/// 模型解析（60s 进程缓存；miss 走无锁 `ArcSwap<ModelCatalogSnapshot>` 内存目录，
-/// 失效瞬间百级并发模型穿透自动折叠为 **1 次目录快照加载**）。
-pub async fn resolve_model_cached(
+/// 模型解析：查模型目录快照（精确名 → 精确别名 → 通配别名）。查不到且目录不是刚加载的，先重载确认。
+pub async fn resolve_model(
     state: &AppState,
     requested: &str,
-) -> Result<Arc<Option<okapi_store::channels::ResolvedModel>>, AppError> {
-    if let Some(hit) = state.routing.model_cache.get(requested).await {
-        return Ok(hit);
-    }
-    Box::pin(
-        state
-            .routing
-            .model_cache
-            .try_get_with(requested.to_owned(), async {
-                state
-                    .routing
-                    .model_catalog
-                    .resolve(&state.pg, requested)
-                    .await
-                    .map(Arc::new)
-                    .map_err(AppError::from)
-            }),
-    )
-    .await
-    .map_err(|err| (*err).clone())
+) -> Result<Option<okapi_store::channels::ResolvedModel>, AppError> {
+    state
+        .routing
+        .model_catalog
+        .resolve(&state.pg, requested)
+        .await
+        .map_err(AppError::from)
 }
 
-/// 模型在池链上的候选渠道：
-/// - 优先命中 `cand_cache`（零拷贝 `Arc::clone`，< 1 µs）；
-/// - 未命中或显式 `fresh` 时经 `ArcSwap<RoutingSnapshot>` 内存倒排快照 O(1) 查表：
-///   过了 TTL 六成后台单飞刷新、到了 TTL 同步重载，失效后 500+ 模型并发穿透自动折叠为 **1 次全量拓扑查询**。
-pub async fn cached_candidates(
+/// 模型在池链上的候选渠道，查路由拓扑快照（冷却期按此刻实时过滤）；`fresh` 时先全量重载一次
+/// （Codex WebSocket 每一轮要最新拓扑）。每次返回一份新拷贝，调用方可以随意排序、筛选。
+pub async fn model_candidates(
     state: &AppState,
     model: &str,
     pool_chain: &[&str],
     fresh: bool,
 ) -> Result<Arc<Vec<ChannelCandidate>>, AppError> {
-    let cache_key = format!("{model}|{}", pool_chain.join(">"));
-    if !fresh && let Some(hit) = state.routing.cand_cache.get(&cache_key).await {
-        return Ok(hit);
-    }
-    if fresh {
-        let rows = Arc::new(
-            state
-                .routing
-                .routing_snapshot
-                .candidates(
-                    &state.pg,
-                    state.master_key.as_deref(),
-                    model,
-                    pool_chain,
-                    true,
-                )
-                .await?,
-        );
-        state
-            .routing
-            .cand_cache
-            .insert(cache_key, Arc::clone(&rows))
-            .await;
-        return Ok(rows);
-    }
-    Box::pin(state.routing.cand_cache.try_get_with(cache_key, async {
-        state
-            .routing
-            .routing_snapshot
-            .candidates(
-                &state.pg,
-                state.master_key.as_deref(),
-                model,
-                pool_chain,
-                false,
-            )
-            .await
-            .map(Arc::new)
-            .map_err(AppError::from)
-    }))
-    .await
-    .map_err(|err| (*err).clone())
+    state
+        .routing
+        .routing_snapshot
+        .candidates(
+            &state.pg,
+            state.master_key.as_deref(),
+            model,
+            pool_chain,
+            fresh,
+        )
+        .await
+        .map(Arc::new)
+        .map_err(AppError::from)
 }
 
 /// 按池的选路策略排出 failover 序（只在同一优先级层内排）：时延 / 用量 / 在途数从 Redis 读，
@@ -166,7 +121,7 @@ async fn media_inner(
     let effective = stored.resolve(&features);
     let strategy = Strategy::parse(Some(&effective.strategy));
     let chain: Vec<&str> = effective.pool_chain.iter().map(String::as_str).collect();
-    let raw = cached_candidates(state, model, &chain, false).await?;
+    let raw = model_candidates(state, model, &chain, false).await?;
     let (mut candidates, _) =
         policy_pipeline::build_queue(state, raw, model, &effective, None).await;
     candidates.retain(|c| serves(c, surface));

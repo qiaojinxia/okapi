@@ -170,8 +170,7 @@ async fn prepare(
     origin: super::admission::Origin,
     detected_client: &str,
 ) -> Result<Prep, AppError> {
-    let meta = super::candidates::resolve_model_cached(state, requested_model).await?;
-    let Some(meta) = meta.as_ref() else {
+    let Some(meta) = super::candidates::resolve_model(state, requested_model).await? else {
         return Err(AppError::new(StatusCode::NOT_FOUND, codes::MODEL_NOT_FOUND));
     };
     let canonical = meta.canonical.clone();

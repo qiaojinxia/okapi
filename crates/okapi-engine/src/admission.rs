@@ -185,8 +185,7 @@ pub async fn resolve_allowed_model(
     key: &AuthedKey,
     requested_model: &str,
 ) -> Result<okapi_store::channels::ResolvedModel, AppError> {
-    let meta = super::candidates::resolve_model_cached(state, requested_model).await?;
-    let Some(meta) = meta.as_ref() else {
+    let Some(meta) = super::candidates::resolve_model(state, requested_model).await? else {
         return Err(AppError::new(StatusCode::NOT_FOUND, codes::MODEL_NOT_FOUND));
     };
     if !key.allows_model(&meta.canonical) {

@@ -632,16 +632,6 @@ mod tests {
             .insert(0, Arc::new(["default|1".to_owned()].into()))
             .await;
         state
-            .routing
-            .cand_cache
-            .insert("gpt-5|default".into(), Arc::new(Vec::new()))
-            .await;
-        state
-            .routing
-            .model_cache
-            .insert("gpt-5".into(), Arc::new(None))
-            .await;
-        state
             .settings_cache
             .insert("site_notices".into(), Arc::new(None))
             .await;
@@ -657,33 +647,26 @@ mod tests {
                 Arc::new(okapi_kernel::policies::RequestPolicy::default()),
             )
             .await;
+        let generations = |state: &AppState| {
+            (
+                state.routing.routing_snapshot.generation(),
+                state.routing.model_catalog.generation(),
+            )
+        };
+        let before = generations(&state);
 
         apply_revision_topics(&state, &["margin".into(), "setting:request_policy".into()]).await;
 
         assert!(state.routing.margin_cache.get(&0).await.is_none());
         assert!(state.settings_cache.get("request_policy").await.is_none());
         assert!(state.routing.request_policy.get(&0).await.is_none());
-        assert!(
-            state
-                .routing
-                .cand_cache
-                .get("gpt-5|default")
-                .await
-                .is_some()
-        );
-        assert!(state.routing.model_cache.get("gpt-5").await.is_some());
+        assert_eq!(generations(&state), before, "两份快照都不重载");
         assert!(state.settings_cache.get("site_notices").await.is_some());
 
         apply_revision_topics(&state, &["channels".into()]).await;
-        assert!(
-            state
-                .routing
-                .cand_cache
-                .get("gpt-5|default")
-                .await
-                .is_none()
-        );
-        assert!(state.routing.model_cache.get("gpt-5").await.is_some());
+        let (routing, catalog) = generations(&state);
+        assert!(routing > before.0, "渠道变更让路由快照重载");
+        assert_eq!(catalog, before.1, "模型目录不动");
         assert!(state.settings_cache.get("site_notices").await.is_some());
     }
 }

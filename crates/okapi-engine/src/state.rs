@@ -18,7 +18,6 @@ use okapi_kernel::state::CoreState;
 use okapi_providers::{
     AnthropicUpstream, AzureUpstream, BedrockUpstream, OpenAiUpstream, PassUpstream, VertexUpstream,
 };
-use okapi_store::channels::{ChannelCandidate, ResolvedModel};
 use std::sync::Arc;
 
 /// gateway 共享状态：热路径只碰 Redis 与上游（IMPLEMENTATION §2.1）。
@@ -82,16 +81,13 @@ pub struct Upstreams {
     pub refresh_gate: Arc<super::oauth_cred::RefreshGate>,
 }
 
-/// 选路用的进程内短缓存（渠道 / 模型 / 别名 / 分组绑定变更后由 `invalidate_routing_caches` 一并失效）。
+/// 选路用的快照与进程内短缓存（渠道 / 模型 / 别名 / 分组绑定变更后由 `invalidate_routing_caches` 一并失效）。
+/// 模型解析与候选渠道直接读两份快照，前面不叠缓存。
 #[derive(Clone)]
 pub struct RoutingCaches {
-    /// 模型解析缓存（canonical + max_output，60s）。
-    pub model_cache: Cache<String, Arc<Option<ResolvedModel>>>,
-    /// 全量活跃模型目录与别名无锁原子快照（Wave 2）：消除模型失效瞬间的多键 PG 击穿。
+    /// 全量活跃模型目录与别名无锁原子快照（Wave 2）：模型解析直接查它。
     pub model_catalog: Arc<super::routing_snapshot::ModelCatalogHandle>,
-    /// 渠道候选缓存（model|groups → 候选行，5s；渠道状态分钟级变化可容忍）。
-    pub cand_cache: Cache<String, Arc<Vec<ChannelCandidate>>>,
-    /// 全量活跃路由拓扑无锁原子快照（Phase 4）：消除失效瞬间的多模型 PG 击穿风暴。
+    /// 全量活跃路由拓扑无锁原子快照（Phase 4）：候选渠道直接查它。
     pub routing_snapshot: Arc<super::routing_snapshot::RoutingSnapshotHandle>,
     /// 渠道相对成本系数缓存（channel_id → 千分比，60s；结算路径折算上游成本用）。
     pub channel_cost_cache: Cache<i64, i64>,
@@ -286,9 +282,7 @@ pub(crate) mod tests {
                 refresh_gate: Arc::default(),
             },
             routing: RoutingCaches {
-                model_cache: Cache::builder().max_capacity(16).build(),
                 model_catalog: Arc::default(),
-                cand_cache: Cache::builder().max_capacity(16).build(),
                 routing_snapshot: Arc::default(),
                 channel_cost_cache: Cache::builder().max_capacity(16).build(),
                 channel_control_cache: Cache::builder().max_capacity(16).build(),
@@ -342,18 +336,17 @@ pub(crate) mod tests {
         assert!(Arc::ptr_eq(&bg.flow.settle_gate, &sibling.flow.settle_gate));
 
         gw.routing
-            .model_cache
-            .insert("gpt-5".into(), Arc::new(None))
-            .await;
-        gw.routing
             .margin_cache
             .insert(0, Arc::new(["default|1".to_owned()].into()))
             .await;
-        assert!(bg.routing.model_cache.get("gpt-5").await.is_some());
         assert!(bg.routing.margin_cache.get(&0).await.is_some());
+        let generation = gw.routing.model_catalog.generation();
         bg.invalidate_routing_caches_local();
-        assert!(gw.routing.model_cache.get("gpt-5").await.is_none());
         assert!(gw.routing.margin_cache.get(&0).await.is_none());
+        assert!(
+            gw.routing.model_catalog.generation() > generation,
+            "两个角色共用同一份模型目录"
+        );
 
         let (started_tx, started_rx) = tokio::sync::oneshot::channel();
         let (release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();

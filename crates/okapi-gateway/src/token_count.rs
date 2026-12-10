@@ -52,10 +52,8 @@ async fn count(state: &AppState, headers: &HeaderMap, body: Bytes) -> Result<Res
     let key = super::auth::authenticate_data_plane(state, headers).await?;
     let mode = CountMode::from_headers(headers)?;
     let (requested, value) = validate_request(&body)?;
-    let meta = super::candidates::resolve_model_cached(state, &requested).await?;
-    let meta = meta
-        .as_ref()
-        .as_ref()
+    let meta = super::candidates::resolve_model(state, &requested)
+        .await?
         .ok_or_else(|| AppError::new(StatusCode::NOT_FOUND, codes::MODEL_NOT_FOUND))?;
     if !key.allows_model(&meta.canonical) {
         return Err(AppError::new(

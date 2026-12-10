@@ -3,7 +3,7 @@ use super::super::execution_plan::{ExecutionPlan, Requirements};
 use super::super::ingress::Ingress;
 use super::super::scheduler::Strategy;
 use super::super::state::AppState;
-use super::{ForwardFailure, ProbeInfo, RequestBilling, cached_candidates, lost_tools};
+use super::{ForwardFailure, ProbeInfo, RequestBilling, lost_tools, model_candidates};
 use axum::http::{HeaderMap, StatusCode};
 use okapi_api::codes;
 use okapi_domain::TokenUsage;
@@ -19,11 +19,11 @@ pub(super) async fn eligible_candidates(
     info: &ProbeInfo,
     fresh: bool,
 ) -> Result<(super::super::scheduler::CandidateQueue, Option<i64>), ForwardFailure> {
-    // 候选 5s 进程缓存（热路径零 PG 读；console 写路径主动失效，多副本靠 TTL 收敛）
-    // 缓存键含池链：不同池的候选集合不同，混用会把别的池的渠道发给用户
+    // 候选直接查选路快照（热路径零 PG 读；写入方失效后各副本重载，TTL 兜底）。按池链合并：
+    // 不同池的候选集合不同，混用会把别的池的渠道发给用户。续聊（response_parent）要最新拓扑
     use super::super::scheduler::CandidateSet;
     let chain: Vec<&str> = bill.pool_chain.iter().map(String::as_str).collect();
-    let raw = cached_candidates(
+    let raw = model_candidates(
         &bill.state,
         &bill.model,
         &chain,

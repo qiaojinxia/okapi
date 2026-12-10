@@ -7,7 +7,7 @@
 - `/v1/responses` 的原生 JSON/SSE 响应会建立 ID 绑定；转换自 Chat Completions 的合成 ID 不代表上游保存了 Responses 历史，不建立绑定。
 - `/v1/responses`、`/v1/responses/compact`、`/v1/responses/input_tokens` 共用历史查询。调用方必须使用生成历史时的同一用户及同一 API key。不同 key 即便属于同一用户，也不能直接共享历史 ID。
 - 未知、过期、其他用户或其他 key 的 ID 统一返回 `404 not_found`，`param=previous_response_id`，不探测上游。空 ID、非字符串、超过 512 字节、含空白/控制字符，或与 `conversation` 同时提供，返回 400。
-- 映射只固定上游账号，不放宽当前模型授权、渠道池、能力、留存策略、渠道/key 状态、冷却、限流或并发限制。续聊读取当前数据库候选，不使用 5 秒进程候选缓存；候选不再可用时拒绝请求。
+- 映射只固定上游账号，不放宽当前模型授权、渠道池、能力、留存策略、渠道/key 状态、冷却、限流或并发限制。续聊先重载选路快照（`fresh`）再取当前候选；候选不再可用时拒绝请求。
 - 续聊禁止跨渠道/key、跨模型降级，以及 404/405 后改走 Chat Completions。同账号的既有瞬态重试策略仍生效。
 
 ## 存储与变更

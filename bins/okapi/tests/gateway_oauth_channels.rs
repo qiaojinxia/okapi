@@ -999,7 +999,7 @@ async fn codex_channel_can_accept_only_official_clients() {
     set_gate(json!({"official_only": true, "min_version": "0.150.0"}))
         .await
         .unwrap();
-    tokio::time::sleep(std::time::Duration::from_secs(6)).await; // 候选缓存 5s
+    tokio::time::sleep(std::time::Duration::from_secs(6)).await; // 选路快照 TTL 5s
     let resp = send(true).await.unwrap();
     assert_eq!(resp.status(), 200);
     resp.text().await.unwrap();
@@ -1072,7 +1072,7 @@ async fn codex_model_and_reasoning_headers_reach_the_client() {
         .execute(&env.pg)
         .await
         .unwrap();
-    tokio::time::sleep(std::time::Duration::from_secs(6)).await; // 候选缓存 5s
+    tokio::time::sleep(std::time::Duration::from_secs(6)).await; // 选路快照 TTL 5s
     let resp = reqwest::Client::new()
         .post(format!("http://{}/v1/responses", env.gateway))
         .bearer_auth(&env.user_token)

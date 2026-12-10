@@ -4,7 +4,7 @@ use super::super::ingress::Ingress;
 use super::super::scheduler::order_candidates;
 use super::super::state::AppState;
 use super::{
-    DEFAULT_ANTHROPIC_BASE, non_json_failure, non_json_kind, parse_checked, resolve_model_cached,
+    DEFAULT_ANTHROPIC_BASE, non_json_failure, non_json_kind, parse_checked, resolve_model,
 };
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
@@ -67,8 +67,7 @@ pub(super) async fn count_tokens_inner(
     // 不过 check_member_limit——那是月度消费上限，不该挡住不花钱的调用
     super::super::auth::check_group_rate(state, &key).await?;
     let probe: MessagesRequestProbe = parse_checked(Ingress::Anthropic, &body)?;
-    let meta = resolve_model_cached(state, &probe.model).await?;
-    let Some(meta) = meta.as_ref() else {
+    let Some(meta) = resolve_model(state, &probe.model).await? else {
         return Err(AppError::new(StatusCode::NOT_FOUND, codes::MODEL_NOT_FOUND));
     };
     let canonical = meta.canonical.clone();

@@ -5,8 +5,8 @@ use super::super::state::AppState;
 use super::{
     AdmittedFallback, CancelRefund, FailureReply, ForwardFailure, IMAGE_INPUT_TOKENS, ProbeInfo,
     RequestBilling, SettlementHandoff, UnifiedReasoning, admitted_completion_cap,
-    attachment_tokens, cached_candidates, default_output_cap, image_inputs, price_above_max,
-    resolve_model_cached, settle_failure, try_model, upstream_passthrough_response, user_agent,
+    attachment_tokens, default_output_cap, image_inputs, model_candidates, price_above_max,
+    resolve_model, settle_failure, try_model, upstream_passthrough_response, user_agent,
 };
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
@@ -303,7 +303,7 @@ pub(super) async fn prepare_chat(
         )> = match eligible.as_slice() {
             [] => Vec::new(),
             [fb] => {
-                if let Some(fallback) = resolve_model_cached(state, fb).await?.as_ref().clone()
+                if let Some(fallback) = resolve_model(state, fb).await?
                     && fallback.canonical != canonical
                 {
                     let hints = admission_hints(state, &fallback.canonical, &pool_chain).await;
@@ -314,8 +314,7 @@ pub(super) async fn prepare_chat(
             }
             many => {
                 let results = Box::pin(futures::future::join_all(many.iter().map(|fb| async {
-                    let resolved = resolve_model_cached(state, fb).await?;
-                    let Some(fallback) = resolved.as_ref().clone() else {
+                    let Some(fallback) = resolve_model(state, fb).await? else {
                         return Ok::<_, AppError>(None);
                     };
                     if fallback.canonical == canonical {
@@ -580,7 +579,7 @@ pub(super) async fn admission_hints(
     model: &str,
     pool_chain: &[&str],
 ) -> okapi_providers::profiles::AdmissionHints {
-    cached_candidates(state, model, pool_chain, false)
+    model_candidates(state, model, pool_chain, false)
         .await
         .map(|candidates| {
             candidates

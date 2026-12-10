@@ -61,9 +61,7 @@ fn test_state() -> crate::state::AppState {
             refresh_gate: Arc::default(),
         },
         routing: crate::state::RoutingCaches {
-            model_cache: moka::future::Cache::builder().max_capacity(4).build(),
             model_catalog: Arc::default(),
-            cand_cache: moka::future::Cache::builder().max_capacity(4).build(),
             routing_snapshot: Arc::default(),
             channel_cost_cache: moka::future::Cache::builder().max_capacity(4).build(),
             channel_control_cache: moka::future::Cache::builder().max_capacity(4).build(),

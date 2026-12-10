@@ -12,7 +12,6 @@
 //! 依赖 .env（scripts/dev-deps.sh up）。
 
 use okapi_gateway as gateway;
-use okapi_store::channels::ResolvedModel;
 use uuid::Uuid;
 
 async fn build() -> gateway::state::AppState {
@@ -78,32 +77,21 @@ async fn routing_invalidate_broadcasts_across_instances() {
     // 订阅建立需要一个来回
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
 
-    // 给"另一个 pod"的缓存塞一条，模拟它正拿着旧配置服务
-    let model = format!("mp-{}", Uuid::new_v4().simple());
-    subscriber
-        .routing
-        .model_cache
-        .insert(
-            model.clone(),
-            std::sync::Arc::new(Some(ResolvedModel {
-                canonical: model.clone(),
-                max_output: None,
-                fallback_models: Vec::new(),
-            })),
-        )
-        .await;
-    assert!(
-        subscriber.routing.model_cache.get(&model).await.is_some(),
-        "先确认缓存里确实有"
+    // 另一个 pod 正拿着旧配置服务：它的两份快照各有一个版本号，失效到了就涨
+    let before = (
+        subscriber.routing.routing_snapshot.generation(),
+        subscriber.routing.model_catalog.generation(),
     );
 
     // 管理员在"这个 pod"上改了配置
     publisher.invalidate_routing_caches();
 
-    // 另一个 pod 应在广播到达后立刻清掉（而不是等 60s TTL）
+    // 另一个 pod 应在广播到达后立刻弃用旧快照（而不是等 TTL）
     let mut cleared = false;
     for _ in 0..40 {
-        if subscriber.routing.model_cache.get(&model).await.is_none() {
+        if subscriber.routing.routing_snapshot.generation() > before.0
+            && subscriber.routing.model_catalog.generation() > before.1
+        {
             cleared = true;
             break;
         }

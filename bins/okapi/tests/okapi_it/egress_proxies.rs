@@ -1517,7 +1517,7 @@ async fn consecutive_failure_counter_slides_with_every_failure() {
 
 /// 分不清是代理还是目标的连接失败（隧道建立中断），先由网关后台经同一代理探一次探测地址再定：
 /// 探得通，代理不背锅——一个上游挂了，不能把同一代理上的其他渠道一起熔断（全局默认出口是代理时就是整站）；
-/// 代理本身坏了，探测同样失败，确认后直接熔断，候选缓存当场失效，后续请求立刻绕开它。
+/// 代理本身坏了，探测同样失败，确认后直接熔断，选路快照当场失效，后续请求立刻绕开它。
 #[tokio::test]
 async fn tunnel_failures_are_verified_before_tripping_a_shared_proxy() {
     let _serial = SERIAL.lock().await;

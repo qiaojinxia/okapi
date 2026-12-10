@@ -36,12 +36,12 @@ pub trait DataPlaneBridge: Send + Sync {
     ) -> Result<ParameterProfile, AppError>;
 }
 
-/// 进程内 60s 缓存的模型解析（`gateway` 与 `console` 的 `playground_parameters` 共用）。
-pub async fn resolve_model_cached(
+/// 模型解析（查模型目录快照；`gateway` 与 `console` 的 `playground_parameters` 共用）。
+pub async fn resolve_model(
     state: &AppState,
     name: &str,
-) -> Result<Arc<Option<okapi_store::channels::ResolvedModel>>, AppError> {
-    crate::candidates::resolve_model_cached(state, name).await
+) -> Result<Option<okapi_store::channels::ResolvedModel>, AppError> {
+    crate::candidates::resolve_model(state, name).await
 }
 
 /// 模型解析 + 修饰符（§4.4 / §11.25）：全名（含别名）直命中优先，未命中再按修饰符语法剥基名重试。
@@ -57,12 +57,11 @@ pub async fn resolve_with_directive(
     AppError,
 > {
     let has_modifier_sep = requested.contains('@');
-    if !has_modifier_sep && let Some(meta) = resolve_model_cached(state, requested).await?.as_ref()
-    {
+    if !has_modifier_sep && let Some(meta) = resolve_model(state, requested).await? {
         return Ok(Some((meta.clone(), None, None)));
     }
     if let Some(m) = okapi_providers::modifiers::split_model_modifiers(requested)
-        && let Some(meta) = resolve_model_cached(state, m.base()).await?.as_ref()
+        && let Some(meta) = resolve_model(state, m.base()).await?
     {
         let variant = m.canonical_name();
         let variant = variant

@@ -213,8 +213,6 @@ async fn cross_replica_key_health_clears_failures_on_other_node() {
     );
 }
 
-// rustfmt 展开后过了 100 行（原先靠写得紧凑压在上限内）；拆分留到改这里的时候做
-#[allow(clippy::too_many_lines)]
 #[tokio::test]
 async fn routing_invalidate_broadcast_clears_margin_cache_across_replicas() {
     okapi_store::test_support::assert_isolated();
@@ -246,22 +244,20 @@ async fn routing_invalidate_broadcast_clears_margin_cache_across_replicas() {
         .margin_cache
         .insert(0, Arc::new(HashSet::from(["default|99".to_owned()])))
         .await;
-    replica_b
-        .routing
-        .cand_cache
-        .insert("gpt-5|default".to_owned(), Arc::new(Vec::new()))
-        .await;
-    replica_b
-        .routing
-        .model_cache
-        .insert("gpt-5".to_owned(), Arc::new(None))
-        .await;
+    // 两份快照的版本号：失效到了就涨
+    let snapshot_generations = |state: &engine::state::AppState| {
+        (
+            state.routing.routing_snapshot.generation(),
+            state.routing.model_catalog.generation(),
+        )
+    };
+    let untouched = snapshot_generations(&replica_b);
     replica_b
         .settings_cache
         .insert("site_notices".to_owned(), Arc::new(None))
         .await;
 
-    // 1. Margin 作用域广播仅失效 margin_cache，保留 cand_cache / model_cache / settings_cache
+    // 1. Margin 作用域广播仅失效 margin_cache，不动路由快照 / settings_cache
     replica_a.invalidate_cache(engine::state::CacheInvalidation::Margin);
     let mut margin_cleared = false;
     for _ in 0..40 {
@@ -275,15 +271,11 @@ async fn routing_invalidate_broadcast_clears_margin_cache_across_replicas() {
         margin_cleared,
         "Margin 作用域广播必须即时失效其它副本的 margin_cache"
     );
-    assert!(
-        replica_b
-            .routing
-            .cand_cache
-            .get("gpt-5|default")
-            .await
-            .is_some()
+    assert_eq!(
+        snapshot_generations(&replica_b),
+        untouched,
+        "路由快照不该重载"
     );
-    assert!(replica_b.routing.model_cache.get("gpt-5").await.is_some());
     assert!(replica_b.settings_cache.get("site_notices").await.is_some());
 
     // 2. Setting 作用域广播仅失效目标 settings 键，保留路由缓存
@@ -300,28 +292,18 @@ async fn routing_invalidate_broadcast_clears_margin_cache_across_replicas() {
         setting_cleared,
         "Setting 作用域广播必须即时失效其它副本的对应设置键"
     );
-    assert!(
-        replica_b
-            .routing
-            .cand_cache
-            .get("gpt-5|default")
-            .await
-            .is_some()
+    assert_eq!(
+        snapshot_generations(&replica_b),
+        untouched,
+        "路由快照不该重载"
     );
-    assert!(replica_b.routing.model_cache.get("gpt-5").await.is_some());
 
     // 3. 全量广播（All）仍清除全部路由缓存
     replica_a.invalidate_routing_caches();
     let mut all_cleared = false;
     for _ in 0..40 {
-        if replica_b
-            .routing
-            .cand_cache
-            .get("gpt-5|default")
-            .await
-            .is_none()
-            && replica_b.routing.model_cache.get("gpt-5").await.is_none()
-        {
+        let (routing, catalog) = snapshot_generations(&replica_b);
+        if routing > untouched.0 && catalog > untouched.1 {
             all_cleared = true;
             break;
         }
@@ -333,8 +315,6 @@ async fn routing_invalidate_broadcast_clears_margin_cache_across_replicas() {
     );
 }
 
-// rustfmt 展开后过了 100 行（原先靠写得紧凑压在上限内）；拆分留到改这里的时候做
-#[allow(clippy::too_many_lines)]
 #[tokio::test]
 async fn revision_sync_invalidates_scoped_caches_without_nats() {
     okapi_store::test_support::assert_isolated();
@@ -368,16 +348,14 @@ async fn revision_sync_invalidates_scoped_caches_without_nats() {
         .margin_cache
         .insert(0, Arc::new(HashSet::from(["default|77".to_owned()])))
         .await;
-    replica_b
-        .routing
-        .cand_cache
-        .insert("gpt-5|default".to_owned(), Arc::new(Vec::new()))
-        .await;
-    replica_b
-        .routing
-        .model_cache
-        .insert("gpt-5".to_owned(), Arc::new(None))
-        .await;
+    // 两份快照的版本号：失效到了就涨
+    let snapshot_generations = |state: &engine::state::AppState| {
+        (
+            state.routing.routing_snapshot.generation(),
+            state.routing.model_catalog.generation(),
+        )
+    };
+    let untouched = snapshot_generations(&replica_b);
     replica_b
         .settings_cache
         .insert("site_notices".to_owned(), Arc::new(None))
@@ -397,15 +375,11 @@ async fn revision_sync_invalidates_scoped_caches_without_nats() {
         margin_cleared,
         "无 NATS 时 Margin revision 必须同步失效其它副本的 margin_cache"
     );
-    assert!(
-        replica_b
-            .routing
-            .cand_cache
-            .get("gpt-5|default")
-            .await
-            .is_some()
+    assert_eq!(
+        snapshot_generations(&replica_b),
+        untouched,
+        "路由快照不该重载"
     );
-    assert!(replica_b.routing.model_cache.get("gpt-5").await.is_some());
     assert!(replica_b.settings_cache.get("site_notices").await.is_some());
 
     // 2. Setting 作用域仅清除目标设置键
@@ -422,28 +396,18 @@ async fn revision_sync_invalidates_scoped_caches_without_nats() {
         setting_cleared,
         "无 NATS 时 Setting revision 必须同步失效目标设置键"
     );
-    assert!(
-        replica_b
-            .routing
-            .cand_cache
-            .get("gpt-5|default")
-            .await
-            .is_some()
+    assert_eq!(
+        snapshot_generations(&replica_b),
+        untouched,
+        "路由快照不该重载"
     );
-    assert!(replica_b.routing.model_cache.get("gpt-5").await.is_some());
 
     // 3. All 作用域全量失效路由缓存
     replica_a.invalidate_routing_caches();
     let mut all_cleared = false;
     for _ in 0..40 {
-        if replica_b
-            .routing
-            .cand_cache
-            .get("gpt-5|default")
-            .await
-            .is_none()
-            && replica_b.routing.model_cache.get("gpt-5").await.is_none()
-        {
+        let (routing, catalog) = snapshot_generations(&replica_b);
+        if routing > untouched.0 && catalog > untouched.1 {
             all_cleared = true;
             break;
         }

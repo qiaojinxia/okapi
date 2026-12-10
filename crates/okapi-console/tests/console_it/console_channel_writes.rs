@@ -47,7 +47,7 @@ async fn serve(router: Router) -> SocketAddr {
 /// 本文件的用例串行执行。`cache_flush_scopes_take_effect` 要先确认"直接改库后鉴权缓存仍在出旧值"，
 /// 而鉴权缓存在 Redis 里、全局生效：任何一次 `auth_flush()`（刷缓存的 `auth` 作用域；改分组、角色、
 /// 池等写接口也会触发）都会让这个前提误红，也会替"刷 auth 什么都不做"的回归把活干了。串行保证本文件
-/// 以后加的用例踩不到它（同 `console_users`、`console_write_receipts`）。路由候选缓存则是每个 state
+/// 以后加的用例踩不到它（同 `console_users`、`console_write_receipts`）。选路快照则是每个 state
 /// 各一份（测试不连 NATS，不跨实例广播），不受并行影响。
 static SERIAL: std::sync::LazyLock<tokio::sync::Mutex<()>> =
     std::sync::LazyLock::new(|| tokio::sync::Mutex::new(()));
@@ -202,7 +202,7 @@ async fn chat(bed: &Bed) -> u16 {
 async fn rotated_credential_is_sealed_used_upstream_and_resets_key_state() {
     let _serial = SERIAL.lock().await;
     let bed = setup().await;
-    // 先走一次网关：确认上游收到的是旧凭据，同时把候选缓存灌热。候选缓存里存的是
+    // 先走一次网关：确认上游收到的是旧凭据，同时把选路快照灌热。选路快照里存的是
     // **已解封的凭据本身**（TTL 5s）。第一版没有这一步，缓存是冷的，改完第一次请求自然
     // 从库里读到新凭据——变异测试删掉轮换后的 invalidate_routing_caches()，这条用例照样绿。
     assert_eq!(chat(&bed).await, 200);
@@ -468,12 +468,12 @@ async fn batch_reports_rows_actually_changed() {
 /// 删渠道：该渠道立刻不再接流量，库里是软删除。
 ///
 /// 副作用变异（handler 照常回 ok、跳过软删除）此前全绿——删掉的渠道照样接流量，没有用例察觉。
-/// 先请求一次把候选缓存灌热，于是"删完没清路由缓存"的回归也会在这里红。
+/// 先请求一次把选路快照灌热，于是"删完没清路由缓存"的回归也会在这里红。
 #[tokio::test]
 async fn deleted_channel_stops_serving_immediately() {
     let _serial = SERIAL.lock().await;
     let bed = setup().await;
-    assert_eq!(chat(&bed).await, 200, "删除前应可用（顺带灌热候选缓存）");
+    assert_eq!(chat(&bed).await, 200, "删除前应可用（顺带灌热选路快照）");
 
     let r = reqwest::Client::new()
         .delete(format!(
@@ -532,7 +532,7 @@ async fn cache_flush_scopes_take_effect() {
     };
     let last_auth = || bed.seen.lock().unwrap().last().cloned().unwrap_or_default();
 
-    // routing：候选缓存里存着已解封的凭据
+    // routing：选路快照里存着已解封的凭据
     assert_eq!(chat(&bed).await, 200);
     assert_eq!(last_auth(), "Bearer sk-old-credential");
     sqlx::query("UPDATE channel_keys SET credential_ciphertext = $2 WHERE id = $1")
@@ -545,7 +545,7 @@ async fn cache_flush_scopes_take_effect() {
     assert_eq!(
         last_auth(),
         "Bearer sk-old-credential",
-        "前提：直接改库后候选缓存仍在出旧凭据"
+        "前提：直接改库后选路快照仍在出旧凭据"
     );
     flush("routing").await;
     assert_eq!(chat(&bed).await, 200);

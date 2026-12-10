@@ -463,7 +463,7 @@ async fn sticky_key_exhausted_fails_over_and_rebinds() {
         .execute(&env.pg)
         .await
         .unwrap();
-    tokio::time::sleep(Duration::from_secs(6)).await; // 候选缓存 5s
+    tokio::time::sleep(Duration::from_secs(6)).await; // 选路快照 TTL 5s
     let after = send().await;
     assert_eq!(after.channel_key_id, Some(spare));
     assert_eq!(after.sticky_layer, 2);

@@ -1,9 +1,10 @@
-//! 网关选路拓扑的无锁原子快照句柄（Phase 4，对标 `PriceBookHandle`）：
-//! - 热路径通过 `ArcSwapOption<RoutingSnapshot>` 无锁 O(1) 读取，零 PG 连接、零加密开销；
-//! - 失效（`mark_dirty`）时由单飞互斥锁将数百个并发模型的缓存穿透合并为 **1 次全量快照重载**，
-//!   彻底消除 `cand_cache.invalidate_all()` 引发的 PG 连接池雪崩；
-//! - 快照过了 TTL 的六成就后台单飞提前刷新（热路径照样秒回内存快照）；到了 TTL 还没刷新上就在请求里
-//!   同步重载——交给请求的快照绝不比 TTL 更旧。
+//! 网关选路拓扑与模型目录的无锁原子快照句柄（Phase 4，对标 `PriceBookHandle`）：
+//! - 热路径通过 `ArcSwapOption` 无锁 O(1) 读取，零 PG 连接、零加密开销；选路只读这两份快照，
+//!   前面不再叠进程缓存——「改了多久生效」只看这里；
+//! - 改了路由数据的写入方失效（`mark_dirty`，代际 +1，见 [`RoutingSnapshotHandle::generation`]），
+//!   单飞互斥锁把并发请求合并为 **1 次全量重载**；
+//! - TTL 只兜底没通知到的改动（手工改库、时间到了才变的条件）：过了六成后台单飞提前刷新，到了 TTL
+//!   还没刷新上就在请求里同步重载——交给请求的快照绝不比 TTL 更旧。
 
 use arc_swap::ArcSwapOption;
 use chrono::Utc;
@@ -19,12 +20,13 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+/// 没通知到的改动最多旧这么久。两份快照同一个上限：目录加载是两条小查询，没必要放得比拓扑更久。
 const DEFAULT_SNAPSHOT_TTL: Duration = Duration::from_secs(5);
-const DEFAULT_MODEL_CATALOG_TTL: Duration = Duration::from_secs(60);
-/// 快照的 TTL 是硬上限：key 的冷却 / 恢复 / 封禁、worker 改的状态只写 PG、不广播失效，全靠 TTL
-/// 刷新带进快照（与改快照前 5 秒候选缓存的可见性一致）。旧过 TTL 还照样交出去的话，空闲很久后的
-/// 第一个请求拿到的是很久以前的拓扑：已恢复的唯一账号被当成不存在（整站 503），已封禁、额度耗尽的
-/// key 继续接流量。持续有流量时提前在后台刷新，热路径基本碰不到同步重载。
+const DEFAULT_MODEL_CATALOG_TTL: Duration = DEFAULT_SNAPSHOT_TTL;
+/// 快照的 TTL 是硬上限：控制台的写入、key 进出轮转（`key_health`）都会通知失效，TTL 兜的是没通知到的
+/// （手工改库、出口代理冷却到期这类时间条件）。旧过 TTL 还照样交出去的话，空闲很久后的第一个请求拿到的
+/// 是很久以前的拓扑：已恢复的唯一账号被当成不存在（整站 503），已封禁、额度耗尽的 key 继续接流量。
+/// 持续有流量时提前在后台刷新，热路径基本碰不到同步重载。
 fn revalidate_after(ttl: Duration) -> Duration {
     ttl * 3 / 5
 }
@@ -50,8 +52,8 @@ fn freshness(age: Duration, ttl: Duration) -> Freshness {
     }
 }
 
-/// 快照给出空候选、且已旧过这个时长时，先同步重载确认一次：空结果就是这次请求直接 503，还会被 5 秒的
-/// 候选缓存放大到同一模型的所有请求。刚加载的快照不重复确认，所以确认频率最多每个时长一次。
+/// 快照给出空候选、且已旧过这个时长时，先同步重载确认一次：空结果就是这次请求直接 503。
+/// 刚加载的快照不重复确认，所以确认频率最多每个时长一次。
 fn empty_recheck_age(ttl: Duration) -> Duration {
     ttl / 5
 }
@@ -140,6 +142,12 @@ impl RoutingSnapshotHandle {
     #[must_use]
     pub fn is_dirty(&self) -> bool {
         self.applied_gen.load(Ordering::Acquire) < self.desired_gen.load(Ordering::Acquire)
+    }
+
+    /// 快照的版本号：收到过多少次失效（期望代际）。只增不减；跨副本的失效到没到，看它涨没涨。
+    #[must_use]
+    pub fn generation(&self) -> u64 {
+        self.desired_gen.load(Ordering::Acquire)
     }
 
     /// 无锁获取当前内存快照（若有）。
@@ -376,6 +384,12 @@ impl ModelCatalogHandle {
     #[must_use]
     pub fn is_dirty(&self) -> bool {
         self.applied_gen.load(Ordering::Acquire) < self.desired_gen.load(Ordering::Acquire)
+    }
+
+    /// 目录的版本号：收到过多少次失效（期望代际），同 [`RoutingSnapshotHandle::generation`]。
+    #[must_use]
+    pub fn generation(&self) -> u64 {
+        self.desired_gen.load(Ordering::Acquire)
     }
 
     #[must_use]

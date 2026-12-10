@@ -18,8 +18,13 @@ impl AppState {
             settle_backlog: self.flow.settle_backlog.load(Ordering::Relaxed),
             settle_in_flight: self.core.settlements.in_flight(),
             settle_shedding: self.flow.settle_shedding.load(Ordering::Relaxed),
-            cache_models: self.routing.model_cache.entry_count(),
-            cache_candidates: self.routing.cand_cache.entry_count(),
+            // 模型 / 候选两项报的是快照规模（目录里的模型数、拓扑里的候选条目数），不再是缓存条目
+            cache_models: self.routing.model_catalog.current().map_or(0, |snap| {
+                u64::try_from(snap.model_count()).unwrap_or(u64::MAX)
+            }),
+            cache_candidates: self.routing.routing_snapshot.current().map_or(0, |snap| {
+                u64::try_from(snap.entry_count()).unwrap_or(u64::MAX)
+            }),
             cache_channel_cost: self.routing.channel_cost_cache.entry_count(),
             cache_channel_control: self.routing.channel_control_cache.entry_count(),
             cache_pool_policies: self.routing.pool_policies.entry_count(),
