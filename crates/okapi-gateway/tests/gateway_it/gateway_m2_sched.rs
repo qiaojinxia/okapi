@@ -687,6 +687,29 @@ async fn a_key_the_gateway_takes_out_of_rotation_is_skipped_by_the_next_request(
     }
 }
 
+/// 没人通知的改动（这里是直接改库停掉模型）最多旧一个快照 TTL（5 秒）：模型解析直接查模型目录快照，
+/// 前面不再叠 60 秒的进程缓存——以前这一步要等最多两分钟，期间停掉的模型照样接请求。
+#[tokio::test]
+async fn an_unnotified_model_change_is_seen_within_the_snapshot_ttl() {
+    let env = setup(&[("/ok/v1", 0)]).await;
+    let resp = post_chat(&env, &env.model, None).await;
+    assert_eq!(resp.status(), 200);
+    let _ = resp.text().await.unwrap();
+
+    sqlx::query("UPDATE models SET status = 2 WHERE model_name = $1")
+        .bind(&env.model)
+        .execute(&env.pg)
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_secs(6)).await; // 选路快照 TTL 5s
+    let resp = post_chat(&env, &env.model, None).await;
+    let status = resp.status();
+    let body = resp.text().await.unwrap();
+    assert_eq!(status, 404, "停掉的模型还在接请求：{body}");
+    let body: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(body["error"]["code"], "model_not_found", "{body}");
+}
+
 /// 一把 key 的 (status, failed_count, 是否在冷却)。运行时查询：不给 `.sqlx` 缓存添新条目。
 async fn key_row(env: &TestEnv, key: i64) -> (i64, i64, bool) {
     sqlx::query_as(
