@@ -4,7 +4,6 @@
 //! `file_search`、`code_interpreter`、`googleSearch` 等）不在这里识别，原样透传给上游，
 //! 网关既不按 `max_uses` 限次，也不计量计费——上游按次收取的工具费由平台承担，只收 token 费。
 //! 要收口得另立这些厂商的价格结构与用量解析（`ServerToolPrices` 目前只有 Anthropic 一种契约）。
-#[cfg(test)]
 use bytes::Bytes;
 use okapi_domain::{AnthropicToolUsage, Money, ServerToolUsage};
 use okapi_pricing::{
@@ -25,6 +24,9 @@ pub struct ToolAdmission {
     execution: bool,
     /// 模型没配工具价格：只许走订阅渠道，工具次数含在订阅里，按「已包含」计。
     subscription_only: bool,
+    /// 入口原样的请求体，以及对它做出站校验的结果（用入口已解析好的值算，见 [`Self::remember_source`]）。
+    /// 出站体就是这同一份字节时直接复用结果，不再把几百 KB 的正文整包解析一遍。
+    source: Option<(Bytes, bool)>,
 }
 
 fn kind(tool: &Value) -> Result<Option<&'static str>, &'static str> {
@@ -211,6 +213,24 @@ impl ToolAdmission {
             return Err(build_error("tools.admission_changed"));
         }
         Ok(())
+    }
+
+    /// 记下入口原样的请求体，并用入口已解析好的值先做一遍出站校验：对同一份字节，
+    /// 这与日后 [`Self::verify_outbound`] 重新解析再校验的结果完全相同。
+    pub fn remember_source(&mut self, body: &Bytes, parsed: &Value) {
+        self.source = Some((body.clone(), self.verify_outbound_value(parsed).is_ok()));
+    }
+
+    /// 同 [`Self::verify_outbound`]；出站体就是入口原样的那份字节（同一块内存、同样长）且当时校验通过时
+    /// 直接放行。任何改写都会产生新的字节，不会误判成原样。
+    pub fn verify_outbound_bytes(&self, body: &Bytes) -> Result<(), UpstreamError> {
+        if let Some((source, true)) = &self.source
+            && source.as_ptr() == body.as_ptr()
+            && source.len() == body.len()
+        {
+            return Ok(());
+        }
+        self.verify_outbound(body)
     }
 
     /// Check the final body after channel injection/stripping. Missing max_uses
@@ -438,6 +458,35 @@ mod tests {
             let body = Bytes::from(serde_json::to_vec(&json!({"tools":[tool]})).unwrap());
             assert_eq!(p.restore(body.clone(), "openai").unwrap(), body);
         }
+    }
+
+    /// 出站体就是入口原样那份字节时复用入口的校验结果；结果必须与重新解析校验逐一相同。
+    #[test]
+    fn verbatim_outbound_reuses_the_entry_verification() {
+        let check = |body: Value| {
+            let bytes = Bytes::from(serde_json::to_vec(&body).unwrap());
+            let mut admission = ToolAdmission::from_value(&body).unwrap();
+            admission.remember_source(&bytes, &body);
+            let copy = Bytes::from(bytes.to_vec());
+            (
+                admission.verify_outbound_bytes(&bytes).is_ok(),
+                admission.verify_outbound_bytes(&copy).is_ok(),
+                admission.verify_outbound(&bytes).is_ok(),
+            )
+        };
+        // 带 max_uses 的原生工具：原样字节与改写后的副本都通过
+        let explicit = json!({"tools":[{"type":"web_search_20250305","name":"web_search","max_uses":3}],
+            "messages":[{"role":"user","content":"a \\ backslash"}]});
+        assert_eq!(check(explicit), (true, true, true));
+        // 没写 max_uses：准入补了缺省值，原样字节对不上（与原先重新解析校验同样报错）
+        let implicit = json!({"tools":[{"type":"web_search_20250305","name":"web_search"}]});
+        assert_eq!(check(implicit), (false, false, false));
+        // tool_choice=none 时准入里没有原生工具，原样带着的原生工具同样报错
+        let none = json!({"tool_choice":"none","tools":[{"type":"web_search_20250305","name":"web_search","max_uses":3}]});
+        assert_eq!(check(none), (false, false, false));
+        // 只有普通函数工具：通过
+        let plain = json!({"tools":[{"name":"read","input_schema":{"type":"object"}}]});
+        assert_eq!(check(plain), (true, true, true));
     }
 
     #[test]

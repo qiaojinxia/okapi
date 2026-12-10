@@ -526,7 +526,7 @@ fn shape_and_maybe_verify(
         || bill.response_parent.is_some();
     if !needs_shape {
         if verify_tools {
-            bill.server_tools.verify_outbound(&body)?;
+            bill.server_tools.verify_outbound_bytes(&body)?;
         }
         return Ok((body, OverrideHeaderPatch::default()));
     }

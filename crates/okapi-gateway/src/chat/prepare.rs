@@ -209,6 +209,9 @@ pub(super) async fn prepare_chat(
         .ok_or("tools")
         .and_then(super::super::server_tools::ToolAdmission::from_value)
         .map_err(|param| AppError::bad_request().with_param(param))?;
+    if let Some(value) = parsed {
+        server_tools.remember_source(body, value);
+    }
     let base_usage = TokenUsage {
         server_tool_usage: server_tools.estimated_usage(),
         prompt_tokens: est_prompt,
