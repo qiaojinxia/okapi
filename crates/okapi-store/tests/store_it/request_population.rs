@@ -238,13 +238,12 @@ async fn ensure_schema_drops_retired_views_left_by_older_schemas() {
         )
         .await
         .unwrap()[0]["n"]
-            .as_u64()
-            .unwrap()
+            .clone()
     };
-    assert_eq!(left(ch.clone()).await, 2, "前提：旧对象在");
+    assert_eq!(left(ch.clone()).await, json!("2"), "前提：旧对象在");
 
     ch.ensure_schema().await.unwrap();
-    assert_eq!(left(ch.clone()).await, 0, "退役的视图应被删掉");
+    assert_eq!(left(ch.clone()).await, json!("0"), "退役的视图应被删掉");
     ch.ensure_schema().await.unwrap(); // 再跑一遍：什么都不剩也不报错
 
     events(&ch).await;
