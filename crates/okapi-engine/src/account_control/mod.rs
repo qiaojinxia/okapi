@@ -560,11 +560,12 @@ pub fn execute<'a, T: okapi_providers::response_lifetime::ResponseLifetime + 'a>
 ) -> impl Future<Output = Result<T, UpstreamError>> + 'a {
     // Keep the shared gate's PG/Redis futures off every ingress task's stack.
     Box::pin(async move {
-        admit_with(
+        // 额度观测按候选里已有的凭证核对账号身份（同选路排序用的 `read_for`），不再回 PG 读凭证和 provider
+        admit_against(
             state,
             candidate.channel_id,
-            Some(candidate.channel_key_id),
             candidate.warm_affinity,
+            quota::read_for(state, candidate),
         )
         .await?;
         let mut permit = crate::channel_permit::ChannelPermit::acquire(&state.sched, candidate)
@@ -589,12 +590,28 @@ pub async fn admit_with(
     key: Option<i64>,
     warm: bool,
 ) -> Result<(), UpstreamError> {
+    // 装箱：准入被批量上传、计数等多处内联，别把它们的 future 撑大
+    Box::pin(admit_against(state, channel, warm, async move {
+        match key {
+            Some(key) => quota::read(state, key).await,
+            None => None,
+        }
+    }))
+    .await
+}
+
+/// 账号准入：渠道策略 → 本地上限 → 上游额度观测（`quota`：这把 key 此刻的观测，没有就是 None）。
+async fn admit_against(
+    state: &AppState,
+    channel: i64,
+    warm: bool,
+    quota: impl Future<Output = Option<okapi_providers::account::quota::Snapshot>>,
+) -> Result<(), UpstreamError> {
     let policy = policy(state, channel).await?;
     if let Some(block) = local_block(state, channel, &policy).await? {
         return Err(blocked(block.reason));
     }
-    if let Some(key) = key
-        && let Some(quota) = quota::read(state, key).await
+    if let Some(quota) = quota.await
         && quota_blocked(&policy, &quota, chrono::Utc::now().timestamp(), warm)
     {
         return Err(blocked("upstream_quota"));

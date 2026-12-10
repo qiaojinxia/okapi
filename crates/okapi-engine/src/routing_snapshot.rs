@@ -302,6 +302,22 @@ impl RoutingSnapshotHandle {
         load_routing_snapshot(pg, master_key).await
     }
 
+    /// 后台定时刷新（[`crate::sync::spawn_snapshot_refresher`] 每秒调一次）：快照还没有、已标脏或过了 TTL 的六成
+    /// 就单飞重载，让请求总落在「直接用」分支。低流量时（线上约一分钟一个请求）每个请求来时快照都已过 TTL，
+    /// 不提前刷新的话几乎每个请求都要在请求里同步全量加载一次。
+    pub async fn refresh_ahead(self: &Arc<Self>, pg: &PgPool, master_key: Option<&str>) {
+        let due = self.is_dirty()
+            || self
+                .current()
+                .is_none_or(|snap| snap.age() >= revalidate_after(self.ttl));
+        if due {
+            // 失败已在 `refresh_singleflight` 里记过；请求照常按旧快照或同步加载兜底
+            let _ = self
+                .refresh_singleflight(pg, master_key, Instant::now(), false)
+                .await;
+        }
+    }
+
     /// 非阻塞后台预热（失效广播后调用）：若快照缺失、已标脏或超期则后台单飞重载，
     /// 让首个到达的数据面请求直接命中无锁内存快照。
     pub fn warm_background(self: &Arc<Self>, pg: PgPool, master_key: Option<String>) {
@@ -436,6 +452,17 @@ impl ModelCatalogHandle {
         }
         let snap = self.refresh_singleflight(pg, arrived, false).await?;
         Ok(snap.resolve(requested))
+    }
+
+    /// 后台定时刷新，同 [`RoutingSnapshotHandle::refresh_ahead`]。
+    pub async fn refresh_ahead(self: &Arc<Self>, pg: &PgPool) {
+        let due = self.is_dirty()
+            || self
+                .current()
+                .is_none_or(|snap| snap.age() >= revalidate_after(self.ttl));
+        if due {
+            let _ = self.refresh_singleflight(pg, Instant::now(), false).await;
+        }
     }
 
     pub fn warm_background(self: &Arc<Self>, pg: PgPool) {
@@ -703,6 +730,31 @@ mod tests {
         assert_eq!(loads(&handle), 1);
     }
 
+    /// 后台定时刷新：快照还新时什么都不做；过了 TTL 的六成就重载，请求再来时直接用新快照、不用在请求里加载。
+    #[tokio::test]
+    async fn refresh_ahead_reloads_an_aging_snapshot_so_requests_never_load() {
+        let handle = Arc::new(RoutingSnapshotHandle::with_ttl(Duration::from_millis(500)));
+        install_loader(&handle, false, Duration::ZERO);
+        let pg = sqlx::PgPool::connect_lazy("postgres://127.0.0.1:1/never_connected").unwrap();
+
+        handle.refresh_ahead(&pg, None).await;
+        assert_eq!(loads(&handle), 1, "no snapshot yet: load one");
+        handle.refresh_ahead(&pg, None).await;
+        assert_eq!(loads(&handle), 1, "a fresh snapshot is left alone");
+
+        tokio::time::sleep(Duration::from_millis(320)).await; // 过了 TTL 的六成，还没到 TTL
+        handle.refresh_ahead(&pg, None).await;
+        assert_eq!(
+            loads(&handle),
+            2,
+            "an aging snapshot is reloaded in the background"
+        );
+
+        tokio::time::sleep(Duration::from_millis(250)).await; // 离上次加载不到 TTL
+        assert_eq!(key_ids(&handle, "gpt-5", false).await.unwrap(), vec![999]);
+        assert_eq!(loads(&handle), 2, "the request is served without loading");
+    }
+
     #[tokio::test]
     async fn snapshot_within_the_bound_is_served_while_revalidating_in_background() {
         let handle = Arc::new(RoutingSnapshotHandle::with_ttl(Duration::from_millis(
@@ -883,6 +935,33 @@ mod tests {
             Some("fresh-model")
         );
         assert_eq!(handle.loads.load(Ordering::Relaxed), 2);
+    }
+
+    #[tokio::test]
+    async fn catalog_refresh_ahead_reloads_only_once_the_catalog_ages() {
+        let handle = Arc::new(ModelCatalogHandle::with_ttl(Duration::from_millis(500)));
+        install_catalog_loader(&handle, false);
+        let pg = sqlx::PgPool::connect_lazy("postgres://127.0.0.1:1/never_connected").unwrap();
+        handle.store(Arc::new(catalog_of(&["gpt-5"])));
+
+        handle.refresh_ahead(&pg).await;
+        assert_eq!(
+            handle.loads.load(Ordering::Relaxed),
+            0,
+            "fresh catalog left alone"
+        );
+        tokio::time::sleep(Duration::from_millis(320)).await;
+        handle.refresh_ahead(&pg).await;
+        assert_eq!(handle.loads.load(Ordering::Relaxed), 1);
+        assert_eq!(
+            resolves(&handle, "fresh-model").await.as_deref(),
+            Some("fresh-model")
+        );
+        assert_eq!(
+            handle.loads.load(Ordering::Relaxed),
+            1,
+            "served from the refreshed catalog"
+        );
     }
 
     #[tokio::test]

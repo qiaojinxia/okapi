@@ -533,7 +533,28 @@ pub fn spawn_epoch_poller(state: AppState) {
 }
 
 /// 启动共享状态的后台同步（epoch 轮询/广播、路由缓存失效广播、无 NATS revision 轻量同步、SSRF 与扩展运行时配置同步）。
+/// 选路快照的后台定时刷新：每秒看一眼，快照过了 TTL 的六成就在后台重载，请求路径不再同步加载
+/// （见 `RoutingSnapshotHandle::refresh_ahead`）。两个快照各花一条全量查询，约每 3 秒一次。
+pub fn spawn_snapshot_refresher(state: AppState) {
+    // detach 说明：进程级后台循环，随运行时结束；单次刷新失败下一秒再试
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(1));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tick.tick().await;
+            tokio::join!(
+                state
+                    .routing
+                    .routing_snapshot
+                    .refresh_ahead(&state.pg, state.master_key.as_deref()),
+                state.routing.model_catalog.refresh_ahead(&state.pg),
+            );
+        }
+    });
+}
+
 pub fn spawn_state_sync(state: &AppState) {
+    spawn_snapshot_refresher(state.clone());
     spawn_epoch_poller(state.clone());
     spawn_epoch_subscriber(state.clone());
     spawn_routing_invalidate_subscriber(state.clone());

@@ -104,6 +104,11 @@ pub async fn build_state_with_resources(
     .await
 }
 
+/// 配置类缓存（设置、请求策略、内容过滤、渠道账号策略、池策略）的有效期。它们的写入都经控制台、
+/// 写完按作用域失效（本进程 + 广播），有效期只兜没通知到的改动（手工改库）。原来 5–60 秒的有效期在
+/// 线上的流量下（约一分钟一个请求）几乎每次都过期，每个请求都要回 PG 读一遍。
+const CONFIG_CACHE_TTL: Duration = Duration::from_mins(5);
+
 fn build_routing_caches() -> state::RoutingCaches {
     state::RoutingCaches {
         model_catalog: Arc::default(),
@@ -114,7 +119,7 @@ fn build_routing_caches() -> state::RoutingCaches {
             .build(),
         channel_control_cache: moka::future::Cache::builder()
             .max_capacity(4096)
-            .time_to_live(Duration::from_secs(5))
+            .time_to_live(CONFIG_CACHE_TTL)
             .build(),
         channel_local_usage_cache: moka::future::Cache::builder()
             .max_capacity(4096)
@@ -126,15 +131,15 @@ fn build_routing_caches() -> state::RoutingCaches {
             .build(),
         request_policy: moka::future::Cache::builder()
             .max_capacity(1)
-            .time_to_live(Duration::from_secs(10))
+            .time_to_live(CONFIG_CACHE_TTL)
             .build(),
         content_filter: moka::future::Cache::builder()
             .max_capacity(1)
-            .time_to_live(Duration::from_secs(10))
+            .time_to_live(CONFIG_CACHE_TTL)
             .build(),
         pool_policies: moka::future::Cache::builder()
             .max_capacity(256)
-            .time_to_live(Duration::from_secs(5))
+            .time_to_live(CONFIG_CACHE_TTL)
             .build(),
         active_models_cache: moka::future::Cache::builder()
             .max_capacity(1)
@@ -209,7 +214,7 @@ pub async fn build_state_with_clients(
             master_key,
             settings_cache: moka::future::Cache::builder()
                 .max_capacity(256)
-                .time_to_live(Duration::from_mins(1))
+                .time_to_live(CONFIG_CACHE_TTL)
                 .build(),
             in_flight,
             settlements: okapi_kernel::shutdown::Pending::default(),
