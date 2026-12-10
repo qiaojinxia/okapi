@@ -835,3 +835,84 @@ async fn record_batch_aggregates_totals_buckets_and_isolates_contended_users() {
         (3, 390, 200, 1)
     );
 }
+
+/// 批量落账与单条落账（`record_settlement`：失败账单、回落、恢复重放）按同一把 request_id 锁互斥：
+/// 单条路径正占着某个 request_id 时，批量路径必须等它提交后再查「是否已落账」，不能各自都插一行。
+/// 以前批量路径的锁写在没被引用的 CTE 里，PG 根本不执行，这里会直接穿过去。
+#[tokio::test]
+async fn record_batch_waits_for_the_request_lock_of_the_single_row_path() {
+    use okapi_ledger::pg::OwnedSettlementInput;
+    use okapi_ledger::sync::{BatchOutcome, record_batch};
+    use okapi_ledger::{BalanceLedger, LimitCaps, ReserveRequest};
+
+    // 与 okapi_ledger::pg::SETTLEMENT_LOCK_NS 同值（crate 内常量）
+    const SETTLEMENT_LOCK_NS: i32 = 0x5345_544C;
+    let bed = bed().await;
+    let redis = okapi_store::connect_redis(&std::env::var("OKAPI_REDIS_URL").unwrap())
+        .await
+        .unwrap();
+    let ledger = BalanceLedger::new(redis);
+    let now = chrono::Utc::now();
+    okapi_ledger::operations::credit(
+        &bed.pg,
+        &ledger,
+        bed.user_id,
+        Money::from_micros(10_000),
+        "recharge",
+        "system:test",
+        json!({}),
+    )
+    .await
+    .unwrap();
+    let request_id = Uuid::new_v4();
+    ledger
+        .reserve_for_key(
+            &bed.pg,
+            false,
+            ReserveRequest {
+                user_id: bed.user_id,
+                api_key_id: bed.key_id,
+                request_id,
+                est: Money::from_micros(500),
+                caps: LimitCaps::default(),
+                est_tokens: 130,
+            },
+            now,
+        )
+        .await
+        .unwrap();
+
+    // 另一个事务像单条路径那样先拿住这个 request_id 的锁
+    let mut holder = bed.pg.begin().await.unwrap();
+    sqlx::query("SELECT pg_advisory_xact_lock($1, hashtext($2))")
+        .bind(SETTLEMENT_LOCK_NS)
+        .bind(request_id.to_string())
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+
+    let batch = vec![OwnedSettlementInput::from(bed.committed(request_id))];
+    let pg = bed.pg.clone();
+    let ledger_task = ledger.clone();
+    let mut settle = tokio::spawn(async move { record_batch(&pg, &ledger_task, &batch).await });
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(400), &mut settle)
+            .await
+            .is_err(),
+        "record_batch must wait while the single-row path holds the request lock"
+    );
+    holder.rollback().await.unwrap();
+    let out = tokio::time::timeout(std::time::Duration::from_secs(5), settle)
+        .await
+        .expect("record_batch proceeds once the request lock is released")
+        .unwrap();
+    assert_eq!(out.len(), 1);
+    assert_eq!(out[0].as_ref().ok(), Some(&BatchOutcome::Inserted));
+    let rows: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM billing_records WHERE request_id = $1")
+            .bind(request_id)
+            .fetch_one(&bed.pg)
+            .await
+            .unwrap();
+    assert_eq!(rows, 1);
+}
