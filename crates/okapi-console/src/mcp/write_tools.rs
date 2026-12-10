@@ -67,7 +67,9 @@ pub(super) async fn channel_create(
             credential: &credential,
             models: &models,
             trust_upstream_usage: false,
-            owner_id: Some(key.user_id),
+            // 与 REST 同一身份：团队 key 记操作的成员，不是团队钱包主人（属主校验按它判，
+            // 记成钱包主人会让成员用 MCP 建完自己就管不了）
+            owner_id: Some(key.actor_user_id()),
             settings: None,
             priority: 0,
             max_concurrency: None,
@@ -120,7 +122,8 @@ pub(super) async fn channel_toggle(
     mcp_audit(
         state,
         key,
-        "channel.status",
+        // 与 REST 同名，按动作筛审计时两条路都能查到
+        "channel.set_status",
         &channel_id.to_string(),
         json!({"status": status}),
     )
@@ -294,7 +297,7 @@ pub(super) async fn apply_pricing(
     if args.get("confirm").and_then(Value::as_bool) != Some(true) {
         return Ok(json!({"dry_run": true, "validation": sim}));
     }
-    let epoch = crate::admin::publish_pricing_inner(state, key.user_id, None).await?;
+    let epoch = crate::admin::publish_pricing_inner(state, key.actor_user_id(), None).await?;
     mcp_audit(
         state,
         key,
@@ -374,7 +377,7 @@ pub(super) async fn redemption_create(
         .collect();
     let batch_id = okapi_store::admin::create_redemption_codes(
         &state.pg,
-        key.user_id,
+        key.actor_user_id(),
         amount_micro,
         &codes,
         None,

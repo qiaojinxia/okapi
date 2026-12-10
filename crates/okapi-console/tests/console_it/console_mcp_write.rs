@@ -211,11 +211,12 @@ async fn mcp_write_full_scenario() {
     let probed = call(&env, "channel_test", json!({"channel_id": channel_id})).await;
     assert_eq!(probed["result"]["structuredContent"]["ok"], false);
 
-    let audits = sqlx::query_scalar!(
-        r#"SELECT COUNT(*)::bigint AS "c!" FROM audit_logs
-           WHERE actor = $1 AND action IN ('channel.create', 'channel.status', 'channel.test')"#,
-        format!("mcp:{}", env.admin_key_id)
+    // 动作名与 REST 相同（channel.set_status），按动作筛审计时两条路都能查到
+    let audits: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)::bigint FROM audit_logs
+          WHERE actor = $1 AND action IN ('channel.create', 'channel.set_status', 'channel.test')",
     )
+    .bind(format!("mcp:{}", env.admin_key_id))
     .fetch_one(&env.pg)
     .await
     .unwrap();
