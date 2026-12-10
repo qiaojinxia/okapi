@@ -4001,6 +4001,34 @@ engine `state` 用例加 `sharing_pg`（同一道闸、在途计数分开）；e
 交互 e2e 814 条 809 过，4 条在 9e4d3bd 的构建上一样红（account-mask、date-popover、model-config:630、write-forms 池成员），1 条是沙盒里读不到
 `crates/` 的路径问题。`cargo clippy --workspace --all-targets -D warnings`（1.99）零告警。
 
+### 11.81 CI 变绿；key 进出轮转一处写；选路只读两份快照（2026-12-09）
+
+按 KISS / SOLID 复查后的头两步。CI 自 11 月起红在前端那一步（两个错误码缺文案），后面的 check（fmt / clippy / 集成测试）整段被跳过，
+里面攒下的问题没人看见：fmt 漂移 263 处、`api-surface.py` 把 `req.route.clone()` 当成路由调用而崩、集成测试 25 条红——多是 Phase 4 快照与
+Wave 2–3 的缓存进来之后，测试还按「直接改库马上可见」写。
+
+- **key 进出轮转一处写**（`okapi_engine::key_health::{mark_failed, restore_after_probe, recover_cooled}`）：网关打冷却 / 限流 / 配额 / 失效、
+  worker 探测恢复、冷却到期恢复以前只写 PG 不通知快照，快照只收正常 key，于是最多一个 TTL 内每个请求都先在已知坏的 key 上再失败一次。
+  现在轮转变了就失效 `Channels`（本进程 + 广播）。`channels::mark_key_failure` 返回「这次是否把正常 key 摘出了轮转」（`WITH old … RETURNING
+  old.status = 1`），迟到的失败不让全集群重载；三种摘出合成一条语句。
+- **选路只读两份快照**：模型解析以前是 60 秒 moka 缓存叠在 60 秒模型目录上（没通知的改动最坏两分钟），候选是 1 秒缓存叠在 5 秒拓扑上（空结果
+  也缓存）。两层缓存删掉，`candidates::{resolve_model, model_candidates}` 直接查快照，候选每次拷一份（微秒级）。两份快照同一个 5 秒 TTL，
+  只兜没通知到的改动（手工改库、时间条件）；`generation()` 暴露各自的失效计数，跨副本失效的用例看它涨没涨。运行时指标里「模型 / 候选」两项
+  改报快照规模。快照不再在启动时后台预热，第一个请求单飞加载：后台预热和启动后的写入谁先谁后说不准，同一份「刚改的库」时而立即可见、
+  时而要等 TTL（负载一高就有用例翻红）；按需加载时快照就是第一个请求那一刻的库。
+- **CI**：`cargo fmt`（顺带暴露 8 个靠紧凑写法压在 100 行内的函数，加了写明原因的 allow，其中 3 个随本节改短后撤掉）；两个错误码补文案；
+  api-surface 跳过名为 `route` 的字段；serde_json 1.0.157、url 2.5.9（deny 公告）。
+- **测试**：直接写 PG 的用例照控制台写路径补失效（选路快照、本地用量缓存）；「发布后断言热更为真」改成断言 epoch（发布接口已热更本进程）；
+  分组删除自动发布后的回执；RBAC 探针补新路由的请求体；usage_modalities 的环境在 Drop 里关连接池（循环建几十个环境把 PG 连接用尽）；
+  Retry-After 与组 rpm 的时钟 / 整分钟偶发。
+
+**验收**：store `key_failure_reports_only_the_write_that_takes_an_active_key_out_of_rotation`；gateway
+`a_key_the_gateway_takes_out_of_rotation_is_skipped_by_the_next_request`（5xx + 阈值 1 + 每次不同提示词——429 另有 Redis 额度观测筛 key，
+相同提示词会粘到上次成功的 key，都分辨不出快照有没有被通知；去掉通知它就红）与 `an_unnotified_model_change_is_seen_within_the_snapshot_ttl`
+（直接改库停掉模型，6 秒后 404；改动前 200）。全量隔离套件（干净副本、无 `.env`）：改动前 2518 过 / 25 败（24 条在改动前的提交上同样红），
+第一遍修完后 2540 过 / 3 败，拿掉启动预热后 2544 过 / 0 败（9 条手动用例按原因忽略，含文档测试）。mimic-client 与 main 上 `cargo clippy --workspace --all-targets -D warnings`（1.99）零告警、fmt / 守卫全过。
+仍红：`deny` 的 RUSTSEC-2026-0620（curve25519-dalek 4.x 经 async-nats → nkeys 进来，只影响 nightly 才编进的 AVX-512 后端），是否放行待定。
+
 ## 12. 容量阶梯与故障模式（架构 Review 结论）
 
 ### 12.1 容量三档位（前两档只改部署不改代码）
