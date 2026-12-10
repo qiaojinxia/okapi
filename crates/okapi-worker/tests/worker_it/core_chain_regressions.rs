@@ -294,6 +294,7 @@ async fn spawn_mock(mock: Mock) -> SocketAddr {
 // ---- 测试环境 ----
 
 struct Env {
+    state: gateway::state::AppState,
     pg: PgPool,
     ledger: okapi_ledger::BalanceLedger,
     gateway: SocketAddr,
@@ -371,13 +372,14 @@ async fn setup_funded(route: &str, key_concurrency: Option<i32>, balance: i64) -
     .await
     .unwrap();
     let ledger = state.ledger.clone();
-    let app = gateway::router(state);
+    let app = gateway::router(state.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let gateway = listener.local_addr().unwrap();
     tokio::spawn(async move {
         axum::serve(listener, app).await.unwrap();
     });
     Env {
+        state,
         pg,
         ledger,
         gateway,
@@ -1060,6 +1062,8 @@ async fn subscription_credential_failure_fails_over_without_leaking_the_token_en
         )
         .await
         .unwrap();
+        // 直接写库停了渠道、建了订阅渠道：补上控制台接口会发的失效
+        env.state.invalidate_routing_caches_local();
 
         let resp = reqwest::Client::new()
             .post(format!("http://{}/v1/messages", env.gateway))

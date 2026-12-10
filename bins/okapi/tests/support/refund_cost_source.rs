@@ -62,6 +62,7 @@ async fn run(archived: bool) {
                     .execute(&env.state.pg)
                     .await
                     .unwrap();
+                env.state.invalidate_routing_caches_local();
             }
             let mut tools =
                 json!([{"type":"web_search_20250305","name":"web_search","max_uses":5}]);
@@ -100,6 +101,7 @@ async fn run(archived: bool) {
                 .execute(&env.state.pg)
                 .await
                 .unwrap();
+            env.state.invalidate_routing_caches_local();
             let published = post(&env, "/admin/pricing/publish", &json!({})).await;
             assert!(published["epoch"].as_i64().unwrap() > original.4);
             env.state.pricebook.replace(
@@ -107,7 +109,7 @@ async fn run(archived: bool) {
                     .await
                     .unwrap(),
             );
-            env.state.routing.channel_cost_cache.invalidate_all();
+            env.state.invalidate_routing_caches_local();
             let body = json!({"request_id":id,"reason":"refund provenance"});
             let first = post(&env, "/admin/billing/refund", &body).await;
             assert_eq!(first["refunded_micro"], expected_amount);

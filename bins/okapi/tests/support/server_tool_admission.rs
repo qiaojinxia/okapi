@@ -149,6 +149,7 @@ async fn channel_native_tool_mutation_refunds_before_any_upstream_call() {
             .execute(&env.state.pg)
             .await
             .unwrap();
+        env.state.invalidate_routing_caches_local();
         let response = call(&env, native(Some(2)), false).await;
         assert_eq!(response.status(), 502);
         assert!(response.text().await.unwrap().contains("upstream_error"));
@@ -319,6 +320,7 @@ async fn response_model_tool_prices_cannot_raise_or_remove_the_admitted_profile(
                 .execute(&env.state.pg)
                 .await
                 .unwrap();
+            env.state.invalidate_routing_caches_local();
             let response = call(&env, native(Some(2)), stream).await;
             assert_eq!(response.status(), if stream { 200 } else { 502 });
             assert!(response.text().await.unwrap().contains("upstream_error"));

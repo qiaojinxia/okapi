@@ -227,6 +227,20 @@ async fn get(env: &Env, path: &str, token: &str) -> (u16, Value) {
     (status, body)
 }
 
+/// 同 [`get`]，但跳过统计缓存（`Cache-Control: no-cache`，前端「刷新」也这么发）：用例刚改过库，要读到新数。
+async fn get_fresh(env: &Env, path: &str, token: &str) -> (u16, Value) {
+    let resp = reqwest::Client::new()
+        .get(format!("http://{}{path}", env.addr))
+        .bearer_auth(token)
+        .header("Cache-Control", "no-cache")
+        .send()
+        .await
+        .unwrap();
+    let status = resp.status().as_u16();
+    let body = resp.json::<Value>().await.unwrap_or(Value::Null);
+    (status, body)
+}
+
 /// 统计窗口按机器时区切日：「昨天中午」也按本地时区取，否则 UTC 与本地跨日的那几个小时里
 /// UTC 的昨天会落进本地的今天，上期为空。
 fn local_yesterday_noon() -> String {
@@ -831,7 +845,7 @@ async fn inventory_counts_without_clickhouse() {
     // 计数必然漂移——此前这里断言精确差值 healthy_before - 1，于是在长期 dev 库上
     // 随机红。改为「本渠道确实落到了该状态」（DB 事实，不受并发影响）+ 端点侧的
     // 方向性断言（本渠道必然贡献至少一个 no_key）。
-    let (_, after) = get(&env, "/admin/stats/inventory", &env.super_token).await;
+    let (_, after) = get_fresh(&env, "/admin/stats/inventory", &env.super_token).await;
     let still_active: i64 = sqlx::query_scalar!(
         r#"SELECT count(*) AS "c!" FROM channel_keys WHERE channel_id = $1 AND status = 1"#,
         env.channel_id
@@ -849,7 +863,7 @@ async fn inventory_counts_without_clickhouse() {
     okapi_store::admin::set_channel_pool_codes(&env.pg, env.channel_id, &[])
         .await
         .unwrap();
-    let (_, after) = get(&env, "/admin/stats/inventory", &env.super_token).await;
+    let (_, after) = get_fresh(&env, "/admin/stats/inventory", &env.super_token).await;
     let pools: i64 = sqlx::query_scalar!(
         r#"SELECT count(*) AS "c!" FROM pool_channels WHERE channel_id = $1"#,
         env.channel_id

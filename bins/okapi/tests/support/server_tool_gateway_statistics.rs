@@ -304,11 +304,14 @@ async fn publish_changed_price(env: &Env, epoch: i64) {
     })).await;
     assert_eq!(draft["requires_publish"], true);
     let published = post(env, "/admin/pricing/publish", &json!({})).await;
-    assert!(published["epoch"].as_i64().unwrap() > epoch);
+    let published = published["epoch"].as_i64().unwrap();
+    assert!(published > epoch);
     let book = okapi::kernel::pricing_loader::load_pricebook(&env.state.pg)
         .await
         .unwrap();
-    assert!(env.state.pricebook.swap_if_newer(book));
+    // 发布接口已经让本进程立即热更了 PriceBook（`publish_pricing_epoch`）；这里再换一次只是兜底
+    env.state.pricebook.swap_if_newer(book);
+    assert_eq!(env.state.pricebook.epoch(), published);
 }
 
 async fn check_reports(env: &Env, fetch: bool, refunded: bool, amounts: Amounts) {

@@ -604,7 +604,7 @@ async fn realtime_cost_keeps_selected_config_until_disconnect() {
         .execute(&env.pg)
         .await
         .unwrap();
-    env.state.routing.channel_cost_cache.invalidate_all();
+    env.state.invalidate_routing_caches_local();
     ws.send(CliMsg::text(json!({"type":"response.create"}).to_string()))
         .await
         .unwrap();

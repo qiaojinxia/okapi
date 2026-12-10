@@ -177,6 +177,7 @@ async fn complete_zero_missing_and_local_override_are_distinct_in_both_log_apis(
             .execute(&env.state.pg)
             .await
             .unwrap();
+        env.state.invalidate_routing_caches_local();
         let resp = request(&env, Protocol::Chat, false, false).await;
         assert_eq!(resp.status(), 200, "{}", resp.text().await.unwrap());
         let row = record(&env).await;

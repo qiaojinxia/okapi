@@ -47,11 +47,14 @@ async fn modal_prices_validate_publish_preserve_clear_and_inherit_user_overrides
         .await
         .unwrap();
     assert_eq!(published.status(), 200);
-    assert!(
-        gateway::refresh_pricebook_if_newer(&bed.state)
-            .await
-            .unwrap()
-    );
+    let epoch = published.json::<Value>().await.unwrap()["epoch"]
+        .as_i64()
+        .unwrap();
+    // 发布接口已经让本进程立即热更了价簿（`publish_pricing_epoch`）；这里再刷新一次只是兜底
+    gateway::refresh_pricebook_if_newer(&bed.state)
+        .await
+        .unwrap();
+    assert_eq!(bed.state.pricebook.epoch(), epoch);
     let public: Value = client
         .get(format!(
             "http://{}/api/pricing?model={}",

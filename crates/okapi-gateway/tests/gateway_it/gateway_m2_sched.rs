@@ -529,7 +529,8 @@ async fn cooling_pool_reports_when_a_key_comes_back() {
         .unwrap()
         .parse()
         .unwrap();
-    assert!((100..=120).contains(&seconds), "Retry-After = {seconds}");
+    // 冷却期按 PG 的 now() 写、Retry-After 按网关进程的时钟算：测试库在 Docker 虚机里，两边差一两秒很常见
+    assert!((100..=125).contains(&seconds), "Retry-After = {seconds}");
     let body: Value = resp.json().await.unwrap();
     assert_eq!(body["error"]["code"], "no_available_channel", "{body}");
 }

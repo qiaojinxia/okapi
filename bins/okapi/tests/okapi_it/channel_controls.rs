@@ -200,6 +200,14 @@ async fn setup(provider: &str, settings: Value) -> Env {
 async fn bill(env: &Env, tokens: i32, cost: Option<i64>, customer_charge: i64) {
     sqlx::query("INSERT INTO billing_records(request_id,log_type,user_id,model_name,channel_id,channel_key_id,status,prompt_tokens,completion_tokens,upstream_cost_micro,amount_micro) VALUES($1,2,$2,$3,$4,$5,20,$6,0,$7,$8)")
         .bind(Uuid::new_v4()).bind(env.user).bind(&env.model).bind(env.channel).bind(env.key).bind(tokens).bind(cost).bind(customer_charge).execute(&env.state.pg).await.unwrap();
+    // 真实落账处（`record_key_spend`）会清这条渠道的本地用量短缓存；直接插账单绕过了它
+    env.state.routing.channel_local_usage_cache.invalidate_all();
+}
+
+/// 账号准入。用例直接插 / 回滚 / 归档账单，绕过了落账处的用量缓存失效：先清掉，数的是库里的实数。
+async fn admit(env: &Env) -> Result<(), okapi_providers::UpstreamError> {
+    env.state.routing.channel_local_usage_cache.invalidate_all();
+    account_control::admit(&env.state, env.channel, Some(env.key)).await
 }
 
 #[tokio::test]
@@ -210,11 +218,7 @@ async fn local_token_limit_counts_history_and_survives_archiving_and_transaction
     )
     .await;
     bill(&env, 10, None, 0).await;
-    assert!(
-        account_control::admit(&env.state, env.channel, Some(env.key))
-            .await
-            .is_ok()
-    );
+    assert!(admit(&env).await.is_ok());
     let mut tx = env.state.pg.begin().await.unwrap();
     sqlx::query("INSERT INTO billing_records(request_id,log_type,user_id,model_name,channel_id,status,prompt_tokens,completion_tokens,cached_tokens,reasoning_tokens) VALUES($1,2,$2,$3,$4,20,4,6,3,2)")
         .bind(Uuid::new_v4()).bind(env.user).bind(&env.model).bind(env.channel).execute(&mut *tx).await.unwrap();
@@ -236,11 +240,7 @@ async fn local_token_limit_counts_history_and_survives_archiving_and_transaction
             .tokens,
         20
     );
-    assert!(
-        account_control::admit(&env.state, env.channel, Some(env.key))
-            .await
-            .is_err()
-    );
+    assert!(admit(&env).await.is_err());
     let mut tx = okapi_store::history::read(&env.state.pg).await.unwrap();
     // Archive a bill, retaining its normalized usage exactly as real receipts do.
     sqlx::query("WITH removed AS (DELETE FROM billing_records WHERE channel_id=$1 RETURNING *) INSERT INTO billing_record_receipts(request_id,user_id,model_name,channel_id,status,amount_micro,original_amount_micro,discount_micro,is_stream,pool,usage_details,created_at) SELECT request_id,user_id,model_name,channel_id,status,amount_micro,original_amount_micro,discount_micro,is_stream,pool,jsonb_build_object('tokens',jsonb_build_object('prompt_tokens',prompt_tokens,'completion_tokens',completion_tokens)),created_at FROM removed")
@@ -255,21 +255,13 @@ async fn local_token_limit_counts_history_and_survives_archiving_and_transaction
             20
         );
     }
-    assert!(
-        account_control::admit(&env.state, env.channel, Some(env.key))
-            .await
-            .is_err()
-    );
+    assert!(admit(&env).await.is_err());
     let other = setup(
         "anthropic_max",
         json!({"account_control":{"local_tokens":{"cap":20}}}),
     )
     .await;
-    assert!(
-        account_control::admit(&other.state, other.channel, Some(other.key))
-            .await
-            .is_ok()
-    );
+    assert!(admit(&other).await.is_ok());
 }
 
 /// 渠道累计 token 与累计成本（channel_token_totals）由 billing_records 的插入触发器维护：只累计成功（2）与
@@ -340,34 +332,19 @@ async fn local_cost_limit_gates_an_api_key_channel_on_recorded_upstream_cost() {
     let env = setup("openai", settings.clone()).await;
     bill(&env, 5, Some(400), 9_000_000).await;
     bill(&env, 500, None, 9_000_000).await;
-    assert!(
-        account_control::admit(&env.state, env.channel, Some(env.key))
-            .await
-            .is_ok()
-    );
+    assert!(admit(&env).await.is_ok());
     let usage = okapi_store::channel_usage::local_usage(&env.state.pg, env.channel, "total")
         .await
         .unwrap();
     assert_eq!((usage.cost_micro, usage.tokens), (400, 505));
     assert!(usage.window_start.is_none() && usage.window_end.is_none());
     bill(&env, 5, Some(599), 0).await;
-    assert!(
-        account_control::admit(&env.state, env.channel, Some(env.key))
-            .await
-            .is_ok(),
-        "999 < 1000：差一微美元也还没到"
-    );
+    assert!(admit(&env).await.is_ok(), "999 < 1000：差一微美元也还没到");
     bill(&env, 5, Some(1), 0).await;
-    let error = account_control::admit(&env.state, env.channel, Some(env.key))
-        .await
-        .unwrap_err();
+    let error = admit(&env).await.unwrap_err();
     assert_eq!(local_block_reason(&error), "local_cost");
     let other = setup("openai", settings).await;
-    assert!(
-        account_control::admit(&other.state, other.channel, Some(other.key))
-            .await
-            .is_ok()
-    );
+    assert!(admit(&other).await.is_ok());
 }
 
 /// 按周期的上限只数本周期（机器时区的自然日 / 周 / 月）：更早的账单不占本周期，只进累计总量；
@@ -392,9 +369,7 @@ async fn periodic_local_caps_count_only_the_current_window_and_survive_archiving
         .await
         .unwrap();
         assert!(
-            account_control::admit(&env.state, env.channel, Some(env.key))
-                .await
-                .is_ok(),
+            admit(&env).await.is_ok(),
             "{period}：400 天前花掉的不占本周期"
         );
         let window = okapi_store::channel_usage::local_usage(&env.state.pg, env.channel, period)
@@ -409,9 +384,7 @@ async fn periodic_local_caps_count_only_the_current_window_and_survive_archiving
         assert_eq!((total.cost_micro, total.tokens), (5000, 7), "{period}");
 
         bill(&env, 3, Some(1000), 0).await;
-        let error = account_control::admit(&env.state, env.channel, Some(env.key))
-            .await
-            .unwrap_err();
+        let error = admit(&env).await.unwrap_err();
         assert_eq!(local_block_reason(&error), "local_cost", "{period}");
         let mut tx = okapi_store::history::read(&env.state.pg).await.unwrap();
         sqlx::query("WITH removed AS (DELETE FROM billing_records WHERE channel_id=$1 AND created_at>now()-interval '1 hour' RETURNING *) INSERT INTO billing_record_receipts(request_id,user_id,model_name,channel_id,status,amount_micro,original_amount_micro,discount_micro,upstream_cost_micro,is_stream,pool,usage_details,created_at) SELECT request_id,user_id,model_name,channel_id,status,amount_micro,original_amount_micro,discount_micro,upstream_cost_micro,is_stream,pool,jsonb_build_object('tokens',jsonb_build_object('prompt_tokens',prompt_tokens,'completion_tokens',completion_tokens)),created_at FROM removed")
@@ -421,12 +394,7 @@ async fn periodic_local_caps_count_only_the_current_window_and_survive_archiving
             .await
             .unwrap();
         assert_eq!((window.cost_micro, window.tokens), (1000, 3), "{period}");
-        assert!(
-            account_control::admit(&env.state, env.channel, Some(env.key))
-                .await
-                .is_err(),
-            "{period}"
-        );
+        assert!(admit(&env).await.is_err(), "{period}");
 
         // 两项都到了报成本；成本没到、Token 到了才按 Token 挡（它的周期是累计总量，400 天前的 7 个也算）
         for (cost_cap, reason) in [(1000, "local_cost"), (1001, "local_tokens")] {
@@ -440,9 +408,7 @@ async fn periodic_local_caps_count_only_the_current_window_and_survive_archiving
                 .await
                 .unwrap();
             env.state.invalidate_routing_caches();
-            let error = account_control::admit(&env.state, env.channel, Some(env.key))
-                .await
-                .unwrap_err();
+            let error = admit(&env).await.unwrap_err();
             assert_eq!(local_block_reason(&error), reason, "{period}");
         }
     }
@@ -471,16 +437,10 @@ async fn a_capped_channel_is_not_used_while_its_usage_cannot_be_read() {
         assert_eq!(found.len(), 1);
         candidates.push(found);
         // 放行一次，策略进了缓存；之后库不可用时只剩「读用量」这一步会失败
-        assert!(
-            account_control::admit(&env.state, env.channel, Some(env.key))
-                .await
-                .is_ok()
-        );
+        assert!(admit(env).await.is_ok());
         env.state.pg.close().await;
     }
-    let error = account_control::admit(&capped.state, capped.channel, Some(capped.key))
-        .await
-        .unwrap_err();
+    let error = admit(&capped).await.unwrap_err();
     assert_eq!(local_block_reason(&error), "local_usage_unavailable");
     account_control::retain_available(
         &capped.state,
@@ -491,11 +451,7 @@ async fn a_capped_channel_is_not_used_while_its_usage_cannot_be_read() {
     .await;
     assert!(candidates[0].is_empty(), "读不到用量的候选要被筛掉");
 
-    assert!(
-        account_control::admit(&plain.state, plain.channel, Some(plain.key))
-            .await
-            .is_ok()
-    );
+    assert!(admit(&plain).await.is_ok());
     account_control::retain_available(
         &plain.state,
         &mut candidates[1],
@@ -632,11 +588,7 @@ async fn either_upstream_window_can_pause_a_subscription_with_no_legacy_threshol
             .set(&cache_key, cached.to_string(), None, None, false)
             .await
             .unwrap();
-        assert!(
-            account_control::admit(&env.state, env.channel, Some(env.key))
-                .await
-                .is_err()
-        );
+        assert!(admit(&env).await.is_err());
         for window in cached["snapshot"]["windows"].as_array_mut().unwrap() {
             window["used_percent"] = json!(if window["window_secs"] == 18000 {
                 80
@@ -648,11 +600,7 @@ async fn either_upstream_window_can_pause_a_subscription_with_no_legacy_threshol
             .set(&cache_key, cached.to_string(), None, None, false)
             .await
             .unwrap();
-        assert!(
-            account_control::admit(&env.state, env.channel, Some(env.key))
-                .await
-                .is_err()
-        );
+        assert!(admit(&env).await.is_err());
         for window in cached["snapshot"]["windows"].as_array_mut().unwrap() {
             if window["window_secs"] == 18000 {
                 window["resets_at"] = json!(1);
@@ -662,11 +610,7 @@ async fn either_upstream_window_can_pause_a_subscription_with_no_legacy_threshol
             .set(&cache_key, cached.to_string(), None, None, false)
             .await
             .unwrap();
-        assert!(
-            account_control::admit(&env.state, env.channel, Some(env.key))
-                .await
-                .is_ok()
-        );
+        assert!(admit(&env).await.is_ok());
     }
 }
 
@@ -677,7 +621,7 @@ async fn historical_request_caps_no_longer_gate_or_count_inference_attempts() {
         json!({"account_control":{"usage":{"requests":3}}}),
     )
     .await;
-    let futures = (0..20).map(|_| account_control::admit(&env.state, env.channel, Some(env.key)));
+    let futures = (0..20).map(|_| admit(&env));
     let results = futures::future::join_all(futures).await;
     assert_eq!(results.iter().filter(|r| r.is_ok()).count(), 20);
     let snapshot = okapi_store::channel_usage::snapshot(&env.state.pg, env.channel, "day")
@@ -700,28 +644,16 @@ async fn historical_cost_caps_are_inactive_even_with_unknown_cost() {
     )
     .await;
     bill(&env, 11, Some(500), 9_000_000).await;
-    assert!(
-        account_control::admit(&env.state, env.channel, Some(env.key))
-            .await
-            .is_ok()
-    );
+    assert!(admit(&env).await.is_ok());
     bill(&env, 11, Some(500), 0).await;
-    assert!(
-        account_control::admit(&env.state, env.channel, Some(env.key))
-            .await
-            .is_ok()
-    );
+    assert!(admit(&env).await.is_ok());
     let other = setup(
         "openai",
         json!({"account_control":{"usage":{"cost_micro":1000}}}),
     )
     .await;
     bill(&other, 0, None, 0).await;
-    assert!(
-        account_control::admit(&other.state, other.channel, Some(other.key))
-            .await
-            .is_ok()
-    );
+    assert!(admit(&other).await.is_ok());
 }
 
 #[tokio::test]
@@ -732,22 +664,14 @@ async fn historical_token_caps_are_inactive_and_do_not_create_calendar_counters(
     )
     .await;
     bill(&env, 11, Some(0), 0).await;
-    assert!(
-        account_control::admit(&env.state, env.channel, Some(env.key))
-            .await
-            .is_ok()
-    );
+    assert!(admit(&env).await.is_ok());
     let other = setup(
         "openai",
         json!({"account_control":{"usage":{"requests":2}}}),
     )
     .await;
     sqlx::query("INSERT INTO channel_usage_windows(channel_id,period,window_start,window_end,requests) VALUES($1,'day',now()-interval '2 days',now()-interval '1 day',999)").bind(other.channel).execute(&other.state.pg).await.unwrap();
-    assert!(
-        account_control::admit(&other.state, other.channel, Some(other.key))
-            .await
-            .is_ok()
-    );
+    assert!(admit(&other).await.is_ok());
     assert_eq!(
         okapi_store::channel_usage::snapshot(&other.state.pg, other.channel, "day")
             .await
@@ -909,11 +833,7 @@ async fn quota_observation_blocks_at_threshold_and_cannot_follow_a_reauthorized_
                 .headroom(chrono::Utc::now().timestamp()),
             Some(5)
         );
-        assert!(
-            account_control::admit(&env.state, env.channel, Some(env.key))
-                .await
-                .is_err()
-        );
+        assert!(admit(&env).await.is_err());
         let mut credential = OAuthCredential::parse(&plaintext).unwrap();
         credential.account_id = Some("another-account".into());
         credential.access_token = "low-quota-access".into();
@@ -928,11 +848,7 @@ async fn quota_observation_blocks_at_threshold_and_cannot_follow_a_reauthorized_
                 .await
                 .is_none()
         );
-        assert!(
-            account_control::admit(&env.state, env.channel, Some(env.key))
-                .await
-                .is_ok()
-        );
+        assert!(admit(&env).await.is_ok());
         assert_eq!(env.mock.refresh.load(Ordering::SeqCst), 0);
     }
 }
@@ -1289,11 +1205,7 @@ async fn channel_admin_validates_controls_and_usage_does_not_expose_credentials_
         .await
         .unwrap();
     assert_eq!(response.status(), 200, "{}", response.text().await.unwrap());
-    assert!(
-        account_control::admit(&env.state, env.channel, Some(env.key))
-            .await
-            .is_ok()
-    );
+    assert!(admit(&env).await.is_ok());
     let url = format!("{base}/admin/channels/{}/usage", env.channel);
     let response = client
         .get(&url)
@@ -1466,11 +1378,7 @@ async fn subscription_quota_is_observed_without_a_configured_percentage_cap() {
             window_secs: Some(604_800),
         }]
     );
-    assert!(
-        account_control::admit(&env.state, env.channel, Some(env.key))
-            .await
-            .is_ok()
-    );
+    assert!(admit(&env).await.is_ok());
     let redis = okapi_store::connect_redis(&std::env::var("OKAPI_REDIS_URL").unwrap())
         .await
         .unwrap();
@@ -1484,9 +1392,7 @@ async fn subscription_quota_is_observed_without_a_configured_percentage_cap() {
         .await
         .unwrap();
     assert!(
-        account_control::admit(&env.state, env.channel, Some(env.key))
-            .await
-            .is_ok(),
+        admit(&env).await.is_ok(),
         "a spent Fable week must not stop the account"
     );
     cached["snapshot"]["windows"][0]["used_percent"] = json!(100);
@@ -1494,11 +1400,7 @@ async fn subscription_quota_is_observed_without_a_configured_percentage_cap() {
         .set(&cache_key, cached.to_string(), None, None, false)
         .await
         .unwrap();
-    assert!(
-        account_control::admit(&env.state, env.channel, Some(env.key))
-            .await
-            .is_err()
-    );
+    assert!(admit(&env).await.is_err());
 }
 
 #[tokio::test]

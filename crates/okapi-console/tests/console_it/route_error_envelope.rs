@@ -72,6 +72,11 @@ fn public_endpoint(endpoint: &Endpoint) -> bool {
     if endpoint.path == "/healthz" && method == "GET" {
         return true;
     }
+    // 没配 OKAPI_METRICS_TOKEN 时 /metrics 放行内网 / 环回的抓取（`check_scrape_access`，外网对端 403
+    // 由 kernel 的单测覆盖）；本用例的客户端就在环回上
+    if endpoint.path == "/metrics" && method == "GET" {
+        return true;
+    }
     // 既有公开目录契约，成功内容由 gateway_models_list / gateway_gemini_ingress 验证。
     if endpoint.surface == "gateway"
         && method == "GET"
@@ -196,7 +201,10 @@ fn console_probe_body(path: &str) -> Value {
         }
         "/admin/channels/oauth/start" => json!({"provider": "codex"}),
         "/admin/channels/oauth/exchange" => json!({"state": "audit", "code": "audit"}),
-        "/admin/channels/{id}/credential" => json!({"credential": "audit-fixture"}),
+        "/admin/channels/{id}/credential" | "/admin/channels/{id}/keys" => {
+            json!({"credential": "audit-fixture"})
+        }
+        "/admin/channels/{id}/pin" => json!({"pinned": true}),
         "/admin/channels/{id}/duplicate" => json!({"name": "audit-copy"}),
         "/admin/channels/{id}/pools" => json!({"pools": ["default"]}),
         "/admin/channels/{id}/status" => json!({"status": 1}),

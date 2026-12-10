@@ -117,8 +117,10 @@ async fn call(
     (status, r.json().await.unwrap_or(Value::Null))
 }
 
-/// 删分组、删模型的回执都带 `requires_publish: true`：价簿要等下一次发布才跟上，
-/// 前端据此提示去发布。回执之外，库里的行确实没了。
+/// 删模型的回执带 `requires_publish: true`：价簿要等下一次发布才跟上，前端据此提示去发布。
+/// 分组改动自 ab5166f6 起由有发布权限的人直接增量发布，回执的 `requires_publish` 只看线上价簿里
+/// 还有没有这个分组——从没进过已发布价簿的分组，删了也不用再发布（`epoch` 为空：没有发生发布）。
+/// 回执之外，库里的行确实没了。
 #[tokio::test]
 async fn deleting_pricing_objects_flags_requires_publish() {
     let _serial = SERIAL.lock().await;
@@ -143,7 +145,10 @@ async fn deleting_pricing_objects_flags_requires_publish() {
     )
     .await;
     assert_eq!(status, 200, "{body}");
-    assert_eq!(body, json!({"ok": true, "requires_publish": true}));
+    assert_eq!(
+        body,
+        json!({"ok": true, "requires_publish": false, "epoch": null})
+    );
     let left: i64 = sqlx::query_scalar("SELECT count(*) FROM price_groups WHERE group_code = $1")
         .bind(&group)
         .fetch_one(&bed.pg)

@@ -58,6 +58,7 @@ async fn converted_response_model_prices_cannot_raise_or_remove_the_admitted_pro
                     .execute(&env.state.pg)
                     .await
                     .unwrap();
+                env.state.invalidate_routing_caches_local();
                 let response = request_with_tools(
                     &env,
                     ingress,
@@ -93,6 +94,7 @@ async fn native_gemini_google_search_requires_channel_tool_capability() {
         .execute(&env.state.pg)
         .await
         .unwrap();
+    env.state.invalidate_routing_caches_local();
     let response = request_with_tools(
         &env,
         Protocol::Gemini,

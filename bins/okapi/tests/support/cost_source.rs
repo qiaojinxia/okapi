@@ -56,6 +56,7 @@ async fn run(initial_cost: i64, expected_cost: i64) {
                 .execute(&env.state.pg)
                 .await
                 .unwrap();
+            env.state.invalidate_routing_caches_local();
             let call = {
                 let env = env.clone();
                 tokio::spawn(async move {
@@ -82,7 +83,7 @@ async fn run(initial_cost: i64, expected_cost: i64) {
                 .execute(&env.state.pg)
                 .await
                 .unwrap();
-            env.state.routing.channel_cost_cache.invalidate_all();
+            env.state.invalidate_routing_caches_local();
             gate.release.notify_one();
             let (status, body) = tokio::time::timeout(Duration::from_secs(10), call)
                 .await

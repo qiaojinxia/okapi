@@ -306,10 +306,16 @@ async fn tiered_pricing_is_writable_and_billed() {
         .await
         .unwrap();
     assert_eq!(published.status(), 200);
-    assert!(
-        gateway::refresh_pricebook_if_newer(&bed.state)
-            .await
-            .unwrap(),
+    let epoch = published.json::<Value>().await.unwrap()["epoch"]
+        .as_i64()
+        .unwrap();
+    // 发布接口已经让本进程立即热更了价簿（`publish_pricing_epoch`）；这里再刷新一次只是兜底
+    gateway::refresh_pricebook_if_newer(&bed.state)
+        .await
+        .unwrap();
+    assert_eq!(
+        bed.state.pricebook.epoch(),
+        epoch,
         "发布后价簿应热更到新 epoch"
     );
 
@@ -412,6 +418,8 @@ async fn record_ip_log_switch_suppresses_client_ip() {
 /// 发布后**不显式刷新价簿**就去改分组：`set_user_groups` 自己会按需追最新 epoch——
 /// 未配 NATS 的 console 靠这一步才不会把刚发布的分组误拒。
 /// 新分组沿用当前生效分组的渠道池，两笔请求路由相同、只有倍率不同。
+// rustfmt 展开后过了 100 行（原先靠写得紧凑压在上限内）；拆分留到改这里的时候做
+#[allow(clippy::too_many_lines)]
 #[tokio::test]
 async fn group_assignment_is_validated_and_billed_immediately() {
     let _serial = SERIAL.lock().await;

@@ -161,6 +161,17 @@ pub(super) struct Env {
     shared_clickhouse: bool,
 }
 
+/// 很多用例在一个循环里建几十个 Env。网关的后台任务（快照预热、同步、结算……）各攥着一份连接池的克隆，
+/// 要等整条用例的运行时结束才放手；不关的话连接攒到 PG 的上限（默认 100），后面的 `connect_pg` 报 PoolTimedOut。
+impl Drop for Env {
+    fn drop(&mut self) {
+        let pg = self.state.pg.clone();
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn(async move { pg.close().await });
+        }
+    }
+}
+
 impl Env {
     /// This case's ClickHouse client, with the statistics schema in place.
     ///

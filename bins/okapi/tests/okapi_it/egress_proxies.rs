@@ -181,6 +181,7 @@ async fn dead_addr() -> SocketAddr {
 }
 
 struct Bed {
+    state: gateway::state::AppState,
     pg: PgPool,
     console: SocketAddr,
     gateway: SocketAddr,
@@ -240,8 +241,11 @@ async fn setup() -> Bed {
         .await
         .unwrap();
     let gateway = serve(gateway::router(state.clone())).await;
-    let console = serve(console::router(state)).await;
+    let console = serve(console::router(state.clone())).await;
+    // 主密钥是构建之后才装上的：启动时的快照预热解不开密文 key，换了密钥要重载
+    state.invalidate_routing_caches_local();
     Bed {
+        state,
         pg,
         console,
         gateway,
@@ -325,6 +329,8 @@ impl Bed {
             .execute(&self.pg)
             .await
             .unwrap();
+        // 直接写库建了渠道：补上控制台接口会发的失效
+        self.state.invalidate_routing_caches_local();
         (channel_id, key_id)
     }
 
@@ -1683,6 +1689,7 @@ async fn admission_exclusions_are_recorded_in_request_diagnostics() {
     .execute(&bed.pg)
     .await
     .unwrap();
+    bed.state.invalidate_routing_caches_local();
     let user: i64 = sqlx::query_scalar("SELECT id FROM users ORDER BY id LIMIT 1")
         .fetch_one(&bed.pg)
         .await

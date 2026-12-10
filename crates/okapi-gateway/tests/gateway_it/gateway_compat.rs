@@ -23,6 +23,7 @@ async fn mock_ok(_body: axum::body::Bytes) -> axum::response::Response {
 mod published_pricing;
 
 struct TestEnv {
+    state: gateway::state::AppState,
     pg: PgPool,
     gateway: SocketAddr,
     token: String,
@@ -94,7 +95,7 @@ async fn setup(model_rpm: Option<i64>) -> TestEnv {
         .credit(user_id, Money::from_micros(10_000_000))
         .await
         .unwrap();
-    let app = gateway::router(state);
+    let app = gateway::router(state.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move {
@@ -108,6 +109,7 @@ async fn setup(model_rpm: Option<i64>) -> TestEnv {
     });
 
     TestEnv {
+        state,
         pg,
         gateway: addr,
         token,
@@ -282,6 +284,8 @@ async fn list_models_is_openai_shaped_and_skips_disabled() {
     .execute(&env.pg)
     .await
     .unwrap();
+    // 直接写库停了模型：补上控制台接口会发的失效（模型列表有 60 秒缓存）
+    env.state.invalidate_routing_caches_local();
     let after: Value = client
         .get(&url)
         .bearer_auth(&env.token)

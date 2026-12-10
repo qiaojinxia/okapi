@@ -11,6 +11,8 @@ async fn image_cost_is_pinned_for_sync_and_async_requests() {
                 .execute(&env.state.pg)
                 .await
                 .unwrap();
+            // 直接写库改了渠道成本：补上控制台接口会发的失效
+            env.state.invalidate_routing_caches_local();
             let pending = dispatch(&env, asynchronous).await;
             let peer = env.peer().await;
             assert_eq!(peer.body["n"], 2);
@@ -20,7 +22,7 @@ async fn image_cost_is_pinned_for_sync_and_async_requests() {
                 .execute(&env.state.pg)
                 .await
                 .unwrap();
-            env.state.routing.channel_cost_cache.invalidate_all();
+            env.state.invalidate_routing_caches_local();
             peer.images(2);
             timeout(WAIT, pending).await.unwrap().unwrap();
             env.assert_money(PRICE * 2, 1).await;

@@ -207,6 +207,7 @@ async fn primary(env: &Env, available: bool) -> String {
         .execute(&env.state.pg)
         .await
         .unwrap();
+    env.state.invalidate_routing_caches_local();
     if available {
         sqlx::query("UPDATE channels SET models=$2 WHERE name=$1")
             .bind(&env.model)
@@ -214,7 +215,7 @@ async fn primary(env: &Env, available: bool) -> String {
             .execute(&env.state.pg)
             .await
             .unwrap();
-        env.state.routing.cand_cache.invalidate_all();
+        env.state.invalidate_routing_caches_local();
     }
     publish(env).await;
     primary
@@ -270,9 +271,10 @@ async fn frozen_fallback_case(available: bool, stream: bool) {
             .execute(&env.state.pg)
             .await
             .unwrap();
+        env.state.invalidate_routing_caches_local();
     }
     assert!(publish(&env).await > epoch);
-    env.state.routing.model_cache.invalidate_all();
+    env.state.invalidate_routing_caches_local();
     gate.release.notify_one();
     let (status, body) = tokio::time::timeout(Duration::from_secs(10), call)
         .await
@@ -353,6 +355,7 @@ async fn excluded_fallbacks_are_absent_from_the_actual_hold_evidence() {
                     .execute(&env.state.pg)
                     .await
                     .unwrap();
+                env.state.invalidate_routing_caches_local();
             }
             "max_price" => {
                 sqlx::query("UPDATE model_pricing SET model_ratio=9 WHERE model_id=(SELECT id FROM models WHERE model_name=$1)").bind(&env.model).execute(&env.state.pg).await.unwrap();
@@ -361,7 +364,7 @@ async fn excluded_fallbacks_are_absent_from_the_actual_hold_evidence() {
             }
             _ => unreachable!(),
         }
-        env.state.routing.model_cache.invalidate_all();
+        env.state.invalidate_routing_caches_local();
         let response = primary_request(&env, &primary, false, prefs).await;
         assert_eq!(response.status(), 200);
         assert!(!response.text().await.unwrap().contains("upstream_error"));
@@ -458,6 +461,7 @@ async fn failed_admitted_requests_keep_only_estimate_metadata_and_zero_money() {
                     .execute(&env.state.pg)
                     .await
                     .unwrap();
+                env.state.invalidate_routing_caches_local();
             }
             let response =
                 request_with_tools(&env, Protocol::Anthropic, stream, false, Some(search())).await;

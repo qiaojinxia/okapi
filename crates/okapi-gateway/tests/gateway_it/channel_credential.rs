@@ -108,6 +108,8 @@ async fn setup(seal_at_rest: bool, gateway_has_key: bool) -> Env {
         .await
         .unwrap();
     state.master_key = gateway_has_key.then(|| Arc::from(mk.as_str()));
+    // 启动时的快照预热用的还是构建时（没有主密钥）的状态，解不开密文 key 会把它跳过；换了密钥要重载
+    state.invalidate_routing_caches_local();
     state
         .ledger
         .credit(user_id, Money::from_micros(10_000_000))

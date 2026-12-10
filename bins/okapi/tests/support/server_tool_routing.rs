@@ -28,6 +28,7 @@ async fn native_tools_cannot_bypass_explicit_channel_denial_and_plain_requests_s
                 .execute(&env.state.pg)
                 .await
                 .unwrap();
+            env.state.invalidate_routing_caches_local();
             let response = request_with_tools(
                 &env,
                 ingress,
