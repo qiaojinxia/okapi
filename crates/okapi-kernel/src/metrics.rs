@@ -547,7 +547,7 @@ impl Metrics {
 
         let maint = self.worker_maintenance_runs.snapshot();
         if !maint.is_empty() {
-            out.push_str("# HELP okapi_worker_maintenance_runs_total Periodic worker maintenance outcomes.\n");
+            out.push_str("# HELP okapi_worker_maintenance_runs_total Periodic worker maintenance rounds: ok/failed once a round finishes, skipped when another replica holds the lease, redis_unavailable when a round runs without one.\n");
             out.push_str("# TYPE okapi_worker_maintenance_runs_total counter\n");
             for ((job, outcome), count) in maint {
                 let _ = writeln!(
@@ -824,7 +824,7 @@ mod tests {
         m.record_auth_cache(false);
         m.record_routing_invalidation_revision();
         m.record_settlement_batch(8, Duration::from_millis(12), 0);
-        m.record_worker_maintenance("reconcile", "ran");
+        m.record_worker_maintenance("reconcile", "failed");
 
         let body = m.render_prometheus(&RuntimeSnapshot {
             role: "gateway",
@@ -853,11 +853,9 @@ mod tests {
         assert!(body.contains("okapi_pg_pool_connections{role=\"gateway\",state=\"active\"} 3"));
         assert!(body.contains("okapi_pricebook_epoch 7"));
         assert!(body.contains("okapi_routing_cache_invalidations_total{source=\"revision\"} 1"));
-        assert!(
-            body.contains(
-                "okapi_worker_maintenance_runs_total{job=\"reconcile\",outcome=\"ran\"} 1"
-            )
-        );
+        assert!(body.contains(
+            "okapi_worker_maintenance_runs_total{job=\"reconcile\",outcome=\"failed\"} 1"
+        ));
     }
 
     #[test]

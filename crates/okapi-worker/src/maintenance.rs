@@ -261,7 +261,20 @@ impl Drop for AbortOnDrop {
     }
 }
 
+/// 一轮维护跑完后记进 `okapi_worker_maintenance_runs_total` 的结果：工作函数自己报成败
+/// （`true` = 这一轮没有出错），被停机打断的一轮不记。领到锁时还不知道成败，不能在那时就记。
+fn round_outcome(stopped: bool, ok: bool) -> Option<&'static str> {
+    if stopped {
+        None
+    } else if ok {
+        Some("ok")
+    } else {
+        Some("failed")
+    }
+}
+
 /// 在 Redis 分布式维护租约保护下执行一轮后台任务（含自动心跳续租与 CAS 释放）。
+/// `work` 返回 `true` 表示这一轮没有出错；结果在跑完后记指标（见 [`round_outcome`]）。
 /// 返回 `true` 表示收到了停机信号，调用方应立即退出循环。
 pub(crate) fn run_leased<'a, F>(
     sched: &'a SchedulerRedis,
@@ -273,26 +286,29 @@ pub(crate) fn run_leased<'a, F>(
     work: F,
 ) -> impl std::future::Future<Output = bool> + Send + 'a
 where
-    F: std::future::Future<Output = ()> + Send + 'a,
+    F: std::future::Future<Output = bool> + Send + 'a,
 {
     let mut work = Box::pin(work);
     async move {
         if *stop.borrow() {
             return true;
         }
-        let (token, outcome) = match sched
+        let token = match sched
             .maintenance_claim(job, node, lock_ttl_secs, round_ttl_secs)
             .await
         {
-            MaintenanceLease::Acquired(token) => (Some(token), "ran"),
-            MaintenanceLease::RedisUnavailable => (None, "redis_unavailable"),
+            MaintenanceLease::Acquired(token) => Some(token),
+            MaintenanceLease::RedisUnavailable => {
+                // 没有租约照样跑这一轮（单机兜底），跑完另记 ok / failed
+                okapi_kernel::metrics::global().record_worker_maintenance(job, "redis_unavailable");
+                None
+            }
             MaintenanceLease::Skipped => {
                 okapi_kernel::metrics::global().record_worker_maintenance(job, "skipped");
                 tracing::trace!(job, "maintenance skipped; held by another replica");
                 return false;
             }
         };
-        okapi_kernel::metrics::global().record_worker_maintenance(job, outcome);
         let heartbeat_secs = u64::try_from((lock_ttl_secs / 3).max(5)).unwrap_or(5);
         let heartbeat = token.as_ref().map(|token| {
             let sched = sched.clone();
@@ -309,13 +325,16 @@ where
                 }
             }))
         });
-        let stopped = tokio::select! {
-            _ = stop.changed() => true,
-            () = &mut work => false,
+        let (stopped, ok) = tokio::select! {
+            _ = stop.changed() => (true, false),
+            ok = &mut work => (false, ok),
         };
         drop(heartbeat);
         if let Some(token) = token {
             sched.maintenance_release(job, &token).await;
+        }
+        if let Some(outcome) = round_outcome(stopped, ok) {
+            okapi_kernel::metrics::global().record_worker_maintenance(job, outcome);
         }
         stopped
     }
@@ -340,7 +359,7 @@ pub(super) async fn run_maintenance(
         if !job.needs_lease() {
             tokio::select! {
                 _ = stop.changed() => return,
-                () = maintenance_once(&ctx, job) => {}
+                _ = maintenance_once(&ctx, job) => {}
             }
             continue;
         }
@@ -361,13 +380,18 @@ pub(super) async fn run_maintenance(
     }
 }
 
-pub(super) async fn maintenance_once(ctx: &MaintenanceContext, job: MaintenanceJob) {
+/// 跑一轮指定的维护任务；返回 `true` 表示这一轮没有出错（错误各自打过日志）。
+pub(super) async fn maintenance_once(ctx: &MaintenanceContext, job: MaintenanceJob) -> bool {
     let ch = match &ctx.ch {
         Some(sink) => sink.ready().await,
         None => None,
     };
     match job {
-        MaintenanceJob::chsink_tick => transport_tick(&ctx.pg, ctx.js.as_ref(), ch).await,
+        // 每秒一拍的投递不进维护指标（不走租约），失败在 transport_tick 里各自记日志
+        MaintenanceJob::chsink_tick => {
+            transport_tick(&ctx.pg, ctx.js.as_ref(), ch).await;
+            true
+        }
         MaintenanceJob::unit_calibration => run_unit_calibration(ch).await,
         MaintenanceJob::subscriptions => run_subscriptions(ctx).await,
         MaintenanceJob::sweep => run_sweep(ctx).await,
@@ -387,9 +411,9 @@ static UNIT_CALIBRATION_IDLE_UNTIL: std::sync::Mutex<Option<std::time::Instant>>
     std::sync::Mutex::new(None);
 const UNIT_CALIBRATION_IDLE_BACKOFF: std::time::Duration = std::time::Duration::from_mins(10);
 
-async fn run_unit_calibration(ch: Option<&okapi_store::ChClient>) {
+async fn run_unit_calibration(ch: Option<&okapi_store::ChClient>) -> bool {
     let Some(ch) = ch else {
-        return;
+        return true;
     };
     let now = std::time::Instant::now();
     if UNIT_CALIBRATION_IDLE_UNTIL
@@ -398,22 +422,27 @@ async fn run_unit_calibration(ch: Option<&okapi_store::ChClient>) {
         .and_then(|until| *until)
         .is_some_and(|until| now < until)
     {
-        return;
+        return true;
     }
     match legacy_speech::process_once(ch, 500).await {
         Ok(0) => {
             if let Ok(mut until) = UNIT_CALIBRATION_IDLE_UNTIL.lock() {
                 *until = Some(now + UNIT_CALIBRATION_IDLE_BACKOFF);
             }
+            true
         }
-        Ok(rows) => tracing::debug!(rows, "historical speech unit calibration batch"),
+        Ok(rows) => {
+            tracing::debug!(rows, "historical speech unit calibration batch");
+            true
+        }
         Err(error) => {
             tracing::error!(%error, "historical speech unit calibration deferred");
+            false
         }
     }
 }
 
-async fn run_subscriptions(ctx: &MaintenanceContext) {
+async fn run_subscriptions(ctx: &MaintenanceContext) -> bool {
     match subscriptions_tick(&ctx.pg, &ctx.ledger, &ctx.redis, chrono::Utc::now()).await {
         Ok(r) if r.rolled + r.expired + r.failed > 0 => {
             tracing::info!(
@@ -422,31 +451,39 @@ async fn run_subscriptions(ctx: &MaintenanceContext) {
                 failed = r.failed,
                 "订阅滚窗 / 到期处理"
             );
+            r.failed == 0
         }
-        Ok(_) => {}
-        Err(err) => tracing::error!(error = %err, "订阅滚窗 / 到期处理失败"),
+        Ok(_) => true,
+        Err(err) => {
+            tracing::error!(error = %err, "订阅滚窗 / 到期处理失败");
+            false
+        }
     }
 }
 
-async fn run_sweep(ctx: &MaintenanceContext) {
+async fn run_sweep(ctx: &MaintenanceContext) -> bool {
     // 预扣截止时间按 Redis TIME 写入，判过期也用它，不用 worker 本机时钟
     let now = match ctx.ledger.server_now().await {
         Ok(now) => now,
         Err(err) => {
             tracing::error!(error = %err, "悬置预扣清理跳过：读取 Redis 时钟失败");
-            return;
+            return false;
         }
     };
     match sweep_expired_reservations(&ctx.pg, &ctx.ledger, now).await {
         Ok(swept) if !swept.is_empty() => {
             tracing::warn!(count = swept.len(), "悬置预扣已清理");
+            true
         }
-        Ok(_) => {}
-        Err(err) => tracing::error!(error = %err, "悬置预扣清理失败"),
+        Ok(_) => true,
+        Err(err) => {
+            tracing::error!(error = %err, "悬置预扣清理失败");
+            false
+        }
     }
 }
 
-async fn run_reconcile(ctx: &MaintenanceContext) {
+async fn run_reconcile(ctx: &MaintenanceContext) -> bool {
     let started = chrono::Utc::now();
     let remote = ctx.sched.maint_reconcile_clock_get().await;
     let since = {
@@ -467,43 +504,62 @@ async fn run_reconcile(ctx: &MaintenanceContext) {
             ctx.sched
                 .maint_reconcile_clock_set(started.timestamp(), is_full)
                 .await;
+            true
         }
-        Err(err) => tracing::error!(error = %err, "对账失败"),
+        Err(err) => {
+            tracing::error!(error = %err, "对账失败");
+            false
+        }
     }
 }
 
-async fn run_partition(pg: &sqlx::PgPool) {
+async fn run_partition(pg: &sqlx::PgPool) -> bool {
+    let mut ok = true;
     match ensure_next_month_partitions(pg, chrono::Utc::now()).await {
         Ok(created) if !created.is_empty() => {
             tracing::info!(?created, "已创建下月分区");
         }
         Ok(_) => {}
-        Err(err) => tracing::error!(error = %err, "分区维护失败"),
+        Err(err) => {
+            tracing::error!(error = %err, "分区维护失败");
+            ok = false;
+        }
     }
     match drop_expired_partitions(pg, chrono::Utc::now()).await {
         Ok(dropped) if !dropped.is_empty() => {
             tracing::warn!(?dropped, "保留策略已裁剪超期分区");
         }
         Ok(_) => {}
-        Err(err) => tracing::error!(error = %err, "保留策略裁剪失败"),
+        Err(err) => {
+            tracing::error!(error = %err, "保留策略裁剪失败");
+            ok = false;
+        }
     }
+    ok
 }
 
-async fn run_cooldown(ctx: &MaintenanceContext) {
+async fn run_cooldown(ctx: &MaintenanceContext) -> bool {
+    let mut ok = true;
     if let Err(error) = okapi_store::channel_usage::prune(&ctx.pg).await {
         tracing::warn!(%error, "channel usage window pruning failed");
+        ok = false;
     }
     match okapi_engine::key_health::recover_cooled(&ctx.state).await {
         Ok(0) => {}
         Ok(n) => tracing::info!(recovered = n, "渠道 key 冷却到期恢复"),
-        Err(err) => tracing::error!(error = %err, "冷却恢复失败"),
+        Err(err) => {
+            tracing::error!(error = %err, "冷却恢复失败");
+            ok = false;
+        }
     }
     if let Err(err) = notify::channel_cooldown_and_notify(&ctx.pg, &ctx.notifier).await {
         tracing::error!(error = %err, "冷却告警失败");
+        ok = false;
     }
+    ok
 }
 
-async fn run_margin(ctx: &MaintenanceContext, ch: Option<&okapi_store::ChClient>) {
+async fn run_margin(ctx: &MaintenanceContext, ch: Option<&okapi_store::ChClient>) -> bool {
     match margin_breaker::evaluate_and_notify(
         &ctx.pg,
         ch,
@@ -524,50 +580,69 @@ async fn run_margin(ctx: &MaintenanceContext, ch: Option<&okapi_store::ChClient>
                     )
                     .await
             {
+                // 广播丢了有 10s TTL 兜底，不算这一轮失败
                 tracing::debug!(error = %err, "margin 变更广播失败（依赖 10s TTL 兜底）");
             }
+            true
         }
-        Ok(_) => {}
-        Err(err) => tracing::error!(error = %err, "负毛利熔断评估失败"),
+        Ok(_) => true,
+        Err(err) => {
+            tracing::error!(error = %err, "负毛利熔断评估失败");
+            false
+        }
     }
 }
 
-async fn run_balance_expiry(ctx: &MaintenanceContext) {
+async fn run_balance_expiry(ctx: &MaintenanceContext) -> bool {
+    let mut ok = true;
     match expire_balances(&ctx.pg, &ctx.ledger, chrono::Utc::now()).await {
         Ok(expired) if !expired.is_empty() => {
             tracing::warn!(count = expired.len(), "余额有效期到期已清零");
         }
         Ok(_) => {}
-        Err(err) => tracing::error!(error = %err, "余额有效期清零失败"),
+        Err(err) => {
+            tracing::error!(error = %err, "余额有效期清零失败");
+            ok = false;
+        }
     }
     if let Err(err) = notify::balance_low_and_notify(&ctx.pg, &ctx.notifier).await {
         tracing::error!(error = %err, "余额低扫描失败");
+        ok = false;
     }
     if let Err(err) = crate::user_alerts::evaluate_and_notify(&ctx.pg, &ctx.redis).await {
         tracing::error!(error = %err, "用户级告警评估失败");
+        ok = false;
     }
+    ok
 }
 
-async fn run_manual_queues(ctx: &MaintenanceContext) {
+async fn run_manual_queues(ctx: &MaintenanceContext) -> bool {
     match notify::manual_queues_and_notify(&ctx.pg, &ctx.redis, &ctx.notifier).await {
         Ok((dlq, quarantined)) if dlq > 0 || quarantined > 0 => {
             tracing::warn!(dlq, quarantined, "人工处理队列非空");
+            true
         }
-        Ok(_) => {}
-        Err(err) => tracing::error!(error = %err, "人工处理队列巡检失败"),
+        Ok(_) => true,
+        Err(err) => {
+            tracing::error!(error = %err, "人工处理队列巡检失败");
+            false
+        }
     }
 }
 
-async fn run_conversation_archive(ctx: &MaintenanceContext, ch: Option<&okapi_store::ChClient>) {
+async fn run_conversation_archive(
+    ctx: &MaintenanceContext,
+    ch: Option<&okapi_store::ChClient>,
+) -> bool {
     let policy = match load_conversation_archive_policy(&ctx.pg).await {
         Ok(p) => p,
         Err(err) => {
             tracing::error!(error = %err, "读取对话存档保留策略失败");
-            return;
+            return false;
         }
     };
     if policy.retention_days == 0 {
-        return;
+        return true;
     }
     let now = chrono::Utc::now();
     let remote_ts = ctx.sched.maint_timestamp_get("conversation_archive").await;
@@ -580,7 +655,7 @@ async fn run_conversation_archive(ctx: &MaintenanceContext, ch: Option<&okapi_st
         archive_cleanup_due(*local, now, policy.cleanup_interval_hours)
     };
     if !due {
-        return;
+        return true;
     }
     match prune_conversation_archives(&ctx.pg, ch, now).await {
         Ok(report) => {
@@ -601,8 +676,12 @@ async fn run_conversation_archive(ctx: &MaintenanceContext, ch: Option<&okapi_st
                     "对话存档定时清理已执行"
                 );
             }
+            true
         }
-        Err(err) => tracing::error!(error = %err, "对话存档定时清理失败"),
+        Err(err) => {
+            tracing::error!(error = %err, "对话存档定时清理失败");
+            false
+        }
     }
 }
 
@@ -648,6 +727,14 @@ mod tests {
         assert_eq!(maintenance_round_ttl_secs(Duration::from_secs(30)), 24);
         assert_eq!(maintenance_round_ttl_secs(Duration::from_mins(5)), 240);
         assert_eq!(maintenance_round_ttl_secs(Duration::from_hours(6)), 3600);
+    }
+
+    /// 指标在一轮跑完后按成败记，不在领到锁时记「ran」：失败的一轮要能从监控上看出来。
+    #[test]
+    fn round_outcome_reports_success_or_failure_after_the_round() {
+        assert_eq!(round_outcome(false, true), Some("ok"));
+        assert_eq!(round_outcome(false, false), Some("failed"));
+        assert_eq!(round_outcome(true, false), None, "停机打断的一轮不记");
     }
 
     #[test]

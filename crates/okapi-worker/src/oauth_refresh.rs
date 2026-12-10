@@ -46,9 +46,11 @@ pub async fn run(state: AppState, mut stop: tokio::sync::watch::Receiver<bool>) 
                             .sched
                             .maint_cursor_set("oauth_refresh", after, CURSOR_TTL_SECS)
                             .await;
+                        true
                     }
                     Err(error) => {
                         tracing::warn!(error = %error, "OAuth pre-refresh scan failed");
+                        false
                     }
                 }
             },
