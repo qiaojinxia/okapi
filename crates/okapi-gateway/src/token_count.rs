@@ -13,7 +13,6 @@ use okapi_providers::UpstreamError;
 use okapi_store::ChannelCandidate;
 use serde_json::{Value, json};
 use std::time::Duration;
-use uuid::Uuid;
 
 #[derive(Clone, Copy, PartialEq)]
 enum CountMode {
@@ -38,7 +37,7 @@ pub async fn responses_input_tokens(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let request = Uuid::new_v4();
+    let request = okapi_kernel::clients::new_request_id();
     let outcome = tokio::time::timeout(Duration::from_mins(1), count(&state, &headers, body)).await;
     match outcome {
         Ok(Ok(response)) => with_request_id(response, request),

@@ -301,7 +301,7 @@ pub fn router(state: AppState) -> Router {
             axum::routing::any(custom_pass::custom_pass),
         )
         .route("/v1/models", get(models::list_models))
-        .route("/healthz", get(|| async { "ok" }))
+        .route("/healthz", get(okapi_kernel::build_info::healthz))
         .route("/metrics", get(metrics_endpoint))
         .route_layer(axum::middleware::from_fn(observe_gateway_http))
         .layer(axum::extract::DefaultBodyLimit::max(32 * 1024 * 1024))

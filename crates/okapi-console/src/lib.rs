@@ -174,7 +174,7 @@ async fn bound_console_request(req: Request, next: Next) -> Response {
 pub fn router(state: AppState) -> Router {
     routes::api_routes()
         .route("/mcp", post(mcp::endpoint))
-        .route("/healthz", get(|| async { "ok" }))
+        .route("/healthz", get(okapi_kernel::build_info::healthz))
         .route("/metrics", get(metrics_endpoint))
         // 在指标层里面：超时的 504 也计进接口耗时与状态码分布
         .route_layer(axum::middleware::from_fn(bound_console_request))

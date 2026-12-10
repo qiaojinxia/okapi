@@ -39,6 +39,8 @@ x-okapi-image: &okapi-image
     args:
       # 设为 0 可跳过 BoringSSL C++ 编译，纯 Rust 快速构建（不支持 Claude Code 定制 TLS 拟真）
       MIMIC_TLS: ${MIMIC_TLS:-1}
+      # 构建号（提交号）：`OKAPI_BUILD=$(git rev-parse --short HEAD) docker compose build`
+      OKAPI_BUILD: ${OKAPI_BUILD:-dev}
   restart: unless-stopped
   # SIGTERM 后排完在途 SSE（§14.3 口径 5min）再等后台结算落账；compose 缺省 10s 就 SIGKILL
   stop_grace_period: 5m30s

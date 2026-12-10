@@ -74,7 +74,7 @@ fn scale_quote(quote: &Quote, units: u32) -> Quote {
 }
 
 pub async fn create(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
-    let request_id = Uuid::new_v4();
+    let request_id = okapi_kernel::clients::new_request_id();
     let started = Instant::now();
     match handle_create(&state, &headers, &body, request_id, started).await {
         Ok(resp) => with_request_id(resp, request_id),
@@ -348,7 +348,7 @@ pub async fn get_task(
     Path(task_id): Path<String>,
     headers: HeaderMap,
 ) -> Response {
-    let request_id = Uuid::new_v4();
+    let request_id = okapi_kernel::clients::new_request_id();
     match relay_task(&state, &headers, &task_id, false).await {
         Ok(resp) => with_request_id(resp, request_id),
         Err(err) => err.into_response_with(Some(request_id)),
@@ -361,7 +361,7 @@ pub async fn get_content(
     Path(task_id): Path<String>,
     headers: HeaderMap,
 ) -> Response {
-    let request_id = Uuid::new_v4();
+    let request_id = okapi_kernel::clients::new_request_id();
     match relay_task(&state, &headers, &task_id, true).await {
         Ok(resp) => with_request_id(resp, request_id),
         Err(err) => err.into_response_with(Some(request_id)),

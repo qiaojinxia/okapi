@@ -82,7 +82,7 @@ pub async fn embeddings(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let request_id = Uuid::now_v7();
+    let request_id = okapi_kernel::clients::new_request_id();
     let started = Instant::now();
     let Ok(probe) = serde_json::from_slice::<EmbeddingsProbe>(&body) else {
         return AppError::bad_request().into_response_with(Some(request_id));
@@ -107,7 +107,7 @@ pub async fn embeddings(
 
 /// /v1/rerank（#1117，Jina/Cohere 兼容形状）：query+documents 文本估算，prompt-only 计费。
 pub async fn rerank(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
-    let request_id = Uuid::now_v7();
+    let request_id = okapi_kernel::clients::new_request_id();
     let started = Instant::now();
     let Ok(probe) = serde_json::from_slice::<RerankProbe>(&body) else {
         return AppError::bad_request().into_response_with(Some(request_id));

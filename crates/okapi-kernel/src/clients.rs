@@ -12,18 +12,37 @@ pub use recognition::{
 use axum::http::HeaderMap;
 
 /// API keys and OAuth codes in query strings must not enter request spans.
+///
+/// info 级：处理器里打的每条日志都带上这个 span 的字段（方法、路径，以及 [`new_request_id`] 记上的
+/// `request_id`），线上按请求号就能 grep 到一次请求的全过程。以前是 debug 级，生产过滤 `info` 时整个 span
+/// 不生效，日志里没有请求号。追踪上下文没有时不打空字段。
 pub fn request_span(request: &axum::extract::Request) -> tracing::Span {
-    let trace = request
-        .extensions()
-        .get::<super::trace_context::TraceContext>();
-    tracing::debug_span!(
+    let span = tracing::info_span!(
         "request",
         method = %request.method(),
         uri = request.uri().path(),
         version = ?request.version(),
-        trace_id = trace.map_or("", |t| t.trace_id.as_str()),
-        span_id = trace.map_or("", |t| t.span_id.as_str()),
-    )
+        request_id = tracing::field::Empty,
+        trace_id = tracing::field::Empty,
+        span_id = tracing::field::Empty,
+    );
+    if let Some(trace) = request
+        .extensions()
+        .get::<super::trace_context::TraceContext>()
+    {
+        span.record("trace_id", trace.trace_id.as_str());
+        span.record("span_id", trace.span_id.as_str());
+    }
+    span
+}
+
+/// 数据面处理器的请求号：UUIDv7（前 48 位是时间，账单表 request_id 索引写在右端），并记到当前请求
+/// span 上——之后这个处理器里打的每条日志都带 `request_id`。各入口都经这里取号，不各自 `Uuid::now_v7()`。
+#[must_use]
+pub fn new_request_id() -> uuid::Uuid {
+    let id = uuid::Uuid::now_v7();
+    tracing::Span::current().record("request_id", tracing::field::display(id));
+    id
 }
 
 /// 对端 socket 地址经中间件写入的内部头。入口先剥掉客户端可能伪造的同名头再写入，
@@ -212,6 +231,48 @@ fn ct_eq(a: &[u8], b: &[u8]) -> bool {
 mod tests {
     use super::{EDGE_KEY_HEADER, PEER_IP_HEADER, TrustPolicy, detect_client_type};
     use axum::http::{HeaderMap, HeaderValue, header};
+
+    /// 生产日志过滤是 `info`：请求 span 要在这个级别生效，处理器里取的请求号要出现在之后的每条日志里；
+    /// 没有追踪上下文时不打空的 trace_id / span_id。
+    #[test]
+    fn log_lines_inside_a_request_carry_its_request_id() {
+        #[derive(Clone, Default)]
+        struct Sink(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+        impl std::io::Write for Sink {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(buf);
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let sink = Sink::default();
+        let writer = sink.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_env_filter("info")
+            .with_ansi(false)
+            .with_writer(move || writer.clone())
+            .finish();
+        let id = tracing::subscriber::with_default(subscriber, || {
+            let request = axum::http::Request::builder()
+                .method("POST")
+                .uri("/v1/messages?key=secret")
+                .body(axum::body::Body::empty())
+                .unwrap();
+            let span = super::request_span(&request);
+            let _entered = span.enter();
+            let id = super::new_request_id();
+            tracing::warn!("upstream failed");
+            id
+        });
+        let out = String::from_utf8(sink.0.lock().unwrap().clone()).unwrap();
+        assert!(out.contains(&format!("request_id={id}")), "{out}");
+        assert!(out.contains("uri=\"/v1/messages\""), "{out}");
+        assert!(!out.contains("secret"), "查询串不进 span：{out}");
+        assert!(!out.contains("trace_id"), "{out}");
+        assert_eq!(id.get_version_num(), 7);
+    }
 
     fn detect(ua: &str) -> &'static str {
         let mut headers = HeaderMap::new();

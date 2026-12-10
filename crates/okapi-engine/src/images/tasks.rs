@@ -104,7 +104,7 @@ fn response(task: &Task, status: StatusCode) -> Response {
 }
 
 async fn submit(state: AppState, req: Request, edit: bool) -> Response {
-    let request_id = Uuid::new_v4();
+    let request_id = okapi_kernel::clients::new_request_id();
     let result = async {
         let headers = req.headers().clone();
         let key = super::super::auth::authenticate_data_plane(&state, &headers).await?;
@@ -206,7 +206,7 @@ pub async fn cancel(
     owned(state, id, headers, true).await
 }
 async fn owned(state: AppState, id: String, headers: HeaderMap, cancel: bool) -> Response {
-    let request_id = Uuid::new_v4();
+    let request_id = okapi_kernel::clients::new_request_id();
     let result = async {
         let key = super::super::auth::authenticate_data_plane(&state, &headers).await?;
         let id = parse_id(&id)?;
@@ -227,7 +227,7 @@ pub async fn content(
     Path((id, index)): Path<(String, String)>,
     headers: HeaderMap,
 ) -> Response {
-    let request_id = Uuid::new_v4();
+    let request_id = okapi_kernel::clients::new_request_id();
     let result = async {
         let key = super::super::auth::authenticate_data_plane(&state, &headers).await?;
         let id = parse_id(&id)?;

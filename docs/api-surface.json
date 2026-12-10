@@ -2,9 +2,9 @@
   "schema": 1,
   "evidence": "static route inventory; runtime/business behavior unverified",
   "sources": {
-    "crates/okapi-console/src/lib.rs": "a00479b9d29190941bdf6c48b19a1c293f4c64fdf64523831eb0b6a682d78aa6",
+    "crates/okapi-console/src/lib.rs": "774f25f3dc73a7f56d93339c00703a08b4610e7f5b06bff39926f34428a18b59",
     "crates/okapi-console/src/routes.rs": "42879040645e578beae969317d90d36f4d05e61818ae3c2bd0e1e193f4eec45d",
-    "crates/okapi-gateway/src/lib.rs": "43bf0e3c07f0bf24a0b27f40121dca86f38e382e258b4078a43b14c5f31fe9fa"
+    "crates/okapi-gateway/src/lib.rs": "2696f715e221dbfbae5a50d1f808bee0d0815486a3bc46105800e4ffdf21d40e"
   },
   "endpoints": [
     {
@@ -2927,7 +2927,7 @@
       "surface": "console",
       "method": "GET",
       "path": "/healthz",
-      "handler": "|| async { \"ok\" }",
+      "handler": "okapi_kernel::build_info::healthz",
       "registration": "explicit",
       "source": "crates/okapi-console/src/lib.rs",
       "line": 177
@@ -2936,7 +2936,7 @@
       "surface": "console",
       "method": "HEAD",
       "path": "/healthz",
-      "handler": "|| async { \"ok\" }",
+      "handler": "okapi_kernel::build_info::healthz",
       "registration": "implicit_head",
       "source": "crates/okapi-console/src/lib.rs",
       "line": 177
@@ -2999,7 +2999,7 @@
       "surface": "gateway",
       "method": "GET",
       "path": "/healthz",
-      "handler": "|| async { \"ok\" }",
+      "handler": "okapi_kernel::build_info::healthz",
       "registration": "explicit",
       "source": "crates/okapi-gateway/src/lib.rs",
       "line": 304
@@ -3008,7 +3008,7 @@
       "surface": "gateway",
       "method": "HEAD",
       "path": "/healthz",
-      "handler": "|| async { \"ok\" }",
+      "handler": "okapi_kernel::build_info::healthz",
       "registration": "implicit_head",
       "source": "crates/okapi-gateway/src/lib.rs",
       "line": 304

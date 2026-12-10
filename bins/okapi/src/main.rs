@@ -123,10 +123,10 @@ fn start_ops_log(role: &Role, cfg: &Config) -> Option<OpsTelemetry> {
     Some(OpsTelemetry { stop_tx, handles })
 }
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
+/// 日志与构建号：运维监控的告警日志层（§11.43）把 WARN / ERROR 同时收进缓冲、汇总到 Redis；
+/// 启动第一行写明跑的是哪次构建。
+fn init_tracing() {
     use tracing_subscriber::prelude::*;
-    // 运维监控的告警日志层（§11.43）：WARN / ERROR 同时收进缓冲，汇总到 Redis
     tracing_subscriber::registry()
         .with(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -135,8 +135,21 @@ async fn main() -> anyhow::Result<()> {
         .with(tracing_subscriber::fmt::layer())
         .with(okapi::ops::logbuf::OpsLogLayer)
         .init();
+    // 构建号：发布镜像构建时由 `--build-arg OKAPI_BUILD=<提交号>` 传进来；本地构建是 dev
+    okapi_kernel::build_info::set(
+        option_env!("OKAPI_BUILD").unwrap_or(okapi_kernel::build_info::UNKNOWN),
+    );
+}
 
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    init_tracing();
     let cli = Cli::parse();
+    tracing::info!(
+        build = okapi_kernel::build_info::get(),
+        version = env!("CARGO_PKG_VERSION"),
+        "okapi 进程启动"
+    );
     let cfg = Config::from_env(cli.role.needs_redis())?;
     let ops_telemetry = start_ops_log(&cli.role, &cfg);
 

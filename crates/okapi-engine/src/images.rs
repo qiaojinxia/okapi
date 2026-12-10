@@ -39,7 +39,7 @@ pub async fn images(State(state): State<AppState>, req: Request) -> Response {
 }
 
 async fn receive(state: AppState, req: Request, endpoint: &str) -> Response {
-    let request_id = Uuid::new_v4();
+    let request_id = okapi_kernel::clients::new_request_id();
     let started = Instant::now();
     let headers = req.headers().clone();
     let result = async {

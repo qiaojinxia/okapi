@@ -530,6 +530,7 @@ async fn probe_all(state: &okapi_kernel::state::CoreState) -> Result<Value, AppE
         bounded(cooling_keys, -1),
     );
     Ok(json!({
+        "build": okapi_kernel::build_info::get(),
         "postgres": pg_ok,
         "redis": redis_ok,
         "clickhouse": ch_ok,

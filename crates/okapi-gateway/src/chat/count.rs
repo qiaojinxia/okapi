@@ -15,7 +15,6 @@ use okapi_kernel::error::AppError;
 use okapi_providers::rewrite_model;
 use okapi_store::ChannelCandidate;
 use std::time::Duration;
-use uuid::Uuid;
 
 /// Anthropic `POST /v1/messages/count_tokens`：鉴权 + 模型可见，**不计费**。
 /// 有 anthropic 候选则代理上游 tokenizer（一个被拒就换下一个）；没有候选才本地估算（Claude Code 缺此端点会退本地）。
@@ -24,7 +23,7 @@ pub async fn messages_count_tokens(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let request_id = Uuid::now_v7();
+    let request_id = okapi_kernel::clients::new_request_id();
     match tokio::time::timeout(
         Duration::from_mins(1),
         count_tokens_inner(&state, &headers, body),

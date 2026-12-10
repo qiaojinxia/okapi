@@ -29,6 +29,9 @@ COPY . .
 COPY --from=web /src/frontend/dist frontend/dist
 # 编译期 SQL 校验走离线快照（仓库内 .sqlx）
 ENV SQLX_OFFLINE=true
+# 构建号（通常是提交号）：编进二进制，启动日志、/healthz 的 x-okapi-build 头与运维诊断都报它。
+# 部署时 `OKAPI_BUILD=<提交号> ./dc.sh build …` 传入；不传就是 dev。只有最外层的 okapi 二进制读它
+ARG OKAPI_BUILD=dev
 # 依赖源码与编译产物放进 BuildKit 缓存挂载：`COPY . .` 这一层随任何改动失效，没有挂载时每次部署都从零编译
 # 全部依赖（含 BoringSSL），4 核机器上光这部分就二十多分钟。产物不在镜像层里，编完拷出来。
 # 挂载属于构建缓存：部署收尾的 `docker builder prune --keep-storage` 按最近使用保留，刚用过的不会先被清。

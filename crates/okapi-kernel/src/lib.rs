@@ -6,6 +6,7 @@
 //! gateway 的 `AppState` = `CoreState` + 数据面的分组，`Deref` 到 `CoreState`。
 
 pub mod auth;
+pub mod build_info;
 pub mod clients;
 pub mod config;
 pub mod content_filter;
