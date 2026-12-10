@@ -29,17 +29,12 @@ async fn interrupted(
         .await?;
     bed.gate.release.notify_one();
     let (status, body) = tokio::time::timeout(Duration::from_secs(5), request).await???;
-    let expected_status = if !failed_upstream {
-        200
-    } else if endpoint == "/v1/chat/completions" {
-        400
-    } else {
-        502
-    };
+    // 上游不重试的 4xx 三条端点都原样转给客户端：chat 一直如此，embeddings / rerank 自 cd97abc0 起
+    // 不再包成 502 `upstream_error`，而是带着上游的说明回 400
+    let expected_status = if failed_upstream { 400 } else { 200 };
     assert_eq!(status, expected_status, "{body}");
     if failed_upstream && endpoint != "/v1/chat/completions" {
-        assert_eq!(body["error"]["code"], "upstream_error");
-        assert_eq!(body["error"]["param"], "upstream_status_400");
+        assert_eq!(body["error"]["message"], "test rejection", "{body}");
     }
     bed.pending.wait_idle(Duration::from_secs(5)).await;
     assert_eq!(
@@ -188,15 +183,8 @@ async fn repeated_http_refunds_preserve_the_original_subscription_pool() -> Test
         assert_eq!(refunded.pool, okapi_ledger::Pool::Subscription);
         bed.gate.release.notify_one();
         let (status, body) = tokio::time::timeout(Duration::from_secs(5), request).await???;
-        assert_eq!(
-            status,
-            if endpoint == "/v1/chat/completions" {
-                400
-            } else {
-                502
-            },
-            "{body}"
-        );
+        // 上游的 400 拒绝三条端点都原样转给客户端（embeddings / rerank 自 cd97abc0 起）
+        assert_eq!(status, 400, "{body}");
         bed.pending.wait_idle(Duration::from_secs(5)).await;
         assert_eq!(bed.pending.in_flight(), 0);
         let rows: Vec<(i16, i16, i64)> = sqlx::query_as(
