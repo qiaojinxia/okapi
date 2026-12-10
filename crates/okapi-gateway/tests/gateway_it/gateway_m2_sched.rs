@@ -629,33 +629,62 @@ async fn key_state_machine_branches() {
     assert!(row.cooldown_until.is_none());
 }
 
-/// 网关自己把 key 摘出轮转（这里是 429 限流）后，紧接着的下一个请求就不再选它：
+/// 网关自己把 key 摘出轮转（这里是连续 5xx 进冷却）后，紧接着的下一个请求就不再选它：
 /// 选路快照只收正常的 key，摘出时要通知快照；没通知的话快照要等 TTL 才知道，
-/// 这段时间里每个请求都先在这把 key 上再撞一次 429、再改投。
+/// 这段时间里每个请求都先在这把 key 上再失败一次、再改投。
+/// 用 5xx 而不是 429：限流另有 Redis 里的额度观测会把 key 筛掉。每次发不同的内容：
+/// 同样的提示词前缀会推出同一个隐式会话，粘到上次成功的 key 上，也就分辨不出快照有没有被通知。
 #[tokio::test]
 async fn a_key_the_gateway_takes_out_of_rotation_is_skipped_by_the_next_request() {
-    let env = setup(&[("/r429/v1", 10), ("/ok/v1", 0)]).await;
-    let limited = env.channel_keys[0];
+    let env = setup(&[("/r500/v1", 10), ("/ok/v1", 0)]).await;
+    let failing = env.channel_keys[0];
+    sqlx::query(
+        "UPDATE channels SET settings = settings || '{\"account_control\":{\"failure_threshold\":1}}'::jsonb
+          WHERE id = (SELECT channel_id FROM channel_keys WHERE id = $1)",
+    )
+    .bind(failing)
+    .execute(&env.pg)
+    .await
+    .unwrap();
+    // 直接写库改了渠道设置：补上控制台接口会发的失效
+    env.state.invalidate_routing_caches_local();
 
-    let resp = post_chat(&env, &env.model, None).await;
-    assert_eq!(resp.status(), 200, "限流的 key 改投下一个渠道");
-    let _ = resp.text().await.unwrap();
+    // 返回这次请求改投了几次
+    let chat = |round: usize| {
+        let request = reqwest::Client::new()
+            .post(format!("http://{}/v1/chat/completions", env.gateway))
+            .bearer_auth(&env.token)
+            .json(&json!({
+                "model": env.model,
+                "stream": true,
+                "max_tokens": 32,
+                "messages": [{"role": "user", "content": format!("round {round}: {}", Uuid::new_v4())}]
+            }));
+        let pg = env.pg.clone();
+        async move {
+            let resp = request.send().await.unwrap();
+            assert_eq!(resp.status(), 200, "5xx 的 key 改投下一个渠道");
+            let id = rid(&resp);
+            let _ = resp.text().await.unwrap();
+            wait_record(&pg, id).await;
+            sqlx::query_scalar::<_, i16>(
+                "SELECT failover_count FROM billing_records WHERE request_id = $1",
+            )
+            .bind(id)
+            .fetch_one(&pg)
+            .await
+            .unwrap()
+        }
+    };
+    assert_eq!(chat(0).await, 1);
     assert_eq!(
-        key_row(&env, limited).await,
-        (3, 1, true),
-        "429 应转 rate_limited"
+        key_row(&env, failing).await,
+        (2, 1, true),
+        "阈值 1：一次 5xx 就进冷却"
     );
-
-    for _ in 0..3 {
-        let resp = post_chat(&env, &env.model, None).await;
-        assert_eq!(resp.status(), 200);
-        let _ = resp.text().await.unwrap();
+    for round in 1..=3 {
+        assert_eq!(chat(round).await, 0, "冷却中的 key 不该再被选中");
     }
-    assert_eq!(
-        key_row(&env, limited).await.1,
-        1,
-        "限流中的 key 不该再被选中（每撞一次 429 失败计数加一）"
-    );
 }
 
 /// 一把 key 的 (status, failed_count, 是否在冷却)。运行时查询：不给 `.sqlx` 缓存添新条目。

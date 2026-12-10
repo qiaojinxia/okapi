@@ -63,6 +63,24 @@ struct Env {
 
 /// `seal_at_rest`：建渠道时是否用主密钥封装。
 /// `gateway_has_key`：网关侧是否持有主密钥（模拟丢密钥/未配置）。
+/// 构建 AppState 时派出的后台预热带的是环境变量里的主密钥（不是这里换上的），解不开这里的密文 key
+/// 会把它跳过；它拿锁时才记代际，光标脏可能被它抢先「满足」。用当前密钥同步做一次全量加载：预热还没开始
+/// 就会沿用这次的结果，正在加载就排在它后面。生产上主密钥不会在构建之后再换。
+async fn reload_snapshot_with_current_key(state: &gateway::state::AppState, model: &str) {
+    state
+        .routing
+        .routing_snapshot
+        .candidates(
+            &state.pg,
+            state.master_key.as_deref(),
+            model,
+            &["default"],
+            true,
+        )
+        .await
+        .unwrap();
+}
+
 async fn setup(seal_at_rest: bool, gateway_has_key: bool) -> Env {
     okapi_store::test_support::assert_isolated();
     let database_url = std::env::var("DATABASE_URL").expect("需要 DATABASE_URL（.env）");
@@ -108,8 +126,7 @@ async fn setup(seal_at_rest: bool, gateway_has_key: bool) -> Env {
         .await
         .unwrap();
     state.master_key = gateway_has_key.then(|| Arc::from(mk.as_str()));
-    // 启动时的快照预热用的还是构建时（没有主密钥）的状态，解不开密文 key 会把它跳过；换了密钥要重载
-    state.invalidate_routing_caches_local();
+    reload_snapshot_with_current_key(&state, &model).await;
     state
         .ledger
         .credit(user_id, Money::from_micros(10_000_000))

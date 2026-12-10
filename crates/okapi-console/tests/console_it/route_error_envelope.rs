@@ -52,7 +52,7 @@ fn fill_params(path: &str) -> String {
             "audit-model:generateContent"
         } else if name.contains("uuid") || name.contains("request") || name.contains("batch") {
             "00000000-0000-0000-0000-000000000000"
-        } else if name.contains("id") || name == "key" {
+        } else if name.contains("id") || name == "key" || name == "epoch" {
             "1"
         } else {
             "probe"
@@ -231,7 +231,15 @@ fn console_probe_body(path: &str) -> Value {
         "/admin/users/{id}/multiplier" => json!({"multiplier": "1"}),
         "/admin/users/{id}/subscription" => json!({"plan_code": "audit"}),
         "/admin/channels/{id}/egress" | "/admin/egress/default" => json!({"mode": "direct"}),
-        "/admin/channels/{id}/try" => json!({"model": "audit-model"}),
+        "/admin/channels/{id}/try"
+        | "/admin/channels/{id}/verify"
+        | "/admin/pools/{code}/simulate"
+        | "/admin/pricing/simulate" => json!({"model": "audit-model"}),
+        "/admin/model-aliases" => json!({"pattern": "audit-*", "target_model": "audit-model"}),
+        "/admin/settings/content-filter/test" => json!({"text": "audit"}),
+        "/admin/users/{id}/pricing" => {
+            json!({"model_name": "audit-model", "override_kind": "custom"})
+        }
         "/admin/proxies" | "/admin/proxies/test" => json!({"url": "http://127.0.0.1:9"}),
         "/admin/proxies/import" => json!({"text": "127.0.0.1:9"}),
         "/admin/proxy-groups" => json!({"code": "audit", "mode": "pinned"}),
