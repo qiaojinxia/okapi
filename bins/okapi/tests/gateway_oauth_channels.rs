@@ -1004,6 +1004,15 @@ async fn codex_channel_can_accept_only_official_clients() {
     assert_eq!(resp.status(), 200);
     resp.text().await.unwrap();
     assert_eq!(refused(send(false).await.unwrap()).await, "official_client");
+    // 计数接口同一道闸：第三方客户端不能拿这类账号的凭证打上游计数（以前这条路没判）
+    let count = reqwest::Client::new()
+        .post(format!("http://{}/v1/responses/input_tokens", env.gateway))
+        .bearer_auth(&env.user_token)
+        .json(&json!({"model": env.model, "input": "hi"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(refused(count).await, "official_client");
 
     // 控制台：版本必须是 x.y.z；Claude 渠道不收这个扩展
     let patch = |id: i64, extensions: Value| {

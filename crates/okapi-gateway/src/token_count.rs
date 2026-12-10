@@ -175,6 +175,7 @@ async fn count_authorized(
     if before_client > 0 && candidates.is_empty() {
         return Err(okapi_kernel::clients::client_not_allowed_error(client_type));
     }
+    retain_codex_clients(&mut candidates, headers)?;
     if let Some(parent) = parent {
         candidates.retain(|c| parent.binding.matches(c));
         if candidates.is_empty() {
@@ -432,4 +433,30 @@ fn estimate_response(model: &str, value: &Value) -> Result<Response, AppError> {
         true,
         "local_estimate",
     ))
+}
+
+/// 只接官方 Codex 客户端的渠道（extensions.codex_client）：与对话选路同一道闸（chat/routing.rs）。
+/// 以前计数这条路没判，第三方客户端能拿这类账号的凭证打上游计数接口。全被挡下时说清原因。
+fn retain_codex_clients(
+    candidates: &mut Vec<ChannelCandidate>,
+    headers: &HeaderMap,
+) -> Result<(), AppError> {
+    let codex_client = okapi_providers::profiles::codex_client::detect(headers);
+    let before = candidates.len();
+    let mut refusal = None;
+    candidates.retain(|c| {
+        okapi_providers::profiles::codex_client_gate(&c.extensions).is_none_or(|gate| {
+            gate.admits(codex_client.as_ref())
+                .map_err(|reason| refusal.get_or_insert(reason).clone())
+                .is_ok()
+        })
+    });
+    match refusal {
+        Some(refusal) if before > 0 && candidates.is_empty() => Err(AppError::new(
+            StatusCode::FORBIDDEN,
+            codes::CODEX_CLIENT_REQUIRED,
+        )
+        .with_param(refusal.param())),
+        _ => Ok(()),
+    }
 }
