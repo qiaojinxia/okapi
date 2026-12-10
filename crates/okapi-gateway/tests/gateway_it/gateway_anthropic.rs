@@ -124,6 +124,11 @@ struct TestEnv {
 }
 
 async fn setup() -> TestEnv {
+    setup_with_fallback(None).await
+}
+
+/// `fallback`：再挂一个低一层优先级的 OpenAI 渠道（同一模型），anthropic 渠道总是先试。
+async fn setup_with_fallback(fallback: Option<SocketAddr>) -> TestEnv {
     okapi_store::test_support::assert_isolated();
     let database_url = std::env::var("DATABASE_URL").expect("需要 DATABASE_URL（.env）");
     let redis_url = std::env::var("OKAPI_REDIS_URL").expect("需要 OKAPI_REDIS_URL（.env）");
@@ -150,18 +155,42 @@ async fn setup() -> TestEnv {
         .unwrap();
 
     let mock = spawn_mock().await;
-    okapi_store::provision::create_channel(
+    okapi_store::provision::create_channel_configured(
         &pg,
-        &format!("anthropic-{suffix}"),
-        "anthropic",
-        &format!("http://{mock}/v1"),
-        "mock-credential",
-        &[model.as_str()],
-        false,
+        okapi_store::provision::ChannelCreate {
+            name: &format!("anthropic-{suffix}"),
+            provider: "anthropic",
+            api_base: &format!("http://{mock}/v1"),
+            credential: "mock-credential",
+            models: &[model.as_str()],
+            trust_upstream_usage: false,
+            owner_id: None,
+            settings: None,
+            priority: 10,
+            max_concurrency: None,
+            cost_milli: None,
+            pools: None,
+            egress: None,
+            egress_preassigned: None,
+        },
         None,
     )
     .await
     .unwrap();
+    if let Some(openai) = fallback {
+        okapi_store::provision::create_channel(
+            &pg,
+            &format!("openai-{suffix}"),
+            "openai",
+            &format!("http://{openai}/v1"),
+            "mock-openai-credential",
+            &[model.as_str()],
+            false,
+            None,
+        )
+        .await
+        .unwrap();
+    }
 
     published_pricing::publish(&pg, user_id).await;
     let state = gateway::build_state(&database_url, &redis_url, "test-node", None, None)
@@ -292,6 +321,74 @@ async fn anthropic_json_end_to_end() {
     assert_eq!(status, 20);
     assert_eq!(cached, 800);
     assert_eq!(amount, 600_000);
+}
+
+/// 组不出请求体只是这个候选的事：同一模型还有能表达这块附件的渠道（OpenAI 收 `input_audio`），
+/// 就换它发，而不是整个请求回 400。以前候选循环里一组不出来就直接返回。
+#[tokio::test]
+async fn content_one_candidate_cannot_express_goes_to_the_next_candidate() {
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(None::<Value>));
+    let captured = seen.clone();
+    let router = Router::new().route(
+        "/v1/chat/completions",
+        post(move |body: axum::body::Bytes| {
+            let captured = captured.clone();
+            async move {
+                *captured.lock().unwrap() = serde_json::from_slice(&body).ok();
+                axum::Json(json!({
+                    "id": "chatcmpl-fallback", "object": "chat.completion", "created": 0,
+                    "model": "gpt-fallback",
+                    "choices": [{"index": 0, "finish_reason": "stop",
+                        "message": {"role": "assistant", "content": "heard you"}}],
+                    "usage": {"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12}
+                }))
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let openai = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, router).await.unwrap();
+    });
+    let env = setup_with_fallback(Some(openai)).await;
+    let response = reqwest::Client::new()
+        .post(format!("http://{}/v1/chat/completions", env.gateway))
+        .bearer_auth(&env.token)
+        .json(&json!({
+            "model": env.model,
+            "max_tokens": 256,
+            "messages": [
+                {"role": "system", "content": "sys prompt"},
+                {"role": "user", "content": [
+                    {"type": "text", "text": "what did I say?"},
+                    {"type": "input_audio", "input_audio": {"data": "AAAA", "format": "wav"}}
+                ]}
+            ]
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(
+        body["choices"][0]["message"]["content"], "heard you",
+        "{body}"
+    );
+    let upstream = seen.lock().unwrap().clone().expect("OpenAI 渠道收到请求");
+    assert_eq!(
+        upstream["messages"][1]["content"][1]["type"], "input_audio",
+        "附件原样到了能表达它的渠道：{upstream}"
+    );
+    let (status, ..) = wait_record(&env.pg, env.user_id).await;
+    assert_eq!(status, 20);
+    let failover: i16 = sqlx::query_scalar(
+        "SELECT failover_count FROM billing_records WHERE user_id = $1 AND log_type = 2",
+    )
+    .bind(env.user_id)
+    .fetch_one(&env.pg)
+    .await
+    .unwrap();
+    assert_eq!(failover, 0, "组不出请求体的候选没上线路，不算一次改投");
 }
 
 /// 协议转换表达不了的附件（这里是 Anthropic 不收的音频）：400 并回显是哪种 part，

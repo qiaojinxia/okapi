@@ -35,6 +35,10 @@ pub(super) async fn try_model(
     let mut last_kind: Option<KeyFailure> = None;
     // 次数用尽或请求不许改投：候选里可能还有好的，与「整个池都试过了」是两回事（见 `exhausted_reply`）
     let mut stopped_early = false;
+    // 第一个组不出请求体的候选的拒绝原因：失败多半只属于这个候选（协议转换表达不了某个内容块、
+    // 按上游模型判的推理档不支持、渠道的改写规则拒绝），换个候选可能就能发。全部候选都组不出来
+    // （或请求不许改投）才把它回给客户端。
+    let mut build_rejection_reply: Option<(AppError, (i64, i64))> = None;
 
     let attempt_cap = bill.attempt_cap();
     let total = super::super::scheduler::CandidateSet::len(&candidates);
@@ -71,15 +75,21 @@ pub(super) async fn try_model(
         ) {
             Ok(body_up) => body_up,
             Err(err) => {
-                let rejection = match &err {
-                    UpstreamError::Build(reason) => build_rejection(reason),
-                    _ => AppError::bad_request(),
-                };
-                return Err(ForwardFailure::app(
-                    rejection,
-                    failover,
-                    Some((cand.channel_id, cand.channel_key_id)),
-                ));
+                let rejection = build_error_reply(&err);
+                let channel = (cand.channel_id, cand.channel_key_id);
+                // 没上线路，不算一次尝试，也不登记 key 失败
+                attempted -= 1;
+                if !bill.prefs.allow_fallbacks || bill.response_parent.is_some() {
+                    return Err(ForwardFailure::app(rejection, failover, Some(channel)));
+                }
+                tracing::debug!(
+                    request_id = %bill.request_id,
+                    channel_key = cand.channel_key_id,
+                    code = %rejection.code,
+                    "候选组不出上游请求体，换下一个候选"
+                );
+                build_rejection_reply.get_or_insert((rejection, channel));
+                continue;
             }
         };
         let base = cand.api_base.clone().unwrap_or_else(|| {
@@ -407,6 +417,10 @@ pub(super) async fn try_model(
     }
 
     if attempted == 0 {
+        // 没有一个候选真正发出去：有组不出请求体的，回它的拒绝原因（客户端要改请求，不是等）
+        if let Some((rejection, channel)) = build_rejection_reply {
+            return Err(ForwardFailure::app(rejection, failover, Some(channel)));
+        }
         // 全部候选并发满：忙碌但非故障
         return Err(ForwardFailure::app(
             AppError::new(StatusCode::SERVICE_UNAVAILABLE, codes::NO_AVAILABLE_CHANNEL),
@@ -468,6 +482,27 @@ pub(super) async fn exhausted_reply(
 /// 末尾做 reasoning 后缀注入（按上游方言；显式字段不覆盖）。
 /// 上游请求体构造失败（`UpstreamError::Build` 的原因）→ 400。协议转换表达不了的 content part
 /// 回显 part 类型，调用方才知道是哪块附件不被支持；其它构造失败不带 param。
+/// 组上游请求体失败时给客户端的错误。除 `Build` 外，按上游模型判推理档的检查会回一个仿上游的
+/// 400（`model_parameters::plan_effort`，`error.param = "reasoning_effort"`）：把 param 带上，
+/// 客户端才知道是哪个参数不被支持（以前一律是不带 param 的 400）。
+pub(super) fn build_error_reply(err: &UpstreamError) -> AppError {
+    match err {
+        UpstreamError::Build(reason) => build_rejection(reason),
+        UpstreamError::Status { status, body, .. } if (400..500).contains(status) => {
+            let status = StatusCode::from_u16(*status).unwrap_or(StatusCode::BAD_REQUEST);
+            let param = serde_json::from_slice::<serde_json::Value>(body)
+                .ok()
+                .and_then(|v| v["error"]["param"].as_str().map(str::to_owned));
+            let reply = AppError::new(status, codes::BAD_REQUEST);
+            match param {
+                Some(param) => reply.with_param(param),
+                None => reply,
+            }
+        }
+        _ => AppError::bad_request(),
+    }
+}
+
 pub(super) fn build_rejection(reason: &str) -> AppError {
     if let Some(rej) =
         okapi_providers::request_overrides::OverrideRejection::decode_build_reason(reason)
