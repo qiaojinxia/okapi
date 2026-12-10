@@ -302,8 +302,13 @@ async fn settle(
     payer: Payer<'_>,
     failure: &mut super::failure::Guard,
 ) -> Result<(), AppError> {
-    // 本函数接手终态：成功走 settle_success，失败自行退款留痕
-    failure.disarm();
+    // 本函数接手终态：成功走 settle_success（交出去前解除兜底，它出错时重新挂上）；
+    // 失败自行退款留痕，兜底留到失败账写完再解除——中途客户端断开、处理器被丢弃时，
+    // 兜底的 Drop 照样退款并落失败账（两边都按 request_id 幂等）。以前一进来就解除，断在这几次 await
+    // 之间就既不退款也不留失败记录，预扣要等过期才放。
+    if success {
+        failure.disarm();
+    }
     let (billing_state, log_type, event_type, delta, amount, pool) = if success {
         (
             BillingState::Committed,
@@ -354,6 +359,7 @@ async fn settle(
     };
     if !success {
         state.settle_write(input).await;
+        failure.disarm();
     } else if state
         .settle_success(input)
         .await
