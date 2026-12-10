@@ -111,13 +111,16 @@ pub(super) async fn get(
     owner_user_id: Option<i64>,
 ) -> Result<Option<ArchiveRecord>, StoreError> {
     super::ensure_ch_table(ch).await?;
+    // 不带 FINAL：24.8 在 FINAL 下既不自动 PREWHERE，也不用跳数索引，一次点查会把该用户全部存档的正文读一遍
+    // （线上 6–7.6 GB、7–8.5 s）。表是 `ReplacingMergeTree(created_at)`、按 (user_id, created_at, request_id) 去重，
+    // FINAL 只折叠重投的完全相同行；按 created_at 倒序取一条结果不变。PREWHERE 先只读 request_id 一列定位。
     let mut sql = String::from(
         "SELECT toString(created_at) AS created_at_text, toString(request_id) AS request_id_text, \
          user_id, api_key_id, channel_id, model, requested_model, endpoint, is_stream, \
          status_code, error_code, request_body, response_body, response_text, \
          reasoning_text, tool_calls, truncated \
-         FROM conversation_archives FINAL \
-         WHERE request_id = toUUID({req_id:String})",
+         FROM conversation_archives \
+         PREWHERE request_id = toUUID({req_id:String})",
     );
     let req_str = request_id.to_string();
     let uid_str;
@@ -127,7 +130,7 @@ pub(super) async fn get(
         sql.push_str(" AND user_id = toUInt64({uid:String})");
         params.push(("uid", &uid_str));
     }
-    sql.push_str(" LIMIT 1");
+    sql.push_str(" ORDER BY created_at DESC LIMIT 1");
     let rows = ch.query_with_params(&sql, &params).await?;
     let Some(row) = rows.first() else {
         return Ok(None);
@@ -203,16 +206,24 @@ pub(super) async fn list(
         clauses.push(format!("created_at >= now64(3) - INTERVAL {clamped} HOUR"));
     }
 
+    // 两步：先只用主键列（和过滤用到的列）选出这一页，再按主键取摘要。一步写的话要先给每一行截正文摘要
+    // 再排序截断；看全部用户时主键顺序用不上，等于把所有正文读一遍。不带 FINAL，重投的重复行用 GROUP BY /
+    // LIMIT 1 BY 折叠（与 FINAL 的去重键相同）。
     let sql = format!(
         "SELECT toString(created_at) AS created_at_text, toString(request_id) AS request_id_text, \
          user_id, api_key_id, channel_id, model, requested_model, endpoint, is_stream, \
          status_code, error_code, truncated, \
          substringUTF8(request_body, 1, 600) AS req_snip, \
          substringUTF8(response_text, 1, 400) AS resp_snip \
-         FROM conversation_archives FINAL \
-         WHERE {} \
-         ORDER BY created_at DESC \
-         LIMIT {limit} OFFSET {offset}",
+         FROM conversation_archives \
+         WHERE (user_id, created_at, request_id) IN ( \
+             SELECT user_id, created_at, request_id FROM conversation_archives \
+             WHERE {} \
+             GROUP BY user_id, created_at, request_id \
+             ORDER BY created_at DESC, request_id DESC \
+             LIMIT {limit} OFFSET {offset}) \
+         ORDER BY created_at DESC, request_id DESC \
+         LIMIT 1 BY user_id, created_at, request_id",
         clauses.join(" AND ")
     );
     let params: Vec<(&str, &str)> = owned_params.iter().map(|(k, v)| (*k, v.as_str())).collect();
@@ -268,10 +279,11 @@ pub(super) async fn stats(
     super::ensure_ch_table(ch).await?;
     let rows = ch
         .query_json_each_row(
-            "SELECT count() AS cnt, \
+            // 不带 FINAL（要合并全部分片）：存档按请求唯一，数不同的 request_id，只读两列小列
+            "SELECT uniqExact(request_id) AS cnt, \
              if(count() > 0, toString(min(created_at)), '') AS oldest, \
              if(count() > 0, toString(max(created_at)), '') AS newest \
-             FROM conversation_archives FINAL",
+             FROM conversation_archives",
         )
         .await?;
     let Some(row) = rows.first() else {

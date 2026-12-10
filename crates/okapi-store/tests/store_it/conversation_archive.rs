@@ -154,6 +154,68 @@ async fn clickhouse_archives_list_back_with_the_hours_filter(pg: PgPool) {
     .await;
 }
 
+/// Reads no longer use FINAL (it read every body of the user for one lookup): a duplicated row, which is what
+/// FINAL used to fold, still lists once, counts once and reads back.
+#[sqlx::test(migrations = "./migrations")]
+async fn a_duplicated_clickhouse_row_still_lists_and_counts_once(pg: PgPool) {
+    with_clickhouse(|ch| async move {
+        let (dup, other) = (Uuid::new_v4(), Uuid::new_v4());
+        for (id, minutes, text) in [(dup, 10, "duplicated"), (other, 5, "other")] {
+            conversation_archive::insert(&pg, Some(&ch), &record(id, minutes, text))
+                .await
+                .unwrap();
+        }
+        ch.execute(&format!(
+            "INSERT INTO conversation_archives SELECT * FROM conversation_archives \
+             WHERE request_id = toUUID('{dup}') SETTINGS insert_deduplicate = 0"
+        ))
+        .await
+        .unwrap();
+        let rows = ch
+            .query_json_each_row(&format!(
+                "SELECT count() AS n FROM conversation_archives WHERE request_id = toUUID('{dup}')"
+            ))
+            .await
+            .unwrap();
+        assert_eq!(rows[0]["n"], "2", "precondition: the row is stored twice");
+
+        let listed = conversation_archive::list(&pg, Some(&ch), &page(50, 0))
+            .await
+            .unwrap();
+        let ids: Vec<Uuid> = listed.rows.iter().map(|r| r.request_id).collect();
+        assert_eq!(ids, vec![other, dup], "newest first, the duplicate once");
+        let second_page = conversation_archive::list(&pg, Some(&ch), &page(1, 1))
+            .await
+            .unwrap();
+        assert_eq!(
+            second_page
+                .rows
+                .iter()
+                .map(|r| r.request_id)
+                .collect::<Vec<_>>(),
+            vec![dup],
+            "pages count distinct archives"
+        );
+
+        let one = conversation_archive::get_by_request_id(&pg, Some(&ch), dup, Some(7))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(one.response_text, "reply to duplicated");
+        assert!(
+            conversation_archive::get_by_request_id(&pg, Some(&ch), dup, Some(8))
+                .await
+                .unwrap()
+                .is_none(),
+            "another user's id does not read it"
+        );
+
+        let stats = conversation_archive::stats(&pg, Some(&ch)).await.unwrap();
+        assert_eq!((stats.ch_count, stats.pg_count), (Some(2), 0));
+    })
+    .await;
+}
+
 /// A row ClickHouse could not take was written to PostgreSQL. Detail and stats always counted it; the list showed
 /// only ClickHouse rows, so it never appeared there.
 #[sqlx::test(migrations = "./migrations")]
