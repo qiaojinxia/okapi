@@ -117,7 +117,9 @@ async fn prepare_video_create(
                 endpoint: "/v1/videos",
                 model: &canonical,
             },
-            |max_bytes| okapi_kernel::content_filter::extract_json_values_text(&[prompt], max_bytes),
+            |max_bytes| {
+                okapi_kernel::content_filter::extract_json_values_text(&[prompt], max_bytes)
+            },
         )
         .await?;
     }

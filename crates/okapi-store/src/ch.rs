@@ -123,11 +123,10 @@ impl ChClient {
             DEFAULT_CH_MAX_CONCURRENCY,
             |v| (MIN_CH_MAX_CONCURRENCY..=MAX_CH_MAX_CONCURRENCY).contains(v),
         );
-        let max_threads = crate::env_config::number(
-            "OKAPI_CH_MAX_THREADS",
-            DEFAULT_CH_MAX_THREADS,
-            |v| (MIN_CH_MAX_THREADS..=MAX_CH_MAX_THREADS).contains(v),
-        );
+        let max_threads =
+            crate::env_config::number("OKAPI_CH_MAX_THREADS", DEFAULT_CH_MAX_THREADS, |v| {
+                (MIN_CH_MAX_THREADS..=MAX_CH_MAX_THREADS).contains(v)
+            });
         Ok(Self {
             http,
             base,
@@ -623,11 +622,15 @@ mod url_tests {
             "MV alterations must never run before CREATE MATERIALIZED VIEW"
         );
         assert!(
-            post_mv.iter().any(|s| s.contains("ALTER TABLE mv_analysis_5min ADD INDEX")),
+            post_mv
+                .iter()
+                .any(|s| s.contains("ALTER TABLE mv_analysis_5min ADD INDEX")),
             "mv_analysis_5min skipping indexes must run in post_mv_ddl"
         );
         assert!(
-            post_mv.iter().any(|s| s.contains("ALTER TABLE mv_calendar_minute ADD INDEX")),
+            post_mv
+                .iter()
+                .any(|s| s.contains("ALTER TABLE mv_calendar_minute ADD INDEX")),
             "mv_calendar_minute skipping indexes must run in post_mv_ddl"
         );
         for stmt in &post_mv {

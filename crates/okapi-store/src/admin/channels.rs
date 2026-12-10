@@ -826,7 +826,10 @@ pub struct ChannelMeta {
 }
 
 /// 读取单条未删除渠道的协议、上游地址与 settings；不存在或已软删时返回 `None`。
-pub async fn channel_meta(pool: &PgPool, channel_id: i64) -> Result<Option<ChannelMeta>, StoreError> {
+pub async fn channel_meta(
+    pool: &PgPool,
+    channel_id: i64,
+) -> Result<Option<ChannelMeta>, StoreError> {
     let row = sqlx::query_as::<_, ChannelMeta>(
         "SELECT provider, api_base, COALESCE(settings, '{}'::jsonb) AS settings \
          FROM channels WHERE id = $1 AND deleted_at IS NULL",

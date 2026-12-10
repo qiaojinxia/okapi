@@ -73,8 +73,8 @@ pub async fn upsert_model_alias(
             AppError::new(StatusCode::NOT_FOUND, codes::NOT_FOUND).with_param("target_model")
         );
     }
-    let id = store::upsert_model_alias(&state.pg, pattern, target, req.priority, req.enabled)
-        .await?;
+    let id =
+        store::upsert_model_alias(&state.pg, pattern, target, req.priority, req.enabled).await?;
     state.invalidate_cache(okapi_engine::state::CacheInvalidation::Models);
     audit(
         &state,

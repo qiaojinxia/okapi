@@ -282,12 +282,7 @@ impl SchedulerRedis {
 
     /// 读取维护任务最近一次成功执行的 Unix 秒时间戳（供多副本共享节流时钟，如对话存档清理）。
     pub async fn maint_timestamp_get(&self, job: &str) -> Option<i64> {
-        let raw: Option<String> = self
-            .client
-            .get(maint_clock_key(job))
-            .await
-            .ok()
-            .flatten();
+        let raw: Option<String> = self.client.get(maint_clock_key(job)).await.ok().flatten();
         raw.and_then(|s| s.parse::<i64>().ok())
     }
 
@@ -317,12 +312,7 @@ impl SchedulerRedis {
 
     /// 读取维护任务的扫描分页游标（允许回绕为 0，如 OAuth 预刷新游标）。
     pub async fn maint_cursor_get(&self, job: &str) -> Option<i64> {
-        let raw: Option<String> = self
-            .client
-            .get(maint_cursor_key(job))
-            .await
-            .ok()
-            .flatten();
+        let raw: Option<String> = self.client.get(maint_cursor_key(job)).await.ok().flatten();
         raw.and_then(|s| s.parse::<i64>().ok())
     }
 

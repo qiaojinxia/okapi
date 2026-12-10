@@ -211,8 +211,11 @@ pub(super) async fn route(
         };
         let failover = attempted;
         attempted += 1;
-        bill.trace
-            .begin(&cand, cand.upstream_model(&bill.model).as_ref(), "/v1/responses");
+        bill.trace.begin(
+            &cand,
+            cand.upstream_model(&bill.model).as_ref(),
+            "/v1/responses",
+        );
         let body = match body(bill, probe, &cand, work) {
             Ok(body) => body,
             Err(error) => {

@@ -218,7 +218,8 @@ impl ExecutionPlan {
     #[must_use]
     pub fn endpoint_for(self, cand: &ChannelCandidate, stream: bool) -> Cow<'static, str> {
         if let Some(idx) = self.advanced_route_index
-            && let Some(route) = okapi_providers::advanced_routes::route_at(&cand.advanced_routes, idx)
+            && let Some(route) =
+                okapi_providers::advanced_routes::route_at(&cand.advanced_routes, idx)
         {
             return Cow::Owned(okapi_providers::advanced_routes::endpoint_label(
                 &route, stream,

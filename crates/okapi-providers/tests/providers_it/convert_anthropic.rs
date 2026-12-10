@@ -661,7 +661,10 @@ fn request_preserves_explicit_cache_control_across_system_messages_and_tools() {
     }));
     assert_eq!(out["cache_control"], json!({"type": "ephemeral"}));
     assert_eq!(out["tools"][0]["cache_control"], ep);
-    assert_eq!(out["tools"][1]["cache_control"], json!({"type": "ephemeral"}));
+    assert_eq!(
+        out["tools"][1]["cache_control"],
+        json!({"type": "ephemeral"})
+    );
     assert_eq!(
         out["system"],
         json!([
@@ -716,7 +719,11 @@ fn request_synthesizes_ephemeral_breakpoints_from_prompt_cache_key() {
         out["system"],
         json!([{"type": "text", "text": "sys prompt", "cache_control": ep}])
     );
-    assert!(out["messages"][0]["content"][0].get("cache_control").is_none());
+    assert!(
+        out["messages"][0]["content"][0]
+            .get("cache_control")
+            .is_none()
+    );
     assert_eq!(out["messages"][2]["content"][0]["cache_control"], ep);
     // 不得泄漏 OpenAI 字段到 Anthropic 请求体
     assert!(out.get("prompt_cache_key").is_none());

@@ -164,7 +164,9 @@ const REVISION_SYNC_INTERVAL_MAX_MS: u64 = 60_000;
 fn revision_sync_interval(has_nats: bool) -> Duration {
     revision_sync_interval_from_raw(
         has_nats,
-        std::env::var("OKAPI_REVISION_SYNC_INTERVAL_MS").ok().as_deref(),
+        std::env::var("OKAPI_REVISION_SYNC_INTERVAL_MS")
+            .ok()
+            .as_deref(),
     )
 }
 
@@ -650,24 +652,37 @@ mod tests {
         state
             .routing
             .request_policy
-            .insert(0, Arc::new(okapi_kernel::policies::RequestPolicy::default()))
+            .insert(
+                0,
+                Arc::new(okapi_kernel::policies::RequestPolicy::default()),
+            )
             .await;
 
-        apply_revision_topics(
-            &state,
-            &["margin".into(), "setting:request_policy".into()],
-        )
-        .await;
+        apply_revision_topics(&state, &["margin".into(), "setting:request_policy".into()]).await;
 
         assert!(state.routing.margin_cache.get(&0).await.is_none());
         assert!(state.settings_cache.get("request_policy").await.is_none());
         assert!(state.routing.request_policy.get(&0).await.is_none());
-        assert!(state.routing.cand_cache.get("gpt-5|default").await.is_some());
+        assert!(
+            state
+                .routing
+                .cand_cache
+                .get("gpt-5|default")
+                .await
+                .is_some()
+        );
         assert!(state.routing.model_cache.get("gpt-5").await.is_some());
         assert!(state.settings_cache.get("site_notices").await.is_some());
 
         apply_revision_topics(&state, &["channels".into()]).await;
-        assert!(state.routing.cand_cache.get("gpt-5|default").await.is_none());
+        assert!(
+            state
+                .routing
+                .cand_cache
+                .get("gpt-5|default")
+                .await
+                .is_none()
+        );
         assert!(state.routing.model_cache.get("gpt-5").await.is_some());
         assert!(state.settings_cache.get("site_notices").await.is_some());
     }

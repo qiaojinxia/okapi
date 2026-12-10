@@ -97,8 +97,8 @@ where
     let lease = Uuid::new_v4();
     let reference = build_reference(task_id, id)?;
     let hash = hex::encode(Sha256::digest(&content));
-    let content_bytes = i64::try_from(content.len())
-        .map_err(|_| StoreError::InvalidData("image_object_size"))?;
+    let content_bytes =
+        i64::try_from(content.len()).map_err(|_| StoreError::InvalidData("image_object_size"))?;
     sqlx::query(
         "INSERT INTO image_task_objects(id,task_id,image_index,reference,content_sha256,content_bytes,state,lease_id,lease_until,attempts) \
          VALUES($1,$2,$3,$4,$5,$6,'pending',$7,now()+interval '3 minutes',1)",

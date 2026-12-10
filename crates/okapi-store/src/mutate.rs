@@ -40,12 +40,12 @@ pub async fn existing_channel_ids(pool: &PgPool, ids: &[i64]) -> Result<Vec<i64>
     if ids.is_empty() {
         return Ok(Vec::new());
     }
-    Ok(sqlx::query_scalar(
-        "SELECT id FROM channels WHERE id = ANY($1) AND deleted_at IS NULL",
+    Ok(
+        sqlx::query_scalar("SELECT id FROM channels WHERE id = ANY($1) AND deleted_at IS NULL")
+            .bind(ids)
+            .fetch_all(pool)
+            .await?,
     )
-    .bind(ids)
-    .fetch_all(pool)
-    .await?)
 }
 
 /// 批量改渠道状态（1=启用 2=停用）；返回影响行数。

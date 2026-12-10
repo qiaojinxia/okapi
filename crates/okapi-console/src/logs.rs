@@ -15,8 +15,8 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::HeaderMap;
 use okapi_api::permissions;
-use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
+use okapi_kernel::state::CoreState;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -370,11 +370,7 @@ pub async fn search(
              ORDER BY ts DESC, request_id DESC LIMIT {} OFFSET {} \
          ) \
          ORDER BY ts DESC, request_id DESC LIMIT {}",
-        filters.outer_time_clause,
-        filters.clause,
-        limit,
-        offset,
-        limit,
+        filters.outer_time_clause, filters.clause, limit, offset, limit,
     );
     let rows = ch.query_with_params(&sql, &borrow(&filters.params)).await?;
 
@@ -597,8 +593,12 @@ async fn resolve_names(state: &CoreState, rows: &[Value], q: &LogQuery) -> Names
 
     let mut names = Names::default();
     let miss_keys = split_cached(&state.console_caches.api_keys, key_ids, &mut names.keys).await;
-    let miss_channels =
-        split_cached(&state.console_caches.channels, channel_ids, &mut names.channels).await;
+    let miss_channels = split_cached(
+        &state.console_caches.channels,
+        channel_ids,
+        &mut names.channels,
+    )
+    .await;
 
     let (keys_res, channels_res) = tokio::join!(
         async {
@@ -628,7 +628,11 @@ async fn resolve_names(state: &CoreState, rows: &[Value], q: &LogQuery) -> Names
         Ok(rows) => {
             for r in rows {
                 let entry = (r.name, r.key_prefix, r.user_id);
-                state.console_caches.api_keys.insert(r.id, entry.clone()).await;
+                state
+                    .console_caches
+                    .api_keys
+                    .insert(r.id, entry.clone())
+                    .await;
                 names.keys.insert(r.id, entry);
             }
         }
@@ -638,7 +642,11 @@ async fn resolve_names(state: &CoreState, rows: &[Value], q: &LogQuery) -> Names
         Ok(rows) => {
             for r in rows {
                 let entry = (r.name, r.provider);
-                state.console_caches.channels.insert(r.id, entry.clone()).await;
+                state
+                    .console_caches
+                    .channels
+                    .insert(r.id, entry.clone())
+                    .await;
                 names.channels.insert(r.id, entry);
             }
         }
@@ -662,7 +670,11 @@ async fn resolve_names(state: &CoreState, rows: &[Value], q: &LogQuery) -> Names
         {
             Ok(rows) => {
                 for r in rows {
-                    state.console_caches.users.insert(r.id, r.username.clone()).await;
+                    state
+                        .console_caches
+                        .users
+                        .insert(r.id, r.username.clone())
+                        .await;
                     names.users.insert(r.id, r.username);
                 }
             }
@@ -938,7 +950,11 @@ mod request_id_filter_tests {
             ..LogQuery::default()
         };
         let filters = valid.filters().unwrap();
-        assert!(filters.clause.contains("ts < {p_cursor_ts:DateTime64(3, 'UTC')}"));
+        assert!(
+            filters
+                .clause
+                .contains("ts < {p_cursor_ts:DateTime64(3, 'UTC')}")
+        );
         assert!(filters.clause.contains("request_id < {p_cursor_id:UUID}"));
         assert_eq!(filters.outer_time_clause, "ts >= now() - INTERVAL 25 HOUR");
         assert!(valid.has_cursor());
@@ -947,7 +963,10 @@ mod request_id_filter_tests {
             cursor_ts: Some("2026-08-15 10:00:00.123".to_owned()),
             ..LogQuery::default()
         };
-        assert_eq!(half.filters().err().unwrap().param.as_deref(), Some("cursor"));
+        assert_eq!(
+            half.filters().err().unwrap().param.as_deref(),
+            Some("cursor")
+        );
     }
 }
 
@@ -979,12 +998,17 @@ mod timing_tests {
             json!({"request_id": id2, "log_type": 5, "ts": "2026-08-15 11:30:00"}),
         ];
         let (from, to) = super::billing_time_window(&rows).expect("valid charge rows yield window");
-        assert_eq!(from.format("%Y-%m-%d %H:%M:%S").to_string(), "2026-08-15 09:00:00");
-        assert_eq!(to.format("%Y-%m-%d %H:%M:%S").to_string(), "2026-08-15 12:30:00");
+        assert_eq!(
+            from.format("%Y-%m-%d %H:%M:%S").to_string(),
+            "2026-08-15 09:00:00"
+        );
+        assert_eq!(
+            to.format("%Y-%m-%d %H:%M:%S").to_string(),
+            "2026-08-15 12:30:00"
+        );
 
-        let refund_rows = vec![
-            json!({"request_id": id1, "log_type": 6, "ts": "2026-08-15 10:00:00.123"}),
-        ];
+        let refund_rows =
+            vec![json!({"request_id": id1, "log_type": 6, "ts": "2026-08-15 10:00:00.123"})];
         assert!(super::billing_time_window(&refund_rows).is_none());
 
         let bad_ts_rows = vec![json!({"request_id": id1, "log_type": 2, "ts": "invalid"})];

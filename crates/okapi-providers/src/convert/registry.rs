@@ -111,9 +111,11 @@ impl RequestStepKind {
     /// 执行当前单跳请求转换。
     pub fn apply(self, src: &Value, ctx: &ConvertContext<'_>) -> Result<Value, UpstreamError> {
         match self {
-            Self::ChatToMessages => {
-                conv_o2a::request_openai_to_anthropic_value(src, ctx.upstream_model, ctx.completion_cap)
-            }
+            Self::ChatToMessages => conv_o2a::request_openai_to_anthropic_value(
+                src,
+                ctx.upstream_model,
+                ctx.completion_cap,
+            ),
             Self::ChatToGemini => conv_o2g::request_openai_to_gemini_value(src),
             Self::ChatToResponses => {
                 conv_c2r::request_chat_to_responses_value(src, ctx.upstream_model)
@@ -218,7 +220,9 @@ impl ConverterSpec {
         thinking_to_content: bool,
     ) -> Result<ChatResponse, UpstreamError> {
         let Some((first, remaining)) = self.response_steps.split_first() else {
-            return Err(UpstreamError::Build("converter_missing_response_steps".into()));
+            return Err(UpstreamError::Build(
+                "converter_missing_response_steps".into(),
+            ));
         };
         let mut resp = apply_first_response_step(*first, raw, upstream_model, thinking_to_content)?;
         for step in remaining {
@@ -235,7 +239,11 @@ impl ConverterSpec {
 
     /// 生成结构化转换诊断（融合 `field_loss`、`tool_loss` 与转换质量分级）。
     #[must_use]
-    pub fn diagnostics(&self, source: &Value, lost_tools: &ForeignTools) -> Vec<ConversionDiagnostic> {
+    pub fn diagnostics(
+        &self,
+        source: &Value,
+        lost_tools: &ForeignTools,
+    ) -> Vec<ConversionDiagnostic> {
         if self.is_native() {
             return Vec::new();
         }
@@ -538,7 +546,10 @@ fn validate_request_chain(spec: &ConverterSpec) -> Result<(), String> {
 
 fn validate_response_chain(spec: &ConverterSpec) -> Result<(), String> {
     if spec.response_steps.is_empty() {
-        return Err(format!("converter `{}` has empty response_steps", spec.name));
+        return Err(format!(
+            "converter `{}` has empty response_steps",
+            spec.name
+        ));
     }
     let mut cursor = spec.to;
     for step in spec.response_steps {
@@ -826,7 +837,9 @@ fn apply_next_response_step(
             conv_g2o::wrap_chat_as_gemini(surface_stream_failures(resp), upstream_model)
         }
         ResponseStepKind::ChatToResponses => wrap_chat_as_responses(resp, upstream_model),
-        _ => Err(UpstreamError::Build("converter_invalid_response_hop".into())),
+        _ => Err(UpstreamError::Build(
+            "converter_invalid_response_hop".into(),
+        )),
     }
 }
 
@@ -942,16 +955,21 @@ mod tests {
             client: vec!["local_shell".to_owned()],
         };
         let diags = spec.diagnostics(&src, &lost);
-        assert!(diags.iter().any(|d| d.code == "dropped_field" && d.path == "cached_content"));
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.code == "dropped_field" && d.path == "cached_content")
+        );
         assert!(
             diags
                 .iter()
                 .any(|d| d.code == "dropped_hosted_tool" && d.severity == DiagnosticSeverity::Info)
         );
         assert!(
-            diags.iter().any(
-                |d| d.code == "dropped_client_tool" && d.severity == DiagnosticSeverity::Warning
-            )
+            diags
+                .iter()
+                .any(|d| d.code == "dropped_client_tool"
+                    && d.severity == DiagnosticSeverity::Warning)
         );
         assert!(diags.iter().any(|d| d.code == "discouraged_conversion"));
     }

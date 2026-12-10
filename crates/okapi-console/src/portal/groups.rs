@@ -4,8 +4,8 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use okapi_api::codes;
-use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
+use okapi_kernel::state::CoreState;
 use serde_json::{Value, json};
 
 /// 用户可为自己的 key 选择的分组（IMPLEMENTATION §11.14 R4，对齐 new-api UserUsableGroups）：

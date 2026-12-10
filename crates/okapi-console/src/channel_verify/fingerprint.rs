@@ -147,10 +147,19 @@ pub(super) async fn run_fingerprint_check(
         return Err(first_err);
     }
 
-    let mut report =
-        score_outputs(&detector, &p.upstream_model, &ordered_outputs, ordered_summaries)?;
+    let mut report = score_outputs(
+        &detector,
+        &p.upstream_model,
+        &ordered_outputs,
+        ordered_summaries,
+    )?;
     if !report.declared_in_bank && p.upstream_model != p.model {
-        let alt = score_outputs(&detector, &p.model, &ordered_outputs, report.samples.clone())?;
+        let alt = score_outputs(
+            &detector,
+            &p.model,
+            &ordered_outputs,
+            report.samples.clone(),
+        )?;
         if alt.declared_in_bank
             || (report.declared_family.is_none() && alt.declared_family.is_some())
         {

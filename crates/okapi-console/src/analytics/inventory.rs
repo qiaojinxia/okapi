@@ -6,8 +6,8 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::HeaderMap;
 use okapi_api::permissions;
-use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
+use okapi_kernel::state::CoreState;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -142,7 +142,10 @@ pub async fn entity_usage(
             obj.insert("last_day".into(), json!(last_day));
         }
     }
-    enrich_entities(&state, &mut data, col, table, &predicate, historical, cached).await?;
+    enrich_entities(
+        &state, &mut data, col, table, &predicate, historical, cached,
+    )
+    .await?;
     Ok(Json(json!({ "days": days, "data": data })))
 }
 

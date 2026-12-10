@@ -12,7 +12,9 @@ async fn dead_letters_without_an_error_text_still_list(pool: PgPool) {
     .await
     .unwrap();
 
-    let rows = okapi_store::dlq::list(&pool, false, 50, None).await.unwrap();
+    let rows = okapi_store::dlq::list(&pool, false, 50, None)
+        .await
+        .unwrap();
     assert_eq!(rows.len(), 2);
     let errors: Vec<Option<&str>> = rows.iter().map(|r| r.error.as_deref()).collect();
     assert_eq!(errors, vec![Some("boom"), None]);

@@ -838,8 +838,14 @@ mod tests {
     #[test]
     fn normalize_folds_case_fullwidth_zero_width_and_whitespace() {
         assert_eq!(normalize_text("Ｂａｄ　　Ｗｏｒｄ"), "bad word");
-        assert_eq!(normalize_text("敏\u{200b}感\u{feff}词\u{00ad}语"), "敏感词语");
-        assert_eq!(normalize_text("  hello\t\tWORLD \n  next   line  "), "hello world\nnext line");
+        assert_eq!(
+            normalize_text("敏\u{200b}感\u{feff}词\u{00ad}语"),
+            "敏感词语"
+        );
+        assert_eq!(
+            normalize_text("  hello\t\tWORLD \n  next   line  "),
+            "hello world\nnext line"
+        );
     }
 
     #[test]

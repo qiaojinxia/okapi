@@ -37,8 +37,8 @@ use crate::console_auth::authenticate;
 use axum::Json;
 use axum::extract::State;
 use axum::http::HeaderMap;
-use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
+use okapi_kernel::state::CoreState;
 use serde::Deserialize;
 use serde_json::{Value, json};
 

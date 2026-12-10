@@ -389,37 +389,44 @@ pub async fn public_statistics(
     let is_head = method == axum::http::Method::HEAD;
     let key = selection.cache_key("stats", is_head);
     let state_ref = &state;
-    super::serve_catalog(state_ref, &headers, query_cached, key, is_head, async move {
-        let mut tx = super::snapshot(state_ref).await?;
-        let publication = super::load_published_pricing_cached(state_ref, &mut tx).await?;
-        let published = publication.published_json.as_ref();
-        if is_head {
+    super::serve_catalog(
+        state_ref,
+        &headers,
+        query_cached,
+        key,
+        is_head,
+        async move {
+            let mut tx = super::snapshot(state_ref).await?;
+            let publication = super::load_published_pricing_cached(state_ref, &mut tx).await?;
+            let published = publication.published_json.as_ref();
+            if is_head {
+                tx.commit().await.map_err(okapi_store::StoreError::from)?;
+                return Ok(std::sync::Arc::new(
+                    okapi_kernel::state::CachedCatalogResponse {
+                        body: axum::body::Bytes::new(),
+                        page_headers: None,
+                    },
+                ));
+            }
+            let summary = statistics(&mut tx, &selection.filter, published).await?;
+            let (vendors, vendors_page) = vendors(&mut tx, &selection, published).await?;
             tx.commit().await.map_err(okapi_store::StoreError::from)?;
-            return Ok(std::sync::Arc::new(
+            let body = serde_json::to_vec(&StatisticsPage {
+                summary,
+                vendors,
+                vendors_page,
+                pricing_epoch: publication.epoch,
+            })
+            .map(axum::body::Bytes::from)
+            .map_err(|_| AppError::internal())?;
+            Ok(std::sync::Arc::new(
                 okapi_kernel::state::CachedCatalogResponse {
-                    body: axum::body::Bytes::new(),
+                    body,
                     page_headers: None,
                 },
-            ));
-        }
-        let summary = statistics(&mut tx, &selection.filter, published).await?;
-        let (vendors, vendors_page) = vendors(&mut tx, &selection, published).await?;
-        tx.commit().await.map_err(okapi_store::StoreError::from)?;
-        let body = serde_json::to_vec(&StatisticsPage {
-            summary,
-            vendors,
-            vendors_page,
-            pricing_epoch: publication.epoch,
-        })
-        .map(axum::body::Bytes::from)
-        .map_err(|_| AppError::internal())?;
-        Ok(std::sync::Arc::new(
-            okapi_kernel::state::CachedCatalogResponse {
-                body,
-                page_headers: None,
-            },
-        ))
-    })
+            ))
+        },
+    )
     .await
 }
 

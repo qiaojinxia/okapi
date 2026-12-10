@@ -29,9 +29,12 @@ pub(super) async fn recover_published(pg: &PgPool) -> anyhow::Result<usize> {
 
 async fn admit_outbox(pg: &PgPool, published_only: bool) -> anyhow::Result<usize> {
     let mut tx = pg.begin().await?;
-    let rows =
-        okapi_store::delivery::claim_outbox_for_ch_in_tx(&mut tx, delivery::BATCH_LIMIT, published_only)
-            .await?;
+    let rows = okapi_store::delivery::claim_outbox_for_ch_in_tx(
+        &mut tx,
+        delivery::BATCH_LIMIT,
+        published_only,
+    )
+    .await?;
     if rows.is_empty() {
         tx.commit().await?;
         return Ok(0);

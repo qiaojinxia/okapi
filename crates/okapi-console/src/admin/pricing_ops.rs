@@ -63,8 +63,7 @@ async fn load_epoch_snapshot(
     pg: &sqlx::PgPool,
     epoch: i64,
 ) -> Result<(PricingSourceRows, i64), AppError> {
-    let Some((source, base)) =
-        okapi_store::pricing_epochs::load_epoch_snapshot(pg, epoch).await?
+    let Some((source, base)) = okapi_store::pricing_epochs::load_epoch_snapshot(pg, epoch).await?
     else {
         return Err(AppError::new(StatusCode::NOT_FOUND, codes::NOT_FOUND));
     };

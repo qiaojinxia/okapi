@@ -24,10 +24,9 @@ pub async fn policy(state: &AppState, channel: i64) -> Result<Arc<Policy>, Upstr
             .routing
             .channel_control_cache
             .try_get_with(channel, async {
-                let settings =
-                    okapi_store::channels::enabled_channel_settings(&state.pg, channel)
-                        .await
-                        .map_err(|_| "unavailable")?;
+                let settings = okapi_store::channels::enabled_channel_settings(&state.pg, channel)
+                    .await
+                    .map_err(|_| "unavailable")?;
                 let settings = settings.ok_or("channel_disabled")?;
                 let policy = Policy::parse(&settings).map_err(|_| "invalid_policy")?;
                 Ok::<_, &'static str>(Arc::new(policy))

@@ -161,7 +161,11 @@ async fn oauth_key_extras(
     // 健康度（单管道）与密文解封（单条 ANY($1)）并行批量拉齐，消除逐 key 串行 N+1。
     let (mut health_map, decrypted_res) = tokio::join!(
         okapi_engine::credentials::health::read_many(state, &oauth_ids),
-        okapi_store::admin::read_key_credentials(&state.pg, &oauth_ids, state.master_key.as_deref()),
+        okapi_store::admin::read_key_credentials(
+            &state.pg,
+            &oauth_ids,
+            state.master_key.as_deref()
+        ),
     );
     let decrypted = decrypted_res.unwrap_or_default();
     let plan_inputs: Vec<(i64, &str, &str)> = oauth_keys

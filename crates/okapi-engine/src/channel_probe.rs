@@ -10,7 +10,9 @@ use okapi_providers::UpstreamError;
 use okapi_providers::anthropic::MessagesResponse;
 use okapi_providers::custom_pass::{PassRequest, PassResponse};
 use okapi_providers::gemini::GeminiResponse;
-use okapi_providers::inference::{Request as InferenceRequest, Response as InferenceResponse, Surface};
+use okapi_providers::inference::{
+    Request as InferenceRequest, Response as InferenceResponse, Surface,
+};
 use okapi_providers::registry::{self, AdapterKind, CredentialKind, Dialect, NativeResponses};
 use serde_json::{Value, json};
 
@@ -315,7 +317,7 @@ fn inference_probe_payload(
             Bytes::from(
                 json!({"model": model, "max_tokens": PROBE_MAX_TOKENS,
                        "messages": [{"role": "user", "content": "ping"}]})
-                    .to_string(),
+                .to_string(),
             ),
         ),
         Dialect::Gemini => (
@@ -323,7 +325,7 @@ fn inference_probe_payload(
             Bytes::from(
                 json!({"contents": [{"parts": [{"text": "ping"}]}],
                        "generationConfig": {"maxOutputTokens": PROBE_MAX_TOKENS}})
-                    .to_string(),
+                .to_string(),
             ),
         ),
         Dialect::OpenAi | Dialect::Opaque => (
@@ -331,7 +333,7 @@ fn inference_probe_payload(
             Bytes::from(
                 json!({"model": model, "max_tokens": PROBE_MAX_TOKENS,
                        "messages": [{"role": "user", "content": "ping"}]})
-                    .to_string(),
+                .to_string(),
             ),
         ),
     }
@@ -803,7 +805,10 @@ mod credential_header_tests {
 
         let (surface, body) = super::inference_probe_payload(lookup("codex").unwrap(), "gpt-5");
         assert!(matches!(surface, Surface::Responses { compact: false }));
-        assert_eq!(serde_json::from_slice::<serde_json::Value>(&body).unwrap()["model"], "gpt-5");
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&body).unwrap()["model"],
+            "gpt-5"
+        );
 
         let (surface, _) =
             super::inference_probe_payload(lookup("anthropic_max").unwrap(), "claude-sonnet-4-5");
@@ -813,10 +818,8 @@ mod credential_header_tests {
             super::inference_probe_payload(lookup("bedrock").unwrap(), "us.anthropic.claude-v1");
         assert!(matches!(surface, Surface::Messages));
 
-        let (surface, _) = super::inference_probe_payload(
-            lookup("vertex").unwrap(),
-            "claude-sonnet-4-5@20250929",
-        );
+        let (surface, _) =
+            super::inference_probe_payload(lookup("vertex").unwrap(), "claude-sonnet-4-5@20250929");
         assert!(matches!(surface, Surface::Messages));
 
         let (surface, _) =
@@ -826,13 +829,13 @@ mod credential_header_tests {
 
     #[test]
     fn parse_upstream_model_ids_normalizes_openai_and_gemini_shapes() {
-        let openai = serde_json::json!({"data": [{"id": "gpt-4o"}, {"id": "gpt-4o"}, {"id": "a-model"}]});
+        let openai =
+            serde_json::json!({"data": [{"id": "gpt-4o"}, {"id": "gpt-4o"}, {"id": "a-model"}]});
         assert_eq!(
             super::parse_upstream_model_ids(&openai),
             vec!["a-model", "gpt-4o"]
         );
-        let gemini =
-            serde_json::json!({"models": [{"name": "models/gemini-2.5-pro"}, {"name": "gemini-2.5-flash"}]});
+        let gemini = serde_json::json!({"models": [{"name": "models/gemini-2.5-pro"}, {"name": "gemini-2.5-flash"}]});
         assert_eq!(
             super::parse_upstream_model_ids(&gemini),
             vec!["gemini-2.5-flash", "gemini-2.5-pro"]

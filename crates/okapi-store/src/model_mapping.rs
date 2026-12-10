@@ -248,7 +248,10 @@ fn match_literals_greedy<'a>(
         if pos == 0 {
             return false;
         }
-        let prev_char_len = after_lit[..pos].chars().next_back().map_or(1, char::len_utf8);
+        let prev_char_len = after_lit[..pos]
+            .chars()
+            .next_back()
+            .map_or(1, char::len_utf8);
         search_end = pos - prev_char_len + next_lit.len().saturating_sub(1);
         search_end = search_end.min(pos + next_lit.len() - 1);
     }
@@ -265,7 +268,8 @@ fn expand_dollar_refs(target: &str, full_match: &str, captures: &[&str]) -> Stri
                 i += 2;
                 continue;
             }
-            if i + 1 < bytes.len() && bytes[i + 1] == b'{'
+            if i + 1 < bytes.len()
+                && bytes[i + 1] == b'{'
                 && let Some(close) = target[i + 2..].find('}')
             {
                 let name = &target[i + 2..i + 2 + close];

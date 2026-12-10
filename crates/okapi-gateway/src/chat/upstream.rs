@@ -284,8 +284,10 @@ fn record_conversion_loss(
         bill.trace.remove("conversion_diagnostics");
         return;
     }
-    bill.trace
-        .set("conversion_converter", serde_json::json!(plan.converter.name));
+    bill.trace.set(
+        "conversion_converter",
+        serde_json::json!(plan.converter.name),
+    );
     bill.trace.set(
         "conversion_quality",
         serde_json::json!(plan.converter.quality.as_str()),
@@ -305,8 +307,7 @@ fn record_conversion_loss(
     if dropped.is_empty() {
         bill.trace.remove("dropped_fields");
     } else {
-        bill.trace
-            .set("dropped_fields", serde_json::json!(dropped));
+        bill.trace.set("dropped_fields", serde_json::json!(dropped));
     }
     let diagnostics = plan.converter.diagnostics(source, &lost);
     if diagnostics.is_empty() {
@@ -487,7 +488,13 @@ fn shape_and_verify_outbound(
     bill: &RequestBilling,
     cand: &ChannelCandidate,
     body: Bytes,
-) -> Result<(Bytes, okapi_providers::request_overrides::OverrideHeaderPatch), UpstreamError> {
+) -> Result<
+    (
+        Bytes,
+        okapi_providers::request_overrides::OverrideHeaderPatch,
+    ),
+    UpstreamError,
+> {
     shape_and_maybe_verify(bill, cand, body, true)
 }
 
@@ -498,7 +505,13 @@ fn shape_and_maybe_verify(
     cand: &ChannelCandidate,
     body: Bytes,
     verify_tools: bool,
-) -> Result<(Bytes, okapi_providers::request_overrides::OverrideHeaderPatch), UpstreamError> {
+) -> Result<
+    (
+        Bytes,
+        okapi_providers::request_overrides::OverrideHeaderPatch,
+    ),
+    UpstreamError,
+> {
     use okapi_providers::request_overrides::{
         OverrideContext, OverrideHeaderPatch, apply_rules, parse_rules_runtime,
     };

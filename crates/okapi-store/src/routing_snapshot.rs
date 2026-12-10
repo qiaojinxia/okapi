@@ -528,7 +528,9 @@ struct ActiveModelDb {
 }
 
 /// 并行拉取全部启用模型与启用别名，构建无锁内存目录快照（通常 < 1 ms）。
-pub async fn load_model_catalog_snapshot(pool: &PgPool) -> Result<ModelCatalogSnapshot, StoreError> {
+pub async fn load_model_catalog_snapshot(
+    pool: &PgPool,
+) -> Result<ModelCatalogSnapshot, StoreError> {
     let (model_rows, aliases) = tokio::try_join!(
         sqlx::query_as::<_, ActiveModelDb>(
             "SELECT model_name AS canonical, max_output, fallback_models \

@@ -22,16 +22,16 @@ pub(crate) async fn current(
     user_id: i64,
 ) -> Result<Option<Window>, LedgerError> {
     let row: Option<WindowRow> = sqlx::query_as(
-            "SELECT id, window_start, week_window_start,
+        "SELECT id, window_start, week_window_start,
                     LEAST(window_end, COALESCE(week_window_end, expires_at), expires_at) AS until_at
              FROM user_subscriptions
              WHERE user_id = $1 AND status = 1
              ORDER BY id DESC
              LIMIT 1",
-        )
-        .bind(user_id)
-        .fetch_optional(connection)
-        .await?;
+    )
+    .bind(user_id)
+    .fetch_optional(connection)
+    .await?;
     Ok(row.map(|(id, window_start, week_window_start, until_at)| {
         let token = match week_window_start {
             Some(wws) => format!(

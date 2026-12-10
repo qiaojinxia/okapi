@@ -10,8 +10,8 @@ use crate::error::UpstreamError;
 use reqwest::header::{HeaderName, HeaderValue};
 use serde_json::Value;
 use std::collections::HashMap;
-use std::sync::{Mutex, RwLock};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -520,7 +520,8 @@ fn cached_client(
 }
 
 fn evict_idle(cache: &mut HashMap<String, Cached>, now: u64, idle_secs: u64) {
-    cache.retain(|_, entry| now.saturating_sub(entry.last_used.load(Ordering::Relaxed)) < idle_secs);
+    cache
+        .retain(|_, entry| now.saturating_sub(entry.last_used.load(Ordering::Relaxed)) < idle_secs);
 }
 
 fn evict_lru_to_fit(cache: &mut HashMap<String, Cached>, target_len: usize) {
@@ -733,7 +734,9 @@ mod tests {
 
         // Hitting an active proxy triggers the periodic idle sweep without needing a new proxy insert.
         let _ = cache
-            .get_or_build("http://fresh:2", idle + 1, || unreachable!("must hit cache"))
+            .get_or_build("http://fresh:2", idle + 1, || {
+                unreachable!("must hit cache")
+            })
             .unwrap();
         let keys: Vec<String> = cache.entries.read().unwrap().keys().cloned().collect();
         assert_eq!(keys, ["http://fresh:2"]);

@@ -273,7 +273,14 @@ async fn routing_invalidate_broadcast_clears_margin_cache_across_replicas() {
         margin_cleared,
         "Margin 作用域广播必须即时失效其它副本的 margin_cache"
     );
-    assert!(replica_b.routing.cand_cache.get("gpt-5|default").await.is_some());
+    assert!(
+        replica_b
+            .routing
+            .cand_cache
+            .get("gpt-5|default")
+            .await
+            .is_some()
+    );
     assert!(replica_b.routing.model_cache.get("gpt-5").await.is_some());
     assert!(replica_b.settings_cache.get("site_notices").await.is_some());
 
@@ -291,14 +298,26 @@ async fn routing_invalidate_broadcast_clears_margin_cache_across_replicas() {
         setting_cleared,
         "Setting 作用域广播必须即时失效其它副本的对应设置键"
     );
-    assert!(replica_b.routing.cand_cache.get("gpt-5|default").await.is_some());
+    assert!(
+        replica_b
+            .routing
+            .cand_cache
+            .get("gpt-5|default")
+            .await
+            .is_some()
+    );
     assert!(replica_b.routing.model_cache.get("gpt-5").await.is_some());
 
     // 3. 全量广播（All）仍清除全部路由缓存
     replica_a.invalidate_routing_caches();
     let mut all_cleared = false;
     for _ in 0..40 {
-        if replica_b.routing.cand_cache.get("gpt-5|default").await.is_none()
+        if replica_b
+            .routing
+            .cand_cache
+            .get("gpt-5|default")
+            .await
+            .is_none()
             && replica_b.routing.model_cache.get("gpt-5").await.is_none()
         {
             all_cleared = true;
@@ -374,7 +393,14 @@ async fn revision_sync_invalidates_scoped_caches_without_nats() {
         margin_cleared,
         "无 NATS 时 Margin revision 必须同步失效其它副本的 margin_cache"
     );
-    assert!(replica_b.routing.cand_cache.get("gpt-5|default").await.is_some());
+    assert!(
+        replica_b
+            .routing
+            .cand_cache
+            .get("gpt-5|default")
+            .await
+            .is_some()
+    );
     assert!(replica_b.routing.model_cache.get("gpt-5").await.is_some());
     assert!(replica_b.settings_cache.get("site_notices").await.is_some());
 
@@ -392,14 +418,26 @@ async fn revision_sync_invalidates_scoped_caches_without_nats() {
         setting_cleared,
         "无 NATS 时 Setting revision 必须同步失效目标设置键"
     );
-    assert!(replica_b.routing.cand_cache.get("gpt-5|default").await.is_some());
+    assert!(
+        replica_b
+            .routing
+            .cand_cache
+            .get("gpt-5|default")
+            .await
+            .is_some()
+    );
     assert!(replica_b.routing.model_cache.get("gpt-5").await.is_some());
 
     // 3. All 作用域全量失效路由缓存
     replica_a.invalidate_routing_caches();
     let mut all_cleared = false;
     for _ in 0..40 {
-        if replica_b.routing.cand_cache.get("gpt-5|default").await.is_none()
+        if replica_b
+            .routing
+            .cand_cache
+            .get("gpt-5|default")
+            .await
+            .is_none()
             && replica_b.routing.model_cache.get("gpt-5").await.is_none()
         {
             all_cleared = true;

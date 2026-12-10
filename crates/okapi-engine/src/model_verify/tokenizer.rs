@@ -200,8 +200,8 @@ fn load_compiled() -> Result<Arc<CompiledBank>, String> {
                 .map(|dir| std::path::PathBuf::from(dir).join("tokenizer_bank.json"))
                 .and_then(|path| std::fs::read_to_string(path).ok())
                 .unwrap_or_else(|| EMBEDDED_BANK_JSON.to_owned());
-            let bank: TokenizerBank =
-                serde_json::from_str(&raw).map_err(|e| format!("parse tokenizer_bank.json: {e}"))?;
+            let bank: TokenizerBank = serde_json::from_str(&raw)
+                .map_err(|e| format!("parse tokenizer_bank.json: {e}"))?;
             compile_bank(bank).map(Arc::new)
         })
         .clone()
@@ -367,7 +367,14 @@ fn class_evidence(
                 .iter()
                 .zip(rows)
                 .map(|(&res, row)| {
-                    log_residual(res, if row.probe_idx.is_none() { BASELINE_RATE } else { rate })
+                    log_residual(
+                        res,
+                        if row.probe_idx.is_none() {
+                            BASELINE_RATE
+                        } else {
+                            rate
+                        },
+                    )
                 })
                 .sum();
             terms.push(prior + weight.ln() + log);
@@ -529,9 +536,11 @@ fn atom_roots(compiled: &CompiledBank, atom: &Atom, j: usize, low: i64, size: us
             AtomKind::Known => {
                 log_residual(y - compiled.values[atom.class_idx][j][0], PLAN_RATE_KNOWN).exp()
             }
-            AtomKind::Relative => {
-                log_residual(y - compiled.values[atom.class_idx][j][0], PLAN_RATE_RELATIVE).exp()
-            }
+            AtomKind::Relative => log_residual(
+                y - compiled.values[atom.class_idx][j][0],
+                PLAN_RATE_RELATIVE,
+            )
+            .exp(),
             AtomKind::Alien => {
                 let scale = compiled.alien_scale[j];
                 compiled
@@ -739,7 +748,11 @@ pub fn compute_verdict(
         .ok_or_else(|| "empty tokenizer classes".to_owned())?;
 
     let (kind, top, confidence) = if by_exact.exact >= posterior.unknown {
-        (TokenizerVerdictKind::Exact, by_exact.clone(), by_exact.exact)
+        (
+            TokenizerVerdictKind::Exact,
+            by_exact.clone(),
+            by_exact.exact,
+        )
     } else if by_related.related >= posterior.alien {
         (
             TokenizerVerdictKind::Related,
@@ -776,7 +789,11 @@ pub fn compute_verdict(
             .classes
             .iter()
             .enumerate()
-            .filter(|(i, _)| compiled.class_aliases[*i].iter().any(|re| re.is_match(&norm)))
+            .filter(|(i, _)| {
+                compiled.class_aliases[*i]
+                    .iter()
+                    .any(|re| re.is_match(&norm))
+            })
             .map(|(_, c)| c)
             .collect();
         (!matched_classes.is_empty()).then(|| {
@@ -831,7 +848,10 @@ mod tests {
     #[test]
     fn embedded_bank_loads_and_plans_probes() {
         let (classes, probes, _) = bank_info().expect("embedded bank loads");
-        assert!(classes >= 50, "expected >=50 tokenizer classes, got {classes}");
+        assert!(
+            classes >= 50,
+            "expected >=50 tokenizer classes, got {classes}"
+        );
         assert!(probes >= 50, "expected >=50 probes, got {probes}");
         let asked = HashSet::new();
         let initial = next_probes(None, &asked, 4).expect("initial plan");

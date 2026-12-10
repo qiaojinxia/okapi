@@ -21,9 +21,9 @@ pub async fn enqueue(
         || plan.duration_days <= 0
         || store::Period::from_parts(plan.period, plan.window_hours).is_none()
         || !(1..=crate::holds::MAXIMUM_MICROS).contains(&plan.quota_micro)
-        || plan.weekly_quota_micro.is_some_and(|w| {
-            !(1..=crate::holds::MAXIMUM_MICROS).contains(&w) || plan.period == 2
-        })
+        || plan
+            .weekly_quota_micro
+            .is_some_and(|w| !(1..=crate::holds::MAXIMUM_MICROS).contains(&w) || plan.period == 2)
     {
         return Err(LedgerError::InvalidHold("subscription_grant"));
     }

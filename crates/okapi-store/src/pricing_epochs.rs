@@ -21,11 +21,10 @@ pub struct PricingEpochRow {
 
 /// 当前最新已发布的定价 epoch（空表返回 0）。
 pub async fn latest_epoch(pg: &PgPool) -> Result<i64, StoreError> {
-    let epoch = sqlx::query_scalar::<_, i64>(
-        "SELECT COALESCE(MAX(epoch), 0)::bigint FROM pricing_epochs",
-    )
-    .fetch_one(pg)
-    .await?;
+    let epoch =
+        sqlx::query_scalar::<_, i64>("SELECT COALESCE(MAX(epoch), 0)::bigint FROM pricing_epochs")
+            .fetch_one(pg)
+            .await?;
     Ok(epoch)
 }
 
@@ -76,9 +75,11 @@ pub async fn load_epoch_snapshot(
     let Some(snapshot) = snapshot else {
         return Ok(None);
     };
-    let base = snapshot.get("base_price_per_1m_micro").and_then(Value::as_i64);
-    let mut source: PricingSourceRows =
-        serde_json::from_value(snapshot).map_err(|_| StoreError::InvalidData("pricing_snapshot"))?;
+    let base = snapshot
+        .get("base_price_per_1m_micro")
+        .and_then(Value::as_i64);
+    let mut source: PricingSourceRows = serde_json::from_value(snapshot)
+        .map_err(|_| StoreError::InvalidData("pricing_snapshot"))?;
     source.epoch = epoch;
     Ok(Some((source, base)))
 }

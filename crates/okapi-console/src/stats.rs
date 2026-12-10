@@ -151,7 +151,11 @@ pub(super) async fn load_channel_meta(
                 .map_err(okapi_store::StoreError::from)?;
         for (id, name, provider) in rows {
             let entry = (name, provider);
-            state.console_caches.channels.insert(id, entry.clone()).await;
+            state
+                .console_caches
+                .channels
+                .insert(id, entry.clone())
+                .await;
             found.insert(id, entry);
         }
     }

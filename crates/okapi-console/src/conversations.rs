@@ -7,9 +7,9 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use okapi_api::{codes, permissions};
-use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use okapi_kernel::extract::Path;
+use okapi_kernel::state::CoreState;
 use okapi_store::conversation_archive::{
     ArchiveFilter, ArchiveSummary, delete_by_request_id, get_by_request_id, list, prune, stats,
 };
@@ -60,7 +60,11 @@ async fn enrich_admin_summaries(
     state: &CoreState,
     rows: &[ArchiveSummary],
 ) -> Result<Vec<Value>, AppError> {
-    let mut user_ids: Vec<i64> = rows.iter().map(|r| r.user_id).filter(|&id| id > 0).collect();
+    let mut user_ids: Vec<i64> = rows
+        .iter()
+        .map(|r| r.user_id)
+        .filter(|&id| id > 0)
+        .collect();
     user_ids.sort_unstable();
     user_ids.dedup();
     let mut channel_ids: Vec<i64> = rows
@@ -179,8 +183,7 @@ pub async fn admin_cleanup(
     let stored = state
         .setting_fresh(okapi_kernel::policies::CONVERSATION_ARCHIVE_SETTING)
         .await?;
-    let policy =
-        okapi_kernel::policies::ConversationArchivePolicy::from_setting(stored.as_ref());
+    let policy = okapi_kernel::policies::ConversationArchivePolicy::from_setting(stored.as_ref());
     if policy.retention_days == 0 {
         return Err(AppError::bad_request().with_param("retention_permanent"));
     }

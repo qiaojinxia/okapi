@@ -50,7 +50,12 @@ pub fn truncate_utf8(input: &str, max_bytes: usize) -> (String, bool) {
     (input[..end].to_owned(), true)
 }
 
-pub(super) fn push_capped(target: &mut String, chunk: &str, max_bytes: usize, truncated: &mut bool) {
+pub(super) fn push_capped(
+    target: &mut String,
+    chunk: &str,
+    max_bytes: usize,
+    truncated: &mut bool,
+) {
     if chunk.is_empty() {
         return;
     }
@@ -307,7 +312,11 @@ mod tests {
         let from_bytes = prepare_request(&raw_media, 1024);
         let from_value = prepare_request_value(&with_media, 1024);
         assert_eq!(from_value.request_body, from_bytes.request_body);
-        assert!(from_value.request_body.contains("[base64 image/jpeg omitted"));
+        assert!(
+            from_value
+                .request_body
+                .contains("[base64 image/jpeg omitted")
+        );
         assert!(!from_value.request_body.contains(&big_b64));
     }
 }

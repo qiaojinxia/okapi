@@ -10,8 +10,8 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::HeaderMap;
 use okapi_api::permissions;
-use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
+use okapi_kernel::state::CoreState;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
@@ -78,7 +78,8 @@ pub async fn trend(
         .await;
     }
 
-    let (series_source, series_where) = q.source_for_outer(false, &scope.clause, &["hour", "model"]);
+    let (series_source, series_where) =
+        q.source_for_outer(false, &scope.clause, &["hour", "model"]);
     let series_sql = format!(
         "SELECT {bucket_expr} AS bucket, {agg} FROM {series_source}{series_where} \
          GROUP BY bucket ORDER BY bucket"

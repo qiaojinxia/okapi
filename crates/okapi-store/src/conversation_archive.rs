@@ -389,9 +389,7 @@ mod tests {
             ch::batch_dedup_token(&batch1),
             ch::batch_dedup_token(&batch3)
         );
-        assert!(
-            ch::batch_dedup_token(&batch1).starts_with(&format!("conv-batch:{a}:2:"))
-        );
+        assert!(ch::batch_dedup_token(&batch1).starts_with(&format!("conv-batch:{a}:2:")));
     }
 
     #[tokio::test]
@@ -416,7 +414,9 @@ mod tests {
                     hits.fetch_add(1, Ordering::SeqCst);
                     tokio::time::sleep(std::time::Duration::from_millis(15)).await;
                     let _ = stream
-                        .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                        .write_all(
+                            b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                        )
                         .await;
                 });
             }

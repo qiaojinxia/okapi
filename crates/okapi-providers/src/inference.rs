@@ -193,7 +193,11 @@ mod tests {
         for descriptor in BUILT_INS {
             let caps = registry.capabilities(descriptor.id);
             if descriptor.inference.is_none() {
-                assert!(caps.is_none(), "{} should not register inference", descriptor.id);
+                assert!(
+                    caps.is_none(),
+                    "{} should not register inference",
+                    descriptor.id
+                );
                 continue;
             }
             let caps = caps.unwrap_or_else(|| panic!("missing transport for {}", descriptor.id));

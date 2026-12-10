@@ -569,7 +569,11 @@ fn candidate_pattern_model_mapping_and_status_code_mapping() {
     });
     assert_eq!(cand.mapped_error_status(400), 429);
     assert_eq!(cand.mapped_error_status(503), 502);
-    assert_eq!(cand.mapped_error_status(500), 500, "2xx target must be ignored");
+    assert_eq!(
+        cand.mapped_error_status(500),
+        500,
+        "2xx target must be ignored"
+    );
     assert_eq!(cand.mapped_error_status(404), 404);
 }
 
@@ -587,8 +591,13 @@ async fn advanced_routes_compile_convert_and_record_registry_diagnostics() {
         }
     ]);
 
-    let plan = ExecutionPlan::compile(Ingress::OpenAi, &cand, "claude-sonnet-4-5", Requirements::default())
-        .expect("advanced route should compile");
+    let plan = ExecutionPlan::compile(
+        Ingress::OpenAi,
+        &cand,
+        "claude-sonnet-4-5",
+        Requirements::default(),
+    )
+    .expect("advanced route should compile");
     assert_eq!(plan.advanced_route_index, Some(0));
     assert_eq!(plan.operation, Operation::Messages);
     assert_eq!(plan.converter.name, "openai_to_anthropic");
@@ -602,8 +611,15 @@ async fn advanced_routes_compile_convert_and_record_registry_diagnostics() {
         br#"{"model":"claude-sonnet-4-5","messages":[{"role":"user","content":"hi"}],"service_tier":"flex"}"#,
     );
     let parsed: serde_json::Value = serde_json::from_slice(&raw).expect("valid json");
-    let out = build_upstream_body(&bill, &info, &cand, &raw, "claude-sonnet-4-5", Some(&parsed))
-        .expect("advanced route request converts via registry");
+    let out = build_upstream_body(
+        &bill,
+        &info,
+        &cand,
+        &raw,
+        "claude-sonnet-4-5",
+        Some(&parsed),
+    )
+    .expect("advanced route request converts via registry");
     let v: serde_json::Value = serde_json::from_slice(&out).expect("valid json");
     assert_eq!(v["model"], "claude-sonnet-4-5");
     assert_eq!(v["messages"][0]["role"], "user");
@@ -613,12 +629,23 @@ async fn advanced_routes_compile_convert_and_record_registry_diagnostics() {
     assert_eq!(snap["conversion_converter"], "openai_to_anthropic");
     assert_eq!(snap["conversion_quality"], "good");
     assert_eq!(snap["dropped_fields"], serde_json::json!(["service_tier"]));
-    assert!(snap["conversion_diagnostics"].as_array().is_some_and(|a| !a.is_empty()));
+    assert!(
+        snap["conversion_diagnostics"]
+            .as_array()
+            .is_some_and(|a| !a.is_empty())
+    );
 
     // 切回同方言原生 OpenAI 渠道后，旧尝试的 conversion_* 诊断全部清理
     let native = candidate("openai", None);
-    build_upstream_body(&bill, &info, &native, &raw, "claude-sonnet-4-5", Some(&parsed))
-        .expect("failover to native openai");
+    build_upstream_body(
+        &bill,
+        &info,
+        &native,
+        &raw,
+        "claude-sonnet-4-5",
+        Some(&parsed),
+    )
+    .expect("failover to native openai");
     let cleared = bill.trace.snapshot();
     assert!(cleared.get("conversion_converter").is_none());
     assert!(cleared.get("conversion_quality").is_none());
@@ -711,18 +738,18 @@ async fn build_upstream_body_owned_matches_borrowed_and_preserves_effort_hints()
         br#"{"model":"claude-sonnet-4-5-thinking-4096","messages":[{"role":"user","content":"hi"}]}"#,
     );
     let parsed: serde_json::Value = serde_json::from_slice(&raw).expect("json");
-    let borrowed =
-        build_upstream_body(&bill, &info, &cand, &raw, "claude-sonnet-4-5", Some(&parsed))
-            .expect("borrowed build succeeds");
-    let owned = build_upstream_body_owned(
+    let borrowed = build_upstream_body(
         &bill,
         &info,
         &cand,
         &raw,
         "claude-sonnet-4-5",
-        Some(parsed),
+        Some(&parsed),
     )
-    .expect("owned build succeeds");
+    .expect("borrowed build succeeds");
+    let owned =
+        build_upstream_body_owned(&bill, &info, &cand, &raw, "claude-sonnet-4-5", Some(parsed))
+            .expect("owned build succeeds");
     assert_eq!(
         owned, borrowed,
         "owned 原地改写必须与 borrowed 结果完全一致且保留原始 effort_hints"

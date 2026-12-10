@@ -2,9 +2,9 @@
 //! 缓存本体挂在 `CoreState` 上，类型与构造在 `kernel::state`（网关构造状态时不引用 console）。
 use axum::http::HeaderMap;
 use okapi_kernel::error::AppError;
-use okapi_kernel::state::{CachedQueryRows, CoreState, QueryCache};
 #[cfg(test)]
 use okapi_kernel::state::build_query_cache as build;
+use okapi_kernel::state::{CachedQueryRows, CoreState, QueryCache};
 use serde_json::Value;
 use std::collections::HashSet;
 use std::future::Future;
@@ -15,7 +15,8 @@ use std::time::Duration;
 const FRESH_TTL: Duration = Duration::from_secs(30);
 
 /// 后台 SWR 刷新去重集合：同键同一时刻最多放行 1 个后台刷新任务。
-static SWR_INFLIGHT: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
+static SWR_INFLIGHT: LazyLock<Mutex<HashSet<String>>> =
+    LazyLock::new(|| Mutex::new(HashSet::new()));
 
 struct SwrGuard(String);
 impl Drop for SwrGuard {

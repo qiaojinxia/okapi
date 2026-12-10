@@ -241,7 +241,9 @@ fn apply_responses_sse(
 ) {
     let kind = v.get("type").and_then(Value::as_str).unwrap_or_default();
     match kind {
-        "response.created" | "response.in_progress" | "response.completed"
+        "response.created"
+        | "response.in_progress"
+        | "response.completed"
         | "response.incomplete" => {
             if let Some(model) = v.pointer("/response/model").and_then(Value::as_str)
                 && !model.is_empty()

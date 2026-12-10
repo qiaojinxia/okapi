@@ -1,8 +1,8 @@
 //! Actor-aware user management shared by HTTP and MCP.
 use axum::http::StatusCode;
 use okapi_api::codes;
-use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
+use okapi_kernel::state::CoreState;
 use okapi_store::{
     auth::AuthedKey,
     mutate::{self, UserAction},

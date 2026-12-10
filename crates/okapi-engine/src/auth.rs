@@ -131,7 +131,8 @@ pub async fn record_settlement_counters(
                     .await;
             }
         };
-        let volume_fut = super::rule_inputs::record_tokens(state, key_user_id, tokens, amount_micro);
+        let volume_fut =
+            super::rule_inputs::record_tokens(state, key_user_id, tokens, amount_micro);
         tokio::join!(member_fut, key_fut, volume_fut);
     })
     .await;

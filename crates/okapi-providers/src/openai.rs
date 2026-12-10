@@ -186,7 +186,15 @@ impl OpenAiUpstream {
     ) -> Result<ChatResponse, UpstreamError> {
         let url = format!("{}/chat/completions", api_base.trim_end_matches('/'));
         let auth = format!("Bearer {credential}");
-        send_chat_at(&self.http, url, &[("authorization", &auth)], body, stream, outbound).await
+        send_chat_at(
+            &self.http,
+            url,
+            &[("authorization", &auth)],
+            body,
+            stream,
+            outbound,
+        )
+        .await
     }
 
     /// chat completions 的发送与响应解析（URL 与鉴权头由调用方装好）：
@@ -224,49 +232,49 @@ async fn send_chat_request(
     body: Bytes,
     stream: bool,
 ) -> Result<ChatResponse, UpstreamError> {
-        let mut req = req
-            .header(reqwest::header::CONTENT_TYPE, "application/json")
-            .body(body.clone());
-        if !stream {
-            req = req.timeout(NON_STREAM_TIMEOUT);
-        }
-
-        let resp = req.send_via(proxy_url).await.map_err(|e| classify(&e))?;
-        let status = resp.status().as_u16();
-        let upstream_request_id = resp
-            .headers()
-            .get("x-request-id")
-            .and_then(|v| v.to_str().ok())
-            .map(str::to_owned);
-
-        if !(200..300).contains(&status) {
-            return Err(status_error(resp).await);
-        }
-
-        if stream {
-            let events = crate::limits::sse(resp)
-                .eventsource()
-                .map(|item| match item {
-                    Ok(event) => Ok(parse_event(&event.data)),
-                    Err(e) => Err(UpstreamError::Stream(e.to_string())),
-                });
-            Ok(ChatResponse::Stream(StreamHandle {
-                upstream_request_id,
-                events: Box::pin(events),
-            }))
-        } else {
-            let body = crate::openai::response_bytes(resp, Some(crate::limits::MAX_BODY)).await?;
-            let usage = serde_json::from_slice::<serde_json::Value>(&body)
-                .ok()
-                .and_then(|value| okapi_api::usage_from_chat(&value));
-            Ok(ChatResponse::Json {
-                status,
-                upstream_request_id,
-                body,
-                usage,
-            })
-        }
+    let mut req = req
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .body(body.clone());
+    if !stream {
+        req = req.timeout(NON_STREAM_TIMEOUT);
     }
+
+    let resp = req.send_via(proxy_url).await.map_err(|e| classify(&e))?;
+    let status = resp.status().as_u16();
+    let upstream_request_id = resp
+        .headers()
+        .get("x-request-id")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+
+    if !(200..300).contains(&status) {
+        return Err(status_error(resp).await);
+    }
+
+    if stream {
+        let events = crate::limits::sse(resp)
+            .eventsource()
+            .map(|item| match item {
+                Ok(event) => Ok(parse_event(&event.data)),
+                Err(e) => Err(UpstreamError::Stream(e.to_string())),
+            });
+        Ok(ChatResponse::Stream(StreamHandle {
+            upstream_request_id,
+            events: Box::pin(events),
+        }))
+    } else {
+        let body = crate::openai::response_bytes(resp, Some(crate::limits::MAX_BODY)).await?;
+        let usage = serde_json::from_slice::<serde_json::Value>(&body)
+            .ok()
+            .and_then(|value| okapi_api::usage_from_chat(&value));
+        Ok(ChatResponse::Json {
+            status,
+            upstream_request_id,
+            body,
+            usage,
+        })
+    }
+}
 
 /// embeddings 上游响应（恒为 JSON）。
 pub struct EmbeddingsResponse {

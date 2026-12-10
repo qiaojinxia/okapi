@@ -58,12 +58,12 @@ pub(super) use self::channels::{
     ensure_cost_milli, ensure_max_concurrency, ensure_pool_scope, normalize_members,
     normalize_models,
 };
+pub(super) use self::groups::fresh_pricebook;
 pub use self::groups::{
     UpsertGroupReq, UpsertPoolReq, UserGroupItem, UserGroupsReq, set_user_groups, upsert_group,
     upsert_pool,
 };
 use self::groups::{ensure_group_usable, ensure_pool_exists};
-pub(super) use self::groups::fresh_pricebook;
 pub use self::keys::{AdminPatchKeyReq, delete_api_key, patch_api_key};
 pub use self::models::{UpsertModelReq, upsert_model};
 pub use self::ops::{
@@ -101,12 +101,7 @@ pub(super) async fn guard(
 ) -> Result<Arc<AuthedKey>, AppError> {
     let key = authenticate(state, headers).await?;
     if !key.has_permission(permission) {
-        super::audit_fallback::note_denied(
-            key.actor_user_id(),
-            key.role,
-            key.key_id,
-            permission,
-        );
+        super::audit_fallback::note_denied(key.actor_user_id(), key.role, key.key_id, permission);
         return Err(
             AppError::new(StatusCode::FORBIDDEN, codes::PERMISSION_DENIED)
                 .with_param(permission.to_owned()),

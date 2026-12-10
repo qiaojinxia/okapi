@@ -413,13 +413,6 @@ pub(super) async fn mcp_cache_flush(
         }
         _ => return Err(AppError::bad_request().with_param("scope")),
     }
-    mcp_audit(
-        state,
-        key,
-        "cache.flush",
-        scope,
-        json!({ "scope": scope }),
-    )
-    .await;
+    mcp_audit(state, key, "cache.flush", scope, json!({ "scope": scope })).await;
     Ok(json!({"ok": true}))
 }

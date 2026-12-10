@@ -5,8 +5,8 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::HeaderMap;
 use okapi_api::permissions;
-use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
+use okapi_kernel::state::CoreState;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -80,11 +80,7 @@ pub(super) async fn overview_sources(
 
 /// 常态（无历史语音字符校准）下将今日/昨日/窗口 3 路 provenance 与成本覆盖率合并为
 /// 单次 `mv_analysis_5min GROUP BY day` 扫描，由 Rust 按日期区间折算三档，减少 75% 宽表扫描。
-fn daily_overview_analysis_sql(
-    range: &str,
-    today_filter: &str,
-    yesterday_filter: &str,
-) -> String {
+fn daily_overview_analysis_sql(range: &str, today_filter: &str, yesterday_filter: &str) -> String {
     format!(
         "SELECT toDate(ts5) AS day, \
                 countIfMerge(cost_known) AS known, \
@@ -257,8 +253,7 @@ pub async fn overview(
             window_known,
         )
     } else {
-        let analysis_sql =
-            daily_overview_analysis_sql(&range, &today_filter, &yesterday_filter);
+        let analysis_sql = daily_overview_analysis_sql(&range, &today_filter, &yesterday_filter);
         let (mut today, mut yesterday, mut window, daily_analysis) = tokio::try_join!(
             overview_totals(&state, &today_filter, cached),
             overview_totals(&state, &yesterday_filter, cached),
@@ -415,8 +410,7 @@ mod tests {
             }),
         ];
 
-        let (today_known, today_src) =
-            fold_daily_analysis(&daily_rows, "2026-06-03", "2026-06-03");
+        let (today_known, today_src) = fold_daily_analysis(&daily_rows, "2026-06-03", "2026-06-03");
         assert_eq!(today_known, [1, 50, 10]);
         assert_eq!(ch_i64(&today_src, "source_prompt_total"), 500);
         assert_eq!(ch_i64(&today_src, "legacy_characters"), 0);
@@ -432,8 +426,7 @@ mod tests {
         assert_eq!(ch_i64(&win_src, "source_cached_total"), 800);
         assert_eq!(ch_i64(&win_src, "unit_token_n"), 6);
 
-        let (empty_known, empty_src) =
-            fold_daily_analysis(&daily_rows, "2026-05-01", "2026-05-07");
+        let (empty_known, empty_src) = fold_daily_analysis(&daily_rows, "2026-05-01", "2026-05-07");
         assert_eq!(empty_known, [0, 0, 0]);
         assert_eq!(empty_src, json!({}));
     }

@@ -167,8 +167,7 @@ impl ReconcileClock {
 
     /// None = 这一轮做全量；Some(t) = 只查 t 之后有事件的用户。
     fn plan(&self, now: chrono::DateTime<chrono::Utc>) -> Option<chrono::DateTime<chrono::Utc>> {
-        let full_interval =
-            chrono::Duration::from_std(RECONCILE_FULL_INTERVAL).unwrap_or_default();
+        let full_interval = chrono::Duration::from_std(RECONCILE_FULL_INTERVAL).unwrap_or_default();
         let full_due = self
             .last_full
             .is_none_or(|at| now.signed_duration_since(at) >= full_interval);

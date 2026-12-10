@@ -235,7 +235,12 @@ mod tests {
 
     #[test]
     fn non_historical_sources_omit_legacy_final_and_expected_joins() {
-        let fast_prepared = prepared("hour, model", "mv_model_hour", "hour >= now() - INTERVAL 7 DAY", false);
+        let fast_prepared = prepared(
+            "hour, model",
+            "mv_model_hour",
+            "hour >= now() - INTERVAL 7 DAY",
+            false,
+        );
         assert!(!fast_prepared.contains("legacy_speech_units_v1"));
         assert!(!fast_prepared.contains("LEFT JOIN"));
         assert!(fast_prepared.contains("toInt64(0) AS legacy_characters"));

@@ -9,10 +9,7 @@ use uuid::Uuid;
 const PG_PRUNE_BATCH: i64 = 5000;
 const PG_PRUNE_MAX_ROUNDS: usize = 20;
 
-pub(super) async fn insert_batch(
-    pg: &PgPool,
-    records: &[ArchiveRecord],
-) -> Result<(), StoreError> {
+pub(super) async fn insert_batch(pg: &PgPool, records: &[ArchiveRecord]) -> Result<(), StoreError> {
     if let [single] = records {
         return insert_one(pg, single).await;
     }

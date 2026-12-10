@@ -141,7 +141,10 @@ mod tests {
             ("errors", "errs"),
         ] {
             assert!(AGG.contains(&format!("sum({name}) AS {alias}")), "{name}");
-            assert!(DIRECT_AGG.contains(&format!("AS {alias}")), "DIRECT_AGG missing {alias}");
+            assert!(
+                DIRECT_AGG.contains(&format!("AS {alias}")),
+                "DIRECT_AGG missing {alias}"
+            );
         }
         for alias in ["spend", "reqs", "tokens"] {
             assert!(

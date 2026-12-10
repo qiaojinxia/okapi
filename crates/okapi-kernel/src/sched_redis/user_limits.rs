@@ -97,13 +97,28 @@ impl SchedulerRedis {
         let now = chrono::Utc::now().timestamp();
         let mut windows = Vec::with_capacity(3);
         if let Some(limit) = rpm {
-            windows.push((Self::group_rpm_key(user_id, group, now), 120, limit, "group_rpm"));
+            windows.push((
+                Self::group_rpm_key(user_id, group, now),
+                120,
+                limit,
+                "group_rpm",
+            ));
         }
         if let Some(limit) = rph {
-            windows.push((Self::group_rph_key(user_id, group, now), 7200, limit, "group_rph"));
+            windows.push((
+                Self::group_rph_key(user_id, group, now),
+                7200,
+                limit,
+                "group_rph",
+            ));
         }
         if let Some((model, limit)) = model_rpm {
-            windows.push((Self::model_rpm_key(user_id, model, now), 120, limit, "model_rpm"));
+            windows.push((
+                Self::model_rpm_key(user_id, model, now),
+                120,
+                limit,
+                "model_rpm",
+            ));
         }
         self.atomic_user_windows_check(&windows).await
     }

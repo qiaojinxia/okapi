@@ -203,10 +203,8 @@ pub(super) async fn eligible_candidates(
         }
     };
     let (sticky_hit, active_cooldowns, warm_key, retained) = if has_quota_hook {
-        let (sticky_hit, active_cooldowns) = Box::pin(async {
-            tokio::join!(sticky_fut, cooldown_fut)
-        })
-        .await;
+        let (sticky_hit, active_cooldowns) =
+            Box::pin(async { tokio::join!(sticky_fut, cooldown_fut) }).await;
         let warm_key = sticky_hit
             .filter(|hit| {
                 hit.is_warm(

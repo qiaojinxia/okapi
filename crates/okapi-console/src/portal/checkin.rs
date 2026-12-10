@@ -8,9 +8,9 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use chrono::NaiveDate;
 use okapi_domain::Money;
-use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use okapi_kernel::policies::{CHECKIN_POLICY_SETTING, CheckinPolicy};
+use okapi_kernel::state::CoreState;
 use okapi_ledger::Pool;
 use okapi_ledger::holds::UserGuard;
 use serde_json::{Value, json};
@@ -163,9 +163,14 @@ pub async fn checkin(
 
     tx.commit().await.map_err(okapi_store::StoreError::from)?;
 
-    let receipt =
-        okapi_ledger::transfers::finish(&mut guard, &state.ledger, key.user_id, op_id, Pool::Wallet)
-            .await;
+    let receipt = okapi_ledger::transfers::finish(
+        &mut guard,
+        &state.ledger,
+        key.user_id,
+        op_id,
+        Pool::Wallet,
+    )
+    .await;
     drop(guard);
 
     let actor = format!("user:{}", key.actor_user_id());

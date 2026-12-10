@@ -168,10 +168,7 @@ fn validate_converter_choice(
 }
 
 fn validate_auth(auth: &AdvancedRouteAuthDto) -> Result<(), &'static str> {
-    let has_header = auth
-        .header
-        .as_deref()
-        .is_some_and(|h| !h.trim().is_empty());
+    let has_header = auth.header.as_deref().is_some_and(|h| !h.trim().is_empty());
     let has_query = auth
         .query_param
         .as_deref()
@@ -179,7 +176,12 @@ fn validate_auth(auth: &AdvancedRouteAuthDto) -> Result<(), &'static str> {
     if has_header && has_query {
         return Err("advanced_routes_auth");
     }
-    if let Some(header) = auth.header.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(header) = auth
+        .header
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         let lower = header.to_ascii_lowercase();
         if header.len() > MAX_HEADER_LEN
             || FORBIDDEN_AUTH_HEADERS.contains(&lower.as_str())
@@ -279,7 +281,12 @@ pub fn match_route(
         {
             continue;
         }
-        if !matches_incoming(&route.incoming_path, ingress, requested_model, upstream_model) {
+        if !matches_incoming(
+            &route.incoming_path,
+            ingress,
+            requested_model,
+            upstream_model,
+        ) {
             continue;
         }
         if !matches_models(&route.models, requested_model, upstream_model) {
@@ -338,7 +345,10 @@ fn matches_models(patterns: &[String], requested_model: &str, upstream_model: &s
     })
 }
 
-fn resolve_converter(route: &AdvancedRouteDto, ingress: ApiFormat) -> Option<&'static ConverterSpec> {
+fn resolve_converter(
+    route: &AdvancedRouteDto,
+    ingress: ApiFormat,
+) -> Option<&'static ConverterSpec> {
     let raw = route
         .converter
         .as_deref()
@@ -537,8 +547,15 @@ pub async fn execute(
                 .await?,
         )),
         ApiFormat::Gemini => Ok(InferenceResponse::Gemini(
-            crate::gemini::send_generate_at_headers(http, url, &header_refs, body, stream, outbound)
-                .await?,
+            crate::gemini::send_generate_at_headers(
+                http,
+                url,
+                &header_refs,
+                body,
+                stream,
+                outbound,
+            )
+            .await?,
         )),
         ApiFormat::Responses => Ok(InferenceResponse::OpenAi(
             crate::responses::send_responses_at(http, url, &header_refs, body, stream, outbound)
@@ -580,7 +597,12 @@ mod tests {
         );
 
         // 路径遍历 / 绝对 URL 逃逸必须拒绝
-        for bad_path in ["https://evil.com/x", "//evil.com/x", "/v1/../secret", "no-slash"] {
+        for bad_path in [
+            "https://evil.com/x",
+            "//evil.com/x",
+            "/v1/../secret",
+            "no-slash",
+        ] {
             let bad = json!([{
                 "incoming_path": "/v1/chat/completions",
                 "upstream_path": bad_path
@@ -666,8 +688,13 @@ mod tests {
         assert_eq!(m2.converter.name, "openai_passthrough");
 
         // Gemini :streamGenerateContent 规则同时匹配 Gemini 入口
-        let m3 = match_route(&routes, ApiFormat::Gemini, "gemini-2.5-pro", "gemini-2.5-pro")
-            .expect("matches gemini rule 1");
+        let m3 = match_route(
+            &routes,
+            ApiFormat::Gemini,
+            "gemini-2.5-pro",
+            "gemini-2.5-pro",
+        )
+        .expect("matches gemini rule 1");
         assert_eq!(m3.index, 1);
         assert_eq!(m3.converter.name, "gemini_passthrough");
     }
@@ -694,7 +721,8 @@ mod tests {
             url,
             "https://gw.example.com/proxy/v1/models/gemini%2F2.5%3Fx:streamGenerateContent?alt=sse&api_key=sk%2B123"
         );
-        let headers = resolve_auth_headers(&route, ApiFormat::Gemini, "sk+123", &Outbound::default());
+        let headers =
+            resolve_auth_headers(&route, ApiFormat::Gemini, "sk+123", &Outbound::default());
         assert_eq!(headers, Vec::<(String, String)>::new());
 
         let msg_route: AdvancedRouteDto = serde_json::from_value(json!({
@@ -704,8 +732,12 @@ mod tests {
             "auth": {"header": "X-Api-Token", "prefix": "Key "}
         }))
         .expect("dto");
-        let msg_headers =
-            resolve_auth_headers(&msg_route, ApiFormat::Messages, "secret", &Outbound::default());
+        let msg_headers = resolve_auth_headers(
+            &msg_route,
+            ApiFormat::Messages,
+            "secret",
+            &Outbound::default(),
+        );
         assert_eq!(
             msg_headers,
             vec![

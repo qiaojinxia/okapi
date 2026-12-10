@@ -118,7 +118,10 @@ fn evaluate_tool_call_response(
         let detail = if resp.tool_calls.is_empty() {
             "Model replied with text instead of invoking the required tool.".to_owned()
         } else {
-            format!("Model called unexpected tool `{}`.", resp.tool_calls[0].name)
+            format!(
+                "Model called unexpected tool `{}`.",
+                resp.tool_calls[0].name
+            )
         };
         return ToolCallCheck {
             status: CheckStatus::Fail,
@@ -298,7 +301,8 @@ mod tests {
                 && !wrong_nonce.nonce_matched
         );
 
-        let no_call = evaluate_tool_call_response("okapi-abcd1234", &ParsedResponse::default(), 120);
+        let no_call =
+            evaluate_tool_call_response("okapi-abcd1234", &ParsedResponse::default(), 120);
         assert_eq!(no_call.status, CheckStatus::Fail);
         assert!(!no_call.tool_called);
     }

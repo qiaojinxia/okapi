@@ -7,8 +7,8 @@ use axum::{
     http::{HeaderMap, StatusCode},
 };
 use okapi_api::{codes, permissions};
-use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
+use okapi_kernel::state::CoreState;
 use okapi_store::ch::server_tools::{
     self, Breakdown, Filters, Granularity, ModelSource, StatisticsQuery,
 };

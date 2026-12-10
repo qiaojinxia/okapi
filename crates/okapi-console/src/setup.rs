@@ -6,9 +6,9 @@
 use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
-use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use okapi_kernel::extract::Json as ExtractJson;
+use okapi_kernel::state::CoreState;
 use rand::RngExt;
 use rand::distr::Alphanumeric;
 use serde::Deserialize;

@@ -98,7 +98,14 @@ impl BedrockUpstream {
         );
         let payload = invoke_body(&body)?;
         let resp = self
-            .send_signed(&url, target.region, target.credential, payload, stream, outbound)
+            .send_signed(
+                &url,
+                target.region,
+                target.credential,
+                payload,
+                stream,
+                outbound,
+            )
             .await?;
         let status = resp.status().as_u16();
         let upstream_request_id = resp

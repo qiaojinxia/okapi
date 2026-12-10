@@ -491,7 +491,10 @@ async fn group_assignment_is_validated_and_billed_immediately() {
     .await;
     assert_eq!(status, 200, "建分组应成功：{body}");
     assert_eq!(body["requires_publish"], false, "应已增量发布：{body}");
-    assert!(body["epoch"].as_i64().is_some_and(|e| e > 0), "应返回新 epoch：{body}");
+    assert!(
+        body["epoch"].as_i64().is_some_and(|e| e > 0),
+        "应返回新 epoch：{body}"
+    );
 
     // 增量发布不会连坐未发布的 draft_group（也不连坐模型草稿）
     let (status, body) = post(
@@ -499,7 +502,10 @@ async fn group_assignment_is_validated_and_billed_immediately() {
         json!({"groups": [{"group_code": draft_group, "priority": 10}]}),
     )
     .await;
-    assert_eq!(status, 409, "增量发布不得顺带放出其他未发布草稿分组：{body}");
+    assert_eq!(
+        status, 409,
+        "增量发布不得顺带放出其他未发布草稿分组：{body}"
+    );
 
     let (status, body) = post(
         groups_path,

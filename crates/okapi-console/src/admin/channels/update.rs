@@ -113,7 +113,15 @@ pub async fn update_channel(
         return Err(AppError::new(StatusCode::NOT_FOUND, codes::NOT_FOUND));
     }
     state.invalidate_cache(okapi_engine::state::CacheInvalidation::Channels);
-    audit_channel_update(&state, &actor, id, prev.as_ref(), patch, req.models.as_deref()).await;
+    audit_channel_update(
+        &state,
+        &actor,
+        id,
+        prev.as_ref(),
+        patch,
+        req.models.as_deref(),
+    )
+    .await;
     Ok(Json(json!({ "ok": true })))
 }
 

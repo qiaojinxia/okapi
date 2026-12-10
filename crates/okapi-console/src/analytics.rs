@@ -14,8 +14,8 @@
 
 use crate::ch_access::{ch_or_disabled, ch_str};
 use chrono::Days;
-use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
+use okapi_kernel::state::CoreState;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -140,7 +140,12 @@ async fn read_both_coverages(
         ));
     }
     tokio::try_join!(
-        super::measurement_coverage::Coverage::read_window(state, current_predicate, params, cached),
+        super::measurement_coverage::Coverage::read_window(
+            state,
+            current_predicate,
+            params,
+            cached
+        ),
         super::measurement_coverage::Coverage::read_window(
             state,
             previous_predicate,
@@ -616,17 +621,29 @@ async fn resolve_names(
     )?;
 
     for r in u_rows {
-        state.console_caches.users.insert(r.id, r.username.clone()).await;
+        state
+            .console_caches
+            .users
+            .insert(r.id, r.username.clone())
+            .await;
         names.users.insert(r.id, r.username);
     }
     for r in k_rows {
         let entry = (r.name, r.key_prefix, r.user_id);
-        state.console_caches.api_keys.insert(r.id, entry.clone()).await;
+        state
+            .console_caches
+            .api_keys
+            .insert(r.id, entry.clone())
+            .await;
         names.keys.insert(r.id, entry);
     }
     for r in c_rows {
         let entry = (r.name, r.provider);
-        state.console_caches.channels.insert(r.id, entry.clone()).await;
+        state
+            .console_caches
+            .channels
+            .insert(r.id, entry.clone())
+            .await;
         names.channels.insert(r.id, entry);
     }
     for (group_code, ratio) in g_rows {

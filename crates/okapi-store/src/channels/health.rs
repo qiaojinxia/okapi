@@ -493,7 +493,10 @@ pub struct DiagModel {
 }
 
 /// 路由诊断的模型查询（别名感知，不过滤启用状态）。
-pub async fn diagnose_model(pool: &PgPool, requested: &str) -> Result<Option<DiagModel>, StoreError> {
+pub async fn diagnose_model(
+    pool: &PgPool,
+    requested: &str,
+) -> Result<Option<DiagModel>, StoreError> {
     let row = sqlx::query!(
         r#"
         SELECT m.model_name AS canonical, m.status, m.fallback_models,

@@ -90,7 +90,8 @@ async fn eval_low_balance(
     http: &reqwest::Client,
     email_ctx: &tokio::sync::OnceCell<EmailContext>,
 ) -> anyhow::Result<usize> {
-    let rows = okapi_store::user_alerts::list_low_balance_alerts(pg, LOW_BALANCE_BATCH_LIMIT).await?;
+    let rows =
+        okapi_store::user_alerts::list_low_balance_alerts(pg, LOW_BALANCE_BATCH_LIMIT).await?;
 
     let sent = futures::stream::iter(rows)
         .map(|r| async move {
@@ -299,14 +300,8 @@ async fn send_email(
         return false;
     };
     let lang = okapi_kernel::mail::templates::Lang::resolve(Some(language), None);
-    let mail = okapi_kernel::mail::templates::event_notice(
-        lang,
-        &ctx.site_name,
-        to,
-        event,
-        at,
-        payload,
-    );
+    let mail =
+        okapi_kernel::mail::templates::event_notice(lang, &ctx.site_name, to, event, at, payload);
     match tokio::time::timeout(EMAIL_SEND_TIMEOUT, mailer.send(mail)).await {
         Ok(Ok(())) => true,
         Ok(Err(err)) => {

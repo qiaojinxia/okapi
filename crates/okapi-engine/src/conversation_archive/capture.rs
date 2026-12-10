@@ -380,7 +380,12 @@ impl StreamCollector {
                     slot.name.push_str(name);
                 }
                 if let Some(args) = call.pointer("/function/arguments").and_then(Value::as_str) {
-                    push_capped(&mut slot.arguments, args, self.max_bytes, &mut self.truncated);
+                    push_capped(
+                        &mut slot.arguments,
+                        args,
+                        self.max_bytes,
+                        &mut self.truncated,
+                    );
                 }
             }
         }
@@ -548,7 +553,9 @@ mod tests {
 
         let mut msg = StreamCollector::new(Ingress::Anthropic, 4096);
         msg.push(r#"{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"step 1"}}"#);
-        msg.push(r#"{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"42"}}"#);
+        msg.push(
+            r#"{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"42"}}"#,
+        );
         let out2 = msg.finish();
         assert_eq!(out2.reasoning_text, "step 1");
         assert_eq!(out2.response_text, "42");
@@ -570,7 +577,11 @@ mod tests {
             }],
             "attachment": format!("data:image/png;base64,{big_b64}")
         });
-        let out = extract_non_stream(Ingress::OpenAi, &serde_json::to_vec(&payload).unwrap(), 4096);
+        let out = extract_non_stream(
+            Ingress::OpenAi,
+            &serde_json::to_vec(&payload).unwrap(),
+            4096,
+        );
         assert_eq!(out.response_text, "完成");
         assert_eq!(out.reasoning_text, "先想一步");
         assert!(out.tool_calls.contains("\"name\":\"lookup\""));

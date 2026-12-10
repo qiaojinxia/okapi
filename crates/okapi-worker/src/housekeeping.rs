@@ -90,8 +90,7 @@ pub async fn drop_expired_partitions(
 pub async fn load_conversation_archive_policy(
     pg: &PgPool,
 ) -> anyhow::Result<okapi_kernel::policies::ConversationArchivePolicy> {
-    let raw =
-        store::load_setting(pg, okapi_kernel::policies::CONVERSATION_ARCHIVE_SETTING).await?;
+    let raw = store::load_setting(pg, okapi_kernel::policies::CONVERSATION_ARCHIVE_SETTING).await?;
     Ok(okapi_kernel::policies::ConversationArchivePolicy::from_setting(raw.as_ref()))
 }
 
@@ -102,10 +101,7 @@ pub async fn prune_conversation_archives(
     now: chrono::DateTime<chrono::Utc>,
 ) -> anyhow::Result<okapi_store::conversation_archive::PruneReport> {
     let policy = load_conversation_archive_policy(pg).await?;
-    Ok(
-        okapi_store::conversation_archive::prune(pg, ch, policy.retention_days, now)
-            .await?,
-    )
+    Ok(okapi_store::conversation_archive::prune(pg, ch, policy.retention_days, now).await?)
 }
 
 /// 冷却到期自动恢复 active（§3.4）：cooling(2)/rate_limited(3)/quota_exhausted(4)。

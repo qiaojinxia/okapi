@@ -276,8 +276,13 @@ use okapi_store::pricing_epochs::PRICING_PUBLISH_LOCK_KEY;
 /// 分组增量发布动作：只把单条分组变动合并进当前已发布的最新快照，不连坐未发布的模型 / 规则 / 底价草稿。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum GroupDelta<'a> {
-    Upsert { group_code: &'a str, ratio_scaled: i64 },
-    Delete { group_code: &'a str },
+    Upsert {
+        group_code: &'a str,
+        ratio_scaled: i64,
+    },
+    Delete {
+        group_code: &'a str,
+    },
 }
 
 /// 将单条分组变动应用到已发布分组列表，返回是否有实质变更（无变更时不空增 epoch）。

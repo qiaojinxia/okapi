@@ -50,9 +50,15 @@ pub async fn sweep_expired_reservations(
             // 下一轮又从头卡在同一个用户上，id 更大的用户的过期预扣永远收不回来。
             match reservations {
                 Ok(reservations) => {
-                    if let Err(error) =
-                        sweep_user_reservations(pg, ledger, user_id, reservations, now_ms, &mut swept)
-                            .await
+                    if let Err(error) = sweep_user_reservations(
+                        pg,
+                        ledger,
+                        user_id,
+                        reservations,
+                        now_ms,
+                        &mut swept,
+                    )
+                    .await
                     {
                         tracing::error!(user_id, %error, "expired reservations of this user deferred");
                     }

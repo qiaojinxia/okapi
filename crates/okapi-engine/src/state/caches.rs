@@ -84,7 +84,8 @@ impl AppState {
     /// 启用中模型目录卡片（60s 进程缓存，同键 singleflight 防击穿，由 `CacheInvalidation::Models` 跨副本即时失效）。
     pub async fn active_model_cards(
         &self,
-    ) -> Result<Arc<Vec<okapi_store::pricing::ActiveModelCard>>, okapi_kernel::error::AppError> {
+    ) -> Result<Arc<Vec<okapi_store::pricing::ActiveModelCard>>, okapi_kernel::error::AppError>
+    {
         if let Some(hit) = self.routing.active_models_cache.get(&0).await {
             return Ok(hit);
         }
@@ -140,9 +141,7 @@ impl AppState {
 
     /// 此刻生效的内容合规 / 敏感词编译器（10s 进程缓存，同键 singleflight）：
     /// 没配 = 关闭态；配置损坏 = 退回关闭态并打日志，不让坏配置阻断全站流量。
-    pub async fn content_filter(
-        &self,
-    ) -> Arc<okapi_kernel::content_filter::CompiledContentFilter> {
+    pub async fn content_filter(&self) -> Arc<okapi_kernel::content_filter::CompiledContentFilter> {
         use okapi_kernel::content_filter::{CONTENT_FILTER_SETTING, CompiledContentFilter};
         if let Some(hit) = self.routing.content_filter.get(&0).await {
             return hit;
@@ -263,9 +262,7 @@ impl AppState {
                     %error,
                     "load_pool_policy failed; falling back to default policy"
                 );
-                Arc::new(
-                    okapi_store::pool_policy::StoredPoolPolicy::fallback_default(pool_code),
-                )
+                Arc::new(okapi_store::pool_policy::StoredPoolPolicy::fallback_default(pool_code))
             }
         }
     }
@@ -492,7 +489,10 @@ mod tests {
         state
             .routing
             .request_policy
-            .insert(0, Arc::new(okapi_kernel::policies::RequestPolicy::default()))
+            .insert(
+                0,
+                Arc::new(okapi_kernel::policies::RequestPolicy::default()),
+            )
             .await;
         state
             .routing
@@ -534,7 +534,14 @@ mod tests {
             .invalidate_cache_local(&CacheInvalidation::Margin)
             .await;
         assert!(state.routing.margin_cache.get(&0).await.is_none());
-        assert!(state.routing.cand_cache.get("gpt-5|default").await.is_some());
+        assert!(
+            state
+                .routing
+                .cand_cache
+                .get("gpt-5|default")
+                .await
+                .is_some()
+        );
         assert!(state.routing.model_cache.get("gpt-5").await.is_some());
         assert!(state.settings_cache.get("site_notices").await.is_some());
 
@@ -546,7 +553,14 @@ mod tests {
         assert!(state.settings_cache.get("site_notices").await.is_none());
         assert!(state.settings_cache.get("request_policy").await.is_some());
         assert!(state.routing.request_policy.get(&0).await.is_some());
-        assert!(state.routing.cand_cache.get("gpt-5|default").await.is_some());
+        assert!(
+            state
+                .routing
+                .cand_cache
+                .get("gpt-5|default")
+                .await
+                .is_some()
+        );
 
         // 3. Setting("request_policy") clears that key + request_policy cache only
         seed_all_caches(&state).await;
@@ -557,7 +571,14 @@ mod tests {
         assert!(state.routing.request_policy.get(&0).await.is_none());
         assert!(state.routing.content_filter.get(&0).await.is_some());
         assert!(state.settings_cache.get("site_notices").await.is_some());
-        assert!(state.routing.cand_cache.get("gpt-5|default").await.is_some());
+        assert!(
+            state
+                .routing
+                .cand_cache
+                .get("gpt-5|default")
+                .await
+                .is_some()
+        );
 
         // 3b. Setting("content_filter") clears that key + content_filter cache only
         seed_all_caches(&state).await;
@@ -568,7 +589,14 @@ mod tests {
         assert!(state.routing.content_filter.get(&0).await.is_none());
         assert!(state.routing.request_policy.get(&0).await.is_some());
         assert!(state.settings_cache.get("site_notices").await.is_some());
-        assert!(state.routing.cand_cache.get("gpt-5|default").await.is_some());
+        assert!(
+            state
+                .routing
+                .cand_cache
+                .get("gpt-5|default")
+                .await
+                .is_some()
+        );
 
         // 4. Channels scope preserves model_cache / model_catalog / pool_policies / settings_cache
         seed_all_caches(&state).await;
@@ -578,7 +606,14 @@ mod tests {
         state
             .invalidate_cache_local(&CacheInvalidation::Channels)
             .await;
-        assert!(state.routing.cand_cache.get("gpt-5|default").await.is_none());
+        assert!(
+            state
+                .routing
+                .cand_cache
+                .get("gpt-5|default")
+                .await
+                .is_none()
+        );
         assert!(state.routing.channel_cost_cache.get(&1).await.is_none());
         assert!(state.routing.model_cache.get("gpt-5").await.is_some());
         assert!(!state.routing.model_catalog.is_dirty());
@@ -594,7 +629,14 @@ mod tests {
         assert!(state.routing.model_cache.get("gpt-5").await.is_none());
         assert!(state.routing.model_catalog.is_dirty());
         assert!(state.routing.active_models_cache.get(&0).await.is_none());
-        assert!(state.routing.cand_cache.get("gpt-5|default").await.is_none());
+        assert!(
+            state
+                .routing
+                .cand_cache
+                .get("gpt-5|default")
+                .await
+                .is_none()
+        );
         assert!(state.routing.channel_cost_cache.get(&1).await.is_some());
         assert!(state.routing.pool_policies.get("default").await.is_some());
 
@@ -603,7 +645,14 @@ mod tests {
         state
             .invalidate_cache_local(&CacheInvalidation::Pools)
             .await;
-        assert!(state.routing.cand_cache.get("gpt-5|default").await.is_none());
+        assert!(
+            state
+                .routing
+                .cand_cache
+                .get("gpt-5|default")
+                .await
+                .is_none()
+        );
         assert!(state.routing.pool_policies.get("default").await.is_none());
         assert!(state.routing.model_cache.get("gpt-5").await.is_some());
         assert!(state.routing.active_models_cache.get(&0).await.is_some());

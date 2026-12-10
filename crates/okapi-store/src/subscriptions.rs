@@ -487,11 +487,7 @@ pub fn advance_window(
     if let Period::Hours(hours) = period {
         let step_secs = i64::from(hours.clamp(1, MAX_WINDOW_HOURS)) * 3600;
         let elapsed = (now - window_end).num_seconds();
-        let skips = if elapsed >= 0 {
-            elapsed / step_secs
-        } else {
-            0
-        };
+        let skips = if elapsed >= 0 { elapsed / step_secs } else { 0 };
         let start = window_end + Duration::seconds(skips.saturating_mul(step_secs));
         let end = start + Duration::seconds(step_secs);
         return (start, end);

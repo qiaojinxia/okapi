@@ -355,12 +355,14 @@ mod tests {
 
     #[test]
     fn non_historical_output_rate_omits_legacy_final_and_expected_joins() {
-        let fast = prepared_with_calibration("day, model", "mv_analysis_5min", "day = today()", false);
+        let fast =
+            prepared_with_calibration("day, model", "mv_analysis_5min", "day = today()", false);
         assert!(!fast.contains("legacy_speech_units_v1"));
         assert!(!fast.contains("LEFT JOIN"));
         assert!(fast.contains("mv_analysis_5min"));
 
-        let slow = prepared_with_calibration("day, model", "mv_analysis_5min", "day = today()", true);
+        let slow =
+            prepared_with_calibration("day, model", "mv_analysis_5min", "day = today()", true);
         assert!(slow.contains("legacy_speech_units_v1 FINAL"));
         assert!(slow.contains("LEFT JOIN"));
     }

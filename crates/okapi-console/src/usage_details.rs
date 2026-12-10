@@ -324,7 +324,10 @@ pub(super) async fn fetch_enrich(
 }
 
 #[allow(clippy::too_many_lines)]
-pub(super) fn apply_enrich(data: &mut [Value], fetched: &FetchedDetails) -> Result<Value, AppError> {
+pub(super) fn apply_enrich(
+    data: &mut [Value],
+    fetched: &FetchedDetails,
+) -> Result<Value, AppError> {
     let mut source_totals = json!({});
     let mut counts = [0_i64; 14]; // requests, known writes, writes, perf samples, latency, ttft, ttft samples, output, known reads, prompt, cached, ttft observed, latency observed
     let empty = json!({});

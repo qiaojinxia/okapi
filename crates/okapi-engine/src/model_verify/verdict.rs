@@ -52,7 +52,9 @@ impl ModelNameCheck {
             ),
             (Some(_), Some(decl), Some(resp)) if decl != resp => (
                 CheckStatus::Fail,
-                Some(format!("declared family `{decl}` != response family `{resp}`")),
+                Some(format!(
+                    "declared family `{decl}` != response family `{resp}`"
+                )),
             ),
             (Some(_), Some(_), None) => (
                 CheckStatus::Warn,
@@ -236,11 +238,9 @@ fn evaluate_protocol(
             warnings.push(VerifyWarning::new(
                 "response_model_family_mismatch",
                 "error",
-                proto
-                    .model_name
-                    .detail
-                    .clone()
-                    .unwrap_or_else(|| "Response model family does not match declared model.".into()),
+                proto.model_name.detail.clone().unwrap_or_else(|| {
+                    "Response model family does not match declared model.".into()
+                }),
             ));
         }
         CheckStatus::Warn => {
@@ -256,7 +256,10 @@ fn evaluate_protocol(
         CheckStatus::Pass | CheckStatus::Skipped | CheckStatus::Error => {}
     }
 
-    if matches!(proto.tool_call.status, CheckStatus::Fail | CheckStatus::Error) {
+    if matches!(
+        proto.tool_call.status,
+        CheckStatus::Fail | CheckStatus::Error
+    ) {
         *has_warning = true;
         warnings.push(VerifyWarning::new(
             "tool_call_failed",
@@ -441,7 +444,7 @@ fn evaluate_fingerprint(
 mod tests {
     use super::*;
     use crate::model_verify::fingerprint::{FamilyProbability, FingerprintCandidate};
-    use crate::model_verify::tokenizer::{ClassScore, ClaimCheck, TokenizerVerdictKind};
+    use crate::model_verify::tokenizer::{ClaimCheck, ClassScore, TokenizerVerdictKind};
     use lmfpd::ProbabilityStatus;
 
     fn sample_protocol_pass() -> ProtocolCheckResult {
@@ -536,7 +539,11 @@ mod tests {
             errors: &[],
         });
         assert_eq!(verdict, OverallVerdict::Mismatch);
-        assert!(warnings.iter().any(|w| w.code == "fingerprint_family_mismatch"));
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.code == "fingerprint_family_mismatch")
+        );
 
         let (mimic_verdict, mimic_warnings) = synthesize_verdict(&VerdictInput {
             protocol: Some(&proto),
@@ -546,7 +553,11 @@ mod tests {
             errors: &[],
         });
         assert_eq!(mimic_verdict, OverallVerdict::Warning);
-        assert!(mimic_warnings.iter().any(|w| w.code == "mimic_profile_active"));
+        assert!(
+            mimic_warnings
+                .iter()
+                .any(|w| w.code == "mimic_profile_active")
+        );
     }
 
     #[test]
@@ -596,7 +607,11 @@ mod tests {
             errors: &[],
         });
         assert_eq!(verdict, OverallVerdict::Mismatch);
-        assert!(warnings.iter().any(|w| w.code == "tokenizer_claim_inconsistent"));
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.code == "tokenizer_claim_inconsistent")
+        );
     }
 
     #[test]

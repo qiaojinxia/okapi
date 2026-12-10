@@ -188,9 +188,7 @@ pub async fn relay_once(pg: &PgPool, js: &jetstream::Context) -> anyhow::Result<
                     .bytes()
                     .any(|b| b.is_ascii_whitespace() || matches!(b, b'*' | b'>'))
                 && parse_event(&encoded, &event_key).is_ok();
-            let traceparent = valid
-                .then(|| traceparent_from_payload(&payload))
-                .flatten();
+            let traceparent = valid.then(|| traceparent_from_payload(&payload)).flatten();
             let ok = valid
                 && tokio::time::timeout(Duration::from_secs(5), async {
                     let mut msg = jetstream::message::PublishMessage::build()
@@ -198,10 +196,8 @@ pub async fn relay_once(pg: &PgPool, js: &jetstream::Context) -> anyhow::Result<
                         .payload(encoded.into());
                     if let Some(tp) = traceparent {
                         let mut headers = async_nats::HeaderMap::new();
-                        headers.insert(
-                            okapi_kernel::trace_context::TRACEPARENT_HEADER,
-                            tp.as_str(),
-                        );
+                        headers
+                            .insert(okapi_kernel::trace_context::TRACEPARENT_HEADER, tp.as_str());
                         msg = msg.headers(headers);
                     }
                     match js.send_publish(row.topic, msg).await {

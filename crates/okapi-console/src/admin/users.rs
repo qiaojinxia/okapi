@@ -219,7 +219,8 @@ pub async fn user_usage(
             .collect();
     }
 
-    let events = okapi_store::admin_users::list_recent_ledger_events(&state.pg, user_id, 10).await?;
+    let events =
+        okapi_store::admin_users::list_recent_ledger_events(&state.pg, user_id, 10).await?;
     let ledger: Vec<Value> = events
         .into_iter()
         .map(|e| {

@@ -132,12 +132,9 @@ mod tests {
         assert!(views.iter().all(|v| !v.contains("population_v1_")));
         // Streaming row-level guard views must NOT force an inner GROUP BY across all MV dimensions.
         assert!(views.iter().all(|v| !v.contains("GROUP BY")));
-        assert!(
-            views
-                .iter()
-                .skip(1)
-                .all(|v| v.contains("finalizeAggregation(v.population_classified)<finalizeAggregation(v.financial_records)"))
-        );
+        assert!(views.iter().skip(1).all(|v| v.contains(
+            "finalizeAggregation(v.population_classified)<finalizeAggregation(v.financial_records)"
+        )));
         let rewritten =
             sql("SELECT countMerge(requests) FROM mv_analysis_5min WHERE user_id = 7").unwrap();
         assert!(rewritten.contains("FROM population_guard_mv_analysis_5min "));

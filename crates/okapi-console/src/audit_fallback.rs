@@ -117,12 +117,16 @@ fn extract_request_meta(request: &Request) -> (Option<IpAddr>, Option<String>, O
     (ip, user_agent, trace_id)
 }
 
-pub(super) async fn layer(State(state): State<CoreState>, request: Request, next: Next) -> Response {
+pub(super) async fn layer(
+    State(state): State<CoreState>,
+    request: Request,
+    next: Next,
+) -> Response {
     let (ip, user_agent, trace_id) = extract_request_meta(&request);
-    let route = request
-        .extensions()
-        .get::<MatchedPath>()
-        .map_or_else(|| request.uri().path().to_owned(), |route| route.as_str().to_owned());
+    let route = request.extensions().get::<MatchedPath>().map_or_else(
+        || request.uri().path().to_owned(),
+        |route| route.as_str().to_owned(),
+    );
     let method = request.method().as_str().to_ascii_lowercase();
     let path = request.uri().path().to_owned();
     let is_admin_route = route.starts_with("/admin/");

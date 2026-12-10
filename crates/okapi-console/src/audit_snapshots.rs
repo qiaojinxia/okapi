@@ -12,10 +12,7 @@ use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
 /// 从 `before` 全量快照中按本次变更字段集抽出最小化的 `(before, after)` 对照对象。
-pub(crate) fn diff_fields(
-    before: Option<&Value>,
-    changed: &Map<String, Value>,
-) -> (Value, Value) {
+pub(crate) fn diff_fields(before: Option<&Value>, changed: &Map<String, Value>) -> (Value, Value) {
     let mut before_map = Map::new();
     let mut after_map = Map::new();
     let prev_obj = before.and_then(Value::as_object);

@@ -128,8 +128,8 @@ pub async fn admit_batch(
             ),
         }
     }
-    let count =
-        i32::try_from(rows.len()).map_err(|_| StoreError::InvalidData("delivery count overflow"))?;
+    let count = i32::try_from(rows.len())
+        .map_err(|_| StoreError::InvalidData("delivery count overflow"))?;
     let rows = Value::Array(rows);
     let payloads = Value::Array(payloads);
     sqlx::query("UPDATE billing_ch_batches SET event_count=$2,rows=$3,payloads=$4 WHERE id=$1")

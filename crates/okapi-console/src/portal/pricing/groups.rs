@@ -31,9 +31,7 @@ pub(super) struct Selection {
 }
 
 impl Selection {
-    pub(super) fn key_parts(
-        &self,
-    ) -> (i64, i64, Option<&str>, Option<&str>, Option<&str>) {
+    pub(super) fn key_parts(&self) -> (i64, i64, Option<&str>, Option<&str>, Option<&str>) {
         (
             self.slice.capped_limit(),
             self.slice.offset,
@@ -174,36 +172,43 @@ pub async fn public_groups(
     let key = serde_json::to_string(&("groups", is_head, user_id, selection.key_parts()))
         .map_err(|_| AppError::internal())?;
     let state_ref = &state;
-    serve_catalog(state_ref, &headers, query_cached, key, is_head, async move {
-        let mut tx = snapshot(state_ref).await?;
-        let publication = load_published_pricing_cached(state_ref, &mut tx).await?;
-        let published = publication.published_json.as_ref();
-        if is_head {
-            let total = count_only(&mut tx, &selection, user_id, published).await?;
+    serve_catalog(
+        state_ref,
+        &headers,
+        query_cached,
+        key,
+        is_head,
+        async move {
+            let mut tx = snapshot(state_ref).await?;
+            let publication = load_published_pricing_cached(state_ref, &mut tx).await?;
+            let published = publication.published_json.as_ref();
+            if is_head {
+                let total = count_only(&mut tx, &selection, user_id, published).await?;
+                tx.commit().await.map_err(okapi_store::StoreError::from)?;
+                return Ok(Arc::new(CachedCatalogResponse {
+                    body: axum::body::Bytes::new(),
+                    page_headers: Some((
+                        total,
+                        selection.slice.capped_limit(),
+                        selection.slice.offset,
+                    )),
+                }));
+            }
+            let (groups, page) = read(&mut tx, &selection, user_id, published).await?;
             tx.commit().await.map_err(okapi_store::StoreError::from)?;
-            return Ok(Arc::new(CachedCatalogResponse {
-                body: axum::body::Bytes::new(),
-                page_headers: Some((
-                    total,
-                    selection.slice.capped_limit(),
-                    selection.slice.offset,
-                )),
-            }));
-        }
-        let (groups, page) = read(&mut tx, &selection, user_id, published).await?;
-        tx.commit().await.map_err(okapi_store::StoreError::from)?;
-        let headers_meta = (page.total, page.limit, page.offset);
-        let body = serde_json::to_vec(&Catalog {
-            groups,
-            page,
-            pricing_epoch: publication.epoch,
-        })
-        .map(axum::body::Bytes::from)
-        .map_err(|_| AppError::internal())?;
-        Ok(Arc::new(CachedCatalogResponse {
-            body,
-            page_headers: Some(headers_meta),
-        }))
-    })
+            let headers_meta = (page.total, page.limit, page.offset);
+            let body = serde_json::to_vec(&Catalog {
+                groups,
+                page,
+                pricing_epoch: publication.epoch,
+            })
+            .map(axum::body::Bytes::from)
+            .map_err(|_| AppError::internal())?;
+            Ok(Arc::new(CachedCatalogResponse {
+                body,
+                page_headers: Some(headers_meta),
+            }))
+        },
+    )
     .await
 }

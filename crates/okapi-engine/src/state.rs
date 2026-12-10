@@ -98,7 +98,8 @@ pub struct RoutingCaches {
     pub channel_control_cache: Cache<i64, Arc<super::account_control::policy::Policy>>,
     /// 渠道本地周期用量短缓存（3s + singleflight；结算后即时按 channel_id 失效），
     /// 避免配了 `local_cost` / `local_tokens` 的渠道在每次热路径请求上直打 PG。
-    pub channel_local_usage_cache: Cache<(i64, &'static str), okapi_store::channel_usage::LocalUsage>,
+    pub channel_local_usage_cache:
+        Cache<(i64, &'static str), okapi_store::channel_usage::LocalUsage>,
     /// 负毛利熔断表进程缓存（§11.34）：单键 → 此刻生效的 `<group>|<channel_id>` 集合，10s；
     /// 一次 HGETALL 供所有请求共用，HASH 为空时只是一次空往返。
     pub margin_cache: Cache<u8, Arc<std::collections::HashSet<String>>>,
@@ -326,7 +327,10 @@ pub(crate) mod tests {
 
         let bg = gw.with_isolated_pg(bg_pg, 4);
         assert!(Arc::ptr_eq(&gw.core.pricebook, &bg.core.pricebook));
-        assert!(Arc::ptr_eq(&gw.routing.sync_cursor, &bg.routing.sync_cursor));
+        assert!(Arc::ptr_eq(
+            &gw.routing.sync_cursor,
+            &bg.routing.sync_cursor
+        ));
         assert!(Arc::ptr_eq(
             &gw.upstreams.refresh_gate,
             &bg.upstreams.refresh_gate

@@ -66,11 +66,7 @@ pub(super) async fn redis_effective(
 pub const DRIFT_LOG_LIMIT: usize = 20;
 
 /// 写入最近一次全量对账结果快照（Redis 异常时静默跳过，不影响主对账/告警链路）。
-pub async fn store_snapshot(
-    redis: &fred::clients::Client,
-    drifts: &[BalanceDrift],
-    ttl_secs: i64,
-) {
+pub async fn store_snapshot(redis: &fred::clients::Client, drifts: &[BalanceDrift], ttl_secs: i64) {
     let Ok(payload) = serde_json::to_string(drifts) else {
         return;
     };

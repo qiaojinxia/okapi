@@ -415,7 +415,15 @@ async fn settle_paid_order(
         drop(guard);
         state.sched.auth_flush().await;
         finish_aff_reward(state, reward).await;
-        audit_settled(state, order_no, user_id, amount_micro, proof, json!({"kind": "subscription", "plan_id": order.plan_id})).await;
+        audit_settled(
+            state,
+            order_no,
+            user_id,
+            amount_micro,
+            proof,
+            json!({"kind": "subscription", "plan_id": order.plan_id}),
+        )
+        .await;
         return Ok(true);
     }
     let amount = okapi_domain::Money::from_micros(amount_micro);
@@ -440,7 +448,15 @@ async fn settle_paid_order(
     .await;
     drop(guard);
     finish_aff_reward(state, reward).await;
-    audit_settled(state, order_no, user_id, amount_micro, proof, json!({"kind": "wallet", "operation_id": receipt.operation_id})).await;
+    audit_settled(
+        state,
+        order_no,
+        user_id,
+        amount_micro,
+        proof,
+        json!({"kind": "wallet", "operation_id": receipt.operation_id}),
+    )
+    .await;
     tracing::info!(
         order_no,
         user_id,
@@ -468,8 +484,15 @@ async fn audit_settled(
         obj.insert("amount_minor".into(), json!(proof.amount_minor));
         obj.insert("amount_micro".into(), json!(amount_micro));
     }
-    super::audit::record_event(state, "system:payment", "payment.settled", order_no, extra, None)
-        .await;
+    super::audit::record_event(
+        state,
+        "system:payment",
+        "payment.settled",
+        order_no,
+        extra,
+        None,
+    )
+    .await;
 }
 
 // ---- epay 异步回调（GET 查询串，验 MD5，应答纯文本 "success"） ----

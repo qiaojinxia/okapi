@@ -301,8 +301,16 @@ pub async fn callback(
 
     // web session（含会话数上限裁剪，§11.37）+ 回前端（?oauth=done 触发兑 key）
     let ip = okapi_kernel::clients::detect_client_ip(&headers);
-    audit_oauth_login(&state, user_id, &provider.code, &subject, &display, ip.as_deref(), &headers)
-        .await;
+    audit_oauth_login(
+        &state,
+        user_id,
+        &provider.code,
+        &subject,
+        &display,
+        ip.as_deref(),
+        &headers,
+    )
+    .await;
     let sid = super::auth_web::open_web_session(&state, user_id, ip.as_deref(), &headers).await;
     let mut resp = (
         StatusCode::FOUND,

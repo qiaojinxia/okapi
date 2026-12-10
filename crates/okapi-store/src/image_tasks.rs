@@ -344,10 +344,7 @@ pub async fn lock_expired_task(
     Ok(task)
 }
 
-pub async fn requeue_task(
-    tx: &mut Transaction<'_, Postgres>,
-    id: Uuid,
-) -> Result<(), StoreError> {
+pub async fn requeue_task(tx: &mut Transaction<'_, Postgres>, id: Uuid) -> Result<(), StoreError> {
     sqlx::query(
         "UPDATE image_tasks SET status='queued',lease_id=NULL,lease_until=NULL,updated_at=now() WHERE id=$1",
     )

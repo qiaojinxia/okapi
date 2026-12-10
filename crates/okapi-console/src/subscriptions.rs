@@ -11,9 +11,9 @@ use axum::http::{HeaderMap, StatusCode};
 use okapi_api::{codes, permissions};
 use okapi_engine::state::AppState;
 use okapi_kernel::error::AppError;
-use okapi_kernel::state::CoreState;
 use okapi_kernel::extract::Path;
 use okapi_kernel::extract::{Json as ExtractJson, Query};
+use okapi_kernel::state::CoreState;
 use okapi_ledger::subscriptions::{self as flow, Receipt};
 use okapi_store::subscriptions::{self as store, SubPlan, Subscription};
 use serde::Deserialize;
@@ -270,7 +270,8 @@ pub async fn checkout(
         body["paid"] = json!(true);
         body["gateway"] = json!("wallet");
         body["price_micro"] = json!(plan.price_micro);
-        body["balance_after_micro"] = json!(purchased.balance_after.map(okapi_domain::Money::as_micros));
+        body["balance_after_micro"] =
+            json!(purchased.balance_after.map(okapi_domain::Money::as_micros));
         let actor = format!("user:{}", key.actor_user_id());
         super::audit::record_event(
             &state,

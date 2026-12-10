@@ -171,8 +171,7 @@ pub async fn reconciliation(
     let _ = guard(&state, &headers, permissions::BILLING_READ).await?;
     let prefer_cached = super::super::stats_cache::prefer_cached(&headers, q.cached);
     let drifts = if prefer_cached
-        && let Some(cached) =
-            okapi_kernel::reconcile::load_snapshot(state.sched.client()).await
+        && let Some(cached) = okapi_kernel::reconcile::load_snapshot(state.sched.client()).await
     {
         cached
     } else {

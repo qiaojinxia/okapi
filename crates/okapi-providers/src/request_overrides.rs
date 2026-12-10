@@ -34,8 +34,7 @@ const RUNTIME_CACHE_CAP: usize = 256;
 
 type RulesCacheMap = HashMap<u64, (Value, Arc<[RequestOverrideRuleDto]>)>;
 
-static RULES_CACHE: LazyLock<RwLock<RulesCacheMap>> =
-    LazyLock::new(|| RwLock::new(HashMap::new()));
+static RULES_CACHE: LazyLock<RwLock<RulesCacheMap>> = LazyLock::new(|| RwLock::new(HashMap::new()));
 static REGEX_CACHE: LazyLock<RwLock<HashMap<String, Arc<Regex>>>> =
     LazyLock::new(|| RwLock::new(HashMap::new()));
 
@@ -668,15 +667,24 @@ fn eval_condition(cond: &OverrideConditionDto, ctx: &OverrideContext<'_>, body: 
             (None, Some(_)) => true,
             _ => false,
         },
-        OverrideMatcherDto::Prefix => match (actual.as_ref().and_then(value_as_string), cond.value.as_ref().and_then(value_as_string)) {
+        OverrideMatcherDto::Prefix => match (
+            actual.as_ref().and_then(value_as_string),
+            cond.value.as_ref().and_then(value_as_string),
+        ) {
             (Some(a), Some(b)) => a.starts_with(b.as_str()),
             _ => false,
         },
-        OverrideMatcherDto::Suffix => match (actual.as_ref().and_then(value_as_string), cond.value.as_ref().and_then(value_as_string)) {
+        OverrideMatcherDto::Suffix => match (
+            actual.as_ref().and_then(value_as_string),
+            cond.value.as_ref().and_then(value_as_string),
+        ) {
             (Some(a), Some(b)) => a.ends_with(b.as_str()),
             _ => false,
         },
-        OverrideMatcherDto::Contains => match (actual.as_ref().and_then(value_as_string), cond.value.as_ref().and_then(value_as_string)) {
+        OverrideMatcherDto::Contains => match (
+            actual.as_ref().and_then(value_as_string),
+            cond.value.as_ref().and_then(value_as_string),
+        ) {
             (Some(a), Some(b)) => a.contains(b.as_str()),
             _ => false,
         },
@@ -887,7 +895,10 @@ mod tests {
 
         let mut headers = vec![("X-Remove-Me".to_owned(), "1".to_owned())];
         outcome.headers.apply_to(&mut headers);
-        assert_eq!(headers, vec![("X-Tenant-Tier".to_owned(), "gold".to_owned())]);
+        assert_eq!(
+            headers,
+            vec![("X-Tenant-Tier".to_owned(), "gold".to_owned())]
+        );
     }
 
     #[test]

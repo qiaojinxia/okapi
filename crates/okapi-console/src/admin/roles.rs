@@ -5,10 +5,10 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use okapi_api::{codes, permissions};
-use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use okapi_kernel::extract::Json as ExtractJson;
 use okapi_kernel::extract::Path;
+use okapi_kernel::state::CoreState;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -119,7 +119,9 @@ pub async fn assign_role(
         return Err(AppError::new(StatusCode::NOT_FOUND, codes::NOT_FOUND));
     }
     state.sched.auth_flush().await;
-    let prev_role = prev.as_ref().and_then(|u| u.get("role").and_then(Value::as_i64));
+    let prev_role = prev
+        .as_ref()
+        .and_then(|u| u.get("role").and_then(Value::as_i64));
     audit(
         &state,
         &actor,

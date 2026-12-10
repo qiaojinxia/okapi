@@ -160,7 +160,9 @@ async fn handle(
             endpoint: &endpoint,
             model: &canonical,
         },
-        |max_bytes| okapi_kernel::content_filter::extract_json_values_text(filter_inputs, max_bytes),
+        |max_bytes| {
+            okapi_kernel::content_filter::extract_json_values_text(filter_inputs, max_bytes)
+        },
     )
     .await?;
 

@@ -35,7 +35,9 @@ impl SchedulerRedis {
     }
 
     /// 读取全量主题版本号快照（单次 `HGETALL` 往返）。
-    pub async fn sync_revisions_snapshot(&self) -> Result<HashMap<String, u64>, fred::error::Error> {
+    pub async fn sync_revisions_snapshot(
+        &self,
+    ) -> Result<HashMap<String, u64>, fred::error::Error> {
         let raw: HashMap<String, String> = self.client.hgetall(SYNC_REVISIONS_KEY).await?;
         Ok(parse_revisions_map(raw))
     }
@@ -136,10 +138,7 @@ mod tests {
     const EMPTY: &[&str] = &[];
 
     fn map(pairs: &[(&str, u64)]) -> HashMap<String, u64> {
-        pairs
-            .iter()
-            .map(|(k, v)| ((*k).to_owned(), *v))
-            .collect()
+        pairs.iter().map(|(k, v)| ((*k).to_owned(), *v)).collect()
     }
 
     #[test]

@@ -492,8 +492,8 @@ async fn fetch(
             published,
         )
         .await?;
-        let page = query::metadata(&mut tx, &selection, models.len(), known_total, published)
-            .await?;
+        let page =
+            query::metadata(&mut tx, &selection, models.len(), known_total, published).await?;
         let names: Vec<_> = models.iter().map(|m| m.model_name.clone()).collect();
         let pools: Vec<_> = groups
             .iter()

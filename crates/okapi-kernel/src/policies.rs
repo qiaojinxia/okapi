@@ -783,8 +783,8 @@ impl CheckinPolicy {
             serde_json::from_value::<Self>(value.clone()).ok()?
         };
         let min_ok = (1..=MAX_CHECKIN_REWARD_MICRO).contains(&policy.min_reward_micro);
-        let max_ok = (policy.min_reward_micro..=MAX_CHECKIN_REWARD_MICRO)
-            .contains(&policy.max_reward_micro);
+        let max_ok =
+            (policy.min_reward_micro..=MAX_CHECKIN_REWARD_MICRO).contains(&policy.max_reward_micro);
         let bonus_ok = (0..=MAX_CHECKIN_BONUS_MICRO).contains(&policy.streak_bonus_micro);
         let streak_ok = (1..=365).contains(&policy.max_streak_days);
         if !(min_ok && max_ok && bonus_ok && streak_ok) {

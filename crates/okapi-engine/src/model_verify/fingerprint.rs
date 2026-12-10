@@ -5,8 +5,8 @@
 //! 也支持通过 `OKAPI_MODEL_VERIFY_DIR` 指向离线目录。
 #![allow(clippy::cast_precision_loss)]
 
-pub use lmfpd::{Challenge, Decision, Output, ProbabilityStatus, parse_numbers};
 use lmfpd::{Analysis, Detector, LoadOptions};
+pub use lmfpd::{Challenge, Decision, Output, ProbabilityStatus, parse_numbers};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -54,10 +54,9 @@ pub struct BankStatus {
 pub async fn bank_status() -> BankStatus {
     let opts = load_options(false);
     let cache_exists = opts.cache.exists()
-        || opts
-            .sources
-            .first()
-            .is_some_and(|s| !s.starts_with("http") && PathBuf::from(s).join("shared_detector.bin").exists());
+        || opts.sources.first().is_some_and(|s| {
+            !s.starts_with("http") && PathBuf::from(s).join("shared_detector.bin").exists()
+        });
     let (tokenizer_classes, tokenizer_probes) =
         super::tokenizer::bank_info().map_or((0, 0), |(c, p, _)| (c, p));
     let guard = detector_slot().read().await;
@@ -75,9 +74,7 @@ pub async fn bank_status() -> BankStatus {
 
 /// 加载（或按需强制刷新）`lmfpd` 参考库与打分器。
 pub async fn load_detector(force_refresh: bool) -> Result<Arc<Detector>, String> {
-    if !force_refresh
-        && let Some(existing) = detector_slot().read().await.as_ref().cloned()
-    {
+    if !force_refresh && let Some(existing) = detector_slot().read().await.as_ref().cloned() {
         return Ok(existing);
     }
     let opts = load_options(force_refresh);
@@ -343,6 +340,10 @@ mod tests {
     fn generates_three_lmfpd_challenges() {
         let challenges = generate_challenges().expect("challenges");
         assert_eq!(challenges.len(), 3);
-        assert!(challenges.iter().all(|c| c.expected_count >= 200 && !c.prompt.is_empty()));
+        assert!(
+            challenges
+                .iter()
+                .all(|c| c.expected_count >= 200 && !c.prompt.is_empty())
+        );
     }
 }

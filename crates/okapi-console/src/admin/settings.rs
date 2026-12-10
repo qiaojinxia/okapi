@@ -112,7 +112,8 @@ pub async fn set_setting(
         let compiled = okapi_kernel::content_filter::CompiledContentFilter::from_value(&req.value)
             .map_err(|err| AppError::bad_request().with_param(err.param()))?;
         if !req.value.is_null() {
-            req.value = serde_json::to_value(compiled.policy()).map_err(|_| AppError::internal())?;
+            req.value =
+                serde_json::to_value(compiled.policy()).map_err(|_| AppError::internal())?;
         }
     }
     // 公告列表整份校验：坏值不落库（公开接口读到坏条目只会悄悄跳过，站长以为发布了）
@@ -353,7 +354,10 @@ mod tests {
                 DEFAULT_MONEY_DECIMAL_PLACES
             );
         }
-        assert_eq!(parse_money_decimal_places(None), DEFAULT_MONEY_DECIMAL_PLACES);
+        assert_eq!(
+            parse_money_decimal_places(None),
+            DEFAULT_MONEY_DECIMAL_PLACES
+        );
         assert_eq!(
             parse_money_decimal_places(Some(&Value::Null)),
             DEFAULT_MONEY_DECIMAL_PLACES

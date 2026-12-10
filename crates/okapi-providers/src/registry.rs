@@ -259,11 +259,7 @@ impl ProviderDescriptor {
             account: self.account_capabilities(),
             auth_mode: self.credential.as_str(),
             native_responses: self.native_responses.into(),
-            extensions: self
-                .extensions
-                .iter()
-                .map(|ext| ext.as_str())
-                .collect(),
+            extensions: self.extensions.iter().map(|ext| ext.as_str()).collect(),
             needs_version_segment: self.needs_version_segment,
             supports_balance: self.supports_balance,
             api_base_placeholder: self.api_base_placeholder,
@@ -736,7 +732,10 @@ mod tests {
         for d in BUILT_INS {
             let meta = serde_json::to_value(d.public_metadata()).unwrap();
             assert_eq!(meta["id"], d.id);
-            assert!(meta.get("credential").is_none(), "never expose credential key");
+            assert!(
+                meta.get("credential").is_none(),
+                "never expose credential key"
+            );
             assert_eq!(meta["auth_mode"], d.credential.as_str());
             assert_eq!(meta["needs_version_segment"], d.needs_version_segment);
             assert_eq!(meta["supports_balance"], d.supports_balance);
@@ -756,16 +755,20 @@ mod tests {
             okapi_domain::provider_contract::IMAGE_BATCH_PROVIDERS
         );
         assert!(!lookup("azure").unwrap().api_base_valid(None));
-        assert!(lookup("azure").unwrap().api_base_valid(Some("https://r.openai.azure.com")));
-        assert!(!lookup("bedrock").unwrap().api_base_valid(Some("   ")));
-        assert!(!lookup("vertex").unwrap().api_base_valid(Some("https://example.com")));
         assert!(
-            lookup("vertex")
+            lookup("azure")
                 .unwrap()
-                .api_base_valid(Some(
-                    "https://us-central1-aiplatform.googleapis.com/v1/projects/p/locations/us-central1"
-                ))
+                .api_base_valid(Some("https://r.openai.azure.com"))
         );
+        assert!(!lookup("bedrock").unwrap().api_base_valid(Some("   ")));
+        assert!(
+            !lookup("vertex")
+                .unwrap()
+                .api_base_valid(Some("https://example.com"))
+        );
+        assert!(lookup("vertex").unwrap().api_base_valid(Some(
+            "https://us-central1-aiplatform.googleapis.com/v1/projects/p/locations/us-central1"
+        )));
         assert!(lookup("openai").unwrap().api_base_valid(None));
         assert_eq!(
             lookup("azure")
@@ -780,9 +783,7 @@ mod tests {
             "/model/{model}/invoke-with-response-stream"
         );
         assert_eq!(
-            lookup("vertex")
-                .unwrap()
-                .endpoint(ApiFormat::Gemini, false),
+            lookup("vertex").unwrap().endpoint(ApiFormat::Gemini, false),
             "/publishers/google/models/{model}:generateContent"
         );
     }

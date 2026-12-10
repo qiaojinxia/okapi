@@ -175,8 +175,7 @@ async fn prepare(
     }
 
     let _ = state.data_plane()?;
-    let upstream_model =
-        okapi_store::model_mapping::resolve(&model_mapping, &model).into_owned();
+    let upstream_model = okapi_store::model_mapping::resolve(&model_mapping, &model).into_owned();
 
     let extensions = settings.get("extensions").cloned().unwrap_or(Value::Null);
     let mimic_profile_active = matches!(
@@ -370,7 +369,13 @@ async fn maybe_run_protocol(
     )
     .await;
     let res = protocol::run_protocol_checks(p).await;
-    let _ = emit(tx, &VerifyEvent::ProtocolResult { result: res.clone() }).await;
+    let _ = emit(
+        tx,
+        &VerifyEvent::ProtocolResult {
+            result: res.clone(),
+        },
+    )
+    .await;
     Some(res)
 }
 
@@ -384,7 +389,13 @@ async fn maybe_run_tokenizer(
     }
     match tokenizer::run_tokenizer_check(p, tx).await {
         Ok(res) => {
-            let _ = emit(tx, &VerifyEvent::TokenizerResult { result: res.clone() }).await;
+            let _ = emit(
+                tx,
+                &VerifyEvent::TokenizerResult {
+                    result: res.clone(),
+                },
+            )
+            .await;
             Some(res)
         }
         Err(err) => {

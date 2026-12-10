@@ -97,7 +97,10 @@ fn strip_retired_policy_fields(raw: &mut serde_json::Value) {
         return;
     };
     obj.remove("compaction");
-    if let Some(rules) = obj.get_mut("rules").and_then(serde_json::Value::as_array_mut) {
+    if let Some(rules) = obj
+        .get_mut("rules")
+        .and_then(serde_json::Value::as_array_mut)
+    {
         for rule in rules {
             if let Some(apply) = rule
                 .get_mut("apply")

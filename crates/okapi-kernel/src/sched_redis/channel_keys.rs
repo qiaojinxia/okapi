@@ -237,7 +237,11 @@ impl SchedulerRedis {
             }
         }
         let (counts, latencies) = tokio::join!(
-            async { pipe.all::<Vec<Vec<Option<u32>>>>().await.unwrap_or_default() },
+            async {
+                pipe.all::<Vec<Vec<Option<u32>>>>()
+                    .await
+                    .unwrap_or_default()
+            },
             self.channel_key_latencies(ids.iter().copied()),
         );
 
