@@ -44,6 +44,7 @@ mod outbound_body;
 mod output_rate;
 pub mod pay;
 mod performance_source;
+mod pg_timezones;
 pub mod playground;
 pub mod portal;
 mod pricing_catalog;

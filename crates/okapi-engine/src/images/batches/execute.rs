@@ -152,10 +152,15 @@ fn remote_state(state: JobState) -> store::RemoteState {
 }
 
 /// At most two native control/collection steps execute per worker process.
+///
+/// 三个阶段轮流跑；上一步什么都没做（空闲）时每秒只派一步去探，探到活了再补满两个——
+/// 空闲时不再每秒两条完整的认领查询。
 pub async fn run_worker(state: AppState, mut stop: watch::Receiver<bool>) {
-    let mut work = JoinSet::new();
+    const CONCURRENCY: usize = 2;
+    let mut work: JoinSet<(u8, Result<bool, AppError>)> = JoinSet::new();
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     let mut phase = 0_u8;
+    let mut idle = false;
     loop {
         if *stop.borrow() {
             break;
@@ -163,10 +168,15 @@ pub async fn run_worker(state: AppState, mut stop: watch::Receiver<bool>) {
         tokio::select! {
             _=stop.changed()=>break,
             Some(result)=work.join_next(),if !work.is_empty()=>{
-                if let Err(error)=result {tracing::error!(%error,"native image batch worker panicked");}
+                match result {
+                    Ok((_, Ok(did_work))) => idle = !did_work,
+                    Ok((phase, Err(error))) => tracing::error!(?error,phase,"native image batch step failed"),
+                    Err(error) => tracing::error!(%error,"native image batch worker panicked"),
+                }
             },
             _=tick.tick()=>{
-                while work.len()<2 {
+                let target = if idle { 1 } else { CONCURRENCY };
+                while work.len()<target {
                     let state=state.clone();
                     phase = (phase + 1) % 3;
                     let phase = phase;
@@ -176,7 +186,7 @@ pub async fn run_worker(state: AppState, mut stop: watch::Receiver<bool>) {
                             1 => run_cleanup(&state,None).await,
                             _ => run_statistics(&state,None).await,
                         };
-                        if let Err(error)=result {tracing::error!(?error,phase,"native image batch step failed");}
+                        (phase, result)
                     });
                 }
             },

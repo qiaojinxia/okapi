@@ -381,12 +381,31 @@ pub(super) async fn maintenance_once(ctx: &MaintenanceContext, job: MaintenanceJ
     }
 }
 
+/// 历史语音字符校准做完以后（返回 0 = 已完成或没有可校准的），下一次检查推到十分钟后：
+/// 完成状态要读一次带 FINAL 的进度表，原来每 10 秒一次、永远在查。
+static UNIT_CALIBRATION_IDLE_UNTIL: std::sync::Mutex<Option<std::time::Instant>> =
+    std::sync::Mutex::new(None);
+const UNIT_CALIBRATION_IDLE_BACKOFF: std::time::Duration = std::time::Duration::from_mins(10);
+
 async fn run_unit_calibration(ch: Option<&okapi_store::ChClient>) {
     let Some(ch) = ch else {
         return;
     };
+    let now = std::time::Instant::now();
+    if UNIT_CALIBRATION_IDLE_UNTIL
+        .lock()
+        .ok()
+        .and_then(|until| *until)
+        .is_some_and(|until| now < until)
+    {
+        return;
+    }
     match legacy_speech::process_once(ch, 500).await {
-        Ok(0) => {}
+        Ok(0) => {
+            if let Ok(mut until) = UNIT_CALIBRATION_IDLE_UNTIL.lock() {
+                *until = Some(now + UNIT_CALIBRATION_IDLE_BACKOFF);
+            }
+        }
         Ok(rows) => tracing::debug!(rows, "historical speech unit calibration batch"),
         Err(error) => {
             tracing::error!(%error, "historical speech unit calibration deferred");

@@ -309,18 +309,8 @@ pub async fn series(
 ) -> Result<Json<Value>, AppError> {
     let key = authenticate(&state, &headers).await?;
     let timezone = q.timezone.as_deref().unwrap_or("UTC");
-    if timezone.len() > 128 {
-        return Err(AppError::bad_request().with_param("timezone"));
-    }
     // PG 校验 IANA 时区并给出当地"今天"：不用浏览器时钟，也不依赖 ClickHouse。
-    let today = sqlx::query_scalar::<_, chrono::NaiveDate>(
-        "SELECT (CURRENT_TIMESTAMP AT TIME ZONE name)::date FROM pg_timezone_names WHERE name = $1",
-    )
-    .bind(timezone)
-    .fetch_optional(&state.pg)
-    .await
-    .map_err(okapi_store::StoreError::from)?
-    .ok_or_else(|| AppError::bad_request().with_param("timezone"))?;
+    let today = crate::pg_timezones::local_today(&state.pg, timezone).await?;
     let days = q.days.unwrap_or(7).clamp(1, 90);
     let (start, end) = crate::usage_details::CalendarWindow::bounds(today, days, None, None)?;
     let window = LogWindow {
@@ -341,7 +331,7 @@ pub async fn series(
         end_date: None,
         timezone: None,
     };
-    // 时区名已在 pg_timezone_names 里逐字匹配过（只含字母数字与 `_+-/`），内联进分组表达式是安全的；
+    // 时区名已对照 pg_timezone_names 逐字匹配过（`pg_timezones::local_today`，只含字母数字与 `_+-/`），内联进分组表达式是安全的；
     // 仍转义单引号作兜底。绑定参数在 SELECT 前缀里不可用（`filtered` 只接受静态前缀）。
     let tz = timezone.replace('\'', "''");
     let day = format!("((b.created_at AT TIME ZONE '{tz}')::date)");

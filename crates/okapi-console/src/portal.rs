@@ -227,18 +227,8 @@ impl LogsQuery {
             return Ok(None);
         }
         let timezone = self.timezone.as_deref().unwrap_or("UTC");
-        if timezone.len() > 128 {
-            return Err(AppError::bad_request().with_param("timezone"));
-        }
         // PG 校验 IANA 时区并提供当地今天；不依赖 ClickHouse，也不使用浏览器时钟。
-        let today = sqlx::query_scalar::<_, chrono::NaiveDate>(
-            "SELECT (CURRENT_TIMESTAMP AT TIME ZONE name)::date FROM pg_timezone_names WHERE name = $1",
-        )
-        .bind(timezone)
-        .fetch_optional(pg)
-        .await
-        .map_err(okapi_store::StoreError::from)?
-        .ok_or_else(|| AppError::bad_request().with_param("timezone"))?;
+        let today = crate::pg_timezones::local_today(pg, timezone).await?;
         let (start, end) = super::usage_details::CalendarWindow::bounds(
             today,
             DEFAULT_LOG_DAYS,

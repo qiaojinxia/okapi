@@ -195,10 +195,16 @@ async fn settle_one(state: &AppState, id: Option<Uuid>) -> Result<bool, AppError
 }
 
 /// Bounded worker concurrency. The stop signal stops admission; live work gets its normal deadline.
+///
+/// 空闲时每秒只派一个去探（恢复 / 结算 / 对象搬运 / 认领各查一遍），探到活了下一拍再补满到 4 个：
+/// 原来空闲也每秒补满 4 个，每个都是两个事务、六七条语句，线上占了全库 BEGIN 的八成。
+/// 新任务的接手延迟不变（最多一拍）。
 pub async fn run_worker(state: AppState, mut stop: watch::Receiver<bool>) {
-    let mut work = JoinSet::new();
+    const CONCURRENCY: usize = 4;
+    let mut work: JoinSet<Result<bool, AppError>> = JoinSet::new();
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     let mut cleanup = tokio::time::interval(Duration::from_mins(1));
+    let mut idle = false;
     loop {
         if *stop.borrow() {
             break;
@@ -206,14 +212,17 @@ pub async fn run_worker(state: AppState, mut stop: watch::Receiver<bool>) {
         tokio::select! {
             _=stop.changed()=>break,
             Some(result)=work.join_next(),if !work.is_empty()=>{
-                if let Err(error)=result {tracing::error!(%error,"image worker task panicked");}
+                match result {
+                    Ok(Ok(did_work)) => idle = !did_work,
+                    Ok(Err(error)) => tracing::error!(?error,"image task execution failed"),
+                    Err(error) => tracing::error!(%error,"image worker task panicked"),
+                }
             }
             _=tick.tick()=>{
-                while work.len()<4 {
+                let target = if idle { 1 } else { CONCURRENCY };
+                while work.len()<target {
                     let state=state.clone();
-                    work.spawn(async move {
-                        if let Err(error)=run_one(&state).await {tracing::error!(?error,"image task execution failed");}
-                    });
+                    work.spawn(async move { run_one(&state).await });
                 }
             }
             _=cleanup.tick()=>{
