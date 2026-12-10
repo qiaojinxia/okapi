@@ -1040,6 +1040,8 @@ CH `ratio_snapshot` 同一 JSON 中；直接 Images 另有 `image_cache_usage` �
 上述 2026-09-28 的速度分母已由 2026-09-30 的独立单位聚合替代；总耗时均值/分位数继续使用原耗时聚合。历史记录保留该阶段证据，当前速度契约以本节的 Token 速度独立单位聚合为准。
 
 
+**退役对象（2026-12-10）：** 2026-11-21 收敛（61 张 MV → `mv_analysis_5min` / `mv_calendar_minute` / `mv_model_hour` / `mv_channel_5min` / `mv_error_hour` + `server_tool_minute_v1`）之后，本节上表里其余的 MV、它们的 `population_v1_*` 影子与 `population_source_v2_*` 视图都已退役，但 `CREATE … IF NOT EXISTS` 从不删旧对象，升级过来的库里它们一直挂在 `request_log_raw` 上，每次插入都要往几十张没人读的 MV 各写一块（线上一次插入约 1 秒）。`ensure_schema` 现在第一步按静态名单（`okapi-store/src/ch/retired.rs`，56 张 MV + 13 个视图）删掉库里还在的这些对象；隐式存储表随 MV 一起删，数据不再保留。代码对旧日表名（`mv_user_day` 等）的读取都经 `ch/calendar.rs` 改写到 `mv_calendar_minute`，不直接读它们。
+
 **MV 只向前聚合**：`ensure_schema` 的 `CREATE ... IF NOT EXISTS` 对已存在的库只新建缺失的 MV，且 MV 只捕获创建之后写入 raw 的行。新增 MV 后若需历史数据，手动回填一次即可（AggregatingMergeTree 接受 `-State` 插入）：
 
 高级分析升级同样由 `ensure_schema` 添加 raw 字段并创建 `mv_analysis_hour`：请求模型、上游模型、双向规范化端点、调用类型、计价方式、成本已知标记和实际入库时间。新 MV 在原六个键上增加这些维度及 node/stream，保存基础度量、缓存写入已知样本、成本已知样本及对应收入/成本、事件/入库最大时间。管理分析查询将新聚合与旧 `mv_cube_hour` 减去已覆盖部分的残差合并，残差新维度为空、stream=2（未知）；不回填、不双算。已有的非零历史成本仍保留在上游成本合计中，但缺少已知标记的历史记录不能被用于全量毛利断言。先启动新 worker 应用幂等 schema，再切换新控制台；新网关产生的新字段随后自然入库。

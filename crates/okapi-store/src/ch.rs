@@ -7,6 +7,7 @@
 
 mod calendar;
 mod population;
+mod retired;
 pub mod row;
 pub mod server_tools;
 
@@ -314,6 +315,8 @@ impl ChClient {
             format!("CREATE DATABASE IF NOT EXISTS {}", self.database),
         )
         .await?;
+        // 先删收敛前留下的物化视图：留着的话每次插入都要往几十张没人读的视图各写一块
+        retired::drop_retired(self).await?;
 
         // Windows 检出（core.autocrlf）会带 CRLF，切不开则整份当作一条语句下发，
         // 而 ClickHouse HTTP 接口拒绝 multi-statement。

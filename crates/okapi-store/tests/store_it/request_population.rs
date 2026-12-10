@@ -216,3 +216,40 @@ async fn unclassified_history_only_blocks_the_selected_scope_and_window() {
         .await
         .unwrap();
 }
+
+/// 升级过来的库里还挂着收敛前的物化视图（及依赖它们的旧视图）：建表时删掉，插入不再往它们写；
+/// 按旧日表名的读取照常经改写落到 `mv_calendar_minute`。
+#[tokio::test]
+async fn ensure_schema_drops_retired_views_left_by_older_schemas() {
+    let (ch, _) = fixture().await;
+    ch.execute(
+        "CREATE MATERIALIZED VIEW mv_user_day ENGINE = AggregatingMergeTree ORDER BY user_id \
+         AS SELECT user_id, countState() AS requests FROM request_log_raw GROUP BY user_id",
+    )
+    .await
+    .unwrap();
+    ch.execute("CREATE VIEW population_source_v2_mv_user_day AS SELECT * FROM mv_user_day")
+        .await
+        .unwrap();
+    let left = |ch: ChClient| async move {
+        ch.query_json_each_row(
+            "SELECT count() AS n FROM system.tables WHERE database = currentDatabase() \
+             AND (name = 'mv_user_day' OR name = 'population_source_v2_mv_user_day')",
+        )
+        .await
+        .unwrap()[0]["n"]
+            .as_u64()
+            .unwrap()
+    };
+    assert_eq!(left(ch.clone()).await, 2, "前提：旧对象在");
+
+    ch.ensure_schema().await.unwrap();
+    assert_eq!(left(ch.clone()).await, 0, "退役的视图应被删掉");
+    ch.ensure_schema().await.unwrap(); // 再跑一遍：什么都不剩也不报错
+
+    events(&ch).await;
+    assert_eq!(
+        summary(&ch).await,
+        json!({"requests":"1","records":"2","tokens":"120","amount":"0","original":"0","discount":"0"})
+    );
+}
