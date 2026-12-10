@@ -310,6 +310,32 @@ async fn one_connection_pool_supports_freeze_settle_subscription_and_repair() ->
 }
 
 #[tokio::test]
+async fn releasing_a_user_lock_restores_the_pool_statement_timeout() -> TestResult {
+    let bed = Bed::with_pool(1).await?;
+    // 后台池的连接以启动参数带缺省 statement_timeout；用户锁释放时要复位到它，不能写死 0，
+    // 否则这条连接回池后再也没有时限。单连接池保证前后是同一条连接（pid 相同）。
+    let pg = okapi_store::connect_pg_with_limits(
+        &std::env::var("DATABASE_URL")?,
+        1,
+        Some(std::time::Duration::from_millis(1_500)),
+    )
+    .await?;
+    let mut guard = UserGuard::acquire(&pg, bed.uid).await?;
+    let locked_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(guard.connection()?)
+        .await?;
+    drop(guard);
+    // 释放在后台任务里做完才把连接还回池；单连接池里这次取用会等到它回来
+    let (pid, timeout): (i32, String) =
+        sqlx::query_as("SELECT pg_backend_pid(), current_setting('statement_timeout')")
+            .fetch_one(&pg)
+            .await?;
+    assert_eq!(pid, locked_pid, "释放后应复用同一条连接");
+    assert_eq!(timeout, "1500ms");
+    Ok(())
+}
+
+#[tokio::test]
 async fn pending_capacity_is_bounded_and_cancellation_releases_a_slot() -> TestResult {
     let bed = Bed::new().await?;
     let first = Uuid::new_v4();

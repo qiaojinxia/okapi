@@ -29,6 +29,8 @@ pub mod codes {
     pub const BAD_REQUEST: &str = "bad_request";
     pub const INTERNAL_ERROR: &str = "internal_error";
     pub const STATS_DISABLED: &str = "stats_disabled";
+    /// 控制台接口超过整体时限仍未出响应（HTTP 504）；后台多半在跑慢查询，稍后重试或缩小范围。
+    pub const REQUEST_TIMEOUT: &str = "request_timeout";
     pub const PERMISSION_DENIED: &str = "permission_denied";
     pub const MEMBER_LIMIT_EXCEEDED: &str = "member_limit_exceeded";
     pub const KEY_QUOTA_EXCEEDED: &str = "key_quota_exceeded";
@@ -92,6 +94,7 @@ pub mod codes {
         ("BAD_REQUEST", BAD_REQUEST),
         ("INTERNAL_ERROR", INTERNAL_ERROR),
         ("STATS_DISABLED", STATS_DISABLED),
+        ("REQUEST_TIMEOUT", REQUEST_TIMEOUT),
         ("PERMISSION_DENIED", PERMISSION_DENIED),
         ("MEMBER_LIMIT_EXCEEDED", MEMBER_LIMIT_EXCEEDED),
         ("KEY_QUOTA_EXCEEDED", KEY_QUOTA_EXCEEDED),
@@ -132,6 +135,7 @@ pub mod codes {
         BAD_REQUEST,
         INTERNAL_ERROR,
         STATS_DISABLED,
+        REQUEST_TIMEOUT,
         PERMISSION_DENIED,
         MEMBER_LIMIT_EXCEEDED,
         KEY_QUOTA_EXCEEDED,

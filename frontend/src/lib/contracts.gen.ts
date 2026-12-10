@@ -19,6 +19,7 @@ export const ERROR_CODES = {
   BAD_REQUEST: 'bad_request',
   INTERNAL_ERROR: 'internal_error',
   STATS_DISABLED: 'stats_disabled',
+  REQUEST_TIMEOUT: 'request_timeout',
   PERMISSION_DENIED: 'permission_denied',
   MEMBER_LIMIT_EXCEEDED: 'member_limit_exceeded',
   KEY_QUOTA_EXCEEDED: 'key_quota_exceeded',

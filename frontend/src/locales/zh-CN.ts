@@ -1700,6 +1700,7 @@ export default {
     server_tool_unpriced: '该模型的服务端工具（网页搜索 / 网页抓取）尚未定价，暂不能使用，请联系管理员',
     upstream_error: '上游服务错误',
     upstream_timeout: '上游超时',
+    request_timeout: '请求处理超时，请稍后重试或缩小查询范围',
     empty_completion: '上游空回复（未计费）',
     client_closed_request: '客户端在响应前断开（未计费）',
     stats_disabled: '统计服务未启用（需配置 ClickHouse）',

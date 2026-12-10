@@ -29,6 +29,8 @@ x-okapi-env: &okapi-env
   # 扩 gateway 副本前重算连接预算。PgBouncer 仅支持 session 模式：账本使用会话级 advisory lock。
   OKAPI_PG_POOL: ${OKAPI_PG_POOL:-12}
   OKAPI_PG_BACKGROUND_POOL: ${OKAPI_PG_BACKGROUND_POOL:-}
+  # 后台池单条语句时限（毫秒，空 = 缺省 30000，0 = 不限）
+  OKAPI_PG_BACKGROUND_STATEMENT_TIMEOUT_MS: ${OKAPI_PG_BACKGROUND_STATEMENT_TIMEOUT_MS:-}
 
 x-okapi-image: &okapi-image
   build:

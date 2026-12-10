@@ -115,9 +115,12 @@ impl Drop for UserGuard {
             // Reuse is explicit and only follows a verified unlock and session reset.
             let cleanup = async {
                 let unlocked: bool = sqlx::query_scalar(
+                    // 复位到会话缺省值（`set_config(…, NULL, …)` 即 RESET），不是写死 0：后台池给连接设了
+                    // 缺省的 statement_timeout（连接启动参数），写 0 会让这条连接回池后再也没有时限。
+                    // 不用 `pg_settings.reset_val` 子查询：那要扫一遍全部配置项，释放用户锁会跟着变慢。
                     "SELECT pg_advisory_unlock($1, hashtext($2))
-                     WHERE set_config('lock_timeout', '0', false) IS NOT NULL
-                       AND set_config('statement_timeout', '0', false) IS NOT NULL",
+                     WHERE set_config('lock_timeout', NULL, false) IS NOT NULL
+                       AND set_config('statement_timeout', NULL, false) IS NOT NULL",
                 )
                 .bind(LOCK_NAMESPACE)
                 .bind(user_id)

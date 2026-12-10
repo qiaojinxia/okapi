@@ -379,7 +379,8 @@ kubectl apply -f deploy/k8s/okapi.yaml                                # K8s（ga
 1. **连接数**。多角色部署时每个 pod 各开一套 PG 池，总连接 = Σ(副本数 × `OKAPI_PG_POOL`)；`all` 单进程模式
    拆为 gateway（`OKAPI_PG_POOL`）与 console / worker 共用的紧凑后台池（`OKAPI_PG_BACKGROUND_POOL`，
    缺省 `min(ceil(OKAPI_PG_POOL / 2), 8)`，如 16 → 16 + 8 = 24 条）；托管 PG 连接配额极紧时可设
-   `OKAPI_PG_BACKGROUND_POOL=0`，让三个角色共用单个 PG 池与同一道结算闸。
+   `OKAPI_PG_BACKGROUND_POOL=0`，让三个角色共用单个 PG 池与同一道结算闸。后台池的连接带会话缺省的
+   `statement_timeout`（`OKAPI_PG_BACKGROUND_STATEMENT_TIMEOUT_MS`，缺省 30 秒，0 = 不限），慢查询不会一直占着那几条连接。
    多副本走缺省 16 时 gateway 10 + console 2 + worker 1 就是 208 条，而 PG 缺省
    `max_connections=100`——扩到一半开始耗尽，且现象是 acquire 超时而非"连不上"。
    manifest 里已按副本上限配死（12 / 8 / 16），改 HPA 上限时记得一起改。

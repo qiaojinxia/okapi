@@ -289,7 +289,12 @@ async fn run_all(cfg: Config) -> anyhow::Result<()> {
             gw_max,
         )
     } else {
-        let background_pg = okapi_store::connect_pg_with_max(&cfg.database_url, bg_max).await?;
+        let background_pg = okapi_store::connect_pg_with_limits(
+            &cfg.database_url,
+            bg_max,
+            okapi_store::background_statement_timeout(),
+        )
+        .await?;
         let console_state = gateway_state.with_isolated_pg(background_pg, bg_max);
         let worker_state = console_state.sharing_pg();
         (console_state, worker_state, gw_max.saturating_add(bg_max))

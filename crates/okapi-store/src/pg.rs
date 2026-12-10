@@ -32,9 +32,37 @@ pub fn background_pg_pool_size() -> u32 {
     crate::env_config::number("OKAPI_PG_BACKGROUND_POOL", default, |_| true)
 }
 
+/// `okapi all` 后台池（console / worker）的单条语句时限（`OKAPI_PG_BACKGROUND_STATEMENT_TIMEOUT_MS`，
+/// 缺省 30 000 ms，`0` = 不限）。后台池只有几条连接：一条慢查询（管理端大范围筛选、误触全表扫描）
+/// 没有上限就一直占着连接，几条一叠整个控制台都拿不到连接。worker 里需要更久的批处理本就各自
+/// `SET LOCAL` 更短的时限分页跑；网关池与迁移不受影响。
+pub fn background_statement_timeout() -> Option<Duration> {
+    let ms = crate::env_config::number(
+        "OKAPI_PG_BACKGROUND_STATEMENT_TIMEOUT_MS",
+        30_000u64,
+        |_| true,
+    );
+    (ms > 0).then(|| Duration::from_millis(ms))
+}
+
 /// 建立指定 `max_connections` 上限的 PG 连接池。
 pub async fn connect_pg_with_max(database_url: &str, max: u32) -> Result<PgPool, StoreError> {
+    connect_pg_with_limits(database_url, max, None).await
+}
+
+/// 同 [`connect_pg_with_max`]，并给池里每条连接设会话缺省的 `statement_timeout`。
+/// 用连接启动参数而不是连上后 `SET`：这样它就是会话的缺省值，`RESET` / `reset_val` 回到的也是它
+/// （账本的用户锁释放时据此复位，见 `okapi_ledger::holds`）。
+pub async fn connect_pg_with_limits(
+    database_url: &str,
+    max: u32,
+    statement_timeout: Option<Duration>,
+) -> Result<PgPool, StoreError> {
     let max = max.max(1);
+    let mut connect = database_url.parse::<sqlx::postgres::PgConnectOptions>()?;
+    if let Some(timeout) = statement_timeout {
+        connect = connect.options([("statement_timeout", timeout.as_millis().to_string())]);
+    }
     let pool = PgPoolOptions::new()
         .max_connections(max)
         .acquire_timeout(Duration::from_secs(5))
@@ -53,10 +81,11 @@ pub async fn connect_pg_with_max(database_url: &str, max: u32) -> Result<PgPool,
                 Ok(())
             })
         })
-        .connect(database_url)
+        .connect_with(connect)
         .await?;
     tracing::info!(
         max_connections = max,
+        statement_timeout_ms = statement_timeout.map(|t| t.as_millis()),
         "PG 连接池已建立（多副本部署：总连接数 = Σ 副本数 × 本值；okapi all 拆为 gateway 与 console/worker 两个隔离池）"
     );
     Ok(pool)

@@ -1707,6 +1707,7 @@ export default {
     server_tool_unpriced: 'Server tools (web search / web fetch) are not priced for this model yet; contact the administrator',
     upstream_error: 'Upstream error',
     upstream_timeout: 'Upstream timeout',
+    request_timeout: 'The request took too long. Try again later or narrow the query',
     empty_completion: 'Empty completion (not billed)',
     client_closed_request: 'Client disconnected before the response (not billed)',
     stats_disabled: 'Stats disabled (ClickHouse not configured)',

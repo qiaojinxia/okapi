@@ -151,6 +151,23 @@ async fn observe_console_http(req: Request, next: Next) -> Response {
     okapi_kernel::metrics::observe_http("console", req, next).await
 }
 
+/// 控制台接口的整体时限（兜底）：任何处理函数都不该让请求无限挂着——PG 慢查询、ClickHouse
+/// 排队、下游卡住时，浏览器那头至少在两分钟内拿到明确的超时错误码，而不是一直转圈。
+/// 只计到响应头：SSE（渠道验证、日志流）先回响应头再推正文，不受影响；
+/// 最长的合法同步调用是上游探测，各自的超时都在 90 秒以内。
+const CONSOLE_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_mins(2);
+
+async fn bound_console_request(req: Request, next: Next) -> Response {
+    match tokio::time::timeout(CONSOLE_REQUEST_TIMEOUT, next.run(req)).await {
+        Ok(response) => response,
+        Err(_) => okapi_kernel::error::AppError::new(
+            axum::http::StatusCode::GATEWAY_TIMEOUT,
+            okapi_api::codes::REQUEST_TIMEOUT,
+        )
+        .into_response(),
+    }
+}
+
 /// 组装路由（集成测试直接复用）。按域拆分子路由见 [`routes`]，与 IMPLEMENTATION §11.6
 /// 的接口面清单一一对应：供应商接入 / 定价配置 / 用户与权限 / 运维统计 / 用户自助 / 认证。
 pub fn router(state: AppState) -> Router {
@@ -158,6 +175,8 @@ pub fn router(state: AppState) -> Router {
         .route("/mcp", post(mcp::endpoint))
         .route("/healthz", get(|| async { "ok" }))
         .route("/metrics", get(metrics_endpoint))
+        // 在指标层里面：超时的 504 也计进接口耗时与状态码分布
+        .route_layer(axum::middleware::from_fn(bound_console_request))
         .route_layer(axum::middleware::from_fn(observe_console_http))
         .route_layer(axum::middleware::from_fn_with_state(
             state.core.clone(),
