@@ -13,6 +13,9 @@ use std::{
 const MAX_ATTEMPTS: usize = 24;
 const MAX_MESSAGE: usize = 1024;
 
+/// 诊断里「这次请求已判失败」的键：写在 [`Trace::mark_request_failed`]，结算从落库前的诊断快照里读。
+pub const REQUEST_FAILED: &str = "request_failed";
+
 #[derive(Clone)]
 pub struct Trace(Arc<Mutex<Data>>);
 
@@ -86,6 +89,32 @@ impl Trace {
             .clone()
     }
 
+    /// 这次请求已判失败（首字后断流 / 流内错误）：诊断落 `request_failed: true`，结算据此决定账单的上游状态。
+    pub fn mark_request_failed(&self) {
+        self.set(REQUEST_FAILED, json!(true));
+    }
+
+    /// 是否已判失败。只读这一个字段，不复制整份诊断。
+    pub fn request_failed(&self) -> bool {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .fields
+            .get(REQUEST_FAILED)
+            .and_then(Value::as_bool)
+            == Some(true)
+    }
+
+    /// 诊断里有没有这个字段。只读这一个键，不复制整份诊断。
+    pub fn has(&self, name: &str) -> bool {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .fields
+            .get(name)
+            .is_some()
+    }
+
     pub fn set(&self, name: &str, value: Value) {
         self.0
             .lock()
@@ -142,7 +171,7 @@ impl Trace {
             body: bytes::Bytes::from(error.to_string()),
             retry_after_secs: None,
         });
-        self.set("request_failed", json!(true));
+        self.mark_request_failed();
         self.set("stream_end_reason", json!("upstream_error"));
     }
 
@@ -427,7 +456,7 @@ pub fn public(value: &Value) -> Value {
         "response_model",
         "reasoning_effort",
         "stream_end_reason",
-        "request_failed",
+        REQUEST_FAILED,
         "media",
     ] {
         if let Some(value) = value.get(key) {

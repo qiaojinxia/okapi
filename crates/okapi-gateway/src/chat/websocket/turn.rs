@@ -297,7 +297,7 @@ impl Progress {
             );
         }
         if let Some(error) = &self.error {
-            bill.trace.set("request_failed", serde_json::json!(true));
+            bill.trace.mark_request_failed();
             bill.trace
                 .set("stream_end_reason", serde_json::json!("upstream_error"));
             routed.info.outcome = Some((

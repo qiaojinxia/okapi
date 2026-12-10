@@ -209,7 +209,7 @@ pub(super) async fn spawn_stream_pump(
                 // 首字后断流：不可回退，按已产出结算（§3.6）
                 Some(Err(err)) => {
                     bill.trace.failure(&err);
-                    bill.trace.set("request_failed", serde_json::json!(true));
+                    bill.trace.mark_request_failed();
                     bill.trace.set("stream_end_reason", serde_json::json!("upstream_error"));
                     info.outcome = Some((err.upstream_status().unwrap_or(502), err.error_code().into()));
                     tracing::warn!(request_id = %request_id, error = %err, "首字后断流，按已产出结算");
@@ -223,10 +223,10 @@ pub(super) async fn spawn_stream_pump(
         }
         drop(handle); // 取消上游（客户端断开路径）
         bill.trace.response_model(resp_meta.model.as_deref());
-        if info.outcome.is_none() && bill.trace.snapshot()["request_failed"] == true {
+        if info.outcome.is_none() && bill.trace.request_failed() {
             info.outcome = Some((502, codes::UPSTREAM_ERROR.into()));
         }
-        if bill.trace.snapshot().get("stream_end_reason").is_none() {
+        if !bill.trace.has("stream_end_reason") {
             bill.trace.set("stream_end_reason", serde_json::json!(if client_gone { "client_closed" } else if saw_done { "completed" } else { "upstream_closed" }));
         }
         if !info.bill_resp_model { resp_meta.model = None; }

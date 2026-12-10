@@ -28,6 +28,10 @@ use std::time::Instant;
 use uuid::Uuid;
 
 const DEFAULT_OPENAI_BASE: &str = "https://api.openai.com/v1";
+/// 视频请求在账单上的端点标签。结算核心按它认出「这笔要在同一事务里登记视频任务行」
+/// （`AppState::persist_success`），所以两边必须引用同一个常量，改名不能只改一边。
+pub const ENDPOINT: &str = "/v1/videos";
+
 fn max_attempts() -> usize {
     super::request_policy::max_attempts()
 }
@@ -114,7 +118,7 @@ async fn prepare_video_create(
                 headers,
                 key: &key,
                 request_id,
-                endpoint: "/v1/videos",
+                endpoint: ENDPOINT,
                 model: &canonical,
             },
             |max_bytes| {
@@ -171,7 +175,7 @@ async fn handle_create(
             request_id,
             canonical: &prepared.canonical,
             requested_model: &prepared.requested_model,
-            endpoint: "/v1/videos",
+            endpoint: ENDPOINT,
             started,
             amount: prepared.quote.amount,
             est_tokens: 0,
@@ -246,7 +250,7 @@ async fn dispatch_video_create(
             state,
             &cand,
             &upstream_model,
-            "/v1/videos",
+            ENDPOINT,
             state.upstreams.openai.videos_create(
                 &base,
                 &cand.credential,
@@ -568,8 +572,8 @@ async fn commit_and_record(
             okapi_ledger::pg::UsageDimensions::new(
                 ctx.requested_model,
                 upstream_model.as_ref(),
-                "/v1/videos",
-                "/v1/videos",
+                ENDPOINT,
+                ENDPOINT,
             ),
         )
     };

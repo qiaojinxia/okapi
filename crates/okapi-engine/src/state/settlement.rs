@@ -155,7 +155,7 @@ impl AppState {
             .as_mut()
             .and_then(serde_json::Value::as_object_mut)
             && diagnostics
-                .get("request_failed")
+                .get(super::super::diagnostics::REQUEST_FAILED)
                 .and_then(serde_json::Value::as_bool)
                 != Some(true)
         {
@@ -260,7 +260,8 @@ impl AppState {
         &self,
         input: SettlementInput<'_>,
     ) -> Result<bool, okapi_ledger::LedgerError> {
-        if input.dimensions.endpoint != "/v1/videos" && input.source_window.is_none() {
+        let video_task = input.dimensions.endpoint == super::super::videos::ENDPOINT;
+        if !video_task && input.source_window.is_none() {
             match self
                 .flow
                 .settle_batcher
@@ -285,7 +286,7 @@ impl AppState {
             .wait(input.user_id, super::super::user_turns::SETTLEMENT_WAIT)
             .await?;
         let _permit = self.flow.settle_gate.acquire().await;
-        if input.dimensions.endpoint != "/v1/videos" {
+        if !video_task {
             return okapi_ledger::sync::record(&self.pg, &self.ledger, input).await;
         }
         let mut guard = okapi_ledger::holds::UserGuard::acquire(&self.pg, input.user_id).await?;
