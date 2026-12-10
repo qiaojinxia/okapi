@@ -316,7 +316,13 @@ impl AppState {
         let (done, result) = tokio::sync::oneshot::channel();
         let state = self.clone();
         self.settlements.spawn(async move {
-            let settled = state.settle_success_attached(owned.as_input()).await;
+            // 准备（补诊断、算上游成本等）在这里做一次：落账与落账后的统计（烧速要用上游成本）用同一份
+            let mut input = owned.as_input();
+            let settled = {
+                let _backlog = super::BacklogGuard::enter(&state.flow.settle_backlog);
+                state.prepare_settlement(&mut input).await;
+                state.settle_success_attached(input.clone()).await
+            };
             let persisted = match &settled {
                 Ok(Settled::Persisted(inserted)) => Some(*inserted),
                 _ => None,
@@ -324,7 +330,7 @@ impl AppState {
             // 落账一完成就放行调用方（流式结尾帧 / 非流式响应体）；统计计数与清理留在这个受跟踪的任务里接着做
             let _ = done.send(settled.map(|settled| matches!(settled, Settled::Persisted(true))));
             if let Some(inserted) = persisted {
-                Box::pin(state.after_persisted(&owned.as_input(), inserted)).await;
+                Box::pin(state.after_persisted(&input, inserted)).await;
             }
         });
         result
@@ -351,12 +357,11 @@ impl AppState {
         );
     }
 
+    /// 落账（调用方已做过 `prepare_settlement`）：PG 写不上就留重试日志或交给后台重试。
     async fn settle_success_attached(
         &self,
-        mut input: SettlementInput<'_>,
+        input: SettlementInput<'_>,
     ) -> Result<Settled, okapi_kernel::error::AppError> {
-        let _backlog = super::BacklogGuard::enter(&self.flow.settle_backlog);
-        self.prepare_settlement(&mut input).await;
         let journaled = super::super::settlement_retry::save_in_flight(self, &input)
             .await
             .is_ok();
