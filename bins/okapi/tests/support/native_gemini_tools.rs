@@ -23,6 +23,8 @@ async fn native_tool_requests_never_reach_a_channel_that_explicitly_denies_tools
                 .execute(&env.state.pg)
                 .await
                 .unwrap();
+            // 直接写库改了渠道能力：补上控制台接口会发的失效
+            env.state.invalidate_routing_caches_local();
             let response =
                 request_with_tools(&env, Protocol::Gemini, stream, true, Some(json!([tool]))).await;
             let status = response.status();
@@ -56,6 +58,7 @@ async fn capable_and_unspecified_channels_preserve_builtin_definitions_and_token
                     .execute(&env.state.pg)
                     .await
                     .unwrap();
+                env.state.invalidate_routing_caches_local();
                 let tools = json!([tool]);
                 let response =
                     request_with_tools(&env, Protocol::Gemini, stream, true, Some(tools.clone()))

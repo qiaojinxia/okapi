@@ -353,6 +353,8 @@ async fn embeddings_failover_uses_the_successful_channel_cost() {
             .unwrap();
         let channel:i64=sqlx::query_scalar("UPDATE channels SET upstream_unit_cost=$2 WHERE models @> $1 AND api_base LIKE '%/ok/v1' RETURNING id")
             .bind(json!([env.model])).bind(json!({"relative_cost_milli":ratio})).fetch_one(&env.pg).await.unwrap();
+        // 直接写库改了渠道成本：补上控制台接口会发的失效
+        env.state.invalidate_routing_caches_local();
         let response = post_embeddings(&env).await;
         assert_eq!(response.status(), 200);
         let (_, amount, _, failover) = wait_record(&env.pg, env.user_id).await;
@@ -414,6 +416,8 @@ async fn embeddings_skip_a_key_over_its_daily_spend_cap_and_count_the_spend() {
         .execute(&env.pg)
         .await
         .unwrap();
+    // 直接写库改了 key 的上限：补上控制台接口会发的失效
+    env.state.invalidate_routing_caches_local();
     let redis = okapi_store::connect_redis(&std::env::var("OKAPI_REDIS_URL").unwrap())
         .await
         .unwrap();
@@ -481,6 +485,7 @@ async fn embeddings_answer_503_when_every_key_is_over_its_cap() {
         .execute(&env.pg)
         .await
         .unwrap();
+    env.state.invalidate_routing_caches_local();
     assert_eq!(post_embeddings(&env).await.status(), 200);
     let resp = post_embeddings(&env).await;
     assert_eq!(resp.status(), 503);
@@ -541,6 +546,8 @@ async fn pin_to_pool(env: &TestEnv, strategy: &str) {
         .execute(&env.pg)
         .await
         .unwrap();
+    // 直接写库改了池：补上控制台接口会发的失效
+    env.state.invalidate_routing_caches_local();
 }
 
 /// 某把 key 未到期的在途租约数（与网关读数同一口径）。

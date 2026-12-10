@@ -10,6 +10,8 @@ pub(super) async fn token_env() -> Env {
         .execute(&env.state.pg)
         .await
         .unwrap();
+    // 直接改库绕过了控制台：照控制台写路径的做法失效选路缓存（模型目录快照里有 max_output）
+    env.state.invalidate_routing_caches_local();
     published_pricing::publish(&env.state.pg, env.user).await;
     let book = okapi_kernel::pricing_loader::load_pricebook(&env.state.pg)
         .await
@@ -185,7 +187,8 @@ async fn insufficient_balance_and_tpm_reject_before_upstream() {
         .execute(&env.state.pg)
         .await
         .unwrap();
-    env.state.routing.model_cache.invalidate_all();
+    // 直接改库绕过了控制台：照控制台写路径的做法失效选路缓存（模型缓存后面还有模型目录快照）
+    env.state.invalidate_routing_caches_local();
     let reply = env.request(false).json(&env.body(1)).send().await.unwrap();
     assert_eq!(reply.status(), 429);
     assert_eq!(
@@ -346,6 +349,8 @@ async fn token_pricing_preserves_group_user_rules_cost_and_monthly_usage() {
         .execute(&env.state.pg)
         .await
         .unwrap();
+    // 直接改库绕过了控制台：照控制台写路径的做法失效选路缓存
+    env.state.invalidate_routing_caches_local();
     let rows = okapi_store::pricing::load_pricing_source_rows(&env.state.pg)
         .await
         .unwrap();

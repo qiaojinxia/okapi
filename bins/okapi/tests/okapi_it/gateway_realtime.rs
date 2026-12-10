@@ -330,6 +330,8 @@ async fn realtime_upstream_websocket_goes_through_the_bound_proxy() {
     .await
     .unwrap()
     .unwrap();
+    // 直接调存储层绑了代理：补上控制台接口会发的失效
+    env.state.invalidate_routing_caches_local();
 
     let mut ws = connect(&env).await.expect("握手应成功");
     let created = recv_text(&mut ws).await;
@@ -457,6 +459,8 @@ async fn pin_to_pool(env: &TestEnv, strategy: &str) -> i64 {
         .execute(&env.pg)
         .await
         .unwrap();
+    // 直接写库改了池：补上控制台接口会发的失效
+    env.state.invalidate_routing_caches_local();
     key
 }
 

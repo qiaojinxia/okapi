@@ -326,6 +326,8 @@ async fn sse_streams_content_but_waits_for_durable_usage_before_done() -> TestRe
         .bind(&bed.model)
         .execute(&bed.pg)
         .await?;
+    // 直接写库改了渠道：补上控制台接口会发的失效
+    bed.state.invalidate_routing_caches_local();
     bed.gate.mode.store(3, Ordering::SeqCst);
     let request = {
         let bed = bed.clone();

@@ -35,6 +35,8 @@ pub(super) async fn activate(env: &Env, profile: &Value) -> i64 {
         .execute(&env.state.pg)
         .await
         .unwrap();
+    // 直接写库改了渠道成本：补上控制台接口会发的失效
+    env.state.invalidate_routing_caches_local();
     let old_epoch = env.state.pricebook.epoch();
     write_draft(env, profile).await;
     let catalog = report(env, &format!("/api/pricing?model={}", env.model)).await;
@@ -54,7 +56,13 @@ pub(super) async fn activate(env: &Env, profile: &Value) -> i64 {
         .await
         .unwrap();
     assert_eq!(book.epoch(), epoch);
-    assert!(env.state.pricebook.swap_if_newer(book));
+    // 发布接口已经让本进程立即热更了 PriceBook（`publish_pricing_epoch`）；这里再换一次只是兜底
+    env.state.pricebook.swap_if_newer(book);
+    assert_eq!(
+        env.state.pricebook.epoch(),
+        epoch,
+        "网关要换到新发布的 epoch"
+    );
     let catalog = report(env, &format!("/api/pricing?model={}", env.model)).await;
     assert_eq!(
         catalog["models"][0]["server_tool_prices"], *profile,

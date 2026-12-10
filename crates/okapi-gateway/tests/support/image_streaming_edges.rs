@@ -61,6 +61,8 @@ async fn admission_rejection_fails_over_to_the_next_candidate() {
         .execute(&env.state.pg)
         .await
         .unwrap();
+    // 直接改库绕过了控制台：照控制台写路径的做法失效选路缓存
+    env.state.invalidate_routing_caches_local();
     let held = ChannelPermit::acquire_key(&env.state.sched, first_key, Some(1))
         .await
         .unwrap()
@@ -99,6 +101,7 @@ async fn all_candidates_rejected_by_admission_answer_503() {
         .execute(&env.state.pg)
         .await
         .unwrap();
+    env.state.invalidate_routing_caches_local();
     let mut held = Vec::new();
     for key in keys {
         held.push(

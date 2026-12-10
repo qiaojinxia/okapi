@@ -57,6 +57,7 @@ fn hash(token: &str) -> String {
 }
 
 struct Bed {
+    state: gateway::state::AppState,
     pg: PgPool,
     user_id: i64,
     token: String,
@@ -159,9 +160,10 @@ async fn setup() -> Bed {
         .await
         .unwrap();
     let gateway_addr = serve(gateway::router(state.clone())).await;
-    let console_addr = serve(console::router(state)).await;
+    let console_addr = serve(console::router(state.clone())).await;
 
     Bed {
+        state,
         pg,
         user_id,
         token,
@@ -314,6 +316,8 @@ async fn analytics_dimensions_preserve_alias_billing_model_and_upstream_mapping(
         .execute(&bed.pg)
         .await
         .unwrap();
+    // 直接写库加了别名、改了映射：补上控制台接口会发的失效
+    bed.state.invalidate_routing_caches_local();
     let response = reqwest::Client::new().post(format!("http://{}/v1/chat/completions", bed.gateway))
         .bearer_auth(&bed.token).json(&json!({"model": alias, "stream": false, "messages": [{"role": "user", "content": "hello"}]}))
         .send().await.unwrap();

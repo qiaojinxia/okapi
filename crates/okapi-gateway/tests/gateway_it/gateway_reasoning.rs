@@ -286,6 +286,8 @@ async fn real_model_with_suffix_like_name_wins() {
             .unwrap(),
         "PriceBook 应热更"
     );
+    // 直接写库加了模型、改了渠道的模型列表：补上控制台接口会发的失效
+    env.state.invalidate_routing_caches_local();
 
     let resp = post_chat(&env, &full, false).await;
     assert_eq!(resp.status(), 200, "{:?}", resp.text().await);
