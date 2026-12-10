@@ -917,3 +917,149 @@ async fn record_batch_waits_for_the_request_lock_of_the_single_row_path() {
             .unwrap();
     assert_eq!(rows, 1);
 }
+
+/// 行转 JSON，去掉两边本来就不同的身份 / 时间列，其余逐字段比（对照用例用）。
+async fn json_row(pg: &PgPool, sql: &'static str, id: Value, drop: &[&str]) -> Value {
+    let mut rows: Vec<Value> = sqlx::query_scalar(sql)
+        .bind(id)
+        .fetch_all(pg)
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 1, "{sql}");
+    let mut value = rows.remove(0);
+    for key in drop {
+        value.as_object_mut().unwrap().remove(*key);
+    }
+    value
+}
+
+/// 同一笔账走单条路径（`sync::record`：回落、视频、后台补写、重试重放）和批量路径（`record_batch`：在线主路径）
+/// 必须落成同一份账。两条 SQL 各自写一遍三十多列和触发器的活（批量路径跳过逐行触发器、自己预聚合渠道累计
+/// 与 15 分钟桶），以前只有聚合与加锁的用例，没有行级对照：一边加了列或改了口径，另一边不会有任何测试红。
+/// 这里两边各落一笔除用户 / 请求 / 渠道 id 外完全相同的账，逐表比：账单行、余额事件、outbox 负载、
+/// 渠道累计与分桶、钱包快照、key 用量、Redis 余额、billing_sync 清理。
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn single_row_and_batch_settlement_write_the_same_rows() {
+    use okapi_ledger::pg::OwnedSettlementInput;
+    use okapi_ledger::sync::{BatchOutcome, record_batch};
+    use okapi_ledger::{BalanceLedger, LimitCaps, ReserveRequest};
+
+    let single = bed().await;
+    let batch = bed().await;
+    let redis = okapi_store::connect_redis(&std::env::var("OKAPI_REDIS_URL").unwrap())
+        .await
+        .unwrap();
+    let ledger = BalanceLedger::new(redis);
+    let now = chrono::Utc::now();
+    let (r_single, r_batch) = (Uuid::new_v4(), Uuid::new_v4());
+    let (c_single, c_batch) = (single.user_id + 800_000, batch.user_id + 800_000);
+    for (b, rid) in [(&single, r_single), (&batch, r_batch)] {
+        okapi_ledger::operations::credit(
+            &b.pg,
+            &ledger,
+            b.user_id,
+            Money::from_micros(10_000),
+            "recharge",
+            "system:test",
+            json!({}),
+        )
+        .await
+        .unwrap();
+        ledger
+            .reserve_for_key(
+                &b.pg,
+                false,
+                ReserveRequest {
+                    user_id: b.user_id,
+                    api_key_id: b.key_id,
+                    request_id: rid,
+                    est: Money::from_micros(500),
+                    caps: LimitCaps::default(),
+                    est_tokens: 130,
+                },
+                now,
+            )
+            .await
+            .unwrap();
+    }
+    let mut one = single.committed(r_single);
+    one.channel_id = Some(c_single);
+    let mut other = batch.committed(r_batch);
+    other.channel_id = Some(c_batch);
+
+    assert!(
+        okapi_ledger::sync::record(&single.pg, &ledger, one)
+            .await
+            .unwrap()
+    );
+    let out = record_batch(&batch.pg, &ledger, &[OwnedSettlementInput::from(other)]).await;
+    assert_eq!(out[0].as_ref().ok(), Some(&BatchOutcome::Inserted));
+
+    let identity = [
+        "id",
+        "request_id",
+        "user_id",
+        "api_key_id",
+        "channel_id",
+        "event_id",
+        "created_at",
+        "updated_at",
+        "published_at",
+        "last_used_at",
+    ];
+    let record = "SELECT to_jsonb(b) FROM billing_records b WHERE request_id = ($1 #>> '{}')::uuid";
+    assert_eq!(
+        json_row(&single.pg, record, json!(r_single), &identity).await,
+        json_row(&batch.pg, record, json!(r_batch), &identity).await,
+        "billing_records"
+    );
+    let event = "SELECT to_jsonb(e) FROM billing_events e WHERE request_id = ($1 #>> '{}')::uuid";
+    assert_eq!(
+        json_row(&single.pg, event, json!(r_single), &identity).await,
+        json_row(&batch.pg, event, json!(r_batch), &identity).await,
+        "billing_events"
+    );
+    let outbox =
+        "SELECT payload FROM billing_outbox WHERE payload ->> 'request_id' = ($1 #>> '{}')";
+    assert_eq!(
+        json_row(&single.pg, outbox, json!(r_single.to_string()), &identity).await,
+        json_row(&batch.pg, outbox, json!(r_batch.to_string()), &identity).await,
+        "billing_outbox payload"
+    );
+    let totals =
+        "SELECT to_jsonb(t) FROM channel_token_totals t WHERE channel_id = ($1 #>> '{}')::bigint";
+    assert_eq!(
+        json_row(&single.pg, totals, json!(c_single), &identity).await,
+        json_row(&batch.pg, totals, json!(c_batch), &identity).await,
+        "channel_token_totals"
+    );
+    let buckets = "SELECT jsonb_agg(to_jsonb(u) - 'channel_id' - 'updated_at' - 'bucket_start' ORDER BY u.bucket_start) \
+                   FROM channel_usage_buckets u WHERE channel_id = ($1 #>> '{}')::bigint";
+    let single_buckets = json_row(&single.pg, buckets, json!(c_single), &[]).await;
+    assert!(
+        single_buckets.as_array().is_some_and(|b| !b.is_empty()),
+        "单条路径应写出 15 分钟桶：{single_buckets}"
+    );
+    assert_eq!(
+        single_buckets,
+        json_row(&batch.pg, buckets, json!(c_batch), &[]).await,
+        "channel_usage_buckets"
+    );
+
+    for (b, rid) in [(&single, r_single), (&batch, r_batch)] {
+        assert_eq!(b.wallet_snapshot().await, 10_000 - 240);
+        assert_eq!(b.key_used().await, (240, true));
+        assert_eq!(
+            ledger.balance(b.user_id).await.unwrap().as_micros(),
+            10_000 - 240
+        );
+        let pending: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM billing_sync WHERE request_id = $1")
+                .bind(rid)
+                .fetch_one(&b.pg)
+                .await
+                .unwrap();
+        assert_eq!(pending, 0, "billing_sync cleaned");
+    }
+}
