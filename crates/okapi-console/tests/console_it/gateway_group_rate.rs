@@ -146,6 +146,15 @@ async fn chat(env: &TestEnv, token: &str) -> (u16, Value) {
     (status, resp.json().await.unwrap_or(Value::Null))
 }
 
+/// 组限速按自然分钟分桶（`now / 60`）：一串请求跨过整分钟，后面的会落进新窗口。离下一分钟不到 10 秒就先等过去。
+async fn wait_out_minute_boundary() {
+    let into = chrono::Utc::now().timestamp().rem_euclid(60);
+    if into >= 50 {
+        let left = u64::try_from(61 - into).unwrap_or(1);
+        tokio::time::sleep(std::time::Duration::from_secs(left)).await;
+    }
+}
+
 /// rpm=2：同一用户第 3 笔 429 param=group_rpm；同组另一用户有自己的桶；别组用户不受影响。
 #[tokio::test]
 async fn group_rpm_is_per_user_in_group() {
@@ -154,6 +163,7 @@ async fn group_rpm_is_per_user_in_group() {
     let b = user_with_key(&env, "b", Some(&env.group)).await;
     let other = user_with_key(&env, "c", None).await;
 
+    wait_out_minute_boundary().await;
     assert_eq!(chat(&env, &a).await.0, 200);
     assert_eq!(chat(&env, &a).await.0, 200);
     let (status, body) = chat(&env, &a).await;
