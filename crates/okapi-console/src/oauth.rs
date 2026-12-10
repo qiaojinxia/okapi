@@ -204,6 +204,8 @@ pub struct CallbackQuery {
 
 /// GET /auth/oauth/{provider}/callback：state 校验 → 换 token → userinfo →
 /// 绑定/注册 → session cookie → 302 前端。
+// rustfmt 展开后过了 100 行（原先靠写得紧凑压在上限内）；拆分留到改这里的时候做
+#[allow(clippy::too_many_lines)]
 pub async fn callback(
     State(state): State<AppState>,
     Path(code): Path<String>,

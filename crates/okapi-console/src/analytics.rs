@@ -536,6 +536,8 @@ struct Names {
     groups: HashMap<String, String>,
 }
 
+// rustfmt 展开后过了 100 行（原先靠写得紧凑压在上限内）；拆分留到改这里的时候做
+#[allow(clippy::too_many_lines)]
 async fn resolve_names(
     state: &CoreState,
     users: &[i64],

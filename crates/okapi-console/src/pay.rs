@@ -355,6 +355,8 @@ pub async fn place_order(
 
 // ---- 核销共用 ----
 
+// rustfmt 展开后过了 100 行（原先靠写得紧凑压在上限内）；拆分留到改这里的时候做
+#[allow(clippy::too_many_lines)]
 async fn settle_paid_order(
     state: &CoreState,
     order_no: &str,

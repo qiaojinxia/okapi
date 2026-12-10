@@ -213,6 +213,8 @@ async fn cross_replica_key_health_clears_failures_on_other_node() {
     );
 }
 
+// rustfmt 展开后过了 100 行（原先靠写得紧凑压在上限内）；拆分留到改这里的时候做
+#[allow(clippy::too_many_lines)]
 #[tokio::test]
 async fn routing_invalidate_broadcast_clears_margin_cache_across_replicas() {
     okapi_store::test_support::assert_isolated();
@@ -331,6 +333,8 @@ async fn routing_invalidate_broadcast_clears_margin_cache_across_replicas() {
     );
 }
 
+// rustfmt 展开后过了 100 行（原先靠写得紧凑压在上限内）；拆分留到改这里的时候做
+#[allow(clippy::too_many_lines)]
 #[tokio::test]
 async fn revision_sync_invalidates_scoped_caches_without_nats() {
     okapi_store::test_support::assert_isolated();

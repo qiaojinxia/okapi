@@ -524,6 +524,8 @@ mod tests {
             .await;
     }
 
+    // rustfmt 展开后过了 100 行（原先靠写得紧凑压在上限内）；拆分留到改这里的时候做
+    #[allow(clippy::too_many_lines)]
     #[tokio::test]
     async fn scoped_cache_invalidation_preserves_unrelated_caches() {
         let state = test_app_state();

@@ -579,6 +579,8 @@ fn collect_positive_ids(iter: impl Iterator<Item = i64>) -> Vec<i64> {
 }
 
 /// 有界 PG 批量点查 + 60s 展示名缓存：命中 `console_caches` 直接零 PG 往返，仅回源缺失 ID。
+// rustfmt 展开后过了 100 行（原先靠写得紧凑压在上限内）；拆分留到改这里的时候做
+#[allow(clippy::too_many_lines)]
 async fn resolve_names(state: &CoreState, rows: &[Value], q: &LogQuery) -> Names {
     let key_ids = collect_positive_ids(
         rows.iter()
