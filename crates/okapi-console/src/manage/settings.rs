@@ -10,6 +10,10 @@ use okapi_kernel::state::CoreState;
 use serde_json::{Value, json};
 
 /// 敏感设置键判定：列表接口只回"是否已配置"，明文永不出列表。
+///
+/// 按子串判（不认识的键宁可多藏）。唯一的例外是 `…_per_key` 结尾：那是「每个 API key 的上限」
+/// （`responses_ws_max_conns_per_key`、`realtime_max_conns_per_key`），不是密钥。以前它们也被当成密钥，
+/// 编辑抽屉走密钥模式把数字存成字符串，网关按 `as_i64` 读不到，上限悄悄停在缺省值。
 pub(crate) fn is_secret_key(key: &str) -> bool {
     const NEEDLES: [&str; 7] = [
         "secret",
@@ -22,7 +26,8 @@ pub(crate) fn is_secret_key(key: &str) -> bool {
         "smtp",
     ];
     let lower = key.to_ascii_lowercase();
-    lower == "notify_channels" || NEEDLES.iter().any(|n| lower.contains(n))
+    let name = lower.strip_suffix("_per_key").unwrap_or(&lower);
+    name == "notify_channels" || NEEDLES.iter().any(|n| name.contains(n))
 }
 
 /// 列表与审计里代替密钥字段原值的占位串；写回时原样带回的占位串换成库里的原值。
@@ -163,6 +168,29 @@ pub async fn list_settings(
 mod tests {
     use super::{REDACTED, is_secret_key, redact_secret_fields, restore_redacted};
     use serde_json::json;
+
+    /// 「每 key 上限」是数字不是密钥：当成密钥会让编辑抽屉把数字存成字符串，网关读不到。
+    /// 其它带密钥字样的键照旧整键隐藏，`_per_key` 前面还有密钥字样的也照旧。
+    #[test]
+    fn per_key_limits_are_not_secrets() {
+        for key in [
+            "responses_ws_max_conns_per_key",
+            "realtime_max_conns_per_key",
+        ] {
+            assert!(!is_secret_key(key), "{key}");
+        }
+        for key in [
+            "turnstile_secret",
+            "smtp",
+            "notify_channels",
+            "openai_api_key",
+            "apikey",
+            "webhook_rate_per_key",
+            "per_key",
+        ] {
+            assert!(is_secret_key(key), "{key}");
+        }
+    }
 
     /// 真实的收款 / 登录配置键名不像密钥（`payment_stripe` 等），密钥在值里：逐字段打码，其余字段照常回显。
     #[test]

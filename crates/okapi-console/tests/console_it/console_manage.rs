@@ -878,6 +878,57 @@ async fn admin_list_surface_covers_every_resource() {
         assert_eq!(status, 400, "retention_months={bad} 必须拒绝");
     }
 
+    // ---- 每 key 连接上限：网关按正整数读，字符串 / 小数 / 0 落库等于没设，写入就拦；
+    //      键名以 `_per_key` 结尾不是密钥：列表照常回显数值（以前当密钥，抽屉把数字存成字符串）----
+    for key in [
+        "responses_ws_max_conns_per_key",
+        "realtime_max_conns_per_key",
+    ] {
+        for bad in [json!("8"), json!(2.5), json!(0), json!(-1)] {
+            let (status, _) = req(
+                reqwest::Method::POST,
+                env.console,
+                "/admin/settings",
+                t,
+                Some(json!({"key": key, "value": bad})),
+            )
+            .await;
+            assert_eq!(status, 400, "{key}={bad} 必须拒绝");
+        }
+        let (status, _) = req(
+            reqwest::Method::POST,
+            env.console,
+            "/admin/settings",
+            t,
+            Some(json!({"key": key, "value": 8})),
+        )
+        .await;
+        assert_eq!(status, 200, "{key}=8");
+        let (_, list) = req(
+            reqwest::Method::GET,
+            env.console,
+            "/admin/settings",
+            t,
+            None,
+        )
+        .await;
+        let row = list["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["key"] == key)
+            .cloned()
+            .unwrap();
+        assert_eq!(row["is_secret"], false, "{key}");
+        assert_eq!(row["value"], 8, "{key}");
+    }
+    sqlx::query(
+        "DELETE FROM settings WHERE key IN ('responses_ws_max_conns_per_key', 'realtime_max_conns_per_key')",
+    )
+    .execute(&env.pg)
+    .await
+    .unwrap();
+
     // ---- 渠道后台探测策略：形状与取值域写入时就拦（worker 读到坏值只会静默关掉探测）；合法值照常落库 ----
     for bad in [
         json!({"mode": "everything"}),

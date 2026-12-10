@@ -120,6 +120,15 @@ pub async fn set_setting(
     if req.key == super::super::notices::SETTING && !super::super::notices::valid(&req.value) {
         return Err(AppError::bad_request().with_param("site_notices"));
     }
+    // 网关按 `as_i64` 且 > 0 读这两个上限，读不到就回缺省 4：字符串 / 小数 / 0 落库等于没设
+    if matches!(
+        req.key.as_str(),
+        "responses_ws_max_conns_per_key" | "realtime_max_conns_per_key"
+    ) && !req.value.is_null()
+        && req.value.as_i64().is_none_or(|limit| limit <= 0)
+    {
+        return Err(AppError::bad_request().with_param(req.key.clone()));
+    }
     // 清理任务按 `(value #>> '{}')::bigint` 读：null / 小数 / 字符串会让它每轮报错且永不清理
     if req.key == "retention_months" && req.value.as_u64().is_none_or(|months| months > 1200) {
         return Err(AppError::bad_request().with_param("retention_months"));
