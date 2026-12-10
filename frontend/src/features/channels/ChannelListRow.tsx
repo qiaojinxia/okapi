@@ -95,10 +95,14 @@ export function ChannelListRow({
       className="group/row"
     >
       <td className="p-0 align-top">
+        {/* content-visibility:auto：屏幕外的卡片跳过样式、布局与绘制（一页 50 张卡、每张近 200 个节点，
+            进页时这部分占了大头）；滚到附近才渲染。占位高度按卡片常见高度给，渲染过一次就记住真实高度。
+            卡片本就 overflow-hidden，菜单与提示都挂在 body 上，包含（contain）不会裁到它们。 */}
         <div
           data-slot="channel-card"
           className={cn(
             'relative overflow-hidden rounded-2xl border bg-card shadow-card transition-[border-color,box-shadow,background-color] duration-150',
+            '[content-visibility:auto] [contain-intrinsic-block-size:auto_150px]',
             selected
               ? 'border-primary/50 bg-primary-subtle ring-1 ring-primary-soft-border'
               : rowHealth === 'destructive'

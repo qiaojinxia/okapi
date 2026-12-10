@@ -135,6 +135,8 @@ export function ChannelGridCard({
       data-health={rowHealth}
       className={cn(
         'group/row relative flex h-full min-w-0 flex-col justify-between overflow-hidden rounded-xl border bg-card shadow-card transition-[border-color,box-shadow,background-color] duration-150',
+        // 与列表行同理：屏幕外的卡片跳过样式、布局与绘制，滚到附近才渲染（占位取卡片常见高度）
+        '[content-visibility:auto] [contain-intrinsic-block-size:auto_280px]',
         selected
           ? 'border-primary/50 bg-primary-subtle ring-1 ring-primary-soft-border'
           : rowHealth === 'destructive'
