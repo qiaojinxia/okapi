@@ -1042,6 +1042,8 @@ CH `ratio_snapshot` 同一 JSON 中；直接 Images 另有 `image_cache_usage` �
 
 **退役对象（2026-12-10）：** 2026-11-21 收敛（61 张 MV → `mv_analysis_5min` / `mv_calendar_minute` / `mv_model_hour` / `mv_channel_5min` / `mv_error_hour` + `server_tool_minute_v1`）之后，本节上表里其余的 MV、它们的 `population_v1_*` 影子与 `population_source_v2_*` 视图都已退役，但 `CREATE … IF NOT EXISTS` 从不删旧对象，升级过来的库里它们一直挂在 `request_log_raw` 上，每次插入都要往几十张没人读的 MV 各写一块（线上一次插入约 1 秒）。`ensure_schema` 现在第一步按静态名单（`okapi-store/src/ch/retired.rs`，56 张 MV + 13 个视图）删掉库里还在的这些对象；隐式存储表随 MV 一起删，数据不再保留。代码对旧日表名（`mv_user_day` 等）的读取都经 `ch/calendar.rs` 改写到 `mv_calendar_minute`，不直接读它们。
 
+**核心 MV 定义漂移（2026-12-10）：** 同样因为只 `IF NOT EXISTS`，`ch_schema.sql` 里改了五张核心 MV 的查询，老库里的视图会照旧按旧查询聚合。`ensure_schema` 建完 MV 后逐张核对（`okapi-store/src/ch/mv_drift.rs`）：线上 `as_select` 去掉 CH 补的库名前缀、与代码里的 SELECT 都过 `formatQuerySingleLine` 后比较；一致不动；不一致但 `DESCRIBE (代码 SELECT)` 与视图现有列的名称和类型（含聚合状态类型）逐列相同，就 `ALTER TABLE … MODIFY QUERY`（与 `server_tool_minute_v1` 同一做法：存储与历史保留，之后写入按新定义聚合，启动日志 WARN）；列变了只记 ERROR，不删表——改列要重建并回填，留给人工。核对走不改写的原始查询（常规查询路径会把 `ts` / `hour` / `ts5` 改写成报表时区桶）；单张核对出错只记日志，不让建表失败。
+
 **MV 只向前聚合**：`ensure_schema` 的 `CREATE ... IF NOT EXISTS` 对已存在的库只新建缺失的 MV，且 MV 只捕获创建之后写入 raw 的行。新增 MV 后若需历史数据，手动回填一次即可（AggregatingMergeTree 接受 `-State` 插入）：
 
 高级分析升级同样由 `ensure_schema` 添加 raw 字段并创建 `mv_analysis_hour`：请求模型、上游模型、双向规范化端点、调用类型、计价方式、成本已知标记和实际入库时间。新 MV 在原六个键上增加这些维度及 node/stream，保存基础度量、缓存写入已知样本、成本已知样本及对应收入/成本、事件/入库最大时间。管理分析查询将新聚合与旧 `mv_cube_hour` 减去已覆盖部分的残差合并，残差新维度为空、stream=2（未知）；不回填、不双算。已有的非零历史成本仍保留在上游成本合计中，但缺少已知标记的历史记录不能被用于全量毛利断言。先启动新 worker 应用幂等 schema，再切换新控制台；新网关产生的新字段随后自然入库。

@@ -6,6 +6,7 @@
 //! max_query_size=1MiB（默认 256KiB：完整分析源的 SQL 在旧库上已逼近 200KB，再加一个测量子源就会超限）。
 
 mod calendar;
+pub mod mv_drift;
 mod population;
 mod retired;
 pub mod row;
@@ -344,6 +345,8 @@ impl ChClient {
             self.execute(&rewritten).await?;
         }
         self.execute_concurrent(read_views).await?;
+        // 老库里的视图可能还是旧定义（上面只 IF NOT EXISTS）：对一遍，能就地改的改掉，改不了的告警
+        self.reconcile_materialized_views().await;
         server_tools::schema::ensure(self).await?;
         // ch_schema.sql 已包含 conversation_archives 建表 DDL，跳过首次存档写入的冗余建表检查
         self.archive_table_ready

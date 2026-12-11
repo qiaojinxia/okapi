@@ -255,3 +255,94 @@ async fn ensure_schema_drops_retired_views_left_by_older_schemas() {
         json!({"requests":"1","records":"2","tokens":"120","amount":"0","original":"0","discount":"0"})
     );
 }
+
+async fn view_state(ch: &ChClient, name: &str) -> Value {
+    let view = ch
+        .query_json_each_row(&format!(
+            "SELECT as_select AS q, toString(uuid) AS id FROM system.tables \
+             WHERE database = currentDatabase() AND name = '{name}'"
+        ))
+        .await
+        .unwrap()
+        .remove(0);
+    let stored = ch
+        .query_json_each_row(&format!(
+            "SELECT sum(rows) AS n FROM system.parts WHERE database = currentDatabase() \
+             AND active AND table = '.inner_id.{}'",
+            view["id"].as_str().unwrap()
+        ))
+        .await
+        .unwrap()
+        .remove(0);
+    json!({"q": view["q"], "stored": stored["n"]})
+}
+
+fn drift_of(
+    report: &[(
+        String,
+        Result<okapi_store::ch::mv_drift::MvDrift, StoreError>,
+    )],
+    name: &str,
+) -> okapi_store::ch::mv_drift::MvDrift {
+    report
+        .iter()
+        .find(|(view, _)| view == name)
+        .and_then(|(_, outcome)| outcome.as_ref().ok().cloned())
+        .unwrap_or_else(|| panic!("{name}: {report:?}"))
+}
+
+/// 老库里的核心物化视图还是旧定义（建表只 `IF NOT EXISTS`）：列没变的就地改回代码里的查询，
+/// 已聚合的行原样保留；列变了的只报出来，不删表。
+#[tokio::test]
+async fn ensure_schema_brings_drifted_views_back_and_leaves_incompatible_ones_alone() {
+    use okapi_store::ch::mv_drift::MvDrift;
+    let (ch, _) = fixture().await;
+    events(&ch).await;
+    let before = view_state(&ch, "mv_model_hour").await;
+    let current = before["q"].as_str().unwrap().to_owned();
+    let marker = "countStateIf(log_type IN (2, 5)) AS requests";
+    assert!(current.contains(marker), "前提：{current}");
+
+    // 同列、不同过滤：一份「旧版本」的查询
+    ch.execute(&format!(
+        "ALTER TABLE mv_model_hour MODIFY QUERY {}",
+        current.replace(marker, "countStateIf(log_type IN (2)) AS requests")
+    ))
+    .await
+    .unwrap();
+    // 列变了：错误分布视图多一列（读守卫视图要用的列都还在）
+    ch.execute("DROP TABLE mv_error_hour SYNC").await.unwrap();
+    ch.execute(
+        "CREATE MATERIALIZED VIEW mv_error_hour ENGINE = AggregatingMergeTree() \
+         PARTITION BY toYYYYMM(hour) ORDER BY (error_code, hour, channel_id, model) \
+         AS SELECT error_code, toStartOfHour(ts) AS hour, channel_id, model, \
+         countStateIf(log_type IN (2, 5)) AS errors, \
+         maxStateIf(r.upstream_status, log_type IN (2, 5)) AS upstream_status, \
+         countState() AS financial_records, countStateIf(log_type IN (2, 5, 6)) AS population_classified, \
+         countState() AS legacy_extra \
+         FROM request_log_raw AS r WHERE is_error = 1 GROUP BY error_code, hour, channel_id, model",
+    )
+    .await
+    .unwrap();
+
+    let report = ch.reconcile_materialized_views().await;
+    assert_eq!(drift_of(&report, "mv_model_hour"), MvDrift::Modified);
+    assert_eq!(drift_of(&report, "mv_error_hour"), MvDrift::Incompatible);
+    for view in ["mv_analysis_5min", "mv_calendar_minute", "mv_channel_5min"] {
+        assert_eq!(drift_of(&report, view), MvDrift::Same, "{view}");
+    }
+    let after = view_state(&ch, "mv_model_hour").await;
+    assert!(after["q"].as_str().unwrap().contains(marker), "{after}");
+    assert_eq!(after["stored"], before["stored"], "已聚合的行保留");
+
+    // 建表照常成功，不兼容的视图不被删掉；再对一遍，改好的那张已经一致
+    ch.ensure_schema().await.unwrap();
+    let report = ch.reconcile_materialized_views().await;
+    assert_eq!(drift_of(&report, "mv_model_hour"), MvDrift::Same);
+    assert_eq!(drift_of(&report, "mv_error_hour"), MvDrift::Incompatible);
+    let error_view = view_state(&ch, "mv_error_hour").await;
+    assert!(
+        error_view["q"].as_str().unwrap().contains("legacy_extra"),
+        "{error_view}"
+    );
+}
