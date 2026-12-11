@@ -1,5 +1,6 @@
 //! 站点设置读写与 SMTP 测试。
 use super::{audit, guard};
+use crate::settings_registry as registry;
 use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
@@ -38,17 +39,18 @@ pub struct SetSettingReq {
     pub value: Value,
 }
 
-/// 全局设置写入（如 site_notices / model_rpm_limits）。
-#[allow(clippy::too_many_lines)]
+/// 全局设置写入（如 site_notices / model_rpm_limits）。校验与密钥标注见 [`crate::settings_registry`]。
 pub async fn set_setting(
     State(state): State<AppState>,
     headers: HeaderMap,
     ExtractJson(mut req): ExtractJson<SetSettingReq>,
 ) -> Result<Json<Value>, AppError> {
     let actor = guard(&state, &headers, permissions::SETTINGS_WRITE).await?;
+    let spec = registry::lookup(&req.key);
+    let secret = registry::is_secret(&req.key);
     // 列表给的是打码后的值（支付 / OAuth 的密钥字段是占位串）：表单没改密钥就把占位串带回来，
     // 这里换回库里的原值；认领不到原值的占位串（新增的 OAuth 提供方）要求重新填写
-    let before_redacted = if super::super::manage::is_secret_key(&req.key) {
+    let before_redacted = if secret {
         None
     } else {
         let stored = state.setting_fresh(&req.key).await?;
@@ -59,90 +61,17 @@ pub async fn set_setting(
             .map_err(|()| AppError::bad_request().with_param(req.key.clone()))?;
         redacted
     };
-    // 全局默认出口有引用校验与固定分配对账，只能经 PUT /admin/egress/default 写
-    if req.key == okapi_store::egress::DEFAULT_SETTING {
-        return Err(AppError::bad_request().with_param("egress_default"));
+    match spec {
+        Some(spec) => validate(&state, spec, &mut req.value).await?,
+        None if registry::registered(&req.key) => {}
+        // 没登记的键照旧收（库里的旧键会被通用编辑器原样写回），但留痕：拼错的键名写进去不会有任何效果
+        None => tracing::warn!(
+            key = %req.key,
+            "写入未登记的设置键：原样保存，是否密钥按键名推断"
+        ),
     }
-    let is_pricing_base = req.key == okapi_kernel::pricing_loader::BASE_PRICE_SETTING;
-    if req.key == "streaming_policy"
-        && !okapi_engine::stream_policy::StreamPolicy::valid(&req.value)
-    {
-        return Err(AppError::bad_request().with_param("streaming_policy"));
-    }
-    if req.key == "oauth_refresh_policy"
-        && okapi_kernel::policies::RefreshPolicy::parse(&req.value).is_none()
-    {
-        return Err(AppError::bad_request().with_param("oauth_refresh_policy"));
-    }
-    if req.key == "egress_probe_policy" {
-        let Some(policy) = okapi_kernel::policies::ProbePolicy::parse(&req.value) else {
-            return Err(AppError::bad_request().with_param("egress_probe_policy"));
-        };
-        // 探测地址由后台按时请求：与上游地址同一道 SSRF 闸
-        if let Some(target) = policy.target.as_deref() {
-            okapi_kernel::ssrf::validate_api_base(&state.pg, target).await?;
-        }
-    }
-    if req.key == okapi_kernel::policies::CHANNEL_PROBE_SETTING
-        && okapi_kernel::policies::ChannelProbePolicy::parse(&req.value).is_none()
-    {
-        return Err(AppError::bad_request().with_param("channel_probe_policy"));
-    }
-    if req.key == okapi_kernel::policies::REQUEST_POLICY_SETTING
-        && okapi_kernel::policies::RequestPolicy::parse(&req.value).is_none()
-    {
-        return Err(AppError::bad_request().with_param("request_policy"));
-    }
-    if req.key == okapi_kernel::policies::CHANNEL_BALANCE_SETTING
-        && okapi_kernel::policies::ChannelBalancePolicy::parse(&req.value).is_none()
-    {
-        return Err(AppError::bad_request().with_param("channel_balance_policy"));
-    }
-    if req.key == okapi_kernel::policies::CONVERSATION_ARCHIVE_SETTING
-        && okapi_kernel::policies::ConversationArchivePolicy::parse(&req.value).is_none()
-    {
-        return Err(AppError::bad_request().with_param("conversation_archive"));
-    }
-    if req.key == okapi_kernel::policies::CHECKIN_POLICY_SETTING
-        && okapi_kernel::policies::CheckinPolicy::parse(&req.value).is_none()
-    {
-        return Err(AppError::bad_request().with_param("checkin_policy"));
-    }
-    if req.key == okapi_kernel::content_filter::CONTENT_FILTER_SETTING {
-        let compiled = okapi_kernel::content_filter::CompiledContentFilter::from_value(&req.value)
-            .map_err(|err| AppError::bad_request().with_param(err.param()))?;
-        if !req.value.is_null() {
-            req.value =
-                serde_json::to_value(compiled.policy()).map_err(|_| AppError::internal())?;
-        }
-    }
-    // 公告列表整份校验：坏值不落库（公开接口读到坏条目只会悄悄跳过，站长以为发布了）
-    if req.key == super::super::notices::SETTING && !super::super::notices::valid(&req.value) {
-        return Err(AppError::bad_request().with_param("site_notices"));
-    }
-    // 网关按 `as_i64` 且 > 0 读这两个上限，读不到就回缺省 4：字符串 / 小数 / 0 落库等于没设
-    if matches!(
-        req.key.as_str(),
-        "responses_ws_max_conns_per_key" | "realtime_max_conns_per_key"
-    ) && !req.value.is_null()
-        && req.value.as_i64().is_none_or(|limit| limit <= 0)
-    {
-        return Err(AppError::bad_request().with_param(req.key.clone()));
-    }
-    // 清理任务按 `(value #>> '{}')::bigint` 读：null / 小数 / 字符串会让它每轮报错且永不清理
-    if req.key == "retention_months" && req.value.as_u64().is_none_or(|months| months > 1200) {
-        return Err(AppError::bad_request().with_param("retention_months"));
-    }
-    if is_pricing_base && okapi_kernel::pricing_loader::valid_base_price(&req.value).is_none() {
-        return Err(AppError::bad_request().with_param("pricing_base_per_1m_micro"));
-    }
-    if req.key == MONEY_DECIMAL_PLACES_SETTING && !valid_money_decimal_places(&req.value) {
-        return Err(AppError::bad_request().with_param(MONEY_DECIMAL_PLACES_SETTING));
-    }
+    let requires_publish = spec.is_some_and(|spec| spec.requires_publish);
     let is_timezone = req.key == okapi_store::timezone::SETTING;
-    if is_timezone {
-        validate_reporting_timezone(&state, &req.value).await?;
-    }
     okapi_store::admin::set_setting(&state.pg, &req.key, &req.value, actor.actor_user_id()).await?;
     // 定向失效该 settings 键（命中 request_policy 时同步清策略缓存），并广播 `"setting:<key>"` 到全集群
     state.invalidate_setting_cache(&req.key).await;
@@ -157,7 +86,7 @@ pub async fn set_setting(
         &actor,
         "settings.set",
         &req.key,
-        if super::super::manage::is_secret_key(&req.key) {
+        if secret {
             json!({ "redacted": true, "configured": !req.value.is_null() })
         } else {
             let after = super::super::manage::redact_secret_fields(&req.value);
@@ -170,8 +99,38 @@ pub async fn set_setting(
     )
     .await;
     Ok(Json(
-        json!({ "ok": true, "requires_publish": is_pricing_base }),
+        json!({ "ok": true, "requires_publish": requires_publish }),
     ))
+}
+
+/// 按登记的校验检查（必要时归一）要写入的值；不过就 400，`param` 是键名或校验给出的字段。
+async fn validate(
+    state: &AppState,
+    spec: &registry::SettingSpec,
+    value: &mut Value,
+) -> Result<(), AppError> {
+    let invalid = || AppError::bad_request().with_param(spec.key);
+    match spec.check {
+        registry::Check::Any => Ok(()),
+        registry::Check::Shape(valid) => {
+            if valid(value) {
+                Ok(())
+            } else {
+                Err(invalid())
+            }
+        }
+        registry::Check::Normalize(normalize) => normalize(value),
+        registry::Check::EgressProbe => {
+            let policy = okapi_kernel::policies::ProbePolicy::parse(value).ok_or_else(invalid)?;
+            // 探测地址由后台按时请求：与上游地址同一道 SSRF 闸
+            if let Some(target) = policy.target.as_deref() {
+                okapi_kernel::ssrf::validate_api_base(&state.pg, target).await?;
+            }
+            Ok(())
+        }
+        registry::Check::ReportingTimezone => validate_reporting_timezone(state, value).await,
+        registry::Check::Reject => Err(invalid()),
+    }
 }
 
 /// 统计时区：null / 空串 = 跟随服务器；否则必须是 PG 与 ClickHouse 都认识的 IANA 名字——

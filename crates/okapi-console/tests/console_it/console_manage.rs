@@ -778,6 +778,10 @@ async fn admin_list_surface_covers_every_resource() {
         .find(|s| s["key"] == secret_key.as_str())
         .expect("设置项必须在列表");
     assert_eq!(s["is_secret"], true);
+    assert_eq!(
+        s["registered"], false,
+        "没登记的键照旧能写，按键名兜底判成密钥"
+    );
     assert_eq!(s["value"], Value::Null, "敏感值必须脱敏");
     assert_eq!(s["configured"], true, "但要告知已配置");
     assert!(
@@ -921,6 +925,8 @@ async fn admin_list_surface_covers_every_resource() {
             .unwrap();
         assert_eq!(row["is_secret"], false, "{key}");
         assert_eq!(row["value"], 8, "{key}");
+        assert_eq!(row["registered"], true, "{key} 在设置注册表里");
+        assert_eq!(row["default"], "4", "{key} 的缺省值来自注册表");
     }
     sqlx::query(
         "DELETE FROM settings WHERE key IN ('responses_ws_max_conns_per_key', 'realtime_max_conns_per_key')",

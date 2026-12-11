@@ -54,6 +54,7 @@ pub mod ratio_sync;
 pub mod registration;
 mod routes;
 mod server_tools;
+mod settings_registry;
 pub mod setup;
 pub mod stats;
 pub(crate) mod stats_cache;

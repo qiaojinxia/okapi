@@ -22,7 +22,7 @@ pub use resources::{
     delete_role, disable_redemption_batch, manage_user, toggle_rule,
 };
 pub use settings::list_settings;
-pub(super) use settings::{is_secret_key, redact_secret_fields, restore_redacted};
+pub(super) use settings::{redact_secret_fields, restore_redacted};
 
 use axum::http::StatusCode;
 use okapi_api::codes;

@@ -3,6 +3,10 @@ export interface SettingRow {
   value: unknown
   is_secret: boolean
   configured: boolean
+  /// 后端设置注册表里有没有这个键（没登记的照旧能写，但代码不读它）
+  registered?: boolean
+  /// 登记的缺省值说明
+  default?: string | null
   updated_at: string | null
   published_value?: number
 }

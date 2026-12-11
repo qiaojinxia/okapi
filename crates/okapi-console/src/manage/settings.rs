@@ -9,27 +9,6 @@ use okapi_kernel::error::AppError;
 use okapi_kernel::state::CoreState;
 use serde_json::{Value, json};
 
-/// 敏感设置键判定：列表接口只回"是否已配置"，明文永不出列表。
-///
-/// 按子串判（不认识的键宁可多藏）。唯一的例外是 `…_per_key` 结尾：那是「每个 API key 的上限」
-/// （`responses_ws_max_conns_per_key`、`realtime_max_conns_per_key`），不是密钥。以前它们也被当成密钥，
-/// 编辑抽屉走密钥模式把数字存成字符串，网关按 `as_i64` 读不到，上限悄悄停在缺省值。
-pub(crate) fn is_secret_key(key: &str) -> bool {
-    const NEEDLES: [&str; 7] = [
-        "secret",
-        "key",
-        "token",
-        "password",
-        "webhook",
-        "credential",
-        // settings.smtp 对象内含密码（§11.27）
-        "smtp",
-    ];
-    let lower = key.to_ascii_lowercase();
-    let name = lower.strip_suffix("_per_key").unwrap_or(&lower);
-    name == "notify_channels" || NEEDLES.iter().any(|n| name.contains(n))
-}
-
 /// 列表与审计里代替密钥字段原值的占位串；写回时原样带回的占位串换成库里的原值。
 pub(crate) const REDACTED: &str = "********";
 
@@ -125,48 +104,49 @@ pub async fn list_settings(
     let mut data: Vec<Value> = rows
         .into_iter()
         .map(|r| {
-            let secret = is_secret_key(&r.key);
+            // 整键敏感的只回"是否已配置"，明文永不出列表（登记过的按登记，没登记的按名字推断）
+            let secret = crate::settings_registry::is_secret(&r.key);
+            let spec = crate::settings_registry::lookup(&r.key);
             json!({
-                "key": r.key,
                 "value": if secret { Value::Null } else { redact_secret_fields(&r.value) },
                 "is_secret": secret,
                 "configured": !r.value.is_null(),
+                "registered": crate::settings_registry::registered(&r.key),
+                "default": spec.map(|spec| spec.default),
                 "updated_by": r.updated_by,
                 "updated_at": r.updated_at,
+                "key": r.key,
             })
         })
         .collect();
+    // 没配置的键里，登记了缺省值要回显的也给一行（前端据此显示默认值）
+    for spec in crate::settings_registry::REGISTRY {
+        if let Some(default) = spec.listed
+            && !data.iter().any(|r| r["key"] == spec.key)
+        {
+            data.push(json!({
+                "key": spec.key,
+                "value": default(),
+                "is_secret": spec.secret,
+                "configured": false,
+                "registered": true,
+                "default": spec.default,
+                "updated_at": null,
+            }));
+        }
+    }
     let key = okapi_kernel::pricing_loader::BASE_PRICE_SETTING;
     let published = okapi_kernel::pricing_loader::published_base_price(&state.pg, None).await?;
     if let Some(row) = data.iter_mut().find(|r| r["key"] == key) {
         row["published_value"] = json!(published);
-    } else {
-        data.push(json!({ "key": key, "value": okapi_pricing::book::BASE_PRICE_PER_1M_MICRO,
-            "published_value": published, "is_secret": false, "configured": false, "updated_at": null }));
-    }
-    if !data.iter().any(|r| r["key"] == "oauth_refresh_policy") {
-        data.push(json!({"key":"oauth_refresh_policy",
-            "value":okapi_kernel::policies::RefreshPolicy::default(),
-            "is_secret":false,"configured":false,"updated_at":null}));
-    }
-    if !data
-        .iter()
-        .any(|r| r["key"] == crate::admin::settings::MONEY_DECIMAL_PLACES_SETTING)
-    {
-        data.push(json!({
-            "key": crate::admin::settings::MONEY_DECIMAL_PLACES_SETTING,
-            "value": crate::admin::settings::DEFAULT_MONEY_DECIMAL_PLACES,
-            "is_secret": false,
-            "configured": false,
-            "updated_at": null,
-        }));
     }
     Ok(Json(json!({ "data": data })))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{REDACTED, is_secret_key, redact_secret_fields, restore_redacted};
+    use super::{REDACTED, redact_secret_fields, restore_redacted};
+    use crate::settings_registry::is_secret as is_secret_key;
     use serde_json::json;
 
     /// 「每 key 上限」是数字不是密钥：当成密钥会让编辑抽屉把数字存成字符串，网关读不到。
