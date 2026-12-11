@@ -51,7 +51,6 @@ export function ReconciliationCard() {
       toast.success(t('admin:reconFlushed'))
       void recon.refetch()
     },
-    onError: (err) => toast.error(describeError(err)),
   })
 
   const { confirm, dialog } = useConfirm()
@@ -62,7 +61,6 @@ export function ReconciliationCard() {
       toast.success(t('admin:reconRepaired', { n: r.repaired }))
       void recon.refetch()
     },
-    onError: (err) => toast.error(describeError(err)),
   })
 
   const drifts = recon.data?.drifts ?? []

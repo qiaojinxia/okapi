@@ -6,7 +6,6 @@ import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { ErrorState } from '@/components/ui/state'
-import { toast } from '@/components/ui/toast'
 import { usePermission } from '@/hooks/use-auth'
 import { apiFetch } from '@/lib/api'
 import { describeError } from '@/lib/i18n'
@@ -40,7 +39,6 @@ export function DefaultEgressCard() {
       setDraft(null)
       void invalidateEgress(queryClient)
     },
-    onError: (err) => toast.error(describeError(err)),
   })
   return (
     <Card>

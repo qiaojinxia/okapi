@@ -108,7 +108,6 @@ export function RegistrationCard() {
       setDraft(null)
       void invalidateSettingViews(queryClient, 'registration_policy')
     },
-    onError: (err) => toast.error(describeError(err)),
   })
 
   const submit = () => {

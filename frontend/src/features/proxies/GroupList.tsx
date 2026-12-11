@@ -14,7 +14,6 @@ import { toast } from '@/components/ui/toast'
 import { pagedPath, usePagedQuery } from '@/hooks/use-paged-query'
 import type { Paged } from '@/hooks/use-paged-query'
 import { apiFetch } from '@/lib/api'
-import { describeError } from '@/lib/i18n'
 import { invalidateEgress } from '@/lib/invalidate'
 import { qk } from '@/lib/query-keys'
 import { AssignmentsDrawer } from './AssignmentsDrawer'
@@ -43,7 +42,6 @@ export function GroupList() {
       toast.success(t('common:deleted'))
       invalidate()
     },
-    onError: (err) => toast.error(describeError(err)),
   })
   const create = (
     <Button onClick={() => setDrawer({})}>

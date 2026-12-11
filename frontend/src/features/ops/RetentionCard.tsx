@@ -7,7 +7,6 @@ import { toast } from '@/components/ui/toast'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input, Label } from '@/components/ui/input'
 import { apiFetch } from '@/lib/api'
-import { describeError } from '@/lib/i18n'
 import { invalidateSetting } from '@/lib/invalidate'
 import { qk } from '@/lib/query-keys'
 import { useConfirm } from '@/components/ui/confirm'
@@ -37,7 +36,6 @@ export function RetentionCard() {
       toast.success(t('admin:saved'))
       void invalidateSetting(queryClient, 'retention_months')
     },
-    onError: (err) => toast.error(describeError(err)),
   })
 
   const shrinking =

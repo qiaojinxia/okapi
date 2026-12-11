@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MutationCache, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { Link, RouterProvider, createRouter } from '@tanstack/react-router'
 import { LazyMotion, MotionConfig } from 'motion/react'
 import type { FeatureBundle, LazyFeatureBundle } from 'motion/react'
@@ -7,6 +7,7 @@ import { createRoot } from 'react-dom/client'
 import { useTranslation } from 'react-i18next'
 import { buttonVariants } from '@/components/ui/button'
 import { EmptyState, ErrorState } from '@/components/ui/state'
+import { toast } from '@/components/ui/toast'
 import { registerAuthReset } from '@/lib/api'
 import { describeError, initI18n } from '@/lib/i18n'
 import { SPRING_SNAPPY } from '@/lib/motion'
@@ -14,6 +15,14 @@ import { routeTree } from './routeTree.gen'
 import './index.css'
 
 const queryClient = new QueryClient({
+  // 写操作失败缺省弹一条错误提示。自己写了 onError 的（回滚乐观更新、换文案、就地显示）照旧只走自己的；
+  // 在表单里就地显示错误、不要再弹提示的，声明 `meta: { inlineError: true }`。
+  mutationCache: new MutationCache({
+    onError: (error, _variables, _onMutateResult, mutation) => {
+      if (mutation.options.onError || mutation.meta?.inlineError) return
+      toast.error(describeError(error))
+    },
+  }),
   defaultOptions: {
     queries: {
       retry: 1,
@@ -70,6 +79,15 @@ const router = createRouter({
   defaultErrorComponent: RouteErrorFallback,
   defaultNotFoundComponent: RouteNotFoundFallback,
 })
+
+declare module '@tanstack/react-query' {
+  interface Register {
+    mutationMeta: {
+      /// 错误已在表单里就地显示，全局不再弹提示
+      inlineError?: boolean
+    }
+  }
+}
 
 declare module '@tanstack/react-router' {
   interface Register {

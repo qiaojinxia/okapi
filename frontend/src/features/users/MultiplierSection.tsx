@@ -6,7 +6,6 @@ import { FieldGroup } from '@/components/ui/drawer'
 import { Input, Label } from '@/components/ui/input'
 import { toast } from '@/components/ui/toast'
 import { apiFetch } from '@/lib/api'
-import { describeError } from '@/lib/i18n'
 
 /// 个人计价系数：计价链上与模型倍率、分组倍率并列的一个乘数
 /// （`实收 = 有效token × 模型倍率 × 分组倍率 × **个人系数** × 命中规则`）。
@@ -37,7 +36,6 @@ export function MultiplierSection({
       toast.success(t('common:saved'))
       onDone()
     },
-    onError: (err) => toast.error(describeError(err)),
   })
 
   return (

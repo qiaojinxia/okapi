@@ -64,7 +64,6 @@ export function UserDrawer({ userId, onClose }: { userId: number; onClose: () =>
       toast.success(t(action === 'delete' ? 'common:deleted' : 'common:saved'))
       invalidate()
     },
-    onError: (err) => toast.error(describeError(err)),
   })
 
   return (

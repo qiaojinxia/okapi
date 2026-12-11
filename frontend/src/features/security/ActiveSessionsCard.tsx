@@ -107,7 +107,6 @@ export function ActiveSessionsCard({ preview = false, active = true }: { preview
     onSuccess: () => {
       toast.success(t('security:sessionsRevoked'))
     },
-    onError: (err) => toast.error(describeError(err)),
     onSettled: invalidate,
   })
 
@@ -116,7 +115,6 @@ export function ActiveSessionsCard({ preview = false, active = true }: { preview
     onSuccess: () => {
       toast.success(t('security:sessionsRevokedAll'))
     },
-    onError: (err) => toast.error(describeError(err)),
     onSettled: invalidate,
   })
 

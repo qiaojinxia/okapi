@@ -7,11 +7,9 @@ import { Input, Label } from '@/components/ui/input'
 import { Segmented } from '@/components/ui/segmented'
 import { Select } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
-import { toast } from '@/components/ui/toast'
 import { apiFetch } from '@/lib/api'
 import { loadAll } from '@/lib/load-all'
 import { isMachineCode } from '@/lib/codes'
-import { describeError } from '@/lib/i18n'
 import { formatMoney } from '@/lib/money'
 import { qk } from '@/lib/query-keys'
 
@@ -143,7 +141,6 @@ export function PlanDrawer({
       onDone()
       onClose()
     },
-    onError: (err) => toast.error(describeError(err)),
   })
 
   const money = (micro: number) => formatMoney(micro, i18n.language)

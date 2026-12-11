@@ -19,7 +19,6 @@ import type { PoolRow } from '@/features/pools/types'
 import { pagedPath, usePagedQuery } from '@/hooks/use-paged-query'
 import type { Paged } from '@/hooks/use-paged-query'
 import { apiFetch } from '@/lib/api'
-import { describeError } from '@/lib/i18n'
 import { qk } from '@/lib/query-keys'
 
 /// 调度池与策略页（Routing Pools & Policies）。
@@ -44,7 +43,6 @@ export function PoolsPage() {
       toast.success(t('common:deleted'))
       invalidate()
     },
-    onError: (err) => toast.error(describeError(err)),
   })
 
   return (

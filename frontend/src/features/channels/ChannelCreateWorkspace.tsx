@@ -121,7 +121,6 @@ export function ChannelCreateWorkspace({
         },
       }),
     onSuccess: onCreated,
-    onError: (err) => toast.error(describeError(err)),
   })
 
   const discover = useMutation({

@@ -13,7 +13,6 @@ import { DEFAULT_POOL } from '@/features/pools/types'
 import { poolOptions } from '@/features/pools/pool-options'
 import { apiFetch } from '@/lib/api'
 import { isMachineCode } from '@/lib/codes'
-import { describeError } from '@/lib/i18n'
 
 export function GroupDrawer({
   group,
@@ -63,7 +62,6 @@ export function GroupDrawer({
       onDone()
       onClose()
     },
-    onError: (err) => toast.error(describeError(err)),
   })
 
   // 只在新建时校验格式：已有分组的 code 只读，不该因规则收紧就不让改别的字段

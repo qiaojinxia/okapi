@@ -74,7 +74,6 @@ export function useOAuthLogin({ provider, name, models, channelId, channelKeyId,
       setStarted(r)
       window.open(r.authorize_url, '_blank', 'noopener,noreferrer')
     },
-    onError: (err) => toast.error(describeError(err)),
   })
 
   const exchange = useMutation({
@@ -97,7 +96,6 @@ export function useOAuthLogin({ provider, name, models, channelId, channelKeyId,
       setCode('')
       onDone(r)
     },
-    onError: (err) => toast.error(describeError(err)),
   })
 
   const canAuthorize = valid && Boolean(authorization)

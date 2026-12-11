@@ -16,7 +16,6 @@ import { RoleDrawer } from '@/features/roles/RoleDrawer'
 import { TBody, THead, Table, Td, Th, Tr } from '@/components/ui/table'
 import { usePagedQuery } from '@/hooks/use-paged-query'
 import { apiFetch } from '@/lib/api'
-import { describeError } from '@/lib/i18n'
 import { qk } from '@/lib/query-keys'
 import { useConfirm } from '@/components/ui/confirm'
 
@@ -44,7 +43,6 @@ export function RolesPage() {
       invalidate()
     },
     // 仍有用户绑定时后端回 409 role_in_use，此处直接展示 error_code 的语言包文案
-    onError: (err) => toast.error(describeError(err)),
   })
 
   const permCount = (p: unknown) => (Array.isArray(p) ? p.length : 0)

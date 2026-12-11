@@ -150,7 +150,6 @@ export function PortalKeysPage() {
       setEditor(null)
       invalidate()
     },
-    onError: (err) => toast.error(describeError(err)),
   })
 
   const remove = useMutation({
@@ -159,7 +158,6 @@ export function PortalKeysPage() {
       toast.success(t('common:deleted'))
       invalidate()
     },
-    onError: (err) => toast.error(describeError(err)),
   })
 
   const submitEditor = () => {

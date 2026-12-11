@@ -7,7 +7,6 @@ import { Label } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { toast } from '@/components/ui/toast'
 import { apiFetch } from '@/lib/api'
-import { describeError } from '@/lib/i18n'
 import { useAdminSetting } from './use-setting'
 
 export const REPORTING_TIMEZONE_KEY = 'reporting_timezone'
@@ -94,7 +93,6 @@ export function TimezoneCard() {
       // 时区一换，所有按天 / 按小时切分的视图（概览、分析、日历、渠道额度窗口、门户用量）都要重取
       void queryClient.invalidateQueries()
     },
-    onError: (err) => toast.error(describeError(err)),
   })
 
   const effective = current.data?.effective_timezone ?? (stored || host)

@@ -6,7 +6,6 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Drawer, FieldGroup } from '@/components/ui/drawer'
 import { ErrorState } from '@/components/ui/state'
 import { Input, Label } from '@/components/ui/input'
-import { toast } from '@/components/ui/toast'
 import { apiFetch } from '@/lib/api'
 import { describeError } from '@/lib/i18n'
 import { qk } from '@/lib/query-keys'
@@ -70,7 +69,6 @@ export function RoleDrawer({
       onDone()
       onClose()
     },
-    onError: (err) => toast.error(describeError(err)),
   })
 
   const toggle = (p: string) =>

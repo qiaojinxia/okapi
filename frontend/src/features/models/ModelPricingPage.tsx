@@ -105,7 +105,6 @@ export function ModelPricingPage() {
       else toast.success(t('common:deleted'))
       invalidate()
     },
-    onError: (err) => toast.error(describeError(err)),
   })
 
   const publish = useMutation({

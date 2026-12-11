@@ -16,7 +16,6 @@ import { TBody, THead, Table, Td, Th, Tr } from '@/components/ui/table'
 import { pagedPath, usePagedQuery } from '@/hooks/use-paged-query'
 import type { Paged } from '@/hooks/use-paged-query'
 import { apiFetch } from '@/lib/api'
-import { describeError } from '@/lib/i18n'
 import { formatMoney } from '@/lib/money'
 import { qk } from '@/lib/query-keys'
 import { useConfirm } from '@/components/ui/confirm'
@@ -65,7 +64,6 @@ export function PlansPage() {
       toast.success(t('common:deleted'))
       invalidate()
     },
-    onError: (err) => toast.error(describeError(err)),
   })
 
   return (

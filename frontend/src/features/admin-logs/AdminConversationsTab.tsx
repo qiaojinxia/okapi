@@ -69,7 +69,6 @@ export function AdminConversationsTab() {
       setSelected(null)
       void queryClient.invalidateQueries({ queryKey: qk.adminConversations })
     },
-    onError: (err) => toast.error(describeError(err)),
   })
 
   const applyFilter = () => {

@@ -52,7 +52,6 @@ export function TeamsPage() {
       setCreating(false)
       void queryClient.invalidateQueries({ queryKey: qk.myTeams })
     },
-    onError: (err) => toast.error(describeError(err)),
   })
 
   const locked = teams.isError && sessionRequired(teams.error)

@@ -60,7 +60,6 @@ export function SubscriptionSection({ userId, onDone }: { userId: number; onDone
       toast.success(r.outcome === 'renewed' ? t('portal:subRenewed') : t('portal:subActivated'))
       refresh()
     },
-    onError: (err) => toast.error(describeError(err)),
   })
   const cancel = useMutation({
     mutationFn: () => apiFetch(`/admin/users/${userId}/subscription`, { method: 'DELETE' }),
@@ -68,7 +67,6 @@ export function SubscriptionSection({ userId, onDone }: { userId: number; onDone
       toast.success(t('common:deleted'))
       refresh()
     },
-    onError: (err) => toast.error(describeError(err)),
   })
 
   const current = sub.data?.subscription ?? null

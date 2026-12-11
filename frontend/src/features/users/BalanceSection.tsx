@@ -6,7 +6,6 @@ import { FieldGroup } from '@/components/ui/drawer'
 import { Input, Label } from '@/components/ui/input'
 import { toast } from '@/components/ui/toast'
 import { apiFetch } from '@/lib/api'
-import { describeError } from '@/lib/i18n'
 import { formatMoney, usdToMicro } from '@/lib/money'
 import { newOperationKey } from '@/lib/operation-key'
 
@@ -44,7 +43,6 @@ export function BalanceSection({
       setOperationKey(newOperationKey())
       onDone()
     },
-    onError: (err) => toast.error(describeError(err)),
   })
 
   const setBalanceExpiry = useMutation({
@@ -58,7 +56,6 @@ export function BalanceSection({
       toast.success(t('common:saved'))
       onDone()
     },
-    onError: (err) => toast.error(describeError(err)),
   })
 
   return (

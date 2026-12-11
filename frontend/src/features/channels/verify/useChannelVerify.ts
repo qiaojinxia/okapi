@@ -75,7 +75,6 @@ export function useChannelVerify(channel: ChannelRow) {
       queryClient.setQueryData(qk.verifyBank, next)
       toast.success(t('admin:channelVerifyBankRefreshed'))
     },
-    onError: (err) => toast.error(describeError(err)),
   })
 
   const anyCheckSelected = checks.protocol || checks.tokenizer || checks.fingerprint

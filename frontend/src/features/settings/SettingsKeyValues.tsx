@@ -44,7 +44,6 @@ export function SettingsCard({ onOpenSection }: { onOpenSection: (section: Setti
       setEditing(null)
       void invalidateSetting(queryClient, arg.key)
     },
-    onError: (err) => toast.error(describeError(err)),
   })
   const all = settings.data?.data ?? []
   const terms = filter.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean)

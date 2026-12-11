@@ -148,7 +148,6 @@ export function ChannelDrawer({
       toast.success(t('admin:credentialRotated'))
       onDone()
     },
-    onError: (err) => toast.error(describeError(err)),
   })
 
   const discover = useMutation({

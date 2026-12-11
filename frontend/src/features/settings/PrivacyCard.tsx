@@ -18,7 +18,6 @@ import {
   runArchiveCleanup,
 } from '@/features/logs/conversation-api'
 import { apiFetch } from '@/lib/api'
-import { describeError } from '@/lib/i18n'
 import { invalidateSetting } from '@/lib/invalidate'
 import { qk } from '@/lib/query-keys'
 import { useAdminSetting } from './use-setting'
@@ -46,7 +45,6 @@ export function PrivacyCard() {
       toast.success(t('common:saved'))
       void invalidateSetting(queryClient, 'record_ip_log')
     },
-    onError: (err) => toast.error(describeError(err)),
   })
 
   return (
@@ -132,7 +130,6 @@ function ConversationArchiveCard() {
       void invalidateSetting(queryClient, 'conversation_archive')
       void queryClient.invalidateQueries({ queryKey: qk.adminConversations })
     },
-    onError: (err) => toast.error(describeError(err)),
   })
 
   const cleanup = useMutation({
@@ -146,7 +143,6 @@ function ConversationArchiveCard() {
       )
       void queryClient.invalidateQueries({ queryKey: qk.adminConversations })
     },
-    onError: (err) => toast.error(describeError(err)),
   })
 
   const rawStats = statsQuery.data

@@ -18,7 +18,6 @@ import { TBody, THead, Table, Td, Th, Tr } from '@/components/ui/table'
 import { pagedPath, usePagedQuery } from '@/hooks/use-paged-query'
 import type { Paged } from '@/hooks/use-paged-query'
 import { apiFetch } from '@/lib/api'
-import { describeError } from '@/lib/i18n'
 import { qk } from '@/lib/query-keys'
 import { useConfirm } from '@/components/ui/confirm'
 import type { RuleRow } from '@/features/rules/types'
@@ -48,7 +47,6 @@ export function RulesPage() {
       void queryClient.invalidateQueries({ queryKey: qk.publicPricing })
       invalidate()
     },
-    onError: (err) => toast.error(describeError(err)),
   })
 
   const remove = useMutation({
@@ -59,7 +57,6 @@ export function RulesPage() {
       toast.warning(t('admin:requiresPublish'))
       invalidate()
     },
-    onError: (err) => toast.error(describeError(err)),
   })
 
   // 活动上下线：不删配置便于复用（如每年双十一复用同一规则）
@@ -74,7 +71,6 @@ export function RulesPage() {
       toast.warning(t('admin:requiresPublish'))
       invalidate()
     },
-    onError: (err) => toast.error(describeError(err)),
   })
 
   /// 参数列人话化。此前直接 JSON.stringify(params)，运营看到的是

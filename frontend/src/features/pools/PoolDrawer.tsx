@@ -10,7 +10,6 @@ import { Input, Label } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { EmptyState, LoadingState } from '@/components/ui/state'
 import { TabPanel, Tabs } from '@/components/ui/tabs'
-import { toast } from '@/components/ui/toast'
 import { PoolPolicyEditor } from '@/features/pools/PoolPolicyEditor'
 import { PoolReach } from '@/features/pools/PoolReach'
 import { PoolSimulatePanel } from '@/features/pools/PoolSimulatePanel'
@@ -27,7 +26,6 @@ import {
 import type { PoolDetail, PoolPolicy, PoolRow, RoutingStrategy } from '@/features/pools/types'
 import { apiFetch } from '@/lib/api'
 import { isMachineCode } from '@/lib/codes'
-import { describeError } from '@/lib/i18n'
 import { qk } from '@/lib/query-keys'
 import { poolOptions } from './pool-options'
 
@@ -112,7 +110,6 @@ export function PoolDrawer({
       onDone()
       onClose()
     },
-    onError: (err) => toast.error(describeError(err)),
   })
 
   const tabItems = [

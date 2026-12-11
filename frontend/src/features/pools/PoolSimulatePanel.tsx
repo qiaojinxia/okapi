@@ -7,7 +7,6 @@ import { Button } from '@/components/ui/button'
 import { FieldGroup } from '@/components/ui/drawer'
 import { Input, Label } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
-import { toast } from '@/components/ui/toast'
 import {
   AFFINITY_LABEL,
   ROLE_LABEL,
@@ -23,7 +22,6 @@ import type {
   SimulatePoolResponse,
 } from '@/features/pools/types'
 import { apiFetch } from '@/lib/api'
-import { describeError } from '@/lib/i18n'
 import { maskEmails } from '@/lib/mask'
 
 function TraceView({ title, trace }: { title: string; trace: DecisionTrace }) {
@@ -187,7 +185,6 @@ export function PoolSimulatePanel({
           draft_policy: compareDraft ? normalizePolicyForSubmit(draftPolicy) : null,
         },
       }),
-    onError: (err) => toast.error(describeError(err)),
   })
 
   return (

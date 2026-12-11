@@ -10,7 +10,6 @@ import { Input, Label } from '@/components/ui/input'
 import { OptionalSection } from '@/components/ui/optional-section'
 import { toast } from '@/components/ui/toast'
 import { apiFetch } from '@/lib/api'
-import { describeError } from '@/lib/i18n'
 
 /// 单把 key 的权重、并发上限与状态。
 ///
@@ -54,7 +53,6 @@ export function KeyParamRow({
       toast.success(t('common:saved'))
       onDone()
     },
-    onError: (err) => toast.error(describeError(err)),
   })
 
   const save = useMutation({
@@ -70,7 +68,6 @@ export function KeyParamRow({
       toast.success(t('common:saved'))
       onDone()
     },
-    onError: (err) => toast.error(describeError(err)),
   })
 
   return (

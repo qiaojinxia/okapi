@@ -56,7 +56,6 @@ export function TeamDetailCard({ teamId }: { teamId: number }) {
       setForm({ user_id: '', role: 'member', limit: '' })
       invalidate()
     },
-    onError: (err) => toast.error(describeError(err)),
   })
 
   const issueKey = useMutation({
@@ -67,7 +66,6 @@ export function TeamDetailCard({ teamId }: { teamId: number }) {
       }),
     // 明文仅本次返回，故直接呈现并提示不可再取
     onSuccess: (r) => setIssued(r.api_key),
-    onError: (err) => toast.error(describeError(err)),
   })
 
   return (

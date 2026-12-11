@@ -9,7 +9,6 @@ import { Label } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { toast } from '@/components/ui/toast'
 import { apiFetch } from '@/lib/api'
-import { describeError } from '@/lib/i18n'
 
 export function RoleSection({
   userId,
@@ -37,7 +36,6 @@ export function RoleSection({
       toast.success(t('common:saved'))
       onDone()
     },
-    onError: (err) => toast.error(describeError(err)),
   })
 
   return (

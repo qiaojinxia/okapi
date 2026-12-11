@@ -81,7 +81,6 @@ export function RefundCard() {
       // 本地同步预览状态，免得管理员以为"没退成"再点一次
       setPreview((p) => (p === null || p.request_id !== operation.request_id ? p : { ...p, status: 30, refundable: false }))
     },
-    onError: (err) => toast.error(describeError(err)),
   })
 
   const statusBadge = (p: RecordPreview) => {

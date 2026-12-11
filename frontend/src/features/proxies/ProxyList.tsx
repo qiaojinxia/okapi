@@ -15,7 +15,6 @@ import { toast } from '@/components/ui/toast'
 import { pagedPath, usePagedQuery } from '@/hooks/use-paged-query'
 import type { Paged } from '@/hooks/use-paged-query'
 import { apiFetch } from '@/lib/api'
-import { describeError } from '@/lib/i18n'
 import { invalidateEgress } from '@/lib/invalidate'
 import { qk } from '@/lib/query-keys'
 import { ImportDrawer } from './ImportDrawer'
@@ -100,7 +99,6 @@ export function ProxyList() {
       }
       invalidate()
     },
-    onError: (err) => toast.error(describeError(err)),
     onSettled: () => setTestingId(null),
   })
   const remove = useMutation({
@@ -109,7 +107,6 @@ export function ProxyList() {
       toast.success(t('common:deleted'))
       invalidate()
     },
-    onError: (err) => toast.error(describeError(err)),
   })
   const create = (
     <Button onClick={() => setDrawer({})}>

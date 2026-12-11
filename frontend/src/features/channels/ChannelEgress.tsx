@@ -5,7 +5,6 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Drawer } from '@/components/ui/drawer'
 import { OptionalSection } from '@/components/ui/optional-section'
-import { toast } from '@/components/ui/toast'
 import type { ChannelRow } from '@/features/channels/types'
 import { EgressPicker, describeEgress, draftOf, sameBinding, toBinding } from '@/features/proxies/EgressPicker'
 import type { EgressDraft } from '@/features/proxies/EgressPicker'
@@ -13,7 +12,6 @@ import { proxyGroupOptions, proxyOptions } from '@/features/proxies/options'
 import type { ReconcileReport } from '@/features/proxies/types'
 import { useReportToast } from '@/features/proxies/report'
 import { apiFetch } from '@/lib/api'
-import { describeError } from '@/lib/i18n'
 
 /// 新建渠道时的出口选择（随建渠道一起提交；OAuth 登录在换码前就按它选代理）。
 export function NewChannelEgress({ value, onChange }: { value: EgressDraft; onChange: (next: EgressDraft) => void }) {
@@ -64,7 +62,6 @@ export function ChannelEgress({
       report(r.assignment)
       onDone()
     },
-    onError: (err) => toast.error(describeError(err)),
   })
   const assigned = (channel.keys ?? []).filter((k) => k.egress_proxy_id != null)
   const proxyName = (id: number) => proxies.data?.find((p) => p.id === id)?.name ?? `#${id}`
@@ -127,7 +124,6 @@ export function BatchEgressDrawer({
       onDone()
       onClose()
     },
-    onError: (err) => toast.error(describeError(err)),
   })
   return (
     <Drawer

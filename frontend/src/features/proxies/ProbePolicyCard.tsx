@@ -8,7 +8,6 @@ import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { toast } from '@/components/ui/toast'
 import { apiFetch } from '@/lib/api'
-import { describeError } from '@/lib/i18n'
 import { invalidateSetting } from '@/lib/invalidate'
 import { qk } from '@/lib/query-keys'
 import { DEFAULT_PROBE_POLICY } from './types'
@@ -41,7 +40,6 @@ export function ProbePolicyCard() {
       setDraft(null)
       void invalidateSetting(queryClient, KEY)
     },
-    onError: (err) => toast.error(describeError(err)),
   })
   const next = (patch: Partial<ProbePolicy>): ProbePolicy => ({
     ...stored,

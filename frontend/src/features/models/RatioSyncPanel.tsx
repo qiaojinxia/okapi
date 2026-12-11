@@ -9,7 +9,6 @@ import { EmptyState } from '@/components/ui/state'
 import { TBody, THead, Table, Td, Th, Tr } from '@/components/ui/table'
 import { toast } from '@/components/ui/toast'
 import { apiFetch } from '@/lib/api'
-import { describeError } from '@/lib/i18n'
 import { formatRatio } from '@/lib/money'
 
 /// 后端 `/admin/pricing/sync/fetch` 的差异表：模型 → 轴 → { 本地值, 各源值 }。
@@ -83,7 +82,6 @@ export function RatioSyncPanel({ onApplied }: { onApplied: () => void }) {
         toast.warning(t('admin:syncSourcesFailed', { n: failed.length, names: failed.map((s) => s.name).join(', ') }))
       }
     },
-    onError: (err) => toast.error(describeError(err)),
   })
 
   const apply = useMutation({
@@ -104,7 +102,6 @@ export function RatioSyncPanel({ onApplied }: { onApplied: () => void }) {
       setResult(null)
       onApplied()
     },
-    onError: (err) => toast.error(describeError(err)),
   })
 
   const rows = result

@@ -15,7 +15,6 @@ import { ratioToCostMilli } from '@/features/channels/types'
 import { ModelTagsInput } from '@/features/models/model-input'
 import type { PoolMember } from '@/features/pools/types'
 import { apiFetch } from '@/lib/api'
-import { describeError } from '@/lib/i18n'
 import { parseInt32 } from '@/lib/int32'
 
 type BatchTab = 'models' | 'schedule' | 'pools'
@@ -83,7 +82,6 @@ export function BatchChannelsDrawer({
       onDone()
       onClose()
     },
-    onError: (err) => toast.error(describeError(err)),
   })
 
   return (

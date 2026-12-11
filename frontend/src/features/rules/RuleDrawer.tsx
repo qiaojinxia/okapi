@@ -17,9 +17,7 @@ import {
 import { Select } from '@/components/ui/select'
 import { TagInput } from '@/components/ui/tag-input'
 import { ModelTagsInput } from '@/features/models/model-input'
-import { toast } from '@/components/ui/toast'
 import { apiFetch } from '@/lib/api'
-import { describeError } from '@/lib/i18n'
 import { parseInt32, parseNonNegativeInt } from '@/lib/int32'
 
 const str = (v: unknown, fallback = ''): string =>
@@ -124,7 +122,6 @@ export function RuleDrawer({
       onDone()
       onClose()
     },
-    onError: (err) => toast.error(describeError(err)),
   })
 
   return (

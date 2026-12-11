@@ -25,6 +25,7 @@ export function PoolCreateInline({ pools, onCreated, onCancel }: {
   const exists = pools.some((pool) => pool.pool_code === trimmed)
   const invalid = trimmed !== '' && !isMachineCode(trimmed)
   const create = useMutation({
+    meta: { inlineError: true },
     mutationFn: async () => {
       // POST also edits existing pools. Refresh the catalog before creating to
       // catch codes that have been added since this form was opened.

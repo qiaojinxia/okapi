@@ -51,7 +51,7 @@ export function McpSettings() {
   const value = row ? row.value : null
   const known = current.isSuccess && Array.isArray(rows) && (value === null || typeof value === 'boolean')
   const enabled = known && value === true
-  const connection = useMutation({ mutationFn: testMcpConnection })
+  const connection = useMutation({ mutationFn: testMcpConnection, meta: { inlineError: true } })
   const save = useMutation({
     mutationFn: (value: boolean) => apiFetch('/admin/settings', { method: 'POST', body: { key: 'mcp_write_enabled', value } }),
     onSuccess: async () => {
@@ -59,7 +59,6 @@ export function McpSettings() {
       toast.success(t('common:saved'))
       await invalidateSetting(queryClient, 'mcp_write_enabled')
     },
-    onError: (error) => toast.error(describeError(error)),
   })
   const prompt = `${t('admin:mcpPromptBase')}\n\n${t(PROMPTS.find((item) => item.id === promptId)!.content)}`
 

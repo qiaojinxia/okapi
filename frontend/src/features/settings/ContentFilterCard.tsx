@@ -15,7 +15,6 @@ import { Textarea } from '@/components/ui/textarea'
 import { toast } from '@/components/ui/toast'
 import { usePermission } from '@/hooks/use-auth'
 import { apiFetch } from '@/lib/api'
-import { describeError } from '@/lib/i18n'
 import { commitSetting, invalidateSettingViews } from '@/lib/invalidate'
 import { loadAll } from '@/lib/load-all'
 import { qk } from '@/lib/query-keys'
@@ -129,7 +128,6 @@ export function ContentFilterCard() {
       void invalidateSettingViews(queryClient, CONTENT_FILTER_KEY)
       toast.success(t('admin:saved'))
     },
-    onError: (err) => toast.error(describeError(err)),
   })
 
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {

@@ -102,7 +102,6 @@ export function NotifyCard() {
       toast.success(t('admin:saved'))
       void invalidateSettingViews(queryClient, 'notify_channels')
     },
-    onError: (error) => toast.error(describeError(error)),
   })
   const problems = list.map(({ channel, interval }) => ({
     destination: channel.type === 'webhook'

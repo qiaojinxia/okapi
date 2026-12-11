@@ -130,7 +130,6 @@ export function CheckinCard() {
       setDraft(null)
       void invalidateSettingViews(queryClient, 'checkin_policy')
     },
-    onError: (err) => toast.error(describeError(err)),
   })
 
   const submit = () => {

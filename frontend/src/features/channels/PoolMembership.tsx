@@ -237,7 +237,6 @@ export function PoolMembership({
       toast.success(r.orphan ? t('admin:poolsSavedOrphan') : t('admin:poolsSaved'))
       onDone()
     },
-    onError: (err) => toast.error(describeError(err)),
   })
 
   const memberSummary = (member: PoolMember) => {

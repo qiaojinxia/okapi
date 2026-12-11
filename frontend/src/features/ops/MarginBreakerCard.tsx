@@ -131,7 +131,6 @@ export function MarginBreakerCard() {
       setDraft(null)
       invalidate()
     },
-    onError: (err) => toast.error(describeError(err)),
   })
   const lift = useMutation({
     mutationFn: (row: BlockRow) =>
@@ -143,7 +142,6 @@ export function MarginBreakerCard() {
       toast.success(t('admin:marginBreakerLifted', { until: dayjs.unix(r.until).format('MM-DD HH:mm') }))
       invalidate()
     },
-    onError: (err) => toast.error(describeError(err)),
   })
 
   const rows = q.data?.data ?? []

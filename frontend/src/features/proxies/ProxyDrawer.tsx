@@ -7,9 +7,7 @@ import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
-import { toast } from '@/components/ui/toast'
 import { apiFetch } from '@/lib/api'
-import { describeError } from '@/lib/i18n'
 import { ProbeSummary } from './ProbeSummary'
 import type { ProbeResult, ProxyRow, ReconcileReport } from './types'
 
@@ -70,7 +68,6 @@ export function ProxyDrawer({
     mutationFn: () =>
       apiFetch<ProbeResult>('/admin/proxies/test', { method: 'POST', body: { url } }),
     onSuccess: setProbe,
-    onError: (err) => toast.error(describeError(err)),
   })
 
   const save = useMutation({
@@ -102,7 +99,6 @@ export function ProxyDrawer({
       onDone(r.assignment)
       onClose()
     },
-    onError: (err) => toast.error(describeError(err)),
   })
 
   return (

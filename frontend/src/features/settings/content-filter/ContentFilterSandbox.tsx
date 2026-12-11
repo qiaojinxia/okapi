@@ -6,9 +6,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Textarea } from '@/components/ui/textarea'
-import { toast } from '@/components/ui/toast'
 import { apiFetch } from '@/lib/api'
-import { describeError } from '@/lib/i18n'
 import type { ContentFilterPolicy, ContentFilterTestReport } from './types'
 
 /// 在线试测台：按当前草稿策略（无需先保存）实时跑敏感词 / 正则匹配并展示命中摘录。
@@ -34,7 +32,6 @@ export function ContentFilterSandbox({
         body: { text: sampleText, policy: draftPolicy },
       }),
     onSuccess: (report) => setTestResult(report),
-    onError: (err) => toast.error(describeError(err)),
   })
 
   return (

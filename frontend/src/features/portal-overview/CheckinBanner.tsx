@@ -5,7 +5,6 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { toast } from '@/components/ui/toast'
 import { apiFetch } from '@/lib/api'
-import { describeError } from '@/lib/i18n'
 import { formatMoney } from '@/lib/money'
 import { qk } from '@/lib/query-keys'
 import { cn } from '@/lib/utils'
@@ -77,7 +76,6 @@ export function CheckinBanner({ quiet = false }: { quiet?: boolean }) {
         queryClient.invalidateQueries({ queryKey: qk.myLedger }),
       ])
     },
-    onError: (err) => toast.error(describeError(err)),
   })
 
   if (status.isPending || status.isError || !status.data?.enabled) return null

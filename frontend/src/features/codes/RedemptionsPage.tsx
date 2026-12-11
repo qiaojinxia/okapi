@@ -20,7 +20,6 @@ import { usePermission } from '@/hooks/use-auth'
 import { pagedPath, usePagedQuery, withFilters } from '@/hooks/use-paged-query'
 import type { Paged } from '@/hooks/use-paged-query'
 import { apiFetch } from '@/lib/api'
-import { describeError } from '@/lib/i18n'
 import { formatMoney } from '@/lib/money'
 import { qk } from '@/lib/query-keys'
 import { oneOf } from '@/lib/search-params'
@@ -72,7 +71,6 @@ export function RedemptionsPage() {
       toast.success(t('admin:batchDisabled', { n: r.affected }))
       invalidate()
     },
-    onError: (err) => toast.error(describeError(err)),
   })
 
   const statusLabel = (s: number) => {

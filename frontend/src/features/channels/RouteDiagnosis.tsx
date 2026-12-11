@@ -7,10 +7,8 @@ import { Button } from '@/components/ui/button'
 import { Drawer, FieldGroup } from '@/components/ui/drawer'
 import { Label } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
-import { toast } from '@/components/ui/toast'
 import { apiFetch } from '@/lib/api'
 import { loadAll } from '@/lib/load-all'
-import { describeError } from '@/lib/i18n'
 import { formatRatio } from '@/lib/money'
 import { qk } from '@/lib/query-keys'
 import { poolOptions } from '@/features/pools/pool-options'
@@ -131,7 +129,6 @@ export function RouteDiagnosisDrawer({ onClose }: { onClose: () => void }) {
     onSuccess: (r) => {
       setReport(r)
     },
-    onError: (err) => toast.error(describeError(err)),
   })
 
   const reasonText = (reason: string | null) => {

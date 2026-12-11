@@ -95,12 +95,10 @@ export function SmtpCard() {
       toast.success(t('admin:smtpSaved'))
       void invalidateSettingViews(queryClient, 'smtp')
     },
-    onError: (error) => toast.error(describeError(error)),
   })
   const test = useMutation({
     mutationFn: (value: { to: string; lang: string }) => apiFetch('/admin/settings/smtp/test', { method: 'POST', body: value }),
     onSuccess: (_response, value) => toast.success(t('admin:smtpTestSent', { to: value.to })),
-    onError: (error) => toast.error(describeError(error)),
   })
   const busy = save.isPending || test.isPending
   const canSave = ready && dirty && !busy && port !== null && fromValid && replyValid

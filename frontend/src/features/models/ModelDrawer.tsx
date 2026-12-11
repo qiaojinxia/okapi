@@ -24,7 +24,6 @@ import { Select } from '@/components/ui/select'
 import { ModelTagsInput } from '@/features/models/model-input'
 import { toast } from '@/components/ui/toast'
 import { apiFetch } from '@/lib/api'
-import { describeError } from '@/lib/i18n'
 
 /// Presets only change this draft. Catalog declarations never enable a channel.
 export function ModelDrawer({
@@ -112,7 +111,6 @@ export function ModelDrawer({
       onDone()
       onClose()
     },
-    onError: (err) => toast.error(describeError(err)),
   })
 
   const changePrices = (key: 'input' | 'output', value: string) => {

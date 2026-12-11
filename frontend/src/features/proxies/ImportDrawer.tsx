@@ -10,7 +10,6 @@ import { Select } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 import { toast } from '@/components/ui/toast'
 import { apiFetch } from '@/lib/api'
-import { describeError } from '@/lib/i18n'
 import { proxyGroupOptions } from './options'
 import type { ImportResult } from './types'
 
@@ -61,7 +60,6 @@ export function ImportDrawer({ onClose, onDone }: { onClose: () => void; onDone:
         toast.success(t('admin:proxyImportDone', { created: r.created.length, skipped: r.skipped.length }))
       }
     },
-    onError: (err) => toast.error(describeError(err)),
   })
 
   return (

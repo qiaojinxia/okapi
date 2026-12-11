@@ -64,13 +64,11 @@ export function DlqCard() {
     mutationFn: (ids: number[]) =>
       apiFetch<{ requeued: number }>('/admin/dlq/requeue', { method: 'POST', body: { ids } }),
     onSuccess: (r) => done(t('admin:dlqRequeued', { n: r.requeued })),
-    onError: (err) => toast.error(describeError(err)),
   })
   const discard = useMutation({
     mutationFn: (ids: number[]) =>
       apiFetch<{ discarded: number }>('/admin/dlq/discard', { method: 'POST', body: { ids } }),
     onSuccess: (r) => done(t('admin:dlqDiscarded', { n: r.discarded })),
-    onError: (err) => toast.error(describeError(err)),
   })
 
   const rows = q.data?.data ?? []

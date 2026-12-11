@@ -86,7 +86,6 @@ export function NoticeCard() {
       toast.success(done)
       void invalidateSettingViews(queryClient, KEY)
     },
-    onError: (err) => toast.error(describeError(err)),
   })
   const time = (at: string) => {
     const date = new Date(at)

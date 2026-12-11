@@ -8,9 +8,7 @@ import { Field } from '@/components/ui/field'
 import { IconButton } from '@/components/ui/icon-button'
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
-import { toast } from '@/components/ui/toast'
 import { apiFetch } from '@/lib/api'
-import { describeError } from '@/lib/i18n'
 import { proxyOptions } from './options'
 import type { ProxyGroupMember, ProxyGroupMode, ProxyGroupRow, ReconcileReport } from './types'
 import { GROUP_MODES, GROUP_MODE_HINT, GROUP_MODE_LABEL } from './types'
@@ -82,7 +80,6 @@ export function GroupDrawer({
       onDone(r.assignment)
       onClose()
     },
-    onError: (err) => toast.error(describeError(err)),
   })
 
   const patch = (index: number, field: 'priority' | 'weight', value: string) =>

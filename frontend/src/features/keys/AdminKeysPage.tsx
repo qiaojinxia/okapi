@@ -22,7 +22,6 @@ import { usePermission } from '@/hooks/use-auth'
 import { pagedPath, usePagedQuery, withFilters } from '@/hooks/use-paged-query'
 import type { Paged } from '@/hooks/use-paged-query'
 import { apiFetch } from '@/lib/api'
-import { describeError } from '@/lib/i18n'
 import { formatMoney } from '@/lib/money'
 import { qk } from '@/lib/query-keys'
 import { posInt, text } from '@/lib/search-params'
@@ -105,7 +104,6 @@ export function AdminKeysPage() {
       toast.success(t('common:saved'))
       invalidate()
     },
-    onError: (err) => toast.error(describeError(err)),
   })
 
   const remove = useMutation({
@@ -114,7 +112,6 @@ export function AdminKeysPage() {
       toast.success(t('common:deleted'))
       invalidate()
     },
-    onError: (err) => toast.error(describeError(err)),
   })
 
   // 行内近期用量：`used_micro` 是这把 key 一生的累计，答不了"最近还在用吗"
