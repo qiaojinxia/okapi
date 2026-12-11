@@ -8,6 +8,7 @@ publish = false
 description = "Okapi 单二进制多角色入口：gateway / console / worker / all"
 
 [dependencies]
+rust-embed = { workspace = true, optional = true }
 okapi-kernel = { workspace = true }
 okapi-engine = { workspace = true }
 okapi-gateway = { workspace = true }
@@ -41,7 +42,8 @@ mimic-tls = [
     "okapi-worker/mimic-tls",
 ]
 # 发布形态：前端产物嵌入二进制（构建前需 `pnpm -C frontend build`）
-embed-web = ["okapi-console/embed-web"]
+# rust-embed 放在主程序 crate：只改前端时只重编主程序，console 不动（见 okapi_console::embed_web_assets）
+embed-web = ["dep:rust-embed"]
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["process"] }

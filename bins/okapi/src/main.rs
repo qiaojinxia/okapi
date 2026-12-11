@@ -141,9 +141,18 @@ fn init_tracing() {
     );
 }
 
+/// 发布形态：前端产物编进二进制（构建前需 `pnpm -C frontend build`）。放在主程序 crate 里，
+/// 只改前端时不必重编 console。
+#[cfg(feature = "embed-web")]
+#[derive(rust_embed::Embed)]
+#[folder = "$CARGO_MANIFEST_DIR/../../frontend/dist/"]
+struct WebAssets;
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     init_tracing();
+    #[cfg(feature = "embed-web")]
+    console::embed_web_assets(|path| WebAssets::get(path).map(|file| file.data));
     let cli = Cli::parse();
     tracing::info!(
         build = okapi_kernel::build_info::get(),

@@ -3418,7 +3418,7 @@ playground、测活、OAuth 刷新、诊断这些确实要调数据面的，继�
 |---|---|---|
 | `crates/okapi-kernel`（约 8k 行） | 原 `kernel`：错误、提取器、共用状态、鉴权、调度 Redis、SSRF、价簿装载、配置、发信、运维监控、对账 / 修复、后台任务策略 | 只依赖底层库 crate |
 | `crates/okapi-gateway`（约 28k 行） | 原 `gateway`：数据面 | kernel |
-| `crates/okapi-console`（约 26k 行） | 原 `console`：控制面（`embed-web` 特性在这里） | kernel、gateway |
+| `crates/okapi-console`（约 26k 行） | 原 `console`：控制面（编进二进制的前端产物由主程序经 `embed_web_assets` 注册） | kernel、gateway |
 | `crates/okapi-worker`（约 3k 行） | 原 `worker`：异步面 | kernel、gateway |
 | `bins/okapi` | bin 入口、迁移工具与门面 lib：`okapi::{kernel, gateway, console, worker}` 及 `okapi::{config, mail, margin, ops, shutdown}` 都由它再导出 | 以上四个 |
 
@@ -3426,7 +3426,7 @@ playground、测活、OAuth 刷新、诊断这些确实要调数据面的，继�
   引用别的角色写 `okapi_kernel::` / `okapi_gateway::`；`pub(in crate::<角色>)` 改成 `pub(crate)`。
 - **可见性**：跨 crate 用到的 49 处 `pub(crate)` / 私有项按编译器报错放宽成 `pub`，其余不动。
 - **依赖**：每个 crate 的 `[dependencies]` 只列它源码里用到的；`bins/okapi` 的 dev-dependencies 补上集成测试与 `examples/loadgen` 用到的。
-  发布构建照旧 `cargo build --release --bin okapi --features embed-web`（门面的 `embed-web` 转给 okapi-console；前端产物路径仍是 `../../frontend/dist`）。
+  发布构建照旧 `cargo build --release --bin okapi --features embed-web`（`embed-web` 与 rust-embed 在主程序 crate，启动时把查找函数注册给 console；只改前端时 console 不重编。前端产物路径仍是 `../../frontend/dist`）。
 - **脚本**：`api-surface.py` 改为扫描门面与四个角色 crate，路由只许出现在 gateway / console（端点集合不变，348 条）；
   `guard-error-codes.py`、`guard-deploy-manifests.py` 里写死的文件路径随之更新。文档里指向 `bins/okapi/src/<角色>/` 的链接都改到新位置。
 - **日志 target 变了**：tracing 的 target 来自模块路径，`okapi::gateway::…` 现在是 `okapi_gateway::…`。默认过滤（`info,sqlx=warn`）与运维日志面板不按 target 过滤，

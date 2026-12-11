@@ -259,53 +259,60 @@ fn spa_cache_control(name: &str) -> &'static str {
     }
 }
 
+/// 编进二进制的前端产物：按相对路径取文件内容。发布构建由主程序注册（`embed-web` 时 rust-embed 在
+/// 主程序 crate 里），console 因此不随前端改动重编；没注册就读磁盘目录（开发形态，`OKAPI_WEB_DIR`
+/// 缺省 ./frontend/dist）。
+pub type WebAssetLookup = fn(&str) -> Option<std::borrow::Cow<'static, [u8]>>;
+
+static WEB_ASSETS: std::sync::OnceLock<WebAssetLookup> = std::sync::OnceLock::new();
+
+/// 注册编进二进制的前端产物；要在 [`router`] 之前调用，只认第一次。
+pub fn embed_web_assets(lookup: WebAssetLookup) {
+    let _ = WEB_ASSETS.set(lookup);
+}
+
+fn web_dir() -> String {
+    std::env::var("OKAPI_WEB_DIR").unwrap_or_else(|_| "frontend/dist".to_owned())
+}
+
 /// 导航兜底用的 index.html，与 `spa_router` 取同一份产物。
-#[cfg(not(feature = "embed-web"))]
 async fn spa_index_bytes() -> Option<Vec<u8>> {
-    let dir = std::env::var("OKAPI_WEB_DIR").unwrap_or_else(|_| "frontend/dist".to_owned());
-    tokio::fs::read(format!("{dir}/index.html")).await.ok()
+    match WEB_ASSETS.get() {
+        Some(lookup) => lookup("index.html").map(std::borrow::Cow::into_owned),
+        None => tokio::fs::read(format!("{}/index.html", web_dir()))
+            .await
+            .ok(),
+    }
 }
 
-#[cfg(feature = "embed-web")]
-async fn spa_index_bytes() -> Option<Vec<u8>> {
-    WebAssets::get("index.html").map(|file| file.data.to_vec())
-}
-
-/// 前端 SPA 静态托管：
-/// - `embed-web` feature（发布形态）：dist 编译期嵌入二进制（rust-embed）；
-/// - 缺省（开发形态）：磁盘目录（OKAPI_WEB_DIR 缺省 ./frontend/dist）。
-#[cfg(not(feature = "embed-web"))]
+/// 前端 SPA 静态托管：注册了编进二进制的产物就从内存出，否则读磁盘目录。
 fn spa_router() -> Router<okapi_engine::state::AppState> {
-    let dir = std::env::var("OKAPI_WEB_DIR").unwrap_or_else(|_| "frontend/dist".to_owned());
+    if let Some(&lookup) = WEB_ASSETS.get() {
+        return embedded_router(lookup);
+    }
+    let dir = web_dir();
     let index = format!("{dir}/index.html");
     let service = tower_http::services::ServeDir::new(&dir)
         .fallback(tower_http::services::ServeFile::new(index));
     Router::new().fallback_service(service)
 }
 
-#[cfg(feature = "embed-web")]
-#[derive(rust_embed::Embed)]
-#[folder = "$CARGO_MANIFEST_DIR/../../frontend/dist/"]
-struct WebAssets;
+fn embedded_router<S: Clone + Send + Sync + 'static>(lookup: WebAssetLookup) -> Router<S> {
+    use axum::http::{HeaderValue, StatusCode, Uri};
 
-#[cfg(feature = "embed-web")]
-fn spa_router() -> Router<okapi_engine::state::AppState> {
-    use axum::http::{HeaderValue, StatusCode, Uri, header};
-    use axum::response::IntoResponse;
-
-    async fn serve(uri: Uri) -> axum::response::Response {
+    let serve = move |uri: Uri| async move {
         let path = uri.path().trim_start_matches('/');
         let candidate = if path.is_empty() { "index.html" } else { path };
         // 静态资源直出；未命中回退 index.html（SPA 路由）
-        let (name, file) = match WebAssets::get(candidate) {
-            Some(file) => (candidate, file),
-            None => match WebAssets::get("index.html") {
-                Some(file) => ("index.html", file),
+        let (name, data) = match lookup(candidate) {
+            Some(data) => (candidate, data),
+            None => match lookup("index.html") {
+                Some(data) => ("index.html", data),
                 None => return StatusCode::NOT_FOUND.into_response(),
             },
         };
         let mime = mime_guess::from_path(name).first_or_octet_stream();
-        let mut resp = file.data.into_response();
+        let mut resp = data.into_response();
         if let Ok(value) = HeaderValue::from_str(mime.as_ref()) {
             resp.headers_mut().insert(header::CONTENT_TYPE, value);
         }
@@ -314,6 +321,64 @@ fn spa_router() -> Router<okapi_engine::state::AppState> {
             HeaderValue::from_static(spa_cache_control(name)),
         );
         resp
-    }
+    };
     Router::new().fallback(serve)
+}
+
+#[cfg(test)]
+mod embedded_assets_tests {
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode, header};
+    use std::borrow::Cow;
+    use tower::ServiceExt;
+
+    fn fixture(path: &str) -> Option<Cow<'static, [u8]>> {
+        match path {
+            "index.html" => Some(Cow::Borrowed(b"<html>shell</html>")),
+            "assets/app-1a2b.js" => Some(Cow::Borrowed(b"console.log(1)")),
+            _ => None,
+        }
+    }
+
+    async fn get(path: &str) -> (StatusCode, String, String, Vec<u8>) {
+        let response = super::embedded_router::<()>(fixture)
+            .oneshot(Request::get(path).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let header = |name| {
+            response
+                .headers()
+                .get(name)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or_default()
+                .to_owned()
+        };
+        let (content_type, cache) = (header(header::CONTENT_TYPE), header(header::CACHE_CONTROL));
+        let status = response.status();
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec();
+        (status, content_type, cache, body)
+    }
+
+    #[tokio::test]
+    async fn hashed_assets_are_immutable_and_unknown_paths_fall_back_to_the_shell() {
+        let (status, content_type, cache, body) = get("/assets/app-1a2b.js").await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(content_type.contains("javascript"), "{content_type}");
+        assert_eq!(cache, "public, max-age=31536000, immutable");
+        assert_eq!(body, b"console.log(1)");
+
+        for path in ["/", "/admin/channels"] {
+            let (status, content_type, cache, body) = get(path).await;
+            assert_eq!(status, StatusCode::OK, "{path}");
+            assert!(
+                content_type.starts_with("text/html"),
+                "{path}: {content_type}"
+            );
+            assert_eq!(cache, "no-cache", "{path}");
+            assert_eq!(body, b"<html>shell</html>", "{path}");
+        }
+    }
 }
