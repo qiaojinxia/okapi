@@ -15,6 +15,7 @@ pub mod realtime;
 pub(crate) mod reservation;
 pub mod routing_prefs;
 pub mod token_count;
+pub mod unknown_route;
 
 pub use okapi_engine::{
     ARCHIVE_DRAIN_CAP, SETTLE_DRAIN_CAP, account_control, auth, bridge, build_ch_optional,
@@ -312,6 +313,8 @@ pub fn router(state: AppState) -> Router {
         .route("/healthz", get(okapi_kernel::build_info::healthz))
         .route("/metrics", get(metrics_endpoint))
         .route_layer(axum::middleware::from_fn(observe_gateway_http))
+        // 未知路径不经 route_layer（指标不按任意路径打标签），但其余 layer 照常套上。
+        .fallback(unknown_route::handler)
         .layer(axum::extract::DefaultBodyLimit::max(32 * 1024 * 1024))
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),

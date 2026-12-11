@@ -331,8 +331,8 @@ async fn every_route_returns_a_well_formed_error_envelope_without_auth() {
         let body = resp.text().await.unwrap();
         let code = error_tag(&body);
         let success = (200..400).contains(&status);
-        // HTTP/1 CONNECT 使用 authority-form，不包含 /pass 路径；这是传输拒绝，
-        // 不是透传路由鉴权证据。HEAD 虽被 Axum 隐式注册，WS 提取器只接受 GET。
+        // HTTP/1 CONNECT 使用 authority-form，不包含 /pass 路径，落到网关的未知路径兜底（404 not_found 外壳）；
+        // 这是传输拒绝，不是透传路由鉴权证据。HEAD 虽被 Axum 隐式注册，WS 提取器只接受 GET。
         let connect = endpoint.surface == "gateway"
             && endpoint.method == "CONNECT"
             && endpoint.path == "/pass/{channel_id}/{*path}";
@@ -356,7 +356,7 @@ async fn every_route_returns_a_well_formed_error_envelope_without_auth() {
         };
         report(&endpoint, "anonymous", status, evidence, code.as_deref());
         let bad = if connect {
-            status != 404 || !body.is_empty()
+            status != 404 || code.as_deref() != Some("not_found")
         } else if websocket_head {
             status != 405 || !body.is_empty()
         } else {

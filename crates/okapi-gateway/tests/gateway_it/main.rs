@@ -42,6 +42,7 @@ pub mod gateway_stream_usage;
 pub mod gateway_strip_fields;
 pub mod gateway_tier;
 pub mod gateway_token_count;
+pub mod gateway_unknown_route;
 pub mod gateway_untrusted_usage;
 pub mod gateway_vertex;
 pub mod gateway_videos;
