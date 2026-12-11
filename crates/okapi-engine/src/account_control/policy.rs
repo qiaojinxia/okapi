@@ -194,6 +194,23 @@ impl Policy {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// 前端渠道抽屉按 contracts.gen.ts 的 `AccountControl` 编辑这一段：字段要和这里真正解析的一一对上
+    /// （`deny_unknown_fields`，TS 多一个字段，保存就是 400）。
+    #[test]
+    fn typescript_account_control_lists_exactly_the_policy_fields() {
+        use okapi_api::contracts::{
+            render_typescript, serde_field_names, typescript_interface_fields,
+        };
+        let mut ts = typescript_interface_fields(&render_typescript(), "AccountControl").unwrap();
+        let mut rust: Vec<String> = serde_field_names::<Policy>()
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        ts.sort();
+        rust.sort();
+        assert_eq!(ts, rust);
+    }
     #[test]
     fn absent_policy_preserves_defaults_and_bad_limits_fail_closed() {
         assert!(!Policy::parse(&json!({})).unwrap().usage.enabled());

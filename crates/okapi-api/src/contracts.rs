@@ -469,10 +469,146 @@ pub fn render_typescript() -> String {
     out
 }
 
+/// 生成的 TypeScript 里 `export interface <name> { … }` 的字段名（去掉可选标记）。给前后端契约的
+/// 对照测试用：手写的 TS 接口要和 Rust 这边真正收发的字段一一对上。
+#[must_use]
+pub fn typescript_interface_fields(rendered: &str, name: &str) -> Option<Vec<String>> {
+    let start = rendered.find(&format!("export interface {name} {{\n"))?;
+    let body = &rendered[start..];
+    let end = body.find("\n}")?;
+    Some(
+        body[..end]
+            .lines()
+            .skip(1)
+            .filter_map(|line| {
+                let field = line.strip_prefix("  ")?;
+                // 多行嵌套类型的续行与收尾（`  } | null`）不是字段
+                if field.starts_with([' ', '}']) {
+                    return None;
+                }
+                let name = field.split(':').next()?.trim_end_matches('?');
+                (!name.is_empty()).then(|| name.to_owned())
+            })
+            .collect(),
+    )
+}
+
+/// serde 派生的结构体会把字段表交给 `deserialize_struct`：用一个只记录字段表的探针把它取出来
+/// （改名之后的线上字段名）。`flatten` 的结构体走 map，取不到，返回空。
+#[must_use]
+pub fn serde_field_names<T: serde::de::DeserializeOwned>() -> Vec<&'static str> {
+    use serde::de::{Error as _, Visitor, value::Error};
+
+    struct Probe<'a>(&'a mut &'static [&'static str]);
+    impl<'de> serde::Deserializer<'de> for Probe<'_> {
+        type Error = Error;
+        fn deserialize_any<V: Visitor<'de>>(self, _: V) -> Result<V::Value, Error> {
+            Err(Error::custom("field probe"))
+        }
+        fn deserialize_struct<V: Visitor<'de>>(
+            self,
+            _: &'static str,
+            fields: &'static [&'static str],
+            _: V,
+        ) -> Result<V::Value, Error> {
+            *self.0 = fields;
+            Err(Error::custom("field probe"))
+        }
+        serde::forward_to_deserialize_any! {
+            bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string bytes
+            byte_buf option unit unit_struct newtype_struct seq tuple tuple_struct map enum
+            identifier ignored_any
+        }
+    }
+
+    let mut fields: &'static [&'static str] = &[];
+    let _ = T::deserialize(Probe(&mut fields));
+    fields.to_vec()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    fn sorted<I: IntoIterator<Item = S>, S: Into<String>>(names: I) -> Vec<String> {
+        let mut names: Vec<String> = names.into_iter().map(Into::into).collect();
+        names.sort();
+        names
+    }
+
+    fn ts_fields(name: &str) -> Vec<String> {
+        sorted(
+            typescript_interface_fields(&render_typescript(), name)
+                .unwrap_or_else(|| panic!("contracts.gen.ts 里没有 interface {name}")),
+        )
+    }
+
+    /// 手写的 TS 接口与 Rust 真正收发的字段对得上：Rust 加字段而 TS 没跟（或反过来）就红。
+    #[test]
+    fn typescript_interfaces_list_exactly_the_rust_fields() {
+        for (ts, rust) in [
+            (
+                "RequestOverrideRule",
+                serde_field_names::<RequestOverrideRuleDto>(),
+            ),
+            (
+                "OverrideCondition",
+                serde_field_names::<OverrideConditionDto>(),
+            ),
+            ("AdvancedRoute", serde_field_names::<AdvancedRouteDto>()),
+            (
+                "AdvancedRouteAuth",
+                serde_field_names::<AdvancedRouteAuthDto>(),
+            ),
+            ("LowBalanceRule", serde_field_names::<LowBalanceDto>()),
+            ("CodexClientGate", serde_field_names::<CodexClientGateDto>()),
+        ] {
+            assert_eq!(ts_fields(ts), sorted(rust), "{ts}");
+        }
+
+        // flatten 的两个结构体取不到字段表：用不带 `..Default::default()` 的完整字面量列出全部字段，
+        // Rust 这边加字段时这里先编译不过
+        let extensions = ChannelExtensionsDto {
+            client_profile: Some(ClientProfileDto::Native),
+            codex_client: Some(CodexClientGateDto::default()),
+            extra: Map::new(),
+        };
+        let keys = |value: Value| sorted(value.as_object().unwrap().keys().cloned());
+        assert_eq!(
+            ts_fields("ChannelExtensions"),
+            keys(serde_json::to_value(&extensions).unwrap())
+        );
+        let settings = ChannelSettingsDto {
+            account_control: Some(json!({})),
+            thinking_to_content: Some(true),
+            bill_by_response_model: Some(true),
+            strip_request_fields: Some(vec![]),
+            allowed_clients: Some(vec![]),
+            responses_native: Some(true),
+            tool_loss_policy: Some(ToolLossPolicyDto::Safe),
+            api_version: Some(String::new()),
+            aws_region: Some(String::new()),
+            oauth_token_url: Some(String::new()),
+            balance_refresh: Some(ToggleMode::On),
+            health_probe: Some(ToggleMode::On),
+            image_stream_usage: Some(ImageStreamUsageDto::Cumulative),
+            low_balance: Some(LowBalanceDto {
+                threshold_micro: 1,
+                action: None,
+            }),
+            extra_headers: Some(BTreeMap::new()),
+            inject_request_fields: Some(Map::new()),
+            request_overrides: Some(vec![]),
+            status_code_mapping: Some(BTreeMap::new()),
+            advanced_routes: Some(vec![]),
+            extensions: Some(extensions),
+            extra: Map::new(),
+        };
+        let rust = keys(serde_json::to_value(&settings).unwrap());
+        assert_eq!(ts_fields("ChannelSettings"), rust);
+        assert_eq!(ts_fields("ChannelSettingsPatch"), rust);
+    }
 
     #[test]
     fn merge_patch_updates_and_removes_fields_without_clobbering_siblings() {
