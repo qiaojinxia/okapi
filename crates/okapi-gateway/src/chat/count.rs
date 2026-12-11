@@ -76,14 +76,11 @@ pub(super) async fn count_tokens_inner(
             codes::MODEL_NOT_ALLOWED,
         ));
     }
-    let rows = okapi_store::channels::candidates_for_model(
-        &state.pg,
-        &canonical,
-        &key.pool_chain(),
-        state.master_key.as_deref(),
-    )
-    .await
-    .map_err(AppError::from)?;
+    // 与正式请求同源：路由拓扑快照（冷却按此刻过滤），计数不再每次回 PG 查一遍
+    let rows = std::sync::Arc::unwrap_or_clone(
+        super::super::candidates::model_candidates(state, &canonical, &key.pool_chain(), false)
+            .await?,
+    );
     // 被挡住的候选（账号准入：本地 token 上限、上游额度窗，与主链路同一套；key RPM；渠道并发）
     // 换下一个——不计费的旁路同样占用账号，同模型下别的 key 空闲时不该整体 429；
     // 能用的候选都挡在限速上才报限速，全被账号准入挡住（或根本没有 anthropic 候选）就退本地估算

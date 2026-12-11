@@ -352,6 +352,7 @@ async fn count_validates_input_auth_model_and_pool_before_upstream() {
         .execute(&env.pg)
         .await
         .unwrap();
+    env.state.invalidate_routing_caches_local();
     env.flush_auth().await;
     assert_eq!(env.post(&env.body()).await.status(), 403);
     sqlx::query(
@@ -361,6 +362,7 @@ async fn count_validates_input_auth_model_and_pool_before_upstream() {
     .execute(&env.pg)
     .await
     .unwrap();
+    env.state.invalidate_routing_caches_local();
     env.flush_auth().await;
     assert_eq!(env.post(&env.body()).await.status(), 403);
     sqlx::query("UPDATE api_keys SET ip_allowlist=NULL WHERE id=$1")
@@ -368,12 +370,14 @@ async fn count_validates_input_auth_model_and_pool_before_upstream() {
         .execute(&env.pg)
         .await
         .unwrap();
+    env.state.invalidate_routing_caches_local();
     env.flush_auth().await;
     sqlx::query("DELETE FROM pool_channels WHERE channel_id=$1")
         .bind(env.channel_id)
         .execute(&env.pg)
         .await
         .unwrap();
+    env.state.invalidate_routing_caches_local();
     assert_eq!(env.post(&env.body()).await.status(), 503);
     assert_eq!(
         env.request(&env.body())
@@ -552,6 +556,7 @@ async fn native_capability_selection_and_failover_stay_on_count_endpoint() {
         .execute(&env.pg)
         .await
         .unwrap();
+    env.state.invalidate_routing_caches_local();
     assert_eq!(env.post(&env.body()).await.status(), 200);
     assert_eq!(
         env.mock
@@ -575,6 +580,7 @@ async fn native_capability_selection_and_failover_stay_on_count_endpoint() {
         .execute(&env.pg)
         .await
         .unwrap();
+    env.state.invalidate_routing_caches_local();
     assert_eq!(env.post(&env.body()).await.status(), 200);
     assert_eq!(env.mock.count(), 4);
     sqlx::query("UPDATE channels SET settings='{\"responses_native\":false}' WHERE id=$1")
@@ -582,6 +588,7 @@ async fn native_capability_selection_and_failover_stay_on_count_endpoint() {
         .execute(&env.pg)
         .await
         .unwrap();
+    env.state.invalidate_routing_caches_local();
     assert_eq!(env.post(&env.body()).await.status(), 501);
     assert_eq!(env.mock.count(), 4);
     assert_eq!(
@@ -614,6 +621,7 @@ async fn count_rate_limits_are_real_without_balance_reservations() {
             .execute(&env.pg)
             .await
             .unwrap();
+        env.state.invalidate_routing_caches_local();
         assert_eq!(env.post(&env.body()).await.status(), 200);
         let response = env.post(&env.body()).await;
         assert_eq!(response.status(), 429);
@@ -644,11 +652,13 @@ async fn count_concurrency_releases_on_success_failure_and_timeout() {
         .execute(&env.pg)
         .await
         .unwrap();
+    env.state.invalidate_routing_caches_local();
     sqlx::query("UPDATE channel_keys SET max_concurrency=1 WHERE id=$1")
         .bind(env.channel_key)
         .execute(&env.pg)
         .await
         .unwrap();
+    env.state.invalidate_routing_caches_local();
     env.mock.delay.store(400, Ordering::SeqCst);
     let request = env.request(&env.body());
     let first = tokio::spawn(async move { request.send().await.unwrap() });
@@ -688,6 +698,7 @@ async fn count_concurrency_releases_on_success_failure_and_timeout() {
         .execute(&env.pg)
         .await
         .unwrap();
+    env.state.invalidate_routing_caches_local();
     env.mock.delay.store(6000, Ordering::SeqCst);
     assert_eq!(env.post(&env.body()).await.status(), 504);
     env.mock.delay.store(0, Ordering::SeqCst);
@@ -747,6 +758,7 @@ async fn counting_obeys_group_model_and_channel_rate_limits() {
         .execute(&env.pg)
         .await
         .unwrap();
+    env.state.invalidate_routing_caches_local();
     wait_out_minute_boundary().await;
     assert_eq!(env.post(&env.body()).await.status(), 200);
     let limited = env.post(&env.body()).await;
@@ -764,6 +776,7 @@ async fn counting_obeys_group_model_and_channel_rate_limits() {
         .execute(&env.pg)
         .await
         .unwrap();
+    env.state.invalidate_routing_caches_local();
     wait_out_minute_boundary().await;
     assert_eq!(env.post(&env.body()).await.status(), 200);
     let limited = env.post(&env.body()).await;
@@ -784,11 +797,13 @@ async fn cancelling_count_handler_releases_both_leases() {
         .execute(&env.pg)
         .await
         .unwrap();
+    env.state.invalidate_routing_caches_local();
     sqlx::query("UPDATE channel_keys SET max_concurrency=1 WHERE id=$1")
         .bind(env.channel_key)
         .execute(&env.pg)
         .await
         .unwrap();
+    env.state.invalidate_routing_caches_local();
     env.mock.delay.store(5000, Ordering::SeqCst);
     let mut headers = HeaderMap::new();
     headers.insert(
@@ -852,12 +867,14 @@ async fn aliases_use_canonical_permissions_and_upstream_estimation_stays_visible
         .execute(&env.pg)
         .await
         .unwrap();
+    env.state.invalidate_routing_caches_local();
     sqlx::query("UPDATE api_keys SET model_allowlist=$2 WHERE id=$1")
         .bind(env.key_id)
         .bind(json!([env.model]))
         .execute(&env.pg)
         .await
         .unwrap();
+    env.state.invalidate_routing_caches_local();
     env.mock.set(
         200,
         &json!({"object":"response.input_tokens","input_tokens":50,"estimated":true}),
@@ -891,6 +908,7 @@ async fn aliases_use_canonical_permissions_and_upstream_estimation_stays_visible
         .execute(&env.pg)
         .await
         .unwrap();
+    env.state.invalidate_routing_caches_local();
     env.flush_auth().await;
     assert_eq!(env.post(&env.body()).await.status(), 401);
     assert_eq!(env.mock.count(), 2);

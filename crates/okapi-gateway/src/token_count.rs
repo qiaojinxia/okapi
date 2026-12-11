@@ -153,15 +153,10 @@ async fn count_authorized(
 ) -> Result<Response, AppError> {
     let body = Bytes::from(serde_json::to_vec(&value).map_err(|_| AppError::bad_request())?);
     let prefs = super::routing_prefs::parse(&body)?;
-    let mut candidates = super::scheduler::order_candidates(
-        okapi_store::channels::candidates_for_model(
-            &state.pg,
-            canonical,
-            pools,
-            state.master_key.as_deref(),
-        )
-        .await?,
-    );
+    // 与正式请求同源：路由拓扑快照（冷却按此刻过滤），计数不再每次回 PG 查一遍
+    let mut candidates = super::scheduler::order_candidates(std::sync::Arc::unwrap_or_clone(
+        super::candidates::model_candidates(state, canonical, pools, false).await?,
+    ));
     if candidates.is_empty() {
         return Err(AppError::new(
             StatusCode::SERVICE_UNAVAILABLE,

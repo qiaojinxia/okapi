@@ -97,13 +97,11 @@ pub async fn playground_parameters(
     {
         return Err(AppError::new(StatusCode::NOT_FOUND, codes::MODEL_NOT_FOUND));
     }
-    let mut candidates = okapi_store::channels::candidates_for_model(
-        &state.pg,
-        &meta.canonical,
-        &key.pool_chain(),
-        state.master_key.as_deref(),
-    )
-    .await?;
+    // 与正式请求同源：路由拓扑快照（冷却按此刻过滤）
+    let mut candidates = std::sync::Arc::unwrap_or_clone(
+        crate::candidates::model_candidates(state, &meta.canonical, &key.pool_chain(), false)
+            .await?,
+    );
     candidates.retain(|c| Ingress::OpenAi.accepts(c, &meta.canonical));
     state
         .retain_margin_ok(&key.group_code, &mut candidates)

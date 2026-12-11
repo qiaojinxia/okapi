@@ -453,6 +453,8 @@ async fn parameter_rules_intersect_failover_models_and_channel_controls() {
     let env = setup().await;
     sqlx::query("UPDATE channels SET model_mapping=jsonb_build_object($1::text,'kimi-k3') WHERE models @> jsonb_build_array($1::text)")
         .bind(&env.model).execute(&env.pg).await.unwrap();
+    // 选路读拓扑快照：裸 SQL 改渠道后要像控制台写接口那样让它失效
+    env.state.invalidate_routing_caches_local();
     let (channel, _) = okapi_store::provision::create_channel(
         &env.pg,
         &format!("parameter-fallback-{}", Uuid::new_v4()),
@@ -473,12 +475,14 @@ async fn parameter_rules_intersect_failover_models_and_channel_controls() {
     .execute(&env.pg)
     .await
     .unwrap();
+    env.state.invalidate_routing_caches_local();
     let common: Value = parameter_rules(&env, None).await.json().await.unwrap();
     assert_eq!(common["efforts"], json!(["low", "high", "max"]));
     assert_eq!(common["top_p"], false);
     assert!(common["default_effort"].is_null());
     sqlx::query("UPDATE channels SET settings=jsonb_build_object('strip_request_fields',jsonb_build_array('reasoning_effort')) WHERE id=$1")
         .bind(channel).execute(&env.pg).await.unwrap();
+    env.state.invalidate_routing_caches_local();
     let controlled: Value = parameter_rules(&env, None).await.json().await.unwrap();
     assert_eq!(controlled["efforts"], json!([]));
 }
