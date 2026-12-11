@@ -7,6 +7,7 @@ import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
 import { SearchInput } from '@/components/ui/search-input'
 import { Tooltip } from '@/components/ui/tooltip'
+import type { PermissionCode } from '@/lib/contracts.gen'
 import { SPRING_INDICATOR } from '@/lib/motion'
 import { cn } from '@/lib/utils'
 
@@ -14,7 +15,7 @@ export interface NavItem {
   to: string
   label: string
   icon?: LucideIcon
-  permission?: string
+  permission?: PermissionCode
 }
 
 export interface NavGroup {

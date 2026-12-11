@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { apiFetch, getKey } from '@/lib/api'
+import type { PermissionCode } from '@/lib/contracts.gen'
 import { setMoneyDecimalPlaces } from '@/lib/money'
 import { qk } from '@/lib/query-keys'
 import { useMoneyDecimalPlaces } from './use-money-decimals'
@@ -49,10 +50,11 @@ export function useMe() {
 /// **显示**，真正的拦截仍在后端——隐藏入口是体验，不是安全边界。
 ///
 /// 数据未回来时返回 false（宁可少显示一瞬，也不要闪出一个马上消失的入口）。
-export function usePermission(): (permission: string) => boolean {
+/// 收生成好的 `PermissionCode`：权限点写错在编译期就报出来，而不是让入口对自定义角色静默消失。
+export function usePermission(): (permission: PermissionCode) => boolean {
   const me = useMe()
   const perms = me.data?.permissions
-  return (permission: string) => {
+  return (permission: PermissionCode) => {
     if (perms === undefined) return false
     return perms.includes('*') || perms.includes(permission)
   }
