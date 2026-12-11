@@ -1,17 +1,18 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { getRouteApi, useNavigate } from '@tanstack/react-router'
 import { BarChart3, GitFork, TrendingUp } from 'lucide-react'
+import { Suspense, lazy } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { AnalyticsView, FlowMetric } from '@/features/analytics/route-state'
 import { ANALYTICS_VIEWS } from '@/features/analytics/route-state'
 import type { TrendMetric } from '@/features/analytics/trend-data'
 import { PageHeader } from '@/components/ui/page'
+import { LoadingState } from '@/components/ui/state'
 import { dayCount } from '@/components/ui/calendar'
 import { Tabs } from '@/components/ui/tabs'
 import { Tooltip } from '@/components/ui/tooltip'
 import { BreakdownView } from '@/features/analytics/BreakdownView'
 import { FilterBar } from '@/features/analytics/FilterBar'
-import { FlowView } from '@/features/analytics/FlowView'
 import { KpiStrip } from '@/features/analytics/KpiStrip'
 import { TrendView } from '@/features/analytics/TrendView'
 import { cleanSearch } from '@/features/analytics/search'
@@ -24,6 +25,8 @@ import { apiFetch } from '@/lib/api'
 import { qk } from '@/lib/query-keys'
 
 const routeApi = getRouteApi('/admin/stats')
+// 桑基图要整套 recharts：只在切到「流向」时才拉，趋势 / 拆分首屏不带图表库
+const FlowView = lazy(() => import('@/features/analytics/FlowView').then((m) => ({ default: m.FlowView })))
 const VIEW_ICON = {
   trend: TrendingUp,
   breakdown: BarChart3,
@@ -180,7 +183,11 @@ export function AnalyticsPage() {
           />
         )}
         {view === 'breakdown' && <BreakdownView tabs={workspaceTabs} search={search} />}
-        {view === 'flow' && <FlowView tabs={workspaceTabs} search={search} />}
+        {view === 'flow' && (
+          <Suspense fallback={<LoadingState />}>
+            <FlowView tabs={workspaceTabs} search={search} />
+          </Suspense>
+        )}
       </div>
     </div>
   )
