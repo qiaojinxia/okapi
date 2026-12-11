@@ -4029,6 +4029,33 @@ Wave 2–3 的缓存进来之后，测试还按「直接改库马上可见」写
 第一遍修完后 2540 过 / 3 败，拿掉启动预热后 2544 过 / 0 败（9 条手动用例按原因忽略，含文档测试）。mimic-client 与 main 上 `cargo clippy --workspace --all-targets -D warnings`（1.99）零告警、fmt / 守卫全过。
 仍红：`deny` 的 RUSTSEC-2026-0620（curve25519-dalek 4.x 经 async-nats → nkeys 进来，只影响 nightly 才编进的 AVX-512 后端），是否放行待定。
 
+### 11.82 对照 new-api 吸收的三处：错路径、工具 schema 顶层组合、没配渠道的模型（2026-12-11）
+
+对照 new-api rc.52 与 12-10 的主分支逐项核过代码后挑的三处，都影响「调不调得通、客户端知不知道错在哪」。
+
+- **网关未知路径回带协议外壳的 404**（`okapi_gateway::unknown_route`，挂在路由表 `fallback`）：以前是 axum 缺省的空响应体，
+  Claude Code 只能报一句笼统的 404。当天线上就有新用户把 `ANTHROPIC_BASE_URL` 设成 `…/v1`，请求成了 `/v1/v1/messages`。
+  现在 `/v1/v1/…`、`/v1/v1beta/…` 回 `not_found`，param `duplicate_v1_in_base_url`，按去掉多余 `/v1` 后的接口给 Anthropic /
+  Gemini / OpenAI 错误壳（Anthropic 壳的 message 是 `not_found duplicate_v1_in_base_url`）；其余未知路径 param 回显请求路径
+  （不含查询串，最多 200 字符）。兜底不经 `route_layer`，指标不按任意路径打标签。
+- **转 Claude 时展平工具参数顶层的 `oneOf` / `anyOf` / `allOf`**（`convert::claude_schema`）：Claude 对这种 `input_schema` 整条 400，
+  Codex / MCP 的「几种参数形状选一」正是这么写的，Codex 走 Claude 渠道时带这种工具的请求一条都过不去。合并规则：顶层与各分支的
+  `properties` 合在一起，同名不同 schema 的写成该属性上的 `anyOf`；`required` = 顶层的 + 分支要求的（`oneOf` / `anyOf` 取交集、`allOf`
+  取并集）；分支是指向本 schema `$defs` / `definitions` 的 `$ref` 时按定义算；其余顶层字段保留，`type` 置 `object`。顶层缺 `type`
+  的补 `object`，`parameters: null` 当无参。丢掉的只有分支间「恰好一个 / 至少一个」的约束，诊断 `dropped_fields` 记 `tool_schema_union`。
+- **模型在池链里没有任何渠道 → 404 `model_not_found`（param `no_channel`）**：以前与「有渠道但此刻都用不了」一样回 503
+  `no_available_channel`，SDK 把 503 当临时故障反复重试，可这个分组从来没有渠道接它。只在 chat 的失败路径（四个入口共用的
+  `forward` 收尾）查一次库：`channels::model_configured_in_pools` 看池链里有没有未删除的渠道登记过该模型或它的降级模型——不论渠道启停、
+  池成员开关、key 状态。登记过的（停用、冷却、被护栏挡下）仍是 503；查库失败保持 503。count_tokens、Responses WebSocket、媒体端点不变。
+
+**验收**：gateway 单测 `unknown_route::tests` 两条、集成 `gateway_unknown_route`（Claude Code 形状的 `/v1/v1/messages`、普通未知路径、
+已有路由不受影响）；providers `claude_schema::tests` 七条、`field_loss` 一条、`convert_anthropic::request_flattens_top_level_unions_in_tool_parameters`；
+gateway `a_model_no_channel_serves_is_not_found_but_a_disabled_one_is_unavailable`（无渠道 404 且不带 `Retry-After`、渠道停用 503、
+降级模型有停用渠道 503、Messages 入口同规则）。两条旧用例按新语义改断言：`fallback_is_single_hop`（A、B 都没渠道，503 → 404）、
+`deleted_channel_stops_serving_immediately`（唯一渠道删掉后 → 404 `no_channel`）、`key_allowlist_gates_fallback_targets`（A 无渠道、
+B 不在 key 白名单 → 404）、`console_visibility::group_visibility_matrix_and_group_pricing`（别的池里的渠道、孤儿渠道对这个分组都等于没配 → 404）、
+`route_error_envelope`（HTTP/1 CONNECT 是 authority-form、没有路径，现在落到兜底拿 `not_found` 外壳，不带 param，不再是空体 404）。
+
 ## 12. 容量阶梯与故障模式（架构 Review 结论）
 
 ### 12.1 容量三档位（前两档只改部署不改代码）
