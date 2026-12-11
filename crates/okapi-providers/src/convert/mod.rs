@@ -13,6 +13,7 @@ pub mod responses_to_chat;
 pub mod thinking;
 pub mod tool_loss;
 
+pub(crate) mod claude_schema;
 mod gemini_schema;
 mod gemini_usage;
 

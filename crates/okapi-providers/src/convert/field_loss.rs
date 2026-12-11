@@ -64,7 +64,12 @@ pub fn dropped_fields(from: ApiFormat, to: ApiFormat, source: &Value) -> Vec<&'s
         dropped.push("response_format");
     }
 
-    // 8. Anthropic 专有扩展字段：context_management / output_config
+    // 8. 工具参数顶层的 oneOf / anyOf / allOf：Claude 不收，转换时合并成一个对象，分支间「选其一」的约束没了
+    if to == ApiFormat::Messages && has_top_level_tool_union(obj) {
+        dropped.push("tool_schema_union");
+    }
+
+    // 9. Anthropic 专有扩展字段：context_management / output_config
     if from == ApiFormat::Messages {
         if obj.get("context_management").is_some_and(|v| !v.is_null()) {
             dropped.push("context_management");
@@ -81,6 +86,20 @@ pub fn dropped_fields(from: ApiFormat, to: ApiFormat, source: &Value) -> Vec<&'s
     }
 
     dropped
+}
+
+/// Chat（`tools[].function.parameters`）与 Responses（`tools[].parameters`）两种工具形状都看。
+fn has_top_level_tool_union(obj: &serde_json::Map<String, Value>) -> bool {
+    obj.get("tools")
+        .and_then(Value::as_array)
+        .is_some_and(|tools| {
+            tools.iter().any(|t| {
+                t.get("function")
+                    .and_then(|f| f.get("parameters"))
+                    .or_else(|| t.get("parameters"))
+                    .is_some_and(super::claude_schema::has_top_level_union)
+            })
+        })
 }
 
 fn has_non_empty_str(value: Option<&Value>) -> bool {
@@ -302,6 +321,31 @@ mod tests {
                 "context_management",
                 "output_config.format",
             ]
+        );
+    }
+
+    #[test]
+    fn a_top_level_tool_union_is_reported_only_when_heading_for_claude() {
+        let union = json!({"oneOf": [{"properties": {"a": {"type": "string"}}}]});
+        let chat = json!({"tools": [{"type": "function", "function": {"name": "f", "parameters": union}}]});
+        let responses = json!({"tools": [{"type": "function", "name": "f", "parameters": union}]});
+        assert_eq!(
+            dropped_fields(ApiFormat::ChatCompletions, ApiFormat::Messages, &chat),
+            vec!["tool_schema_union"]
+        );
+        assert_eq!(
+            dropped_fields(ApiFormat::Responses, ApiFormat::Messages, &responses),
+            vec!["tool_schema_union"]
+        );
+        assert_eq!(
+            dropped_fields(ApiFormat::Responses, ApiFormat::ChatCompletions, &responses),
+            Vec::<&str>::new()
+        );
+        let nested = json!({"tools": [{"type": "function", "function": {"name": "f",
+            "parameters": {"type": "object", "properties": {"x": union}}}}]});
+        assert_eq!(
+            dropped_fields(ApiFormat::ChatCompletions, ApiFormat::Messages, &nested),
+            Vec::<&str>::new()
         );
     }
 

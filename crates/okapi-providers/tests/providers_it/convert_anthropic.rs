@@ -80,6 +80,40 @@ fn request_clamps_temperature_to_anthropic_range() {
     assert_eq!(out["temperature"], Value::Null);
 }
 
+/// Claude 不收顶层 oneOf / anyOf / allOf 的 `input_schema`（整条 400）：Codex / MCP 工具常这样写，
+/// 转过去时要合并成一个对象，其余工具原样。
+#[test]
+fn request_flattens_top_level_unions_in_tool_parameters() {
+    let out = convert_req(&json!({
+        "model": "m",
+        "max_tokens": 64,
+        "tools": [
+            {"type": "function", "function": {"name": "lookup", "parameters": {
+                "type": "object",
+                "anyOf": [
+                    {"properties": {"id": {"type": "string"}}, "required": ["id"]},
+                    {"properties": {"name": {"type": "string"}}, "required": ["name"]}
+                ]
+            }}},
+            {"type": "function", "function": {"name": "noop", "parameters": null}},
+            {"type": "function", "function": {"name": "plain", "parameters":
+                {"type": "object", "properties": {"q": {"type": "string"}}, "required": ["q"]}}}
+        ],
+        "messages": [{"role": "user", "content": "hi"}]
+    }));
+    let lookup = &out["tools"][0]["input_schema"];
+    assert!(lookup.get("anyOf").is_none(), "{lookup}");
+    assert_eq!(lookup["type"], "object");
+    assert_eq!(lookup["properties"]["id"], json!({"type": "string"}));
+    assert_eq!(lookup["properties"]["name"], json!({"type": "string"}));
+    assert!(lookup.get("required").is_none(), "{lookup}");
+    assert_eq!(out["tools"][1]["input_schema"], json!({"type": "object"}));
+    assert_eq!(
+        out["tools"][2]["input_schema"],
+        json!({"type": "object", "properties": {"q": {"type": "string"}}, "required": ["q"]})
+    );
+}
+
 #[test]
 fn request_maps_tools_and_tool_results() {
     let out = convert_req(&json!({

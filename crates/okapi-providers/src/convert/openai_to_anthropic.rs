@@ -358,7 +358,7 @@ fn convert_tools(
             let mut tool = json!({
                 "name": f.get("name").and_then(Value::as_str)?,
                 "description": f.get("description").and_then(Value::as_str).unwrap_or(""),
-                "input_schema": f.get("parameters").cloned().unwrap_or_else(|| json!({"type":"object"})),
+                "input_schema": super::claude_schema::input_schema(f.get("parameters")),
             });
             let cc = cache_control_of(t).or_else(|| cache_control_of(f));
             if attach_cache_control(&mut tool, cc) {
