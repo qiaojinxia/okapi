@@ -8,10 +8,7 @@ use axum::{
 use futures::StreamExt;
 use okapi_api::codes;
 use okapi_domain::TokenUsage;
-use okapi_providers::{
-    UpstreamError,
-    image_stream::{ImageEvent, ImageResponse},
-};
+use okapi_providers::image_stream::{ImageEvent, ImageResponse};
 use serde::Deserialize;
 use std::{
     convert::Infallible,
@@ -152,27 +149,25 @@ async fn open(
                 super::super::key_health::success(&ctx.state, &candidate).await;
                 return Ok((response, candidate, failovers, mode));
             }
-            // 准入被拒（渠道忙 / 满载 / 额度挡下）：请求还没发给上游，换下一个渠道是安全的——
-            // 非流式图片路径与 chat 主链对同一情形都是这样；此前这里直接回 502 放弃，池里其余健康渠道白白闲着
-            Err(error) if error.error_code() == codes::NO_AVAILABLE_CHANNEL => {
-                last = Some(super::super::account_control::attempt_error(&error));
+            // 准入被拒（渠道忙 / 满载 / 额度挡下）或上游明确拒收时请求没被受理，换下一个渠道是安全的；
+            // 其余失败上游可能已开始出图，与非流式路径同口径到此为止
+            Err(error) => {
+                let disposition = super::super::account_control::SubmitFailure::of(&error);
+                if disposition.key_fault() {
+                    super::super::key_health::failure(
+                        &ctx.state,
+                        &candidate,
+                        error.error_code(),
+                        super::super::upstream_failure::failure_kind_of(&error),
+                    )
+                    .await;
+                }
+                let error = super::super::account_control::attempt_error(&error);
+                if !disposition.try_next() {
+                    return Err(error);
+                }
+                last = Some(error);
             }
-            Err(
-                error @ UpstreamError::Status {
-                    status: 401 | 402 | 403 | 429,
-                    ..
-                },
-            ) => {
-                super::super::key_health::failure(
-                    &ctx.state,
-                    &candidate,
-                    error.error_code(),
-                    super::super::upstream_failure::failure_kind_of(&error),
-                )
-                .await;
-                last = Some(super::super::account_control::attempt_error(&error));
-            }
-            Err(error) => return Err(super::super::account_control::attempt_error(&error)),
         }
     }
     // 状态码与非流式路径同口径：全部候选都是准入被拒（或都被 key 闸挡下）回 503 `no_available_channel`，其余 502

@@ -195,6 +195,19 @@ async fn spawn_mock() -> SocketAddr {
         .route("/ok/v1/videos/video_mock123", get(mock_poll))
         .route("/ok/v1/videos/video_mock123/content", get(mock_content))
         .route("/fail/v1/videos", post(mock_fail))
+        .route(
+            "/boom/v1/videos",
+            post(|| async { axum::http::StatusCode::INTERNAL_SERVER_ERROR }),
+        )
+        .route(
+            "/busy/v1/videos",
+            post(|| async {
+                (
+                    axum::http::StatusCode::TOO_MANY_REQUESTS,
+                    axum::Json(json!({"error": {"message": "slow down"}})),
+                )
+            }),
+        )
         .route("/laterfail/v1/videos", post(mock_create))
         .route("/stuck/v1/videos", post(mock_create))
         .route(
@@ -227,6 +240,11 @@ struct TestEnv {
 
 /// per_call 定价 0.01 USD/秒（micro=10000）。base_path: "/ok/v1" 或 "/fail/v1"。
 async fn setup(balance: Money, base_path: &str) -> TestEnv {
+    setup_with_preferred(balance, base_path, None).await
+}
+
+/// `preferred`：再建一个优先级更高（先被选中）的渠道，指向这个路径。
+async fn setup_with_preferred(balance: Money, base_path: &str, preferred: Option<&str>) -> TestEnv {
     okapi_store::test_support::assert_isolated();
     let database_url = std::env::var("DATABASE_URL").expect("需要 DATABASE_URL（.env）");
     let redis_url = std::env::var("OKAPI_REDIS_URL").expect("需要 OKAPI_REDIS_URL（.env）");
@@ -266,6 +284,30 @@ async fn setup(balance: Money, base_path: &str) -> TestEnv {
     )
     .await
     .unwrap();
+    if let Some(path) = preferred {
+        okapi_store::provision::create_channel_configured(
+            &pg,
+            okapi_store::provision::ChannelCreate {
+                name: &format!("vid-first-{suffix}"),
+                provider: "openai",
+                api_base: &format!("http://{mock}{path}"),
+                credential: "mock-credential",
+                models: &[model.as_str()],
+                trust_upstream_usage: false,
+                owner_id: None,
+                settings: None,
+                priority: 10,
+                max_concurrency: None,
+                cost_milli: None,
+                pools: None,
+                egress: None,
+                egress_preassigned: None,
+            },
+            None,
+        )
+        .await
+        .unwrap();
+    }
 
     published_pricing::publish(&pg, user_id).await;
     let state = gateway::build_state(&database_url, &redis_url, "test-node", None, None)
@@ -447,6 +489,43 @@ async fn videos_upstream_failure_refunds() {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     panic!("上游失败后余额应全额退回");
+}
+
+/// 视频提交非幂等：上游 5xx 时可能已经开始生成，不换渠道重发（否则重复出片、重复计费）；
+/// 上游明确拒收（429）时一定没受理，换下一个渠道。
+#[tokio::test]
+async fn video_submit_fails_over_only_when_the_upstream_refused_it() {
+    let initial = Money::from_micros(10_000_000);
+    let http = reqwest::Client::new();
+
+    let env = setup_with_preferred(initial, "/ok/v1", Some("/boom/v1")).await;
+    let resp = http
+        .post(format!("http://{}/v1/videos", env.gateway))
+        .bearer_auth(&env.token)
+        .json(&json!({"model": env.model, "prompt": "x", "seconds": "4"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 502, "5xx 不该换到健康渠道重发");
+    for _ in 0..50 {
+        if env.ledger.balance(env.user_id).await.unwrap() == initial {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(env.ledger.balance(env.user_id).await.unwrap(), initial);
+
+    let env = setup_with_preferred(initial, "/ok/v1", Some("/busy/v1")).await;
+    let resp = http
+        .post(format!("http://{}/v1/videos", env.gateway))
+        .bearer_auth(&env.token)
+        .json(&json!({"model": env.model, "prompt": "x", "seconds": "4"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200, "429 是明确拒收，应换到下一个渠道");
+    let body: Value = resp.json().await.unwrap();
+    assert!(body["id"].is_string(), "{body}");
 }
 
 #[tokio::test]

@@ -50,6 +50,55 @@ fn reason(error: &UpstreamError) -> String {
     }
 }
 
+/// 非幂等提交（图片生成 / 视频生成）失败后的去向。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SubmitFailure {
+    /// 准入被拒：请求还没发给上游，换下一个渠道，不记 key 故障。
+    NotSent,
+    /// 上游明确拒收（401 / 402 / 403 / 429）：一定没开始生成，记 key 故障后换下一个渠道。
+    Refused,
+    /// 其余（5xx / 超时 / 断连……）：上游可能已经开始生成，换渠道重发会重复出图出片、重复计费，
+    /// 到此为止；`key_fault` 时照常记 key 故障，连续失败的 key 冷却后后面的请求自然去别的渠道。
+    Uncertain { key_fault: bool },
+}
+
+impl SubmitFailure {
+    #[must_use]
+    pub fn of(error: &UpstreamError) -> Self {
+        if error.error_code() == okapi_api::codes::NO_AVAILABLE_CHANNEL {
+            return Self::NotSent;
+        }
+        if matches!(
+            error,
+            UpstreamError::Status {
+                status: 401 | 402 | 403 | 429,
+                ..
+            }
+        ) {
+            return Self::Refused;
+        }
+        Self::Uncertain {
+            key_fault: error.retriable_before_first_token(),
+        }
+    }
+
+    /// 能否换下一个渠道。
+    #[must_use]
+    pub fn try_next(self) -> bool {
+        matches!(self, Self::NotSent | Self::Refused)
+    }
+
+    /// 要不要给这把 key 记一次故障。
+    #[must_use]
+    pub fn key_fault(self) -> bool {
+        match self {
+            Self::NotSent => false,
+            Self::Refused => true,
+            Self::Uncertain { key_fault } => key_fault,
+        }
+    }
+}
+
 pub fn attempt_error(error: &UpstreamError) -> okapi_kernel::error::AppError {
     okapi_kernel::error::AppError::new(
         if error.error_code() == okapi_api::codes::NO_AVAILABLE_CHANNEL {

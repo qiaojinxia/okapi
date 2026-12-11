@@ -266,20 +266,24 @@ async fn dispatch_video_create(
                 )
                 .await;
             }
-            Err(err) if err.retriable_before_first_token() => {
-                super::key_health::failure(
-                    state,
-                    &cand,
-                    err.error_code(),
-                    super::upstream_failure::failure_kind_of(&err),
-                )
-                .await;
-                failover = failover.saturating_add(1);
-                last_err = Some(super::account_control::attempt_error(&err));
-            }
             Err(err) => {
+                // 视频提交非幂等，与图片同口径：只有确定上游没受理（准入被拒 / 明确拒收）才换渠道；
+                // 5xx / 超时 / 断连时上游可能已开始生成，换渠道重发会重复出片、重复计费
+                let disposition = super::account_control::SubmitFailure::of(&err);
+                if disposition.key_fault() {
+                    super::key_health::failure(
+                        state,
+                        &cand,
+                        err.error_code(),
+                        super::upstream_failure::failure_kind_of(&err),
+                    )
+                    .await;
+                }
                 last_err = Some(super::account_control::attempt_error(&err));
-                break;
+                if !disposition.try_next() {
+                    break;
+                }
+                failover = failover.saturating_add(1);
             }
         }
     }

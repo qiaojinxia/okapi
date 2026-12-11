@@ -14,7 +14,6 @@ use okapi_kernel::error::AppError;
 use okapi_kernel::error::with_request_id;
 use okapi_ledger::SettlementInput;
 use okapi_pricing::{CalcContext, PriceBook, Quote, calculate};
-use okapi_providers::UpstreamError;
 use okapi_providers::registry::MediaSurface;
 use std::sync::Arc;
 use std::time::Instant;
@@ -371,34 +370,11 @@ async fn handle(
                     .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
                 return Ok(out);
             }
-            Err(err) if err.error_code() == codes::NO_AVAILABLE_CHANNEL => {
-                // Admission denied before send; safe to try the next channel.
-                failover = failover.saturating_add(1);
-                last_err = Some(super::account_control::attempt_error(&err));
-            }
-            Err(err)
-                if matches!(
-                    err,
-                    UpstreamError::Status {
-                        status: 401 | 402 | 403 | 429,
-                        ..
-                    }
-                ) =>
-            {
-                super::key_health::failure(
-                    state,
-                    &cand,
-                    err.error_code(),
-                    super::upstream_failure::failure_kind_of(&err),
-                )
-                .await;
-                failover = failover.saturating_add(1);
-                last_err = Some(super::account_control::attempt_error(&err));
-            }
             Err(err) => {
-                // 5xx / 超时 / 连接失败不换渠道（图片请求非幂等，重发可能让上游重复出图），
-                // 但 key 健康照常登记：连续失败后冷却，后面的请求才会去别的渠道
-                if err.retriable_before_first_token() {
+                // 图片请求非幂等：只有确定上游没受理（准入被拒 / 明确拒收）才换渠道，
+                // 5xx / 超时 / 断连重发可能让上游重复出图，到此为止
+                let disposition = super::account_control::SubmitFailure::of(&err);
+                if disposition.key_fault() {
                     super::key_health::failure(
                         state,
                         &cand,
@@ -408,7 +384,10 @@ async fn handle(
                     .await;
                 }
                 last_err = Some(super::account_control::attempt_error(&err));
-                break;
+                if !disposition.try_next() {
+                    break;
+                }
+                failover = failover.saturating_add(1);
             }
         }
     }
