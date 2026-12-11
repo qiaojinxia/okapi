@@ -9,7 +9,7 @@ use super::{
     scheduler::{CandidateSet, Strategy},
     state::AppState,
 };
-use crate::channel_permit::{CHANNEL_CONTROL_PREFIX, blocked};
+use crate::channel_permit::blocked;
 use okapi_providers::UpstreamError;
 use okapi_store::{ChannelCandidate, channel_usage::LocalUsage};
 use policy::{ForecastMode, LocalPeriod, Policy};
@@ -39,13 +39,10 @@ pub async fn policy(state: &AppState, channel: i64) -> Result<Arc<Policy>, Upstr
 /// 诊断里最多记这么多条被排除的 key。
 const MAX_EXCLUDED: usize = 24;
 
-/// `blocked()` 的原因（去掉 `channel_control:` 前缀）。
+/// `blocked()` 的原因。
 fn reason(error: &UpstreamError) -> String {
     match error {
-        UpstreamError::Build(text) => text
-            .strip_prefix(CHANNEL_CONTROL_PREFIX)
-            .unwrap_or(text)
-            .to_owned(),
+        UpstreamError::Blocked(reason) => reason.clone(),
         other => other.error_code().to_owned(),
     }
 }

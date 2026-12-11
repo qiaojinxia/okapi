@@ -579,10 +579,17 @@ pub(super) fn classify_fatal(
             failover,
             Some(channel),
         )),
+        UpstreamError::Blocked(_) => AttemptError::Fatal(ForwardFailure::app(
+            AppError::new(StatusCode::SERVICE_UNAVAILABLE, codes::NO_AVAILABLE_CHANNEL),
+            failover,
+            Some(channel),
+        )),
         UpstreamError::Connect(_)
         | UpstreamError::Unreachable { .. }
         | UpstreamError::Timeout
-        | UpstreamError::Stream(_) => AttemptError::Fatal(ForwardFailure::app(
+        | UpstreamError::Stream(_)
+        | UpstreamError::Channel(_)
+        | UpstreamError::Response(_) => AttemptError::Fatal(ForwardFailure::app(
             AppError::new(StatusCode::BAD_GATEWAY, codes::UPSTREAM_ERROR),
             failover,
             Some(channel),

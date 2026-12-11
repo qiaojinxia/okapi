@@ -412,11 +412,13 @@ pub fn render_upstream_url(
 ) -> Result<String, UpstreamError> {
     let base = base.trim().trim_end_matches('/');
     if base.is_empty() {
-        return Err(UpstreamError::Build("api_base_missing".into()));
+        return Err(UpstreamError::Channel("api_base_missing".into()));
     }
     let template = endpoint_label(route, stream);
     if !safe_upstream_path(&template) {
-        return Err(UpstreamError::Build("advanced_routes_upstream_path".into()));
+        return Err(UpstreamError::Channel(
+            "advanced_routes_upstream_path".into(),
+        ));
     }
     let encoded_model = crate::gemini::path_segment(upstream_model);
     let rendered_path = template.replace("{model}", &encoded_model);

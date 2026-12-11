@@ -24,7 +24,7 @@ pub(crate) async fn response_bytes(
     limit: Option<usize>,
 ) -> Result<Bytes, UpstreamError> {
     let limit = limit.unwrap_or(crate::limits::MAX_BODY);
-    let oversized = || UpstreamError::Build("upstream_response_too_large".into());
+    let oversized = || UpstreamError::Response("upstream_response_too_large".into());
     if response
         .content_length()
         .is_some_and(|length| length > limit as u64)

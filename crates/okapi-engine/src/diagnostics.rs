@@ -416,7 +416,11 @@ fn error_details(error: &UpstreamError, secrets: &[String]) -> (&'static str, St
         }
         UpstreamError::Stream(reason) => ("stream", reason.clone()),
         UpstreamError::Session { reason, .. } => ("stream", (*reason).into()),
-        UpstreamError::Build(reason) => ("request", reason.clone()),
+        UpstreamError::Build(reason) | UpstreamError::Channel(reason) => {
+            ("request", reason.clone())
+        }
+        UpstreamError::Blocked(reason) => ("routing", reason.clone()),
+        UpstreamError::Response(reason) => ("upstream", reason.clone()),
     };
     (phase, sanitize(&message, secrets))
 }

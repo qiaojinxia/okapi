@@ -783,7 +783,7 @@ fn apply_first_response_step(
     upstream_model: &str,
     thinking_to_content: bool,
 ) -> Result<ChatResponse, UpstreamError> {
-    let mismatch = || UpstreamError::Build("adapter_response_mismatch".into());
+    let mismatch = || UpstreamError::Response("adapter_response_mismatch".into());
     match (step, raw) {
         (
             ResponseStepKind::PassthroughChat

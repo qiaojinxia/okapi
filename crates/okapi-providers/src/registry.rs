@@ -635,7 +635,7 @@ mod tests {
                 'a,
                 Result<crate::account::quota::Snapshot, crate::UpstreamError>,
             > {
-                Box::pin(async { Err(crate::UpstreamError::Build("quota_unknown".into())) })
+                Box::pin(async { Err(crate::UpstreamError::Channel("quota_unknown".into())) })
             }
         }
         let ordinary = lookup("openai").unwrap();

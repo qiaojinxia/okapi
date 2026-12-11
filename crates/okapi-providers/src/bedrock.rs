@@ -141,16 +141,17 @@ impl BedrockUpstream {
         outbound: &crate::http::Outbound,
     ) -> Result<Vec<String>, UpstreamError> {
         let runtime =
-            reqwest::Url::parse(api_base).map_err(|e| UpstreamError::Build(e.to_string()))?;
+            reqwest::Url::parse(api_base).map_err(|e| UpstreamError::Channel(e.to_string()))?;
         let region = region
             .map(str::to_owned)
             .or_else(|| region_from_host(runtime.host_str().unwrap_or_default()).map(str::to_owned))
-            .ok_or_else(|| UpstreamError::Build("bedrock_region_missing".to_owned()))?;
+            .ok_or_else(|| UpstreamError::Channel("bedrock_region_missing".to_owned()))?;
         // 控制面主机固定形态；VPC 端点用户也走公网控制面（列模型不是热路径）
         let url = format!("https://bedrock.{region}.amazonaws.com/foundation-models");
         let creds = AwsCredentials::parse(credential)
-            .ok_or_else(|| UpstreamError::Build("bedrock_sigv4_required".to_owned()))?;
-        let parsed = reqwest::Url::parse(&url).map_err(|e| UpstreamError::Build(e.to_string()))?;
+            .ok_or_else(|| UpstreamError::Channel("bedrock_sigv4_required".to_owned()))?;
+        let parsed =
+            reqwest::Url::parse(&url).map_err(|e| UpstreamError::Channel(e.to_string()))?;
         let hash = aws_sigv4::payload_hash(b"");
         let signed = aws_sigv4::sign(
             &creds,
@@ -240,7 +241,7 @@ impl BedrockUpstream {
         stream: bool,
         outbound: &crate::http::Outbound,
     ) -> Result<reqwest::Response, UpstreamError> {
-        let parsed = reqwest::Url::parse(url).map_err(|e| UpstreamError::Build(e.to_string()))?;
+        let parsed = reqwest::Url::parse(url).map_err(|e| UpstreamError::Channel(e.to_string()))?;
         let accept = if stream {
             "application/vnd.amazon.eventstream"
         } else {
@@ -257,7 +258,7 @@ impl BedrockUpstream {
                 .or_else(|| {
                     region_from_host(parsed.host_str().unwrap_or_default()).map(str::to_owned)
                 })
-                .ok_or_else(|| UpstreamError::Build("bedrock_region_missing".to_owned()))?;
+                .ok_or_else(|| UpstreamError::Channel("bedrock_region_missing".to_owned()))?;
             let hash = aws_sigv4::payload_hash(&payload);
             let signed = aws_sigv4::sign(
                 &creds,

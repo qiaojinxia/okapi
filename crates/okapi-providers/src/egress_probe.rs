@@ -73,7 +73,9 @@ pub async fn probe(
 
 fn build_detail(error: &UpstreamError) -> String {
     match error {
-        UpstreamError::Build(reason) | UpstreamError::Connect(reason) => reason.clone(),
+        UpstreamError::Build(reason)
+        | UpstreamError::Channel(reason)
+        | UpstreamError::Connect(reason) => reason.clone(),
         other => other.error_code().to_owned(),
     }
 }

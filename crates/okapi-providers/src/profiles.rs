@@ -218,7 +218,7 @@ pub fn admission_hints(extensions: &Value) -> AdmissionHints {
 pub fn validate_extensions(provider: &str, extensions: &Value) -> Result<(), UpstreamError> {
     let parsed = self::extensions(extensions)?;
     let adapter = crate::registry::lookup(provider)
-        .ok_or_else(|| UpstreamError::Build("adapter_unregistered".into()))?;
+        .ok_or_else(|| UpstreamError::Channel("adapter_unregistered".into()))?;
     let supports = |kind| adapter.extensions.contains(&kind);
     if matches!(
         parsed.client_profile,

@@ -56,7 +56,7 @@ fn azure_target<'a>(
         .api_base
         .as_deref()
         .filter(|s| !s.trim().is_empty())
-        .ok_or_else(|| UpstreamError::Build("azure_api_base_missing".to_owned()))?;
+        .ok_or_else(|| UpstreamError::Channel("azure_api_base_missing".to_owned()))?;
     let api_version = cand
         .api_version
         .as_deref()
@@ -141,7 +141,7 @@ impl AppState {
             .await?
         {
             okapi_providers::inference::Response::OpenAi(response) => Ok(response),
-            _ => Err(UpstreamError::Build("adapter_response_mismatch".into())),
+            _ => Err(UpstreamError::Response("adapter_response_mismatch".into())),
         }
     }
 

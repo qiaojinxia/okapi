@@ -85,7 +85,7 @@ impl AppState {
         };
         let route =
             okapi_providers::advanced_routes::route_at(&call.cand.advanced_routes, route_idx)
-                .ok_or_else(|| UpstreamError::Build("advanced_route_missing".into()))?;
+                .ok_or_else(|| UpstreamError::Channel("advanced_route_missing".into()))?;
         let InferCall {
             cand,
             endpoint,
@@ -122,7 +122,7 @@ impl AppState {
     ) -> Result<okapi_providers::ChatResponse, UpstreamError> {
         match self.infer_via(Surface::Responses { compact }, call).await? {
             Response::OpenAi(response) => Ok(response),
-            _ => Err(UpstreamError::Build("adapter_response_mismatch".into())),
+            _ => Err(UpstreamError::Response("adapter_response_mismatch".into())),
         }
     }
 
@@ -132,7 +132,7 @@ impl AppState {
     ) -> Result<okapi_providers::anthropic::MessagesResponse, UpstreamError> {
         match self.infer_via(Surface::Messages, call).await? {
             Response::Messages(response) => Ok(response),
-            _ => Err(UpstreamError::Build("adapter_response_mismatch".into())),
+            _ => Err(UpstreamError::Response("adapter_response_mismatch".into())),
         }
     }
 
@@ -164,7 +164,7 @@ impl AppState {
     ) -> Result<okapi_providers::gemini::GeminiResponse, UpstreamError> {
         match self.infer_via(Surface::Generate, call).await? {
             Response::Gemini(response) => Ok(response),
-            _ => Err(UpstreamError::Build("adapter_response_mismatch".into())),
+            _ => Err(UpstreamError::Response("adapter_response_mismatch".into())),
         }
     }
 }

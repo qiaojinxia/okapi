@@ -18,7 +18,9 @@ pub async fn collect(
         while let Some(chunk) = stream.next().await {
             let chunk = chunk?;
             if chunk.len() > maximum.saturating_sub(bytes.len()) {
-                return Err(UpstreamError::Build("upstream_response_too_large".into()));
+                return Err(UpstreamError::Response(
+                    "upstream_response_too_large".into(),
+                ));
             }
             bytes.extend_from_slice(&chunk);
         }

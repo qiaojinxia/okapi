@@ -98,9 +98,9 @@ impl ServiceAccount {
         let claims = base64url(claims.to_string().as_bytes());
         let signing_input = format!("{header}.{claims}");
         let der = pem_to_der(&self.private_key_pem)
-            .ok_or_else(|| UpstreamError::Build("vertex_private_key_pem".to_owned()))?;
+            .ok_or_else(|| UpstreamError::Channel("vertex_private_key_pem".to_owned()))?;
         let key_pair = aws_lc_rs::signature::RsaKeyPair::from_pkcs8(&der)
-            .map_err(|_| UpstreamError::Build("vertex_private_key_pkcs8".to_owned()))?;
+            .map_err(|_| UpstreamError::Channel("vertex_private_key_pkcs8".to_owned()))?;
         let mut signature = vec![0u8; key_pair.public_modulus_len()];
         key_pair
             .sign(
@@ -109,7 +109,7 @@ impl ServiceAccount {
                 signing_input.as_bytes(),
                 &mut signature,
             )
-            .map_err(|_| UpstreamError::Build("vertex_jwt_sign".to_owned()))?;
+            .map_err(|_| UpstreamError::Channel("vertex_jwt_sign".to_owned()))?;
         Ok(format!("{signing_input}.{}", base64url(&signature)))
     }
 }
@@ -372,7 +372,10 @@ mod tests {
         assert_eq!(sa.token_uri, DEFAULT_TOKEN_URI);
         assert_eq!(pem_to_der(&sa.private_key_pem), Some(vec![0, 0, 0]));
         // 私钥不是合法 PKCS#8 → 构造错误而非 panic
-        assert!(matches!(sa.jwt_assertion(0), Err(UpstreamError::Build(_))));
+        assert!(matches!(
+            sa.jwt_assertion(0),
+            Err(UpstreamError::Channel(_))
+        ));
     }
 
     #[test]

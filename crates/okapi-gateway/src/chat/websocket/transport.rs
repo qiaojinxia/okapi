@@ -129,7 +129,7 @@ async fn credentials(
             okapi_providers::registry::lookup(&cand.provider)
                 .and_then(|adapter| adapter.default_base)
         })
-        .ok_or_else(|| UpstreamError::Build("upstream_api_base_missing".to_owned()))?;
+        .ok_or_else(|| UpstreamError::Channel("upstream_api_base_missing".to_owned()))?;
     Ok(Credentials {
         headers,
         outbound,

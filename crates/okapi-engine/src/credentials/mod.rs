@@ -54,12 +54,12 @@ pub fn stored_credential<'a>(
     plaintext: &'a str,
 ) -> Result<ResolvedCredential<'a>, UpstreamError> {
     let adapter = registry::lookup(provider)
-        .ok_or_else(|| UpstreamError::Build("adapter_unregistered".into()))?;
+        .ok_or_else(|| UpstreamError::Channel("adapter_unregistered".into()))?;
     match adapter.credential {
         CredentialKind::StaticKey => Ok(ResolvedCredential::Static(plaintext)),
         CredentialKind::OAuth(_) => OAuthCredential::parse(plaintext)
             .map(ResolvedCredential::OAuth)
-            .ok_or_else(|| UpstreamError::Build("oauth_credential_expected".into())),
+            .ok_or_else(|| UpstreamError::Channel("oauth_credential_expected".into())),
         CredentialKind::CloudIdentity => Ok(ResolvedCredential::CloudIdentity(plaintext)),
         CredentialKind::PassThrough => Ok(ResolvedCredential::PassThrough(plaintext)),
     }
@@ -72,7 +72,7 @@ pub async fn resolve<'a>(
     channel: &'a ChannelCandidate,
 ) -> Result<ResolvedCredential<'a>, UpstreamError> {
     let adapter = registry::lookup(&channel.provider)
-        .ok_or_else(|| UpstreamError::Build("adapter_unregistered".to_owned()))?;
+        .ok_or_else(|| UpstreamError::Channel("adapter_unregistered".to_owned()))?;
     match adapter.credential {
         CredentialKind::OAuth(_) => oauth::fresh_credential(state, channel)
             .await

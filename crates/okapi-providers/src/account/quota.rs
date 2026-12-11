@@ -122,7 +122,7 @@ pub(crate) fn url(
     path: &str,
 ) -> Result<reqwest::Url, UpstreamError> {
     let mut url = reqwest::Url::parse(context.api_base)
-        .map_err(|_| UpstreamError::Build("quota_api_base".into()))?;
+        .map_err(|_| UpstreamError::Channel("quota_api_base".into()))?;
     url.set_query(None);
     url.set_fragment(None);
     url.set_path(path);
@@ -165,7 +165,7 @@ pub(crate) async fn read(response: reqwest::Response) -> Result<Value, UpstreamE
         });
     }
     let body = crate::openai::response_bytes(response, Some(262_144)).await?;
-    serde_json::from_slice(&body).map_err(|_| UpstreamError::Build("quota_bad_response".into()))
+    serde_json::from_slice(&body).map_err(|_| UpstreamError::Response("quota_bad_response".into()))
 }
 
 #[cfg(test)]

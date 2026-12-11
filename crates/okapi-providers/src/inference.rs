@@ -117,13 +117,13 @@ impl Registry {
         let transport = self
             .transports
             .get(provider)
-            .ok_or_else(|| UpstreamError::Build("adapter_unregistered".into()))?;
+            .ok_or_else(|| UpstreamError::Channel("adapter_unregistered".into()))?;
         let caps = transport.capabilities();
         if !caps.supports(request.surface) {
-            return Err(UpstreamError::Build("unsupported_endpoint".into()));
+            return Err(UpstreamError::Channel("unsupported_endpoint".into()));
         }
         if caps.requires_api_base && request.base.trim().is_empty() {
-            return Err(UpstreamError::Build("api_base_missing".into()));
+            return Err(UpstreamError::Channel("api_base_missing".into()));
         }
         transport.infer(request).await
     }
@@ -258,7 +258,7 @@ mod tests {
                     )
                     .await;
                 assert!(
-                    matches!(err, Err(UpstreamError::Build(ref code)) if code == "unsupported_endpoint"),
+                    matches!(err, Err(UpstreamError::Channel(ref code)) if code == "unsupported_endpoint"),
                     "expected unsupported_endpoint for {} on {:?}",
                     descriptor.id,
                     surface
@@ -284,7 +284,7 @@ mod tests {
                     )
                     .await;
                 assert!(
-                    matches!(err, Err(UpstreamError::Build(ref code)) if code == "api_base_missing"),
+                    matches!(err, Err(UpstreamError::Channel(ref code)) if code == "api_base_missing"),
                     "expected api_base_missing for {} with blank base",
                     descriptor.id
                 );

@@ -129,6 +129,11 @@ async fn setup() -> TestEnv {
 
 /// `fallback`：再挂一个低一层优先级的 OpenAI 渠道（同一模型），anthropic 渠道总是先试。
 async fn setup_with_fallback(fallback: Option<SocketAddr>) -> TestEnv {
+    setup_with(fallback, false).await
+}
+
+/// `broken_first`：再挂一个优先级最高、配置缺项（Bedrock 没有区域）的渠道，它总是第一个被选中。
+async fn setup_with(fallback: Option<SocketAddr>, broken_first: bool) -> TestEnv {
     okapi_store::test_support::assert_isolated();
     let database_url = std::env::var("DATABASE_URL").expect("需要 DATABASE_URL（.env）");
     let redis_url = std::env::var("OKAPI_REDIS_URL").expect("需要 OKAPI_REDIS_URL（.env）");
@@ -192,6 +197,10 @@ async fn setup_with_fallback(fallback: Option<SocketAddr>) -> TestEnv {
         .unwrap();
     }
 
+    if broken_first {
+        create_channel_without_region(&pg, &suffix, mock, &model).await;
+    }
+
     published_pricing::publish(&pg, user_id).await;
     let state = gateway::build_state(&database_url, &redis_url, "test-node", None, None)
         .await
@@ -216,6 +225,33 @@ async fn setup_with_fallback(fallback: Option<SocketAddr>) -> TestEnv {
         user_id,
         model,
     }
+}
+
+/// 优先级最高、配置缺项（Bedrock 没有区域）的渠道：它总是第一个被选中。
+async fn create_channel_without_region(pg: &PgPool, suffix: &str, mock: SocketAddr, model: &str) {
+    okapi_store::provision::create_channel_configured(
+        pg,
+        okapi_store::provision::ChannelCreate {
+            name: &format!("bedrock-no-region-{suffix}"),
+            provider: "bedrock",
+            // 主机名里没有区域、设置里也没配：SigV4 签名前就失败
+            api_base: &format!("http://{mock}"),
+            credential: "AKIAIOSFODNN7EXAMPLE:fixture-secret",
+            models: &[model],
+            trust_upstream_usage: false,
+            owner_id: None,
+            settings: None,
+            priority: 20,
+            max_concurrency: None,
+            cost_milli: None,
+            pools: None,
+            egress: None,
+            egress_preassigned: None,
+        },
+        None,
+    )
+    .await
+    .unwrap();
 }
 
 async fn post_chat(env: &TestEnv, stream: bool) -> reqwest::Response {
@@ -389,6 +425,21 @@ async fn content_one_candidate_cannot_express_goes_to_the_next_candidate() {
     .await
     .unwrap();
     assert_eq!(failover, 0, "组不出请求体的候选没上线路，不算一次改投");
+}
+
+/// 渠道自己在本地就用不了（配置缺项）不是请求的错：不回 400，换下一个渠道照常作答。
+#[tokio::test]
+async fn a_misconfigured_channel_falls_through_to_the_next_one() {
+    let env = setup_with(None, true).await;
+    let response = post_chat(&env, false).await;
+    assert_eq!(response.status(), 200);
+    let body: Value = response.json().await.unwrap();
+    assert!(
+        body["choices"][0]["message"]["content"].is_string(),
+        "{body}"
+    );
+    let (status, ..) = wait_record(&env.pg, env.user_id).await;
+    assert_eq!(status, 20);
 }
 
 /// 协议转换表达不了的附件（这里是 Anthropic 不收的音频）：400 并回显是哪种 part，

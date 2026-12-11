@@ -110,7 +110,7 @@ impl<'a> From<&'a ChannelCandidate> for OAuthKey<'a> {
 
 /// 拿不到可用订阅凭证是这个账号的问题，不是请求的：统一成可换账号重试的错误。
 /// 401 / 429 / 5xx 保留原状态，驱动 key 状态机（失效、限流冷却、连续失败）；其余（token 端点
-/// 的 4xx、凭证被并发改写、读库失败……）按连接级失败处理——token 端点的错误体不能当成上游
+/// 的 4xx、凭证被并发改写、读库失败……）按渠道自身故障处理——token 端点的错误体不能当成上游
 /// 回答转给客户端，也不能记成客户端的 bad_request。
 #[must_use]
 pub fn unavailable(error: UpstreamError) -> UpstreamError {
@@ -121,11 +121,16 @@ pub fn unavailable(error: UpstreamError) -> UpstreamError {
         }
         | UpstreamError::Connect(_)
         | UpstreamError::Unreachable { .. }
-        | UpstreamError::Timeout => error,
+        | UpstreamError::Timeout
+        | UpstreamError::Channel(_)
+        | UpstreamError::Blocked(_) => error,
         UpstreamError::Status { .. }
         | UpstreamError::Stream(_)
         | UpstreamError::Session { .. }
-        | UpstreamError::Build(_) => UpstreamError::Connect("oauth_credential_unavailable".into()),
+        | UpstreamError::Build(_)
+        | UpstreamError::Response(_) => {
+            UpstreamError::Channel("oauth_credential_unavailable".into())
+        }
     }
 }
 
@@ -139,10 +144,10 @@ pub async fn fresh_credential(
     let fresh = fresh_with_policy(state, &OAuthKey::from(cand), &cand.credential, &control).await?;
     {
         let original = OAuthCredential::parse(&cand.credential)
-            .ok_or_else(|| UpstreamError::Build("oauth_credential_expected".to_owned()))?;
+            .ok_or_else(|| UpstreamError::Channel("oauth_credential_expected".to_owned()))?;
         if original.account_id.is_some() && original.account_id != fresh.account_id {
             // 锁内重读/刷新可能遇到管理员重登另一个账号；当前请求不能被移交。
-            return Err(UpstreamError::Build("oauth_account_changed".to_owned()));
+            return Err(UpstreamError::Channel("oauth_account_changed".to_owned()));
         }
     }
     Ok(fresh)
@@ -165,7 +170,7 @@ async fn fresh_with_policy(
     control: &super::super::account_control::policy::Policy,
 ) -> Result<OAuthCredential, UpstreamError> {
     let current = OAuthCredential::parse(credential_plaintext)
-        .ok_or_else(|| UpstreamError::Build("oauth_credential_expected".into()))?;
+        .ok_or_else(|| UpstreamError::Channel("oauth_credential_expected".into()))?;
     if control.refresh_mode == super::super::account_control::policy::RefreshMode::External {
         if current.expires_at > 0 && current.expires_at <= chrono::Utc::now().timestamp() {
             return Err(UpstreamError::Status {
@@ -190,7 +195,7 @@ async fn control_for(
         .await
         .ok()
         .flatten()
-        .ok_or_else(|| UpstreamError::Build("oauth_credential_read_failed".into()))?;
+        .ok_or_else(|| UpstreamError::Channel("oauth_credential_read_failed".into()))?;
     super::super::account_control::policy(state, channel).await
 }
 
@@ -204,10 +209,10 @@ pub async fn refresh_due(
     if control_for(state, key.channel_key_id).await?.refresh_mode
         == super::super::account_control::policy::RefreshMode::External
     {
-        return Err(UpstreamError::Build("oauth_refresh_not_available".into()));
+        return Err(UpstreamError::Channel("oauth_refresh_not_available".into()));
     }
     let current = OAuthCredential::parse(plaintext)
-        .ok_or_else(|| UpstreamError::Build("oauth_credential_expected".to_owned()))?;
+        .ok_or_else(|| UpstreamError::Channel("oauth_credential_expected".to_owned()))?;
     let now = chrono::Utc::now().timestamp();
     if !current.needs_refresh(now, margin_secs) {
         return Ok(current);
@@ -221,9 +226,9 @@ pub async fn force_refresh_for(
     plaintext: &str,
 ) -> Result<OAuthCredential, UpstreamError> {
     let current = OAuthCredential::parse(plaintext)
-        .ok_or_else(|| UpstreamError::Build("oauth_credential_expected".to_owned()))?;
+        .ok_or_else(|| UpstreamError::Channel("oauth_credential_expected".to_owned()))?;
     if !current.can_refresh() {
-        return Err(UpstreamError::Build("oauth_refresh_not_available".into()));
+        return Err(UpstreamError::Channel("oauth_refresh_not_available".into()));
     }
     let rejected = current.access_token.clone();
     refresh_with_lock(state, key, Some(&rejected), REFRESH_MARGIN_SECS).await
@@ -236,7 +241,7 @@ pub async fn refresh_rejected_credential(
     cand: &ChannelCandidate,
 ) -> Result<OAuthCredential, UpstreamError> {
     let current = OAuthCredential::parse(&cand.credential)
-        .ok_or_else(|| UpstreamError::Build("oauth_credential_expected".to_owned()))?;
+        .ok_or_else(|| UpstreamError::Channel("oauth_credential_expected".to_owned()))?;
     let rejected = current.access_token.clone();
     let account = current.account_id.clone();
     let fresh = refresh_with_lock(
@@ -247,7 +252,7 @@ pub async fn refresh_rejected_credential(
     )
     .await?;
     if account.is_some() && fresh.account_id != account {
-        return Err(UpstreamError::Build("oauth_account_changed".to_owned()));
+        return Err(UpstreamError::Channel("oauth_account_changed".to_owned()));
     }
     Ok(fresh)
 }
@@ -261,7 +266,7 @@ async fn refresh_with_lock(
     if control_for(state, key.channel_key_id).await?.refresh_mode
         == super::super::account_control::policy::RefreshMode::External
     {
-        return Err(UpstreamError::Build("oauth_refresh_not_available".into()));
+        return Err(UpstreamError::Channel("oauth_refresh_not_available".into()));
     }
     let gate = state
         .upstreams
@@ -328,16 +333,16 @@ async fn reread(state: &AppState, key: i64) -> Result<CurrentCredential, Upstrea
     .await
     .map_err(|_| {
         tracing::warn!(key, "OAuth credential reread timed out");
-        UpstreamError::Build("oauth_credential_read_failed".into())
+        UpstreamError::Channel("oauth_credential_read_failed".into())
     })?
     .map_err(|error| {
         tracing::warn!(key, %error, "OAuth credential reread failed");
-        UpstreamError::Build("oauth_credential_read_failed".into())
+        UpstreamError::Channel("oauth_credential_read_failed".into())
     })?
-    .ok_or_else(|| UpstreamError::Build("oauth_credential_missing".into()))?;
+    .ok_or_else(|| UpstreamError::Channel("oauth_credential_missing".into()))?;
     Ok(CurrentCredential {
         credential: OAuthCredential::parse(&snapshot.plaintext)
-            .ok_or_else(|| UpstreamError::Build("oauth_credential_expected".into()))?,
+            .ok_or_else(|| UpstreamError::Channel("oauth_credential_expected".into()))?,
         stored: snapshot.stored,
         status: snapshot.status,
     })
@@ -350,7 +355,7 @@ async fn replaced_credential(
 ) -> Result<OAuthCredential, UpstreamError> {
     let current = reread(state, key).await?;
     if current.stored == expected || !matches!(current.status, 1..=3) {
-        return Err(UpstreamError::Build("oauth_credential_changed".into()));
+        return Err(UpstreamError::Channel("oauth_credential_changed".into()));
     }
     Ok(current.credential)
 }
@@ -457,7 +462,7 @@ async fn refresh_locked(
                 )
                 .await;
                 // 与显式失败同一兜底：旧 access token 还没过期、也没被上游拒过，就先用旧的
-                let invalid = || UpstreamError::Build("oauth_invalid_token_response".into());
+                let invalid = || UpstreamError::Channel("oauth_invalid_token_response".into());
                 if rejected.is_some() {
                     return Err(invalid());
                 }
@@ -537,7 +542,9 @@ async fn save_refreshed(
         return if usable {
             Ok(next)
         } else {
-            Err(UpstreamError::Build("oauth_credential_write_failed".into()))
+            Err(UpstreamError::Channel(
+                "oauth_credential_write_failed".into(),
+            ))
         };
     };
     super::pending::clear(state, key.channel_key_id).await;
@@ -568,8 +575,8 @@ async fn invalidate_current(
         ),
     )
     .await
-    .map_err(|_| UpstreamError::Build("oauth_credential_write_failed".into()))?
-    .map_err(|_| UpstreamError::Build("oauth_credential_write_failed".into()))?;
+    .map_err(|_| UpstreamError::Channel("oauth_credential_write_failed".into()))?
+    .map_err(|_| UpstreamError::Channel("oauth_credential_write_failed".into()))?;
     if !changed {
         return replaced_credential(state, key.channel_key_id, expected).await;
     }
@@ -600,7 +607,7 @@ async fn do_refresh(
 ) -> Result<Tokens, UpstreamError> {
     let refresher = okapi_providers::registry::lookup(key.provider)
         .and_then(|adapter| adapter.account.refresh)
-        .ok_or_else(|| UpstreamError::Build("oauth_credential_expected".to_owned()))?;
+        .ok_or_else(|| UpstreamError::Channel("oauth_credential_expected".to_owned()))?;
     refresher
         .refresh(okapi_providers::account::RefreshContext {
             http: &state.upstreams.http,

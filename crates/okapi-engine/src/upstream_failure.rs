@@ -78,7 +78,10 @@ pub fn failure_kind_of(err: &UpstreamError) -> KeyFailure {
         | UpstreamError::Timeout
         | UpstreamError::Stream(_)
         | UpstreamError::Session { .. }
-        | UpstreamError::Build(_) => KeyFailure::Request,
+        | UpstreamError::Build(_)
+        | UpstreamError::Channel(_)
+        | UpstreamError::Blocked(_)
+        | UpstreamError::Response(_) => KeyFailure::Request,
     }
 }
 

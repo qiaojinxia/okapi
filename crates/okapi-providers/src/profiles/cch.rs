@@ -113,10 +113,10 @@ pub(super) fn sign(wire: &mut [u8]) -> Result<(), UpstreamError> {
     let first = envelope
         .system
         .first()
-        .ok_or_else(|| UpstreamError::Build("cch_attribution_missing".into()))?
+        .ok_or_else(|| UpstreamError::Channel("cch_attribution_missing".into()))?
         .get();
     let local = find(first.as_bytes(), PLACEHOLDER, 0)
-        .ok_or_else(|| UpstreamError::Build("cch_placeholder_missing".into()))?;
+        .ok_or_else(|| UpstreamError::Channel("cch_placeholder_missing".into()))?;
     let offset = first.as_ptr().addr() - wire.as_ptr().addr() + local + 4;
     let value = format!("{:05x}", checksum(wire));
     wire[offset..offset + 5].copy_from_slice(value.as_bytes());

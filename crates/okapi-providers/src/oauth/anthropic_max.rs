@@ -183,7 +183,7 @@ async fn post_token(
     body: String,
     proxy_url: Option<&str>,
 ) -> Result<Tokens, UpstreamError> {
-    let url = reqwest::Url::parse(token_url).map_err(|e| UpstreamError::Build(e.to_string()))?;
+    let url = reqwest::Url::parse(token_url).map_err(|e| UpstreamError::Channel(e.to_string()))?;
     let user_agent = crate::profiles::ClaudeCodeRevision::default().axios_user_agent();
     let resp = send_account(
         http,
@@ -226,7 +226,7 @@ pub(crate) async fn send_account(
     let host = match (url.host_str(), url.port()) {
         (Some(host), Some(port)) => format!("{host}:{port}"),
         (Some(host), None) => host.to_owned(),
-        (None, _) => return Err(UpstreamError::Build("account_url_host".into())),
+        (None, _) => return Err(UpstreamError::Channel("account_url_host".into())),
     };
     let mut request = http
         .probe(&token_outbound(proxy_url), method, url)?
@@ -247,7 +247,7 @@ pub(crate) async fn send_account(
     }
     let request = request
         .build()
-        .map_err(|e| UpstreamError::Build(e.to_string()))?;
+        .map_err(|e| UpstreamError::Channel(e.to_string()))?;
     http.send_claude_account(request, proxy_url).await
 }
 

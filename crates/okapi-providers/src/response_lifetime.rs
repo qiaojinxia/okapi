@@ -28,8 +28,8 @@ impl<T, G: ResponseGuard> Stream for GuardedStream<T, G> {
         if guard.poll_expired(cx).is_ready() {
             this.stream.take();
             this.guard.take();
-            return Poll::Ready(Some(Err(UpstreamError::Build(
-                "channel_control:concurrency_lease_lost".into(),
+            return Poll::Ready(Some(Err(UpstreamError::Blocked(
+                "concurrency_lease_lost".into(),
             ))));
         }
         let next = match this.stream.as_mut() {

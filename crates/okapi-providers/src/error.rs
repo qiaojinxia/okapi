@@ -41,9 +41,25 @@ pub enum UpstreamError {
         timed_out: bool,
     },
 
-    /// 请求构造失败（body 非 JSON 等）。
+    /// 这份请求组不出发给上游的样子（body 不是对象、协议转换表达不了的内容、渠道覆盖规则拒收……）：
+    /// 问题在请求，回客户端 400。渠道自己的毛病用 [`Self::Channel`]，准入被拒用 [`Self::Blocked`]。
     #[error("upstream_build")]
     Build(String),
+
+    /// 渠道在本地就用不了：配置缺项（API 地址、区域、高级路由）、出口代理 / TLS 档案写错、凭证读不出或
+    /// 解析失败、OAuth 凭证状态不对。请求还没发出去，问题在渠道不在请求——首字前换下一个渠道；
+    /// 全部候选都这样时客户端拿到 502，而不是把锅甩给请求的 400。
+    #[error("upstream_channel")]
+    Channel(String),
+
+    /// 渠道准入被挡下（并发满、额度窗、渠道停用、并发租约丢失……）：还没发给上游，换下一个候选是安全的；
+    /// 对外是 503 `no_available_channel`。原因是不带前缀的短码。
+    #[error("no_available_channel")]
+    Blocked(String),
+
+    /// 上游回了，但回包用不了（超过大小上限、和适配器对不上）：上游已经处理过，不能换渠道重发；回 502。
+    #[error("upstream_response")]
+    Response(String),
 }
 
 /// reqwest 传输错误的统一分类（各家上游共用）：连接阶段 → `Unreachable`，超时 → `Timeout`，
@@ -112,6 +128,8 @@ impl UpstreamError {
             | Self::Unreachable { .. }
             | Self::Timeout
             | Self::Stream(_)
+            | Self::Channel(_)
+            | Self::Blocked(_)
             | Self::Status {
                 status: 401 | 402 | 403 | 408 | 429 | 500..=599,
                 ..
@@ -119,8 +137,7 @@ impl UpstreamError {
             Self::Status { .. } => {
                 self.account_fault().is_some() || self.channel_model_fault().is_some()
             }
-            Self::Build(reason) => reason.starts_with("channel_control:"),
-            Self::Session { .. } => false,
+            Self::Build(_) | Self::Response(_) | Self::Session { .. } => false,
         }
     }
 
@@ -137,6 +154,9 @@ impl UpstreamError {
             | Self::Timeout
             | Self::Stream(_)
             | Self::Build(_)
+            | Self::Channel(_)
+            | Self::Blocked(_)
+            | Self::Response(_)
             | Self::Session { .. } => None,
         }
     }
@@ -152,6 +172,9 @@ impl UpstreamError {
             | Self::Timeout
             | Self::Stream(_)
             | Self::Build(_)
+            | Self::Channel(_)
+            | Self::Blocked(_)
+            | Self::Response(_)
             | Self::Session { .. } => None,
         }
     }
@@ -162,7 +185,11 @@ impl UpstreamError {
         match self {
             Self::Connect(_) | Self::Unreachable { .. } | Self::Timeout | Self::Stream(_) => true,
             Self::Status { status, .. } => matches!(status, 500..=528 | 530..=599),
-            Self::Build(_) | Self::Session { .. } => false,
+            Self::Build(_)
+            | Self::Channel(_)
+            | Self::Blocked(_)
+            | Self::Response(_)
+            | Self::Session { .. } => false,
         }
     }
 
@@ -170,7 +197,7 @@ impl UpstreamError {
     #[must_use]
     pub fn error_code(&self) -> &'static str {
         match self {
-            Self::Build(reason) if reason.starts_with("channel_control:") => "no_available_channel",
+            Self::Blocked(_) => "no_available_channel",
             Self::Timeout
             | Self::Unreachable {
                 timed_out: true, ..
@@ -182,6 +209,8 @@ impl UpstreamError {
             | Self::Unreachable { .. }
             | Self::Stream(_)
             | Self::Build(_)
+            | Self::Channel(_)
+            | Self::Response(_)
             | Self::Session { .. } => "upstream_error",
             Self::Status { .. } => "upstream_status",
         }
@@ -197,6 +226,9 @@ impl UpstreamError {
             | Self::Timeout
             | Self::Stream(_)
             | Self::Build(_)
+            | Self::Channel(_)
+            | Self::Blocked(_)
+            | Self::Response(_)
             | Self::Session { .. } => None,
         }
     }
@@ -216,6 +248,9 @@ impl UpstreamError {
             | Self::Timeout
             | Self::Stream(_)
             | Self::Build(_)
+            | Self::Channel(_)
+            | Self::Blocked(_)
+            | Self::Response(_)
             | Self::Session { .. } => None,
         }
     }

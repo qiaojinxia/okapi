@@ -141,7 +141,7 @@ impl QuotaObserver for ClaudeAccount {
             })?;
             let data = quota::read(response).await?;
             self.parse_quota(&data, chrono::Utc::now().timestamp())
-                .ok_or_else(|| UpstreamError::Build("quota_unknown".into()))
+                .ok_or_else(|| UpstreamError::Channel("quota_unknown".into()))
         })
     }
 

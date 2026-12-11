@@ -451,7 +451,7 @@ impl HttpPool {
         if crate::profiles::claude_code_transport(&outbound.context.extensions) {
             let request = request
                 .build()
-                .map_err(|e| UpstreamError::Build(e.to_string()))?;
+                .map_err(|e| UpstreamError::Channel(e.to_string()))?;
             return self
                 .clients
                 .claude_code
@@ -543,7 +543,7 @@ fn build_client(
 ) -> Result<reqwest::Client, UpstreamError> {
     client_builder(proxy_url, policy)?
         .build()
-        .map_err(|e| UpstreamError::Build(e.to_string()))
+        .map_err(|e| UpstreamError::Channel(e.to_string()))
 }
 
 fn client_builder(
@@ -569,9 +569,9 @@ fn client_builder(
     }
     if let Some(raw) = proxy_url {
         let url =
-            parse_proxy_url(raw).ok_or_else(|| UpstreamError::Build("proxy_url".to_owned()))?;
+            parse_proxy_url(raw).ok_or_else(|| UpstreamError::Channel("proxy_url".to_owned()))?;
         let proxy = reqwest::Proxy::all(url)
-            .map_err(|e| UpstreamError::Build(format!("proxy_url: {e}")))?;
+            .map_err(|e| UpstreamError::Channel(format!("proxy_url: {e}")))?;
         builder = builder.proxy(proxy);
     } else {
         // 直连：域名的解析结果在连接时过 SSRF 校验，reqwest 只连校验过的地址（见 `ssrf` 模块：保存 URL 时

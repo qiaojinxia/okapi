@@ -85,7 +85,7 @@ fn uses_tool_search(body: &Value) -> bool {
 fn random_uuid() -> Result<String, UpstreamError> {
     let mut bytes = [0; 16];
     aws_lc_rs::rand::fill(&mut bytes)
-        .map_err(|_| UpstreamError::Build("request_identity_random_failed".into()))?;
+        .map_err(|_| UpstreamError::Channel("request_identity_random_failed".into()))?;
     Ok(identity::uuid_from_bytes(&bytes))
 }
 

@@ -4,12 +4,12 @@ use crate::UpstreamError;
 use futures::future::BoxFuture;
 use std::sync::Arc;
 fn unsupported() -> UpstreamError {
-    UpstreamError::Build("unsupported_endpoint".into())
+    UpstreamError::Channel("unsupported_endpoint".into())
 }
 fn required_base<'a>(request: &Request<'a>) -> Result<&'a str, UpstreamError> {
     (!request.base.trim().is_empty())
         .then_some(request.base)
-        .ok_or_else(|| UpstreamError::Build("api_base_missing".into()))
+        .ok_or_else(|| UpstreamError::Channel("api_base_missing".into()))
 }
 macro_rules! plugin {
     ($factory:ident, $name:ident, $client:ty, $caps:expr, $make:expr, $this:ident, $request:ident, $body:block) => {

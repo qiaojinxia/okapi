@@ -64,7 +64,7 @@ fn quota_only_plugins_do_not_acquire_authorization_or_refresh_behavior() {
             &'a self,
             _context: QuotaContext<'a>,
         ) -> BoxFuture<'a, Result<quota::Snapshot, UpstreamError>> {
-            Box::pin(async { Err(UpstreamError::Build("quota_unknown".into())) })
+            Box::pin(async { Err(UpstreamError::Channel("quota_unknown".into())) })
         }
     }
     let extensions = AccountExtensions {

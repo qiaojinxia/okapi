@@ -15,7 +15,7 @@ pub struct CodexAccount;
 /// 一次请求两样都取。
 async fn usage(context: &QuotaContext<'_>) -> Result<Value, UpstreamError> {
     let base = reqwest::Url::parse(context.api_base)
-        .map_err(|_| UpstreamError::Build("quota_api_base".into()))?;
+        .map_err(|_| UpstreamError::Channel("quota_api_base".into()))?;
     let path = if base.path().starts_with("/backend-api/") {
         "/backend-api/wham/usage"
     } else {
@@ -160,7 +160,7 @@ impl QuotaObserver for CodexAccount {
         Box::pin(async move {
             let data = usage(&context).await?;
             self.parse_quota(&data, chrono::Utc::now().timestamp())
-                .ok_or_else(|| UpstreamError::Build("quota_unknown".into()))
+                .ok_or_else(|| UpstreamError::Channel("quota_unknown".into()))
         })
     }
 

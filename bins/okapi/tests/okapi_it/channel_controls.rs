@@ -317,9 +317,7 @@ async fn channel_token_totals_follow_settled_records() {
 
 fn local_block_reason(error: &okapi_providers::UpstreamError) -> &str {
     match error {
-        okapi_providers::UpstreamError::Build(text) => {
-            text.strip_prefix("channel_control:").unwrap_or(text)
-        }
+        okapi_providers::UpstreamError::Blocked(reason) => reason,
         other => panic!("不是渠道控制的拒绝：{other:?}"),
     }
 }

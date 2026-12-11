@@ -216,7 +216,7 @@ impl ClaudeCodeTls {
         };
         let mut request: http::Request<reqwest::Body> = request
             .try_into()
-            .map_err(|e: reqwest::Error| UpstreamError::Build(e.to_string()))?;
+            .map_err(|e: reqwest::Error| UpstreamError::Channel(e.to_string()))?;
         // 明文目标经 HTTP 代理是转发（见 `Connector::connect`），认证头随请求走，同 reqwest
         if let Some(auth) = forward_auth.and_then(|a| http::HeaderValue::from_str(&a).ok()) {
             request
@@ -350,7 +350,7 @@ fn decode(headers: &mut http::HeaderMap, body: DeadlineBody) -> reqwest::Body {
 }
 
 fn ssl_connector(shape: Shape, extra_root: Option<&[u8]>) -> Result<SslConnector, UpstreamError> {
-    let build = |e: boring::error::ErrorStack| UpstreamError::Build(format!("tls_profile: {e}"));
+    let build = |e: boring::error::ErrorStack| UpstreamError::Channel(format!("tls_profile: {e}"));
     let mut builder = SslConnector::builder(SslMethod::tls()).map_err(build)?;
     builder
         .set_min_proto_version(Some(SslVersion::TLS1_2))
@@ -415,10 +415,10 @@ enum Hop {
 impl Hop {
     fn parse(raw: &str) -> Result<Self, UpstreamError> {
         let url = crate::http::parse_proxy_url(raw)
-            .ok_or_else(|| UpstreamError::Build("proxy_url".to_owned()))?;
+            .ok_or_else(|| UpstreamError::Channel("proxy_url".to_owned()))?;
         let host = url
             .host_str()
-            .ok_or_else(|| UpstreamError::Build("proxy_url".to_owned()))?
+            .ok_or_else(|| UpstreamError::Channel("proxy_url".to_owned()))?
             .trim_start_matches('[')
             .trim_end_matches(']')
             .to_owned();

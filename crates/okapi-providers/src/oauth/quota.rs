@@ -20,7 +20,7 @@ pub async fn probe(
 ) -> Result<Snapshot, UpstreamError> {
     let observer = crate::registry::lookup(provider)
         .and_then(|descriptor| descriptor.account.quota)
-        .ok_or_else(|| UpstreamError::Build("quota_unsupported".into()))?;
+        .ok_or_else(|| UpstreamError::Channel("quota_unsupported".into()))?;
     observer
         .quota(crate::account::QuotaContext {
             http,
