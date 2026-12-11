@@ -1217,6 +1217,8 @@ DECIMAL 列建议 `::text` 保精度）。
 
 ## 4. NATS JetStream
 
+可选组件。`deploy/docker-compose.yml` 缺省不起 NATS（`OKAPI_NATS_URL` 为空 = 直连形态：worker 直接认领 outbox，配置变更靠每 2 秒一次的 `sync:revisions` 轮询）；需要时 `--profile nats` 并设 `OKAPI_NATS_URL`。两种形态共用投递回执，切换时已发布未消费的事件由直连形态重新认领。
+
 ### 4.1 Stream 拓扑
 
 | Stream | Subjects | 存储 | 保留 | max_age | 副本 |

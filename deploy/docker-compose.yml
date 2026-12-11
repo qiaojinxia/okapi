@@ -1,15 +1,19 @@
 # Okapi 中型站形态（IMPLEMENTATION §2.4：gateway ×2 + console + worker + 全套依赖）。
-# 单机形态更简：`docker compose up okapi-all postgres redis` 即可（NATS/CH 可选）。
+# 单机形态更简：`docker compose up okapi-all postgres redis` 即可（CH 可选）。
 #
 #   docker compose -f deploy/docker-compose.yml --profile multi up -d    # 多角色
 #   docker compose -f deploy/docker-compose.yml --profile single up -d  # 单机 all
+#
+# 计费事件缺省走直连形态：worker 直接认领 PG outbox 写 CH（`FOR UPDATE SKIP LOCKED`，多副本也成立）。
+# 要 NATS JetStream 中转时加 `--profile nats` 并设 `OKAPI_NATS_URL=nats://nats:4222`；两种形态共用
+# 投递回执，来回切换不丢账也不重复（已发布到 NATS 但没消费的事件，直连形态会重新认领）。
 
 name: okapi
 
 x-okapi-env: &okapi-env
   DATABASE_URL: postgres://okapi:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/okapi
   OKAPI_REDIS_URL: redis://redis:6379
-  OKAPI_NATS_URL: nats://nats:4222
+  OKAPI_NATS_URL: ${OKAPI_NATS_URL:-}
   OKAPI_CLICKHOUSE_URL: http://okapi:${CLICKHOUSE_PASSWORD:?set CLICKHOUSE_PASSWORD}@clickhouse:8123
   OKAPI_BIND: 0.0.0.0:8080
   OKAPI_CONSOLE_BIND: 0.0.0.0:8081
@@ -95,6 +99,7 @@ services:
 
   nats:
     image: public.ecr.aws/docker/library/nats:2-alpine
+    profiles: [nats]
     command: ["-js", "-sd", "/data"]
     volumes:
       - nats-data:/data

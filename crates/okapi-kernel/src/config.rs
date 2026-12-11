@@ -48,8 +48,8 @@ impl Config {
             .map(|v| v.trim().to_owned())
             .filter(|v| !v.is_empty())
             .unwrap_or_else(|| "okapi-1".to_owned());
-        let clickhouse_url = std::env::var("OKAPI_CLICKHOUSE_URL").ok();
-        let nats_url = std::env::var("OKAPI_NATS_URL").ok();
+        let clickhouse_url = optional_env("OKAPI_CLICKHOUSE_URL");
+        let nats_url = optional_env("OKAPI_NATS_URL");
         let master_key = master_key_from_env();
         // 主密钥写错（不是 64 位 hex）时启动照常、到第一次加密才炸，表现成某个写操作莫名 500：
         // 启动时就封一次试试
@@ -102,10 +102,15 @@ fn socket_addr(name: &str, default: &str) -> anyhow::Result<SocketAddr> {
 /// `.env.example` 的空值表示未配置，与没有该变量一致。
 /// 非空错误值必须保留，让加密层拒绝，不能静默改成明文存储。
 pub fn master_key_from_env() -> Option<String> {
-    normalize_master_key(std::env::var("OKAPI_MASTER_KEY").ok())
+    non_blank(std::env::var("OKAPI_MASTER_KEY").ok())
 }
 
-fn normalize_master_key(value: Option<String>) -> Option<String> {
+/// 可选的连接串：空值（compose 里 `${OKAPI_NATS_URL:-}` 展开出来的）与没设一致。
+fn optional_env(name: &str) -> Option<String> {
+    non_blank(std::env::var(name).ok())
+}
+
+fn non_blank(value: Option<String>) -> Option<String> {
     value
         .map(|key| key.trim().to_owned())
         .filter(|key| !key.is_empty())
@@ -113,26 +118,26 @@ fn normalize_master_key(value: Option<String>) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::normalize_master_key;
+    use super::non_blank;
 
     #[test]
     fn blank_master_key_is_unconfigured() {
         for value in [None, Some(String::new()), Some(" \n\t ".to_owned())] {
-            assert_eq!(normalize_master_key(value), None);
+            assert_eq!(non_blank(value), None);
         }
     }
 
     #[test]
     fn configured_master_key_keeps_encryption_and_rejects_invalid_values() {
         let key = hex::encode([7_u8; 32]);
-        let normalized = normalize_master_key(Some(format!("  {key}\n")));
+        let normalized = non_blank(Some(format!("  {key}\n")));
         assert_eq!(normalized.as_deref(), Some(key.as_str()));
         let sealed =
             okapi_store::credential::seal_or_plain(normalized.as_deref(), "fixture").unwrap();
         assert!(okapi_store::credential::is_sealed(&sealed));
         assert!(okapi_store::credential::open(None, &sealed).is_err());
         for invalid in ["not-hex", "00"] {
-            let normalized = normalize_master_key(Some(invalid.to_owned()));
+            let normalized = non_blank(Some(invalid.to_owned()));
             assert_eq!(normalized.as_deref(), Some(invalid));
             assert!(
                 okapi_store::credential::seal_or_plain(normalized.as_deref(), "fixture").is_err()

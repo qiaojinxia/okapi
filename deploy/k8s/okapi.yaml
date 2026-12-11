@@ -1,5 +1,6 @@
 # Okapi K8s 形态（IMPLEMENTATION §2.4 Tier2+：gateway HPA + console + worker 单副本组）。
-# 依赖（PG/Redis/NATS/CH）按托管服务或 operator 自备；连接串进 Secret okapi-env。
+# 依赖（PG/Redis/CH，NATS 可选）按托管服务或 operator 自备；连接串进 Secret okapi-env。
+# 不设 OKAPI_NATS_URL 即直连形态（worker 直接认领 PG outbox，多副本靠 SKIP LOCKED）。
 #
 #   kubectl create secret generic okapi-env \
 #     --from-literal=DATABASE_URL=postgres://... \
