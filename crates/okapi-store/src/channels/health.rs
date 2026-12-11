@@ -346,6 +346,34 @@ pub async fn next_key_recovery(
     Ok(at)
 }
 
+/// 池链里有没有渠道登记过这些模型中的任何一个——不论渠道启停、池成员开关、key 状态，只排除已删除的。
+/// 候选全空时用它分辨「这个分组根本没配这个模型」（客户端该拿 404，别重试）和「配了但此刻都用不了」（503）。
+pub async fn model_configured_in_pools(
+    pool: &PgPool,
+    models: &[&str],
+    pools: &[&str],
+) -> Result<bool, StoreError> {
+    let chain: Vec<&str> = if pools.is_empty() {
+        vec![DEFAULT_POOL]
+    } else {
+        pools.to_vec()
+    };
+    let configured = sqlx::query_scalar::<_, bool>(
+        r"SELECT EXISTS (
+            SELECT 1
+            FROM channels c
+            JOIN pool_channels pc ON pc.channel_id = c.id AND pc.pool_code = ANY($2::varchar[])
+            WHERE c.deleted_at IS NULL
+              AND c.models ?| $1::text[]
+          )",
+    )
+    .bind(models)
+    .bind(&chain)
+    .fetch_one(pool)
+    .await?;
+    Ok(configured)
+}
+
 /// 路由诊断的 key 视图（不过滤，静态事实 + 配置的运行期闸）。
 #[derive(Debug, serde::Serialize)]
 pub struct DiagKey {

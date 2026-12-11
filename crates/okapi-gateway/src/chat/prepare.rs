@@ -532,7 +532,7 @@ pub(super) async fn forward(
         )
     );
     if !zero_candidates || bill.fallback_models.is_empty() || bill.response_parent.is_some() {
-        return first;
+        return not_found_when_unconfigured(bill, first).await;
     }
     for fb in bill.fallback_models.iter() {
         let fb_bill = fallback_billing(bill, fb);
@@ -557,7 +557,38 @@ pub(super) async fn forward(
             other => return other,
         }
     }
-    first
+    not_found_when_unconfigured(bill, first).await
+}
+
+/// 候选全空、而池链里压根没有渠道登记过这个模型（连同它的降级模型）：回 404 `model_not_found`
+/// （param `no_channel`），不回 503——SDK 把 503 当临时故障反复重试，可这个分组从来就没有渠道接这个模型。
+/// 有渠道、只是此刻停用 / 冷却 / 被护栏挡下的仍是 503。只在失败路径查一次库，热路径不变；查不出来就保持 503。
+async fn not_found_when_unconfigured(
+    bill: &RequestBilling,
+    result: Result<Response, ForwardFailure>,
+) -> Result<Response, ForwardFailure> {
+    let Err(failure) = &result else {
+        return result;
+    };
+    if failure.error_code != codes::NO_AVAILABLE_CHANNEL || bill.pin.is_some() {
+        return result;
+    }
+    let models: Vec<&str> = std::iter::once(bill.model.as_str())
+        .chain(bill.fallback_models.iter().map(|fb| fb.model.as_str()))
+        .collect();
+    let chain: Vec<&str> = bill.pool_chain.iter().map(String::as_str).collect();
+    match okapi_store::channels::model_configured_in_pools(&bill.state.pg, &models, &chain).await {
+        Ok(false) => Err(ForwardFailure::app(
+            AppError::new(StatusCode::NOT_FOUND, codes::MODEL_NOT_FOUND).with_param("no_channel"),
+            0,
+            None,
+        )),
+        Ok(true) => result,
+        Err(err) => {
+            tracing::warn!(error = %err, "查询模型是否配置了渠道失败，保持 503");
+            result
+        }
+    }
 }
 
 /// Consume the context priced before admission; do not reload fallback caps here.

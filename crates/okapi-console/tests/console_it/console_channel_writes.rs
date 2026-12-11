@@ -496,7 +496,10 @@ async fn deleted_channel_stops_serving_immediately() {
     let status = resp.status().as_u16();
     let body: Value = resp.json().await.unwrap_or(Value::Null);
     assert_ne!(status, 200, "删掉的渠道仍在接流量：{body}");
-    assert_eq!(body["error"]["code"], "no_available_channel", "{body}");
+    // 唯一的渠道删掉后，这个分组就没有渠道配这个模型了：404 model_not_found（不是让客户端重试的 503）。
+    assert_eq!(status, 404, "{body}");
+    assert_eq!(body["error"]["code"], "model_not_found", "{body}");
+    assert_eq!(body["error"]["param"], "no_channel", "{body}");
 
     let deleted: bool =
         sqlx::query_scalar("SELECT deleted_at IS NOT NULL FROM channels WHERE id = $1")

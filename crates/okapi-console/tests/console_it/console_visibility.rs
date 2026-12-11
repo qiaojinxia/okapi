@@ -405,10 +405,11 @@ async fn group_visibility_matrix_and_group_pricing() {
     }
 
     // 唯一规则：渠道只服务它所在的池
+    // 看不见的渠道对这个分组等于没配：404 model_not_found（不是让客户端重试的 503）
     let resp = chat(&env, &d_token, &m_bound).await;
     assert_eq!(
         resp.status(),
-        503,
+        404,
         "默认组（default 池）不应看见 vip 池内渠道"
     );
     let resp = chat(&env, &u_token, &m_bound).await;
@@ -422,11 +423,11 @@ async fn group_visibility_matrix_and_group_pricing() {
     assert_eq!(resp.status(), 200, "default 池渠道对 default 组可用");
     let _ = settled_amount(&env.pg, resp).await;
     // 此前从未测过的一格：vip 用户打 default 池渠道——未配降级时不可达。
-    // 旧语义下这一格永远是 503 且没人知道（vip 比 default 能用的还少）。
+    // 旧语义下这一格永远是 503 且没人知道（vip 比 default 能用的还少）；现在池链里没有渠道配它，回 404。
     let resp = chat(&env, &u_token, &m_free).await;
     assert_eq!(
         resp.status(),
-        503,
+        404,
         "未配降级：vip 池用户看不到 default 池渠道"
     );
     let _ = resp.text().await;
@@ -473,9 +474,9 @@ async fn group_visibility_matrix_and_group_pricing() {
     assert_eq!(r.status(), 200);
     assert_eq!(r.json::<Value>().await.unwrap()["orphan"], true);
     let resp = chat(&env, &d_token, &m_free).await;
-    assert_eq!(resp.status(), 503, "孤儿渠道对 default 组不可达");
+    assert_eq!(resp.status(), 404, "孤儿渠道对 default 组不可达");
     let resp = chat(&env, &u_token, &m_free).await;
-    assert_eq!(resp.status(), 503, "孤儿渠道经降级链也不可达");
+    assert_eq!(resp.status(), 404, "孤儿渠道经降级链也不可达");
     let _ = resp.text().await;
 
     // 放回 default 池（带成员级覆盖）后恢复；不存在的池 404 带 param

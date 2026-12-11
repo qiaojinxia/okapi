@@ -282,7 +282,69 @@ async fn fallback_is_single_hop() {
     let gw = start_gateway(&bed).await;
 
     let resp = chat(gw, &bed.token, &a).await;
-    assert_eq!(resp.status(), 503, "B 的链不该被递归消费，A 应以零候选收场");
+    // A、B 都没有渠道：零候选收场，且这个分组根本没配它们，回 404 而不是让客户端重试的 503。
+    assert_eq!(resp.status(), 404, "B 的链不该被递归消费，A 应以零候选收场");
+}
+
+/// 候选全空时分清两种情况：池链里压根没有渠道配这个模型 → 404 `model_not_found`（param `no_channel`），
+/// SDK 不会把它当临时故障反复重试；配了渠道、只是此刻停用 → 仍是 503 `no_available_channel`。
+/// 自己没有渠道、但降级模型配了渠道（此刻也停用）的，同样是 503：降级链上还有可能恢复的渠道。
+#[tokio::test]
+async fn a_model_no_channel_serves_is_not_found_but_a_disabled_one_is_unavailable() {
+    let bed = setup_bed().await;
+    let orphan = bed.priced_model("nf-orphan", "1.0").await;
+    let paused = bed.priced_model("nf-paused", "1.0").await;
+    let via = bed.priced_model("nf-via", "1.0").await;
+    let mock = serve(Router::new().route("/v1/chat/completions", post(mock_ok))).await;
+    let (paused_channel, _) = okapi_store::provision::create_channel(
+        &bed.pg,
+        &format!("fb-ch-paused-{}", bed.suffix),
+        "openai",
+        &format!("http://{mock}/v1"),
+        "mock-credential",
+        &[paused.as_str()],
+        true,
+        None,
+    )
+    .await
+    .unwrap();
+    sqlx::query("UPDATE channels SET status = 2 WHERE id = $1")
+        .bind(paused_channel)
+        .execute(&bed.pg)
+        .await
+        .unwrap();
+    bed.set_fallbacks(&via, std::slice::from_ref(&paused)).await;
+    let gw = start_gateway(&bed).await;
+
+    let resp = chat(gw, &bed.token, &orphan).await;
+    assert_eq!(resp.status(), 404);
+    assert!(resp.headers().get("retry-after").is_none());
+    let body: Value = resp.json().await.unwrap();
+    assert_eq!(body["error"]["code"], "model_not_found", "{body}");
+    assert_eq!(body["error"]["param"], "no_channel", "{body}");
+
+    let resp = chat(gw, &bed.token, &paused).await;
+    assert_eq!(resp.status(), 503);
+    let body: Value = resp.json().await.unwrap();
+    assert_eq!(body["error"]["code"], "no_available_channel", "{body}");
+
+    let resp = chat(gw, &bed.token, &via).await;
+    assert_eq!(resp.status(), 503);
+    let body: Value = resp.json().await.unwrap();
+    assert_eq!(body["error"]["code"], "no_available_channel", "{body}");
+
+    // Claude Code 走 Messages 入口：同一条规则，Anthropic 错误壳。
+    let resp = reqwest::Client::new()
+        .post(format!("http://{gw}/v1/messages"))
+        .bearer_auth(&bed.token)
+        .json(&json!({"model": orphan, "max_tokens": 16,
+            "messages": [{"role": "user", "content": "hello"}]}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 404);
+    let body: Value = resp.json().await.unwrap();
+    assert_eq!(body["error"]["type"], "model_not_found", "{body}");
 }
 
 /// 链上的幽灵条目（不存在的模型）与无价条目被跳过，后续可用环仍生效。
@@ -333,10 +395,11 @@ async fn key_allowlist_gates_fallback_targets() {
     .unwrap();
     let gw = start_gateway(&bed).await;
 
+    // A 没有渠道，B 这把 key 用不了：对这把 key 来说没有任何渠道能接，回 404 而不是 503。
     let resp = chat(gw, &bed.token, &a).await;
     assert_eq!(
         resp.status(),
-        503,
+        404,
         "降级模型不在 key 白名单内时不可投，降级不是白名单后门"
     );
 }
