@@ -3,6 +3,7 @@
 //! Claude Fable / Mythos 5.2 were added 2026-11-09 from platform.claude.com/docs/en/models/fable-5-2/whats-new-fable-5-2.
 //! Match exact upstream IDs; unknown/custom aliases remain passthrough.
 
+use crate::registry::Dialect;
 use crate::{ReasoningDirective, UpstreamError};
 use bytes::Bytes;
 use serde::Serialize;
@@ -163,13 +164,13 @@ fn effort(mode: Mode, levels: &[&'static str], default: &'static str) -> Paramet
 #[must_use]
 // Keep the exact-ID contract table together for review against provider docs.
 #[allow(clippy::too_many_lines)]
-pub fn profile(dialect: &str, model: &str, api_base: Option<&str>) -> ParameterProfile {
+pub fn profile(dialect: Dialect, model: &str, api_base: Option<&str>) -> ParameterProfile {
     // The Coding Plan's k3 alias is not a generic model called "k3".
     let kimi_k3 = model == "kimi-k3"
         || (model == "k3"
             && api_base
                 .is_some_and(|b| b.trim_end_matches('/') == "https://api.kimi.com/coding/v1"));
-    if dialect == "openai" && kimi_k3 {
+    if dialect == Dialect::OpenAi && kimi_k3 {
         return ParameterProfile {
             temperature_max: None,
             top_p: false,
@@ -177,7 +178,7 @@ pub fn profile(dialect: &str, model: &str, api_base: Option<&str>) -> ParameterP
             ..effort(Mode::Kimi, &["low", "high", "max"], "max")
         };
     }
-    if dialect == "openai" {
+    if dialect == Dialect::OpenAi {
         let mut p = match model {
             "gpt-6-astra" | "gpt-6.1-sol" => effort(
                 Mode::OpenAi,
@@ -219,7 +220,7 @@ pub fn profile(dialect: &str, model: &str, api_base: Option<&str>) -> ParameterP
         }
         return p;
     }
-    if dialect == "anthropic" {
+    if dialect == Dialect::Anthropic {
         let model = claude_alias(model);
         let levels: &[&'static str] = match model {
             "claude-fable-5-2" | "claude-fable-5-1" | "claude-fable-5" | "claude-mythos-5-2"
@@ -257,7 +258,7 @@ pub fn profile(dialect: &str, model: &str, api_base: Option<&str>) -> ParameterP
             )
         };
     }
-    if dialect == "gemini" {
+    if dialect == Dialect::Gemini {
         let (levels, default): (&[&'static str], _) = match model {
             "gemini-3.8-flash" | "gemini-3.5-flash" => (&["low", "medium", "high"], "medium"),
             "gemini-3.1-pro-preview" | "gemini-3-pro-preview" => {
@@ -298,13 +299,13 @@ pub fn profile(dialect: &str, model: &str, api_base: Option<&str>) -> ParameterP
 /// None for unknown/budget models, preserving the gateway's existing behavior.
 pub fn apply_effort(
     profile: &ParameterProfile,
-    dialect: &str,
+    dialect: Dialect,
     built: &Bytes,
     source: &Bytes,
     directive: Option<ReasoningDirective>,
     native_responses: bool,
 ) -> Option<Result<Bytes, UpstreamError>> {
-    let budget_anthropic = profile.mode == Mode::Budget && dialect == "anthropic";
+    let budget_anthropic = profile.mode == Mode::Budget && dialect == Dialect::Anthropic;
     if budget_anthropic && directive.is_none() {
         return None;
     }
@@ -356,13 +357,13 @@ pub enum EffortPlan {
 /// Inspect `current` and `source` without mutating or cloning `current`.
 pub fn plan_effort(
     profile: &ParameterProfile,
-    dialect: &str,
+    dialect: Dialect,
     current: &Value,
     source: &Value,
     directive: Option<ReasoningDirective>,
     native_responses: bool,
 ) -> Result<EffortPlan, UpstreamError> {
-    if profile.mode == Mode::Budget && dialect == "anthropic" {
+    if profile.mode == Mode::Budget && dialect == Dialect::Anthropic {
         let Some(d) = directive else {
             return Ok(EffortPlan::Fallback);
         };
@@ -398,13 +399,13 @@ pub fn plan_effort(
     // 同方言的原生写法：客户端自己写了 `output_config.effort`（Claude Code 一直带着）是显式选择，
     // 原样保留。`thinking` 对象折出的档位只是缺省猜测（没有预算时恒为 medium），不能压过它；
     // 上游认不认这个档位也由上游裁决，这张表可能落后于上游，不替它拒。统一字段另有明说才改写。
-    let keep_native = dialect == "anthropic"
+    let keep_native = dialect == Dialect::Anthropic
         && unified.is_none()
         && source
             .pointer("/output_config/effort")
             .is_some_and(Value::is_string);
     // Gemini 同方言原生 `thinkingConfig` 同样原样保留，不用这张表替上游拒或覆盖
-    if dialect == "gemini"
+    if dialect == Dialect::Gemini
         && unified.is_none()
         && source
             .get("generationConfig")
@@ -438,7 +439,7 @@ pub fn plan_effort(
     if !current.is_object() {
         return Err(UpstreamError::Build("invalid_body".into()));
     }
-    if dialect == "anthropic"
+    if dialect == Dialect::Anthropic
         && keep_native
         && current.get("reasoning_effort").is_none()
         && (native_responses || current.get("reasoning").is_none())
@@ -456,7 +457,7 @@ pub fn plan_effort(
 /// Apply a pre-computed [`EffortPlan`] in-place on `v`.
 pub fn apply_effort_plan(
     plan: EffortPlan,
-    dialect: &str,
+    dialect: Dialect,
     v: &mut Value,
     source: &Value,
     native_responses: bool,
@@ -478,7 +479,7 @@ pub fn apply_effort_plan(
                 obj.remove("reasoning");
             }
             match dialect {
-                "anthropic" => {
+                Dialect::Anthropic => {
                     if !keep_native {
                         obj.entry("output_config")
                             .or_insert_with(|| json!({}))
@@ -497,7 +498,7 @@ pub fn apply_effort_plan(
                         obj.insert("thinking".into(), json!({"type": "adaptive"}));
                     }
                 }
-                "gemini" => {
+                Dialect::Gemini => {
                     let config = obj.entry("generationConfig").or_insert_with(|| json!({}));
                     let thinking = config
                         .as_object_mut()
@@ -527,7 +528,7 @@ pub fn apply_effort_plan(
             }
             // Reasoning models use the total completion cap, not the deprecated
             // visible-text-only max_tokens. Never increase an explicit cap.
-            if dialect == "openai"
+            if dialect == Dialect::OpenAi
                 && !native_responses
                 && let Some(cap) = obj.remove("max_tokens")
             {
@@ -541,7 +542,7 @@ pub fn apply_effort_plan(
 /// 同 [`apply_effort`]，只在需要改写时克隆一次。
 pub fn apply_effort_value(
     profile: &ParameterProfile,
-    dialect: &str,
+    dialect: Dialect,
     built: &mut Value,
     source: &Value,
     directive: Option<ReasoningDirective>,
@@ -566,11 +567,11 @@ pub fn apply_effort_value(
 #[must_use]
 pub fn needs_completion_cap(
     profile: &ParameterProfile,
-    dialect: &str,
+    dialect: Dialect,
     value: &Value,
     native_responses: bool,
 ) -> bool {
-    dialect == "openai"
+    dialect == Dialect::OpenAi
         && !native_responses
         && matches!(profile.mode, Mode::OpenAi | Mode::Kimi)
         && value
@@ -581,7 +582,7 @@ pub fn needs_completion_cap(
 /// 在已解析请求体上原地执行 `max_tokens` → `max_completion_tokens`；无改动返回 `Ok(false)`。
 pub fn completion_cap_value(
     profile: &ParameterProfile,
-    dialect: &str,
+    dialect: Dialect,
     value: &mut Value,
     native_responses: bool,
 ) -> Result<bool, UpstreamError> {
@@ -601,11 +602,13 @@ pub fn completion_cap_value(
 /// Translate a total output cap even when effort is omitted (follow model).
 pub fn completion_cap(
     profile: &ParameterProfile,
-    dialect: &str,
+    dialect: Dialect,
     body: Bytes,
     native_responses: bool,
 ) -> Result<Bytes, UpstreamError> {
-    if dialect != "openai" || native_responses || !matches!(profile.mode, Mode::OpenAi | Mode::Kimi)
+    if dialect != Dialect::OpenAi
+        || native_responses
+        || !matches!(profile.mode, Mode::OpenAi | Mode::Kimi)
     {
         return Ok(body);
     }
@@ -629,12 +632,12 @@ mod tests {
             ("claude-sonnet-4-5-20250929", "claude-sonnet-4-5"),
             ("claude-opus-4-5-20251101", "claude-opus-4-5"),
         ] {
-            let p = profile("anthropic", dated, None);
+            let p = profile(Dialect::Anthropic, dated, None);
             assert!(p.known, "{dated}");
-            assert_eq!(p, profile("anthropic", alias, None), "{dated}");
+            assert_eq!(p, profile(Dialect::Anthropic, alias, None), "{dated}");
         }
         // Not a prefix rule: an unknown snapshot stays passthrough.
-        assert!(!profile("anthropic", "claude-haiku-4-5-20990101", None).known);
+        assert!(!profile(Dialect::Anthropic, "claude-haiku-4-5-20990101", None).known);
     }
 
     /// Fable 5.2 / Mythos 5.2 (released 2026-11-09, platform.claude.com/docs/en/models/fable-5-2/whats-new-fable-5-2):
@@ -642,10 +645,10 @@ mod tests {
     /// the same contract as Fable 5.1. A later minor version that is not in the table stays passthrough.
     #[test]
     fn fable_and_mythos_5_2_share_the_5_1_contract() {
-        let fable_5_1 = profile("anthropic", "claude-fable-5-1", None);
+        let fable_5_1 = profile(Dialect::Anthropic, "claude-fable-5-1", None);
         assert!(fable_5_1.known);
         for model in ["claude-fable-5-2", "claude-mythos-5-2"] {
-            let p = profile("anthropic", model, None);
+            let p = profile(Dialect::Anthropic, model, None);
             assert!(p.known, "{model}");
             assert_eq!(
                 p.efforts,
@@ -669,12 +672,16 @@ mod tests {
                 "{model}"
             );
         }
-        assert!(!profile("anthropic", "claude-fable-5-3", None).known);
+        assert!(!profile(Dialect::Anthropic, "claude-fable-5-3", None).known);
     }
 
     #[test]
     fn kimi_fixed_sampling_and_exact_alias() {
-        let p = profile("openai", "k3", Some("https://api.kimi.com/coding/v1"));
+        let p = profile(
+            Dialect::OpenAi,
+            "k3",
+            Some("https://api.kimi.com/coding/v1"),
+        );
         assert_eq!(p.efforts, ["low", "high", "max"]);
         assert_eq!(p.validate(&json!({"temperature":1})), Err("temperature"));
         assert_eq!(p.validate(&json!({"top_p":1})), Err("top_p"));
@@ -682,12 +689,12 @@ mod tests {
             p.validate(&json!({"reasoning_effort":"medium"})),
             Err("reasoning_effort")
         );
-        assert!(!profile("openai", "k3", Some("https://custom.invalid")).known);
-        assert!(!profile("openai", "my-gpt-6", None).known);
+        assert!(!profile(Dialect::OpenAi, "k3", Some("https://custom.invalid")).known);
+        assert!(!profile(Dialect::OpenAi, "my-gpt-6", None).known);
     }
     #[test]
     fn sampling_depends_on_effective_effort() {
-        let p = profile("openai", "gpt-6-sol", None);
+        let p = profile(Dialect::OpenAi, "gpt-6-sol", None);
         assert!(p.validate(&json!({})).is_ok());
         assert_eq!(p.validate(&json!({"temperature":0.5})), Err("temperature"));
         assert!(
@@ -699,13 +706,13 @@ mod tests {
     fn native_levels_are_not_fabricated_budgets() {
         for (dialect, model, effort, pointer) in [
             (
-                "anthropic",
+                Dialect::Anthropic,
                 "claude-opus-4-6",
                 "max",
                 "/output_config/effort",
             ),
             (
-                "gemini",
+                Dialect::Gemini,
                 "gemini-3.8-flash",
                 "medium",
                 "/generationConfig/thinkingConfig/thinkingLevel",
@@ -737,13 +744,14 @@ mod tests {
     }
     #[test]
     fn defaults_and_caps_survive_and_intersections_are_conservative() {
-        let mut p = profile("openai", "kimi-k3", None);
+        let mut p = profile(Dialect::OpenAi, "kimi-k3", None);
         let body = Bytes::from_static(br#"{"model":"kimi-k3","max_tokens":256}"#);
         let v: Value =
-            serde_json::from_slice(&completion_cap(&p, "openai", body, false).unwrap()).unwrap();
+            serde_json::from_slice(&completion_cap(&p, Dialect::OpenAi, body, false).unwrap())
+                .unwrap();
         assert_eq!(v["max_completion_tokens"], 256);
         assert!(v.get("reasoning_effort").is_none());
-        p.intersect(&profile("openai", "gpt-6-astra", None));
+        p.intersect(&profile(Dialect::OpenAi, "gpt-6-astra", None));
         assert_eq!(p.efforts, ["low", "high", "max"]);
         assert_eq!(p.default_effort, None);
         p.intersect(&ParameterProfile::default());
@@ -758,8 +766,8 @@ mod tests {
             budget_tokens: Some(2048),
         };
         let out = apply_effort(
-            &profile("anthropic", "claude-sonnet-4-5", None),
-            "anthropic",
+            &profile(Dialect::Anthropic, "claude-sonnet-4-5", None),
+            Dialect::Anthropic,
             &body,
             &body,
             Some(d),
@@ -777,8 +785,8 @@ mod tests {
         let bytes = Bytes::from(source.to_string());
         let directive = crate::reasoning::parse_request_value(source).merge(None);
         apply_effort(
-            &profile("anthropic", model, None),
-            "anthropic",
+            &profile(Dialect::Anthropic, model, None),
+            Dialect::Anthropic,
             &bytes,
             &bytes,
             directive,
@@ -827,7 +835,7 @@ mod tests {
             "messages": [],
         });
         assert!(
-            !profile("anthropic", "claude-opus-4-6", None)
+            !profile(Dialect::Anthropic, "claude-opus-4-6", None)
                 .efforts
                 .contains(&"xhigh")
         );
@@ -849,8 +857,8 @@ mod tests {
             budget_tokens: None,
         };
         let out = apply_effort(
-            &profile("anthropic", "claude-sonnet-5-5", None),
-            "anthropic",
+            &profile(Dialect::Anthropic, "claude-sonnet-5-5", None),
+            Dialect::Anthropic,
             &bytes,
             &bytes,
             Some(suffix),
@@ -921,8 +929,8 @@ mod tests {
         let source: Value = serde_json::from_slice(&bytes).unwrap();
         let directive = crate::reasoning::parse_request_value(&source).merge(None);
         let out = apply_effort(
-            &profile("anthropic", "claude-sonnet-5-5", None),
-            "anthropic",
+            &profile(Dialect::Anthropic, "claude-sonnet-5-5", None),
+            Dialect::Anthropic,
             &bytes,
             &bytes,
             directive,
@@ -932,8 +940,8 @@ mod tests {
         .unwrap();
         assert_eq!(out.as_ref(), raw);
         let plan = plan_effort(
-            &profile("anthropic", "claude-sonnet-5-5", None),
-            "anthropic",
+            &profile(Dialect::Anthropic, "claude-sonnet-5-5", None),
+            Dialect::Anthropic,
             &source,
             &source,
             directive,
@@ -952,8 +960,8 @@ mod tests {
         let directive = crate::reasoning::parse_request_value(&source).merge(None);
         assert!(directive.is_some());
         let plan = plan_effort(
-            &profile("gemini", "gemini-3.1-flash-image-preview", None),
-            "gemini",
+            &profile(Dialect::Gemini, "gemini-3.1-flash-image-preview", None),
+            Dialect::Gemini,
             &source,
             &source,
             directive,

@@ -170,7 +170,11 @@ fn evaluate_tool_call_response(
 }
 
 fn resolve_anthropic_thinking_mode(upstream_model: &str) -> Option<&'static str> {
-    let profile = okapi_providers::model_parameters::profile("anthropic", upstream_model, None);
+    let profile = okapi_providers::model_parameters::profile(
+        okapi_providers::registry::Dialect::Anthropic,
+        upstream_model,
+        None,
+    );
     if !profile.efforts.is_empty() {
         return Some("adaptive");
     }
@@ -192,7 +196,7 @@ fn resolve_anthropic_thinking_mode(upstream_model: &str) -> Option<&'static str>
 }
 
 async fn run_signature_probe(p: &PreparedVerify) -> (SignatureCheck, Option<String>) {
-    if p.upstream_dialect != "anthropic" {
+    if p.upstream_dialect != okapi_providers::registry::Dialect::Anthropic {
         return (
             SignatureCheck::skipped("Applicable only to Anthropic-dialect channels."),
             None,

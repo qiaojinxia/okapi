@@ -191,7 +191,7 @@ fn build_upstream_body_cow(
         },
     )?;
     let native_responses = plan.native_responses();
-    let dialect = plan.dialect.as_str();
+    let dialect = plan.dialect;
     record_conversion_loss(bill, info, plan, parsed_source.as_ref());
     let mut working = WorkingBody::new(source.clone(), parsed_source);
 

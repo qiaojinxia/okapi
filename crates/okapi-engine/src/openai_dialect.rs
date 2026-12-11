@@ -14,7 +14,7 @@ use super::state::AppState;
 use bytes::Bytes;
 use okapi_providers::UpstreamError;
 use okapi_providers::openai::EmbeddingsResponse;
-use okapi_providers::{ChatResponse, Outbound, azure};
+use okapi_providers::{Outbound, azure};
 use okapi_store::channels::ChannelCandidate;
 
 /// 渠道出站修饰（代理 + 额外头）。热路径每次克隆小 vec，避免 store 依赖 providers。
@@ -98,51 +98,6 @@ impl AppState {
             }
         })
         .await
-    }
-
-    /// chat completions（流式 / 非流式）。`upstream_model` 是映射后的上游名——Azure 下
-    /// 即部署名，进 URL；`body` 的 `model` 字段已由调用方重写为同一值。
-    pub async fn openai_chat(
-        &self,
-        cand: &ChannelCandidate,
-        endpoint: &str,
-        upstream_model: &str,
-        body: Bytes,
-        stream: bool,
-    ) -> Result<ChatResponse, UpstreamError> {
-        let outbound = outbound(cand);
-        self.openai_chat_with_outbound(cand, endpoint, upstream_model, body, stream, &outbound)
-            .await
-    }
-
-    pub async fn openai_chat_with_outbound(
-        &self,
-        cand: &ChannelCandidate,
-        endpoint: &str,
-        upstream_model: &str,
-        body: Bytes,
-        stream: bool,
-        outbound: &Outbound,
-    ) -> Result<ChatResponse, UpstreamError> {
-        let base = openai_base(cand);
-        match self
-            .infer_via(
-                okapi_providers::inference::Surface::Chat,
-                super::dialect::InferCall {
-                    cand,
-                    endpoint,
-                    base: &base,
-                    model: upstream_model,
-                    body,
-                    stream,
-                    outbound,
-                },
-            )
-            .await?
-        {
-            okapi_providers::inference::Response::OpenAi(response) => Ok(response),
-            _ => Err(UpstreamError::Response("adapter_response_mismatch".into())),
-        }
     }
 
     /// 非流式 JSON 端点（`path` 形如 `/embeddings`、`/images/generations`、`/rerank`）。

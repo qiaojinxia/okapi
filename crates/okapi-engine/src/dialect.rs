@@ -8,8 +8,8 @@ use okapi_providers::registry;
 use okapi_providers::{Outbound, UpstreamError};
 use okapi_store::ChannelCandidate;
 
-pub fn upstream_dialect(provider: &str, model: &str) -> &'static str {
-    registry::lookup(provider).map_or("opaque", |adapter| adapter.dialect(model).as_str())
+pub fn upstream_dialect(provider: &str, model: &str) -> registry::Dialect {
+    registry::lookup(provider).map_or(registry::Dialect::Opaque, |adapter| adapter.dialect(model))
 }
 pub struct InferCall<'a> {
     pub cand: &'a ChannelCandidate,
@@ -114,59 +114,6 @@ impl AppState {
         })
         .await
     }
-
-    pub async fn responses_via(
-        &self,
-        compact: bool,
-        call: InferCall<'_>,
-    ) -> Result<okapi_providers::ChatResponse, UpstreamError> {
-        match self.infer_via(Surface::Responses { compact }, call).await? {
-            Response::OpenAi(response) => Ok(response),
-            _ => Err(UpstreamError::Response("adapter_response_mismatch".into())),
-        }
-    }
-
-    pub async fn messages_via(
-        &self,
-        call: InferCall<'_>,
-    ) -> Result<okapi_providers::anthropic::MessagesResponse, UpstreamError> {
-        match self.infer_via(Surface::Messages, call).await? {
-            Response::Messages(response) => Ok(response),
-            _ => Err(UpstreamError::Response("adapter_response_mismatch".into())),
-        }
-    }
-
-    pub async fn generate_via(
-        &self,
-        cand: &ChannelCandidate,
-        endpoint: &str,
-        base: &str,
-        model: &str,
-        body: Bytes,
-        stream: bool,
-    ) -> Result<okapi_providers::gemini::GeminiResponse, UpstreamError> {
-        let outbound = super::openai_dialect::outbound(cand);
-        self.generate_via_outbound(InferCall {
-            cand,
-            endpoint,
-            base,
-            model,
-            body,
-            stream,
-            outbound: &outbound,
-        })
-        .await
-    }
-
-    pub async fn generate_via_outbound(
-        &self,
-        call: InferCall<'_>,
-    ) -> Result<okapi_providers::gemini::GeminiResponse, UpstreamError> {
-        match self.infer_via(Surface::Generate, call).await? {
-            Response::Gemini(response) => Ok(response),
-            _ => Err(UpstreamError::Response("adapter_response_mismatch".into())),
-        }
-    }
 }
 
 #[cfg(test)]
@@ -175,19 +122,34 @@ mod tests {
 
     #[test]
     fn dialect_by_provider_and_model() {
-        assert_eq!(upstream_dialect("openai", "gpt-4o"), "openai");
-        assert_eq!(upstream_dialect("openai_compat", "x"), "openai");
-        assert_eq!(upstream_dialect("azure", "x"), "openai");
-        assert_eq!(upstream_dialect("anthropic", "claude-3"), "anthropic");
+        assert_eq!(
+            upstream_dialect("openai", "gpt-4o"),
+            registry::Dialect::OpenAi
+        );
+        assert_eq!(
+            upstream_dialect("openai_compat", "x"),
+            registry::Dialect::OpenAi
+        );
+        assert_eq!(upstream_dialect("azure", "x"), registry::Dialect::OpenAi);
+        assert_eq!(
+            upstream_dialect("anthropic", "claude-3"),
+            registry::Dialect::Anthropic
+        );
         assert_eq!(
             upstream_dialect("bedrock", "us.anthropic.claude-v1:0"),
-            "anthropic"
+            registry::Dialect::Anthropic
         );
-        assert_eq!(upstream_dialect("gemini", "gemini-2.5-pro"), "gemini");
+        assert_eq!(
+            upstream_dialect("gemini", "gemini-2.5-pro"),
+            registry::Dialect::Gemini
+        );
         assert_eq!(
             upstream_dialect("vertex", "claude-sonnet-4-5@20250929"),
-            "anthropic"
+            registry::Dialect::Anthropic
         );
-        assert_eq!(upstream_dialect("vertex", "gemini-2.5-flash"), "gemini");
+        assert_eq!(
+            upstream_dialect("vertex", "gemini-2.5-flash"),
+            registry::Dialect::Gemini
+        );
     }
 }

@@ -140,8 +140,12 @@ impl ToolAdmission {
     }
 
     /// Pre-check on an immutable `Value` before cloning a copy-on-write body.
-    pub fn needs_restore(&self, current: &Value, dialect: &str) -> Result<bool, UpstreamError> {
-        if self.has_tools() && dialect != "anthropic" {
+    pub fn needs_restore(
+        &self,
+        current: &Value,
+        dialect: okapi_providers::registry::Dialect,
+    ) -> Result<bool, UpstreamError> {
+        if self.has_tools() && dialect != okapi_providers::registry::Dialect::Anthropic {
             return Err(build_error("tools.provider"));
         }
         let mut has_native = false;
@@ -156,8 +160,12 @@ impl ToolAdmission {
     }
 
     /// Mutate `value` in place to strip native tools and restore the admitted definitions.
-    pub fn restore_value(&self, value: &mut Value, dialect: &str) -> Result<(), UpstreamError> {
-        if self.has_tools() && dialect != "anthropic" {
+    pub fn restore_value(
+        &self,
+        value: &mut Value,
+        dialect: okapi_providers::registry::Dialect,
+    ) -> Result<(), UpstreamError> {
+        if self.has_tools() && dialect != okapi_providers::registry::Dialect::Anthropic {
             return Err(build_error("tools.provider"));
         }
         let mut ordinary = Vec::new();
@@ -182,8 +190,12 @@ impl ToolAdmission {
     /// Directional converters handle ordinary tools. Restore the authorized native
     /// definitions afterwards, without changing them into client function tools.
     #[cfg(test)]
-    pub fn restore(&self, body: Bytes, dialect: &str) -> Result<Bytes, UpstreamError> {
-        if self.has_tools() && dialect != "anthropic" {
+    pub fn restore(
+        &self,
+        body: Bytes,
+        dialect: okapi_providers::registry::Dialect,
+    ) -> Result<Bytes, UpstreamError> {
+        if self.has_tools() && dialect != okapi_providers::registry::Dialect::Anthropic {
             return Err(build_error("tools.provider"));
         }
         let mut value: Value = serde_json::from_slice(&body).map_err(|_| build_error("tools"))?;
@@ -378,13 +390,24 @@ mod tests {
             let p = plan(&tool);
             assert!(p.has_tools());
             assert!(p.estimated_usage().is_none());
-            let restored = p.restore(Bytes::from_static(b"{}"), "anthropic").unwrap();
+            let restored = p
+                .restore(
+                    Bytes::from_static(b"{}"),
+                    okapi_providers::registry::Dialect::Anthropic,
+                )
+                .unwrap();
             p.verify_outbound(&restored).unwrap();
             assert_eq!(
                 serde_json::from_slice::<Value>(&restored).unwrap()["tools"],
                 json!([tool])
             );
-            assert!(p.restore(Bytes::from_static(b"{}"), "openai").is_err());
+            assert!(
+                p.restore(
+                    Bytes::from_static(b"{}"),
+                    okapi_providers::registry::Dialect::OpenAi
+                )
+                .is_err()
+            );
             assert!(p.verify_outbound(b"{}").is_err());
             for count in [None, Some(0), Some(2)] {
                 let coverage = p
@@ -430,14 +453,20 @@ mod tests {
                 Bytes::from_static(
                     br#"{"messages":[],"tools":[{"name":"local","input_schema":{}}]}"#,
                 ),
-                "anthropic",
+                okapi_providers::registry::Dialect::Anthropic,
             )
             .unwrap();
         p.verify_outbound(&b).unwrap();
         let v: Value = serde_json::from_slice(&b).unwrap();
         assert_eq!(v["tools"][1]["max_uses"], 5);
         assert_eq!(v["tools"][1]["allowed_domains"], json!(["example.org"]));
-        assert!(p.restore(Bytes::from_static(b"{}"), "openai").is_err());
+        assert!(
+            p.restore(
+                Bytes::from_static(b"{}"),
+                okapi_providers::registry::Dialect::OpenAi
+            )
+            .is_err()
+        );
         assert!(!plan(&json!({"type":"function","function":{"name":"web_search"}})).has_tools());
         assert!(!plan(&json!({"name":"web_search","input_schema":{"type":"object"}})).has_tools());
     }
@@ -456,7 +485,11 @@ mod tests {
             let p = plan(&tool);
             assert!(!p.has_tools());
             let body = Bytes::from(serde_json::to_vec(&json!({"tools":[tool]})).unwrap());
-            assert_eq!(p.restore(body.clone(), "openai").unwrap(), body);
+            assert_eq!(
+                p.restore(body.clone(), okapi_providers::registry::Dialect::OpenAi)
+                    .unwrap(),
+                body
+            );
         }
     }
 

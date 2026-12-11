@@ -61,7 +61,7 @@ struct PreparedVerify {
     pub(super) key_id: Option<i64>,
     pub(super) mimic_profile_active: bool,
     pub(super) primary_surface: Surface,
-    pub(super) upstream_dialect: &'static str,
+    pub(super) upstream_dialect: okapi_providers::registry::Dialect,
     pub(super) checks: VerifyCheckSelection,
     pub(super) max_tokenizer_probes: usize,
     pub(super) ctx: CallContext,
@@ -191,7 +191,7 @@ async fn prepare(
     });
     let primary_surface = if requires_responses {
         Surface::Responses
-    } else if upstream_dialect == "anthropic" {
+    } else if upstream_dialect == okapi_providers::registry::Dialect::Anthropic {
         Surface::Messages
     } else {
         Surface::Chat
