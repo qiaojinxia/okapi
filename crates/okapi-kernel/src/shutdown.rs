@@ -7,6 +7,21 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 use tokio::sync::Notify;
 
+/// 停机信号，装箱成具体类型：`run_with_state` 们因此不对它泛型。泛型时整套 axum / hyper 服务栈与
+/// worker 的调度循环会在每个调用方（主程序）里按调用点各单态化一遍——release 构建最后一步主程序的
+/// 编译时间大半花在这上面，且任何改动都要重来。
+pub type Stop = std::pin::Pin<Box<dyn Future<Output = ()> + Send>>;
+
+/// 跨 crate 的角色入口返回的 future。`async fn` 被别的 crate `await` 时，它的状态机连同它等待的
+/// 整棵异步调用树会在调用方 crate 里重新单态化一遍（release 不共享泛型实例）；入口装箱成
+/// `dyn Future` 后只在定义它的 crate 里编一次。主程序 crate 因此从约 7 万个单态化项降下来。
+pub type BoxRun<'a, T> = std::pin::Pin<Box<dyn Future<Output = anyhow::Result<T>> + Send + 'a>>;
+
+/// [`signal`] 装箱成 [`Stop`]。
+pub fn stop_on_signal() -> Stop {
+    Box::pin(signal())
+}
+
 /// 等待 SIGINT 或 SIGTERM。编排层（Docker / K8s）停容器发的是 SIGTERM；
 /// 只听 Ctrl-C 的进程会被它直接掐死，在途 SSE 断在半截、后台结算丢失。
 pub async fn signal() {

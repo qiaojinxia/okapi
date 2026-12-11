@@ -266,7 +266,7 @@ async fn run_console(cfg: Config) -> anyhow::Result<()> {
         )
         .await?
     };
-    console::run_with_state(cfg, state, true, okapi_kernel::shutdown::signal()).await
+    console::run_with_state(cfg, state, true, okapi_kernel::shutdown::stop_on_signal()).await
 }
 
 struct StopOnDrop(tokio::sync::watch::Sender<bool>);
@@ -327,35 +327,25 @@ async fn run_all(cfg: Config) -> anyhow::Result<()> {
         okapi_kernel::shutdown::signal().await;
         signal_tx.send_replace(true);
     });
-    let wait_stop = |rx: tokio::sync::watch::Receiver<bool>| {
+    let wait_stop = |rx: tokio::sync::watch::Receiver<bool>| -> okapi_kernel::shutdown::Stop {
         let mut rx = rx;
-        async move {
+        Box::pin(async move {
             let _ = rx.wait_for(|stop| *stop).await;
-        }
+        })
     };
 
     let gw_cfg = cfg.clone();
     let worker_cfg = cfg.clone();
     tokio::try_join!(
-        Box::pin(gateway::run_with_state(
-            gw_cfg,
-            gateway_state,
-            false,
-            wait_stop(stop_tx.subscribe()),
-        )),
-        Box::pin(worker::run_with_state(
+        gateway::run_with_state(gw_cfg, gateway_state, false, wait_stop(stop_tx.subscribe()),),
+        worker::run_with_state(
             worker_cfg,
             worker_state,
             redis,
             false,
             wait_stop(stop_tx.subscribe()),
-        )),
-        Box::pin(console::run_with_state(
-            cfg,
-            console_state,
-            false,
-            wait_stop(stop_tx.subscribe()),
-        )),
+        ),
+        console::run_with_state(cfg, console_state, false, wait_stop(stop_tx.subscribe()),),
     )
     .map(|_| ())
 }

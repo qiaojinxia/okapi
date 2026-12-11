@@ -38,6 +38,7 @@ use axum::response::Response;
 use axum::routing::{get, post};
 use okapi_kernel::config::Config;
 use okapi_kernel::error::AppError;
+use okapi_kernel::shutdown::BoxRun;
 use okapi_providers::model_parameters::ParameterProfile;
 use state::AppState;
 use std::sync::Arc;
@@ -135,19 +136,26 @@ pub async fn run(cfg: Config) -> anyhow::Result<()> {
         cfg.nats_url.as_deref(),
     )
     .await?;
-    run_with_state(cfg, state, true, okapi_kernel::shutdown::signal()).await
+    run_with_state(cfg, state, true, okapi_kernel::shutdown::stop_on_signal()).await
 }
 
 /// Run the gateway HTTP server on an already-assembled `AppState` (shared in `okapi all`).
-pub async fn run_with_state<F>(
+#[inline(never)]
+pub fn run_with_state(
     cfg: Config,
     state: AppState,
     spawn_sync: bool,
-    stop: F,
-) -> anyhow::Result<()>
-where
-    F: std::future::Future<Output = ()> + Send + 'static,
-{
+    stop: okapi_kernel::shutdown::Stop,
+) -> BoxRun<'static, ()> {
+    Box::pin(serve(cfg, state, spawn_sync, stop))
+}
+
+async fn serve(
+    cfg: Config,
+    state: AppState,
+    spawn_sync: bool,
+    stop: okapi_kernel::shutdown::Stop,
+) -> anyhow::Result<()> {
     // §6.5 生产护栏：release 构建启用单用户模式须显式二次确认
     if cfg.single_user_mode
         && !cfg!(debug_assertions)

@@ -191,29 +191,37 @@ pub async fn run(cfg: Config) -> anyhow::Result<()> {
         nats,
     )
     .await?;
-    Box::pin(run_with_state(
+    run_with_state(
         cfg,
         image_state,
         redis,
         true,
-        okapi_kernel::shutdown::signal(),
-    ))
+        okapi_kernel::shutdown::stop_on_signal(),
+    )
     .await
 }
 
 /// Run the background worker on an already-assembled `AppState` and Redis client (shared in `okapi all`).
-// 六个周期任务 tick 的选择循环，拆分损害调度全貌可读性
-#[allow(clippy::too_many_lines)]
-pub async fn run_with_state<F>(
+#[inline(never)]
+pub fn run_with_state(
     cfg: Config,
     image_state: okapi_engine::state::AppState,
     redis: fred::clients::Client,
     spawn_sync: bool,
-    stop: F,
-) -> anyhow::Result<()>
-where
-    F: std::future::Future<Output = ()> + Send,
-{
+    stop: okapi_kernel::shutdown::Stop,
+) -> okapi_kernel::shutdown::BoxRun<'static, ()> {
+    Box::pin(supervise(cfg, image_state, redis, spawn_sync, stop))
+}
+
+// 六个周期任务 tick 的选择循环，拆分损害调度全貌可读性
+#[allow(clippy::too_many_lines)]
+async fn supervise(
+    cfg: Config,
+    image_state: okapi_engine::state::AppState,
+    redis: fred::clients::Client,
+    spawn_sync: bool,
+    stop: okapi_kernel::shutdown::Stop,
+) -> anyhow::Result<()> {
     let pg = image_state.pg.clone();
     let notifier = notify::Notifier::new(pg.clone(), redis.clone());
     let ledger = BalanceLedger::new(redis.clone());
