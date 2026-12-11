@@ -356,3 +356,88 @@ async fn one_key_is_probed_once_per_interval() {
     assert_eq!(second.probed, 0, "{second:?}");
     env.retire(&[channel]).await;
 }
+
+/// 只认自定义鉴权头的上游：内置路径 / 凭证头一律 401，声明式路由的路径带 `X-Custom-Key` 才 200。
+async fn custom_auth_upstream(hits: Arc<Mutex<Vec<String>>>) -> String {
+    async fn handle(
+        State(hits): State<Arc<Mutex<Vec<String>>>>,
+        uri: axum::http::Uri,
+        headers: axum::http::HeaderMap,
+    ) -> Response {
+        hits.lock().unwrap().push(uri.path().to_owned());
+        let custom = headers.get("x-custom-key").and_then(|v| v.to_str().ok());
+        if uri.path() == "/v1/custom/chat" && custom == Some("Token sk-probe") {
+            return ExtractJson(json!({"id": "x", "object": "chat.completion", "choices": []}))
+                .into_response();
+        }
+        (
+            StatusCode::UNAUTHORIZED,
+            ExtractJson(json!({"error": {"code": "invalid_api_key", "message": "bad key"}})),
+        )
+            .into_response()
+    }
+    let app = Router::new()
+        .route("/v1/chat/completions", post(handle))
+        .route("/v1/custom/chat", post(handle))
+        .with_state(hits);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/v1", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    base
+}
+
+/// 渠道用 `advanced_routes` 配了自定义上游路径与鉴权头：探测照真实请求那条路由发，
+/// 好 key 不会因为探测拿内置的 `Authorization: Bearer` 去打而被 401 判成凭证失效。
+#[tokio::test]
+async fn a_channel_with_a_custom_auth_route_is_probed_the_way_its_traffic_is_sent() {
+    let env = Env::start().await;
+    let hits = Arc::new(Mutex::new(Vec::new()));
+    let base = custom_auth_upstream(hits.clone()).await;
+    let model = format!("probe-route-{}", env.suffix);
+    okapi_store::provision::create_model_ratio(&env.pg, &model, "1", "1", "1")
+        .await
+        .unwrap();
+    let settings = json!({"advanced_routes": [{
+        "incoming_path": "/v1/chat/completions",
+        "upstream_path": "/custom/chat",
+        "auth": {"header": "X-Custom-Key", "prefix": "Token "}
+    }]});
+    let (channel, key) = okapi_store::provision::create_channel_configured(
+        &env.pg,
+        okapi_store::provision::ChannelCreate {
+            name: &model,
+            provider: "openai_compat",
+            api_base: &base,
+            credential: "sk-probe",
+            models: &[model.as_str()],
+            trust_upstream_usage: false,
+            owner_id: None,
+            settings: Some(&settings),
+            priority: 0,
+            max_concurrency: None,
+            cost_milli: None,
+            pools: None,
+            egress: None,
+            egress_preassigned: None,
+        },
+        None,
+    )
+    .await
+    .unwrap();
+
+    let report = env.round(ChannelProbeMode::All).await;
+    assert_eq!(report.failed, 0, "{report:?}");
+    assert_eq!(
+        hits.lock().unwrap().clone(),
+        vec!["/v1/custom/chat".to_owned()],
+        "the probe follows the route's path and header"
+    );
+    assert_eq!(
+        env.key_state(key).await,
+        (1, 0, None, false),
+        "a good key stays in rotation"
+    );
+    env.retire(&[channel]).await;
+}

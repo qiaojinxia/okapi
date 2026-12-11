@@ -1,5 +1,6 @@
 //! 渠道 key 的探测与模型发现（控制台「测试 / 拉模型」与 worker 的后台探测共用）：
 //! - 静态 key 直连渠道按协议拼最小请求、带上网关真实请求同款的协议头、校验 2xx JSON 响应；
+//!   渠道配了命中的 `advanced_routes` 时，模型级探测改走真实请求同一个执行函数（自定义路径 / 鉴权头 / 查询参数）；
 //! - 云厂商（Bedrock / Vertex）与订阅 OAuth（anthropic_max / codex）的模型级测活复用注册表
 //!   `inference::Registry` 与共享凭证刷新路径，避免控制面直接耦合具体厂商传输。
 use super::state::AppState;
@@ -13,7 +14,9 @@ use okapi_providers::gemini::GeminiResponse;
 use okapi_providers::inference::{
     Request as InferenceRequest, Response as InferenceResponse, Surface,
 };
-use okapi_providers::registry::{self, AdapterKind, CredentialKind, Dialect, NativeResponses};
+use okapi_providers::registry::{
+    self, AdapterKind, ApiFormat, CredentialKind, Dialect, NativeResponses,
+};
 use serde_json::{Value, json};
 
 /// 探测响应体上限：模型列表和补全都是几百字节到几 KB 的 JSON，8 MiB 已经很宽。
@@ -161,11 +164,89 @@ pub fn credential_header(provider: &str, credential: String) -> (String, String)
     }
 }
 
+/// 渠道配了 `advanced_routes`（自定义上游路径 / 鉴权头 / 查询参数鉴权）时，模型级探测要走的那条路由。
+/// 先按协议的原生入口匹配，再试其余入口：只要真实流量有一条路会走声明式路由，探测就照它发——
+/// 拿内置协议的路径和凭证头去打一个只认自定义头的上游，好 key 会被 401 判成凭证失效。
+fn probe_route(
+    provider: &str,
+    settings: &Value,
+    requested_model: &str,
+    upstream_model: &str,
+) -> Option<okapi_providers::advanced_routes::MatchedRoute> {
+    let routes = settings.get("advanced_routes")?;
+    let native = match registry::lookup(provider).map(|adapter| adapter.kind) {
+        Some(AdapterKind::Anthropic) => ApiFormat::Messages,
+        Some(AdapterKind::Gemini) => ApiFormat::Gemini,
+        _ => ApiFormat::ChatCompletions,
+    };
+    [
+        native,
+        ApiFormat::ChatCompletions,
+        ApiFormat::Messages,
+        ApiFormat::Responses,
+        ApiFormat::Gemini,
+    ]
+    .into_iter()
+    .find_map(|ingress| {
+        okapi_providers::advanced_routes::match_route(
+            routes,
+            ingress,
+            requested_model,
+            upstream_model,
+        )
+    })
+}
+
+/// 发往上游的那一格协议下的最小补全体（路由的转换目标，不是入口格式）。
+fn probe_body(target: ApiFormat, model: &str) -> Bytes {
+    let body = match target {
+        ApiFormat::Messages | ApiFormat::ChatCompletions => {
+            json!({"model": model, "max_tokens": PROBE_MAX_TOKENS,
+                   "messages": [{"role": "user", "content": "ping"}]})
+        }
+        ApiFormat::Gemini => json!({"contents": [{"parts": [{"text": "ping"}]}],
+                                    "generationConfig": {"maxOutputTokens": PROBE_MAX_TOKENS}}),
+        ApiFormat::Responses | ApiFormat::ResponsesCompact => {
+            json!({"model": model, "input": "ping", "max_output_tokens": PROBE_MAX_TOKENS})
+        }
+    };
+    Bytes::from(body.to_string())
+}
+
+/// 按声明式路由探测：与真实请求同一个执行函数（`advanced_routes::execute`），路径、鉴权头 / 查询参数都由它拼。
+async fn probe_via_route(
+    state: &AppState,
+    matched: &okapi_providers::advanced_routes::MatchedRoute,
+    base: &str,
+    upstream_model: &str,
+    credential: &str,
+    outbound: &okapi_providers::Outbound,
+) -> Result<u16, UpstreamError> {
+    let target = matched.converter.to;
+    okapi_providers::advanced_routes::execute(
+        &state.upstreams.http,
+        okapi_providers::advanced_routes::ExecuteRequest {
+            route: &matched.route,
+            target,
+            base,
+            upstream_model,
+            credential,
+            body: probe_body(target, upstream_model),
+            stream: false,
+            outbound,
+        },
+    )
+    .await
+    .map(|response| inference_response_status(&response))
+}
+
 /// 一次模型级探测要用到的全部输入。
 pub struct ProbeTarget<'a> {
     pub provider: &'a str,
     /// 渠道地址，不带结尾的 `/`。
     pub api_base: &'a str,
+    /// 客户端口径的模型名（匹配声明式路由的 `models` 用）。
+    pub requested_model: &'a str,
     /// 上游名（已过 `model_mapping`；azure 下即部署名）。
     pub model: &'a str,
     pub api_version: Option<&'a str>,
@@ -193,6 +274,37 @@ pub async fn probe_model(
     state: &AppState,
     target: ProbeTarget<'_>,
 ) -> Result<ProbeOutcome, AppError> {
+    if let Some(matched) = probe_route(
+        target.provider,
+        target.settings,
+        target.requested_model,
+        target.model,
+    ) {
+        let outbound = okapi_providers::Outbound::from_settings(target.settings, target.proxy_url);
+        let started = std::time::Instant::now();
+        let outcome = probe_via_route(
+            state,
+            &matched,
+            target.api_base,
+            target.model,
+            &target.credential,
+            &outbound,
+        )
+        .await;
+        let latency_ms = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
+        let (http_status, failure) = match outcome {
+            Ok(status) => (Some(status), None),
+            Err(error) => (
+                error.upstream_status().and_then(|s| u16::try_from(s).ok()),
+                Some(error),
+            ),
+        };
+        return Ok(ProbeOutcome {
+            latency_ms,
+            http_status,
+            failure,
+        });
+    }
     let (method, url, body) = probe_request(
         target.provider,
         target.api_base,
@@ -507,6 +619,33 @@ pub async fn probe_channel(
         )
     {
         return Ok(probe_managed_channel(state, adapter, input).await);
+    }
+    if let Some(upstream_model) = input.upstream_model
+        && let Some(matched) = probe_route(
+            input.provider,
+            input.settings,
+            input.requested_model.unwrap_or(upstream_model),
+            upstream_model,
+        )
+    {
+        let outbound = okapi_providers::Outbound::from_settings(input.settings, input.proxy_url);
+        let started = std::time::Instant::now();
+        let outcome = probe_via_route(
+            state,
+            &matched,
+            input.api_base,
+            upstream_model,
+            input.credential,
+            &outbound,
+        )
+        .await;
+        let latency_ms = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
+        return Ok(format_probe_result(
+            outcome,
+            latency_ms,
+            "model",
+            input.requested_model,
+        ));
     }
 
     let (auth_header, auth_value) = credential_header(input.provider, input.credential.to_owned());

@@ -188,6 +188,7 @@ async fn probe_one(state: &AppState, key: ProbeKey) -> Verdict {
         ProbeTarget {
             provider: &key.provider,
             api_base: base,
+            requested_model: &key.probe_model,
             model: upstream_model.as_ref(),
             api_version,
             settings: &key.settings,
