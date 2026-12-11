@@ -207,6 +207,15 @@ async fn concurrent_idempotent_submissions_consume_one_rate_admission() {
     env.close().await;
 }
 
+/// 离下一分钟不到 10 秒就先等过去（同 gateway_token_count 里的同名函数）。
+async fn wait_out_minute_boundary() {
+    let into = chrono::Utc::now().timestamp().rem_euclid(60);
+    if into >= 50 {
+        let left = u64::try_from(61 - into).unwrap_or(1);
+        tokio::time::sleep(std::time::Duration::from_secs(left)).await;
+    }
+}
+
 #[tokio::test]
 async fn corrupted_rate_storage_fails_closed_without_partial_admission() {
     let env = Env::new().await;
@@ -214,9 +223,12 @@ async fn corrupted_rate_storage_fails_closed_without_partial_admission() {
     let redis = okapi_store::connect_redis(&std::env::var("OKAPI_REDIS_URL").unwrap())
         .await
         .unwrap();
-    let minute = chrono::Utc::now().timestamp() / 60;
-    let model_key = format!("rl:{{{}}}:m:{}:rpm:{minute}", env.uid, env.model);
+    let mut model_key = String::new();
     for corrupt in ["invalid", "1e2", "1.0", "01", "-1", "9007199254740992"] {
+        // 限速按自然分钟分桶：写坏的键和请求要落在同一分钟，否则请求读的是新窗口的空键而放行
+        wait_out_minute_boundary().await;
+        let minute = chrono::Utc::now().timestamp() / 60;
+        model_key = format!("rl:{{{}}}:m:{}:rpm:{minute}", env.uid, env.model);
         redis
             .set::<(), _, _>(&model_key, corrupt, None, None, false)
             .await
