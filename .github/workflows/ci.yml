@@ -22,9 +22,39 @@ env:
   OKAPI_WEB_DIR: ${{ github.workspace }}/frontend/dist
 
 jobs:
-  check:
+  # 格式、守卫、clippy 只跑一次；不需要数据库，与测试分片并行
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: dtolnay/rust-toolchain@89b12181fb390509a0842a86cc55eeb8eb928c1d # stable
+        with:
+          # 与 rust-toolchain.toml 一致：版本钉死，升级时单独改
+          toolchain: 1.99.0
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+      - name: 格式检查
+        run: cargo fmt --all --check
+      - name: 计费红线守卫
+        run: |
+          python3 scripts/test_guard_float_literals.py
+          bash scripts/guard-no-float.sh
+      - name: API 路由清单与验证报告守卫
+        run: |
+          python3 scripts/test_api_surface.py
+          python3 scripts/test_core_test_summary.py
+          python3 scripts/api-surface.py --check docs/api-surface.json
+      - name: clippy（-D warnings）
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+  # 全量隔离测试单机要 53–102 分钟：按套件轮转分成 4 片，各自一套 services，互不共享库
+  test:
     needs: frontend
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
     services:
       postgres:
         image: postgres:16-alpine
@@ -101,31 +131,20 @@ jobs:
           fi
       - uses: dtolnay/rust-toolchain@89b12181fb390509a0842a86cc55eeb8eb928c1d # stable
         with:
-          # 与 rust-toolchain.toml 一致：版本钉死，升级时单独改
           toolchain: 1.99.0
-          components: rustfmt, clippy
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
-      - name: 格式检查
-        run: cargo fmt --all --check
-      - name: 计费红线守卫
-        run: |
-          python3 scripts/test_guard_float_literals.py
-          bash scripts/guard-no-float.sh
-      - name: API 路由清单与验证报告守卫
-        run: |
-          python3 scripts/test_api_surface.py
-          python3 scripts/test_core_test_summary.py
-          python3 scripts/api-surface.py --check docs/api-surface.json
-      - name: clippy（-D warnings）
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        with:
+          # 4 片编出来的东西相同：共用一份缓存，只让第 0 片写回
+          shared-key: test
+          save-if: ${{ matrix.shard == 0 }}
       - name: 安装隔离测试使用的数据库客户端
         run: sudo apt-get update && sudo apt-get install -y postgresql-client redis-tools
       - name: 测试并生成逐套件报告
         shell: bash
         run: |
-          # 全局配置用例顺序执行；用例内部的并发/竞态断言仍照常运行。
+          # 全局配置用例顺序执行；用例内部的并发/竞态断言仍照常运行。文档测试只在第 0 片跑。
           set +e
-          python3 scripts/test-isolated.py --services 2>&1 | tee core-tests.log
+          python3 scripts/test-isolated.py --services --shard ${{ matrix.shard }}/4 2>&1 | tee core-tests.log
           okapi_test_exit=${PIPESTATUS[0]}
           set -e
           python3 scripts/summarize-core-tests.py core-tests.log --out core-tests.json --exit-code "$okapi_test_exit"
@@ -148,7 +167,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: core-api-verification
+          name: core-api-verification-${{ matrix.shard }}
           path: |
             core-tests.log
             core-tests.json
