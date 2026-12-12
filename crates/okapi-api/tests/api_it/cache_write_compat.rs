@@ -184,3 +184,52 @@ fn a_repeated_write_total_without_lifetimes_keeps_the_earlier_split() {
         (25, None, None)
     );
 }
+
+/// OpenAI（GPT-6 起）在 `cache_write_tokens_details` 里按寿命拆写入：`ttl_30m_tokens` / `ttl_12h_tokens`
+/// 不重叠、相加等于 `cache_write_tokens`，都会给出（含 0）。它不是模态子集：以前被当成模态拆分，
+/// 一个 text / audio / image 都没有，整份 usage 判无效，GPT 订阅的每个请求都结算失败。
+#[test]
+fn openai_lifetime_breakdown_of_cache_writes_is_not_a_modal_split() {
+    let documented = json!({"cached_tokens":4000,"cache_write_tokens":7000,
+        "cache_write_tokens_details":{"ttl_30m_tokens":3000,"ttl_12h_tokens":4000}});
+    let mut raw = json!({"input_tokens":12000,"output_tokens":5,"total_tokens":12005});
+    raw["input_tokens_details"] = documented.clone();
+    let probe = okapi_providers_usage(&raw);
+    let usage = probe.to_token_usage().unwrap();
+    assert_eq!(usage.prompt_tokens, 12000);
+    assert_eq!(usage.cached_tokens, 4000);
+    assert_eq!(usage.cache_write_tokens, 7000);
+    assert_eq!(
+        (usage.cache_write_5m_tokens, usage.cache_write_1h_tokens),
+        (None, None),
+        "30 分钟 / 12 小时不冒充 Anthropic 的 5m / 1h 两档"
+    );
+    assert_eq!(usage.prompt_uncached(), 1000, "12000 - 4000 - 7000");
+
+    let zero = parse(json!({"cached_tokens":0,"cache_write_tokens":0,
+        "cache_write_tokens_details":{"ttl_30m_tokens":0,"ttl_12h_tokens":0}}));
+    let usage = zero.to_token_usage().unwrap();
+    assert_eq!(usage.cache_write_tokens, 0);
+    assert!(usage.cache_write_reported);
+
+    // 拆分对不上总数：判无效，不猜
+    for details in [
+        json!({"cache_write_tokens":20,"cache_write_tokens_details":{"ttl_30m_tokens":5,"ttl_12h_tokens":5}}),
+        json!({"cache_write_tokens_details":{"ttl_30m_tokens":5,"ttl_12h_tokens":5}}),
+    ] {
+        assert!(parse(details).with_estimates(100, 10).is_err());
+    }
+    // 真正的模态子集照旧
+    let modal =
+        parse(json!({"cache_write_tokens":20,"cache_write_tokens_details":{"text_tokens":20}}));
+    assert_eq!(modal.to_token_usage().unwrap().cache_write_tokens, 20);
+}
+
+/// Responses 形状（`input_tokens` / `input_tokens_details`）与 Chat 形状同一套解析。
+fn okapi_providers_usage(raw: &Value) -> UsageProbe {
+    let mut mapped = raw.clone();
+    mapped["prompt_tokens"] = raw["input_tokens"].clone();
+    mapped["completion_tokens"] = raw["output_tokens"].clone();
+    mapped["prompt_tokens_details"] = raw["input_tokens_details"].clone();
+    serde_json::from_value(mapped).unwrap()
+}

@@ -89,7 +89,37 @@ struct RawPromptTokensDetails {
     image: Option<u32>,
     cached_tokens_details: Option<ModalTokensDetails>,
     audio_cached_tokens: Option<u32>,
-    cache_write_tokens_details: Option<ModalTokensDetails>,
+    cache_write_tokens_details: Option<RawCacheWriteDetails>,
+}
+
+/// `cache_write_tokens_details` 有两种含义：兼容上游拿它报缓存写入的模态子集（text / audio / image），
+/// OpenAI（GPT-6 起，2026-12 prompt caching 指南）拿它报按寿命拆开的写入：`ttl_30m_tokens` / `ttl_12h_tokens`，
+/// 两者不重叠、相加等于 `cache_write_tokens`，都会给出（含 0）。寿命拆分只用来核对总数（对不上判无效），
+/// 不进 Anthropic 的 5m / 1h 两档（档名与时长对不上），写入按模型的缓存写入倍率整体计；模态子集照旧。
+#[derive(Default, Deserialize)]
+struct RawCacheWriteDetails {
+    #[serde(rename = "text_tokens")]
+    text: Option<u32>,
+    #[serde(rename = "audio_tokens")]
+    audio: Option<u32>,
+    #[serde(rename = "image_tokens")]
+    image: Option<u32>,
+    #[serde(rename = "ttl_30m_tokens")]
+    ttl_30m: Option<u32>,
+    #[serde(rename = "ttl_12h_tokens")]
+    ttl_12h: Option<u32>,
+}
+
+impl RawCacheWriteDetails {
+    fn modal(&self) -> Option<ModalTokensDetails> {
+        (self.text.is_some() || self.audio.is_some() || self.image.is_some()).then_some(
+            ModalTokensDetails {
+                text_tokens: self.text,
+                audio_tokens: self.audio,
+                image_tokens: self.image,
+            },
+        )
+    }
 }
 
 #[derive(Deserialize)]
@@ -141,6 +171,7 @@ impl TryFrom<RawPromptTokensDetails> for PromptTokensDetails {
             });
         // A supplied native TTL breakdown must cover the aggregate; validate()
         // rejects partial/contradictory totals. An omitted breakdown stays unknown.
+        let write_details = raw.cache_write_tokens_details.unwrap_or_default();
         let short = cache_counter(&[
             raw.cache_write_5m_tokens,
             raw.claude_cache_creation_5_m_tokens
@@ -157,6 +188,11 @@ impl TryFrom<RawPromptTokensDetails> for PromptTokensDetails {
                 .as_ref()
                 .map(|d| d.ephemeral_1h_input_tokens.unwrap_or(0)),
         ])?;
+        if let (Some(short), Some(long)) = (write_details.ttl_30m, write_details.ttl_12h)
+            && cache_write != short.checked_add(long)
+        {
+            return Err("conflicting_cache_counters");
+        }
         // Ark reports cached audio as a subset of cached_tokens, never an
         // additional cache hit. Preserve explicit zero and reject conflicting mirrors.
         let mut cached_details = raw.cached_tokens_details;
@@ -184,7 +220,7 @@ impl TryFrom<RawPromptTokensDetails> for PromptTokensDetails {
                 image: raw.image.is_some(),
             },
             cached_tokens_details: cached_details,
-            cache_write_tokens_details: raw.cache_write_tokens_details,
+            cache_write_tokens_details: write_details.modal(),
         })
     }
 }

@@ -368,7 +368,7 @@ async fn mock_codex_responses(
         "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_o\",\"status\":\"in_progress\"}}\n\n",
         "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"Hello codex\"}\n\n",
         "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"message\",\"id\":\"m1\",\"role\":\"assistant\",\"status\":\"completed\",\"content\":[{\"type\":\"output_text\",\"text\":\"Hello codex\",\"annotations\":[]}]}}\n\n",
-        "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_o\",\"object\":\"response\",\"status\":\"completed\",\"model\":\"gpt-5\",\"output\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":50,\"total_tokens\":150}}}\n\n",
+        "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_o\",\"object\":\"response\",\"status\":\"completed\",\"model\":\"gpt-5\",\"output\":[],\"usage\":{\"input_tokens\":100,\"input_tokens_details\":{\"cached_tokens\":0,\"cache_write_tokens\":0,\"cache_write_tokens_details\":{\"ttl_30m_tokens\":0,\"ttl_12h_tokens\":0}},\"output_tokens\":50,\"output_tokens_details\":{\"reasoning_tokens\":0},\"total_tokens\":150}}}\n\n",
     );
     let served = req["model"].as_str().unwrap_or_default().to_owned();
     (
@@ -1336,6 +1336,22 @@ async fn codex_response_headers_refresh_the_quota_observation() {
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
     let snapshot = snapshot.expect("响应头刷新了额度观测");
+    // GPT-6 的 usage 按寿命拆缓存写入（`cache_write_tokens_details.ttl_*`，见上面的 mock）：结算成功，不是失败请求
+    let mut settled = (0_i64, 0_i64);
+    for _ in 0..50 {
+        settled = sqlx::query_as(
+            "SELECT count(*), count(*) FILTER (WHERE status = 40) FROM billing_records WHERE channel_key_id = $1",
+        )
+        .bind(key)
+        .fetch_one(&env.pg)
+        .await
+        .unwrap();
+        if settled.0 > 0 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert_eq!(settled, (1, 0), "GPT-6 的 usage 形状结算成功，不是失败请求");
     let window = &snapshot.windows[0];
     assert_eq!(window.name, "primary_window");
     assert_eq!(window.used_percent, 42);
