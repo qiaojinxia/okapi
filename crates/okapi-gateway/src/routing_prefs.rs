@@ -1,6 +1,6 @@
 //! 请求级路由偏好（IMPLEMENTATION §11.24，形状对齐 OpenRouter `provider` 对象）。
 //!
-//! 此前 okapi 的路由控制全在**配置侧**（`api_keys.pool_override` > 分组 `pool_code` >
+//! 此前 okapi 的路由控制全在**配置侧**（`api_keys.pool_override` > 分组的有序池列表 >
 //! `default`），调用方一点也管不着：既没法说"这次别给我路由到贵渠道"，也没法说
 //! "这次失败就直接返回、别换渠道重试"。
 //!

@@ -23,8 +23,8 @@ import { qk } from '@/lib/query-keys'
 
 /// 调度池与策略页（Routing Pools & Policies）。
 ///
-/// 调度池承载渠道成员集合 + 声明式调度策略（多跳降级、灰度切流、长短上下文分流、护栏与 Dry-Run 模拟），
-/// 与价格分组的"付多少钱"正交分离。
+/// 调度池承载渠道成员集合 + 声明式调度策略（灰度切流、长短上下文分流、护栏与 Dry-Run 模拟），
+/// 与价格分组的"付多少钱"正交分离；池之间的先后兜底由分组的有序池列表决定，池本身不配降级。
 export function PoolsPage() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
@@ -62,7 +62,7 @@ export function PoolsPage() {
 
       <ListState
         query={pools}
-        skeleton={{ rows: 6, cols: 7 }}
+        skeleton={{ rows: 6, cols: 6 }}
         empty={
           <EmptyState
             hint={t('admin:poolsEmptyHint')}
@@ -80,7 +80,6 @@ export function PoolsPage() {
             <Tr>
               <Th>{t('admin:poolCode')}</Th>
               <Th>{t('admin:poolStrategy')}</Th>
-              <Th>{t('admin:poolFallback')}</Th>
               <Th>{t('common:description')}</Th>
               <Th numeric>{t('admin:poolChannels')}</Th>
               <Th>{t('admin:poolRefs')}</Th>
@@ -89,13 +88,7 @@ export function PoolsPage() {
           </THead>
           <TBody>
             {rows.map((p) => {
-              const refs = p.group_count + p.key_count + p.fallback_ref_count
-              const fallbacks =
-                p.policy?.fallback_pools && p.policy.fallback_pools.length > 0
-                  ? p.policy.fallback_pools
-                  : p.fallback_pool_code
-                    ? [p.fallback_pool_code]
-                    : []
+              const refs = p.group_count + p.key_count
               const rulesCount = p.policy?.rules?.length ?? 0
               const canaryPct = p.policy?.canary_percent ?? 0
               return (
@@ -140,15 +133,6 @@ export function PoolsPage() {
                       )}
                     </div>
                   </Td>
-                  <Td>
-                    {fallbacks.length > 0 ? (
-                      <span className="inline-flex max-w-full items-center truncate rounded bg-muted/85 px-1.5 py-0.5 font-mono text-[11px] font-medium text-muted-foreground ring-1 ring-inset ring-border/65">
-                        {fallbacks.join(' → ')}
-                      </span>
-                    ) : (
-                      <span className="text-xs text-muted-foreground">—</span>
-                    )}
-                  </Td>
                   <Td className="max-w-64 truncate text-xs text-muted-foreground" title={p.description ?? undefined}>
                     {p.description ?? '—'}
                   </Td>
@@ -165,10 +149,7 @@ export function PoolsPage() {
                       : t('admin:poolRefsDetail', {
                           groups: p.group_count,
                           keys: p.key_count,
-                        }) +
-                        (p.fallback_ref_count > 0
-                          ? ` · ${t('admin:poolRefsFallback', { n: p.fallback_ref_count })}`
-                          : '')}
+                        })}
                   </Td>
                   <Td>
                     <div className="flex items-center justify-end">

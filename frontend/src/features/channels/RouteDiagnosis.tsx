@@ -12,6 +12,7 @@ import { loadAll } from '@/lib/load-all'
 import { formatRatio } from '@/lib/money'
 import { qk } from '@/lib/query-keys'
 import { poolOptions } from '@/features/pools/pool-options'
+import { STRATEGY_LABEL, strategyOf } from '@/features/pools/types'
 import { formatClientLabel } from '@/features/channels/AllowedClientsEditor'
 import { ProviderChip, ProviderMark } from '@/features/channels/ProviderChip'
 import { KNOWN_CLIENT_TYPES } from '@/features/channels/types'
@@ -34,7 +35,7 @@ interface DiagChannelReport {
   priority: number
   pools: string[]
   allowed_clients?: string[]
-  /// 经降级池才可见（正常时不接流量）。
+  /// 不在本模型的主池、靠池链里后面的池兜底才可见（正常时不接流量）。
   via_fallback: boolean
   excluded: string | null
   keys: DiagKeyReport[]
@@ -54,10 +55,14 @@ interface DiagReport {
   scope: {
     group_code: string | null
     group_ratio: string | null
+    /// 配置的有序池列表：令牌钉的池 / 分组的池列表 / ["default"]。
+    pools: string[]
+    /// 本模型的主池：列表里第一个登记了该模型的池。
     pool_code: string
     pool_source: string
-    /// 主池 → 降级池（单跳）。
+    /// 本模型实际走的池链：主池在前，列表里排在它之后的池依次兜底。
     pool_chain: string[]
+    /// 主池的选路策略。
     routing_strategy: string | null
   }
   channels: DiagChannelReport[]
@@ -273,15 +278,21 @@ export function RouteDiagnosisDrawer({ onClose }: { onClose: () => void }) {
                   ? t('admin:diagGroupNone')
                   : `${report.scope.group_code} ×${formatRatio(report.scope.group_ratio ?? '1')}`}
               </Badge>
-              <Badge variant="muted">
-                {`${report.scope.pool_code} (${report.scope.routing_strategy ?? ''})`}
-              </Badge>
-              {/* 池链：主池打不通再进降级池——诊断要把这一跳明示出来 */}
-              {report.scope.pool_chain.length > 1 && (
-                <Badge variant="muted">
-                  {t('admin:poolReachFallback', { pool: report.scope.pool_chain[1] })}
+              {/* 配置的池列表与本模型实际走的池链不同（前面的池没登记该模型）时两者都摆出来 */}
+              {report.scope.pools.join() !== report.scope.pool_chain.join() && (
+                <Badge variant="muted" className="font-mono">
+                  {t('admin:diagPoolList', { pools: report.scope.pools.join(' → ') })}
                 </Badge>
               )}
+              <Badge variant="muted" className="font-mono">
+                {t('admin:diagPoolChain', { chain: report.scope.pool_chain.join(' → ') })}
+              </Badge>
+              <Badge variant="muted">
+                {t('admin:diagPrimaryStrategy', {
+                  pool: report.scope.pool_code,
+                  strategy: t(STRATEGY_LABEL[strategyOf(report.scope.routing_strategy)]),
+                })}
+              </Badge>
             </div>
           </FieldGroup>
 

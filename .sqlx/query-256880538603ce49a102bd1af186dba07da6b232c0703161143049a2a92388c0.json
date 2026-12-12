@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO price_groups (group_code, group_ratio) VALUES ($1, 0.9)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Varchar"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "256880538603ce49a102bd1af186dba07da6b232c0703161143049a2a92388c0"
+}

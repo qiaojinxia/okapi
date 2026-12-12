@@ -241,23 +241,64 @@ async fn pool_claimed_vs_pinned_pool() {
     assert_eq!(key["ok"], true);
     assert_eq!(report["scope"]["pool_source"], "param");
 
-    // default 池配降级到专属池：default 视角经降级可见，且标注 via_fallback
-    okapi_store::admin::upsert_channel_pool(
+    // 分组挂 [default, 专属池]：这个型号只登记在专属池 → 它就是主池（用它的策略），不算兜底
+    let group = env.name("dg-group");
+    okapi_store::admin::upsert_price_group(
         &env.pg,
-        "default",
-        "",
-        "priority_weighted",
-        Some(&pool),
+        okapi_store::admin::PriceGroupInput {
+            group_code: &group,
+            group_ratio: "1",
+            description: "",
+            pools: &["default", pool.as_str()],
+            self_select: false,
+            rpm_limit: None,
+            rph_limit: None,
+        },
     )
     .await
     .unwrap();
-    let report = diagnose_json(&env, &format!("model={model}")).await;
+    let report = diagnose_json(&env, &format!("model={model}&group={group}")).await;
     assert_eq!(report["verdict"], "ok");
+    assert_eq!(report["scope"]["pools"], json!(["default", pool]));
+    assert_eq!(
+        report["scope"]["pool_code"],
+        json!(pool),
+        "第一个登记了它的池作主池"
+    );
+    assert_eq!(report["scope"]["pool_chain"], json!([pool]));
+    assert_eq!(report["channels"][0]["via_fallback"], false);
+
+    // 型号也登记进 default（一条启用渠道，但它的 key 正在冷却）：default 成主池，此刻没有候选，
+    // 专属池的渠道经兜底可见
+    let (_, standby_key) = okapi_store::provision::create_channel(
+        &env.pg,
+        &env.name("dg-standby"),
+        "openai",
+        "http://127.0.0.1:9/v1",
+        "cred",
+        &[model.as_str()],
+        false,
+        None,
+    )
+    .await
+    .unwrap();
+    sqlx::query!(
+        "UPDATE channel_keys SET cooldown_until = now() + interval '1 hour' WHERE id = $1",
+        standby_key
+    )
+    .execute(&env.pg)
+    .await
+    .unwrap();
+    let report = diagnose_json(&env, &format!("model={model}&group={group}")).await;
+    assert_eq!(report["scope"]["pool_code"], "default");
     assert_eq!(report["scope"]["pool_chain"], json!(["default", pool]));
-    assert_eq!(report["channels"][0]["via_fallback"], true);
-    okapi_store::admin::upsert_channel_pool(&env.pg, "default", "", "priority_weighted", None)
-        .await
+    let served = report["channels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|ch| ch["channel_id"].as_i64() == Some(channel_id))
         .unwrap();
+    assert_eq!(served["via_fallback"], true, "{report}");
 
     // 孤儿：不在任何池 → 对谁都不可达，原因单独命名
     okapi_store::admin::set_channel_pool_codes(&env.pg, channel_id, &[])

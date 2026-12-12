@@ -39,7 +39,7 @@ async function prepare(page: Page) {
       : url.pathname === '/api/notice' ? { notice: null }
         : url.pathname === '/api/me/keys' ? { total: 40, data: Array.from({ length: Math.max(0, Math.min(limit, 40 - offset)) }, (_, i) => keyRow(offset + i + 1)) }
           : url.pathname === '/api/me/stats/breakdown' ? report()
-            : url.pathname === '/admin/groups' ? { total: 40, data: Array.from({ length: Math.max(0, Math.min(limit, 40 - offset)) }, (_, i) => ({ group_code: `group-${String(offset + i + 1).padStart(2, '0')}`, group_ratio: '1.5', description: 'Production group', user_count: 12, channel_count: 20, pool_code: 'default', is_default: false, self_select: false })) }
+            : url.pathname === '/admin/groups' ? { total: 40, data: Array.from({ length: Math.max(0, Math.min(limit, 40 - offset)) }, (_, i) => ({ group_code: `group-${String(offset + i + 1).padStart(2, '0')}`, group_ratio: '1.5', description: 'Production group', user_count: 12, channel_count: 20, pools: ['default'], is_default: false, self_select: false })) }
               : { data: [] }
     return route.fulfill({ json })
   })
@@ -192,7 +192,7 @@ for (const { width, language } of [
       { group_code: 'default', group_ratio: '1', user_count: 0, channel_count: 1, rpm_limit: null, rph_limit: null },
       { group_code: 'free', group_ratio: '1.2', user_count: 20, channel_count: 0, rpm_limit: 60, rph_limit: 1000 },
       { group_code: 'vip', group_ratio: '0.85', user_count: 1, channel_count: 12, rpm_limit: null, rph_limit: 10000 },
-    ].map((row) => ({ ...row, description: row.group_code, pool_code: 'default', is_default: row.group_code === 'default', self_select: false }))
+    ].map((row) => ({ ...row, description: row.group_code, pools: ['default'], is_default: row.group_code === 'default', self_select: false }))
     await page.route('**/admin/groups?*', (route) => route.fulfill({ json: { total: data.length, data } }))
     await page.goto('/admin/groups')
     const table = page.getByRole('table', { name: language === 'en' ? 'Price groups' : '价格分组', exact: true })
@@ -315,9 +315,9 @@ async function prepareListStyles(page: Page, count = 20) {
   await prepare(page)
   const rows = (factory: (id: number) => object) => ({ total: count, data: Array.from({ length: count }, (_, i) => factory(i + 1)) })
   const fixtures: Record<string, unknown> = {
-    '/admin/groups': rows((id) => ({ group_code: `group-${id}`, group_ratio: '1.5', description: 'Production group', user_count: 12, channel_count: 20, pool_code: 'default', is_default: false, self_select: false })),
+    '/admin/groups': rows((id) => ({ group_code: `group-${id}`, group_ratio: '1.5', description: 'Production group', user_count: 12, channel_count: 20, pools: ['default'], is_default: false, self_select: false })),
     '/admin/roles': rows((id) => ({ id, role_code: `role-${id}`, display_name: `运营角色 ${id}`, permissions: ['channels.read'] })),
-    '/admin/pools': rows((id) => ({ pool_code: `pool-${id}`, routing_strategy: 'priority_weighted', fallback_pool_code: null, description: '标准渠道池', channel_count: 2, group_count: 1, key_count: 0, fallback_ref_count: 0, builtin: false })),
+    '/admin/pools': rows((id) => ({ pool_code: `pool-${id}`, routing_strategy: 'priority_weighted', description: '标准渠道池', channel_count: 2, group_count: 1, key_count: 0, builtin: false })),
     '/admin/users': rows((id) => ({ id, username: `user-${id}`, email: `user${id}@example.test`, role: 1, admin_role_id: null, status: 1, balance_micro: 12000000, price_multiplier: '1' })),
     '/api/me/keys': rows((id) => ({ id, name: `应用密钥 ${id}`, key_prefix: `sk-fixture-${id}`, status: 1, used_micro: 12300, amount_micro: 12300, requests: 20, rpm_limit: null, group_override: null, ip_allowlist: null, created_at: '2026-09-26T12:00:00Z' })),
     '/api/teams': rows((id) => ({ team_id: id, name: `团队 ${id}`, role: 'owner', member_count: 2, balance_micro: 12000000, monthly_spend_limit_micro: null })),

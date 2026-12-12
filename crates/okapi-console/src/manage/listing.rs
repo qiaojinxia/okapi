@@ -108,14 +108,12 @@ pub async fn list_pools(
             "pool_code": r.pool_code,
             "description": r.description,
             "routing_strategy": r.routing_strategy,
-            "fallback_pool_code": r.fallback_pool_code,
             "policy": r.policy,
             "policy_version": r.policy_version,
             "builtin": r.pool_code == okapi_store::channels::DEFAULT_POOL,
             "channel_count": r.channel_count,
             "group_count": r.group_count,
             "key_count": r.key_count,
-            "fallback_ref_count": r.fallback_ref_count,
         })).collect::<Vec<_>>()
     })))
 }

@@ -5,8 +5,9 @@ export interface GroupListRow {
   is_default: boolean
   user_count: number
   channel_count: number
-  /// 分组必有池（缺省 default）。
-  pool_code: string
+  /// 有序池列表（必非空，缺省 `["default"]`）：每个模型取列表里第一个登记了它的池为主池
+  /// （用该池的调度策略），排在其后的池依次兜底。
+  pools: string[]
   /// 用户可在门户为自己的 key 自选此分组。
   self_select: boolean
   /// 分组内每用户每分钟 / 每小时请求上限；null = 不限。

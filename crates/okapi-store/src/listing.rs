@@ -234,9 +234,9 @@ pub struct GroupListRow {
     pub sort_order: i32,
     /// 绑定该分组的用户数（删除前占用检查）。
     pub user_count: i64,
-    /// 该分组的池（分组必有池，缺省 default）。
-    pub pool_code: String,
-    /// 该分组的池内渠道数。
+    /// 该分组的有序池列表（没配过就是只有 default）。
+    pub pools: Vec<String>,
+    /// 这些池里的渠道数（去重）。
     pub channel_count: i64,
     /// 用户可否在门户为自己的 key 自选此分组。
     pub self_select: bool,
@@ -250,18 +250,15 @@ pub struct PoolListRow {
     pub pool_code: String,
     pub description: Option<String>,
     pub routing_strategy: String,
-    /// 本池无候选时退到的池（单跳）。
-    pub fallback_pool_code: Option<String>,
     /// 声明式调度策略文档（`channel_pools.policy`）。
     pub policy: serde_json::Value,
     /// 策略版本号（每次修改 `policy` 递增）。
     pub policy_version: i64,
     /// 池内渠道数。
     pub channel_count: i64,
-    /// 引用该池的分组数 + 令牌数 + 把它当降级目标的池数（>0 时删除会被拒）。
+    /// 池列表里有它的分组数 + 钉住它的令牌数（>0 时删除会被拒）。
     pub group_count: i64,
     pub key_count: i64,
-    pub fallback_ref_count: i64,
 }
 
 /// 池详情的一个成员渠道。
@@ -290,7 +287,6 @@ pub struct PoolDetail {
     pub pool_code: String,
     pub description: Option<String>,
     pub routing_strategy: String,
-    pub fallback_pool_code: Option<String>,
     pub policy: serde_json::Value,
     pub policy_version: i64,
     pub members: Vec<PoolMemberRow>,
@@ -303,7 +299,6 @@ struct PoolHeadDb {
     pool_code: String,
     description: Option<String>,
     routing_strategy: String,
-    fallback_pool_code: Option<String>,
     policy: serde_json::Value,
     policy_version: i64,
 }
@@ -327,7 +322,7 @@ struct PoolMemberDb {
 
 pub async fn pool_detail(pool: &PgPool, pool_code: &str) -> Result<Option<PoolDetail>, StoreError> {
     let head = sqlx::query_as::<_, PoolHeadDb>(
-        r"SELECT pool_code, description, routing_strategy, fallback_pool_code,
+        r"SELECT pool_code, description, routing_strategy,
                  policy, policy_version
           FROM channel_pools WHERE pool_code = $1",
     )
@@ -359,7 +354,9 @@ pub async fn pool_detail(pool: &PgPool, pool_code: &str) -> Result<Option<PoolDe
     .fetch_all(pool)
     .await?;
     let groups = sqlx::query_scalar!(
-        r#"SELECT group_code FROM price_groups WHERE pool_code = $1 ORDER BY sort_order, group_code"#,
+        r#"SELECT g.group_code FROM price_groups g
+           JOIN price_group_pools gp ON gp.group_code = g.group_code
+           WHERE gp.pool_code = $1 ORDER BY g.sort_order, g.group_code"#,
         pool_code
     )
     .fetch_all(pool)
@@ -402,7 +399,6 @@ pub async fn pool_detail(pool: &PgPool, pool_code: &str) -> Result<Option<PoolDe
         pool_code: head.pool_code,
         description: head.description,
         routing_strategy: head.routing_strategy,
-        fallback_pool_code: head.fallback_pool_code,
         policy: head.policy,
         policy_version: head.policy_version,
         members,
@@ -416,25 +412,22 @@ struct PoolListRowDb {
     pool_code: String,
     description: Option<String>,
     routing_strategy: String,
-    fallback_pool_code: Option<String>,
     policy: serde_json::Value,
     policy_version: i64,
     channel_count: i64,
     group_count: i64,
     key_count: i64,
-    fallback_ref_count: i64,
 }
 
 pub async fn list_pools(pool: &PgPool, slice: Slice) -> Result<Page<PoolListRow>, StoreError> {
     let (rows, total) = tokio::try_join!(
         sqlx::query_as::<_, PoolListRowDb>(
             r"
-        SELECT p.pool_code, p.description, p.routing_strategy, p.fallback_pool_code,
+        SELECT p.pool_code, p.description, p.routing_strategy,
                p.policy, p.policy_version,
                COALESCE(pc.cnt, 0)::bigint AS channel_count,
                COALESCE(pg.cnt, 0)::bigint AS group_count,
-               COALESCE(ak.cnt, 0)::bigint AS key_count,
-               COALESCE(fb.cnt, 0)::bigint AS fallback_ref_count
+               COALESCE(ak.cnt, 0)::bigint AS key_count
         FROM channel_pools p
         LEFT JOIN (
             SELECT pc.pool_code, COUNT(*) AS cnt
@@ -445,7 +438,7 @@ pub async fn list_pools(pool: &PgPool, slice: Slice) -> Result<Page<PoolListRow>
         ) pc ON pc.pool_code = p.pool_code
         LEFT JOIN (
             SELECT pool_code, COUNT(*) AS cnt
-            FROM price_groups
+            FROM price_group_pools
             GROUP BY pool_code
         ) pg ON pg.pool_code = p.pool_code
         LEFT JOIN (
@@ -454,12 +447,6 @@ pub async fn list_pools(pool: &PgPool, slice: Slice) -> Result<Page<PoolListRow>
             WHERE deleted_at IS NULL AND pool_override IS NOT NULL
             GROUP BY pool_override
         ) ak ON ak.pool_code = p.pool_code
-        LEFT JOIN (
-            SELECT fallback_pool_code AS pool_code, COUNT(*) AS cnt
-            FROM channel_pools
-            WHERE fallback_pool_code IS NOT NULL
-            GROUP BY fallback_pool_code
-        ) fb ON fb.pool_code = p.pool_code
         ORDER BY (p.pool_code <> 'default'), p.pool_code
         LIMIT $1 OFFSET $2
         ",
@@ -480,13 +467,11 @@ pub async fn list_pools(pool: &PgPool, slice: Slice) -> Result<Page<PoolListRow>
             pool_code: r.pool_code,
             description: r.description,
             routing_strategy: r.routing_strategy,
-            fallback_pool_code: r.fallback_pool_code,
             policy: r.policy,
             policy_version: r.policy_version,
             channel_count: r.channel_count,
             group_count: r.group_count,
             key_count: r.key_count,
-            fallback_ref_count: r.fallback_ref_count,
         })
         .collect();
     Ok(Page { data, total })
@@ -499,7 +484,7 @@ struct GroupListRowDb {
     description: Option<String>,
     is_default: bool,
     sort_order: i32,
-    pool_code: String,
+    pools: Vec<String>,
     self_select: bool,
     rpm_limit: Option<i32>,
     rph_limit: Option<i32>,
@@ -512,7 +497,8 @@ pub async fn list_groups(pool: &PgPool, slice: Slice) -> Result<Page<GroupListRo
         sqlx::query_as::<_, GroupListRowDb>(
             r"
         SELECT g.group_code, g.group_ratio::text AS group_ratio, g.description,
-               g.is_default, g.sort_order, g.pool_code, g.self_select,
+               g.is_default, g.sort_order,
+               COALESCE(gp.pools, ARRAY['default']::text[]) AS pools, g.self_select,
                g.rpm_limit, g.rph_limit,
                COALESCE(ug.cnt, 0)::bigint AS user_count,
                COALESCE(pc.cnt, 0)::bigint AS channel_count
@@ -523,12 +509,17 @@ pub async fn list_groups(pool: &PgPool, slice: Slice) -> Result<Page<GroupListRo
             GROUP BY group_code
         ) ug ON ug.group_code = g.group_code
         LEFT JOIN (
-            SELECT pc.pool_code, COUNT(*) AS cnt
+            SELECT group_code, array_agg(pool_code::text ORDER BY position) AS pools
+            FROM price_group_pools
+            GROUP BY group_code
+        ) gp ON gp.group_code = g.group_code
+        LEFT JOIN LATERAL (
+            SELECT COUNT(DISTINCT pc.channel_id) AS cnt
             FROM pool_channels pc
             JOIN channels c ON c.id = pc.channel_id
             WHERE c.deleted_at IS NULL
-            GROUP BY pc.pool_code
-        ) pc ON pc.pool_code = g.pool_code
+              AND pc.pool_code = ANY(COALESCE(gp.pools, ARRAY['default']::text[]))
+        ) pc ON true
         ORDER BY g.sort_order, g.group_code
         LIMIT $1 OFFSET $2
         ",
@@ -552,7 +543,7 @@ pub async fn list_groups(pool: &PgPool, slice: Slice) -> Result<Page<GroupListRo
             is_default: r.is_default,
             sort_order: r.sort_order,
             user_count: r.user_count,
-            pool_code: r.pool_code,
+            pools: r.pools,
             channel_count: r.channel_count,
             self_select: r.self_select,
             rpm_limit: r.rpm_limit,

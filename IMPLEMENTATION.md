@@ -1365,7 +1365,7 @@ routing 分离）与本项目现状逐项复核。**两轴拆分（分组=付多
 | 编号 | 改动 | 落点 |
 | --- | --- | --- |
 | R1 | **唯一规则：渠道只服务它所在的池。** 内置 `default` 池（不可删）；`price_groups.pool_code NOT NULL DEFAULT 'default'`；`provision::create_channel` 与 `POST /admin/channels`（不传 `pools`）缺省入 default 池，显式 `pools: []` = 孤儿（对谁都不可达，响应带 `orphan: true`）；退役 `strict_group_isolation`。迁移把未入池渠道并入 default 池、无池分组指向 default 池——老部署可见性不变 | `channels.rs::candidates_for_model` / `custom_pass_channel`（`JOIN pool_channels ... = ANY(chain)`）、`auth.rs`（`COALESCE(override, group.pool, 'default')`）、`portal::public_pricing`、`manage::diagnose_route`（`orphan_channel` / `not_in_pool` / `via_fallback`）、inventory `channels.orphan`、渠道列表"未入池"红徽章、站点规模条 |
-| R2 | **池级降级** `channel_pools.fallback_pool_code`（单跳，CHECK 禁自引用；被引用的池不可删）。`AuthedKey.pool_fallback` + `pool_chain()`；候选按 `(池序, 有效优先级 DESC, key id)` 返回并按 key 去重（同渠道两池共存只按靠前的池算）；调度分层键改为 `(pool_rank, priority)`——降级池里 priority 100 的渠道也排在主池 priority 0 之后，`least_latency` 同样不能把降级池提前；候选缓存键含整条池链；**计费仍按请求者分组倍率**（测试钉死：经降级池服务的请求仍按 vip 0.5 计 120） | `scheduler.rs` / `chat.rs` / 六个计费端点 / `PoolDrawer` 降级选择 / 池列表降级列 |
+| R2 | **池级降级**（【2026-12-12 已由分组的有序池列表取代，见 §11.85】） `channel_pools.fallback_pool_code`（单跳，CHECK 禁自引用；被引用的池不可删）。`AuthedKey.pool_fallback` + `pool_chain()`；候选按 `(池序, 有效优先级 DESC, key id)` 返回并按 key 去重（同渠道两池共存只按靠前的池算）；调度分层键改为 `(pool_rank, priority)`——降级池里 priority 100 的渠道也排在主池 priority 0 之后，`least_latency` 同样不能把降级池提前；候选缓存键含整条池链；**计费仍按请求者分组倍率**（测试钉死：经降级池服务的请求仍按 vip 0.5 计 120） | `scheduler.rs` / `chat.rs` / 六个计费端点 / `PoolDrawer` 降级选择 / 池列表降级列 |
 | R3 | **成员级覆盖** `pool_channels.priority_override / weight_override`（NULL 继承）。`POST /admin/channels/{id}/pools` 接受 `"vip"` 或 `{"pool_code","priority_override","weight_override"}` 两种形态（老脚本不用改）；不存在的池 404 带 param 而非 FK 500 | `PoolMembershipEditor`：勾选即入池、勾上后可填覆盖、一个不勾就地红字"孤儿" |
 | R4 | **用户自选档位** `price_groups.self_select`。`GET /api/me/groups` = 已分配 ∪ self_select ∪ 默认组（管理员分配了分组时不含默认组、只列已发布的组，见 §11.47）；`POST /auth/keys` / `PATCH /api/me/keys/{id}` 接受 `group_code`（null = 跟随用户分组），不在可选集合 → 403 `group_not_selectable`（不是 404：组存在，只是他没资格选）；写后按 key 精确失效鉴权缓存 | 门户建 key / 改 key 的"档位"下拉（只有一个可选时不显示）、行内"档位：vip"、分组页"可自选"徽章与开关 |
 | R5 | **三跳一处看全**：`GET /admin/pools/{code}` 返回成员（含覆盖、可用 key 数）/ 可服务模型并集 / 引用分组；分组抽屉选池即显示 `PoolReach` 摘要；新建渠道表单加入池编辑器（default 预选）；三处错误文案改写；`okapi migrate new-api` 读 `channels.group` CSV 建同名池与同名价格分组（倍率 1 占位）、`users.group` → user_groups、`tokens.group` → group_override（`auto` 跟随用户分组） | `listing::pool_detail`、`migrate.rs::ensure_group_and_pool` |
@@ -1373,7 +1373,7 @@ routing 分离）与本项目现状逐项复核。**两轴拆分（分组=付多
 **取舍**：
 - 降级只做单跳、不递归：与 `models.fallback_models` 同一纪律，链再长就成了"谁都能打到谁"，
   池的隔离意义消失；两级（专属 → 公共）已覆盖实际诉求。
-- 分组仍只指一个主池而非有序池列表：`fallback_pool_code` 挂在池上而非分组上，是因为"vip 池
+- 【2026-12-12 推翻，见 §11.85】分组仍只指一个主池而非有序池列表：`fallback_pool_code` 挂在池上而非分组上，是因为"vip 池
   打不通退 default"是池的性质（对所有走 vip 池的分组与 pool_override 令牌同样成立），
   挂分组上要每个分组各配一遍。
 - 不做 new-api 的二维倍率矩阵（用户组 × 令牌组）：Okapi 的价只有一个轴（分组倍率）+ 规则引擎，
@@ -4154,6 +4154,57 @@ gateway 集成 `gateway_reasoning_param` 两条：
 `codex_response_headers_refresh_the_quota_observation` 断言结算成功。
 同时，后台新建模型的预设补上 GPT-6.3 Astra / 6.2 Astra / 6.2 Sol / 6.1 Terra（按各型号页：缓存读 5%、写 1.25×，1.05M / 128K，
 只有 6.3 收音频；Terra 工具调用要走 Responses；12 小时缓存写是 2.5×，网关不分留存时长）。
+
+### 11.85 分组挂有序池列表，取代分组单池 + 池上降级（2026-12-12）
+
+用户问：渠道池和分组一对一，是不是有点鸡肋，分组不该一对多吗。旧结构是分组只指一个主池，降级挂在池上
+（列上的单跳 `fallback_pool_code`，策略里还有多跳 `policy.fallback_pools`）。典型场景走不通：
+Claude 订阅号和 GPT 订阅号要不同的调度策略（额度判断、重试次数、粘性），想分两个池，再让 A 组用两种、
+B 组只用 Claude。只能三选一：两类号放同一个池、共用一套策略；每种组合建一个池，新渠道到处勾；
+或者用池上的降级串起来，可降级是池的属性、不能按分组区分，还只跳一层。用户定：分组一对多，不兼容，删旧表。
+
+**数据（迁移 0021）**：新表 `price_group_pools(group_code, pool_code, position)`，带外键，被任一分组列着的池删不掉，
+同一分组同一位置只能有一个池。现有配置按「分组原来的主池 → 策略里的多跳链（有则优先）→ 列上的单跳」展开成列表，
+去重、只留存在的池。之后删掉 `price_groups.pool_code`、`channel_pools.fallback_pool_code` 和策略里的 `fallback_pools`，
+策略版本号加 1。分组没有任何行时按只有 default 处理。迁移在带降级数据的库上核过：单跳 a→b 展开成 [a, b]；
+多跳 [c, b, c, default] 展开成 [b, c, default]。线上五个分组都没配降级，各自展开成一个池。
+
+**选路**：
+- key 的池：`pool_override`（只此一池）> 生效分组的池列表 > `["default"]`。`AuthedKey.pools` 取代
+  `pool_code` / `pool_strategy` / `pool_fallback`，鉴权缓存里是必填字段，旧缓存条目反序列化失败、回库重载。
+- 请求某型号时，列表里第一个「登记」了它的池作主池，用它的调度策略与条件规则。登记的意思是池里有启用渠道、
+  启用 key 能服务这个型号，与路由快照同一判据。列表里它之后的池依次兜底，排在它前面、没登记这个型号的池跳过。
+  一时冷却不改变谁是主池。
+  - 数据面查内存快照：`okapi_engine::candidates::serving_chain` / `effective_policy`。
+  - 路由诊断这类管理面直接查库：`channels::first_pool_serving`。
+- 池策略里的 `override_pools` 规则照旧可以整条改道。
+- 模型级降级换了型号时，按整个配置的池列表给新型号重新挑主池（它可能只登记在排在前面的池里）。
+  「池链里有没有登记过这个型号」（404 判定）与预扣估算也按整个列表算。
+- 计费仍按请求者的分组倍率。
+
+**管理面**：
+- `POST /admin/groups` 收 `pools: string[]`：有序；空表示 `["default"]`；最多 8 个；重复的 400（param `pools`）；
+  不存在的池 404。
+- 池接口不再有降级字段，也不再做降级成环检查。改池不再触发全站鉴权缓存失效，因为鉴权缓存里只有分组的池列表，没有池的策略。
+- 列表与详情：分组给 `pools`；池的 `group_count` 和详情里的 `groups` 按列表统计。
+- 路由诊断的 scope 给 `pools`（配置的列表）、`pool_code`（这个型号的主池）和 `pool_chain`（实际走的链）。
+  不给分组时按缺省分组的列表看；原先只看 default 池，与真实用户不一致。
+- 池策略模拟可传 `following_pools`，模拟「这个池作主池、其后这些池兜底」；不传就单独模拟这一个池。
+- 门户价格页：分组可见 = 列表里任一池能服务；入口取这些池的并集。`/api/me` 的 `pool` 换成 `pools`。
+- new-api 导入：新建的同名分组只挂同名池；已有分组的列表不动。
+
+前端：分组抽屉改成可排序的多池编辑，池的降级设置去掉。
+
+**验收**：
+- domain：`empty_policy_keeps_the_column_strategy_and_the_given_chain`。
+- store：`auth_find_key::group_and_pool_follow_documented_precedence`（按 position 排、钉池只此一池、没配过的是 default）；
+  `channel_pools::group_pool_list_orders_the_chain`、`pool_delete_blocked_while_referenced`；
+  `schema_shape`：新表的外键与唯一约束，旧列不得回来。
+- console：
+  - `console_diagnose`：分组 [default, 专属池]，型号只在专属池时专属池作主池；default 也登记了时 default 作主池、专属池的渠道 `via_fallback`；
+  - `console_visibility`：列表加上 default 后可打到公共渠道，仍按分组倍率计费；列表重复 400；
+  - `pool_policy_center`：旧 `fallback_pools` 被拒，`override_pools` / 分组列表引用的池删不掉，`following_pools` 模拟出兜底池候选的 pool_rank=1；
+  - 门户价格页按列表判可见。
 
 ## 12. 容量阶梯与故障模式（架构 Review 结论）
 

@@ -27,14 +27,10 @@ pub struct AuthedKey {
     /// 自定义子角色的权限点集合（admin_roles.permissions）；
     /// None = 未绑定自定义角色（admin 默认全权，对齐 new-api 迁移习惯）。
     pub permissions: Option<Vec<String>>,
-    /// 生效渠道池：api_keys.pool_override > 生效定价组的 price_groups.pool_code > default。
-    /// 保留 Option 只为鉴权缓存的序列化兼容；解析后恒为 Some（缺省 `default`）。
-    pub pool_code: Option<String>,
-    /// 该池的选路策略（随鉴权缓存一起带下来，热路径不再查库）。
-    pub pool_strategy: Option<String>,
-    /// 主池对某模型无候选时退到的池（channel_pools.fallback_pool_code，单跳）。
-    #[serde(default)]
-    pub pool_fallback: Option<String>,
+    /// 有序池列表：`api_keys.pool_override`（只此一池）> 生效分组的 `price_group_pools`（按 position）>
+    /// `["default"]`。请求某型号时取第一个登记了它的池作主池（用它的调度策略），其后依次兜底。
+    /// 鉴权缓存里必须带：旧格式的缓存条目缺它就反序列化失败、回库重载。
+    pub pools: Vec<String>,
     /// 生效定价分组：key 分组覆盖 > 用户最高优先级组 > 默认组。
     pub group_code: String,
     /// 生效分组的每用户分钟 / 小时请求上限（`price_groups.rpm_limit / rph_limit`，§11.32）；
@@ -121,18 +117,18 @@ impl AuthedKey {
         }
     }
 
-    /// 有序池链：主池 → 降级池（去重）。候选查询与 custom_pass 点查都吃这个。
+    /// 有序池链（去重，空列表按只有 default 处理）。候选查询与 custom_pass 点查都吃这个；
+    /// 按型号挑主池的选路见 `okapi_engine::candidates::serving_chain`。
     #[must_use]
     pub fn pool_chain(&self) -> Vec<&str> {
-        let primary = self
-            .pool_code
-            .as_deref()
-            .unwrap_or(crate::channels::DEFAULT_POOL);
-        let mut chain = vec![primary];
-        if let Some(fb) = self.pool_fallback.as_deref()
-            && fb != primary
-        {
-            chain.push(fb);
+        let mut chain: Vec<&str> = Vec::with_capacity(self.pools.len().max(1));
+        for pool in &self.pools {
+            if !chain.contains(&pool.as_str()) {
+                chain.push(pool);
+            }
+        }
+        if chain.is_empty() {
+            chain.push(crate::channels::DEFAULT_POOL);
         }
         chain
     }
@@ -211,8 +207,8 @@ pub async fn find_key_by_hash(
     pool: &PgPool,
     key_hash: &str,
 ) -> Result<Option<AuthedKey>, StoreError> {
-    // 用 CTE 先定生效分组，再由它推出池：池默认跟随生效定价分组，
-    // 这样"改分组"同时改价与改可用上游，符合直觉；key 可用 pool_override 单独钉住。
+    // 用 CTE 先定生效分组，再由它推出池列表：池默认跟随生效定价分组，
+    // 这样"改分组"同时改价与改可用上游，符合直觉；key 可用 pool_override 单独钉住一个池。
     let row = sqlx::query!(
         r#"
         WITH resolved AS (
@@ -261,13 +257,14 @@ pub async fn find_key_by_hash(
                r.group_code AS "group_code!",
                pg.rpm_limit AS "group_rpm_limit?",
                pg.rph_limit AS "group_rph_limit?",
-               COALESCE(r.pool_override, pg.pool_code, 'default') AS "pool_code!",
-               cp.routing_strategy AS "pool_strategy?",
-               cp.fallback_pool_code AS "pool_fallback?"
+               CASE WHEN r.pool_override IS NOT NULL THEN ARRAY[r.pool_override::text]
+                    ELSE COALESCE(
+                        (SELECT array_agg(gp.pool_code::text ORDER BY gp.position)
+                           FROM price_group_pools gp WHERE gp.group_code = r.group_code),
+                        ARRAY['default'])
+               END AS "pools!"
         FROM resolved r
         LEFT JOIN price_groups pg ON pg.group_code = r.group_code
-        LEFT JOIN channel_pools cp
-               ON cp.pool_code = COALESCE(r.pool_override, pg.pool_code, 'default')
         "#,
         key_hash
     )
@@ -313,9 +310,7 @@ pub async fn find_key_by_hash(
             },
             role,
             permissions: parse_policy(policy)?,
-            pool_code: Some(r.pool_code),
-            pool_strategy: r.pool_strategy,
-            pool_fallback: r.pool_fallback,
+            pools: r.pools,
             group_code: r.group_code,
             group_rpm_limit: r.group_rpm_limit,
             group_rph_limit: r.group_rph_limit,
@@ -353,9 +348,7 @@ pub async fn find_user_session_actor(
         String,
         Option<i32>,
         Option<i32>,
-        String,
-        Option<String>,
-        Option<String>,
+        Vec<String>,
     );
     let row: Option<Row> = sqlx::query_as(
         r"
@@ -384,12 +377,12 @@ pub async fn find_user_session_actor(
                r.group_code,
                pg.rpm_limit,
                pg.rph_limit,
-               COALESCE(pg.pool_code, 'default') AS pool_code,
-               cp.routing_strategy,
-               cp.fallback_pool_code
+               COALESCE(
+                   (SELECT array_agg(gp.pool_code::text ORDER BY gp.position)
+                      FROM price_group_pools gp WHERE gp.group_code = r.group_code),
+                   ARRAY['default']) AS pools
         FROM resolved r
         LEFT JOIN price_groups pg ON pg.group_code = r.group_code
-        LEFT JOIN channel_pools cp ON cp.pool_code = COALESCE(pg.pool_code, 'default')
         ",
     )
     .bind(user_id)
@@ -409,9 +402,7 @@ pub async fn find_user_session_actor(
             group_code: r.5,
             group_rpm_limit: r.6,
             group_rph_limit: r.7,
-            pool_code: Some(r.8),
-            pool_strategy: r.9,
-            pool_fallback: r.10,
+            pools: r.8,
             rpm_limit: None,
             tpm_limit: None,
             rpd_limit: None,
@@ -456,7 +447,7 @@ mod scope_tests {
     }
     #[test]
     fn own_scope_does_not_authorize_global_operations() {
-        let key:AuthedKey=serde_json::from_value(serde_json::json!({"key_id":1,"user_id":1,"key_status":1,"quota_limited":false,"user_status":1,"role":10,"permissions":["channel.write.own"],"group_code":"default","multiplier_scaled":1_000_000})).unwrap();
+        let key:AuthedKey=serde_json::from_value(serde_json::json!({"key_id":1,"user_id":1,"key_status":1,"quota_limited":false,"user_status":1,"role":10,"permissions":["channel.write.own"],"group_code":"default","pools":["default"],"multiplier_scaled":1_000_000})).unwrap();
         assert_eq!(key.permission_scope("channel.write"), PermScope::Own);
         assert!(!key.has_permission("channel.write"));
     }
@@ -465,7 +456,7 @@ mod scope_tests {
     fn allows_model_supports_exact_and_wildcard_patterns() {
         let mut key: AuthedKey = serde_json::from_value(serde_json::json!({
             "key_id": 1, "user_id": 1, "key_status": 1, "quota_limited": false,
-            "user_status": 1, "role": 1, "group_code": "default", "multiplier_scaled": 1_000_000,
+            "user_status": 1, "role": 1, "group_code": "default", "pools": ["default"], "multiplier_scaled": 1_000_000,
             "model_allowlist": ["claude-*", "*-mini", "gemini-2.5-*-flash", "gpt-4o"]
         }))
         .unwrap();
@@ -486,7 +477,7 @@ mod scope_tests {
     fn is_restricted_detects_rate_and_token_limits() {
         let mut key: AuthedKey = serde_json::from_value(serde_json::json!({
             "key_id": 1, "user_id": 1, "key_status": 1, "quota_limited": false,
-            "user_status": 1, "role": 1, "group_code": "default", "multiplier_scaled": 1_000_000
+            "user_status": 1, "role": 1, "group_code": "default", "pools": ["default"], "multiplier_scaled": 1_000_000
         }))
         .unwrap();
         assert!(!key.is_restricted());

@@ -22,7 +22,7 @@ async fn seed_configuration(b: &Bed) {
         okapi_store::provision::create_model_ratio(&b.pg, &code, "1", "1", "1")
             .await
             .unwrap();
-        sqlx::query("INSERT INTO price_groups(group_code,pool_code) VALUES($1,'default')")
+        sqlx::query("INSERT INTO price_groups(group_code) VALUES($1)")
             .bind(&code)
             .execute(&b.pg)
             .await

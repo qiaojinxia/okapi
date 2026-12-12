@@ -341,7 +341,7 @@ async fn group_visibility_matrix_and_group_pricing() {
         &env,
         &super_token,
         "/admin/groups",
-        json!({"group_code": vip, "group_ratio": "0.5", "pool_code": vip_pool}),
+        json!({"group_code": vip, "group_ratio": "0.5", "pools": [vip_pool]}),
     )
     .await;
     assert_eq!(r.status(), 200);
@@ -422,22 +422,22 @@ async fn group_visibility_matrix_and_group_pricing() {
     let resp = chat(&env, &d_token, &m_free).await;
     assert_eq!(resp.status(), 200, "default 池渠道对 default 组可用");
     let _ = settled_amount(&env.pg, resp).await;
-    // 此前从未测过的一格：vip 用户打 default 池渠道——未配降级时不可达。
-    // 旧语义下这一格永远是 503 且没人知道（vip 比 default 能用的还少）；现在池链里没有渠道配它，回 404。
+    // vip 用户打 default 池渠道——分组的池列表里没有 default 时不可达：池链里没有渠道配它，回 404。
     let resp = chat(&env, &u_token, &m_free).await;
     assert_eq!(
         resp.status(),
         404,
-        "未配降级：vip 池用户看不到 default 池渠道"
+        "池列表里没有 default：vip 用户看不到 default 池渠道"
     );
     let _ = resp.text().await;
 
-    // 池级降级：vip 池 → default 池。vip 用户可用 default 池渠道，且仍按 vip 倍率计费
+    // vip 分组的池列表 [vip 池, default]：这个型号只登记在 default → default 就是它的主池；
+    // 仍按请求者分组倍率计费
     let r = cpost(
         &env,
         &super_token,
-        "/admin/pools",
-        json!({"pool_code": vip_pool, "description": "vip 专属", "fallback_pool_code": "default"}),
+        "/admin/groups",
+        json!({"group_code": vip, "group_ratio": "0.5", "pools": [vip_pool, "default"]}),
     )
     .await;
     assert_eq!(r.status(), 200);
@@ -445,23 +445,24 @@ async fn group_visibility_matrix_and_group_pricing() {
     assert_eq!(
         resp.status(),
         200,
-        "配了降级后 vip 用户应能经 default 池打到公共渠道"
+        "池列表加上 default 后 vip 用户应能打到公共渠道"
     );
     let amount = settled_amount(&env.pg, resp).await;
     assert_eq!(
         amount, 120,
-        "经降级池服务仍按请求者分组倍率（0.5）计费，不按池"
+        "经列表里的其它池服务仍按请求者分组倍率（0.5）计费，不按池"
     );
 
-    // 自引用降级被拒
+    // 同一个池在列表里写两次被拒
     let r = cpost(
         &env,
         &super_token,
-        "/admin/pools",
-        json!({"pool_code": vip_pool, "fallback_pool_code": vip_pool}),
+        "/admin/groups",
+        json!({"group_code": vip, "group_ratio": "0.5", "pools": [vip_pool, vip_pool]}),
     )
     .await;
-    assert_eq!(r.status(), 400, "池不能把自己配成降级目标");
+    assert_eq!(r.status(), 400, "池列表不能有重复");
+    assert_eq!(r.json::<Value>().await.unwrap()["error"]["param"], "pools");
 
     // 孤儿：显式移出所有池 → 对谁都不可达，响应明示 orphan
     let r = cpost(
@@ -476,7 +477,7 @@ async fn group_visibility_matrix_and_group_pricing() {
     let resp = chat(&env, &d_token, &m_free).await;
     assert_eq!(resp.status(), 404, "孤儿渠道对 default 组不可达");
     let resp = chat(&env, &u_token, &m_free).await;
-    assert_eq!(resp.status(), 404, "孤儿渠道经降级链也不可达");
+    assert_eq!(resp.status(), 404, "孤儿渠道经分组的池列表也不可达");
     let _ = resp.text().await;
 
     // 放回 default 池（带成员级覆盖）后恢复；不存在的池 404 带 param
@@ -509,7 +510,7 @@ async fn group_visibility_matrix_and_group_pricing() {
         &env,
         &super_token,
         "/admin/groups",
-        json!({"group_code": vip, "group_ratio": "0.5", "pool_code": "nope-pool"}),
+        json!({"group_code": vip, "group_ratio": "0.5", "pools": ["nope-pool"]}),
     )
     .await;
     assert_eq!(r.status(), 404);

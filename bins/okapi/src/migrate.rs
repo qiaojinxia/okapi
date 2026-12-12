@@ -249,14 +249,25 @@ async fn ensure_group_and_pool(pg: &PgPool, group: &str) -> anyhow::Result<()> {
     )
     .execute(pg)
     .await?;
-    sqlx::query!(
-        r#"INSERT INTO price_groups (group_code, group_ratio, description, pool_code)
-           VALUES ($1, 1, 'new-api 分组导入（倍率待按 GroupRatio 调整）', $1)
+    let created = sqlx::query!(
+        r#"INSERT INTO price_groups (group_code, group_ratio, description)
+           VALUES ($1, 1, 'new-api 分组导入（倍率待按 GroupRatio 调整）')
            ON CONFLICT (group_code) DO NOTHING"#,
         group
     )
     .execute(pg)
     .await?;
+    // 新建的同名分组只挂同名池；已有分组的池列表是站长配的，不动
+    if created.rows_affected() > 0 {
+        sqlx::query!(
+            r#"INSERT INTO price_group_pools (group_code, pool_code, position)
+               VALUES ($1, $1, 0)
+               ON CONFLICT DO NOTHING"#,
+            group
+        )
+        .execute(pg)
+        .await?;
+    }
     Ok(())
 }
 

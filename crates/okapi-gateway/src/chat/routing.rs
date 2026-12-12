@@ -22,7 +22,19 @@ pub(super) async fn eligible_candidates(
     // 候选直接查选路快照（热路径零 PG 读；写入方失效后各副本重载，TTL 兜底）。按池链合并：
     // 不同池的候选集合不同，混用会把别的池的渠道发给用户。续聊（response_parent）要最新拓扑
     use super::super::scheduler::CandidateSet;
-    let chain: Vec<&str> = bill.pool_chain.iter().map(String::as_str).collect();
+    // 模型级降级换了型号：按配置的池列表给这个型号重新挑主池（它可能只登记在排在前面的池里）
+    let downgraded_chain = if bill.downgraded_from.is_some() && bill.pin.is_none() {
+        let pools: Vec<&str> = bill.pools.iter().map(String::as_str).collect();
+        Some(super::super::candidates::serving_chain(&bill.state, &bill.model, &pools).await)
+    } else {
+        None
+    };
+    let chain: Vec<&str> = downgraded_chain
+        .as_ref()
+        .unwrap_or(&bill.pool_chain)
+        .iter()
+        .map(String::as_str)
+        .collect();
     let raw = model_candidates(
         &bill.state,
         &bill.model,

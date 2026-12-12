@@ -268,7 +268,7 @@ struct MemberMeta {
 /// 渠道启用 + key active + 不在冷却期 + 在池链内 + key 模型子集允许。
 ///
 /// 可见性只有一条规则（IMPLEMENTATION §11.14）：**渠道只服务它所在的池**。
-/// `pools` 是有序池链（主池 → 降级池，见 `channel_pools.fallback_pool_code`），
+/// `pools` 是有序池链（分组的有序池列表，见 `price_group_pools`；主池在前、其后依次兜底），
 /// 返回序 = (池序, 有效优先级降序, key id)；同一渠道同时在两个池里只算进靠前的那个。
 /// 有效优先级 / 权重取成员级覆盖（`pool_channels.priority_override / weight_override`），
 /// 缺省继承渠道与 key 自身——同一渠道可以在 stable 池当主力、在 fast 池当备胎。

@@ -141,10 +141,12 @@ fn test_billing(ingress: Ingress, model: &str) -> (RequestBilling, ProbeInfo) {
         client_ip: None,
         client_headers: Arc::new(Vec::new()),
         user_agent: None,
+        pools: vec!["default".to_owned()],
         pool_chain: vec!["default".to_owned()],
         pool_strategy: None,
         effective_policy: Arc::new(
             okapi_store::pool_policy::StoredPoolPolicy::fallback_default("default").resolve(
+                &[],
                 &okapi_domain::pool_policy::RequestFeatures {
                     model,
                     ..Default::default()

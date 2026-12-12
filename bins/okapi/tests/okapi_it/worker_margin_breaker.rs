@@ -64,7 +64,7 @@ async fn setup() -> Env {
             group_code: &group,
             group_ratio: "1",
             description: "",
-            pool_code: None,
+            pools: &[],
             self_select: false,
             rpm_limit: None,
             rph_limit: None,

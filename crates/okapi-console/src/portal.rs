@@ -155,7 +155,7 @@ pub async fn me(
         "key_prefix": key_info.as_ref().map(|info| &info.1),
         "has_web_session": has_web_session,
         "group": key.group_code,
-        "pool": key.pool_code,
+        "pools": key.pools,
         "key_limits": (key.key_id > 0).then(|| json!({
             "restricted": key.is_restricted(),
             "quota_micro": key_info.as_ref().and_then(|info| info.2),

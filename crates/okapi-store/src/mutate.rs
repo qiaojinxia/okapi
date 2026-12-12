@@ -348,18 +348,15 @@ pub async fn delete_channel_pool(pool: &PgPool, pool_code: &str) -> Result<bool,
     let mut tx = pool.begin().await?;
     let refs = sqlx::query!(
         r#"
-        SELECT (SELECT COUNT(*) FROM price_groups WHERE pool_code = $1) AS "groups!",
+        SELECT (SELECT COUNT(*) FROM price_group_pools WHERE pool_code = $1) AS "groups!",
                (SELECT COUNT(*) FROM api_keys
-                 WHERE pool_override = $1 AND deleted_at IS NULL)       AS "keys!",
-               (SELECT COUNT(*) FROM channel_pools
-                 WHERE fallback_pool_code = $1)                          AS "fallbacks!"
+                 WHERE pool_override = $1 AND deleted_at IS NULL)            AS "keys!"
         "#,
         pool_code
     )
     .fetch_one(&mut *tx)
     .await?;
-    // 被别的池当降级目标或策略引用（fallback_pools / override_pools）同样算引用：
-    // 静默删掉等于那些池悄悄失去兜底。
+    // 被别的池的条件规则改道引用（override_pools）同样算引用：静默删掉等于那条规则悄悄失效。
     let other_policies: Vec<(String, serde_json::Value)> =
         sqlx::query_as("SELECT pool_code, policy FROM channel_pools WHERE pool_code <> $1")
             .bind(pool_code)
@@ -369,7 +366,7 @@ pub async fn delete_channel_pool(pool: &PgPool, pool_code: &str) -> Result<bool,
         serde_json::from_value::<okapi_domain::pool_policy::PoolPolicy>(raw)
             .is_ok_and(|p| p.referenced_pools().contains(&pool_code))
     });
-    if refs.groups > 0 || refs.keys > 0 || refs.fallbacks > 0 || referenced_in_policy {
+    if refs.groups > 0 || refs.keys > 0 || referenced_in_policy {
         return Err(StoreError::Conflict("pool_in_use"));
     }
     // 软删令牌上的覆盖是死引用（key 已停用），但外键无 ON DELETE，留着池就永远删不掉

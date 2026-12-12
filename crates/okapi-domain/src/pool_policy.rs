@@ -1,7 +1,7 @@
 //! 渠道池调度策略中心领域模型（纯领域值对象，零 IO、零浮点、零 panic）。
 //!
 //! 渠道池（`channel_pools`）统一承载 5 维正交策略：
-//! - 多跳降级链（`fallback_pools`）
+//! 池的先后与兜底不在池上：分组挂一个有序池列表（`price_group_pools`），本次请求的池链由它给出。
 //! - 层内选路与打分（`selection`）
 //! - 粘性与 Prompt Cache 亲和（`affinity`）
 //! - 容灾深度与首字超时（`failover`）
@@ -36,9 +36,6 @@ pub struct RequestFeatures<'a> {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PoolPolicy {
-    /// 多跳降级池链（优先于单跳 `fallback_pool_code`；写入端校验全部存在且无环）。
-    #[serde(default)]
-    pub fallback_pools: Vec<String>,
     #[serde(default)]
     pub selection: SelectionPolicy,
     #[serde(default)]
@@ -502,15 +499,7 @@ impl RuleMatch {
 
 impl PoolPolicy {
     /// 静态配置校验（不触库；池存在性与无环校验由 console 写入端执行）。
-    pub fn validate(&self, pool_code: &str) -> Result<(), &'static str> {
-        if self.fallback_pools.len() > 8 {
-            return Err("policy.fallback_pools");
-        }
-        for fb in &self.fallback_pools {
-            if !valid_short_token(fb, 32) || fb.trim() == pool_code {
-                return Err("policy.fallback_pools");
-            }
-        }
+    pub fn validate(&self, _pool_code: &str) -> Result<(), &'static str> {
         self.selection.validate()?;
         self.affinity.validate()?;
         self.failover.validate()?;
@@ -570,12 +559,6 @@ impl PoolPolicy {
     #[must_use]
     pub fn referenced_pools(&self) -> Vec<&str> {
         let mut out = Vec::new();
-        for fb in &self.fallback_pools {
-            let trimmed = fb.trim();
-            if !trimmed.is_empty() && !out.contains(&trimmed) {
-                out.push(trimmed);
-            }
-        }
         for rule in &self.rules {
             if let Some(pools) = &rule.apply.override_pools {
                 for p in pools {
@@ -589,28 +572,26 @@ impl PoolPolicy {
         out
     }
 
-    /// 将池级默认策略 + 列级回退字段 + 命中的条件规则合成为本次请求的最终生效策略。
+    /// 主池的默认策略 + 命中的条件规则合成为本次请求的最终生效策略。`chain` 是本次请求的有序池链
+    /// （首个是主池，即分组池列表里第一个登记了该模型的池，其后依次兜底），规则的 `override_pools` 可整条替换。
     #[must_use]
     pub fn resolve(
         &self,
-        primary_pool: &str,
+        chain: &[&str],
         column_strategy: &str,
-        column_fallback: Option<&str>,
         features: &RequestFeatures<'_>,
     ) -> EffectivePoolPolicy {
-        let mut pool_chain = vec![primary_pool.to_owned()];
-        if !self.fallback_pools.is_empty() {
-            for fb in &self.fallback_pools {
-                let t = fb.trim();
-                if !t.is_empty() && !pool_chain.iter().any(|p| p == t) {
-                    pool_chain.push(t.to_owned());
-                }
+        let mut pool_chain: Vec<String> = Vec::with_capacity(chain.len().max(1));
+        for pool in chain {
+            let t = pool.trim();
+            if !t.is_empty() && !pool_chain.iter().any(|p| p == t) {
+                pool_chain.push(t.to_owned());
             }
-        } else if let Some(fb) = column_fallback.map(str::trim).filter(|s| !s.is_empty())
-            && fb != primary_pool
-        {
-            pool_chain.push(fb.to_owned());
         }
+        if pool_chain.is_empty() {
+            pool_chain.push("default".to_owned());
+        }
+        let primary_pool = pool_chain[0].clone();
 
         let mut urgency = ResolvedUrgencyPolicy::default();
         if let Some(u) = &self.selection.urgency {
@@ -621,7 +602,7 @@ impl PoolPolicy {
         self.quality.apply_to(&mut quality);
 
         let mut eff = EffectivePoolPolicy {
-            primary_pool: primary_pool.to_owned(),
+            primary_pool,
             pool_chain,
             strategy: self
                 .selection
@@ -719,20 +700,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn empty_policy_preserves_legacy_strategy_and_fallback() {
+    fn empty_policy_keeps_the_column_strategy_and_the_given_chain() {
         let policy = PoolPolicy::default();
         assert!(policy.validate("default").is_ok());
         let eff = policy.resolve(
-            "vip",
+            &["vip", "default", "vip"],
             "least_latency",
-            Some("default"),
             &RequestFeatures {
                 model: "claude-sonnet-4-5",
                 prompt_tokens: 1000,
                 ..Default::default()
             },
         );
-        assert_eq!(eff.pool_chain, vec!["vip", "default"]);
+        assert_eq!(eff.pool_chain, vec!["vip", "default"], "去重、保序");
+        assert_eq!(eff.primary_pool, "vip");
         assert_eq!(eff.strategy, "least_latency");
         assert_eq!(eff.affinity_mode, "prefer_warm");
         assert_eq!(eff.matched_rules, Vec::<String>::new());
@@ -741,7 +722,6 @@ mod tests {
     #[test]
     fn rules_apply_long_context_and_model_overrides_in_order() {
         let policy = PoolPolicy {
-            fallback_pools: vec!["backup-a".into(), "backup-b".into()],
             selection: SelectionPolicy {
                 mode: Some("priority_weighted".into()),
                 ..Default::default()
@@ -791,9 +771,8 @@ mod tests {
         assert!(policy.validate("main").is_ok());
 
         let short = policy.resolve(
-            "main",
+            &["main", "backup-a", "backup-b"],
             "priority_weighted",
-            None,
             &RequestFeatures {
                 model: "claude-sonnet-4-5",
                 prompt_tokens: 4_000,
@@ -808,9 +787,8 @@ mod tests {
         assert_eq!(short.pool_chain, vec!["main", "backup-a", "backup-b"]);
 
         let long = policy.resolve(
-            "main",
+            &["main", "backup-a", "backup-b"],
             "priority_weighted",
-            None,
             &RequestFeatures {
                 model: "claude-sonnet-4-5",
                 prompt_tokens: 80_000,
@@ -824,15 +802,11 @@ mod tests {
     }
 
     #[test]
-    fn validation_rejects_self_fallback_bad_canary_and_inverted_tokens() {
+    fn validation_rejects_bad_canary_and_inverted_tokens() {
         let mut p = PoolPolicy {
-            fallback_pools: vec!["vip".into()],
+            canary_percent: 101,
             ..Default::default()
         };
-        assert!(p.validate("vip").is_err());
-
-        p.fallback_pools.clear();
-        p.canary_percent = 101;
         assert!(p.validate("vip").is_err());
 
         p.canary_percent = 10;

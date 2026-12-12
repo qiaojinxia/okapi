@@ -1,6 +1,6 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { ArrowUpRight, Layers, Play, Settings2, SlidersHorizontal, X } from 'lucide-react'
+import { ArrowUpRight, Layers, Play, Settings2, SlidersHorizontal } from 'lucide-react'
 import { useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Badge } from '@/components/ui/badge'
@@ -34,16 +34,9 @@ export type PoolDrawerTab = 'basic' | 'policy' | 'members' | 'simulate'
 function initialPolicyOf(pool: PoolRow | undefined): PoolPolicy {
   const base = emptyPolicy()
   const raw = pool?.policy
-  const fallbackPools =
-    raw?.fallback_pools && raw.fallback_pools.length > 0
-      ? [...raw.fallback_pools]
-      : pool?.fallback_pool_code
-        ? [pool.fallback_pool_code]
-        : []
   return {
     ...base,
     ...raw,
-    fallback_pools: fallbackPools,
     selection: { ...base.selection, ...raw?.selection },
     affinity: { ...base.affinity, ...raw?.affinity },
     failover: { ...base.failover, ...raw?.failover },
@@ -74,7 +67,7 @@ export function PoolDrawer({
   const [strategy, setStrategy] = useState<RoutingStrategy>(strategyOf(pool?.routing_strategy))
   const [policy, setPolicy] = useState<PoolPolicy>(() => initialPolicyOf(pool))
 
-  // 降级目标候选：其它调度池（不能选自己）
+  // 全部池代码：查重新建的池代码、给条件规则的改道目标做候选
   const pools = useQuery(poolOptions())
   const detail = useQuery({
     queryKey: qk.poolDetail(pool?.pool_code ?? ''),
@@ -84,25 +77,19 @@ export function PoolDrawer({
   })
 
   const allPoolCodes = (pools.data?.data ?? []).map((p) => p.pool_code)
-  const fallbackChain = policy.fallback_pools ?? []
-  const availableFallbacks = allPoolCodes
-    .filter((c) => c !== code.trim() && !fallbackChain.includes(c))
-    .map((c) => ({ value: c, label: c }))
 
   const codeExists = !isEdit && allPoolCodes.includes(code.trim())
   const codeInvalid = !isEdit && code.trim() !== '' && !isMachineCode(code)
 
   const save = useMutation({
     mutationFn: () => {
-      const normalized = normalizePolicyForSubmit(policy)
       return apiFetch<{ ok: boolean; policy_version: number }>('/admin/pools', {
         method: 'POST',
         body: {
           pool_code: code.trim(),
           description,
           routing_strategy: strategy,
-          fallback_pool_code: normalized.fallback_pools?.[0] ?? null,
-          policy: normalized,
+          policy: normalizePolicyForSubmit(policy),
         },
       })
     },
@@ -223,49 +210,7 @@ export function PoolDrawer({
             <p className="text-xs text-muted-foreground">{t(STRATEGY_HINT[strategy])}</p>
           </FieldGroup>
 
-          <FieldGroup title={t('admin:poolFallback')} hint={t('admin:poolFallbackHint')}>
-            {fallbackChain.length > 0 && (
-              <div className="flex flex-wrap items-center gap-1.5">
-                {fallbackChain.map((fb, idx) => (
-                  <span
-                    key={fb}
-                    className="inline-flex items-center gap-1 rounded-md border border-border bg-muted/60 px-2 py-1 font-mono text-xs"
-                  >
-                    <span className="text-[10px] text-muted-foreground">{idx + 1}.</span>
-                    {fb}
-                    <button
-                      type="button"
-                      aria-label={t('common:delete')}
-                      className="ml-0.5 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-                      onClick={() =>
-                        setPolicy({
-                          ...policy,
-                          fallback_pools: fallbackChain.filter((x) => x !== fb),
-                        })
-                      }
-                    >
-                      <X className="h-3 w-3" />
-                    </button>
-                  </span>
-                ))}
-              </div>
-            )}
-            <Select
-              id="pool-fallback-add"
-              className="w-60"
-              value=""
-              onChange={(next) => {
-                if (next && !fallbackChain.includes(next)) {
-                  setPolicy({ ...policy, fallback_pools: [...fallbackChain, next] })
-                }
-              }}
-              placeholder={
-                fallbackChain.length === 0 ? t('admin:poolFallbackNone') : t('admin:poolFallbackAdd')
-              }
-              options={availableFallbacks}
-            />
-          </FieldGroup>
-
+          {/* 编辑态就地看这个池给得出什么、哪些分组的池列表含它 */}
           {isEdit && <PoolReach poolCode={pool.pool_code} />}
         </div>
       </TabPanel>

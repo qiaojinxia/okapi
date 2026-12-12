@@ -9,7 +9,12 @@ async fn database_endpoint_filter_agrees_with_routing_for_provider_and_mapping_v
         .execute(&env.pg)
         .await
         .unwrap();
-    sqlx::query("INSERT INTO price_groups(group_code,pool_code,group_ratio,self_select) VALUES($1,$1,1,true)")
+    sqlx::query("INSERT INTO price_groups(group_code,group_ratio,self_select) VALUES($1,1,true)")
+        .bind(&group)
+        .execute(&env.pg)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO price_group_pools(group_code,pool_code,position) VALUES($1,$1,0)")
         .bind(&group)
         .execute(&env.pg)
         .await

@@ -74,7 +74,7 @@ async fn new_group(b: &Bed) -> String {
             group_code: &code,
             group_ratio: "1.0",
             description: "",
-            pool_code: None,
+            pools: &[],
             self_select: false,
             rpm_limit: None,
             rph_limit: None,

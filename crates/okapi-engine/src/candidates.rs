@@ -51,6 +51,42 @@ pub async fn model_candidates(
         .map_err(AppError::from)
 }
 
+/// 本次请求的池链：池列表里第一个登记了该型号的池作主池，其后的池依次兜底；排在它前面、没登记
+/// 这个型号的池跳过。一个都没登记时原样返回（候选为空，交给 404 / 503 判定）。
+pub async fn serving_chain(state: &AppState, model: &str, pools: &[&str]) -> Vec<String> {
+    let first = state
+        .routing
+        .routing_snapshot
+        .first_pool_serving(&state.pg, state.master_key.as_deref(), model, pools)
+        .await;
+    let start = first
+        .as_deref()
+        .and_then(|first| pools.iter().position(|pool| *pool == first))
+        .unwrap_or(0);
+    pools[start..]
+        .iter()
+        .map(|pool| (*pool).to_owned())
+        .collect()
+}
+
+/// 按型号挑主池并解析生效策略：主池的调度策略与条件规则，池链为 [`serving_chain`]。
+pub async fn effective_policy(
+    state: &AppState,
+    key: &AuthedKey,
+    features: &RequestFeatures<'_>,
+) -> okapi_domain::pool_policy::EffectivePoolPolicy {
+    let pools = key.pool_chain();
+    let chain = serving_chain(state, features.model, &pools).await;
+    let primary = chain
+        .first()
+        .map_or(okapi_store::channels::DEFAULT_POOL, String::as_str);
+    let following: Vec<&str> = chain.iter().skip(1).map(String::as_str).collect();
+    state
+        .load_pool_policy(primary)
+        .await
+        .resolve(&following, features)
+}
+
 /// 按池的选路策略排出 failover 序（只在同一优先级层内排）：时延 / 用量 / 在途数从 Redis 读，
 /// 其余加权随机；`least_concurrency` 池发出的候选要登记在途。soonest_reset 的先后要读额度观测，
 /// 由准入筛选排（`QuotaOrder::SoonestReset`），这里的加权随机只管同一时刻的并列。
@@ -109,16 +145,11 @@ async fn media_inner(
     surface: MediaSurface,
     client_type: &str,
 ) -> Result<Vec<ChannelCandidate>, AppError> {
-    let primary_pool = key
-        .pool_code
-        .as_deref()
-        .unwrap_or(okapi_store::channels::DEFAULT_POOL);
-    let stored = state.load_pool_policy(primary_pool).await;
     let features = RequestFeatures {
         model,
         ..Default::default()
     };
-    let effective = stored.resolve(&features);
+    let effective = effective_policy(state, key, &features).await;
     let strategy = Strategy::parse(Some(&effective.strategy));
     let chain: Vec<&str> = effective.pool_chain.iter().map(String::as_str).collect();
     let raw = model_candidates(state, model, &chain, false).await?;

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO price_group_pools (group_code, pool_code, position)\n               VALUES ($1, $1, 0)\n               ON CONFLICT DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Varchar"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "297eb212df5eb97c3205a41d6abea5df3203743faebd59d5cc1295f782a01d5f"
+}

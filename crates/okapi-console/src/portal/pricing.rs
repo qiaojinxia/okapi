@@ -65,12 +65,11 @@ struct Group {
     code: String,
     name: Option<String>,
     ratio: String,
+    /// 分组的有序池列表（只用于判可见，不回给前端）。
     #[serde(skip)]
-    pool_code: String,
+    pools: Vec<String>,
     self_select: bool,
     is_default: bool,
-    #[serde(skip)]
-    fallback_pool_code: Option<String>,
 }
 struct Visibility {
     groups: Box<RawValue>,
@@ -128,16 +127,16 @@ fn visibility(signature: &Signature, groups: &[Group]) -> Result<Visibility, App
     let mut usable = Vec::new();
     let mut endpoints = BTreeMap::new();
     for group in groups {
-        let primary = pools.get(group.pool_code.as_str()).copied();
-        let fallback = group
-            .fallback_pool_code
-            .as_deref()
-            .and_then(|p| pools.get(p))
-            .copied();
-        if primary.is_some() || fallback.is_some() {
+        // 列表里任一池能服务就可见；可用的入口取这些池的并集
+        let served: Vec<u8> = group
+            .pools
+            .iter()
+            .filter_map(|p| pools.get(p.as_str()).copied())
+            .collect();
+        if !served.is_empty() {
             usable.push(&group.code);
         }
-        let mask = primary.unwrap_or(0) | fallback.unwrap_or(0);
+        let mask = served.iter().fold(0, |mask, m| mask | m);
         let supported: Vec<_> = Ingress::ALL
             .into_iter()
             .enumerate()
@@ -497,7 +496,7 @@ async fn fetch(
         let names: Vec<_> = models.iter().map(|m| m.model_name.clone()).collect();
         let pools: Vec<_> = groups
             .iter()
-            .flat_map(|g| std::iter::once(g.pool_code.clone()).chain(g.fallback_pool_code.clone()))
+            .flat_map(|g| g.pools.iter().cloned())
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect();

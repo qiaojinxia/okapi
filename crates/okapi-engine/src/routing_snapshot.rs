@@ -212,6 +212,28 @@ impl RoutingSnapshotHandle {
         Ok(snap.candidates_for_model(model, pool_chain, Utc::now()))
     }
 
+    /// 池列表里第一个登记了该型号的池（见 `RoutingSnapshot::first_pool_serving`）。有可用快照就直接查，
+    /// 冷启或已标脏时先单飞加载一次；加载失败退回旧快照，连旧快照都没有时返回 None（调用方按列表首个处理）。
+    pub async fn first_pool_serving(
+        self: &Arc<Self>,
+        pg: &PgPool,
+        master_key: Option<&str>,
+        model: &str,
+        pools: &[&str],
+    ) -> Option<String> {
+        let snap = match self.current() {
+            Some(snap) if !self.is_dirty() => snap,
+            current => match self
+                .refresh_singleflight(pg, master_key, Instant::now(), false)
+                .await
+            {
+                Ok(reloaded) => reloaded,
+                Err(_) => current?,
+            },
+        };
+        snap.first_pool_serving(model, pools).map(str::to_owned)
+    }
+
     /// `arrived` 是调用方开始等快照的时刻：在它之后才开始的加载，结果对调用方就算够新。
     async fn refresh_singleflight(
         &self,

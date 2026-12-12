@@ -123,6 +123,20 @@ impl RoutingSnapshot {
     }
 }
 
+impl RoutingSnapshot {
+    /// 池列表里第一个登记了该型号的池（分组的有序池列表据此为每个型号挑主池）。快照只收启用的渠道
+    /// 与 key，所以「登记」= 池里有能服务它的启用渠道；不看冷却截止：一时冷却只影响此刻的候选，
+    /// 不改变谁是这个型号的主池、用谁的调度策略。
+    #[must_use]
+    pub fn first_pool_serving<'a>(&self, model: &str, pools: &[&'a str]) -> Option<&'a str> {
+        pools.iter().copied().find(|pool| {
+            self.by_pool_model
+                .get(*pool)
+                .is_some_and(|models| models.contains_key(model))
+        })
+    }
+}
+
 /// 渠道 `models` 与密钥 `model_subset` 求交集（`subset = None` 表示继承渠道全部模型）。
 fn served_models(models: &serde_json::Value, subset: Option<&serde_json::Value>) -> Vec<String> {
     let Some(channel_models) = models.as_array() else {

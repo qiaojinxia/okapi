@@ -140,13 +140,21 @@ CREATE TABLE channel_pools (
     -- least_usage    ：层内按 key 当日消费 ÷ 权重升序（spend:ck:*，UTC 零点清零；读数相同按权重随机）
     -- least_concurrency：层内按 key 在途请求数 ÷ 权重升序（conc:ck:* 租约；读数相同按权重随机）
     -- soonest_reset  ：层内按额度窗口最近一次重置升序（订阅账号的额度观测；没有观测按本层中位数）
-    fallback_pool_code VARCHAR(32) REFERENCES channel_pools(pool_code), -- 本池无候选时退到的池（单跳）
+    -- 池上没有降级：先后与兜底由分组的有序池列表决定（price_group_pools，0021）
     created_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
     CONSTRAINT channel_pools_strategy_chk
-        CHECK (routing_strategy IN ('priority_weighted', 'least_latency', 'least_usage', 'least_concurrency', 'soonest_reset')),
-    CONSTRAINT channel_pools_fallback_not_self
-        CHECK (fallback_pool_code IS NULL OR fallback_pool_code <> pool_code)
+        CHECK (routing_strategy IN ('priority_weighted', 'least_latency', 'least_usage', 'least_concurrency', 'soonest_reset'))
+);
+
+-- 分组的有序池列表（0021，取代分组单池 + 池上的降级）：一个池可被多个分组以不同顺序复用。
+-- 分组没有任何行时按只有 default 处理；被任一分组列着的池删不掉（外键）。
+CREATE TABLE price_group_pools (
+    group_code VARCHAR(32) NOT NULL REFERENCES price_groups(group_code) ON DELETE CASCADE,
+    pool_code  VARCHAR(32) NOT NULL REFERENCES channel_pools(pool_code),
+    position   SMALLINT NOT NULL CHECK (position >= 0),   -- 小的在前
+    PRIMARY KEY (group_code, pool_code),
+    UNIQUE (group_code, position)
 );
 
 
@@ -177,8 +185,9 @@ CREATE TABLE pool_channels (                          -- 池 ↔ 渠道（多对
     PRIMARY KEY (pool_code, channel_id)
 );
 
--- 池的解析：api_keys.pool_override > 生效定价组的 price_groups.pool_code > 'default'；
--- 池链 = [主池, 主池.fallback_pool_code]（单跳不递归）。
+-- 池的解析：api_keys.pool_override（只此一池）> 生效定价组的有序池列表（price_group_pools）> ['default']；
+-- 请求某型号时，列表里第一个登记了它（有启用渠道能服务）的池作主池、用它的调度策略，列表里它之后的池依次兜底；
+-- 排在它前面、没登记这个型号的池跳过。池策略规则的 override_pools 可整条改道（如超长上下文切专用池）。
 -- 可见性只有一条规则（IMPLEMENTATION §11.14）：**渠道只服务它所在的池**——
 --   候选 = 池链内任一池的成员；排序 (池序, 有效优先级 DESC, key id)，同渠道两池共存只按靠前的池算；
 --   不在任何池的渠道 = 孤儿，对谁都不可达（列表页与站点规模条标红）。

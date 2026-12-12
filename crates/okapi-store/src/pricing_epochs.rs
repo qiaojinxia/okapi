@@ -145,8 +145,8 @@ async fn restore_draft_in_tx(
 
     for g in &rows.groups {
         sqlx::query(
-            "INSERT INTO price_groups (group_code, group_ratio, pool_code) \
-             VALUES ($1, ($2::text)::numeric, 'default') \
+            "INSERT INTO price_groups (group_code, group_ratio) \
+             VALUES ($1, ($2::text)::numeric) \
              ON CONFLICT (group_code) DO UPDATE SET group_ratio = EXCLUDED.group_ratio",
         )
         .bind(&g.group_code)

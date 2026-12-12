@@ -447,12 +447,10 @@ test('订阅 OAuth 登录卡：缺名/模型不换码；start 只带 provider；
             pool_code: 'default',
             description: null,
             routing_strategy: 'priority_weighted',
-            fallback_pool_code: null,
             builtin: true,
             channel_count: 1,
             group_count: 1,
             key_count: 0,
-            fallback_ref_count: 0,
           },
         ],
       },
@@ -1134,7 +1132,7 @@ test('管理端日志：过滤进 URL 与查询串；7 天改 hours；展开 req
   await expect(page.getByRole('button', { name: '重试' })).toBeVisible()
 })
 
-test('路由诊断：缺模型禁用；查询带 model/group/pool；结论、淘汰原因与降级池', async ({ page }) => {
+test('路由诊断：缺模型禁用；查询带 model/group/pool；结论、淘汰原因、池列表与本模型池链', async ({ page }) => {
   await prepare(page)
   const qs: string[] = []
   await page.route('**/admin/groups', (route) =>
@@ -1159,10 +1157,11 @@ test('路由诊断：缺模型禁用；查询带 model/group/pool；结论、淘
         scope: {
           group_code: 'vip',
           group_ratio: '0.8',
+          pools: ['premium', 'default', 'spare'],
           pool_code: 'default',
           pool_source: 'group',
           pool_chain: ['default', 'spare'],
-          routing_strategy: 'priority',
+          routing_strategy: 'least_latency',
         },
         channels: [
           {
@@ -1204,7 +1203,11 @@ test('路由诊断：缺模型禁用；查询带 model/group/pool；结论、淘
   await expect(drawer.getByText('零可用候选')).toBeVisible()
   await expect(drawer.getByText('0 个可用候选')).toBeVisible()
   await expect(drawer.getByText('渠道已停用')).toBeVisible()
-  await expect(drawer.getByText('经降级池可见')).toBeVisible()
+  // 配置的池列表与本模型实际池链不同（premium 没登记 gpt-5）：两者都摆出来，主池策略按文案显示
+  await expect(drawer.getByText('池列表：premium → default → spare', { exact: true })).toBeVisible()
+  await expect(drawer.getByText('本模型走：default → spare', { exact: true })).toBeVisible()
+  await expect(drawer.getByText('主池 default · 最低时延', { exact: true })).toBeVisible()
+  await expect(drawer.getByText('由后续池兜底')).toBeVisible()
   await expect(drawer.getByText('冷却中')).toBeVisible()
 
   await page.route('**/admin/diagnose/route?*', (route) => route.fulfill(apiError(500, 'internal_error')))
@@ -1218,7 +1221,7 @@ test('路由诊断按入口区分协议错误，Codex 配置显示限制', async
     const responses = new URL(route.request().url()).searchParams.get('ingress') === 'responses'
     return route.fulfill({ json: {
       model: { requested: 'gpt-test', canonical: 'gpt-test', active: true, priced: true, via_alias: false, fallback_models: [] },
-      scope: { group_code: null, pool_code: 'default', pool_chain: ['default'], routing_strategy: 'priority_weighted' },
+      scope: { group_code: null, group_ratio: null, pools: ['default'], pool_code: 'default', pool_source: 'default', pool_chain: ['default'], routing_strategy: 'priority_weighted' },
       endpoint: responses ? '/v1/responses' : '/v1/chat/completions', available_endpoints: ['/v1/responses'],
       channels: [], candidates: responses ? 1 : 0, verdict: responses ? 'ok' : 'unsupported_endpoint', fallbacks: [],
     } })
@@ -3605,18 +3608,15 @@ test('渠道池列表：内置/空池/策略与被引用明细', async ({ page }
         data: [
           {
             pool_code: 'default', description: null, routing_strategy: 'priority_weighted',
-            fallback_pool_code: null, builtin: true, channel_count: 3,
-            group_count: 2, key_count: 1, fallback_ref_count: 1,
+            builtin: true, channel_count: 3, group_count: 2, key_count: 1,
           },
           {
             pool_code: 'premium', description: 'paid', routing_strategy: 'least_latency',
-            fallback_pool_code: 'default', builtin: false, channel_count: 1,
-            group_count: 1, key_count: 0, fallback_ref_count: 0,
+            builtin: false, channel_count: 1, group_count: 1, key_count: 0,
           },
           {
             pool_code: 'spare', description: null, routing_strategy: 'priority_weighted',
-            fallback_pool_code: null, builtin: false, channel_count: 0,
-            group_count: 0, key_count: 0, fallback_ref_count: 0,
+            builtin: false, channel_count: 0, group_count: 0, key_count: 0,
           },
         ],
         total: 3,
@@ -3630,9 +3630,10 @@ test('渠道池列表：内置/空池/策略与被引用明细', async ({ page }
   await expect(def.getByText('内置')).toBeVisible()
   await expect(def.getByText('优先级 + 加权')).toBeVisible()
   await expect(def.getByText('2 个分组 / 1 个令牌')).toBeVisible()
-  await expect(def.getByText('1 个池的降级目标')).toBeVisible()
+  // 池不再配降级：表头没有降级列，被引用只算分组与令牌
+  await expect(page.getByRole('columnheader', { name: '降级池链' })).toHaveCount(0)
   await expect(page.getByRole('row').filter({ hasText: 'premium' }).getByText('最低时延')).toBeVisible()
-  await expect(page.getByRole('row').filter({ hasText: 'premium' }).getByText('default')).toBeVisible()
+  await expect(page.getByRole('row').filter({ hasText: 'premium' }).getByText('1 个分组 / 0 个令牌')).toBeVisible()
   await expect(page.getByRole('row').filter({ hasText: 'spare' }).getByText('空池')).toBeVisible()
   await expect(page.getByRole('row').filter({ hasText: 'spare' }).getByText('—').first()).toBeVisible()
 

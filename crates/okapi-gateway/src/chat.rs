@@ -199,8 +199,10 @@ struct RequestBilling {
     client_headers: Arc<Vec<(String, String)>>,
     /// 客户端原始 User-Agent（供渠道级 `request_overrides` 条件匹配）。
     user_agent: Option<String>,
-    /// 渠道可见性组（用户全部组并集，§6.3）。
-    /// 有序池链（主池 → 降级池）：候选查询与缓存键都吃它。
+    /// 配置的有序池列表（钉住的池 / 分组的池列表）：模型级降级换型号时按它重新挑主池，
+    /// 「池链里有没有登记过这个型号」也按它判。
+    pools: Vec<String>,
+    /// 请求型号实际走的池链（列表里第一个登记了它的池在前，其后依次兜底）：候选查询与缓存键都吃它。
     pool_chain: Vec<String>,
     pool_strategy: Option<String>,
     /// 本次请求解析后的渠道池生效策略（多跳降级链、护栏、灰度、容灾深度、粘性开关）。

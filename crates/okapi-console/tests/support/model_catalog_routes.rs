@@ -19,13 +19,21 @@ async fn routing(env: &Env) -> Groups {
             .execute(&env.pg)
             .await
             .unwrap();
-        sqlx::query("INSERT INTO price_groups(group_code,group_ratio,pool_code,self_select) VALUES($1,1,$1,true)")
+        sqlx::query(
+            "INSERT INTO price_groups(group_code,group_ratio,self_select) VALUES($1,1,true)",
+        )
+        .bind(code)
+        .execute(&env.pg)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO price_group_pools(group_code,pool_code,position) VALUES($1,$1,0)")
             .bind(code)
             .execute(&env.pg)
             .await
             .unwrap();
     }
-    sqlx::query("UPDATE channel_pools SET fallback_pool_code=$2 WHERE pool_code=$1")
+    // 第三个分组的池列表里，同名池之后再挂第二个分组的池
+    sqlx::query("INSERT INTO price_group_pools(group_code,pool_code,position) VALUES($1,$2,1)")
         .bind(&groups[2])
         .bind(&groups[1])
         .execute(&env.pg)

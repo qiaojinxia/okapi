@@ -207,7 +207,12 @@ async fn endpoint_facets_cannot_discover_routes_in_unassigned_private_pools() {
         .execute(&env.pg)
         .await
         .unwrap();
-    sqlx::query("INSERT INTO price_groups(group_code,pool_code,group_ratio) VALUES($1,$1,0.5)")
+    sqlx::query("INSERT INTO price_groups(group_code,group_ratio) VALUES($1,0.5)")
+        .bind(&group)
+        .execute(&env.pg)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO price_group_pools(group_code,pool_code,position) VALUES($1,$1,0)")
         .bind(&group)
         .execute(&env.pg)
         .await

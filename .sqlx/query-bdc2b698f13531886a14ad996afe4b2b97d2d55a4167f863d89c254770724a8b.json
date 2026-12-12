@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO price_group_pools (group_code, pool_code, position) VALUES ($1, 'default', 1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Varchar"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "bdc2b698f13531886a14ad996afe4b2b97d2d55a4167f863d89c254770724a8b"
+}

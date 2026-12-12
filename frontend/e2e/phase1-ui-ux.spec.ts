@@ -138,8 +138,8 @@ test('Phase 1: ChannelDrawer 切签不丢调度池草稿、提示区块内未保
       return route.fulfill({
         json: {
           data: [
-            { pool_code: 'default', description: null, routing_strategy: 'priority_weighted', fallback_pool_code: null, builtin: true, channel_count: 1, group_count: 1, key_count: 0, fallback_ref_count: 0 },
-            { pool_code: 'premium', description: null, routing_strategy: 'priority_weighted', fallback_pool_code: null, builtin: false, channel_count: 0, group_count: 0, key_count: 0, fallback_ref_count: 0 },
+            { pool_code: 'default', description: null, routing_strategy: 'priority_weighted', builtin: true, channel_count: 1, group_count: 1, key_count: 0 },
+            { pool_code: 'premium', description: null, routing_strategy: 'priority_weighted', builtin: false, channel_count: 0, group_count: 0, key_count: 0 },
           ],
           total: 2,
         },

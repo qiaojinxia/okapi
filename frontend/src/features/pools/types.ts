@@ -69,7 +69,6 @@ export interface RoutingRule {
 
 /// 渠道池的声明式调度策略文档（与后端 `okapi_domain::pool_policy::PoolPolicy` 对齐）。
 export interface PoolPolicy {
-  fallback_pools?: string[]
   selection?: SelectionPolicy
   affinity?: AffinityPolicy
   failover?: FailoverPolicy
@@ -143,25 +142,21 @@ export interface PoolRow {
   pool_code: string
   description: string | null
   routing_strategy: string
-  /// 本池无候选时退到的池（单跳）；null = 不降级。
-  fallback_pool_code: string | null
   policy?: PoolPolicy
   policy_version?: number
   /// 内置 default 池：新渠道缺省加入、未指定池的分组走这里，不可删。
   builtin: boolean
   channel_count: number
-  /// 引用该池的分组数 / 令牌数 / 把它当降级目标的池数；任一 >0 时删除会被后端拒绝。
+  /// 池列表里含该池的分组数 / 钉住该池的令牌数；任一 >0 时删除会被后端拒绝。
   group_count: number
   key_count: number
-  fallback_ref_count: number
 }
 
-/// GET /admin/pools/{code}：成员、能服务的模型并集、引用它的分组、生效策略文档。
+/// GET /admin/pools/{code}：成员、能服务的模型并集、池列表含它的分组、生效策略文档。
 export interface PoolDetail {
   pool_code: string
   description: string | null
   routing_strategy: string
-  fallback_pool_code: string | null
   policy?: PoolPolicy
   policy_version?: number
   members: PoolMemberRow[]
@@ -251,7 +246,6 @@ export const AFFINITY_LABEL = {
 
 export function emptyPolicy(): PoolPolicy {
   return {
-    fallback_pools: [],
     selection: {},
     affinity: {},
     failover: {},
@@ -382,7 +376,6 @@ export function normalizePolicyForSubmit(raw: PoolPolicy): PoolPolicy {
   }
 
   return {
-    fallback_pools: cleanList(raw.fallback_pools),
     selection,
     affinity,
     failover,

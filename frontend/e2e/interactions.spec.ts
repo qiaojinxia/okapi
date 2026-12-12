@@ -960,7 +960,7 @@ for (const viewport of [{ width: 1280, height: 720 }, { width: 390, height: 844 
       const limit = Number(url.searchParams.get('limit'))
       const data = Array.from({ length: Math.min(limit, 45 - offset) }, (_, i) => ({
         group_code: `group-${offset + i + 1}`, group_ratio: '1.5', description: 'group fixture',
-        user_count: 0, channel_count: 2, pool_code: 'default', is_default: false, self_select: false,
+        user_count: 0, channel_count: 2, pools: ['default'], is_default: false, self_select: false,
       }))
       await route.fulfill({ json: { data, total: 45 } })
     })

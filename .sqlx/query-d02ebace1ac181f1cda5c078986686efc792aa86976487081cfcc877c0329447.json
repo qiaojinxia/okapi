@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT g.group_ratio::text AS \"ratio!\",\n                  (SELECT array_agg(gp.pool_code::text ORDER BY gp.position)\n                     FROM price_group_pools gp WHERE gp.group_code = g.group_code) AS pools\n           FROM price_groups g WHERE g.group_code = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "ratio!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "pools",
+        "type_info": "TextArray",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "d02ebace1ac181f1cda5c078986686efc792aa86976487081cfcc877c0329447"
+}

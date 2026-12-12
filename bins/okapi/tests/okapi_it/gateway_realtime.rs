@@ -435,7 +435,7 @@ async fn realtime_protocol_violations_are_answered_with_a_status_code() {
 /// 把本用例的渠道放进一个新池（选路策略 `strategy`），API key 钉在这个池上；回渠道 key。
 async fn pin_to_pool(env: &TestEnv, strategy: &str) -> i64 {
     let pool = format!("p-{}", &Uuid::new_v4().simple().to_string()[..10]);
-    okapi_store::admin::upsert_channel_pool(&env.pg, &pool, "t", strategy, None)
+    okapi_store::admin::upsert_channel_pool(&env.pg, &pool, "t", strategy)
         .await
         .unwrap();
     let (channel, key): (i64, i64) = sqlx::query_as(

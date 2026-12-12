@@ -21,7 +21,7 @@ pub struct DiagnoseQuery {
     /// 默认诊断 Chat Completions；必须与真实请求入口一致。
     #[serde(default)]
     ingress: Ingress,
-    /// 按分组诊断（分组的 pool_code 决定可见范围）；缺省 = default 分组的池（即 default 池）。
+    /// 按分组诊断（分组的有序池列表决定可见范围）；缺省 = 只有 default 池。
     #[serde(default)]
     pub group: Option<String>,
     /// 直接钉住某池（模拟令牌 pool_override，优先于分组的池）。
@@ -34,9 +34,14 @@ pub struct DiagnoseQuery {
 
 struct DiagScope {
     group_ratio: Option<String>,
-    pool_code: String,
+    /// 配置的有序池列表（钉住的池 / 分组的池列表 / 只有 default）。
+    pools: Vec<String>,
     pool_source: &'static str,
+    /// 这个型号的主池：列表里第一个登记了它的池（一个都没有时是列表首个）。
+    pool_code: String,
+    /// 这个型号实际走的池链：主池在前，列表里它之后的池依次兜底。
     pool_chain: Vec<String>,
+    /// 主池的选路策略。
     routing_strategy: String,
 }
 
@@ -45,11 +50,35 @@ impl DiagScope {
         json!({
             "group_code": group_code,
             "group_ratio": self.group_ratio,
+            "pools": self.pools,
             "pool_code": self.pool_code,
             "pool_source": self.pool_source,
             "pool_chain": self.pool_chain,
             "routing_strategy": self.routing_strategy,
         })
+    }
+
+    /// 按型号定主池与池链：与生产选路（`okapi_engine::candidates::serving_chain`）同一判据，直接查库。
+    async fn serve_model(&mut self, state: &AppState, model: &str) -> Result<(), AppError> {
+        let pools: Vec<&str> = self.pools.iter().map(String::as_str).collect();
+        let first = okapi_store::channels::first_pool_serving(&state.pg, model, &pools).await?;
+        let start = first
+            .as_deref()
+            .and_then(|first| pools.iter().position(|pool| *pool == first))
+            .unwrap_or(0);
+        let chain: Vec<String> = pools[start..].iter().map(|p| (*p).to_owned()).collect();
+        if let Some(primary) = chain.first()
+            && *primary != self.pool_code
+        {
+            self.routing_strategy = okapi_store::channels::diagnose_pool(&state.pg, primary)
+                .await?
+                .map_or_else(|| "priority_weighted".to_owned(), |p| p.routing_strategy);
+            self.pool_code.clone_from(primary);
+        }
+        if !chain.is_empty() {
+            self.pool_chain = chain;
+        }
+        Ok(())
     }
 }
 
@@ -85,23 +114,33 @@ async fn resolve_diag_scope(state: &AppState, q: &DiagnoseQuery) -> Result<DiagS
         None
     };
     let explicit_pool = q.pool.as_deref().filter(|s| !s.is_empty());
-    let (pool_code, pool_source) = match (explicit_pool, group_row.as_ref()) {
-        (Some(p), _) => (p.to_owned(), "param"),
-        (None, Some(g)) => (g.pool_code.clone(), "group"),
-        (None, None) => (okapi_store::channels::DEFAULT_POOL.to_owned(), "default"),
+    let (pools, pool_source) = match (explicit_pool, group_row.as_ref()) {
+        (Some(p), _) => (vec![p.to_owned()], "param"),
+        (None, Some(g)) => (g.pools.clone(), "group"),
+        // 没给分组的用户落到缺省分组：按它的池列表看
+        (None, None) => (
+            okapi_store::channels::diagnose_default_group(&state.pg)
+                .await?
+                .map_or_else(
+                    || vec![okapi_store::channels::DEFAULT_POOL.to_owned()],
+                    |g| g.pools,
+                ),
+            "default",
+        ),
     };
+    let pool_code = pools
+        .first()
+        .cloned()
+        .unwrap_or_else(|| okapi_store::channels::DEFAULT_POOL.to_owned());
     let pool_row = okapi_store::channels::diagnose_pool(&state.pg, &pool_code)
         .await?
         .ok_or_else(|| not_found().with_param("pool"))?;
-    let mut pool_chain: Vec<String> = vec![pool_code.clone()];
-    if let Some(fb) = pool_row.fallback_pool_code.filter(|fb| *fb != pool_code) {
-        pool_chain.push(fb);
-    }
     Ok(DiagScope {
         group_ratio: group_row.map(|g| g.group_ratio),
+        pool_chain: pools.clone(),
+        pools,
         pool_code,
         pool_source,
-        pool_chain,
         routing_strategy: pool_row.routing_strategy,
     })
 }
@@ -287,10 +326,10 @@ pub async fn diagnose_route(
     let effective_client = diag_client.map(|c| if c == "unknown" { "" } else { c });
 
     let model_row = okapi_store::channels::diagnose_model(&state.pg, requested).await?;
-    let scope = resolve_diag_scope(&state, &q).await?;
-    let scope_json = scope.to_json(q.group.as_deref());
+    let mut scope = resolve_diag_scope(&state, &q).await?;
 
     let Some(model_row) = model_row else {
+        let scope_json = scope.to_json(q.group.as_deref());
         return Ok(Json(json!({
             "model": {"requested": requested, "canonical": null, "active": false,
                        "priced": false, "via_alias": false, "fallback_models": []},
@@ -303,6 +342,8 @@ pub async fn diagnose_route(
     };
 
     let canonical = model_row.canonical;
+    scope.serve_model(&state, &canonical).await?;
+    let scope_json = scope.to_json(q.group.as_deref());
     let active = model_row.status == 1;
     let chain_refs: Vec<&str> = scope.pool_chain.iter().map(String::as_str).collect();
     let channels = okapi_store::channels::diagnose_channels(&state.pg, &canonical).await?;

@@ -847,7 +847,7 @@ async fn upstream_overload_reaches_the_client_as_503() {
 /// 给令牌单独建一个池（全部渠道只在这个池里），选路策略由参数给出。
 async fn pin_to_pool(env: &TestEnv, strategy: &str) {
     let pool = format!("p-{}", &Uuid::new_v4().simple().to_string()[..10]);
-    okapi_store::admin::upsert_channel_pool(&env.pg, &pool, "t", strategy, None)
+    okapi_store::admin::upsert_channel_pool(&env.pg, &pool, "t", strategy)
         .await
         .unwrap();
     for key in &env.channel_keys {

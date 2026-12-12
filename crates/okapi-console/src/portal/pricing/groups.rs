@@ -47,10 +47,9 @@ struct GroupPageRow {
     code: String,
     name: Option<String>,
     ratio: String,
-    pool_code: String,
+    pools: Vec<String>,
     self_select: bool,
     is_default: bool,
-    fallback_pool_code: Option<String>,
     total_count: i64,
 }
 
@@ -60,16 +59,14 @@ impl GroupPageRow {
             code: self.code,
             name: self.name,
             ratio: self.ratio,
-            pool_code: self.pool_code,
+            pools: self.pools,
             self_select: self.self_select,
             is_default: self.is_default,
-            fallback_pool_code: self.fallback_pool_code,
         }
     }
 }
 
 const FROM: &str = r"FROM price_groups g
-    LEFT JOIN channel_pools p ON p.pool_code = g.pool_code
     JOIN jsonb_to_recordset($5::jsonb -> 'groups') AS pg(group_code text, ratio_scaled bigint)
         ON pg.group_code = g.group_code
     WHERE ($1::text IS NULL OR g.group_code ILIKE $1 ESCAPE E'\\' OR g.description ILIKE $1 ESCAPE E'\\')
@@ -88,7 +85,8 @@ const FROM: &str = r"FROM price_groups g
         JOIN channels c ON c.models ? m.model_name
         JOIN pool_channels pc ON pc.channel_id = c.id
         WHERE m.model_name = $3 AND m.status = 1 AND c.status = 1 AND c.deleted_at IS NULL
-        AND pc.pool_code IN (g.pool_code, p.fallback_pool_code)
+        AND (EXISTS (SELECT 1 FROM price_group_pools gp WHERE gp.group_code = g.group_code AND gp.pool_code = pc.pool_code)
+            OR (pc.pool_code = 'default' AND NOT EXISTS (SELECT 1 FROM price_group_pools gp WHERE gp.group_code = g.group_code)))
     ))";
 
 async fn count_only(
@@ -118,7 +116,7 @@ pub(super) async fn read(
     published: &serde_json::Value,
 ) -> Result<(Vec<Group>, paging::Meta), AppError> {
     let mut data_query = sqlx::QueryBuilder::<sqlx::Postgres>::new(
-        "SELECT g.group_code AS code, g.description AS name, (pg.ratio_scaled / 1000000::numeric)::numeric(12,6)::text AS ratio, g.pool_code, g.self_select, g.is_default, p.fallback_pool_code, COUNT(*) OVER() AS total_count ",
+        "SELECT g.group_code AS code, g.description AS name, (pg.ratio_scaled / 1000000::numeric)::numeric(12,6)::text AS ratio, COALESCE((SELECT array_agg(gp.pool_code::text ORDER BY gp.position) FROM price_group_pools gp WHERE gp.group_code = g.group_code), ARRAY['default']::text[]) AS pools, g.self_select, g.is_default, COUNT(*) OVER() AS total_count ",
     );
     data_query
         .push(FROM)

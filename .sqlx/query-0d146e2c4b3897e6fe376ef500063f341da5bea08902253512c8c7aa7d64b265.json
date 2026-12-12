@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO price_groups (group_code, group_ratio, description)\n           VALUES ($1, 1, 'new-api 分组导入（倍率待按 GroupRatio 调整）')\n           ON CONFLICT (group_code) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Varchar"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0d146e2c4b3897e6fe376ef500063f341da5bea08902253512c8c7aa7d64b265"
+}

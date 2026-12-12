@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM price_group_pools WHERE group_code = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "db0bef30caa65d0fd505fdb8ae9254afddee1c5a21d9ae5a17bdabb520c538cc"
+}

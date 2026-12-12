@@ -242,13 +242,20 @@ async fn newapi_sample_migration_full_check() {
         "无分组渠道只进 default 池"
     );
     let vip_group = sqlx::query!(
-        r#"SELECT pool_code, group_ratio::text AS "ratio!" FROM price_groups WHERE group_code = $1"#,
+        r#"SELECT g.group_ratio::text AS "ratio!",
+                  (SELECT array_agg(gp.pool_code::text ORDER BY gp.position)
+                     FROM price_group_pools gp WHERE gp.group_code = g.group_code) AS pools
+           FROM price_groups g WHERE g.group_code = $1"#,
         vip
     )
     .fetch_one(&env.pg)
     .await
     .unwrap();
-    assert_eq!(vip_group.pool_code, vip, "同名价格分组指向同名池");
+    assert_eq!(
+        vip_group.pools,
+        Some(vec![vip.clone()]),
+        "同名价格分组只挂同名池"
+    );
     assert_eq!(
         vip_group.ratio, "1.000000",
         "倍率占位 1，待站长按 GroupRatio 调"
@@ -257,7 +264,7 @@ async fn newapi_sample_migration_full_check() {
         found.group_code, vip,
         "alice 的令牌 group=vip → group_override，生效分组即 vip"
     );
-    assert_eq!(found.pool_code.as_deref(), Some(vip.as_str()));
+    assert_eq!(found.pools, vec![vip.clone()]);
     let bob_groups = sqlx::query_scalar!(
         r#"SELECT ug.group_code FROM user_groups ug JOIN users u ON u.id = ug.user_id
            WHERE u.username = $1"#,

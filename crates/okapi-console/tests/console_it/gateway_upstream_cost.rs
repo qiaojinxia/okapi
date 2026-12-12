@@ -89,7 +89,7 @@ async fn setup() -> Bed {
             group_code: &group,
             group_ratio: "2.0",
             description: "",
-            pool_code: None,
+            pools: &[],
             self_select: false,
             rpm_limit: None,
             rph_limit: None,

@@ -2,7 +2,6 @@ import { useMutation, useQuery } from '@tanstack/react-query'
 import { Plus } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
@@ -147,11 +146,6 @@ export function PoolMembershipEditor({
                     className="gap-2 text-xs"
                   />
                 </div>
-              )}
-              {p.fallback_pool_code && (
-                <Badge variant="muted" className="ml-auto">
-                  {t('admin:poolReachFallback', { pool: p.fallback_pool_code })}
-                </Badge>
               )}
             </div>
 

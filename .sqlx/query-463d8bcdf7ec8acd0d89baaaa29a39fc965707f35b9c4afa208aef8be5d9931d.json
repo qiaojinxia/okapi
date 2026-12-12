@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT g.group_code FROM price_groups g\n           JOIN price_group_pools gp ON gp.group_code = g.group_code\n           WHERE gp.pool_code = $1 ORDER BY g.sort_order, g.group_code",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "group_code",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "price_groups",
+            "name": "group_code"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "463d8bcdf7ec8acd0d89baaaa29a39fc965707f35b9c4afa208aef8be5d9931d"
+}

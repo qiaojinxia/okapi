@@ -208,15 +208,14 @@ function pricing(url: URL) {
 
 // ---- 调度池：Claude 订阅账号池按额度窗口紧迫度排序，Dry-Run 给出候选顺序与被排除的原因
 const POOLS = [
-  { pool_code: 'default', description: '缺省池：新渠道自动加入，未指定池的分组走这里', routing_strategy: 'priority_weighted', fallback_pool_code: null,
-    policy_version: 3, builtin: true, channel_count: 7, group_count: 2, key_count: 14, fallback_ref_count: 2 },
-  { pool_code: 'claude-sub', description: 'Claude 订阅账号：先用快到期作废的额度，长上下文避开快见底的号', routing_strategy: 'expiry_urgency', fallback_pool_code: 'default',
-    policy_version: 7, builtin: false, channel_count: 4, group_count: 1, key_count: 4, fallback_ref_count: 0 },
-  { pool_code: 'low-latency', description: '交互类请求：按首字延迟选路，失败降级到缺省池', routing_strategy: 'least_latency', fallback_pool_code: 'default',
-    policy_version: 2, builtin: false, channel_count: 3, group_count: 1, key_count: 6, fallback_ref_count: 0 },
+  { pool_code: 'default', description: '缺省池：新渠道自动加入，未指定池的分组走这里', routing_strategy: 'priority_weighted',
+    policy_version: 3, builtin: true, channel_count: 7, group_count: 2, key_count: 14 },
+  { pool_code: 'claude-sub', description: 'Claude 订阅账号：先用快到期作废的额度，长上下文避开快见底的号', routing_strategy: 'expiry_urgency',
+    policy_version: 7, builtin: false, channel_count: 4, group_count: 1, key_count: 4 },
+  { pool_code: 'low-latency', description: '交互类请求：按首字延迟选路', routing_strategy: 'least_latency',
+    policy_version: 2, builtin: false, channel_count: 3, group_count: 1, key_count: 6 },
 ]
 const SUB_POLICY = {
-  fallback_pools: ['default'],
   selection: { mode: 'expiry_urgency', respect_priority_layers: true, urgency: { short_window_weight: 1, long_window_weight: 2, heavy_prompt_tokens: 100000, heavy_min_headroom_pct: 20 } },
   affinity: { mode: 'prefer_warm', ttl_secs: 3600 },
   failover: { max_attempts: 3, max_same_channel_retries: 1, first_output_timeout_secs: 30 },
@@ -237,7 +236,7 @@ const SIMULATE = {
   pool_code: 'claude-sub', requested_model: 'claude-sonnet-4-5', canonical_model: 'claude-sonnet-4-5',
   saved: {
     policy_version: 7, canary_selected: false,
-    effective_policy: { primary_pool: 'claude-sub', pool_chain: ['claude-sub', 'default'], strategy: 'expiry_urgency', respect_priority_layers: true, ignore_cost_in_weight: false,
+    effective_policy: { primary_pool: 'claude-sub', pool_chain: ['claude-sub'], strategy: 'expiry_urgency', respect_priority_layers: true, ignore_cost_in_weight: false,
       affinity_mode: 'prefer_warm', affinity_ttl_secs: 3600, max_attempts: 3, max_same_channel_retries: 1, first_output_timeout_secs: 60, guardrails: { max_cost_milli: 1500 },
       canary_percent: 10, matched_rules: ['long-context'] },
     ordered_candidates: [

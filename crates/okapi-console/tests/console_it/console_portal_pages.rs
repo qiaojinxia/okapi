@@ -156,7 +156,14 @@ async fn public_pricing_reports_usable_groups() {
         .await
         .unwrap();
     sqlx::query!(
-        r#"INSERT INTO price_groups (group_code, group_ratio, pool_code) VALUES ($1, 0.9, $2)"#,
+        r#"INSERT INTO price_groups (group_code, group_ratio) VALUES ($1, 0.9)"#,
+        vip
+    )
+    .execute(&env.pg)
+    .await
+    .unwrap();
+    sqlx::query!(
+        r#"INSERT INTO price_group_pools (group_code, pool_code, position) VALUES ($1, $2, 0)"#,
         vip,
         pool
     )
@@ -261,14 +268,12 @@ async fn public_pricing_reports_usable_groups() {
         .expect("free 组应在清单");
     assert_eq!(free_entry["self_select"], true);
 
-    // 专属池配降级到 default：vip 经池链可用 default 池模型
-    okapi_store::admin::upsert_channel_pool(
-        &env.pg,
-        &pool,
-        "",
-        "priority_weighted",
-        Some("default"),
+    // vip 分组的池列表加上 default（排在专属池后面）：vip 经池链可用 default 池模型
+    sqlx::query!(
+        r#"INSERT INTO price_group_pools (group_code, pool_code, position) VALUES ($1, 'default', 1)"#,
+        vip
     )
+    .execute(&env.pg)
     .await
     .unwrap();
     let body: Value = reqwest::Client::new()

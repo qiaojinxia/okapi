@@ -674,7 +674,7 @@ async fn admin_pool_override_validates_writes_lists_and_clears() {
         .json()
         .await
         .unwrap();
-    assert_eq!(me["pool"], pool);
+    assert_eq!(me["pools"], json!([pool]), "钉住的池只此一池");
 
     assert_eq!(
         client
@@ -698,7 +698,7 @@ async fn admin_pool_override_validates_writes_lists_and_clears() {
         .json()
         .await
         .unwrap();
-    assert_eq!(me_after["pool"], "default");
+    assert_eq!(me_after["pools"], json!(["default"]), "解钉后回到分组");
 }
 
 /// 模型白名单支持通配符与别名归一去重。

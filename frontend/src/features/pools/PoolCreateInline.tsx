@@ -34,10 +34,10 @@ export function PoolCreateInline({ pools, onCreated, onCancel }: {
         throw new ApiError(409, 'conflict', 'pool_code')
       }
       await apiFetch('/admin/pools', { method: 'POST', body: {
-        pool_code: trimmed, description: '', routing_strategy: 'priority_weighted', fallback_pool_code: null,
+        pool_code: trimmed, description: '', routing_strategy: 'priority_weighted',
       } })
-      return { pool_code: trimmed, description: '', routing_strategy: 'priority_weighted', fallback_pool_code: null,
-        builtin: false, channel_count: 0, group_count: 0, key_count: 0, fallback_ref_count: 0 } satisfies PoolRow
+      return { pool_code: trimmed, description: '', routing_strategy: 'priority_weighted',
+        builtin: false, channel_count: 0, group_count: 0, key_count: 0 } satisfies PoolRow
     },
     onSuccess: (pool) => {
       queryClient.setQueryData<PoolOptions>(qk.adminPoolOptions, (current) => {

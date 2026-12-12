@@ -24,7 +24,10 @@ pub struct SimulatePoolReq {
     pub has_tools: bool,
     #[serde(default)]
     pub session_key: Option<String>,
-    /// 可选未保存草稿策略：传入时先校验合法性与无环，再并行模拟返回 `draft` 决策追踪。
+    /// 排在这个池后面依次兜底的池（模拟分组池列表里排在它之后的那些）；缺省 = 单独模拟这一个池。
+    #[serde(default)]
+    pub following_pools: Vec<String>,
+    /// 可选未保存草稿策略：传入时先校验合法性，再并行模拟返回 `draft` 决策追踪。
     #[serde(default)]
     pub draft_policy: Option<PoolPolicy>,
 }
@@ -60,33 +63,39 @@ pub async fn simulate_pool_policy(
         session_key: req.session_key.as_deref(),
     };
 
-    let saved_trace = okapi_engine::policy_pipeline::simulate(&state, &saved, &features).await?;
+    if req.following_pools.len() > 8 {
+        return Err(AppError::bad_request().with_param("following_pools"));
+    }
+    let graph = okapi_store::pool_policy::list_pool_graph(&state.pg).await?;
+    for target in &req.following_pools {
+        if !graph.iter().any(|n| n.pool_code == *target) {
+            return Err(AppError::new(StatusCode::NOT_FOUND, codes::NOT_FOUND)
+                .with_param("following_pools"));
+        }
+    }
+    let following: Vec<&str> = req.following_pools.iter().map(String::as_str).collect();
+    let saved_trace =
+        okapi_engine::policy_pipeline::simulate(&state, &saved, &following, &features).await?;
 
     let draft_trace = if let Some(draft_policy) = req.draft_policy {
         draft_policy
             .validate(&code)
             .map_err(|param| AppError::bad_request().with_param(param))?;
-        let graph = okapi_store::pool_policy::list_pool_graph(&state.pg).await?;
         for target in draft_policy.referenced_pools() {
             if target != code && !graph.iter().any(|n| n.pool_code == target) {
                 return Err(AppError::new(StatusCode::NOT_FOUND, codes::NOT_FOUND)
                     .with_param(target.to_owned()));
             }
         }
-        if okapi_store::pool_policy::has_fallback_cycle(
-            &graph,
-            &code,
-            saved.fallback_pool_code.as_deref(),
-            &draft_policy,
-        ) {
-            return Err(AppError::bad_request().with_param("policy.fallback_pools.cycle"));
-        }
         let draft_stored = StoredPoolPolicy {
             policy: draft_policy,
             policy_version: saved.policy_version + 1,
             ..saved
         };
-        Some(okapi_engine::policy_pipeline::simulate(&state, &draft_stored, &features).await?)
+        Some(
+            okapi_engine::policy_pipeline::simulate(&state, &draft_stored, &following, &features)
+                .await?,
+        )
     } else {
         None
     };

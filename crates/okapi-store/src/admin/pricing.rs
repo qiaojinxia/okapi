@@ -236,8 +236,8 @@ pub struct PriceGroupInput<'a> {
     /// 倍率十进制字符串，精确入库。
     pub group_ratio: &'a str,
     pub description: &'a str,
-    /// 该分组的用户打哪个池；None = 内置 default 池。
-    pub pool_code: Option<&'a str>,
+    /// 该分组的有序池列表（请求某型号时第一个登记了它的池作主池，其后依次兜底）；空 = 只有 default。
+    pub pools: &'a [&'a str],
     /// 用户可否在门户为自己的 key 选择此分组。
     pub self_select: bool,
     /// 分组内每用户分钟 / 小时请求上限（§11.32）；None = 不限。
@@ -245,20 +245,32 @@ pub struct PriceGroupInput<'a> {
     pub rph_limit: Option<i32>,
 }
 
-/// 定价分组 upsert。分组必有池（缺省 default）——"无池"这个状态不再存在。
+/// 定价分组 upsert，连同它的有序池列表整体替换（同一事务）。分组必有池（缺省 default）——
+/// "无池"这个状态不存在；池不存在时由外键拒绝（调用方先校验，给出可渲染的错误）。
 pub async fn upsert_price_group(
     pool: &PgPool,
     input: PriceGroupInput<'_>,
 ) -> Result<(), StoreError> {
+    let pools: Vec<String> = if input.pools.is_empty() {
+        vec![crate::channels::DEFAULT_POOL.to_owned()]
+    } else {
+        let mut ordered: Vec<String> = Vec::with_capacity(input.pools.len());
+        for code in input.pools {
+            if !ordered.iter().any(|seen| seen == code) {
+                ordered.push((*code).to_owned());
+            }
+        }
+        ordered
+    };
+    let mut tx = pool.begin().await?;
     sqlx::query!(
         r#"
-        INSERT INTO price_groups (group_code, group_ratio, description, pool_code, self_select,
+        INSERT INTO price_groups (group_code, group_ratio, description, self_select,
                                   rpm_limit, rph_limit)
-        VALUES ($1, ($2::text)::numeric, $3, $4, $5, $6, $7)
+        VALUES ($1, ($2::text)::numeric, $3, $4, $5, $6)
         ON CONFLICT (group_code) DO UPDATE SET
             group_ratio = EXCLUDED.group_ratio,
             description = EXCLUDED.description,
-            pool_code   = EXCLUDED.pool_code,
             self_select = EXCLUDED.self_select,
             rpm_limit   = EXCLUDED.rpm_limit,
             rph_limit   = EXCLUDED.rph_limit
@@ -266,13 +278,30 @@ pub async fn upsert_price_group(
         input.group_code,
         input.group_ratio,
         input.description,
-        input.pool_code.unwrap_or(crate::channels::DEFAULT_POOL),
         input.self_select,
         input.rpm_limit,
         input.rph_limit
     )
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
+    sqlx::query!(
+        "DELETE FROM price_group_pools WHERE group_code = $1",
+        input.group_code
+    )
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query!(
+        r#"
+        INSERT INTO price_group_pools (group_code, pool_code, position)
+        SELECT $1, p.code, (p.ord - 1)::smallint
+        FROM unnest($2::text[]) WITH ORDINALITY AS p (code, ord)
+        "#,
+        input.group_code,
+        &pools
+    )
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
     Ok(())
 }
 

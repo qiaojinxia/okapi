@@ -140,10 +140,13 @@ pub(super) async fn prepare_chat(
 
     let book = state.pricebook.load();
     let pin = super::super::channel_test::current();
-    let primary_pool = key
-        .pool_code
-        .as_deref()
-        .unwrap_or(okapi_store::channels::DEFAULT_POOL);
+    // 分组的有序池列表里第一个登记了这个型号的池作主池（用它的调度策略），其后依次兜底
+    let serving =
+        super::super::candidates::serving_chain(state, &canonical, &key.pool_chain()).await;
+    let primary_pool = serving
+        .first()
+        .map_or(okapi_store::channels::DEFAULT_POOL, String::as_str);
+    let following: Vec<&str> = serving.iter().skip(1).map(String::as_str).collect();
 
     // 首字前独立只读 IO 并发收敛（Responses 父绑定 / 规则输入 / 池策略 / 成员与令牌周期消费只读查询）；
     // `member_limit_result` 延迟到预扣前再 `?` 抛出，保持与 `tools` / `price_above_max` 完全一致的错误优先级且零副作用。
@@ -233,7 +236,7 @@ pub(super) async fn prepare_chat(
         has_warm_cache: false,
         session_key: info.session.as_deref(),
     };
-    let effective_policy = Arc::new(stored_policy.resolve(&req_features));
+    let effective_policy = Arc::new(stored_policy.resolve(&following, &req_features));
     let pool_chain: Vec<&str> = match &pin {
         Some(pin) => pin.pools.iter().map(String::as_str).collect(),
         None => effective_policy
@@ -246,6 +249,11 @@ pub(super) async fn prepare_chat(
         base_usage,
         admission_hints(state, &canonical, &pool_chain).await,
     );
+    // 降级型号可能只登记在列表里排在主池前面的池：估预扣按整个配置的池列表找候选
+    let configured_pools: Vec<&str> = match &pin {
+        Some(pin) => pin.pools.iter().map(String::as_str).collect(),
+        None => key.pool_chain(),
+    };
     server_tools.admit(&book, &calc.model);
     let est_quote = server_tools.quote(&book, &calc, est_usage)?;
 
@@ -309,7 +317,8 @@ pub(super) async fn prepare_chat(
                 if let Some(fallback) = resolve_model(state, fb).await?
                     && fallback.canonical != canonical
                 {
-                    let hints = admission_hints(state, &fallback.canonical, &pool_chain).await;
+                    let hints =
+                        admission_hints(state, &fallback.canonical, &configured_pools).await;
                     vec![(fallback, hints)]
                 } else {
                     Vec::new()
@@ -323,7 +332,8 @@ pub(super) async fn prepare_chat(
                     if fallback.canonical == canonical {
                         return Ok(None);
                     }
-                    let hints = admission_hints(state, &fallback.canonical, &pool_chain).await;
+                    let hints =
+                        admission_hints(state, &fallback.canonical, &configured_pools).await;
                     Ok(Some((fallback, hints)))
                 })))
                 .await;
@@ -489,6 +499,10 @@ pub(super) async fn prepare_chat(
         client_ip: okapi_kernel::clients::detect_client_ip(headers),
         client_headers: Arc::new(super::super::oauth_cred::client_headers(headers)),
         user_agent: user_agent(headers).map(str::to_owned),
+        pools: match &pin {
+            Some(pin) => pin.pools.clone(),
+            None => key.pool_chain().into_iter().map(str::to_owned).collect(),
+        },
         pool_chain: pool_chain.iter().map(|p| (*p).to_owned()).collect(),
         pin: pin.map(Arc::new),
         pool_strategy: effective_strategy,
@@ -576,7 +590,7 @@ async fn not_found_when_unconfigured(
     let models: Vec<&str> = std::iter::once(bill.model.as_str())
         .chain(bill.fallback_models.iter().map(|fb| fb.model.as_str()))
         .collect();
-    let chain: Vec<&str> = bill.pool_chain.iter().map(String::as_str).collect();
+    let chain: Vec<&str> = bill.pools.iter().map(String::as_str).collect();
     match okapi_store::channels::model_configured_in_pools(&bill.state.pg, &models, &chain).await {
         Ok(false) => Err(ForwardFailure::app(
             AppError::new(StatusCode::NOT_FOUND, codes::MODEL_NOT_FOUND).with_param("no_channel"),

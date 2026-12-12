@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO price_group_pools (group_code, pool_code, position)\n        SELECT $1, p.code, (p.ord - 1)::smallint\n        FROM unnest($2::text[]) WITH ORDINALITY AS p (code, ord)\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Varchar",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8c98b947bd4eb4598bc97bcc0da8741d6257af699a3299b9a4106bfc90a8367d"
+}

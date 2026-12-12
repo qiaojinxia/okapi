@@ -21,9 +21,10 @@ pub struct UpsertGroupReq {
     pub group_ratio: String,
     #[serde(default)]
     pub description: String,
-    /// 该分组的用户打哪个渠道池；null/缺省 = 内置 default 池（分组必有池）。
+    /// 该分组的有序池列表：请求某型号时第一个登记了它的池作主池（用它的调度策略），其后依次兜底。
+    /// 空 / 缺省 = 只有内置 default 池（分组必有池）。
     #[serde(default)]
-    pub pool_code: Option<String>,
+    pub pools: Vec<String>,
     /// 用户可否在门户为自己的 key 自选此分组（new-api UserUsableGroups 的对应物）。
     #[serde(default)]
     pub self_select: bool,
@@ -59,13 +60,8 @@ pub async fn upsert_group(
     };
     let per_minute = limit(req.rpm_limit, "rpm_limit")?;
     let per_hour = limit(req.rph_limit, "rph_limit")?;
-    let pool_code = req
-        .pool_code
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(okapi_store::channels::DEFAULT_POOL);
-    ensure_pool_exists(&state, pool_code).await?;
+    let pools = group_pools(&state, &req.pools).await?;
+    let pool_refs: Vec<&str> = pools.iter().map(String::as_str).collect();
     let prev = super::super::audit_snapshots::group_snapshot(&state.pg, group_code).await;
     okapi_store::admin::upsert_price_group(
         &state.pg,
@@ -73,7 +69,7 @@ pub async fn upsert_group(
             group_code,
             group_ratio: &req.group_ratio,
             description: &req.description,
-            pool_code: Some(pool_code),
+            pools: &pool_refs,
             self_select: req.self_select,
             rpm_limit: per_minute,
             rph_limit: per_hour,
@@ -109,7 +105,7 @@ pub async fn upsert_group(
         group_code,
         json!({
             "group_ratio": req.group_ratio,
-            "pool_code": pool_code,
+            "pools": pools,
             "self_select": req.self_select,
             "rpm_limit": per_minute,
             "rph_limit": per_hour,
@@ -119,7 +115,7 @@ pub async fn upsert_group(
             "after": {
                 "group_ratio": req.group_ratio,
                 "description": req.description,
-                "pool_code": pool_code,
+                "pools": pools,
                 "self_select": req.self_select,
                 "rpm_limit": per_minute,
                 "rph_limit": per_hour,
@@ -169,6 +165,31 @@ pub(super) async fn ensure_group_usable(
 }
 
 /// 池存在性校验：不存在回 404 带 param，而不是让外键违约变成 500。
+/// 分组池列表最多挂几个池（链再长就成了"谁都能打到谁"，池的隔离意义没了）。
+const MAX_GROUP_POOLS: usize = 8;
+
+/// 校验分组的有序池列表：去空白、不许重复、每个池都存在；空列表 = 只有 default。
+async fn group_pools(state: &AppState, requested: &[String]) -> Result<Vec<String>, AppError> {
+    let mut pools: Vec<String> = Vec::with_capacity(requested.len().max(1));
+    for raw in requested {
+        let code = super::super::identifiers::ensure_code("pools", raw.trim(), 32)?;
+        if pools.iter().any(|seen| seen == code) {
+            return Err(AppError::bad_request().with_param("pools"));
+        }
+        pools.push(code.to_owned());
+    }
+    if pools.len() > MAX_GROUP_POOLS {
+        return Err(AppError::bad_request().with_param("pools"));
+    }
+    if pools.is_empty() {
+        pools.push(okapi_store::channels::DEFAULT_POOL.to_owned());
+    }
+    for code in &pools {
+        ensure_pool_exists(state, code).await?;
+    }
+    Ok(pools)
+}
+
 pub(super) async fn ensure_pool_exists(
     state: &okapi_kernel::state::CoreState,
     pool_code: &str,
@@ -197,10 +218,8 @@ pub struct UpsertPoolReq {
     pub description: String,
     #[serde(default)]
     pub routing_strategy: Option<String>,
-    /// 本池对某模型无可用候选时退到的池（单跳；不能是自己）。
-    #[serde(default)]
-    pub fallback_pool_code: Option<String>,
-    /// 声明式调度策略文档（多跳降级链、护栏、灰度、条件覆写规则）；省略时更新不覆盖既有策略。
+    /// 声明式调度策略文档（选路、亲和、容灾、护栏、灰度、条件覆写规则）；省略时更新不覆盖既有策略。
+    /// 池的先后与兜底不在池上，由分组的有序池列表决定。
     #[serde(default)]
     pub policy: Option<okapi_domain::pool_policy::PoolPolicy>,
 }
@@ -213,7 +232,7 @@ pub async fn upsert_pool(
 ) -> Result<Json<Value>, AppError> {
     let (actor, scope) = guard_scoped(&state, &headers, permissions::CHANNEL_WRITE).await?;
     // 池是全站共享的选路单元、没有属主：own 范围若能建/改池（改 routing_strategy、
-    // 指定 fallback 链），等同于改写全站路由行为，与挂载渠道同级，一并只留给 all。
+    // 条件改道规则），等同于改写全站路由行为，与挂载渠道同级，一并只留给 all。
     ensure_pool_scope(scope)?;
     let strategy = req
         .routing_strategy
@@ -223,33 +242,15 @@ pub async fn upsert_pool(
         return Err(AppError::bad_request().with_param("routing_strategy"));
     }
     let pool_code = super::super::identifiers::ensure_code("pool_code", &req.pool_code, 32)?;
-    let fallback = req
-        .fallback_pool_code
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-    if let Some(fb) = fallback {
-        if fb == pool_code {
-            return Err(AppError::bad_request().with_param("fallback_pool_code"));
-        }
-        ensure_pool_exists(&state, fb).await?;
-    }
     if let Some(policy) = &req.policy {
         policy
             .validate(pool_code)
             .map_err(|param| AppError::bad_request().with_param(param))?;
     }
 
-    // 池拓扑校验：目标池存在性 + 无环检查（覆盖单跳 fallback 与多跳 policy.fallback_pools）
-    let graph = okapi_store::pool_policy::list_pool_graph(&state.pg).await?;
-    let existing = graph.iter().find(|n| n.pool_code == pool_code);
-    let effective_policy = req
-        .policy
-        .as_ref()
-        .or_else(|| existing.map(|n| &n.policy))
-        .cloned()
-        .unwrap_or_default();
+    // 条件规则改道（override_pools）引用的池必须存在
     if let Some(policy) = &req.policy {
+        let graph = okapi_store::pool_policy::list_pool_graph(&state.pg).await?;
         for target in policy.referenced_pools() {
             if target != pool_code && !graph.iter().any(|n| n.pool_code == target) {
                 return Err(AppError::new(StatusCode::NOT_FOUND, codes::NOT_FOUND)
@@ -257,31 +258,16 @@ pub async fn upsert_pool(
             }
         }
     }
-    if okapi_store::pool_policy::has_fallback_cycle(&graph, pool_code, fallback, &effective_policy)
-    {
-        return Err(AppError::bad_request().with_param("policy.fallback_pools.cycle"));
-    }
-
-    let legacy_columns_changed = existing
-        .is_none_or(|prev| prev.fallback_pool_code.as_deref() != fallback)
-        || okapi_store::pool_policy::load_pool_policy(&state.pg, pool_code)
-            .await?
-            .is_none_or(|prev| prev.routing_strategy != strategy);
 
     let policy_version = okapi_store::pool_policy::upsert_pool_with_policy(
         &state.pg,
         pool_code,
         &req.description,
         strategy,
-        fallback,
         req.policy.as_ref(),
     )
     .await?;
-    // 仅当旧列（routing_strategy / fallback_pool_code）变化时才刷新鉴权缓存；
-    // 纯 policy 变更只走轻量 `routing.invalidate` 广播，不触发全站 auth_flush。
-    if legacy_columns_changed {
-        state.sched.auth_flush().await;
-    }
+    // 鉴权缓存里只有分组的池列表，没有池的策略：改池只需让路由缓存失效
     state.invalidate_cache(okapi_engine::state::CacheInvalidation::Pools);
     audit(
         &state,
@@ -290,7 +276,6 @@ pub async fn upsert_pool(
         pool_code,
         json!({
             "routing_strategy": strategy,
-            "fallback_pool_code": fallback,
             "policy_version": policy_version,
             "policy_updated": req.policy.is_some(),
         }),

@@ -137,7 +137,7 @@ pub async fn role_snapshot(pg: &PgPool, role_code: &str) -> Option<Value> {
 
 pub async fn pool_snapshot(pg: &PgPool, pool_code: &str) -> Option<Value> {
     let row = sqlx::query(
-        "SELECT pool_code, description, routing_strategy, fallback_pool_code
+        "SELECT pool_code, description, routing_strategy
          FROM channel_pools WHERE pool_code = $1",
     )
     .bind(pool_code)
@@ -148,15 +148,17 @@ pub async fn pool_snapshot(pg: &PgPool, pool_code: &str) -> Option<Value> {
         "pool_code": row.try_get::<String, _>("pool_code").ok(),
         "description": row.try_get::<Option<String>, _>("description").ok().flatten(),
         "routing_strategy": row.try_get::<String, _>("routing_strategy").ok(),
-        "fallback_pool_code": row.try_get::<Option<String>, _>("fallback_pool_code").ok().flatten(),
     }))
 }
 
 pub async fn group_snapshot(pg: &PgPool, group_code: &str) -> Option<Value> {
     let row = sqlx::query(
-        "SELECT group_code, group_ratio::text AS group_ratio, description, pool_code,
-                self_select, rpm_limit, rph_limit
-         FROM price_groups WHERE group_code = $1",
+        "SELECT g.group_code, g.group_ratio::text AS group_ratio, g.description,
+                COALESCE((SELECT array_agg(gp.pool_code::text ORDER BY gp.position)
+                            FROM price_group_pools gp WHERE gp.group_code = g.group_code),
+                         ARRAY['default']::text[]) AS pools,
+                g.self_select, g.rpm_limit, g.rph_limit
+         FROM price_groups g WHERE g.group_code = $1",
     )
     .bind(group_code)
     .fetch_optional(pg)
@@ -166,7 +168,7 @@ pub async fn group_snapshot(pg: &PgPool, group_code: &str) -> Option<Value> {
         "group_code": row.try_get::<String, _>("group_code").ok(),
         "group_ratio": row.try_get::<String, _>("group_ratio").ok(),
         "description": row.try_get::<Option<String>, _>("description").ok().flatten(),
-        "pool_code": row.try_get::<String, _>("pool_code").ok(),
+        "pools": row.try_get::<Vec<String>, _>("pools").ok(),
         "self_select": row.try_get::<bool, _>("self_select").ok(),
         "rpm_limit": row.try_get::<Option<i32>, _>("rpm_limit").ok().flatten(),
         "rph_limit": row.try_get::<Option<i32>, _>("rph_limit").ok().flatten(),

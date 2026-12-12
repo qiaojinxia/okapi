@@ -451,7 +451,8 @@ async fn group_assignment_is_validated_and_billed_immediately() {
     let draft_group = format!("cpwd{}", &Uuid::new_v4().simple().to_string()[..10]);
     // 运行期检查的查询：只在本用例里用，不值得为它进 .sqlx 离线缓存（CI 以 SQLX_OFFLINE=true 编译）
     let pool: String = sqlx::query_scalar(
-        "SELECT COALESCE((SELECT pool_code FROM price_groups WHERE is_default LIMIT 1), 'default')",
+        "SELECT COALESCE((SELECT gp.pool_code::text FROM price_groups g JOIN price_group_pools gp ON gp.group_code = g.group_code
+                           WHERE g.is_default ORDER BY gp.position LIMIT 1), 'default')",
     )
     .fetch_one(&bed.pg)
     .await
@@ -464,7 +465,7 @@ async fn group_assignment_is_validated_and_billed_immediately() {
             group_code: &draft_group,
             group_ratio: "0.5",
             description: "draft",
-            pool_code: Some(&pool),
+            pools: &[pool.as_str()],
             self_select: false,
             rpm_limit: None,
             rph_limit: None,
@@ -494,7 +495,7 @@ async fn group_assignment_is_validated_and_billed_immediately() {
     // 3) 管理端建分组：具备 pricing.publish 权限时增量发布进价簿，不需再去模型定价页二次发布即可直接分配
     let (status, body) = post(
         "/admin/groups".to_owned(),
-        json!({"group_code": group, "group_ratio": "0.5", "pool_code": pool}),
+        json!({"group_code": group, "group_ratio": "0.5", "pools": [pool]}),
     )
     .await;
     assert_eq!(status, 200, "建分组应成功：{body}");

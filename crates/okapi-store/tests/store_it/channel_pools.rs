@@ -1,9 +1,9 @@
 //! 渠道池语义验收（IMPLEMENTATION §11.14 / docs/database.md §3.7）。
 //!
 //! 只有一条可见性规则：**渠道只服务它所在的池**。这里守住：
-//! 新渠道缺省进 default 池；分组的池限定候选；令牌 pool_override 优先于分组；
-//! 孤儿渠道（不在任何池）对谁都不可达；池级降级（fallback_pool_code）让主池无候选时
-//! 退到备池且备池整体排在主池之后；成员级 priority 覆盖让同一渠道在不同池里主备互换；
+//! 新渠道缺省进 default 池；分组的有序池列表限定候选；令牌 pool_override 优先于分组；
+//! 孤儿渠道（不在任何池）对谁都不可达；列表里排在后面的池整体排在前面的池之后；
+//! 成员级 priority 覆盖让同一渠道在不同池里主备互换；
 //! 以及 per-key 模型子集能在同一渠道内区分不同 key 的权限。
 //!
 //! 直接打 store 的候选查询而不走 HTTP：可见性是选路语义，
@@ -67,7 +67,7 @@ async fn setup() -> Env {
     let stable_pool = format!("p-stable-{sfx}");
     let fast_pool = format!("p-fast-{sfx}");
     for code in [&stable_pool, &fast_pool] {
-        okapi_store::admin::upsert_channel_pool(&pg, code, "t", "priority_weighted", None)
+        okapi_store::admin::upsert_channel_pool(&pg, code, "t", "priority_weighted")
             .await
             .unwrap();
     }
@@ -88,7 +88,7 @@ async fn setup() -> Env {
             group_code: &vip_group,
             group_ratio: "0.85",
             description: "vip",
-            pool_code: Some(&fast_pool),
+            pools: &[fast_pool.as_str()],
             self_select: false,
             rpm_limit: None,
             rph_limit: None,
@@ -164,14 +164,14 @@ async fn pool_scopes_candidates_and_key_override_wins() {
     // 1) 分组的池限定候选：vip → fast 池，只应看到同属两池的那个渠道
     let vip = key_in_group(&env.pg, Some(&env.vip_group), None).await;
     assert_eq!(
-        vip.pool_code.as_deref(),
-        Some(env.fast_pool.as_str()),
-        "分组的 pool_code 应被鉴权解析出来"
+        vip.pools,
+        vec![env.fast_pool.clone()],
+        "分组的池列表应被鉴权解析出来"
     );
     assert_eq!(
         vip.pool_chain(),
         vec![env.fast_pool.as_str()],
-        "无降级配置时池链只有主池"
+        "分组只挂一个池时池链只有它"
     );
     let seen = candidate_channels(&env.pg, &env.model, &vip.pool_chain()).await;
     assert!(
@@ -183,9 +183,9 @@ async fn pool_scopes_candidates_and_key_override_wins() {
     //    这条正是池的隔离价值——渠道只服务它所在的池，免费档打不到 vip 专属渠道。
     let plain = key_in_group(&env.pg, None, None).await;
     assert_eq!(
-        plain.pool_code.as_deref(),
-        Some(okapi_store::channels::DEFAULT_POOL),
-        "无分组 → default 分组 → default 池，池恒有值"
+        plain.pools,
+        vec![okapi_store::channels::DEFAULT_POOL.to_owned()],
+        "无分组 → default 分组 → 只有 default 池，池恒有值"
     );
     let all = candidate_channels(&env.pg, &env.model, &plain.pool_chain()).await;
     assert!(
@@ -206,7 +206,7 @@ async fn pool_scopes_candidates_and_key_override_wins() {
         !candidate_channels(&env.pg, &env.model, &vip.pool_chain())
             .await
             .contains(&fresh),
-        "default 池的渠道对 fast 池用户不可见（vip 不自动继承公共渠道，除非配降级）"
+        "default 池的渠道对 fast 池用户不可见（vip 不自动继承公共渠道，除非把 default 加进分组的池列表）"
     );
 
     // 2c) 孤儿：从所有池移出后对谁都不可达
@@ -225,9 +225,9 @@ async fn pool_scopes_candidates_and_key_override_wins() {
     // 3) 令牌 pool_override 优先于分组的池：把 vip 用户的 key 钉到 stable 池
     let pinned = key_in_group(&env.pg, Some(&env.vip_group), Some(&env.stable_pool)).await;
     assert_eq!(
-        pinned.pool_code.as_deref(),
-        Some(env.stable_pool.as_str()),
-        "pool_override 应盖过分组的池"
+        pinned.pools,
+        vec![env.stable_pool.clone()],
+        "pool_override 应盖过分组的池列表"
     );
     let pinned_seen = candidate_channels(&env.pg, &env.model, &pinned.pool_chain()).await;
     assert!(
@@ -236,17 +236,30 @@ async fn pool_scopes_candidates_and_key_override_wins() {
     );
 }
 
-/// 池级降级：fast 池配 fallback = stable 后，vip 用户的池链变成 [fast, stable]，
-/// stable 独有的渠道可见但整体排在 fast 池候选之后；同属两池的渠道只按主池算一次。
+/// 分组的有序池列表：vip 挂 [fast, stable] 后池链就是它，stable 独有的渠道可见但整体排在 fast 池
+/// 候选之后；同属两池的渠道只按靠前的池算一次。没列进来的池不参与（不再有池上的递归降级）。
 #[tokio::test]
-async fn fallback_pool_extends_chain_after_primary() {
+async fn group_pool_list_orders_the_chain() {
     let env = setup().await;
-    okapi_store::admin::upsert_channel_pool(
+    let third = format!("p-third-{}", &Uuid::new_v4().simple().to_string()[..8]);
+    okapi_store::admin::upsert_channel_pool(&env.pg, &third, "t", "priority_weighted")
+        .await
+        .unwrap();
+    okapi_store::admin::upsert_price_group(
         &env.pg,
-        &env.fast_pool,
-        "t",
-        "priority_weighted",
-        Some(&env.stable_pool),
+        PriceGroupInput {
+            group_code: &env.vip_group,
+            group_ratio: "0.85",
+            description: "vip",
+            pools: &[
+                env.fast_pool.as_str(),
+                env.stable_pool.as_str(),
+                env.fast_pool.as_str(),
+            ],
+            self_select: false,
+            rpm_limit: None,
+            rph_limit: None,
+        },
     )
     .await
     .unwrap();
@@ -254,10 +267,10 @@ async fn fallback_pool_extends_chain_after_primary() {
     assert_eq!(
         vip.pool_chain(),
         vec![env.fast_pool.as_str(), env.stable_pool.as_str()],
-        "池链 = 主池 → 降级池"
+        "池链 = 分组列表的顺序（重复的只留第一次）"
     );
 
-    // 把 stable_only 的渠道优先级抬得很高：若降级池不是整体靠后，它会排到最前
+    // 把 stable_only 的渠道优先级抬得很高：若后面的池不是整体靠后，它会排到最前
     sqlx::query!(
         "UPDATE channels SET priority = 100 WHERE id = $1",
         env.stable_only
@@ -273,31 +286,32 @@ async fn fallback_pool_extends_chain_after_primary() {
     assert_eq!(
         ids,
         vec![env.both, env.stable_only],
-        "主池渠道在前、降级池渠道在后，同属两池的 both 只出现一次：{ids:?}"
+        "前面池的渠道在前、后面池的渠道在后，同属两池的 both 只出现一次：{ids:?}"
     );
-    assert_eq!(cands[0].pool_rank, 0, "主池成员 pool_rank=0");
-    assert_eq!(cands[1].pool_rank, 1, "经降级池才可见的成员 pool_rank=1");
+    assert_eq!(cands[0].pool_rank, 0, "第一个池的成员 pool_rank=0");
+    assert_eq!(cands[1].pool_rank, 1, "经第二个池才可见的成员 pool_rank=1");
 
-    // 降级链单跳：stable 再配 fallback 也不会被 vip 用户沿链走到第三个池
-    let third = format!("p-third-{}", &Uuid::new_v4().simple().to_string()[..8]);
-    okapi_store::admin::upsert_channel_pool(&env.pg, &third, "t", "priority_weighted", None)
-        .await
-        .unwrap();
-    okapi_store::admin::upsert_channel_pool(
+    // 换顺序：stable 在前，stable 独有的渠道就排到最前
+    okapi_store::admin::upsert_price_group(
         &env.pg,
-        &env.stable_pool,
-        "t",
-        "priority_weighted",
-        Some(&third),
+        PriceGroupInput {
+            group_code: &env.vip_group,
+            group_ratio: "0.85",
+            description: "vip",
+            pools: &[env.stable_pool.as_str(), env.fast_pool.as_str()],
+            self_select: false,
+            rpm_limit: None,
+            rph_limit: None,
+        },
     )
     .await
     .unwrap();
     let vip = key_in_group(&env.pg, Some(&env.vip_group), None).await;
     assert_eq!(
-        vip.pool_chain().len(),
-        2,
-        "单跳：不递归展开降级池自己的降级"
+        vip.pool_chain(),
+        vec![env.stable_pool.as_str(), env.fast_pool.as_str()]
     );
+    assert!(!vip.pools.contains(&third), "没列进来的池不参与");
 }
 
 /// 成员级覆盖：同一渠道在不同池里的优先级可以不同——stable 池里 A 主 B 备，
@@ -316,7 +330,7 @@ async fn membership_override_reorders_per_pool() {
     let p1 = format!("p-x-{sfx}");
     let p2 = format!("p-y-{sfx}");
     for code in [&p1, &p2] {
-        okapi_store::admin::upsert_channel_pool(&env.pg, code, "t", "priority_weighted", None)
+        okapi_store::admin::upsert_channel_pool(&env.pg, code, "t", "priority_weighted")
             .await
             .unwrap();
     }
@@ -383,7 +397,7 @@ async fn key_model_subset_narrows_candidates_within_one_channel() {
     );
 }
 
-/// 池被分组 / 令牌 / 其它池的降级引用时不可删：静默解绑等于悄悄放开可见性或抽掉兜底；
+/// 池在任一分组的池列表里、或被令牌钉住时不可删：静默解绑等于悄悄放开可见性或抽掉兜底；
 /// 内置 default 池永远不可删。
 #[tokio::test]
 async fn pool_delete_blocked_while_referenced() {
@@ -394,14 +408,14 @@ async fn pool_delete_blocked_while_referenced() {
         "被分组引用的池应拒绝删除，实际 {err:?}"
     );
 
-    // 分组改指 stable，但 stable 把 fast 当降级目标 → 仍不可删
+    // 分组改成 [stable, fast]：fast 仍在列表里（排第二）→ 仍不可删
     okapi_store::admin::upsert_price_group(
         &env.pg,
         PriceGroupInput {
             group_code: &env.vip_group,
             group_ratio: "0.85",
             description: "vip",
-            pool_code: Some(&env.stable_pool),
+            pools: &[env.stable_pool.as_str(), env.fast_pool.as_str()],
             self_select: false,
             rpm_limit: None,
             rph_limit: None,
@@ -409,28 +423,24 @@ async fn pool_delete_blocked_while_referenced() {
     )
     .await
     .unwrap();
-    okapi_store::admin::upsert_channel_pool(
-        &env.pg,
-        &env.stable_pool,
-        "t",
-        "priority_weighted",
-        Some(&env.fast_pool),
-    )
-    .await
-    .unwrap();
     let err = okapi_store::mutate::delete_channel_pool(&env.pg, &env.fast_pool).await;
     assert!(
         matches!(err, Err(okapi_store::StoreError::Conflict("pool_in_use"))),
-        "被当作降级目标的池应拒绝删除，实际 {err:?}"
+        "排在列表后面的池同样算被引用，实际 {err:?}"
     );
 
-    // 解除降级引用后可删
-    okapi_store::admin::upsert_channel_pool(
+    // 从列表里拿掉后可删
+    okapi_store::admin::upsert_price_group(
         &env.pg,
-        &env.stable_pool,
-        "t",
-        "priority_weighted",
-        None,
+        PriceGroupInput {
+            group_code: &env.vip_group,
+            group_ratio: "0.85",
+            description: "vip",
+            pools: &[env.stable_pool.as_str()],
+            self_select: false,
+            rpm_limit: None,
+            rph_limit: None,
+        },
     )
     .await
     .unwrap();
@@ -449,14 +459,14 @@ async fn pool_delete_blocked_while_referenced() {
         "内置 default 池不可删，实际 {err:?}"
     );
 
-    // 分组不能落到"无池"：缺省 pool_code 解析为 default
+    // 分组不能落到"无池"：空列表解析为 [default]
     okapi_store::admin::upsert_price_group(
         &env.pg,
         PriceGroupInput {
             group_code: &env.vip_group,
             group_ratio: "0.85",
             description: "vip",
-            pool_code: None,
+            pools: &[],
             self_select: true,
             rpm_limit: None,
             rph_limit: None,
@@ -464,15 +474,22 @@ async fn pool_delete_blocked_while_referenced() {
     )
     .await
     .unwrap();
-    let row = sqlx::query!(
-        r#"SELECT pool_code, self_select FROM price_groups WHERE group_code = $1"#,
+    let pools = sqlx::query_scalar!(
+        r#"SELECT pool_code::text AS "pool_code!" FROM price_group_pools WHERE group_code = $1 ORDER BY position"#,
+        env.vip_group
+    )
+    .fetch_all(&env.pg)
+    .await
+    .unwrap();
+    assert_eq!(pools, vec![okapi_store::channels::DEFAULT_POOL.to_owned()]);
+    let self_select = sqlx::query_scalar!(
+        r#"SELECT self_select FROM price_groups WHERE group_code = $1"#,
         env.vip_group
     )
     .fetch_one(&env.pg)
     .await
     .unwrap();
-    assert_eq!(row.pool_code, okapi_store::channels::DEFAULT_POOL);
-    assert!(row.self_select);
+    assert!(self_select);
 }
 
 /// 同一类缺陷的第二、三处（09-08 第十九轮，`delete_role` 之后按 `REFERENCES` 逐列排查出来的）。
@@ -522,7 +539,7 @@ async fn deleting_group_or_pool_ignores_soft_deleted_key_overrides() {
             group_code: &solo_group,
             group_ratio: "1",
             description: "t",
-            pool_code: None,
+            pools: &[],
             self_select: false,
             rpm_limit: None,
             rph_limit: None,

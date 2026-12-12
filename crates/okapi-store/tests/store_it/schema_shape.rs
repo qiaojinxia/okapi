@@ -11,13 +11,7 @@ use uuid::Uuid;
 const REQUIRED: &[(&str, &[&str])] = &[
     (
         "channel_pools",
-        &[
-            "pool_code",
-            "routing_strategy",
-            "fallback_pool_code",
-            "policy",
-            "policy_version",
-        ],
+        &["pool_code", "routing_strategy", "policy", "policy_version"],
     ),
     (
         "pool_channels",
@@ -34,13 +28,11 @@ const REQUIRED: &[(&str, &[&str])] = &[
     ),
     (
         "price_groups",
-        &[
-            "group_ratio",
-            "pool_code",
-            "self_select",
-            "rpm_limit",
-            "rph_limit",
-        ],
+        &["group_ratio", "self_select", "rpm_limit", "rph_limit"],
+    ),
+    (
+        "price_group_pools",
+        &["group_code", "pool_code", "position"],
     ),
     (
         "api_keys",
@@ -158,6 +150,9 @@ const FORBIDDEN_COLUMNS: &[(&str, &str)] = &[
 const DROPPED_COLUMNS: &[(&str, &str)] = &[
     ("channel_keys", "quota_snapshot"),
     ("model_pricing", "media_prices"),
+    // 0021：分组挂有序池列表（price_group_pools），分组的单池与池上的降级一并删掉
+    ("price_groups", "pool_code"),
+    ("channel_pools", "fallback_pool_code"),
 ];
 
 #[tokio::test]
@@ -272,33 +267,33 @@ async fn migrations_produce_expected_schema_shape() {
     if default_pool != 1 {
         problems.push("内置 default 池缺失".to_owned());
     }
-    let nullable: String = sqlx::query(
-        "SELECT is_nullable FROM information_schema.columns
-         WHERE table_name = 'price_groups' AND column_name = 'pool_code'",
+    let seeded_default_group: Vec<String> = sqlx::query_scalar(
+        "SELECT pool_code::text FROM price_group_pools WHERE group_code = 'default' ORDER BY position",
     )
-    .fetch_one(&fresh)
+    .fetch_all(&fresh)
     .await
-    .unwrap()
-    .get(0);
-    if nullable != "NO" {
-        problems.push("price_groups.pool_code 应 NOT NULL（分组必有池）".to_owned());
+    .unwrap();
+    if seeded_default_group != vec!["default".to_owned()] {
+        problems.push("种子 default 分组的池列表应是 [default]".to_owned());
     }
-    let seeded_default_group: String =
-        sqlx::query("SELECT pool_code FROM price_groups WHERE group_code = 'default'")
-            .fetch_one(&fresh)
-            .await
-            .unwrap()
-            .get(0);
-    if seeded_default_group != "default" {
-        problems.push("种子 default 分组应指向 default 池".to_owned());
+    // 被分组列表引用的池删不掉（外键），同一分组同一位置只能有一个池
+    let referenced = sqlx::query("DELETE FROM channel_pools WHERE pool_code = 'default'")
+        .execute(&fresh)
+        .await;
+    if referenced.is_ok() {
+        problems.push("price_group_pools.pool_code 缺外键（被引用的池能被删掉）".to_owned());
     }
-    let self_ref = sqlx::query(
-        "UPDATE channel_pools SET fallback_pool_code = 'default' WHERE pool_code = 'default'",
+    sqlx::query("INSERT INTO channel_pools (pool_code) VALUES ('shape-extra')")
+        .execute(&fresh)
+        .await
+        .unwrap();
+    let same_slot = sqlx::query(
+        "INSERT INTO price_group_pools (group_code, pool_code, position) VALUES ('default', 'shape-extra', 0)",
     )
     .execute(&fresh)
     .await;
-    if self_ref.is_ok() {
-        problems.push("channel_pools.fallback_pool_code 缺自引用 CHECK".to_owned());
+    if same_slot.is_ok() {
+        problems.push("price_group_pools 缺 (group_code, position) 唯一约束".to_owned());
     }
 
     drop(fresh);

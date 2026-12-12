@@ -42,7 +42,7 @@ async function prepare(page: Page, options: { models?: 'ok' | 'denied' } = {}) {
       : path === '/admin/channels/providers' ? providerMetadata
       : path === '/admin/channels' ? { data: [], total: 0, enabled: 0 }
       : path === '/admin/models' ? { data: [pricedModel], total: 1, unpriced: 0, base_price_per_1m_micro: 2_000_000 }
-      : path === '/admin/pools' ? { data: [{ pool_code: 'default', description: null, routing_strategy: 'priority_weighted', fallback_pool_code: null, builtin: true, channel_count: 0, group_count: 0, key_count: 0, fallback_ref_count: 0 }], total: 1 }
+      : path === '/admin/pools' ? { data: [{ pool_code: 'default', description: null, routing_strategy: 'priority_weighted', builtin: true, channel_count: 0, group_count: 0, key_count: 0 }], total: 1 }
       : path.startsWith('/admin/settings/') ? { value: null } : { data: [] } })
   })
   await page.goto('/admin/channels')

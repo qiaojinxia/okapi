@@ -94,7 +94,7 @@ async fn setup() -> Env {
             group_code: &group,
             group_ratio: "0.9",
             description: "测试组",
-            pool_code: None,
+            pools: &[],
             self_select: false,
             rpm_limit: None,
             rph_limit: None,
@@ -580,8 +580,8 @@ async fn admin_list_surface_covers_every_resource() {
         .expect("分组必须在列表");
     assert_eq!(g["group_ratio"], "0.900000");
     assert_eq!(g["user_count"], 0);
-    // 分组必有池：未指定即 default 池，渠道数 = default 池成员数（新渠道缺省都在里面）
-    assert_eq!(g["pool_code"], "default");
+    // 分组必有池：未指定即只有 default 池，渠道数 = 这些池的成员数（新渠道缺省都在 default 里）
+    assert_eq!(g["pools"], json!(["default"]));
     assert_eq!(g["self_select"], false);
     assert!(g["channel_count"].as_i64().unwrap() >= 0);
     // 完整列表由调用方逐页读取；每页 total 是总数，不受 limit/offset 影响

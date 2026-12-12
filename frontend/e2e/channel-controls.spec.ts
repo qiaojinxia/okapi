@@ -234,8 +234,8 @@ test('subscription rows mark the configured percentage cap on the meter of that 
 })
 
 function poolRow(code: string) {
-  return { pool_code: code, description: null, routing_strategy: 'priority_weighted', fallback_pool_code: null,
-    builtin: code === 'default', channel_count: 0, group_count: 0, key_count: 0, fallback_ref_count: 0 }
+  return { pool_code: code, description: null, routing_strategy: 'priority_weighted',
+    builtin: code === 'default', channel_count: 0, group_count: 0, key_count: 0 }
 }
 const keyRow = (id: number) => ({ id, status: 1, weight: 1, max_concurrency: null,
   cooldown_until: null, failed_count: 0, credential_kind: 0 })
@@ -297,7 +297,7 @@ test('a single credential hides its internal id and creates a selected pool with
   await expect(drawer.getByRole('checkbox', { name: 'fast', exact: true })).toBeChecked()
   await expect(page.getByRole('dialog')).toHaveCount(1)
   await expect.poll(() => calls[1]).toEqual({ path: '/admin/pools', body: {
-    pool_code: 'fast', description: '', routing_strategy: 'priority_weighted', fallback_pool_code: null,
+    pool_code: 'fast', description: '', routing_strategy: 'priority_weighted',
   } })
   await page.route('**/admin/channels/42/pools', async (route) => {
     calls.push({ path: '/admin/channels/42/pools', body: route.request().postDataJSON() })
@@ -1073,7 +1073,7 @@ test('route diagnosis lets simulating a client and reports client_not_allowed', 
         available_endpoints: ['/v1/chat/completions'],
         client: 'curl',
         model: { requested: 'mock-model', canonical: 'mock-model', active: true, priced: true, via_alias: false, fallback_models: [] },
-        scope: { group_code: null, group_ratio: null, pool_code: 'default', pool_source: 'default', pool_chain: ['default'], routing_strategy: 'priority_weighted' },
+        scope: { group_code: null, group_ratio: null, pools: ['default'], pool_code: 'default', pool_source: 'default', pool_chain: ['default'], routing_strategy: 'priority_weighted' },
         channels: [{
           channel_id: 42, name: channel.name, provider: 'openai', status: 1, priority: 0, pools: ['default'],
           allowed_clients: ['zcode'], via_fallback: false, excluded: 'client_not_allowed',

@@ -382,28 +382,25 @@ pub async fn set_channel_pool_codes(
 }
 
 /// 渠道池 upsert。策略取值由库 CHECK 兜底，非法值回 400 而不是写坏数据。
-/// `fallback_pool_code`：本池无候选时退到的池（单跳；自引用由 CHECK 拒绝）。
+/// 池的先后与兜底不在池上：由分组的有序池列表决定（`price_group_pools`）。
 pub async fn upsert_channel_pool(
     pool: &PgPool,
     pool_code: &str,
     description: &str,
     routing_strategy: &str,
-    fallback_pool_code: Option<&str>,
 ) -> Result<(), StoreError> {
     sqlx::query!(
         r#"
-        INSERT INTO channel_pools (pool_code, description, routing_strategy, fallback_pool_code)
-        VALUES ($1, $2, $3, $4)
+        INSERT INTO channel_pools (pool_code, description, routing_strategy)
+        VALUES ($1, $2, $3)
         ON CONFLICT (pool_code) DO UPDATE SET
             description        = EXCLUDED.description,
             routing_strategy   = EXCLUDED.routing_strategy,
-            fallback_pool_code = EXCLUDED.fallback_pool_code,
             updated_at         = now()
         "#,
         pool_code,
         description,
-        routing_strategy,
-        fallback_pool_code
+        routing_strategy
     )
     .execute(pool)
     .await?;

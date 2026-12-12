@@ -575,7 +575,7 @@ async fn keys_of(pg: &PgPool, model: &str) -> Vec<i64> {
 /// 把本用例的渠道放进一个新池（选路策略 `strategy`），API key 钉在这个池上。
 async fn pin_to_pool(env: &TestEnv, strategy: &str) {
     let pool = format!("p-{}", &Uuid::new_v4().simple().to_string()[..10]);
-    okapi_store::admin::upsert_channel_pool(&env.pg, &pool, "t", strategy, None)
+    okapi_store::admin::upsert_channel_pool(&env.pg, &pool, "t", strategy)
         .await
         .unwrap();
     let channels: Vec<i64> = sqlx::query_scalar("SELECT id FROM channels WHERE models @> $1")

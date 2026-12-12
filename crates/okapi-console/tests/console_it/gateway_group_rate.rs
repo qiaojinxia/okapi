@@ -47,7 +47,7 @@ async fn setup(rpm: Option<i32>, rph: Option<i32>) -> TestEnv {
             group_code: &group,
             group_ratio: "1",
             description: "",
-            pool_code: None,
+            pools: &[],
             self_select: false,
             rpm_limit: rpm,
             rph_limit: rph,

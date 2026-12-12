@@ -1,7 +1,7 @@
 import { Link } from '@tanstack/react-router'
 import { Pencil, Plus, Trash2 } from 'lucide-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { GroupListRow } from '@/features/groups/types'
 import { Badge } from '@/components/ui/badge'
@@ -92,7 +92,7 @@ export function GroupsPage() {
             <col className="w-20" />
             <col />
             <col className="w-20" />
-            <col className="w-36" />
+            <col className="w-52" />
             <col className="w-20" />
             <col className="w-44" />
             <col className="w-28 md:w-24" />
@@ -114,6 +114,8 @@ export function GroupsPage() {
               const rateLimit = g.rpm_limit === null && g.rph_limit === null
                 ? '—'
                 : t('admin:groupRateCell', { rpm: g.rpm_limit ?? '∞', rph: g.rph_limit ?? '∞' })
+              // 有序池列表：先后即兜底顺序
+              const poolChain = g.pools.join(' → ')
               return (
                 <Tr key={g.group_code}>
                   <Td>
@@ -162,12 +164,21 @@ export function GroupsPage() {
                       g.user_count
                     )}
                   </Td>
-                  <Td title={g.pool_code}>
+                  <Td title={poolChain}>
+                    {/* 多个池折行而不截断：顺序就是兜底顺序，截掉后半段会误导 */}
                     <Link
                       to="/admin/pools"
-                      className="inline-flex max-w-full items-center truncate rounded bg-muted/85 px-1.5 py-0.5 font-mono text-[11px] font-medium text-muted-foreground ring-1 ring-inset ring-border/65 outline-none transition-[color,border-color] hover:border-primary/40 hover:text-primary-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
+                      aria-label={poolChain}
+                      className="group/pools inline-flex max-w-full flex-wrap items-center gap-1 rounded-sm outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
                     >
-                      {g.pool_code}
+                      {g.pools.map((code, index) => (
+                        <Fragment key={code}>
+                          {index > 0 && <span aria-hidden className="text-[11px] text-muted-foreground/70">→</span>}
+                          <span className="max-w-full truncate rounded bg-muted/85 px-1.5 py-0.5 font-mono text-[11px] font-medium text-muted-foreground ring-1 ring-inset ring-border/65 transition-colors group-hover/pools:text-primary-ink">
+                            {code}
+                          </span>
+                        </Fragment>
+                      ))}
                     </Link>
                   </Td>
                   <Td numeric>

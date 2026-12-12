@@ -572,40 +572,75 @@ pub async fn diagnose_model(
 #[derive(Debug, Clone)]
 pub struct DiagGroup {
     pub group_ratio: String,
-    pub pool_code: String,
+    /// 有序池列表（没配过就是只有 default）。
+    pub pools: Vec<String>,
 }
 
 pub async fn diagnose_group(pool: &PgPool, code: &str) -> Result<Option<DiagGroup>, StoreError> {
-    let row: Option<(String, String)> = sqlx::query_as(
-        "SELECT group_ratio::text, pool_code FROM price_groups WHERE group_code = $1",
+    let row: Option<(String, Vec<String>)> = sqlx::query_as(
+        "SELECT g.group_ratio::text,
+                COALESCE((SELECT array_agg(gp.pool_code::text ORDER BY gp.position)
+                            FROM price_group_pools gp WHERE gp.group_code = g.group_code),
+                         ARRAY['default']::text[])
+         FROM price_groups g WHERE g.group_code = $1",
     )
     .bind(code)
     .fetch_optional(pool)
     .await?;
-    Ok(row.map(|(group_ratio, pool_code)| DiagGroup {
-        group_ratio,
-        pool_code,
-    }))
+    Ok(row.map(|(group_ratio, pools)| DiagGroup { group_ratio, pools }))
+}
+
+/// 池列表里第一个有启用渠道（成员启用、启用的 key）能服务该型号的池：与路由快照的登记同一判据
+/// （不看出口与冷却截止）。诊断这类管理面直接查库，不吃进程里可能过期的快照。
+pub async fn first_pool_serving(
+    pool: &PgPool,
+    model: &str,
+    pools: &[&str],
+) -> Result<Option<String>, StoreError> {
+    let found: Option<String> = sqlx::query_scalar(
+        "SELECT p.code FROM unnest($2::text[]) WITH ORDINALITY AS p (code, ord)
+         WHERE EXISTS (
+             SELECT 1 FROM pool_channels pc
+             JOIN channels c ON c.id = pc.channel_id
+             JOIN channel_keys ck ON ck.channel_id = c.id
+             WHERE pc.pool_code = p.code AND pc.enabled
+               AND c.status = 1 AND c.deleted_at IS NULL AND ck.status = 1
+               AND c.models ? $1
+               AND (ck.model_subset IS NULL OR jsonb_typeof(ck.model_subset) <> 'array'
+                    OR ck.model_subset ? $1))
+         ORDER BY p.ord LIMIT 1",
+    )
+    .bind(model)
+    .bind(pools)
+    .fetch_optional(pool)
+    .await?;
+    Ok(found)
+}
+
+/// 缺省分组（`is_default`，没有就是名为 default 的）的诊断元数据：没给分组的用户鉴权时落到它。
+pub async fn diagnose_default_group(pool: &PgPool) -> Result<Option<DiagGroup>, StoreError> {
+    let code: Option<String> = sqlx::query_scalar(
+        "SELECT group_code FROM price_groups WHERE is_default ORDER BY group_code LIMIT 1",
+    )
+    .fetch_optional(pool)
+    .await?;
+    diagnose_group(pool, code.as_deref().unwrap_or("default")).await
 }
 
 /// 路由诊断的池元数据。
 #[derive(Debug, Clone)]
 pub struct DiagPool {
     pub routing_strategy: String,
-    pub fallback_pool_code: Option<String>,
 }
 
 pub async fn diagnose_pool(pool: &PgPool, pool_code: &str) -> Result<Option<DiagPool>, StoreError> {
-    let row = sqlx::query!(
-        r#"SELECT routing_strategy, fallback_pool_code FROM channel_pools WHERE pool_code = $1"#,
+    let routing_strategy = sqlx::query_scalar!(
+        r#"SELECT routing_strategy FROM channel_pools WHERE pool_code = $1"#,
         pool_code
     )
     .fetch_optional(pool)
     .await?;
-    Ok(row.map(|r| DiagPool {
-        routing_strategy: r.routing_strategy,
-        fallback_pool_code: r.fallback_pool_code,
-    }))
+    Ok(routing_strategy.map(|routing_strategy| DiagPool { routing_strategy }))
 }
 
 /// 检查 canonical 模型是否已配置草稿定价。

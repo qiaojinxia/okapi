@@ -300,7 +300,7 @@ async fn pool_detail_aggregates_members_models_and_groups() {
         "POST",
         "/admin/groups",
         &bed.admin_token,
-        Some(json!({"group_code": group, "group_ratio": "1", "pool_code": pool})),
+        Some(json!({"group_code": group, "group_ratio": "1", "pools": [pool]})),
     )
     .await;
     assert_eq!(status, 200, "{body}");

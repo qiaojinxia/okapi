@@ -744,7 +744,7 @@ async fn counting_obeys_group_model_and_channel_rate_limits() {
             group_code: &group,
             group_ratio: "1",
             description: "",
-            pool_code: None,
+            pools: &[],
             self_select: false,
             rpm_limit: Some(1),
             rph_limit: None,

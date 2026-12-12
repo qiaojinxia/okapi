@@ -17,7 +17,7 @@ AND (($5::text IS NULL AND $6::text IS NULL AND NOT $10::boolean) OR EXISTS (
     SELECT 1 FROM channels c JOIN pool_channels pc ON pc.channel_id = c.id
     WHERE c.status = 1 AND c.deleted_at IS NULL AND c.models ? m.model_name
     AND EXISTS (
-        SELECT 1 FROM price_groups g LEFT JOIN channel_pools cp ON cp.pool_code = g.pool_code
+        SELECT 1 FROM price_groups g
         JOIN jsonb_to_recordset($8::jsonb -> 'groups') AS pg(group_code text)
             ON pg.group_code = g.group_code
         WHERE (COALESCE($5::text, CASE WHEN $10::boolean THEN $12::text END) IS NULL
@@ -29,7 +29,8 @@ AND (($5::text IS NULL AND $6::text IS NULL AND NOT $10::boolean) OR EXISTS (
                 SELECT 1 FROM user_subscriptions s WHERE s.user_id = ug.user_id AND s.status = 1
                     AND s.granted_group AND s.group_code_snapshot = ug.group_code)
         )))
-        AND pc.pool_code IN (g.pool_code, cp.fallback_pool_code)
+        AND (EXISTS (SELECT 1 FROM price_group_pools gp WHERE gp.group_code = g.group_code AND gp.pool_code = pc.pool_code)
+            OR (pc.pool_code = 'default' AND NOT EXISTS (SELECT 1 FROM price_group_pools gp WHERE gp.group_code = g.group_code)))
     )
     AND ($6::text IS NULL OR CASE $6
         WHEN '/v1/responses' THEN TRUE

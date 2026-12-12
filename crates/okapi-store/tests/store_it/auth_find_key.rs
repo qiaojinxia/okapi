@@ -26,27 +26,26 @@ fn hash(n: u8) -> String {
     format!("{n:02x}").repeat(32)
 }
 
-/// 生效分组：key 覆盖 > 用户所属分组里优先级最高的 > 默认分组；池跟随生效分组，key 可单独钉池。
+/// 生效分组：key 覆盖 > 用户所属分组里优先级最高的 > 默认分组；池列表跟随生效分组（按 position），
+/// 没配过池的分组只有 default；key 钉池时只此一池。
 #[sqlx::test(migrations = "./migrations")]
 async fn group_and_pool_follow_documented_precedence(pool: PgPool) {
-    exec(&pool, "INSERT INTO channel_pools (pool_code, routing_strategy, fallback_pool_code) VALUES ('pool-a', 'least_latency', 'default'), ('pool-b', 'priority_weighted', NULL)").await;
-    exec(&pool, "INSERT INTO price_groups (group_code, pool_code, rpm_limit, rph_limit) VALUES ('g-low', 'default', 10, NULL), ('g-high', 'pool-a', 20, 100), ('g-ovr', 'pool-b', NULL, NULL)").await;
+    exec(&pool, "INSERT INTO channel_pools (pool_code, routing_strategy) VALUES ('pool-a', 'least_latency'), ('pool-b', 'priority_weighted')").await;
+    exec(&pool, "INSERT INTO price_groups (group_code, rpm_limit, rph_limit) VALUES ('g-low', 10, NULL), ('g-high', 20, 100), ('g-ovr', NULL, NULL)").await;
+    exec(&pool, "INSERT INTO price_group_pools (group_code, pool_code, position) VALUES ('g-high', 'pool-a', 0), ('g-high', 'default', 1), ('g-ovr', 'default', 1), ('g-ovr', 'pool-b', 0)").await;
     let uid = user(&pool, "precedence").await;
     let kid = key(&pool, uid, &hash(1)).await;
 
     let k = find_key_by_hash(&pool, &hash(1)).await.unwrap().unwrap();
     assert_eq!((k.key_id, k.user_id), (kid, uid));
     assert_eq!(k.group_code, "default", "没有任何分组时落到默认分组");
-    assert_eq!(k.pool_code.as_deref(), Some("default"));
-    assert_eq!(k.pool_strategy.as_deref(), Some("priority_weighted"));
-    assert_eq!(k.pool_fallback, None);
+    assert_eq!(k.pools, vec!["default"]);
 
     exec(&pool, &format!("INSERT INTO user_groups (user_id, group_code, priority) VALUES ({uid}, 'g-low', 1), ({uid}, 'g-high', 5)")).await;
     let k = find_key_by_hash(&pool, &hash(1)).await.unwrap().unwrap();
     assert_eq!(k.group_code, "g-high", "取优先级最高的用户分组");
-    assert_eq!(k.pool_code.as_deref(), Some("pool-a"), "池跟随生效分组");
-    assert_eq!(k.pool_strategy.as_deref(), Some("least_latency"));
-    assert_eq!(k.pool_fallback.as_deref(), Some("default"));
+    assert_eq!(k.pools, vec!["pool-a", "default"], "池列表跟随生效分组");
+    assert_eq!(k.pool_chain(), vec!["pool-a", "default"]);
     assert_eq!(
         (k.group_rpm_limit, k.group_rph_limit),
         (Some(20), Some(100))
@@ -59,7 +58,11 @@ async fn group_and_pool_follow_documented_precedence(pool: PgPool) {
     .await;
     let k = find_key_by_hash(&pool, &hash(1)).await.unwrap().unwrap();
     assert_eq!(k.group_code, "g-ovr", "key 覆盖压过用户分组");
-    assert_eq!(k.pool_code.as_deref(), Some("pool-b"));
+    assert_eq!(
+        k.pools,
+        vec!["pool-b", "default"],
+        "按 position 排，不按插入顺序"
+    );
     assert_eq!((k.group_rpm_limit, k.group_rph_limit), (None, None));
 
     exec(
@@ -69,12 +72,22 @@ async fn group_and_pool_follow_documented_precedence(pool: PgPool) {
     .await;
     let k = find_key_by_hash(&pool, &hash(1)).await.unwrap().unwrap();
     assert_eq!(k.group_code, "g-ovr", "钉池不改定价分组");
-    assert_eq!(
-        k.pool_code.as_deref(),
-        Some("pool-a"),
-        "pool_override 压过分组的池"
-    );
-    assert_eq!(k.pool_strategy.as_deref(), Some("least_latency"));
+    assert_eq!(k.pools, vec!["pool-a"], "pool_override 只此一池");
+
+    exec(
+        &pool,
+        "DELETE FROM price_group_pools WHERE group_code = 'g-low'",
+    )
+    .await;
+    exec(
+        &pool,
+        &format!(
+            "UPDATE api_keys SET pool_override = NULL, group_override = 'g-low' WHERE id = {kid}"
+        ),
+    )
+    .await;
+    let k = find_key_by_hash(&pool, &hash(1)).await.unwrap().unwrap();
+    assert_eq!(k.pools, vec!["default"], "没配过池的分组只有 default");
 }
 
 /// 团队 key 同时认证钱包（团队）与成员：成员被封、角色权限、月限额都按成员算；移出团队即失效。

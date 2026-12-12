@@ -1,16 +1,16 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT group_code FROM price_groups WHERE pool_code = $1 ORDER BY sort_order, group_code",
+  "query": "SELECT self_select FROM price_groups WHERE group_code = $1",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "group_code",
-        "type_info": "Varchar",
+        "name": "self_select",
+        "type_info": "Bool",
         "origin": {
           "Table": {
             "table": "price_groups",
-            "name": "group_code"
+            "name": "self_select"
           }
         }
       }
@@ -24,5 +24,5 @@
       false
     ]
   },
-  "hash": "5b6c1cfc4386faef5fb42d9b0215517b5ba74ab503a06b98fc653c2e30f70fc9"
+  "hash": "79a9bd6af264e9a1552f97eae604bd3fde163369256d40a6518b55398f47f3ab"
 }

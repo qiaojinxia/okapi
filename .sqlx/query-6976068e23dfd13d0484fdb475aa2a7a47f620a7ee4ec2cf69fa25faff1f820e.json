@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO price_groups (group_code, group_ratio, pool_code) VALUES ($1, 0.9, $2)",
+  "query": "INSERT INTO price_group_pools (group_code, pool_code, position) VALUES ($1, $2, 0)",
   "describe": {
     "columns": [],
     "parameters": {
@@ -11,5 +11,5 @@
     },
     "nullable": []
   },
-  "hash": "bc938ddd2d1215d538d3394131c2bc42b3086622f351d54269d511f6ec06a176"
+  "hash": "6976068e23dfd13d0484fdb475aa2a7a47f620a7ee4ec2cf69fa25faff1f820e"
 }

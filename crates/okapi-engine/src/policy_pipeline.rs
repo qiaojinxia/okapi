@@ -343,13 +343,15 @@ fn record_quality_events<S: std::hash::BuildHasher>(
 }
 
 /// 策略 Dry-Run 模拟：复用与生产热路径完全一致的规则求值、灰度分桶、硬过滤、质量降级与分层选路，
-/// 返回完整决策追踪，供控制台验证已保存策略或未保存草稿。
+/// 返回完整决策追踪，供控制台验证已保存策略或未保存草稿。`following` 是排在这个池后面依次兜底的池
+/// （分组池列表里它之后的那些；单独模拟一个池时为空）。
 pub async fn simulate(
     state: &AppState,
     stored: &StoredPoolPolicy,
+    following: &[&str],
     features: &RequestFeatures<'_>,
 ) -> Result<DecisionTrace, okapi_kernel::error::AppError> {
-    let effective_policy = stored.resolve(features);
+    let effective_policy = stored.resolve(following, features);
     let chain: Vec<&str> = effective_policy
         .pool_chain
         .iter()
@@ -486,9 +488,8 @@ mod tests {
         }))
         .unwrap();
         let eff = policy.resolve(
-            "main",
+            &["main"],
             "priority_weighted",
-            None,
             &RequestFeatures {
                 model: "claude-sonnet-4-5",
                 prompt_tokens: 1000,

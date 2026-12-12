@@ -6,10 +6,12 @@ fn group(code: &str, pool: &str, fallback: Option<&str>) -> Group {
         code: code.into(),
         name: None,
         ratio: "1.000000".into(),
-        pool_code: pool.into(),
+        pools: std::iter::once(pool)
+            .chain(fallback)
+            .map(str::to_owned)
+            .collect(),
         self_select: false,
         is_default: false,
-        fallback_pool_code: fallback.map(str::to_owned),
     }
 }
 
@@ -25,7 +27,7 @@ fn route(model: &str, pool: &str, provider: &str) -> Route {
 }
 
 #[test]
-fn endpoint_visibility_preserves_pool_fallback_and_provider_boundaries() {
+fn endpoint_visibility_unions_the_group_pool_list_and_keeps_provider_boundaries() {
     let routes = [
         route("shared", "codex-pool", "codex"),
         route("shared", "gemini-pool", "gemini"),

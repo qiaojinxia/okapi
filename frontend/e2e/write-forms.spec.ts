@@ -853,13 +853,13 @@ test('角色抽屉：权限点来自后端清单、整组切换、无权限不�
   await expect(failed.getByRole('button', { name: '重试' })).toHaveCount(0)
 })
 
-test('价格分组抽屉：倍率按字符串提交、池从后端清单选、自选开关落体；编辑态分组码只读；内置默认组不可删', async ({ page }) => {
+test('价格分组抽屉：倍率按字符串提交、有序池列表从后端清单添加并可排序、自选开关落体；编辑态分组码只读；内置默认组不可删', async ({ page }) => {
   await prepare(page)
   const posts: Json[] = []
   const groups = [
-    { group_code: 'default', group_ratio: '1', description: null, is_default: true, user_count: 12, channel_count: 3, pool_code: 'default', self_select: false, rpm_limit: null, rph_limit: null },
-    { group_code: 'vip', group_ratio: '0.8', description: 'VIP', is_default: false, user_count: 2, channel_count: 1, pool_code: 'premium', self_select: true, rpm_limit: 60, rph_limit: null },
-    { group_code: 'empty', group_ratio: '1', description: null, is_default: false, user_count: 0, channel_count: 0, pool_code: 'spare', self_select: false, rpm_limit: null, rph_limit: null, published: false },
+    { group_code: 'default', group_ratio: '1', description: null, is_default: true, user_count: 12, channel_count: 3, pools: ['default'], self_select: false, rpm_limit: null, rph_limit: null },
+    { group_code: 'vip', group_ratio: '0.8', description: 'VIP', is_default: false, user_count: 2, channel_count: 1, pools: ['premium', 'default'], self_select: true, rpm_limit: 60, rph_limit: null },
+    { group_code: 'empty', group_ratio: '1', description: null, is_default: false, user_count: 0, channel_count: 0, pools: ['spare'], self_select: false, rpm_limit: null, rph_limit: null, published: false },
   ]
   await page.route('**/admin/groups?*', (route) => route.fulfill({ json: { data: groups, total: groups.length } }))
   await page.route('**/admin/groups', async (route) => {
@@ -868,14 +868,14 @@ test('价格分组抽屉：倍率按字符串提交、池从后端清单选、�
     await route.fulfill({ json: { ok: true } })
   })
   await page.route('**/admin/pools', (route) =>
-    route.fulfill({ json: { data: [{ pool_code: 'default' }, { pool_code: 'premium' }, { pool_code: 'spare' }] } }),
+    route.fulfill({ json: { data: [{ pool_code: 'default' }, { pool_code: 'premium' }, { pool_code: 'spare' }, { pool_code: 'cold' }] } }),
   )
   // 抽屉里"选了池就地看可达"的详情：members / models / groups 三个数组必须在
   await page.route('**/admin/pools/*', (route) => {
     const code = decodeURIComponent(new URL(route.request().url()).pathname.split('/').pop() ?? '')
     return route.fulfill({
       json: {
-        pool_code: code, description: null, routing_strategy: 'weighted', fallback_pool_code: null,
+        pool_code: code, description: null, routing_strategy: 'weighted',
         members: [{ channel_id: 1, name: 'openai-main', provider: 'openai', status: 1, priority: 0, priority_override: null, weight_override: null, models: ['gpt-5'], active_keys: 1 }],
         models: ['gpt-5'], groups: [code === 'premium' ? 'vip' : 'default'],
       },
@@ -891,6 +891,8 @@ test('价格分组抽屉：倍率按字符串提交、池从后端清单选、�
   // 列表"限流"列：两边都不限显示 —；只配了每分钟则另一边显示 ∞
   await expect(page.getByRole('row').filter({ hasText: 'vip' }).getByText('60 / 分 · ∞ / 时')).toBeVisible()
   await expect(page.getByRole('row').filter({ hasText: 'vip' }).getByText('可自选')).toBeVisible()
+  // 池列按顺序列出整条池列表
+  await expect(page.getByRole('row').filter({ hasText: 'vip' }).getByRole('link', { name: 'premium → default', exact: true })).toBeVisible()
   await expect(page.getByRole('row').filter({ hasText: 'empty' }).getByText('空池')).toBeVisible()
   // 新建后还没发布定价的分组：标「未发布」，已发布的不标
   await expect(page.getByRole('row').filter({ hasText: 'empty' }).getByText('未发布')).toBeVisible()
@@ -921,11 +923,23 @@ test('价格分组抽屉：倍率按字符串提交、池从后端清单选、�
   await expect(edit.getByRole('heading', { name: '编辑 vip' })).toBeVisible()
   await expect(edit.locator('#g-code')).toHaveAttribute('readonly', '')
   await expect(edit.locator('#g-ratio')).toHaveValue('0.8')
-  await expect(edit.locator('#g-pool')).toHaveValue('premium')
+  const poolList = edit.getByRole('list', { name: '池列表（按顺序）' })
+  await expect(poolList.getByRole('listitem')).toHaveText([/^1premium/, /^2default/])
+  // 首项不能再上移、末项不能再下移；已在列表里的池不再出现在添加下拉里
+  await expect(edit.getByRole('button', { name: '上移 premium', exact: true })).toBeDisabled()
+  await expect(edit.getByRole('button', { name: '下移 default', exact: true })).toBeDisabled()
+  await expect(edit.locator('#g-pool-add option[value="premium"]')).toHaveCount(0)
   await expect(edit.getByRole('switch', { name: '允许用户自选此分组' })).toBeChecked()
   await edit.locator('#g-ratio').fill(' 0.75 ')
   await edit.locator('#g-desc').fill(' VIP tier ')
-  await edit.locator('#g-pool').selectOption('default')
+  // 排序：default 上移到首位 → 添加 spare → 移除 premium → spare 上移，最终 [spare, default]
+  await edit.getByRole('button', { name: '上移 default', exact: true }).click()
+  await expect(poolList.getByRole('listitem')).toHaveText([/^1default/, /^2premium/])
+  await edit.locator('#g-pool-add').selectOption('spare')
+  await expect(poolList.getByRole('listitem')).toHaveText([/^1default/, /^2premium/, /^3spare/])
+  await edit.getByRole('button', { name: '移除 premium', exact: true }).click()
+  await edit.getByRole('button', { name: '上移 spare', exact: true }).click()
+  await expect(poolList.getByRole('listitem')).toHaveText([/^1spare/, /^2default/])
   await edit.getByRole('switch', { name: '允许用户自选此分组' }).click()
   // 分组级限流：回显、负数 / 小数挡在提交前（aria-invalid）、清空 = null、整数原样
   await expect(edit.locator('#g-rpm')).toHaveValue('60')
@@ -958,21 +972,29 @@ test('价格分组抽屉：倍率按字符串提交、池从后端清单选、�
   await expect(edit).toBeHidden()
   await expect(page.getByRole('status').filter({ hasText: '分组已保存并立即生效' })).toBeVisible()
   await dismissToasts(page)
-  // 只钉这五个字段的形状：分组抽屉还在长新字段（如分组级限流），用 toMatchObject 免得每加一列就红
+  // 只钉这几个字段的形状：分组抽屉还在长新字段（如分组级限流），用 toMatchObject 免得每加一列就红
   expect(posts).toHaveLength(1)
   expect(posts[0]).toMatchObject(
-    { group_code: 'vip', group_ratio: '0.75', description: 'VIP tier', pool_code: 'default', self_select: false, rpm_limit: null, rph_limit: 1200 },
+    { group_code: 'vip', group_ratio: '0.75', description: 'VIP tier', pools: ['spare', 'default'], self_select: false, rpm_limit: null, rph_limit: 1200 },
   )
+  // 池列表顺序即语义：原样按排好的顺序提交；单池字段已废弃
+  expect(posts[0].pools).toEqual(['spare', 'default'])
+  expect(posts[0]).not.toHaveProperty('pool_code')
 
   await page.getByRole('row').filter({ hasText: 'vip' }).getByRole('button', { name: '编辑', exact: true }).click()
   const reach = await openedDialog(page)
-  await expect(reach.getByText(/条启用渠道/)).toBeVisible()
+  // 每个池各自就地显示可达摘要
+  await expect(reach.getByText(/条启用渠道/)).toHaveCount(2)
   await page.route('**/admin/pools/*', (route) => {
     if (route.request().isNavigationRequest() || route.request().method() !== 'GET') return route.fallback()
     return route.fulfill(apiError(500, 'internal_error'))
   })
-  await reach.locator('#g-pool').selectOption('spare')
-  await expect(reach.getByText(/条启用渠道/)).toHaveCount(0)
+  // 此前没查过的池详情拉取失败：该项不显示摘要（不留陈旧数据），已缓存的两项照旧
+  await reach.locator('#g-pool-add').selectOption('cold')
+  const coldItem = reach.getByRole('listitem').filter({ hasText: 'cold' })
+  await expect(coldItem).toBeVisible()
+  await expect(coldItem.getByText(/条启用渠道/)).toHaveCount(0)
+  await expect(reach.getByText(/条启用渠道/)).toHaveCount(2)
   await page.keyboard.press('Escape')
 
   await page.route('**/admin/groups?*', (route) => route.fulfill({ json: { data: [], total: 0 } }))
@@ -999,12 +1021,14 @@ test('价格分组抽屉：倍率按字符串提交、池从后端清单选、�
   await create.locator('#g-code').fill('team-a')
   await expect(create.getByRole('alert')).toHaveCount(0)
   await expect(create.locator('#g-ratio')).toHaveValue('1')
-  await expect(create.locator('#g-pool')).toHaveValue('default')
+  // 新建缺省池列表 [default]；只剩一个池时不能移除
+  await expect(create.getByRole('list', { name: '池列表（按顺序）' }).getByRole('listitem')).toHaveText([/^1default/])
+  await expect(create.getByRole('button', { name: '移除 default', exact: true })).toBeDisabled()
   const created = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/admin/groups'))
   await save.click()
   await created
   await expect(page.getByRole('status').filter({ hasText: '已保存为草稿' })).toBeVisible()
-  expect(posts[1]).toMatchObject({ group_code: 'team-a', group_ratio: '1', description: '', pool_code: 'default', self_select: false, rpm_limit: null, rph_limit: null })
+  expect(posts[1]).toMatchObject({ group_code: 'team-a', group_ratio: '1', description: '', pools: ['default'], self_select: false, rpm_limit: null, rph_limit: null })
 
   await page.route('**/admin/groups?*', (route) => {
     if (route.request().isNavigationRequest() || route.request().method() !== 'GET') return route.fallback()
@@ -1677,14 +1701,14 @@ test('团队：建团提交去空格的名字，成员表单把月度上限 USD 
   await expect(page.getByRole('button', { name: '创建团队' })).toHaveCount(0)
 })
 
-test('渠道池抽屉：策略与降级目标可选且不能选自己，不降级发 null；内置池与被引用的池不可删', async ({ page }) => {
+test('渠道池抽屉：选路策略可改，提交不带任何降级字段（池不再配降级）；内置池与被引用的池不可删', async ({ page }) => {
   await prepare(page)
   const posts: Json[] = []
   const deletes: string[] = []
   const pools = [
-    { pool_code: 'default', description: null, routing_strategy: 'priority_weighted', fallback_pool_code: null, builtin: true, channel_count: 3, group_count: 2, key_count: 0, fallback_ref_count: 1 },
-    { pool_code: 'premium', description: 'paid', routing_strategy: 'least_latency', fallback_pool_code: 'default', builtin: false, channel_count: 1, group_count: 1, key_count: 0, fallback_ref_count: 0 },
-    { pool_code: 'spare', description: null, routing_strategy: 'least_concurrency', fallback_pool_code: null, builtin: false, channel_count: 0, group_count: 0, key_count: 0, fallback_ref_count: 0 },
+    { pool_code: 'default', description: null, routing_strategy: 'priority_weighted', builtin: true, channel_count: 3, group_count: 2, key_count: 0 },
+    { pool_code: 'premium', description: 'paid', routing_strategy: 'least_latency', builtin: false, channel_count: 1, group_count: 1, key_count: 0 },
+    { pool_code: 'spare', description: null, routing_strategy: 'least_concurrency', builtin: false, channel_count: 0, group_count: 0, key_count: 0 },
   ]
   await page.route('**/admin/pools?*', (route) => route.fulfill({ json: { data: pools, total: pools.length } }))
   await page.route('**/admin/pools', async (route) => {
@@ -1707,18 +1731,18 @@ test('渠道池抽屉：策略与降级目标可选且不能选自己，不降�
   await expect(rowOf('spare').getByRole('button', { name: '删除', exact: true })).toBeEnabled()
   await expect(rowOf('premium')).toContainText('最低时延')
   await expect(rowOf('spare')).toContainText('最少并发')
+  // 引用数只算分组与令牌
+  await expect(rowOf('default')).toContainText('2 个分组 / 0 个令牌')
 
   await rowOf('premium').getByRole('button', { name: '编辑', exact: true }).click()
   const edit = await openedDialog(page)
   await expect(edit.getByRole('heading', { name: '配置 premium' })).toBeVisible()
   await expect(edit.locator('#pool-code')).toHaveAttribute('readonly', '')
   await expect(edit.locator('#pool-strategy')).toHaveValue('least_latency')
-  await expect(edit).toContainText('1.default')
-  // 降级目标里不能有自己
-  await expect(edit.locator('#pool-fallback-add option[value="premium"]')).toHaveCount(0)
+  // 池之间的先后兜底改由分组的池列表决定：池抽屉里不再有降级链
+  await expect(edit.getByText('降级池链')).toHaveCount(0)
+  await expect(edit.getByRole('tab', { name: '基础设置' })).toHaveAttribute('aria-selected', 'true')
   await edit.locator('#pool-strategy').selectOption('priority_weighted')
-  // 移除已选降级池 default
-  await edit.getByRole('button', { name: '删除', exact: true }).click()
   await edit.locator('#pool-desc').fill('paid tier')
   await page.route('**/admin/pools', (route) => {
     if (route.request().isNavigationRequest() || route.request().method() !== 'POST') return route.fallback()
@@ -1740,9 +1764,11 @@ test('渠道池抽屉：策略与降级目标可选且不能选自己，不降�
     pool_code: 'premium',
     description: 'paid tier',
     routing_strategy: 'priority_weighted',
-    fallback_pool_code: null,
-    policy: { fallback_pools: [], canary_percent: 0, rules: [] },
+    policy: { canary_percent: 0, rules: [] },
   })
+  // 后端 PoolPolicy 拒收未知字段：降级字段一个都不能带
+  expect(posts[0]).not.toHaveProperty('fallback_pool_code')
+  expect(posts[0].policy).not.toHaveProperty('fallback_pools')
 
   await page.getByRole('button', { name: '新建调度池' }).click()
   const create = await openedDialog(page)
@@ -1751,7 +1777,6 @@ test('渠道池抽屉：策略与降级目标可选且不能选自己，不降�
   await create.locator('#pool-code').fill(' stable ')
   await create.locator('#pool-strategy').selectOption('least_usage')
   await expect(create).toContainText('当日消费最少')
-  await create.locator('#pool-fallback-add').selectOption('default')
   saved = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/admin/pools'))
   await save.click()
   await saved
@@ -1759,9 +1784,10 @@ test('渠道池抽屉：策略与降级目标可选且不能选自己，不降�
     pool_code: 'stable',
     description: '',
     routing_strategy: 'least_usage',
-    fallback_pool_code: 'default',
-    policy: { fallback_pools: ['default'], canary_percent: 0, rules: [] },
+    policy: { canary_percent: 0, rules: [] },
   })
+  expect(posts[1]).not.toHaveProperty('fallback_pool_code')
+  expect(posts[1].policy).not.toHaveProperty('fallback_pools')
 
   await rowOf('spare').getByRole('button', { name: '删除', exact: true }).click()
   const confirm = page.getByRole('alertdialog')
@@ -1801,8 +1827,8 @@ test('渠道抽屉其余页签：凭证轮换单独提交且清空输入；拉�
     if (route.request().isNavigationRequest()) return route.fallback()
     return route.fulfill({
       json: { data: [
-        { pool_code: 'default', description: null, routing_strategy: 'priority_weighted', fallback_pool_code: null, builtin: true, channel_count: 1, group_count: 1, key_count: 0, fallback_ref_count: 0 },
-        { pool_code: 'premium', description: null, routing_strategy: 'least_latency', fallback_pool_code: 'default', builtin: false, channel_count: 0, group_count: 0, key_count: 0, fallback_ref_count: 0 },
+        { pool_code: 'default', description: null, routing_strategy: 'priority_weighted', builtin: true, channel_count: 1, group_count: 1, key_count: 0 },
+        { pool_code: 'premium', description: null, routing_strategy: 'least_latency', builtin: false, channel_count: 0, group_count: 0, key_count: 0 },
       ] },
     })
   })

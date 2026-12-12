@@ -172,7 +172,8 @@ async fn spawn_mock_openai(reply_tag: &'static str, fail_500: bool) -> (String, 
 }
 
 #[tokio::test]
-async fn pool_policy_crud_versioning_cycle_guard_and_delete_protection() {
+#[allow(clippy::too_many_lines)]
+async fn pool_policy_crud_versioning_and_delete_protection() {
     let bed = setup().await;
     let p1 = format!("p1-{}", &bed.suffix[..6]);
     let p2 = format!("p2-{}", &bed.suffix[..6]);
@@ -194,7 +195,7 @@ async fn pool_policy_crud_versioning_cycle_guard_and_delete_protection() {
         assert_eq!(v["policy_version"], 1);
     }
 
-    // 1. 写入多跳策略文档，版本号递增至 2
+    // 1. 写入策略文档，版本号递增至 2
     let (st, v) = admin_call(
         &bed,
         "POST",
@@ -204,9 +205,13 @@ async fn pool_policy_crud_versioning_cycle_guard_and_delete_protection() {
             "description": "primary pool",
             "routing_strategy": "priority_weighted",
             "policy": {
-                "fallback_pools": [p2, p3],
                 "canary_percent": 25,
-                "failover": { "max_attempts": 3 }
+                "failover": { "max_attempts": 3 },
+                "rules": [{
+                    "name": "huge_context",
+                    "when": { "min_prompt_tokens": 200_000 },
+                    "apply": { "override_pools": [p3] }
+                }]
             }
         })),
     )
@@ -233,31 +238,45 @@ async fn pool_policy_crud_versioning_cycle_guard_and_delete_protection() {
     assert_eq!(st, 200);
     assert_eq!(detail["policy_version"], 2);
     assert_eq!(detail["policy"]["canary_percent"], 25);
-    assert_eq!(detail["policy"]["fallback_pools"], json!([p2, p3]));
+    assert!(detail["policy"].get("fallback_pools").is_none(), "{detail}");
 
-    // 3. 环检测：p3 -> p1 会与 p1 -> [p2, p3] 成环，必须 400 拒绝
+    // 3. 池上的降级链已退役（先后与兜底由分组的有序池列表决定）：旧字段被拒
     let (st, err) = admin_call(
         &bed,
         "POST",
         "/admin/pools",
         Some(json!({
             "pool_code": p3,
-            "description": "cycle attempt",
+            "description": "retired field",
             "routing_strategy": "priority_weighted",
             "policy": { "fallback_pools": [p1] }
         })),
     )
     .await;
-    assert_eq!(st, 400, "cycle must be rejected: {err}");
+    assert!(
+        st == 400 || st == 422,
+        "retired fallback_pools must be rejected: {st} {err}"
+    );
 
-    // 4. 删除被 policy.fallback_pools 引用的 p3 必须回 409 pool_in_use
+    // 4. 删除被规则 override_pools 引用的 p3、或在分组池列表里的 p2，都必须回 409 pool_in_use
     let (st, err) = admin_call(&bed, "DELETE", &format!("/admin/pools/{p3}"), None).await;
     assert_eq!(
         st, 409,
         "pool referenced by policy must not be deleted: {err}"
     );
+    let group = format!("gp-{}", &bed.suffix[..6]);
+    let (st, v) = admin_call(
+        &bed,
+        "POST",
+        "/admin/groups",
+        Some(json!({"group_code": group, "group_ratio": "1", "pools": [p1, p2]})),
+    )
+    .await;
+    assert_eq!(st, 200, "{v}");
+    let (st, err) = admin_call(&bed, "DELETE", &format!("/admin/pools/{p2}"), None).await;
+    assert_eq!(st, 409, "pool in a group's list must not be deleted: {err}");
 
-    // 5. 移除 p1 对 p3 的引用后可正常删除 p3
+    // 5. 移除 p1 规则对 p3 的引用后可正常删除 p3
     let (st, v) = admin_call(
         &bed,
         "POST",
@@ -266,7 +285,7 @@ async fn pool_policy_crud_versioning_cycle_guard_and_delete_protection() {
             "pool_code": p1,
             "description": "remove p3",
             "routing_strategy": "priority_weighted",
-            "policy": { "fallback_pools": [p2] }
+            "policy": { "canary_percent": 25 }
         })),
     )
     .await;
@@ -387,7 +406,7 @@ async fn pool_policy_simulate_and_member_metadata_end_to_end() {
     assert_eq!(st, 200, "ch_backup: {ch_backup}");
     let ch_backup_id = ch_backup["channel_id"].as_i64().unwrap();
 
-    // 在主池摘流（enabled=false），在降级池启用（enabled=true）
+    // 在主池摘流（enabled=false），在后面兜底的池启用（enabled=true）
     let (st, ch_drained) = admin_call(
         &bed,
         "POST",
@@ -405,7 +424,8 @@ async fn pool_policy_simulate_and_member_metadata_end_to_end() {
     assert_eq!(st, 200, "ch_drained: {ch_drained}");
     let ch_drained_id = ch_drained["channel_id"].as_i64().unwrap();
 
-    // 配置主池策略：fallback 到 fb_pool，长上下文（>=32000）走 required_tags=["long_ctx"]
+    // 配置主池策略：长上下文（>=32000）走 required_tags=["long_ctx"]；兜底池由模拟时的 following_pools 给出
+    // （生产里是分组池列表里排在它后面的池）
     let (st, _) = admin_call(
         &bed,
         "POST",
@@ -415,7 +435,6 @@ async fn pool_policy_simulate_and_member_metadata_end_to_end() {
             "description": "sim policy",
             "routing_strategy": "priority_weighted",
             "policy": {
-                "fallback_pools": [fb_pool],
                 "canary_percent": 0,
                 "rules": [{
                     "name": "long_context",
@@ -448,8 +467,8 @@ async fn pool_policy_simulate_and_member_metadata_end_to_end() {
             "model": claude_model,
             "prompt_tokens": 1000,
             "session_key": "sess-alpha",
+            "following_pools": [fb_pool],
             "draft_policy": {
-                "fallback_pools": [fb_pool],
                 "canary_percent": 100
             }
         })),
@@ -466,11 +485,11 @@ async fn pool_policy_simulate_and_member_metadata_end_to_end() {
     assert_eq!(
         saved_ids,
         vec![ch_short_id, ch_long_id, ch_backup_id, ch_drained_id],
-        "主池 primary(prio 20 -> 10) -> backup(即使 prio 999) -> 降级池 drained(pool_rank=1)"
+        "主池 primary(prio 20 -> 10) -> backup(即使 prio 999) -> 兜底池 drained(pool_rank=1)"
     );
     assert_eq!(
         sim["saved"]["ordered_candidates"][3]["pool_rank"], 1,
-        "主池摘流的渠道从降级池进入，pool_rank 必须是 1"
+        "主池摘流的渠道从兜底池进入，pool_rank 必须是 1"
     );
     assert!(
         sim["saved"]["rejected_candidates"]
@@ -493,7 +512,8 @@ async fn pool_policy_simulate_and_member_metadata_end_to_end() {
         &format!("/admin/pools/{main_pool}/simulate"),
         Some(json!({
             "model": claude_model,
-            "prompt_tokens": 40000
+            "prompt_tokens": 40000,
+            "following_pools": [fb_pool]
         })),
     )
     .await;
