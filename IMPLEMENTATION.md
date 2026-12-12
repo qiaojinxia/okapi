@@ -4143,6 +4143,18 @@ gateway 集成 `gateway_reasoning_param` 两条：
   - `codex_short_rate_limit_on_the_last_account_waits_and_retries`；
   - `codex_forwards_cli_0160_identity_headers_without_inventing_beta`（加 0.177 两个头）。
 
+**【2026-12-12 上线后实测】** 第七十四次上线后，用临时 key（只许 `gpt-*`、2 小时过期，测完软删并清鉴权缓存）经线上网关打 Codex 订阅号：
+流式能出字，但三条请求都记成失败（`upstream_error`），非流式直接 502。日志是 `invalid_token_usage: inconsistent_or_ambiguous_modal_usage`。
+原因：GPT-6 的 usage 在 `input_tokens_details.cache_write_tokens_details` 里报按寿命拆开的缓存写入（`ttl_30m_tokens` /
+`ttl_12h_tokens`，相加等于 `cache_write_tokens`，见 OpenAI prompt caching 指南），旧代码把这个对象当成模态子集
+（text / audio / image），一个模态都没有就把整份 usage 判无效。线上 Codex 渠道自 11-08 起零流量，这个问题一直没被看到。
+修法（`okapi_api::chat::usage::RawCacheWriteDetails`）：只有 text / audio / image 字段才算模态子集；`ttl_*` 只用来核对总数，
+对不上判无效，不进 Anthropic 的 5m / 1h 两档（档名与时长对不上），写入按模型的缓存写入倍率整体计。验收：`api_it` 的
+`openai_lifetime_breakdown_of_cache_writes_is_not_a_modal_split`；`gateway_oauth_channels` 的 Codex mock 改回 GPT-6 的 usage 形状，
+`codex_response_headers_refresh_the_quota_observation` 断言结算成功。
+同时，后台新建模型的预设补上 GPT-6.3 Astra / 6.2 Astra / 6.2 Sol / 6.1 Terra（按各型号页：缓存读 5%、写 1.25×，1.05M / 128K，
+只有 6.3 收音频；Terra 工具调用要走 Responses；12 小时缓存写是 2.5×，网关不分留存时长）。
+
 ## 12. 容量阶梯与故障模式（架构 Review 结论）
 
 ### 12.1 容量三档位（前两档只改部署不改代码）

@@ -21,6 +21,8 @@ export const modelPresetNoticesZh = {
   gpt6: '参考价适用于 Standard 短上下文；超过 272K 输入时官方对整次请求加价，另有工具及服务层级费用。此按钮不会配置这些规则。',
   gpt61Tools: 'GPT-6.1 Sol 工具调用需要 Responses；Chat Completions 不支持工具调用。',
   gpt6Tools: 'GPT-6 Sol / Luna 工具调用请使用 Responses；Chat Completions 函数调用需要 reasoning_effort=none。',
+  gpt61TerraTools: 'GPT-6.1 Terra 工具调用需要 Responses。',
+  gpt6LongCache: '缓存写入参考价按 30 分钟留存（输入价 1.25 倍）；官方 12 小时留存的写入是输入价 2.5 倍，网关不区分留存时长，统一按缓存写入倍率计。',
   gemini: '参考价仅覆盖文本输入／输出；音频输入、显式缓存按小时存储及搜索可能单独收费，请核对渠道支持与高级计价。',
   geminiLegacy: 'Gemini 2.5 当前要求上游账号已有使用记录，预设不保证新账号可调用。',
   geminiPro: 'Gemini 2.5 Pro 参考价适用于不超过 200K 输入；长上下文还有不同的输出加价，需要单独配置。',

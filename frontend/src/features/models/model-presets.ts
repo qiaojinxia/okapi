@@ -3,7 +3,7 @@ import type { CAPABILITY_KEYS, MODEL_KINDS } from './types'
 
 type Capability = (typeof CAPABILITY_KEYS)[number]
 type Modality = 'text' | 'image' | 'audio' | 'video'
-export type PresetNotice = 'gpt6' | 'gpt61Tools' | 'gpt6Tools' | 'gemini' | 'geminiLegacy' | 'geminiPro'
+export type PresetNotice = 'gpt6' | 'gpt61Tools' | 'gpt6Tools' | 'gpt61TerraTools' | 'gpt6LongCache' | 'gemini' | 'geminiLegacy' | 'geminiPro'
   | 'geminiPromotion' | 'imagePricing' | 'deepseek' | 'regional' | 'kimiCache' | 'partial'
 
 export interface ModelPreset {
@@ -57,6 +57,17 @@ const gemini = (id: string, displayName: string): ModelPreset => ({
 const gpt6 = (preset: ModelPreset, notice?: 'gpt61Tools' | 'gpt6Tools'): ModelPreset => ({
   ...preset, cache: { ...preset.cache!, write: '1.25' }, notices: ['gpt6', ...(notice ? [notice] : [])],
 })
+// Added 2026-12-12 from each model page: cached input is 5% of input, the listed cache write (30-minute retention)
+// is 1.25x and a 12-hour write 2.5x; 1.05M context, 128K output. Only 6.3 Astra also takes audio input.
+const gpt6Latest = (id: string, displayName: string, input: string, output: string,
+  notice?: 'gpt61TerraTools', audio = false): ModelPreset => {
+  const preset = gpt6(openai(id, displayName, 1_050_000, 128_000, input, output, '0.05', true))
+  return {
+    ...preset, checkedAt: '2026-12-12',
+    ...(audio ? { inputs: ['text', 'image', 'audio'] as const, capabilities: { ...preset.capabilities, audio: true } } : {}),
+    notices: ['gpt6', 'gpt6LongCache', ...(notice ? [notice] : [])],
+  }
+}
 const qwen: ModelPreset = {
   id: 'qwen3.6-plus', displayName: 'Qwen 3.6 Plus', vendor: 'Alibaba', kind: 'chat',
   inputs: ['text', 'image', 'video'], outputs: ['text'],
@@ -66,6 +77,10 @@ const qwen: ModelPreset = {
 }
 
 export const MODEL_PRESETS: readonly ModelPreset[] = [
+  gpt6Latest('gpt-6.3-astra', 'GPT-6.3 Astra', '8', '40', undefined, true),
+  gpt6Latest('gpt-6.2-astra', 'GPT-6.2 Astra', '8', '40'),
+  gpt6Latest('gpt-6.2-sol', 'GPT-6.2 Sol', '2', '10'),
+  gpt6Latest('gpt-6.1-terra', 'GPT-6.1 Terra', '1', '5', 'gpt61TerraTools'),
   gpt6(openai('gpt-6.1-sol', 'GPT-6.1 Sol', 1_050_000, 128_000, '2', '10', '0.05', true), 'gpt61Tools'),
   gpt6(openai('gpt-6-astra', 'GPT-6 Astra', 1_050_000, 128_000, '10', '50', '0.1', true)),
   gpt6(openai('gpt-6-sol', 'GPT-6 Sol', 1_050_000, 128_000, '2', '10', '0.1', true), 'gpt6Tools'),

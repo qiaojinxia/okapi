@@ -809,6 +809,8 @@ export default {
     gpt6: 'Reference prices cover Standard short contexts. Official pricing adds full-request surcharges above 272K input, plus tool and service-tier fees. This button does not configure those rules.',
     gpt61Tools: 'GPT-6.1 Sol requires Responses for tool calling; Chat Completions does not support tool calling.',
     gpt6Tools: 'Use Responses for GPT-6 Sol / Luna tools. Chat Completions function calling requires reasoning_effort=none.',
+    gpt61TerraTools: 'GPT-6.1 Terra requires Responses for tool calling.',
+    gpt6LongCache: 'The cache-write reference price assumes 30-minute retention (1.25x input). Official 12-hour writes cost 2.5x input; the gateway does not split writes by retention and bills them all at the cache-write ratio.',
     gemini: 'Reference prices cover text input/output. Audio input, hourly explicit-cache storage and search may incur separate charges. Check channel support and advanced pricing.',
     geminiLegacy: 'Gemini 2.5 currently requires prior usage on the upstream account. Presets do not guarantee access for new accounts.',
     geminiPro: 'Gemini 2.5 Pro reference prices cover up to 200K input. Longer contexts also use a different output surcharge; configure those rules separately.',

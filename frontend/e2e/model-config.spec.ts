@@ -225,7 +225,7 @@ test('历史不适用倍率灰显保留，编辑并保存不会清空缓存倍�
 })
 
 test('官方预设数据白名单、来源、独立副本和促销期限；不按名称前缀猜测', () => {
-  expect(MODEL_PRESETS).toHaveLength(33)
+  expect(MODEL_PRESETS).toHaveLength(37)
   expect(new Set(MODEL_PRESETS.map((p) => p.id)).size).toBe(MODEL_PRESETS.length)
   expect(new Set(MODEL_PRESETS.map((p) => p.vendor)).size).toBe(6)
   const sourceHosts = ['developers.openai.com', 'platform.claude.com', 'ai.google.dev', 'api-docs.deepseek.com', 'www.alibabacloud.com', 'platform.kimi.ai']
@@ -253,6 +253,17 @@ test('官方预设数据白名单、来源、独立副本和促销期限；不�
     for (const ratio of Object.values(cache.ttl)) expect(validRatio(ratio)).toBe(true)
     if (preset.referencePrice) expect(ratiosFromPrices(2_000_000, preset.referencePrice.input, preset.referencePrice.output)).not.toBeNull()
   }
+  // GPT-6.1 Terra / 6.2 Astra / 6.2 Sol / 6.3 Astra（2026-12-12 按各型号页登记）：缓存读 5%、写 1.25×，只有 6.3 收音频
+  for (const [id, input, output] of [['gpt-6.3-astra', '8', '40'], ['gpt-6.2-astra', '8', '40'], ['gpt-6.2-sol', '2', '10'], ['gpt-6.1-terra', '1', '5']]) {
+    const preset = findModelPreset(id)!
+    expect(preset.referencePrice).toEqual({ input, output })
+    expect(presetCache(preset)).toMatchObject({ cache_ratio: '0.05', cache_write_ratio: '1.25' })
+    expect(preset.notices).toContain('gpt6LongCache')
+    expect(presetMetadata(preset).context_window).toBe('1050000')
+    expect(presetMetadata(preset).input_modalities.includes('audio')).toBe(id === 'gpt-6.3-astra')
+  }
+  expect(findModelPreset('gpt-6.1-terra')!.notices).toContain('gpt61TerraTools')
+  expect(findModelPreset('gpt-6.4-astra')).toBeUndefined()
   expect(findModelPreset('gpt-6-astra-custom')).toBeUndefined()
   expect(findModelPreset('kimi-k2.5')).toBeUndefined()
   const flash = findModelPreset('gemini-3.8-flash')!
