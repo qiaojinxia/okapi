@@ -51,11 +51,20 @@ const QUOTA_PREFIXES: [&str; 3] = [
     "insufficient balance",
     "you exceeded your current quota",
 ];
-/// `error.code` / `error.type` / 顶层 `code` / `__type`：凭证或账号失效（如 AWS Bedrock）。
-const INVALID_CODES: [&str; 3] = [
+/// `error.code` / `error.type` / 顶层 `code` / `__type` / `detail.code`：凭证或账号失效。
+const INVALID_CODES: [&str; 8] = [
+    // AWS（Bedrock）
     "unrecognizedclientexception",
     "expiredtokenexception",
     "invalidclienttokenid",
+    // ChatGPT 订阅（Codex 后端）：Team 工作区被停用回 402 `{"detail":{"code":"deactivated_workspace"}}`，
+    // 不是额度用尽——到了次日也不会好（sub2api `openai_team_linked_error.go` 同判）
+    "deactivated_workspace",
+    "workspace_deactivated",
+    // OpenAI：账号 / 组织被停用
+    "account_deactivated",
+    "account_suspended",
+    "organization_deactivated",
 ];
 /// Gemini / Google `details[].reason`：key 无效、已过期、服务被封或账号停用。
 const INVALID_REASONS: [&str; 3] = [
@@ -99,6 +108,8 @@ pub fn classify(body: &[u8]) -> Option<AccountFault> {
         error.and_then(|e| e.get("type")),
         root.get("code"),
         root.get("__type"),
+        // ChatGPT 后端（FastAPI）把错误放在 `detail` 对象里
+        root.get("detail").and_then(|d| d.get("code")),
     ];
     let messages = [error.and_then(|e| e.get("message")), root.get("message")];
     let mut reasons = error
@@ -233,6 +244,21 @@ mod tests {
             Some(AccountFault::Invalid),
             "句首允许前导空白与任意大小写"
         );
+    }
+
+    /// ChatGPT 后端把错误放在 `detail` 里：Team 工作区停用、账号停用都要人工处理。
+    #[test]
+    fn deactivated_chatgpt_workspace_needs_a_human() {
+        for body in [
+            r#"{"detail":{"code":"deactivated_workspace"}}"#,
+            r#"{"detail":{"code":"deactivated_workspace","message":"Workspace is deactivated."}}"#,
+            r#"{"error":{"code":"account_deactivated","message":"You do not have an account."}}"#,
+        ] {
+            assert_eq!(classify_str(body), Some(AccountFault::Invalid), "{body}");
+        }
+        // 纯字符串的 detail（FastAPI 缺省）没有可认的枚举值
+        assert_eq!(classify_str(r#"{"detail":"Unauthorized"}"#), None);
+        assert_eq!(classify_str(r#"{"detail":{"code":"rate_limited"}}"#), None);
     }
 
     #[test]

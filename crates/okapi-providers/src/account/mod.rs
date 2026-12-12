@@ -120,6 +120,16 @@ pub trait QuotaObserver: std::fmt::Debug + Send + Sync {
 
     fn parse_quota(&self, data: &Value, now: i64) -> Option<quota::Snapshot>;
 
+    /// 推理响应头里顺带给出的额度（Codex 每个响应都带 `x-codex-{primary,secondary}-*`）：
+    /// 每次成功请求都能刷新观测，不必只靠几分钟一次的用量接口轮询。不支持的返回 None。
+    fn quota_from_headers(
+        &self,
+        _headers: &[(String, String)],
+        _now: i64,
+    ) -> Option<quota::Snapshot> {
+        None
+    }
+
     fn quota<'a>(
         &'a self,
         context: QuotaContext<'a>,

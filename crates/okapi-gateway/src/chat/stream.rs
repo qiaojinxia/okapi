@@ -169,6 +169,15 @@ pub(super) fn with_relayed(
     bill: &RequestBilling,
     relayed: Relayed,
 ) -> Response {
+    if !relayed.quota.is_empty() {
+        // 额度头只留给自己：刷新这把 key 的额度观测，不挡响应
+        let state = bill.state.clone();
+        let cand = cand.clone();
+        tokio::spawn(async move {
+            super::super::account_control::quota::observe_headers(&state, &cand, &relayed.quota)
+                .await;
+        });
+    }
     let model = relayed.model.map(|served| {
         if served != cand.upstream_model(&bill.model).as_ref() {
             served

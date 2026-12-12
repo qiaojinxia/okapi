@@ -19,6 +19,9 @@ Added 2026-12-11 from the providers' model pages:
 - `gpt-6.1-terra`: "`reasoning.effort` supports `none`, `low`, `medium` (default), `high`,
   `xhigh`, and `max`." Sampling only with an explicit `none`, as for GPT-6 Sol / Luna.
 - `gpt-6.3-astra`: "choose `low`, `medium`, `high`, `xhigh`, or `max`"; no default stated.
+  Codex CLI 0.177.1 sends Persistent mode as `reasoning.effort: "disabled"` plus the clock
+  tool (local capture, 2026-12-12): the gateway forwards that value; the playground does not
+  offer it.
 - `gpt-6.2-astra`, `gpt-6.2-sol`: the pages state only "The API rejects requests that set
   reasoning effort to `none`", and the migration guide says to move `none` / `minimal` to
   `low` and to omit `temperature`, `top_p`, `logprobs`. The rest of the list follows the GPT-6

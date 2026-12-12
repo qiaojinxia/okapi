@@ -35,6 +35,12 @@ pub fn failure_kind_of(err: &UpstreamError) -> KeyFailure {
         }
     }
     match err {
+        // 402 正文明说账号停用（ChatGPT Team 工作区 `deactivated_workspace`）：到了次日也不会好
+        UpstreamError::Status { status: 402, .. }
+            if err.account_fault() == Some(AccountFault::Invalid) =>
+        {
+            KeyFailure::Invalid
+        }
         UpstreamError::Status { status, body, .. }
             if *status == 402 || (*status == 429 && body_says_insufficient_quota(body)) =>
         {
@@ -254,6 +260,31 @@ mod tests {
             assert!(
                 matches!(failure_kind_of(&status(403, rejected)), KeyFailure::Invalid),
                 "{rejected}"
+            );
+        }
+    }
+
+    /// 402 默认是额度 / 余额用尽（冷却到次日）；正文明说工作区停用的要人工处理。
+    #[test]
+    fn a_deactivated_workspace_402_is_not_a_spent_quota() {
+        assert!(matches!(
+            failure_kind_of(&status(
+                402,
+                r#"{"detail":{"code":"deactivated_workspace"}}"#
+            )),
+            KeyFailure::Invalid
+        ));
+        for spent in [
+            "",
+            r#"{"error":{"code":"insufficient_quota"}}"#,
+            r#"{"detail":"Payment Required"}"#,
+        ] {
+            assert!(
+                matches!(
+                    failure_kind_of(&status(402, spent)),
+                    KeyFailure::QuotaExhausted
+                ),
+                "{spent}"
             );
         }
     }

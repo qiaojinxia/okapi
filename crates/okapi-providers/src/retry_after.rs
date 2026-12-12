@@ -75,23 +75,44 @@ fn at(headers: &HeaderMap, now: i64) -> Option<i64> {
 /// Google API 的 429 把等待时间放在错误正文的 `google.rpc.RetryInfo.retryDelay`（"34s"），响应头里没有。
 /// 只在头里没给时才由 [`crate::UpstreamError::retry_after_secs`] 采用。
 pub(crate) fn from_body(body: &[u8]) -> Option<i64> {
+    from_body_at(body, chrono::Utc::now().timestamp())
+}
+
+fn from_body_at(body: &[u8], now: i64) -> Option<i64> {
     // 与 `account_fault` 同理：更大的正文多半回显了请求，不读
     if body.is_empty() || body.len() > 16 * 1024 {
         return None;
     }
     let value: serde_json::Value = serde_json::from_slice(body).ok()?;
-    value
-        .pointer("/error/details")?
-        .as_array()?
-        .iter()
-        .find_map(|detail| {
-            detail
-                .get("@type")?
-                .as_str()?
-                .ends_with("google.rpc.RetryInfo")
-                .then(|| duration_seconds(detail.get("retryDelay")?.as_str()?))
-                .flatten()
-        })
+    let google = value
+        .pointer("/error/details")
+        .and_then(serde_json::Value::as_array)
+        .and_then(|details| {
+            details.iter().find_map(|detail| {
+                detail
+                    .get("@type")?
+                    .as_str()?
+                    .ends_with("google.rpc.RetryInfo")
+                    .then(|| duration_seconds(detail.get("retryDelay")?.as_str()?))
+                    .flatten()
+            })
+        });
+    // ChatGPT 订阅窗口用尽（`usage_limit_reached`）：HTTP 429 的正文与流内 error 事件同一形状，
+    // 恢复时间是 `resets_in_seconds`（相对）或 `resets_at`（Unix 秒）
+    google.or_else(|| {
+        let error = value.get("error")?;
+        error
+            .get("resets_in_seconds")
+            .and_then(serde_json::Value::as_i64)
+            .filter(|secs| *secs > 0)
+            .or_else(|| {
+                error
+                    .get("resets_at")
+                    .and_then(serde_json::Value::as_i64)?
+                    .checked_sub(now)
+                    .filter(|wait| *wait > 0)
+            })
+    })
 }
 
 /// `retry-after-ms` 的值（毫秒，允许小数）→ 向上取整的秒数；0、负数、读不出来返回 None。
@@ -300,6 +321,32 @@ mod tests {
             b"",
         ] {
             assert_eq!(from_body(body), None);
+        }
+    }
+
+    /// ChatGPT 订阅窗口用尽的 HTTP 429：恢复时间只在正文里（`resets_in_seconds` / `resets_at`）。
+    #[test]
+    fn chatgpt_usage_limit_reset_lives_in_the_body() {
+        assert_eq!(
+            from_body_at(
+                br#"{"error":{"type":"usage_limit_reached","message":"The usage limit has been reached","plan_type":"plus","resets_in_seconds":4321}}"#,
+                0
+            ),
+            Some(4321)
+        );
+        assert_eq!(
+            from_body_at(
+                br#"{"error":{"type":"usage_limit_reached","resets_at":1900}}"#,
+                1000
+            ),
+            Some(900)
+        );
+        for stale in [
+            &br#"{"error":{"type":"usage_limit_reached","resets_at":900}}"#[..],
+            br#"{"error":{"type":"usage_limit_reached","resets_in_seconds":0}}"#,
+            br#"{"error":{"type":"usage_limit_reached"}}"#,
+        ] {
+            assert_eq!(from_body_at(stale, 1000), None);
         }
     }
 

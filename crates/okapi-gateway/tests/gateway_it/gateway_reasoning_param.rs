@@ -411,3 +411,21 @@ async fn an_unlisted_gpt_gets_the_reasoning_cap_name() {
     assert!(up.get("max_tokens").is_none(), "{up}");
     assert_eq!(up["reasoning_effort"], "none", "{up}");
 }
+
+/// Codex CLI 的 GPT-6.3 Persistent 模式发 `effort: "disabled"`：不在本地拒，原样到上游。
+#[tokio::test]
+async fn gpt_6_3_persistent_mode_is_not_refused_locally() {
+    let bed = setup_as("openai", Some("gpt-6.3-astra")).await;
+    assert_eq!(
+        chat(
+            &bed,
+            &bed.base,
+            "p63",
+            json!({"reasoning_effort": "disabled"})
+        )
+        .await,
+        200
+    );
+    let up = bed.upstream();
+    assert_eq!(up["reasoning_effort"], "disabled", "{up}");
+}

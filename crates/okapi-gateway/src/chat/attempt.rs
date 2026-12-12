@@ -15,6 +15,11 @@ use okapi_providers::UpstreamError;
 use okapi_providers::convert::tool_loss::ToolLossPolicy;
 use okapi_store::channels::KeyFailure;
 
+/// 订阅号短暂限流时同号等待：单次最多等这么久（更长的多半是窗口用尽，等不起）。
+const SAME_KEY_429_MAX_WAIT_SECS: i64 = 20;
+/// 一次请求在同一个号上累计最多等这么久。
+const SAME_KEY_429_BUDGET_SECS: i64 = 60;
+
 // failover 主循环：候选过滤/粘性/信号量/状态机联动的完整语义在同一视野内更可读
 #[allow(clippy::too_many_lines)]
 pub(super) async fn try_model(
@@ -92,6 +97,29 @@ pub(super) async fn try_model(
                 continue;
             }
         };
+        // 这个账号上回拒过本会话历史里的哪些密文：转发前就去掉，不必每轮先吃一次 400 再重发
+        if bill.ingress == Ingress::Responses
+            && let Some(session) = bill.session.as_deref()
+            && let Some(known) =
+                super::foreign_content::rejected(bill.user_id, session, cand.channel_key_id).await
+            && let Some((stripped, dropped)) =
+                okapi_providers::responses::without_encrypted_items(&body_up, |_, digest| {
+                    digest.is_some_and(|digest| known.contains(&digest))
+                })
+        {
+            tracing::debug!(
+                request_id = %bill.request_id,
+                channel_key = cand.channel_key_id,
+                reasoning = dropped.reasoning,
+                compaction = dropped.compaction,
+                "去掉本账号拒过的加密项"
+            );
+            bill.trace.set(
+                "dropped_known_foreign",
+                serde_json::json!({"reasoning": dropped.reasoning, "compaction": dropped.compaction}),
+            );
+            body_up = stripped;
+        }
         let base = cand.api_base.clone().unwrap_or_else(|| {
             okapi_providers::registry::lookup(&cand.provider)
                 .and_then(|adapter| adapter.default_base)
@@ -122,6 +150,7 @@ pub(super) async fn try_model(
         let oauth = super::super::oauth_cred::is_oauth_provider(&cand.provider);
         let mut refreshed_401 = false;
         let mut dropped_reasoning = false;
+        let mut waited_429_secs: i64 = 0;
         let attempt = loop {
             // Keep the candidate equal to the token actually sent; a forced refresh can
             // then distinguish a rejected token from one another request just rotated.
@@ -228,9 +257,44 @@ pub(super) async fn try_model(
             {
                 *retry_after_secs = Some(retry_after_secs.unwrap_or(5));
             }
-            // 会话换了账号（额度切换、并发满、粘性过期）：历史里上个账号签发的加密推理项新账号
-            // 验不过。去掉推理项在同一候选上重发一次——不计 failover、不标 key 失败；换别的
-            // 账号也一样验不过。压缩项去不掉，仍被拒就把上游的 400 回给客户端。
+            // 订阅号已是最后一个可试的候选：短暂限流就在这个号上等一等再试，别直接冷却后回 429 /
+            // 503——号少的站点，一次限流就是整站不可用。等多久按上游给的（缺省 5s），一次请求累计最多
+            // 等 SAME_KEY_429_BUDGET_SECS；窗口用尽这类恢复时间长的不等，照常冷却。
+            if oauth
+                && last_resort
+                && let Err(AttemptError::Retriable {
+                    failure_kind:
+                        KeyFailure::RateLimited {
+                            retry_after_secs: Some(wait),
+                        },
+                    upstream_status: Some(429),
+                    ..
+                }) = &result
+                && *wait <= SAME_KEY_429_MAX_WAIT_SECS
+                && waited_429_secs.saturating_add(*wait) <= SAME_KEY_429_BUDGET_SECS
+                && let Ok(pause) = u64::try_from(*wait).map(std::time::Duration::from_secs)
+                && tokio::time::Instant::now() + pause < bill.deadline()
+            {
+                waited_429_secs = waited_429_secs.saturating_add(*wait);
+                tracing::info!(
+                    request_id = %bill.request_id,
+                    channel_key = cand.channel_key_id,
+                    wait,
+                    "订阅号短暂限流且没有别的候选，同号等待后重试"
+                );
+                bill.trace.set(
+                    "same_key_429_wait_secs",
+                    serde_json::Value::from(waited_429_secs),
+                );
+                tokio::time::sleep(pause).await;
+                retry = retry.saturating_add(1);
+                continue;
+            }
+            // 会话换了账号（额度切换、并发满、粘性过期）：历史里上个账号签发的加密推理项 / 压缩项新账号
+            // 验不过。记下这个账号拒掉的密文（之后落到它就先去掉），去掉推理项在同一候选上重发一次——
+            // 不计 failover、不标 key 失败；换别的账号也一样验不过。压缩项替代了压缩前的全部历史，
+            // 去掉就丢了那段上下文：先原样改投下一个候选（签发它的账号可能就在里面），已是最后一个
+            // 候选时才连它一起去掉重发——总比会话在这个账号上一直 400 强。
             if bill.ingress == Ingress::Responses
                 && !dropped_reasoning
                 && matches!(
@@ -240,19 +304,64 @@ pub(super) async fn try_model(
                         ..
                     })) if okapi_providers::responses::rejects_foreign_encrypted_content(*status, body)
                 )
-                && let Some(stripped) =
-                    okapi_providers::responses::without_reasoning_items(&body_up)
             {
-                dropped_reasoning = true;
-                tracing::info!(
-                    request_id = %bill.request_id,
-                    channel_key = cand.channel_key_id,
-                    "加密推理项不属于本账号，去掉推理项重发"
-                );
-                bill.trace
-                    .set("dropped_reasoning", serde_json::Value::Bool(true));
-                body_up = stripped;
-                continue;
+                if let Some(session) = bill.session.as_deref() {
+                    super::foreign_content::remember(
+                        bill.user_id,
+                        session,
+                        cand.channel_key_id,
+                        okapi_providers::responses::encrypted_digests(&body_up),
+                    )
+                    .await;
+                }
+                let compaction = okapi_providers::responses::has_encrypted_compaction(&body_up);
+                if compaction && !last_resort {
+                    tracing::info!(
+                        request_id = %bill.request_id,
+                        channel_key = cand.channel_key_id,
+                        "压缩项不属于本账号，原样改投下一个候选"
+                    );
+                    bill.trace
+                        .set("foreign_compaction", serde_json::Value::Bool(true));
+                    break Err(AttemptError::Retriable {
+                        code: codes::UPSTREAM_ERROR,
+                        upstream_status: Some(400),
+                        failure_kind: KeyFailure::Request,
+                        model_fault: None,
+                    });
+                }
+                if let Some((stripped, dropped)) =
+                    okapi_providers::responses::without_encrypted_items(&body_up, |kind, digest| {
+                        kind == okapi_providers::responses::EncryptedItem::Reasoning
+                            || (compaction && digest.is_some())
+                    })
+                {
+                    dropped_reasoning = true;
+                    if dropped.compaction > 0 {
+                        tracing::warn!(
+                            request_id = %bill.request_id,
+                            channel_key = cand.channel_key_id,
+                            compaction = dropped.compaction,
+                            "压缩项不属于任何可用账号，去掉压缩项与推理项重发（压缩前的上下文丢失）"
+                        );
+                    } else {
+                        tracing::info!(
+                            request_id = %bill.request_id,
+                            channel_key = cand.channel_key_id,
+                            "加密推理项不属于本账号，去掉推理项重发"
+                        );
+                    }
+                    bill.trace
+                        .set("dropped_reasoning", serde_json::Value::Bool(true));
+                    if dropped.compaction > 0 {
+                        bill.trace.set(
+                            "dropped_compaction",
+                            serde_json::Value::from(dropped.compaction),
+                        );
+                    }
+                    body_up = stripped;
+                    continue;
+                }
             }
             // Responses 直转撞上 404/405 = 这个上游根本没有 /responses（"openai" 渠道指着
             // 只实现了 chat 的第三方地址是常态）。同一候选就地改走降级链再来一次：

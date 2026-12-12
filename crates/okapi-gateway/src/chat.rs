@@ -37,6 +37,7 @@ use uuid::Uuid;
 mod attempt;
 mod count;
 mod entry;
+mod foreign_content;
 mod input;
 mod json;
 mod limits;

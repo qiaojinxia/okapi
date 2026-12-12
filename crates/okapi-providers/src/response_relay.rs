@@ -1,5 +1,6 @@
-//! Upstream response headers the gateway hands back to its own client. They are captured in a
-//! task-local slot scoped around one attempt, so no response type has to carry them.
+//! Upstream response headers the gateway hands back to its own client, plus the quota headers it
+//! keeps for itself. They are captured in a task-local slot scoped around one attempt, so no
+//! response type has to carry them.
 use std::cell::RefCell;
 
 /// Codex 后端的轮内粘性令牌：同一轮的第一个响应带回，客户端在这一轮后续请求里原样回传，
@@ -16,6 +17,14 @@ pub struct Relayed {
     pub turn_state: Option<String>,
     pub model: Option<String>,
     pub reasoning_included: Option<String>,
+    /// 额度头（Codex 的 `x-codex-{primary,secondary}-*`）：不回给客户端，网关拿来刷新额度观测
+    /// （`QuotaObserver::quota_from_headers`）。
+    pub quota: Vec<(String, String)>,
+}
+
+/// 响应头里的额度窗口（订阅账号每个响应都带）。
+fn is_quota_header(name: &str) -> bool {
+    name.starts_with("x-codex-primary-") || name.starts_with("x-codex-secondary-")
 }
 
 tokio::task_local! {
@@ -45,6 +54,13 @@ pub(crate) fn record(headers: &reqwest::header::HeaderMap) {
         turn_state: value(TURN_STATE_HEADER),
         model: value(MODEL_HEADER),
         reasoning_included: value(REASONING_INCLUDED_HEADER),
+        quota: headers
+            .iter()
+            .filter(|(name, _)| is_quota_header(name.as_str()))
+            .filter_map(|(name, value)| {
+                Some((name.as_str().to_owned(), value.to_str().ok()?.to_owned()))
+            })
+            .collect(),
     };
     let _ = RELAYED.try_with(|slot| *slot.borrow_mut() = relayed);
 }
@@ -69,6 +85,9 @@ mod tests {
                 (TURN_STATE_HEADER, "ts-1"),
                 (MODEL_HEADER, "gpt-6.1-sol"),
                 (REASONING_INCLUDED_HEADER, "true"),
+                ("x-codex-primary-used-percent", "12"),
+                ("x-codex-secondary-reset-at", "1900"),
+                ("x-codex-window-id", "not-quota"),
             ]));
         })
         .await;
@@ -78,6 +97,10 @@ mod tests {
                 turn_state: Some("ts-1".into()),
                 model: Some("gpt-6.1-sol".into()),
                 reasoning_included: Some("true".into()),
+                quota: vec![
+                    ("x-codex-primary-used-percent".into(), "12".into()),
+                    ("x-codex-secondary-reset-at".into(), "1900".into()),
+                ],
             }
         );
         let ((), relayed) = capture_relayed(async {}).await;

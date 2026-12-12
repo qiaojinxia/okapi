@@ -221,6 +221,8 @@ fn codex_cli_identity_headers_are_forwarded() {
         "x-codex-turn-state",
         "x-codex-window-id",
         "x-codex-beta-features",
+        "x-codex-exclude",
+        "x-codex-exclude-stream-fields",
         "x-client-request-id",
         "originator",
         "user-agent",

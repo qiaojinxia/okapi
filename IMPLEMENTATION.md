@@ -2430,7 +2430,8 @@ Anthropic 429 无 `Retry-After` 时按 `anthropic-ratelimit-unified-reset` 推�
   `temperature` / `top_p` / `frequency_penalty` / `presence_penalty` / `user` / `metadata` / `truncation` /
   `stop_sequences` / `chat_template_kwargs`（该后端不接受）。`responses_native` 恒 true；**只路由
   `/v1/responses` 入口**（Codex CLI 说的就是这个方言）——OpenAI chat / Anthropic / Gemini 入口不路由 codex
-  渠道，chat→responses 的请求方向转换本期不做（没有真实客户端需要它）。
+  渠道，chat→responses 的请求方向转换本期不做（没有真实客户端需要它）。【2026-12-12 修正】2026-11-21（5bb0b885）起渠道
+  `capabilities.chat_via_responses = true` 时 Chat / Messages / Gemini 入口会转成 Responses 打到 codex，缺省关，没有后台开关。
 - **客户端身份头透传**（`gateway::oauth_cred::client_headers`，只对这两个 provider 生效）：入口请求里
   的一组允许名单头原样进 `Outbound.extra_headers`——Anthropic 族 `user-agent` / `x-app` / `anthropic-beta` /
   `anthropic-dangerous-direct-browser-access` / `x-stainless-*`；Codex 族 `user-agent` / `originator` /
@@ -4084,6 +4085,63 @@ B 不在 key 白名单 → 404）、`console_visibility::group_visibility_matrix
 gateway 集成 `gateway_reasoning_param` 两条：
 - `openai_effort_reaches_a_claude_5_upstream_as_a_level`：Haiku 5.5 与表外的 `claude-sonnet-5-9`，上游收到 `output_config.effort` + 自适应思考；
 - `an_unlisted_gpt_gets_the_reasoning_cap_name`：`gpt-6.4-astra` 的 `max_tokens` 改名、`none` 照写。
+
+### 11.84 GPT 订阅：跟上 Codex 0.177 与新型号，换号与限流更稳（2026-12-12）
+
+对照 sub2api v0.2.29（b0d97176）的 OpenAI / Codex 实现，并用本机 Codex 0.177.1 打本地录制端抓包（custom provider、假 key、
+隔离 `CODEX_HOME`）。抓到的事实：Persistent 模式发 `reasoning.effort: "disabled"` 外加 clock 工具，Ultra 模式发 `medium`；
+`reasoning.summary` 恒为 `auto`；新增请求头 `X-Codex-Exclude` 与 `X-Codex-Exclude-Stream-Fields`。线上额度观测里
+`primary_window` 是 5 小时窗口（18000s），`secondary_window` 是周窗口。
+
+**新型号**
+- `gpt-6.3-astra` 的 `disabled` 不再在本地 400（`ParameterProfile::wire_efforts`：网关照转，演练场不当可选档位）。
+- 拉取上游模型时的 `client_version` 由 0.160.0 升到 0.177.1：上游目录条目带 `minimal_client_version`
+  （GPT-6.2 为 0.166.0、GPT-6.3 为 0.177.0），版本报旧了拉不到新型号。
+- 透传白名单补 `x-codex-exclude` / `x-codex-exclude-stream-fields`。网关只用流里 `sequence_number` 的最大值给自己的错误事件编号，
+  delta 不带它不影响。
+- 计费档位：OpenAI 2026-07-30 把 Priority 改名 Fast，GPT-6 起响应报 `fast`。`PriceBook::tier_ratio` 把两个名字当同一档，
+  精确名优先。
+
+**换号后的加密推理项 / 压缩项**（`chat/foreign_content.rs`、`responses::without_encrypted_items`）
+- 上游 400 `invalid_encrypted_content` 时，按（用户, 会话, 账号）记下这个账号拒掉的密文摘要（xxh64）。之后同一会话落到同一账号，
+  转发前先去掉这些项，不再每轮先吃一次 400。新账号自己签发的密文照常带上。只记在本进程（moka，闲置 24 小时忘掉，每会话每账号
+  最多 4096 段），没出过这种 400 的请求不解析请求体。
+- 只有推理项时：照旧去掉推理项，在同一候选上重发一次。
+- 带压缩项时：压缩项替代了压缩前的全部历史，去掉就丢上下文。所以先原样改投下一个候选（签发它的账号可能就在候选里），
+  `KeyFailure::Request` 不动 key 健康。已是最后一个候选时，才连压缩项一起去掉重发，日志 warn、诊断记 `dropped_compaction`。
+  此前这种会话会在新账号上一直 400，直到原账号恢复（5 小时窗口，周窗口用完要等好几天）。
+- WebSocket 入口不走这条重试（与此前相同）。
+
+**额度与账号状态**
+- 每个成功响应带回的 `x-codex-{primary,secondary}-*`（`used-percent` / `window-minutes` / `reset-at`，`reset-after-seconds` 兜底）
+  经 `response_relay` 捕获，`QuotaObserver::quota_from_headers` 解析，后台写进与轮询同一份观测（`quota:ck:{key}`）。
+  两次用量接口轮询之间不再是盲的。预判基线仍只由轮询记。
+- HTTP 429 正文里的 `error.resets_in_seconds` / `error.resets_at`（ChatGPT 订阅窗口用尽）读作冷却时长。此前只认头和流内 error 事件，
+  头没给时 OAuth 缺省冷却 5 秒，用尽的号几秒后又被选中。
+- 订阅号已是最后一个可试的候选时，短暂 429（恢复时间 ≤20 秒）在同一个号上等一等再试，一次请求累计最多等 60 秒，不冷却。
+  更长的照旧冷却。
+- `account_fault` 认 `detail.code`（ChatGPT 后端的 FastAPI 形状），新增账号级失效码 `deactivated_workspace` /
+  `workspace_deactivated` / `account_deactivated` / `account_suspended` / `organization_deactivated`。402 正文是这类时判
+  `Invalid`，不再当额度用尽、第二天又被选中。
+
+**没做**
+- 403 计次判死（sub2api 三振）：没有真实样本，403 在本网关按资源级处理，一刀切容易把好号打死。
+- 401 `token_invalidated`：强刷后上游仍 401 的话，刷新本身多半已 `invalid_grant` 并把 key 置为失效，现有路径已覆盖。
+- 给 Chat / Messages 客户端用订阅号（`capabilities.chat_via_responses`）的完善，等用户定。
+
+**验收**：
+- providers 单测：`gpt_6_3_persistent_mode_reaches_the_upstream`、`foreign_encrypted_items_are_recognised_and_dropped_selectively`、
+  `response_headers_refresh_the_quota_windows`、`relayed_headers_are_captured_only_inside_the_attempt_scope`（含额度头）、
+  `chatgpt_usage_limit_reset_lives_in_the_body`、`deactivated_chatgpt_workspace_needs_a_human`、`codex_cli_identity_headers_are_forwarded`。
+- engine 单测：`a_deactivated_workspace_402_is_not_a_spent_quota`。pricing 单测：`fast_and_priority_are_the_same_tier`。
+  gateway 单测：`foreign_content::remembers_per_account_and_session`。
+- gateway 集成：`gateway_reasoning_param::gpt_6_3_persistent_mode_is_not_refused_locally`。
+- `gateway_oauth_channels`：
+  - `codex_foreign_encrypted_reasoning_is_dropped_and_remembered`（第二轮只发一次、本账号的推理项留着、最后一个候选时去压缩项）；
+  - `codex_foreign_compaction_tries_another_account_before_dropping_it`；
+  - `codex_response_headers_refresh_the_quota_observation`；
+  - `codex_short_rate_limit_on_the_last_account_waits_and_retries`；
+  - `codex_forwards_cli_0160_identity_headers_without_inventing_beta`（加 0.177 两个头）。
 
 ## 12. 容量阶梯与故障模式（架构 Review 结论）
 

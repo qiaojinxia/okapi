@@ -153,6 +153,61 @@ impl QuotaObserver for CodexAccount {
         (!snapshot.windows.is_empty() || allowed == Some(false)).then_some(snapshot)
     }
 
+    /// `x-codex-{primary,secondary}-used-percent` / `-window-minutes` / `-reset-at`（Unix 秒；
+    /// 旧的 `-reset-after-seconds` 兜底）。窗口名与用量接口的 `primary_window` / `secondary_window`
+    /// 对齐，阈值窗口的选法（[`Self::scope_quota`]）两边一样。
+    fn quota_from_headers(
+        &self,
+        headers: &[(String, String)],
+        now: i64,
+    ) -> Option<quota::Snapshot> {
+        let text = |name: &str| {
+            headers
+                .iter()
+                .find(|(key, _)| key.eq_ignore_ascii_case(name))
+                .map(|(_, value)| value.trim())
+                .filter(|value| !value.is_empty())
+        };
+        let number = |name: &str| text(name).and_then(|value| value.parse::<f64>().ok());
+        let windows = ["primary", "secondary"]
+            .into_iter()
+            .filter_map(|window| {
+                let used = number(&format!("x-codex-{window}-used-percent"))?;
+                Some(quota::Window {
+                    name: format!("{window}_window"),
+                    used_percent: quota::percentage(&Value::from(used))?,
+                    // 分钟数是整数；按秒存，与用量接口的 `limit_window_seconds` 同口径
+                    window_secs: text(&format!("x-codex-{window}-window-minutes"))
+                        .and_then(|value| value.parse::<i64>().ok())
+                        .filter(|minutes| *minutes > 0)
+                        .map(|minutes| minutes.saturating_mul(60)),
+                    resets_at: text(&format!("x-codex-{window}-reset-at"))
+                        .and_then(|value| value.parse::<i64>().ok())
+                        .filter(|at| *at > 0)
+                        .or_else(|| {
+                            text(&format!("x-codex-{window}-reset-after-seconds"))
+                                .and_then(|value| value.parse::<i64>().ok())
+                                .filter(|secs| *secs >= 0)
+                                .map(|secs| now.saturating_add(secs))
+                        }),
+                })
+            })
+            .collect::<Vec<_>>();
+        if windows.is_empty() {
+            return None;
+        }
+        let mut snapshot = quota::Snapshot {
+            observed_at: now,
+            allowed: None,
+            windows,
+            scoped: Vec::new(),
+            threshold_window: None,
+            plan: None,
+        };
+        self.scope_quota(&mut snapshot);
+        Some(snapshot)
+    }
+
     fn quota<'a>(
         &'a self,
         context: QuotaContext<'a>,
@@ -196,6 +251,45 @@ mod tests {
             .parse_quota(&json!({"rate_limit":{"primary_window":window}}), 0)
             .unwrap();
         assert_eq!(without.plan, None, "没给档位时交给 plan 钩子看 token");
+    }
+
+    #[test]
+    fn response_headers_refresh_the_quota_windows() {
+        let headers: Vec<(String, String)> = [
+            ("X-Codex-Primary-Used-Percent", "37.5"),
+            ("x-codex-primary-window-minutes", "300"),
+            ("x-codex-primary-reset-at", "19000"),
+            ("x-codex-secondary-used-percent", "100"),
+            ("x-codex-secondary-window-minutes", "10080"),
+            ("x-codex-secondary-reset-after-seconds", "600"),
+            ("x-codex-turn-state", "ignored"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        .collect();
+        let snapshot = CodexAccount.quota_from_headers(&headers, 1000).unwrap();
+        assert_eq!(snapshot.observed_at, 1000);
+        assert_eq!(snapshot.allowed, None);
+        let primary = &snapshot.windows[0];
+        assert_eq!(primary.name, "primary_window");
+        assert_eq!(primary.window_secs, Some(18_000));
+        assert_eq!(primary.resets_at, Some(19_000));
+        assert!(primary.used_percent >= 37 && primary.used_percent <= 38);
+        let secondary = &snapshot.windows[1];
+        assert_eq!(secondary.name, "secondary_window");
+        assert_eq!(secondary.used_percent, 100);
+        assert_eq!(secondary.window_secs, Some(604_800));
+        assert_eq!(secondary.resets_at, Some(1600), "reset-after-seconds 兜底");
+        assert_eq!(
+            snapshot.threshold_window.as_deref(),
+            Some("secondary_window"),
+            "阈值落在最长的窗口上，与用量接口同一选法"
+        );
+        assert!(
+            CodexAccount
+                .quota_from_headers(&[("x-codex-turn-state".into(), "t".into())], 0)
+                .is_none()
+        );
     }
 
     #[test]

@@ -262,6 +262,10 @@ pub fn is_client_header(name: &str) -> bool {
             | "x-codex-beta-features"
             | "x-codex-installation-id"
             | "x-codex-window-id"
+            // Codex CLI 0.177 起：让上游少回 `tools` / `usage.attribution` 与流里的
+            // `delta.sequence_number` / 推理项 added 事件的密文（抓包 2026-12-12）
+            | "x-codex-exclude"
+            | "x-codex-exclude-stream-fields"
     ) || name.starts_with("x-stainless-")
         || name.starts_with("x-codex-turn-")
 }

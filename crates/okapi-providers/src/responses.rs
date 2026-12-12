@@ -315,19 +315,98 @@ pub fn rejects_foreign_encrypted_content(status: u16, body: &[u8]) -> bool {
             .is_ok_and(|v| v["error"]["code"] == "invalid_encrypted_content")
 }
 
-/// 去掉 `input` 里的推理项（连同 id：`store=false` 时只留 id 新账号也找不到）。推理项只是
-/// 上一轮的思考过程，去掉后模型在新账号上重新推理，消息、工具调用与结果原样保留。
-/// 压缩项不动：它替代了压缩前的全部历史，去掉就丢上下文。没有可去的返回 None。
+/// 历史里带密文、绑签发账号的两类项。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EncryptedItem {
+    /// 上一轮的思考过程：去掉后模型在新账号上重新推理，消息、工具调用与结果原样保留。
+    Reasoning,
+    /// 压缩项（Codex 的 `compaction` / `compaction_summary`）：替代了压缩前的全部历史，
+    /// 去掉就丢了那段上下文，只在别无他法时去。
+    Compaction,
+}
+
+fn encrypted_kind(item: &Value) -> Option<EncryptedItem> {
+    match item.get("type")?.as_str()? {
+        "reasoning" => Some(EncryptedItem::Reasoning),
+        "compaction" | "compaction_summary" => Some(EncryptedItem::Compaction),
+        _ => None,
+    }
+}
+
+fn item_digest(item: &Value) -> Option<u64> {
+    item.get("encrypted_content")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(|encrypted| xxhash_rust::xxh64::xxh64(encrypted.as_bytes(), 0))
+}
+
+/// `input` 里推理项、压缩项密文的摘要（只用来认出「这段密文某个账号拒过」，不作安全用途）。
 #[must_use]
-pub fn without_reasoning_items(body: &[u8]) -> Option<Bytes> {
+pub fn encrypted_digests(body: &[u8]) -> Vec<u64> {
+    let Ok(value) = serde_json::from_slice::<Value>(body) else {
+        return Vec::new();
+    };
+    value
+        .get("input")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|item| encrypted_kind(item).is_some())
+        .filter_map(item_digest)
+        .collect()
+}
+
+/// 历史里有没有带密文的压缩项。
+#[must_use]
+pub fn has_encrypted_compaction(body: &[u8]) -> bool {
+    serde_json::from_slice::<Value>(body).is_ok_and(|value| {
+        value
+            .get("input")
+            .and_then(Value::as_array)
+            .is_some_and(|items| {
+                items.iter().any(|item| {
+                    encrypted_kind(item) == Some(EncryptedItem::Compaction)
+                        && item_digest(item).is_some()
+                })
+            })
+    })
+}
+
+/// 去掉的项数。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Dropped {
+    pub reasoning: usize,
+    pub compaction: usize,
+}
+
+/// 去掉 `input` 里 `drop(类别, 密文摘要)` 为真的推理项 / 压缩项（整项去掉，连同 id：`store=false`
+/// 时只留 id 新账号也找不到）。摘要为 None = 该项不带密文。一项都没去返回 None。
+pub fn without_encrypted_items(
+    body: &[u8],
+    mut drop: impl FnMut(EncryptedItem, Option<u64>) -> bool,
+) -> Option<(Bytes, Dropped)> {
     let mut value: Value = serde_json::from_slice(body).ok()?;
     let items = value.get_mut("input")?.as_array_mut()?;
-    let before = items.len();
-    items.retain(|item| item["type"] != "reasoning");
-    if items.len() == before {
+    let mut dropped = Dropped::default();
+    items.retain(|item| {
+        let Some(kind) = encrypted_kind(item) else {
+            return true;
+        };
+        if !drop(kind, item_digest(item)) {
+            return true;
+        }
+        match kind {
+            EncryptedItem::Reasoning => dropped.reasoning += 1,
+            EncryptedItem::Compaction => dropped.compaction += 1,
+        }
+        false
+    });
+    if dropped == Dropped::default() {
         return None;
     }
-    serde_json::to_vec(&value).ok().map(Bytes::from)
+    serde_json::to_vec(&value)
+        .ok()
+        .map(|bytes| (Bytes::from(bytes), dropped))
 }
 
 /// 向任意 URL 发一次 Responses 请求（鉴权 / 附加头由调用方给）：官方走 Bearer，Codex 订阅后端
@@ -402,7 +481,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn foreign_encrypted_content_is_recognised_and_only_reasoning_is_dropped() {
+    fn foreign_encrypted_items_are_recognised_and_dropped_selectively() {
         let rejection =
             br#"{"error":{"code":"invalid_encrypted_content","type":"invalid_request_error"}}"#;
         assert!(rejects_foreign_encrypted_content(400, rejection));
@@ -411,26 +490,50 @@ mod tests {
             400,
             br#"{"error":{"code":"invalid_value"}}"#
         ));
-        let body = serde_json::json!({"input": [
+        let body = serde_json::to_vec(&serde_json::json!({"input": [
             {"type": "compaction", "encrypted_content": "c"},
             {"type": "reasoning", "id": "rs_1", "encrypted_content": "r"},
+            {"type": "reasoning", "id": "rs_2", "summary": []},
             {"role": "user", "content": "hi"}
-        ], "include": ["reasoning.encrypted_content"]});
-        let stripped: Value = serde_json::from_slice(
-            &without_reasoning_items(&serde_json::to_vec(&body).unwrap()).unwrap(),
-        )
+        ], "include": ["reasoning.encrypted_content"]}))
         .unwrap();
+        assert!(has_encrypted_compaction(&body));
+        let digests = encrypted_digests(&body);
+        assert_eq!(digests.len(), 2, "只收带密文的推理项、压缩项");
+        // 只去推理项（不论带不带密文），压缩项留着
+        let (only_reasoning, dropped) =
+            without_encrypted_items(&body, |kind, _| kind == EncryptedItem::Reasoning).unwrap();
         assert_eq!(
-            stripped,
+            dropped,
+            Dropped {
+                reasoning: 2,
+                compaction: 0
+            }
+        );
+        assert_eq!(
+            serde_json::from_slice::<Value>(&only_reasoning).unwrap(),
             serde_json::json!({"input": [
                 {"type": "compaction", "encrypted_content": "c"},
                 {"role": "user", "content": "hi"}
             ], "include": ["reasoning.encrypted_content"]})
         );
-        assert!(without_reasoning_items(br#"{"input":"hi"}"#).is_none());
+        // 按摘要去：只去认得的那段密文
+        let compaction = xxhash_rust::xxh64::xxh64(b"c", 0);
+        let (by_digest, dropped) =
+            without_encrypted_items(&body, |_, digest| digest == Some(compaction)).unwrap();
+        assert_eq!(dropped.compaction, 1);
+        assert_eq!(dropped.reasoning, 0);
+        let left: Value = serde_json::from_slice(&by_digest).unwrap();
+        assert_eq!(left["input"].as_array().unwrap().len(), 3);
+        assert!(!has_encrypted_compaction(&by_digest));
+        assert!(without_encrypted_items(br#"{"input":"hi"}"#, |_, _| true).is_none());
         assert!(
-            without_reasoning_items(br#"{"input":[{"role":"user","content":"hi"}]}"#).is_none()
+            without_encrypted_items(br#"{"input":[{"role":"user","content":"hi"}]}"#, |_, _| {
+                true
+            })
+            .is_none()
         );
+        assert_eq!(encrypted_digests(br#"{"input":"hi"}"#), Vec::<u64>::new());
     }
 
     #[test]

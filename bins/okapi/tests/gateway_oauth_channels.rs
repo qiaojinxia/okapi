@@ -50,10 +50,15 @@ struct Mock {
     last_headers: Arc<std::sync::Mutex<Vec<(String, String)>>>,
     /// Anthropic 上游最近一次收到的请求体（断言 mimic 的 system / metadata 重写）。
     last_body: Arc<std::sync::Mutex<Option<Value>>>,
-    /// Codex 上游把收到的推理项都当成别的账号签发的（会话换了账号）：回 400 invalid_encrypted_content。
+    /// Codex 上游把密文里带 `another-account` 的推理项 / 压缩项当成别的账号签发的（会话换了账号）：
+    /// 回 400 invalid_encrypted_content。
     foreign_reasoning: Arc<std::sync::atomic::AtomicBool>,
+    /// 上面那种 400 还回几次（负数 = 一直回）：模拟只有部分账号验不过。
+    foreign_rejections: Arc<std::sync::atomic::AtomicI64>,
     /// Codex 上游先回 200 和开场事件，再在流里发这个错误对象（`error` 事件），不给任何产出。
     codex_stream_error: Arc<std::sync::Mutex<Option<Value>>>,
+    /// 上面那个流内错误只发一次（之后正常回复）。
+    codex_stream_error_once: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Mock {
@@ -79,6 +84,16 @@ impl Mock {
 
     fn remember_body(&self, body: &[u8]) {
         *self.last_body.lock().unwrap() = serde_json::from_slice(body).ok();
+    }
+
+    /// 这次要在流里发的错误；只发一次时取走。
+    fn take_stream_error(&self) -> Option<Value> {
+        let mut slot = self.codex_stream_error.lock().unwrap();
+        if self.codex_stream_error_once.load(Ordering::SeqCst) {
+            slot.take()
+        } else {
+            slot.clone()
+        }
     }
 
     fn last_body(&self) -> Option<Value> {
@@ -261,6 +276,26 @@ async fn mock_messages(
         .into_response()
 }
 
+/// 历史里有带 `another-account` 密文的推理项 / 压缩项，且这次还该拒（见 `foreign_rejections`）。
+fn rejects_as_foreign(st: &Mock, req: &Value) -> bool {
+    st.foreign_reasoning.load(Ordering::SeqCst)
+        && req["input"].as_array().is_some_and(|items| {
+            items.iter().any(|i| {
+                (i["type"] == "reasoning" || i["type"] == "compaction")
+                    && i["encrypted_content"]
+                        .as_str()
+                        .is_some_and(|c| c.contains("another-account"))
+            })
+        })
+        && {
+            let left = st.foreign_rejections.load(Ordering::SeqCst);
+            if left > 0 {
+                st.foreign_rejections.fetch_sub(1, Ordering::SeqCst);
+            }
+            left != 0
+        }
+}
+
 /// Codex 订阅上游：断言 chatgpt-account-id / accept / 请求体整形（store=false、stream=true、
 /// instructions 存在、system→developer、previous_response_id 保留），只回 SSE（该后端只有流式面）。
 async fn mock_codex_responses(
@@ -297,13 +332,7 @@ async fn mock_codex_responses(
     );
     let req: Value = serde_json::from_slice(&body).unwrap();
     st.remember_body(&body);
-    if st.foreign_reasoning.load(Ordering::SeqCst)
-        && req["input"].as_array().is_some_and(|items| {
-            items
-                .iter()
-                .any(|i| i["type"] == "reasoning" || i["type"] == "compaction")
-        })
-    {
+    if rejects_as_foreign(&st, &req) {
         // 上游原文（pydantic/pydantic-ai#4608 里的报错）
         return (
             axum::http::StatusCode::BAD_REQUEST,
@@ -326,7 +355,7 @@ async fn mock_codex_responses(
             .is_none_or(|items| items.iter().all(|i| i["role"] != "system")),
         "system 角色改 developer"
     );
-    if let Some(error) = st.codex_stream_error.lock().unwrap().clone() {
+    if let Some(error) = st.take_stream_error() {
         // ChatGPT 后端过载时的形状（2026-10-29 线上）：200 + 开场事件，随后流里一个 error 事件，没有产出
         let sse = format!(
             "event: response.created\ndata: {}\n\nevent: error\ndata: {}\n\n",
@@ -348,6 +377,10 @@ async fn mock_codex_responses(
             ("x-codex-turn-state", "ts-upstream".to_owned()),
             ("openai-model", served),
             ("x-reasoning-included", "true".to_owned()),
+            // 每个响应都带的额度窗口（5 小时窗口用了 42%）
+            ("x-codex-primary-used-percent", "42".to_owned()),
+            ("x-codex-primary-window-minutes", "300".to_owned()),
+            ("x-codex-primary-reset-at", "4102444800".to_owned()),
         ],
         sse,
     )
@@ -466,7 +499,9 @@ async fn setup() -> Env {
         last_headers: Arc::default(),
         last_body: Arc::default(),
         foreign_reasoning: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        foreign_rejections: Arc::new(std::sync::atomic::AtomicI64::new(-1)),
         codex_stream_error: Arc::default(),
+        codex_stream_error_once: Arc::new(std::sync::atomic::AtomicBool::new(false)),
     };
     let mock = spawn_mock(mock_state.clone()).await;
 
@@ -884,6 +919,12 @@ async fn codex_forwards_cli_0160_identity_headers_without_inventing_beta() {
         ("x-codex-parent-thread-id", "thread-0"),
         ("x-codex-window-id", "thread-1:0"),
         ("x-codex-turn-metadata", r#"{"turn_id":"turn-1"}"#),
+        // 0.177 起多出的两个
+        ("x-codex-exclude", "tools,usage.attribution"),
+        (
+            "x-codex-exclude-stream-fields",
+            "delta.sequence_number,reasoning.added.encrypted_content",
+        ),
     ];
     let mut request = reqwest::Client::new()
         .post(format!("http://{}/v1/responses", env.gateway))
@@ -1137,38 +1178,43 @@ async fn codex_404_does_not_replay_or_fallback_to_chat() {
 }
 
 /// 会话换了 Codex 账号：历史里上个账号签发的加密推理项新账号验不过（400 invalid_encrypted_content）。
-/// 网关去掉推理项在同一账号上重发一次，客户端拿到正常回复，其余历史原样保留。
+/// 网关去掉推理项在同一账号上重发一次，客户端拿到正常回复，其余历史原样保留；记下这个账号拒过的密文，
+/// 下一轮转发前就去掉，不再先吃一次 400，新账号自己签发的推理项照常带上。
 #[tokio::test]
-async fn codex_foreign_encrypted_reasoning_is_dropped_and_retried_once() {
+async fn codex_foreign_encrypted_reasoning_is_dropped_and_remembered() {
     let env = setup().await;
     login_channel(&env, "codex").await;
     env.mock_state
         .foreign_reasoning
         .store(true, Ordering::SeqCst);
+    let post = |input: Value| {
+        reqwest::Client::new()
+            .post(format!("http://{}/v1/responses", env.gateway))
+            .bearer_auth(&env.user_token)
+            .header("session_id", "sess-switch")
+            .json(&json!({"model": env.model, "stream": true, "store": false,
+                "include": ["reasoning.encrypted_content"], "input": input}))
+            .send()
+    };
+    let completed = |response: reqwest::Response| async move {
+        assert_eq!(response.status(), 200);
+        assert!(
+            response
+                .text()
+                .await
+                .unwrap()
+                .contains("response.completed")
+        );
+    };
+    let foreign = json!({"type": "reasoning", "id": "rs_1", "summary": [], "encrypted_content": "gAAAA-another-account"});
     let input = json!([
         {"role": "user", "content": "first"},
-        {"type": "reasoning", "id": "rs_1", "summary": [], "encrypted_content": "gAAAA-from-another-account"},
+        foreign,
         {"type": "function_call", "call_id": "call_1", "name": "shell", "arguments": "{}"},
         {"type": "function_call_output", "call_id": "call_1", "output": "ok"},
         {"role": "user", "content": "second"}
     ]);
-    let response = reqwest::Client::new()
-        .post(format!("http://{}/v1/responses", env.gateway))
-        .bearer_auth(&env.user_token)
-        .header("session_id", "sess-switch")
-        .json(&json!({"model": env.model, "stream": true, "store": false,
-            "include": ["reasoning.encrypted_content"], "input": input}))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(response.status(), 200, "{}", response.text().await.unwrap());
-    assert!(
-        response
-            .text()
-            .await
-            .unwrap()
-            .contains("response.completed")
-    );
+    completed(post(input.clone()).await.unwrap()).await;
     assert_eq!(
         env.mock_state.codex_calls.load(Ordering::SeqCst),
         2,
@@ -1185,26 +1231,116 @@ async fn codex_foreign_encrypted_reasoning_is_dropped_and_retried_once() {
     assert_eq!(sent["input"], Value::Array(kept), "只去掉推理项");
     assert_eq!(sent["include"], json!(["reasoning.encrypted_content"]));
 
-    // 压缩项去不掉（去了就丢了压缩前的上下文）：重发一次仍被拒，上游的 400 原样回给客户端
+    // 下一轮：历史里还留着那段密文，另有本账号刚签发的推理项
+    env.mock_state.codex_calls.store(0, Ordering::SeqCst);
+    let own = json!({"type": "reasoning", "id": "rs_2", "summary": [], "encrypted_content": "gAAAA-issued-here"});
+    let mut next = input.as_array().unwrap().clone();
+    next.extend([own.clone(), json!({"role": "user", "content": "third"})]);
+    completed(post(Value::Array(next.clone())).await.unwrap()).await;
+    assert_eq!(
+        env.mock_state.codex_calls.load(Ordering::SeqCst),
+        1,
+        "拒过的密文转发前就去掉，不再先吃一次 400"
+    );
+    let sent = env.mock_state.last_body().unwrap();
+    let expected: Vec<Value> = next.into_iter().filter(|item| *item != foreign).collect();
+    assert_eq!(
+        sent["input"],
+        Value::Array(expected),
+        "本账号签发的推理项留着"
+    );
+
+    // 只有这一个账号（最后一个候选）：压缩项也验不过时连它一起去掉重发，不让会话一直 400
     env.mock_state.codex_calls.store(0, Ordering::SeqCst);
     let response = reqwest::Client::new()
         .post(format!("http://{}/v1/responses", env.gateway))
         .bearer_auth(&env.user_token)
         .json(&json!({"model": env.model, "stream": true, "input": [
-            {"type": "compaction", "encrypted_content": "gAAAA-summary"},
-            {"type": "reasoning", "id": "rs_2", "summary": [], "encrypted_content": "x"},
-            {"role": "user", "content": "third"}]}))
+            {"type": "compaction", "encrypted_content": "gAAAA-another-account-summary"},
+            {"type": "reasoning", "id": "rs_3", "summary": [], "encrypted_content": "x"},
+            {"role": "user", "content": "fourth"}]}))
         .send()
         .await
         .unwrap();
-    assert_eq!(response.status(), 400);
-    let body: Value = response.json().await.unwrap();
-    assert_eq!(body["error"]["code"], "invalid_encrypted_content");
+    completed(response).await;
     assert_eq!(
         env.mock_state.codex_calls.load(Ordering::SeqCst),
         2,
         "最多重发一次"
     );
+    let sent = env.mock_state.last_body().unwrap();
+    assert_eq!(
+        sent["input"],
+        json!([{"role": "user", "content": "fourth"}]),
+        "压缩项与推理项都去掉"
+    );
+}
+
+/// 压缩项替代了压缩前的全部历史，去掉就丢上下文：验不过时先原样改投下一个账号（签发它的账号
+/// 可能就在候选里），那边收了就不去。
+#[tokio::test]
+async fn codex_foreign_compaction_tries_another_account_before_dropping_it() {
+    let env = setup().await;
+    login_channel(&env, "codex").await;
+    login_channel(&env, "codex").await;
+    env.mock_state
+        .foreign_reasoning
+        .store(true, Ordering::SeqCst);
+    env.mock_state.foreign_rejections.store(1, Ordering::SeqCst);
+    let input = json!([
+        {"type": "compaction", "encrypted_content": "gAAAA-another-account-summary"},
+        {"role": "user", "content": "go on"}
+    ]);
+    let response = reqwest::Client::new()
+        .post(format!("http://{}/v1/responses", env.gateway))
+        .bearer_auth(&env.user_token)
+        .header("session_id", "sess-compacted")
+        .json(&json!({"model": env.model, "stream": true, "input": input}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200, "{}", response.text().await.unwrap());
+    assert_eq!(env.mock_state.codex_calls.load(Ordering::SeqCst), 2);
+    assert_eq!(
+        env.mock_state.last_body().unwrap()["input"],
+        input,
+        "另一个账号收了压缩项：原样保留"
+    );
+}
+
+/// Codex 每个响应都带额度窗口头：成功请求顺手刷新这把 key 的额度观测，不必等下一次用量轮询。
+#[tokio::test]
+async fn codex_response_headers_refresh_the_quota_observation() {
+    let env = setup().await;
+    let (_, key) = login_channel(&env, "codex").await;
+    assert!(
+        gateway::account_control::quota::read(&env.state, key)
+            .await
+            .is_none()
+    );
+    let response = reqwest::Client::new()
+        .post(format!("http://{}/v1/responses", env.gateway))
+        .bearer_auth(&env.user_token)
+        .json(&json!({"model": env.model, "input": "hi", "stream": true}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    response.text().await.unwrap();
+    let mut snapshot = None;
+    for _ in 0..50 {
+        snapshot = gateway::account_control::quota::read(&env.state, key).await;
+        if snapshot.is_some() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    let snapshot = snapshot.expect("响应头刷新了额度观测");
+    let window = &snapshot.windows[0];
+    assert_eq!(window.name, "primary_window");
+    assert_eq!(window.used_percent, 42);
+    assert_eq!(window.window_secs, Some(18_000));
+    assert_eq!(window.resets_at, Some(4_102_444_800));
 }
 
 /// 请求一次 Codex 流并返回（状态码、请求 id、响应体）。
@@ -1327,6 +1463,28 @@ async fn codex_usage_limit_error_before_output_cools_the_key_until_the_reset() {
         (5300.0..=5400.0).contains(&remaining),
         "冷却到上游给的恢复时间：{remaining}"
     );
+}
+
+/// 只剩这一个订阅号可试时，短暂限流在同一个号上等一等再试：客户端拿到正常回复，key 不进冷却。
+#[tokio::test]
+async fn codex_short_rate_limit_on_the_last_account_waits_and_retries() {
+    let env = setup().await;
+    let (_, key) = login_channel(&env, "codex").await;
+    env.mock_state
+        .codex_stream_error_once
+        .store(true, Ordering::SeqCst);
+    *env.mock_state.codex_stream_error.lock().unwrap() = Some(json!({
+        "type": "rate_limit_exceeded", "message": "Rate limit reached, please slow down.",
+        "resets_in_seconds": 1}));
+    let started = std::time::Instant::now();
+    let (status, _, _) = codex_stream_request(&env).await;
+    assert_eq!(status, 200);
+    assert_eq!(env.mock_state.codex_calls.load(Ordering::SeqCst), 2);
+    assert!(
+        started.elapsed() >= std::time::Duration::from_secs(1),
+        "按上游给的时间等"
+    );
+    assert_eq!(key_status(&env, key).await, (1, false), "没进冷却");
 }
 
 /// 认不出类型的流内失败仍按空流处理（照旧换渠道、不计费），但上游说的话要进诊断，不再只有 empty_completion。

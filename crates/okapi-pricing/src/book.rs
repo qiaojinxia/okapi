@@ -373,9 +373,20 @@ impl PriceBook {
     }
 
     /// 档位倍率查询（未配置模型/档位名 → None，调用方按 1.0 处理）。
+    /// OpenAI 2026-07-30 把 Priority 改名 Fast，请求两个名字都收，GPT-6 起响应报 `fast`：
+    /// 两个名字是同一档，只配了其中一个也认（精确名优先）。
     #[must_use]
     pub fn tier_ratio(&self, model: &ModelCode, tier: &str) -> Option<RatioFp> {
-        self.tiers.get(model).and_then(|m| m.get(tier).copied())
+        let ratios = self.tiers.get(model)?;
+        let same_tier = match tier {
+            "fast" => Some("priority"),
+            "priority" => Some("fast"),
+            _ => None,
+        };
+        ratios
+            .get(tier)
+            .or_else(|| same_tier.and_then(|name| ratios.get(name)))
+            .copied()
     }
 
     pub(crate) fn resolve(
@@ -584,6 +595,45 @@ mod tests {
             Err(CompileError::DuplicateModel(_))
         ));
     }
+    #[test]
+    fn fast_and_priority_are_the_same_tier() {
+        let ratio = |scaled| RatioFp::from_scaled(scaled).unwrap();
+        let entry = |model: &str, tiers: &[(&str, i64)]| ModelEntry {
+            model: ModelCode::from(model),
+            pricing: PricingMode::PerCall {
+                price: Money::from_micros(1),
+            },
+            tier_ratios: tiers
+                .iter()
+                .map(|(name, scaled)| ((*name).to_owned(), ratio(*scaled)))
+                .collect(),
+        };
+        let book = compile(PriceBookSource {
+            epoch: 1,
+            models: vec![
+                entry("old", &[("priority", 2_000_000), ("flex", 500_000)]),
+                entry("new", &[("fast", 2_500_000)]),
+                entry("both", &[("fast", 3_000_000), ("priority", 2_000_000)]),
+            ],
+            groups: Vec::new(),
+            overrides: Vec::new(),
+            rules: Vec::new(),
+        })
+        .unwrap();
+        let tier = |model: &str, name: &str| {
+            book.tier_ratio(&ModelCode::from(model), name)
+                .map(RatioFp::as_scaled)
+        };
+        assert_eq!(tier("old", "fast"), Some(2_000_000));
+        assert_eq!(tier("old", "priority"), Some(2_000_000));
+        assert_eq!(tier("new", "priority"), Some(2_500_000));
+        assert_eq!(tier("both", "fast"), Some(3_000_000), "精确名优先");
+        assert_eq!(tier("both", "priority"), Some(2_000_000));
+        assert_eq!(tier("old", "flex"), Some(500_000));
+        assert_eq!(tier("new", "flex"), None);
+        assert_eq!(tier("old", "default"), None);
+    }
+
     #[test]
     fn variant_inherits_base_override_and_exact_override_wins() {
         let user = UserId::new(1);

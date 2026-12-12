@@ -27,6 +27,11 @@ pub struct ParameterProfile {
     pub budget_min: Option<u32>,
     pub budget_max: Option<u32>,
     pub preserve_reasoning: bool,
+    /// Wire values the upstream accepts that are not user-facing levels (GPT-6.3 Astra's
+    /// Persistent mode arrives as `disabled`): the gateway forwards them, the playground never
+    /// offers them.
+    #[serde(skip)]
+    wire_efforts: &'static [&'static str],
     #[serde(skip)]
     mode: Mode,
 }
@@ -54,6 +59,7 @@ impl Default for ParameterProfile {
             budget_min: None,
             budget_max: None,
             preserve_reasoning: false,
+            wire_efforts: &[],
             mode: Mode::Passthrough,
         }
     }
@@ -317,7 +323,17 @@ fn curated(dialect: Dialect, model: &str, api_base: Option<&str>) -> Option<Para
             // that `none` is rejected (and the migration guide says to move `minimal` to `low`):
             // the rest of their list follows the GPT-6 Astra / Sol line, so a level the table
             // over-admits is still judged by the upstream rather than refused here.
-            "gpt-6.3-astra" | "gpt-6.2-astra" | "gpt-6.2-sol" => effort(
+            // Codex CLI sends 6.3 Astra's Persistent mode as `reasoning.effort: "disabled"` plus the
+            // clock tool (captured from Codex 0.177.1, 2026-12-12); its Ultra mode goes out as `medium`.
+            "gpt-6.3-astra" => ParameterProfile {
+                wire_efforts: &["disabled"],
+                ..effort(
+                    Mode::OpenAi,
+                    &["low", "medium", "high", "xhigh", "max"],
+                    None,
+                )
+            },
+            "gpt-6.2-astra" | "gpt-6.2-sol" => effort(
                 Mode::OpenAi,
                 &["low", "medium", "high", "xhigh", "max"],
                 None,
@@ -569,7 +585,11 @@ pub fn plan_effort(
         return Ok(EffortPlan::Unchanged);
     };
     // 只有精确表里的契约替上游拒档位；按系列兜底的（`known: false`）照写，由上游裁决
-    if !keep_native && profile.known && !profile.efforts.contains(&level.as_str()) {
+    if !keep_native
+        && profile.known
+        && !profile.efforts.contains(&level.as_str())
+        && !profile.wire_efforts.contains(&level.as_str())
+    {
         return Err(UpstreamError::Status {
             status: 400,
             body: Bytes::from(
@@ -932,6 +952,50 @@ mod tests {
         apply_effort(p, dialect, &bytes, &bytes, directive, false)
             .expect("按档位的写法走 apply_effort")
             .map(|out| serde_json::from_slice(&out).unwrap())
+    }
+
+    /// Codex CLI 把 GPT-6.3 Astra 的 Persistent 模式写成 `reasoning.effort: "disabled"`（0.177.1 抓包）：
+    /// 网关照原样转给上游，演练场不把它当可选档位；别的型号写 `disabled` 仍在本地拒。
+    #[test]
+    fn gpt_6_3_persistent_mode_reaches_the_upstream() {
+        for model in ["gpt-6.3-astra", "gpt-6.3-astra-2026-12-11"] {
+            let p = profile(Dialect::OpenAi, model, None);
+            assert!(!p.efforts.contains(&"disabled"), "{model}");
+            assert_eq!(
+                p.validate(&json!({"reasoning_effort": "disabled"})),
+                Err("reasoning_effort"),
+                "{model}: 演练场不提供"
+            );
+            // Responses 直转（Codex 的形状）
+            let body = Bytes::from(
+                json!({"model": model, "reasoning": {"effort": "disabled", "summary": "auto"}})
+                    .to_string(),
+            );
+            let out: Value = serde_json::from_slice(
+                &apply_effort(&p, Dialect::OpenAi, &body, &body, None, true)
+                    .expect("按档位的写法走 apply_effort")
+                    .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(out["reasoning"]["effort"], "disabled", "{model}");
+            assert_eq!(out["reasoning"]["summary"], "auto", "{model}");
+            let out = translate(
+                &p,
+                Dialect::OpenAi,
+                &json!({"model": model, "reasoning_effort": "disabled"}),
+            )
+            .unwrap();
+            assert_eq!(out["reasoning_effort"], "disabled", "{model}");
+        }
+        let p = profile(Dialect::OpenAi, "gpt-6.2-astra", None);
+        assert!(matches!(
+            translate(
+                &p,
+                Dialect::OpenAi,
+                &json!({"model": "gpt-6.2-astra", "reasoning_effort": "disabled"}),
+            ),
+            Err(UpstreamError::Status { status: 400, .. })
+        ));
     }
 
     /// 表外型号按系列只借写法：档位写进该系列的字段、上限改名；`known` 仍是 false，

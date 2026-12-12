@@ -159,6 +159,53 @@ where
         .collect()
 }
 
+/// 推理响应头带回的额度（见 `QuotaObserver::quota_from_headers`）：成功请求顺手刷新观测，
+/// 两次用量接口轮询之间不再是盲的——账号刚用满的那一刻，下一个请求就不再选它。
+/// 与轮询写同一份观测；预判基线仍只由轮询记（响应头每个请求都来，基线会被不停地挪）。
+pub async fn observe_headers(
+    state: &AppState,
+    candidate: &okapi_store::ChannelCandidate,
+    headers: &[(String, String)],
+) {
+    if headers.is_empty() {
+        return;
+    }
+    let Some(observer) = okapi_providers::registry::lookup(&candidate.provider)
+        .and_then(|adapter| adapter.account.quota)
+    else {
+        return;
+    };
+    let Some(snapshot) = observer.quota_from_headers(headers, chrono::Utc::now().timestamp())
+    else {
+        return;
+    };
+    let Ok(credential) = stored_credential(&candidate.provider, &candidate.credential) else {
+        return;
+    };
+    let observation = Observation {
+        identity: identity(&candidate.provider, &credential),
+        snapshot,
+        burn_micro: super::forecast::current_burn(state, candidate.channel_key_id).await,
+    };
+    let Ok(payload) = serde_json::to_string(&observation) else {
+        return;
+    };
+    let result: Result<(), _> = state
+        .sched
+        .client()
+        .set(
+            format!("quota:ck:{}", candidate.channel_key_id),
+            payload,
+            Some(Expiration::EX(OBSERVATION_MAX_AGE_SECS)),
+            None,
+            false,
+        )
+        .await;
+    if let Err(error) = result {
+        tracing::debug!(key = candidate.channel_key_id, %error, "quota header observation not persisted");
+    }
+}
+
 pub async fn read(state: &AppState, key: i64) -> Option<okapi_providers::account::quota::Snapshot> {
     let mut observation = observation(state, key).await?;
     // A reauthorization to another account must never inherit the old quota state.
