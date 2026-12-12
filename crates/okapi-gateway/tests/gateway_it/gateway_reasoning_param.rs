@@ -368,3 +368,46 @@ async fn native_messages_effort_reaches_the_upstream_unchanged() {
         assert_eq!(up["thinking"]["display"], "updates", "thinking 对象原样");
     }
 }
+
+/// 参数表原先漏了已发布的 Claude Haiku 5.5：OpenAI 方言客户端带 `reasoning_effort` 打过来，落进
+/// 老的预算翻译，上游收到 5.x 不再接受的 `thinking.budget_tokens`。现在写成 `output_config.effort`
+/// + 自适应思考；表外的同系列新型号（这里用 claude-sonnet-5-9）按系列兜底，同样如此。
+#[tokio::test]
+async fn openai_effort_reaches_a_claude_5_upstream_as_a_level() {
+    for (i, model) in ["claude-haiku-5-5", "claude-sonnet-5-9"]
+        .into_iter()
+        .enumerate()
+    {
+        let bed = setup_as("anthropic", Some(model)).await;
+        assert_eq!(
+            chat(
+                &bed,
+                &bed.base,
+                &format!("c5-{i}"),
+                json!({"reasoning_effort": "high"})
+            )
+            .await,
+            200,
+            "{model}"
+        );
+        let up = bed.upstream();
+        assert_eq!(up["output_config"]["effort"], "high", "{model}: {up}");
+        assert_eq!(up["thinking"], json!({"type": "adaptive"}), "{model}: {up}");
+        assert!(up.get("reasoning_effort").is_none(), "{model}: {up}");
+    }
+}
+
+/// 表外的 GPT 新型号（gpt-6.4-astra）按系列兜底：Chat 上游只认 `max_completion_tokens`，
+/// 客户端写的 `max_tokens` 改名过去；表里没有它，档位照写、不在本地拒。
+#[tokio::test]
+async fn an_unlisted_gpt_gets_the_reasoning_cap_name() {
+    let bed = setup_as("openai", Some("gpt-6.4-astra")).await;
+    assert_eq!(
+        chat(&bed, &bed.base, "g64", json!({"reasoning_effort": "none"})).await,
+        200
+    );
+    let up = bed.upstream();
+    assert_eq!(up["max_completion_tokens"], 64, "{up}");
+    assert!(up.get("max_tokens").is_none(), "{up}");
+    assert_eq!(up["reasoning_effort"], "none", "{up}");
+}

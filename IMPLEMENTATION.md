@@ -4056,6 +4056,35 @@ gateway `a_model_no_channel_serves_is_not_found_but_a_disabled_one_is_unavailabl
 B 不在 key 白名单 → 404）、`console_visibility::group_visibility_matrix_and_group_pricing`（别的池里的渠道、孤儿渠道对这个分组都等于没配 → 404）、
 `route_error_envelope`（HTTP/1 CONNECT 是 authority-form、没有路径，现在落到兜底拿 `not_found` 外壳，不带 param，不再是空体 404）。
 
+### 11.83 参数表补新型号；表外型号按系列借写法（2026-12-11）
+
+`okapi_providers::model_parameters` 只认精确型号，漏了已经发布的 `claude-haiku-5-5`。OpenAI 方言客户端带 `reasoning_effort`
+打到它，会落进老的预算翻译，上游收到 `thinking.budget_tokens`；Anthropic 型号总览写明这个字段「not accepted on later models」，
+所以这类请求会被上游 400。表外的新型号都有同样的问题。
+
+- **按各家型号页补表**（每页原话记在 `docs/model-parameters.md`）：
+  - `claude-haiku-5-5`：五档，缺省 medium。
+  - `gpt-6.1-terra`：none…max，缺省 medium，只在显式 none 时收采样。
+  - `gpt-6.2-astra` / `gpt-6.2-sol` / `gpt-6.3-astra`：low…max，不收采样。页面没写缺省，`default_effort` 留空。6.2 的页面只写了拒 none，
+    其余几档按 GPT-6 Astra / Sol 一线登记；多放进去的档位由上游裁决。
+  - Gemini 4：carbon / argon 是 low、medium、high，缺省 medium；neon / hydrogen 多一个 xhigh，缺省 high。
+- **OpenAI 的日期快照**（`<别名>-YYYY-MM-DD`，日历日期合法才算）沿用别名的契约。Claude 的日期快照仍逐个登记。
+- **表外型号按系列兜底**（`family`），只借系列在官方文档里统一写明的请求形状，`known` 仍是 false：
+  - `plan_effort` 只对 `known` 的契约在本地拒档位，兜底的照写、由上游裁决。
+  - 演练场仍提示「没有预置规则」；`efforts` 只是该系列都认的几档，用来列选项。
+  - 三个系列：
+    - GPT 5 代起各代与 o 系列：Chat 的 `max_tokens` 改名 `max_completion_tokens`，采样不在本地判。
+    - Claude 5 代起各产品线：自适应思考 + `output_config.effort`，不再退回 `budget_tokens`；4.x 各型号写法不一，不兜。
+    - Gemini 4：`thinkingLevel`。已知型号带发布后缀的用该型号的档位，新型号用三档、缺省不猜；Live / TTS / image / audio / embedding 不兜。
+  - 其余自定义别名照旧透传。
+- 顺带改对的地方：渠道验真的签名探测（`resolve_anthropic_thinking_mode`）以前对表外的 Claude 5.x 按名字猜成 `enabled`，现在取到 `adaptive`。
+
+**验收**：providers 单测 `models_added_from_the_2026_12_11_pages`、`openai_dated_snapshots_share_their_alias_contract`、
+`unlisted_family_members_borrow_the_shape_but_not_the_verdict`（Claude，含精确表型号照旧在本地拒表外档位的对照）、`unlisted_reasoning_gpts_get_the_completion_cap_name`、`unlisted_gemini_4_models_use_thinking_level`（各带不该兜的反例）；
+gateway 集成 `gateway_reasoning_param` 两条：
+- `openai_effort_reaches_a_claude_5_upstream_as_a_level`：Haiku 5.5 与表外的 `claude-sonnet-5-9`，上游收到 `output_config.effort` + 自适应思考；
+- `an_unlisted_gpt_gets_the_reasoning_cap_name`：`gpt-6.4-astra` 的 `max_tokens` 改名、`none` 照写。
+
 ## 12. 容量阶梯与故障模式（架构 Review 结论）
 
 ### 12.1 容量三档位（前两档只改部署不改代码）

@@ -1,7 +1,11 @@
 //! Curated request contracts, not administrator capability declarations.
 //! Checked 2026-10-01 against the providers' docs (see docs/model-parameters.md).
 //! Claude Fable / Mythos 5.2 were added 2026-11-09 from platform.claude.com/docs/en/models/fable-5-2/whats-new-fable-5-2.
-//! Match exact upstream IDs; unknown/custom aliases remain passthrough.
+//! Claude Haiku 5.5, GPT-6.1 Terra / 6.2 Astra / 6.2 Sol / 6.3 Astra and Gemini 4 were added 2026-12-11
+//! from each provider's model pages (docs/model-parameters.md lists what each page states).
+//! The table matches exact upstream IDs (plus OpenAI's dated `-YYYY-MM-DD` snapshots). An ID outside it
+//! that belongs to a family whose request shape is documented family-wide borrows only that shape
+//! (see [`family`]) and stays `known: false`; any other custom alias remains passthrough.
 
 use crate::registry::Dialect;
 use crate::{ReasoningDirective, UpstreamError};
@@ -151,87 +155,227 @@ fn claude_alias(model: &str) -> &str {
     }
 }
 
-fn effort(mode: Mode, levels: &[&'static str], default: &'static str) -> ParameterProfile {
+/// `default` is `None` when the provider's page does not state one: the playground then shows
+/// "follow model" without naming a level.
+fn effort(mode: Mode, levels: &[&'static str], default: Option<&'static str>) -> ParameterProfile {
     ParameterProfile {
         known: true,
         efforts: levels.to_vec(),
-        default_effort: Some(default),
+        default_effort: default,
         mode,
         ..ParameterProfile::default()
     }
 }
 
+const CLAUDE_EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+
 #[must_use]
+pub fn profile(dialect: Dialect, model: &str, api_base: Option<&str>) -> ParameterProfile {
+    if let Some(p) = curated(dialect, model, api_base) {
+        return p;
+    }
+    // OpenAI pins a dated snapshot as `<alias>-YYYY-MM-DD`; it shares the alias's contract.
+    if dialect == Dialect::OpenAi
+        && let Some(alias) = openai_snapshot_alias(model)
+        && let Some(p) = curated(dialect, alias, api_base)
+    {
+        return p;
+    }
+    family(dialect, model).unwrap_or_default()
+}
+
+/// `gpt-6.1-terra-2026-12-01` → `gpt-6.1-terra`. Only a well-formed calendar date counts.
+fn openai_snapshot_alias(model: &str) -> Option<&str> {
+    let (alias, date) = model.split_at_checked(model.len().checked_sub(11)?)?;
+    let date = date.strip_prefix('-')?;
+    let mut parts = date.split('-');
+    let (y, m, d) = (parts.next()?, parts.next()?, parts.next()?);
+    let ok = [(y, 4), (m, 2), (d, 2)]
+        .iter()
+        .all(|(part, len)| part.len() == *len && part.bytes().all(|b| b.is_ascii_digit()));
+    (ok && chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").is_ok() && !alias.is_empty())
+        .then_some(alias)
+}
+
+/// A non-empty run of ASCII digits (rejects `+5`, which `str::parse` would take).
+fn number(s: &str) -> Option<u32> {
+    if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    s.parse().ok()
+}
+
+/// IDs outside the curated table, by family. Only the family's documented request *shape* is
+/// borrowed: where the effort goes and what the output cap is called. The result stays
+/// `known: false`, so [`plan_effort`] does not reject a level on the upstream's behalf and the
+/// playground still says the rules are not preset; `efforts` are the levels every documented
+/// member of the family accepts, offered as choices only.
+///
+/// - OpenAI `gpt-<N>` with N ≥ 5 and the `o<digit>` series: reasoning models, whose Chat
+///   Completions cap is `max_completion_tokens`. Sampling is left to the upstream.
+/// - Claude 5 and later on every line: adaptive thinking plus `output_config.effort`;
+///   `thinking.budget_tokens` is "not accepted on later models" (Anthropic models overview).
+///   4.x members differ from each other, so they stay passthrough.
+/// - Gemini 4: `thinkingLevel` is required and thinking cannot be turned off. A known variant
+///   with a release suffix (`gemini-4-carbon-preview`) takes that variant's levels; Live, TTS,
+///   image, audio and embedding models are not chat models here and stay passthrough.
+fn family(dialect: Dialect, model: &str) -> Option<ParameterProfile> {
+    match dialect {
+        Dialect::OpenAi if openai_reasoning_family(model) => Some(ParameterProfile {
+            efforts: vec!["low", "medium", "high"],
+            mode: Mode::OpenAi,
+            ..ParameterProfile::default()
+        }),
+        Dialect::Anthropic if claude_adaptive_family(model) => Some(ParameterProfile {
+            temperature_max: None,
+            top_p: false,
+            efforts: CLAUDE_EFFORTS.to_vec(),
+            mode: Mode::ClaudeEffort,
+            ..ParameterProfile::default()
+        }),
+        Dialect::Gemini => {
+            let rest = model.strip_prefix("gemini-4-")?;
+            if rest
+                .split('-')
+                .any(|s| matches!(s, "live" | "tts" | "image" | "audio" | "embedding"))
+            {
+                return None;
+            }
+            let variant = rest.split('-').next()?;
+            let (levels, default) = gemini_4_levels(variant).unwrap_or((&GEMINI_4_FLOOR[..], None));
+            Some(ParameterProfile {
+                efforts: levels.to_vec(),
+                default_effort: default,
+                mode: Mode::GeminiLevel,
+                ..ParameterProfile::default()
+            })
+        }
+        _ => None,
+    }
+}
+
+fn openai_reasoning_family(model: &str) -> bool {
+    if let Some(rest) = model.strip_prefix("gpt-") {
+        let end = rest.find(['.', '-']).unwrap_or(rest.len());
+        return number(&rest[..end]).is_some_and(|major| major >= 5);
+    }
+    let mut chars = model.chars();
+    chars.next() == Some('o')
+        && chars.next().is_some_and(|c| c.is_ascii_digit())
+        && matches!(chars.next(), None | Some('-'))
+}
+
+/// `claude-<line>-<major>` or `claude-<line>-<major>-<minor>`, major ≥ 5. Anything with another
+/// tail (a date, `-thinking`, a custom alias) is not guessed.
+fn claude_adaptive_family(model: &str) -> bool {
+    let Some(rest) = model.strip_prefix("claude-") else {
+        return false;
+    };
+    let mut parts = rest.split('-');
+    let line = parts.next();
+    let major = parts.next().and_then(number);
+    let minor_ok = parts.next().is_none_or(|minor| number(minor).is_some());
+    matches!(line, Some("opus" | "sonnet" | "haiku" | "fable" | "mythos"))
+        && major.is_some_and(|m| m >= 5)
+        && minor_ok
+        && parts.next().is_none()
+}
+
+/// Levels every documented Gemini 4 variant accepts (`minimal` is rejected on all of them).
+const GEMINI_4_FLOOR: [&str; 3] = ["low", "medium", "high"];
+const GEMINI_4_XHIGH: [&str; 4] = ["low", "medium", "high", "xhigh"];
+
+/// Gemini 4 variants from the thinking page's table (checked 2026-12-11).
+fn gemini_4_levels(variant: &str) -> Option<(&'static [&'static str], Option<&'static str>)> {
+    match variant {
+        // Argon is deprecated: from 2026-12-15 its requests route to Carbon, same contract.
+        "carbon" | "argon" => Some((&GEMINI_4_FLOOR, Some("medium"))),
+        "neon" | "hydrogen" => Some((&GEMINI_4_XHIGH, Some("high"))),
+        _ => None,
+    }
+}
+
 // Keep the exact-ID contract table together for review against provider docs.
 #[allow(clippy::too_many_lines)]
-pub fn profile(dialect: Dialect, model: &str, api_base: Option<&str>) -> ParameterProfile {
+fn curated(dialect: Dialect, model: &str, api_base: Option<&str>) -> Option<ParameterProfile> {
     // The Coding Plan's k3 alias is not a generic model called "k3".
     let kimi_k3 = model == "kimi-k3"
         || (model == "k3"
             && api_base
                 .is_some_and(|b| b.trim_end_matches('/') == "https://api.kimi.com/coding/v1"));
     if dialect == Dialect::OpenAi && kimi_k3 {
-        return ParameterProfile {
+        return Some(ParameterProfile {
             temperature_max: None,
             top_p: false,
             preserve_reasoning: true,
-            ..effort(Mode::Kimi, &["low", "high", "max"], "max")
-        };
+            ..effort(Mode::Kimi, &["low", "high", "max"], Some("max"))
+        });
     }
     if dialect == Dialect::OpenAi {
         let mut p = match model {
+            // The model pages state the 6.3 Astra list but no default. The 6.2 pages state only
+            // that `none` is rejected (and the migration guide says to move `minimal` to `low`):
+            // the rest of their list follows the GPT-6 Astra / Sol line, so a level the table
+            // over-admits is still judged by the upstream rather than refused here.
+            "gpt-6.3-astra" | "gpt-6.2-astra" | "gpt-6.2-sol" => effort(
+                Mode::OpenAi,
+                &["low", "medium", "high", "xhigh", "max"],
+                None,
+            ),
             "gpt-6-astra" | "gpt-6.1-sol" => effort(
                 Mode::OpenAi,
                 &["low", "medium", "high", "xhigh", "max"],
-                "medium",
+                Some("medium"),
             ),
-            "gpt-6-sol" | "gpt-6-luna" | "gpt-5.6-sol" | "gpt-5.6-terra" | "gpt-5.6-luna" => {
-                effort(
-                    Mode::OpenAi,
-                    &["none", "low", "medium", "high", "xhigh", "max"],
-                    "medium",
-                )
-            }
+            "gpt-6.1-terra" | "gpt-6-sol" | "gpt-6-luna" | "gpt-5.6-sol" | "gpt-5.6-terra"
+            | "gpt-5.6-luna" => effort(
+                Mode::OpenAi,
+                &["none", "low", "medium", "high", "xhigh", "max"],
+                Some("medium"),
+            ),
             "gpt-5.5" => effort(
                 Mode::OpenAi,
                 &["none", "low", "medium", "high", "xhigh"],
-                "medium",
+                Some("medium"),
             ),
             "gpt-5.2" | "gpt-5.4" => effort(
                 Mode::OpenAi,
                 &["none", "low", "medium", "high", "xhigh"],
-                "none",
+                Some("none"),
             ),
-            "gpt-5.1" => effort(Mode::OpenAi, &["none", "low", "medium", "high"], "none"),
+            "gpt-5.1" => effort(
+                Mode::OpenAi,
+                &["none", "low", "medium", "high"],
+                Some("none"),
+            ),
             "gpt-5" | "gpt-5-mini" | "gpt-5-nano" => effort(
                 Mode::OpenAi,
                 &["minimal", "low", "medium", "high"],
-                "medium",
+                Some("medium"),
             ),
             "o3" | "o3-mini" | "o4-mini" => {
-                effort(Mode::OpenAi, &["low", "medium", "high"], "medium")
+                effort(Mode::OpenAi, &["low", "medium", "high"], Some("medium"))
             }
-            _ => return ParameterProfile::default(),
+            _ => return None,
         };
         p.sampling_requires_none = true;
         if !p.efforts.contains(&"none") {
             p.temperature_max = None;
             p.top_p = false;
         }
-        return p;
+        return Some(p);
     }
     if dialect == Dialect::Anthropic {
         let model = claude_alias(model);
         let levels: &[&'static str] = match model {
             "claude-fable-5-2" | "claude-fable-5-1" | "claude-fable-5" | "claude-mythos-5-2"
             | "claude-mythos-5-1" | "claude-mythos-5" | "claude-opus-5-5" | "claude-opus-5"
-            | "claude-opus-4-8" | "claude-opus-4-7" | "claude-sonnet-5-5" | "claude-sonnet-5" => {
-                &["low", "medium", "high", "xhigh", "max"]
-            }
+            | "claude-opus-4-8" | "claude-opus-4-7" | "claude-sonnet-5-5" | "claude-sonnet-5"
+            | "claude-haiku-5-5" => &CLAUDE_EFFORTS,
             "claude-opus-4-6" | "claude-sonnet-4-6" => &["low", "medium", "high", "max"],
             "claude-opus-4-5" => &["low", "medium", "high"],
             "claude-sonnet-4-5" | "claude-sonnet-4" | "claude-opus-4" | "claude-haiku-4-5" => {
-                return ParameterProfile {
+                return Some(ParameterProfile {
                     known: true,
                     temperature_max: Some(1.0),
                     sampling_requires_no_budget: true,
@@ -239,26 +383,29 @@ pub fn profile(dialect: Dialect, model: &str, api_base: Option<&str>) -> Paramet
                     budget_max: Some(32000),
                     mode: Mode::Budget,
                     ..ParameterProfile::default()
-                };
+                });
             }
-            _ => return ParameterProfile::default(),
+            _ => return None,
         };
         // Adaptive thinking uses effort, not a fabricated fixed budget.
-        return ParameterProfile {
+        // "Most Claude models default to high effort"; Opus 5.5 and Haiku 5.5 default to medium.
+        let default = if matches!(model, "claude-opus-5-5" | "claude-haiku-5-5") {
+            "medium"
+        } else {
+            "high"
+        };
+        return Some(ParameterProfile {
             temperature_max: None,
             top_p: false,
-            ..effort(
-                Mode::ClaudeEffort,
-                levels,
-                if model == "claude-opus-5-5" {
-                    "medium"
-                } else {
-                    "high"
-                },
-            )
-        };
+            ..effort(Mode::ClaudeEffort, levels, Some(default))
+        });
     }
     if dialect == Dialect::Gemini {
+        if let Some(variant) = model.strip_prefix("gemini-4-")
+            && let Some((levels, default)) = gemini_4_levels(variant)
+        {
+            return Some(effort(Mode::GeminiLevel, levels, default));
+        }
         let (levels, default): (&[&'static str], _) = match model {
             "gemini-3.8-flash" | "gemini-3.5-flash" => (&["low", "medium", "high"], "medium"),
             "gemini-3.1-pro-preview" | "gemini-3-pro-preview" => {
@@ -270,7 +417,7 @@ pub fn profile(dialect: Dialect, model: &str, api_base: Option<&str>) -> Paramet
             "gemini-3-flash-preview" => (&["minimal", "low", "medium", "high"], "high"),
             "gemini-3.1-flash-image-preview" => (&["minimal", "high"], "high"),
             "gemini-2.5-pro" | "gemini-2.5-flash" | "gemini-2.5-flash-lite" => {
-                return ParameterProfile {
+                return Some(ParameterProfile {
                     known: true,
                     budget_min: Some(if model == "gemini-2.5-pro" {
                         128
@@ -286,13 +433,13 @@ pub fn profile(dialect: Dialect, model: &str, api_base: Option<&str>) -> Paramet
                     }),
                     mode: Mode::Budget,
                     ..ParameterProfile::default()
-                };
+                });
             }
-            _ => return ParameterProfile::default(),
+            _ => return None,
         };
-        return effort(Mode::GeminiLevel, levels, default);
+        return Some(effort(Mode::GeminiLevel, levels, Some(default)));
     }
-    ParameterProfile::default()
+    None
 }
 
 /// Model-aware effort translation before the legacy budget translator. Returns
@@ -421,7 +568,8 @@ pub fn plan_effort(
     let Some(level) = level else {
         return Ok(EffortPlan::Unchanged);
     };
-    if !keep_native && !profile.efforts.contains(&level.as_str()) {
+    // 只有精确表里的契约替上游拒档位；按系列兜底的（`known: false`）照写，由上游裁决
+    if !keep_native && profile.known && !profile.efforts.contains(&level.as_str()) {
         return Err(UpstreamError::Status {
             status: 400,
             body: Bytes::from(
@@ -642,7 +790,8 @@ mod tests {
 
     /// Fable 5.2 / Mythos 5.2 (released 2026-11-09, platform.claude.com/docs/en/models/fable-5-2/whats-new-fable-5-2):
     /// all five effort levels with `high` as the API default, adaptive thinking only, so no sampling parameters —
-    /// the same contract as Fable 5.1. A later minor version that is not in the table stays passthrough.
+    /// the same contract as Fable 5.1. A later minor version that is not in the table is not `known`: it only
+    /// borrows the family's shape (see `unlisted_family_members_borrow_the_shape_but_not_the_verdict`).
     #[test]
     fn fable_and_mythos_5_2_share_the_5_1_contract() {
         let fable_5_1 = profile(Dialect::Anthropic, "claude-fable-5-1", None);
@@ -673,6 +822,250 @@ mod tests {
             );
         }
         assert!(!profile(Dialect::Anthropic, "claude-fable-5-3", None).known);
+    }
+
+    /// 2026-12-11 按各家型号页补的（docs/model-parameters.md 记着每页原话）。
+    #[test]
+    fn models_added_from_the_2026_12_11_pages() {
+        // Haiku 5.5：五档、缺省 medium，自适应思考，不收采样
+        let haiku = profile(Dialect::Anthropic, "claude-haiku-5-5", None);
+        assert!(haiku.known);
+        assert_eq!(haiku.efforts, CLAUDE_EFFORTS);
+        assert_eq!(haiku.default_effort, Some("medium"));
+        assert_eq!(
+            haiku.validate(&json!({"temperature": 0.5})),
+            Err("temperature")
+        );
+
+        // GPT-6.1 Terra：带 none、缺省 medium；采样只在显式 none 时可用
+        let terra = profile(Dialect::OpenAi, "gpt-6.1-terra", None);
+        assert_eq!(
+            terra.efforts,
+            ["none", "low", "medium", "high", "xhigh", "max"]
+        );
+        assert_eq!(terra.default_effort, Some("medium"));
+        assert_eq!(
+            terra.validate(&json!({"temperature": 0.5})),
+            Err("temperature")
+        );
+        assert!(
+            terra
+                .validate(&json!({"reasoning_effort": "none", "temperature": 0.5}))
+                .is_ok()
+        );
+
+        // GPT-6.2 Astra / Sol 拒 none（迁移指南：none、minimal 改用 low），不收采样；页面没写缺省
+        for model in ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.3-astra"] {
+            let p = profile(Dialect::OpenAi, model, None);
+            assert!(p.known, "{model}");
+            assert_eq!(
+                p.efforts,
+                ["low", "medium", "high", "xhigh", "max"],
+                "{model}"
+            );
+            assert_eq!(p.default_effort, None, "{model}");
+            for refused in ["none", "minimal"] {
+                assert_eq!(
+                    p.validate(&json!({"reasoning_effort": refused})),
+                    Err("reasoning_effort"),
+                    "{model}"
+                );
+            }
+            assert_eq!(
+                p.validate(&json!({"reasoning_effort": "low", "top_p": 1})),
+                Err("top_p"),
+                "{model}"
+            );
+        }
+
+        // Gemini 4：思考页的表；minimal 在所有 Gemini 4 上被拒
+        for (model, levels, default) in [
+            ("gemini-4-carbon", &GEMINI_4_FLOOR[..], "medium"),
+            ("gemini-4-argon", &GEMINI_4_FLOOR[..], "medium"),
+            ("gemini-4-neon", &GEMINI_4_XHIGH[..], "high"),
+            ("gemini-4-hydrogen", &GEMINI_4_XHIGH[..], "high"),
+        ] {
+            let p = profile(Dialect::Gemini, model, None);
+            assert!(p.known, "{model}");
+            assert_eq!(p.efforts, levels, "{model}");
+            assert_eq!(p.default_effort, Some(default), "{model}");
+            assert_eq!(
+                p.validate(&json!({"reasoning_effort": "minimal"})),
+                Err("reasoning_effort"),
+                "{model}"
+            );
+        }
+    }
+
+    /// OpenAI 的日期快照与不带日期的别名同一契约；日期不合法、别名不在表里的不算。
+    #[test]
+    fn openai_dated_snapshots_share_their_alias_contract() {
+        for (dated, alias) in [
+            ("gpt-6.1-terra-2026-12-01", "gpt-6.1-terra"),
+            ("gpt-5-2025-08-07", "gpt-5"),
+            ("o3-2025-04-16", "o3"),
+        ] {
+            let p = profile(Dialect::OpenAi, dated, None);
+            assert!(p.known, "{dated}");
+            assert_eq!(p, profile(Dialect::OpenAi, alias, None), "{dated}");
+        }
+        for odd in [
+            "gpt-6.1-terra-2026-13-01",
+            "gpt-6.1-terra-20261201",
+            "gpt-6.1-terra-2026-2-01",
+            "my-model-2026-12-01",
+        ] {
+            assert!(!profile(Dialect::OpenAi, odd, None).known, "{odd}");
+        }
+        // 快照规则只在 OpenAI 方言：Claude 的日期快照仍逐个登记（见 claude_alias）
+        assert!(!profile(Dialect::Anthropic, "claude-opus-4-6-2026-12-01", None).known);
+    }
+
+    /// 同方言之外再走一遍 `apply_effort`，`source` 即请求体。
+    fn translate(
+        p: &ParameterProfile,
+        dialect: Dialect,
+        source: &Value,
+    ) -> Result<Value, UpstreamError> {
+        let bytes = Bytes::from(source.to_string());
+        let directive = crate::reasoning::parse_request_value(source).merge(None);
+        apply_effort(p, dialect, &bytes, &bytes, directive, false)
+            .expect("按档位的写法走 apply_effort")
+            .map(|out| serde_json::from_slice(&out).unwrap())
+    }
+
+    /// 表外型号按系列只借写法：档位写进该系列的字段、上限改名；`known` 仍是 false，
+    /// 档位与采样不在本地替上游拒。不属于任何系列的照旧透传。
+    /// Claude 5 起：自适应思考 + output_config.effort，不再退回 5.x 不收的 budget_tokens。
+    #[test]
+    fn unlisted_family_members_borrow_the_shape_but_not_the_verdict() {
+        for model in ["claude-sonnet-5-9", "claude-opus-6", "claude-haiku-6-1"] {
+            let p = profile(Dialect::Anthropic, model, None);
+            assert!(!p.known, "{model}");
+            assert_eq!(p.efforts, CLAUDE_EFFORTS, "{model}");
+            assert_eq!(p.default_effort, None, "{model}");
+            for level in ["xhigh", "minimal"] {
+                let out = translate(
+                    &p,
+                    Dialect::Anthropic,
+                    &json!({"model": model, "max_tokens": 4096,
+                            "reasoning_effort": level, "messages": []}),
+                )
+                .unwrap();
+                assert_eq!(out["output_config"]["effort"], level, "{model}");
+                assert_eq!(out["thinking"], json!({"type": "adaptive"}), "{model}");
+                assert!(out.get("reasoning_effort").is_none(), "{model}");
+            }
+        }
+        // 对照：精确表里的型号照旧在本地拒表外档位
+        assert!(matches!(
+            translate(
+                &profile(Dialect::Anthropic, "claude-sonnet-5-5", None),
+                Dialect::Anthropic,
+                &json!({"model": "claude-sonnet-5-5", "max_tokens": 4096,
+                        "reasoning_effort": "minimal", "messages": []}),
+            ),
+            Err(UpstreamError::Status { status: 400, .. })
+        ));
+        for model in [
+            "claude-opus-4-9",
+            "claude-sonnet-5-5-20270101",
+            "claude-sonnet-5-5-thinking",
+            "claude-sonnet-+5",
+            "claude-3-7-sonnet",
+            "claude-poet-5",
+            "my-claude-sonnet-5",
+        ] {
+            assert_eq!(
+                profile(Dialect::Anthropic, model, None),
+                ParameterProfile::default(),
+                "{model}"
+            );
+        }
+    }
+
+    /// OpenAI gpt-5 起各代与 o 系列：Chat 的 max_tokens 改名 max_completion_tokens，档位照写。
+    #[test]
+    fn unlisted_reasoning_gpts_get_the_completion_cap_name() {
+        for model in [
+            "gpt-6.4-astra",
+            "gpt-7",
+            "gpt-5.1-codex-max",
+            "o3-pro",
+            "o5",
+        ] {
+            let p = profile(Dialect::OpenAi, model, None);
+            assert!(!p.known, "{model}");
+            assert!(
+                p.validate(&json!({"temperature": 0.5, "top_p": 1})).is_ok(),
+                "{model}: 采样不替上游判"
+            );
+            let body = Bytes::from(json!({"model": model, "max_tokens": 256}).to_string());
+            let v: Value =
+                serde_json::from_slice(&completion_cap(&p, Dialect::OpenAi, body, false).unwrap())
+                    .unwrap();
+            assert_eq!(v["max_completion_tokens"], 256, "{model}");
+            assert!(v.get("max_tokens").is_none(), "{model}");
+            let out = translate(
+                &p,
+                Dialect::OpenAi,
+                &json!({"model": model, "reasoning_effort": "none"}),
+            )
+            .unwrap();
+            assert_eq!(out["reasoning_effort"], "none", "{model}");
+        }
+        for model in [
+            "gpt-4.1",
+            "gpt-4o",
+            "gpt-oss-120b",
+            "gpt-55x",
+            "o",
+            "omni-x",
+        ] {
+            assert_eq!(
+                profile(Dialect::OpenAi, model, None),
+                ParameterProfile::default(),
+                "{model}"
+            );
+        }
+    }
+
+    /// Gemini 4：已知型号带发布后缀用该型号的档位；新型号用 Gemini 4 都认的三档，缺省不猜。
+    #[test]
+    fn unlisted_gemini_4_models_use_thinking_level() {
+        let carbon = profile(Dialect::Gemini, "gemini-4-carbon-preview", None);
+        assert!(!carbon.known);
+        assert_eq!(carbon.efforts, GEMINI_4_FLOOR);
+        assert_eq!(carbon.default_effort, Some("medium"));
+        let neon = profile(Dialect::Gemini, "gemini-4-neon-latest", None);
+        assert_eq!(neon.efforts, GEMINI_4_XHIGH);
+        let xenon = profile(Dialect::Gemini, "gemini-4-xenon", None);
+        assert!(!xenon.known);
+        assert_eq!(xenon.efforts, GEMINI_4_FLOOR);
+        assert_eq!(xenon.default_effort, None);
+        let out = translate(
+            &xenon,
+            Dialect::Gemini,
+            &json!({"contents": [], "reasoning_effort": "xhigh"}),
+        )
+        .unwrap();
+        assert_eq!(
+            out.pointer("/generationConfig/thinkingConfig/thinkingLevel"),
+            Some(&json!("xhigh"))
+        );
+        for model in [
+            "gemini-4-live",
+            "gemini-4-live-translate",
+            "gemini-4-carbon-tts",
+            "gemini-4",
+            "gemini-3.9-flash",
+        ] {
+            assert_eq!(
+                profile(Dialect::Gemini, model, None),
+                ParameterProfile::default(),
+                "{model}"
+            );
+        }
     }
 
     #[test]
