@@ -17,6 +17,12 @@ interface TableProps extends React.TableHTMLAttributes<HTMLTableElement> {
   scrollResetKey?: string
 }
 
+const focusScroll = { block: 'nearest', inline: 'nearest', container: 'nearest', behavior: 'instant' } as const
+
+function canMove(viewport: HTMLDivElement, direction: -1 | 1) {
+  return direction < 0 ? viewport.scrollLeft > 1 : viewport.scrollLeft + viewport.clientWidth < viewport.scrollWidth - 1
+}
+
 /// 表格外框：白底卡片 + 圆角 + 横向滚动。表头/行样式由子组件负责。
 export function Table({
   className,
@@ -39,30 +45,39 @@ export function Table({
       const next = {
         horizontal: viewport.scrollWidth > viewport.clientWidth + 1,
         vertical: viewport.scrollHeight > viewport.clientHeight + 1,
-        back: viewport.scrollLeft > 1,
-        forward: viewport.scrollLeft + viewport.clientWidth < viewport.scrollWidth - 1,
+        back: canMove(viewport, -1),
+        forward: canMove(viewport, 1),
       }
       setScroll((previous) => previous.horizontal === next.horizontal && previous.vertical === next.vertical && previous.back === next.back && previous.forward === next.forward ? previous : next)
     }
-    measure()
-    const observer = new ResizeObserver(measure)
+    const head = stickyHeader ? content.tHead : null
+    const first = stickyFirstColumn ? content.querySelector('tr > :first-child:not([colspan])') : null
+    const resize = () => {
+      if (head) viewport.style.setProperty('--table-pinned-height', `${head.getBoundingClientRect().height}px`)
+      if (first) viewport.style.setProperty('--table-pinned-width', `${first.getBoundingClientRect().width}px`)
+      measure()
+    }
+    resize()
+    const observer = new ResizeObserver(resize)
     observer.observe(viewport)
     observer.observe(content)
+    if (head) observer.observe(head)
+    if (first) observer.observe(first)
     viewport.addEventListener('scroll', measure, { passive: true })
     return () => { observer.disconnect(); viewport.removeEventListener('scroll', measure) }
-  }, [scroll.horizontal])
+  }, [scroll.horizontal, stickyHeader, stickyFirstColumn])
   useLayoutEffect(() => {
     if (scrollResetKey !== undefined && wrapper.current) wrapper.current.scrollTop = 0
   }, [scrollResetKey])
   const scrollButton = 'flex size-11 items-center justify-center rounded-md text-muted-foreground transition-[background-color,color,scale] duration-150 ease-out enabled:hover:bg-accent enabled:hover:text-primary-ink enabled:active:scale-[0.96] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring disabled:opacity-35 md:size-8'
-  const move = (direction: number) => {
+  const move = (direction: -1 | 1, event: React.MouseEvent<HTMLButtonElement>) => {
     const viewport = wrapper.current
     if (!viewport) return
-    const firstCell = table.current?.rows[0]?.cells[0]
-    const pinnedWidth = stickyFirstColumn && firstCell && !firstCell.hasAttribute('colspan') ? firstCell.getBoundingClientRect().width : 0
+    const pinnedWidth = stickyFirstColumn ? parseFloat(viewport.style.getPropertyValue('--table-pinned-width')) || 0 : 0
     // 按真正可读的区域翻列，留出重叠，避免跳过固定列背后的数据。
     const readableWidth = Math.max(1, viewport.clientWidth - pinnedWidth)
     viewport.scrollBy({ left: direction * Math.max(1, Math.floor(readableWidth * 0.75)), behavior: 'instant' })
+    if (event.detail === 0 && !canMove(viewport, direction)) viewport.focus({ preventScroll: true })
   }
   return (
     <div
@@ -80,11 +95,20 @@ export function Table({
       {scroll.horizontal && <div role="group" aria-label={t('common:tableScrollControls')} className="flex h-11 w-full shrink-0 items-center justify-between gap-2 border-b border-border bg-card px-2 md:h-9">
         <span id={`${scrollId}-hint`} className="min-w-0 text-xs leading-4 text-muted-foreground">{t('common:tableScrollHint')}</span>
         <div className="flex shrink-0 items-center gap-1">
-          <button type="button" aria-label={t('common:previousColumns')} aria-controls={scrollId} disabled={!scroll.back} onClick={() => move(-1)} className={scrollButton}><ChevronLeft aria-hidden className="h-4 w-4" /></button>
-          <button type="button" aria-label={t('common:nextColumns')} aria-controls={scrollId} disabled={!scroll.forward} onClick={() => move(1)} className={scrollButton}><ChevronRight aria-hidden className="h-4 w-4" /></button>
+          <button type="button" aria-label={t('common:previousColumns')} aria-controls={scrollId} disabled={!scroll.back} onClick={(event) => move(-1, event)} className={scrollButton}><ChevronLeft aria-hidden className="h-4 w-4" /></button>
+          <button type="button" aria-label={t('common:nextColumns')} aria-controls={scrollId} disabled={!scroll.forward} onClick={(event) => move(1, event)} className={scrollButton}><ChevronRight aria-hidden className="h-4 w-4" /></button>
         </div>
       </div>}
-      <div ref={wrapper} id={scrollId} data-slot="table-viewport" className="min-h-0 min-w-0 w-full flex-1 overflow-auto overscroll-x-contain focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+      <div ref={wrapper} id={scrollId} data-slot="table-viewport"
+        className={cn(
+          'min-h-0 min-w-0 w-full flex-1 overflow-auto overscroll-x-contain focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
+          stickyHeader && 'not-has-[thead:focus-within]:scroll-pt-(--table-pinned-height)',
+          stickyFirstColumn && 'not-has-[tr>:first-child:not([colspan]):focus-within]:scroll-pl-(--table-pinned-width)',
+        )}
+        onFocus={({ target }) => {
+          // 原生 Tab 可能只露出按钮一角；只在表内补齐被遮挡的部分。
+          if (table.current?.contains(target) && target.matches(':focus-visible')) target.scrollIntoView(focusScroll)
+        }}
         tabIndex={scroll.horizontal || scroll.vertical ? 0 : undefined}
         role={scroll.horizontal || scroll.vertical ? 'region' : undefined}
         aria-label={scroll.horizontal || scroll.vertical ? t('common:scrollableTable', { name: props['aria-label'] ?? t('common:table') }) : undefined}
@@ -92,6 +116,7 @@ export function Table({
       <table
         ref={table}
         data-slot="table"
+        data-sticky-first={stickyFirstColumn || undefined}
         className={cn(
           'w-full caption-bottom text-[length:var(--table-font-size)] leading-[var(--table-line-height)]',
           // 粘性表头保持不透明，行不会从表头底下透出来。

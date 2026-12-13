@@ -176,7 +176,7 @@ export function TabPanel({ id, labelledBy, active, className, children }: {
       aria-labelledby={labelledBy}
       hidden={!active}
       tabIndex={0}
-      className={cn(!active && 'hidden', className)}
+      className={cn(active ? 'motion-safe:animate-panel-enter' : 'hidden', className)}
     >
       {(active || visited) && children}
     </div>

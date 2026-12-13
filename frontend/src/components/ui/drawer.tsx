@@ -14,6 +14,7 @@ interface DrawerProps {
   id?: string
   open: boolean
   onClose: () => void
+  onExitComplete?: () => void
   /// 表单存在未保存修改时置 true：点遮罩、按 Esc 或点右上角 × 前会弹出放弃确认。
   dirty?: boolean
   title: string
@@ -49,6 +50,7 @@ export function Drawer({
   id,
   open,
   onClose,
+  onExitComplete,
   dirty = false,
   title,
   description,
@@ -79,7 +81,7 @@ export function Drawer({
     <>
       {dialog}
       {createPortal(
-        <AnimatePresence>
+        <AnimatePresence onExitComplete={onExitComplete}>
           {open && (
             <DrawerLayer
               key="drawer-root"

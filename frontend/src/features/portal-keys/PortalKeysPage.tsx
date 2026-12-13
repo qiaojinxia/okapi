@@ -300,11 +300,12 @@ export function PortalKeysPage() {
           />
         ) : (
         <Table stickyHeader stickyFirstColumn
-          className="min-w-[1100px] table-fixed [&_th]:px-2 [&_td]:px-2 [&_tbody_tr:hover>td:first-child:not([colspan])]:bg-[color-mix(in_oklab,var(--card)_60%,var(--accent))]"
+          wrapperClassName="[&_[data-slot=table-viewport]]:@container"
+          className="min-w-[1100px] table-fixed [&_th]:px-2 [&_td]:px-2"
           scrollResetKey={`${pager.offset}:${pager.limit}`} aria-label={t('portal:keys')}>
           <colgroup>
-            {/* Explicit widths share extra desktop space; the name no longer absorbs it all. */}
-            <col className="w-40" />
+            {/* 按滚动区实际宽度给末列的三个触控按钮留出 10rem。 */}
+            <col className="w-[clamp(7rem,100cqw-10rem,10rem)]" />
             <col className="w-[136px]" />
             <col className="w-[78px]" />
             <col className="w-[96px]" />
@@ -342,9 +343,9 @@ export function PortalKeysPage() {
               const current = me.data?.key_id === k.id
               return (
               <Tr key={k.id}>
-                <Td className="whitespace-nowrap">
-                  <div className="flex min-w-0 items-center gap-1.5">
-                    <code className="truncate rounded bg-muted/75 px-1.5 py-0.5 font-mono text-xs text-muted-foreground ring-1 ring-inset ring-border/50">{k.key_prefix}…</code>
+                <Td>
+                  <div className="flex min-w-0 items-center gap-1.5 @max-xs:-mx-1 @max-xs:gap-0.5">
+                    <code className="min-w-0 rounded bg-muted/75 px-1.5 py-0.5 font-mono text-xs text-muted-foreground ring-1 ring-inset ring-border/50 @max-xs:break-all @max-xs:px-1 @xs:truncate">{k.key_prefix}…</code>
                     <KeyCopyButton id={k.id} name={k.name} status={k.copy_status} hasSession={me.data?.has_web_session === true} />
                   </div>
                 </Td>

@@ -199,11 +199,15 @@ export function ChannelDrawer({
     return () => cancelAnimationFrame(frame)
   }, [focus])
 
+  const [open, setOpen] = useState(true)
+  const close = () => setOpen(false)
+
   return (
     <Drawer
-      open
+      open={open}
       dirty={mainDirty || inlineDirty}
-      onClose={onClose}
+      onClose={close}
+      onExitComplete={onClose}
       title={t('admin:editChannel', {
         name: maskChannelName(
           channel.name,
@@ -215,7 +219,7 @@ export function ChannelDrawer({
       size="lg"
       footer={
         <>
-          <Button variant="ghost" onClick={onClose}>
+          <Button variant="ghost" onClick={close}>
             {t('common:cancel')}
           </Button>
           <Button

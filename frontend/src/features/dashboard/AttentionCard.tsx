@@ -135,7 +135,7 @@ const CHANNEL_ALERT_BP = 500
 /// 三方对账漂移表——那是排障工具，不是日常动线，且没有漂移时整页空着。
 /// 现在只列真正需要动手的项；全清时待办条整条不出现（页头的服务状态已说明一切正常），
 /// 检查没做完或失败时不能当成“全清”，由待办条保留提示和重试。
-function useAttention(days: number) {
+function useAttention(days: number, independentWindow: boolean) {
   const { t } = useTranslation()
   const inventory = useDashboardInventory()
 
@@ -188,7 +188,7 @@ function useAttention(days: number) {
         key: 'component-down',
         summary: t('admin:dashboardConnectionIssue'),
         text: t('admin:attnComponentDown', { names: down.join(' / ') }),
-        action: t('admin:attnGoOps'),
+        action: t('admin:attnGoMonitor'),
         to: '/admin/monitor',
         tone: 'destructive',
       })
@@ -199,7 +199,7 @@ function useAttention(days: number) {
         key: 'dlq',
         summary: t('admin:dashboardLedgerIssue'),
         text: t('admin:attnDlq', { n: h.dlq_depth }),
-        action: t('admin:attnGoOps'),
+        action: t('admin:attnGoDlq'),
         to: '/admin/ops',
         search: { tab: 'dlq' },
         tone: 'destructive',
@@ -277,12 +277,13 @@ function useAttention(days: number) {
     })
   }
 
-  // 高错误率渠道：5% 起视为需要处置（与渠道健康卡同阈值）。统计窗口就是首页所选时段（近 N 天滚动，
-  // days=1 是近 24 小时），文案里写明，免得把几天前已经过去的故障看成正在发生。
+  // 渠道健康只支持滚动窗口，自定义日期时单独标明告警所用的时段。
   // id=0 不是渠道，是请求在选到渠道之前就失败的聚合桶（没有可用渠道、客户端提前断开等），
   // 单列一条，不算进"N 个渠道"。
-  const span = days === 1 ? t('admin:attnWindow24h') : t('admin:lastDays', { days })
-  const channelStats = channels.data?.data ?? []
+  const span = independentWindow
+    ? t('admin:attnIndependentWindow', { days })
+    : days === 1 ? t('admin:attnWindow24h') : t('admin:lastDays', { days })
+  const channelStats = channels.isPlaceholderData ? [] : channels.data?.data ?? []
   const bad = channelStats.filter((c) => c.channel_id > 0 && c.error_rate_bp >= CHANNEL_ALERT_BP)
   if (bad.length > 0) {
     items.push({
@@ -294,7 +295,7 @@ function useAttention(days: number) {
         // 示例优先挑有名字的渠道
         first: maskEmails(bad.find((c) => c.name)?.name ?? '') || t('admin:dashboardUnnamedChannel', { id: bad[0].channel_id }),
       }),
-      action: t('admin:attnGoChannels'),
+      action: t('admin:attnGoQuality'),
       to: '/admin/quality',
       search: { days, tab: 'channels' },
       tone: 'destructive',
@@ -306,7 +307,7 @@ function useAttention(days: number) {
       key: 'unassigned-failures',
       summary: t('admin:dashboardChannelIssue'),
       text: t('admin:attnUnassignedFailures', { span, n: unassigned.errors }),
-      action: t('admin:attnGoChannels'),
+      action: t('admin:attnGoQuality'),
       to: '/admin/quality',
       search: { days, tab: 'channels' },
       tone: 'warning',
@@ -334,38 +335,46 @@ function useAttention(days: number) {
   return { items, incomplete, retry: () => Promise.all(queries.filter((query) => query.isError).map((query) => query.refetch())) }
 }
 
+const COLLAPSED_LIMIT = 4
+
 /// 待办条：一张卡，每项一行——严重 / 提醒标签、标题、说明，行末是去处理的入口。
 /// 全部清空时不占位（页头的服务状态已经说明系统是好的）；检查没做完也不报“暂无待办”，
 /// 检查失败则保留一行提示和重试。桌面每行两项，超过四项在原位展开。
-export function AttentionStrip({ days }: { days: number }) {
+export function AttentionStrip({ days, independentWindow }: { days: number; independentWindow: boolean }) {
   const { t } = useTranslation()
-  const { items, incomplete, retry } = useAttention(days)
+  const { items, incomplete, retry } = useAttention(days, independentWindow)
   const [expanded, setExpanded] = useState(false)
   const listId = useId()
   useEffect(() => { setExpanded(false) }, [days])
   if (items.length === 0 && !incomplete) return null
-  const visible = expanded ? items : items.slice(0, 4)
+  const visible = expanded ? items : items.slice(0, COLLAPSED_LIMIT)
+  const hiddenCritical = items.slice(visible.length).filter((item) => item.tone === 'destructive').length
+  const hiddenCriticalId = `${listId}-critical`
 
   return <section id="dashboard-attention" tabIndex={-1} aria-label={t('admin:dashboardPriorityActions')}
     className="min-w-0 scroll-mt-20 overflow-hidden rounded-xl border border-border bg-card shadow-card outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
     {items.length > 0 && <div id={listId} className="flex flex-wrap gap-px bg-border">
       {visible.map((item) => {
         const critical = item.tone === 'destructive'
-        return <Link key={item.key} to={item.to} search={item.search} aria-label={item.text}
+        return <Link key={item.key} to={item.to} search={item.search}
           className={cn(
-            'group relative flex min-h-11 min-w-0 flex-1 basis-[22.5rem] items-center gap-3 bg-card px-4 py-2.5 text-[13px] outline-none transition-[color,background-color,border-color] hover:bg-muted/45 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
+            'group relative grid min-h-11 min-w-0 flex-1 basis-[22.5rem] grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-1 bg-card px-4 py-2.5 text-[13px] [overflow-wrap:anywhere] outline-none transition-[color,background-color,border-color] hover:bg-muted/45 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring @sm:grid-cols-[auto_minmax(0,1fr)_auto] @sm:items-center',
             critical && 'bg-[color-mix(in_oklab,var(--destructive)_4%,var(--card))] dark:bg-[color-mix(in_oklab,var(--destructive)_7%,var(--card))]',
           )}>
-          <span className={cn('shrink-0 rounded-[5px] px-2 py-0.5 text-xs font-semibold whitespace-nowrap ring-1 ring-inset', critical ? 'bg-destructive-soft text-destructive-ink ring-destructive-soft-border' : 'bg-warning-soft text-warning-ink ring-warning-soft-border')}>{critical ? t('admin:attnCritical') : t('admin:attnNotice')}</span>
-          <span className="min-w-0 flex-1 leading-5"><b className="font-semibold">{item.summary}</b><span className="text-muted-foreground"> · {item.text}</span></span>
-          <span className="inline-flex shrink-0 items-center whitespace-nowrap font-medium text-primary-ink group-hover:underline">{item.action}</span>
+          <span className={cn('rounded-[5px] px-2 py-0.5 text-xs font-semibold whitespace-nowrap ring-1 ring-inset', critical ? 'bg-destructive-soft text-destructive-ink ring-destructive-soft-border' : 'bg-warning-soft text-warning-ink ring-warning-soft-border')}>{critical ? t('admin:attnCritical') : t('admin:attnNotice')}</span>
+          <span className="min-w-0 leading-5"><b className="font-semibold">{item.summary}</b><span className="text-muted-foreground"> · {item.text}</span></span>
+          <span className="min-w-0 font-medium text-primary-ink group-hover:underline @max-sm:col-start-2 @sm:max-w-24 @sm:text-end">{item.action}</span>
         </Link>
       })}
     </div>}
-    {items.length > 4 && <button type="button" aria-expanded={expanded} aria-controls={listId} onClick={() => setExpanded((value) => !value)}
-      className="flex min-h-9 w-full items-center justify-center gap-1 border-t border-border text-xs text-muted-foreground outline-none hover:bg-muted/50 hover:text-primary-ink focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring">
-      {expanded ? t('admin:dashboardShowLess') : t('admin:dashboardAllIssues', { count: items.length })}<ChevronRight aria-hidden size={12} className={cn('transition-transform', expanded ? '-rotate-90' : 'rotate-90')} />
-    </button>}
+    {items.length > COLLAPSED_LIMIT && <div className="relative flex flex-wrap items-center justify-center gap-x-2 border-t border-border px-3 text-xs hover:bg-muted/50">
+      <button type="button" aria-expanded={expanded} aria-controls={listId} aria-describedby={hiddenCritical > 0 ? hiddenCriticalId : undefined}
+        onClick={() => setExpanded((value) => !value)}
+        className="flex min-h-9 items-center gap-1 text-muted-foreground outline-none after:absolute after:inset-0 hover:text-primary-ink focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring">
+        {expanded ? t('admin:dashboardShowLess') : t('admin:dashboardAllIssues', { count: items.length })}<ChevronRight aria-hidden size={12} className={cn('transition-transform', expanded ? '-rotate-90' : 'rotate-90')} />
+      </button>
+      {hiddenCritical > 0 && <span id={hiddenCriticalId} className="py-1 font-medium text-destructive-ink">{t('admin:dashboardHiddenCritical', { n: hiddenCritical })}</span>}
+    </div>}
     {incomplete && <div role="alert" className={cn('flex min-w-0 items-center gap-2 px-3.5 py-2 text-[13px] text-muted-foreground', items.length > 0 && 'border-t border-border')}>
       <TriangleAlert aria-hidden className="h-3.5 w-3.5 shrink-0 text-warning-ink" />
       <span className="min-w-0 flex-1">{t('admin:dashboardChecksIncomplete')}</span>

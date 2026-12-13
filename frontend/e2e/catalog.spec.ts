@@ -361,6 +361,27 @@ test('阶梯价不冒充固定价，未声明能力不推断；小额 1K 单价�
   await expect(page).not.toHaveURL(/model=/)
 })
 
+test('模型广场：减少动态时可用键盘收展筛选，切回桌面控件可用', async ({ page }) => {
+  await prepare(page, models, 'en')
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/pricing')
+  const toggle = page.getByRole('button', { name: /Filters & pricing/ })
+  const group = page.getByLabel('View as group')
+  await toggle.press('Enter')
+  await group.selectOption('economy')
+  await toggle.press('Space')
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  await expect(group).toBeHidden()
+  await page.keyboard.press('Tab')
+  await expect(page.locator('#catalog-filters :focus')).toHaveCount(0)
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await expect(toggle).toBeHidden()
+  await expect(group).toHaveValue('economy')
+  await group.focus()
+  await expect(group).toBeFocused()
+})
+
 test('移动端深色英文目录与详情不横向溢出', async ({ page }) => {
   const { errors } = await prepare(page, models, 'en', true)
   await page.setViewportSize({ width: 390, height: 844 })

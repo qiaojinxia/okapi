@@ -96,7 +96,7 @@ export function DistributionSummary({ days, range, view, onViewChange, modelMetr
       <span className="flex-1" />
       <Tabs id={tabsId} className="md:[&_button]:min-h-6 md:[&_button]:text-xs" ariaLabel={t('admin:dashboardDistributionViews')} active={view} onChange={(next) => onViewChange(next as DistributionView)} items={views.map((id) => ({ id, label: t(`admin:dashboardDistribution_${id}`), panelId: `${tabsId}-${id}-panel` }))} />
     </div>
-    {views.map((id) => <div key={id} id={`${tabsId}-${id}-panel`} role="tabpanel" aria-labelledby={`${tabsId}-${id}`} hidden={view !== id} className="min-w-0">
+    {views.map((id) => <div key={id} id={`${tabsId}-${id}-panel`} role="tabpanel" aria-labelledby={`${tabsId}-${id}`} hidden={view !== id} className="min-w-0 motion-safe:animate-panel-enter">
       {id === 'tokens' ? <TokenSummary days={days} range={range} /> : <Ranking days={days} range={range} by={id} metric={id === 'model' ? modelMetric : channelMetric} onMetricChange={(metric) => onMetricChange(id, metric)} />}
     </div>)}
     <span className="flex-1" />

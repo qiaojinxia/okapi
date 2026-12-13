@@ -26,6 +26,7 @@ import { Segmented } from '@/components/ui/segmented'
 import { Select } from '@/components/ui/select'
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/state'
 import { TBody, THead, Table, Th, Tr } from '@/components/ui/table'
+import { useMediaQuery } from '@/hooks/use-media-query'
 import { getKey } from '@/lib/api'
 import { describeError } from '@/lib/i18n'
 import { formatRatio } from '@/lib/money'
@@ -76,6 +77,7 @@ function ModelCatalogWorkspace({
   const signedIn = getKey() !== null
   const vendorNav = useRef<HTMLElement>(null)
   const [filtersOpen, setFiltersOpen] = useState(false)
+  const narrow = useMediaQuery('(width < 40rem)')
   const resultsHeading = useRef<HTMLHeadingElement>(null)
   const patch = (values: Partial<CatalogSearch>, replace = true) => {
     const resetPage = ['q', 'vendor', 'group', 'mode', 'capability', 'available', 'sort', 'pageSize'].some((key) => key in values)
@@ -192,9 +194,17 @@ function ModelCatalogWorkspace({
           <SearchInput className="w-full max-w-xl" value={search.q ?? ''} onChange={(q) => patch({ q: q || undefined })} aria-label={t('pricing:searchHint')} placeholder={t('catalog:searchPlaceholder')} inputClassName="h-12 rounded-xl pl-10 text-base md:text-sm" />
           <button type="button" aria-expanded={filtersOpen} aria-controls="catalog-filters" onClick={() => setFiltersOpen((open) => !open)}
             className="mt-3 flex min-h-11 w-full items-center gap-2 rounded-lg border border-control-border bg-card px-3 text-xs font-medium transition-[background-color,border-color,color] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring aria-expanded:border-primary-soft-border aria-expanded:bg-primary-soft aria-expanded:text-primary-ink sm:hidden">
-            <SlidersHorizontal aria-hidden className="h-4 w-4" /><span>{t('catalog:filtersAndPricing')}</span>{activeFilterCount > 0 && <Badge className="min-h-5 px-1.5 tabular-nums">{activeFilterCount}</Badge>}<span className="ml-auto truncate text-muted-foreground">{groupInfo ? groupName(groupInfo) : group || t('catalog:baseShort')} · USD / {unit}</span><ChevronDown aria-hidden className={cn('h-4 w-4 shrink-0 transition-transform duration-200 ease-[cubic-bezier(0.2,0,0,1)]', filtersOpen && 'rotate-180')} />
+            <SlidersHorizontal aria-hidden className="h-4 w-4" /><span>{t('catalog:filtersAndPricing')}</span>{activeFilterCount > 0 && <Badge className="min-h-5 px-1.5 tabular-nums">{activeFilterCount}</Badge>}<span className="ml-auto truncate text-muted-foreground">{groupInfo ? groupName(groupInfo) : group || t('catalog:baseShort')} · USD / {unit}</span><ChevronDown aria-hidden className={cn('h-4 w-4 shrink-0 transition-transform duration-200 ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none', filtersOpen && 'rotate-180')} />
           </button>
-          <div id="catalog-filters" className={cn(!filtersOpen && 'hidden sm:block')}>
+          <div
+            id="catalog-filters"
+            inert={narrow && !filtersOpen}
+            className={cn(
+              'max-sm:grid max-sm:transition-[grid-template-rows,opacity,visibility] max-sm:duration-200 max-sm:ease-[cubic-bezier(0.2,0,0,1)] max-sm:motion-reduce:transition-none',
+              filtersOpen ? 'max-sm:grid-rows-[1fr]' : 'max-sm:invisible max-sm:grid-rows-[0fr] max-sm:opacity-0',
+            )}
+          >
+          <div className="min-h-0 overflow-hidden sm:contents">
           <div className="my-4 flex flex-wrap items-center gap-2">
             <SlidersHorizontal className="mr-1 hidden h-4 w-4 text-muted-foreground sm:block" />
             <Select aria-label={t('catalog:billingMode')} value={search.mode ?? ''} onChange={(mode) => patch({ mode: mode || undefined })} placeholder={t('catalog:allBilling')} options={['ratio', 'per_call', 'tiered'].map((mode) => ({ value: mode, label: t(`analysis:${mode}`) }))} />
@@ -220,6 +230,7 @@ function ModelCatalogWorkspace({
               </div>
             </div>
             <p className="text-xs leading-5 text-muted-foreground">{t(signedIn ? 'catalog:myGroupsHint' : 'catalog:publicGroupsHint')} {t('catalog:priceNote')}</p>
+          </div>
           </div>
           </div>
           {/* 分享出来的模型链接失效时，提示必须出现在首屏，而不是埋在分页下面 */}

@@ -914,3 +914,111 @@ test('流向名称可读、历史编号辅助显示，标题与五列数据对�
   await page.evaluate(() => document.documentElement.classList.add('dark'))
   await page.screenshot({ path: 'test-results/flow-readable-names-mobile.png', fullPage: true, animations: 'disabled' })
 })
+
+test('门户数字条 390px：余额、消费在前，回车到排行不重查，失败明细沿用统计窗口', async ({ page }) => {
+  const queries = await prepare(page)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.route('**/api/me/keys?*', (route) => route.fulfill({ json: { total: 1, data: [{ requests: 270 }] } }))
+  const data = report('2026-09-01', '2026-09-04')
+  data.scope = 'user'
+  data.window!.timezone = 'America/Los_Angeles'
+  data.total.errors = data.data.reduce((sum, row) => sum + row.errors, 0)
+  await page.route(currentBreakdown, (route) => {
+    queries.push(new URL(route.request().url()))
+    return route.fulfill({ json: data })
+  })
+  await page.goto('/portal?scope=user&start_date=2026-09-01&end_date=2026-09-04')
+  const spend = page.locator('[data-slot="portal-kpi-spend"]')
+  const models = spend.getByRole('link', { name: '按模型看消费', exact: true })
+  await expect(models).toHaveAttribute('href', '#portal-models')
+  await expect(page.locator('[data-slot="portal-kpi-balance"]').getByTitle('US$180.00')).toBeInViewport({ ratio: 1 })
+  await expect(spend).toBeInViewport({ ratio: 1 })
+  const order = await page.locator('[data-slot^="portal-kpi-"]').evaluateAll((cells) => cells
+    .sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top).map((cell) => cell.getAttribute('data-slot')))
+  expect(order).toEqual(['portal-kpi-balance', 'portal-kpi-spend', 'portal-kpi-requests', 'portal-kpi-tokens'])
+  await models.press('Enter')
+  await expect(page.locator('#portal-models')).toBeInViewport({ ratio: 0.95 })
+  expect(queries.filter(currentBreakdown)).toHaveLength(1)
+
+  const calls = page.locator('[data-slot="portal-kpi-requests"]')
+  await calls.getByRole('link', { name: `查看 ${data.total.errors} 次失败`, exact: true }).click()
+  await expect(page).toHaveURL((url) => url.pathname === '/portal/logs' && url.searchParams.get('scope') === 'user')
+  await expect.poll(() => Object.fromEntries(queries.findLast((q) => q.pathname === '/api/me/logs')?.searchParams ?? []))
+    .toMatchObject({ scope: 'user', start_date: '2026-09-01', end_date: '2026-09-04', timezone: 'America/Los_Angeles', errors_only: 'true' })
+})
+
+test('门户数字条：失败数缺失或为零不提示失败，统计不可用时不保留下钻入口', async ({ page }) => {
+  await prepare(page)
+  const calls = page.locator('[data-slot="portal-kpi-requests"]')
+  const quality = page.getByRole('region', { name: '调用质量', exact: true })
+  const refresh = page.getByRole('button', { name: '刷新', exact: true })
+  await page.goto('/portal')
+  await expect(calls).toContainText('日均')
+  await expect(calls.getByRole('link')).toHaveCount(0)
+  await expect(quality).not.toContainText('失败')
+
+  let data = report()
+  data.total.errors = 0
+  data.total.success_rate_bp = 10000
+  data.data.forEach((row) => { row.errors = 0 })
+  await page.route(currentBreakdown, (route) => route.fulfill({ json: data }))
+  await page.reload()
+  await expect(calls).toContainText('日均')
+  await expect(calls.getByRole('link')).toHaveCount(0)
+  await expect(quality).toContainText('没有失败')
+
+  data = report()
+  data.total.errors = data.data.reduce((sum, row) => sum + row.errors, 0)
+  await refresh.click()
+  await expect(calls.getByRole('link', { name: `查看 ${data.total.errors} 次失败`, exact: true })).toBeVisible()
+  await page.route(currentBreakdown, (route) => route.fulfill({ status: 501, json: { error: { code: 'stats_disabled' } } }))
+  await refresh.click()
+  await expect(page.getByRole('alert')).toBeVisible()
+  await expect(page.locator('[data-slot^="portal-kpi-"]').getByRole('link')).toHaveCount(0)
+})
+
+test('门户切到全账户时，慢加载期间不能下钻旧日志', async ({ page }) => {
+  const queries = await prepare(page)
+  const key = report('2026-08-28', '2026-09-03'), user = report()
+  key.window!.timezone = 'America/Los_Angeles'
+  key.total.errors = 3
+  user.scope = 'user'
+  user.total.errors = 7
+  user.data.forEach((row) => { row.model = `account-${row.model}` })
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => { release = resolve })
+  await page.route(currentBreakdown, async (route) => {
+    const url = new URL(route.request().url())
+    queries.push(url)
+    if (url.searchParams.get('scope') === 'key') return route.fulfill({ json: key })
+    await gate
+    return route.fulfill({ json: user })
+  })
+  const overview = page.locator('[data-slot="portal-overview"]')
+  const checkLinks = async (data: BreakdownResp) => {
+    const { start_date, end_date, timezone } = data.window!
+    const model = data.data[0].model
+    const filters = [
+      [`查看 ${data.total.errors} 次失败`, { errors_only: 'true' }],
+      [`查看 ${model} 的调用明细`, { model }],
+      ['调用明细', {}],
+    ] as const
+    for (const [name, filter] of filters) {
+      const link = overview.getByRole('link', { name, exact: true })
+      await expect(link).toHaveAttribute('href', /^\/portal\/logs\?/)
+      const params = await link.evaluate((a: HTMLAnchorElement) => Object.fromEntries(new URL(a.href).searchParams))
+      expect(params).toEqual({ scope: data.scope, start_date, end_date, timezone, ...filter })
+    }
+  }
+  await page.goto('/portal?scope=key')
+  await checkLinks(key)
+  try {
+    await page.getByRole('button', { name: '全账户', exact: true }).click()
+    await expect.poll(() => queries.findLast(currentBreakdown)?.searchParams.get('scope')).toBe('user')
+    await expect(overview.locator('a[href^="/portal/logs?"]:not([href="/portal/logs?scope=user"]):visible')).toHaveCount(0)
+  } finally { release() }
+  await checkLinks(user)
+  await overview.getByRole('link', { name: `查看 ${user.total.errors} 次失败`, exact: true }).click()
+  await expect.poll(() => Object.fromEntries(queries.findLast((q) => q.pathname === '/api/me/logs')?.searchParams ?? []))
+    .toMatchObject({ scope: 'user', start_date: '2026-08-29', end_date: '2026-09-04', timezone: 'UTC', errors_only: 'true' })
+})

@@ -121,7 +121,7 @@ export function useChannelsPage() {
   const providerFilter = search.provider ?? ''
   const statusFilter = search.status ?? ''
   const [draft, setDraft] = useDraft(query)
-  const [drawer, setDrawer] = useState<{ channel: ChannelRow; focus?: ChannelEditFocus } | null>(null)
+  const [drawer, setDrawer] = useState<{ channel: ChannelRow; focus?: ChannelEditFocus; session: number } | null>(null)
   const [diagnosing, setDiagnosing] = useState(false)
   const [trying, setTrying] = useState<ChannelRow | null>(null)
   const [verifying, setVerifying] = useState<ChannelRow | null>(null)
@@ -404,7 +404,9 @@ export function useChannelsPage() {
     resetCreateWorkspace()
     setActiveTab('list')
   }
-  const openEdit = (channel: ChannelRow, focus?: ChannelEditFocus) => setDrawer({ channel, focus })
+  // 退场期间重开同一渠道也要拿到全新的表单。
+  const openEdit = (channel: ChannelRow, focus?: ChannelEditFocus) =>
+    setDrawer((prev) => ({ channel, focus, session: (prev?.session ?? 0) + 1 }))
 
   const editingChannel =
     drawer !== null

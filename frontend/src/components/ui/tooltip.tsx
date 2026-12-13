@@ -165,7 +165,7 @@ export function Tooltip({ content, side = 'top', children, className }: TooltipP
         className={cn('inline-flex', className)}
         onMouseEnter={() => { hovered.current = true; showOnHover() }}
         onMouseLeave={() => { hovered.current = false; leave() }}
-        onClick={() => { hovered.current = false; hide() }}
+        onClickCapture={() => { hovered.current = false; hide() }}
         onFocus={show}
         onBlur={leave}
       >

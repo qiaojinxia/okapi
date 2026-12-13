@@ -14,11 +14,7 @@ interface SelectionBarProps {
   className?: string
 }
 
-/// 批量操作条：选中若干行后从底部浮起，承载"对这 N 条做什么"。
-///
-/// 此前批量按钮塞在顶部工具栏右侧：勾选发生在表格中下部，动作却在屏幕顶上，
-/// 勾到第 20 行时按钮早滚出视野。浮条固定在视口底部，勾到哪都够得着；
-/// 无选中时平滑退场，不存在"这是对全部还是对选中生效"的歧义。
+// 桌面表格独立滚动，操作条在分页下方占位；手机整页滚动，操作条吸底。
 export function SelectionBar({ count, onClear, children, className }: SelectionBarProps) {
   const reduced = useReducedMotion()
   const lastCount = useRef(count)
@@ -59,7 +55,11 @@ function SelectionBarLayer({
   const isPresent = useIsPresent()
 
   return (
-    <div aria-hidden={!isPresent || undefined} className="pointer-events-none fixed inset-x-0 bottom-6 z-40 flex justify-center px-4">
+    <div
+      aria-hidden={!isPresent || undefined}
+      inert={!isPresent || undefined}
+      className="pointer-events-none flex justify-center max-md:sticky max-md:bottom-2 max-md:z-40 md:px-4"
+    >
       <m.div
         role={isPresent ? 'toolbar' : undefined}
         aria-label={t('common:selectedCount', { n: displayCount })}

@@ -22,7 +22,7 @@ import { runwayDays } from '@/features/portal-overview/types'
 import { GettingStartedCard } from '@/features/portal-guide/GettingStartedCard'
 import { GUIDE_STEPS, useGuideDismissed, useGuideProgress } from '@/features/portal-guide/guide-state'
 import { CheckinBanner } from '@/features/portal-overview/CheckinBanner'
-import type { PortalLogSearch } from '@/features/logs/search'
+import { portalLogSearch } from '@/features/logs/search'
 import type { Me } from '@/hooks/use-auth'
 import { useMe } from '@/hooks/use-auth'
 import { apiFetch, PREFER_CACHED } from '@/lib/api'
@@ -32,6 +32,7 @@ import { delta, formatDuration, formatUsd } from './format'
 import { qk } from '@/lib/query-keys'
 
 const routeApi = getRouteApi('/portal/')
+const KPI_LINK = 'inline-flex min-h-6 scroll-mt-28 items-center rounded-sm text-primary-ink underline decoration-dotted underline-offset-2 outline-none hover:decoration-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring'
 
 /// 门户总览（对齐 new-api 数据看板的用户侧 + Sub2API 的 Token 构成）。
 ///
@@ -74,14 +75,15 @@ export function PortalOverviewPage() {
     placeholderData: keepPreviousData,
   })
   const total = q.isError ? undefined : q.data?.total
-  const live = q.isError ? null : q.data?.live ?? null
-  const logWindow = q.isError ? undefined : q.data?.window
-  const logSearch: PortalLogSearch = {
+  // 占位数据只保留画面，不用旧窗口拼新口径的明细或上一期查询。
+  const current = q.isError || q.isPlaceholderData ? undefined : q.data
+  const win = current?.window
+  const logSearch = q.isPlaceholderData ? undefined : portalLogSearch({
     scope,
-    start_date: logWindow?.start_date,
-    end_date: logWindow?.end_date,
-    timezone: logWindow?.timezone,
-  }
+    start_date: win?.start_date,
+    end_date: win?.end_date,
+    timezone: win?.timezone,
+  })
   const loading = q.isPending
   // 吞吐量与管理端运营概览同一做法：全量口径不完整（窗口里有失败请求、按次计费的媒体请求等，它们没有可测的输出速度）
   // 但有实测样本时，显示样本值并注明样本数，而不是一律「—」
@@ -89,7 +91,7 @@ export function PortalOverviewPage() {
   const partialThroughput = (total?.requests ?? 0) > 0 && total?.tokens_per_1k_sec == null
     && throughputSamples > 0 && total?.observed_output_tps_milli != null
   const throughput = partialThroughput ? total?.observed_output_tps_milli : total?.tokens_per_1k_sec
-  const recentWalletSpend = q.isError || (range && q.data?.window?.end_date !== q.data?.window?.today) ? undefined : q.data?.wallet_window_spend_micro
+  const recentWalletSpend = range && win?.end_date !== win?.today ? undefined : current?.wallet_window_spend_micro
   const refresh = async () => {
     setRefreshing(true)
     freshNext.current = true
@@ -98,7 +100,6 @@ export function PortalOverviewPage() {
   }
 
   // 上一段等长窗口：给三张主卡的「较前 N 天」。只在当前窗口回来之后查，口径与当前窗口一致
-  const win = q.isError ? undefined : q.data?.window
   const span = q.data?.days ?? days
   const prevRange = win ? previousWindow(win.start_date, span) : null
   const prev = useQuery({
@@ -113,13 +114,15 @@ export function PortalOverviewPage() {
   // 旧链接里的 ?view=trend / models / tokens 曾是页签，现在滚到趋势或模型排行；只在首次数据回来时滚一次
   const scrolled = useRef(false)
   useEffect(() => {
-    if (scrolled.current || !q.isSuccess || !view) return
+    if (scrolled.current || !current || !view) return
     scrolled.current = true
     document.getElementById(view === 'trend' ? 'portal-trend' : 'portal-models')?.scrollIntoView({ block: 'start' })
-  }, [q.isSuccess, view])
+  }, [current, view])
 
   const hit = total ? cacheHit(total) : null
-  const failed = total?.errors
+  const failed = current?.scope === scope && current.total?.requests > 0 ? current.total.errors : undefined
+  const canFilterFailures = logSearch?.start_date && logSearch.end_date && logSearch.timezone
+    && (!range || (range.start === logSearch.start_date && range.end === logSearch.end_date))
   // 数字卡里的迷你趋势：逐日的 Token / 请求 / 金额，空日补零，与下方趋势图同一份数据
   const daily = useMemo(() => {
     const w = q.isError ? undefined : q.data?.window
@@ -138,7 +141,8 @@ export function PortalOverviewPage() {
     {
       label: t('charts:metric_success'),
       value: total?.success_rate_bp == null ? '—' : formatBp(total.success_rate_bp, locale),
-      sub: total && total.requests > 0 && failed != null ? (failed > 0 ? t('portal:failedCount', { n: formatCount(failed, locale) }) : t('portal:noFailures')) : undefined,
+      sub: failed === 0 ? t('portal:noFailures')
+        : failed != null && failed > 0 && !canFilterFailures ? t('portal:failedCount', { n: formatCount(failed, locale) }) : undefined,
       tone: total?.success_rate_bp == null ? undefined
         : total.success_rate_bp <= 9_500 ? 'bad' : total.success_rate_bp <= 9_900 ? 'warn' : 'good',
     },
@@ -185,6 +189,11 @@ export function PortalOverviewPage() {
       value: total ? formatCount(total.requests, locale) : '—',
       ...changePill(total ? delta(total.requests, previous?.requests) : null, span, locale, t),
       sub: total && total.requests > 0 ? t('portal:callsPerDay', { v: perDay(total.requests, span, locale) }) : undefined,
+      action: failed != null && failed > 0 && canFilterFailures ? (
+        <Link to="/portal/logs" search={{ ...logSearch, errors_only: true }} className={KPI_LINK}>
+          {t('portal:viewFailedCalls', { n: formatCount(failed, locale) })}
+        </Link>
+      ) : undefined,
       spark: daily?.requests,
     },
     {
@@ -195,6 +204,9 @@ export function PortalOverviewPage() {
         total && delta(total.amount_micro, previous?.amount_micro) !== null ? t('portal:vsPrevious', { days: span }) : '',
         total && total.discount_micro > 0 ? t('portal:savedLine', { amount: formatUsd(total.discount_micro, locale) }) : '',
       ].filter(Boolean).join(' · '),
+      action: current?.total && current.data.length > 0 ? (
+        <a href="#portal-models" className={KPI_LINK}>{t('portal:spendByModel')}</a>
+      ) : undefined,
       spark: daily?.amount,
     },
     {
@@ -203,21 +215,14 @@ export function PortalOverviewPage() {
       pill: balance.pill, pillTitle: balance.pillTitle, pillTone: balanceToneValue,
       tone: balanceToneValue,
       // 有订阅时再挂一行订阅剩余（§11.28）——请求先扣它；余额耗尽且无订阅时提供直达充值/套餐入口。
-      sub: me.data && me.data.subscription_until_unix > 0 ? (
-        <>
-          <span>{balance.sub}</span>
-          <Link to="/portal/plans" className="rounded-sm text-primary-ink underline decoration-dotted underline-offset-2 outline-none hover:decoration-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">
-            {t('portal:balanceSubLine', { amount: formatUsd(me.data.subscription_remaining_micro, locale) })}
-          </Link>
-        </>
+      sub: balance.sub,
+      action: me.data && me.data.subscription_until_unix > 0 ? (
+        <Link to="/portal/plans" className={KPI_LINK}>
+          {t('portal:balanceSubLine', { amount: formatUsd(me.data.subscription_remaining_micro, locale) })}
+        </Link>
       ) : me.data && me.data.balance_micro <= 0 ? (
-        <>
-          <span>{balance.sub}</span>
-          <Link to="/portal/topup" className="rounded-sm text-primary-ink underline decoration-dotted underline-offset-2 outline-none hover:decoration-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">
-            {t('portal:balanceTopupCta')}
-          </Link>
-        </>
-      ) : balance.sub,
+        <Link to="/portal/topup" className={KPI_LINK}>{t('portal:balanceTopupCta')}</Link>
+      ) : undefined,
     },
   ]
 
@@ -250,15 +255,16 @@ export function PortalOverviewPage() {
             />
           </div>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] leading-5">
+            {q.isPlaceholderData && <span role="status" className="text-muted-foreground">{t('common:loading')}</span>}
             {win && <span data-slot="portal-calendar" className="tabular-nums text-muted-foreground">{win.start_date} — {win.end_date}{win.timezone ? ` · ${zoneLabel(win.timezone)}` : ''}</span>}
-            <LiveBadge live={live} scope={scope} />
+            <LiveBadge live={current?.live ?? null} scope={scope} />
           </div>
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2">
           <Button variant="outline" loading={refreshing} onClick={() => void refresh()} className="h-11 rounded-lg px-3 text-sm md:h-9">
             {!refreshing && <RefreshCw aria-hidden className="h-[15px] w-[15px]" />}{t('common:refresh')}
           </Button>
-          <Link to="/portal/logs" search={logSearch} className={buttonVariants({ variant: 'outline', className: 'h-11 gap-1.5 md:h-9' })}>
+          <Link to="/portal/logs" search={logSearch} disabled={!logSearch} className={buttonVariants({ variant: 'outline', className: 'h-11 gap-1.5 md:h-9 aria-disabled:pointer-events-none aria-disabled:opacity-50' })}>
             {t('portal:usageDetails')}<ArrowUpRight aria-hidden className="h-[13px] w-[13px] text-muted-foreground" />
           </Link>
         </div>

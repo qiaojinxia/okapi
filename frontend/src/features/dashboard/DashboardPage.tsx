@@ -27,6 +27,7 @@ export function DashboardPage() {
   const { days: presetDays = 7, start_date, end_date, trend = 'combined', distribution = 'model', model_rank = 'amount', channel_rank = 'amount' } = routeApi.useSearch()
   const range = start_date && end_date ? { start: start_date, end: end_date } : null
   const days = effectiveDays({ days: presetDays, start_date, end_date })
+  const alertDays = range ? 7 : days
   const overview = useDashboardOverview(days, range)
   const chart = useDashboardChart(days, range)
   const calendar = overview.isError ? undefined : overview.data?.calendar
@@ -51,7 +52,7 @@ export function DashboardPage() {
       // 只刷新本页已挂载的查询，避免牵动其他页面的缓存。
       const refetch = async () => { await Promise.all([
         qk.statsRealtime, dashboardOverviewKey(days, range), qk.statsInventory,
-        qk.statsChannelAlerts(days), qk.adminModels, qk.adminPools, qk.reconciliation, qk.diagnose,
+        qk.statsChannelAlerts(alertDays), qk.adminModels, qk.adminPools, qk.reconciliation, qk.diagnose,
         ...(withUsage ? [qk.statsTrend(dashboardTrendParams(days, range))] : []), qk.statsTrend(dashboardChartParams(days, range)),
         qk.statsBreakdown(dashboardBreakdownParams(days, 'model', model_rank, range)),
         qk.statsBreakdown(dashboardBreakdownParams(days, 'channel', channel_rank, range)),
@@ -60,7 +61,7 @@ export function DashboardPage() {
       // 否则开着首页的每个标签页每分钟都要清缓存重跑十几条 ClickHouse 聚合和一次全量对账。
       await (auto ? refetch() : withFreshDashboardQueries(refetch))
     } finally { if (!auto) setRefreshing(false) }
-  }, [days, start_date, end_date, model_rank, channel_rank, queryClient])
+  }, [days, alertDays, start_date, end_date, model_rank, channel_rank, queryClient])
 
   // 汇总、排行和诊断也定期更新，避免首页停留后只剩实时数字在变化。
   useEffect(() => {
@@ -86,7 +87,7 @@ export function DashboardPage() {
         onRange={(value) => void navigate({ search: (prev) => ({ ...prev, days: undefined, start_date: value.start, end_date: value.end }) })}
       />
       <AdminGettingStartedCard />
-      <AttentionStrip days={days} />
+      <AttentionStrip days={alertDays} independentWindow={Boolean(range)} />
       <section aria-label={t('admin:dashboardSummary')} className="min-w-0">
         <h2 className="sr-only">{t('admin:dashboardMetricLabel', { period, label: t('admin:dashboardSummary') })}</h2>
         <KpiCards days={days} range={range} />

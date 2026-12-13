@@ -69,6 +69,36 @@ for (const width of [320, 390]) {
   })
 }
 
+test('密钥宽表 320px：键盘翻到最右侧后操作组完整可见，焦点从滚动区进入行内', async ({ page }) => {
+  await prepare(page)
+  await page.setViewportSize({ width: 320, height: 844 })
+  await page.goto('/portal/keys')
+  const viewport = page.getByRole('region', { name: '密钥滚动区域' })
+  const row = viewport.locator('tbody tr').first()
+  const forward = page.getByRole('group', { name: '表格横向浏览' }).getByRole('button', { name: '查看右侧列' })
+  await expect(row).toBeVisible()
+  await viewport.evaluate((el) => { el.scrollLeft = el.scrollWidth - el.clientWidth - 20 })
+  await forward.press('Enter')
+  await expect(forward).toBeDisabled()
+  await expect(viewport).toBeFocused()
+
+  // 视口相交比例不计固定首列的遮挡，还要检查实际边界。
+  const pinned = row.getByRole('cell').first()
+  await expect(pinned).toBeInViewport({ ratio: 1 })
+  const first = (await pinned.boundingBox())!
+  const expectUncovered = async (target: Locator) => {
+    await expect(target).toBeInViewport({ ratio: 1 })
+    await expect.poll(async () => (await target.boundingBox())!.x).toBeGreaterThanOrEqual(first.x + first.width - 1)
+  }
+  await expectUncovered(row.getByRole('group', { name: '操作' }))
+  await page.keyboard.press('Tab')
+  await expect(pinned.getByRole('button')).toBeFocused()
+  await page.keyboard.press('Tab')
+  const name = row.getByRole('cell').nth(1).getByRole('button')
+  await expect(name).toBeFocused()
+  await expectUncovered(name)
+})
+
 test('横向浏览按钮：键盘聚焦和回退不改变表格原有滚动位置，回到最左侧可继续向右', async ({ page }) => {
   await prepare(page)
   await page.setViewportSize({ width: 390, height: 844 })

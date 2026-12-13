@@ -403,7 +403,7 @@ for (const width of [320, 390]) {
   })
 }
 
-test('首页异常进入同窗渠道健康，质量页日期和页签刷新、前进后退不丢失', async ({ page }) => {
+async function prepareChannelAlert(page: Page) {
   const requests = await prepare(page)
   await page.route('**/admin/stats/channels?*', (route) => {
     const url = new URL(route.request().url())
@@ -411,6 +411,45 @@ test('首页异常进入同窗渠道健康，质量页日期和页签刷新、�
     const row = { channel_id: 42, name: 'Primary', provider: 'openai', requests: 100, errors: 7, error_rate_bp: 700, ttft_p50_ms: 100, ttft_p95_ms: 200, ttft_p99_ms: 300, failovers: 1, sticky_rate_bp: 9500, tokens_per_1k_sec: 10000, amount_micro: 100000 }
     return route.fulfill({ json: { total_items: 2, data: url.searchParams.get('limit') === '10' ? [row, { ...row, channel_id: 43, name: 'Additional' }] : [row] } })
   })
+  return requests
+}
+
+test('首页自定义日期：刷新保留 4 天经营概览，渠道告警和详情独立使用近 7 天', async ({ page }) => {
+  const requests = await prepareChannelAlert(page)
+  const calendar = { start_date: '2026-09-10', end_date: '2026-09-13', today: '2026-09-26', timezone: 'UTC' }
+  const dates = `start_date=${calendar.start_date}&end_date=${calendar.end_date}`
+  const overviewQuery = `/admin/stats/overview?days=4&${dates}`
+  const overview = () => requests.filter((url) => url.startsWith(overviewQuery))
+  await page.route(`**${overviewQuery}*`, (route) => {
+    const url = new URL(route.request().url())
+    expect(route.request().method()).toBe('GET')
+    requests.push(url.pathname + url.search)
+    return route.fulfill({ json: { days: 4, calendar, today: bucket(4200), yesterday: bucket(3600), window: bucket(overview().length === 1 ? 4600 : 4800) } })
+  })
+  const channels = () => requests.filter((url) => url.startsWith('/admin/stats/channels?'))
+  const alertQuery = '/admin/stats/channels?days=7&limit=100&min_error_bp=500'
+  const issue = page.locator('#dashboard-attention').getByRole('link', { name: /渠道错误率超 5%/ })
+  const requestCard = page.getByRole('region', { name: '经营概览' }).getByRole('link', { name: /自定义日期 · 请求数/ })
+  await page.goto(`/admin?${dates}`)
+  await expect(requestCard).toBeVisible()
+  await expect(requestCard.getByText('4,600', { exact: true })).toBeVisible()
+  await expect(issue.getByText('近 7 天（不随自定义日期变化）')).toBeVisible()
+  expect(overview()).toHaveLength(1)
+  expect(channels()).toEqual([alertQuery])
+
+  await page.getByRole('button', { name: '刷新', exact: true }).click()
+  await expect.poll(overview).toHaveLength(2)
+  await expect.poll(channels).toEqual([alertQuery, alertQuery])
+  await expect(requestCard.getByText('4,800', { exact: true })).toBeVisible()
+  await expect(page).toHaveURL(`/admin?${dates}`)
+  await expect(issue).toHaveAttribute('href', '/admin/quality?days=7&tab=channels')
+  await issue.click()
+  await expect(page).toHaveURL('/admin/quality?days=7&tab=channels')
+  await expect.poll(channels).toEqual([alertQuery, alertQuery, '/admin/stats/channels?days=7&limit=10&offset=0'])
+})
+
+test('首页异常进入同窗渠道健康，质量页日期和页签刷新、前进后退不丢失', async ({ page }) => {
+  const requests = await prepareChannelAlert(page)
   await page.goto('/admin?days=30&scope=window')
   const attention = page.locator('#dashboard-attention')
   const issue = attention.getByRole('link', { name: /渠道错误率超 5%/ })
@@ -465,6 +504,7 @@ test('首页渠道待办写明统计时段，没选到渠道的失败单列；�
   await expect(attention.getByText('近 7 天有 7 次请求没选到可用渠道就失败了')).toBeVisible()
   await expect(attention.getByText(/2 个渠道错误率/)).toHaveCount(0)
   await expect(attention.getByRole('link', { name: /没选到可用渠道/ })).toHaveAttribute('href', '/admin/quality?days=7&tab=channels')
+  await expect(attention.getByRole('link', { name: /没选到可用渠道/ }).getByText('查看渠道健康', { exact: true })).toBeVisible()
   await page.goto('/admin?days=1')
   await expect.poll(() => days.at(-1)).toBe('1')
   await expect(attention.getByText('近 24 小时有 1 个渠道错误率超 5%（如 kiro）')).toBeVisible()
@@ -1573,6 +1613,8 @@ test('四项待办集中在页头下方的待办条，服务恢复后资源异�
   await expect(actions).toBeInViewport({ ratio: 1 })
   await expect(actions.getByRole('link', { name: /Redis/ })).toHaveAttribute('href', '/admin/monitor')
   await expect(actions.getByRole('link', { name: /3 把渠道 key/ })).toHaveAttribute('href', '/admin/channels')
+  await expect(actions.getByRole('link', { name: /Redis/ }).getByText('查看监控', { exact: true })).toBeVisible()
+  await expect(actions.getByRole('link', { name: /3 把渠道 key/ }).getByText('查看渠道', { exact: true })).toBeVisible()
   await expect(actions.getByRole('link')).toHaveCount(4)
   await expect(actions).toContainText('模型尚未定价')
   await expect(page.getByRole('heading', { name: /^(需要注意|站点规模)$/ })).toHaveCount(0)
@@ -1623,14 +1665,23 @@ for (const width of [1024, 1440]) {
     const before = requests.length
     const all = actions.getByRole('button', { name: '全部 9 项', exact: true })
     await expect(all).toHaveAttribute('aria-expanded', 'false')
+    const hiddenCritical = actions.getByText('另有 2 项严重', { exact: true })
+    await expect(links.getByText('严重', { exact: true })).toHaveCount(4)
+    await expect(hiddenCritical).toBeVisible()
+    await expect(all).toHaveAttribute('aria-describedby', /\S+/)
+    await expect(all).toHaveAccessibleDescription('另有 2 项严重')
     await all.focus()
     await all.press('Enter')
     await expect(links).toHaveCount(9)
     const less = actions.getByRole('button', { name: '收起', exact: true })
     await expect(less).toHaveAttribute('aria-expanded', 'true')
+    await expect(hiddenCritical).toBeHidden()
+    await expect(less).toHaveAccessibleDescription('')
+    await expect(links.getByText('严重', { exact: true })).toHaveCount(6)
     const listId = await less.getAttribute('aria-controls')
     await expect(page.locator(`[id="${listId}"]`).getByRole('link')).toHaveCount(9)
     await expect(actions.getByRole('link', { name: /渠道错误率超 5%/ })).toHaveAttribute('href', '/admin/quality?days=30&tab=channels')
+    await expect(actions.getByRole('link', { name: /渠道错误率超 5%/ }).getByText('查看渠道健康', { exact: true })).toBeVisible()
     await expect(actions.getByRole('link', { name: /调度池是空的/ })).toHaveAttribute('href', '/admin/pools')
     // 严重的排在前面，提醒（积压、冷却中的 key、空池）在后
     await expect(actions.getByRole('link', { name: /outbox 积压/ })).toContainText('提醒')

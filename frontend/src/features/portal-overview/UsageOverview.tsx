@@ -27,7 +27,7 @@ const OTHER = '\u0000other'
 /// 排行先用一条分段条看占比（颜色与趋势图里的模型一致），下面每个模型一行：
 /// 名次、名称、金额与占比，再给请求数、Token、每次均价和缓存命中——原先单独一张明细表的内容并在这里。
 export function UsageOverview({ data, logSearch, metric, onMetricChange, className }: {
-  data: BreakdownResp; logSearch: PortalLogSearch; metric: UsageMetric
+  data: BreakdownResp; logSearch: PortalLogSearch | undefined; metric: UsageMetric
   onMetricChange: (metric: UsageMetric) => void
   className?: string
 }) {
@@ -65,8 +65,9 @@ export function UsageOverview({ data, logSearch, metric, onMetricChange, classNa
 
   return <div data-slot="usage-overview" className={cn('grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,26.25rem),1fr))] items-stretch gap-4', className)}>
     <SpendTrendView rows={data.data} total={data.total} days={data.days} window={data.window} metric={metric} onMetricChange={onMetricChange} />
-    <Card id="portal-models" className="flex min-w-0 scroll-mt-20 flex-col rounded-xl border-border px-5 py-5">
-      <section aria-label={t('portal:modelSnapshot')} className="flex min-h-0 flex-1 flex-col gap-[18px]">
+    <Card id="portal-models" tabIndex={-1} role="region" aria-label={t('portal:modelSnapshot')}
+      className="flex min-w-0 scroll-mt-28 flex-col rounded-xl border-border px-5 py-5 outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+      <div className="flex min-h-0 flex-1 flex-col gap-[18px]">
         <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
           <h2 className="text-[15px] font-semibold">{t('portal:modelSnapshot')}</h2>
           {models.length > 0 && <span className="text-xs text-muted-foreground tabular-nums">{t('portal:modelCount', { count: models.length })} · {t('portal:modelsTotal', { amount: formatUsd(sum, locale) })}</span>}
@@ -91,8 +92,8 @@ export function UsageOverview({ data, logSearch, metric, onMetricChange, classNa
               ].filter(Boolean).join(' · ')
               const dimmed = active != null && active !== model.model
               return <li key={model.model} className="min-w-0 border-t border-border/60 first:border-t-0">
-                <Link to="/portal/logs" search={{ ...logSearch, model: model.model }} aria-label={t('portal:modelLogs', { model: model.model })} {...hover(model.model)}
-                  className={cn('group grid min-w-0 grid-cols-[1.25rem_minmax(0,1fr)_auto] gap-x-3 gap-y-1 rounded-md px-1 py-3.5 outline-none transition-[background-color,opacity] hover:bg-muted/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70', dimmed && 'opacity-60')}>
+                <Link to="/portal/logs" disabled={!logSearch} search={{ ...logSearch, model: model.model }} aria-label={t('portal:modelLogs', { model: model.model })} {...hover(model.model)}
+                  className={cn('group grid min-w-0 grid-cols-[1.25rem_minmax(0,1fr)_auto] gap-x-3 gap-y-1 rounded-md px-1 py-3.5 outline-none transition-[background-color,opacity] hover:bg-muted/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 aria-disabled:pointer-events-none aria-disabled:opacity-60', dimmed && 'opacity-60')}>
                   <span aria-hidden className="pt-0.5 text-xs tabular-nums text-muted-foreground">{index + 1}</span>
                   <span className="flex min-w-0 items-center gap-2">
                     <span aria-hidden className="size-2 shrink-0 rounded-[2px]" style={{ background: color }} />
@@ -130,7 +131,7 @@ export function UsageOverview({ data, logSearch, metric, onMetricChange, classNa
             {expanded ? t('portal:showTopModels', { count: TOP }) : t('portal:allModels', { count: models.length })}
           </Button>}
         </>}
-      </section>
+      </div>
     </Card>
   </div>
 }

@@ -51,6 +51,19 @@ export function ChannelsPage() {
   const { t } = useTranslation()
   const { confirm, dialog } = useConfirm()
   const page = useChannelsPage()
+  const viewportRef = useRef<HTMLDivElement>(null)
+  const selectionCount = page.activeTab === 'list' ? page.picked.size : 0
+  const showSelectionBar = selectionCount > 0
+
+  useLayoutEffect(() => {
+    const viewport = viewportRef.current
+    if (!showSelectionBar || !viewport) return
+    const checkbox = viewport.querySelector('[data-slot="channel-card"] input[type="checkbox"]:focus:checked')
+    if (!checkbox) return
+    // 批选栏首次占位会缩短视口，给焦点框和偏移各留 2px。
+    const overflow = checkbox.getBoundingClientRect().bottom + 4 - viewport.getBoundingClientRect().bottom
+    if (overflow > 0) viewport.scrollTop += Math.ceil(overflow)
+  }, [showSelectionBar])
 
   // 行操作收成一个引用稳定的对象，内部总是读最新的 page / confirm：
   // 每次渲染给每行新建十几个回调会让行组件的 memo 形同虚设，敲一个字几十行全部重渲染。
@@ -219,7 +232,8 @@ export function ChannelsPage() {
         id="channels-panel-list"
         labelledBy="channels-tabs-list"
         active={page.activeTab === 'list'}
-        className="list-page-section flex-1"
+        // 批选栏退场前仍占位，等列表恢复为末项后再还原表格最小高度。
+        className="list-page-section flex-1 md:not-last:[--table-min-height:8rem] md:not-last:overflow-y-auto"
       >
         <Toolbar
           filters={
@@ -299,6 +313,7 @@ export function ChannelsPage() {
         ) : (
           <div data-slot="table-frame" className="relative flex min-w-0 w-full flex-col">
             <div
+              ref={viewportRef}
               data-slot="table-viewport"
               className="min-h-0 min-w-0 w-full flex-1 overflow-y-auto overscroll-contain px-0.5 pb-1"
             >
@@ -310,7 +325,7 @@ export function ChannelsPage() {
                   <div
                     data-slot="channel-card-grid"
                     aria-label={t('admin:channelsTitle')}
-                    className="grid grid-cols-1 gap-3 lg:grid-cols-2 2xl:grid-cols-3"
+                    className="grid grid-cols-1 gap-3 motion-safe:animate-panel-enter lg:grid-cols-2 2xl:grid-cols-3"
                   >
                     {page.visibleRows.map((item) => (
                       <ChannelRowView key={item.channel.id} view="cards" {...rowState(item)} />
@@ -329,7 +344,7 @@ export function ChannelsPage() {
                       </th>
                     </tr>
                   </thead>
-                  <tbody>
+                  <tbody className="motion-safe:animate-panel-enter">
                     {page.visibleRows.map((item) => (
                       <ChannelRowView key={item.channel.id} view="list" {...rowState(item)} />
                     ))}
@@ -344,7 +359,7 @@ export function ChannelsPage() {
       </TabPanel>
 
       <SelectionBar
-        count={page.activeTab === 'list' ? page.picked.size : 0}
+        count={selectionCount}
         onClear={() => page.setPicked(new Set())}
       >
         <Button size="sm" variant="outline" loading={page.batch.isPending} onClick={() => page.batch.mutate('enable')}>
@@ -391,10 +406,10 @@ export function ChannelsPage() {
       {dialog}
       {page.drawer !== null && page.editingChannel !== undefined && (
         <ChannelDrawer
-          key={`${page.drawer.channel.id}:${page.drawer.focus ?? 'default'}`}
+          key={page.drawer.session}
           channel={page.editingChannel}
           focus={page.drawer.focus}
-          onClose={() => page.setDrawer(null)}
+          onClose={() => page.setDrawer((current) => current === page.drawer ? null : current)}
           onDone={page.invalidate}
         />
       )}

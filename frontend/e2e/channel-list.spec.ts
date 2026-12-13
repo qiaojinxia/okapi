@@ -179,6 +179,22 @@ test('视觉评审：渠道页英文截图', async ({ page }) => {
   await page.screenshot({ path: 'test-results/channel-after-en.png', fullPage: true })
 })
 
+test('渠道编辑：关闭即归还焦点，重开同一行使用新表单', async ({ page }) => {
+  await prepare(page)
+  const edit = rowOf(page, 'openai-main').getByRole('button', { name: '编辑', exact: true })
+  const drawer = page.getByRole('dialog')
+  await edit.click()
+  await drawer.getByRole('tab', { name: '调度', exact: true }).click()
+  await page.keyboard.press('Escape')
+  await expect(edit).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(drawer.getByRole('tab', { name: '接入信息', exact: true })).toHaveAttribute('aria-selected', 'true')
+  await expect(page.locator('[data-slot="drawer-body"]')).toHaveCount(1)
+  await page.keyboard.press('Escape')
+  await expect(edit).toBeFocused()
+  await expect(page.locator('[data-slot="drawer-body"]')).toHaveCount(0)
+})
+
 test('视觉评审：渠道编辑抽屉截图', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await prepare(page)
@@ -577,6 +593,96 @@ test('渠道列表：窗口缩放时「···」菜单收起；窄屏卡片自�
     await page.setViewportSize({ width, height: 844 })
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
   }
+})
+
+test('渠道列表：桌面在表底按空格首次勾选，批选栏出现后焦点仍完整可见且仅表内滚动', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 700 })
+  await prepare(page)
+  await expect(page.getByRole('progressbar')).toHaveCount(6)
+  const viewport = page.locator('[data-slot="table-viewport"]')
+  const checkbox = viewport.getByRole('checkbox', { name: '勾选 spare-compat' })
+  await checkbox.focus()
+  const before = await checkbox.evaluate((el) => {
+    const scroller = el.closest('[data-slot="table-viewport"]')!
+    const gap = () => scroller.getBoundingClientRect().bottom - el.getBoundingClientRect().bottom
+    scroller.scrollTop += 20 - gap()
+    return { gap: gap(), top: scroller.scrollTop, pageY: window.scrollY }
+  })
+  expect(Math.abs(before.gap - 20)).toBeLessThanOrEqual(1)
+  await expect(checkbox).toBeInViewport({ ratio: 1 })
+  await expect(checkbox).toBeFocused()
+
+  await page.keyboard.press('Space')
+  await expect(checkbox).toBeChecked()
+  await expect(page.getByRole('toolbar', { name: '已选 1 项' })).toHaveCSS('opacity', '1')
+  await expect(checkbox).toBeInViewport({ ratio: 1 })
+  await expect(checkbox).toBeFocused()
+  expect(await viewport.evaluate((el) => el.scrollTop)).toBeGreaterThan(before.top)
+  expect(await page.evaluate(() => window.scrollY)).toBe(before.pageY)
+})
+
+for (const width of [320, 390]) {
+  test(`渠道列表 ${width}px：全选后滚到底，批量浮条不遮挡末行和分页`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 })
+    await prepare(page)
+    await page.getByRole('checkbox', { name: '全选本页' }).check()
+    const bar = page.getByRole('toolbar', { name: '已选 5 项' })
+    const last = page.locator('tbody tr').last()
+    const pager = page.getByRole('navigation', { name: '分页' })
+    await expect(bar).toHaveCSS('opacity', '1')
+
+    // 末行进入视口后才会按实际内容排版；每轮重新滚到底，不让 Playwright 为点击自动滚动。
+    await expect(async () => {
+      await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+      const row = (await last.boundingBox())!
+      const nav = (await pager.boundingBox())!
+      const actions = (await bar.boundingBox())!
+      expect(row.y).toBeGreaterThanOrEqual(0)
+      expect(row.y + row.height).toBeLessThanOrEqual(nav.y)
+      expect(nav.y + nav.height).toBeLessThanOrEqual(actions.y)
+      expect(actions.y + actions.height).toBeLessThanOrEqual(page.viewportSize()!.height)
+      for (const target of [last, pager.getByLabel('每页条数'), pager.getByRole('button', { name: '1', exact: true })]) {
+        const hit = await target.evaluate((el) => {
+          const { x, y, width, height } = el.getBoundingClientRect()
+          return el.contains(document.elementFromPoint(x + width / 2, y + height / 2))
+        })
+        expect(hit, target.toString()).toBe(true)
+      }
+    }).toPass({ timeout: 5000 })
+  })
+}
+
+test('渠道列表 768px 英文：全选后表内仍可滚动，批选栏不遮挡分页', async ({ page }) => {
+  await page.setViewportSize({ width: 768, height: 700 })
+  await prepare(page)
+  await page.addInitScript(() => localStorage.setItem('okapi.lang', 'en'))
+  await page.reload()
+  await page.getByRole('checkbox', { name: 'Select all on page' }).check()
+  const viewport = page.locator('[data-slot="table-viewport"]')
+  const pager = page.getByRole('navigation', { name: 'Pagination' })
+  const bar = page.getByRole('toolbar', { name: '5 selected' })
+  await expect(bar).toHaveCSS('opacity', '1')
+  await viewport.hover()
+  await page.mouse.wheel(0, page.viewportSize()!.height)
+  await expect.poll(() => viewport.evaluate((el) => el.scrollTop)).toBeGreaterThan(0)
+
+  const table = (await viewport.boundingBox())!
+  const header = (await viewport.locator('thead th').boundingBox())!
+  const nav = (await pager.boundingBox())!
+  const actions = (await bar.boundingBox())!
+  expect(header.y + header.height).toBeLessThan(table.y + table.height)
+  expect(table.y + table.height).toBeLessThanOrEqual(nav.y)
+  expect(nav.y + nav.height).toBeLessThanOrEqual(actions.y)
+  expect(actions.y + actions.height).toBeLessThanOrEqual(page.viewportSize()!.height)
+  await expect.poll(() => page.evaluate(() => {
+    const root = document.documentElement
+    return root.scrollWidth <= window.innerWidth && root.scrollHeight <= window.innerHeight
+  })).toBe(true)
+
+  const size = pager.getByLabel('Rows per page')
+  await size.click({ trial: true })
+  await size.selectOption('20')
+  await expect(size).toHaveValue('20')
 })
 
 test('渠道列表：1280 宽下卡片不出现横向滚动，路由信息完整可见，内容不越出卡片右缘', async ({ page }) => {

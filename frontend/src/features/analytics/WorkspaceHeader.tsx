@@ -18,7 +18,7 @@ export function WorkspaceContent({ summary, children }: { summary?: ReactNode; c
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-1.5 text-xs text-muted-foreground tabular-nums empty:hidden sm:px-5">
         {summary}
       </div>
-      <div className="w-full min-w-0 border-t border-border/75 bg-card">{children}</div>
+      <div className="w-full min-w-0 border-t border-border/75 bg-card motion-safe:animate-panel-enter">{children}</div>
     </>
   )
 }
