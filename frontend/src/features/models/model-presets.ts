@@ -4,7 +4,7 @@ import type { CAPABILITY_KEYS, MODEL_KINDS } from './types'
 type Capability = (typeof CAPABILITY_KEYS)[number]
 type Modality = 'text' | 'image' | 'audio' | 'video'
 export type PresetNotice = 'gpt6' | 'gpt61Tools' | 'gpt6Tools' | 'gpt61TerraTools' | 'gpt6LongCache' | 'gemini' | 'geminiLegacy' | 'geminiPro'
-  | 'geminiPromotion' | 'imagePricing' | 'deepseek' | 'regional' | 'kimiCache' | 'partial'
+  | 'geminiPromotion' | 'imagePricing' | 'subscriptionImages' | 'deepseek' | 'regional' | 'kimiCache' | 'partial'
 
 export interface ModelPreset {
   id: string
@@ -117,6 +117,12 @@ export const MODEL_PRESETS: readonly ModelPreset[] = [
     inputs: ['text', 'image', 'video'], outputs: ['text', 'image'], contextWindow: 131_072, maxOutput: 32_768,
     capabilities: { vision: true, video: true, tools: false, structured_output: false, reasoning: true, prompt_cache: false, realtime: false, web_search: true },
     checkedAt, source: 'https://ai.google.dev/gemini-api/docs/models/gemini-3.1-flash-image', notices: ['imagePricing'] },
+  // Added 2026-12-13: the Codex CLI's own image tool draws with gpt-image-2 (openai/codex ext/image-generation), so
+  // ChatGPT subscription channels serve it too. No reference price: image billing depends on size and quality.
+  { id: 'gpt-image-2', displayName: 'GPT Image 2', vendor: 'OpenAI', kind: 'image_generation',
+    inputs: ['text', 'image'], outputs: ['image'], capabilities: { vision: true },
+    checkedAt: '2026-12-13', source: 'https://developers.openai.com/api/docs/models/gpt-image-2',
+    notices: ['imagePricing', 'subscriptionImages'] },
   { id: 'deepseek-flash', displayName: 'DeepSeek V4.1 Flash', vendor: 'DeepSeek', kind: 'chat',
     inputs: ['text', 'image'], outputs: ['text'], contextWindow: 1_000_000, maxOutput: 393_216,
     capabilities: { vision: true, tools: true, json: true, reasoning: true, prompt_cache: true },

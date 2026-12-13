@@ -1,6 +1,7 @@
 //! /v1/images/generations 与 /v1/images/edits（IMPLEMENTATION §4.4 媒体计费）：
 //! per_call 按成功张数，ratio/tiered 按响应总用量；价簿固定于准入时。
-//! 仅路由 openai 系渠道。edits 支持 JSON 与 multipart，共用验证、路由和结算。
+//! 路由 openai 系渠道与 ChatGPT 订阅号（后者走 Codex 后端自己的 Images 接口，见 `oauth::codex::images`）。
+//! edits 支持 JSON 与 multipart，共用验证、路由和结算。
 
 use super::admission::Payer;
 use super::state::AppState;
@@ -235,7 +236,9 @@ async fn handle(
         origin.client_type,
     )
     .await
-    {
+    .and_then(|candidates| {
+        subscription_fit(candidates, &input, unit_quote.snapshot.mode == "per_call")
+    }) {
         Ok(candidates) => candidates,
         Err(error) => {
             let _ = refund(state, key, request_id, task).await;
@@ -304,7 +307,10 @@ async fn handle(
             failure.error(&error);
             return Err(error);
         }
-        match input.forward(state, &cand, &upstream_model, endpoint).await {
+        match input
+            .forward(state, &cand, &upstream_model, endpoint, request_id)
+            .await
+        {
             Ok(resp) => {
                 let actual = match request::returned_images(&resp.body, units) {
                     Ok(actual) => {
@@ -374,7 +380,13 @@ async fn handle(
                 // 图片请求非幂等：只有确定上游没受理（准入被拒 / 明确拒收）才换渠道，
                 // 5xx / 超时 / 断连重发可能让上游重复出图，到此为止
                 let disposition = super::account_control::SubmitFailure::of(&err);
-                if disposition.key_fault() {
+                if let Some(secs) = subscription_image_limit(&cand, &err) {
+                    // 订阅号的画图额度用尽：只暂停这个号画图，对话照常（画图额度与对话额度分开算）
+                    state
+                        .sched
+                        .model_cooldown_set(cand.channel_key_id, &canonical, secs)
+                        .await;
+                } else if disposition.key_fault() {
                     super::key_health::failure(
                         state,
                         &cand,
@@ -404,6 +416,49 @@ async fn handle(
     });
     failure.error(&error);
     Err(error)
+}
+
+/// 订阅号接不了这次请求就把订阅号候选拿掉，拿完没候选了回一个点名原因的错误，而不是含糊的
+/// 「无可用渠道」：
+/// - 请求带了订阅号画不了的参数（遮罩、流式取图）→ 400 点名那个参数；
+/// - 价目不是按张计：订阅号的画图接口不保证回 token 用量，按 token 计价会在出图之后才发现结不了账
+///   （白耗一次画图额度还退款报错）→ 503 `image_per_call_pricing`，提示站长把这个型号改成按张计价。
+fn subscription_fit(
+    mut candidates: Vec<okapi_store::ChannelCandidate>,
+    input: &request::Input,
+    per_image: bool,
+) -> Result<Vec<okapi_store::ChannelCandidate>, AppError> {
+    let unsupported = input.subscription_unsupported();
+    if unsupported.is_none() && per_image {
+        return Ok(candidates);
+    }
+    let before = candidates.len();
+    candidates.retain(|cand| !request::is_subscription(cand));
+    if before > 0 && candidates.is_empty() {
+        return Err(match unsupported {
+            Some(param) => AppError::bad_request().with_param(param),
+            None => AppError::new(StatusCode::SERVICE_UNAVAILABLE, codes::NO_AVAILABLE_CHANNEL)
+                .with_param("image_per_call_pricing"),
+        });
+    }
+    Ok(candidates)
+}
+
+/// 订阅号画图回 429：画图额度用尽（或被限速），返回暂停这个号画图的秒数（上游给的恢复时间，
+/// 没给按 60 秒）。别的号 / 别的失败返回 None，照常走 key 级故障登记。
+fn subscription_image_limit(
+    cand: &okapi_store::ChannelCandidate,
+    err: &okapi_providers::UpstreamError,
+) -> Option<i64> {
+    if !request::is_subscription(cand) {
+        return None;
+    }
+    match err {
+        okapi_providers::UpstreamError::Status { status: 429, .. } => {
+            Some(err.retry_after_secs().unwrap_or(60).clamp(1, 7 * 24 * 3600))
+        }
+        _ => None,
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

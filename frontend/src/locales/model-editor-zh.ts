@@ -28,6 +28,7 @@ export const modelPresetNoticesZh = {
   geminiPro: 'Gemini 2.5 Pro 参考价适用于不超过 200K 输入；长上下文还有不同的输出加价，需要单独配置。',
   geminiPromotion: '该参考价有效至 2026-12-31；过期促销价不可再填入。',
   imagePricing: '图像生成可能按图片输出 Token、分辨率或张数收费。请配置实际计费模式和图像输出价格，文本输出价不等于图片价格。',
+  subscriptionImages: 'GPT 订阅号渠道也能接这个模型：在渠道的模型列表里勾上即可。订阅号画图不返回 Token 用量，请按张（按次）计价；按其它方式计价时请求不会派给订阅号。',
   deepseek: '参考价使用官方高峰价格，低峰为一半；预设不会按时段自动切价。',
   regional: 'Qwen 价格受部署区域和输入长度影响；请按实际上游区域配置价格与缓存倍率。',
   kimiCache: 'Kimi K3 支持 5m / 1h 缓存；仅核实了时长支持，未取得明确倍率，不套用 Claude 缓存折扣。',

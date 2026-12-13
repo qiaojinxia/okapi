@@ -177,7 +177,12 @@ export function QuotaMeters({ quota, limits, compact = false }: {
   // 账号窗口之后再画按模型分的周窗口：同样的条。它们只展示——渠道配置的百分比上限（`limits`）管的是账号窗口，不适用于某个模型的周限额
   const rows: Row[] = [
     ...quota.windows,
-    ...(quota.scoped ?? []).map((window): Row => ({ ...window, name: `scoped:${window.model}`, scope: window.model })),
+    // 一项附加额度可能有两个窗口（ChatGPT 的画图额度），key 带上窗口长度；已知的功能名（image_gen 等）翻成人话
+    ...(quota.scoped ?? []).map((window): Row => ({
+      ...window,
+      name: `scoped:${window.model}:${window.window_secs ?? ''}`,
+      scope: t(`admin:channelQuotaScopes.${window.model}`, { defaultValue: window.model }),
+    })),
   ]
   const resetIn = (at: number) => {
     const minutes = Math.max(0, Math.round((at * 1000 - now) / 60_000))

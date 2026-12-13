@@ -9,6 +9,7 @@
 //! `prepare_body` 负责整形；客户端要非流式时由 `collect_json` 把 SSE 聚合回一个 Responses 对象。
 
 pub mod account;
+pub mod images;
 
 use super::{Pkce, Tokens, form_encode, parse_tokens, token_outbound};
 use crate::egress_meter::MeteredSend as _;

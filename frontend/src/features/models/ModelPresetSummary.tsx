@@ -26,6 +26,7 @@ export function ModelPresetSummary({ preset, metadata, applied, canApplyPrice, o
     {preset.cacheTtls?.length ? <p className="text-xs text-muted-foreground">{t('admin:modelPreset.ttls', { values: preset.cacheTtls.join(' / ') })}</p> : null}
     {preset.notices?.includes('partial') && <p className="text-xs leading-5 text-warning-ink">{t('admin:modelPresetNotices.partial')}</p>}
     {preset.notices?.includes('imagePricing') && <p className="text-xs leading-5 text-warning-ink">{t('admin:modelPresetNotices.imagePricing')}</p>}
+    {preset.notices?.includes('subscriptionImages') && <p className="text-xs leading-5 text-warning-ink">{t('admin:modelPresetNotices.subscriptionImages')}</p>}
     {preset.referencePrice && <div className="flex flex-wrap items-center justify-between gap-2 border-t border-primary-subtle-border pt-1.5">
       <span className="text-xs text-muted-foreground">{t('admin:modelPreset.priceReference', preset.referencePrice)}
         {preset.pricingSource && <a href={preset.pricingSource} target="_blank" rel="noopener noreferrer" className="ml-1 rounded-sm text-primary-ink outline-none hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">{t('admin:modelPreset.pricingSource')}</a>}</span>

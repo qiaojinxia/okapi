@@ -1039,6 +1039,7 @@ export default {
   clientProfileMimic: '模拟 Claude Code 客户端',
   clientProfileVersion: '客户端版本',
   clientProfileLatest: '最新',
+  channelQuotaScopes: { image_gen: '画图', imagegen_premium: '画图（高级）' },
   channelQuotaRefreshing: '等待刷新',
   channelQuotaMeterLabel: '{{window}}额度用量',
   channelQuotaLimitMarker: '上限 {{percent}}%',

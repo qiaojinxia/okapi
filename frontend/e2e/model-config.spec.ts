@@ -225,7 +225,7 @@ test('历史不适用倍率灰显保留，编辑并保存不会清空缓存倍�
 })
 
 test('官方预设数据白名单、来源、独立副本和促销期限；不按名称前缀猜测', () => {
-  expect(MODEL_PRESETS).toHaveLength(37)
+  expect(MODEL_PRESETS).toHaveLength(38)
   expect(new Set(MODEL_PRESETS.map((p) => p.id)).size).toBe(MODEL_PRESETS.length)
   expect(new Set(MODEL_PRESETS.map((p) => p.vendor)).size).toBe(6)
   const sourceHosts = ['developers.openai.com', 'platform.claude.com', 'ai.google.dev', 'api-docs.deepseek.com', 'www.alibabacloud.com', 'platform.kimi.ai']
@@ -263,6 +263,12 @@ test('官方预设数据白名单、来源、独立副本和促销期限；不�
     expect(presetMetadata(preset).input_modalities.includes('audio')).toBe(id === 'gpt-6.3-astra')
   }
   expect(findModelPreset('gpt-6.1-terra')!.notices).toContain('gpt61TerraTools')
+  // GPT Image 2（2026-12-13）：Codex CLI 自己的画图工具用它，GPT 订阅号也能接；不给参考价，提示按张计价
+  const image = findModelPreset('gpt-image-2')!
+  expect(image.kind).toBe('image_generation')
+  expect(image.referencePrice).toBeUndefined()
+  expect(image.notices).toEqual(['imagePricing', 'subscriptionImages'])
+  expect(presetMetadata(image).output_modalities).toEqual(['image'])
   expect(findModelPreset('gpt-6.4-astra')).toBeUndefined()
   expect(findModelPreset('gpt-6-astra-custom')).toBeUndefined()
   expect(findModelPreset('kimi-k2.5')).toBeUndefined()
@@ -325,7 +331,7 @@ test('预设按供应商筛选，数量来自目录；搜索仅限当前供应�
   const d = page.getByRole('dialog'), vendor = d.locator('#m-preset-vendor')
   await expect(vendor).toHaveValue('')
   await expect(vendor.locator('option')).toHaveCount(7)
-  await expect(d.getByText(/当前范围 33 个预设/)).toBeVisible()
+  await expect(d.getByText(new RegExp(`当前范围 ${MODEL_PRESETS.length} 个预设`))).toBeVisible()
   const list = d.getByRole('listbox').getByRole('option')
   for (const supplier of new Set(MODEL_PRESETS.map((preset) => preset.vendor))) {
     await vendor.selectOption(supplier)
@@ -381,8 +387,9 @@ test('切换供应商只浏览候选，保留已选模型规格及价格；可�
   await expect(d.locator('#m-name')).toHaveValue('kimi-k3')
   await vendor.selectOption('')
   await d.locator('#m-name').click()
+  // 联想框最多列 40 项（autocomplete-input）
   await expect(d.getByRole('listbox').getByRole('option')).toHaveCount(
-    MODEL_PRESETS.reduce((n, preset) => n + 1 + (preset.aliases?.length ?? 0), 0))
+    Math.min(40, MODEL_PRESETS.reduce((n, preset) => n + 1 + (preset.aliases?.length ?? 0), 0)))
   await d.locator('#m-name').press('Escape')
   await expect(d).toBeVisible()
   await d.getByRole('button', { name: '保存', exact: true }).click()

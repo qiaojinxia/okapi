@@ -136,6 +136,48 @@ impl AppState {
         .await
     }
 
+    /// ChatGPT 订阅号画图 / 改图（`path` 为 `/images/generations` 或 `/images/edits`）：凭证与账号头
+    /// 同订阅号的对话请求（OAuth access token 到点先刷新），地址是渠道 api_base（缺省 Codex 后端）。
+    /// `body` 已经 `oauth::codex::images::image_body` 整形；请求号充当 Codex 的画图轮次 id。
+    pub async fn codex_images(
+        &self,
+        cand: &ChannelCandidate,
+        upstream_model: &str,
+        path: &str,
+        body: Bytes,
+        request_id: uuid::Uuid,
+    ) -> Result<EmbeddingsResponse, UpstreamError> {
+        if let Some(trace) = super::diagnostics::Trace::current() {
+            trace.media(&body, false);
+        }
+        super::account_control::execute(self, cand, upstream_model, path, async {
+            let credential = super::credentials::resolve(self, cand).await?;
+            let account_id = credential
+                .oauth()
+                .and_then(|credential| credential.account_id.as_deref());
+            let api_base = cand
+                .api_base
+                .as_deref()
+                .filter(|base| !base.trim().is_empty())
+                .unwrap_or(okapi_providers::oauth::codex::DEFAULT_API_BASE);
+            let turn_id = request_id.to_string();
+            okapi_providers::oauth::codex::images::images(
+                &self.upstreams.http,
+                okapi_providers::oauth::codex::images::ImageCall {
+                    api_base,
+                    path,
+                    access_token: credential.material(),
+                    account_id,
+                    turn_id: &turn_id,
+                    body,
+                },
+                &outbound(cand),
+            )
+            .await
+        })
+        .await
+    }
+
     /// audio/speech：二进制音频出。
     pub async fn openai_speech(
         &self,

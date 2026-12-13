@@ -174,8 +174,18 @@ impl Input {
         candidate: &okapi_store::ChannelCandidate,
         model: &str,
         endpoint: &str,
+        request_id: uuid::Uuid,
     ) -> Result<okapi_providers::openai::EmbeddingsResponse, okapi_providers::UpstreamError> {
         let path = endpoint.strip_prefix("/v1").unwrap_or(endpoint);
+        if is_subscription(candidate) {
+            let body = okapi_providers::oauth::codex::images::image_body(
+                &self.subscription_json(model)?,
+                path == "/images/edits",
+            )?;
+            return state
+                .codex_images(candidate, model, path, body, request_id)
+                .await;
+        }
         match &self.body {
             Payload::Json(body) => {
                 let body = okapi_providers::rewrite_model(body, &self.model, model)?;
@@ -191,6 +201,58 @@ impl Input {
                 state
                     .openai_audio_multipart(candidate, model, path, parts)
                     .await
+            }
+        }
+    }
+
+    /// 这次请求里 ChatGPT 订阅号画不了的参数（遮罩、流式取图）：有就别把它派给订阅号。
+    pub fn subscription_unsupported(&self) -> Option<&'static str> {
+        if self.stream {
+            return Some("stream");
+        }
+        match &self.body {
+            Payload::Json(bytes) => serde_json::from_slice::<Value>(bytes)
+                .ok()
+                .and_then(|value| okapi_providers::oauth::codex::images::unsupported_param(&value)),
+            Payload::Multipart(parts) => parts
+                .iter()
+                .any(|(name, _, _, _)| name == "mask")
+                .then_some("mask"),
+        }
+    }
+
+    /// 订阅号画图接口只收 JSON：multipart 改图把上传的图转成内联 data URL（与 JSON 改图的
+    /// `images[].image_url` 同形），文本字段照搬；模型名换成上游名。
+    fn subscription_json(&self, model: &str) -> Result<Bytes, okapi_providers::UpstreamError> {
+        let build = |e: serde_json::Error| okapi_providers::UpstreamError::Build(e.to_string());
+        match &self.body {
+            Payload::Json(body) => okapi_providers::rewrite_model(body, &self.model, model),
+            Payload::Multipart(parts) => {
+                let mut out = serde_json::Map::new();
+                let mut images = Vec::new();
+                for (name, _, content_type, data) in parts {
+                    if matches!(name.as_str(), "image" | "image[]") {
+                        let mime = content_type
+                            .as_deref()
+                            .filter(|mime| mime.starts_with("image/"))
+                            .unwrap_or("image/png");
+                        let encoded = base64::prelude::BASE64_STANDARD.encode(data);
+                        images.push(serde_json::json!({
+                            "image_url": format!("data:{mime};base64,{encoded}")
+                        }));
+                    } else if let Ok(text) = std::str::from_utf8(data) {
+                        let value = match name.as_str() {
+                            "model" => Value::String(model.to_owned()),
+                            "n" => text.parse::<u64>().map_or(Value::Null, Value::from),
+                            _ => Value::String(text.to_owned()),
+                        };
+                        out.insert(name.clone(), value);
+                    }
+                }
+                out.insert("images".into(), Value::Array(images));
+                serde_json::to_vec(&Value::Object(out))
+                    .map(Bytes::from)
+                    .map_err(build)
             }
         }
     }
@@ -249,6 +311,12 @@ impl Input {
             )
             .await
     }
+}
+
+/// 候选是不是 ChatGPT 订阅号（画图走 Codex 后端自己的 Images 接口，见 `oauth::codex::images`）。
+pub(super) fn is_subscription(candidate: &okapi_store::ChannelCandidate) -> bool {
+    okapi_providers::registry::lookup(&candidate.provider)
+        .is_some_and(|adapter| adapter.kind == okapi_providers::registry::AdapterKind::CodexOAuth)
 }
 
 pub(super) async fn read(req: Request, state: &AppState, edit: bool) -> Result<Input, AppError> {

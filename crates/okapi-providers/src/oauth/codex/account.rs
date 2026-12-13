@@ -36,6 +36,52 @@ pub(super) fn known_plan(value: Option<&Value>) -> Option<String> {
         .filter(|plan| !plan.is_empty() && *plan != "unknown")
         .map(str::to_owned)
 }
+const WINDOWS: [&str; 2] = ["primary_window", "secondary_window"];
+
+/// 用量接口里的一个窗口（`used_percent` / `limit_window_seconds` / `reset_at`，旧的
+/// `reset_after_seconds` 兜底）；主额度与各项附加额度同一个形状。
+fn usage_window(value: &Value, now: i64) -> Option<quota::ScopedWindow> {
+    Some(quota::ScopedWindow {
+        model: String::new(),
+        used_percent: value.get("used_percent").and_then(quota::percentage)?,
+        window_secs: value
+            .get("limit_window_seconds")
+            .and_then(Value::as_i64)
+            .filter(|n| *n > 0),
+        resets_at: value.get("reset_at").and_then(Value::as_i64).or_else(|| {
+            value
+                .get("reset_after_seconds")
+                .and_then(Value::as_i64)
+                .filter(|n| *n >= 0)
+                .map(|n| now.saturating_add(n))
+        }),
+    })
+}
+
+/// 主额度之外单独计的额度（`additional_rate_limits[]`，Codex CLI 按 `metered_feature` 认，画图是
+/// `image_gen` / `imagegen_premium`）：每个窗口一条，名字取 `metered_feature`。只给控制台展示——
+/// 用尽只说明这一项功能暂时不能用（画图额度用尽由画图请求的 429 暂停那个号画图），不拖累整个账号。
+fn additional_limits(data: &Value, now: i64) -> Vec<quota::ScopedWindow> {
+    data.get("additional_rate_limits")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|limit| {
+            let feature = ["metered_feature", "limit_name"]
+                .into_iter()
+                .filter_map(|key| limit.get(key).and_then(Value::as_str).map(str::trim))
+                .find(|feature| !feature.is_empty())?;
+            let rate = limit.get("rate_limit")?;
+            Some(WINDOWS.into_iter().filter_map(move |name| {
+                let mut window = usage_window(rate.get(name)?, now)?;
+                feature.clone_into(&mut window.model);
+                Some(window)
+            }))
+        })
+        .flatten()
+        .collect()
+}
+
 pub static HOOKS: CodexAccount = CodexAccount;
 pub const EXTENSIONS: AccountExtensions = AccountExtensions {
     authorize: Some(&HOOKS),
@@ -120,24 +166,15 @@ impl QuotaObserver for CodexAccount {
     fn parse_quota(&self, data: &Value, now: i64) -> Option<quota::Snapshot> {
         let root = data.get("rate_limit").or_else(|| data.get("rate_limits"))?;
         let allowed = root.get("allowed").and_then(Value::as_bool);
-        let windows = ["primary_window", "secondary_window"]
+        let windows = WINDOWS
             .into_iter()
             .filter_map(|name| {
-                let value = root.get(name)?;
+                let window = usage_window(root.get(name)?, now)?;
                 Some(quota::Window {
                     name: name.into(),
-                    used_percent: value.get("used_percent").and_then(quota::percentage)?,
-                    window_secs: value
-                        .get("limit_window_seconds")
-                        .and_then(Value::as_i64)
-                        .filter(|n| *n > 0),
-                    resets_at: value.get("reset_at").and_then(Value::as_i64).or_else(|| {
-                        value
-                            .get("reset_after_seconds")
-                            .and_then(Value::as_i64)
-                            .filter(|n| *n >= 0)
-                            .map(|n| now.saturating_add(n))
-                    }),
+                    used_percent: window.used_percent,
+                    window_secs: window.window_secs,
+                    resets_at: window.resets_at,
                 })
             })
             .collect::<Vec<_>>();
@@ -145,7 +182,7 @@ impl QuotaObserver for CodexAccount {
             observed_at: now,
             allowed,
             windows,
-            scoped: Vec::new(),
+            scoped: additional_limits(data, now),
             threshold_window: None,
             plan: known_plan(data.get("plan_type")),
         };
@@ -251,6 +288,44 @@ mod tests {
             .parse_quota(&json!({"rate_limit":{"primary_window":window}}), 0)
             .unwrap();
         assert_eq!(without.plan, None, "没给档位时交给 plan 钩子看 token");
+    }
+
+    /// 附加额度（画图等，Codex CLI 按 `metered_feature` 认）逐窗口进展示用的 scoped，不进账号窗口——
+    /// 画图额度用尽不该让整个号被当成用尽。
+    #[test]
+    fn additional_limits_are_shown_but_do_not_gate_the_account() {
+        use crate::account::quota::ScopedWindow;
+        let data = json!({
+            "plan_type": "plus",
+            "rate_limit": {"primary_window": {"used_percent": 12, "limit_window_seconds": 18000, "reset_at": 9000}},
+            "additional_rate_limits": [
+                {"limit_name": "Image generation", "metered_feature": "image_gen", "rate_limit": {
+                    "primary_window": {"used_percent": 100, "limit_window_seconds": 86400, "reset_at": 7000},
+                    "secondary_window": {"used_percent": 40, "limit_window_seconds": 604_800, "reset_after_seconds": 60}
+                }},
+                {"limit_name": "codex_other", "metered_feature": "", "rate_limit": {
+                    "primary_window": {"used_percent": 70, "limit_window_seconds": 900, "reset_at": 789}
+                }},
+                {"limit_name": "no windows", "metered_feature": "x", "rate_limit": null}
+            ]
+        });
+        let snapshot = CodexAccount.parse_quota(&data, 100).unwrap();
+        assert_eq!(snapshot.windows.len(), 1);
+        assert_eq!(snapshot.headroom(100), Some(88));
+        let scoped = |model: &str, used_percent, resets_at, window_secs| ScopedWindow {
+            model: model.into(),
+            used_percent,
+            resets_at: Some(resets_at),
+            window_secs: Some(window_secs),
+        };
+        assert_eq!(
+            snapshot.scoped,
+            vec![
+                scoped("image_gen", 100, 7000, 86400),
+                scoped("image_gen", 40, 160, 604_800),
+                scoped("codex_other", 70, 789, 900),
+            ]
+        );
     }
 
     #[test]

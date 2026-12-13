@@ -8,6 +8,8 @@ mod channel_creation;
 mod channel_try;
 #[path = "support/client_profiles.rs"]
 mod client_profiles;
+#[path = "support/codex_images.rs"]
+mod codex_images;
 #[path = "support/oauth_maintenance.rs"]
 mod oauth_maintenance;
 #[path = "support/programming_clients.rs"]
@@ -61,6 +63,10 @@ struct Mock {
     codex_stream_error_once: Arc<std::sync::atomic::AtomicBool>,
     /// Codex 上游先回一段推理（摘要 + 收尾时的密文 `gAAAAB-upstream`）再回正文。
     codex_reasoning: Arc<std::sync::atomic::AtomicBool>,
+    /// Codex 后端画图接口（`/codex/images/*`）收到的请求数。
+    codex_images: Arc<AtomicUsize>,
+    /// 画图接口回 429 `usage_limit_reached`（画图额度用尽，`resets_in_seconds` 3600）。
+    image_usage_limit: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Mock {
@@ -432,6 +438,11 @@ async fn spawn_mock(mock: Mock) -> SocketAddr {
             "/codex/responses",
             post(mock_codex_responses).get(mock_codex_socket),
         )
+        .route(
+            "/codex/images/generations",
+            post(codex_images::mock_codex_images),
+        )
+        .route("/codex/images/edits", post(codex_images::mock_codex_images))
         .with_state(mock);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -515,6 +526,8 @@ async fn setup() -> Env {
         codex_stream_error: Arc::default(),
         codex_stream_error_once: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         codex_reasoning: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        codex_images: Arc::new(AtomicUsize::new(0)),
+        image_usage_limit: Arc::new(std::sync::atomic::AtomicBool::new(false)),
     };
     let mock = spawn_mock(mock_state.clone()).await;
 

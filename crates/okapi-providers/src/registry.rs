@@ -402,6 +402,9 @@ const AZURE_MEDIA: &[MediaSurface] = &[
     MediaSurface::Images,
 ];
 const IMAGE_BATCHES: &[MediaSurface] = &[MediaSurface::ImageBatches];
+// ChatGPT subscriptions draw through the Codex backend's own Images endpoint, the way the Codex
+// CLI's image tool does (`oauth::codex::images`); no other media surface exists there.
+const CODEX_MEDIA: &[MediaSurface] = &[MediaSurface::Images];
 
 /// Adding an adapter starts with an explicit registration, rather than a fallback to OpenAI.
 pub const BUILT_INS: &[ProviderDescriptor] = &[
@@ -581,7 +584,7 @@ pub const BUILT_INS: &[ProviderDescriptor] = &[
         native_responses: okapi_domain::provider_contract::CODEX.native_responses,
         ingress: RESPONSES_FORMATS,
         transports: HTTP_AND_WS,
-        media: &[],
+        media: CODEX_MEDIA,
         extensions: &[RequestExtensionKind::CodexClient],
         forward_client_identity: ClientIdentity::Codex,
         account: crate::oauth::codex::account::EXTENSIONS,
@@ -703,14 +706,19 @@ mod tests {
         let openai_shaped = ["openai", "openai_compat", "azure"];
         assert_eq!(serving(MediaSurface::Embeddings), openai_shaped);
         assert_eq!(serving(MediaSurface::Audio), openai_shaped);
-        assert_eq!(serving(MediaSurface::Images), openai_shaped);
+        assert_eq!(
+            serving(MediaSurface::Images),
+            ["openai", "openai_compat", "azure", "codex"]
+        );
         assert_eq!(serving(MediaSurface::Videos), ["openai", "openai_compat"]);
         assert_eq!(serving(MediaSurface::Realtime), ["openai", "openai_compat"]);
         assert_eq!(serving(MediaSurface::ImageBatches), ["gemini", "vertex"]);
-        // Subscription accounts and the pass-through adapter only ever take their own routes.
-        for id in ["anthropic_max", "codex", "custom_pass"] {
+        // Subscription accounts and the pass-through adapter only ever take their own routes;
+        // a ChatGPT subscription also draws (the Codex backend has its own Images endpoint).
+        for id in ["anthropic_max", "custom_pass"] {
             assert!(lookup(id).unwrap().media.is_empty(), "{id}");
         }
+        assert_eq!(lookup("codex").unwrap().media, [MediaSurface::Images]);
     }
 
     #[test]

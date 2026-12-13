@@ -4252,7 +4252,7 @@ codex 渠道缺省只接 Responses（`chat_via_responses` 缺省关、后台没�
   「上游请求体是 Responses 形状」，转换来的请求同样适用。
 
 **没做**：Messages 两跳仍会丢 web_search 服务端工具（这是 Claude Code 的 WebSearch 子请求），以后有需要再改成直连转换。
-claude-* 型号打 GPT 要在渠道上配型号映射（Sub2API 用分组级缺省映射）。订阅出图也没做。
+claude-* 型号打 GPT 要在渠道上配型号映射（Sub2API 用分组级缺省映射）。订阅出图也没做（后来见 §11.87）。
 
 **验收**：
 - providers：`reasoning_ciphertext_round_trips_through_anthropic_thinking_signatures`（去程、直落 Chat 剥掉、非流式与流式回程，
@@ -4266,6 +4266,49 @@ claude-* 型号打 GPT 要在渠道上配型号映射（Sub2API 用分组级缺�
   console 的 `console_diagnose` / `console_model_catalog`、`gateway_fallback` 拿 Codex 当「只接 Responses」样例的
   改为显式关掉转换；`gateway_responses` 的 compact 与 `codex_forwards_cli_0160_*` 补上真机都带的官方 UA
   （UA 不是官方的，originator 不再照转）。
+
+### 11.87 GPT 订阅号画图：照 Codex CLI 的画图工具直打 Codex 后端的 Images 接口（2026-12-13）
+
+起因：用户问「绘图工具是不是调用不了」。线上确实画不了：`/v1/images/*` 只路由 openai / openai_compat / azure
+渠道，订阅号在注册表里不接任何媒体面，线上又没有 OpenAI API key 渠道，也没有渠道登记图片型号。
+
+**Codex 官方的做法**（openai/codex main，`codex-rs/ext/image-generation`、`codex-api/src/endpoint/images.rs`，
+特性 `image_generation` 已是 Stable、缺省开）：给模型挂一个客户端工具 `image_gen.imagegen`，模型调用后由 Codex
+自己 `POST {provider base}/images/generations`（改图 `/images/edits`，最多 5 张输入图，`{"image_url": "data:…"}`），
+`model` 写死 `gpt-image-2`、`quality` / `size` 为 `auto`；ChatGPT 登录时 base 就是 `chatgpt.com/backend-api/codex`，
+凭证、`chatgpt-account-id`、originator 与对话同一套，另带 `x-codex-image-turn-id`。返回 Images API 形状
+（`data[].b64_json`），不带 token 用量。画图额度单独算：用量接口 `additional_rate_limits[]` 里
+`metered_feature` 为 `image_gen` / `imagegen_premium` 的几项，用尽回 429 `usage_limit_reached`。
+Sub2API 走的是另一条路（组一个 Responses 请求、`tool_choice` 强制托管的 `image_generation` 工具再抠图），
+多跑一个对话模型，没照它。
+
+**做法**：
+- 注册表：codex 声明 `MediaSurface::Images`（只此一面）。渠道照旧靠型号列表决定接不接：订阅号渠道勾上 `gpt-image-2`
+  就接画图；`capabilities.images = false` 仍可单独关。
+- 出站（`oauth::codex::images`）：请求体只留官方客户端会发的字段（`prompt` / `model` / `size`，取值在上游档位内的
+  `quality` / `background`，`n > 1` 时的 `n`，改图的内联 `images`）；`response_format` / `user` / `moderation` /
+  `output_format` / `style` 等不转。头同对话（Bearer、账号 id、配套的 UA 与 originator），网关请求号充当
+  `x-codex-image-turn-id`。出图慢，超时 5 分钟。multipart 改图在网关转成 JSON（上传的图变内联 data URL）。
+- 派给订阅号前的筛选（`images::subscription_fit`）：带遮罩或要流式取图的请求不派给订阅号；价目不是按张计价的也不派——
+  订阅号不回 token 用量，按 token 计会在出图之后才发现结不了账。拿掉后没候选了回点名原因的错：400 `mask` / `stream`、
+  503 `image_per_call_pricing`。
+- 画图额度用尽（订阅号画图回 429）：不动 key 状态，只给这个号的这个型号上 `(channel_key, model)` 冷却，时长取正文里的
+  恢复时间（没给按 60 秒）；对话照常用这个号。媒体选路（`candidates::media`）此前不看模型级冷却，现在与对话选路同一张表。
+- 额度展示：`additional_rate_limits[]` 逐窗口进 `quota::Snapshot::scoped`（只展示，不进账号窗口——画图用尽不该把整号当用尽），
+  名字取 `metered_feature`；控制台额度条把 `image_gen` / `imagegen_premium` 显示为「画图」/「画图（高级）」，
+  一项两个窗口时 key 带上窗口长度。
+- 模型预设加 `gpt-image-2`（图片生成、不给参考价），提示订阅号能接、要按张计价。
+
+**怎么用**：订阅号渠道的模型列表勾上 `gpt-image-2`，价目里把它设成按张（按次）计价；客户端用标准画图接口、模型选
+`gpt-image-2`。Codex CLI 要让模型看到它自己的画图工具，得用覆盖内置 OpenAI 地址的方式接网关（自定义服务商时 Codex
+不挂这个工具，见 `ImageGenerationExtension::tools` 的 `is_openai` / `requires_openai_auth` 判断）。
+
+**验收**：providers `oauth::codex::images` 三条（字段白名单、改图只带内联图、遮罩 / 流式不派）、
+`additional_limits_are_shown_but_do_not_gate_the_account`、注册表媒体面表；engine `media_candidates_follow_the_registry`；
+集成 `gateway_oauth_channels::codex_images`：`codex_draws_through_the_subscription_images_endpoint`（身份头、轮次头 = 请求号、
+整形后的请求体、按张结算、multipart 改图转 JSON）、`codex_image_usage_limit_pauses_drawing_but_not_chat`（429 后 key 仍在轮转、
+下一次画图不再打这个号、对话照常）、`codex_images_refuse_masks_and_token_pricing`；前端 `model-config.spec.ts` 预设表。
+真号画图额度的实际数额要上线后看用量接口（本机不连 ChatGPT、不解密渠道凭证）。
 
 ## 12. 容量阶梯与故障模式（架构 Review 结论）
 

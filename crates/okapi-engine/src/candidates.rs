@@ -156,6 +156,10 @@ async fn media_inner(
     let (mut candidates, _) =
         policy_pipeline::build_queue(state, raw, model, &effective, None).await;
     candidates.retain(|c| serves(c, surface));
+    // 单个 key 在这个模型上的短冷却（模型未开通、订阅号的画图额度用尽……）：与对话选路同一张表
+    let key_ids: Vec<i64> = candidates.iter().map(|c| c.channel_key_id).collect();
+    let cooled = state.sched.model_cooldown_active(model, &key_ids).await;
+    candidates.retain(|c| !cooled.contains_key(&c.channel_key_id));
     let before_client = candidates.len();
     candidates.retain(|c| c.allows_client(client_type));
     if before_client > 0 && candidates.is_empty() {
@@ -222,6 +226,7 @@ mod tests {
         assert!(!served("azure", MediaSurface::Videos));
         assert!(!served("gemini", MediaSurface::Embeddings));
         assert!(!served("codex", MediaSurface::Realtime));
+        assert!(served("codex", MediaSurface::Images));
         assert!(!served("anthropic_max", MediaSurface::Realtime));
         assert!(!served("custom_pass", MediaSurface::Images));
         assert!(!served("not-registered", MediaSurface::Audio));
