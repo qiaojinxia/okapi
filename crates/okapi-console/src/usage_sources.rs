@@ -180,19 +180,11 @@ pub(super) fn metrics(
     result.insert("token_usage_basis".into(), json!("settled"));
     result.insert("token_provenance".into(), json!({"observed_requests":observed,"history_complete":complete,"history_coverage_bp":ratio(observed,requests),
         "prompt":axis(row,"prompt",requests,prompt),"completion":axis(row,"completion",requests,completion)}));
-    result.insert(
-        "cache_hit_bp".into(),
-        if complete
-            && paired == eligible
-            && eligible > 0
-            && prompt == Some(denominator)
-            && cached == Some(cache_read)
-        {
-            subset.clone()
-        } else {
-            Value::Null
-        },
-    );
+    // The hit rate counts only requests whose upstream reported both the input and the cache
+    // read: a timed-out or interrupted request (estimated), a recount that disagrees with the
+    // upstream, and a media call with no cache at all (images) are left out of both sides
+    // instead of making the whole window unknown. One such request used to blank the rate.
+    result.insert("cache_hit_bp".into(), subset.clone());
     result.insert("cache_hit_basis".into(), json!("upstream_prompt_tokens"));
     result.insert("measured_cache_hit_bp".into(), subset);
     result.insert("measured_cache_hit_requests".into(), json!(paired));
@@ -452,8 +444,8 @@ mod cache_eligibility_tests {
         assert_eq!(m["measured_cache_hit_coverage_bp"], json!(1_000));
         // 有效下界命中率 = 9_000 / 100_000 = 900 bp（9%），避免被子集 90% 误导
         assert_eq!(m["observed_cache_hit_bp"], json!(900));
-        // 严格全量口径因覆盖未满 100% 仍为 null
-        assert_eq!(m["cache_hit_bp"], serde_json::Value::Null);
+        // 命中率只算上报了缓存的请求，覆盖未满也给出（与 measured 同值）
+        assert_eq!(m["cache_hit_bp"], json!(9_000));
 
         // 当 10 笔有效请求全部上报（含 1 笔 0-prompt 失败）时，覆盖率应为 100%（10000 bp）
         let full = json!({

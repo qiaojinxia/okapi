@@ -456,9 +456,9 @@ async fn portal_charts_expose_cache_writes_performance_and_exact_date_window() {
     let report = poll_until(&env, path, &env.user_token, |b| b["total"]["requests"] == 3).await;
     assert!(report["total"]["cache_write_tokens"].is_null());
     assert_eq!(report["total"]["cache_write_known_requests"], 2);
-    assert!(
-        report["total"]["cache_hit_bp"].is_null(),
-        "未上报不等于零命中"
+    assert_eq!(
+        report["total"]["cache_hit_bp"], 0,
+        "命中率只算上报了缓存的两条；未上报的那条不进分子也不进分母"
     );
     assert_eq!(report["total"]["cache_read_known_requests"], 2);
 }

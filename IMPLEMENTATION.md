@@ -4345,6 +4345,22 @@ Sub2API 走的是另一条路（组一个 Responses 请求、`tool_choice` 强�
 扫码登录建的 anthropic_max / codex 为 true；e2e `subscription channels trust upstream usage by default…`
 （订阅号开关缺省开、关掉后摘要变「已自定义」且提交 false；没动开关的渠道提交体不含该字段）。
 
+### 11.90 缓存命中率只算上游如实报了输入和缓存的请求（2026-12-13）
+
+起因：同上。开了信任后，严格口径仍要求「窗口内每条可计缓存的请求都上游实报输入 + 缓存」，线上近 7 天的破坏者除了
+已消失的本地重算 1452 条，还有 25 条估算（13 条 120 s 空闲超时、12 条已出字但没等到上游用量事件就结束）
+和 3 条画图（Images 接口没有缓存字段）——看几个小时以上的范围几乎总碰到一条，卡片就成了「—」。
+用户定：说不清的不管，只算正常的；图片不算缓存。
+
+**做法**（`usage_sources::metrics`）：`cache_hit_bp` 直接取已有的配对子集——`prompt_source = upstream` 且结算输入 = 上游输入、
+且上游报了缓存读取字段的请求，分子是它们的缓存读取、分母是它们的输入；估算、本地重算、画图（不报缓存字段）都不进分子分母。
+不用改 CH 聚合表（计数器就是原来的 `source_cache_*`）。`measured_* / observed / settled` 几个细分口径照旧返回。
+已知取舍：Gemini 未命中时上游省略缓存字段，这些请求会被排除，Gemini 渠道的命中率会偏高（线上没有 Gemini 渠道）；
+`observed_cache_hit_bp`（缺字段按 0 计的下界）仍在。首页说明文案补上「哪些请求不计入」。
+
+**验收**：`coverage_uses_eligible_requests_and_observed_rate_avoids_survivor_bias` 与 `usage_sources` / `console_analytics` /
+`console_stats` 里原先断言「部分覆盖 → null」的几处改为断言子集值（估算行不进分母、未上报行不算零命中）。
+
 ## 12. 容量阶梯与故障模式（架构 Review 结论）
 
 ### 12.1 容量三档位（前两档只改部署不改代码）

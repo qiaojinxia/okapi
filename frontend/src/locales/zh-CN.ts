@@ -298,7 +298,7 @@ export default {
     metric_throughput: '输出吞吐量',
     throughputHint: '输出 Token ÷ 请求总耗时（含首字等待），用于比较实际处理速度。',
     throughputSampleHint: '仅计算计量单位明确且已记录耗时的 Token 请求：样本输出 Token 合计 ÷ 同批样本总耗时（含首字等待）。当前数据不完整，数值只代表这些样本。',
-    cacheHitHint: '上游实报的缓存读取 Token ÷ 同批输入 Token。',
+    cacheHitHint: '上游实报的缓存读取 Token ÷ 同批输入 Token。只算上游如实报了输入和缓存的请求；超时或中断按估算记账的、画图这类没有缓存的请求不计入。',
     cacheSampleHint: '仅计算同时实报输入 Token 和缓存读取 Token 的请求：样本缓存读取 Token 合计 ÷ 同批样本输入 Token 合计。数值只代表这些样本，缺失记录不按零命中计算。',
     date: "日期",
     unit: "单位：{{unit}}",

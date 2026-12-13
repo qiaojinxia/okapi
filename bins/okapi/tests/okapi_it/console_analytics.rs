@@ -432,7 +432,10 @@ async fn token_quality_exposes_partial_write_subtotal_and_paired_measured_cache_
     );
     assert_eq!(total["measured_cache_hit_requests"], 1);
     assert_eq!(total["measured_cache_hit_bp"], 4000);
-    assert!(total["cache_hit_bp"].is_null());
+    assert_eq!(
+        total["cache_hit_bp"], 4000,
+        "the estimated request is left out"
+    );
     assert_eq!(
         total["token_provenance"]["prompt"]["estimated"]["tokens"],
         100
@@ -988,7 +991,8 @@ async fn cache_reporting_distinguishes_unknown_from_zero_across_admin_views() {
     known["cache_write_reported"] = json!(false);
     insert_values(&env, &[known], None).await;
     let report = poll_until(&env, &path, |body| body["total"]["requests"] == 2).await;
-    assert!(report["total"]["cache_hit_bp"].is_null());
+    // The hit rate counts only the reported request; the unreported one is not a zero hit.
+    assert_eq!(report["total"]["cache_hit_bp"], 0);
     assert!(report["total"]["cache_write_tokens"].is_null());
     assert_eq!(report["total"]["cache_read_known_requests"], 1);
     for path in [
@@ -1002,7 +1006,7 @@ async fn cache_reporting_distinguishes_unknown_from_zero_across_admin_views() {
             .and_then(Value::as_array)
             .and_then(|data| data.first())
             .unwrap_or(&body);
-        assert!(row["cache_hit_bp"].is_null(), "{body}");
+        assert_eq!(row["cache_hit_bp"], 0, "{body}");
         assert_eq!(row["cache_read_known_requests"], 1, "{body}");
     }
 }

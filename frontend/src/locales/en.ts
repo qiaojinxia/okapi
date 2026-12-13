@@ -298,7 +298,7 @@ export default {
     metric_throughput: 'Output throughput',
     throughputHint: 'Output tokens divided by total request duration, including time to first token.',
     throughputSampleHint: 'Uses Token requests with known units and recorded latency: sampled output tokens divided by the same samples’ total duration, including time to first token. Data is incomplete; this value represents only these samples.',
-    cacheHitHint: 'Upstream-reported cache-read tokens divided by input tokens from the same requests.',
+    cacheHitHint: 'Upstream-reported cache-read tokens divided by input tokens from the same requests. Only requests whose upstream reported both are counted; requests billed on an estimate after a timeout or interruption, and calls with no cache such as images, are left out.',
     cacheSampleHint: 'Uses requests reporting both input and cache-read tokens: sampled cache-read tokens divided by input tokens from the same samples. This value represents only these samples; missing records are not counted as zero hits.',
     date: "Date",
     unit: "Unit: {{unit}}",

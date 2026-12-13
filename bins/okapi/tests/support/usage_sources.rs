@@ -70,9 +70,9 @@ fn check_mixed(value: &Value) {
     assert_eq!(value["measured_cache_hit_coverage_bp"], 4000);
     assert_eq!(value["measured_cache_hit_bp"], 8000);
     assert_eq!(value["settled_cache_hit_bp"], 1466);
-    assert!(
-        value["cache_hit_bp"].is_null(),
-        "estimated input is not measured: {value}"
+    assert_eq!(
+        value["cache_hit_bp"], 8000,
+        "estimated input is left out of both sides: {value}"
     );
     assert_eq!(value["cache_hit_basis"], "upstream_prompt_tokens");
 }
@@ -247,7 +247,7 @@ async fn check_retention(env: &Env, ch: &ChClient) {
     assert_eq!(total["measured_cache_hit_requests"], 3);
     assert_eq!(total["measured_cache_hit_coverage_bp"], 5000);
     assert_eq!(total["measured_cache_hit_bp"], 8990);
-    assert!(total["cache_hit_bp"].is_null());
+    assert_eq!(total["cache_hit_bp"], 8990);
     // Same timestamp bucket, model and channel endpoint sources have the same measured subset.
     for path in [
         "/admin/stats/models?days=2&limit=100".to_owned(),
