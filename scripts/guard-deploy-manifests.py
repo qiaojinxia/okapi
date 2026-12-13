@@ -34,6 +34,10 @@ GATEWAY_ROUTER = 'crates/okapi-gateway/src/lib.rs'
 DRAIN_SECS = 330
 PG_BUDGET = 200
 IMAGE_PREFIXES = ('public.ecr.aws/', 'clickhouse/')
+APP_IMAGE_PREFIXES = (
+    'ghcr.io/qiaojinxia/okapi:',
+    '${OKAPI_IMAGE:-ghcr.io/qiaojinxia/okapi:',
+)
 
 
 def load_yaml_docs(path: str) -> list:
@@ -228,11 +232,13 @@ def check_compose(path: str, problems: list[str], app_services: bool) -> str:
     apps = 0
     for name, svc in services.items():
         image = svc.get('image')
-        if image is not None and not image.startswith(IMAGE_PREFIXES):
-            problems.append(f'{path}: {name} 镜像 {image} 不在允许的来源（{", ".join(IMAGE_PREFIXES)}）')
-        if image is None and 'build' not in svc:
+        is_app = 'build' in svc
+        allowed_prefixes = APP_IMAGE_PREFIXES if is_app else IMAGE_PREFIXES
+        if image is not None and not image.startswith(allowed_prefixes):
+            problems.append(f'{path}: {name} 镜像 {image} 不在允许的来源（{", ".join(allowed_prefixes)}）')
+        if image is None and not is_app:
             problems.append(f'{path}: {name} 既无 image 也无 build')
-        if 'build' in svc:
+        if is_app:
             apps += 1
             grace = duration_secs(svc.get('stop_grace_period', '10s'))
             if grace < DRAIN_SECS:

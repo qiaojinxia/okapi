@@ -2,7 +2,8 @@
 # 构建上下文 = 仓库根：docker build -f deploy/Dockerfile .
 
 # ---- 前端 ----
-FROM public.ecr.aws/docker/library/node:22-alpine AS web
+# 前端产物架构无关：跨架构构建时始终在宿主机原生架构运行 Node/Vite，避免 QEMU 模拟
+FROM --platform=$BUILDPLATFORM public.ecr.aws/docker/library/node:22-alpine AS web
 WORKDIR /src
 RUN corepack enable
 COPY frontend/package.json frontend/pnpm-lock.yaml frontend/
@@ -46,9 +47,18 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     && cp target/release/okapi /usr/local/bin/okapi
 
 # ---- 运行时 ----
-FROM public.ecr.aws/docker/library/debian:bookworm-slim
+FROM public.ecr.aws/docker/library/debian:bookworm-slim AS runtime
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl tzdata && rm -rf /var/lib/apt/lists/*
 COPY --from=builder /usr/local/bin/okapi /usr/local/bin/okapi
+ARG OKAPI_BUILD=dev
+ARG OKAPI_VERSION=dev
+LABEL org.opencontainers.image.title="Okapi" \
+      org.opencontainers.image.description="High-performance multi-protocol AI API gateway with deterministic billing" \
+      org.opencontainers.image.url="https://github.com/qiaojinxia/okapi" \
+      org.opencontainers.image.source="https://github.com/qiaojinxia/okapi" \
+      org.opencontainers.image.licenses="AGPL-3.0-only" \
+      org.opencontainers.image.version="${OKAPI_VERSION}" \
+      org.opencontainers.image.revision="${OKAPI_BUILD}"
 USER 65534:65534
 # gateway :8080 / console :8081。程序缺省只听回环（裸机上不意外暴露）；容器里听回环则
 # `docker run -p` 永远连不上，所以镜像里改成全部网卡，对外暴露与否交给端口映射决定

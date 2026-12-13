@@ -15,5 +15,9 @@ frontend/dist
 # 编译用不到、却会让 `COPY . .` 这一层失效的东西
 .claude
 .verify
+.archify
 docs
 IMPLEMENTATION.md
+README.md
+DESIGN.md
+scripts/__pycache__

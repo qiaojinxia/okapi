@@ -37,11 +37,14 @@ x-okapi-env: &okapi-env
   OKAPI_PG_BACKGROUND_STATEMENT_TIMEOUT_MS: ${OKAPI_PG_BACKGROUND_STATEMENT_TIMEOUT_MS:-}
 
 x-okapi-image: &okapi-image
+  # 默认拉取官方多架构预构建镜像（linux/amd64 + linux/arm64）；如需本地源码构建请追加 `--build`，
+  # 或设置 OKAPI_IMAGE 指定版本标签（如 ghcr.io/qiaojinxia/okapi:v0.1.0 或 :main）。
+  image: ${OKAPI_IMAGE:-ghcr.io/qiaojinxia/okapi:latest}
   build:
     context: ..
     dockerfile: deploy/Dockerfile
     args:
-      # 设为 0 可跳过 BoringSSL C++ 编译，纯 Rust 快速构建（不支持 Claude Code 定制 TLS 拟真）
+      # 设为 0 可跳过 C++ / BoringSSL 依赖，纯 Rust 快速构建
       MIMIC_TLS: ${MIMIC_TLS:-1}
       # 构建号（提交号）：`OKAPI_BUILD=$(git rev-parse --short HEAD) docker compose build`
       OKAPI_BUILD: ${OKAPI_BUILD:-dev}

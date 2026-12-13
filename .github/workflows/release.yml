@@ -1,0 +1,299 @@
+name: release
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      publish_latest:
+        description: '同时发布 :latest 标签（正式 v* tag 默认发布；手动触发分支构建时按需开启）'
+        type: boolean
+        default: false
+
+# 最小权限：顶层全关，每个 job 按需单独声明；第三方 action 全部钉提交 SHA（注释标对应版本）。
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  # main 分支连续合入时自动取消旧构建；v* 正式发版永不取消
+  cancel-in-progress: ${{ github.ref_type == 'branch' }}
+
+jobs:
+  # 判定本次事件是否需要发版 / 出镜像：v* tag 与手动触发必跑；main 分支纯文档提交自动跳过，避免空烧多架构编译。
+  plan:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      should_run: ${{ steps.meta.outputs.should_run }}
+      is_release: ${{ steps.meta.outputs.is_release }}
+      is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
+      publish_latest: ${{ steps.meta.outputs.publish_latest }}
+      version: ${{ steps.meta.outputs.version }}
+      build_id: ${{ steps.meta.outputs.build_id }}
+      short_sha: ${{ steps.meta.outputs.short_sha }}
+      ref_name: ${{ steps.meta.outputs.ref_name }}
+      image: ${{ steps.meta.outputs.image }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 20
+      - id: meta
+        name: 计算发布计划与镜像元数据
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          BEFORE_SHA: ${{ github.event.before }}
+          INPUT_PUBLISH_LATEST: ${{ inputs.publish_latest }}
+        run: |
+          set -euo pipefail
+          short_sha="${GITHUB_SHA:0:7}"
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          should_run="true"
+          is_release="false"
+          is_prerelease="false"
+          publish_latest="false"
+
+          if [ "$REF_TYPE" = "tag" ]; then
+            is_release="true"
+            version="$REF_NAME"
+            build_id="${REF_NAME}-${short_sha}"
+            if [[ "$REF_NAME" == *-* ]]; then
+              is_prerelease="true"
+            else
+              publish_latest="true"
+            fi
+          else
+            version="${REF_NAME}-${short_sha}"
+            build_id="${short_sha}"
+            if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$INPUT_PUBLISH_LATEST" = "true" ]; then
+              publish_latest="true"
+            fi
+            # main 分支仅改动文档时不触发多架构重编（首推、强推或超出浅克隆范围时保守执行）
+            if [ "$EVENT_NAME" = "push" ] && [ -n "$BEFORE_SHA" ] \
+              && [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ] \
+              && git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+              changed=$(git diff --name-only "$BEFORE_SHA" "$GITHUB_SHA" \
+                | grep -Ev '^(docs/|\.gitignore$|.*\.md$)' || true)
+              if [ -z "$changed" ]; then
+                should_run="false"
+              fi
+            fi
+          fi
+
+          {
+            echo "should_run=${should_run}"
+            echo "is_release=${is_release}"
+            echo "is_prerelease=${is_prerelease}"
+            echo "publish_latest=${publish_latest}"
+            echo "version=${version}"
+            echo "build_id=${build_id}"
+            echo "short_sha=${short_sha}"
+            echo "ref_name=${REF_NAME}"
+            echo "image=${image}"
+          } >> "$GITHUB_OUTPUT"
+
+          echo "plan: should_run=${should_run} is_release=${is_release} publish_latest=${publish_latest} version=${version} image=${image}"
+
+  # 原生 amd64 / arm64 并行构建（零 QEMU 模拟）：先推单架构 digest，容器内冒烟验证通过后再打包二进制。
+  build:
+    needs: plan
+    if: needs.plan.outputs.should_run == 'true'
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/amd64
+            arch: amd64
+            runner: ubuntu-24.04
+          - platform: linux/arm64
+            arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: build
+        name: 构建并按 digest 推送单架构镜像 (${{ matrix.platform }})
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          file: deploy/Dockerfile
+          platforms: ${{ matrix.platform }}
+          provenance: false
+          sbom: false
+          build-args: |
+            OKAPI_BUILD=${{ needs.plan.outputs.build_id }}
+            OKAPI_VERSION=${{ needs.plan.outputs.version }}
+            MIMIC_TLS=1
+          outputs: type=image,name=${{ needs.plan.outputs.image }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=okapi-release-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=okapi-release-${{ matrix.arch }}
+      - name: 容器冒烟检查 (${{ matrix.platform }})
+        env:
+          IMAGE: ${{ needs.plan.outputs.image }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          docker pull "${IMAGE}@${DIGEST}"
+          docker run --rm "${IMAGE}@${DIGEST}" --version
+          docker run --rm "${IMAGE}@${DIGEST}" --help >/dev/null
+      - name: 记录单架构 digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          mkdir -p digests
+          touch "digests/${DIGEST#sha256:}"
+      - name: 上传 digest 清单
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: digest-${{ matrix.arch }}
+          path: digests/*
+          if-no-files-found: error
+          retention-days: 1
+      - name: 提取预编译二进制并打包 tar.gz (${{ matrix.arch }})
+        if: needs.plan.outputs.is_release == 'true'
+        env:
+          IMAGE: ${{ needs.plan.outputs.image }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          pkg="okapi-${VERSION}-linux-${ARCH}"
+          mkdir -p "stage/${pkg}" release-assets
+          cid=$(docker create "${IMAGE}@${DIGEST}")
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+          docker cp "${cid}:/usr/local/bin/okapi" "stage/${pkg}/okapi"
+          chmod +x "stage/${pkg}/okapi"
+          cp LICENSE README.md "stage/${pkg}/"
+          tar -C stage -czf "release-assets/${pkg}.tar.gz" "${pkg}"
+          ls -lh "release-assets/${pkg}.tar.gz"
+      - name: 上传预编译发布包 (${{ matrix.arch }})
+        if: needs.plan.outputs.is_release == 'true'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: release-bin-${{ matrix.arch }}
+          path: release-assets/*.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+
+  # 合并 amd64 + arm64 摘要为统一多架构 OCI manifest list 并打最终镜像标签。
+  merge-manifest:
+    needs: [plan, build]
+    if: needs.plan.outputs.should_run == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: 下载各架构 digest
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: digest-*
+          merge-multiple: true
+          path: digests
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: 创建并校验多架构镜像清单
+        env:
+          IMAGE: ${{ needs.plan.outputs.image }}
+          IS_RELEASE: ${{ needs.plan.outputs.is_release }}
+          IS_PRERELEASE: ${{ needs.plan.outputs.is_prerelease }}
+          PUBLISH_LATEST: ${{ needs.plan.outputs.publish_latest }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          SHORT_SHA: ${{ needs.plan.outputs.short_sha }}
+          REF_NAME: ${{ needs.plan.outputs.ref_name }}
+        run: |
+          set -euo pipefail
+          tags=("${IMAGE}:sha-${SHORT_SHA}")
+          if [ "$IS_RELEASE" = "true" ]; then
+            tags+=("${IMAGE}:${VERSION}")
+            if [ "$IS_PRERELEASE" != "true" ] && [[ "$VERSION" =~ ^v([0-9]+)\.([0-9]+)\.[0-9]+$ ]]; then
+              tags+=("${IMAGE}:v${BASH_REMATCH[1]}.${BASH_REMATCH[2]}")
+            fi
+          elif [ "$REF_NAME" = "main" ]; then
+            tags+=("${IMAGE}:main")
+          fi
+          if [ "$PUBLISH_LATEST" = "true" ]; then
+            tags+=("${IMAGE}:latest")
+          fi
+
+          sources=()
+          for f in digests/*; do
+            sources+=("${IMAGE}@sha256:$(basename "$f")")
+          done
+          if [ "${#sources[@]}" -ne 2 ]; then
+            echo "期望 2 个架构摘要（amd64/arm64），实际收到 ${#sources[@]}" >&2
+            exit 1
+          fi
+
+          args=()
+          for t in "${tags[@]}"; do
+            args+=(-t "$t")
+          done
+
+          echo "Publishing tags: ${tags[*]}"
+          docker buildx imagetools create "${args[@]}" "${sources[@]}"
+          docker buildx imagetools inspect "${IMAGE}:sha-${SHORT_SHA}"
+
+  # 仅在推送 v* tag 时创建 GitHub Release，附带 Linux amd64/arm64 预编译包与 SHA256SUMS.txt。
+  github-release:
+    needs: [plan, build, merge-manifest]
+    if: needs.plan.outputs.is_release == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: 下载预编译发布包
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: release-bin-*
+          merge-multiple: true
+          path: release-assets
+      - name: 生成 SHA256SUMS.txt
+        run: |
+          set -euo pipefail
+          cd release-assets
+          sha256sum okapi-*.tar.gz > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: 发布 GitHub Release
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+        with:
+          generate_release_notes: true
+          prerelease: ${{ needs.plan.outputs.is_prerelease == 'true' }}
+          files: |
+            release-assets/okapi-*.tar.gz
+            release-assets/SHA256SUMS.txt
+          body: |
+            ### Docker 多架构镜像（`linux/amd64` + `linux/arm64`）
+
+            ```bash
+            docker pull ${{ needs.plan.outputs.image }}:${{ needs.plan.outputs.version }}
+            ```
+
+            ### Linux 预编译二进制（内嵌 Web 前端，Debian 12+ / Ubuntu 24.04+，glibc >= 2.36）
+
+            ```bash
+            # 以 linux/amd64 为例（ARM64 请替换为 linux-arm64）
+            curl -fsSLO https://github.com/${{ github.repository }}/releases/download/${{ needs.plan.outputs.version }}/okapi-${{ needs.plan.outputs.version }}-linux-amd64.tar.gz
+            curl -fsSLO https://github.com/${{ github.repository }}/releases/download/${{ needs.plan.outputs.version }}/SHA256SUMS.txt
+            sha256sum --ignore-missing -c SHA256SUMS.txt
+            tar -xzf okapi-${{ needs.plan.outputs.version }}-linux-amd64.tar.gz --strip-components=1 okapi-${{ needs.plan.outputs.version }}-linux-amd64/okapi
+            ./okapi --version
+            ```

@@ -1,4 +1,5 @@
 # Okapi K8s 形态（IMPLEMENTATION §2.4 Tier2+：gateway HPA + console + worker 单副本组）。
+# 镜像默认指向官方多架构仓库 ghcr.io/qiaojinxia/okapi:latest；生产环境建议钉到具体发布标签（如 :v0.1.0）。
 # 依赖（PG/Redis/CH，NATS 可选）按托管服务或 operator 自备；连接串进 Secret okapi-env。
 # 不设 OKAPI_NATS_URL 即直连形态（worker 直接认领 PG outbox，多副本靠 SKIP LOCKED）。
 #
@@ -39,7 +40,7 @@ spec:
       terminationGracePeriodSeconds: 330
       containers:
         - name: gateway
-          image: okapi:latest
+          image: ghcr.io/qiaojinxia/okapi:latest
           args: ["gateway"]
           envFrom:
             - secretRef: { name: okapi-env }
@@ -124,7 +125,7 @@ spec:
       terminationGracePeriodSeconds: 330
       containers:
         - name: console
-          image: okapi:latest
+          image: ghcr.io/qiaojinxia/okapi:latest
           args: ["console"]
           envFrom:
             - secretRef: { name: okapi-env }
@@ -173,7 +174,7 @@ spec:
     spec:
       containers:
         - name: worker
-          image: okapi:latest
+          image: ghcr.io/qiaojinxia/okapi:latest
           env:
             # worker 做批量写（outbox relay / chsink），池给大些；单副本 × 16 = 16 条
             - name: OKAPI_PG_POOL
