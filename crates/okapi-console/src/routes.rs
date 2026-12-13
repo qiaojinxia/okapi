@@ -410,6 +410,8 @@ fn portal_routes() -> ConsoleRouter {
         .route("/api/teams/{id}/usage", get(teams::team_usage))
         .route("/pay/callback/epay", get(pay::epay_callback))
         .route("/pay/callback/stripe", post(pay::stripe_webhook))
+        .route("/pay/callback/alipay", post(pay::alipay_callback))
+        .route("/pay/callback/wechat", post(pay::wechat_callback))
         .route("/api/pricing", get(portal::public_pricing))
         .route("/api/pricing/stats", get(portal::public_statistics))
         .route("/api/pricing/models", get(portal::public_models))

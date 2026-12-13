@@ -1,11 +1,17 @@
 //! 自助充值支付闭环（IMPLEMENTATION §11.2 / §13-M4）：
-//! epay 聚合（MD5 签名跳转 + 异步回调）与 Stripe Checkout（session 外呼 + webhook 验签）。
+//! - epay 聚合（MD5 签名跳转 + 异步回调）
+//! - Stripe Checkout（session 外呼 + webhook 验签）
+//! - 官方支付宝直连（RSA2 电脑网站跳转 / 当面付扫码 + 异步通知验签）
+//! - 官方微信支付 v3 直连（Native 扫码 + 异步回调 RSA-SHA256 验签 & AEAD_AES_256_GCM 解密）
+//!
 //! 回调幂等 = recharge_orders 状态机单向（0→1 行级原子恰一次）→ credit
 //! （event_type=recharge，actor=system:payment）。
 //!
 //! settings：
 //!   payment_epay   = {gateway_url, pid, key, usd_to_cny_milli?=7000}
 //!   payment_stripe = {secret_key, webhook_secret, api_base?=https://api.stripe.com}
+//!   payment_alipay = {app_id, private_key, alipay_public_key, product?="page"|"f2f", gateway_url?, usd_to_cny_milli?=7000}
+//!   payment_wechat = {mchid, appid, serial_no, private_key, api_v3_key, platform_serial?, platform_public_key, api_base?, usd_to_cny_milli?=7000}
 
 use crate::console_auth::authenticate;
 use axum::Json;
@@ -16,7 +22,7 @@ use okapi_engine::state::AppState;
 use okapi_kernel::error::AppError;
 use okapi_kernel::extract::Json as ExtractJson;
 use okapi_kernel::state::CoreState;
-use okapi_providers::custom_pass::{PassRequest, PassResponse};
+use okapi_providers::custom_pass::PassRequest;
 use okapi_store::payments::Acceptance;
 use rand::RngExt;
 use rand::distr::Alphanumeric;
@@ -25,7 +31,10 @@ use serde_json::{Value, json};
 use sqlx::Connection;
 use std::collections::BTreeMap;
 
+mod alipay;
+mod crypto;
 mod validation;
+mod wechat;
 
 const MIN_TOPUP_MICRO: i64 = 1_000_000; // $1 起充
 /// 每用户每分钟最多下几单（钱包充值与订阅购买合计）。Stripe 每单都要调一次外部 API 建会话，
@@ -64,6 +73,52 @@ struct StripeCfg {
     webhook_secret: String,
     #[serde(default)]
     api_base: Option<String>,
+}
+
+/// 查询站点已完整配置的支付网关列表（供 `/api/me` 告知门户端只展示可用方式）。
+pub async fn configured_gateways(state: &CoreState) -> Vec<&'static str> {
+    let (alipay_raw, wechat_raw, epay_raw, stripe_raw) = tokio::join!(
+        state.setting_cached("payment_alipay"),
+        state.setting_cached("payment_wechat"),
+        state.setting_cached("payment_epay"),
+        state.setting_cached("payment_stripe"),
+    );
+    let mut out = Vec::with_capacity(4);
+    if alipay_raw
+        .as_ref()
+        .as_ref()
+        .is_some_and(alipay::is_configured)
+    {
+        out.push("alipay");
+    }
+    if wechat_raw
+        .as_ref()
+        .as_ref()
+        .is_some_and(wechat::is_configured)
+    {
+        out.push("wechat");
+    }
+    if epay_raw.as_ref().as_ref().is_some_and(epay_configured) {
+        out.push("epay");
+    }
+    if stripe_raw.as_ref().as_ref().is_some_and(stripe_configured) {
+        out.push("stripe");
+    }
+    out
+}
+
+fn epay_configured(raw: &Value) -> bool {
+    let Ok(cfg) = serde_json::from_value::<EpayCfg>(raw.clone()) else {
+        return false;
+    };
+    !cfg.gateway_url.trim().is_empty() && !cfg.pid.trim().is_empty() && !cfg.key.trim().is_empty()
+}
+
+fn stripe_configured(raw: &Value) -> bool {
+    let Ok(cfg) = serde_json::from_value::<StripeCfg>(raw.clone()) else {
+        return false;
+    };
+    !cfg.secret_key.trim().is_empty() && !cfg.webhook_secret.trim().is_empty()
 }
 
 async fn load_cfg<T: serde::de::DeserializeOwned>(
@@ -123,7 +178,7 @@ fn epay_sign<K: AsRef<str> + Ord>(params: &BTreeMap<K, String>, key: &str) -> St
 #[derive(Deserialize)]
 pub struct TopupReq {
     pub amount_micro: i64,
-    /// epay | stripe
+    /// epay | stripe | alipay | wechat
     pub gateway: String,
 }
 
@@ -317,27 +372,7 @@ pub async fn place_order(
                     extra_headers: vec![("idempotency-key".to_owned(), order_no.clone())],
                 })
                 .await;
-            let session = match resp {
-                Ok(PassResponse::Ok { mut stream, .. }) => {
-                    use futures::StreamExt as _;
-                    let mut buf = Vec::new();
-                    while let Some(chunk) = stream.next().await {
-                        let chunk = chunk.map_err(|_| validation::gateway_error())?;
-                        if buf.len().saturating_add(chunk.len()) > 1_048_576 {
-                            return Err(validation::gateway_error());
-                        }
-                        buf.extend_from_slice(&chunk);
-                    }
-                    serde_json::from_slice::<Value>(&buf)
-                        .map_err(|_| validation::gateway_error())?
-                }
-                _ => {
-                    return Err(AppError::new(
-                        StatusCode::BAD_GATEWAY,
-                        "payment_gateway_error",
-                    ));
-                }
-            };
+            let session = validation::read_pass_json(resp).await?;
             let (session_id, pay_url) = validation::checkout_response(&session)?;
             if !okapi_store::payments::bind_checkout(&state.pg, &order_no, session_id).await? {
                 return Err(validation::gateway_error());
@@ -348,6 +383,21 @@ pub async fn place_order(
                 "pay_url": pay_url,
                 "session_id": session_id,
             }))
+        }
+        "alipay" => {
+            alipay::create_order(
+                state,
+                user_id,
+                amount_micro,
+                &order_no,
+                plan,
+                item_name,
+                page,
+            )
+            .await
+        }
+        "wechat" => {
+            wechat::create_order(state, user_id, amount_micro, &order_no, plan, item_name).await
         }
         _ => Err(AppError::bad_request().with_param("gateway")),
     }
@@ -561,6 +611,25 @@ pub async fn stripe_webhook(
         .await?;
     }
     Ok(Json(json!({"received": true})))
+}
+
+/// POST /pay/callback/alipay：官方支付宝 RSA2 异步通知，验签与商户绑定核对后幂等入账，返回纯文本 `success`。
+pub async fn alipay_callback(
+    State(state): State<CoreState>,
+    body: bytes::Bytes,
+) -> Result<String, AppError> {
+    alipay::handle_callback(&state, &body).await
+}
+
+/// POST /pay/callback/wechat：官方微信支付 v3 异步通知，验签与 AEAD_AES_256_GCM 解密后幂等入账。
+pub async fn wechat_callback(
+    State(state): State<CoreState>,
+    headers: HeaderMap,
+    body: bytes::Bytes,
+) -> Result<Json<Value>, AppError> {
+    Ok(Json(
+        wechat::handle_callback(&state, &headers, &body).await?,
+    ))
 }
 
 /// 返佣已在付款事务里记账、还没落到热账本的那一笔（拿着邀请人的用户锁）。

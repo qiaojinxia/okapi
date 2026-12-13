@@ -115,20 +115,22 @@ pub async fn me(
     let key = authenticate(&state, &headers).await?;
     // 余额、订阅池、Web 会话态、合并后的用户/密钥/余额有效期 PG 点查、金额小数位设置五路并行，
     // 把原先 6-7 拍串行往返压成 1 拍并发，且消除余额有效期的重复 users 表点查。
-    let (balance, sub_res, has_web_session, profile_res, raw_decimals) = Box::pin(async {
-        tokio::join!(
-            state.ledger.balance(key.user_id),
-            state.ledger.sub_balance(key.user_id),
-            async {
-                super::auth_web::require_session(&state, &headers)
-                    .await
-                    .is_ok_and(|user_id| user_id == key.actor_user_id())
-            },
-            load_me_profile(&state, &key),
-            state.setting_cached(crate::admin::settings::MONEY_DECIMAL_PLACES_SETTING),
-        )
-    })
-    .await;
+    let (balance, sub_res, has_web_session, profile_res, raw_decimals, payment_gateways) =
+        Box::pin(async {
+            tokio::join!(
+                state.ledger.balance(key.user_id),
+                state.ledger.sub_balance(key.user_id),
+                async {
+                    super::auth_web::require_session(&state, &headers)
+                        .await
+                        .is_ok_and(|user_id| user_id == key.actor_user_id())
+                },
+                load_me_profile(&state, &key),
+                state.setting_cached(crate::admin::settings::MONEY_DECIMAL_PLACES_SETTING),
+                crate::pay::configured_gateways(&state),
+            )
+        })
+        .await;
     let balance = balance?;
     // 订阅池（§11.28）：热值一次 HMGET；窗口外 / 越界为负对用户都显示 0
     let (sub, sub_until) = sub_res?;
@@ -179,6 +181,7 @@ pub async fn me(
         "role": key.role,
         "permissions": permissions,
         "money_decimal_places": money_decimal_places,
+        "payment_gateways": payment_gateways,
     })))
 }
 

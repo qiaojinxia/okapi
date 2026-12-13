@@ -3,14 +3,16 @@ import { Plus, Trash2 } from 'lucide-react'
 import { useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
+import { CopyButton } from '@/components/ui/copy-button'
 import { Drawer, FieldGroup } from '@/components/ui/drawer'
 import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
+import { Select } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { containsSecret, decimalText, isRecord, scaledInteger, settingMeta } from './setting-catalog'
 import type { SettingRow } from './setting-catalog'
-import { EPAY_FIELDS, initialFields, OAUTH_FIELDS, OAUTH_OPTIONAL_FIELDS, parseFields, STRIPE_FIELDS } from './setting-fields'
+import { ALIPAY_FIELDS, EPAY_FIELDS, initialFields, OAUTH_FIELDS, OAUTH_OPTIONAL_FIELDS, parseFields, STRIPE_FIELDS, WECHAT_FIELDS } from './setting-fields'
 import type { FormError, SettingField } from './setting-fields'
 import { initialRefreshPolicy, parseRefreshPolicy, REFRESH_FIELDS } from './oauth-refresh-policy'
 
@@ -27,10 +29,15 @@ export function SettingEditorDrawer({ row, pending, onCancel, onSave }: {
     : typeof row.value === 'boolean' ? 'bool' : typeof row.value === 'number' ? 'number'
     : typeof row.value === 'string' ? 'string' : 'json'
   // 旧值结构不匹配时保留原始编辑能力，不能把无法识别的数据初始化成空对象后覆盖。
-  const unsupportedObject = ['epay', 'stripe', 'ssrf', 'limits', 'oauth_refresh'].includes(requestedMode) && row.value !== null && !isRecord(row.value)
+  const unsupportedObject = ['epay', 'stripe', 'alipay', 'wechat', 'ssrf', 'limits', 'oauth_refresh'].includes(requestedMode) && row.value !== null && !isRecord(row.value)
   const unsupportedArray = requestedMode === 'oauth' && row.value !== null && (!Array.isArray(row.value) || !row.value.every(isRecord))
   const mode = unsupportedObject || unsupportedArray ? 'json' : requestedMode
-  const fields = mode === 'epay' ? EPAY_FIELDS : mode === 'stripe' ? STRIPE_FIELDS : []
+  const fields =
+    mode === 'epay' ? EPAY_FIELDS
+    : mode === 'stripe' ? STRIPE_FIELDS
+    : mode === 'alipay' ? ALIPAY_FIELDS
+    : mode === 'wechat' ? WECHAT_FIELDS
+    : []
   const [draft, setDraft] = useState(() => mode === 'oauth_refresh' ? initialRefreshPolicy(row.value) : initialFields(row.value, fields))
   const [text, setText] = useState(mode === 'price' ? decimalText(row.value, 1_000_000) : mode === 'percent' ? decimalText(row.value, 100) : row.is_secret ? '' : String(row.value ?? ''))
   const [bool, setBool] = useState(row.value === true)
@@ -45,7 +52,7 @@ export function SettingEditorDrawer({ row, pending, onCancel, onSave }: {
 
   // 所有转换在提交前验证；对象的未识别字段随原值保留，避免表单覆盖扩展配置。
   const parsed = (() : { value: unknown; error?: FormError } => {
-    if (mode === 'epay' || mode === 'stripe') return parseFields(draft, fields)
+    if (mode === 'epay' || mode === 'stripe' || mode === 'alipay' || mode === 'wechat') return parseFields(draft, fields)
     if (mode === 'oauth_refresh') return parseRefreshPolicy(draft)
     if (mode === 'ssrf') return { value: { ...draft, allow_http: draft.allow_http === true, allow_http_upstream: draft.allow_http_upstream !== false, allow_private: draft.allow_private === true } }
     if (mode === 'percent') {
@@ -98,7 +105,22 @@ export function SettingEditorDrawer({ row, pending, onCancel, onSave }: {
             <p className="font-medium">{t('admin:pricingBasePublished', { price: (row.published_value ?? 2_000_000) / 1_000_000 })}</p>
             <p className="mt-1 text-muted-foreground">{t('admin:pricingBaseWarning')}</p>
           </div>}
-          {(mode === 'epay' || mode === 'stripe') && <ObjectFields fields={fields} draft={draft} onChange={patch} prefix={formId} />}
+          {(mode === 'epay' || mode === 'stripe' || mode === 'alipay' || mode === 'wechat') && (
+            <>
+              {(mode === 'alipay' || mode === 'wechat') && (
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-border/80 bg-muted/35 px-3 py-2.5 text-xs">
+                  <div className="min-w-0">
+                    <span className="font-medium text-foreground">{t('admin:settingPayCallbackUrl')}</span>
+                    <code className="mt-0.5 block truncate font-mono text-[11px] text-muted-foreground">
+                      {`${window.location.origin}/pay/callback/${mode}`}
+                    </code>
+                  </div>
+                  <CopyButton value={`${window.location.origin}/pay/callback/${mode}`} label={t('admin:settingPayCallbackUrl')} />
+                </div>
+              )}
+              <ObjectFields fields={fields} draft={draft} onChange={patch} prefix={formId} />
+            </>
+          )}
           {mode === 'ssrf' && <>
             <Switch label={t('admin:settingAllowHttpUpstream')} description={t('admin:settingAllowHttpUpstreamHint')} checked={draft.allow_http_upstream !== false} onChange={(v) => patch('allow_http_upstream', v)} />
             <Switch label={t('admin:settingAllowHttp')} description={t('admin:settingAllowHttpHint')} checked={draft.allow_http === true} onChange={(v) => patch('allow_http', v)} />
@@ -157,7 +179,27 @@ function ObjectFields({ fields, draft, onChange, prefix }: {
   prefix: string
 }) {
   const { t } = useTranslation()
-  return <div className="flex min-w-0 flex-col gap-4">{fields.map((field) => <Field key={field.key} label={t(field.label)} htmlFor={`${prefix}-${field.key}`} required={!field.optional} hint={field.kind === 'rate' ? t('admin:settingRateHint') : field.optional ? t('admin:settingOptionalHint') : undefined}>
-    <Input id={`${prefix}-${field.key}`} className="h-11 md:h-9" type={field.kind === 'secret' ? 'password' : 'text'} autoComplete="off" inputMode={field.kind === 'rate' ? 'decimal' : field.kind === 'url' ? 'url' : undefined} value={String(draft[field.key] ?? '')} placeholder={field.placeholder} onChange={(e) => onChange(field.key, e.target.value)} />
+  return <div className="flex min-w-0 flex-col gap-4">{fields.map((field) => <Field key={field.key} label={t(field.label)} htmlFor={`${prefix}-${field.key}`} required={!field.optional} hint={field.kind === 'rate' ? t('admin:settingRateHint') : field.kind === 'secret_textarea' ? t('admin:settingPemHint') : field.optional ? t('admin:settingOptionalHint') : undefined}>
+    {field.kind === 'secret_textarea' ? (
+      <Textarea
+        id={`${prefix}-${field.key}`}
+        rows={4}
+        spellCheck={false}
+        className="font-mono text-base md:text-xs"
+        value={String(draft[field.key] ?? '')}
+        placeholder={field.placeholder}
+        onChange={(e) => onChange(field.key, e.target.value)}
+      />
+    ) : field.kind === 'select' && field.options ? (
+      <Select
+        id={`${prefix}-${field.key}`}
+        className="w-full"
+        value={String(draft[field.key] ?? field.options[0]?.value ?? '')}
+        onChange={(val) => onChange(field.key, val)}
+        options={field.options.map((opt) => ({ value: opt.value, label: t(opt.label) }))}
+      />
+    ) : (
+      <Input id={`${prefix}-${field.key}`} className="h-11 md:h-9" type={field.kind === 'secret' ? 'password' : 'text'} autoComplete="off" inputMode={field.kind === 'rate' ? 'decimal' : field.kind === 'url' ? 'url' : undefined} value={String(draft[field.key] ?? '')} placeholder={field.placeholder} onChange={(e) => onChange(field.key, e.target.value)} />
+    )}
   </Field>)}</div>
 }

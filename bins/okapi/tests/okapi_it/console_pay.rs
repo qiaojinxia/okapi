@@ -15,6 +15,8 @@ use std::fmt::Write as _;
 use std::net::SocketAddr;
 use uuid::Uuid;
 
+#[path = "../support/payment_direct.rs"]
+mod direct;
 #[path = "../support/payment_recovery.rs"]
 mod recovery;
 #[path = "../support/payment_validation.rs"]

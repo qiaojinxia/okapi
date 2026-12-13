@@ -26,6 +26,8 @@ export interface Me {
   permissions: string[]
   /// 后台配置的金额展示小数位数（0–6，缺省 2）。
   money_decimal_places?: number
+  /// 站点已完整配置的在线支付网关（`alipay` / `wechat` / `epay` / `stripe`）。
+  payment_gateways?: string[]
 }
 
 export function useMe() {

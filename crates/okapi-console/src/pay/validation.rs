@@ -1,10 +1,50 @@
 use super::{AppError, BTreeMap, StatusCode, Value};
 use hmac::{Hmac, KeyInit as _, Mac};
+use okapi_providers::custom_pass::PassResponse;
 use serde::Deserialize;
 use sha2::Sha256;
 
 pub(super) fn gateway_error() -> AppError {
     AppError::new(StatusCode::BAD_GATEWAY, "payment_gateway_error")
+}
+
+/// 读取 `PassUpstream::probe` 返回的 2xx JSON 响应（上限 1 MiB）。
+pub(super) async fn read_pass_json(
+    resp: Result<PassResponse, okapi_providers::UpstreamError>,
+) -> Result<Value, AppError> {
+    match resp {
+        Ok(PassResponse::Ok { mut stream, .. }) => {
+            use futures::StreamExt as _;
+            let mut buf = Vec::new();
+            while let Some(chunk) = stream.next().await {
+                let chunk = chunk.map_err(|_| gateway_error())?;
+                if buf.len().saturating_add(chunk.len()) > 1_048_576 {
+                    return Err(gateway_error());
+                }
+                buf.extend_from_slice(&chunk);
+            }
+            serde_json::from_slice::<Value>(&buf).map_err(|_| gateway_error())
+        }
+        _ => Err(gateway_error()),
+    }
+}
+
+/// 校验支付二维码链接（仅允许指定协议如 `https` / `weixin`，禁空白与控制字符）。
+pub(super) fn valid_qr_url(url: &str, allowed_schemes: &[&str]) -> bool {
+    if url.is_empty()
+        || url.len() > 512
+        || url.chars().any(char::is_whitespace)
+        || url.chars().any(char::is_control)
+    {
+        return false;
+    }
+    let Ok(parsed) = reqwest::Url::parse(url) else {
+        return false;
+    };
+    allowed_schemes.contains(&parsed.scheme())
+        && parsed.host_str().is_some()
+        && parsed.username().is_empty()
+        && parsed.password().is_none()
 }
 
 pub(super) fn checkout_response(value: &Value) -> Result<(&str, &str), AppError> {
@@ -28,7 +68,7 @@ pub(super) fn checkout_response(value: &Value) -> Result<(&str, &str), AppError>
     Ok((id, url))
 }
 
-fn valid_identity(value: &str, max: usize) -> bool {
+pub(super) fn valid_identity(value: &str, max: usize) -> bool {
     !value.is_empty()
         && value.len() <= max
         && !value.chars().any(char::is_whitespace)
@@ -48,24 +88,38 @@ pub(super) fn required<'a>(
 }
 
 pub(super) fn epay_params(query: &str) -> Result<BTreeMap<String, String>, AppError> {
-    if query.len() > 16_384 || query.split('&').count() > 64 {
-        return Err(AppError::bad_request().with_param("query"));
+    parse_strict_urlencoded(query, 16_384, 64, "query")
+}
+
+/// 严格解析 `application/x-www-form-urlencoded` 回调表单（支付宝异步通知字段多，放宽到 64 KiB / 128 项）。
+pub(super) fn form_params(body: &str) -> Result<BTreeMap<String, String>, AppError> {
+    parse_strict_urlencoded(body, 65_536, 128, "body")
+}
+
+fn parse_strict_urlencoded(
+    raw: &str,
+    max_bytes: usize,
+    max_pairs: usize,
+    param_name: &'static str,
+) -> Result<BTreeMap<String, String>, AppError> {
+    if raw.len() > max_bytes || raw.split('&').count() > max_pairs {
+        return Err(AppError::bad_request().with_param(param_name));
     }
     // URL's form decoder is intentionally forgiving. Reject broken escapes
     // first rather than signing a repaired representation of the input.
-    let bytes = query.as_bytes();
+    let bytes = raw.as_bytes();
     for (i, byte) in bytes.iter().enumerate() {
         if *byte == b'%'
             && !bytes
                 .get(i + 1..i + 3)
                 .is_some_and(|pair| pair.iter().all(u8::is_ascii_hexdigit))
         {
-            return Err(AppError::bad_request().with_param("query"));
+            return Err(AppError::bad_request().with_param(param_name));
         }
     }
     let mut url =
         reqwest::Url::parse("https://callback.invalid").map_err(|_| AppError::internal())?;
-    url.set_query(Some(query));
+    url.set_query(Some(raw));
     let mut params = BTreeMap::new();
     for (key, value) in url.query_pairs() {
         if key.is_empty()
@@ -75,7 +129,7 @@ pub(super) fn epay_params(query: &str) -> Result<BTreeMap<String, String>, AppEr
                 .insert(key.into_owned(), value.into_owned())
                 .is_some()
         {
-            return Err(AppError::bad_request().with_param("query"));
+            return Err(AppError::bad_request().with_param(param_name));
         }
     }
     Ok(params)

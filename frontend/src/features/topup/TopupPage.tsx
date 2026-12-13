@@ -12,8 +12,10 @@ import { Input } from '@/components/ui/input'
 import { PageHeader } from '@/components/ui/page'
 import { Segmented } from '@/components/ui/segmented'
 import { toast } from '@/components/ui/toast'
-import { gotoPayment } from '@/features/topup/payment'
-import type { TopupResp } from '@/features/topup/payment'
+import { PaymentQrModal } from '@/features/topup/PaymentQrModal'
+import type { QrOrderSession } from '@/features/topup/PaymentQrModal'
+import { gotoPayment, isQrPayUrl, resolveOnlineGateways } from '@/features/topup/payment'
+import type { OnlineGateway, TopupResp } from '@/features/topup/payment'
 import { useMe } from '@/hooks/use-auth'
 import { apiFetch } from '@/lib/api'
 import { describeError } from '@/lib/i18n'
@@ -191,14 +193,29 @@ function RedeemCard() {
 function RechargeCard({ initialAmount }: { initialAmount?: string }) {
   const { t, i18n } = useTranslation()
   const locale = i18n.language
+  const me = useMe()
+  const availableGateways = resolveOnlineGateways(me.data?.payment_gateways)
   const [usd, setUsd] = useState(initialAmount ?? '10')
-  const [gateway, setGateway] = useState('epay')
+  const [selectedGateway, setSelectedGateway] = useState<OnlineGateway>('epay')
+  const gateway: OnlineGateway = availableGateways.includes(selectedGateway)
+    ? selectedGateway
+    : availableGateways[0]
   const [error, setError] = useState<string | null>(null)
+  const [qrOrder, setQrOrder] = useState<QrOrderSession | null>(null)
 
   // 写不成金额的（`1e3`、`abc`）记 0，按低于起充额处理
   const amountMicro = usdToMicro(usd) ?? 0
   const belowMin = amountMicro < MIN_TOPUP_USD * 1_000_000
   const presetHit = PRESETS.find((v) => String(v) === usd)
+
+  const gatewayLabel = (gw: OnlineGateway) => {
+    switch (gw) {
+      case 'alipay': return t('portal:payGatewayAlipay')
+      case 'wechat': return t('portal:payGatewayWechat')
+      case 'stripe': return 'Stripe'
+      default: return 'epay'
+    }
+  }
 
   const topup = useMutation({
     mutationFn: () =>
@@ -208,6 +225,20 @@ function RechargeCard({ initialAmount }: { initialAmount?: string }) {
       }),
     onSuccess: (data) => {
       setError(null)
+      if (typeof data.qr_code === 'string' && data.qr_code !== '') {
+        if (!isQrPayUrl(data.qr_code)) {
+          setError(t('portal:topupNoUrl'))
+          return
+        }
+        setQrOrder({
+          order_no: data.order_no,
+          gateway: data.gateway,
+          qr_code: data.qr_code,
+          pay_amount: data.pay_amount,
+          currency: data.currency,
+        })
+        return
+      }
       if (data.pay_url === null) {
         setError(t('portal:topupNoUrl'))
         return
@@ -219,6 +250,7 @@ function RechargeCard({ initialAmount }: { initialAmount?: string }) {
 
   return (
     <Card>
+      <PaymentQrModal order={qrOrder} kind="topup" onClose={() => setQrOrder(null)} />
       <CardHeader className="border-b border-border/60 pb-4">
         <CardTitle className="flex items-center gap-2">
           <CreditCard className="h-4 w-4 text-primary" />
@@ -286,11 +318,8 @@ function RechargeCard({ initialAmount }: { initialAmount?: string }) {
                 className="w-full [&>button]:flex-1"
                 ariaLabel={t('portal:topupGateway')}
                 value={gateway}
-                onChange={setGateway}
-                options={[
-                  { value: 'epay', label: 'epay' },
-                  { value: 'stripe', label: 'Stripe' },
-                ]}
+                onChange={(v) => setSelectedGateway(v as OnlineGateway)}
+                options={availableGateways.map((gw) => ({ value: gw, label: gatewayLabel(gw) }))}
               />
             </Field>
           </div>

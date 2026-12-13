@@ -175,7 +175,13 @@ mod tests {
     /// 真实的收款 / 登录配置键名不像密钥（`payment_stripe` 等），密钥在值里：逐字段打码，其余字段照常回显。
     #[test]
     fn secret_fields_inside_real_setting_values_are_redacted() {
-        for key in ["payment_stripe", "payment_epay", "oauth_providers"] {
+        for key in [
+            "payment_stripe",
+            "payment_epay",
+            "payment_alipay",
+            "payment_wechat",
+            "oauth_providers",
+        ] {
             assert!(
                 !is_secret_key(key),
                 "{key} 走逐字段打码，不整键隐藏（编辑表单要回显非密钥字段）"
@@ -190,6 +196,16 @@ mod tests {
         assert_eq!(
             redact_secret_fields(&epay),
             json!({"gateway_url": "https://pay.example", "pid": "1001", "key": REDACTED, "usd_to_cny_milli": 7000})
+        );
+        let alipay = json!({"app_id": "20210001", "private_key": "priv", "alipay_public_key": "pub", "product": "page", "usd_to_cny_milli": 7000});
+        assert_eq!(
+            redact_secret_fields(&alipay),
+            json!({"app_id": "20210001", "private_key": REDACTED, "alipay_public_key": REDACTED, "product": "page", "usd_to_cny_milli": 7000})
+        );
+        let wechat = json!({"mchid": "1900000109", "appid": "wx1", "serial_no": "SER1", "private_key": "priv", "api_v3_key": "0123456789abcdef0123456789abcdef", "platform_serial": "PUB_KEY_ID_1", "platform_public_key": "pub"});
+        assert_eq!(
+            redact_secret_fields(&wechat),
+            json!({"mchid": "1900000109", "appid": "wx1", "serial_no": "SER1", "private_key": REDACTED, "api_v3_key": REDACTED, "platform_serial": "PUB_KEY_ID_1", "platform_public_key": REDACTED})
         );
         let oauth =
             json!([{"code": "github", "client_id": "Iv1.abc", "client_secret": "gh-secret"}]);

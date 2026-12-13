@@ -15,8 +15,10 @@ import { TableSkeleton } from '@/components/ui/skeleton'
 import { EmptyState, ErrorState } from '@/components/ui/state'
 import { TBody, THead, Table, Td, Th, Tr } from '@/components/ui/table'
 import { toast } from '@/components/ui/toast'
-import { gotoPayment } from '@/features/topup/payment'
-import type { TopupResp } from '@/features/topup/payment'
+import { PaymentQrModal } from '@/features/topup/PaymentQrModal'
+import type { QrOrderSession } from '@/features/topup/PaymentQrModal'
+import { gotoPayment, isQrPayUrl, resolveOnlineGateways } from '@/features/topup/payment'
+import type { OnlineGateway, TopupResp } from '@/features/topup/payment'
 import { useMe } from '@/hooks/use-auth'
 import { apiFetch } from '@/lib/api'
 import { describeError } from '@/lib/i18n'
@@ -103,8 +105,23 @@ export function PortalPlansPage() {
   const queryClient = useQueryClient()
   const me = useMe()
   const { confirm, dialog } = useConfirm()
-  const [gateway, setGateway] = useState<'wallet' | 'epay' | 'stripe'>('wallet')
+  const onlineGateways = resolveOnlineGateways(me.data?.payment_gateways)
+  const [selectedGateway, setSelectedGateway] = useState<'wallet' | OnlineGateway>('wallet')
+  const gateway: 'wallet' | OnlineGateway =
+    selectedGateway === 'wallet' || onlineGateways.includes(selectedGateway)
+      ? selectedGateway
+      : 'wallet'
   const [error, setError] = useState<string | null>(null)
+  const [qrOrder, setQrOrder] = useState<QrOrderSession | null>(null)
+
+  const gatewayLabel = (gw: OnlineGateway) => {
+    switch (gw) {
+      case 'alipay': return t('portal:payGatewayAlipay')
+      case 'wechat': return t('portal:payGatewayWechat')
+      case 'stripe': return 'Stripe'
+      default: return 'epay'
+    }
+  }
 
   const plans = useQuery({
     queryKey: qk.publicPlans,
@@ -123,7 +140,7 @@ export function PortalPlansPage() {
   // 成功或换了套餐才换新键
   const walletAttempt = useRef<{ plan: string; key: string } | null>(null)
   const checkout = useMutation({
-    mutationFn: ({ plan_code, gw }: { plan_code: string; gw: 'wallet' | 'epay' | 'stripe' }) => {
+    mutationFn: ({ plan_code, gw }: { plan_code: string; gw: 'wallet' | OnlineGateway }) => {
       let headers: Record<string, string> | undefined
       if (gw === 'wallet') {
         if (walletAttempt.current?.plan !== plan_code) walletAttempt.current = { plan: plan_code, key: newOperationKey() }
@@ -145,6 +162,20 @@ export function PortalPlansPage() {
           queryClient.invalidateQueries({ queryKey: qk.mySubscription }),
           queryClient.invalidateQueries({ queryKey: qk.myLedger }),
         ])
+        return
+      }
+      if ('qr_code' in data && typeof data.qr_code === 'string' && data.qr_code !== '') {
+        if (!isQrPayUrl(data.qr_code)) {
+          setError(t('portal:topupNoUrl'))
+          return
+        }
+        setQrOrder({
+          order_no: data.order_no,
+          gateway: data.gateway,
+          qr_code: data.qr_code,
+          pay_amount: data.pay_amount,
+          currency: data.currency,
+        })
         return
       }
       if (!('pay_url' in data) || data.pay_url === null) {
@@ -182,6 +213,7 @@ export function PortalPlansPage() {
   return (
     <div className="flex min-w-0 flex-col gap-5">
       {dialog}
+      <PaymentQrModal order={qrOrder} kind="subscription" onClose={() => setQrOrder(null)} />
       <PageHeader
         title={t('portal:plansNav')}
         description={t('portal:plansDesc')}
@@ -198,11 +230,10 @@ export function PortalPlansPage() {
               size="field"
               ariaLabel={t('portal:planPayWith')}
               value={gateway}
-              onChange={(v) => setGateway(v as 'wallet' | 'epay' | 'stripe')}
+              onChange={(v) => setSelectedGateway(v as 'wallet' | OnlineGateway)}
               options={[
                 { value: 'wallet', label: t('portal:planPayWallet') },
-                { value: 'epay', label: 'epay' },
-                { value: 'stripe', label: 'Stripe' },
+                ...onlineGateways.map((gw) => ({ value: gw, label: gatewayLabel(gw) })),
               ]}
             />
           </div>
@@ -464,7 +495,7 @@ function PlanCard({
 }: {
   plan: PublicPlan
   current: SubscriptionView | null
-  gateway: 'wallet' | 'epay' | 'stripe'
+  gateway: 'wallet' | OnlineGateway
   walletBalanceMicro: number | null
   busy: boolean
   anyBusy: boolean

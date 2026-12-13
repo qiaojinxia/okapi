@@ -232,10 +232,12 @@ mod tests {
             ("origin", "https://stripe.com"),
             ("host", "api.example.com"),
         ]);
-        assert!(!is_csrf_violation(
-            &Method::POST,
+        for callback in [
             "/pay/callback/stripe",
-            &webhook
-        ));
+            "/pay/callback/alipay",
+            "/pay/callback/wechat",
+        ] {
+            assert!(!is_csrf_violation(&Method::POST, callback, &webhook));
+        }
     }
 }

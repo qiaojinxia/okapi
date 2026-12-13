@@ -91,6 +91,8 @@ export const qk = {
   myLogins: ['me', 'logins'] as const,
   mySessions: ['me', 'sessions'] as const,
   myGroups: ['me', 'groups'] as const,
+  /// 扫码支付弹窗轮询单笔充值单状态的专用键，避免与账单页完整分页键互相干扰。
+  myOrderPoll: (orderNo: string) => ['me', 'orders', 'poll', orderNo] as const,
   adminGroups,
   adminGroupsPage: (page: Page) => paged(adminGroups, page),
   /// 用户抽屉里分配分组用的全量目录（不带 limit 时接口回全部）。

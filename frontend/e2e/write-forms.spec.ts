@@ -2710,3 +2710,93 @@ test('充值下单：快捷档与最低额挡在提交前，下单体是 micro �
   await page.getByRole('button', { name: /去支付/ }).click()
   await expect(page.getByRole('alert').filter({ hasText: '服务内部错误' })).toBeVisible()
 })
+
+test('写表单：官方支付宝跳转与微信扫码支付弹窗自动轮询到账', async ({ page }) => {
+  await prepare(page)
+  const orders: Json[] = []
+  let orderStatus = 0
+  let reply: Json = {
+    order_no: 'OK-WX-1',
+    gateway: 'wechat',
+    pay_url: null,
+    qr_code: 'weixin://wxpay/bizpayurl?pr=okapi_e2e_qr_001',
+    currency: 'CNY',
+    pay_amount: '70.00',
+  }
+  await page.route('**/api/me', async (route) => {
+    await route.fulfill({
+      json: {
+        user_id: 1,
+        username: 'demo',
+        key_id: 1,
+        group: 'default',
+        balance_micro: 10_000_000,
+        balance_expires_at: null,
+        subscription_remaining_micro: 0,
+        subscription_until_unix: 0,
+        role: 1,
+        permissions: [],
+        payment_gateways: ['alipay', 'wechat'],
+      },
+    })
+  })
+  await page.route('**/api/me/topup', async (route) => {
+    orders.push(route.request().postDataJSON() as Json)
+    await route.fulfill({ json: reply })
+  })
+  await page.route('**/api/me/orders?*', async (route) => {
+    await route.fulfill({
+      json: {
+        data: [{ id: 1, order_no: 'OK-WX-1', status: orderStatus, gateway: 'wechat', pay_amount: '70.00', currency: 'CNY', amount_micro: 10_000_000, paid_at: orderStatus === 1 ? '2026-12-12T12:00:00Z' : null, created_at: '2026-12-12T11:59:00Z' }],
+        next_before: null,
+      },
+    })
+  })
+
+  await page.goto('/portal/topup')
+  // /api/me 公布 payment_gateways 后只展示已配置的支付宝与微信支付，并默认选中第一个
+  const gwGroup = page.getByRole('group', { name: '支付网关' })
+  await expect(gwGroup.getByRole('button')).toHaveCount(2)
+  await expect(gwGroup.getByRole('button', { name: '支付宝' })).toHaveAttribute('aria-pressed', 'true')
+
+  // 切到微信支付并下单 → 打开二维码弹层，渲染矢量 SVG 并展示人民币金额与订单号
+  await gwGroup.getByRole('button', { name: '微信支付' }).click()
+  await page.getByRole('button', { name: /去支付/ }).click()
+  await expect.poll(() => orders.length).toBe(1)
+  expect(orders[0]).toEqual({ amount_micro: 10_000_000, gateway: 'wechat' })
+
+  const modal = page.getByRole('dialog', { name: '微信扫码支付' })
+  await expect(modal).toBeVisible()
+  await expect(modal).toContainText('¥70.00')
+  await expect(modal).toContainText('OK-WX-1')
+  await expect(modal.locator('svg[role="img"] path')).toHaveAttribute('d', /^M\d+,\d+/)
+
+  // 模拟上游异步回调核销后点击「我已完成支付」→ 弹层自动切到支付成功态
+  orderStatus = 1
+  await modal.getByRole('button', { name: '我已完成支付' }).click()
+  await expect(modal).toContainText('支付成功，余额已自动到账')
+  await modal.getByRole('button', { name: '关闭', exact: true }).last().click()
+  await expect(modal).toHaveCount(0)
+
+  // 支付宝电脑网站支付：表单 POST 到网关
+  const pays: { url: string; method: string; body: string | null }[] = []
+  await page.route('https://openapi.alipay.test/**', async (route) => {
+    const r = route.request()
+    pays.push({ url: r.url(), method: r.method(), body: r.postData() })
+    await route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>alipay</title>' })
+  })
+  reply = {
+    order_no: 'OK-ALI-1',
+    gateway: 'alipay',
+    pay_url: 'https://openapi.alipay.test/gateway.do',
+    params: { app_id: '20210001', method: 'alipay.trade.page.pay', sign_type: 'RSA2', sign: 'sig_rsa2' },
+    currency: 'CNY',
+    pay_amount: '70.00',
+  }
+  await gwGroup.getByRole('button', { name: '支付宝' }).click()
+  await page.getByRole('button', { name: /去支付/ }).click()
+  await expect.poll(() => pays.length).toBe(1)
+  expect(pays[0].method).toBe('POST')
+  expect(pays[0].url).toBe('https://openapi.alipay.test/gateway.do')
+  expect(pays[0].body).toContain('sign_type=RSA2')
+})

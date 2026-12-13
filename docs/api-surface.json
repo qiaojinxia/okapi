@@ -3,7 +3,7 @@
   "evidence": "static route inventory; runtime/business behavior unverified",
   "sources": {
     "crates/okapi-console/src/lib.rs": "6df6adb3c1b36725cdd9ae2874d30ba84251270e1ae386a6456e643f1bb59352",
-    "crates/okapi-console/src/routes.rs": "42879040645e578beae969317d90d36f4d05e61818ae3c2bd0e1e193f4eec45d",
+    "crates/okapi-console/src/routes.rs": "99a4b701170c3b32a7ce356aadd4321f089b7d83b2dcba8181d9861413067f20",
     "crates/okapi-gateway/src/lib.rs": "9567429de338a71b655b80698fab70a5d4d91275abb7c68fa31dfa80778cf4b5"
   },
   "endpoints": [
@@ -2309,7 +2309,7 @@
       "handler": "playground::chat",
       "registration": "explicit",
       "source": "crates/okapi-console/src/routes.rs",
-      "line": 419
+      "line": 421
     },
     {
       "surface": "console",
@@ -2318,7 +2318,7 @@
       "handler": "playground::parameters",
       "registration": "explicit",
       "source": "crates/okapi-console/src/routes.rs",
-      "line": 420
+      "line": 422
     },
     {
       "surface": "console",
@@ -2327,7 +2327,7 @@
       "handler": "playground::parameters",
       "registration": "implicit_head",
       "source": "crates/okapi-console/src/routes.rs",
-      "line": 420
+      "line": 422
     },
     {
       "surface": "console",
@@ -2534,7 +2534,7 @@
       "handler": "portal::notices",
       "registration": "explicit",
       "source": "crates/okapi-console/src/routes.rs",
-      "line": 417
+      "line": 419
     },
     {
       "surface": "console",
@@ -2543,106 +2543,106 @@
       "handler": "portal::notices",
       "registration": "implicit_head",
       "source": "crates/okapi-console/src/routes.rs",
+      "line": 419
+    },
+    {
+      "surface": "console",
+      "method": "GET",
+      "path": "/api/plans",
+      "handler": "subscriptions::list_public",
+      "registration": "explicit",
+      "source": "crates/okapi-console/src/routes.rs",
+      "line": 398
+    },
+    {
+      "surface": "console",
+      "method": "HEAD",
+      "path": "/api/plans",
+      "handler": "subscriptions::list_public",
+      "registration": "implicit_head",
+      "source": "crates/okapi-console/src/routes.rs",
+      "line": 398
+    },
+    {
+      "surface": "console",
+      "method": "GET",
+      "path": "/api/playground/presets",
+      "handler": "playground::presets",
+      "registration": "explicit",
+      "source": "crates/okapi-console/src/routes.rs",
+      "line": 423
+    },
+    {
+      "surface": "console",
+      "method": "HEAD",
+      "path": "/api/playground/presets",
+      "handler": "playground::presets",
+      "registration": "implicit_head",
+      "source": "crates/okapi-console/src/routes.rs",
+      "line": 423
+    },
+    {
+      "surface": "console",
+      "method": "GET",
+      "path": "/api/pricing",
+      "handler": "portal::public_pricing",
+      "registration": "explicit",
+      "source": "crates/okapi-console/src/routes.rs",
+      "line": 415
+    },
+    {
+      "surface": "console",
+      "method": "HEAD",
+      "path": "/api/pricing",
+      "handler": "portal::public_pricing",
+      "registration": "implicit_head",
+      "source": "crates/okapi-console/src/routes.rs",
+      "line": 415
+    },
+    {
+      "surface": "console",
+      "method": "GET",
+      "path": "/api/pricing/groups",
+      "handler": "portal::public_groups",
+      "registration": "explicit",
+      "source": "crates/okapi-console/src/routes.rs",
+      "line": 418
+    },
+    {
+      "surface": "console",
+      "method": "HEAD",
+      "path": "/api/pricing/groups",
+      "handler": "portal::public_groups",
+      "registration": "implicit_head",
+      "source": "crates/okapi-console/src/routes.rs",
+      "line": 418
+    },
+    {
+      "surface": "console",
+      "method": "GET",
+      "path": "/api/pricing/models",
+      "handler": "portal::public_models",
+      "registration": "explicit",
+      "source": "crates/okapi-console/src/routes.rs",
+      "line": 417
+    },
+    {
+      "surface": "console",
+      "method": "HEAD",
+      "path": "/api/pricing/models",
+      "handler": "portal::public_models",
+      "registration": "implicit_head",
+      "source": "crates/okapi-console/src/routes.rs",
       "line": 417
     },
     {
       "surface": "console",
       "method": "GET",
-      "path": "/api/plans",
-      "handler": "subscriptions::list_public",
-      "registration": "explicit",
-      "source": "crates/okapi-console/src/routes.rs",
-      "line": 398
-    },
-    {
-      "surface": "console",
-      "method": "HEAD",
-      "path": "/api/plans",
-      "handler": "subscriptions::list_public",
-      "registration": "implicit_head",
-      "source": "crates/okapi-console/src/routes.rs",
-      "line": 398
-    },
-    {
-      "surface": "console",
-      "method": "GET",
-      "path": "/api/playground/presets",
-      "handler": "playground::presets",
-      "registration": "explicit",
-      "source": "crates/okapi-console/src/routes.rs",
-      "line": 421
-    },
-    {
-      "surface": "console",
-      "method": "HEAD",
-      "path": "/api/playground/presets",
-      "handler": "playground::presets",
-      "registration": "implicit_head",
-      "source": "crates/okapi-console/src/routes.rs",
-      "line": 421
-    },
-    {
-      "surface": "console",
-      "method": "GET",
-      "path": "/api/pricing",
-      "handler": "portal::public_pricing",
-      "registration": "explicit",
-      "source": "crates/okapi-console/src/routes.rs",
-      "line": 413
-    },
-    {
-      "surface": "console",
-      "method": "HEAD",
-      "path": "/api/pricing",
-      "handler": "portal::public_pricing",
-      "registration": "implicit_head",
-      "source": "crates/okapi-console/src/routes.rs",
-      "line": 413
-    },
-    {
-      "surface": "console",
-      "method": "GET",
-      "path": "/api/pricing/groups",
-      "handler": "portal::public_groups",
-      "registration": "explicit",
-      "source": "crates/okapi-console/src/routes.rs",
-      "line": 416
-    },
-    {
-      "surface": "console",
-      "method": "HEAD",
-      "path": "/api/pricing/groups",
-      "handler": "portal::public_groups",
-      "registration": "implicit_head",
-      "source": "crates/okapi-console/src/routes.rs",
-      "line": 416
-    },
-    {
-      "surface": "console",
-      "method": "GET",
-      "path": "/api/pricing/models",
-      "handler": "portal::public_models",
-      "registration": "explicit",
-      "source": "crates/okapi-console/src/routes.rs",
-      "line": 415
-    },
-    {
-      "surface": "console",
-      "method": "HEAD",
-      "path": "/api/pricing/models",
-      "handler": "portal::public_models",
-      "registration": "implicit_head",
-      "source": "crates/okapi-console/src/routes.rs",
-      "line": 415
-    },
-    {
-      "surface": "console",
-      "method": "GET",
       "path": "/api/pricing/stats",
       "handler": "portal::public_statistics",
       "registration": "explicit",
       "source": "crates/okapi-console/src/routes.rs",
-      "line": 414
+      "line": 416
     },
     {
       "surface": "console",
@@ -2651,7 +2651,7 @@
       "handler": "portal::public_statistics",
       "registration": "implicit_head",
       "source": "crates/okapi-console/src/routes.rs",
-      "line": 414
+      "line": 416
     },
     {
       "surface": "console",
@@ -2660,7 +2660,7 @@
       "handler": "registration::public_policy",
       "registration": "explicit",
       "source": "crates/okapi-console/src/routes.rs",
-      "line": 428
+      "line": 430
     },
     {
       "surface": "console",
@@ -2669,7 +2669,7 @@
       "handler": "registration::public_policy",
       "registration": "implicit_head",
       "source": "crates/okapi-console/src/routes.rs",
-      "line": 428
+      "line": 430
     },
     {
       "surface": "console",
@@ -2678,7 +2678,7 @@
       "handler": "setup::run",
       "registration": "explicit",
       "source": "crates/okapi-console/src/routes.rs",
-      "line": 429
+      "line": 431
     },
     {
       "surface": "console",
@@ -2687,7 +2687,7 @@
       "handler": "setup::status",
       "registration": "explicit",
       "source": "crates/okapi-console/src/routes.rs",
-      "line": 427
+      "line": 429
     },
     {
       "surface": "console",
@@ -2696,7 +2696,7 @@
       "handler": "setup::status",
       "registration": "implicit_head",
       "source": "crates/okapi-console/src/routes.rs",
-      "line": 427
+      "line": 429
     },
     {
       "surface": "console",
@@ -2768,7 +2768,7 @@
       "handler": "auth_web::email_code",
       "registration": "explicit",
       "source": "crates/okapi-console/src/routes.rs",
-      "line": 431
+      "line": 433
     },
     {
       "surface": "console",
@@ -2777,7 +2777,7 @@
       "handler": "auth_web::create_key",
       "registration": "explicit",
       "source": "crates/okapi-console/src/routes.rs",
-      "line": 439
+      "line": 441
     },
     {
       "surface": "console",
@@ -2786,7 +2786,7 @@
       "handler": "key_copy::copy",
       "registration": "explicit",
       "source": "crates/okapi-console/src/routes.rs",
-      "line": 441
+      "line": 443
     },
     {
       "surface": "console",
@@ -2795,7 +2795,7 @@
       "handler": "auth_web::login",
       "registration": "explicit",
       "source": "crates/okapi-console/src/routes.rs",
-      "line": 434
+      "line": 436
     },
     {
       "surface": "console",
@@ -2804,7 +2804,7 @@
       "handler": "auth_web::logout",
       "registration": "explicit",
       "source": "crates/okapi-console/src/routes.rs",
-      "line": 435
+      "line": 437
     },
     {
       "surface": "console",
@@ -2813,7 +2813,7 @@
       "handler": "oauth::list_providers",
       "registration": "explicit",
       "source": "crates/okapi-console/src/routes.rs",
-      "line": 442
+      "line": 444
     },
     {
       "surface": "console",
@@ -2822,7 +2822,7 @@
       "handler": "oauth::list_providers",
       "registration": "implicit_head",
       "source": "crates/okapi-console/src/routes.rs",
-      "line": 442
+      "line": 444
     },
     {
       "surface": "console",
@@ -2831,7 +2831,7 @@
       "handler": "oauth::start",
       "registration": "explicit",
       "source": "crates/okapi-console/src/routes.rs",
-      "line": 443
+      "line": 445
     },
     {
       "surface": "console",
@@ -2840,7 +2840,7 @@
       "handler": "oauth::start",
       "registration": "implicit_head",
       "source": "crates/okapi-console/src/routes.rs",
-      "line": 443
+      "line": 445
     },
     {
       "surface": "console",
@@ -2849,7 +2849,7 @@
       "handler": "oauth::callback",
       "registration": "explicit",
       "source": "crates/okapi-console/src/routes.rs",
-      "line": 444
+      "line": 446
     },
     {
       "surface": "console",
@@ -2858,7 +2858,7 @@
       "handler": "oauth::callback",
       "registration": "implicit_head",
       "source": "crates/okapi-console/src/routes.rs",
-      "line": 444
+      "line": 446
     },
     {
       "surface": "console",
@@ -2867,7 +2867,7 @@
       "handler": "auth_web::password_forgot",
       "registration": "explicit",
       "source": "crates/okapi-console/src/routes.rs",
-      "line": 432
+      "line": 434
     },
     {
       "surface": "console",
@@ -2876,7 +2876,7 @@
       "handler": "auth_web::password_reset",
       "registration": "explicit",
       "source": "crates/okapi-console/src/routes.rs",
-      "line": 433
+      "line": 435
     },
     {
       "surface": "console",
@@ -2885,7 +2885,7 @@
       "handler": "auth_web::register",
       "registration": "explicit",
       "source": "crates/okapi-console/src/routes.rs",
-      "line": 430
+      "line": 432
     },
     {
       "surface": "console",
@@ -2894,7 +2894,7 @@
       "handler": "auth_web::session_key",
       "registration": "explicit",
       "source": "crates/okapi-console/src/routes.rs",
-      "line": 440
+      "line": 442
     },
     {
       "surface": "console",
@@ -2903,7 +2903,7 @@
       "handler": "auth_web::totp_confirm",
       "registration": "explicit",
       "source": "crates/okapi-console/src/routes.rs",
-      "line": 437
+      "line": 439
     },
     {
       "surface": "console",
@@ -2912,7 +2912,7 @@
       "handler": "auth_web::totp_disable",
       "registration": "explicit",
       "source": "crates/okapi-console/src/routes.rs",
-      "line": 438
+      "line": 440
     },
     {
       "surface": "console",
@@ -2921,7 +2921,7 @@
       "handler": "auth_web::totp_enroll",
       "registration": "explicit",
       "source": "crates/okapi-console/src/routes.rs",
-      "line": 436
+      "line": 438
     },
     {
       "surface": "console",
@@ -2970,6 +2970,15 @@
     },
     {
       "surface": "console",
+      "method": "POST",
+      "path": "/pay/callback/alipay",
+      "handler": "pay::alipay_callback",
+      "registration": "explicit",
+      "source": "crates/okapi-console/src/routes.rs",
+      "line": 413
+    },
+    {
+      "surface": "console",
       "method": "GET",
       "path": "/pay/callback/epay",
       "handler": "pay::epay_callback",
@@ -2994,6 +3003,15 @@
       "registration": "explicit",
       "source": "crates/okapi-console/src/routes.rs",
       "line": 412
+    },
+    {
+      "surface": "console",
+      "method": "POST",
+      "path": "/pay/callback/wechat",
+      "handler": "pay::wechat_callback",
+      "registration": "explicit",
+      "source": "crates/okapi-console/src/routes.rs",
+      "line": 414
     },
     {
       "surface": "gateway",

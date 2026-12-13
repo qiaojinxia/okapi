@@ -182,12 +182,30 @@ function SettingSummary({ row }: { row: SettingRow }) {
     <Badge variant={value.allow_private ? 'warning' : 'muted'}>{t(value.allow_private ? 'admin:settingPrivateAllowed' : 'admin:settingPublicOnly')}</Badge>
   </>
   if (typeof value === 'boolean') return <Badge variant={value ? 'success' : 'muted'} dot>{t(value ? 'common:enabled' : 'common:disabled')}</Badge>
-  if (isRecord(value) && (row.key === 'payment_epay' || row.key === 'payment_stripe')) {
-    const required = row.key === 'payment_epay' ? ['gateway_url', 'pid', 'key'] : ['secret_key', 'webhook_secret']
+  if (
+    isRecord(value) &&
+    (row.key === 'payment_epay' ||
+      row.key === 'payment_stripe' ||
+      row.key === 'payment_alipay' ||
+      row.key === 'payment_wechat')
+  ) {
+    const required =
+      row.key === 'payment_epay' ? ['gateway_url', 'pid', 'key']
+      : row.key === 'payment_stripe' ? ['secret_key', 'webhook_secret']
+      : row.key === 'payment_alipay' ? ['app_id', 'private_key', 'alipay_public_key']
+      : ['mchid', 'appid', 'serial_no', 'api_v3_key', 'private_key', 'platform_public_key']
     const complete = required.every((key) => typeof value[key] === 'string' && String(value[key]).trim() !== '')
+    const merchantSummary =
+      row.key === 'payment_epay' && typeof value.pid === 'string'
+        ? t('admin:settingMerchantSummary', { id: value.pid })
+      : row.key === 'payment_alipay' && typeof value.app_id === 'string'
+        ? t('admin:settingAlipaySummary', { id: value.app_id })
+      : row.key === 'payment_wechat' && typeof value.mchid === 'string'
+        ? t('admin:settingMerchantSummary', { id: value.mchid })
+      : null
     return <>
       <Badge variant={complete ? 'success' : 'warning'} dot>{t(complete ? 'admin:settingSet' : 'admin:settingIncomplete')}</Badge>
-      {row.key === 'payment_epay' && typeof value.pid === 'string' && <span className="max-w-full truncate text-xs text-muted-foreground">{t('admin:settingMerchantSummary', { id: value.pid })}</span>}
+      {merchantSummary !== null && <span className="max-w-full truncate text-xs text-muted-foreground">{merchantSummary}</span>}
     </>
   }
   if (row.key === 'model_rpm_limits' && isRecord(value)) return <>

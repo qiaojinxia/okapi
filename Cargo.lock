@@ -2204,6 +2204,7 @@ dependencies = [
  "aes-gcm",
  "anyhow",
  "async-nats",
+ "aws-lc-rs",
  "axum",
  "base64 0.22.1",
  "bcrypt",

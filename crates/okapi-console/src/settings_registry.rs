@@ -111,6 +111,8 @@ pub(crate) static REGISTRY: &[SettingSpec] = &[
     }),
     plain("payment_epay", "未配置"),
     plain("payment_stripe", "未配置"),
+    plain("payment_alipay", "未配置"),
+    plain("payment_wechat", "未配置"),
     plain("balance_low_threshold_micro", "0 = 不发余额低事件"),
     plain("surge_inflight_threshold", "0 = surge 永不触发"),
     plain(okapi_kernel::margin::SETTING_KEY, "关"),
@@ -244,6 +246,8 @@ mod tests {
             "realtime_max_conns_per_key",
             "payment_stripe",
             "payment_epay",
+            "payment_alipay",
+            "payment_wechat",
             "oauth_providers",
             "site_name",
         ] {

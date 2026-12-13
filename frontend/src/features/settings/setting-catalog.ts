@@ -16,7 +16,7 @@ export const SETTINGS_TABS = ['registration', 'notice', 'notify', 'smtp', 'priva
 export type SettingsTab = (typeof SETTINGS_TABS)[number]
 /// 有专用表单的页签：高级设置里对应的键给「前往设置」而不是通用编辑器。
 export type SettingsSection = 'registration' | 'notice' | 'notify' | 'smtp' | 'privacy' | 'compliance' | 'timezone' | 'display' | 'egress'
-export type SettingEditor = 'auto' | 'number' | 'price' | 'percent' | 'epay' | 'stripe' | 'limits' | 'ssrf' | 'oauth' | 'oauth_refresh'
+export type SettingEditor = 'auto' | 'number' | 'price' | 'percent' | 'epay' | 'stripe' | 'alipay' | 'wechat' | 'limits' | 'ssrf' | 'oauth' | 'oauth_refresh'
 export type SettingGroup = 'payment' | 'identity' | 'traffic' | 'security' | 'other'
 
 export const SETTING_GROUPS = [
@@ -41,6 +41,8 @@ const CATALOG: Record<string, SettingMeta> = {
   checkin_policy: { label: 'admin:checkinTitle', description: 'admin:checkinDesc', group: 'payment', editor: 'auto', section: 'registration' },
   payment_epay: { label: 'admin:settingEpay', description: 'admin:settingEpayDesc', group: 'payment', editor: 'epay' },
   payment_stripe: { label: 'admin:settingStripe', description: 'admin:settingStripeDesc', group: 'payment', editor: 'stripe' },
+  payment_alipay: { label: 'admin:settingAlipay', description: 'admin:settingAlipayDesc', group: 'payment', editor: 'alipay' },
+  payment_wechat: { label: 'admin:settingWechat', description: 'admin:settingWechatDesc', group: 'payment', editor: 'wechat' },
   oauth_providers: { label: 'admin:settingOAuth', description: 'admin:settingOAuthDesc', group: 'identity', editor: 'oauth' },
   oauth_refresh_policy: { label: 'admin:oauthPolicyTitle', description: 'admin:oauthPolicyDescription', group: 'identity', editor: 'oauth_refresh' },
   notify_channels: { label: 'admin:notify', description: 'admin:settingNotifyDesc', group: 'identity', editor: 'auto', section: 'notify' },

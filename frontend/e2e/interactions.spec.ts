@@ -676,6 +676,62 @@ test('只读权限可以浏览高级配置但不会出现编辑入口', async ({
   expect(writes).toHaveLength(0)
 })
 
+test('支付宝与微信支付直连配置：回调地址提示、模式切换与脱敏密钥保留', async ({ page }) => {
+  const { values } = await advancedSettings(page)
+  values.payment_alipay = {
+    app_id: '20210001',
+    product: 'page',
+    private_key: '********',
+    alipay_public_key: '********',
+    usd_to_cny_milli: 7000,
+  }
+  values.payment_wechat = {
+    mchid: '1900000109',
+    appid: 'wx123456',
+    serial_no: 'SER01',
+    api_v3_key: '********',
+    private_key: '********',
+    platform_serial: 'PUB_KEY_ID_1',
+    platform_public_key: '********',
+    usd_to_cny_milli: 7000,
+  }
+  await stubAdminSettings(page, values)
+  await page.reload()
+  await page.getByRole('tab', { name: '高级设置' }).click()
+
+  await page.getByRole('article', { name: '支付宝官方直连' }).getByRole('button').click()
+  let dialog = page.getByRole('dialog', { name: '支付宝官方直连' })
+  await expect(dialog).toContainText('/pay/callback/alipay')
+  await expect(dialog.getByLabel('应用 AppID')).toHaveValue('20210001')
+  await dialog.getByLabel('支付产品模式').selectOption('f2f')
+  await dialog.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  expect(values.payment_alipay).toMatchObject({
+    app_id: '20210001',
+    product: 'f2f',
+    private_key: '********',
+    alipay_public_key: '********',
+    usd_to_cny_milli: 7000,
+  })
+
+  await page.getByRole('article', { name: '微信支付 v3 直连' }).getByRole('button').click()
+  dialog = page.getByRole('dialog', { name: '微信支付 v3 直连' })
+  await expect(dialog).toContainText('/pay/callback/wechat')
+  await expect(dialog.getByLabel('商户号（mchid）')).toHaveValue('1900000109')
+  await dialog.getByLabel('微信支付公钥 ID / 平台证书序列号').fill('PUB_KEY_ID_2')
+  await dialog.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  expect(values.payment_wechat).toMatchObject({
+    mchid: '1900000109',
+    appid: 'wx123456',
+    serial_no: 'SER01',
+    platform_serial: 'PUB_KEY_ID_2',
+    api_v3_key: '********',
+    private_key: '********',
+    platform_public_key: '********',
+  })
+})
+
 test('门户按任务分组，搜索支持分组、空态、清空和回车跳转', async ({ page }) => {
   await prepare(page)
   await page.goto('/portal/ledger')
@@ -701,6 +757,66 @@ test('门户按任务分组，搜索支持分组、空态、清空和回车跳�
   await expect(search).toHaveValue('')
   await expect(nav.locator('[aria-current=page]')).toHaveAttribute('href', '/portal/keys')
 })
+
+for (const reducedMotion of ['no-preference', 'reduce'] as const) {
+  const behavior = reducedMotion === 'reduce' ? '减效下正文不移动' : '正文上移淡入，搜索不重播，连点以最后一页为准'
+  test(`侧栏切页：${behavior}`, async ({ page }) => {
+    await prepare(page, ['*'], 'zh-CN')
+    await page.emulateMedia({ reducedMotion })
+    await page.goto('/admin/roles')
+    const nav = page.getByRole('complementary')
+    const title = page.getByRole('main').getByRole('heading', { level: 1 })
+    await expect(title).toHaveText('角色与权限')
+    const shell = await page.getByRole('banner').evaluateHandle((bar) => [bar, document.getElementById('app-navigation')])
+    const entries = await title.evaluateHandle((initial) => {
+      const log: { duration: number; frames: { opacity: number; y: number }[] }[] = []
+      window.addEventListener('animationstart', ({ animationName, target }) => {
+        if (animationName !== 'page-enter' || !(target instanceof Element) || !target.closest('main') || target.contains(initial)) return
+        const effect = target.getAnimations().find((a) => a instanceof CSSAnimation && a.animationName === animationName)?.effect
+        if (!(effect instanceof KeyframeEffect)) return
+        const frames = effect.getKeyframes().map(({ opacity, transform, translate }) => ({
+          opacity: Number(opacity),
+          y: new DOMMatrixReadOnly(String(transform ?? 'none')).m42 + parseFloat(String(translate).split(' ')[1] ?? '0'),
+        }))
+        log.push({ duration: Number(effect.getTiming().duration), frames })
+      })
+      return log
+    })
+    const afterPaint = () => entries.evaluate(async (log) => {
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+      return log
+    })
+
+    await nav.getByRole('link', { name: '用户', exact: true }).click()
+    await expect(title).toHaveText('用户列表')
+    const first = await afterPaint()
+    expect(await shell.evaluate((nodes) => nodes.every((node) => node?.isConnected))).toBe(true)
+    if (reducedMotion === 'reduce') {
+      expect(first.flatMap(({ frames }) => frames).filter(({ y }) => y !== 0)).toEqual([])
+      return
+    }
+    expect(first).toHaveLength(1)
+    const [{ duration, frames }] = first
+    expect(duration).toBeGreaterThanOrEqual(150)
+    expect(frames[0].opacity).toBeGreaterThanOrEqual(0.2)
+    expect(frames[0].opacity).toBeLessThanOrEqual(0.6)
+    expect(frames[0].y).toBeGreaterThan(0)
+    expect(frames.at(-1)).toEqual({ opacity: 1, y: 0 })
+
+    const search = page.getByLabel('搜索用户名 / 邮箱（回车）')
+    await search.fill('nobody')
+    await search.press('Enter')
+    await expect(page).toHaveURL(/\/admin\/users\?q=nobody$/)
+    await expect(page.getByText('没有匹配的结果', { exact: true })).toBeVisible()
+    expect(await afterPaint()).toHaveLength(1)
+
+    await nav.getByRole('link', { name: '角色与权限' }).click()
+    await nav.getByRole('link', { name: '令牌', exact: true }).click()
+    await expect(page).toHaveURL(/\/admin\/keys$/)
+    await expect(title).toHaveText('令牌')
+    await expect(nav.locator('[aria-current=page]')).toHaveAttribute('href', '/admin/keys')
+  })
+}
 
 test('无管理权限不显示工作区入口，搜索也不泄漏受限功能', async ({ page }) => {
   await prepare(page, [])
