@@ -586,6 +586,11 @@ async fn post_compact(env: &TestEnv, body: &Value) -> reqwest::Response {
     reqwest::Client::new()
         .post(format!("http://{}/v1/responses/compact", env.gateway))
         .bearer_auth(&env.token)
+        // compact 只有 Codex 客户端会调；UA 是官方的，originator 才会照转（`codex::client_identity`）
+        .header(
+            "user-agent",
+            "codex_exec/0.177.1 (Mac OS 26.5.1; arm64) unknown",
+        )
         .header("originator", "codex-fixture")
         .json(body)
         .send()

@@ -329,3 +329,183 @@ fn anthropic_messages_composes_cleanly_to_responses_and_back() {
     assert!(saw_text, "expected Anthropic content_block_delta");
     assert!(saw_stop, "expected Anthropic message_stop");
 }
+
+/// Claude 客户端经 Responses 上游（ChatGPT 订阅）多轮：上一轮的推理密文进 thinking 签名，
+/// 下一轮原样带回成 Responses 推理项；别家的签名不带。
+#[test]
+// 去程、直落 Chat、非流式回程、流式回程是同一份密文的一圈，拆开要各自重建上下文
+#[allow(clippy::too_many_lines)]
+fn reasoning_ciphertext_round_trips_through_anthropic_thinking_signatures() {
+    const CIPHER: &str = "gAAAAABpZ_ciphertext";
+    let anthropic_req = json!({
+        "model": "gpt-6-astra",
+        "max_tokens": 256,
+        "messages": [
+            {"role": "user", "content": "hi"},
+            {"role": "assistant", "content": [
+                {"type": "thinking", "thinking": "plan", "signature": CIPHER},
+                {"type": "thinking", "thinking": "claude", "signature": "EqQBCkgIBxAB"},
+                {"type": "text", "text": "hello"},
+                {"type": "tool_use", "id": "call_1", "name": "ls", "input": {}}
+            ]},
+            {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "call_1", "content": "a.txt"}
+            ]}
+        ]
+    });
+    let chat_req = crate::convert::anthropic_to_openai::request_anthropic_to_openai_value(
+        &anthropic_req,
+        "gpt-6-astra",
+    )
+    .unwrap();
+    let resp_req = request_chat_to_responses_value(&chat_req, "gpt-6-astra").unwrap();
+    let kinds: Vec<_> = resp_req["input"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["type"].as_str().unwrap_or("message"))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            "message",
+            "reasoning",
+            "message",
+            "function_call",
+            "function_call_output"
+        ],
+        "推理项排在它产出的回答与工具调用之前"
+    );
+    assert_eq!(
+        resp_req["input"][1],
+        json!({"type": "reasoning", "summary": [], "encrypted_content": CIPHER}),
+        "只带 OpenAI 密文，Claude 的签名不送"
+    );
+
+    // Anthropic → Chat 直接落 Chat 上游：密文不外带
+    let to_chat = crate::convert::registry::lookup(
+        crate::registry::ApiFormat::Messages,
+        crate::registry::ApiFormat::ChatCompletions,
+    )
+    .unwrap()
+    .convert_request(
+        &anthropic_req,
+        &crate::convert::registry::ConvertContext {
+            upstream_model: "gpt-x",
+            completion_cap: 256,
+            stream: false,
+        },
+    )
+    .unwrap();
+    assert!(
+        !to_chat
+            .to_string()
+            .contains(super::super::REASONING_DETAILS),
+        "{to_chat}"
+    );
+
+    // 非流式回程：Responses → Chat → Anthropic，密文成了 thinking 签名
+    let resp = json!({
+        "id": "resp_1", "model": "gpt-6-astra", "status": "completed",
+        "output": [
+            {"type": "reasoning", "id": "rs_1", "summary": [{"type": "summary_text", "text": "think"}],
+             "encrypted_content": CIPHER},
+            {"type": "message", "id": "m1", "content": [{"type": "output_text", "text": "done"}]}
+        ],
+        "usage": {"input_tokens": 3, "output_tokens": 2, "total_tokens": 5}
+    });
+    let (chat, _) =
+        response_responses_to_chat(&Bytes::from(resp.to_string()), "gpt-6-astra").unwrap();
+    let chat_value: Value = serde_json::from_slice(&chat).unwrap();
+    assert_eq!(
+        chat_value["choices"][0]["message"]["reasoning_details"][0]["data"],
+        CIPHER
+    );
+    let (anthropic, _) =
+        crate::convert::anthropic_to_openai::response_openai_to_anthropic(&chat).unwrap();
+    let anthropic: Value = serde_json::from_slice(&anthropic).unwrap();
+    assert_eq!(
+        anthropic["content"][0],
+        json!({"type": "thinking", "thinking": "think", "signature": CIPHER})
+    );
+    assert_eq!(anthropic["content"][1]["text"], "done");
+
+    // 流式回程：密文在推理项收尾时到，成为这块 thinking 的 signature_delta；只有密文的那条不算产出
+    let mut r2c = ResponsesStreamToChat::new("gpt-6-astra");
+    let mut c2a = crate::convert::anthropic_to_openai::OaiStreamToAnthropic::new("gpt-6-astra");
+    let mut events = Vec::new();
+    for (name, payload) in [
+        (
+            "response.created",
+            json!({"type": "response.created", "response": {"id": "resp_2", "model": "gpt-6-astra"}}),
+        ),
+        (
+            "response.reasoning_summary_text.delta",
+            json!({"type": "response.reasoning_summary_text.delta", "item_id": "rs_2", "delta": "think"}),
+        ),
+        (
+            "response.output_item.done",
+            json!({"type": "response.output_item.done", "output_index": 0, "item": {
+                "type": "reasoning", "id": "rs_2",
+                "summary": [{"type": "summary_text", "text": "think"}],
+                "encrypted_content": CIPHER}}),
+        ),
+        (
+            "response.output_text.delta",
+            json!({"type": "response.output_text.delta", "item_id": "m2", "delta": "done"}),
+        ),
+        (
+            "response.completed",
+            json!({"type": "response.completed", "response": {"id": "resp_2", "status": "completed",
+                "usage": {"input_tokens": 3, "output_tokens": 2}}}),
+        ),
+    ] {
+        for ev in crate::responses::parse_event(name, &payload.to_string()) {
+            for chat_ev in r2c.step(Ok(ev)) {
+                if let Ok(ChatEvent::Data {
+                    raw, has_output, ..
+                }) = &chat_ev
+                    && raw.contains(CIPHER)
+                {
+                    assert!(!has_output, "只有密文的增量不算产出");
+                }
+                events.extend(c2a.step(chat_ev));
+            }
+        }
+    }
+    let shapes: Vec<String> = events
+        .iter()
+        .filter_map(|item| match item {
+            Ok(ChatEvent::Data { raw, .. }) => {
+                let v: Value = serde_json::from_str(raw).ok()?;
+                let kind = v["type"].as_str()?.to_owned();
+                let detail = v
+                    .pointer("/delta/type")
+                    .or_else(|| v.pointer("/content_block/type"))
+                    .and_then(Value::as_str)
+                    .map_or(String::new(), |d| format!(":{d}"));
+                Some(format!("{kind}{detail}@{}", v["index"]))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        shapes,
+        [
+            "message_start@null",
+            "content_block_start:thinking@0",
+            "content_block_delta:thinking_delta@0",
+            "content_block_delta:signature_delta@0",
+            "content_block_stop@0",
+            "content_block_start:text@1",
+            "content_block_delta:text_delta@1",
+            "content_block_stop@1",
+            "message_delta@null",
+            "message_stop@null",
+        ]
+    );
+    assert!(events.iter().any(|item| matches!(
+        item,
+        Ok(ChatEvent::Data { raw, .. }) if raw.contains("signature_delta") && raw.contains(CIPHER)
+    )));
+}

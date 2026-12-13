@@ -83,6 +83,17 @@ async fn diagnose_json(env: &Env, query: &str) -> Value {
     resp.json().await.unwrap()
 }
 
+/// 关掉 Codex 渠道的「Chat / Claude / Gemini 转 Responses」（缺省开）。
+async fn responses_only(pg: &PgPool, channel: i64) {
+    sqlx::query(
+        "UPDATE channels SET capabilities = '{\"chat_via_responses\": false}' WHERE id = $1",
+    )
+    .bind(channel)
+    .execute(pg)
+    .await
+    .unwrap();
+}
+
 #[tokio::test]
 async fn endpoint_compatibility_matches_gateway_and_public_examples() {
     let env = setup().await;
@@ -102,6 +113,8 @@ async fn endpoint_compatibility_matches_gateway_and_public_examples() {
     )
     .await
     .unwrap();
+    // Codex 缺省把 Chat 转成 Responses 接下；关掉转换的 Codex 渠道只剩 Responses 入口
+    responses_only(&env.pg, channel).await;
     let chat = diagnose_json(&env, &format!("model={model}")).await;
     assert_eq!(chat["endpoint"], "/v1/chat/completions");
     assert_eq!(chat["verdict"], "unsupported_endpoint");

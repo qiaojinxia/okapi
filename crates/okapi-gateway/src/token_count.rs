@@ -274,12 +274,19 @@ async fn forward_count(
     let resolved = super::credentials::resolve(state, candidate).await?;
     let bearer = format!("Bearer {}", resolved.material());
     let mut auth_headers = vec![("authorization", bearer.as_str())];
+    let agent = okapi_providers::oauth::codex::user_agent();
     if let Some(cred) = resolved.oauth() {
-        if !outbound
-            .extra_headers
-            .iter()
-            .any(|(k, _)| k.eq_ignore_ascii_case("originator"))
-        {
+        let has = |name: &str| {
+            outbound
+                .extra_headers
+                .iter()
+                .any(|(k, _)| k.eq_ignore_ascii_case(name))
+        };
+        // 不是 Codex 官方客户端的身份头不转（见 `codex::client_identity`），补配套的一对
+        if !has("user-agent") {
+            auth_headers.push(("user-agent", agent.as_str()));
+        }
+        if !has("originator") {
             auth_headers.push(("originator", okapi_providers::oauth::codex::ORIGINATOR));
         }
         if let Some(account) = cred.account_id.as_deref() {

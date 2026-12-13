@@ -580,7 +580,12 @@ pub fn plan_effort(
     {
         return Ok(EffortPlan::Unchanged);
     }
-    let level = unified.or_else(|| directive.map(|d| d.effective_effort().as_str().to_owned()));
+    let level = unified.or_else(|| {
+        directive.map(|d| {
+            crossing_native_effort(profile, dialect, source)
+                .unwrap_or_else(|| d.effective_effort().as_str().to_owned())
+        })
+    });
     let Some(level) = level else {
         return Ok(EffortPlan::Unchanged);
     };
@@ -620,6 +625,20 @@ pub fn plan_effort(
         return Ok(EffortPlan::Unchanged);
     }
     Ok(EffortPlan::Apply { level, keep_native })
+}
+
+/// 跨方言：Claude 客户端的 `output_config.effort`（xhigh / max）通用档位表达不了，会折成 high；
+/// 目标模型的档位表里正好有这一档就原样用（Claude Code 选 max 打 GPT-6 就是 max）。
+fn crossing_native_effort(
+    profile: &ParameterProfile,
+    dialect: Dialect,
+    source: &Value,
+) -> Option<String> {
+    source
+        .pointer("/output_config/effort")
+        .and_then(Value::as_str)
+        .map(str::to_ascii_lowercase)
+        .filter(|level| dialect != Dialect::Anthropic && profile.efforts.contains(&level.as_str()))
 }
 
 /// Apply a pre-computed [`EffortPlan`] in-place on `v`.
@@ -1280,6 +1299,52 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Claude 客户端打 GPT（转成 Responses）：`output_config.effort` 的 xhigh / max 在目标档位表里有就原样用，
+    /// 没有才落回通用档位（折成 high）；客户端关了思考就不因原生档位重新打开。
+    #[test]
+    fn claude_effort_crosses_to_openai_when_the_target_has_that_level() {
+        let directive = || {
+            crate::reasoning::parse_request_value(&json!({
+                "thinking": {"type": "adaptive"}, "output_config": {"effort": "max"}
+            }))
+            .merge(None)
+        };
+        let source = json!({
+            "model": "claude-opus-5-5", "max_tokens": 4096,
+            "thinking": {"type": "adaptive"},
+            "output_config": {"effort": "max"},
+            "messages": [],
+        });
+        for (model, expected) in [("gpt-6-astra", "max"), ("gpt-5.5", "high")] {
+            let mut built = json!({"model": model, "input": []});
+            let applied = apply_effort_value(
+                &profile(Dialect::OpenAi, model, None),
+                Dialect::OpenAi,
+                &mut built,
+                &source,
+                directive(),
+                true,
+            );
+            assert!(matches!(applied, Some(Ok(true))), "{model}");
+            assert_eq!(built["reasoning"]["effort"], expected, "{model}");
+        }
+        let disabled = json!({
+            "thinking": {"type": "disabled"}, "output_config": {"effort": "max"}, "messages": [],
+        });
+        let mut built = json!({"model": "gpt-6-astra", "input": []});
+        let directive = crate::reasoning::parse_request_value(&disabled).merge(None);
+        assert!(directive.is_none());
+        let _ = apply_effort_value(
+            &profile(Dialect::OpenAi, "gpt-6-astra", None),
+            Dialect::OpenAi,
+            &mut built,
+            &disabled,
+            directive,
+            true,
+        );
+        assert!(built.get("reasoning").is_none(), "{built}");
     }
 
     /// 原生档位是客户端对上游说的话：这张表可能落后于上游，不替上游拒（上游不认会自己 400）。

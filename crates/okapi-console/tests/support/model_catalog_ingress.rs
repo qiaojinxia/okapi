@@ -1,6 +1,8 @@
 use super::*;
 
 #[tokio::test]
+// 一张 provider × 直转 × compact × 映射的变体表对着五个端点逐个比，拆开反而看不出两边是否一致
+#[allow(clippy::too_many_lines)]
 async fn database_endpoint_filter_agrees_with_routing_for_provider_and_mapping_variants() {
     let env = setup().await;
     let group = format!("{}-route", env.prefix);
@@ -50,10 +52,13 @@ async fn database_endpoint_filter_agrees_with_routing_for_provider_and_mapping_v
         okapi_store::admin::set_channel_pool_codes(&env.pg, id, std::slice::from_ref(&group))
             .await
             .unwrap();
+        // 第二个 Codex 渠道连 Chat / Claude / Gemini 转 Responses 也关掉（缺省是开的）
+        let to_responses = (*provider == "codex" && compact.is_some()).then_some(false);
+        let capabilities = json!({"compact": compact, "chat_via_responses": to_responses});
         sqlx::query("UPDATE channels SET settings=$2,capabilities=$3,model_mapping=$4 WHERE id=$1")
             .bind(id)
             .bind(json!({"responses_native":native}))
-            .bind(json!({"compact":compact}))
+            .bind(capabilities)
             .bind(json!({(model):upstream}))
             .execute(&env.pg)
             .await
@@ -65,13 +70,16 @@ async fn database_endpoint_filter_agrees_with_routing_for_provider_and_mapping_v
         .await;
     assert_eq!(baseline["total"], 12);
     for (endpoint, indices) in [
-        ("/v1/chat/completions", vec![0, 1, 2, 3, 6, 7, 8, 9, 10, 11]),
+        (
+            "/v1/chat/completions",
+            vec![0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11],
+        ),
         ("/v1/responses", (0..12).collect()),
         ("/v1/responses/compact", vec![0, 3, 4]),
-        ("/v1/messages", vec![0, 1, 2, 3, 7, 8, 10, 11]),
+        ("/v1/messages", vec![0, 1, 2, 3, 4, 7, 8, 10, 11]),
         (
             "/v1beta/models/{model}:generateContent",
-            vec![0, 1, 2, 3, 6, 7, 8, 9, 10, 11],
+            vec![0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11],
         ),
     ] {
         let expected: Vec<_> = indices.iter().map(|i| env.models[*i].clone()).collect();

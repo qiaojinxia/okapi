@@ -107,6 +107,47 @@ pub(crate) fn chat_reasoning_text(value: &Value) -> Option<&str> {
         .find(|text| !text.is_empty())
 }
 
+/// Chat 侧携带上游推理密文的字段：沿用 OpenRouter 的 `reasoning_details`
+/// （`{"type":"reasoning.encrypted","data":…,"format":"openai-responses-v1"}`）。
+/// Responses 上游（ChatGPT 订阅）不存会话（`store=false`），多轮里上一轮的推理只能靠客户端把密文带回来；
+/// Chat / Anthropic 客户端没有原生字段，这里给 Chat 一条通道，Anthropic 那侧放进 thinking 块的签名。
+pub(crate) const REASONING_DETAILS: &str = "reasoning_details";
+const ENCRYPTED_REASONING_FORMAT: &str = "openai-responses-v1";
+
+/// OpenAI 推理密文（`reasoning.encrypted_content`）是 Fernet 令牌，以 `gAAAA` 开头。
+/// 别家的签名（Claude thinking 的 signature 等）送进 Responses 只会 400，不带。
+pub(crate) fn is_openai_reasoning_ciphertext(data: &str) -> bool {
+    data.starts_with("gAAAA")
+}
+
+/// 一条 `reasoning_details` 密文项。
+pub(crate) fn encrypted_reasoning_detail(data: &str) -> Value {
+    json!({
+        "type": "reasoning.encrypted",
+        "data": data,
+        "format": ENCRYPTED_REASONING_FORMAT,
+        "index": 0,
+    })
+}
+
+/// 从 Chat 消息 / 增量里取出 OpenAI 推理密文（别家格式的 `reasoning_details` 不认）。
+pub(crate) fn encrypted_reasoning(value: &Value) -> impl Iterator<Item = &str> {
+    value
+        .get(REASONING_DETAILS)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|detail| {
+            detail.get("type").and_then(Value::as_str) == Some("reasoning.encrypted")
+                && detail
+                    .get("format")
+                    .and_then(Value::as_str)
+                    .is_none_or(|format| format == ENCRYPTED_REASONING_FORMAT)
+        })
+        .filter_map(|detail| detail.get("data").and_then(Value::as_str))
+        .filter(|data| is_openai_reasoning_ciphertext(data))
+}
+
 /// [`unsupported_part`] 的原因前缀，网关据此把构造失败映射成带 param 的 400。
 pub const UNSUPPORTED_CONTENT_PREFIX: &str = "unsupported_content:";
 

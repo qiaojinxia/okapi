@@ -1090,7 +1090,7 @@ export default {
   codexClient: 'Codex client',
   codexClientOfficial: 'Accept only official Codex clients',
   codexClientOfficialShort: 'Official clients only',
-  codexClientOfficialHint: 'Requests from third-party clients skip this channel and go to other channels in the pool or the fallback pool; with none left they are rejected (403). Detection uses request headers: a User-Agent or originator of an official Codex client (CLI, exec, TUI, VS Code extension, SDK, desktop) plus an x-codex- header. It stops ordinary clients, not deliberate imitation.',
+  codexClientOfficialHint: 'When off, Chat and Claude-format requests (the playground, Cursor, Claude Code and others) are also converted to Responses and served by this channel. When on, requests from third-party clients skip this channel and go to other channels in the pool or to the later pools of the group; with none left they are rejected (403). Detection uses request headers: a User-Agent or originator of an official Codex client (CLI, exec, TUI, VS Code extension, SDK, desktop) plus an x-codex- header. It stops ordinary clients, not deliberate imitation.',
   codexClientMinVersion: 'Minimum version',
   codexClientMaxVersion: 'Maximum version',
   codexClientNoLimit: 'No limit',

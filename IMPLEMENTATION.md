@@ -2432,6 +2432,7 @@ Anthropic 429 无 `Retry-After` 时按 `anthropic-ratelimit-unified-reset` 推�
   `/v1/responses` 入口**（Codex CLI 说的就是这个方言）——OpenAI chat / Anthropic / Gemini 入口不路由 codex
   渠道，chat→responses 的请求方向转换本期不做（没有真实客户端需要它）。【2026-12-12 修正】2026-11-21（5bb0b885）起渠道
   `capabilities.chat_via_responses = true` 时 Chat / Messages / Gemini 入口会转成 Responses 打到 codex，缺省关，没有后台开关。
+  【2026-12-12 再修正】改为缺省开（照 Sub2API），`chat_via_responses = false` 才关，见 §11.86。
 - **客户端身份头透传**（`gateway::oauth_cred::client_headers`，只对这两个 provider 生效）：入口请求里
   的一组允许名单头原样进 `Outbound.extra_headers`——Anthropic 族 `user-agent` / `x-app` / `anthropic-beta` /
   `anthropic-dangerous-direct-browser-access` / `x-stainless-*`；Codex 族 `user-agent` / `originator` /
@@ -4127,7 +4128,7 @@ gateway 集成 `gateway_reasoning_param` 两条：
 **没做**
 - 403 计次判死（sub2api 三振）：没有真实样本，403 在本网关按资源级处理，一刀切容易把好号打死。
 - 401 `token_invalidated`：强刷后上游仍 401 的话，刷新本身多半已 `invalid_grant` 并把 key 置为失效，现有路径已覆盖。
-- 给 Chat / Messages 客户端用订阅号（`capabilities.chat_via_responses`）的完善，等用户定。
+- 给 Chat / Messages 客户端用订阅号（`capabilities.chat_via_responses`）的完善，等用户定。（已做，见 §11.86）
 
 **验收**：
 - providers 单测：`gpt_6_3_persistent_mode_reaches_the_upstream`、`foreign_encrypted_items_are_recognised_and_dropped_selectively`、
@@ -4205,6 +4206,66 @@ B 组只用 Claude。只能三选一：两类号放同一个池、共用一套�
   - `console_visibility`：列表加上 default 后可打到公共渠道，仍按分组倍率计费；列表重复 400；
   - `pool_policy_center`：旧 `fallback_pools` 被拒，`override_pools` / 分组列表引用的池删不掉，`following_pools` 模拟出兜底池候选的 pool_rank=1；
   - 门户价格页按列表判可见。
+
+### 11.86 Chat / Claude 客户端用 GPT 订阅：照 Sub2API 缺省转成 Responses（2026-12-12）
+
+起因：用户把分组配成 [default, gptplus] 后，试用台选 GPT 型号报「无可用渠道」。试用台走 Chat 接口，
+codex 渠道缺省只接 Responses（`chat_via_responses` 缺省关、后台没开关），Chat 请求一个候选都没有。
+对照 Sub2API：OAuth 号只说 Responses，Chat Completions / Anthropic Messages / Responses 三种入站一律当场转换，
+没有开关；风控是每个号可选的「只接官方 Codex 客户端」（`codex_cli_only`，缺省关）。用户定：照它做。
+
+**路由**（`ExecutionPlan::compile_target`）：上游只说 Responses 的适配器（`NativeResponses::Required`，即 codex）
+缺省把 Chat / Messages / Gemini 入口转成 Responses；渠道 `capabilities.chat_via_responses = false` 关掉。
+其余渠道仍要显式 `true`。门户价格页的端点过滤 SQL（`portal/pricing/filter.sql`）同步这条规则。
+「只接官方客户端」沿用 §11.38 后来加的 `extensions.codex_client`（对应 `codex_cli_only`），后台已有开关；
+开着时 Chat / Claude 客户端照旧被它挡掉。
+
+**出站身份**（`registry::ClientIdentity`，取代 `forward_client_identity: bool`）：
+- codex 只转 Codex 自己的头（`oauth::codex::client_identity`）：会话头（`session_id` / `conversation_id` /
+  `session-id` / `thread-id`）、`accept-language`、`x-codex-*` / `x-openai-subagent` / `x-client-request-id` 照转；
+  UA / originator / version / openai-beta 只在 UA 是官方 Codex 客户端前缀时成对转，真机看到的仍是它自己。
+  此前 Claude Code 打 codex 会把 `x-app` / `anthropic-beta` / `x-claude-code-*` / `x-stainless-*` 和它的 UA 原样送到 ChatGPT。
+- 没有官方 UA 时补配套的一对：`user-agent: codex_cli_rs/{CLIENT_VERSION} (Ubuntu 24.4.0; x86_64) xterm-256color`
+  与 `originator: codex_cli_rs`（Sub2API 记录过 UA 首段与 originator 不配套时上游 404）。输入计数（`token_count`）同样补。
+- Claude 订阅（anthropic_max）仍是白名单全转（`ClientIdentity::Forward`）。
+
+**请求体**：
+- `codex::prepare_body` 照 Codex CLI 的写法补推理：`reasoning.summary` 没写就补 `auto`（`effort: none` 除外），
+  `include` 补 `reasoning.encrypted_content`。真机自己写了的不动。转换来的请求靠这两项才看得到思考过程、多轮接得上推理。
+- 缓存键（`upstream::codex_conversation`）：经转换打到 codex 的请求，客户端没给 `prompt_cache_key` 时，
+  用 `codex::conversation_id(下游用户, 网关会话指纹)` 补一个 UUID 形状的键。会话指纹就是粘性用的那个：
+  Claude Code 的会话头、请求体自报的会话、通用会话头，都没有才是前缀加首两条消息的哈希。
+  同一值写进 `session-id` / `thread-id` 头（客户端自己带了会话头就不加），和真机一致。不给的话每轮落到不同缓存桶，订阅额度烧得快。
+- Claude 的 `output_config.effort`：通用档位表里没有 xhigh / max，跨方言时会折成 high。
+  现在目标型号的档位表里有这一档就原样用（`plan_effort`），比如 Claude Code 选 max 打 GPT-6 就是 max；
+  客户端关了思考仍不打开。
+
+**推理密文往返**：store=false 的上游不存会话，上一轮推理只能靠客户端带回密文。
+- Chat 侧沿用 OpenRouter 的 `reasoning_details`（`{"type":"reasoning.encrypted","data":…,"format":"openai-responses-v1"}`）：
+  - 回程 Responses → Chat：推理项的 `encrypted_content` 进 `reasoning_details`；流式在推理项收尾时单发一条，这条不算产出。
+  - 去程 Chat → Responses：assistant 消息里的 `reasoning_details` 变回推理项
+    `{"type":"reasoning","summary":[],"encrypted_content":…}`，排在这一轮的回答和工具调用之前。
+- Anthropic 侧放进 thinking 块的 `signature`：非流式补在 thinking 块上，流式在这块关闭前发 `signature_delta`。
+  去程只认 `gAAAA` 开头的 OpenAI 密文（Fernet），Claude 自己的签名不送。两跳中间的 Chat 若直接落 Chat 上游，
+  `reasoning_details` 会被剥掉（`ConverterSpec::convert_request`）。
+- 会话换号后密文验不过的处理（§11.84 的记忆 + 剥推理项重发）从「只限 Responses 入口」放宽到
+  「上游请求体是 Responses 形状」，转换来的请求同样适用。
+
+**没做**：Messages 两跳仍会丢 web_search 服务端工具（这是 Claude Code 的 WebSearch 子请求），以后有需要再改成直连转换。
+claude-* 型号打 GPT 要在渠道上配型号映射（Sub2API 用分组级缺省映射）。订阅出图也没做。
+
+**验收**：
+- providers：`reasoning_ciphertext_round_trips_through_anthropic_thinking_signatures`（去程、直落 Chat 剥掉、非流式与流式回程，
+  只有密文的增量不算产出）；`prepare_body_matches_codex_backend_requirements`（补摘要与 include、真机写了不动、`none` 不补）；
+  `third_party_clients_reach_chatgpt_as_codex_without_their_own_identity`；`conversation_ids_are_stable_per_user_and_session`；
+  `claude_effort_crosses_to_openai_when_the_target_has_that_level`。
+- engine：`execution_plan` 计划表（codex 缺省转、显式 false 才拒）与端点标签表。
+- 集成：`gateway_oauth_channels::codex_serves_chat_and_claude_clients_as_codex`（OpenAI SDK 的 Chat 与 Claude Code 的流式
+  Messages：出站 Codex 身份、别家头不转、摘要与密文、缓存键同会话不变且与会话头同值、密文经签名往返）；
+  `codex_login_routes_only_responses_ingress` 改为关掉转换后才 400；`gateway_token_count` 输入计数补 Codex 身份；
+  console 的 `console_diagnose` / `console_model_catalog`、`gateway_fallback` 拿 Codex 当「只接 Responses」样例的
+  改为显式关掉转换；`gateway_responses` 的 compact 与 `codex_forwards_cli_0160_*` 补上真机都带的官方 UA
+  （UA 不是官方的，originator 不再照转）。
 
 ## 12. 容量阶梯与故障模式（架构 Review 结论）
 

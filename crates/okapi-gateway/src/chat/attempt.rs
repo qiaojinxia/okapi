@@ -97,8 +97,12 @@ pub(super) async fn try_model(
                 continue;
             }
         };
-        // 这个账号上回拒过本会话历史里的哪些密文：转发前就去掉，不必每轮先吃一次 400 再重发
-        if bill.ingress == Ingress::Responses
+        // 这个账号上回拒过本会话历史里的哪些密文：转发前就去掉，不必每轮先吃一次 400 再重发。
+        // 转换来的 Chat / Claude 请求也带密文（thinking 签名 / reasoning_details 转回的推理项）
+        let responses_body = bill.ingress == Ingress::Responses
+            || ExecutionPlan::compile(bill.ingress, &cand, &bill.model, Requirements::default())
+                .is_ok_and(ExecutionPlan::native_responses);
+        if responses_body
             && let Some(session) = bill.session.as_deref()
             && let Some(known) =
                 super::foreign_content::rejected(bill.user_id, session, cand.channel_key_id).await
@@ -295,7 +299,7 @@ pub(super) async fn try_model(
             // 不计 failover、不标 key 失败；换别的账号也一样验不过。压缩项替代了压缩前的全部历史，
             // 去掉就丢了那段上下文：先原样改投下一个候选（签发它的账号可能就在里面），已是最后一个
             // 候选时才连它一起去掉重发——总比会话在这个账号上一直 400 强。
-            if bill.ingress == Ingress::Responses
+            if responses_body
                 && !dropped_reasoning
                 && matches!(
                     &result,

@@ -1,5 +1,5 @@
 use super::{
-    append_message_content, append_reasoning_from_item, chat_usage_json,
+    append_message_content, append_reasoning_from_item, chat_usage_json, encrypted_reasoning_of,
     finish_reason_from_response, response_responses_to_chat,
 };
 use crate::error::UpstreamError;
@@ -340,6 +340,17 @@ impl ResponsesStreamToChat {
                             summary.chars().count(),
                         )));
                     }
+                }
+                // 密文只在推理项收尾时给全；跟在这段推理的文字之后发，Anthropic 那侧据此补 thinking 签名
+                // 只有密文不算产出（客户端看不见），别让「正常收尾的空回复」因此被当成有内容
+                if let Some(detail) = encrypted_reasoning_of(item) {
+                    let mut delta = serde_json::Map::new();
+                    delta.insert(super::super::REASONING_DETAILS.into(), json!([detail]));
+                    let mut chunk = self.delta_chunk(Value::Object(delta), 0);
+                    if let ChatEvent::Data { has_output, .. } = &mut chunk {
+                        *has_output = false;
+                    }
+                    out.push(Ok(chunk));
                 }
             }
             _ => {}

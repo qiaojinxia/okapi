@@ -59,6 +59,8 @@ struct Mock {
     codex_stream_error: Arc<std::sync::Mutex<Option<Value>>>,
     /// 上面那个流内错误只发一次（之后正常回复）。
     codex_stream_error_once: Arc<std::sync::atomic::AtomicBool>,
+    /// Codex 上游先回一段推理（摘要 + 收尾时的密文 `gAAAAB-upstream`）再回正文。
+    codex_reasoning: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Mock {
@@ -364,12 +366,22 @@ async fn mock_codex_responses(
         );
         return ([("content-type", "text/event-stream")], sse).into_response();
     }
-    let sse = concat!(
-        "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_o\",\"status\":\"in_progress\"}}\n\n",
+    let reasoning = if st.codex_reasoning.load(Ordering::SeqCst) {
+        concat!(
+            "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"reasoning\",\"id\":\"rs_1\",\"summary\":[]}}\n\n",
+            "event: response.reasoning_summary_text.delta\ndata: {\"type\":\"response.reasoning_summary_text.delta\",\"item_id\":\"rs_1\",\"output_index\":0,\"summary_index\":0,\"delta\":\"thinking it over\"}\n\n",
+            "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"reasoning\",\"id\":\"rs_1\",\"summary\":[{\"type\":\"summary_text\",\"text\":\"thinking it over\"}],\"encrypted_content\":\"gAAAAB-upstream\"}}\n\n",
+        )
+    } else {
+        ""
+    };
+    let created = "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_o\",\"status\":\"in_progress\"}}\n\n";
+    let rest = concat!(
         "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"Hello codex\"}\n\n",
         "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"message\",\"id\":\"m1\",\"role\":\"assistant\",\"status\":\"completed\",\"content\":[{\"type\":\"output_text\",\"text\":\"Hello codex\",\"annotations\":[]}]}}\n\n",
         "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_o\",\"object\":\"response\",\"status\":\"completed\",\"model\":\"gpt-5\",\"output\":[],\"usage\":{\"input_tokens\":100,\"input_tokens_details\":{\"cached_tokens\":0,\"cache_write_tokens\":0,\"cache_write_tokens_details\":{\"ttl_30m_tokens\":0,\"ttl_12h_tokens\":0}},\"output_tokens\":50,\"output_tokens_details\":{\"reasoning_tokens\":0},\"total_tokens\":150}}}\n\n",
     );
+    let sse = format!("{created}{reasoning}{rest}");
     let served = req["model"].as_str().unwrap_or_default().to_owned();
     (
         [
@@ -502,6 +514,7 @@ async fn setup() -> Env {
         foreign_rejections: Arc::new(std::sync::atomic::AtomicI64::new(-1)),
         codex_stream_error: Arc::default(),
         codex_stream_error_once: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        codex_reasoning: Arc::new(std::sync::atomic::AtomicBool::new(false)),
     };
     let mock = spawn_mock(mock_state.clone()).await;
 
@@ -632,6 +645,18 @@ async fn expire_cred(env: &Env, key_id: i64) {
         &cred.to_plaintext(),
         env.state.master_key.as_deref(),
     )
+    .await
+    .unwrap();
+    env.state.invalidate_routing_caches();
+}
+
+/// 关掉 Codex 渠道的「Chat / Claude / Gemini 转 Responses」（缺省开）。
+async fn responses_only(env: &Env, channel_id: i64) {
+    sqlx::query(
+        r#"UPDATE channels SET capabilities = '{"chat_via_responses": false}'::jsonb WHERE id = $1"#,
+    )
+    .bind(channel_id)
+    .execute(&env.pg)
     .await
     .unwrap();
     env.state.invalidate_routing_caches();
@@ -795,7 +820,7 @@ async fn seed_codex_previous_response(env: &Env) {
 #[tokio::test]
 async fn codex_login_routes_only_responses_ingress() {
     let env = setup().await;
-    let (_channel_id, key_id) = login_channel(&env, "codex").await;
+    let (channel_id, key_id) = login_channel(&env, "codex").await;
     let cred = read_cred(&env, key_id).await;
     assert_eq!(
         cred.account_id.as_deref(),
@@ -880,7 +905,9 @@ async fn codex_login_routes_only_responses_ingress() {
     }
     assert_eq!(settled, 2, "两笔都应按 usage 结算");
 
+    // 关掉「Chat / Claude 转 Responses」（缺省是开的，见 `codex_serves_chat_and_claude_clients_as_codex`）后
     // chat 入口不路由 codex 渠道：明确告诉调用方改用 Responses，而非让它重试 503。
+    responses_only(&env, channel_id).await;
     let resp = chat(&env).await;
     assert_eq!(resp.status(), 400);
     let body: Value = resp.json().await.unwrap();
@@ -905,6 +932,118 @@ async fn codex_login_routes_only_responses_ingress() {
     assert_eq!(resp.status(), 503);
 }
 
+/// Chat / Claude 客户端用 Codex 订阅（同 Sub2API）：缺省转成 Responses 接下。出站是配套的一套 Codex 身份
+/// （客户端自己的身份头不转），带推理摘要与密文、按会话派生的缓存键（同会话不变，和会话头同值）；
+/// 上游的推理密文经 thinking 签名回到 Claude 客户端，下一轮原样带回成推理项。
+#[tokio::test]
+// 同一渠道上 Chat / Claude 两种客户端各走一遍，断言的是同一套出站整形
+#[allow(clippy::too_many_lines)]
+async fn codex_serves_chat_and_claude_clients_as_codex() {
+    let env = setup().await;
+    login_channel(&env, "codex").await;
+    env.mock_state.codex_reasoning.store(true, Ordering::SeqCst);
+    let seen = |name: &str| env.mock_state.seen(name);
+    let assert_codex_identity = || {
+        let agent = seen("user-agent").unwrap_or_default();
+        assert!(agent.starts_with("codex_cli_rs/"), "{agent}");
+        assert_eq!(seen("originator").as_deref(), Some("codex_cli_rs"));
+    };
+
+    // OpenAI SDK 的 Chat 请求
+    let chat_body = json!({"model": env.model, "max_tokens": 64, "messages": [
+        {"role": "system", "content": "be terse"},
+        {"role": "user", "content": "hello codex"}]});
+    let send_chat = || {
+        reqwest::Client::new()
+            .post(format!("http://{}/v1/chat/completions", env.gateway))
+            .bearer_auth(&env.user_token)
+            .header("user-agent", "OpenAI/Python 2.1.0")
+            .header("x-stainless-lang", "python")
+            .json(&chat_body)
+            .send()
+    };
+    let resp = send_chat().await.unwrap();
+    assert_eq!(resp.status(), 200, "{}", resp.text().await.unwrap());
+    let body: Value = resp.json().await.unwrap();
+    let message = &body["choices"][0]["message"];
+    assert_eq!(message["content"], "Hello codex", "{body}");
+    assert_eq!(
+        message["reasoning_content"], "thinking it over",
+        "看得到思考过程"
+    );
+    let upstream = env.mock_state.last_body().unwrap();
+    assert_eq!(upstream["reasoning"]["summary"], "auto", "{upstream}");
+    assert_eq!(upstream["include"], json!(["reasoning.encrypted_content"]));
+    assert_eq!(upstream["instructions"], "be terse");
+    let chat_key = upstream["prompt_cache_key"].as_str().unwrap().to_owned();
+    assert!(
+        Uuid::parse_str(&chat_key).is_ok(),
+        "会话 id 是 UUID：{chat_key}"
+    );
+    assert_eq!(seen("session-id").as_deref(), Some(chat_key.as_str()));
+    assert_eq!(seen("thread-id").as_deref(), Some(chat_key.as_str()));
+    assert_codex_identity();
+    assert_eq!(seen("x-stainless-lang"), None, "别家客户端的身份头不转");
+    // 同一段对话再来一轮：缓存键不变
+    let resp = send_chat().await.unwrap();
+    assert_eq!(resp.status(), 200, "{}", resp.text().await.unwrap());
+    assert_eq!(
+        env.mock_state.last_body().unwrap()["prompt_cache_key"],
+        chat_key.as_str()
+    );
+
+    // Claude Code 的 Messages 流式请求：上一轮经 GPT 回来的 thinking 签名是 OpenAI 密文，原样带回
+    let resp = reqwest::Client::new()
+        .post(format!("http://{}/v1/messages", env.gateway))
+        .bearer_auth(&env.user_token)
+        .header("anthropic-version", "2023-06-01")
+        .header("anthropic-beta", "oauth-2025-04-20")
+        .header("x-app", "cli")
+        .header("x-claude-code-session-id", "cc-session-1")
+        .header("user-agent", "claude-cli/2.1.341 (external, cli)")
+        .json(
+            &json!({"model": env.model, "max_tokens": 256, "stream": true,
+            "thinking": {"type": "adaptive"}, "output_config": {"effort": "high"},
+            "messages": [
+                {"role": "user", "content": "hi"},
+                {"role": "assistant", "content": [
+                    {"type": "thinking", "thinking": "earlier", "signature": "gAAAAB-earlier"},
+                    {"type": "text", "text": "hello"}]},
+                {"role": "user", "content": "again"}]}),
+        )
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200, "{}", resp.text().await.unwrap());
+    let text = resp.text().await.unwrap();
+    assert!(text.contains("thinking it over"), "{text}");
+    assert!(
+        text.contains(r#""delta":{"signature":"gAAAAB-upstream","type":"signature_delta"}"#),
+        "上游推理密文成了 thinking 签名：{text}"
+    );
+    assert!(text.contains("Hello codex"), "{text}");
+    let upstream = env.mock_state.last_body().unwrap();
+    let reasoning: Vec<&Value> = upstream["input"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["type"] == "reasoning")
+        .collect();
+    assert_eq!(
+        reasoning,
+        [&json!({"type": "reasoning", "summary": [], "encrypted_content": "gAAAAB-earlier"})],
+        "{upstream}"
+    );
+    assert_eq!(upstream["reasoning"]["summary"], "auto");
+    let claude_key = upstream["prompt_cache_key"].as_str().unwrap();
+    assert_ne!(claude_key, chat_key, "不同会话不同缓存键");
+    assert_eq!(seen("session-id").as_deref(), Some(claude_key));
+    assert_codex_identity();
+    for header in ["x-app", "anthropic-beta", "x-claude-code-session-id"] {
+        assert_eq!(seen(header), None, "{header} 不转给 ChatGPT");
+    }
+}
+
 /// Codex CLI 0.160 经网关模式实发的头（本地录制）：连字符会话头、子代理头原样到上游；
 /// 它的 HTTP 请求不带 OpenAI-Beta，网关也不替它补。
 #[tokio::test]
@@ -912,6 +1051,10 @@ async fn codex_forwards_cli_0160_identity_headers_without_inventing_beta() {
     let env = setup().await;
     login_channel(&env, "codex").await;
     let forwarded = [
+        (
+            "user-agent",
+            "codex_exec/0.160.0 (Mac OS 26.5.1; arm64) unknown (codex_exec; 0.160.0)",
+        ),
         ("originator", "codex_exec"),
         ("session-id", "thread-1"),
         ("thread-id", "thread-1"),

@@ -162,7 +162,7 @@ async fn endpoint_mismatch_preserves_configured_model_fallback() {
     let bed = setup_bed().await;
     let primary = bed.priced_model("fb-codex", "1").await;
     let fallback = bed.priced_model("fb-chat", "1").await;
-    okapi_store::provision::create_channel(
+    let (codex, _) = okapi_store::provision::create_channel(
         &bed.pg,
         &bed.model("codex-channel"),
         "codex",
@@ -172,6 +172,14 @@ async fn endpoint_mismatch_preserves_configured_model_fallback() {
         false,
         None,
     )
+    .await
+    .unwrap();
+    // 只接 Responses 的 Codex 渠道（缺省会把 Chat 转成 Responses 接下）
+    sqlx::query(
+        r#"UPDATE channels SET capabilities = '{"chat_via_responses": false}'::jsonb WHERE id = $1"#,
+    )
+    .bind(codex)
+    .execute(&bed.pg)
     .await
     .unwrap();
     let mock = serve(Router::new().route("/v1/chat/completions", post(mock_ok))).await;

@@ -135,6 +135,15 @@ impl CodexClientGate {
     }
 }
 
+/// UA 是不是 Codex 官方客户端的（前缀表与 [`detect`] 同一张）。
+#[must_use]
+pub fn is_official_user_agent(user_agent: &str) -> bool {
+    let user_agent = user_agent.trim().to_ascii_lowercase();
+    OFFICIAL_USER_AGENTS
+        .iter()
+        .any(|prefix| user_agent.starts_with(prefix))
+}
+
 /// 按请求头认出 Codex 官方客户端。
 #[must_use]
 pub fn detect(headers: &HeaderMap) -> Option<CodexClient> {

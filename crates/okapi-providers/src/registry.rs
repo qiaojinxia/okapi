@@ -15,6 +15,30 @@ pub enum AdapterKind {
     CustomPass,
 }
 
+/// 订阅渠道怎么把客户端的身份头（[`crate::profiles::is_client_header`] 白名单）转给上游。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClientIdentity {
+    /// 不转。
+    None,
+    /// 白名单里的都转：真机经网关出去时上游看到的就是它自己（Claude 订阅；模拟时由 profile 重写）。
+    Forward,
+    /// 只转 Codex 自己的头（见 [`crate::oauth::codex::client_identity`]）：Claude Code / OpenAI SDK
+    /// 这些客户端的身份头送到 ChatGPT 就是在说「这不是 Codex」。
+    Codex,
+}
+
+impl ClientIdentity {
+    /// 这次出站要带上的客户端头。
+    #[must_use]
+    pub fn select(self, client: &[(String, String)]) -> Vec<(String, String)> {
+        match self {
+            Self::None => Vec::new(),
+            Self::Forward => client.to_vec(),
+            Self::Codex => crate::oauth::codex::client_identity(client),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OAuthKind {
     Anthropic,
@@ -198,7 +222,7 @@ pub struct ProviderDescriptor {
     pub media: &'static [MediaSurface],
     /// Compiled extension support, independent of credential kind and transport.
     pub extensions: &'static [RequestExtensionKind],
-    pub forward_client_identity: bool,
+    pub forward_client_identity: ClientIdentity,
     /// Optional segregated account behaviors, independent of ingress protocol.
     pub account: crate::account::AccountExtensions,
 }
@@ -398,7 +422,7 @@ pub const BUILT_INS: &[ProviderDescriptor] = &[
         transports: HTTP_AND_WS,
         media: OPENAI_MEDIA,
         extensions: &[],
-        forward_client_identity: false,
+        forward_client_identity: ClientIdentity::None,
         account: crate::account::AccountExtensions::NONE,
     },
     ProviderDescriptor {
@@ -419,7 +443,7 @@ pub const BUILT_INS: &[ProviderDescriptor] = &[
         transports: HTTP,
         media: OPENAI_MEDIA,
         extensions: &[],
-        forward_client_identity: false,
+        forward_client_identity: ClientIdentity::None,
         account: crate::account::AccountExtensions::NONE,
     },
     ProviderDescriptor {
@@ -439,7 +463,7 @@ pub const BUILT_INS: &[ProviderDescriptor] = &[
         transports: HTTP,
         media: AZURE_MEDIA,
         extensions: &[],
-        forward_client_identity: false,
+        forward_client_identity: ClientIdentity::None,
         account: crate::account::AccountExtensions::NONE,
     },
     ProviderDescriptor {
@@ -459,7 +483,7 @@ pub const BUILT_INS: &[ProviderDescriptor] = &[
         transports: HTTP,
         media: &[],
         extensions: &[RequestExtensionKind::ClaudeCode],
-        forward_client_identity: false,
+        forward_client_identity: ClientIdentity::None,
         account: crate::account::AccountExtensions::NONE,
     },
     ProviderDescriptor {
@@ -479,7 +503,7 @@ pub const BUILT_INS: &[ProviderDescriptor] = &[
         transports: HTTP,
         media: IMAGE_BATCHES,
         extensions: &[],
-        forward_client_identity: false,
+        forward_client_identity: ClientIdentity::None,
         account: crate::account::AccountExtensions::NONE,
     },
     ProviderDescriptor {
@@ -499,7 +523,7 @@ pub const BUILT_INS: &[ProviderDescriptor] = &[
         transports: HTTP,
         media: &[],
         extensions: &[],
-        forward_client_identity: false,
+        forward_client_identity: ClientIdentity::None,
         account: crate::account::AccountExtensions::NONE,
     },
     ProviderDescriptor {
@@ -519,7 +543,7 @@ pub const BUILT_INS: &[ProviderDescriptor] = &[
         transports: HTTP,
         media: IMAGE_BATCHES,
         extensions: &[],
-        forward_client_identity: false,
+        forward_client_identity: ClientIdentity::None,
         account: crate::account::AccountExtensions::NONE,
     },
     ProviderDescriptor {
@@ -539,7 +563,7 @@ pub const BUILT_INS: &[ProviderDescriptor] = &[
         transports: HTTP,
         media: &[],
         extensions: &[RequestExtensionKind::ClaudeCode],
-        forward_client_identity: true,
+        forward_client_identity: ClientIdentity::Forward,
         account: crate::oauth::anthropic_max::account::EXTENSIONS,
     },
     ProviderDescriptor {
@@ -559,7 +583,7 @@ pub const BUILT_INS: &[ProviderDescriptor] = &[
         transports: HTTP_AND_WS,
         media: &[],
         extensions: &[RequestExtensionKind::CodexClient],
-        forward_client_identity: true,
+        forward_client_identity: ClientIdentity::Codex,
         account: crate::oauth::codex::account::EXTENSIONS,
     },
     ProviderDescriptor {
@@ -580,7 +604,7 @@ pub const BUILT_INS: &[ProviderDescriptor] = &[
         // Reached only through its own /pass route (path allow-list, per-call billing).
         media: &[],
         extensions: &[],
-        forward_client_identity: false,
+        forward_client_identity: ClientIdentity::None,
         account: crate::account::AccountExtensions::NONE,
     },
 ];

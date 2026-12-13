@@ -151,7 +151,11 @@ impl ExecutionPlan {
     ) -> Result<Self, PlanError> {
         let adapter = registry::lookup(provider).ok_or(PlanError::Unregistered)?;
         let native = adapter.native_responses.enabled(Some(native));
-        let chat_via_responses = allows(caps, "chat_via_responses")
+        // 只说 Responses 的上游（Codex 订阅）默认就把 Chat / Claude / Gemini 请求转成 Responses 接下
+        // （同 Sub2API）；`capabilities.chat_via_responses = false` 关掉。其余渠道要显式打开。
+        let chat_via_responses = (allows(caps, "chat_via_responses")
+            || adapter.native_responses == NativeResponses::Required
+                && !denies(caps, "chat_via_responses"))
             && native
             && matches!(
                 ingress,
@@ -492,6 +496,8 @@ mod tests {
         match (ingress, provider) {
             (Ingress::ResponsesCompact, _) => "/v1/responses/compact",
             (Ingress::Responses, _) if responses_native => "/v1/responses",
+            // Codex 只说 Responses：别的入口缺省转成 Responses 再发
+            (_, "codex") => "/v1/responses",
             (_, "anthropic" | "anthropic_max") => "/v1/messages",
             (_, "bedrock") if stream => "/model/{model}/invoke-with-response-stream",
             (_, "bedrock") => "/model/{model}/invoke",
@@ -597,16 +603,22 @@ mod tests {
                 PlanError::Capability
             );
 
-            // Codex preserves its Responses-only default unless explicitly opted in.
+            // Codex 只说 Responses：缺省就把 Chat / Claude / Gemini 转过去（同 Sub2API），显式 false 才关
+            for caps in [json!({}), json!({"chat_via_responses": true})] {
+                let codex = plan(ingress, "codex", true, caps).unwrap();
+                assert_eq!(codex.operation, Operation::Responses);
+                assert!(codex.converts(ingress));
+                assert!(!codex.can_fallback_to_chat());
+            }
             assert_eq!(
-                plan(ingress, "codex", true, json!({})).unwrap_err(),
+                plan(ingress, "codex", true, json!({"chat_via_responses": false})).unwrap_err(),
                 PlanError::Endpoint
             );
-            let codex_opt_in =
-                plan(ingress, "codex", true, json!({"chat_via_responses": true})).unwrap();
-            assert_eq!(codex_opt_in.operation, Operation::Responses);
-            assert!(codex_opt_in.converts(ingress));
-            assert!(!codex_opt_in.can_fallback_to_chat());
+            // 能说 Chat 的渠道不受这个缺省影响
+            assert_eq!(
+                plan(ingress, "openai", true, json!({})).unwrap().operation,
+                Operation::ChatCompletions
+            );
         }
     }
 }

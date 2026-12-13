@@ -124,6 +124,15 @@ fn convert_message(
         }
         "assistant" => {
             *seen_non_system = true;
+            // 上一轮的推理密文排在它产出的回答与工具调用之前（与 Codex CLI 回放历史的顺序一致）；
+            // summary 照 Codex 发空列表，上游只认密文
+            for data in super::encrypted_reasoning(msg) {
+                input.push(json!({
+                    "type": "reasoning",
+                    "summary": [],
+                    "encrypted_content": data,
+                }));
+            }
             let mut content = convert_assistant_content(msg.get("content"))?;
             if let Some(refusal) = msg
                 .get("refusal")
@@ -439,6 +448,7 @@ pub fn response_responses_to_chat(
     let mut text = String::new();
     let mut refusal = String::new();
     let mut reasoning = String::new();
+    let mut encrypted: Vec<Value> = Vec::new();
     let mut tool_calls: Vec<Value> = Vec::new();
 
     for item in src
@@ -449,7 +459,10 @@ pub fn response_responses_to_chat(
     {
         match item.get("type").and_then(Value::as_str) {
             Some("message") => append_message_content(item, &mut text, &mut refusal),
-            Some("reasoning") => append_reasoning_from_item(item, &mut reasoning),
+            Some("reasoning") => {
+                append_reasoning_from_item(item, &mut reasoning);
+                encrypted.extend(encrypted_reasoning_of(item));
+            }
             Some("function_call") => tool_calls.push(function_call_to_chat(item)),
             _ => {}
         }
@@ -467,6 +480,9 @@ pub fn response_responses_to_chat(
     }
     if !reasoning.is_empty() {
         message.insert("reasoning_content".into(), json!(reasoning));
+    }
+    if !encrypted.is_empty() {
+        message.insert(super::REASONING_DETAILS.into(), Value::Array(encrypted));
     }
     if !tool_calls.is_empty() {
         message.insert("tool_calls".into(), Value::Array(tool_calls));
@@ -558,6 +574,14 @@ fn function_call_to_chat(item: &Value) -> Value {
             "arguments": arguments,
         }
     })
+}
+
+/// 推理项的密文（请求里带了 `include: ["reasoning.encrypted_content"]` 才有）→ `reasoning_details` 项。
+fn encrypted_reasoning_of(item: &Value) -> Option<Value> {
+    item.get("encrypted_content")
+        .and_then(Value::as_str)
+        .filter(|data| super::is_openai_reasoning_ciphertext(data))
+        .map(super::encrypted_reasoning_detail)
 }
 
 fn append_reasoning_from_item(item: &Value, dst: &mut String) {

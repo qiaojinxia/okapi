@@ -292,7 +292,16 @@ async fn native_count_preserves_context_maps_models_and_never_bills() {
             assert_eq!(calls[0].1["x-count-fixture"], "kept");
             if provider == "codex" {
                 assert_eq!(calls[0].1["chatgpt-account-id"], "count-account");
-                assert_eq!(calls[0].1["originator"], "client-count");
+                // 客户端不是 Codex（UA 不是官方的）：它的 originator 不转，出站是配套的 Codex 身份
+                assert_eq!(calls[0].1["originator"], "codex_cli_rs");
+                assert!(
+                    calls[0].1["user-agent"]
+                        .to_str()
+                        .unwrap()
+                        .starts_with("codex_cli_rs/"),
+                    "{:?}",
+                    calls[0].1
+                );
             }
         }
         env.mock.set(

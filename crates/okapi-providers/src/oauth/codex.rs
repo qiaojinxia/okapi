@@ -212,9 +212,16 @@ const UNSUPPORTED_FIELDS: [&str; 14] = [
     "chat_template_kwargs",
 ];
 
+/// 推理密文：`store=false` 时上一轮的推理只能靠客户端带回密文接上，没要就拿不到。
+const ENCRYPTED_REASONING: &str = "reasoning.encrypted_content";
+
 /// Responses 请求体改成 Codex 后端接受的形状：`store=false`、`stream=true`（只有流式面）、
 /// `instructions` 键缺省补空串、字符串 `input` 包成消息列表（该后端要求 `input` 必须是列表）、
 /// `input[].role=system` 改 `developer`、剥掉不支持的参数。
+///
+/// 推理照 Codex CLI 的写法补齐（它每次都带 `reasoning.summary` 和密文 include，真机请求原样不变）：
+/// 没写摘要的补 `summary: "auto"`（不思考的 `effort: "none"` 除外），`include` 补上推理密文。
+/// 经网关转换来的 Chat / Claude 请求靠这两项才看得到思考过程、多轮接得上推理。
 pub fn prepare_body(body: &[u8]) -> Result<Vec<u8>, UpstreamError> {
     let mut value: Value =
         serde_json::from_slice(body).map_err(|e| UpstreamError::Build(e.to_string()))?;
@@ -225,6 +232,28 @@ pub fn prepare_body(body: &[u8]) -> Result<Vec<u8>, UpstreamError> {
     obj.insert("stream".to_owned(), Value::Bool(true));
     if obj.get("instructions").is_none_or(|v| !v.is_string()) {
         obj.insert("instructions".to_owned(), Value::String(String::new()));
+    }
+    if !obj.get("reasoning").is_some_and(Value::is_object) {
+        obj.insert("reasoning".to_owned(), json!({}));
+    }
+    if let Some(reasoning) = obj.get_mut("reasoning").and_then(Value::as_object_mut)
+        && reasoning.get("effort").and_then(Value::as_str) != Some("none")
+        && reasoning.get("summary").is_none_or(Value::is_null)
+    {
+        reasoning.insert("summary".to_owned(), json!("auto"));
+    }
+    match obj.get_mut("include") {
+        Some(Value::Array(include)) => {
+            if !include
+                .iter()
+                .any(|v| v.as_str() == Some(ENCRYPTED_REASONING))
+            {
+                include.push(json!(ENCRYPTED_REASONING));
+            }
+        }
+        _ => {
+            obj.insert("include".to_owned(), json!([ENCRYPTED_REASONING]));
+        }
     }
     for field in UNSUPPORTED_FIELDS {
         obj.remove(field);
@@ -248,11 +277,90 @@ pub fn prepare_body(body: &[u8]) -> Result<Vec<u8>, UpstreamError> {
     serde_json::to_vec(&value).map_err(|e| UpstreamError::Build(e.to_string()))
 }
 
+/// 不是 Codex 官方客户端发来的请求（经网关转换的 Chat / Claude 请求、第三方 Responses 客户端）出站用的
+/// UA：首段与 [`ORIGINATOR`] 配套（不配套上游会拒），版本跟 [`CLIENT_VERSION`] 走，形状照 codex-rs
+/// （`{originator}/{version} ({os} {os_version}; {arch}) {terminal}`）。
+#[must_use]
+pub fn user_agent() -> String {
+    format!("{ORIGINATOR}/{CLIENT_VERSION} (Ubuntu 24.4.0; x86_64) xterm-256color")
+}
+
+/// 经网关转换来的请求（Chat / Claude 客户端没有 Codex 的会话 id）用的会话 id：由下游用户与网关认出的
+/// 会话指纹派生，同一会话稳定（上游前缀缓存按它分桶）、不同用户不会落进同一个桶。
+/// 形状同 Codex CLI 的会话 id（UUID），请求体的 `prompt_cache_key` 与 `session-id` / `thread-id`
+/// 头用同一个值，和真机一致。
+#[must_use]
+pub fn conversation_id(user_scope: &str, session: &str) -> String {
+    use sha2::Digest as _;
+    let digest = sha2::Sha256::digest(format!("okapi-codex-conversation:{user_scope}:{session}"));
+    let mut bytes = [0_u8; 16];
+    bytes.copy_from_slice(&digest[..16]);
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    let hex = hex::encode(bytes);
+    format!(
+        "{}-{}-{}-{}-{}",
+        &hex[..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..]
+    )
+}
+
+/// 会话头：真机（0.160 起）发连字符的 `session-id` / `thread-id`，旧版发下划线的。
+pub const SESSION_HEADERS: [&str; 4] = ["session-id", "thread-id", "session_id", "conversation_id"];
+
+/// 客户端头里转给 ChatGPT 的部分：
+/// - 会话头、`accept-language`、Codex 自己的头（`x-codex-*` / `x-openai-subagent` / `x-client-request-id`，
+///   只有 Codex 或仿它的客户端才发）照转；
+/// - UA / originator / version / openai-beta 只在 UA 是官方 Codex 客户端时转（上游看到的就是它自己），
+///   否则由 [`responses`] 补配套的一对 Codex 身份；
+/// - Claude Code 的 `x-app` / `anthropic-beta` / `x-claude-code-*`、OpenAI SDK 的 `x-stainless-*` 一律不转——
+///   那等于告诉上游「这不是 Codex」。
+#[must_use]
+pub fn client_identity(client: &[(String, String)]) -> Vec<(String, String)> {
+    let official = client.iter().any(|(name, value)| {
+        name.eq_ignore_ascii_case("user-agent")
+            && crate::profiles::codex_client::is_official_user_agent(value)
+    });
+    client
+        .iter()
+        .filter(|(name, _)| {
+            let name = name.to_ascii_lowercase();
+            name == "accept-language"
+                || SESSION_HEADERS.contains(&name.as_str())
+                || name.starts_with("x-codex-")
+                || matches!(name.as_str(), "x-openai-subagent" | "x-client-request-id")
+                || official
+                    && matches!(
+                        name.as_str(),
+                        "user-agent" | "originator" | "version" | "openai-beta"
+                    )
+        })
+        .cloned()
+        .collect()
+}
+
 fn has_header(outbound: &crate::http::Outbound, name: &str) -> bool {
     outbound
         .extra_headers
         .iter()
         .any(|(k, _)| k.eq_ignore_ascii_case(name))
+}
+
+/// 客户端没带的 Codex 身份头补上（官方客户端的已经在 `outbound.extra_headers` 里，见 [`client_identity`]）。
+fn push_identity<'a>(
+    headers: &mut Vec<(&'a str, &'a str)>,
+    outbound: &crate::http::Outbound,
+    agent: &'a str,
+) {
+    if !has_header(outbound, "user-agent") {
+        headers.push(("user-agent", agent));
+    }
+    if !has_header(outbound, "originator") {
+        headers.push(("originator", ORIGINATOR));
+    }
 }
 
 /// 用订阅 access token 发一次 Responses。上游永远走流式；`stream=false` 时在此聚合回 JSON。
@@ -272,11 +380,10 @@ pub async fn responses(
         ("authorization", bearer.as_str()),
         ("accept", "text/event-stream"),
     ];
-    // 真实 Codex 客户端自带的 originator / OpenAI-Beta 已经透传在 extra_headers 里，不覆盖。
+    // 真实 Codex 客户端自带的 UA / originator / OpenAI-Beta 已经透传在 extra_headers 里，不覆盖。
     // 客户端没带 beta 就不带：Codex CLI 0.160 的 HTTP 请求不发 OpenAI-Beta，补一个反而不像它
-    if !has_header(outbound, "originator") {
-        headers.push(("originator", ORIGINATOR));
-    }
+    let agent = user_agent();
+    push_identity(&mut headers, outbound, &agent);
     if let Some(id) = account_id {
         headers.push(("chatgpt-account-id", id));
     }
@@ -299,9 +406,8 @@ pub async fn responses_compact(
 ) -> Result<ChatResponse, UpstreamError> {
     let bearer = format!("Bearer {access_token}");
     let mut headers = vec![("authorization", bearer.as_str())];
-    if !has_header(outbound, "originator") {
-        headers.push(("originator", ORIGINATOR));
-    }
+    let agent = user_agent();
+    push_identity(&mut headers, outbound, &agent);
     if let Some(id) = account_id {
         headers.push(("chatgpt-account-id", id));
     }
@@ -519,7 +625,37 @@ mod tests {
             assert!(v.get(field).is_none(), "{field} 应被剥掉");
         }
         assert_eq!(v["reasoning"]["effort"], "high", "原生字段保留");
+        assert_eq!(v["reasoning"]["summary"], "auto", "照 Codex CLI 补推理摘要");
+        assert_eq!(
+            v["include"],
+            json!([ENCRYPTED_REASONING]),
+            "照 Codex CLI 要推理密文"
+        );
         assert_eq!(v["model"], "gpt-5");
+
+        // 真机请求自己写了的照旧：摘要档位不动、include 不重复补
+        let codex = prepare_body(
+            br#"{"model":"m","input":[],"reasoning":{"effort":"low","summary":"concise"},
+            "include":["reasoning.encrypted_content"]}"#,
+        )
+        .unwrap();
+        let v: Value = serde_json::from_slice(&codex).unwrap();
+        assert_eq!(
+            v["reasoning"],
+            json!({"effort": "low", "summary": "concise"})
+        );
+        assert_eq!(v["include"], json!([ENCRYPTED_REASONING]));
+        // 别的 include 项保留，追加密文；不思考的档位不补摘要
+        let off = prepare_body(
+            br#"{"model":"m","input":[],"reasoning":{"effort":"none"},"include":["message.output_text.logprobs"]}"#,
+        )
+        .unwrap();
+        let v: Value = serde_json::from_slice(&off).unwrap();
+        assert_eq!(v["reasoning"], json!({"effort": "none"}));
+        assert_eq!(
+            v["include"],
+            json!(["message.output_text.logprobs", ENCRYPTED_REASONING])
+        );
 
         let kept =
             prepare_body(br#"{"model":"m","input":"hi","instructions":"you are x"}"#).unwrap();
@@ -528,11 +664,96 @@ mod tests {
             v["instructions"], "you are x",
             "客户端给的 instructions 不动"
         );
+        assert_eq!(
+            v["reasoning"],
+            json!({"summary": "auto"}),
+            "没写档位也带摘要（Codex CLI 缺省档位就是这样发的）"
+        );
         // 字符串 input 包成 Codex CLI 形状的消息列表（后端只收列表）
         assert_eq!(v["input"][0]["type"], "message");
         assert_eq!(v["input"][0]["role"], "user");
         assert_eq!(v["input"][0]["content"][0]["type"], "input_text");
         assert_eq!(v["input"][0]["content"][0]["text"], "hi");
+    }
+
+    #[test]
+    fn third_party_clients_reach_chatgpt_as_codex_without_their_own_identity() {
+        let pairs = |list: &[(&str, &str)]| -> Vec<(String, String)> {
+            list.iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect()
+        };
+        let names = |list: Vec<(String, String)>| -> Vec<String> {
+            list.into_iter().map(|(k, _)| k).collect()
+        };
+        // Claude Code：自己的身份头一个不转，只留会话头
+        let claude = pairs(&[
+            ("user-agent", "claude-cli/2.1.341 (external, cli)"),
+            ("x-app", "cli"),
+            ("anthropic-beta", "oauth-2025-04-20"),
+            ("x-claude-code-session-id", "s1"),
+            ("x-stainless-lang", "js"),
+            ("accept-language", "zh-CN"),
+            ("session_id", "abc"),
+        ]);
+        assert_eq!(
+            names(client_identity(&claude)),
+            ["accept-language", "session_id"]
+        );
+        // UA 不是 Codex 的，只带 originator 也不算：originator 不转，由网关补配套的一对；
+        // 仿 Codex 的客户端带的 x-codex- 头照转
+        let fake = pairs(&[
+            ("user-agent", "OpenAI/Python"),
+            ("originator", "codex_cli_rs"),
+            ("openai-beta", "assistants=v2"),
+            ("x-codex-turn-state", "ts"),
+        ]);
+        assert_eq!(names(client_identity(&fake)), ["x-codex-turn-state"]);
+        // 没带 x-codex- 头的官方客户端（老版本）照样是它自己
+        let vscode = pairs(&[
+            ("user-agent", "codex_vscode/1.2.3 (Mac OS 15; arm64)"),
+            ("originator", "codex_vscode"),
+        ]);
+        assert_eq!(client_identity(&vscode), vscode);
+        // 官方 Codex：它自己的头原样转
+        let codex = pairs(&[
+            (
+                "user-agent",
+                "codex_exec/0.177.1 (Mac OS 26.5.1; arm64) unknown",
+            ),
+            ("originator", "codex_exec"),
+            ("session-id", "t1"),
+            ("thread-id", "t1"),
+            ("x-client-request-id", "t1"),
+            ("x-codex-window-id", "w"),
+            ("x-codex-turn-metadata", "{}"),
+            ("x-stainless-lang", "js"),
+        ]);
+        assert_eq!(
+            names(client_identity(&codex)),
+            [
+                "user-agent",
+                "originator",
+                "session-id",
+                "thread-id",
+                "x-client-request-id",
+                "x-codex-window-id",
+                "x-codex-turn-metadata"
+            ]
+        );
+        // 补上的 UA 首段与 originator 配套，版本跟拉模型用的同一个
+        assert!(user_agent().starts_with(&format!("{ORIGINATOR}/{CLIENT_VERSION} (")));
+    }
+
+    #[test]
+    fn conversation_ids_are_stable_per_user_and_session() {
+        let id = conversation_id("1", "abcd");
+        assert_eq!(id, conversation_id("1", "abcd"));
+        assert_ne!(id, conversation_id("2", "abcd"), "不同用户不同桶");
+        assert_ne!(id, conversation_id("1", "abce"));
+        let groups: Vec<usize> = id.split('-').map(str::len).collect();
+        assert_eq!(groups, [8, 4, 4, 4, 12]);
+        assert_eq!(&id[14..15], "4", "UUID v4 形状");
     }
 
     // 测试流的元素类型就是 Result，这里统一包一层 Ok

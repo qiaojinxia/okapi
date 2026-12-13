@@ -209,6 +209,20 @@ impl ConverterSpec {
         for step in rest {
             current = step.apply(&current, ctx)?;
         }
+        // Anthropic → Chat 把 thinking 签名里的 OpenAI 推理密文挂在 `reasoning_details` 上，只给下一跳
+        // Chat → Responses 用；直接落到 Chat 上游时那是别家账号的密文，上游也不认这个键
+        if self.request_steps.last() == Some(&RequestStepKind::MessagesToChat) {
+            for message in current
+                .get_mut("messages")
+                .and_then(Value::as_array_mut)
+                .into_iter()
+                .flatten()
+            {
+                if let Some(message) = message.as_object_mut() {
+                    message.remove(super::REASONING_DETAILS);
+                }
+            }
+        }
         Ok(current)
     }
 

@@ -1009,7 +1009,7 @@ export default {
   codexClient: 'Codex 客户端',
   codexClientOfficial: '仅接受 Codex 官方客户端',
   codexClientOfficialShort: '仅官方客户端',
-  codexClientOfficialHint: '第三方客户端的请求跳过这个渠道，由同池其它渠道或降级池承接；都没有时拒绝（403）。识别看请求头：UA 或 originator 是 Codex 官方客户端（CLI / exec / TUI / VS Code 扩展 / SDK / 桌面端），并带 x-codex- 开头的头。能挡住普通客户端，挡不住刻意伪装。',
+  codexClientOfficialHint: '不开时，Chat 和 Claude 格式的请求（试用台、Cursor、Claude Code 等）也会转成 Responses 走这个渠道。开了以后，第三方客户端的请求跳过这个渠道，由同池其它渠道或分组里排在后面的池承接；都没有时拒绝（403）。识别看请求头：UA 或 originator 是 Codex 官方客户端（CLI / exec / TUI / VS Code 扩展 / SDK / 桌面端），并带 x-codex- 开头的头。能挡住普通客户端，挡不住刻意伪装。',
   codexClientMinVersion: '最低版本',
   codexClientMaxVersion: '最高版本',
   codexClientNoLimit: '不限',

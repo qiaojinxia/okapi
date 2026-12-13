@@ -53,11 +53,14 @@ fn extract_effort_source_hints(source: &serde_json::Value) -> serde_json::Value 
         });
         hints.insert("reasoning".into(), serde_json::json!({ "effort": scalar }));
     }
-    if source
+    if let Some(effort) = source
         .pointer("/output_config/effort")
-        .is_some_and(serde_json::Value::is_string)
+        .and_then(serde_json::Value::as_str)
     {
-        hints.insert("output_config".into(), serde_json::json!({ "effort": "" }));
+        hints.insert(
+            "output_config".into(),
+            serde_json::json!({ "effort": effort }),
+        );
     }
     if obj.contains_key("thinking") {
         hints.insert("thinking".into(), serde_json::Value::Bool(true));
@@ -213,6 +216,15 @@ fn build_upstream_body_cow(
         bound_default_output_value(bill.ingress, bill.default_output_cap, working.as_mut());
     }
     convert_request_in_place(&mut working, bill, info, plan, upstream_model)?;
+    if let Some(id) = codex_conversation(bill, plan)
+        && working
+            .as_value()
+            .get("prompt_cache_key")
+            .and_then(serde_json::Value::as_str)
+            .is_none_or(str::is_empty)
+    {
+        working.as_mut()["prompt_cache_key"] = serde_json::Value::String(id);
+    }
     if bill
         .server_tools
         .needs_restore(working.as_value(), dialect)?
@@ -268,6 +280,20 @@ fn build_upstream_body_cow(
         apply_fallback_reasoning(&mut working, plan.operation, directive)?;
     }
     working.into_bytes()
+}
+
+/// 转换成 Responses 打到 Codex 订阅的请求（Chat / Claude 客户端）用的会话 id：客户端没有 Codex 的会话
+/// id，不给就每轮落到上游不同的缓存桶，订阅额度烧得快（同 Sub2API 的兼容缓存键）。真机 Codex 请求
+/// 不经转换，不碰。
+fn codex_conversation(bill: &RequestBilling, plan: ExecutionPlan) -> Option<String> {
+    (plan.converts(bill.ingress)
+        && plan.native_responses()
+        && plan.adapter.kind == okapi_providers::registry::AdapterKind::CodexOAuth)
+        .then_some(bill.session.as_deref())
+        .flatten()
+        .map(|session| {
+            okapi_providers::oauth::codex::conversation_id(&bill.user_id.to_string(), session)
+        })
 }
 
 fn record_conversion_loss(
@@ -624,6 +650,19 @@ pub(super) async fn dispatch_chat(
         Some(bill.user_id),
     );
     override_headers.apply_to(&mut outbound.extra_headers);
+    // 与请求体的 prompt_cache_key 同值（见 `codex_conversation`）；客户端自己带了会话头就用它的
+    if let Some(id) = codex_conversation(bill, plan)
+        && !outbound.extra_headers.iter().any(|(name, _)| {
+            okapi_providers::oauth::codex::SESSION_HEADERS
+                .iter()
+                .any(|header| name.eq_ignore_ascii_case(header))
+        })
+    {
+        outbound
+            .extra_headers
+            .push(("session-id".to_owned(), id.clone()));
+        outbound.extra_headers.push(("thread-id".to_owned(), id));
+    }
 
     let endpoint = plan.endpoint_for(cand, stream);
     let call_model = if matches!(

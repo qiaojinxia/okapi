@@ -113,6 +113,7 @@ fn convert_message(role: &str, content: &Value, out: &mut Vec<Value>) -> Result<
         Value::Array(blocks) => {
             let mut parts: Vec<Value> = Vec::new();
             let mut tool_calls: Vec<Value> = Vec::new();
+            let mut reasoning: Vec<Value> = Vec::new();
             for block in blocks {
                 match block.get("type").and_then(Value::as_str) {
                     Some("text") => parts.push(json!({
@@ -143,11 +144,22 @@ fn convert_message(role: &str, content: &Value, out: &mut Vec<Value>) -> Result<
                             .unwrap_or(""),
                         "content": tool_result_text(block.get("content"))?,
                     })),
+                    // 签名是 OpenAI 推理密文的 thinking（上一轮经 Responses 上游回来的）原样带回去，
+                    // 上游据此接上自己的推理；别家签名和明文推理照旧不带
+                    Some("thinking") if role == "assistant" => {
+                        if let Some(signature) = block
+                            .get("signature")
+                            .and_then(Value::as_str)
+                            .filter(|s| super::is_openai_reasoning_ciphertext(s))
+                        {
+                            reasoning.push(super::encrypted_reasoning_detail(signature));
+                        }
+                    }
                     Some("thinking" | "redacted_thinking") => {}
                     other => return Err(super::unsupported_part(other.unwrap_or_default())),
                 }
             }
-            if !parts.is_empty() || !tool_calls.is_empty() {
+            if !parts.is_empty() || !tool_calls.is_empty() || !reasoning.is_empty() {
                 let mut msg = serde_json::Map::new();
                 msg.insert("role".into(), json!(role));
                 // 纯单段文本降级为 string content（兼容面最大）
@@ -165,6 +177,9 @@ fn convert_message(role: &str, content: &Value, out: &mut Vec<Value>) -> Result<
                 );
                 if !tool_calls.is_empty() {
                     msg.insert("tool_calls".into(), Value::Array(tool_calls));
+                }
+                if !reasoning.is_empty() {
+                    msg.insert(super::REASONING_DETAILS.into(), Value::Array(reasoning));
                 }
                 out.push(Value::Object(msg));
             }
@@ -313,8 +328,14 @@ pub fn response_openai_to_anthropic(
         .unwrap_or(Value::Null);
 
     let mut content: Vec<Value> = Vec::new();
+    // Responses 上游的推理密文放进 thinking 签名，客户端下一轮原样带回（见 `convert_message`）
+    let mut signatures = super::encrypted_reasoning(&message);
     if let Some(thinking) = super::chat_reasoning_text(&message) {
-        content.push(json!({"type": "thinking", "thinking": thinking, "signature": ""}));
+        let signature = signatures.next().unwrap_or("");
+        content.push(json!({"type": "thinking", "thinking": thinking, "signature": signature}));
+    }
+    for signature in signatures {
+        content.push(json!({"type": "thinking", "thinking": "", "signature": signature}));
     }
     // 上游拒答在 message.refusal（content 为 null）；Anthropic 没有单独的拒答块，按正文给出，
     // stop_reason 由 content_filter 映射成 refusal
@@ -428,6 +449,8 @@ enum Block {
     None,
     Text,
     Thinking,
+    /// 开着的 thinking 块已收到签名：再来的思考 / 签名另起一块（Responses 一轮里有几段推理）。
+    SignedThinking,
 }
 
 /// OpenAI chunk 流 → Anthropic 原生事件流的有状态转换器。
@@ -520,6 +543,7 @@ impl OaiStreamToAnthropic {
             .unwrap_or_default();
 
         if let Some(text) = super::chat_reasoning_text(&delta) {
+            // 上一段思考已经签过名（`SignedThinking`）时 ensure_block 另起一块，签名各归各的
             self.ensure_block(Block::Thinking, &mut out);
             let ev = json!({"type": "content_block_delta", "index": self.block_index,
                 "delta": {"type": "thinking_delta", "thinking": text}});
@@ -530,6 +554,14 @@ impl OaiStreamToAnthropic {
                 text.chars().count(),
                 None,
             )));
+        }
+        // Responses 上游的推理密文 → 这段思考的签名（见非流式 `response_openai_to_anthropic`）
+        for signature in super::encrypted_reasoning(&delta) {
+            self.ensure_block(Block::Thinking, &mut out);
+            let ev = json!({"type": "content_block_delta", "index": self.block_index,
+                "delta": {"type": "signature_delta", "signature": signature}});
+            out.push(Ok(named("content_block_delta", &ev, false, 0, None)));
+            self.block = Block::SignedThinking;
         }
 
         self.refused |= refused(&delta);

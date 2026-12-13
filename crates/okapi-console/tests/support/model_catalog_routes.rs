@@ -68,6 +68,15 @@ async fn routing(env: &Env) -> Groups {
             .execute(&env.pg)
             .await
             .unwrap();
+        } else {
+            // 只留 Responses 入口（Codex 缺省也接 Chat / Claude / Gemini），池边界看得清
+            sqlx::query(
+                "UPDATE channels SET capabilities='{\"chat_via_responses\":false}'::jsonb WHERE id=$1",
+            )
+            .bind(id)
+            .execute(&env.pg)
+            .await
+            .unwrap();
         }
         ids.push(id);
     }

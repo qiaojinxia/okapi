@@ -39,8 +39,9 @@ AND (($5::text IS NULL AND $6::text IS NULL AND NOT $10::boolean) OR EXISTS (
              OR (c.provider = 'openai' AND COALESCE((c.settings ->> 'responses_native')::boolean, TRUE))
              OR (c.provider = 'openai_compat' AND COALESCE((c.settings ->> 'responses_native')::boolean, FALSE)))
             AND (c.capabilities -> 'compact') IS DISTINCT FROM 'false'::jsonb
-        WHEN '/v1/messages' THEN c.provider NOT IN ('codex', 'gemini')
+        WHEN '/v1/messages' THEN c.provider <> 'gemini'
+            AND (c.provider <> 'codex' OR (c.capabilities -> 'chat_via_responses') IS DISTINCT FROM 'false'::jsonb)
             AND (c.provider <> 'vertex' OR lower(COALESCE(c.model_mapping ->> m.model_name, m.model_name)) LIKE 'claude%')
-        ELSE c.provider <> 'codex'
+        ELSE c.provider <> 'codex' OR (c.capabilities -> 'chat_via_responses') IS DISTINCT FROM 'false'::jsonb
     END)
 ))

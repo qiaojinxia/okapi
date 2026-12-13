@@ -34,8 +34,10 @@ pub fn outbound_with_client(
         .collect();
     let mut outbound = super::openai_dialect::outbound(cand);
     outbound.context.session_scope = user_id.map(|id| id.to_string());
-    if registry::lookup(&cand.provider).is_some_and(|adapter| adapter.forward_client_identity) {
-        outbound.extra_headers.extend(client.iter().cloned());
+    if let Some(adapter) = registry::lookup(&cand.provider) {
+        outbound
+            .extra_headers
+            .extend(adapter.forward_client_identity.select(&client));
     }
     outbound.context.client_headers = client;
     outbound
