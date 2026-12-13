@@ -34,8 +34,9 @@ pub struct CreateChannelReq {
     pub api_base: String,
     pub credential: String,
     pub models: Vec<String>,
+    /// Omitted: the provider's default (subscription accounts trust what the vendor reports).
     #[serde(default)]
-    pub trust_upstream_usage: bool,
+    pub trust_upstream_usage: Option<bool>,
     /// The same optional settings are accepted by subscription authorization.
     #[serde(flatten)]
     pub options: super::super::channel_creation::Options,
@@ -84,9 +85,12 @@ pub async fn create_channel(
     ExtractJson(req): ExtractJson<CreateChannelReq>,
 ) -> Result<Json<Value>, AppError> {
     let (actor, scope) = guard_scoped(&state, &headers, permissions::CHANNEL_WRITE).await?;
-    if okapi_providers::registry::lookup(&req.provider).is_none() {
+    let Some(descriptor) = okapi_providers::registry::lookup(&req.provider) else {
         return Err(AppError::bad_request().with_param("provider"));
-    }
+    };
+    let trust_upstream_usage = req
+        .trust_upstream_usage
+        .unwrap_or(descriptor.trusts_reported_usage());
     let api_base =
         super::super::channel_creation::endpoint(&state, &req.provider, Some(&req.api_base))
             .await?;
@@ -110,7 +114,7 @@ pub async fn create_channel(
             api_base,
             credential: &credential,
             models: &models,
-            trust_upstream_usage: req.trust_upstream_usage,
+            trust_upstream_usage,
             owner_id: Some(actor.actor_user_id()),
             settings: Some(&prepared.settings),
             priority: prepared.priority,

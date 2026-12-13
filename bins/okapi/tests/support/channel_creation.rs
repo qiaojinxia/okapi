@@ -52,9 +52,15 @@ async fn api_and_oauth_creation_share_all_options_and_one_initial_credential() {
         let created: Value = response.json().await.unwrap();
         assert_eq!(status, 200, "{created}");
         let channel = created["channel_id"].as_i64().unwrap();
-        let row = sqlx::query("SELECT priority,owner_id,settings,upstream_unit_cost,api_base FROM channels WHERE id=$1")
+        let row = sqlx::query("SELECT priority,owner_id,settings,upstream_unit_cost,api_base,trust_upstream_usage FROM channels WHERE id=$1")
             .bind(channel).fetch_one(&env.pg).await.unwrap();
         assert_eq!(row.get::<i32, _>("priority"), 17);
+        // Unset: subscription accounts trust the vendor's usage, an API key channel recounts.
+        assert_eq!(
+            row.get::<bool, _>("trust_upstream_usage"),
+            provider != "openai",
+            "{provider}"
+        );
         assert_eq!(row.get::<Option<i64>, _>("owner_id"), Some(owner));
         assert_eq!(
             row.get::<String, _>("api_base"),

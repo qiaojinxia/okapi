@@ -21,9 +21,9 @@ pub(super) async fn channel_create(
         .unwrap_or("openai");
     // 与 REST 的 create_channel 同一套入参校验与归一化：两条通道建同一种东西，不能一宽一窄
     // （此前这里认任意 provider、不规整名称与地址、OAuth 凭证原样入库，建出来的渠道是坏的）
-    if okapi_providers::registry::lookup(provider).is_none() {
+    let Some(descriptor) = okapi_providers::registry::lookup(provider) else {
         return Err(AppError::bad_request().with_param("provider"));
-    }
+    };
     let api_base = super::super::channel_creation::endpoint(
         state,
         provider,
@@ -66,7 +66,7 @@ pub(super) async fn channel_create(
             api_base,
             credential: &credential,
             models: &models,
-            trust_upstream_usage: false,
+            trust_upstream_usage: descriptor.trusts_reported_usage(),
             // 与 REST 同一身份：团队 key 记操作的成员，不是团队钱包主人（属主校验按它判，
             // 记成钱包主人会让成员用 MCP 建完自己就管不了）
             owner_id: Some(key.actor_user_id()),

@@ -94,6 +94,7 @@ export function ChannelDrawer({
     modelMapping: f.modelMappingDirty ? f.modelMapping : null,
     priority: priority ?? 0,
     settings: channelSettingsForSave(settings),
+    trust_upstream_usage: f.trustUsage,
     cost_milli: costMilli ?? null,
     credential,
   })
@@ -112,6 +113,8 @@ export function ChannelDrawer({
           ...(f.modelMappingDirty ? { model_mapping: f.modelMapping } : {}),
           priority: priority ?? 0,
           settings: channelSettingsForSave(settings),
+          // 只在改过时发：列表行万一没带这个字段，不能按 false 把已打开的信任悄悄关掉
+          ...(f.trustUsage !== (channel.trust_upstream_usage ?? false) ? { trust_upstream_usage: f.trustUsage } : {}),
           cost_milli: costMilli ?? undefined,
         },
       }),

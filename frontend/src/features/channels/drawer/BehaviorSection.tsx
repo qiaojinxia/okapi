@@ -29,9 +29,10 @@ export function BehaviorSection({ f, channel, clientsOpen }: {
   clientsOpen?: boolean
 }) {
   const { t } = useTranslation()
-  const { form, settings, setSettings, account } = f
+  const { form, settings, setSettings, account, trustUsage, setTrustUsage } = f
   const descriptor = account.descriptor
   const behaviorCustom = settings.thinking_to_content || settings.bill_by_response_model
+    || trustUsage !== f.oauth
     || (settings.tool_loss_policy ?? 'safe') !== 'safe'
     || settings.responses_native !== undefined && settings.responses_native !== defaultResponsesNative(form.provider, descriptor)
     || settings.strip_request_fields.length > 0 || Object.keys(settings.inject_request_fields ?? {}).length > 0
@@ -63,6 +64,13 @@ export function BehaviorSection({ f, channel, clientsOpen }: {
           description={t('admin:billByResponseModelHint')}
           checked={settings.bill_by_response_model}
           onChange={(v) => setSettings((s) => ({ ...s, bill_by_response_model: v }))}
+        />
+        <Switch
+          variant="card"
+          label={t('admin:trustUpstreamUsage')}
+          description={t(f.oauth ? 'admin:trustUpstreamUsageSubscriptionHint' : 'admin:trustUpstreamUsageHint')}
+          checked={trustUsage}
+          onChange={setTrustUsage}
         />
         {speaksOpenAi(channel.provider, descriptor) && (
           <Switch

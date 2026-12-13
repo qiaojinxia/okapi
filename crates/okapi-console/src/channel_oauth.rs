@@ -367,7 +367,9 @@ pub async fn exchange(
                 api_base: api_base.ok_or_else(AppError::internal)?,
                 credential: &plaintext,
                 models: &models,
-                trust_upstream_usage: false,
+                trust_upstream_usage: okapi_providers::registry::lookup(&provider).is_some_and(
+                    okapi_providers::registry::ProviderDescriptor::trusts_reported_usage,
+                ),
                 owner_id: Some(actor.user_id),
                 settings: Some(&prepared.settings),
                 priority: prepared.priority,

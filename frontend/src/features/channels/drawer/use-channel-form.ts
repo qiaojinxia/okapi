@@ -46,6 +46,8 @@ export function useChannelForm(channel: ChannelRow | undefined, template?: Chann
     channel?.keys.length === 1 ? channel.keys[0]?.id : undefined,
   )
   const [settings, setSettings] = useState<ChannelSettings>(readSettings(seed?.settings ?? null))
+  // 只在编辑时可改；新建不传，由后端按协议给缺省值（订阅号信任，API key 渠道复核）
+  const [trustUsage, setTrustUsage] = useState(channel?.trust_upstream_usage ?? false)
   const [controlValid, setControlValid] = useState(true)
   const [newConcurrency, setNewConcurrency] = useState('')
   const concurrency = parseLimit(newConcurrency)
@@ -96,6 +98,8 @@ export function useChannelForm(channel: ChannelRow | undefined, template?: Chann
     setRotationKeyId,
     settings,
     setSettings,
+    trustUsage,
+    setTrustUsage,
     controlValid,
     setControlValid,
     newConcurrency,

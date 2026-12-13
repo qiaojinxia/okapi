@@ -951,6 +951,44 @@ test('a Claude Code profile can restrict the channel to the real client and fold
   await page.screenshot({ path: 'test-results/native-only.png', fullPage: false })
 })
 
+test('subscription channels trust upstream usage by default and the drawer only sends the flag when it changes', async ({ page }) => {
+  const subscription = { ...channel, provider: 'codex', settings: {}, trust_upstream_usage: true }
+  const relay = { ...channel, id: 43, name: 'relay-channel', settings: {}, trust_upstream_usage: false }
+  await prepare(page, [subscription, relay])
+  const saved: Record<number, Json> = {}
+  await page.route(/\/admin\/channels\/4[23]$/, async (route) => {
+    saved[Number(route.request().url().split('/').pop())] = route.request().postDataJSON()
+    return route.fulfill({ json: { ok: true } })
+  })
+  const open = async (name: string) => {
+    await page.getByRole('row').filter({ hasText: name }).getByRole('button', { name: '编辑', exact: true }).click()
+    const drawer = page.getByRole('dialog')
+    await drawer.getByRole('tab', { name: '请求与计费行为', exact: true }).click()
+    return drawer
+  }
+
+  let drawer = await open(subscription.name)
+  const options = drawer.locator('#channel-behavior-options')
+  const trust = options.getByRole('switch', { name: '信任上游用量' })
+  await expect(trust).toBeChecked()
+  await expect(options).toContainText('订阅号直连官方')
+  await expect(options.locator('summary')).toContainText('使用默认设置')
+  await trust.uncheck()
+  await expect(options.locator('summary')).toContainText('已自定义')
+  await drawer.getByRole('button', { name: '保存', exact: true }).click()
+  await expect.poll(() => saved[42]).toMatchObject({ trust_upstream_usage: false })
+  await page.keyboard.press('Escape')
+  await expect(drawer).toBeHidden()
+
+  // An untouched switch is not sent, so a list row without the field cannot reset it.
+  drawer = await open(relay.name)
+  await expect(drawer.locator('#channel-behavior-options').getByRole('switch', { name: '信任上游用量' })).not.toBeChecked()
+  await drawer.locator('#channel-behavior-options').getByRole('switch', { name: '思维链转为正文' }).check()
+  await drawer.getByRole('button', { name: '保存', exact: true }).click()
+  await expect.poll(() => saved[43]).toBeDefined()
+  expect(saved[43]).not.toHaveProperty('trust_upstream_usage')
+})
+
 test('the scheduling switch toggles a channel and the account test streams pinned output', async ({ page }) => {
   const subscription = { ...channel, provider: 'anthropic_max', models: ['model-a', 'model-b'], settings: {},
     keys: [{ ...keyRow(7), credential_kind: 1, account_label: 'ops@example.com' }, { ...keyRow(8), credential_kind: 1 }] }

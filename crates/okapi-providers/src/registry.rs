@@ -260,6 +260,15 @@ impl ProviderDescriptor {
         matches!(self.credential, CredentialKind::OAuth(_))
     }
 
+    /// Default for a new channel's `trust_upstream_usage`. The local recount exists to catch a
+    /// resold relay under-reporting; a subscription account only works against the vendor's own
+    /// backend, whose usage is the authority, and a recount there only adds the local estimate's
+    /// error (and counts cache reads against a larger, made-up prompt).
+    #[must_use]
+    pub const fn trusts_reported_usage(&self) -> bool {
+        self.is_oauth()
+    }
+
     #[must_use]
     pub const fn is_static_key(&self) -> bool {
         matches!(self.credential, CredentialKind::StaticKey)
@@ -692,6 +701,16 @@ mod tests {
         assert!(!codex.accepts(ApiFormat::ChatCompletions, "x", true));
         assert!(!codex.accepts(ApiFormat::Messages, "x", true));
         assert!(!codex.accepts(ApiFormat::Gemini, "x", true));
+    }
+
+    #[test]
+    fn only_subscription_accounts_trust_reported_usage_by_default() {
+        let trusting: Vec<_> = BUILT_INS
+            .iter()
+            .filter(|d| d.trusts_reported_usage())
+            .map(|d| d.id)
+            .collect();
+        assert_eq!(trusting, ["anthropic_max", "codex"]);
     }
 
     #[test]

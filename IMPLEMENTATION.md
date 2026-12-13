@@ -4326,6 +4326,25 @@ Sub2API 走的是另一条路（组一个 Responses 请求、`tool_choice` 强�
 `started_windows_keep_their_urgency_even_at_zero_use`（周窗口临期照样主导；0% 但已开始计时、缺窗口长的照旧算紧迫）；
 `pool_policy_center` 的 expiry_urgency 增删改与 Dry-Run 打分照过。
 
+### 11.89 订阅号缺省信任上游用量；渠道抽屉露出开关（2026-12-13）
+
+起因：用量分析页筛 gpt-6.3-astra 时「缓存命中」显示「—」（用户：「为什么算不出严格」「订阅默认相信」）。订阅号渠道全是
+`trust_upstream_usage = false`：结算时输入 / 输出各取本地估算与上游值的较大者（`estimate::recount_untrusted`），
+当天 2163 条里 1442 条本地估算偏高（合计 1.80 亿 vs 上游 1.71 亿，多出的按未命中全价收），
+这些行 `prompt_source = local_override`，严格命中率要求每条都是上游原值，于是整体算不出来。
+这个开关防的是转售型中转少报；订阅号只能连厂商自己的后端，用量以厂商为准，复核只会加上本地估算的误差。
+开关此前只有接口能改，前端没有。
+
+**做法**：`ProviderDescriptor::trusts_reported_usage()`（= OAuth 凭证）给出新建渠道的缺省值，REST 新建（不传时）、
+扫码登录、MCP `channel.create` 三条路径都用它；REST 显式传值照旧以传入为准。渠道抽屉「请求与计费行为」加「信任上游用量」开关，
+订阅号与 API key 渠道各一句说明；保存只在开关改过时才带这个字段（列表行缺字段时不会按 false 覆盖）。
+已有渠道不做迁移：线上 23 个订阅号渠道当天用 `PATCH /admin/channels/{id}` 打开，第三方中转（provider `anthropic`）保持复核。
+
+**验收**：`only_subscription_accounts_trust_reported_usage_by_default`（只有 anthropic_max / codex）；
+`api_and_oauth_creation_share_all_options_and_one_initial_credential` 断言 REST 建的 openai 渠道为 false、
+扫码登录建的 anthropic_max / codex 为 true；e2e `subscription channels trust upstream usage by default…`
+（订阅号开关缺省开、关掉后摘要变「已自定义」且提交 false；没动开关的渠道提交体不含该字段）。
+
 ## 12. 容量阶梯与故障模式（架构 Review 结论）
 
 ### 12.1 容量三档位（前两档只改部署不改代码）

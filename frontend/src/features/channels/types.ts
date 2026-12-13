@@ -278,6 +278,8 @@ export interface ChannelRow {
   pinned_at?: string | null
   models: string[]
   model_mapping?: Record<string, string>
+  /// 计费按上游报的用量；关着时输入 / 输出各取本地估算与上游值的较大者。订阅号缺省打开。
+  trust_upstream_usage?: boolean
   keys: ChannelKeyRow[]
   settings: Partial<ChannelSettings> | null
   /// 所属池代码；空数组 = 孤儿（不在任何池，对谁都不可达）。
