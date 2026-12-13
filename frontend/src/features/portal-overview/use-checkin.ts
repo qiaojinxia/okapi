@@ -91,7 +91,7 @@ export function useCheckin() {
           recent: [receipt, ...old.recent].slice(0, 14),
         }
       })
-      if (receipt.pending) toast.info(t('portal:checkinPending'))
+      if (receipt.pending) toast(t('portal:checkinPending'), { tone: 'pending' })
       else toast.success(t(receipt.bonus_reward_micro > 0 ? 'portal:checkinSuccessWithBonus' : 'portal:checkinSuccess', {
         amount: formatMoney(receipt.reward_micro, i18n.language, 6),
         bonus: formatMoney(receipt.bonus_reward_micro, i18n.language, 6), days: receipt.streak_days,

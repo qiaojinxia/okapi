@@ -168,8 +168,8 @@ test('管理端：在系统设置中开启并保存每日签到奖励策略', as
   await expect(page.getByText(/第 1 天预计：US\$0\.20 – US\$0\.80/)).toBeVisible()
   await expect(page.getByText(/连签满 7 天：US\$0\.80 – US\$1\.40/)).toBeVisible()
 
-  const card = page.locator('#checkin-min').locator('xpath=ancestor::div[contains(@class,"rounded")]').first()
-  await card.getByRole('button', { name: '保存', exact: true }).click()
+  const card = page.getByRole('region', { name: '每日签到奖励', exact: true })
+  await card.getByRole('button', { name: '保存签到设置', exact: true }).click()
 
   await expect.poll(() => savedSettings.length).toBe(1)
   expect(savedSettings[0]).toEqual({
@@ -493,9 +493,16 @@ for (const conflict of [false, true]) {
       streak_days: 3, total_days: 10, total_reward_micro: 3_450_000, recent: [record] } })
     await expect(banner).toContainText('已连签 3 天')
     if (conflict) await expect(banner).toContainText('今日已签 +US$0.45')
+    const summary = banner.getByRole('status')
+    const tone = await summary.evaluate((node) => getComputedStyle(node).color)
+    if (!conflict) {
+      const pendingToast = page.locator('[aria-live="polite"] [role="status"]').filter({ hasText: '余额同步中' })
+      await expect(pendingToast.locator('svg').first()).toHaveCSS('color', tone)
+    }
     const details = banner.getByRole('button', { name: '规则与记录' })
     await details.click()
     const dialog = page.getByRole('dialog', { name: '规则与记录' })
+    await expect(dialog.getByText(await summary.innerText(), { exact: true })).toHaveCSS('color', tone)
     await expect(dialog).toContainText('Asia/Shanghai')
     await expect(dialog.getByRole('listitem')).toContainText([initial.today])
     await expect(dialog.getByRole('listitem')).toContainText('US$0.45')

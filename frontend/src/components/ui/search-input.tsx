@@ -44,10 +44,11 @@ export function SearchInput({
   const input = useRef<HTMLInputElement>(null)
   return (
     <div className={cn('group/search relative flex min-w-0 max-w-full items-center', className)}>
-      {!hideIcon && <Search aria-hidden className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-muted-foreground/70" />}
+      {!hideIcon && <Search aria-hidden className="pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground/85 transition-colors group-focus-within/search:text-primary-ink motion-reduce:transition-none" />}
       <input
         ref={input}
         type="search"
+        enterKeyHint={onSubmit ? 'search' : undefined}
         autoComplete="off"
         value={value}
         onChange={(e) => onChange(e.target.value)}

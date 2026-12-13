@@ -168,7 +168,7 @@ export function RegistrationCard() {
   }
 
   return (
-    <Card>
+    <Card role="region" aria-label={t('admin:regTitle')}>
       <CardHeader>
         <CardTitle>{t('admin:regTitle')}</CardTitle>
       </CardHeader>
@@ -258,7 +258,7 @@ export function RegistrationCard() {
                     {t('common:cancel')}
                   </Button>
                 )}
-                {draft !== null && <span className="text-xs text-muted-foreground">{t('admin:regUnsaved')}</span>}
+                {draft !== null && <span className="text-xs text-warning-ink">{t('admin:regUnsaved')}</span>}
               </div>
             </fieldset>
           </form>}

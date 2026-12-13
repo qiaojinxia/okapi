@@ -190,7 +190,7 @@ function ModelCatalogWorkspace({
             </button>)}
           </nav>
         </aside>
-        <div className="min-w-0 w-full flex-1">
+        <div className="@container/catalog min-w-0 w-full flex-1">
           <SearchInput className="w-full max-w-xl" value={search.q ?? ''} onChange={(q) => patch({ q: q || undefined })} aria-label={t('pricing:searchHint')} placeholder={t('catalog:searchPlaceholder')} inputClassName="h-12 rounded-xl pl-10 text-base md:text-sm" />
           <button type="button" aria-expanded={filtersOpen} aria-controls="catalog-filters" onClick={() => setFiltersOpen((open) => !open)}
             className="mt-3 flex min-h-11 w-full items-center gap-2 rounded-lg border border-control-border bg-card px-3 text-xs font-medium transition-[background-color,border-color,color] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring aria-expanded:border-primary-soft-border aria-expanded:bg-primary-soft aria-expanded:text-primary-ink sm:hidden">
@@ -247,7 +247,7 @@ function ModelCatalogWorkspace({
               action={active ? <Button variant="outline" size="sm" onClick={clear}>{t('catalog:clearFilters')}</Button> : undefined} />
               : search.view === 'table' ? <Table><THead><Tr><Th>{t('pricing:model')}</Th><Th>{t('catalog:specifications')}</Th><Th>{t('catalog:billingMode')}</Th><Th numeric>{t('pricing:promptPrice')} / {unit}</Th><Th numeric>{t('pricing:completionPrice')} / {unit}</Th><Th>{t('catalog:availability')}</Th><Th><span className="sr-only">{t('catalog:details')}</span></Th></Tr></THead><TBody>
                 {shown.map((model) => <ModelTableRow key={model.model} model={model} groups={groups} group={group} factor={factor} unit={unit} onOpen={() => patch({ model: model.model, tab: undefined }, false)} onExamples={() => patch({ model: model.model, tab: 'code' }, false)} {...compareProps(model)} />)}
-              </TBody></Table> : <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+              </TBody></Table> : <div className="grid grid-cols-1 gap-4 @min-[39rem]/catalog:grid-cols-2 @min-[58rem]/catalog:grid-cols-3">
                 {shown.map((model) => <ModelCard key={model.model} model={model} groups={groups} group={group} factor={factor} unit={unit} onOpen={() => patch({ model: model.model, tab: undefined }, false)} onExamples={() => patch({ model: model.model, tab: 'code' }, false)} {...compareProps(model)} />)}
               </div>}
             {total > 12 && <div className="mt-6 flex flex-col gap-3 rounded-xl border border-border bg-card p-4 shadow-card">

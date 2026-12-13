@@ -26,15 +26,18 @@ export function CheckinBanner({ quiet = false }: { quiet?: boolean }) {
   const summary = receipt?.pending ? t('portal:checkinPending')
     : !signed ? t('portal:checkinEstimate', { range: range(nextBonus) })
       : reward == null ? t('portal:checkinDone') : t('portal:checkinDoneWithAmount', { amount: money(reward) })
-  const Icon = receipt?.pending ? Clock3 : signed ? Check : CalendarCheck2
+  const { Icon, ink, iconBg, panel } = receipt?.pending
+    ? { Icon: Clock3, ink: 'text-warning-ink', iconBg: 'bg-warning-soft', panel: 'bg-warning-subtle ring-warning-subtle-border' }
+    : signed
+      ? { Icon: Check, ink: 'text-success-ink', iconBg: 'bg-success-soft', panel: 'bg-success-subtle ring-success-subtle-border' }
+      : { Icon: CalendarCheck2, ink: 'text-primary-ink', iconBg: 'bg-primary-soft', panel: 'bg-primary-subtle ring-primary-subtle-border' }
   const details = t('portal:checkinDetails')
 
   return (
     <section data-slot="portal-checkin" aria-label={t('portal:checkinTitle')}
       className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-xl border border-border bg-card px-3.5 py-2.5 shadow-card sm:px-5 sm:py-3">
       <div className="flex min-w-0 items-center gap-3">
-        <span className={cn('hidden size-10 shrink-0 place-items-center rounded-xl sm:grid',
-          receipt?.pending ? 'bg-warning-soft text-warning-ink' : signed ? 'bg-success-soft text-success-ink' : 'bg-primary-soft text-primary-ink')}>
+        <span className={cn('hidden size-10 shrink-0 place-items-center rounded-xl sm:grid', iconBg, ink)}>
           <Icon aria-hidden className="size-5" />
         </span>
         <div className="min-w-0">
@@ -44,8 +47,9 @@ export function CheckinBanner({ quiet = false }: { quiet?: boolean }) {
               <Flame aria-hidden className="size-3.5 text-warning-ink" />{t('portal:checkinStreakBadge', { days: streak })}
             </span>}
           </div>
-          <p role="status" className={cn('mt-0.5 text-sm font-medium tabular-nums [overflow-wrap:anywhere]',
-            receipt?.pending ? 'text-warning-ink' : signed ? 'text-success-ink' : 'text-primary-ink')}>{summary}</p>
+          <p role="status" className={cn('mt-0.5 flex items-center gap-1.5 text-sm font-semibold tabular-nums [overflow-wrap:anywhere]', ink)}>
+            {signed && <Icon aria-hidden className="size-4 shrink-0 sm:hidden" />}{summary}
+          </p>
         </div>
       </div>
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 max-sm:w-full">
@@ -66,8 +70,10 @@ export function CheckinBanner({ quiet = false }: { quiet?: boolean }) {
         </header>
         <div tabIndex={0} role="region" aria-label={t('portal:checkinTitle')}
           className="min-h-0 space-y-4 overflow-y-auto overscroll-contain px-4 py-4 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring sm:p-5">
-          <div className="space-y-2 rounded-xl bg-muted/60 p-3.5 text-sm tabular-nums [overflow-wrap:anywhere]">
-            <div className="flex items-center gap-2 font-semibold"><Icon aria-hidden className="size-4 shrink-0 text-primary-ink" />{summary}</div>
+          <div className={cn('space-y-2 rounded-xl p-3.5 text-sm tabular-nums ring-1 ring-inset [overflow-wrap:anywhere]', panel)}>
+            <div className={cn('flex items-center gap-2 text-base font-semibold', ink)}>
+              <Icon aria-hidden className="size-4.5 shrink-0" />{summary}
+            </div>
             {receipt?.pending && <p className="text-xs leading-5 text-warning-ink">{t('portal:checkinPendingHint', { amount: money(receipt.reward_micro) })}</p>}
             {receipt && receipt.bonus_reward_micro > 0 && <p className="text-xs text-muted-foreground">{t('portal:checkinBreakdown', {
               base: money(receipt.base_reward_micro), bonus: money(receipt.bonus_reward_micro),
@@ -75,8 +81,8 @@ export function CheckinBanner({ quiet = false }: { quiet?: boolean }) {
             <p className="text-xs text-muted-foreground">{t('portal:checkinCumulative', { days: d.total_days, amount: money(d.total_reward_micro) })}</p>
             {hasBonus && <div className="space-y-1.5 pt-1">
               <p className="text-xs font-medium">{t('portal:checkinStreakProgress', { current: streak, max: cap })}</p>
-              <div aria-hidden className="h-1.5 overflow-hidden rounded-full bg-border">
-                <div className="h-full rounded-full bg-primary" style={{ width: `${Math.min(streak / cap, 1) * 100}%` }} />
+              <div aria-hidden className={cn('h-1.5 overflow-hidden rounded-full bg-current/15', ink)}>
+                <div className="h-full rounded-full bg-current" style={{ width: `${Math.min(streak / cap, 1) * 100}%` }} />
               </div>
             </div>}
           </div>

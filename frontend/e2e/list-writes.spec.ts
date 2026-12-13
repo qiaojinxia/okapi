@@ -796,7 +796,7 @@ test('注册表单：配置读取完成前和失败后不可编辑默认值，�
     await route.fulfill(apiError(500, 'internal_error'))
   })
   await page.goto('/admin/settings')
-  const panel = page.getByRole('tabpanel', { name: '注册与风控' })
+  const panel = page.getByRole('tabpanel', { name: '注册与风控' }).getByRole('region', { name: '注册与风控', exact: true })
   try {
     await expect(panel.getByRole('status')).toBeVisible()
     await expect(panel.getByRole('textbox')).toHaveCount(0)
@@ -824,7 +824,7 @@ test('注册表单：保存中锁定操作，失败保留原始草稿，重试�
     else await route.fulfill({ json: { ok: true } })
   })
   await page.goto('/admin/settings')
-  const panel = page.getByRole('tabpanel', { name: '注册与风控' })
+  const panel = page.getByRole('tabpanel', { name: '注册与风控' }).getByRole('region', { name: '注册与风控', exact: true })
   const gift = page.locator('#reg-gift')
   await gift.fill('01.20')
   await panel.getByRole('button', { name: '仅允许', exact: true }).click()

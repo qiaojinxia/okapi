@@ -1279,6 +1279,32 @@ test('Dashboard 排行加载、空态和失败分开，缺失名称可读、无�
   await expect(models.getByText('窗口内还没有调用记录。')).toBeVisible()
 })
 
+test.describe('触屏口径说明', () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } })
+  test('轻触查看口径，再次轻触或点空白关闭，键盘也可关闭', async ({ page }) => {
+    await prepare(page)
+    await page.goto('/admin')
+    const help = page.getByRole('button', { name: '概览口径', exact: true })
+    const tip = page.getByRole('tooltip').filter({ hasText: '同一日期范围' })
+    await help.tap()
+    await expect(tip).toBeVisible()
+    await help.tap()
+    await expect(tip).toHaveCount(0)
+    await help.tap()
+    await expect(tip).toBeVisible()
+    const heading = page.locator('[data-slot="dashboard-header"] h1')
+    const titleBottom = await heading.evaluate(node => node.getBoundingClientRect().bottom)
+    await expect.poll(() => tip.evaluate(node => node.getBoundingClientRect().top)).toBeGreaterThan(titleBottom)
+    await heading.tap()
+    await expect(tip).toHaveCount(0)
+    await help.press('Enter')
+    await expect(tip).toBeVisible()
+    await help.press('Escape')
+    await expect(tip).toHaveCount(0)
+    await expect(help).toBeFocused()
+  })
+})
+
 test('窄屏长说明保持在视口内，鼠标可移入阅读，键盘能读取和关闭', async ({ page }) => {
   await prepare(page)
   await page.setViewportSize({ width: 320, height: 740 })

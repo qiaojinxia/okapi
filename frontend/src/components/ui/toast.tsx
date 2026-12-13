@@ -1,4 +1,4 @@
-import { AlertTriangle, CheckCircle2, Info, X, XCircle } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, Clock3, Info, X, XCircle } from 'lucide-react'
 import { AnimatePresence, useIsPresent, useReducedMotion } from 'motion/react'
 import * as m from 'motion/react-m'
 import { useEffect, useState } from 'react'
@@ -6,7 +6,7 @@ import { useTranslation } from 'react-i18next'
 import { POPOVER_EXIT, REDUCED_FADE, SPRING_SNAPPY } from '@/lib/motion'
 import { cn } from '@/lib/utils'
 
-export type ToastTone = 'success' | 'error' | 'info' | 'warning'
+export type ToastTone = keyof typeof TONE
 
 export interface ToastItem {
   id: number
@@ -84,6 +84,7 @@ const TONE = {
   success: { icon: CheckCircle2, cls: 'text-success-ink', border: 'border-success-subtle-border' },
   error: { icon: XCircle, cls: 'text-destructive-ink', border: 'border-destructive-subtle-border' },
   warning: { icon: AlertTriangle, cls: 'text-warning-ink', border: 'border-warning-subtle-border' },
+  pending: { icon: Clock3, cls: 'text-warning-ink', border: 'border-warning-subtle-border' },
   info: { icon: Info, cls: 'text-info-ink', border: 'border-info-subtle-border' },
 } as const
 
@@ -97,7 +98,7 @@ export function Toaster() {
   }, [])
   return (
     <div
-      className="pointer-events-none fixed inset-x-0 bottom-0 z-[70] flex flex-col items-center gap-2 p-4 sm:items-end sm:p-6"
+      className="pointer-events-none fixed inset-x-0 bottom-0 z-[70] flex flex-col items-center gap-2 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:items-end sm:p-6"
       aria-live="polite"
       aria-relevant="additions text"
     >
@@ -161,7 +162,7 @@ function ToastCard({ item, ref }: { item: ToastItem; ref?: React.Ref<HTMLDivElem
       <button
         type="button"
         aria-label={t('common:close')}
-        className="rounded-md p-1 text-muted-foreground outline-none transition-[color,background-color,border-color] hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+        className="-my-1.5 grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring motion-reduce:transition-none"
         onClick={() => dismissToast(item.id)}
       >
         <X aria-hidden className="h-3.5 w-3.5" />

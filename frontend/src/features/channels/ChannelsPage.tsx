@@ -38,10 +38,9 @@ import { RouteDiagnosisDrawer } from '@/features/channels/RouteDiagnosis'
 import {
   shownChannelName,
   useChannelsPage,
-  type ChannelViewMode,
   type EnrichedChannelRow,
 } from '@/features/channels/useChannelsPage'
-import { PROVIDERS, type ChannelRow, type ChannelTab } from '@/features/channels/types'
+import { PROVIDERS, type ChannelRow, type ChannelTab, type ChannelViewMode } from '@/features/channels/types'
 import type { ChannelEditFocus } from '@/features/channels/ChannelDrawer'
 import { describeError } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
@@ -54,6 +53,18 @@ export function ChannelsPage() {
   const viewportRef = useRef<HTMLDivElement>(null)
   const selectionCount = page.activeTab === 'list' ? page.picked.size : 0
   const showSelectionBar = selectionCount > 0
+  const hiddenPicked = showSelectionBar
+    ? selectionCount - page.visibleRows.filter(({ channel }) => page.picked.has(channel.id)).length
+    : 0
+
+  useLayoutEffect(() => {
+    const viewport = viewportRef.current
+    if (!viewport) return
+    viewport.scrollTop = 0
+    if (window.matchMedia('(width < 48rem)').matches && viewport.getBoundingClientRect().top < 0) {
+      viewport.scrollIntoView({ block: 'start', behavior: 'instant' })
+    }
+  }, [page.pager.offset, page.pager.limit, page.query, page.providerFilter, page.statusFilter, page.focusingIssues])
 
   useLayoutEffect(() => {
     const viewport = viewportRef.current
@@ -105,9 +116,10 @@ export function ChannelsPage() {
   })
 
   const listControlBar = (
-    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-1 sm:px-5">
+    <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-2 px-1 py-1 sm:px-5">
       <Checkbox
         checked={page.allPicked}
+        disabled={page.channels.isPlaceholderData}
         indeterminate={page.somePicked && !page.allPicked}
         label={t('admin:batchPickAll')}
         className="shrink-0 text-muted-foreground [&_span.text-sm]:whitespace-nowrap [&_span.text-sm]:text-xs [&_span.text-sm]:font-medium [&_span.text-sm]:text-muted-foreground"
@@ -238,19 +250,27 @@ export function ChannelsPage() {
         <Toolbar
           filters={
             <>
-              <SearchInput
-                id="ch-search"
-                hideIcon
-                className="w-full sm:w-85"
-                aria-label={t('admin:channelSearchHint')}
-                value={page.draft}
-                placeholder={t('admin:channelSearchHint')}
-                onChange={page.setDraft}
-                onSubmit={page.applySearch}
-                onClear={() => {
-                  if (page.query !== '') page.setFilters({ q: '' })
-                }}
-              />
+              <div className="flex w-full min-w-0 items-center gap-2 sm:w-85">
+                <SearchInput
+                  id="ch-search"
+                  hideIcon
+                  className="flex-1"
+                  inputClassName="h-11 md:h-9"
+                  aria-label={t('admin:channelSearchHint')}
+                  value={page.draft}
+                  placeholder={t('admin:channelSearchHint')}
+                  onChange={page.setDraft}
+                  onSubmit={page.applySearch}
+                  onClear={() => {
+                    if (page.query !== '') page.setFilters({ q: '' })
+                  }}
+                />
+                {page.draft.trim() !== page.query && (
+                  <Button variant="outline" className="h-11 shrink-0 px-3 text-primary-ink md:h-9" onClick={page.applySearch}>
+                    {t('common:search')}
+                  </Button>
+                )}
+              </div>
               <Segmented
                 size="field"
                 ariaLabel={t('common:status')}
@@ -264,7 +284,7 @@ export function ChannelsPage() {
               />
               <Select
                 id="ch-provider"
-                className="w-full sm:w-40"
+                className="w-full sm:w-40 max-md:[&>select]:h-11"
                 aria-label={t('admin:provider')}
                 value={page.providerFilter}
                 onChange={(provider) => page.setFilters({ provider })}
@@ -311,21 +331,28 @@ export function ChannelsPage() {
             />
           )
         ) : (
-          <div data-slot="table-frame" className="relative flex min-w-0 w-full flex-col">
+          <div data-slot="table-frame" className="relative flex w-full min-w-0 flex-col">
+            {page.channels.isPlaceholderData && (
+              <div role="status" className="pointer-events-none absolute inset-x-0 top-0 z-20 h-0.5 overflow-hidden rounded-full bg-primary-soft">
+                <span className="sr-only">{t('common:loading')}</span>
+                <div className="h-full bg-primary motion-safe:animate-pulse" />
+              </div>
+            )}
             <div
               ref={viewportRef}
               data-slot="table-viewport"
+              aria-busy={page.channels.isPlaceholderData || undefined}
               className="min-h-0 min-w-0 w-full flex-1 overflow-y-auto overscroll-contain px-0.5 pb-1"
             >
               {page.viewMode === 'cards' ? (
-                <div className="flex flex-col gap-2">
+                <div className="@container/cards flex flex-col gap-2">
                   <div className="sticky top-0 z-10 bg-background">
                     {listControlBar}
                   </div>
                   <div
                     data-slot="channel-card-grid"
                     aria-label={t('admin:channelsTitle')}
-                    className="grid grid-cols-1 gap-3 motion-safe:animate-panel-enter lg:grid-cols-2 2xl:grid-cols-3"
+                    className="grid grid-cols-1 gap-3 motion-safe:animate-panel-enter @min-[45rem]/cards:grid-cols-2 @min-[67.5rem]/cards:grid-cols-3"
                   >
                     {page.visibleRows.map((item) => (
                       <ChannelRowView key={item.channel.id} view="cards" {...rowState(item)} />
@@ -362,6 +389,11 @@ export function ChannelsPage() {
         count={selectionCount}
         onClear={() => page.setPicked(new Set())}
       >
+        {hiddenPicked > 0 && !page.channels.isPlaceholderData && (
+          <span className="inline-flex items-center gap-1 text-xs font-medium text-warning-ink" role="status">
+            <AlertTriangle aria-hidden className="size-3.5" />{t('admin:channelPickedElsewhere', { n: hiddenPicked })}
+          </span>
+        )}
         <Button size="sm" variant="outline" loading={page.batch.isPending} onClick={() => page.batch.mutate('enable')}>
           <Power className="h-3.5 w-3.5" />
           {t('common:enabled')}

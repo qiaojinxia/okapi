@@ -134,7 +134,7 @@ export function ChannelGridCard({
       data-pinned={pinned || undefined}
       data-health={rowHealth}
       className={cn(
-        'group/row relative flex h-full min-w-0 flex-col justify-between overflow-hidden rounded-xl border bg-card shadow-card transition-[border-color,box-shadow,background-color] duration-150',
+        'group/row @container/channel relative flex h-full min-w-0 flex-col justify-between overflow-hidden rounded-xl border bg-card shadow-card transition-[border-color,box-shadow,background-color] duration-150',
         // 与列表行同理：屏幕外的卡片跳过样式、布局与绘制，滚到附近才渲染（占位取卡片常见高度）
         '[content-visibility:auto] [contain-intrinsic-block-size:auto_280px]',
         selected
@@ -171,7 +171,7 @@ export function ChannelGridCard({
 
       {/* 顶部：身份与控制（flex-1 让同行卡片的 24h 柱状带与底部遥测带水平对齐） */}
       <div className="flex-1 space-y-2.5 px-4 pt-3.5 pb-3">
-        <div className="flex items-start justify-between gap-2">
+        <div className="flex flex-col gap-2 @min-[29rem]/channel:flex-row @min-[29rem]/channel:items-center">
           <div className="flex min-w-0 flex-1 items-center gap-2.5">
             <Checkbox
               srLabel={t('admin:batchPick', { name: displayName })}
@@ -189,7 +189,7 @@ export function ChannelGridCard({
                 data-slot="channel-name"
                 onClick={() => onEdit('conn')}
                 className={cn(
-                  'min-w-0 cursor-pointer truncate rounded-sm text-left text-[14.5px] leading-5 font-semibold tracking-[-0.012em] underline-offset-2 outline-none transition-[color,background-color,border-color] hover:text-primary-ink hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70',
+                  'min-w-0 cursor-pointer line-clamp-2 rounded-sm text-left text-[14.5px] leading-5 font-semibold tracking-[-0.012em] underline-offset-2 [overflow-wrap:anywhere] transition-colors hover:text-primary-ink hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
                   !enabled && 'text-muted-foreground',
                 )}
                 title={displayName}
@@ -223,7 +223,7 @@ export function ChannelGridCard({
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 items-center justify-between gap-2">
             <Switch
               hideLabel
               className="[&>span:last-child]:mt-0"
@@ -453,7 +453,7 @@ export function ChannelGridCard({
 
       {/* 底部遥测带：左额度/余额，右 30 天用量 */}
       <div className="border-t border-border/60 bg-muted/30 px-4 py-2.5">
-        <div className="grid grid-cols-[minmax(0,1.45fr)_minmax(0,0.9fr)] items-center gap-2.5">
+        <div className="grid grid-cols-1 items-center gap-2.5 @min-[21rem]/channel:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
           <div data-slot="channel-quota" className="flex min-w-0 flex-col justify-center gap-1.5">
             <div
               title={enabled ? t('admin:channelClickLimits') : undefined}
@@ -497,7 +497,7 @@ export function ChannelGridCard({
                       <span className="text-[11px] leading-4 font-medium text-muted-foreground">
                         {t('admin:channelColQuota')}
                       </span>
-                      <span className="text-sm leading-5 text-muted-foreground/60" aria-hidden>—</span>
+                      <span className="text-sm leading-5 text-muted-foreground" aria-hidden>—</span>
                     </div>
                   )
                 }

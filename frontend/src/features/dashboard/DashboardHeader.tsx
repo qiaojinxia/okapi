@@ -37,8 +37,8 @@ export function DashboardHeader({ title, days, range, calendar, today, refreshin
         onChange={(value) => onPeriod(Number(value))}
         options={[1, 7, 30].map((value) => ({ value: String(value), label: value === 1 ? t('admin:kpiToday') : t('admin:lastDays', { days: value }) }))}
         between={
-          <Tooltip content={t('admin:dashboardPeriodHint')}>
-            <button type="button" aria-label={t('admin:dashboardScope')} className="flex size-9 items-center justify-center rounded-lg text-muted-foreground outline-none hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"><CircleHelp className="h-4 w-4" /></button>
+          <Tooltip openOnClick side="bottom" content={t('admin:dashboardPeriodHint')}>
+            <button type="button" aria-label={t('admin:dashboardScope')} className="flex size-11 items-center justify-center rounded-lg text-muted-foreground hover:bg-primary-subtle hover:text-primary-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring md:size-9"><CircleHelp aria-hidden className="h-4 w-4" /></button>
           </Tooltip>
         }
         custom={today

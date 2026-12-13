@@ -178,9 +178,13 @@ export const CHANNEL_STATUS_VALUE: Record<ChannelStatusFilter, string> = { enabl
 export const CHANNEL_TABS = ['list', 'create'] as const
 export type ChannelTab = (typeof CHANNEL_TABS)[number]
 
-/// `/admin/channels` 的 search params：页签 + 分页 + 关键词 + 协议过滤 + 状态筛选。
+export const CHANNEL_VIEWS = ['list', 'cards'] as const
+export type ChannelViewMode = (typeof CHANNEL_VIEWS)[number]
+
+/// `/admin/channels` 的 search params：页签、视图、分页和过滤条件。
 export interface ChannelsSearch {
   tab?: ChannelTab
+  view?: ChannelViewMode
   page?: number
   limit?: number
   /// 关键词（名称 / 地址）。

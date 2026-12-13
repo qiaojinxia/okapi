@@ -850,6 +850,25 @@ for (const language of ['zh-CN', 'en']) test(`门户错误信息 ${language}：�
   await expect(drawer.getByText(language === 'en' ? 'Refunded' : '已退款', { exact: true })).toBeVisible()
 })
 
+test('管理日志：手机先显示四项关键数字，展开有完整统计，页脚不叠在内容上', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 740 })
+  await prepare(page)
+  await page.goto('/admin/logs')
+  const stats = page.locator('[data-slot="admin-log-summary"]')
+  const metrics = stats.getByRole('button', { name: '更多用量指标' })
+  await expect(stats.getByText('RPM', { exact: true })).toBeHidden()
+  await expect(stats.locator('div.grid > div:visible')).toHaveCount(4)
+  await metrics.click()
+  await expect(stats.getByText('RPM', { exact: true })).toBeVisible()
+  await expect(stats.locator('div.grid > div:visible')).toHaveCount(8)
+  await expect.poll(() => stats.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0)
+  await metrics.click()
+  const pager = page.getByRole('navigation', { name: '分页' })
+  await pager.scrollIntoViewIfNeeded()
+  await expect(pager).toBeInViewport({ ratio: 1 })
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+})
+
 test('管理日志紧凑工具栏：高级筛选和完整指标仍可展开，翻页后从首行开始', async ({ page }) => {
   await prepare(page)
   await page.setViewportSize({ width: 1440, height: 900 })

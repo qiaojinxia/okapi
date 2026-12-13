@@ -10,6 +10,7 @@ interface TooltipProps {
   /// 提示内容；空串 / null / undefined / false = 不显示。支持纯文本或结构化 ReactNode。
   content: ReactNode
   side?: 'top' | 'bottom'
+  openOnClick?: boolean
   /// 触发元素；需能接受 mouse/focus 事件（普通 DOM 元素或透传 props 的组件）。
   children: React.ReactElement
   className?: string
@@ -31,8 +32,9 @@ let lastTooltipClosedAt = 0
 const HOVER_OPEN_DELAY_MS = 320
 const WARM_HANDOFF_MS = 450
 
-export function Tooltip({ content, side = 'top', children, className }: TooltipProps) {
+export function Tooltip({ content, side = 'top', openOnClick = false, children, className }: TooltipProps) {
   const reduced = useReducedMotion()
+  const pinned = useRef(false)
   const anchor = useRef<HTMLSpanElement>(null)
   const popup = useRef<HTMLSpanElement>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -47,8 +49,10 @@ export function Tooltip({ content, side = 'top', children, className }: TooltipP
   const visible = open && !empty
   const cancelClose = () => { if (timer.current !== null) clearTimeout(timer.current); timer.current = null }
   const cancelOpen = () => { if (openTimer.current !== null) clearTimeout(openTimer.current); openTimer.current = null }
-  const dismissRef = useRef<() => void>(() => undefined)
-  const hide = () => {
+  const dismissRef = useRef(hide)
+  // 重渲染后仍用同一个关闭函数，避免点开已聚焦的帮助时误关自身。
+  function hide() {
+    pinned.current = false
     cancelOpen()
     cancelClose()
     if (dismissActiveTooltip === dismissRef.current) {
@@ -57,7 +61,6 @@ export function Tooltip({ content, side = 'top', children, className }: TooltipP
     }
     setOpen(false)
   }
-  dismissRef.current = hide
   const show = () => {
     cancelOpen()
     cancelClose()
@@ -108,6 +111,10 @@ export function Tooltip({ content, side = 'top', children, className }: TooltipP
       // 提示卡的尺寸取布局尺寸（offset*），不取 getBoundingClientRect：入场动画期间它缩放在 96%，
       // 按缩小后的宽度贴边夹位，放大到 100% 时会探出视口几个像素。
       const target = trigger.getBoundingClientRect(), box = { width: tip.offsetWidth, height: tip.offsetHeight }
+      if (pinned.current && (target.bottom < top || target.top > top + height || target.right < left || target.left > left + width)) {
+        dismissRef.current()
+        return
+      }
       const above = target.top - top - 6, below = top + height - target.bottom - 6
       const onTop = side === 'top' ? above >= box.height || above >= below : below < box.height && above > below
       const x = Math.max(left, Math.min(target.left + (target.width - box.width) / 2, left + width - box.width))
@@ -131,9 +138,8 @@ export function Tooltip({ content, side = 'top', children, className }: TooltipP
   useEffect(() => {
     if (!visible) return
     const scroll = (e: Event) => {
-      // Keyboard focus can scroll a wide table into view. Keep that focused
-      // control's description open; the position loop follows its new location.
-      if (!popup.current?.contains(e.target as Node) && !anchor.current?.contains(document.activeElement)) hide()
+      if (popup.current?.contains(e.target as Node)) return
+      if (!anchor.current?.contains(document.activeElement)) hide()
     }
     const outside = (e: PointerEvent) => { if (!anchor.current?.contains(e.target as Node) && !popup.current?.contains(e.target as Node)) hide() }
     const escape = (e: KeyboardEvent) => {
@@ -157,6 +163,12 @@ export function Tooltip({ content, side = 'top', children, className }: TooltipP
   const child = children as ReactElement<{ 'aria-label'?: string; 'aria-describedby'?: string }>
   const trigger = visible && child.props['aria-label'] !== content
     ? cloneElement(child, { 'aria-describedby': [child.props['aria-describedby'], id].filter(Boolean).join(' ') }) : children
+  const activate = () => {
+    hovered.current = false
+    if (!openOnClick || pinned.current) return hide()
+    pinned.current = true
+    show()
+  }
 
   return (
     <>
@@ -165,7 +177,7 @@ export function Tooltip({ content, side = 'top', children, className }: TooltipP
         className={cn('inline-flex', className)}
         onMouseEnter={() => { hovered.current = true; showOnHover() }}
         onMouseLeave={() => { hovered.current = false; leave() }}
-        onClickCapture={() => { hovered.current = false; hide() }}
+        onClickCapture={activate}
         onFocus={show}
         onBlur={leave}
       >

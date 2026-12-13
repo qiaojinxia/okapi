@@ -47,7 +47,7 @@ export function Alert({
     <div
       role={tone === 'destructive' ? 'alert' : 'status'}
       className={cn(
-        'flex items-start gap-3 rounded-xl border px-4 py-3 text-sm animate-fade-in',
+        'flex min-w-0 items-start gap-2.5 rounded-xl border px-3.5 py-3 text-sm leading-5 [overflow-wrap:anywhere] motion-safe:animate-fade-in',
         TONE[tone].wrap,
         className,
       )}
@@ -66,7 +66,7 @@ export function Alert({
         <button
           type="button"
           aria-label={t('common:close')}
-          className="rounded-md p-1 text-muted-foreground outline-none transition-[color,background-color] hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+          className="-my-1.5 grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring motion-reduce:transition-none"
           onClick={onClose}
         >
           <X className="h-4 w-4" />

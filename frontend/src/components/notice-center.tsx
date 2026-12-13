@@ -129,7 +129,7 @@ function NoticeClose({ onClose }: { onClose: () => void }) {
   </Button>
 }
 
-const footerClass = 'flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border/80 px-4 py-3 sm:px-5 [&>button]:min-h-11 md:[&>button]:min-h-9'
+const footerClass = 'flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border/80 bg-muted/35 px-4 py-3 sm:px-5 [&>button]:min-h-11 md:[&>button]:min-h-9'
 
 /// 站点公告的入口：顶栏上一个喇叭按钮，有没看过的公告就亮红点；点开是公告列表，逐条展开才算看过。
 /// 设了弹窗的公告，没看过时进站先弹出来。没有已发布的公告时入口不显示。
@@ -209,9 +209,11 @@ function NoticeItem({ notice, unread, onOpen }: { notice: Notice; unread: boolea
   const [open, setOpen] = useState(false)
   return (
     <article data-slot="notice-item" data-unread={unread || undefined}
-      className={cn('rounded-lg border transition-colors motion-reduce:transition-none', unread ? 'border-primary-subtle-border bg-primary-subtle' : 'border-border bg-card')}>
+      className={cn('rounded-lg border transition-colors motion-reduce:transition-none',
+        unread ? 'border-primary-subtle-border bg-primary-subtle hover:border-primary/50 hover:bg-primary-soft'
+          : 'border-border bg-card hover:border-control-border hover:bg-accent/40')}>
       <button type="button" aria-expanded={open}
-        className="flex w-full items-start gap-2 rounded-[inherit] p-3 text-start hover:bg-accent/40 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring sm:p-3.5"
+        className="flex w-full items-start gap-2 rounded-[inherit] p-3 text-start focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring sm:p-3.5"
         onClick={() => {
           setOpen(!open)
           if (!open && unread) onOpen()
@@ -223,10 +225,10 @@ function NoticeItem({ notice, unread, onOpen }: { notice: Notice; unread: boolea
               <span aria-hidden className="size-1.5 rounded-full bg-primary" />{t('common:noticeUnread')}
             </span>}
           </span>
-          <span className={cn('text-sm leading-5 [overflow-wrap:anywhere]', unread ? 'font-semibold' : 'font-medium')}>{notice.title || t('common:noticeUntitled')}</span>
+          <span className={cn('text-sm leading-5 [overflow-wrap:anywhere]', unread ? 'font-semibold text-foreground' : 'font-medium text-foreground/85')}>{notice.title || t('common:noticeUntitled')}</span>
           {!open && <span aria-hidden className="line-clamp-2 text-xs leading-5 text-muted-foreground [overflow-wrap:anywhere]">{notice.body}</span>}
         </span>
-        <ChevronDown aria-hidden className={cn('mt-1 size-4 shrink-0 text-muted-foreground motion-safe:transition-transform', open && 'rotate-180')} />
+        <ChevronDown aria-hidden className={cn('mt-1 size-4 shrink-0 motion-safe:transition-[rotate,color]', open ? 'rotate-180 text-primary-ink' : 'text-muted-foreground')} />
       </button>
       {open && <p className={cn(bodyClass, 'mx-3 border-t border-border/80 py-3 text-sm leading-6 sm:mx-3.5')}>{notice.body}</p>}
     </article>
@@ -261,7 +263,8 @@ export function NoticeReadingDialog({ notice, onClose, remaining = 0, updatedAt,
   const title = notice?.title || t('common:noticeUntitled')
   return (
     <ModalDialog open={notice !== null} onClose={onClose} ariaLabel={title} dataSlot="notice-popup" initialFocus={primaryButton}
-      className="w-fit min-w-[min(100%,26rem)] max-w-xl overflow-hidden">
+      className={cn('w-fit min-w-[min(100%,26rem)] max-w-xl overflow-hidden border-t-[3px]',
+        notice?.level === 'critical' ? 'border-t-destructive' : notice?.level === 'warning' ? 'border-t-warning' : 'border-t-info')}>
       {notice && <>
         <header className="flex shrink-0 items-center justify-between gap-2 px-4 pt-2.5 pb-1 sm:px-5 sm:pt-3">
           <NoticeMeta level={notice.level} updatedAt={updatedAt} />

@@ -77,7 +77,7 @@ export function UsageOverview({ data, logSearch, metric, onMetricChange, classNa
             {slices.map((slice) => <span key={slice.key} data-slot="model-share-segment" data-key={slice.key === OTHER ? 'other' : slice.key} className="block min-w-[3px] transition-opacity duration-200"
               style={{ flex: slice.micro / sum, background: slice.color, opacity: activeSlice != null && activeSlice !== slice.key ? 0.35 : 1 }} />)}
           </div>
-          <ol className="flex min-w-0 flex-col">
+          <ol className="@container/rank flex min-w-0 flex-col">
             {listed.map((model, index) => {
               const hit = cacheHit(model)
               const color = colors.get(model.model) ?? OTHER_COLOR
@@ -89,22 +89,24 @@ export function UsageOverview({ data, logSearch, metric, onMetricChange, classNa
                 hit.bp == null ? null : hit.partial
                   ? t('portal:modelCacheHitMeasured', { v: formatBp(hit.bp, locale), n: hit.samples, total: model.requests })
                   : t('portal:modelCacheHit', { v: formatBp(hit.bp, locale) }),
-              ].filter(Boolean).join(' · ')
+              ].filter((part) => part !== null)
               const dimmed = active != null && active !== model.model
               return <li key={model.model} className="min-w-0 border-t border-border/60 first:border-t-0">
                 <Link to="/portal/logs" disabled={!logSearch} search={{ ...logSearch, model: model.model }} aria-label={t('portal:modelLogs', { model: model.model })} {...hover(model.model)}
                   className={cn('group grid min-w-0 grid-cols-[1.25rem_minmax(0,1fr)_auto] gap-x-3 gap-y-1 rounded-md px-1 py-3.5 outline-none transition-[background-color,opacity] hover:bg-muted/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 aria-disabled:pointer-events-none aria-disabled:opacity-60', dimmed && 'opacity-60')}>
                   <span aria-hidden className="pt-0.5 text-xs tabular-nums text-muted-foreground">{index + 1}</span>
-                  <span className="flex min-w-0 items-center gap-2">
+                  <span className="flex min-w-0 items-center gap-2 @max-[20rem]/rank:col-span-2">
                     <span aria-hidden className="size-2 shrink-0 rounded-[2px]" style={{ background: color }} />
                     <span className="min-w-0 truncate text-sm font-medium" title={model.model}>{model.model}</span>
                   </span>
-                  <span className="flex items-baseline gap-2.5 tabular-nums">
+                  <span className="flex items-baseline gap-2.5 tabular-nums @max-[20rem]/rank:col-span-2 @max-[20rem]/rank:col-start-2 @max-[20rem]/rank:justify-between">
                     <span className="text-sm font-semibold">{formatUsd(model.amount_micro, locale)}</span>
                     <span className="w-12 text-right text-xs text-muted-foreground">{share(model.amount_micro)}</span>
                   </span>
                   <span aria-hidden />
-                  <span className="col-span-2 min-w-0 truncate text-xs tabular-nums text-muted-foreground" title={details}>{details}</span>
+                  <span className="col-span-2 flex min-w-0 flex-wrap gap-x-2 text-xs leading-5 tabular-nums text-muted-foreground [overflow-wrap:anywhere]" title={details.join(' · ')}>
+                    {details.map((part) => <span key={part}>{part}</span>)}
+                  </span>
                 </Link>
               </li>
             })}

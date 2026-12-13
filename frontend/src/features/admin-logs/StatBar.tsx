@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { ChevronDown } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Card } from '@/components/ui/card'
+import { Tooltip } from '@/components/ui/tooltip'
 import { InlineStat } from '@/components/ui/stat'
 import { DEFAULT_PAGE_SIZE } from '@/hooks/use-pagination'
 import { apiFetch, PREFER_CACHED } from '@/lib/api'
@@ -52,9 +53,9 @@ export function StatBar({ applied }: { applied: Draft }) {
   const countOrDash = (n: number | undefined | null) =>
     typeof n === 'number' && Number.isFinite(n) ? formatCount(n, locale) : '—'
   return (
-    <Card role="region" aria-label={t('logs:summary')} data-slot="admin-log-summary" className="shrink-0 overflow-hidden rounded-xl">
+    <Card role="region" aria-label={t('logs:summary')} data-slot="admin-log-summary" className="@container/stats shrink-0 overflow-hidden rounded-xl">
       <div className="flex min-w-0 flex-wrap items-center">
-        <div className="grid min-w-0 flex-1 basis-[40rem] grid-cols-4 md:grid-cols-8 [&>div:not(:first-child)]:border-l [&>div]:border-border/60">
+        <div data-expanded={expanded} className="grid min-w-0 flex-1 basis-[40rem] grid-cols-2 gap-px bg-border/60 [overflow-wrap:anywhere] @min-[31rem]/stats:grid-cols-4 @min-[65rem]/stats:grid-cols-8 [&>div]:bg-card @max-[31rem]/stats:data-[expanded=false]:[&>div:nth-child(n+5)]:hidden">
           {cell(t('admin:logsStatSpend'), typeof s?.amount_micro === 'number' && Number.isFinite(s.amount_micro) ? formatMoneyAggregate(s.amount_micro, locale) : '—')}
           {cell(t('common:requests'), countOrDash(s?.requests))}
           {cell(
@@ -68,11 +69,15 @@ export function StatBar({ applied }: { applied: Draft }) {
           {cell('RPM', countOrDash(s?.rpm))}
           {cell('TPM', countOrDash(s?.tpm))}
         </div>
-        <div className="flex w-full shrink-0 items-center justify-end gap-3 border-t border-border/60 px-3 py-1.5 md:w-auto md:flex-col md:items-end md:gap-1 md:border-t-0 md:border-l md:py-2">
+        <div className="flex w-full shrink-0 items-center justify-end gap-3 border-t border-border/60 px-3 py-1.5 @min-[49rem]/stats:w-auto @min-[49rem]/stats:flex-col @min-[49rem]/stats:items-end @min-[49rem]/stats:gap-1 @min-[49rem]/stats:border-t-0 @min-[49rem]/stats:border-l @min-[49rem]/stats:py-2">
           {s && (
-            <Badge variant="muted" title={t('admin:logsRateSourceHint')}>
-              {s.rate_source === 'redis' ? t('admin:logsRateLive') : t('admin:logsRateWindow')}
-            </Badge>
+            <Tooltip openOnClick content={t('admin:logsRateSourceHint')}>
+              <button type="button" className="cursor-help rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+                <Badge variant="muted" className="underline decoration-dotted decoration-muted-foreground/60 underline-offset-2">
+                  {s.rate_source === 'redis' ? t('admin:logsRateLive') : t('admin:logsRateWindow')}
+                </Badge>
+              </button>
+            </Tooltip>
           )}
           <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)} className="flex cursor-pointer items-center gap-1 rounded text-xs text-primary-ink outline-none transition-[color,background-color,border-color] hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">
             {t('logs:moreMetrics')}<ChevronDown aria-hidden className={`h-3.5 w-3.5 transition-transform ${expanded ? 'rotate-180' : ''}`} />

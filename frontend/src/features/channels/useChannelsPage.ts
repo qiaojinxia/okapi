@@ -16,13 +16,14 @@ import {
   type ChannelBalance,
   type ChannelRow,
   type ChannelTab,
+  type ChannelViewMode,
 } from '@/features/channels/types'
 import { describeEgress } from '@/features/proxies/EgressPicker'
 import { proxyGroupOptions, proxyOptions } from '@/features/proxies/options'
 import type { ChannelRow as ChannelStatRow } from '@/features/stats/types'
 import { toast } from '@/components/ui/toast'
 import { useDraft } from '@/hooks/use-draft'
-import { usePagination } from '@/hooks/use-pagination'
+import { PAGE_SIZES, usePagination } from '@/hooks/use-pagination'
 import { apiFetch } from '@/lib/api'
 import { describeError } from '@/lib/i18n'
 import { loadAll } from '@/lib/load-all'
@@ -34,7 +35,8 @@ import { oneOf, text } from '@/lib/search-params'
 const routeApi = getRouteApi('/admin/channels')
 const CHANNEL_VIEW_KEY = 'okapi.channels.view'
 
-export type ChannelViewMode = 'list' | 'cards'
+// 每档同时适配 1、2、3 列，调整窗口不改变数据范围。
+const CARD_PAGE_SIZES = [12, 24, 48, 96]
 
 function readChannelViewMode(): ChannelViewMode {
   try {
@@ -93,18 +95,35 @@ export function useChannelsPage() {
   const { i18n, t } = useTranslation()
   const queryClient = useQueryClient()
   const [attentionOnly, setAttentionOnly] = useState(false)
-  const [viewMode, setViewModeState] = useState<ChannelViewMode>(readChannelViewMode)
+  const search = routeApi.useSearch()
+  const navigate = routeApi.useNavigate()
+  const [initialView] = useState<ChannelViewMode>(() => {
+    if (search.limit && CARD_PAGE_SIZES.includes(search.limit)) return 'cards'
+    if (search.limit && PAGE_SIZES.includes(search.limit)) return 'list'
+    return readChannelViewMode()
+  })
+  const viewMode = search.view ?? initialView
+  const pager = usePagination({ pageSizes: viewMode === 'cards' ? CARD_PAGE_SIZES : PAGE_SIZES })
   const setViewMode = (mode: ChannelViewMode) => {
-    setViewModeState(mode)
+    const sizes = mode === 'cards' ? CARD_PAGE_SIZES : PAGE_SIZES
+    const limit = sizes[pager.pageSizes.indexOf(pager.limit)]
+    const page = Math.floor(pager.offset / limit) + 1
+    void navigate({
+      search: (prev) => ({
+        ...prev,
+        view: mode,
+        limit: limit === sizes[0] ? undefined : limit,
+        page: page > 1 ? page : undefined,
+      }),
+      replace: true,
+      resetScroll: false,
+    })
     try {
       localStorage.setItem(CHANNEL_VIEW_KEY, mode)
     } catch {
       /* ignore storage failure */
     }
   }
-
-  const search = routeApi.useSearch()
-  const navigate = routeApi.useNavigate()
   const activeTab: ChannelTab = search.tab ?? 'list'
   const setActiveTab = (next: ChannelTab) => {
     void navigate({
@@ -133,7 +152,6 @@ export function useChannelsPage() {
 
   const proxies = useQuery(proxyOptions())
   const proxyGroups = useQuery(proxyGroupOptions())
-  const pager = usePagination()
 
   // 切换筛选条件时自动清空多选，防止对当前视图外不可见的渠道误执行批量操作；
   // 切换每页条数时保留已选（见 E2E 契约：页宽切换保留选择）。

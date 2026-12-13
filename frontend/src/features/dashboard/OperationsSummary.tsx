@@ -14,6 +14,8 @@ import { cn } from '@/lib/utils'
 import type { DateRange } from '@/components/ui/date-range'
 import { dashboardSearch } from './period'
 
+const qualityGrid = 'grid grid-cols-2 gap-px bg-border/60 [&>div]:bg-card @max-[52rem]/quality:[&>div:first-child]:col-span-full @min-[52rem]/quality:grid-cols-5'
+
 type Metric = {
   label: string
   /// 读屏与链接名里用的全称（可见标签更短时）。
@@ -96,7 +98,7 @@ export function OperationsSummary({ days, range }: { days: number; range?: DateR
     const shown = unit && value !== '—' ? `${value} ${unit}` : value
     // 数值与单位同属一个链接；单位小一号、不加粗
     const content = <>{value}{unit && value !== '—' && <>{' '}<span className="text-xs font-normal text-muted-foreground">{unit}</span></>}</>
-    return <div key={label} className="group relative flex min-w-0 flex-col gap-0.5 border-r border-border/60 px-3.5 py-2.5 has-[a]:hover:bg-muted/40">
+    return <div key={label} className="group relative flex min-w-0 flex-col gap-0.5 px-3.5 py-2.5 [overflow-wrap:anywhere] has-[a]:hover:bg-muted">
       <dt className="text-xs text-muted-foreground">{label}</dt>
       <dd className={cn('text-[17px] leading-6 font-semibold tabular-nums', rate?.tone === 'warn' && 'text-warning-ink', rate?.tone === 'bad' && 'text-destructive-ink')}>
         {measure ? <Tooltip content={hint ?? ''}><Link to="/admin/stats" search={{ ...search, measure }} aria-label={t('admin:dashboardOpenMetric', { label: name ?? label, value: shown })} className="outline-none transition-[color,background-color] after:absolute after:inset-0 hover:text-primary focus-visible:after:rounded focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-primary/70">
@@ -108,7 +110,7 @@ export function OperationsSummary({ days, range }: { days: number; range?: DateR
       {rate && meter && <div aria-hidden className="mt-1 h-1 overflow-hidden rounded-full bg-muted"><div className={cn('h-full rounded-full', rate.tone === 'good' ? 'bg-success' : rate.tone === 'warn' ? 'bg-warning' : 'bg-destructive')} style={{ width: `${rate.pct}%` }} /></div>}
     </div>
   }
-  return <section className="min-w-0 overflow-hidden rounded-xl border border-border bg-card shadow-card" aria-label={t('admin:dashboardOperations')} aria-busy={query.isPending}>
+  return <section className="@container/quality min-w-0 overflow-hidden rounded-xl border border-border bg-card shadow-card" aria-label={t('admin:dashboardOperations')} aria-busy={query.isPending}>
     <header className="flex flex-wrap items-center gap-x-3 gap-y-0.5 border-b border-border/70 px-3.5 py-1.5">
       <h2 className="text-[15px] font-semibold">{t('admin:dashboardQuality')}</h2>
       <StatisticsStatus query={query} />
@@ -124,17 +126,17 @@ export function OperationsSummary({ days, range }: { days: number; range?: DateR
       </div>
     </header>
     {query.isError && <div className="p-3"><ErrorState message={describeError(query.error)} onRetry={() => void query.refetch()} /></div>}
-    {query.isPending ? <div aria-hidden className="grid grid-cols-[repeat(auto-fit,minmax(10.625rem,1fr))]">
-      {qualityMetrics.map((metric) => <div key={metric.label} className="flex flex-col gap-1.5 px-3.5 py-3"><Skeleton className="h-3 w-14" /><Skeleton className="h-5 w-20" /><Skeleton className="h-3 w-24" /></div>)}
-    </div> : <dl className="-mr-px grid grid-cols-[repeat(auto-fit,minmax(10.625rem,1fr))]">
+    {query.isPending ? <div aria-hidden className={qualityGrid}>
+      {qualityMetrics.map((metric) => <div key={metric.label} className="flex min-w-0 flex-col gap-1.5 px-3.5 py-3"><Skeleton className="h-3 w-14" /><Skeleton className="h-5 w-20" /><Skeleton className="h-3 w-24 max-w-full" /></div>)}
+    </div> : <dl className={qualityGrid}>
       {qualityMetrics.map(renderMetric)}
     </dl>}
     <div id={costPanelId} hidden={!costExpanded}>
       {costExpanded && <div className="border-t border-border/70">
-        <dl className="-mr-px grid grid-cols-[repeat(auto-fit,minmax(10.625rem,1fr))]">
+        <dl className="grid grid-cols-2 gap-px bg-border/60 [&>div]:bg-card @max-[32rem]/quality:[&>div:last-child]:col-span-full @min-[32rem]/quality:grid-cols-3">
           {costMetrics.map(renderMetric)}
         </dl>
-        {partialCost && <Tooltip content={t('admin:dashboardPartialCost')}>
+        {partialCost && <Tooltip openOnClick content={t('admin:dashboardPartialCost')}>
           <button type="button" className="mx-3 mb-2 inline-flex min-h-11 items-center gap-1 rounded px-1 text-xs text-warning-ink outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 sm:min-h-7">
             <CircleHelp aria-hidden size={13} />{t('admin:dashboardPartialCostShort')}
           </button>

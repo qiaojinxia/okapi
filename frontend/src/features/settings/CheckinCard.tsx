@@ -148,7 +148,7 @@ export function CheckinCard() {
     bonusMicro !== null && streakDays !== null ? bonusMicro * Math.max(0, streakDays - 1) : 0
 
   return (
-    <Card>
+    <Card role="region" aria-label={t('admin:checkinTitle')}>
       <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 flex-1 space-y-1">
           <CardTitle className="flex items-center gap-2">
@@ -253,19 +253,21 @@ export function CheckinCard() {
               </div>
             )}
 
-            <div className="flex items-center justify-end gap-2 border-t border-border/70 pt-4">
-              {draft !== null && (
-                <Button variant="ghost" disabled={save.isPending} onClick={() => setDraft(null)}>
-                  {t('common:cancel')}
-                </Button>
-              )}
+            <div className="flex flex-wrap items-center gap-2 border-t border-border pt-4">
               <Button
+                className="min-h-11 md:min-h-9"
                 disabled={!canWrite || draft === null || invalid || save.isPending}
                 loading={save.isPending}
                 onClick={submit}
               >
-                {t('common:save')}
+                {t('admin:checkinSave')}
               </Button>
+              {draft !== null && <>
+                <Button variant="ghost" className="min-h-11 md:min-h-9" disabled={save.isPending} onClick={() => setDraft(null)}>
+                  {t('common:cancel')}
+                </Button>
+                <span className="text-xs text-warning-ink">{t('admin:regUnsaved')}</span>
+              </>}
             </div>
           </fieldset>
         )}

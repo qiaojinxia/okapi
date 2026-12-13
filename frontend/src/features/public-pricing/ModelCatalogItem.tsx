@@ -32,7 +32,7 @@ export function ModelIdentity({ model }: { model: PricingModel }) {
     <VendorIcon vendor={vendor} />
     <div className="min-w-0 flex-1">
       <span className="block truncate text-xs text-muted-foreground">{vendor.name || t('catalog:otherVendor')}</span>
-      <h3 title={model.display_name || model.model} className="mt-1 truncate text-base font-semibold tracking-tight">{model.display_name || model.model}</h3>
+      <h3 title={model.display_name || model.model} className="mt-1 line-clamp-2 text-base leading-snug font-semibold tracking-tight [overflow-wrap:anywhere]">{model.display_name || model.model}</h3>
     </div>
   </div>
 }
@@ -48,7 +48,7 @@ export function ModelId({ model }: { model: PricingModel }) {
 export function ModelAvailability({ model, group }: Pick<ModelItemProps, 'model' | 'group'>) {
   const { t } = useTranslation()
   const available = isAvailable(model, group)
-  return <Badge variant={available ? 'muted' : 'warning'}>
+  return <Badge dot variant={available ? 'success' : 'warning'}>
     {available ? t('catalog:connected') : group ? t('pricing:notInGroup') : t('catalog:notConnected')}
   </Badge>
 }
@@ -62,10 +62,10 @@ export function ModelTags({ model }: { model: PricingModel }) {
     </Badge>}
     {caps.slice(0, 3).map((cap) => <Badge key={cap} variant="muted">{t(`catalog:cap_${cap}`)}</Badge>)}
     {caps.length > 3 && (
-      <Tooltip content={caps.slice(3).map((cap) => t(`catalog:cap_${cap}`)).join(' · ')}>
+      <Tooltip openOnClick content={caps.slice(3).map((cap) => t(`catalog:cap_${cap}`)).join(' · ')}>
         <button
           type="button"
-          className="inline-flex min-h-5 cursor-help items-center rounded-md bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground ring-1 ring-inset ring-border/70 outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
+          className="inline-flex min-h-7 min-w-8 cursor-pointer items-center justify-center rounded-md bg-primary-subtle px-2 py-0.5 text-xs font-medium text-primary-ink ring-1 ring-inset ring-primary-soft-border hover:bg-primary-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring md:min-h-6"
           aria-label={caps.slice(3).map((cap) => t(`catalog:cap_${cap}`)).join(' · ')}
         >
           +{caps.length - 3}
@@ -78,16 +78,16 @@ export function ModelTags({ model }: { model: PricingModel }) {
 
 export function ModelPriceSummary({ model, factor, unit }: Pick<ModelItemProps, 'model' | 'factor' | 'unit'>) {
   const { t, i18n } = useTranslation()
-  if (model.mode !== 'ratio') return <div className="flex h-[76px] flex-col justify-center gap-1 rounded-lg bg-muted/45 px-3">
+  if (model.mode !== 'ratio') return <div className="flex min-h-[76px] flex-col justify-center gap-1 rounded-lg bg-muted/45 px-3 py-2 tabular-nums [overflow-wrap:anywhere]">
     <span className="text-xs text-muted-foreground">{t(`analysis:${model.mode}`, { defaultValue: t('catalog:customPricing') })}</span>
     <strong className="text-lg font-semibold tracking-tight">{model.mode === 'per_call'
       ? <>{formatUnitPrice(modelPrice(model, 'call', factor), i18n.language)} <span className="text-xs font-normal text-muted-foreground">{t('catalog:perRequest')}</span></>
       : t('catalog:variablePrice')}</strong>
   </div>
-  return <div className="grid h-[76px] grid-cols-2 divide-x divide-border rounded-lg bg-muted/45 py-3">
-    {(['input', 'output'] as const).map((field) => <div key={field} className="min-w-0 px-3">
-      <div className="flex items-center justify-between gap-1 text-xs text-muted-foreground"><span>{t(field === 'input' ? 'pricing:promptPrice' : 'pricing:completionPrice')}</span><span>/ {unit}</span></div>
-      <strong className="mt-1 block truncate text-lg font-semibold tracking-tight" title={formatUnitPrice(modelPrice(model, field, factor, unit), i18n.language)}>{formatUnitPrice(modelPrice(model, field, factor, unit), i18n.language)}</strong>
+  return <div className="grid min-h-[76px] grid-cols-2 divide-x divide-border rounded-lg bg-muted/45 py-3 tabular-nums">
+    {(['input', 'output'] as const).map((field) => <div key={field} className="min-w-0 px-2 sm:px-3">
+      <div className="flex flex-wrap items-center justify-between gap-x-1 text-xs text-muted-foreground"><span>{t(field === 'input' ? 'pricing:promptPrice' : 'pricing:completionPrice')}</span><span>/ {unit}</span></div>
+      <strong className="mt-1 block text-base font-semibold tracking-tight [overflow-wrap:anywhere] @min-[18rem]/model:text-lg">{formatUnitPrice(modelPrice(model, field, factor, unit), i18n.language)}</strong>
     </div>)}
   </div>
 }
@@ -96,7 +96,7 @@ export function ModelCard(props: ModelItemProps) {
   const { model, group, groups, onOpen, onExamples, compared, compareFull, onCompare } = props
   const { t } = useTranslation()
   const names = model.groups.map((code) => groups.find((g) => g.code === code)?.name || (code === 'default' ? t('flow:defaultGroup') : code))
-  return <article data-model={model.model} data-compared={compared || undefined} className={`relative flex min-w-0 flex-col gap-3 rounded-xl border bg-card p-5 shadow-card transition-[border-color,box-shadow] hover:border-primary/40 hover:shadow-card-hover ${compared ? 'border-primary/50 ring-1 ring-primary-soft-border' : 'border-border'}`}>
+  return <article data-model={model.model} data-compared={compared || undefined} className={`@container/model relative flex min-w-0 flex-col gap-3 rounded-xl border bg-card p-4 shadow-card transition-[border-color,box-shadow] hover:border-primary/40 hover:shadow-card-hover focus-within:border-primary/55 motion-reduce:transition-none sm:p-5 ${compared ? 'border-primary/50 ring-1 ring-primary-soft-border' : 'border-border'}`}>
     <CompareToggle model={model} compared={compared} full={compareFull} onToggle={onCompare} className="absolute right-4 top-4 z-10" />
     <button type="button" className="min-w-0 cursor-pointer rounded-md pr-10 text-left outline-none after:absolute after:inset-0 after:rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70" onClick={onOpen} aria-label={t('catalog:openModel', { model: model.display_name || model.model })}>
       <ModelIdentity model={model} />

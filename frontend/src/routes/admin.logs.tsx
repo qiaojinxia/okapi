@@ -27,7 +27,7 @@ export interface LogSearch extends PageSearch {
 }
 
 export const Route = createFileRoute('/admin/logs')({
-  staticData: { fitViewport: true },
+  staticData: { fitViewport: 'desktop' },
   validateSearch: (search: Record<string, unknown>): LogSearch => ({
     ...pageSearch(search),
     view: search.view === 'conversations' ? 'conversations' : undefined,

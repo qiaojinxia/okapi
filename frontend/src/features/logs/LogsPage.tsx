@@ -236,8 +236,8 @@ function LogList({ filter, ready, limit, onLimit, view, onView, onResetFilters, 
           className={cn('transition-opacity duration-150', q.isPlaceholderData && 'opacity-60')}>
           <THead><Tr><Th className="w-6" /><Th>{t('logs:time')}</Th><Th>{t('logs:billingState')}</Th>{showKey && <Th>{t('portal:keys')}</Th>}
             <Th>{t('pricing:model')}</Th><Th className="w-px">
-              <Tooltip content={t('logs:tokenUsageHint')}>
-                <button type="button" aria-label={t('logs:tokenUsageHelp')} className="inline-flex h-6 items-center gap-1.5 rounded outline-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">
+              <Tooltip openOnClick content={t('logs:tokenUsageHint')}>
+                <button type="button" aria-label={t('logs:tokenUsageHelp')} className="inline-flex min-h-7 cursor-help items-center gap-1.5 rounded hover:text-primary-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
                   {t('logs:tokenUsage')}<CircleHelp aria-hidden className="h-3.5 w-3.5" />
                 </button>
               </Tooltip>

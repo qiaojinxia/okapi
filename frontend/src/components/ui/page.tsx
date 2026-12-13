@@ -37,7 +37,7 @@ export function PageHeader({
           <p className={cn('max-w-3xl text-sm leading-6 text-muted-foreground', compact && 'text-xs leading-5')}>{description}</p>
         )}
       </div>
-      {action !== undefined && <div data-slot="page-header-actions" className="flex shrink-0 flex-wrap items-center gap-2 lg:justify-end">{action}</div>}
+      {action !== undefined && <div data-slot="page-header-actions" className="flex min-w-0 max-w-full shrink-0 flex-wrap items-center gap-2 lg:justify-end">{action}</div>}
     </header>
   )
 }

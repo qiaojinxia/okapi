@@ -321,7 +321,7 @@ export function ChannelListRow({
                           <span className="text-[11px] leading-4 font-medium text-muted-foreground">
                             {t('admin:channelColQuota')}
                           </span>
-                          <span className="text-sm leading-5 text-muted-foreground/60" aria-hidden>—</span>
+                          <span className="text-sm leading-5 text-muted-foreground" aria-hidden>—</span>
                         </div>
                       )
                     }

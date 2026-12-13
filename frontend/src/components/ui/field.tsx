@@ -1,3 +1,4 @@
+import { cloneElement, isValidElement, useId } from 'react'
 import { Label } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
 
@@ -21,19 +22,28 @@ interface FieldProps {
 /// 收成一个组件，顺带把"错误说明放哪"这件事定下来——就放在控件正下方，
 /// 而不是表单底部一句总的"参数有误"。
 export function Field({ label, htmlFor, hint, error, reserveError = false, required, className, children }: FieldProps) {
+  const descriptionId = useId()
+  const described = htmlFor && (error || hint) && isValidElement<React.AriaAttributes & { id?: string }>(children)
+    && children.props.id === htmlFor
+  const control = described
+    ? cloneElement(children, {
+        'aria-describedby': [children.props['aria-describedby'], descriptionId].filter(Boolean).join(' '),
+        'aria-invalid': error ? true : children.props['aria-invalid'],
+      })
+    : children
   return (
     <div className={cn('flex min-w-0 flex-col gap-1.5', className)}>
       <Label htmlFor={htmlFor}>
         {label}
         {required && <span aria-hidden className="ml-0.5 text-destructive-ink">*</span>}
       </Label>
-      {children}
+      {control}
       {error ? (
-        <span role="alert" className="text-xs leading-4 text-destructive-ink">{error}</span>
+        <span id={descriptionId} role="alert" className="text-xs leading-5 text-destructive-ink [overflow-wrap:anywhere]">{error}</span>
       ) : hint !== undefined ? (
-        <span className="text-xs leading-4 text-muted-foreground">{hint}</span>
+        <span id={descriptionId} className="text-xs leading-5 text-muted-foreground [overflow-wrap:anywhere]">{hint}</span>
       ) : reserveError ? (
-        <span aria-hidden className="min-h-4 text-xs leading-4" />
+        <span aria-hidden className="min-h-5 text-xs leading-5" />
       ) : null}
     </div>
   )

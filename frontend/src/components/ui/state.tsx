@@ -24,11 +24,11 @@ export function EmptyState({
     <div
       data-slot="empty-state"
       className={cn(
-        'flex flex-col items-center justify-center gap-2.5 rounded-xl border border-dashed border-border/90 bg-card/60 px-6 py-12 text-center animate-fade-in',
+        'flex min-w-0 flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-control-border/80 bg-card/65 px-4 py-8 text-center [overflow-wrap:anywhere] motion-safe:animate-fade-in sm:px-6 sm:py-12',
         className,
       )}
     >
-      <span className="flex h-11 w-11 items-center justify-center rounded-full bg-muted/75 text-muted-foreground">
+      <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-primary-subtle text-primary-ink ring-1 ring-inset ring-primary-soft-border">
         <Icon aria-hidden className="h-5 w-5" />
       </span>
       <span className="mt-1 text-sm font-semibold text-foreground">{title ?? t('common:empty')}</span>
@@ -74,9 +74,9 @@ export function ErrorState({
       )}
     >
       <AlertCircle aria-hidden className="mt-0.5 h-4 w-4 shrink-0 text-destructive-ink" />
-      <span className="flex-1 text-destructive-ink">{message}</span>
+      <span className="min-w-0 flex-1 leading-5 text-destructive-ink [overflow-wrap:anywhere]">{message}</span>
       {onRetry && (
-        <Button size="xs" variant="outline" onClick={onRetry}>
+        <Button size="sm" className="min-h-10 shrink-0 md:min-h-8" variant="outline" onClick={onRetry}>
           <RotateCw aria-hidden className="h-3 w-3" />
           {t('common:retry')}
         </Button>

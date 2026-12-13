@@ -148,7 +148,7 @@ function ConfirmLayer({
         initial={reduced ? { opacity: 0 } : { opacity: 0, scale: 0.98, y: 6 }}
         animate={reduced ? { opacity: 1, transition: REDUCED_FADE } : { opacity: 1, scale: 1, y: 0, transition: SPRING_MODAL }}
         exit={reduced ? { opacity: 0, transition: REDUCED_FADE } : { opacity: 0, scale: 0.99, y: -4, transition: MODAL_EXIT }}
-        className="relative z-10 flex w-full max-w-md flex-col gap-4 overflow-hidden overscroll-contain rounded-xl border border-border/90 bg-card p-5 shadow-popover"
+        className="relative z-10 flex w-full max-w-md flex-col gap-4 overflow-hidden overscroll-contain rounded-xl border border-border/90 bg-popover p-5 text-popover-foreground shadow-popover"
       >
         <div className="flex items-start gap-3">
           <span

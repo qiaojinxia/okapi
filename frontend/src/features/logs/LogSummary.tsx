@@ -78,7 +78,7 @@ export function LogSummary({ data, loading, error, onRetry, layout = 'page', onO
     ]
     return <section aria-label={t('logs:summary')} aria-busy={loading} className="shrink-0 overflow-hidden rounded-xl border border-border bg-card shadow-card">
       <div className="flex min-h-7 flex-wrap items-center justify-between gap-x-3 border-b border-border/60 bg-muted/20 px-3 py-1 text-[11px] text-muted-foreground">
-        <Tooltip content={t('logs:summaryHint')}><button type="button" className="inline-flex cursor-pointer items-center gap-1.5 rounded outline-none transition-[color,background-color,border-color] hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">{t('logs:summary')}<CircleHelp aria-hidden className="h-3 w-3" /></button></Tooltip>
+        <Tooltip openOnClick content={t('logs:summaryHint')}><button type="button" className="inline-flex cursor-pointer items-center gap-1.5 rounded outline-none transition-[color,background-color,border-color] hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">{t('logs:summary')}<CircleHelp aria-hidden className="h-3 w-3" /></button></Tooltip>
         <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)} className="ml-auto inline-flex cursor-pointer items-center gap-1 rounded text-primary-ink outline-none transition-[color,background-color,border-color] hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">
           {t('logs:moreMetrics')}
           <ChevronDown aria-hidden className={`h-3 w-3 transition-transform ${expanded ? 'rotate-180' : ''}`} />
@@ -86,9 +86,9 @@ export function LogSummary({ data, loading, error, onRetry, layout = 'page', onO
         {error && <span role="status">{t('logs:summaryError')} <Button size="sm" variant="ghost" className="h-6 px-1" onClick={onRetry}>{t('common:retry')}</Button></span>}
       </div>
       <dl className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6">
-        {metrics.map((metric) => <div key={metric.label} className="min-w-0 border-border/60 px-3 py-2 even:border-l sm:[&:nth-child(3n+2)]:border-l sm:[&:nth-child(3n)]:border-l lg:[&:not(:first-child)]:border-l">
-          <dt className="text-xs text-muted-foreground"><Tooltip content={metric.hint}>
-            <button type="button" className="max-w-full truncate rounded text-left outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">{metric.label}</button>
+        {metrics.map((metric) => <div key={metric.label} className="min-w-0 border-border/60 px-3 py-2 even:border-l sm:[&:nth-child(3n+2)]:border-l sm:[&:nth-child(3n)]:border-l md:py-1.5 lg:[&:not(:first-child)]:border-l">
+          <dt className="text-xs text-muted-foreground"><Tooltip openOnClick content={metric.hint}>
+            <button type="button" className="min-h-6 max-w-full cursor-help truncate rounded text-left underline decoration-dotted decoration-muted-foreground/60 underline-offset-4 hover:text-primary-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">{metric.label}</button>
           </Tooltip></dt>
           <dd className="truncate text-lg leading-6 font-semibold tabular-nums" title={metric.value}>{loading ? <span className="my-1 block h-4 w-16 animate-pulse rounded bg-muted" /> : metric.value}</dd>
         </div>)}
@@ -188,11 +188,11 @@ export function ExtraMetrics({ data, expanded }: { data?: Partial<LogStats>; exp
         </div>)}
       </dl>
       <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
-        {zeros.length > 0 && <Tooltip content={zerosCard}>
+        {zeros.length > 0 && <Tooltip openOnClick content={zerosCard}>
           <button type="button" className="rounded underline decoration-dotted underline-offset-2 outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">{t('logs:zeroMetrics', { count: zeros.length })}</button>
         </Tooltip>}
-        <Tooltip content={helpCard}>
-          <button type="button" className="ml-auto inline-flex items-center gap-1 rounded outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"><CircleHelp aria-hidden className="h-3 w-3" />{t('logs:metricsHelp')}</button>
+        <Tooltip openOnClick className="ml-auto" content={helpCard}>
+          <button type="button" className="inline-flex min-h-8 cursor-help items-center gap-1 rounded px-1 hover:bg-primary-subtle hover:text-primary-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"><CircleHelp aria-hidden className="size-3.5" />{t('logs:metricsHelp')}</button>
         </Tooltip>
       </div>
       <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1 rounded-md bg-muted/30 px-2 py-1.5">

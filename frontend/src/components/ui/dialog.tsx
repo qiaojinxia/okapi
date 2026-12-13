@@ -110,7 +110,7 @@ function ModalLayer({
         animate={reduced ? { opacity: 1, transition: REDUCED_FADE } : { opacity: 1, scale: 1, y: 0, transition: SPRING_MODAL }}
         exit={reduced ? { opacity: 0, transition: REDUCED_FADE } : { opacity: 0, scale: 0.99, y: -4, transition: MODAL_EXIT }}
         className={cn(
-          'relative z-10 flex max-h-[min(36rem,calc(100dvh-2rem))] w-full max-w-lg flex-col overscroll-contain rounded-xl border border-border/90 bg-card shadow-popover',
+          'relative z-10 flex max-h-[min(36rem,calc(100dvh-2rem))] w-full max-w-lg flex-col overscroll-contain rounded-xl border border-border/90 bg-popover text-popover-foreground shadow-popover',
           className,
         )}
       >

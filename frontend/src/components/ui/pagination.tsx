@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
+import { useMediaQuery } from '@/hooks/use-media-query'
 import { clampOffset } from '@/hooks/use-pagination'
 import { cn } from '@/lib/utils'
 
@@ -27,11 +28,17 @@ interface PaginationProps {
 }
 
 /// 页码序列：首尾 + 当前页邻域，其余折成省略号（null）。
-function pageList(current: number, pages: number): (number | null)[] {
-  if (pages <= 7) return Array.from({ length: pages }, (_, i) => i + 1)
-  const set = new Set<number>([1, pages, current - 1, current, current + 1])
-  if (current <= 3) [2, 3, 4].forEach((p) => set.add(p))
-  if (current >= pages - 2) [pages - 3, pages - 2, pages - 1].forEach((p) => set.add(p))
+function pageList(current: number, pages: number, compact: boolean): (number | null)[] {
+  if (pages <= (compact ? 5 : 7)) return Array.from({ length: pages }, (_, i) => i + 1)
+  const set = new Set<number>([1, pages, current])
+  if (compact) {
+    if (current <= 2) set.add(2).add(3)
+    if (current >= pages - 1) set.add(pages - 2).add(pages - 1)
+  } else {
+    set.add(current - 1).add(current + 1)
+    if (current <= 3) set.add(2).add(3).add(4)
+    if (current >= pages - 2) set.add(pages - 3).add(pages - 2).add(pages - 1)
+  }
   const sorted = [...set].filter((p) => p >= 1 && p <= pages).sort((a, b) => a - b)
   const out: (number | null)[] = []
   for (let i = 0; i < sorted.length; i++) {
@@ -46,7 +53,7 @@ function pageList(current: number, pages: number): (number | null)[] {
 /// 两种口径：
 /// - 已知 total（PG 列表 / 前端切片）：区间文字 + 页码按钮。管理面列表带搜索与过滤，
 ///   实际使用是"筛小再看"，但"跳到最后一页看最新/最老"这种需求确实存在，
-///   页码 ≤ 七页全铺开、更多时折省略号；
+///   常规最多七项，窄屏最多五项，始终保留首页、末页和当前页；
 /// - 未知 total（CH 明细不 count，多扫一遍不值）：只给上一页 / 下一页，
 ///   下一页能否点由 `hasMore` 决定。
 ///
@@ -69,6 +76,7 @@ export function Pagination({
   const { t, i18n } = useTranslation()
   const locale = i18n.language
   const sizeId = useId()
+  const compact = useMediaQuery('(width < 30rem)')
   // 档位里补上当前页宽：调用方给了不在档位里的 limit 时，下拉才不会显示成空
   const sizes =
     onLimit === undefined ? [] : [...new Set([...(pageSizes ?? []), limit])].sort((a, b) => a - b)
@@ -95,10 +103,10 @@ export function Pagination({
     <nav
       data-slot="pagination"
       aria-label={t('common:pagination')}
-      className={cn('flex min-h-12 min-w-0 shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 py-1', className)}
+      className={cn('@container/pager flex min-h-12 min-w-0 shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 py-1', className)}
     >
-      <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
-        <span className="text-xs text-muted-foreground tabular-nums">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 @max-sm/pager:w-full @max-sm/pager:justify-between @max-sm/pager:gap-x-1">
+        <span aria-live="polite" aria-atomic="true" className="text-xs text-muted-foreground tabular-nums">
           {summary ?? (total === undefined
             ? t('common:pageN', { page: current })
             : t('common:pageRange', {
@@ -109,7 +117,7 @@ export function Pagination({
         </span>
         {showSizes && (
           <span className="flex items-center gap-1.5">
-            <Label htmlFor={sizeId}>{t('common:pageSize')}</Label>
+            <Label htmlFor={sizeId} className="@max-sm/pager:sr-only">{t('common:pageSize')}</Label>
             <Select
               id={sizeId}
               className="[&>select]:h-9 [&>select]:text-base md:[&>select]:text-xs"
@@ -121,7 +129,7 @@ export function Pagination({
           </span>
         )}
       </div>
-      <div className="flex max-w-full flex-wrap items-center gap-1">
+      <div className="flex max-w-full flex-wrap items-center gap-1 @max-sm/pager:mx-auto @max-sm/pager:gap-0.5 @max-sm/pager:[&>button]:min-w-8 @max-sm/pager:[&>button]:px-1.5">
         <Button
           variant="ghost"
           size="icon"
@@ -133,7 +141,7 @@ export function Pagination({
           <ChevronLeft aria-hidden className="h-4 w-4" />
         </Button>
         {pages !== null &&
-          pageList(current, pages).map((p, i) =>
+          pageList(current, pages, compact).map((p, i) =>
             p === null ? (
               <span key={`gap-${i}`} aria-hidden className="px-1 text-xs text-muted-foreground">
                 …
@@ -151,6 +159,7 @@ export function Pagination({
                     : 'text-muted-foreground hover:text-foreground',
                 )}
                 aria-current={p === current ? 'page' : undefined}
+                title={t('common:pageN', { page: p })}
                 disabled={disabled}
                 onClick={() => onOffset((p - 1) * limit)}
               >

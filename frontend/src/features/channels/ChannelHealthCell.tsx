@@ -178,7 +178,7 @@ export function KeyStateDetail({
         </span>
       )}
       {onInspect && (
-        <ChevronRight aria-hidden className="h-3 w-3 shrink-0 text-muted-foreground/60 transition-[translate,color] motion-safe:group-hover/alert:translate-x-0.5 group-hover/alert:text-foreground" />
+        <ChevronRight aria-hidden className="h-3 w-3 shrink-0 text-muted-foreground/85 transition-[translate,color] motion-safe:group-hover/alert:translate-x-0.5 group-hover/alert:text-primary-ink group-focus-visible/alert:text-primary-ink" />
       )}
     </>
   )
@@ -566,7 +566,7 @@ export function Health24h({
               <span>{t('admin:health24hSuccessRate')}</span>
               <ChevronRight
                 aria-hidden
-                className="h-3 w-3 shrink-0 text-muted-foreground/50 transition-[translate,color] motion-safe:group-hover/health:translate-x-0.5 group-hover/health:text-foreground"
+                className="h-3 w-3 shrink-0 text-muted-foreground/85 transition-[translate,color] motion-safe:group-hover/health:translate-x-0.5 group-hover/health:text-primary-ink group-focus-visible/health:text-primary-ink"
               />
             </span>
             <span data-slot="health-24h" className="inline-flex min-w-0 items-baseline gap-1.5 whitespace-nowrap">
@@ -621,7 +621,7 @@ export function Health24h({
             <span>{t('admin:channelStatus24h')}</span>
             <ChevronRight
               aria-hidden
-              className="h-3 w-3 shrink-0 text-muted-foreground/50 transition-[translate,color] motion-safe:group-hover/health:translate-x-0.5 group-hover/health:text-foreground"
+              className="h-3 w-3 shrink-0 text-muted-foreground/85 transition-[translate,color] motion-safe:group-hover/health:translate-x-0.5 group-hover/health:text-primary-ink group-focus-visible/health:text-primary-ink"
             />
           </span>
           {' '}
@@ -710,7 +710,7 @@ export function ChannelUsage({
         title={t('admin:channelUsageEmpty')}
       >
         <span className="text-[11px] leading-4 font-medium text-muted-foreground">{t('admin:channelColUsage30')}</span>
-        <span className="text-sm leading-5 text-muted-foreground/60">
+        <span className="text-sm leading-5 text-muted-foreground">
           <span aria-hidden>—</span>
           <span className="sr-only">{t('admin:channelUsageEmpty')}</span>
         </span>
@@ -790,8 +790,8 @@ export function ChannelUsage({
       <span data-slot="channel-spend" className="text-[17px] leading-5 font-semibold tracking-[-0.015em] text-foreground tabular-nums">
         {amount}
       </span>
-      <span className="max-w-full truncate text-[11.5px] leading-4 whitespace-nowrap text-muted-foreground tabular-nums">
-        {t('admin:channelUsageRequests', { n: formatCount(usage.requests, lang) })} · {compact.format(total)} tokens
+      <span className="max-w-full truncate text-[11.5px] leading-4 whitespace-nowrap text-muted-foreground tabular-nums @max-[30rem]/channel:whitespace-normal @max-[30rem]/channel:text-pretty md:@max-[30rem]/channel:text-right">
+        {t('admin:channelUsageRequests', { n: formatCount(usage.requests, lang) })} · <span className="whitespace-nowrap">{compact.format(total)} tokens</span>
       </span>
     </>
   )

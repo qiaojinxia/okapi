@@ -361,6 +361,22 @@ test('阶梯价不冒充固定价，未声明能力不推断；小额 1K 单价�
   await expect(page).not.toHaveURL(/model=/)
 })
 
+test('模型广场：窄屏点击额外能力可阅读，关闭后不跳到详情', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 740 })
+  await prepare(page)
+  await page.goto('/pricing')
+  const more = page.locator('article[data-model="gemini-2.5-pro"]').getByRole('button').filter({ hasText: /^\+1$/ })
+  await more.click()
+  const tip = page.getByRole('tooltip')
+  await expect(tip).toBeVisible()
+  await expect(tip).toHaveText((await more.getAttribute('aria-label'))!)
+  await expect(tip).toBeInViewport({ ratio: 1 })
+  await page.keyboard.press('Escape')
+  await expect(tip).toHaveCount(0)
+  await expect(more).toBeFocused()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+})
+
 test('模型广场：减少动态时可用键盘收展筛选，切回桌面控件可用', async ({ page }) => {
   await prepare(page, models, 'en')
   await page.emulateMedia({ reducedMotion: 'reduce' })
