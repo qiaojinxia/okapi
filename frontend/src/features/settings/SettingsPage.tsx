@@ -1,5 +1,5 @@
 import { getRouteApi } from '@tanstack/react-router'
-import { Bell, Bot, Clock, Coins, Globe, Mail, Megaphone, ShieldAlert, ShieldCheck, SlidersHorizontal, UserPlus } from 'lucide-react'
+import { Bell, Bot, Clock, Coins, CreditCard, Globe, Mail, Megaphone, ShieldAlert, ShieldCheck, SlidersHorizontal, UserPlus } from 'lucide-react'
 import { Suspense, lazy, useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Alert } from '@/components/ui/alert'
@@ -12,6 +12,7 @@ import type { SettingsSection, SettingsTab } from '@/features/settings/setting-c
 
 const RegistrationCard = lazy(() => import('@/features/settings/RegistrationCard').then((m) => ({ default: m.RegistrationCard })))
 const CheckinCard = lazy(() => import('@/features/settings/CheckinCard').then((m) => ({ default: m.CheckinCard })))
+const PaymentCard = lazy(() => import('@/features/settings/PaymentCard').then((m) => ({ default: m.PaymentCard })))
 const NoticeCard = lazy(() => import('@/features/settings/NoticeCard').then((m) => ({ default: m.NoticeCard })))
 const NotifyCard = lazy(() => import('@/features/settings/NotifyCard').then((m) => ({ default: m.NotifyCard })))
 const SmtpCard = lazy(() => import('@/features/settings/SmtpCard').then((m) => ({ default: m.SmtpCard })))
@@ -51,6 +52,7 @@ export function SettingsPage() {
 
   const items = [
     { id: 'registration', label: t('admin:regTitle'), icon: UserPlus },
+    { id: 'payment', label: t('admin:paymentTab'), icon: CreditCard },
     { id: 'notice', label: t('admin:noticeTitle'), icon: Megaphone },
     { id: 'notify', label: t('admin:notify'), icon: Bell },
     { id: 'smtp', label: t('admin:smtpTitle'), icon: Mail },
@@ -69,6 +71,7 @@ export function SettingsPage() {
         <CheckinCard />
       </div>
     ),
+    payment: <PaymentCard />,
     notice: <NoticeCard />,
     notify: <NotifyCard />,
     smtp: <SmtpCard />,

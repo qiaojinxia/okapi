@@ -16,8 +16,9 @@ import { ALIPAY_FIELDS, EPAY_FIELDS, initialFields, OAUTH_FIELDS, OAUTH_OPTIONAL
 import type { FormError, SettingField } from './setting-fields'
 import { initialRefreshPolicy, parseRefreshPolicy, REFRESH_FIELDS } from './oauth-refresh-policy'
 
-export function SettingEditorDrawer({ row, pending, onCancel, onSave }: {
+export function SettingEditorDrawer({ row, siteUrl, pending, onCancel, onSave }: {
   row: SettingRow
+  siteUrl?: string
   pending: boolean
   onCancel: () => void
   onSave: (value: unknown) => void
@@ -26,6 +27,7 @@ export function SettingEditorDrawer({ row, pending, onCancel, onSave }: {
   const formId = useId()
   const meta = settingMeta(row.key)
   const requestedMode = row.is_secret ? 'secret' : meta.editor !== 'auto' ? meta.editor
+    : row.key === 'site_url' ? 'string'
     : typeof row.value === 'boolean' ? 'bool' : typeof row.value === 'number' ? 'number'
     : typeof row.value === 'string' ? 'string' : 'json'
   // 旧值结构不匹配时保留原始编辑能力，不能把无法识别的数据初始化成空对象后覆盖。
@@ -94,6 +96,7 @@ export function SettingEditorDrawer({ row, pending, onCancel, onSave }: {
   const error = parsed.error ? t(parsed.error.key, { field: parsed.error.field ? t(parsed.error.field) : '' }) : null
   const close = () => { if (!pending) onCancel() }
 
+  const callbackBase = (siteUrl ?? '').trim().replace(/\/+$/, '') || window.location.origin
   return (
     <Drawer open dirty={dirty && !pending} title={label} description={t(meta.description)} onClose={close} footer={<>
       <Button variant="ghost" className="min-h-11 md:min-h-9" disabled={pending} onClick={close}>{t('common:cancel')}</Button>
@@ -107,17 +110,15 @@ export function SettingEditorDrawer({ row, pending, onCancel, onSave }: {
           </div>}
           {(mode === 'epay' || mode === 'stripe' || mode === 'alipay' || mode === 'wechat') && (
             <>
-              {(mode === 'alipay' || mode === 'wechat') && (
-                <div className="flex items-center justify-between gap-2 rounded-lg border border-border/80 bg-muted/35 px-3 py-2.5 text-xs">
-                  <div className="min-w-0">
-                    <span className="font-medium text-foreground">{t('admin:settingPayCallbackUrl')}</span>
-                    <code className="mt-0.5 block truncate font-mono text-[11px] text-muted-foreground">
-                      {`${window.location.origin}/pay/callback/${mode}`}
-                    </code>
-                  </div>
-                  <CopyButton value={`${window.location.origin}/pay/callback/${mode}`} label={t('admin:settingPayCallbackUrl')} />
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-border/80 bg-muted/35 px-3 py-2.5 text-xs">
+                <div className="min-w-0">
+                  <span className="font-medium text-foreground">{t('admin:settingPayCallbackUrl')}</span>
+                  <code className="mt-0.5 block truncate font-mono text-[11px] text-muted-foreground">
+                    {`${callbackBase}/pay/callback/${mode}`}
+                  </code>
                 </div>
-              )}
+                <CopyButton value={`${callbackBase}/pay/callback/${mode}`} label={t('admin:settingPayCallbackUrl')} />
+              </div>
               <ObjectFields fields={fields} draft={draft} onChange={patch} prefix={formId} />
             </>
           )}

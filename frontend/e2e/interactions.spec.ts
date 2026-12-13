@@ -732,6 +732,65 @@ test('支付宝与微信支付直连配置：回调地址提示、模式切换�
   })
 })
 
+test('支付收款独立页签：空库可见全部 4 个收款渠道、支持直配站点地址与清空禁用', async ({ page }) => {
+  const writes: Array<{ key: string; value: unknown }> = []
+  const store: Record<string, unknown> = {}
+  await prepare(page, ['settings.read', 'settings.write'])
+  await page.addInitScript(() => localStorage.setItem('okapi.lang', 'zh-CN'))
+  await page.route('**/admin/settings', async (route) => {
+    if (route.request().method() === 'POST') {
+      const body = JSON.parse(route.request().postData() ?? '{}') as { key: string; value: unknown }
+      writes.push(body)
+      store[body.key] = body.value
+      await route.fulfill({ json: { ok: true, requires_publish: false } })
+      return
+    }
+    const data = Object.entries(store).map(([key, value]) => ({
+      key,
+      value,
+      is_secret: false,
+      configured: value !== null && value !== '',
+      registered: true,
+      updated_at: null,
+    }))
+    await route.fulfill({ json: { data } })
+  })
+
+  await page.goto('/admin/settings?tab=payment')
+  const panel = page.locator('[data-slot="payment-settings"]')
+  await expect(panel).toBeVisible()
+  await expect(panel).toContainText('已启用 0 / 4')
+  await expect(panel).toContainText('尚未配置站点对外地址')
+  await expect(panel.locator('[data-payment-gateway]')).toHaveCount(4)
+
+  // 从空白直接配置站点地址
+  await panel.getByRole('button', { name: '立即配置站点地址' }).click()
+  let dialog = page.getByRole('dialog', { name: '站点地址' })
+  await dialog.getByLabel('站点地址').fill('https://pay.okapi.test')
+  await dialog.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(panel).toContainText('https://pay.okapi.test/pay/callback/alipay')
+
+  // 从空白直接配置支付宝官方直连
+  await panel.locator('[data-payment-gateway="alipay"]').getByRole('button', { name: /配置/ }).click()
+  dialog = page.getByRole('dialog', { name: '支付宝官方直连' })
+  await expect(dialog).toContainText('https://pay.okapi.test/pay/callback/alipay')
+  await dialog.getByLabel('应用 AppID').fill('20219999')
+  await dialog.getByLabel('应用私钥（RSA2 PKCS#8）').fill('MOCK_PRIVATE_KEY')
+  await dialog.getByLabel('支付宝公钥（RSA2）').fill('MOCK_PUBLIC_KEY')
+  await dialog.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(panel).toContainText('已启用 1 / 4')
+  await expect(panel.locator('[data-payment-gateway="alipay"]')).toContainText('AppID 20219999')
+
+  // 清空禁用支付宝渠道
+  await panel.locator('[data-payment-gateway="alipay"]').getByRole('button', { name: '清空禁用' }).click()
+  const confirmDialog = page.getByRole('alertdialog')
+  await confirmDialog.getByRole('button', { name: '清空禁用' }).click()
+  await expect(panel).toContainText('已启用 0 / 4')
+  expect(writes.at(-1)).toEqual({ key: 'payment_alipay', value: null })
+})
+
 test('门户按任务分组，搜索支持分组、空态、清空和回车跳转', async ({ page }) => {
   await prepare(page)
   await page.goto('/portal/ledger')

@@ -105,20 +105,38 @@ pub(crate) static REGISTRY: &[SettingSpec] = &[
             crate::admin::settings::valid_money_decimal_places,
         )
     },
-    plain("aff_percent_bp", "0 = 不返利"),
+    SettingSpec {
+        listed: Some(|| json!(0)),
+        ..plain("aff_percent_bp", "0 = 不返利")
+    },
     shape(policy::CHECKIN_POLICY_SETTING, "关", |v| {
         policy::CheckinPolicy::parse(v).is_some()
     }),
-    plain("payment_epay", "未配置"),
-    plain("payment_stripe", "未配置"),
-    plain("payment_alipay", "未配置"),
-    plain("payment_wechat", "未配置"),
+    SettingSpec {
+        listed: Some(|| Value::Null),
+        ..plain("payment_epay", "未配置")
+    },
+    SettingSpec {
+        listed: Some(|| Value::Null),
+        ..plain("payment_stripe", "未配置")
+    },
+    SettingSpec {
+        listed: Some(|| Value::Null),
+        ..plain("payment_alipay", "未配置")
+    },
+    SettingSpec {
+        listed: Some(|| Value::Null),
+        ..plain("payment_wechat", "未配置")
+    },
     plain("balance_low_threshold_micro", "0 = 不发余额低事件"),
     plain("surge_inflight_threshold", "0 = surge 永不触发"),
     plain(okapi_kernel::margin::SETTING_KEY, "关"),
     // ---- 身份与站点 ----
     plain("site_name", "Okapi"),
-    plain("site_url", "未配置（找回密码与 OAuth 回调拒绝起跳）"),
+    SettingSpec {
+        listed: Some(|| json!("")),
+        ..plain("site_url", "未配置（找回密码、支付与 OAuth 回调拒绝起跳）")
+    },
     plain(crate::registration::SETTING_KEY, "缺省注册策略"),
     shape(crate::notices::SETTING, "无公告", crate::notices::valid),
     plain("oauth_providers", "无第三方登录"),

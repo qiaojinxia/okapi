@@ -12,7 +12,7 @@ export interface SettingRow {
 }
 
 /// 系统设置页的页签，顺序即显示顺序（高级设置固定在最后）；也是 `/admin/settings?tab=` 的合法值。
-export const SETTINGS_TABS = ['registration', 'notice', 'notify', 'smtp', 'privacy', 'compliance', 'timezone', 'display', 'ai', 'egress', 'values'] as const
+export const SETTINGS_TABS = ['registration', 'payment', 'notice', 'notify', 'smtp', 'privacy', 'compliance', 'timezone', 'display', 'ai', 'egress', 'values'] as const
 export type SettingsTab = (typeof SETTINGS_TABS)[number]
 /// 有专用表单的页签：高级设置里对应的键给「前往设置」而不是通用编辑器。
 export type SettingsSection = 'registration' | 'notice' | 'notify' | 'smtp' | 'privacy' | 'compliance' | 'timezone' | 'display' | 'egress'

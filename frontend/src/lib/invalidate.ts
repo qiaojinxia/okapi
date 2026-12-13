@@ -25,6 +25,10 @@ const DERIVED_FROM_SETTING: Record<string, readonly Key[]> = {
   pricing_base_per_1m_micro: [qk.adminModels],
   money_decimal_places: [qk.me, qk.registrationPolicy],
   checkin_policy: [qk.myCheckin],
+  payment_alipay: [qk.me],
+  payment_wechat: [qk.me],
+  payment_epay: [qk.me],
+  payment_stripe: [qk.me],
 }
 
 /** 站点设置：单键、设置总表，以及由这个键派生的视图。 */

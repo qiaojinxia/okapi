@@ -128,6 +128,7 @@ async fn load_cfg<T: serde::de::DeserializeOwned>(
     let raw = state
         .setting_fresh(key)
         .await?
+        .filter(|v| !v.is_null())
         .ok_or_else(|| AppError::new(StatusCode::NOT_IMPLEMENTED, "payment_not_configured"))?;
     serde_json::from_value(raw).map_err(|_| AppError::internal())
 }
