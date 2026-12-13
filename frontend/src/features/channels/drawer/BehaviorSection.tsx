@@ -18,6 +18,7 @@ import { TagInput } from '@/components/ui/tag-input'
 import type { ChannelForm } from './use-channel-form'
 import { ExtraHeadersEditor, InjectFieldsEditor } from './request-editors'
 import { AdvancedRoutesEditor } from './AdvancedRoutesEditor'
+import { ChannelBehaviorDryRun } from './ChannelBehaviorDryRun'
 import { RequestOverridesEditor } from './RequestOverridesEditor'
 import { StatusCodeMappingEditor } from './StatusCodeMappingEditor'
 
@@ -138,6 +139,13 @@ export function BehaviorSection({ f, channel, clientsOpen }: {
         )}
         </div>
       </OptionalSection>
+      <ChannelBehaviorDryRun
+        provider={channel.provider}
+        apiBase={form.api_base}
+        models={f.models}
+        modelMapping={f.modelMapping}
+        settings={settings}
+      />
     </>
   )
 }

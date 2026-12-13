@@ -743,3 +743,79 @@ async fn settings_patch_preserves_siblings_and_deletes_nulls() {
         .unwrap();
     assert!(stored.get("oauth_token_url").is_none());
 }
+
+#[tokio::test]
+async fn simulate_channel_behavior_enforces_auth_and_traces_draft_rules() {
+    let _serial = SERIAL.lock().await;
+    let bed = setup().await;
+    let url = format!("http://{}/admin/channels/simulate-behavior", bed.console);
+
+    // 1. Unauthenticated request must return 401.
+    let unauth = reqwest::Client::new()
+        .post(&url)
+        .json(&json!({"model": "gpt-5"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(unauth.status(), 401);
+
+    // 2. Valid draft with advanced_routes + request_overrides returns full route & diff trace.
+    let ok_resp = reqwest::Client::new()
+        .post(&url)
+        .bearer_auth(&bed.admin_token)
+        .json(&json!({
+            "provider": "openai_compat",
+            "api_base": "https://api.deepseek.com/v1",
+            "ingress": "messages",
+            "model": "deepseek-chat",
+            "stream": false,
+            "settings": {
+                "advanced_routes": [{
+                    "incoming_path": "/v1/messages",
+                    "upstream_path": "/chat/completions",
+                    "converter": "anthropic_to_openai"
+                }],
+                "request_overrides": [{
+                    "name": "rename max_tokens",
+                    "conditions": [{"field": "body:max_tokens", "matcher": "exists"}],
+                    "op": "move",
+                    "from": "max_tokens",
+                    "path": "max_completion_tokens"
+                }]
+            }
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(ok_resp.status(), 200);
+    let body: Value = ok_resp.json().await.unwrap();
+    assert_eq!(body["route"]["mode"], "advanced_route");
+    assert_eq!(
+        body["route"]["upstream_url"],
+        "https://api.deepseek.com/v1/chat/completions"
+    );
+    assert_eq!(body["route"]["converter"]["name"], "anthropic_to_openai");
+    assert_eq!(body["shaping"]["body_changed"], true);
+    assert_eq!(body["shaping"]["rule_traces"][0]["applied"], true);
+    assert!(
+        body["shaping"]["body_after"]
+            .get("max_completion_tokens")
+            .is_some()
+    );
+
+    // 3. Invalid draft writing to protected root must fail with 400.
+    let bad_resp = reqwest::Client::new()
+        .post(&url)
+        .bearer_auth(&bed.admin_token)
+        .json(&json!({
+            "provider": "openai_compat",
+            "model": "gpt-5",
+            "settings": {
+                "request_overrides": [{"op": "delete", "path": "messages"}]
+            }
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bad_resp.status(), 400);
+}

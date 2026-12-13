@@ -77,6 +77,20 @@ pub struct MatchedRoute {
     pub converter: &'static ConverterSpec,
 }
 
+/// 单条声明式路由 Dry-Run 匹配轨迹（供管理端预览每条规则为何命中或跳过）。
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct RouteTrace {
+    pub index: usize,
+    pub incoming_path: String,
+    pub upstream_path: String,
+    pub matched: bool,
+    /// `invalid_path` | `incoming_path` | `model` | `converter` | `shadowed`
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub miss_reason: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub converter: Option<&'static str>,
+}
+
 /// 控制台写入校验：`channels.settings.advanced_routes`。
 pub fn validate_routes_value(provider: &str, value: &Value) -> Result<(), &'static str> {
     if value.is_null() {
@@ -302,6 +316,63 @@ pub fn match_route(
         });
     }
     None
+}
+
+/// 按声明顺序执行 Dry-Run 路由追踪：复用与 [`match_route`] 相同的匹配条件，
+/// 同时返回命中规则与全部路由的逐条诊断结果（含被前置规则遮蔽的 `shadowed` 标记）。
+#[must_use]
+pub fn trace_routes(
+    raw: &Value,
+    ingress: ApiFormat,
+    requested_model: &str,
+    upstream_model: &str,
+) -> (Option<MatchedRoute>, Vec<RouteTrace>) {
+    let Some(routes) = parse_routes_cached(raw) else {
+        return (None, Vec::new());
+    };
+    let mut matched: Option<MatchedRoute> = None;
+    let mut traces = Vec::with_capacity(routes.len());
+    for (index, route) in routes.iter().enumerate() {
+        let mut trace = RouteTrace {
+            index,
+            incoming_path: route.incoming_path.clone(),
+            upstream_path: route.upstream_path.clone(),
+            matched: false,
+            miss_reason: None,
+            converter: None,
+        };
+        if matched.is_some() {
+            trace.miss_reason = Some("shadowed");
+        } else if !safe_upstream_path(&route.upstream_path)
+            || route
+                .stream_upstream_path
+                .as_deref()
+                .is_some_and(|p| !safe_upstream_path(p))
+        {
+            trace.miss_reason = Some("invalid_path");
+        } else if !matches_incoming(
+            &route.incoming_path,
+            ingress,
+            requested_model,
+            upstream_model,
+        ) {
+            trace.miss_reason = Some("incoming_path");
+        } else if !matches_models(&route.models, requested_model, upstream_model) {
+            trace.miss_reason = Some("model");
+        } else if let Some(converter) = resolve_converter(route, ingress) {
+            trace.matched = true;
+            trace.converter = Some(converter.name);
+            matched = Some(MatchedRoute {
+                index,
+                route: route.clone(),
+                converter,
+            });
+        } else {
+            trace.miss_reason = Some("converter");
+        }
+        traces.push(trace);
+    }
+    (matched, traces)
 }
 
 /// 按下标取回已匹配的路由定义（走同一有界缓存，供热路径执行期使用）。
@@ -750,5 +821,45 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn trace_routes_reports_miss_reasons_and_shadowed_rules() {
+        let routes = json!([
+            {
+                "incoming_path": "/v1/messages",
+                "upstream_path": "/messages"
+            },
+            {
+                "incoming_path": "/v1/chat/completions",
+                "upstream_path": "/anthropic/v1/messages",
+                "converter": "openai_to_anthropic",
+                "models": ["claude-*"]
+            },
+            {
+                "incoming_path": "/v1/chat/completions",
+                "upstream_path": "/api/v2/chat",
+                "models": ["deepseek-*"]
+            },
+            {
+                "incoming_path": "*",
+                "upstream_path": "/fallback"
+            }
+        ]);
+
+        let (hit, traces) = trace_routes(
+            &routes,
+            ApiFormat::ChatCompletions,
+            "deepseek-chat",
+            "deepseek-chat",
+        );
+        let hit = hit.expect("route 2 should match");
+        assert_eq!(hit.index, 2);
+        assert_eq!(traces.len(), 4);
+        assert_eq!(traces[0].miss_reason, Some("incoming_path"));
+        assert_eq!(traces[1].miss_reason, Some("model"));
+        assert!(traces[2].matched);
+        assert_eq!(traces[2].converter, Some("openai_passthrough"));
+        assert_eq!(traces[3].miss_reason, Some("shadowed"));
     }
 }

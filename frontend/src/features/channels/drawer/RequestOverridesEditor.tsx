@@ -1,11 +1,15 @@
-import { Plus, Trash2 } from 'lucide-react'
-import { useRef, useState } from 'react'
+import { Plus, Sparkles, Trash2 } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input, Label } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
+import {
+  REQUEST_OVERRIDE_PRESETS,
+  type OverridePresetCategory,
+} from '@/features/channels/presets'
 import {
   OVERRIDE_MATCHERS,
   OVERRIDE_OPS,
@@ -14,6 +18,7 @@ import {
   type OverrideOp,
   type RequestOverrideRule,
 } from '@/features/channels/types'
+import { cn } from '@/lib/utils'
 
 interface ConditionDraft {
   id: number
@@ -167,6 +172,13 @@ const PRESETS: Record<'temp' | 'header' | 'block', RequestOverrideRule> = {
   },
 }
 
+const OVERRIDE_TEMPLATE_CATEGORIES: readonly ('all' | OverridePresetCategory)[] = [
+  'all',
+  'compat',
+  'headers',
+  'guard',
+]
+
 /// 声明式参数 / Header / 合规拦截条件改写规则编辑器（`settings.request_overrides`）。
 export function RequestOverridesEditor({
   value,
@@ -179,10 +191,23 @@ export function RequestOverridesEditor({
   const seq = useRef(0)
   const nextId = () => seq.current++
   const [drafts, setDrafts] = useState<RuleDraft[]>(() => value.map((r) => toDraft(r, nextId)))
+  const [templatesOpen, setTemplatesOpen] = useState(false)
+  const [templateCat, setTemplateCat] = useState<'all' | OverridePresetCategory>('all')
+  const lastCommittedRef = useRef(JSON.stringify(value))
+
+  useEffect(() => {
+    const incoming = JSON.stringify(value)
+    if (incoming !== lastCommittedRef.current) {
+      lastCommittedRef.current = incoming
+      setDrafts(value.map((r) => toDraft(r, nextId)))
+    }
+  }, [value])
 
   const commit = (next: RuleDraft[]) => {
     setDrafts(next)
-    onChange(next.map(toWire))
+    const wired = next.map(toWire)
+    lastCommittedRef.current = JSON.stringify(wired)
+    onChange(wired)
   }
 
   const updateRule = (id: number, patch: Partial<RuleDraft>) =>
@@ -197,6 +222,16 @@ export function RequestOverridesEditor({
     )
     commit([...drafts, item])
   }
+
+  const addRules = (seeds: RequestOverrideRule[]) => {
+    const items = seeds.map((seed) => toDraft(seed, nextId))
+    commit([...drafts, ...items])
+  }
+
+  const visibleTemplates =
+    templateCat === 'all'
+      ? REQUEST_OVERRIDE_PRESETS
+      : REQUEST_OVERRIDE_PRESETS.filter((p) => p.category === templateCat)
 
   const addCondition = (ruleId: number) =>
     commit(
@@ -499,7 +534,70 @@ export function RequestOverridesEditor({
         <Button type="button" size="sm" variant="ghost" className="text-xs text-muted-foreground" onClick={() => addRule(PRESETS.block)}>
           + {t('admin:requestOverridesPresetBlock')}
         </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          className="ml-auto text-xs"
+          aria-expanded={templatesOpen}
+          onClick={() => setTemplatesOpen((v) => !v)}
+        >
+          <Sparkles aria-hidden className="h-3.5 w-3.5 text-primary-ink" />
+          {t('admin:requestOverridesTemplates', { n: REQUEST_OVERRIDE_PRESETS.length })}
+        </Button>
       </div>
+
+      {templatesOpen && (
+        <div
+          data-slot="override-rule-templates"
+          className="flex flex-col gap-2.5 rounded-xl border border-border/75 bg-muted/20 p-2.5"
+        >
+          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={t('admin:overrideTemplateCategories')}>
+            {OVERRIDE_TEMPLATE_CATEGORIES.map((cat) => {
+              const active = templateCat === cat
+              return (
+                <button
+                  key={cat}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setTemplateCat(cat)}
+                  className={cn(
+                    'cursor-pointer rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors',
+                    active
+                      ? 'border-primary-soft-border bg-primary-soft text-primary-ink'
+                      : 'border-border/80 bg-card text-muted-foreground hover:border-muted-foreground/40 hover:text-foreground',
+                  )}
+                >
+                  {t(`admin:overridePresetCat_${cat}`)}
+                </button>
+              )
+            })}
+          </div>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            {visibleTemplates.map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                data-override-preset={preset.id}
+                onClick={() => addRules(preset.rules)}
+                className="flex min-w-0 cursor-pointer flex-col gap-1 rounded-lg border border-border/75 bg-card p-2.5 text-left transition-colors hover:border-primary/45 hover:bg-primary-subtle/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="truncate text-xs font-medium text-foreground">
+                    {t(preset.labelKey)}
+                  </span>
+                  <Badge variant="muted" className="min-h-4 shrink-0 px-1.5 py-0 font-mono text-[10px] tabular-nums">
+                    +{preset.rules.length}
+                  </Badge>
+                </div>
+                <span className="text-[11px] leading-4 text-muted-foreground">
+                  {t(preset.descKey)}
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   )
 }

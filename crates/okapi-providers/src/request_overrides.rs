@@ -162,10 +162,44 @@ pub struct OverrideOutcome {
 }
 
 /// `return_error` 命中后的短路拒绝。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct OverrideRejection {
     pub status: u16,
     pub reason: String,
+}
+
+/// 单条条件求值轨迹（供管理端 Dry-Run 展示）。
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct ConditionTrace {
+    pub field: String,
+    pub matcher: OverrideMatcherDto,
+    pub matched: bool,
+}
+
+/// 单条规则 Dry-Run 轨迹。
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct RuleTrace {
+    pub index: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub op: OverrideOpDto,
+    pub enabled: bool,
+    pub matched: bool,
+    pub applied: bool,
+    /// `disabled` | `condition_unmatched` | `no_effect` | `short_circuited`
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub skip_reason: Option<&'static str>,
+    pub conditions: Vec<ConditionTrace>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rejected: Option<OverrideRejection>,
+}
+
+/// `dry_run_rules` 返回值：含实际改写结果、可选短路拒绝与每条规则明细轨迹。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DryRunOutcome {
+    pub outcome: OverrideOutcome,
+    pub rejected: Option<OverrideRejection>,
+    pub traces: Vec<RuleTrace>,
 }
 
 impl OverrideRejection {
@@ -488,6 +522,98 @@ pub fn apply_rules(
         }
     }
     Ok(outcome)
+}
+
+/// 按序执行规则集（Dry-Run 模式）：复用与 [`apply_rules`] 同一套求值与改写实现，
+/// 同时返回每条规则及每个条件的命中/跳过原因，便于控制台在保存前预览生效轨迹。
+pub fn dry_run_rules(
+    rules: &[RequestOverrideRuleDto],
+    ctx: &OverrideContext<'_>,
+    body: &mut Value,
+) -> DryRunOutcome {
+    let mut result = DryRunOutcome {
+        outcome: OverrideOutcome::default(),
+        rejected: None,
+        traces: Vec::with_capacity(rules.len()),
+    };
+    for (index, rule) in rules.iter().enumerate() {
+        let trace = eval_rule_dry_run(index, rule, ctx, body, &mut result);
+        result.traces.push(trace);
+    }
+    result
+}
+
+fn eval_rule_dry_run(
+    index: usize,
+    rule: &RequestOverrideRuleDto,
+    ctx: &OverrideContext<'_>,
+    body: &mut Value,
+    result: &mut DryRunOutcome,
+) -> RuleTrace {
+    let mut trace = RuleTrace {
+        index,
+        name: rule.name.clone(),
+        op: rule.op,
+        enabled: rule.enabled,
+        matched: false,
+        applied: false,
+        skip_reason: None,
+        conditions: Vec::new(),
+        rejected: None,
+    };
+    if result.rejected.is_some() {
+        trace.skip_reason = Some("short_circuited");
+        return trace;
+    }
+    if !rule.enabled {
+        trace.skip_reason = Some("disabled");
+        return trace;
+    }
+    trace.conditions = rule
+        .conditions
+        .iter()
+        .map(|c| ConditionTrace {
+            field: c.field.clone(),
+            matcher: c.matcher,
+            matched: eval_condition(c, ctx, body),
+        })
+        .collect();
+    if !trace.conditions.iter().all(|c| c.matched) {
+        trace.skip_reason = Some("condition_unmatched");
+        return trace;
+    }
+    trace.matched = true;
+    match rule.op {
+        OverrideOpDto::Set
+        | OverrideOpDto::Delete
+        | OverrideOpDto::Move
+        | OverrideOpDto::Copy
+        | OverrideOpDto::Replace
+        | OverrideOpDto::RegexReplace => {
+            if apply_body_op(rule, body) {
+                result.outcome.body_changed = true;
+                trace.applied = true;
+            } else {
+                trace.skip_reason = Some("no_effect");
+            }
+        }
+        OverrideOpDto::SetHeader | OverrideOpDto::DeleteHeader => {
+            let before = result.outcome.headers.clone();
+            apply_header_op(rule, &mut result.outcome.headers);
+            if result.outcome.headers == before {
+                trace.skip_reason = Some("no_effect");
+            } else {
+                trace.applied = true;
+            }
+        }
+        OverrideOpDto::ReturnError => {
+            let rej = build_rejection(rule);
+            trace.applied = true;
+            trace.rejected = Some(rej.clone());
+            result.rejected = Some(rej);
+        }
+    }
+    trace
 }
 
 fn apply_body_op(rule: &RequestOverrideRuleDto, body: &mut Value) -> bool {
@@ -924,5 +1050,78 @@ mod tests {
         assert_eq!(body["temperature"], json!(1), "later rules must not run");
         let encoded = err.encode_build_reason();
         assert_eq!(OverrideRejection::decode_build_reason(&encoded), Some(err));
+    }
+
+    #[test]
+    fn dry_run_traces_disabled_unmatched_applied_no_effect_and_short_circuit() {
+        let rules = validate_rules_value(&json!([
+            {
+                "name": "disabled rule",
+                "enabled": false,
+                "op": "set",
+                "path": "temperature",
+                "value": 0.2
+            },
+            {
+                "name": "model mismatch",
+                "conditions": [{"field": "model", "matcher": "prefix", "value": "claude"}],
+                "op": "set",
+                "path": "temperature",
+                "value": 0.3
+            },
+            {
+                "name": "delete missing field",
+                "op": "delete",
+                "path": "non_existent"
+            },
+            {
+                "name": "cap temp",
+                "conditions": [
+                    {"field": "model", "matcher": "prefix", "value": "gpt-5"},
+                    {"field": "body:temperature", "matcher": "gt", "value": 0.7}
+                ],
+                "op": "set",
+                "path": "temperature",
+                "value": 0.7
+            },
+            {
+                "name": "block ua",
+                "conditions": [{"field": "user_agent", "matcher": "contains", "value": "MyAgent"}],
+                "op": "return_error",
+                "status": 403,
+                "value": "blocked_ua"
+            },
+            {
+                "name": "never runs",
+                "op": "set_header",
+                "path": "X-After",
+                "value": "1"
+            }
+        ]))
+        .expect("valid rules");
+
+        let mut body = json!({"model": "gpt-5", "temperature": 1.1});
+        let dry = dry_run_rules(&rules, &ctx(), &mut body);
+        assert!(dry.outcome.body_changed);
+        assert_eq!(body["temperature"], json!(0.7));
+        assert_eq!(
+            dry.rejected,
+            Some(OverrideRejection {
+                status: 403,
+                reason: "blocked_ua".to_owned(),
+            })
+        );
+        assert_eq!(dry.traces.len(), 6);
+        assert_eq!(dry.traces[0].skip_reason, Some("disabled"));
+        assert_eq!(dry.traces[1].skip_reason, Some("condition_unmatched"));
+        assert!(!dry.traces[1].conditions[0].matched);
+        assert_eq!(dry.traces[2].skip_reason, Some("no_effect"));
+        assert!(dry.traces[2].matched && !dry.traces[2].applied);
+        assert!(dry.traces[3].matched && dry.traces[3].applied);
+        assert_eq!(dry.traces[3].conditions.len(), 2);
+        assert!(dry.traces[3].conditions.iter().all(|c| c.matched));
+        assert!(dry.traces[4].matched && dry.traces[4].applied);
+        assert!(dry.traces[4].rejected.is_some());
+        assert_eq!(dry.traces[5].skip_reason, Some("short_circuited"));
     }
 }

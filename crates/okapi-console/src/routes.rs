@@ -66,6 +66,10 @@ fn channel_routes() -> ConsoleRouter {
             post(admin::simulate_pool_policy),
         )
         .route("/admin/channels/batch", post(manage::batch_channels))
+        .route(
+            "/admin/channels/simulate-behavior",
+            post(admin::simulate_channel_behavior),
+        )
         // 新建渠道时的上游模型发现：渠道还没落库，用表单里的地址 / 凭证
         .route(
             "/admin/channels/fetch-models",

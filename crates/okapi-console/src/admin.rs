@@ -19,6 +19,7 @@ mod balance;
 mod channel_keys;
 mod channel_probe;
 mod channel_settings;
+mod channel_simulate;
 mod channels;
 mod groups;
 mod keys;
@@ -48,6 +49,7 @@ pub use self::channel_probe::{
 };
 use self::channel_settings::ensure_request_extensions;
 pub(super) use self::channel_settings::{ensure_provider_api_base, validate_channel_settings};
+pub use self::channel_simulate::{SimulateChannelBehaviorReq, simulate_channel_behavior};
 pub use self::channels::{
     ChannelUsageQuery, CreateChannelReq, PatchChannelReq, PoolMemberReq, RotateCredentialReq,
     SetPinnedReq, SetPoolsReq, SetStatusReq, channel_providers, channel_usage, create_channel,

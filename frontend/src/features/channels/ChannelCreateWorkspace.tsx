@@ -325,6 +325,9 @@ export function ChannelCreateWorkspace({
 
       <div className="flex flex-col gap-2 border-b border-border/65 pb-3">
         <GuidedSummaryRow label={t('admin:provider')} value={providerDisplay} />
+        {form.api_base.trim() !== '' && (
+          <GuidedSummaryRow label={t('admin:apiBase')} value={form.api_base.trim()} mono />
+        )}
         <GuidedSummaryRow label={t('admin:channelStatusEgress')} value={egressSummary} />
         {canManagePools && (
           <GuidedSummaryRow
@@ -341,6 +344,25 @@ export function ChannelCreateWorkspace({
               : t('admin:channelPreviewModelsEmpty')
           }
         />
+        {(settings.advanced_routes?.length ?? 0) > 0 && (
+          <GuidedSummaryRow
+            label={t('admin:advancedRoutes')}
+            value={t('admin:channelPreviewRuleCount', { n: settings.advanced_routes!.length })}
+          />
+        )}
+        {(settings.request_overrides?.length ?? 0) > 0 && (
+          <GuidedSummaryRow
+            label={t('admin:requestOverrides')}
+            value={t('admin:channelPreviewRuleCount', { n: settings.request_overrides!.length })}
+          />
+        )}
+        {Object.keys(settings.extra_headers ?? {}).length > 0 && (
+          <GuidedSummaryRow
+            label={t('admin:extraHeaders')}
+            value={Object.keys(settings.extra_headers!).join(', ')}
+            mono
+          />
+        )}
         {(settings.allowed_clients?.length ?? 0) > 0 && (
           <GuidedSummaryRow
             label={t('admin:allowedClients')}

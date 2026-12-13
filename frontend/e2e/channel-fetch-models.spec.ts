@@ -252,6 +252,16 @@ test('批量配置（增删模型 / 调度参数 / 调度池 / 解冷）、作�
     last_test: null,
     last_balance: null,
   }
+  await page.route('**/admin/channels/providers', (route) =>
+    route.fulfill({
+      json: {
+        data: [
+          ...providerMetadata.data,
+          { id: 'openai_compat', default_base: 'https://api.openai.com/v1', auth_mode: 'static_key', account: { quota: false, refresh: false, subscription: null } },
+        ],
+      },
+    }),
+  )
   await page.route('**/admin/channels?*', (route) =>
     route.fulfill({ json: { data: [sampleChannel], total: 1, enabled: 1 } }),
   )
@@ -355,4 +365,149 @@ test('批量配置（增删模型 / 调度参数 / 调度池 / 解冷）、作�
   await expect(createPanel.locator('#d-provider')).toHaveValue('anthropic')
   await expect(createPanel.locator('#d-name')).toHaveValue('')
   await expect(createPanel.locator('[data-slot="guided-summary"]')).toContainText('1 个模型')
+})
+
+test('高频厂商预设、声明式模板库与行为 Dry-Run 试跑预览端到端闭环', async ({ page }) => {
+  const calls = await prepare(page)
+  const sampleChannel = {
+    id: 55,
+    name: 'compat-gw',
+    provider: 'openai_compat',
+    api_base: 'https://api.deepseek.com/v1',
+    status: 1,
+    priority: 10,
+    models: ['deepseek-chat', 'gpt-5'],
+    keys: [{ id: 12, status: 1, failed_count: 0, cooldown_until: null, last_error: null, weight: 10, max_concurrency: null, credential_kind: 0 }],
+    settings: { thinking_to_content: false, bill_by_response_model: false, strip_request_fields: [] },
+    pools: ['default'],
+    pool_members: [{ pool_code: 'default', priority_override: null, weight_override: null }],
+    cost_milli: 1000,
+    egress: { mode: 'inherit' },
+    last_test: null,
+    last_balance: null,
+  }
+  await page.route('**/admin/channels/providers', (route) =>
+    route.fulfill({
+      json: {
+        data: [
+          ...providerMetadata.data,
+          { id: 'openai_compat', default_base: 'https://api.openai.com/v1', auth_mode: 'static_key', account: { quota: false, refresh: false, subscription: null } },
+        ],
+      },
+    }),
+  )
+  await page.route('**/admin/channels?*', (route) =>
+    route.fulfill({ json: { data: [sampleChannel], total: 1, enabled: 1 } }),
+  )
+  await page.route('**/admin/channels/simulate-behavior', async (route) => {
+    const body = route.request().postDataJSON() as Json
+    calls.push({ path: '/admin/channels/simulate-behavior', method: 'POST', body })
+    await route.fulfill({
+      json: {
+        provider: 'openai_compat',
+        ingress: 'anthropic',
+        ingress_endpoint: '/v1/messages',
+        requested_model: 'deepseek-chat',
+        upstream_model: 'deepseek-chat',
+        model_mapped: false,
+        stream: false,
+        route: {
+          mode: 'advanced_route',
+          matched_route_index: 0,
+          upstream_endpoint: '/chat/completions',
+          upstream_url: 'https://api.deepseek.com/v1/chat/completions',
+          pass_through_body: false,
+          converter: {
+            name: 'anthropic_to_openai',
+            from: 'messages',
+            to: 'chat_completions',
+            quality: 'good',
+            is_native: false,
+          },
+          error: null,
+          traces: [
+            {
+              index: 0,
+              incoming_path: '/v1/messages',
+              upstream_path: '/chat/completions',
+              matched: true,
+              converter: 'anthropic_to_openai',
+            },
+          ],
+        },
+        shaping: {
+          stripped_fields: [],
+          injected_fields: [],
+          body_changed: true,
+          rejected: null,
+          rule_traces: [
+            {
+              index: 0,
+              name: 'Rename max_tokens to max_completion_tokens',
+              op: 'move',
+              enabled: true,
+              matched: true,
+              applied: true,
+              conditions: [{ field: 'body:max_tokens', matcher: 'exists', matched: true }],
+            },
+          ],
+          body_before: { model: 'deepseek-chat', max_tokens: 1024 },
+          body_after: { model: 'deepseek-chat', max_completion_tokens: 1024 },
+          body_diff: [
+            { path: 'max_completion_tokens', kind: 'added', before: null, after: 1024 },
+            { path: 'max_tokens', kind: 'removed', before: 1024, after: null },
+          ],
+          headers_before: [{ name: 'authorization', value: 'Bearer API_KEY' }],
+          headers_after: [{ name: 'authorization', value: 'Bearer API_KEY' }],
+          header_changes: [],
+        },
+      },
+    })
+  })
+
+  await page.goto('/admin/channels')
+
+  // 1. 新建渠道 -> 展开厂商预设 -> 点选「Claude 入口 → OpenAI 兼容上游」桥接预设，校验自动预填与摘要回显
+  await page.getByRole('tab', { name: '新建渠道', exact: true }).click()
+  const panel = channelCreatePanel(page)
+  await panel.getByRole('button', { name: '展开厂商预设', exact: true }).click()
+  await panel.locator('[data-vendor-preset="claude_to_openai_bridge"]').click()
+  await expect(panel.locator('#d-provider')).toHaveValue('openai_compat')
+  await expect(panel.locator('#d-base')).toHaveValue('https://api.deepseek.com/v1')
+  await expect(panel.locator('[data-slot="vendor-preset-active"]')).toContainText('Claude 入口 → OpenAI 兼容上游')
+  await expect(panel.locator('[data-slot="guided-summary"]')).toContainText('1 条规则')
+  await panel.getByRole('button', { name: '清除预设', exact: true }).click()
+  await expect(panel.locator('[data-slot="vendor-preset-active"]')).toHaveCount(0)
+
+  // 2. 切回列表 -> 编辑已有渠道 -> 请求与计费行为 -> 模板库插入规则 + 路由 -> 执行 Dry-Run 预览
+  await page.getByRole('tab', { name: /渠道列表/ }).click()
+  await page.getByRole('row').filter({ hasText: 'compat-gw' }).getByRole('button', { name: '编辑', exact: true }).click()
+  const editDrawer = page.getByRole('dialog')
+  await editDrawer.getByRole('tab', { name: '请求与计费行为', exact: true }).click()
+
+  await editDrawer.getByRole('button', { name: /规则模板/ }).click()
+  await editDrawer.locator('[data-override-preset="move_max_tokens"]').click()
+  await expect(editDrawer.locator('[data-slot="override-rule-card"]')).toHaveCount(1)
+
+  await editDrawer.getByRole('button', { name: /路由模板/ }).click()
+  await editDrawer.locator('[data-route-preset="anthropic_to_openai"]').click()
+  await expect(editDrawer.locator('[data-slot="advanced-route-row"]')).toHaveCount(1)
+
+  await editDrawer.locator('#channel-behavior-dry-run > summary').click()
+  await editDrawer.locator('#dry-run-ingress').selectOption('messages')
+  await editDrawer.getByRole('button', { name: '试跑当前草稿', exact: true }).click()
+
+  await expect(editDrawer.locator('[data-slot="dry-run-upstream-url"]')).toContainText('https://api.deepseek.com/v1/chat/completions')
+  await expect(editDrawer.locator('[data-slot="behavior-dry-run-result"]')).toContainText('anthropic_to_openai')
+  await expect(editDrawer.locator('[data-slot="dry-run-rule-trace"]')).toHaveCount(1)
+  await expect(editDrawer.locator('[data-slot="dry-run-body-diff"]')).toContainText('max_completion_tokens')
+  await expect.poll(() => calls.find((c) => c.path === '/admin/channels/simulate-behavior')?.body).toMatchObject({
+    provider: 'openai_compat',
+    ingress: 'messages',
+    model: 'deepseek-chat',
+    settings: {
+      advanced_routes: [{ incoming_path: '/v1/messages', upstream_path: '/chat/completions', converter: 'anthropic_to_openai' }],
+      request_overrides: [{ op: 'move', from: 'max_tokens', path: 'max_completion_tokens' }],
+    },
+  })
 })

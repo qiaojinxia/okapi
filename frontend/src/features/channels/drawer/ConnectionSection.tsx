@@ -1,5 +1,8 @@
+import { Sparkles, X } from 'lucide-react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { ChannelRow } from '@/features/channels/types'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { FieldGroup } from '@/components/ui/drawer'
 import { Input, Label } from '@/components/ui/input'
@@ -9,6 +12,11 @@ import { OAuthLoginCard } from '@/features/channels/OAuthLoginCard'
 import { ClientProfileEditor } from '@/features/channels/ClientProfileEditor'
 import { ChannelEgress, NewChannelEgress } from '@/features/channels/ChannelEgress'
 import { ProviderMark } from '@/features/channels/ProviderChip'
+import {
+  CHANNEL_VENDOR_PRESETS,
+  type ChannelVendorPreset,
+  type VendorPresetCategory,
+} from '@/features/channels/presets'
 import {
   PROVIDERS,
   apiBasePlaceholder,
@@ -26,6 +34,14 @@ export const PROVIDER_LABELS: Record<string, string> = {
   anthropic_max: 'admin:providerClaudeSubscription',
   codex: 'admin:providerCodexSubscription',
 }
+
+const VENDOR_CATEGORIES: readonly ('all' | VendorPresetCategory)[] = [
+  'all',
+  'cn',
+  'global',
+  'self_hosted',
+  'bridge',
+]
 
 /// 「接入信息」：名称、协议、地址、凭证 / 订阅登录、出口。
 export function ConnectionSection({
@@ -46,17 +62,112 @@ export function ConnectionSection({
 }) {
   const { t } = useTranslation()
   const isEdit = channel !== undefined
-  const { form, setForm, account, authorization, accountReady, models, credential, setCredential, oauthInput, setOauthInput, rotationKeyId, setRotationKeyId, settings, setSettings, controlValid, concurrencyValid, newEgress, setNewEgress, oauth, importToken, defaultBase, endpointRequired } = f
+  const { form, setForm, account, authorization, accountReady, models, setModels, credential, setCredential, oauthInput, setOauthInput, rotationKeyId, setRotationKeyId, settings, setSettings, controlValid, concurrencyValid, newEgress, setNewEgress, oauth, importToken, defaultBase, endpointRequired } = f
   const providerIds = account.data?.data.length ? account.data.data.map((item) => item.id) : [...PROVIDERS]
+  const selectProviderIds = providerIds.includes(form.provider)
+    ? providerIds
+    : [...providerIds, form.provider]
   const formSpec = providerFormSpec(form.provider)
   const extraSetting = formSpec.extraSetting
   const providerLabel = (p: string) => (PROVIDER_LABELS[p] ? t(PROVIDER_LABELS[p]!) : p)
+  const [vendorCategory, setVendorCategory] = useState<'all' | VendorPresetCategory>('all')
+  const [appliedPreset, setAppliedPreset] = useState<ChannelVendorPreset | null>(null)
+  const [vendorCatalogOpen, setVendorCatalogOpen] = useState(false)
+
+  const clearPresetPatch = (prev: ChannelVendorPreset | null) => {
+    const patch = prev?.settingsPatch
+    if (!patch) return
+    setSettings((s) => {
+      const next = { ...s }
+      if (patch.extra_headers !== undefined) delete next.extra_headers
+      if (patch.advanced_routes !== undefined) delete next.advanced_routes
+      if (patch.request_overrides !== undefined) delete next.request_overrides
+      if (patch.inject_request_fields !== undefined) delete next.inject_request_fields
+      if (patch.responses_native !== undefined) delete next.responses_native
+      return next
+    })
+  }
+
   const selectProvider = (v: string) => {
+    clearPresetPatch(appliedPreset)
+    setAppliedPreset(null)
     setForm((prev) => ({ ...prev, provider: v }))
     setCredential('')
     setOauthInput('login')
     setSettings(({ extensions: _drop, ...s }) => s)
   }
+
+  const applyVendorPreset = (preset: ChannelVendorPreset) => {
+    const prevPreset = appliedPreset
+    const shouldReplaceName =
+      form.name.trim() === '' || (prevPreset !== null && form.name === prevPreset.defaultName)
+    const shouldReplaceModels =
+      models.length === 0 ||
+      (prevPreset !== null &&
+        models.length === prevPreset.models.length &&
+        models.every((m, idx) => m === prevPreset.models[idx]))
+
+    if (form.provider !== preset.provider) {
+      setCredential('')
+      setOauthInput('login')
+    }
+    setForm((prev) => ({
+      ...prev,
+      provider: preset.provider,
+      api_base: preset.api_base,
+      ...(shouldReplaceName ? { name: preset.defaultName } : {}),
+    }))
+    if (shouldReplaceModels) {
+      setModels([...preset.models])
+    }
+    setSettings((s) => {
+      const next = { ...s }
+      const prevPatch = prevPreset?.settingsPatch
+      if (prevPatch) {
+        if (prevPatch.extra_headers !== undefined) delete next.extra_headers
+        if (prevPatch.advanced_routes !== undefined) delete next.advanced_routes
+        if (prevPatch.request_overrides !== undefined) delete next.request_overrides
+        if (prevPatch.inject_request_fields !== undefined) delete next.inject_request_fields
+        if (prevPatch.responses_native !== undefined) delete next.responses_native
+      }
+      delete next.extensions
+      const patch = preset.settingsPatch
+      if (patch) {
+        if (patch.extra_headers !== undefined) next.extra_headers = structuredClone(patch.extra_headers)
+        if (patch.advanced_routes !== undefined) next.advanced_routes = structuredClone(patch.advanced_routes)
+        if (patch.request_overrides !== undefined) next.request_overrides = structuredClone(patch.request_overrides)
+        if (patch.inject_request_fields !== undefined) {
+          next.inject_request_fields = structuredClone(patch.inject_request_fields)
+        }
+        if (patch.responses_native !== undefined) next.responses_native = patch.responses_native
+      }
+      return next
+    })
+    setAppliedPreset(preset)
+  }
+
+  const clearVendorPreset = () => {
+    if (!appliedPreset) return
+    const prev = appliedPreset
+    clearPresetPatch(prev)
+    setForm((cur) => ({
+      ...cur,
+      api_base: cur.api_base === prev.api_base ? '' : cur.api_base,
+      name: cur.name === prev.defaultName ? '' : cur.name,
+    }))
+    if (
+      models.length === prev.models.length &&
+      models.every((m, idx) => m === prev.models[idx])
+    ) {
+      setModels([])
+    }
+    setAppliedPreset(null)
+  }
+
+  const filteredVendors =
+    vendorCategory === 'all'
+      ? CHANNEL_VENDOR_PRESETS
+      : CHANNEL_VENDOR_PRESETS.filter((p) => p.category === vendorCategory)
   const baseField = <div className="flex flex-col gap-1.5">
     <Label htmlFor="d-base">{t('admin:apiBase')}</Label>
     <Input id="d-base" value={form.api_base} placeholder={defaultBase ?? apiBasePlaceholder(form.provider, account.descriptor)} required={endpointRequired}
@@ -79,7 +190,7 @@ export function ConnectionSection({
               className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5"
             >
               {providerIds.map((p) => {
-                const active = form.provider === p
+                const active = form.provider === p && appliedPreset === null
                 return (
                   <button
                     key={p}
@@ -100,6 +211,148 @@ export function ConnectionSection({
                   </button>
                 )
               })}
+            </div>
+
+            <div
+              data-slot="channel-vendor-presets"
+              className="mt-1 flex flex-col gap-2.5 rounded-xl border border-border/75 bg-muted/20 p-3"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <Sparkles aria-hidden className="h-3.5 w-3.5 text-primary-ink" />
+                  <span className="text-xs font-medium text-foreground">
+                    {t('admin:vendorPresetsTitle')}
+                  </span>
+                  <Badge variant="muted" className="min-h-5 px-1.5 py-0 text-[10.5px] tabular-nums">
+                    {CHANNEL_VENDOR_PRESETS.length}
+                  </Badge>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  {appliedPreset && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      className="h-7 px-2 text-xs text-muted-foreground"
+                      onClick={clearVendorPreset}
+                    >
+                      <X aria-hidden className="h-3 w-3" />
+                      {t('admin:vendorPresetClear')}
+                    </Button>
+                  )}
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-7 px-2.5 text-xs"
+                    aria-expanded={vendorCatalogOpen}
+                    onClick={() => setVendorCatalogOpen((v) => !v)}
+                  >
+                    {vendorCatalogOpen ? t('admin:vendorPresetsHide') : t('admin:vendorPresetsBrowse')}
+                  </Button>
+                </div>
+              </div>
+
+              <p className="text-xs leading-5 text-muted-foreground">
+                {t('admin:vendorPresetsHint')}
+              </p>
+
+              {appliedPreset && (
+                <div
+                  role="status"
+                  data-slot="vendor-preset-active"
+                  className="flex flex-wrap items-center gap-2 rounded-lg border border-primary-soft-border bg-primary-subtle px-2.5 py-1.5 text-xs text-foreground"
+                >
+                  <span className="font-medium">{t(appliedPreset.labelKey)}</span>
+                  <code className="truncate font-mono text-[11px] text-muted-foreground">
+                    {appliedPreset.api_base}
+                  </code>
+                  {appliedPreset.settingsPatch?.advanced_routes?.length ? (
+                    <Badge variant="info" className="min-h-5 px-1.5 py-0 text-[10.5px]">
+                      {t('admin:vendorPresetBadgeRoute')}
+                    </Badge>
+                  ) : null}
+                  {appliedPreset.settingsPatch?.extra_headers ? (
+                    <Badge variant="muted" className="min-h-5 px-1.5 py-0 text-[10.5px]">
+                      {t('admin:vendorPresetBadgeHeaders')}
+                    </Badge>
+                  ) : null}
+                </div>
+              )}
+
+              {vendorCatalogOpen && (
+                <div className="flex flex-col gap-2.5 pt-0.5">
+                  <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={t('admin:vendorPresetCategories')}>
+                    {VENDOR_CATEGORIES.map((cat) => {
+                      const selected = vendorCategory === cat
+                      return (
+                        <button
+                          key={cat}
+                          type="button"
+                          aria-pressed={selected}
+                          onClick={() => setVendorCategory(cat)}
+                          className={cn(
+                            'cursor-pointer rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors',
+                            selected
+                              ? 'border-primary-soft-border bg-primary-soft text-primary-ink'
+                              : 'border-border/80 bg-card text-muted-foreground hover:border-muted-foreground/40 hover:text-foreground',
+                          )}
+                        >
+                          {t(`admin:vendorPresetCat_${cat}`)}
+                        </button>
+                      )
+                    })}
+                  </div>
+                  <div
+                    role="group"
+                    aria-label={t('admin:vendorPresetsTitle')}
+                    className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3"
+                  >
+                    {filteredVendors.map((preset) => {
+                      const active = appliedPreset?.id === preset.id
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          aria-pressed={active}
+                          data-vendor-preset={preset.id}
+                          onClick={() => applyVendorPreset(preset)}
+                          className={cn(
+                            'flex min-w-0 cursor-pointer flex-col gap-1 rounded-xl border p-2.5 text-left transition-[background-color,border-color,box-shadow] duration-150 outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70',
+                            active
+                              ? 'border-primary/50 bg-primary-subtle shadow-xs ring-1 ring-inset ring-primary-soft-border'
+                              : 'border-border/80 bg-card hover:border-muted-foreground/35 hover:bg-muted/30',
+                          )}
+                        >
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span className="truncate text-xs font-semibold text-foreground">
+                              {t(preset.labelKey)}
+                            </span>
+                            <div className="flex shrink-0 items-center gap-1">
+                              {preset.settingsPatch?.advanced_routes?.length ? (
+                                <Badge variant="info" className="min-h-4 px-1.5 py-0 text-[10px]">
+                                  {t('admin:vendorPresetBadgeRoute')}
+                                </Badge>
+                              ) : null}
+                              {preset.settingsPatch?.extra_headers ? (
+                                <Badge variant="muted" className="min-h-4 px-1.5 py-0 text-[10px]">
+                                  {t('admin:vendorPresetBadgeHeaders')}
+                                </Badge>
+                              ) : null}
+                            </div>
+                          </div>
+                          <span className="line-clamp-1 text-[11px] text-muted-foreground">
+                            {t(preset.descKey)}
+                          </span>
+                          <code className="truncate font-mono text-[10.5px] text-muted-foreground/85">
+                            {preset.api_base}
+                          </code>
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -122,7 +375,7 @@ export function ConnectionSection({
                 id="d-provider"
                 value={form.provider}
                 onChange={selectProvider}
-                options={providerIds.map((p) => ({ value: p, label: providerLabel(p) }))}
+                options={selectProviderIds.map((p) => ({ value: p, label: providerLabel(p) }))}
               />
             )}
           </div>
@@ -130,7 +383,11 @@ export function ConnectionSection({
         </div>
       </FieldGroup>
       {(!endpointRequired || extraSetting !== undefined) && (
-        <OptionalSection key={form.provider} id="channel-connection-options" title={t('admin:channelConnectionOptions')}
+        <OptionalSection
+          key={`${form.provider}:${appliedPreset?.id ?? ''}`}
+          id="channel-connection-options"
+          title={t('admin:channelConnectionOptions')}
+          defaultOpen={appliedPreset !== null}
           summary={t(!endpointRequired && form.api_base.trim() !== '' && form.api_base.replace(/\/$/, '') !== defaultBase?.replace(/\/$/, '')
             || (extraSetting !== undefined && Boolean(settings[extraSetting.key]))
             ? 'admin:channelOptionsCustomized' : endpointRequired ? 'admin:channelOptionsDefault' : 'admin:channelConnectionDefault')}

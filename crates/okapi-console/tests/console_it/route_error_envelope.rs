@@ -233,6 +233,7 @@ fn console_probe_body(path: &str) -> Value {
         "/admin/channels/{id}/egress" | "/admin/egress/default" => json!({"mode": "direct"}),
         "/admin/channels/{id}/try"
         | "/admin/channels/{id}/verify"
+        | "/admin/channels/simulate-behavior"
         | "/admin/pools/{code}/simulate"
         | "/admin/pricing/simulate" => json!({"model": "audit-model"}),
         "/admin/model-aliases" => json!({"pattern": "audit-*", "target_model": "audit-model"}),

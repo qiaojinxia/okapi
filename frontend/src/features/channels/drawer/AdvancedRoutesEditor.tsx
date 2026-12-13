@@ -1,13 +1,15 @@
-import { Plus, Route, Trash2 } from 'lucide-react'
-import { useMemo, useRef, useState } from 'react'
+import { Plus, Route, Sparkles, Trash2 } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { AdvancedRoute } from '@/lib/contracts.gen'
 import { ADVANCED_ROUTE_CONVERTERS } from '@/lib/contracts.gen'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input, Label } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { TagInput } from '@/components/ui/tag-input'
+import { ADVANCED_ROUTE_PRESETS } from '@/features/channels/presets'
 
 const INCOMING_PATH_OPTIONS = [
   { value: '/v1/chat/completions', label: '/v1/chat/completions (OpenAI Chat)' },
@@ -156,6 +158,16 @@ export function AdvancedRoutesEditor({
   const [rows, setRows] = useState<RouteRow[]>(() =>
     value.map((route) => toRow(seq.current++, route)),
   )
+  const [templatesOpen, setTemplatesOpen] = useState(false)
+  const lastCommittedRef = useRef(JSON.stringify(value))
+
+  useEffect(() => {
+    const incoming = JSON.stringify(value)
+    if (incoming !== lastCommittedRef.current) {
+      lastCommittedRef.current = incoming
+      setRows(value.map((route) => toRow(seq.current++, route)))
+    }
+  }, [value])
 
   const authModeOptions = useMemo(
     () => [
@@ -169,6 +181,7 @@ export function AdvancedRoutesEditor({
   const commit = (next: RouteRow[]) => {
     setRows(next)
     const serialized = next.map(toDto).filter((item): item is AdvancedRoute => item !== null)
+    lastCommittedRef.current = JSON.stringify(serialized)
     onChange(serialized)
   }
 
@@ -399,7 +412,50 @@ export function AdvancedRoutesEditor({
         >
           + Gemini {`{model}`}
         </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          className="ml-auto text-xs"
+          aria-expanded={templatesOpen}
+          onClick={() => setTemplatesOpen((v) => !v)}
+        >
+          <Sparkles aria-hidden className="h-3.5 w-3.5 text-primary-ink" />
+          {t('admin:advancedRoutesTemplates', { n: ADVANCED_ROUTE_PRESETS.length })}
+        </Button>
       </div>
+
+      {templatesOpen && (
+        <div
+          data-slot="advanced-route-templates"
+          className="grid grid-cols-1 gap-2 rounded-xl border border-border/75 bg-muted/20 p-2.5 sm:grid-cols-2"
+        >
+          {ADVANCED_ROUTE_PRESETS.map((preset) => (
+            <button
+              key={preset.id}
+              type="button"
+              data-route-preset={preset.id}
+              onClick={() => addPreset(preset.route)}
+              className="flex min-w-0 cursor-pointer flex-col gap-1 rounded-lg border border-border/75 bg-card p-2.5 text-left transition-colors hover:border-primary/45 hover:bg-primary-subtle/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="truncate text-xs font-medium text-foreground">
+                  {t(preset.labelKey)}
+                </span>
+                <Badge variant="muted" className="min-h-4 shrink-0 px-1.5 py-0 font-mono text-[10px]">
+                  {preset.route.converter ?? 'auto'}
+                </Badge>
+              </div>
+              <span className="text-[11px] leading-4 text-muted-foreground">
+                {t(preset.descKey)}
+              </span>
+              <code className="truncate font-mono text-[10.5px] text-muted-foreground/85">
+                {preset.route.incoming_path} → {preset.route.upstream_path}
+              </code>
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   )
 }
