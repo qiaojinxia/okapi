@@ -184,7 +184,7 @@ test('管理端：在系统设置中开启并保存每日签到奖励策略', as
   })
 })
 
-test('门户：每日签到领取余额、钱包余额购买 5 小时+周限套餐并展示双窗进度与流水', async ({ page }) => {
+async function prepareWallet(page: Page) {
   await installAuth(page)
   let walletBalance = 25_000_000
   let checkedIn = false
@@ -371,6 +371,11 @@ test('门户：每日签到领取余额、钱包余额购买 5 小时+周限套�
     return route.fulfill({ json: { data: [] } })
   })
 
+  return { checkouts }
+}
+
+test('门户：每日签到领取余额、钱包余额购买 5 小时+周限套餐并展示双窗进度与流水', async ({ page }) => {
+  const { checkouts } = await prepareWallet(page)
   // 1) 门户总览：签到领取奖励并刷新余额
   await page.goto('/portal')
   const banner = page.locator('[data-slot="portal-checkin"]')
@@ -411,3 +416,91 @@ test('门户：每日签到领取余额、钱包余额购买 5 小时+周限套�
   await expect(page.getByText('每日签到奖励')).toBeVisible()
   await expect(page.getByText('+US$0.45')).toBeVisible()
 })
+
+test('签到：延迟到达的公告等记录弹窗关闭，不抢焦点', async ({ page }) => {
+  await prepareWallet(page)
+  let release!: () => void
+  const ready = new Promise<void>((resolve) => { release = resolve })
+  await page.route('**/api/notices', async (route) => {
+    await ready
+    await route.fulfill({ json: { data: [{ id: 'v2', title: '维护窗口', body: '今晚升级', level: 'warning', popup: true, updated_at: '2026-12-07T03:00:00Z' }] } })
+  })
+  await page.goto('/portal')
+  const details = page.getByRole('button', { name: '规则与记录' })
+  await details.click()
+  const dialog = page.getByRole('dialog', { name: '规则与记录' })
+  await expect(dialog.getByRole('button', { name: '关闭' })).toBeFocused()
+  release()
+  await expect(page.getByRole('button', { name: '公告，1 条未读' })).toBeAttached()
+  await expect(page.getByRole('dialog')).toHaveCount(1)
+  await expect(dialog.getByRole('button', { name: '关闭' })).toBeFocused()
+  await page.keyboard.press('Escape')
+  const popup = page.getByRole('dialog', { name: '维护窗口' })
+  await expect(popup.getByRole('button', { name: '我知道了' })).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(details).toBeFocused()
+})
+
+test('签到：站点跨日后按新状态恢复入口，不自动提交', async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-12-07T15:59:40Z') })
+  await prepareWallet(page)
+  let count = 0
+  await page.route('**/api/me/checkin', (route) => {
+    expect(route.request().method()).toBe('GET')
+    count++
+    const signed = count === 1
+    return route.fulfill({ json: {
+      enabled: true, today: signed ? '2026-12-07' : '2026-12-08', timezone: 'Asia/Shanghai', checked_in_today: signed, today_reward_micro: signed ? 1 : null,
+      streak_days: 12, total_days: 15, total_reward_micro: 6_000_000, min_reward_micro: 1, max_reward_micro: 1,
+      streak_bonus_micro: 0, max_streak_days: 30, recent: [],
+    } })
+  })
+  await page.goto('/portal')
+  const banner = page.locator('[data-slot="portal-checkin"]')
+  await expect(banner).toContainText('今日已签 +US$0.000001')
+  await page.clock.fastForward(65_000)
+  await expect(banner.getByRole('button', { name: '立即签到' })).toBeEnabled()
+  expect(count).toBe(2)
+})
+
+for (const conflict of [false, true]) {
+  test(`签到：${conflict ? '已在其他页面签到' : '余额待同步'}，慢回查期间不重复领取`, async ({ page }) => {
+    await prepareWallet(page)
+    const endpoint = '**/api/me/checkin'
+    const first = page.waitForResponse(endpoint)
+    await page.goto('/portal')
+    const initial = await (await first).json()
+    const banner = page.locator('[data-slot="portal-checkin"]')
+    const button = banner.getByRole('button', { name: '立即签到' })
+    await expect(banner).toContainText('今日可领 US$0.30 – US$0.60')
+    const requests: import('@playwright/test').Route[] = []
+    await page.route(endpoint, (route) => { requests.push(route) })
+    const methods = () => requests.map((route) => route.request().method())
+    const record = { checkin_date: initial.today, reward_micro: 450_000, streak_days: 3, created_at: '2026-12-07T08:00:00Z' }
+    await button.evaluate((el: HTMLButtonElement) => { el.click(); el.click(); el.click() })
+    await expect.poll(methods).toEqual(['POST'])
+    await expect(button).toBeDisabled()
+    await requests[0].fulfill(conflict
+      ? { status: 409, json: { error: { code: 'already_checked_in' } } }
+      : { json: { ...record, base_reward_micro: 350_000, bonus_reward_micro: 100_000, balance_after_micro: null, pending: true } })
+    await expect.poll(methods).toEqual(['POST', 'GET'])
+    await expect(button).toHaveCount(0)
+    if (!conflict) {
+      await expect(banner).toContainText('已签到，余额同步中')
+      await expect(page.getByText(/已签到，到账/)).toHaveCount(0)
+    }
+    await requests[1].fulfill({ json: { ...initial, checked_in_today: true, today_reward_micro: 450_000,
+      streak_days: 3, total_days: 10, total_reward_micro: 3_450_000, recent: [record] } })
+    await expect(banner).toContainText('已连签 3 天')
+    if (conflict) await expect(banner).toContainText('今日已签 +US$0.45')
+    const details = banner.getByRole('button', { name: '规则与记录' })
+    await details.click()
+    const dialog = page.getByRole('dialog', { name: '规则与记录' })
+    await expect(dialog).toContainText('Asia/Shanghai')
+    await expect(dialog.getByRole('listitem')).toContainText([initial.today])
+    await expect(dialog.getByRole('listitem')).toContainText('US$0.45')
+    await page.keyboard.press('Escape')
+    await expect(details).toBeFocused()
+    expect(methods()).toEqual(['POST', 'GET'])
+  })
+}

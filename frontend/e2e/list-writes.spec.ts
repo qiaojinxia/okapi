@@ -915,11 +915,12 @@ test('设置：公告发布带 updated_at、注册赠送 USD→micro、隐私开
   await page.goto('/admin/settings')
   await page.getByRole('button', { name: '仅邀请', exact: true }).click()
   await page.locator('#reg-gift').fill('0.29')
+  const saveRegistration = page.locator('form:has(#reg-gift)').getByRole('button', { name: '保存', exact: true })
   await page.route('**/admin/settings', (route) => {
     if (route.request().isNavigationRequest() || route.request().method() !== 'POST') return route.fallback()
     return route.fulfill(apiError(500, 'internal_error'))
   })
-  await page.getByRole('button', { name: '保存', exact: true }).click()
+  await saveRegistration.click()
   await expect(page.getByRole('alert').filter({ hasText: '服务内部错误' })).toBeVisible()
   await page.getByRole('alert').getByRole('button', { name: '关闭', exact: true }).click()
   await page.route('**/admin/settings', async (route) => {
@@ -943,7 +944,7 @@ test('设置：公告发布带 updated_at、注册赠送 USD→micro、隐私开
       },
     })
   })
-  await page.getByRole('button', { name: '保存', exact: true }).click()
+  await saveRegistration.click()
   await expect.poll(() => posts.length).toBe(1)
   expect(posts[0]).toEqual({
     key: 'registration_policy',
@@ -1743,6 +1744,38 @@ test('公告管理：读取失败或配置不合法时不能新建，重试后�
   await expect(panel.getByText('还没有公告', { exact: true })).toBeVisible()
   await expect(panel.getByRole('button', { name: '新建公告', exact: true })).toBeEnabled()
   expect(state.posts).toHaveLength(0)
+})
+
+test('公告编辑：预览弹窗不改提醒开关，Esc 返回草稿，不提交也不标已读', async ({ page }) => {
+  const state = await prepareNotice(page)
+  const panel = await openNotices(page)
+  await panel.getByRole('button', { name: '新建公告', exact: true }).click()
+  const drawer = page.getByRole('dialog', { name: '新建公告', exact: true })
+  const preview = drawer.getByRole('region', { name: '预览' })
+  const trigger = preview.getByRole('button', { name: '预览弹窗', exact: true })
+  const reminder = drawer.getByRole('switch', { name: '弹窗提醒' })
+  const body = drawer.locator('#notice-body')
+  const popup = page.getByRole('dialog', { name: '维护预告', exact: true })
+  await drawer.locator('#notice-title').fill('维护预告')
+  await expect(trigger).toBeDisabled()
+  for (const checked of [false, true]) {
+    if (checked) await reminder.click()
+    const text = checked ? '维护改到明晚' : '今晚维护\n预计半小时'
+    await body.fill(text)
+    await expect(reminder).toBeChecked({ checked })
+    await expect(preview.getByText(checked ? '弹窗' : '仅公告中心', { exact: true })).toBeVisible()
+    await expect(preview).toContainText(text)
+    await trigger.click()
+    await expect(popup.getByText(text, { exact: true })).toBeVisible()
+    await expect(popup.locator(':focus')).toHaveCount(1)
+    await page.keyboard.press('Escape')
+    await expect(popup).toBeHidden()
+    await expect(trigger).toBeFocused()
+    await expect(body).toHaveValue(text)
+    await expect(reminder).toBeChecked({ checked })
+    expect(state.posts).toHaveLength(0)
+    expect(await page.evaluate(() => localStorage.getItem('okapi.notices.read'))).toBeNull()
+  }
 })
 
 test('公告管理：可以挂多条，新的在前，列表标出发布状态、级别与弹窗', async ({ page }) => {

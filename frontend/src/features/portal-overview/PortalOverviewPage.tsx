@@ -1,4 +1,4 @@
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getRouteApi, Link } from '@tanstack/react-router'
 import dayjs from 'dayjs'
 import { ArrowUpRight, RefreshCw } from 'lucide-react'
@@ -44,6 +44,7 @@ export function PortalOverviewPage() {
   const { t, i18n } = useTranslation()
   const locale = i18n.language
   const me = useMe()
+  const queryClient = useQueryClient()
   const search = routeApi.useSearch()
   const navigate = routeApi.useNavigate()
   const { days = 7, view } = search
@@ -95,7 +96,7 @@ export function PortalOverviewPage() {
   const refresh = async () => {
     setRefreshing(true)
     freshNext.current = true
-    try { await Promise.all([q.refetch(), me.refetch()]) }
+    try { await Promise.all([q.refetch(), me.refetch(), queryClient.refetchQueries({ queryKey: qk.myCheckin, exact: true, type: 'active' })]) }
     finally { setRefreshing(false) }
   }
 

@@ -29,12 +29,12 @@ const DEFAULT_POLICY: CheckinPolicyValue = {
   enabled: false,
   min_reward_micro: 100_000,
   max_reward_micro: 500_000,
-  streak_bonus_micro: 50_000,
+  streak_bonus_micro: 0,
   max_streak_days: 7,
 }
 
 const MAX_REWARD_MICRO = 100_000_000
-const MAX_BONUS_MICRO = 20_000_000
+const MAX_BONUS_MICRO = 50_000_000
 
 interface Draft {
   enabled: boolean
@@ -80,8 +80,8 @@ function parseDays(raw: string): number | null {
 
 function formatRange(minMicro: number, maxMicro: number, locale: string): string {
   return minMicro === maxMicro
-    ? formatMoney(minMicro, locale)
-    : `${formatMoney(minMicro, locale)} – ${formatMoney(maxMicro, locale)}`
+    ? formatMoney(minMicro, locale, 6)
+    : `${formatMoney(minMicro, locale, 6)} – ${formatMoney(maxMicro, locale, 6)}`
 }
 
 /// 每日签到激励配置（`settings.checkin_policy`）：控制开关、单次随机区间与连签递增奖励。

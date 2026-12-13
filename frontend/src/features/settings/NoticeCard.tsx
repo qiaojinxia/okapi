@@ -1,8 +1,8 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Megaphone, Pencil, Plus, Trash2 } from 'lucide-react'
+import { Eye, Megaphone, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { NoticeMessage } from '@/components/notice-center'
+import { NoticeMessage, NoticeReadingDialog } from '@/components/notice-center'
 import type { NoticeLevel } from '@/components/notice-center'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -162,6 +162,7 @@ function NoticeEditor({ notice, saving, onSubmit, onClose }: {
   notice: StoredNotice | null; saving: boolean; onSubmit: (notice: StoredNotice) => void; onClose: () => void
 }) {
   const { t } = useTranslation()
+  const [previewOpen, setPreviewOpen] = useState(false)
   const [form, setForm] = useState(() => ({
     title: notice?.title ?? '', body: notice?.body ?? '', level: notice?.level ?? ('info' as NoticeLevel),
     popup: notice?.popup ?? false, enabled: notice?.enabled ?? true,
@@ -178,8 +179,9 @@ function NoticeEditor({ notice, saving, onSubmit, onClose }: {
     || form.popup !== notice.popup || form.enabled !== notice.enabled
   const renotify = !notice || content.title !== notice.title || content.body !== notice.body || content.level !== notice.level
     || (form.enabled && !notice.enabled)
+  const canSubmit = dirty && !saving && !previewOpen && !titleError && !bodyError
   const submit = () => {
-    if (!dirty || saving || titleError || bodyError) return
+    if (!canSubmit) return
     onSubmit({ ...notice, id: notice?.id ?? newNoticeId(), ...content, popup: form.popup, enabled: form.enabled,
       updated_at: notice && !renotify ? notice.updated_at : new Date().toISOString() })
   }
@@ -187,7 +189,7 @@ function NoticeEditor({ notice, saving, onSubmit, onClose }: {
     <Drawer open dirty={dirty && !saving} onClose={onClose} title={t(notice ? 'admin:noticeEdit' : 'admin:noticeNew')} description={t('admin:noticeEditorHint')}
       footer={<>
         <Button variant="ghost" onClick={onClose}>{t('common:cancel')}</Button>
-        <Button className="px-5" loading={saving} disabled={!dirty || saving || !!titleError || !!bodyError} onClick={submit}>
+        <Button className="px-5" loading={saving} disabled={!canSubmit} onClick={submit}>
           {t(form.enabled ? 'admin:noticePublish' : 'common:save')}
         </Button>
       </>}>
@@ -223,11 +225,25 @@ function NoticeEditor({ notice, saving, onSubmit, onClose }: {
           {notice && <p role="note" className="text-xs leading-5 text-muted-foreground">{t(renotify ? 'admin:noticeRenotify' : 'admin:noticeNoRenotify')}</p>}
         </fieldset>
         <section aria-label={t('admin:noticePreview')} className="min-w-0 space-y-2 rounded-xl border border-border bg-muted/25 p-3">
-          <h4 className="text-sm font-medium">{t('admin:noticePreview')}</h4>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <h4 className="text-sm font-medium">{t('admin:noticePreview')}</h4>
+              <Badge variant={form.popup ? 'default' : 'muted'}>{t(form.popup ? 'admin:noticePopupBadge' : 'admin:noticeInboxOnly')}</Badge>
+            </div>
+            <Button type="button" variant="outline" size="sm" className="h-11 w-full sm:w-auto md:h-8" aria-haspopup="dialog"
+              disabled={saving || !content.body || !!titleError || !!bodyError}
+              onClick={(event) => {
+                event.currentTarget.focus({ preventScroll: true })
+                setPreviewOpen(true)
+              }}>
+              <Eye aria-hidden className="h-4 w-4" />{t('admin:noticePreviewPopup')}
+            </Button>
+          </div>
           {content.body ? <NoticeMessage notice={content} />
             : <p className="rounded-lg border border-dashed border-border p-4 text-xs leading-6 text-muted-foreground">{t('admin:noticePreviewEmpty')}</p>}
         </section>
       </form>
+      <NoticeReadingDialog notice={previewOpen ? content : null} onClose={() => setPreviewOpen(false)} />
     </Drawer>
   )
 }

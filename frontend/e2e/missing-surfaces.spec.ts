@@ -2187,6 +2187,79 @@ test('站点公告：登录页同样有入口和弹窗；改版前关掉的那�
   await expect(page.getByRole('dialog', { name: '公告' }).locator('[data-slot="notice-unread"]')).toHaveCount(0)
 })
 
+test('站点公告：窄屏长文可滚读，下一条归顶并聚焦主操作', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 480 })
+  await prepare(page)
+  const title = '维护安排'.repeat(20)
+  const body = '正文' + 'x'.repeat(3998)
+  const data = [
+    publicNotice('long', { title, body, popup: true, level: 'warning', updated_at: '2026-11-02T00:00:00Z' }),
+    publicNotice('next', { body, popup: true, level: 'critical' }),
+  ]
+  await page.route('**/api/notices', (route) => route.fulfill({ json: { data } }))
+  await page.goto('/portal')
+  const popup = page.locator('[data-slot="notice-popup"]')
+  const primary = popup.getByRole('button', { name: '我知道了' })
+  const scrollTop = () => popup.evaluate((el) => Math.max(el.scrollTop, ...Array.from(el.querySelectorAll('*'), (node) => node.scrollTop)))
+  await expect(popup).toHaveAccessibleName(title)
+  await expect(popup).toBeInViewport({ ratio: 1 })
+  await expect(popup.locator('[data-slot="notice-stamp"]')).toHaveAttribute('data-level', 'warning')
+  expect(await popup.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+  await popup.getByText(body, { exact: true }).hover()
+  await page.mouse.wheel(0, 600)
+  await expect.poll(scrollTop).toBeGreaterThan(0)
+  await expect(primary).toBeInViewport({ ratio: 1 })
+  await primary.click()
+  await expect(popup).toHaveAccessibleName('公告 next')
+  await expect(popup.locator('[data-slot="notice-stamp"]')).toHaveAttribute('data-level', 'critical')
+  await expect.poll(scrollTop).toBe(0)
+  await expect(primary).toBeFocused()
+})
+
+test('站点公告：旧标签页补读后不会抹掉另一页已读的新公告', async ({ page, context }) => {
+  const older = publicNotice('older')
+  const newer = publicNotice('newer', { popup: true, updated_at: '2026-11-03T00:00:00Z' })
+  await prepare(page)
+  await page.route('**/api/notices', (route) => route.fulfill({ json: { data: [older] } }))
+  await page.goto('/portal')
+  await page.getByRole('button', { name: '公告，1 条未读' }).click()
+  const other = await context.newPage()
+  await prepare(other)
+  await other.route('**/api/notices', (route) => route.fulfill({ json: { data: [newer, older] } }))
+  await other.goto('/portal')
+  await other.getByRole('button', { name: '我知道了' }).click()
+  await page.getByRole('button', { name: /公告 older/ }).click()
+  await expect(other.getByRole('button', { name: '公告', exact: true })).toBeVisible()
+  await expect(other.locator('[data-slot="notice-popup"]')).toHaveCount(0)
+  expect(JSON.parse((await page.evaluate(() => localStorage.getItem('okapi.notices.read')))!)).toEqual({
+    older: older.updated_at, newer: newer.updated_at,
+  })
+})
+
+test('站点公告：中心居中，逐条展开，Esc 归还入口焦点', async ({ page }) => {
+  await prepare(page)
+  const data = [publicNotice('a'), publicNotice('b')]
+  await page.route('**/api/notices', (route) => route.fulfill({ json: { data } }))
+  await page.goto('/portal')
+  await page.getByRole('button', { name: '公告，2 条未读' }).click()
+  const center = page.getByRole('dialog', { name: '公告', exact: true })
+  await expect(center).toHaveAttribute('data-slot', 'notice-center')
+  await expect(center).toHaveAttribute('aria-modal', 'true')
+  await expect.poll(() => center.evaluate((el) => {
+    const { left, right, top, bottom } = el.getBoundingClientRect()
+    return Math.max(Math.abs(left + right - innerWidth), Math.abs(top + bottom - innerHeight))
+  })).toBeLessThan(4)
+  const first = center.getByRole('button', { name: /公告 a/ })
+  await expect(first).toBeFocused()
+  await expect(first.locator('[data-slot="notice-stamp"]')).toHaveAttribute('data-level', 'info')
+  await first.press('Enter')
+  await expect(first).toHaveAttribute('aria-expanded', 'true')
+  await expect(center.getByRole('button', { name: /公告 b/ })).toHaveAttribute('aria-expanded', 'false')
+  await page.keyboard.press('Escape')
+  await expect(center).toBeHidden()
+  await expect(page.getByRole('button', { name: '公告，1 条未读' })).toBeFocused()
+})
+
 test('API Key 登录：首尾空白 trim 后作为 Bearer 探活 /api/me', async ({ page }) => {
   await prepare(page, { signedIn: false })
   const auths: string[] = []

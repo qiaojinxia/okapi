@@ -1,184 +1,104 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { CalendarCheck2, Check, Flame, Sparkles } from 'lucide-react'
+import { CalendarCheck2, Check, ChevronRight, Clock3, Flame, X } from 'lucide-react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { toast } from '@/components/ui/toast'
-import { apiFetch } from '@/lib/api'
+import { ModalDialog } from '@/components/ui/dialog'
 import { formatMoney } from '@/lib/money'
-import { qk } from '@/lib/query-keys'
 import { cn } from '@/lib/utils'
+import { useCheckin } from './use-checkin'
 
-export interface CheckinStatusResp {
-  enabled: boolean
-  today: string
-  timezone: string
-  checked_in_today: boolean
-  today_reward_micro: number | null
-  streak_days: number
-  total_days: number
-  total_reward_micro: number
-  min_reward_micro: number
-  max_reward_micro: number
-  streak_bonus_micro: number
-  max_streak_days: number
-  recent: Array<{
-    checkin_date: string
-    reward_micro: number
-    streak_days: number
-    created_at: string
-  }>
-}
-
-interface CheckinClaimResp {
-  checkin_date: string
-  reward_micro: number
-  base_reward_micro: number
-  bonus_reward_micro: number
-  streak_days: number
-  balance_after_micro: number | null
-  pending: boolean
-  created_at: string
-}
-
-/// 门户每日签到激励横幅：站点未启用时静默不占版面；启用后提供一键签到、连签进度与累计收益。
-/// `quiet`：页面另有主操作（新用户入门卡）时签到按钮降为描边样式，保证首屏只有一个实心主按钮。
 export function CheckinBanner({ quiet = false }: { quiet?: boolean }) {
   const { t, i18n } = useTranslation()
-  const locale = i18n.language
-  const queryClient = useQueryClient()
+  const { data: d, claiming, submit, receipt } = useCheckin()
+  const [open, setOpen] = useState(false)
+  if (!d?.enabled) return null
 
-  const status = useQuery({
-    queryKey: qk.myCheckin,
-    queryFn: () => apiFetch<CheckinStatusResp>('/api/me/checkin'),
-    retry: false,
-    staleTime: 60_000,
-  })
-
-  const claim = useMutation({
-    mutationFn: () => apiFetch<CheckinClaimResp>('/api/me/checkin', { method: 'POST' }),
-    onSuccess: (res) => {
-      toast.success(
-        res.bonus_reward_micro > 0
-          ? t('portal:checkinSuccessWithBonus', {
-              amount: formatMoney(res.reward_micro, locale),
-              bonus: formatMoney(res.bonus_reward_micro, locale),
-              days: res.streak_days,
-            })
-          : t('portal:checkinSuccess', {
-              amount: formatMoney(res.reward_micro, locale),
-              days: res.streak_days,
-            }),
-      )
-      void Promise.all([
-        queryClient.invalidateQueries({ queryKey: qk.myCheckin }),
-        queryClient.invalidateQueries({ queryKey: qk.me }),
-        queryClient.invalidateQueries({ queryKey: qk.myLedger }),
-      ])
-    },
-  })
-
-  if (status.isPending || status.isError || !status.data?.enabled) return null
-
-  const d = status.data
-  const rangeText =
-    d.min_reward_micro === d.max_reward_micro
-      ? formatMoney(d.min_reward_micro, locale)
-      : `${formatMoney(d.min_reward_micro, locale)} – ${formatMoney(d.max_reward_micro, locale)}`
-  const nextStreakDay = d.checked_in_today ? d.streak_days : d.streak_days + 1
-  const dotsCount = Math.min(Math.max(d.max_streak_days, 1), 7)
-  const filledDots = Math.min(d.streak_days, dotsCount)
+  const money = (micro: number) => formatMoney(micro, i18n.language, 6)
+  const range = (bonus: number) => d.min_reward_micro === d.max_reward_micro
+    ? money(d.min_reward_micro + bonus)
+    : `${money(d.min_reward_micro + bonus)} – ${money(d.max_reward_micro + bonus)}`
+  const signed = d.checked_in_today || !!receipt
+  const reward = receipt?.reward_micro ?? d.today_reward_micro
+  const streak = receipt?.streak_days ?? d.streak_days
+  const cap = d.max_streak_days
+  const hasBonus = d.streak_bonus_micro > 0 && cap > 1
+  const nextBonus = Math.min(streak, cap - 1) * d.streak_bonus_micro
+  const summary = receipt?.pending ? t('portal:checkinPending')
+    : !signed ? t('portal:checkinEstimate', { range: range(nextBonus) })
+      : reward == null ? t('portal:checkinDone') : t('portal:checkinDoneWithAmount', { amount: money(reward) })
+  const Icon = receipt?.pending ? Clock3 : signed ? Check : CalendarCheck2
+  const details = t('portal:checkinDetails')
 
   return (
-    <section
-      data-slot="portal-checkin"
-      aria-label={t('portal:checkinTitle')}
-      className="flex flex-col gap-3 rounded-xl border border-border bg-card px-4 py-3.5 shadow-card md:flex-row md:items-center md:justify-between"
-    >
-      <div className="flex min-w-0 items-start gap-3">
-        <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-primary-soft-border bg-primary-soft text-primary-ink">
-          <CalendarCheck2 className="h-4.5 w-4.5" />
-        </div>
-        <div className="min-w-0 flex-1 space-y-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-sm font-semibold text-foreground">{t('portal:checkinTitle')}</h2>
-            {d.streak_days > 0 && (
-              <Badge variant="info" className="gap-1">
-                <Flame className="h-3 w-3" />
-                {t('portal:checkinStreakBadge', { days: d.streak_days })}
-              </Badge>
-            )}
-            {d.total_days > 0 && (
-              <span className="text-xs text-muted-foreground tabular-nums">
-                {t('portal:checkinCumulative', {
-                  days: d.total_days,
-                  amount: formatMoney(d.total_reward_micro, locale),
-                })}
-              </span>
-            )}
+    <section data-slot="portal-checkin" aria-label={t('portal:checkinTitle')}
+      className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-xl border border-border bg-card px-3.5 py-2.5 shadow-card sm:px-5 sm:py-3">
+      <div className="flex min-w-0 items-center gap-3">
+        <span className={cn('hidden size-10 shrink-0 place-items-center rounded-xl sm:grid',
+          receipt?.pending ? 'bg-warning-soft text-warning-ink' : signed ? 'bg-success-soft text-success-ink' : 'bg-primary-soft text-primary-ink')}>
+          <Icon aria-hidden className="size-5" />
+        </span>
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+            <h2 className="text-sm font-semibold">{t('portal:checkinTitle')}</h2>
+            {streak > 0 && <span className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground tabular-nums">
+              <Flame aria-hidden className="size-3.5 text-warning-ink" />{t('portal:checkinStreakBadge', { days: streak })}
+            </span>}
           </div>
-          <p className="text-xs leading-5 text-muted-foreground">
-            {d.streak_bonus_micro > 0 && d.max_streak_days > 1
-              ? t('portal:checkinDescWithBonus', {
-                  range: rangeText,
-                  bonus: formatMoney(d.streak_bonus_micro, locale),
-                  maxDays: d.max_streak_days,
-                })
-              : t('portal:checkinDesc', { range: rangeText })}
-          </p>
+          <p role="status" className={cn('mt-0.5 text-sm font-medium tabular-nums [overflow-wrap:anywhere]',
+            receipt?.pending ? 'text-warning-ink' : signed ? 'text-success-ink' : 'text-primary-ink')}>{summary}</p>
         </div>
       </div>
-
-      <div className="flex flex-wrap items-center justify-between gap-3 md:justify-end">
-        {dotsCount > 1 && (
-          <div
-            className="flex items-center gap-1"
-            aria-label={t('portal:checkinStreakProgress', { current: d.streak_days, max: d.max_streak_days })}
-          >
-            {Array.from({ length: dotsCount }, (_, idx) => {
-              const dayNum = idx + 1
-              const done = dayNum <= filledDots
-              const isNext = !d.checked_in_today && dayNum === Math.min(nextStreakDay, dotsCount)
-              return (
-                <span
-                  key={dayNum}
-                  className={cn(
-                    'flex h-6 w-6 items-center justify-center rounded-md border text-[11px] font-medium tabular-nums transition-[color,background-color,border-color]',
-                    done
-                      ? 'border-primary-soft-border bg-primary-soft text-primary-ink'
-                      : isNext
-                        ? 'border-dashed border-primary/50 bg-background text-foreground'
-                        : 'border-border bg-muted/40 text-muted-foreground',
-                  )}
-                  title={t('portal:checkinDayN', { day: dayNum })}
-                >
-                  {done ? <Check className="h-3 w-3" /> : dayNum}
-                </span>
-              )
-            })}
-          </div>
-        )}
-
-        {d.checked_in_today ? (
-          <Badge variant="success" className="h-8 gap-1.5 px-3 tabular-nums">
-            <Check aria-hidden className="h-3.5 w-3.5" />
-            {d.today_reward_micro != null
-              ? t('portal:checkinDoneWithAmount', { amount: formatMoney(d.today_reward_micro, locale) })
-              : t('portal:checkinDone')}
-          </Badge>
-        ) : (
-          <Button
-            size="sm"
-            variant={quiet ? 'outline' : 'default'}
-            loading={claim.isPending}
-            onClick={() => claim.mutate()}
-            className="gap-1.5"
-          >
-            <Sparkles aria-hidden className="h-3.5 w-3.5" />
-            {t('portal:checkinAction')}
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 max-sm:w-full">
+        <Button variant="ghost" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}
+          className="-ms-2 h-11 gap-1 px-2 text-xs text-muted-foreground md:h-9">
+          {details}<ChevronRight aria-hidden className="size-3.5" />
+        </Button>
+        {!signed && <Button variant={quiet ? 'outline' : 'default'} loading={claiming} onClick={submit} className="h-11 px-4 md:h-9">
+          {t('portal:checkinAction')}
+        </Button>}
+      </div>
+      <ModalDialog open={open} onClose={() => setOpen(false)} ariaLabel={details} dataSlot="checkin-details" className="max-w-md overflow-hidden">
+        <header className="flex shrink-0 items-center justify-between gap-3 border-b border-border px-4 py-2.5 sm:px-5">
+          <h2 className="text-base font-semibold">{details}</h2>
+          <Button size="icon" variant="ghost" aria-label={t('common:close')} onClick={() => setOpen(false)} className="-me-2 size-11 md:size-9">
+            <X aria-hidden className="size-4" />
           </Button>
-        )}
-      </div>
+        </header>
+        <div tabIndex={0} role="region" aria-label={t('portal:checkinTitle')}
+          className="min-h-0 space-y-4 overflow-y-auto overscroll-contain px-4 py-4 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring sm:p-5">
+          <div className="space-y-2 rounded-xl bg-muted/60 p-3.5 text-sm tabular-nums [overflow-wrap:anywhere]">
+            <div className="flex items-center gap-2 font-semibold"><Icon aria-hidden className="size-4 shrink-0 text-primary-ink" />{summary}</div>
+            {receipt?.pending && <p className="text-xs leading-5 text-warning-ink">{t('portal:checkinPendingHint', { amount: money(receipt.reward_micro) })}</p>}
+            {receipt && receipt.bonus_reward_micro > 0 && <p className="text-xs text-muted-foreground">{t('portal:checkinBreakdown', {
+              base: money(receipt.base_reward_micro), bonus: money(receipt.bonus_reward_micro),
+            })}</p>}
+            <p className="text-xs text-muted-foreground">{t('portal:checkinCumulative', { days: d.total_days, amount: money(d.total_reward_micro) })}</p>
+            {hasBonus && <div className="space-y-1.5 pt-1">
+              <p className="text-xs font-medium">{t('portal:checkinStreakProgress', { current: streak, max: cap })}</p>
+              <div aria-hidden className="h-1.5 overflow-hidden rounded-full bg-border">
+                <div className="h-full rounded-full bg-primary" style={{ width: `${Math.min(streak / cap, 1) * 100}%` }} />
+              </div>
+            </div>}
+          </div>
+          <div className="space-y-1.5 text-[13px] leading-5 text-muted-foreground [overflow-wrap:anywhere]">
+            <p>{hasBonus ? t('portal:checkinDescWithBonus', { range: range(0), bonus: money(d.streak_bonus_micro), maxDays: cap })
+              : t('portal:checkinDesc', { range: range(0) })}</p>
+            <p>{t('portal:checkinTimezone', { zone: d.timezone })}</p>
+          </div>
+          <section className="border-t border-border pt-4">
+            <h3 className="text-sm font-semibold">{t('portal:checkinRecent')}</h3>
+            {d.recent.length === 0 ? <p className="mt-2 text-sm text-muted-foreground">{t('portal:checkinEmpty')}</p> : (
+              <ul className="mt-1 divide-y divide-border/70 text-xs tabular-nums">
+                {d.recent.map(record => <li key={record.checkin_date} className="flex flex-wrap items-center gap-x-2.5 gap-y-1 py-2.5">
+                  <time dateTime={record.checkin_date}>{record.checkin_date}</time>
+                  <span className="text-muted-foreground">{t('portal:checkinDayN', { day: record.streak_days })}</span>
+                  <span className="ms-auto font-semibold [overflow-wrap:anywhere]">+{money(record.reward_micro)}</span>
+                </li>)}
+              </ul>
+            )}
+          </section>
+        </div>
+      </ModalDialog>
     </section>
   )
 }
