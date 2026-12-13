@@ -184,6 +184,28 @@ test('趋势金额纵轴和数据表保留 micro 精度，负退款不被零起�
   await expect(page.getByRole('row').filter({ hasText: '2026-09-30' })).toContainText('-US$0.000001')
 })
 
+test('窄屏用量分析：键盘切换视图保留焦点，带筛选的地址仍高亮当前导航', async ({ page }) => {
+  await prepare(page)
+  await page.setViewportSize({ width: 320, height: 740 })
+  await page.goto('/admin/stats?days=30')
+  const trend = page.getByRole('tab', { name: '趋势', exact: true })
+  const breakdown = page.getByRole('tab', { name: '拆分', exact: true })
+  await trend.focus()
+  await trend.press('ArrowRight')
+  await expect(trend).toHaveAttribute('aria-selected', 'true')
+  await expect(breakdown).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(breakdown).toHaveAttribute('aria-selected', 'true')
+  await expect(breakdown).toBeFocused()
+  await expect(page.getByRole('row').filter({ hasText: 'measured-zero' })).toBeVisible()
+  await page.keyboard.press('ArrowLeft')
+  await page.keyboard.press('Enter')
+  await expect(trend).toHaveAttribute('aria-selected', 'true')
+  await expect(trend).toBeFocused()
+  await page.getByRole('button', { name: '打开导航' }).click()
+  await expect(page.locator('#app-navigation nav [aria-current="page"]')).toHaveAttribute('href', '/admin/stats')
+})
+
 test('分析页直接操控：点 KPI 切指标、点拆分实体名下钻、点高级条件芯片即可单条清除', async ({ page }) => {
   await prepare(page)
   await page.goto('/admin/stats?endpoint=%2Fv1%2Fmessages')

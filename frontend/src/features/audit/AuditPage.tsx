@@ -380,12 +380,13 @@ export function AuditPage() {
       />
 
       <Toolbar
+        filtersClassName="@container gap-2 max-md:[--control-height:2.75rem]"
         filters={
-          <div className="flex w-full flex-col gap-2 rounded-xl border border-border/80 bg-card/75 p-2.5 shadow-xs">
-            <div className="flex flex-wrap items-center gap-2">
+          <>
+            <div className="grid w-full min-w-0 grid-cols-1 gap-2 @xl:grid-cols-[4fr_5fr] @min-[54rem]:grid-cols-[4fr_5fr_5fr_7fr]">
               <Select
                 id="au-action"
-                className="w-full sm:w-44"
+                className="min-w-0 max-md:[&>select]:h-11"
                 aria-label={t('admin:auditAction')}
                 value={draft.action}
                 onChange={(v) => setDraft((d) => ({ ...d, action: v }))}
@@ -393,47 +394,8 @@ export function AuditPage() {
                 options={actionOptions}
               />
               <Input
-                id="au-keyword"
-                className="w-full sm:w-64"
-                aria-label={t('admin:auditKeywordPlaceholder')}
-                title={t('admin:auditKeywordPlaceholder')}
-                value={draft.q}
-                placeholder={t('admin:auditKeywordPlaceholder')}
-                onChange={(e) => setDraft((d) => ({ ...d, q: e.target.value }))}
-                onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) submit(draft) }}
-              />
-              <DateFilterBar
-                regionLabel={t('admin:logsRange')}
-                ariaLabel={t('admin:logsRange')}
-                options={HOURS.map((h) => ({ value: h, label: hoursLabel(h) }))}
-                value={draft.from ? -1 : draft.hours}
-                onChange={(h) => submit({ ...draft, hours: h, from: '', to: '' })}
-                custom={
-                  <DateTimeRangePicker
-                    value={{ from: draft.from, to: draft.to }}
-                    onApply={(next) => submit({ ...draft, from: next.from, to: next.to })}
-                    onClear={() => submit({ ...draft, from: '', to: '' })}
-                    fromId="au-from"
-                    toId="au-to"
-                    fromLabel={t('admin:auditFrom')}
-                    toLabel={t('admin:auditTo')}
-                    label={t('admin:logsCustomRange')}
-                    applyLabel={t('admin:logsApplyRange')}
-                    untilNowLabel={t('admin:logsUntilNow')}
-                    hint={t('admin:logsLocalTime')}
-                    invalidMessage={t('admin:logsInvalidRange')}
-                  />
-                }
-              />
-              <Button className="ml-auto h-11 px-3.5 md:h-9" onClick={() => submit(draft)}>
-                {t('common:search')}
-              </Button>
-            </div>
-            <div className="flex flex-wrap items-center gap-2 border-t border-border/60 pt-2">
-              <Input
                 id="au-target"
-                size="sm"
-                className="w-full bg-background/60 sm:w-48"
+                className="min-w-0 max-md:h-11"
                 aria-label={t('admin:auditTarget')}
                 title={t('admin:auditTargetPlaceholder')}
                 value={draft.target}
@@ -443,8 +405,7 @@ export function AuditPage() {
               />
               <Input
                 id="au-actor"
-                size="sm"
-                className="w-full bg-background/60 font-mono placeholder:font-sans sm:w-48"
+                className="min-w-0 font-mono placeholder:font-sans max-md:h-11"
                 aria-label={t('admin:auditActor')}
                 title={t('admin:auditActorPlaceholder')}
                 value={draft.actor}
@@ -453,35 +414,78 @@ export function AuditPage() {
                 onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) submit(draft) }}
               />
               <Input
-                id="au-ip"
-                size="sm"
-                className="w-full bg-background/60 font-mono placeholder:font-sans sm:w-64"
-                aria-label="IP"
-                title={t('admin:auditIpPlaceholder')}
-                value={draft.ip}
-                placeholder={t('admin:auditIpPlaceholder')}
-                onChange={(e) => setDraft((d) => ({ ...d, ip: e.target.value }))}
+                id="au-keyword"
+                className="min-w-0 max-md:h-11"
+                aria-label={t('admin:auditKeywordPlaceholder')}
+                title={t('admin:auditKeywordPlaceholder')}
+                value={draft.q}
+                placeholder={t('admin:auditKeywordPlaceholder')}
+                onChange={(e) => setDraft((d) => ({ ...d, q: e.target.value }))}
                 onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) submit(draft) }}
               />
-              <Input
-                id="au-trace"
-                size="sm"
-                className="w-full bg-background/60 font-mono placeholder:font-sans sm:w-56"
-                aria-label={t('admin:auditTraceId')}
-                title={t('admin:auditTracePlaceholder')}
-                value={draft.trace_id}
-                placeholder={t('admin:auditTracePlaceholder')}
-                onChange={(e) => setDraft((d) => ({ ...d, trace_id: e.target.value }))}
-                onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) submit(draft) }}
-              />
-              {hasAnyFilter && (
-                <Button variant="ghost" size="sm" className="ml-auto h-11 px-2.5 md:h-8" onClick={resetAll} title={t('admin:auditResetFilters')}>
-                  <RotateCcw className="size-3.5" />
-                  {t('admin:auditResetFilters')}
-                </Button>
-              )}
             </div>
-          </div>
+            <div className="flex w-full min-w-0 flex-wrap items-center gap-2">
+              <div className="grid min-w-0 grow basis-[27rem] grid-cols-1 gap-2 @xl:grid-cols-[3fr_2fr]">
+                <Input
+                  id="au-ip"
+                  className="min-w-0 font-mono placeholder:font-sans max-md:h-11 md:px-2"
+                  aria-label="IP"
+                  title={t('admin:auditIpPlaceholder')}
+                  value={draft.ip}
+                  placeholder={t('admin:auditIpPlaceholder')}
+                  onChange={(e) => setDraft((d) => ({ ...d, ip: e.target.value }))}
+                  onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) submit(draft) }}
+                />
+                <Input
+                  id="au-trace"
+                  className="min-w-0 font-mono placeholder:font-sans max-md:h-11 md:px-2"
+                  aria-label={t('admin:auditTraceId')}
+                  title={t('admin:auditTracePlaceholder')}
+                  value={draft.trace_id}
+                  placeholder={t('admin:auditTracePlaceholder')}
+                  onChange={(e) => setDraft((d) => ({ ...d, trace_id: e.target.value }))}
+                  onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) submit(draft) }}
+                />
+              </div>
+              <div className="flex min-w-0 grow items-end gap-2 max-sm:flex-wrap">
+                <DateFilterBar
+                  className="max-sm:w-full md:@max-5xl:[&_[role=group]_button]:px-1.5 md:@max-5xl:[&_[role=group]_button]:text-xs md:@max-5xl:[&_[aria-haspopup=dialog]]:px-2.5 md:@max-5xl:[&_[aria-haspopup=dialog]]:text-xs"
+                  regionLabel={t('admin:logsRange')}
+                  ariaLabel={t('admin:logsRange')}
+                  options={HOURS.map((h) => ({ value: h, label: hoursLabel(h) }))}
+                  value={draft.from ? -1 : draft.hours}
+                  onChange={(h) => submit({ ...draft, hours: h, from: '', to: '' })}
+                  custom={
+                    <DateTimeRangePicker
+                      value={{ from: draft.from, to: draft.to }}
+                      onApply={(next) => submit({ ...draft, from: next.from, to: next.to })}
+                      onClear={() => submit({ ...draft, from: '', to: '' })}
+                      fromId="au-from"
+                      toId="au-to"
+                      fromLabel={t('admin:auditFrom')}
+                      toLabel={t('admin:auditTo')}
+                      label={t('admin:logsCustomRange')}
+                      applyLabel={t('admin:logsApplyRange')}
+                      untilNowLabel={t('admin:logsUntilNow')}
+                      hint={t('admin:logsLocalTime')}
+                      invalidMessage={t('admin:logsInvalidRange')}
+                    />
+                  }
+                />
+                <div className="ms-auto flex shrink-0 items-center gap-2">
+                  <Button className="px-3.5" onClick={() => submit(draft)}>
+                    {t('common:search')}
+                  </Button>
+                  {hasAnyFilter && (
+                    <Button variant="ghost" className="px-2.5" onClick={resetAll} title={t('admin:auditResetFilters')}>
+                      <RotateCcw className="size-3.5" />
+                      {t('admin:auditResetFilters')}
+                    </Button>
+                  )}
+                </div>
+              </div>
+            </div>
+          </>
         }
       />
 

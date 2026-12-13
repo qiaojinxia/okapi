@@ -9,7 +9,7 @@ export interface SelectOption {
   disabled?: boolean
 }
 
-interface SelectProps {
+interface SelectProps extends Pick<React.AriaAttributes, 'aria-label' | 'aria-invalid' | 'aria-describedby'> {
   value: string
   onChange: (value: string) => void
   options: SelectOption[]
@@ -20,7 +20,6 @@ interface SelectProps {
   id?: string
   disabled?: boolean
   className?: string
-  'aria-label'?: string
 }
 
 /// 原生 `select` 外观统一封装。
@@ -41,14 +40,14 @@ export function Select({
   return (
     <span className={cn('relative inline-flex', className)}>
       <select
+        {...rest}
         id={id}
         value={value}
         disabled={disabled}
-        aria-label={rest['aria-label']}
         onChange={(e) => onChange(e.target.value)}
         className={cn(
           inputClass,
-          'w-full appearance-none',
+          'peer w-full appearance-none',
           size === 'sm' ? 'h-8 py-0 pr-7 pl-2.5 text-base md:text-xs' : 'h-9 pr-8 pl-3',
         )}
       >
@@ -62,7 +61,8 @@ export function Select({
       <ChevronDown
         aria-hidden
         className={cn(
-          'pointer-events-none absolute top-1/2 -translate-y-1/2 text-muted-foreground/75',
+          'pointer-events-none absolute top-1/2 -translate-y-1/2 text-muted-foreground transition-[color] duration-150 ease-out motion-reduce:transition-none',
+          'peer-hover:text-foreground peer-focus-visible:text-ring peer-disabled:text-muted-foreground/60 peer-aria-invalid:text-destructive',
           size === 'sm' ? 'right-2 h-3.5 w-3.5' : 'right-2.5 h-3.5 w-3.5',
         )}
       />

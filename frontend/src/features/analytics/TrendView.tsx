@@ -2,12 +2,11 @@ import { useNavigate } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 import type { AnalyticsSearch, StackDim } from '@/features/analytics/route-state'
 import { STACK_DIMS } from '@/features/analytics/route-state'
-import { Card } from '@/components/ui/card'
 import { Segmented } from '@/components/ui/segmented'
 import { Select } from '@/components/ui/select'
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/state'
 import { TimeChart } from '@/components/ui/time-chart'
-import { WorkspaceHeader } from './WorkspaceHeader'
+import { WorkspaceContent } from './WorkspaceHeader'
 import { cleanSearch } from './search'
 import type { TrendResp } from '@/lib/cube'
 import { STACKABLE, TREND_METRICS, trendChart } from './trend-data'
@@ -27,14 +26,12 @@ function formatTrendValue(n: number, metric: TrendMetric, locale: string): strin
 }
 
 export function TrendView({
-  tabs,
   search,
   resp,
   isLoading,
   error,
   onRetry,
 }: {
-  tabs?: React.ReactNode
   search: AnalyticsSearch
   resp: TrendResp | undefined
   isLoading: boolean
@@ -45,8 +42,8 @@ export function TrendView({
   const locale = i18n.language
   const navigate = useNavigate({ from: '/admin/stats' })
   const metric: TrendMetric = search.measure ?? 'amount'
-  const setStack = (v: StackDim | 'none') => void navigate({ search: (prev) => cleanSearch({ ...prev, stack: v === 'none' ? undefined : v }) })
-  const pickMetric = (measure: TrendMetric) => void navigate({ search: (prev) => cleanSearch({ ...prev, measure }) })
+  const setStack = (v: StackDim | 'none') => void navigate({ resetScroll: false, search: (prev) => cleanSearch({ ...prev, stack: v === 'none' ? undefined : v }) })
+  const pickMetric = (measure: TrendMetric) => void navigate({ resetScroll: false, search: (prev) => cleanSearch({ ...prev, measure }) })
 
   // 从当前响应直接算出峰值与均量（不额外发请求），放在工作区顶栏右侧作为即时洞察。
   let summary: React.ReactNode = null
@@ -100,8 +97,7 @@ export function TrendView({
   }
 
   return (
-    <Card className="min-w-0 overflow-hidden">
-      <WorkspaceHeader tabs={tabs} summary={summary} />
+    <WorkspaceContent summary={summary}>
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/55 px-4 py-2.5 sm:px-5">
         <Segmented ariaLabel={t('charts:metric')} options={TREND_METRICS.map((value) => ({ value, label: t(`charts:metric_${value}`) }))} value={metric} onChange={pickMetric} size="sm" />
         <label className="inline-flex min-h-8 items-center gap-2 text-xs text-muted-foreground">
@@ -129,7 +125,7 @@ export function TrendView({
           <TrendPlot key={`${metric}-${resp.stack ?? 'none'}`} resp={resp} metric={metric} hideWindowFooter />
         )}
       </div>
-    </Card>
+    </WorkspaceContent>
   )
 }
 

@@ -91,7 +91,8 @@ export function SearchInput({
               onClear?.()
               input.current?.focus({ preventScroll: true })
             }}
-            className="absolute right-1 flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground outline-none transition-[color,background-color,transform] duration-150 ease-out hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary/70 enabled:active:scale-[0.94]"
+            disabled={props.disabled || props.readOnly}
+            className="absolute right-1 flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-[color,background-color,scale] duration-150 ease-out motion-reduce:transition-none enabled:hover:bg-muted enabled:hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring enabled:active:scale-[0.96] disabled:cursor-not-allowed disabled:text-muted-foreground/60"
           >
             <X aria-hidden className="h-3.5 w-3.5" />
           </m.button>

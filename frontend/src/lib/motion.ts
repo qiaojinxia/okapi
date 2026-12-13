@@ -7,7 +7,7 @@ export const EASE_OUT = [0.2, 0, 0, 1] as const
 export const SPRING_SNAPPY: Transition = { type: 'spring', duration: 0.3, bounce: 0 }
 
 /// 共享滑动指示器弹簧（Segmented / Tabs / 侧栏激活条）。
-export const SPRING_INDICATOR: Transition = { type: 'spring', duration: 0.38, bounce: 0 }
+export const SPRING_INDICATOR = SPRING_SNAPPY
 
 /// 抽屉大表面弹簧（有物理分量，中断时自然折返）。
 export const SPRING_DRAWER: Transition = { type: 'spring', duration: 0.42, bounce: 0 }

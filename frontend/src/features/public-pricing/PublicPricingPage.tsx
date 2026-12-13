@@ -1,5 +1,5 @@
 import { getRouteApi, Link } from '@tanstack/react-router'
-import { Boxes, ChevronDown, Languages, LayoutGrid, List, Moon, SlidersHorizontal, Sun, X } from 'lucide-react'
+import { Boxes, ChevronDown, LayoutGrid, List, SlidersHorizontal, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { CatalogSearch, PricingGroup, TokenUnit } from './types'
@@ -19,7 +19,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/input'
-import { Menu, MenuItem, MenuLabel } from '@/components/ui/menu'
+import { AppearanceControls } from '@/components/appearance-controls'
 import { PageHeader } from '@/components/ui/page'
 import { SearchInput } from '@/components/ui/search-input'
 import { Segmented } from '@/components/ui/segmented'
@@ -27,9 +27,8 @@ import { Select } from '@/components/ui/select'
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/state'
 import { TBody, THead, Table, Th, Tr } from '@/components/ui/table'
 import { getKey } from '@/lib/api'
-import { describeError, switchLanguage } from '@/lib/i18n'
+import { describeError } from '@/lib/i18n'
 import { formatRatio } from '@/lib/money'
-import { useTheme } from '@/lib/theme'
 import { cn } from '@/lib/utils'
 
 const pricingRoute = getRouteApi('/pricing')
@@ -74,7 +73,6 @@ function ModelCatalogWorkspace({
   embedded: boolean
 }) {
   const { t, i18n } = useTranslation()
-  const theme = useTheme()
   const signedIn = getKey() !== null
   const vendorNav = useRef<HTMLElement>(null)
   const [filtersOpen, setFiltersOpen] = useState(false)
@@ -181,11 +179,11 @@ function ModelCatalogWorkspace({
           <div className="mb-3 flex items-center justify-between px-1"><h2 className="text-xs font-semibold text-muted-foreground">{t('catalog:vendors')}</h2><span className="text-xs text-muted-foreground lg:hidden">{t('catalog:swipeVendors')}</span></div>
           <nav ref={vendorNav} aria-label={t('catalog:vendors')} className="flex gap-1.5 overflow-x-auto pb-2 lg:max-h-[calc(100dvh-180px)] lg:flex-col lg:overflow-y-auto lg:pb-0">
             <button type="button" aria-pressed={!search.vendor} onClick={() => patch({ vendor: undefined })}
-              className={cn('flex min-h-11 shrink-0 items-center gap-2.5 rounded-xl px-3 text-sm outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70', !search.vendor ? 'bg-primary-soft font-semibold text-primary-ink' : 'hover:bg-muted')}>
+              className={cn('flex min-h-11 shrink-0 items-center gap-2.5 rounded-xl px-3 text-sm outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring', !search.vendor ? 'bg-primary-soft font-semibold text-primary-ink' : 'hover:bg-muted')}>
               <Boxes className="m-1.5 h-5 w-5" /><span className="flex-1 whitespace-nowrap text-left">{t('catalog:allVendors')}</span><span className="text-xs font-normal">{catalog.stats.isSuccess ? totalModels : '—'}</span>
             </button>
             {vendors.map(({ vendor, count }) => <button key={vendor.id} type="button" aria-pressed={search.vendor === vendor.id} onClick={() => patch({ vendor: vendor.id })}
-              className={cn('flex min-h-11 shrink-0 items-center gap-2.5 rounded-xl px-3 py-1.5 text-sm outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70', search.vendor === vendor.id ? 'bg-primary-soft font-semibold text-primary-ink' : 'text-muted-foreground hover:bg-muted hover:text-foreground')}>
+              className={cn('flex min-h-11 shrink-0 items-center gap-2.5 rounded-xl px-3 py-1.5 text-sm outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring', search.vendor === vendor.id ? 'bg-primary-soft font-semibold text-primary-ink' : 'text-muted-foreground hover:bg-muted hover:text-foreground')}>
               <VendorIcon vendor={vendor} size="sm" /><span className="min-w-0 flex-1 truncate text-left" title={vendor.name}>{vendor.name || t('catalog:otherVendor')}</span><span className="text-xs font-normal">{count}</span>
             </button>)}
           </nav>
@@ -193,7 +191,7 @@ function ModelCatalogWorkspace({
         <div className="min-w-0 w-full flex-1">
           <SearchInput className="w-full max-w-xl" value={search.q ?? ''} onChange={(q) => patch({ q: q || undefined })} aria-label={t('pricing:searchHint')} placeholder={t('catalog:searchPlaceholder')} inputClassName="h-12 rounded-xl pl-10 text-base md:text-sm" />
           <button type="button" aria-expanded={filtersOpen} aria-controls="catalog-filters" onClick={() => setFiltersOpen((open) => !open)}
-            className="mt-3 flex min-h-11 w-full items-center gap-2 rounded-lg border border-border bg-card px-3 text-xs outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 sm:hidden">
+            className="mt-3 flex min-h-11 w-full items-center gap-2 rounded-lg border border-control-border bg-card px-3 text-xs font-medium transition-[background-color,border-color,color] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring aria-expanded:border-primary-soft-border aria-expanded:bg-primary-soft aria-expanded:text-primary-ink sm:hidden">
             <SlidersHorizontal aria-hidden className="h-4 w-4" /><span>{t('catalog:filtersAndPricing')}</span>{activeFilterCount > 0 && <Badge className="min-h-5 px-1.5 tabular-nums">{activeFilterCount}</Badge>}<span className="ml-auto truncate text-muted-foreground">{groupInfo ? groupName(groupInfo) : group || t('catalog:baseShort')} · USD / {unit}</span><ChevronDown aria-hidden className={cn('h-4 w-4 shrink-0 transition-transform duration-200 ease-[cubic-bezier(0.2,0,0,1)]', filtersOpen && 'rotate-180')} />
           </button>
           <div id="catalog-filters" className={cn(!filtersOpen && 'hidden sm:block')}>
@@ -272,28 +270,11 @@ function ModelCatalogWorkspace({
   return <div className="min-h-dvh bg-background">
     <header className="sticky top-0 z-20 border-b border-border bg-card">
       <div className="mx-auto flex h-16 max-w-[1480px] items-center justify-between px-4 sm:px-8">
-        <div className="flex items-center gap-6"><Link to="/" className="rounded focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"><BrandLockup /></Link>
+        <div className="flex items-center gap-6"><Link to="/" className="inline-flex rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"><BrandLockup /></Link>
           <span className="hidden border-l border-border pl-6 text-sm font-medium text-muted-foreground sm:block">{t('pricing:title')}</span></div>
-        <div className="flex items-center gap-2">
-          <Menu
-            align="end"
-            className="min-w-44"
-            trigger={
-              <Button variant="ghost" size="icon" className="h-9 w-9 text-muted-foreground hover:text-foreground" aria-label={t('common:language')}>
-                <Languages className="h-4 w-4" />
-              </Button>
-            }
-          >
-            <MenuLabel>{t('common:language')}</MenuLabel>
-            <MenuItem onSelect={() => void switchLanguage('zh-CN')} trailing={i18n.language === 'zh-CN' ? '✓' : undefined}>
-              {t('common:langZh')}
-            </MenuItem>
-            <MenuItem onSelect={() => void switchLanguage('en')} trailing={i18n.language === 'en' ? '✓' : undefined}>
-              {t('common:langEn')}
-            </MenuItem>
-          </Menu>
-          <Button variant="ghost" size="icon" className="h-9 w-9 text-muted-foreground hover:text-foreground" aria-label={t('common:theme')} onClick={theme.toggle}>{theme.resolved === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}</Button>
-          <Link to={signedIn ? '/portal' : '/'} className={buttonVariants({ size: 'sm' })}>{signedIn ? t('common:portal') : t('common:login')}</Link>
+        <div className="flex items-center gap-1 md:gap-2">
+          <AppearanceControls themeControl="toggle" />
+          <Link to={signedIn ? '/portal' : '/'} className={buttonVariants({ size: 'sm', className: 'h-11 md:h-8' })}>{signedIn ? t('common:portal') : t('common:login')}</Link>
         </div>
       </div>
     </header>

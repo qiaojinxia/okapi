@@ -231,7 +231,7 @@ export function GuidedChecklist({ items }: { items: GuidedChecklistItem[] }) {
               <button
                 type="button"
                 onClick={item.onClick}
-                className="flex w-full cursor-pointer items-start gap-2 rounded-lg px-2 py-1.5 text-left transition-[color,background-color,border-color] outline-none hover:bg-card focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
+                className="flex w-full cursor-pointer items-start gap-2 rounded-lg px-2 py-1.5 text-left transition-[color,background-color,border-color] outline-none hover:bg-card focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
               >
                 {content}
               </button>

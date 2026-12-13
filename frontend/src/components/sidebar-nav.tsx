@@ -1,8 +1,9 @@
 import { Link, useNavigate } from '@tanstack/react-router'
 import { Search } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
+import { useReducedMotion } from 'motion/react'
 import * as m from 'motion/react-m'
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
 import { SearchInput } from '@/components/ui/search-input'
@@ -82,8 +83,7 @@ export function SidebarNav({ nav, rail, pathname, pendingPathname, onExpand, onN
       const isSlash = !e.metaKey && !e.ctrlKey && !e.altKey && e.key === '/' && !editable
       if (!isCmdK && !isSlash) return
       const input = root.current?.querySelector<HTMLInputElement>('input')
-      // 移动端侧栏未打开（inert/不可见）且无输入框时不拦截
-      if (!rail && (!input || input.offsetParent === null)) return
+      if (!rail && (!input || input.closest('[inert]'))) return
       e.preventDefault()
       if (rail) {
         focusAfterExpand.current = true
@@ -97,7 +97,7 @@ export function SidebarNav({ nav, rail, pathname, pendingPathname, onExpand, onN
     return () => window.removeEventListener('keydown', onGlobalKey)
   }, [rail, onExpand])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (query.trim() !== '') return
     const list = root.current?.querySelector('nav')
     const current = list?.querySelector('[aria-current=page]')
@@ -105,8 +105,8 @@ export function SidebarNav({ nav, rail, pathname, pendingPathname, onExpand, onN
     // 只移动导航自己的滚动区；深链和换页后当前入口保持可见。
     const bounds = list.getBoundingClientRect()
     const rect = current.getBoundingClientRect()
-    if (rect.top < bounds.top) list.scrollTop += rect.top - bounds.top
-    else if (rect.bottom > bounds.bottom) list.scrollTop += rect.bottom - bounds.bottom
+    if (rect.top < bounds.top + 8) list.scrollTop += rect.top - bounds.top - 8
+    else if (rect.bottom > bounds.bottom - 20) list.scrollTop += rect.bottom - bounds.bottom + 20
   }, [currentTo, rail, query])
 
   return (
@@ -159,10 +159,11 @@ export function SidebarNav({ nav, rail, pathname, pendingPathname, onExpand, onN
         )}
       </div>
       <m.nav
+        layoutRoot
         layoutScroll
         aria-label={t('common:navigation')}
         className={cn(
-          'flex min-h-0 flex-1 flex-col gap-4 overflow-x-hidden overflow-y-auto overscroll-contain pt-2.5 pb-5 [mask-image:linear-gradient(to_bottom,transparent,black_8px,black_calc(100%-20px),transparent)]',
+          'flex min-h-0 flex-1 flex-col gap-4 overflow-x-hidden overflow-y-auto overscroll-contain scroll-pt-2 scroll-pb-5 pt-2.5 pb-5 [mask-image:linear-gradient(to_bottom,transparent,black_8px,black_calc(100%-20px),transparent)]',
           rail ? 'px-2.5' : 'px-3',
         )}
       >
@@ -171,7 +172,7 @@ export function SidebarNav({ nav, rail, pathname, pendingPathname, onExpand, onN
             {group.title !== undefined && (rail ? (
               <span className="mx-2 mb-1 h-px bg-sidebar-border" aria-hidden />
             ) : (
-              <span className="mb-1 px-3 text-[11.5px] font-medium text-muted-foreground">{group.title}</span>
+              <span className="mb-1 truncate px-3 text-xs font-medium text-muted-foreground">{group.title}</span>
             ))}
             {group.items.map((item) => (
               <NavLink
@@ -193,8 +194,8 @@ export function SidebarNav({ nav, rail, pathname, pendingPathname, onExpand, onN
   )
 }
 
-const STATIC_ACTIVE_NAV_CLASS =
-  'bg-card font-medium text-foreground shadow-active-nav ring-1 ring-inset ring-border/75 dark:bg-sidebar-accent dark:ring-border/80'
+const ACTIVE_NAV_CLASS =
+  'bg-primary-soft font-semibold text-primary-ink shadow-active-nav ring-1 ring-inset ring-primary-soft-border hover:bg-primary-soft hover:text-primary-ink'
 
 export function NavLink({
   item,
@@ -209,49 +210,35 @@ export function NavLink({
   layoutPrefix?: string
   onClick?: () => void
 }) {
+  const reduced = useReducedMotion()
   return (
     <Tooltip content={rail ? item.label : ''} className="w-full">
       <Link
         to={item.to}
         aria-label={item.label}
         onClick={onClick}
-        activeOptions={{ exact: true }}
+        activeOptions={{ exact: true, includeSearch: false }}
         className={cn(
-          'relative flex min-h-11 w-full items-center rounded-lg py-2 text-sm text-sidebar-foreground/85 transition-[background-color,color] duration-150 ease-out md:min-h-9',
-          'hover:bg-sidebar-accent/80 hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary/70',
+          'relative flex min-h-11 w-full items-center rounded-lg py-2 text-sm text-sidebar-foreground transition-[background-color,color,box-shadow] duration-150 ease-out md:min-h-9',
+          'hover:bg-sidebar-accent/80 hover:text-foreground active:bg-primary-soft focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
           rail ? 'justify-center px-0' : 'px-3',
-          active && 'font-medium text-foreground hover:bg-transparent',
-          active && !layoutPrefix && STATIC_ACTIVE_NAV_CLASS,
+          active && ACTIVE_NAV_CLASS,
         )}
-        activeProps={{
-          'aria-current': 'page',
-          className: layoutPrefix ? 'font-medium text-foreground' : STATIC_ACTIVE_NAV_CLASS,
-        }}
+        activeProps={layoutPrefix ? undefined : { className: ACTIVE_NAV_CLASS }}
       >
         {active && layoutPrefix && (
-          <>
-            <m.span
-              aria-hidden
-              layoutId={`nav-bg-${layoutPrefix}`}
-              transition={SPRING_INDICATOR}
-              className="pointer-events-none absolute inset-0 rounded-lg bg-card shadow-active-nav ring-1 ring-inset ring-border/75 dark:bg-sidebar-accent dark:ring-border/80"
-            />
-            <m.span
-              aria-hidden
-              layoutId={`nav-bar-${layoutPrefix}`}
-              transition={SPRING_INDICATOR}
-              className="pointer-events-none absolute top-2 bottom-2 left-1 z-10 w-[3px] rounded-full bg-primary/85"
-            />
-          </>
+          <m.span
+            aria-hidden
+            layoutId={reduced ? undefined : `nav-bar-${layoutPrefix}`}
+            transition={SPRING_INDICATOR}
+            className="pointer-events-none absolute top-2 bottom-2 left-1 w-[3px] rounded-full bg-primary"
+          />
         )}
         <span className={cn('relative z-10 flex min-w-0 items-center gap-2.5', rail && 'justify-center')}>
           {item.icon ? (
             <item.icon
               aria-hidden
-              className={cn(
-                'h-4 w-4 shrink-0 transition-[color,opacity] duration-150',
-                active ? 'text-primary opacity-100' : 'opacity-90',
-              )}
+              className={cn('h-4 w-4 shrink-0 transition-opacity duration-150', !active && 'opacity-90')}
             />
           ) : (
             <span className="h-4 w-4 shrink-0" />

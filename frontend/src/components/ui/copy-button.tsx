@@ -74,8 +74,8 @@ export function CopyButton({ value, label, size = 'sm', className }: CopyButtonP
           void copy(value)
         }}
         className={cn(
-          'relative inline-flex shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none transition-[color,background-color,transform] duration-150 ease-out enabled:active:scale-[0.96]',
-          'hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary/70',
+          'relative inline-flex shrink-0 items-center justify-center rounded-md text-muted-foreground transition-[color,background-color,scale] duration-150 ease-out motion-reduce:transition-none enabled:active:scale-[0.96]',
+          'hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring',
           dim,
           className,
         )}

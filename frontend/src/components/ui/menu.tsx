@@ -1,10 +1,18 @@
-import type { LucideIcon } from 'lucide-react'
+import { Check, type LucideIcon } from 'lucide-react'
 import { AnimatePresence, useIsPresent, useReducedMotion } from 'motion/react'
 import * as m from 'motion/react-m'
 import { cloneElement, createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { POPOVER_ENTER, POPOVER_EXIT, REDUCED_FADE } from '@/lib/motion'
+import { POPOVER_EXIT, REDUCED_FADE } from '@/lib/motion'
 import { cn } from '@/lib/utils'
+
+function revealMenuItem(container: HTMLElement | null, item: HTMLElement | undefined) {
+  if (!container || !item || container.scrollHeight <= container.clientHeight) return
+  const parent = container.getBoundingClientRect()
+  const child = item.getBoundingClientRect()
+  if (child.top < parent.top + 6) container.scrollTop += child.top - parent.top - 6
+  else if (child.bottom > parent.bottom - 6) container.scrollTop += child.bottom - parent.bottom + 6
+}
 
 interface MenuCtx {
   close: () => void
@@ -53,6 +61,7 @@ export function Menu({ trigger, align = 'end', strategy = 'absolute', className,
     const items = panel.current?.querySelectorAll<HTMLButtonElement>('[role=menuitem]:not(:disabled)')
     const first = startAtEnd.current ? items?.[items.length - 1] : items?.[0]
     ;(first ?? panel.current)?.focus({ preventScroll: true })
+    revealMenuItem(panel.current, first)
     const onDown = (e: PointerEvent) => {
       const target = e.target as Node | null
       if (!root.current?.contains(target) && !panel.current?.contains(target)) setOpen(false)
@@ -69,8 +78,6 @@ export function Menu({ trigger, align = 'end', strategy = 'absolute', className,
     if (!open || strategy !== 'fixed') return
     const anchor = root.current?.getBoundingClientRect()
     if (!anchor) return
-    // 用 offsetHeight 而非 getBoundingClientRect().height：弹层带 animate-zoom-in（scale 0.95），
-    // 首帧测量缩放后高度会低估真实高度，动画结束放大回 1.0 时可能把顶部推到视口外。
     const height = panel.current?.offsetHeight ?? 0
     const gap = 6
     const margin = 8
@@ -230,13 +237,14 @@ function MenuPanel({
           if (next === null) return
           e.preventDefault()
           items[next]?.focus({ preventScroll: true })
+          revealMenuItem(panel.current, items[next])
         }}
         style={strategy === 'fixed' ? place : undefined}
-        initial={reduced ? { opacity: 0 } : { opacity: 0, scale: 0.96, y: flipped ? 6 : -6 }}
-        animate={reduced ? { opacity: 1, transition: REDUCED_FADE } : { opacity: 1, scale: 1, y: 0, transition: POPOVER_ENTER }}
-        exit={reduced ? { opacity: 0, transition: REDUCED_FADE } : { opacity: 0, scale: 0.98, y: flipped ? 4 : -4, transition: POPOVER_EXIT }}
+        initial={false}
+        animate={{ opacity: 1, scale: 1, transition: REDUCED_FADE }}
+        exit={reduced ? { opacity: 0, transition: REDUCED_FADE } : { opacity: 0, scale: 0.98, transition: POPOVER_EXIT }}
         className={cn(
-          'z-50 flex min-w-48 flex-col gap-0.5 overflow-y-auto overscroll-contain rounded-xl border border-border/85 bg-popover p-1.5 shadow-popover',
+          'z-50 flex min-w-48 flex-col gap-0.5 overflow-y-auto overscroll-contain rounded-xl border border-border/85 bg-popover p-1.5 shadow-popover [&>button]:shrink-0',
           !isPresent && 'pointer-events-none',
           strategy === 'fixed' ? 'fixed' : cn('absolute top-full mt-1.5', align === 'end' ? 'right-0' : 'left-0'),
           flipped
@@ -257,7 +265,7 @@ export function MenuItem({
   onSelect,
   destructive = false,
   disabled = false,
-  /// 右侧附注（快捷键 / 当前值）。
+  current = false,
   trailing,
 }: {
   icon?: LucideIcon
@@ -265,6 +273,7 @@ export function MenuItem({
   onSelect?: () => void
   destructive?: boolean
   disabled?: boolean
+  current?: boolean
   trailing?: React.ReactNode
 }) {
   const { close } = useContext(Ctx)
@@ -272,6 +281,7 @@ export function MenuItem({
     <button
       type="button"
       role="menuitem"
+      aria-current={current || undefined}
       tabIndex={-1}
       disabled={disabled}
       onClick={() => {
@@ -280,15 +290,15 @@ export function MenuItem({
       }}
       className={cn(
         'flex min-h-11 w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[13px] outline-none transition-[color,background-color] duration-150 md:min-h-8',
-        'focus-visible:bg-accent disabled:pointer-events-none disabled:opacity-50',
-        destructive ? 'text-destructive-ink hover:bg-destructive-soft' : 'hover:bg-accent',
+        'focus-visible:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50',
+        destructive ? 'text-destructive-ink hover:bg-destructive-soft focus-visible:bg-destructive-soft' : 'hover:bg-accent',
+        current && 'bg-primary-soft font-medium text-primary-ink hover:bg-primary-soft focus-visible:bg-primary-soft',
       )}
     >
-      {Icon && <Icon aria-hidden className="h-3.5 w-3.5 shrink-0 opacity-75" />}
+      {Icon && <Icon aria-hidden className="h-4 w-4 shrink-0" />}
       <span className="flex-1 truncate">{children}</span>
-      {trailing !== undefined && (
-        <span className="text-xs text-muted-foreground">{trailing}</span>
-      )}
+      {trailing !== undefined && <span className="text-xs text-muted-foreground">{trailing}</span>}
+      {current && <Check aria-hidden className="h-4 w-4 shrink-0" />}
     </button>
   )
 }

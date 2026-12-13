@@ -3,17 +3,14 @@ import { useTranslation } from 'react-i18next'
 import {
   ChevronRight,
   CircleHelp,
-  Languages,
   LogOut,
   Menu as MenuIcon,
-  Monitor,
-  Moon,
   PanelLeftClose,
   PanelLeftOpen,
-  Sun,
   X,
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
+import { AppearanceControls } from '@/components/appearance-controls'
 import { BrandLockup } from '@/components/brand'
 import { NoticeCenter } from '@/components/notice-center'
 import { PoweredBy } from '@/components/powered-by'
@@ -21,17 +18,14 @@ import { NavLink, SidebarNav } from '@/components/sidebar-nav'
 import type { NavGroup, NavItem } from '@/components/sidebar-nav'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Menu, MenuItem, MenuLabel } from '@/components/ui/menu'
 import { Tooltip } from '@/components/ui/tooltip'
 import { useMe, usePermission } from '@/hooks/use-auth'
 import { useMediaQuery } from '@/hooks/use-media-query'
 import { useModalFocus } from '@/hooks/use-modal-focus'
 import { toast } from '@/components/ui/toast'
 import { apiFetch, clearKey, registerAuthExpired } from '@/lib/api'
-import { switchLanguage } from '@/lib/i18n'
 import { readLocal, rememberLocal } from '@/lib/storage'
 import { formatMoney } from '@/lib/money'
-import { useTheme } from '@/lib/theme'
 import { AnimatePresence, useIsPresent } from 'motion/react'
 import * as m from 'motion/react-m'
 import { OVERLAY_ENTER, OVERLAY_EXIT } from '@/lib/motion'
@@ -88,8 +82,7 @@ export function Shell({ nav: rawNav, workspace, children, fitViewport = false, o
   // 未作选择时为小桌面让出内容空间；显式展开或收起后始终尊重该偏好。
   const rail = desktop && (collapsedPref ?? !wideDesktop)
   const router = useRouter()
-  // 三个原始值各订阅一次：路由状态在一次切页里会变十几次，返回对象的 selector 每次都是新引用，
-  // 整个外壳（侧栏 / 顶栏）跟着重渲染；原始值没变就不渲染。
+  // 只订阅路径，不让同页筛选、分页的 pending 状态触发整个外壳重渲染。
   const pathname = useRouterState({ select: (s) => s.resolvedLocation?.pathname ?? s.location.pathname })
   const pendingPathname = useRouterState({
     select: (s) => {
@@ -97,7 +90,6 @@ export function Shell({ nav: rawNav, workspace, children, fitViewport = false, o
       return s.status === 'pending' && s.location.pathname !== resolved ? s.location.pathname : null
     },
   })
-  const navigating = useRouterState({ select: (s) => s.status === 'pending' })
   // 入场动画的 key 跟着「正在渲染的叶子路由」走，而不是 resolvedLocation：路由库先把新页面渲染出来，
   // 之后才更新 resolvedLocation，按后者做 key 会让新页面刚挂上就被拆掉重挂一遍。
   const pageKey = useMatches({ select: (matches) => matches[matches.length - 1]?.pathname ?? '' })
@@ -180,7 +172,8 @@ export function Shell({ nav: rawNav, workspace, children, fitViewport = false, o
     <div
       data-fit-viewport={fitViewport === 'desktop' ? 'desktop' : fitViewport ? 'all' : undefined}
       className={cn(
-        'flex min-h-dvh bg-background',
+        'flex min-h-dvh bg-background md:@container/shell md:grid md:grid-cols-[auto_minmax(0,1fr)] md:overflow-x-clip',
+        rail ? '[--nav-width:68px]' : '[--nav-width:16rem]',
         fitViewport === true && 'h-dvh',
         fitViewport === 'desktop' && 'md:h-dvh',
       )}
@@ -213,9 +206,9 @@ export function Shell({ nav: rawNav, workspace, children, fitViewport = false, o
         }}
         className={cn(
           'fixed inset-y-0 left-0 z-30 flex shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground',
-          'transition-[transform,width] duration-250 ease-[cubic-bezier(0.2,0,0,1)] md:sticky md:top-0 md:h-dvh md:translate-x-0',
-          rail ? 'w-[68px]' : 'w-72 max-w-[calc(100dvw-3rem)] md:w-64',
-          open ? 'translate-x-0 shadow-drawer' : '-translate-x-full',
+          'w-72 max-w-[calc(100dvw-3rem)] transition-[translate] ease-[cubic-bezier(0.2,0,0,1)]',
+          'md:sticky md:top-0 md:h-dvh md:w-[var(--nav-width)] md:translate-x-0 md:overflow-clip md:transition-[width] md:duration-200 md:[&>*]:w-[calc(var(--nav-width)-1px)]',
+          mobileOpen ? 'translate-x-0 shadow-drawer duration-250' : '-translate-x-full duration-180',
         )}
       >
         <div
@@ -226,8 +219,10 @@ export function Shell({ nav: rawNav, workspace, children, fitViewport = false, o
         >
           <Link
             to={nav[0]?.items[0]?.to ?? '/'}
+            aria-label={t('common:appName')}
+            activeOptions={{ exact: true }}
             onClick={() => setOpen(false)}
-            className="rounded-md outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
+            className="inline-flex rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
           >
             <BrandLockup compact={rail} />
           </Link>
@@ -253,25 +248,26 @@ export function Shell({ nav: rawNav, workspace, children, fitViewport = false, o
 
         {workspace && (workspace.permission === undefined || can(workspace.permission)) && (
           <div className={cn('shrink-0 border-t border-sidebar-border py-2', rail ? 'px-2.5' : 'px-3')}>
-            {!rail && <p className="px-3 pb-1 text-[11.5px] font-medium text-muted-foreground">{t('common:switchWorkspace')}</p>}
+            {!rail && <p className="truncate px-3 pb-1 text-xs font-medium text-muted-foreground">{t('common:switchWorkspace')}</p>}
             <NavLink item={workspace} rail={rail} onClick={() => setOpen(false)} />
           </div>
         )}
         <SidebarFooter rail={rail} onNavigate={() => setOpen(false)} />
       </aside>
 
-      <div className="flex min-w-0 flex-1 flex-col" inert={mobileOpen}>
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col" inert={mobileOpen}>
         <TopBar
           workspaceLabel={workspaceLabel}
           title={pageTitle}
           navOpen={mobileOpen}
-          navigating={navigating}
+          navigating={pendingPathname !== null}
           onOpenNav={() => setOpen(true)}
           collapsed={rail}
           onToggleNav={toggleCollapsed}
           onHelp={onHelp}
         />
-        <main id="main-content" tabIndex={-1} className={cn('flex flex-1 flex-col scroll-mt-16 px-4 py-5 outline-none sm:px-6 lg:px-8', fitActive && 'min-h-0')}>
+        {/* 左缘随侧栏移动，表格和图表只按最终可用宽度排版一次。 */}
+        <main id="main-content" tabIndex={-1} className={cn('flex flex-1 flex-col scroll-mt-16 px-4 py-5 outline-none sm:px-6 md:w-[calc(100cqw-var(--nav-width))] lg:px-8', fitActive && 'min-h-0')}>
           <div className={cn('mx-auto flex w-full max-w-[1600px] flex-col gap-4', fitActive && 'min-h-0 flex-1 [&>*]:shrink-0')}>
             {/* 仅换页时重播入场过渡：同页筛选 / 分页 / 切参数不重播 */}
             <div key={pageKey} className={cn('animate-page-enter', fitActive && 'min-h-0 flex-1')}>
@@ -305,7 +301,7 @@ function SidebarFooter({ rail, onNavigate }: { rail: boolean; onNavigate: () => 
           aria-label={t('profile:title')}
           onClick={onNavigate}
           activeProps={{ className: 'bg-primary-soft text-primary-ink', 'aria-current': 'page' }}
-          className={cn('group flex min-h-12 w-full items-center gap-3 rounded-lg outline-none transition-[color,background-color,border-color] hover:bg-sidebar-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70', rail ? 'justify-center' : 'px-2 py-2')}
+          className={cn('group flex min-h-12 w-full items-center gap-3 rounded-lg outline-none transition-[color,background-color,border-color] hover:bg-sidebar-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring', rail ? 'justify-center' : 'px-2 py-2')}
         >
           <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary-soft text-xs font-semibold text-primary-ink ring-1 ring-inset ring-primary-soft-border">
             {initial}
@@ -318,7 +314,7 @@ function SidebarFooter({ rail, onNavigate }: { rail: boolean; onNavigate: () => 
               </span>
             </div>
           )}
-          {!rail && <ChevronRight className="ml-auto h-4 w-4 shrink-0 text-muted-foreground/75 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-foreground" />}
+          {!rail && <ChevronRight className="ml-auto h-4 w-4 shrink-0 text-muted-foreground/75 transition-[translate,color] duration-150 motion-safe:group-hover:translate-x-0.5 group-hover:text-foreground" />}
         </Link>
       </Tooltip>
     </div>
@@ -344,7 +340,6 @@ function TopBar({ workspaceLabel, title, navOpen, navigating, onOpenNav, collaps
   const { t, i18n } = useTranslation()
   const navigate = useNavigate()
   const me = useMe()
-  const theme = useTheme()
 
   // 邮箱密码登录会在服务端建 Redis session（Team / TOTP 等页面靠它鉴权）。
   // 只清本地 key 会留下有效 session，共享设备上下一个人仍能操作那些页面——
@@ -358,12 +353,8 @@ function TopBar({ workspaceLabel, title, navOpen, navigating, onOpenNav, collaps
       })
   }
 
-  const ThemeIcon =
-    theme.preference === 'system' ? Monitor : theme.resolved === 'dark' ? Moon : Sun
-  const check = (on: boolean) => (on ? '✓' : undefined)
-
   return (
-    <header className="sticky top-0 z-20 flex min-h-14 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border bg-background px-4 py-1 sm:px-6 lg:px-8">
+    <header className="sticky top-0 z-20 flex min-h-14 shrink-0 flex-wrap items-center gap-y-1 border-b border-border bg-card px-3 py-1 sm:gap-x-1.5 sm:px-6 lg:px-8">
       {navigating && (
         <span aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] overflow-hidden">
           <span className="block h-full w-1/2 rounded-full bg-primary/65 animate-nav-progress" />
@@ -386,27 +377,28 @@ function TopBar({ workspaceLabel, title, navOpen, navigating, onOpenNav, collaps
         className="-ml-2 hidden h-9 w-9 text-muted-foreground hover:text-foreground md:inline-flex"
         aria-label={collapsed ? t('common:expandNav') : t('common:collapseNav')}
         aria-controls="app-navigation"
+        aria-expanded={!collapsed}
         onClick={onToggleNav}
       >
         {collapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
       </Button>
       {/* 顶栏以「空间 / 当前页」面包屑标明上下文，避免与页内 H1 机械重复同一标题 */}
-      <p key={title} className="flex min-w-0 flex-1 items-center gap-1.5 text-sm animate-fade-in">
-        <span className="hidden shrink-0 font-normal text-muted-foreground sm:inline">{workspaceLabel}</span>
-        {title && <span aria-hidden className="hidden shrink-0 text-muted-foreground/45 sm:inline">/</span>}
-        <span className="truncate font-semibold text-foreground">{title}</span>
+      <p className="flex min-w-0 flex-1 items-center gap-1.5 text-sm">
+        <span className="hidden shrink-0 font-normal text-muted-foreground lg:inline">{workspaceLabel}</span>
+        {title && <ChevronRight aria-hidden className="hidden size-3.5 shrink-0 text-muted-foreground lg:block" />}
+        <span className="truncate font-semibold text-foreground" title={title}>{title}</span>
       </p>
 
       {me.data && (
         <div className="hidden min-w-0 flex-wrap items-center gap-1.5 sm:flex">
-          <Link to="/portal/topup" className="inline-flex rounded-full outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">
+          <Link to="/portal/topup" className="inline-flex rounded-full outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
             <Badge variant="outline" className="h-7 gap-1.5 bg-card px-2.5 font-medium shadow-xs tabular-nums transition-[border-color] duration-150 hover:border-primary/40">
               <span className="font-normal text-muted-foreground">{t('common:balance')}</span>{' '}
               <span className="font-semibold text-foreground">{formatMoney(me.data.balance_micro, i18n.language)}</span>
             </Badge>
           </Link>
           {me.data.subscription_until_unix > 0 && (
-            <Link to="/portal/plans" className="inline-flex rounded-full outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">
+            <Link to="/portal/plans" className="inline-flex rounded-full outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
               <Badge variant="info" className="h-7 px-2.5 font-medium tabular-nums transition-opacity hover:opacity-85">
                 {t('portal:topBarSubQuota', { amount: formatMoney(me.data.subscription_remaining_micro, i18n.language) })}
               </Badge>
@@ -415,7 +407,7 @@ function TopBar({ workspaceLabel, title, navOpen, navigating, onOpenNav, collaps
           <Link
             to="/portal/models"
             search={{ group: me.data.group, available: true }}
-            className="inline-flex rounded-full outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
+            className="inline-flex rounded-full outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
           >
             <Badge variant="muted" className="h-7 px-2.5 font-mono text-[11px] transition-[color] duration-150 hover:text-foreground">
               {me.data.group}
@@ -438,44 +430,7 @@ function TopBar({ workspaceLabel, title, navOpen, navigating, onOpenNav, collaps
         </Tooltip>
       )}
 
-      <Menu
-        align="end"
-        className="min-w-44"
-        trigger={
-          <Button variant="ghost" size="icon" className="h-11 w-11 text-muted-foreground hover:text-foreground md:h-9 md:w-9" aria-label={t('common:language')}>
-            <Languages className="h-4 w-4" />
-          </Button>
-        }
-      >
-        <MenuLabel>{t('common:language')}</MenuLabel>
-        <MenuItem onSelect={() => void switchLanguage('zh-CN')} trailing={check(i18n.language === 'zh-CN')}>
-          {t('common:langZh')}
-        </MenuItem>
-        <MenuItem onSelect={() => void switchLanguage('en')} trailing={check(i18n.language === 'en')}>
-          {t('common:langEn')}
-        </MenuItem>
-      </Menu>
-
-      <Menu
-        align="end"
-        className="min-w-44"
-        trigger={
-          <Button variant="ghost" size="icon" className="h-11 w-11 text-muted-foreground hover:text-foreground md:h-9 md:w-9" aria-label={t('common:theme')}>
-            <ThemeIcon className="h-4 w-4" />
-          </Button>
-        }
-      >
-        <MenuLabel>{t('common:theme')}</MenuLabel>
-        <MenuItem icon={Sun} onSelect={() => theme.setPreference('light')} trailing={check(theme.preference === 'light')}>
-          {t('common:themeLight')}
-        </MenuItem>
-        <MenuItem icon={Moon} onSelect={() => theme.setPreference('dark')} trailing={check(theme.preference === 'dark')}>
-          {t('common:themeDark')}
-        </MenuItem>
-        <MenuItem icon={Monitor} onSelect={() => theme.setPreference('system')} trailing={check(theme.preference === 'system')}>
-          {t('common:themeSystem')}
-        </MenuItem>
-      </Menu>
+      <AppearanceControls themeControl="menu" />
 
       <span className="mx-0.5 hidden h-4 w-px bg-border/80 sm:block" aria-hidden />
 

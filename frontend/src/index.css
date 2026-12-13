@@ -27,6 +27,7 @@
   --color-scrim: var(--scrim);
   --color-ring: var(--primary);
   --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
   --color-primary-foreground: var(--primary-fg);
   --color-primary-ink: var(--primary-ink);
   --color-primary-soft: var(--primary-soft);
@@ -34,6 +35,7 @@
   --color-primary-subtle: var(--primary-subtle);
   --color-primary-subtle-border: var(--primary-subtle-border);
   --color-destructive: var(--destructive);
+  --color-destructive-hover: var(--destructive-hover);
   --color-destructive-ink: var(--destructive-ink);
   --color-destructive-soft: var(--destructive-soft);
   --color-destructive-soft-border: var(--destructive-soft-border);
@@ -109,10 +111,10 @@
 
   /* 入场动画一律不保留终态（fill-mode none）：终态若带 transform，元素会成为其内部
      fixed 定位子元素（确认框 / 提示）的包含块，弹层就会被困在抽屉里 */
-  --animate-fade-in: fade-in 0.18s ease-out;
+  --animate-fade-in: fade-in 0.15s ease-out;
   --animate-fade-up: fade-up 0.22s cubic-bezier(0.16, 1, 0.3, 1);
-  --animate-page-enter: page-enter 0.22s cubic-bezier(0.2, 0, 0, 1);
-  --animate-nav-progress: nav-progress 1.1s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  --animate-page-enter: page-enter 0.15s cubic-bezier(0.2, 0, 0, 1);
+  --animate-nav-progress: nav-progress 1.1s cubic-bezier(0.4, 0, 0.2, 1) 120ms infinite backwards;
   --animate-slide-in-right: slide-in-right 0.26s cubic-bezier(0.16, 1, 0.3, 1);
   --animate-slide-in-left: slide-in-left 0.26s cubic-bezier(0.16, 1, 0.3, 1);
   --animate-zoom-in: zoom-in 0.18s cubic-bezier(0.16, 1, 0.3, 1);
@@ -139,14 +141,8 @@
   }
 }
 @keyframes page-enter {
-  from {
-    opacity: 0;
-    transform: translateY(5px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
+  from { opacity: 0.78; }
+  to { opacity: 1; }
 }
 @keyframes nav-progress {
   0% {
@@ -218,49 +214,49 @@
   --table-radius: var(--radius-xl);
   color-scheme: light;
   /* 浅色主题：低饱和中性纸白与柔和层次，减少色偏与视觉噪点。语义色克制降彩度，保证对比度同时更耐看。 */
-  --bg: oklch(0.968 0.0035 85);
-  --fg: oklch(0.205 0.005 70);
-  --card: oklch(0.998 0.001 85);
-  --popover: oklch(0.999 0.001 85);
-  --muted: oklch(0.955 0.002 85);
-  --muted-fg: oklch(0.48 0.006 70);
-  --accent: oklch(0.948 0.003 85);
-  --border: oklch(0.914 0.003 85);
+  --bg: oklch(0.971 0.004 85);
+  --fg: oklch(0.235 0.022 258);
+  --card: oklch(1 0 0);
+  --popover: var(--card);
+  --muted: oklch(0.954 0.006 258);
+  --muted-fg: oklch(0.47 0.021 258);
+  --accent: oklch(0.938 0.012 258);
+  --border: oklch(0.908 0.008 258);
   /* 工具栏次级控件（outline 按钮、分段器、日期按钮）边框：衔接 --border 与 --input，同排视觉重量一致 */
-  --border-control: oklch(0.835 0.004 85);
-  /* 表单控件描边：柔和克制，与同排按钮/日期控件边框自然衔接，悬停加深、聚焦转主色 */
-  --input: oklch(0.815 0.0045 85);
-  /* 开关未选中轨道：独立于输入框描边，保证关闭态槽体清晰可辨 */
-  --switch-track: oklch(0.76 0.005 85);
-  --scrim: oklch(0 0 0 / 0.42);
-  --primary: oklch(0.47 0.11 258);
+  --border-control: oklch(0.827 0.013 258);
+  --input: oklch(0.64 0.022 258);
+  --switch-track: oklch(0.63 0.021 258);
+  --scrim: oklch(0.18 0.025 258 / 0.4);
+  --primary: oklch(0.493 0.155 258);
+  --primary-hover: color-mix(in oklab, var(--primary) 88%, var(--fg));
   --primary-fg: oklch(0.99 0 0);
   --destructive: oklch(0.52 0.145 24);
+  --destructive-hover: color-mix(in oklab, var(--destructive) 88%, var(--fg));
   --success: oklch(0.495 0.102 155);
   --warning: oklch(0.505 0.1 68);
   --info: oklch(0.5 0.088 224);
   /* 语义软底与高对比墨水（soft 用于胶囊/徽章/环比/筛选标签；subtle 用于 Alert/横幅/选中卡） */
-  --primary-ink: color-mix(in oklch, var(--primary) 88%, var(--fg));
+  --primary-ink: color-mix(in oklab, var(--primary) 87%, var(--fg));
   --primary-soft: color-mix(in oklch, var(--primary) 10%, transparent);
   --primary-soft-border: color-mix(in oklch, var(--primary) 20%, transparent);
   --primary-subtle: color-mix(in oklch, var(--primary) 6%, transparent);
   --primary-subtle-border: color-mix(in oklch, var(--primary) 24%, transparent);
-  --destructive-ink: color-mix(in oklch, var(--destructive) 88%, var(--fg));
+  --destructive-ink: color-mix(in oklab, var(--destructive) 88%, var(--fg));
   --destructive-soft: color-mix(in oklch, var(--destructive) 10%, transparent);
   --destructive-soft-border: color-mix(in oklch, var(--destructive) 20%, transparent);
   --destructive-subtle: color-mix(in oklch, var(--destructive) 6%, transparent);
   --destructive-subtle-border: color-mix(in oklch, var(--destructive) 26%, transparent);
-  --success-ink: color-mix(in oklch, var(--success) 88%, var(--fg));
+  --success-ink: color-mix(in oklab, var(--success) 88%, var(--fg));
   --success-soft: color-mix(in oklch, var(--success) 10%, transparent);
   --success-soft-border: color-mix(in oklch, var(--success) 20%, transparent);
   --success-subtle: color-mix(in oklch, var(--success) 6%, transparent);
   --success-subtle-border: color-mix(in oklch, var(--success) 25%, transparent);
-  --warning-ink: color-mix(in oklch, var(--warning) 88%, var(--fg));
+  --warning-ink: color-mix(in oklab, var(--warning) 88%, var(--fg));
   --warning-soft: color-mix(in oklch, var(--warning) 11%, transparent);
   --warning-soft-border: color-mix(in oklch, var(--warning) 22%, transparent);
   --warning-subtle: color-mix(in oklch, var(--warning) 7%, transparent);
   --warning-subtle-border: color-mix(in oklch, var(--warning) 28%, transparent);
-  --info-ink: color-mix(in oklch, var(--info) 88%, var(--fg));
+  --info-ink: color-mix(in oklab, var(--info) 88%, var(--fg));
   --info-soft: color-mix(in oklch, var(--info) 10%, transparent);
   --info-soft-border: color-mix(in oklch, var(--info) 20%, transparent);
   --info-subtle: color-mix(in oklch, var(--info) 6%, transparent);
@@ -322,10 +318,10 @@
   --letter-shadow: oklch(0.205 0.005 70);
   --letter-stamp-warning: var(--warning);
   --letter-seal: var(--destructive);
-  --sidebar: oklch(0.982 0.002 85);
-  --sidebar-fg: oklch(0.305 0.005 70);
-  --sidebar-accent: oklch(0.948 0.003 85);
-  --sidebar-border: oklch(0.93 0.003 85);
+  --sidebar: oklch(0.988 0.002 258);
+  --sidebar-fg: oklch(0.355 0.026 258);
+  --sidebar-accent: var(--accent);
+  --sidebar-border: var(--border);
   --chart-1: oklch(0.56 0.11 258);
   --chart-2: oklch(0.56 0.095 185);
   --chart-3: oklch(0.6 0.105 48);
@@ -338,46 +334,48 @@
 
 .dark {
   color-scheme: dark;
-  --bg: oklch(0.155 0.008 260);
-  --fg: oklch(0.935 0.004 250);
-  --card: oklch(0.2 0.009 260);
-  --popover: oklch(0.225 0.01 260);
-  --muted: oklch(0.255 0.009 260);
-  --muted-fg: oklch(0.67 0.008 255);
-  --accent: oklch(0.285 0.011 260);
-  --border: oklch(0.285 0.009 260);
-  --border-control: oklch(0.345 0.01 260);
-  --input: oklch(0.365 0.01 260);
-  --switch-track: oklch(0.39 0.01 260);
-  --scrim: oklch(0 0 0 / 0.62);
-  --primary: oklch(0.71 0.105 258);
+  --bg: oklch(0.178 0.014 258);
+  --fg: oklch(0.947 0.008 258);
+  --card: oklch(0.225 0.017 258);
+  --popover: oklch(0.258 0.018 258);
+  --muted: oklch(0.276 0.018 258);
+  --muted-fg: oklch(0.725 0.021 258);
+  --accent: oklch(0.318 0.023 258);
+  --border: oklch(0.322 0.019 258);
+  --border-control: oklch(0.402 0.024 258);
+  --input: oklch(0.552 0.026 258);
+  --switch-track: oklch(0.565 0.029 258);
+  --scrim: oklch(0.08 0.01 258 / 0.6);
+  --primary: oklch(0.74 0.127 258);
+  --primary-hover: color-mix(in oklab, var(--primary) 88%, white);
   --primary-fg: oklch(0.145 0.014 260);
   --destructive: oklch(0.69 0.14 25);
+  --destructive-hover: color-mix(in oklab, var(--destructive) 88%, white);
   --success: oklch(0.71 0.1 155);
   --warning: oklch(0.74 0.105 75);
   --info: oklch(0.72 0.085 220);
   /* 暗色软底与提亮墨水：全站所有语义胶囊与提示条共用，杜绝暗色发沉与同屏色差 */
-  --primary-ink: color-mix(in oklch, var(--primary) 72%, white);
+  --primary-ink: color-mix(in oklab, var(--primary) 72%, white);
   --primary-soft: color-mix(in oklch, var(--primary) 14%, transparent);
   --primary-soft-border: color-mix(in oklch, var(--primary) 24%, transparent);
   --primary-subtle: color-mix(in oklch, var(--primary) 10%, transparent);
   --primary-subtle-border: color-mix(in oklch, var(--primary) 30%, transparent);
-  --destructive-ink: color-mix(in oklch, var(--destructive) 72%, white);
+  --destructive-ink: color-mix(in oklab, var(--destructive) 72%, white);
   --destructive-soft: color-mix(in oklch, var(--destructive) 14%, transparent);
   --destructive-soft-border: color-mix(in oklch, var(--destructive) 26%, transparent);
   --destructive-subtle: color-mix(in oklch, var(--destructive) 10%, transparent);
   --destructive-subtle-border: color-mix(in oklch, var(--destructive) 32%, transparent);
-  --success-ink: color-mix(in oklch, var(--success) 72%, white);
+  --success-ink: color-mix(in oklab, var(--success) 72%, white);
   --success-soft: color-mix(in oklch, var(--success) 14%, transparent);
   --success-soft-border: color-mix(in oklch, var(--success) 24%, transparent);
   --success-subtle: color-mix(in oklch, var(--success) 10%, transparent);
   --success-subtle-border: color-mix(in oklch, var(--success) 30%, transparent);
-  --warning-ink: color-mix(in oklch, var(--warning) 72%, white);
+  --warning-ink: color-mix(in oklab, var(--warning) 72%, white);
   --warning-soft: color-mix(in oklch, var(--warning) 14%, transparent);
   --warning-soft-border: color-mix(in oklch, var(--warning) 26%, transparent);
   --warning-subtle: color-mix(in oklch, var(--warning) 10%, transparent);
   --warning-subtle-border: color-mix(in oklch, var(--warning) 32%, transparent);
-  --info-ink: color-mix(in oklch, var(--info) 72%, white);
+  --info-ink: color-mix(in oklab, var(--info) 72%, white);
   --info-soft: color-mix(in oklch, var(--info) 14%, transparent);
   --info-soft-border: color-mix(in oklch, var(--info) 24%, transparent);
   --info-subtle: color-mix(in oklch, var(--info) 10%, transparent);
@@ -426,7 +424,7 @@
   /* 暗色悬浮提示卡：比卡片亮一档的深板，细边轻投影自然浮起 */
   --note: var(--popover);
   --note-fg: var(--fg);
-  --note-border: oklch(0.32 0.01 260);
+  --note-border: var(--border-control);
   /* 暗色公告卡片：与系统卡片一致的中性深灰 */
   --letter: var(--card);
   --letter-fg: var(--fg);
@@ -437,10 +435,10 @@
   --letter-shadow: oklch(0 0 0);
   --letter-stamp-warning: var(--warning);
   --letter-seal: var(--destructive);
-  --sidebar: oklch(0.185 0.009 260);
-  --sidebar-fg: oklch(0.8 0.006 255);
-  --sidebar-accent: oklch(0.27 0.011 260);
-  --sidebar-border: oklch(0.26 0.009 260);
+  --sidebar: oklch(0.206 0.017 258);
+  --sidebar-fg: oklch(0.831 0.017 258);
+  --sidebar-accent: var(--accent);
+  --sidebar-border: var(--border);
   --chart-1: oklch(0.71 0.105 258);
   --chart-2: oklch(0.71 0.09 185);
   --chart-3: oklch(0.74 0.1 48);
@@ -507,8 +505,10 @@
     background-color: color-mix(in oklch, var(--muted-fg) 28%, transparent);
     background-clip: content-box;
   }
-  *::-webkit-scrollbar-thumb:hover {
-    background-color: color-mix(in oklch, var(--muted-fg) 48%, transparent);
+  @media (hover: hover) {
+    *::-webkit-scrollbar-thumb:hover {
+      background-color: color-mix(in oklch, var(--muted-fg) 48%, transparent);
+    }
   }
   *::-webkit-scrollbar-track {
     background: transparent;
@@ -658,14 +658,14 @@
    SVG 内不能读 CSS 变量，描边色取 --muted-fg 两套主题的 sRGB 近似值。 */
 select:not(.appearance-none, [multiple], [size]) {
   appearance: none;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23605d59' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23545b67' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
   background-position: right 0.715em center;
   background-size: 1.143em;
   padding-right: 2.3em;
 }
 .dark select:not(.appearance-none, [multiple], [size]) {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238e9398' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%239ea7b4' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
 }
 
 @layer utilities {
@@ -727,7 +727,7 @@ select:not(.appearance-none, [multiple], [size]) {
   background: linear-gradient(
     90deg,
     var(--muted) 0%,
-    color-mix(in oklch, var(--muted) 60%, var(--card)) 50%,
+    color-mix(in oklab, var(--muted) 60%, var(--card)) 50%,
     var(--muted) 100%
   );
   background-size: 200% 100%;
@@ -747,13 +747,13 @@ select:not(.appearance-none, [multiple], [size]) {
 :is(.channel-editor, .form-sections, [data-slot="drawer-body"]) > :is([data-slot="field-group"], [data-slot="optional-section"], [data-slot="channel-key-schedule"]) {
   border: 1px solid color-mix(in oklch, var(--border) 82%, transparent);
   border-radius: 0.875rem;
-  background: color-mix(in oklch, var(--muted) 28%, var(--card));
+  background: color-mix(in oklab, var(--muted) 28%, var(--card));
   padding: 1rem 1.0625rem;
   box-shadow: var(--field-group-shadow);
   transition: border-color 0.15s ease;
 }
 .dark :is(.channel-editor, .form-sections, [data-slot="drawer-body"]) > :is([data-slot="field-group"], [data-slot="optional-section"], [data-slot="channel-key-schedule"]) {
-  background: color-mix(in oklch, var(--muted) 32%, var(--card));
+  background: color-mix(in oklab, var(--muted) 32%, var(--card));
 }
 /* 抽屉正文不是 flex 容器（里面常混着说明文字、确认框），段与段之间用外边距拉开 */
 [data-slot="drawer-body"] > :is([data-slot="field-group"], [data-slot="optional-section"]) + *,

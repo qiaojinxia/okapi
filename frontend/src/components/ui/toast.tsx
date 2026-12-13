@@ -161,7 +161,7 @@ function ToastCard({ item, ref }: { item: ToastItem; ref?: React.Ref<HTMLDivElem
       <button
         type="button"
         aria-label={t('common:close')}
-        className="rounded-md p-1 text-muted-foreground outline-none transition-[color,background-color,border-color] hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
+        className="rounded-md p-1 text-muted-foreground outline-none transition-[color,background-color,border-color] hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
         onClick={() => dismissToast(item.id)}
       >
         <X aria-hidden className="h-3.5 w-3.5" />

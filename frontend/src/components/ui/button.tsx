@@ -7,23 +7,23 @@ import { cn } from '@/lib/utils'
 const buttonVariants = cva(
   [
     'relative inline-flex cursor-pointer items-center justify-center gap-2 rounded-lg text-sm font-medium whitespace-nowrap',
-    'transition-[color,background-color,border-color,box-shadow,transform] duration-150 ease-out select-none',
-    'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70',
-    'disabled:pointer-events-none disabled:opacity-50 enabled:active:scale-[0.96]',
+    'transition-[color,background-color,border-color,box-shadow,scale] duration-150 ease-out select-none motion-reduce:transition-none',
+    'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
+    'disabled:pointer-events-none disabled:opacity-50 not-disabled:not-aria-disabled:active:scale-[0.96]',
     '[&_svg]:shrink-0',
   ].join(' '),
   {
     variants: {
       variant: {
         default:
-          'bg-primary text-primary-foreground shadow-primary hover:bg-primary/92 hover:shadow-primary-hover',
-        secondary: 'bg-accent text-foreground hover:bg-accent/75',
+          'bg-primary text-primary-foreground shadow-primary hover:bg-primary-hover hover:shadow-primary-hover',
+        secondary: 'bg-muted text-foreground hover:bg-accent',
         outline:
           'border border-control-border bg-card shadow-control hover:bg-accent/55 hover:border-muted-foreground/50',
         ghost: 'hover:bg-accent/70 text-foreground',
         link: 'h-auto px-0 text-primary-ink underline-offset-4 hover:underline',
         destructive:
-          'bg-destructive text-primary-foreground shadow-destructive hover:bg-destructive/92',
+          'bg-destructive text-primary-foreground shadow-destructive hover:bg-destructive-hover',
       },
       size: {
         default: 'h-9 px-4',

@@ -180,7 +180,7 @@ function TagChip({
         aria-hidden={!isPresent || undefined}
         aria-label={t(isPending ? 'common:discardTag' : 'common:removeTag', { tag })}
         tabIndex={isPresent && isTabEntry ? 0 : -1}
-        className="flex h-11 w-11 shrink-0 items-center justify-center rounded text-muted-foreground outline-none transition-[color,background-color,transform] duration-150 ease-out hover:bg-destructive-soft hover:text-destructive-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 enabled:active:scale-[0.94] md:h-6 md:w-6"
+        className="flex h-11 w-11 shrink-0 items-center justify-center rounded text-muted-foreground transition-[color,background-color,scale] duration-150 ease-out motion-reduce:transition-none hover:bg-destructive-soft hover:text-destructive-ink focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring enabled:active:scale-[0.96] md:h-6 md:w-6"
         // 删除只处理这一项，不让失焦把输入框里其他待确认的内容一并加入。
         onPointerDown={(event) => event.preventDefault()}
         onFocus={onFocusTag}

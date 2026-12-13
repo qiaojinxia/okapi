@@ -90,7 +90,7 @@ function StateDot({
     'before:mr-1.5 before:inline-block before:size-1.5 before:shrink-0 before:rounded-full before:bg-current before:content-[""]',
     color,
     surface,
-    onClick && 'cursor-pointer transition-[filter,box-shadow] hover:brightness-95 dark:hover:brightness-110 outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70',
+    onClick && 'cursor-pointer transition-[filter,box-shadow] hover:brightness-95 dark:hover:brightness-110 outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
   )
   if (onClick) {
     return (
@@ -178,7 +178,7 @@ export function KeyStateDetail({
         </span>
       )}
       {onInspect && (
-        <ChevronRight aria-hidden className="h-3 w-3 shrink-0 text-muted-foreground/60 transition-transform group-hover/alert:translate-x-0.5 group-hover/alert:text-foreground" />
+        <ChevronRight aria-hidden className="h-3 w-3 shrink-0 text-muted-foreground/60 transition-[translate,color] motion-safe:group-hover/alert:translate-x-0.5 group-hover/alert:text-foreground" />
       )}
     </>
   )
@@ -187,7 +187,7 @@ export function KeyStateDetail({
     critical
       ? 'bg-destructive-subtle ring-destructive-subtle-border hover:bg-destructive-soft'
       : 'bg-warning-subtle ring-warning-subtle-border hover:bg-warning-soft',
-    onInspect && 'cursor-pointer outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70',
+    onInspect && 'cursor-pointer outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
   )
   if (onInspect) {
     return (
@@ -283,7 +283,7 @@ export function LastProbe({
           data-slot="last-probe"
           disabled={probing}
           onClick={onProbe}
-          className="-mx-1.5 inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-0.5 whitespace-nowrap outline-none transition-[color,background-color,border-color] hover:bg-accent/80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 disabled:cursor-wait disabled:opacity-70"
+          className="-mx-1.5 inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-0.5 whitespace-nowrap outline-none transition-[color,background-color,border-color] hover:bg-accent/80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-wait disabled:opacity-70"
         >
           {inner}
         </button>
@@ -331,7 +331,7 @@ export function LastBalance({
               type="button"
               disabled={refreshing}
               onClick={onRefresh}
-              className="-mr-1.5 inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] whitespace-nowrap text-muted-foreground tabular-nums outline-none transition-[color,background-color,border-color] hover:bg-accent/80 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 disabled:cursor-wait disabled:opacity-65"
+              className="-mr-1.5 inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] whitespace-nowrap text-muted-foreground tabular-nums outline-none transition-[color,background-color,border-color] hover:bg-accent/80 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-wait disabled:opacity-65"
             >
               <span>{t('admin:channelBalanceAt', { at: stampOf(when) })}</span>
               <RefreshCw aria-hidden className={cn('h-3 w-3 opacity-70', refreshing && 'animate-spin opacity-100')} />
@@ -503,10 +503,10 @@ export function SuccessRate24hBars({
                 <span
                   aria-hidden
                   className={cn(
-                    'block h-full rounded-full transition-[transform,opacity,filter] duration-100',
+                    'block h-full rounded-full transition-[scale,opacity,filter] duration-100',
                     variant === 'expanded' ? 'w-[4px]' : 'w-[3px]',
                     SLOT_BAR_CLASS[state],
-                    hovered && 'scale-y-115 brightness-110',
+                    hovered && 'motion-safe:scale-y-115 brightness-110',
                     hoveredIdx !== null && !hovered && 'opacity-65',
                   )}
                 />
@@ -557,7 +557,7 @@ export function Health24h({
       <>
         <button
           type="button"
-          className="group/health flex w-full min-w-0 cursor-pointer flex-col gap-2 rounded-lg text-left outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
+          className="group/health flex w-full min-w-0 cursor-pointer flex-col gap-2 rounded-lg text-left outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
           title={idle ? t('admin:timelineOpen') : t('admin:health24hHint', { p95: stat.ttft_p95_ms })}
           onClick={() => setOpen(true)}
         >
@@ -566,7 +566,7 @@ export function Health24h({
               <span>{t('admin:health24hSuccessRate')}</span>
               <ChevronRight
                 aria-hidden
-                className="h-3 w-3 shrink-0 text-muted-foreground/50 transition-[transform,color] group-hover/health:translate-x-0.5 group-hover/health:text-foreground"
+                className="h-3 w-3 shrink-0 text-muted-foreground/50 transition-[translate,color] motion-safe:group-hover/health:translate-x-0.5 group-hover/health:text-foreground"
               />
             </span>
             <span data-slot="health-24h" className="inline-flex min-w-0 items-baseline gap-1.5 whitespace-nowrap">
@@ -612,7 +612,7 @@ export function Health24h({
     <>
       <button
         type="button"
-        className="group/health -mx-2 -my-1 flex w-[calc(100%+1rem)] min-w-0 cursor-pointer flex-col gap-1.5 rounded-lg px-2 py-1 text-left outline-none transition-[color,background-color,border-color] hover:bg-accent/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
+        className="group/health -mx-2 -my-1 flex w-[calc(100%+1rem)] min-w-0 cursor-pointer flex-col gap-1.5 rounded-lg px-2 py-1 text-left outline-none transition-[color,background-color,border-color] hover:bg-accent/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
         title={idle ? t('admin:timelineOpen') : t('admin:health24hHint', { p95: stat.ttft_p95_ms })}
         onClick={() => setOpen(true)}
       >
@@ -621,7 +621,7 @@ export function Health24h({
             <span>{t('admin:channelStatus24h')}</span>
             <ChevronRight
               aria-hidden
-              className="h-3 w-3 shrink-0 text-muted-foreground/50 transition-[transform,color] group-hover/health:translate-x-0.5 group-hover/health:text-foreground"
+              className="h-3 w-3 shrink-0 text-muted-foreground/50 transition-[translate,color] motion-safe:group-hover/health:translate-x-0.5 group-hover/health:text-foreground"
             />
           </span>
           {' '}
@@ -782,7 +782,7 @@ export function ChannelUsage({
         {channelId !== undefined && (
           <ArrowUpRight
             aria-hidden
-            className="h-3 w-3 shrink-0 text-muted-foreground/50 opacity-0 transition-[opacity,transform,color] group-hover/usage:translate-x-0.5 group-hover/usage:-translate-y-0.5 group-hover/usage:text-foreground group-hover/usage:opacity-100"
+            className="h-3 w-3 shrink-0 text-muted-foreground/50 opacity-0 transition-[opacity,translate,color] motion-safe:group-hover/usage:translate-x-0.5 motion-safe:group-hover/usage:-translate-y-0.5 group-hover/usage:text-foreground group-hover/usage:opacity-100"
           />
         )}
         <span>{t('admin:channelColUsage30')}</span>
@@ -803,7 +803,7 @@ export function ChannelUsage({
           to="/admin/logs"
           search={{ channel_id: channelId }}
           data-slot="channel-usage"
-          className="group/usage -mx-2 -my-1 flex w-[calc(100%+1rem)] min-w-0 flex-col items-start gap-0.5 rounded-lg px-2 py-1 outline-none transition-[color,background-color,border-color] hover:bg-accent/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 md:items-end"
+          className="group/usage -mx-2 -my-1 flex w-[calc(100%+1rem)] min-w-0 flex-col items-start gap-0.5 rounded-lg px-2 py-1 outline-none transition-[color,background-color,border-color] hover:bg-accent/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring md:items-end"
         >
           {inner}
         </Link>

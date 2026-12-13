@@ -1,9 +1,10 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import type { LucideIcon } from 'lucide-react'
+import { useReducedMotion } from 'motion/react'
 import * as m from 'motion/react-m'
 import { SPRING_INDICATOR } from '@/lib/motion'
 import { cn } from '@/lib/utils'
-import { ChoiceRail, revealChoice } from './choice-rail'
+import { ChoiceRail, choiceStyles, revealChoice } from './choice-rail'
 
 export interface SegmentedOption<T extends string | number> {
   value: T
@@ -39,11 +40,12 @@ export function Segmented<T extends string | number>({
   dataSlot,
   className,
 }: SegmentedProps<T>) {
+  const reduced = useReducedMotion()
   const container = useRef<HTMLDivElement>(null)
   const id = useId()
   const [focused, setFocused] = useState(value)
   const enabled = options.filter((option) => !option.disabled)
-  const contentKey = JSON.stringify(options.map((option) => [option.value, option.label, !!option.icon]))
+  const contentKey = JSON.stringify(options.map((option) => option.value))
   const entry = enabled.some((option) => option.value === focused) ? focused : enabled.find((option) => option.value === value)?.value ?? enabled[0]?.value
   useEffect(() => { setFocused(value) }, [value])
   useEffect(() => {
@@ -61,18 +63,16 @@ export function Segmented<T extends string | number>({
     return () => observer.disconnect()
   }, [value, contentKey])
   return (
-    <ChoiceRail container={container} label={ariaLabel}>
+    <ChoiceRail container={container} contentKey={contentKey} label={ariaLabel}>
     <m.div ref={container}
+      layoutRoot
       layoutScroll
       id={id}
       role="group"
       data-slot={dataSlot}
       aria-label={ariaLabel}
       onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setFocused(value) }}
-      className={cn(
-        'inline-flex min-w-0 max-w-full items-center gap-0.5 overflow-x-auto rounded-lg border border-control-border/80 bg-muted/65 p-0.5 shadow-inset scrollbar-none',
-        className,
-      )}
+      className={cn(choiceStyles.track, className)}
     >
       {options.map((o) => {
         const active = o.value === value
@@ -96,21 +96,22 @@ export function Segmented<T extends string | number>({
             }}
             onClick={() => { if (!active) onChange(o.value) }}
             className={cn(
-              'relative inline-flex shrink-0 items-center justify-center rounded-md font-medium whitespace-nowrap transition-[color] duration-150',
-              'focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary/70 disabled:pointer-events-none disabled:opacity-50',
+              choiceStyles.button,
+              'justify-center rounded-md disabled:pointer-events-none disabled:opacity-50',
               size === 'sm' ? 'h-11 px-2.5 text-xs md:h-7' : size === 'field' ? 'h-11 px-3 text-sm md:h-7.5' : 'h-11 px-3 text-sm md:h-8',
-              active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
+              active ? 'text-primary-ink' : choiceStyles.idle,
             )}
           >
             {active && (
               <m.span
                 aria-hidden
-                layoutId={`segmented-pill-${id}`}
+                layoutId={reduced ? undefined : `segmented-pill-${id}`}
+                layoutDependency={value}
                 transition={SPRING_INDICATOR}
-                className="pointer-events-none absolute inset-0 rounded-md bg-card shadow-xs ring-1 ring-inset ring-border/75"
+                className={choiceStyles.pill}
               />
             )}
-            <span className="relative z-10 inline-flex items-center gap-1.5">
+            <span className={choiceStyles.label}>
               {o.icon && <o.icon aria-hidden className={size === 'sm' ? 'h-3.5 w-3.5' : 'h-4 w-4'} />}
               {o.label}
             </span>

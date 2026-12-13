@@ -9,6 +9,7 @@ import { formatBp, formatCount, formatMoneyAggregate } from '@/lib/money'
 import { cn } from '@/lib/utils'
 import { numberFormat } from '@/lib/intl-cache'
 
+const META_ROW = 'flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1'
 const DELTA_PILL = 'inline-flex shrink-0 items-center rounded-full px-1.5 py-px text-[11px] leading-4 font-medium tabular-nums'
 
 /// 环比：当前 vs 上一同长窗口。`invert` 表示"涨是坏事"（错误率 / 时延）。
@@ -100,7 +101,7 @@ function MetricCell({
 }) {
   if (loading) {
     return (
-      <div className="flex min-w-0 flex-col bg-card px-4 py-3.5">
+      <div className="flex min-w-0 flex-col bg-card px-3 py-3.5 sm:px-4">
         <div className="flex items-center justify-between gap-2">
           <Skeleton className="h-3.5 w-14" />
           <Skeleton className="h-3.5 w-3.5 rounded-full" />
@@ -118,22 +119,16 @@ function MetricCell({
       aria-pressed={onClick ? active : undefined}
       onClick={onClick}
       className={cn(
-        'group/kpi relative flex min-w-0 flex-col bg-card px-4 pt-3.5 pb-4 text-left transition-[background-color] outline-none',
-        // 使用不透明 color-mix 混色，避免半透明底色透出外层 gap-px 的 bg-border 分隔底色而发灰发脏
-        onClick &&
-          !active &&
-          'cursor-pointer hover:bg-[color-mix(in_oklch,var(--muted)_42%,var(--card))] focus-visible:z-10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary/70',
-        onClick &&
-          active &&
-          'cursor-pointer focus-visible:z-10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary/70',
-        active &&
-          'bg-[color-mix(in_oklch,var(--primary)_4%,var(--card))] after:pointer-events-none after:absolute after:inset-x-4 after:bottom-0 after:h-[2px] after:rounded-full after:bg-primary/55 dark:bg-[color-mix(in_oklch,var(--primary)_9%,var(--card))]',
+        'group/kpi relative flex min-w-0 flex-col bg-card px-3 pt-3.5 pb-4 text-left transition-[background-color] sm:px-4',
+        onClick && 'focus-visible:z-10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
+        onClick && !active && 'hover:bg-[color-mix(in_oklab,var(--muted)_42%,var(--card))]',
+        active && 'bg-[color-mix(in_oklab,var(--primary)_6%,var(--card))] after:pointer-events-none after:absolute after:inset-x-3 after:bottom-0 after:h-0.5 after:rounded-full after:bg-primary dark:bg-[color-mix(in_oklab,var(--primary)_11%,var(--card))]',
       )}
     >
       <Icon
         aria-hidden
         className={cn(
-          'pointer-events-none absolute top-3.5 right-4 h-3.5 w-3.5 transition-[color,background-color,border-color]',
+          'pointer-events-none absolute top-3.5 right-3 size-3.5 transition-[color] sm:right-4',
           tone === 'bad'
             ? 'text-destructive/80'
             : tone === 'warn'
@@ -146,8 +141,8 @@ function MetricCell({
       {/* label 保持作为单元容器的直接子节点，确保语义结构和测试定位稳定 */}
       <span
         className={cn(
-          'pr-5 text-xs leading-4 font-medium transition-[color,background-color,border-color]',
-          active ? 'text-foreground' : 'text-muted-foreground group-hover/kpi:text-foreground/85',
+          'pr-5 text-xs leading-4 font-medium transition-[color]',
+          active ? 'text-primary-ink' : 'text-muted-foreground group-hover/kpi:text-foreground',
         )}
       >
         {label}
@@ -155,7 +150,7 @@ function MetricCell({
       <span
         title={typeof value === 'string' ? value : undefined}
         className={cn(
-          'mt-1 truncate text-[22px] leading-7 font-semibold tracking-tight tabular-nums',
+          'mt-1 text-xl leading-7 font-semibold tracking-tight tabular-nums [overflow-wrap:anywhere] sm:text-[22px]',
           tone === 'bad' ? 'text-destructive-ink' : tone === 'warn' ? 'text-warning-ink' : 'text-foreground',
         )}
       >
@@ -215,7 +210,7 @@ export function KpiStrip({
 
   const cur = total ?? {}
   const prev = previous ?? {}
-  const vsPrev = <span className="truncate text-[11px] leading-4 text-muted-foreground">{t('analytics:vsPrevious', { days })}</span>
+  const vsPrev = <span className="text-[11px] leading-4 text-muted-foreground">{t('analytics:vsPrevious', { days })}</span>
   const errBp = cur.error_rate_bp ?? 0
   const pick = (metric: TrendMetric) => (onPickMetric ? () => onPickMetric(metric) : undefined)
 
@@ -241,7 +236,7 @@ export function KpiStrip({
           label={t('common:requests')}
           value={formatCount(cur.requests ?? 0, locale)}
           sub={
-            <span className="flex min-w-0 items-center gap-1.5">
+            <span className={META_ROW}>
               <Delta cur={cur.requests ?? 0} prev={prev.requests} kind="count" locale={locale} />
               {vsPrev}
             </span>
@@ -256,7 +251,7 @@ export function KpiStrip({
           value={kpiMoney(cur.amount_micro ?? 0, locale)}
           sub={
             <>
-              <span className="flex min-w-0 items-center gap-1.5">
+              <span className={META_ROW}>
                 <Delta cur={cur.amount_micro ?? 0} prev={prev.amount_micro} kind="count" locale={locale} />
                 {spendMeta === null && vsPrev}
               </span>
@@ -264,7 +259,7 @@ export function KpiStrip({
                 <span
                   title={cur.known_margin_micro != null ? `${spendMeta} — ${t('analysis:costHint')}` : spendMeta}
                   className={cn(
-                    'block line-clamp-2 text-[11px] leading-4 text-muted-foreground tabular-nums',
+                    'block text-[11px] leading-4 text-muted-foreground tabular-nums',
                     cur.known_margin_micro != null && cur.known_margin_micro < 0 && 'text-destructive-ink',
                   )}
                 >
@@ -283,10 +278,10 @@ export function KpiStrip({
           value={formatCount(cur.tokens ?? 0, locale)}
           sub={
             <>
-              <span className="flex min-w-0 items-center gap-1.5">
+              <span className={META_ROW}>
                 <Delta cur={cur.tokens ?? 0} prev={prev.tokens} kind="count" locale={locale} />
               </span>
-              <span title={tokenMixText} className="block truncate text-[11px] leading-4 text-muted-foreground tabular-nums">
+              <span title={tokenMixText} className="block text-[11px] leading-4 text-muted-foreground tabular-nums">
                 {tokenMixText}
               </span>
             </>
@@ -301,9 +296,9 @@ export function KpiStrip({
           value={(cur.requests ?? 0) > 0 ? formatBp(errBp, locale) : '—'}
           tone={errBp >= 500 ? 'bad' : errBp >= 100 ? 'warn' : 'default'}
           sub={
-            <span className="flex min-w-0 items-center gap-1.5">
+            <span className={META_ROW}>
               {(cur.requests ?? 0) > 0 && (prev.requests ?? 0) > 0 && <Delta cur={errBp} prev={prev.error_rate_bp} kind="bp" invert locale={locale} />}
-              <span className="truncate text-[11px] leading-4 text-muted-foreground tabular-nums">
+              <span className="text-[11px] leading-4 text-muted-foreground tabular-nums">
                 {t('analytics:kpiErrors', { n: formatCount(cur.errors ?? 0, locale) })}
               </span>
             </span>
@@ -319,11 +314,11 @@ export function KpiStrip({
           sub={
             <>
               {cur.cache_hit_bp != null && prev.cache_hit_bp != null && (
-                <span className="flex min-w-0 items-center gap-1.5">
+                <span className={META_ROW}>
                   <Delta cur={cur.cache_hit_bp} prev={prev.cache_hit_bp} kind="bp" locale={locale} />
                 </span>
               )}
-              <span title={cachedText} className="block truncate text-[11px] leading-4 text-muted-foreground tabular-nums">
+              <span title={cachedText} className="block text-[11px] leading-4 text-muted-foreground tabular-nums">
                 {cachedText}
               </span>
             </>
@@ -346,7 +341,7 @@ export function KpiStrip({
             )
           }
           sub={
-            <span className="flex min-w-0 items-center gap-1.5">
+            <span className={META_ROW}>
               {(cur.requests ?? 0) > 0 && (prev.requests ?? 0) > 0 && cur.avg_latency_ms != null && (
                 <Delta
                   cur={cur.avg_latency_ms}
@@ -357,7 +352,7 @@ export function KpiStrip({
                 />
               )}
               {cur.avg_ttft_ms != null && (cur.ttft_samples ?? cur.avg_ttft_ms) > 0 ? (
-                <span className="truncate text-[11px] leading-4 text-muted-foreground tabular-nums">
+                <span className="text-[11px] leading-4 text-muted-foreground tabular-nums">
                   {t('analytics:kpiTtft', { v: formatCount(cur.avg_ttft_ms, locale) })}
                 </span>
               ) : (

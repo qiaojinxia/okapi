@@ -32,7 +32,8 @@ export function PasswordInput({
         aria-pressed={show}
         aria-label={show ? t('common:hidePassword') : t('common:showPassword')}
         onClick={() => setShow((v) => !v)}
-        className="absolute top-1/2 right-2 inline-flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground outline-none transition-[color,background-color,transform] duration-150 ease-out hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary/70 enabled:active:scale-[0.96]"
+        disabled={props.disabled}
+        className="absolute top-1/2 right-2 inline-flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground transition-[color,background-color,scale] duration-150 ease-out motion-reduce:transition-none enabled:hover:bg-muted enabled:hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring enabled:active:scale-[0.96] disabled:cursor-not-allowed disabled:opacity-60"
       >
         <AnimatePresence initial={false} mode="popLayout">
           <m.span key={show ? 'hide' : 'show'} {...iconMotion} className="inline-flex items-center justify-center">

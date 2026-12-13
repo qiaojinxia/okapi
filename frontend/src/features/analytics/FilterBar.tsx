@@ -98,13 +98,13 @@ export function FilterBar({ search, scope, trailing }: {
     >
       <div className="flex min-w-0 flex-wrap items-start justify-between gap-x-4 gap-y-2.5">
         <section aria-label={t('analytics:quickFilters')} className="min-w-0 max-w-full flex-1 basis-96 space-y-2">
-          <form className="flex min-w-0 flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); add() }}>
+          <form className="flex min-w-0 flex-wrap items-center gap-2 max-md:[&_input]:h-11 max-md:[&_select]:h-11" onSubmit={(e) => { e.preventDefault(); add() }}>
             <Select
               aria-label={t('analytics:filterDimension')}
               value={dim}
               onChange={(v) => { setDim(v as FilterDim); changeValue('') }}
               options={FILTER_DIMS.map((d) => ({ value: d, label: dimLabel[d] }))}
-              className="w-24 shrink-0 sm:w-28"
+              className="w-24 shrink-0 max-[380px]:w-full sm:w-28"
             />
             {dim === 'model' ? <ModelSearchInput
               id={inputId} aria-label={dimLabel[dim]} value={value} onChange={changeValue}
@@ -123,7 +123,7 @@ export function FilterBar({ search, scope, trailing }: {
               aria-label={dimLabel[dim]} value={value} onChange={changeValue} onSubmit={add}
               onBlur={() => setBlurred(true)} className="min-w-36 flex-1 sm:max-w-80"
               aria-invalid={showError || undefined} aria-describedby={showError ? `${inputId}-error` : undefined} />}
-            <Button type="submit" variant="outline" className="h-9 shrink-0 px-3 max-sm:w-full" disabled={value.trim() === '' || numericInvalid}>
+            <Button type="submit" variant="outline" className="h-11 shrink-0 px-3 max-sm:w-full md:h-9" disabled={value.trim() === '' || numericInvalid}>
               {t('analytics:addFilter')}
             </Button>
           </form>
@@ -139,7 +139,7 @@ export function FilterBar({ search, scope, trailing }: {
                 {chips.length > 1 && (
                   <button
                     type="button"
-                    className="min-h-7 cursor-pointer rounded px-2 text-xs text-muted-foreground underline-offset-2 outline-none transition-[color,background-color,border-color] hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
+                    className="min-h-7 cursor-pointer rounded px-2 text-xs text-muted-foreground underline-offset-2 outline-none transition-[color,background-color,border-color] hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                     onClick={() =>
                       apply({ user_id: undefined, api_key_id: undefined, channel_id: undefined, model: undefined, group: undefined })
                     }
@@ -152,7 +152,7 @@ export function FilterBar({ search, scope, trailing }: {
           )}
         </section>
         {trailing && (
-          <div className="flex min-w-0 max-w-full shrink-0 items-center lg:border-l lg:border-border/65 lg:pl-4">
+          <div className="flex min-w-0 max-w-full shrink-0 items-center max-sm:w-full lg:border-l lg:border-border/65 lg:pl-4">
             {trailing}
           </div>
         )}

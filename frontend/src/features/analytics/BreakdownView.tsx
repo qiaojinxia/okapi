@@ -7,13 +7,12 @@ import type { AnalyticsSearch, BreakdownDim } from '@/features/analytics/route-s
 import { BREAKDOWN_DIMS, FLOW_METRICS, type FlowMetric } from '@/features/analytics/route-state'
 import type { LogSearch } from '@/routes/admin.logs'
 import { Badge } from '@/components/ui/badge'
-import { Card } from '@/components/ui/card'
 import { ActionGroup, IconButton } from '@/components/ui/icon-button'
 import { Segmented } from '@/components/ui/segmented'
 import { Select } from '@/components/ui/select'
 import { ProviderMark } from '@/features/channels/ProviderChip'
 import { ADVANCED_KEYS, dimensionLabel } from './AnalysisControls'
-import { WorkspaceHeader } from './WorkspaceHeader'
+import { WorkspaceContent } from './WorkspaceHeader'
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/state'
 import { TBody, THead, Table, Td, Th, Tr } from '@/components/ui/table'
 import { cleanSearch, logsWindow } from '@/features/analytics/search'
@@ -96,7 +95,7 @@ function DeltaBadge({ bp, locale }: { bp: number | null; locale: string }) {
 }
 
 /// 拆分视图：高频 6 维度一键切换 + 头部构成占比带（与表格双向联动高亮）+ 行内下钻 / 追踪流向 / 查明细。
-export function BreakdownView({ tabs, search }: { tabs?: React.ReactNode; search: AnalyticsSearch }) {
+export function BreakdownView({ search }: { search: AnalyticsSearch }) {
   const { t, i18n } = useTranslation()
   const locale = i18n.language
   const navigate = useNavigate({ from: '/admin/stats' })
@@ -200,7 +199,7 @@ export function BreakdownView({ tabs, search }: { tabs?: React.ReactNode; search
   const setSortMetric = (metric: FlowMetric) =>
     void navigate({ resetScroll: false, search: (prev) => cleanSearch({ ...prev, metric }) })
   const setBy = (nextBy: BreakdownDim) =>
-    void navigate({ search: (prev) => cleanSearch({ ...prev, by: nextBy }) })
+    void navigate({ resetScroll: false, search: (prev) => cleanSearch({ ...prev, by: nextBy }) })
 
   const shareOf = (row: BreakdownRow): number =>
     sortMetric === 'requests'
@@ -238,7 +237,7 @@ export function BreakdownView({ tabs, search }: { tabs?: React.ReactNode; search
         type="button"
         onClick={() => setSortMetric(metric)}
         className={cn(
-          'inline-flex cursor-pointer items-center gap-1 rounded-sm outline-none transition-[color,background-color,border-color] hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70',
+          'inline-flex cursor-pointer items-center gap-1 rounded-sm outline-none transition-[color,background-color,border-color] hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
           align === 'right' && 'ml-auto flex-row-reverse',
           active && 'font-semibold text-primary-ink',
         )}
@@ -267,9 +266,7 @@ export function BreakdownView({ tabs, search }: { tabs?: React.ReactNode; search
   ) : undefined
 
   return (
-    <Card className="min-w-0 overflow-hidden">
-      <WorkspaceHeader tabs={tabs} summary={headerSummary} />
-
+    <WorkspaceContent summary={headerSummary}>
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/55 px-4 py-2.5 sm:px-5">
         <div className="flex flex-wrap items-center gap-1.5">
           <Segmented<BreakdownDim>
@@ -637,6 +634,6 @@ export function BreakdownView({ tabs, search }: { tabs?: React.ReactNode; search
       <div className="border-t border-border/60 bg-muted/20 px-4 py-2.5 text-xs text-muted-foreground sm:px-5">
         {t('analysis:unknownHint')} {hasCost && t('analysis:costHint')}
       </div>
-    </Card>
+    </WorkspaceContent>
   )
 }

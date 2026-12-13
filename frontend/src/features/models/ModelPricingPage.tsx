@@ -224,21 +224,7 @@ export function ModelPricingPage() {
               }
             />
           ) : (
-            <EmptyState
-              hint={t('admin:modelsEmptyHint')}
-              action={
-                <div className="flex flex-wrap justify-center gap-2">
-                  <Button variant="outline" onClick={() => setImporting(true)}>
-                    <Upload className="h-4 w-4" />
-                    {t('admin:importTitle')}
-                  </Button>
-                  <Button variant="outline" onClick={() => setDrawer({})}>
-                    <Plus className="h-4 w-4" />
-                    {t('admin:createModel')}
-                  </Button>
-                </div>
-              }
-            />
+            <EmptyState hint={t('admin:modelsEmptyHint')} />
           )
         }
       >

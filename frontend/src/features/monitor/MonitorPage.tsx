@@ -37,7 +37,7 @@ export function MonitorPage() {
   const navigate = routeApi.useNavigate()
   const tab: MonitorTab = search.tab ?? 'overview'
   const setTab = (next: MonitorTab) =>
-    void navigate({ search: next === 'overview' ? {} : { tab: next }, replace: true })
+    void navigate({ search: next === 'overview' ? {} : { tab: next }, replace: true, resetScroll: false })
   const [refresh, setRefresh] = useState<(typeof REFRESH)[number]>(10)
   const interval = refresh === 0 ? false : refresh * 1000
 
@@ -63,12 +63,10 @@ export function MonitorPage() {
         }
       />
       <Tabs variant="underline" items={items} active={tab} onChange={(id) => setTab(id as MonitorTab)} />
-      <div key={tab} className="animate-page-enter">
-        {tab === 'overview' && <OverviewTab interval={interval} />}
-        {tab === 'metrics' && <MetricsTab interval={interval} />}
-        {tab === 'trends' && <TrendsTab interval={interval} />}
-        {tab === 'logs' && <LogsTab interval={interval} />}
-      </div>
+      {tab === 'overview' && <OverviewTab interval={interval} />}
+      {tab === 'metrics' && <MetricsTab interval={interval} />}
+      {tab === 'trends' && <TrendsTab interval={interval} />}
+      {tab === 'logs' && <LogsTab interval={interval} />}
     </div>
   )
 }

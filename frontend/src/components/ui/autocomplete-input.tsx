@@ -194,7 +194,7 @@ export function AutocompleteInput({
         }}
       />
       {search && value && !disabled && !readOnly && (
-        <button type="button" aria-label={t('common:clear')} className="absolute inset-y-0 right-0 flex w-11 items-center justify-center rounded text-muted-foreground outline-none transition-[color,background-color,transform] duration-150 ease-out hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 enabled:active:scale-[0.94] md:w-9"
+        <button type="button" aria-label={t('common:clear')} className="absolute inset-y-0 right-0 flex w-11 items-center justify-center rounded text-muted-foreground transition-[color,background-color,scale] duration-150 ease-out motion-reduce:transition-none hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring enabled:active:scale-[0.96] md:w-9"
           onClick={() => { onChange(''); setActive(null); input.current?.focus(); setOpen(true) }}>
           <X aria-hidden className="h-3.5 w-3.5" />
         </button>

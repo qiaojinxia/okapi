@@ -66,7 +66,7 @@ export function Alert({
         <button
           type="button"
           aria-label={t('common:close')}
-          className="rounded-md p-1 text-muted-foreground outline-none transition-[color,background-color] hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
+          className="rounded-md p-1 text-muted-foreground outline-none transition-[color,background-color] hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
           onClick={onClose}
         >
           <X className="h-4 w-4" />

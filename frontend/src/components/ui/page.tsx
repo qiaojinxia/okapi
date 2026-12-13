@@ -81,5 +81,5 @@ export function ToolbarSearch({ className, ...props }: React.HTMLAttributes<HTML
 
 /// 页面内容的统一纵向节奏。
 export function PageBody({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
-  return <div className={cn('flex flex-col gap-4 animate-fade-in', className)} {...props} />
+  return <div className={cn('flex flex-col gap-4', className)} {...props} />
 }

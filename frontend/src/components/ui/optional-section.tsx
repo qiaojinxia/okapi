@@ -70,7 +70,7 @@ export function OptionalSection({ id, title, summary, hint, error, defaultOpen, 
           event.preventDefault()
           setExpanded(!open)
         }}
-        className="-mx-1.5 flex cursor-pointer list-none items-start gap-2 rounded-lg px-1.5 py-0.5 outline-none transition-[color,background-color,border-color] duration-150 hover:bg-muted/45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 [&::-webkit-details-marker]:hidden"
+        className="-mx-1.5 flex cursor-pointer list-none items-start gap-2 rounded-lg px-1.5 py-0.5 outline-none transition-[color,background-color,border-color] duration-150 hover:bg-muted/45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden"
       >
         <ChevronRight
           aria-hidden

@@ -69,7 +69,7 @@ export function HealthSummary() {
   const health = useDashboardHealth()
   const h = health.isError ? undefined : health.data
   const frame = (children: React.ReactNode) => <span role="region" aria-label={t('admin:dashboardSystemHealth')} className="inline-flex">{children}</span>
-  if (health.isError) return frame(<a href="#dashboard-attention" className="rounded text-warning-ink underline underline-offset-2 outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">{t('admin:dashboardSystemUnavailable')}</a>)
+  if (health.isError) return frame(<a href="#dashboard-attention" className="rounded text-warning-ink underline underline-offset-2 outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">{t('admin:dashboardSystemUnavailable')}</a>)
   if (!h) return frame(<span role="status">{t('admin:dashboardChecking')}</span>)
   const parts: { name: string; state: 'ok' | 'down' | 'off' }[] = [
     { name: 'PG', state: h.postgres ? 'ok' : 'down' },
@@ -119,7 +119,7 @@ export function HealthSummary() {
     </div>
   )
   return frame(<Tooltip content={detailCard}>
-    <span tabIndex={0} className={cn('rounded outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70', down.length > 0 && 'font-medium text-destructive-ink')}>
+    <span tabIndex={0} className={cn('rounded outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring', down.length > 0 && 'font-medium text-destructive-ink')}>
       {down.length > 0 ? t('admin:dashboardServicesDown', { names: down.map((part) => part.name).join(' / ') }) : t('admin:dashboardServicesOk', { ok: enabled.length, total: enabled.length })}
       <span className="sr-only"> ({detail})</span>
     </span>
@@ -347,14 +347,14 @@ export function AttentionStrip({ days }: { days: number }) {
   const visible = expanded ? items : items.slice(0, 4)
 
   return <section id="dashboard-attention" tabIndex={-1} aria-label={t('admin:dashboardPriorityActions')}
-    className="min-w-0 scroll-mt-20 overflow-hidden rounded-xl border border-border bg-card shadow-card outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">
+    className="min-w-0 scroll-mt-20 overflow-hidden rounded-xl border border-border bg-card shadow-card outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
     {items.length > 0 && <div id={listId} className="flex flex-wrap gap-px bg-border">
       {visible.map((item) => {
         const critical = item.tone === 'destructive'
         return <Link key={item.key} to={item.to} search={item.search} aria-label={item.text}
           className={cn(
-            'group relative flex min-h-11 min-w-0 flex-1 basis-[22.5rem] items-center gap-3 bg-card px-4 py-2.5 text-[13px] outline-none transition-[color,background-color,border-color] hover:bg-muted/45 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary/70',
-            critical && 'bg-[color-mix(in_oklch,var(--destructive)_4%,var(--card))] dark:bg-[color-mix(in_oklch,var(--destructive)_7%,var(--card))]',
+            'group relative flex min-h-11 min-w-0 flex-1 basis-[22.5rem] items-center gap-3 bg-card px-4 py-2.5 text-[13px] outline-none transition-[color,background-color,border-color] hover:bg-muted/45 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
+            critical && 'bg-[color-mix(in_oklab,var(--destructive)_4%,var(--card))] dark:bg-[color-mix(in_oklab,var(--destructive)_7%,var(--card))]',
           )}>
           <span className={cn('shrink-0 rounded-[5px] px-2 py-0.5 text-xs font-semibold whitespace-nowrap ring-1 ring-inset', critical ? 'bg-destructive-soft text-destructive-ink ring-destructive-soft-border' : 'bg-warning-soft text-warning-ink ring-warning-soft-border')}>{critical ? t('admin:attnCritical') : t('admin:attnNotice')}</span>
           <span className="min-w-0 flex-1 leading-5"><b className="font-semibold">{item.summary}</b><span className="text-muted-foreground"> · {item.text}</span></span>
@@ -363,7 +363,7 @@ export function AttentionStrip({ days }: { days: number }) {
       })}
     </div>}
     {items.length > 4 && <button type="button" aria-expanded={expanded} aria-controls={listId} onClick={() => setExpanded((value) => !value)}
-      className="flex min-h-9 w-full items-center justify-center gap-1 border-t border-border text-xs text-muted-foreground outline-none hover:bg-muted/50 hover:text-primary-ink focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary/70">
+      className="flex min-h-9 w-full items-center justify-center gap-1 border-t border-border text-xs text-muted-foreground outline-none hover:bg-muted/50 hover:text-primary-ink focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring">
       {expanded ? t('admin:dashboardShowLess') : t('admin:dashboardAllIssues', { count: items.length })}<ChevronRight aria-hidden size={12} className={cn('transition-transform', expanded ? '-rotate-90' : 'rotate-90')} />
     </button>}
     {incomplete && <div role="alert" className={cn('flex min-w-0 items-center gap-2 px-3.5 py-2 text-[13px] text-muted-foreground', items.length > 0 && 'border-t border-border')}>

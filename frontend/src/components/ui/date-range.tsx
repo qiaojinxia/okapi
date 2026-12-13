@@ -45,7 +45,7 @@ function formatDateTimeLabel(value: string): string {
 }
 
 const TRIGGER =
-  'inline-flex h-11 md:h-9 min-w-0 max-w-full items-center gap-2 rounded-lg border border-control-border bg-card px-3 text-sm font-medium text-foreground shadow-control transition-[color,background-color,border-color] duration-150 hover:border-muted-foreground/50 hover:bg-accent/55 focus-visible:border-primary focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary/70 aria-expanded:border-primary/50'
+  'inline-flex h-11 md:h-9 min-w-0 max-w-full items-center gap-2 rounded-lg border border-control-border bg-card px-3 text-sm font-medium text-foreground shadow-control transition-[color,background-color,border-color] duration-150 hover:border-muted-foreground/50 hover:bg-accent/55 focus-visible:border-primary focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring aria-expanded:border-primary aria-expanded:text-primary-ink'
 
 const POPOVER_FOOTER =
   'sticky bottom-0 z-10 flex items-center justify-end gap-2 border-t border-border bg-popover px-3 py-2.5'
@@ -59,7 +59,7 @@ export function DateTrigger({ active = false, className, children, ...props }: B
       {...props}
       className={cn(
         TRIGGER,
-        active && 'border-primary-subtle-border bg-primary-subtle hover:border-primary-soft-border hover:bg-primary-soft',
+        active && 'border-primary-subtle-border bg-primary-subtle text-primary-ink hover:border-primary-soft-border hover:bg-primary-soft',
         className,
       )}
     >

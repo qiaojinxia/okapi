@@ -1,21 +1,24 @@
-/// 三视图（趋势 / 拆分 / 流向）共用的工作区卡片顶栏：
-/// 左侧页签贴齐底线，右侧放置该视图的实时摘要，切换视图时顶栏高度与基线零抖动。
-export function WorkspaceHeader({
-  tabs,
-  summary,
-}: {
-  tabs?: React.ReactNode
-  summary?: React.ReactNode
-}) {
-  if (!tabs && !summary) return null
+import type { ReactNode } from 'react'
+import { Card } from '@/components/ui/card'
+
+export function WorkspaceCard({ tabs, children }: { tabs: ReactNode; children: ReactNode }) {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border/75 bg-muted/15 px-4 pt-1 sm:px-5">
-      <div className="-mb-px flex min-w-0 items-center">{tabs}</div>
-      {summary && (
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pb-1 text-xs text-muted-foreground tabular-nums">
-          {summary}
-        </div>
-      )}
-    </div>
+    <Card className="min-w-0 overflow-hidden">
+      <div className="flex flex-wrap items-center justify-between bg-muted/15">
+        <div className="relative z-10 -mb-px flex min-w-0 items-center px-4 pt-1 sm:px-5">{tabs}</div>
+        {children}
+      </div>
+    </Card>
+  )
+}
+
+export function WorkspaceContent({ summary, children }: { summary?: ReactNode; children: ReactNode }) {
+  return (
+    <>
+      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-1.5 text-xs text-muted-foreground tabular-nums empty:hidden sm:px-5">
+        {summary}
+      </div>
+      <div className="w-full min-w-0 border-t border-border/75 bg-card">{children}</div>
+    </>
   )
 }

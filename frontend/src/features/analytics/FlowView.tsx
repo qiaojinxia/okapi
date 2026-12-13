@@ -7,13 +7,12 @@ import { Layer, Rectangle, ResponsiveContainer, Sankey, Tooltip } from 'recharts
 import type { AnalyticsSearch, FlowMetric } from '@/features/analytics/route-state'
 import { FLOW_METRICS } from '@/features/analytics/route-state'
 import { Badge } from '@/components/ui/badge'
-import { Card } from '@/components/ui/card'
 import { Segmented } from '@/components/ui/segmented'
 import { Select } from '@/components/ui/select'
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/state'
 import { TBody, THead, Table, Td, Th, Tr } from '@/components/ui/table'
 import { flowIdentity, flowShortName } from './flow-labels'
-import { WorkspaceHeader } from './WorkspaceHeader'
+import { WorkspaceContent } from './WorkspaceHeader'
 import { cleanSearch } from '@/features/analytics/search'
 import { cubeParams } from '@/lib/cube'
 import type { FlowNode, FlowResp } from '@/lib/cube'
@@ -36,7 +35,7 @@ function stageColor(stage: FlowNode['stage']): string {
 ///
 /// 悬停任意节点或路径时，仅保留直接关联的上下游节点与连线清晰高亮，
 /// 其余路径柔化退后；悬浮卡展示阶段、占比与下钻提示，点击具名节点直接设为筛选条件。
-export function FlowView({ tabs, search }: { tabs?: React.ReactNode; search: AnalyticsSearch }) {
+export function FlowView({ search }: { search: AnalyticsSearch }) {
   const { t, i18n } = useTranslation()
   const locale = i18n.language
   const navigate = useNavigate({ from: '/admin/stats' })
@@ -166,16 +165,14 @@ export function FlowView({ tabs, search }: { tabs?: React.ReactNode; search: Ana
   ) : undefined
 
   return (
-    <Card className="min-w-0 overflow-hidden">
-      <WorkspaceHeader tabs={tabs} summary={headerSummary} />
-
+    <WorkspaceContent summary={headerSummary}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border/55 px-4 py-2.5 text-xs sm:px-5">
         <div className="flex items-center gap-2">
           <span className="text-muted-foreground">{t('analytics:flowMetric')}</span>
           <Segmented
             options={FLOW_METRICS.map((m) => ({ value: m, label: metricLabel[m] }))}
             value={metric}
-            onChange={(v) => void navigate({ search: (prev) => cleanSearch({ ...prev, metric: v }) })}
+            onChange={(v) => void navigate({ resetScroll: false, search: (prev) => cleanSearch({ ...prev, metric: v }) })}
             size="sm"
           />
         </div>
@@ -245,7 +242,7 @@ export function FlowView({ tabs, search }: { tabs?: React.ReactNode; search: Ana
             aria-label={t('analysis:top')}
             className="min-w-16"
             value={String(search.limit ?? 6)}
-            onChange={(v) => void navigate({ search: (prev) => cleanSearch({ ...prev, limit: Number(v) }) })}
+            onChange={(v) => void navigate({ resetScroll: false, search: (prev) => cleanSearch({ ...prev, limit: Number(v) }) })}
             options={[3, 6, 10, 20].map((n) => ({ value: String(n), label: String(n) }))}
           />
         </label>
@@ -538,6 +535,6 @@ export function FlowView({ tabs, search }: { tabs?: React.ReactNode; search: Ana
       <div className="border-t border-border/60 bg-muted/20 px-4 py-2.5 text-xs text-muted-foreground sm:px-5">
         {t('analytics:flowHint', { n: search.limit ?? 6 })} {t('analysis:stageHint')}
       </div>
-    </Card>
+    </WorkspaceContent>
   )
 }

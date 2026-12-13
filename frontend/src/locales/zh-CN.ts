@@ -1096,7 +1096,7 @@ export default {
     allVendors: "全部厂商",
     otherVendor: "未归类",
     allModels: "全部模型",
-    searchPlaceholder: "搜索模型名称、模型 ID 或厂商…",
+    searchPlaceholder: "模型名称、ID 或厂商…",
     billingMode: "计费方式",
     allBilling: "全部计费方式",
     capabilities: "模型能力",

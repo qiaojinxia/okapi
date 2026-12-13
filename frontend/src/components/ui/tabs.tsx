@@ -1,9 +1,10 @@
 import type { LucideIcon } from 'lucide-react'
+import { useReducedMotion } from 'motion/react'
 import * as m from 'motion/react-m'
 import { useEffect, useId, useRef, useState } from 'react'
 import { SPRING_INDICATOR } from '@/lib/motion'
 import { cn } from '@/lib/utils'
-import { ChoiceRail, revealChoice } from './choice-rail'
+import { ChoiceRail, choiceStyles, revealChoice } from './choice-rail'
 
 export interface TabItem {
   id: string
@@ -40,6 +41,7 @@ export function Tabs({
   ariaLabel?: string
   className?: string
 }) {
+  const reduced = useReducedMotion()
   const [focused, setFocused] = useState(active)
   const generatedId = useId()
   const tabsId = id ?? generatedId
@@ -48,7 +50,7 @@ export function Tabs({
     ? focused
     : items.find((item) => item.id === active)?.id ?? items[0]?.id
   const underline = variant === 'underline'
-  const contentKey = JSON.stringify(items.map((item) => [item.id, item.label, item.count, !!item.icon]))
+  const contentKey = JSON.stringify(items.map((item) => item.id))
 
   useEffect(() => { setFocused(active) }, [active])
 
@@ -69,9 +71,10 @@ export function Tabs({
   }, [active, contentKey])
 
   return (
-    <ChoiceRail container={root} label={ariaLabel} id={tabsId} className={cn(underline ? 'flex w-full' : 'self-start', className)}>
+    <ChoiceRail container={root} contentKey={contentKey} label={ariaLabel} id={tabsId} className={cn(underline ? 'flex w-full' : 'self-start', className)}>
     <m.div
       ref={root}
+      layoutRoot
       layoutScroll
       id={`${tabsId}-list`}
       role="tablist"
@@ -80,12 +83,9 @@ export function Tabs({
       onBlur={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget)) setFocused(active)
       }}
-      className={cn(
-        'min-w-0 max-w-full items-center overflow-x-auto scrollbar-none',
-        underline
-          ? 'flex flex-1 gap-1 border-b border-border'
-          : 'inline-flex gap-0.5 self-start rounded-lg border border-border/85 bg-muted/65 p-0.5 shadow-inset',
-      )}
+      className={underline
+        ? 'flex min-w-0 max-w-full flex-1 items-center gap-1 overflow-x-auto border-b border-border scrollbar-none'
+        : cn(choiceStyles.track, 'self-start')}
     >
       {items.map((item, index) => {
         const on = active === item.id
@@ -118,39 +118,33 @@ export function Tabs({
               root.current?.querySelectorAll<HTMLButtonElement>('[role=tab]')[next]?.focus({ preventScroll: true })
             }}
             className={cn(
-              'group/tab relative inline-flex min-h-11 shrink-0 items-center px-3 text-sm whitespace-nowrap transition-[color] duration-150 md:min-h-8',
-              'focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary/70',
-              underline
-                ? cn(
-                    'py-2',
-                    on
-                      ? 'font-medium text-foreground'
-                      : 'text-muted-foreground after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:h-[2px] after:rounded-full after:bg-transparent after:transition-[background-color] hover:text-foreground hover:after:bg-border',
-                  )
-                : cn('rounded-md', on ? 'font-medium text-foreground' : 'text-muted-foreground hover:text-foreground'),
+              choiceStyles.button,
+              'min-h-11 px-3 text-sm md:min-h-8',
+              underline ? 'py-2 focus-visible:-outline-offset-2' : 'rounded-md',
+              on ? 'text-primary-ink' : underline
+                ? 'text-muted-foreground after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:h-[2px] after:rounded-full after:bg-transparent after:transition-[background-color] hover:text-foreground hover:after:bg-primary-soft-border'
+                : choiceStyles.idle,
             )}
             onClick={() => { if (!on) onChange(item.id) }}
           >
             {on && (
               <m.span
                 aria-hidden
-                layoutId={`tab-indicator-${generatedId}`}
+                layoutId={reduced ? undefined : `tab-indicator-${generatedId}`}
+                layoutDependency={active}
                 transition={SPRING_INDICATOR}
-                className={cn(
-                  'pointer-events-none absolute',
-                  underline
-                    ? 'inset-x-0 bottom-0 h-[2px] rounded-full bg-primary'
-                    : 'inset-0 rounded-md bg-card shadow-xs ring-1 ring-inset ring-border/75',
-                )}
+                className={underline
+                  ? 'pointer-events-none absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-primary'
+                  : choiceStyles.pill}
               />
             )}
-            <span className="relative z-10 inline-flex items-center gap-1.5">
+            <span className={choiceStyles.label}>
               {item.icon && (
                 <item.icon
                   aria-hidden
                   className={cn(
-                    'h-4 w-4 transition-[color,opacity] duration-150',
-                    on && underline ? 'text-primary' : !on && 'opacity-75 group-hover/tab:opacity-100',
+                    'h-4 w-4 transition-opacity duration-150',
+                    !on && 'opacity-75 group-hover/choice:opacity-100',
                   )}
                 />
               )}

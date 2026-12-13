@@ -21,7 +21,7 @@ export function OpsPage() {
   const navigate = routeApi.useNavigate()
   const tab: OpsTab = search.tab ?? 'refund'
   const setTab = (next: OpsTab) =>
-    void navigate({ search: next === 'refund' ? {} : { tab: next }, replace: true })
+    void navigate({ search: next === 'refund' ? {} : { tab: next }, replace: true, resetScroll: false })
 
   const items = [
     { id: 'refund', label: t('admin:refundTitle'), icon: Undo2 },
@@ -35,13 +35,11 @@ export function OpsPage() {
     <div className="flex flex-col gap-4">
       <PageHeader title={t('admin:opsTitle')} description={t('admin:opsDesc')} />
       <Tabs variant="underline" items={items} active={tab} onChange={(id) => setTab(id as OpsTab)} />
-      <div key={tab} className="animate-page-enter">
-        {tab === 'refund' && <RefundCard />}
-        {tab === 'dlq' && <DlqCard />}
-        {tab === 'reconciliation' && <ReconciliationCard />}
-        {tab === 'retention' && <RetentionCard />}
-        {tab === 'margin' && <MarginBreakerCard />}
-      </div>
+      {tab === 'refund' && <RefundCard />}
+      {tab === 'dlq' && <DlqCard />}
+      {tab === 'reconciliation' && <ReconciliationCard />}
+      {tab === 'retention' && <RetentionCard />}
+      {tab === 'margin' && <MarginBreakerCard />}
     </div>
   )
 }

@@ -15,6 +15,7 @@ import { BreakdownView } from '@/features/analytics/BreakdownView'
 import { FilterBar } from '@/features/analytics/FilterBar'
 import { KpiStrip } from '@/features/analytics/KpiStrip'
 import { TrendView } from '@/features/analytics/TrendView'
+import { WorkspaceCard, WorkspaceContent } from './WorkspaceHeader'
 import { cleanSearch } from '@/features/analytics/search'
 import { cubeParams, effectiveDays } from '@/lib/cube'
 import type { TrendResp } from '@/lib/cube'
@@ -84,26 +85,23 @@ export function AnalyticsPage() {
         {win.timezone ? ` · ${win.timezone}` : ''}
       </span>
       {freshness && !freshness.stale && (
-        <>
-          <span aria-hidden className="text-muted-foreground">·</span>
-          <Tooltip
-            content={
-              <div className="space-y-1 text-left text-[11.5px] tabular-nums">
-                <div className="flex items-center gap-1.5 border-b border-border/60 pb-1 text-[11px] font-medium text-muted-foreground">
-                  <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-success/80" />
-                  <span>{t('analysis:siteFreshness')}</span>
-                </div>
-                <p className="text-foreground/90">{t('analysis:lastEvent', { time: fmtFreshTime(freshness.last_event_at) })}</p>
-                <p className="text-muted-foreground">{t('analysis:lastIngested', { time: fmtFreshTime(freshness.last_ingested_at) })}</p>
+        <Tooltip
+          content={
+            <div className="space-y-1 text-left text-[11.5px] tabular-nums">
+              <div className="flex items-center gap-1.5 border-b border-border/60 pb-1 text-[11px] font-medium text-muted-foreground">
+                <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-success/80" />
+                <span>{t('analysis:siteFreshness')}</span>
               </div>
-            }
-          >
-            <span role="status" tabIndex={0} className="inline-flex cursor-default items-center gap-1.5 rounded-sm text-muted-foreground outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">
-              <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-success/80" />
-              <span>{t('analysis:lastEvent', { time: fmtFreshTime(freshness.last_event_at) })}</span>
-            </span>
-          </Tooltip>
-        </>
+              <p className="text-foreground/90">{t('analysis:lastEvent', { time: fmtFreshTime(freshness.last_event_at) })}</p>
+              <p className="text-muted-foreground">{t('analysis:lastIngested', { time: fmtFreshTime(freshness.last_ingested_at) })}</p>
+            </div>
+          }
+        >
+          <span role="status" tabIndex={0} className="inline-flex cursor-default items-center gap-1.5 rounded-sm text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+            <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-success/80" />
+            <span>{t('analysis:lastEvent', { time: fmtFreshTime(freshness.last_event_at) })}</span>
+          </span>
+        </Tooltip>
       )}
     </span>
   ) : undefined
@@ -115,7 +113,7 @@ export function AnalyticsPage() {
       items={ANALYTICS_VIEWS.map((id) => ({ id, label: viewLabel[id], icon: VIEW_ICON[id] }))}
       active={view}
       onChange={(id) =>
-        void navigate({ search: (prev) => cleanSearch({ ...prev, view: id as AnalyticsView }) })
+        void navigate({ resetScroll: false, search: (prev) => cleanSearch({ ...prev, view: id as AnalyticsView }) })
       }
     />
   )
@@ -157,6 +155,7 @@ export function AnalyticsPage() {
         scope={trend.data?.scope}
         trailing={
           <AnalysisControls
+            className="max-sm:w-full max-sm:[&>button]:w-full"
             value={search}
             today={win?.today}
             onApply={(next) => void navigate({ search: cleanSearch(next) })}
@@ -171,10 +170,9 @@ export function AnalyticsPage() {
         activeMetric={trend.isError ? undefined : activeKpiMetric}
         onPickMetric={trend.isError ? undefined : pickKpiMetric}
       />
-      <div key={view} className="animate-page-enter">
+      <WorkspaceCard tabs={workspaceTabs}>
         {view === 'trend' && (
           <TrendView
-            tabs={workspaceTabs}
             search={search}
             resp={trend.data}
             isLoading={trend.isLoading}
@@ -182,13 +180,13 @@ export function AnalyticsPage() {
             onRetry={() => void trend.refetch()}
           />
         )}
-        {view === 'breakdown' && <BreakdownView tabs={workspaceTabs} search={search} />}
+        {view === 'breakdown' && <BreakdownView search={search} />}
         {view === 'flow' && (
-          <Suspense fallback={<LoadingState />}>
-            <FlowView tabs={workspaceTabs} search={search} />
+          <Suspense fallback={<WorkspaceContent><LoadingState /></WorkspaceContent>}>
+            <FlowView search={search} />
           </Suspense>
         )}
-      </div>
+      </WorkspaceCard>
     </div>
   )
 }

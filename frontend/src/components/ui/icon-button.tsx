@@ -41,7 +41,7 @@ interface IconButtonProps {
 /// 图标按钮的尺寸与配色：触屏 44px、桌面 32px；平时灰、悬停转前景色。
 /// 作为菜单触发器的图标按钮（不能再包一层 Tooltip）直接用它，免得与 `IconButton` 长得不一样。
 export const ICON_BUTTON_CLASS =
-  'h-11 w-11 shrink-0 rounded-md text-muted-foreground/80 hover:bg-accent hover:text-foreground group-hover/row:text-foreground/80 md:h-8 md:w-8 [&_svg]:h-4 [&_svg]:w-4'
+  'h-11 w-11 shrink-0 rounded-md text-muted-foreground hover:bg-accent hover:text-foreground aria-expanded:bg-primary-soft aria-expanded:text-primary-ink aria-pressed:bg-primary-soft aria-pressed:text-primary-ink md:h-8 md:w-8 [&_svg]:h-4 [&_svg]:w-4'
 
 /// 图标动作按钮。
 ///
