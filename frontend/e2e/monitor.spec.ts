@@ -202,15 +202,25 @@ test('运维监控：侧栏直达；概况显示服务器占用与状态文字�
   await shot(page, 'overview-dark')
 })
 
-test('运维监控：运行时指标展示集群 Prometheus 汇总、调度降级与原文查看', async ({ page }) => {
+test('运维监控：运行时指标展示集群 Prometheus 汇总、图形化路由/延迟图表、调度降级与原文查看', async ({ page }) => {
   const seen: string[] = []
   await prepare(page, seen)
   const main = page.locator('#main-content')
   await page.getByRole('tab', { name: '运行时指标' }).click()
   await expect(main.getByText('18.4 req/s')).toBeVisible()
-  await expect(main.getByText('93.7%')).toBeVisible()
-  await expect(main.getByText('anthropic')).toBeVisible()
-  await expect(main.getByText('/v1/chat/completions')).toBeVisible()
+  await expect(main.getByText('93.7%').first()).toBeVisible()
+  // 新增集群延迟分位图、Provider TTFT 图与 HTTP 路由延迟/状态切换图
+  await expect(main.locator('[data-slot="metrics-latency-chart"]')).toBeVisible()
+  await expect(main.locator('[data-slot="metrics-providers-chart"]')).toBeVisible()
+  await expect(main.locator('[data-slot="metrics-routes-latency-chart"]')).toBeVisible()
+  await main.getByRole('button', { name: '状态码分布' }).click()
+  await expect(main.locator('[data-slot="metrics-routes-status-chart"]')).toBeVisible()
+  await main.getByRole('button', { name: '延迟分位' }).click()
+  await expect(main.locator('[data-slot="metrics-routes-latency-chart"]')).toBeVisible()
+  await main.getByLabel('排序方式').selectOption('p95')
+  // 明细表格仍完整展示
+  await expect(main.getByRole('table', { name: '上游 Provider 表现' })).toContainText('anthropic')
+  await expect(main.getByRole('table', { name: /HTTP 路由延迟与状态/ })).toContainText('/v1/chat/completions')
   await expect(main.getByText('demote_error_rate')).toBeVisible()
   await expect(main.getByText('okapi-gw-1')).toBeVisible()
   await page.getByRole('button', { name: '查看 Prometheus 原文' }).click()
