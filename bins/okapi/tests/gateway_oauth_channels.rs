@@ -987,7 +987,14 @@ async fn codex_serves_chat_and_claude_clients_as_codex() {
     let upstream = env.mock_state.last_body().unwrap();
     assert_eq!(upstream["reasoning"]["summary"], "auto", "{upstream}");
     assert_eq!(upstream["include"], json!(["reasoning.encrypted_content"]));
-    assert_eq!(upstream["instructions"], "be terse");
+    assert_eq!(
+        upstream["instructions"], "",
+        "system prompt lives in input[0] developer message so GPT-6.2+ caches it"
+    );
+    assert_eq!(upstream["input"][0]["role"], "developer");
+    assert_eq!(upstream["input"][0]["content"][0]["text"], "be terse");
+    assert_eq!(upstream["input"][1]["role"], "user");
+    assert_eq!(upstream["input"][1]["content"][0]["text"], "hello codex");
     let chat_key = upstream["prompt_cache_key"].as_str().unwrap().to_owned();
     assert!(
         Uuid::parse_str(&chat_key).is_ok(),

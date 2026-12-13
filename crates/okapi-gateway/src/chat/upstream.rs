@@ -216,14 +216,24 @@ fn build_upstream_body_cow(
         bound_default_output_value(bill.ingress, bill.default_output_cap, working.as_mut());
     }
     convert_request_in_place(&mut working, bill, info, plan, upstream_model)?;
-    if let Some(id) = codex_conversation(bill, plan)
-        && working
-            .as_value()
-            .get("prompt_cache_key")
-            .and_then(serde_json::Value::as_str)
-            .is_none_or(str::is_empty)
-    {
-        working.as_mut()["prompt_cache_key"] = serde_json::Value::String(id);
+    if let Some(id) = codex_conversation(bill, plan) {
+        if let Some(client_session) = client_codex_session_header(bill) {
+            if working
+                .as_value()
+                .get("prompt_cache_key")
+                .and_then(serde_json::Value::as_str)
+                .is_none_or(str::is_empty)
+            {
+                working.as_mut()["prompt_cache_key"] =
+                    serde_json::Value::String(client_session.to_owned());
+            }
+        } else {
+            // 网关在 `dispatch_chat` 里会用同一个 `codex_conversation` UUID 填充
+            // `session-id` / `thread-id` 头；即便客户端传了非 UUID 的 `prompt_cache_key`
+            // （如 `YYYYMMDDTHHMMSS-...`），也统一规范成该 UUID，确保请求体与请求头严格同值，
+            // 避免 Codex 后端因两者不一致或非 UUID 格式而重置缓存分桶。
+            working.as_mut()["prompt_cache_key"] = serde_json::Value::String(id);
+        }
     }
     if bill
         .server_tools
@@ -294,6 +304,17 @@ fn codex_conversation(bill: &RequestBilling, plan: ExecutionPlan) -> Option<Stri
         .map(|session| {
             okapi_providers::oauth::codex::conversation_id(&bill.user_id.to_string(), session)
         })
+}
+
+/// 客户端请求里自带的 Codex 会话头（`session-id` / `thread-id` / `session_id` / `conversation_id`）。
+fn client_codex_session_header(bill: &RequestBilling) -> Option<&str> {
+    bill.client_headers.iter().find_map(|(name, value)| {
+        okapi_providers::oauth::codex::SESSION_HEADERS
+            .iter()
+            .any(|header| name.eq_ignore_ascii_case(header))
+            .then_some(value.trim())
+            .filter(|v| !v.is_empty())
+    })
 }
 
 fn record_conversion_loss(

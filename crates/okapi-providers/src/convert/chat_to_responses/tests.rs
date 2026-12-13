@@ -45,7 +45,10 @@ fn chat_request_maps_system_tools_multimodal_reasoning_and_json_schema() {
 
     let out = request_chat_to_responses_value(&req, "gpt-5-upstream").unwrap();
     assert_eq!(out["model"], "gpt-5-upstream");
-    assert_eq!(out["instructions"], "Be concise.");
+    assert!(
+        out.get("instructions").is_none(),
+        "leading system prompt stays inside input as developer message for GPT-6.2+ caching"
+    );
     assert_eq!(out["max_output_tokens"], 512);
     assert_eq!(out["temperature"], 0.2);
     assert_eq!(out["reasoning"]["effort"], "high");
@@ -63,19 +66,23 @@ fn chat_request_maps_system_tools_multimodal_reasoning_and_json_schema() {
     assert_eq!(out["parallel_tool_calls"], false);
 
     let input = out["input"].as_array().unwrap();
-    assert_eq!(input.len(), 3);
-    assert_eq!(input[0]["role"], "user");
+    assert_eq!(input.len(), 4);
+    assert_eq!(input[0]["type"], "message");
+    assert_eq!(input[0]["role"], "developer");
     assert_eq!(input[0]["content"][0]["type"], "input_text");
-    assert_eq!(input[0]["content"][1]["type"], "input_image");
+    assert_eq!(input[0]["content"][0]["text"], "Be concise.");
+    assert_eq!(input[1]["role"], "user");
+    assert_eq!(input[1]["content"][0]["type"], "input_text");
+    assert_eq!(input[1]["content"][1]["type"], "input_image");
     assert_eq!(
-        input[0]["content"][1]["image_url"],
+        input[1]["content"][1]["image_url"],
         "https://example.com/a.png"
     );
-    assert_eq!(input[1]["type"], "function_call");
-    assert_eq!(input[1]["call_id"], "call_1");
-    assert_eq!(input[2]["type"], "function_call_output");
+    assert_eq!(input[2]["type"], "function_call");
     assert_eq!(input[2]["call_id"], "call_1");
-    assert_eq!(input[2]["output"], "orange tabby");
+    assert_eq!(input[3]["type"], "function_call_output");
+    assert_eq!(input[3]["call_id"], "call_1");
+    assert_eq!(input[3]["output"], "orange tabby");
 }
 
 #[test]
@@ -291,10 +298,13 @@ fn anthropic_messages_composes_cleanly_to_responses_and_back() {
     .unwrap();
     let resp_req = request_chat_to_responses_value(&chat_req, "gpt-5-codex").unwrap();
     assert_eq!(resp_req["model"], "gpt-5-codex");
-    assert_eq!(resp_req["instructions"], "You are helpful.");
+    assert!(resp_req.get("instructions").is_none());
+    assert_eq!(resp_req["input"][0]["role"], "developer");
+    assert_eq!(resp_req["input"][0]["content"][0]["text"], "You are helpful.");
     assert_eq!(resp_req["max_output_tokens"], 256);
     assert_eq!(resp_req["stream"], true);
-    assert_eq!(resp_req["input"][0]["content"][0]["text"], "Say hi");
+    assert_eq!(resp_req["input"][1]["role"], "user");
+    assert_eq!(resp_req["input"][1]["content"][0]["text"], "Say hi");
 
     // Stream back: Responses -> Chat -> Anthropic Messages SSE
     let mut r2c = ResponsesStreamToChat::new("gpt-5-codex");
@@ -508,4 +518,94 @@ fn reasoning_ciphertext_round_trips_through_anthropic_thinking_signatures() {
         item,
         Ok(ChatEvent::Data { raw, .. }) if raw.contains("signature_delta") && raw.contains(CIPHER)
     )));
+}
+
+#[test]
+fn assistant_phase_round_trips_through_chat_stream_and_non_stream() {
+    // 1. Inbound Chat → Responses replays assistant `phase` onto the Responses message item.
+    let chat_req = json!({
+        "model": "gpt-6.3-astra",
+        "messages": [
+            {"role": "system", "content": "rules"},
+            {"role": "user", "content": "hi"},
+            {"role": "assistant", "content": "checking", "phase": "commentary", "tool_calls": [{
+                "id": "call_1",
+                "type": "function",
+                "function": {"name": "ls", "arguments": "{}"}
+            }]},
+            {"role": "tool", "tool_call_id": "call_1", "content": "ok"},
+            {"role": "assistant", "content": "done", "phase": "final_answer"},
+            {"role": "user", "content": "next"}
+        ]
+    });
+    let resp_req = request_chat_to_responses_value(&chat_req, "gpt-6.3-astra").unwrap();
+    let input = resp_req["input"].as_array().unwrap();
+    assert_eq!(input[0]["role"], "developer");
+    assert!(input[0].get("phase").is_none());
+    assert_eq!(input[2]["role"], "assistant");
+    assert_eq!(input[2]["phase"], "commentary");
+    assert_eq!(input[5]["role"], "assistant");
+    assert_eq!(input[5]["phase"], "final_answer");
+
+    // 2. Non-streaming Responses → Chat preserves `phase`.
+    let non_stream = json!({
+        "id": "resp_p1",
+        "model": "gpt-6.3-astra",
+        "status": "completed",
+        "output": [{
+            "type": "message",
+            "id": "m1",
+            "role": "assistant",
+            "phase": "final_answer",
+            "content": [{"type": "output_text", "text": "done"}]
+        }]
+    });
+    let (chat_bytes, _) =
+        response_responses_to_chat(&Bytes::from(non_stream.to_string()), "gpt-6.3-astra").unwrap();
+    let chat_json: Value = serde_json::from_slice(&chat_bytes).unwrap();
+    assert_eq!(chat_json["choices"][0]["message"]["phase"], "final_answer");
+
+    // 3. Streaming Responses → Chat emits a metadata-only `phase` delta (`has_output = false`).
+    let mut conv = ResponsesStreamToChat::new("gpt-6.3-astra");
+    let mut saw_phase = None;
+    for (name, payload) in [
+        (
+            "response.created",
+            json!({"type": "response.created", "response": {"id": "resp_p2", "model": "gpt-6.3-astra"}}),
+        ),
+        (
+            "response.output_text.delta",
+            json!({"type": "response.output_text.delta", "item_id": "m2", "delta": "checking"}),
+        ),
+        (
+            "response.output_item.done",
+            json!({"type": "response.output_item.done", "output_index": 0, "item": {
+                "type": "message",
+                "id": "m2",
+                "role": "assistant",
+                "phase": "commentary",
+                "content": [{"type": "output_text", "text": "checking"}]
+            }}),
+        ),
+        (
+            "response.completed",
+            json!({"type": "response.completed", "response": {"id": "resp_p2", "status": "completed"}}),
+        ),
+    ] {
+        for ev in crate::responses::parse_event(name, &payload.to_string()) {
+            for item in conv.step(Ok(ev)) {
+                if let Ok(ChatEvent::Data {
+                    raw, has_output, ..
+                }) = item
+                {
+                    let v: Value = serde_json::from_str(&raw).unwrap();
+                    if let Some(p) = v.pointer("/choices/0/delta/phase").and_then(Value::as_str) {
+                        assert!(!has_output, "phase metadata delta must not count as output");
+                        saw_phase = Some(p.to_owned());
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(saw_phase.as_deref(), Some("commentary"));
 }

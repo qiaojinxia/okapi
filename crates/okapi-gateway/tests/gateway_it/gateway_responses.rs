@@ -1264,12 +1264,18 @@ async fn mock_responses_only(body: axum::body::Bytes) -> axum::response::Respons
 
     let req: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(req["model"], "gpt-upstream");
-    assert_eq!(req["instructions"], "be terse");
+    assert!(
+        req.get("instructions").is_none(),
+        "leading system message should stay inside input as developer message for GPT-6.2+ caching"
+    );
     assert!(
         req.get("messages").is_none(),
         "must convert to Responses input"
     );
-    assert_eq!(req["input"][0]["content"][0]["text"], "ping");
+    assert_eq!(req["input"][0]["role"], "developer");
+    assert_eq!(req["input"][0]["content"][0]["text"], "be terse");
+    assert_eq!(req["input"][1]["role"], "user");
+    assert_eq!(req["input"][1]["content"][0]["text"], "ping");
     let usage = json!({"input_tokens": 50, "output_tokens": 10, "total_tokens": 60});
     if req["stream"].as_bool().unwrap_or(false) {
         let events = [

@@ -773,3 +773,36 @@ async fn build_upstream_body_owned_matches_borrowed_and_preserves_effort_hints()
     .expect("unmodified owned build succeeds");
     assert_eq!(passthrough, raw_plain);
 }
+
+#[tokio::test]
+async fn converted_codex_request_normalizes_non_uuid_prompt_cache_key_to_match_session_header() {
+    let (mut bill, info) = test_billing(Ingress::OpenAi, "gpt-6.3-astra");
+    bill.session = Some("a1b2c3d4e5f60718".to_owned());
+    let cand = candidate("codex", None);
+    let raw = Bytes::from_static(
+        br#"{"model":"gpt-6.3-astra","prompt_cache_key":"20261212T171126-bbc5298ebe534f99b86d512c7bf28cb0","messages":[{"role":"system","content":"be terse"},{"role":"user","content":"hi"}]}"#,
+    );
+    let parsed: serde_json::Value = serde_json::from_slice(&raw).expect("json");
+    let built = build_upstream_body(
+        &bill,
+        &info,
+        &cand,
+        &raw,
+        "gpt-6.3-astra",
+        Some(&parsed),
+    )
+    .expect("converted codex build succeeds");
+    let v: serde_json::Value = serde_json::from_slice(&built).expect("valid json");
+    let expected =
+        okapi_providers::oauth::codex::conversation_id(&bill.user_id.to_string(), "a1b2c3d4e5f60718");
+    assert_eq!(
+        v["prompt_cache_key"], expected,
+        "converted Codex requests without a session header must align body prompt_cache_key with the canonical UUID header"
+    );
+    assert!(
+        v.get("instructions").is_none(),
+        "leading system message must remain in input[0] as developer"
+    );
+    assert_eq!(v["input"][0]["role"], "developer");
+    assert_eq!(v["input"][0]["content"][0]["text"], "be terse");
+}

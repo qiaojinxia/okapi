@@ -328,6 +328,14 @@ impl ResponsesStreamToChat {
                         refusal.chars().count(),
                     )));
                 }
+                // `phase`（`commentary` / `final_answer`）只在消息收尾项里给全；仅携带元数据不算产出。
+                if let Some(phase) = item
+                    .get("phase")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                {
+                    out.push(Ok(self.metadata_delta_chunk(json!({"phase": phase}))));
+                }
             }
             Some("reasoning") => {
                 let id = item.get("id").and_then(Value::as_str).unwrap_or("");
@@ -346,11 +354,7 @@ impl ResponsesStreamToChat {
                 if let Some(detail) = encrypted_reasoning_of(item) {
                     let mut delta = serde_json::Map::new();
                     delta.insert(super::super::REASONING_DETAILS.into(), json!([detail]));
-                    let mut chunk = self.delta_chunk(Value::Object(delta), 0);
-                    if let ChatEvent::Data { has_output, .. } = &mut chunk {
-                        *has_output = false;
-                    }
-                    out.push(Ok(chunk));
+                    out.push(Ok(self.metadata_delta_chunk(Value::Object(delta))));
                 }
             }
             _ => {}
@@ -416,6 +420,14 @@ impl ResponsesStreamToChat {
             content_chars,
             usage: None,
         }
+    }
+
+    fn metadata_delta_chunk(&mut self, delta: Value) -> ChatEvent {
+        let mut chunk = self.delta_chunk(delta, 0);
+        if let ChatEvent::Data { has_output, .. } = &mut chunk {
+            *has_output = false;
+        }
+        chunk
     }
 
     fn finish_chunk(&self, finish_reason: &str) -> ChatEvent {

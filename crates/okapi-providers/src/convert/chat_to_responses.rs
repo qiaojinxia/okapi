@@ -1,5 +1,5 @@
 //! OpenAI Chat Completions 入口 → OpenAI Responses 上游反向转换：
-//! 请求 Chat → Responses（`messages` → `instructions` + `input`，`tools` 扁平化，`response_format` → `text.format`）；
+//! 请求 Chat → Responses（`messages` → `input`，首条 `system`/`developer` 作为 `input` 首位 `developer` 消息以进入 GPT-6.2+ 前缀缓存，`tools` 扁平化，`response_format` → `text.format`）；
 //! 响应与 SSE 流 Responses → Chat（`output` / `response.*.delta` → `chat.completion` / `chat.completion.chunk`）。
 //!
 //! 供只支持 Responses 协议的上游（如设置 `capabilities.chat_completions = false` 的 Responses-only 渠道，
@@ -24,21 +24,16 @@ pub fn request_chat_to_responses_value(
     };
     super::single_choice(src.get("n"), "n")?;
 
-    let mut instructions: Vec<String> = Vec::new();
     let mut input: Vec<Value> = Vec::new();
-    let mut seen_non_system = false;
 
     if let Some(messages) = src.get("messages").and_then(Value::as_array) {
         for msg in messages {
-            convert_message(msg, &mut instructions, &mut input, &mut seen_non_system)?;
+            convert_message(msg, &mut input)?;
         }
     }
 
     let mut out = Map::new();
     out.insert("model".into(), json!(upstream_model));
-    if !instructions.is_empty() {
-        out.insert("instructions".into(), json!(instructions.join("\n\n")));
-    }
     out.insert("input".into(), Value::Array(input));
 
     if let Some(max_tokens) = src
@@ -87,19 +82,19 @@ pub fn request_chat_to_responses_value(
     Ok(Value::Object(out))
 }
 
-fn convert_message(
-    msg: &Value,
-    instructions: &mut Vec<String>,
-    input: &mut Vec<Value>,
-    seen_non_system: &mut bool,
-) -> Result<(), UpstreamError> {
+fn convert_message(msg: &Value, input: &mut Vec<Value>) -> Result<(), UpstreamError> {
     let role = msg.get("role").and_then(Value::as_str).unwrap_or("user");
     match role {
+        // 首条与对话中的 system / developer 均落在 `input` 内的 `role: "developer"` 消息：
+        // GPT-6.2+ 将顶层 `instructions` 拼在 `input` 之后且不进 Prompt Cache，放进 `input`
+        // 首位可在全部 Responses 模型家族（含 GPT-5.x / GPT-6.x）命中前缀缓存；Codex 后端
+        // 要求的顶层 `instructions` 键由 `oauth::codex::prepare_body` 补空串满足。
         "system" | "developer" => {
-            if !*seen_non_system && let Some(text) = pure_text_content(msg.get("content")) {
-                if !text.is_empty() {
-                    instructions.push(text);
-                }
+            if msg
+                .get("content")
+                .and_then(Value::as_str)
+                .is_some_and(str::is_empty)
+            {
                 return Ok(());
             }
             let parts = convert_user_content(msg.get("content"))?;
@@ -113,7 +108,6 @@ fn convert_message(
             Ok(())
         }
         "user" => {
-            *seen_non_system = true;
             let parts = convert_user_content(msg.get("content"))?;
             input.push(json!({
                 "type": "message",
@@ -123,7 +117,6 @@ fn convert_message(
             Ok(())
         }
         "assistant" => {
-            *seen_non_system = true;
             // 上一轮的推理密文排在它产出的回答与工具调用之前（与 Codex CLI 回放历史的顺序一致）；
             // summary 照 Codex 发空列表，上游只认密文
             for data in super::encrypted_reasoning(msg) {
@@ -142,11 +135,18 @@ fn convert_message(
                 content.push(json!({"type": "refusal", "refusal": refusal}));
             }
             if !content.is_empty() {
-                input.push(json!({
-                    "type": "message",
-                    "role": "assistant",
-                    "content": content,
-                }));
+                let mut item = Map::new();
+                item.insert("type".into(), json!("message"));
+                item.insert("role".into(), json!("assistant"));
+                if let Some(phase) = msg
+                    .get("phase")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                {
+                    item.insert("phase".into(), json!(phase));
+                }
+                item.insert("content".into(), Value::Array(content));
+                input.push(Value::Object(item));
             }
             for call in msg
                 .get("tool_calls")
@@ -174,7 +174,6 @@ fn convert_message(
             Ok(())
         }
         "tool" => {
-            *seen_non_system = true;
             let call_id = msg
                 .get("tool_call_id")
                 .and_then(Value::as_str)
@@ -188,6 +187,15 @@ fn convert_message(
             Ok(())
         }
         other => Err(super::unsupported_part(other)),
+    }
+}
+
+fn convert_user_content(content: Option<&Value>) -> Result<Vec<Value>, UpstreamError> {
+    match content {
+        None | Some(Value::Null) => Ok(Vec::new()),
+        Some(Value::String(text)) => Ok(vec![json!({"type": "input_text", "text": text})]),
+        Some(Value::Array(parts)) => parts.iter().map(chat_part_to_input).collect(),
+        Some(_) => Err(super::unsupported_part("content")),
     }
 }
 
@@ -211,15 +219,6 @@ fn pure_text_content(content: Option<&Value>) -> Option<String> {
             Some(joined)
         }
         Some(_) => None,
-    }
-}
-
-fn convert_user_content(content: Option<&Value>) -> Result<Vec<Value>, UpstreamError> {
-    match content {
-        None | Some(Value::Null) => Ok(Vec::new()),
-        Some(Value::String(text)) => Ok(vec![json!({"type": "input_text", "text": text})]),
-        Some(Value::Array(parts)) => parts.iter().map(chat_part_to_input).collect(),
-        Some(_) => Err(super::unsupported_part("content")),
     }
 }
 
@@ -447,6 +446,7 @@ pub fn response_responses_to_chat(
 
     let mut text = String::new();
     let mut refusal = String::new();
+    let mut phase: Option<&str> = None;
     let mut reasoning = String::new();
     let mut encrypted: Vec<Value> = Vec::new();
     let mut tool_calls: Vec<Value> = Vec::new();
@@ -458,7 +458,16 @@ pub fn response_responses_to_chat(
         .flatten()
     {
         match item.get("type").and_then(Value::as_str) {
-            Some("message") => append_message_content(item, &mut text, &mut refusal),
+            Some("message") => {
+                append_message_content(item, &mut text, &mut refusal);
+                if let Some(p) = item
+                    .get("phase")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                {
+                    phase = Some(p);
+                }
+            }
             Some("reasoning") => {
                 append_reasoning_from_item(item, &mut reasoning);
                 encrypted.extend(encrypted_reasoning_of(item));
@@ -474,6 +483,9 @@ pub fn response_responses_to_chat(
         message.insert("content".into(), Value::Null);
     } else {
         message.insert("content".into(), json!(text));
+    }
+    if let Some(phase) = phase {
+        message.insert("phase".into(), json!(phase));
     }
     if !refusal.is_empty() {
         message.insert("refusal".into(), json!(refusal));
