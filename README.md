@@ -38,7 +38,7 @@ Rust 单二进制 · 管理后台 / 用户门户 / 模型广场一体 SPA · Ope
 | **上游模型防套壳** | 独创**协议与能力探针 + 贝叶斯分词器指纹 + ModelTrace 行为指纹**三层验真，行内一键发包校验真实模型与能力完整性，识别套壳与偷换。 |
 | **策略调度可编排** | 分组支持有序调度池链按序降级；池内支持 6 种选路策略、多窗口订阅额度清仓（5h/7d）、条件规则、灰度分桶、质量降权与 **Dry-Run 模拟选路**。 |
 | **全栈现代化界面** | 管理后台、用户门户与公开模型广场合一；全新 OKLCH 纸白 / 冷灰暗板双主题与物理弹簧动效，支持中英双语、`⌘K` 全局检索与移动端响应式操作。 |
-| **轻部署 &amp; AI 可管** | **NATS 与 ClickHouse 均为可选**，单机默认 PG + Redis 即可跑通；内置 **22 个 MCP 工具**（RBAC 裁剪 + 三道写操作闸），直接用 Claude Code / MCP 客户端运维网关。 |
+| **轻部署 &amp; AI 可管** | **NATS 与 ClickHouse 均为可选**，单机默认 PG + Redis 即可跑通；内置 **22 个系统 MCP 工具**（RBAC 裁剪 + 三道写操作闸），既可在**试用台 Agent 工作台**免配置直接控管网关，也可接入外部 MCP 客户端。 |
 
 ## 适用场景
 
@@ -194,7 +194,7 @@ flowchart LR
 - [x] Claude Pro / Max、ChatGPT Codex 订阅凭证 OAuth 登录成渠道（实验性）
 - [x] 多信号客户端识别层（覆盖 40+ AI 编码 Agent、对话客户端与 SDK）+ 渠道级 `allowed_clients` 白名单门禁
 - [x] 出口代理一等资源（代理 / 代理组、继承 / 直连 / 单代理 / 代理组出站；一号一 IP 固定分配、后台探测、被动熔断与全局默认出口）
-- [x] 渠道自定义请求头、声明式请求改写（`request_overrides`）、声明式 HTTP 路由映射（`advanced_routes`）、通配/正则模型映射、上游状态码映射与响应头白名单
+- [x] 渠道自定义请求头、声明式请求改写（`request_overrides`）、声明式 HTTP 路由映射（`advanced_routes`）、通配/正则模型映射、上游状态码映射与响应头白名单；配套 12 套主流厂商声明式预设模板与生产同源 Dry-Run 行为模拟器（实时路由轨迹与请求体 Diff）
 - [x] 上游模型发现（fetch-models）、上游余额定时查询与低余额自动停/启用、上游倍率在线同步（fetch / apply，不自动改价）
 - [x] 单渠道多 Key 管理（逐把增删、独立限流与清冷却）、批量渠道操作与模板创建
 - [x] 渠道凭证 AES-GCM 信封加密、上游 URL SSRF 校验
@@ -276,7 +276,7 @@ flowchart LR
 - [x] 后台热切统计时区（整小时偏移 IANA 时区，即时生效无需重启）
 - [x] Prometheus `/metrics` 指标暴露、W3C `traceparent` 贯穿请求诊断与日志、运维监控页汇总集群节点与 24 小时网关趋势
 - [x] 全站日志检索、三方对账页、缓存清理与 Setup 初始化向导
-- [x] 22 个精选 MCP 工具（Streamable HTTP `2025-06-18`）：普通用户 5 个只读、超管全量；写工具受「全局开关 + `mcp.write` + dry-run/confirm」三道闸保护
+- [x] 22 个精选 MCP 工具（Streamable HTTP `2025-06-18`，带标准 `annotations` 读写标注）：普通用户 5 个只读、超管全量；写工具受「全局开关 + `mcp.write` + dry-run/confirm」三道闸保护，并已原生集成至试用台 Agent 工作台
 - [x] 单二进制多角色，前端产物编译期嵌入（`embed-web`）；console 独立部署可通过 `OKAPI_GATEWAY_INTERNAL_URL` 桥接远端 gateway
 
 </details>
@@ -287,7 +287,7 @@ flowchart LR
 - [x] 管理后台 + 用户门户 + 公开模型广场合一 SPA，按角色分区与懒加载（分析流向图与设置高级区按需加载）
 - [x] OKLCH 纸白 / 冷灰暗板双主题设计系统与物理弹簧动效体系，严格遵守 `prefers-reduced-motion` 与 WCAG 对比度
 - [x] 侧栏 `⌘K` / `/` 全局功能检索、可收起桌面图标栏、引导式多步骤渠道创建与未保存拦截
-- [x] 账单解释器、定价模拟器、轻量化 Playground 试用台、新手引导与一键导入 Claude Code / Codex（cc-switch）/ Cherry Studio / NextChat
+- [x] 账单解释器、定价模拟器、**Playground Chat / Agent 双模式工作台**（ReAct 多步自主循环、11 个 CSP 安全本地工具、虚拟工作区与 Markdown/SVG/HTML/CSV/JSON 实时产物预览、多会话线程、`/` 斜杠命令，以及按 RBAC 权限直连系统 MCP 控制面且写操作强制人工批准）、新手引导与一键导入 Claude Code / Codex（cc-switch）/ Cherry Studio / NextChat
 - [x] 简体中文 / 英文双语（静态守卫零裸文案、中英键集对齐、Rust-TS 契约字段校验）
 - [x] Playwright 冒烟（真实 console）+ 交互回归（50+ 独立用例集，覆盖多视口、暗色与键盘无障碍）
 
@@ -363,7 +363,18 @@ kubectl apply -f deploy/k8s/okapi.yaml                                          
 
 ## MCP 接入
 
-`console` 内置 Streamable HTTP MCP 服务（协议 `2025-06-18`），可直接接入 Claude Code 或任意 MCP 客户端：
+`console` 内置 Streamable HTTP MCP 服务（协议 `2025-06-18`，自动下发标准 `annotations.readOnlyHint` / `destructiveHint`），支持 **网页试用台直连** 与 **外部 MCP 客户端接入** 两种方式：
+
+**1. 试用台 Agent 工作台免配置直连（推荐）**
+
+打开门户「试用台」切到 **Agent** 模式即可自动发现同源 `/mcp` 下当前账号有权调用的系统工具，无需手动配置密钥或 JSON：
+
+- 支持与本地虚拟工作区、任务计划清单、精确算费工具组合执行（例如管理员一键运行 `diagnose` + `channel_health` 生成全链路巡检报告 `health-report.md`）。
+- **强制人工审批护栏**：只读工具可在 `Auto` 模式下自动执行；所有 `readOnlyHint: false` 的系统写工具在任何模式下都会暂停，必须经操作者审查参数并点击「批准并执行」后才会触发调用。
+
+**2. 外部 MCP 客户端接入**
+
+可直接接入 Claude Code 或任意支持 Streamable HTTP 的 MCP 客户端：
 
 ```bash
 claude mcp add --transport http okapi http://127.0.0.1:8081/mcp \
@@ -373,7 +384,7 @@ claude mcp add --transport http okapi http://127.0.0.1:8081/mcp \
 请使用门户「密钥」页新建的普通 API Key（网页登录生成的会话 Key 绑定浏览器 Cookie，外部客户端不可用）。
 
 - **按 RBAC 裁剪**：普通用户看到 5 个只读工具（余额 / 用量 / 密钥 / 价目 / 账单解释），超管看到全部 22 个（平台 KPI、渠道健康、日志检索、对账、DLQ、路由诊断及运维写操作）。
-- **写操作三道闸**：站点总开关 `mcp_write_enabled`（**缺省关**）+ `mcp.write` 权限点 + `dry-run` / `confirm` 两段确认。总开关关闭时写工具不出现在 `tools/list` 且直接调用被拒。
+- **写操作三道闸**：站点总开关 `mcp_write_enabled`（**缺省关**）+ `mcp.write` 权限点 + `dry-run` / `confirm` 两段确认。总开关关闭时写工具不出现在 `tools/list` 且直接调用被拒；每次调用均以 `mcp:{key_id}` 写入审计日志。
 
 ## 文档与工作区布局
 

@@ -1,16 +1,32 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import type { BuiltinToolExecResult } from './agent-tools'
 import { streamChat } from './chat-stream'
 import type { ChatParams, ChatUsage, ToolCallDelta } from './chat-stream'
 import { toWireMessages } from './messages'
+import type { AgentExecutionPolicy } from './settings'
 import { getKey } from '@/lib/api'
 
-/// 模型发起的一次工具调用。`result` 是用户回填的执行结果；有值才算"已回填"。
+/// 模型发起的一次工具调用。`result` 是执行或回填结果；有值才算"已回填"。
 export interface ToolCall {
   id: string
   name: string
   /// 参数 JSON 文本（流式期间是残缺的）。
   arguments: string
   result?: string
+  /// 是否由 Agent 运行时（本地内置工具或系统 MCP 工具）承接执行。
+  builtin?: boolean
+  /// 工具来源：`'local'` 浏览器本地沙箱工具；`'mcp'` Okapi 系统 MCP 控制面工具。
+  source?: 'local' | 'mcp'
+  /// 是否为系统写/变更类工具（任何策略下都强制人工点击批准）。
+  isWrite?: boolean
+  /// 当前策略与权限安全规则下，该调用是否需要等待人工批准后执行。
+  requiresApproval?: boolean
+  /// 工具执行耗时（毫秒）。
+  durationMs?: number
+  /// 工具执行状态（running / ok / error）。
+  status?: 'running' | 'ok' | 'error'
+  /// 若该工具创建/编辑了工作区文件，记录路径供一键跳转查看。
+  artifactPath?: string
 }
 
 /// 对话里的一条（助手条带流式状态与脚注）。
@@ -33,9 +49,35 @@ export interface Turn {
   /// 从发出到第一个字（正文或推理）到达的毫秒数；整条回复收尾的总毫秒数。
   ttftMs?: number
   durationMs?: number
+  /// Agent 循环中的步序号（从 1 起，仅 Agent 模式下标注）。
+  agentStep?: number
   /// 后端 error_code（i18n 在 errors 命名空间渲染）；有值 = 这条回复失败。
   error?: { code: string; status: number; param?: string; message?: string }
   streaming?: boolean
+}
+
+export interface AgentToolClassification {
+  builtin: boolean
+  source?: 'local' | 'mcp'
+  isWrite?: boolean
+}
+
+export interface AgentLoopConfig {
+  enabled: boolean
+  policy: AgentExecutionPolicy
+  maxSteps: number
+  classifyTool: (name: string) => AgentToolClassification
+  executeBatch: (calls: ToolCall[], signal: AbortSignal) => Promise<Record<string, BuiltinToolExecResult>>
+  /// 每一步发起前动态构造最新 system 提示词（自动包含最新工作区文件清单）。
+  buildSystem?: () => string
+}
+
+export interface AgentRunState {
+  active: boolean
+  step: number
+  maxSteps: number
+  runningTool: string | null
+  hitStepLimit: boolean
 }
 
 export interface SendOptions {
@@ -53,6 +95,8 @@ export interface SendOptions {
   keyId: number | null
   keyName: string | null
   group: string
+  /// 可选 Agent 自动循环配置；未传或 `enabled: false` 时与原纯对话完全一致。
+  agent?: AgentLoopConfig
 }
 
 // 对话按用户存在 sessionStorage：离开试用台去模型广场看价、再回来，不该丢掉聊了一半的内容；
@@ -107,22 +151,67 @@ export function mergeToolCalls(current: ToolCall[] | undefined, deltas: ToolCall
   return calls
 }
 
-/// 收尾：丢掉没有名字的空洞，给缺 id 的调用补一个稳定 id（回填结果时按 id 配对，id 必须唯一非空）。
-function settleToolCalls(calls: ToolCall[] | undefined, turnId: number): ToolCall[] | undefined {
-  const settled = (calls ?? []).map((call, index) => ({ ...call, id: call.id || `call_${turnId}_${index}` })).filter((call) => call.name !== '')
+/// 收尾：丢掉没有名字的空洞，给缺 id 的调用补一个稳定 id（回填结果时按 id 配对，id 必须唯一非空），
+/// 并标记工具来源与是否必须人工批准（所有写工具一律强制人工确认，防止提示词注入静默写操作）。
+function settleToolCalls(
+  calls: ToolCall[] | undefined,
+  turnId: number,
+  agent?: Pick<AgentLoopConfig, 'enabled' | 'policy' | 'classifyTool'>,
+): ToolCall[] | undefined {
+  const settled = (calls ?? [])
+    .map((call, index): ToolCall => {
+      const id = call.id || `call_${turnId}_${index}`
+      if (!agent?.enabled) return { ...call, id }
+      const info = agent.classifyTool(call.name)
+      if (!info.builtin) return { ...call, id }
+      const isWrite = info.isWrite === true
+      const requiresApproval = agent.policy === 'approve' || isWrite
+      return {
+        ...call,
+        id,
+        builtin: true,
+        source: info.source,
+        isWrite,
+        requiresApproval,
+      }
+    })
+    .filter((call) => call.name !== '')
   return settled.length > 0 ? settled : undefined
 }
 
-/// Playground 对话状态机：发送 → 流式追加 → 完成 / 失败 / 中断；可重新生成最后一条回复。
+const IDLE_AGENT: AgentRunState = {
+  active: false,
+  step: 0,
+  maxSteps: 8,
+  runningTool: null,
+  hitStepLimit: false,
+}
+
+/// Playground 对话与 Agent ReAct 循环状态机：
+/// 发送 → 流式追加 →〔若开启 Agent 且命中内置工具：自动执行 / 等待批准 → 观测并继续循环〕→ 完成 / 失败 / 中断。
 /// 组件不碰 fetch / ReadableStream（frontend.mdc："SSE 封装专用 hook"）。
-export function useChatStream(userId?: number) {
-  const [turns, setTurns] = useState<Turn[]>(() => readTurns(userId))
+export function useChatStream(userId?: number, initialTurns?: Turn[]) {
+  const [turns, setTurnsState] = useState<Turn[]>(() => initialTurns ?? readTurns(userId))
+  const turnsRef = useRef<Turn[]>(turns)
   const [busy, setBusy] = useState(false)
+  const [agentState, setAgentState] = useState<AgentRunState>(IDLE_AGENT)
   const abortRef = useRef<(() => void) | null>(null)
+  const toolAbortRef = useRef<AbortController | null>(null)
+  const cancelledRef = useRef(false)
   const nextId = useRef(turns.reduce((max, t) => Math.max(max, t.id), 0) + 1)
 
-  // 卸载时掐掉在途流：离开页面不该让请求继续跑（它已经在计费了，但至少不再拉字节）
-  useEffect(() => () => abortRef.current?.(), [])
+  const setTurns = useCallback((updater: Turn[] | ((prev: Turn[]) => Turn[])) => {
+    const next = typeof updater === 'function' ? updater(turnsRef.current) : updater
+    turnsRef.current = next
+    setTurnsState(next)
+  }, [])
+
+  // 卸载时掐掉在途流与工具调用：离开页面不该让请求继续跑
+  useEffect(() => () => {
+    cancelledRef.current = true
+    abortRef.current?.()
+    toolAbortRef.current?.abort()
+  }, [])
 
   // 流式期间每个 delta 都改 turns，不逐块写盘；收尾（busy 回落）后落一次
   useEffect(() => {
@@ -135,16 +224,19 @@ export function useChatStream(userId?: number) {
       const last = prev[prev.length - 1]
       return [...prev.slice(0, -1), fn(last)]
     })
-  }, [])
+  }, [setTurns])
 
-  /// 在 `base` 之后发起流式请求；`text` 非空时先追加一条用户消息，为 null 时是"工具结果回填后的续写"
-  /// （上一轮 assistant 的工具调用已带结果，直接让模型接着答）。`send` / `regenerate` / 回填结果共用。
-  const run = useCallback(
-    (base: Turn[], text: string | null, opts: SendOptions) => {
+  const runInternalRef = useRef<(base: Turn[], text: string | null, opts: SendOptions, step: number) => void>(() => {})
+
+  const runInternal = useCallback(
+    (base: Turn[], text: string | null, opts: SendOptions, step: number) => {
       const key = getKey()
-      if (key === null || busy || (text !== null && text.trim() === '') || opts.model.trim() === '') return
+      if (key === null || (text !== null && text.trim() === '') || opts.model.trim() === '') return
+      cancelledRef.current = false
+      const agent = opts.agent
+      const systemText = agent?.enabled && agent.buildSystem ? agent.buildSystem() : opts.system
       const messages: ChatParams['messages'] = [
-        ...(opts.system.trim() !== '' ? [{ role: 'system' as const, content: opts.system.trim() }] : []),
+        ...(systemText.trim() !== '' ? [{ role: 'system' as const, content: systemText.trim() }] : []),
         ...toWireMessages(base, { model: opts.model.trim(), preserveReasoning: opts.preserve_reasoning }),
         ...(text !== null ? [{ role: 'user' as const, content: text }] : []),
       ]
@@ -159,9 +251,24 @@ export function useChatStream(userId?: number) {
         ...(opts.tools && opts.tools.length > 0 ? { tools: opts.tools } : {}),
       }
       const userTurn: Turn | null = text === null ? null : { id: nextId.current++, role: 'user', content: text }
-      const assistantTurn: Turn = { id: nextId.current++, role: 'assistant', content: '', requested: params.model, group: opts.group, via: opts.keyName ?? undefined, streaming: true }
-      setTurns([...base, ...(userTurn ? [userTurn] : []), assistantTurn])
+      const assistantTurn: Turn = {
+        id: nextId.current++,
+        role: 'assistant',
+        content: '',
+        requested: params.model,
+        group: opts.group,
+        via: opts.keyName ?? undefined,
+        ...(agent?.enabled ? { agentStep: step } : {}),
+        streaming: true,
+      }
+      const initial = [...base, ...(userTurn ? [userTurn] : []), assistantTurn]
+      setTurns(initial)
       setBusy(true)
+      if (agent?.enabled) {
+        setAgentState({ active: true, step, maxSteps: agent.maxSteps, runningTool: null, hitStepLimit: false })
+      } else {
+        setAgentState(IDLE_AGENT)
+      }
       const startedAt = performance.now()
       abortRef.current = streamChat(params, key, {
         onDelta: (d) =>
@@ -175,62 +282,358 @@ export function useChatStream(userId?: number) {
             ttftMs: t.ttftMs ?? (d.content !== '' || d.reasoning !== '' || d.toolCalls.length > 0 ? Math.round(performance.now() - startedAt) : undefined),
           })),
         onDone: () => {
-          patchLast((t) => ({ ...t, streaming: false, toolCalls: settleToolCalls(t.toolCalls, t.id), durationMs: Math.round(performance.now() - startedAt) }))
           abortRef.current = null
-          setBusy(false)
+          const current = turnsRef.current
+          if (current.length === 0) {
+            setBusy(false)
+            setAgentState(IDLE_AGENT)
+            return
+          }
+          const last = current[current.length - 1]
+          const settledCalls = settleToolCalls(last.toolCalls, last.id, agent)
+          const settledLast: Turn = {
+            ...last,
+            streaming: false,
+            toolCalls: settledCalls,
+            durationMs: Math.round(performance.now() - startedAt),
+          }
+          const settledTurns = [...current.slice(0, -1), settledLast]
+          setTurns(settledTurns)
+
+          const shouldAutoRun =
+            !cancelledRef.current &&
+            agent?.enabled === true &&
+            settledCalls !== undefined &&
+            settledCalls.length > 0 &&
+            settledCalls.every((c) => c.builtin === true && c.requiresApproval !== true)
+
+          if (!shouldAutoRun) {
+            setBusy(false)
+            setAgentState((prev) => ({ ...prev, active: false, runningTool: null }))
+            return
+          }
+
+          // 自动执行所有无需审批的工具（本地沙箱工具 + 只读系统 MCP 工具），并将结果写回当前回合
+          const runningCalls: ToolCall[] = settledCalls.map((call) => ({ ...call, status: 'running' as const }))
+          const runningTurns = [...settledTurns.slice(0, -1), { ...settledLast, toolCalls: runningCalls }]
+          setTurns(runningTurns)
+          setAgentState({
+            active: true,
+            step,
+            maxSteps: agent.maxSteps,
+            runningTool: settledCalls.map((c) => c.name).join(', '),
+            hitStepLimit: false,
+          })
+
+          const toolCtrl = new AbortController()
+          toolAbortRef.current = toolCtrl
+
+          void (async () => {
+            try {
+              const execResults = await agent.executeBatch(settledCalls, toolCtrl.signal)
+              if (toolAbortRef.current === toolCtrl) toolAbortRef.current = null
+              if (cancelledRef.current || toolCtrl.signal.aborted) {
+                setTurns((prev) =>
+                  prev.map((t) =>
+                    t.id === settledLast.id
+                      ? {
+                          ...t,
+                          toolCalls: t.toolCalls?.map((call) =>
+                            call.status === 'running' ? { ...call, status: undefined } : call,
+                          ),
+                        }
+                      : t,
+                  ),
+                )
+                setBusy(false)
+                setAgentState(IDLE_AGENT)
+                return
+              }
+
+              const filledCalls: ToolCall[] = settledCalls.map((call) => {
+                const r = execResults[call.id]
+                return r
+                  ? {
+                      ...call,
+                      result: r.output,
+                      durationMs: r.durationMs,
+                      status: r.ok ? ('ok' as const) : ('error' as const),
+                      artifactPath: r.artifactPath,
+                    }
+                  : { ...call, status: undefined }
+              })
+              const filledTurns = turnsRef.current.map((t) =>
+                t.id === settledLast.id ? { ...t, toolCalls: filledCalls } : t,
+              )
+              setTurns(filledTurns)
+
+              if (step >= agent.maxSteps) {
+                setBusy(false)
+                setAgentState({
+                  active: false,
+                  step,
+                  maxSteps: agent.maxSteps,
+                  runningTool: null,
+                  hitStepLimit: true,
+                })
+                return
+              }
+
+              runInternalRef.current(filledTurns, null, opts, step + 1)
+            } catch (err) {
+              if (toolAbortRef.current === toolCtrl) toolAbortRef.current = null
+              const msg = err instanceof Error ? err.message : String(err)
+              setTurns((prev) =>
+                prev.map((t) =>
+                  t.id === settledLast.id
+                    ? {
+                        ...t,
+                        toolCalls: settledCalls.map((call) => ({
+                          ...call,
+                          status: 'error' as const,
+                          result: JSON.stringify({ error: msg }, null, 2),
+                        })),
+                      }
+                    : t,
+                ),
+              )
+              setBusy(false)
+              setAgentState(IDLE_AGENT)
+            }
+          })()
         },
         onError: (code, status, param, message) => {
-          patchLast((t) => ({ ...t, streaming: false, toolCalls: settleToolCalls(t.toolCalls, t.id), error: { code, status, param, message } }))
+          patchLast((t) => ({
+            ...t,
+            streaming: false,
+            toolCalls: settleToolCalls(t.toolCalls, t.id, agent),
+            error: { code, status, param, message },
+          }))
           abortRef.current = null
           setBusy(false)
+          setAgentState(IDLE_AGENT)
         },
       }, opts.keyId)
     },
-    [busy, patchLast],
+    [patchLast, setTurns],
   )
 
-  const send = useCallback((text: string, opts: SendOptions) => run(turns, text, opts), [run, turns])
+  runInternalRef.current = runInternal
+
+  const send = useCallback(
+    (text: string, opts: SendOptions) => {
+      if (busy) return
+      runInternal(turnsRef.current, text, opts, 1)
+    },
+    [busy, runInternal],
+  )
 
   /// 重新生成最后一条回复：用同样的上文、当前参数再来一次。失败的回复也走这里（"重试"）。
   /// 上文是用户消息时，等于把那句话重新问一遍；上文是已回填结果的工具调用时，只重做续写。
   const regenerate = useCallback(
     (opts: SendOptions) => {
-      const last = turns.length - 1
-      if (last < 1 || turns[last].role !== 'assistant') return
-      const before = turns[last - 1]
-      if (before.role === 'user') run(turns.slice(0, last - 1), before.content, opts)
-      else run(turns.slice(0, last), null, opts)
+      if (busy) return
+      const current = turnsRef.current
+      const last = current.length - 1
+      if (last < 1 || current[last].role !== 'assistant') return
+      const before = current[last - 1]
+      if (before.role === 'user') runInternal(current.slice(0, last - 1), before.content, opts, 1)
+      else runInternal(current.slice(0, last), null, opts, 1)
     },
-    [run, turns],
+    [busy, runInternal],
   )
 
-  /// 回填工具结果并让模型继续：`results` 按调用 id 给出，写进那一轮的 `toolCalls`，随后发起续写。
-  /// 只接受"最后一条 assistant 回合"——更早的回合改了结果会让后文失效。
+  /// 手动回填工具结果并让模型继续（也支持同时包含已批准的内置工具）。
   const submitToolResults = useCallback(
     (turnId: number, results: Record<string, string>, opts: SendOptions) => {
-      const at = turns.findIndex((t) => t.id === turnId)
-      if (at < 0 || at !== turns.length - 1) return
-      const filled = turns.map((t) => (t.id === turnId
-        ? { ...t, toolCalls: t.toolCalls?.map((call) => ({ ...call, result: results[call.id] ?? call.result })) }
-        : t))
-      run(filled, null, opts)
+      if (busy) return
+      const current = turnsRef.current
+      const at = current.findIndex((t) => t.id === turnId)
+      if (at < 0 || at !== current.length - 1) return
+      const filled = current.map((t) =>
+        t.id === turnId
+          ? { ...t, toolCalls: t.toolCalls?.map((call) => ({ ...call, result: results[call.id] ?? call.result })) }
+          : t,
+      )
+      runInternal(filled, null, opts, (current[at].agentStep ?? 1) + 1)
     },
-    [run, turns],
+    [busy, runInternal],
+  )
+
+  /// Approve 模式或系统 MCP 写操作等待确认时，人工批准执行该回合的待审批工具并自动续写。
+  const approveToolCalls = useCallback(
+    async (turnId: number, opts: SendOptions, manualOverrides: Record<string, string> = {}) => {
+      if (busy || !opts.agent?.enabled) return
+      const current = turnsRef.current
+      const at = current.findIndex((t) => t.id === turnId)
+      if (at < 0 || at !== current.length - 1) return
+      const target = current[at]
+      const pendingBuiltin = (target.toolCalls ?? []).filter(
+        (call) => call.result === undefined && call.builtin === true && (manualOverrides[call.id] ?? '').trim() === '',
+      )
+      cancelledRef.current = false
+      setBusy(true)
+      const pendingIds = new Set(pendingBuiltin.map((c) => c.id))
+      if (pendingBuiltin.length > 0) {
+        setTurns(
+          current.map((t) =>
+            t.id === turnId
+              ? {
+                  ...t,
+                  toolCalls: t.toolCalls?.map((call) =>
+                    pendingIds.has(call.id) ? { ...call, status: 'running' as const } : call,
+                  ),
+                }
+              : t,
+          ),
+        )
+        setAgentState({
+          active: true,
+          step: target.agentStep ?? 1,
+          maxSteps: opts.agent.maxSteps,
+          runningTool: pendingBuiltin.map((c) => c.name).join(', '),
+          hitStepLimit: false,
+        })
+      }
+
+      const toolCtrl = new AbortController()
+      toolAbortRef.current = toolCtrl
+      try {
+        const execResults =
+          pendingBuiltin.length > 0 ? await opts.agent.executeBatch(pendingBuiltin, toolCtrl.signal) : {}
+        if (toolAbortRef.current === toolCtrl) toolAbortRef.current = null
+        if (cancelledRef.current || toolCtrl.signal.aborted) {
+          setTurns((prev) =>
+            prev.map((t) =>
+              t.id === turnId
+                ? {
+                    ...t,
+                    toolCalls: t.toolCalls?.map((call) =>
+                      call.status === 'running' ? { ...call, status: undefined } : call,
+                    ),
+                  }
+                : t,
+            ),
+          )
+          setBusy(false)
+          setAgentState(IDLE_AGENT)
+          return
+        }
+
+        const latest = turnsRef.current
+        const updatedCalls = (target.toolCalls ?? []).map((call) => {
+          if (call.result !== undefined) return call
+          const manual = manualOverrides[call.id]
+          if (manual !== undefined && manual.trim() !== '') {
+            return { ...call, result: manual, status: undefined }
+          }
+          const exec = execResults[call.id]
+          return exec
+            ? {
+                ...call,
+                result: exec.output,
+                durationMs: exec.durationMs,
+                status: exec.ok ? ('ok' as const) : ('error' as const),
+                artifactPath: exec.artifactPath,
+              }
+            : { ...call, status: undefined }
+        })
+        const filled = latest.map((t) => (t.id === turnId ? { ...t, toolCalls: updatedCalls } : t))
+        setTurns(filled)
+        if (updatedCalls.every((c) => c.result !== undefined)) {
+          runInternalRef.current(filled, null, opts, (target.agentStep ?? 1) + 1)
+        } else {
+          setBusy(false)
+          setAgentState(IDLE_AGENT)
+        }
+      } catch (err) {
+        if (toolAbortRef.current === toolCtrl) toolAbortRef.current = null
+        const msg = err instanceof Error ? err.message : String(err)
+        setTurns((prev) =>
+          prev.map((t) =>
+            t.id === turnId
+              ? {
+                  ...t,
+                  toolCalls: t.toolCalls?.map((call) =>
+                    pendingIds.has(call.id)
+                      ? { ...call, status: 'error' as const, result: JSON.stringify({ error: msg }, null, 2) }
+                      : call,
+                  ),
+                }
+              : t,
+          ),
+        )
+        setBusy(false)
+        setAgentState(IDLE_AGENT)
+      }
+    },
+    [busy, setTurns],
+  )
+
+  /// 达到步数上限后，一键继续执行下一轮 Agent 循环。
+  const continueAgent = useCallback(
+    (opts: SendOptions) => {
+      if (busy) return
+      const current = turnsRef.current
+      if (current.length === 0) return
+      runInternal(current, null, opts, 1)
+    },
+    [busy, runInternal],
   )
 
   const stop = useCallback(() => {
+    cancelledRef.current = true
     abortRef.current?.()
     abortRef.current = null
-    patchLast((t) => ({ ...t, streaming: false }))
+    toolAbortRef.current?.abort()
+    toolAbortRef.current = null
+    patchLast((t) => ({
+      ...t,
+      streaming: false,
+      toolCalls: t.toolCalls?.map((call) => (call.status === 'running' ? { ...call, status: undefined } : call)),
+    }))
     setBusy(false)
+    setAgentState(IDLE_AGENT)
   }, [patchLast])
 
   const clear = useCallback(() => {
+    cancelledRef.current = true
     abortRef.current?.()
     abortRef.current = null
+    toolAbortRef.current?.abort()
+    toolAbortRef.current = null
     setTurns([])
     setBusy(false)
-  }, [])
+    setAgentState(IDLE_AGENT)
+  }, [setTurns])
 
-  return { turns, busy, send, regenerate, submitToolResults, stop, clear }
+  /// 切换多会话线程时整体替换当前回合列表，同时更新自增 ID 水位避免 key 冲突。
+  const replaceTurns = useCallback(
+    (next: Turn[]) => {
+      cancelledRef.current = true
+      abortRef.current?.()
+      abortRef.current = null
+      toolAbortRef.current?.abort()
+      toolAbortRef.current = null
+      nextId.current = Math.max(nextId.current, next.reduce((max, t) => Math.max(max, t.id), 0) + 1)
+      setTurns(next)
+      setBusy(false)
+      setAgentState(IDLE_AGENT)
+    },
+    [setTurns],
+  )
+
+  return {
+    turns,
+    busy,
+    agentState,
+    send,
+    regenerate,
+    submitToolResults,
+    approveToolCalls,
+    continueAgent,
+    stop,
+    clear,
+    replaceTurns,
+  }
 }

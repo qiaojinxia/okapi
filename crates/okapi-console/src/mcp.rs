@@ -355,6 +355,10 @@ fn tools_list(key: &AuthedKey, write_enabled: bool) -> Value {
                 "name": spec.name,
                 "description": spec.description,
                 "inputSchema": (spec.schema)(),
+                "annotations": {
+                    "readOnlyHint": !spec.write,
+                    "destructiveHint": spec.write,
+                },
             })
         })
         .collect();

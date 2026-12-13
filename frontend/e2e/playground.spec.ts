@@ -3,6 +3,7 @@ import type { Page, Route } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import type { ParameterProfile } from '../src/features/playground/parameters'
+import { evaluateMath } from '../src/features/playground/agent-math'
 import { applyChunk, MAX_TOOL_CALLS } from '../src/features/playground/chat-stream'
 
 // Playground 试用台（IMPLEMENTATION §11.39）：接口桩 + SSE 桩。
@@ -923,4 +924,288 @@ test('导出对话含工具调用的名称、参数与返回结果', async ({ pa
   const text = readFileSync((await download.path())!, 'utf8')
   expect(text).toContain('## Assistant\n\n### Tool call: get_weather\n\n```json\n{\n  "city": "Paris",\n  "unit": "celsius"\n}\n```\n\n**Result**\n\n```\nsunny, 14C\n```')
   expect(text).toContain('Sunny.')
+})
+
+test('Agent 数学求值器：零 eval 精确计算并拦截除零与非法表达式', () => {
+  expect(evaluateMath('(50 * 2.5) + (10 * 10)')).toBe(225)
+  expect(evaluateMath('round(sqrt(2), 4)')).toBe(1.4142)
+  expect(evaluateMath('2 ^ 3 ^ 2')).toBe(512)
+  expect(evaluateMath('avg(10, 20, 30)')).toBe(20)
+  expect(() => evaluateMath('1 / 0')).toThrow(/Division by zero/)
+  expect(() => evaluateMath('alert(1)')).toThrow(/Unknown function/)
+})
+
+test('Agent 模式：自主 ReAct 多步循环自动执行计划、价目查询、算费与工作区产物预览', async ({ page }) => {
+  const bodies = await prepare(page, {
+    respond: (n) => {
+      if (n === 1) {
+        return toolSse([
+          {
+            id: 'call_plan_1',
+            name: 'update_plan',
+            args: JSON.stringify({
+              steps: [
+                { title: 'Lookup models and calculate cost', status: 'in_progress' },
+                { title: 'Write pricing artifact', status: 'pending' },
+              ],
+            }),
+          },
+          { id: 'call_models_1', name: 'lookup_models', args: JSON.stringify({ query: 'gpt' }) },
+          { id: 'call_math_1', name: 'calculate', args: JSON.stringify({ expression: '20 * 2 + 5 * 16' }) },
+        ])
+      }
+      if (n === 2) {
+        return toolSse([
+          {
+            id: 'call_file_1',
+            name: 'write_file',
+            args: JSON.stringify({
+              path: 'report.md',
+              content: '# Cost Report\n\nTotal estimated cost: **$120**.',
+            }),
+          },
+          {
+            id: 'call_plan_2',
+            name: 'update_plan',
+            args: JSON.stringify({
+              steps: [
+                { title: 'Lookup models and calculate cost', status: 'done' },
+                { title: 'Write pricing artifact', status: 'done' },
+              ],
+            }),
+          },
+        ])
+      }
+      return sseBody('Done! Created `report.md` with total cost **$120**.')
+    },
+  })
+
+  await page.goto('/portal/playground')
+  // 切换到 Agent 模式
+  await page.locator('[data-slot="playground-mode-switch"]').getByRole('button', { name: 'Agent' }).click()
+  await expect(page.locator('[data-slot="agent-empty-state"]')).toBeVisible()
+
+  await send(page, 'Analyze GPT-5 cost and write report.md')
+
+  // 自主完成 3 步（Step 1 工具 → Step 2 写文件与更新计划 → Step 3 最终答复）
+  await expect.poll(() => bodies.length).toBe(3)
+  await expect(page.locator('[data-role="assistant"]').last()).toContainText('Created report.md with total cost $120.')
+
+  // 第 1 次请求自动携带 Agent system 提示词与内置工具定义
+  expect(bodies[0].messages[0].role).toBe('system')
+  expect(bodies[0].tools?.some((item) => item.function.name === 'write_file')).toBe(true)
+  expect(bodies[0].tools?.some((item) => item.function.name === 'calculate')).toBe(true)
+
+  // 第 2 次请求携带内置工具自动执行的精确结果（含 lookup_models 真实价格与 calculate = 120）
+  const toolMessages = bodies[1].messages.filter((m) => m.role === 'tool')
+  expect(toolMessages).toHaveLength(3)
+  expect(toolMessages[1].content).toContain('gpt-5')
+  expect(toolMessages[2].content).toContain('"value": 120')
+
+  // 第 3 次请求 system 提示词已自动感知新写入的 report.md
+  expect(bodies[2].messages[0].content).toContain('report.md')
+
+  // 顶部迷你计划进度条与桌面右侧工作区文件预览面板均自动就位
+  await expect(page.locator('[data-slot="agent-plan-bar"]')).toContainText('2/2')
+  await expect(page.locator('[data-slot="agent-workspace-panel"]')).toBeVisible()
+  await expect(page.locator('[data-workspace-file="report.md"]')).toBeVisible()
+  await expect(page.locator('[data-slot="agent-file-viewer"]')).toContainText('Total estimated cost: $120.')
+})
+
+test('Agent 模式：人工批准闸（Approve）、斜杠命令与多会话线程隔离切换', async ({ page }) => {
+  const bodies = await prepare(page, {
+    respond: (n) => {
+      if (n === 1) {
+        return toolSse([
+          { id: 'call_wf_1', name: 'write_file', args: JSON.stringify({ path: 'hello.txt', content: 'hi from agent' }) },
+        ])
+      }
+      return sseBody('Saved hello.txt successfully.')
+    },
+  })
+
+  await page.goto('/portal/playground')
+  // 通过斜杠命令 /agent 切换模式，再通过 /tools 打开工具设置切为「Approve」
+  const input = page.getByPlaceholder(/Enter to send/)
+  await input.fill('/ag')
+  await expect(page.locator('[data-slot="playground-slash-menu"]')).toBeVisible()
+  await page.keyboard.press('Enter')
+  await expect(page.locator('[data-slot="agent-empty-state"]')).toBeVisible()
+
+  await input.fill('/tools')
+  await page.keyboard.press('Enter')
+  await expect(page.locator('[data-slot="agent-tools-panel"]')).toBeVisible()
+  await page.getByLabel('Tool execution policy').selectOption('approve')
+
+  await send(page, 'Create hello.txt')
+  await expect.poll(() => bodies.length).toBe(1)
+
+  // Approve 模式下不自动执行，等待用户点击「Approve & run」
+  const approveBtn = page.getByRole('button', { name: 'Approve & run' })
+  await expect(approveBtn).toBeVisible()
+  await approveBtn.click()
+
+  await expect.poll(() => bodies.length).toBe(2)
+  await expect(page.locator('[data-role="assistant"]').last()).toContainText('Saved hello.txt successfully.')
+  await expect(page.locator('[data-workspace-file="hello.txt"]')).toBeVisible()
+
+  // /new 开启全新会话线程；旧线程可在会话抽屉切回并完整保留文件与消息
+  await input.fill('/new')
+  await page.keyboard.press('Enter')
+  await expect(page.locator('[data-role]')).toHaveCount(0)
+  await expect(page.locator('[data-workspace-file="hello.txt"]')).toHaveCount(0)
+
+  await page.getByRole('button', { name: 'Sessions' }).click()
+  const sessionsDrawer = page.locator('[data-slot="agent-sessions-drawer"]')
+  await expect(sessionsDrawer).toBeVisible()
+  await sessionsDrawer.getByRole('button', { name: /Create hello\.txt/ }).click()
+  await expect(page.locator('[data-role="assistant"]').last()).toContainText('Saved hello.txt successfully.')
+  await expect(page.locator('[data-workspace-file="hello.txt"]')).toBeVisible()
+})
+
+test('Agent 系统 MCP 控制面：按权限动态发现、只读自动执行、写操作在 Auto 模式下也强制人工确认', async ({ page }) => {
+  const mcpRequests: Array<{ method: string; params?: Record<string, unknown> }> = []
+  const bodies = await prepare(page, {
+    respond: (n) => {
+      if (n === 1) {
+        return toolSse([{ id: 'call_mcp_read', name: 'diagnose', args: '{}' }])
+      }
+      if (n === 2) {
+        return toolSse([
+          {
+            id: 'call_mcp_write',
+            name: 'channel_toggle',
+            args: JSON.stringify({ channel_id: 7, enable: false }),
+          },
+        ])
+      }
+      return sseBody('Channel #7 has been disabled after your approval.')
+    },
+  })
+
+  // 注册在 prepare 之后（Playwright 路由按 LIFO 优先匹配），优先拦截同源 POST /mcp
+  await page.route('**/mcp', async (route) => {
+    const req = JSON.parse(route.request().postData() ?? '{}') as {
+      id: number
+      method: string
+      params?: Record<string, unknown>
+    }
+    mcpRequests.push({ method: req.method, params: req.params })
+    if (req.method === 'tools/list') {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: req.id,
+          result: {
+            tools: [
+              {
+                name: 'diagnose',
+                description: 'Full-chain health check.',
+                inputSchema: { type: 'object', properties: {} },
+                annotations: { readOnlyHint: true, destructiveHint: false },
+              },
+              {
+                name: 'channel_toggle',
+                description: 'Enable/disable a channel.',
+                inputSchema: {
+                  type: 'object',
+                  required: ['channel_id', 'enable'],
+                  properties: {
+                    channel_id: { type: 'integer' },
+                    enable: { type: 'boolean' },
+                  },
+                },
+                annotations: { readOnlyHint: false, destructiveHint: true },
+              },
+            ],
+          },
+        }),
+      })
+      return
+    }
+    if (req.method === 'tools/call') {
+      const name = String(req.params?.name ?? '')
+      if (name === 'diagnose') {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: req.id,
+            result: {
+              content: [{ type: 'text', text: '{"pg":"ok","cooling_channels":[7]}' }],
+              structuredContent: { pg: 'ok', cooling_channels: [7] },
+              isError: false,
+            },
+          }),
+        })
+        return
+      }
+      if (name === 'channel_toggle') {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: req.id,
+            result: {
+              content: [{ type: 'text', text: '{"channel_id":7,"status":2}' }],
+              structuredContent: { channel_id: 7, status: 2 },
+              isError: false,
+            },
+          }),
+        })
+        return
+      }
+    }
+    await route.fulfill({ status: 400, body: '{}' })
+  })
+
+  await page.goto('/portal/playground')
+  // 默认 Chat 模式零 /mcp 请求，不影响既有契约
+  await expect(page.getByText('Pick a model and send a message to start.')).toBeVisible()
+  expect(mcpRequests).toHaveLength(0)
+
+  // 切到 Agent 模式后自动发现当前账号的系统 MCP 工具
+  await page.locator('[data-slot="playground-mode-switch"]').getByRole('button', { name: 'Agent' }).click()
+  await expect.poll(() => mcpRequests.some((r) => r.method === 'tools/list')).toBe(true)
+  await expect(page.locator('[data-slot="agent-empty-state"]')).toContainText('System MCP (2)')
+  await expect(page.locator('[data-agent-starter="mcp_health"]')).toBeVisible()
+
+  // 工具面板展示已连接状态与只读/写权限分布
+  const input = page.getByPlaceholder(/Enter to send/)
+  await input.fill('/tools')
+  await page.keyboard.press('Enter')
+  const mcpPanel = page.locator('[data-slot="agent-mcp-panel"]')
+  await expect(mcpPanel).toBeVisible()
+  await expect(mcpPanel).toContainText('Connected · 2 tools')
+  await expect(mcpPanel).toContainText('1 read-only · 1 write')
+
+  // 默认 Auto 策略下：Step 1 的只读 MCP 工具 diagnose 自动执行；Step 2 的写工具 channel_toggle 强制暂停等审批
+  await send(page, 'Check health and disable cooling channel 7')
+  await expect.poll(() => bodies.length).toBe(2)
+
+  // 第 1 次请求的 tools 清单已合并系统 MCP 工具定义
+  expect(bodies[0].tools?.some((item) => item.function.name === 'diagnose')).toBe(true)
+  expect(bodies[0].tools?.some((item) => item.function.name === 'channel_toggle')).toBe(true)
+
+  // 第 2 次请求已收到 diagnose 自动执行的观测结果
+  const readToolMsg = bodies[1].messages.find((m) => m.role === 'tool')
+  expect(readToolMsg?.content).toContain('"cooling_channels"')
+
+  // 写工具 channel_toggle 绝不能在点击前被执行，且 UI 明确标出 MCP Write 与人工确认警示
+  expect(mcpRequests.filter((r) => r.method === 'tools/call').map((r) => r.params?.name)).toEqual(['diagnose'])
+  await expect(page.locator('[data-slot="tool-calls"]').last()).toContainText('MCP Write')
+  await expect(page.locator('[data-slot="tool-calls"]').last()).toContainText('system write action(s) require explicit confirmation')
+
+  // 人工点击「Approve & run」后，才真正发起 channel_toggle 并完成闭环
+  await page.getByRole('button', { name: 'Approve & run' }).click()
+  await expect.poll(() => bodies.length).toBe(3)
+  expect(mcpRequests.filter((r) => r.method === 'tools/call').map((r) => r.params?.name)).toEqual([
+    'diagnose',
+    'channel_toggle',
+  ])
+  await expect(page.locator('[data-role="assistant"]').last()).toContainText('Channel #7 has been disabled after your approval.')
 })

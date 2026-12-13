@@ -1,5 +1,10 @@
-/// 试用台的模型 / 系统提示词 / 采样参数记在本机（按用户隔离）：刷新或离开再回来还是上次那套。
-/// 存的是输入框里的原文（含尚未填完的数字），校验仍在页面里做——存储里的值不可信。
+import { ALL_AGENT_TOOL_GROUPS, type AgentToolGroupId } from './agent-tools'
+import type { PlaygroundMode } from './agent-sessions'
+
+export type AgentExecutionPolicy = 'auto' | 'approve'
+
+/// 试用台的模型 / 系统提示词 / 采样参数 / Agent 运行配置记在本机（按用户隔离）：
+/// 刷新或离开再回来还是上次那套。存的是输入框里的原文，校验仍在页面里做——存储里的值不可信。
 export interface Settings {
   model: string
   system: string
@@ -12,21 +17,46 @@ export interface Settings {
   thinkingBudget: string
   /// 工具定义原文（JSON 文本，可空）。
   tools: string
+  /// 对话模式：'chat' 极简纯对话（默认，保证旧接口契约零变化）；'agent' 开启 ReAct 工具闭环与工作区。
+  mode: PlaygroundMode
+  /// Agent 内置工具执行策略：'auto' 自动循环执行；'approve' 执行前人工确认。
+  agentPolicy: AgentExecutionPolicy
+  /// Agent 单轮最多连续自主执行步数。
+  agentMaxSteps: number
+  /// 启用的内置 Agent 工具组。
+  enabledToolGroups: AgentToolGroupId[]
+  /// 是否在 Agent 模式下挂载当前账号有权调用的 Okapi 系统 MCP 工具。
+  mcpEnabled: boolean
 }
 
 const key = (userId: number) => `okapi.playground.settings.${userId}`
-// keyId 是后加的字段：旧存档里没有它，读出时补空，所以不在必填列表里
+// keyId / mode 等为后加字段：旧存档里没有时按安全默认值回填
 const FIELDS: Array<keyof Settings> = ['model', 'system', 'temperature', 'topP', 'maxTokens']
+const VALID_GROUPS = new Set<string>(ALL_AGENT_TOOL_GROUPS)
 
 export function readSettings(userId: number | undefined): Settings | null {
   if (userId === undefined) return null
   try {
     const raw = JSON.parse(localStorage.getItem(key(userId)) ?? 'null') as Record<string, unknown> | null
     if (raw === null || typeof raw !== 'object' || FIELDS.some((f) => typeof raw[f] !== 'string')) return null
-    return { ...(raw as unknown as Settings), keyId: typeof raw.keyId === 'string' ? raw.keyId : '',
+    const rawGroups = Array.isArray(raw.enabledToolGroups)
+      ? raw.enabledToolGroups.filter((g): g is AgentToolGroupId => typeof g === 'string' && VALID_GROUPS.has(g))
+      : [...ALL_AGENT_TOOL_GROUPS]
+    const rawSteps = typeof raw.agentMaxSteps === 'number' && Number.isInteger(raw.agentMaxSteps)
+      ? Math.min(Math.max(raw.agentMaxSteps, 1), 16)
+      : 8
+    return {
+      ...(raw as unknown as Settings),
+      keyId: typeof raw.keyId === 'string' ? raw.keyId : '',
       reasoningEffort: typeof raw.reasoningEffort === 'string' ? raw.reasoningEffort : '',
       thinkingBudget: typeof raw.thinkingBudget === 'string' ? raw.thinkingBudget : '',
-      tools: typeof raw.tools === 'string' ? raw.tools : '', }
+      tools: typeof raw.tools === 'string' ? raw.tools : '',
+      mode: raw.mode === 'agent' ? 'agent' : 'chat',
+      agentPolicy: raw.agentPolicy === 'approve' ? 'approve' : 'auto',
+      agentMaxSteps: rawSteps,
+      enabledToolGroups: rawGroups,
+      mcpEnabled: typeof raw.mcpEnabled === 'boolean' ? raw.mcpEnabled : true,
+    }
   } catch {
     return null
   }

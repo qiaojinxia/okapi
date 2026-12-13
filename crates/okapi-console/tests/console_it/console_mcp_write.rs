@@ -143,6 +143,21 @@ async fn mcp_write_full_scenario() {
 
     // —— 阶段 2：开关开，渠道生命周期 + 审计 ——
     set_gate(&env, true).await;
+    // 验证标准 MCP annotations：只读工具 readOnlyHint=true，写工具 readOnlyHint=false & destructiveHint=true
+    let list_open = rpc(&env, "tools/list", json!({})).await;
+    let tools_open = list_open["result"]["tools"].as_array().unwrap();
+    let diag_spec = tools_open
+        .iter()
+        .find(|t| t["name"] == "diagnose")
+        .expect("diagnose must be listed");
+    assert_eq!(diag_spec["annotations"]["readOnlyHint"], true);
+    assert_eq!(diag_spec["annotations"]["destructiveHint"], false);
+    let toggle_spec = tools_open
+        .iter()
+        .find(|t| t["name"] == "channel_toggle")
+        .expect("channel_toggle must be listed when write gate is open");
+    assert_eq!(toggle_spec["annotations"]["readOnlyHint"], false);
+    assert_eq!(toggle_spec["annotations"]["destructiveHint"], true);
     let suffix = Uuid::new_v4().simple().to_string();
     let created = call(
         &env,
