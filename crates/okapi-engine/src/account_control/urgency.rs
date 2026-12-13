@@ -20,6 +20,22 @@ const LONG_WINDOW_THRESHOLD_SECS: i64 = 86_400;
 const DEFAULT_SHORT_WINDOW_SECS: i64 = 5 * 3600;
 const DEFAULT_LONG_WINDOW_SECS: i64 = 7 * 86_400;
 
+/// 判定「还没开始计时」时，重置时刻离观测时刻至少要有「窗口长 − 这么多秒」（上游算重置与网关记观测有几十秒时差）。
+const NOT_STARTED_SLACK_SECS: i64 = 300;
+
+/// 还没开始计时的窗口：用量 0%，重置时刻离观测时刻还有整整一个窗口长。订阅号的 5h / 7d 窗口从第一次请求起算，
+/// 没用过的号每次观测都报「观测时刻 + 窗口长」，重置时刻跟着观测往后滑——这个窗口里没有会作废的额度。
+/// 按清仓公式它却是「整窗 100% 余量即将过期」，压力和一个快到期、还剩一半的窗口相当，调度会宁可开新号
+/// 也不先用完旧号的尾量（旧号到点作废，新号又白白开始计时）。缺 `window_secs` 时判断不了，照旧按已开始算。
+fn not_started(w: &Window, observed_at: i64) -> bool {
+    w.used_percent == 0
+        && w.window_secs.is_some_and(|secs| {
+            w.resets_at.is_some_and(|at| {
+                at.saturating_sub(observed_at) >= secs.saturating_sub(NOT_STARTED_SLACK_SECS)
+            })
+        })
+}
+
 /// 单条候选的多窗口过期紧迫度评分结果。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UrgencyScore {
@@ -100,12 +116,17 @@ pub fn score_snapshot(
             cfg.short_window_weight
         });
 
-        // 归一化消耗压力（千分比精度）= remaining_pct * duration / time_left * weight / 1000
-        let weighted = u128::from(remaining_pct)
-            .saturating_mul(duration)
-            .saturating_mul(weight)
-            / time_left
-            / 1_000;
+        // 归一化消耗压力（千分比精度）= remaining_pct * duration / time_left * weight / 1000；
+        // 还没开始计时的窗口没有会作废的额度，压力为 0（仍计入余量，大请求照样认它安全）
+        let weighted = if not_started(w, snapshot.observed_at) {
+            0
+        } else {
+            u128::from(remaining_pct)
+                .saturating_mul(duration)
+                .saturating_mul(weight)
+                / time_left
+                / 1_000
+        };
 
         sum_weighted = sum_weighted.saturating_add(weighted);
         if dominant_window.is_none() || weighted > max_weighted {
@@ -209,6 +230,84 @@ mod tests {
         let sd = score_snapshot(&acct_d, now, &cfg, false).unwrap();
         assert!(sc.score > sd.score);
         assert_eq!(sc.dominant_window, "five_hour");
+    }
+
+    /// 没用过的订阅号（两个窗口都没开始计时：0%、重置时刻 = 观测时刻 + 窗口长）不紧迫：
+    /// 排在还剩 10%、4 小时后到期的旧号后面——先刮净旧号的尾量，新号留着不开始计时。
+    /// 旧公式下新号是「整窗 100% 即将过期」，压力 100，旧号只有 12.5，会被新号抢先。
+    #[test]
+    fn untouched_subscription_windows_are_not_urgent() {
+        let now = 1_700_000_000;
+        let cfg = ResolvedUrgencyPolicy::default();
+        let fresh = snap(
+            now,
+            vec![
+                win("primary_window", 0, 5 * 3600, 5 * 3600 + 35, now),
+                win("secondary_window", 0, 7 * 86_400, 7 * 86_400 + 35, now),
+            ],
+        );
+        let tail = snap(
+            now,
+            vec![
+                win("primary_window", 90, 5 * 3600, 4 * 3600, now),
+                win("secondary_window", 20, 7 * 86_400, 6 * 86_400, now),
+            ],
+        );
+        let fresh_score = score_snapshot(&fresh, now, &cfg, true).unwrap();
+        let tail_score = score_snapshot(&tail, now, &cfg, false).unwrap();
+        assert_eq!(fresh_score.score, 0);
+        assert!(fresh_score.heavy_safe, "未开始的窗口余量是满的");
+        assert_eq!(fresh_score.min_headroom_pct, 100);
+        assert!(tail_score.score > 0);
+    }
+
+    /// 只有 5h 没开始计时、周窗口已经在走的号：周额度临期就照样紧迫（周窗口快作废且剩很多，要先用它）；
+    /// 用量 0% 但重置时刻明显近于一个窗口长（已开始计时、用得极少）照旧算紧迫。
+    #[test]
+    fn started_windows_keep_their_urgency_even_at_zero_use() {
+        let now = 1_700_000_000;
+        let cfg = ResolvedUrgencyPolicy::default();
+        let weekly_expiring = snap(
+            now,
+            vec![
+                win("primary_window", 0, 5 * 3600, 5 * 3600, now),
+                win("secondary_window", 10, 7 * 86_400, 86_400, now),
+            ],
+        );
+        let busy = snap(
+            now,
+            vec![
+                win("primary_window", 50, 5 * 3600, 2 * 3600, now),
+                win("secondary_window", 30, 7 * 86_400, 5 * 86_400, now),
+            ],
+        );
+        let expiring = score_snapshot(&weekly_expiring, now, &cfg, false).unwrap();
+        assert_eq!(expiring.dominant_window, "secondary_window");
+        assert!(expiring.score > score_snapshot(&busy, now, &cfg, false).unwrap().score);
+
+        let barely_used = snap(now, vec![win("primary_window", 0, 5 * 3600, 3600, now)]);
+        assert!(
+            score_snapshot(&barely_used, now, &cfg, false)
+                .unwrap()
+                .score
+                > 0
+        );
+        // 没有 window_secs 判断不了，按已开始算
+        let unknown_length = snap(
+            now,
+            vec![Window {
+                name: "primary_window".into(),
+                used_percent: 0,
+                resets_at: Some(now + 5 * 3600),
+                window_secs: None,
+            }],
+        );
+        assert!(
+            score_snapshot(&unknown_length, now, &cfg, false)
+                .unwrap()
+                .score
+                > 0
+        );
     }
 
     #[test]

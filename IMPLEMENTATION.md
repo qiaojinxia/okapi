@@ -4310,6 +4310,22 @@ Sub2API 走的是另一条路（组一个 Responses 请求、`tool_choice` 强�
 下一次画图不再打这个号、对话照常）、`codex_images_refuse_masks_and_token_pricing`；前端 `model-config.spec.ts` 预设表。
 真号画图额度的实际数额要上线后看用量接口（本机不连 ChatGPT、不解密渠道凭证）。
 
+### 11.88 多窗口清仓（expiry_urgency）不再把没开始计时的订阅窗口当成快过期（2026-12-13）
+
+起因：线上复查调度（用户「看下线上调度…有什么可以优化的比如调度算法」）。两个 GPT 池用 `soonest_reset`，只按最近一次重置排，
+周额度不参与排序；当天各号周用量已拉开（34% / 31% / 16% / 0–8%），一个满 5h 窗口约耗周额度 16%，重度使用下周额度会先成瓶颈。
+已有的 `expiry_urgency`（§ 多窗口紧迫度）同时看 5h 与 7d，但对订阅号有个盲区：没用过的号窗口还没开始计时，
+每次观测都报「0%、重置 = 观测时刻 + 窗口长」，按 `remaining × duration / time_left` 它是「整窗 100% 即将过期」，
+压力和快到期、还剩一半的窗口相当——会宁可开新号也不先用完旧号的尾量（例：新号 373 分 > 只剩 10%、4 小时后到期的旧号 329 分）。
+
+**做法**（`account_control::urgency::not_started`）：用量 0% 且重置时刻离观测时刻至少「窗口长 − 300 秒」的窗口算没开始计时，
+清仓压力记 0（仍计入余量，大请求照样认它安全）；缺 `window_secs` 判断不了的照旧按已开始算。Claude 订阅没开始的 5h 窗口
+本来就报 `resets_at: null`，原先已跳过，不受影响。之后线上两个 GPT 池切到 `expiry_urgency`（配置，不是代码）。
+
+**验收**：`untouched_subscription_windows_are_not_urgent`（新号 0 分、余量 100、大请求安全，排在尾量旧号之后）、
+`started_windows_keep_their_urgency_even_at_zero_use`（周窗口临期照样主导；0% 但已开始计时、缺窗口长的照旧算紧迫）；
+`pool_policy_center` 的 expiry_urgency 增删改与 Dry-Run 打分照过。
+
 ## 12. 容量阶梯与故障模式（架构 Review 结论）
 
 ### 12.1 容量三档位（前两档只改部署不改代码）
