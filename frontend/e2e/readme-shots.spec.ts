@@ -150,7 +150,7 @@ function portalBreakdown(url: URL) {
     window: { start_date: start, end_date: end, today: DAYS[6], timezone: 'Asia/Shanghai', generated_at: '2026-11-20 15:30:00' }, data,
     total: { requests: s('requests'), prompt_tokens: s('prompt_tokens'), cached_tokens: s('cached_tokens'), cache_write_tokens: s('cache_write_tokens'), completion_tokens: s('completion_tokens'),
       reasoning_tokens: s('reasoning_tokens'), tokens: s('prompt_tokens') + s('completion_tokens'), amount_micro: s('amount_micro'), discount_micro: s('discount_micro'), cache_hit_bp: 5476,
-      avg_rpm_micro: 160000, avg_tpm_micro: 820000000, success_rate_bp: 9994, avg_latency_ms: 2280, avg_ttft_ms: 690, ttft_samples: s('ttft_samples'), performance_requests: s('performance_requests'), tokens_per_1k_sec: 2100000 },
+      avg_rpm_micro: 160000, avg_tpm_micro: 820000000, success_rate_bp: 9994, avg_latency_ms: 2280, avg_ttft_ms: 690, ttft_samples: s('ttft_samples'), performance_requests: s('performance_requests'), tokens_per_1k_sec: 64500 },
     wallet_window_spend_micro: s('amount_micro') }
 }
 
@@ -236,7 +236,7 @@ const SIMULATE = {
   pool_code: 'claude-sub', requested_model: 'claude-sonnet-4-5', canonical_model: 'claude-sonnet-4-5',
   saved: {
     policy_version: 7, canary_selected: false,
-    effective_policy: { primary_pool: 'claude-sub', pool_chain: ['claude-sub'], strategy: 'expiry_urgency', respect_priority_layers: true, ignore_cost_in_weight: false,
+    effective_policy: { primary_pool: 'claude-sub', pool_chain: ['claude-sub', 'default'], strategy: 'expiry_urgency', respect_priority_layers: true, ignore_cost_in_weight: false,
       affinity_mode: 'prefer_warm', affinity_ttl_secs: 3600, max_attempts: 3, max_same_channel_retries: 1, first_output_timeout_secs: 60, guardrails: { max_cost_milli: 1500 },
       canary_percent: 10, matched_rules: ['long-context'] },
     ordered_candidates: [
@@ -413,8 +413,15 @@ function fixture(url: URL): unknown {
   if (p === `/admin/logs/${ARCHIVE_ID}/conversation`) return { data: ARCHIVE }
   if (p === '/admin/settings/conversation_archive') return { value: { enabled: true, retention_days: 30, allow_user_view: true, max_body_kb: 1024, cleanup_interval_hours: 6 } }
   if (p === '/api/me/stats/breakdown') return portalBreakdown(url)
+  if (p === '/api/me/checkin') return { enabled: false, today: DAYS[6], timezone: 'Asia/Shanghai', checked_in_today: false, today_reward_micro: null, streak_days: 0, total_days: 0, total_reward_micro: 0, min_reward_micro: 0, max_reward_micro: 0, streak_bonus_micro: 0, max_streak_days: 7, recent: [] }
+  if (p === '/api/me/conversations/policy') return { enabled: false, allow_user_view: false }
+  if (p === '/api/me/keys') return { data: [{ id: 1, name: 'default', key_prefix: 'sk-okapi-demo', status: 1 }], total: 1 }
   if (p === '/api/me/logs') return { scope: 'user', data: LOGS, next_before: null }
   if (p === '/api/me/logs/stat') return LOG_STATS
+  if (p === '/admin/logs') return { data: [], next_before: null }
+  if (p === '/admin/logs/stat') return { records: 0, settled: 0, failed: 0, refunded: 0, pending: 0, errors: 0, amount_micro: 0, refunded_amount_micro: 0, prompt_tokens: 0, completion_tokens: 0, cached_tokens: 0, cache_read_samples: 0, avg_latency_ms: 0, latency_samples: 0, avg_ttft_ms: 0, ttft_samples: 0, cache_write_tokens: 0, cache_write_samples: 0, reasoning_tokens: 0 }
+  if (p === '/admin/models') return { data: [], total: 0, unpriced: 0 }
+  if (p === '/admin/proxy-groups') return { data: [], total: 0 }
   if (p === '/api/pricing' || p === '/api/pricing/stats') return pricing(url)
   if (p === '/api/me/groups') return { current: 'pro', data: GROUPS.map((g) => ({ code: g.code })) }
   if (p.startsWith('/admin/settings/')) return { value: null }
