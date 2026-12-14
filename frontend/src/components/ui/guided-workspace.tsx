@@ -21,6 +21,7 @@ interface GuidedWorkspaceProps {
   }
   /// 右侧实时预览 / 检查清单侧栏（桌面端 sticky 并排，窄屏自然落在主区下方）。
   aside?: ReactNode
+  wideAside?: boolean
   /// 底部固定操作栏左侧状态提示（例如当前步骤还缺哪些必填项）。
   hint?: string | null
   /// 底部固定操作栏动作区（上一步 / 下一步 / 创建等）。
@@ -43,6 +44,7 @@ export function GuidedWorkspace({
   headerAction,
   steps,
   aside,
+  wideAside,
   hint,
   footer,
   dataSlot = 'guided-workspace',
@@ -56,13 +58,13 @@ export function GuidedWorkspace({
       data-slot={dataSlot}
       className={cn('flex min-w-0 flex-col gap-4 animate-fade-in', className)}
     >
-      <Card className="overflow-hidden">
-        <div className="flex flex-col gap-4 border-b border-border/80 bg-card px-5 py-4 sm:px-6">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="flex min-w-0 flex-1 items-start gap-3">
+      <Card className="@container/workspace overflow-clip">
+        <div className="flex flex-col gap-4 border-b border-border/80 bg-card px-4 py-3 sm:px-5">
+          <div className="flex flex-wrap items-start justify-between gap-3 @max-[28rem]/workspace:flex-col">
+            <div className="flex min-w-0 max-w-full flex-1 items-start gap-3 [&>svg]:shrink-0">
               {icon}
               <div className="flex min-w-0 flex-col gap-0.5 pt-0.5">
-                <h2 className="truncate text-[17px] leading-6 font-semibold tracking-[-0.015em] text-foreground">
+                <h2 className="text-[17px] leading-6 font-semibold tracking-[-0.015em] text-foreground [overflow-wrap:anywhere]">
                   {title}
                 </h2>
                 {description !== undefined && (
@@ -71,7 +73,7 @@ export function GuidedWorkspace({
               </div>
             </div>
             {headerAction !== undefined && (
-              <div className="flex shrink-0 flex-wrap items-center gap-2">{headerAction}</div>
+              <div className="flex max-w-full flex-wrap items-center gap-2">{headerAction}</div>
             )}
           </div>
           {steps !== undefined && (
@@ -88,17 +90,20 @@ export function GuidedWorkspace({
 
         <div
           className={cn(
-            'grid min-w-0 gap-6 p-5 sm:p-6',
-            aside !== undefined && 'xl:grid-cols-[minmax(0,1fr)_20rem] xl:items-start',
+            'grid min-w-0 grid-cols-1 gap-4 p-3.5 sm:p-5',
+            aside !== undefined && (wideAside
+              ? '@min-[55rem]/workspace:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]'
+              : '@min-[55rem]/workspace:grid-cols-[minmax(0,1fr)_18rem]'),
           )}
         >
           <div className="min-w-0">{children}</div>
           {aside !== undefined && (
-            <aside className="min-w-0 xl:sticky xl:top-4">{aside}</aside>
+            <aside className={cn('min-w-0 self-start @min-[55rem]/workspace:sticky @min-[55rem]/workspace:top-3',
+              wideAside && '@min-[55rem]/workspace:max-h-[calc(100cqh-6rem)] @min-[55rem]/workspace:overflow-y-auto @min-[55rem]/workspace:overscroll-contain @min-[55rem]/workspace:pr-1')}>{aside}</aside>
           )}
         </div>
 
-        <footer className="sticky bottom-0 z-10 flex flex-wrap items-center justify-end gap-3 border-t border-border/85 bg-card px-5 py-3.5 shadow-[0_-4px_16px_-12px_var(--muted-fg)] sm:px-6 [&>button]:min-h-10 sm:[&>button]:min-h-9">
+        <footer className="sticky bottom-0 z-10 flex flex-wrap items-center justify-end gap-2 border-t border-border/85 bg-card px-4 py-3 pb-[max(.75rem,env(safe-area-inset-bottom))] shadow-[0_-4px_16px_-12px_var(--muted-fg)] sm:px-5 [&>button]:min-h-11 md:[&>button]:min-h-9">
           <p
             role="status"
             data-slot="step-hint"
@@ -182,7 +187,7 @@ export function GuidedSummaryRow({
   return (
     <div className="flex items-baseline justify-between gap-3 text-xs">
       <span className="shrink-0 text-muted-foreground">{label}</span>
-      <span className={cn('min-w-0 truncate text-right font-medium text-foreground', mono && 'font-mono')}>
+      <span className={cn('min-w-0 text-right font-medium text-foreground [overflow-wrap:anywhere]', mono && 'font-mono')}>
         {value}
       </span>
     </div>

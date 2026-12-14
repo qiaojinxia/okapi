@@ -13,7 +13,8 @@ import { ModelMappingEditor } from './ModelMappingEditor'
 import { providerFormSpec } from './provider-form-spec'
 
 /// 「模型与渠道池」：服务的模型（手填 / 从上游拉取）、模型映射与池成员关系。
-export function ModelsSection({ f, channel, poolsOpen, discover, onDone, onPoolsDirtyChange }: {
+export function ModelsSection({ f, channel, poolsOpen, discover, onDone, onPoolsDirtyChange, only }: {
+  only?: 'models' | 'pools'
   f: ChannelForm
   channel: ChannelRow | undefined
   poolsOpen?: boolean
@@ -27,7 +28,7 @@ export function ModelsSection({ f, channel, poolsOpen, discover, onDone, onPools
   const modelsHintKey = providerFormSpec(form.provider).modelsHintKey
   return (
     <>
-      <FieldGroup
+      {only !== 'pools' && <FieldGroup
         title={t('admin:groupModels')}
         hint={
           modelsHintKey
@@ -63,11 +64,11 @@ export function ModelsSection({ f, channel, poolsOpen, discover, onDone, onPools
             <a href="/admin/pricing" target="_blank" rel="noopener noreferrer" className="rounded-sm text-primary-ink outline-none hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">{t('admin:discoveredUnknownGo')}</a>
           </p>
         )}
-      </FieldGroup>
-      {isEdit && (
+      </FieldGroup>}
+      {isEdit && !only && (
         <ModelMappingEditor value={modelMapping} onChange={setModelMapping} />
       )}
-      {isEdit && canManagePools && (
+      {isEdit && canManagePools && only !== 'models' && (
         <PoolMembership
           channelId={channel.id}
           current={channel.pool_members ?? []}

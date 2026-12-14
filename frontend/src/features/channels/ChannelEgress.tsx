@@ -47,18 +47,20 @@ export function ChannelEgress({
   const groups = useQuery(proxyGroupOptions())
   const [draft, setDraft] = useState<EgressDraft>(() => draftOf(channel.egress))
   const binding = toBinding(draft)
-  const dirty = !sameBinding(binding, channel.egress ?? { mode: 'inherit' })
+  const [saved, setSaved] = useState(() => channel.egress ?? { mode: 'inherit' } as const)
+  const dirty = !sameBinding(binding, saved)
   useEffect(() => {
     onDirtyChange?.(dirty)
   }, [dirty, onDirtyChange])
   const report = useReportToast()
   const save = useMutation({
-    mutationFn: () =>
+    mutationFn: (submitted: typeof binding) =>
       apiFetch<{ assignment?: ReconcileReport }>(`/admin/channels/${channel.id}/egress`, {
         method: 'POST',
-        body: binding,
+        body: submitted,
       }),
-    onSuccess: (r) => {
+    onSuccess: (r, submitted) => {
+      if (submitted) setSaved(submitted)
       report(r.assignment)
       onDone()
     },
@@ -70,7 +72,7 @@ export function ChannelEgress({
       id="channel-egress-edit"
       title={t('admin:egressTitle')}
       hint={t('admin:egressSectionHint')}
-      summary={describeEgress(t, channel.egress, proxies.data, groups.data)}
+      summary={describeEgress(t, saved, proxies.data, groups.data)}
       defaultOpen
     >
       <EgressPicker value={draft} onChange={setDraft} idPrefix="edit-egress" />
@@ -90,7 +92,7 @@ export function ChannelEgress({
         variant="outline"
         className="self-start"
         disabled={!dirty || binding === null || save.isPending}
-        onClick={() => save.mutate()}
+        onClick={() => save.mutate(binding)}
       >
         {t('admin:egressSave')}
       </Button>

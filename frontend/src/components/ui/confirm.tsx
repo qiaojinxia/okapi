@@ -42,7 +42,7 @@ const firstControl = (root: HTMLElement) =>
   root.querySelector<HTMLElement>('button:not([disabled])[data-initial-focus]') ??
   root.querySelector<HTMLElement>('button:not([disabled])[data-confirm]')
 
-function ConfirmDialog({ req, onClose }: { req: ConfirmRequest | null; onClose: () => void }) {
+export function ConfirmDialog({ req, onClose }: { req: ConfirmRequest | null; onClose: () => void }) {
   const reduced = useReducedMotion()
   const [typed, setTyped] = useState('')
   const panel = useRef<HTMLDivElement>(null)

@@ -1,6 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getRouteApi } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
+import { useWorkspaceEditor } from '@/hooks/use-workspace-editor'
 import { useTranslation } from 'react-i18next'
 import type { ChannelEditFocus } from '@/features/channels/ChannelDrawer'
 import {
@@ -124,13 +125,14 @@ export function useChannelsPage() {
       /* ignore storage failure */
     }
   }
-  const activeTab: ChannelTab = search.tab ?? 'list'
-  const setActiveTab = (next: ChannelTab) => {
+  const editing = useWorkspaceEditor<{ channel: ChannelRow; focus?: ChannelEditFocus }>()
+  const activeTab = search.tab === 'create' ? 'create' : editing.visible ? 'edit' : 'list'
+  const setActiveTab = (next: ChannelTab | 'edit') => {
+    editing.setVisible(next === 'edit')
+    if ((search.tab === 'create') === (next === 'create')) return
     void navigate({
-      search: (prev) => ({
-        ...prev,
-        tab: next === 'list' ? undefined : next,
-      }),
+      search: (prev) => ({ ...prev, tab: next === 'create' ? 'create' : undefined }),
+      resetScroll: false,
     })
   }
 
@@ -140,7 +142,7 @@ export function useChannelsPage() {
   const providerFilter = search.provider ?? ''
   const statusFilter = search.status ?? ''
   const [draft, setDraft] = useDraft(query)
-  const [drawer, setDrawer] = useState<{ channel: ChannelRow; focus?: ChannelEditFocus; session: number } | null>(null)
+  const [createDirty, setCreateDirty] = useState(false)
   const [diagnosing, setDiagnosing] = useState(false)
   const [trying, setTrying] = useState<ChannelRow | null>(null)
   const [verifying, setVerifying] = useState<ChannelRow | null>(null)
@@ -229,8 +231,8 @@ export function useChannelsPage() {
 
   const remove = useMutation({
     mutationFn: (id: number) => apiFetch(`/admin/channels/${id}`, { method: 'DELETE' }),
-    onSuccess: () => {
-      setDrawer(null)
+    onSuccess: (_, id) => {
+      if (editing.editor?.item.channel.id === id) editing.finish()
       toast.success(t('common:deleted'))
       invalidate()
     },
@@ -422,14 +424,15 @@ export function useChannelsPage() {
     resetCreateWorkspace()
     setActiveTab('list')
   }
-  // 退场期间重开同一渠道也要拿到全新的表单。
-  const openEdit = (channel: ChannelRow, focus?: ChannelEditFocus) =>
-    setDrawer((prev) => ({ channel, focus, session: (prev?.session ?? 0) + 1 }))
-
-  const editingChannel =
-    drawer !== null
-      ? (rows.find((c) => c.id === drawer.channel.id) ?? drawer.channel)
-      : undefined
+  const openEdit = (channel: ChannelRow, focus?: ChannelEditFocus) => {
+    if (editing.editor?.item.channel.id === channel.id) {
+      editing.setVisible(true)
+      return
+    }
+    editing.start({ channel, focus }, !!focus && focus !== 'conn')
+  }
+  const current = editing.editor?.item.channel
+  const editingChannel = current && (rows.find(c => c.id === current.id) ?? current)
 
   return {
     activeTab,
@@ -463,8 +466,9 @@ export function useChannelsPage() {
     somePicked,
     togglePick,
     togglePickAll,
-    drawer,
-    setDrawer,
+    editing,
+    createDirty,
+    setCreateDirty,
     editingChannel,
     openEdit,
     diagnosing,

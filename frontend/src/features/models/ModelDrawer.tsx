@@ -17,7 +17,9 @@ import { pricingDisabledReason, type PricingAxis } from './model-pricing-availab
 import { MODEL_PRESETS, findModelPreset, presetCache, presetMetadata, referencePriceAvailable, type ModelPreset } from './model-presets'
 import { AutocompleteInput } from '@/components/ui/autocomplete-input'
 import { Button } from '@/components/ui/button'
-import { Drawer, FieldGroup } from '@/components/ui/drawer'
+import { FieldGroup } from '@/components/ui/drawer'
+import { EditorSurface, type EditorModeProps } from '@/components/ui/workspace-panel'
+import { GuidedSummaryCard, GuidedSummaryRow } from '@/components/ui/guided-workspace'
 import { IconButton } from '@/components/ui/icon-button'
 import { Input, Label } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
@@ -29,12 +31,13 @@ import { apiFetch } from '@/lib/api'
 export function ModelDrawer({
   model,
   basePriceMicro = 2_000_000,
-  onClose,
   onDone,
-}: {
+  onCancel,
+  ...surface
+}: EditorModeProps & {
   model: ModelListRow | undefined
   basePriceMicro?: number
-  onClose: () => void
+  onCancel: () => void
   onDone: () => void
 }) {
   const { t } = useTranslation()
@@ -109,7 +112,7 @@ export function ModelDrawer({
     onSuccess: () => {
       toast.success(t('catalog:modelMeta.saved'))
       onDone()
-      onClose()
+      surface.onClose()
     },
   })
 
@@ -216,26 +219,47 @@ export function ModelDrawer({
     .filter((key) => pricingDisabledReason(metadata, key))
   const hasUnavailableValues = unavailableAxes.some((key) => key in AXIS_LABEL ? Number(axes[key]) !== 1 : Boolean(independent[key]?.trim()))
 
+  const snapshot = JSON.stringify({ name, mode, callPrice, metadata, prices, independent, axes, tierExpr, tiers, fallbacks })
+  const [original] = useState(snapshot)
+  const dirty = snapshot !== original
+  const { quick } = surface
+  const reference = referencePreset ? <ModelPresetSummary preset={referencePreset} metadata={metadata} applied={Boolean(appliedPreset)}
+    canApplyPrice={mode === 'ratio'} onApplyPrice={applyReferencePrice} /> : null
   return (
-    <Drawer
-      open
-      size="lg"
-      onClose={onClose}
+    <EditorSurface
+      {...surface}
+      id="pricing-edit" labelledBy="pricing-tabs-edit" dataSlot="model-workspace"
+      busy={upsert.isPending}
+      onEscape={onCancel}
+      dirty={dirty} expandLabel={t('admin:workspacePrice')}
+      quickLabel={t('admin:workspaceQuick')}
+      quickTitle={t('admin:workspaceQuickPrice') + ' · ' + name}
       title={model ? t('admin:editModel', { name: model.model_name }) : t('admin:createModel')}
-      description={t('admin:modelSimple.drawerHint')}
+      hint={dirty ? t('admin:regUnsaved') : t('admin:publishHint')}
+      aside={<div className="space-y-4">
+        {reference}
+        <GuidedSummaryCard title={t('admin:workspaceSummary')} subtitle={model ? t('admin:publishHint') : t('admin:modelSimple.drawerHint')}>
+          <GuidedSummaryRow label={t('admin:modelName')} value={name || '—'} mono />
+          <GuidedSummaryRow label={t('admin:pricingMode')} value={t(`admin:modelSimple.mode_${mode}`)} />
+          {mode === 'ratio' && conversion && <ModelPriceOverview basePriceMicro={basePriceMicro} axes={axes} independent={independent}
+            cacheApplicable={!pricingDisabledReason(metadata, 'cache_ratio')} preset={referencePreset} />}
+          {mode === 'per_call' && <GuidedSummaryRow label={t('catalog:modelMeta.callPrice')} value={callPrice || '—'} />}
+          <GuidedSummaryRow label={t('admin:fallbackModels')} value={fallbacks.length} />
+        </GuidedSummaryCard>
+      </div>}
       footer={
         <>
-          <Button variant="ghost" onClick={onClose}>
+          <Button variant="ghost" disabled={upsert.isPending} onClick={onCancel}>
             {t('common:cancel')}
           </Button>
-          <Button disabled={!valid || upsert.isPending} onClick={() => upsert.mutate()}>
+          <Button disabled={!valid || upsert.isPending} loading={upsert.isPending} onClick={() => upsert.mutate()}>
             {t('common:save')}
           </Button>
         </>
       }
     >
-      <div className="space-y-3">
-      <section className="space-y-3" aria-label={t('common:basicInfo')}>
+      <div className="min-w-0 space-y-3 [&>[data-slot=field-group]]:gap-2 [&>[data-slot=field-group]]:py-2.5">
+      {!quick && <section className="space-y-3" aria-label={t('common:basicInfo')}>
         <div className={model ? '' : 'grid items-end gap-3 sm:grid-cols-[11rem_minmax(0,1fr)]'}>
         {!model && <div className="flex min-w-0 flex-col gap-1.5">
           <Label htmlFor="m-preset-vendor">{t('admin:modelPreset.vendorFilter')}</Label>
@@ -264,8 +288,6 @@ export function ModelDrawer({
           />
         </div>
         </div>
-        {referencePreset && <ModelPresetSummary preset={referencePreset} metadata={metadata} applied={Boolean(appliedPreset)}
-          canApplyPrice={mode === 'ratio'} onApplyPrice={applyReferencePrice} />}
         {catalog && lookup.query.data && <CatalogSuggestionCard suggestion={catalog} snapshot={lookup.query.data.snapshot}
           canApplyPrice={catalogCanApply} onApplyPrice={applyCatalogPrice} onApplySpecs={applyCatalogSpecs} />}
         {!referencePreset && lookup.settled && lookup.query.isSuccess && lookup.query.data.suggestion === null
@@ -273,16 +295,16 @@ export function ModelDrawer({
         {!referencePreset && lookup.settled && lookup.query.isError
           && <p className="text-xs leading-5 text-muted-foreground" data-testid="model-catalog-failed">{t('admin:modelCatalog.failed')}</p>}
         {!model && !appliedPreset && <p className="text-xs leading-5 text-muted-foreground">{t('admin:modelPreset.selectHint', { n: matchingPresets.length })}</p>}
-      </section>
+      </section>}
       <FieldGroup title={t('admin:modelSimple.basicPricing')} hint={t('admin:modelSimple.priceHint')}>
-        <div className="sm:w-1/2 sm:pr-1.5">
-        <div className="flex flex-col gap-1.5"><Label htmlFor="m-pricing-mode">{t('catalog:modelMeta.billingMode')}</Label>
-        <Select id="m-pricing-mode" className="w-full" value={mode}
-          onChange={(value) => {
-            setMode(value)
-            if (value === 'ratio') { setTierExpr(''); setPrices(pricesFromRatios(basePriceMicro, axes.model_ratio, axes.completion_ratio)) }
-          }} options={['ratio', 'per_call', 'tiered'].map((value) => ({ value, label: t(`admin:modelSimple.mode_${value}`) }))} /></div>
-        </div>
+        {!quick && <div className="grid gap-1.5 sm:w-1/2 sm:pr-1.5">
+          <Label htmlFor="m-pricing-mode">{t('catalog:modelMeta.billingMode')}</Label>
+          <Select id="m-pricing-mode" className="w-full" value={mode}
+            onChange={(value) => {
+              setMode(value)
+              if (value === 'ratio') { setTierExpr(''); setPrices(pricesFromRatios(basePriceMicro, axes.model_ratio, axes.completion_ratio)) }
+            }} options={['ratio', 'per_call', 'tiered'].map((value) => ({ value, label: t(`admin:modelSimple.mode_${value}`) }))} />
+        </div>}
         {mode === 'per_call' && <div className="flex flex-col gap-1.5"><Label htmlFor="m-call-price">{t('catalog:modelMeta.callPrice')}</Label>
           <Input id="m-call-price" value={callPrice} inputMode="decimal" onChange={(e) => setCallPrice(e.target.value)} placeholder="0.01" />
         </div>}
@@ -301,10 +323,10 @@ export function ModelDrawer({
               ratio: row.ratio === null ? '' : row.ratio.toLocaleString('en-US', { maximumFractionDigits: 2 }),
             })}</p>)}
           </div>}
-          {conversion ? <ModelPriceOverview basePriceMicro={basePriceMicro} axes={axes} independent={independent}
+          {quick && conversion && <ModelPriceOverview basePriceMicro={basePriceMicro} axes={axes} independent={independent}
             cacheApplicable={!pricingDisabledReason(metadata, 'cache_ratio')} preset={referencePreset}
-            note={t('admin:modelSimple.baseHint', { price: basePriceMicro / 1_000_000 })} />
-            : <p className="text-xs leading-5 text-muted-foreground">{t('admin:modelSimple.baseHint', { price: basePriceMicro / 1_000_000 })}</p>}
+            note={t('admin:modelSimple.baseHint', { price: basePriceMicro / 1_000_000 })} />}
+          {!quick && <p className="text-xs leading-5 text-muted-foreground">{t('admin:modelSimple.baseHint', { price: basePriceMicro / 1_000_000 })}</p>}
         </>}
         {mode === 'tiered' && <>
           <div className="flex flex-col gap-1.5"><Label htmlFor="m-tier-expr">{t('admin:tierExpr')}</Label>
@@ -314,6 +336,7 @@ export function ModelDrawer({
         </>}
       </FieldGroup>
 
+      {!quick && <>
       <ModelOptionsSection id="model-metadata-section" title={t('admin:modelSimple.metadataTitle')}
         hint={t(metadataConfigured ? 'admin:modelSimple.metadataConfigured' : 'admin:modelSimple.metadataHint')} configured={metadataConfigured}>
         {model && referencePreset && <div className="space-y-2 rounded-lg bg-muted/50 p-3">
@@ -429,8 +452,9 @@ export function ModelDrawer({
       </ModelOptionsSection>
       </div>
       </ModelOptionsSection>
+      </>}
       {!valid && name.trim() !== '' && <p role="status" className="rounded-lg bg-muted px-3 py-2 text-xs text-muted-foreground">{t('catalog:modelMeta.validationHint')}</p>}
       </div>
-    </Drawer>
+    </EditorSurface>
   )
 }

@@ -316,7 +316,7 @@ test('批量配置（增删模型 / 调度参数 / 调度池 / 解冷）、作�
 
   // 2. 编辑渠道 -> 模型映射（通配预设 + 实时试算）+ 请求与计费行为（条件改写规则 + 状态码映射）并保存
   await page.getByRole('row').filter({ hasText: 'openai-prod' }).getByRole('button', { name: '编辑', exact: true }).click()
-  const editDrawer = page.getByRole('dialog')
+  const editDrawer = page.locator('[data-slot="channel-edit-workspace"]')
   await editDrawer.getByRole('tab', { name: '模型与调度池', exact: true }).click()
   await editDrawer.locator('#channel-model-mapping > summary').click()
   await editDrawer.getByRole('button', { name: '+ 通配加前缀', exact: true }).click()
@@ -354,7 +354,7 @@ test('批量配置（增删模型 / 调度参数 / 调度池 / 解冷）、作�
       ],
     },
   })
-  await page.keyboard.press('Escape')
+  await editDrawer.getByRole('button', { name: '关闭编辑' }).click()
 
   // 3. 作为模板新建 -> 切至新建页签并带出协议、地址、模型与模板横幅
   await page.getByRole('row').filter({ hasText: 'openai-prod' }).getByRole('button', { name: '更多操作', exact: true }).click()
@@ -482,7 +482,7 @@ test('高频厂商预设、声明式模板库与行为 Dry-Run 试跑预览端�
   // 2. 切回列表 -> 编辑已有渠道 -> 请求与计费行为 -> 模板库插入规则 + 路由 -> 执行 Dry-Run 预览
   await page.getByRole('tab', { name: /渠道列表/ }).click()
   await page.getByRole('row').filter({ hasText: 'compat-gw' }).getByRole('button', { name: '编辑', exact: true }).click()
-  const editDrawer = page.getByRole('dialog')
+  const editDrawer = page.locator('[data-slot="channel-edit-workspace"]')
   await editDrawer.getByRole('tab', { name: '请求与计费行为', exact: true }).click()
 
   await editDrawer.getByRole('button', { name: /规则模板/ }).click()

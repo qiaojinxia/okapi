@@ -1,5 +1,5 @@
 import { useMutation } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { ChannelKeyRow } from '@/features/channels/types'
 import { parseLimit } from './account-controls/policy'
@@ -24,7 +24,9 @@ export function KeyParamRow({
   showIdentity = false,
   showCredential = true,
   onDone,
+  onDirtyChange,
 }: {
+  onDirtyChange?: (id: number, dirty: boolean) => void
   channelId: number
   provider: string
   row: ChannelKeyRow
@@ -55,16 +57,20 @@ export function KeyParamRow({
     },
   })
 
+  const [saved, setSaved] = useState({ weight, conc })
+  const dirty = saved.weight !== weight || saved.conc !== conc
+  useEffect(() => onDirtyChange?.(row.id, dirty), [row.id, dirty, onDirtyChange])
   const save = useMutation({
-    mutationFn: () =>
+    mutationFn: (values: typeof saved) =>
       apiFetch(`/admin/channels/${channelId}/keys/${row.id}`, {
         method: 'PATCH',
         body: {
-          weight: parsedWeight,
-          max_concurrency: limit ?? null,
+          weight: parseLimit(values.weight),
+          max_concurrency: parseLimit(values.conc) ?? null,
         },
       }),
-    onSuccess: () => {
+    onSuccess: (_, values) => {
+      setSaved(values)
       toast.success(t('common:saved'))
       onDone()
     },
@@ -105,7 +111,7 @@ export function KeyParamRow({
               />
             </div>
             <div className="flex h-9 items-center">
-              <Button size="sm" variant="outline" disabled={save.isPending || !valid} onClick={() => save.mutate()}>
+              <Button size="sm" variant="outline" disabled={save.isPending || !valid} onClick={() => save.mutate({ weight, conc })}>
                 {t('common:save')}
               </Button>
             </div>

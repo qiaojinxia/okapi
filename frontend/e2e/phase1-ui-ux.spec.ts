@@ -152,7 +152,7 @@ test('Phase 1: ChannelDrawer 切签不丢调度池草稿、提示区块内未保
 
   await page.goto('/admin/channels')
   await page.getByRole('button', { name: 'openai-main' }).first().click()
-  const drawer = page.getByRole('dialog')
+  const drawer = page.locator('[data-slot="channel-edit-workspace"]')
   await drawer.getByRole('tab', { name: '模型与调度池', exact: true }).click()
   const poolsSection = drawer.locator('#channel-pools')
   await poolsSection.locator('summary').click()

@@ -1,11 +1,13 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { ArrowUpRight, Layers, Play, Settings2, SlidersHorizontal } from 'lucide-react'
-import { useId, useState } from 'react'
+import { useEffect, useId, useState, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Badge } from '@/components/ui/badge'
 import { Button, buttonVariants } from '@/components/ui/button'
-import { Drawer, FieldGroup } from '@/components/ui/drawer'
+import { FieldGroup } from '@/components/ui/drawer'
+import { EditorSurface, type EditorModeProps } from '@/components/ui/workspace-panel'
+import { GuidedSummaryCard, GuidedSummaryRow } from '@/components/ui/guided-workspace'
 import { Input, Label } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { EmptyState, LoadingState } from '@/components/ui/state'
@@ -50,12 +52,13 @@ function initialPolicyOf(pool: PoolRow | undefined): PoolPolicy {
 export function PoolDrawer({
   pool,
   initialTab = 'basic',
-  onClose,
   onDone,
-}: {
+  onCancel,
+  ...surface
+}: EditorModeProps & {
   pool: PoolRow | undefined
   initialTab?: PoolDrawerTab
-  onClose: () => void
+  onCancel: () => void
   onDone: () => void
 }) {
   const { t } = useTranslation()
@@ -95,76 +98,77 @@ export function PoolDrawer({
     },
     onSuccess: () => {
       onDone()
-      onClose()
+      surface.onClose()
     },
   })
 
   const tabItems = [
     { id: 'basic', label: t('admin:poolTabBasic'), icon: Settings2, panelId: `${tabsId}-panel-basic` },
-    {
-      id: 'policy',
-      label: t('admin:poolTabPolicy'),
-      icon: SlidersHorizontal,
-      count: (policy.rules ?? []).length > 0 ? (policy.rules ?? []).length : undefined,
-      panelId: `${tabsId}-panel-policy`,
-    },
-    ...(isEdit
-      ? [
-          {
-            id: 'members',
-            label: t('admin:poolTabMembers'),
-            icon: Layers,
-            count: detail.data?.members?.length ?? pool.channel_count,
-            panelId: `${tabsId}-panel-members`,
-          },
-          {
-            id: 'simulate',
-            label: t('admin:poolTabSimulate'),
-            icon: Play,
-            panelId: `${tabsId}-panel-simulate`,
-          },
-        ]
-      : []),
+    { id: 'members', label: t('admin:poolTabMembers'), icon: Layers,
+      count: detail.data?.members?.length ?? pool?.channel_count, panelId: `${tabsId}-panel-members` },
   ]
 
+  const snapshot = JSON.stringify([code, description, strategy, policy])
+  const [initial] = useState(snapshot)
+  const dirty = initial !== snapshot
+  const simulation = useRef<HTMLDivElement>(null)
+  const jumpToSimulation = () => {
+    const aside = simulation.current?.closest('aside')
+    if (aside && aside.clientHeight < aside.scrollHeight) aside.scrollTop = 0
+    const target = simulation.current?.querySelector('input')
+    if (target && !window.matchMedia('(pointer: coarse)').matches) target.focus({ preventScroll: true })
+    target?.scrollIntoView({ block: 'nearest' })
+  }
+  const canSimulate = isEdit && !surface.quick
+  useEffect(() => {
+    if (initialTab !== 'simulate' || !canSimulate) return
+    const frame = requestAnimationFrame(jumpToSimulation)
+    return () => cancelAnimationFrame(frame)
+  }, [initialTab, canSimulate])
   return (
-    <Drawer
-      open
-      size="lg"
-      onClose={onClose}
+    <EditorSurface
+      {...surface}
+      id="pools-edit" labelledBy={isEdit ? 'pools-tabs-edit' : 'pools-tabs-create'} dataSlot="pool-workspace"
+      icon={<SlidersHorizontal aria-hidden className="mt-1 size-5 text-primary-ink" />}
+      dirty={dirty} expandLabel={t('admin:workspacePolicy')}
       title={pool ? t('admin:poolEdit', { name: pool.pool_code }) : t('admin:poolCreate')}
       description={t('admin:poolDrawerDesc')}
+      quickLabel={t('admin:workspaceQuick')}
+      busy={save.isPending}
+      onEscape={onCancel}
+      hint={dirty ? t('admin:regUnsaved') : undefined}
+      wideAside={isEdit}
+      headerAction={pool ? <Button variant="outline" onClick={jumpToSimulation}><Play aria-hidden className="size-4" />{t('admin:poolTabSimulate')}</Button> : undefined}
+      aside={pool ? <div ref={simulation} className="@container/simulation min-w-0 space-y-3">
+        <p className="text-xs leading-5 text-primary-ink">{t('admin:workspacePolicyHint')}</p>
+        <PoolSimulatePanel poolCode={pool.pool_code} draftPolicy={policy} suggestedModels={detail.data?.models ?? []} />
+      </div> : <GuidedSummaryCard title={t('admin:workspaceSummary')}>
+        <GuidedSummaryRow label={t('admin:poolCode')} value={code || '—'} />
+        <GuidedSummaryRow label={t('admin:poolStrategy')} value={t(STRATEGY_LABEL[strategy])} />
+        <GuidedSummaryRow label={t('admin:poolCanaryPercent')} value={`${policy.canary_percent ?? 0}%`} />
+      </GuidedSummaryCard>}
+      quickFooter={tab === 'members' ? <Button variant="outline" onClick={onCancel}>{t('common:close')}</Button> : undefined}
       footer={
-        tab === 'members' || tab === 'simulate' ? (
-          <Button variant="ghost" onClick={onClose}>
-            {t('common:close')}
+        <>
+          <Button variant="ghost" disabled={save.isPending} onClick={onCancel}>{t('common:cancel')}</Button>
+          <Button disabled={code.trim() === '' || codeExists || codeInvalid || save.isPending} loading={save.isPending} onClick={() => save.mutate()}>
+            {t('common:save')}
           </Button>
-        ) : (
-          <>
-            <Button variant="ghost" onClick={onClose}>
-              {t('common:cancel')}
-            </Button>
-            <Button
-              disabled={code.trim() === '' || codeExists || codeInvalid || save.isPending}
-              onClick={() => save.mutate()}
-            >
-              {t('common:save')}
-            </Button>
-          </>
-        )
+        </>
       }
     >
-      <Tabs
+      {surface.quick && <Tabs
         id={tabsId}
         items={tabItems}
         active={tab}
         onChange={(id) => setTab(id as PoolDrawerTab)}
         variant="underline"
         className="mb-4"
-      />
+      />}
 
-      <TabPanel id={`${tabsId}-panel-basic`} labelledBy={`${tabsId}-basic`} active={tab === 'basic'}>
-        <div className="form-sections">
+      <div role={surface.quick ? 'tabpanel' : undefined} id={`${tabsId}-panel-basic`}
+        aria-labelledby={surface.quick ? `${tabsId}-basic` : undefined} hidden={surface.quick && tab !== 'basic'}>
+        <div className="form-sections [&>[data-slot=field-group]:first-child]:sm:grid [&>[data-slot=field-group]:first-child]:sm:grid-cols-2 [&>[data-slot=field-group]:first-child>div:first-child]:sm:col-span-full">
           <FieldGroup title={t('common:basicInfo')} hint={t('admin:poolCodeHint')}>
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="pool-code">{t('admin:poolCode')}</Label>
@@ -213,13 +217,14 @@ export function PoolDrawer({
           {/* 编辑态就地看这个池给得出什么、哪些分组的池列表含它 */}
           {isEdit && <PoolReach poolCode={pool.pool_code} />}
         </div>
-      </TabPanel>
+      </div>
 
-      <TabPanel id={`${tabsId}-panel-policy`} labelledBy={`${tabsId}-policy`} active={tab === 'policy'}>
+      {!surface.quick && <div className="mt-5 space-y-3">
+        <h3 className="font-semibold">{t('admin:poolTabPolicy')}</h3>
         <PoolPolicyEditor policy={policy} onChange={setPolicy} poolCodes={allPoolCodes} />
-      </TabPanel>
+      </div>}
 
-      {isEdit && (
+      {isEdit && surface.quick && (
         <TabPanel
           id={`${tabsId}-panel-members`}
           labelledBy={`${tabsId}-members`}
@@ -236,7 +241,6 @@ export function PoolDrawer({
                     <Link
                       to="/admin/channels"
                       className={buttonVariants({ variant: 'outline', size: 'sm' })}
-                      onClick={onClose}
                     >
                       {t('admin:poolMembersGoChannels')}
                       <ArrowUpRight className="h-3.5 w-3.5" aria-hidden />
@@ -258,7 +262,6 @@ export function PoolDrawer({
                             to="/admin/channels"
                             search={{ q: m.name }}
                             className="inline-flex items-center gap-1 rounded-sm font-medium text-foreground outline-none hover:text-primary-ink hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
-                            onClick={onClose}
                           >
                             {m.name}
                             <ArrowUpRight className="h-3 w-3 opacity-60" aria-hidden />
@@ -304,20 +307,6 @@ export function PoolDrawer({
           </div>
         </TabPanel>
       )}
-
-      {isEdit && (
-        <TabPanel
-          id={`${tabsId}-panel-simulate`}
-          labelledBy={`${tabsId}-simulate`}
-          active={tab === 'simulate'}
-        >
-          <PoolSimulatePanel
-            poolCode={pool.pool_code}
-            draftPolicy={policy}
-            suggestedModels={detail.data?.models ?? []}
-          />
-        </TabPanel>
-      )}
-    </Drawer>
+    </EditorSurface>
   )
 }

@@ -51,7 +51,7 @@ async function openKey(page: Page, status: number) {
   await page.goto('/admin/channels')
   await page.getByRole('row').filter({ hasText: 'my-subscription' }).getByRole('button', { name: '编辑', exact: true }).click()
   // 凭证状态（到期、刷新、重新授权）在默认的接入信息页签
-  return page.getByRole('dialog')
+  return page.locator('[data-slot="channel-edit-workspace"]')
 }
 
 for (const width of [390, 1366]) {
@@ -72,7 +72,7 @@ for (const width of [390, 1366]) {
       await page.goto('/admin/channels')
       if (editing) await page.getByRole('row').filter({ hasText: 'subscription-spacing' }).getByRole('button', { name: '编辑', exact: true }).click()
       else await page.getByRole('button', { name: '新建渠道', exact: true }).first().click()
-      const drawer = editing ? page.getByRole('dialog') : channelCreatePanel(page)
+      const drawer = editing ? page.locator('[data-slot="channel-edit-workspace"]') : channelCreatePanel(page)
       if (!editing) {
         await drawer.getByLabel('渠道名', { exact: true }).fill('subscription-spacing')
         await drawer.locator('#d-provider').selectOption('anthropic_max')
@@ -286,7 +286,7 @@ test('token-only 隐藏刷新按钮，多 key 替换显式选定且保存请求�
   })
   await page.goto('/admin/channels')
   await page.getByRole('row').filter({ hasText: 'direct-token' }).getByRole('button', { name: '编辑', exact: true }).click()
-  const drawer = page.getByRole('dialog')
+  const drawer = page.locator('[data-slot="channel-edit-workspace"]')
   await expect(drawer.locator(':focus')).toHaveCount(1)
   await drawer.getByLabel('轮换凭证', { exact: true }).fill('sk-ant-oat01-replacement')
   const replace = drawer.getByRole('button', { name: '轮换', exact: true })
@@ -367,7 +367,7 @@ test('编辑 Claude 渠道可用 SessionKey 重新授权，Cloudflare 拦截就�
   })
   await page.goto('/admin/channels')
   await page.getByRole('row').filter({ hasText: 'claude-sub' }).getByRole('button', { name: '编辑', exact: true }).click()
-  const drawer = page.getByRole('dialog')
+  const drawer = page.locator('[data-slot="channel-edit-workspace"]')
   // 编辑态在「直接导入 Token」误贴 sessionKey 时，一键切换也能带入输入框且不留下主表单脏状态
   await drawer.getByRole('tab', { name: '直接导入 Token', exact: true }).click()
   await drawer.getByLabel('轮换凭证', { exact: true }).fill('Cookie: sessionKey=sk-ant-sid02-reauth')
@@ -385,6 +385,6 @@ test('编辑 Claude 渠道可用 SessionKey 重新授权，Cloudflare 拦截就�
     channel_id: 42,
     channel_key_id: 7,
   })
-  await drawer.getByRole('button', { name: '取消', exact: true }).click()
+  await drawer.getByRole('button', { name: '关闭编辑', exact: true }).click()
   await expect(drawer).toBeHidden()
 })

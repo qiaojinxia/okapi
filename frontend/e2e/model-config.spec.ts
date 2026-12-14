@@ -115,7 +115,7 @@ test('价格可编辑性区分输入、输出和缓存：未知不禁用，名�
 test('选择不同模型实时禁用不适用价格，图像生成不禁用输出价格，缓存否定约束所有缓存项', async ({ page }) => {
   const posts = await setup(page)
   await page.getByRole('button', { name: '新建模型', exact: true }).click()
-  const d = page.getByRole('dialog')
+  const d = page.locator('[data-slot="model-workspace"]')
   // 抽屉打开后会把焦点移到首个控件；等它落定再输入，否则焦点跳走会收起候选
   await expect(d.locator(':focus')).toHaveCount(1)
   await d.locator('#m-name').fill('gpt-6-astra')
@@ -163,7 +163,7 @@ test('选择不同模型实时禁用不适用价格，图像生成不禁用输�
 test('未声明自定义模型可以填写，修改模态和视觉标签立即联动，禁用再启用不丢草稿', async ({ page }) => {
   const posts = await setup(page)
   await page.getByRole('button', { name: '新建模型', exact: true }).click()
-  const d = page.getByRole('dialog')
+  const d = page.locator('[data-slot="model-workspace"]')
   // 抽屉打开后会把焦点移到首个控件；等它落定再输入，否则焦点跳走会收起候选
   await expect(d.locator(':focus')).toHaveCount(1)
   await d.locator('#m-name').fill('unknown-custom')
@@ -206,7 +206,7 @@ test('历史不适用倍率灰显保留，编辑并保存不会清空缓存倍�
     modality_ratios: { ...existing.modality_ratios, image_output: '2.5' }, fallback_models: ['spare'] }
   const posts = await setup(page, [source])
   await page.getByRole('row').filter({ hasText: source.model_name }).getByRole('button', { name: '编辑', exact: true }).click()
-  const d = page.getByRole('dialog')
+  const d = page.locator('[data-slot="model-workspace"]')
   await d.locator('#model-advanced-section > summary').click()
   await expect(d.locator('#model-cache-section')).toHaveCount(0)
   await d.locator('#model-modal-section > summary').click()
@@ -298,7 +298,7 @@ test('官方预设数据白名单、来源、独立副本和促销期限；不�
 test('选择官方模型带入规格但不改价格；参考价需点击，不发送保存和发布请求', async ({ page }) => {
   const posts = await setup(page, [], 3_000_000)
   await page.getByRole('button', { name: '新建模型', exact: true }).click()
-  const d = page.getByRole('dialog')
+  const d = page.locator('[data-slot="model-workspace"]')
   // 抽屉打开后会把焦点移到首个控件；等它落定再输入，否则焦点跳走会收起候选
   await expect(d.locator(':focus')).toHaveCount(1)
   await d.locator('#price-input').fill('4.5'); await d.locator('#price-output').fill('18')
@@ -328,7 +328,7 @@ test('选择官方模型带入规格但不改价格；参考价需点击，不�
 test('预设按供应商筛选，数量来自目录；搜索仅限当前供应商，空结果支持自定义 ID', async ({ page }) => {
   const posts = await setup(page)
   await page.getByRole('button', { name: '新建模型', exact: true }).click()
-  const d = page.getByRole('dialog'), vendor = d.locator('#m-preset-vendor')
+  const d = page.locator('[data-slot="model-workspace"]'), vendor = d.locator('#m-preset-vendor')
   await expect(vendor).toHaveValue('')
   await expect(vendor.locator('option')).toHaveCount(7)
   await expect(d.getByText(new RegExp(`当前范围 ${MODEL_PRESETS.length} 个预设`))).toBeVisible()
@@ -360,7 +360,7 @@ test('预设按供应商筛选，数量来自目录；搜索仅限当前供应�
 test('切换供应商只浏览候选，保留已选模型规格及价格；可再次选择或用键盘浏览', async ({ page }) => {
   const posts = await setup(page)
   await page.getByRole('button', { name: '新建模型', exact: true }).click()
-  const d = page.getByRole('dialog'), vendor = d.locator('#m-preset-vendor')
+  const d = page.locator('[data-slot="model-workspace"]'), vendor = d.locator('#m-preset-vendor')
   await d.locator('#price-input').fill('4.5'); await d.locator('#price-output').fill('18')
   await vendor.selectOption('Anthropic')
   await d.locator('#m-name').click()
@@ -401,7 +401,7 @@ test('切换供应商只浏览候选，保留已选模型规格及价格；可�
 test('切换模型清理上一预设缓存时长和不兼容能力；自定义不继承官方规格', async ({ page }) => {
   const posts = await setup(page)
   await page.getByRole('button', { name: '新建模型', exact: true }).click()
-  const d = page.getByRole('dialog')
+  const d = page.locator('[data-slot="model-workspace"]')
   // 抽屉打开后会把焦点移到首个控件；等它落定再输入，否则焦点跳走会收起候选
   await expect(d.locator(':focus')).toHaveCount(1)
   await d.locator('#m-name').fill('claude-sonnet-5-5')
@@ -430,7 +430,7 @@ test('编辑已知模型仅展示预设参考，保存不覆盖原能力价格�
   const source = { ...existing, model_name: 'gpt-6-astra', pricing_mode: 'ratio', fallback_models: ['spare'] }
   const posts = await setup(page, [source])
   await page.getByRole('row').filter({ hasText: source.model_name }).getByRole('button', { name: '编辑', exact: true }).click()
-  const d = page.getByRole('dialog')
+  const d = page.locator('[data-slot="model-workspace"]')
   await expect(d.getByTestId('model-preset-summary')).toContainText('不自动覆盖现有配置')
   await expect(d.locator('#m-name')).toHaveAttribute('readonly', '')
   await expect(d.locator('#m-preset-vendor')).toHaveCount(0)
@@ -453,7 +453,7 @@ test('编辑已知模型仅展示预设参考，保存不覆盖原能力价格�
 test('图像与未核实计价预设不能填通用参考价，未知输出上限保持空白', async ({ page }) => {
   const posts = await setup(page)
   await page.getByRole('button', { name: '新建模型', exact: true }).click()
-  const d = page.getByRole('dialog')
+  const d = page.locator('[data-slot="model-workspace"]')
   // 抽屉打开后会把焦点移到首个控件；等它落定再输入，否则焦点跳走会收起候选
   await expect(d.locator(':focus')).toHaveCount(1)
   await d.locator('#m-name').fill('gemini-3.1-flash-image')
@@ -497,7 +497,7 @@ test('单价和倍率精确转换，基准价、零价、超限和舍入不会�
 test('新建模型：类型、独立输入输出、常用能力标签、限制和时长倍率可配置', async ({ page }) => {
   const posts = await setup(page)
   await page.getByRole('button', { name: '新建模型', exact: true }).click()
-  const d = page.getByRole('dialog')
+  const d = page.locator('[data-slot="model-workspace"]')
   // 抽屉打开后会把焦点移到首个控件；等它落定再输入，否则焦点跳走会收起候选
   await expect(d.locator(':focus')).toHaveCount(1)
   await d.locator('#m-name').fill('new-multimodal')
@@ -540,7 +540,7 @@ test('新建模型：类型、独立输入输出、常用能力标签、限制�
 test('能力配置由 16 个开关精简为 5 个常用标签；默认折叠，未声明不写成不支持', async ({ page }) => {
   const posts = await setup(page)
   await page.getByRole('button', { name: '新建模型', exact: true }).click()
-  const d = page.getByRole('dialog')
+  const d = page.locator('[data-slot="model-workspace"]')
   // 抽屉打开后会把焦点移到首个控件；等它落定再输入，否则焦点跳走会收起候选
   await expect(d.locator(':focus')).toHaveCount(1)
   await d.locator('#m-name').fill('label-only-model')
@@ -569,7 +569,7 @@ test('移除多余能力编辑项不清空历史声明、模态、缓存价或�
   const source = { ...existing, capabilities: caps, pricing_mode: 'ratio', fallback_models: ['spare'] }
   const posts = await setup(page, [source])
   await page.getByRole('row').filter({ hasText: source.model_name }).getByRole('button', { name: '编辑', exact: true }).click()
-  const d = page.getByRole('dialog')
+  const d = page.locator('[data-slot="model-workspace"]')
   await d.locator('#model-metadata-section > summary').click()
   await expect(d.getByText('其他预设或历史能力声明保留，不需逐项配置。')).toBeVisible()
   await expect(d.locator('#cap-web_search')).toHaveCount(0)
@@ -594,7 +594,7 @@ test('移除多余能力编辑项不清空历史声明、模态、缓存价或�
 test('编辑保留按次模式及既有档位，清空适用倍率是显式操作，不适用的历史值保留', async ({ page }) => {
   const posts = await setup(page, [existing])
   await page.getByRole('row').filter({ hasText: 'custom-vision' }).getByRole('button', { name: '编辑', exact: true }).click()
-  const d = page.getByRole('dialog')
+  const d = page.locator('[data-slot="model-workspace"]')
   await expect(d.locator('#m-pricing-mode')).toHaveValue('per_call')
   await expect(d.locator('#m-call-price')).toHaveValue('0.012345')
   await expect(d.locator('#tier-0')).not.toBeVisible()
@@ -623,7 +623,7 @@ test('编辑保留按次模式及既有档位，清空适用倍率是显式操�
 test('默认精简表单：基础单价直接填写，高级折叠，按非默认基准价提交倍率', async ({ page }) => {
   const posts = await setup(page, [], 3_000_000)
   await page.getByRole('button', { name: '新建模型', exact: true }).click()
-  const d = page.getByRole('dialog')
+  const d = page.locator('[data-slot="model-workspace"]')
   // 抽屉打开后会把焦点移到首个控件；等它落定再输入，否则焦点跳走会收起候选
   await expect(d.locator(':focus')).toHaveCount(1)
   await expect(d.locator('#price-input')).toHaveValue('3')
@@ -648,7 +648,7 @@ test('默认精简表单：基础单价直接填写，高级折叠，按非默�
 test('文本模型首屏仅五个常用控件，不适用多模态不展开，缓存默认只填通用读写', async ({ page }) => {
   const posts = await setup(page)
   await page.getByRole('button', { name: '新建模型', exact: true }).first().click()
-  const d = page.getByRole('dialog')
+  const d = page.locator('[data-slot="model-workspace"]')
   // 抽屉打开后会把焦点移到首个控件；等它落定再输入，否则焦点跳走会收起候选
   await expect(d.locator(':focus')).toHaveCount(1)
   await d.locator('#m-name').fill('deepseek-v4-pro')
@@ -684,7 +684,7 @@ test('文本模型首屏仅五个常用控件，不适用多模态不展开，�
 test('图像模型只展示适用图像价格，不出现音频或缓存输入，核对旧项仍禁止输入', async ({ page }) => {
   const posts = await setup(page)
   await page.getByRole('button', { name: '新建模型', exact: true }).click()
-  const d = page.getByRole('dialog')
+  const d = page.locator('[data-slot="model-workspace"]')
   // 抽屉打开后会把焦点移到首个控件；等它落定再输入，否则焦点跳走会收起候选
   await expect(d.locator(':focus')).toHaveCount(1)
   await d.locator('#m-name').fill('gemini-3.1-flash-image')
@@ -714,7 +714,7 @@ test('图像模型只展示适用图像价格，不出现音频或缓存输入�
 test('单价不合法禁止保存；舍入提示实际价格，切回倍率不重复换算', async ({ page }) => {
   const posts = await setup(page)
   await page.getByRole('button', { name: '新建模型', exact: true }).click()
-  const d = page.getByRole('dialog')
+  const d = page.locator('[data-slot="model-workspace"]')
   // 抽屉打开后会把焦点移到首个控件；等它落定再输入，否则焦点跳走会收起候选
   await expect(d.locator(':focus')).toHaveCount(1)
   await d.locator('#m-name').fill('rounding-model')
@@ -741,7 +741,7 @@ test('编辑仅改展示信息保留全部已有倍率和隐藏的高级配置',
   const source = { ...existing, pricing_mode: 'ratio', model_ratio: '0.123456', completion_ratio: '0.654321', fallback_models: ['spare'] }
   const posts = await setup(page, [source])
   await page.getByRole('row').filter({ hasText: source.model_name }).getByRole('button', { name: '编辑', exact: true }).click()
-  const d = page.getByRole('dialog')
+  const d = page.locator('[data-slot="model-workspace"]')
   const prices = pricesFromRatios(2_000_000, source.model_ratio, source.completion_ratio)
   await expect(d.locator('#price-output')).toHaveValue(prices.output)
   await d.locator('#model-metadata-section > summary').click()
@@ -755,7 +755,7 @@ test('编辑仅改展示信息保留全部已有倍率和隐藏的高级配置',
 test('已有模型模板：手输和选择都不自动应用，明确确认后保留目标模型名称', async ({ page }) => {
   const posts = await setup(page, [existing])
   await page.getByRole('button', { name: '新建模型', exact: true }).click()
-  const d = page.getByRole('dialog')
+  const d = page.locator('[data-slot="model-workspace"]')
   // 抽屉打开后会把焦点移到首个控件；等它落定再输入，否则焦点跳走会收起候选
   await expect(d.locator(':focus')).toHaveCount(1)
   await d.locator('#m-name').fill('my-model')
@@ -789,6 +789,38 @@ test('目录独立单价和账单时长分项使用实际倍率而非叠乘通�
   const writes = billingLines(row).filter((l) => l.name.startsWith('cacheWrite'))
   expect(writes.map((l) => [l.quantity, l.amountMicro])).toEqual([[60, 150], [40, 160]])
   expect(billingLines({ ...row, usage: { ...row.usage, cache_write_1h_tokens: null } })).toEqual([])
+})
+
+test('模型工作区：快速调价转完整定价，已选模型和倍率保留，切回列表不发布', async ({ page }) => {
+  const posts = await setup(page, [{ ...existing, pricing_mode: 'ratio', per_call_price_micro: null }])
+  let publishes = 0
+  await page.route('**/admin/pricing/publish*', route => { publishes++; return route.fulfill({ json: { epoch: 2 } }) })
+  const row = page.getByRole('row').filter({ hasText: 'custom-vision' })
+  await row.getByRole('button', { name: '快速调价' }).click()
+  const quick = page.getByRole('dialog')
+  await quick.locator('#price-input').fill('3')
+  await quick.locator('#price-output').fill('12')
+  await expect(quick.locator('#model-advanced-section')).toHaveCount(0)
+  await quick.getByRole('button', { name: '完整定价' }).click()
+  const full = page.locator('[data-slot="model-workspace"]')
+  await expect(quick).toHaveCount(0)
+  await expect(full.locator('#price-input')).toHaveValue('3')
+  await expect(full.locator('#model-advanced-section')).toBeVisible()
+  await page.getByRole('tab', { name: '导入与同步' }).click()
+  const importPanel = page.locator('[data-slot="pricing-import-workspace"]')
+  await importPanel.locator('#import').fill('{"models":[]}')
+  await expect(importPanel.getByRole('button', { name: '导入', exact: true })).toBeDisabled()
+  await page.getByRole('tab', { name: '模型列表' }).click()
+  await row.getByRole('button', { name: '编辑', exact: true }).click()
+  await expect(full.locator('#price-output')).toHaveValue('12')
+  await full.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(full).toHaveCount(0)
+  expect(posts).toHaveLength(1)
+  expect(posts[0]).toMatchObject({ model_name: 'custom-vision', model_ratio: '1.5', completion_ratio: '4', cache_ratio: '0.1', tier_ratios: { flex: '0.5', priority: '2' } })
+  await page.getByRole('tab', { name: '导入与同步' }).click()
+  await expect(importPanel.locator('#import')).toHaveValue('{"models":[]}')
+  await expect(importPanel.getByRole('button', { name: '导入', exact: true })).toBeEnabled()
+  expect(publishes).toBe(0)
 })
 
 test('广场展示明确不支持和独立时长单价，模拟器分档且不重复累计', async ({ page }) => {

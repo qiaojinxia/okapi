@@ -23,7 +23,8 @@ import { RequestOverridesEditor } from './RequestOverridesEditor'
 import { StatusCodeMappingEditor } from './StatusCodeMappingEditor'
 
 /// 「请求与计费行为」（只在编辑时有）：客户端模拟、思考内容、按响应模型计费、请求改写。
-export function BehaviorSection({ f, channel, clientsOpen }: {
+export function BehaviorSection({ f, channel, clientsOpen, clientsOnly }: {
+  clientsOnly?: boolean
   f: ChannelForm
   channel: ChannelRow
   clientsOpen?: boolean
@@ -43,6 +44,7 @@ export function BehaviorSection({ f, channel, clientsOpen }: {
   return (
     <>
       <AllowedClientsEditor settings={settings} onChange={setSettings} defaultOpen={clientsOpen} />
+      {!clientsOnly && <>
       {supportsExtension(channel.provider, 'claude_code', descriptor) && (
         <ClientProfileEditor settings={settings} onChange={setSettings} />
       )}
@@ -154,6 +156,7 @@ export function BehaviorSection({ f, channel, clientsOpen }: {
         modelMapping={f.modelMapping}
         settings={settings}
       />
+      </>}
     </>
   )
 }

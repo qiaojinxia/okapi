@@ -2,6 +2,7 @@ import type { LucideIcon } from 'lucide-react'
 import { useReducedMotion } from 'motion/react'
 import * as m from 'motion/react-m'
 import { useEffect, useId, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import { SPRING_INDICATOR } from '@/lib/motion'
 import { cn } from '@/lib/utils'
 import { ChoiceRail, choiceStyles, revealChoice } from './choice-rail'
@@ -12,6 +13,7 @@ export interface TabItem {
   icon?: LucideIcon
   /// 右侧计数徽章（待处理条数等）。
   count?: number
+  dirty?: boolean
   panelId?: string
 }
 
@@ -41,6 +43,7 @@ export function Tabs({
   ariaLabel?: string
   className?: string
 }) {
+  const { t } = useTranslation()
   const reduced = useReducedMotion()
   const [focused, setFocused] = useState(active)
   const generatedId = useId()
@@ -76,7 +79,7 @@ export function Tabs({
       ref={root}
       layoutRoot
       layoutScroll
-      id={`${tabsId}-list`}
+      id={`${tabsId}-tablist`}
       role="tablist"
       aria-label={ariaLabel}
       aria-orientation="horizontal"
@@ -96,6 +99,7 @@ export function Tabs({
             role="tab"
             id={`${tabsId}-${item.id}`}
             aria-controls={item.panelId}
+            aria-description={item.dirty ? t('common:unsavedLeaveTitle') : undefined}
             aria-selected={on}
             tabIndex={entry === item.id ? 0 : -1}
             onFocus={(e) => {
@@ -148,7 +152,8 @@ export function Tabs({
                   )}
                 />
               )}
-              {item.label}
+              {item.dirty === undefined ? item.label : <span className="max-w-[min(52vw,18rem)] truncate" title={item.label}>{item.label}</span>}
+              {item.dirty && <span aria-hidden data-slot="tab-dirty" className="size-1.5 shrink-0 rounded-full bg-warning" />}
               {item.count !== undefined && <TabCount n={item.count} active={on} />}
             </span>
           </button>

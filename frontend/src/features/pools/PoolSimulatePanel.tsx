@@ -1,6 +1,6 @@
 import { useMutation } from '@tanstack/react-query'
 import { Play } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -167,31 +167,44 @@ export function PoolSimulatePanel({
   suggestedModels: string[]
 }) {
   const { t } = useTranslation()
-  const [model, setModel] = useState(suggestedModels[0] ?? '')
+  const [modelDraft, setModel] = useState<string>()
+  const model = modelDraft ?? suggestedModels[0] ?? ''
   const [promptTokens, setPromptTokens] = useState('1000')
   const [hasTools, setHasTools] = useState(false)
   const [sessionKey, setSessionKey] = useState('')
   const [compareDraft, setCompareDraft] = useState(true)
 
+  const request = {
+    model: model.trim(),
+    prompt_tokens: Math.max(0, Number.parseInt(promptTokens, 10) || 0),
+    has_tools: hasTools,
+    session_key: sessionKey.trim() === '' ? null : sessionKey.trim(),
+    draft_policy: compareDraft ? normalizePolicyForSubmit(draftPolicy) : null,
+  }
   const run = useMutation({
-    mutationFn: () =>
+    mutationFn: (body: typeof request) =>
       apiFetch<SimulatePoolResponse>(`/admin/pools/${encodeURIComponent(poolCode)}/simulate`, {
-        method: 'POST',
-        body: {
-          model: model.trim(),
-          prompt_tokens: Math.max(0, Number.parseInt(promptTokens, 10) || 0),
-          has_tools: hasTools,
-          session_key: sessionKey.trim() === '' ? null : sessionKey.trim(),
-          draft_policy: compareDraft ? normalizePolicyForSubmit(draftPolicy) : null,
-        },
+        method: 'POST', body,
       }),
   })
+  const current = JSON.stringify(run.variables) === JSON.stringify(request)
+  const results = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const target = results.current
+    if (!run.isSuccess || !target?.getClientRects().length) return
+    const side = target.closest('aside')
+    if (side && side.scrollHeight > side.clientHeight) {
+      side.scrollTop += target.getBoundingClientRect().top - side.getBoundingClientRect().top
+    } else {
+      target.scrollIntoView({ block: 'start' })
+    }
+  }, [run.isSuccess])
 
   return (
     <div className="form-sections">
       <FieldGroup title={t('admin:poolSimTitle')} hint={t('admin:poolSimHint')}>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <div className="flex flex-col gap-1.5 sm:col-span-2">
+        <div className="grid min-w-0 grid-cols-1 gap-3 @min-[23rem]/simulation:grid-cols-[8rem_minmax(0,1fr)]">
+          <div className="col-span-full flex min-w-0 flex-col gap-1.5">
             <Label htmlFor="sim-model">{t('admin:poolSimModel')}</Label>
             <Input
               id="sim-model"
@@ -251,7 +264,7 @@ export function PoolSimulatePanel({
               document.getElementById('sim-model')?.focus()
               return
             }
-            run.mutate()
+            run.mutate(request)
           }}
         >
           <Play className="h-3.5 w-3.5" />
@@ -259,8 +272,9 @@ export function PoolSimulatePanel({
         </Button>
       </FieldGroup>
 
-      {run.data && (
-        <div className="flex flex-col gap-3">
+      {run.data && !current && <p role="status" className="text-sm text-warning-ink">{t('admin:workspaceRerun')}</p>}
+      {run.data && current && (
+        <div ref={results} className="flex scroll-mt-2 flex-col gap-3 [overflow-wrap:anywhere]">
           <TraceView title={t('admin:poolSimSaved')} trace={run.data.saved} />
           {run.data.draft && (
             <TraceView title={t('admin:poolSimDraft')} trace={run.data.draft} />

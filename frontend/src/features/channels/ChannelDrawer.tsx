@@ -4,7 +4,8 @@ import { useTranslation } from 'react-i18next'
 import type { ChannelRow } from '@/features/channels/types'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
-import { Drawer } from '@/components/ui/drawer'
+import { EditorSurface, type EditorModeProps } from '@/components/ui/workspace-panel'
+import { GuidedSummaryCard, GuidedSummaryRow } from '@/components/ui/guided-workspace'
 import { TabPanel, Tabs } from '@/components/ui/tabs'
 import { toast } from '@/components/ui/toast'
 import { ProviderMark } from '@/features/channels/ProviderChip'
@@ -48,23 +49,23 @@ const FOCUS_SECTION_ID: Partial<Record<ChannelEditFocus, string>> = {
   clients: 'channel-allowed-clients',
 }
 
-/// 已有渠道快速编辑抽屉：与 `ChannelCreateWorkspace` 共用 `useChannelForm` 及分区组件；
-/// 新建流程已迁入页级「新建渠道」引导页签，本抽屉专注列表页原地微调。
 export function ChannelDrawer({
   channel,
   focus,
-  onClose,
   onDone,
-}: {
+  onCancel,
+  ...surface
+}: EditorModeProps & {
   channel: ChannelRow
-  /** 打开时直接落到对应页签与折叠段：点列表中任一字段即可直达对应配置。 */
   focus?: ChannelEditFocus
-  onClose: () => void
   onDone: () => void
+  onCancel: () => void
 }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
-  const f = useChannelForm(channel)
+  const { quick } = surface
+  const [initial] = useState(channel)
+  const f = useChannelForm(initial)
   const {
     form,
     account,
@@ -87,50 +88,51 @@ export function ChannelDrawer({
   const [tab, setTab] = useState<EditTab>(() => initialTabFor(focus))
   const [poolsDirty, setPoolsDirty] = useState(false)
   const [egressDirty, setEgressDirty] = useState(false)
-  const snapshot = JSON.stringify({
+  const [keyDirty, setKeyDirty] = useState(false)
+  const configuration = {
     name: form.name,
     api_base: form.api_base,
     models,
-    modelMapping: f.modelMappingDirty ? f.modelMapping : null,
+    ...(f.modelMappingDirty ? { model_mapping: f.modelMapping } : {}),
     priority: priority ?? 0,
     settings: channelSettingsForSave(settings),
     trust_upstream_usage: f.trustUsage,
-    cost_milli: costMilli ?? null,
-    credential,
-  })
-  const [savedSnapshot, setSavedSnapshot] = useState(snapshot)
-  const mainDirty = snapshot !== savedSnapshot
-  const inlineDirty = poolsDirty || egressDirty
-
+    cost_milli: costMilli ?? undefined,
+  }
+  const [baseline, setBaseline] = useState(configuration)
+  const mainDirty = JSON.stringify(configuration) !== JSON.stringify(baseline) || priority === null || costMilli === null || !controlValid
+  const inlineDirty = poolsDirty || egressDirty || keyDirty || credential !== ''
+  const controls = configuration.settings.account_control
+  const originalControls = baseline.settings.account_control
+  const limitPatch: Record<string, unknown> = {}
+  if (focus === 'limits') {
+    for (const key of ['local_tokens', 'local_cost', 'quota_limits'] as const) {
+      if (JSON.stringify(controls?.[key]) === JSON.stringify(originalControls?.[key])) continue
+      limitPatch[key] = controls?.[key] ?? null
+      if (key === 'quota_limits') limitPatch.quota_aware = false
+    }
+  }
+  const quickPatch = focus === 'schedule' ? {
+    ...(configuration.priority !== baseline.priority && { priority: configuration.priority }),
+    ...(costMilli !== baseline.cost_milli && { cost_milli: configuration.cost_milli }),
+  } : focus === 'models' ? { models } : focus === 'limits'
+    ? { settings_patch: { account_control: limitPatch } }
+    : { settings_patch: { allowed_clients: configuration.settings.allowed_clients ?? null } }
   const save = useMutation({
-    mutationFn: () =>
-      apiFetch(`/admin/channels/${channel.id}`, {
-        method: 'PATCH',
-        body: {
-          name: form.name,
-          api_base: form.api_base,
-          models,
-          ...(f.modelMappingDirty ? { model_mapping: f.modelMapping } : {}),
-          priority: priority ?? 0,
-          settings: channelSettingsForSave(settings),
-          // 只在改过时发：列表行万一没带这个字段，不能按 false 把已打开的信任悄悄关掉
-          ...(f.trustUsage !== (channel.trust_upstream_usage ?? false) ? { trust_upstream_usage: f.trustUsage } : {}),
-          cost_milli: costMilli ?? undefined,
-        },
-      }),
-    onMutate: () => {
-      const prev = savedSnapshot
-      setSavedSnapshot(snapshot)
-      return prev
-    },
-    onSuccess: () => {
+    mutationFn: (values: typeof configuration) => apiFetch(`/admin/channels/${channel.id}`, {
+      method: 'PATCH',
+      body: quick ? quickPatch : {
+        ...values,
+        trust_upstream_usage: values.trust_upstream_usage !== baseline.trust_upstream_usage ? values.trust_upstream_usage : undefined,
+      },
+    }),
+    onSuccess: (_, values) => {
+      setBaseline(values)
       toast.success(t('common:saved'))
       onDone()
+      if (quick) surface.onClose()
     },
-    onError: (err, _vars, prev) => {
-      if (prev !== undefined) setSavedSnapshot(prev)
-      toast.error(describeError(err))
-    },
+    onError: err => toast.error(describeError(err)),
   })
 
   const rotate = useMutation({
@@ -187,78 +189,93 @@ export function ChannelDrawer({
   const canSubmit = form.name.trim() !== ''
   const settingsValid =
     endpointValid && controlValid && concurrencyValid && costMilli !== null && priority !== null
+  const quickValid = focus === 'schedule' ? costMilli !== null && priority !== null
+    : focus === 'limits' ? controlValid : true
   const body = useRef<HTMLDivElement>(null)
 
-  // 从列表直达某个配置块时，打开抽屉后自动把它滚进视野，免得还要在抽屉里手动往下找。
+  // 从快改转到完整配置时，定位到原字段；切回工作区时保留用户的滚动位置。
   useEffect(() => {
-    if (!focus) return
+    if (!focus || quick) return
     const targetId = FOCUS_SECTION_ID[focus]
     if (!targetId) return
     const frame = requestAnimationFrame(() => {
       body.current
         ?.querySelector<HTMLElement>(`#${targetId}`)
-        ?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+        ?.scrollIntoView({ block: 'nearest', behavior: 'instant' })
     })
     return () => cancelAnimationFrame(frame)
-  }, [focus])
+  }, [focus, quick])
 
-  const [open, setOpen] = useState(true)
-  const close = () => setOpen(false)
-
+  const name = maskChannelName(channel.name, channel.keys.map(k => k.account_label))
+  const title = t('admin:editChannel', { name })
+  const separate = quick && (focus === 'pools' || focus === 'egress' || focus === 'keys')
+  const quickTitle = {
+    pools: t('admin:poolMembership'), egress: t('admin:egressTitle'), models: t('admin:groupModels'),
+    keys: t('admin:channelKeys'), schedule: t('admin:channelScheduleOptions'),
+    limits: t('admin:channelLimitsTitle'), clients: t('admin:groupBehavior'), conn: t('admin:groupBasic'),
+  }
+  const labels = {
+    conn: t('admin:groupBasic'), models: t('admin:channelTabModels'),
+    sched: t('admin:groupSchedule'), behavior: t('admin:groupBehavior'),
+  }
   return (
-    <Drawer
-      open={open}
+    <EditorSurface
+      {...surface}
+      id="channels-panel-edit" labelledBy="channels-tabs-edit" dataSlot="channel-edit-workspace"
       dirty={mainDirty || inlineDirty}
-      onClose={close}
-      onExitComplete={onClose}
-      title={t('admin:editChannel', {
-        name: maskChannelName(
-          channel.name,
-          channel.keys.map((k) => k.account_label),
-        ),
-      })}
-      description={t('admin:channelDrawerDesc')}
+      busy={save.isPending}
+      quickLabel={t('admin:workspaceQuick')}
+      expandLabel={t('admin:workspaceFull')}
+      onEscape={onCancel}
+      title={title}
+      quickTitle={`${quickTitle[focus ?? 'conn']} · ${name}`}
+      description={mainDirty || inlineDirty ? t('admin:workspaceDraft') : t('admin:channelDrawerDesc')}
       icon={<ProviderMark provider={form.provider} />}
-      size="lg"
+      hint={inlineDirty ? t('admin:workspaceIndependent') : mainDirty ? t('admin:regUnsaved') : undefined}
+      aside={<GuidedSummaryCard title={t('admin:workspaceSummary')}>
+        <GuidedSummaryRow label={t('admin:provider')} value={form.provider} mono />
+        <GuidedSummaryRow label={t('admin:groupModels')} value={models.length} />
+        <GuidedSummaryRow label={t('admin:priority')} value={form.priority || '0'} />
+        <GuidedSummaryRow label={t('admin:channelCostMilli')} value={`× ${form.cost || '—'}`} />
+        <GuidedSummaryRow label={t('admin:poolsTitle')} value={channel.pools.join(', ') || '—'} />
+        {mainDirty && <div className="space-y-2 border-t border-border pt-3 text-xs tabular-nums">
+          <h3 className="font-medium text-warning-ink">{t('admin:workspaceChanges')}</h3>
+          {baseline.priority !== priority && <GuidedSummaryRow label={t('admin:priority')} value={`${baseline.priority} → ${form.priority || '0'}`} />}
+          {baseline.cost_milli !== costMilli && <GuidedSummaryRow label={t('admin:channelCostMilli')} value={`${(baseline.cost_milli ?? 1000) / 1000} → ${form.cost || '—'}`} />}
+          {baseline.name !== form.name && <p>{t('admin:channelName')}</p>}
+          {baseline.api_base !== form.api_base && <p>{t('admin:apiBase')}</p>}
+          {(JSON.stringify(baseline.models) !== JSON.stringify(models) || JSON.stringify(baseline.model_mapping) !== JSON.stringify(configuration.model_mapping)) && <p>{labels.models}</p>}
+          {(baseline.trust_upstream_usage !== f.trustUsage || JSON.stringify(baseline.settings) !== JSON.stringify(configuration.settings)) && <p>{t('admin:workspaceSettingsChanged')}</p>}
+        </div>}
+        {inlineDirty && <span className="text-xs leading-5 text-warning-ink">{t('admin:workspaceIndependent')}</span>}
+      </GuidedSummaryCard>}
+      quickFooter={separate ? <Button variant="outline" onClick={onCancel}>{t(inlineDirty ? 'common:cancel' : 'common:close')}</Button> : undefined}
       footer={
         <>
-          <Button variant="ghost" onClick={close}>
-            {t('common:cancel')}
+          <Button variant="ghost" onClick={onCancel} disabled={save.isPending}>
+            {quick ? t('common:cancel') : t('admin:workspaceClose')}
           </Button>
-          <Button
+          {!separate && <Button
             className="px-5"
             loading={save.isPending}
-            disabled={!canSubmit || !settingsValid || save.isPending}
-            onClick={() => save.mutate()}
+            disabled={save.isPending || (quick ? !quickValid || !mainDirty : !canSubmit || !settingsValid)}
+            onClick={() => save.mutate(configuration)}
           >
             {t('common:save')}
-          </Button>
+          </Button>}
         </>
       }
     >
       <div ref={body} className="flex min-w-0 flex-col gap-4">
-        <Tabs
+        {!quick && <Tabs
           id={tabsId}
-          className="w-full [&_[role=tablist]]:w-full [&_[role=tab]]:flex-1 [&_[role=tab]]:justify-center"
-          items={EDIT_TABS.map((id) => ({
-            id,
-            panelId: `${tabsId}-panel-${id}`,
-            label: t(
-              (
-                {
-                  conn: 'admin:groupBasic',
-                  models: 'admin:channelTabModels',
-                  sched: 'admin:groupSchedule',
-                  behavior: 'admin:groupBehavior',
-                } as const
-              )[id],
-            ),
-          }))}
+          className="w-full [&_[role=tablist]]:w-full [&_[role=tab]]:flex-1 [&_[role=tab]]:justify-center max-sm:[&_[role=tablist]]:grid max-sm:[&_[role=tablist]]:grid-cols-2 max-sm:[&_[role=tab]]:whitespace-normal max-sm:[&_[role=tab]]:px-1 max-sm:[&_[role=tab]]:text-xs"
+          items={EDIT_TABS.map(id => ({ id, panelId: `${tabsId}-panel-${id}`, label: labels[id] }))}
           active={tab}
           onChange={(id) => setTab(id as EditTab)}
-        />
+        />}
 
-        {inlineDirty && <Alert tone="warning">{t('admin:channelInlineUnsavedHint')}</Alert>}
+        {(poolsDirty || egressDirty) && <Alert tone="warning">{t('admin:channelInlineUnsavedHint')}</Alert>}
 
         {account.isError && (
           <Alert
@@ -285,6 +302,7 @@ export function ChannelDrawer({
           className={tab === 'conn' ? 'channel-editor' : undefined}
         >
           <ConnectionSection
+            egressOnly={quick}
             f={f}
             channel={channel}
             rotate={rotate}
@@ -299,6 +317,7 @@ export function ChannelDrawer({
           className={tab === 'models' ? 'channel-editor' : undefined}
         >
           <ModelsSection
+            only={quick && (focus === 'models' || focus === 'pools') ? focus : undefined}
             f={f}
             channel={channel}
             poolsOpen={focus === 'pools'}
@@ -314,10 +333,12 @@ export function ChannelDrawer({
           className={tab === 'sched' ? 'channel-editor' : undefined}
         >
           <ScheduleSection
+            only={quick && (focus === 'schedule' || focus === 'limits' || focus === 'keys') ? focus : undefined}
             f={f}
             channel={channel}
             limitsOpen={focus === 'limits'}
             scheduleOpen={focus === 'schedule'}
+            onKeyDirtyChange={setKeyDirty}
             onDone={onDone}
           />
         </TabPanel>
@@ -327,9 +348,9 @@ export function ChannelDrawer({
           active={tab === 'behavior'}
           className={tab === 'behavior' ? 'channel-editor' : undefined}
         >
-          <BehaviorSection f={f} channel={channel} clientsOpen={focus === 'clients'} />
+          <BehaviorSection f={f} channel={channel} clientsOpen={focus === 'clients'} clientsOnly={quick} />
         </TabPanel>
       </div>
-    </Drawer>
+    </EditorSurface>
   )
 }

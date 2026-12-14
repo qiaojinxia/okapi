@@ -48,7 +48,9 @@ export function ConnectionSection({
   rotate,
   onDone,
   onEgressDirtyChange,
+  egressOnly,
 }: {
+  egressOnly?: boolean
   f: ChannelForm
   channel: ChannelRow | undefined
   /// 页内引导工作区展示带品牌图标的协议快捷卡片，同时与下方 `#d-provider` 下拉保持同步。
@@ -179,6 +181,7 @@ export function ConnectionSection({
   </div>
   return (
     <>
+      {!egressOnly && <>
       <FieldGroup title={t('admin:groupBasic')} hint={t('admin:groupBasicHint')}>
         {!isEdit && showQuickProviders && (
           <div className="flex flex-col gap-2">
@@ -427,6 +430,7 @@ export function ConnectionSection({
 
       <ChannelCredentialSection f={f} channel={channel} rotate={rotate} onDone={onDone} />
       {isEdit && <CredentialStatus channel={channel} onDone={onDone} />}
+      </>}
       {/* 出口与凭证同属「接入」：订阅账号的登录、刷新、额度查询、测活都从这个出口出去 */}
       {isEdit ? <ChannelEgress channel={channel} onDone={onDone} onDirtyChange={onEgressDirtyChange} />
         : <NewChannelEgress value={newEgress} onChange={setNewEgress} />}

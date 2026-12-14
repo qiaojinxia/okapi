@@ -60,7 +60,7 @@ export function ModelPriceOverview({ basePriceMicro, axes, independent, cacheApp
       <summary className="flex cursor-pointer list-none flex-wrap items-center gap-x-2 gap-y-1 text-xs [&::-webkit-details-marker]:hidden">
         <ChevronRight aria-hidden className="h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform group-open/price:rotate-90" />
         <span className="font-medium">{t('admin:modelPriceOverview.title')}</span>
-        <span className="min-w-0 flex-1 truncate text-muted-foreground tabular-nums">{brief}</span>
+        <span className="min-w-0 basis-full text-muted-foreground tabular-nums [overflow-wrap:anywhere]">{brief}</span>
         {markup !== undefined && (
           <span className={cn('rounded px-1.5 py-0.5 text-[11px] tabular-nums',
             Math.abs(markup - 1) < 1e-9 ? 'bg-muted text-muted-foreground'

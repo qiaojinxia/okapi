@@ -1,6 +1,6 @@
 import { useMutation } from '@tanstack/react-query'
 import { Plus, Trash2 } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -57,7 +57,12 @@ const selectionKey = (model: string, axis: string) => `${model}\u0000${axis}`
 ///
 /// 默认全不选：拉取只是"看见差异"，改价是另一个显式动作。
 /// 同一模型多个轴各自独立选择——完全可能只想跟上游的输入价、保留自己的补全价。
-export function RatioSyncPanel({ onApplied }: { onApplied: () => void }) {
+export function RatioSyncPanel({ onApplied, onDirtyChange, onBusyChange, blocked }: {
+  onApplied: () => void
+  onDirtyChange: (dirty: boolean) => void
+  onBusyChange: (busy: boolean) => void
+  blocked: boolean
+}) {
   const { t } = useTranslation()
   const [sources, setSources] = useState<SourceDraft[]>([{ id: 0, name: '', url: '' }])
   const [nextId, setNextId] = useState(1)
@@ -100,6 +105,7 @@ export function RatioSyncPanel({ onApplied }: { onApplied: () => void }) {
       if (r.skipped) toast.warning(t('admin:syncSkipped', { n: r.skipped }))
       setSelected({})
       setResult(null)
+      setSavedSources(JSON.stringify(sources))
       onApplied()
     },
   })
@@ -111,6 +117,10 @@ export function RatioSyncPanel({ onApplied }: { onApplied: () => void }) {
     : []
   const sourceNames = result?.sources.filter((s) => s.status === 'ok').map((s) => s.name) ?? []
   const selectedCount = Object.keys(selected).length
+  const [savedSources, setSavedSources] = useState(() => JSON.stringify(sources))
+  useEffect(() => onBusyChange(apply.isPending), [apply.isPending, onBusyChange])
+  const dirty = selectedCount > 0 || JSON.stringify(sources) !== savedSources
+  useEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange])
 
   const toggle = (model: string, axis: string, source: string, value: string) => {
     const key = selectionKey(model, axis)
@@ -128,8 +138,8 @@ export function RatioSyncPanel({ onApplied }: { onApplied: () => void }) {
 
       <div className="flex flex-col gap-2">
         {sources.map((s, i) => (
-          <div key={s.id} className="grid grid-cols-[minmax(0,8rem)_minmax(0,1fr)_auto] items-end gap-2">
-            <div className="flex flex-col gap-1.5">
+          <div key={s.id} className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-end gap-2 sm:grid-cols-[minmax(0,12rem)_minmax(0,1fr)_auto]">
+            <div className="flex min-w-0 flex-col gap-1.5">
               <Label htmlFor={`sync-name-${s.id}`}>{t('admin:syncSourceName')}</Label>
               <Input
                 id={`sync-name-${s.id}`}
@@ -140,7 +150,7 @@ export function RatioSyncPanel({ onApplied }: { onApplied: () => void }) {
                 }
               />
             </div>
-            <div className="flex flex-col gap-1.5">
+            <div className="flex min-w-0 flex-col gap-1.5 max-sm:col-span-2 max-sm:row-start-2">
               <Label htmlFor={`sync-url-${s.id}`}>{t('admin:syncSourceUrl')}</Label>
               <Input
                 id={`sync-url-${s.id}`}
@@ -279,7 +289,7 @@ export function RatioSyncPanel({ onApplied }: { onApplied: () => void }) {
                   {t('admin:syncSelected', { n: selectedCount })}
                 </span>
                 <Button
-                  disabled={selectedCount === 0 || apply.isPending}
+                  disabled={blocked || selectedCount === 0 || apply.isPending}
                   loading={apply.isPending}
                   onClick={() => apply.mutate()}
                 >

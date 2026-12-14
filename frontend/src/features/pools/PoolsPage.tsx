@@ -1,6 +1,8 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Pencil, Play, Plus, Trash2 } from 'lucide-react'
-import { useState } from 'react'
+import { ArrowLeft, Layers, Pencil, Play, Plus, Trash2 } from 'lucide-react'
+import { Tabs, TabPanel } from '@/components/ui/tabs'
+import { WorkspaceLeaveGuard } from '@/components/ui/workspace-leave-guard'
+import { useWorkspaceEditor } from '@/hooks/use-workspace-editor'
 import { useTranslation } from 'react-i18next'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -28,7 +30,15 @@ import { qk } from '@/lib/query-keys'
 export function PoolsPage() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
-  const [drawer, setDrawer] = useState<{ pool?: PoolRow; tab?: PoolDrawerTab } | null>(null)
+  const task = useWorkspaceEditor<{ pool?: PoolRow; tab?: PoolDrawerTab }>()
+  const { editor, visible } = task
+  const open = (pool?: PoolRow, tab: PoolDrawerTab = 'policy') => {
+    if (editor && pool?.pool_code === editor.item.pool?.pool_code) {
+      task.setVisible(true)
+      return
+    }
+    task.start({ pool, tab }, !!pool && (tab === 'basic' || tab === 'members'))
+  }
   const { confirm, dialog } = useConfirm()
   const { query: pools, pager, rows } = usePagedQuery({
     queryKey: (page) => qk.adminPoolsPage(page),
@@ -39,7 +49,8 @@ export function PoolsPage() {
   const remove = useMutation({
     mutationFn: (code: string) =>
       apiFetch(`/admin/pools/${encodeURIComponent(code)}`, { method: 'DELETE' }),
-    onSuccess: () => {
+    onSuccess: (_, code) => {
+      if (editor?.item.pool?.pool_code === code) task.finish()
       toast.success(t('common:deleted'))
       invalidate()
     },
@@ -49,17 +60,27 @@ export function PoolsPage() {
     <div className="list-page">
       <PageHeader
         title={t('admin:poolsPageTitle')}
-        description={t('admin:poolsDesc')}
+        description={visible ? undefined : t('admin:poolsDesc')}
         meta={t('common:totalCount', { n: pools.data?.total ?? 0 })}
         action={
-          <Button onClick={() => setDrawer({})}>
-            <Plus className="h-4 w-4" />
-            {t('admin:poolCreate')}
+          visible ? <Button variant="outline" onClick={() => task.setVisible(false)}>
+            <ArrowLeft aria-hidden className="size-4" />{t('admin:workspaceBack')}
+          </Button> : <Button onClick={() => open()}>
+            <Plus aria-hidden className="size-4" />{t('admin:poolCreate')}
           </Button>
         }
       />
       {dialog}
-
+      {task.dialog}
+      <WorkspaceLeaveGuard dirty={task.dirty} />
+      <Tabs id="pools-tabs" variant="underline" ariaLabel={t('admin:poolsPageTitle')}
+        active={!visible ? 'list' : editor?.item.pool ? 'edit' : 'create'} onChange={id => id === 'create' ? open() : task.setVisible(id === 'edit')}
+        items={[
+          { id: 'list', label: t('admin:workspacePoolList'), panelId: 'pools-list', icon: Layers },
+          { id: 'create', label: t('admin:poolCreate'), icon: Plus, panelId: editor && !editor.item.pool ? 'pools-edit' : undefined, dirty: !editor?.item.pool && task.dirty },
+          ...(editor?.item.pool && !editor.quick ? [{ id: 'edit', label: t('admin:poolEdit', { name: editor.item.pool.pool_code }), panelId: 'pools-edit', dirty: task.dirty }] : []),
+        ]} />
+      <TabPanel id="pools-list" labelledBy="pools-tabs-list" active={!visible} className="list-page-section">
       <ListState
         query={pools}
         skeleton={{ rows: 6, cols: 6 }}
@@ -67,7 +88,7 @@ export function PoolsPage() {
           <EmptyState
             hint={t('admin:poolsEmptyHint')}
             action={
-              <Button variant="outline" onClick={() => setDrawer({})}>
+              <Button variant="outline" onClick={() => open()}>
                 <Plus className="h-4 w-4" />
                 {t('admin:poolCreate')}
               </Button>
@@ -97,7 +118,7 @@ export function PoolsPage() {
                     <span className="inline-flex items-center gap-1.5">
                       <button
                         type="button"
-                        onClick={() => setDrawer({ pool: p })}
+                        onClick={() => open(p, 'basic')}
                         className="cursor-pointer rounded-sm text-left font-mono text-xs font-medium outline-none transition-[color,background-color,border-color] hover:text-primary-ink hover:underline hover:underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
                       >
                         {p.pool_code}
@@ -137,11 +158,10 @@ export function PoolsPage() {
                     {p.description ?? '—'}
                   </Td>
                   <Td numeric>
-                    {p.channel_count === 0 ? (
-                      <Badge variant="destructive">{t('admin:poolNoChannel')}</Badge>
-                    ) : (
-                      p.channel_count
-                    )}
+                    <button type="button" className="rounded px-1 py-1.5 font-medium text-primary-ink hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+                      aria-label={`${t('admin:poolTabMembers')} · ${p.pool_code}`} onClick={() => open(p, 'members')}>
+                      {p.channel_count === 0 ? <Badge variant="destructive">{t('admin:poolNoChannel')}</Badge> : p.channel_count}
+                    </button>
                   </Td>
                   <Td className="whitespace-nowrap text-xs text-muted-foreground">
                     {refs === 0
@@ -157,12 +177,12 @@ export function PoolsPage() {
                         <IconButton
                           icon={Play}
                           label={t('admin:poolSimAction')}
-                          onClick={() => setDrawer({ pool: p, tab: 'simulate' })}
+                          onClick={() => open(p, 'simulate')}
                         />
                         <IconButton
                           icon={Pencil}
                           label={t('common:edit')}
-                          onClick={() => setDrawer({ pool: p, tab: 'basic' })}
+                          onClick={() => open(p)}
                         />
                         <IconButton
                           icon={Trash2}
@@ -172,10 +192,11 @@ export function PoolsPage() {
                               ? t('admin:poolCannotDeleteBuiltin')
                               : refs > 0
                                 ? t('admin:poolCannotDeleteInUse')
-                                : undefined
+                                : task.dirty && editor?.item.pool?.pool_code === p.pool_code
+                                  ? t('admin:workspaceResolveBeforeDelete') : undefined
                           }
                           variant="destructive"
-                          disabled={refs > 0 || p.builtin}
+                          disabled={refs > 0 || p.builtin || (task.dirty && editor?.item.pool?.pool_code === p.pool_code)}
                           onClick={() =>
                             confirm({
                               title: t('common:confirmDeleteTitle', { name: p.pool_code }),
@@ -195,12 +216,19 @@ export function PoolsPage() {
       </ListState>
 
       <Pagination {...pager} total={pools.data?.total} />
+      </TabPanel>
 
-      {drawer !== null && (
+      {editor && (
         <PoolDrawer
-          pool={drawer.pool}
-          initialTab={drawer.tab}
-          onClose={() => setDrawer(null)}
+          key={editor.key}
+          pool={editor.item.pool}
+          initialTab={editor.item.tab}
+          quick={editor.quick}
+          active={visible}
+          onExpand={task.expand}
+          onDirtyChange={task.setDirty}
+          onCancel={() => task.discard(task.finish)}
+          onClose={task.finish}
           onDone={() => {
             toast.success(t('common:saved'))
             invalidate()

@@ -535,7 +535,7 @@ test('routing pool dry-run', async ({ page }) => {
   await prepare(page)
   await page.goto('/admin/pools')
   await page.getByRole('row').filter({ hasText: 'claude-sub' }).getByRole('button', { name: '策略模拟' }).click()
-  const drawer = page.getByRole('dialog')
+  const drawer = page.locator('[data-slot="pool-workspace"]')
   await expect(drawer).toBeVisible()
   await drawer.locator('#sim-model').fill('claude-sonnet-4-5')
   await drawer.locator('#sim-tokens').fill('128000')

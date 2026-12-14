@@ -88,7 +88,7 @@ async function setup(page: Page) {
 
 async function openCreate(page: Page) {
   await page.getByRole('button', { name: '新建模型', exact: true }).click()
-  const d = page.getByRole('dialog')
+  const d = page.locator('[data-slot="model-workspace"]')
   // 抽屉打开后会把焦点移到首个控件；等它落定再输入，否则焦点跳走会收起候选
   await expect(d.locator(':focus')).toHaveCount(1)
   return d
@@ -304,7 +304,7 @@ test('编辑已有模型：价格与目录差得多时同样提醒（校验基�
   })
   await page.reload()
   await page.getByRole('row').filter({ hasText: 'claude-catalog-x' }).getByRole('button', { name: '编辑', exact: true }).click()
-  const d = page.getByRole('dialog')
+  const d = page.locator('[data-slot="model-workspace"]')
   await expect(d.getByTestId('model-catalog-suggestion')).toBeVisible()
   await expect(d.getByTestId('price-deviation')).toContainText('输入价是目录建议价的 10×')
   expect(lookups).toContain('claude-catalog-x')

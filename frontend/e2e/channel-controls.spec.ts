@@ -202,18 +202,45 @@ test('the row menu opens a channel straight at its usage caps, already expanded'
   const row = page.getByRole('row').filter({ hasText: channel.name })
   await row.getByRole('button', { name: '更多操作', exact: true }).click()
   await page.getByRole('menuitem', { name: '额度上限', exact: true }).click()
-  const drawer = page.getByRole('dialog')
-  await expect(drawer.getByRole('tab', { name: '调度', exact: true })).toHaveAttribute('aria-selected', 'true')
-  await expect(drawer.locator('#channel-quota-limits')).toHaveAttribute('open', '')
-  await expect(drawer.locator('#channel-limit-cost')).toBeVisible()
-  // 展开着进来，已记录的用量跟着查出来
-  await expect(drawer.locator('[data-slot="channel-cost-used"]')).toHaveText('该周期已记录 US$1.23')
-  await drawer.getByRole('button', { name: '取消', exact: true }).click()
+  const quick = page.getByRole('dialog')
+  await expect(quick.getByRole('button', { name: '转到完整配置' })).toBeVisible()
+  await expect(quick.locator('#channel-quota-limits')).toHaveAttribute('open', '')
+  await expect(quick.locator('#channel-limit-cost')).toBeVisible()
+  await expect(quick.locator('[data-slot="channel-cost-used"]')).toHaveText('该周期已记录 US$1.23')
+  await quick.getByRole('button', { name: '取消', exact: true }).click()
+  const drawer = page.locator('[data-slot="channel-edit-workspace"]')
   // 普通的「编辑」照旧从接入信息开始，额度上限是折着的
   await row.getByRole('button', { name: '编辑', exact: true }).click()
   await expect(drawer.getByRole('tab', { name: '接入信息', exact: true })).toHaveAttribute('aria-selected', 'true')
   await drawer.getByRole('tab', { name: '调度', exact: true }).click()
   await expect(drawer.locator('#channel-quota-limits')).not.toHaveAttribute('open')
+})
+
+test('渠道工作区：额度快改只提交变化的本地上限，转页签保留未通过校验的输入', async ({ page }) => {
+  await prepare(page, [{ ...channel, settings: { account_control: { failure_threshold: 8, local_cost: { cap_micro: 2_000_000, period: 'day' } } } }])
+  const saved: Json[] = []
+  await page.route('**/admin/channels/42', route => {
+    saved.push(route.request().postDataJSON())
+    return route.fulfill({ json: { ok: true } })
+  })
+  const row = page.getByRole('row').filter({ hasText: channel.name })
+  const open = async () => {
+    await row.getByRole('button', { name: '更多操作', exact: true }).click()
+    await page.getByRole('menuitem', { name: '额度上限', exact: true }).click()
+    return page.getByRole('dialog')
+  }
+  const quick = await open()
+  await quick.locator('#channel-limit-cost').fill('4.2')
+  await quick.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(quick).toHaveCount(0)
+  expect(saved).toEqual([{ settings_patch: { account_control: { local_cost: { cap_micro: 4_200_000, period: 'day' } } } }])
+  await open()
+  await quick.locator('#channel-limit-cost').fill('bad')
+  await quick.getByRole('button', { name: '转到完整配置' }).click()
+  const full = page.locator('[data-slot="channel-edit-workspace"]')
+  await expect(full.locator('#channel-limit-cost')).toHaveValue('bad')
+  await expect(full.locator('footer').getByRole('button', { name: '保存', exact: true })).toBeDisabled()
+  expect(saved).toHaveLength(1)
 })
 
 test('subscription rows mark the configured percentage cap on the meter of that window only', async ({ page }) => {
@@ -242,7 +269,7 @@ const keyRow = (id: number) => ({ id, status: 1, weight: 1, max_concurrency: nul
 
 async function openScheduling(page: Page) {
   await page.getByRole('row').filter({ hasText: channel.name }).getByRole('button', { name: '编辑', exact: true }).click()
-  const drawer = page.getByRole('dialog')
+  const drawer = page.locator('[data-slot="channel-edit-workspace"]')
   await expect(drawer.locator(':focus')).toHaveCount(1)
   await drawer.getByRole('tab', { name: '调度', exact: true }).click()
   return drawer
@@ -251,7 +278,7 @@ async function openScheduling(page: Page) {
 // 渠道池决定谁能调用这些模型，与模型同在一个页签
 async function openPools(page: Page) {
   await page.getByRole('row').filter({ hasText: channel.name }).getByRole('button', { name: '编辑', exact: true }).click()
-  const drawer = page.getByRole('dialog')
+  const drawer = page.locator('[data-slot="channel-edit-workspace"]')
   await expect(drawer.locator(':focus')).toHaveCount(1)
   await showPools(drawer)
   return drawer
@@ -284,6 +311,7 @@ test('a single credential hides its internal id and creates a selected pool with
   await drawer.locator('#d-priority').fill('9')
   await drawer.locator('#channel-key-options-2 > summary').click()
   await drawer.locator('#kc-2').fill('3')
+  await expect(drawer.locator('footer')).toContainText('区块中的改动需单独保存')
   await page.route('**/admin/channels/42/keys/2', async (route) => {
     calls.push({ path: '/admin/channels/42/keys/2', body: route.request().postDataJSON() })
     return route.fulfill({ json: { ok: true } })
@@ -295,7 +323,8 @@ test('a single credential hides its internal id and creates a selected pool with
   await drawer.getByRole('textbox', { name: '池代码', exact: true }).fill(' fast ')
   await drawer.getByRole('button', { name: '创建并选中', exact: true }).click()
   await expect(drawer.getByRole('checkbox', { name: 'fast', exact: true })).toBeChecked()
-  await expect(page.getByRole('dialog')).toHaveCount(1)
+  await expect(drawer).toHaveCount(1)
+  await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect.poll(() => calls[1]).toEqual({ path: '/admin/pools', body: {
     pool_code: 'fast', description: '', routing_strategy: 'priority_weighted',
   } })
@@ -411,7 +440,7 @@ test('users without global channel write cannot change pool membership', async (
   } }))
   await page.reload()
   await page.getByRole('row').filter({ hasText: channel.name }).getByRole('button', { name: '编辑', exact: true }).click()
-  const drawer = page.getByRole('dialog')
+  const drawer = page.locator('[data-slot="channel-edit-workspace"]')
   await drawer.getByRole('tab', { name: '模型与调度池', exact: true }).click()
   await expect(drawer.getByRole('note').filter({ hasText: '联系管理员审核' })).toBeVisible()
   await expect(drawer.locator('#channel-pools')).toHaveCount(0)
@@ -426,7 +455,7 @@ test('editing removes retired local budgets and the retired proxy_url, preservin
     return route.fulfill({ json: { ok: true } })
   })
   await page.getByRole('row').filter({ hasText: channel.name }).getByRole('button', { name: '编辑', exact: true }).click()
-  const drawer = page.getByRole('dialog')
+  const drawer = page.locator('[data-slot="channel-edit-workspace"]')
   await drawer.getByRole('tab', { name: '调度', exact: true }).click()
   await expect(drawer.getByRole('note')).toContainText('原有本地累计额度限制已停用')
   await expect(drawer.locator('[data-slot="channel-upstream-limits"]')).toHaveCount(0)
@@ -485,7 +514,7 @@ test('editing a subscription reauthorizes its original credential', async ({ pag
     return route.fulfill({ json: { channel_id: 42, channel_key_id: 7, expires_at: 2000000000 } })
   })
   await page.getByRole('row').filter({ hasText: channel.name }).getByRole('button', { name: '编辑', exact: true }).click()
-  const drawer = page.getByRole('dialog')
+  const drawer = page.locator('[data-slot="channel-edit-workspace"]')
   await drawer.getByRole('button', { name: '打开登录页', exact: true }).click()
   await drawer.getByLabel('把浏览器里的 code 贴回来').fill('replacement-code')
   await drawer.getByRole('button', { name: '换取凭证并更新此 key', exact: true }).click()
@@ -759,7 +788,7 @@ for (const provider of ['anthropic_max', 'codex']) {
     await drawer.getByRole('tab', { name: '接入信息', exact: true }).click()
     await expect(drawer.getByRole('button', { name: '立即刷新凭证', exact: true })).toBeVisible()
     await drawer.getByRole('tab', { name: '调度', exact: true }).click()
-    await drawer.locator('#channel-authorization-options > summary').click()
+    await expect(drawer.locator('#channel-authorization-options')).toHaveAttribute('open', '')
     toggle = drawer.getByRole('switch', { name: '自动续期', exact: true })
     await toggle.uncheck()
     await expect(drawer.locator('#channel-refresh-margin')).toHaveCount(0)
@@ -789,7 +818,7 @@ test('external authorization management hides manual refresh and preserves subsc
     return route.fulfill({ json: { ok: true } })
   })
   await page.getByRole('row').filter({ hasText: channel.name }).getByRole('button', { name: '编辑', exact: true }).click()
-  const drawer = page.getByRole('dialog')
+  const drawer = page.locator('[data-slot="channel-edit-workspace"]')
   await expect(drawer.getByRole('button', { name: '立即刷新凭证', exact: true })).toHaveCount(0)
   await drawer.getByRole('tab', { name: '调度', exact: true }).click()
   await drawer.locator('#channel-quota-limits > summary').click()
@@ -810,7 +839,7 @@ test('upstream quota shows its actual windows without any local period on mobile
     ],
   } }] } }))
   await page.getByRole('row').filter({ hasText: channel.name }).getByRole('button', { name: '编辑', exact: true }).click()
-  const drawer = page.getByRole('dialog')
+  const drawer = page.locator('[data-slot="channel-edit-workspace"]')
   await drawer.getByRole('tab', { name: '调度', exact: true }).click()
   await drawer.locator('#channel-quota-limits > summary').click()
   const monthly = drawer.getByRole('progressbar', { name: '30天额度用量' })
@@ -850,7 +879,7 @@ test('the Fable weekly window is drawn after the account windows in the list row
   // 行里的上限刻度同样只画在账号 7 天窗口上
   await expect(row.getByTitle('上限 80%')).toHaveCount(1)
   await row.getByRole('button', { name: '编辑', exact: true }).click()
-  const drawer = page.getByRole('dialog')
+  const drawer = page.locator('[data-slot="channel-edit-workspace"]')
   await drawer.getByRole('tab', { name: '调度', exact: true }).click()
   await drawer.locator('#channel-quota-limits > summary').click()
   await expect(drawer.getByRole('progressbar', { name: 'Fable · 7天额度用量' })).toHaveAttribute('aria-valuenow', '37')
@@ -937,7 +966,7 @@ test('a Claude Code profile can restrict the channel to the real client and fold
     return route.fulfill({ json: { ok: true } })
   })
   await page.getByRole('row').filter({ hasText: channel.name }).getByRole('button', { name: '编辑', exact: true }).click()
-  const drawer = page.getByRole('dialog')
+  const drawer = page.locator('[data-slot="channel-edit-workspace"]')
   await drawer.getByRole('tab', { name: '请求与计费行为', exact: true }).click()
   const section = drawer.locator('#channel-client-options')
   await section.locator('summary').click()
@@ -962,7 +991,7 @@ test('subscription channels trust upstream usage by default and the drawer only 
   })
   const open = async (name: string) => {
     await page.getByRole('row').filter({ hasText: name }).getByRole('button', { name: '编辑', exact: true }).click()
-    const drawer = page.getByRole('dialog')
+    const drawer = page.locator('[data-slot="channel-edit-workspace"]')
     await drawer.getByRole('tab', { name: '请求与计费行为', exact: true }).click()
     return drawer
   }
@@ -977,7 +1006,8 @@ test('subscription channels trust upstream usage by default and the drawer only 
   await expect(options.locator('summary')).toContainText('已自定义')
   await drawer.getByRole('button', { name: '保存', exact: true }).click()
   await expect.poll(() => saved[42]).toMatchObject({ trust_upstream_usage: false })
-  await page.keyboard.press('Escape')
+  await expect(drawer.getByRole('button', { name: '关闭编辑' })).toBeEnabled()
+  await drawer.getByRole('button', { name: '关闭编辑' }).click()
   await expect(drawer).toBeHidden()
 
   // An untouched switch is not sent, so a list row without the field cannot reset it.
@@ -1046,7 +1076,7 @@ test('Codex channel can accept only official clients within a version window', a
     return route.fulfill({ json: { ok: true } })
   })
   await page.getByRole('row').filter({ hasText: channel.name }).getByRole('button', { name: '编辑', exact: true }).click()
-  const drawer = page.getByRole('dialog')
+  const drawer = page.locator('[data-slot="channel-edit-workspace"]')
   await drawer.getByRole('tab', { name: '请求与计费行为', exact: true }).click()
   await drawer.locator('#channel-codex-client > summary').click()
   await expect(drawer.locator('#d-codex-min')).toHaveCount(0)
@@ -1097,7 +1127,7 @@ test('any channel can restrict allowed clients on create and edit, shows a card 
   await expect(editSection.locator('> summary')).toContainText('默认')
   await editDrawer.getByRole('button', { name: '保存', exact: true }).last().click()
   await expect.poll(() => patched).toBeDefined()
-  expect((patched as { settings: Json }).settings).not.toHaveProperty('allowed_clients')
+  expect(patched).toEqual({ settings_patch: { allowed_clients: null } })
 })
 
 test('route diagnosis lets simulating a client and reports client_not_allowed', async ({ page }) => {

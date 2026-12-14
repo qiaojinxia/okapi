@@ -170,7 +170,7 @@ test('渠道：列表只列出口目标名，类型在悬停提示里；编辑�
     bound = route.request().postDataJSON()
     return route.fulfill({ json: { ok: true, assignment: { assigned: 1, released: 0, unassigned: 0 } } })
   })
-  await row.getByRole('button', { name: '编辑', exact: true }).click()
+  await row.locator('[data-slot="channel-egress"]').click()
   const drawer = await openedDialog(page)
   await expect(drawer.locator('#edit-egress-mode')).toHaveValue('proxy')
   await expect(drawer.locator('#edit-egress-proxy')).toHaveValue('1')
@@ -181,7 +181,8 @@ test('渠道：列表只列出口目标名，类型在悬停提示里；编辑�
   await drawer.locator('#edit-egress-group').selectOption('hk')
   await save.click()
   await expect.poll(() => bound).toEqual({ mode: 'group', group_code: 'hk' })
-  await drawer.getByRole('button', { name: '取消', exact: true }).click()
+  await expect(save).toBeDisabled()
+  await drawer.locator('footer').getByRole('button', { name: '关闭', exact: true }).click()
 
   let batch: Json | undefined
   await page.route('**/admin/channels/batch', async (route) => {

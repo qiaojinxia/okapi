@@ -121,7 +121,7 @@ test('渠道抽屉：注入字段按 JSON 解析、额外头可改可清、退�
     .filter({ hasText: 'openai-main' })
     .getByRole('button', { name: '编辑', exact: true })
     .click()
-  const drawer = await openedDialog(page)
+  const drawer = page.locator('[data-slot="channel-edit-workspace"]')
   await expect(drawer.getByRole('heading', { name: /编辑渠道/ })).toBeVisible()
   // 行为是该页签的主体内容，默认展开
   await drawer.getByRole('tab', { name: '请求与计费行为' }).click()
@@ -493,7 +493,7 @@ test('渠道抽屉键值行：删掉中间一行后剩余行与焦点都不串�
   })
   await page.goto('/admin/channels')
   await page.getByRole('row').filter({ hasText: 'openai-main' }).getByRole('button', { name: '编辑', exact: true }).click()
-  const drawer = await openedDialog(page)
+  const drawer = page.locator('[data-slot="channel-edit-workspace"]')
   await drawer.getByRole('tab', { name: '请求与计费行为' }).click()
 
   const headerNames = drawer.getByPlaceholder('OpenAI-Organization')
@@ -542,7 +542,7 @@ test('模型抽屉档位行：删掉中间一档后倍率不串到别的档位�
   })
   await page.goto('/admin/pricing')
   await page.getByRole('row').filter({ hasText: 'gpt-5' }).getByRole('button', { name: '编辑', exact: true }).click()
-  const drawer = await openedDialog(page)
+  const drawer = page.locator('[data-slot="model-workspace"]')
   await drawer.locator('#model-advanced-section > summary').click()
   await drawer.locator('#model-tiers-section > summary').click()
   const names = drawer.getByLabel('档位名', { exact: true })
@@ -580,7 +580,7 @@ test('模型定价抽屉：倍率轴按十进制字符串提交，空档位行�
 
   await page.goto('/admin/pricing')
   await page.getByRole('row').filter({ hasText: 'gpt-5' }).getByRole('button', { name: '编辑', exact: true }).click()
-  const drawer = await openedDialog(page)
+  const drawer = page.locator('[data-slot="model-workspace"]')
   await expect(drawer.getByRole('heading', { name: '编辑 gpt-5' })).toBeVisible()
   await expect(drawer.locator('#m-name')).toHaveValue('gpt-5')
   await expect(drawer.locator('#m-name')).toHaveAttribute('readonly', '')
@@ -620,7 +620,7 @@ test('模型定价抽屉：倍率轴按十进制字符串提交，空档位行�
 
   // 新建 + 阶梯表：模式提示随表达式切换；空对象显式清除档位。
   await page.getByRole('button', { name: '新建模型' }).click()
-  const create = await openedDialog(page)
+  const create = page.locator('[data-slot="model-workspace"]')
   await create.locator('#m-name').fill('my-model')
   await create.locator('#m-pricing-mode').selectOption('tiered')
   await create.locator('#m-tier-expr').fill(' 0:2.5,128000:5 ')
@@ -1701,7 +1701,42 @@ test('团队：建团提交去空格的名字，成员表单把月度上限 USD 
   await expect(page.getByRole('button', { name: '创建团队' })).toHaveCount(0)
 })
 
-test('渠道池抽屉：选路策略可改，提交不带任何降级字段（池不再配降级）；内置池与被引用的池不可删', async ({ page }) => {
+test('调度池工作区：基础快改和策略模拟共用草稿，改参数后不显示旧结果', async ({ page }) => {
+  await prepare(page)
+  const pool = { pool_code: 'sandbox', description: 'preview', routing_strategy: 'priority_weighted', builtin: false, channel_count: 1, group_count: 0, key_count: 0 }
+  const requests: Json[] = []
+  const trace = { policy_version: 4, canary_selected: false, effective_policy: { pool_chain: ['sandbox'], strategy: 'priority_weighted', affinity_mode: 'off', matched_rules: [], guardrails: {} }, ordered_candidates: [], rejected_candidates: [] }
+  await page.route('**/admin/pools**', route => {
+    if (route.request().isNavigationRequest()) return route.fallback()
+    const url = new URL(route.request().url())
+    if (url.pathname === '/admin/pools/sandbox/simulate') {
+      requests.push(route.request().postDataJSON())
+      return route.fulfill({ json: { saved: trace, draft: trace } })
+    }
+    expect(route.request().method()).toBe('GET')
+    return route.fulfill({ json: url.pathname === '/admin/pools/sandbox' ? { ...pool, members: [], models: ['sample-chat'], groups: [] } : { total: 1, data: [pool] } })
+  })
+  await page.goto('/admin/pools')
+  await page.getByRole('button', { name: 'sandbox', exact: true }).click()
+  const quick = page.getByRole('dialog')
+  await quick.locator('#pool-desc').fill('从抽屉带入')
+  await quick.getByRole('button', { name: '策略与模拟' }).click()
+  const workspace = page.locator('[data-slot="pool-workspace"]')
+  await expect(workspace.locator('#pool-desc')).toHaveValue('从抽屉带入')
+  await workspace.locator('#policy-canary').fill('35')
+  await workspace.locator('#sim-model').fill('sample-chat')
+  await workspace.getByRole('button', { name: '运行模拟' }).click()
+  await expect.poll(() => requests.length).toBe(1)
+  expect(requests[0]).toMatchObject({ model: 'sample-chat', draft_policy: { canary_percent: 35 } })
+  await page.getByRole('button', { name: '返回列表' }).click()
+  await page.getByRole('tab', { name: '配置 sandbox' }).click()
+  await expect(workspace.locator('#policy-canary')).toHaveValue('35')
+  await workspace.locator('#sim-tokens').fill('6000')
+  await expect(workspace.getByText('参数或策略已变更，请重新模拟。')).toBeVisible()
+  expect(requests).toHaveLength(1)
+})
+
+test('渠道池编辑：选路策略可改，提交不带任何降级字段（池不再配降级）；内置池与被引用的池不可删', async ({ page }) => {
   await prepare(page)
   const posts: Json[] = []
   const deletes: string[] = []
@@ -1735,13 +1770,13 @@ test('渠道池抽屉：选路策略可改，提交不带任何降级字段（�
   await expect(rowOf('default')).toContainText('2 个分组 / 0 个令牌')
 
   await rowOf('premium').getByRole('button', { name: '编辑', exact: true }).click()
-  const edit = await openedDialog(page)
+  const edit = page.locator('[data-slot="pool-workspace"]')
   await expect(edit.getByRole('heading', { name: '配置 premium' })).toBeVisible()
   await expect(edit.locator('#pool-code')).toHaveAttribute('readonly', '')
   await expect(edit.locator('#pool-strategy')).toHaveValue('least_latency')
-  // 池之间的先后兜底改由分组的池列表决定：池抽屉里不再有降级链
   await expect(edit.getByText('降级池链')).toHaveCount(0)
-  await expect(edit.getByRole('tab', { name: '基础设置' })).toHaveAttribute('aria-selected', 'true')
+  await expect(edit.locator('#policy-canary')).toBeVisible()
+  await expect(edit.locator('#sim-model')).toBeVisible()
   await edit.locator('#pool-strategy').selectOption('priority_weighted')
   await edit.locator('#pool-desc').fill('paid tier')
   await page.route('**/admin/pools', (route) => {
@@ -1771,7 +1806,7 @@ test('渠道池抽屉：选路策略可改，提交不带任何降级字段（�
   expect(posts[0].policy).not.toHaveProperty('fallback_pools')
 
   await page.getByRole('button', { name: '新建调度池' }).click()
-  const create = await openedDialog(page)
+  const create = page.locator('[data-slot="pool-workspace"]')
   const save = create.getByRole('button', { name: '保存', exact: true })
   await expect(save).toBeDisabled()
   await create.locator('#pool-code').fill(' stable ')
@@ -1859,7 +1894,7 @@ test('渠道抽屉其余页签：凭证轮换单独提交且清空输入；拉�
 
   await page.goto('/admin/channels')
   await page.getByRole('row').filter({ hasText: 'openai-main' }).getByRole('button', { name: '编辑', exact: true }).click()
-  const drawer = await openedDialog(page)
+  const drawer = page.locator('[data-slot="channel-edit-workspace"]')
 
   // 接入页签：协议只读；凭证轮换是独立端点，不并进"保存"，成功后输入清空
   await expect(drawer.locator('#d-provider')).toHaveAttribute('readonly', '')
@@ -1942,8 +1977,7 @@ test('渠道抽屉其余页签：凭证轮换单独提交且清空输入；拉�
       cost_milli: 500,
     },
   })
-  // 右下角还堆着几条成功 toast，会盖住抽屉页脚的"取消"，用 Esc 关抽屉
-  await page.keyboard.press('Escape')
+  await page.getByRole('tab', { name: /渠道列表/ }).click()
   await expect(drawer).toBeHidden()
 
   // 新建是页内引导页签：三件必答事（名 / 凭证 / 模型）按步骤放行，池成员随建渠道一起提交，缺省进 default
@@ -2190,7 +2224,7 @@ test('渠道 key 级参数：权重与并发上限各自 PATCH（空并发 = nul
 
   await page.goto('/admin/channels')
   await page.getByRole('row').filter({ hasText: 'openai-main' }).getByRole('button', { name: '编辑', exact: true }).click()
-  const drawer = await openedDialog(page)
+  const drawer = page.locator('[data-slot="channel-edit-workspace"]')
   await drawer.getByRole('tab', { name: '调度', exact: true }).click()
   await drawer.locator('#channel-key-options-501 > summary').click()
   await drawer.locator('#channel-key-options-502 > summary').click()

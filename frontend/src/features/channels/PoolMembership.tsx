@@ -221,13 +221,13 @@ export function PoolMembership({
   }, [dirty, onDirtyChange])
 
   const save = useMutation({
-    mutationFn: () =>
+    mutationFn: (submitted: PoolMember[]) =>
       apiFetch<{ ok: boolean; orphan: boolean }>(`/admin/channels/${channelId}/pools`, {
         method: 'POST',
-        body: { pools: members },
+        body: { pools: submitted },
       }),
-    onSuccess: (r) => {
-      setSavedJson(JSON.stringify(members))
+    onSuccess: (r, submitted) => {
+      setSavedJson(JSON.stringify(submitted))
       toast.success(r.orphan ? t('admin:poolsSavedOrphan') : t('admin:poolsSaved'))
       onDone()
     },
@@ -259,7 +259,7 @@ export function PoolMembership({
         variant="outline"
         className="self-start"
         disabled={save.isPending}
-        onClick={() => save.mutate()}
+        onClick={() => save.mutate(members)}
       >
         {t('admin:savePools')}
       </Button>

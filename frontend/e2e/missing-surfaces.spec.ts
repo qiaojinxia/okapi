@@ -302,7 +302,7 @@ test('导入定价：粘贴 JSON 整段 POST；在线同步默认不选、点源
 
   await page.goto('/admin/pricing')
   await page.getByRole('button', { name: '导入定价' }).click()
-  const drawer = await openedDialog(page)
+  const drawer = page.locator('[data-slot="pricing-import-workspace"]')
 
   // 粘贴页：空 JSON 不放行；非法 JSON 原地报错不发请求
   const run = drawer.getByRole('button', { name: '导入', exact: true })
@@ -353,6 +353,11 @@ test('导入定价：粘贴 JSON 整段 POST；在线同步默认不选、点源
   const apply = drawer.getByRole('button', { name: /应用 0 项/ })
   await expect(apply).toBeDisabled()
   await drawer.getByRole('button', { name: '1.5', exact: true }).click()
+  await page.getByRole('tab', { name: '模型列表' }).click()
+  await page.getByRole('tab', { name: '导入与同步' }).click()
+  await drawer.getByRole('tab', { name: '粘贴 JSON' }).click()
+  await drawer.getByRole('tab', { name: '在线同步' }).click()
+  await expect(drawer.getByRole('button', { name: '1.5', exact: true })).toHaveAttribute('aria-pressed', 'true')
   await expect(drawer.getByText('已选 1 项')).toBeVisible()
   await page.route('**/admin/pricing/sync/apply', (route) => route.fulfill(apiError(500, 'internal_error')))
   await drawer.getByRole('button', { name: '应用 1 项' }).click()
@@ -402,6 +407,7 @@ test('导入定价：粘贴 JSON 整段 POST；在线同步默认不选、点源
   await expect(page.getByRole('alert').filter({ hasText: '服务内部错误' })).toBeVisible()
 
   await drawer.getByRole('tab', { name: '粘贴 JSON' }).click()
+  await expect(drawer.locator('#import')).toHaveValue('{"models":[{"model_name":"gpt-5"}]}')
   await page.route('**/admin/pricing/import-newapi', (route) => route.fulfill(apiError(500, 'internal_error')))
   await drawer.getByRole('button', { name: '导入', exact: true }).click()
   await expect(page.getByRole('alert').filter({ hasText: '服务内部错误' })).toBeVisible()
@@ -527,7 +533,7 @@ test('订阅 OAuth 登录卡：缺名/模型不换码；start 只带 provider；
 
   await page.keyboard.press('Escape')
   await page.getByRole('row').filter({ hasText: 'max-home' }).getByRole('button', { name: '编辑', exact: true }).click()
-  const edit = await openedDialog(page)
+  const edit = page.locator('[data-slot="channel-edit-workspace"]')
   await expect(edit.locator('#d-provider')).toHaveValue('Claude Code（订阅）')
   await edit.getByRole('button', { name: '打开登录页' }).click()
   await expect.poll(() => calls[2]).toMatchObject({
@@ -598,6 +604,7 @@ test('最近登录：安全页预览三条，个人中心分页并可筛选失�
 })
 
 test('渠道健康时间线：点近 24h 打开抽屉、hours 进查询、空态、深链带渠道与错误过滤', async ({ page }) => {
+  await page.clock.install()
   await prepare(page)
   const timelineQs: string[] = []
   await page.route('**/admin/channels?*', (route) =>
@@ -710,6 +717,7 @@ test('渠道健康时间线：点近 24h 打开抽屉、hours 进查询、空态
   await expect.poll(() => timelineQs.at(-1)).toBe('168')
   await expect(analytics).toHaveAttribute('href', /days=7/)
 
+  await page.clock.fastForward(21_000)
   await page.route(/\/admin\/stats\/channels\/\d+\/timeline/, (route) =>
     route.fulfill(apiError(500, 'internal_error')),
   )
@@ -3718,7 +3726,7 @@ test('渠道池列表：内置/空池/策略与被引用明细', async ({ page }
     .locator('xpath=ancestor::div[contains(@class,"border-dashed")]')
     .getByRole('button', { name: '新建调度池' })
     .click()
-  await expect(page.getByRole('dialog').getByRole('heading', { name: '新建调度池' })).toBeVisible()
+  await expect(page.locator('[data-slot="pool-workspace"]').getByRole('heading', { name: '新建调度池' })).toBeVisible()
 
   await page.route('**/admin/pools?*', (route) => {
     if (route.request().isNavigationRequest() || route.request().method() !== 'GET') return route.fallback()

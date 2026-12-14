@@ -42,7 +42,9 @@ export function ChannelCreateWorkspace({
   onCancel,
   onCreated,
   onReset,
+  onDirtyChange,
 }: {
+  onDirtyChange: (dirty: boolean) => void
   template?: ChannelRow
   onClearTemplate?: () => void
   onCancel: () => void
@@ -80,6 +82,10 @@ export function ChannelCreateWorkspace({
     setUnknownModels,
   } = f
 
+  const changes = JSON.stringify([form, models, settings, newPools, newEgress, f.newConcurrency, f.modelMapping])
+  const [initial] = useState(changes)
+  const dirty = changes !== initial || !!credential || !controlValid
+  useEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange])
   const [mode, setMode] = useState<CreateMode>('guided')
   const [step, setStep] = useState<CreateStep>('conn')
   const loginFlow = oauth && !importToken && !cookieAuth
@@ -459,7 +465,7 @@ export function ChannelCreateWorkspace({
               { value: 'all', label: t('admin:channelModeAll'), icon: LayoutList },
             ]}
           />
-          <Button size="sm" variant="ghost" disabled={busy} onClick={onReset}>
+          <Button size="sm" variant="ghost" className="max-sm:min-h-11" disabled={busy} onClick={onReset}>
             <RotateCcw aria-hidden className="h-3.5 w-3.5" />
             {t('admin:channelResetDraft')}
           </Button>

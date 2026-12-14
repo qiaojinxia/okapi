@@ -457,7 +457,7 @@ function ChannelIdentity({
           <button
             type="button"
             data-slot="channel-name"
-            onClick={() => onEdit('conn')}
+            onClick={() => onEdit()}
             className={cn(
               'max-w-full cursor-pointer truncate rounded-sm text-left text-[15px] leading-5 font-semibold tracking-[-0.012em] underline-offset-2 outline-none transition-[color,background-color,border-color] hover:text-primary-ink hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70',
               !enabled && 'text-muted-foreground',

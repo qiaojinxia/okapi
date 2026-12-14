@@ -13,6 +13,8 @@ import {
   Trash2,
 } from 'lucide-react'
 import { memo, useLayoutEffect, useMemo, useRef } from 'react'
+import { WorkspaceDraft } from '@/components/ui/workspace-panel'
+import { toast } from '@/components/ui/toast'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -26,6 +28,7 @@ import { SelectionBar } from '@/components/ui/selection-bar'
 import { TableSkeleton } from '@/components/ui/skeleton'
 import { EmptyState, ErrorState } from '@/components/ui/state'
 import { TabPanel, Tabs } from '@/components/ui/tabs'
+import { WorkspaceLeaveGuard } from '@/components/ui/workspace-leave-guard'
 import { BatchChannelsDrawer } from '@/features/channels/BatchChannelsDrawer'
 import { ChannelCreateWorkspace } from '@/features/channels/ChannelCreateWorkspace'
 import { ChannelDrawer } from '@/features/channels/ChannelDrawer'
@@ -50,9 +53,13 @@ export function ChannelsPage() {
   const { t } = useTranslation()
   const { confirm, dialog } = useConfirm()
   const page = useChannelsPage()
+  const { editing, editingChannel } = page
+  const { editor } = editing
+  const fullEdit = editor !== null && !editor.quick
   const viewportRef = useRef<HTMLDivElement>(null)
   const selectionCount = page.activeTab === 'list' ? page.picked.size : 0
   const showSelectionBar = selectionCount > 0
+  const showWorkspace = page.activeTab !== 'list'
   const hiddenPicked = showSelectionBar
     ? selectionCount - page.visibleRows.filter(({ channel }) => page.picked.has(channel.id)).length
     : 0
@@ -78,9 +85,14 @@ export function ChannelsPage() {
 
   // 行操作收成一个引用稳定的对象，内部总是读最新的 page / confirm：
   // 每次渲染给每行新建十几个回调会让行组件的 memo 形同虚设，敲一个字几十行全部重渲染。
-  const latest = useRef({ page, confirm, t })
+  const replaceCreate = (action: () => void) => {
+    if (!page.createDirty) return action()
+    confirm({ title: t('common:unsavedLeaveTitle'), description: t('common:unsavedLeaveDesc'),
+      confirmLabel: t('common:discardChanges'), onConfirm: action })
+  }
+  const latest = useRef({ page, confirm, t, replaceCreate })
   useLayoutEffect(() => {
-    latest.current = { page, confirm, t }
+    latest.current = { page, confirm, t, replaceCreate }
   })
   const actions = useMemo<ChannelRowActions>(() => ({
     togglePick: (c) => latest.current.page.togglePick(c.id),
@@ -92,9 +104,14 @@ export function ChannelsPage() {
     tryOut: (c) => latest.current.page.setTrying(c),
     verify: (c) => latest.current.page.setVerifying(c),
     duplicate: (c) => latest.current.page.duplicate.mutate(c),
-    useAsTemplate: (c) => latest.current.page.openCreateFromTemplate(c),
+    useAsTemplate: (c) => latest.current.replaceCreate(() => latest.current.page.openCreateFromTemplate(c)),
     remove: (c) => {
       const { confirm: ask, page: current, t: tr } = latest.current
+      if (current.editing.dirty && current.editingChannel?.id === c.id) {
+        toast.warning(tr('admin:workspaceResolveBeforeDelete'))
+        current.editing.setVisible(true)
+        return
+      }
       ask({
         title: tr('common:confirmDeleteTitle', { name: shownChannelName(c) }),
         description: tr('common:confirmChannelDelete'),
@@ -169,13 +186,13 @@ export function ChannelsPage() {
   )
 
   return (
-    <div className="list-page">
+    <div className={cn('list-page', showWorkspace && 'max-md:h-[calc(100dvh-6rem)]!')}>
       <PageHeader
         title={t('admin:channelsTitle')}
-        description={t('admin:channelsDesc')}
+        description={showWorkspace ? undefined : t('admin:channelsDesc')}
         meta={page.channels.data && t('admin:channelsSummary', { total: page.total, enabled: page.enabledCount })}
         action={
-          page.activeTab === 'create' ? (
+          showWorkspace ? (
             <Button variant="outline" onClick={() => page.setActiveTab('list')}>
               <ArrowLeft aria-hidden className="h-4 w-4" />
               {t('admin:channelBackToList')}
@@ -207,7 +224,7 @@ export function ChannelsPage() {
         variant="underline"
         ariaLabel={t('admin:channelsTitle')}
         active={page.activeTab}
-        onChange={(id) => page.setActiveTab(id as ChannelTab)}
+        onChange={(id) => page.setActiveTab(id as ChannelTab | 'edit')}
         items={[
           {
             id: 'list',
@@ -220,24 +237,31 @@ export function ChannelsPage() {
             id: 'create',
             label: t('admin:channelTabCreate'),
             panelId: 'channels-panel-create',
+            dirty: page.createDirty,
           },
+          ...(fullEdit ? [{ id: 'edit', panelId: 'channels-panel-edit', dirty: editing.dirty,
+            label: t('admin:editChannel', { name: shownChannelName(editor.item.channel) }) }] : []),
         ]}
       />
-
+      {editing.dialog}
+      <WorkspaceLeaveGuard dirty={editing.dirty || page.createDirty} />
       <TabPanel
         id="channels-panel-create"
         labelledBy="channels-tabs-create"
         active={page.activeTab === 'create'}
-        className="min-h-0 flex-1 overflow-y-auto overscroll-contain pr-0.5 pb-6 [scrollbar-gutter:stable]"
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain rounded-xl [scrollbar-gutter:stable]"
       >
-        <ChannelCreateWorkspace
-          key={page.createSession}
-          template={page.createTemplate}
-          onClearTemplate={page.resetCreateWorkspace}
-          onCancel={() => page.setActiveTab('list')}
-          onCreated={page.handleCreated}
-          onReset={page.resetCreateWorkspace}
-        />
+        <WorkspaceDraft active={page.activeTab === 'create'}>
+          <ChannelCreateWorkspace
+            key={page.createSession}
+            template={page.createTemplate}
+            onDirtyChange={page.setCreateDirty}
+            onClearTemplate={() => replaceCreate(page.resetCreateWorkspace)}
+            onCancel={() => page.setActiveTab('list')}
+            onCreated={page.handleCreated}
+            onReset={() => replaceCreate(page.resetCreateWorkspace)}
+          />
+        </WorkspaceDraft>
       </TabPanel>
 
       <TabPanel
@@ -436,12 +460,17 @@ export function ChannelsPage() {
       </SelectionBar>
 
       {dialog}
-      {page.drawer !== null && page.editingChannel !== undefined && (
+      {editor && editingChannel && (
         <ChannelDrawer
-          key={page.drawer.session}
-          channel={page.editingChannel}
-          focus={page.drawer.focus}
-          onClose={() => page.setDrawer((current) => current === page.drawer ? null : current)}
+          key={editor.key}
+          channel={editingChannel}
+          focus={editor.item.focus}
+          quick={editor.quick}
+          active={page.activeTab === 'edit'}
+          onExpand={editing.expand}
+          onDirtyChange={editing.setDirty}
+          onClose={editing.finish}
+          onCancel={() => editing.discard(editing.finish)}
           onDone={page.invalidate}
         />
       )}

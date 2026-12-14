@@ -8,7 +8,9 @@ import type { ChannelForm } from './use-channel-form'
 import { KeySchedule } from './key-panels'
 
 /// 「调度」：优先级、相对成本、每把 key 的并发与权重、账号级控制（额度上限、暂停、授权续期）。
-export function ScheduleSection({ f, channel, limitsOpen, scheduleOpen, onDone }: {
+export function ScheduleSection({ f, channel, limitsOpen, scheduleOpen, onDone, only, onKeyDirtyChange }: {
+  onKeyDirtyChange?: (dirty: boolean) => void
+  only?: 'schedule' | 'keys' | 'limits'
   f: ChannelForm
   channel: ChannelRow | undefined
   /** 「额度上限」一开始就展开（从列表卡片或菜单直接进来时）。 */
@@ -26,7 +28,7 @@ export function ScheduleSection({ f, channel, limitsOpen, scheduleOpen, onDone }
     : t('admin:channelOptionsDefault')
   return (
     <>
-      <OptionalSection id="channel-schedule-options" title={t('admin:channelScheduleOptions')} hint={t('admin:groupScheduleHint')}
+      {(!only || only === 'schedule') && <OptionalSection id="channel-schedule-options" title={t('admin:channelScheduleOptions')} hint={t('admin:groupScheduleHint')}
         defaultOpen={scheduleOpen}
         summary={scheduleSummary}
         error={costMilli === null ? t('errors:bad_request', { param: 'cost_milli' })
@@ -59,10 +61,10 @@ export function ScheduleSection({ f, channel, limitsOpen, scheduleOpen, onDone }
             />
           </div>
         </Field>
-      </OptionalSection>
+      </OptionalSection>}
 
-      {isEdit && <KeySchedule channel={channel} onDone={onDone} />}
-      <ChannelControlEditor value={settings.account_control}
+      {isEdit && (!only || only === 'keys') && <KeySchedule channel={channel} onDone={onDone} onDirtyChange={onKeyDirtyChange} />}
+      {(!only || only === 'limits') && <ChannelControlEditor limitsOnly={only === 'limits'} value={settings.account_control}
         onChange={(account_control) => setSettings((s) => ({ ...s, account_control }))}
         onValidChange={setControlValid} provider={form.provider} channelId={channel?.id} limitsOpen={limitsOpen}
         concurrencyValid={concurrencyValid}
@@ -73,7 +75,7 @@ export function ScheduleSection({ f, channel, limitsOpen, scheduleOpen, onDone }
           <Input id="d-concurrency" inputMode="numeric" value={newConcurrency} placeholder={t('admin:channelLimitUnlimited')}
             aria-invalid={!concurrencyValid} onChange={(e) => setNewConcurrency(e.target.value)} />
         </div>}
-      </ChannelControlEditor>
+      </ChannelControlEditor>}
     </>
   )
 }

@@ -1,4 +1,7 @@
-import { AlertTriangle, Info, Pencil, Plus, Rocket, Trash2, Upload } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, Coins, Info, Pencil, Plus, Rocket, SlidersHorizontal, Trash2, Upload } from 'lucide-react'
+import { Tabs, TabPanel } from '@/components/ui/tabs'
+import { WorkspaceLeaveGuard } from '@/components/ui/workspace-leave-guard'
+import { useWorkspaceEditor } from '@/hooks/use-workspace-editor'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -58,8 +61,26 @@ export function ModelPricingPage() {
   const query = search.q ?? ''
   const onlyUnpriced = search.unpriced === true
   const [draft, setDraft] = useDraft(query)
-  const [drawer, setDrawer] = useState<{ model?: ModelListRow } | null>(null)
+  const task = useWorkspaceEditor<ModelListRow | undefined>()
+  const { editor } = task
   const [importing, setImporting] = useState(false)
+  const [importOpen, setImportOpen] = useState(false)
+  const [importBusy, setImportBusy] = useState(false)
+  const [importDirty, setImportDirty] = useState(false)
+  const tab = importing ? 'import' : task.visible ? 'edit' : 'list'
+  const open = (model?: ModelListRow, quick = false) => {
+    if (editor && model?.model_name === editor.item?.model_name) {
+      task.setVisible(true)
+      return
+    }
+    task.start(model, quick)
+  }
+  const selectTab = (id: string) => {
+    if (importBusy) return
+    task.setVisible(id === 'edit')
+    if (id === 'import') setImportOpen(true)
+    setImporting(id === 'import')
+  }
   const { confirm, dialog } = useConfirm()
   // 模型表动辄几百行：过滤与切片都在服务端
   // 过滤器与页码同一次导航更新：只按"新条件 + 第一页"请求一次
@@ -100,7 +121,8 @@ export function ModelPricingPage() {
       apiFetch<{ requires_publish: boolean }>(`/admin/models/${encodeURIComponent(name)}`, {
         method: 'DELETE',
       }),
-    onSuccess: (r) => {
+    onSuccess: (r, name) => {
+      if (editor?.item?.model_name === name) task.finish()
       if (r.requires_publish) toast.warning(t('admin:requiresPublish'))
       else toast.success(t('common:deleted'))
       invalidate()
@@ -130,29 +152,39 @@ export function ModelPricingPage() {
     <div className="list-page">
       <PageHeader
         title={t('admin:modelListTitle')}
-        description={t('admin:modelsDesc')}
+        description={tab === 'list' ? t('admin:modelsDesc') : undefined}
         // 倍率基准价跟在标题后面：它是这一页所有倍率的换算前提，但不值得单独占一行
         meta={
-          <span className="inline-flex flex-wrap items-center gap-2 text-xs">
+          <span className={cn('inline-flex flex-wrap items-center gap-2 text-xs', tab !== 'list' && 'max-md:hidden')}>
             <span>{t('catalog:pricingBasePreview', { price: basePrice / 1_000_000 })}</span>
             {basePrice !== publishedBase && <Badge variant="warning">{t('admin:pricingBasePublished', { price: publishedBase / 1_000_000 })} · {t('admin:requiresPublish')}</Badge>}
             {can('settings.read') && <Link to="/admin/settings" search={{ tab: 'values' }} className="rounded-sm text-primary-ink outline-none hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">{t('admin:pricingBaseSettings')}</Link>}
           </span>
         }
         action={
-          <div className="flex flex-wrap gap-2">
-            <Button variant="outline" onClick={() => setImporting(true)}>
+          tab !== 'list' ? <Button variant="outline" disabled={importBusy} onClick={() => selectTab('list')}>
+            <ArrowLeft aria-hidden className="size-4" />{t('admin:workspaceBack')}
+          </Button> : <div className="flex flex-wrap gap-2">
+            <Button variant="outline" onClick={() => selectTab('import')}>
               <Upload className="h-4 w-4" />
               {t('admin:importTitle')}
             </Button>
-            <Button variant="outline" onClick={() => setDrawer({})}>
+            <Button onClick={() => open()}>
               <Plus className="h-4 w-4" />
               {t('admin:createModel')}
             </Button>
           </div>
         }
       />
-
+      {task.dialog}
+      <WorkspaceLeaveGuard dirty={task.dirty || importDirty} />
+      <Tabs id="pricing-tabs" variant="underline" active={tab} onChange={selectTab} ariaLabel={t('admin:modelListTitle')}
+        items={[
+          { id: 'list', label: t('admin:workspaceModelList'), icon: Coins, panelId: 'pricing-list' },
+          ...(editor && !editor.quick ? [{ id: 'edit', label: editor.item ? t('admin:editModel', { name: editor.item.model_name }) : t('admin:createModel'), panelId: 'pricing-edit', dirty: task.dirty }] : []),
+          { id: 'import', label: t('admin:workspaceImport'), icon: Upload, panelId: importOpen ? 'pricing-import' : undefined, dirty: importDirty },
+        ]} />
+      <TabPanel id="pricing-list" labelledBy="pricing-tabs-list" active={tab === 'list'} className="list-page-section">
       <Toolbar
         filtersClassName="basis-full lg:basis-[32rem]"
         filters={
@@ -259,7 +291,7 @@ export function ModelPricingPage() {
                     <div className="min-w-0">
                       <button
                         type="button"
-                        onClick={() => setDrawer({ model: m })}
+                        onClick={() => open(m)}
                         className="block max-w-full cursor-pointer truncate rounded-sm text-left font-mono font-medium leading-5 outline-none transition-[color,background-color,border-color] hover:text-primary-ink hover:underline hover:underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
                       >
                         {m.model_name}
@@ -283,12 +315,16 @@ export function ModelPricingPage() {
                 <Td numeric>{formatRatio(m.model_ratio)}</Td>
                 <Td numeric>{formatRatio(m.completion_ratio)}</Td>
                 <Td numeric className={m.pricing_mode === 'ratio' && m.model_ratio !== null ? 'text-xs text-foreground/85' : 'text-xs text-muted-foreground'}>
-                  {m.pricing_mode !== 'ratio' || m.model_ratio === null
-                    ? '—'
-                    : `${formatUnitPrice(perMillion(m.model_ratio), i18n.language)} / ${formatUnitPrice(perMillion(
+                  {m.pricing_mode !== 'ratio' || m.model_ratio === null ? '—' : (
+                    <button type="button" onClick={() => open(m, true)}
+                      title={t('admin:workspaceQuickPrice')}
+                      className="-mx-1 rounded px-1 py-1.5 font-medium tabular-nums underline decoration-muted-foreground/40 decoration-dotted underline-offset-4 hover:bg-primary-subtle hover:text-primary-ink focus-visible:outline-2 focus-visible:outline-ring">
+                      {`${formatUnitPrice(perMillion(m.model_ratio), i18n.language)} / ${formatUnitPrice(perMillion(
                         m.model_ratio,
                         Number(m.completion_ratio ?? '1'),
                       ), i18n.language)}`}
+                    </button>
+                  )}
                 </Td>
                 <Td numeric>{formatRatio(m.cache_ratio)}</Td>
                 <Td numeric>{formatRatio(m.cache_write_ratio)}</Td>
@@ -316,13 +352,20 @@ export function ModelPricingPage() {
                   <div className="flex items-center justify-end gap-0.5">
                     <ActionGroup label={t('common:actions')}>
                       <IconButton
+                        icon={SlidersHorizontal}
+                        label={t('admin:workspaceQuickPrice')}
+                        onClick={() => open(m, true)}
+                      />
+                      <IconButton
                         icon={Pencil}
                         label={t('common:edit')}
-                        onClick={() => setDrawer({ model: m })}
+                        onClick={() => open(m)}
                       />
                       <IconButton
                         icon={Trash2}
                         label={t('common:delete')}
+                        disabled={task.dirty && editor?.item?.model_name === m.model_name}
+                        tooltip={task.dirty && editor?.item?.model_name === m.model_name ? t('admin:workspaceResolveBeforeDelete') : undefined}
                         variant="destructive"
                         onClick={() =>
                           confirm({
@@ -343,20 +386,34 @@ export function ModelPricingPage() {
       </ListState>
 
       <Pagination {...pager} total={models.data?.total} />
+      </TabPanel>
 
       {dialog}
-      {drawer !== null && (
+      {editor && (
         <ModelDrawer
+          key={editor.key}
           basePriceMicro={basePrice}
-          model={drawer.model}
-          onClose={() => setDrawer(null)}
+          model={editor.item}
+          active={tab === 'edit'}
+          quick={editor.quick}
+          onExpand={task.expand}
+          onDirtyChange={task.setDirty}
+          onCancel={() => task.discard(task.finish)}
+          onClose={task.finish}
           onDone={() => {
             toast.warning(t('admin:requiresPublish'))
             invalidate()
           }}
         />
       )}
-      {importing && <ImportDrawer onClose={() => setImporting(false)} onDone={invalidate} />}
+      {importOpen && <ImportDrawer active={importing} blocked={task.dirty} onBusyChange={setImportBusy} onDirtyChange={setImportDirty} onClose={() => {
+        setImportOpen(false)
+        setImportDirty(false)
+        setImporting(false)
+      }} onDone={() => {
+        if (editor) task.finish()
+        invalidate()
+      }} />}
     </div>
   )
 }
