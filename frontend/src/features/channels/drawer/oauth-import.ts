@@ -2,8 +2,17 @@
  * 「直接导入 Token」时贴进来的是什么。与后端 `channel_credentials::normalize` 的认法一致：
  * access token（可带 `Bearer ` 前缀）、Claude Code 的 `.credentials.json`（整份或里面的 `claudeAiOauth` 对象）、
  * Okapi 导出的 OAuth 凭证 JSON 都收；常见的贴错在提交前就说清楚，而不是等后端回一句「参数有误」。
+ * claude.ai 网页登录的 sessionKey（`sk-ant-sid…`）不是 API 凭证：换 token 要过 claude.ai 的 Cloudflare 人机验证，
+ * 网关不做，只指给浏览器授权或 `claude setup-token`。
  */
-export type OAuthImportProblem = 'refresh_token' | 'api_key' | 'broken_json' | 'json_without_token' | 'spaces' | 'unknown'
+export type OAuthImportProblem =
+  | 'refresh_token'
+  | 'api_key'
+  | 'session_key'
+  | 'broken_json'
+  | 'json_without_token'
+  | 'spaces'
+  | 'unknown'
 
 const BEARER = /^bearer \s*/i
 
@@ -34,12 +43,14 @@ export function oauthImportProblem(raw: string, accessPrefix: string): OAuthImpo
   if (token.startsWith(accessPrefix)) return /\s/.test(token) ? 'spaces' : null
   if (token.startsWith('sk-ant-ort')) return 'refresh_token'
   if (token.startsWith('sk-ant-api')) return 'api_key'
+  if (token.startsWith('sk-ant-sid')) return 'session_key'
   return 'unknown'
 }
 
 export const OAUTH_IMPORT_PROBLEM_KEY = {
   refresh_token: 'admin:oauthImportRefreshToken',
   api_key: 'admin:oauthImportApiKey',
+  session_key: 'admin:oauthImportSessionKey',
   broken_json: 'admin:oauthImportBrokenJson',
   json_without_token: 'admin:oauthImportJsonWithoutToken',
   spaces: 'admin:oauthImportSpaces',

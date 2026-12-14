@@ -1006,6 +1006,7 @@ export default {
   oauthTokenImportHint: '粘贴 access token（sk-ant-oat01-…）、Claude Code 的 .credentials.json 全文（Windows / Linux 在用户目录的 .claude 下，macOS 在钥匙串「Claude Code-credentials」里），或 Okapi OAuth 凭证 JSON。带 refresh token 的会自动续期；只有 access token 时到期或被拒绝后需更换。',
   oauthImportRefreshToken: '这是 refresh token（sk-ant-ort…），不能单独使用。请粘贴 access token（sk-ant-oat…），或整份 .credentials.json。',
   oauthImportApiKey: '这是 Anthropic API Key（sk-ant-api…），不是订阅账号的凭证。请把协议改成 Anthropic，按 API Key 渠道添加。',
+  oauthImportSessionKey: '这是 claude.ai 网页登录的 sessionKey（sk-ant-sid…），不能当订阅凭证用。请改用「浏览器授权」，或在装了 Claude Code 的电脑上运行 claude setup-token，把得到的 sk-ant-oat01-… 粘到这里。',
   oauthImportBrokenJson: '看起来是 JSON，但内容不完整或有误，请重新完整复制。',
   oauthImportJsonWithoutToken: 'JSON 里没有 access token。支持 Claude Code 的 .credentials.json（含 claudeAiOauth）或 Okapi 导出的凭证 JSON。',
   oauthImportSpaces: 'Token 中间有空格或换行，请重新复制。',

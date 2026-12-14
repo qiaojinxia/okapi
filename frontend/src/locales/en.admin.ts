@@ -1088,6 +1088,7 @@ export default {
   oauthTokenImportHint: 'Paste an access token (sk-ant-oat01-…), the whole Claude Code .credentials.json (under .claude in your home folder on Windows / Linux; the "Claude Code-credentials" keychain item on macOS), or Okapi OAuth credential JSON. With a refresh token the channel renews itself; an access token alone must be replaced after expiry or rejection.',
   oauthImportRefreshToken: 'This is a refresh token (sk-ant-ort…) and cannot be used on its own. Paste the access token (sk-ant-oat…) or the whole .credentials.json.',
   oauthImportApiKey: 'This is an Anthropic API key (sk-ant-api…), not a subscription credential. Switch the protocol to Anthropic and add it as an API key channel.',
+  oauthImportSessionKey: 'This is a claude.ai web sessionKey (sk-ant-sid…), not a subscription credential. Use Browser authorization instead, or run claude setup-token on a computer with Claude Code installed and paste the sk-ant-oat01-… token it prints here.',
   oauthImportBrokenJson: 'This looks like JSON but is incomplete or malformed. Copy it again in full.',
   oauthImportJsonWithoutToken: 'No access token in this JSON. Use Claude Code .credentials.json (with claudeAiOauth) or Okapi credential JSON.',
   oauthImportSpaces: 'The token contains spaces or line breaks. Copy it again.',

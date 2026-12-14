@@ -230,6 +230,8 @@ test('导入 Token 贴错格式就地说明并拦下；Claude Code 的 .credenti
   for (const [pasted, says] of [
     ['sk-ant-ort01-refresh-only', '这是 refresh token'],
     ['sk-ant-api03-console-key', '这是 Anthropic API Key'],
+    ['sk-ant-sid02-web-session', '网页登录的 sessionKey'],
+    ['Bearer sk-ant-sid01-old-session', 'claude setup-token'],
     ['{"claudeAiOauth":{"accessToken":"sk-ant-oat01-cut', '内容不完整'],
     ['{"claudeAiOauth":{"refreshToken":"sk-ant-ort01-x"}}', 'JSON 里没有 access token'],
     ['sk-ant-oat01-split token', '中间有空格'],
