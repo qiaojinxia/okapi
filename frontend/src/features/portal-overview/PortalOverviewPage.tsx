@@ -52,7 +52,7 @@ export function PortalOverviewPage() {
   const { scope } = usageScope
   const range = search.start_date && search.end_date ? { start: search.start_date, end: search.end_date } : null
   const [refreshing, setRefreshing] = useState(false)
-  // 入门卡在场时它是页面唯一的主操作：签到横幅降为次级按钮，避免首屏两个实心主按钮抢焦点
+  // 有入门引导时，签到入口不与下一步操作争夺注意力。
   const guideDismissed = useGuideDismissed()
   const guideProgress = useGuideProgress()
   const onboarding = !guideDismissed && !guideProgress.loading && guideProgress.completed < GUIDE_STEPS.length
@@ -232,9 +232,8 @@ export function PortalOverviewPage() {
       <h1 className="sr-only">{t('portal:dashboard')}</h1>
       {/* 新用户优先看到下一步；已完成接入的账户直接展示数据。 */}
       <GettingStartedCard />
-      <CheckinBanner quiet={onboarding} />
-      <section aria-label={t('portal:dashboardFilters')} className="flex min-w-0 flex-col gap-2 md:flex-row md:items-start md:justify-between md:gap-3">
-        <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+      <section aria-label={t('portal:dashboardFilters')} className="flex min-w-0 flex-col gap-2 md:flex-row md:flex-wrap md:items-start md:justify-between md:gap-3">
+        <div className="flex min-w-0 flex-1 flex-col gap-1.5 md:basis-[30rem]">
           <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1.5 md:gap-x-3">
             <UsageScope {...usageScope} onChange={(value) => {
               usageScope.setScope(value)
@@ -261,13 +260,17 @@ export function PortalOverviewPage() {
             <LiveBadge live={current?.live ?? null} scope={scope} />
           </div>
         </div>
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
-          <Button variant="outline" loading={refreshing} onClick={() => void refresh()} className="h-11 rounded-lg px-3 text-sm md:h-9">
-            {!refreshing && <RefreshCw aria-hidden className="h-[15px] w-[15px]" />}{t('common:refresh')}
-          </Button>
-          <Link to="/portal/logs" search={logSearch} disabled={!logSearch} className={buttonVariants({ variant: 'outline', className: 'h-11 gap-1.5 md:h-9 aria-disabled:pointer-events-none aria-disabled:opacity-50' })}>
-            {t('portal:usageDetails')}<ArrowUpRight aria-hidden className="h-[13px] w-[13px] text-muted-foreground" />
-          </Link>
+        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
+          <CheckinBanner quiet={onboarding} />
+          <div className="flex max-w-full flex-wrap items-center gap-2">
+            <Button variant="outline" loading={refreshing} onClick={() => void refresh()} className="size-11 rounded-lg px-3 text-sm sm:w-auto md:h-9">
+              {!refreshing && <RefreshCw aria-hidden className="h-[15px] w-[15px]" />}
+              <span className="max-sm:sr-only">{t('common:refresh')}</span>
+            </Button>
+            <Link to="/portal/logs" search={logSearch} disabled={!logSearch} className={buttonVariants({ variant: 'outline', className: 'h-11 gap-1.5 px-3 md:h-9 aria-disabled:pointer-events-none aria-disabled:opacity-50' })}>
+              {t('portal:usageDetails')}<ArrowUpRight aria-hidden className="h-[13px] w-[13px] text-muted-foreground" />
+            </Link>
+          </div>
         </div>
       </section>
 

@@ -260,7 +260,10 @@ async function prepareWallet(page: Page) {
           max_reward_micro: 500_000,
           streak_bonus_micro: 50_000,
           max_streak_days: 7,
-          recent: [],
+          recent: (checkedIn ? [7, 6, 5] : [6, 5]).map(day => ({
+            checkin_date: `2026-12-0${day}`, reward_micro: day === 7 ? 450_000 : 300_000,
+            streak_days: day - 4, created_at: `2026-12-0${day}T08:00:00Z`,
+          })),
         },
       })
     }
@@ -378,12 +381,23 @@ test('门户：每日签到领取余额、钱包余额购买 5 小时+周限套�
   const { checkouts } = await prepareWallet(page)
   // 1) 门户总览：签到领取奖励并刷新余额
   await page.goto('/portal')
-  const banner = page.locator('[data-slot="portal-checkin"]')
-  await expect(banner).toBeVisible()
-  await expect(banner).toContainText('已连签 2 天')
-  await banner.getByRole('button', { name: '立即签到' }).click()
-  await expect(banner).toContainText('今日已签 +US$0.45')
-  await expect(banner).toContainText('已连签 3 天')
+  const entry = page.locator('[data-slot="portal-checkin"]')
+  const trigger = entry.getByRole('button', { name: '每日签到', exact: true })
+  const card = page.getByRole('dialog', { name: '每日签到', exact: true })
+  await expect(card).toHaveCount(0)
+  await trigger.click()
+  await expect(card).toHaveAttribute('aria-modal', 'true')
+  await expect(card).toContainText('已连签 2 天')
+  await expect(card.getByRole('status')).toContainText('US$0.30 – US$0.60')
+  await expect(card.getByRole('status')).toContainText('含今日连签加成 US$0.10')
+  await card.getByRole('button', { name: '立即签到' }).click()
+  await expect(card.getByRole('status')).toContainText('奖励已到账')
+  await expect(card.getByRole('status')).toContainText('+US$0.45')
+  await expect(card.getByRole('status')).toContainText('基础奖励 US$0.35 · 连签加成 US$0.10')
+  await expect(card).toContainText('已连签 3 天')
+  await expect(card.getByRole('button', { name: '立即签到' })).toHaveCount(0)
+  await card.getByRole('button', { name: '完成' }).click()
+  await expect(entry.getByRole('button', { name: '今日已签 +US$0.45' })).toBeFocused()
 
   // 2) 门户套餐页：默认钱包余额支付；余额不足的档位禁点，足够档位弹窗确认后立即激活双窗进度
   await page.goto('/portal/plans')
@@ -417,6 +431,81 @@ test('门户：每日签到领取余额、钱包余额购买 5 小时+周限套�
   await expect(page.getByText('+US$0.45')).toBeVisible()
 })
 
+test('签到卡片：窄屏跨月可看七天记录，展开规则和退出都不提交', async ({ page }) => {
+  await prepareWallet(page)
+  await page.setViewportSize({ width: 320, height: 480 })
+  await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' })
+  await page.addInitScript(() => {
+    localStorage.setItem('okapi.lang', 'en')
+    localStorage.setItem('okapi.theme', 'dark')
+  })
+  const methods: string[] = []
+  await page.route('**/api/me/checkin', route => {
+    methods.push(route.request().method())
+    return route.fulfill({ json: {
+      enabled: true, today: '2026-01-02', timezone: 'Asia/Shanghai', checked_in_today: false, today_reward_micro: null,
+      streak_days: 14, total_days: 20, total_reward_micro: 8_500_000, min_reward_micro: 200_000, max_reward_micro: 200_000,
+      streak_bonus_micro: 50_000, max_streak_days: 7,
+      recent: Array.from({ length: 14 }, (_, i) => ({
+        checkin_date: new Date(Date.UTC(2026, 0, 1 - i)).toISOString().slice(0, 10),
+        reward_micro: 500_000, streak_days: 14 - i, created_at: '2026-01-01T08:00:00Z',
+      })),
+    } })
+  })
+  await page.goto('/portal')
+  const entry = page.getByRole('button', { name: 'Daily check-in', exact: true })
+  await entry.press('Enter')
+  const dialog = page.getByRole('dialog', { name: 'Daily check-in' })
+  await expect(dialog).toBeInViewport({ ratio: 1 })
+  await expect(dialog.getByRole('status')).toContainText('$0.50')
+  const stamps = dialog.getByRole('group', { name: 'Last 7 days' }).locator('time')
+  await expect(stamps).toHaveCount(7)
+  await expect(stamps.first()).toHaveAttribute('datetime', '2025-12-27')
+  await expect(stamps.last()).toHaveAttribute('aria-current', 'date')
+  await dialog.locator('summary').press('Enter')
+  await expect(dialog.getByText(/Base reward:/)).toBeInViewport({ ratio: 1 })
+  await expect(dialog.getByRole('listitem')).toHaveCount(14)
+  await dialog.getByRole('listitem').last().scrollIntoViewIfNeeded()
+  await expect(dialog.getByRole('button', { name: 'Check in', exact: true })).toBeInViewport({ ratio: 1 })
+  expect(await dialog.getByRole('region').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+  await page.keyboard.press('Escape')
+  await expect(entry).toBeFocused()
+  expect(methods).toEqual(['GET'])
+})
+
+test('签到卡片：请求中关闭再打开不重复提交，回执只在当前卡片展示', async ({ page }) => {
+  await prepareWallet(page)
+  let release!: () => void
+  const wait = new Promise<void>((resolve) => { release = resolve })
+  let posts = 0
+  await page.route('**/api/me/checkin', async route => {
+    if (route.request().method() === 'POST') {
+      posts++
+      await wait
+    }
+    return route.fallback()
+  })
+  await page.goto('/portal')
+  const entry = page.getByRole('button', { name: '每日签到', exact: true })
+  const dialog = page.getByRole('dialog', { name: '每日签到', exact: true })
+  await entry.click()
+  const action = dialog.getByRole('button', { name: '立即签到' })
+  await action.evaluate((button: HTMLButtonElement) => { button.click(); button.click() })
+  try {
+    await expect.poll(() => posts).toBe(1)
+    await expect(dialog.locator('[aria-busy="true"]')).toBeDisabled()
+    await page.keyboard.press('Escape')
+    await expect(entry).toBeFocused()
+    await expect(page.getByRole('button', { name: '一键领取' })).toBeDisabled()
+    await entry.click()
+    await expect(dialog.locator('[aria-busy="true"]')).toBeDisabled()
+  } finally { release() }
+  await expect(dialog.getByRole('status')).toContainText('奖励已到账')
+  await expect(dialog.locator('time[aria-current="date"]')).toContainText('已签到')
+  await expect(page.getByText(/已签到，到账/)).toHaveCount(0)
+  expect(posts).toBe(1)
+})
+
 test('签到：延迟到达的公告等记录弹窗关闭，不抢焦点', async ({ page }) => {
   await prepareWallet(page)
   let release!: () => void
@@ -426,9 +515,9 @@ test('签到：延迟到达的公告等记录弹窗关闭，不抢焦点', async
     await route.fulfill({ json: { data: [{ id: 'v2', title: '维护窗口', body: '今晚升级', level: 'warning', popup: true, updated_at: '2026-12-07T03:00:00Z' }] } })
   })
   await page.goto('/portal')
-  const details = page.getByRole('button', { name: '规则与记录' })
+  const details = page.getByRole('button', { name: '每日签到', exact: true })
   await details.click()
-  const dialog = page.getByRole('dialog', { name: '规则与记录' })
+  const dialog = page.getByRole('dialog', { name: '每日签到', exact: true })
   await expect(dialog.getByRole('button', { name: '关闭' })).toBeFocused()
   release()
   await expect(page.getByRole('button', { name: '公告，1 条未读' })).toBeAttached()
@@ -459,7 +548,7 @@ test('签到：站点跨日后按新状态恢复入口，不自动提交', async
   const banner = page.locator('[data-slot="portal-checkin"]')
   await expect(banner).toContainText('今日已签 +US$0.000001')
   await page.clock.fastForward(65_000)
-  await expect(banner.getByRole('button', { name: '立即签到' })).toBeEnabled()
+  await expect(banner.getByRole('button', { name: '一键领取' })).toBeEnabled()
   expect(count).toBe(2)
 })
 
@@ -471,8 +560,9 @@ for (const conflict of [false, true]) {
     await page.goto('/portal')
     const initial = await (await first).json()
     const banner = page.locator('[data-slot="portal-checkin"]')
-    const button = banner.getByRole('button', { name: '立即签到' })
-    await expect(banner).toContainText('今日可领 US$0.30 – US$0.60')
+    const button = banner.getByRole('button', { name: '一键领取' })
+    await expect(banner.getByRole('button', { name: '每日签到' })).toHaveAccessibleDescription(/今日可领 US\$0.30 – US\$0.60/)
+    await expect(page.getByRole('dialog')).toHaveCount(0)
     const requests: import('@playwright/test').Route[] = []
     await page.route(endpoint, (route) => { requests.push(route) })
     const methods = () => requests.map((route) => route.request().method())
@@ -493,17 +583,21 @@ for (const conflict of [false, true]) {
       streak_days: 3, total_days: 10, total_reward_micro: 3_450_000, recent: [record] } })
     await expect(banner).toContainText('已连签 3 天')
     if (conflict) await expect(banner).toContainText('今日已签 +US$0.45')
-    const summary = banner.getByRole('status')
-    const tone = await summary.evaluate((node) => getComputedStyle(node).color)
+    const details = banner.getByRole('button', { name: conflict ? '今日已签 +US$0.45' : '已签到，余额同步中' })
+    const tone = await details.evaluate((node) => getComputedStyle(node).color)
     if (!conflict) {
       const pendingToast = page.locator('[aria-live="polite"] [role="status"]').filter({ hasText: '余额同步中' })
       await expect(pendingToast.locator('svg').first()).toHaveCSS('color', tone)
     }
-    const details = banner.getByRole('button', { name: '规则与记录' })
     await details.click()
-    const dialog = page.getByRole('dialog', { name: '规则与记录' })
-    await expect(dialog.getByText(await summary.innerText(), { exact: true })).toHaveCSS('color', tone)
+    const dialog = page.getByRole('dialog', { name: '每日签到' })
+    const reward = dialog.getByRole('status')
+    await expect(reward).toContainText(conflict ? '今日已签到' : '已签到，余额同步中')
+    await expect(reward.locator('p').first()).toHaveCSS('color', tone)
+    await expect(reward).not.toContainText('奖励已到账')
+    await expect(dialog.getByRole('button', { name: '立即签到' })).toHaveCount(0)
     await expect(dialog).toContainText('Asia/Shanghai')
+    await dialog.getByText('规则与记录', { exact: true }).click()
     await expect(dialog.getByRole('listitem')).toContainText([initial.today])
     await expect(dialog.getByRole('listitem')).toContainText('US$0.45')
     await page.keyboard.press('Escape')

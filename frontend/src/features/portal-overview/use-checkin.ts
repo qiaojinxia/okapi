@@ -39,7 +39,7 @@ interface CheckinReceipt extends CheckinRecord {
   pending: boolean
 }
 
-export function useCheckin() {
+export function useCheckin({ notify }: { notify: boolean }) {
   const client = useQueryClient()
   const { t, i18n } = useTranslation()
   const status = useQuery({
@@ -91,12 +91,13 @@ export function useCheckin() {
           recent: [receipt, ...old.recent].slice(0, 14),
         }
       })
+      refresh()
+      if (!notify) return
       if (receipt.pending) toast(t('portal:checkinPending'), { tone: 'pending' })
       else toast.success(t(receipt.bonus_reward_micro > 0 ? 'portal:checkinSuccessWithBonus' : 'portal:checkinSuccess', {
         amount: formatMoney(receipt.reward_micro, i18n.language, 6),
         bonus: formatMoney(receipt.bonus_reward_micro, i18n.language, 6), days: receipt.streak_days,
       }))
-      refresh()
     },
     onError: (error, userId) => {
       if (owner() !== userId) return
