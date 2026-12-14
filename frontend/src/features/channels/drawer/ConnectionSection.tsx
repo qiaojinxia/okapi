@@ -29,6 +29,7 @@ import { cn } from '@/lib/utils'
 import type { ChannelForm } from './use-channel-form'
 import { CredentialStatus } from './key-panels'
 import { providerFormSpec } from './provider-form-spec'
+import { OAUTH_IMPORT_PROBLEM_KEY } from './oauth-import'
 
 export const PROVIDER_LABELS: Record<string, string> = {
   anthropic_max: 'admin:providerClaudeSubscription',
@@ -62,7 +63,7 @@ export function ConnectionSection({
 }) {
   const { t } = useTranslation()
   const isEdit = channel !== undefined
-  const { form, setForm, account, authorization, accountReady, models, setModels, credential, setCredential, oauthInput, setOauthInput, rotationKeyId, setRotationKeyId, settings, setSettings, controlValid, concurrencyValid, newEgress, setNewEgress, oauth, importToken, defaultBase, endpointRequired } = f
+  const { form, setForm, account, authorization, accountReady, models, setModels, credential, setCredential, oauthInput, setOauthInput, rotationKeyId, setRotationKeyId, settings, setSettings, controlValid, concurrencyValid, newEgress, setNewEgress, oauth, importToken, importProblem, defaultBase, endpointRequired } = f
   const providerIds = account.data?.data.length ? account.data.data.map((item) => item.id) : [...PROVIDERS]
   const selectProviderIds = providerIds.includes(form.provider)
     ? providerIds
@@ -482,8 +483,15 @@ export function ConnectionSection({
               autoComplete="off"
               value={credential}
               placeholder={importToken ? 'sk-ant-oat01-…' : formSpec.credentialPlaceholder}
+              aria-invalid={importProblem !== null || undefined}
+              aria-describedby={importProblem !== null ? 'd-cred-problem' : undefined}
               onChange={(e) => setCredential(e.target.value)}
             />
+            {importProblem !== null && (
+              <p id="d-cred-problem" role="alert" className="text-xs text-destructive-ink">
+                {t(OAUTH_IMPORT_PROBLEM_KEY[importProblem])}
+              </p>
+            )}
             {formSpec.credentialHintKey && (
               <p className="text-xs text-muted-foreground">{t(formSpec.credentialHintKey)}</p>
             )}
@@ -491,7 +499,7 @@ export function ConnectionSection({
           {isEdit && (
             <Button
               variant="outline"
-              disabled={!accountReady || credential.trim() === '' || rotate.isPending
+              disabled={!accountReady || credential.trim() === '' || importProblem !== null || rotate.isPending
                 || importToken && channel.keys.length > 1 && rotationKeyId === undefined}
               onClick={() => rotate.mutate()}
             >

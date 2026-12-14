@@ -24,6 +24,7 @@ import { ConnectionSection, PROVIDER_LABELS } from './drawer/ConnectionSection'
 import { ModelsSection } from './drawer/ModelsSection'
 import { ScheduleSection } from './drawer/ScheduleSection'
 import { useChannelForm } from './drawer/use-channel-form'
+import { OAUTH_IMPORT_PROBLEM_KEY } from './drawer/oauth-import'
 
 type CreateStep = 'conn' | 'models' | 'auth'
 type CreateMode = 'guided' | 'all'
@@ -70,6 +71,7 @@ export function ChannelCreateWorkspace({
     egressBinding,
     oauth,
     importToken,
+    importProblem,
     endpointValid,
     setUnknownModels,
   } = f
@@ -163,6 +165,7 @@ export function ChannelCreateWorkspace({
     (!oauth || importToken) &&
     form.name.trim() !== '' &&
     credential.trim() !== '' &&
+    importProblem === null &&
     models.length > 0 &&
     egressBinding !== null
   const settingsValid =
@@ -180,7 +183,9 @@ export function ChannelCreateWorkspace({
             ? t('admin:channelStepNeedEndpoint')
             : !loginFlow && credential.trim() === ''
               ? t('admin:channelStepNeedCredential')
-              : egressBinding === null
+              : importProblem !== null
+                ? t(OAUTH_IMPORT_PROBLEM_KEY[importProblem])
+                : egressBinding === null
                 ? t('admin:channelStepNeedEgress')
                 : null,
     models:
@@ -280,7 +285,7 @@ export function ChannelCreateWorkspace({
     {
       id: 'credential',
       label: loginFlow ? t('admin:oauthLoginTitle') : t('admin:groupCredential'),
-      done: loginFlow ? login.started !== null && login.code.trim() !== '' : credential.trim() !== '',
+      done: loginFlow ? login.started !== null && login.code.trim() !== '' : credential.trim() !== '' && importProblem === null,
       detail: authSummary,
       onClick: () => jumpToStep(loginFlow ? 'auth' : 'conn'),
       disabled: loginFlow && steps.indexOf('auth') > reachable,

@@ -208,6 +208,58 @@ test('直接导入 Claude token 并选择模拟请求风格，通过通用建渠
   })
 })
 
+test('导入 Token 贴错格式就地说明并拦下；Claude Code 的 .credentials.json 原样提交', async ({ page }) => {
+  await prepare(page)
+  let saved: Record<string, unknown> | undefined
+  await page.route('**/admin/channels', async (route) => {
+    if (route.request().isNavigationRequest()) return route.fallback()
+    if (route.request().method() !== 'POST') return route.fallback()
+    saved = route.request().postDataJSON()
+    return route.fulfill({ json: { channel_id: 43, channel_key_id: 8 } })
+  })
+  await page.goto('/admin/channels')
+  await page.getByRole('button', { name: '新建渠道' }).first().click()
+  const drawer = channelCreatePanel(page)
+  await drawer.getByLabel('渠道名', { exact: true }).fill('claude-cli-login')
+  await drawer.locator('#d-provider').selectOption('anthropic_max')
+  await drawer.getByRole('tab', { name: '直接导入 Token', exact: true }).click()
+  await expect(drawer.getByText('Claude Code 的 .credentials.json 全文', { exact: false })).toBeVisible()
+  const field = drawer.getByLabel('上游凭证', { exact: true })
+  const problem = drawer.locator('#d-cred-problem')
+  const next = drawer.getByRole('button', { name: '下一步', exact: true })
+  for (const [pasted, says] of [
+    ['sk-ant-ort01-refresh-only', '这是 refresh token'],
+    ['sk-ant-api03-console-key', '这是 Anthropic API Key'],
+    ['{"claudeAiOauth":{"accessToken":"sk-ant-oat01-cut', '内容不完整'],
+    ['{"claudeAiOauth":{"refreshToken":"sk-ant-ort01-x"}}', 'JSON 里没有 access token'],
+    ['sk-ant-oat01-split token', '中间有空格'],
+    ['eyJhbGciOiJSUzI1NiJ9.payload.sig', '认不出这个凭证'],
+  ] as const) {
+    await field.fill(pasted)
+    await expect(problem).toContainText(says)
+    await expect(field).toHaveAttribute('aria-invalid', 'true')
+    await expect(next).toBeDisabled()
+  }
+  // 从请求头里复制的 token 带着 Bearer 也认
+  await field.fill('Bearer sk-ant-oat01-from-header')
+  await expect(problem).toHaveCount(0)
+  await expect(next).toBeEnabled()
+  const file = JSON.stringify({ claudeAiOauth: {
+    accessToken: 'sk-ant-oat01-cli', refreshToken: 'sk-ant-ort01-cli', expiresAt: 1765900800123,
+    scopes: ['user:inference', 'user:profile'], subscriptionType: 'max',
+  } }, null, 2)
+  await field.fill(file)
+  await expect(problem).toHaveCount(0)
+  await expect(field).not.toHaveAttribute('aria-invalid', 'true')
+  await nextStep(drawer)
+  await drawer.locator('#d-models').fill('claude-fixture')
+  await drawer.locator('#d-models').press('Enter')
+  await drawer.getByRole('button', { name: '新建', exact: true }).click()
+  // 原样交给后端解析（输入框会去掉换行，JSON 仍然完整）
+  await expect.poll(() => saved).toMatchObject({ provider: 'anthropic_max', models: ['claude-fixture'] })
+  expect(JSON.parse(String(saved!.credential))).toEqual(JSON.parse(file))
+})
+
 test('token-only 隐藏刷新按钮，多 key 替换显式选定且保存请求风格保留其他设置', async ({ page }) => {
   await prepare(page)
   const key = { status: 1, weight: 10, max_concurrency: null, cooldown_until: null,

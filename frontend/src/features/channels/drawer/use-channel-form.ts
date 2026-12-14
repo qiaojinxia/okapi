@@ -9,6 +9,7 @@ import { defaultMembership } from '@/features/channels/PoolMembership'
 import type { PoolMember } from '@/features/pools/types'
 import { parseInt32 } from '@/lib/int32'
 import { usePermission } from '@/hooks/use-auth'
+import { oauthImportProblem } from './oauth-import'
 
 /// 渠道抽屉的表单状态与由它算出的校验结果：新建与编辑共用一份，四个分区组件各取所需。
 /// 新建态可选传入 `template`（从已有渠道作为模板预填协议/地址/模型/调度/设置/池/出口，名称与凭证保持空白）。
@@ -68,6 +69,8 @@ export function useChannelForm(channel: ChannelRow | undefined, template?: Chann
   // Login uses exchange; imported Claude tokens use the ordinary channel create endpoint.
   const oauth = Boolean(authorization)
   const importToken = Boolean(authorization?.access_token_prefix) && oauthInput === 'import'
+  // 贴错了格式（refresh token、API Key、残缺 JSON……）就地说明并拦下提交
+  const importProblem = importToken ? oauthImportProblem(credential, authorization?.access_token_prefix ?? '') : null
   // 缺省地址以后端协议注册表为准（/admin/channels/providers 的 default_base）。注册表明说没有缺省地址的协议才必填；
   // 目录还没到、或不认识这个协议时前端不判必填——新建本来就要等目录就绪，保存时后端照样校验
   const defaultBase = account.descriptor?.default_base ?? undefined
@@ -114,6 +117,7 @@ export function useChannelForm(channel: ChannelRow | undefined, template?: Chann
     egressBinding,
     oauth,
     importToken,
+    importProblem,
     defaultBase,
     endpointRequired,
     endpointValid,

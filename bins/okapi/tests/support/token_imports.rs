@@ -227,6 +227,46 @@ async fn known_expiry_is_enforced_and_manual_refresh_does_not_invalidate_usable_
     assert_eq!(code, "oauth_access_token_expired");
 }
 
+/// Claude Code's own login file (`~/.claude/.credentials.json`) pasted as is: the refresh token is
+/// kept, `expiresAt` (milliseconds) becomes seconds, and an expired access token renews itself on
+/// the first request instead of needing a replacement.
+#[tokio::test]
+async fn claude_code_login_file_imports_refreshable_and_renews_on_first_use() {
+    let env = setup().await;
+    let (address, mock) = token_mock().await;
+    let expired_ms = (chrono::Utc::now().timestamp() - 60) * 1000;
+    let file = json!({"claudeAiOauth": {
+        "accessToken": "sk-ant-oat01-cli-expired",
+        "refreshToken": "sk-ant-ort01-cli",
+        "expiresAt": expired_ms,
+        "scopes": ["user:inference", "user:profile"],
+        "subscriptionType": "max",
+    }})
+    .to_string();
+    let (channel, key) = imported(&env, address, &file).await;
+    let credential = read_cred(&env, key).await;
+    assert_eq!(credential.access_token, "sk-ant-oat01-cli-expired");
+    assert_eq!(credential.refresh_token, "sk-ant-ort01-cli");
+    assert_eq!(credential.expires_at, expired_ms / 1000);
+    assert_eq!(
+        credential.scope.as_deref(),
+        Some("user:inference user:profile")
+    );
+    let before = env.state.ledger.balance(env.user_id).await.unwrap();
+    let response = chat(&env).await;
+    assert_eq!(response.status(), 200, "{}", response.text().await.unwrap());
+    assert_eq!(env.mock_state.token_calls.load(Ordering::SeqCst), 1);
+    {
+        let requests = mock.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].0["authorization"], "Bearer access-1");
+    }
+    let renewed = read_cred(&env, key).await;
+    assert_eq!(renewed.access_token, "access-1");
+    assert_eq!(renewed.refresh_token, "refresh-1");
+    super::client_profiles::assert_settlement(&env, channel, before).await;
+}
+
 #[tokio::test]
 async fn wrong_token_and_malformed_oauth_are_rejected_before_provisioning() {
     let env = setup().await;
@@ -235,6 +275,8 @@ async fn wrong_token_and_malformed_oauth_are_rejected_before_provisioning() {
         "sk-ant-api03-not-oauth",
         "sk-ant-ort01-not-access",
         r#"{"kind":"oauth","access_token":"access","refresh_token":"refresh"}"#,
+        r#"{"claudeAiOauth":{"accessToken":"sk-ant-oat01-x","refreshToken":"sk-ant-ort01-x"}}"#,
+        r#"{"claudeAiOauth":{"refreshToken":"sk-ant-ort01-x","expiresAt":1765900800123}}"#,
     ] {
         assert_eq!(import(&env, address, input).await.status(), 400);
     }

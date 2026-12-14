@@ -4361,6 +4361,26 @@ Sub2API 走的是另一条路（组一个 Responses 请求、`tool_choice` 强�
 **验收**：`coverage_uses_eligible_requests_and_observed_rate_avoids_survivor_bias` 与 `usage_sources` / `console_analytics` /
 `console_stats` 里原先断言「部分覆盖 → null」的几处改为断言子集值（估算行不进分母、未上报行不算零命中）。
 
+### 11.91 Claude 订阅「直接导入 Token」认 Claude Code 的登录文件，贴错格式就地说明（2026-12-14）
+
+起因：线上管理员新建 Claude 订阅渠道、选「直接导入 Token」，连续三次 `POST /admin/channels` 400（`bad_request`、
+`param=credential`，后端不记 400，靠 nginx 回包 98 字节对上）。`channel_credentials::normalize` 只收
+`sk-ant-oat…` access token 与 Okapi 自己的 `{"kind":"oauth",…}`；管理员手里最常见的是 Claude Code 的登录文件
+（`~/.claude/.credentials.json`，macOS 在钥匙串「Claude Code-credentials」，同一份 JSON），或者误贴 refresh token /
+API Key，页面只回一句「请求参数有误」，看不出错在哪。
+
+**做法**：
+- 后端（`okapi-console/src/channel_credentials.rs`，建渠道 / 加 key / 轮换 / MCP 共用）：Anthropic 订阅额外认
+  `{"claudeAiOauth":{accessToken, refreshToken, expiresAt(毫秒), scopes[]}}`（整份或里面的对象）——refresh token 保留
+  （渠道能自己续期），`expiresAt` ≥ 1e11 视为毫秒换成秒，`scopes` 以空格拼进 `scope`（刷新被拒 `invalid_scope` 时据此决定能否降级）；
+  从请求头复制来的 `Bearer sk-ant-oat…` 去掉前缀。其余校验不变（带 refresh 必须有到期、token 只能是可见 ASCII），Codex 不认这种文件。
+- 前端（`drawer/oauth-import.ts`）：同一套认法在提交前判断，贴的是 refresh token / API Key / 残缺 JSON / 没有 access token 的 JSON /
+  中间带空格 / 认不出，就在输入框下说明并禁用「下一步」「新建」「轮换」；导入说明补上 `.credentials.json` 的位置。
+
+**验收**：`channel_credentials` 单测（登录文件整份 / 内层对象 / 只有 access / `Bearer` 前缀；缺到期、缺 access、残缺 JSON、Codex 不认）；
+`gateway_oauth_channels` 的 `claude_code_login_file_imports_refreshable_and_renews_on_first_use`（过期的登录文件导入后首个请求先刷新再转发、结算一次）
+与拒收用例补两条；e2e `oauth-maintenance.spec.ts`「导入 Token 贴错格式就地说明并拦下…」。
+
 ## 12. 容量阶梯与故障模式（架构 Review 结论）
 
 ### 12.1 容量三档位（前两档只改部署不改代码）
