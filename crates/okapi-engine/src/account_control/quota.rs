@@ -175,15 +175,22 @@ pub async fn observe_headers(
     else {
         return;
     };
-    let Some(snapshot) = observer.quota_from_headers(headers, chrono::Utc::now().timestamp())
+    let Some(mut snapshot) = observer.quota_from_headers(headers, chrono::Utc::now().timestamp())
     else {
         return;
     };
     let Ok(credential) = stored_credential(&candidate.provider, &candidate.credential) else {
         return;
     };
+    let current_identity = identity(&candidate.provider, &credential);
+    // 响应头只携带本次返回的主窗口，保留同身份此前观测里的附加模型桶（如 Fable 周限额）与未出现的窗口。
+    if let Some(prev) = observation(state, candidate.channel_key_id).await
+        && prev.identity == current_identity
+    {
+        merge_previous_snapshot(&mut snapshot, prev.snapshot);
+    }
     let observation = Observation {
-        identity: identity(&candidate.provider, &credential),
+        identity: current_identity,
         snapshot,
         burn_micro: super::forecast::current_burn(state, candidate.channel_key_id).await,
     };
@@ -203,6 +210,38 @@ pub async fn observe_headers(
         .await;
     if let Err(error) = result {
         tracing::debug!(key = candidate.channel_key_id, %error, "quota header observation not persisted");
+    }
+}
+
+/// 合并同身份的上一条未过期观测：
+/// - 响应头不含附加模型桶（如 Fable 周限额），保留此前轮询拿到的未过重置点的 `scoped`；
+/// - 仅在稀疏 / 拒放响应头（无窗口或 `allowed == Some(false)`）时补回本次未出现且未过重置点的旧窗口，
+///   避免 200 放行响应把上次 429 留下的 100% 窗口反复续命锁死账号。
+fn merge_previous_snapshot(
+    snapshot: &mut okapi_providers::account::quota::Snapshot,
+    prev: okapi_providers::account::quota::Snapshot,
+) {
+    let now = snapshot.observed_at;
+    if snapshot.scoped.is_empty() {
+        snapshot.scoped = prev
+            .scoped
+            .into_iter()
+            .filter(|w| w.resets_at.is_none_or(|at| at > now))
+            .collect();
+    }
+    if snapshot.windows.is_empty() || snapshot.allowed == Some(false) {
+        let allowed = snapshot.allowed == Some(true);
+        for window in prev.windows {
+            if window.resets_at.is_some_and(|at| at <= now) {
+                continue;
+            }
+            if allowed && window.used_percent >= 100 {
+                continue;
+            }
+            if !snapshot.windows.iter().any(|w| w.name == window.name) {
+                snapshot.windows.push(window);
+            }
+        }
     }
 }
 
@@ -325,6 +364,9 @@ pub async fn poll(state: &AppState, row: &okapi_store::oauth_credentials::KeyRow
         );
         return;
     };
+    if !observer.can_poll(credential.oauth().and_then(|c| c.scope.as_deref())) {
+        return;
+    }
     let Some(base) = api_base(state, row).await else {
         tracing::warn!(
             key = row.id,
@@ -647,8 +689,9 @@ async fn api_base(
 
 #[cfg(test)]
 mod tests {
-    use super::{backoff_secs, permission_denied};
+    use super::{backoff_secs, merge_previous_snapshot, permission_denied};
     use okapi_providers::UpstreamError;
+    use okapi_providers::account::quota::{ScopedWindow, Snapshot, Window};
 
     fn status(status: u16, body: &str) -> UpstreamError {
         UpstreamError::Status {
@@ -684,5 +727,121 @@ mod tests {
             "a short hint never shortens backoff"
         );
         assert_eq!(backoff_secs(1, Some(99_999)), 3600);
+    }
+
+    #[test]
+    fn sparse_header_snapshot_preserves_scoped_and_missing_windows() {
+        let prev = Snapshot {
+            observed_at: 1_000,
+            allowed: Some(true),
+            windows: vec![
+                Window {
+                    name: "five_hour".into(),
+                    used_percent: 82,
+                    resets_at: Some(2_000),
+                    window_secs: Some(18_000),
+                },
+                Window {
+                    name: "seven_day".into(),
+                    used_percent: 35,
+                    resets_at: Some(9_000),
+                    window_secs: Some(604_800),
+                },
+            ],
+            scoped: vec![ScopedWindow {
+                model: "Fable".into(),
+                used_percent: 50,
+                resets_at: Some(9_000),
+                window_secs: Some(604_800),
+            }],
+            threshold_window: Some("five_hour".into()),
+            plan: None,
+        };
+        let mut rejected = Snapshot {
+            observed_at: 1_010,
+            allowed: Some(false),
+            windows: vec![Window {
+                name: "five_hour".into(),
+                used_percent: 100,
+                resets_at: Some(2_000),
+                window_secs: Some(18_000),
+            }],
+            scoped: Vec::new(),
+            threshold_window: Some("five_hour".into()),
+            plan: None,
+        };
+        merge_previous_snapshot(&mut rejected, prev);
+        assert_eq!(rejected.allowed, Some(false));
+        assert_eq!(rejected.windows.len(), 2);
+        assert_eq!(rejected.windows[0].name, "five_hour");
+        assert_eq!(rejected.windows[0].used_percent, 100);
+        assert_eq!(rejected.windows[1].name, "seven_day");
+        assert_eq!(rejected.windows[1].used_percent, 35);
+        assert_eq!(rejected.scoped.len(), 1);
+        assert_eq!(rejected.scoped[0].model, "Fable");
+    }
+
+    #[test]
+    fn allowed_header_snapshot_never_inherits_stale_exhausted_window_from_previous_429() {
+        let prev_429 = Snapshot {
+            observed_at: 1_000,
+            allowed: Some(false),
+            windows: vec![
+                Window {
+                    name: "five_hour".into(),
+                    used_percent: 100,
+                    resets_at: Some(2_000),
+                    window_secs: Some(18_000),
+                },
+                Window {
+                    name: "seven_day".into(),
+                    used_percent: 100,
+                    resets_at: Some(9_000),
+                    window_secs: Some(604_800),
+                },
+            ],
+            scoped: vec![ScopedWindow {
+                model: "Fable".into(),
+                used_percent: 100,
+                resets_at: Some(1_050),
+                window_secs: Some(604_800),
+            }],
+            threshold_window: Some("five_hour".into()),
+            plan: None,
+        };
+
+        // 账号恢复后，200 OK 只带 five_hour（不带 seven_day），绝不能把旧 429 的 seven_day 100% 续命带过来
+        let mut recovered = Snapshot {
+            observed_at: 1_100,
+            allowed: Some(true),
+            windows: vec![Window {
+                name: "five_hour".into(),
+                used_percent: 10,
+                resets_at: Some(2_000),
+                window_secs: Some(18_000),
+            }],
+            scoped: Vec::new(),
+            threshold_window: Some("five_hour".into()),
+            plan: None,
+        };
+        merge_previous_snapshot(&mut recovered, prev_429.clone());
+        assert_eq!(recovered.windows.len(), 1);
+        assert_eq!(recovered.headroom(1_100), Some(90));
+        assert!(
+            recovered.scoped.is_empty(),
+            "已过重置时刻的 scoped 不再延续"
+        );
+
+        // 即使 200 OK 只有 allowed=true 无窗口，也绝不继承旧的 100% 窗口
+        let mut bare_allowed = Snapshot {
+            observed_at: 1_100,
+            allowed: Some(true),
+            windows: Vec::new(),
+            scoped: Vec::new(),
+            threshold_window: Some("five_hour".into()),
+            plan: None,
+        };
+        merge_previous_snapshot(&mut bare_allowed, prev_429);
+        assert!(bare_allowed.windows.is_empty());
     }
 }

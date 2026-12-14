@@ -58,17 +58,12 @@ pub(super) async fn attempt_stream(
     let connect = capture_relayed(dispatch_chat(bill, cand, base, body, true));
     let first_output_window = first_output_window(cand);
     let (resp, relayed) = match tokio::time::timeout(first_output_window, connect).await {
-        Err(_) => {
-            bill.trace.failure(&UpstreamError::Timeout);
-            return Err(AttemptError::Retriable {
-                code: codes::UPSTREAM_TIMEOUT,
-                upstream_status: None,
-                failure_kind: KeyFailure::Request,
-                model_fault: None,
-            });
+        Err(_) => return Err(stream_timeout(bill)),
+        Ok((result, mut relayed)) => {
+            record_quota_headers(bill, cand, std::mem::take(&mut relayed.quota));
+            let resp = result.map_err(|err| classify_fatal(err, failover, channel))?;
+            (resp, relayed)
         }
-        Ok((Err(err), _)) => return Err(classify_fatal(err, failover, channel)),
-        Ok((Ok(resp), relayed)) => (resp, relayed),
     };
     let ChatResponse::Stream(mut handle) = resp else {
         return Err(AttemptError::Retriable {
@@ -94,13 +89,7 @@ pub(super) async fn attempt_stream(
             // 超时前收到了几个事件：0 = 上游挂死；>0 = 已开始处理但空闲超过窗口
             bill.trace
                 .set("first_output_events", serde_json::json!(buffered.len()));
-            bill.trace.failure(&UpstreamError::Timeout);
-            return Err(AttemptError::Retriable {
-                code: codes::UPSTREAM_TIMEOUT,
-                upstream_status: None,
-                failure_kind: KeyFailure::Request,
-                model_fault: None,
-            });
+            return Err(stream_timeout(bill));
         }
         Ok(Err(err)) => return Err(classify_fatal(err, failover, channel)),
         Ok(Ok(FirstOutput::Empty { completed })) => {
@@ -159,6 +148,32 @@ pub(super) async fn attempt_stream(
     Ok(with_relayed(resp, cand, bill, relayed))
 }
 
+fn stream_timeout(bill: &RequestBilling) -> AttemptError {
+    bill.trace.failure(&UpstreamError::Timeout);
+    AttemptError::Retriable {
+        code: codes::UPSTREAM_TIMEOUT,
+        upstream_status: None,
+        failure_kind: KeyFailure::Request,
+        model_fault: None,
+    }
+}
+
+/// 额度响应头只留给自己：刷新这把 key 的额度观测，不挡响应（成功与 429 等错误响应都要记）。
+pub(super) fn record_quota_headers(
+    bill: &RequestBilling,
+    cand: &ChannelCandidate,
+    quota: Vec<(String, String)>,
+) {
+    if quota.is_empty() {
+        return;
+    }
+    let state = bill.state.clone();
+    let cand = cand.clone();
+    tokio::spawn(async move {
+        super::super::account_control::quota::observe_headers(&state, &cand, &quota).await;
+    });
+}
+
 /// 上游给的、Codex CLI 要读的头回给客户端：轮内粘性令牌带账号标签（见
 /// `extensions::turn_state_for_client`）；`openai-model` 等于渠道映射后的上游名时换回客户端
 /// 请求的名字（别名与渠道映射都不是改路由，原样回传会让 CLI 误报模型被换；模型级降级才是，
@@ -169,15 +184,7 @@ pub(super) fn with_relayed(
     bill: &RequestBilling,
     relayed: Relayed,
 ) -> Response {
-    if !relayed.quota.is_empty() {
-        // 额度头只留给自己：刷新这把 key 的额度观测，不挡响应
-        let state = bill.state.clone();
-        let cand = cand.clone();
-        tokio::spawn(async move {
-            super::super::account_control::quota::observe_headers(&state, &cand, &relayed.quota)
-                .await;
-        });
-    }
+    record_quota_headers(bill, cand, relayed.quota);
     let model = relayed.model.map(|served| {
         if served != cand.upstream_model(&bill.model).as_ref() {
             served

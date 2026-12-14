@@ -9,10 +9,16 @@ export interface AuthorizationControls {
   account_id_required: boolean
   import_profile?: NonNullable<ChannelSettings['extensions']>['client_profile'] | null
 }
+export interface SessionAuthControls {
+  session_key_prefix: string
+  supports_setup_token: boolean
+  account_id_required?: boolean
+}
 export interface AccountCapabilities {
   quota: boolean
   refresh: boolean
   authorization?: AuthorizationControls | null
+  session_auth?: SessionAuthControls | null
   subscription: { quota_scope: 'session' | 'total'; window_secs: number | null; quota_windows?: number[] } | null
 }
 export interface NativeResponsesMetadata {

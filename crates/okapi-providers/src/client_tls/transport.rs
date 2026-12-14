@@ -133,7 +133,7 @@ impl Connector {
             None => stream,
         };
         if !https {
-            return Ok(Conn::new(stream, forward));
+            return Ok(Conn::new(stream, forward, false));
         }
         let config = self
             .ssl
@@ -150,7 +150,8 @@ impl Connector {
             detail: "tls handshake timed out".into(),
         })?
         .map_err(|e| ConnectError::target(format!("tls: {e}")))?;
-        Ok(Conn::new(Box::new(tls), false))
+        let negotiated_h2 = tls.ssl().selected_alpn_protocol() == Some(b"h2");
+        Ok(Conn::new(Box::new(tls), false, negotiated_h2))
     }
 }
 
@@ -159,16 +160,23 @@ pub(crate) struct Conn {
     case: HeadCase,
     /// 经 HTTP 代理转发：hyper 据此把请求行写成绝对 URI。
     forwarded: bool,
+    /// ALPN 协商到了 HTTP/2：交给 hyper-util 走 H2，不做 HTTP/1 头名大小写改写。
+    negotiated_h2: bool,
     /// 改好拼写、底层还没收下的请求头字节；下次写、flush 或关闭前先排空。
     pending: Vec<u8>,
 }
 
 impl Conn {
-    fn new(io: BoxIo, forwarded: bool) -> Self {
+    fn new(io: BoxIo, forwarded: bool, negotiated_h2: bool) -> Self {
         Self {
             io: TokioIo::new(io),
             forwarded,
-            case: HeadCase::default(),
+            negotiated_h2,
+            case: if negotiated_h2 {
+                HeadCase::raw()
+            } else {
+                HeadCase::default()
+            },
             pending: Vec::new(),
         }
     }
@@ -191,7 +199,12 @@ impl Conn {
 
 impl Connection for Conn {
     fn connected(&self) -> Connected {
-        Connected::new().proxy(self.forwarded)
+        let connected = Connected::new().proxy(self.forwarded);
+        if self.negotiated_h2 {
+            connected.negotiated_h2()
+        } else {
+            connected
+        }
     }
 }
 
@@ -271,6 +284,13 @@ enum Field {
 }
 
 impl HeadCase {
+    fn raw() -> Self {
+        Self {
+            wire: Wire::Raw,
+            ..Self::default()
+        }
+    }
+
     /// 正在放过请求体时，这次最多原样写多少字节。
     pub(super) fn passthrough(&self, len: usize) -> Option<usize> {
         match self.wire {

@@ -101,7 +101,7 @@ fn channel_routes() -> ConsoleRouter {
             "/admin/channels/{id}/balance",
             get(channel_balance::fetch_channel_balance),
         )
-        // 订阅 OAuth 登录（§11.38）：start 拿授权链接，exchange 贴回 code 建渠道
+        // 订阅 OAuth 登录（§11.38）：start 拿授权链接，exchange 贴回 code 建渠道；cookie-auth 用 sessionKey 自动授权
         .route("/admin/channels/oauth/start", post(channel_oauth::start))
         .route(
             "/admin/channels/{id}/keys/{key}/oauth/refresh",
@@ -110,6 +110,10 @@ fn channel_routes() -> ConsoleRouter {
         .route(
             "/admin/channels/oauth/exchange",
             post(channel_oauth::exchange),
+        )
+        .route(
+            "/admin/channels/oauth/cookie-auth",
+            post(channel_oauth::cookie_auth),
         )
         .route("/admin/diagnose/route", get(manage::diagnose_route))
         .merge(egress_routes())

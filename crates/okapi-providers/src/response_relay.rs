@@ -22,9 +22,11 @@ pub struct Relayed {
     pub quota: Vec<(String, String)>,
 }
 
-/// 响应头里的额度窗口（订阅账号每个响应都带）。
+/// 响应头里的额度窗口（订阅账号每个响应都带：Codex 的 `x-codex-*` 与 Claude 的 `anthropic-ratelimit-unified-*`）。
 fn is_quota_header(name: &str) -> bool {
-    name.starts_with("x-codex-primary-") || name.starts_with("x-codex-secondary-")
+    name.starts_with("x-codex-primary-")
+        || name.starts_with("x-codex-secondary-")
+        || name.starts_with("anthropic-ratelimit-unified-")
 }
 
 tokio::task_local! {

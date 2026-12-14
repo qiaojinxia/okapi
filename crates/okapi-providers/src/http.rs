@@ -229,9 +229,11 @@ struct Clients {
     websocket_default: reqwest::Client,
     websocket_proxied: ProxyClientCache,
     /// Claude Code 外形渠道的出站连接（BoringSSL 握手，见 `client_tls`）。
-    claude_code: crate::client_tls::ClaudeCodeTls,
+    claude_code: crate::client_tls::BoringTlsPool,
     /// Claude 订阅的账号接口（换码、刷新、用量）：真机走 axios，握手是另一套。
-    claude_account: crate::client_tls::ClaudeCodeTls,
+    claude_account: crate::client_tls::BoringTlsPool,
+    /// 通用 Chrome 浏览器外形（GREASE + 扩展乱序 + Brotli 证书压缩 + H2）：网页 sessionKey 自动授权用。
+    browser: crate::client_tls::BoringTlsPool,
 }
 
 /// 代理 client + 最近一次取用时刻（相对进程内基准的秒数，读锁下也能更新）。
@@ -374,11 +376,14 @@ impl HttpPool {
                 probe_proxied: ProxyClientCache::new(),
                 websocket_default: build_client(None, ClientPolicy::WebSocket)?,
                 websocket_proxied: ProxyClientCache::new(),
-                claude_code: crate::client_tls::ClaudeCodeTls::new(
+                claude_code: crate::client_tls::BoringTlsPool::new(
                     crate::client_tls::Shape::Messages,
                 )?,
-                claude_account: crate::client_tls::ClaudeCodeTls::new(
+                claude_account: crate::client_tls::BoringTlsPool::new(
                     crate::client_tls::Shape::Account,
+                )?,
+                browser: crate::client_tls::BoringTlsPool::new(
+                    crate::client_tls::Shape::Browser,
                 )?,
             }),
         })
@@ -475,6 +480,15 @@ impl HttpPool {
         proxy_url: Option<&str>,
     ) -> Result<reqwest::Response, UpstreamError> {
         self.clients.claude_account.send(request, proxy_url).await
+    }
+
+    /// Chrome 外形的独立单次网页会话（`claude.ai` sessionKey 自动授权）：GREASE + 扩展乱序 +
+    /// Brotli 证书压缩 + H2，不跟随重定向，走渠道出口代理；会话随单次授权结束释放，绝不跨账号复用 H2 连接。
+    pub(crate) fn browser_session(
+        &self,
+        proxy_url: Option<&str>,
+    ) -> Result<crate::client_tls::BoringSession, UpstreamError> {
+        self.clients.browser.session(proxy_url)
     }
 
     pub fn post(

@@ -129,7 +129,7 @@ async fn read_head(tcp: &mut (impl AsyncRead + Unpin)) -> String {
 
 async fn captured_hello(shape: Shape, url: &str) -> Hello {
     let (proxy, hello) = sniff_proxy().await;
-    let tls = ClaudeCodeTls::new(shape).unwrap();
+    let tls = BoringTlsPool::new(shape).unwrap();
     let request = reqwest::Client::new().post(url).build().unwrap();
     let proxy_url = format!("http://{proxy}");
     let sending = tokio::spawn(async move { tls.send(request, Some(&proxy_url)).await });
@@ -161,6 +161,110 @@ async fn account_client_hello_matches_the_captured_axios_connection() {
     assert_eq!(hello.sigalgs, REAL_SIGALGS);
     assert!(hello.alpn.is_empty(), "hello.alpn should be empty");
     assert_eq!(hello.sni, "platform.claude.com");
+}
+
+fn is_grease(value: u16) -> bool {
+    (value & 0x0f0f) == 0x0a0a && (value >> 8) == (value & 0xff)
+}
+
+#[tokio::test]
+async fn browser_client_hello_enables_grease_brotli_cert_compression_and_h2_alpn() {
+    const CHROME_CIPHERS: [u16; 15] = [
+        0x1301, 0x1302, 0x1303, 0xc02b, 0xc02f, 0xc02c, 0xc030, 0xcca9, 0xcca8, 0xc013, 0xc014,
+        0x009c, 0x009d, 0x002f, 0x0035,
+    ];
+    const CHROME_SIGALGS: [u16; 8] = [
+        0x0403, 0x0804, 0x0401, 0x0503, 0x0805, 0x0501, 0x0806, 0x0601,
+    ];
+    let hello = captured_hello(Shape::Browser, "https://claude.ai/api/organizations").await;
+    assert!(
+        hello.ciphers.iter().copied().any(is_grease),
+        "Chrome ClientHello 应含 GREASE 套件: {:04x?}",
+        hello.ciphers
+    );
+    let non_grease_ciphers: Vec<u16> = hello
+        .ciphers
+        .iter()
+        .copied()
+        .filter(|&c| !is_grease(c))
+        .collect();
+    assert_eq!(non_grease_ciphers, CHROME_CIPHERS);
+    assert!(
+        hello.extensions.iter().copied().any(is_grease),
+        "Chrome ClientHello 应含 GREASE 扩展"
+    );
+    assert!(
+        hello.extensions.contains(&0x001b),
+        "应通告 RFC 8879 compress_certificate (brotli): {:04x?}",
+        hello.extensions
+    );
+    assert!(hello.extensions.contains(&0x0005), "OCSP stapling");
+    assert!(hello.extensions.contains(&0x0012), "SCT");
+    let non_grease_groups: Vec<u16> = hello
+        .groups
+        .iter()
+        .copied()
+        .filter(|&g| !is_grease(g))
+        .collect();
+    assert_eq!(non_grease_groups, REAL_GROUPS);
+    assert_eq!(hello.sigalgs, CHROME_SIGALGS);
+    assert_eq!(hello.alpn, ["h2", "http/1.1"]);
+    assert_eq!(hello.sni, "claude.ai");
+}
+
+#[tokio::test]
+async fn browser_shape_speaks_http2_over_tls_when_alpn_negotiates_h2() {
+    let mut config = rustls::ServerConfig::builder_with_provider(Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .unwrap()
+    .with_no_client_auth()
+    .with_single_cert(
+        vec![rustls::pki_types::CertificateDer::from(CERT.to_vec())],
+        rustls::pki_types::PrivatePkcs8KeyDer::from(KEY.to_vec()).into(),
+    )
+    .unwrap();
+    config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+    let acceptor = TlsAcceptor::from(Arc::new(config));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let (tcp, _) = listener.accept().await.unwrap();
+        let tls = acceptor.accept(tcp).await.unwrap();
+        assert_eq!(tls.get_ref().1.alpn_protocol(), Some(b"h2".as_slice()));
+        let io = hyper_util::rt::TokioIo::new(tls);
+        let svc = hyper::service::service_fn(|req: http::Request<hyper::body::Incoming>| async move {
+            let cookie = req
+                .headers()
+                .get("cookie")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("-")
+                .to_owned();
+            let version = format!("{:?}", req.version());
+            let body = format!("{version}|{cookie}");
+            Ok::<_, std::convert::Infallible>(http::Response::new(body))
+        });
+        let _ = hyper::server::conn::http2::Builder::new(TokioExecutor::new())
+            .serve_connection(io, svc)
+            .await;
+    });
+    let proxy = connect_proxy(None).await;
+    let tls = BoringTlsPool::with_root(Shape::Browser, CA).unwrap();
+    let request = reqwest::Client::new()
+        .get(format!("https://localhost:{}/api/organizations", addr.port()))
+        .header("cookie", "sessionKey=sk-ant-sid02-test")
+        .build()
+        .unwrap();
+    let response = timeout(WAIT, tls.send(request, Some(&format!("http://{proxy}"))))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(response.version(), reqwest::Version::HTTP_2);
+    assert_eq!(
+        response.text().await.unwrap(),
+        "HTTP/2.0|sessionKey=sk-ant-sid02-test"
+    );
 }
 
 /// 明文源站：同一连接上逐个收请求，把收到的原始请求头当响应体回过去。
@@ -198,7 +302,7 @@ async fn head_echo() -> SocketAddr {
 #[tokio::test]
 async fn header_names_go_out_spelled_and_ordered_like_the_cli() {
     let origin = head_echo().await;
-    let tls = ClaudeCodeTls::new(Shape::Messages).unwrap();
+    let tls = BoringTlsPool::new(Shape::Messages).unwrap();
     // 第二个请求复用同一连接：头部之后的请求体（里面也有冒号和换行）原样放过，下一个头照样改写
     for body in ["{\"a\":\"x-app: y\\r\\n\"}", "second:\r\n\r\nbody"] {
         // 故意打乱插入顺序；`x-extra` 是渠道额外头之类真机没有的
@@ -289,7 +393,7 @@ async fn compressed_responses_are_decoded_for_every_declared_encoding() {
                 body,
             )
             .await;
-            let tls = ClaudeCodeTls::new(shape).unwrap();
+            let tls = BoringTlsPool::new(shape).unwrap();
             let request = reqwest::Client::new()
                 .get(format!("http://{origin}/"))
                 .build()
@@ -324,7 +428,7 @@ async fn stacked_content_encodings_are_decoded_in_reverse_order() {
             body.clone(),
         )
         .await;
-        let tls = ClaudeCodeTls::new(Shape::Messages).unwrap();
+        let tls = BoringTlsPool::new(Shape::Messages).unwrap();
         let request = reqwest::Client::new()
             .get(format!("http://{origin}/"))
             .build()
@@ -357,7 +461,7 @@ async fn unknown_content_encodings_pass_through_untouched() {
         body.clone(),
     )
     .await;
-    let tls = ClaudeCodeTls::new(Shape::Messages).unwrap();
+    let tls = BoringTlsPool::new(Shape::Messages).unwrap();
     let request = reqwest::Client::new()
         .get(format!("http://{origin}/"))
         .build()
@@ -407,7 +511,7 @@ async fn compressed_event_streams_are_decoded_as_they_arrive() {
         send(&mut encoder, &mut tcp).await;
         tcp.write_all(b"0\r\n\r\n").await.unwrap();
     });
-    let tls = ClaudeCodeTls::new(Shape::Messages).unwrap();
+    let tls = BoringTlsPool::new(Shape::Messages).unwrap();
     let request = reqwest::Client::new()
         .get(format!("http://{origin}/"))
         .build()
@@ -442,7 +546,7 @@ async fn the_total_timeout_still_applies_to_compressed_bodies() {
         body,
     )
     .await;
-    let tls = ClaudeCodeTls::new(Shape::Messages).unwrap();
+    let tls = BoringTlsPool::new(Shape::Messages).unwrap();
     let mut request = reqwest::Client::new()
         .get(format!("http://{origin}/"))
         .build()
@@ -658,7 +762,7 @@ async fn requests_round_trip_directly_and_through_every_proxy_kind() {
     let origin = origin(false).await;
     let http_proxy = connect_proxy(None).await;
     let socks = socks_proxy().await;
-    let tls = ClaudeCodeTls::with_root(Shape::Messages, CA).unwrap();
+    let tls = BoringTlsPool::with_root(Shape::Messages, CA).unwrap();
     for proxy in [
         None,
         Some(format!("http://{http_proxy}")),
@@ -690,7 +794,7 @@ async fn requests_round_trip_directly_and_through_every_proxy_kind() {
 async fn proxied_connections_are_metered_per_proxy() {
     let origin = origin(false).await;
     let proxy = format!("http://{}", connect_proxy(None).await);
-    let tls = ClaudeCodeTls::with_root(Shape::Messages, CA).unwrap();
+    let tls = BoringTlsPool::with_root(Shape::Messages, CA).unwrap();
     let mut body_bytes = 0;
     for round in 0..2 {
         let body = format!("body-{round}");
@@ -722,7 +826,7 @@ fn unreachable(result: Result<reqwest::Response, UpstreamError>) -> (bool, bool)
 
 #[tokio::test]
 async fn connect_failures_say_whether_the_proxy_hop_failed() {
-    let tls = ClaudeCodeTls::with_root(Shape::Messages, CA).unwrap();
+    let tls = BoringTlsPool::with_root(Shape::Messages, CA).unwrap();
     let closed = TcpListener::bind("127.0.0.1:0")
         .await
         .unwrap()
@@ -776,7 +880,7 @@ async fn plain_http_targets_still_work() {
             .await
             .unwrap();
     });
-    let tls = ClaudeCodeTls::new(Shape::Messages).unwrap();
+    let tls = BoringTlsPool::new(Shape::Messages).unwrap();
     let request = reqwest::Client::new()
         .get(format!("http://{addr}/"))
         .build()
@@ -802,7 +906,7 @@ async fn plain_http_targets_are_forwarded_through_http_proxies() {
         );
         tcp.write_all(response.as_bytes()).await.unwrap();
     });
-    let tls = ClaudeCodeTls::new(Shape::Account).unwrap();
+    let tls = BoringTlsPool::new(Shape::Account).unwrap();
     let request = reqwest::Client::new()
         .get("http://upstream.invalid:8080/token")
         .build()
@@ -828,7 +932,7 @@ async fn plain_http_targets_are_forwarded_through_http_proxies() {
 #[tokio::test]
 async fn the_total_timeout_also_covers_the_response_body() {
     let origin = origin(true).await;
-    let tls = ClaudeCodeTls::with_root(Shape::Messages, CA).unwrap();
+    let tls = BoringTlsPool::with_root(Shape::Messages, CA).unwrap();
     let mut request = request(origin.port(), "x");
     *request.timeout_mut() = Some(Duration::from_millis(300));
     let response = timeout(WAIT, tls.send(request, None))
@@ -877,7 +981,7 @@ async fn counting_origin() -> (SocketAddr, Arc<std::sync::atomic::AtomicUsize>) 
 #[tokio::test]
 async fn accounts_never_share_a_connection() {
     let (origin, accepted) = counting_origin().await;
-    let tls = ClaudeCodeTls::new(Shape::Messages).unwrap();
+    let tls = BoringTlsPool::new(Shape::Messages).unwrap();
     for account in ["1", "1", "2", "1", "2"] {
         let request = reqwest::Client::new()
             .post(format!("http://{origin}/v1/messages"))
@@ -891,5 +995,31 @@ async fn accounts_never_share_a_connection() {
         assert_eq!(response.text().await.unwrap(), "ok");
     }
     // 同一账号复用自己的连接，两个账号各一条
+    assert_eq!(accepted.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn browser_sessions_reuse_within_one_session_and_never_share_across_sessions() {
+    let (origin, accepted) = counting_origin().await;
+    let tls = BoringTlsPool::new(Shape::Browser).unwrap();
+    let get = || {
+        reqwest::Client::new()
+            .get(format!("http://{origin}/api/organizations"))
+            .build()
+            .unwrap()
+    };
+
+    // 单次会话内的两次请求复用同一条连接（模拟同一浏览器的组织发现 → 静默授权）
+    let first = tls.session(None).unwrap();
+    for _ in 0..2 {
+        let resp = timeout(WAIT, first.send(get())).await.unwrap().unwrap();
+        assert_eq!(resp.text().await.unwrap(), "ok");
+    }
+    assert_eq!(accepted.load(Ordering::SeqCst), 1);
+
+    // 另一账号的新会话即使在第一个会话尚未 drop 时，也必须建全新连接、绝不共享
+    let second = tls.session(None).unwrap();
+    let resp = timeout(WAIT, second.send(get())).await.unwrap().unwrap();
+    assert_eq!(resp.text().await.unwrap(), "ok");
     assert_eq!(accepted.load(Ordering::SeqCst), 2);
 }

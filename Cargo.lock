@@ -2456,6 +2456,7 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "boring",
+ "brotli-decompressor",
  "bytes",
  "chrono",
  "eventsource-stream",

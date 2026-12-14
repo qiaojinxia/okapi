@@ -12,7 +12,7 @@ const providerMetadata = { data: [
   { id: 'bedrock', account: { quota: false, refresh: false, subscription: null } },
   { id: 'vertex', account: { quota: false, refresh: false, subscription: null } },
   { id: 'custom_pass', account: { quota: false, refresh: false, subscription: null } },
-  { id: 'anthropic_max', default_base: 'https://api.anthropic.com/v1', account: { authorization: { code_format: 'code_state', access_token_prefix: 'sk-ant-oat', account_id_required: false, import_profile: { name: 'claude-code', mode: 'mimic', revision: '2.1.290' } }, quota: true, refresh: true, subscription: { quota_scope: 'session', window_secs: 18000 } } },
+  { id: 'anthropic_max', default_base: 'https://api.anthropic.com/v1', account: { authorization: { code_format: 'code_state', access_token_prefix: 'sk-ant-oat', account_id_required: false, import_profile: { name: 'claude-code', mode: 'mimic', revision: '2.1.290' } }, session_auth: { session_key_prefix: 'sk-ant-sid', supports_setup_token: true }, quota: true, refresh: true, subscription: { quota_scope: 'session', window_secs: 18000 } } },
   { id: 'codex', default_base: 'https://chatgpt.com/backend-api/codex', account: { authorization: { code_format: 'callback_url', access_token_prefix: null, account_id_required: true }, quota: true, refresh: true, subscription: { quota_scope: 'total', window_secs: null } } },
 ] }
 async function prepare(page: Page) {
@@ -306,4 +306,85 @@ test('token-only 隐藏刷新按钮，多 key 替换显式选定且保存请求�
   await drawer.getByRole('tab', { name: '接入信息', exact: true }).click()
   await expect(drawer.getByRole('button', { name: '立即刷新凭证', exact: true })).toHaveCount(0)
   await expect(drawer.getByText('仅 access token：', { exact: false })).toHaveCount(2)
+})
+
+test('SessionKey 自动授权：导入框误贴 sk-ant-sid02 可一键切换，支持默认 OAuth 与 Setup Token 建渠道', async ({ page }) => {
+  await prepare(page)
+  let submitted: Record<string, unknown> | undefined
+  await page.route('**/admin/channels/oauth/cookie-auth', async (route) => {
+    submitted = route.request().postDataJSON()
+    return route.fulfill({ json: { channel_id: 55, channel_key_id: 12, provider: 'anthropic_max', mode: 'setup_token', refreshable: false, expires_at: 2_000_000_000, account_id: 'acct-1' } })
+  })
+  await page.goto('/admin/channels')
+  await page.getByRole('button', { name: '新建渠道' }).first().click()
+  const drawer = channelCreatePanel(page)
+  await drawer.getByLabel('渠道名', { exact: true }).fill('claude-sid02')
+  await drawer.locator('#d-provider').selectOption('anthropic_max')
+
+  // 1) 在「直接导入 Token」误贴 sk-ant-sid02，一键切到 SessionKey 自动授权并保留内容
+  await drawer.getByRole('tab', { name: '直接导入 Token', exact: true }).click()
+  await drawer.getByLabel('上游凭证', { exact: true }).fill('sk-ant-sid02-demo-key')
+  await drawer.getByRole('button', { name: '改用 SessionKey 自动授权', exact: true }).click()
+  await expect(drawer.getByRole('tab', { name: 'SessionKey 授权', exact: true })).toHaveAttribute('aria-selected', 'true')
+  await expect(drawer.locator('#d-session-key')).toHaveValue('sk-ant-sid02-demo-key')
+
+  // 2) 默认选中标准 OAuth，切到 Setup Token 后走 2 步完成建渠道
+  await expect(drawer.getByRole('button', { name: '标准 OAuth（推荐）', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await drawer.getByRole('button', { name: 'Setup Token（1 年长效）', exact: true }).click()
+  await expect(drawer.getByRole('navigation', { name: '新建渠道的步骤' }).getByRole('button')).toHaveCount(2)
+  await nextStep(drawer)
+  await drawer.locator('#d-models').fill('claude-sonnet-4-5')
+  await drawer.locator('#d-models').press('Enter')
+  await drawer.getByRole('button', { name: '自动授权并创建', exact: true }).click()
+  await expect.poll(() => submitted).toMatchObject({
+    provider: 'anthropic_max',
+    session_key: 'sk-ant-sid02-demo-key',
+    mode: 'setup_token',
+    name: 'claude-sid02',
+    models: ['claude-sonnet-4-5'],
+  })
+})
+
+test('编辑 Claude 渠道可用 SessionKey 重新授权，Cloudflare 拦截就地提示换代理', async ({ page }) => {
+  await prepare(page)
+  await page.route('**/admin/channels?*', (route) => route.fulfill({ json: {
+    data: [{ id: 42, name: 'claude-sub', provider: 'anthropic_max', api_base: '', status: 1,
+      priority: 0, models: ['claude-sonnet-4-5'], settings: {}, pools: ['default'], pool_members: [],
+      cost_milli: 1000, last_test: null, last_balance: null,
+      keys: [{ id: 7, status: 6, weight: 10, max_concurrency: null, cooldown_until: null,
+        failed_count: 1, credential_kind: 1, oauth_refreshable: true }],
+    }], total: 1, enabled: 1,
+  } }))
+  let attempt = 0
+  let lastPayload: Record<string, unknown> | undefined
+  await page.route('**/admin/channels/oauth/cookie-auth', async (route) => {
+    attempt += 1
+    lastPayload = route.request().postDataJSON()
+    if (attempt === 1) {
+      return route.fulfill({ status: 502, json: { error: { code: 'oauth_cloudflare_blocked', type: 'okapi_error', message: 'oauth_cloudflare_blocked' } } })
+    }
+    return route.fulfill({ json: { channel_id: 42, channel_key_id: 7, provider: 'anthropic_max', mode: 'oauth', refreshable: true, expires_at: 2_000_000_000, account_id: 'acct-1' } })
+  })
+  await page.goto('/admin/channels')
+  await page.getByRole('row').filter({ hasText: 'claude-sub' }).getByRole('button', { name: '编辑', exact: true }).click()
+  const drawer = page.getByRole('dialog')
+  // 编辑态在「直接导入 Token」误贴 sessionKey 时，一键切换也能带入输入框且不留下主表单脏状态
+  await drawer.getByRole('tab', { name: '直接导入 Token', exact: true }).click()
+  await drawer.getByLabel('轮换凭证', { exact: true }).fill('Cookie: sessionKey=sk-ant-sid02-reauth')
+  await drawer.getByRole('button', { name: '改用 SessionKey 自动授权', exact: true }).click()
+  await expect(drawer.getByRole('tab', { name: 'SessionKey 授权', exact: true })).toHaveAttribute('aria-selected', 'true')
+  await expect(drawer.getByLabel('claude.ai SessionKey', { exact: true })).toHaveValue('Cookie: sessionKey=sk-ant-sid02-reauth')
+  const submit = drawer.getByRole('button', { name: '用 SessionKey 重新授权此 key', exact: true })
+  await submit.click()
+  await expect(drawer.getByRole('alert')).toContainText('Cloudflare')
+  await submit.click()
+  await expect.poll(() => lastPayload).toEqual({
+    provider: 'anthropic_max',
+    session_key: 'Cookie: sessionKey=sk-ant-sid02-reauth',
+    mode: 'oauth',
+    channel_id: 42,
+    channel_key_id: 7,
+  })
+  await drawer.getByRole('button', { name: '取消', exact: true }).click()
+  await expect(drawer).toBeHidden()
 })

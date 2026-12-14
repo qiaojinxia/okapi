@@ -10,7 +10,7 @@ use crate::{
     oauth::{Pkce, Tokens},
 };
 use futures::future::BoxFuture;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 #[derive(Clone, Copy, Debug, Default, Serialize, PartialEq, Eq)]
@@ -19,6 +19,50 @@ pub struct Capabilities {
     pub refresh: bool,
     pub subscription: Option<SubscriptionControls>,
     pub authorization: Option<AuthorizationControls>,
+    pub session_auth: Option<SessionAuthControls>,
+}
+
+/// sessionKey 自动授权的签发模式：默认完整 OAuth（含 refresh_token 与额度轮询权限），
+/// 可选 Setup Token（等价 `claude setup-token`，1 年长效、纯推理 scope、无 refresh_token）。
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionAuthMode {
+    #[default]
+    Oauth,
+    SetupToken,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+pub struct SessionAuthControls {
+    pub session_key_prefix: &'static str,
+    pub supports_setup_token: bool,
+    pub account_id_required: bool,
+}
+
+/// sessionKey 自动授权失败的细分类（绝不携带 sessionKey 原文）。
+#[derive(Debug, thiserror::Error)]
+pub enum SessionAuthError {
+    /// 输入格式不是合法的 sessionKey。
+    #[error("oauth_session_key_format")]
+    InvalidFormat,
+    /// 上游拒绝该 sessionKey（401 / 已过期 / 已登出）。
+    #[error("oauth_session_key_invalid")]
+    InvalidSession,
+    /// 命中 Cloudflare 人机质询（403 `cf-mitigated: challenge` 等），需换出口代理或改用浏览器授权。
+    #[error("oauth_cloudflare_blocked")]
+    CloudflareBlocked,
+    /// 账号下没有可用组织，或指定的 `organization_uuid` 未命中。
+    #[error("oauth_organization_not_found")]
+    OrganizationNotFound,
+    /// 该组织策略禁止 OAuth 授权。
+    #[error("oauth_org_not_allowed")]
+    OrgNotAllowed,
+    /// 授权端点返回异常（缺 code、state 不匹配等）。
+    #[error("oauth_authorize_failed: {0}")]
+    AuthorizeFailed(String),
+    /// 网络 / 代理 / token 端点错误。
+    #[error(transparent)]
+    Upstream(#[from] UpstreamError),
 }
 
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
@@ -86,6 +130,31 @@ pub struct ExchangeContext<'a> {
     pub proxy_url: Option<&'a str>,
 }
 
+/// Deliberately has no Debug implementation: carries `session_key` secret.
+pub struct SessionAuthContext<'a> {
+    pub http: &'a HttpPool,
+    pub session_key: &'a str,
+    pub mode: SessionAuthMode,
+    /// 多组织账号可选显式指定；None = 自动选择带 `chat` 能力的组织。
+    pub organization_uuid: Option<&'a str>,
+    /// 网页基址覆写（默认官方地址；调用方必须先过 SSRF 闸）。
+    pub web_base_url: Option<&'a str>,
+    /// token 端点覆写（默认官方地址；调用方必须先过 SSRF 闸）。
+    pub token_url: Option<&'a str>,
+    pub proxy_url: Option<&'a str>,
+}
+
+/// Cookie / sessionKey automated OAuth authorization hook.
+/// Register on [`AccountExtensions::session_authorize`]; presence alone guarantees support.
+pub trait SessionAuthorizer: std::fmt::Debug + Send + Sync {
+    fn controls(&self) -> SessionAuthControls;
+
+    fn authorize_session<'a>(
+        &'a self,
+        context: SessionAuthContext<'a>,
+    ) -> BoxFuture<'a, Result<Tokens, SessionAuthError>>;
+}
+
 /// Browser OAuth login + code exchange hooks.
 /// Register on [`AccountExtensions::authorize`]; presence alone guarantees support.
 pub trait OAuthAuthorizer: std::fmt::Debug + Send + Sync {
@@ -117,6 +186,13 @@ pub trait QuotaObserver: std::fmt::Debug + Send + Sync {
 
     /// Reapply provider semantics to cached observations from an older binary.
     fn scope_quota(&self, _snapshot: &mut quota::Snapshot) {}
+
+    /// Whether the credential's granted scope can call the active quota polling endpoint.
+    /// Setup-token credentials (`user:inference` only) lack `user:profile` and rely on
+    /// response headers ([`Self::quota_from_headers`]) instead of active polling.
+    fn can_poll(&self, _scope: Option<&str>) -> bool {
+        true
+    }
 
     fn parse_quota(&self, data: &Value, now: i64) -> Option<quota::Snapshot>;
 
@@ -151,6 +227,7 @@ pub trait QuotaObserver: std::fmt::Debug + Send + Sync {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct AccountExtensions {
     pub authorize: Option<&'static dyn OAuthAuthorizer>,
+    pub session_authorize: Option<&'static dyn SessionAuthorizer>,
     pub refresh: Option<&'static dyn TokenRefresher>,
     pub quota: Option<&'static dyn QuotaObserver>,
 }
@@ -158,6 +235,7 @@ pub struct AccountExtensions {
 impl AccountExtensions {
     pub const NONE: Self = Self {
         authorize: None,
+        session_authorize: None,
         refresh: None,
         quota: None,
     };
@@ -169,6 +247,7 @@ impl AccountExtensions {
             refresh: self.refresh.is_some(),
             subscription: self.quota.and_then(QuotaObserver::subscription_controls),
             authorization: self.authorize.map(OAuthAuthorizer::controls),
+            session_auth: self.session_authorize.map(SessionAuthorizer::controls),
         }
     }
 }

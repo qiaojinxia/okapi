@@ -24,7 +24,7 @@ import { ConnectionSection, PROVIDER_LABELS } from './drawer/ConnectionSection'
 import { ModelsSection } from './drawer/ModelsSection'
 import { ScheduleSection } from './drawer/ScheduleSection'
 import { useChannelForm } from './drawer/use-channel-form'
-import { OAUTH_IMPORT_PROBLEM_KEY } from './drawer/oauth-import'
+import { OAUTH_IMPORT_PROBLEM_KEY, SESSION_KEY_PROBLEM_KEY } from './drawer/oauth-import'
 
 type CreateStep = 'conn' | 'models' | 'auth'
 type CreateMode = 'guided' | 'all'
@@ -56,11 +56,13 @@ export function ChannelCreateWorkspace({
     canManagePools,
     form,
     account,
+    sessionAuth,
     accountReady,
     costMilli,
     models,
     setModels,
     credential,
+    sessionAuthMode,
     settings,
     controlValid,
     concurrency,
@@ -70,15 +72,18 @@ export function ChannelCreateWorkspace({
     newEgress,
     egressBinding,
     oauth,
+    cookieAuth,
     importToken,
     importProblem,
+    cookieProblem,
     endpointValid,
     setUnknownModels,
   } = f
 
   const [mode, setMode] = useState<CreateMode>('guided')
   const [step, setStep] = useState<CreateStep>('conn')
-  const loginFlow = oauth && !importToken
+  const loginFlow = oauth && !importToken && !cookieAuth
+  const effectiveSessionAuthMode = sessionAuth?.supports_setup_token ? sessionAuthMode : 'oauth'
 
   const login = useOAuthLogin({
     provider: form.provider,
@@ -125,6 +130,31 @@ export function ChannelCreateWorkspace({
     onSuccess: onCreated,
   })
 
+  const cookieCreate = useMutation({
+    mutationFn: () =>
+      apiFetch('/admin/channels/oauth/cookie-auth', {
+        method: 'POST',
+        body: {
+          provider: form.provider,
+          session_key: credential.trim(),
+          mode: effectiveSessionAuthMode,
+          name: form.name.trim(),
+          api_base: form.api_base,
+          models,
+          priority: priority ?? 0,
+          settings: channelSettingsForSave(settings),
+          max_concurrency: concurrency ?? undefined,
+          pools: canManagePools ? newPools : undefined,
+          cost_milli: costMilli ?? undefined,
+          ...(egressBinding !== null && egressBinding.mode !== 'inherit' ? { egress: egressBinding } : {}),
+        },
+      }),
+    onSuccess: () => {
+      toast.success(t('admin:oauthLoginDone'))
+      onCreated()
+    },
+  })
+
   const discover = useMutation({
     mutationFn: async () => {
       const found = await apiFetch<{ models: string[] }>('/admin/channels/fetch-models', {
@@ -160,12 +190,18 @@ export function ChannelCreateWorkspace({
       ),
   })
 
+  const activeCredentialProblem = importProblem !== null
+    ? t(OAUTH_IMPORT_PROBLEM_KEY[importProblem])
+    : cookieProblem !== null
+      ? t(SESSION_KEY_PROBLEM_KEY[cookieProblem])
+      : null
+
   const canSubmit =
     accountReady &&
-    (!oauth || importToken) &&
+    (!oauth || importToken || cookieAuth) &&
     form.name.trim() !== '' &&
     credential.trim() !== '' &&
-    importProblem === null &&
+    activeCredentialProblem === null &&
     models.length > 0 &&
     egressBinding !== null
   const settingsValid =
@@ -182,9 +218,9 @@ export function ChannelCreateWorkspace({
           : !endpointValid
             ? t('admin:channelStepNeedEndpoint')
             : !loginFlow && credential.trim() === ''
-              ? t('admin:channelStepNeedCredential')
-              : importProblem !== null
-                ? t(OAUTH_IMPORT_PROBLEM_KEY[importProblem])
+              ? t(cookieAuth ? 'admin:oauthCookieNeedSessionKey' : 'admin:channelStepNeedCredential')
+              : activeCredentialProblem !== null
+                ? activeCredentialProblem
                 : egressBinding === null
                 ? t('admin:channelStepNeedEgress')
                 : null,
@@ -205,7 +241,7 @@ export function ChannelCreateWorkspace({
   const reachable = firstBlocked === -1 ? steps.length - 1 : firstBlocked
   const index = steps.indexOf(current)
   const last = index === steps.length - 1
-  const busy = create.isPending || login.exchange.isPending
+  const busy = create.isPending || login.exchange.isPending || cookieCreate.isPending
   const allMissing = steps.map((id) => missing[id]).find((msg) => msg !== null) ?? null
 
   const bodyRef = useRef<HTMLDivElement>(null)
@@ -221,11 +257,16 @@ export function ChannelCreateWorkspace({
     target?.focus({ preventScroll: true })
   }, [current, mode])
 
+  const submitChannel = () => {
+    if (loginFlow) login.exchange.mutate()
+    else if (cookieAuth) cookieCreate.mutate()
+    else create.mutate()
+  }
+
   const next = () => {
     if (mode === 'all') {
       if (allMissing !== null) return
-      if (loginFlow) login.exchange.mutate()
-      else create.mutate()
+      submitChannel()
       return
     }
     if (missing[current] !== null) return
@@ -233,8 +274,7 @@ export function ChannelCreateWorkspace({
       setStep(steps[index + 1]!)
       return
     }
-    if (loginFlow) login.exchange.mutate()
-    else create.mutate()
+    submitChannel()
   }
 
   const stepLabel: Record<CreateStep, string> = {
@@ -248,9 +288,11 @@ export function ChannelCreateWorkspace({
 
   const authSummary = loginFlow
     ? t('admin:channelPreviewAuthOauth')
-    : importToken
-      ? t('admin:channelPreviewAuthImport')
-      : t('admin:channelPreviewAuthKey')
+    : cookieAuth
+      ? t(effectiveSessionAuthMode === 'setup_token' ? 'admin:channelPreviewAuthCookieSetup' : 'admin:channelPreviewAuthCookie')
+      : importToken
+        ? t('admin:channelPreviewAuthImport')
+        : t('admin:channelPreviewAuthKey')
 
   const egressSummary =
     newEgress.mode === 'inherit'
@@ -284,8 +326,8 @@ export function ChannelCreateWorkspace({
     },
     {
       id: 'credential',
-      label: loginFlow ? t('admin:oauthLoginTitle') : t('admin:groupCredential'),
-      done: loginFlow ? login.started !== null && login.code.trim() !== '' : credential.trim() !== '' && importProblem === null,
+      label: loginFlow ? t('admin:oauthLoginTitle') : cookieAuth ? t('admin:oauthCookieTitle') : t('admin:groupCredential'),
+      done: loginFlow ? login.started !== null && login.code.trim() !== '' : credential.trim() !== '' && activeCredentialProblem === null,
       detail: authSummary,
       onClick: () => jumpToStep(loginFlow ? 'auth' : 'conn'),
       disabled: loginFlow && steps.indexOf('auth') > reachable,
@@ -462,6 +504,8 @@ export function ChannelCreateWorkspace({
                 </>
               ) : loginFlow ? (
                 t('admin:oauthCreateChannel')
+              ) : cookieAuth ? (
+                t('admin:oauthCookieCreateChannel')
               ) : (
                 t('common:create')
               )}
@@ -478,7 +522,11 @@ export function ChannelCreateWorkspace({
               disabled={allMissing !== null || busy || (!loginFlow && !canSubmit)}
               onClick={next}
             >
-              {loginFlow ? t('admin:oauthCreateChannel') : t('common:create')}
+              {loginFlow
+                ? t('admin:oauthCreateChannel')
+                : cookieAuth
+                  ? t('admin:oauthCookieCreateChannel')
+                  : t('common:create')}
             </Button>
           </>
         )

@@ -20,7 +20,7 @@
 //! `Connection` / `Accept-Encoding` 照真机补齐重排（[`arrange_messages`]），压缩的响应在这里解开（[`decode`]）。
 use crate::UpstreamError;
 use base64::Engine as _;
-use boring::ssl::{SslConnector, SslMethod, SslVersion};
+use boring::ssl::{SslConnector, SslMethod, SslSignatureAlgorithm, SslVersion};
 use hyper_util::client::legacy::Client;
 use hyper_util::rt::TokioExecutor;
 use std::collections::HashMap;
@@ -42,7 +42,37 @@ const ACCOUNT_CIPHERS: &str = "ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES128-GC
 ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES128-SHA256:\
 ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305:ECDHE-ECDSA-AES128-SHA:ECDHE-RSA-AES128-SHA:\
 ECDHE-ECDSA-AES256-SHA:ECDHE-RSA-AES256-SHA:AES128-GCM-SHA256:AES256-GCM-SHA384:AES128-SHA:AES256-SHA";
+/// Chrome 网页端 TLS 1.2 套件顺序（TLS 1.3 的三个由 BoringSSL 固定在最前，启用 GREASE 后另有占位）。
+const BROWSER_CIPHERS: &str = "ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:\
+ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:\
+ECDHE-RSA-CHACHA20-POLY1305:ECDHE-RSA-AES128-SHA:ECDHE-RSA-AES256-SHA:\
+AES128-GCM-SHA256:AES256-GCM-SHA384:AES128-SHA:AES256-SHA";
 const CURVES: &str = "X25519MLKEM768:X25519:P-256:P-384";
+/// Chrome 网页端签名算法顺序。
+const BROWSER_SIGALGS: [SslSignatureAlgorithm; 8] = [
+    SslSignatureAlgorithm::ECDSA_SECP256R1_SHA256,
+    SslSignatureAlgorithm::RSA_PSS_RSAE_SHA256,
+    SslSignatureAlgorithm::RSA_PKCS1_SHA256,
+    SslSignatureAlgorithm::ECDSA_SECP384R1_SHA384,
+    SslSignatureAlgorithm::RSA_PSS_RSAE_SHA384,
+    SslSignatureAlgorithm::RSA_PKCS1_SHA384,
+    SslSignatureAlgorithm::RSA_PSS_RSAE_SHA512,
+    SslSignatureAlgorithm::RSA_PKCS1_SHA512,
+];
+
+/// RFC 8879 Brotli 证书解压（Chrome 在 ClientHello 里通告 `compress_certificate = brotli`）。
+struct BrotliCertDecompressor;
+
+impl boring::ssl::CertificateCompressor for BrotliCertDecompressor {
+    const ALGORITHM: boring::ssl::CertificateCompressionAlgorithm =
+        boring::ssl::CertificateCompressionAlgorithm::BROTLI;
+    const CAN_COMPRESS: bool = false;
+    const CAN_DECOMPRESS: bool = true;
+
+    fn decompress<W: std::io::Write>(&self, input: &[u8], output: &mut W) -> std::io::Result<()> {
+        brotli_decompressor::BrotliDecompress(&mut std::io::Cursor::new(input), output)
+    }
+}
 /// 真机发出时不是全小写的头名（2.1.293 第一方抓包）；不在表里的照 hyper 的小写发，
 /// 与真机的 `anthropic-*`、`x-app`、`x-claude-code-prompt-id` 等一致。
 const WIRE_NAMES: [&str; 19] = [
@@ -112,16 +142,27 @@ const MESSAGES_UNKNOWN_AFTER: &str = "x-client-request-id";
 const MESSAGES_CONNECTION: &str = "keep-alive";
 const MESSAGES_ACCEPT_ENCODING: &str = "gzip, deflate, br, zstd";
 
-/// 真机的两套握手：模型请求走 Anthropic SDK，账号接口走 axios。
+/// 出站握手外形：模型请求走 Anthropic SDK，账号接口走 axios，网页自动授权走 Chrome。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Shape {
     Messages,
     Account,
+    Browser,
 }
 
-/// 连接池按（账号, 出口代理）分开：真机一个进程只有一个账号，一条 keep-alive 连接上
-/// 绝不会先后出现两个账号的 token。闲置的池与 `HttpPool` 的 reqwest 池一样按时淘汰。
-pub(crate) struct ClaudeCodeTls {
+impl Shape {
+    const fn arranges_messages(self) -> bool {
+        matches!(self, Self::Messages)
+    }
+
+    const fn uses_chrome_h2(self) -> bool {
+        matches!(self, Self::Browser)
+    }
+}
+
+/// BoringSSL 出站连接池：按（账号, 出口代理）分开，避免不同账号共用同一条 keep-alive 连接。
+/// 闲置的池与 `HttpPool` 的 reqwest 池一样按时淘汰。
+pub(crate) struct BoringTlsPool {
     shape: Shape,
     ssl: SslConnector,
     pools: RwLock<HashMap<PoolKey, (Pool, AtomicU64)>>,
@@ -133,7 +174,7 @@ struct PoolKey {
     proxy: Option<String>,
 }
 
-impl ClaudeCodeTls {
+impl BoringTlsPool {
     pub(crate) fn new(shape: Shape) -> Result<Self, UpstreamError> {
         Ok(Self {
             shape,
@@ -172,7 +213,7 @@ impl ClaudeCodeTls {
         };
         let meter = crate::egress_meter::counter(key.proxy.as_deref());
         let Ok(mut guard) = self.pools.write() else {
-            return Ok(pool(&self.ssl, hop, meter));
+            return Ok(pool(self.shape, &self.ssl, hop, meter));
         };
         // 并发首用时别人可能已经建好了，复用它，免得各建一个池
         if let Some((pool, last_used)) = guard.get(&key) {
@@ -182,9 +223,28 @@ impl ClaudeCodeTls {
         guard.retain(|_, (_, last_used)| {
             now.saturating_sub(last_used.load(Ordering::Relaxed)) < POOL_ENTRY_IDLE.as_secs()
         });
-        let built = pool(&self.ssl, hop, meter);
+        let built = pool(self.shape, &self.ssl, hop, meter);
         guard.insert(key, (built.clone(), AtomicU64::new(now)));
         Ok(built)
+    }
+
+    /// 单次独立会话（如一次 `sessionKey` 自动授权流程）：复用已建好的 `SslConnector`，
+    /// 流程内多次请求共享同一条 HTTP/2 连接，随会话 drop 即释放，绝不跨账号复用。
+    pub(crate) fn session(&self, proxy_url: Option<&str>) -> Result<BoringSession, UpstreamError> {
+        let proxy = proxy_url
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let hop = match proxy.as_deref() {
+            Some(url) => Hop::parse(url)?,
+            None => Hop::Direct,
+        };
+        let meter = crate::egress_meter::counter(proxy.as_deref());
+        Ok(BoringSession {
+            shape: self.shape,
+            pool: pool(self.shape, &self.ssl, hop, meter),
+            proxy_url: proxy,
+        })
     }
 
     /// 不分账号地发送（账号接口每次 `Connection: close`，连接不复用；测试也走这里）。
@@ -204,48 +264,74 @@ impl ClaudeCodeTls {
         request: reqwest::Request,
         proxy_url: Option<&str>,
     ) -> Result<reqwest::Response, UpstreamError> {
-        let deadline = request
-            .timeout()
-            .map(|limit| tokio::time::Instant::now() + *limit);
-        let forward_auth = match proxy_url.map(str::trim).filter(|s| !s.is_empty()) {
-            Some(url) if request.url().scheme() == "http" => match Hop::parse(url)? {
-                Hop::Http { auth, .. } => auth,
-                _ => None,
-            },
-            _ => None,
-        };
-        let mut request: http::Request<reqwest::Body> = request
-            .try_into()
-            .map_err(|e: reqwest::Error| UpstreamError::Channel(e.to_string()))?;
-        // 明文目标经 HTTP 代理是转发（见 `Connector::connect`），认证头随请求走，同 reqwest
-        if let Some(auth) = forward_auth.and_then(|a| http::HeaderValue::from_str(&a).ok()) {
-            request
-                .headers_mut()
-                .entry(http::header::PROXY_AUTHORIZATION)
-                .or_insert(auth);
-        }
-        if self.shape == Shape::Messages {
-            arrange_messages(&mut request);
-        }
-        crate::egress_meter::count_request(crate::egress_meter::counter(proxy_url).as_deref());
-        let pending = self.pool(account, proxy_url)?.request(request);
-        let response = match deadline {
-            Some(at) => tokio::time::timeout_at(at, pending)
-                .await
-                .map_err(|_| UpstreamError::Timeout)?,
-            None => pending.await,
-        }
-        .map_err(|e| classify(&e))?;
-        let (mut parts, body) = response.into_parts();
-        let body = DeadlineBody {
-            inner: body,
-            deadline: deadline.map(|at| Box::pin(tokio::time::sleep_until(at))),
-        };
-        let body = decode(&mut parts.headers, body);
-        Ok(reqwest::Response::from(http::Response::from_parts(
-            parts, body,
-        )))
+        let pool = self.pool(account, proxy_url)?;
+        send_on_pool(self.shape, &pool, request, proxy_url).await
     }
+}
+
+/// 绑定单次业务流程的独立 BoringSSL 连接池：会话结束即 drop，避免 HTTP/2 连接跨账号复用。
+pub(crate) struct BoringSession {
+    shape: Shape,
+    pool: Pool,
+    proxy_url: Option<String>,
+}
+
+impl BoringSession {
+    pub(crate) async fn send(
+        &self,
+        request: reqwest::Request,
+    ) -> Result<reqwest::Response, UpstreamError> {
+        send_on_pool(self.shape, &self.pool, request, self.proxy_url.as_deref()).await
+    }
+}
+
+async fn send_on_pool(
+    shape: Shape,
+    pool: &Pool,
+    request: reqwest::Request,
+    proxy_url: Option<&str>,
+) -> Result<reqwest::Response, UpstreamError> {
+    let deadline = request
+        .timeout()
+        .map(|limit| tokio::time::Instant::now() + *limit);
+    let forward_auth = match proxy_url.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(url) if request.url().scheme() == "http" => match Hop::parse(url)? {
+            Hop::Http { auth, .. } => auth,
+            _ => None,
+        },
+        _ => None,
+    };
+    let mut request: http::Request<reqwest::Body> = request
+        .try_into()
+        .map_err(|e: reqwest::Error| UpstreamError::Channel(e.to_string()))?;
+    // 明文目标经 HTTP 代理是转发（见 `Connector::connect`），认证头随请求走，同 reqwest
+    if let Some(auth) = forward_auth.and_then(|a| http::HeaderValue::from_str(&a).ok()) {
+        request
+            .headers_mut()
+            .entry(http::header::PROXY_AUTHORIZATION)
+            .or_insert(auth);
+    }
+    if shape.arranges_messages() {
+        arrange_messages(&mut request);
+    }
+    crate::egress_meter::count_request(crate::egress_meter::counter(proxy_url).as_deref());
+    let pending = pool.request(request);
+    let response = match deadline {
+        Some(at) => tokio::time::timeout_at(at, pending)
+            .await
+            .map_err(|_| UpstreamError::Timeout)?,
+        None => pending.await,
+    }
+    .map_err(|e| classify(&e))?;
+    let (mut parts, body) = response.into_parts();
+    let body = DeadlineBody {
+        inner: body,
+        deadline: deadline.map(|at| Box::pin(tokio::time::sleep_until(at))),
+    };
+    let body = decode(&mut parts.headers, body);
+    Ok(reqwest::Response::from(http::Response::from_parts(
+        parts, body,
+    )))
 }
 
 /// 补上真机这条连接上的 `Connection` / `Accept-Encoding` / `Host` / `Content-Length`，再按 [`MESSAGES_ORDER`]
@@ -366,7 +452,25 @@ fn ssl_connector(shape: Shape, extra_root: Option<&[u8]>) -> Result<SslConnector
             builder.enable_ocsp_stapling();
             builder.enable_signed_cert_timestamps();
         }
-        Shape::Account => builder.set_cipher_list(ACCOUNT_CIPHERS).map_err(build)?,
+        Shape::Account => {
+            builder.set_cipher_list(ACCOUNT_CIPHERS).map_err(build)?;
+        }
+        Shape::Browser => {
+            builder
+                .set_verify_algorithm_prefs(&BROWSER_SIGALGS)
+                .map_err(build)?;
+            builder.set_cipher_list(BROWSER_CIPHERS).map_err(build)?;
+            builder.set_grease_enabled(true);
+            builder.set_permute_extensions(true);
+            builder
+                .set_alpn_protos(b"\x02h2\x08http/1.1")
+                .map_err(build)?;
+            builder.enable_ocsp_stapling();
+            builder.enable_signed_cert_timestamps();
+            builder
+                .add_certificate_compression_algorithm(BrotliCertDecompressor)
+                .map_err(build)?;
+        }
     }
     // 证书校验用 Mozilla 根（与 reqwest/rustls 的 webpki-roots 同一份），不依赖宿主机证书库
     let store = builder.cert_store_mut();
@@ -383,14 +487,25 @@ fn ssl_connector(shape: Shape, extra_root: Option<&[u8]>) -> Result<SslConnector
     Ok(builder.build())
 }
 
-fn pool(ssl: &SslConnector, hop: Hop, meter: Option<Arc<crate::egress_meter::Counter>>) -> Pool {
-    Client::builder(TokioExecutor::new())
-        .pool_idle_timeout(POOL_IDLE)
-        .build(Connector {
-            ssl: ssl.clone(),
-            hop: Arc::new(hop),
-            meter,
-        })
+fn pool(
+    shape: Shape,
+    ssl: &SslConnector,
+    hop: Hop,
+    meter: Option<Arc<crate::egress_meter::Counter>>,
+) -> Pool {
+    let mut builder = Client::builder(TokioExecutor::new());
+    builder.pool_idle_timeout(POOL_IDLE);
+    if shape.uses_chrome_h2() {
+        builder
+            .http2_initial_stream_window_size(6_291_456)
+            .http2_initial_connection_window_size(15_728_640)
+            .http2_max_header_list_size(262_144);
+    }
+    builder.build(Connector {
+        ssl: ssl.clone(),
+        hop: Arc::new(hop),
+        meter,
+    })
 }
 
 /// 到目标前的那一跳。

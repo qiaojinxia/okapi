@@ -85,6 +85,7 @@ fn additional_limits(data: &Value, now: i64) -> Vec<quota::ScopedWindow> {
 pub static HOOKS: CodexAccount = CodexAccount;
 pub const EXTENSIONS: AccountExtensions = AccountExtensions {
     authorize: Some(&HOOKS),
+    session_authorize: None,
     refresh: Some(&HOOKS),
     quota: Some(&HOOKS),
 };

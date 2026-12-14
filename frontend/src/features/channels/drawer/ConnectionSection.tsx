@@ -8,8 +8,6 @@ import { FieldGroup } from '@/components/ui/drawer'
 import { Input, Label } from '@/components/ui/input'
 import { Field } from '@/components/ui/field'
 import { OptionalSection } from '@/components/ui/optional-section'
-import { OAuthLoginCard } from '@/features/channels/OAuthLoginCard'
-import { ClientProfileEditor } from '@/features/channels/ClientProfileEditor'
 import { ChannelEgress, NewChannelEgress } from '@/features/channels/ChannelEgress'
 import { ProviderMark } from '@/features/channels/ProviderChip'
 import {
@@ -21,15 +19,13 @@ import {
   PROVIDERS,
   apiBasePlaceholder,
   needsVersionSegment,
-  supportsExtension,
 } from '@/features/channels/types'
 import { Select } from '@/components/ui/select'
-import { Tabs } from '@/components/ui/tabs'
 import { cn } from '@/lib/utils'
 import type { ChannelForm } from './use-channel-form'
+import { ChannelCredentialSection } from './ChannelCredentialSection'
 import { CredentialStatus } from './key-panels'
 import { providerFormSpec } from './provider-form-spec'
-import { OAUTH_IMPORT_PROBLEM_KEY } from './oauth-import'
 
 export const PROVIDER_LABELS: Record<string, string> = {
   anthropic_max: 'admin:providerClaudeSubscription',
@@ -63,7 +59,7 @@ export function ConnectionSection({
 }) {
   const { t } = useTranslation()
   const isEdit = channel !== undefined
-  const { form, setForm, account, authorization, accountReady, models, setModels, credential, setCredential, oauthInput, setOauthInput, rotationKeyId, setRotationKeyId, settings, setSettings, controlValid, concurrencyValid, newEgress, setNewEgress, oauth, importToken, importProblem, defaultBase, endpointRequired } = f
+  const { form, setForm, account, models, setModels, setCredential, setOauthInput, setSessionAuthMode, settings, setSettings, newEgress, setNewEgress, defaultBase, endpointRequired } = f
   const providerIds = account.data?.data.length ? account.data.data.map((item) => item.id) : [...PROVIDERS]
   const selectProviderIds = providerIds.includes(form.provider)
     ? providerIds
@@ -95,6 +91,7 @@ export function ConnectionSection({
     setForm((prev) => ({ ...prev, provider: v }))
     setCredential('')
     setOauthInput('login')
+    setSessionAuthMode('oauth')
     setSettings(({ extensions: _drop, ...s }) => s)
   }
 
@@ -111,6 +108,7 @@ export function ConnectionSection({
     if (form.provider !== preset.provider) {
       setCredential('')
       setOauthInput('login')
+      setSessionAuthMode('oauth')
     }
     setForm((prev) => ({
       ...prev,
@@ -427,92 +425,7 @@ export function ConnectionSection({
         </OptionalSection>
       )}
 
-      {authorization?.access_token_prefix && (
-        <div data-slot="channel-auth-method" className="flex">
-          <Tabs ariaLabel={t('admin:oauthInputMethod')} active={oauthInput}
-            items={[{ id: 'login', label: t('admin:oauthBrowserLogin') }, { id: 'import', label: t('admin:oauthTokenImport') }]}
-            onChange={(mode) => {
-              setOauthInput(mode as 'login' | 'import')
-              setCredential('')
-              if (!isEdit && mode === 'import') setSettings((s) => ({ ...s, extensions: {
-                ...s.extensions, ...(authorization.import_profile ? { client_profile: authorization.import_profile } : {}),
-              } }))
-            }} />
-        </div>
-      )}
-      {oauth && !importToken ? (
-        // 新建时登录授权是引导的最后一步（ChannelDrawer）：这一步没有凭证可填，说清楚登录放在后面，免得以为漏了什么。
-        // 这里只管已有渠道的重新授权
-        !isEdit ? <FieldGroup title={t('admin:oauthLoginTitle')} hint={t('admin:channelAuthLastStep')}>{null}</FieldGroup>
-        : <FieldGroup title={t('admin:oauthLoginTitle')} hint={t('admin:oauthLoginHint')}>
-          {channel.keys.length > 1 && <div>
-            <Label htmlFor="d-reauthorization-key">{t('admin:oauthTokenTarget')}</Label>
-            <Select id="d-reauthorization-key" value={rotationKeyId === undefined ? '' : String(rotationKeyId)}
-              placeholder={t('admin:oauthTokenTarget')} onChange={(value) => setRotationKeyId(Number(value))}
-              options={channel.keys.map((key) => ({ value: String(key.id), label: `#${key.id}` }))} />
-          </div>}
-          <OAuthLoginCard
-            provider={form.provider}
-            name={form.name}
-            models={models}
-            valid={controlValid && concurrencyValid && rotationKeyId !== undefined}
-            channelId={channel.id}
-            channelKeyId={rotationKeyId}
-            onDone={onDone}
-          />
-        </FieldGroup>
-      ) : (
-      <FieldGroup title={importToken ? t('admin:oauthTokenImport') : t('admin:groupCredential')}
-        hint={importToken ? t('admin:oauthTokenImportHint') : t('admin:groupCredentialHint')}>
-        {importToken && isEdit && channel.keys.length > 1 && (
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="d-rotation-key">{t('admin:oauthTokenTarget')}</Label>
-            <Select id="d-rotation-key" value={rotationKeyId === undefined ? '' : String(rotationKeyId)}
-              placeholder={t('admin:oauthTokenTarget')} onChange={(value) => setRotationKeyId(Number(value))}
-              options={channel.keys.map((key) => ({ value: String(key.id), label: `#${key.id}` }))} />
-          </div>
-        )}
-        <div className="flex items-end gap-2">
-          <div className="flex flex-1 flex-col gap-1.5">
-            <Label htmlFor="d-cred">
-              {isEdit ? t('admin:rotateCredential') : t('admin:credential')}
-            </Label>
-            <Input
-              id="d-cred"
-              type={importToken ? 'password' : 'text'}
-              autoComplete="off"
-              value={credential}
-              placeholder={importToken ? 'sk-ant-oat01-…' : formSpec.credentialPlaceholder}
-              aria-invalid={importProblem !== null || undefined}
-              aria-describedby={importProblem !== null ? 'd-cred-problem' : undefined}
-              onChange={(e) => setCredential(e.target.value)}
-            />
-            {importProblem !== null && (
-              <p id="d-cred-problem" role="alert" className="text-xs text-destructive-ink">
-                {t(OAUTH_IMPORT_PROBLEM_KEY[importProblem])}
-              </p>
-            )}
-            {formSpec.credentialHintKey && (
-              <p className="text-xs text-muted-foreground">{t(formSpec.credentialHintKey)}</p>
-            )}
-          </div>
-          {isEdit && (
-            <Button
-              variant="outline"
-              disabled={!accountReady || credential.trim() === '' || importProblem !== null || rotate.isPending
-                || importToken && channel.keys.length > 1 && rotationKeyId === undefined}
-              onClick={() => rotate.mutate()}
-            >
-              {t('admin:rotate')}
-            </Button>
-          )}
-        </div>
-      </FieldGroup>
-      )}
-      {!isEdit && supportsExtension(form.provider, 'claude_code', account.descriptor)
-        && (!oauth || importToken) && (
-        <ClientProfileEditor settings={settings} onChange={setSettings} />
-      )}
+      <ChannelCredentialSection f={f} channel={channel} rotate={rotate} onDone={onDone} />
       {isEdit && <CredentialStatus channel={channel} onDone={onDone} />}
       {/* 出口与凭证同属「接入」：订阅账号的登录、刷新、额度查询、测活都从这个出口出去 */}
       {isEdit ? <ChannelEgress channel={channel} onDone={onDone} onDirtyChange={onEgressDirtyChange} />

@@ -25,6 +25,9 @@ fn authorization_dispatch_preserves_provider_state_and_pkce_rules() {
                 assert_eq!(authorization.state, pkce.verifier);
                 assert_eq!(rules.access_token_prefix, Some("sk-ant-oat"));
                 assert!(!rules.account_id_required);
+                let session = descriptor.account_capabilities().session_auth.unwrap();
+                assert_eq!(session.session_key_prefix, "sk-ant-sid");
+                assert!(session.supports_setup_token);
                 let profile = rules.import_profile.unwrap();
                 let settings = serde_json::json!({"client_profile":profile});
                 crate::profiles::validate_extensions(provider, &settings).unwrap();
@@ -34,6 +37,7 @@ fn authorization_dispatch_preserves_provider_state_and_pkce_rules() {
                 assert_ne!(authorization.state, pkce.verifier);
                 assert!(rules.access_token_prefix.is_none());
                 assert!(rules.account_id_required);
+                assert!(descriptor.account_capabilities().session_auth.is_none());
                 assert!(rules.import_profile.is_none());
             }
         }

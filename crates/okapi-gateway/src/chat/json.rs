@@ -3,7 +3,8 @@ use super::super::estimate;
 use super::super::ingress::Ingress;
 use super::{
     AttemptError, ForwardFailure, RequestBilling, cand_info, classify_fatal, dispatch_chat,
-    non_json_failure, non_json_kind, response_writer, settle_commit, with_relayed,
+    non_json_failure, non_json_kind, record_quota_headers, response_writer, settle_commit,
+    with_relayed,
 };
 use axum::body::Body;
 use axum::http::{StatusCode, header};
@@ -104,7 +105,9 @@ pub(super) async fn attempt_json(
     retry: i16,
 ) -> Result<Response, AttemptError> {
     let channel = (cand.channel_id, cand.channel_key_id);
-    let (result, relayed) = capture_relayed(dispatch_chat(bill, cand, base, body, false)).await;
+    let (result, mut relayed) =
+        capture_relayed(dispatch_chat(bill, cand, base, body, false)).await;
+    record_quota_headers(bill, cand, std::mem::take(&mut relayed.quota));
     match result {
         Ok(ChatResponse::Json {
             status,

@@ -10,6 +10,8 @@ mod channel_try;
 mod client_profiles;
 #[path = "support/codex_images.rs"]
 mod codex_images;
+#[path = "support/cookie_auth.rs"]
+mod cookie_auth;
 #[path = "support/oauth_maintenance.rs"]
 mod oauth_maintenance;
 #[path = "support/programming_clients.rs"]

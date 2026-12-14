@@ -9,7 +9,10 @@ import { defaultMembership } from '@/features/channels/PoolMembership'
 import type { PoolMember } from '@/features/pools/types'
 import { parseInt32 } from '@/lib/int32'
 import { usePermission } from '@/hooks/use-auth'
-import { oauthImportProblem } from './oauth-import'
+import { oauthImportProblem, sessionKeyProblem } from './oauth-import'
+
+export type OAuthInputMode = 'login' | 'cookie' | 'import'
+export type SessionAuthMode = 'oauth' | 'setup_token'
 
 /// 渠道抽屉的表单状态与由它算出的校验结果：新建与编辑共用一份，四个分区组件各取所需。
 /// 新建态可选传入 `template`（从已有渠道作为模板预填协议/地址/模型/调度/设置/池/出口，名称与凭证保持空白）。
@@ -27,6 +30,7 @@ export function useChannelForm(channel: ChannelRow | undefined, template?: Chann
   })
   const account = useAccountCapabilities(form.provider)
   const authorization = account.capabilities?.authorization
+  const sessionAuth = account.capabilities?.session_auth
   const accountReady = account.isSuccess
   const costMilli = ratioToCostMilli(form.cost)
   const [models, setModels] = useState<string[]>(seed?.models ?? [])
@@ -39,10 +43,11 @@ export function useChannelForm(channel: ChannelRow | undefined, template?: Chann
     setModelMappingDirty(true)
   }
   const [credential, setCredential] = useState('')
-  const [oauthInput, setOauthInput] = useState<'login' | 'import'>(
+  const [oauthInput, setOauthInput] = useState<OAuthInputMode>(
     channel?.keys.some((key) => key.oauth_refreshable === false)
       ? 'import' : 'login',
   )
+  const [sessionAuthMode, setSessionAuthMode] = useState<SessionAuthMode>('oauth')
   const [rotationKeyId, setRotationKeyId] = useState<number | undefined>(
     channel?.keys.length === 1 ? channel.keys[0]?.id : undefined,
   )
@@ -66,11 +71,15 @@ export function useChannelForm(channel: ChannelRow | undefined, template?: Chann
   const [newEgress, setNewEgress] = useState<EgressDraft>(() => draftOf(template?.egress))
   const egressBinding = toBinding(newEgress)
 
-  // Login uses exchange; imported Claude tokens use the ordinary channel create endpoint.
-  const oauth = Boolean(authorization)
+  // Login uses browser exchange; cookie auth uses sessionKey auto-auth; imported Claude tokens use the ordinary channel create endpoint.
+  const oauth = Boolean(authorization || sessionAuth)
+  const cookieAuth = Boolean(sessionAuth) && (!authorization || oauthInput === 'cookie')
   const importToken = Boolean(authorization?.access_token_prefix) && oauthInput === 'import'
   // 贴错了格式（refresh token、API Key、残缺 JSON……）就地说明并拦下提交
-  const importProblem = importToken ? oauthImportProblem(credential, authorization?.access_token_prefix ?? '') : null
+  const importProblem = importToken
+    ? oauthImportProblem(credential, authorization?.access_token_prefix ?? '', sessionAuth?.session_key_prefix)
+    : null
+  const cookieProblem = cookieAuth ? sessionKeyProblem(credential, sessionAuth?.session_key_prefix) : null
   // 缺省地址以后端协议注册表为准（/admin/channels/providers 的 default_base）。注册表明说没有缺省地址的协议才必填；
   // 目录还没到、或不认识这个协议时前端不判必填——新建本来就要等目录就绪，保存时后端照样校验
   const defaultBase = account.descriptor?.default_base ?? undefined
@@ -86,6 +95,7 @@ export function useChannelForm(channel: ChannelRow | undefined, template?: Chann
     setForm,
     account,
     authorization,
+    sessionAuth,
     accountReady,
     costMilli,
     models,
@@ -97,6 +107,8 @@ export function useChannelForm(channel: ChannelRow | undefined, template?: Chann
     setCredential,
     oauthInput,
     setOauthInput,
+    sessionAuthMode,
+    setSessionAuthMode,
     rotationKeyId,
     setRotationKeyId,
     settings,
@@ -116,8 +128,10 @@ export function useChannelForm(channel: ChannelRow | undefined, template?: Chann
     setNewEgress,
     egressBinding,
     oauth,
+    cookieAuth,
     importToken,
     importProblem,
+    cookieProblem,
     defaultBase,
     endpointRequired,
     endpointValid,

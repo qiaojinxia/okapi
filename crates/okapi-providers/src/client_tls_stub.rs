@@ -8,14 +8,21 @@ use std::future::Future;
 pub(crate) enum Shape {
     Messages,
     Account,
+    Browser,
 }
 
-pub(crate) struct ClaudeCodeTls;
+pub(crate) struct BoringTlsPool;
+pub(crate) struct BoringSession;
 
-impl ClaudeCodeTls {
+impl BoringTlsPool {
     #[allow(clippy::unnecessary_wraps)]
     pub(crate) fn new(_shape: Shape) -> Result<Self, UpstreamError> {
         Ok(Self)
+    }
+
+    #[allow(clippy::unnecessary_wraps, clippy::unused_self)]
+    pub(crate) fn session(&self, _proxy_url: Option<&str>) -> Result<BoringSession, UpstreamError> {
+        Ok(BoringSession)
     }
 
     pub(crate) fn send(
@@ -32,6 +39,18 @@ impl ClaudeCodeTls {
         _account: Option<&str>,
         _request: reqwest::Request,
         _proxy_url: Option<&str>,
+    ) -> impl Future<Output = Result<reqwest::Response, UpstreamError>> {
+        std::future::ready(Err(UpstreamError::Build(
+            "mimic-tls feature is disabled in this build".to_owned(),
+        )))
+    }
+}
+
+impl BoringSession {
+    #[allow(clippy::unused_self)]
+    pub(crate) fn send(
+        &self,
+        _request: reqwest::Request,
     ) -> impl Future<Output = Result<reqwest::Response, UpstreamError>> {
         std::future::ready(Err(UpstreamError::Build(
             "mimic-tls feature is disabled in this build".to_owned(),

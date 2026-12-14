@@ -201,6 +201,9 @@ fn console_probe_body(path: &str) -> Value {
         }
         "/admin/channels/oauth/start" => json!({"provider": "codex"}),
         "/admin/channels/oauth/exchange" => json!({"state": "audit", "code": "audit"}),
+        "/admin/channels/oauth/cookie-auth" => {
+            json!({"provider": "anthropic_max", "session_key": "sk-ant-sid02-audit"})
+        }
         "/admin/channels/{id}/credential" | "/admin/channels/{id}/keys" => {
             json!({"credential": "audit-fixture"})
         }

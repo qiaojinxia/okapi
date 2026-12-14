@@ -1,14 +1,18 @@
 import { useMutation } from '@tanstack/react-query'
-import { ExternalLink, LogIn } from 'lucide-react'
-import { useEffect, useId, useState } from 'react'
+import { ExternalLink, KeyRound, LogIn } from 'lucide-react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
 import { Input, Label } from '@/components/ui/input'
+import { Segmented } from '@/components/ui/segmented'
 import { toast } from '@/components/ui/toast'
 import { apiFetch } from '@/lib/api'
 import { describeError } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 import { useAccountCapabilities } from './account-controls/api'
+import { SESSION_KEY_PROBLEM_KEY, sessionKeyProblem } from './drawer/oauth-import'
+import type { SessionKeyProblem } from './drawer/oauth-import'
+import type { SessionAuthMode } from './drawer/use-channel-form'
 import type { PoolMember } from '@/features/pools/types'
 
 interface StartResp {
@@ -199,5 +203,191 @@ export function OAuthLoginCard(props: OAuthLoginProps) {
         </Button>
       )}
     />
+  )
+}
+
+/// 签发模式选择：默认标准 OAuth（带 refresh_token、支持后台续期与主动额度探测），可选 Setup Token（1 年长效纯推理）。
+export function SessionAuthModeField({
+  mode,
+  onChange,
+  supportsSetupToken,
+  idPrefix,
+}: {
+  mode: SessionAuthMode
+  onChange: (next: SessionAuthMode) => void
+  supportsSetupToken: boolean
+  idPrefix?: string
+}) {
+  const { t } = useTranslation()
+  if (!supportsSetupToken) return null
+  return (
+    <div className="flex flex-col gap-1.5" data-slot="oauth-cookie-mode">
+      <span className="text-xs font-medium text-foreground" id={idPrefix ? `${idPrefix}-mode-label` : undefined}>
+        {t('admin:oauthCookieModeLabel')}
+      </span>
+      <Segmented<SessionAuthMode>
+        size="sm"
+        ariaLabel={t('admin:oauthCookieModeLabel')}
+        value={mode}
+        onChange={onChange}
+        options={[
+          { value: 'oauth', label: t('admin:oauthCookieModeOauth') },
+          { value: 'setup_token', label: t('admin:oauthCookieModeSetupToken') },
+        ]}
+      />
+      <p className="text-xs leading-5 text-muted-foreground">
+        {t(mode === 'setup_token' ? 'admin:oauthCookieModeSetupTokenHint' : 'admin:oauthCookieModeOauthHint')}
+      </p>
+    </div>
+  )
+}
+
+/// 受控的 SessionKey 输入与签发模式选择：新建渠道与编辑重授权共用同一份字段渲染。
+export function SessionKeyFields({
+  inputId,
+  sessionKey,
+  onSessionKeyChange,
+  problem,
+  mode,
+  onModeChange,
+  supportsSetupToken,
+  prefix,
+}: {
+  inputId: string
+  sessionKey: string
+  onSessionKeyChange: (next: string) => void
+  problem: SessionKeyProblem | null
+  mode: SessionAuthMode
+  onModeChange: (next: SessionAuthMode) => void
+  supportsSetupToken: boolean
+  prefix?: string
+}) {
+  const { t } = useTranslation()
+  const placeholder = prefix === undefined || prefix === 'sk-ant-sid' ? 'sk-ant-sid02-…' : `${prefix}…`
+  return (
+    <>
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor={inputId}>{t('admin:oauthCookieSessionKeyLabel')}</Label>
+        <Input
+          id={inputId}
+          type="password"
+          autoComplete="off"
+          className="font-mono text-base md:text-xs"
+          value={sessionKey}
+          placeholder={placeholder}
+          aria-invalid={problem !== null || undefined}
+          aria-describedby={problem !== null ? `${inputId}-problem` : undefined}
+          onChange={(e) => onSessionKeyChange(e.target.value)}
+        />
+        {problem !== null && (
+          <p id={`${inputId}-problem`} role="alert" className="text-xs text-destructive-ink">
+            {t(SESSION_KEY_PROBLEM_KEY[problem])}
+          </p>
+        )}
+      </div>
+      <SessionAuthModeField
+        mode={mode}
+        onChange={onModeChange}
+        supportsSetupToken={supportsSetupToken}
+        idPrefix={inputId}
+      />
+      <p className="text-xs leading-5 text-muted-foreground">{t('admin:oauthCookieOnceNote')}</p>
+    </>
+  )
+}
+
+/// 编辑渠道 / 凭证健康块里用 `sessionKey` 重新授权指定 key（一次性换出 OAuth / Setup Token，sessionKey 不落库）。
+export function OAuthCookieAuthCard({
+  provider,
+  channelId,
+  channelKeyId,
+  initialSessionKey,
+  valid = true,
+  onDone,
+}: {
+  provider: string
+  channelId: number
+  channelKeyId: number | undefined
+  initialSessionKey?: string
+  valid?: boolean
+  onDone: (resp: ExchangeResp) => void
+}) {
+  const { t } = useTranslation()
+  const { capabilities } = useAccountCapabilities(provider)
+  const sessionAuth = capabilities?.session_auth
+  const supportsSetupToken = Boolean(sessionAuth?.supports_setup_token)
+  const [sessionKey, setSessionKey] = useState(initialSessionKey ?? '')
+  const [mode, setMode] = useState<SessionAuthMode>('oauth')
+  const effectiveMode: SessionAuthMode = supportsSetupToken ? mode : 'oauth'
+  const inputId = useId()
+  const problem = sessionKeyProblem(sessionKey, sessionAuth?.session_key_prefix)
+
+  const authorize = useMutation({
+    meta: { inlineError: true },
+    mutationFn: () =>
+      apiFetch<ExchangeResp>('/admin/channels/oauth/cookie-auth', {
+        method: 'POST',
+        body: {
+          provider,
+          session_key: sessionKey.trim(),
+          mode: effectiveMode,
+          channel_id: channelId,
+          channel_key_id: channelKeyId,
+        },
+      }),
+    onSuccess: (r) => {
+      toast.success(t('admin:oauthLoginDone'))
+      setSessionKey('')
+      onDone(r)
+    },
+  })
+
+  // 切换协议或目标 Key 时复位输入、模式与上把 Key 的错误提示
+  const targetKey = `${provider}:${channelKeyId ?? ''}`
+  const prevTarget = useRef(targetKey)
+  const resetAuthorize = authorize.reset
+  useEffect(() => {
+    if (prevTarget.current === targetKey) return
+    prevTarget.current = targetKey
+    setSessionKey('')
+    setMode('oauth')
+    resetAuthorize()
+  }, [targetKey, resetAuthorize])
+
+  const canSubmit = valid
+    && Boolean(sessionAuth)
+    && channelKeyId !== undefined
+    && sessionKey.trim() !== ''
+    && problem === null
+    && !authorize.isPending
+
+  return (
+    <div data-slot="oauth-cookie-auth" className="flex min-w-0 flex-col gap-3">
+      <SessionKeyFields
+        inputId={inputId}
+        sessionKey={sessionKey}
+        onSessionKeyChange={setSessionKey}
+        problem={problem}
+        mode={effectiveMode}
+        onModeChange={setMode}
+        supportsSetupToken={supportsSetupToken}
+        prefix={sessionAuth?.session_key_prefix}
+      />
+      {authorize.isError && (
+        <p role="alert" className="text-xs text-destructive-ink">
+          {describeError(authorize.error)}
+        </p>
+      )}
+      <Button
+        type="button"
+        className="self-start"
+        disabled={!canSubmit}
+        loading={authorize.isPending}
+        onClick={() => authorize.mutate()}
+      >
+        <KeyRound className="h-4 w-4" />
+        {t('admin:oauthCookieReauthorizeSave')}
+      </Button>
+    </div>
   )
 }
