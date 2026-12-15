@@ -58,16 +58,15 @@ export function ProxyDrawer({
   const concurrency = parseCap(concurrencyRaw)
   const [note, setNote] = useState(proxy?.note ?? '')
   const [enabled, setEnabled] = useState((proxy?.status ?? 1) === 1)
-  const [probe, setProbe] = useState<ProbeResult | null>(null)
+  const [probe, setProbe] = useState<{ result: ProbeResult; address: string } | null>(null)
   const maxKeys = parseCap(cap)
   // 新建时空着只禁用保存、不报错：还没填就标红没有意义
   const urlValid = url === '' || URL_PATTERN.test(url)
   const urlReady = url === '' ? isEdit : urlValid
 
   const test = useMutation({
-    mutationFn: () =>
-      apiFetch<ProbeResult>('/admin/proxies/test', { method: 'POST', body: { url } }),
-    onSuccess: setProbe,
+    mutationFn: () => apiFetch<ProbeResult>('/admin/proxies/test', { method: 'POST', body: { url } }),
+    gcTime: 0,
   })
 
   const save = useMutation({
@@ -101,15 +100,17 @@ export function ProxyDrawer({
     },
   })
 
+  const snapshot = JSON.stringify([name, scheme, address, cap, concurrencyRaw, note, enabled])
+  const [original] = useState(snapshot)
   return (
     <Drawer
-      open
+      open dirty={snapshot !== original} busy={save.isPending}
       onClose={onClose}
       title={isEdit ? t('admin:proxyEdit', { name: proxy.name }) : t('admin:proxyCreate')}
       description={t('admin:proxyDrawerDesc')}
-      footer={
+      footer={requestClose =>
         <>
-          <Button variant="ghost" onClick={onClose}>
+          <Button variant="ghost" disabled={save.isPending} onClick={requestClose}>
             {t('common:cancel')}
           </Button>
           <Button
@@ -132,7 +133,7 @@ export function ProxyDrawer({
           hint={isEdit ? t('admin:proxyUrlKeepHint', { current: proxy.url_masked }) : t('admin:proxyUrlFormatHint')}
           error={!urlValid ? t('errors:bad_request', { param: 'url' }) : undefined}
         >
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2 [&>input]:min-w-0 [&>input]:grow [&>input]:basis-56">
             <Select
               id="px-scheme"
               aria-label={t('admin:proxyScheme')}
@@ -166,13 +167,13 @@ export function ProxyDrawer({
               variant="outline"
               disabled={url === '' || !urlValid}
               loading={test.isPending}
-              onClick={() => test.mutate()}
+              onClick={() => test.mutate(undefined, { onSuccess: result => setProbe({ result, address: url }) })}
             >
               {t('admin:proxyTest')}
             </Button>
           </div>
         </Field>
-        {probe && <ProbeSummary result={probe} />}
+        {probe?.address === url && <ProbeSummary result={probe.result} />}
         {scheme.startsWith('socks') && (
           <p role="note" className="text-xs text-muted-foreground">{t('admin:proxySocksDnsHint')}</p>
         )}

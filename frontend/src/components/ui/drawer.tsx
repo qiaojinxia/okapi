@@ -23,8 +23,8 @@ interface DrawerProps {
   /// 标题前的实体标识（如渠道品牌），帮助用户在浮层里确认正在编辑的对象。
   icon?: React.ReactNode
   /// 底部固定操作区（保存/取消）。放在底部而非表单末尾，长表单滚动时按钮始终可达。
-  footer?: React.ReactNode
-  /// 宽度档：md 适合单列表单，lg 给带表格/图的抽屉（用户管理、路由诊断）。
+  footer?: React.ReactNode | ((requestClose: () => void) => React.ReactNode)
+  busy?: boolean
   size?: 'md' | 'lg' | 'xl'
   children: React.ReactNode
 }
@@ -52,6 +52,7 @@ export function Drawer({
   onClose,
   onExitComplete,
   dirty = false,
+  busy = false,
   title,
   description,
   icon,
@@ -64,6 +65,7 @@ export function Drawer({
   const panel = useRef<HTMLElement>(null)
   const { confirm, dialog } = useConfirm()
   const requestClose = useCallback(() => {
+    if (busy) return
     if (!dirty) {
       onClose()
       return
@@ -74,7 +76,7 @@ export function Drawer({
       confirmLabel: t('common:discardChanges'),
       onConfirm: onClose,
     })
-  }, [dirty, onClose, confirm, t])
+  }, [busy, dirty, onClose, confirm, t])
   useModalFocus(open, panel, firstField, requestClose)
 
   return (
@@ -91,7 +93,8 @@ export function Drawer({
               title={title}
               description={description}
               icon={icon}
-              footer={footer}
+              footer={typeof footer === 'function' ? footer(requestClose) : footer}
+              busy={busy}
               size={size}
               onRequestClose={requestClose}
             >
@@ -113,6 +116,7 @@ function DrawerLayer({
   description,
   icon,
   footer,
+  busy,
   size,
   onRequestClose,
   children,
@@ -124,6 +128,7 @@ function DrawerLayer({
   description?: string
   icon?: React.ReactNode
   footer?: React.ReactNode
+  busy: boolean
   size: 'md' | 'lg' | 'xl'
   onRequestClose: () => void
   children: React.ReactNode
@@ -140,6 +145,8 @@ function DrawerLayer({
       <m.button
         type="button"
         aria-label={t('common:close')}
+        tabIndex={-1}
+        disabled={busy}
         initial={{ opacity: 0 }}
         animate={{ opacity: 1, transition: reduced ? REDUCED_FADE : OVERLAY_ENTER }}
         exit={{ opacity: 0, transition: reduced ? REDUCED_FADE : OVERLAY_EXIT }}
@@ -164,18 +171,18 @@ function DrawerLayer({
           <div className="flex min-w-0 flex-1 items-start gap-3">
             {icon}
             <div className="flex min-w-0 flex-col gap-1 pt-0.5">
-              <h2 className="truncate text-[17px] leading-6 font-semibold tracking-[-0.015em]">{title}</h2>
+              <h2 className="line-clamp-2 text-[17px] leading-6 font-semibold tracking-[-0.015em] [overflow-wrap:anywhere]" title={title}>{title}</h2>
               {description !== undefined && (
-                <p className="text-xs leading-5 text-muted-foreground">{description}</p>
+                <p className="text-xs leading-5 text-muted-foreground [overflow-wrap:anywhere]">{description}</p>
               )}
             </div>
           </div>
-          <Button size="icon" variant="ghost" className="-mt-1 -mr-2 h-10 w-10 shrink-0 text-muted-foreground hover:text-foreground" aria-label={t('common:close')} onClick={onRequestClose}>
+          <Button disabled={busy} size="icon" variant="ghost" className="-mt-1 -mr-2 size-11 shrink-0 text-muted-foreground hover:text-foreground md:size-10" aria-label={t('common:close')} onClick={onRequestClose}>
             <X aria-hidden className="h-4 w-4" />
           </Button>
         </header>
 
-        <div data-slot="drawer-body" className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-5 [scrollbar-gutter:stable] sm:px-6">{children}</div>
+        <div data-slot="drawer-body" inert={busy} aria-busy={busy || undefined} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-5 [scrollbar-gutter:stable] sm:px-6">{children}</div>
 
         {footer !== undefined && (
           <footer className="flex shrink-0 flex-wrap items-center justify-end gap-3 border-t border-border/85 bg-card px-4 pt-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom))] shadow-[0_-4px_16px_-12px_var(--muted-fg)] sm:px-6 [&>button]:min-h-11 [&>button]:flex-1 sm:[&>button]:min-h-9 sm:[&>button]:flex-none">

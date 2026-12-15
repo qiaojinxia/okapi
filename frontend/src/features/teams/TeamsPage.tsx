@@ -1,51 +1,44 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Plus } from 'lucide-react'
-import { useState } from 'react'
+import { ArrowLeft, Plus, Users } from 'lucide-react'
+import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { TeamRow } from '@/features/teams/types'
-import { ApiError, apiFetch } from '@/lib/api'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
-import { Drawer } from '@/components/ui/drawer'
+import { ModalDialog } from '@/components/ui/dialog'
 import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { PageHeader } from '@/components/ui/page'
+import { Tabs } from '@/components/ui/tabs'
 import { toast } from '@/components/ui/toast'
+import { WorkspaceLeaveGuard } from '@/components/ui/workspace-leave-guard'
 import { TeamDetailCard } from '@/features/teams/TeamDetailCard'
 import { TeamListCard } from '@/features/teams/TeamListCard'
-import { pagedPath, usePagedQuery } from '@/hooks/use-paged-query'
-import type { Paged } from '@/hooks/use-paged-query'
+import type { TeamRow } from '@/features/teams/types'
+import { pagedPath, usePagedQuery, type Paged } from '@/hooks/use-paged-query'
+import { useWorkspaceEditor } from '@/hooks/use-workspace-editor'
+import { ApiError, apiFetch } from '@/lib/api'
 import { describeError } from '@/lib/i18n'
 import { qk } from '@/lib/query-keys'
 
-/// Team 层为 web session 鉴权（成员自助），与门户的 API key 单轨不同：
-/// 用 API Key 方式登录的浏览器没有 session cookie，会 401。此处统一降级为提示，
-/// 引导改用邮箱密码登录，而不是让页面看起来"没有团队"。
-function sessionRequired(err: unknown): boolean {
-  return err instanceof ApiError && err.status === 401
-}
+const nameInput = (root: HTMLElement) => root.querySelector<HTMLInputElement>('#tname')
 
-/// 团队页：列表为主体，新建走小抽屉，管理某个团队走大抽屉——
-/// 此前"建团表单 + 列表 + 详情卡"纵向堆在一屏，选中一个团队后详情出现在列表下方，
-/// 要往下滚才知道点击生效了。
 export function TeamsPage() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
-  const [active, setActive] = useState<number | null>(null)
+  const task = useWorkspaceEditor<TeamRow>()
+  const { editor, visible } = task
   const [creating, setCreating] = useState(false)
   const [name, setName] = useState('')
-  const { query: teams, pager } = usePagedQuery({
-    queryKey: (page) => qk.myTeamsPage(page),
-    queryFn: (page) => apiFetch<Paged<TeamRow>>(pagedPath('/api/teams', page)),
+  const [issuing, setIssuing] = useState(false)
+  const { query: teams, pager, rows } = usePagedQuery({
+    queryKey: page => qk.myTeamsPage(page),
+    queryFn: page => apiFetch<Paged<TeamRow>>(pagedPath('/api/teams', page)),
     retry: false,
   })
-
+  const submitting = useRef(false)
   const create = useMutation({
-    mutationFn: () =>
-      apiFetch<{ team_id: number }>('/api/teams', {
-        method: 'POST',
-        body: { name: name.trim() },
-      }),
+    mutationFn: (name: string) => apiFetch<{ team_id: number }>('/api/teams', { method: 'POST', body: { name } }),
+    onSettled: () => { submitting.current = false },
     onSuccess: () => {
       toast.success(t('team:created'))
       setName('')
@@ -53,81 +46,68 @@ export function TeamsPage() {
       void queryClient.invalidateQueries({ queryKey: qk.myTeams })
     },
   })
-
-  const locked = teams.isError && sessionRequired(teams.error)
-  const activeTeam = (teams.data?.data ?? []).find((tm) => tm.team_id === active)
-
+  const trimmed = name.trim()
+  const tooLong = new TextEncoder().encode(trimmed).length > 48
+  const locked = teams.error instanceof ApiError && teams.error.status === 401
+  const close = () => { if (!submitting.current) setCreating(false) }
+  const open = (id: number) => {
+    if (editor?.item.team_id === id) return task.setVisible(true)
+    const row = rows.find(item => item.team_id === id)
+    if (row) task.start(row, false)
+  }
+  const active = editor && (rows.find(row => row.team_id === editor.item.team_id) ?? editor.item)
   return (
     <div className="list-page">
-      <PageHeader
-        title={t('team:title')}
-        description={t('team:hint')}
-        action={
-          !locked && (
-            <Button onClick={() => setCreating(true)}>
-              <Plus className="h-4 w-4" />
-              {t('team:create')}
-            </Button>
-          )
-        }
-      />
-
-      {locked ? (
-        <Alert tone="warning" title={t('team:title')}>
-          {t('team:sessionRequired')}
-        </Alert>
-      ) : (
-        <TeamListCard
-          teams={teams.data?.data ?? []}
-          total={teams.data?.total}
-          pager={pager}
-          loading={teams.isPending}
-          error={teams.isError ? describeError(teams.error) : null}
-          onRetry={() => void teams.refetch()}
-          onPick={setActive}
-          onCreate={() => setCreating(true)}
-        />
-      )}
-
-      <Drawer
-        open={creating}
-        onClose={() => setCreating(false)}
-        title={t('team:create')}
-        description={t('team:createHint')}
-        footer={
-          <>
-            <Button variant="ghost" onClick={() => setCreating(false)}>
-              {t('common:cancel')}
-            </Button>
-            <Button loading={create.isPending} disabled={name.trim() === ''} onClick={() => create.mutate()}>
-              {t('team:create')}
-            </Button>
-          </>
-        }
-      >
-        <form
-          onSubmit={(e) => {
-            e.preventDefault()
-            if (name.trim() !== '') create.mutate()
-          }}
-        >
-          <Field label={t('team:name')} htmlFor="tname">
-            <Input id="tname" autoFocus value={name} onChange={(e) => setName(e.target.value)} />
-          </Field>
+      <PageHeader title={t('team:title')} description={visible ? undefined : t('team:hint')}
+        className={visible ? 'flex-row items-center justify-between gap-2' : undefined}
+        action={locked ? undefined : visible ? (
+          <Button variant="outline" disabled={issuing} onClick={() => task.setVisible(false)}><ArrowLeft aria-hidden className="size-4" />{t('team:back')}</Button>
+        ) : <Button onClick={() => setCreating(true)}><Plus aria-hidden className="size-4" />{t('team:create')}</Button>} />
+      {task.dialog}
+      <WorkspaceLeaveGuard dirty={task.dirty || (creating && !!trimmed)} />
+      {locked ? <Alert tone="warning" title={t('team:title')}>{t('team:sessionRequired')}</Alert> : <>
+        {active && <Tabs id="teams-tabs" variant="underline" ariaLabel={t('team:title')}
+          active={visible ? 'edit' : 'list'} onChange={id => { if (!issuing) task.setVisible(id === 'edit') }}
+          items={[
+            { id: 'list', icon: Users, label: t('team:list'), panelId: 'teams-list' },
+            { id: 'edit', label: active.name, dirty: task.dirty, panelId: 'teams-edit' },
+          ]} />}
+        <div id="teams-list" hidden={visible} role={active ? 'tabpanel' : undefined}
+          aria-labelledby={active ? 'teams-tabs-list' : undefined} className="list-page-section">
+          <TeamListCard teams={rows} total={teams.data?.total} pager={pager} loading={teams.isPending}
+            error={teams.isError ? describeError(teams.error) : null} onRetry={() => void teams.refetch()}
+            onPick={open} onCreate={() => setCreating(true)} />
+        </div>
+        {editor && active && <TeamDetailCard key={editor.key} team={active} active={visible}
+          onClose={task.finish} onDirtyChange={task.setDirty} onIssuing={setIssuing} />}
+      </>}
+      <ModalDialog open={creating && !locked} onClose={close} initialFocus={nameInput}
+        dataSlot="team-create-dialog" ariaLabel={t('team:create')} className="max-w-md overflow-hidden">
+        <form className="flex min-h-0 flex-col" onSubmit={event => {
+          event.preventDefault()
+          if (submitting.current || !trimmed || tooLong) return
+          submitting.current = true
+          create.mutate(trimmed)
+        }}>
+          <div className="min-h-0 space-y-4 overflow-y-auto overscroll-contain p-5">
+            <div className="flex items-start gap-3">
+              <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary-soft text-primary-ink"><Users aria-hidden className="size-5" /></span>
+              <div className="space-y-1">
+                <h2 className="text-base font-semibold">{t('team:create')}</h2>
+                <p className="text-sm leading-5 text-muted-foreground">{t('team:createHint')}</p>
+              </div>
+            </div>
+            <Field label={t('team:name')} htmlFor="tname" error={tooLong ? t('team:createTooLong') : undefined}>
+              <Input id="tname" required autoComplete="off" className="max-md:h-11" value={name} readOnly={create.isPending}
+                onChange={event => setName(event.target.value)} />
+            </Field>
+          </div>
+          <div className="flex shrink-0 flex-wrap justify-end gap-2 border-t border-border bg-muted/25 px-5 py-3 [&>button]:min-h-11 md:[&>button]:min-h-9">
+            <Button variant="ghost" disabled={create.isPending} onClick={close}>{t('common:cancel')}</Button>
+            <Button type="submit" loading={create.isPending} disabled={!trimmed || tooLong}>{t('team:create')}</Button>
+          </div>
         </form>
-      </Drawer>
-
-      {active !== null && (
-        <Drawer
-          open
-          size="lg"
-          onClose={() => setActive(null)}
-          title={activeTeam ? activeTeam.name : t('team:detail', { id: active })}
-          description={t('team:detail', { id: active })}
-        >
-          <TeamDetailCard teamId={active} />
-        </Drawer>
-      )}
+      </ModalDialog>
     </div>
   )
 }

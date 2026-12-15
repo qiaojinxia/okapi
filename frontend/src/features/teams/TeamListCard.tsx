@@ -47,8 +47,8 @@ export function TeamListCard({
   }
 
   return (
-    <div className="list-page-section">
-      <Table stickyHeader>
+    <div className="list-page-section flex-1">
+      <Table stickyHeader scrollResetKey={`${pager.offset}:${pager.limit}`}>
         <THead>
           <Tr>
             {/* w-0 + nowrap 让短列吃内容宽；团队名 w-full 吃掉剩余宽度，避免角色/人数列被撑出大空洞 */}
@@ -64,7 +64,10 @@ export function TeamListCard({
           {teams.map((tm) => (
             <Tr key={tm.team_id} className="cursor-pointer" onClick={() => onPick(tm.team_id)}>
               <Td className="text-xs text-muted-foreground tabular-nums">{tm.team_id}</Td>
-              <Td className="min-w-32 font-medium">{tm.name}</Td>
+              <Td className="min-w-32 font-medium">
+                <button type="button" className="cursor-pointer rounded-sm py-2 text-left text-primary-ink hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+                  onClick={event => { event.stopPropagation(); onPick(tm.team_id) }}>{tm.name}</button>
+              </Td>
               <Td>
                 <Badge variant={tm.role === 'owner' ? 'success' : 'muted'}>
                   {teamRoleLabel(tm.role, t)}
@@ -74,12 +77,8 @@ export function TeamListCard({
               <Td numeric>{formatMoney(tm.balance_micro, locale)}</Td>
               <Td>
                 <div className="flex items-center justify-end">
-                  <ActionGroup label={t('common:actions')}>
-                    <IconButton
-                      icon={Settings2}
-                      label={t('team:manage')}
-                      onClick={() => onPick(tm.team_id)}
-                    />
+                  <ActionGroup label={t('common:actions')} onClick={event => event.stopPropagation()}>
+                    <IconButton icon={Settings2} label={t('team:manage')} onClick={() => onPick(tm.team_id)} />
                   </ActionGroup>
                 </div>
               </Td>

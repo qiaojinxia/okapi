@@ -1,7 +1,7 @@
 import type { LucideIcon } from 'lucide-react'
 import { useReducedMotion } from 'motion/react'
 import * as m from 'motion/react-m'
-import { useEffect, useId, useRef, useState } from 'react'
+import { Fragment, useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { SPRING_INDICATOR } from '@/lib/motion'
 import { cn } from '@/lib/utils'
@@ -11,6 +11,7 @@ export interface TabItem {
   id: string
   label: string
   icon?: LucideIcon
+  groupLabel?: string
   /// 右侧计数徽章（待处理条数等）。
   count?: number
   dirty?: boolean
@@ -53,6 +54,8 @@ export function Tabs({
     ? focused
     : items.find((item) => item.id === active)?.id ?? items[0]?.id
   const underline = variant === 'underline'
+  const groupSize = items.findIndex((item, index) => index > 0 && item.groupLabel !== undefined)
+  const stride = groupSize > 0 ? groupSize : 1
   const contentKey = JSON.stringify(items.map((item) => item.id))
 
   useEffect(() => { setFocused(active) }, [active])
@@ -93,8 +96,9 @@ export function Tabs({
       {items.map((item, index) => {
         const on = active === item.id
         return (
+          <Fragment key={item.id}>
+          {item.groupLabel && <span data-slot="tab-group" aria-hidden className="px-2.5 pt-1 pb-1.5 text-xs font-medium text-muted-foreground">{item.groupLabel}</span>}
           <button
-            key={item.id}
             type="button"
             role="tab"
             id={`${tabsId}-${item.id}`}
@@ -113,8 +117,10 @@ export function Tabs({
               if (e.altKey || e.ctrlKey || e.metaKey) return
               const next = e.key === 'Home' ? 0
                 : e.key === 'End' ? items.length - 1
-                : e.key === 'ArrowRight' ? (index + 1) % items.length
-                : e.key === 'ArrowLeft' ? (index - 1 + items.length) % items.length
+                : e.key === 'ArrowRight' ? (index + stride) % items.length
+                : e.key === 'ArrowLeft' ? (index - stride + items.length) % items.length
+                : stride > 1 && e.key === 'ArrowDown' ? (index + 1) % items.length
+                : stride > 1 && e.key === 'ArrowUp' ? (index - 1 + items.length) % items.length
                 : null
               if (next === null) return
               e.preventDefault()
@@ -157,6 +163,7 @@ export function Tabs({
               {item.count !== undefined && <TabCount n={item.count} active={on} />}
             </span>
           </button>
+          </Fragment>
         )
       })}
     </m.div>

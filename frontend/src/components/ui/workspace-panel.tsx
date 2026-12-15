@@ -85,7 +85,7 @@ export function EditorSurface({ quick, dirty, busy, onDirtyChange, onExpand, onC
   useLayoutEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange])
   return <>
     {quick ? (
-      <Drawer open dirty={dirty && !busy} title={quickTitle ?? workspace.title} icon={workspace.icon} onClose={() => { if (!busy) onClose() }}
+      <Drawer open busy={busy} dirty={dirty} title={quickTitle ?? workspace.title} icon={workspace.icon} onClose={onClose}
         footer={quickFooter ?? workspace.footer}>
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <span className="text-xs text-muted-foreground">{dirty ? t('common:unsavedLeaveTitle') : quickLabel ?? t('common:edit')}</span>

@@ -51,16 +51,16 @@ export function SettingsPage() {
   }, [tab])
 
   const items = [
-    { id: 'registration', label: t('admin:regTitle'), icon: UserPlus },
-    { id: 'payment', label: t('admin:paymentTab'), icon: CreditCard },
-    { id: 'notice', label: t('admin:noticeTitle'), icon: Megaphone },
-    { id: 'notify', label: t('admin:notify'), icon: Bell },
-    { id: 'smtp', label: t('admin:smtpTitle'), icon: Mail },
+    { id: 'registration', label: t('admin:regTitle'), icon: UserPlus, groupLabel: t('admin:settingsPeople') },
     { id: 'privacy', label: t('admin:privacyTitle'), icon: ShieldCheck },
     { id: 'compliance', label: t('admin:contentFilterTab'), icon: ShieldAlert },
+    { id: 'notice', label: t('admin:noticeTitle'), icon: Megaphone, groupLabel: t('admin:settingsMessages') },
+    { id: 'notify', label: t('admin:notify'), icon: Bell },
+    { id: 'smtp', label: t('admin:smtpTitle'), icon: Mail },
+    { id: 'payment', label: t('admin:paymentTab'), icon: CreditCard, groupLabel: t('admin:settingsBusiness') },
     { id: 'timezone', label: t('analytics:tzTab'), icon: Clock },
     { id: 'display', label: t('admin:displayTab'), icon: Coins },
-    { id: 'ai', label: t('admin:mcpTitle'), icon: Bot },
+    { id: 'ai', label: t('admin:mcpTitle'), icon: Bot, groupLabel: t('admin:settingsServices') },
     { id: 'egress', label: t('admin:proxiesTitle'), icon: Globe },
     { id: 'values', label: t('admin:settingAdvanced'), icon: SlidersHorizontal },
   ]
@@ -90,7 +90,7 @@ export function SettingsPage() {
       {!canWrite && <Alert tone="info">{t('common:readOnlyHint')}</Alert>}
       <Tabs
         id="settings-tabs"
-        className="scroll-mt-20"
+        className="scroll-mt-20 [&_[role=tablist]]:grid [&_[role=tablist]]:grid-flow-col [&_[role=tablist]]:auto-cols-[minmax(max-content,1fr)] [&_[role=tablist]]:grid-rows-[auto_repeat(3,1fr)] [&_[role=tablist]]:gap-x-3 [&_[role=tablist]]:gap-y-0 [&_[role=tablist]]:rounded-xl [&_[role=tablist]]:border [&_[role=tablist]]:bg-card [&_[role=tablist]]:p-2 [&_[role=tab]]:px-2.5 [&_[role=tab]]:text-[13px] [&_[aria-selected=true]]:bg-primary-subtle"
         ariaLabel={t('admin:settingsTitle')}
         variant="underline"
         items={items.map((item) => ({ ...item, panelId: `settings-panel-${item.id}` }))}

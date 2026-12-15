@@ -1,171 +1,164 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { useState } from 'react'
+import { ArrowUpRight, ShieldCheck } from 'lucide-react'
+import { useLayoutEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { Alert } from '@/components/ui/alert'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
+import { useConfirm } from '@/components/ui/confirm'
 import { Drawer, FieldGroup } from '@/components/ui/drawer'
-import { ErrorState } from '@/components/ui/state'
+import { GuidedSummaryCard, GuidedSummaryRow } from '@/components/ui/guided-workspace'
 import { Input, Label } from '@/components/ui/input'
+import { ErrorState, LoadingState } from '@/components/ui/state'
+import { WorkspacePanel, type EditorModeProps } from '@/components/ui/workspace-panel'
+import { roleOptions, type RoleRow } from '@/features/roles/api'
 import { apiFetch } from '@/lib/api'
 import { describeError } from '@/lib/i18n'
 import { qk } from '@/lib/query-keys'
 
-/// 权限点按前缀分组展示（channel.* / pricing.* / user.* …）。
-/// 二十多个点平铺成一片勾选框时，用户无法判断"配了这些够不够"；按资源分组后
-/// 每组读写成对出现，缺哪个一眼可见。
+export function rolePermissions(value: unknown): string[] | null {
+  return Array.isArray(value) && value.every(p => typeof p === 'string') ? [...new Set<string>(value)] : null
+}
+
 export function groupPermissions(all: string[]): [string, string[]][] {
   const groups = new Map<string, string[]>()
   for (const p of all) {
-    const domain = p.split('.')[0] ?? p
+    const domain = p.split('.')[0]
     groups.set(domain, [...(groups.get(domain) ?? []), p])
   }
   return [...groups.entries()].sort(([a], [b]) => a.localeCompare(b))
 }
 
-
-/// 编辑态回填所需字段。
-export interface RoleInitial {
-  role_code: string
-  display_name: string
-  permissions: unknown
+interface RoleDrawerProps extends EditorModeProps {
+  initial?: RoleRow
+  writable: boolean
+  onBusyChange: (busy: boolean) => void
+  onCancel: () => void
+  onDone: () => void
 }
 
-/// 角色抽屉；`initial` 给出即为编辑（role_code 锁定，后端按 code upsert 并全量失效鉴权缓存）。
-export function RoleDrawer({
-  onClose,
-  onDone,
-  initial,
-}: {
-  onClose: () => void
-  onDone: () => void
-  initial?: RoleInitial
-}) {
+export function RoleDrawer({ initial, quick, active, writable, onClose, onCancel, onDirtyChange, onExpand, onDone, onBusyChange }: RoleDrawerProps) {
   const { t } = useTranslation()
-  const editing = initial !== undefined
-  const [form, setForm] = useState({
-    role_code: initial?.role_code ?? '',
-    display_name: initial?.display_name ?? '',
-  })
-  const [picked, setPicked] = useState<Set<string>>(
-    new Set(Array.isArray(initial?.permissions) ? (initial.permissions as string[]) : []),
-  )
-  // 权限点清单由后端导出，避免前端硬编码字符串与后端漂移
+  const { confirm, dialog } = useConfirm()
+  const original = initial ? rolePermissions(initial.permissions) : []
+  const [code, setCode] = useState(initial?.role_code ?? '')
+  const [name, setName] = useState(initial?.display_name ?? '')
+  const [picked, setPicked] = useState(() => new Set(original))
   const permissions = useQuery({
     queryKey: qk.adminPermissions,
     queryFn: () => apiFetch<{ data: string[] }>('/admin/permissions'),
+    enabled: !quick && writable,
   })
-
-  const create = useMutation({
-    mutationFn: () =>
-      apiFetch<{ role_id: number }>('/admin/roles', {
-        method: 'POST',
-        body: {
-          role_code: form.role_code.trim(),
-          display_name: form.display_name.trim(),
-          permissions: [...picked],
-        },
-      }),
-    onSuccess: () => {
-      onDone()
-      onClose()
-    },
+  const roles = useQuery({ ...roleOptions(), enabled: !initial && writable, staleTime: 0 })
+  const duplicate = !initial && roles.data?.data.some(r => r.role_code === code.trim())
+  const added = [...picked].filter(p => !original?.includes(p))
+  const removed = original?.filter(p => !picked.has(p)) ?? []
+  const dirty = code !== (initial?.role_code ?? '') || name !== (initial?.display_name ?? '') || added.length > 0 || removed.length > 0
+  useLayoutEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange])
+  const catalog = permissions.data?.data ?? []
+  const extra = original?.filter(p => !catalog.includes(p)) ?? []
+  const unknown = extra.filter(p => p !== '*' && !catalog.includes(p.replace(/\.(own|all)$/, '')))
+  const elevated = added.filter(p => !p.endsWith('.read') || original?.includes(`${p}.own`) || original?.includes(`${p}.all`))
+  const valid = writable && original && permissions.isSuccess && (initial || (roles.isSuccess && !roles.isFetching)) && !duplicate &&
+    !unknown.some(p => picked.has(p)) && dirty && code.trim() !== '' && picked.size > 0
+  const save = useMutation({
+    onMutate: () => onBusyChange(true),
+    onSettled: () => onBusyChange(false),
+    mutationFn: () => apiFetch('/admin/roles', { method: 'POST', body: {
+      role_code: code.trim(), display_name: name.trim(), permissions: [...picked],
+    } }),
+    onSuccess: () => { onDone(); onClose() },
   })
-
-  const toggle = (p: string) =>
-    setPicked((prev) => {
-      const next = new Set(prev)
-      if (next.has(p)) next.delete(p)
+  const submit = () => {
+    if (!valid || save.isPending) return
+    if (!elevated.length) return save.mutate()
+    confirm({ title: t('admin:workspaceRoleGrant'), confirmLabel: t('admin:workspaceRoleGrant'),
+      description: t('admin:workspaceRoleGrantHint', { code: code.trim(), permissions: elevated.join(', ') }),
+      onConfirm: () => save.mutate() })
+  }
+  const toggle = (items: string[]) => setPicked(previous => {
+    const next = new Set(previous)
+    const remove = items.every(p => next.has(p))
+    for (const p of items) {
+      if (remove) next.delete(p)
       else next.add(p)
-      return next
-    })
-
-  const grouped = groupPermissions(permissions.data?.data ?? [])
-
+    }
+    return next
+  })
+  const tags = (items: string[]) => <div className="flex min-w-0 flex-wrap gap-1.5">
+    {items.map(p => <Badge className="whitespace-normal break-all font-mono" key={p} variant="muted">{p}</Badge>)}
+  </div>
+  if (quick && initial) return (
+    <Drawer open title={`${t('admin:workspaceRoleSummary')} · ${code}`} description={name} onClose={onClose}
+      footer={<>
+        <Button variant="outline" onClick={onClose}>{t('common:close')}</Button>
+        {writable && original && <Button onClick={onExpand}>{t('admin:workspaceRoleEdit')}<ArrowUpRight aria-hidden className="size-4" /></Button>}
+      </>}>
+      {!original ? <Alert tone="warning">{t('admin:workspaceRoleInvalid')}</Alert> : <>
+        <p className="mb-4 text-sm font-medium">{t('admin:permPickedCount', { n: original.length })}</p>
+        {groupPermissions(original).map(([domain, items]) => <FieldGroup key={domain} title={domain}>{tags(items)}</FieldGroup>)}
+      </>}
+    </Drawer>
+  )
   return (
-    <Drawer
-      open
-      onClose={onClose}
-      title={editing ? t('admin:roleEdit', { code: initial.role_code }) : t('admin:roleCreate')}
-      description={t('admin:roleDrawerDesc')}
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose}>
-            {t('common:cancel')}
-          </Button>
-          <Button
-            disabled={create.isPending || form.role_code.trim() === '' || picked.size === 0}
-            onClick={() => create.mutate()}
-          >
-            {t('common:create')}
-          </Button>
-        </>
-      }
-    >
-      <FieldGroup title={t('common:basicInfo')}>
-        <div className="grid grid-cols-2 gap-3">
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="rcode">{t('admin:roleCode')}</Label>
-            <Input
-              id="rcode"
-              className="font-mono text-base md:text-sm"
-              value={form.role_code}
-              placeholder="ops_readonly"
-              disabled={editing}
-              onChange={(e) => setForm((f) => ({ ...f, role_code: e.target.value }))}
-            />
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="rname">{t('admin:roleName')}</Label>
-            <Input
-              id="rname"
-              value={form.display_name}
-              onChange={(e) => setForm((f) => ({ ...f, display_name: e.target.value }))}
-            />
-          </div>
-        </div>
-      </FieldGroup>
-
-      <FieldGroup
-        title={t('admin:rolePermissions')}
-        hint={t('admin:permPickedCount', { n: picked.size })}
-      >
-        {permissions.isError && <ErrorState message={describeError(permissions.error)} onRetry={() => void permissions.refetch()} />}
-        {grouped.map(([domain, perms]) => (
-          <div key={domain} className="flex flex-col gap-1.5">
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-medium">{domain}</span>
-              <button
-                type="button"
-                className="text-xs text-muted-foreground underline"
-                onClick={() =>
-                  setPicked((prev) => {
-                    const next = new Set(prev)
-                    const allOn = perms.every((p) => next.has(p))
-                    for (const p of perms) {
-                      if (allOn) next.delete(p)
-                      else next.add(p)
-                    }
-                    return next
-                  })
-                }
-              >
-                {t('admin:permToggleGroup')}
-              </button>
-            </div>
-            <div className="grid grid-cols-2 gap-1">
-              {perms.map((p) => (
-                <Checkbox
-                  key={p}
-                  label={p}
-                  checked={picked.has(p)}
-                  onChange={() => toggle(p)}
-                  className="font-mono text-xs"
-                />
-              ))}
-            </div>
+    <WorkspacePanel id="roles-edit" labelledBy={initial ? 'roles-tabs-edit' : 'roles-tabs-create'} dataSlot="role-workspace"
+      active={active} onEscape={save.isPending ? undefined : onCancel}
+      icon={<ShieldCheck aria-hidden className="mt-1 size-5 text-primary-ink" />}
+      title={initial ? t('admin:roleEdit', { code }) : t('admin:roleCreate')} description={t('admin:roleDrawerDesc')}
+      hint={!writable ? t('common:readOnlyHint') : dirty ? t('admin:regUnsaved') : undefined}
+      aside={<GuidedSummaryCard title={t('admin:workspaceRoleSummary')} className="[overflow-wrap:anywhere]">
+        <GuidedSummaryRow label={t('admin:roleCode')} value={code.trim() || '—'} mono />
+        <GuidedSummaryRow label={t('admin:roleName')} value={name.trim() || '—'} />
+        {[{ label: t('admin:workspaceRoleAdded'), items: added }, { label: t('admin:workspaceRoleRemoved'), items: removed }].map(({ label, items }) => (
+          <div key={label} className="space-y-2 border-t border-border pt-3">
+            <p className="text-xs font-medium">{label} · {items.length}</p>
+            {tags(items)}
           </div>
         ))}
-      </FieldGroup>
-    </Drawer>
+        {elevated.length > 0 && <p className="text-xs leading-5 text-warning-ink">{t('admin:workspaceRoleRisk')}</p>}
+      </GuidedSummaryCard>}
+      footer={<>
+        <Button variant="ghost" disabled={save.isPending} onClick={onCancel}>{t('common:cancel')}</Button>
+        <Button disabled={!valid} loading={save.isPending} onClick={submit}>{t(initial ? 'admin:workspaceRoleSave' : 'common:create')}</Button>
+      </>}>
+      {dialog}
+      <div className="form-sections @container/permissions" inert={save.isPending || !writable}>
+        <FieldGroup title={t('common:basicInfo')}>
+          <div className="grid gap-3 @min-[26rem]/permissions:grid-cols-2">
+            <div className="flex min-w-0 flex-col gap-1.5">
+              <Label htmlFor="rcode">{t('admin:roleCode')}</Label>
+              <Input id="rcode" className="font-mono" value={code} disabled={!!initial} placeholder="ops_readonly"
+                aria-invalid={duplicate} onChange={e => setCode(e.target.value)} />
+              {duplicate && <p role="alert" className="text-xs text-destructive-ink">{t('admin:workspaceRoleDuplicate')}</p>}
+            </div>
+            <div className="flex min-w-0 flex-col gap-1.5">
+              <Label htmlFor="rname">{t('admin:roleName')}</Label>
+              <Input id="rname" value={name} onChange={e => setName(e.target.value)} />
+            </div>
+          </div>
+          {!initial && roles.isError && <ErrorState message={describeError(roles.error)} onRetry={() => void roles.refetch()} />}
+        </FieldGroup>
+        <FieldGroup title={t('admin:rolePermissions')} hint={t('admin:permPickedCount', { n: picked.size })}>
+          {permissions.isError ? <ErrorState message={describeError(permissions.error)} onRetry={() => void permissions.refetch()} />
+            : permissions.isPending ? <LoadingState /> : <>
+              {extra.length > 0 && <div className="space-y-2 rounded-lg bg-warning-subtle p-3 text-xs text-warning-ink">
+                <p>{t(unknown.length ? 'admin:workspaceRoleUnknown' : 'admin:workspaceRoleScoped')}</p>
+                {extra.map(p => <Checkbox key={p} label={p} checked={picked.has(p)} onChange={() => toggle([p])} className="me-4 min-h-9 break-all font-mono" />)}
+              </div>}
+              {groupPermissions(catalog).map(([domain, items]) => <div key={domain} className="border-t border-border pt-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-medium">{domain}</span>
+                  <Button variant="ghost" size="sm" className="text-xs text-primary-ink max-md:h-11" onClick={() => toggle(items)}>{t('admin:permToggleGroup')}</Button>
+                </div>
+                <div className="grid gap-x-3 @min-[28rem]/permissions:grid-cols-2 @min-[43rem]/permissions:grid-cols-3">
+                  {items.map(p => <Checkbox key={p} label={p} checked={picked.has(p)} onChange={() => toggle([p])}
+                    className="min-h-11 min-w-0 break-all font-mono md:min-h-9" />)}
+                </div>
+              </div>)}
+            </>}
+        </FieldGroup>
+      </div>
+    </WorkspacePanel>
   )
 }

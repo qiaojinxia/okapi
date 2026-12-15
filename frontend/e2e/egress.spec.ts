@@ -209,6 +209,135 @@ test('渠道：出口是代理组时，列表只列组名，类型与分配方�
   await expect(row).not.toContainText('代理组')
 })
 
+test('代理工作区：组成员快改无损展开，组与导入草稿互不覆盖，回执前不泄露凭据', async ({ page }) => {
+  await prepare(page, '/admin/proxies?tab=groups')
+  const posts: Json[] = []
+  await page.route('**/admin/proxy-groups', route => {
+    if (route.request().method() === 'GET') return route.fallback()
+    posts.push(route.request().postDataJSON())
+    return route.fulfill({ json: { assignment: { assigned: 1, released: 0, unassigned: 0 } } })
+  })
+  await page.getByRole('button', { name: '调整 香港固定 的成员' }).click()
+  const quick = await openedDialog(page)
+  await expect(quick.locator('#pg-code')).toHaveCount(0)
+  await quick.locator('#pg-pri-1').fill('8')
+  await quick.getByRole('button', { name: '转到完整配置' }).click()
+  const full = page.locator('[data-slot="proxy-group-workspace"]')
+  await expect(full.locator('#pg-code')).toHaveAttribute('readonly', '')
+  await expect(full.locator('#pg-pri-1')).toHaveValue('8')
+  await full.locator('#pg-mode').selectOption('rotate')
+  await full.locator('#pg-w-1').fill('0')
+  await expect(full.getByRole('button', { name: '保存', exact: true })).toBeDisabled()
+  await full.locator('#pg-w-1').fill('12')
+  await page.locator('#proxy-tabs-import').click()
+  const panel = page.locator('[data-slot="proxy-import-workspace"]')
+  const raw = 'http://example:secret-test-only@proxy.example.test:3128'
+  await panel.locator('#px-import').fill(raw)
+  await panel.locator('#px-import-group').selectOption('hk')
+  await expect(panel.getByRole('button', { name: '导入 1 行' })).toBeDisabled()
+  await expect(panel.locator('aside')).not.toContainText('secret-test-only')
+  await expect(page).not.toHaveURL(/secret-test-only/)
+  await page.locator('#proxy-tabs-edit').click()
+  await expect(full.locator('#pg-w-1')).toHaveValue('12')
+  await page.getByRole('button', { name: '返回列表' }).click()
+  await page.getByRole('button', { name: '新建代理组', exact: true }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: '取消' }).click()
+  await page.locator('#proxy-tabs-edit').click()
+  expect(posts).toEqual([])
+  await full.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(full).toHaveCount(0)
+  expect(posts).toEqual([{ code: 'hk', name: '香港固定', mode: 'rotate', members: [
+    { proxy_id: 1, priority: 8, weight: 12 }, { proxy_id: 2, priority: 0, weight: 1 },
+  ] }])
+  await page.locator('#proxy-tabs-import').click()
+  await expect(panel.locator('#px-import')).toHaveValue(raw)
+  await expect(panel.getByRole('button', { name: '导入 1 行' })).toBeEnabled()
+  await page.getByRole('link', { name: '模型定价', exact: true }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: '取消' }).click()
+  await expect(panel.locator('#px-import')).toHaveValue(raw)
+})
+
+test('代理工作区：同码不能覆盖，窄屏可编辑成员，只读账号只能查看', async ({ page }) => {
+  await prepare(page, '/admin/proxies?tab=groups')
+  await page.setViewportSize({ width: 320, height: 800 })
+  await page.getByRole('button', { name: '新建代理组', exact: true }).click()
+  const work = page.locator('[data-slot="proxy-group-workspace"]')
+  await work.locator('#pg-code').fill('hk')
+  await expect(work.getByText(/该组代码已存在/)).toBeVisible()
+  await expect(work.getByRole('button', { name: '保存' })).toBeDisabled()
+  await work.locator('#pg-code').fill('europe')
+  await work.locator('#pg-add').selectOption('1')
+  await work.getByRole('button', { name: '添加代理' }).click()
+  await expect(work.locator('#pg-pri-1')).toHaveValue('0')
+  await expect(work.getByRole('button', { name: '保存' })).toBeEnabled()
+  expect(await work.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+  await work.getByRole('button', { name: '取消' }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: '放弃修改' }).click()
+  await page.route('**/api/me', route => route.fulfill({ json: { user_id: 1, key_id: 1, role: 10, permissions: ['channel.read'], group: 'default', balance_micro: 0 } }))
+  await page.reload()
+  await expect(page.getByText('香港固定', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: /新建代理组|编辑|删除|调整 .* 的成员/ })).toHaveCount(0)
+  await expect(page.locator('#proxy-tabs-import')).toHaveCount(0)
+  await page.locator('#proxy-tabs-proxies').click()
+  await expect(page.getByText('hk-1', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: /批量导入|新建代理|编辑|删除/ })).toHaveCount(0)
+})
+
+test('代理工作区：导入、流量与代理组切换恢复各自的页码', async ({ page }) => {
+  await prepare(page, '/admin/proxies')
+  await page.route('**/admin/proxies?*', route => route.request().isNavigationRequest() ? route.fallback() : route.fulfill({ json: { data: proxies, total: 40 } }))
+  await page.route('**/admin/proxy-groups?*', route => route.fulfill({ json: { data: groups, total: 40 } }))
+  await page.goto('/admin/proxies?page=3&limit=10')
+  await expect(page.getByText('hk-1', { exact: true })).toBeVisible()
+  await page.locator('#proxy-tabs-import').click()
+  await page.locator('#px-import-prefix').fill('my-prefix')
+  await page.getByRole('button', { name: '返回列表' }).click()
+  await expect(page).toHaveURL(/page=3/)
+  await page.locator('#proxy-tabs-groups').click()
+  await expect(page).not.toHaveURL(/page=3/)
+  await page.getByRole('button', { name: '2', exact: true }).click()
+  await expect(page).toHaveURL(/page=2/)
+  await page.locator('#proxy-tabs-traffic').click()
+  await page.locator('#proxy-tabs-proxies').click()
+  await expect(page).toHaveURL(/page=3/)
+  await page.locator('#proxy-tabs-groups').click()
+  await expect(page).toHaveURL(/page=2/)
+  await page.locator('#proxy-tabs-import').click()
+  await expect(page.locator('#px-import-prefix')).toHaveValue('my-prefix')
+})
+
+test('代理工作区：导入失败保留原输入，回到列表后可继续重试', async ({ page }) => {
+  await prepare(page, '/admin/proxies')
+  let attempts = 0
+  await page.route('**/admin/proxies/import', route => {
+    attempts++
+    return attempts === 1 ? route.fulfill({ status: 500, json: { error: { code: 'internal_error' } } }) : route.fulfill({ json: {
+      created: [{ line: 1, id: 22, name: 'fx', url_masked: 'http://safe:***@example.test:3128' }], skipped: [], assignment: null,
+    } })
+  })
+  await page.locator('#proxy-tabs-import').click()
+  const editor = page.locator('[data-slot="proxy-import-workspace"]')
+  const input = editor.locator('#px-import')
+  const raw = 'http://safe:client-fixture@example.test:3128'
+  await input.fill(raw)
+  await editor.locator('#px-import-cap').fill('-1')
+  const submit = editor.getByRole('button', { name: /导入 \d+ 行/ })
+  await expect(submit).toBeDisabled()
+  await editor.locator('#px-import-cap').fill('3')
+  await submit.click()
+  await expect(page.getByRole('alert').filter({ hasText: '服务内部错误' })).toBeVisible()
+  await expect(input).toHaveValue(raw)
+  await page.getByRole('button', { name: '返回列表' }).click()
+  await expect(page.getByRole('row').filter({ hasText: 'hk-1' })).toBeVisible()
+  await page.locator('#proxy-tabs-import').click()
+  await expect(input).toHaveValue(raw)
+  await submit.click()
+  await expect(input).toHaveValue('')
+  await expect(editor.locator('aside')).toContainText('safe:***')
+  await expect(editor).not.toContainText('client-fixture')
+  expect(attempts).toBe(2)
+})
+
 test('批量导入：按行提交、带上缺省协议与统一设置，逐行回显跳过原因', async ({ page }) => {
   await prepare(page, '/admin/proxies')
   let imported: Json | undefined
@@ -216,16 +345,19 @@ test('批量导入：按行提交、带上缺省协议与统一设置，逐行�
     imported = route.request().postDataJSON()
     return route.fulfill({ json: {
       created: [{ line: 1, id: 9, name: 'hk-1', url_masked: 'http://1.2.3.4:8080' }],
-      skipped: [{ line: 2, reason: 'duplicate' }, { line: 3, reason: 'invalid' }],
+      skipped: [{ line: 4, reason: 'duplicate' }, { line: 5, reason: 'invalid' }],
       assignment: { assigned: 1, released: 0, unassigned: 0 },
     } })
   })
   await page.getByRole('button', { name: '批量导入' }).click()
-  const drawer = await openedDialog(page)
+  const drawer = page.locator('[data-slot="proxy-import-workspace"]')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
   const submit = drawer.getByRole('button', { name: /导入 \d+ 行/ })
   await expect(submit).toBeDisabled()
   await drawer.locator('#px-import').fill('1.2.3.4:8080\n# 注释\n\n1.2.3.4:8080\nnope')
   await expect(submit).toHaveText('导入 3 行')
+  await expect(drawer.locator('aside')).toContainText('第 4 行：批内可能重复')
+  await expect(drawer.locator('aside')).toContainText('第 5 行：疑似格式错误')
   await drawer.locator('#px-import-scheme').selectOption('http')
   await drawer.locator('#px-import-prefix').fill('hk')
   await drawer.locator('#px-import-cap').fill('2')
@@ -235,9 +367,11 @@ test('批量导入：按行提交、带上缺省协议与统一设置，逐行�
     text: '1.2.3.4:8080\n# 注释\n\n1.2.3.4:8080\nnope', default_scheme: 'http', name_prefix: 'hk',
     max_keys: 2, group_code: 'hk',
   })
-  await expect(drawer.getByRole('status')).toContainText('新建 1 个')
-  await expect(drawer).toContainText('第 2 行：已存在相同地址')
-  await expect(drawer).toContainText('第 3 行：格式认不出')
+  await expect(drawer.locator('aside').getByRole('status')).toContainText('新建 1 个')
+  await expect(drawer).toContainText('第 4 行：已存在相同地址')
+  await expect(drawer).toContainText('第 5 行：格式认不出')
+  await expect(drawer.locator('#px-import')).toHaveValue('')
+  await expect(submit).toBeDisabled()
 })
 
 test('后台探测（系统设置「出口代理」页签）：缺省值回显；改间隔与探测地址后整体保存，关掉开关立即生效', async ({ page }) => {

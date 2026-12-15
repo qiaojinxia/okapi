@@ -175,8 +175,9 @@ function NoticeEditor({ notice, saving, onSubmit, onClose }: {
   const bodyError = bodyCount > MAX_BODY ? t('admin:noticeTooLong', { max: MAX_BODY })
     : form.enabled && !form.body.trim() ? t('admin:noticeBodyRequired') : null
   const content = { title: form.title.trim(), body: form.body.trim(), level: form.level }
-  const dirty = !notice || content.title !== notice.title || content.body !== notice.body || content.level !== notice.level
+  const dirty = notice ? content.title !== notice.title || content.body !== notice.body || content.level !== notice.level
     || form.popup !== notice.popup || form.enabled !== notice.enabled
+    : Boolean(content.title || content.body || form.level !== 'info' || form.popup || !form.enabled)
   const renotify = !notice || content.title !== notice.title || content.body !== notice.body || content.level !== notice.level
     || (form.enabled && !notice.enabled)
   const canSubmit = dirty && !saving && !previewOpen && !titleError && !bodyError
@@ -186,9 +187,9 @@ function NoticeEditor({ notice, saving, onSubmit, onClose }: {
       updated_at: notice && !renotify ? notice.updated_at : new Date().toISOString() })
   }
   return (
-    <Drawer open dirty={dirty && !saving} onClose={onClose} title={t(notice ? 'admin:noticeEdit' : 'admin:noticeNew')} description={t('admin:noticeEditorHint')}
-      footer={<>
-        <Button variant="ghost" onClick={onClose}>{t('common:cancel')}</Button>
+    <Drawer open dirty={dirty} busy={saving} onClose={onClose} title={t(notice ? 'admin:noticeEdit' : 'admin:noticeNew')} description={t('admin:noticeEditorHint')}
+      footer={requestClose => <>
+        <Button variant="ghost" disabled={saving} onClick={requestClose}>{t('common:cancel')}</Button>
         <Button className="px-5" loading={saving} disabled={!canSubmit} onClick={submit}>
           {t(form.enabled ? 'admin:noticePublish' : 'common:save')}
         </Button>

@@ -18,7 +18,7 @@ export function isTopModal(panel: React.RefObject<HTMLElement | null>) {
 
 function focusable(root: HTMLElement): HTMLElement[] {
   return [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
-    (el) => el.offsetParent !== null || el === document.activeElement,
+    el => el.tabIndex >= 0 && !el.matches(':disabled') && !el.closest('[inert], [hidden]') && el.getClientRects().length > 0,
   )
 }
 
@@ -56,10 +56,10 @@ export function useModalFocus(
     }
     stack.push(panel)
 
-    // 首帧内容可能还没挂完（抽屉里的表单是同帧渲染的），下一个宏任务再取焦点
+    if (panel.current?.getAttribute('role') === 'alertdialog') initial?.(panel.current)?.focus({ preventScroll: true })
     const timer = window.setTimeout(() => {
       const root = panel.current
-      if (!root) return
+      if (!root || !isTopModal(panel)) return
       // 这 30ms 里焦点已经落进层内某个控件（手快的人点进了别的字段、自动填充、`autoFocus`）：
       // 别再把它拽回第一个输入框，否则紧接着敲的字会进错字段
       const active = document.activeElement
@@ -69,7 +69,7 @@ export function useModalFocus(
     }, 30)
 
     const onKey = (e: KeyboardEvent) => {
-      if (!isTopModal(panel) || e.isComposing) return
+      if (!isTopModal(panel) || e.isComposing || e.defaultPrevented) return
       if (e.key === 'Escape') {
         e.preventDefault(); e.stopImmediatePropagation(); dismiss.current?.(); return
       }
@@ -77,7 +77,7 @@ export function useModalFocus(
       const root = panel.current
       if (!root) return
       const items = focusable(root)
-      if (items.length === 0) return
+      if (items.length === 0) { e.preventDefault(); return }
       const first = items[0]
       const last = items[items.length - 1]
       const active = document.activeElement as HTMLElement | null
@@ -102,9 +102,13 @@ export function useModalFocus(
       document.removeEventListener('keydown', onKey)
       const at = stack.lastIndexOf(panel)
       if (at >= 0) stack.splice(at, 1)
-      // 还焦点：元素可能已随列表刷新被卸载，isConnected 兜一下
+      // 放弃修改会同时卸载确认框与抽屉；等两层都出栈再决定归焦目标。
       if (stack.length === 0) document.documentElement.style.overflowY = originalOverflow
-      if (opener?.isConnected === true && (!stack.length || stack[stack.length - 1]?.current?.contains(opener))) opener.focus({ preventScroll: true })
+      queueMicrotask(() => {
+        if (opener?.isConnected && !opener.closest('[inert]') && (!stack.length || stack.at(-1)?.current?.contains(opener))) {
+          opener.focus({ preventScroll: true })
+        }
+      })
     }
   }, [open, panel, initial])
 }

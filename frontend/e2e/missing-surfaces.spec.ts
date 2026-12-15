@@ -3352,7 +3352,7 @@ test('团队详情用量：钱包与成员消费 micro→USD；空上限显示�
   await expect(listed.getByText('所有者')).toBeVisible()
   await expect(listed.getByText(/\$12\.50/)).toBeVisible()
   await listed.getByRole('button', { name: '管理', exact: true }).click()
-  const detail = await openedDialog(page)
+  const detail = page.locator('[data-slot="team-workspace"]')
   await expect(detail.getByRole('heading', { name: 'Data Team' })).toBeVisible()
   await expect(detail.getByText(/\$12\.50/).first()).toBeVisible()
   const alice = detail.getByRole('row').filter({ hasText: 'alice' })
@@ -3363,9 +3363,10 @@ test('团队详情用量：钱包与成员消费 micro→USD；空上限显示�
   await page.route('**/api/teams/9/usage', (route) => route.fulfill(apiError(500, 'internal_error')))
   await page.reload()
   await page.getByRole('row').filter({ hasText: 'Data Team' }).getByRole('button', { name: '管理', exact: true }).click()
-  const usageFail = await openedDialog(page)
+  const usageFail = page.locator('[data-slot="team-workspace"]')
   await expect(usageFail.getByRole('alert')).toContainText('服务内部错误')
-  await expect(usageFail.getByText(/\$0/).first()).toBeVisible()
+  await expect(usageFail.getByText(/\$0/)).toHaveCount(0)
+  await expect(usageFail.getByRole('button', { name: '重试' })).toBeVisible()
 })
 
 test('用量 KPI：万元紧凑记法与已采集毛利', async ({ page }) => {
@@ -3828,7 +3829,7 @@ test('角色列表：权限点截断为前 4 个并显示其余项数', async ({
     .locator('xpath=ancestor::div[contains(@class,"border-dashed")]')
     .getByRole('button', { name: '新建角色' })
     .click()
-  await expect(page.getByRole('dialog').getByRole('heading', { name: '新建角色' })).toBeVisible()
+  await expect(page.locator('[data-slot="role-workspace"]').getByRole('heading', { name: '新建角色' })).toBeVisible()
 
   await page.route('**/admin/roles?*', (route) => {
     if (route.request().isNavigationRequest() || route.request().method() !== 'GET') return route.fallback()

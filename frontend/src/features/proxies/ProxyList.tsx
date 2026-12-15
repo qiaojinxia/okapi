@@ -17,7 +17,7 @@ import type { Paged } from '@/hooks/use-paged-query'
 import { apiFetch } from '@/lib/api'
 import { invalidateEgress } from '@/lib/invalidate'
 import { qk } from '@/lib/query-keys'
-import { ImportDrawer } from './ImportDrawer'
+import { usePermission } from '@/hooks/use-auth'
 import { ProxyDrawer } from './ProxyDrawer'
 import { proxyTrafficOptions } from './options'
 import { formatBytes } from '@/features/monitor/format'
@@ -62,12 +62,13 @@ function TrafficCell({ row }: { row: { up_bytes: number; down_bytes: number } | 
   )
 }
 
-export function ProxyList() {
+export function ProxyList({ onImport }: { onImport: () => void }) {
   const { t, i18n } = useTranslation()
+  const can = usePermission()
+  const writable = can('channel.write')
   const queryClient = useQueryClient()
   const { confirm, dialog } = useConfirm()
   const [drawer, setDrawer] = useState<{ proxy?: ProxyRow } | null>(null)
-  const [importing, setImporting] = useState(false)
   const [testingId, setTestingId] = useState<number | null>(null)
   const report = useReportToast()
   const { query: list, pager, rows } = usePagedQuery({
@@ -108,7 +109,7 @@ export function ProxyList() {
       invalidate()
     },
   })
-  const create = (
+  const create = writable && (
     <Button onClick={() => setDrawer({})}>
       <Plus className="h-4 w-4" />
       {t('admin:proxyCreate')}
@@ -118,15 +119,15 @@ export function ProxyList() {
   return (
     <>
       {dialog}
-      <ListToolbar total={list.data?.total ?? 0}>
-        <Button variant="outline" onClick={() => setImporting(true)}>
+      <ListToolbar total={list.data?.total}>
+        {writable && <Button variant="outline" onClick={onImport}>
           <Upload className="h-4 w-4" />
           {t('admin:proxyImport')}
-        </Button>
+        </Button>}
         {create}
       </ListToolbar>
-      <ListState query={list} skeleton={{ rows: 6, cols: 6 }} empty={<EmptyState hint={t('admin:proxiesEmptyHint')} action={create} />}>
-        <Table stickyHeader>
+      <ListState query={list} skeleton={{ rows: 6, cols: writable ? 6 : 5 }} empty={<EmptyState hint={t('admin:proxiesEmptyHint')} action={create} />}>
+        <Table stickyHeader scrollResetKey={`${pager.offset}:${pager.limit}`}>
           <THead>
             <Tr>
               <Th>{t('admin:proxyName')}</Th>
@@ -134,7 +135,7 @@ export function ProxyList() {
               <Th>{t('admin:proxyExit')}</Th>
               <Th>{t('admin:proxyUsage')}</Th>
               <Th numeric>{t('admin:proxyTraffic24h')}</Th>
-              <Th className="text-right">{t('common:actions')}</Th>
+              {writable && <Th className="text-right">{t('common:actions')}</Th>}
             </Tr>
           </THead>
           <TBody>
@@ -145,14 +146,14 @@ export function ProxyList() {
                   <Td>
                     <span className="flex max-w-72 flex-col">
                       <span className="flex items-center gap-1.5">
-                        <button
+                        {writable ? <button
                           type="button"
                           onClick={() => setDrawer({ proxy: p })}
                           className="cursor-pointer truncate rounded-sm text-left font-medium outline-none transition-[color,background-color,border-color] hover:text-primary-ink hover:underline hover:underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
                           title={p.name}
                         >
                           {p.name}
-                        </button>
+                        </button> : <span className="truncate font-medium">{p.name}</span>}
                         {p.is_default && <Badge variant="info">{t('admin:egressDefaultBadge')}</Badge>}
                       </span>
                       <span className="truncate font-mono text-xs text-muted-foreground" title={p.url_masked}>
@@ -229,7 +230,7 @@ export function ProxyList() {
                   <Td numeric className="text-xs">
                     <TrafficCell row={trafficOf(p.id)} />
                   </Td>
-                  <Td>
+                  {writable && <Td>
                     <div className="flex items-center justify-end gap-0.5">
                       <ActionGroup label={t('common:actions')}>
                         <IconButton
@@ -265,7 +266,7 @@ export function ProxyList() {
                         />
                       </ActionGroup>
                     </div>
-                  </Td>
+                  </Td>}
                 </Tr>
               )
             })}
@@ -273,7 +274,7 @@ export function ProxyList() {
         </Table>
       </ListState>
       <Pagination {...pager} total={list.data?.total} />
-      {drawer !== null && (
+      {writable && drawer !== null && (
         <ProxyDrawer
           proxy={drawer.proxy}
           onClose={() => setDrawer(null)}
@@ -283,7 +284,6 @@ export function ProxyList() {
           }}
         />
       )}
-      {importing && <ImportDrawer onClose={() => setImporting(false)} onDone={invalidate} />}
     </>
   )
 }

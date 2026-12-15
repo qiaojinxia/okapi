@@ -40,6 +40,8 @@ export function GroupDrawer({
     rpm_limit: group?.rpm_limit === null || group?.rpm_limit === undefined ? '' : String(group.rpm_limit),
     rph_limit: group?.rph_limit === null || group?.rph_limit === undefined ? '' : String(group.rph_limit),
   })
+  const [baseline] = useState(() => JSON.stringify(form))
+  const dirty = JSON.stringify(form) !== baseline
   const limitValue = (text: string) => (text.trim() === '' ? null : Number(text.trim()))
   const limitInvalid = (text: string) =>
     text.trim() !== '' && (!Number.isInteger(Number(text.trim())) || Number(text.trim()) < 0)
@@ -70,13 +72,13 @@ export function GroupDrawer({
   const codeInvalid = group === undefined && form.group_code.trim() !== '' && !isMachineCode(form.group_code)
   return (
     <Drawer
-      open
+      open dirty={dirty} busy={upsert.isPending}
       onClose={onClose}
       title={group ? t('admin:groupEdit', { name: group.group_code }) : t('admin:groupCreate')}
       description={t('admin:groupDrawerDesc')}
-      footer={
+      footer={requestClose =>
         <>
-          <Button variant="ghost" onClick={onClose}>
+          <Button variant="ghost" disabled={upsert.isPending} onClick={requestClose}>
             {t('common:cancel')}
           </Button>
           <Button

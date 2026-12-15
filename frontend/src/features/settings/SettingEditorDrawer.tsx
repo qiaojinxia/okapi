@@ -98,8 +98,8 @@ export function SettingEditorDrawer({ row, siteUrl, pending, onCancel, onSave }:
 
   const callbackBase = (siteUrl ?? '').trim().replace(/\/+$/, '') || window.location.origin
   return (
-    <Drawer open dirty={dirty && !pending} title={label} description={t(meta.description)} onClose={close} footer={<>
-      <Button variant="ghost" className="min-h-11 md:min-h-9" disabled={pending} onClick={close}>{t('common:cancel')}</Button>
+    <Drawer open dirty={dirty} busy={pending} title={label} description={t(meta.description)} onClose={close} footer={requestClose => <>
+      <Button variant="ghost" className="min-h-11 md:min-h-9" disabled={pending} onClick={requestClose}>{t('common:cancel')}</Button>
       <Button type="submit" className="min-h-11 md:min-h-9" form={formId} loading={pending} disabled={!dirty || !!error}>{t('common:save')}</Button>
     </>}>
       <form id={formId} onSubmit={(e) => { e.preventDefault(); if (dirty && !pending && !error) onSave(parsed.value) }} className="flex min-w-0 flex-col gap-5">

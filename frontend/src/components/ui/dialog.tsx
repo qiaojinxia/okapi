@@ -1,6 +1,6 @@
 import { AnimatePresence, useIsPresent, useReducedMotion } from 'motion/react'
 import * as m from 'motion/react-m'
-import { useEffect, useRef } from 'react'
+import { useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import { useModalFocus } from '@/hooks/use-modal-focus'
@@ -20,7 +20,7 @@ export interface ModalDialogProps {
 
 /// 居中模态对话框原语：统一 Portal、遮罩（`bg-scrim`）、Esc/遮罩关闭与焦点回退。
 ///
-/// 用于阅读类或轻量居中弹层（如公告弹窗）；表单编辑用 `<Drawer>`，破坏性确认用 `<ConfirmDialog>`。
+/// 适合阅读和短表单；高风险决定使用 ConfirmDialog。
 export function ModalDialog({
   open,
   onClose,
@@ -33,11 +33,7 @@ export function ModalDialog({
 }: ModalDialogProps) {
   const reduced = useReducedMotion()
   const panel = useRef<HTMLDivElement>(null)
-  const closeRef = useRef(onClose)
-  useEffect(() => {
-    closeRef.current = onClose
-  })
-  useModalFocus(open, panel, initialFocus, () => closeRef.current())
+  useModalFocus(open, panel, initialFocus, onClose)
   return createPortal(
     <AnimatePresence>
       {open && (
@@ -93,7 +89,8 @@ function ModalLayer({
     >
       <m.button
         type="button"
-        aria-label={t('common:close')}
+        aria-label={t(role === 'alertdialog' ? 'common:cancel' : 'common:close')}
+        tabIndex={-1}
         initial={{ opacity: 0 }}
         animate={{ opacity: 1, transition: reduced ? REDUCED_FADE : OVERLAY_ENTER }}
         exit={{ opacity: 0, transition: reduced ? REDUCED_FADE : OVERLAY_EXIT }}

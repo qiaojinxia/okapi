@@ -3,13 +3,17 @@ import { Plus, X } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
-import { Drawer, FieldGroup } from '@/components/ui/drawer'
+import { FieldGroup } from '@/components/ui/drawer'
+import { GuidedSummaryCard, GuidedSummaryRow } from '@/components/ui/guided-workspace'
+import { EditorSurface, type EditorModeProps } from '@/components/ui/workspace-panel'
+import { ErrorState } from '@/components/ui/state'
+import { describeError } from '@/lib/i18n'
 import { Field } from '@/components/ui/field'
 import { IconButton } from '@/components/ui/icon-button'
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { apiFetch } from '@/lib/api'
-import { proxyOptions } from './options'
+import { proxyGroupOptions, proxyOptions } from './options'
 import type { ProxyGroupMember, ProxyGroupMode, ProxyGroupRow, ReconcileReport } from './types'
 import { GROUP_MODES, GROUP_MODE_HINT, GROUP_MODE_LABEL } from './types'
 
@@ -35,15 +39,14 @@ function memberOf(draft: MemberDraft): ProxyGroupMember | null {
 /// 等它恢复而不换 IP，只有把代理移出组 / 删掉才改分。轮换组：每次请求按 priority 分层、
 /// 层内按 weight 抽一个健康成员。priority / weight 只在轮换组里决定流量；固定分配组里
 /// 分配看已分配数与容量，priority 只做同等条件下的次序。
-export function GroupDrawer({
-  group,
-  onClose,
-  onDone,
-}: {
+interface GroupProps extends EditorModeProps {
   group: ProxyGroupRow | undefined
-  onClose: () => void
+  onBusyChange: (busy: boolean) => void
+  onCancel: () => void
   onDone: (report?: ReconcileReport) => void
-}) {
+}
+
+export function GroupDrawer({ group, onDone, onCancel, onBusyChange, ...surface }: GroupProps) {
   const { t } = useTranslation()
   const isEdit = group !== undefined
   const [code, setCode] = useState(group?.code ?? '')
@@ -63,8 +66,16 @@ export function GroupDrawer({
   const parsed = members.map(memberOf)
   const membersValid = parsed.every((m) => m !== null)
   const codeValid = CODE_PATTERN.test(code.trim())
-
+  const catalog = useQuery({ ...proxyGroupOptions(), enabled: !isEdit, staleTime: 0 })
+  const duplicate = !isEdit && catalog.data?.some(g => g.code === code.trim())
+  const snapshot = JSON.stringify([code, name, mode, description, members])
+  const [original] = useState(snapshot)
+  const dirty = original !== snapshot
+  const invalid = !dirty || !codeValid || !membersValid || !!duplicate || !proxies.isSuccess ||
+    (!isEdit && (!catalog.isSuccess || catalog.isFetching))
   const save = useMutation({
+    onMutate: () => onBusyChange(true),
+    onSettled: () => onBusyChange(false),
     mutationFn: () =>
       apiFetch<{ assignment?: ReconcileReport }>('/admin/proxy-groups', {
         method: 'POST',
@@ -78,7 +89,7 @@ export function GroupDrawer({
       }),
     onSuccess: (r) => {
       onDone(r.assignment)
-      onClose()
+      surface.onClose()
     },
   })
 
@@ -86,29 +97,41 @@ export function GroupDrawer({
     setMembers((list) => list.map((m, i) => (i === index ? { ...m, [field]: value } : m)))
 
   return (
-    <Drawer
-      open
-      onClose={onClose}
+    <EditorSurface {...surface} id="proxy-group-edit" labelledBy="proxy-tabs-edit" dataSlot="proxy-group-workspace"
+      dirty={dirty} busy={save.isPending} onEscape={onCancel}
+      expandLabel={t('admin:workspaceFull')} quickLabel={t('admin:proxyGroupMembers')}
+      quickTitle={group && t('admin:workspaceProxyMembers', { name: group.name })}
       title={isEdit ? t('admin:proxyGroupEdit', { name: group.name }) : t('admin:proxyGroupCreate')}
       description={t('admin:proxyGroupDrawerDesc')}
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose}>
-            {t('common:cancel')}
-          </Button>
-          <Button disabled={!codeValid || !membersValid || save.isPending} onClick={() => save.mutate()}>
-            {t('common:save')}
-          </Button>
-        </>
-      }
+      hint={dirty ? t('admin:regUnsaved') : undefined}
+      aside={<GuidedSummaryCard title={t('admin:workspaceProxyEffect')} className="[overflow-wrap:anywhere]">
+        <GuidedSummaryRow label={t('admin:proxyGroupCode')} value={code || '—'} mono />
+        <GuidedSummaryRow label={t('admin:proxyGroupMode')} value={t(GROUP_MODE_LABEL[mode])} />
+        <GuidedSummaryRow label={t('admin:proxyGroupMembers')} value={group && group.members.length !== members.length ? `${group.members.length} → ${members.length}` : members.length} />
+        {group && <p className="text-xs text-muted-foreground">{t('admin:proxyUsageChannels', { n: group.channel_count })}</p>}
+        <ul className="space-y-2 border-t border-border pt-3 text-xs">
+          {members.map(m => <li key={m.proxy_id} className="flex flex-wrap justify-between gap-1">
+            <span>{proxies.data?.find(p => p.id === m.proxy_id)?.name ?? `#${m.proxy_id}`}</span>
+            <span className="text-muted-foreground tabular-nums">{t('admin:priority')} {m.priority || '0'}{mode === 'rotate' && ` · ${t('admin:keyWeight')} ${m.weight || '1'}`}</span>
+          </li>)}
+        </ul>
+        {group && group.unassigned_keys > 0 && <p className="text-xs text-warning-ink">{t('admin:proxyGroupUnassigned', { n: group.unassigned_keys })}</p>}
+      </GuidedSummaryCard>}
+      footer={<>
+        <Button variant="ghost" disabled={save.isPending} onClick={onCancel}>{t('common:cancel')}</Button>
+        <Button loading={save.isPending} disabled={invalid} onClick={() => save.mutate()}>{t('common:save')}</Button>
+      </>}
     >
+      <div className="form-sections @container/members [overflow-wrap:anywhere]">
+      {!surface.quick && <>
       <FieldGroup title={t('common:basicInfo')}>
-        <div className="grid grid-cols-2 gap-3">
+        {!isEdit && catalog.isError && <ErrorState message={describeError(catalog.error)} onRetry={() => void catalog.refetch()} />}
+        <div className="grid gap-3 @min-[26rem]/members:grid-cols-2">
           <Field
             label={t('admin:proxyGroupCode')}
             htmlFor="pg-code"
             hint={t('admin:proxyGroupCodeHint')}
-            error={code !== '' && !codeValid ? t('errors:bad_request', { param: 'code' }) : undefined}
+            error={duplicate ? t('admin:workspaceProxyDuplicate') : code !== '' && !codeValid ? t('errors:bad_request', { param: 'code' }) : undefined}
           >
             <Input
               id="pg-code"
@@ -132,7 +155,7 @@ export function GroupDrawer({
       <FieldGroup title={t('admin:proxyGroupMode')} hint={t(GROUP_MODE_HINT[mode])}>
         <Select
           id="pg-mode"
-          className="w-56"
+          className="w-full max-w-56"
           value={mode}
           onChange={(v) => setMode(v as ProxyGroupMode)}
           options={GROUP_MODES.map((m) => ({ value: m, label: t(GROUP_MODE_LABEL[m]) }))}
@@ -144,7 +167,9 @@ export function GroupDrawer({
         )}
       </FieldGroup>
 
+      </>}
       <FieldGroup title={t('admin:proxyGroupMembers')} hint={t('admin:proxyGroupMembersHint')}>
+        {proxies.isError && <ErrorState message={describeError(proxies.error)} onRetry={() => void proxies.refetch()} />}
         {members.length === 0 && (
           <p className="text-xs text-warning-ink">{t('admin:egressGroupEmptyWarn')}</p>
         )}
@@ -152,12 +177,12 @@ export function GroupDrawer({
           const proxy = proxies.data?.find((p) => p.id === m.proxy_id)
           const invalid = parsed[i] === null
           return (
-            <div key={m.proxy_id} className="flex items-end gap-2">
-              <div className="flex min-w-0 flex-1 flex-col">
+            <div key={m.proxy_id} className="grid min-w-0 grid-cols-[1fr_1fr_auto] items-end gap-2 @min-[28rem]/members:grid-cols-[minmax(0,1fr)_5rem_5rem_auto]">
+              <div className="flex min-w-0 flex-col @max-[28rem]/members:col-span-full">
                 <span className="truncate text-sm font-medium">{proxy?.name ?? `#${m.proxy_id}`}</span>
                 <span className="truncate font-mono text-xs text-muted-foreground">{proxy?.url_masked ?? ''}</span>
               </div>
-              <Field label={t('admin:priority')} htmlFor={`pg-pri-${m.proxy_id}`} className="w-20">
+              <Field label={t('admin:priority')} htmlFor={`pg-pri-${m.proxy_id}`} className="w-full max-w-20">
                 <Input
                   id={`pg-pri-${m.proxy_id}`}
                   inputMode="numeric"
@@ -166,7 +191,7 @@ export function GroupDrawer({
                   onChange={(e) => patch(i, 'priority', e.target.value)}
                 />
               </Field>
-              <Field label={t('admin:keyWeight')} htmlFor={`pg-w-${m.proxy_id}`} className="w-20">
+              <Field label={t('admin:keyWeight')} htmlFor={`pg-w-${m.proxy_id}`} className="w-full max-w-20">
                 <Input
                   id={`pg-w-${m.proxy_id}`}
                   inputMode="numeric"
@@ -183,11 +208,11 @@ export function GroupDrawer({
             </div>
           )
         })}
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Select
             id="pg-add"
             aria-label={t('admin:proxyGroupAddMember')}
-            className="min-w-56 flex-1"
+            className="min-w-0 grow basis-52 [&_select]:min-w-0"
             value={adding}
             placeholder={t('admin:proxyGroupAddMember')}
             onChange={setAdding}
@@ -195,7 +220,7 @@ export function GroupDrawer({
           />
           <Button
             variant="outline"
-            disabled={adding === ''}
+            disabled={!available.some(p => String(p.id) === adding)}
             onClick={() => {
               setMembers((list) => [...list, { proxy_id: Number(adding), priority: '0', weight: '1' }])
               setAdding('')
@@ -206,6 +231,7 @@ export function GroupDrawer({
           </Button>
         </div>
       </FieldGroup>
-    </Drawer>
+      </div>
+    </EditorSurface>
   )
 }

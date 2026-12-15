@@ -17,7 +17,7 @@ import { maskEmails } from '@/lib/mask'
 
 /// 固定分配明细：「哪个账号（key）在哪个出口上」一览，可手动改分到组内另一个代理
 /// （目标满了后端回 409 proxy_full）。经全局默认继承该组的渠道也列在这里。
-export function AssignmentsDrawer({ group, onClose }: { group: ProxyGroupRow; onClose: () => void }) {
+export function AssignmentsDrawer({ group, writable, onClose }: { group: ProxyGroupRow; writable: boolean; onClose: () => void }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const rows = useQuery({
@@ -44,12 +44,12 @@ export function AssignmentsDrawer({ group, onClose }: { group: ProxyGroupRow; on
 
   return (
     <Drawer
-      open
+      open size="lg" busy={move.isPending}
       onClose={onClose}
       title={t('admin:proxyAssignmentsTitle', { name: group.name })}
       description={t('admin:proxyAssignmentsDesc')}
       footer={
-        <Button variant="ghost" onClick={onClose}>
+        <Button variant="ghost" disabled={move.isPending} onClick={onClose}>
           {t('common:close')}
         </Button>
       }
@@ -66,7 +66,7 @@ export function AssignmentsDrawer({ group, onClose }: { group: ProxyGroupRow; on
             <Tr>
               <Th>{t('admin:channelName')}</Th>
               <Th>{t('admin:proxyAssignedTo')}</Th>
-              {group.mode === 'pinned' && <Th>{t('admin:proxyAssignmentMove')}</Th>}
+              {writable && group.mode === 'pinned' && <Th>{t('admin:proxyAssignmentMove')}</Th>}
             </Tr>
           </THead>
           <TBody>
@@ -89,7 +89,7 @@ export function AssignmentsDrawer({ group, onClose }: { group: ProxyGroupRow; on
                     <span className="text-sm">{memberName(row.proxy_id)}</span>
                   )}
                 </Td>
-                {group.mode === 'pinned' && (
+                {writable && group.mode === 'pinned' && (
                   <Td>
                     <Select
                       aria-label={t('admin:proxyAssignmentMove')}
