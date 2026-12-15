@@ -95,11 +95,11 @@ export function UsageSection({ userId }: { userId: number }) {
           d.stats_available && <EmptyState className="py-4" hint={t('admin:userUsage7dEmpty')} />
         )}
         {d.by_model.length > 0 && (
-          <ul className="divide-y divide-border/60 rounded-lg border border-border/75 bg-card/70 text-xs tabular-nums">
+          <ul className="@container/usage divide-y divide-border/60 rounded-lg border border-border/75 bg-card/70 text-xs tabular-nums">
             {d.by_model.slice(0, 6).map((m) => (
-              <li key={m.model} className="flex items-center justify-between gap-3 px-2.5 py-1.5" title={`${formatCount(m.tokens, locale)} tokens`}>
-                <span className="min-w-0 truncate font-mono text-[11.5px] font-medium text-foreground">{m.model}</span>
-                <span className="flex shrink-0 items-baseline gap-3">
+              <li key={m.model} className="flex items-center justify-between gap-3 px-2.5 py-1.5 @max-[23rem]/usage:flex-col @max-[23rem]/usage:items-stretch @max-[23rem]/usage:gap-1" title={`${formatCount(m.tokens, locale)} tokens`}>
+                <span className="min-w-0 truncate font-mono text-[11.5px] font-medium text-foreground" title={m.model}>{m.model}</span>
+                <span className="flex shrink-0 items-baseline justify-between gap-3">
                   <span className="text-[11px] text-muted-foreground">{formatCount(m.requests, locale)} · {formatCount(m.tokens, locale)}</span>
                   <span className="min-w-16 text-right font-semibold text-foreground">{formatMoney(m.amount_micro, locale)}</span>
                 </span>

@@ -2450,7 +2450,7 @@ test('用户用量抽屉：usage?days=7、近 7 天消费 micro→USD、流水�
   })
 
   await page.goto('/admin/users')
-  await page.getByRole('row').filter({ hasText: 'alice' }).getByRole('button', { name: '管理', exact: true }).click()
+  await page.getByRole('row').filter({ hasText: 'alice' }).getByRole('button', { name: 'alice', exact: true }).click()
   const drawer = await openedDialog(page)
   await expect(drawer.getByRole('heading', { name: '用户 #7' })).toBeVisible()
   await expect.poll(() => usageQ[0]).toContain('days=7')
@@ -2469,7 +2469,7 @@ test('用户用量抽屉：usage?days=7、近 7 天消费 micro→USD、流水�
     route.fulfill({ json: { days: 7, stats_available: true, daily: [], by_model: [], ledger: [] } }),
   )
   await page.reload()
-  await page.getByRole('row').filter({ hasText: 'alice' }).getByRole('button', { name: '管理', exact: true }).click()
+  await page.getByRole('row').filter({ hasText: 'alice' }).getByRole('button', { name: 'alice', exact: true }).click()
   const empty = await openedDialog(page)
   await expect(empty.getByText('最近余额变动')).toBeVisible()
   await expect(empty.getByText('暂无数据').first()).toBeVisible()
@@ -2477,7 +2477,7 @@ test('用户用量抽屉：usage?days=7、近 7 天消费 micro→USD、流水�
   await page.route('**/admin/users/7/overview', (route) => route.fulfill(apiError(500, 'internal_error')))
   await page.route('**/admin/users/7/usage?*', (route) => route.fulfill(apiError(500, 'internal_error')))
   await page.reload()
-  await page.getByRole('row').filter({ hasText: 'alice' }).getByRole('button', { name: '管理', exact: true }).click()
+  await page.getByRole('row').filter({ hasText: 'alice' }).getByRole('button', { name: 'alice', exact: true }).click()
   const failed = await openedDialog(page)
   await expect(failed.getByRole('alert').filter({ hasText: '服务内部错误' })).toHaveCount(2)
 })
@@ -3786,7 +3786,7 @@ test('管理端套餐列表：充值模板与订阅列不同；售价 0 显示�
     .locator('xpath=ancestor::div[contains(@class,"border-dashed")]')
     .getByRole('button', { name: '新建套餐' })
     .click()
-  await expect(page.getByRole('dialog').getByRole('heading', { name: '新建套餐' })).toBeVisible()
+  await expect(page.locator('[data-slot="plan-workspace"]').getByRole('heading', { name: '新建套餐' })).toBeVisible()
 
   await page.route('**/admin/plans?*', (route) => {
     if (route.request().isNavigationRequest() || route.request().method() !== 'GET') return route.fallback()
@@ -3896,7 +3896,7 @@ test('计费规则列表：阶梯/时段参数人话化、叠加标签与范围'
     .locator('xpath=ancestor::div[contains(@class,"border-dashed")]')
     .getByRole('button', { name: '新建规则' })
     .click()
-  await expect(page.getByRole('dialog').getByRole('heading', { name: '新建规则' })).toBeVisible()
+  await expect(page.locator('[data-slot="rule-workspace"]').getByRole('heading', { name: '新建规则' })).toBeVisible()
 
   await page.route('**/admin/pricing/rules?*', (route) => {
     if (route.request().isNavigationRequest() || route.request().method() !== 'GET') return route.fallback()

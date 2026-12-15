@@ -54,7 +54,7 @@ test('A50 editing a disabled scheduled rule preserves status and both validity b
   await page.route('**/admin/pricing/rules',async route=>{saved=route.request().postDataJSON();await route.fulfill({json:{ok:true}})})
   await page.goto('/admin/rules')
   await page.getByRole('row').filter({hasText:'scheduled-rule'}).getByRole('button',{name:'编辑',exact:true}).click()
-  const drawer=page.getByRole('dialog');await drawer.locator('#r-mult').fill('0.6')
+  const drawer=page.locator('[data-slot="rule-workspace"]');await drawer.locator('#r-mult').fill('0.6')
   await drawer.getByRole('button',{name:'保存',exact:true}).click()
   await expect.poll(()=>saved).toMatchObject({enabled:false,valid_from:original.valid_from,valid_to:original.valid_to,multiplier:'0.6'})
 })

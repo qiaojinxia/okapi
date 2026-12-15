@@ -1,10 +1,16 @@
 import { useMutation } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useLayoutEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { RuleRow, RuleType, StackingMode } from '@/features/rules/types'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
-import { Drawer, FieldGroup } from '@/components/ui/drawer'
+import { FieldGroup } from '@/components/ui/drawer'
+import { Badge } from '@/components/ui/badge'
+import { GuidedSummaryCard, GuidedSummaryRow } from '@/components/ui/guided-workspace'
+import { WorkspacePanel } from '@/components/ui/workspace-panel'
+import { dateTimeFormat, numberFormat } from '@/lib/intl-cache'
+import { formatMoney, usdToMicro } from '@/lib/money'
+import { isMachineCode } from '@/lib/codes'
 import { Input, Label } from '@/components/ui/input'
 import {
   RULE_TYPES,
@@ -23,21 +29,21 @@ import { parseInt32, parseNonNegativeInt } from '@/lib/int32'
 const str = (v: unknown, fallback = ''): string =>
   v === undefined || v === null ? fallback : String(v)
 
-/// 规则抽屉。按类型只显示该类型用得到的参数——四种类型的必填项互不相同，
-/// 全部平铺会让人不知道哪几个字段对当前类型有效。
-///
-/// `initial` 给出即为编辑：全部字段回填、rule_code 锁定（它是规则的身份，
-/// 后端按 code upsert）。此前没有编辑入口，改一条规则要记住 code 重新走新建表单。
-export function RuleDrawer({
-  onClose,
-  onDone,
-  initial,
-}: {
-  onClose: () => void
+interface RuleWorkspaceProps {
+  initial: RuleRow | undefined
+  active: boolean
+  writable: boolean
+  onDirtyChange: (dirty: boolean) => void
+  onCodeChange: (code: string) => void
+  onBusyChange: (busy: boolean) => void
+  onCancel: () => void
   onDone: () => void
-  initial?: RuleRow
-}) {
-  const { t } = useTranslation()
+}
+
+export function RuleWorkspace({
+  initial, active, writable, onDirtyChange, onCodeChange, onBusyChange, onCancel, onDone,
+}: RuleWorkspaceProps) {
+  const { t, i18n } = useTranslation()
   const editing = initial !== undefined
   const p = initial?.params ?? {}
   const [ruleType, setRuleType] = useState<RuleType>(
@@ -66,6 +72,16 @@ export function RuleDrawer({
   const [groups, setGroups] = useState<string[]>(initial?.scope.groups ?? [])
   const [models, setModels] = useState<string[]>(initial?.scope.models ?? [])
   const [users, setUsers] = useState<string[]>((initial?.scope.users ?? []).map(String))
+  const [pendingTag, setPendingTag] = useState(false)
+  const days = [...weekdays].sort((a, b) => a - b)
+  const code = form.rule_code.trim()
+  const snapshot = JSON.stringify({ ruleType, form, stacking, days, groups, models, users })
+  const [original] = useState(snapshot)
+  const dirty = pendingTag || snapshot !== original
+  useLayoutEffect(() => {
+    onDirtyChange(dirty)
+    onCodeChange(code)
+  }, [dirty, code, onDirtyChange, onCodeChange])
 
   // 写错的数字拦下提交（null），不再悄悄按 0 / 不限发出去：优先级归零会改命中裁决，
   // 阈值消失会把用量规则降成纯消费额规则，时间窗归零会变成另一个窗口
@@ -82,22 +98,37 @@ export function RuleDrawer({
       : Number.isFinite(spendUsd) && spendUsd >= 0
         ? Math.round(spendUsd * 1_000_000) || undefined
         : null
-  const userIds = users.map((u) => parseNonNegativeInt(u))
-  const paramsValid =
-    priority !== null &&
-    userIds.every((id) => id !== undefined && id !== null) &&
-    (ruleType !== 'volume' || (minTokens !== null && spendMicro !== null)) &&
-    (ruleType !== 'time_based' || (startMinute !== null && endMinute !== null))
+  const userIds = users.map(u => parseNonNegativeInt(u))
+  const validUsers = userIds.every(id => typeof id === 'number' && id > 0)
+  const validVolume = minTokens !== null && spendMicro !== null && ((minTokens ?? 0) > 0 || (spendMicro ?? 0) > 0)
+  const validTime = typeof startMinute === 'number' && typeof endMinute === 'number' && startMinute !== endMinute
+  const validCode = isMachineCode(code, 64)
+  const ratio = form.multiplier.trim().replace(/^\+?\.(?=\d)/, '0.').replace(/^(\+?\d+)\.$/, '$1')
+  const example = usdToMicro(ratio)
+  const paramsValid = validCode && priority !== null && validUsers && example !== null &&
+    (ruleType !== 'volume' || validVolume) && (ruleType !== 'time_based' || validTime)
+  const enabled = initial?.enabled ?? true
+  const numbers = numberFormat(i18n.language)
+  const clock = dateTimeFormat(i18n.language, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'UTC' })
+  const minuteLabel = (minute: number | null | undefined) => typeof minute === 'number' ? clock.format(minute * 60_000) : '—'
+  const boundary = (iso: string | null) => iso ? dateTimeFormat(i18n.language, {
+    year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZoneName: 'short',
+  }).format(new Date(iso)) : '…'
+  const scope = [
+    groups.length ? t('admin:scopeGroups', { list: groups.join(', ') }) : '',
+    models.length ? t('admin:scopeModels', { list: models.join(', ') }) : '',
+    users.length ? `${t('admin:scopeUsersLabel')}: ${users.join(', ')}` : '',
+  ].filter(Boolean).join(' · ') || t('admin:scopeAll')
 
   const upsert = useMutation({
     mutationFn: () => {
       return apiFetch('/admin/pricing/rules', {
         method: 'POST',
         body: {
-          enabled: initial?.enabled ?? true,
+          enabled,
           valid_from: initial?.valid_from ?? null,
           valid_to: initial?.valid_to ?? null,
-          rule_code: form.rule_code.trim(),
+          rule_code: code,
           rule_type: ruleType,
           multiplier: form.multiplier,
           priority: priority ?? 0,
@@ -107,8 +138,7 @@ export function RuleDrawer({
           min_monthly_spend_micro: ruleType === 'volume' ? (spendMicro ?? undefined) : undefined,
           start_minute: ruleType === 'time_based' ? (startMinute ?? 0) : undefined,
           end_minute: ruleType === 'time_based' ? (endMinute ?? 0) : undefined,
-          weekdays:
-            ruleType === 'time_based' && weekdays.size > 0 ? [...weekdays].sort() : undefined,
+          weekdays: ruleType === 'time_based' && days.length > 0 ? days : undefined,
           // 空数组要发成 undefined：{} 与 {"groups":[]} 语义不同，后者会命中零个分组
           scope: {
             groups: groups.length > 0 ? groups : undefined,
@@ -118,32 +148,70 @@ export function RuleDrawer({
         },
       })
     },
-    onSuccess: () => {
-      onDone()
-      onClose()
-    },
+    onMutate: () => onBusyChange(true),
+    onSuccess: onDone,
+    onSettled: () => onBusyChange(false),
   })
 
   return (
-    <Drawer
-      open
-      onClose={onClose}
+    <WorkspacePanel
+      id="rules-edit" labelledBy={editing ? 'rules-tabs-edit' : 'rules-tabs-create'} dataSlot="rule-workspace"
+      active={active} onEscape={upsert.isPending ? undefined : onCancel}
       title={editing ? t('admin:ruleEdit', { code: initial.rule_code }) : t('admin:ruleCreate')}
-      description={t('admin:ruleDrawerDesc')}
+      description={t(dirty ? 'admin:workspaceDraft' : 'admin:ruleDrawerDesc')}
+      hint={ruleType === 'time_based' && !validTime ? t('admin:workspaceRuleTimeInvalid')
+        : ruleType === 'volume' && !validVolume ? t('admin:workspaceRuleVolumeInvalid')
+        : dirty ? t('admin:regUnsaved') : t('admin:publishHint')}
+      aside={
+        <GuidedSummaryCard title={t('admin:workspaceRulePreview')} subtitle={t('admin:workspacePublishCheck')}
+          className="gap-3 tabular-nums [overflow-wrap:anywhere] [&>div]:flex-wrap [&>div]:gap-y-1 [&>div>span:first-child]:max-w-full">
+          <GuidedSummaryRow label={t(TYPE_LABEL[ruleType])} value={
+            <span className="text-lg font-semibold text-primary-ink">
+              {example !== null ? t('admin:paramsMult', { mult: form.multiplier.trim() }) : '—'}
+            </span>
+          } />
+          {example !== null && <p className="rounded-lg bg-primary-subtle p-2.5 text-xs leading-5 text-primary-ink">
+            {t('admin:workspaceRuleExample', { base: formatMoney(1_000_000, i18n.language, 6), result: formatMoney(example, i18n.language, 6) })}
+          </p>}
+          <GuidedSummaryRow label={t('admin:ruleCode')} value={code || '—'} mono />
+          <GuidedSummaryRow label={t('common:status')} value={
+            <Badge dot variant={enabled ? 'success' : 'muted'}>{enabled ? t('common:enabled') : t('common:disabled')}</Badge>
+          } />
+          {initial && (initial.valid_from || initial.valid_to) && (
+            <GuidedSummaryRow label={t('admin:userSubValidity')} value={`${boundary(initial.valid_from)} – ${boundary(initial.valid_to)}`} />
+          )}
+          {ruleType === 'volume' && <>
+            <GuidedSummaryRow label={t('admin:ruleThreshold')} value={minTokens ? numbers.format(minTokens) : '—'} />
+            <GuidedSummaryRow label={t('admin:ruleSpendThreshold')} value={spendMicro ? formatMoney(spendMicro, i18n.language, 6) : '—'} />
+          </>}
+          {ruleType === 'time_based' && <>
+            <GuidedSummaryRow label={t('admin:logsRange')} value={`${minuteLabel(startMinute)}–${minuteLabel(endMinute)}`} mono />
+            <GuidedSummaryRow label={t('admin:ruleWeekdays')} value={days.length ? days.map(day => t(WEEKDAY_LABEL[day])).join(' · ') : t('common:all')} />
+          </>}
+          {ruleType === 'surge' && <p className="text-xs leading-5 text-warning-ink">{t('admin:ruleSurgeHint')}</p>}
+          <GuidedSummaryRow label={t('admin:priority')} value={priority === null ? '—' : numbers.format(priority ?? 0)} />
+          <GuidedSummaryRow label={t('admin:stackingMode')} value={t(STACKING_LABEL[stacking])} />
+          <div className="space-y-1.5 border-t border-border pt-3 text-xs leading-5">
+            <h4 className="font-medium text-muted-foreground">{t('admin:ruleScope')}</h4>
+            <p>{scope}</p>
+          </div>
+        </GuidedSummaryCard>
+      }
       footer={
         <>
-          <Button variant="ghost" onClick={onClose}>
-            {t('common:cancel')}
-          </Button>
-          <Button
-            disabled={form.rule_code.trim() === '' || !paramsValid || upsert.isPending}
-            onClick={() => upsert.mutate()}
-          >
+          <Button variant="ghost" disabled={upsert.isPending} onClick={onCancel}>{t('admin:workspaceClose')}</Button>
+          <Button disabled={!writable || !code || !paramsValid} loading={upsert.isPending} onClick={() => upsert.mutate()}>
             {t('common:save')}
           </Button>
         </>
       }
     >
+      <div className="form-sections [overflow-wrap:anywhere]" inert={upsert.isPending || !writable}
+        onInput={event => {
+          const target = event.target
+          if (target instanceof HTMLInputElement && target.id.startsWith('s-')) setPendingTag(target.value.trim() !== '')
+        }}
+        onBlur={() => setPendingTag(false)}>
       <FieldGroup title={t('common:basicInfo')} hint={t('admin:ruleTypeHint')}>
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="r-type">{t('admin:ruleType')}</Label>
@@ -160,26 +228,30 @@ export function RuleDrawer({
           <Label htmlFor="r-code">{t('admin:ruleCode')}</Label>
           <Input
             id="r-code"
+            maxLength={64}
+            aria-invalid={code !== '' && !validCode}
             className="font-mono text-base md:text-sm"
             value={form.rule_code}
             placeholder="night-discount"
-            // 编辑态锁定：code 是规则身份，改它等于新建一条、旧的留着
             disabled={editing}
             onChange={(e) => setForm((f) => ({ ...f, rule_code: e.target.value }))}
           />
+          {code !== '' && !validCode && <p className="text-xs text-destructive-ink">{t('admin:codeFormatInvalid', { max: 64 })}</p>}
         </div>
       </FieldGroup>
 
       <FieldGroup title={t('admin:ruleParams')} hint={t('admin:ruleParamsHint')}>
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid min-w-0 grid-cols-1 gap-3 @min-[28rem]/workspace:grid-cols-2">
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="r-mult">{t('admin:ruleMultiplier')}</Label>
             <Input
               id="r-mult"
               inputMode="decimal"
+              aria-invalid={example === null}
               value={form.multiplier}
               onChange={(e) => setForm((f) => ({ ...f, multiplier: e.target.value }))}
             />
+            {example === null && <p className="text-xs text-destructive-ink">{t('admin:regAmountInvalid')}</p>}
           </div>
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="r-prio">{t('admin:priority')}</Label>
@@ -317,11 +389,12 @@ export function RuleDrawer({
             onChange={setUsers}
             placeholder={t('admin:scopeUsersHint')}
           />
-          {userIds.some((id) => id === undefined || id === null) && (
+          {!validUsers && (
             <p className="text-xs text-destructive-ink">{t('errors:bad_request', { param: 'users' })}</p>
           )}
         </div>
       </FieldGroup>
-    </Drawer>
+      </div>
+    </WorkspacePanel>
   )
 }

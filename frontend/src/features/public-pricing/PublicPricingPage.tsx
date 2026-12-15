@@ -1,6 +1,6 @@
 import { getRouteApi, Link } from '@tanstack/react-router'
-import { Boxes, ChevronDown, LayoutGrid, List, SlidersHorizontal, X } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Boxes, ChevronDown, LayoutGrid, List, Scale, SlidersHorizontal, X } from 'lucide-react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { CatalogSearch, PricingGroup, TokenUnit } from './types'
 import { usePagedCatalog } from './use-paged-catalog'
@@ -10,7 +10,8 @@ import { VendorIcon } from '@/components/vendor-icon'
 import { ModelCard, ModelTableRow } from './ModelCatalogItem'
 import { ModelDetails } from './ModelDetails'
 import { MAX_COMPARE } from './CompareToggle'
-import { CompareDrawer, CompareTray } from './ModelCompare'
+import { CompareTray, CompareWorkspace } from './ModelCompare'
+import { TabPanel, Tabs } from '@/components/ui/tabs'
 import { Pagination } from '@/components/ui/pagination'
 import { BrandLockup } from '@/components/brand'
 import { PoweredBy } from '@/components/powered-by'
@@ -101,14 +102,20 @@ function ModelCatalogWorkspace({
   const offset = ((search.page ?? 1) - 1) * pageSize
   const clampedPage = Math.min(search.page ?? 1, Math.max(1, Math.ceil(total / pageSize)))
   const outOfRange = pricing.isSuccess && clampedPage !== (search.page ?? 1)
+  const comparedIds = (search.compare?.split(',') ?? []).filter(id => !catalog.missing.has(id))
+  const normalizedCompare = comparedIds.join(',') || undefined
+  const canCompare = comparedIds.length >= 2
+  const comparing = Boolean(search.comparing && canCompare && !search.model)
   useEffect(() => {
     if (!pricing.isSuccess) return
     if (search.group && !groups.some((g) => g.code === search.group)) {
       onNavigate((old) => ({ ...old, group: undefined, page: undefined }), true)
     } else if (outOfRange) {
       onNavigate((old) => ({ ...old, page: clampedPage === 1 ? undefined : clampedPage }), true)
+    } else if (search.compare !== normalizedCompare || (search.comparing && !comparing)) {
+      onNavigate(old => ({ ...old, compare: normalizedCompare, comparing: comparing || undefined }), true)
     }
-  }, [pricing.isSuccess, groups, search.group, outOfRange, clampedPage, onNavigate])
+  }, [pricing.isSuccess, groups, search.group, outOfRange, clampedPage, search.compare, normalizedCompare, search.comparing, comparing, onNavigate])
   const groupInfo = groups.find((g) => g.code === group)
   const factor = group ? nonnegative(groupInfo?.ratio) : 1
   const query = search.q?.trim() ?? ''
@@ -123,12 +130,31 @@ function ModelCatalogWorkspace({
   const detailQuery = catalog.detailQuery
   const lookupError = catalog.details.find((query) => query.isError)
   // 对比列表以 URL 为准；目录里已不存在的 ID（分享链接过期、模型下架）直接忽略，不占名额。
-  const compared = (search.compare?.split(',') ?? []).flatMap((id) => {
-    const model = catalog.models.get(id) ?? shown.find((m) => m.model === id)
+  const compared = comparedIds.flatMap(id => {
+    const model = catalog.models.get(id) ?? shown.find(m => m.model === id)
     return model ? [model] : []
-  }).slice(0, MAX_COMPARE)
-  const comparedIds = (search.compare?.split(',') ?? []).filter((id) => !catalog.missing.has(id))
-  const setCompare = (ids: string[], extra: Partial<CatalogSearch> = {}) => patch({ compare: ids.length ? ids.join(',') : undefined, ...(ids.length < 2 ? { comparing: undefined } : {}), ...extra })
+  })
+  const setCompare = (ids: string[]) => patch({ compare: ids.join(',') || undefined, ...(ids.length < 2 ? { comparing: undefined } : {}) })
+  const returnPosition = useRef({ top: 0, tray: false })
+  const previousView = useRef(comparing)
+  const changeView = (next: boolean, tray = false) => {
+    if (next) returnPosition.current = { top: window.scrollY, tray }
+    patch({ comparing: next || undefined, model: undefined, tab: undefined }, false)
+  }
+  useLayoutEffect(() => {
+    if (previousView.current === comparing) return
+    previousView.current = comparing
+    if (comparing) {
+      document.getElementById('model-tabs-compare')?.focus({ preventScroll: true })
+      window.scrollTo({ top: 0, behavior: 'instant' })
+      return
+    }
+    const { top, tray } = returnPosition.current
+    const opener = tray ? document.querySelector<HTMLElement>('#model-compare-start:enabled') ?? document.getElementById('model-compare-tray') : null
+    const target = opener ?? document.getElementById('model-tabs-catalog') ?? document.getElementById('model-catalog-panel')
+    target?.focus({ preventScroll: true })
+    window.scrollTo({ top, behavior: 'instant' })
+  }, [comparing])
   const toggleCompare = (id: string) => comparedIds.includes(id) ? setCompare(comparedIds.filter((x) => x !== id)) : comparedIds.length < MAX_COMPARE ? setCompare([...comparedIds, id]) : undefined
   const compareProps = (model: { model: string }) => ({ compared: comparedIds.includes(model.model), compareFull: comparedIds.length >= MAX_COMPARE, onCompare: () => toggleCompare(model.model) })
   const active = !!(query || search.vendor || search.mode || search.capability || search.available)
@@ -143,7 +169,7 @@ function ModelCatalogWorkspace({
     if (!nav || !selected || nav.scrollWidth <= nav.clientWidth) return
     const parent = nav.getBoundingClientRect(), child = selected.getBoundingClientRect()
     if (child.left < parent.left || child.right > parent.right) nav.scrollLeft += child.left - parent.left - (nav.clientWidth - child.width) / 2
-  }, [search.vendor, vendors.length])
+  }, [search.vendor, vendors.length, comparing])
 
   useEffect(() => {
     if (!embedded) {
@@ -151,12 +177,27 @@ function ModelCatalogWorkspace({
     }
   }, [embedded, t])
 
+  const lookupStatus = lookupError && <ErrorState className="mt-4" message={describeError(lookupError.error)} onRetry={() => void Promise.all(catalog.details.filter(query => query.isError).map(query => query.refetch()))} />
+  const pricingStatus = pricing.isError ? <ErrorState className="mt-5" message={describeError(pricing.error)} onRetry={() => void pricing.refetch()} /> : pricing.isPending || outOfRange ? <LoadingState /> : null
+  const pricingControls = (
+    <div className="flex min-w-0 flex-wrap items-center gap-x-5 gap-y-2 @max-[26rem]/compare:[&_label]:sr-only">
+      <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
+        <Label htmlFor="catalog-group" className="shrink-0">{t('pricing:viewAsGroup')}</Label>
+        <Select id="catalog-group" size="sm" className="w-56 max-w-full @max-[26rem]/compare:[&_select]:h-11" value={group} onChange={group => patch({ group: group || undefined })} placeholder={t('pricing:baseGroup')}
+          disabled={!pricing.isSuccess} options={groups.map(g => ({ value: g.code, label: `${groupName(g)} ×${formatRatio(g.ratio)}` }))} />
+      </div>
+      <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
+        <Label className="shrink-0">{t('catalog:currencyUnit')}</Label>
+        <Segmented size="sm" ariaLabel={t('pricing:tokenUnit')} value={unit} onChange={unit => patch({ unit: unit === '1M' ? undefined : unit })} options={[{ value: '1M', label: '1M tokens' }, { value: '1K', label: '1K tokens' }]} />
+      </div>
+    </div>
+  )
   const catalogBody = (
     <>
       {embedded ? (
         <PageHeader
           title={t('pricing:title')}
-          description={t('catalog:subtitle')}
+          description={comparing ? undefined : t('catalog:subtitle')}
           meta={
             catalog.stats.isSuccess ? (
               <span>
@@ -176,7 +217,15 @@ function ModelCatalogWorkspace({
           {catalog.stats.isSuccess && <p className="flex items-baseline gap-1.5 text-xs text-muted-foreground sm:gap-2 sm:text-sm"><strong className="font-semibold text-foreground sm:text-xl">{totalModels.toLocaleString(i18n.language)}</strong>{t('catalog:modelsUnit')}<span aria-hidden className="mx-1 text-muted-foreground sm:mx-2">/</span><strong className="font-semibold text-foreground sm:text-xl">{vendors.filter((v) => v.vendor.id !== 'other').length}</strong>{t('catalog:vendorsUnit')}</p>}
         </div>
       )}
-      <div className="flex flex-col items-start gap-6 lg:flex-row lg:gap-8">
+      {canCompare && <Tabs id="model-tabs" variant="underline" ariaLabel={t('pricing:title')} className="mb-5"
+        active={comparing ? 'compare' : 'catalog'} onChange={id => changeView(id === 'compare')}
+        items={[
+          { id: 'catalog', label: t('catalog:compareCatalog'), icon: LayoutGrid, panelId: 'model-catalog-panel' },
+          { id: 'compare', label: t('catalog:compareTitle'), icon: Scale, panelId: 'model-compare-panel' },
+        ]} />}
+      <div id="model-catalog-panel" hidden={comparing} role={canCompare ? 'tabpanel' : undefined}
+        aria-labelledby={canCompare ? 'model-tabs-catalog' : undefined} tabIndex={canCompare ? 0 : -1}
+        className={cn('flex min-w-0 flex-col items-start gap-6 lg:flex-row lg:gap-8', canCompare && !comparing && 'motion-safe:animate-panel-enter')}>
         <aside className={cn('w-full shrink-0 lg:sticky lg:w-52', embedded ? 'lg:top-20' : 'lg:top-24')}>
           <div className="mb-3 flex items-center justify-between px-1"><h2 className="text-xs font-semibold text-muted-foreground">{t('catalog:vendors')}</h2><span className="text-xs text-muted-foreground lg:hidden">{t('catalog:swipeVendors')}</span></div>
           <nav ref={vendorNav} aria-label={t('catalog:vendors')} className="flex gap-1.5 overflow-x-auto pb-2 lg:max-h-[calc(100dvh-180px)] lg:flex-col lg:overflow-y-auto lg:pb-0">
@@ -218,25 +267,15 @@ function ModelCatalogWorkspace({
             {active && <Button size="sm" variant="ghost" onClick={clear}><X className="h-3.5 w-3.5" />{t('catalog:clearFilters')}</Button>}
           </div>
           <div className="flex flex-col gap-2 rounded-xl bg-muted/35 px-3.5 py-2.5">
-            <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-              <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
-                <Label htmlFor="catalog-group" className="shrink-0">{t('pricing:viewAsGroup')}</Label>
-                <Select id="catalog-group" size="sm" className="w-56 max-w-full" value={group} onChange={(group) => patch({ group: group || undefined })} placeholder={t('pricing:baseGroup')}
-                  disabled={!pricing.isSuccess} options={groups.map((g) => ({ value: g.code, label: `${groupName(g)} ×${formatRatio(g.ratio)}` }))} />
-              </div>
-              <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
-                <Label className="shrink-0">{t('catalog:currencyUnit')}</Label>
-                <Segmented size="sm" ariaLabel={t('pricing:tokenUnit')} value={unit} onChange={(unit) => patch({ unit: unit === '1M' ? undefined : unit })} options={[{ value: '1M', label: '1M tokens' }, { value: '1K', label: '1K tokens' }]} />
-              </div>
-            </div>
+            {!comparing && pricingControls}
             <p className="text-xs leading-5 text-muted-foreground">{t(signedIn ? 'catalog:myGroupsHint' : 'catalog:publicGroupsHint')} {t('catalog:priceNote')}</p>
           </div>
           </div>
           </div>
           {/* 分享出来的模型链接失效时，提示必须出现在首屏，而不是埋在分页下面 */}
-          {lookupError && <div className="mt-4"><ErrorState message={describeError(lookupError.error)} onRetry={() => void Promise.all(catalog.details.filter((query) => query.isError).map((query) => query.refetch()))} /></div>}
+          {lookupStatus}
           {search.model && !selected && pricing.isSuccess && detailQuery?.isSuccess && <Alert tone="warning" className="mt-4" onClose={() => patch({ model: undefined })}>{t('catalog:modelMissing')}</Alert>}
-          {pricing.isError ? <div className="mt-5"><ErrorState message={describeError(pricing.error)} onRetry={() => void pricing.refetch()} /></div> : (pricing.isPending || outOfRange) ? <LoadingState /> : <>
+          {pricingStatus ?? <>
             <div className="my-5 flex flex-wrap items-center justify-between gap-3">
               <h2 ref={resultsHeading} tabIndex={-1} className="scroll-mt-24 text-sm font-semibold outline-none" aria-live="polite">{activeVendor ? activeVendor.name || t('catalog:otherVendor') : t('catalog:allModels')}<span className="ml-2 font-normal text-muted-foreground">{t('catalog:resultCount', { n: total })}</span></h2>
               <div className="flex flex-wrap items-center gap-2"><Select aria-label={t('catalog:sort')} value={search.sort ?? 'name'} onChange={(sort) => patch({ sort: sort as CatalogSearch['sort'] })}
@@ -258,14 +297,19 @@ function ModelCatalogWorkspace({
           </>}
         </div>
       </div>
+      {canCompare && <TabPanel id="model-compare-panel" labelledBy="model-tabs-compare" active={comparing} className="min-w-0">
+        {comparing && (pricingStatus ?? lookupStatus ?? (compared.length !== comparedIds.length ? <LoadingState /> : (
+          <CompareWorkspace models={compared} group={group} factor={factor} unit={unit} pricingControls={pricingControls}
+            onRemove={toggleCompare} onBack={() => changeView(false)} />
+        )))}
+      </TabPanel>}
     </>
   )
 
   const overlays = (
     <>
       {selected && <ModelDetails key={selected.model} model={selected} groups={groups} group={group} factor={factor} unit={unit} tab={search.tab ?? 'details'} onTab={(tab) => patch({ tab: tab === 'code' ? 'code' : undefined })} onGroup={(group) => patch({ group: group || undefined })} onClose={() => patch({ model: undefined, tab: undefined })} />}
-      {compared.length > 0 && <CompareTray embedded={embedded} models={compared} onRemove={toggleCompare} onClear={() => setCompare([])} onStart={() => patch({ comparing: true }, false)} />}
-      {search.comparing && compared.length >= 2 && <CompareDrawer models={compared} group={group} factor={factor} unit={unit} onRemove={toggleCompare} onClose={() => patch({ comparing: undefined })} />}
+      {!comparing && compared.length > 0 && <CompareTray embedded={embedded} models={compared} onRemove={toggleCompare} onClear={() => setCompare([])} onStart={() => changeView(true, true)} />}
     </>
   )
 
@@ -289,7 +333,7 @@ function ModelCatalogWorkspace({
         </div>
       </div>
     </header>
-    <main className={cn('mx-auto w-full max-w-[1480px] px-4 pb-12 sm:px-8', compared.length > 0 && 'pb-32')}>
+    <main className={cn('mx-auto w-full max-w-[1480px] px-4 pb-12 sm:px-8', !comparing && compared.length > 0 && 'pb-44 sm:pb-32')}>
       {catalogBody}
     </main>
     {overlays}

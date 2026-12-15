@@ -1,3 +1,16 @@
+export interface UserRow {
+  id: number
+  username: string
+  email: string | null
+  role: number
+  status: number
+  balance_micro: number
+  admin_role_id: number | null
+  price_multiplier: string
+}
+
+export type UserQuick = 'usage' | 'balance' | 'multiplier'
+
 export interface Overview {
   user: {
     id: number

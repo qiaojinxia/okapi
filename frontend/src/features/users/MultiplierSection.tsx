@@ -1,5 +1,5 @@
 import { useMutation } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
 import { FieldGroup } from '@/components/ui/drawer'
@@ -7,21 +7,19 @@ import { Input, Label } from '@/components/ui/input'
 import { toast } from '@/components/ui/toast'
 import { apiFetch } from '@/lib/api'
 
-/// 个人计价系数：计价链上与模型倍率、分组倍率并列的一个乘数
-/// （`实收 = 有效token × 模型倍率 × 分组倍率 × **个人系数** × 命中规则`）。
-///
-/// 此前这一列在用户列表里一直显示着却永远是 ×1——后端根本没有写入路径。
-export function MultiplierSection({
-  userId,
-  current,
-  onDone,
-}: {
+interface MultiplierSectionProps {
   userId: number
   current: string
-  onDone: () => void
-}) {
+  onDone: () => Promise<void>
+  onDirtyChange: (dirty: boolean) => void
+}
+
+export function MultiplierSection({ userId, current, onDone, onDirtyChange }: MultiplierSectionProps) {
   const { t } = useTranslation()
-  const [value, setValue] = useState(current)
+  const [draft, setDraft] = useState<string | null>(null)
+  const value = draft ?? current
+  const dirty = value.trim() !== current
+  useEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange])
   const parsed = Number(value)
   // 与后端同一道闸：非数字 / 负数 / 离谱值都是手滑
   const invalid = value.trim() === '' || !Number.isFinite(parsed) || parsed < 0 || parsed > 1000
@@ -32,9 +30,10 @@ export function MultiplierSection({
         method: 'POST',
         body: { multiplier: value.trim() },
       }),
-    onSuccess: () => {
+    onSuccess: async () => {
       toast.success(t('common:saved'))
-      onDone()
+      await onDone()
+      setDraft(null)
     },
   })
 
@@ -48,11 +47,12 @@ export function MultiplierSection({
             className="w-32 font-mono"
             inputMode="decimal"
             value={value}
-            onChange={(e) => setValue(e.target.value)}
+            disabled={save.isPending}
+            onChange={(e) => setDraft(e.target.value)}
           />
         </div>
         <Button
-          disabled={invalid || save.isPending || value.trim() === current}
+          disabled={invalid || save.isPending || !dirty}
           onClick={() => save.mutate()}
         >
           {t('common:save')}

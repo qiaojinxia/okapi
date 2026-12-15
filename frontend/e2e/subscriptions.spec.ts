@@ -87,11 +87,16 @@ test('有订阅：当前套餐高亮可续期，其它在售套餐停用并说�
   await page.goto('/portal')
   await expect(page.getByRole('link', { name: '订阅剩余 US$12.50' })).toBeVisible()
 
-  await page.route('**/api/me/subscription', (route) => {
-    if (route.request().isNavigationRequest()) return route.fallback()
-    return route.fulfill({ status: 500, json: { error: { code: 'internal_error' } } })
-  })
+  let unavailable = true
+  await page.route('**/api/me/subscription', route => unavailable
+    ? route.fulfill({ status: 500, json: { error: { code: 'internal_error' } } })
+    : route.fallback())
   await page.goto('/portal/plans')
-  await expect(page.getByRole('alert').filter({ hasText: '服务内部错误，请稍后再试' })).toBeVisible()
+  const error = page.getByRole('alert').filter({ hasText: '服务内部错误，请稍后再试' })
+  await expect(error).toBeVisible()
+  unavailable = false
+  await error.getByRole('button', { name: '重试', exact: true }).click()
+  await expect(page.getByText('本周期剩余').locator('..')).toContainText('US$12.50 / US$20.00')
+  await expect(error).toHaveCount(0)
   await expect(page.getByRole('button', { name: '重试' })).toHaveCount(0)
 })

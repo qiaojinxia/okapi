@@ -1302,6 +1302,8 @@ export default {
     compareStart: "Compare",
     compareClear: "Clear",
     compareTitle: "Compare models",
+    compareCatalog: "Catalog",
+    compareBack: "Back to catalog",
     compareHint: "Prices, context and capabilities side by side. Prices use the selected group and unit.",
     compareTable: "Model comparison table",
     compareLowest: "Lowest in row",

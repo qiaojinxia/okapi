@@ -334,12 +334,19 @@ test('Phase 2: 管理台冷启动引导卡、定价规则原地发布闭环与 S
   await expect(onboarding).toContainText('开始配置你的 AI 网关')
   await expect(onboarding.getByRole('link', { name: /新建渠道/ })).toHaveAttribute('href', '/admin/channels?tab=create')
 
-  // 2. 定价规则变更后弹出原地发布条，点击即调用 POST /admin/pricing/publish
+  // 2. 定价规则变更后弹出原地发布条，确认后才发布。
   await page.goto('/admin/rules')
   await page.getByRole('button', { name: '停用' }).first().click()
   const publishAlert = page.getByRole('status').filter({ hasText: '计费规则已改动' })
   await expect(publishAlert).toBeVisible()
   await publishAlert.getByRole('button', { name: '立即发布定价' }).click()
+  const check = page.getByRole('alertdialog')
+  await expect(check).toBeVisible()
+  expect(publishCalls).toEqual([])
+  await check.getByRole('button', { name: '取消' }).click()
+  await expect(publishAlert).toBeVisible()
+  await publishAlert.getByRole('button', { name: '立即发布定价' }).click()
+  await check.getByRole('button', { name: '立即发布定价' }).click()
   await expect.poll(() => publishCalls).toEqual(['/admin/pricing/publish'])
   await expect(publishAlert).toHaveCount(0)
 

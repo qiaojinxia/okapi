@@ -11,6 +11,157 @@ function installAuth(page: Page) {
   })
 }
 
+async function planEditor(page: Page, locale = 'zh-CN', permissions = ['*']) {
+  await page.addInitScript(lang => {
+    localStorage.setItem('okapi.key', 'plan-workspace-e2e')
+    localStorage.setItem('okapi.lang', lang)
+  }, locale)
+  const posts: Record<string, unknown>[] = []
+  const common = { status: 1, code_count: 0, active_subscribers: 0, group_code: null, sort_order: 7 }
+  const plans = [
+    { ...common, id: 1, plan_code: 'starter', display_name: 'Starter', kind: 0, grant_micro: 10_000_000,
+      balance_valid_days: 90, price_micro: 0, period: null, window_hours: null, weekly_quota_micro: null, duration_days: null, description: null },
+    { ...common, id: 2, plan_code: 'metered', display_name: 'Metered', kind: 1, grant_micro: 15_000_000,
+      balance_valid_days: null, price_micro: 20_000_000, period: 4, window_hours: 5, weekly_quota_micro: 100_000_000,
+      duration_days: 30, description: 'Coding plan', group_code: 'vip' },
+  ]
+  await page.route('**/*', route => {
+    const req = route.request()
+    const path = new URL(req.url()).pathname
+    if (req.isNavigationRequest()) return route.fulfill({ path: INDEX_HTML, contentType: 'text/html' })
+    if (!/^\/(api|admin|auth)\//.test(path)) return route.continue()
+    if (path === '/admin/plans' && req.method() === 'POST') {
+      posts.push(req.postDataJSON())
+      return route.fulfill({ json: { plan_id: 2 } })
+    }
+    expect(req.method()).toBe('GET')
+    if (path === '/api/me') return route.fulfill({ json: { user_id: 1, key_id: 1, role: 10, group: 'default', permissions,
+      balance_micro: 0, subscription_remaining_micro: 0, subscription_until_unix: 0 } })
+    if (path === '/admin/groups') return route.fulfill({ json: { data: [{ group_code: 'vip' }, { group_code: 'pro' }] } })
+    if (path === '/admin/plans') return route.fulfill({ json: { data: plans, total: plans.length } })
+    if (path === '/api/notice') return route.fulfill({ json: { notice: null } })
+    return route.fulfill({ json: { data: [] } })
+  })
+  await page.goto('/admin/plans')
+  const work = page.locator('[data-slot="plan-workspace"]')
+  const row = page.getByRole('row').filter({ hasText: 'metered' })
+  await expect(row).toBeVisible()
+  return { posts, work, row, preview: work.locator('aside') }
+}
+
+test('套餐工作区：充值快改升级不丢值，切订阅、切回列表及换对象确认', async ({ page }) => {
+  const { posts, work, row, preview } = await planEditor(page)
+  await page.getByRole('button', { name: 'starter', exact: true }).click()
+  const quick = page.getByRole('dialog')
+  await expect(quick.locator('#p-code')).toBeDisabled()
+  await expect(quick.getByRole('group', { name: '类型' })).toHaveCount(0)
+  await quick.locator('#p-grant').fill('12.5')
+  await quick.locator('#p-days').fill('42.8')
+  await quick.getByRole('button', { name: '转到完整配置' }).click()
+  await expect(quick).toBeHidden()
+  await expect(work.locator('#p-grant')).toHaveValue('12.5')
+  await expect(preview).toContainText('US$12.50')
+  await expect(preview).toContainText('有效 42 天')
+  await work.getByRole('group', { name: '类型' }).getByRole('button', { name: '订阅', exact: true }).click()
+  await expect(work.locator('#p-quota')).toHaveValue('12.5')
+  await expect(preview).toContainText('仅兑换码获得')
+  await page.getByRole('tab', { name: '套餐列表' }).click()
+  await expect(page.getByRole('row').filter({ hasText: 'starter' }).getByRole('button', { name: '删除' })).toBeDisabled()
+  await row.getByRole('button', { name: '编辑', exact: true }).click()
+  const confirm = page.getByRole('alertdialog', { name: '有未保存的更改' })
+  await confirm.getByRole('button', { name: '取消' }).click()
+  await page.getByRole('tab', { name: '编辑套餐 starter' }).click()
+  await expect(work.locator('#p-quota')).toHaveValue('12.5')
+  await work.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(work).toBeHidden()
+  expect(posts).toEqual([{ plan_code: 'starter', display_name: 'Starter', kind: 1, grant_micro: 12_500_000,
+    price_micro: 0, period: 3, duration_days: 30, sort_order: 7 }])
+})
+
+test('套餐工作区：售价快改只显示价格，售价为零保留全部订阅规则', async ({ page }) => {
+  const { posts, row } = await planEditor(page)
+  await row.getByTitle('快速调价').click()
+  const quick = page.getByRole('dialog')
+  await expect(quick.locator('input, select, textarea')).toHaveCount(1)
+  const price = quick.locator('#p-price')
+  await expect(price).toHaveValue('20')
+  await price.fill('-1')
+  await expect(quick.getByRole('button', { name: '保存' })).toBeDisabled()
+  await price.fill('0.0000001')
+  await expect(quick.getByRole('button', { name: '保存' })).toBeDisabled()
+  await price.fill('0')
+  await expect(quick).toContainText('仅兑换码获得')
+  await quick.getByRole('button', { name: '保存' }).click()
+  await expect(quick).toBeHidden()
+  expect(posts).toEqual([{ plan_code: 'metered', display_name: 'Metered', kind: 1, grant_micro: 15_000_000,
+    group_code: 'vip', price_micro: 0, period: 4, window_hours: 5, weekly_quota_micro: 100_000_000,
+    duration_days: 30, sort_order: 7, description: 'Coding plan' }])
+})
+
+test('套餐工作区：售价快改无损转完整，英文窄屏预览与周期互斥', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 })
+  const { posts, work, row, preview } = await planEditor(page, 'en')
+  await row.getByTitle('Quick pricing').click()
+  const quick = page.getByRole('dialog')
+  await quick.locator('#p-price').fill('9.99')
+  await quick.getByRole('button', { name: 'Open full configuration' }).click()
+  await expect(work.locator('#p-price')).toHaveValue('9.99')
+  await expect(preview).toContainText('Customer preview')
+  await expect(preview).toContainText('$15.00 / 5h')
+  await expect(preview).toContainText('$100.00 weekly cap')
+  await expect(preview).toContainText('$9.99')
+  await work.locator('#p-window-hours').fill('169')
+  await expect(work.getByRole('button', { name: 'Save' })).toBeDisabled()
+  await work.locator('#p-window-hours').fill('8')
+  await work.locator('#p-weekly-cap').fill('40')
+  await work.locator('#p-group').selectOption('pro')
+  await work.locator('#p-duration').fill('60')
+  await expect(preview).toContainText('$15.00 / 8h')
+  await expect(preview).toContainText('$40.00 weekly cap')
+  await expect(preview).toContainText('Includes group pro')
+  await expect(preview).toContainText('Valid 60 days')
+  expect(await work.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+  await work.getByRole('group', { name: 'Period', exact: true }).getByRole('button', { name: 'Weekly' }).click()
+  await expect(work.locator('#p-window-hours, #p-weekly-cap')).toHaveCount(0)
+  await expect(preview).not.toContainText('weekly cap')
+  await expect(preview).toContainText('$15.00 / week')
+  await work.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(work).toBeHidden()
+  expect(posts).toEqual([{ plan_code: 'metered', display_name: 'Metered', kind: 1, grant_micro: 15_000_000,
+    group_code: 'pro', price_micro: 9_990_000, period: 2, duration_days: 60, sort_order: 7, description: 'Coding plan' }])
+})
+
+test('套餐工作区：订阅代码和铅笔直达完整编辑，离开页面可取消', async ({ page }) => {
+  const { row, work, posts } = await planEditor(page)
+  await row.getByRole('button', { name: 'metered', exact: true }).click()
+  await expect(work.locator('#p-code')).toBeDisabled()
+  await work.getByRole('button', { name: '取消' }).click()
+  await row.getByRole('button', { name: '编辑', exact: true }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await work.locator('#p-name').fill('Draft')
+  await page.getByRole('button', { name: '返回列表' }).click()
+  await row.getByRole('link', { name: 'vip' }).click()
+  await page.getByRole('alertdialog', { name: '有未保存的更改' }).getByRole('button', { name: '取消' }).click()
+  await row.getByRole('button', { name: 'metered', exact: true }).click()
+  await expect(work.locator('#p-name')).toHaveValue('Draft')
+  await work.getByRole('button', { name: '取消' }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: '放弃修改' }).click()
+  await expect(work).toBeHidden()
+  expect(posts).toEqual([])
+})
+
+test('套餐工作区：仅 pricing.write 可删除，不能新建、编辑或快速调价', async ({ page }) => {
+  const { row, posts } = await planEditor(page, 'zh-CN', ['pricing.read', 'pricing.write'])
+  await expect(page.getByRole('button', { name: '新建套餐' })).toHaveCount(0)
+  await expect(page.getByRole('tab', { name: '新建套餐' })).toHaveCount(0)
+  await expect(row.getByRole('button', { name: '编辑' })).toHaveCount(0)
+  await expect(row.getByRole('button', { name: 'metered' })).toHaveCount(0)
+  await expect(row.getByTitle('快速调价')).toHaveCount(0)
+  await row.getByRole('button', { name: '删除' }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: '取消' }).click()
+  expect(posts).toEqual([])
+})
+
 test('管理端：新建每 5 小时 + 每周上限套餐，并在列表中展示双窗规则', async ({ page }) => {
   await installAuth(page)
   const posts: Record<string, unknown>[] = []
@@ -69,8 +220,10 @@ test('管理端：新建每 5 小时 + 每周上限套餐，并在列表中展�
 
   await page.goto('/admin/plans')
   await page.getByRole('button', { name: '新建套餐' }).first().click()
-  const dialog = page.getByRole('dialog')
+  const dialog = page.locator('[data-slot="plan-workspace"]')
   await expect(dialog).toBeVisible()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(dialog.locator('#p-grant')).toHaveValue('10')
 
   await dialog.getByRole('group', { name: '类型', exact: true }).getByRole('button', { name: '订阅', exact: true }).click()
   await dialog.locator('#p-code').fill('coding-5h')

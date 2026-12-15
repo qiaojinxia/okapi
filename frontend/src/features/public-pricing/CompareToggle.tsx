@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import type { PricingModel } from './types'
 import { cn } from '@/lib/utils'
 
-/// 同时对比的模型数上限：再多，抽屉里的并排列就窄到读不了价格。路由的 `compareList` 与此一致。
+/// 与路由的 `compareList` 保持一致。
 export const MAX_COMPARE = 4
 
 /// 卡片 / 表格行上的"加入对比"开关。满员时未选中的开关禁用并说明原因；含逗号的 ID 无法进入逗号分隔的 URL，同样禁用。

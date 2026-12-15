@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import dayjs from 'dayjs'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { usePermission } from '@/hooks/use-auth'
 import { useTranslation } from 'react-i18next'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -25,16 +26,22 @@ interface PlanOption {
   status: number
 }
 
-/// 用户抽屉"订阅"签（IMPLEMENTATION §11.28）：当前订阅 + 发放 / 续期 + 立即结束 + 历史。
-///
-/// 发放走 `/admin/users/{id}/subscription`（免费，与调余额同一权限点）；同套餐再发即续期，
-/// 异套餐后端 409——下拉里仍列出以便看清有哪些套餐，被拒时由错误文案解释。
-export function SubscriptionSection({ userId, onDone }: { userId: number; onDone: () => void }) {
+interface SubscriptionSectionProps {
+  userId: number
+  onDone: () => void
+  onDirtyChange: (dirty: boolean) => void
+}
+
+export function SubscriptionSection({ userId, onDone, onDirtyChange }: SubscriptionSectionProps) {
   const { t, i18n } = useTranslation()
+  const can = usePermission()
+  const canAdjust = can('user.balance_adjust')
+  const canGrant = canAdjust && can('pricing.read')
   const locale = i18n.language
   const queryClient = useQueryClient()
   const { confirm, dialog } = useConfirm()
   const [planCode, setPlanCode] = useState('')
+  useEffect(() => onDirtyChange(planCode !== ''), [planCode, onDirtyChange])
 
   const sub = useQuery({
     queryKey: qk.userSubscription(userId),
@@ -42,6 +49,7 @@ export function SubscriptionSection({ userId, onDone }: { userId: number; onDone
   })
   const plans = useQuery({
     queryKey: qk.adminPlanOptions,
+    enabled: canGrant,
     queryFn: () => apiFetch<{ data: PlanOption[] }>('/admin/plans?limit=200'),
   })
   const options = (plans.data?.data ?? []).filter((p) => p.kind === 1 && p.status === 1)
@@ -57,6 +65,7 @@ export function SubscriptionSection({ userId, onDone }: { userId: number; onDone
         body: { plan_code: planCode },
       }),
     onSuccess: (r) => {
+      setPlanCode('')
       toast.success(r.outcome === 'renewed' ? t('portal:subRenewed') : t('portal:subActivated'))
       refresh()
     },
@@ -125,10 +134,11 @@ export function SubscriptionSection({ userId, onDone }: { userId: number; onDone
               <dt className="text-muted-foreground">{t('portal:ledgerSource')}</dt>
               <dd className="font-mono">{current.source}</dd>
             </dl>
-            <div>
+            {canAdjust && <div>
               <Button
                 size="sm"
                 variant="destructive"
+                disabled={grant.isPending}
                 loading={cancel.isPending}
                 onClick={() =>
                   confirm({
@@ -141,18 +151,19 @@ export function SubscriptionSection({ userId, onDone }: { userId: number; onDone
               >
                 {t('admin:userSubCancel')}
               </Button>
-            </div>
+            </div>}
           </div>
         )}
       </FieldGroup>
 
-      <FieldGroup title={t('admin:userSubGrant')} hint={t('admin:userSubGrantHint')}>
+      {canGrant && <FieldGroup title={t('admin:userSubGrant')} hint={t('admin:userSubGrantHint')}>
         <div className="flex flex-wrap items-end gap-3">
-          <div className="flex flex-col gap-1.5">
+          <div className="flex min-w-0 max-w-full flex-col gap-1.5">
             <Label htmlFor="sub-plan">{t('admin:planKind_1')}</Label>
             <Select
               id="sub-plan"
-              className="w-56"
+              className="w-56 max-w-full"
+              disabled={grant.isPending || cancel.isPending || !plans.isSuccess}
               value={planCode}
               onChange={setPlanCode}
               placeholder={t('admin:planCode')}
@@ -162,11 +173,12 @@ export function SubscriptionSection({ userId, onDone }: { userId: number; onDone
               }))}
             />
           </div>
-          <Button size="sm" disabled={planCode === ''} loading={grant.isPending} onClick={() => grant.mutate()}>
+          <Button size="sm" disabled={!sub.isSuccess || cancel.isPending || !plans.isSuccess || !options.some(p => p.plan_code === planCode)} loading={grant.isPending} onClick={() => grant.mutate()}>
             {current?.plan_code === planCode ? t('portal:planRenew') : t('admin:userSubGrant')}
           </Button>
         </div>
-      </FieldGroup>
+        {plans.isError && <ErrorState message={describeError(plans.error)} onRetry={() => void plans.refetch()} />}
+      </FieldGroup>}
 
       {sub.data !== undefined && sub.data.history.length > 0 && (
         <FieldGroup title={t('admin:userSubHistory')}>

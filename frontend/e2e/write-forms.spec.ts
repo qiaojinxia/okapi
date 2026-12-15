@@ -293,7 +293,99 @@ test('找回密码：登录页链接带上已填邮箱，提交体含邮箱与�
   await expect(page.getByRole('alert')).toContainText('服务内部错误')
 })
 
-test('用户抽屉：入账按 USD 输入换成 micro 整数，系数按字符串提交并前置校验，分组全量按顺序定优先级，封禁经确认框', async ({ page }) => {
+test('用户工作区：快改转完整管理、跨分区独立保存，换对象和离开有保护', async ({ page }) => {
+  const requests = await prepare(page)
+  const data = ['alice', 'alina'].map((username, i) => ({ id: 7 + i, username, email: null, role: 1, status: 1, balance_micro: 5000000, admin_role_id: null, price_multiplier: '1' }))
+  await page.route('**/admin/users?*', route => route.request().isNavigationRequest()
+    ? route.fallback() : route.fulfill({ json: { total: 12, data } }))
+  await page.route(/\/admin\/users\/[78]\/overview$/, route => {
+    const user = data.find(row => route.request().url().endsWith(`/${row.id}/overview`))
+    return route.fulfill({ json: { user, groups: [], keys: [] } })
+  })
+  await page.route('**/admin/users/*/usage?*', route => route.fulfill({ json: { days: 7, stats_available: true, daily: [], by_model: [], ledger: [] } }))
+  const bodies: Json[] = []
+  const keys: (string | undefined)[] = []
+  await page.route('**/admin/users/7/credit', route => {
+    const req = route.request()
+    keys.push(req.headers()['idempotency-key'])
+    bodies.push(req.postDataJSON())
+    return bodies.length === 1 ? route.fulfill(apiError(500, 'internal_error')) : route.fulfill({ json: { balance_after_micro: 3750000 } })
+  })
+  await page.goto('/admin/users?q=ali&page=2')
+  const alice = page.getByRole('row').filter({ hasText: 'alice' })
+  const alina = page.getByRole('row').filter({ hasText: 'alina' })
+  const quick = page.getByRole('dialog')
+  await alice.locator('[data-slot="user-quick-balance"]').click()
+  await expect(quick.locator('#multiplier')).toHaveCount(0)
+  await quick.locator('#amt').fill('-1.25')
+  await quick.locator('#reason').fill('invoice-7')
+  const check = page.getByRole('alertdialog')
+  await quick.getByRole('button', { name: '入账', exact: true }).click()
+  await expect(check).toContainText('alice (#7)')
+  await expect(check).toContainText('US$1.25')
+  await check.getByRole('button', { name: '取消' }).click()
+  expect(bodies).toHaveLength(0)
+  await quick.getByRole('button', { name: '进入用户管理' }).click()
+  const work = page.locator('[data-slot="user-workspace"]')
+  const tab = (name: string) => work.getByRole('tab', { name, exact: true })
+  await expect(quick).toHaveCount(0)
+  await expect(tab('余额')).toHaveAttribute('aria-selected', 'true')
+  await expect(work.locator('#amt')).toHaveValue('-1.25')
+  await work.locator('#multiplier').fill('0.88')
+  await tab('角色').click()
+  await work.locator('#role').selectOption('10')
+  await work.getByRole('button', { name: '应用角色' }).click()
+  await expect(check).toContainText('alice (#7)')
+  await check.getByRole('button', { name: '取消' }).click()
+  await tab('余额').click()
+  for (let i = 0; i < 2; i++) {
+    await expect(work.locator('#reason')).toHaveValue('invoice-7')
+    await expect(work.locator('#amt')).toHaveValue('-1.25')
+    await work.getByRole('button', { name: '入账', exact: true }).click()
+    await check.getByRole('button', { name: '确认扣减' }).click()
+    if (!i) await expect(page.getByRole('alert').filter({ hasText: '服务内部错误' })).toBeVisible()
+  }
+  await expect(work.locator('#amt')).toHaveValue('')
+  expect(keys[0]).toBeTruthy()
+  expect(keys[0]).toEqual(keys[1])
+  expect(bodies).toEqual(Array(2).fill({ amount_micro: -1250000, reason: 'invoice-7' }))
+  await expect(work.locator('#multiplier')).toHaveValue('0.88')
+  await expect(work.locator('[data-slot="tab-dirty"]')).toHaveCount(2)
+  await page.getByRole('button', { name: '返回列表' }).click()
+  await expect(page.locator('#u-search')).toHaveValue('ali')
+  await expect(page).toHaveURL(/page=2/)
+  await alina.getByRole('button', { name: '管理' }).click()
+  await check.getByRole('button', { name: '取消' }).click()
+  await page.getByRole('tab', { name: /alice/ }).click()
+  await tab('角色').click()
+  await expect(work.locator('#role')).toHaveValue('10')
+  await work.getByRole('link', { name: /近 7 天调用明细/ }).click()
+  await check.getByRole('button', { name: '取消' }).click()
+  await page.getByRole('button', { name: '返回列表' }).click()
+  await alina.locator('[data-slot="user-quick-price"]').click()
+  await check.getByRole('button', { name: '放弃修改' }).click()
+  await expect(quick).toContainText('alina')
+  await expect(quick.locator('#multiplier')).toHaveValue('1')
+  await expect(quick.locator('#amt')).toHaveCount(0)
+  expect(requests.filter(r => !r.startsWith('GET'))).toEqual([])
+})
+
+test('用户工作区：只读账号能看订阅，不显示不可用的操作或请求无权访问的资料', async ({ page }) => {
+  const requests = await prepare(page, { permissions: ['user.read'] })
+  await page.route('**/admin/users?*', route => route.fulfill({ json: { total: 1, data: [{ id: 8, username: 'alina', role: 1, status: 1, price_multiplier: '1', balance_micro: 0 }] } }))
+  await page.route('**/admin/users/8/subscription', route => route.fulfill({ json: { subscription: null, history: [] } }))
+  await page.goto('/admin/users')
+  await expect(page.locator('[data-slot^="user-quick-"]')).toHaveCount(0)
+  await page.getByRole('row').filter({ hasText: 'alina' }).getByRole('button', { name: '管理' }).click()
+  const work = page.locator('[data-slot="user-workspace"]')
+  await expect(work.getByText('当前没有激活的订阅。')).toBeVisible()
+  await expect(work.getByRole('tab')).toHaveCount(1)
+  await expect(work.locator('input, select')).toHaveCount(0)
+  await expect(work.getByRole('link', { name: /调用明细/ })).toHaveCount(0)
+  expect(requests.filter(r => /\/(roles|overview|plans|usage|groups)$/.test(r))).toEqual([])
+})
+
+test('用户工作区：入账按 USD 输入换成 micro 整数，系数按字符串提交并前置校验，分组全量按顺序定优先级，封禁经确认框', async ({ page }) => {
   await prepare(page)
   const posts: { path: string; body: Json }[] = []
   let status = 1
@@ -349,7 +441,7 @@ test('用户抽屉：入账按 USD 输入换成 micro 整数，系数按字符�
 
   await page.goto('/admin/users')
   await page.getByRole('row').filter({ hasText: 'alice' }).getByRole('button', { name: '管理', exact: true }).click()
-  const drawer = await openedDialog(page)
+  const drawer = page.locator('[data-slot="user-workspace"]')
   await expect(drawer.getByRole('heading', { name: '用户 #7' })).toBeVisible()
 
   // 余额：界面填 USD，提交 micro 整数；浮点边界值也必须落到整数
@@ -359,10 +451,12 @@ test('用户抽屉：入账按 USD 输入换成 micro 整数，系数按字符�
   await drawer.locator('#amt').fill('12.34')
   await drawer.locator('#reason').fill('refund ticket 42')
   await credit.click()
+  await page.getByRole('alertdialog').getByRole('button', { name: /^确认(入账|扣减)$/ }).click()
   await expect(page.getByRole('status').filter({ hasText: '入账后余额' })).toBeVisible()
   await expect(drawer.locator('#amt')).toHaveValue('')
   await drawer.locator('#amt').fill('0.29')
   await credit.click()
+  await page.getByRole('alertdialog').getByRole('button', { name: /^确认(入账|扣减)$/ }).click()
   await expect(page.getByRole('status').filter({ hasText: '入账后余额' })).toHaveCount(2)
   // 写不成金额的不放行：`Number('1e3')` 是 1000、`Number('abc')` 兜成 0，以前都会照发
   for (const junk of ['1e3', 'abc', '1.0000001', '0', '--1']) {
@@ -371,6 +465,7 @@ test('用户抽屉：入账按 USD 输入换成 micro 整数，系数按字符�
   }
   await drawer.locator('#amt').fill('-2.5')
   await credit.click()
+  await page.getByRole('alertdialog').getByRole('button', { name: /^确认(入账|扣减)$/ }).click()
   // 成功后清空输入框
   await expect(drawer.locator('#amt')).toHaveValue('')
   expect(posts.filter((p) => p.path.endsWith('/credit')).map((p) => p.body)).toEqual([
@@ -382,6 +477,7 @@ test('用户抽屉：入账按 USD 输入换成 micro 整数，系数按字符�
   creditFail = true
   await drawer.locator('#amt').fill('1')
   await credit.click()
+  await page.getByRole('alertdialog').getByRole('button', { name: /^确认(入账|扣减)$/ }).click()
   await expect(page.getByRole('alert').filter({ hasText: '服务内部错误' })).toBeVisible()
   await page.getByRole('alert').getByRole('button', { name: '关闭', exact: true }).click()
   creditFail = false
@@ -431,6 +527,9 @@ test('用户抽屉：入账按 USD 输入换成 micro 整数，系数按字符�
   })
 
   groupsFail = true
+  await expect(drawer.getByRole('button', { name: '保存', exact: true })).toBeDisabled()
+  await groupSearch.fill('vip')
+  await drawer.getByRole('option', { name: /vip/ }).click()
   await drawer.getByRole('button', { name: '保存', exact: true }).click()
   await expect(page.getByRole('alert').filter({ hasText: '服务内部错误' })).toBeVisible()
   await page.getByRole('alert').getByRole('button', { name: '关闭', exact: true }).click()
@@ -658,7 +757,7 @@ test('模型定价抽屉：倍率轴按十进制字符串提交，空档位行�
   expect(posts[1].tier_ratios).toEqual({})
 })
 
-test('套餐抽屉：充值模板与订阅两种形态字段互斥，USD 换 micro、天数取整、空值不发键，订阅缺有效期不放行', async ({ page }) => {
+test('套餐工作区：充值模板与订阅两种形态字段互斥，USD 换 micro、天数取整、空值不发键，订阅缺有效期不放行', async ({ page }) => {
   await prepare(page)
   const posts: Json[] = []
   const plans: Json[] = [{
@@ -705,7 +804,7 @@ test('套餐抽屉：充值模板与订阅两种形态字段互斥，USD 换 mic
 
   // 新建订阅：切到订阅形态后字段区替换；有效期为空不放行；售价空 = 不售卖（0）
   await page.getByRole('button', { name: '新建套餐' }).click()
-  const create = await openedDialog(page)
+  const create = page.locator('[data-slot="plan-workspace"]')
   await create.locator('#p-code').fill('pro-monthly')
   await create.locator('#p-name').fill('Pro')
   await create.getByRole('group', { name: '类型', exact: true }).getByRole('button', { name: '订阅', exact: true }).click()
@@ -1039,7 +1138,7 @@ test('价格分组抽屉：倍率按字符串提交、有序池列表从后端�
   await expect(page.getByRole('button', { name: '重试' })).toBeVisible()
 })
 
-test('计费规则抽屉：按类型只发该类型字段，阈值 USD 换 micro，空范围不发键，时段星期勾选排序；列表上下线与删除提示需发布', async ({ page }) => {
+test('计费规则工作区：按类型只发该类型字段，阈值 USD 换 micro，空范围不发键，时段星期勾选排序；列表上下线与删除提示需发布', async ({ page }) => {
   await prepare(page)
   const posts: Json[] = []
   const toggles: { path: string; body: Json }[] = []
@@ -1067,7 +1166,7 @@ test('计费规则抽屉：按类型只发该类型字段，阈值 USD 换 micro
   await page.goto('/admin/rules')
   // 编辑既有时段规则：类型 / 参数 / 星期 / 范围全部回填，code 锁定
   await page.getByRole('row').filter({ hasText: 'night-discount' }).getByRole('button', { name: '编辑', exact: true }).click()
-  const edit = await openedDialog(page)
+  const edit = page.locator('[data-slot="rule-workspace"]')
   await expect(edit.getByRole('heading', { name: '编辑规则 night-discount' })).toBeVisible()
   await expect(edit.locator('#r-code')).toBeDisabled()
   await expect(edit.locator('#r-type')).toHaveValue('time_based')
@@ -1112,7 +1211,7 @@ test('计费规则抽屉：按类型只发该类型字段，阈值 USD 换 micro
 
   // 新建阶梯量规则：阈值 USD → micro；时段字段不发；空范围三键都不发
   await page.getByRole('button', { name: '新建规则' }).click()
-  const create = await openedDialog(page)
+  const create = page.locator('[data-slot="rule-workspace"]')
   await create.locator('#r-type').selectOption('volume')
   await create.locator('#r-code').fill('heavy-users')
   await create.locator('#r-mult').fill('0.85')
@@ -2045,7 +2144,7 @@ test('渠道抽屉其余页签：凭证轮换单独提交且清空输入；拉�
   await expect(page.getByRole('alert').filter({ hasText: '服务内部错误' })).toBeVisible()
 })
 
-test('用户抽屉其余页签：角色只发改动的那一项、订阅只列在售订阅套餐且发放 / 结束各打端点、余额有效期按日期换 UTC 零点且清空发 null', async ({ page }) => {
+test('用户工作区其余页签：角色只发改动项、订阅仅列在售订阅套餐，余额有效期按本地日末提交且清空发 null', async ({ page }) => {
   await prepare(page)
   const calls: { path: string; method: string; body: Json }[] = []
   let subscription: Json | null = null
@@ -2110,7 +2209,7 @@ test('用户抽屉其余页签：角色只发改动的那一项、订阅只列�
 
   await page.goto('/admin/users')
   await page.getByRole('row').filter({ hasText: 'alice' }).getByRole('button', { name: '管理', exact: true }).click()
-  const drawer = await openedDialog(page)
+  const drawer = page.locator('[data-slot="user-workspace"]')
   await expect(drawer.getByText('统计服务未启用（需配置 ClickHouse）')).toBeVisible()
   await expect(drawer.getByText('最近余额变动')).toBeVisible()
   await expect(drawer.getByText('暂无数据').first()).toBeVisible()
@@ -2122,17 +2221,21 @@ test('用户抽屉其余页签：角色只发改动的那一项、订阅只列�
   await drawer.locator('#role').selectOption('10')
   roleFail = true
   await apply.click()
+  await page.getByRole('alertdialog').getByRole('button', { name: '应用角色' }).click()
   await expect(page.getByRole('alert').filter({ hasText: '服务内部错误' })).toBeVisible()
   await page.getByRole('alert').getByRole('button', { name: '关闭', exact: true }).click()
   roleFail = false
   let done = page.waitForRequest((r) => r.url().endsWith('/role'))
   await apply.click()
+  await page.getByRole('alertdialog').getByRole('button', { name: '应用角色' }).click()
   await done
   expect(calls[0]).toEqual({ path: '/admin/users/7/role', method: 'POST', body: { role: 10 } })
-  await drawer.locator('#role').selectOption('')
+  await expect(drawer.locator('#role')).toHaveValue('')
+  await expect(apply).toBeDisabled()
   await drawer.locator('#arole').selectOption('3')
   done = page.waitForRequest((r) => r.url().endsWith('/role'))
   await apply.click()
+  await page.getByRole('alertdialog').getByRole('button', { name: '应用角色' }).click()
   await done
   expect(calls[1].body).toEqual({ admin_role_id: 3 })
 
@@ -2195,7 +2298,7 @@ test('用户抽屉其余页签：角色只发改动的那一项、订阅只列�
   })
   await page.reload()
   await page.getByRole('row').filter({ hasText: 'alice' }).getByRole('button', { name: '管理', exact: true }).click()
-  const failed = await openedDialog(page)
+  const failed = page.locator('[data-slot="user-workspace"]')
   await failed.getByRole('tab', { name: '订阅', exact: true }).click()
   await expect(failed.getByRole('alert').filter({ hasText: '服务内部错误，请稍后再试' })).toBeVisible()
 })

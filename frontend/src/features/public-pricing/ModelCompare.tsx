@@ -1,4 +1,4 @@
-import { Check, Scale, X } from 'lucide-react'
+import { ArrowLeft, Check, Scale, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { PricingModel, TokenUnit } from './types'
 import { capabilityKeys, formatContextWindow, modelCapabilities, modelPrice, modelVendor, nonnegative } from './catalog-data'
@@ -8,7 +8,7 @@ import { VendorIcon } from '@/components/vendor-icon'
 import { MAX_COMPARE } from './CompareToggle'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Drawer } from '@/components/ui/drawer'
+import { Table } from '@/components/ui/table'
 import { formatUnitPrice } from '@/lib/money'
 import { cn } from '@/lib/utils'
 
@@ -18,7 +18,7 @@ export function CompareTray({ models, onRemove, onClear, onStart, embedded = fal
   models: PricingModel[]; onRemove: (model: string) => void; onClear: () => void; onStart: () => void; embedded?: boolean
 }) {
   const { t } = useTranslation()
-  return <div role="region" aria-label={t('catalog:compareTrayLabel')}
+  return <div id="model-compare-tray" tabIndex={-1} role="region" aria-label={t('catalog:compareTrayLabel')}
     className={embedded
       ? 'sticky bottom-4 z-20 mt-6 rounded-xl border border-border bg-card shadow-popover'
       : 'fixed inset-x-0 bottom-0 z-30 border-t border-border bg-card shadow-tray'}>
@@ -39,7 +39,7 @@ export function CompareTray({ models, onRemove, onClear, onStart, embedded = fal
       {models.length < 2 && <span className="w-full text-xs text-muted-foreground sm:w-auto">{t('catalog:compareNeedTwo')}</span>}
       <div className="ml-auto flex items-center gap-2">
         <Button variant="ghost" size="sm" onClick={onClear}>{t('catalog:compareClear')}</Button>
-        <Button size="sm" disabled={models.length < 2} onClick={onStart}><Scale className="h-3.5 w-3.5" />{t('catalog:compareStart')}</Button>
+        <Button id="model-compare-start" size="sm" disabled={models.length < 2} onClick={onStart}><Scale className="h-3.5 w-3.5" />{t('catalog:compareStart')}</Button>
       </div>
     </div>
   </div>
@@ -48,11 +48,17 @@ export function CompareTray({ models, onRemove, onClear, onStart, embedded = fal
 type Cell = { node: React.ReactNode; value?: number | null }
 interface Row { key: string; label: string; best?: 'low' | 'high'; cells: Cell[] }
 
-/// 并排对比抽屉：价格、规格、能力、接入情况逐行对齐；数值行把同行最优的格子标成绿色（至少两个有值且不全相同）。
-export function CompareDrawer({ models, group, factor, unit, onRemove, onClose }: {
-  models: PricingModel[]; group: string; factor: number | null; unit: TokenUnit
-  onRemove: (model: string) => void; onClose: () => void
-}) {
+interface CompareWorkspaceProps {
+  models: PricingModel[]
+  group: string
+  factor: number | null
+  unit: TokenUnit
+  pricingControls: React.ReactNode
+  onRemove: (model: string) => void
+  onBack: () => void
+}
+
+export function CompareWorkspace({ models, group, factor, unit, pricingControls, onRemove, onBack }: CompareWorkspaceProps) {
   const { t, i18n } = useTranslation()
   const locale = i18n.language
   const dash = <span className="text-muted-foreground">—</span>
@@ -98,19 +104,29 @@ export function CompareDrawer({ models, group, factor, unit, onRemove, onClose }
     if (known.every((value) => value === target)) return new Set<number>()
     return new Set(values.flatMap((value, index) => value === target ? [index] : []))
   }
-  return <Drawer open onClose={onClose} title={t('catalog:compareTitle')} description={t('catalog:compareHint')} size="xl">
-    <div className="overflow-x-auto">
-      {/* 定宽布局：列宽均分，模型名 / ID 在列内截断，而不是被最长的那列撑出横向滚动、把最后一列的"移出"按钮挤到视口外 */}
-      <table aria-label={t('catalog:compareTable')} style={{ minWidth: `${8 + models.length * 10}rem` }} className="w-full table-fixed border-separate border-spacing-0 text-sm">
+  return <section data-slot="model-compare-workspace" aria-label={t('catalog:compareTitle')} className="@container/compare min-w-0 space-y-3 sm:space-y-4">
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="min-w-0 space-y-1">
+        <h2 className="text-sm font-semibold tabular-nums sm:text-base">{t('catalog:compareTray', { n: models.length, max: MAX_COMPARE })}</h2>
+        <p className="hidden text-xs leading-5 text-muted-foreground sm:block">{t('catalog:compareHint')}</p>
+      </div>
+      <Button variant="outline" size="sm" className="max-md:h-11 @max-[22rem]/compare:hidden" onClick={onBack}>
+        <ArrowLeft aria-hidden className="size-4" />{t('catalog:compareBack')}
+      </Button>
+    </div>
+    {pricingControls}
+    <Table stickyHeader stickyFirstColumn aria-label={t('catalog:compareTable')}
+      wrapperClassName="max-h-[max(22rem,calc(100dvh-16rem))]" style={{ minWidth: `${6 + models.length * 11}rem` }}
+      className="table-fixed border-separate border-spacing-0 text-sm">
         <thead>
           <tr>
-            <th scope="col" className="sticky left-0 z-10 w-32 bg-card" />
-            {models.map((model) => <th key={model.model} scope="col" className="border-b border-border px-3 pb-4 text-left align-top font-normal">
+            <th scope="col" className="w-24 border-b border-border px-3 py-4 text-left align-bottom text-xs font-medium text-muted-foreground sm:w-36">{t('pricing:model')}</th>
+            {models.map((model) => <th key={model.model} scope="col" className="border-b border-border px-3 py-4 text-left align-top font-normal sm:px-4">
               {/* 图标与"移出"同一行、名称与 ID 在其下占满整列：四列并排时名字不再被截成 "Claude So..." */}
               <div className="flex items-center justify-between">
                 <VendorIcon vendor={modelVendor(model)} size="sm" />
                 <button type="button" onClick={() => onRemove(model.model)} aria-label={t('catalog:compareRemoveFor', { model: model.display_name || model.model })}
-                  className="-mr-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 sm:h-7 sm:w-7"><X aria-hidden className="h-4 w-4" /></button>
+                  className="-mr-1 flex size-11 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 md:size-8"><X aria-hidden className="size-4" /></button>
               </div>
               <p className="mt-2 truncate text-xs text-muted-foreground">{modelVendor(model).name || t('catalog:otherVendor')}</p>
               <p className="text-sm font-semibold leading-snug [overflow-wrap:anywhere]">{model.display_name || model.model}</p>
@@ -122,9 +138,9 @@ export function CompareDrawer({ models, group, factor, unit, onRemove, onClose }
           {rows.map((row) => {
             const best = bestIndexes(row)
             return <tr key={row.key} className="group">
-              <th scope="row" className="sticky left-0 z-10 border-b border-border/60 bg-card py-3 pr-3 text-left text-xs font-normal leading-snug text-muted-foreground">{row.label}</th>
+              <th scope="row" className="border-b border-border/60 px-3 py-3 text-left text-xs font-medium leading-snug text-muted-foreground [overflow-wrap:anywhere]">{row.label}</th>
               {row.cells.map((cell, index) => <td key={models[index].model}
-                className={cn('border-b border-border/60 px-3 py-3 tabular-nums', best.has(index) && 'font-semibold text-success-ink')}
+                className={cn('border-b border-border/60 px-3 py-3 tabular-nums [overflow-wrap:anywhere] sm:px-4', best.has(index) && 'bg-success-soft/40 font-semibold text-success-ink')}
                 title={best.has(index) ? t(row.best === 'low' ? 'catalog:compareLowest' : 'catalog:compareHighest') : undefined}>
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span>{cell.node}</span>
@@ -134,7 +150,6 @@ export function CompareDrawer({ models, group, factor, unit, onRemove, onClose }
             </tr>
           })}
         </tbody>
-      </table>
-    </div>
-  </Drawer>
+    </Table>
+  </section>
 }

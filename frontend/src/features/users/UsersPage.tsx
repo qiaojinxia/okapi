@@ -1,6 +1,5 @@
-import { Settings2 } from 'lucide-react'
+import { ArrowLeft, Settings2, Users } from 'lucide-react'
 import { getRouteApi } from '@tanstack/react-router'
-import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -12,7 +11,12 @@ import { SearchInput } from '@/components/ui/search-input'
 import { ListState } from '@/components/ui/list-state'
 import { TBody, THead, Table, Td, Th, Tr } from '@/components/ui/table'
 import { UsageCell, useEntityUsage } from '@/components/usage-cell'
+import { Tabs } from '@/components/ui/tabs'
+import { WorkspaceLeaveGuard } from '@/components/ui/workspace-leave-guard'
 import { UserDrawer } from '@/features/users/UserDrawer'
+import type { UserQuick, UserRow } from '@/features/users/types'
+import { usePermission } from '@/hooks/use-auth'
+import { useWorkspaceEditor } from '@/hooks/use-workspace-editor'
 import { useDraft } from '@/hooks/use-draft'
 import { pagedPath, usePagedQuery, withFilters } from '@/hooks/use-paged-query'
 import type { Paged } from '@/hooks/use-paged-query'
@@ -24,23 +28,7 @@ import { roleLabel } from '@/lib/roles'
 
 const routeApi = getRouteApi('/admin/users')
 
-interface UserRow {
-  id: number
-  username: string
-  email: string | null
-  role: number
-  status: number
-  balance_micro: number
-  admin_role_id: number | null
-  price_multiplier: string
-}
-
-
-
-/// 用户列表页。
-///
-/// 只负责找人：搜索、翻页、进入某个用户的管理抽屉。角色定义在 /admin/roles，
-/// 此前两者同页会让人以为编辑角色只影响当前选中的用户。
+const quickClass = '-mx-1 cursor-pointer rounded px-1 py-1.5 underline decoration-muted-foreground/40 decoration-dotted underline-offset-4 hover:bg-primary-subtle hover:text-primary-ink focus-visible:outline-2 focus-visible:outline-ring'
 export function UsersPage() {
   const { t, i18n } = useTranslation()
   // 搜索词与页码都在地址里：刷新 / 分享 / 从用户抽屉深链出去再后退，都回到原来那一页
@@ -48,7 +36,16 @@ export function UsersPage() {
   const navigate = routeApi.useNavigate()
   const query = search.q ?? ''
   const [draft, setDraft] = useDraft(query)
-  const [selected, setSelected] = useState<number | null>(null)
+  const can = usePermission()
+  const task = useWorkspaceEditor<{ user: UserRow; focus?: UserQuick }>()
+  const { editor, visible } = task
+  const open = (user: UserRow, focus?: UserQuick) => {
+    if (editor?.item.user.id === user.id && (!focus || task.dirty)) {
+      task.setVisible(true)
+      return
+    }
+    task.start({ user, focus }, !!focus)
+  }
   // 搜索词与页码同一次导航更新：只按"新词 + 第一页"请求一次，不会先按旧页码空跑一趟
   const applySearch = (value: string) =>
     void navigate({ search: withFilters({ q: text(value) }), resetScroll: false })
@@ -68,10 +65,23 @@ export function UsersPage() {
     <div className="list-page">
       <PageHeader
         title={t('admin:usersTitle')}
-        description={t('admin:usersDesc')}
-        meta={users.data && t('admin:usersTotal', { total: users.data.total })}
+        className={visible ? 'flex-row items-center justify-between gap-2' : undefined}
+        description={visible ? undefined : t('admin:usersDesc')}
+        meta={!visible && users.data && t('admin:usersTotal', { total: users.data.total })}
+        action={visible ? <Button variant="outline" onClick={() => task.setVisible(false)}>
+          <ArrowLeft aria-hidden className="size-4" />{t('admin:workspaceBack')}
+        </Button> : undefined}
       />
-
+      {task.dialog}
+      <WorkspaceLeaveGuard dirty={task.dirty} />
+      {editor && !editor.quick && <Tabs id="users-tabs" variant="underline" ariaLabel={t('admin:usersTitle')}
+        active={visible ? 'edit' : 'list'} onChange={id => task.setVisible(id === 'edit')}
+        items={[
+          { id: 'list', label: t('admin:usersTitle'), icon: Users, panelId: 'users-list' },
+          { id: 'edit', label: `${editor.item.user.username} · #${editor.item.user.id}`, panelId: 'users-edit', dirty: task.dirty },
+        ]} />}
+      <div id="users-list" role={editor && !editor.quick ? 'tabpanel' : undefined}
+        aria-labelledby={editor && !editor.quick ? 'users-tabs-list' : undefined} hidden={visible} className="list-page-section">
       <Toolbar
         selectionClassName="break-words sm:max-w-sm"
         filters={
@@ -145,8 +155,8 @@ export function UsersPage() {
                 <Td className="max-w-48 font-medium">
                   <button
                     type="button"
-                    onClick={() => setSelected(u.id)}
-                    className="block max-w-full cursor-pointer truncate rounded-sm text-left outline-none transition-[color,background-color,border-color] hover:text-primary-ink hover:underline hover:underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
+                    onClick={() => open(u, can('user.assist') ? 'usage' : undefined)}
+                    className="block max-w-full cursor-pointer truncate rounded-sm text-left outline-none transition-colors hover:text-primary-ink hover:underline hover:underline-offset-4 focus-visible:outline-2 focus-visible:outline-ring"
                     title={u.username}
                   >
                     {u.username}
@@ -166,7 +176,12 @@ export function UsersPage() {
                     {u.status === 1 ? t('common:enabled') : t('common:disabled')}
                   </Badge>
                 </Td>
-                <Td numeric className="font-medium">{formatMoney(u.balance_micro, i18n.language)}</Td>
+                <Td numeric className="font-medium">
+                  {can('user.balance_adjust') ? <button type="button" className={quickClass} data-slot="user-quick-balance"
+                    aria-description={t('admin:creditUsd')} title={t('admin:creditUsd')} onClick={() => open(u, 'balance')}>
+                    {formatMoney(u.balance_micro, i18n.language)}
+                  </button> : formatMoney(u.balance_micro, i18n.language)}
+                </Td>
                 {usage.enabled && (
                   <Td>
                     <UsageCell
@@ -176,15 +191,16 @@ export function UsersPage() {
                     />
                   </Td>
                 )}
-                <Td numeric className="font-mono text-xs">{u.price_multiplier != null ? `×${u.price_multiplier}` : '—'}</Td>
+                <Td numeric className="font-mono text-xs">
+                  {u.price_multiplier == null ? '—' : can('pricing.write') ? (
+                    <button type="button" className={quickClass} data-slot="user-quick-price" title={t('admin:userMultiplier')}
+                      onClick={() => open(u, 'multiplier')}>×{u.price_multiplier}</button>
+                  ) : `×${u.price_multiplier}`}
+                </Td>
                 <Td>
                   <div className="flex items-center justify-end">
                     <ActionGroup label={t('common:actions')}>
-                      <IconButton
-                        icon={Settings2}
-                        label={t('admin:usersManage')}
-                        onClick={() => setSelected(u.id)}
-                      />
+                      <IconButton icon={Settings2} label={t('admin:usersManage')} onClick={() => open(u)} />
                     </ActionGroup>
                   </div>
                 </Td>
@@ -193,12 +209,20 @@ export function UsersPage() {
           </TBody>
         </Table>
       </ListState>
-
       <Pagination {...pager} total={users.data?.total} />
+      </div>
 
-      {selected !== null && (
-        <UserDrawer userId={selected} onClose={() => setSelected(null)} />
-      )}
+      {editor && <UserDrawer
+        key={editor.key}
+        row={rows.find(u => u.id === editor.item.user.id) ?? editor.item.user}
+        focus={editor.item.focus}
+        quick={editor.quick}
+        active={visible}
+        onExpand={task.expand}
+        onDirtyChange={task.setDirty}
+        onCancel={() => task.discard(task.finish)}
+        onClose={task.finish}
+      />}
     </div>
   )
 }

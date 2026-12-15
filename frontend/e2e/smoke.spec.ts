@@ -320,7 +320,7 @@ test('管理端：总览实时条 + 健康芯片 + 日志页统计条/过滤 + �
   await expect(main.getByText(/条待处理|pending/).first()).toBeVisible({ timeout: 10_000 })
   await expect(main.getByRole('button', { name: /^重投|^Requeue/ })).toBeDisabled()
 
-  // 用户抽屉：落地签是"用量"（先看行为再动手），且含"最近余额变动"块。
+  // 用户工作区：落地签是"用量"（先看行为再动手），且含"最近余额变动"块。
   // 开发库有上千个测试用户，rootadmin 不在首页——走页面自己的搜索（回车检索）
   await page.goto('/admin/users')
   await page.locator('#u-search').fill('rootadmin')
@@ -328,7 +328,7 @@ test('管理端：总览实时条 + 健康芯片 + 日志页统计条/过滤 + �
   const row = main.getByRole('row').filter({ hasText: 'rootadmin' })
   await expect(row).toBeVisible({ timeout: 10_000 })
   await row.getByRole('button', { name: /^管理$|^Manage$/ }).click()
-  const drawer = page.getByRole('dialog')
+  const drawer = page.locator('[data-slot="user-workspace"]')
   await expect(drawer.getByRole('tab', { name: /^用量$|^Usage$/ })).toHaveAttribute(
     'aria-selected',
     'true',

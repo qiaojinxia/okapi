@@ -2,7 +2,11 @@ import { useMutation, useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
-import { Drawer, FieldGroup } from '@/components/ui/drawer'
+import { Package } from 'lucide-react'
+import { Badge } from '@/components/ui/badge'
+import { FieldGroup } from '@/components/ui/drawer'
+import { GuidedSummaryCard } from '@/components/ui/guided-workspace'
+import { EditorSurface, type EditorModeProps } from '@/components/ui/workspace-panel'
 import { Input, Label } from '@/components/ui/input'
 import { Segmented } from '@/components/ui/segmented'
 import { Select } from '@/components/ui/select'
@@ -15,7 +19,6 @@ import { qk } from '@/lib/query-keys'
 
 import { scaledInteger } from '@/features/settings/setting-catalog'
 
-/// 套餐抽屉；`initial` 给出即为编辑（plan_code 锁定，后端按 code upsert）。
 /// 编辑态回填所需的最小字段（与 PlansPage 的 PlanRow 兼容）。
 export interface PlanInitial {
   plan_code: string
@@ -62,15 +65,14 @@ function intOrUndef(raw: string): number | undefined {
 
 /// 两种形态共用一张表：kind 决定"入账一次"还是"每窗重置"。切换时字段区随之替换，
 /// 而不是把八个字段一起摊开——运营建充值模板时不该看到"周期"这种词。
-export function PlanDrawer({
-  onClose,
-  onDone,
-  initial,
-}: {
-  onClose: () => void
+interface PlanDrawerProps extends EditorModeProps {
+  initial: PlanInitial | undefined
+  writable: boolean
+  onCancel: () => void
   onDone: () => void
-  initial?: PlanInitial
-}) {
+}
+
+export function PlanDrawer({ initial, writable, onCancel, onDone, ...surface }: PlanDrawerProps) {
   const { t, i18n } = useTranslation()
   const editing = initial !== undefined
   const [kind, setKind] = useState<0 | 1>(initial?.kind ?? 0)
@@ -91,13 +93,17 @@ export function PlanDrawer({
   })
 
   // 分组从后端拉，避免手输不存在的 group_code（后端会 400，但太晚）
+  const priceOnly = surface.quick && kind === 1
   const groups = useQuery({
+    enabled: !priceOnly,
     queryKey: qk.adminGroups,
     queryFn: async () => ({ data: await loadAll<{ group_code: string }>('/admin/groups', (g) => g.group_code) }),
   })
 
   const grantMicro = toMicro(form.grant_usd)
   const priceMicro = form.price_usd.trim() === '' ? 0 : toMicro(form.price_usd)
+  const priceInvalid = !Number.isFinite(Number(form.price_usd)) || !Number.isSafeInteger(priceMicro) || priceMicro < 0 ||
+    (priceMicro === 0 && Number(form.price_usd) !== 0)
   const durationDays = intOrUndef(form.duration_days)
   const windowHoursRaw = intOrUndef(form.window_hours)
   const windowHours =
@@ -111,7 +117,7 @@ export function PlanDrawer({
   const subscriptionInvalid =
     kind === 1 &&
     (durationDays === undefined ||
-      priceMicro < 0 ||
+      priceInvalid ||
       (form.period === 4 && windowHours === undefined) ||
       weeklyCap.invalid)
   // 编辑时 code 锁定，只在新建时按机器标识规则校验（后端 ensure_code，最长 64）
@@ -139,7 +145,7 @@ export function PlanDrawer({
       }),
     onSuccess: () => {
       onDone()
-      onClose()
+      surface.onClose()
     },
   })
 
@@ -149,22 +155,73 @@ export function PlanDrawer({
     form.period === 4 && windowHours !== undefined
       ? t('admin:planPeriodHours', { hours: windowHours })
       : periodLabel(form.period)
+  const snapshot = JSON.stringify([kind, form])
+  const [original] = useState(snapshot)
+  const dirty = snapshot !== original
+  const amount = grantMicro > 0 ? money(grantMicro) : '—'
+  const days = kind === 1 ? durationDays : intOrUndef(form.balance_valid_days)
+  const quota = kind === 0 ? amount
+    : form.period !== 4 ? t(`portal:planPerPeriod_${form.period}`, { amount })
+    : windowHours === undefined ? '—' : t('portal:planPerPeriod_4', { amount, hours: windowHours })
+  const priceField = (
+    <div className="flex min-w-0 flex-col gap-1.5">
+      <Label htmlFor="p-price">{t('admin:planPrice')}</Label>
+      <Input id="p-price" className={priceOnly ? 'w-full' : 'w-28'} inputMode="decimal"
+        value={form.price_usd} aria-invalid={priceInvalid || undefined}
+        placeholder={t('admin:planPriceNotForSale')}
+        onChange={e => setForm(f => ({ ...f, price_usd: e.target.value }))} />
+      {priceInvalid && <p className="max-w-44 text-xs text-destructive-ink">{t('admin:regAmountInvalid')}</p>}
+    </div>
+  )
+  const preview = (
+    <GuidedSummaryCard title={t('admin:workspacePlanPreview')} className="min-w-0 [overflow-wrap:anywhere]">
+      <div className="space-y-1">
+        <h4 className="text-base font-semibold">{form.display_name.trim() || form.plan_code.trim() || t(`admin:planKind_${kind}`)}</h4>
+        {form.display_name.trim() && form.plan_code.trim() && <p className="font-mono text-xs text-muted-foreground">{form.plan_code.trim()}</p>}
+      </div>
+      <div className="space-y-1">
+        <p className="text-xl font-semibold tracking-tight tabular-nums">{quota}</p>
+        <p className="text-xs text-muted-foreground">
+          {days !== undefined ? t('portal:planValidFor', { days }) : kind === 0 ? t('team:noLimit') : '—'}
+        </p>
+      </div>
+      {(form.group_code || (kind === 1 && weeklyCap.value !== undefined)) && (
+        <div className="flex flex-wrap gap-1.5">
+          {kind === 1 && weeklyCap.value !== undefined && <Badge variant="muted" className="whitespace-normal">
+            {t('portal:planWeeklyCap', { amount: money(weeklyCap.value) })}
+          </Badge>}
+          {form.group_code && <Badge variant="info" className="whitespace-normal">{t('portal:planWithGroup', { group: form.group_code })}</Badge>}
+        </div>
+      )}
+      {kind === 1 && form.description.trim() && <p className="text-sm leading-5 text-muted-foreground">{form.description.trim()}</p>}
+      <div className="border-t border-border pt-3">
+        {kind === 1 && priceMicro > 0 && !priceInvalid
+          ? <p className="text-lg font-semibold text-primary-ink tabular-nums">{money(priceMicro)}</p>
+          : <p className="text-sm text-muted-foreground">{kind === 1 && priceInvalid ? '—' : t('portal:planNotForSale')}</p>}
+      </div>
+    </GuidedSummaryCard>
+  )
 
   return (
-    <Drawer
-      open
-      onClose={onClose}
+    <EditorSurface
+      {...surface}
+      id="plans-edit" labelledBy={editing ? 'plans-tabs-edit' : 'plans-tabs-create'} dataSlot="plan-workspace"
       title={editing ? t('admin:planEdit', { code: initial.plan_code }) : t('admin:planCreate')}
-      description={t('admin:planDrawerDesc')}
+      icon={<Package aria-hidden className="mt-1 size-5 text-primary-ink" />}
+      dirty={dirty} busy={upsert.isPending} onEscape={onCancel}
+      quickLabel={priceOnly ? t('admin:workspaceQuickPrice') : t('admin:workspaceQuick')}
+      expandLabel={t('admin:workspaceFull')}
+      description={t(dirty ? 'admin:workspaceDraft' : 'admin:planDrawerDesc')}
+      hint={!writable ? t('common:readOnlyHint') : dirty ? t('admin:regUnsaved') : undefined}
+      aside={preview}
       footer={
         <>
-          <Button variant="ghost" onClick={onClose}>
+          <Button variant="ghost" disabled={upsert.isPending} onClick={onCancel}>
             {t('common:cancel')}
           </Button>
           <Button
-            disabled={
-              upsert.isPending || form.plan_code.trim() === '' || codeInvalid || grantMicro <= 0 || subscriptionInvalid
-            }
+            loading={upsert.isPending}
+            disabled={!writable || upsert.isPending || form.plan_code.trim() === '' || codeInvalid || grantMicro <= 0 || subscriptionInvalid}
             onClick={() => upsert.mutate()}
           >
             {t('common:save')}
@@ -172,11 +229,17 @@ export function PlanDrawer({
         </>
       }
     >
+      <div className="form-sections @container/plan [overflow-wrap:anywhere] [&_select]:min-w-0">
+      {priceOnly ? <>
+        {priceField}
+        <p className="text-xs leading-5 text-muted-foreground">{t('admin:planSaleHint')}</p>
+        {preview}
+      </> : <>
       <FieldGroup title={t('common:basicInfo')}>
-        <div className="flex flex-col gap-1.5">
+        {!surface.quick && <div className="flex min-w-0 flex-col gap-1.5">
           <Label>{t('admin:planKind')}</Label>
           <Segmented
-            className="w-full [&>button]:flex-1"
+            className="w-full [&>button]:flex-1 @max-[22rem]/plan:grid @max-[22rem]/plan:grid-cols-2 @max-[22rem]/plan:[&>button]:px-1 @max-[22rem]/plan:[&>button]:text-xs @max-[22rem]/plan:[&>button]:whitespace-normal"
             ariaLabel={t('admin:planKind')}
             value={kind}
             onChange={setKind}
@@ -188,8 +251,8 @@ export function PlanDrawer({
           <p className="text-xs text-muted-foreground">
             {kind === 1 ? t('admin:planKindSubHint') : t('admin:planKindTopupHint')}
           </p>
-        </div>
-        <div className="grid grid-cols-2 gap-3">
+        </div>}
+        <div className="grid min-w-0 gap-3 @min-[24rem]/plan:grid-cols-2 [&>div]:min-w-0">
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="p-code">{t('admin:planCode')}</Label>
             <Input
@@ -274,10 +337,11 @@ export function PlanDrawer({
                   onChange={(e) => setForm((f) => ({ ...f, grant_usd: e.target.value }))}
                 />
               </div>
-              <div className="flex flex-col gap-1.5">
+              <div className="flex min-w-0 max-w-full flex-col gap-1.5">
                 <Label>{t('admin:planPeriod')}</Label>
                 <Segmented
                   ariaLabel={t('admin:planPeriod')}
+                  className="@max-[22rem]/plan:grid @max-[22rem]/plan:grid-cols-2 @max-[22rem]/plan:[&>button]:px-1 @max-[22rem]/plan:[&>button]:text-xs"
                   value={form.period}
                   onChange={(period) => setForm((f) => ({ ...f, period }))}
                   options={PERIODS.map((p) => ({ value: p, label: periodLabel(p) }))}
@@ -336,7 +400,7 @@ export function PlanDrawer({
                     onChange={(e) => setForm((f) => ({ ...f, weekly_quota_usd: e.target.value }))}
                   />
                 </div>
-                <p className="min-w-48 flex-1 pb-2 text-xs text-muted-foreground">
+                <p className="min-w-0 grow basis-48 pb-2 text-xs text-muted-foreground">
                   {t('admin:planWeeklyCapHint')}
                 </p>
               </div>
@@ -365,17 +429,7 @@ export function PlanDrawer({
 
           <FieldGroup title={t('admin:planSale')} hint={t('admin:planSaleHint')}>
             <div className="flex flex-wrap items-end gap-3">
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="p-price">{t('admin:planPrice')}</Label>
-                <Input
-                  id="p-price"
-                  className="w-28"
-                  inputMode="decimal"
-                  value={form.price_usd}
-                  placeholder={t('admin:planPriceNotForSale')}
-                  onChange={(e) => setForm((f) => ({ ...f, price_usd: e.target.value }))}
-                />
-              </div>
+              {priceField}
               <div className="flex flex-col gap-1.5">
                 <Label htmlFor="p-group">{t('admin:planSubGroup')}</Label>
                 <Select
@@ -414,6 +468,8 @@ export function PlanDrawer({
           </FieldGroup>
         </>
       )}
-    </Drawer>
+      </>}
+      </div>
+    </EditorSurface>
   )
 }

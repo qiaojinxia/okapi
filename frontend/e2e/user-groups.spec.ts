@@ -50,7 +50,7 @@ async function prepare(page: Page, options: { current?: string[]; catalogError?:
   })
   await page.goto('/admin/users')
   await page.getByRole('row').filter({ hasText: 'alice' }).getByRole('button', { name: '管理', exact: true }).click()
-  const drawer = page.getByRole('dialog')
+  const drawer = page.locator('[data-slot="user-workspace"]')
   await drawer.getByRole('tab', { name: '分组', exact: true }).click()
   return { state, writes, catalogs, drawer, search: drawer.getByRole('combobox', { name: '添加系统分组' }), save: drawer.getByRole('button', { name: '保存', exact: true }) }
 }
@@ -148,7 +148,7 @@ test('用户分组：保存失败保留选择与排序，重试不会混入搜�
   expect(writes[1].groups.map((group) => group.group_code)).toEqual(['vip', 'default'])
 })
 
-for (const [width, dark] of [[1440, false], [390, true]] as const) test(`用户分组布局 ${width}：候选可读、排序按钮可达、抽屉不溢出`, async ({ page }) => {
+for (const [width, dark] of [[1440, false], [390, true]] as const) test(`用户分组布局 ${width}：候选可读、排序按钮可达、工作区不溢出`, async ({ page }) => {
   await page.setViewportSize({ width, height: 900 })
   const { drawer, search } = await prepare(page, { current: ['vip', 'default', 'free'], dark })
   await search.click()

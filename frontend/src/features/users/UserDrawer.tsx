@@ -1,248 +1,189 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { ScrollText } from 'lucide-react'
+import { KeyRound, ScrollText, UserRound } from 'lucide-react'
 import { lazy, Suspense, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { roleOptions } from '@/features/roles/api'
-import type { Overview } from '@/features/users/types'
 import { Badge } from '@/components/ui/badge'
-import { BalanceSection } from '@/features/users/BalanceSection'
 import { Button } from '@/components/ui/button'
-import { Drawer, FieldGroup } from '@/components/ui/drawer'
-import { ErrorState } from '@/components/ui/state'
+import { useConfirm } from '@/components/ui/confirm'
+import { FieldGroup } from '@/components/ui/drawer'
+import { GuidedSummaryCard, GuidedSummaryRow } from '@/components/ui/guided-workspace'
+import { ErrorState, LoadingState } from '@/components/ui/state'
+import { TabPanel, Tabs } from '@/components/ui/tabs'
+import { EditorSurface, type EditorModeProps } from '@/components/ui/workspace-panel'
+import { toast } from '@/components/ui/toast'
+import { roleOptions } from '@/features/roles/api'
+import { BalanceSection } from '@/features/users/BalanceSection'
 import { GroupsSection } from '@/features/users/GroupsSection'
 import { MultiplierSection } from '@/features/users/MultiplierSection'
 import { RoleSection } from '@/features/users/RoleSection'
 import { SubscriptionSection } from '@/features/users/SubscriptionSection'
-import { Tabs } from '@/components/ui/tabs'
-import { toast } from '@/components/ui/toast'
+import type { Overview, UserQuick, UserRow } from '@/features/users/types'
+import { useMe, usePermission } from '@/hooks/use-auth'
 import { apiFetch } from '@/lib/api'
 import { describeError } from '@/lib/i18n'
 import { invalidateUser } from '@/lib/invalidate'
 import { formatMoney } from '@/lib/money'
 import { qk } from '@/lib/query-keys'
 import { roleLabel } from '@/lib/roles'
-import { useConfirm } from '@/components/ui/confirm'
 
-// 用量页签带着 recharts：抽屉打开才加载，用户列表的首包不背它
 const UsageSection = lazy(() => import('@/features/users/UsageSection').then((m) => ({ default: m.UsageSection })))
+const sections = ['usage', 'balance', 'subscription', 'groups', 'role', 'actions'] as const
+type UserTab = (typeof sections)[number]
 
-const USER_TABS = ['usage', 'actions', 'role', 'balance', 'subscription', 'groups'] as const
-type UserTab = (typeof USER_TABS)[number]
+interface UserDrawerProps extends EditorModeProps {
+  row: UserRow
+  focus?: UserQuick
+  onCancel: () => void
+}
 
-/// 单个用户的管理抽屉：概览常驻（改任何东西前都该先看清对象），
-/// 用量 / 状态动作 / 角色 / 余额 / 分组五页签——此前多段纵排，
-/// 调余额要先滚过封禁按钮，误触面太大。
-/// "用量"放首签且为落地签：处理用户的第一步永远是看他的行为
-/// （花多少、用什么、上次动过什么账），动作签在其后。
-///
-/// 每段独立提交（后端也是独立端点，审计语义不同），故不设统一"保存"按钮——
-/// 一个大保存会让人误以为改了余额也要点它才生效。
-export function UserDrawer({ userId, onClose }: { userId: number; onClose: () => void }) {
+export function UserDrawer({ row, focus, onCancel, ...surface }: UserDrawerProps) {
   const { t, i18n } = useTranslation()
+  const { quick, active, onClose } = surface
+  const userId = row.id
+  const me = useMe().data
+  const can = usePermission()
+  const canAssist = can('user.assist')
+  const canAssign = can('role.manage') && (me?.role ?? 0) >= 100
+  const canCredit = can('user.balance_adjust')
+  const canPrice = can('pricing.write')
   const queryClient = useQueryClient()
-  const [tab, setTab] = useState<UserTab>('usage')
   const { confirm, dialog } = useConfirm()
-
+  const [selected, setSelected] = useState<UserTab>(focus === 'multiplier' ? 'balance' : focus ?? 'usage')
+  const [creditDirty, setCreditDirty] = useState(false)
+  const [priceDirty, setPriceDirty] = useState(false)
+  const [roleDirty, setRoleDirty] = useState(false)
+  const [groupsDirty, setGroupsDirty] = useState(false)
+  const [subDirty, setSubDirty] = useState(false)
   const overview = useQuery({
     queryKey: qk.userOverview(userId),
     queryFn: () => apiFetch<Overview>(`/admin/users/${userId}/overview`),
+    enabled: canAssist && (active || quick),
   })
-  const roles = useQuery(roleOptions())
-
-  // 调完余额切回"用量"签，最近变动里就该看到刚那一笔
-  const invalidate = () => void invalidateUser(queryClient, userId)
-
-  const ov = overview.data
-  const banned = ov?.user.status === 2
-
-  // 统一管理动作端点：封禁/删除会连带吊销该用户令牌并刷新鉴权缓存
+  const ov = canAssist ? overview.data : undefined
+  const user = ov?.user ?? row
+  const banned = user.status === 2
+  const allowed = {
+    usage: canAssist,
+    balance: canCredit || canPrice,
+    subscription: can('user.read'),
+    groups: canAssist && can('pricing.read') && can('user.manage'),
+    role: canAssign,
+    actions: can('user.manage') && me?.user_id !== userId && user.role < 100,
+  }
+  const labels = {
+    usage: t('admin:userUsageTab'), balance: canCredit ? t('common:balance') : t('admin:usersMultiplier'),
+    subscription: t('admin:userSubscriptionTab'), groups: t('admin:userGroupsTab'),
+    role: t('admin:usersRole'), actions: t('admin:userActions'),
+  }
+  const changed = { usage: false, balance: creditDirty || priceDirty, role: roleDirty, groups: groupsDirty, subscription: subDirty, actions: false }
+  const tabs = sections.filter(id => allowed[id])
+  const tab = allowed[selected] ? selected : tabs[0]
+  const unsaved = tabs.filter(id => changed[id]).map(id => labels[id])
+  const dirty = unsaved.length > 0
+  const roles = useQuery({ ...roleOptions(), enabled: canAssign && active && tab === 'role' })
+  const invalidate = () => invalidateUser(queryClient, userId)
   const manage = useMutation({
     mutationFn: (action: 'ban' | 'unban' | 'promote' | 'demote' | 'delete') =>
       apiFetch(`/admin/users/${userId}/manage`, { method: 'POST', body: { action } }),
     onSuccess: (_data, action) => {
       toast.success(t(action === 'delete' ? 'common:deleted' : 'common:saved'))
-      invalidate()
+      if (action === 'delete') onClose()
+      return invalidate()
     },
   })
-
+  const title = `${t('admin:usersSelected', { id: userId })} · ${user.username}`
+  const price = user.price_multiplier
+  const profile = (
+    <GuidedSummaryCard title={t('admin:userProfile')} className={quick ? 'mb-4 gap-2.5' : undefined}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0">
+          <p className="text-xs text-muted-foreground">{t('common:balance')}</p>
+          <p className="text-xl font-semibold tracking-tight tabular-nums [overflow-wrap:anywhere]">{formatMoney(user.balance_micro, i18n.language)}</p>
+        </div>
+        <Badge dot variant={banned ? 'destructive' : 'success'}>{banned ? t('common:disabled') : t('common:enabled')}</Badge>
+      </div>
+      <GuidedSummaryRow label={t('admin:usersRole')} value={roleLabel(user.role, t)} />
+      <GuidedSummaryRow label={t('admin:usersMultiplier')} value={price == null ? '—' : `×${price}`} mono />
+      {canAssist && overview.isError ? (
+        <ErrorState message={describeError(overview.error)} onRetry={() => void overview.refetch()} />
+      ) : canAssist && !ov ? <LoadingState /> : ov && ov.groups.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          {ov.groups.map(({ code }) => can('pricing.read') ? (
+            <Link key={code} to="/admin/groups" className="rounded-full outline-none focus-visible:outline-2 focus-visible:outline-ring">
+              <Badge variant="muted" className="hover:text-primary-ink">{t('portal:group')} {code}</Badge>
+            </Link>
+          ) : <Badge key={code} variant="muted">{t('portal:group')} {code}</Badge>)}
+        </div>
+      )}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-border/80 pt-3 text-xs text-primary-ink [&>a]:inline-flex [&>a]:items-center [&>a]:gap-1.5 [&>a]:rounded-sm [&>a]:outline-ring [&>a:hover]:underline">
+        <Link to="/admin/keys" search={{ user_id: userId }}><KeyRound aria-hidden className="size-3.5" />{t('portal:keys')} {ov?.keys.length}</Link>
+        {can('billing.read') && <Link to="/admin/logs" search={{ user_id: userId, hours: 168 }}>
+          <ScrollText aria-hidden className="size-3.5" />{t('admin:userViewLogs')}
+        </Link>}
+      </div>
+    </GuidedSummaryCard>
+  )
+  const panel = (id: UserTab) => ({ id: `user-panel-${id}`, labelledBy: quick ? 'user-quick-label' : `user-sections-${id}`, active: tab === id })
   return (
-    <Drawer
-      open
-      onClose={onClose}
-      title={t('admin:usersSelected', { id: userId })}
-      description={t('admin:userDrawerDesc')}
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose}>
-            {t('common:close')}
-          </Button>
-        </>
-      }
+    <EditorSurface
+      {...surface} id="users-edit" labelledBy="users-tabs-edit" dataSlot="user-workspace"
+      icon={<UserRound aria-hidden className="mt-1 size-5 text-primary-ink" />}
+      title={title} description={t('admin:userDrawerDesc')} quickLabel={focus === 'usage' ? t('admin:userUsageTab') : t('admin:workspaceQuick')}
+      className="[&_footer]:max-sm:gap-1 [&_footer_[data-slot=step-hint]]:max-sm:min-w-0 [&_footer_[data-slot=step-hint]]:max-sm:flex-1"
+      dirty={dirty} busy={manage.isPending} expandLabel={t('admin:workspaceUserFull')} onEscape={onCancel}
+      hint={dirty ? t('admin:workspaceUserDraft', { sections: unsaved.join(' · ') }) : undefined}
+      aside={profile}
+      footer={<Button variant="outline" disabled={manage.isPending} onClick={onCancel}>{t(quick ? 'common:close' : 'admin:workspaceClose')}</Button>}
     >
       {dialog}
-
-      <FieldGroup title={t('admin:userProfile')}>
-        {overview.isError ? (
-          <ErrorState message={describeError(overview.error)} onRetry={() => void overview.refetch()} />
-        ) : (
-          <div className="flex flex-wrap gap-2">
-            <Badge variant="muted">
-              {t('common:username')} {ov?.user.username ?? '—'}
-            </Badge>
-            <Badge variant="muted">
-              {t('common:balance')} {formatMoney(ov?.user.balance_micro ?? 0, i18n.language)}
-            </Badge>
-            <Badge variant="muted">
-              {t('admin:usersRole')} {roleLabel(ov?.user.role ?? 1, t)}
-            </Badge>
-            {(ov?.groups ?? []).map((g) => (
-              <Link key={g.code} to="/admin/groups" className="inline-flex outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 rounded-full">
-                <Badge variant="muted" className="hover:border-primary/40 hover:text-foreground">
-                  {t('portal:group')} {g.code}
-                </Badge>
-              </Link>
-            ))}
-            <Link to="/admin/keys" search={{ user_id: userId }} className="inline-flex outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 rounded-full">
-              <Badge variant="muted" className="hover:border-primary/40 hover:text-foreground">
-                {t('portal:keys')} {(ov?.keys ?? []).length}
-              </Badge>
-            </Link>
-            <Badge variant={banned ? 'destructive' : 'success'}>
-              {banned ? t('common:disabled') : t('common:enabled')}
-            </Badge>
-            {/* 处理单个用户时的下一步几乎总是"看他最近调了什么"——直达其明细 */}
-            <Link
-              to="/admin/logs"
-              search={{ user_id: userId, hours: 168 }}
-              className="inline-flex items-center gap-1 rounded-sm text-xs text-primary-ink underline decoration-dotted outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
-            >
-              <ScrollText className="h-3 w-3" />
-              {t('admin:userViewLogs')}
-            </Link>
-          </div>
-        )}
-      </FieldGroup>
-
-      <Tabs
-        className="mb-4"
-        items={USER_TABS.map((id) => ({
-          id,
-          label: t(
-            (
-              {
-                usage: 'admin:userUsageTab',
-                actions: 'admin:userActions',
-                role: 'admin:usersRole',
-                balance: 'common:balance',
-                subscription: 'admin:userSubscriptionTab',
-                // 页签用短名；userGroups 是表单字段标签（带优先级说明），
-                // 当页签名会把页签栏挤成两行
-                groups: 'admin:userGroupsTab',
-              } as const
-            )[id],
-          ),
-        }))}
-        active={tab}
-        onChange={(id) => setTab(id as UserTab)}
-      />
-
-      {tab === 'usage' && <Suspense fallback={null}><UsageSection userId={userId} /></Suspense>}
-      {tab === 'actions' && (
+      {quick && <span className="sr-only" id="user-quick-label">{focus === 'multiplier' ? t('admin:userMultiplier') : labels[tab]}</span>}
+      {quick ? profile : <Tabs id="user-sections" ariaLabel={title} active={tab} onChange={id => setSelected(id as UserTab)}
+        className="mb-4 w-full [&_[role=tablist]]:w-full [&_[role=tab]]:flex-1 [&_[role=tab]]:justify-center @max-[52rem]/workspace:[&_[role=tablist]]:grid @max-[52rem]/workspace:[&_[role=tablist]]:grid-cols-3 @max-[52rem]/workspace:[&_[role=tab]]:px-1 @max-[52rem]/workspace:[&_[role=tab]]:text-xs @max-[52rem]/workspace:[&_[role=tab]_span]:whitespace-normal"
+        items={tabs.map(id => ({ id, label: labels[id], panelId: `user-panel-${id}`, dirty: changed[id] }))} />}
+      {allowed.usage && <TabPanel {...panel('usage')}>
+        {tab === 'usage' && (active || quick) && <Suspense fallback={<LoadingState />}><UsageSection userId={userId} /></Suspense>}
+      </TabPanel>}
+      {allowed.balance && <TabPanel {...panel('balance')} className="form-sections">
+        {canCredit && (!quick || focus === 'balance') && <BalanceSection userId={userId} username={user.username} onDone={invalidate} onDirtyChange={setCreditDirty} />}
+        {canPrice && (!quick || focus === 'multiplier') && (canAssist && !ov
+          ? overview.isPending && <LoadingState />
+          : <MultiplierSection userId={userId} current={price} onDone={invalidate} onDirtyChange={setPriceDirty} />)}
+      </TabPanel>}
+      {allowed.subscription && <TabPanel {...panel('subscription')} className="form-sections">
+        <SubscriptionSection userId={userId} onDone={invalidate} onDirtyChange={setSubDirty} />
+      </TabPanel>}
+      {allowed.groups && <TabPanel {...panel('groups')} className="form-sections">
+        <GroupsSection userId={userId} ready={ov !== undefined && !overview.isError}
+          current={ov?.groups.map(g => g.code) ?? []} onDone={invalidate} onDirtyChange={setGroupsDirty} />
+      </TabPanel>}
+      {allowed.role && <TabPanel {...panel('role')} className="form-sections">
+        {roles.isError && <ErrorState message={describeError(roles.error)} onRetry={() => void roles.refetch()} />}
+        <RoleSection userId={userId} username={user.username} roles={roles.data?.data ?? []} onDone={invalidate} onDirtyChange={setRoleDirty} />
+      </TabPanel>}
+      {allowed.actions && <TabPanel {...panel('actions')} className="form-sections">
         <FieldGroup title={t('admin:userActions')} hint={t('admin:banHint')}>
           <div className="flex flex-wrap gap-2">
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => {
-                // 解封无风险，直接执行；封禁会吊销该用户全部令牌，需确认
-                if (banned) {
-                  manage.mutate('unban')
-                  return
-                }
-                confirm({
-                  title: t('admin:ban'),
-                  description: t('common:confirmUserAction', { action: t('admin:ban') }),
-                  confirmLabel: t('admin:ban'),
-                  onConfirm: () => manage.mutate('ban'),
-                })
-              }}
-            >
-              {banned ? t('admin:unban') : t('admin:ban')}
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() =>
-                confirm({
-                  title: t('admin:promote'),
-                  description: t('admin:promoteConfirmDesc'),
-                  confirmLabel: t('admin:promote'),
-                  onConfirm: () => manage.mutate('promote'),
-                })
-              }
-            >
-              {t('admin:promote')}
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() =>
-                confirm({
-                  title: t('admin:demote'),
-                  description: t('admin:demoteConfirmDesc'),
-                  confirmLabel: t('admin:demote'),
-                  onConfirm: () => manage.mutate('demote'),
-                })
-              }
-            >
-              {t('admin:demote')}
-            </Button>
-            <Button
-              size="sm"
-              variant="destructive"
-              onClick={() =>
-                confirm({
-                  title: t('admin:softDelete'),
-                  description: t('common:confirmUserAction', { action: t('admin:softDelete') }),
-                  onConfirm: () => manage.mutate('delete'),
-                })
-              }
-            >
-              {t('admin:softDelete')}
-            </Button>
+            <Button variant="outline" onClick={() => banned ? manage.mutate('unban') : confirm({
+              title: t('admin:ban'), description: `${title} · ${t('common:confirmUserAction', { action: t('admin:ban') })}`,
+              confirmLabel: t('admin:ban'), onConfirm: () => manage.mutate('ban'),
+            })}>{banned ? t('admin:unban') : t('admin:ban')}</Button>
+            {canAssign && (['promote', 'demote'] as const).map(action => (
+              <Button key={action} variant="outline" onClick={() => confirm({
+                title: t(`admin:${action}`), description: `${title} · ${t(`admin:${action}ConfirmDesc`)}`,
+                confirmLabel: t(`admin:${action}`), onConfirm: () => manage.mutate(action),
+              })}>{t(`admin:${action}`)}</Button>
+            ))}
+          </div>
+          <div className="mt-2 border-t border-border pt-4">
+            <Button variant="destructive" onClick={() => confirm({
+              title: t('admin:softDelete'),
+              description: [title, t('common:confirmUserAction', { action: t('admin:softDelete') }), dirty && t('common:unsavedLeaveDesc')].filter(Boolean).join(' · '),
+              onConfirm: () => manage.mutate('delete'),
+            })}>{t('admin:softDelete')}</Button>
           </div>
         </FieldGroup>
-      )}
-
-      {tab === 'role' && (
-        <RoleSection
-          userId={userId}
-          roles={roles.data?.data ?? []}
-          onDone={invalidate}
-        />
-      )}
-      {tab === 'balance' && (
-        <>
-          <BalanceSection userId={userId} onDone={invalidate} />
-          {/* 系数与余额同属"这个人的钱"，放一起：调完价立刻能在余额段看到下一笔的效果 */}
-          <MultiplierSection
-            userId={userId}
-            current={ov?.user.price_multiplier ?? '1'}
-            onDone={invalidate}
-          />
-        </>
-      )}
-      {tab === 'subscription' && <SubscriptionSection userId={userId} onDone={invalidate} />}
-      {tab === 'groups' && (
-        <GroupsSection
-          key={userId}
-          userId={userId}
-          ready={ov !== undefined && !overview.isError}
-          current={(ov?.groups ?? []).map((g) => g.code)}
-          onDone={invalidate}
-        />
-      )}
-    </Drawer>
+      </TabPanel>}
+    </EditorSurface>
   )
 }

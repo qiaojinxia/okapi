@@ -1,5 +1,6 @@
 import { useMutation } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { useConfirm } from '@/components/ui/confirm'
 import { useTranslation } from 'react-i18next'
 import type { RoleRow } from '@/features/roles/api'
 import { BUILTIN_ROLES, roleLabel } from '@/lib/roles'
@@ -10,18 +11,21 @@ import { Select } from '@/components/ui/select'
 import { toast } from '@/components/ui/toast'
 import { apiFetch } from '@/lib/api'
 
-export function RoleSection({
-  userId,
-  roles,
-  onDone,
-}: {
+interface RoleSectionProps {
   userId: number
+  username: string
   roles: RoleRow[]
   onDone: () => void
-}) {
+  onDirtyChange: (dirty: boolean) => void
+}
+
+export function RoleSection({ userId, username, roles, onDone, onDirtyChange }: RoleSectionProps) {
   const { t } = useTranslation()
+  const { confirm, dialog } = useConfirm()
   const [role, setRole] = useState('')
   const [adminRoleId, setAdminRoleId] = useState('')
+  const dirty = role !== '' || adminRoleId !== ''
+  useEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange])
 
   const assign = useMutation({
     mutationFn: () =>
@@ -33,14 +37,27 @@ export function RoleSection({
         },
       }),
     onSuccess: () => {
+      setRole('')
+      setAdminRoleId('')
       toast.success(t('common:saved'))
       onDone()
     },
   })
+  const custom = roles.find(r => String(r.id) === adminRoleId)
+  const review = () => confirm({
+    title: t('admin:workspaceUserRole'),
+    description: t('admin:workspaceUserRoleCheck', {
+      user: `${username} (#${userId})`,
+      roles: [role && roleLabel(Number(role), t), custom && `${custom.display_name} (${custom.role_code})`].filter(Boolean).join(' · '),
+    }),
+    confirmLabel: t('admin:roleAssign'),
+    onConfirm: () => assign.mutate(),
+  })
 
   return (
     <FieldGroup title={t('admin:usersRole')} hint={t('admin:roleAssignHint')}>
-      <div className="flex flex-wrap items-end gap-2">
+      {dialog}
+      <fieldset disabled={assign.isPending} className="flex min-w-0 flex-wrap items-end gap-2">
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="role">{t('admin:roleBuiltin')}</Label>
           <Select
@@ -69,12 +86,12 @@ export function RoleSection({
         <Button
           size="sm"
           variant="outline"
-          disabled={assign.isPending || (role === '' && adminRoleId === '')}
-          onClick={() => assign.mutate()}
+          disabled={assign.isPending || !dirty || (adminRoleId !== '' && !custom)}
+          onClick={review}
         >
           {t('admin:roleAssign')}
         </Button>
-      </div>
+      </fieldset>
     </FieldGroup>
   )
 }

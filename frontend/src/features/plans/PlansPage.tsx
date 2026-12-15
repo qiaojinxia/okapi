@@ -1,7 +1,10 @@
 import { Link } from '@tanstack/react-router'
-import { Pencil, Plus, Trash2 } from 'lucide-react'
+import { ArrowLeft, Package, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { TabPanel, Tabs } from '@/components/ui/tabs'
+import { WorkspaceLeaveGuard } from '@/components/ui/workspace-leave-guard'
+import { usePermission } from '@/hooks/use-auth'
+import { useWorkspaceEditor } from '@/hooks/use-workspace-editor'
 import { useTranslation } from 'react-i18next'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -44,12 +47,25 @@ interface PlanRow {
 ///
 /// 套餐是可复用的模板（发多少额度、进哪个分组、余额多久过期），兑换码只是它的
 /// 分发载体，故与兑换码分开：改套餐会影响后续所有引用它的码。
-/// 订阅形态（IMPLEMENTATION §11.28）同表同抽屉：额度列对订阅显示"每窗额度 / 周期"，
-/// 有效期列显示订阅时长，多一列当前订阅人数。
 export function PlansPage() {
   const { t, i18n } = useTranslation()
   const queryClient = useQueryClient()
-  const [drawer, setDrawer] = useState<'create' | PlanRow | null>(null)
+  const can = usePermission()
+  const canEdit = can('user.balance_adjust')
+  const canDelete = can('pricing.write')
+  const hasActions = canEdit || canDelete
+  const task = useWorkspaceEditor<PlanRow | undefined>()
+  const { editor, visible } = task
+  const open = (plan?: PlanRow, quick = plan?.kind === 0) => {
+    if (editor && editor.item?.plan_code === plan?.plan_code && (!quick || task.dirty)) {
+      task.setVisible(true)
+      return
+    }
+    if (canEdit) task.start(plan, quick)
+  }
+  const priceLabel = (plan: PlanRow) => plan.price_micro > 0
+    ? formatMoney(plan.price_micro, i18n.language) : t('admin:planPriceNotForSale')
+  const hasDraft = (plan: PlanRow) => task.dirty && editor?.item?.plan_code === plan.plan_code
   const { confirm, dialog } = useConfirm()
   const { query: plans, pager, rows } = usePagedQuery({
     queryKey: (page) => qk.adminPlansPage(page),
@@ -60,7 +76,8 @@ export function PlansPage() {
   const remove = useMutation({
     mutationFn: (code: string) =>
       apiFetch(`/admin/plans/${encodeURIComponent(code)}`, { method: 'DELETE' }),
-    onSuccess: () => {
+    onSuccess: (_, code) => {
+      if (editor?.item?.plan_code === code) task.finish()
       toast.success(t('common:deleted'))
       invalidate()
     },
@@ -70,33 +87,48 @@ export function PlansPage() {
     <div className="list-page">
       <PageHeader
         title={t('admin:planListTitle')}
-        description={t('admin:planHint')}
-        meta={plans.data && t('common:totalCount', { n: plans.data.total })}
-        action={
-          <Button onClick={() => setDrawer('create')}>
-            <Plus className="h-4 w-4" />
-            {t('admin:planCreate')}
+        className={visible ? 'flex-row items-center justify-between gap-2' : undefined}
+        description={visible || !canEdit ? undefined : t('admin:planHint')}
+        meta={!visible && plans.data && t('common:totalCount', { n: plans.data.total })}
+        action={visible ? (
+          <Button variant="outline" onClick={() => task.setVisible(false)}>
+            <ArrowLeft aria-hidden className="size-4" />{t('admin:workspaceBack')}
           </Button>
-        }
+        ) : canEdit ? (
+          <Button onClick={() => open()}>
+            <Plus aria-hidden className="size-4" />{t('admin:planCreate')}
+          </Button>
+        ) : undefined}
       />
       {dialog}
-
+      {task.dialog}
+      <WorkspaceLeaveGuard dirty={task.dirty} />
+      <Tabs id="plans-tabs" variant="underline" ariaLabel={t('admin:planListTitle')}
+        active={!visible ? 'list' : editor?.item ? 'edit' : 'create'}
+        onChange={id => id === 'create' ? open() : task.setVisible(id === 'edit')}
+        items={[
+          { id: 'list', label: t('admin:workspacePlanList'), panelId: 'plans-list', icon: Package },
+          ...(canEdit ? [{ id: 'create', label: t('admin:planCreate'), icon: Plus,
+            panelId: editor && !editor.item ? 'plans-edit' : undefined, dirty: !editor?.item && task.dirty }] : []),
+          ...(editor?.item && !editor.quick ? [{ id: 'edit', label: t('admin:planEdit', { code: editor.item.plan_code }),
+            panelId: 'plans-edit', dirty: task.dirty }] : []),
+        ]} />
+      <TabPanel id="plans-list" labelledBy="plans-tabs-list" active={!visible} className="list-page-section">
       <ListState
         query={plans}
-        skeleton={{ rows: 6, cols: 9 }}
+        skeleton={{ rows: 6, cols: hasActions ? 10 : 9 }}
         empty={
           <EmptyState
             hint={t('admin:plansEmptyHint')}
-            action={
-              <Button variant="outline" onClick={() => setDrawer('create')}>
-                <Plus className="h-4 w-4" />
-                {t('admin:planCreate')}
+            action={canEdit ? (
+              <Button variant="outline" onClick={() => open()}>
+                <Plus aria-hidden className="size-4" />{t('admin:planCreate')}
               </Button>
-            }
+            ) : undefined}
           />
         }
       >
-        <Table stickyHeader>
+        <Table stickyHeader scrollResetKey={`${pager.offset}:${pager.limit}`}>
           <THead>
             <Tr>
               <Th>{t('admin:planCode')}</Th>
@@ -108,20 +140,20 @@ export function PlansPage() {
               <Th numeric>{t('admin:planValidDays')}</Th>
               <Th numeric>{t('admin:planCodeCount')}</Th>
               <Th numeric>{t('admin:planSubscribers')}</Th>
-              <Th className="text-right">{t('common:actions')}</Th>
+              {hasActions && <Th className="text-right">{t('common:actions')}</Th>}
             </Tr>
           </THead>
           <TBody>
             {rows.map((p) => (
               <Tr key={p.id}>
                 <Td className="font-mono text-xs font-medium">
-                  <button
+                  {canEdit ? <button
                     type="button"
                     className="cursor-pointer rounded-sm text-left outline-none hover:text-primary-ink hover:underline hover:underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
-                    onClick={() => setDrawer(p)}
+                    onClick={() => open(p)}
                   >
                     {p.plan_code}
-                  </button>
+                  </button> : p.plan_code}
                 </Td>
                 <Td className="font-medium">{p.display_name}</Td>
                 <Td>
@@ -150,11 +182,13 @@ export function PlansPage() {
                   )}
                 </Td>
                 <Td numeric>
-                  {p.kind === 1
-                    ? p.price_micro > 0
-                      ? formatMoney(p.price_micro, i18n.language)
-                      : t('admin:planPriceNotForSale')
-                    : '—'}
+                  {p.kind !== 1 ? '—' : canEdit ? (
+                    <button type="button" title={t('admin:workspaceQuickPrice')} aria-description={t('admin:workspaceQuickPrice')}
+                      onClick={() => open(p, true)}
+                      className="-mx-1 cursor-pointer rounded px-1 py-1.5 font-medium tabular-nums underline decoration-muted-foreground/40 decoration-dotted underline-offset-4 hover:bg-primary-subtle hover:text-primary-ink focus-visible:outline-2 focus-visible:outline-ring">
+                      {priceLabel(p)}
+                    </button>
+                  ) : priceLabel(p)}
                 </Td>
                 <Td>
                   {p.group_code ? (
@@ -176,41 +210,44 @@ export function PlansPage() {
                   )}
                 </Td>
                 <Td numeric>{p.kind === 1 ? p.active_subscribers : '—'}</Td>
-                <Td>
+                {hasActions && <Td>
                   <div className="flex items-center justify-end">
                     <ActionGroup label={t('common:actions')}>
-                      <IconButton
-                        icon={Pencil}
-                        label={t('common:edit')}
-                        onClick={() => setDrawer(p)}
-                      />
-                      <IconButton
+                      {canEdit && <IconButton icon={Pencil} label={t('common:edit')} onClick={() => open(p)} />}
+                      {canDelete && <IconButton
                         icon={Trash2}
                         label={t('common:delete')}
                         variant="destructive"
-                        onClick={() =>
-                          confirm({
-                            title: t('common:confirmDeleteTitle', { name: p.plan_code }),
-                            description: t('common:confirmPlanDelete'),
-                            onConfirm: () => remove.mutate(p.plan_code),
-                          })
-                        }
-                      />
+                        disabled={remove.isPending || hasDraft(p)}
+                        tooltip={hasDraft(p) ? t('admin:workspaceResolveBeforeDelete') : undefined}
+                        onClick={() => confirm({
+                          title: t('common:confirmDeleteTitle', { name: p.plan_code }),
+                          description: t('common:confirmPlanDelete'),
+                          onConfirm: () => remove.mutate(p.plan_code),
+                        })}
+                      />}
                     </ActionGroup>
                   </div>
-                </Td>
+                </Td>}
               </Tr>
             ))}
           </TBody>
         </Table>
       </ListState>
-
       <Pagination {...pager} total={plans.data?.total} />
+      </TabPanel>
 
-      {drawer !== null && (
+      {editor && (
         <PlanDrawer
-          initial={drawer === 'create' ? undefined : drawer}
-          onClose={() => setDrawer(null)}
+          key={editor.key}
+          initial={editor.item}
+          writable={canEdit}
+          quick={editor.quick}
+          active={visible}
+          onExpand={task.expand}
+          onDirtyChange={task.setDirty}
+          onCancel={() => task.discard(task.finish)}
+          onClose={task.finish}
           onDone={() => {
             toast.success(t('common:saved'))
             invalidate()

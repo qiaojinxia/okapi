@@ -1,5 +1,5 @@
 import { Link } from '@tanstack/react-router'
-import { Pencil, Plus, Power, PowerOff, Rocket, Trash2 } from 'lucide-react'
+import { ArrowLeft, Pencil, Percent, Plus, Power, PowerOff, Rocket, Trash2 } from 'lucide-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -12,7 +12,12 @@ import { toast } from '@/components/ui/toast'
 import { ActionGroup, IconButton } from '@/components/ui/icon-button'
 import { PageHeader } from '@/components/ui/page'
 import { Pagination } from '@/components/ui/pagination'
-import { RuleDrawer } from '@/features/rules/RuleDrawer'
+import { TabPanel, Tabs } from '@/components/ui/tabs'
+import { WorkspaceLeaveGuard } from '@/components/ui/workspace-leave-guard'
+import { RuleWorkspace } from '@/features/rules/RuleDrawer'
+import { usePermission } from '@/hooks/use-auth'
+import { useWorkspaceEditor } from '@/hooks/use-workspace-editor'
+import { invalidatePublishedPricing } from '@/lib/invalidate'
 import { STACKING_LABEL, TYPE_LABEL, WEEKDAY_LABEL } from '@/features/rules/types'
 import { TBody, THead, Table, Td, Th, Tr } from '@/components/ui/table'
 import { pagedPath, usePagedQuery } from '@/hooks/use-paged-query'
@@ -29,49 +34,68 @@ import type { RuleRow } from '@/features/rules/types'
 export function RulesPage() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
-  // null = 关闭；'create' = 新建；RuleRow = 编辑该条
-  const [drawer, setDrawer] = useState<'create' | RuleRow | null>(null)
+  const can = usePermission()
+  const canWrite = can('pricing.write')
+  const canPublish = can('pricing.publish')
+  const task = useWorkspaceEditor<RuleRow | undefined>()
+  const { editor, visible } = task
+  const [draftCode, setDraftCode] = useState('')
+  const [saving, setSaving] = useState(false)
+  const open = (rule?: RuleRow) => {
+    if (editor && editor.item?.rule_code === rule?.rule_code) {
+      task.setVisible(true)
+      return
+    }
+    if (canWrite) task.start(rule, false)
+  }
   const [pendingPublish, setPendingPublish] = useState(false)
   const { confirm, dialog } = useConfirm()
   const { query: rules, pager, rows } = usePagedQuery({
     queryKey: (page) => qk.adminPricingRulesPage(page),
     queryFn: (page) => apiFetch<Paged<RuleRow>>(pagedPath('/admin/pricing/rules', page)),
   })
-  const invalidate = () => void queryClient.invalidateQueries({ queryKey: qk.adminPricingRules })
-
+  const invalidate = () => queryClient.invalidateQueries({ queryKey: qk.adminPricingRules })
+  const changed = (code?: string) => {
+    if (code === undefined || editor?.item?.rule_code === code) task.finish()
+    setPendingPublish(true)
+    toast.warning(t('admin:requiresPublish'))
+    return invalidate()
+  }
   const publish = useMutation({
     mutationFn: () => apiFetch<{ epoch: number }>('/admin/pricing/publish', { method: 'POST', body: {} }),
     onSuccess: (r) => {
       setPendingPublish(false)
       toast.success(t('admin:publishedEpoch', { epoch: r.epoch }))
-      void queryClient.invalidateQueries({ queryKey: qk.publicPricing })
-      invalidate()
+      void invalidatePublishedPricing(queryClient)
+      return invalidate()
     },
   })
-
+  const requestPublish = () => confirm({
+    title: t('admin:rulesPublishNow'),
+    description: t('admin:workspacePublishCheck'),
+    confirmLabel: t('admin:rulesPublishNow'),
+    tone: 'default',
+    onConfirm: () => publish.mutate(),
+  })
   const remove = useMutation({
     mutationFn: (code: string) =>
       apiFetch(`/admin/pricing/rules/${encodeURIComponent(code)}`, { method: 'DELETE' }),
-    onSuccess: () => {
-      setPendingPublish(true)
-      toast.warning(t('admin:requiresPublish'))
-      invalidate()
-    },
+    onSuccess: (_, code) => changed(code),
   })
-
-  // 活动上下线：不删配置便于复用（如每年双十一复用同一规则）
   const toggle = useMutation({
     mutationFn: (arg: { code: string; enabled: boolean }) =>
       apiFetch(`/admin/pricing/rules/${encodeURIComponent(arg.code)}/toggle`, {
         method: 'POST',
         body: { enabled: arg.enabled },
       }),
-    onSuccess: () => {
-      setPendingPublish(true)
-      toast.warning(t('admin:requiresPublish'))
-      invalidate()
-    },
+    onSuccess: (_, { code }) => changed(code),
   })
+  const busy = saving || remove.isPending || toggle.isPending || publish.isPending
+  const selectTab = (id: string) => {
+    if (busy) return
+    if (id === 'create') open()
+    else task.setVisible(id === 'edit')
+  }
 
   /// 参数列人话化。此前直接 JSON.stringify(params)，运营看到的是
   /// {"min_monthly_tokens":100,"multiplier":"0.9"}——要读懂得先知道字段名。
@@ -136,25 +160,36 @@ export function RulesPage() {
     <div className="list-page">
       <PageHeader
         title={t('admin:rulesTitle')}
-        description={t('admin:rulesHint')}
-        meta={t('common:totalCount', { n: rules.data?.total ?? 0 })}
-        action={
+        className={visible ? 'flex-row items-center justify-between gap-2' : undefined}
+        description={visible ? undefined : t('admin:rulesHint')}
+        meta={!visible && rules.data && t('common:totalCount', { n: rules.data.total })}
+        action={visible ? <Button variant="outline" disabled={saving} onClick={() => task.setVisible(false)}>
+          <ArrowLeft aria-hidden className="size-4" />{t('admin:workspaceBack')}
+        </Button> : (
           <div className="flex flex-wrap items-center gap-2">
-            <Button
-              variant="outline"
-              loading={publish.isPending}
-              onClick={() => publish.mutate()}
-            >
-              {!publish.isPending && <Rocket className="size-4" />}
+            {!pendingPublish && <Button variant="outline" disabled={!canPublish || busy} loading={publish.isPending} onClick={requestPublish}>
+              {!publish.isPending && <Rocket aria-hidden className="size-4" />}
               {t('admin:rulesPublishNow')}
-            </Button>
-            <Button onClick={() => setDrawer('create')}>
-              <Plus className="h-4 w-4" />
-              {t('admin:ruleCreate')}
-            </Button>
+            </Button>}
+            {canWrite && <Button disabled={busy} onClick={() => open()}>
+              <Plus aria-hidden className="size-4" />{t('admin:ruleCreate')}
+            </Button>}
           </div>
-        }
+        )}
       />
+      {dialog}
+      {task.dialog}
+      <WorkspaceLeaveGuard dirty={task.dirty} />
+      <Tabs id="rules-tabs" variant="underline" ariaLabel={t('admin:rulesTitle')}
+        active={!visible ? 'list' : editor?.item ? 'edit' : 'create'} onChange={selectTab}
+        items={[
+          { id: 'list', label: t('admin:workspaceRuleList'), icon: Percent, panelId: 'rules-list' },
+          ...(canWrite ? [{ id: 'create', label: t('admin:ruleCreate'), icon: Plus,
+            panelId: editor && !editor.item ? 'rules-edit' : undefined, dirty: !editor?.item && task.dirty }] : []),
+          ...(editor?.item ? [{ id: 'edit', label: t('admin:ruleEdit', { code: editor.item.rule_code }),
+            panelId: 'rules-edit', dirty: task.dirty }] : []),
+        ]} />
+      <TabPanel id="rules-list" labelledBy="rules-tabs-list" active={!visible} className="list-page-section">
       {pendingPublish && (
         <Alert
           tone="warning"
@@ -163,7 +198,7 @@ export function RulesPage() {
               <Link to="/admin/pricing" className={buttonVariants({ variant: 'ghost', size: 'sm' })}>
                 {t('admin:rulesGoPricing')}
               </Link>
-              <Button size="sm" loading={publish.isPending} onClick={() => publish.mutate()}>
+              <Button size="sm" disabled={!canPublish || busy} loading={publish.isPending} onClick={requestPublish}>
                 {t('admin:rulesPublishNow')}
               </Button>
             </div>
@@ -172,20 +207,17 @@ export function RulesPage() {
           {t('admin:rulesPendingPublishHint')}
         </Alert>
       )}
-      {dialog}
-
       <ListState
         query={rules}
-        skeleton={{ rows: 6, cols: 7 }}
+        skeleton={{ rows: 6, cols: canWrite ? 7 : 6 }}
         empty={
           <EmptyState
             hint={t('admin:rulesEmptyHint')}
-            action={
-              <Button variant="outline" onClick={() => setDrawer('create')}>
-                <Plus className="h-4 w-4" />
-                {t('admin:ruleCreate')}
+            action={canWrite ? (
+              <Button variant="outline" disabled={busy} onClick={() => open()}>
+                <Plus aria-hidden className="size-4" />{t('admin:ruleCreate')}
               </Button>
-            }
+            ) : undefined}
           />
         }
       >
@@ -203,7 +235,7 @@ export function RulesPage() {
             <col />
             <col className="w-20" />
             <col className="w-24" />
-            <col className="w-40 md:w-32" />
+            {canWrite && <col className="w-40 md:w-32" />}
           </colgroup>
           <THead>
             <Tr>
@@ -213,24 +245,26 @@ export function RulesPage() {
               <Th>{t('admin:ruleScope')}</Th>
               <Th numeric>{t('admin:priority')}</Th>
               <Th className="text-center">{t('common:status')}</Th>
-              <Th className="text-right">{t('common:actions')}</Th>
+              {canWrite && <Th className="text-right">{t('common:actions')}</Th>}
             </Tr>
           </THead>
           <TBody>
             {rows.map((r) => {
+              const conflict = task.dirty && draftCode === r.rule_code
               const params = describeParams(r)
               const scope = describeScope(r.scope)
               const typeKey = TYPE_LABEL[r.rule_type as keyof typeof TYPE_LABEL]
               return (
                 <Tr key={r.rule_code}>
                   <Td className="truncate font-mono text-xs font-medium" title={r.rule_code}>
-                    <button
+                    {canWrite ? <button
                       type="button"
-                      onClick={() => setDrawer(r)}
+                      disabled={busy}
+                      onClick={() => open(r)}
                       className="max-w-full cursor-pointer truncate rounded-sm text-left outline-none transition-[color] hover:text-primary-ink hover:underline hover:underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
                     >
                       {r.rule_code}
-                    </button>
+                    </button> : r.rule_code}
                   </Td>
                   <Td>
                     <div className="flex min-w-0 flex-col items-start gap-0.5">
@@ -252,49 +286,51 @@ export function RulesPage() {
                       {r.enabled ? t('common:enabled') : t('common:disabled')}
                     </Badge>
                   </Td>
-                  <Td>
+                  {canWrite && <Td>
                     <div className="flex items-center justify-end gap-0.5">
                       <ActionGroup label={t('common:actions')}>
-                        <IconButton icon={Pencil} label={t('common:edit')} onClick={() => setDrawer(r)} />
+                        <IconButton icon={Pencil} label={t('common:edit')} disabled={busy} onClick={() => open(r)} />
                         <IconButton
                           icon={r.enabled ? PowerOff : Power}
                           label={r.enabled ? t('common:disabled') : t('common:enabled')}
-                          disabled={toggle.isPending}
+                          disabled={busy || conflict}
+                          tooltip={conflict ? t('common:unsavedLeaveTitle') : undefined}
                           onClick={() => toggle.mutate({ code: r.rule_code, enabled: !r.enabled })}
                         />
                         <IconButton
                           icon={Trash2}
                           label={t('common:delete')}
                           variant="destructive"
-                          onClick={() =>
-                            confirm({
-                              title: t('common:confirmDeleteTitle', { name: r.rule_code }),
-                              description: t('admin:confirmRuleDelete'),
-                              onConfirm: () => remove.mutate(r.rule_code),
-                            })
-                          }
+                          disabled={busy || conflict}
+                          tooltip={conflict ? t('admin:workspaceResolveBeforeDelete') : undefined}
+                          onClick={() => confirm({
+                            title: t('common:confirmDeleteTitle', { name: r.rule_code }),
+                            description: t('admin:confirmRuleDelete'),
+                            onConfirm: () => remove.mutate(r.rule_code),
+                          })}
                         />
                       </ActionGroup>
                     </div>
-                  </Td>
+                  </Td>}
                 </Tr>
               )
             })}
           </TBody>
         </Table>
       </ListState>
-
       <Pagination {...pager} total={rules.data?.total} />
-
-      {drawer !== null && (
-        <RuleDrawer
-          initial={drawer === 'create' ? undefined : drawer}
-          onClose={() => setDrawer(null)}
-          onDone={() => {
-            setPendingPublish(true)
-            toast.warning(t('admin:requiresPublish'))
-            invalidate()
-          }}
+      </TabPanel>
+      {editor && (
+        <RuleWorkspace
+          key={editor.key}
+          initial={editor.item}
+          active={visible}
+          writable={canWrite}
+          onCodeChange={setDraftCode}
+          onDirtyChange={task.setDirty}
+          onBusyChange={setSaving}
+          onCancel={() => task.discard(task.finish)}
+          onDone={() => { void changed() }}
         />
       )}
     </div>

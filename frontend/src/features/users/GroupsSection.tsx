@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowDown, ArrowUp, X } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
 import { AutocompleteInput } from '@/components/ui/autocomplete-input'
@@ -22,11 +22,13 @@ export function GroupsSection({
   current,
   ready = true,
   onDone,
+  onDirtyChange,
 }: {
   userId: number
   current: string[]
   ready?: boolean
-  onDone: () => void
+  onDone: () => Promise<void>
+  onDirtyChange: (dirty: boolean) => void
 }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
@@ -45,6 +47,8 @@ export function GroupsSection({
   const missing = catalog.isSuccess ? codes.filter((code) => !byCode.has(code)) : []
   const changed = codes.length !== current.length || codes.some((code, index) => code !== current[index])
 
+  useEffect(() => onDirtyChange(changed), [changed, onDirtyChange])
+
   // 覆盖式设置分组：后端按 (group_code, priority) 全量替换，故 UI 也是全量提交
   const setGroups = useMutation({
     mutationFn: () => {
@@ -61,9 +65,10 @@ export function GroupsSection({
         },
       })
     },
-    onSuccess: (r) => {
+    onSuccess: async (r) => {
       toast.success(r.keys_reset ? t('admin:userGroupsKeysReset', { n: r.keys_reset }) : t('common:saved'))
-      onDone()
+      await onDone()
+      setDraft(null)
     },
     onError: (err) => {
       toast.error(describeError(err))
@@ -119,7 +124,7 @@ export function GroupsSection({
           <ol aria-label={t('admin:userGroupsSelected')} className="flex max-h-80 min-w-0 flex-col gap-2 overflow-y-auto">
             {codes.map((code, index) => {
               const group = byCode.get(code)
-              return <li key={code} className="flex min-w-0 items-center gap-2 rounded-lg border border-border bg-card p-2">
+              return <li key={code} className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-2 rounded-lg border border-border bg-card p-2 sm:grid-cols-[auto_minmax(0,1fr)_auto]">
                 <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded bg-muted text-xs font-medium tabular-nums text-muted-foreground">{index + 1}</span>
                 <div className="min-w-0 flex-1">
                   <span className="block break-all font-mono text-xs font-medium">{code}</span>
@@ -128,7 +133,7 @@ export function GroupsSection({
                     <Badge variant={group.self_select ? 'success' : 'muted'}>{t(group.self_select ? 'admin:userGroupsPublic' : 'admin:userGroupsAdminOnly')}</Badge>
                   </span>}
                 </div>
-                <div className="flex shrink-0 items-center gap-0.5">
+                <div className="flex shrink-0 items-center gap-0.5 max-sm:col-span-2 max-sm:justify-end max-sm:[&_button]:size-11">
                   <IconButton icon={ArrowUp} label={t('admin:userGroupsMoveUp', { code })} disabled={disabled || index === 0} onClick={() => move(index, -1)} />
                   <IconButton icon={ArrowDown} label={t('admin:userGroupsMoveDown', { code })} disabled={disabled || index === codes.length - 1} onClick={() => move(index, 1)} />
                   <IconButton icon={X} label={t('admin:userGroupsRemove', { code })} disabled={disabled} onClick={() => setDraft(codes.filter((item) => item !== code))} />

@@ -1302,6 +1302,8 @@ export default {
     compareStart: "开始对比",
     compareClear: "清空",
     compareTitle: "模型对比",
+    compareCatalog: "模型目录",
+    compareBack: "返回目录",
     compareHint: "并排比较价格、上下文和能力。价格已按当前分组与单位折算。",
     compareTable: "模型对比表",
     compareLowest: "同行最低",
