@@ -35,24 +35,24 @@ function Kpi({ loading, label, hint, period, value, valueClassName, aside, sub, 
   search: AnalyticsSearch
 }) {
   const { t } = useTranslation()
-  const card = 'flex min-w-0 flex-col gap-1.5 rounded-xl border border-border bg-card px-3.5 py-3 shadow-card'
+  const card = 'flex min-w-0 flex-col gap-1 rounded-xl border border-border bg-card px-2.5 py-2.5 shadow-card @md:gap-1.5 @md:px-3.5'
   if (loading) return <div aria-hidden className={card}>
-    <Skeleton className="h-4 w-16" />
-    <Skeleton className="mt-0.5 h-[22px] w-28" />
-    <Skeleton className="h-3.5 w-24" />
+    <Skeleton className="h-4 w-16 max-w-full" />
+    <Skeleton className="mt-0.5 h-[22px] w-28 max-w-full" />
+    <Skeleton className="h-3.5 w-24 max-w-full" />
   </div>
   return <Link to="/admin/stats" search={search} aria-label={t('admin:dashboardOpenMetric', { label: t('admin:dashboardMetricLabel', { period, label }), value })}
     className={cn(card, 'kpi-enter group outline-none transition-[border-color,box-shadow] duration-150 hover:border-primary/40 hover:shadow-card-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70')}>
-    <span className="flex items-center justify-between gap-2 text-[13px] text-muted-foreground">
-      <span title={hint} className="min-w-0 truncate">{label}</span>
+    <span className="flex flex-wrap items-center justify-between gap-x-1.5 gap-y-0.5 text-[13px] text-muted-foreground">
+      <span title={hint} className="min-w-0">{label}</span>
       {aside && <span className={cn('shrink-0 rounded-md px-1.5 py-0.5 text-[11px] leading-4 font-medium tabular-nums ring-1 ring-inset', ASIDE_TONE[aside.tone])}>{aside.text}</span>}
     </span>
-    <span className="flex items-end justify-between gap-3">
+    <span className="flex items-end justify-between gap-2">
       <span className="flex min-w-0 flex-col gap-0.5">
-        <span title={value} className={cn('text-[22px] leading-[1.1] font-bold tracking-tight tabular-nums [overflow-wrap:anywhere]', valueClassName)}>{value}</span>
+        <span title={value} className={cn('text-lg leading-[1.15] font-bold tracking-tight tabular-nums [overflow-wrap:anywhere] @md:text-[22px]', valueClassName)}>{value}</span>
         <span className="text-xs text-muted-foreground">{sub}</span>
       </span>
-      <Sparkline values={spark} area={false} className="h-[26px] w-[72px] shrink-0" />
+      <Sparkline values={spark} area={false} className="hidden h-[26px] w-[60px] shrink-0 @md:block @5xl:w-[72px]" />
     </span>
   </Link>
 }
@@ -117,7 +117,7 @@ export function KpiCards({ days, range }: { days: number; range?: DateRange | nu
     : t('admin:dashboardErrorBasis')
 
   return (
-    <div aria-busy={loading} className="grid min-w-0 grid-cols-1 gap-2.5 @md:grid-cols-2 @5xl:grid-cols-4">
+    <div aria-busy={loading} className="grid min-w-0 grid-cols-2 gap-2.5 @min-[54rem]:grid-cols-4">
       <Kpi
         period={period}
         loading={loading}

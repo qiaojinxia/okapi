@@ -32,13 +32,12 @@ function MetricValue({ value }: { value: string }) {
   )
 }
 
-/// 调用质量：四项指标挤在一张卡里，格子之间 1px 分隔线，比数字条矮一档（数值 18px、没有迷你趋势）。
-/// 随宽度折成两列 / 一列；数值保留 title，便于悬停看全与按值定位。
+/// 质量指标低于余额和用量一级，保留样本口径与完整说明。
 export function QualityStrip({ label, items, loading }: { label: string; items: QualityItem[]; loading: boolean }) {
   return (
     <div className="@container min-w-0"><section aria-label={label} aria-busy={loading} className={STRIP}>
       {items.map((item) => (
-        <div key={item.label} className="flex min-w-0 flex-col gap-1 bg-card px-5 py-3.5">
+        <div key={item.label} className="flex min-w-0 flex-col gap-0.5 bg-card px-3 py-2.5 @min-[42rem]:px-4">
           <span className="text-xs text-muted-foreground">{item.label}</span>
           {loading ? (
             <Skeleton className="h-6 w-20" />

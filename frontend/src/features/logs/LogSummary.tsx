@@ -4,6 +4,7 @@ import { ArrowUpRight, ChevronDown, CircleHelp } from 'lucide-react'
 import { Stat } from '@/components/ui/stat'
 import { Button } from '@/components/ui/button'
 import { Tooltip } from '@/components/ui/tooltip'
+import { cn } from '@/lib/utils'
 import { formatCount } from '@/lib/money'
 import { duration, logMoney } from './types'
 import type { LogStats } from './types'
@@ -79,14 +80,14 @@ export function LogSummary({ data, loading, error, onRetry, layout = 'page', onO
     return <section aria-label={t('logs:summary')} aria-busy={loading} className="shrink-0 overflow-hidden rounded-xl border border-border bg-card shadow-card">
       <div className="flex min-h-7 flex-wrap items-center justify-between gap-x-3 border-b border-border/60 bg-muted/20 px-3 py-1 text-[11px] text-muted-foreground">
         <Tooltip openOnClick content={t('logs:summaryHint')}><button type="button" className="inline-flex cursor-pointer items-center gap-1.5 rounded outline-none transition-[color,background-color,border-color] hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">{t('logs:summary')}<CircleHelp aria-hidden className="h-3 w-3" /></button></Tooltip>
-        <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)} className="ml-auto inline-flex cursor-pointer items-center gap-1 rounded text-primary-ink outline-none transition-[color,background-color,border-color] hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">
+        <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)} className="ml-auto inline-flex min-h-9 cursor-pointer items-center gap-1 rounded text-xs text-primary-ink outline-none transition-colors hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 md:min-h-5">
           {t('logs:moreMetrics')}
           <ChevronDown aria-hidden className={`h-3 w-3 transition-transform ${expanded ? 'rotate-180' : ''}`} />
         </button>
         {error && <span role="status">{t('logs:summaryError')} <Button size="sm" variant="ghost" className="h-6 px-1" onClick={onRetry}>{t('common:retry')}</Button></span>}
       </div>
       <dl className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6">
-        {metrics.map((metric) => <div key={metric.label} className="min-w-0 border-border/60 px-3 py-2 even:border-l sm:[&:nth-child(3n+2)]:border-l sm:[&:nth-child(3n)]:border-l md:py-1.5 lg:[&:not(:first-child)]:border-l">
+        {metrics.map((metric, index) => <div key={metric.label} className={cn('min-w-0 border-border/60 px-3 py-2 even:border-l sm:[&:nth-child(3n+2)]:border-l sm:[&:nth-child(3n)]:border-l md:py-1.5 lg:[&:not(:first-child)]:border-l', !expanded && index > 1 && 'max-sm:hidden')}>
           <dt className="text-xs text-muted-foreground"><Tooltip openOnClick content={metric.hint}>
             <button type="button" className="min-h-6 max-w-full cursor-help truncate rounded text-left underline decoration-dotted decoration-muted-foreground/60 underline-offset-4 hover:text-primary-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">{metric.label}</button>
           </Tooltip></dt>

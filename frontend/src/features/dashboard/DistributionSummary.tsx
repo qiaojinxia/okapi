@@ -39,7 +39,7 @@ function Ranking({ days, range, by, metric, onMetricChange }: { days: number; ra
     const name = row.label || (by === 'model' ? row.key || t('analysis:notCollected') : (row.channel_id ?? 0) > 0 ? t('admin:dashboardUnnamedChannel', { id: row.channel_id }) : t('admin:dashboardUnassignedChannel'))
     return by === 'channel' ? maskEmails(name) : name
   }
-  return <div role="region" aria-label={title} className="flex min-w-0 flex-col gap-3">
+  return <div role="region" aria-label={title} className="flex min-w-0 flex-col gap-2">
     <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
       <div className="flex min-w-0 flex-col gap-0.5">
         <span className="flex flex-wrap items-center text-xs text-muted-foreground">
@@ -56,7 +56,7 @@ function Ranking({ days, range, by, metric, onMetricChange }: { days: number; ra
       <Link to="/admin/stats" search={{ ...search, view: 'breakdown', by, metric: metric === 'amount' ? undefined : metric }} className={HEAD_LINK}>{t('admin:dashboardViewAll')}</Link>
     </div>
     {query.isError ? <ErrorState message={describeError(query.error)} onRetry={() => void query.refetch()} /> : query.isPending ? <LoadingState /> : rows.length === 0 ? <p className="py-6 text-xs text-muted-foreground">{t('admin:trendEmptyHint')}</p> : <>
-      <ol aria-label={title} className="flex flex-col gap-3">
+      <ol aria-label={title} className="flex flex-col gap-2">
         {visible.map((row, index) => {
           const name = nameOf(row)
           const value = metric === 'amount' ? row.amount_micro : row[metric]
@@ -90,7 +90,7 @@ export function DistributionSummary({ days, range, view, onViewChange, modelMetr
   const { t } = useTranslation()
   const tabsId = useId()
   const views: DistributionView[] = ['model', 'channel', 'tokens']
-  return <section data-slot="dashboard-distribution" role="region" aria-label={t('admin:dashboardDistribution')} className="flex min-w-0 flex-[1_1_20rem] flex-col gap-3 rounded-xl border border-border bg-card p-3.5 shadow-card">
+  return <section data-slot="dashboard-distribution" role="region" aria-label={t('admin:dashboardDistribution')} className="flex min-w-0 flex-[1_1_20rem] flex-col gap-2 rounded-xl border border-border bg-card p-3.5 shadow-card">
     <div className="flex flex-wrap items-center gap-3">
       <h2 className="flex min-h-[34px] items-center text-[15px] font-semibold">{t('admin:dashboardDistribution')}</h2>
       <span className="flex-1" />

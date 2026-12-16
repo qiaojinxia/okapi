@@ -58,10 +58,10 @@ export function PoolsPage() {
 
   return (
     <div className="list-page">
-      <PageHeader
+      <PageHeader compact
         title={t('admin:poolsPageTitle')}
         description={visible ? undefined : t('admin:poolsDesc')}
-        meta={t('common:totalCount', { n: pools.data?.total ?? 0 })}
+        meta={!visible && pools.data && t('common:totalCount', { n: pools.data.total })}
         action={
           visible ? <Button variant="outline" onClick={() => task.setVisible(false)}>
             <ArrowLeft aria-hidden className="size-4" />{t('admin:workspaceBack')}

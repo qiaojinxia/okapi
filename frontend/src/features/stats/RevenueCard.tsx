@@ -9,7 +9,8 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { TBody, THead, Table, Td, Th, Tr } from '@/components/ui/table'
 import { apiFetch } from '@/lib/api'
 import { describeError } from '@/lib/i18n'
-import { formatBp, formatCount, formatMoney, formatRatio } from '@/lib/money'
+import { formatBp, formatCount, formatMoney, formatMoneyAggregate, formatRatio } from '@/lib/money'
+import { InlineStat } from '@/components/ui/stat'
 import { healthVariant } from '@/features/stats/ChannelHealthCard'
 import { qk } from '@/lib/query-keys'
 import { calendarDays } from '@/features/portal-overview/usage-chart-data'
@@ -133,64 +134,55 @@ export function RevenueCard({ days }: { days: number }) {
   const total = q.data?.total
   // 成本采集上线前的历史行成本恒 0：窗口内一笔成本都没有就不画成本柱、不出毛利
   const hasCost = (total?.cost_known_requests ?? 0) > 0
+  const money = (micro?: number | null) => micro == null ? '—' : formatMoneyAggregate(micro, i18n.language, true)
+  const margin = hasCost ? total?.known_margin_micro : null
   const source = new Map((q.data?.data ?? []).map((row) => [row.day, row]))
   const dates = q.data?.window ? calendarDays(q.data.window.start_date, q.data.window.end_date) : [...source.keys()].sort()
-  const chart = dates.map((bucket) => ({
-    bucket,
-    amount: (source.get(bucket)?.amount_micro ?? 0) / 1_000_000,
-    discount: (source.get(bucket)?.discount_micro ?? 0) / 1_000_000,
-    cost: (source.get(bucket)?.cost_known_requests ?? 0) > 0 ? (source.get(bucket)?.known_cost_micro ?? 0) / 1_000_000 : null,
-  }))
+  const chart = dates.map(bucket => {
+    const row = source.get(bucket)
+    return {
+      bucket,
+      amount: (row?.amount_micro ?? 0) / 1_000_000,
+      discount: (row?.discount_micro ?? 0) / 1_000_000,
+      cost: (row?.cost_known_requests ?? 0) > 0 && row?.known_cost_micro != null ? row.known_cost_micro / 1_000_000 : null,
+    }
+  })
 
   return (
-    <Card>
-      <CardHeader>
+    <Card className="@container/revenue min-w-0">
+      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 px-3 pt-3 pb-0 sm:px-5">
         <CardTitle>{t('admin:statRevenue')}</CardTitle>
+        {q.isSuccess && total && <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs tabular-nums">
+          <span className="text-muted-foreground">{t('common:requests')} {formatCount(total.requests, i18n.language)}</span>
+          <Badge variant={total.requests && total.error_rate_bp != null ? healthVariant(total.error_rate_bp) : 'muted'}>
+            {t('admin:statErrorRate')} {total.requests && total.error_rate_bp != null ? formatBp(total.error_rate_bp, i18n.language) : '—'}
+          </Badge>
+        </div>}
       </CardHeader>
-      <CardContent className="flex flex-col gap-3">
-        <p className="text-xs text-muted-foreground">{t('admin:statRevenueHint')}</p>
+      <CardContent className="flex min-w-0 flex-col gap-3 px-3 pt-3 sm:px-5">
         {q.isError ? (
           <ErrorState message={describeError(q.error)} onRetry={() => void q.refetch()} />
         ) : q.isPending ? <LoadingState /> : !q.data?.data.length ? <EmptyState hint={t('admin:trendEmptyHint')} /> : (
           <>
-            <div className="flex flex-wrap gap-2">
-              <Badge variant="muted">
-                {t('admin:statAmount')} {formatMoney(total?.amount_micro ?? 0, i18n.language)}
-              </Badge>
-              <Badge variant="muted">
-                {t('admin:statDiscount')} {formatMoney(total?.discount_micro ?? 0, i18n.language)}
-              </Badge>
-              <Badge variant="muted">
-                {t('common:requests')} {formatCount(total?.requests ?? 0, i18n.language)}
-              </Badge>
-              <Badge variant={healthVariant(total?.error_rate_bp ?? 0)}>
-                {t('admin:statErrorRate')} {formatBp(total?.error_rate_bp ?? 0, i18n.language)}
-              </Badge>
-              {hasCost ? (
-                <>
-                  <Badge variant="muted">
-                    {t('admin:statUpstreamCost')} {formatMoney(total?.known_cost_micro ?? 0, i18n.language)}
-                  </Badge>
-                  <Badge variant={(total?.known_margin_micro ?? 0) < 0 ? 'destructive' : 'success'}>
-                    {t('analysis:coveredMargin')} {formatMoney(total?.known_margin_micro ?? 0, i18n.language)} · {t('analysis:coverage', { v: formatBp(total?.cost_coverage_bp ?? 0, i18n.language) })}
-                  </Badge>
-                </>
-              ) : (
-                <Badge variant="muted" title={t('admin:statMarginPendingHint')}>
-                  {t('admin:statMarginPending')}
-                </Badge>
-              )}
+            <div data-slot="revenue-totals" className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-border bg-border tabular-nums [overflow-wrap:anywhere] @min-[45rem]/revenue:grid-cols-4 [&>div]:bg-card [&>div]:p-3 [&>div>span:first-child]:text-xs [&>div>span:last-child]:text-lg">
+              <InlineStat label={t('admin:statAmount')} value={money(total?.amount_micro)} />
+              <InlineStat label={t('admin:statDiscount')} value={money(total?.discount_micro)} />
+              <InlineStat label={t('admin:statUpstreamCost')} value={hasCost ? money(total?.known_cost_micro) : '—'} />
+              <InlineStat label={t('analysis:coveredMargin')} value={money(margin)} tone={margin == null || margin === 0 ? 'default' : margin < 0 ? 'bad' : 'good'} />
             </div>
-            <p className="text-xs text-muted-foreground">{t('analysis:costHint')}</p>
+            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-xs">
+              {hasCost ? <span className="font-medium tabular-nums">{t('analysis:coverage', { v: total?.cost_coverage_bp == null ? '—' : formatBp(total.cost_coverage_bp, i18n.language) })}</span>
+                : <span title={t('admin:statMarginPendingHint')} className="font-medium text-warning-ink">{t('admin:statMarginPending')}</span>}
+              <span className="text-muted-foreground">{t('analysis:costHint')}</span>
+            </div>
             <FreshnessNotice value={q.data?.window?.freshness} />
             <CashflowRow days={days} />
-            <TimeChart key={String(hasCost)} label={t('admin:statRevenue')} data={chart} unit="USD" defaultType="bar" format={(value) => formatMoney(Math.round(value * 1_000_000), i18n.language)} series={[
+            <TimeChart compact key={String(hasCost)} label={t('admin:statRevenue')} data={chart} unit="USD" defaultType="bar" format={(value) => money(Math.round(value * 1_000_000))} series={[
               { key: 'amount', label: t('admin:statAmount'), color: 'var(--color-primary)' },
               { key: 'discount', label: t('admin:statDiscount'), color: 'var(--color-chart-2)' },
               ...(hasCost ? [{ key: 'cost', label: t('admin:statUpstreamCost'), color: 'var(--color-warning)' }] : []),
             ]} />
             {q.data?.window && <p className="text-xs text-muted-foreground">{q.data.window.start_date} — {q.data.window.end_date} · {q.data.window.timezone}</p>}
-            {/* 阅读顺序：合计徽章 → 资金流入 → 按日趋势 → 分组下钻表；表在图后，图才不被挤到底 */}
             <GroupsTable days={days} />
           </>
         )}

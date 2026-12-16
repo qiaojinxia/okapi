@@ -21,6 +21,7 @@ import { TBody, THead, Table, Td, Th, Tr } from '@/components/ui/table'
 import { Tooltip } from '@/components/ui/tooltip'
 import { UsageScope } from '@/components/usage-scope'
 import { PublicModelSearchInput } from '@/features/models/model-input'
+import { useMediaQuery } from '@/hooks/use-media-query'
 import { useUsageScope } from '@/hooks/use-usage-scope'
 import { PAGE_SIZES } from '@/hooks/use-pagination'
 import { apiFetch } from '@/lib/api'
@@ -108,7 +109,10 @@ export function LogsPage() {
         value={draft.model} placeholder={t('portal:logsModelHint')} onChange={(model) => setDraft({ ...draft, model })}
         onChoose={(model) => commit({ ...draft, model })} onSubmit={() => commit(draft)} />
       {applied.scope === 'user' && <PortalKeyFilter className="w-full sm:w-56" value={draft.keyId} onChange={(keyId) => setDraft({ ...draft, keyId })} onChoose={(keyId) => commit({ ...draft, keyId })} onSubmit={() => commit(draft)} />}
-      <section aria-label={t('charts:period')} className="flex min-w-0 max-w-full items-center gap-1.5">
+      <Input className="h-11 w-full min-w-0 font-mono sm:w-64 md:h-9 lg:w-80" aria-label={t('logs:requestId')} placeholder={t('logs:requestFilterHint')} value={draft.requestId}
+        maxLength={36} aria-invalid={!validRequest(draft.requestId)} aria-describedby={!valid ? 'log-lookup-error' : undefined} onChange={(e) => setDraft({ ...draft, requestId: e.target.value })}
+        onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) commit(draft) }} />
+      <section aria-label={t('charts:period')} className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
         <DateRangePicker
           today={todayInTimezone(applied.timezone)}
           value={applied.range}
@@ -117,9 +121,6 @@ export function LogsPage() {
         />
         {applied.range && <Button size="sm" variant="ghost" onClick={() => commit({ ...applied, range: null })}>{t('portal:logsClearDates')}</Button>}
       </section>
-      <Input className="h-11 w-full min-w-0 font-mono sm:w-56 lg:w-64 md:h-9" aria-label={t('logs:requestId')} placeholder={t('logs:requestFilterHint')} value={draft.requestId}
-        maxLength={36} aria-invalid={!validRequest(draft.requestId)} aria-describedby={!valid ? 'log-lookup-error' : undefined} onChange={(e) => setDraft({ ...draft, requestId: e.target.value })}
-        onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) commit(draft) }} />
       <Switch checked={draft.errorsOnly} onChange={(errorsOnly) => commit({ ...draft, errorsOnly })} label={t('logs:errorsOnly')} />
       <div className="ml-auto flex max-w-full flex-wrap items-center gap-2">
         {(applied.requestId || applied.keyId) && <Button size="sm" variant="ghost" onClick={() => commit({ ...applied, requestId: '', keyId: '' })}>{t('logs:clearLookup')}</Button>}
@@ -193,10 +194,11 @@ function LogList({ filter, ready, limit, onLimit, view, onView, onResetFilters, 
     void q.refetch()
     void stats.refetch()
   }
+  const narrow = useMediaQuery('(width < 40rem)')
   const showKey = filter.scope === 'user'
   return <div className="list-page [--page-gap:8px]">
-    <PageHeader title={t('logs:title')} description={t('portal:logsDesc')} compact className="[&_p]:text-xs [&_p]:leading-5"
-      meta={<span data-slot="log-window" className="text-xs">{!filter.range && <>{t(filter.requestId.trim() ? 'logs:allDatesShort' : 'logs:recentDaysShort')} · </>}{t('logs:displayTimezone', { timezone: filter.timezone })}</span>}
+    <PageHeader title={t('logs:title')} description={view === 'logs' ? t('portal:logsDesc') : undefined} compact className="max-sm:[&_p]:hidden [&_p]:text-xs [&_p]:leading-5"
+      meta={view === 'logs' && <span data-slot="log-window" className="text-xs">{!filter.range && <>{t(filter.requestId.trim() ? 'logs:allDatesShort' : 'logs:recentDaysShort')} · </>}{t('logs:displayTimezone', { timezone: filter.timezone })}</span>}
       action={<>
           {allowUserConversations && (
             <Segmented
@@ -233,17 +235,23 @@ function LogList({ filter, ready, limit, onLimit, view, onView, onResetFilters, 
         action={onResetFilters ? <Button size="sm" variant="outline" onClick={onResetFilters}>{t('common:clearFilters')}</Button> : undefined}
       /> :
         <Table dense stickyHeader scrollResetKey={`${filterKey}:${page}:${limit}`} aria-label={t('logs:title')} aria-busy={q.isPlaceholderData || undefined}
-          className={cn('transition-opacity duration-150', q.isPlaceholderData && 'opacity-60')}>
-          <THead><Tr><Th className="w-6" /><Th>{t('logs:time')}</Th><Th>{t('logs:billingState')}</Th>{showKey && <Th>{t('portal:keys')}</Th>}
-            <Th>{t('pricing:model')}</Th><Th className="w-px">
+          wrapperClassName="max-sm:@container" className={cn('transition-opacity duration-150', q.isPlaceholderData && 'opacity-60')}>
+          <THead><Tr>
+            <Th className="w-6" />
+            {narrow ? <>
+              <Th className="px-1">{t('pricing:model')} · {t('logs:time')}</Th>
+              <Th numeric className="px-1">{t('logs:netSpend')}<span className="sr-only"> · {t('logs:billingState')}</span></Th>
+            </> : <><Th>{t('logs:time')}</Th><Th>{t('logs:billingState')}</Th></>}
+            {showKey && <Th>{t('portal:keys')}</Th>}
+            <Th>{t(narrow ? 'logs:responseMode' : 'pricing:model')}</Th><Th className="w-px py-0">
               <Tooltip openOnClick content={t('logs:tokenUsageHint')}>
-                <button type="button" aria-label={t('logs:tokenUsageHelp')} className="inline-flex min-h-7 cursor-help items-center gap-1.5 rounded hover:text-primary-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+                <button type="button" aria-label={t('logs:tokenUsageHelp')} className="inline-flex min-h-9 cursor-help items-center gap-1.5 rounded align-middle hover:text-primary-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
                   {t('logs:tokenUsage')}<CircleHelp aria-hidden className="h-3.5 w-3.5" />
                 </button>
               </Tooltip>
-            </Th><Th numeric>{t('logs:netSpend')}</Th><Th numeric>{t('logs:performance')}</Th>
+            </Th>{!narrow && <Th numeric>{t('logs:netSpend')}</Th>}<Th numeric>{t('logs:performance')}</Th>
           </Tr></THead>
-          <TBody>{rows.map((row) => <PortalLogRow key={row.id} row={row} selected={selected === row.id} showKey={showKey} timezone={filter.timezone} detailId={detailId} onSelect={setSelected} />)}</TBody>
+          <TBody>{rows.map((row) => <PortalLogRow key={row.id} row={row} selected={selected === row.id} showKey={showKey} narrow={narrow} timezone={filter.timezone} detailId={detailId} onSelect={setSelected} />)}</TBody>
         </Table>}
     <Pagination limit={limit} offset={page * limit} hasMore={hasMore} pageSizes={PAGE_SIZES} onLimit={onLimit}
       disabled={!ready || q.isFetching} onOffset={(offset) => void changePage(offset)}
@@ -275,21 +283,37 @@ function exportCsv(rows: LogRow[], withKey: boolean) {
 }
 
 /// 一行用量日志：选中另一行、筛选框敲字时，内容没变的行跳过渲染。
-const PortalLogRow = memo(function PortalLogRow({ row, selected, showKey, timezone, detailId, onSelect }: { row: LogRow; selected: boolean; showKey: boolean; timezone: string; detailId: string; onSelect: (id: number) => void }) {
+const PortalLogRow = memo(function PortalLogRow({ row, selected, showKey, narrow, timezone, detailId, onSelect }: { row: LogRow; selected: boolean; showKey: boolean; narrow: boolean; timezone: string; detailId: string; onSelect: (id: number) => void }) {
   const { i18n } = useTranslation(), locale = i18n.language
+  const date = new Date(row.created_at)
+  const time = <time dateTime={row.created_at} className="whitespace-nowrap text-muted-foreground tabular-nums max-sm:text-xs"
+    title={dateTimeFormat(locale, { timeZone: timezone, year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' }).format(date)}>
+    {dateTimeFormat(locale, { timeZone: timezone, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).format(date)}
+  </time>
+  const model = <span className="max-w-full truncate font-mono text-xs font-medium text-foreground" title={row.model}>{row.model}</span>
+  const amount = logMoney(netAmount(row), locale)
   return <Tr className="cursor-pointer" selected={selected} onClick={() => onSelect(row.id)}>
-            <Td className="px-1"><RowExpander open={selected} name={row.request_id} controls={detailId} onToggle={() => onSelect(row.id)} /></Td>
-            <Td className="whitespace-nowrap tabular-nums text-muted-foreground" title={dateTimeFormat(locale, { timeZone: timezone, year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' }).format(new Date(row.created_at))}>{dateTimeFormat(locale, { timeZone: timezone, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).format(new Date(row.created_at))}</Td>
-            <Td><LogStatus row={row} /></Td>
-            {showKey && <Td className="max-w-28 truncate" title={row.key_name || undefined}>{row.key_name || (row.api_key_id !== null ? `#${row.api_key_id}` : '—')}</Td>}
-            <Td className="max-w-56 py-1" title={row.model}>
-              <div className="flex min-w-0 flex-col items-start gap-0.5 leading-4">
-                <span className="max-w-full truncate font-mono text-xs font-medium text-foreground">{row.model}</span>
-                <LogStreamBadge stream={row.is_stream} />
-              </div>
-            </Td>
-            <Td className="py-1"><LogTokenUsage row={row} /></Td>
-            <Td numeric className="font-medium">{logMoney(netAmount(row), locale)}</Td>
-            <Td numeric className="py-1"><LogPerformance row={row} /></Td>
-          </Tr>
+    <Td className="px-1"><RowExpander open={selected} name={row.request_id} controls={detailId} onToggle={() => onSelect(row.id)} /></Td>
+    {narrow ? <>
+      <Td className="px-1 py-1">
+        <div className="flex w-[calc(100cqw-10.75rem)] max-w-64 flex-col items-start gap-0.5 leading-4">{model}{time}</div>
+      </Td>
+      <Td numeric className="px-1 py-1">
+        <div className="flex min-w-24 flex-col items-end">
+          <span className="font-semibold">{amount}</span>
+          <LogStatus row={row} />
+        </div>
+      </Td>
+    </> : <><Td>{time}</Td><Td><LogStatus row={row} /></Td></>}
+    {showKey && <Td className="max-w-28 truncate" title={row.key_name || undefined}>{row.key_name || (row.api_key_id !== null ? `#${row.api_key_id}` : '—')}</Td>}
+    <Td className="max-w-56 py-1">
+      <div className="flex min-w-0 flex-col items-start gap-0.5 leading-4">
+        {!narrow && model}
+        <LogStreamBadge stream={row.is_stream} />
+      </div>
+    </Td>
+    <Td className="py-1"><LogTokenUsage row={row} /></Td>
+    {!narrow && <Td numeric className="font-medium">{amount}</Td>}
+    <Td numeric className="py-1"><LogPerformance row={row} /></Td>
+  </Tr>
 })

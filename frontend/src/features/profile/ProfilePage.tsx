@@ -53,8 +53,8 @@ export function ProfilePage() {
 
   return (
     <PageBody>
-      <PageHeader title={t('profile:title')} description={t('profile:description')} />
-      <section className="flex flex-wrap items-center justify-between gap-5 rounded-xl border border-border bg-card p-5 shadow-card" aria-label={t('profile:account')}>
+      <PageHeader compact title={t('profile:title')} description={t('profile:description')} />
+      <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card p-3 shadow-card sm:p-4" aria-label={t('profile:account')}>
         <div className="flex min-w-0 items-center gap-4">
           <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-primary-soft text-primary-ink"><UserRound className="h-7 w-7" /></span>
           <div className="min-w-0 space-y-1.5">
@@ -62,7 +62,7 @@ export function ProfilePage() {
               <h2 className="min-w-0 break-words [overflow-wrap:anywhere] text-lg font-semibold">{profile.data?.username || (me.data ? t('common:userId', { id: me.data.user_id }) : '—')}</h2>
               {me.data && <Badge>{roleLabel(me.data.role, t)}</Badge>}
             </div>
-            <p className="break-words [overflow-wrap:anywhere] text-sm text-muted-foreground">{me.data?.group} · {t('profile:balance')}: {me.data ? formatMoney(me.data.balance_micro, i18n.language) : '—'}</p>
+            <p className="break-words [overflow-wrap:anywhere] text-sm text-muted-foreground">{me.data?.group} · {t('profile:balance')}: <strong className="font-semibold text-foreground tabular-nums">{me.data ? formatMoney(me.data.balance_micro, i18n.language) : '—'}</strong></p>
           </div>
         </div>
         <div className="flex flex-wrap gap-2 text-sm">

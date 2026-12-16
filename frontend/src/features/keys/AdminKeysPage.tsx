@@ -129,7 +129,7 @@ export function AdminKeysPage() {
 
   return (
     <div className="list-page">
-      <PageHeader
+      <PageHeader compact
         title={t('admin:keysNav')}
         description={t('admin:keysDesc')}
         meta={keys.data && t('common:totalCount', { n: keys.data.total })}

@@ -1,4 +1,4 @@
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { getRouteApi, useNavigate } from '@tanstack/react-router'
 import { BarChart3, GitFork, TrendingUp } from 'lucide-react'
 import { Suspense, lazy } from 'react'
@@ -50,7 +50,6 @@ export function AnalyticsPage() {
   const trend = useQuery({
     queryKey: qk.statsTrend(trendParams),
     queryFn: () => apiFetch<TrendResp>(`/admin/stats/trend?${trendParams}`),
-    placeholderData: keepPreviousData,
     retry: false,
   })
 
@@ -119,7 +118,7 @@ export function AnalyticsPage() {
   )
 
   return (
-    <div className="flex min-w-0 flex-col gap-3.5">
+    <div className="flex min-w-0 flex-col gap-3">
       <PageHeader
         title={t('analytics:title')}
         meta={headerMeta}

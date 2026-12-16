@@ -43,7 +43,7 @@ export function QualityPage() {
 
   return (
     <div className="flex min-w-0 flex-col gap-3">
-      <PageHeader
+      <PageHeader compact
         title={t('analytics:qualityTitle')}
         description={t('analytics:qualityDesc')}
         action={
@@ -86,7 +86,7 @@ export function QualityPage() {
         <Link to="/admin/quality" search={{ ...search, tab: 'trend' }} className="inline-flex min-h-9 items-center rounded px-2 font-medium text-primary-ink outline-none hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">{t('analytics:qualityReturnTrend')}</Link>
       </div>}
       <div id="quality-panel" role="tabpanel" aria-labelledby={`quality-tabs-${tab}`} className="min-w-0">
-        {tab === 'trend' && <QualityTrend search={search} onChange={(next) => void navigate({ search: next })} onToday={setServerToday} />}
+        {tab === 'trend' && <QualityTrend search={search} onChange={(next) => void navigate({ search: next, resetScroll: false })} onToday={setServerToday} />}
         {tab === 'channels' && <ChannelHealthCard days={days} />}
         {tab === 'models' && <ModelLatencyCard days={days} />}
         {tab === 'errors' && <ErrorBreakdownCard days={days} />}

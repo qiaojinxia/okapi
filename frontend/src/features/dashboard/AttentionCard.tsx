@@ -358,11 +358,11 @@ export function AttentionStrip({ days, independentWindow }: { days: number; inde
         const critical = item.tone === 'destructive'
         return <Link key={item.key} to={item.to} search={item.search}
           className={cn(
-            'group relative grid min-h-11 min-w-0 flex-1 basis-[22.5rem] grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-1 bg-card px-4 py-2.5 text-[13px] [overflow-wrap:anywhere] outline-none transition-[color,background-color,border-color] hover:bg-muted/45 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring @sm:grid-cols-[auto_minmax(0,1fr)_auto] @sm:items-center',
+            'group relative grid min-h-11 min-w-0 flex-1 basis-[22.5rem] grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2 gap-y-1 bg-card px-3 py-2 text-[13px] [overflow-wrap:anywhere] outline-none transition-[color,background-color,border-color] hover:bg-muted/45 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring @sm:grid-cols-[auto_minmax(0,1fr)_auto] @sm:items-center',
             critical && 'bg-[color-mix(in_oklab,var(--destructive)_4%,var(--card))] dark:bg-[color-mix(in_oklab,var(--destructive)_7%,var(--card))]',
           )}>
           <span className={cn('rounded-[5px] px-2 py-0.5 text-xs font-semibold whitespace-nowrap ring-1 ring-inset', critical ? 'bg-destructive-soft text-destructive-ink ring-destructive-soft-border' : 'bg-warning-soft text-warning-ink ring-warning-soft-border')}>{critical ? t('admin:attnCritical') : t('admin:attnNotice')}</span>
-          <span className="min-w-0 leading-5"><b className="font-semibold">{item.summary}</b><span className="text-muted-foreground"> · {item.text}</span></span>
+          <span className="min-w-0 leading-5"><b className="font-semibold @max-sm:sr-only">{item.summary} · </b><span className="text-muted-foreground @max-sm:text-foreground">{item.text}</span></span>
           <span className="min-w-0 font-medium text-primary-ink group-hover:underline @max-sm:col-start-2 @sm:max-w-24 @sm:text-end">{item.action}</span>
         </Link>
       })}

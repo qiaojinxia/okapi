@@ -34,11 +34,12 @@ export function LedgerPage() {
   const navigate = routeApi.useNavigate()
   const tab: LedgerTab = search.tab ?? 'ledger'
   const setTab = (next: LedgerTab) =>
-    void navigate({ search: next === 'ledger' ? {} : { tab: next }, replace: true })
+    void navigate({ search: next === 'ledger' ? {} : { tab: next }, replace: true, resetScroll: false })
   return (
     <div className="list-page">
-      <PageHeader title={t('portal:ledgerNav')} description={t('portal:ledgerDesc')} />
+      <PageHeader compact title={t('portal:ledgerNav')} description={t('portal:ledgerDesc')} />
       <Tabs
+        ariaLabel={t('portal:ledgerNav')}
         variant="underline"
         items={TABS.map((id) => ({
           id,

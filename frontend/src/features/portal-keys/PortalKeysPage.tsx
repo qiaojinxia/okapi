@@ -188,15 +188,15 @@ export function PortalKeysPage() {
   const usageKey = rows.find((key) => key.id === usageKeyId)
   return (
     <div className="list-page">
-      <PageHeader
+      <PageHeader compact
         title={t('portal:keys')}
         description={t('portal:keysDesc')}
         meta={keys.data && t('common:resultCount', { n: keys.data.total })}
         action={
           <>
-            <Button variant="outline" loading={keys.isFetching} onClick={() => void keys.refetch()}>
+            <Button variant="outline" className="max-sm:size-11 max-sm:px-0" loading={keys.isFetching} onClick={() => void keys.refetch()}>
               {!keys.isFetching && <RotateCw className="h-4 w-4" />}
-              {t('common:refresh')}
+              <span className="max-sm:sr-only">{t('common:refresh')}</span>
             </Button>
             {/* 密钥页是用户找"怎么用"的第一站：接入指南与新建并列 */}
             <Button variant="outline" onClick={() => guide.open()}>

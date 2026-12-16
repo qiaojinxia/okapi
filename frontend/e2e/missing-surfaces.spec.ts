@@ -2333,9 +2333,10 @@ test('门户总览：scope/days 进查询；key 视角实时 RPM；全账户不�
   await expect.poll(() => qs[0]?.get('scope')).toBe('key')
   expect(qs[0]?.get('days')).toBe('7')
   await expect(page.getByText('实时 RPM 12/60 · TPM 100/1,000')).toBeVisible()
-  await expect(page.getByRole('link', { name: /订阅剩余/ })).toHaveAttribute('href', '/portal/plans')
-  await expect(page.getByText(/\$2\.00/)).toBeVisible()
-  await expect(page.getByText(/到期清零/)).toBeVisible()
+  const wallet = page.locator('[data-slot=portal-kpi-balance]')
+  await expect(wallet.getByRole('link', { name: /订阅剩余/ })).toHaveAttribute('href', '/portal/plans')
+  await expect(wallet.getByText(/订阅剩余.*\$2\.00/)).toBeVisible()
+  await expect(wallet.getByText(/到期清零/)).toBeVisible()
 
   await page.getByRole('button', { name: '全账户' }).click()
   await expect.poll(() => qs.some((p) => p.get('scope') === 'user' && p.get('days') === '7')).toBe(true)
@@ -2343,7 +2344,8 @@ test('门户总览：scope/days 进查询；key 视角实时 RPM；全账户不�
   await expect(page.getByText(/实时 RPM/)).toHaveCount(0)
   await page.getByRole('button', { name: '近 90 天' }).click()
   await expect.poll(() => qs.some((p) => p.get('scope') === 'user' && p.get('days') === '90')).toBe(true)
-  await expect(page.getByRole('region', { name: '模型消费排行', exact: true }).getByText('当前范围和时段内还没有调用。发起请求后，等待用量入库即可查看。')).toBeVisible()
+  await expect(page.getByRole('main').getByText('当前范围和时段内还没有调用。发起请求后，等待用量入库即可查看。')).toBeVisible()
+  await expect(page.getByRole('main').getByRole('link', { name: /试用台/ })).toHaveAttribute('href', '/portal/playground')
 
   await page.route('**/api/me/stats/breakdown?*', (route) => route.fulfill(apiError(500, 'internal_error')))
   await page.reload()
@@ -2997,7 +2999,10 @@ test('经营报表：资金流入四桶 micro→USD；分组表 days 进查询�
   await expect(page.getByText('vip')).toBeVisible()
   await expect(page.getByText('×0.800000').or(page.getByText('×0.8'))).toBeVisible()
   await expect(page.getByText(/\$1\.23/).first()).toBeVisible()
-  await expect(page.getByText(/已采集部分毛利.*\$0\.40/)).toBeVisible()
+  const totals = page.locator('[data-slot="revenue-totals"]')
+  await expect(totals.locator('> div').filter({ hasText: '已采集部分毛利' })).toContainText(/\$0\.40/)
+  await expect(totals.locator('> div')).toHaveCount(4)
+  await expect(totals.locator('> div').filter({ hasText: '上游成本' })).toContainText(/\$0\.80/)
   await expect(page.getByText(/成本覆盖率 80/)).toBeVisible()
 
   await page.getByRole('button', { name: '近 30 天' }).click()
@@ -3134,6 +3139,9 @@ test('用量分析拆分：by/limit 进查询；日志链 hours=天数×24；聚
 
   await page.goto('/admin/stats?view=breakdown')
   await expect.poll(() => qs.some((p) => p.get('by') === 'model' && p.get('limit') === '50' && p.get('days') === '7')).toBe(true)
+  const kpis = page.locator('[data-slot=analytics-kpi-strip]')
+  await expect(kpis.getByRole('button', { name: /^Tokens/ }).getByTitle('—', { exact: true })).toBeVisible()
+  await expect(kpis.getByRole('button', { name: /^错误率/ }).getByTitle('—', { exact: true })).toBeVisible()
   await expect(page.getByText(/\$1\.23/).first()).toBeVisible()
   await expect(page.getByText('▲1')).toBeVisible()
   await expect(page.getByText('+23%')).toBeVisible()
@@ -3167,12 +3175,16 @@ test('用量分析拆分：by/limit 进查询；日志链 hours=天数×24；聚
   await expect(page.getByText('窗口内还没有调用记录。')).toBeVisible()
 
   await page.goto('/admin/stats?view=breakdown')
+  let failGroups = true
   await page.route('**/admin/stats/breakdown?*', (route) => {
-    if (route.request().isNavigationRequest()) return route.fallback()
+    if (route.request().isNavigationRequest() || !failGroups) return route.fallback()
     return route.fulfill(apiError(500, 'internal_error'))
   })
   await page.getByLabel('按').selectOption('group')
   await expect(page.getByRole('alert').filter({ hasText: '服务内部错误，请稍后再试' })).toBeVisible()
+  failGroups = false
+  await page.getByRole('button', { name: '重试' }).click()
+  await expect.poll(() => qs.some(p => p.get('by') === 'group')).toBe(true)
   await expect(page.getByRole('button', { name: '重试' })).toHaveCount(0)
 
   await page.route('**/admin/stats/breakdown?*', (route) => {

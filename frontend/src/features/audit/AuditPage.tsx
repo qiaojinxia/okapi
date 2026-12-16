@@ -21,6 +21,7 @@ import { TableSkeleton } from '@/components/ui/skeleton'
 import { EmptyState, ErrorState } from '@/components/ui/state'
 import { TBody, THead, Table, Td, Th, Tr } from '@/components/ui/table'
 import { type Paged, usePagedQuery } from '@/hooks/use-paged-query'
+import { useMediaQuery } from '@/hooks/use-media-query'
 import { PAGE_SIZES } from '@/hooks/use-pagination'
 import { ApiError, apiFetch, getKey } from '@/lib/api'
 import { describeError } from '@/lib/i18n'
@@ -195,6 +196,10 @@ export function AuditPage() {
   const search = routeApi.useSearch()
   const navigate = useNavigate({ from: '/admin/audit' })
   const [draft, setDraft] = useState<Draft>(() => fromSearch(search))
+  const narrow = useMediaQuery('(width < 40rem)')
+  const [advanced, setAdvanced] = useState(() => !!(search.actor || search.q || search.ip || search.trace_id))
+  const advancedCount = [draft.actor, draft.q, draft.ip, draft.trace_id].filter(v => v.trim()).length
+  const showAdvanced = !narrow || advanced
   const [selected, setSelected] = useState<number | null>(null)
   const [exporting, setExporting] = useState<'csv' | 'json' | null>(null)
   const [exportNotice, setExportNotice] = useState<{ kind: 'info' | 'error'; text: string } | null>(null)
@@ -347,7 +352,7 @@ export function AuditPage() {
 
   return (
     <div className="list-page">
-      <PageHeader
+      <PageHeader compact
         title={t('admin:auditTitle')}
         description={t('admin:auditDesc')}
         meta={q.data && t('common:totalCount', { n: q.data.total.toLocaleString(i18n.language) })}
@@ -403,6 +408,12 @@ export function AuditPage() {
                 onChange={(e) => setDraft((d) => ({ ...d, target: e.target.value }))}
                 onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) submit(draft) }}
               />
+              {narrow && <Button variant="outline" className="h-11 justify-center aria-expanded:bg-primary-subtle aria-expanded:text-primary-ink"
+                aria-expanded={advanced} aria-controls={advanced ? 'audit-people audit-source' : undefined} onClick={() => setAdvanced(value => !value)}>
+                <Filter aria-hidden className="size-4" />{t('admin:logsMoreFilters')}
+                {advancedCount > 0 && <Badge>{advancedCount}</Badge>}
+              </Button>}
+              {showAdvanced && <div id="audit-people" className="contents">
               <Input
                 id="au-actor"
                 className="min-w-0 font-mono placeholder:font-sans max-md:h-11"
@@ -423,9 +434,10 @@ export function AuditPage() {
                 onChange={(e) => setDraft((d) => ({ ...d, q: e.target.value }))}
                 onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) submit(draft) }}
               />
+              </div>}
             </div>
             <div className="flex w-full min-w-0 flex-wrap items-center gap-2">
-              <div className="grid min-w-0 grow basis-[27rem] grid-cols-1 gap-2 @xl:grid-cols-[3fr_2fr]">
+              {showAdvanced && <div id="audit-source" className="grid min-w-0 grow basis-[27rem] grid-cols-1 gap-2 @xl:grid-cols-[3fr_2fr]">
                 <Input
                   id="au-ip"
                   className="min-w-0 font-mono placeholder:font-sans max-md:h-11 md:px-2"
@@ -446,10 +458,10 @@ export function AuditPage() {
                   onChange={(e) => setDraft((d) => ({ ...d, trace_id: e.target.value }))}
                   onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) submit(draft) }}
                 />
-              </div>
+              </div>}
               <div className="flex min-w-0 grow items-end gap-2 max-sm:flex-wrap">
                 <DateFilterBar
-                  className="max-sm:w-full md:@max-5xl:[&_[role=group]_button]:px-1.5 md:@max-5xl:[&_[role=group]_button]:text-xs md:@max-5xl:[&_[aria-haspopup=dialog]]:px-2.5 md:@max-5xl:[&_[aria-haspopup=dialog]]:text-xs"
+                  className="max-sm:contents md:@max-5xl:[&_[role=group]_button]:px-1.5 md:@max-5xl:[&_[role=group]_button]:text-xs md:@max-5xl:[&_[aria-haspopup=dialog]]:px-2.5 md:@max-5xl:[&_[aria-haspopup=dialog]]:text-xs"
                   regionLabel={t('admin:logsRange')}
                   ariaLabel={t('admin:logsRange')}
                   options={HOURS.map((h) => ({ value: h, label: hoursLabel(h) }))}
@@ -512,14 +524,19 @@ export function AuditPage() {
           }
         />
       ) : (
-        <Table dense stickyHeader aria-label={t('admin:auditTitle')}>
+        <Table dense stickyHeader aria-label={t('admin:auditTitle')} wrapperClassName="max-sm:@container">
           <THead>
             <Tr>
               <Th className="w-6" />
-              <Th>{t('admin:auditTime')}</Th>
-              <Th>{t('admin:auditActor')}</Th>
-              <Th>{t('admin:auditAction')}</Th>
-              <Th>{t('admin:auditTarget')}</Th>
+              {narrow ? <>
+                <Th className="px-1">{t('admin:auditAction')} · {t('admin:auditTarget')}</Th>
+                <Th className="px-1">{t('admin:auditActor')} · {t('admin:auditTime')}</Th>
+              </> : <>
+                <Th>{t('admin:auditTime')}</Th>
+                <Th>{t('admin:auditActor')}</Th>
+                <Th>{t('admin:auditAction')}</Th>
+                <Th>{t('admin:auditTarget')}</Th>
+              </>}
               <Th>{t('admin:auditDetail')}</Th>
               <Th>IP</Th>
             </Tr>
@@ -539,25 +556,34 @@ export function AuditPage() {
                   <Td className="px-1 text-muted-foreground">
                     <RowExpander open={expanded} name={String(r.id)} controls={detailId} onToggle={() => setSelected(r.id)} />
                   </Td>
-                  <Td className="whitespace-nowrap font-mono text-xs text-muted-foreground tabular-nums">
-                    {dayjs(r.created_at).format('MM-DD HH:mm:ss')}
-                  </Td>
-                  <Td>
-                    <div className="flex flex-col leading-tight">
-                      <span className="max-w-40 truncate">{actorLabel(r)}</span>
-                      <span className="font-mono text-[11px] text-muted-foreground">
-                        {actorKind(r)} {r.actor !== 'anon' ? r.actor : ''}
-                      </span>
-                    </div>
-                  </Td>
-                  <Td>
-                    <Badge variant={actionTone(r.action)} className="font-mono">
-                      {r.action}
-                    </Badge>
-                  </Td>
-                  <Td className="max-w-44 truncate font-mono text-xs" title={r.target ?? ''}>
-                    {r.target ?? '—'}
-                  </Td>
+                  {narrow ? <>
+                    <Td className="px-1 py-1">
+                      <div className="flex w-[calc(100cqw-11.25rem)] max-w-64 flex-col items-start gap-0.5">
+                        <Badge variant={actionTone(r.action)} className="rounded-md whitespace-normal [overflow-wrap:anywhere] min-[360px]:font-mono max-[360px]:px-1">{r.action}</Badge>
+                        <span className="max-w-full truncate text-xs text-muted-foreground" title={r.target ?? ''}>{r.target ?? '—'}</span>
+                      </div>
+                    </Td>
+                    <Td className="px-1 py-1">
+                      <span className="block max-w-26 truncate font-medium" title={r.actor}>{actorLabel(r)}</span>
+                      <span className="text-xs whitespace-nowrap text-muted-foreground tabular-nums">{dayjs(r.created_at).format('MM-DD HH:mm:ss')}</span>
+                    </Td>
+                  </> : <>
+                    <Td className="whitespace-nowrap font-mono text-xs text-muted-foreground tabular-nums">
+                      {dayjs(r.created_at).format('MM-DD HH:mm:ss')}
+                    </Td>
+                    <Td>
+                      <div className="flex flex-col leading-tight">
+                        <span className="max-w-40 truncate">{actorLabel(r)}</span>
+                        <span className="font-mono text-[11px] text-muted-foreground">
+                          {actorKind(r)} {r.actor !== 'anon' ? r.actor : ''}
+                        </span>
+                      </div>
+                    </Td>
+                    <Td>
+                      <Badge variant={actionTone(r.action)} className="font-mono">{r.action}</Badge>
+                    </Td>
+                    <Td className="max-w-44 truncate font-mono text-xs" title={r.target ?? ''}>{r.target ?? '—'}</Td>
+                  </>}
                   <Td className="max-w-56 text-xs text-muted-foreground">
                     <span className="block max-w-56 truncate">{summarizeDetail(r)}</span>
                   </Td>

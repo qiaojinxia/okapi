@@ -1,4 +1,4 @@
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import dayjs from 'dayjs'
 import { Activity, Cpu, Gauge, HardDrive, MemoryStick, Network, RotateCw, ScrollText, TrendingUp } from 'lucide-react'
 import { memo, useEffect, useState } from 'react'
@@ -10,6 +10,7 @@ import { PageHeader } from '@/components/ui/page'
 import { SearchInput } from '@/components/ui/search-input'
 import { Segmented } from '@/components/ui/segmented'
 import { Stat } from '@/components/ui/stat'
+import { OptionalSection } from '@/components/ui/optional-section'
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/state'
 import { TBody, THead, Table, Td, Th, Tr } from '@/components/ui/table'
 import { Tabs } from '@/components/ui/tabs'
@@ -48,11 +49,13 @@ export function MonitorPage() {
     { id: 'logs', label: t('monitor:tabLogs'), icon: ScrollText },
   ]
   return (
-    <div className="flex flex-col gap-4">
+    <div className="@container/monitor flex min-w-0 flex-col gap-3 max-md:[&_summary]:min-h-11 max-md:[&_summary]:items-center max-md:[&_summary]:pb-1 max-md:[&_summary]:pt-1">
       <PageHeader
         title={t('monitor:title')}
-        description={t('monitor:desc')}
+        className="flex-row flex-wrap items-center justify-between gap-2"
         action={
+          <>
+          <span className="hidden text-xs text-muted-foreground sm:inline">{t('monitor:autoRefresh')}</span>
           <Segmented
             size="sm"
             ariaLabel={t('monitor:autoRefresh')}
@@ -60,18 +63,20 @@ export function MonitorPage() {
             onChange={setRefresh}
             options={REFRESH.map((s) => ({ value: s, label: s === 0 ? t('monitor:refreshOff') : t('monitor:refreshEvery', { s }) }))}
           />
+          </>
         }
       />
-      <Tabs variant="underline" items={items} active={tab} onChange={(id) => setTab(id as MonitorTab)} />
-      {tab === 'overview' && <OverviewTab interval={interval} />}
-      {tab === 'metrics' && <MetricsTab interval={interval} />}
+      <Tabs id="monitor-tabs" variant="underline" ariaLabel={t('monitor:title')} items={items} active={tab} onChange={(id) => setTab(id as MonitorTab)} />
+      {tab === 'overview' && <OverviewTab interval={interval} onLogs={() => setTab('logs')} />}
+      {tab === 'metrics' && <MetricsTab interval={interval} view={search.view ?? 'pulse'}
+        onView={view => void navigate({ search: { tab: 'metrics', view: view === 'pulse' ? undefined : view }, replace: true, resetScroll: false })} />}
       {tab === 'trends' && <TrendsTab interval={interval} />}
       {tab === 'logs' && <LogsTab interval={interval} />}
     </div>
   )
 }
 
-function OverviewTab({ interval }: { interval: number | false }) {
+function OverviewTab({ interval, onLogs }: { interval: number | false; onLogs: () => void }) {
   const { t, i18n } = useTranslation()
   const locale = i18n.language
   const q = useQuery({
@@ -89,42 +94,71 @@ function OverviewTab({ interval }: { interval: number | false }) {
   const diskPct = ratio(diskUsed, host.disk?.total_bytes)
   const loadPct = host.load && host.cpus ? (host.load[0] / host.cpus) * 100 : null
   const na = t('monitor:unsupported')
+  const failed = (['postgres', 'redis', 'clickhouse', 'nats'] as const)
+    .filter(key => d[key].configured !== false && !d[key].ok)
+    .map(key => ({ postgres: 'PostgreSQL', redis: 'Redis', clickhouse: 'ClickHouse', nats: 'NATS' })[key])
+  const chDisk = d.clickhouse.disks?.[0]
+  const high = [
+    { label: t('monitor:disk'), value: diskPct },
+    { label: t('monitor:cpu'), value: rates.cpu_percent },
+    { label: t('monitor:memory'), value: memPct },
+    { label: `PostgreSQL · ${t('monitor:connections')}`, value: d.postgres.ok ? ratio(d.postgres.connections, d.postgres.max_connections) : null },
+    { label: `Redis · ${t('monitor:memory')}`, value: d.redis.ok ? ratio(d.redis.used_memory, d.redis.maxmemory) : null },
+    { label: `ClickHouse · ${t('monitor:disk')}`, value: d.clickhouse.ok && chDisk?.total_bytes && chDisk.free_bytes != null ? ratio(chDisk.total_bytes - chDisk.free_bytes, chDisk.total_bytes) : null },
+    { label: `NATS · ${t('monitor:jsStorage')}`, value: d.nats.ok ? ratio(d.nats.jetstream?.storage_bytes, d.nats.jetstream?.max_storage) : null },
+  ].filter(item => ['warn', 'bad'].includes(usageTone(item.value))).sort((a, b) => Number(b.value) - Number(a.value))
+  const jetStreamWarning = d.nats.configured !== false && d.nats.ok && d.nats.jetstream?.error ? t('monitor:jetStreamFailed') : undefined
+  const critical = failed.length > 0 || high.some(item => usageTone(item.value) === 'bad')
 
   return (
-    <div className="flex flex-col gap-4">
-      <section aria-labelledby="monitor-host" className="flex flex-col gap-3">
+    <div className="flex min-w-0 flex-col gap-3" data-slot="monitor-overview">
+      {(failed.length > 0 || high.length > 0 || jetStreamWarning) && <div data-slot="monitor-attention" className={cn(
+        'flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border px-3 py-2 text-sm',
+        critical ? 'border-destructive-soft-border bg-destructive-soft text-destructive-ink' : 'border-warning-soft-border bg-warning-soft text-warning-ink',
+      )}>
+        <strong className="font-semibold">{t('monitor:healthCheck')}</strong>
+        {failed.length > 0 && <span>{failed.join(' · ')} · {t('monitor:unreachable')}</span>}
+        {jetStreamWarning && <span>{jetStreamWarning}</span>}
+        {high.map(item => <span key={item.label}>{item.label} · {t(`monitor:tone_${usageTone(item.value)}`)}</span>)}
+        <Button size="sm" variant="ghost" className="ml-auto text-inherit max-md:h-11" onClick={onLogs}>{t('monitor:warningLogs')}</Button>
+      </div>}
+      <section aria-labelledby="monitor-host" className="flex min-w-0 flex-col gap-2">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h2 id="monitor-host" className="text-sm font-semibold">{t('monitor:hostTitle')}</h2>
-          <p className="text-xs text-muted-foreground">
-            {t('monitor:hostMeta', { node: d.node, time: dayjs(d.collected_at).format('HH:mm:ss') })}
-            {q.isFetching && <RotateCw className="ml-1.5 inline h-3 w-3 animate-spin" aria-hidden />}
-          </p>
+          <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground tabular-nums">
+            <span>{t('monitor:hostMeta', { node: d.node, time: dayjs(d.collected_at).format('HH:mm:ss') })}</span>
+            {host.uptime_secs != null && <span>{t('monitor:upFor', { v: formatUptime(host.uptime_secs, t) })}</span>}
+            {q.isFetching && <RotateCw className="size-3 animate-spin" aria-hidden />}
+          </div>
         </div>
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          <Stat icon={Cpu} layout="stacked" label={t('monitor:cpu')} tone={usageTone(rates.cpu_percent)} value={rates.cpu_percent == null ? na : formatPercent(rates.cpu_percent, locale)}
+        <div className="grid min-w-0 grid-cols-2 gap-2 @min-[49rem]/monitor:grid-cols-4 @min-[49rem]/monitor:gap-3 [&>div]:min-w-0 [&>div]:[overflow-wrap:anywhere]">
+          <Stat compact icon={Cpu} layout="stacked" label={t('monitor:cpu')} tone={usageTone(rates.cpu_percent)} value={rates.cpu_percent == null ? na : formatPercent(rates.cpu_percent, locale)}
             sub={<UsageSub text={host.cpus ? t('monitor:cores', { n: host.cpus }) : ''} percent={rates.cpu_percent} />} />
-          <Stat icon={MemoryStick} layout="stacked" label={t('monitor:memory')} tone={usageTone(memPct)} value={memPct == null ? na : formatPercent(memPct, locale)}
+          <Stat compact icon={MemoryStick} layout="stacked" label={t('monitor:memory')} tone={usageTone(memPct)} value={memPct == null ? na : formatPercent(memPct, locale)}
             sub={<UsageSub text={host.memory ? `${formatBytes(memUsed, locale)} / ${formatBytes(host.memory.total_bytes, locale)}` : ''} percent={memPct} />} />
-          <Stat icon={HardDrive} layout="stacked" label={t('monitor:disk')} tone={usageTone(diskPct)} value={diskPct == null ? na : formatPercent(diskPct, locale)}
+          <Stat compact icon={HardDrive} layout="stacked" label={t('monitor:disk')} tone={usageTone(diskPct)} value={diskPct == null ? na : formatPercent(diskPct, locale)}
             sub={<UsageSub text={host.disk ? t('monitor:freeOf', { free: formatBytes(host.disk.free_bytes, locale), total: formatBytes(host.disk.total_bytes, locale) }) : ''} percent={diskPct} />} />
-          <Stat icon={Network} layout="stacked" label={t('monitor:network')} value={rates.net_rx_bps == null ? na : `↓ ${formatRate(rates.net_rx_bps, locale)}`}
+          <Stat compact icon={Network} layout="stacked" label={t('monitor:network')} value={rates.net_rx_bps == null ? na : `↓ ${formatRate(rates.net_rx_bps, locale)}`}
             sub={rates.net_tx_bps == null ? undefined : `↑ ${formatRate(rates.net_tx_bps, locale)}`} />
         </div>
-        <dl className="grid gap-x-6 gap-y-1 rounded-xl border border-border bg-card px-4 py-3 text-xs shadow-card sm:grid-cols-2">
-          <Kv label={t('monitor:load')} value={host.load ? `${host.load.map((l) => l.toFixed(2)).join(' / ')}${loadPct == null ? '' : ` · ${t('monitor:perCore', { v: formatPercent(loadPct, locale, 0) })}`}` : na} />
-          <Kv label={t('monitor:swap')} value={host.memory?.swap_total_bytes ? t('monitor:usedOf', { used: formatBytes(host.memory.swap_total_bytes - host.memory.swap_free_bytes, locale), total: formatBytes(host.memory.swap_total_bytes, locale) }) : '—'} />
-          <Kv label={t('monitor:processRss')} value={host.process ? `${formatBytes(host.process.rss_bytes, locale)} · ${t('monitor:threads', { n: host.process.threads })}${host.process.open_fds == null ? '' : ` · ${t('monitor:fds', { n: host.process.open_fds })}`}` : na} />
-          <Kv label={t('monitor:uptime')} value={formatUptime(host.uptime_secs, t)} />
-        </dl>
+        <div className="rounded-xl border border-border bg-card px-3.5 py-2.5">
+          <OptionalSection id="host-details" title={t('monitor:hostDetails')} summary={t('monitor:loadNotes')}>
+            <dl className="grid gap-x-6 gap-y-1 text-xs sm:grid-cols-2">
+              <Kv label={t('monitor:load')} value={host.load ? `${host.load.map((l) => l.toFixed(2)).join(' / ')}${loadPct == null ? '' : ` · ${t('monitor:perCore', { v: formatPercent(loadPct, locale, 0) })}`}` : na} />
+              <Kv label={t('monitor:swap')} value={host.memory?.swap_total_bytes ? t('monitor:usedOf', { used: formatBytes(host.memory.swap_total_bytes - host.memory.swap_free_bytes, locale), total: formatBytes(host.memory.swap_total_bytes, locale) }) : '—'} />
+              <Kv label={t('monitor:processRss')} value={host.process ? `${formatBytes(host.process.rss_bytes, locale)} · ${t('monitor:threads', { n: host.process.threads })}${host.process.open_fds == null ? '' : ` · ${t('monitor:fds', { n: host.process.open_fds })}`}` : na} />
+            </dl>
+          </OptionalSection>
+        </div>
       </section>
 
-      <section aria-labelledby="monitor-mid" className="flex flex-col gap-3">
+      <section aria-labelledby="monitor-mid" className="flex min-w-0 flex-col gap-2">
         <h2 id="monitor-mid" className="text-sm font-semibold">{t('monitor:middlewareTitle')}</h2>
-        <div className="grid gap-3 lg:grid-cols-2">
+        <div className="grid items-start gap-3 @min-[46rem]/monitor:grid-cols-2">
           <ProbeCard name="PostgreSQL" probe={d.postgres} version={d.postgres.version} uptime={d.postgres.uptime_secs}
             meter={{ label: t('monitor:connections'), used: d.postgres.connections, total: d.postgres.max_connections, text: `${d.postgres.connections ?? '—'} / ${d.postgres.max_connections ?? '—'}` }}
             rows={[
-              [t('monitor:pgActive'), `${formatCount(d.postgres.active, locale)} · ${t('monitor:pgIdleTx', { n: d.postgres.idle_in_transaction ?? 0 })}`],
+              [t('monitor:pgActive'), `${formatCount(d.postgres.active, locale)} · ${t('monitor:pgIdleTx', { n: d.postgres.idle_in_transaction ?? '—' })}`],
               [t('monitor:pool'), d.postgres.pool ? t('monitor:poolValue', d.postgres.pool) : '—'],
               [t('monitor:dbSize'), formatBytes(d.postgres.database_bytes, locale)],
               [t('monitor:cacheHit'), d.postgres.cache_hit_ratio == null ? '—' : formatPercent(d.postgres.cache_hit_ratio * 100, locale, 2)],
@@ -152,18 +186,18 @@ function OverviewTab({ interval }: { interval: number | false }) {
             })()}
             rows={[
               [t('monitor:memory'), formatBytes(d.clickhouse.memory_resident, locale)],
-              [t('monitor:dbSize'), `${formatBytes(d.clickhouse.database_bytes, locale)} · ${t('monitor:parts', { n: d.clickhouse.parts ?? 0 })}`],
+              [t('monitor:dbSize'), `${formatBytes(d.clickhouse.database_bytes, locale)} · ${t('monitor:parts', { n: d.clickhouse.parts ?? '—' })}`],
               [t('monitor:runningQueries'), formatCount(d.clickhouse.queries, locale)],
               [t('monitor:connections'), `TCP ${formatCount(d.clickhouse.tcp_connections, locale)} · HTTP ${formatCount(d.clickhouse.http_connections, locale)}`],
               [t('monitor:merges'), formatCount(d.clickhouse.background_merges, locale)],
             ]}
             tables={d.clickhouse.tables} />
-          <ProbeCard name="NATS" probe={d.nats} version={d.nats.version}
+          <ProbeCard name="NATS" probe={d.nats} version={d.nats.version} warning={jetStreamWarning}
             meter={d.nats.jetstream?.max_storage ? { label: t('monitor:jsStorage'), used: d.nats.jetstream.storage_bytes, total: d.nats.jetstream.max_storage, text: formatBytes(d.nats.jetstream.storage_bytes, locale) } : undefined}
             rows={[
               [t('monitor:natsState'), d.nats.state ?? '—'],
               [t('monitor:jsStorage'), d.nats.jetstream?.error ? d.nats.jetstream.error : `${formatBytes(d.nats.jetstream?.storage_bytes, locale)} · ${t('monitor:jsMemory', { v: formatBytes(d.nats.jetstream?.memory_bytes, locale) })}`],
-              [t('monitor:jsStreams'), `${formatCount(d.nats.jetstream?.streams, locale)} · ${t('monitor:jsConsumers', { n: d.nats.jetstream?.consumers ?? 0 })}`],
+              [t('monitor:jsStreams'), `${formatCount(d.nats.jetstream?.streams, locale)} · ${t('monitor:jsConsumers', { n: d.nats.jetstream?.consumers ?? '—' })}`],
               [t('monitor:natsTraffic'), `↓ ${formatBytes(d.nats.in_bytes, locale)} · ↑ ${formatBytes(d.nats.out_bytes, locale)}`],
               [t('monitor:reconnects'), formatCount(d.nats.reconnects, locale)],
             ]}
@@ -200,16 +234,17 @@ function toneBg(tone: ReturnType<typeof usageTone>): string {
 
 function Kv({ label, value }: { label: string; value: React.ReactNode }) {
   return (
-    <div className="flex min-w-0 items-baseline justify-between gap-3 py-1 sm:justify-start">
-      <dt className="shrink-0 text-muted-foreground">{label}</dt>
-      <dd className="min-w-0 truncate text-right font-medium tabular-nums sm:text-left" title={typeof value === 'string' ? value : undefined}>{value}</dd>
+    <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 py-1 sm:justify-start">
+      <dt className="text-muted-foreground">{label}</dt>
+      <dd className="min-w-0 font-medium tabular-nums [overflow-wrap:anywhere]">{value}</dd>
     </div>
   )
 }
 
-function ProbeCard({ name, probe, version, uptime, meter, rows, tables }: {
+function ProbeCard({ name, probe, warning, version, uptime, meter, rows, tables }: {
   name: string
   probe: Probe
+  warning?: string
   version?: string
   uptime?: number
   meter?: { label: string; used: number | null | undefined; total: number | null | undefined; text: string }
@@ -220,31 +255,33 @@ function ProbeCard({ name, probe, version, uptime, meter, rows, tables }: {
   const locale = i18n.language
   const status = probe.configured === false
     ? <Badge variant="muted" dot>{t('monitor:notConfigured')}</Badge>
-    : probe.ok ? <Badge variant="success" dot>{t('monitor:healthy')}</Badge> : <Badge variant="destructive" dot>{t('monitor:unreachable')}</Badge>
+    : !probe.ok ? <Badge variant="destructive" dot>{t('monitor:unreachable')}</Badge>
+      : warning ? <Badge variant="warning" dot>{warning}</Badge> : <Badge variant="success" dot>{t('monitor:healthy')}</Badge>
   const pct = meter ? ratio(meter.used, meter.total) : null
   return (
-    <Card>
-      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
-        <CardTitle className="flex items-center gap-2 text-base">{name}{status}</CardTitle>
+    <Card className="min-w-0">
+      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 px-4 pt-3 pb-1">
+        <CardTitle className="flex flex-wrap items-center gap-2 text-sm">{name}{status}</CardTitle>
         {probe.ok && <span className="text-xs text-muted-foreground">{[version && `v${version}`, uptime != null && t('monitor:upFor', { v: formatUptime(uptime, t) })].filter(Boolean).join(' · ')}</span>}
       </CardHeader>
-      <CardContent className="flex flex-col gap-3">
-        {probe.configured === false ? <p className="text-sm text-muted-foreground">{t('monitor:notConfiguredHint')}</p>
-          : !probe.ok ? <ErrorState message={t('monitor:probeFailed', { error: probe.error ?? '—' })} />
+      <CardContent className="flex min-w-0 flex-col gap-2 px-4 pt-2 pb-3">
+        {probe.configured === false ? <p className="text-xs leading-5 text-muted-foreground">{t('monitor:notConfiguredHint')}</p>
+          : !probe.ok ? <p className="text-sm text-destructive-ink [overflow-wrap:anywhere]">{t('monitor:probeFailed', { error: probe.error ?? '—' })}</p>
             : <>
-              {meter && pct != null && (
+              {meter && pct != null ? (
                 <div className="flex flex-col gap-1.5">
-                  <div className="flex items-baseline justify-between gap-2 text-xs">
+                  <div className="flex flex-wrap items-baseline justify-between gap-2 text-xs">
                     <span className="text-muted-foreground">{meter.label}</span>
-                    <span className="font-medium tabular-nums">{meter.text} · {formatPercent(pct, locale)}</span>
+                    <span className="font-medium tabular-nums">{meter.text} · {formatPercent(pct, locale)} · {t(`monitor:tone_${usageTone(pct)}`)}</span>
                   </div>
-                  <div className="h-2 overflow-hidden rounded-full bg-muted" role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)} aria-label={meter.label}>
+                  <div className="h-1.5 overflow-hidden rounded-full bg-muted" role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100, Math.round(pct))} aria-label={meter.label}>
                     <div className={cn('h-full rounded-full', toneBg(usageTone(pct)))} style={{ width: `${Math.min(100, pct)}%` }} />
                   </div>
                 </div>
-              )}
-              <dl className="grid gap-x-6 text-xs sm:grid-cols-2">
-                {rows.map(([label, value]) => <Kv key={label} label={label} value={value} />)}
+              ) : <dl className="text-xs"><Kv label={rows[0][0]} value={rows[0][1]} /></dl>}
+              <OptionalSection id={`probe-${name}`} title={t('monitor:probeDetails', { name })} summary="">
+              <dl className="grid gap-x-4 text-xs sm:grid-cols-2">
+                {rows.slice(pct == null ? 1 : 0).map(([label, value]) => <Kv key={label} label={label} value={value} />)}
               </dl>
               {tables && tables.length > 0 && (
                 <Table dense aria-label={t('monitor:largestTables', { name })} className="tabular-nums">
@@ -252,6 +289,7 @@ function ProbeCard({ name, probe, version, uptime, meter, rows, tables }: {
                   <TBody>{tables.slice(0, 6).map((row) => <Tr key={row.name}><Td className="max-w-48 truncate font-mono text-xs" title={row.name}>{row.name}</Td><Td numeric>{formatCount(row.rows, locale)}</Td><Td numeric>{formatBytes(row.bytes, locale)}</Td></Tr>)}</TBody>
                 </Table>
               )}
+              </OptionalSection>
             </>}
       </CardContent>
     </Card>
@@ -259,22 +297,23 @@ function ProbeCard({ name, probe, version, uptime, meter, rows, tables }: {
 }
 
 const HOURS = [1, 6, 24] as const
+type TrendGroup = 'traffic' | 'resource' | 'middlewareTitle' | 'delivery'
 
 function TrendsTab({ interval }: { interval: number | false }) {
   const { t, i18n } = useTranslation()
   const locale = i18n.language
+  const [selected, setSelected] = useState<TrendGroup>('traffic')
   const [hours, setHours] = useState<(typeof HOURS)[number]>(6)
   const q = useQuery({
     queryKey: qk.monitorHistory(hours),
     queryFn: () => apiFetch<{ data: Sample[] }>(`/admin/monitor/history?hours=${hours}`),
     // 一分钟一个点：刷新再快也没有新数据
     refetchInterval: interval === false ? false : 60_000,
-    placeholderData: keepPreviousData,
   })
   const header = (
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <p className="text-xs text-muted-foreground">{t('monitor:trendHint')}</p>
-      <Segmented size="sm" ariaLabel={t('monitor:window')} value={hours} onChange={setHours} options={HOURS.map((h) => ({ value: h, label: t('monitor:hours', { n: h }) }))} />
+    <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+      <Segmented size="sm" ariaLabel={t('monitor:window')} value={hours} onChange={setHours} options={HOURS.map(h => ({ value: h, label: t('monitor:hours', { n: h }) }))} />
+      <p className="max-w-prose text-xs leading-5 text-muted-foreground">{t('monitor:trendHint')}</p>
     </div>
   )
   if (q.isPending) return <>{header}<LoadingState /></>
@@ -359,45 +398,41 @@ function TrendsTab({ interval }: { interval: number | false }) {
       data: samples.map((s) => ({ ...point(s), backlog: s.settle_backlog ?? null })),
     },
   ]
-  const hasAppSamples = samples.some(
-    (s) =>
-      s.gw_rps != null ||
-      s.gw_p95_ms != null ||
-      s.ttft_p95_ms != null ||
-      s.failovers_pm != null ||
-      s.settle_backlog != null,
-  )
+  const available: TrendGroup[] = []
+  if (samples.some(s => s.gw_rps != null || s.gw_5xx_rate != null || s.gw_p95_ms != null || s.ttft_p95_ms != null)) available.push('traffic')
+  available.push('resource', 'middlewareTitle')
+  if (samples.some(s => s.failovers_pm != null || s.settle_backlog != null)) available.push('delivery')
+  const group = available.includes(selected) ? selected : 'resource'
+  const shown = { traffic: appCharts.slice(0, 2), delivery: appCharts.slice(2), resource: charts.slice(0, 2), middlewareTitle: charts.slice(2) }[group]
+  const latest = samples[samples.length - 1]
   return (
-    <div className="flex flex-col gap-4">
+    <div data-slot="monitor-trends" className="flex min-w-0 flex-col gap-3">
       {header}
-      <section aria-labelledby="trend-infra" className="flex flex-col gap-3">
-        <h2 id="trend-infra" className="text-sm font-semibold">{t('monitor:trendSectionInfra')}</h2>
-        <div className="grid gap-3 xl:grid-cols-2">
-          {charts.map((c) => (
-            <Card key={c.title}>
-              <CardHeader><CardTitle className="text-base">{c.title}</CardTitle></CardHeader>
-              <CardContent>
-                <TimeChart compact line percent={c.percent} percentAxis="full" data={c.data} series={c.series} unit={c.unit} label={c.title} format={c.format} />
-              </CardContent>
-            </Card>
-          ))}
-        </div>
-      </section>
-      {hasAppSamples && (
-        <section aria-labelledby="trend-app" className="flex flex-col gap-3">
-          <h2 id="trend-app" className="text-sm font-semibold">{t('monitor:trendSectionApp')}</h2>
-          <div className="grid gap-3 xl:grid-cols-2">
-            {appCharts.map((c) => (
-              <Card key={c.title}>
-                <CardHeader><CardTitle className="text-base">{c.title}</CardTitle></CardHeader>
-                <CardContent>
-                  <TimeChart compact line secondaryAxis={c.secondaryAxis} data={c.data} series={c.series} unit={c.unit} label={c.title} format={c.format} />
-                </CardContent>
-              </Card>
-            ))}
-          </div>
-        </section>
-      )}
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+        <Segmented dataSlot="trend-subjects" size="sm" ariaLabel={t('monitor:trendGroup')} value={group} onChange={setSelected}
+          options={available.map(value => ({ value, label: t(`monitor:${value}`) }))} />
+        <span className="text-xs text-muted-foreground tabular-nums">{t('monitor:lastSample', { time: dayjs.unix(latest.t).format('MM-DD HH:mm') })}</span>
+      </div>
+      <div className="grid min-w-0 items-start gap-3 @min-[52rem]/monitor:grid-cols-2">
+        {shown.map(c => {
+          const last = c.data[c.data.length - 1] as Record<string, string | number | null>
+          const secondaryAxis = 'secondaryAxis' in c ? c.secondaryAxis : undefined
+          return <Card key={c.title} className="min-w-0 motion-safe:animate-panel-enter">
+            <CardContent className="flex min-w-0 flex-col p-3 sm:p-4 @min-[52rem]/monitor:min-h-[clamp(19rem,calc(100dvh-22rem),28rem)]">
+              <TimeChart compact line fill paginateTable data={c.data} series={c.series} unit={c.unit} label={c.title} format={c.format}
+                secondaryAxis={secondaryAxis} percent={'percent' in c && c.percent} percentAxis="full"
+                header={controls => <div className="flex flex-wrap items-center justify-between gap-1">
+                  <CardTitle className="text-base">{c.title}</CardTitle>{controls}
+                </div>}
+                legendDetail={Object.fromEntries(c.series.map(series => {
+                  const n = last[series.key]
+                  const format = 'axis' in series && series.axis === 'right' && secondaryAxis ? secondaryAxis.format : c.format
+                  return [series.key, typeof n === 'number' ? format(n) : '—']
+                }))} />
+            </CardContent>
+          </Card>
+        })}
+      </div>
     </div>
   )
 }
@@ -416,7 +451,6 @@ function LogsTab({ interval }: { interval: number | false }) {
     queryKey: qk.monitorLogs(level, term),
     queryFn: () => apiFetch<LogsResp>(`/admin/monitor/logs?limit=500${level === 'error' ? '&level=error' : ''}${term ? `&q=${encodeURIComponent(term)}` : ''}`),
     refetchInterval: interval,
-    placeholderData: keepPreviousData,
   })
   const hasFilter = level !== 'all' || search.trim() !== ''
   const clearLogsFilter = () => {
@@ -433,9 +467,9 @@ function LogsTab({ interval }: { interval: number | false }) {
         {hasFilter && (
           <Button size="sm" variant="ghost" onClick={clearLogsFilter}>{t('common:clearFilters')}</Button>
         )}
-        {q.data && <span className="text-xs text-muted-foreground sm:ml-auto">{t('monitor:logSummary', { total: q.data.total, errors: q.data.errors })}</span>}
+        {q.isSuccess && <span className={cn('text-xs tabular-nums sm:ml-auto', q.data.errors ? 'font-medium text-destructive-ink' : 'text-muted-foreground')}>{t('monitor:logSummary', { total: q.data.total, errors: q.data.errors })}</span>}
       </div>
-      {q.data?.source === 'local' && <p role="status" className="text-xs text-warning-ink">{t('monitor:logLocalOnly')}</p>}
+      {q.isSuccess && q.data.source === 'local' && <p role="status" className="text-xs text-warning-ink">{t('monitor:logLocalOnly')}</p>}
       {q.isPending ? <LoadingState />
         : q.isError ? <ErrorState message={describeError(q.error)} onRetry={() => void q.refetch()} />
           : q.data.data.length === 0 ? (

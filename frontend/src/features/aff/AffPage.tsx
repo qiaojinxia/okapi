@@ -39,8 +39,8 @@ export function AffPage() {
   ]
 
   return (
-    <div className="flex min-w-0 flex-col gap-5">
-      <PageHeader
+    <div className="flex min-w-0 flex-col gap-3 md:gap-4">
+      <PageHeader compact
         title={t('portal:affTitle')}
         description={t('portal:affHint')}
         action={
@@ -53,21 +53,21 @@ export function AffPage() {
 
       {aff.isError && <ErrorState message={describeError(aff.error)} onRetry={() => void aff.refetch()} />}
 
-      <div className="grid gap-4 sm:grid-cols-3">
-        <Stat
+      <div className="grid min-w-0 grid-cols-2 gap-2.5 md:grid-cols-3 [&>div]:min-w-0">
+        <Stat compact layout="stacked"
           icon={Users}
           label={t('portal:affInvitees')}
           loading={aff.isPending}
-          value={aff.data?.invitees ?? 0}
+          value={aff.isSuccess ? aff.data.invitees : '—'}
         />
-        <Stat
+        <Stat compact layout="stacked"
           icon={Coins}
           label={t('portal:affReward')}
           loading={aff.isPending}
-          value={formatMoney(aff.data?.reward_sum_micro ?? 0, locale)}
-          tone={(aff.data?.reward_sum_micro ?? 0) > 0 ? 'good' : 'default'}
+          value={aff.isSuccess ? formatMoney(aff.data.reward_sum_micro, locale) : '—'}
+          tone={aff.isSuccess && aff.data.reward_sum_micro > 0 ? 'good' : 'default'}
         />
-        <Stat
+        <Stat compact className="max-md:col-span-2"
           icon={Gift}
           label={t('portal:affCodeLabel')}
           loading={aff.isPending}

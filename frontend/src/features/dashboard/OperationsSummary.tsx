@@ -14,7 +14,7 @@ import { cn } from '@/lib/utils'
 import type { DateRange } from '@/components/ui/date-range'
 import { dashboardSearch } from './period'
 
-const qualityGrid = 'grid grid-cols-2 gap-px bg-border/60 [&>div]:bg-card @max-[52rem]/quality:[&>div:first-child]:col-span-full @min-[52rem]/quality:grid-cols-5'
+const qualityGrid = 'grid grid-cols-2 gap-px bg-border/60 [&>div]:bg-card @max-[44rem]/quality:[&>div:first-child]:col-span-full @min-[44rem]/quality:grid-cols-5'
 
 type Metric = {
   label: string
@@ -79,7 +79,7 @@ export function OperationsSummary({ days, range }: { days: number; range?: DateR
       hint: ttftSamples > 0 ? t('charts:ttftHint', { count: ttftSamples }) : t('charts:ttftUnavailable'),
       sub: ttftSamples > 0 ? sampleText(ttftSamples) : query.isPending ? undefined : t(query.isError ? 'charts:statisticsUnavailable' : 'charts:ttftNoSamples'),
     },
-    { label: t('charts:metric_latency'), ...latency, measure: 'latency', sub: hasRequests ? t('admin:dashboardLatencyCaption') : undefined },
+    { label: t('charts:metric_latency'), ...latency, measure: 'latency', hint: hasRequests ? t('admin:dashboardLatencyCaption') : undefined },
     {
       label: t('charts:throughput'),
       ...(hasRequests && throughput != null ? { value: (throughput / 1000).toLocaleString(locale, { maximumFractionDigits: 1 }), unit: 'Token/s' } : { value: '—' }),
@@ -98,7 +98,7 @@ export function OperationsSummary({ days, range }: { days: number; range?: DateR
     const shown = unit && value !== '—' ? `${value} ${unit}` : value
     // 数值与单位同属一个链接；单位小一号、不加粗
     const content = <>{value}{unit && value !== '—' && <>{' '}<span className="text-xs font-normal text-muted-foreground">{unit}</span></>}</>
-    return <div key={label} className="group relative flex min-w-0 flex-col gap-0.5 px-3.5 py-2.5 [overflow-wrap:anywhere] has-[a]:hover:bg-muted">
+    return <div key={label} className="group relative flex min-w-0 flex-col gap-0.5 px-2.5 py-2 [overflow-wrap:anywhere] has-[a]:hover:bg-muted @min-[54rem]/quality:px-3.5">
       <dt className="text-xs text-muted-foreground">{label}</dt>
       <dd className={cn('text-[17px] leading-6 font-semibold tabular-nums', rate?.tone === 'warn' && 'text-warning-ink', rate?.tone === 'bad' && 'text-destructive-ink')}>
         {measure ? <Tooltip content={hint ?? ''}><Link to="/admin/stats" search={{ ...search, measure }} aria-label={t('admin:dashboardOpenMetric', { label: name ?? label, value: shown })} className="outline-none transition-[color,background-color] after:absolute after:inset-0 hover:text-primary focus-visible:after:rounded focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-primary/70">

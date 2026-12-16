@@ -94,7 +94,7 @@ export function DashboardPage() {
       </section>
       <OperationsSummary days={days} range={range} />
       <div data-slot="dashboard-charts" className="flex min-w-0 flex-wrap items-stretch gap-2.5">
-        <TrendCard days={days} range={range} metric={trend} onMetricChange={(value) => void navigate({ search: (prev) => ({ ...prev, trend: value === 'combined' ? undefined : value }) })} />
+        <TrendCard days={days} range={range} metric={trend} onMetricChange={(value) => void navigate({ resetScroll: false, search: (prev) => ({ ...prev, trend: value === 'combined' ? undefined : value }) })} />
         <DistributionSummary days={days} range={range} view={distribution} onViewChange={(view) => void navigate({ resetScroll: false, search: (prev) => ({ ...prev, distribution: view === 'model' ? undefined : view }) })} modelMetric={model_rank} channelMetric={channel_rank} onMetricChange={(by, metric) => void navigate({ resetScroll: false, search: (prev) => ({ ...prev, [`${by}_rank`]: metric === 'amount' ? undefined : metric }) })} />
       </div>
     </div>

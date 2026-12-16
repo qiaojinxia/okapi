@@ -19,7 +19,7 @@ function shortBucket(bucket: string): string {
   return bucket.length > 10 ? `${bucket.slice(5, 10)} ${bucket.slice(11, 16)}` : bucket.slice(5)
 }
 
-function formatTrendValue(n: number, metric: TrendMetric, locale: string): string {
+export function formatTrendValue(n: number, metric: TrendMetric, locale: string): string {
   if (metric === 'amount') return formatMoneyAggregate(n * 1_000_000, locale, true)
   const ratio = metric === 'cache' || metric === 'error_rate'
   return `${n.toLocaleString(locale, { maximumFractionDigits: ratio || metric === 'throughput' ? 2 : 0 })}${ratio ? '%' : (metric === 'latency' || metric === 'ttft') ? ' ms' : metric === 'throughput' ? ' Token/s' : ''}`

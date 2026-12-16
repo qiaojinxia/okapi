@@ -48,11 +48,11 @@ export function TopupPage() {
   const me = useMe()
   const search = routeApi.useSearch()
   return (
-    <div className="flex min-w-0 flex-col gap-5">
-      <PageHeader
+    <div className="flex min-w-0 flex-col gap-3 sm:gap-4">
+      <PageHeader compact
         title={t('portal:topupNav')}
         description={t('portal:topupDesc')}
-        meta={me.data && `${t('common:balance')} ${formatMoney(me.data.balance_micro, i18n.language)}`}
+        meta={me.data && <span>{t('common:balance')} <strong className="font-semibold text-foreground">{formatMoney(me.data.balance_micro, i18n.language)}</strong></span>}
         action={
           <Link to="/portal/ledger" search={{ tab: 'orders' }} className={buttonVariants({ variant: 'outline' })}>
             <Receipt className="h-4 w-4" />
@@ -258,9 +258,9 @@ function RechargeCard({ initialAmount }: { initialAmount?: string }) {
         </CardTitle>
         <CardDescription>{t('portal:topupHint', { min: MIN_TOPUP_USD })}</CardDescription>
       </CardHeader>
-      <CardContent className="flex flex-col gap-5 pt-5">
+      <CardContent className="flex flex-col gap-3 pt-4 sm:gap-5">
         <form
-          className="flex flex-col gap-5"
+          className="flex flex-col gap-3 sm:gap-5"
           onSubmit={(e) => {
             e.preventDefault()
             if (!belowMin) topup.mutate()

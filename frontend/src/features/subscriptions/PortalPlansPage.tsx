@@ -557,10 +557,7 @@ function PlanCard({
             )}
           </div>
         )}
-        {plan.description !== null && plan.description !== '' && (
-          <p className="text-sm text-muted-foreground">{plan.description}</p>
-        )}
-        <div className="mt-auto flex items-center justify-between gap-3 border-t border-border pt-4">
+        <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
           <span className="text-lg font-semibold tabular-nums">
             {plan.purchasable ? formatMoney(plan.price_micro, locale) : (
               <span className="inline-flex items-center gap-1 text-sm font-normal text-muted-foreground">
@@ -610,6 +607,7 @@ function PlanCard({
             </Link>
           </p>
         )}
+        {plan.description && <p className="text-sm leading-5 text-muted-foreground [overflow-wrap:anywhere]">{plan.description}</p>}
       </CardContent>
     </Card>
   )

@@ -1,3 +1,4 @@
+import { Plus } from 'lucide-react'
 import { useNavigate } from '@tanstack/react-router'
 import { useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -94,7 +95,7 @@ export function FilterBar({ search, scope, trailing }: {
   return (
     <div
       data-slot="analytics-filters"
-      className="min-w-0 rounded-xl border border-border/80 bg-card px-3.5 py-2.5 shadow-card"
+      className="min-w-0 rounded-xl border border-border/80 bg-card px-2.5 py-2.5 shadow-card sm:px-3.5"
     >
       <div className="flex min-w-0 flex-wrap items-start justify-between gap-x-4 gap-y-2.5">
         <section aria-label={t('analytics:quickFilters')} className="min-w-0 max-w-full flex-1 basis-96 space-y-2">
@@ -104,27 +105,28 @@ export function FilterBar({ search, scope, trailing }: {
               value={dim}
               onChange={(v) => { setDim(v as FilterDim); changeValue('') }}
               options={FILTER_DIMS.map((d) => ({ value: d, label: dimLabel[d] }))}
-              className="w-24 shrink-0 max-[380px]:w-full sm:w-28"
+              className="w-24 shrink-0 sm:w-28 max-sm:[&>select]:px-2 max-sm:[&>select]:pr-6"
             />
             {dim === 'model' ? <ModelSearchInput
               id={inputId} aria-label={dimLabel[dim]} value={value} onChange={changeValue}
-              placeholder={t('analytics:filterTextPlaceholder')} className="min-w-36 flex-1 sm:max-w-80" onSubmit={add}
+              placeholder={t('analytics:filterTextPlaceholder')} className="min-w-0 flex-1 sm:min-w-36 sm:max-w-80" onSubmit={add}
             /> : dim === 'group' ? <Input
               id={inputId}
               aria-label={dimLabel[dim]}
               value={value}
               placeholder={t('analytics:filterTextPlaceholder')}
-              className="h-9 min-w-36 flex-1 sm:max-w-80"
+              className="h-9 min-w-0 flex-1 sm:min-w-36 sm:max-w-80"
               onChange={(e) => changeValue(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229)) e.preventDefault()
               }}
             /> : <EntitySearchInput id={inputId} kind={kinds[dim]} knownOptions={known[kinds[dim]]}
               aria-label={dimLabel[dim]} value={value} onChange={changeValue} onSubmit={add}
-              onBlur={() => setBlurred(true)} className="min-w-36 flex-1 sm:max-w-80"
+              onBlur={() => setBlurred(true)} className="min-w-0 flex-1 sm:min-w-36 sm:max-w-80"
               aria-invalid={showError || undefined} aria-describedby={showError ? `${inputId}-error` : undefined} />}
-            <Button type="submit" variant="outline" className="h-11 shrink-0 px-3 max-sm:w-full md:h-9" disabled={value.trim() === '' || numericInvalid}>
-              {t('analytics:addFilter')}
+            <Button type="submit" variant="outline" aria-label={t('analytics:addFilter')} title={t('analytics:addFilter')}
+              className="h-11 shrink-0 px-3 max-sm:w-11 max-sm:p-0 md:h-9" disabled={value.trim() === '' || numericInvalid}>
+              <Plus className="size-4 sm:hidden" aria-hidden /><span className="max-sm:sr-only">{t('analytics:addFilter')}</span>
             </Button>
           </form>
           {showError && <p id={`${inputId}-error`} role="alert" className="text-xs text-destructive-ink">{t(malformedEntityId(value) ? 'analytics:invalidFilterId' : 'analytics:entitySelectionRequired')}</p>}

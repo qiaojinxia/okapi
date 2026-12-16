@@ -7,15 +7,15 @@ export const TREND_METRICS = ['amount', 'requests', 'tokens', 'error_rate', 'cac
 export type TrendMetric = typeof TREND_METRICS[number]
 export const STACKABLE: readonly TrendMetric[] = ['amount', 'requests', 'tokens']
 
-function metricValue(r: CubeMetrics | undefined, metric: TrendMetric): number | null {
+export function metricValue(r: Partial<CubeMetrics> | undefined, metric: TrendMetric): number | null {
   if (metric === 'amount') return (r?.amount_micro ?? 0) / 1_000_000
   if (metric === 'requests' || metric === 'tokens') return r?.[metric] ?? 0
-  if (!r || r.requests <= 0) return null
-  if (metric === 'error_rate') return r.error_rate_bp / 100
-  if (metric === 'cache') return r.prompt_tokens > 0 && r.cache_hit_bp != null ? r.cache_hit_bp / 100 : null
-  if (metric === 'ttft') return (r.ttft_samples ?? r.avg_ttft_ms ?? 0) > 0 ? r.avg_ttft_ms : null
+  if (!r || !r.requests) return null
+  if (metric === 'error_rate') return r.error_rate_bp == null ? null : r.error_rate_bp / 100
+  if (metric === 'cache') return (r.prompt_tokens ?? 0) > 0 && r.cache_hit_bp != null ? r.cache_hit_bp / 100 : null
+  if (metric === 'ttft') return (r.ttft_samples ?? r.avg_ttft_ms ?? 0) > 0 ? r.avg_ttft_ms ?? null : null
   if (metric === 'throughput') return r.avg_output_tps_milli == null ? null : r.avg_output_tps_milli / 1000
-  return r.avg_latency_ms
+  return r.avg_latency_ms ?? null
 }
 function seriesLabel(key: string, label: string | null, unknown: string): string {
   if (!key) return unknown

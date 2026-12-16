@@ -30,7 +30,7 @@ export function DashboardHeader({ title, days, range, calendar, today, refreshin
   return <header data-slot="dashboard-header" className="flex flex-wrap items-center gap-x-4 gap-y-2">
     <h1 className="min-w-[16rem] flex-1 text-xl leading-7 font-semibold tracking-tight text-balance">{title}</h1>
     {/* 窄屏时工具栏排在副行之后，阅读顺序与原来一致：标题 → 状态 → 操作 */}
-    <div className="order-last flex min-w-0 max-w-full flex-wrap items-center gap-2 sm:order-none">
+    <div className="order-last flex min-w-0 max-w-full flex-wrap items-center gap-2 max-sm:[&>[data-slot=date-filter-bar]]:contents sm:order-none">
       <DateFilterBar
         ariaLabel={t('charts:period')}
         value={range ? 'custom' : String(days)}

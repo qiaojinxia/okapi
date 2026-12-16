@@ -101,13 +101,13 @@ function MetricCell({
 }) {
   if (loading) {
     return (
-      <div className="flex min-w-0 flex-col bg-card px-3 py-3.5 sm:px-4">
+      <div className="flex min-w-0 flex-col bg-card px-3 py-2.5 sm:px-4 sm:py-3">
         <div className="flex items-center justify-between gap-2">
           <Skeleton className="h-3.5 w-14" />
           <Skeleton className="h-3.5 w-3.5 rounded-full" />
         </div>
-        <Skeleton className="mt-2 h-7 w-24" />
-        <Skeleton className="mt-2.5 h-3.5 w-28" />
+        <Skeleton className="mt-2 h-7 w-24 max-w-full" />
+        <Skeleton className="mt-1.5 h-3.5 w-28 max-w-full" />
       </div>
     )
   }
@@ -119,7 +119,7 @@ function MetricCell({
       aria-pressed={onClick ? active : undefined}
       onClick={onClick}
       className={cn(
-        'group/kpi relative flex min-w-0 flex-col bg-card px-3 pt-3.5 pb-4 text-left transition-[background-color] sm:px-4',
+        'group/kpi relative flex min-w-0 flex-col bg-card px-3 py-2.5 text-left transition-[background-color] sm:px-4 sm:py-3',
         onClick && 'focus-visible:z-10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
         onClick && !active && 'hover:bg-[color-mix(in_oklab,var(--muted)_42%,var(--card))]',
         active && 'bg-[color-mix(in_oklab,var(--primary)_6%,var(--card))] after:pointer-events-none after:absolute after:inset-x-3 after:bottom-0 after:h-0.5 after:rounded-full after:bg-primary dark:bg-[color-mix(in_oklab,var(--primary)_11%,var(--card))]',
@@ -157,7 +157,7 @@ function MetricCell({
         {value}
       </span>
       {sub !== undefined && (
-        <span className="mt-2 flex min-w-0 w-full flex-col gap-1 text-xs leading-4 text-muted-foreground">
+        <span className="mt-1.5 flex min-w-0 w-full flex-col gap-0.5 text-xs leading-4 text-muted-foreground [overflow-wrap:anywhere]">
           {sub}
         </span>
       )}
@@ -220,10 +220,10 @@ export function KpiStrip({
       ? t('analytics:kpiSaved', { v: formatMoneyAggregate(cur.discount_micro ?? 0, locale, true) })
       : null
   const tokenMixText = t('analytics:kpiTokenMix', {
-    i: formatCount(cur.prompt_tokens ?? 0, locale),
-    o: formatCount(cur.completion_tokens ?? 0, locale),
+    i: cur.prompt_tokens == null ? '—' : formatCount(cur.prompt_tokens, locale),
+    o: cur.completion_tokens == null ? '—' : formatCount(cur.completion_tokens, locale),
   })
-  const cachedText = t('analytics:kpiCached', { n: formatCount(cur.cached_tokens ?? 0, locale) })
+  const cachedText = t('analytics:kpiCached', { n: cur.cached_tokens == null ? '—' : formatCount(cur.cached_tokens, locale) })
 
   return (
     <Card data-slot="analytics-kpi-strip" className="overflow-hidden">
@@ -234,13 +234,13 @@ export function KpiStrip({
           active={activeMetric === 'requests'}
           onClick={pick('requests')}
           label={t('common:requests')}
-          value={formatCount(cur.requests ?? 0, locale)}
-          sub={
+          value={cur.requests == null ? '—' : formatCount(cur.requests, locale)}
+          sub={cur.requests != null && (
             <span className={META_ROW}>
-              <Delta cur={cur.requests ?? 0} prev={prev.requests} kind="count" locale={locale} />
-              {vsPrev}
+              <Delta cur={cur.requests} prev={prev.requests} kind="count" locale={locale} />
+              {prev.requests != null && vsPrev}
             </span>
-          }
+          )}
         />
         <MetricCell
           icon={Coins}
@@ -248,12 +248,12 @@ export function KpiStrip({
           active={activeMetric === 'amount'}
           onClick={pick('amount')}
           label={t('analytics:kpiSpend')}
-          value={kpiMoney(cur.amount_micro ?? 0, locale)}
+          value={cur.amount_micro == null ? '—' : kpiMoney(cur.amount_micro, locale)}
           sub={
             <>
               <span className={META_ROW}>
-                <Delta cur={cur.amount_micro ?? 0} prev={prev.amount_micro} kind="count" locale={locale} />
-                {spendMeta === null && vsPrev}
+                {cur.amount_micro != null && <Delta cur={cur.amount_micro} prev={prev.amount_micro} kind="count" locale={locale} />}
+                {spendMeta === null && cur.amount_micro != null && prev.amount_micro != null && vsPrev}
               </span>
               {spendMeta !== null && (
                 <span
@@ -275,12 +275,12 @@ export function KpiStrip({
           active={activeMetric === 'tokens'}
           onClick={pick('tokens')}
           label={t('common:tokens')}
-          value={formatCount(cur.tokens ?? 0, locale)}
+          value={cur.tokens == null ? '—' : formatCount(cur.tokens, locale)}
           sub={
             <>
-              <span className={META_ROW}>
-                <Delta cur={cur.tokens ?? 0} prev={prev.tokens} kind="count" locale={locale} />
-              </span>
+              {cur.tokens != null && <span className={META_ROW}>
+                <Delta cur={cur.tokens} prev={prev.tokens} kind="count" locale={locale} />
+              </span>}
               <span title={tokenMixText} className="block text-[11px] leading-4 text-muted-foreground tabular-nums">
                 {tokenMixText}
               </span>
@@ -293,13 +293,13 @@ export function KpiStrip({
           active={activeMetric === 'error_rate'}
           onClick={pick('error_rate')}
           label={t('admin:errorRate')}
-          value={(cur.requests ?? 0) > 0 ? formatBp(errBp, locale) : '—'}
+          value={(cur.requests ?? 0) > 0 && cur.error_rate_bp != null ? formatBp(errBp, locale) : '—'}
           tone={errBp >= 500 ? 'bad' : errBp >= 100 ? 'warn' : 'default'}
           sub={
             <span className={META_ROW}>
-              {(cur.requests ?? 0) > 0 && (prev.requests ?? 0) > 0 && <Delta cur={errBp} prev={prev.error_rate_bp} kind="bp" invert locale={locale} />}
+              {(cur.requests ?? 0) > 0 && (prev.requests ?? 0) > 0 && cur.error_rate_bp != null && <Delta cur={errBp} prev={prev.error_rate_bp} kind="bp" invert locale={locale} />}
               <span className="text-[11px] leading-4 text-muted-foreground tabular-nums">
-                {t('analytics:kpiErrors', { n: formatCount(cur.errors ?? 0, locale) })}
+                {t('analytics:kpiErrors', { n: cur.errors == null ? '—' : formatCount(cur.errors, locale) })}
               </span>
             </span>
           }

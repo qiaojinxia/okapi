@@ -189,8 +189,8 @@ export function ChannelsPage() {
     <div className={cn('list-page', showWorkspace && 'max-md:h-[calc(100dvh-6rem)]!')}>
       <PageHeader
         title={t('admin:channelsTitle')}
-        description={showWorkspace ? undefined : t('admin:channelsDesc')}
-        meta={page.channels.data && t('admin:channelsSummary', { total: page.total, enabled: page.enabledCount })}
+        description={!showWorkspace && page.channels.data?.total === 0 && !page.filtered ? t('admin:channelsDesc') : undefined}
+        meta={!showWorkspace && page.channels.data && t('admin:channelsSummary', { total: page.total, enabled: page.enabledCount })}
         action={
           showWorkspace ? (
             <Button variant="outline" onClick={() => page.setActiveTab('list')}>
@@ -272,6 +272,7 @@ export function ChannelsPage() {
         className="list-page-section flex-1 md:not-last:[--table-min-height:8rem] md:not-last:overflow-y-auto"
       >
         <Toolbar
+          filtersClassName="gap-2"
           filters={
             <>
               <div className="flex w-full min-w-0 items-center gap-2 sm:w-85">
@@ -308,7 +309,7 @@ export function ChannelsPage() {
               />
               <Select
                 id="ch-provider"
-                className="w-full sm:w-40 max-md:[&>select]:h-11"
+                className="min-w-0 flex-1 basis-28 sm:max-w-40 max-md:[&>select]:h-11"
                 aria-label={t('admin:provider')}
                 value={page.providerFilter}
                 onChange={(provider) => page.setFilters({ provider })}

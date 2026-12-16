@@ -228,18 +228,19 @@ export function PortalOverviewPage() {
   ]
 
   return (
-    <div data-slot="portal-overview" className="flex min-w-0 flex-col gap-4">
+    <div data-slot="portal-overview" className="flex min-w-0 flex-col gap-3">
       <h1 className="sr-only">{t('portal:dashboard')}</h1>
       {/* 新用户优先看到下一步；已完成接入的账户直接展示数据。 */}
       <GettingStartedCard />
-      <section aria-label={t('portal:dashboardFilters')} className="flex min-w-0 flex-col gap-2 md:flex-row md:flex-wrap md:items-start md:justify-between md:gap-3">
-        <div className="flex min-w-0 flex-1 flex-col gap-1.5 md:basis-[30rem]">
-          <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1.5 md:gap-x-3">
+      <section aria-label={t('portal:dashboardFilters')} className="flex min-w-0 flex-wrap items-center gap-2 sm:flex-col sm:items-start md:flex-row md:justify-between md:gap-3">
+        <div className="contents sm:flex sm:min-w-0 sm:max-w-full sm:flex-1 sm:flex-col sm:gap-1.5 md:basis-[30rem]">
+          <div className="contents sm:flex sm:min-w-0 sm:flex-wrap sm:items-center sm:gap-x-3 sm:gap-y-1.5">
             <UsageScope {...usageScope} onChange={(value) => {
               usageScope.setScope(value)
               void navigate({ search: (prev) => ({ ...prev, scope: value }) })
             }} />
             <DateFilterBar
+              className="max-sm:contents"
               ariaLabel={t('charts:period')}
               value={range ? 0 : days}
               onChange={(value) => void navigate({ search: (prev) => ({ ...prev, days: value, start_date: undefined, end_date: undefined }) })}
@@ -254,7 +255,7 @@ export function PortalOverviewPage() {
               }
             />
           </div>
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] leading-5">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] leading-5 max-sm:order-last max-sm:w-full">
             {q.isPlaceholderData && <span role="status" className="text-muted-foreground">{t('common:loading')}</span>}
             {win && <span data-slot="portal-calendar" className="tabular-nums text-muted-foreground">{win.start_date} — {win.end_date}{win.timezone ? ` · ${zoneLabel(win.timezone)}` : ''}</span>}
             <LiveBadge live={current?.live ?? null} scope={scope} />
@@ -316,7 +317,7 @@ function LiveBadge({ live, scope }: { live: BreakdownResp['live']; scope: Scope 
   const { t, i18n } = useTranslation()
   if (scope === 'user' || live === null) return null
   const locale = i18n.language
-  const ratio = live.rpm_limit ? live.rpm / live.rpm_limit : 0
+  const ratio = Math.max(live.rpm_limit ? live.rpm / live.rpm_limit : 0, live.tpm_limit ? live.tpm / live.tpm_limit : 0)
   const tone = ratio >= 1
     ? { box: 'border-destructive-soft-border bg-destructive-soft text-destructive-ink', dot: 'bg-destructive' }
     : ratio >= 0.8

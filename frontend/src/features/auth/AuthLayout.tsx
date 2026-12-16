@@ -74,12 +74,12 @@ export function AuthLayout({
           <AppearanceControls themeControl="toggle" />
         </header>
 
-        <main className="flex flex-1 flex-col items-center justify-center gap-4 px-4 pb-12">
-          <div className="w-full max-w-md animate-fade-up">
-            <div className="mb-6 flex flex-col gap-1.5">
+        <main className="flex min-w-0 flex-1 flex-col items-center justify-center gap-4 px-4 py-5 sm:pb-10">
+          <div className="w-full min-w-0 max-w-md motion-safe:animate-fade-up">
+            <div className="mb-4 flex flex-col gap-1.5 sm:mb-6">
               <h1 className="text-2xl font-semibold tracking-tight text-balance">{title}</h1>
               {subtitle !== undefined && (
-                <p className="text-sm text-muted-foreground">{subtitle}</p>
+                <p className="text-sm leading-5 text-muted-foreground">{subtitle}</p>
               )}
             </div>
             {children}

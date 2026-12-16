@@ -25,19 +25,19 @@ export function PageHeader({
   compact?: boolean
 }) {
   return (
-    <header data-slot="page-header" className={cn('flex min-w-0 shrink-0 flex-col gap-4 lg:flex-row lg:items-center lg:justify-between', className)}>
-      <div className={cn('flex min-w-0 flex-col gap-1', compact && 'lg:flex-row lg:items-center lg:gap-3')}>
-        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-          <h1 className="text-xl font-semibold leading-7 tracking-tight text-balance">{title}</h1>
+    <header data-slot="page-header" className={cn('flex min-w-0 shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2.5 lg:flex-nowrap', className)}>
+      <div className={cn('flex min-w-0 max-w-full flex-col gap-1', compact && 'lg:flex-row lg:flex-wrap lg:items-center lg:gap-x-3')}>
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-1">
+          <h1 className="text-xl font-semibold leading-7 tracking-tight text-balance [overflow-wrap:anywhere]">{title}</h1>
           {meta !== undefined && meta !== null && meta !== false && (
-            <span className="text-sm text-muted-foreground tabular-nums">{meta}</span>
+            <span className="min-w-0 text-[13px] text-muted-foreground tabular-nums [overflow-wrap:anywhere]">{meta}</span>
           )}
         </div>
-        {description !== undefined && (
-          <p className={cn('max-w-3xl text-sm leading-6 text-muted-foreground', compact && 'text-xs leading-5')}>{description}</p>
+        {description && (
+          <p className={cn('max-w-prose text-[13px] leading-5 text-muted-foreground [overflow-wrap:anywhere]', compact && 'text-xs')}>{description}</p>
         )}
       </div>
-      {action !== undefined && <div data-slot="page-header-actions" className="flex min-w-0 max-w-full shrink-0 flex-wrap items-center gap-2 lg:justify-end">{action}</div>}
+      {action !== undefined && action !== null && action !== false && <div data-slot="page-header-actions" className="flex min-w-0 max-w-full flex-wrap items-center gap-2 empty:hidden lg:shrink-0 lg:justify-end">{action}</div>}
     </header>
   )
 }
@@ -64,9 +64,9 @@ export function Toolbar({
   return (
     <div
       data-slot="toolbar"
-      className={cn('flex min-w-0 shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-3', className)}
+      className={cn('flex min-w-0 shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-2', className)}
     >
-      <div className={cn('flex min-w-0 max-w-full flex-1 basis-96 flex-wrap items-center gap-3', filtersClassName)}>{filters}</div>
+      <div className={cn('flex min-w-0 max-w-full flex-1 basis-96 flex-wrap items-center gap-2 md:gap-3', filtersClassName)}>{filters}</div>
       {selection !== undefined && (
         <div className={cn('flex min-w-0 max-w-full flex-wrap items-center gap-2', selectionClassName)}>{selection}</div>
       )}

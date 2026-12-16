@@ -70,7 +70,7 @@ export function TokenSummary({ days, range }: { days: number; range?: DateRange 
   const readComplete = requests > 0 && readCount === requests
   const writeComplete = requests > 0 && writeCount === requests
   const partial = !readComplete || !writeComplete
-  return <div role="region" aria-label={t('portal:tokenSnapshot')} className="flex min-w-0 flex-col gap-3">
+  return <div role="region" aria-label={t('portal:tokenSnapshot')} className="flex min-w-0 flex-col gap-2">
     <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
       <div className="flex min-w-0 flex-col gap-0.5">
         <Tooltip content={t('admin:dashboardTokenHint')}>
@@ -87,7 +87,7 @@ export function TokenSummary({ days, range }: { days: number; range?: DateRange 
         <Tooltip content={t('admin:dashboardRecordedTokenHint')}><Badge variant="muted" tabIndex={0} className="min-h-5 text-[11px]">{t('admin:dashboardRecordedTokens')}</Badge></Tooltip>
         <span className="text-muted-foreground">{t('admin:dashboardTokenTotal', { input: count(total?.prompt_tokens), output: count(total?.completion_tokens) })}</span>
       </div>
-      <dl data-slot="token-segments" className="flex flex-col gap-3">
+      <dl data-slot="token-segments" className="flex flex-col gap-2">
         {parts.map((part) => {
           const known = part.key === 'cached' ? cached > 0 || (readCount ?? 0) > 0 : part.key === 'write' ? writes != null : part.key === 'reasoning' ? reasoning > 0 || (total?.token_detail_observations?.reasoning_tokens?.observed_records ?? 0) > 0 : true
           const incomplete = part.key === 'cached' ? !readComplete : part.key === 'write' ? !writeComplete : false

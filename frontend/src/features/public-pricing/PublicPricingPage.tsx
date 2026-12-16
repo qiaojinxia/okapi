@@ -206,13 +206,13 @@ function ModelCatalogWorkspace({
               </span>
             ) : undefined
           }
-          className="mb-5"
+          className="mb-3"
         />
       ) : (
-        <div className="flex flex-wrap items-end justify-between gap-3 py-6 sm:gap-5 sm:py-10">
+        <div className="flex flex-wrap items-end justify-between gap-2 py-4 sm:gap-4 sm:py-6">
           <div>
-            <h1 className="text-2xl font-semibold tracking-tight text-balance sm:text-4xl">{t('pricing:title')}</h1>
-            <p className="mt-2.5 hidden text-sm leading-6 text-muted-foreground sm:block">{t('catalog:subtitle')}</p>
+            <h1 className="text-2xl font-semibold tracking-tight text-balance sm:text-3xl">{t('pricing:title')}</h1>
+            {!comparing && <p className="mt-1.5 hidden text-sm leading-5 text-muted-foreground sm:block">{t('catalog:subtitle')}</p>}
           </div>
           {catalog.stats.isSuccess && <p className="flex items-baseline gap-1.5 text-xs text-muted-foreground sm:gap-2 sm:text-sm"><strong className="font-semibold text-foreground sm:text-xl">{totalModels.toLocaleString(i18n.language)}</strong>{t('catalog:modelsUnit')}<span aria-hidden className="mx-1 text-muted-foreground sm:mx-2">/</span><strong className="font-semibold text-foreground sm:text-xl">{vendors.filter((v) => v.vendor.id !== 'other').length}</strong>{t('catalog:vendorsUnit')}</p>}
         </div>
@@ -225,9 +225,9 @@ function ModelCatalogWorkspace({
         ]} />}
       <div id="model-catalog-panel" hidden={comparing} role={canCompare ? 'tabpanel' : undefined}
         aria-labelledby={canCompare ? 'model-tabs-catalog' : undefined} tabIndex={canCompare ? 0 : -1}
-        className={cn('flex min-w-0 flex-col items-start gap-6 lg:flex-row lg:gap-8', canCompare && !comparing && 'motion-safe:animate-panel-enter')}>
+        className={cn('flex min-w-0 flex-col items-start gap-3 lg:flex-row lg:gap-6', canCompare && !comparing && 'motion-safe:animate-panel-enter')}>
         <aside className={cn('w-full shrink-0 lg:sticky lg:w-52', embedded ? 'lg:top-20' : 'lg:top-24')}>
-          <div className="mb-3 flex items-center justify-between px-1"><h2 className="text-xs font-semibold text-muted-foreground">{t('catalog:vendors')}</h2><span className="text-xs text-muted-foreground lg:hidden">{t('catalog:swipeVendors')}</span></div>
+          <div className="mb-1.5 flex items-center justify-between px-1 lg:mb-3"><h2 className="text-xs font-semibold text-muted-foreground">{t('catalog:vendors')}</h2><span className="text-xs text-muted-foreground lg:hidden">{t('catalog:swipeVendors')}</span></div>
           <nav ref={vendorNav} aria-label={t('catalog:vendors')} className="flex gap-1.5 overflow-x-auto pb-2 lg:max-h-[calc(100dvh-180px)] lg:flex-col lg:overflow-y-auto lg:pb-0">
             <button type="button" aria-pressed={!search.vendor} onClick={() => patch({ vendor: undefined })}
               className={cn('flex min-h-11 shrink-0 items-center gap-2.5 rounded-xl px-3 text-sm outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring', !search.vendor ? 'bg-primary-soft font-semibold text-primary-ink' : 'hover:bg-muted')}>

@@ -29,7 +29,8 @@ export type RouteSortKey = 'total' | 'p95' | 'p99' | 'errors'
 
 function truncateAxisLabel(raw: string, maxLen = 28): string {
   if (raw.length <= maxLen) return raw
-  return `${raw.slice(0, maxLen - 1)}…`
+  const start = Math.floor((maxLen - 1) / 2)
+  return `${raw.slice(0, start)}…${raw.slice(start - maxLen + 1)}`
 }
 
 function LegendDot({ color, label }: { color: string; label: string }) {
@@ -57,23 +58,23 @@ export function MetricsOverviewCharts({
     () => [
       {
         label: t('monitor:metricsAvg'),
-        gateway: summary.gateway_latency_ms.avg ?? 0,
-        ttft: summary.upstream_ttft_ms.avg ?? 0,
+        gateway: summary.gateway_latency_ms.avg,
+        ttft: summary.upstream_ttft_ms.avg,
       },
       {
         label: 'P50',
-        gateway: summary.gateway_latency_ms.p50 ?? 0,
-        ttft: summary.upstream_ttft_ms.p50 ?? 0,
+        gateway: summary.gateway_latency_ms.p50,
+        ttft: summary.upstream_ttft_ms.p50,
       },
       {
         label: 'P95',
-        gateway: summary.gateway_latency_ms.p95 ?? 0,
-        ttft: summary.upstream_ttft_ms.p95 ?? 0,
+        gateway: summary.gateway_latency_ms.p95,
+        ttft: summary.upstream_ttft_ms.p95,
       },
       {
         label: 'P99',
-        gateway: summary.gateway_latency_ms.p99 ?? 0,
-        ttft: summary.upstream_ttft_ms.p99 ?? 0,
+        gateway: summary.gateway_latency_ms.p99,
+        ttft: summary.upstream_ttft_ms.p99,
       },
     ],
     [summary.gateway_latency_ms, summary.upstream_ttft_ms, t],
@@ -104,19 +105,12 @@ export function MetricsOverviewCharts({
     summary.auth_cache_hit_ratio ?? (authTotal > 0 ? (summary.auth_cache_hits / authTotal) * 100 : null)
 
   return (
-    <div className="grid min-w-0 gap-4 lg:grid-cols-2" data-slot="metrics-overview-charts">
+    <div className="grid min-w-0 gap-3 motion-safe:animate-panel-enter @min-[51rem]/monitor:grid-cols-2" data-slot="metrics-overview-charts">
       <Card className="min-w-0">
-        <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-2">
+        <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-2 p-4 pb-1">
           <div className="min-w-0 space-y-1">
             <CardTitle className="text-base">{t('monitor:metricsLatencyQuantilesTitle')}</CardTitle>
-            {(summary.recent_gw_p95_ms != null || summary.recent_ttft_p95_ms != null) && (
-              <p className="text-xs text-muted-foreground tabular-nums">
-                {t('monitor:metricsRecentP95', {
-                  gw: formatMs(summary.recent_gw_p95_ms, locale),
-                  ttft: formatMs(summary.recent_ttft_p95_ms, locale),
-                })}
-              </p>
-            )}
+            <p className="text-xs text-muted-foreground">{t('monitor:latencyScope')}</p>
           </div>
           <div className="flex flex-wrap items-center gap-3">
             <LegendDot color="var(--color-chart-1)" label={t('monitor:metricsGatewayLatency')} />
@@ -203,10 +197,11 @@ export function MetricsOverviewCharts({
       </Card>
 
       <Card className="min-w-0">
-        <CardHeader>
+        <CardHeader className="p-4 pb-1">
           <CardTitle className="text-base">{t('monitor:metricsStatusMixTitle')}</CardTitle>
+          <p className="text-xs text-muted-foreground">{t('monitor:topScope')}</p>
         </CardHeader>
-        <CardContent className="flex flex-col gap-4 tabular-nums">
+        <CardContent className="flex flex-col gap-3 p-4 pt-2 tabular-nums">
           {/* 2xx / 4xx / 5xx 状态分布条 */}
           <div className="space-y-1.5">
             <div className="flex items-center justify-between gap-2 text-xs">
@@ -271,10 +266,10 @@ export function MetricsOverviewCharts({
 
           {/* Gateway vs Console 角色分布 */}
           <div className="space-y-1.5">
-            <div className="flex items-center justify-between gap-2 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs">
               <span className="font-medium text-foreground">{t('monitor:metricsRoleSplit')}</span>
               <span className="text-muted-foreground">
-                gateway {formatCount(totals.gw, locale)} · console {formatCount(totals.cs, locale)}
+                {t('monitor:metricsInFlightSub', { gw: formatCount(totals.gw, locale), console: formatCount(totals.cs, locale) })}
               </span>
             </div>
             <div className="flex h-2 w-full overflow-hidden rounded-full bg-muted">
@@ -302,6 +297,9 @@ export function MetricsOverviewCharts({
                   {authPct == null ? '—' : formatPercent(authPct, locale)}
                 </span>
               </div>
+              <p className="mt-1.5 text-xs text-muted-foreground">{t('monitor:metricsAuthCacheSub', {
+                hits: formatCount(summary.auth_cache_hits, locale), misses: formatCount(summary.auth_cache_misses, locale),
+              })}</p>
               <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-muted">
                 {authPct != null && (
                   <div
@@ -342,9 +340,9 @@ export function ProvidersTtftChart({
     () =>
       providers.slice(0, 12).map((p) => ({
         name: p.provider,
-        p50: p.ttft_ms.p50 ?? 0,
-        p95: p.ttft_ms.p95 ?? 0,
-        p99: p.ttft_ms.p99 ?? 0,
+        p50: p.ttft_ms.p50,
+        p95: p.ttft_ms.p95,
+        p99: p.ttft_ms.p99,
         avg: p.ttft_ms.avg,
         total: p.total,
         success_ratio: p.success_ratio,
@@ -352,7 +350,9 @@ export function ProvidersTtftChart({
       })),
     [providers],
   )
+  const hasLatencySamples = chartRows.some(row => row.p50 != null || row.p95 != null || row.p99 != null)
   const height = Math.max(132, chartRows.length * 40 + 28)
+  if (!hasLatencySamples) return <p className="py-4 text-sm text-muted-foreground">{t('monitor:metricsNoLatencySamples')}</p>
 
   return (
     <div
@@ -473,22 +473,23 @@ export function RoutesVisualSection({
   const { t } = useTranslation()
   const [showAll, setShowAll] = useState(false)
 
-  const displayCount = showAll ? routes.length : Math.min(routes.length, 12)
+  const top = 6
+  const displayCount = showAll ? routes.length : Math.min(routes.length, top)
   const chartData = useMemo(
     () =>
       routes.slice(0, displayCount).map((r) => ({
         key: `${r.role}:${r.route}`,
         role: r.role,
         route: r.route,
-        axisLabel: truncateAxisLabel(r.route, 26),
+        axisLabel: truncateAxisLabel(r.route, 16),
         total: r.total,
         s2xx: r.s2xx,
         s4xx: r.s4xx,
         s5xx: r.s5xx,
         avg: r.latency_ms.avg,
-        p50: r.latency_ms.p50 ?? 0,
-        p95: r.latency_ms.p95 ?? 0,
-        p99: r.latency_ms.p99 ?? 0,
+        p50: r.latency_ms.p50,
+        p95: r.latency_ms.p95,
+        p99: r.latency_ms.p99,
       })),
     [routes, displayCount],
   )
@@ -523,7 +524,7 @@ export function RoutesVisualSection({
         <div className="flex flex-wrap items-center gap-2">
           <Select
             size="sm"
-            className="w-36"
+            className="w-44 max-w-full"
             aria-label={t('monitor:metricsSortLabel')}
             value={sortBy}
             onChange={(v) => onSortByChange(v as RouteSortKey)}
@@ -534,22 +535,24 @@ export function RoutesVisualSection({
               { value: 'errors', label: t('monitor:metricsSortErrors') },
             ]}
           />
-          {routes.length > 12 && (
+          {routes.length > top && (
             <Button
               type="button"
-              size="xs"
+              size="sm"
               variant="outline"
               onClick={() => setShowAll((v) => !v)}
             >
               {showAll
-                ? t('monitor:metricsShowTopN', { n: 12 })
+                ? t('monitor:metricsShowTopN', { n: top })
                 : t('monitor:metricsShowAllRoutes', { n: routes.length })}
             </Button>
           )}
         </div>
       </div>
 
-      {chartData.length > 0 && (
+      {metric === 'latency' && chartData.length > 0 && !chartData.some(r => r.p50 != null || r.p95 != null || r.p99 != null) ? (
+        <p className="py-4 text-center text-sm text-muted-foreground">{t('monitor:metricsNoLatencySamples')}</p>
+      ) : chartData.length > 0 && (
         <div
           className="rounded-xl border border-border/70 bg-muted/20 p-3"
           data-slot={metric === 'latency' ? 'metrics-routes-latency-chart' : 'metrics-routes-status-chart'}
@@ -603,7 +606,7 @@ export function RoutesVisualSection({
                 <YAxis
                   type="category"
                   dataKey="axisLabel"
-                  width={156}
+                  width={112}
                   tick={{ fontSize: 11, fill: 'var(--color-foreground)' }}
                   axisLine={false}
                   tickLine={false}

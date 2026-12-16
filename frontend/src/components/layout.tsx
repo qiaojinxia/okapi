@@ -58,6 +58,21 @@ function loadCollapsed(): boolean | null {
   return saved === 'rail' ? true : saved === 'full' ? false : null
 }
 
+function revealLateTable({ target, currentTarget, animationName }: React.AnimationEvent<HTMLDivElement>) {
+  if (target !== currentTarget || animationName !== 'page-enter') return
+  const skeleton = currentTarget.querySelector(':is(.list-page, .list-page-section):not([hidden]) > [data-slot="table-skeleton"]')
+  if (!skeleton?.parentElement) return
+  const list = skeleton.parentElement
+  // 只看骨架所在层；空态或报错也消耗这次入场机会，避免后续筛选补播。
+  const observer = new MutationObserver(() => {
+    if (skeleton.parentElement === list) return
+    observer.disconnect()
+    list.querySelector(':is(:scope, :scope > .list-page-section) > [data-slot="table-frame"][data-density]')
+      ?.classList.add('motion-safe:animate-panel-enter')
+  })
+  observer.observe(list, { childList: true })
+}
+
 /// 三区布局：左侧分组导航 + 顶部栏（当前页标题 / 身份 / 工具）+ 内容区。
 ///
 /// 侧栏在窄屏折叠为抽屉（`md` 断点）——中转后台常在手机上临时处置渠道故障，
@@ -93,6 +108,8 @@ export function Shell({ nav: rawNav, workspace, children, fitViewport = false, o
   // 入场动画的 key 跟着「正在渲染的叶子路由」走，而不是 resolvedLocation：路由库先把新页面渲染出来，
   // 之后才更新 resolvedLocation，按后者做 key 会让新页面刚挂上就被拆掉重挂一遍。
   const pageKey = useMatches({ select: (matches) => matches[matches.length - 1]?.pathname ?? '' })
+  const [initialPageKey, setInitialPageKey] = useState<string | null>(pageKey)
+  if (initialPageKey !== null && initialPageKey !== pageKey) setInitialPageKey(null)
   const can = usePermission()
   const panel = useRef<HTMLElement>(null)
   const mobileOpen = open && !desktop
@@ -270,7 +287,11 @@ export function Shell({ nav: rawNav, workspace, children, fitViewport = false, o
         <main id="main-content" tabIndex={-1} className={cn('flex flex-1 flex-col scroll-mt-16 px-4 py-5 outline-none sm:px-6 md:w-[calc(100cqw-var(--nav-width))] lg:px-8', fitActive && 'min-h-0')}>
           <div className={cn('mx-auto flex w-full max-w-[1600px] flex-col gap-4', fitActive && 'min-h-0 flex-1 [&>*]:shrink-0')}>
             {/* 仅换页时重播入场过渡：同页筛选 / 分页 / 切参数不重播 */}
-            <div key={pageKey} className={cn('animate-page-enter', fitActive && 'min-h-0 flex-1')}>
+            <div
+              key={pageKey}
+              className={cn(initialPageKey === null && 'motion-safe:animate-page-enter', fitActive && 'min-h-0 flex-1')}
+              onAnimationEnd={revealLateTable}
+            >
               {children}
             </div>
           </div>

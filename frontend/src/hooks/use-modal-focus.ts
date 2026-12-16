@@ -22,6 +22,14 @@ function focusable(root: HTMLElement): HTMLElement[] {
   )
 }
 
+// 弹出框挂在 body 下，通过当前模态层的触发按钮确认归属。
+function focusedPopover(root: HTMLElement) {
+  const popup = document.activeElement?.closest<HTMLElement>('[data-slot="popover"][role="dialog"]')
+  if (!popup?.id) return
+  const trigger = root.querySelector<HTMLElement>(`[aria-expanded="true"][aria-controls="${CSS.escape(popup.id)}"]`)
+  if (trigger) return { popup, trigger }
+}
+
 /// 模态层（抽屉 / 确认框）的焦点收口。
 ///
 /// 为什么需要：这两个组件此前只做了"打开时把焦点送进去"，但焦点进去之后并不被关住——
@@ -63,7 +71,7 @@ export function useModalFocus(
       // 这 30ms 里焦点已经落进层内某个控件（手快的人点进了别的字段、自动填充、`autoFocus`）：
       // 别再把它拽回第一个输入框，否则紧接着敲的字会进错字段
       const active = document.activeElement
-      if (active !== null && active !== root && root.contains(active)) return
+      if (active !== null && active !== root && (root.contains(active) || focusedPopover(root))) return
       const first = initial?.(root) ?? focusable(root)[0]
       first?.focus({ preventScroll: true })
     }, 30)
@@ -81,6 +89,15 @@ export function useModalFocus(
       const first = items[0]
       const last = items[items.length - 1]
       const active = document.activeElement as HTMLElement | null
+      const nested = focusedPopover(root)
+      if (nested) {
+        const fields = focusable(nested.popup)
+        if (active !== fields.at(e.shiftKey ? 0 : -1) && !(e.shiftKey && active === nested.popup)) return
+        e.preventDefault()
+        const next = e.shiftKey ? nested.trigger : items[items.indexOf(nested.trigger) + 1] ?? first
+        next.focus({ preventScroll: true })
+        return
+      }
       // 焦点已在层外（浏览器地址栏回来、或上一轮被别处抢走）→ 拉回边界
       if (active === null || !root.contains(active)) {
         e.preventDefault()

@@ -1,4 +1,4 @@
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { Check, ChevronRight } from 'lucide-react'
 import { useMemo, useState } from 'react'
@@ -48,12 +48,10 @@ export function FlowView({ search }: { search: AnalyticsSearch }) {
   const q = useQuery({
     queryKey: qk.statsFlow(params),
     queryFn: () => apiFetch<FlowResp>(`/admin/stats/flow?${params}`),
-    placeholderData: keepPreviousData,
     retry: false,
   })
 
-  // 切换阶段查询在途时 placeholderData 仍带着旧响应的 stages，复选框应立刻反映用户当前勾选的 configuredStages。
-  const stages = !q.isPlaceholderData && q.data?.stages?.length
+  const stages = q.data?.stages?.length
     ? STAGE_ORDER.filter((s) => q.data?.stages.includes(s))
     : configuredStages
 

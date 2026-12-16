@@ -1125,6 +1125,27 @@ for (const width of [390, 1024, 1440, 1920]) {
   })
 }
 
+test('窄屏用量日志：首屏先看净消费和记录数，展开后查看用量构成', async ({ page }) => {
+  await prepare(page)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/portal/logs')
+  const summary = page.getByRole('region', { name: '筛选范围汇总' })
+  const more = summary.getByRole('button', { name: '更多用量指标' })
+  await expect(summary.locator('dl > div:visible')).toHaveCount(2)
+  await expect(summary.getByText('实际消费', { exact: true })).toBeVisible()
+  await expect(summary.getByText('记录数', { exact: true })).toBeVisible()
+  const record = page.locator('tbody tr').first()
+  await expect(record).toBeInViewport()
+  await expect(record.getByText('gpt-alpha', { exact: true })).toBeInViewport({ ratio: 1 })
+  await expect(record.getByText(/\$0\.02/)).toBeInViewport({ ratio: 1 })
+  await expect(record.getByText('已结算', { exact: true })).toBeInViewport({ ratio: 1 })
+  await more.click()
+  await expect(summary.getByText('输入 Token', { exact: true })).toBeVisible()
+  await expect(summary.getByText('输出 Token', { exact: true })).toBeVisible()
+  await more.click()
+  await expect(summary.locator('dl > div:visible')).toHaveCount(2)
+})
+
 test('管理日志：高级筛选按需展开，候选只填草稿，无效ID不触发查询', async ({ page }) => {
   const queries = await prepare(page)
   await page.goto('/admin/logs')

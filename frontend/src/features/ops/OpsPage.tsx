@@ -32,9 +32,9 @@ export function OpsPage() {
   ]
 
   return (
-    <div className="flex flex-col gap-4">
-      <PageHeader title={t('admin:opsTitle')} description={t('admin:opsDesc')} />
-      <Tabs variant="underline" items={items} active={tab} onChange={(id) => setTab(id as OpsTab)} />
+    <div className="flex min-w-0 flex-col gap-3">
+      <PageHeader compact title={t('admin:opsTitle')} description={t('admin:opsDesc')} />
+      <Tabs id="ops-tabs" ariaLabel={t('admin:opsTitle')} variant="underline" items={items} active={tab} onChange={(id) => setTab(id as OpsTab)} />
       {tab === 'refund' && <RefundCard />}
       {tab === 'dlq' && <DlqCard />}
       {tab === 'reconciliation' && <ReconciliationCard />}

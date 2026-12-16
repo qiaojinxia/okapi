@@ -339,17 +339,21 @@ test('门户数字条：Tokens、请求数、消费、账户余额四格；涨�
   await expect(metrics.locator('[data-slot="sparkline"]')).toHaveCount(3)
 })
 
-test('门户数字条与调用质量条随容器宽度折成 4 / 2 / 1 列，四格不出现孤格', async ({ page }) => {
+test('门户数字条与调用质量条随容器宽度折成 4 / 2 列，手机四格两行不出现孤格', async ({ page }) => {
   await prepare(page)
-  for (const [width, columns] of [[1440, 4], [768, 2], [390, 1]] as const) {
+  for (const [width, columns] of [[1440, 4], [768, 2], [390, 2], [320, 2]] as const) {
     await page.setViewportSize({ width, height: 900 })
     await page.goto('/portal')
     for (const name of ['用量概览', '调用质量']) {
       const strip = page.getByRole('region', { name, exact: true })
       await expect(strip.locator('> div')).toHaveCount(4)
-      const rows = await strip.locator('> div').evaluateAll((nodes) => [...new Set(nodes.map((node) => Math.round(node.getBoundingClientRect().y)))].length)
+      const rows = await strip.locator('> div').evaluateAll((nodes) => new Set(nodes.map((node) => Math.round(node.getBoundingClientRect().y))).size)
       expect(rows, `${name} @${width}`).toBe(4 / columns)
     }
+    const values = page.locator('[data-slot^="portal-kpi-"] > div:nth-child(2) > span[title]')
+    await expect(values).toHaveCount(4)
+    const lines = await values.evaluateAll(nodes => new Set(nodes.map(node => Math.round(node.getBoundingClientRect().y))).size)
+    expect(lines, `KPI values @${width}`).toBe(4 / columns)
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   }
 })
@@ -545,6 +549,8 @@ test('质量趋势的指标、比较维度与高级条件可刷新还原；草�
   expect(latest().get('metric')).toBe('throughput')
   expect(latest().get('stack')).toBe('model_group')
   await page.goBack()
+  await expect.poll(() => new URL(page.url()).searchParams.get('endpoint')).toBe('/v1/responses')
+  await expect(appliedConditions(page)).toContainText('/v1/responses')
   await expect.poll(() => latest().get('endpoint')).toBe('/v1/responses')
   await openAdvanced(page)
   await expect(page.getByLabel('请求端点', { exact: true })).toHaveValue('/v1/responses')
@@ -817,6 +823,39 @@ test('窄屏指标可滚动发现，方向键仅定位，确认后才查询，�
   await page.setViewportSize({ width: 1440, height: 900 })
   await expect(forward).toHaveCount(0)
   await expect(last).toHaveAttribute('aria-pressed', 'true')
+})
+
+test('高级筛选刚打开就选日期，抽屉不抢焦点，Tab 和 Esc 只操作日期浮层', async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-09-04T08:00:00Z') })
+  await prepare(page, 'en')
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.goto('/admin/stats')
+  const open = page.getByRole('button', { name: 'Advanced filters & comparison', exact: true })
+  await expect(open).toBeVisible()
+  await page.clock.pauseAt(new Date('2026-09-04T09:00:00Z'))
+  await open.click()
+  const drawer = page.getByRole('dialog', { name: 'Advanced filters & comparison', exact: true })
+  const trigger = drawer.getByRole('button', { name: /^Date range/ })
+  await trigger.evaluate((el: HTMLButtonElement) => el.click())
+  const popup = page.getByRole('dialog', { name: 'Date range', exact: true })
+  const first = popup.getByLabel('Start date')
+  await first.focus()
+  await page.clock.runFor(150)
+  await expect(first).toBeFocused()
+  await popup.getByRole('button', { name: 'Cancel', exact: true }).focus()
+  await page.keyboard.press('Shift+Tab')
+  await expect(popup.locator(':focus')).toHaveCount(1)
+  await page.keyboard.press('Escape')
+  await expect(popup).toHaveCount(0)
+  await expect(trigger).toBeFocused()
+  await page.clock.runFor(250)
+  await trigger.press('Enter')
+  await popup.getByRole('button', { name: 'Cancel', exact: true }).focus()
+  await page.keyboard.press('Tab')
+  await expect(popup).toHaveCount(0)
+  await expect(drawer.getByLabel('Time granularity')).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(open).toBeFocused()
 })
 
 test('流向隐藏阶段会重新查询路径，日期校验阻止误提交', async ({ page }) => {

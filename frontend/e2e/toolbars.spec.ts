@@ -94,6 +94,38 @@ for (const { width, language } of [
   })
 }
 
+test('审计窄屏：优先动作和对象，高级筛选可收起且保留已填条件', async ({ page }) => {
+  await prepare(page, 'zh-CN')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.route('**/admin/audit?*', route => route.request().isNavigationRequest() ? route.fallback() : route.fulfill({ json: { total: 1, data: [{
+    id: 27, actor: 'admin:3', actor_info: { kind: 'admin', label: 'Alice' }, action: 'channel.update', target: 'openai-main',
+    detail: { priority: 6 }, ip: '192.0.2.1', created_at: '2026-11-22T09:00:00Z',
+  }] } }))
+  await page.goto('/admin/audit')
+  const record = page.getByRole('row').filter({ hasText: 'channel.update' })
+  for (const label of ['channel.update', 'openai-main', 'Alice']) await expect(record.getByText(label, { exact: true })).toBeInViewport({ ratio: 1 })
+  await record.getByRole('button').click()
+  await expect(page.getByRole('dialog')).toContainText('admin:3')
+  await page.keyboard.press('Escape')
+  const toggle = page.getByRole('button', { name: /更多筛选/ })
+  await expect(page.locator('#au-target')).toBeVisible()
+  await expect(page.locator('#au-actor')).toBeHidden()
+  await toggle.click()
+  await page.locator('#au-actor').fill('admin:3')
+  await page.locator('#au-ip').fill('192.0.2.1')
+  await toggle.click()
+  await expect(toggle).toContainText('2')
+  await page.getByRole('button', { name: '搜索', exact: true }).click()
+  await expect.poll(() => new URL(page.url()).searchParams.get('actor')).toBe('admin:3')
+  await expect.poll(() => new URL(page.url()).searchParams.get('ip')).toBe('192.0.2.1')
+  await toggle.click()
+  await expect(page.locator('#au-actor')).toHaveValue('admin:3')
+  await expect(page.locator('#au-ip')).toHaveValue('192.0.2.1')
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await expect(toggle).toHaveCount(0)
+  await expect(page.locator('#au-trace')).toBeVisible()
+})
+
 test('令牌筛选错误不移动输入行；长搜索提示在自己的区域内换行', async ({ page }) => {
   await prepare(page, 'zh-CN')
   await page.setViewportSize({ width: 1440, height: 1000 })

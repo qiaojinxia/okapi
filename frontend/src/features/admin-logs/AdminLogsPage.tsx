@@ -70,7 +70,7 @@ export function AdminLogsPage() {
     <div className="list-page [--page-gap:8px]">
       <PageHeader
         title={t('admin:logsNav')}
-        description={t('admin:logsDesc')}
+        description={view === 'logs' ? t('admin:logsDesc') : undefined}
         compact
         className="[&_p]:text-xs [&_p]:leading-5"
         action={

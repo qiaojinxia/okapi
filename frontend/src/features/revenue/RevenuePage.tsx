@@ -32,8 +32,8 @@ export function RevenuePage() {
   }
 
   return (
-    <div className="flex flex-col gap-4">
-      <PageHeader
+    <div className="flex min-w-0 flex-col gap-3">
+      <PageHeader compact
         title={t('analytics:revenueTitle')}
         description={t('analytics:revenueDesc')}
         action={<DaysPicker days={days} onPick={setDays} />}

@@ -66,8 +66,8 @@ export function UsageOverview({ data, logSearch, metric, onMetricChange, classNa
   return <div data-slot="usage-overview" className={cn('grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,26.25rem),1fr))] items-stretch gap-4', className)}>
     <SpendTrendView rows={data.data} total={data.total} days={data.days} window={data.window} metric={metric} onMetricChange={onMetricChange} />
     <Card id="portal-models" tabIndex={-1} role="region" aria-label={t('portal:modelSnapshot')}
-      className="flex min-w-0 scroll-mt-28 flex-col rounded-xl border-border px-5 py-5 outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
-      <div className="flex min-h-0 flex-1 flex-col gap-[18px]">
+      className="flex min-w-0 scroll-mt-28 flex-col rounded-xl border-border p-4 outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:p-5">
+      <div className="flex min-h-0 flex-1 flex-col gap-3">
         <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
           <h2 className="text-[15px] font-semibold">{t('portal:modelSnapshot')}</h2>
           {models.length > 0 && <span className="text-xs text-muted-foreground tabular-nums">{t('portal:modelCount', { count: models.length })} · {t('portal:modelsTotal', { amount: formatUsd(sum, locale) })}</span>}

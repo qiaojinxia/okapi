@@ -91,8 +91,8 @@ export function SecurityPage() {
   const step = done ? 3 : enrolled ? 2 : 1
 
   return (
-    <div className="flex min-w-0 flex-col gap-5">
-      <PageHeader title={t('security:nav')} description={t('security:desc')} />
+    <div className="flex min-w-0 flex-col gap-3 sm:gap-4">
+      <PageHeader compact title={t('security:nav')} description={t('security:desc')} />
 
       <div
         data-slot="security-grid"
