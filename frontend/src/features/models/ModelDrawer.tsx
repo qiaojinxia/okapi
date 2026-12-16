@@ -232,8 +232,9 @@ export function ModelDrawer({
       busy={upsert.isPending}
       onEscape={onCancel}
       dirty={dirty} expandLabel={t('admin:workspacePrice')}
-      quickLabel={t('admin:workspaceQuick')}
-      quickTitle={t('admin:workspaceQuickPrice') + ' · ' + name}
+      quickPresentation={mode === 'tiered' ? 'standard' : 'compact'}
+      quickTitle={t('admin:workspaceQuickPrice')}
+      quickSubject={name}
       title={model ? t('admin:editModel', { name: model.model_name }) : t('admin:createModel')}
       hint={dirty ? t('admin:regUnsaved') : t('admin:publishHint')}
       aside={<div className="space-y-4">

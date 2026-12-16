@@ -96,9 +96,10 @@ export function SettingEditorDrawer({ row, siteUrl, pending, onCancel, onSave }:
   const error = parsed.error ? t(parsed.error.key, { field: parsed.error.field ? t(parsed.error.field) : '' }) : null
   const close = () => { if (!pending) onCancel() }
 
+  const compact = ['bool', 'number', 'string', 'secret', 'percent', 'price'].includes(mode)
   const callbackBase = (siteUrl ?? '').trim().replace(/\/+$/, '') || window.location.origin
   return (
-    <Drawer open dirty={dirty} busy={pending} title={label} description={t(meta.description)} onClose={close} footer={requestClose => <>
+    <Drawer presentation={compact ? 'compact' : 'standard'} dirty={dirty} busy={pending} title={label} description={t(meta.description)} onClose={close} footer={requestClose => <>
       <Button variant="ghost" className="min-h-11 md:min-h-9" disabled={pending} onClick={requestClose}>{t('common:cancel')}</Button>
       <Button type="submit" className="min-h-11 md:min-h-9" form={formId} loading={pending} disabled={!dirty || !!error}>{t('common:save')}</Button>
     </>}>

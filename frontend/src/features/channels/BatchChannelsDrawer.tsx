@@ -86,14 +86,14 @@ export function BatchChannelsDrawer({
 
   return (
     <Drawer
-      open
+      presentation="standard" busy={save.isPending}
+      dirty={models.length > 0 || !priorityBlank || !costBlank || JSON.stringify(pools) !== JSON.stringify(defaultMembership())}
       onClose={onClose}
-      size="lg"
       title={t('admin:channelBatchTitle', { n: ids.length })}
       description={t('admin:channelBatchDesc')}
-      footer={
+      footer={requestClose =>
         <>
-          <Button variant="ghost" onClick={onClose}>
+          <Button variant="ghost" disabled={save.isPending} onClick={requestClose}>
             {t('common:cancel')}
           </Button>
           <Button

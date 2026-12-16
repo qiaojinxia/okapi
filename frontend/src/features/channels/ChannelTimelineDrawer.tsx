@@ -16,7 +16,7 @@ import {
   YAxis,
 } from 'recharts'
 import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { Drawer } from '@/components/ui/drawer'
 import { Segmented } from '@/components/ui/segmented'
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/state'
@@ -146,24 +146,20 @@ export function ChannelTimelineDrawer({
       description={t('admin:timelineDesc')}
       footer={
         <div className="flex w-full flex-wrap items-center justify-between gap-2">
-          <div className="flex gap-2">
+          <div className="grid min-w-0 grid-cols-2 gap-2 sm:flex">
             <Link
               to="/admin/logs"
               search={{ channel_id: channel.id, hours, errors_only: (total?.errors ?? 0) > 0 ? true : undefined }}
+              className={buttonVariants({ variant: 'outline', size: 'sm', className: 'h-auto min-h-11 gap-1 px-2 py-1 text-center whitespace-normal md:min-h-8' })}
             >
-              <Button variant="outline" size="sm">
-                <ScrollText className="mr-1.5 h-3.5 w-3.5" />
-                {t('admin:timelineViewLogs')}
-              </Button>
+              <ScrollText aria-hidden className="size-3.5 max-sm:hidden" />{t('admin:timelineViewLogs')}
             </Link>
-            <Link to="/admin/stats" search={{ channel_id: channel.id, days: hours > 24 ? 7 : 1 }}>
-              <Button variant="outline" size="sm">
-                <BarChart3 className="mr-1.5 h-3.5 w-3.5" />
-                {t('admin:timelineViewAnalytics')}
-              </Button>
+            <Link to="/admin/stats" search={{ channel_id: channel.id, days: hours > 24 ? 7 : 1 }}
+              className={buttonVariants({ variant: 'outline', size: 'sm', className: 'h-auto min-h-11 gap-1 px-2 py-1 text-center whitespace-normal md:min-h-8' })}>
+              <BarChart3 aria-hidden className="size-3.5 max-sm:hidden" />{t('admin:timelineViewAnalytics')}
             </Link>
           </div>
-          <Button variant="ghost" size="sm" onClick={onClose}>
+          <Button variant="ghost" size="sm" className="max-md:min-h-11" onClick={onClose}>
             {t('common:close')}
           </Button>
         </div>

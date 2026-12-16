@@ -129,6 +129,7 @@ export function UserDrawer({ row, focus, onCancel, ...surface }: UserDrawerProps
     <EditorSurface
       {...surface} id="users-edit" labelledBy="users-tabs-edit" dataSlot="user-workspace"
       icon={<UserRound aria-hidden className="mt-1 size-5 text-primary-ink" />}
+      quickPresentation={focus === 'usage' ? 'side' : focus === 'multiplier' ? 'compact' : 'standard'}
       title={title} description={t('admin:userDrawerDesc')} quickLabel={focus === 'usage' ? t('admin:userUsageTab') : t('admin:workspaceQuick')}
       className="[&_footer]:max-sm:gap-1 [&_footer_[data-slot=step-hint]]:max-sm:min-w-0 [&_footer_[data-slot=step-hint]]:max-sm:flex-1"
       dirty={dirty} busy={manage.isPending} expandLabel={t('admin:workspaceUserFull')} onEscape={onCancel}

@@ -410,6 +410,48 @@ test('渠道工作区：宽屏和窄屏切换前后保持原列表滚动位置',
   await expect(row).toBeVisible()
 })
 
+test('调度快改：桌面居中、窄屏底部，保留草稿和原值，遮罩和 Esc 均保护未保存修改', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await prepare(page)
+  const trigger = rowOf(page, 'openai-main').getByRole('button', { name: /优先级 5/ })
+  await trigger.click()
+  const editor = page.getByRole('dialog', { name: /调度与成本设置.*openai-main/ })
+  const cost = editor.locator('#d-cost')
+  const save = editor.getByRole('button', { name: '保存', exact: true })
+  await expect(editor.locator('#d-priority')).toBeFocused()
+  await expect(editor).toHaveAttribute('data-placement', 'center')
+  await expect.poll(() => editor.evaluate(el => {
+    const b = el.getBoundingClientRect()
+    return b.height < innerHeight * 0.6 && Math.abs(b.left * 2 + b.width - innerWidth) < 2 && Math.abs(b.top * 2 + b.height - innerHeight) < 2
+  })).toBe(true)
+  await expect(save).toBeDisabled()
+  await cost.fill('-1')
+  await expect(cost).toHaveAttribute('aria-invalid', 'true')
+  await expect(save).toBeDisabled()
+  await cost.fill('0')
+  await expect(editor.locator('#d-cost-hint')).toContainText('0%')
+  await cost.fill('0.95')
+  await expect(editor.locator('#d-cost-hint')).toContainText('95%')
+  await expect(editor.locator('#d-cost-before')).toHaveText('原值 ×1')
+  await page.mouse.click(12, 12)
+  const confirm = page.getByRole('alertdialog')
+  await expect(confirm).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(confirm).toHaveCount(0)
+  await page.setViewportSize({ width: 320, height: 690 })
+  await expect(editor).toHaveAttribute('data-placement', 'bottom')
+  await expect(cost).toHaveValue('0.95')
+  await expect.poll(() => editor.evaluate(el => Math.round(el.getBoundingClientRect().bottom))).toBe(690)
+  await editor.locator('summary').press('Enter')
+  await expect(editor.getByText(/估算成本 = 标价/)).toBeVisible()
+  await expect(save).toBeInViewport({ ratio: 1 })
+  expect(await editor.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+  await page.keyboard.press('Escape')
+  await confirm.getByRole('button', { name: '放弃修改' }).click()
+  await expect(editor).toHaveCount(0)
+  await expect(trigger).toBeFocused()
+})
+
 test('渠道工作区：列表只调整优先级时只提交优先级', async ({ page }) => {
   await prepare(page)
   const changes: unknown[] = []
@@ -1192,7 +1234,11 @@ test('渠道列表：所见即可点——未入池/模型/优先级/额度直�
   // 4. 点击优先级直达「调度」且「调度与成本设置」已展开
   await openai.getByRole('button', { name: /优先级 5/ }).click()
   await expect(drawer.getByRole('button', { name: '转到完整配置' })).toBeVisible()
-  await expect(drawer.locator('#channel-schedule-options')).toHaveAttribute('open', '')
+  const schedule = drawer.locator('#channel-schedule-options')
+  await expect(schedule.locator('#d-priority')).toBeVisible()
+  await expect(schedule.locator('#d-cost')).toBeVisible()
+  await expect(schedule).toContainText('原值 5')
+  await expect(drawer).toHaveAttribute('data-placement', 'center')
   await page.keyboard.press('Escape')
 
   // 5. 点击订阅额度区直达「调度」且「额度上限」已展开

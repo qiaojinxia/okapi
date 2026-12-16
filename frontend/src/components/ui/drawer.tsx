@@ -1,18 +1,20 @@
 import { X } from 'lucide-react'
 import { AnimatePresence, useIsPresent, useReducedMotion } from 'motion/react'
 import * as m from 'motion/react-m'
-import { useCallback, useRef } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
 import { useConfirm } from '@/components/ui/confirm'
+import { useMediaQuery } from '@/hooks/use-media-query'
 import { useModalFocus } from '@/hooks/use-modal-focus'
-import { DRAWER_EXIT, OVERLAY_ENTER, OVERLAY_EXIT, REDUCED_FADE, SPRING_DRAWER } from '@/lib/motion'
+import { DRAWER_EXIT, MODAL_EXIT, OVERLAY_ENTER, OVERLAY_EXIT, REDUCED_FADE, SPRING_DRAWER, SPRING_MODAL } from '@/lib/motion'
 import { cn } from '@/lib/utils'
 
 interface DrawerProps {
   id?: string
-  open: boolean
+  // 条件挂载时省略 open，退场完成再让父组件卸载，避免动画被截断。
+  open?: boolean
   onClose: () => void
   onExitComplete?: () => void
   /// 表单存在未保存修改时置 true：点遮罩、按 Esc 或点右上角 × 前会弹出放弃确认。
@@ -26,6 +28,8 @@ interface DrawerProps {
   footer?: React.ReactNode | ((requestClose: () => void) => React.ReactNode)
   busy?: boolean
   size?: 'md' | 'lg' | 'xl'
+  presentation?: 'side' | 'compact' | 'standard' | 'wide'
+  subject?: string
   children: React.ReactNode
 }
 
@@ -37,15 +41,7 @@ const firstField = (root: HTMLElement) =>
     'input:not([type=hidden]):not([disabled]), textarea:not([disabled]), select:not([disabled]), [role=tab][aria-selected=true]',
   )
 
-/// 右侧抽屉：承载单条记录的新建与编辑。
-///
-/// 为什么不继续用内联表单：列表页原本把"新建表单 + 列表 + 展开式编辑器"堆在一屏，
-/// 用户要先滚过一大片表单才看到数据，且编辑时的上下文（改的是哪一条）容易丢。
-/// 抽屉把"浏览"与"编辑"分成两个层次：列表始终是列表，编辑浮在其上并明确标题指向对象。
-///
-/// portal 到 body + 锁 body 滚动：抽屉打开时页面底下的表格不该还能滚。
-/// 打开即把焦点送进第一个可输入控件——建渠道的人手已经在键盘上了；焦点在层内循环，
-/// 关闭后还给打开它的那个按钮（`useModalFocus`）。
+// Keep the same focus scope and draft mounted when a dialog changes placement.
 export function Drawer({
   id,
   open,
@@ -58,33 +54,38 @@ export function Drawer({
   icon,
   footer,
   size = 'md',
+  presentation = 'side',
+  subject,
   children,
 }: DrawerProps) {
   const { t } = useTranslation()
   const reduced = useReducedMotion()
   const panel = useRef<HTMLElement>(null)
   const { confirm, dialog } = useConfirm()
+  const [visible, setVisible] = useState(true)
+  const shown = open ?? visible
   const requestClose = useCallback(() => {
-    if (busy) return
-    if (!dirty) {
-      onClose()
-      return
+    if (busy || !shown) return
+    const dismiss = () => {
+      if (open === undefined && !reduced) setVisible(false)
+      else onClose()
     }
+    if (!dirty) return dismiss()
     confirm({
       title: t('common:unsavedLeaveTitle'),
       description: t('common:unsavedLeaveDesc'),
       confirmLabel: t('common:discardChanges'),
-      onConfirm: onClose,
+      onConfirm: dismiss,
     })
-  }, [busy, dirty, onClose, confirm, t])
-  useModalFocus(open, panel, firstField, requestClose)
+  }, [busy, shown, open, reduced, dirty, onClose, confirm, t])
+  useModalFocus(open ?? true, panel, firstField, requestClose)
 
   return (
     <>
       {dialog}
       {createPortal(
-        <AnimatePresence onExitComplete={onExitComplete}>
-          {open && (
+        <AnimatePresence onExitComplete={open === undefined ? onClose : onExitComplete}>
+          {shown && (
             <DrawerLayer
               key="drawer-root"
               id={id}
@@ -96,6 +97,9 @@ export function Drawer({
               footer={typeof footer === 'function' ? footer(requestClose) : footer}
               busy={busy}
               size={size}
+              presentation={presentation}
+              subject={subject}
+              dirty={dirty}
               onRequestClose={requestClose}
             >
               {children}
@@ -118,6 +122,9 @@ function DrawerLayer({
   footer,
   busy,
   size,
+  presentation,
+  subject,
+  dirty,
   onRequestClose,
   children,
 }: {
@@ -130,23 +137,69 @@ function DrawerLayer({
   footer?: React.ReactNode
   busy: boolean
   size: 'md' | 'lg' | 'xl'
+  presentation: NonNullable<DrawerProps['presentation']>
+  subject?: string
+  dirty: boolean
   onRequestClose: () => void
   children: React.ReactNode
 }) {
   const { t } = useTranslation()
   const isPresent = useIsPresent()
+  const narrow = useMediaQuery('(width < 48rem)')
+  const side = presentation === 'side'
+  const sheet = narrow && presentation === 'compact'
+  const full = narrow && !side && !sheet
+  const layer = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const viewport = window.visualViewport
+    const root = layer.current
+    if (!viewport || !root || side || !narrow) return
+    const fit = () => {
+      const resized = viewport.scale === 1 && viewport.height < window.innerHeight
+      root.style.height = resized ? `${viewport.height}px` : ''
+      root.style.top = resized ? `${viewport.offsetTop}px` : ''
+      root.toggleAttribute('data-short', viewport.scale === 1 && viewport.height < 320)
+      if (resized && document.activeElement instanceof HTMLElement && root.contains(document.activeElement)) {
+        document.activeElement.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
+      }
+    }
+    fit()
+    viewport.addEventListener('resize', fit)
+    viewport.addEventListener('scroll', fit)
+    return () => {
+      viewport.removeEventListener('resize', fit)
+      viewport.removeEventListener('scroll', fit)
+      root.style.height = ''
+      root.style.top = ''
+      root.removeAttribute('data-short')
+    }
+  }, [side, narrow])
+  const motion = reduced || full ? {
+    initial: { opacity: 0 },
+    animate: { opacity: 1, transition: reduced ? REDUCED_FADE : OVERLAY_ENTER },
+    exit: { opacity: 0, transition: reduced ? REDUCED_FADE : MODAL_EXIT },
+  } : side ? {
+    initial: { x: '100%' }, animate: { x: 0, transition: SPRING_DRAWER }, exit: { x: '100%', transition: DRAWER_EXIT },
+  } : {
+    initial: { opacity: 0, scale: narrow ? 1 : 0.98, y: sheet ? 28 : 6 },
+    animate: { opacity: 1, scale: 1, y: 0, transition: SPRING_MODAL },
+    exit: { opacity: 0, scale: narrow ? 1 : 0.99, y: sheet ? 20 : -4, transition: MODAL_EXIT },
+  }
 
   return (
     <div
+      ref={layer}
       aria-hidden={!isPresent || undefined}
-      inert={!isPresent || undefined}
-      className={cn('fixed inset-0 z-40 flex justify-end', !isPresent && 'pointer-events-none')}
+      className={cn('fixed inset-0 z-40 flex transition-none [&>aside]:transition-none [&>aside>footer]:transition-none [&_[data-slot=drawer-body]]:transition-none', side ? 'justify-end' : sheet ? 'items-end' : 'items-center justify-center md:p-6',
+        'data-short:[&>aside]:overflow-y-auto data-short:[&>aside]:overscroll-contain data-short:[&>aside]:scroll-pb-16',
+        'data-short:[&_[data-slot=drawer-body]]:flex-none data-short:[&_[data-slot=drawer-body]]:overflow-visible',
+        'data-short:[&>aside>footer]:sticky data-short:[&>aside>footer]:bottom-0 data-short:[&>aside>footer]:z-20 data-short:[&>aside>footer]:py-1.5')}
     >
       <m.button
         type="button"
         aria-label={t('common:close')}
         tabIndex={-1}
-        disabled={busy}
+        disabled={busy || !isPresent}
         initial={{ opacity: 0 }}
         animate={{ opacity: 1, transition: reduced ? REDUCED_FADE : OVERLAY_ENTER }}
         exit={{ opacity: 0, transition: reduced ? REDUCED_FADE : OVERLAY_EXIT }}
@@ -156,22 +209,34 @@ function DrawerLayer({
       <m.aside
         id={id}
         ref={panel}
+        inert={!isPresent || undefined}
         role={isPresent ? 'dialog' : undefined}
         aria-modal={isPresent ? 'true' : undefined}
-        aria-label={title}
-        initial={reduced ? { opacity: 0 } : { x: '100%' }}
-        animate={reduced ? { opacity: 1, transition: REDUCED_FADE } : { x: 0, transition: SPRING_DRAWER }}
-        exit={reduced ? { opacity: 0, transition: REDUCED_FADE } : { x: '100%', transition: DRAWER_EXIT }}
+        aria-label={subject ? `${title} · ${subject}` : title}
+        data-presentation={presentation}
+        data-placement={side ? 'right' : sheet ? 'bottom' : full ? 'fullscreen' : 'center'}
+        {...motion}
         className={cn(
-          'relative z-10 flex h-dvh min-h-0 w-full flex-col border-l border-border bg-card shadow-drawer',
-          SIZE[size],
+          'relative z-10 flex min-h-0 w-full flex-col bg-card',
+          side ? cn('h-dvh border-l border-border shadow-drawer', SIZE[size]) : 'max-h-full overflow-hidden border-border shadow-popover',
+          full && 'h-full',
+          sheet && 'max-h-[calc(100%-0.75rem)] rounded-t-2xl border-t',
+          !side && !narrow && 'rounded-2xl border',
+          !narrow && presentation === 'compact' && SIZE[size],
+          !narrow && presentation === 'standard' && 'max-w-[44rem]',
+          !narrow && presentation === 'wide' && 'max-w-[65rem]',
         )}
       >
-        <header className="flex shrink-0 items-start justify-between gap-3 border-b border-border/85 bg-card px-4 py-4 sm:px-6">
+        <header className={cn('flex shrink-0 items-start justify-between gap-3 bg-card px-4 py-4 sm:px-6',
+          presentation !== 'compact' && 'border-b border-border/85', !side && 'max-md:py-3')}>
           <div className="flex min-w-0 flex-1 items-start gap-3">
             {icon}
             <div className="flex min-w-0 flex-col gap-1 pt-0.5">
-              <h2 className="line-clamp-2 text-[17px] leading-6 font-semibold tracking-[-0.015em] [overflow-wrap:anywhere]" title={title}>{title}</h2>
+              <h2 className="line-clamp-2 text-[17px] leading-6 font-semibold tracking-[-0.015em] [overflow-wrap:anywhere]" title={title}>
+                {title}
+                {dirty && <span className="ml-2 inline-block size-2 rounded-full bg-warning align-middle" title={t('common:unsavedLeaveTitle')}><span className="sr-only">{t('common:unsavedLeaveTitle')}</span></span>}
+              </h2>
+              {subject && <p className="line-clamp-2 text-[13px] text-muted-foreground [overflow-wrap:anywhere]" title={subject}>{subject}</p>}
               {description !== undefined && (
                 <p className="text-xs leading-5 text-muted-foreground [overflow-wrap:anywhere]">{description}</p>
               )}
@@ -182,10 +247,17 @@ function DrawerLayer({
           </Button>
         </header>
 
-        <div data-slot="drawer-body" inert={busy} aria-busy={busy || undefined} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-5 [scrollbar-gutter:stable] sm:px-6">{children}</div>
+        <div data-slot="drawer-body" inert={busy} aria-busy={busy || undefined} className={cn(
+          'min-h-0 overflow-y-auto overscroll-contain px-4 py-5 [scrollbar-gutter:stable] sm:px-6',
+          side || full ? 'flex-1' : 'flex-auto',
+          presentation === 'compact' && 'pt-1',
+          !side && 'max-md:[&_input:not([type=checkbox]):not([type=radio]):not([type=hidden])]:min-h-11 max-md:[&_select]:min-h-11',
+        )}>{children}</div>
 
         {footer !== undefined && (
-          <footer className="flex shrink-0 flex-wrap items-center justify-end gap-3 border-t border-border/85 bg-card px-4 pt-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom))] shadow-[0_-4px_16px_-12px_var(--muted-fg)] sm:px-6 [&>button]:min-h-11 [&>button]:flex-1 sm:[&>button]:min-h-9 sm:[&>button]:flex-none">
+          <footer className={cn('flex shrink-0 flex-wrap items-center justify-end border-t border-border/85 bg-card px-4 pt-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom))] sm:px-6 [&>button]:min-h-11 sm:[&>button]:min-h-9',
+            side ? 'gap-3 shadow-[0_-4px_16px_-12px_var(--muted-fg)] max-sm:[&>button]:flex-1'
+              : 'gap-2 max-md:[&>button]:min-h-11 max-sm:[&>button:not([data-expand])]:flex-1 max-sm:[&>button:not([data-expand])]:px-2 max-sm:[&>button]:text-[13px]')}>
             {footer}
           </footer>
         )}
@@ -199,14 +271,16 @@ function DrawerLayer({
 export function FieldGroup({
   title,
   hint,
+  className,
   children,
 }: {
   title: string
   hint?: string
+  className?: string
   children: React.ReactNode
 }) {
   return (
-    <section data-slot="field-group" className="flex flex-col gap-3 border-t border-border py-4 first:border-t-0 first:pt-0 last:pb-0">
+    <section data-slot="field-group" className={cn('flex flex-col gap-3 border-t border-border py-4 first:border-t-0 first:pt-0 last:pb-0', className)}>
       <div className="flex flex-col gap-0.5">
         <h3 data-slot="field-group-title" className="text-xs font-semibold text-muted-foreground">
           {title}

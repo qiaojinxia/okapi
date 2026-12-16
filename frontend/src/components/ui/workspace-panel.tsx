@@ -57,6 +57,8 @@ interface EditorSurfaceProps extends WorkspacePanelProps {
   busy?: boolean
   quickTitle?: string
   quickLabel?: string
+  quickPresentation?: ComponentProps<typeof Drawer>['presentation']
+  quickSubject?: string
   expandLabel: string
   quickFooter?: ReactNode
 }
@@ -79,20 +81,21 @@ export function WorkspaceDraft({ active, children }: { active: boolean; children
   return <>{host}{createPortal(children, mount)}</>
 }
 
-export function EditorSurface({ quick, dirty, busy, onDirtyChange, onExpand, onClose, quickTitle, quickLabel, expandLabel, quickFooter, children, ...workspace }: EditorSurfaceProps) {
+export function EditorSurface({ quick, dirty, busy, onDirtyChange, onExpand, onClose, quickTitle, quickLabel, quickPresentation = 'standard', quickSubject, expandLabel, quickFooter, children, ...workspace }: EditorSurfaceProps) {
   const { t } = useTranslation()
   const { host, mount } = useDraftHost(quick || workspace.active, busy)
   useLayoutEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange])
   return <>
     {quick ? (
-      <Drawer open busy={busy} dirty={dirty} title={quickTitle ?? workspace.title} icon={workspace.icon} onClose={onClose}
-        footer={quickFooter ?? workspace.footer}>
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-          <span className="text-xs text-muted-foreground">{dirty ? t('common:unsavedLeaveTitle') : quickLabel ?? t('common:edit')}</span>
-          <Button size="sm" variant="outline" onClick={onExpand} disabled={busy} className="text-primary-ink max-md:h-11">
+      <Drawer busy={busy} dirty={dirty} title={quickTitle ?? workspace.title} icon={workspace.icon} onClose={onClose}
+        presentation={quickPresentation} subject={quickSubject} description={quickSubject ? undefined : quickLabel ?? t('common:edit')}
+        footer={<>
+          <Button data-expand size="sm" variant="link" onClick={onExpand} disabled={busy}
+            className="mr-auto h-auto max-w-full gap-1 px-0 py-1.5 text-left whitespace-normal max-md:min-h-11">
             {expandLabel}<ArrowUpRight aria-hidden className="size-4" />
           </Button>
-        </div>
+          {quickFooter ?? workspace.footer}
+        </>}>
         {host}
       </Drawer>
     ) : <WorkspacePanel {...workspace} onEscape={busy ? undefined : workspace.onEscape}>{host}</WorkspacePanel>}

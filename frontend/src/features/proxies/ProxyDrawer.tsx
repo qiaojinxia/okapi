@@ -104,7 +104,7 @@ export function ProxyDrawer({
   const [original] = useState(snapshot)
   return (
     <Drawer
-      open dirty={snapshot !== original} busy={save.isPending}
+      presentation="standard" dirty={snapshot !== original} busy={save.isPending}
       onClose={onClose}
       title={isEdit ? t('admin:proxyEdit', { name: proxy.name }) : t('admin:proxyCreate')}
       description={t('admin:proxyDrawerDesc')}

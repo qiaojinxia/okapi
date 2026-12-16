@@ -129,13 +129,13 @@ export function BatchEgressDrawer({
   })
   return (
     <Drawer
-      open
+      presentation="compact" size="lg" busy={save.isPending} dirty={draft.mode !== 'inherit'}
       onClose={onClose}
       title={t('admin:egressBatchTitle', { n: ids.length })}
       description={t('admin:egressBatchDesc')}
-      footer={
+      footer={requestClose =>
         <>
-          <Button variant="ghost" onClick={onClose}>
+          <Button variant="ghost" disabled={save.isPending} onClick={requestClose}>
             {t('common:cancel')}
           </Button>
           <Button disabled={binding === null || save.isPending} onClick={() => save.mutate()}>

@@ -72,7 +72,7 @@ export function GroupDrawer({
   const codeInvalid = group === undefined && form.group_code.trim() !== '' && !isMachineCode(form.group_code)
   return (
     <Drawer
-      open dirty={dirty} busy={upsert.isPending}
+      presentation="standard" dirty={dirty} busy={upsert.isPending}
       onClose={onClose}
       title={group ? t('admin:groupEdit', { name: group.group_code }) : t('admin:groupCreate')}
       description={t('admin:groupDrawerDesc')}

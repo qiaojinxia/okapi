@@ -13,6 +13,7 @@ import { Drawer, FieldGroup } from '@/components/ui/drawer'
 import { Select } from '@/components/ui/select'
 import { Label } from '@/components/ui/input'
 import { formatRatio, formatUnitPrice } from '@/lib/money'
+import { useMediaQuery } from '@/hooks/use-media-query'
 import { cn } from '@/lib/utils'
 import { INDEPENDENT_AXES } from '@/features/models/types'
 
@@ -35,14 +36,34 @@ export function ModelDetails({ model, groups, group, factor, unit, tab, onTab, o
   if (model.capabilities?.vision === true || distinct(model.image_ratio)) rows.push(['imageIn', t('pricing:imageInPrice')])
   for (const key of INDEPENDENT_AXES) if (model.modality_ratios?.[key] != null) rows.push([key, t(`catalog:modelIndependentPrice.${key}`)])
   const groupName = (g: PricingGroup) => g.name || (g.code === 'default' ? t('flow:defaultGroup') : g.code)
-  return <Drawer open onClose={onClose} title={model.display_name || model.model} description={t('catalog:detailHint')} size="lg">
-    <div className="mb-6 flex items-center gap-4">
-      <VendorIcon vendor={vendor} size="lg" />
-      <div className="min-w-0"><p className="mb-1 font-medium">{vendor.name || t('catalog:otherVendor')}</p><ModelId model={model} /></div>
+  const canSimulate = model.mode === 'ratio' || model.mode === 'per_call'
+  const columns = useMediaQuery('(width >= 960px)')
+  const prices = (
+    <FieldGroup key="prices" className={canSimulate ? undefined : 'col-span-full'} title={t('catalog:prices')} hint={t('catalog:priceNote')}>
+      <div className="flex flex-wrap items-center justify-between gap-2"><Label htmlFor="detail-group">{t('pricing:viewAsGroup')}</Label>
+        <Select id="detail-group" className="max-w-full" value={group} onChange={onGroup} placeholder={t('pricing:baseGroup')}
+          options={groups.map((g) => ({ value: g.code, label: `${groupName(g)} ×${formatRatio(g.ratio)}` }))} /></div>
+      <ModelPriceSummary model={model} factor={factor} unit={unit} />
+      {model.mode === 'ratio' ? <dl className="divide-y divide-border">
+        {rows.map(([field, label]) => <div key={field} className="flex items-center justify-between gap-3 py-1.5 text-sm"><dt className="text-muted-foreground">{label}</dt><dd className="text-right font-medium">{formatUnitPrice(modelPrice(model, field, factor, unit), i18n.language)}<span className="ml-2 text-xs font-normal text-muted-foreground">/ {unit} tokens</span></dd></div>)}
+      </dl> : model.mode !== 'per_call' && <p className="text-sm leading-6 text-muted-foreground">{t('catalog:tieredHint')}</p>}
+      {(model.modality_ratios?.cache_write_5m != null || model.modality_ratios?.cache_write_1h != null) && <p className="text-xs leading-5 text-muted-foreground">{t('catalog:modelMeta.ttlHint')}</p>}
+    </FieldGroup>
+  )
+  return <Drawer presentation="wide" onClose={onClose} title={model.display_name || model.model} description={t('catalog:detailHint')}>
+    <div className="contents sm:sticky sm:-top-5 sm:z-10 sm:-mx-6 sm:mb-3 sm:flex sm:min-w-0 sm:items-center sm:justify-between sm:gap-2 sm:bg-card sm:px-6 sm:py-2">
+      <div className="flex min-w-0 items-center gap-3">
+        <VendorIcon vendor={vendor} />
+        <div className="min-w-0"><p className="truncate font-medium">{vendor.name || t('catalog:otherVendor')}</p><ModelId model={model} /></div>
+      </div>
+      <Tabs id="model-detail-tabs" className="max-w-full shrink-0 max-sm:sticky max-sm:-top-5 max-sm:z-10 max-sm:bg-card max-sm:py-3 sm:self-center" ariaLabel={t('catalog:detailSections')} active={tab} onChange={onTab}
+        items={[{ id: 'details', label: t('catalog:details'), icon: ReceiptText, panelId: 'model-details-panel' }, { id: 'code', label: t('catalog:examples'), icon: Terminal, panelId: 'model-code-panel' }]} />
     </div>
-    <div className="sticky -top-5 z-10 -mx-4 mb-5 bg-card px-4 pt-3 pb-3 sm:-mx-6 sm:px-6"><Tabs id="model-detail-tabs" ariaLabel={t('catalog:detailSections')} active={tab} onChange={onTab}
-      items={[{ id: 'details', label: t('catalog:details'), icon: ReceiptText, panelId: 'model-details-panel' }, { id: 'code', label: t('catalog:examples'), icon: Terminal, panelId: 'model-code-panel' }]} /></div>
-    <div role="tabpanel" id="model-details-panel" aria-labelledby="model-detail-tabs-details" hidden={tab !== 'details'} className={tab === 'details' ? 'form-sections' : undefined}>
+    <div role="tabpanel" id="model-details-panel" aria-labelledby="model-detail-tabs-details" hidden={tab !== 'details'} className={tab === 'details' ? cn(
+      'form-sections min-w-0 [overflow-wrap:anywhere] [&>section]:min-w-0 [&>[data-slot=field-group]]:gap-2 [&>[data-slot=field-group]]:p-3.5',
+      columns && 'grid! grid-cols-2 gap-3!',
+    ) : undefined}>
+    {!columns && prices}
     <FieldGroup title={t('catalog:specifications')}>
       {model.catalog_config?.description && <p className="text-sm leading-6 text-muted-foreground">{model.catalog_config.description}</p>}
       {model.catalog_config?.kind && <div><Badge variant="info">{t(`catalog:modelKinds.${model.catalog_config.kind}`, { defaultValue: model.catalog_config.kind })}</Badge></div>}
@@ -60,28 +81,19 @@ export function ModelDetails({ model, groups, group, factor, unit, tab, onTab, o
         {caps.length === 0 && unsupported.length === 0 && <p className="text-xs text-muted-foreground">{t('catalog:noCapabilities')}</p>}
       </div>
     </FieldGroup>
-    <FieldGroup title={t('catalog:prices')} hint={t('catalog:priceNote')}>
-      <div className="flex flex-wrap items-center justify-between gap-2"><Label htmlFor="detail-group">{t('pricing:viewAsGroup')}</Label>
-        <Select id="detail-group" className="max-w-full" value={group} onChange={onGroup} placeholder={t('pricing:baseGroup')}
-          options={groups.map((g) => ({ value: g.code, label: `${groupName(g)} ×${formatRatio(g.ratio)}` }))} /></div>
-      <ModelPriceSummary model={model} factor={factor} unit={unit} />
-      {model.mode === 'ratio' ? <dl className="divide-y divide-border">
-        {rows.map(([field, label]) => <div key={field} className="flex items-center justify-between gap-3 py-2.5 text-sm"><dt className="text-muted-foreground">{label}</dt><dd className="text-right font-medium">{formatUnitPrice(modelPrice(model, field, factor, unit), i18n.language)}<span className="ml-2 text-xs font-normal text-muted-foreground">/ {unit} tokens</span></dd></div>)}
-      </dl> : model.mode !== 'per_call' && <p className="text-sm leading-6 text-muted-foreground">{t('catalog:tieredHint')}</p>}
-      {(model.modality_ratios?.cache_write_5m != null || model.modality_ratios?.cache_write_1h != null) && <p className="text-xs leading-5 text-muted-foreground">{t('catalog:modelMeta.ttlHint')}</p>}
-    </FieldGroup>
     <FieldGroup title={t('catalog:servingGroups')} hint={t('catalog:availabilityHint')}>
       <div><ModelAvailability model={model} group={group} /></div>
       {model.groups.length > 0 && <div className="flex flex-wrap gap-2">{model.groups.map((code) => {
         const info = groups.find((g) => g.code === code)
         return <button key={code} type="button" onClick={() => onGroup(group === code ? '' : code)} aria-pressed={group === code}
-          className={cn('flex max-w-full items-center gap-2 rounded-lg border px-3 py-2 text-sm outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70',
+          className={cn('flex min-h-11 max-w-full items-center gap-2 rounded-lg border px-3 py-2 text-sm outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 md:min-h-9',
             group === code ? 'border-primary-subtle-border bg-primary-subtle text-primary-ink' : 'border-border hover:bg-muted')}>
           <span className="truncate">{info ? groupName(info) : code}</span><span className="text-xs text-muted-foreground">×{formatRatio(info?.ratio)}</span>
         </button>
       })}</div>}
     </FieldGroup>
-    {(model.mode === 'ratio' || model.mode === 'per_call') && <Simulator key={model.model} model={model} groupFactor={factor} />}
+    {columns && prices}
+    {canSimulate && <Simulator key={model.model} model={model} groupFactor={factor} />}
     </div>
     <div role="tabpanel" id="model-code-panel" aria-labelledby="model-detail-tabs-code" hidden={tab !== 'code'}><RequestExamples model={model} group={group} /></div>
   </Drawer>

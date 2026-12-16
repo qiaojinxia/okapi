@@ -97,9 +97,9 @@ export function EgressPicker({
     ...(allowInherit
       ? [{
           value: 'inherit' as const,
-          label: t('admin:egressInheritWith', {
-            current: describeEgress(t, fallback.data?.egress, proxyRows, groupRows),
-          }),
+          label: fallback.data?.egress && fallback.data.egress.mode !== 'inherit'
+            ? t('admin:egressInheritWith', { current: describeEgress(t, fallback.data.egress, proxyRows, groupRows) })
+            : t('admin:egressInherit'),
         }]
       : []),
     { value: 'direct', label: t('admin:egressDirect') },
@@ -116,7 +116,7 @@ export function EgressPicker({
         <Select
           id={`${idPrefix}-mode`}
           aria-label={t('admin:egressMode')}
-          className="w-56"
+          className="w-full sm:w-56"
           value={value.mode}
           onChange={(mode) => onChange({ mode: mode as EgressMode })}
           options={modes}

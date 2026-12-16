@@ -1999,6 +1999,8 @@ for (const width of [320, 390, 1280]) {
     await panel.locator('[data-slot="notice-row"]').first().getByRole('button', { name: english ? 'Edit' : '编辑', exact: true }).click()
     const drawer = page.getByRole('dialog', { name: english ? 'Edit notice' : '编辑公告' })
     await expect(drawer.locator('#notice-body')).toBeVisible()
+    await expect(drawer).toHaveAttribute('data-placement', width < 768 ? 'fullscreen' : 'center')
+    await expect(drawer.locator('footer')).toBeInViewport({ ratio: 1 })
     expect(await drawer.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true)
     const preview = drawer.getByRole('region', { name: english ? 'Preview' : '预览' })
     expect(await preview.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true)

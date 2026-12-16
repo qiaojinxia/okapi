@@ -1,5 +1,6 @@
 import { useTranslation } from 'react-i18next'
-import type { ChannelRow } from '@/features/channels/types'
+import { costMilliToRatio, type ChannelRow } from '@/features/channels/types'
+import { numberFormat } from '@/lib/intl-cache'
 import { Input, Label } from '@/components/ui/input'
 import { Field } from '@/components/ui/field'
 import { OptionalSection } from '@/components/ui/optional-section'
@@ -8,7 +9,8 @@ import type { ChannelForm } from './use-channel-form'
 import { KeySchedule } from './key-panels'
 
 /// 「调度」：优先级、相对成本、每把 key 的并发与权重、账号级控制（额度上限、暂停、授权续期）。
-export function ScheduleSection({ f, channel, limitsOpen, scheduleOpen, onDone, only, onKeyDirtyChange }: {
+export function ScheduleSection({ f, channel, original, limitsOpen, scheduleOpen, onDone, only, onKeyDirtyChange }: {
+  original?: { priority: number; cost_milli?: number }
   onKeyDirtyChange?: (dirty: boolean) => void
   only?: 'schedule' | 'keys' | 'limits'
   f: ChannelForm
@@ -19,9 +21,47 @@ export function ScheduleSection({ f, channel, limitsOpen, scheduleOpen, onDone, 
   scheduleOpen?: boolean
   onDone: () => void
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const isEdit = channel !== undefined
   const { form, setForm, costMilli, settings, setSettings, setControlValid, newConcurrency, setNewConcurrency, concurrencyValid, priority, importToken } = f
+  if (only === 'schedule' && original) {
+    const percent = costMilli === null ? null : numberFormat(i18n.language, { style: 'percent', maximumFractionDigits: 1 }).format(costMilli / 1000)
+    return (
+      <section id="channel-schedule-options" className="space-y-3">
+        <div className="grid grid-cols-2 items-start gap-x-4 gap-y-1.5">
+          <div className="flex flex-wrap items-baseline gap-x-1.5">
+            <Label htmlFor="d-priority" className="text-[13px] text-foreground">{t('admin:priority')}</Label>
+            <span className="text-xs text-muted-foreground" id="d-priority-before">{t('admin:channelScheduleOriginal', { value: original.priority })}</span>
+          </div>
+          <div className="flex flex-wrap items-baseline gap-x-1.5">
+            <Label htmlFor="d-cost" className="text-[13px] text-foreground">{t('admin:channelCostMilli')}</Label>
+            <span className="text-xs text-muted-foreground" id="d-cost-before">{t('admin:channelScheduleOriginal', { value: `×${costMilliToRatio(original.cost_milli ?? 1000)}` })}</span>
+          </div>
+          <Input id="d-priority" inputMode="numeric" value={form.priority} className="h-11 min-w-0 tabular-nums md:h-10"
+            aria-invalid={priority === null} aria-describedby="d-priority-before d-priority-hint"
+            onChange={e => setForm(previous => ({ ...previous, priority: e.target.value }))} />
+          <div className="relative min-w-0">
+            <span aria-hidden className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-sm text-muted-foreground">×</span>
+            <Input id="d-cost" inputMode="decimal" value={form.cost} className="h-11 pl-7 tabular-nums md:h-10"
+              aria-invalid={costMilli === null} aria-describedby="d-cost-before d-cost-hint"
+              onChange={e => setForm(previous => ({ ...previous, cost: e.target.value }))} />
+          </div>
+        </div>
+        <p id="d-priority-hint" className="text-[13px] leading-5 text-muted-foreground">
+          {priority === null ? <span role="alert" className="text-destructive-ink">{t('admin:channelQuickPriorityInvalid')}</span> : t('admin:channelQuickPriority')}
+        </p>
+        <div className="rounded-lg bg-primary-subtle px-3.5 py-3 text-[13px] leading-5">
+          <p id="d-cost-hint" aria-live="polite" className="tabular-nums">
+            {percent === null ? <span className="text-destructive-ink">{t('admin:channelQuickCostInvalid')}</span> : t('admin:channelQuickCost', { percent })}
+          </p>
+          <details className="mt-1">
+            <summary tabIndex={0} className="w-fit cursor-pointer rounded-sm text-xs leading-6 font-medium text-primary-ink outline-none hover:underline focus-visible:outline-2 focus-visible:outline-ring max-md:py-1">{t('admin:channelQuickRules')}</summary>
+            <p className="mt-1 text-xs leading-5 text-muted-foreground">{t('admin:channelQuickCostRule')}</p>
+          </details>
+        </div>
+      </section>
+    )
+  }
   const scheduleCustom = form.priority !== '0' || form.cost !== '1'
   const scheduleSummary = scheduleCustom
     ? t('admin:channelScheduleSummary', { priority: form.priority, cost: form.cost })

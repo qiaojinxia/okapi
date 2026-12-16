@@ -209,6 +209,7 @@ export function PlanDrawer({ initial, writable, onCancel, onDone, ...surface }: 
       title={editing ? t('admin:planEdit', { code: initial.plan_code }) : t('admin:planCreate')}
       icon={<Package aria-hidden className="mt-1 size-5 text-primary-ink" />}
       dirty={dirty} busy={upsert.isPending} onEscape={onCancel}
+      quickPresentation={priceOnly ? 'compact' : 'standard'}
       quickLabel={priceOnly ? t('admin:workspaceQuickPrice') : t('admin:workspaceQuick')}
       expandLabel={t('admin:workspaceFull')}
       description={t(dirty ? 'admin:workspaceDraft' : 'admin:planDrawerDesc')}

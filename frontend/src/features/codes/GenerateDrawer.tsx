@@ -98,13 +98,13 @@ export function GenerateDrawer({ onClose, onDone }: { onClose: () => void; onDon
     <>
       {dialog}
       <Drawer
-        open
+        open presentation="standard" busy={create.isPending}
         onClose={requestClose}
         title={t('admin:redeemTitle')}
         description={t('admin:redeemHint')}
         footer={
           <>
-            <Button variant="ghost" onClick={requestClose}>
+            <Button variant="ghost" disabled={create.isPending} onClick={requestClose}>
               {result === null ? t('common:cancel') : t('common:close')}
             </Button>
           {result === null && (

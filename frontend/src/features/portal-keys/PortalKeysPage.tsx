@@ -103,16 +103,22 @@ export function PortalKeysPage() {
   const selectable = groups.data?.data ?? []
   const showGroupPicker = selectable.length > 0 || group !== ''
 
+  const initialLimits = (e: Editor) => e.mode === 'rename' ? {
+    expires: e.limits?.expires_at ? dayjs(e.limits.expires_at).format('YYYY-MM-DDTHH:mm:ss') : '',
+    quota: keyQuotaText(e.limits?.quota_micro),
+    models: e.limits?.model_allowlist ?? [],
+  } : emptyKeyLimits()
+  const editorDirty = editor !== null && (
+    draft !== (editor.mode === 'rename' ? editor.name : '') || group !== (editor.mode === 'rename' ? editor.group ?? '' : '')
+    || JSON.stringify(ips) !== JSON.stringify(editor.mode === 'rename' ? editor.ips : [])
+    || JSON.stringify(limits) !== JSON.stringify(initialLimits(editor))
+  )
   const openEditor = (e: Editor) => {
     setEditor(e)
     setDraft(e.mode === 'rename' ? e.name : '')
     setGroup(e.mode === 'rename' ? (e.group ?? '') : '')
     setIps(e.mode === 'rename' ? e.ips : [])
-    setLimits(e.mode === 'rename' ? {
-      expires: e.limits?.expires_at ? dayjs(e.limits.expires_at).format('YYYY-MM-DDTHH:mm:ss') : '',
-      quota: keyQuotaText(e.limits?.quota_micro),
-      models: e.limits?.model_allowlist ?? [],
-    } : emptyKeyLimits())
+    setLimits(initialLimits(e))
   }
 
   const create = useMutation({
@@ -450,12 +456,15 @@ export function PortalKeysPage() {
 
       <Drawer
         open={editor !== null}
+        presentation="standard"
+        dirty={editorDirty}
+        busy={create.isPending || patch.isPending}
         onClose={() => setEditor(null)}
         title={editor?.mode === 'rename' ? t('portal:keyRename') : t('portal:keyCreate')}
         description={editor?.mode === 'rename' ? undefined : t('portal:keyCreateHint')}
-        footer={
+        footer={requestClose =>
           <>
-            <Button variant="ghost" onClick={() => setEditor(null)}>
+            <Button variant="ghost" disabled={create.isPending || patch.isPending} onClick={requestClose}>
               {t('common:cancel')}
             </Button>
             <Button

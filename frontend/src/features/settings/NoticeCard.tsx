@@ -187,7 +187,7 @@ function NoticeEditor({ notice, saving, onSubmit, onClose }: {
       updated_at: notice && !renotify ? notice.updated_at : new Date().toISOString() })
   }
   return (
-    <Drawer open dirty={dirty} busy={saving} onClose={onClose} title={t(notice ? 'admin:noticeEdit' : 'admin:noticeNew')} description={t('admin:noticeEditorHint')}
+    <Drawer presentation="standard" dirty={dirty} busy={saving} onClose={onClose} title={t(notice ? 'admin:noticeEdit' : 'admin:noticeNew')} description={t('admin:noticeEditorHint')}
       footer={requestClose => <>
         <Button variant="ghost" disabled={saving} onClick={requestClose}>{t('common:cancel')}</Button>
         <Button className="px-5" loading={saving} disabled={!canSubmit} onClick={submit}>
@@ -217,12 +217,14 @@ function NoticeEditor({ notice, saving, onSubmit, onClose }: {
             </div>
             {bodyError && <p id="notice-body-error" className="text-xs text-destructive-ink">{bodyError}</p>}
           </Field>
-          <Switch checked={form.popup} onChange={(popup) => patch({ popup })}
-            label={t('admin:noticePopup')} description={t('admin:noticePopupHint')}
-            className="rounded-lg border border-border bg-muted/30 p-3" />
-          <Switch checked={form.enabled} onChange={(enabled) => patch({ enabled })}
-            label={t('admin:noticeEnabled')} description={t('admin:noticeEnabledHint')}
-            className="rounded-lg border border-border bg-muted/30 p-3" />
+          <div className="grid min-w-0 gap-3 md:grid-cols-2">
+            <Switch checked={form.popup} onChange={(popup) => patch({ popup })}
+              label={t('admin:noticePopup')} description={t('admin:noticePopupHint')}
+              className="rounded-lg border border-border bg-muted/30 p-3" />
+            <Switch checked={form.enabled} onChange={(enabled) => patch({ enabled })}
+              label={t('admin:noticeEnabled')} description={t('admin:noticeEnabledHint')}
+              className="rounded-lg border border-border bg-muted/30 p-3" />
+          </div>
           {notice && <p role="note" className="text-xs leading-5 text-muted-foreground">{t(renotify ? 'admin:noticeRenotify' : 'admin:noticeNoRenotify')}</p>}
         </fieldset>
         <section aria-label={t('admin:noticePreview')} className="min-w-0 space-y-2 rounded-xl border border-border bg-muted/25 p-3">

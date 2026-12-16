@@ -159,7 +159,7 @@ function MemberDrawer({ team, members, initial, onClose, onDirtyChange }: Member
     },
   })
   const valid = !!id && !owner && !invalid && dirty && !save.isPending
-  return <Drawer open dirty={dirty} busy={save.isPending} onClose={onClose}
+  return <Drawer presentation="compact" dirty={dirty} busy={save.isPending} onClose={onClose}
     title={initial ? t('team:editMember', { name: initial.username }) : t('team:upsertMember')}
     description={team.name} footer={requestClose => <>
       <Button variant="ghost" disabled={save.isPending} onClick={requestClose}>{t('common:cancel')}</Button>

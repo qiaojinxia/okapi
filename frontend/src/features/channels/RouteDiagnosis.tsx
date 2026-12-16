@@ -1,6 +1,7 @@
 import { ModelInput } from '@/features/models/model-input'
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { useState } from 'react'
+import { Route as RouteIcon } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -116,6 +117,12 @@ export function RouteDiagnosisDrawer({ onClose }: { onClose: () => void }) {
   const [ingress, setIngress] = useState('chat_completions')
   const [client, setClient] = useState('')
   const [report, setReport] = useState<DiagReport | null>(null)
+  const result = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!report) return
+    result.current?.focus({ preventScroll: true })
+    result.current?.scrollIntoView({ block: 'start', behavior: 'instant' })
+  }, [report])
 
   const groups = useQuery({
     queryKey: qk.adminGroups,
@@ -124,6 +131,7 @@ export function RouteDiagnosisDrawer({ onClose }: { onClose: () => void }) {
   const pools = useQuery(poolOptions())
 
   const run = useMutation({
+    onMutate: () => setReport(null),
     mutationFn: () => {
       const params = new URLSearchParams({ model: model.trim(), ingress })
       if (group !== '') params.set('group', group)
@@ -144,13 +152,13 @@ export function RouteDiagnosisDrawer({ onClose }: { onClose: () => void }) {
 
   return (
     <Drawer
-      open
+      presentation="wide"
       onClose={onClose}
       title={t('admin:diagTitle')}
       description={t('admin:diagDesc')}
-      footer={
+      footer={requestClose =>
         <>
-          <Button variant="ghost" onClick={onClose}>
+          <Button variant="ghost" onClick={requestClose}>
             {t('common:close')}
           </Button>
           <Button loading={run.isPending} disabled={model.trim() === '' || run.isPending} onClick={() => run.mutate()}>
@@ -159,6 +167,8 @@ export function RouteDiagnosisDrawer({ onClose }: { onClose: () => void }) {
         </>
       }
     >
+      <div className="grid min-w-0 items-start gap-4 min-[960px]:grid-cols-[minmax(0,21rem)_minmax(0,1fr)]">
+      <div className="form-sections min-w-0 min-[960px]:sticky min-[960px]:top-0 max-md:[&_select]:min-h-11">
       <FieldGroup title={t('admin:diagInputs')} hint={t('admin:diagInputsHint')}>
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="diag-ingress">{t('admin:diagIngress')}</Label>
@@ -181,8 +191,8 @@ export function RouteDiagnosisDrawer({ onClose }: { onClose: () => void }) {
             onChange={(value) => { setModel(value); setReport(null) }}
           />
         </div>
-        <div className="grid grid-cols-2 gap-3">
-          <div className="flex flex-col gap-1.5">
+        <div className="grid gap-3 sm:max-[960px]:grid-cols-2">
+          <div className="flex min-w-0 flex-col gap-1.5">
             <Label htmlFor="diag-group">{t('admin:diagGroup')}</Label>
             <Select
               id="diag-group"
@@ -229,8 +239,16 @@ export function RouteDiagnosisDrawer({ onClose }: { onClose: () => void }) {
           />
         </div>
       </FieldGroup>
-
-      {report !== null && (
+      </div>
+      <div ref={result} data-slot="diagnosis-result" tabIndex={-1} role="region" aria-label={t('admin:diagVerdict')}
+        className="form-sections min-w-0 scroll-mt-5 self-stretch gap-3! rounded-xl outline-none [overflow-wrap:anywhere] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring [&>section]:gap-2 [&>section]:py-3! [&_span]:whitespace-normal [&_code]:break-all" aria-busy={run.isPending}>
+      {report === null ? (
+        <div className="flex flex-1 flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border bg-muted/25 p-5 text-center">
+          <RouteIcon aria-hidden className="size-6 text-primary-ink" />
+          <p role="status" className="text-sm font-medium">{run.isPending ? t('common:loading') : t('admin:diagAwaiting')}</p>
+          <p className="max-w-sm text-xs leading-5 text-muted-foreground">{t('admin:diagStaticHint')}</p>
+        </div>
+      ) : (
         <>
           <FieldGroup title={t('admin:diagVerdict')}>
             <div className={report.verdict === 'ok'
@@ -241,8 +259,8 @@ export function RouteDiagnosisDrawer({ onClose }: { onClose: () => void }) {
                   <Badge variant={report.verdict === 'ok' ? 'success' : 'destructive'} dot>
                     {t(VERDICT_LABEL[report.verdict] ?? 'admin:diagVerdictNoAvailable')}
                   </Badge>
-                  <span className="text-sm font-medium text-foreground tabular-nums">
-                    {t('admin:diagCandidates', { n: report.candidates })}
+                  <span className="min-w-0 text-sm font-medium text-foreground tabular-nums">
+                    {report.verdict === 'no_available_channel' ? report.model.requested : t('admin:diagCandidates', { n: report.candidates })}
                   </span>
                 </div>
                 <code className="font-mono text-xs text-muted-foreground">{report.endpoint}</code>
@@ -297,6 +315,7 @@ export function RouteDiagnosisDrawer({ onClose }: { onClose: () => void }) {
           </FieldGroup>
 
           <FieldGroup title={t('admin:diagChannelsHop')} hint={t('admin:diagChannelsHint')}>
+            {report.verdict === 'no_available_channel' && <p className="text-xs font-medium tabular-nums">{t('admin:diagCandidates', { n: report.candidates })}</p>}
             {report.channels.length === 0 ? (
               <p className="text-xs text-muted-foreground">{t('admin:diagNoChannels')}</p>
             ) : (
@@ -383,6 +402,8 @@ export function RouteDiagnosisDrawer({ onClose }: { onClose: () => void }) {
           )}
         </>
       )}
+      </div>
+      </div>
     </Drawer>
   )
 }

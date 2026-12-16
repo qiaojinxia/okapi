@@ -224,11 +224,12 @@ export function ChannelDrawer({
       id="channels-panel-edit" labelledBy="channels-tabs-edit" dataSlot="channel-edit-workspace"
       dirty={mainDirty || inlineDirty}
       busy={save.isPending}
-      quickLabel={t('admin:workspaceQuick')}
+      quickPresentation={focus === 'schedule' ? 'compact' : 'standard'}
+      quickSubject={name}
       expandLabel={t('admin:workspaceFull')}
       onEscape={onCancel}
       title={title}
-      quickTitle={`${quickTitle[focus ?? 'conn']} · ${name}`}
+      quickTitle={quickTitle[focus ?? 'conn']}
       description={mainDirty || inlineDirty ? t('admin:workspaceDraft') : t('admin:channelDrawerDesc')}
       icon={<ProviderMark provider={form.provider} />}
       hint={inlineDirty ? t('admin:workspaceIndependent') : mainDirty ? t('admin:regUnsaved') : undefined}
@@ -336,6 +337,7 @@ export function ChannelDrawer({
             only={quick && (focus === 'schedule' || focus === 'limits' || focus === 'keys') ? focus : undefined}
             f={f}
             channel={channel}
+            original={baseline}
             limitsOpen={focus === 'limits'}
             scheduleOpen={focus === 'schedule'}
             onKeyDirtyChange={setKeyDirty}
