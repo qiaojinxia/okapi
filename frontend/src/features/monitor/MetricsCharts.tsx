@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react'
+import { ArrowUpRight, ChevronDown } from 'lucide-react'
+import { useId, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   Bar,
@@ -15,7 +16,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Segmented } from '@/components/ui/segmented'
 import { Select } from '@/components/ui/select'
 import { cn } from '@/lib/utils'
-import { formatCount, formatMs, formatPercent } from './format'
+import { errorRateTone, formatCount, formatMs, formatPercent } from './format'
 import type {
   ClusterMetricsSummary,
   HttpRouteMetricsRow,
@@ -42,15 +43,22 @@ function LegendDot({ color, label }: { color: string; label: string }) {
   )
 }
 
-/// 集群延迟分位对比（Gateway HTTP vs 上游 TTFT）+ 全站 HTTP 状态与子系统水位双卡可视化。
 export function MetricsOverviewCharts({
   summary,
   routes,
   locale,
+  ranking,
+  onRank,
+  onCompare,
+  onTrends,
 }: {
   summary: ClusterMetricsSummary
   routes: HttpRouteMetricsRow[]
   locale: string
+  ranking: Exclude<RouteSortKey, 'p99'>
+  onRank: (sort: Exclude<RouteSortKey, 'p99'>) => void
+  onCompare: (sort: RouteSortKey) => void
+  onTrends: () => void
 }) {
   const { t } = useTranslation()
 
@@ -100,30 +108,44 @@ export function MetricsOverviewCharts({
     return { s2xx, s4xx, s5xx, statusSum, gw, cs, roleSum }
   }, [routes])
 
+  const [expanded, setExpanded] = useState(false)
+  const summaryId = useId()
+  const gateway = routes.filter(r => r.role === 'gateway')
+  const [prioritizeErrors] = useState(() => {
+    const tone = errorRateTone(summary.gateway_5xx_rate)
+    return tone === 'bad' || tone === 'warn'
+  })
+  const ranked = gateway.flatMap(r => {
+    const value = ranking === 'errors' ? r.s5xx : ranking === 'p95' ? r.latency_ms.p95 : r.total
+    return value == null || (ranking === 'errors' && !value) ? [] : [{ ...r, value }]
+  }).sort((a, b) => b.value - a.value || (ranking === 'errors' ? b.s4xx - a.s4xx : 0) || b.total - a.total).slice(0, 3)
+  const leading = ranked[0]?.value ?? 0
   const authTotal = summary.auth_cache_hits + summary.auth_cache_misses
   const authPct =
     summary.auth_cache_hit_ratio ?? (authTotal > 0 ? (summary.auth_cache_hits / authTotal) * 100 : null)
 
   return (
-    <div className="grid min-w-0 gap-3 motion-safe:animate-panel-enter @min-[51rem]/monitor:grid-cols-2" data-slot="metrics-overview-charts">
-      <Card className="min-w-0">
-        <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-2 p-4 pb-1">
-          <div className="min-w-0 space-y-1">
-            <CardTitle className="text-base">{t('monitor:metricsLatencyQuantilesTitle')}</CardTitle>
-            <p className="text-xs text-muted-foreground">{t('monitor:latencyScope')}</p>
+    <div className="grid min-w-0 gap-3 motion-safe:animate-panel-enter @min-[49rem]/monitor:grid-cols-2" data-slot="metrics-overview-charts">
+      <Card className="flex min-w-0 flex-col">
+        <CardHeader className="gap-1 px-4 pt-3 pb-1">
+          <div className="flex flex-wrap items-center justify-between gap-x-2">
+            <CardTitle className="text-[15px]">{t('monitor:metricsLatencyQuantilesTitle')}</CardTitle>
+            <Button size="sm" variant="ghost" className="-mr-2 gap-1 px-2 text-primary-ink max-md:min-h-11" onClick={onTrends}>
+              {t('monitor:tabTrends')}<ArrowUpRight aria-hidden className="size-3.5" />
+            </Button>
           </div>
-          <div className="flex flex-wrap items-center gap-3">
-            <LegendDot color="var(--color-chart-1)" label={t('monitor:metricsGatewayLatency')} />
-            <LegendDot color="var(--color-chart-2)" label={t('monitor:metricsUpstreamTtft')} />
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs tabular-nums">
+            <span className="inline-flex items-baseline gap-1"><LegendDot color="var(--color-chart-1)" label={t('monitor:metricsGatewayLatency')} /> P95 <b className="font-semibold">{formatMs(summary.gateway_latency_ms.p95, locale)}</b></span>
+            <span className="inline-flex items-baseline gap-1"><LegendDot color="var(--color-chart-2)" label={t('monitor:metricsUpstreamTtft')} /> P95 <b className="font-semibold">{formatMs(summary.upstream_ttft_ms.p95, locale)}</b></span>
           </div>
         </CardHeader>
-        <CardContent>
+        <CardContent className="px-3 pt-1 pb-3">
           {!hasLatencySamples ? (
             <p className="py-10 text-center text-xs text-muted-foreground">
               {t('monitor:metricsNoLatencySamples')}
             </p>
           ) : (
-            <div className="h-52 w-full min-w-0" data-slot="metrics-latency-chart">
+            <div className="h-40 w-full min-w-0 @min-[59rem]/monitor:h-[11.5rem]" data-slot="metrics-latency-chart">
               <ResponsiveContainer width="100%" height="100%" minWidth={0}>
                 <BarChart data={quantileData} margin={{ top: 8, right: 8, left: 0, bottom: 0 }} barGap={4}>
                   <CartesianGrid vertical={false} stroke="var(--color-border)" strokeOpacity={0.45} />
@@ -196,19 +218,48 @@ export function MetricsOverviewCharts({
         </CardContent>
       </Card>
 
-      <Card className="min-w-0">
-        <CardHeader className="p-4 pb-1">
-          <CardTitle className="text-base">{t('monitor:metricsStatusMixTitle')}</CardTitle>
-          <p className="text-xs text-muted-foreground">{t('monitor:topScope')}</p>
+      <Card className={cn('flex min-w-0 flex-col', prioritizeErrors && '@max-[49rem]/monitor:order-first')} data-slot="gateway-rank">
+        <CardHeader className="gap-1 px-4 pt-3 pb-1">
+          <div className="flex flex-wrap items-center justify-between gap-1.5">
+            <CardTitle className="text-[15px]">{t('monitor:routeSummary')}</CardTitle>
+            <Segmented size="sm" ariaLabel={t('monitor:routeSummary')} value={ranking} onChange={onRank} options={[
+              { value: 'errors', label: t('monitor:routeErrors') }, { value: 'p95', label: 'P95' }, { value: 'total', label: t('monitor:metricsRequests') },
+            ]} />
+          </div>
+          <p className="text-xs leading-4 text-muted-foreground">{t('monitor:topScope')}</p>
         </CardHeader>
-        <CardContent className="flex flex-col gap-3 p-4 pt-2 tabular-nums">
-          {/* 2xx / 4xx / 5xx 状态分布条 */}
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between gap-2 text-xs">
-              <span className="font-medium text-foreground">{t('monitor:metricsStatusDistribution')}</span>
-              <span className="text-muted-foreground">
-                {formatCount(totals.statusSum, locale)}
-              </span>
+        <CardContent className="flex min-w-0 flex-1 flex-col justify-between gap-1 px-4 pt-1 pb-2 text-xs tabular-nums">
+          {ranked.length === 0 ? <p className="my-auto py-5 text-center text-muted-foreground">{t(!gateway.length ? 'monitor:noGatewayRoutes' : ranking === 'errors' ? 'monitor:noGatewayErrors' : 'monitor:metricsNoLatencySamples')}</p> : (
+            <ol className="flex flex-1 flex-col justify-evenly gap-2 py-1">
+              {ranked.map(row => <li key={row.route} className="min-w-0 space-y-1.5">
+                <div className="flex items-baseline gap-3">
+                  <span className="min-w-0 flex-1 truncate font-mono text-[13px] font-medium" title={row.route}>{row.route}</span>
+                  {ranking !== 'total' && <span className="shrink-0 text-muted-foreground">{t('monitor:routeCount', { count: formatCount(row.total, locale) })}</span>}
+                  <strong className="min-w-9 shrink-0 text-right text-sm font-semibold">{ranking === 'p95' ? formatMs(row.value, locale) : formatCount(row.value, locale)}</strong>
+                </div>
+                <div aria-hidden className="h-1.5 overflow-hidden rounded-full bg-muted">
+                  <div className={cn('h-full rounded-full motion-safe:transition-[width,background-color] motion-safe:duration-200', ranking === 'errors' ? 'bg-destructive/75' : ranking === 'p95' ? 'bg-chart-2' : 'bg-chart-1')} style={{ width: `${leading ? row.value / leading * 100 : 0}%` }} />
+                </div>
+              </li>)}
+            </ol>
+          )}
+          {gateway.length > 0 && <Button size="sm" variant="ghost" className="-mr-2 self-end gap-1 px-2 text-primary-ink max-md:h-11" onClick={() => onCompare(ranking)}>
+            {t('monitor:routeBreakdown')}<ArrowUpRight aria-hidden className="size-3.5" />
+          </Button>}
+        </CardContent>
+      </Card>
+      <Card className="col-span-full min-w-0" aria-label={t('monitor:metricsStatusMixTitle')} role="region">
+        <button type="button" aria-expanded={expanded} aria-controls={summaryId} onClick={() => setExpanded(!expanded)}
+          className="flex min-h-12 w-full flex-wrap items-center gap-x-2 gap-y-1 rounded-xl px-3 py-2 text-xs outline-none hover:bg-muted/50 focus-visible:outline-2 focus-visible:outline-ring @min-[49rem]/monitor:hidden">
+          <span className="font-medium">{t('monitor:metricsStatusMixTitle')}</span>
+          <span className={cn('ml-auto text-muted-foreground tabular-nums', authPct != null && authPct < 85 && 'text-warning-ink')}>{t('monitor:cacheValue', { value: authPct == null ? '—' : formatPercent(authPct, locale) })}</span>
+          <ChevronDown aria-hidden className={cn('size-4 text-muted-foreground motion-safe:transition-transform', expanded && 'rotate-180')} />
+        </button>
+        <CardContent id={summaryId} className={cn('grid min-w-0 gap-3 px-3 py-2.5 tabular-nums @min-[49rem]/monitor:grid-cols-[1.5fr_1fr_2fr] @min-[49rem]/monitor:items-start', !expanded && '@max-[49rem]/monitor:hidden')}>
+          <div className="min-w-0 space-y-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="font-medium text-foreground">{t('monitor:allRoles')}</span>
+              <span className="text-muted-foreground">{totals.statusSum ? formatCount(totals.statusSum, locale) : '—'}</span>
             </div>
             <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-muted">
               {totals.statusSum > 0 && (
@@ -234,33 +285,14 @@ export function MetricsOverviewCharts({
                 </>
               )}
             </div>
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-muted-foreground">
-              <span className="inline-flex items-center gap-1.5">
-                <span aria-hidden className="h-2 w-2 rounded-full bg-success" />
-                <span>2xx</span>
-                <strong className="font-medium text-foreground">{formatCount(totals.s2xx, locale)}</strong>
-                {totals.statusSum > 0 && (
-                  <span>({formatPercent((totals.s2xx / totals.statusSum) * 100, locale)})</span>
-                )}
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span aria-hidden className="h-2 w-2 rounded-full bg-warning" />
-                <span>4xx</span>
-                <strong className="font-medium text-foreground">{formatCount(totals.s4xx, locale)}</strong>
-                {totals.statusSum > 0 && (
-                  <span>({formatPercent((totals.s4xx / totals.statusSum) * 100, locale)})</span>
-                )}
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span aria-hidden className="h-2 w-2 rounded-full bg-destructive" />
-                <span>5xx</span>
-                <strong className={totals.s5xx > 0 ? 'font-semibold text-destructive-ink' : 'font-medium text-foreground'}>
-                  {formatCount(totals.s5xx, locale)}
-                </strong>
-                {totals.statusSum > 0 && (
-                  <span>({formatPercent((totals.s5xx / totals.statusSum) * 100, locale, 2)})</span>
-                )}
-              </span>
+            <div className="grid grid-cols-3 gap-1 text-[11px] leading-4 text-muted-foreground">
+              {([
+                ['2xx', totals.s2xx, 'bg-success'], ['4xx', totals.s4xx, 'bg-warning'], ['5xx', totals.s5xx, 'bg-destructive'],
+              ] as const).map(([key, amount, tone]) => <div key={key} className="min-w-0">
+                <div className="flex items-center gap-1"><span aria-hidden className={cn('size-1.5 rounded-full', tone)} />{key}</div>
+                <span className={cn('font-medium text-foreground', key === '5xx' && amount > 0 && 'text-destructive-ink')}>{totals.statusSum ? formatCount(amount, locale) : '—'}</span>
+                {totals.statusSum > 0 && <span className="ml-1 inline-block">{formatPercent(amount / totals.statusSum * 100, locale, key === '5xx' ? 2 : 1)}</span>}
+              </div>)}
             </div>
           </div>
 
@@ -269,7 +301,7 @@ export function MetricsOverviewCharts({
             <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs">
               <span className="font-medium text-foreground">{t('monitor:metricsRoleSplit')}</span>
               <span className="text-muted-foreground">
-                {t('monitor:metricsInFlightSub', { gw: formatCount(totals.gw, locale), console: formatCount(totals.cs, locale) })}
+                {totals.roleSum > 0 ? t('monitor:metricsInFlightSub', { gw: formatCount(totals.gw, locale), console: formatCount(totals.cs, locale) }) : '—'}
               </span>
             </div>
             <div className="flex h-2 w-full overflow-hidden rounded-full bg-muted">
@@ -289,9 +321,9 @@ export function MetricsOverviewCharts({
           </div>
 
           {/* 鉴权缓存与结算微批耗时 */}
-          <div className="grid gap-3 pt-0.5 sm:grid-cols-2">
-            <div className="rounded-lg border border-border/70 bg-muted/25 p-2.5">
-              <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+          <div className="grid min-w-0 grid-cols-2 gap-3 @min-[49rem]/monitor:border-l @min-[49rem]/monitor:border-border @min-[49rem]/monitor:pl-3">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-baseline justify-between gap-x-2 text-xs text-muted-foreground">
                 <span>{t('monitor:metricsAuthCache')}</span>
                 <span className="font-mono font-medium text-foreground">
                   {authPct == null ? '—' : formatPercent(authPct, locale)}
@@ -312,9 +344,9 @@ export function MetricsOverviewCharts({
                 )}
               </div>
             </div>
-            <div className="rounded-lg border border-border/70 bg-muted/25 p-2.5">
-              <div className="text-[11px] text-muted-foreground">{t('monitor:metricsSettleLatency')}</div>
-              <div className="mt-1 font-mono text-xs font-medium text-foreground">
+            <div className="min-w-0 border-l border-border pl-3">
+              <div className="text-xs text-muted-foreground">{t('monitor:metricsSettleLatency')}</div>
+              <div className="mt-1.5 text-xs font-medium text-foreground">
                 {formatMs(summary.settle_batch_duration_ms.p50, locale)} /{' '}
                 {formatMs(summary.settle_batch_duration_ms.p95, locale)} /{' '}
                 {formatMs(summary.settle_batch_duration_ms.p99, locale)}
@@ -550,7 +582,23 @@ export function RoutesVisualSection({
         </div>
       </div>
 
-      {metric === 'latency' && chartData.length > 0 && !chartData.some(r => r.p50 != null || r.p95 != null || r.p99 != null) ? (
+      {metric === 'status' && sortBy === 'errors' && chartData.length > 0 ? (
+        <div data-slot="metrics-routes-status-chart" className="space-y-2 rounded-lg bg-muted/25 p-3 text-xs tabular-nums">
+          <div className="flex flex-wrap justify-between gap-1 font-medium">
+            <span>{t('monitor:routeErrorChart')}</span>
+            <span className="text-muted-foreground">2xx / 4xx / 5xx</span>
+          </div>
+          <ol className="space-y-3">
+            {chartData.map(r => <li key={r.key} className="grid min-w-0 gap-1.5">
+              <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                <span className="min-w-0 font-mono [overflow-wrap:anywhere]">{roleFilter === 'all' && <span className="mr-2 text-muted-foreground">{r.role}</span>}{r.route}</span>
+                <span className="ml-auto text-muted-foreground">{formatCount(r.s2xx, locale)} / {formatCount(r.s4xx, locale)} / <b className={cn('font-semibold', r.s5xx > 0 && 'text-destructive-ink')}>{formatCount(r.s5xx, locale)}</b></span>
+              </div>
+              <div aria-hidden className="h-1.5 overflow-hidden rounded-full bg-muted"><div className="h-full rounded-full bg-destructive/75" style={{ width: `${r.s5xx / Math.max(1, chartData[0].s5xx) * 100}%` }} /></div>
+            </li>)}
+          </ol>
+        </div>
+      ) : metric === 'latency' && chartData.length > 0 && !chartData.some(r => r.p50 != null || r.p95 != null || r.p99 != null) ? (
         <p className="py-4 text-center text-sm text-muted-foreground">{t('monitor:metricsNoLatencySamples')}</p>
       ) : chartData.length > 0 && (
         <div

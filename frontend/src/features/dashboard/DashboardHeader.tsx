@@ -27,11 +27,11 @@ export function DashboardHeader({ title, days, range, calendar, today, refreshin
   onRange: (range: DateRange) => void
 }) {
   const { t } = useTranslation()
-  return <header data-slot="dashboard-header" className="flex flex-wrap items-center gap-x-4 gap-y-2">
-    <h1 className="min-w-[16rem] flex-1 text-xl leading-7 font-semibold tracking-tight text-balance">{title}</h1>
-    {/* 窄屏时工具栏排在副行之后，阅读顺序与原来一致：标题 → 状态 → 操作 */}
-    <div className="order-last flex min-w-0 max-w-full flex-wrap items-center gap-2 max-sm:[&>[data-slot=date-filter-bar]]:contents sm:order-none">
+  return <header data-slot="dashboard-header" className="flex flex-wrap items-center gap-x-4 gap-y-2 max-sm:gap-x-2 max-sm:gap-y-1">
+    <h1 className="flex-1 text-xl leading-7 font-semibold tracking-tight text-balance sm:min-w-[16rem]">{title}</h1>
+    <div className="contents sm:flex sm:min-w-0 sm:max-w-full sm:flex-wrap sm:items-center sm:gap-2">
       <DateFilterBar
+        className="max-sm:order-last max-sm:w-full max-sm:gap-1 max-sm:[&_[role=group]_button]:px-2 max-sm:[&_[aria-haspopup=dialog]]:px-2"
         ariaLabel={t('charts:period')}
         value={range ? 'custom' : String(days)}
         onChange={(value) => onPeriod(Number(value))}
@@ -48,7 +48,7 @@ export function DashboardHeader({ title, days, range, calendar, today, refreshin
       <Button variant="outline" size="icon" loading={refreshing} aria-label={t('common:refresh')} title={t('common:refresh')} onClick={onRefresh} className="size-11 rounded-lg md:size-9">
         {!refreshing && <RefreshCw className="h-[15px] w-[15px]" />}
       </Button>
-      <Link to="/admin/stats" search={dashboardSearch(days, range)} className={buttonVariants({ variant: 'outline', className: 'h-11 gap-1.5 md:h-9' })}>
+      <Link to="/admin/stats" search={dashboardSearch(days, range)} className={buttonVariants({ variant: 'outline', className: 'h-11 gap-1.5 max-sm:px-2 max-sm:text-[13px] md:h-9' })}>
         {t('admin:dashboardAnalyze')}<ArrowUpRight className="h-[13px] w-[13px] text-muted-foreground" />
       </Link>
     </div>

@@ -37,17 +37,17 @@ export function QualityStrip({ label, items, loading }: { label: string; items: 
   return (
     <div className="@container min-w-0"><section aria-label={label} aria-busy={loading} className={STRIP}>
       {items.map((item) => (
-        <div key={item.label} className="flex min-w-0 flex-col gap-0.5 bg-card px-3 py-2.5 @min-[42rem]:px-4">
+        <div key={item.label} className="flex min-w-0 flex-col gap-0.5 bg-card px-3 py-2.5 @min-[42rem]:px-4 @max-[39rem]:flex-row @max-[39rem]:flex-wrap @max-[39rem]:items-baseline @max-[39rem]:content-start @max-[39rem]:justify-between @max-[39rem]:gap-x-1 @max-[39rem]:py-2">
           <span className="text-xs text-muted-foreground">{item.label}</span>
           {loading ? (
             <Skeleton className="h-6 w-20" />
           ) : (
-            <span title={item.value} className={cn('text-lg leading-7 font-semibold break-words tabular-nums', item.tone && VALUE_TONE[item.tone])}>
+            <span title={item.value} className={cn('text-base leading-6 font-semibold break-words tabular-nums sm:text-lg sm:leading-7', item.tone && VALUE_TONE[item.tone])}>
               <MetricValue value={item.value} />
             </span>
           )}
           {!loading && item.sub && (
-            <span title={item.subTitle ?? item.sub} className="line-clamp-2 text-xs text-muted-foreground tabular-nums">
+            <span title={item.subTitle ?? item.sub} className="text-xs text-muted-foreground tabular-nums [overflow-wrap:anywhere] @max-[39rem]:w-full">
               {item.sub}
             </span>
           )}

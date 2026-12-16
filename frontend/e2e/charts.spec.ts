@@ -413,6 +413,10 @@ for (const width of [390, 1280]) {
         await expect(panel).toBeInViewport({ ratio: 0.98 })
       }
     }
+    if (width === 390) {
+      await expect(page.locator('[data-slot="portal-kpi-balance"]')).toBeInViewport({ ratio: 1 })
+      await expect(page.locator('#portal-trend .recharts-surface').first()).toBeInViewport()
+    }
     await page.screenshot({ path: `test-results/portal-overview-${width}.png`, fullPage: true, animations: 'disabled' })
   })
 }
@@ -789,6 +793,22 @@ test('高级比较的模型候选去重、草稿隔离，手机内滚动保留�
   await page.getByRole('button', { name: '应用分析条件' }).click()
   await expect(page).not.toHaveURL(/model=old-model/)
   await expect.poll(() => queries.findLast((q) => q.pathname === '/admin/stats/trend')?.searchParams.get('models')).toBe('["gpt-5","claude-sonnet-4.5"]')
+})
+
+test('手机用量分析：先看六项核心值和趋势，环比明细展开、收起不触发新查询', async ({ page }) => {
+  const queries = await prepare(page)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/admin/stats')
+  const strip = page.locator('[data-slot=analytics-kpi-strip]')
+  await expect(strip.locator('button[aria-pressed=false]')).toHaveCount(5)
+  await expect(strip.getByRole('button', { pressed: true })).toContainText('消费')
+  await expect(page.locator('main .recharts-surface').first()).toBeInViewport()
+  const count = queries.filter(q => q.pathname === '/admin/stats/trend').length
+  await strip.getByRole('button', { name: '环比与明细' }).click()
+  await expect(strip.getByText(/输入 — · 输出 —/)).toBeVisible()
+  await strip.getByRole('button', { name: '收起明细' }).click()
+  await expect(strip.getByText(/输入 — · 输出 —/)).toBeHidden()
+  expect(queries.filter(q => q.pathname === '/admin/stats/trend')).toHaveLength(count)
 })
 
 test('窄屏指标可滚动发现，方向键仅定位，确认后才查询，变宽后收起滚动按钮', async ({ page }) => {

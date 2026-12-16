@@ -1,7 +1,7 @@
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getRouteApi, Link } from '@tanstack/react-router'
 import dayjs from 'dayjs'
-import { ArrowUpRight, RefreshCw } from 'lucide-react'
+import { ArrowUpRight, FileText, RefreshCw } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { DateFilterBar } from '@/components/date-filter-bar'
@@ -232,7 +232,7 @@ export function PortalOverviewPage() {
       <h1 className="sr-only">{t('portal:dashboard')}</h1>
       {/* 新用户优先看到下一步；已完成接入的账户直接展示数据。 */}
       <GettingStartedCard />
-      <section aria-label={t('portal:dashboardFilters')} className="flex min-w-0 flex-wrap items-center gap-2 sm:flex-col sm:items-start md:flex-row md:justify-between md:gap-3">
+      <section aria-label={t('portal:dashboardFilters')} className="flex min-w-0 flex-wrap items-center gap-x-1 gap-y-1.5 sm:flex-col sm:items-start md:flex-row md:justify-between md:gap-3">
         <div className="contents sm:flex sm:min-w-0 sm:max-w-full sm:flex-1 sm:flex-col sm:gap-1.5 md:basis-[30rem]">
           <div className="contents sm:flex sm:min-w-0 sm:flex-wrap sm:items-center sm:gap-x-3 sm:gap-y-1.5">
             <UsageScope {...usageScope} onChange={(value) => {
@@ -240,13 +240,14 @@ export function PortalOverviewPage() {
               void navigate({ search: (prev) => ({ ...prev, scope: value }) })
             }} />
             <DateFilterBar
-              className="max-sm:contents"
+              className={range ? 'max-sm:order-1 max-sm:w-full' : 'max-sm:order-1 max-sm:w-full max-sm:flex-nowrap max-sm:gap-x-1.5 max-sm:[&_[role=group]_button]:px-2.5 max-sm:[&>span]:shrink-0'}
               ariaLabel={t('charts:period')}
               value={range ? 0 : days}
               onChange={(value) => void navigate({ search: (prev) => ({ ...prev, days: value, start_date: undefined, end_date: undefined }) })}
               options={[1, 7, 30, 90].map((d) => ({ value: d, label: d === 1 ? t('charts:today') : t(`common:days_${d}`) }))}
               custom={
                 <DateRangePicker
+                  className={!range ? 'max-sm:size-11 max-sm:justify-center max-sm:p-0 max-sm:[&>span]:sr-only max-sm:[&>svg:last-child]:hidden' : undefined}
                   today={q.data?.window?.today ?? new Date().toISOString().slice(0, 10)}
                   value={range}
                   onApply={(value) => void navigate({ search: (prev) => ({ ...prev, start_date: value.start, end_date: value.end }) })}
@@ -261,15 +262,15 @@ export function PortalOverviewPage() {
             <LiveBadge live={current?.live ?? null} scope={scope} />
           </div>
         </div>
-        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
+        <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center gap-2 sm:ml-0">
           <CheckinBanner quiet={onboarding} />
           <div className="flex max-w-full flex-wrap items-center gap-2">
             <Button variant="outline" loading={refreshing} onClick={() => void refresh()} className="size-11 rounded-lg px-3 text-sm sm:w-auto md:h-9">
               {!refreshing && <RefreshCw aria-hidden className="h-[15px] w-[15px]" />}
               <span className="max-sm:sr-only">{t('common:refresh')}</span>
             </Button>
-            <Link to="/portal/logs" search={logSearch} disabled={!logSearch} className={buttonVariants({ variant: 'outline', className: 'h-11 gap-1.5 px-3 md:h-9 aria-disabled:pointer-events-none aria-disabled:opacity-50' })}>
-              {t('portal:usageDetails')}<ArrowUpRight aria-hidden className="h-[13px] w-[13px] text-muted-foreground" />
+            <Link to="/portal/logs" search={logSearch} disabled={!logSearch} title={t('portal:usageDetails')} className={buttonVariants({ variant: 'outline', className: 'h-11 gap-1.5 max-sm:px-2 sm:px-3 md:h-9 aria-disabled:pointer-events-none aria-disabled:opacity-50' })}>
+              <FileText aria-hidden className="mx-1 size-4 min-[380px]:hidden" /><span className="max-[380px]:sr-only max-sm:text-xs">{t('portal:usageDetails')}</span><ArrowUpRight aria-hidden className="size-4 max-[380px]:hidden sm:size-[13px]" />
             </Link>
           </div>
         </div>

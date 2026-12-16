@@ -11,7 +11,7 @@ import { Stat } from '@/components/ui/stat'
 import { Segmented } from '@/components/ui/segmented'
 import { Drawer } from '@/components/ui/drawer'
 import { OptionalSection } from '@/components/ui/optional-section'
-import type { MetricView } from '@/routes/admin.monitor'
+import type { MetricView, MonitorSearch } from '@/routes/admin.monitor'
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/state'
 import { TBody, THead, Table, Td, Th, Tr } from '@/components/ui/table'
 import { apiFetch, getKey } from '@/lib/api'
@@ -24,8 +24,6 @@ import {
   NodesLoadChart,
   ProvidersTtftChart,
   RoutesVisualSection,
-  type RouteChartMetric,
-  type RouteRoleFilter,
   type RouteSortKey,
 } from './MetricsCharts'
 import type { MetricsResp } from './types'
@@ -44,18 +42,20 @@ async function fetchRawPrometheus(): Promise<string> {
 
 interface MetricsTabProps {
   interval: number | false
-  view: MetricView
-  onView: (view: MetricView) => void
+  search: MonitorSearch
+  go: (next: MonitorSearch, action?: 'replace' | 'inspect') => void
 }
 
-export function MetricsTab({ interval, view, onView }: MetricsTabProps) {
+export function MetricsTab({ interval, search, go }: MetricsTabProps) {
   const { t, i18n } = useTranslation()
   const locale = i18n.language
   const [showRaw, setShowRaw] = useState(false)
   const [expanded, setExpanded] = useState({ routes: false, upstream: false })
-  const [routeMetric, setRouteMetric] = useState<RouteChartMetric>('latency')
-  const [routeRole, setRouteRole] = useState<RouteRoleFilter>('all')
-  const [routeSort, setRouteSort] = useState<RouteSortKey>('total')
+  const { view = 'pulse', mode: routeMetric = 'latency', role: routeRole = 'all', sort: routeSort = 'total' } = search
+  const onView = (next: MetricView) => go({ ...search, view: next === 'pulse' ? undefined : next })
+  const inspect = (next: MonitorSearch) => go(next, 'inspect')
+  const compare = (sort: RouteSortKey) => inspect({ tab: 'metrics', view: 'routes', role: 'gateway',
+    mode: sort === 'errors' || sort === 'total' ? 'status' : undefined, sort: sort === 'total' ? undefined : sort })
   const { copied, copy } = useCopy()
 
   const q = useQuery({
@@ -75,9 +75,8 @@ export function MetricsTab({ interval, view, onView }: MetricsTabProps) {
     const byRole = routeRole === 'all' ? rawRoutes : rawRoutes.filter((r) => r.role === routeRole)
     if (routeSort === 'total') return byRole
     return [...byRole].sort((a, b) => {
-      if (routeSort === 'p95') return (b.latency_ms.p95 ?? 0) - (a.latency_ms.p95 ?? 0)
-      if (routeSort === 'p99') return (b.latency_ms.p99 ?? 0) - (a.latency_ms.p99 ?? 0)
-      return b.s5xx - a.s5xx || b.s4xx - a.s4xx
+      if (routeSort === 'errors') return b.s5xx - a.s5xx || b.s4xx - a.s4xx || b.total - a.total
+      return (b.latency_ms[routeSort] ?? -1) - (a.latency_ms[routeSort] ?? -1) || b.total - a.total
     })
   }, [q.data?.routes, routeRole, routeSort])
 
@@ -106,10 +105,10 @@ export function MetricsTab({ interval, view, onView }: MetricsTabProps) {
   const busy = settleTone !== 'default'
   const errorHigh = errorTone === 'bad' || errorTone === 'warn'
   const failoverSummary = t('monitor:metricsFailoverSub', {
-    failovers: formatCount(s.upstream_failovers, locale), rate: formatCount(s.failovers_per_min, locale), quality: formatCount(s.pool_quality_events_total, locale),
+    failovers: formatCount(s.upstream_failovers, locale), rate: d.source === 'local' ? '—' : formatCount(s.failovers_per_min, locale), quality: formatCount(s.pool_quality_events_total, locale),
   })
   return (
-    <div className="flex min-w-0 flex-col gap-3" data-slot="runtime-metrics">
+    <div className="flex min-w-0 flex-col gap-2.5" data-slot="runtime-metrics">
       <div className="flex min-w-0 items-center justify-between gap-1.5">
         <p className={cn('flex min-w-0 items-center gap-1.5 text-xs tabular-nums', d.source === 'local' ? 'text-warning-ink' : 'text-muted-foreground')}>
           {d.source === 'shared' ? t('monitor:metricsSourceShared', { count: d.node_count, time }) : t('monitor:metricsSourceLocal', { time })}
@@ -133,35 +132,39 @@ export function MetricsTab({ interval, view, onView }: MetricsTabProps) {
         )}
       </Drawer>
       <section data-slot="metrics-core" aria-label={t('monitor:pulse')}
-        className="grid min-w-0 grid-cols-2 gap-2 @min-[49rem]/monitor:grid-cols-4 @min-[49rem]/monitor:gap-3 [&>div]:min-w-0 [&>div]:[overflow-wrap:anywhere]">
-        <Stat compact icon={Activity} layout="stacked" label={t('monitor:metricsGatewayRps')}
-          value={`${formatCount(s.gateway_rps, locale)} req/s`}
-          sub={t('monitor:metricsConsoleRps', { rps: formatCount(s.console_rps, locale) })} />
-        <Stat compact icon={s.gateway_5xx_rate == null ? Activity : errorHigh ? AlertTriangle : ShieldCheck} layout="stacked" label={t('monitor:metricsError5xx')}
-          tone={errorTone} value={formatPercent(s.gateway_5xx_rate, locale, 2)}
+        className="grid min-w-0 grid-cols-2 gap-2 @min-[49rem]/monitor:grid-cols-4 @min-[49rem]/monitor:gap-3 [&>button]:min-w-0 [&>button]:[overflow-wrap:anywhere] [&>button]:max-sm:p-2.5">
+        <Stat compact icon={Activity} layout="stacked" label={<>{t('monitor:metricsGatewayRps')}<span className="sr-only"> · {t('monitor:viewTraffic')}</span></>}
+          onClick={() => inspect({ tab: 'trends', group: 'traffic' })}
+          value={d.source === 'local' ? '—' : `${formatCount(s.gateway_rps, locale)} req/s`}
+          sub={d.source === 'local' ? t('monitor:recentRatesMissing') : t('monitor:metricsConsoleRps', { rps: formatCount(s.console_rps, locale) })} />
+        <Stat compact icon={s.gateway_5xx_rate == null ? Activity : errorHigh ? AlertTriangle : ShieldCheck} layout="stacked"
+          label={<>{t('monitor:metricsError5xx')}<span className={errorHigh ? 'ml-2 font-medium text-primary-ink max-lg:sr-only' : 'sr-only'}>{t(errorHigh ? 'monitor:inspectErrors' : 'monitor:routeBreakdown')}</span></>}
+          className={cn(errorTone === 'bad' && 'border-destructive-soft-border bg-destructive-soft/50', errorTone === 'warn' && 'border-warning-soft-border bg-warning-soft/50')}
+          onClick={() => compare('errors')} tone={errorTone} value={formatPercent(s.gateway_5xx_rate, locale, 2)}
           sub={t('monitor:metricsError5xxSub', { errors: formatCount(s.gateway_5xx_total, locale), total: formatCount(s.gateway_requests_total, locale) })} />
-        <Stat compact icon={Timer} layout="stacked" label={t('monitor:gatewayP95')}
-          value={formatMs(s.recent_gw_p95_ms, locale)} sub={t('monitor:recentTtft', { ttft: formatMs(s.recent_ttft_p95_ms, locale) })} />
-        <Stat compact icon={DatabaseZap} layout="stacked" label={t('monitor:metricsSettlement')} tone={settleTone}
+        <Stat compact icon={Timer} layout="stacked" label={<>{t('monitor:gatewayP95')}<span className="sr-only"> · {t('monitor:viewSlow')}</span></>}
+          onClick={() => compare('p95')} value={formatMs(s.recent_gw_p95_ms, locale)} sub={t('monitor:recentTtft', { ttft: formatMs(s.recent_ttft_p95_ms, locale) })} />
+        <Stat compact icon={DatabaseZap} layout="stacked" label={<>{t('monitor:metricsSettlement')}<span className="sr-only"> · {t('monitor:viewNodes')}</span></>}
+          className={cn(busy && (s.settle_shedding ? 'border-destructive-soft-border bg-destructive-soft/50' : 'border-warning-soft-border bg-warning-soft/50'))}
+          onClick={() => inspect({ ...search, view: 'nodes' })} tone={settleTone}
           value={<span className="inline-flex flex-wrap items-center gap-1.5">{formatCount(s.settle_backlog, locale)}
             {busy && <Badge variant={s.settle_shedding ? 'destructive' : 'warning'}>{t(s.settle_shedding ? 'monitor:metricsShedding' : 'monitor:tone_warn')}</Badge>}
           </span>} sub={t('monitor:metricsSettleSub', { inFlight: formatCount(s.settle_in_flight, locale), p95: formatMs(s.settle_batch_duration_ms.p95, locale) })} />
       </section>
       <div data-slot="metric-navigation" className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-        <Segmented size="sm" dataSlot="metric-views" ariaLabel={t('monitor:diagnosis')} options={subviews} value={view} onChange={onView} />
+        <Segmented size="sm" dataSlot="metric-views" className="[&_button]:scroll-mt-20" ariaLabel={t('monitor:diagnosis')} options={subviews} value={view} onChange={onView} />
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground tabular-nums">
-          {errorHigh && view !== 'routes' && <Button size="sm" variant="outline" className="text-warning-ink" onClick={() => {
-            setRouteMetric('status'); setRouteSort('errors'); setRouteRole('gateway'); onView('routes')
-          }}>{t('monitor:inspectErrors')}</Button>}
-          {busy && view !== 'jobs' && <Button size="sm" variant="outline" className="text-warning-ink" onClick={() => onView('jobs')}>{t('monitor:inspectJobs')}</Button>}
-          {!busy && !errorHigh && view === 'pulse' && <span>{t('monitor:metricsInFlight')} <b className="text-foreground">{formatCount(s.gateway_in_flight + s.console_in_flight, locale)}</b> · {t('monitor:metricsInFlightSub', { gw: formatCount(s.gateway_in_flight, locale), console: formatCount(s.console_in_flight, locale) })}</span>}
+          {busy && view !== 'jobs' && <Button size="sm" variant="outline" className="text-warning-ink max-md:h-11" onClick={() => inspect({ ...search, view: 'jobs' })}>{t('monitor:inspectJobs')}</Button>}
+          {view === 'pulse' && <span>{t('monitor:metricsInFlight')} <b className="text-foreground">{formatCount(s.gateway_in_flight + s.console_in_flight, locale)}</b> · {t('monitor:metricsInFlightSub', { gw: formatCount(s.gateway_in_flight, locale), console: formatCount(s.console_in_flight, locale) })}</span>}
         </div>
       </div>
       {view === 'pulse' && <>
-        <MetricsOverviewCharts summary={s} routes={d.routes} locale={locale} />
+        <MetricsOverviewCharts summary={s} routes={d.routes} locale={locale}
+          ranking={search.rank ?? (errorHigh ? 'errors' : 'total')} onRank={rank => go({ ...search, rank }, 'replace')}
+          onCompare={compare} onTrends={() => inspect({ tab: 'trends', group: 'traffic' })} />
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs text-muted-foreground tabular-nums">
           <span>{failoverSummary}</span>
-          {!busy && <Button variant="ghost" size="sm" className="text-primary-ink max-md:h-11" onClick={() => onView('jobs')}>{t('monitor:inspectJobs')}</Button>}
+          {!busy && <Button variant="ghost" size="sm" className="text-primary-ink max-md:h-11" onClick={() => inspect({ ...search, view: 'jobs' })}>{t('monitor:inspectJobs')}</Button>}
         </div>
       </>}
       {view === 'upstream' && <Card className="min-w-0 motion-safe:animate-panel-enter">
@@ -235,11 +238,11 @@ export function MetricsTab({ interval, view, onView }: MetricsTabProps) {
         </CardContent>
       </Card>}
 
-      {view === 'routes' && <Card className="min-w-0 motion-safe:animate-panel-enter">
-        <CardHeader>
-          <CardTitle className="text-base">{t('monitor:metricsRoutesTitle')}</CardTitle>
+      {view === 'routes' && <Card className="min-w-0 scroll-mt-16 motion-safe:animate-panel-enter">
+        <CardHeader className="px-3 pt-3 pb-1 sm:px-4">
+          <CardTitle className="text-[15px]">{t('monitor:metricsRoutesTitle')}</CardTitle>
         </CardHeader>
-        <CardContent>
+        <CardContent className="p-3 sm:px-4">
           {d.routes.length === 0 ? (
             <EmptyState title={t('monitor:metricsNoRoutes')} />
           ) : (
@@ -247,11 +250,11 @@ export function MetricsTab({ interval, view, onView }: MetricsTabProps) {
               <RoutesVisualSection
                 routes={filteredRoutes}
                 metric={routeMetric}
-                onMetricChange={setRouteMetric}
+                onMetricChange={mode => go({ ...search, mode: mode === 'latency' ? undefined : mode }, 'replace')}
                 roleFilter={routeRole}
-                onRoleFilterChange={setRouteRole}
+                onRoleFilterChange={role => go({ ...search, role: role === 'all' ? undefined : role }, 'replace')}
                 sortBy={routeSort}
-                onSortByChange={setRouteSort}
+                onSortByChange={sort => go({ ...search, sort: sort === 'total' ? undefined : sort }, 'replace')}
                 locale={locale}
               />
               {filteredRoutes.length === 0 ? (
@@ -334,8 +337,9 @@ export function MetricsTab({ interval, view, onView }: MetricsTabProps) {
       </Card>}
 
       {view === 'jobs' && <div className="grid min-w-0 gap-3 motion-safe:animate-panel-enter @min-[52rem]/monitor:grid-cols-2">
-        <div className="col-span-full flex flex-wrap gap-x-6 gap-y-2 rounded-xl border border-border bg-card px-4 py-3 text-xs text-muted-foreground tabular-nums">
+        <div className="col-span-full flex flex-wrap items-center gap-x-6 gap-y-2 rounded-xl border border-border bg-card px-4 py-2 text-xs text-muted-foreground tabular-nums">
           <span>{failoverSummary}</span>
+          <Button size="sm" variant="ghost" className="text-primary-ink max-md:h-11" onClick={() => inspect({ tab: 'trends', group: 'delivery' })}>{t('monitor:viewDelivery')}</Button>
           <span>{t('monitor:metricsRoutingInv', { local: formatCount(s.routing_invalidations_local, locale), broadcast: formatCount(s.routing_invalidations_broadcast, locale) })}</span>
           <span>{t('monitor:metricsSettleBatches', { ok: formatCount(s.settle_batches_ok, locale), fallback: formatCount(s.settle_batches_fallback, locale), size: formatCount(s.settle_batch_size.avg, locale) })}</span>
         </div>
@@ -435,6 +439,7 @@ export function MetricsTab({ interval, view, onView }: MetricsTabProps) {
           <p className="text-xs text-muted-foreground">{t('monitor:metricsInFlight')} {formatCount(s.gateway_in_flight + s.console_in_flight, locale)} · {t('monitor:metricsInFlightSub', { gw: formatCount(s.gateway_in_flight, locale), console: formatCount(s.console_in_flight, locale) })}</p>
         </CardHeader>
         <CardContent>
+          {d.nodes.length === 0 ? <EmptyState title={t('monitor:noNodes')} /> : <>
           <NodesLoadChart nodes={d.nodes} locale={locale} />
           <Table dense className="tabular-nums" aria-label={t('monitor:metricsNodesTitle')}>
             <THead>
@@ -461,7 +466,7 @@ export function MetricsTab({ interval, view, onView }: MetricsTabProps) {
                     <Td>
                       <Badge variant="muted">{n.role}</Badge>
                     </Td>
-                    <Td numeric>{formatCount(n.gateway_rps + n.console_rps, locale)}</Td>
+                    <Td numeric>{d.source === 'local' ? '—' : formatCount(n.gateway_rps + n.console_rps, locale)}</Td>
                     <Td numeric>{formatCount(n.in_flight, locale)}</Td>
                     <Td numeric className="text-xs">
                       <div className="flex flex-col items-end gap-1">
@@ -498,6 +503,7 @@ export function MetricsTab({ interval, view, onView }: MetricsTabProps) {
               })}
             </TBody>
           </Table>
+          </>}
         </CardContent>
       </Card>}
     </div>

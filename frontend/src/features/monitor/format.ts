@@ -16,12 +16,12 @@ export function formatBytes(n: number | null | undefined, locale: string): strin
 }
 
 /// 一组字节数共用的显示单位：按最大值挑，整组除以同一个基数（图表纵轴用）。
-export function byteScale(values: (number | null | undefined)[]): { unit: string; scale: (n: number | null | undefined) => number | null } {
+export function byteScale(values: (number | null | undefined)[]) {
   const max = Math.max(0, ...values.filter((v): v is number => v != null && Number.isFinite(v)))
   let unit = 0
   while (max / 1024 ** (unit + 1) >= 1 && unit < UNITS.length - 1) unit += 1
   const base = 1024 ** unit
-  return { unit: UNITS[unit], scale: (n) => (n == null ? null : Math.round((n / base) * 100) / 100) }
+  return { unit: UNITS[unit], base, scale: (n: number | null | undefined) => n == null ? null : n / base }
 }
 
 export function formatRate(bps: number | null | undefined, locale: string): string {

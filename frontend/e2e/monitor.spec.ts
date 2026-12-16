@@ -228,7 +228,7 @@ test('运维监控：运行时指标展示集群 Prometheus 汇总、图形化�
   const main = page.locator('#main-content')
   await page.getByRole('tab', { name: '运行时指标' }).click()
   await expect(main.getByText('18.4 req/s')).toBeVisible()
-  await expect(main.getByText('93.7%').first()).toBeVisible()
+  await expect(main.getByText('93.7%', { exact: true })).toBeVisible()
   await expect(main.locator('[data-slot="metrics-latency-chart"]')).toBeInViewport()
   await expect(main.locator('[data-slot="metrics-core"]')).toContainText('210.5 ms')
   const views = main.locator('[data-slot="metric-views"]')
@@ -303,7 +303,7 @@ test('运维监控：首屏不随路由数量变长，错误优先归因，明�
   } }))
   await page.getByRole('tab', { name: '运行时指标' }).click()
   const main = page.locator('[data-slot=runtime-metrics]')
-  await expect(main.locator('[data-slot=metrics-core] > div')).toHaveCount(4)
+  await expect(main.locator('[data-slot=metrics-core] > button')).toHaveCount(4)
   await expect(main.getByText('过载保护中')).toBeVisible()
   await expect(main.getByText('5.12%')).toBeVisible()
   await expect(main.locator('[data-slot=metrics-latency-chart]')).toBeInViewport({ ratio: 1 })
@@ -328,7 +328,10 @@ test('运维监控：首屏不随路由数量变长，错误优先归因，明�
   await expect(rows.first()).toBeVisible()
   await expect(page).toHaveURL(/view=routes/)
   await page.reload()
-  await expect(main.locator('[data-slot=metric-views]').getByRole('button', { name: '路由', exact: true })).toHaveAttribute('aria-pressed','true')
+  await expect(main.locator('[data-slot=metric-views]').getByRole('button', { name: '路由', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await expect(main.getByLabel('排序方式')).toHaveValue('errors')
+  await expect(main.getByRole('button', { name: 'gateway', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await expect(main.locator('[data-slot=metrics-routes-status-chart] li').first()).toContainText('/v1/service/22')
   expect(seen.some(url => url.includes('/metrics/raw'))).toBe(false)
 })
 
@@ -345,13 +348,107 @@ test('运维监控：局部采样无延迟或错误数据不显示成健康或�
   const main = page.locator('[data-slot=runtime-metrics]')
   await expect(main).toContainText('仅显示本控制台进程指标')
   await expect(main).toContainText('暂无延迟采样数据')
-  await expect(main.locator('[data-slot=metrics-core] > div').nth(1)).toContainText('—')
-  await expect(main.locator('[data-slot=metrics-core] > div').nth(2)).not.toContainText('0 ms')
-  await expect(main.getByRole('button', { name: '排查 5xx 路由' })).toHaveCount(0)
+  await expect(main.locator('[data-slot=metrics-core] > button').nth(1)).toContainText('—')
+  await expect(main.locator('[data-slot=metrics-core] > button').nth(2)).not.toContainText('0 ms')
+  await expect(main.getByRole('button', { name: /排查 5xx 路由/ })).toHaveCount(0)
+  await expect(main.locator('[data-slot=metrics-core] > button').first()).toContainText('本机未采集速率')
+  await expect(main.locator('[data-slot=gateway-rank]')).toContainText('热门路由中没有网关样本')
+  await main.getByRole('button', { name: '节点', exact: true }).click()
+  await expect(main).toContainText('暂无节点数据')
   await main.getByRole('button', { name: '上游', exact: true }).click()
   await expect(main).toContainText('暂无上游请求记录')
   await main.getByRole('button', { name: '路由', exact: true }).click()
   await expect(main).toContainText('暂无 HTTP 路由指标')
+})
+
+test('运维监控：从关键读数定位网关累计样本，排序与筛选在后退、刷新后仍对应当前视图', async ({ page }) => {
+  const seen: string[] = []
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await prepare(page, seen)
+  const route = metricsResp.routes[0]
+  await page.route('**/admin/monitor/metrics', r => r.fulfill({ json: {
+    ...metricsResp, summary: { ...metricsResp.summary, gateway_5xx_rate: 2.4 },
+    routes: [
+      { ...route, role: 'console', route: '/admin/other', s5xx: 900 },
+      { ...route, route: '/missing', s5xx: 1, latency_ms: { count: 0, p95: null } },
+      { ...route, route: '/fast', s4xx: 1, s5xx: 3, latency_ms: { count: 1, p95: 0 } },
+      { ...route, route: '/slow', s5xx: 0, latency_ms: { ...route.latency_ms, p95: 987 } },
+    ],
+  } }))
+  await page.getByRole('tab', { name: '运行时指标' }).click()
+  const rank = page.locator('[data-slot=gateway-rank]')
+  await expect(rank.locator('li')).toHaveCount(2)
+  await expect(rank.locator('li').first()).toContainText('/fast')
+  await expect(rank).not.toContainText('/admin/other')
+  await expect(rank.locator('li').first()).toBeInViewport()
+  const rankTop = (await rank.boundingBox())!.y
+  await rank.getByRole('button', { name: 'P95', exact: true }).click()
+  await expect(rank.locator('li').first()).toContainText('/slow')
+  expect(Math.abs((await rank.boundingBox())!.y - rankTop)).toBeLessThanOrEqual(1)
+  await expect(rank.locator('li').last()).toContainText('0 ms')
+  await expect(rank).not.toContainText('/missing')
+  await rank.getByRole('button', { name: '查看路由对比' }).press('Enter')
+  const routeView = page.locator('[data-slot=metric-views]').getByRole('button', { name: '路由', exact: true })
+  await expect(routeView).toBeFocused()
+  await expect(page.getByLabel('排序方式')).toHaveValue('p95')
+  await page.locator('#route-metrics summary').click()
+  await expect(page.locator('#route-metrics tbody tr').last()).toContainText('/missing')
+  await page.goBack()
+  await expect(rank).toBeVisible()
+  await expect(rank.getByRole('button', { name: 'P95', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await expect(rank.locator('li').first()).toContainText('/slow')
+  await page.getByRole('button', { name: /排查 5xx 路由/ }).click()
+  await expect(page.locator('[data-slot=metrics-routes-status-chart] li').first()).toContainText('/fast')
+  expect(seen.filter(url => url.includes('/history'))).toEqual([])
+  await page.getByRole('button', { name: /网关吞吐/ }).press('Enter')
+  await expect(page.getByRole('tab', { name: '趋势', exact: true })).toBeFocused()
+  await page.getByRole('button', { name: '24 小时' }).click()
+  await page.getByRole('button', { name: '主机资源', exact: true }).click()
+  await page.reload()
+  await expect(page.getByRole('button', { name: '24 小时' })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('button', { name: '主机资源', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('group', { name: '资源占用率' })).toBeVisible()
+})
+
+test('运维监控：不同量级的网络与内存用未舍入的采样选峰值，时间和单位同步', async ({ page }) => {
+  await prepare(page, [])
+  const points = [1, 4, 2].map((mb, i) => ({ ...samples[i], net_rx: 2 * GB, net_tx: mb * 1024 ** 2,
+    ch_mem: 2 * GB, redis_mem: mb * 1024 ** 2 }))
+  await page.route('**/admin/monitor/history?*', r => r.fulfill({ json: { data: points } }))
+  await page.goto('/admin/monitor?tab=trends&group=resource')
+  for (const [group, label, value] of [['主机资源', '出站', '4 MB/s'], ['中间件', 'Redis', '4 MB']] as const) {
+    await page.locator('[data-slot=trend-subjects]').getByRole('button', { name: group }).click()
+    const peak = page.locator('[data-slot=trend-peaks] > div').filter({ has: page.getByText(`${label} · 采样峰值`, { exact: true }) })
+    await expect(peak.locator('b')).toHaveText(value)
+    const when = await peak.locator('time').getAttribute('title')
+    const expected = await page.evaluate(t => {
+      const dt = new Date(t * 1000)
+      return [dt.getHours(), dt.getMinutes()].map(v => String(v).padStart(2, '0')).join(':')
+    }, points[1].t)
+    expect(when?.slice(-5)).toBe(expected)
+  }
+})
+
+test('运维监控：趋势按同一采样时刻联动，缺失值不参与峰值，实报零保留', async ({ page }) => {
+  await prepare(page, [])
+  await page.route('**/admin/monitor/history?*', r => r.fulfill({ json: { data: samples.map((s, i) => ({
+    ...s, gw_rps: 0, gw_5xx_rate: i === 7 ? 3.25 : null, ttft_p95_ms: null,
+  })) } }))
+  await page.goto('/admin/monitor?tab=trends&group=traffic')
+  const charts = page.locator('[data-slot=monitor-trends]')
+  const peaks = charts.locator('[data-slot=trend-peaks]')
+  await expect(peaks.first()).toContainText('3.25%')
+  await expect(peaks.first()).toContainText('0 req/s')
+  await expect(peaks.last()).not.toContainText('TTFT')
+  const plots = charts.locator('.recharts-surface')
+  await expect(plots).toHaveCount(2)
+  await plots.first().hover({ position: { x: 180, y: 100 } })
+  const tips = charts.locator('.recharts-tooltip-wrapper:visible p')
+  await expect(tips).toHaveCount(2)
+  const time = await tips.first().innerText()
+  expect(time).toMatch(/\d{2}:\d{2}/)
+  await expect(tips.last()).toHaveText(time)
 })
 
 test('运维监控：窄屏不出横向滚动', async ({ page }) => {
@@ -370,6 +467,16 @@ test('运维监控：窄屏不出横向滚动', async ({ page }) => {
     await expect(views).toBeInViewport()
     await expect(page.locator('[data-slot=metrics-latency-chart]')).toBeInViewport()
     expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBeLessThan(1600)
+    if (width === 390) {
+      const disclosure = page.getByRole('button', { name: /请求分布与缓存/ })
+      await expect(disclosure).toContainText('93.7%')
+      await expect(disclosure).toHaveAttribute('aria-expanded', 'false')
+      await disclosure.click()
+      await expect(page.getByText('鉴权缓存命中率', { exact: true })).toBeVisible()
+      await disclosure.click()
+      await expect(page.getByText('鉴权缓存命中率', { exact: true })).toBeHidden()
+      await page.evaluate(() => window.scrollTo(0, 0))
+    }
     for (const view of ['上游', '路由', '调度与结算', '节点', '核心指标']) {
       const entry = views.getByRole('button', { name: view, exact: true })
       await entry.click()

@@ -80,6 +80,21 @@ for (const width of [1024, 1366, 1920]) {
   })
 }
 
+test('运营概览手机首屏对齐经营、质量与趋势，图表控件和待办仍可用', async ({ page }) => {
+  await prepare(page)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/admin')
+  const trend = page.locator('[data-slot=dashboard-trend]')
+  await expect(page.getByRole('region', { name: '经营概览' })).toBeInViewport({ ratio: 1 })
+  await expect(page.getByRole('region', { name: '费用与调用质量' }).getByRole('link', { name: /成功率/ })).toBeInViewport()
+  await expect(trend.getByRole('heading')).toBeInViewport()
+  await trend.getByRole('button', { name: '数据表' }).click()
+  await expect(trend.getByRole('table')).toBeVisible()
+  await trend.getByRole('button', { name: '数据表' }).click()
+  await expect(trend.getByLabel('趋势绘图区')).toBeVisible()
+  await expect(page.locator('[data-slot=dashboard-header]').getByRole('link', { name: '详细分析' })).toHaveAttribute('href', /^\/admin\/stats/)
+})
+
 for (const viewport of [{ width: 1024, height: 768 }, { width: 1366, height: 768 }, { width: 1920, height: 1080 }]) {
   test(`首页 ${viewport.width}×${viewport.height}：趋势与分布同顶同底，切换视图、展开费用明细与数据表不撑出横向滚动`, async ({ page }) => {
     await prepare(page)

@@ -98,7 +98,7 @@ export function TrendView({
 
   return (
     <WorkspaceContent summary={summary}>
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/55 px-4 py-2.5 sm:px-5">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/55 px-2.5 py-2 sm:gap-3 sm:px-5 sm:py-2.5">
         <Segmented ariaLabel={t('charts:metric')} options={TREND_METRICS.map((value) => ({ value, label: t(`charts:metric_${value}`) }))} value={metric} onChange={pickMetric} size="sm" />
         <label className="inline-flex min-h-8 items-center gap-2 text-xs text-muted-foreground">
           <span className="whitespace-nowrap">{t(STACKABLE.includes(metric) ? 'analytics:stackBy' : 'analysis:compare')}</span>
@@ -114,7 +114,7 @@ export function TrendView({
           />
         </label>
       </div>
-      <div className="px-4 py-4 sm:px-5">
+      <div className="p-2.5 sm:px-5 sm:py-4">
         {error != null ? (
           <ErrorState message={describeError(error)} onRetry={onRetry} />
         ) : isLoading || !resp ? (
@@ -150,8 +150,11 @@ export function TrendPlot({
   const showWindow = !hideWindowFooter && Boolean(resp.window)
   const hasFooter = Boolean(showWindow || ratio || metric === 'throughput')
   return (
-    <div className="space-y-3">
-      <TimeChart compact={compact} paginateTable={paginateTable} {...chart} percent={ratio} format={format} unit={unit} label={t('charts:usageTrend')} />
+    <div className={hideWindowFooter ? 'space-y-3 max-sm:[&>[role=group]]:flex max-sm:[&>[role=group]]:flex-col' : 'space-y-3'}>
+      <TimeChart compact={compact} paginateTable={paginateTable} {...chart} percent={ratio} format={format} unit={unit} label={t('charts:usageTrend')}
+        header={hideWindowFooter ? controls => <div data-slot="trend-tools" className="flex flex-wrap items-center justify-between gap-1 max-sm:order-last max-sm:[&_button]:px-2">
+          <span className="text-xs text-muted-foreground">{t('charts:unit', { unit })}</span>{controls}
+        </div> : undefined} />
       {hasFooter && (
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t border-border/50 pt-2.5 text-xs text-muted-foreground tabular-nums">
           {showWindow && resp.window && <p>{resp.window.start_date ?? resp.window.start_at} — {resp.window.end_date ?? resp.window.end_at} · {resp.window.timezone}</p>}

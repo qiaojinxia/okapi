@@ -16,7 +16,8 @@ export interface ChartPoint { bucket: string; [key: string]: string | number | n
 // 绘图区外框高度固定，块到之前留白，不会撑动布局；页面其余部分（KPI、表格）不再等它。
 const TimeChartPlot = lazy(() => import('./time-chart-plot').then((mod) => ({ default: mod.TimeChartPlot })))
 
-export function TimeChart({ data, series, format, unit, label, stacked = false, line = false, percent = false, percentAxis = 'auto', defaultType = 'bar', compact = false, fill = false, minPlotHeight = 144, controls = true, paginateTable = false, secondaryAxis, partialBucket, legendDetail, legendExtra, header, resetKey }: {
+export function TimeChart({ data, series, format, unit, label, syncId, stacked = false, line = false, percent = false, percentAxis = 'auto', defaultType = 'bar', compact = false, fill = false, minPlotHeight = 144, controls = true, paginateTable = false, secondaryAxis, partialBucket, legendDetail, legendExtra, header, resetKey }: {
+  syncId?: string
   data: ChartPoint[]
   series: ChartSeries[]
   format: (value: number) => string
@@ -97,7 +98,7 @@ export function TimeChart({ data, series, format, unit, label, stacked = false, 
     <div className={cn('min-w-0', compact ? 'space-y-2' : 'space-y-4', fill && 'flex flex-col lg:min-h-0 lg:flex-1')} role="group" aria-label={label}>
       {header?.(toolbar)}
       {/* 自带卡片头时单位由卡片自己交代，不再单占一行 */}
-      {(legendOnTop || !header) && <div className="flex flex-wrap items-center justify-between gap-3">
+      {(legendOnTop || !header) && <div data-slot="chart-reading" className="flex flex-wrap items-center justify-between gap-3">
         {legendOnTop ? <>{secondaryAxis && <span className="sr-only">{t('charts:dualAxis', { left: unit, right: secondaryAxis.unit })}</span>}{legend}</> : <span className="text-xs text-muted-foreground">{t('charts:unit', { unit })}</span>}
         {!header && toolbar}
       </div>}
@@ -112,7 +113,7 @@ export function TimeChart({ data, series, format, unit, label, stacked = false, 
       ) : (
         <div ref={plot} className={cn('min-w-0', fill ? 'h-44 lg:relative lg:h-auto lg:flex-1' : compact ? 'h-44 lg:h-[clamp(8rem,calc(100dvh-40rem),14rem)]' : 'h-72 sm:h-80')} style={fill ? { minHeight: minPlotHeight } : undefined} aria-label={t('charts:plot')}>
           <Suspense fallback={null}>
-            <TimeChartPlot id={id} data={data} series={series} visible={visible} type={type} line={line} stacked={stacked} percent={percent} percentAxis={percentAxis} unit={unit} format={format} secondaryAxis={secondaryAxis} partialBucket={partialBucket} plotWidth={plotWidth} fill={fill} />
+            <TimeChartPlot id={id} syncId={syncId} data={data} series={series} visible={visible} type={type} line={line} stacked={stacked} percent={percent} percentAxis={percentAxis} unit={unit} format={format} secondaryAxis={secondaryAxis} partialBucket={partialBucket} plotWidth={plotWidth} fill={fill} />
           </Suspense>
         </div>
       )}

@@ -43,13 +43,15 @@ export function TrendCard({ days, range, metric, onMetricChange }: { days: numbe
     partial && <span key="partial">{t('admin:dashboardTodayPartial', { date: partial.slice(5) })}</span>,
   ].filter(Boolean)
   // 标题、指标页签与图表自带的控件（数据表、导出）同一行；图表没出来时只留前两项。
-  const head = (controls?: React.ReactNode) => <div className="flex flex-wrap items-center gap-3">
-    <h2 className="flex min-h-[34px] items-center text-[15px] font-semibold">{title}</h2>
-    <span className="flex-1" />
-    <Segmented size="sm" ariaLabel={t('charts:metric')} value={metric} onChange={onMetricChange} options={(['combined', 'requests', 'amount', 'tokens'] as const).map((value) => ({ value, label: value === 'combined' ? t('admin:dashboardCompareTrend') : t(`charts:metric_${value}`) }))} />
-    {controls && <div className="ml-auto">{controls}</div>}
+  const head = (controls?: React.ReactNode) => <div className="flex flex-wrap items-center gap-3 max-sm:contents">
+    <h2 className="flex min-h-[34px] items-center text-[15px] font-semibold max-sm:order-first">{title}</h2>
+    <span className="hidden flex-1 sm:block" />
+    <div className="max-w-full max-sm:order-1 max-sm:pt-1 sm:contents">
+      <Segmented size="sm" ariaLabel={t('charts:metric')} value={metric} onChange={onMetricChange} options={(['combined', 'requests', 'amount', 'tokens'] as const).map((value) => ({ value, label: value === 'combined' ? t('admin:dashboardCompareTrend') : t(`charts:metric_${value}`) }))} />
+    </div>
+    {controls && <div className="ml-auto max-sm:order-last max-sm:pt-2">{controls}</div>}
   </div>
-  return <section data-slot="dashboard-trend" aria-label={title} className="flex min-w-0 flex-[2_1_35rem] flex-col gap-2.5 rounded-xl border border-border bg-card p-3.5 shadow-card">
+  return <section data-slot="dashboard-trend" aria-label={title} className="flex min-w-0 flex-[2_1_35rem] flex-col gap-2.5 rounded-xl border border-border bg-card p-3.5 shadow-card max-sm:[&_[data-slot=chart-reading]]:order-1">
     {q.isPending ? <>{head()}<LoadingState /></> : q.isError ? <>{head()}<ErrorState message={describeError(q.error)} onRetry={() => void q.refetch()} /></> : !q.data?.data.length ? <>{head()}<EmptyState hint={t('admin:trendEmptyHint')} /></> : <>
       <TimeChart compact fill minPlotHeight={240} resetKey={metric} header={head} data={data} label={title} unit={metric === 'amount' ? 'USD' : label} format={format}
         secondaryAxis={combined ? { unit: 'USD', format: money } : undefined}

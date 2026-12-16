@@ -14,7 +14,7 @@ import { OptionalSection } from '@/components/ui/optional-section'
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/state'
 import { TBody, THead, Table, Td, Th, Tr } from '@/components/ui/table'
 import { Tabs } from '@/components/ui/tabs'
-import { TimeChart } from '@/components/ui/time-chart'
+import { TimeChart, type ChartPoint } from '@/components/ui/time-chart'
 import { apiFetch } from '@/lib/api'
 import { chartColor } from '@/lib/chart'
 import { describeError } from '@/lib/i18n'
@@ -22,7 +22,7 @@ import { qk } from '@/lib/query-keys'
 import { cn } from '@/lib/utils'
 import { byteScale, formatBytes, formatCount, formatMs, formatPercent, formatRate, formatUptime, ratio, usageTone } from './format'
 import { getRouteApi } from '@tanstack/react-router'
-import type { MonitorTab } from '@/routes/admin.monitor'
+import type { MonitorSearch, MonitorTab, TrendGroup } from '@/routes/admin.monitor'
 import { MetricsTab } from './MetricsTab'
 import type { LogEntry, LogsResp, Overview, Probe, Sample, TableSize } from './types'
 
@@ -37,8 +37,16 @@ export function MonitorPage() {
   const search = routeApi.useSearch()
   const navigate = routeApi.useNavigate()
   const tab: MonitorTab = search.tab ?? 'overview'
-  const setTab = (next: MonitorTab) =>
-    void navigate({ search: next === 'overview' ? {} : { tab: next }, replace: true, resetScroll: false })
+  const go = (next: MonitorSearch, action?: 'replace' | 'inspect') => {
+    void navigate({ search: next, replace: action === 'replace', resetScroll: false }).then(() => {
+      if (action !== 'inspect') return
+      const target = next.tab === 'metrics' ? '[data-slot=metric-views] [aria-pressed=true]' : '#monitor-tabs [aria-selected=true]'
+      const entry = document.querySelector<HTMLElement>(target)
+      entry?.focus({ preventScroll: true })
+      entry?.scrollIntoView({ block: window.matchMedia('(width < 40rem)').matches ? 'start' : 'nearest', inline: 'nearest' })
+    })
+  }
+  const setTab = (next: MonitorTab) => go(next === 'overview' ? {} : { tab: next })
   const [refresh, setRefresh] = useState<(typeof REFRESH)[number]>(10)
   const interval = refresh === 0 ? false : refresh * 1000
 
@@ -49,28 +57,28 @@ export function MonitorPage() {
     { id: 'logs', label: t('monitor:tabLogs'), icon: ScrollText },
   ]
   return (
-    <div className="@container/monitor flex min-w-0 flex-col gap-3 max-md:[&_summary]:min-h-11 max-md:[&_summary]:items-center max-md:[&_summary]:pb-1 max-md:[&_summary]:pt-1">
+    <div className="@container/monitor flex min-w-0 flex-col gap-2 md:gap-2.5 max-md:[&_summary]:min-h-11 max-md:[&_summary]:items-center max-md:[&_summary]:py-1">
       <PageHeader
         title={t('monitor:title')}
         className="flex-row flex-wrap items-center justify-between gap-2"
         action={
-          <>
-          <span className="hidden text-xs text-muted-foreground sm:inline">{t('monitor:autoRefresh')}</span>
-          <Segmented
-            size="sm"
-            ariaLabel={t('monitor:autoRefresh')}
-            value={refresh}
-            onChange={setRefresh}
-            options={REFRESH.map((s) => ({ value: s, label: s === 0 ? t('monitor:refreshOff') : t('monitor:refreshEvery', { s }) }))}
-          />
-          </>
+          <div className="inline-flex min-w-0 max-w-full items-center gap-2">
+            <span className="hidden text-xs text-muted-foreground sm:inline">{t('monitor:autoRefresh')}</span>
+            <Segmented
+              size="sm"
+              ariaLabel={t('monitor:autoRefresh')}
+              value={refresh}
+              onChange={setRefresh}
+              options={REFRESH.map(s => ({ value: s, label: s === 0 ? t('monitor:refreshOff') : t('monitor:refreshEvery', { s }) }))}
+            />
+          </div>
         }
       />
-      <Tabs id="monitor-tabs" variant="underline" ariaLabel={t('monitor:title')} items={items} active={tab} onChange={(id) => setTab(id as MonitorTab)} />
-      {tab === 'overview' && <OverviewTab interval={interval} onLogs={() => setTab('logs')} />}
-      {tab === 'metrics' && <MetricsTab interval={interval} view={search.view ?? 'pulse'}
-        onView={view => void navigate({ search: { tab: 'metrics', view: view === 'pulse' ? undefined : view }, replace: true, resetScroll: false })} />}
-      {tab === 'trends' && <TrendsTab interval={interval} />}
+      <Tabs id="monitor-tabs" variant="underline" ariaLabel={t('monitor:title')} items={items} active={tab} onChange={(id) => setTab(id as MonitorTab)}
+        className="[&_[role=tab]]:scroll-mt-20 max-sm:[&_[role=tab]]:px-2 max-sm:[&_[role=tab]]:text-[13px] max-sm:[&_[role=tab]_svg]:hidden" />
+      {tab === 'overview' && <OverviewTab interval={interval} onLogs={() => go({ tab: 'logs' }, 'inspect')} />}
+      {tab === 'metrics' && <MetricsTab interval={interval} search={search} go={go} />}
+      {tab === 'trends' && <TrendsTab interval={interval} search={search} onChange={patch => go({ ...search, ...patch }, 'replace')} />}
       {tab === 'logs' && <LogsTab interval={interval} />}
     </div>
   )
@@ -297,13 +305,15 @@ function ProbeCard({ name, probe, warning, version, uptime, meter, rows, tables 
 }
 
 const HOURS = [1, 6, 24] as const
-type TrendGroup = 'traffic' | 'resource' | 'middlewareTitle' | 'delivery'
 
-function TrendsTab({ interval }: { interval: number | false }) {
+function TrendsTab({ interval, search, onChange }: {
+  interval: number | false
+  search: MonitorSearch
+  onChange: (patch: Pick<MonitorSearch, 'group' | 'hours'>) => void
+}) {
   const { t, i18n } = useTranslation()
   const locale = i18n.language
-  const [selected, setSelected] = useState<TrendGroup>('traffic')
-  const [hours, setHours] = useState<(typeof HOURS)[number]>(6)
+  const hours = search.hours ?? 6
   const q = useQuery({
     queryKey: qk.monitorHistory(hours),
     queryFn: () => apiFetch<{ data: Sample[] }>(`/admin/monitor/history?hours=${hours}`),
@@ -312,7 +322,7 @@ function TrendsTab({ interval }: { interval: number | false }) {
   })
   const header = (
     <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-      <Segmented size="sm" ariaLabel={t('monitor:window')} value={hours} onChange={setHours} options={HOURS.map(h => ({ value: h, label: t('monitor:hours', { n: h }) }))} />
+      <Segmented size="sm" ariaLabel={t('monitor:window')} value={hours} onChange={value => onChange({ hours: value === 6 ? undefined : value })} options={HOURS.map(h => ({ value: h, label: t('monitor:hours', { n: h }) }))} />
       <p className="max-w-prose text-xs leading-5 text-muted-foreground">{t('monitor:trendHint')}</p>
     </div>
   )
@@ -335,7 +345,7 @@ function TrendsTab({ interval }: { interval: number | false }) {
       data: samples.map((s) => ({ ...point(s), cpu: s.cpu, mem: ratio(s.mem_used, s.mem_total), disk: ratio(s.disk_used, s.disk_total) })),
     },
     {
-      title: t('monitor:chartNetwork'), unit: `${net.unit}/s`, format: (v: number) => `${formatCount(v, locale)} ${net.unit}/s`,
+      title: t('monitor:chartNetwork'), unit: `${net.unit}/s`, format: (v: number) => formatRate(v * net.base, locale),
       series: [
         { key: 'rx', label: t('monitor:netIn'), color: chartColor(0) },
         { key: 'tx', label: t('monitor:netOut'), color: chartColor(1) },
@@ -351,7 +361,7 @@ function TrendsTab({ interval }: { interval: number | false }) {
       data: samples.map((s) => ({ ...point(s), pg: s.pg_conns, redis: s.redis_clients })),
     },
     {
-      title: t('monitor:chartMemory'), unit: mem.unit, format: (v: number) => `${formatCount(v, locale)} ${mem.unit}`,
+      title: t('monitor:chartMemory'), unit: mem.unit, format: (v: number) => formatBytes(v * mem.base, locale),
       series: [
         { key: 'redis', label: 'Redis', color: chartColor(0) },
         { key: 'ch', label: 'ClickHouse', color: chartColor(1) },
@@ -398,37 +408,56 @@ function TrendsTab({ interval }: { interval: number | false }) {
       data: samples.map((s) => ({ ...point(s), backlog: s.settle_backlog ?? null })),
     },
   ]
+  const hasTraffic = samples.some(s => s.gw_rps != null || s.gw_5xx_rate != null || s.gw_p95_ms != null || s.ttft_p95_ms != null)
+  const hasDelivery = samples.some(s => s.failovers_pm != null || s.settle_backlog != null)
+  const group = search.group ?? (hasTraffic ? 'traffic' : 'resource')
   const available: TrendGroup[] = []
-  if (samples.some(s => s.gw_rps != null || s.gw_5xx_rate != null || s.gw_p95_ms != null || s.ttft_p95_ms != null)) available.push('traffic')
-  available.push('resource', 'middlewareTitle')
-  if (samples.some(s => s.failovers_pm != null || s.settle_backlog != null)) available.push('delivery')
-  const group = available.includes(selected) ? selected : 'resource'
-  const shown = { traffic: appCharts.slice(0, 2), delivery: appCharts.slice(2), resource: charts.slice(0, 2), middlewareTitle: charts.slice(2) }[group]
+  if (hasTraffic || group === 'traffic') available.push('traffic')
+  available.push('resource', 'middleware')
+  if (hasDelivery || group === 'delivery') available.push('delivery')
+  const shown = { traffic: appCharts.slice(0, 2), delivery: appCharts.slice(2), resource: charts.slice(0, 2), middleware: charts.slice(2) }[group]
   const latest = samples[samples.length - 1]
   return (
     <div data-slot="monitor-trends" className="flex min-w-0 flex-col gap-3">
       {header}
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-        <Segmented dataSlot="trend-subjects" size="sm" ariaLabel={t('monitor:trendGroup')} value={group} onChange={setSelected}
-          options={available.map(value => ({ value, label: t(`monitor:${value}`) }))} />
+        <Segmented dataSlot="trend-subjects" size="sm" ariaLabel={t('monitor:trendGroup')} value={group} onChange={value => onChange({ group: value })}
+          options={available.map(value => ({ value, label: t(value === 'middleware' ? 'monitor:middlewareTitle' : `monitor:${value}`) }))} />
         <span className="text-xs text-muted-foreground tabular-nums">{t('monitor:lastSample', { time: dayjs.unix(latest.t).format('MM-DD HH:mm') })}</span>
       </div>
       <div className="grid min-w-0 items-start gap-3 @min-[52rem]/monitor:grid-cols-2">
         {shown.map(c => {
-          const last = c.data[c.data.length - 1] as Record<string, string | number | null>
+          const data: ChartPoint[] = c.data
+          const last = data[data.length - 1]
           const secondaryAxis = 'secondaryAxis' in c ? c.secondaryAxis : undefined
+          const readings = c.series.map(series => {
+            const format = 'axis' in series && series.axis === 'right' && secondaryAxis ? secondaryAxis.format : c.format
+            const n = last[series.key]
+            let peak: { value: number; bucket: string } | undefined
+            for (const sample of data) {
+              const value = sample[series.key]
+              if (typeof value === 'number' && (!peak || value > peak.value)) peak = { value, bucket: sample.bucket }
+            }
+            return { series, latest: typeof n === 'number' ? format(n) : '—', peak, format }
+          })
+          if (!readings.some(r => r.peak)) return <Card key={c.title} className="p-4">
+            <CardTitle>{c.title}</CardTitle><p className="py-8 text-center text-sm text-muted-foreground">{t('monitor:noSeries')}</p>
+          </Card>
           return <Card key={c.title} className="min-w-0 motion-safe:animate-panel-enter">
-            <CardContent className="flex min-w-0 flex-col p-3 sm:p-4 @min-[52rem]/monitor:min-h-[clamp(19rem,calc(100dvh-22rem),28rem)]">
-              <TimeChart compact line fill paginateTable data={c.data} series={c.series} unit={c.unit} label={c.title} format={c.format}
+            <CardContent className="flex min-w-0 flex-col p-3 sm:p-4 @min-[52rem]/monitor:min-h-[clamp(21rem,calc(100dvh-21rem),30rem)]">
+              <TimeChart syncId={`monitor-${group}-${hours}`} compact line fill paginateTable data={data} series={c.series} unit={c.unit} label={c.title} format={c.format}
                 secondaryAxis={secondaryAxis} percent={'percent' in c && c.percent} percentAxis="full"
                 header={controls => <div className="flex flex-wrap items-center justify-between gap-1">
-                  <CardTitle className="text-base">{c.title}</CardTitle>{controls}
+                  <CardTitle className="text-[15px]">{c.title} <span className="text-xs font-normal text-muted-foreground">{c.unit}</span></CardTitle>{controls}
                 </div>}
-                legendDetail={Object.fromEntries(c.series.map(series => {
-                  const n = last[series.key]
-                  const format = 'axis' in series && series.axis === 'right' && secondaryAxis ? secondaryAxis.format : c.format
-                  return [series.key, typeof n === 'number' ? format(n) : '—']
-                }))} />
+                legendDetail={Object.fromEntries(readings.map(({ series, latest }) => [series.key, latest]))} />
+              <div data-slot="trend-peaks" className="mt-3 grid gap-y-1.5 border-t border-border/70 pt-2.5 text-xs text-muted-foreground tabular-nums">
+                {readings.map(({ series, peak, format }) => peak && <div key={series.key} className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                  <span className="inline-flex items-center gap-1.5"><span aria-hidden className="size-2 rounded-full" style={{ background: series.color }} />{series.label} · {t('monitor:samplePeak')}</span>
+                  <b className="ml-auto font-semibold text-foreground">{format(peak.value)}</b>
+                  <time className="shrink-0" title={peak.bucket}>{peak.bucket.slice(5)}</time>
+                </div>)}
+              </div>
             </CardContent>
           </Card>
         })}

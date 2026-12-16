@@ -45,7 +45,7 @@ export function StatisticsStatus({ query }: { query: UseQueryResult<TrendResp> }
   return <Tooltip openOnClick content={detailCard}>
     <button type="button" aria-label={label} className={cn('inline-flex min-h-11 items-center gap-1 rounded text-xs outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 sm:min-h-7', query.isError || delayed ? 'text-warning-ink' : 'text-muted-foreground')}>
       <Icon aria-hidden className={cn('h-3 w-3 shrink-0', query.isFetching && !delayed && !query.isError && 'animate-spin motion-reduce:animate-none')} />
-      {label}
+      {!query.isError && !delayed && time ? <><span className="sm:hidden">{time}</span><span className="hidden sm:inline">{label}</span></> : label}
     </button>
   </Tooltip>
 }

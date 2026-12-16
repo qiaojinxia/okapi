@@ -1,4 +1,5 @@
-import { Activity, AlertTriangle, Coins, Cpu, Database, Timer } from 'lucide-react'
+import { ChevronDown, Activity, AlertTriangle, Coins, Cpu, Database, Timer } from 'lucide-react'
+import { useId, useState } from 'react'
 import type { LucideIcon } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Card } from '@/components/ui/card'
@@ -101,13 +102,13 @@ function MetricCell({
 }) {
   if (loading) {
     return (
-      <div className="flex min-w-0 flex-col bg-card px-3 py-2.5 sm:px-4 sm:py-3">
+      <div className="flex min-w-0 flex-col bg-card px-2.5 py-2 sm:px-4 sm:py-3">
         <div className="flex items-center justify-between gap-2">
-          <Skeleton className="h-3.5 w-14" />
+          <Skeleton className="h-4 w-14" />
           <Skeleton className="h-3.5 w-3.5 rounded-full" />
         </div>
-        <Skeleton className="mt-2 h-7 w-24 max-w-full" />
-        <Skeleton className="mt-1.5 h-3.5 w-28 max-w-full" />
+        <Skeleton className="mt-1 h-6 w-24 max-w-full sm:h-7" />
+        <span data-slot="kpi-detail"><Skeleton className="mt-1.5 h-3.5 w-28 max-w-full" /></span>
       </div>
     )
   }
@@ -119,7 +120,7 @@ function MetricCell({
       aria-pressed={onClick ? active : undefined}
       onClick={onClick}
       className={cn(
-        'group/kpi relative flex min-w-0 flex-col bg-card px-3 py-2.5 text-left transition-[background-color] sm:px-4 sm:py-3',
+        'group/kpi relative flex min-w-0 flex-col bg-card px-2.5 py-2 text-left transition-[background-color] sm:px-4 sm:py-3',
         onClick && 'focus-visible:z-10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
         onClick && !active && 'hover:bg-[color-mix(in_oklab,var(--muted)_42%,var(--card))]',
         active && 'bg-[color-mix(in_oklab,var(--primary)_6%,var(--card))] after:pointer-events-none after:absolute after:inset-x-3 after:bottom-0 after:h-0.5 after:rounded-full after:bg-primary dark:bg-[color-mix(in_oklab,var(--primary)_11%,var(--card))]',
@@ -150,14 +151,14 @@ function MetricCell({
       <span
         title={typeof value === 'string' ? value : undefined}
         className={cn(
-          'mt-1 text-xl leading-7 font-semibold tracking-tight tabular-nums [overflow-wrap:anywhere] sm:text-[22px]',
+          'mt-1 text-base leading-6 font-semibold tracking-tight tabular-nums [overflow-wrap:anywhere] sm:text-[22px] sm:leading-7',
           tone === 'bad' ? 'text-destructive-ink' : tone === 'warn' ? 'text-warning-ink' : 'text-foreground',
         )}
       >
         {value}
       </span>
       {sub !== undefined && (
-        <span className="mt-1.5 flex min-w-0 w-full flex-col gap-0.5 text-xs leading-4 text-muted-foreground [overflow-wrap:anywhere]">
+        <span data-slot="kpi-detail" className="mt-1.5 flex min-w-0 w-full flex-col gap-0.5 text-xs leading-4 text-muted-foreground [overflow-wrap:anywhere]">
           {sub}
         </span>
       )}
@@ -187,6 +188,8 @@ export function KpiStrip({
 }) {
   const { t, i18n } = useTranslation()
   const locale = i18n.language
+  const [expanded, setExpanded] = useState(false)
+  const metricsId = useId()
 
   if (!total && !loading) {
     const emptyItems: { icon: LucideIcon; label: string }[] = [
@@ -199,7 +202,7 @@ export function KpiStrip({
     ]
     return (
       <Card data-slot="analytics-kpi-strip" className="overflow-hidden">
-        <div className="grid grid-cols-2 gap-px bg-border/65 md:grid-cols-3 xl:grid-cols-6">
+        <div className="grid grid-cols-2 gap-px bg-border/65 min-[380px]:grid-cols-3 xl:grid-cols-6">
           {emptyItems.map((item) => (
             <MetricCell key={item.label} icon={item.icon} label={item.label} value="—" />
           ))}
@@ -227,7 +230,7 @@ export function KpiStrip({
 
   return (
     <Card data-slot="analytics-kpi-strip" className="overflow-hidden">
-      <div className="grid grid-cols-2 gap-px bg-border/65 md:grid-cols-3 xl:grid-cols-6">
+      <div id={metricsId} className={cn('grid grid-cols-2 gap-px bg-border/65 md:grid-cols-3 xl:grid-cols-6', !expanded && 'min-[380px]:grid-cols-3 max-sm:[&_[data-slot=kpi-detail]]:hidden')}>
         <MetricCell
           icon={Activity}
           loading={loading}
@@ -362,6 +365,11 @@ export function KpiStrip({
           }
         />
       </div>
+      <button type="button" aria-controls={metricsId} aria-expanded={expanded} onClick={() => setExpanded(v => !v)}
+        className="flex min-h-11 w-full items-center justify-center gap-1 border-t border-border/65 text-xs font-medium text-primary-ink outline-none hover:bg-muted/50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring sm:hidden">
+        {t(expanded ? 'analytics:hideKpis' : 'analytics:compareKpis')}
+        <ChevronDown aria-hidden className={cn('size-3.5 motion-safe:transition-transform', expanded && 'rotate-180')} />
+      </button>
     </Card>
   )
 }

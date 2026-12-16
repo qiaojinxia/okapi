@@ -51,26 +51,27 @@ export function SpendTrendView({ rows, total, days, window, metric, onMetricChan
               : total.avg_latency_ms == null ? '—' : formatDuration(total.avg_latency_ms, locale)
   const title = t('charts:usageTrend')
   const head = (controls?: React.ReactNode) => <>
-    <div className="flex flex-wrap items-center justify-between gap-2.5">
-      <h2 className="text-[15px] font-semibold">{title}</h2>
-      <div className="flex flex-wrap items-center gap-2">
+    <div className="flex flex-wrap items-center justify-between gap-2 max-sm:contents sm:gap-2.5">
+      <h2 className="text-[15px] font-semibold max-sm:sr-only">{title}</h2>
+      <div className="flex max-w-full flex-wrap items-center gap-1.5 sm:gap-2 max-sm:[&_[role=group]_button]:px-2">
         <Segmented ariaLabel={t('charts:metric')} size="sm" value={metric} onChange={onMetricChange} options={QUICK_METRICS.map((value) => ({ value, label: t(`charts:metric_${value}`) }))} />
-        <Select aria-label={t('charts:moreMetrics')} size="sm" className="w-auto min-w-36" placeholder={t('charts:moreMetrics')}
+        <Select aria-label={t('charts:moreMetrics')} size="sm" className="min-w-0 max-sm:[&>select]:h-11 max-sm:[&>select]:text-sm sm:min-w-36" placeholder={t('charts:moreMetrics')}
           value={(MORE_METRICS as readonly string[]).includes(metric) ? metric : ''}
           onChange={(value) => value && onMetricChange(value as UsageMetric)}
           options={MORE_METRICS.map((value) => ({ value, label: t(`charts:metric_${value}`) }))} />
       </div>
     </div>
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <p className="flex min-w-0 flex-wrap items-baseline gap-x-1.5">
-        <span data-slot="trend-total" className="text-[22px] leading-8 font-semibold tabular-nums [overflow-wrap:anywhere]">{headline}</span>
+    <div className="flex flex-wrap items-center justify-between gap-2 max-sm:contents">
+      <p className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 max-sm:order-first max-sm:pb-2">
+        <span aria-hidden className="mr-auto text-sm font-semibold sm:hidden">{title}</span>
+        <span data-slot="trend-total" className="text-xl leading-8 font-semibold tabular-nums [overflow-wrap:anywhere] sm:text-[22px]">{headline}</span>
         <span className="text-xs text-muted-foreground">{t(`charts:metric_${metric}`)}{money ? ' · USD' : ''}</span>
       </p>
-      {controls && <div className="min-w-0 max-w-full">{controls}</div>}
+      {controls && <div className="min-w-0 max-w-full max-sm:order-last max-sm:pt-2">{controls}</div>}
     </div>
   </>
   return (
-    <Card id="portal-trend" className={cn('flex min-w-0 scroll-mt-20 flex-col gap-4 rounded-xl border-border px-5 py-5', className)}>
+    <Card id="portal-trend" className={cn('flex min-w-0 scroll-mt-20 flex-col gap-4 rounded-xl border-border p-3 sm:p-5', className)}>
       {rows.length === 0 ? <>{head()}<EmptyState hint={t('portal:emptyUsageHint')} /></>
         : <TimeChart compact fill minPlotHeight={260} resetKey={metric} header={head} {...chart} partialBucket={partial} percent={ratio} format={format} unit={money ? 'USD' : ratio ? '%' : metric === 'latency' ? 'ms' : t(`charts:metric_${metric}`)} label={title} />}
       {note && <p className="text-xs leading-5 text-muted-foreground">{note}</p>}

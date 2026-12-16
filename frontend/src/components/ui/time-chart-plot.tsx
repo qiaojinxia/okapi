@@ -7,8 +7,9 @@ import type { ChartPoint, ChartSeries } from './time-chart'
 const MAX_BAR_LABELS = 16
 
 /// `TimeChart` 的绘图区：唯一用到 recharts 的部分，单独成块按需加载（见 time-chart.tsx）。
-export function TimeChartPlot({ id, data, series, visible, type, line, stacked, percent, percentAxis, unit, format, secondaryAxis, partialBucket, plotWidth, fill }: {
+export function TimeChartPlot({ id, syncId, data, series, visible, type, line, stacked, percent, percentAxis, unit, format, secondaryAxis, partialBucket, plotWidth, fill }: {
   id: string
+  syncId?: string
   data: ChartPoint[]
   series: ChartSeries[]
   visible: ChartSeries[]
@@ -55,12 +56,12 @@ export function TimeChartPlot({ id, data, series, visible, type, line, stacked, 
   }
   return (
     <ResponsiveContainer width="100%" height="100%" minWidth={0} className={fill ? 'lg:absolute lg:inset-0' : undefined}>
-      <ComposedChart data={data} margin={{ top: barLabels ? 20 : 10, right: 10, bottom: 4, left: 0 }} accessibilityLayer>
+      <ComposedChart syncId={syncId} data={data} margin={{ top: barLabels ? 20 : 10, right: 10, bottom: 4, left: 0 }} accessibilityLayer>
         <defs>{series.map((s, i) => <linearGradient key={s.key} id={`${id}-${i}`} x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor={s.color} stopOpacity={0.28} /><stop offset="100%" stopColor={s.color} stopOpacity={0.025} /></linearGradient>)}</defs>
         <CartesianGrid vertical={false} stroke="var(--color-border)" strokeOpacity={0.4} />
         <XAxis dataKey="bucket" tickFormatter={(value: string) => value.length > 10 ? `${value.slice(5, 10)} ${value.slice(11, 16)}` : value.slice(5)} tick={{ fontSize: 11, fill: 'var(--color-muted-foreground)' }} axisLine={false} tickLine={false} minTickGap={32} tickMargin={10} />
         <YAxis width={64} domain={percent ? [0, percentAxis === 'full' ? 100 : percentCeiling] : [axisMinimum(), 'auto']} tick={{ fontSize: 11, fill: 'var(--color-muted-foreground)' }} tickFormatter={(n) => unit === 'USD' ? `$${chartNumber(Number(n), i18n.language)}` : `${chartNumber(Number(n), i18n.language)}${percent ? '%' : ''}`} axisLine={false} tickLine={false} tickMargin={8} />
-        {secondaryAxis && <YAxis yAxisId="right" orientation="right" width={56} domain={[axisMinimum(true), 'auto']} tick={{ fontSize: 11, fill: 'var(--color-muted-foreground)' }} tickFormatter={(n) => secondaryAxis.unit === 'USD' ? `$${chartNumber(Number(n), i18n.language)}` : chartNumber(Number(n), i18n.language)} axisLine={false} tickLine={false} tickMargin={8} />}
+        {secondaryAxis && <YAxis yAxisId="right" orientation="right" width={56} domain={[axisMinimum(true), 'auto']} tick={{ fontSize: 11, fill: 'var(--color-muted-foreground)' }} tickFormatter={(n) => secondaryAxis.unit === 'USD' ? `$${chartNumber(Number(n), i18n.language)}` : `${chartNumber(Number(n), i18n.language)}${secondaryAxis.unit === '%' ? '%' : ''}`} axisLine={false} tickLine={false} tickMargin={8} />}
         <Tooltip cursor={{ stroke: 'var(--color-muted-foreground)', strokeDasharray: '4 4', fill: 'var(--color-muted)', fillOpacity: 0.25 }} content={({ active, payload, label: date }) => {
           if (!active || !payload?.length) return null
           const points = payload.filter((p) => typeof p.value === 'number')

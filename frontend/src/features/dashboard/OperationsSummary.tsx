@@ -98,7 +98,10 @@ export function OperationsSummary({ days, range }: { days: number; range?: DateR
     const shown = unit && value !== '—' ? `${value} ${unit}` : value
     // 数值与单位同属一个链接；单位小一号、不加粗
     const content = <>{value}{unit && value !== '—' && <>{' '}<span className="text-xs font-normal text-muted-foreground">{unit}</span></>}</>
-    return <div key={label} className="group relative flex min-w-0 flex-col gap-0.5 px-2.5 py-2 [overflow-wrap:anywhere] has-[a]:hover:bg-muted @min-[54rem]/quality:px-3.5">
+    return <div key={label} className={cn('group relative flex min-w-0 flex-col gap-0.5 px-2.5 py-2 [overflow-wrap:anywhere] has-[a]:hover:bg-muted @min-[54rem]/quality:px-3.5',
+      measure && '@max-[44rem]/quality:min-h-11 @max-[44rem]/quality:flex-row @max-[44rem]/quality:flex-wrap @max-[44rem]/quality:items-baseline @max-[44rem]/quality:justify-between @max-[44rem]/quality:gap-x-1 @max-[44rem]/quality:py-2.5',
+      measure === 'error_rate' && '@max-[44rem]/quality:justify-start @max-[44rem]/quality:gap-x-2 @max-[44rem]/quality:[&>p]:ml-auto',
+    )}>
       <dt className="text-xs text-muted-foreground">{label}</dt>
       <dd className={cn('text-[17px] leading-6 font-semibold tabular-nums', rate?.tone === 'warn' && 'text-warning-ink', rate?.tone === 'bad' && 'text-destructive-ink')}>
         {measure ? <Tooltip content={hint ?? ''}><Link to="/admin/stats" search={{ ...search, measure }} aria-label={t('admin:dashboardOpenMetric', { label: name ?? label, value: shown })} className="outline-none transition-[color,background-color] after:absolute after:inset-0 hover:text-primary focus-visible:after:rounded focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-primary/70">
@@ -111,10 +114,10 @@ export function OperationsSummary({ days, range }: { days: number; range?: DateR
     </div>
   }
   return <section className="@container/quality min-w-0 overflow-hidden rounded-xl border border-border bg-card shadow-card" aria-label={t('admin:dashboardOperations')} aria-busy={query.isPending}>
-    <header className="flex flex-wrap items-center gap-x-3 gap-y-0.5 border-b border-border/70 px-3.5 py-1.5">
+    <header className="flex flex-wrap items-center gap-x-2 gap-y-0.5 border-b border-border/70 px-2.5 py-1 sm:gap-x-3 sm:px-3.5 sm:py-1.5">
       <h2 className="text-[15px] font-semibold">{t('admin:dashboardQuality')}</h2>
       <StatisticsStatus query={query} />
-      <div className="ml-auto flex items-center gap-x-3">
+      <div className="ml-auto flex items-center gap-x-1.5 sm:gap-x-3">
         <Tooltip content={partialCost && !costExpanded ? t('admin:dashboardPartialCost') : ''}>
           <button type="button" aria-expanded={costExpanded} aria-controls={costPanelId} onClick={() => setCostExpanded((expanded) => !expanded)} className="inline-flex min-h-11 items-center gap-1.5 rounded px-1 text-xs text-muted-foreground outline-none hover:bg-muted/60 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 sm:min-h-7">
             {partialCost && <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-warning" />}
