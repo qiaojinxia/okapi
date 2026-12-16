@@ -1,10 +1,15 @@
 import { modelPrice } from '@/features/public-pricing/catalog-data'
 import type { PricingModel } from '@/features/public-pricing/types'
+import {
+  isImageGenerationModel,
+  MAX_AGENT_IMAGE_N,
+  type ToolCallImagePreview,
+} from './agent-images'
 import { evaluateMath } from './agent-math'
 import { mcpToolsToWire, type McpToolSpec } from './agent-mcp'
 
 /// 内置 Agent 工具组：用户可在工作区按需启停；开启 Agent 模式时默认全部就绪。
-export type AgentToolGroupId = 'workspace' | 'plan' | 'math' | 'data' | 'clock' | 'catalog'
+export type AgentToolGroupId = 'workspace' | 'plan' | 'math' | 'data' | 'clock' | 'catalog' | 'image'
 
 export const ALL_AGENT_TOOL_GROUPS: readonly AgentToolGroupId[] = [
   'workspace',
@@ -13,12 +18,18 @@ export const ALL_AGENT_TOOL_GROUPS: readonly AgentToolGroupId[] = [
   'data',
   'clock',
   'catalog',
+  'image',
 ]
 
 export interface WorkspaceFile {
   path: string
   content: string
   updatedAt: number
+  kind?: 'text' | 'image'
+  mimeType?: string
+  sizeBytes?: number
+  imageAssetId?: string
+  imageUrl?: string
 }
 
 export type PlanStepStatus = 'pending' | 'in_progress' | 'done'
@@ -44,6 +55,14 @@ export interface BuiltinToolExecResult {
   nextFiles?: Record<string, WorkspaceFile>
   nextPlan?: AgentPlanStep[]
   artifactPath?: string
+  images?: ToolCallImagePreview[]
+}
+
+export interface AgentImagePromptInfo {
+  enabled: boolean
+  defaultModel: string
+  models: string[]
+  confirmBeforeRun: boolean
 }
 
 export interface AgentStarterTask {
@@ -84,6 +103,14 @@ export const AGENT_STARTER_TASKS: readonly AgentStarterTask[] = [
     badgeKey: 'portal:agentStarterBadgePlan',
   },
 ]
+
+export const AGENT_IMAGE_STARTER: AgentStarterTask = {
+  id: 'image_studio',
+  titleKey: 'portal:agentImageStarterTitle',
+  descKey: 'portal:agentImageStarterDesc',
+  promptKey: 'portal:agentImageStarterPrompt',
+  badgeKey: 'portal:agentImageBadge',
+}
 
 const MAX_FILES = 64
 const MAX_FILE_CHARS = 200_000
@@ -267,22 +294,146 @@ const BUILTIN_SCHEMAS: readonly ToolSchema[] = [
     type: 'function',
     function: {
       name: 'lookup_models',
-      description: 'Search live models and per-1M-token prices available to the current Okapi account/key.',
+      description: 'Search live models and prices (chat and image generation models) available to the current Okapi account/key.',
       parameters: {
         type: 'object',
         properties: {
           query: { type: 'string', description: 'Optional substring filter on model id or vendor' },
+          kind: {
+            type: 'string',
+            enum: ['all', 'chat', 'image'],
+            description: 'Optional filter: "image" returns image generation models, "chat" excludes image-only models, "all" returns everything.',
+          },
           limit: { type: 'integer', description: 'Maximum rows to return (default 15, max 40)' },
         },
       },
     },
   },
+  {
+    group: 'image',
+    type: 'function',
+    function: {
+      name: 'generate_image',
+      description:
+        'Generate image(s) via the Okapi Image API (/v1/images/generations). Output images are saved automatically to the virtual workspace and displayed in chat.',
+      parameters: {
+        type: 'object',
+        properties: {
+          prompt: {
+            type: 'string',
+            description: 'Detailed text description of the image to generate.',
+          },
+          model: {
+            type: 'string',
+            description:
+              'Optional image model id available to this account/key (e.g. gpt-image-1, dall-e-3). Omit to use the configured default image model.',
+          },
+          size: {
+            type: 'string',
+            description: 'Optional output dimensions, e.g. "1024x1024", "1536x1024", "1024x1536", or "auto".',
+          },
+          quality: {
+            type: 'string',
+            description: 'Optional quality level supported by the model, e.g. "low", "medium", "high", "standard", "hd", or "auto".',
+          },
+          n: {
+            type: 'integer',
+            minimum: 1,
+            maximum: MAX_AGENT_IMAGE_N,
+            description: `Number of images to generate (1-${MAX_AGENT_IMAGE_N}, default 1).`,
+          },
+          background: {
+            type: 'string',
+            description: 'Optional background setting (e.g. "transparent", "opaque", "auto") for models that support it.',
+          },
+          output_format: {
+            type: 'string',
+            enum: ['png', 'jpeg', 'webp'],
+            description: 'Optional output image format.',
+          },
+          style: {
+            type: 'string',
+            description: 'Optional style hint (e.g. "vivid", "natural") for models that support it.',
+          },
+          output_path: {
+            type: 'string',
+            description: 'Optional relative workspace path to save the result (e.g. "images/hero.png"). Defaults to images/gen-001.png.',
+          },
+        },
+        required: ['prompt'],
+      },
+    },
+  },
+  {
+    group: 'image',
+    type: 'function',
+    function: {
+      name: 'edit_image',
+      description:
+        'Edit or restyle existing workspace image(s) via the Okapi Image API (/v1/images/edits). Reference uploaded or previously generated images by workspace path.',
+      parameters: {
+        type: 'object',
+        properties: {
+          prompt: {
+            type: 'string',
+            description: 'Instructions describing how to edit or transform the reference image(s).',
+          },
+          image_path: {
+            type: 'string',
+            description: 'Relative workspace path of the primary image to edit, e.g. "images/gen-001.png" or an uploaded photo.',
+          },
+          image_paths: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Optional list of up to 4 workspace image paths for multi-image edits.',
+          },
+          mask_path: {
+            type: 'string',
+            description: 'Optional workspace path of an alpha mask PNG.',
+          },
+          model: {
+            type: 'string',
+            description: 'Optional image editing model id. Omit to use the configured default image model.',
+          },
+          size: {
+            type: 'string',
+            description: 'Optional output dimensions, e.g. "1024x1024", "1536x1024", or "auto".',
+          },
+          quality: {
+            type: 'string',
+            description: 'Optional quality level supported by the model.',
+          },
+          n: {
+            type: 'integer',
+            minimum: 1,
+            maximum: MAX_AGENT_IMAGE_N,
+            description: `Number of edited images to return (1-${MAX_AGENT_IMAGE_N}, default 1).`,
+          },
+          background: {
+            type: 'string',
+            description: 'Optional background mode ("transparent", "opaque", "auto").',
+          },
+          output_format: {
+            type: 'string',
+            enum: ['png', 'jpeg', 'webp'],
+            description: 'Optional output image format.',
+          },
+          output_path: {
+            type: 'string',
+            description: 'Optional relative workspace path to save the edited result (e.g. "images/hero-v2.png").',
+          },
+        },
+        required: ['prompt'],
+      },
+    },
+  },
 ]
 
-const BUILTIN_NAMES = new Set(BUILTIN_SCHEMAS.map((s) => s.function.name))
+const LOCAL_BUILTIN_NAMES = new Set(BUILTIN_SCHEMAS.filter((s) => s.group !== 'image').map((s) => s.function.name))
 
+/// 判断是否为浏览器本地即时执行的同步内置工具（不含需经数据面计费的异步图片工具）。
 export function isBuiltinToolName(name: string): boolean {
-  return BUILTIN_NAMES.has(name)
+  return LOCAL_BUILTIN_NAMES.has(name)
 }
 
 export function normalizeWorkspacePath(raw: string): string | null {
@@ -324,6 +475,7 @@ export function buildAgentSystemPrompt(
   files: Record<string, WorkspaceFile>,
   enabledGroups: readonly AgentToolGroupId[],
   mcpTools: readonly McpToolSpec[] = [],
+  imageInfo?: AgentImagePromptInfo,
 ): string {
   const parts: string[] = [
     'You are running inside Okapi Playground Agent Mode with real local tools.',
@@ -334,7 +486,24 @@ export function buildAgentSystemPrompt(
     '- Keep final responses concise, accurate, and clearly reference any files you created or edited.',
   ]
   if (enabledGroups.length > 0) {
-    parts.push(`Enabled local tool groups: ${enabledGroups.join(', ')}.`)
+    parts.push(`Enabled tool groups: ${enabledGroups.join(', ')}.`)
+  }
+  if (imageInfo?.enabled) {
+    const modelLine = imageInfo.defaultModel
+      ? `- Default image model: ${imageInfo.defaultModel}${imageInfo.models.length > 0 ? ` (detected image models: ${imageInfo.models.slice(0, 12).join(', ')})` : ''}.`
+      : imageInfo.models.length > 0
+        ? `- Detected image models available to this account/key: ${imageInfo.models.slice(0, 12).join(', ')}.`
+        : '- No image model was auto-detected in catalog metadata; call lookup_models(kind="image") or ask the user which image model ID to use.'
+    parts.push(
+      '',
+      'Okapi Image API Tools (billed through the active Playground key):',
+      '- Use generate_image to create new images and edit_image to modify uploaded or generated workspace images by their relative path.',
+      modelLine,
+      '- Generated and edited images are saved automatically to the workspace and rendered directly in chat; reference their paths (e.g. images/gen-001.png) rather than fabricating image URLs.',
+      ...(imageInfo.confirmBeforeRun
+        ? ['- Image calls pause for explicit user confirmation before billing; keep prompts clear and default to n=1 unless the user asks for multiple variations.']
+        : []),
+    )
   }
   if (mcpTools.length > 0) {
     const readNames = mcpTools.filter((t) => t.readOnly).map((t) => t.name)
@@ -354,7 +523,11 @@ export function buildAgentSystemPrompt(
   }
   const fileNames = Object.keys(files).sort()
   if (fileNames.length > 0) {
-    parts.push(`Current workspace files (${fileNames.length}): ${fileNames.join(', ')}.`)
+    const formatted = fileNames.map((name) => {
+      const f = files[name]
+      return f?.kind === 'image' ? `${name} [image${f.mimeType ? `, ${f.mimeType}` : ''}]` : name
+    })
+    parts.push(`Current workspace files (${fileNames.length}): ${formatted.join(', ')}.`)
   }
   const trimmed = userSystem.trim()
   if (trimmed !== '') {
@@ -427,11 +600,21 @@ export function executeBuiltinTool(
       case 'list_files': {
         const list = Object.values(ctx.files)
           .sort((a, b) => a.path.localeCompare(b.path))
-          .map((f) => ({
-            path: f.path,
-            lines: f.content === '' ? 0 : f.content.split('\n').length,
-            chars: f.content.length,
-          }))
+          .map((f) =>
+            f.kind === 'image'
+              ? {
+                  path: f.path,
+                  kind: 'image' as const,
+                  mime_type: f.mimeType ?? 'image/png',
+                  ...(f.sizeBytes !== undefined ? { size_bytes: f.sizeBytes } : {}),
+                }
+              : {
+                  path: f.path,
+                  kind: 'text' as const,
+                  lines: f.content === '' ? 0 : f.content.split('\n').length,
+                  chars: f.content.length,
+                },
+          )
         return done(true, { count: list.length, files: list })
       }
       case 'read_file': {
@@ -439,6 +622,15 @@ export function executeBuiltinTool(
         if (!path) return done(false, { error: 'Invalid file path' })
         const file = ctx.files[path]
         if (!file) return done(false, { error: `File not found: ${path}` })
+        if (file.kind === 'image') {
+          return done(
+            false,
+            {
+              error: `"${path}" is a binary image (${file.mimeType ?? 'image/png'}). Use edit_image to modify it or reference it by path.`,
+            },
+            { artifactPath: path },
+          )
+        }
         const lines = file.content.split('\n')
         const startLine = Math.max(1, Number.isInteger(args.start_line) ? Number(args.start_line) : 1)
         const endLine = Math.min(lines.length, Number.isInteger(args.end_line) ? Number(args.end_line) : lines.length)
@@ -456,7 +648,7 @@ export function executeBuiltinTool(
         }
         const nextFiles: Record<string, WorkspaceFile> = {
           ...ctx.files,
-          [path]: { path, content: args.content, updatedAt: Date.now() },
+          [path]: { path, content: args.content, updatedAt: Date.now(), kind: 'text' },
         }
         return done(
           true,
@@ -469,6 +661,9 @@ export function executeBuiltinTool(
         if (!path) return done(false, { error: 'Invalid file path' })
         const file = ctx.files[path]
         if (!file) return done(false, { error: `File not found: ${path}` })
+        if (file.kind === 'image') {
+          return done(false, { error: `"${path}" is a binary image. Use edit_image instead of edit_file.` })
+        }
         const oldText = typeof args.old_text === 'string' ? args.old_text : ''
         const newText = typeof args.new_text === 'string' ? args.new_text : ''
         if (oldText === '') return done(false, { error: 'old_text must be non-empty' })
@@ -477,7 +672,7 @@ export function executeBuiltinTool(
         if (updated.length > MAX_FILE_CHARS) return done(false, { error: `File exceeds ${MAX_FILE_CHARS} char limit` })
         const nextFiles: Record<string, WorkspaceFile> = {
           ...ctx.files,
-          [path]: { path, content: updated, updatedAt: Date.now() },
+          [path]: { path, content: updated, updatedAt: Date.now(), kind: 'text' },
         }
         return done(true, { ok: true, path, lines: updated.split('\n').length, chars: updated.length }, { nextFiles, artifactPath: path })
       }
@@ -493,6 +688,7 @@ export function executeBuiltinTool(
         if (!q) return done(false, { error: 'query must be non-empty' })
         const hits: Array<{ path: string; line: number; text: string }> = []
         for (const file of Object.values(ctx.files).sort((a, b) => a.path.localeCompare(b.path))) {
+          if (file.kind === 'image') continue
           const lines = file.content.split('\n')
           for (let i = 0; i < lines.length && hits.length < 50; i++) {
             if (lines[i].toLowerCase().includes(q)) {
@@ -538,6 +734,9 @@ export function executeBuiltinTool(
         if (typeof args.path === 'string' && args.path.trim() !== '') {
           const norm = normalizeWorkspacePath(args.path)
           if (!norm || !ctx.files[norm]) return done(false, { error: `File not found: ${args.path}` })
+          if (ctx.files[norm].kind === 'image') {
+            return done(false, { error: `"${norm}" is a binary image, not JSON.` })
+          }
           sourceText = ctx.files[norm].content
         }
         if (sourceText.trim() === '') return done(false, { error: 'Provide path or json_text' })
@@ -578,10 +777,16 @@ export function executeBuiltinTool(
       }
       case 'lookup_models': {
         const q = typeof args.query === 'string' ? args.query.trim().toLowerCase() : ''
+        const kindFilter = args.kind === 'image' || args.kind === 'chat' ? args.kind : 'all'
         const limit = Math.min(Math.max(Number.isInteger(args.limit) ? Number(args.limit) : 15, 1), 40)
         const allowed = new Set(ctx.availableModels)
         const rows = ctx.catalog
           .filter((m) => allowed.size === 0 || allowed.has(m.model))
+          .filter((m) => {
+            if (kindFilter === 'image') return isImageGenerationModel(m)
+            if (kindFilter === 'chat') return !isImageGenerationModel(m)
+            return true
+          })
           .filter((m) => q === '' || m.model.toLowerCase().includes(q) || (m.vendor ?? '').toLowerCase().includes(q) || (m.display_name ?? '').toLowerCase().includes(q))
           .slice(0, limit)
           .map((m) => {
@@ -589,10 +794,16 @@ export function executeBuiltinTool(
             const outputMicro = modelPrice(m, 'output', ctx.factor)
             const cacheMicro = modelPrice(m, 'cache', ctx.factor)
             const perCallMicro = modelPrice(m, 'call', ctx.factor)
+            const isImage = isImageGenerationModel(m)
             return {
               model: m.model,
               display_name: m.display_name ?? m.model,
               vendor: m.vendor ?? 'unknown',
+              ...(m.catalog_config?.kind ? { kind: m.catalog_config.kind } : {}),
+              is_image_model: isImage,
+              ...(m.catalog_config?.output_modalities?.length
+                ? { output_modalities: m.catalog_config.output_modalities }
+                : {}),
               pricing_mode: m.mode,
               ...(inputMicro !== null ? { input_usd_per_1m: Number((inputMicro / 1_000_000).toFixed(4)) } : {}),
               ...(outputMicro !== null ? { output_usd_per_1m: Number((outputMicro / 1_000_000).toFixed(4)) } : {}),
@@ -600,7 +811,7 @@ export function executeBuiltinTool(
               ...(perCallMicro !== null ? { per_call_usd: Number((perCallMicro / 1_000_000).toFixed(6)) } : {}),
             }
           })
-        return done(true, { group: ctx.effectiveGroup || 'default', matched: rows.length, models: rows })
+        return done(true, { group: ctx.effectiveGroup || 'default', kind: kindFilter, matched: rows.length, models: rows })
       }
       default:
         return null

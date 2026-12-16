@@ -9,6 +9,7 @@ import {
   FileCode2,
   FileDown,
   History,
+  Image as ImageIcon,
   ListTodo,
   Loader2,
   MessageSquare,
@@ -28,6 +29,14 @@ import {
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
+  createWorkspaceImageFromFile,
+  executeImageTool,
+  isImageToolName,
+  isImageUploadFile,
+  pickImageModels,
+  revokeImageAssets,
+} from './agent-images'
+import {
   AGENT_MCP_OPS_STARTERS,
   callMcpTool,
   discoverMcpTools,
@@ -41,6 +50,7 @@ import {
   type PlaygroundSession,
 } from './agent-sessions'
 import {
+  AGENT_IMAGE_STARTER,
   AGENT_STARTER_TASKS,
   ALL_AGENT_TOOL_GROUPS,
   buildAgentSystemPrompt,
@@ -160,6 +170,8 @@ function Workspace({ userId, group }: { userId: number | undefined; group: strin
     saved?.enabledToolGroups ?? [...ALL_AGENT_TOOL_GROUPS],
   )
   const [mcpEnabled, setMcpEnabled] = useState<boolean>(saved?.mcpEnabled ?? true)
+  const [defaultImageModel, setDefaultImageModel] = useState<string>(saved?.defaultImageModel ?? '')
+  const [confirmImageCalls, setConfirmImageCalls] = useState<boolean>(saved?.confirmImageCalls ?? true)
 
   const [initialStore] = useState(() => readSessions(userId, readTurns(userId), saved?.mode ?? 'chat'))
   const [sessions, setSessions] = useState<PlaygroundSession[]>(initialStore.sessions)
@@ -230,6 +242,10 @@ function Workspace({ userId, group }: { userId: number | undefined; group: strin
   const available = modelsForKey(catalog, effectiveGroup, selectedKey?.allowlist ?? null)
     .map((m) => m.model)
     .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
+  const imageModels = useMemo(
+    () => pickImageModels(catalog, available).map((m) => m.model),
+    [catalog, available],
+  )
   const modelValue = model !== '' ? model : (available[0] ?? '')
   const factorOf = (code: string) => (code ? nonnegative(pricing.data?.groups.find((g) => g.code === code)?.ratio) : 1)
   const factor = factorOf(effectiveGroup)
@@ -325,6 +341,8 @@ function Workspace({ userId, group }: { userId: number | undefined; group: strin
         agentMaxSteps,
         enabledToolGroups,
         mcpEnabled,
+        defaultImageModel,
+        confirmImageCalls,
       })
     }
   }, [
@@ -343,6 +361,8 @@ function Workspace({ userId, group }: { userId: number | undefined; group: strin
     agentMaxSteps,
     enabledToolGroups,
     mcpEnabled,
+    defaultImageModel,
+    confirmImageCalls,
   ])
 
   // 同步当前活跃会话快照到会话列表与 sessionStorage（流式结束后落盘）
@@ -464,6 +484,28 @@ function Workspace({ userId, group }: { userId: number | undefined; group: strin
           }
           continue
         }
+        if (isImageToolName(call.name) && enabledToolGroups.includes('image')) {
+          const imgRes = await executeImageTool(
+            call.name,
+            call.arguments,
+            {
+              files: workingFiles,
+              selectedKeyId: selectedKey?.id ?? null,
+              defaultImageModel,
+              imageModels,
+            },
+            signal,
+          )
+          results[call.id] = imgRes
+          if (imgRes.nextFiles) {
+            workingFiles = imgRes.nextFiles
+            filesChanged = true
+          }
+          if (imgRes.artifactPath) {
+            latestArtifact = imgRes.artifactPath
+          }
+          continue
+        }
         if (mcpToolMap.has(call.name)) {
           results[call.id] = await callMcpTool(call.name, call.arguments, signal)
         }
@@ -488,7 +530,21 @@ function Workspace({ userId, group }: { userId: number | undefined; group: strin
       }
       return results
     },
-    [available, catalog, effectiveGroup, factor, isDesktop, mcpToolMap, setFiles, setPlan, workspaceOpen],
+    [
+      available,
+      catalog,
+      defaultImageModel,
+      effectiveGroup,
+      enabledToolGroups,
+      factor,
+      imageModels,
+      isDesktop,
+      mcpToolMap,
+      selectedKey?.id,
+      setFiles,
+      setPlan,
+      workspaceOpen,
+    ],
   )
 
   const options = (): SendOptions => {
@@ -517,12 +573,27 @@ function Workspace({ userId, group }: { userId: number | undefined; group: strin
               maxSteps: agentMaxSteps,
               classifyTool: (name: string) => {
                 if (isBuiltinToolName(name)) return { builtin: true, source: 'local', isWrite: false }
+                if (isImageToolName(name) && enabledToolGroups.includes('image')) {
+                  return {
+                    builtin: true,
+                    source: 'image',
+                    isWrite: false,
+                    isPaid: true,
+                    requiresApproval: confirmImageCalls,
+                  }
+                }
                 const mcp = mcpToolMap.get(name)
                 if (mcp) return { builtin: true, source: 'mcp', isWrite: !mcp.readOnly }
                 return { builtin: false }
               },
               executeBatch: executeAgentBatch,
-              buildSystem: () => buildAgentSystemPrompt(system, filesRef.current, enabledToolGroups, activeMcpTools),
+              buildSystem: () =>
+                buildAgentSystemPrompt(system, filesRef.current, enabledToolGroups, activeMcpTools, {
+                  enabled: enabledToolGroups.includes('image'),
+                  defaultModel: defaultImageModel.trim(),
+                  models: imageModels,
+                  confirmBeforeRun: confirmImageCalls || agentPolicy === 'approve',
+                }),
             },
           }
         : {}),
@@ -572,8 +643,27 @@ function Workspace({ userId, group }: { userId: number | undefined; group: strin
     setSessionsOpen(false)
   }
 
+  const collectSessionAssetIds = (sessionFiles: Record<string, WorkspaceFile>, sessionTurns: Turn[]): string[] => {
+    const ids = new Set<string>()
+    for (const f of Object.values(sessionFiles)) {
+      if (f.imageAssetId) ids.add(f.imageAssetId)
+    }
+    for (const turn of sessionTurns) {
+      for (const call of turn.toolCalls ?? []) {
+        for (const img of call.images ?? []) {
+          if (img.assetId) ids.add(img.assetId)
+        }
+      }
+    }
+    return [...ids]
+  }
+
   const deleteSession = (id: string) => {
     setSessions((prev) => {
+      const target = prev.find((s) => s.id === id)
+      if (target) {
+        revokeImageAssets(collectSessionAssetIds(target.files, target.turns))
+      }
       const remaining = prev.filter((s) => s.id !== id)
       if (remaining.length === 0) {
         const fresh = createSession(mode)
@@ -598,6 +688,7 @@ function Workspace({ userId, group }: { userId: number | undefined; group: strin
   }
 
   const clearCurrent = () => {
+    revokeImageAssets(collectSessionAssetIds(filesRef.current, chat.turns))
     chat.clear()
     setFiles({})
     setPlan([])
@@ -698,13 +789,26 @@ function Workspace({ userId, group }: { userId: number | undefined; group: strin
     let lastPath: string | null = null
     const next = { ...filesRef.current }
     for (const file of Array.from(list)) {
+      if (isImageUploadFile(file)) {
+        const created = createWorkspaceImageFromFile(file)
+        if ('error' in created) {
+          if (created.error === 'too_large') toast.error(t('portal:agentImageTooLarge', { name: file.name }))
+          else if (created.error === 'unsupported') toast.error(t('portal:agentImageUnsupported', { name: file.name }))
+          else toast.error(t('portal:agentFileInvalidPath'))
+          continue
+        }
+        next[created.file.path] = created.file
+        lastPath = created.file.path
+        added++
+        continue
+      }
       if (file.size > MAX_ATTACH_BYTES) {
         toast.error(t('portal:agentFileTooLarge', { name: file.name }))
         continue
       }
       const norm = normalizeWorkspacePath(file.name)
       if (!norm) continue
-      next[norm] = { path: norm, content: await file.text(), updatedAt: Date.now() }
+      next[norm] = { path: norm, content: await file.text(), updatedAt: Date.now(), kind: 'text' }
       lastPath = norm
       added++
     }
@@ -810,8 +914,14 @@ function Workspace({ userId, group }: { userId: number | undefined; group: strin
         })
         if (selectedFile === path) setSelectedFile(null)
       }}
+      onUploadFiles={handleAttachFiles}
       enabledGroups={enabledToolGroups}
       onToggleGroup={toggleToolGroup}
+      imageModels={imageModels}
+      defaultImageModel={defaultImageModel}
+      onDefaultImageModelChange={setDefaultImageModel}
+      confirmImageCalls={confirmImageCalls}
+      onConfirmImageCallsChange={setConfirmImageCalls}
       mcpEnabled={mcpEnabled}
       onToggleMcp={() => setMcpEnabled((v) => !v)}
       mcpCatalog={mcpQuery.data ?? null}
@@ -1043,6 +1153,10 @@ function Workspace({ userId, group }: { userId: number | undefined; group: strin
 
                       <div className="grid w-full grid-cols-1 gap-2.5 text-left sm:grid-cols-2">
                         {[
+                          ...(enabledToolGroups.includes('image') &&
+                          (imageModels.length > 0 || defaultImageModel.trim() !== '')
+                            ? [AGENT_IMAGE_STARTER]
+                            : []),
                           ...(mcpEnabled && mcpQuery.data?.hasAdminTools ? AGENT_MCP_OPS_STARTERS : []),
                           ...AGENT_STARTER_TASKS,
                         ].map((task) => (
@@ -1267,7 +1381,11 @@ function Workspace({ userId, group }: { userId: number | undefined; group: strin
                             onClick={() => openArtifactFile(path)}
                             className="inline-flex max-w-44 cursor-pointer items-center gap-1 rounded-md border border-border/80 bg-muted/40 px-2 py-0.5 font-mono text-[11px] text-foreground/85 hover:bg-muted"
                           >
-                            <FileCode2 aria-hidden className="h-3 w-3 shrink-0 text-primary-ink" />
+                            {files[path]?.kind === 'image' ? (
+                              <ImageIcon aria-hidden className="h-3 w-3 shrink-0 text-primary-ink" />
+                            ) : (
+                              <FileCode2 aria-hidden className="h-3 w-3 shrink-0 text-primary-ink" />
+                            )}
                             <span className="truncate">{path}</span>
                           </button>
                         ))}
@@ -1347,7 +1465,7 @@ function Workspace({ userId, group }: { userId: number | undefined; group: strin
                         ref={attachInputRef}
                         type="file"
                         multiple
-                        accept=".txt,.md,.markdown,.json,.csv,.html,.htm,.svg,.js,.ts,.tsx,.jsx,.py,.rs,.go,.yaml,.yml,.toml,.sql,.css,.sh"
+                        accept=".txt,.md,.markdown,.json,.csv,.html,.htm,.svg,.js,.ts,.tsx,.jsx,.py,.rs,.go,.yaml,.yml,.toml,.sql,.css,.sh,.png,.jpg,.jpeg,.webp,.gif,image/png,image/jpeg,image/webp,image/gif"
                         className="hidden"
                         onChange={(e) => {
                           void handleAttachFiles(e.target.files)

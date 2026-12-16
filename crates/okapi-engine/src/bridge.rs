@@ -28,6 +28,15 @@ pub trait DataPlaneBridge: Send + Sync {
 
     async fn messages(&self, state: AppState, headers: HeaderMap, body: Bytes) -> Response;
 
+    async fn images_generations(
+        &self,
+        state: AppState,
+        headers: HeaderMap,
+        body: Bytes,
+    ) -> Response;
+
+    async fn images_edits(&self, state: AppState, headers: HeaderMap, body: Bytes) -> Response;
+
     async fn playground_parameters(
         &self,
         state: &AppState,
@@ -273,6 +282,21 @@ impl DataPlaneBridge for HttpDataPlaneBridge {
 
     async fn messages(&self, state: AppState, headers: HeaderMap, body: Bytes) -> Response {
         self.relay_post(&state, "/v1/messages", &headers, body)
+            .await
+    }
+
+    async fn images_generations(
+        &self,
+        state: AppState,
+        headers: HeaderMap,
+        body: Bytes,
+    ) -> Response {
+        self.relay_post(&state, "/v1/images/generations", &headers, body)
+            .await
+    }
+
+    async fn images_edits(&self, state: AppState, headers: HeaderMap, body: Bytes) -> Response {
+        self.relay_post(&state, "/v1/images/edits", &headers, body)
             .await
     }
 

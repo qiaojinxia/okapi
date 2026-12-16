@@ -1,11 +1,23 @@
-import { ChevronRight, FileCode2, Play, Send, Server, ShieldAlert, Wrench } from 'lucide-react'
+import {
+  ChevronRight,
+  Download,
+  FileCode2,
+  Image as ImageIcon,
+  Play,
+  Send,
+  Server,
+  ShieldAlert,
+  Wrench,
+} from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { downloadImageAsset, formatBytes, resolveImageSrc } from './agent-images'
 import { prettyArguments } from './tools'
 import type { ToolCall } from './use-chat-stream'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { CopyButton } from '@/components/ui/copy-button'
+import { IconButton } from '@/components/ui/icon-button'
 import { Textarea } from '@/components/ui/textarea'
 
 /// 助手回复里的工具调用：一个调用一张可折叠卡片（与"推理过程"同为折叠展示）。
@@ -32,6 +44,8 @@ export function ToolCallList({
   const pendingCalls = calls.filter((call) => call.result === undefined)
   const pendingBuiltin = pendingCalls.filter((call) => call.builtin === true)
   const pendingWriteCount = pendingBuiltin.filter((call) => call.isWrite === true).length
+  const pendingPaidCount = pendingBuiltin.filter((call) => call.isPaid === true).length
+  const needsElevatedWarning = pendingWriteCount > 0 || pendingPaidCount > 0
   const missingManual = pendingCalls.filter(
     (call) => (results[call.id] ?? '').trim() === '',
   ).length
@@ -59,7 +73,7 @@ export function ToolCallList({
         <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
           <span
             className={
-              pendingWriteCount > 0 && canApprove
+              needsElevatedWarning && canApprove
                 ? 'inline-flex items-center gap-1.5 text-xs font-medium text-warning-ink'
                 : 'text-xs text-muted-foreground'
             }
@@ -70,6 +84,11 @@ export function ToolCallList({
                 <>
                   <ShieldAlert aria-hidden className="h-3.5 w-3.5 shrink-0" />
                   <span>{t('portal:agentMcpWriteAwaitingApproval', { n: pendingWriteCount })}</span>
+                </>
+              ) : pendingPaidCount > 0 ? (
+                <>
+                  <ShieldAlert aria-hidden className="h-3.5 w-3.5 shrink-0" />
+                  <span>{t('portal:agentImageAwaitingApproval', { n: pendingPaidCount })}</span>
                 </>
               ) : (
                 t('portal:agentToolAwaitingApproval', { n: pendingBuiltin.length })
@@ -154,97 +173,175 @@ function ToolCallCard({
             : 'muted'
           : 'success'
 
+  const images = call.images ?? []
+
   return (
-    <details
-      open={open}
-      onToggle={(event) => setOpen(event.currentTarget.open)}
-      data-slot="tool-call"
-      data-state={streaming ? 'streaming' : pending ? 'pending' : 'done'}
-      className="group rounded-lg border border-border bg-background/70 text-xs"
-    >
-      <summary className="flex cursor-pointer list-none items-center gap-2 rounded-lg px-2.5 py-1.5 outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 [&::-webkit-details-marker]:hidden">
-        <ChevronRight aria-hidden className="h-3 w-3 shrink-0 text-muted-foreground transition-transform group-open:rotate-90" />
-        {call.source === 'mcp' ? (
-          <Server aria-hidden className="h-3.5 w-3.5 shrink-0 text-primary" />
-        ) : (
-          <Wrench aria-hidden className="h-3.5 w-3.5 shrink-0 text-primary" />
-        )}
-        <span className="shrink-0 font-mono font-medium text-foreground">{call.name}</span>
-        {call.source === 'mcp' && (
-          <Badge variant={call.isWrite ? 'warning' : 'info'} className="min-h-4 shrink-0 px-1.5 py-0 text-[10px]">
-            {call.isWrite ? t('portal:agentMcpWriteBadge') : t('portal:agentMcpBadge')}
-          </Badge>
-        )}
-        <span className="min-w-0 flex-1 truncate font-mono text-muted-foreground" title={preview}>
-          {preview === '' && !streaming ? t('portal:playgroundToolEmptyArgs') : preview}
-        </span>
-        {call.durationMs !== undefined && !pending && (
-          <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground tabular-nums">
-            {call.durationMs} ms
+    <div className="space-y-1.5">
+      <details
+        open={open}
+        onToggle={(event) => setOpen(event.currentTarget.open)}
+        data-slot="tool-call"
+        data-state={streaming ? 'streaming' : pending ? 'pending' : 'done'}
+        className="group rounded-lg border border-border bg-background/70 text-xs"
+      >
+        <summary className="flex cursor-pointer list-none items-center gap-2 rounded-lg px-2.5 py-1.5 outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 [&::-webkit-details-marker]:hidden">
+          <ChevronRight aria-hidden className="h-3 w-3 shrink-0 text-muted-foreground transition-transform group-open:rotate-90" />
+          {call.source === 'mcp' ? (
+            <Server aria-hidden className="h-3.5 w-3.5 shrink-0 text-primary" />
+          ) : call.source === 'image' ? (
+            <ImageIcon aria-hidden className="h-3.5 w-3.5 shrink-0 text-primary" />
+          ) : (
+            <Wrench aria-hidden className="h-3.5 w-3.5 shrink-0 text-primary" />
+          )}
+          <span className="shrink-0 font-mono font-medium text-foreground">{call.name}</span>
+          {call.source === 'mcp' && (
+            <Badge variant={call.isWrite ? 'warning' : 'info'} className="min-h-4 shrink-0 px-1.5 py-0 text-[10px]">
+              {call.isWrite ? t('portal:agentMcpWriteBadge') : t('portal:agentMcpBadge')}
+            </Badge>
+          )}
+          {call.source === 'image' && (
+            <Badge variant="warning" className="min-h-4 shrink-0 px-1.5 py-0 text-[10px]">
+              {t('portal:agentImageBadge')}
+            </Badge>
+          )}
+          <span className="min-w-0 flex-1 truncate font-mono text-muted-foreground" title={preview}>
+            {preview === '' && !streaming ? t('portal:playgroundToolEmptyArgs') : preview}
           </span>
-        )}
-        <Badge variant={badgeVariant} className="shrink-0">
-          {status}
-        </Badge>
-      </summary>
-      <div className="space-y-2 border-t border-border/70 p-2.5">
-        <div>
-          <div className="mb-1 flex items-center justify-between">
-            <span className="font-medium text-muted-foreground">{t('portal:playgroundToolArgs')}</span>
-            {args.text !== '' && (
-              <CopyButton value={args.text} label={t('portal:playgroundToolCopyArgs')} size="xs" />
-            )}
-          </div>
-          <pre
-            className="max-h-64 overflow-auto rounded-md bg-muted/50 p-2 font-mono leading-5 whitespace-pre-wrap break-all"
-            data-slot="tool-call-args"
-          >
-            {args.text === '' ? t('portal:playgroundToolEmptyArgs') : args.text}
-          </pre>
-        </div>
-        {!pending && (
+          {call.durationMs !== undefined && !pending && (
+            <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground tabular-nums">
+              {call.durationMs} ms
+            </span>
+          )}
+          <Badge variant={badgeVariant} className="shrink-0">
+            {status}
+          </Badge>
+        </summary>
+        <div className="space-y-2 border-t border-border/70 p-2.5">
           <div>
-            <div className="mb-1 flex items-center justify-between gap-2">
-              <span className="font-medium text-muted-foreground">{t('portal:playgroundToolResult')}</span>
-              {call.artifactPath && onOpenArtifact && (
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="outline"
-                  onClick={() => onOpenArtifact(call.artifactPath!)}
-                >
-                  <FileCode2 className="h-3 w-3" />
-                  {t('portal:agentToolOpenFile', { path: call.artifactPath })}
-                </Button>
+            <div className="mb-1 flex items-center justify-between">
+              <span className="font-medium text-muted-foreground">{t('portal:playgroundToolArgs')}</span>
+              {args.text !== '' && (
+                <CopyButton value={args.text} label={t('portal:playgroundToolCopyArgs')} size="xs" />
               )}
             </div>
             <pre
               className="max-h-64 overflow-auto rounded-md bg-muted/50 p-2 font-mono leading-5 whitespace-pre-wrap break-all"
-              data-slot="tool-call-result"
+              data-slot="tool-call-args"
             >
-              {call.result}
+              {args.text === '' ? t('portal:playgroundToolEmptyArgs') : args.text}
             </pre>
           </div>
-        )}
-        {pending && respondable && (
-          <div>
-            <span className="mb-1 block font-medium text-muted-foreground">
-              {t('portal:playgroundToolResult')}
-            </span>
-            <Textarea
-              rows={3}
-              value={value}
-              aria-label={t('portal:playgroundToolResultFor', { name: call.name })}
-              placeholder={
-                call.builtin
-                  ? t('portal:agentToolOverridePlaceholder')
-                  : t('portal:playgroundToolResultPlaceholder')
-              }
-              onChange={(event) => onValue(event.target.value)}
-            />
-          </div>
-        )}
-      </div>
-    </details>
+          {!pending && (
+            <div>
+              <div className="mb-1 flex items-center justify-between gap-2">
+                <span className="font-medium text-muted-foreground">{t('portal:playgroundToolResult')}</span>
+                {call.artifactPath && onOpenArtifact && (
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    onClick={() => onOpenArtifact(call.artifactPath!)}
+                  >
+                    {call.source === 'image' ? (
+                      <ImageIcon className="h-3 w-3" />
+                    ) : (
+                      <FileCode2 className="h-3 w-3" />
+                    )}
+                    {t('portal:agentToolOpenFile', { path: call.artifactPath })}
+                  </Button>
+                )}
+              </div>
+              <pre
+                className="max-h-64 overflow-auto rounded-md bg-muted/50 p-2 font-mono leading-5 whitespace-pre-wrap break-all"
+                data-slot="tool-call-result"
+              >
+                {call.result}
+              </pre>
+            </div>
+          )}
+          {pending && respondable && (
+            <div>
+              <span className="mb-1 block font-medium text-muted-foreground">
+                {t('portal:playgroundToolResult')}
+              </span>
+              <Textarea
+                rows={3}
+                value={value}
+                aria-label={t('portal:playgroundToolResultFor', { name: call.name })}
+                placeholder={
+                  call.builtin
+                    ? t('portal:agentToolOverridePlaceholder')
+                    : t('portal:playgroundToolResultPlaceholder')
+                }
+                onChange={(event) => onValue(event.target.value)}
+              />
+            </div>
+          )}
+        </div>
+      </details>
+
+      {images.length > 0 && (
+        <div
+          data-slot="tool-call-images"
+          className={images.length > 1 ? 'grid grid-cols-1 gap-2 sm:grid-cols-2' : 'max-w-md'}
+        >
+          {images.map((img) => {
+            const src = resolveImageSrc(img)
+            const sizeLabel = formatBytes(img.sizeBytes)
+            return (
+              <div
+                key={img.path}
+                data-slot="tool-call-image"
+                data-image-path={img.path}
+                className="overflow-hidden rounded-xl border border-border bg-card shadow-xs"
+              >
+                {src ? (
+                  <button
+                    type="button"
+                    onClick={() => onOpenArtifact?.(img.path)}
+                    className="block w-full cursor-pointer bg-muted/25 outline-none focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-primary/70"
+                  >
+                    <img
+                      src={src}
+                      alt={img.revisedPrompt || img.path}
+                      className="max-h-72 w-full object-contain"
+                    />
+                  </button>
+                ) : (
+                  <div className="flex min-h-24 items-center justify-center bg-muted/25 p-4 text-center text-xs text-muted-foreground">
+                    {t('portal:agentImageExpired')}
+                  </div>
+                )}
+                <div className="flex items-center justify-between gap-2 border-t border-border/70 px-2.5 py-1.5 text-[11px]">
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <ImageIcon aria-hidden className="h-3 w-3 shrink-0 text-primary" />
+                    <button
+                      type="button"
+                      onClick={() => onOpenArtifact?.(img.path)}
+                      className="truncate font-mono text-foreground hover:underline"
+                    >
+                      {img.path}
+                    </button>
+                    {sizeLabel && (
+                      <span className="shrink-0 font-mono text-[10px] text-muted-foreground tabular-nums">
+                        {sizeLabel}
+                      </span>
+                    )}
+                  </div>
+                  {src && (
+                    <IconButton
+                      icon={Download}
+                      label={t('portal:agentImageDownload')}
+                      onClick={() => downloadImageAsset(img.path, img)}
+                      className="h-6 w-6 shrink-0"
+                    />
+                  )}
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      )}
+    </div>
   )
 }

@@ -3,6 +3,7 @@ import type { Page, Route } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import type { ParameterProfile } from '../src/features/playground/parameters'
+import { isImageGenerationModel, isSafeImageSrc } from '../src/features/playground/agent-images'
 import { evaluateMath } from '../src/features/playground/agent-math'
 import { applyChunk, MAX_TOOL_CALLS } from '../src/features/playground/chat-stream'
 
@@ -1208,4 +1209,221 @@ test('Agent 系统 MCP 控制面：按权限动态发现、只读自动执行、
     'channel_toggle',
   ])
   await expect(page.locator('[data-role="assistant"]').last()).toContainText('Channel #7 has been disabled after your approval.')
+})
+
+test('Agent 图片识别与 URL 安全守卫：不误判纯视觉输入模型，严防危险协议', () => {
+  expect(
+    isImageGenerationModel({
+      model: 'gpt-4o',
+      display_name: 'GPT-4o',
+      vendor: 'OpenAI',
+      mode: 'ratio',
+      model_ratio: '1',
+      completion_ratio: '4',
+      cache_ratio: null,
+      cache_write_ratio: null,
+      audio_ratio: null,
+      audio_completion_ratio: null,
+      image_ratio: '2.5',
+      per_call_price_micro: null,
+      groups: ['default'],
+    }),
+  ).toBe(false)
+  expect(
+    isImageGenerationModel({
+      model: 'custom-draw-v1',
+      display_name: 'Custom Draw',
+      vendor: 'Custom',
+      catalog_config: { kind: 'image_generation', output_modalities: ['image'] },
+      mode: 'per_call',
+      model_ratio: null,
+      completion_ratio: null,
+      cache_ratio: null,
+      cache_write_ratio: null,
+      audio_ratio: null,
+      audio_completion_ratio: null,
+      image_ratio: null,
+      per_call_price_micro: 40_000,
+      groups: ['default'],
+    }),
+  ).toBe(true)
+  expect(
+    isImageGenerationModel({
+      model: 'gpt-image-1',
+      display_name: 'GPT Image 1',
+      vendor: 'OpenAI',
+      mode: 'per_call',
+      model_ratio: null,
+      completion_ratio: null,
+      cache_ratio: null,
+      cache_write_ratio: null,
+      audio_ratio: null,
+      audio_completion_ratio: null,
+      image_ratio: null,
+      per_call_price_micro: 40_000,
+      groups: ['default'],
+    }),
+  ).toBe(true)
+
+  expect(isSafeImageSrc('blob:http://127.0.0.1:4173/abc-123')).toBe(true)
+  expect(isSafeImageSrc('https://cdn.example.com/a.png')).toBe(true)
+  expect(isSafeImageSrc('data:image/png;base64,iVBORw0KGgo=')).toBe(true)
+  expect(isSafeImageSrc('data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=')).toBe(false)
+  expect(isSafeImageSrc('javascript:alert(1)')).toBe(false)
+})
+
+const TINY_PNG_B64 =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
+const TINY_PNG_EDIT_B64 =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+
+test('Agent 系统图片 API：计费生图默认确认闸、缩略图预览与工作区入库、二次改图与上下文零 base64 泄漏', async ({ page }) => {
+  const imageCalls: Array<{ path: string; body: Record<string, unknown> }> = []
+  const bodies = await prepare(page, {
+    respond: (n) => {
+      if (n === 1) {
+        return toolSse([
+          {
+            id: 'call_img_gen_1',
+            name: 'generate_image',
+            args: JSON.stringify({ prompt: 'minimalist okapi gateway icon', size: '1024x1024' }),
+          },
+        ])
+      }
+      if (n === 2) {
+        return sseBody('Generated `images/gen-001.png` for you.')
+      }
+      if (n === 3) {
+        return toolSse([
+          {
+            id: 'call_img_edit_1',
+            name: 'edit_image',
+            args: JSON.stringify({
+              image_path: 'images/gen-001.png',
+              prompt: 'switch to neon dark theme',
+            }),
+          },
+        ])
+      }
+      return sseBody('Updated to neon dark theme in `images/edit-001.png`.')
+    },
+  })
+
+  // 给目录加上图片生成模型 gpt-image-1
+  await page.route('**/api/pricing**', async (route) => {
+    await route.fulfill({
+      json: {
+        ...PRICING,
+        models: [
+          ...PRICING.models,
+          {
+            model: 'gpt-image-1',
+            display_name: 'GPT Image 1',
+            vendor: 'OpenAI',
+            catalog_config: { kind: 'image_generation', output_modalities: ['image'] },
+            mode: 'per_call',
+            model_ratio: null,
+            completion_ratio: null,
+            cache_ratio: null,
+            cache_write_ratio: null,
+            audio_ratio: null,
+            audio_completion_ratio: null,
+            image_ratio: null,
+            per_call_price_micro: 40_000,
+            groups: ['default', 'vip'],
+          },
+        ],
+      },
+    })
+  })
+
+  await page.route('**/api/me/playground/images/*', async (route) => {
+    const req = route.request()
+    const path = new URL(req.url()).pathname
+    const body = JSON.parse(req.postData() ?? '{}') as Record<string, unknown>
+    imageCalls.push({ path, body })
+    if (path.endsWith('/generations')) {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          created: 1_700_000_000,
+          data: [{ b64_json: TINY_PNG_B64, revised_prompt: 'clean minimalist okapi gateway icon' }],
+        }),
+      })
+      return
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        created: 1_700_000_001,
+        data: [{ b64_json: TINY_PNG_EDIT_B64, revised_prompt: 'neon dark okapi gateway icon' }],
+      }),
+    })
+  })
+
+  await page.goto('/portal/playground')
+  await page.locator('[data-slot="playground-mode-switch"]').getByRole('button', { name: 'Agent' }).click()
+
+  // 空状态露出图片快捷任务；工具面板自动识别出 1 个图片模型且默认开启生图确认闸
+  await expect(page.locator('[data-agent-starter="image_studio"]')).toBeVisible()
+  const input = page.getByPlaceholder(/Enter to send/)
+  await input.fill('/tools')
+  await page.keyboard.press('Enter')
+  const imagePanel = page.locator('[data-slot="agent-image-panel"]')
+  await expect(imagePanel).toBeVisible()
+  await expect(imagePanel).toContainText('1 image model(s)')
+
+  // 第 1 步：触发 generate_image —— Auto 模式下默认受生图确认闸拦截，点批准前绝不调图片 API
+  await send(page, 'Design a gateway icon')
+  await expect.poll(() => bodies.length).toBe(1)
+  expect(bodies[0].tools?.some((item) => item.function.name === 'generate_image')).toBe(true)
+  expect(bodies[0].tools?.some((item) => item.function.name === 'edit_image')).toBe(true)
+  expect(imageCalls).toHaveLength(0)
+
+  await expect(page.locator('[data-slot="tool-calls"]').last()).toContainText('Image API')
+  await expect(page.locator('[data-slot="tool-calls"]').last()).toContainText('billed image API call(s) awaiting your confirmation')
+
+  // 点击批准执行
+  await page.getByRole('button', { name: 'Approve & run' }).click()
+  await expect.poll(() => bodies.length).toBe(2)
+  await expect(page.locator('[data-role="assistant"]').last()).toContainText('Generated images/gen-001.png for you.')
+
+  // 断言后端收到的生图请求自动补全默认图片模型 gpt-image-1
+  expect(imageCalls).toHaveLength(1)
+  expect(imageCalls[0].path).toBe('/api/me/playground/images/generations')
+  expect(imageCalls[0].body).toMatchObject({
+    model: 'gpt-image-1',
+    prompt: 'minimalist okapi gateway icon',
+    n: 1,
+    size: '1024x1024',
+  })
+
+  // 断言回传给大模型的 tool 消息含工作区路径与 revised_prompt，且严禁泄漏原始 base64
+  const genToolMsg = bodies[1].messages.find((m) => m.role === 'tool')
+  expect(genToolMsg?.content).toContain('images/gen-001.png')
+  expect(genToolMsg?.content).toContain('clean minimalist okapi gateway icon')
+  expect(genToolMsg?.content).not.toContain(TINY_PNG_B64)
+
+  // 聊天气泡与右侧工作区均渲染出 blob: 预览图
+  await expect(page.locator('[data-slot="tool-call-image"][data-image-path="images/gen-001.png"] img')).toHaveAttribute('src', /^blob:/)
+  await expect(page.locator('[data-workspace-file="images/gen-001.png"]')).toBeVisible()
+  await expect(page.locator('[data-slot="agent-file-viewer"] img')).toHaveAttribute('src', /^blob:/)
+
+  // 关闭生图确认闸后，第 2 步 edit_image 在 Auto 模式下自动执行并携带工作区原图 data URL
+  await page.locator('[data-workspace-tab="tools"]').click()
+  await imagePanel.getByRole('switch', { name: /Confirm before billed image calls/ }).click()
+
+  await send(page, 'Make it neon dark mode')
+  await expect.poll(() => bodies.length).toBe(4)
+  await expect(page.locator('[data-role="assistant"]').last()).toContainText('Updated to neon dark theme in images/edit-001.png.')
+
+  expect(imageCalls).toHaveLength(2)
+  expect(imageCalls[1].path).toBe('/api/me/playground/images/edits')
+  const sentImages = imageCalls[1].body.images as Array<{ image_url: string }>
+  expect(sentImages).toHaveLength(1)
+  expect(sentImages[0].image_url).toMatch(/^data:image\/png;base64,/)
+  await expect(page.locator('[data-slot="tool-call-image"][data-image-path="images/edit-001.png"] img')).toHaveAttribute('src', /^blob:/)
+  await expect(page.locator('[data-workspace-file="images/edit-001.png"]')).toBeVisible()
 })

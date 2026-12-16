@@ -63,6 +63,19 @@ impl bridge::DataPlaneBridge for GatewayDataPlane {
         chat::messages(State(state), headers, body).await
     }
 
+    async fn images_generations(
+        &self,
+        state: AppState,
+        headers: HeaderMap,
+        body: Bytes,
+    ) -> Response {
+        images::images_bytes(state, headers, body).await
+    }
+
+    async fn images_edits(&self, state: AppState, headers: HeaderMap, body: Bytes) -> Response {
+        images::edits_bytes(state, headers, body).await
+    }
+
     async fn playground_parameters(
         &self,
         state: &AppState,

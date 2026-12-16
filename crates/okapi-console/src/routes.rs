@@ -425,8 +425,18 @@ fn portal_routes() -> ConsoleRouter {
         .route("/api/pricing/models", get(portal::public_models))
         .route("/api/pricing/groups", get(portal::public_groups))
         .route("/api/notices", get(portal::notices))
-        // Playground（§11.39）：同源流式中继到数据面处理器 + 站点预设公开读
+        // Playground（§11.39）：同源流式中继到数据面处理器 + 图片同步中继 + 站点预设公开读
         .route("/api/me/playground/chat", post(playground::chat))
+        .route(
+            "/api/me/playground/images/generations",
+            post(playground::images_generations),
+        )
+        .route(
+            "/api/me/playground/images/edits",
+            post(playground::images_edits).layer(axum::extract::DefaultBodyLimit::max(
+                playground::PLAYGROUND_IMAGE_EDIT_BODY_LIMIT + 1024 * 1024,
+            )),
+        )
         .route("/api/me/playground/parameters", get(playground::parameters))
         .route("/api/playground/presets", get(playground::presets))
 }

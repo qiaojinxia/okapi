@@ -2,7 +2,7 @@
 use super::AppError;
 use super::AppState;
 use axum::extract::{FromRequest, Request};
-use axum::http::header;
+use axum::http::{HeaderMap, header};
 use base64::Engine as _;
 use bytes::Bytes;
 use serde::{Deserialize, Serialize};
@@ -319,46 +319,74 @@ pub(super) fn is_subscription(candidate: &okapi_store::ChannelCandidate) -> bool
         .is_some_and(|adapter| adapter.kind == okapi_providers::registry::AdapterKind::CodexOAuth)
 }
 
-pub(super) async fn read(req: Request, state: &AppState, edit: bool) -> Result<Input, AppError> {
-    let is_multipart = req
-        .headers()
+fn is_multipart(headers: &HeaderMap) -> bool {
+    headers
         .get(header::CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.split(';').next())
-        .is_some_and(|value| value.trim().eq_ignore_ascii_case("multipart/form-data"));
-    if edit && is_multipart {
-        let mut form = axum::extract::Multipart::from_request(req, state)
+        .is_some_and(|value| value.trim().eq_ignore_ascii_case("multipart/form-data"))
+}
+
+async fn read_multipart(req: Request, state: &AppState) -> Result<Input, AppError> {
+    let mut form = axum::extract::Multipart::from_request(req, state)
+        .await
+        .map_err(|error| {
+            AppError::new(error.status(), okapi_api::codes::BAD_REQUEST).with_param("multipart")
+        })?;
+    let mut parts = Vec::new();
+    while let Some(field) = form
+        .next_field()
+        .await
+        .map_err(|error| multipart_error(&error))?
+    {
+        let name = field.name().unwrap_or_default().to_owned();
+        let filename = field.file_name().map(str::to_owned);
+        let content_type = field.content_type().map(str::to_owned);
+        let bytes = field
+            .bytes()
             .await
-            .map_err(|error| {
-                AppError::new(error.status(), okapi_api::codes::BAD_REQUEST).with_param("multipart")
-            })?;
-        let mut parts = Vec::new();
-        while let Some(field) = form
-            .next_field()
-            .await
-            .map_err(|error| multipart_error(&error))?
-        {
-            let name = field.name().unwrap_or_default().to_owned();
-            let filename = field.file_name().map(str::to_owned);
-            let content_type = field.content_type().map(str::to_owned);
-            let bytes = field
-                .bytes()
-                .await
-                .map_err(|error| multipart_error(&error))?;
-            parts.push((name, filename, content_type, bytes));
-        }
-        let (model, units, stream, partial_images, parts) = multipart(parts)?;
+            .map_err(|error| multipart_error(&error))?;
+        parts.push((name, filename, content_type, bytes));
+    }
+    let (model, units, stream, partial_images, parts) = multipart(parts)?;
+    Ok(Input {
+        model,
+        units,
+        stream,
+        partial_images,
+        body: Payload::Multipart(parts),
+    })
+}
+
+pub(super) async fn read(req: Request, state: &AppState, edit: bool) -> Result<Input, AppError> {
+    if edit && is_multipart(req.headers()) {
+        read_multipart(req, state).await
+    } else {
+        let bytes = Bytes::from_request(req, state).await.map_err(|error| {
+            AppError::new(error.status(), okapi_api::codes::BAD_REQUEST).with_param("body")
+        })?;
+        let (model, units, stream, partial_images, body) = json(&bytes, edit)?;
         Ok(Input {
             model,
             units,
             stream,
             partial_images,
-            body: Payload::Multipart(parts),
+            body: Payload::Json(body),
         })
+    }
+}
+
+pub(super) async fn read_bytes(
+    headers: &HeaderMap,
+    bytes: Bytes,
+    state: &AppState,
+    edit: bool,
+) -> Result<Input, AppError> {
+    if edit && is_multipart(headers) {
+        let mut req = Request::new(axum::body::Body::from(bytes));
+        *req.headers_mut() = headers.clone();
+        read_multipart(req, state).await
     } else {
-        let bytes = Bytes::from_request(req, state).await.map_err(|error| {
-            AppError::new(error.status(), okapi_api::codes::BAD_REQUEST).with_param("body")
-        })?;
         let (model, units, stream, partial_images, body) = json(&bytes, edit)?;
         Ok(Input {
             model,

@@ -5,7 +5,7 @@
 
 use super::admission::Payer;
 use super::state::AppState;
-use axum::body::Body;
+use axum::body::{Body, Bytes};
 use axum::extract::{Request, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
@@ -38,6 +38,20 @@ pub async fn images(State(state): State<AppState>, req: Request) -> Response {
     Box::pin(receive(state, req, "/v1/images/generations")).await
 }
 
+pub async fn images_bytes(state: AppState, headers: HeaderMap, body: Bytes) -> Response {
+    Box::pin(receive_bytes(
+        state,
+        headers,
+        body,
+        "/v1/images/generations",
+    ))
+    .await
+}
+
+pub async fn edits_bytes(state: AppState, headers: HeaderMap, body: Bytes) -> Response {
+    Box::pin(receive_bytes(state, headers, body, "/v1/images/edits")).await
+}
+
 async fn receive(state: AppState, req: Request, endpoint: &str) -> Response {
     let request_id = okapi_kernel::clients::new_request_id();
     let started = Instant::now();
@@ -45,6 +59,30 @@ async fn receive(state: AppState, req: Request, endpoint: &str) -> Response {
     let result = async {
         let key = super::auth::authenticate_data_plane(&state, &headers).await?;
         let input = request::read(req, &state, endpoint == "/v1/images/edits").await?;
+        handle(
+            &state, &key, &headers, input, request_id, started, endpoint, None,
+        )
+        .await
+    }
+    .await;
+    match result {
+        Ok(resp) => with_request_id(resp, request_id),
+        Err(error) => error.into_response_with(Some(request_id)),
+    }
+}
+
+async fn receive_bytes(
+    state: AppState,
+    headers: HeaderMap,
+    body: Bytes,
+    endpoint: &str,
+) -> Response {
+    let request_id = okapi_kernel::clients::new_request_id();
+    let started = Instant::now();
+    let result = async {
+        let key = super::auth::authenticate_data_plane(&state, &headers).await?;
+        let input =
+            request::read_bytes(&headers, body, &state, endpoint == "/v1/images/edits").await?;
         handle(
             &state, &key, &headers, input, request_id, started, endpoint, None,
         )

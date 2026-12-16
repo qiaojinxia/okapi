@@ -70,6 +70,39 @@ async fn mock_stream(body: axum::body::Bytes) -> axum::response::Response {
         .into_response()
 }
 
+/// mock OpenAI 图片生成上游：返回 1x1 PNG base64 与 revised_prompt。
+async fn mock_image_gen(body: axum::body::Bytes) -> axum::response::Response {
+    let req: Value = serde_json::from_slice(&body).unwrap();
+    let n = usize::try_from(req["n"].as_u64().unwrap_or(1)).unwrap_or(1);
+    let prompt = req["prompt"].as_str().unwrap_or_default();
+    axum::Json(json!({
+        "created": 1_700_000_000,
+        "data": (0..n)
+            .map(|_| json!({
+                "b64_json": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+                "revised_prompt": format!("refined: {prompt}")
+            }))
+            .collect::<Vec<_>>()
+    }))
+    .into_response()
+}
+
+/// mock OpenAI 图片编辑上游：支持 JSON `images[].image_url`，返回编辑后的 PNG base64。
+async fn mock_image_edit(body: axum::body::Bytes) -> axum::response::Response {
+    let req: Value = serde_json::from_slice(&body).unwrap();
+    let images = req["images"].as_array().expect("edit must send images[]");
+    assert_ne!(images.as_slice(), []);
+    let prompt = req["prompt"].as_str().unwrap_or_default();
+    axum::Json(json!({
+        "created": 1_700_000_000,
+        "data": [{
+            "b64_json": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+            "revised_prompt": format!("edited: {prompt}")
+        }]
+    }))
+    .into_response()
+}
+
 struct TestEnv {
     pg: PgPool,
     state: gateway::state::AppState,
@@ -77,6 +110,7 @@ struct TestEnv {
     token: String,
     user_id: i64,
     model: String,
+    image_model: String,
 }
 
 async fn setup() -> TestEnv {
@@ -85,6 +119,7 @@ async fn setup() -> TestEnv {
     let redis_url = std::env::var("OKAPI_REDIS_URL").expect("需要 OKAPI_REDIS_URL");
     let suffix = Uuid::new_v4().simple().to_string();
     let model = format!("pg-{}", &suffix[..12]);
+    let image_model = format!("pg-img-{}", &suffix[..12]);
 
     let pg = okapi_store::connect_pg(&database_url).await.unwrap();
     okapi_store::run_migrations(&pg).await.unwrap();
@@ -102,8 +137,24 @@ async fn setup() -> TestEnv {
     okapi_store::provision::create_model_ratio(&pg, &model, "1", "1", "1")
         .await
         .unwrap();
+    let image_model_id: i64 =
+        sqlx::query_scalar("INSERT INTO models (model_name) VALUES ($1) RETURNING id")
+            .bind(&image_model)
+            .fetch_one(&pg)
+            .await
+            .unwrap();
+    sqlx::query(
+        "INSERT INTO model_pricing (model_id, pricing_mode, per_call_price_micro) VALUES ($1, 'per_call', 40000)",
+    )
+    .bind(image_model_id)
+    .execute(&pg)
+    .await
+    .unwrap();
 
-    let mock_app = axum::Router::new().route("/v1/chat/completions", post(mock_stream));
+    let mock_app = axum::Router::new()
+        .route("/v1/chat/completions", post(mock_stream))
+        .route("/v1/images/generations", post(mock_image_gen))
+        .route("/v1/images/edits", post(mock_image_edit));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let mock = listener.local_addr().unwrap();
     tokio::spawn(async move {
@@ -115,7 +166,7 @@ async fn setup() -> TestEnv {
         "openai",
         &format!("http://{mock}/v1"),
         "mock-credential",
-        &[model.as_str()],
+        &[model.as_str(), image_model.as_str()],
         false,
         None,
     )
@@ -162,6 +213,7 @@ async fn setup() -> TestEnv {
         token,
         user_id,
         model,
+        image_model,
     }
 }
 
@@ -656,4 +708,133 @@ async fn relay_selected_key_header_is_validated() {
         .await
         .unwrap();
     assert_eq!(resp.status(), 401, "没有登录 key 不能借头选令牌");
+}
+
+/// Playground 同步图片中继（generations + edits）：走数据面同一套鉴权、选令牌计费与响应形状。
+#[tokio::test]
+async fn relay_images_generations_and_edits_bill_selected_key() {
+    let env = setup().await;
+    let (key_id, _) = extra_key(&env.pg, env.user_id, true, None).await;
+    let client = reqwest::Client::new();
+
+    // 1. 同步生图，按选中的令牌计费
+    let gen_resp = client
+        .post(format!(
+            "http://{}/api/me/playground/images/generations",
+            env.addr
+        ))
+        .bearer_auth(&env.token)
+        .header("x-okapi-playground-key", key_id.to_string())
+        .json(&json!({
+            "model": env.image_model,
+            "prompt": "minimalist okapi icon",
+            "n": 1,
+            "size": "1024x1024"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(gen_resp.status(), 200);
+    let gen_json: Value = gen_resp.json().await.unwrap();
+    assert_eq!(gen_json["data"][0]["revised_prompt"], "refined: minimalist okapi icon");
+    assert!(
+        gen_json["data"][0]["b64_json"]
+            .as_str()
+            .is_some_and(|s| !s.is_empty())
+    );
+
+    // 2. 同步改图（JSON data URL）
+    let edit_resp = client
+        .post(format!("http://{}/api/me/playground/images/edits", env.addr))
+        .bearer_auth(&env.token)
+        .header("x-okapi-playground-key", key_id.to_string())
+        .json(&json!({
+            "model": env.image_model,
+            "prompt": "switch to neon dark mode",
+            "n": 1,
+            "images": [{
+                "image_url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+            }]
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(edit_resp.status(), 200);
+    let edit_json: Value = edit_resp.json().await.unwrap();
+    assert_eq!(
+        edit_json["data"][0]["revised_prompt"],
+        "edited: switch to neon dark mode"
+    );
+
+    wait_committed(&env.pg, env.user_id).await;
+    let billed_keys: Vec<i64> = sqlx::query_scalar(
+        "SELECT api_key_id FROM billing_records WHERE user_id = $1 AND log_type = 2 ORDER BY id",
+    )
+    .bind(env.user_id)
+    .fetch_all(&env.pg)
+    .await
+    .unwrap();
+    assert_eq!(billed_keys, vec![key_id, key_id]);
+}
+
+/// Playground 图片中继护栏：拒绝 stream:true、超限请求体返回 413、无凭证 401。
+#[tokio::test]
+async fn relay_images_rejects_streaming_oversize_and_unauth() {
+    let env = setup().await;
+    let client = reqwest::Client::new();
+
+    for path in [
+        "/api/me/playground/images/generations",
+        "/api/me/playground/images/edits",
+    ] {
+        let resp = client
+            .post(format!("http://{}{path}", env.addr))
+            .bearer_auth(&env.token)
+            .json(&json!({"model": env.image_model, "prompt": "cat", "stream": true}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 400, "{path} stream:true");
+        let err: Value = resp.json().await.unwrap();
+        assert_eq!(err["error"]["param"], "stream");
+    }
+
+    // 生图超 1MB → 413
+    let huge_gen = "a".repeat(console::playground::PLAYGROUND_IMAGE_GEN_BODY_LIMIT + 128);
+    let resp = client
+        .post(format!(
+            "http://{}/api/me/playground/images/generations",
+            env.addr
+        ))
+        .bearer_auth(&env.token)
+        .header("content-type", "application/json")
+        .body(format!(r#"{{"model":"m","prompt":"{huge_gen}"}}"#))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 413);
+
+    // 改图超 16MB → 413
+    let huge_edit = "a".repeat(console::playground::PLAYGROUND_IMAGE_EDIT_BODY_LIMIT + 128);
+    let resp = client
+        .post(format!("http://{}/api/me/playground/images/edits", env.addr))
+        .bearer_auth(&env.token)
+        .header("content-type", "application/json")
+        .body(format!(r#"{{"model":"m","prompt":"{huge_edit}"}}"#))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 413);
+
+    // 未鉴权 → 401
+    let resp = client
+        .post(format!(
+            "http://{}/api/me/playground/images/generations",
+            env.addr
+        ))
+        .json(&json!({"model": env.image_model, "prompt": "cat"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 401);
 }

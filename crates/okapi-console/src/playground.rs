@@ -17,6 +17,12 @@ use serde_json::{Value, json};
 /// 试用台请求体上限：对话历史 + 系统提示词，1MB 已远超交互式用法。
 pub const PLAYGROUND_BODY_LIMIT: usize = 1024 * 1024;
 
+/// 试用台同步生图请求体上限（纯 JSON 提示词与参数）。
+pub const PLAYGROUND_IMAGE_GEN_BODY_LIMIT: usize = 1024 * 1024;
+
+/// 试用台同步改图请求体上限（允许内联 base64 或 multipart 参考图，仍低于网关 32MB 上限）。
+pub const PLAYGROUND_IMAGE_EDIT_BODY_LIMIT: usize = 16 * 1024 * 1024;
+
 /// 选用令牌的请求头：值为 `api_keys.id`。缺省 = 用登录 key 本身。
 pub const SELECTED_KEY_HEADER: &str = "x-okapi-playground-key";
 
@@ -60,6 +66,104 @@ pub async fn chat(State(state): State<AppState>, headers: HeaderMap, body: Bytes
     trace
         .scope(Box::pin(bridge.chat_completions(call_state, headers, body)))
         .await
+}
+
+/// POST /api/me/playground/images/generations：同源中继同步生图到数据面 `/v1/images/generations`。
+pub async fn images_generations(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    relay_image(
+        state,
+        headers,
+        body,
+        PLAYGROUND_IMAGE_GEN_BODY_LIMIT,
+        false,
+    )
+    .await
+}
+
+/// POST /api/me/playground/images/edits：同源中继同步改图到数据面 `/v1/images/edits`。
+pub async fn images_edits(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    relay_image(
+        state,
+        headers,
+        body,
+        PLAYGROUND_IMAGE_EDIT_BODY_LIMIT,
+        true,
+    )
+    .await
+}
+
+async fn relay_image(
+    state: AppState,
+    headers: HeaderMap,
+    body: Bytes,
+    limit: usize,
+    edit: bool,
+) -> Response {
+    if body.len() > limit {
+        return AppError::new(StatusCode::PAYLOAD_TOO_LARGE, okapi_api::codes::BAD_REQUEST)
+            .with_param("body_too_large")
+            .into_response_with(None);
+    }
+    let is_multipart = edit && is_multipart_content_type(&headers);
+    if !is_multipart
+        && let Err(err) = validate_sync_image_json(&body)
+    {
+        return err.into_response_with(None);
+    }
+    let headers = match with_selected_key(&state, headers).await {
+        Ok(headers) => headers,
+        Err(err) => return err.into_response_with(None),
+    };
+    let bridge = match state.data_plane() {
+        Ok(bridge) => bridge,
+        Err(err) => return err.into_response_with(None),
+    };
+    let trace = okapi_engine::diagnostics::Trace::new(&headers);
+    let call_state = state.clone();
+    if edit {
+        trace
+            .scope(Box::pin(bridge.images_edits(call_state, headers, body)))
+            .await
+    } else {
+        trace
+            .scope(Box::pin(
+                bridge.images_generations(call_state, headers, body),
+            ))
+            .await
+    }
+}
+
+fn is_multipart_content_type(headers: &HeaderMap) -> bool {
+    headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(';').next())
+        .is_some_and(|value| value.trim().eq_ignore_ascii_case("multipart/form-data"))
+}
+
+/// 试用台图片中继只受理同步 JSON 请求（显式拒绝 `stream: true`），保持 Agent 工具结果确定可解析。
+fn validate_sync_image_json(body: &[u8]) -> Result<(), AppError> {
+    let value: Value = serde_json::from_slice(body).map_err(|_| AppError::bad_request())?;
+    let obj = value.as_object().ok_or_else(AppError::bad_request)?;
+    if obj.get("stream") == Some(&Value::Bool(true)) {
+        return Err(AppError::bad_request().with_param("stream"));
+    }
+    if obj
+        .get("partial_images")
+        .and_then(Value::as_u64)
+        .is_some_and(|n| n > 0)
+    {
+        return Err(AppError::bad_request().with_param("partial_images"));
+    }
+    Ok(())
 }
 
 #[derive(serde::Deserialize)]
@@ -234,6 +338,32 @@ mod tests {
         assert_eq!(v["model"], "m");
         assert!(force_stream(b"[1,2]").is_none());
         assert!(force_stream(b"not json").is_none());
+    }
+
+    #[test]
+    fn validate_sync_image_json_rejects_streaming_and_non_objects() {
+        assert!(
+            validate_sync_image_json(br#"{"model":"gpt-image-1","prompt":"a cat","n":1}"#).is_ok()
+        );
+        assert!(
+            validate_sync_image_json(br#"{"model":"gpt-image-1","prompt":"a cat","stream":false}"#)
+                .is_ok()
+        );
+        let stream_err =
+            validate_sync_image_json(br#"{"model":"gpt-image-1","prompt":"a cat","stream":true}"#)
+                .unwrap_err();
+        assert_eq!(stream_err.status, StatusCode::BAD_REQUEST);
+        assert_eq!(stream_err.param.as_deref(), Some("stream"));
+
+        let partial_err = validate_sync_image_json(
+            br#"{"model":"gpt-image-1","prompt":"a cat","partial_images":1}"#,
+        )
+        .unwrap_err();
+        assert_eq!(partial_err.status, StatusCode::BAD_REQUEST);
+        assert_eq!(partial_err.param.as_deref(), Some("partial_images"));
+
+        assert!(validate_sync_image_json(b"[1,2]").is_err());
+        assert!(validate_sync_image_json(b"not json").is_err());
     }
 
     #[test]

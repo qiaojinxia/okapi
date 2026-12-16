@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import type { ToolCallImagePreview } from './agent-images'
 import type { BuiltinToolExecResult } from './agent-tools'
 import { streamChat } from './chat-stream'
 import type { ChatParams, ChatUsage, ToolCallDelta } from './chat-stream'
@@ -15,10 +16,12 @@ export interface ToolCall {
   result?: string
   /// 是否由 Agent 运行时（本地内置工具或系统 MCP 工具）承接执行。
   builtin?: boolean
-  /// 工具来源：`'local'` 浏览器本地沙箱工具；`'mcp'` Okapi 系统 MCP 控制面工具。
-  source?: 'local' | 'mcp'
+  /// 工具来源：`'local'` 浏览器本地沙箱工具；`'mcp'` Okapi 系统 MCP 控制面工具；`'image'` Okapi 图片数据面 API。
+  source?: 'local' | 'mcp' | 'image'
   /// 是否为系统写/变更类工具（任何策略下都强制人工点击批准）。
   isWrite?: boolean
+  /// 是否为计费媒体调用（如图片生成/编辑；受 `confirmImageCalls` 与 `agentPolicy` 约束）。
+  isPaid?: boolean
   /// 当前策略与权限安全规则下，该调用是否需要等待人工批准后执行。
   requiresApproval?: boolean
   /// 工具执行耗时（毫秒）。
@@ -27,6 +30,8 @@ export interface ToolCall {
   status?: 'running' | 'ok' | 'error'
   /// 若该工具创建/编辑了工作区文件，记录路径供一键跳转查看。
   artifactPath?: string
+  /// 图片工具产出的轻量缩略预览列表（实际二进制留在内存 ObjectURL，不落 sessionStorage）。
+  images?: ToolCallImagePreview[]
 }
 
 /// 对话里的一条（助手条带流式状态与脚注）。
@@ -58,8 +63,10 @@ export interface Turn {
 
 export interface AgentToolClassification {
   builtin: boolean
-  source?: 'local' | 'mcp'
+  source?: 'local' | 'mcp' | 'image'
   isWrite?: boolean
+  isPaid?: boolean
+  requiresApproval?: boolean
 }
 
 export interface AgentLoopConfig {
@@ -165,13 +172,15 @@ function settleToolCalls(
       const info = agent.classifyTool(call.name)
       if (!info.builtin) return { ...call, id }
       const isWrite = info.isWrite === true
-      const requiresApproval = agent.policy === 'approve' || isWrite
+      const isPaid = info.isPaid === true
+      const requiresApproval = agent.policy === 'approve' || isWrite || info.requiresApproval === true
       return {
         ...call,
         id,
         builtin: true,
         source: info.source,
         isWrite,
+        isPaid,
         requiresApproval,
       }
     })
@@ -359,6 +368,7 @@ export function useChatStream(userId?: number, initialTurns?: Turn[]) {
                       durationMs: r.durationMs,
                       status: r.ok ? ('ok' as const) : ('error' as const),
                       artifactPath: r.artifactPath,
+                      ...(r.images && r.images.length > 0 ? { images: r.images } : {}),
                     }
                   : { ...call, status: undefined }
               })
@@ -535,6 +545,7 @@ export function useChatStream(userId?: number, initialTurns?: Turn[]) {
                 durationMs: exec.durationMs,
                 status: exec.ok ? ('ok' as const) : ('error' as const),
                 artifactPath: exec.artifactPath,
+                ...(exec.images && exec.images.length > 0 ? { images: exec.images } : {}),
               }
             : { ...call, status: undefined }
         })

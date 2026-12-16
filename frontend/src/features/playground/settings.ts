@@ -27,6 +27,10 @@ export interface Settings {
   enabledToolGroups: AgentToolGroupId[]
   /// 是否在 Agent 模式下挂载当前账号有权调用的 Okapi 系统 MCP 工具。
   mcpEnabled: boolean
+  /// Agent 生图 / 改图工具的默认图片模型（空 = 自动取目录中首个可用图片模型，或由模型自行指定）。
+  defaultImageModel: string
+  /// Auto 模式下调用计费图片 API 前是否强制暂停等待人工点击确认（默认 true，防模型误触高额出图）。
+  confirmImageCalls: boolean
 }
 
 const key = (userId: number) => `okapi.playground.settings.${userId}`
@@ -39,9 +43,14 @@ export function readSettings(userId: number | undefined): Settings | null {
   try {
     const raw = JSON.parse(localStorage.getItem(key(userId)) ?? 'null') as Record<string, unknown> | null
     if (raw === null || typeof raw !== 'object' || FIELDS.some((f) => typeof raw[f] !== 'string')) return null
+    const hasImageSetting = typeof raw.confirmImageCalls === 'boolean'
     const rawGroups = Array.isArray(raw.enabledToolGroups)
       ? raw.enabledToolGroups.filter((g): g is AgentToolGroupId => typeof g === 'string' && VALID_GROUPS.has(g))
       : [...ALL_AGENT_TOOL_GROUPS]
+    // 兼容已有用户旧存档：首次升级到带 image 工具组的版本时自动启用 image 工具组
+    if (!hasImageSetting && Array.isArray(raw.enabledToolGroups) && !rawGroups.includes('image')) {
+      rawGroups.push('image')
+    }
     const rawSteps = typeof raw.agentMaxSteps === 'number' && Number.isInteger(raw.agentMaxSteps)
       ? Math.min(Math.max(raw.agentMaxSteps, 1), 16)
       : 8
@@ -56,6 +65,8 @@ export function readSettings(userId: number | undefined): Settings | null {
       agentMaxSteps: rawSteps,
       enabledToolGroups: rawGroups,
       mcpEnabled: typeof raw.mcpEnabled === 'boolean' ? raw.mcpEnabled : true,
+      defaultImageModel: typeof raw.defaultImageModel === 'string' ? raw.defaultImageModel : '',
+      confirmImageCalls: typeof raw.confirmImageCalls === 'boolean' ? raw.confirmImageCalls : true,
     }
   } catch {
     return null

@@ -8,6 +8,7 @@ import {
   FileCode2,
   FilePlus2,
   FolderOpen,
+  Image as ImageIcon,
   ListTodo,
   Loader2,
   Pencil,
@@ -20,8 +21,15 @@ import {
   Wrench,
   X,
 } from 'lucide-react'
-import { useRef, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import {
+  downloadImageAsset,
+  formatBytes,
+  getImageAsset,
+  isImageExtension,
+  resolveImageSrc,
+} from './agent-images'
 import type { McpCatalog } from './agent-mcp'
 import {
   ALL_AGENT_TOOL_GROUPS,
@@ -64,9 +72,8 @@ const TOOL_GROUP_NAMES: Record<AgentToolGroupId, string> = {
   data: 'json_query',
   clock: 'get_current_time',
   catalog: 'lookup_models',
+  image: 'generate_image, edit_image',
 }
-
-const MAX_UPLOAD_BYTES = 200_000
 
 function fileExtension(path: string): string {
   const dot = path.lastIndexOf('.')
@@ -74,7 +81,16 @@ function fileExtension(path: string): string {
 }
 
 function canPreviewExt(ext: string): boolean {
-  return ext === 'md' || ext === 'markdown' || ext === 'html' || ext === 'htm' || ext === 'svg' || ext === 'json' || ext === 'csv'
+  return (
+    ext === 'md' ||
+    ext === 'markdown' ||
+    ext === 'html' ||
+    ext === 'htm' ||
+    ext === 'svg' ||
+    ext === 'json' ||
+    ext === 'csv' ||
+    isImageExtension(ext)
+  )
 }
 
 /// 剥离 SVG 中的脚本与事件属性，再以 data URI `<img>` 渲染，完全兼容 `script-src 'self'` CSP。
@@ -122,7 +138,42 @@ function parseCsvRows(raw: string): string[][] {
 }
 
 function FilePreview({ file }: { file: WorkspaceFile }) {
+  const { t } = useTranslation()
   const ext = fileExtension(file.path)
+  if (file.kind === 'image' || isImageExtension(ext)) {
+    const src = resolveImageSrc(file)
+    const asset = getImageAsset(file.imageAssetId)
+    const sizeLabel = formatBytes(file.sizeBytes ?? asset?.sizeBytes)
+    const revisedPrompt = asset?.revisedPrompt
+    return (
+      <div className="flex flex-col gap-2">
+        {src ? (
+          <div className="flex min-h-40 items-center justify-center overflow-auto rounded-lg border border-border/70 bg-muted/25 p-2">
+            <img
+              src={src}
+              alt={revisedPrompt || file.path}
+              className="max-h-80 max-w-full rounded object-contain"
+            />
+          </div>
+        ) : (
+          <div className="flex min-h-32 items-center justify-center rounded-lg border border-dashed border-border bg-muted/20 p-4 text-center text-xs text-muted-foreground">
+            {t('portal:agentImageExpired')}
+          </div>
+        )}
+        {(file.mimeType || sizeLabel || revisedPrompt) && (
+          <div className="flex flex-col gap-1 text-[11px] text-muted-foreground">
+            {(file.mimeType || sizeLabel) && (
+              <div className="flex flex-wrap items-center gap-2 font-mono">
+                {file.mimeType && <span>{file.mimeType}</span>}
+                {sizeLabel && <span>{sizeLabel}</span>}
+              </div>
+            )}
+            {revisedPrompt && <p className="leading-4">{revisedPrompt}</p>}
+          </div>
+        )}
+      </div>
+    )
+  }
   if (ext === 'md' || ext === 'markdown') {
     return (
       <div className="rounded-lg border border-border/70 bg-background/70 p-3 text-sm leading-6">
@@ -213,8 +264,14 @@ export function AgentWorkspacePanel({
   onSelectFile,
   onUpsertFile,
   onDeleteFile,
+  onUploadFiles,
   enabledGroups,
   onToggleGroup,
+  imageModels,
+  defaultImageModel,
+  onDefaultImageModelChange,
+  confirmImageCalls,
+  onConfirmImageCallsChange,
   mcpEnabled,
   onToggleMcp,
   mcpCatalog,
@@ -237,8 +294,14 @@ export function AgentWorkspacePanel({
   onSelectFile: (path: string | null) => void
   onUpsertFile: (path: string, content: string) => void
   onDeleteFile: (path: string) => void
+  onUploadFiles: (list: FileList | null) => Promise<void>
   enabledGroups: AgentToolGroupId[]
   onToggleGroup: (group: AgentToolGroupId) => void
+  imageModels: string[]
+  defaultImageModel: string
+  onDefaultImageModelChange: (model: string) => void
+  confirmImageCalls: boolean
+  onConfirmImageCallsChange: (value: boolean) => void
   mcpEnabled: boolean
   onToggleMcp: () => void
   mcpCatalog: McpCatalog | null
@@ -254,17 +317,19 @@ export function AgentWorkspacePanel({
   onClose?: () => void
 }) {
   const { t } = useTranslation()
+  const imageModelListId = useId()
   const fileList = Object.values(files).sort((a, b) => a.path.localeCompare(b.path))
   const activeFile = (selectedFile && files[selectedFile]) || fileList[0] || null
   const activeExt = activeFile ? fileExtension(activeFile.path) : ''
-  const previewable = activeFile !== null && canPreviewExt(activeExt)
+  const isActiveImage = activeFile !== null && (activeFile.kind === 'image' || isImageExtension(activeExt))
+  const previewable = activeFile !== null && (isActiveImage || canPreviewExt(activeExt))
 
   const [viewMode, setViewMode] = useState<'preview' | 'code' | 'edit'>('preview')
   const [creatingFile, setCreatingFile] = useState(false)
   const [newPath, setNewPath] = useState('')
   const uploadRef = useRef<HTMLInputElement>(null)
 
-  const effectiveView = viewMode === 'preview' && !previewable ? 'code' : viewMode
+  const effectiveView = isActiveImage ? 'preview' : viewMode === 'preview' && !previewable ? 'code' : viewMode
   const planDone = plan.filter((s) => s.status === 'done').length
 
   const handleCreateFile = () => {
@@ -280,26 +345,6 @@ export function AgentWorkspacePanel({
     setNewPath('')
     setCreatingFile(false)
     setViewMode('edit')
-  }
-
-  const handleUpload = async (list: FileList | null) => {
-    if (!list || list.length === 0) return
-    let added = 0
-    for (const file of Array.from(list)) {
-      if (file.size > MAX_UPLOAD_BYTES) {
-        toast.error(t('portal:agentFileTooLarge', { name: file.name }))
-        continue
-      }
-      const normalized = normalizeWorkspacePath(file.name)
-      if (!normalized) continue
-      const content = await file.text()
-      onUpsertFile(normalized, content)
-      onSelectFile(normalized)
-      added++
-    }
-    if (added > 0) {
-      toast.success(t('portal:agentFilesUploaded', { n: added }))
-    }
   }
 
   const mcpCount = mcpCatalog?.tools.length ?? 0
@@ -434,10 +479,10 @@ export function AgentWorkspacePanel({
                 ref={uploadRef}
                 type="file"
                 multiple
-                accept=".txt,.md,.markdown,.json,.csv,.html,.htm,.svg,.js,.ts,.tsx,.jsx,.py,.rs,.go,.yaml,.yml,.toml,.sql,.css,.sh"
+                accept=".txt,.md,.markdown,.json,.csv,.html,.htm,.svg,.js,.ts,.tsx,.jsx,.py,.rs,.go,.yaml,.yml,.toml,.sql,.css,.sh,.png,.jpg,.jpeg,.webp,.gif,image/png,image/jpeg,image/webp,image/gif"
                 className="hidden"
                 onChange={(e) => {
-                  void handleUpload(e.target.files)
+                  void onUploadFiles(e.target.files)
                   e.target.value = ''
                 }}
               />
@@ -490,7 +535,11 @@ export function AgentWorkspacePanel({
                           onClick={() => onSelectFile(f.path)}
                           className="inline-flex min-w-0 cursor-pointer items-center gap-1.5 font-mono text-[11px]"
                         >
-                          <FileCode2 aria-hidden className="h-3 w-3 shrink-0" />
+                          {f.kind === 'image' ? (
+                            <ImageIcon aria-hidden className="h-3 w-3 shrink-0" />
+                          ) : (
+                            <FileCode2 aria-hidden className="h-3 w-3 shrink-0" />
+                          )}
                           <span className="truncate">{f.path}</span>
                         </button>
                         <button
@@ -513,7 +562,7 @@ export function AgentWorkspacePanel({
                         {activeFile.path}
                       </code>
                       <div className="flex items-center gap-1">
-                        {previewable && (
+                        {previewable && !isActiveImage && (
                           <Button
                             type="button"
                             size="xs"
@@ -524,29 +573,39 @@ export function AgentWorkspacePanel({
                             {t('portal:agentFilePreview')}
                           </Button>
                         )}
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant={effectiveView === 'code' ? 'default' : 'ghost'}
-                          onClick={() => setViewMode('code')}
-                        >
-                          <Code2 aria-hidden className="h-3 w-3" />
-                          {t('portal:agentFileCode')}
-                        </Button>
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant={effectiveView === 'edit' ? 'default' : 'ghost'}
-                          onClick={() => setViewMode('edit')}
-                        >
-                          <Pencil aria-hidden className="h-3 w-3" />
-                          {t('common:edit')}
-                        </Button>
-                        <CopyButton value={activeFile.content} label={t('common:copy')} size="xs" />
+                        {!isActiveImage && (
+                          <>
+                            <Button
+                              type="button"
+                              size="xs"
+                              variant={effectiveView === 'code' ? 'default' : 'ghost'}
+                              onClick={() => setViewMode('code')}
+                            >
+                              <Code2 aria-hidden className="h-3 w-3" />
+                              {t('portal:agentFileCode')}
+                            </Button>
+                            <Button
+                              type="button"
+                              size="xs"
+                              variant={effectiveView === 'edit' ? 'default' : 'ghost'}
+                              onClick={() => setViewMode('edit')}
+                            >
+                              <Pencil aria-hidden className="h-3 w-3" />
+                              {t('common:edit')}
+                            </Button>
+                            <CopyButton value={activeFile.content} label={t('common:copy')} size="xs" />
+                          </>
+                        )}
                         <IconButton
                           icon={Download}
-                          label={t('portal:agentFileDownload')}
-                          onClick={() => downloadText(activeFile.path.split('/').pop() || 'file.txt', activeFile.content)}
+                          label={isActiveImage ? t('portal:agentImageDownload') : t('portal:agentFileDownload')}
+                          onClick={() => {
+                            if (isActiveImage) {
+                              downloadImageAsset(activeFile.path, activeFile)
+                            } else {
+                              downloadText(activeFile.path.split('/').pop() || 'file.txt', activeFile.content)
+                            }
+                          }}
                           className="h-6 w-6"
                         />
                       </div>
@@ -647,6 +706,60 @@ export function AgentWorkspacePanel({
                   />
                 </div>
               </div>
+            </div>
+
+            {/* Okapi 系统图片 API 配置（经同源数据面中继计费生图 / 改图） */}
+            <div
+              data-slot="agent-image-panel"
+              className="flex flex-col gap-2.5 rounded-xl border border-border/70 bg-background/50 p-3"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-1.5 text-xs font-medium text-foreground">
+                  <ImageIcon aria-hidden className="h-3.5 w-3.5 shrink-0 text-primary" />
+                  <span className="truncate">{t('portal:agentImageSectionTitle')}</span>
+                </div>
+                <Badge
+                  variant={imageModels.length > 0 ? 'success' : 'muted'}
+                  className="min-h-4 shrink-0 px-1.5 py-0 text-[10px]"
+                >
+                  {imageModels.length > 0
+                    ? t('portal:agentImageModelsDetected', { n: imageModels.length })
+                    : t('portal:agentImageModelsManual')}
+                </Badge>
+              </div>
+
+              <div className="flex flex-col gap-1">
+                <span className="text-[11px] text-muted-foreground">
+                  {t('portal:agentImageDefaultModelLabel')}
+                </span>
+                <Input
+                  list={imageModels.length > 0 ? imageModelListId : undefined}
+                  className="h-8 font-mono text-base md:text-xs"
+                  aria-label={t('portal:agentImageDefaultModelLabel')}
+                  value={defaultImageModel}
+                  placeholder={imageModels[0] || t('portal:agentImageDefaultModelPlaceholder')}
+                  onChange={(e) => onDefaultImageModelChange(e.target.value)}
+                />
+                {imageModels.length > 0 && (
+                  <datalist id={imageModelListId}>
+                    {imageModels.map((m) => (
+                      <option key={m} value={m} />
+                    ))}
+                  </datalist>
+                )}
+              </div>
+
+              <Switch
+                variant="card"
+                label={t('portal:agentImageConfirmLabel')}
+                description={t('portal:agentImageConfirmDesc')}
+                checked={confirmImageCalls}
+                onChange={() => onConfirmImageCallsChange(!confirmImageCalls)}
+              />
+
+              <p className="text-[11px] leading-4 text-muted-foreground">
+                {t('portal:agentImageRelayHint')}
+              </p>
             </div>
 
             {/* Okapi 系统 MCP 控制面（按当前账号 RBAC 动态发现） */}
