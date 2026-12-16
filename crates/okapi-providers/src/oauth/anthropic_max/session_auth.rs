@@ -440,11 +440,15 @@ fn is_session_rejected_json(body: &[u8]) -> bool {
     let text = value.to_string().to_ascii_lowercase();
     [
         "authentication_error",
+        "account_session_invalid",
         "invalid_session",
         "invalid session",
+        "invalid authorization",
         "not authenticated",
         "unauthorized",
         "session expired",
+        "session_expired",
+        "session_revoked",
     ]
     .iter()
     .any(|marker| text.contains(marker))
@@ -554,6 +558,14 @@ mod tests {
                 403,
                 &json_headers,
                 br#"{"error":{"type":"authentication_error","message":"Invalid session"}}"#
+            ),
+            SessionAuthError::InvalidSession
+        ));
+        assert!(matches!(
+            classify_web_error(
+                403,
+                &json_headers,
+                br#"{"type":"error","error":{"type":"permission_error","message":"Invalid authorization","details":{"error_code":"account_session_invalid","error_visibility":"user_facing"}},"request_id":"req_test"}"#
             ),
             SessionAuthError::InvalidSession
         ));
