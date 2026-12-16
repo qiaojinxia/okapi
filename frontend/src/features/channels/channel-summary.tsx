@@ -1,0 +1,63 @@
+import { Wallet } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
+import { Button } from '@/components/ui/button'
+import { Skeleton } from '@/components/ui/skeleton'
+import { ChannelQuotaCell } from './account-controls/ChannelQuotaCell'
+import { ChannelUsage, Health24h, LastBalance } from './ChannelHealthCell'
+import type { EnrichedChannelRow, ReportState } from './useChannelsPage'
+import { cn } from '@/lib/utils'
+
+export interface ChannelSummaryData extends Pick<EnrichedChannelRow, 'channel' | 'enabled' | 'rowStat' | 'rowUsage'> {
+  hourlyStart?: number
+  healthState: ReportState
+  usageState: ReportState
+  balancing: boolean
+  onBalance: () => void
+}
+
+interface SummaryProps extends ChannelSummaryData {
+  layout?: 'list' | 'card'
+  supportsBalance: boolean
+  onLimits: () => void
+}
+
+export function ChannelSummary({ channel, enabled, supportsBalance, balancing, onBalance, onLimits, rowStat, rowUsage, hourlyStart, healthState, usageState, layout = 'list' }: SummaryProps) {
+  const { t } = useTranslation()
+  const list = layout === 'list'
+  const showHealth = healthState !== 'hidden'
+  const showUsage = usageState !== 'hidden' && usageState !== 'error'
+  const emptyHealth = healthState === 'error' ? t('admin:timelineOpen')
+    : healthState === 'partial' && !rowStat ? t('admin:channelStatsMissing') : t('admin:health24hIdle')
+  const queryBalance = enabled && supportsBalance && !channel.last_balance
+  return (
+    <div data-slot="channel-summary" className={cn('grid min-w-0 grid-cols-1 items-center gap-x-3 gap-y-2 border-t border-border/60 bg-muted/25 px-3.5 py-2',
+      list ? 'md:flex md:gap-4 md:px-4' : '@min-[21rem]/channel:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]',
+      !showHealth && !showUsage && 'has-[[data-slot=channel-quota]:empty]:hidden')}>
+      {showHealth && <div data-slot="channel-health" className={cn('@container/health col-span-full min-w-0', list && 'md:flex-1')}>
+        {healthState === 'loading' ? <Skeleton className="h-11 w-full" /> : (
+          <Health24h stat={rowStat} hourlyStart={hourlyStart} emptyLabel={emptyHealth}
+            channel={{ id: channel.id, name: channel.name, provider: channel.provider }} layout={layout} />
+        )}
+      </div>}
+      <div data-slot="channel-quota" className={cn('flex min-w-0 flex-col gap-2 empty:hidden',
+        list ? 'md:basis-[42%]' : 'peer has-[[role=progressbar]]:col-span-full',
+        list && showHealth && 'md:border-l md:border-border/60 md:pl-4',
+        !showUsage && 'col-span-full')}>
+        <ChannelQuotaCell channelId={channel.id} provider={channel.provider} control={channel.settings?.account_control}
+          enabled={enabled} onLimits={onLimits} fallback={queryBalance && (
+            <Button size="sm" variant="ghost" className="w-fit max-w-full text-primary-ink max-md:min-h-11" loading={balancing} onClick={onBalance}>
+              <Wallet aria-hidden className="size-4" />{t('admin:balanceQuery')}
+            </Button>
+          )} />
+        <LastBalance balance={channel.last_balance} refreshing={balancing} onRefresh={supportsBalance ? onBalance : undefined} />
+      </div>
+      {showUsage && <div className={cn('min-w-0', list
+        ? 'border-t border-border/60 pt-2 md:ml-auto md:basis-[13rem] md:border-t-0 md:border-l md:pt-0 md:pl-4'
+        : 'peer-empty:col-span-full peer-has-[[role=progressbar]]:col-span-full')}>
+        {usageState === 'loading' ? <Skeleton className="h-11 w-full" /> : (
+          <ChannelUsage usage={rowUsage} channelId={channel.id} partial={usageState === 'partial'} />
+        )}
+      </div>}
+    </div>
+  )
+}

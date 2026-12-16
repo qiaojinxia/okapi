@@ -50,17 +50,18 @@ export function TopupPage() {
   return (
     <div className="flex min-w-0 flex-col gap-3 sm:gap-4">
       <PageHeader compact
+        className="max-sm:[&>div:first-child]:contents max-sm:[&_p]:order-last max-sm:[&_p]:w-full"
         title={t('portal:topupNav')}
         description={t('portal:topupDesc')}
         meta={me.data && <span>{t('common:balance')} <strong className="font-semibold text-foreground">{formatMoney(me.data.balance_micro, i18n.language)}</strong></span>}
         action={
-          <Link to="/portal/ledger" search={{ tab: 'orders' }} className={buttonVariants({ variant: 'outline' })}>
+          <Link to="/portal/ledger" search={{ tab: 'orders' }} className={buttonVariants({ variant: 'outline', className: 'max-sm:h-11 max-sm:gap-1.5 max-sm:px-2 max-sm:text-[13px]' })}>
             <Receipt className="h-4 w-4" />
             {t('portal:topupSeeOrders')}
           </Link>
         }
       />
-      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
+      <div className="grid items-start gap-3 sm:gap-4 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
         <RechargeCard initialAmount={search.amount !== undefined ? String(search.amount) : undefined} />
         <RedeemCard />
       </div>
@@ -98,25 +99,25 @@ function RedeemCard() {
 
   return (
     <Card className="self-start">
-      <CardHeader className="border-b border-border/60 pb-4">
+      <CardHeader className="border-b border-border/60 p-4 sm:px-5">
         <CardTitle className="flex items-center gap-2">
           <Ticket className="h-4 w-4 text-primary" />
           {t('portal:redeemTitle')}
         </CardTitle>
         <CardDescription>{t('portal:redeemHint')}</CardDescription>
       </CardHeader>
-      <CardContent className="flex flex-col gap-4 pt-5">
+      <CardContent className="flex flex-col gap-3 p-4 sm:p-5">
         <form
-          className="flex flex-col gap-3.5"
+          className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-2 gap-y-1.5"
           onSubmit={(e) => {
             e.preventDefault()
             if (code.trim() !== '') redeem.mutate()
           }}
         >
-          <Field label={t('portal:redeemCode')} htmlFor="code" error={error}>
+          <Field label={t('portal:redeemCode')} htmlFor="code" error={error} className="contents [&>label]:col-span-full [&>[role=alert]]:col-span-full">
             <Input
               id="code"
-              className="font-mono"
+              className="font-mono max-md:h-11 max-md:text-base"
               autoComplete="off"
               value={code}
               placeholder={t('portal:redeemPlaceholder')}
@@ -126,7 +127,7 @@ function RedeemCard() {
               }}
             />
           </Field>
-          <Button type="submit" variant={code.trim().length > 0 ? 'default' : 'outline'} className="self-start" loading={redeem.isPending} disabled={code.trim().length === 0}>
+          <Button type="submit" variant={code.trim().length > 0 ? 'default' : 'outline'} className="col-start-2 row-start-2 max-md:h-11" loading={redeem.isPending} disabled={code.trim().length === 0}>
             {t('portal:redeemSubmit')}
           </Button>
         </form>
@@ -251,16 +252,16 @@ function RechargeCard({ initialAmount }: { initialAmount?: string }) {
   return (
     <Card>
       <PaymentQrModal order={qrOrder} kind="topup" onClose={() => setQrOrder(null)} />
-      <CardHeader className="border-b border-border/60 pb-4">
+      <CardHeader className="border-b border-border/60 p-4 sm:px-5">
         <CardTitle className="flex items-center gap-2">
           <CreditCard className="h-4 w-4 text-primary" />
           {t('portal:topupTitle')}
         </CardTitle>
         <CardDescription>{t('portal:topupHint', { min: MIN_TOPUP_USD })}</CardDescription>
       </CardHeader>
-      <CardContent className="flex flex-col gap-3 pt-4 sm:gap-5">
+      <CardContent className="flex flex-col gap-3 p-4 sm:p-5">
         <form
-          className="flex flex-col gap-3 sm:gap-5"
+          className="flex flex-col gap-3 sm:gap-4"
           onSubmit={(e) => {
             e.preventDefault()
             if (!belowMin) topup.mutate()
@@ -269,7 +270,7 @@ function RechargeCard({ initialAmount }: { initialAmount?: string }) {
           {/* 快捷档（new-api / Sub2API 充值页同有）：多数人充的就是这几个整数，少敲一次键盘 */}
           <div className="flex flex-col gap-2">
             <span className="text-xs font-medium text-muted-foreground">{t('portal:topupQuick')}</span>
-            <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
+            <div className="grid grid-cols-3 gap-2 min-[380px]:grid-cols-5">
               {PRESETS.map((v) => {
                 const on = presetHit === v
                 return (
@@ -305,7 +306,7 @@ function RechargeCard({ initialAmount }: { initialAmount?: string }) {
                 </span>
                 <Input
                   id="usd"
-                  className="pl-7 text-base font-semibold tabular-nums"
+                  className="pl-7 text-base font-semibold tabular-nums max-md:h-11"
                   inputMode="decimal"
                   value={usd}
                   onChange={(e) => setUsd(e.target.value)}
@@ -333,7 +334,7 @@ function RechargeCard({ initialAmount }: { initialAmount?: string }) {
                 {formatMoney(belowMin ? 0 : amountMicro, locale)}
               </span>
             </div>
-            <Button type="submit" size="lg" loading={topup.isPending} disabled={belowMin}>
+            <Button type="submit" size="lg" className="max-md:min-h-11" loading={topup.isPending} disabled={belowMin}>
               {t('portal:topupSubmit')}
               <ArrowRight className="h-4 w-4" />
             </Button>

@@ -7,7 +7,6 @@ import {
   Gauge,
   Globe,
   KeyRound,
-  Loader2,
   MessageSquareText,
   Pencil,
   Pin,
@@ -23,16 +22,13 @@ import { Menu, MenuItem, MenuSeparator } from '@/components/ui/menu'
 import { Switch } from '@/components/ui/switch'
 import { Tooltip } from '@/components/ui/tooltip'
 import { formatClientLabel } from '@/features/channels/AllowedClientsEditor'
-import { ChannelQuotaCell } from '@/features/channels/account-controls/ChannelQuotaCell'
+import { ChannelSummary } from './channel-summary'
 import { useAccountCapabilities } from '@/features/channels/account-controls/api'
 import type { ChannelEditFocus } from '@/features/channels/ChannelDrawer'
 import type { ChannelGridCardProps } from '@/features/channels/ChannelGridCard'
 import {
-  ChannelUsage,
-  Health24h,
   KeyStateDetail,
   KeyStateSummary,
-  LastBalance,
   LastProbe,
 } from '@/features/channels/ChannelHealthCell'
 import { ProviderChip, ProviderMark } from '@/features/channels/ProviderChip'
@@ -49,9 +45,7 @@ import { cn } from '@/lib/utils'
 
 export type ChannelListRowProps = ChannelGridCardProps
 
-/// 列表视图下的双层结构化渠道卡片行（所见即可点）：
-/// - 上层：身份、出口/池/模型/调度摘要、状态胶囊、最近测活、开关与操作组；
-/// - 下层：三栏遥测仪表盘（额度与余额 / 近 24h 健康与 TTFT / 近 30 天用量）。
+/// 渠道列表先显示身份与控制，下方按实际采样展示健康、额度和消费。
 export function ChannelListRow({
   channel: c,
   enabled,
@@ -61,7 +55,8 @@ export function ChannelListRow({
   rowStat,
   hourlyStart,
   rowUsage,
-  usageSettled,
+  healthState,
+  usageState,
   egress,
   testing,
   balancing,
@@ -84,7 +79,6 @@ export function ChannelListRow({
   const pinned = Boolean(c.pinned)
   const hasKeyAlert = enabled && c.keys.length > 0 && c.keys.some((k) => k.status !== 1)
   const supportsBalance = balanceSupported(c.provider, descriptor)
-  const canQueryBalance = enabled && supportsBalance
 
   return (
     <tr
@@ -136,8 +130,8 @@ export function ChannelListRow({
           />
 
           {/* 上层：身份与路由 + 实时状态与快捷控制 */}
-          <div className="px-4 pt-3 pb-2.5 sm:px-5">
-            <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2.5">
+          <div className="px-3.5 py-2 sm:px-4">
+            <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
               {/* 左侧：勾选 + 品牌徽章 + 名称 / 协议档位 / 出口与路由（各项所见即可点） */}
               <div className="flex min-w-0 flex-1 items-start gap-3">
                 <div className="flex h-10 items-center">
@@ -186,7 +180,7 @@ export function ChannelListRow({
 
                 <span aria-hidden className="hidden h-5 w-px bg-border/70 sm:inline-block" />
 
-                <div className="flex min-w-0 items-center gap-2 max-sm:w-full max-sm:justify-between md:gap-2.5">
+                <div className="flex min-w-0 items-center gap-2 max-sm:grow max-sm:justify-between md:gap-2.5">
                   <Switch
                     hideLabel
                     className="[&>span:last-child]:mt-0 max-md:min-h-11 max-md:min-w-11 max-md:items-center max-md:justify-center"
@@ -275,85 +269,9 @@ export function ChannelListRow({
             )}
           </div>
 
-          {/* 下层遥测仪表盘：三栏定比对齐——额度与余额 / 近 24h 健康与 TTFT / 近 30 天用量 */}
-          <div className="border-t border-border/60 bg-muted/30 px-4 py-2.5 sm:px-5">
-            <div className="grid grid-cols-1 gap-2.5 md:grid-cols-[minmax(0,1.55fr)_minmax(0,1.05fr)_minmax(11.5rem,0.72fr)] md:items-center md:gap-0 md:divide-x md:divide-border/60">
-              {/* 区域一：额度仪表（点击直达额度上限）与上游余额（点时间即原地刷新） */}
-              <div
-                data-slot="channel-quota"
-                className="flex min-w-0 flex-col justify-center gap-2 md:pr-5"
-              >
-                <div
-                  title={enabled ? t('admin:channelClickLimits') : undefined}
-                  onClick={(e) => {
-                    if (!enabled) return
-                    if ((e.target as HTMLElement).closest('button, a')) return
-                    onEdit('limits')
-                  }}
-                  className={cn(
-                    'min-w-0 empty:hidden',
-                    enabled && '-mx-2 -my-1 cursor-pointer rounded-lg px-2 py-1 transition-[color,background-color,border-color] hover:bg-accent/65',
-                  )}
-                >
-                  <ChannelQuotaCell
-                    channelId={c.id}
-                    provider={c.provider}
-                    control={c.settings?.account_control}
-                    enabled={enabled}
-                    fallback={
-                      c.last_balance ? null : canQueryBalance ? (
-                        <div className="flex flex-col gap-0.5">
-                          <span className="text-[11px] leading-4 font-medium text-muted-foreground">
-                            {t('admin:channelColQuota')}
-                          </span>
-                          <button
-                            type="button"
-                            disabled={balancing}
-                            onClick={onBalance}
-                            className="-ml-1.5 inline-flex w-fit cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium text-primary-ink outline-none transition-[color,background-color,border-color] hover:bg-primary-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 disabled:cursor-wait disabled:opacity-60"
-                          >
-                            {balancing
-                              ? <Loader2 aria-hidden className="h-3 w-3 animate-spin" />
-                              : <Wallet aria-hidden className="h-3 w-3" />}
-                            {t('admin:balanceQuery')}
-                          </button>
-                        </div>
-                      ) : (
-                        <div className="flex flex-col gap-0.5">
-                          <span className="text-[11px] leading-4 font-medium text-muted-foreground">
-                            {t('admin:channelColQuota')}
-                          </span>
-                          <span className="text-sm leading-5 text-muted-foreground" aria-hidden>—</span>
-                        </div>
-                      )
-                    }
-                  />
-                </div>
-                <LastBalance
-                  balance={c.last_balance}
-                  refreshing={balancing}
-                  onRefresh={supportsBalance ? onBalance : undefined}
-                />
-              </div>
-
-              {/* 区域二：近 24h 健康度与首字延迟（整块点开时间线抽屉） */}
-              <div
-                data-slot="channel-health"
-                className="flex min-w-0 flex-col justify-center border-t border-border/45 pt-2.5 md:border-t-0 md:px-5 md:pt-0"
-              >
-                <Health24h
-                  stat={rowStat}
-                  hourlyStart={hourlyStart}
-                  channel={{ id: c.id, name: c.name, provider: c.provider }}
-                />
-              </div>
-
-              {/* 区域三：近 30 天花费与流量（点击直达该渠道请求日志） */}
-              <div className="flex min-w-0 flex-col justify-center border-t border-border/45 pt-2.5 md:border-t-0 md:pl-5 md:pt-0">
-                <ChannelUsage usage={rowUsage} channelId={c.id} settled={usageSettled} />
-              </div>
-            </div>
-          </div>
+          <ChannelSummary channel={c} enabled={enabled} supportsBalance={supportsBalance} balancing={balancing}
+            onBalance={onBalance} onLimits={() => onEdit('limits')} rowStat={rowStat} hourlyStart={hourlyStart}
+            healthState={healthState} rowUsage={rowUsage} usageState={usageState} />
         </div>
       </td>
     </tr>
@@ -461,7 +379,7 @@ function ChannelIdentity({
             data-slot="channel-name"
             onClick={() => onEdit()}
             className={cn(
-              '-my-0.5 min-h-6 max-w-full cursor-pointer truncate rounded-sm text-left text-[15px] leading-5 font-semibold tracking-[-0.012em] underline-offset-2 outline-none transition-[color,background-color,border-color] hover:text-primary-ink hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70',
+              '-my-0.5 min-h-6 max-w-full cursor-pointer rounded-sm text-left text-[15px] leading-5 font-semibold tracking-[-0.012em] underline-offset-2 outline-none transition-[color,background-color,border-color] hover:text-primary-ink hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 max-md:line-clamp-2 max-md:[overflow-wrap:anywhere] md:truncate',
               !enabled && 'text-muted-foreground',
             )}
             title={shownChannelName(c)}

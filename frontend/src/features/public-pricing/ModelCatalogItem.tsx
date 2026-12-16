@@ -10,6 +10,7 @@ import { IconButton } from '@/components/ui/icon-button'
 import { Td, Tr } from '@/components/ui/table'
 import { Tooltip } from '@/components/ui/tooltip'
 import { formatUnitPrice } from '@/lib/money'
+import { cn } from '@/lib/utils'
 
 export interface ModelItemProps {
   model: PricingModel
@@ -56,7 +57,7 @@ export function ModelAvailability({ model, group }: Pick<ModelItemProps, 'model'
 export function ModelTags({ model }: { model: PricingModel }) {
   const { t, i18n } = useTranslation()
   const caps = modelCapabilities(model)
-  return <div className="flex min-h-6 flex-wrap items-center gap-1.5">
+  return <div className="flex min-h-6 flex-wrap items-center gap-1.5 @max-[18rem]/model:gap-1 @max-[18rem]/model:[&>span]:px-1.5">
     {model.context_window != null && model.context_window > 0 && <Badge variant="outline" title={t('catalog:contextExact', { n: model.context_window.toLocaleString(i18n.language) })}>
       {formatContextWindow(model.context_window)} {t('catalog:contextShort')}
     </Badge>}
@@ -78,13 +79,13 @@ export function ModelTags({ model }: { model: PricingModel }) {
 
 export function ModelPriceSummary({ model, factor, unit }: Pick<ModelItemProps, 'model' | 'factor' | 'unit'>) {
   const { t, i18n } = useTranslation()
-  if (model.mode !== 'ratio') return <div className="flex min-h-[76px] flex-col justify-center gap-1 rounded-lg bg-muted/45 px-3 py-2 tabular-nums [overflow-wrap:anywhere]">
+  if (model.mode !== 'ratio') return <div className="flex min-h-14 flex-col justify-center gap-0.5 rounded-lg bg-muted/45 px-3 py-2 tabular-nums [overflow-wrap:anywhere]">
     <span className="text-xs text-muted-foreground">{t(`analysis:${model.mode}`, { defaultValue: t('catalog:customPricing') })}</span>
     <strong className="text-lg font-semibold tracking-tight">{model.mode === 'per_call'
       ? <>{formatUnitPrice(modelPrice(model, 'call', factor), i18n.language)} <span className="text-xs font-normal text-muted-foreground">{t('catalog:perRequest')}</span></>
       : t('catalog:variablePrice')}</strong>
   </div>
-  return <div className="grid min-h-[76px] grid-cols-2 divide-x divide-border rounded-lg bg-muted/45 py-3 tabular-nums">
+  return <div className="grid grid-cols-2 divide-x divide-border rounded-lg bg-muted/45 py-2 tabular-nums">
     {(['input', 'output'] as const).map((field) => <div key={field} className="min-w-0 px-2 sm:px-3">
       <div className="flex flex-wrap items-center justify-between gap-x-1 text-xs text-muted-foreground"><span>{t(field === 'input' ? 'pricing:promptPrice' : 'pricing:completionPrice')}</span><span>/ {unit}</span></div>
       <strong className="mt-1 block text-base font-semibold tracking-tight [overflow-wrap:anywhere] @min-[18rem]/model:text-lg">{formatUnitPrice(modelPrice(model, field, factor, unit), i18n.language)}</strong>
@@ -96,22 +97,42 @@ export function ModelCard(props: ModelItemProps) {
   const { model, group, groups, onOpen, onExamples, compared, compareFull, onCompare } = props
   const { t } = useTranslation()
   const names = model.groups.map((code) => groups.find((g) => g.code === code)?.name || (code === 'default' ? t('flow:defaultGroup') : code))
-  return <article data-model={model.model} data-compared={compared || undefined} className={`@container/model relative flex min-w-0 flex-col gap-3 rounded-xl border bg-card p-4 shadow-card transition-[border-color,box-shadow] hover:border-primary/40 hover:shadow-card-hover focus-within:border-primary/55 motion-reduce:transition-none sm:p-5 ${compared ? 'border-primary/50 ring-1 ring-primary-soft-border' : 'border-border'}`}>
-    <CompareToggle model={model} compared={compared} full={compareFull} onToggle={onCompare} className="absolute right-4 top-4 z-10" />
-    <button type="button" className="min-w-0 cursor-pointer rounded-md pr-10 text-left outline-none after:absolute after:inset-0 after:rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70" onClick={onOpen} aria-label={t('catalog:openModel', { model: model.display_name || model.model })}>
-      <ModelIdentity model={model} />
-    </button>
-    <div className="relative z-10"><ModelId model={model} /></div>
-    <div className="relative z-10"><ModelTags model={model} /></div>
-    <div className="mt-auto"><ModelPriceSummary {...props} /></div>
-    <div className="flex min-w-0 items-center gap-2">
-      <ModelAvailability model={model} group={group} />
-      <span className="truncate text-xs text-muted-foreground" title={names.join(' · ')}>{names.slice(0, 2).join(' · ')}{names.length > 2 ? ` +${names.length - 2}` : ''}</span>
+  const name = model.display_name || model.model
+  const vendor = modelVendor(model)
+  const copyId = <span className="relative z-10 shrink-0"><CopyButton value={model.model} label={t('catalog:copyModel')} size="xs" className="size-6 max-md:size-8" /></span>
+  return <article data-model={model.model} data-compared={compared || undefined} className={cn('@container/model relative flex min-w-0 flex-col gap-1.5 rounded-xl border bg-card px-3.5 pt-3 pb-2 shadow-card transition-[border-color,box-shadow] hover:border-primary/40 hover:shadow-card-hover focus-within:border-primary/55 motion-reduce:transition-none sm:gap-2 sm:pt-3.5', compared ? 'border-primary/50 ring-1 ring-primary-soft-border' : 'border-border')}>
+    <div className="flex min-w-0 items-start gap-2">
+      <div className="flex min-w-0 flex-1 items-start gap-2.5">
+        <span title={vendor.name || t('catalog:otherVendor')}><VendorIcon vendor={vendor} size="sm" /></span>
+        <div className="min-w-0 flex-1">
+          <div className="flex min-w-0 items-center gap-1">
+            <h3 className="min-w-0 text-base leading-5 font-semibold tracking-tight">
+              <button type="button" className="block w-full cursor-pointer rounded-sm text-left outline-none after:absolute after:inset-0 after:rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70" onClick={onOpen} aria-label={t('catalog:openModel', { model: name })}>
+                <span className="line-clamp-2 [overflow-wrap:anywhere]" title={name}>{name}</span>
+              </button>
+            </h3>
+            {name === model.model && copyId}
+          </div>
+          <div className="mt-0.5 flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
+            <span className={name === model.model ? 'truncate' : 'sr-only'}>{vendor.name || t('catalog:otherVendor')}</span>
+            {name !== model.model && <><code className="truncate" title={model.model}>{model.model}</code>{copyId}</>}
+          </div>
+        </div>
+      </div>
+      <CompareToggle model={model} compared={compared} full={compareFull} onToggle={onCompare} className="relative z-10 size-9 max-md:size-11" />
     </div>
-    <div className="relative z-10 -mx-1 -mb-1 flex items-center justify-between gap-2"><button type="button" onClick={onOpen} className="flex min-h-9 items-center gap-1.5 rounded-md px-1.5 text-xs font-medium text-primary-ink underline-offset-4 hover:bg-primary-subtle hover:underline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary/70">
-      {t('catalog:details')}
-    </button>
-    <button type="button" onClick={onExamples} className="flex min-h-9 items-center gap-1.5 rounded-md px-2 text-xs font-medium outline-none hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"><Terminal className="h-3.5 w-3.5" />{t('catalog:examples')}</button></div>
+    <div className="relative z-10 flex min-w-0 items-start [overflow-wrap:anywhere]"><ModelTags model={model} /></div>
+    <div className="mt-auto"><ModelPriceSummary {...props} /></div>
+    <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-1 gap-y-0.5">
+      <div className="flex min-w-0 flex-1 items-center gap-1.5">
+        <ModelAvailability model={model} group={group} />
+        {names.length > 0 && <span className="truncate text-xs text-muted-foreground" title={names.join(' · ')}>{names.slice(0, 2).join(' · ')}{names.length > 2 ? ` +${names.length - 2}` : ''}</span>}
+      </div>
+      <div className="relative z-10 flex max-w-full flex-wrap items-center justify-end gap-x-0.5 @max-[22rem]/model:w-full @max-[22rem]/model:justify-between">
+        <button type="button" onClick={onOpen} className="flex min-h-9 items-center rounded-md px-1.5 text-xs font-medium text-primary-ink underline-offset-4 outline-none hover:bg-primary-subtle hover:underline focus-visible:outline-2 focus-visible:outline-primary/70 max-md:min-h-11">{t('catalog:details')}</button>
+        <button type="button" onClick={onExamples} className="flex min-h-9 items-center gap-1.5 rounded-md px-1.5 text-xs font-medium outline-none hover:bg-muted focus-visible:outline-2 focus-visible:outline-primary/70 max-md:min-h-11"><Terminal aria-hidden className="size-3.5" />{t('catalog:examples')}</button>
+      </div>
+    </div>
   </article>
 }
 

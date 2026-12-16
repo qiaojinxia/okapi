@@ -9,7 +9,6 @@ import { Tooltip } from '@/components/ui/tooltip'
 import type { ChannelBalance, ChannelKeyRow, ChannelProbe } from '@/features/channels/types'
 import type { ChannelHourlyBucket, ChannelRow as ChannelStatRow } from '@/features/stats/types'
 import { BAD_BP, WARN_BP } from '@/features/stats/types'
-import { usePermission } from '@/hooks/use-auth'
 import { apiFetch } from '@/lib/api'
 import { formatBp, formatCount, formatMoneyAggregate, formatUpstreamBalance } from '@/lib/money'
 import { qk } from '@/lib/query-keys'
@@ -364,11 +363,12 @@ export function LastBalance({
 }
 
 /// 近 24h 健康：错误率 + 请求数 + 24 小时逐时成功率桶，取自 mv_channel_5min（与统计页渠道健康卡同源、同阈值）。
-export function useChannelHealth24h() {
+export function useChannelHealth24h(enabled: boolean) {
   return useQuery({
+    enabled,
     queryKey: qk.statsChannels(1, 100),
     queryFn: () =>
-      apiFetch<{ data: ChannelStatRow[]; hourly_start?: number }>('/admin/stats/channels?days=1&limit=100', {
+      apiFetch<{ data: ChannelStatRow[]; hourly_start?: number; total_items?: number }>('/admin/stats/channels?days=1&limit=100', {
         headers: { 'X-Okapi-Prefer-Cached': '1' },
       }),
     retry: false,
@@ -478,7 +478,7 @@ export function SuccessRate24hBars({
   })()
 
   return (
-    <span className={cn('flex w-full min-w-0 flex-col gap-1', variant === 'compact' && 'max-w-[240px]')} title="">
+    <span className={cn('flex w-full min-w-0 flex-col gap-1', variant === 'compact' && 'col-start-1 max-w-[24rem]')} title="">
       <Tooltip content={hoverCard} className="block w-full">
         <span
           data-slot="health-24h-bars"
@@ -530,8 +530,10 @@ export function Health24h({
   stat,
   hourlyStart,
   channel,
+  emptyLabel,
   layout = 'list',
 }: {
+  emptyLabel: string
   stat: ChannelStatRow | undefined
   hourlyStart?: number
   channel: { id: number; name: string; provider: string }
@@ -540,17 +542,35 @@ export function Health24h({
   const { t, i18n } = useTranslation()
   const [open, setOpen] = useState(false)
   const idle = !stat || stat.requests === 0
-  const variant = idle
-    ? 'muted'
-    : stat.error_rate_bp >= BAD_BP
-      ? 'destructive'
-      : stat.error_rate_bp >= WARN_BP
-        ? 'warning'
-        : 'success'
-  const tone = { muted: 'text-muted-foreground', destructive: 'text-destructive-ink', warning: 'text-warning-ink', success: 'text-foreground' }[variant]
-  const successTone = { muted: 'text-muted-foreground', destructive: 'text-destructive-ink', warning: 'text-warning-ink', success: 'text-success-ink' }[variant]
+  const errorRate = idle ? 0 : stat.error_rate_bp
+  const alertTone = errorRate >= BAD_BP ? 'text-destructive-ink' : errorRate >= WARN_BP ? 'text-warning-ink' : null
+  const tone = alertTone ?? 'text-foreground'
+  const successTone = alertTone ?? 'text-success-ink'
   const showLatency = !idle && (stat.ttft_p50_ms > 0 || stat.ttft_p95_ms > 0 || stat.failovers > 0)
+  const latency = showLatency && (
+    <span data-slot="health-ttft" className={cn('flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-4 text-muted-foreground tabular-nums',
+      layout === 'list' && '@min-[26rem]/health:col-start-2 @min-[26rem]/health:row-span-2 @min-[26rem]/health:row-start-1 @min-[26rem]/health:max-w-52 @min-[26rem]/health:justify-end')}>
+      {(stat.ttft_p50_ms > 0 || stat.ttft_p95_ms > 0) && (
+        <span className="[overflow-wrap:anywhere]">
+          TTFT {stat.ttft_p50_ms > 0 && <>p50 <span className="font-medium text-foreground/80">{formatCount(stat.ttft_p50_ms, i18n.language)} ms</span></>}
+          {stat.ttft_p95_ms > 0 && <>{stat.ttft_p50_ms > 0 && ' · '}p95 <span className="font-medium text-foreground/80">{formatCount(stat.ttft_p95_ms, i18n.language)} ms</span></>}
+        </span>
+      )}
+      {stat.failovers > 0 && <Badge variant="warning">{t('admin:statFailovers')} {formatCount(stat.failovers, i18n.language)}</Badge>}
+    </span>
+  )
   const successBp = idle ? null : Math.max(0, 10_000 - stat.error_rate_bp)
+
+  if (idle && !stat?.hourly?.length) {
+    return <>
+      <button type="button" onClick={() => setOpen(true)} title={t('admin:timelineOpen')}
+        className="flex min-h-9 w-full items-center gap-2 rounded-md text-left text-xs text-muted-foreground outline-none hover:text-primary-ink focus-visible:outline-2 focus-visible:outline-ring max-md:min-h-11">
+        <span data-slot="health-24h">{t('admin:channelStatus24h')} · <span>{emptyLabel}</span></span>
+        <ChevronRight aria-hidden className="size-3.5" />
+      </button>
+      {open && <Suspense fallback={null}><ChannelTimelineDrawer channel={channel} open onClose={() => setOpen(false)} /></Suspense>}
+    </>
+  }
 
   if (layout === 'card') {
     return (
@@ -558,7 +578,7 @@ export function Health24h({
         <button
           type="button"
           className="group/health flex w-full min-w-0 cursor-pointer flex-col gap-2 rounded-lg text-left outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-          title={idle ? t('admin:timelineOpen') : t('admin:health24hHint', { p95: stat.ttft_p95_ms })}
+          title={idle || !stat.ttft_p95_ms ? t('admin:timelineOpen') : t('admin:health24hHint', { p95: stat.ttft_p95_ms })}
           onClick={() => setOpen(true)}
         >
           <span className="flex w-full min-w-0 items-baseline justify-between gap-2 tabular-nums">
@@ -569,7 +589,7 @@ export function Health24h({
                 className="h-3 w-3 shrink-0 text-muted-foreground/85 transition-[translate,color] motion-safe:group-hover/health:translate-x-0.5 group-hover/health:text-primary-ink group-focus-visible/health:text-primary-ink"
               />
             </span>
-            <span data-slot="health-24h" className="inline-flex min-w-0 items-baseline gap-1.5 whitespace-nowrap">
+            <span data-slot="health-24h" className="inline-flex min-w-0 flex-wrap items-baseline justify-end gap-x-1.5 text-right">
               {idle ? (
                 <span className="text-xs text-muted-foreground">{t('admin:health24hIdle')}</span>
               ) : (
@@ -585,23 +605,7 @@ export function Health24h({
             </span>
           </span>
           <SuccessRate24hBars hourly={stat?.hourly} hourlyStart={hourlyStart} variant="expanded" />
-          {showLatency && (
-            <span data-slot="health-ttft" className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[11px] leading-4 text-muted-foreground tabular-nums">
-              {stat.ttft_p50_ms > 0 && (
-                <span className="whitespace-nowrap">
-                  TTFT p50 <span className="font-medium text-foreground/80">{formatCount(stat.ttft_p50_ms, i18n.language)} ms</span>
-                  {stat.ttft_p95_ms > 0 && (
-                    <> · p95 <span className="font-medium text-foreground/80">{formatCount(stat.ttft_p95_ms, i18n.language)} ms</span></>
-                  )}
-                </span>
-              )}
-              {stat.failovers > 0 && (
-                <span className="inline-flex shrink-0 items-center rounded-md bg-warning-soft px-1.5 py-px text-[10.5px] font-medium whitespace-nowrap text-warning-ink ring-1 ring-inset ring-warning-soft-border">
-                  {t('admin:statFailovers')} {formatCount(stat.failovers, i18n.language)}
-                </span>
-              )}
-            </span>
-          )}
+          {latency}
         </button>
         {open && <Suspense fallback={null}><ChannelTimelineDrawer channel={channel} open onClose={() => setOpen(false)} /></Suspense>}
       </>
@@ -612,11 +616,11 @@ export function Health24h({
     <>
       <button
         type="button"
-        className="group/health -mx-2 -my-1 flex w-[calc(100%+1rem)] min-w-0 cursor-pointer flex-col gap-1.5 rounded-lg px-2 py-1 text-left outline-none transition-[color,background-color,border-color] hover:bg-accent/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-        title={idle ? t('admin:timelineOpen') : t('admin:health24hHint', { p95: stat.ttft_p95_ms })}
+        className="group/health -mx-2 -my-1 grid min-h-11 w-[calc(100%+1rem)] min-w-0 cursor-pointer gap-x-4 gap-y-1 rounded-lg px-2 py-1 text-left outline-none transition-colors hover:bg-accent/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring @min-[26rem]/health:grid-cols-[minmax(0,1fr)_auto] @min-[26rem]/health:items-center"
+        title={idle || !stat.ttft_p95_ms ? t('admin:timelineOpen') : t('admin:health24hHint', { p95: stat.ttft_p95_ms })}
         onClick={() => setOpen(true)}
       >
-        <span data-slot="health-24h" className="flex min-w-0 flex-col gap-0.5 tabular-nums">
+        <span data-slot="health-24h" className="col-start-1 flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 tabular-nums">
           <span className="inline-flex items-center gap-1 text-[11px] leading-4 font-medium text-muted-foreground">
             <span>{t('admin:channelStatus24h')}</span>
             <ChevronRight
@@ -628,7 +632,7 @@ export function Health24h({
           {idle ? (
             <span className="text-[13px] leading-5 text-muted-foreground">{t('admin:health24hIdle')}</span>
           ) : (
-            <span className="flex min-w-0 items-baseline gap-1 truncate whitespace-nowrap">
+            <span className="flex min-w-0 flex-wrap items-baseline gap-1">
               <span className={cn('text-[16px] leading-5 font-semibold tracking-[-0.015em] tabular-nums', tone)}>
                 {formatBp(stat.error_rate_bp, i18n.language)}
               </span>
@@ -642,23 +646,7 @@ export function Health24h({
           )}
         </span>
         <SuccessRate24hBars hourly={stat?.hourly} hourlyStart={hourlyStart} variant="compact" />
-        {showLatency && (
-          <span data-slot="health-ttft" className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px] leading-4 text-muted-foreground tabular-nums">
-            {stat.ttft_p50_ms > 0 && (
-              <span className="whitespace-nowrap">
-                TTFT p50 <span className="font-medium text-foreground/80">{formatCount(stat.ttft_p50_ms, i18n.language)} ms</span>
-                {stat.ttft_p95_ms > 0 && (
-                  <> · p95 <span className="font-medium text-foreground/80">{formatCount(stat.ttft_p95_ms, i18n.language)} ms</span></>
-                )}
-              </span>
-            )}
-            {stat.failovers > 0 && (
-              <span className="inline-flex shrink-0 items-center rounded-md bg-warning-soft px-1.5 py-px text-[10.5px] font-medium whitespace-nowrap text-warning-ink ring-1 ring-inset ring-warning-soft-border">
-                {t('admin:statFailovers')} {formatCount(stat.failovers, i18n.language)}
-              </span>
-            )}
-          </span>
-        )}
+        {latency}
       </button>
       {open && <Suspense fallback={null}><ChannelTimelineDrawer channel={channel} open onClose={() => setOpen(false)} /></Suspense>}
     </>
@@ -679,8 +667,7 @@ export interface ChannelUsageRow {
 export const USAGE_DAYS = 30
 
 /// 近 30 天每条渠道的 token 与金额（mv_cube_hour），整表一次查询、按 channel_id 分发。
-export function useChannelUsage() {
-  const enabled = usePermission()('billing.read')
+export function useChannelUsage(enabled: boolean) {
   return useQuery({
     enabled,
     queryKey: qk.statsChannelUsage(USAGE_DAYS),
@@ -694,25 +681,24 @@ export function useChannelUsage() {
 export function ChannelUsage({
   usage,
   channelId,
-  settled = false,
+  partial = false,
 }: {
   usage: ChannelUsageRow | undefined
   channelId?: number
-  settled?: boolean
+  partial?: boolean
 }) {
   const { t, i18n } = useTranslation()
   if (!usage || usage.requests === 0) {
-    if (!settled) return null
+    const empty = t(!usage && partial ? 'admin:channelStatsMissing' : 'admin:channelUsageEmpty')
     return (
       <div
         data-slot="channel-usage"
         className="flex flex-row items-baseline justify-between gap-2 md:flex-col md:items-end md:gap-0.5"
-        title={t('admin:channelUsageEmpty')}
+        title={empty}
       >
-        <span className="text-[11px] leading-4 font-medium text-muted-foreground">{t('admin:channelColUsage30')}</span>
+        <span className="text-xs leading-4 font-medium text-muted-foreground">{t('admin:channelColUsage30')}</span>
         <span className="text-sm leading-5 text-muted-foreground">
-          <span aria-hidden>—</span>
-          <span className="sr-only">{t('admin:channelUsageEmpty')}</span>
+          {!usage && partial ? empty : <><span aria-hidden>—</span><span className="sr-only">{empty}</span></>}
         </span>
       </div>
     )
@@ -782,15 +768,15 @@ export function ChannelUsage({
         {channelId !== undefined && (
           <ArrowUpRight
             aria-hidden
-            className="h-3 w-3 shrink-0 text-muted-foreground/50 opacity-0 transition-[opacity,translate,color] motion-safe:group-hover/usage:translate-x-0.5 motion-safe:group-hover/usage:-translate-y-0.5 group-hover/usage:text-foreground group-hover/usage:opacity-100"
+            className="size-3 shrink-0 text-muted-foreground transition-[translate,color] motion-safe:group-hover/usage:translate-x-0.5 motion-safe:group-hover/usage:-translate-y-0.5 group-hover/usage:text-primary-ink"
           />
         )}
         <span>{t('admin:channelColUsage30')}</span>
       </span>
-      <span data-slot="channel-spend" className="text-[17px] leading-5 font-semibold tracking-[-0.015em] text-foreground tabular-nums">
+      <span data-slot="channel-spend" className="min-w-0 text-[17px] leading-5 font-semibold tracking-[-0.015em] text-foreground tabular-nums [overflow-wrap:anywhere]">
         {amount}
       </span>
-      <span className="max-w-full truncate text-[11.5px] leading-4 whitespace-nowrap text-muted-foreground tabular-nums @max-[30rem]/channel:whitespace-normal @max-[30rem]/channel:text-pretty md:@max-[30rem]/channel:text-right">
+      <span className="max-w-full text-xs leading-4 text-muted-foreground tabular-nums [overflow-wrap:anywhere] max-md:ml-auto md:text-right">
         {t('admin:channelUsageRequests', { n: formatCount(usage.requests, lang) })} · <span className="whitespace-nowrap">{compact.format(total)} tokens</span>
       </span>
     </>
@@ -803,7 +789,7 @@ export function ChannelUsage({
           to="/admin/logs"
           search={{ channel_id: channelId }}
           data-slot="channel-usage"
-          className="group/usage -mx-2 -my-1 flex w-[calc(100%+1rem)] min-w-0 flex-col items-start gap-0.5 rounded-lg px-2 py-1 outline-none transition-[color,background-color,border-color] hover:bg-accent/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring md:items-end"
+          className="group/usage -mx-2 -my-1 flex w-[calc(100%+1rem)] min-w-0 flex-col items-end gap-0.5 rounded-lg px-2 py-1 outline-none transition-colors hover:bg-accent/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-md:min-h-11 max-md:flex-row max-md:flex-wrap max-md:items-center max-md:gap-x-2"
         >
           {inner}
         </Link>

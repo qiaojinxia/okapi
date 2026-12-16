@@ -189,6 +189,7 @@ export function PortalKeysPage() {
   return (
     <div className="list-page">
       <PageHeader compact
+        className="max-sm:[&_[data-slot=page-header-actions]]:w-full"
         title={t('portal:keys')}
         description={t('portal:keysDesc')}
         meta={keys.data && t('common:resultCount', { n: keys.data.total })}
@@ -199,11 +200,11 @@ export function PortalKeysPage() {
               <span className="max-sm:sr-only">{t('common:refresh')}</span>
             </Button>
             {/* 密钥页是用户找"怎么用"的第一站：接入指南与新建并列 */}
-            <Button variant="outline" onClick={() => guide.open()}>
+            <Button variant="outline" className="max-sm:h-11 max-sm:grow max-sm:px-2" onClick={() => guide.open()}>
               <BookOpen className="h-4 w-4" />
               {t('portal:keysGuideAction')}
             </Button>
-            <Button disabled={noWebSession} onClick={() => openEditor({ mode: 'create' })}>
+            <Button className="max-sm:h-11 max-sm:grow max-sm:px-2" disabled={noWebSession} onClick={() => openEditor({ mode: 'create' })}>
               <Plus className="h-4 w-4" />
               {t('portal:keyCreate')}
             </Button>

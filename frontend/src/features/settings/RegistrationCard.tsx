@@ -169,16 +169,15 @@ export function RegistrationCard() {
 
   return (
     <Card role="region" aria-label={t('admin:regTitle')}>
-      <CardHeader>
+      <CardHeader className="flex flex-row flex-wrap items-baseline gap-x-3 gap-y-1 px-4 pt-4 pb-0 sm:px-5">
         <CardTitle>{t('admin:regTitle')}</CardTitle>
+        <p className="text-xs text-muted-foreground">{t('admin:regHint')}</p>
       </CardHeader>
-      <CardContent>
+      <CardContent className="p-4 sm:p-5">
         {current.isPending ? <LoadingState /> : current.isError ? <ErrorState message={describeError(current.error)} onRetry={() => void current.refetch()} /> :
           <form onSubmit={(event) => { event.preventDefault(); submit() }}>
-            <fieldset disabled={save.isPending || !canWrite} aria-busy={save.isPending} className="flex min-w-0 flex-col gap-5">
-              <p className="text-xs text-muted-foreground">{t('admin:regHint')}</p>
-
-              <div className="grid min-w-0 grid-cols-1 gap-5 md:grid-cols-2">
+            <fieldset disabled={save.isPending || !canWrite} aria-busy={save.isPending} className="flex min-w-0 flex-col gap-4">
+              <div className="grid min-w-0 grid-cols-1 gap-3 md:grid-cols-2 md:gap-4">
                 <Field label={t('admin:regMode')} hint={modeHint[form.mode]}>
                   <Segmented
                     ariaLabel={t('admin:regMode')}
@@ -190,7 +189,7 @@ export function RegistrationCard() {
                   />
                 </Field>
 
-                <Field label={t('admin:regDomain')} className="md:col-start-2 md:row-span-2">
+                <Field label={t('admin:regDomain')}>
                   <Segmented
                     ariaLabel={t('admin:regDomain')}
                     options={DOMAIN_MODES.map((m) => ({ value: m, label: domainLabel[m] }))}
@@ -199,7 +198,7 @@ export function RegistrationCard() {
                     size="sm"
                     className="self-start"
                   />
-                  {form.email_domain_mode !== 'any' && (
+                  {form.email_domain_mode !== 'any' && <>
                     <Textarea
                       id="reg-domains"
                       aria-label={t('admin:regDomain')}
@@ -210,11 +209,11 @@ export function RegistrationCard() {
                       onChange={(event) => setDraft({ policy: form, amounts, domains: event.target.value })}
                       placeholder={t('admin:regDomainPlaceholder')}
                     />
-                  )}
-                  <p id="reg-domain-hint" className="text-xs leading-5 text-muted-foreground">{t('admin:regDomainHint')}</p>
+                    <p id="reg-domain-hint" className="text-xs leading-5 text-muted-foreground">{t('admin:regDomainHint')}</p>
+                  </>}
                 </Field>
                 <Switch
-                  className="rounded-lg border border-border bg-muted/30 p-3 md:col-start-1"
+                  className="rounded-lg border border-border bg-muted/30 p-3 md:col-span-2"
                   label={t('admin:regEmailVerification')}
                   description={t('admin:regEmailVerificationHint')}
                   checked={form.email_verification}

@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import dayjs from 'dayjs'
-import { ArrowRight, CalendarClock, Check, RefreshCw, Sparkles, Ticket, Wallet } from 'lucide-react'
+import { ArrowRight, CalendarClock, Check, ChevronDown, RefreshCw, Sparkles, Ticket, Wallet } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Alert } from '@/components/ui/alert'
@@ -211,21 +211,19 @@ export function PortalPlansPage() {
   }
 
   return (
-    <div className="flex min-w-0 flex-col gap-5">
+    <div className="flex min-w-0 flex-col gap-3 sm:gap-4">
       {dialog}
       <PaymentQrModal order={qrOrder} kind="subscription" onClose={() => setQrOrder(null)} />
       <PageHeader
         title={t('portal:plansNav')}
         description={t('portal:plansDesc')}
+        meta={gateway === 'wallet' && walletBalanceMicro !== null && <span className="inline-flex items-center gap-1.5 font-medium text-foreground tabular-nums">
+          <Wallet aria-hidden className="size-3.5 text-primary-ink" />
+          {t('portal:planWalletBalance', { amount: formatMoney(walletBalanceMicro, locale) })}
+        </span>}
         action={
-          <div className="flex flex-wrap items-center gap-2.5">
-            {gateway === 'wallet' && walletBalanceMicro !== null && (
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-muted/40 px-2.5 py-1 text-xs font-medium text-foreground tabular-nums">
-                <Wallet className="h-3.5 w-3.5 text-primary" />
-                {t('portal:planWalletBalance', { amount: formatMoney(walletBalanceMicro, locale) })}
-              </span>
-            )}
-            <span className="text-xs font-medium text-muted-foreground">{t('portal:planPayWith')}</span>
+          <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
+            <span className="text-xs font-medium text-muted-foreground max-lg:sr-only">{t('portal:planPayWith')}</span>
             <Segmented
               size="field"
               ariaLabel={t('portal:planPayWith')}
@@ -256,7 +254,7 @@ export function PortalPlansPage() {
       ) : plans.data.data.length === 0 ? (
         <EmptyState hint={t('portal:plansEmpty')} />
       ) : plans.data.data.length === 1 ? (
-        <div className="grid items-stretch gap-5 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
+        <div className="grid gap-3 sm:gap-4 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
           <PlanCard
             plan={plans.data.data[0]}
             current={current}
@@ -270,10 +268,10 @@ export function PortalPlansPage() {
           <PlanGuideCard />
         </div>
       ) : (
-        <div className="flex flex-col gap-5">
+        <div className="flex flex-col gap-3 sm:gap-4">
           <div
             className={cn(
-              'grid gap-5',
+              'grid gap-3 sm:gap-4',
               plans.data.data.length === 2 ? 'md:grid-cols-2' : 'md:grid-cols-2 xl:grid-cols-3',
             )}
           >
@@ -306,14 +304,13 @@ function PlanGuideCard({ horizontal = false }: { horizontal?: boolean }) {
     { n: 3, title: t('portal:planGuideItem3Title'), desc: t('portal:planGuideItem3Desc') },
   ]
   return (
-    <Card className="min-w-0 border-border/80 bg-muted/25 shadow-none">
-      <CardHeader className="pb-3">
-        <CardTitle className="flex items-center gap-2">
-          <Sparkles className="h-4 w-4 text-primary" />
-          {t('portal:planGuideTitle')}
-        </CardTitle>
-      </CardHeader>
-      <CardContent className={cn('pt-1', horizontal ? 'grid gap-4 md:grid-cols-3' : 'flex flex-col gap-3.5')}>
+    <details className="group/guide w-full min-w-0 self-start rounded-xl border border-border/80 bg-muted/25 open:bg-card">
+      <summary className="flex min-h-12 cursor-pointer list-none items-center gap-2 rounded-xl px-4 text-sm font-medium outline-none hover:text-primary-ink focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
+        <Sparkles aria-hidden className="size-4 text-primary-ink" />
+        {t('portal:planGuideTitle')}
+        <ChevronDown aria-hidden className="ml-auto size-4 text-muted-foreground motion-safe:transition-transform group-open/guide:rotate-180" />
+      </summary>
+      <div className={cn('px-4 pb-4', horizontal ? 'grid gap-4 md:grid-cols-3' : 'flex flex-col gap-3.5')}>
         {items.map((item) => (
           <div key={item.n} className="flex items-start gap-3">
             <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-primary-soft-border bg-primary-soft text-xs font-semibold text-primary-ink tabular-nums">
@@ -325,8 +322,8 @@ function PlanGuideCard({ horizontal = false }: { horizontal?: boolean }) {
             </div>
           </div>
         ))}
-      </CardContent>
-    </Card>
+      </div>
+    </details>
   )
 }
 
@@ -350,16 +347,15 @@ function CurrentSubscription({
 
   return (
     <Card>
-      <CardHeader className={cn('flex flex-row items-center justify-between gap-3', sub !== null && 'border-b border-border/60 pb-4', sub === null && 'py-4')}>
-        <div className="flex min-w-0 flex-col gap-1">
-          <CardTitle className="flex flex-wrap items-center gap-2">
+      <CardHeader className={cn('flex flex-row items-center justify-between gap-3', sub !== null ? 'border-b border-border/60 pb-4' : 'px-4 py-2')}>
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+          <CardTitle className="flex items-center gap-2">
             <CalendarClock className="h-4 w-4 text-primary" />
             {t('portal:subCurrentTitle')}
-            {sub === null && <Badge variant="muted">{t('portal:subInactiveTag')}</Badge>}
           </CardTitle>
           {sub === null && <CardDescription>{t('portal:subNone')}</CardDescription>}
         </div>
-        <Button variant="outline" size="icon" onClick={onRefresh} aria-label={t('common:refresh')}>
+        <Button variant="outline" size="icon" className="max-md:size-11" onClick={onRefresh} aria-label={t('common:refresh')}>
           <RefreshCw className="h-4 w-4" />
         </Button>
       </CardHeader>
@@ -374,9 +370,9 @@ function CurrentSubscription({
                 to="/portal/models"
                 search={{ group: sub.group_code, available: true }}
                 title={t('portal:planGroupViewModels', { group: sub.group_code })}
-                className="inline-flex rounded-full outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
+                className="inline-flex max-w-full rounded-full outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
               >
-                <Badge variant="info" className="hover:opacity-85">{t('portal:planWithGroup', { group: sub.group_code })}</Badge>
+                <Badge variant="info" className="max-w-full whitespace-normal [overflow-wrap:anywhere] hover:opacity-85">{t('portal:planWithGroup', { group: sub.group_code })}</Badge>
               </Link>
             )}
           </div>
@@ -519,9 +515,9 @@ function PlanCard({
 
   return (
     <Card className={cn('flex min-w-0 flex-col', isCurrent && 'border-primary-subtle-border ring-1 ring-primary-soft-border')}>
-      <CardHeader>
-        <div className="flex items-start justify-between gap-2">
-          <CardTitle>{plan.display_name}</CardTitle>
+      <CardHeader className="flex-row flex-wrap items-baseline gap-x-2 px-4 pt-4 pb-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <CardTitle className="[overflow-wrap:anywhere]">{plan.display_name}</CardTitle>
           {isCurrent && (
             <Badge variant="default">
               <Check className="mr-1 h-3 w-3" />
@@ -529,11 +525,12 @@ function PlanCard({
             </Badge>
           )}
         </div>
-        <CardDescription className="font-mono text-xs">{plan.plan_code}</CardDescription>
+        <CardDescription className="font-mono text-xs [overflow-wrap:anywhere]">{plan.plan_code}</CardDescription>
       </CardHeader>
-      <CardContent className="flex flex-1 flex-col gap-4 pt-0">
-        <div className="flex flex-col">
-          <span className="text-2xl font-semibold tabular-nums">{periodTitle}</span>
+      <CardContent className="flex flex-1 flex-col gap-3 px-4 pt-0 pb-4">
+        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+          <span className="text-xs text-muted-foreground">{t('portal:planQuotaLabel')}</span>
+          <span className="text-lg font-semibold tabular-nums [overflow-wrap:anywhere] sm:text-xl">{periodTitle}</span>
           <span className="text-xs text-muted-foreground">{t('portal:planValidFor', { days: plan.duration_days })}</span>
         </div>
         {(plan.weekly_quota_micro != null || plan.group_code !== null) && (
@@ -548,9 +545,9 @@ function PlanCard({
                 to="/portal/models"
                 search={{ group: plan.group_code, available: true }}
                 title={t('portal:planGroupViewModels', { group: plan.group_code })}
-                className="inline-flex rounded-full outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
+                className="inline-flex max-w-full rounded-full outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
               >
-                <Badge variant="info" className="hover:opacity-85">
+                <Badge variant="info" className="max-w-full whitespace-normal [overflow-wrap:anywhere] hover:opacity-85">
                   {t('portal:planWithGroup', { group: plan.group_code })}
                 </Badge>
               </Link>
@@ -558,17 +555,20 @@ function PlanCard({
           </div>
         )}
         <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
-          <span className="text-lg font-semibold tabular-nums">
-            {plan.purchasable ? formatMoney(plan.price_micro, locale) : (
-              <span className="inline-flex items-center gap-1 text-sm font-normal text-muted-foreground">
-                <Ticket className="h-4 w-4" />
-                {t('portal:planNotForSale')}
-              </span>
-            )}
-          </span>
+          {plan.purchasable ? (
+            <span className="inline-flex min-w-0 flex-wrap items-baseline gap-x-2">
+              <span className="text-xs text-muted-foreground">{t('portal:planPriceLabel')}</span>
+              <strong className="text-xl font-semibold tabular-nums [overflow-wrap:anywhere]">{formatMoney(plan.price_micro, locale)}</strong>
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1 text-sm text-muted-foreground">
+              <Ticket aria-hidden className="size-4" />{t('portal:planNotForSale')}
+            </span>
+          )}
           {plan.purchasable ? (
             <Button
               size="sm"
+              className="max-md:min-h-11"
               variant={isCurrent ? 'outline' : 'default'}
               loading={busy}
               disabled={blocked || walletShortfall > 0 || anyBusy}

@@ -97,7 +97,7 @@ const USAGE = {
   ],
 }
 
-async function prepare(page: Page, { onList, path = '/admin/channels' }: { onList?: (url: URL) => void; path?: string } = {}) {
+async function installChannelMocks(page: Page, onList?: (url: URL) => void) {
   await page.addInitScript(() => {
     localStorage.setItem('okapi.key', 'channel-list-fixture')
     localStorage.setItem('okapi.lang', 'zh-CN')
@@ -142,6 +142,10 @@ async function prepare(page: Page, { onList, path = '/admin/channels' }: { onLis
     }
     return route.fulfill({ json })
   })
+}
+
+async function prepare(page: Page, { onList, path = '/admin/channels' }: { onList?: (url: URL) => void; path?: string } = {}) {
+  await installChannelMocks(page, onList)
   await page.goto(path)
   await expect(page.locator('#main-content').getByRole('heading', { name: '渠道' })).toBeVisible()
 }
@@ -151,6 +155,105 @@ const rowOf =(page: Page, name: string) => page.getByRole('row').filter({ hasTex
 const ALICE_MASKED = 'al***ev@gmail.com'
 const BOB_MASKED = 'b***@hot-shot.com'
 const CAROL_MASKED = 'c***l@outlook.com'
+
+test('渠道摘要：统计慢响应不报无请求，加载失败只重试失败项，截断与明确零次分开', async ({ page }) => {
+  await installChannelMocks(page)
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  let healthCalls = 0
+  let usageCalls = 0
+  await page.route('**/admin/stats/channels?*', async route => {
+    healthCalls++
+    if (healthCalls === 1) {
+      await pending
+      return route.fulfill({ status: 500, json: { code: 'internal_error' } })
+    }
+    return route.fulfill({ json: { data: [{ ...HEALTH.data[0], requests: 0 }], total_items: 101 } })
+  })
+  await page.route('**/admin/stats/channel-usage?*', route => { usageCalls++; return route.fulfill({ json: USAGE }) })
+  await page.route('**/admin/stats/channels/1/timeline?*', route => route.fulfill({ json: {
+    channel_id: 1, hours: 24, requests: 0, errors: 0, error_rate_bp: 0, data: [],
+  } }))
+  await page.goto('/admin/channels')
+  const alice = rowOf(page, ALICE_MASKED)
+  const bob = rowOf(page, 'bob-team')
+  try {
+    await expect(alice.locator('[data-slot=channel-spend]')).toBeVisible()
+    await expect(alice.locator('[data-slot=channel-health] .skeleton-shimmer')).toBeVisible()
+    await expect(alice).not.toContainText('无请求')
+  } finally { release() }
+  await expect(page.getByRole('alert')).toContainText('近 24h 统计加载失败')
+  await expect(alice.locator('[data-slot=channel-health]')).not.toContainText('无请求')
+  await expect(alice.locator('[data-slot=health-24h-bars]')).toHaveCount(0)
+  const timeline = page.waitForResponse(response => response.url().endsWith('/admin/stats/channels/1/timeline?hours=24'))
+  await alice.getByRole('button', { name: /查看健康时间线/ }).click()
+  expect((await timeline).ok()).toBe(true)
+  await expect(page.getByRole('dialog', { name: /健康时间线/ })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: '重试统计' }).click()
+  await expect(alice.locator('[data-slot=health-24h]')).toContainText('无请求')
+  await expect(bob.locator('[data-slot=health-24h]')).toContainText('暂无统计')
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  expect([healthCalls, usageCalls]).toEqual([2, 1])
+})
+
+test('渠道摘要：仅有渠道权限时不查账务，额度仍可用键盘打开，空白指标不占位', async ({ page }) => {
+  await installChannelMocks(page)
+  const requests: string[] = []
+  await page.route('**/api/me', route => route.fulfill({ json: {
+    user_id: 8, key_id: 2, group: 'default', balance_micro: 0, role: 10, permissions: ['channel.read', 'channel.write'],
+  } }))
+  await page.route('**/admin/stats/**', route => { requests.push(route.request().url()); return route.fallback() })
+  await page.goto('/admin/channels')
+  const bob = rowOf(page, 'bob-team')
+  await expect(bob.getByRole('progressbar')).toHaveCount(2)
+  await expect(page.locator('[data-slot=channel-health], [data-slot=channel-usage]')).toHaveCount(0)
+  await expect(rowOf(page, 'spare-compat').locator('[data-slot=channel-summary]')).toBeHidden()
+  expect(requests).toEqual([])
+  await bob.getByRole('button', { name: '点击配置额度上限' }).press('Enter')
+  await expect(page.locator('#channel-quota-limits')).toHaveAttribute('open', '')
+})
+
+test('渠道摘要：没有首字延迟仍保留趋势，单分位和多凭证额度标明范围', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await installChannelMocks(page)
+  await page.route('**/admin/stats/channels?*', route => route.fulfill({ json: { data: [
+    { ...HEALTH.data[0], channel_id: 5, ttft_p50_ms: 0, ttft_p95_ms: 0 },
+    { ...HEALTH.data[1], ttft_p50_ms: 0 },
+  ] } }))
+  await page.route('**/admin/channels/3/usage?*', route => route.fulfill({ json: {
+    timezone: 'UTC', quotas: [
+      { key_id: 31, quota: { observed_at: nowSec, allowed: false, windows: [] } },
+      { key_id: 32, quota: { observed_at: nowSec, allowed: true, windows: [{ name: '5h', used_percent: 25, window_secs: 18000, resets_at: null }] } },
+    ],
+  } }))
+  await page.goto('/admin/channels')
+  const health = rowOf(page, 'spare-compat').locator('[data-slot=channel-health]')
+  await expect(health.locator('[data-slot=health-24h-bars]')).toBeVisible()
+  const label = await health.locator('[data-slot=health-24h]').boundingBox()
+  const bars = await health.locator('[data-slot=health-24h-bars]').boundingBox()
+  expect(bars!.x).toBeCloseTo(label!.x, 0)
+  expect(bars!.y).toBeGreaterThan(label!.y)
+  await expect(health.getByRole('button')).not.toHaveAttribute('title', /p95 0ms/)
+  await expect(rowOf(page, 'bob-team').locator('[data-slot=health-ttft]')).toHaveText('TTFT p95 1,800 ms')
+  const quotaCell = rowOf(page, CAROL_MASKED).locator('[data-slot=channel-quota]')
+  await expect(quotaCell).toContainText('仅显示凭证 #31 的额度（共 2 把）')
+  await expect(quotaCell).toContainText('上游额度已暂停使用')
+})
+
+test('窄屏渠道：初始不重复新建入口，返回列表仍能继续未保存的草稿', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 844 })
+  await prepare(page)
+  const tab = page.locator('#channels-tabs-create')
+  await expect(tab).toBeHidden()
+  await page.getByRole('button', { name: '新建渠道', exact: true }).click()
+  const name = page.locator('[data-slot=channel-create-workspace] #d-name')
+  await name.fill('mobile-draft')
+  await page.getByRole('button', { name: '返回列表' }).click()
+  await expect(tab.locator('[data-slot=tab-dirty]')).toBeVisible()
+  await tab.click()
+  await expect(name).toHaveValue('mobile-draft')
+})
 
 test('视觉评审：渠道页当前设计截图', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })

@@ -507,10 +507,22 @@ test('充值兑换卡：空码禁提交、首尾空白会 trim、入账 micro �
     else await route.fulfill({ json: reply })
   })
 
+  const viewport = page.viewportSize()!
+  await page.setViewportSize({ width: 320, height: 844 })
   await page.goto('/portal/topup')
+  await expect(page.getByText(/含原有余额/)).toBeVisible()
   const submit = page.getByRole('button', { name: '核销', exact: true })
   await expect(submit).toBeDisabled()
-  await page.locator('#code').fill('  OKAPI-AAAA-1111  ')
+  const code = page.locator('#code')
+  const [field, button] = await page.locator('form:has(#code) :is(input, button[type=submit])').evaluateAll(nodes => nodes.map(node => {
+    const { x, y, width, height } = node.getBoundingClientRect()
+    return { x, y, width, height }
+  }))
+  expect(button.y).toBeCloseTo(field.y, 0)
+  expect(button.x).toBeGreaterThan(field.x + field.width)
+  expect(button.height).toBeGreaterThanOrEqual(44)
+  await page.setViewportSize(viewport)
+  await code.fill('  OKAPI-AAAA-1111  ')
   await submit.click()
   await expect.poll(() => codes.length).toBe(1)
   expect(codes[0]).toEqual({ code: 'OKAPI-AAAA-1111' })
@@ -833,8 +845,14 @@ test('注册表单：保存中锁定操作，失败保留原始草稿，重试�
   const panel = page.getByRole('tabpanel', { name: '注册与风控' }).getByRole('region', { name: '注册与风控', exact: true })
   const gift = page.locator('#reg-gift')
   await gift.fill('01.20')
+  await expect(page.locator('#reg-domain-hint')).toBeHidden()
   await panel.getByRole('button', { name: '仅允许', exact: true }).click()
+  await expect(page.locator('#reg-domain-hint')).toBeVisible()
   await page.locator('#reg-domains').fill('Example.COM, *.edu.cn\nexample.com，mail.test')
+  await panel.getByRole('button', { name: '不限', exact: true }).click()
+  await expect(page.locator('#reg-domain-hint')).toBeHidden()
+  await panel.getByRole('button', { name: '仅允许', exact: true }).click()
+  await expect(page.locator('#reg-domains')).toHaveValue('Example.COM, *.edu.cn\nexample.com，mail.test')
   await panel.getByRole('button', { name: '保存', exact: true }).click()
   try {
     await expect.poll(() => posts.length).toBe(1)

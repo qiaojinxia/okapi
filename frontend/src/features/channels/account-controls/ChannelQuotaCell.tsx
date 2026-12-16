@@ -9,9 +9,10 @@ import { numberFormat } from '@/lib/intl-cache'
 
 /// 列表卡片里的额度区：订阅渠道是上游各窗口的用量条（配了百分比上限的窗口带一道刻度），
 /// 设了成本 / Token 上限的渠道再加「已用 / 上限」的仪表。只有这两种情况才查询，与编辑抽屉共用同一份查询缓存。
-/// 都没有、或还没有数据时显示 `fallback`（这一格别的内容，或一个占位符）。
-export function ChannelQuotaCell({ channelId, provider, control, enabled = true, fallback = null }: {
+/// 无额度能力时保留余额入口，未知采样不显示成零用量。
+export function ChannelQuotaCell({ channelId, provider, control, enabled = true, fallback = null, onLimits }: {
   channelId: number
+  onLimits: () => void
   provider: string
   /// 这条渠道保存的账号控制（列表行自带），上限从这里读，保存后立刻跟着变
   control?: Partial<AccountControl>
@@ -19,6 +20,7 @@ export function ChannelQuotaCell({ channelId, provider, control, enabled = true,
   enabled?: boolean
   fallback?: ReactNode
 }) {
+  const { t } = useTranslation()
   const { capabilities } = useAccountCapabilities(provider)
   const cost = control?.local_cost ?? undefined, tokens = control?.local_tokens ?? undefined
   const capped = Boolean(cost || tokens)
@@ -26,18 +28,34 @@ export function ChannelQuotaCell({ channelId, provider, control, enabled = true,
   const usage = useAccountUsage(channelId, { tokens: tokens?.period ?? 'total', cost: cost?.period ?? 'total' },
     enabled && (Boolean(capabilities?.quota) || capped), 60_000)
   // 列表里只是附加信息：响应缺字段或格式不对时不显示，绝不影响整张表
-  const quota = enabled && capabilities?.quota && Array.isArray(usage.data?.quotas)
-    ? usage.data.quotas.find((entry) => entry.quota)?.quota
-    : undefined
-  const meters = quota && Array.isArray(quota.windows) && quota.windows.length > 0
-    ? <QuotaMeters quota={quota} limits={control?.quota_limits} compact /> : null
-  const caps = enabled && capped && usage.data ? <LocalCapMeters control={control} usage={usage.data} /> : null
-  if (!meters && !caps) return <>{fallback}</>
+  const quotas = enabled && capabilities?.quota && Array.isArray(usage.data?.quotas) ? usage.data.quotas : []
+  const observed = quotas.find(entry => entry.quota)
+  const quota = observed?.quota
+  const meters = quota && Array.isArray(quota.windows) && (quota.windows.length > 0 || quota.scoped?.length || quota.allowed === false)
+    ? <>
+        {quotas.length > 1 && <span className="text-xs text-muted-foreground">{t('admin:channelQuotaKey', { id: observed.key_id, n: quotas.length })}</span>}
+        <QuotaMeters quota={quota} limits={control?.quota_limits} compact />
+      </> : null
+  const caps = enabled && control && usage.data && ((cost && usage.data.cost_usage) || (tokens && usage.data.token_usage))
+    ? <LocalCapMeters control={control} usage={usage.data} /> : null
+  if (!meters && !caps) {
+    if (enabled && (capped || capabilities?.quota)) {
+      return <>
+        <button type="button" onClick={onLimits} aria-busy={usage.isPending}
+          className="min-h-9 rounded-md text-left text-xs text-muted-foreground outline-none hover:text-primary-ink focus-visible:outline-2 focus-visible:outline-ring max-md:min-h-11">
+          {t('admin:channelLimitsTitle')} · {usage.isPending ? t('common:loading') : t('admin:channelQuotaUnknown')}
+        </button>
+        {fallback}
+      </>
+    }
+    return <>{fallback}</>
+  }
   return (
-    <div className="flex w-full min-w-0 flex-col gap-2.5">
+    <div className="relative flex w-full min-w-0 cursor-pointer flex-col gap-2 rounded-lg hover:bg-accent/65 focus-within:outline-2 focus-within:outline-ring" onClick={onLimits} title={t('admin:channelClickLimits')}>
       {meters}
       {meters && caps && <div className="h-px bg-border/50" />}
       {caps}
+      <button type="button" className="sr-only">{t('admin:channelClickLimits')}</button>
     </div>
   )
 }

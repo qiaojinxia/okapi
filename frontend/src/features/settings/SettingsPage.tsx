@@ -7,6 +7,7 @@ import { PageHeader } from '@/components/ui/page'
 import { LoadingState } from '@/components/ui/state'
 import { TabPanel, Tabs } from '@/components/ui/tabs'
 import { usePermission } from '@/hooks/use-auth'
+import { useMediaQuery } from '@/hooks/use-media-query'
 import { SETTINGS_TABS } from '@/features/settings/setting-catalog'
 import type { SettingsSection, SettingsTab } from '@/features/settings/setting-catalog'
 
@@ -33,6 +34,7 @@ export function SettingsPage() {
   const { t } = useTranslation()
   const can = usePermission()
   const canWrite = can('settings.write')
+  const narrow = useMediaQuery('(width < 48rem)')
   const search = routeApi.useSearch(), navigate = routeApi.useNavigate()
   const tab: SettingsTab = search.tab ?? 'registration'
   const setTab = (next: SettingsTab) => {
@@ -85,15 +87,17 @@ export function SettingsPage() {
   }
 
   return (
-    <div className="flex flex-col gap-4">
-      <PageHeader title={t('admin:settingsTitle')} description={t('admin:settingsHint')} />
+    <div className="flex min-w-0 flex-col gap-3">
+      <PageHeader compact title={t('admin:settingsTitle')} description={canWrite ? t('admin:settingsHint') : undefined} />
       {!canWrite && <Alert tone="info">{t('common:readOnlyHint')}</Alert>}
       <Tabs
         id="settings-tabs"
-        className="scroll-mt-20 [&_[role=tablist]]:grid [&_[role=tablist]]:grid-flow-col [&_[role=tablist]]:auto-cols-[minmax(max-content,1fr)] [&_[role=tablist]]:grid-rows-[auto_repeat(3,1fr)] [&_[role=tablist]]:gap-x-3 [&_[role=tablist]]:gap-y-0 [&_[role=tablist]]:rounded-xl [&_[role=tablist]]:border [&_[role=tablist]]:bg-card [&_[role=tablist]]:p-2 [&_[role=tab]]:px-2.5 [&_[role=tab]]:text-[13px] [&_[aria-selected=true]]:bg-primary-subtle"
+        className={narrow
+          ? 'scroll-mt-20 [&_[role=tab]]:px-2.5 [&_[role=tab]]:text-[13px]'
+          : 'scroll-mt-20 [&_[role=tablist]]:grid [&_[role=tablist]]:grid-flow-col [&_[role=tablist]]:auto-cols-[minmax(max-content,1fr)] [&_[role=tablist]]:grid-rows-[auto_repeat(3,1fr)] [&_[role=tablist]]:gap-x-2 [&_[role=tablist]]:gap-y-0 [&_[role=tablist]]:rounded-xl [&_[role=tablist]]:border [&_[role=tablist]]:bg-card [&_[role=tablist]]:p-1.5 [&_[role=tab]]:px-2.5 [&_[role=tab]]:py-1.5 [&_[role=tab]]:text-[13px] [&_[aria-selected=true]]:bg-primary-subtle'}
         ariaLabel={t('admin:settingsTitle')}
         variant="underline"
-        items={items.map((item) => ({ ...item, panelId: `settings-panel-${item.id}` }))}
+        items={items.map(item => ({ ...item, groupLabel: narrow ? undefined : item.groupLabel, icon: narrow ? undefined : item.icon, panelId: `settings-panel-${item.id}` }))}
         active={tab}
         onChange={(id) => setTab(id as SettingsTab)}
       />

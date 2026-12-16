@@ -434,13 +434,12 @@ test('Phase 2: 门户模型广场留壳、顶栏余额/套餐余量快捷入口�
               display_name: '入门套餐',
               description: '轻度使用',
               group_code: 'pro',
-              period_type: 'monthly',
+              period: 3,
               quota_micro: 20_000_000,
               duration_days: 30,
               price_micro: 10_000_000,
               purchasable: true,
-              window_hours: 5,
-              window_quota_micro: 5_000_000,
+              window_hours: null,
               weekly_quota_micro: null,
             },
             {
@@ -448,13 +447,12 @@ test('Phase 2: 门户模型广场留壳、顶栏余额/套餐余量快捷入口�
               display_name: '专业套餐',
               description: '高频开发',
               group_code: 'pro',
-              period_type: 'monthly',
+              period: 3,
               quota_micro: 100_000_000,
               duration_days: 30,
               price_micro: 30_000_000,
               purchasable: true,
-              window_hours: 5,
-              window_quota_micro: 20_000_000,
+              window_hours: null,
               weekly_quota_micro: 50_000_000,
             },
           ],
@@ -474,7 +472,15 @@ test('Phase 2: 门户模型广场留壳、顶栏余额/套餐余量快捷入口�
 
   // 2. /portal/plans 即使有 2 个套餐仍常驻「订阅规则说明」卡，分组徽章可跳模型广场，余额不足带缺口金额跳充值
   await page.goto('/portal/plans')
-  await expect(page.getByText('订阅规则说明')).toBeVisible()
+  await expect(page.getByText('额度', { exact: true }).first().locator('..')).toContainText('$20.00 / 月')
+  await expect(page.getByText('售价', { exact: true }).first().locator('..')).toContainText('$10.00')
+  const guide = page.locator('summary').filter({ hasText: '订阅规则说明' })
+  await expect(guide).toBeVisible()
+  await expect(page.getByText('优先扣减周期额度')).toBeHidden()
+  await guide.press('Enter')
+  await expect(page.getByText('优先扣减周期额度')).toBeVisible()
+  await guide.press('Space')
+  await expect(page.getByText('优先扣减周期额度')).toBeHidden()
   await expect(page.getByRole('link', { name: /含分组 pro/ }).first()).toHaveAttribute('href', /\/portal\/models\?.*group=pro/)
   await expect(page.getByRole('link', { name: /前往充值/ }).first()).toHaveAttribute('href', '/portal/topup?amount=5')
 })

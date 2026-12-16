@@ -416,6 +416,42 @@ test('模型广场：减少动态时可用键盘收展筛选，切回桌面控�
   await expect(group).toBeFocused()
 })
 
+test('窄屏模型目录：折叠仍显示筛选条件，清除条件保留厂商、关键词、计价和对比', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await prepare(page)
+  await page.goto('/pricing?vendor=openai&q=gpt&capability=tools&available=true&group=economy&unit=1K&compare=gpt-4.1,gpt-4.1-mini')
+  const panel = page.locator('[data-slot=catalog-applied]')
+  await expect(panel).toContainText('工具调用')
+  await expect(panel).toContainText('仅看已接入')
+  const params = () => new URL(page.url()).searchParams
+  await panel.getByRole('button', { name: '清除条件' }).press('Enter')
+  await expect(panel).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /筛选与计价/ })).toBeFocused()
+  for (const key of ['capability', 'available']) expect(params().has(key)).toBe(false)
+  expect(params().get('vendor')).toBe('openai')
+  expect(params().get('group')).toBe('economy')
+  expect(params().get('q')).toBe('gpt')
+  expect(params().get('unit')).toBe('1K')
+  expect(params().get('compare')).toBe('gpt-4.1,gpt-4.1-mini')
+})
+
+test('窄屏模型目录：旧链接的未知能力可清除，长模型 ID 只展示一次且可完整复制', async ({ page, context }) => {
+  await page.setViewportSize({ width: 320, height: 844 })
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  await prepare(page)
+  const id = 'private-model-with-a-very-long-canonical-identifier-v2.0'
+  await page.goto('/pricing?capability=legacy-feature&q=private-model')
+  const applied = page.locator('[data-slot=catalog-applied]')
+  await expect(applied.getByText('legacy-feature', { exact: true })).toBeVisible()
+  await applied.getByRole('button', { name: '清除条件' }).click()
+  const card = page.locator(`article[data-model="${id}"]`)
+  await expect(card.getByText(id, { exact: true })).toHaveCount(1)
+  await card.getByRole('button', { name: '复制模型 ID' }).click()
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(id)
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  expect(await card.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)
+})
+
 test('移动端深色英文目录与详情不横向溢出', async ({ page }) => {
   const { errors } = await prepare(page, models, 'en', true)
   await page.setViewportSize({ width: 390, height: 844 })

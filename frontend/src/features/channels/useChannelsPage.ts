@@ -1,6 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getRouteApi } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
+import { usePermission } from '@/hooks/use-auth'
 import { useWorkspaceEditor } from '@/hooks/use-workspace-editor'
 import { useTranslation } from 'react-i18next'
 import type { ChannelEditFocus } from '@/features/channels/ChannelDrawer'
@@ -57,6 +58,8 @@ export interface ChannelPage {
   total: number
   enabled: number
 }
+
+export type ReportState = 'hidden' | 'loading' | 'error' | 'partial' | 'ready'
 
 export interface EnrichedChannelRow {
   channel: ChannelRow
@@ -183,8 +186,15 @@ export function useChannelsPage() {
     })
   }
 
-  const health = useChannelHealth24h()
-  const usage = useChannelUsage()
+  const canReadStats = usePermission()('billing.read')
+  const health = useChannelHealth24h(canReadStats)
+  const usage = useChannelUsage(canReadStats)
+  const healthRows = canReadStats && health.isSuccess ? health.data.data : undefined
+  const usageRows = canReadStats && usage.isSuccess ? usage.data.data : undefined
+  const healthState: ReportState = !canReadStats ? 'hidden' : health.isError ? 'error' : !healthRows ? 'loading'
+    : healthRows.length < (health.data?.total_items ?? 0) ? 'partial' : 'ready'
+  const usageState: ReportState = !canReadStats ? 'hidden' : usage.isError ? 'error' : !usageRows ? 'loading'
+    : usageRows.length >= 10_000 ? 'partial' : 'ready'
   const channels = useQuery({
     queryKey: [...qk.adminChannels, query, providerFilter, statusFilter, pager.offset, pager.limit],
     queryFn: () => {
@@ -347,9 +357,9 @@ export function useChannelsPage() {
   const enriched = useMemo<EnrichedChannelRow[]>(() => {
     // 与原先逐行 find 同义：同一渠道出现多次时取第一条
     const statById = new Map<number, ChannelStatRow>()
-    for (const s of health.data?.data ?? []) if (!statById.has(s.channel_id)) statById.set(s.channel_id, s)
+    for (const s of healthRows ?? []) if (!statById.has(s.channel_id)) statById.set(s.channel_id, s)
     const usageById = new Map<number, ChannelUsageRow>()
-    for (const u of usage.data?.data ?? []) if (!usageById.has(u.channel_id)) usageById.set(u.channel_id, u)
+    for (const u of usageRows ?? []) if (!usageById.has(u.channel_id)) usageById.set(u.channel_id, u)
     const egressBadge = (c: ChannelRow): ChannelEgressBadge | undefined => {
       const egress = c.egress
       if (egress === undefined || egress.mode === 'inherit') return undefined
@@ -374,7 +384,7 @@ export function useChannelsPage() {
       const rowHealth = channelRowHealth(c.keys, enabled, orphan, rowStat)
       return { channel: c, enabled, pools, orphan, rowStat, rowUsage, rowHealth, egress: egressBadge(c) }
     })
-  }, [rows, health.data, usage.data, proxies.data, proxyGroups.data, t])
+  }, [rows, healthRows, usageRows, proxies.data, proxyGroups.data, t])
   const issueCount = enriched.filter(
     (r) => r.rowHealth === 'warning' || r.rowHealth === 'destructive',
   ).length
@@ -455,7 +465,9 @@ export function useChannelsPage() {
     pager,
     channels,
     health,
+    healthState,
     usage,
+    usageState,
     rows,
     total,
     enabledCount,

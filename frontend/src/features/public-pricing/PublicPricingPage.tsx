@@ -78,6 +78,7 @@ function ModelCatalogWorkspace({
   const signedIn = getKey() !== null
   const vendorNav = useRef<HTMLElement>(null)
   const [filtersOpen, setFiltersOpen] = useState(false)
+  const filtersButton = useRef<HTMLButtonElement>(null)
   const narrow = useMediaQuery('(width < 40rem)')
   const resultsHeading = useRef<HTMLHeadingElement>(null)
   const patch = (values: Partial<CatalogSearch>, replace = true) => {
@@ -197,7 +198,6 @@ function ModelCatalogWorkspace({
       {embedded ? (
         <PageHeader
           title={t('pricing:title')}
-          description={comparing ? undefined : t('catalog:subtitle')}
           meta={
             catalog.stats.isSuccess ? (
               <span>
@@ -209,11 +209,8 @@ function ModelCatalogWorkspace({
           className="mb-3"
         />
       ) : (
-        <div className="flex flex-wrap items-end justify-between gap-2 py-4 sm:gap-4 sm:py-6">
-          <div>
-            <h1 className="text-2xl font-semibold tracking-tight text-balance sm:text-3xl">{t('pricing:title')}</h1>
-            {!comparing && <p className="mt-1.5 hidden text-sm leading-5 text-muted-foreground sm:block">{t('catalog:subtitle')}</p>}
-          </div>
+        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 py-3 sm:py-4">
+          <h1 className="text-xl font-semibold tracking-tight text-balance sm:text-2xl">{t('pricing:title')}</h1>
           {catalog.stats.isSuccess && <p className="flex items-baseline gap-1.5 text-xs text-muted-foreground sm:gap-2 sm:text-sm"><strong className="font-semibold text-foreground sm:text-xl">{totalModels.toLocaleString(i18n.language)}</strong>{t('catalog:modelsUnit')}<span aria-hidden className="mx-1 text-muted-foreground sm:mx-2">/</span><strong className="font-semibold text-foreground sm:text-xl">{vendors.filter((v) => v.vendor.id !== 'other').length}</strong>{t('catalog:vendorsUnit')}</p>}
         </div>
       )}
@@ -225,10 +222,10 @@ function ModelCatalogWorkspace({
         ]} />}
       <div id="model-catalog-panel" hidden={comparing} role={canCompare ? 'tabpanel' : undefined}
         aria-labelledby={canCompare ? 'model-tabs-catalog' : undefined} tabIndex={canCompare ? 0 : -1}
-        className={cn('flex min-w-0 flex-col items-start gap-3 lg:flex-row lg:gap-6', canCompare && !comparing && 'motion-safe:animate-panel-enter')}>
-        <aside className={cn('w-full shrink-0 lg:sticky lg:w-52', embedded ? 'lg:top-20' : 'lg:top-24')}>
-          <div className="mb-1.5 flex items-center justify-between px-1 lg:mb-3"><h2 className="text-xs font-semibold text-muted-foreground">{t('catalog:vendors')}</h2><span className="text-xs text-muted-foreground lg:hidden">{t('catalog:swipeVendors')}</span></div>
-          <nav ref={vendorNav} aria-label={t('catalog:vendors')} className="flex gap-1.5 overflow-x-auto pb-2 lg:max-h-[calc(100dvh-180px)] lg:flex-col lg:overflow-y-auto lg:pb-0">
+        className={cn('flex min-w-0 flex-col items-start gap-2.5 lg:flex-row lg:gap-5', canCompare && !comparing && 'motion-safe:animate-panel-enter')}>
+        <aside className={cn('w-full min-w-0 shrink-0 lg:sticky lg:w-48', embedded ? 'lg:top-20' : 'lg:top-24')}>
+          <h2 className="mb-2 px-1 text-xs font-semibold text-muted-foreground max-lg:sr-only">{t('catalog:vendors')}</h2>
+          <nav ref={vendorNav} aria-label={t('catalog:vendors')} className="flex gap-1 overflow-x-auto lg:max-h-[calc(100dvh-180px)] lg:flex-col lg:overflow-y-auto max-lg:[&_button]:gap-1.5 max-lg:[&_button]:px-2">
             <button type="button" aria-pressed={!search.vendor} onClick={() => patch({ vendor: undefined })}
               className={cn('flex min-h-11 shrink-0 items-center gap-2.5 rounded-xl px-3 text-sm outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring', !search.vendor ? 'bg-primary-soft font-semibold text-primary-ink' : 'hover:bg-muted')}>
               <Boxes className="m-1.5 h-5 w-5" /><span className="flex-1 whitespace-nowrap text-left">{t('catalog:allVendors')}</span><span className="text-xs font-normal">{catalog.stats.isSuccess ? totalModels : '—'}</span>
@@ -240,53 +237,79 @@ function ModelCatalogWorkspace({
           </nav>
         </aside>
         <div className="@container/catalog min-w-0 w-full flex-1">
-          <SearchInput className="w-full max-w-xl" value={search.q ?? ''} onChange={(q) => patch({ q: q || undefined })} aria-label={t('pricing:searchHint')} placeholder={t('catalog:searchPlaceholder')} inputClassName="h-12 rounded-xl pl-10 text-base md:text-sm" />
-          <button type="button" aria-expanded={filtersOpen} aria-controls="catalog-filters" onClick={() => setFiltersOpen((open) => !open)}
-            className="mt-3 flex min-h-11 w-full items-center gap-2 rounded-lg border border-control-border bg-card px-3 text-xs font-medium transition-[background-color,border-color,color] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring aria-expanded:border-primary-soft-border aria-expanded:bg-primary-soft aria-expanded:text-primary-ink sm:hidden">
-            <SlidersHorizontal aria-hidden className="h-4 w-4" /><span>{t('catalog:filtersAndPricing')}</span>{activeFilterCount > 0 && <Badge className="min-h-5 px-1.5 tabular-nums">{activeFilterCount}</Badge>}<span className="ml-auto truncate text-muted-foreground">{groupInfo ? groupName(groupInfo) : group || t('catalog:baseShort')} · USD / {unit}</span><ChevronDown aria-hidden className={cn('h-4 w-4 shrink-0 transition-transform duration-200 ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none', filtersOpen && 'rotate-180')} />
-          </button>
-          <div
-            id="catalog-filters"
-            inert={narrow && !filtersOpen}
-            className={cn(
-              'max-sm:grid max-sm:transition-[grid-template-rows,opacity,visibility] max-sm:duration-200 max-sm:ease-[cubic-bezier(0.2,0,0,1)] max-sm:motion-reduce:transition-none',
-              filtersOpen ? 'max-sm:grid-rows-[1fr]' : 'max-sm:invisible max-sm:grid-rows-[0fr] max-sm:opacity-0',
-            )}
-          >
-          <div className="min-h-0 overflow-hidden sm:contents">
-          <div className="my-4 flex flex-wrap items-center gap-2">
-            <SlidersHorizontal className="mr-1 hidden h-4 w-4 text-muted-foreground sm:block" />
-            <Select aria-label={t('catalog:billingMode')} value={search.mode ?? ''} onChange={(mode) => patch({ mode: mode || undefined })} placeholder={t('catalog:allBilling')} options={['ratio', 'per_call', 'tiered'].map((mode) => ({ value: mode, label: t(`analysis:${mode}`) }))} />
-            {capabilities.length > 0 && <Select aria-label={t('catalog:capabilities')} value={search.capability ?? ''} onChange={(capability) => patch({ capability: capability || undefined })} placeholder={t('catalog:allCapabilities')} options={capabilities.map((cap) => ({ value: cap, label: t(`catalog:cap_${cap}`) }))} />}
-            <Checkbox
-              checked={!!search.available}
-              label={t('catalog:onlyAvailable')}
-              className="min-h-9 px-2 [&_span.text-sm]:text-xs [&_span.text-sm]:text-muted-foreground"
-              onChange={(checked) => patch({ available: checked || undefined })}
-            />
-            {active && <Button size="sm" variant="ghost" onClick={clear}><X className="h-3.5 w-3.5" />{t('catalog:clearFilters')}</Button>}
+          <div className="grid min-w-0 items-center gap-2 @min-[48rem]/catalog:grid-cols-[minmax(13rem,1fr)_minmax(0,auto)]">
+            <div className="flex min-w-0 items-center gap-2">
+              <SearchInput className="min-w-0 flex-1" value={search.q ?? ''} onChange={q => patch({ q: q || undefined })}
+                aria-label={t('pricing:searchHint')} placeholder={t(narrow ? 'catalog:searchShort' : 'catalog:searchPlaceholder')} inputClassName="h-11 rounded-lg pl-9 text-base md:h-10 md:text-sm" />
+              <button ref={filtersButton} type="button" aria-expanded={filtersOpen} aria-controls="catalog-filters" onClick={() => setFiltersOpen(open => !open)}
+                aria-label={t('catalog:filtersAndPricing')}
+                className="flex min-h-11 shrink-0 items-center gap-1.5 rounded-lg border border-control-border bg-card px-2.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring aria-expanded:border-primary-soft-border aria-expanded:bg-primary-soft aria-expanded:text-primary-ink sm:hidden">
+                <SlidersHorizontal aria-hidden className="size-4 shrink-0" />{t('catalog:filterShort')}
+                {activeFilterCount > 0 && <Badge className="min-h-5 px-1.5 tabular-nums">{activeFilterCount}</Badge>}
+                <ChevronDown aria-hidden className={cn('size-4 shrink-0 transition-transform duration-200 motion-reduce:transition-none', filtersOpen && 'rotate-180')} />
+              </button>
+            </div>
+            <div
+              id="catalog-filters"
+              inert={narrow && !filtersOpen}
+              className={cn(
+                'min-w-0 sm:contents max-sm:grid max-sm:transition-[grid-template-rows,opacity,visibility] max-sm:duration-200 max-sm:ease-[cubic-bezier(0.2,0,0,1)] max-sm:motion-reduce:transition-none',
+                filtersOpen ? 'max-sm:grid-rows-[1fr]' : 'max-sm:invisible max-sm:grid-rows-[0fr] max-sm:opacity-0',
+              )}
+            >
+              <div className="min-h-0 overflow-hidden sm:contents">
+                <div className="my-2 flex min-w-0 flex-wrap items-center gap-2 max-sm:[&_select]:min-h-11 sm:my-0">
+                  <SlidersHorizontal aria-hidden className="mr-1 hidden size-4 text-muted-foreground sm:block" />
+                  <Select aria-label={t('catalog:billingMode')} value={search.mode ?? ''} onChange={(mode) => patch({ mode: mode || undefined })} placeholder={t('catalog:allBilling')} options={['ratio', 'per_call', 'tiered'].map((mode) => ({ value: mode, label: t(`analysis:${mode}`) }))} />
+                  {capabilities.length > 0 && <Select aria-label={t('catalog:capabilities')} value={search.capability ?? ''} onChange={(capability) => patch({ capability: capability || undefined })} placeholder={t('catalog:allCapabilities')} options={capabilities.map((cap) => ({ value: cap, label: t(`catalog:cap_${cap}`) }))} />}
+                  <Checkbox
+                    checked={!!search.available}
+                    label={t('catalog:onlyAvailable')}
+                    className="min-h-9 px-2 max-sm:min-h-11 [&_span.text-sm]:text-xs [&_span.text-sm]:text-muted-foreground"
+                    onChange={(checked) => patch({ available: checked || undefined })}
+                  />
+                  {active && <Button size="sm" variant="ghost" className="max-sm:min-h-11" onClick={clear}><X aria-hidden className="size-3.5" />{t('catalog:clearFilters')}</Button>}
+                </div>
+                <div className="col-span-full flex min-w-0 flex-col gap-1.5 rounded-lg bg-muted/35 px-3 py-2 max-sm:[&_select]:min-h-11">
+                  {!comparing && pricingControls}
+                  <p className="text-xs leading-5 text-muted-foreground">{t(signedIn ? 'catalog:myGroupsHint' : 'catalog:publicGroupsHint')} {t('catalog:priceNote')}</p>
+                </div>
+              </div>
+            </div>
           </div>
-          <div className="flex flex-col gap-2 rounded-xl bg-muted/35 px-3.5 py-2.5">
-            {!comparing && pricingControls}
-            <p className="text-xs leading-5 text-muted-foreground">{t(signedIn ? 'catalog:myGroupsHint' : 'catalog:publicGroupsHint')} {t('catalog:priceNote')}</p>
-          </div>
-          </div>
-          </div>
-          {/* 分享出来的模型链接失效时，提示必须出现在首屏，而不是埋在分页下面 */}
+          {narrow && !filtersOpen && activeFilterCount > 0 && <div data-slot="catalog-applied" className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+            {search.mode && <Badge variant="muted">{t(`analysis:${search.mode}`, { defaultValue: t('catalog:customPricing') })}</Badge>}
+            {search.capability && <Badge variant="muted" className="whitespace-normal [overflow-wrap:anywhere]">
+              {capabilityKeys.some(cap => cap === search.capability) ? t(`catalog:cap_${search.capability}`) : search.capability}
+            </Badge>}
+            {search.available && <Badge variant="muted">{t('catalog:onlyAvailable')}</Badge>}
+            <Button size="sm" variant="ghost" className="min-h-11 px-2 text-primary-ink" onClick={() => {
+              filtersButton.current?.focus({ preventScroll: true })
+              patch({ mode: undefined, capability: undefined, available: undefined })
+            }}>
+              <X aria-hidden className="size-3.5" />{t('catalog:clearOptions')}
+            </Button>
+          </div>}
           {lookupStatus}
           {search.model && !selected && pricing.isSuccess && detailQuery?.isSuccess && <Alert tone="warning" className="mt-4" onClose={() => patch({ model: undefined })}>{t('catalog:modelMissing')}</Alert>}
           {pricingStatus ?? <>
-            <div className="my-5 flex flex-wrap items-center justify-between gap-3">
-              <h2 ref={resultsHeading} tabIndex={-1} className="scroll-mt-24 text-sm font-semibold outline-none" aria-live="polite">{activeVendor ? activeVendor.name || t('catalog:otherVendor') : t('catalog:allModels')}<span className="ml-2 font-normal text-muted-foreground">{t('catalog:resultCount', { n: total })}</span></h2>
-              <div className="flex flex-wrap items-center gap-2"><Select aria-label={t('catalog:sort')} value={search.sort ?? 'name'} onChange={(sort) => patch({ sort: sort as CatalogSearch['sort'] })}
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 sm:my-3">
+              <h2 ref={resultsHeading} tabIndex={-1} className="flex max-w-full scroll-mt-24 flex-wrap items-baseline gap-x-2 text-sm font-semibold outline-none" aria-live="polite">
+                <span className={cn('min-w-0 truncate', !activeVendor && 'max-sm:sr-only')}>{activeVendor ? activeVendor.name || t('catalog:otherVendor') : t('catalog:allModels')}</span>
+                <span className={cn('font-normal text-muted-foreground', !active && total === totalModels && 'sr-only')}>{t('catalog:resultCount', { n: total })}</span>
+                <span className="min-w-0 text-xs font-normal text-muted-foreground [overflow-wrap:anywhere] sm:hidden">
+                  {groupInfo ? `${groupName(groupInfo)} ×${formatRatio(groupInfo.ratio)}` : t('catalog:baseShort')} · USD / {unit}
+                </span>
+              </h2>
+              <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2 max-sm:w-full max-sm:justify-between"><Select className="min-w-0 max-sm:flex-1 max-sm:[&>select]:h-11" aria-label={t('catalog:sort')} value={search.sort ?? 'name'} onChange={(sort) => patch({ sort: sort as CatalogSearch['sort'] })}
                 options={[{ value: 'name', label: t('catalog:sortName') }, { value: 'input', label: t('catalog:sortInput') }, { value: 'output', label: t('catalog:sortOutput') }, ...(catalog.stats.data?.has_context ? [{ value: 'context', label: t('catalog:sortContext') }] : [])]} />
-                <Segmented ariaLabel={t('catalog:view')} value={search.view ?? 'cards'} onChange={(view) => patch({ view: view === 'cards' ? undefined : view })} options={[{ value: 'cards', label: t('catalog:cards'), icon: LayoutGrid }, { value: 'table', label: t('catalog:table'), icon: List }]} /></div>
+                <Segmented className="max-[380px]:[&_button]:size-11 max-[380px]:[&_[data-slot=choice-text]]:sr-only max-[380px]:[&_svg]:size-[18px]" ariaLabel={t('catalog:view')} value={search.view ?? 'cards'} onChange={(view) => patch({ view: view === 'cards' ? undefined : view })} options={[{ value: 'cards', label: t('catalog:cards'), icon: LayoutGrid }, { value: 'table', label: t('catalog:table'), icon: List }]} /></div>
             </div>
             {total === 0 ? <EmptyState title={t('common:noResults')} hint={totalModels ? t('catalog:emptyHint') : t('catalog:emptyCatalog')}
               action={active ? <Button variant="outline" size="sm" onClick={clear}>{t('catalog:clearFilters')}</Button> : undefined} />
               : search.view === 'table' ? <Table><THead><Tr><Th>{t('pricing:model')}</Th><Th>{t('catalog:specifications')}</Th><Th>{t('catalog:billingMode')}</Th><Th numeric>{t('pricing:promptPrice')} / {unit}</Th><Th numeric>{t('pricing:completionPrice')} / {unit}</Th><Th>{t('catalog:availability')}</Th><Th><span className="sr-only">{t('catalog:details')}</span></Th></Tr></THead><TBody>
                 {shown.map((model) => <ModelTableRow key={model.model} model={model} groups={groups} group={group} factor={factor} unit={unit} onOpen={() => patch({ model: model.model, tab: undefined }, false)} onExamples={() => patch({ model: model.model, tab: 'code' }, false)} {...compareProps(model)} />)}
-              </TBody></Table> : <div className="grid grid-cols-1 gap-4 @min-[39rem]/catalog:grid-cols-2 @min-[58rem]/catalog:grid-cols-3">
+              </TBody></Table> : <div className="grid grid-cols-1 gap-3 @min-[38rem]/catalog:grid-cols-2 @min-[55rem]/catalog:grid-cols-3">
                 {shown.map((model) => <ModelCard key={model.model} model={model} groups={groups} group={group} factor={factor} unit={unit} onOpen={() => patch({ model: model.model, tab: undefined }, false)} onExamples={() => patch({ model: model.model, tab: 'code' }, false)} {...compareProps(model)} />)}
               </div>}
             {total > 12 && <div className="mt-6 flex flex-col gap-3 rounded-xl border border-border bg-card p-4 shadow-card">

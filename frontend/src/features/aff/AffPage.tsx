@@ -20,7 +20,7 @@ interface AffInfo {
   reward_sum_micro: number
 }
 
-/// 邀请返利：全宽三栏概览指标 + 下方左链右说明，铺满主画布不留右侧空白带。
+/// 邀请人数、累计返利和分享入口。
 export function AffPage() {
   const { t, i18n } = useTranslation()
   const locale = i18n.language
@@ -40,7 +40,7 @@ export function AffPage() {
 
   return (
     <div className="flex min-w-0 flex-col gap-3 md:gap-4">
-      <PageHeader compact
+      <PageHeader compact className="max-sm:[&>div:first-child]:contents max-sm:[&_p]:order-last max-sm:[&_p]:w-full"
         title={t('portal:affTitle')}
         description={t('portal:affHint')}
         action={
@@ -53,7 +53,7 @@ export function AffPage() {
 
       {aff.isError && <ErrorState message={describeError(aff.error)} onRetry={() => void aff.refetch()} />}
 
-      <div className="grid min-w-0 grid-cols-2 gap-2.5 md:grid-cols-3 [&>div]:min-w-0">
+      <div className="grid min-w-0 grid-cols-2 gap-2.5 [&>div]:min-w-0">
         <Stat compact layout="stacked"
           icon={Users}
           label={t('portal:affInvitees')}
@@ -67,25 +67,18 @@ export function AffPage() {
           value={aff.isSuccess ? formatMoney(aff.data.reward_sum_micro, locale) : '—'}
           tone={aff.isSuccess && aff.data.reward_sum_micro > 0 ? 'good' : 'default'}
         />
-        <Stat compact className="max-md:col-span-2"
-          icon={Gift}
-          label={t('portal:affCodeLabel')}
-          loading={aff.isPending}
-          value={aff.data ? <span className="font-mono text-xl">{aff.data.aff_code}</span> : '—'}
-          sub={t('portal:affCodeCardHint')}
-        />
       </div>
 
-      <div className="grid items-stretch gap-5 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
+      <div className="grid items-stretch gap-3 sm:gap-4 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
         <Card className="flex min-w-0 flex-col">
-          <CardHeader className="border-b border-border/60 pb-4">
+          <CardHeader className="p-4 pb-0 sm:px-5">
             <CardTitle className="flex items-center gap-2">
               <Link2 className="h-4 w-4 text-primary" />
               {t('portal:affLinkTitle')}
             </CardTitle>
             <CardDescription>{t('portal:affLinkHint')}</CardDescription>
           </CardHeader>
-          <CardContent className="flex flex-1 flex-col justify-between gap-5 pt-5">
+          <CardContent className="flex flex-1 flex-col justify-between gap-3 p-4 sm:p-5">
             {aff.isPending ? (
               <div className="flex flex-col gap-4">
                 <Skeleton className="h-11 w-full" />
@@ -93,23 +86,18 @@ export function AffPage() {
               </div>
             ) : aff.data ? (
               <>
-                <div className="flex items-center gap-2 rounded-xl border border-border/80 bg-muted/35 px-4 py-3">
-                  <code className="min-w-0 flex-1 font-mono text-xs break-all sm:text-sm">{link}</code>
-                  <CopyButton value={link} label={t('portal:affCopyLink')} />
-                </div>
-                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/60 pt-4">
-                  <div className="flex flex-wrap items-center gap-3">
-                    <Button onClick={() => void copy(link)}>
-                      {copied ? <Check className="h-4 w-4" /> : <Link2 className="h-4 w-4" />}
-                      {copied ? t('common:copied') : t('portal:affCopyLink')}
-                    </Button>
-                    <span className="text-xs text-muted-foreground">
-                      {t('portal:affCodeLabel')}{' '}
-                      <code className="rounded-md border border-border/60 bg-muted/60 px-2 py-0.5 font-mono text-foreground">
-                        {aff.data.aff_code}
-                      </code>
-                    </span>
-                  </div>
+                <code className="min-w-0 rounded-lg border border-border/80 bg-muted/35 px-3 py-2.5 font-mono text-sm break-all">{link}</code>
+                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+                  <span className="inline-flex min-w-0 items-center gap-1 text-sm text-muted-foreground">
+                    <Gift aria-hidden className="mr-1 size-4" />
+                    <span>{t('portal:affCodeLabel')}{' '}<code className="font-semibold break-all text-foreground">{aff.data.aff_code}</code></span>
+                    <CopyButton value={aff.data.aff_code} label={t('portal:affCopyCode')} />
+                  </span>
+                  <Button className="max-md:min-h-11" aria-label={t('portal:affCopyLink')} onClick={() => void copy(link)}>
+                    {copied ? <Check aria-hidden className="size-4" /> : <Link2 aria-hidden className="size-4" />}
+                    {copied ? t('common:copied') : t('portal:affCopyLink')}
+                  </Button>
+                  <span role="status" className="sr-only">{copied ? t('common:copied') : ''}</span>
                 </div>
               </>
             ) : null}

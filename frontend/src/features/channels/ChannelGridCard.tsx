@@ -7,7 +7,6 @@ import {
   Gauge,
   Globe,
   KeyRound,
-  Loader2,
   MessageSquareText,
   Pencil,
   Pin,
@@ -23,27 +22,17 @@ import { Menu, MenuItem, MenuSeparator } from '@/components/ui/menu'
 import { Switch } from '@/components/ui/switch'
 import { Tooltip } from '@/components/ui/tooltip'
 import { formatClientLabel } from '@/features/channels/AllowedClientsEditor'
-import { ChannelQuotaCell } from '@/features/channels/account-controls/ChannelQuotaCell'
+import { ChannelSummary, type ChannelSummaryData } from './channel-summary'
 import { useAccountCapabilities } from '@/features/channels/account-controls/api'
 import type { ChannelEditFocus } from '@/features/channels/ChannelDrawer'
-import {
-  ChannelUsage,
-  Health24h,
-  KeyStateDetail,
-  KeyStateSummary,
-  LastBalance,
-  LastProbe,
-  type ChannelUsageRow,
-} from '@/features/channels/ChannelHealthCell'
+import { KeyStateDetail, KeyStateSummary, LastProbe } from '@/features/channels/ChannelHealthCell'
 import { ProviderChip, ProviderMark } from '@/features/channels/ProviderChip'
 import {
   balanceSupported,
   costMilliToRatio,
   isOAuthProvider,
   providerConsoleUrl,
-  type ChannelRow,
 } from '@/features/channels/types'
-import type { ChannelRow as ChannelStatRow } from '@/features/stats/types'
 import { maskAccount, maskChannelName } from '@/lib/mask'
 import { cn } from '@/lib/utils'
 
@@ -55,26 +44,18 @@ function hostOf(base: string): string {
   }
 }
 
-export interface ChannelGridCardProps {
-  channel: ChannelRow
-  enabled: boolean
+export interface ChannelGridCardProps extends ChannelSummaryData {
   orphan: boolean
   selected: boolean
   rowHealth: 'normal' | 'warning' | 'destructive' | 'disabled'
-  rowStat: ChannelStatRow | undefined
-  hourlyStart?: number
-  rowUsage: ChannelUsageRow | undefined
-  usageSettled: boolean
   egress?: { label: string; title: string; mono: boolean }
   testing: boolean
-  balancing: boolean
   pinning: boolean
   statusPending: boolean
   onTogglePick: () => void
   onToggleStatus: (on: boolean) => void
   onTogglePin: () => void
   onTest: () => void
-  onBalance: () => void
   onEdit: (focus?: ChannelEditFocus) => void
   onTry: () => void
   onVerify: () => void
@@ -83,7 +64,7 @@ export interface ChannelGridCardProps {
   onDelete: () => void
 }
 
-/// 横向网格视图下的渠道卡片：顶部身份与控制 / 中部 24h 绿色成功率柱 / 底部额度余额与 30 天用量。
+/// 卡片模式保留渠道当前状态、操作与最近用量。
 export function ChannelGridCard({
   channel: c,
   enabled,
@@ -93,7 +74,8 @@ export function ChannelGridCard({
   rowStat,
   hourlyStart,
   rowUsage,
-  usageSettled,
+  healthState,
+  usageState,
   egress,
   testing,
   balancing,
@@ -122,7 +104,6 @@ export function ChannelGridCard({
   const pools = c.pools ?? []
   const hasKeyAlert = enabled && c.keys.length > 0 && c.keys.some((k) => k.status !== 1)
   const supportsBalance = balanceSupported(c.provider, descriptor)
-  const canQueryBalance = enabled && supportsBalance
   const pinned = Boolean(c.pinned)
 
   return (
@@ -170,7 +151,7 @@ export function ChannelGridCard({
       />
 
       {/* 顶部：身份与控制（flex-1 让同行卡片的 24h 柱状带与底部遥测带水平对齐） */}
-      <div className="flex-1 space-y-2.5 px-4 pt-3.5 pb-3">
+      <div className="flex-1 space-y-2 px-3.5 py-2.5">
         <div className="flex flex-col gap-2 @min-[29rem]/channel:flex-row @min-[29rem]/channel:items-center">
           <div className="flex min-w-0 flex-1 items-center gap-2.5">
             <Checkbox
@@ -443,79 +424,9 @@ export function ChannelGridCard({
         )}
       </div>
 
-      {/* 中部核心：24 小时成功率绿色柱状条 */}
-      <div data-slot="channel-health" className="border-t border-border/55 px-4 py-3">
-        <Health24h
-          stat={rowStat}
-          hourlyStart={hourlyStart}
-          channel={{ id: c.id, name: c.name, provider: c.provider }}
-          layout="card"
-        />
-      </div>
-
-      {/* 底部遥测带：左额度/余额，右 30 天用量 */}
-      <div className="border-t border-border/60 bg-muted/30 px-4 py-2.5">
-        <div className="grid grid-cols-1 items-center gap-2.5 @min-[21rem]/channel:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
-          <div data-slot="channel-quota" className="flex min-w-0 flex-col justify-center gap-1.5">
-            <div
-              title={enabled ? t('admin:channelClickLimits') : undefined}
-              onClick={(e) => {
-                if (!enabled) return
-                if ((e.target as HTMLElement).closest('button, a')) return
-                onEdit('limits')
-              }}
-              className={cn(
-                'min-w-0 empty:hidden',
-                enabled && '-mx-1.5 -my-0.5 cursor-pointer rounded-lg px-1.5 py-0.5 transition-[color,background-color,border-color] hover:bg-accent/65',
-              )}
-            >
-              <ChannelQuotaCell
-                channelId={c.id}
-                provider={c.provider}
-                control={c.settings?.account_control}
-                enabled={enabled}
-                fallback={
-                  c.last_balance ? null : canQueryBalance ? (
-                    <div className="flex flex-col gap-0.5">
-                      <span className="text-[11px] leading-4 font-medium text-muted-foreground">
-                        {t('admin:channelColQuota')}
-                      </span>
-                      <button
-                        type="button"
-                        disabled={balancing}
-                        onClick={onBalance}
-                        className="-ml-1.5 inline-flex w-fit cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium text-primary-ink outline-none transition-[color,background-color,border-color] hover:bg-primary-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 disabled:cursor-wait disabled:opacity-60"
-                      >
-                        {balancing ? (
-                          <Loader2 aria-hidden className="h-3 w-3 animate-spin" />
-                        ) : (
-                          <Wallet aria-hidden className="h-3 w-3" />
-                        )}
-                        {t('admin:balanceQuery')}
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="flex flex-col gap-0.5">
-                      <span className="text-[11px] leading-4 font-medium text-muted-foreground">
-                        {t('admin:channelColQuota')}
-                      </span>
-                      <span className="text-sm leading-5 text-muted-foreground" aria-hidden>—</span>
-                    </div>
-                  )
-                }
-              />
-            </div>
-            <LastBalance
-              balance={c.last_balance}
-              refreshing={balancing}
-              onRefresh={supportsBalance ? onBalance : undefined}
-            />
-          </div>
-          <div className="flex min-w-0 flex-col justify-center">
-            <ChannelUsage usage={rowUsage} channelId={c.id} settled={usageSettled} />
-          </div>
-        </div>
-      </div>
+      <ChannelSummary layout="card" channel={c} enabled={enabled} supportsBalance={supportsBalance} balancing={balancing}
+        onBalance={onBalance} onLimits={() => onEdit('limits')} rowStat={rowStat} hourlyStart={hourlyStart}
+        healthState={healthState} rowUsage={rowUsage} usageState={usageState} />
     </article>
   )
 }

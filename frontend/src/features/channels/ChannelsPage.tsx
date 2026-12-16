@@ -44,9 +44,11 @@ import {
   shownChannelName,
   useChannelsPage,
   type EnrichedChannelRow,
+  type ReportState,
 } from '@/features/channels/useChannelsPage'
 import { PROVIDERS, type ChannelRow, type ChannelTab, type ChannelViewMode } from '@/features/channels/types'
 import type { ChannelEditFocus } from '@/features/channels/ChannelDrawer'
+import { useMediaQuery } from '@/hooks/use-media-query'
 import { describeError } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 
@@ -55,6 +57,7 @@ export function ChannelsPage() {
   const { t } = useTranslation()
   const { confirm, dialog } = useConfirm()
   const page = useChannelsPage()
+  const compactLabels = useMediaQuery('(width < 30rem)')
   const { editing, editingChannel } = page
   const { editor } = editing
   const fullEdit = editor !== null && !editor.quick
@@ -126,7 +129,8 @@ export function ChannelsPage() {
     item,
     selected: page.picked.has(item.channel.id),
     hourlyStart: page.health.data?.hourly_start,
-    usageSettled: page.usage.data !== undefined,
+    healthState: page.healthState,
+    usageState: page.usageState,
     testing: page.testingId === item.channel.id,
     balancing: page.balancingId === item.channel.id,
     pinning: page.pinningId === item.channel.id,
@@ -135,13 +139,14 @@ export function ChannelsPage() {
   })
 
   const listControlBar = (
-    <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-2 px-1 py-1 sm:px-5">
+    <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-2 px-1 py-1 sm:px-4">
       <Checkbox
         checked={page.allPicked}
         disabled={page.channels.isPlaceholderData}
         indeterminate={page.somePicked && !page.allPicked}
-        label={t('admin:batchPickAll')}
-        className="shrink-0 text-muted-foreground [&_span.text-sm]:whitespace-nowrap [&_span.text-sm]:text-xs [&_span.text-sm]:font-medium [&_span.text-sm]:text-muted-foreground"
+        label={t(compactLabels ? 'admin:channelPickAllShort' : 'admin:batchPickAll')}
+        srLabel={t('admin:batchPickAll')}
+        className="shrink-0 text-muted-foreground max-md:min-h-11 max-[380px]:gap-1.5 [&_span.text-sm]:whitespace-nowrap [&_span.text-sm]:text-xs [&_span.text-sm]:font-medium [&_span.text-sm]:text-muted-foreground"
         onChange={page.togglePickAll}
       />
       <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5 sm:gap-2">
@@ -149,6 +154,7 @@ export function ChannelsPage() {
           <button
             type="button"
             data-slot="channel-attention-filter"
+            aria-label={`${t('admin:channelAttentionOnly')} ${page.issueCount}`}
             aria-pressed={page.focusingIssues}
             onClick={() => page.setAttentionOnly((v) => !v)}
             className={cn(
@@ -158,8 +164,8 @@ export function ChannelsPage() {
                 : 'bg-card text-muted-foreground ring-border/80 hover:ring-warning-subtle-border hover:text-foreground',
             )}
           >
-            <AlertTriangle aria-hidden className="size-3.5 text-warning-ink" strokeWidth={2.3} />
-            <span>{t('admin:channelAttentionOnly')}</span>
+            <AlertTriangle aria-hidden className="size-3.5 text-warning-ink max-[380px]:hidden" strokeWidth={2.3} />
+            <span>{t(compactLabels ? 'admin:channelAttentionShort' : 'admin:channelAttentionOnly')}</span>
             <span
               className={cn(
                 'rounded-full px-1.5 text-[10.5px] font-semibold',
@@ -193,7 +199,6 @@ export function ChannelsPage() {
       <PageHeader
         className={showWorkspace ? undefined : 'max-sm:[&_[data-slot=page-header-actions]]:w-full'}
         title={t('admin:channelsTitle')}
-        description={!showWorkspace && page.channels.data?.total === 0 && !page.filtered ? t('admin:channelsDesc') : undefined}
         meta={!showWorkspace && page.channels.data && t('admin:channelsSummary', { total: page.total, enabled: page.enabledCount })}
         action={
           showWorkspace ? (
@@ -227,6 +232,7 @@ export function ChannelsPage() {
 
       <Tabs
         id="channels-tabs"
+        className={!showWorkspace && !fullEdit && !page.createDirty && !page.createTemplate ? 'max-md:hidden' : undefined}
         variant="underline"
         ariaLabel={t('admin:channelsTitle')}
         active={page.activeTab}
@@ -323,7 +329,7 @@ export function ChannelsPage() {
                 options={PROVIDERS.map((p) => ({ value: p, label: p }))}
               />
               {page.filtered && (
-                <Button size="sm" variant="ghost" onClick={page.clearFilters}>
+                <Button size="sm" variant="ghost" className="max-md:min-h-11" onClick={page.clearFilters}>
                   {t('common:clearFilters')}
                 </Button>
               )}
@@ -331,6 +337,17 @@ export function ChannelsPage() {
           }
         />
 
+        {page.channels.isSuccess && page.rows.length > 0 && (page.healthState === 'error' || page.usageState === 'error') && (
+          <div role="alert" className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-warning-ink">
+            {(['health', 'usage'] as const).map(key => page[`${key}State`] === 'error' && (
+              <span key={key}>{t('admin:channelStatsError', { period: t(key === 'health' ? 'admin:channelStatus24h' : 'admin:channelColUsage30') })}</span>
+            ))}
+            <Button size="sm" variant="outline" loading={page.health.isFetching || page.usage.isFetching} onClick={() => {
+              if (page.healthState === 'error') void page.health.refetch()
+              if (page.usageState === 'error') void page.usage.refetch()
+            }}>{t('admin:channelStatsRetry')}</Button>
+          </div>
+        )}
         {page.channels.isError ? (
           <ErrorState
             message={describeError(page.channels.error)}
@@ -525,12 +542,13 @@ interface ChannelRowActions {
 }
 
 /// 一行渠道（列表行或卡片）：入参都是原始值或引用稳定的对象，没变就整行跳过渲染。
-const ChannelRowView = memo(function ChannelRowView({ view, item, selected, hourlyStart, usageSettled, testing, balancing, pinning, statusPending, actions }: {
+const ChannelRowView = memo(function ChannelRowView({ view, item, selected, hourlyStart, healthState, usageState, testing, balancing, pinning, statusPending, actions }: {
   view: ChannelViewMode
   item: EnrichedChannelRow
   selected: boolean
   hourlyStart?: number
-  usageSettled: boolean
+  healthState: ReportState
+  usageState: ReportState
   testing: boolean
   balancing: boolean
   pinning: boolean
@@ -547,7 +565,8 @@ const ChannelRowView = memo(function ChannelRowView({ view, item, selected, hour
     rowStat: item.rowStat,
     hourlyStart,
     rowUsage: item.rowUsage,
-    usageSettled,
+    healthState,
+    usageState,
     egress: item.egress,
     testing,
     balancing,
