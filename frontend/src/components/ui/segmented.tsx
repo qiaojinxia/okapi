@@ -112,8 +112,8 @@ export function Segmented<T extends string | number>({
               />
             )}
             <span className={choiceStyles.label}>
-              {o.icon && <o.icon aria-hidden className={size === 'sm' ? 'h-3.5 w-3.5' : 'h-4 w-4'} />}
-              {o.label}
+              {o.icon && <o.icon aria-hidden strokeWidth={active ? 2.45 : 2.15} className={cn('shrink-0 transition-[stroke-width] duration-150 motion-reduce:transition-none', size === 'sm' ? 'size-4' : 'size-[17px]')} />}
+              {o.icon ? <span data-slot="choice-text">{o.label}</span> : o.label}
             </span>
           </button>
         )

@@ -1226,6 +1226,8 @@ export default {
   channelAttentionOnly: 'Issues on page',
   channelPickedElsewhere: '{{n}} selected outside this view',
   channelPin: 'Pin to top',
+  channelPinShort: 'Pin',
+  channelMoreShort: 'More',
   channelUnpin: 'Unpin',
   channelPinned: 'Pinned',
   channelViewMode: 'View mode',

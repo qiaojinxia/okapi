@@ -8,7 +8,7 @@ import {
   Package,
   Receipt,
   ShieldCheck,
-  Sliders,
+  SlidersHorizontal,
   Tags,
   Users,
   Wallet,
@@ -77,7 +77,7 @@ function PortalLayout() {
       <Shell
         fitViewport={fitViewport}
         nav={nav}
-        workspace={me.data?.permissions.length ? { to: '/admin', label: t('common:admin'), icon: Sliders } : undefined}
+        workspace={me.data?.permissions.length ? { to: '/admin', label: t('common:admin'), icon: SlidersHorizontal } : undefined}
         onHelp={() => setGuide({})}
       >
         <Outlet />

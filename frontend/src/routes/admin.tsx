@@ -10,8 +10,8 @@ import {
   History,
   KeyRound,
   Landmark,
-  Layers,
   LayoutDashboard,
+  Network,
   Package,
   Percent,
   ScrollText,
@@ -54,7 +54,7 @@ function AdminLayout() {
       title: t('admin:navSupply'),
       items: [
         { to: '/admin/channels', label: t('admin:channels'), icon: Server, permission: 'channel.read' },
-        { to: '/admin/pools', label: t('admin:poolsTitle'), icon: Layers, permission: 'channel.read' },
+        { to: '/admin/pools', label: t('admin:poolsTitle'), icon: Network, permission: 'channel.read' },
         { to: '/admin/proxies', label: t('admin:proxiesTitle'), icon: Globe, permission: 'channel.read' },
       ],
     },

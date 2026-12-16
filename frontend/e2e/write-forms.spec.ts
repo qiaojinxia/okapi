@@ -147,7 +147,7 @@ test('渠道抽屉：注入字段按 JSON 解析、额外头可改可清、退�
   await drawer.getByPlaceholder('0.2 or "forced"').nth(1).fill('"forced"')
 
   // 删掉唯一一条额外头：对象为空时键应从 settings 里消失，而不是送一个 {}
-  await headerName.locator('..').getByRole('button', { name: '×' }).click()
+  await headerName.locator('..').getByRole('button', { name: '移除 OpenAI-Organization', exact: true }).click()
 
   await drawer.getByRole('button', { name: '保存', exact: true }).click()
   await expect(page.getByRole('status').filter({ hasText: '已保存' })).toBeVisible()
@@ -602,7 +602,7 @@ test('渠道抽屉键值行：删掉中间一行后剩余行与焦点都不串�
     await headerNames.last().fill(name)
     await drawer.getByPlaceholder('org-…').last().fill(value)
   }
-  await headerNames.nth(1).locator('..').getByRole('button', { name: '×' }).click()
+  await headerNames.nth(1).locator('..').getByRole('button', { name: '移除 X-B', exact: true }).click()
   await page.keyboard.press('Enter')
   await expect(headerNames).toHaveCount(2)
   expect(await headerNames.evaluateAll((inputs) => inputs.map((input) => (input as HTMLInputElement).value))).toEqual(['OpenAI-Organization', ' X-C '])
@@ -613,7 +613,7 @@ test('渠道抽屉键值行：删掉中间一行后剩余行与焦点都不串�
     await fieldNames.last().fill(name)
     await drawer.getByPlaceholder('0.2 or "forced"').last().fill(value)
   }
-  await fieldNames.nth(1).locator('..').getByRole('button', { name: '×' }).click()
+  await fieldNames.nth(1).locator('..').getByRole('button', { name: '移除 b', exact: true }).click()
   await page.keyboard.press('Enter')
   await expect(fieldNames).toHaveCount(2)
   expect(await fieldNames.evaluateAll((inputs) => inputs.map((input) => (input as HTMLInputElement).value))).toEqual(['a', 'c'])

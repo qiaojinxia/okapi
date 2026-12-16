@@ -189,7 +189,7 @@ export function ChannelGridCard({
                 data-slot="channel-name"
                 onClick={() => onEdit()}
                 className={cn(
-                  'min-w-0 cursor-pointer line-clamp-2 rounded-sm text-left text-[14.5px] leading-5 font-semibold tracking-[-0.012em] underline-offset-2 [overflow-wrap:anywhere] transition-colors hover:text-primary-ink hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
+                  'min-h-6 min-w-0 cursor-pointer line-clamp-2 rounded-sm text-left text-[14.5px] leading-5 font-semibold tracking-[-0.012em] underline-offset-2 [overflow-wrap:anywhere] transition-colors hover:text-primary-ink hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
                   !enabled && 'text-muted-foreground',
                 )}
                 title={displayName}
@@ -213,20 +213,20 @@ export function ChannelGridCard({
                   href={consoleUrl}
                   target="_blank"
                   rel="noreferrer noopener"
-                  className="-my-1 shrink-0 rounded-md p-1 text-muted-foreground opacity-0 transition-opacity group-hover/row:opacity-100 hover:bg-muted hover:text-foreground focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
+                  className="-my-1 inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-[opacity,color,background-color] group-hover/row:opacity-100 group-focus-within/row:opacity-100 hover:bg-primary-soft hover:text-primary-ink focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-ring [@media(hover:none)]:opacity-100"
                   title={t('admin:providerConsole')}
                   aria-label={t('admin:providerConsole')}
                 >
-                  <ExternalLink className="h-3.5 w-3.5" />
+                  <ExternalLink aria-hidden className="size-4" />
                 </a>
               )}
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center justify-between gap-2">
+          <div className="flex shrink-0 items-center justify-between gap-2 max-md:border-t max-md:border-border/60 max-md:pt-2">
             <Switch
               hideLabel
-              className="[&>span:last-child]:mt-0"
+              className="[&>span:last-child]:mt-0 max-md:min-h-11 max-md:min-w-11 max-md:items-center max-md:justify-center"
               label={t('admin:channelScheduleToggle', { name: displayName })}
               checked={enabled}
               disabled={statusPending}
@@ -236,22 +236,23 @@ export function ChannelGridCard({
               <IconButton
                 icon={Pin}
                 label={pinned ? t('admin:channelUnpin') : t('admin:channelPin')}
+                mobileLabel={pinned ? t('admin:channelUnpin') : t('admin:channelPinShort')}
                 pressed={pinned}
                 loading={pinning}
                 onClick={onTogglePin}
-                className={cn(
-                  pinned && 'text-primary-ink hover:bg-primary-soft hover:text-primary-ink [&_svg]:fill-current',
-                )}
+                className={cn(pinned && '[&_svg]:fill-current')}
               />
               <IconButton
                 icon={Activity}
                 label={t('admin:testChannel')}
+                mobileLabel={t('admin:testChannel')}
                 loading={testing}
                 onClick={onTest}
               />
               <IconButton
                 icon={Pencil}
                 label={t('common:edit')}
+                mobileLabel={t('common:edit')}
                 onClick={() => onEdit()}
               />
               <Menu
@@ -262,9 +263,10 @@ export function ChannelGridCard({
                     size="icon"
                     variant="ghost"
                     aria-label={t('admin:channelMoreActions')}
+                    data-caption={t('admin:channelMoreShort')}
                     className={ICON_BUTTON_CLASS}
                   >
-                    <Ellipsis />
+                    <Ellipsis aria-hidden />
                   </Button>
                 }
               >

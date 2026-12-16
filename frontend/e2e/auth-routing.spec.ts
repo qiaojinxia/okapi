@@ -204,6 +204,20 @@ test('主动退出后可回登录页，不被反向守卫拉回门户', async ({
   await expect(page.getByRole('button', { name: '登录', exact: true })).toBeVisible()
 })
 
+test('手机退出放在侧栏账户区，不占顶栏，也不会多次发起登出', async ({ page }) => {
+  const calls = await prepare(page, { key: fixtureKey })
+  await page.setViewportSize({ width: 320, height: 844 })
+  await page.goto('/portal')
+  await expect(page.getByRole('banner').getByRole('button', { name: '退出登录' })).toHaveCount(0)
+  await page.getByRole('button', { name: '打开导航', exact: true }).click()
+  const logout = page.getByRole('dialog').getByRole('button', { name: '退出登录', exact: true })
+  await expect(logout).toHaveText('退出登录')
+  await expect(logout).toBeInViewport({ ratio: 1 })
+  await logout.click()
+  await expect(page.getByRole('button', { name: '登录', exact: true })).toBeVisible()
+  expect(calls.filter(url => url === 'POST /auth/logout')).toHaveLength(1)
+})
+
 test('OAuth 回调先兑换新会话，不被已有凭证的重定向抢走', async ({ page }) => {
   await prepare(page, { key: fixtureKey })
   const exchanges: unknown[] = []

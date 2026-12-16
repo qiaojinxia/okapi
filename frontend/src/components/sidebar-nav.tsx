@@ -113,7 +113,7 @@ export function SidebarNav({ nav, rail, pathname, pendingPathname, onExpand, onN
     <div ref={root} className="flex min-h-0 flex-1 flex-col">
       <div className={cn('shrink-0 border-b border-sidebar-border/65 pt-3 pb-2.5', rail ? 'px-2.5' : 'px-3')}>
         {rail ? (
-          <Tooltip content={t('common:searchNav')} className="w-full">
+          <Tooltip content={t('common:searchNav')} side="right" className="w-full">
             <Button
               variant="ghost"
               size="icon"
@@ -124,7 +124,7 @@ export function SidebarNav({ nav, rail, pathname, pendingPathname, onExpand, onN
                 onExpand()
               }}
             >
-              <Search aria-hidden className="h-4 w-4" />
+              <Search aria-hidden className="size-5 text-muted-foreground" />
             </Button>
           </Tooltip>
         ) : (
@@ -195,7 +195,7 @@ export function SidebarNav({ nav, rail, pathname, pendingPathname, onExpand, onN
 }
 
 const ACTIVE_NAV_CLASS =
-  'bg-primary-soft font-semibold text-primary-ink shadow-active-nav ring-1 ring-inset ring-primary-soft-border hover:bg-primary-soft hover:text-primary-ink'
+  'bg-primary-soft font-semibold text-primary-ink hover:bg-primary-soft hover:text-primary-ink'
 
 export function NavLink({
   item,
@@ -212,37 +212,36 @@ export function NavLink({
 }) {
   const reduced = useReducedMotion()
   return (
-    <Tooltip content={rail ? item.label : ''} className="w-full">
+    <Tooltip content={rail ? item.label : ''} side="right" className="w-full">
       <Link
         to={item.to}
         aria-label={item.label}
         onClick={onClick}
         activeOptions={{ exact: true, includeSearch: false }}
         className={cn(
-          'relative flex min-h-11 w-full items-center rounded-lg py-2 text-sm text-sidebar-foreground transition-[background-color,color,box-shadow] duration-150 ease-out md:min-h-9',
+          'group/nav relative flex min-h-11 w-full items-center rounded-lg py-1 text-sm text-sidebar-foreground transition-[background-color,color,box-shadow] duration-150 ease-out motion-reduce:transition-none md:min-h-9',
           'hover:bg-sidebar-accent/80 hover:text-foreground active:bg-primary-soft focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
-          rail ? 'justify-center px-0' : 'px-3',
+          rail ? 'justify-center px-0' : 'px-2',
           active && ACTIVE_NAV_CLASS,
         )}
         activeProps={layoutPrefix ? undefined : { className: ACTIVE_NAV_CLASS }}
       >
-        {active && layoutPrefix && (
-          <m.span
-            aria-hidden
-            layoutId={reduced ? undefined : `nav-bar-${layoutPrefix}`}
-            transition={SPRING_INDICATOR}
-            className="pointer-events-none absolute top-2 bottom-2 left-1 w-[3px] rounded-full bg-primary"
-          />
-        )}
-        <span className={cn('relative z-10 flex min-w-0 items-center gap-2.5', rail && 'justify-center')}>
-          {item.icon ? (
-            <item.icon
+        <span className={cn('relative flex min-w-0 items-center gap-2', rail && 'justify-center')}>
+          <span aria-hidden className={cn('relative grid size-6 shrink-0 place-items-center rounded-md', rail && 'size-7', active && !layoutPrefix && 'bg-primary')}>
+            {active && layoutPrefix && (
+              <m.span
+                layoutId={reduced ? undefined : `nav-icon-${layoutPrefix}`}
+                transition={SPRING_INDICATOR}
+                className="pointer-events-none absolute inset-0 rounded-md bg-primary shadow-xs"
+              />
+            )}
+            {item.icon && <item.icon
               aria-hidden
-              className={cn('h-4 w-4 shrink-0 transition-opacity duration-150', !active && 'opacity-90')}
-            />
-          ) : (
-            <span className="h-4 w-4 shrink-0" />
-          )}
+              strokeWidth={active ? 2.3 : 2}
+              className={cn('relative size-[18px] transition-[color,stroke-width] duration-150 motion-reduce:transition-none', rail && 'size-5',
+                active ? 'text-primary-foreground' : 'text-muted-foreground group-hover/nav:text-primary-ink group-focus-visible/nav:text-primary-ink')}
+            />}
+          </span>
           {!rail && <span className="truncate">{item.label}</span>}
         </span>
       </Link>

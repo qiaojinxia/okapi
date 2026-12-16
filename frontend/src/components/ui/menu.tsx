@@ -3,7 +3,8 @@ import { AnimatePresence, useIsPresent, useReducedMotion } from 'motion/react'
 import * as m from 'motion/react-m'
 import { cloneElement, createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { POPOVER_EXIT, REDUCED_FADE } from '@/lib/motion'
+import { POPOVER_ENTER, POPOVER_EXIT, REDUCED_FADE } from '@/lib/motion'
+import { Tooltip } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
 
 function revealMenuItem(container: HTMLElement | null, item: HTMLElement | undefined) {
@@ -43,7 +44,7 @@ export function Menu({ trigger, align = 'end', strategy = 'absolute', className,
     top?: number
     bottom?: number
     left?: number
-    right?: number
+    width?: number
     maxHeight?: number
   }>({})
   const root = useRef<HTMLDivElement>(null)
@@ -89,9 +90,12 @@ export function Menu({ trigger, align = 'end', strategy = 'absolute', className,
     const rawBottom = window.innerHeight - anchor.top + gap
     // 向上翻转且触发器靠近顶沿时，防止弹层顶边越出视口（top < margin）
     const safeBottom = Math.min(rawBottom, Math.max(margin, window.innerHeight - clampedHeight - margin))
+    const width = panel.current?.offsetWidth ?? 0
+    const left = align === 'end' ? anchor.right - width : anchor.left
     setPlace({
+      width,
       ...(flip ? { bottom: safeBottom } : { top: Math.min(anchor.bottom + gap, Math.max(margin, window.innerHeight - clampedHeight - margin)) }),
-      ...(align === 'end' ? { right: Math.max(margin, window.innerWidth - anchor.right) } : { left: Math.max(margin, anchor.left) }),
+      left: Math.max(margin, Math.min(left, window.innerWidth - width - margin)),
       maxHeight: Math.max(available, 80),
     })
   }, [open, strategy, align])
@@ -144,31 +148,29 @@ export function Menu({ trigger, align = 'end', strategy = 'absolute', className,
     </AnimatePresence>
   )
 
+  const button = cloneElement(trigger, {
+    id: trigger.props.id ?? `${id}-trigger`,
+    'aria-haspopup': 'menu',
+    'aria-expanded': open,
+    'aria-controls': open ? id : undefined,
+    onClick: (e) => {
+      trigger.props.onClick?.(e)
+      if (e.defaultPrevented) return
+      startAtEnd.current = false
+      setOpen(v => !v)
+    },
+    onKeyDown: (e) => {
+      trigger.props.onKeyDown?.(e)
+      if (e.defaultPrevented || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return
+      e.preventDefault()
+      startAtEnd.current = e.key === 'ArrowUp'
+      setOpen(true)
+    },
+  })
+  const label = trigger.props['aria-label']
   return (
-    <div
-      ref={root}
-      className="relative inline-flex"
-      onBlur={handleBlur}
-    >
-      {cloneElement(trigger, {
-        id: trigger.props.id ?? `${id}-trigger`,
-        'aria-haspopup': 'menu',
-        'aria-expanded': open,
-        'aria-controls': open ? id : undefined,
-        onClick: (e) => {
-          trigger.props.onClick?.(e)
-          if (e.defaultPrevented) return
-          startAtEnd.current = false
-          setOpen((v) => !v)
-        },
-        onKeyDown: (e) => {
-          trigger.props.onKeyDown?.(e)
-          if (e.defaultPrevented || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return
-          e.preventDefault()
-          startAtEnd.current = e.key === 'ArrowUp'
-          setOpen(true)
-        },
-      })}
+    <div ref={root} className="relative inline-flex" onBlur={handleBlur}>
+      {label ? <Tooltip content={open ? '' : label} side={strategy === 'fixed' ? 'top' : 'bottom'}>{button}</Tooltip> : button}
       {strategy === 'fixed' ? createPortal(menuPanel, document.body) : menuPanel}
     </div>
   )
@@ -194,7 +196,7 @@ function MenuPanel({
   strategy: 'absolute' | 'fixed'
   align: 'start' | 'end'
   flipped: boolean
-  place: { top?: number; bottom?: number; left?: number; right?: number; maxHeight?: number }
+  place: { top?: number; bottom?: number; left?: number; width?: number; maxHeight?: number }
   reduced: boolean
   className?: string
   onClose: () => void
@@ -240,8 +242,8 @@ function MenuPanel({
           revealMenuItem(panel.current, items[next])
         }}
         style={strategy === 'fixed' ? place : undefined}
-        initial={false}
-        animate={{ opacity: 1, scale: 1, transition: REDUCED_FADE }}
+        initial={reduced ? { opacity: 0 } : { opacity: 0, scale: 0.98 }}
+        animate={{ opacity: 1, scale: 1, transition: reduced ? REDUCED_FADE : POPOVER_ENTER }}
         exit={reduced ? { opacity: 0, transition: REDUCED_FADE } : { opacity: 0, scale: 0.98, transition: POPOVER_EXIT }}
         className={cn(
           'z-50 flex min-w-48 flex-col gap-0.5 overflow-y-auto overscroll-contain rounded-xl border border-border/85 bg-popover p-1.5 shadow-popover [&>button]:shrink-0',
@@ -289,16 +291,16 @@ export function MenuItem({
         onSelect?.()
       }}
       className={cn(
-        'flex min-h-11 w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[13px] outline-none transition-[color,background-color] duration-150 md:min-h-8',
+        'group/item flex min-h-11 w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13px] outline-none transition-colors duration-150 motion-reduce:transition-none md:min-h-9',
         'focus-visible:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50',
-        destructive ? 'text-destructive-ink hover:bg-destructive-soft focus-visible:bg-destructive-soft' : 'hover:bg-accent',
+        destructive ? 'text-destructive-ink hover:bg-destructive-soft focus-visible:bg-destructive-soft focus-visible:outline-destructive' : 'hover:bg-accent',
         current && 'bg-primary-soft font-medium text-primary-ink hover:bg-primary-soft focus-visible:bg-primary-soft',
       )}
     >
-      {Icon && <Icon aria-hidden className="h-4 w-4 shrink-0" />}
-      <span className="flex-1 truncate">{children}</span>
+      {Icon && <Icon aria-hidden strokeWidth={current ? 2.4 : 2.15} className={cn('size-[17px] shrink-0 transition-colors motion-reduce:transition-none', !current && !destructive && 'text-muted-foreground group-hover/item:text-primary-ink group-focus-visible/item:text-primary-ink')} />}
+      <span className="min-w-0 flex-1 leading-5 [overflow-wrap:anywhere]">{children}</span>
       {trailing !== undefined && <span className="text-xs text-muted-foreground">{trailing}</span>}
-      {current && <Check aria-hidden className="h-4 w-4 shrink-0" />}
+      {current && <Check aria-hidden strokeWidth={2.5} className="size-4 shrink-0" />}
     </button>
   )
 }

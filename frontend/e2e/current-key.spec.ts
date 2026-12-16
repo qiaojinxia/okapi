@@ -45,7 +45,16 @@ test('当前登录的密钥标「当前登录」，停用与删除禁用并说�
     return box ? box.y + box.height / 2 : Number.NaN
   }
   expect(Math.abs((await center('当前登录')) - (await center('启用')))).toBeLessThan(1.5)
-  await expect(current.getByRole('button', { name: '当前登录正在使用这把密钥，不能删除' })).toBeDisabled()
+  const blocked = current.getByRole('button', { name: '当前登录正在使用这把密钥，不能删除' })
+  await expect(blocked).toBeDisabled()
+  const reason = blocked.locator('..')
+  await reason.focus()
+  await expect(page.getByRole('tooltip')).toHaveText('当前登录正在使用这把密钥，不能删除')
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('tooltip')).toHaveCount(0)
+  await expect(reason).toBeFocused()
   await expect(current.getByRole('button', { name: '当前登录正在使用这把密钥，不能停用' })).toBeDisabled()
   const other = page.getByRole('row').filter({ hasText: 'production' })
   await expect(other.getByText('当前登录', { exact: true })).toHaveCount(0)

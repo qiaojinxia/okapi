@@ -9,8 +9,9 @@ import { cn } from '@/lib/utils'
 interface TooltipProps {
   /// 提示内容；空串 / null / undefined / false = 不显示。支持纯文本或结构化 ReactNode。
   content: ReactNode
-  side?: 'top' | 'bottom'
+  side?: 'top' | 'bottom' | 'right'
   openOnClick?: boolean
+  disabledLabel?: string
   /// 触发元素；需能接受 mouse/focus 事件（普通 DOM 元素或透传 props 的组件）。
   children: React.ReactElement
   className?: string
@@ -32,7 +33,7 @@ let lastTooltipClosedAt = 0
 const HOVER_OPEN_DELAY_MS = 320
 const WARM_HANDOFF_MS = 450
 
-export function Tooltip({ content, side = 'top', openOnClick = false, children, className }: TooltipProps) {
+export function Tooltip({ content, side = 'top', openOnClick = false, disabledLabel, children, className }: TooltipProps) {
   const reduced = useReducedMotion()
   const pinned = useRef(false)
   const anchor = useRef<HTMLSpanElement>(null)
@@ -98,6 +99,10 @@ export function Tooltip({ content, side = 'top', openOnClick = false, children, 
   }, [])
 
   useLayoutEffect(() => {
+    if (empty && (open || openTimer.current !== null)) dismissRef.current()
+  }, [empty, open])
+
+  useLayoutEffect(() => {
     const tip = popup.current, trigger = anchor.current
     if (!visible || !tip || !trigger) return
     let frame = 0, previous = ''
@@ -116,14 +121,15 @@ export function Tooltip({ content, side = 'top', openOnClick = false, children, 
         return
       }
       const above = target.top - top - 6, below = top + height - target.bottom - 6
-      const onTop = side === 'top' ? above >= box.height || above >= below : below < box.height && above > below
-      const x = Math.max(left, Math.min(target.left + (target.width - box.width) / 2, left + width - box.width))
-      const y = Math.max(top, Math.min(onTop ? target.top - box.height - 6 : target.bottom + 6, top + height - box.height))
-      const next = `${x}:${y}:${onTop ? 't' : 'b'}`
+      const beside = side === 'right' && target.right + 8 + box.width <= left + width
+      const onTop = side === 'bottom' ? below < box.height && above > below : above >= box.height || above >= below
+      const x = beside ? target.right + 8 : Math.max(left, Math.min(target.left + (target.width - box.width) / 2, left + width - box.width))
+      const y = Math.max(top, Math.min(beside ? target.top + (target.height - box.height) / 2 : onTop ? target.top - box.height - 6 : target.bottom + 6, top + height - box.height))
+      const next = `${x}:${y}:${beside ? 'r' : onTop ? 't' : 'b'}`
       if (next !== previous) {
         tip.style.left = `${x}px`
         tip.style.top = `${y}px`
-        tip.style.transformOrigin = onTop ? 'bottom center' : 'top center'
+        tip.style.transformOrigin = beside ? 'left center' : onTop ? 'bottom center' : 'top center'
         previous = next
       }
       tip.style.visibility = 'visible'
@@ -174,10 +180,27 @@ export function Tooltip({ content, side = 'top', openOnClick = false, children, 
     <>
       <span
         ref={anchor}
-        className={cn('inline-flex', className)}
+        role={disabledLabel ? 'group' : undefined}
+        aria-label={disabledLabel}
+        aria-disabled={disabledLabel ? true : undefined}
+        aria-describedby={disabledLabel && disabledLabel !== content && visible ? id : undefined}
+        tabIndex={disabledLabel ? 0 : undefined}
+        className={cn('inline-flex', disabledLabel && 'cursor-not-allowed rounded-md outline-none focus-visible:outline-2 focus-visible:outline-ring', className)}
         onMouseEnter={() => { hovered.current = true; showOnHover() }}
         onMouseLeave={() => { hovered.current = false; leave() }}
-        onClickCapture={activate}
+        onClickCapture={event => {
+          if (disabledLabel) {
+            event.stopPropagation()
+            show()
+          } else activate()
+        }}
+        onKeyDown={disabledLabel ? event => {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault()
+            event.stopPropagation()
+            show()
+          }
+        } : undefined}
         onFocus={show}
         onBlur={leave}
       >
@@ -215,7 +238,7 @@ function TooltipPopup({
 }: {
   id: string
   popup: React.RefObject<HTMLSpanElement | null>
-  side: 'top' | 'bottom'
+  side: 'top' | 'bottom' | 'right'
   reduced: boolean
   content: ReactNode
   onMouseEnter: () => void
@@ -231,8 +254,10 @@ function TooltipPopup({
       aria-hidden={!isPresent || undefined}
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
-      initial={reduced ? { opacity: 0 } : { opacity: 0, scale: 0.96, y: side === 'top' ? 4 : -4 }}
-      animate={reduced ? { opacity: 1, transition: REDUCED_FADE } : { opacity: 1, scale: 1, y: 0, transition: TOOLTIP_ENTER }}
+      initial={reduced ? { opacity: 0 } : {
+        opacity: 0, scale: 0.96, x: side === 'right' ? -4 : 0, y: side === 'right' ? 0 : side === 'top' ? 4 : -4,
+      }}
+      animate={reduced ? { opacity: 1, transition: REDUCED_FADE } : { opacity: 1, scale: 1, x: 0, y: 0, transition: TOOLTIP_ENTER }}
       exit={reduced ? { opacity: 0, transition: REDUCED_FADE } : { opacity: 0, scale: 0.98, transition: TOOLTIP_EXIT }}
       className={cn('note invisible fixed top-0 left-0 z-[80] w-max max-w-xs', !isPresent && 'pointer-events-none')}
     >

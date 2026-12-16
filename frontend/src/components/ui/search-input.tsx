@@ -44,7 +44,7 @@ export function SearchInput({
   const input = useRef<HTMLInputElement>(null)
   return (
     <div className={cn('group/search relative flex min-w-0 max-w-full items-center', className)}>
-      {!hideIcon && <Search aria-hidden className="pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground/85 transition-colors group-focus-within/search:text-primary-ink motion-reduce:transition-none" />}
+      {!hideIcon && <Search aria-hidden className="pointer-events-none absolute left-2.5 size-4 text-muted-foreground transition-colors group-focus-within/search:text-primary-ink motion-reduce:transition-none" />}
       <input
         ref={input}
         type="search"
@@ -63,8 +63,8 @@ export function SearchInput({
         className={cn(
           inputClass,
           'h-9 w-full [&::-webkit-search-cancel-button]:appearance-none',
-          shortcut && value === '' ? 'pr-12' : 'pr-8',
-          hideIcon ? 'pl-3.5' : 'pl-8',
+          shortcut && value === '' ? 'pr-12' : 'pr-9',
+          hideIcon ? 'pl-3.5' : 'pl-9',
           inputClassName,
         )}
         {...props}
@@ -93,9 +93,9 @@ export function SearchInput({
               input.current?.focus({ preventScroll: true })
             }}
             disabled={props.disabled || props.readOnly}
-            className="absolute right-1 flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-[color,background-color,scale] duration-150 ease-out motion-reduce:transition-none enabled:hover:bg-muted enabled:hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring enabled:active:scale-[0.96] disabled:cursor-not-allowed disabled:text-muted-foreground/60"
+            className="absolute right-0.5 flex size-8 max-h-full items-center justify-center rounded-md text-muted-foreground transition-[color,background-color,scale] duration-150 ease-out motion-reduce:transition-none enabled:hover:bg-muted enabled:hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring motion-safe:enabled:active:scale-[0.96] disabled:cursor-not-allowed disabled:text-muted-foreground/60"
           >
-            <X aria-hidden className="h-3.5 w-3.5" />
+            <X aria-hidden className="size-4" />
           </m.button>
         )}
       </AnimatePresence>

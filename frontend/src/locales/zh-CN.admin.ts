@@ -1144,6 +1144,8 @@ export default {
   channelAttentionOnly: '本页异常',
   channelPickedElsewhere: '含 {{n}} 项不在当前视图',
   channelPin: '置顶',
+  channelPinShort: '置顶',
+  channelMoreShort: '更多',
   channelUnpin: '取消置顶',
   channelPinned: '置顶',
   channelViewMode: '视图模式',

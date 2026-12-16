@@ -1,7 +1,8 @@
-import { Plus } from 'lucide-react'
+import { Plus, Trash2 } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
+import { IconButton } from '@/components/ui/icon-button'
 import { Input, Label } from '@/components/ui/input'
 
 /// 可增删的键值行带一个稳定 id 作 React key、增删改都按 id 定位。用下标作 key 时删掉中间一行，
@@ -46,9 +47,7 @@ export function ExtraHeadersEditor({
             onChange={(e) => setRow(row.id, { name: e.target.value })}
           />
           <Input size="sm" className="border-transparent bg-transparent shadow-none" value={row.val} placeholder="org-…" onChange={(e) => setRow(row.id, { val: e.target.value })} />
-          <Button type="button" size="icon" variant="ghost" className="h-8 w-8 shrink-0 text-muted-foreground hover:text-destructive-ink" onClick={() => removeRow(row.id)}>
-            ×
-          </Button>
+          <IconButton icon={Trash2} variant="destructive" label={t('common:removeTag', { tag: row.name.trim() || t('admin:extraHeaders') })} onClick={() => removeRow(row.id)} />
         </div>
       ))}
       <Button type="button" size="sm" variant="outline" className="self-start" onClick={() => commit([...draft, { id: nextId.current++, name: '', val: '' }])}>
@@ -121,9 +120,7 @@ export function InjectFieldsEditor({
             placeholder='0.2 or "forced"'
             onChange={(e) => setRow(row.id, { val: e.target.value })}
           />
-          <Button type="button" size="icon" variant="ghost" className="h-8 w-8 shrink-0 text-muted-foreground hover:text-destructive-ink" onClick={() => removeRow(row.id)}>
-            ×
-          </Button>
+          <IconButton icon={Trash2} variant="destructive" label={t('common:removeTag', { tag: row.name.trim() || t('admin:injectFields') })} onClick={() => removeRow(row.id)} />
         </div>
       ))}
       <Button type="button" size="sm" variant="outline" className="self-start" onClick={() => commit([...draft, { id: nextId.current++, name: '', val: '' }])}>

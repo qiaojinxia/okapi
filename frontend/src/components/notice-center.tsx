@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { ChevronDown, CircleAlert, Info, Mailbox, TriangleAlert, X } from 'lucide-react'
+import { Bell, ChevronDown, CircleAlert, Info, TriangleAlert, X } from 'lucide-react'
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Badge } from '@/components/ui/badge'
@@ -167,15 +167,15 @@ export function NoticeCenter() {
   const close = () => setOpen(false)
   return <>
     <Tooltip content={t('common:notices')} side="bottom">
-      <Button variant="ghost" size="icon" className="relative h-11 w-11 md:h-9 md:w-9" aria-label={label} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
-        <Mailbox aria-hidden className="size-4" />
+      <Button variant="ghost" size="icon" className="relative size-11 text-muted-foreground hover:bg-primary-soft hover:text-primary-ink focus-visible:text-primary-ink aria-expanded:bg-primary-soft aria-expanded:text-primary-ink md:size-9" aria-label={label} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
+        <Bell aria-hidden className="size-[18px]" />
         {unread.length > 0 && <span data-slot="notice-dot" aria-hidden className="absolute top-2.5 right-2.5 h-2 w-2 rounded-full bg-destructive ring-2 ring-background md:top-1.5 md:right-1.5" />}
       </Button>
     </Tooltip>
     {!current && <ModalDialog open={open} onClose={close} ariaLabel={t('common:notices')} dataSlot="notice-center" initialFocus={firstUnread}
       className="max-h-[min(42rem,calc(100dvh-2rem))] max-w-xl overflow-hidden">
       <header className="flex shrink-0 items-center gap-3 border-b border-border/80 px-4 py-3 sm:px-5 sm:py-4">
-        <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-primary-soft text-primary-ink"><Mailbox aria-hidden className="size-5" /></span>
+        <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-primary-soft text-primary-ink"><Bell aria-hidden className="size-5" /></span>
         <div className="min-w-0 flex-1">
           <h2 className="text-lg leading-6 font-semibold">{t('common:notices')}</h2>
           <p role="status" className="mt-0.5 text-xs leading-5 text-muted-foreground">

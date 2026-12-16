@@ -152,9 +152,10 @@ export function Tabs({
               {item.icon && (
                 <item.icon
                   aria-hidden
+                  strokeWidth={on ? 2.35 : 2.15}
                   className={cn(
-                    'h-4 w-4 transition-opacity duration-150',
-                    !on && 'opacity-75 group-hover/choice:opacity-100',
+                    'size-4 shrink-0 transition-[opacity,stroke-width] duration-150 motion-reduce:transition-none',
+                    !on && 'opacity-90 group-hover/choice:opacity-100',
                   )}
                 />
               )}

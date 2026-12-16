@@ -195,7 +195,7 @@ export function PortalKeysPage() {
         action={
           <>
             <Button variant="outline" className="max-sm:size-11 max-sm:px-0" loading={keys.isFetching} onClick={() => void keys.refetch()}>
-              {!keys.isFetching && <RotateCw className="h-4 w-4" />}
+              <RotateCw aria-hidden className="size-[18px] sm:size-4" />
               <span className="max-sm:sr-only">{t('common:refresh')}</span>
             </Button>
             {/* 密钥页是用户找"怎么用"的第一站：接入指南与新建并列 */}
@@ -398,6 +398,7 @@ export function PortalKeysPage() {
                         icon={k.status === 1 ? PowerOff : Power}
                         label={current && k.status === 1 ? t('portal:keyCurrentNoDisable') : k.status === 1 ? t('common:disable') : t('common:enable')}
                         disabled={current && k.status === 1}
+                        tooltip={current && k.status === 1 ? t('portal:keyCurrentNoDisable') : undefined}
                         onClick={() =>
                           patch.mutate({ id: k.id, body: { status: k.status === 1 ? 2 : 1 } })
                         }
@@ -421,6 +422,7 @@ export function PortalKeysPage() {
                         label={current ? t('portal:keyCurrentNoDelete') : t('common:delete')}
                         variant="destructive"
                         disabled={current}
+                        tooltip={current ? t('portal:keyCurrentNoDelete') : undefined}
                         onClick={() =>
                           confirm({
                             title: t('common:confirmDeleteTitle', { name: k.name }),

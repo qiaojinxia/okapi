@@ -1,6 +1,8 @@
 import {
+  Activity,
   AlertTriangle,
   ArrowLeft,
+  Route as RouteIcon,
   Globe,
   LayoutGrid,
   LayoutList,
@@ -142,7 +144,7 @@ export function ChannelsPage() {
         className="shrink-0 text-muted-foreground [&_span.text-sm]:whitespace-nowrap [&_span.text-sm]:text-xs [&_span.text-sm]:font-medium [&_span.text-sm]:text-muted-foreground"
         onChange={page.togglePickAll}
       />
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5 sm:gap-2">
         {page.issueCount > 0 && (
           <button
             type="button"
@@ -150,13 +152,13 @@ export function ChannelsPage() {
             aria-pressed={page.focusingIssues}
             onClick={() => page.setAttentionOnly((v) => !v)}
             className={cn(
-              'inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-[11px] font-medium whitespace-nowrap tabular-nums ring-1 ring-inset outline-none transition-[color,background-color,border-color] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70',
+              'inline-flex h-11 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-2 text-xs font-medium whitespace-nowrap tabular-nums ring-1 ring-inset outline-none transition-[color,background-color,border-color] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring md:h-8',
               page.focusingIssues
                 ? 'bg-warning-soft text-warning-ink ring-warning-soft-border'
                 : 'bg-card text-muted-foreground ring-border/80 hover:ring-warning-subtle-border hover:text-foreground',
             )}
           >
-            <AlertTriangle aria-hidden className="h-3 w-3 text-warning-ink" />
+            <AlertTriangle aria-hidden className="size-3.5 text-warning-ink" strokeWidth={2.3} />
             <span>{t('admin:channelAttentionOnly')}</span>
             <span
               className={cn(
@@ -173,6 +175,7 @@ export function ChannelsPage() {
             size="sm"
             ariaLabel={t('admin:channelViewMode')}
             dataSlot="channel-view-toggle"
+            className="max-sm:[&_button]:px-1.5 max-[380px]:[&_button]:size-11 max-[380px]:[&_[data-slot=choice-text]]:sr-only max-[380px]:[&_svg]:size-[18px]"
             value={page.viewMode}
             onChange={page.setViewMode}
             options={[
@@ -188,6 +191,7 @@ export function ChannelsPage() {
   return (
     <div className={cn('list-page', showWorkspace && 'max-md:h-[calc(100dvh-6rem)]!')}>
       <PageHeader
+        className={showWorkspace ? undefined : 'max-sm:[&_[data-slot=page-header-actions]]:w-full'}
         title={t('admin:channelsTitle')}
         description={!showWorkspace && page.channels.data?.total === 0 && !page.filtered ? t('admin:channelsDesc') : undefined}
         meta={!showWorkspace && page.channels.data && t('admin:channelsSummary', { total: page.total, enabled: page.enabledCount })}
@@ -198,23 +202,25 @@ export function ChannelsPage() {
               {t('admin:channelBackToList')}
             </Button>
           ) : (
-            <>
+            <div className="flex max-w-full flex-wrap items-center gap-2 max-sm:grow max-sm:gap-1.5 max-sm:[&_button]:h-11 max-sm:[&_button]:grow max-sm:[&_button]:gap-1 max-sm:[&_button]:px-2.5 max-sm:[&_button]:text-[13px]">
               <Button
                 variant="outline"
                 loading={page.testAll.isPending}
                 disabled={page.enabledCount === 0 && !page.filtered}
                 onClick={() => page.testAll.mutate()}
               >
+                <Activity aria-hidden className="size-4 max-sm:hidden" />
                 {page.testAll.isPending ? t('admin:testAllRunning') : t('admin:testAll')}
               </Button>
               <Button variant="outline" onClick={() => page.setDiagnosing(true)}>
+                <RouteIcon aria-hidden className="size-4 max-sm:hidden" />
                 {t('admin:diagTitle')}
               </Button>
-              <Button onClick={page.openCreate}>
-                <Plus aria-hidden className="h-4 w-4" />
+              <Button onClick={page.openCreate} className="max-[380px]:w-full">
+                <Plus aria-hidden className="size-4" strokeWidth={2.5} />
                 {t('admin:createChannel')}
               </Button>
-            </>
+            </div>
           )
         }
       />
@@ -236,6 +242,7 @@ export function ChannelsPage() {
           {
             id: 'create',
             label: t('admin:channelTabCreate'),
+            icon: Plus,
             panelId: 'channels-panel-create',
             dirty: page.createDirty,
           },
@@ -278,7 +285,6 @@ export function ChannelsPage() {
               <div className="flex w-full min-w-0 items-center gap-2 sm:w-85">
                 <SearchInput
                   id="ch-search"
-                  hideIcon
                   className="flex-1"
                   inputClassName="h-11 md:h-9"
                   aria-label={t('admin:channelSearchHint')}
@@ -387,7 +393,7 @@ export function ChannelsPage() {
               ) : (
                 <table
                   aria-label={t('admin:channelsTitle')}
-                  className="-mt-2 w-full border-separate border-spacing-x-0 border-spacing-y-2"
+                  className="-mt-2 w-full table-fixed border-separate border-spacing-x-0 border-spacing-y-2"
                 >
                   <thead>
                     <tr>

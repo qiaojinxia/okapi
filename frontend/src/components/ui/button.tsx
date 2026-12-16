@@ -9,8 +9,8 @@ const buttonVariants = cva(
     'relative inline-flex cursor-pointer items-center justify-center gap-2 rounded-lg text-sm font-medium whitespace-nowrap',
     'transition-[color,background-color,border-color,box-shadow,scale] duration-150 ease-out select-none motion-reduce:transition-none',
     'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
-    'disabled:pointer-events-none disabled:opacity-50 not-disabled:not-aria-disabled:active:scale-[0.96]',
-    '[&_svg]:shrink-0',
+    'disabled:pointer-events-none disabled:opacity-50 motion-safe:not-disabled:not-aria-disabled:active:scale-[0.96]',
+    '[&_svg]:shrink-0 [&>.lucide]:pointer-events-none',
   ].join(' '),
   {
     variants: {
@@ -66,7 +66,7 @@ export function Button({
       {loading ? (
         <>
           <Loader2 aria-hidden className="absolute h-4 w-4 animate-spin" />
-          <span className="inline-flex items-center justify-center gap-2 opacity-0">
+          <span className="inline-flex items-center justify-center gap-[inherit] opacity-0">
             {children}
           </span>
         </>

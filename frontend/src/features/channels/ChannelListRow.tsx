@@ -151,8 +151,8 @@ export function ChannelListRow({
               </div>
 
               {/* 右侧：状态胶囊 + 未入池 + 最近测活（点即重测）| 调度开关 + 动作组 */}
-              <div className="flex w-full shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 pl-7 sm:w-auto sm:justify-end sm:pl-2">
-                <div data-slot="channel-status" className="flex items-center gap-2">
+              <div className="flex w-full min-w-0 shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1.5 max-sm:border-t max-sm:border-border/60 max-sm:pt-2 sm:w-auto sm:justify-end sm:gap-x-3 sm:pl-2">
+                <div data-slot="channel-status" className="flex min-w-0 flex-wrap items-center gap-2">
                   <KeyStateSummary
                     keys={c.keys}
                     enabled={enabled}
@@ -186,10 +186,10 @@ export function ChannelListRow({
 
                 <span aria-hidden className="hidden h-5 w-px bg-border/70 sm:inline-block" />
 
-                <div className="flex items-center gap-2.5">
+                <div className="flex min-w-0 items-center gap-2 max-sm:w-full max-sm:justify-between md:gap-2.5">
                   <Switch
                     hideLabel
-                    className="[&>span:last-child]:mt-0"
+                    className="[&>span:last-child]:mt-0 max-md:min-h-11 max-md:min-w-11 max-md:items-center max-md:justify-center"
                     label={t('admin:channelScheduleToggle', { name: shownChannelName(c) })}
                     checked={enabled}
                     disabled={statusPending}
@@ -199,22 +199,23 @@ export function ChannelListRow({
                     <IconButton
                       icon={Pin}
                       label={pinned ? t('admin:channelUnpin') : t('admin:channelPin')}
+                      mobileLabel={pinned ? t('admin:channelUnpin') : t('admin:channelPinShort')}
                       pressed={pinned}
                       loading={pinning}
                       onClick={onTogglePin}
-                      className={cn(
-                        pinned && 'bg-primary-soft text-primary-ink hover:bg-primary-soft hover:text-primary-ink [&_svg]:fill-current',
-                      )}
+                      className={cn(pinned && '[&_svg]:fill-current')}
                     />
                     <IconButton
                       icon={Activity}
                       label={t('admin:testChannel')}
+                      mobileLabel={t('admin:testChannel')}
                       loading={testing}
                       onClick={onTest}
                     />
                     <IconButton
                       icon={Pencil}
                       label={t('common:edit')}
+                      mobileLabel={t('common:edit')}
                       onClick={() => onEdit()}
                     />
                     <Menu
@@ -225,9 +226,10 @@ export function ChannelListRow({
                           size="icon"
                           variant="ghost"
                           aria-label={t('admin:channelMoreActions')}
+                          data-caption={t('admin:channelMoreShort')}
                           className={ICON_BUTTON_CLASS}
                         >
-                          <Ellipsis />
+                          <Ellipsis aria-hidden />
                         </Button>
                       }
                     >
@@ -459,7 +461,7 @@ function ChannelIdentity({
             data-slot="channel-name"
             onClick={() => onEdit()}
             className={cn(
-              'max-w-full cursor-pointer truncate rounded-sm text-left text-[15px] leading-5 font-semibold tracking-[-0.012em] underline-offset-2 outline-none transition-[color,background-color,border-color] hover:text-primary-ink hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70',
+              '-my-0.5 min-h-6 max-w-full cursor-pointer truncate rounded-sm text-left text-[15px] leading-5 font-semibold tracking-[-0.012em] underline-offset-2 outline-none transition-[color,background-color,border-color] hover:text-primary-ink hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70',
               !enabled && 'text-muted-foreground',
             )}
             title={shownChannelName(c)}
@@ -484,11 +486,11 @@ function ChannelIdentity({
               href={consoleUrl}
               target="_blank"
               rel="noreferrer noopener"
-              className="-my-1 shrink-0 rounded-md p-1 text-muted-foreground opacity-0 transition-opacity group-hover/row:opacity-100 hover:bg-muted hover:text-foreground focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
+              className="-my-1 inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-[opacity,color,background-color] group-hover/row:opacity-100 group-focus-within/row:opacity-100 hover:bg-primary-soft hover:text-primary-ink focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-ring [@media(hover:none)]:opacity-100"
               title={t('admin:providerConsole')}
               aria-label={t('admin:providerConsole')}
             >
-              <ExternalLink className="h-3.5 w-3.5" />
+              <ExternalLink aria-hidden className="size-4" />
             </a>
           )}
         </div>

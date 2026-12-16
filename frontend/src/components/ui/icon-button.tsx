@@ -14,7 +14,7 @@ export function ActionGroup({ label, className, ...props }: ActionGroupProps) {
       role="group"
       aria-label={label}
       className={cn(
-        'inline-flex shrink-0 items-center gap-0.5 rounded-lg transition-[border-color,background-color,box-shadow] duration-150 md:border md:border-border/75 md:bg-muted/35 md:p-0.5 md:shadow-specular dark:md:bg-background/55 dark:md:shadow-none group-hover/row:md:border-border group-hover/row:md:bg-card group-hover/row:md:shadow-xs',
+        'inline-flex shrink-0 items-center gap-0.5 rounded-lg bg-muted/50 shadow-specular ring-1 ring-inset ring-border/80 transition-[background-color,box-shadow] duration-150 group-hover/row:bg-card group-hover/row:ring-control-border/65 focus-within:bg-card focus-within:ring-primary-soft-border motion-reduce:transition-none md:p-[3px] dark:bg-background/60 dark:shadow-none',
         '[&_[data-slot=button]]:rounded-md',
         className,
       )}
@@ -28,6 +28,7 @@ interface IconButtonProps {
   /// 同时用作默认 tooltip 与可访问名字——图标按钮没有可见文字，
   /// 缺了它对屏幕阅读器就是一个无名按钮。
   label: string
+  mobileLabel?: string
   /// 可选悬浮说明（例如按钮禁用时说明原因），不改写可访问名字。
   tooltip?: string
   onClick: () => void
@@ -38,10 +39,15 @@ interface IconButtonProps {
   className?: string
 }
 
-/// 图标按钮的尺寸与配色：触屏 44px、桌面 32px；平时灰、悬停转前景色。
-/// 作为菜单触发器的图标按钮（不能再包一层 Tooltip）直接用它，免得与 `IconButton` 长得不一样。
-export const ICON_BUTTON_CLASS =
-  'h-11 w-11 shrink-0 rounded-md text-muted-foreground hover:bg-accent hover:text-foreground aria-expanded:bg-primary-soft aria-expanded:text-primary-ink aria-pressed:bg-primary-soft aria-pressed:text-primary-ink md:h-8 md:w-8 [&_svg]:h-4 [&_svg]:w-4'
+/// 菜单触发器和行动作用同一套尺寸，触屏 44px、桌面 32px。
+export const ICON_BUTTON_CLASS = [
+  'size-11 shrink-0 rounded-md text-muted-foreground md:size-8',
+  'max-md:data-[caption]:size-12 max-md:data-[caption]:flex-col max-md:data-[caption]:gap-0.5',
+  'max-md:data-[caption]:after:content-[attr(data-caption)] max-md:data-[caption]:after:text-[11px] max-md:data-[caption]:after:leading-4 max-md:data-[caption]:aria-busy:after:invisible',
+  'hover:bg-primary-soft hover:text-primary-ink focus-visible:bg-primary-soft focus-visible:text-primary-ink',
+  'aria-expanded:bg-primary-soft aria-expanded:text-primary-ink aria-pressed:bg-primary-soft aria-pressed:text-primary-ink aria-pressed:ring-1 aria-pressed:ring-inset aria-pressed:ring-primary-soft-border',
+  '[&_svg]:size-[18px] md:[&_svg]:size-4 [&_svg]:stroke-[2.25] motion-safe:[&_svg]:transition-transform motion-safe:[&_svg]:duration-150 motion-safe:hover:[&_svg]:scale-[1.06]',
+].join(' ')
 
 /// 图标动作按钮。
 ///
@@ -54,6 +60,7 @@ export const ICON_BUTTON_CLASS =
 export function IconButton({
   icon: Icon,
   label,
+  mobileLabel,
   tooltip,
   onClick,
   variant = 'ghost',
@@ -63,11 +70,12 @@ export function IconButton({
   className,
 }: IconButtonProps) {
   return (
-    <Tooltip content={tooltip ?? label}>
+    <Tooltip content={tooltip ?? label} disabledLabel={disabled && !loading && tooltip ? label : undefined}>
       <Button
         size="icon"
         variant={variant === 'destructive' ? 'ghost' : variant}
         aria-label={label}
+        data-caption={mobileLabel}
         aria-pressed={pressed}
         disabled={disabled}
         loading={loading}
@@ -77,7 +85,7 @@ export function IconButton({
         }}
         className={cn(
           ICON_BUTTON_CLASS,
-          variant === 'destructive' && 'hover:bg-destructive-soft hover:text-destructive-ink',
+          variant === 'destructive' && 'hover:bg-destructive-soft hover:text-destructive-ink focus-visible:bg-destructive-soft focus-visible:text-destructive-ink focus-visible:outline-destructive',
           className,
         )}
       >

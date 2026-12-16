@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button'
 import { useConfirm } from '@/components/ui/confirm'
 import { ActionGroup, ICON_BUTTON_CLASS, IconButton } from '@/components/ui/icon-button'
 import { PageHeader, Toolbar } from '@/components/ui/page'
+import { Tooltip } from '@/components/ui/tooltip'
 import { SearchInput } from '@/components/ui/search-input'
 import { ListState } from '@/components/ui/list-state'
 import { Pagination } from '@/components/ui/pagination'
@@ -267,15 +268,16 @@ export function AdminKeysPage() {
                 {showActions && <Td>
                   <div className="flex items-center justify-end gap-0.5">
                     <ActionGroup label={t('common:actions')}>
-                      {canReadLogs && <Link
-                        to="/admin/logs"
-                        search={{ api_key_id: k.id, hours: 168 }}
-                        className={cn('inline-flex items-center justify-center', ICON_BUTTON_CLASS)}
-                        title={t('admin:keyViewLogs')}
-                        aria-label={t('admin:keyViewLogs')}
-                      >
-                        <ScrollText className="h-4 w-4" />
-                      </Link>}
+                      {canReadLogs && <Tooltip content={t('admin:keyViewLogs')}>
+                        <Link
+                          to="/admin/logs"
+                          search={{ api_key_id: k.id, hours: 168 }}
+                          className={cn('inline-flex items-center justify-center focus-visible:outline-2 focus-visible:outline-ring', ICON_BUTTON_CLASS)}
+                          aria-label={t('admin:keyViewLogs')}
+                        >
+                          <ScrollText aria-hidden />
+                        </Link>
+                      </Tooltip>}
                       {canManage && <>
                       <IconButton
                         icon={k.status === 1 ? PowerOff : Power}

@@ -1,4 +1,4 @@
-import { ArrowDownRight, ArrowUpRight, Minus } from 'lucide-react'
+import { ArrowDownRight, ArrowUpRight, ChevronRight, Minus } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { StatSkeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
@@ -70,13 +70,14 @@ export function Stat({
       className={cn(
         'relative flex items-start gap-3 rounded-xl border border-border bg-card p-4 text-left shadow-card',
         compact && 'p-3',
-        onClick && 'cursor-pointer transition-[color,background-color,border-color] hover:border-primary/40 hover:bg-accent/35 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
+        onClick && 'group/stat cursor-pointer transition-[color,background-color,border-color,box-shadow] duration-150 hover:border-primary/40 hover:shadow-card-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none',
         className,
       )}
     >
       {Icon && (
-        <span className={cn('mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg', layout === 'stacked' && 'absolute right-4 top-3 h-7 w-7', iconClassName ?? TONE_ICON[tone])}>
-          <Icon className="h-4 w-4" />
+        <span aria-hidden className={cn('relative mt-0.5 grid size-9 shrink-0 place-items-center rounded-lg', layout === 'stacked' && 'absolute top-2.5 right-3 size-7', iconClassName ?? TONE_ICON[tone])}>
+          <Icon className={cn('size-[18px]', onClick && 'transition-[opacity,scale] duration-150 group-hover/stat:opacity-0 group-focus-visible/stat:opacity-0 motion-safe:group-hover/stat:scale-75 motion-reduce:transition-none')} />
+          {onClick && <ChevronRight strokeWidth={2.4} className="absolute size-[18px] opacity-0 transition-[opacity,translate] duration-150 group-hover/stat:opacity-100 group-focus-visible/stat:opacity-100 motion-safe:-translate-x-0.5 motion-safe:group-hover/stat:translate-x-0 motion-safe:group-focus-visible/stat:translate-x-0 motion-reduce:transition-none" />}
         </span>
       )}
       <div className="flex min-w-0 flex-1 flex-col">

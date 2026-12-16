@@ -55,7 +55,7 @@ export function CopyButton({ value, label, size = 'sm', className }: CopyButtonP
   const { copied, copy } = useCopy()
   const name = label ?? t('common:copy')
   const dim = size === 'xs' ? 'h-6 w-6' : 'h-7 w-7'
-  const icon = size === 'xs' ? 'h-3 w-3' : 'h-3.5 w-3.5'
+  const icon = size === 'xs' ? 'size-3.5' : 'size-4'
   const iconMotion = reduced
     ? { initial: { opacity: 0 }, animate: { opacity: 1 }, exit: { opacity: 0 }, transition: REDUCED_FADE }
     : {
@@ -74,8 +74,9 @@ export function CopyButton({ value, label, size = 'sm', className }: CopyButtonP
           void copy(value)
         }}
         className={cn(
-          'relative inline-flex shrink-0 items-center justify-center rounded-md text-muted-foreground transition-[color,background-color,scale] duration-150 ease-out motion-reduce:transition-none enabled:active:scale-[0.96]',
-          'hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring',
+          'relative inline-flex shrink-0 cursor-pointer items-center justify-center rounded-md transition-[color,background-color,scale] duration-150 ease-out motion-reduce:transition-none motion-safe:enabled:active:scale-[0.96]',
+          'focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring',
+          copied ? 'bg-success-soft text-success-ink' : 'text-muted-foreground hover:bg-primary-soft hover:text-primary-ink focus-visible:bg-primary-soft focus-visible:text-primary-ink',
           dim,
           className,
         )}

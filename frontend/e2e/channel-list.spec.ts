@@ -370,15 +370,19 @@ test('渠道列表：页头统计是朴素文字，新建按钮沿用全局图�
   const create = header.getByRole('button', { name: '新建渠道', exact: true })
   await expect(create).toBeVisible()
   await expect(create.locator('svg')).toHaveAttribute('aria-hidden', 'true')
-  await expect(header.locator('svg')).toHaveCount(1)
-  await expect(header.getByRole('button', { name: '测试全部启用渠道', exact: true })).toBeVisible()
-  await expect(header.getByRole('button', { name: '路由诊断', exact: true })).toBeVisible()
-  // 筛选直接放在页面底色上，没有再包一层工具栏卡片
+  await expect(header.locator('svg')).toHaveCount(3)
+  await expect(header.locator('h1').locator('..').locator('svg')).toHaveCount(0)
+  for (const [name, icon] of [['测试全部启用渠道', 'activity'], ['路由诊断', 'route'], ['新建渠道', 'plus']]) {
+    const action = header.getByRole('button', { name, exact: true })
+    await expect(action).toBeVisible()
+    await expect(action.locator(`svg.lucide-${icon}[aria-hidden=true]`)).toBeVisible()
+    await expect(action).toHaveText(name)
+  }
   const toolbar = page.locator('[data-slot="toolbar"]')
   await expect(toolbar).toBeVisible()
   await expect(toolbar).not.toHaveClass(/border/)
-  // 搜索框没有放大镜，也没有单独的「搜索」按钮——回车提交
-  await expect(toolbar.locator('svg')).toHaveCount(1) // 只剩协议下拉的箭头
+  await expect(toolbar.locator('svg')).toHaveCount(2)
+  await expect(toolbar.locator('#ch-search').locator('..').locator('svg.lucide-search[aria-hidden=true]')).toBeVisible()
   await expect(toolbar.getByRole('button', { name: '搜索', exact: true })).toHaveCount(0)
 })
 
@@ -730,6 +734,35 @@ test('渠道列表：菜单浮在表格之上不被裁掉；末行放不下就�
     el.scrollTop = el.scrollTop === 0 ? 60 : 0
   })
   await expect(menu).toHaveCount(0)
+})
+
+test('渠道操作：手机列表和卡片保留四个有短标签的触控动作，英文窄屏不挤出列表', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 844 })
+  await prepare(page)
+  await page.getByRole('banner').getByRole('button', { name: '语言', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'English', exact: true }).click()
+  const panel = page.locator('[data-slot=table-viewport]')
+  const toggle = page.locator('[data-slot=channel-view-toggle]')
+  for (const name of ['List', 'Cards']) {
+    const entry = toggle.getByRole('button', { name, exact: true })
+    await entry.click()
+    await expect(entry).toHaveAttribute('aria-pressed', 'true')
+    const group = page.locator('[data-slot=channel-card] [data-slot=action-group]').first()
+    const controls = group.getByRole('button')
+    await expect(controls).toHaveCount(4)
+    await expect.poll(() => panel.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0)
+    const boxes = await controls.evaluateAll(buttons => buttons.map(button => {
+      const box = button.getBoundingClientRect()
+      return { width: box.width, height: box.height, right: box.right, left: box.left, caption: getComputedStyle(button, '::after').content }
+    }))
+    expect(boxes.map(b => b.caption)).toEqual(['"Pin"', '"Test"', '"Edit"', '"More"'])
+    for (const [i, box] of boxes.entries()) {
+      expect(box.width).toBeGreaterThanOrEqual(44)
+      expect(box.height).toBeGreaterThanOrEqual(44)
+      expect(box.right).toBeLessThanOrEqual(304)
+      if (i > 0) expect(box.left).toBeGreaterThanOrEqual(boxes[i - 1].right)
+    }
+  }
 })
 
 test('渠道列表：窗口缩放时「···」菜单收起；窄屏卡片自适应重排无横向滚动', async ({ page }) => {

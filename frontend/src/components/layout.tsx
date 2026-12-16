@@ -7,6 +7,7 @@ import {
   Menu as MenuIcon,
   PanelLeftClose,
   PanelLeftOpen,
+  Wallet,
   X,
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
@@ -250,7 +251,7 @@ export function Shell({ nav: rawNav, workspace, children, fitViewport = false, o
             aria-label={t('common:closeNav')}
             onClick={() => setOpen(false)}
           >
-            <X className="h-4 w-4" />
+            <X aria-hidden className="size-5" />
           </Button>
         </div>
 
@@ -269,11 +270,15 @@ export function Shell({ nav: rawNav, workspace, children, fitViewport = false, o
             <NavLink item={workspace} rail={rail} onClick={() => setOpen(false)} />
           </div>
         )}
-        <SidebarFooter rail={rail} onNavigate={() => setOpen(false)} />
+        <div className="flex shrink-0 items-center gap-1 border-t border-sidebar-border p-2">
+          <SidebarFooter rail={rail} onNavigate={() => setOpen(false)} />
+          {!desktop && <LogoutButton mobile />}
+        </div>
       </aside>
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col" inert={mobileOpen}>
         <TopBar
+          desktop={desktop}
           workspaceLabel={workspaceLabel}
           title={pageTitle}
           navOpen={mobileOpen}
@@ -306,6 +311,30 @@ export function Shell({ nav: rawNav, workspace, children, fitViewport = false, o
   )
 }
 
+function LogoutButton({ mobile = false }: { mobile?: boolean }) {
+  const { t } = useTranslation()
+  const navigate = useNavigate()
+  const [pending, setPending] = useState(false)
+  const logout = () => {
+    setPending(true)
+    void apiFetch('/auth/logout', { method: 'POST', body: {} })
+      .catch(() => undefined)
+      .finally(() => {
+        clearKey()
+        void navigate({ to: '/' })
+      })
+  }
+  const label = t('common:logout')
+  const button = (
+    <Button variant="ghost" size={mobile ? 'sm' : 'icon'} aria-label={label} onClick={logout} loading={pending}
+      className={cn('shrink-0 text-muted-foreground hover:bg-destructive-soft hover:text-destructive-ink focus-visible:bg-destructive-soft focus-visible:text-destructive-ink', mobile && 'h-11 gap-1.5 px-2')}>
+      <LogOut aria-hidden className="size-[18px]" />
+      {mobile && label}
+    </Button>
+  )
+  return mobile ? button : <Tooltip content={label} side="bottom">{button}</Tooltip>
+}
+
 /// 侧栏最底部的身份卡即个人中心入口；折叠与移动端保留相同可访问名称。
 function SidebarFooter({ rail, onNavigate }: { rail: boolean; onNavigate: () => void }) {
   const { t } = useTranslation()
@@ -315,14 +344,14 @@ function SidebarFooter({ rail, onNavigate }: { rail: boolean; onNavigate: () => 
   const initial = role.slice(0, 1).toUpperCase()
   const identity = `${me.data.username ? `${me.data.username} ` : ''}#${me.data.user_id}`
   return (
-    <div className="shrink-0 border-t border-sidebar-border p-2">
-      <Tooltip content={rail ? t('profile:title') : ''} className="flex w-full">
+    <div className="min-w-0 flex-1">
+      <Tooltip content={rail ? t('profile:title') : ''} side="right" className="flex w-full">
         <Link
           to="/portal/profile"
           aria-label={t('profile:title')}
           onClick={onNavigate}
           activeProps={{ className: 'bg-primary-soft text-primary-ink', 'aria-current': 'page' }}
-          className={cn('group flex min-h-12 w-full items-center gap-3 rounded-lg outline-none transition-[color,background-color,border-color] hover:bg-sidebar-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring', rail ? 'justify-center' : 'px-2 py-2')}
+          className={cn('group flex min-h-12 w-full items-center gap-2 rounded-lg outline-none transition-colors hover:bg-sidebar-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring md:gap-3', rail ? 'justify-center' : 'p-2')}
         >
           <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary-soft text-xs font-semibold text-primary-ink ring-1 ring-inset ring-primary-soft-border">
             {initial}
@@ -335,7 +364,7 @@ function SidebarFooter({ rail, onNavigate }: { rail: boolean; onNavigate: () => 
               </span>
             </div>
           )}
-          {!rail && <ChevronRight className="ml-auto h-4 w-4 shrink-0 text-muted-foreground/75 transition-[translate,color] duration-150 motion-safe:group-hover:translate-x-0.5 group-hover:text-foreground" />}
+          {!rail && <ChevronRight aria-hidden className="ml-auto hidden size-4 shrink-0 text-muted-foreground/75 transition-[translate,color] duration-150 motion-safe:group-hover:translate-x-0.5 group-hover:text-foreground md:block" />}
         </Link>
       </Tooltip>
     </div>
@@ -348,7 +377,8 @@ function SidebarFooter({ rail, onNavigate }: { rail: boolean; onNavigate: () => 
 /// "我在哪个价格组"，放在常驻位置省掉一次跳转。
 /// 侧栏收放也在这里：窄屏是抽屉菜单，桌面是收起/展开切换——同一位置一个按钮
 /// 只随断点换职责，比塞在侧栏底部更符合"控制不在它所控制的东西里面"的直觉。
-function TopBar({ workspaceLabel, title, navOpen, navigating, onOpenNav, collapsed, onToggleNav, onHelp }: {
+function TopBar({ desktop, workspaceLabel, title, navOpen, navigating, onOpenNav, collapsed, onToggleNav, onHelp }: {
+  desktop: boolean
   workspaceLabel: string
   title: string
   navOpen: boolean
@@ -359,23 +389,10 @@ function TopBar({ workspaceLabel, title, navOpen, navigating, onOpenNav, collaps
   onHelp?: () => void
 }) {
   const { t, i18n } = useTranslation()
-  const navigate = useNavigate()
   const me = useMe()
 
-  // 邮箱密码登录会在服务端建 Redis session（Team / TOTP 等页面靠它鉴权）。
-  // 只清本地 key 会留下有效 session，共享设备上下一个人仍能操作那些页面——
-  // 故先请服务端清 session，再清本地。服务端清理失败不阻塞本地登出。
-  const logout = () => {
-    void apiFetch('/auth/logout', { method: 'POST', body: {} })
-      .catch(() => undefined)
-      .finally(() => {
-        clearKey()
-        void navigate({ to: '/' })
-      })
-  }
-
   return (
-    <header className="sticky top-0 z-20 flex min-h-14 shrink-0 flex-wrap items-center gap-y-1 border-b border-border bg-card px-3 py-1 sm:gap-x-1.5 sm:px-6 lg:px-8">
+    <header className="sticky top-0 z-20 flex min-h-14 shrink-0 flex-wrap items-center gap-y-1 border-b border-border bg-card px-3 py-1 sm:gap-x-1 sm:px-6 lg:px-8">
       {navigating && (
         <span aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] overflow-hidden">
           <span className="block h-full w-1/2 rounded-full bg-primary/65 animate-nav-progress" />
@@ -390,19 +407,21 @@ function TopBar({ workspaceLabel, title, navOpen, navigating, onOpenNav, collaps
         aria-expanded={navOpen}
         onClick={onOpenNav}
       >
-        <MenuIcon className="h-4.5 w-4.5" />
+        <MenuIcon aria-hidden className="size-5" />
       </Button>
-      <Button
-        variant="ghost"
-        size="icon"
-        className="-ml-2 hidden h-9 w-9 text-muted-foreground hover:text-foreground md:inline-flex"
-        aria-label={collapsed ? t('common:expandNav') : t('common:collapseNav')}
-        aria-controls="app-navigation"
-        aria-expanded={!collapsed}
-        onClick={onToggleNav}
-      >
-        {collapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
-      </Button>
+      <Tooltip side="bottom" content={collapsed ? t('common:expandNav') : t('common:collapseNav')} className="-ml-2 hidden md:inline-flex">
+        <Button
+          variant="ghost"
+          size="icon"
+          className="size-9 text-muted-foreground hover:bg-primary-soft hover:text-primary-ink"
+          aria-label={collapsed ? t('common:expandNav') : t('common:collapseNav')}
+          aria-controls="app-navigation"
+          aria-expanded={!collapsed}
+          onClick={onToggleNav}
+        >
+          {collapsed ? <PanelLeftOpen aria-hidden className="size-[18px]" /> : <PanelLeftClose aria-hidden className="size-[18px]" />}
+        </Button>
+      </Tooltip>
       {/* 顶栏以「空间 / 当前页」面包屑标明上下文，避免与页内 H1 机械重复同一标题 */}
       <p className="flex min-w-0 flex-1 items-center gap-1.5 text-sm">
         <span className="hidden shrink-0 font-normal text-muted-foreground lg:inline">{workspaceLabel}</span>
@@ -414,6 +433,7 @@ function TopBar({ workspaceLabel, title, navOpen, navigating, onOpenNav, collaps
         <div className="hidden min-w-0 flex-wrap items-center gap-1.5 sm:flex">
           <Link to="/portal/topup" className="inline-flex rounded-full outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
             <Badge variant="outline" className="h-7 gap-1.5 bg-card px-2.5 font-medium shadow-xs tabular-nums transition-[border-color] duration-150 hover:border-primary/40">
+              <Wallet aria-hidden className="size-3.5 text-muted-foreground" strokeWidth={2.4} />
               <span className="font-normal text-muted-foreground">{t('common:balance')}</span>{' '}
               <span className="font-semibold text-foreground">{formatMoney(me.data.balance_micro, i18n.language)}</span>
             </Badge>
@@ -445,21 +465,18 @@ function TopBar({ workspaceLabel, title, navOpen, navigating, onOpenNav, collaps
       {/* 新手引导常驻顶栏：总览卡关掉之后，"Base URL 填什么"这类问题仍要有地方查 */}
       {onHelp && (
         <Tooltip content={t('common:guide')} side="bottom">
-          <Button variant="ghost" size="icon" className="h-11 w-11 text-muted-foreground hover:text-foreground md:h-9 md:w-9" onClick={onHelp} aria-label={t('common:guide')}>
-            <CircleHelp className="h-4 w-4" />
+          <Button variant="ghost" size="icon" className="size-11 text-muted-foreground hover:bg-primary-soft hover:text-primary-ink focus-visible:text-primary-ink md:size-9" onClick={onHelp} aria-label={t('common:guide')}>
+            <CircleHelp aria-hidden className="size-[18px]" />
           </Button>
         </Tooltip>
       )}
 
       <AppearanceControls themeControl="menu" />
 
-      <span className="mx-0.5 hidden h-4 w-px bg-border/80 sm:block" aria-hidden />
-
-      <Tooltip content={t('common:logout')} side="bottom">
-        <Button variant="ghost" size="icon" className="h-11 w-11 text-muted-foreground hover:bg-destructive-soft hover:text-destructive-ink md:h-9 md:w-9" onClick={logout} aria-label={t('common:logout')}>
-          <LogOut className="h-4 w-4" />
-        </Button>
-      </Tooltip>
+      {desktop && <>
+        <span className="mx-0.5 h-4 w-px bg-border/80" aria-hidden />
+        <LogoutButton />
+      </>}
     </header>
   )
 }
