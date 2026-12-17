@@ -82,7 +82,7 @@ export function ModelPicker({ value, available, catalog, factor, locale, emptyHi
           data-slot="playground-model-picker"
           aria-label={t('portal:playgroundPickModel')}
           title={value || t('portal:playgroundPickModel')}
-          className="inline-flex h-9 max-w-[min(20rem,56vw)] items-center gap-2 rounded-lg px-2.5 text-sm font-medium text-foreground outline-none transition-[background-color] hover:bg-muted/80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
+          className="inline-flex h-11 min-w-0 max-w-full items-center gap-2 rounded-lg px-2 text-sm font-medium text-foreground outline-none transition-colors hover:bg-muted/80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring md:h-9 md:px-2.5"
         >
           {currentVendor ? (
             <VendorIcon vendor={currentVendor} size="sm" />

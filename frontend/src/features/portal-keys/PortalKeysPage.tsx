@@ -72,7 +72,7 @@ export function PortalKeysPage() {
   const [group, setGroup] = useState('')
   // IP 白名单草稿：空 = 不限
   const [ips, setIps] = useState<string[]>([])
-  const [minted, setMinted] = useState<{ name: string; api_key: string; copy_available?: boolean } | null>(null)
+  const [minted, setMinted] = useState<{ id: number; name: string; api_key: string; copy_available?: boolean } | null>(null)
   const [sessionMsg, setSessionMsg] = useState<string | null>(null)
   const [keyQuery, setKeyQuery] = useState('')
   const { confirm, dialog } = useConfirm()
@@ -133,7 +133,7 @@ export function PortalKeysPage() {
         },
       }),
     onSuccess: (r, arg) => {
-      setMinted({ name: arg.name, api_key: r.api_key, copy_available: r.copy_available })
+      setMinted({ id: r.key_id, name: arg.name, api_key: r.api_key, copy_available: r.copy_available })
       setEditor(null)
       setSessionMsg(null)
       invalidate()
@@ -238,16 +238,17 @@ export function PortalKeysPage() {
         <Alert
           tone={minted.copy_available ? 'success' : 'warning'}
           title={t('portal:keyMinted', { name: minted.name })}
+          className="@container/receipt flex-wrap"
           action={
-            <div className="flex shrink-0 flex-wrap items-center gap-2">
-              <Button size="sm" variant="outline" onClick={() => guide.open({ apiKey: minted.api_key })}>
+            <div className="flex min-w-0 flex-wrap items-center gap-2 max-md:[&>*]:min-h-11 @max-[45rem]/receipt:w-full @max-[45rem]/receipt:[&>*]:grow @min-[45rem]/receipt:ms-auto @min-[45rem]/receipt:max-w-[60%]">
+              <Button size="sm" variant="outline" onClick={() => guide.open({ apiKey: minted.api_key, keyId: minted.copy_available ? minted.id : undefined })}>
                 <BookOpen className="h-3.5 w-3.5" />
                 {t('portal:keyMintedGuide')}
               </Button>
-              <Link to="/portal/playground" className={buttonVariants({ size: 'sm', variant: 'outline' })}>
+              {minted.copy_available && <Link to="/portal/playground" search={{ api_key_id: minted.id }} className={buttonVariants({ size: 'sm', variant: 'outline' })}>
                 <FlaskConical className="h-3.5 w-3.5" />
                 {t('portal:guideTryPlayground')}
-              </Link>
+              </Link>}
               <Button size="sm" variant="outline" onClick={() => setMinted(null)}>
                 {t('portal:keyMintedDone')}
               </Button>
@@ -258,7 +259,7 @@ export function PortalKeysPage() {
             <code className="min-w-0 flex-1 font-mono text-xs break-all text-foreground">
               {minted.api_key}
             </code>
-            <CopyButton value={minted.api_key} />
+            <CopyButton value={minted.api_key} className="max-md:size-11" />
           </div>
           <span className="mt-1.5 block text-xs">{t(minted.copy_available ? 'portal:keyMintedSavedHint' : 'portal:keyMintedHint')}</span>
         </Alert>

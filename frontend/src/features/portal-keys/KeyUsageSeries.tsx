@@ -1,4 +1,4 @@
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { Activity, Coins, Cpu, LineChart } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { useState } from 'react'
@@ -57,7 +57,6 @@ export function KeyUsageSeries({ keyId, name }: { keyId: number; name: string })
     queryFn: () => apiFetch<unknown>(`/api/me/logs/series?scope=user&api_key_id=${keyId}&days=${days}`),
     staleTime: 30_000,
     retry: false,
-    placeholderData: keepPreviousData,
   })
   const series = isSeries(query.data) ? query.data : null
   const usable = series !== null && !query.isError
@@ -87,6 +86,7 @@ export function KeyUsageSeries({ keyId, name }: { keyId: number; name: string })
           options={[{ value: 7, label: t('portal:keySeriesDays', { n: 7 }) }, { value: 30, label: t('portal:keySeriesDays', { n: 30 }) }]}
         />
       </div>
+      {query.isPending && <span role="status" className="sr-only">{t('common:loading')}</span>}
       <div className="space-y-3 p-4" aria-busy={query.isFetching}>
         <div role="group" aria-label={t('portal:keySeriesMetric')} className="grid grid-cols-3 gap-2">
           {METRICS.map(({ key, icon: Icon, color }) => {

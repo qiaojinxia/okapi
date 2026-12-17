@@ -234,6 +234,55 @@ test('预设保存 / 载入，站点预设一键导入', async ({ page }) => {
   expect(await page.evaluate(() => localStorage.getItem('okapi.playground.7'))).toContain('Site Writer')
 })
 
+test('密钥回执：窄屏显示完整密钥，按新 ID 试用而不带出原会话或密钥明文', async ({ page }) => {
+  const keys = [KEYS[1]]
+  const bodies = await prepare(page, { keys })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/portal/playground')
+  await openSettings(page)
+  await keySelect(page).selectOption('12')
+  await closeSettings(page)
+  await send(page, 'previous session')
+  await expect(page.locator('[data-role=assistant]')).toContainText('Hello playground')
+  const plain = 'demo-only-new-token-'.repeat(3)
+  await page.route('**/auth/keys', route => {
+    keys.push(KEYS[0])
+    return route.fulfill({ json: { key_id: 11, api_key: plain, copy_available: true } })
+  })
+  await page.goto('/portal/keys')
+  await page.getByRole('button', { name: 'New key', exact: true }).first().click()
+  const dlg = page.getByRole('dialog')
+  await expect(dlg.locator('#key-name')).toBeFocused()
+  await dlg.locator('#key-name').fill('ci-bot')
+  await dlg.getByRole('button', { name: 'Create', exact: true }).click()
+  const receipt = page.getByRole('status').filter({ hasText: plain })
+  const testKey = receipt.getByRole('link', { name: 'Try in Playground' })
+  await expect(testKey).toHaveAttribute('href', '/portal/playground?api_key_id=11')
+  for (const width of [320, 390, 430]) {
+    await page.setViewportSize({ width, height: 844 })
+    await expect(receipt.getByRole('button', { name: 'Saved it' })).toBeVisible()
+    expect((await receipt.locator('code').boundingBox())!.width).toBeGreaterThan(128)
+    expect(await receipt.evaluate(root => [...root.querySelectorAll('button,a,code')].every(el => {
+      const { x, right } = el.getBoundingClientRect()
+      return x >= 0 && right <= innerWidth
+    }))).toBe(true)
+  }
+  await receipt.getByRole('button', { name: 'How to connect' }).click()
+  await expect(page.getByRole('dialog').getByRole('link', { name: 'Try in Playground' })).toHaveAttribute('href', '/portal/playground?api_key_id=11')
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await testKey.click()
+  const identity = page.locator('[data-slot=playground-identity]')
+  await expect(identity).toContainText('ci-bot')
+  await expect(identity).toContainText('default')
+  await expect(page.locator('[data-role=assistant]')).toHaveCount(0)
+  await send(page, 'test new key')
+  await expect.poll(() => bodies.length).toBe(2)
+  expect(bodies[1].keyHeader).toBe('11')
+  expect(JSON.stringify(bodies[1].messages)).not.toContain('previous session')
+  expect(await page.evaluate(() => JSON.stringify([location.href, history.state, localStorage, sessionStorage]))).not.toContain(plain)
+})
+
 test('密钥回执上的一键导入链接形状正确', async ({ page }) => {
   await prepare(page)
   await page.goto('/portal/keys')
@@ -245,7 +294,10 @@ test('密钥回执上的一键导入链接形状正确', async ({ page }) => {
   await page.getByRole('button', { name: 'Create' }).click()
 
   // 回执上"How to connect"把明文带进指南；指南里出现四个导入链接
+  await expect(page.getByText('Copy it now.', { exact: false })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Try in Playground' })).toHaveCount(0)
   await page.getByRole('button', { name: 'How to connect' }).click()
+  await expect(page.getByRole('dialog').getByRole('link', { name: 'Try in Playground' })).toHaveCount(0)
   const links = page.getByTestId('import-links')
   await expect(links).toBeVisible()
   const href = async (name: RegExp) => links.getByRole('link', { name }).getAttribute('href')
@@ -452,6 +504,30 @@ test('导出对话为 Markdown：含双方原文与模型脚注，失败的回�
   expect(text).toBe('# Playground conversation\n\n## User\n\nhi there\n\n## Assistant\n\nHello playground\n\n> gpt-4o-mock · 100 in · 20 out\n')
 })
 
+test('窄屏试用台：模型按钮中心命中选择器，模式有名称，更多菜单可操作并归焦', async ({ page }) => {
+  await prepare(page)
+  await page.goto('/portal/playground')
+  const picker = page.locator('[data-slot=playground-model-picker]')
+  const modes = page.locator('[data-slot=playground-mode-switch]')
+  const chat = modes.getByRole('button', { name: 'Chat', exact: true })
+  for (const width of [320, 390, 430]) {
+    await page.setViewportSize({ width, height: 800 })
+    await expect(chat).toHaveAttribute('aria-pressed', 'true')
+    await expect(picker).toContainText('GPT-5')
+    const box = (await picker.boundingBox())!
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+    await expect(picker).toHaveAttribute('aria-expanded', 'true')
+    await expect(chat).toHaveAttribute('aria-pressed', 'true')
+    await page.keyboard.press('Escape')
+    await expect(picker).toBeFocused()
+  }
+  const more = page.getByRole('button', { name: 'More actions', exact: true })
+  await more.press('Enter')
+  await expect(page.getByRole('menuitem', { name: 'Export conversation' })).toBeDisabled()
+  await page.keyboard.press('Escape')
+  await expect(more).toBeFocused()
+})
+
 test('窄屏：配置抽屉默认收起、可展开；对话与输入框不超出屏幕', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 860 })
   await prepare(page, { reply: '```\nconst veryLongLine = "x".repeat(200); console.log(veryLongLine, veryLongLine)\n```' })
@@ -570,7 +646,7 @@ test('选用密钥：选择刷新后保留；已被删除 / 停用的密钥回�
   await expect(page.getByLabel('Model ID', { exact: true })).toHaveValue('claude-sonnet-4')
 
   // 上次选的 ci-bot 现在被停用了
-  await page.route('**/api/me/keys?*', (route) => route.fulfill({ json: { total: 1, data: [{ ...KEYS[0], status: 2 }] } }))
+  await page.route('**/api/me/keys', (route) => route.fulfill({ json: { total: 1, data: [{ ...KEYS[0], status: 2 }] } }))
   await page.reload()
   await openSettings(page)
   await expect(keySelect(page)).toHaveValue('')
@@ -579,12 +655,94 @@ test('选用密钥：选择刷新后保留；已被删除 / 停用的密钥回�
   await expect(page.getByLabel('Model ID', { exact: true })).toHaveValue('gpt-5')
 
   // 列表接口失败：降级为只用登录会话，页面照常可用
-  await page.route('**/api/me/keys?*', (route) => route.fulfill({ status: 500, json: { error: { code: 'internal_error' } } }))
+  await page.route('**/api/me/keys', (route) => route.fulfill({ status: 500, json: { error: { code: 'internal_error' } } }))
   await page.reload()
   await openSettings(page)
   await expect(keySelect(page).locator('option')).toHaveText(['Login session (default)'])
   await closeSettings(page)
   await expect(page.getByPlaceholder(/Enter to send/)).toBeVisible()
+})
+
+test('指定试用密钥：优先于旧选择，切换时解除指定；无效目标不能静默改用登录会话', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('okapi.playground.settings.7', JSON.stringify({
+    model: 'gpt-5', keyId: '12', system: '', temperature: '', topP: '', maxTokens: '',
+  })))
+  const bodies = await prepare(page, { keys: KEYS })
+  await page.goto('/portal/playground?api_key_id=11')
+  const identity = page.locator('[data-slot=playground-identity]')
+  await expect(identity).toContainText('ci-bot')
+  await expect(identity).toContainText('default')
+  await send(page, 'use new key')
+  await expect.poll(() => bodies.length).toBe(1)
+  expect(bodies[0]).toMatchObject({ keyHeader: '11', model: 'claude-sonnet-4' })
+  await page.goto('/portal/playground')
+  await expect(identity).toContainText('open-key')
+  await page.goto('/portal/playground?api_key_id=14')
+  await expect(page.getByRole('status').filter({ hasText: /#14/ })).toBeVisible()
+  const input = page.getByPlaceholder(/Enter to send/)
+  await input.fill('do not send yet')
+  await input.press('Enter')
+  await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeDisabled()
+  expect(bodies).toHaveLength(1)
+  await identity.click()
+  await keySelect(page).selectOption('12')
+  await expect(page).toHaveURL(/\/portal\/playground$/)
+  await closeSettings(page)
+  await expect(input).toHaveValue('do not send yet')
+  await expect(identity).toContainText('open-key')
+  await input.press('Enter')
+  await expect.poll(() => bodies.length).toBe(2)
+  expect(bodies[1].keyHeader).toBe('12')
+})
+
+test('试用新密钥：侧栏回到普通入口恢复原会话，已清空的试用记录不再出现', async ({ page }) => {
+  await prepare(page, { keys: KEYS })
+  await page.goto('/portal/playground')
+  await openSettings(page)
+  await keySelect(page).selectOption('12')
+  await closeSettings(page)
+  await send(page, 'ordinary history')
+  await expect(page.locator('[data-role=assistant]')).toContainText('Hello playground')
+  await page.goto('/portal/playground?api_key_id=11')
+  const identity = page.locator('[data-slot=playground-identity]')
+  await expect(identity).toContainText('ci-bot')
+  await send(page, 'one-off trial')
+  await expect(page.locator('[data-role=assistant]')).toContainText('Hello playground')
+  await page.getByRole('button', { name: 'Clear conversation' }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Clear conversation' }).click()
+  await expect(page.locator('[data-role=assistant]')).toHaveCount(0)
+  await page.getByRole('link', { name: 'Playground', exact: true }).first().click()
+  await expect(page).toHaveURL('/portal/playground')
+  await expect(identity).toContainText('open-key')
+  await expect(page.locator('main')).toContainText('ordinary history')
+  await page.reload()
+  await expect(page.locator('main')).toContainText('ordinary history')
+  expect(await page.evaluate(() => JSON.stringify(sessionStorage))).not.toContain('one-off trial')
+})
+
+test('指定试用密钥：加载失败保持草稿和阻拦，重试后使用第二页的可用密钥', async ({ page }) => {
+  const bodies = await prepare(page)
+  let failing = true
+  await page.route('**/api/me/keys{,?*}', route => {
+    if (failing) return route.fulfill({ status: 503, json: { error: { code: 'internal_error' } } })
+    const offset = new URL(route.request().url()).searchParams.get('offset')
+    return route.fulfill({ json: { total: 2, data: [offset === '1' ? KEYS[1] : KEYS[0]] } })
+  })
+  await page.goto('/portal/playground?api_key_id=12')
+  const input = page.getByPlaceholder(/Enter to send/)
+  await input.fill('test after retry')
+  await input.press('Enter')
+  const retry = page.getByRole('button', { name: 'Retry', exact: true })
+  await expect(retry).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeDisabled()
+  expect(bodies).toHaveLength(0)
+  failing = false
+  await retry.click()
+  await expect(page.locator('[data-slot=playground-identity]')).toContainText('open-key')
+  await expect(input).toHaveValue('test after retry')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect.poll(() => bodies.length).toBe(1)
+  expect(bodies[0].keyHeader).toBe('12')
 })
 
 test('选用密钥：密钥列表还没回来时不能发送，避免把本该用选定密钥的请求悄悄走成登录会话', async ({ page }) => {

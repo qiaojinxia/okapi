@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { isAvailable } from '@/features/public-pricing/catalog-data'
 import type { PricingModel } from '@/features/public-pricing/types'
-import { fetchMyKeys } from '@/features/portal-keys/api'
+import { fetchAllMyKeys } from '@/features/portal-keys/api'
 import type { MyKey } from '@/features/portal-keys/api'
 import { qk } from '@/lib/query-keys'
 
@@ -42,11 +42,10 @@ export function toChoice(row: MyKey, now = Date.now()): KeyChoice {
   }
 }
 
-/// 本用户的全部密钥（上限 100 把，与指南页同口径取第一页）。失败时返回空：试用台退回"只用登录会话"。
 export function usePlaygroundKeys() {
   const query = useQuery({
     queryKey: qk.keysPlayground,
-    queryFn: () => fetchMyKeys({ offset: 0, limit: 100 }),
+    queryFn: fetchAllMyKeys,
     staleTime: 30_000,
   })
   return { ...query, choices: (query.data?.data ?? []).map((row) => toChoice(row)) }

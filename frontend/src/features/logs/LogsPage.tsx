@@ -1,7 +1,7 @@
-import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { InfiniteData } from '@tanstack/react-query'
 import { getRouteApi } from '@tanstack/react-router'
-import { CircleHelp, Download, FileText, MessageSquareText, RotateCw, Search } from 'lucide-react'
+import { CircleHelp, Download, Ellipsis, FileText, MessageSquareText, RotateCw, Search } from 'lucide-react'
 import { memo, useEffect, useId, useState } from 'react'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -10,6 +10,7 @@ import { Alert } from '@/components/ui/alert'
 import { DateRangePicker } from '@/components/ui/date-range'
 import type { DateRange } from '@/components/ui/date-range'
 import { Input } from '@/components/ui/input'
+import { Menu, MenuItem } from '@/components/ui/menu'
 import { PageHeader } from '@/components/ui/page'
 import { Pagination } from '@/components/ui/pagination'
 import { RowExpander } from '@/components/ui/row-expander'
@@ -83,6 +84,11 @@ export function LogsPage() {
   }
   const [draft, setDraft] = useState<Filter>(applied)
   const [limit, setLimit] = useState(PAGE_SIZES[0])
+  const narrow = useMediaQuery('(width < 40rem)')
+  const [moreOpen, setMoreOpen] = useState(false)
+  const lookupChanged = draft.keyId !== applied.keyId || draft.requestId !== applied.requestId
+  const lookupId = useId()
+  const lookupCount = Number(!!applied.keyId) + Number(!!applied.requestId)
   const appliedKey = JSON.stringify(applied)
   useEffect(() => { setDraft(JSON.parse(appliedKey) as Filter) }, [appliedKey])
   const valid = validKey(draft.keyId) && validRequest(draft.requestId)
@@ -103,15 +109,23 @@ export function LogsPage() {
   const hasFilters = Boolean(applied.model || applied.errorsOnly || applied.requestId || applied.keyId || applied.range)
   const resetFilters = () => commit({ ...applied, model: '', errorsOnly: false, requestId: '', keyId: '', range: null })
   return <LogList filter={applied} ready={usageScope.ready} limit={limit} onLimit={setLimit} view={view} onView={setView} onResetFilters={hasFilters ? resetFilters : undefined} filters={
-    <section aria-label={t('logs:filters')} data-slot="log-filters" className="flex min-w-0 shrink-0 flex-wrap items-center gap-x-3 gap-y-2">
+    <section aria-label={t('logs:filters')} data-slot="log-filters" className="flex min-w-0 shrink-0 flex-wrap items-center gap-2 sm:gap-x-3">
       <UsageScope {...usageScope} scope={applied.scope} onChange={(scope) => commit({ ...applied, scope, keyId: '' })} />
+      {narrow && <button type="button" aria-controls={lookupId} aria-expanded={moreOpen}
+        onClick={() => setMoreOpen(open => !open)} className="disclosure-trigger disclosure-inline ms-auto shrink-0 text-muted-foreground">
+        {t('logs:moreFilters')}
+        {lookupCount > 0 && <span className="text-primary-ink tabular-nums">{lookupCount}</span>}
+        {lookupChanged && !moreOpen && <span className="text-warning-ink">{t('logs:pendingLookup')}</span>}
+      </button>}
       <PublicModelSearchInput className="w-full sm:w-64" inputClassName="h-11 md:h-9" aria-label={t('pricing:model')}
         value={draft.model} placeholder={t('portal:logsModelHint')} onChange={(model) => setDraft({ ...draft, model })}
         onChoose={(model) => commit({ ...draft, model })} onSubmit={() => commit(draft)} />
-      {applied.scope === 'user' && <PortalKeyFilter className="w-full sm:w-56" value={draft.keyId} onChange={(keyId) => setDraft({ ...draft, keyId })} onChoose={(keyId) => commit({ ...draft, keyId })} onSubmit={() => commit(draft)} />}
-      <Input className="h-11 w-full min-w-0 font-mono sm:w-64 md:h-9 lg:w-80" aria-label={t('logs:requestId')} placeholder={t('logs:requestFilterHint')} value={draft.requestId}
-        maxLength={36} aria-invalid={!validRequest(draft.requestId)} aria-describedby={!valid ? 'log-lookup-error' : undefined} onChange={(e) => setDraft({ ...draft, requestId: e.target.value })}
-        onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) commit(draft) }} />
+      <div id={lookupId} className={cn('w-full flex-col gap-2 sm:contents', moreOpen ? 'flex' : 'max-sm:hidden')}>
+        {applied.scope === 'user' && <PortalKeyFilter className="w-full sm:w-56" value={draft.keyId} onChange={(keyId) => setDraft({ ...draft, keyId })} onChoose={(keyId) => commit({ ...draft, keyId })} onSubmit={() => commit(draft)} />}
+        <Input className="h-11 w-full min-w-0 font-mono sm:w-64 md:h-9 lg:w-80" aria-label={t('logs:requestId')} placeholder={t('logs:requestFilterHint')} value={draft.requestId}
+          maxLength={36} aria-invalid={!validRequest(draft.requestId)} aria-describedby={!valid ? 'log-lookup-error' : undefined} onChange={(e) => setDraft({ ...draft, requestId: e.target.value })}
+          onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) commit(draft) }} />
+      </div>
       <section aria-label={t('charts:period')} className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
         <DateRangePicker
           today={todayInTimezone(applied.timezone)}
@@ -121,11 +135,16 @@ export function LogsPage() {
         />
         {applied.range && <Button size="sm" variant="ghost" onClick={() => commit({ ...applied, range: null })}>{t('portal:logsClearDates')}</Button>}
       </section>
-      <Switch checked={draft.errorsOnly} onChange={(errorsOnly) => commit({ ...draft, errorsOnly })} label={t('logs:errorsOnly')} />
+      <Switch className="max-sm:min-h-11 max-sm:items-center max-sm:gap-2" checked={draft.errorsOnly} onChange={(errorsOnly) => commit({ ...draft, errorsOnly })} label={t('logs:errorsOnly')} />
       <div className="ml-auto flex max-w-full flex-wrap items-center gap-2">
-        {(applied.requestId || applied.keyId) && <Button size="sm" variant="ghost" onClick={() => commit({ ...applied, requestId: '', keyId: '' })}>{t('logs:clearLookup')}</Button>}
-        <Button className="h-11 px-3.5 md:h-9" disabled={!valid} onClick={() => commit(draft)}><Search className="size-4" />{t('common:search')}</Button>
+        {lookupCount > 0 && (!narrow || moreOpen) && <Button size="sm" variant="ghost" onClick={() => commit({ ...applied, requestId: '', keyId: '' })}>{t('logs:clearLookup')}</Button>}
+        <Button className="h-11 px-3.5 max-[360px]:size-11 max-[360px]:px-0 md:h-9" disabled={!valid} onClick={() => commit(draft)}><Search aria-hidden className="size-4" /><span className="max-[360px]:sr-only">{t('common:search')}</span></Button>
       </div>
+      {narrow && !moreOpen && lookupCount > 0 && <div className="flex w-full min-w-0 flex-wrap items-center gap-2 text-xs">
+        {applied.keyId && <span>{t('logs:keyFilter')} #{applied.keyId}</span>}
+        {applied.requestId && <span className="min-w-0 break-all">{t('logs:requestId')} {applied.requestId}</span>}
+        <Button size="sm" variant="ghost" className="ms-auto h-11" onClick={() => commit({ ...applied, requestId: '', keyId: '' })}>{t('logs:clearLookup')}</Button>
+      </div>}
       {!valid && <p id="log-lookup-error" role="alert" className="basis-full text-xs text-destructive-ink">{t('logs:invalidLookup')}</p>}
     </section>
   } />
@@ -161,14 +180,11 @@ function LogList({ filter, ready, limit, onLimit, view, onView, onResetFilters, 
     initialPageParam: null as number | null,
     getNextPageParam: (last) => last.data.length < limit ? undefined : last.next_before,
     enabled: ready, retry: false,
-    // 新筛选的第一页回来之前留着上一份，变淡表示在查
-    placeholderData: keepPreviousData,
   })
   const stats = useQuery({
     queryKey: qk.logsStat(filterKey),
     queryFn: () => apiFetch<LogStats>(`/api/me/logs/stat?${filterKey}`),
     enabled: ready, retry: false, staleTime: 30_000,
-    placeholderData: keepPreviousData,
   })
   const current = q.data?.pages[page]
   const rows = current?.data ?? []
@@ -197,7 +213,8 @@ function LogList({ filter, ready, limit, onLimit, view, onView, onResetFilters, 
   const narrow = useMediaQuery('(width < 40rem)')
   const showKey = filter.scope === 'user'
   return <div className="list-page [--page-gap:8px]">
-    <PageHeader title={t('logs:title')} description={view === 'logs' ? t('portal:logsDesc') : undefined} compact className="max-sm:[&_p]:hidden [&_p]:text-xs [&_p]:leading-5"
+    <PageHeader title={t('logs:title')} description={view === 'logs' ? t('portal:logsDesc') : undefined} compact className={cn('max-sm:[&_p]:hidden [&_p]:text-xs [&_p]:leading-5',
+      !allowUserConversations && 'max-sm:flex-nowrap max-sm:gap-x-1 max-sm:[&_[data-slot=page-header-actions]]:shrink-0')}
       meta={view === 'logs' && <span data-slot="log-window" className="text-xs">{!filter.range && <>{t(filter.requestId.trim() ? 'logs:allDatesShort' : 'logs:recentDaysShort')} · </>}{t('logs:displayTimezone', { timezone: filter.timezone })}</span>}
       action={<>
           {allowUserConversations && (
@@ -212,7 +229,14 @@ function LogList({ filter, ready, limit, onLimit, view, onView, onResetFilters, 
               ]}
             />
           )}
-          {view === 'logs' && (
+          {view === 'logs' && (narrow ? (
+            <Menu strategy="fixed" trigger={
+              <Button variant="ghost" size="icon" className="size-11" aria-label={t('common:moreActions')}><Ellipsis aria-hidden className="size-5" /></Button>
+            }>
+              <MenuItem icon={RotateCw} disabled={!ready || q.isFetching || stats.isFetching} onSelect={refresh}>{t('common:refresh')}</MenuItem>
+              <MenuItem icon={Download} disabled={!rows.length || q.isFetching} onSelect={() => exportCsv(rows, showKey)}>{t('logs:exportPage')}</MenuItem>
+            </Menu>
+          ) : (
             <>
               <Button variant="outline" className="px-3" disabled={!rows.length || q.isFetching} onClick={() => exportCsv(rows, showKey)} title={t('logs:exportPageHint', { n: rows.length })}>
                 <Download className="size-4" />{t('logs:exportPage')}
@@ -221,7 +245,7 @@ function LogList({ filter, ready, limit, onLimit, view, onView, onResetFilters, 
                 {!q.isRefetching && <RotateCw className="size-4" />}{t('common:refresh')}
               </Button>
             </>
-          )}
+          ))}
     </>} />
     {allowUserConversations && view === 'conversations' ? (
       <PortalConversationsTab scope={filter.scope} keyId={filter.keyId} />
@@ -234,8 +258,8 @@ function LogList({ filter, ready, limit, onLimit, view, onView, onResetFilters, 
         hint={onResetFilters ? t('logs:filteredEmptyHint') : t('portal:emptyUsageHint')}
         action={onResetFilters ? <Button size="sm" variant="outline" onClick={onResetFilters}>{t('common:clearFilters')}</Button> : undefined}
       /> :
-        <Table dense stickyHeader scrollResetKey={`${filterKey}:${page}:${limit}`} aria-label={t('logs:title')} aria-busy={q.isPlaceholderData || undefined}
-          wrapperClassName="max-sm:@container" className={cn('transition-opacity duration-150', q.isPlaceholderData && 'opacity-60')}>
+        <Table dense stickyHeader scrollResetKey={`${filterKey}:${page}:${limit}`} aria-label={t('logs:title')}
+          wrapperClassName="max-sm:@container">
           <THead><Tr>
             <Th className="w-6" />
             {narrow ? <>
@@ -257,7 +281,7 @@ function LogList({ filter, ready, limit, onLimit, view, onView, onResetFilters, 
       disabled={!ready || q.isFetching} onOffset={(offset) => void changePage(offset)}
       summary={<span className="inline-flex flex-wrap items-center gap-x-3 gap-y-1">
         <span>{t('common:pageN', { page: page + 1 })}</span>
-        <span>{t(stats.data?.records != null ? 'logs:pageRangeTotal' : 'logs:pageRange', { from: (rows.length ? page * limit + 1 : 0).toLocaleString(locale), to: (rows.length ? page * limit + rows.length : 0).toLocaleString(locale), total: stats.data?.records?.toLocaleString(locale) })}</span>
+        {q.isPending || stats.isPending ? <span role="status">{t('common:loading')}</span> : <span>{t(stats.data?.records != null ? 'logs:pageRangeTotal' : 'logs:pageRange', { from: (rows.length ? page * limit + 1 : 0).toLocaleString(locale), to: (rows.length ? page * limit + rows.length : 0).toLocaleString(locale), total: stats.data?.records?.toLocaleString(locale) })}</span>}
       </span>} />
     <LogDetail row={rows.find((row) => row.id === selected) ?? null} onClose={() => setSelected(null)} id={detailId} timezone={filter.timezone} />
       </>

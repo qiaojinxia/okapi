@@ -1,14 +1,17 @@
 import { useQuery } from '@tanstack/react-query'
+import { getRouteApi } from '@tanstack/react-router'
 import {
   ArrowDown,
   Bot,
   CheckCircle2,
   Download,
+  Ellipsis,
   Eraser,
   FileCode2,
   FileDown,
   History,
   Image as ImageIcon,
+  KeyRound,
   ListTodo,
   Loader2,
   MessageSquare,
@@ -97,8 +100,9 @@ import { useConfirm } from '@/components/ui/confirm'
 import { CopyButton } from '@/components/ui/copy-button'
 import { Drawer, FieldGroup } from '@/components/ui/drawer'
 import { Field } from '@/components/ui/field'
-import { IconButton } from '@/components/ui/icon-button'
+import { IconButton, ICON_BUTTON_CLASS } from '@/components/ui/icon-button'
 import { Input } from '@/components/ui/input'
+import { Menu, MenuItem } from '@/components/ui/menu'
 import { Select } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 import { toast } from '@/components/ui/toast'
@@ -113,6 +117,7 @@ import { qk } from '@/lib/query-keys'
 import { cn } from '@/lib/utils'
 
 const MAX_ATTACH_BYTES = 200_000
+const routeApi = getRouteApi('/portal/playground')
 
 /// 试用台（IMPLEMENTATION §11.39）：支持「极简对话（Chat）」与「轻量 Agent 工作台（Agent）」双模式。
 ///
@@ -120,8 +125,11 @@ const MAX_ATTACH_BYTES = 200_000
 /// 数学求值、JSON 查询、时钟与实时 Okapi 模型价目查询）、Artifacts 预览分栏、多会话线程与 `/` 斜杠命令。
 export function PlaygroundPage() {
   const me = useMe()
-  // 用户身份到达后整体重建：对话、会话与参数都按用户从存储里恢复，不在 effect 里补读
-  return <Workspace key={me.data?.user_id ?? 'pending'} userId={me.data?.user_id} group={me.data?.group ?? ''} />
+  const { api_key_id: requestedKey } = routeApi.useSearch()
+  const [continuedKey, setContinuedKey] = useState<number>()
+  // 手动改选只清除链接参数，保留当前输入；从侧栏返回则恢复原来的工作区。
+  return <Workspace key={`${me.data?.user_id}:${requestedKey ?? continuedKey}`} userId={me.data?.user_id}
+    group={me.data?.group ?? ''} requestedKey={requestedKey} onContinue={setContinuedKey} />
 }
 
 function formatDuration(ms: number): string {
@@ -141,7 +149,14 @@ function useIsDesktopSplit(): boolean {
   return wide
 }
 
-function Workspace({ userId, group }: { userId: number | undefined; group: string }) {
+interface WorkspaceProps {
+  userId: number | undefined
+  group: string
+  requestedKey?: number
+  onContinue: (keyId: number) => void
+}
+
+function Workspace({ userId, group, requestedKey, onContinue }: WorkspaceProps) {
   const { t, i18n } = useTranslation()
   const locale = i18n.language
   const isDesktop = useIsDesktopSplit()
@@ -161,7 +176,7 @@ function Workspace({ userId, group }: { userId: number | undefined; group: strin
   }
   const { confirm, dialog } = useConfirm()
 
-  const [saved] = useState(() => readSettings(userId))
+  const [saved] = useState(() => requestedKey === undefined ? readSettings(userId) : null)
   const [mode, setMode] = useState<PlaygroundMode>(saved?.mode ?? 'chat')
   const [agentPolicy, setAgentPolicy] = useState<AgentExecutionPolicy>(saved?.agentPolicy ?? 'auto')
   const [agentMaxSteps, setAgentMaxSteps] = useState<number>(saved?.agentMaxSteps ?? 8)
@@ -173,12 +188,12 @@ function Workspace({ userId, group }: { userId: number | undefined; group: strin
   const [confirmImageCalls, setConfirmImageCalls] = useState<boolean>(saved?.confirmImageCalls ?? true)
 
   const [initialStore] = useState(() => readSessions(userId, readTurns(userId), saved?.mode ?? 'chat'))
+  const [initialActive] = useState(() => requestedKey !== undefined ? createSession('chat')
+    : initialStore.sessions.find(s => s.id === initialStore.activeId) ?? initialStore.sessions[0])
   const [sessions, setSessions] = useState<PlaygroundSession[]>(initialStore.sessions)
-  const [activeSessionId, setActiveSessionId] = useState<string>(initialStore.activeId)
-  const initialActive =
-    initialStore.sessions.find((s) => s.id === initialStore.activeId) ?? initialStore.sessions[0]
+  const [activeSessionId, setActiveSessionId] = useState(initialActive.id)
 
-  const chat = useChatStream(userId, initialActive?.turns ?? [])
+  const chat = useChatStream(requestedKey === undefined ? userId : undefined, initialActive?.turns ?? [])
   const [files, setFilesState] = useState<Record<string, WorkspaceFile>>(initialActive?.files ?? {})
   const filesRef = useRef(files)
   const [plan, setPlanState] = useState<AgentPlanStep[]>(initialActive?.plan ?? [])
@@ -219,7 +234,9 @@ function Workspace({ userId, group }: { userId: number | undefined; group: strin
   const [tools, setTools] = useState(saved?.tools ?? '')
   const [toolsOpen, setToolsOpen] = useState((saved?.tools ?? '').trim() !== '')
   const toolsParsed = useMemo(() => parseTools(tools), [tools])
-  const [keyId, setKeyId] = useState(saved?.keyId ?? '')
+  const navigate = routeApi.useNavigate()
+  const [savedKeyId, setSavedKeyId] = useState(saved?.keyId ?? '')
+  const keyId = requestedKey === undefined ? savedKeyId : String(requestedKey)
   const [presetName, setPresetName] = useState('')
   const [draft, setDraft] = useState('')
   const [slashIndex, setSlashIndex] = useState(0)
@@ -235,8 +252,10 @@ function Workspace({ userId, group }: { userId: number | undefined; group: strin
   const catalog = pricing.data?.models ?? []
   const keys = usePlaygroundKeys()
   const selectedKey = keys.choices.find((k) => String(k.id) === keyId && k.blocked === null) ?? null
-  const keyPending = keyId !== '' && keys.isPending
-  const keyGone = keyId !== '' && keys.isFetched && selectedKey === null
+  const keyPending = keyId !== '' && (keys.isPending || (requestedKey !== undefined && keys.isFetching))
+  const keyGone = keyId !== '' && !keyPending && selectedKey === null
+  const keyBlocked = requestedKey !== undefined && (keyGone || keys.isError)
+  const keyReady = !keyPending && !keyBlocked
   const effectiveGroup = selectedKey?.group ?? group
   const available = modelsForKey(catalog, effectiveGroup, selectedKey?.allowlist ?? null)
     .map((m) => m.model)
@@ -254,7 +273,7 @@ function Workspace({ userId, group }: { userId: number | undefined; group: strin
   const parameters = useQuery({
     queryKey: qk.playgroundParameters(userId, selectedKey?.id ?? null, modelValue.trim()),
     queryFn: ({ signal }) => loadParameters(modelValue.trim(), selectedKey?.id ?? null, signal),
-    enabled: userId !== undefined && !keyPending && modelValue.trim() !== '',
+    enabled: userId !== undefined && keyReady && modelValue.trim() !== '',
     staleTime: 30_000,
     retry: false,
   })
@@ -306,14 +325,13 @@ function Workspace({ userId, group }: { userId: number | undefined; group: strin
     budgetOk &&
     toolsParsed.error === null &&
     modelValue.trim() !== '' &&
-    !keyPending &&
+    keyReady &&
     !parameters.isFetching
-  const noModel = modelValue.trim() === '' && !keyPending
+  const noModel = modelValue.trim() === '' && keyReady
   const paramsInvalid = !(tempOk && topPOk && maxOk && budgetOk)
 
   const hasCustomSettings = Boolean(
-    selectedKey ||
-      system.trim() !== '' ||
+    system.trim() !== '' ||
       tools.trim() !== '' ||
       tempNum !== null ||
       topPNum !== null ||
@@ -324,14 +342,14 @@ function Workspace({ userId, group }: { userId: number | undefined; group: strin
 
   // 持久化配置（含 Agent 模式、策略、步数与启用的内置工具组）
   useEffect(() => {
-    if (userId !== undefined) {
+    if (userId !== undefined && requestedKey === undefined) {
       writeSettings(userId, {
         model,
         system,
         temperature,
         topP,
         maxTokens,
-        keyId,
+        keyId: savedKeyId,
         reasoningEffort,
         thinkingBudget,
         tools,
@@ -346,12 +364,13 @@ function Workspace({ userId, group }: { userId: number | undefined; group: strin
     }
   }, [
     userId,
+    requestedKey,
     model,
     system,
     temperature,
     topP,
     maxTokens,
-    keyId,
+    savedKeyId,
     reasoningEffort,
     thinkingBudget,
     tools,
@@ -370,12 +389,13 @@ function Workspace({ userId, group }: { userId: number | undefined; group: strin
     setSessions((prev) => {
       const nextTitle = deriveSessionTitle(chat.turns)
       const exists = prev.some((s) => s.id === activeSessionId)
+      if (requestedKey !== undefined && !exists && !chat.turns.length && !plan.length && !Object.keys(files).length) return prev
       const updated: PlaygroundSession[] = exists
         ? prev.map((s) =>
             s.id === activeSessionId
               ? {
                   ...s,
-                  title: nextTitle || s.title,
+                  title: chat.turns.length ? nextTitle || s.title : '',
                   mode,
                   turns: chat.turns,
                   files,
@@ -396,10 +416,10 @@ function Workspace({ userId, group }: { userId: number | undefined; group: strin
             },
             ...prev,
           ]
-      if (userId !== undefined) writeSessions(userId, updated, activeSessionId)
+      if (userId !== undefined) writeSessions(userId, updated, requestedKey === undefined ? activeSessionId : initialStore.activeId)
       return updated
     })
-  }, [chat.busy, chat.turns, files, plan, mode, activeSessionId, userId])
+  }, [chat.busy, chat.turns, files, plan, mode, activeSessionId, userId, requestedKey, initialStore.activeId])
 
   useEffect(() => {
     if (!parameters.data) return
@@ -604,7 +624,11 @@ function Workspace({ userId, group }: { userId: number | undefined; group: strin
     const next = keys.choices.find((k) => String(k.id) === value && k.blocked === null) ?? null
     const nextAvailable = modelsForKey(catalog, next?.group ?? group, next?.allowlist ?? null).map((m) => m.model)
     if (model !== '' && catalog.some((m) => m.model === model) && !nextAvailable.includes(model)) setModel('')
-    setKeyId(value)
+    setSavedKeyId(value)
+    if (requestedKey !== undefined) {
+      onContinue(requestedKey)
+      void navigate({ search: {}, replace: true, resetScroll: false })
+    }
   }
 
   const logRef = useRef<HTMLDivElement>(null)
@@ -753,17 +777,17 @@ function Workspace({ userId, group }: { userId: number | undefined; group: strin
         if (chat.turns.length > 0) exportChat()
         break
       case 'clear':
-        if (chat.turns.length > 0) {
-          confirm({
-            title: t('portal:playgroundClearTitle'),
-            description: t('portal:playgroundClearDesc'),
-            confirmLabel: t('portal:playgroundClear'),
-            onConfirm: clearCurrent,
-          })
-        }
+        if (chat.turns.length > 0) confirmClear()
         break
     }
   }
+
+  const confirmClear = () => confirm({
+    title: t('portal:playgroundClearTitle'),
+    description: t('portal:playgroundClearDesc'),
+    confirmLabel: t('portal:playgroundClear'),
+    onConfirm: clearCurrent,
+  })
 
   const submit = () => {
     if (slashMatches.length > 0 && draft.trim() === slashMatches[safeSlashIndex].command) {
@@ -879,7 +903,12 @@ function Workspace({ userId, group }: { userId: number | undefined; group: strin
     not_saved: t('portal:playgroundKeyNotSaved'),
     unavailable: t('portal:playgroundKeyUnavailable'),
   }
+  const keyIssue = keyBlocked
+    ? keys.isError ? t('portal:playgroundKeysFailed') : t('portal:playgroundKeyRequired', { id: keyId })
+    : keyGone ? t('portal:playgroundKeyGone') : null
+  const keyName = selectedKey ? keyLabel(selectedKey) : t('portal:playgroundSessionShort')
   const keyOptions = [
+    ...(keyBlocked || keyPending ? [{ value: 'pending', label: t(keyPending ? 'common:loading' : 'portal:playgroundChooseKey'), disabled: true }] : []),
     { value: '', label: t('portal:playgroundKeyLogin') },
     ...keys.choices.map((k) => ({
       value: String(k.id),
@@ -892,6 +921,7 @@ function Workspace({ userId, group }: { userId: number | undefined; group: strin
   const fileCount = Object.keys(files).length
   const planDone = plan.filter((s) => s.status === 'done').length
   const activeStep = plan.find((s) => s.status === 'in_progress')
+  const nothingToClear = chat.turns.length === 0 && fileCount === 0 && plan.length === 0
   const workspaceBadgeCount = fileCount + plan.length
 
   const workspaceElement = (
@@ -942,10 +972,9 @@ function Workspace({ userId, group }: { userId: number | undefined; group: strin
       {dialog}
       <h1 className="sr-only">{t('portal:playgroundTitle')}</h1>
 
-      <section className="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card shadow-card">
-        {/* 顶栏：模型选择 + Chat/Agent 模式切换 + 工作区 / 会话 / 动作图标 */}
-        <header className="flex shrink-0 items-center justify-between gap-2 border-b border-border/70 px-3 py-2 sm:px-4">
-          <div className="flex min-w-0 items-center gap-2">
+      <section className="@container/playground relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card shadow-card">
+        <header className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 border-b border-border/70 px-2 py-1.5 sm:px-4 @min-[50rem]/playground:grid-cols-[minmax(0,auto)_minmax(16rem,1fr)_auto] @min-[50rem]/playground:py-2">
+          <div className="flex min-w-0 max-w-80 items-center">
             <ModelPicker
               value={modelValue}
               available={available}
@@ -955,55 +984,31 @@ function Workspace({ userId, group }: { userId: number | undefined; group: strin
               emptyHint={t('portal:playgroundNoModels')}
               onSelect={changeModel}
             />
-
-            <div
-              role="group"
-              data-slot="playground-mode-switch"
-              aria-label={t('portal:agentModeSwitch')}
-              className="inline-flex shrink-0 items-center rounded-lg border border-border/80 bg-muted/45 p-0.5"
-            >
-              <button
-                type="button"
-                aria-pressed={mode === 'chat'}
-                onClick={() => setMode('chat')}
-                className={cn(
-                  'inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors outline-none focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary/70',
-                  mode === 'chat'
-                    ? 'bg-card text-foreground shadow-xs'
-                    : 'text-muted-foreground hover:text-foreground',
-                )}
-              >
-                <MessageSquare aria-hidden className="h-3 w-3" />
-                <span className="hidden sm:inline">{t('portal:agentModeChat')}</span>
-              </button>
-              <button
-                type="button"
-                aria-pressed={mode === 'agent'}
-                onClick={() => setMode('agent')}
-                className={cn(
-                  'inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors outline-none focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary/70',
-                  mode === 'agent'
-                    ? 'bg-primary-soft text-primary-ink shadow-xs ring-1 ring-inset ring-primary-soft-border'
-                    : 'text-muted-foreground hover:text-foreground',
-                )}
-              >
-                <Sparkles aria-hidden className="h-3 w-3" />
-                <span>{t('portal:agentModeAgent')}</span>
-              </button>
+          </div>
+          <div className="col-span-full row-start-2 flex min-w-0 items-center justify-between gap-2 @min-[50rem]/playground:col-span-1 @min-[50rem]/playground:row-start-1 @min-[50rem]/playground:col-start-2 @min-[50rem]/playground:justify-start">
+            <div role="group" data-slot="playground-mode-switch" aria-label={t('portal:agentModeSwitch')}
+              className="inline-flex shrink-0 items-center rounded-lg border border-border/80 bg-muted/45 p-0.5">
+              {(['chat', 'agent'] as const).map(kind => {
+                const Icon = kind === 'chat' ? MessageSquare : Sparkles
+                return <button key={kind} type="button" aria-pressed={mode === kind} onClick={() => setMode(kind)}
+                  className={cn('inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-md px-2 text-[13px] font-medium transition-colors outline-none focus-visible:outline-2 focus-visible:outline-ring md:min-h-7',
+                    mode === kind ? 'bg-card text-primary-ink shadow-xs' : 'text-muted-foreground hover:text-foreground')}>
+                  <Icon aria-hidden className="size-3.5 max-[360px]:hidden" />
+                  {t(kind === 'chat' ? 'portal:agentModeChat' : 'portal:agentModeAgent')}
+                </button>
+              })}
             </div>
-
-            {selectedKey && (
-              <button
-                type="button"
-                onClick={() => setConfigOpen(true)}
-                className="hidden items-center rounded-md border border-border/80 bg-muted/40 px-2 py-0.5 text-xs text-muted-foreground outline-none transition-[color,background-color,border-color] hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 md:inline-flex"
-              >
-                {t('portal:playgroundVia', { name: keyLabel(selectedKey) })}
-              </button>
-            )}
+            <button type="button" data-slot="playground-identity" aria-haspopup="dialog" onClick={() => setConfigOpen(true)}
+              className="flex min-h-11 min-w-0 items-center gap-1.5 rounded-md px-1.5 text-xs text-muted-foreground outline-none hover:bg-muted/70 focus-visible:outline-2 focus-visible:outline-ring md:min-h-8">
+              {keyReady ? <>
+                {selectedKey && <KeyRound aria-hidden className="size-3.5 shrink-0" />}
+                <span className="truncate font-medium text-foreground" title={keyName}>{keyName}</span>
+                {effectiveGroup && <span className="max-w-24 shrink-0 truncate tabular-nums max-sm:max-w-[4.5rem]" title={t('portal:playgroundKeyGroup', { group: effectiveGroup })}>· {effectiveGroup}</span>}
+              </> : <span>{t(keyPending ? 'common:loading' : 'portal:playgroundChooseKey')}</span>}
+            </button>
           </div>
 
-          <div className="flex shrink-0 items-center gap-1">
+          <div className="col-start-2 row-start-1 flex shrink-0 items-center justify-self-end gap-0.5 @min-[50rem]/playground:col-start-3">
             {(mode === 'agent' || workspaceBadgeCount > 0) && (
               <Tooltip content={t('portal:agentWorkspaceToggle')}>
                 <Button
@@ -1013,7 +1018,7 @@ function Workspace({ userId, group }: { userId: number | undefined; group: strin
                   aria-label={t('portal:agentWorkspaceToggle')}
                   aria-pressed={workspaceOpen}
                   onClick={() => setWorkspaceOpen((v) => !v)}
-                  className="h-8 gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:text-foreground"
+                  className="h-11 min-w-11 gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:text-foreground md:h-8"
                 >
                   <PanelRight aria-hidden className="h-4 w-4" />
                   <span className="hidden md:inline">{t('portal:agentWorkspaceShort')}</span>
@@ -1025,30 +1030,18 @@ function Workspace({ userId, group }: { userId: number | undefined; group: strin
                 </Button>
               </Tooltip>
             )}
-            <IconButton
-              icon={History}
-              label={t('portal:agentSessionsTitle')}
-              onClick={() => setSessionsOpen(true)}
-            />
-            <IconButton
-              icon={FileDown}
-              label={t('portal:playgroundExport')}
-              disabled={chat.turns.length === 0}
-              onClick={exportChat}
-            />
-            <IconButton
-              icon={Eraser}
-              label={t('portal:playgroundClear')}
-              disabled={chat.turns.length === 0 && fileCount === 0 && plan.length === 0}
-              onClick={() =>
-                confirm({
-                  title: t('portal:playgroundClearTitle'),
-                  description: t('portal:playgroundClearDesc'),
-                  confirmLabel: t('portal:playgroundClear'),
-                  onConfirm: clearCurrent,
-                })
-              }
-            />
+            <div className="hidden items-center gap-0.5 @min-[50rem]/playground:flex">
+              <IconButton icon={History} label={t('portal:agentSessionsTitle')} onClick={() => setSessionsOpen(true)} />
+              <IconButton icon={FileDown} label={t('portal:playgroundExport')} disabled={!chat.turns.length} onClick={exportChat} />
+              <IconButton icon={Eraser} label={t('portal:playgroundClear')} disabled={nothingToClear} onClick={confirmClear} />
+            </div>
+            <div className="flex @min-[50rem]/playground:hidden">
+              <Menu strategy="fixed" trigger={<Button type="button" variant="ghost" size="icon" className={ICON_BUTTON_CLASS} aria-label={t('common:moreActions')}><Ellipsis aria-hidden /></Button>}>
+                <MenuItem icon={History} onSelect={() => setSessionsOpen(true)}>{t('portal:agentSessionsTitle')}</MenuItem>
+                <MenuItem icon={FileDown} disabled={!chat.turns.length} onSelect={exportChat}>{t('portal:playgroundExport')}</MenuItem>
+                <MenuItem icon={Eraser} destructive disabled={nothingToClear} onSelect={confirmClear}>{t('portal:playgroundClear')}</MenuItem>
+              </Menu>
+            </div>
             <Tooltip content={t('portal:playgroundSettings')}>
               <Button
                 type="button"
@@ -1316,6 +1309,7 @@ function Workspace({ userId, group }: { userId: number | undefined; group: strin
                       size="xs"
                       variant="outline"
                       className="bg-card text-foreground"
+                      disabled={!paramsOk}
                       onClick={() => {
                         chat.continueAgent(options())
                         toBottom()
@@ -1327,9 +1321,11 @@ function Workspace({ userId, group }: { userId: number | undefined; group: strin
                   </div>
                 )}
 
-                {(keyGone || modelDenied || toolsParsed.error !== null || noModel || paramsInvalid) && (
+                {(keyIssue || modelDenied || toolsParsed.error !== null || noModel || paramsInvalid) && (
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-xs text-warning-ink" role="status">
-                    {keyGone && <span>{t('portal:playgroundKeyGone')}</span>}
+                    {keyIssue && <span>{keyIssue}</span>}
+                    {keyBlocked && <button type="button" onClick={() => setConfigOpen(true)} className="font-medium underline underline-offset-2 max-md:min-h-11">{t('portal:playgroundChooseKey')}</button>}
+                    {keyBlocked && keys.isError && <Button type="button" size="sm" variant="outline" onClick={() => void keys.refetch()}>{t('common:retry')}</Button>}
                     {modelDenied && <span>{t('portal:playgroundModelDenied')}</span>}
                     {noModel && <span>{t('portal:playgroundNeedModel')}</span>}
                     {paramsInvalid && (
@@ -1618,7 +1614,7 @@ function Workspace({ userId, group }: { userId: number | undefined; group: strin
         <div className="form-sections">
           <FieldGroup title={t('portal:playgroundSectionModel')}>
             <Field label={t('portal:playgroundKey')} htmlFor={ids.key} hint={t('portal:playgroundKeyHint')}>
-              <Select id={ids.key} className="w-full" value={selectedKey ? String(selectedKey.id) : ''} options={keyOptions} onChange={changeKey} />
+              <Select id={ids.key} className="w-full" value={keyReady ? String(selectedKey?.id ?? '') : 'pending'} options={keyOptions} onChange={changeKey} />
             </Field>
             {selectedKey && (
               <div className="-mt-1 flex flex-wrap gap-1" data-slot="playground-key-info">
@@ -1635,7 +1631,7 @@ function Workspace({ userId, group }: { userId: number | undefined; group: strin
                 )}
               </div>
             )}
-            {keyGone && <p className="-mt-1 text-xs text-warning-ink">{t('portal:playgroundKeyGone')}</p>}
+            {keyIssue && <p className="-mt-1 text-xs text-warning-ink">{keyIssue}</p>}
             {keys.choices.some((k) => k.blocked === 'not_saved') && (
               <p className="-mt-1 text-xs text-muted-foreground">{t('portal:playgroundKeyNotSavedHint')}</p>
             )}

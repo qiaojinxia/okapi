@@ -1061,6 +1061,41 @@ test('the scheduling switch toggles a channel and the account test streams pinne
   expect(tried).toEqual({ model: 'model-b', prompt: 'ping', key_id: 7 })
 })
 
+test('测试输出：收到部分内容再停止，不把中断标为完成，能重新测试', async ({ page }) => {
+  await prepare(page, [{ ...channel, keys: [keyRow(7)] }])
+  await page.evaluate(() => {
+    const original = window.fetch
+    let attempt = 0
+    window.fetch = async (input, init) => {
+      if (input !== '/admin/channels/42/try') return original(input, init)
+      const first = ++attempt === 1
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          const content = first ? 'partial' : 'second'
+          const delta = JSON.stringify({ choices: [{ delta: { content } }] })
+          controller.enqueue(new TextEncoder().encode(`data: ${delta}\n\n`))
+          if (first) init?.signal?.addEventListener('abort', () => controller.close(), { once: true })
+          else controller.close()
+        },
+      })
+      return new Response(body, { headers: { 'Content-Type': 'text/event-stream' } })
+    }
+  })
+  await page.getByRole('row').filter({ hasText: channel.name }).getByRole('button', { name: '更多操作', exact: true }).click()
+  await page.getByRole('menuitem', { name: '测试输出', exact: true }).click()
+  const drawer = page.getByRole('dialog')
+  const start = drawer.getByRole('button', { name: '开始测试', exact: true })
+  await start.click()
+  await expect(drawer.getByRole('log')).toHaveText('partial')
+  await drawer.getByRole('button', { name: '停止', exact: true }).click()
+  await expect(drawer.getByText('已停止', { exact: true })).toBeVisible()
+  await expect(drawer.getByRole('log')).toHaveText('partial')
+  await expect(drawer.getByText('完成', { exact: true })).toHaveCount(0)
+  await start.click()
+  await expect(drawer.getByRole('log')).toHaveText('second')
+  await expect(drawer.getByText('完成', { exact: true })).toBeVisible()
+})
+
 test('an account test failure shows the gateway error', async ({ page }) => {
   await prepare(page, [{ ...channel, keys: [keyRow(7)] }])
   await page.route('**/admin/channels/42/try', (route) => route.fulfill({ status: 503,

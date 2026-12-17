@@ -100,10 +100,13 @@ export function ModelPricingPage() {
   const invalidate = () => void queryClient.invalidateQueries({ queryKey: qk.adminModels })
   // 每个模型有几条启用渠道在服务：定了价却没渠道，请求同样会被拒——
   // 与"未定价"是同一类"配了一半"的漏项，此前只有路由诊断器能查出来
+  const canReadChannels = can('channel.read')
   const channels = useQuery({
     queryKey: qk.adminChannels,
-    // 逐页拿整表：只拿第一页时，第 21 个以后的渠道服务的模型会被数成「0 个渠道」
+    enabled: canReadChannels,
+    // 逐页拿整表：只拿第一页会漏掉后续渠道。
     queryFn: async () => ({ data: await loadAll<ChannelRow>('/admin/channels', (c) => c.id) }),
+    retry: (failures, error) => failures < 1 && !(error instanceof ApiError && error.status === 403),
   })
   const channelCount = new Map<string, number>()
   for (const c of channels.data?.data ?? []) {
@@ -241,9 +244,16 @@ export function ModelPricingPage() {
         }
       />
 
+      {canReadChannels && channels.isError && rows.length > 0 && (
+        <div role="status" className="flex flex-wrap items-center gap-2 text-sm text-warning-ink">
+          <AlertTriangle aria-hidden className="size-4" />
+          {t('admin:modelChannelLoadFailed')} {describeError(channels.error)}
+          <Button size="sm" variant="outline" loading={channels.isFetching} onClick={() => void channels.refetch()}>{t('common:retry')}</Button>
+        </div>
+      )}
       <ListState
         query={models}
-        skeleton={{ rows: 6, cols: 12 }}
+        skeleton={{ rows: 6, cols: canReadChannels ? 12 : 11 }}
         empty={
           filtered ? (
             <EmptyState
@@ -278,7 +288,7 @@ export function ModelPricingPage() {
               <Th numeric>{t('admin:cacheWriteRatioShort')}</Th>
               <Th numeric>{t('admin:audioRatioShort')}</Th>
               <Th numeric>{t('catalog:imageRatio')}</Th>
-              <Th>{t('admin:modelChannelsCol')}</Th>
+              {canReadChannels && <Th>{t('admin:modelChannelsCol')}</Th>}
               <Th className="text-right">{t('common:actions')}</Th>
             </Tr>
           </THead>
@@ -334,8 +344,10 @@ export function ModelPricingPage() {
                     : `${formatRatio(m.audio_ratio)} ×${formatRatio(m.audio_completion_ratio ?? '1')}`}
                 </Td>
                 <Td numeric>{formatRatio(m.image_ratio)}</Td>
-                <Td>
-                  {(channelCount.get(m.model_name) ?? 0) === 0 ? (
+                {canReadChannels && <Td>
+                  {channels.isPending ? (
+                    <span className="text-xs text-muted-foreground">{t('common:loading')}</span>
+                  ) : channels.isError ? '—' : !channelCount.has(m.model_name) ? (
                     <Badge variant={m.pricing_mode === null ? 'muted' : 'destructive'}>
                       {t('admin:modelNoChannel')}
                     </Badge>
@@ -347,7 +359,7 @@ export function ModelPricingPage() {
                       {t('admin:modelChannelCount', { n: channelCount.get(m.model_name) })}
                     </Link>
                   )}
-                </Td>
+                </Td>}
                 <Td>
                   <div className="flex items-center justify-end gap-0.5">
                     <ActionGroup label={t('common:actions')}>

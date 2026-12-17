@@ -82,7 +82,7 @@ function PortalLayout() {
       >
         <Outlet />
       </Shell>
-      <GuideDrawer open={guide !== null} apiKey={guide?.apiKey} step={guide?.step} onClose={() => setGuide(null)} />
+      <GuideDrawer open={guide !== null} {...guide} onClose={() => setGuide(null)} />
     </GuideContext.Provider>
   )
 }

@@ -460,6 +460,32 @@ test('密钥用量折线：打开即按需请求近 7 天序列，三个指标�
   expect(queries.filter((url) => url.pathname === '/api/me/logs/stat')).toHaveLength(1)
 })
 
+test('密钥用量折线：切换周期拿到新数据前不显示上一周期的零值和空态', async ({ page }) => {
+  await prepare(page)
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  await page.route('**/api/me/logs/series?*', async route => {
+    if (new URL(route.request().url()).searchParams.get('days') !== '30') return route.fallback()
+    await gate
+    return route.fulfill({ json: { window: { timezone: 'UTC' }, data: [
+      { day: '2026-09-09', requests: 8, tokens: 16000, amount_micro: 3200000, errors: 0 },
+    ] } })
+  })
+  await page.goto('/portal/keys')
+  await page.getByRole('button', { name: '查看 production（#43）用量统计' }).click()
+  const panel = page.getByRole('region', { name: '用量趋势' })
+  const range = panel.getByRole('button', { name: '近 30 天' })
+  await expect(panel.getByRole('status')).toHaveText('近 7 天没有调用记录。')
+  await range.press('Enter')
+  await expect(range).toHaveAttribute('aria-pressed', 'true')
+  await expect(panel.locator('[aria-busy=true]')).toBeVisible()
+  await expect(panel).not.toContainText('没有调用记录')
+  await expect(panel).not.toContainText('US$0.00')
+  release()
+  await expect(panel.locator('[data-slot=key-series-total]')).toHaveText(['16,000', '8', 'US$3.20'])
+  await expect(range).toBeFocused()
+})
+
 test('密钥用量折线：没有调用时明说，不把"零"画成有数据；折线失败可重试且不影响汇总', async ({ page }) => {
   await prepare(page)
   let fail = true

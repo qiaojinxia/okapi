@@ -787,7 +787,7 @@ export function ChannelUsage({
       <Tooltip content={detailCard} className="block w-full">
         <Link
           to="/admin/logs"
-          search={{ channel_id: channelId }}
+          search={{ channel_id: channelId, hours: USAGE_DAYS * 24 }}
           data-slot="channel-usage"
           className="group/usage -mx-2 -my-1 flex w-[calc(100%+1rem)] min-w-0 flex-col items-end gap-0.5 rounded-lg px-2 py-1 outline-none transition-colors hover:bg-accent/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-md:min-h-11 max-md:flex-row max-md:flex-wrap max-md:items-center max-md:gap-x-2"
         >

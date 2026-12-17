@@ -5,7 +5,7 @@ import { useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ConnectPanel } from './ConnectPanel'
 import { GUIDE_STEPS, dismissGuide, useGuideProgress } from './guide-state'
-import type { GuideStep } from './guide-state'
+import type { GuideRequest, GuideStep } from './guide-state'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Drawer } from '@/components/ui/drawer'
 import { useMe } from '@/hooks/use-auth'
@@ -16,7 +16,7 @@ import { cn } from '@/lib/utils'
 /// 不做遮罩式导览（Sub2API 的 driver.js 方案）：那种导览靠页面元素锚点，页面一改就断，
 /// 且只能"看一遍"。这里每一步说清"为什么 + 去哪"，第 3 步直接就是可复制的配置——
 /// 用户来这里的目的是把工具接上，不是看一遍界面。
-export function GuideDrawer({ open, apiKey, step, onClose }: { open: boolean; apiKey?: string; step?: GuideStep; onClose: () => void }) {
+export function GuideDrawer({ open, onClose, ...request }: GuideRequest & { open: boolean; onClose: () => void }) {
   const { t } = useTranslation()
   return (
     <Drawer
@@ -27,7 +27,7 @@ export function GuideDrawer({ open, apiKey, step, onClose }: { open: boolean; ap
       size="lg"
       footer={<GuideFooter onClose={onClose} />}
     >
-      <GuideSteps apiKey={apiKey} step={step} />
+      <GuideSteps {...request} />
     </Drawer>
   )
 }
@@ -61,7 +61,7 @@ interface StepSpec {
   body?: React.ReactNode
 }
 
-function GuideSteps({ apiKey, step }: { apiKey?: string; step?: GuideStep }) {
+function GuideSteps({ apiKey, keyId, step }: GuideRequest) {
   const { t } = useTranslation()
   const me = useMe()
   const progress = useGuideProgress()
@@ -113,9 +113,9 @@ function GuideSteps({ apiKey, step }: { apiKey?: string; step?: GuideStep }) {
       status: progress.done.call ? t('portal:guideStepCallDone') : undefined,
       actions: (
         <>
-          <Link to="/portal/playground" className={link()}>
+          {(!apiKey || keyId !== undefined) && <Link to="/portal/playground" search={{ api_key_id: keyId }} className={link()}>
             <FlaskConical className="h-3.5 w-3.5" />{t('portal:guideTryPlayground')}
-          </Link>
+          </Link>}
           <Link to="/portal/logs" className={link()}>
             {t('portal:guideStepCallAction')}<ArrowRight className="h-3.5 w-3.5" />
           </Link>

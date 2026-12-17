@@ -1115,6 +1115,13 @@ for (const width of [390, 1024, 1440, 1920]) {
     const model = page.getByRole('combobox', { name: '模型', exact: true })
     const request = page.getByRole('textbox', { name: '请求 ID', exact: true })
     await expect(model).toBeVisible()
+    if (width < 640) {
+      const more = page.getByRole('button', { name: '更多筛选' })
+      await expect(request).toBeHidden()
+      await expect(more).toHaveAttribute('aria-expanded', 'false')
+      await more.press('Enter')
+      await expect(more).toHaveAttribute('aria-expanded', 'true')
+    }
     await expect(request).toBeVisible()
     if (width >= 1024) {
       expect((await model.boundingBox())!.width).toBe(256)
@@ -1124,6 +1131,68 @@ for (const width of [390, 1024, 1440, 1920]) {
     await page.screenshot({ path: `test-results/portal-log-filters-${width}.png`, fullPage: true, animations: 'disabled' })
   })
 }
+
+test('用量日志：只看失败时先返回空列表，不能继续显示旧汇总与总数', async ({ page }) => {
+  await prepare(page)
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  await page.route('**/api/me/logs?*', route => {
+    if (!new URL(route.request().url()).searchParams.has('errors_only')) return route.fallback()
+    return route.fulfill({ json: { data: [], next_before: null } })
+  })
+  await page.route('**/api/me/logs/stat?*', async route => {
+    const failed = new URL(route.request().url()).searchParams.has('errors_only')
+    if (failed) await gate
+    const count = failed ? 0 : 3
+    return route.fulfill({ json: { records: count, settled: count, failed: 0, refunded: 0, pending: 0, amount_micro: failed ? 0 : 3200000,
+      prompt_tokens: 0, completion_tokens: 0, cache_read_samples: 0, ttft_samples: 0 } })
+  })
+  await page.goto('/portal/logs?scope=user')
+  const summary = page.getByRole('region', { name: '筛选范围汇总' })
+  const pager = page.getByRole('navigation', { name: '分页' })
+  await expect(summary).toContainText('US$3.20')
+  await expect(pager).toContainText('共 3 条')
+  await page.getByRole('switch', { name: '只看失败' }).click()
+  await expect(page.getByText(/当前筛选条件下没有日志/)).toBeVisible()
+  await expect(summary).toHaveAttribute('aria-busy', 'true')
+  await expect(summary).not.toContainText('US$3.20')
+  await expect(pager).not.toContainText('共 3 条')
+  release()
+  await expect(summary).toContainText('US$0.00')
+  await expect(pager).toContainText('共 0 条')
+})
+
+test('手机日志：定位条件常显可清，保留未提交输入，更多菜单导出当前页', async ({ page }) => {
+  await prepare(page)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/portal/logs?scope=user&api_key_id=42')
+  const filters = page.locator('[data-slot=log-filters]')
+  const lookup = filters.getByRole('button', { name: /更多筛选/ })
+  await expect(lookup).toHaveAttribute('aria-expanded', 'false')
+  await expect(filters.getByText(/#42/)).toBeVisible()
+  await lookup.press('Enter')
+  const request = filters.getByRole('textbox', { name: '请求 ID', exact: true })
+  await expect(filters.getByRole('combobox', { name: '筛选密钥' })).toHaveValue('42')
+  await request.fill('invalid')
+  await lookup.press('Space')
+  await expect(lookup).toContainText('待应用')
+  await expect(filters.getByRole('button', { name: '搜索' })).toBeDisabled()
+  await lookup.press('Enter')
+  await expect(request).toHaveValue('invalid')
+  const uuid = '11111111-2222-3333-4444-555555555555'
+  await request.fill(uuid)
+  await request.press('Enter')
+  await expect(page).toHaveURL(/request_id=11111111/)
+  await lookup.click()
+  await expect(filters.getByText(uuid, { exact: false })).toBeVisible()
+  await filters.getByRole('button', { name: '清除定位条件' }).click()
+  await expect(page).toHaveURL('/portal/logs?scope=user')
+  await page.locator('main').getByRole('button', { name: '更多操作' }).click()
+  const csv = page.getByRole('menuitem', { name: '导出本页 CSV' })
+  await expect(csv).toBeEnabled()
+  const [download] = await Promise.all([page.waitForEvent('download'), csv.click()])
+  expect(download.suggestedFilename()).toMatch(/\.csv$/)
+})
 
 test('窄屏用量日志：首屏先看净消费和记录数，展开后查看用量构成', async ({ page }) => {
   await prepare(page)

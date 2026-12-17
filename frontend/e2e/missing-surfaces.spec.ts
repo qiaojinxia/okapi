@@ -2602,6 +2602,33 @@ test('用户/密钥列表行内用量：entity-usage kind/ids/days=7；501 显�
   await expect(page.getByRole('link', { name: /今日/ })).toHaveCount(0)
 })
 
+test('模型定价：渠道加载或失败不能误报无渠道，重试成功后才显示真实数量', async ({ page }) => {
+  await prepare(page)
+  await page.route('**/admin/models?*', route => route.fulfill({ json: {
+    data: [{ model_name: 'demo-model', vendor: 'openai', status: 1, pricing_mode: 'ratio', model_ratio: '1', completion_ratio: '2',
+      cache_ratio: null, cache_write_ratio: null, audio_ratio: null, audio_completion_ratio: null, image_ratio: null, fallback_models: [] }],
+    total: 1, unpriced: 0,
+  } }))
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  let failing = true
+  await page.route('**/admin/channels', async route => {
+    await gate
+    if (failing) return route.fulfill({ status: 503, json: { error: { code: 'internal_error' } } })
+    return route.fulfill({ json: { data: [{ id: 1, status: 1, models: ['demo-model'] }], total: 1 } })
+  })
+  await page.goto('/admin/pricing')
+  const row = page.getByRole('row').filter({ hasText: 'demo-model' })
+  await expect(row).toContainText('加载中')
+  await expect(row).not.toContainText('无渠道')
+  release()
+  await expect(page.getByRole('status').filter({ hasText: '渠道数量暂不可用' })).toBeVisible()
+  await expect(row).not.toContainText('无渠道')
+  failing = false
+  await page.getByRole('button', { name: '重试', exact: true }).click()
+  await expect(row.getByRole('link', { name: '1 条渠道' })).toBeVisible()
+})
+
 test('模型定价：仅看未定价进 URL 与查询；搜索 q 一并带上', async ({ page }) => {
   await prepare(page)
   const qs: URLSearchParams[] = []

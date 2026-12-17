@@ -105,6 +105,8 @@ export function readSessions(
 export function writeSessions(userId: number, sessions: PlaygroundSession[], activeId: string): void {
   try {
     const trimmed = sessions.slice(0, MAX_SESSIONS)
+    const active = sessions.find(session => session.id === activeId)
+    if (active && !trimmed.includes(active)) trimmed[trimmed.length - 1] = active
     const serialized = JSON.stringify(trimmed)
     if (serialized.length <= MAX_SESSIONS_CHARS) {
       sessionStorage.setItem(sessionsKey(userId), serialized)

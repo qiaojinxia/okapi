@@ -1272,7 +1272,9 @@ test('渠道列表：所见即可点——未入池/模型/优先级/额度直�
 
   // 7. 近 30 天消费直链该渠道请求日志
   const aliceUsage = rowOf(page, ALICE_MASKED).locator('[data-slot="channel-usage"]')
-  await expect(aliceUsage).toHaveAttribute('href', '/admin/logs?channel_id=1')
+  const usageLink = new URL((await aliceUsage.getAttribute('href'))!, page.url())
+  expect(usageLink.pathname).toBe('/admin/logs')
+  expect(Object.fromEntries(usageLink.searchParams)).toEqual({ channel_id: '1', hours: '720' })
 })
 
 test('渠道列表：置顶 / 取消置顶、横向卡片视图切换持久化、24 小时逐时成功率绿色柱与悬停明细', async ({ page }) => {

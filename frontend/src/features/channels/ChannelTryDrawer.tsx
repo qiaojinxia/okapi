@@ -14,7 +14,7 @@ import { ApiError, getKey } from '@/lib/api'
 import { describeError } from '@/lib/i18n'
 import { maskAccount, maskChannelName } from '@/lib/mask'
 
-type Phase = 'idle' | 'running' | 'done' | 'failed'
+type Phase = 'idle' | 'running' | 'done' | 'stopped' | 'failed'
 
 /// 账号测试：钉住这条渠道（可选某个账号）发一次真实流式请求，实时显示模型输出。
 /// 与列表上的「测试」不同——那个只验凭证连通，这里看模型到底能不能正常说话。
@@ -46,10 +46,11 @@ export function ChannelTryDrawer({ channel, onClose }: { channel: ChannelRow; on
     setTiming({ first: null, total: null })
     const began = performance.now()
     let first: number | null = null
-    stop.current = streamSse(`/admin/channels/${channel.id}/try`, {
+    const abort = streamSse(`/admin/channels/${channel.id}/try`, {
       model, prompt, ...(keyId !== '' ? { key_id: Number(keyId) } : {}),
     }, key, {
       onDelta: (delta) => {
+        if (stop.current !== abort) return
         if (first === null && (delta.content !== '' || delta.reasoning !== '')) {
           first = Math.round(performance.now() - began)
           setTiming((v) => ({ ...v, first }))
@@ -59,26 +60,30 @@ export function ChannelTryDrawer({ channel, onClose }: { channel: ChannelRow; on
         if (delta.usage !== null) setUsage(delta.usage)
       },
       onDone: () => {
+        if (stop.current !== abort) return
         setTiming((v) => ({ ...v, total: Math.round(performance.now() - began) }))
         setPhase('done')
       },
       onError: (code, status, param, message) => {
+        if (stop.current !== abort) return
         setTiming((v) => ({ ...v, total: Math.round(performance.now() - began) }))
         setError([describeError(new ApiError(status, code, param)), message].filter(Boolean).join(' · '))
         setPhase('failed')
       },
     })
+    stop.current = abort
   }
   const cancel = () => {
     stop.current?.()
     stop.current = null
-    setPhase(output === '' ? 'idle' : 'done')
+    setPhase('stopped')
   }
 
   const status = {
     idle: null,
     running: <Badge variant="info" dot>{t('admin:channelTryRunning')}</Badge>,
     done: <Badge variant="success" dot>{t('admin:channelTryOk')}</Badge>,
+    stopped: <Badge variant="muted">{t('admin:channelTryStopped')}</Badge>,
     failed: <Badge variant="destructive" dot>{t('admin:channelTryFailed')}</Badge>,
   }[phase]
 
