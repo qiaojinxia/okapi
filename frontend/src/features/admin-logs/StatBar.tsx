@@ -1,7 +1,6 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ChevronDown } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Card } from '@/components/ui/card'
 import { Tooltip } from '@/components/ui/tooltip'
@@ -69,7 +68,7 @@ export function StatBar({ applied }: { applied: Draft }) {
           {cell('RPM', countOrDash(s?.rpm))}
           {cell('TPM', countOrDash(s?.tpm))}
         </div>
-        <div className="flex w-full shrink-0 items-center justify-end gap-3 border-t border-border/60 px-3 py-1.5 @min-[49rem]/stats:w-auto @min-[49rem]/stats:flex-col @min-[49rem]/stats:items-end @min-[49rem]/stats:gap-1 @min-[49rem]/stats:border-t-0 @min-[49rem]/stats:border-l @min-[49rem]/stats:py-2">
+        <div className="flex w-full shrink-0 items-center justify-end gap-3 border-t border-border/60 px-3 @min-[49rem]/stats:w-auto @min-[49rem]/stats:flex-col @min-[49rem]/stats:items-end @min-[49rem]/stats:gap-0.5 @min-[49rem]/stats:border-t-0 @min-[49rem]/stats:border-l @min-[49rem]/stats:py-1">
           {s && (
             <Tooltip openOnClick content={t('admin:logsRateSourceHint')}>
               <button type="button" className="cursor-help rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
@@ -79,8 +78,8 @@ export function StatBar({ applied }: { applied: Draft }) {
               </button>
             </Tooltip>
           )}
-          <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)} className="flex cursor-pointer items-center gap-1 rounded text-xs text-primary-ink outline-none transition-[color,background-color,border-color] hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">
-            {t('logs:moreMetrics')}<ChevronDown aria-hidden className={`h-3.5 w-3.5 transition-transform ${expanded ? 'rotate-180' : ''}`} />
+          <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)} className="disclosure-trigger disclosure-inline text-muted-foreground">
+            {t('logs:moreMetrics')}
           </button>
         </div>
       </div>

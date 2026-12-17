@@ -370,13 +370,14 @@ export function AttentionStrip({ days, independentWindow }: { days: number; inde
         </Link>
       })}
     </div>}
-    {items.length > COLLAPSED_LIMIT && <div className="relative flex flex-wrap items-center justify-center gap-x-2 border-t border-border px-3 text-xs hover:bg-muted/50">
-      <button type="button" aria-expanded={expanded} aria-controls={listId} aria-describedby={hiddenCritical > 0 ? hiddenCriticalId : undefined}
-        onClick={() => setExpanded((value) => !value)}
-        className="flex min-h-9 items-center gap-1 text-muted-foreground outline-none after:absolute after:inset-0 hover:text-primary-ink focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring">
-        {expanded ? t('admin:dashboardShowLess') : t('admin:dashboardAllIssues', { count: items.length })}<ChevronRight aria-hidden size={12} className={cn('transition-transform', expanded ? '-rotate-90' : 'rotate-90')} />
+    {items.length > COLLAPSED_LIMIT && <div className="border-t border-border px-1.5">
+      <button type="button" aria-expanded={expanded} aria-controls={listId}
+        aria-label={expanded ? t('admin:dashboardShowLess') : t('admin:dashboardAllIssues', { count: items.length })}
+        aria-describedby={hiddenCritical > 0 ? hiddenCriticalId : undefined}
+        onClick={() => setExpanded(value => !value)} className="disclosure-trigger flex w-full flex-wrap">
+        {expanded ? t('admin:dashboardShowLess') : t('admin:dashboardAllIssues', { count: items.length })}
+        {hiddenCritical > 0 && <span id={hiddenCriticalId} className="text-xs font-medium text-destructive-ink">{t('admin:dashboardHiddenCritical', { n: hiddenCritical })}</span>}
       </button>
-      {hiddenCritical > 0 && <span id={hiddenCriticalId} className="py-1 font-medium text-destructive-ink">{t('admin:dashboardHiddenCritical', { n: hiddenCritical })}</span>}
     </div>}
     {incomplete && <div role="alert" className={cn('flex min-w-0 items-center gap-2 px-3.5 py-2 text-[13px] text-muted-foreground', items.length > 0 && 'border-t border-border')}>
       <TriangleAlert aria-hidden className="h-3.5 w-3.5 shrink-0 text-warning-ink" />

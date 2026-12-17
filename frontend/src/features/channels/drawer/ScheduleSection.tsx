@@ -50,13 +50,13 @@ export function ScheduleSection({ f, channel, original, limitsOpen, scheduleOpen
         <p id="d-priority-hint" className="text-[13px] leading-5 text-muted-foreground">
           {priority === null ? <span role="alert" className="text-destructive-ink">{t('admin:channelQuickPriorityInvalid')}</span> : t('admin:channelQuickPriority')}
         </p>
-        <div className="rounded-lg bg-primary-subtle px-3.5 py-3 text-[13px] leading-5">
+        <div className="text-[13px] leading-5">
           <p id="d-cost-hint" aria-live="polite" className="tabular-nums">
             {percent === null ? <span className="text-destructive-ink">{t('admin:channelQuickCostInvalid')}</span> : t('admin:channelQuickCost', { percent })}
           </p>
-          <details className="mt-1">
-            <summary tabIndex={0} className="w-fit cursor-pointer rounded-sm text-xs leading-6 font-medium text-primary-ink outline-none hover:underline focus-visible:outline-2 focus-visible:outline-ring max-md:py-1">{t('admin:channelQuickRules')}</summary>
-            <p className="mt-1 text-xs leading-5 text-muted-foreground">{t('admin:channelQuickCostRule')}</p>
+          <details className="config-disclosure mt-2">
+            <summary tabIndex={0}>{t('admin:channelQuickRules')}</summary>
+            <p className="text-xs leading-5 text-muted-foreground">{t('admin:channelQuickCostRule')}</p>
           </details>
         </div>
       </section>

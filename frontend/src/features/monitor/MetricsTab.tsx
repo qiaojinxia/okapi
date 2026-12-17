@@ -260,7 +260,7 @@ export function MetricsTab({ interval, search, go }: MetricsTabProps) {
               {filteredRoutes.length === 0 ? (
                 <EmptyState title={t('monitor:metricsNoRoutes')} />
               ) : (
-                <OptionalSection id="route-metrics" title={t('monitor:details', { n: filteredRoutes.length })} summary={t('monitor:metricsRoutesTitle')}
+                <OptionalSection id="route-metrics" title={t('monitor:details', { n: filteredRoutes.length })} summary=""
                   defaultOpen={expanded.routes} onOpenChange={routes => setExpanded(prev => ({ ...prev, routes }))}>
                 <Table dense className="tabular-nums" aria-label={t('monitor:metricsRoutesTitle')}>
                   <THead>

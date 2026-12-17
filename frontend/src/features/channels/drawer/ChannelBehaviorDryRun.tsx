@@ -1,5 +1,5 @@
 import { useMutation } from '@tanstack/react-query'
-import { ArrowRight, Check, Code2, FlaskConical, Play, RotateCcw, X } from 'lucide-react'
+import { ArrowRight, Check, FlaskConical, Play, RotateCcw, X } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Alert } from '@/components/ui/alert'
@@ -641,16 +641,10 @@ export function ChannelBehaviorDryRun({
                 <span className="text-xs font-semibold text-foreground">
                   {t('admin:behaviorDryRunDiffCard')}
                 </span>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  className="h-6 px-2 text-[11px] text-muted-foreground"
-                  onClick={() => setShowRawJson((v) => !v)}
-                >
-                  <Code2 aria-hidden className="h-3 w-3" />
+                <button type="button" aria-expanded={showRawJson} className="disclosure-trigger disclosure-inline text-muted-foreground"
+                  onClick={() => setShowRawJson(v => !v)}>
                   {showRawJson ? t('admin:behaviorDryRunHideRaw') : t('admin:behaviorDryRunShowRaw')}
-                </Button>
+                </button>
               </div>
 
               {data.shaping.body_diff.length === 0 ? (

@@ -1,4 +1,4 @@
-import { Plus, Route, Sparkles, Trash2 } from 'lucide-react'
+import { Plus, Route, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { AdvancedRoute } from '@/lib/contracts.gen'
@@ -412,23 +412,16 @@ export function AdvancedRoutesEditor({
         >
           + Gemini {`{model}`}
         </Button>
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          className="ml-auto text-xs"
-          aria-expanded={templatesOpen}
-          onClick={() => setTemplatesOpen((v) => !v)}
-        >
-          <Sparkles aria-hidden className="h-3.5 w-3.5 text-primary-ink" />
+        <button type="button" className="disclosure-trigger disclosure-inline ml-auto text-muted-foreground"
+          aria-expanded={templatesOpen} onClick={() => setTemplatesOpen(v => !v)}>
           {t('admin:advancedRoutesTemplates', { n: ADVANCED_ROUTE_PRESETS.length })}
-        </Button>
+        </button>
       </div>
 
       {templatesOpen && (
         <div
           data-slot="advanced-route-templates"
-          className="grid grid-cols-1 gap-2 rounded-xl border border-border/75 bg-muted/20 p-2.5 sm:grid-cols-2"
+          className="grid min-w-0 grid-cols-1 gap-2 border-t border-border pt-2 sm:grid-cols-2"
         >
           {ADVANCED_ROUTE_PRESETS.map((preset) => (
             <button
@@ -436,7 +429,7 @@ export function AdvancedRoutesEditor({
               type="button"
               data-route-preset={preset.id}
               onClick={() => addPreset(preset.route)}
-              className="flex min-w-0 cursor-pointer flex-col gap-1 rounded-lg border border-border/75 bg-card p-2.5 text-left transition-colors hover:border-primary/45 hover:bg-primary-subtle/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
+              className="flex min-w-0 cursor-pointer flex-col gap-1 border-b border-border/70 px-2 py-2.5 text-left outline-none transition-colors hover:bg-muted/45 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="truncate text-xs font-medium text-foreground">

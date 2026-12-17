@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import { Check, ChevronRight } from 'lucide-react'
+import { Check } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Layer, Rectangle, ResponsiveContainer, Sankey, Tooltip } from 'recharts'
@@ -450,22 +450,15 @@ export function FlowView({ search }: { search: AnalyticsSearch }) {
         {hasNegativeFlows && <p role="note" className="rounded-xl border border-warning-subtle-border bg-warning-subtle px-3.5 py-2.5 text-sm text-warning-ink">{t('flow:netRefundHint')}</p>}
         {missingNames && <p className="text-xs text-muted-foreground">{t('flow:missingHint')}</p>}
         {detailNodes.length > 0 && (
-          <details open={hasNegativeFlows || undefined} className="group/flow-details overflow-hidden rounded-xl border border-border/80 bg-card">
-            <summary className="flex cursor-pointer list-none items-center gap-2 bg-muted/20 px-3.5 py-2.5 text-sm font-medium outline-none transition-[color,background-color,border-color] hover:bg-muted/40 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary/70 [&::-webkit-details-marker]:hidden">
-              <ChevronRight aria-hidden className="h-4 w-4 shrink-0 text-muted-foreground transition-transform duration-150 group-open/flow-details:rotate-90" />
-              <span>{t('flow:details')} · {detailNodes.length}</span>
-            </summary>
+          <details open={hasNegativeFlows || undefined} className="config-disclosure border-b border-border">
+            <summary>{t('flow:details')} · {detailNodes.length}</summary>
             {actualStages.length > 1 && (
-              <div className="flex flex-wrap items-center gap-1.5 border-t border-border/60 bg-muted/10 px-3.5 py-2 text-xs">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
+                  aria-pressed={effectiveDetailStage === 'all'}
                   onClick={() => setDetailStage('all')}
-                  className={cn(
-                    'h-6 cursor-pointer rounded-md px-2 transition-[color,background-color,border-color] outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70',
-                    effectiveDetailStage === 'all'
-                      ? 'bg-card font-medium text-foreground shadow-xs ring-1 ring-inset ring-border/70'
-                      : 'text-muted-foreground hover:text-foreground',
-                  )}
+                  className="disclosure-choice"
                 >
                   {t('analytics:flowAllStages')}
                 </button>
@@ -475,13 +468,9 @@ export function FlowView({ search }: { search: AnalyticsSearch }) {
                     <button
                       key={stage}
                       type="button"
+                      aria-pressed={active}
                       onClick={() => setDetailStage(stage)}
-                      className={cn(
-                        'inline-flex h-6 cursor-pointer items-center gap-1.5 rounded-md px-2 transition-[color,background-color,border-color] outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70',
-                        active
-                          ? 'bg-card font-medium text-foreground shadow-xs ring-1 ring-inset ring-border/70'
-                          : 'text-muted-foreground hover:text-foreground',
-                      )}
+                      className="disclosure-choice"
                     >
                       <span aria-hidden className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: stageColor(stage) }} />
                       {stageLabel[stage]}

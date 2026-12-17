@@ -1,4 +1,4 @@
-import { ChevronDown, Activity, AlertTriangle, Coins, Cpu, Database, Timer } from 'lucide-react'
+import { Activity, AlertTriangle, Coins, Cpu, Database, Timer } from 'lucide-react'
 import { useId, useState } from 'react'
 import type { LucideIcon } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -366,9 +366,8 @@ export function KpiStrip({
         />
       </div>
       <button type="button" aria-controls={metricsId} aria-expanded={expanded} onClick={() => setExpanded(v => !v)}
-        className="flex min-h-11 w-full items-center justify-center gap-1 border-t border-border/65 text-xs font-medium text-primary-ink outline-none hover:bg-muted/50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring sm:hidden">
+        className="disclosure-trigger flex w-full items-center border-t border-border/65 sm:hidden">
         {t(expanded ? 'analytics:hideKpis' : 'analytics:compareKpis')}
-        <ChevronDown aria-hidden className={cn('size-3.5 motion-safe:transition-transform', expanded && 'rotate-180')} />
       </button>
     </Card>
   )

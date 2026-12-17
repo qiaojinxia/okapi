@@ -1,5 +1,5 @@
 import { Link } from '@tanstack/react-router'
-import { CircleHelp, FlaskConical } from 'lucide-react'
+import { FlaskConical } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Badge } from '@/components/ui/badge'
 import { ErrorState, LoadingState } from '@/components/ui/state'
@@ -24,10 +24,10 @@ function SourceQuality({ total }: { total: Partial<CubeMetrics> }) {
     const input = total.token_provenance?.prompt[source].tokens, output = total.token_provenance?.completion[source].tokens
     return input == null || output == null ? null : input + output
   }
-  return <details className="group border-t border-border pt-1.5">
-    <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded text-xs outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">
-      <span className="inline-flex items-center gap-1 font-medium"><CircleHelp aria-hidden size={12} />{t('logs:usageSource')}<span aria-hidden className="text-muted-foreground group-open:rotate-90">›</span></span>
-      <span className="text-muted-foreground">{t('admin:dashboardSourcePreview', {
+  return <details className="config-disclosure">
+    <summary className="flex-wrap gap-y-1">
+      <span>{t('logs:usageSource')}</span>
+      <span className="min-w-0 text-xs font-normal text-muted-foreground tabular-nums">{t('admin:dashboardSourcePreview', {
         upstream: count(sourceTotal('upstream')),
         unknown: count(sourceTotal('unknown')),
       })}</span>

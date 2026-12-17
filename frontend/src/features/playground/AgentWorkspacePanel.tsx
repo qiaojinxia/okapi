@@ -1,6 +1,5 @@
 import {
   CheckCircle2,
-  ChevronRight,
   Circle,
   Code2,
   Download,
@@ -824,14 +823,8 @@ export function AgentWorkspacePanel({
                     </p>
                   )}
                   {mcpCatalog.tools.length > 0 && (
-                    <details className="group rounded-lg border border-border/60 bg-background/60">
-                      <summary className="flex cursor-pointer list-none items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium text-foreground outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 [&::-webkit-details-marker]:hidden">
-                        <ChevronRight
-                          aria-hidden
-                          className="h-3 w-3 shrink-0 text-muted-foreground transition-transform group-open:rotate-90"
-                        />
-                        <span>{t('portal:agentMcpListToggle', { n: mcpCatalog.tools.length })}</span>
-                      </summary>
+                    <details className="config-disclosure">
+                      <summary>{t('portal:agentMcpListToggle', { n: mcpCatalog.tools.length })}</summary>
                       <ul
                         data-slot="agent-mcp-tool-list"
                         className="max-h-52 divide-y divide-border/50 overflow-y-auto border-t border-border/60"

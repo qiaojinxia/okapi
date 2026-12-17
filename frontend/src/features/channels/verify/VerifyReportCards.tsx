@@ -373,8 +373,8 @@ export function TokenizerCard({
       )}
 
       {report !== null && observations.length > 0 && (
-        <details className="rounded-lg border border-border/70 bg-muted/15 px-3 py-2 text-xs">
-          <summary className="cursor-pointer rounded-sm font-medium text-muted-foreground outline-none select-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">
+        <details className="config-disclosure text-xs">
+          <summary>
             {t('admin:channelVerifyTokenizerObservationsSummary', {
               baseline: report.baseline_tokens,
               n: observations.length,

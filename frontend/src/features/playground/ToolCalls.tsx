@@ -1,13 +1,10 @@
 import {
-  ChevronRight,
   Download,
   FileCode2,
   Image as ImageIcon,
   Play,
   Send,
-  Server,
   ShieldAlert,
-  Wrench,
 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -182,18 +179,10 @@ function ToolCallCard({
         onToggle={(event) => setOpen(event.currentTarget.open)}
         data-slot="tool-call"
         data-state={streaming ? 'streaming' : pending ? 'pending' : 'done'}
-        className="group rounded-lg border border-border bg-background/70 text-xs"
+        className="config-disclosure text-xs"
       >
-        <summary className="flex cursor-pointer list-none items-center gap-2 rounded-lg px-2.5 py-1.5 outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 [&::-webkit-details-marker]:hidden">
-          <ChevronRight aria-hidden className="h-3 w-3 shrink-0 text-muted-foreground transition-transform group-open:rotate-90" />
-          {call.source === 'mcp' ? (
-            <Server aria-hidden className="h-3.5 w-3.5 shrink-0 text-primary" />
-          ) : call.source === 'image' ? (
-            <ImageIcon aria-hidden className="h-3.5 w-3.5 shrink-0 text-primary" />
-          ) : (
-            <Wrench aria-hidden className="h-3.5 w-3.5 shrink-0 text-primary" />
-          )}
-          <span className="shrink-0 font-mono font-medium text-foreground">{call.name}</span>
+        <summary className="flex-wrap gap-y-1">
+          <span className="min-w-0 font-mono text-[13px] text-foreground [overflow-wrap:anywhere]">{call.name}</span>
           {call.source === 'mcp' && (
             <Badge variant={call.isWrite ? 'warning' : 'info'} className="min-h-4 shrink-0 px-1.5 py-0 text-[10px]">
               {call.isWrite ? t('portal:agentMcpWriteBadge') : t('portal:agentMcpBadge')}
@@ -204,7 +193,7 @@ function ToolCallCard({
               {t('portal:agentImageBadge')}
             </Badge>
           )}
-          <span className="min-w-0 flex-1 truncate font-mono text-muted-foreground" title={preview}>
+          <span className="min-w-0 flex-1 truncate font-mono text-xs font-normal text-muted-foreground max-sm:order-last max-sm:flex-[1_0_100%]" title={preview}>
             {preview === '' && !streaming ? t('portal:playgroundToolEmptyArgs') : preview}
           </span>
           {call.durationMs !== undefined && !pending && (
@@ -216,7 +205,7 @@ function ToolCallCard({
             {status}
           </Badge>
         </summary>
-        <div className="space-y-2 border-t border-border/70 p-2.5">
+        <div className="min-w-0 space-y-2">
           <div>
             <div className="mb-1 flex items-center justify-between">
               <span className="font-medium text-muted-foreground">{t('portal:playgroundToolArgs')}</span>

@@ -242,16 +242,10 @@ export function ConnectionSection({
                       {t('admin:vendorPresetClear')}
                     </Button>
                   )}
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    className="h-7 px-2.5 text-xs"
-                    aria-expanded={vendorCatalogOpen}
-                    onClick={() => setVendorCatalogOpen((v) => !v)}
-                  >
+                  <button type="button" className="disclosure-trigger disclosure-inline text-muted-foreground"
+                    aria-expanded={vendorCatalogOpen} onClick={() => setVendorCatalogOpen(v => !v)}>
                     {vendorCatalogOpen ? t('admin:vendorPresetsHide') : t('admin:vendorPresetsBrowse')}
-                  </Button>
+                  </button>
                 </div>
               </div>
 
@@ -293,12 +287,7 @@ export function ConnectionSection({
                           type="button"
                           aria-pressed={selected}
                           onClick={() => setVendorCategory(cat)}
-                          className={cn(
-                            'cursor-pointer rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors',
-                            selected
-                              ? 'border-primary-soft-border bg-primary-soft text-primary-ink'
-                              : 'border-border/80 bg-card text-muted-foreground hover:border-muted-foreground/40 hover:text-foreground',
-                          )}
+                          className="disclosure-choice"
                         >
                           {t(`admin:vendorPresetCat_${cat}`)}
                         </button>
@@ -320,10 +309,8 @@ export function ConnectionSection({
                           data-vendor-preset={preset.id}
                           onClick={() => applyVendorPreset(preset)}
                           className={cn(
-                            'flex min-w-0 cursor-pointer flex-col gap-1 rounded-xl border p-2.5 text-left transition-[background-color,border-color,box-shadow] duration-150 outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70',
-                            active
-                              ? 'border-primary/50 bg-primary-subtle shadow-xs ring-1 ring-inset ring-primary-soft-border'
-                              : 'border-border/80 bg-card hover:border-muted-foreground/35 hover:bg-muted/30',
+                            'flex min-w-0 cursor-pointer flex-col gap-1 border-b p-2.5 text-left outline-none transition-colors duration-150 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
+                            active ? 'border-primary bg-primary-subtle' : 'border-border/70 hover:bg-muted/45',
                           )}
                         >
                           <div className="flex items-center justify-between gap-1.5">

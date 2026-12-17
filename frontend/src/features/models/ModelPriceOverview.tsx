@@ -1,4 +1,3 @@
-import { ChevronRight } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { cn } from '@/lib/utils'
 import type { ModelPreset } from './model-presets'
@@ -56,11 +55,10 @@ export function ModelPriceOverview({ basePriceMicro, axes, independent, cacheApp
 
   // 默认一行摘要，保持首屏紧凑；展开看各计费线的条形对比
   return (
-    <details className="group/price rounded-lg border border-border px-3 py-2" data-testid="model-price-overview">
-      <summary className="flex cursor-pointer list-none flex-wrap items-center gap-x-2 gap-y-1 text-xs [&::-webkit-details-marker]:hidden">
-        <ChevronRight aria-hidden className="h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform group-open/price:rotate-90" />
-        <span className="font-medium">{t('admin:modelPriceOverview.title')}</span>
-        <span className="min-w-0 basis-full text-muted-foreground tabular-nums [overflow-wrap:anywhere]">{brief}</span>
+    <details className="config-disclosure border-b border-border" data-testid="model-price-overview">
+      <summary className="flex-wrap gap-y-1">
+        <span>{t('admin:modelPriceOverview.title')}</span>
+        <span className="min-w-0 text-xs font-normal text-muted-foreground tabular-nums [overflow-wrap:anywhere]">{brief}</span>
         {markup !== undefined && (
           <span className={cn('rounded px-1.5 py-0.5 text-[11px] tabular-nums',
             Math.abs(markup - 1) < 1e-9 ? 'bg-muted text-muted-foreground'

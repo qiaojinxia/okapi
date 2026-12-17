@@ -1,5 +1,5 @@
 import { getRouteApi, Link } from '@tanstack/react-router'
-import { Boxes, ChevronDown, LayoutGrid, List, Scale, SlidersHorizontal, X } from 'lucide-react'
+import { Boxes, LayoutGrid, List, Scale, SlidersHorizontal, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { CatalogSearch, PricingGroup, TokenUnit } from './types'
@@ -243,10 +243,9 @@ function ModelCatalogWorkspace({
                 aria-label={t('pricing:searchHint')} placeholder={t(narrow ? 'catalog:searchShort' : 'catalog:searchPlaceholder')} inputClassName="h-11 rounded-lg pl-9 text-base md:h-10 md:text-sm" />
               <button ref={filtersButton} type="button" aria-expanded={filtersOpen} aria-controls="catalog-filters" onClick={() => setFiltersOpen(open => !open)}
                 aria-label={t('catalog:filtersAndPricing')}
-                className="flex min-h-11 shrink-0 items-center gap-1.5 rounded-lg border border-control-border bg-card px-2.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring aria-expanded:border-primary-soft-border aria-expanded:bg-primary-soft aria-expanded:text-primary-ink sm:hidden">
-                <SlidersHorizontal aria-hidden className="size-4 shrink-0" />{t('catalog:filterShort')}
+                className="disclosure-trigger flex shrink-0 aria-expanded:text-primary-ink sm:hidden">
+                {t('catalog:filterShort')}
                 {activeFilterCount > 0 && <Badge className="min-h-5 px-1.5 tabular-nums">{activeFilterCount}</Badge>}
-                <ChevronDown aria-hidden className={cn('size-4 shrink-0 transition-transform duration-200 motion-reduce:transition-none', filtersOpen && 'rotate-180')} />
               </button>
             </div>
             <div

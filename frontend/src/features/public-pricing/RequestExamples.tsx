@@ -59,13 +59,13 @@ export function RequestExamples({ model, group }: { model: PricingModel; group: 
     {example && <div className="flex min-w-0 items-start gap-2 rounded-lg border border-border bg-muted/30 p-3">
       <span className="pt-1 text-xs font-semibold text-primary-ink">POST</span><code className="min-w-0 flex-1 break-all pt-1 text-xs leading-5">{example.url}</code><CopyButton value={example.url} label={t('catalog:copyEndpoint')} />
     </div>}
-    <div className="grid grid-cols-1 items-start gap-2 sm:grid-cols-2">
-      <details className="rounded-lg border border-border p-3">
-        <summary className="cursor-pointer rounded text-xs font-medium outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">{t('catalog:editRequestInput')}</summary>
+    <div className="border-b border-border">
+      <details className="config-disclosure">
+        <summary>{t('catalog:editRequestInput')}</summary>
         <div className="mt-3 flex flex-col gap-2"><Label htmlFor="example-prompt">{t('catalog:requestInput')}</Label><Textarea mono={false} id="example-prompt" value={prompt} onChange={(e) => setPrompt(e.target.value)} className="min-h-20" /></div>
       </details>
-      <details className="rounded-lg border border-border p-3">
-        <summary className="cursor-pointer rounded text-xs font-medium outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">{t('catalog:setupKey')}</summary>
+      <details className="config-disclosure">
+        <summary>{t('catalog:setupKey')}</summary>
         <p className="mt-3 text-xs leading-5 text-muted-foreground">{t('catalog:keyPlaceholderHint')}</p>
         <div className="mt-3 flex min-w-0 items-center gap-2 rounded-lg bg-muted/60 p-2.5"><code className="min-w-0 flex-1 break-all text-xs">export OKAPI_API_KEY='YOUR_API_KEY'</code><CopyButton value="export OKAPI_API_KEY='YOUR_API_KEY'" label={t('catalog:copyKeySetup')} /></div>
       </details>

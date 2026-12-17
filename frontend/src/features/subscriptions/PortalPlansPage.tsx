@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import dayjs from 'dayjs'
-import { ArrowRight, CalendarClock, Check, ChevronDown, RefreshCw, Sparkles, Ticket, Wallet } from 'lucide-react'
+import { ArrowRight, CalendarClock, Check, RefreshCw, Ticket, Wallet } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Alert } from '@/components/ui/alert'
@@ -304,13 +304,9 @@ function PlanGuideCard({ horizontal = false }: { horizontal?: boolean }) {
     { n: 3, title: t('portal:planGuideItem3Title'), desc: t('portal:planGuideItem3Desc') },
   ]
   return (
-    <details className="group/guide w-full min-w-0 self-start rounded-xl border border-border/80 bg-muted/25 open:bg-card">
-      <summary className="flex min-h-12 cursor-pointer list-none items-center gap-2 rounded-xl px-4 text-sm font-medium outline-none hover:text-primary-ink focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
-        <Sparkles aria-hidden className="size-4 text-primary-ink" />
-        {t('portal:planGuideTitle')}
-        <ChevronDown aria-hidden className="ml-auto size-4 text-muted-foreground motion-safe:transition-transform group-open/guide:rotate-180" />
-      </summary>
-      <div className={cn('px-4 pb-4', horizontal ? 'grid gap-4 md:grid-cols-3' : 'flex flex-col gap-3.5')}>
+    <details className="config-disclosure w-full self-start border-b border-border">
+      <summary>{t('portal:planGuideTitle')}</summary>
+      <div className={horizontal ? 'grid gap-4 md:grid-cols-3' : 'flex flex-col gap-3.5'}>
         {items.map((item) => (
           <div key={item.n} className="flex items-start gap-3">
             <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-primary-soft-border bg-primary-soft text-xs font-semibold text-primary-ink tabular-nums">
@@ -343,6 +339,7 @@ function CurrentSubscription({
   if (error !== null) return <ErrorState message={error} onRetry={onRefresh} />
   if (pending || data === null) return <TableSkeleton rows={2} cols={3} />
   const sub = data.subscription
+  const past = data.history.filter(item => item.status !== 1)
   const fmt = (iso: string) => dayjs(iso).format('YYYY-MM-DD HH:mm')
 
   return (
@@ -408,10 +405,10 @@ function CurrentSubscription({
           </div>
         </CardContent>
       )}
-      {data.history.some((h) => h.status !== 1) && (
+      {past.length > 0 && (
         <CardContent className="pt-0">
-          <details>
-            <summary className="inline-flex min-h-8 cursor-pointer items-center rounded-sm text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">{t('portal:subHistory')}</summary>
+          <details className="config-disclosure">
+            <summary><span>{t('portal:subHistory')}</span><span className="text-xs font-normal text-muted-foreground tabular-nums">{past.length}</span></summary>
             <Table className="mt-2">
               <THead>
                 <Tr>
@@ -422,21 +419,19 @@ function CurrentSubscription({
                 </Tr>
               </THead>
               <TBody>
-                {data.history
-                  .filter((h) => h.status !== 1)
-                  .map((h) => (
-                    <Tr key={h.id}>
-                      <Td>
-                        {h.display_name}{' '}
-                        <span className="font-mono text-xs text-muted-foreground">{h.plan_code}</span>
-                      </Td>
-                      <Td numeric>{formatMoney(h.quota_micro, locale)}</Td>
-                      <Td>
-                        <Badge variant="muted">{t(`portal:subStatus_${h.status}`)}</Badge>
-                      </Td>
-                      <Td className="text-xs">{fmt(h.expires_at)}</Td>
-                    </Tr>
-                  ))}
+                {past.map(h => (
+                  <Tr key={h.id}>
+                    <Td>
+                      {h.display_name}{' '}
+                      <span className="font-mono text-xs text-muted-foreground">{h.plan_code}</span>
+                    </Td>
+                    <Td numeric>{formatMoney(h.quota_micro, locale)}</Td>
+                    <Td>
+                      <Badge variant="muted">{t(`portal:subStatus_${h.status}`)}</Badge>
+                    </Td>
+                    <Td className="text-xs">{fmt(h.expires_at)}</Td>
+                  </Tr>
+                ))}
               </TBody>
             </Table>
           </details>

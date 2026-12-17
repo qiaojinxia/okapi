@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { Bot, Brain, Check, Code2, Copy, Database, MessageSquareText, Wrench } from 'lucide-react'
+import { Bot, Check, Code2, Copy, Database, MessageSquareText, Wrench } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Badge } from '@/components/ui/badge'
@@ -191,12 +191,9 @@ export function ConversationViewer({ record }: { record: ArchiveRecord }) {
               </div>
 
               {record.reasoning_text !== '' && (
-                <details className="rounded-md bg-card/85 px-3 py-2 text-xs">
-                  <summary className="flex cursor-pointer items-center gap-1.5 rounded font-medium text-muted-foreground select-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">
-                    <Brain className="h-3.5 w-3.5 text-primary" />
-                    {t('logs:conversationReasoning')}
-                  </summary>
-                  <div className="mt-2 max-h-64 overflow-y-auto whitespace-pre-wrap break-words border-t border-border/50 pt-2 leading-5 text-muted-foreground">
+                <details className="config-disclosure text-xs">
+                  <summary>{t('logs:conversationReasoning')}</summary>
+                  <div className="max-h-64 overflow-y-auto overscroll-contain leading-5 whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]">
                     {record.reasoning_text}
                   </div>
                 </details>

@@ -1,4 +1,4 @@
-import { Plus, Trash2 } from 'lucide-react'
+import { BookOpen, LockKeyhole, Plus, Trash2, X } from 'lucide-react'
 import { useMutation } from '@tanstack/react-query'
 import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -6,7 +6,10 @@ import type { ModelListRow } from '@/features/models/types'
 import { AXIS_LABEL, INDEPENDENT_AXES, MODAL_AXES } from '@/features/models/types'
 import { metadataDraft, metadataPayload, priceFromMicro, pricingAxes, pricesFromRatios, ratiosFromPrices, usdMicro, validLimit, validRatio } from './model-config'
 import { ModelMetadataFields } from './ModelMetadataFields'
-import { ModelOptionsSection } from './ModelOptionsSection'
+import { ModelCapabilityTags } from './ModelCapabilityTags'
+import { ModelOptionsSection, type ModelPane } from './ModelOptionsSection'
+import { ModalDialog } from '@/components/ui/dialog'
+import { numberFormat } from '@/lib/intl-cache'
 import { ModelTemplatePicker } from './ModelTemplatePicker'
 import { ModelPresetSummary } from './ModelPresetSummary'
 import { CatalogSuggestionCard } from './CatalogSuggestionCard'
@@ -40,7 +43,8 @@ export function ModelDrawer({
   onCancel: () => void
   onDone: () => void
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const [info, setInfo] = useState<'rules' | 'unavailable' | null>(null)
   const [name, setName] = useState(model?.model_name ?? '')
   const [metadata, setMetadata] = useState(() => metadataDraft(model))
   const [mode, setMode] = useState(model?.pricing_mode ?? 'ratio')
@@ -81,12 +85,19 @@ export function ModelDrawer({
   const [fallbacks, setFallbacks] = useState<string[]>(model?.fallback_models ?? [])
   const namedTiers = tiers.filter((x) => x.tier.trim() !== '')
   const conversion = ratiosFromPrices(basePriceMicro, prices.input, prices.output)
+  const invalidLimits = !validLimit(metadata.context_window) || !validLimit(metadata.max_output)
+  const tierNames = new Set<string>()
+  const duplicateTiers = new Set<string>()
+  for (const { tier } of namedTiers) {
+    const key = tier.trim()
+    if (tierNames.has(key)) duplicateTiers.add(key)
+    tierNames.add(key)
+  }
+  const invalidTiers = duplicateTiers.size > 0 || namedTiers.some(x => !validRatio(x.ratio) || x.tier.trim().length > 64)
   const valid = name.trim() !== '' && name.trim().length <= 128
-    && validLimit(metadata.context_window) && validLimit(metadata.max_output)
+    && !invalidLimits && !invalidTiers
     && Object.values(axes).every(validRatio)
     && Object.values(independent).every((v) => v.trim() === '' || validRatio(v))
-    && namedTiers.every((x) => validRatio(x.ratio) && x.tier.trim().length <= 64)
-    && new Set(namedTiers.map((x) => x.tier.trim())).size === namedTiers.length
     && (mode !== 'per_call' || usdMicro(callPrice) !== null)
     && (mode !== 'tiered' || tierExpr.trim() !== '')
     && (mode !== 'ratio' || conversion !== null)
@@ -194,22 +205,22 @@ export function ModelDrawer({
   const deviations = mode === 'ratio' && benchmark
     ? (['input', 'output'] as const).map((lane) => ({ lane, ratio: priceRatio(prices[lane], benchmark[lane]) })).filter((row) => deviates(row.ratio))
     : []
-  const advancedConfigured = Object.keys(independent).length > 0 || namedTiers.length > 0 || fallbacks.length > 0
-    || ['cache_ratio', 'cache_write_ratio', ...MODAL_AXES].some((key) => Number(axes[key]) !== 1)
-  const metadataConfigured = Boolean(metadata.display_name || metadata.description || metadata.context_window || metadata.max_output
-    || metadata.input_modalities.length || metadata.output_modalities.length || Object.keys(metadata.capabilities).length)
-
-  const axisField = (key: keyof typeof AXIS_LABEL) => (
-    <ModelRateField key={key} id={`ax-${key}`} label={t(AXIS_LABEL[key])} value={axes[key] ?? '1'}
-      disabledReason={pricingDisabledReason(metadata, key)} onChange={(value) => changeAxis(key, value)} />
-  )
-  const independentField = (key: typeof INDEPENDENT_AXES[number]) => (
-    <ModelRateField key={key} id={`ind-${key}`} label={t(`admin:modelIndependent.${key}`)} value={independent[key] ?? ''}
-      placeholder={t('catalog:modelMeta.inherit')} disabledReason={pricingDisabledReason(metadata, key)}
-      onChange={(value) => setIndependent((previous) => ({ ...previous, [key]: value }))} />
-  )
-  const rateField = (key: PricingAxis) => key in AXIS_LABEL
-    ? axisField(key as keyof typeof AXIS_LABEL) : independentField(key as typeof INDEPENDENT_AXES[number])
+  const cacheLabels: Partial<Record<PricingAxis, string>> = {
+    cache_ratio: t('admin:modelSimple.cacheRead'), cache_write_ratio: t('admin:modelSimple.cacheWrite'),
+    cache_write_5m: t('admin:modelSimple.cache5m'), cache_write_1h: t('admin:modelSimple.cache1h'),
+  }
+  const rateField = (key: PricingAxis) => {
+    const separate = !(key in AXIS_LABEL)
+    const label = separate ? t(`admin:modelIndependent.${key}`) : t(AXIS_LABEL[key as keyof typeof AXIS_LABEL])
+    const inherit = (key === 'cache_write_5m' || key === 'cache_write_1h') && validRatio(axes.cache_write_ratio)
+      ? t('admin:modelSimple.inheritedRate', { rate: axes.cache_write_ratio }) : t('catalog:modelMeta.inherit')
+    return <ModelRateField key={key} id={`${separate ? 'ind' : 'ax'}-${key}`} label={cacheLabels[key] ?? label}
+      value={separate ? independent[key] ?? '' : axes[key] ?? '1'} placeholder={separate ? inherit : undefined}
+      disabledReason={pricingDisabledReason(metadata, key)} onChange={value => {
+        if (separate) setIndependent(previous => ({ ...previous, [key]: value }))
+        else changeAxis(key, value)
+      }} />
+  }
   const applicable = <T extends PricingAxis>(keys: readonly T[]) => keys.filter((key) => !pricingDisabledReason(metadata, key))
   const cacheAxes = applicable(['cache_ratio', 'cache_write_ratio'] as const)
   const ttlAxes = applicable(INDEPENDENT_AXES.slice(0, 2))
@@ -217,12 +228,82 @@ export function ModelDrawer({
   const modalCacheAxes = applicable(INDEPENDENT_AXES.slice(2, -1))
   const unavailableAxes = (['cache_ratio', 'cache_write_ratio', ...MODAL_AXES, ...INDEPENDENT_AXES] as const)
     .filter((key) => pricingDisabledReason(metadata, key))
-  const hasUnavailableValues = unavailableAxes.some((key) => key in AXIS_LABEL ? Number(axes[key]) !== 1 : Boolean(independent[key]?.trim()))
+  const overrideCount = (keys: PricingAxis[]) => keys.filter(key => key in AXIS_LABEL ? Number(axes[key]) !== 1 : Boolean(independent[key]?.trim())).length
+  const hasUnavailableValues = overrideCount(unavailableAxes) > 0
 
-  const snapshot = JSON.stringify({ name, mode, callPrice, metadata, prices, independent, axes, tierExpr, tiers, fallbacks })
-  const [original] = useState(snapshot)
-  const dirty = snapshot !== original
+  const metadataState = JSON.stringify(metadata)
+  const pricingState = JSON.stringify({ axes, independent, tiers, fallbacks })
+  const [original] = useState({ metadataState, pricingState, name, mode, callPrice, prices, tierExpr })
+  const specsChanged = metadataState !== original.metadataState
+  const pricingChanged = pricingState !== original.pricingState
+  const dirty = specsChanged || pricingChanged || name !== original.name || mode !== original.mode || callPrice !== original.callPrice
+    || tierExpr !== original.tierExpr || prices.input !== original.prices.input || prices.output !== original.prices.output
   const { quick } = surface
+  const context = Number(metadata.context_window)
+  const limit = numberFormat(i18n.language)
+  const formattedContext = context > 0 && context % 1000 === 0
+    ? t('admin:modelSimple.thousands', { value: limit.format(context / 1000) }) : limit.format(context)
+  const specs = [
+    metadata.vendor.trim() || metadata.display_name.trim(),
+    metadata.kind && t(`catalog:modelKinds.${metadata.kind}`, { defaultValue: metadata.kind }),
+    metadata.context_window.trim() && !invalidLimits && t('admin:modelSimple.contextBrief', { value: formattedContext }),
+    !metadata.context_window.trim() && metadata.max_output.trim() && !invalidLimits && t('admin:modelSimple.outBrief', { value: limit.format(Number(metadata.max_output)) }),
+  ].filter(Boolean)
+  const capabilities = Object.keys(metadata.capabilities).length
+  const hasSpecs = metadata.description.trim() || metadata.input_modalities.length || metadata.output_modalities.length
+  const metadataSummary = specs.join(' · ') || (capabilities ? t('admin:modelSimple.capabilityCount', { n: capabilities })
+    : hasSpecs ? t('admin:modelSimple.specsSet') : t('admin:modelSimple.noSpecs'))
+  const perToken = mode !== 'per_call'
+  const modal = [...modalAxes, ...modalCacheAxes]
+  const cache = [...cacheAxes, ...ttlAxes]
+  const customTtl = overrideCount(ttlAxes)
+  const customModal = overrideCount(modal)
+  const firstPricePane = (perToken && cache.length && 'model-cache-section')
+    || (perToken && modal.length && 'model-modal-section') || (mode === 'ratio' && 'model-ratio-editor')
+    || (model?.fallback_models?.length ? 'model-fallback-section' : 'model-tiers-section')
+  const summary = [
+    perToken && cacheAxes.length > 0 && t('admin:modelSimple.readRate', { rate: axes.cache_ratio }),
+    perToken && cacheAxes.length > 0 && t('admin:modelSimple.writeRate', { rate: axes.cache_write_ratio }),
+    perToken && customTtl > 0 && t('admin:modelSimple.independentCount', { n: customTtl }),
+    perToken && customModal > 0 && t('admin:modelSimple.modalityCount', { n: customModal }),
+    namedTiers.length > 0 && t('admin:modelSimple.tierCount', { n: namedTiers.length }),
+    fallbacks.length > 0 && t('admin:modelSimple.fallbackCount', { n: fallbacks.length }),
+    perToken && hasUnavailableValues && t('admin:modelSimple.oldValues'),
+  ].filter(Boolean).join(' · ') || (mode === 'ratio'
+    ? t('admin:modelSimple.ratioBrief', { model: axes.model_ratio, completion: axes.completion_ratio })
+    : t('admin:modelSimple.defaultRules'))
+  const invalidAxis = (key: PricingAxis) => key in AXIS_LABEL ? !validRatio(axes[key]) : Boolean(independent[key]?.trim()) && !validRatio(independent[key])
+  const rateError = (keys: PricingAxis[], section: string) => keys.some(invalidAxis) ? t('admin:modelSimple.invalidRates', { section }) : undefined
+  const inactiveError = unavailableAxes.some(invalidAxis) || mode !== 'ratio' && invalidAxis('model_ratio')
+    || !perToken && [...cache, ...modal, 'completion_ratio' as const].some(invalidAxis)
+  const pricePanes: ModelPane[] = []
+  if (mode === 'ratio') pricePanes.push({
+    id: 'model-ratio-editor', label: t('admin:modelSimple.ratioEditor'), shortLabel: t('admin:modelSimple.ratioShort'),
+    error: rateError(['model_ratio', 'completion_ratio'], t('admin:modelSimple.ratioEditor')),
+    content: <>
+      <div className="grid max-w-xl grid-cols-2 gap-3">{rateField('model_ratio')}{rateField('completion_ratio')}</div>
+      <p className="text-xs leading-5 text-muted-foreground">{t('admin:modelSimple.ratioHelp')}</p>
+    </>,
+  })
+  if (perToken && cache.length) pricePanes.push({
+    id: 'model-cache-section', label: t('admin:modelSimple.cacheTitle'), shortLabel: t('admin:modelSimple.cacheShort'),
+    error: rateError(cache, t('admin:modelSimple.cacheTitle')),
+    content: <>
+      <div className="grid grid-cols-2 gap-3 @min-[38rem]/model-options:grid-cols-4">{cache.map(rateField)}</div>
+      <p className="text-xs leading-5 text-muted-foreground">{t('admin:modelSimple.cacheHelp')}</p>
+    </>,
+  })
+  if (perToken && modal.length) pricePanes.push({
+    id: 'model-modal-section', label: t('admin:modelSimple.modalTitle'), shortLabel: t('admin:modelSimple.modalShort'),
+    error: rateError(modal, t('admin:modelSimple.modalTitle')),
+    content: <>
+      <div className="grid grid-cols-2 gap-3 @min-[38rem]/model-options:grid-cols-4">{modal.map(rateField)}</div>
+      <p className="text-xs leading-5 text-muted-foreground">{t('admin:axesModalHint')} {t('catalog:modelMeta.independentHint')}</p>
+    </>,
+  })
+  const unavailableTitle = t('admin:modelSimple.unavailableTitle', { n: unavailableAxes.length })
+  const rulesTitle = t('admin:modelSimple.billingNotes')
+  const toolClass = 'flex min-h-11 items-center gap-1.5 rounded-sm text-xs text-muted-foreground outline-none hover:text-primary-ink focus-visible:outline-2 focus-visible:outline-ring md:min-h-9'
   const reference = referencePreset ? <ModelPresetSummary preset={referencePreset} metadata={metadata} applied={Boolean(appliedPreset)}
     canApplyPrice={mode === 'ratio'} onApplyPrice={applyReferencePrice} /> : null
   return (
@@ -333,127 +414,101 @@ export function ModelDrawer({
           <div className="flex flex-col gap-1.5"><Label htmlFor="m-tier-expr">{t('admin:tierExpr')}</Label>
             <Input id="m-tier-expr" className="font-mono" placeholder="0:2.5,128000:5" value={tierExpr} onChange={(e) => setTierExpr(e.target.value)} /></div>
           <p className="text-xs leading-5 text-muted-foreground">{t('admin:tierExprHint')}</p>
-          <div className="grid grid-cols-2 gap-3">{axisField('completion_ratio')}</div>
+          <div className="grid grid-cols-2 gap-3">{rateField('completion_ratio')}</div>
         </>}
       </FieldGroup>
 
-      {!quick && <>
-      <ModelOptionsSection id="model-metadata-section" title={t('admin:modelSimple.metadataTitle')}
-        hint={t(metadataConfigured ? 'admin:modelSimple.metadataConfigured' : 'admin:modelSimple.metadataHint')} configured={metadataConfigured}>
-        {model && referencePreset && <div className="space-y-2 rounded-lg bg-muted/50 p-3">
-          <p className="text-xs leading-5 text-muted-foreground">{t('admin:modelPreset.replaceHint')}</p>
-          <Button size="sm" variant="outline" onClick={() => {
-            setMetadata((previous) => ({ ...presetMetadata(referencePreset), display_name: previous.display_name || referencePreset.displayName,
-              description: previous.description }))
-            setAppliedPreset(referencePreset)
-          }}>{t('admin:modelPreset.replaceSpecs')}</Button>
-        </div>}
-        <ModelMetadataFields value={metadata} onChange={setMetadata} basic />
-        <ModelMetadataFields value={metadata} onChange={setMetadata} />
-        <ModelMetadataFields value={metadata} onChange={setMetadata} capabilities />
-        {!model && <ModelOptionsSection id="model-template-section" title={t('admin:modelSimple.templateTitle')}
-          hint={templateSource ? t('admin:modelSimple.templateSource', { name: templateSource }) : undefined} configured={Boolean(templateSource)}>
-          <p className="mb-3 text-xs leading-5 text-muted-foreground">{t('admin:modelSimple.templateHint')}</p>
-          <ModelTemplatePicker onApply={applyTemplate} />
-        </ModelOptionsSection>}
-      </ModelOptionsSection>
-      <ModelOptionsSection id="model-advanced-section" title={t('admin:modelSimple.advancedTitle')}
-        hint={t(advancedConfigured ? 'admin:modelSimple.advancedConfigured' : 'admin:modelSimple.advancedHint')} configured={advancedConfigured}>
-      <div className="space-y-3">
-      {mode === 'ratio' && <ModelOptionsSection id="model-ratio-editor" title={t('admin:modelSimple.ratioEditor')}>
-        <div className="grid grid-cols-2 gap-3">{axisField('model_ratio')}{axisField('completion_ratio')}</div>
-      </ModelOptionsSection>}
-      {mode !== 'per_call' && <>
-      {(cacheAxes.length > 0 || ttlAxes.length > 0) && <ModelOptionsSection id="model-cache-section" title={t('admin:modelSimple.cacheTitle')}
-        configured={Number(axes.cache_ratio) !== 1 || Number(axes.cache_write_ratio) !== 1 || Boolean(independent.cache_write_5m || independent.cache_write_1h)}>
-      <div className="space-y-3">
-        {cacheAxes.length > 0 && <div className="grid grid-cols-2 gap-3">{cacheAxes.map(axisField)}</div>}
-        {ttlAxes.length > 0 && <ModelOptionsSection id="model-cache-ttl-section" title={t('admin:modelSimple.ttlRates')}
-          configured={ttlAxes.some((key) => Boolean(independent[key]?.trim()))}>
-          <p className="mb-3 text-xs leading-5 text-muted-foreground">{t('catalog:modelMeta.independentHint')}</p>
-          <div className="grid grid-cols-2 gap-3">{ttlAxes.map(independentField)}</div>
-        </ModelOptionsSection>}
-      </div>
-      </ModelOptionsSection>}
-      {(modalAxes.length > 0 || modalCacheAxes.length > 0) && <ModelOptionsSection id="model-modal-section" title={t('admin:modelSimple.modalTitle')}
-        configured={MODAL_AXES.some((key) => Number(axes[key]) !== 1) || INDEPENDENT_AXES.slice(2).some((key) => independent[key] !== undefined)}>
-      <div className="space-y-3">
-        {modalAxes.length > 0 && <div className="grid grid-cols-2 gap-3">{modalAxes.map(rateField)}</div>}
-        {modalCacheAxes.length > 0 && <ModelOptionsSection id="model-modal-cache-section" title={t('admin:modelSimple.modalCacheTitle')}
-          configured={modalCacheAxes.some((key) => Boolean(independent[key]?.trim()))}>
-          <p className="mb-3 text-xs leading-5 text-muted-foreground">{t('catalog:modelMeta.independentHint')}</p>
-          <div className="grid grid-cols-2 gap-3">{modalCacheAxes.map(independentField)}</div>
-        </ModelOptionsSection>}
-      </div>
-      </ModelOptionsSection>}
-      {unavailableAxes.length > 0 && <ModelOptionsSection id="model-unavailable-section"
-        title={t('admin:modelSimple.unavailableTitle', { n: unavailableAxes.length })} configured={hasUnavailableValues}>
-        <p className="mb-3 text-xs leading-5 text-muted-foreground">{t('catalog:modelMeta.rateAvailabilityHint')}</p>
-        <div className="grid grid-cols-2 gap-3">{unavailableAxes.map(rateField)}</div>
-      </ModelOptionsSection>}
-      <ModelOptionsSection id="model-billing-notes" title={t('admin:modelSimple.billingNotes')}>
-        <div className="space-y-2 text-xs leading-5 text-muted-foreground">
-          <p>{t('admin:cachePricingHint', { read: axes.cache_ratio, write: axes.cache_write_ratio })}</p>
-          <p>{t('catalog:modelMeta.independentHint')}</p>
-          <p>{t('catalog:modelMeta.ttlHint')}</p>
-          <p>{t('admin:axesModalHint')}</p>
-        </div>
-      </ModelOptionsSection>
-      </>}
-      <ModelOptionsSection id="model-fallback-section" title={t('admin:fallbackModels')} hint={t('admin:fallbackModelsHint')} configured={fallbacks.length > 0}>
-      <FieldGroup title={t('admin:fallbackModels')} hint={t('admin:fallbackModelsHint')}>
-        <ModelTagsInput
-          id="m-fallbacks"
-          value={fallbacks}
-          onChange={setFallbacks}
-          placeholder="gpt-4o-mini"
-        />
-      </FieldGroup>
-      </ModelOptionsSection>
-      <ModelOptionsSection id="model-tiers-section" title={t('admin:tierRatios')} hint={t('admin:tierRatiosHint')} configured={namedTiers.length > 0}>
-      <FieldGroup title={t('admin:tierRatios')} hint={t('admin:tierRatiosHint')}>
-        {tiers.map((row) => (
-          <div key={row.id} className="flex items-end gap-2">
-            <div className="flex flex-1 flex-col gap-1.5">
-              <Label htmlFor={`tier-${row.id}`}>{t('admin:tierName')}</Label>
-              <Input
-                id={`tier-${row.id}`}
-                value={row.tier}
-                placeholder="flex"
-                onChange={(e) => { const value = e.target.value; setTiers((ts) => ts.map((x) => (x.id === row.id ? { ...x, tier: value } : x))) }}
-              />
-            </div>
-            <div className="flex w-28 flex-col gap-1.5">
-              <Label htmlFor={`tratio-${row.id}`}>{t('admin:ruleMultiplier')}</Label>
-              <Input
-                id={`tratio-${row.id}`}
-                value={row.ratio}
-                inputMode="decimal"
-                onChange={(e) => { const value = e.target.value; setTiers((ts) => ts.map((x) => (x.id === row.id ? { ...x, ratio: value } : x))) }}
-              />
-            </div>
-            <IconButton
-              icon={Trash2}
-              label={t('common:delete')}
-              variant="destructive"
-              onClick={() => setTiers((ts) => ts.filter((x) => x.id !== row.id))}
-            />
+      {!quick && <div data-slot="model-options" className="min-w-0 border-y border-border max-md:[&_input:not([type=checkbox])]:min-h-11 max-md:[&_select]:min-h-11">
+        <ModelOptionsSection id="model-metadata-section" title={t('admin:modelSimple.metadataTitle')}
+          summary={metadataSummary} dirty={specsChanged} initial="model-specs" panes={[
+            {
+              id: 'model-specs', label: t('admin:modelSimple.specs'),
+              error: invalidLimits ? t('admin:modelSimple.invalidLimits') : undefined,
+              content: <>
+                {model && referencePreset && <div className="flex flex-wrap items-center justify-between gap-2 text-xs leading-5 text-muted-foreground">
+                  <p>{t('admin:modelPreset.replaceHint')}</p>
+                  <Button size="sm" variant="outline" onClick={() => {
+                    setMetadata(previous => ({ ...presetMetadata(referencePreset), display_name: previous.display_name || referencePreset.displayName,
+                      description: previous.description }))
+                    setAppliedPreset(referencePreset)
+                  }}>{t('admin:modelPreset.replaceSpecs')}</Button>
+                </div>}
+                <ModelMetadataFields value={metadata} onChange={setMetadata} />
+              </>,
+            },
+            { id: 'model-capability-editor', label: t('admin:modelSimple.caps'), content: <ModelCapabilityTags value={metadata} onChange={setMetadata} /> },
+            ...(!model ? [{
+              id: 'model-template-section', label: t('admin:modelSimple.template'),
+              content: <>
+                <p className="text-xs leading-5 text-muted-foreground">{templateSource ? t('admin:modelSimple.templateSource', { name: templateSource }) : t('admin:modelSimple.templateHint')}</p>
+                <ModelTemplatePicker onApply={applyTemplate} />
+              </>,
+            }] : []),
+          ]} />
+        <ModelOptionsSection id="model-advanced-section" title={t('admin:modelSimple.advancedTitle')}
+          summary={summary} dirty={pricingChanged} error={inactiveError ? t('admin:modelSimple.inactiveInvalid') : undefined}
+          initial={firstPricePane}
+          tools={perToken && <>
+            {unavailableAxes.length > 0 && <button id="model-unavailable-section" type="button" aria-haspopup="dialog" className={toolClass} onClick={() => setInfo('unavailable')}>
+              <LockKeyhole aria-hidden className="size-3.5" />{unavailableTitle}
+            </button>}
+            <button id="model-billing-notes" type="button" aria-haspopup="dialog" className={toolClass} onClick={() => setInfo('rules')}>
+              <BookOpen aria-hidden className="size-3.5" />{rulesTitle}
+            </button>
+          </>}
+          panes={[...pricePanes, {
+            id: 'model-tiers-section', label: t('admin:modelSimple.tiers'), shortLabel: t('admin:modelSimple.tiersShort'),
+            error: invalidTiers ? t('admin:modelSimple.invalidTiers') : undefined,
+            content: <div className="flex min-w-0 flex-col gap-3">
+              <p className="text-xs leading-5 text-muted-foreground">{t('admin:tierRatiosHint')}</p>
+              {tiers.map(row => (
+                <div key={row.id} className="flex min-w-0 max-w-xl items-end gap-2">
+                  <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                    <Label htmlFor={`tier-${row.id}`}>{t('admin:tierName')}</Label>
+                    <Input id={`tier-${row.id}`} value={row.tier} placeholder="flex"
+                      aria-invalid={row.tier.trim().length > 64 || duplicateTiers.has(row.tier.trim()) || undefined}
+                      onChange={e => { const value = e.target.value; setTiers(ts => ts.map(x => x.id === row.id ? { ...x, tier: value } : x)) }} />
+                  </div>
+                  <div className="flex w-28 min-w-0 flex-col gap-1.5">
+                    <Label htmlFor={`tratio-${row.id}`}>{t('admin:ruleMultiplier')}</Label>
+                    <Input id={`tratio-${row.id}`} value={row.ratio} inputMode="decimal"
+                      aria-invalid={!!row.tier.trim() && !validRatio(row.ratio) || undefined}
+                      onChange={e => { const value = e.target.value; setTiers(ts => ts.map(x => x.id === row.id ? { ...x, ratio: value } : x)) }} />
+                  </div>
+                  <IconButton icon={Trash2} label={t('common:delete')} variant="destructive" onClick={() => setTiers(ts => ts.filter(x => x.id !== row.id))} />
+                </div>
+              ))}
+              <Button size="sm" variant="outline" className="self-start max-md:min-h-11"
+                onClick={() => setTiers(ts => [...ts, { id: nextTierId.current++, tier: '', ratio: '1' }])}>
+                <Plus aria-hidden className="size-4" />{t('admin:tierAdd')}
+              </Button>
+            </div>,
+          }, {
+            id: 'model-fallback-section', label: t('admin:modelSimple.fallback'), shortLabel: t('admin:modelSimple.fallbackShort'),
+            content: <>
+              <Label htmlFor="m-fallbacks">{t('admin:modelSimple.fallback')}</Label>
+              <ModelTagsInput id="m-fallbacks" value={fallbacks} onChange={setFallbacks} placeholder="gpt-4o-mini" />
+              <p className="text-xs leading-5 text-muted-foreground">{t('admin:fallbackModelsHint')}</p>
+            </>,
+          }]} />
+        <ModalDialog open={info !== null} onClose={() => setInfo(null)} ariaLabel={info === 'rules' ? rulesTitle : unavailableTitle}>
+          <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-2">
+            <h3 className="text-base font-semibold">{info === 'rules' ? rulesTitle : unavailableTitle}</h3>
+            <Button variant="ghost" size="icon" className="max-md:size-11" aria-label={t('common:close')} onClick={() => setInfo(null)}><X aria-hidden className="size-4" /></Button>
           </div>
-        ))}
-        <Button
-          size="sm"
-          variant="outline"
-          className="self-start"
-          onClick={() => setTiers((ts) => [...ts, { id: nextTierId.current++, tier: '', ratio: '1' }])}
-        >
-          <Plus className="h-4 w-4" />
-          {t('admin:tierAdd')}
-        </Button>
-      </FieldGroup>
-      </ModelOptionsSection>
-      </div>
-      </ModelOptionsSection>
-      </>}
+          <div tabIndex={0} className="min-h-0 space-y-3 overflow-y-auto overscroll-contain p-4 text-[13px] leading-5 text-muted-foreground outline-none [overflow-wrap:anywhere] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring">
+            {info === 'unavailable' ? <>
+              <p>{t('catalog:modelMeta.rateAvailabilityHint')}</p>
+              <div className="grid gap-3 sm:grid-cols-2">{unavailableAxes.map(rateField)}</div>
+            </> : <>
+              <p>{t('admin:cachePricingHint', { read: axes.cache_ratio, write: axes.cache_write_ratio })}</p>
+              <p>{t('catalog:modelMeta.independentHint')}</p>
+              <p>{t('catalog:modelMeta.ttlHint')}</p>
+              <p>{t('admin:axesModalHint')}</p>
+            </>}
+          </div>
+        </ModalDialog>
+      </div>}
       {!valid && name.trim() !== '' && <p role="status" className="rounded-lg bg-muted px-3 py-2 text-xs text-muted-foreground">{t('catalog:modelMeta.validationHint')}</p>}
       </div>
     </EditorSurface>

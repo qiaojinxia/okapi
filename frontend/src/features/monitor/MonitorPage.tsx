@@ -149,7 +149,7 @@ function OverviewTab({ interval, onLogs }: { interval: number | false; onLogs: (
           <Stat compact icon={Network} layout="stacked" label={t('monitor:network')} value={rates.net_rx_bps == null ? na : `↓ ${formatRate(rates.net_rx_bps, locale)}`}
             sub={rates.net_tx_bps == null ? undefined : `↑ ${formatRate(rates.net_tx_bps, locale)}`} />
         </div>
-        <div className="rounded-xl border border-border bg-card px-3.5 py-2.5">
+        <div className="min-w-0 border-t border-border">
           <OptionalSection id="host-details" title={t('monitor:hostDetails')} summary={t('monitor:loadNotes')}>
             <dl className="grid gap-x-6 gap-y-1 text-xs sm:grid-cols-2">
               <Kv label={t('monitor:load')} value={host.load ? `${host.load.map((l) => l.toFixed(2)).join(' / ')}${loadPct == null ? '' : ` · ${t('monitor:perCore', { v: formatPercent(loadPct, locale, 0) })}`}` : na} />

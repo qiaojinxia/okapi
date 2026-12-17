@@ -9,18 +9,20 @@ import { cn } from '@/lib/utils'
 const CLOSE_TRANSITION = { duration: 0.2, ease: EASE_OUT } as const
 const INSTANT_TRANSITION = { duration: 0.01 } as const
 
-/** Optional fields remain mounted when folded, so folding never resets a draft. */
-export function OptionalSection({ id, title, summary, hint, error, defaultOpen, onOpenChange, children }: {
+interface OptionalSectionProps {
   id: string
   title: string
   summary: string
   hint?: string
   error?: string
-  /** Start expanded, e.g. when the section is the only content of its tab. */
+  dirtyLabel?: string
+  hideSummaryWhenOpen?: boolean
   defaultOpen?: boolean
   onOpenChange?: (open: boolean) => void
   children: ReactNode
-}) {
+}
+
+export function OptionalSection({ id, title, summary, hint, error, dirtyLabel, hideSummaryWhenOpen, defaultOpen, onOpenChange, children }: OptionalSectionProps) {
   const reduced = useReducedMotion()
   const [open, setOpen] = useState(Boolean(defaultOpen))
   const [domOpen, setDomOpen] = useState(Boolean(defaultOpen))
@@ -49,7 +51,7 @@ export function OptionalSection({ id, title, summary, hint, error, defaultOpen, 
     }
   }, [open, domOpen, settled])
 
-  return <section data-slot="optional-section" className="border-t border-border py-4 first:border-t-0 first:pt-0 last:pb-0">
+  return <section data-slot="optional-section" className="min-w-0 border-t border-border first:border-t-0">
     <details
       id={id}
       className="group/optional"
@@ -70,19 +72,15 @@ export function OptionalSection({ id, title, summary, hint, error, defaultOpen, 
           event.preventDefault()
           setExpanded(!open)
         }}
-        className="-mx-1.5 flex cursor-pointer list-none items-start gap-2 rounded-lg px-1.5 py-0.5 outline-none transition-[color,background-color,border-color] duration-150 hover:bg-muted/45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden"
+        aria-expanded={open}
+        className="disclosure-trigger disclosure-with-icon flex w-full"
       >
-        <ChevronRight
-          aria-hidden
-          className={cn(
-            'mt-0.5 h-4 w-4 shrink-0 text-muted-foreground/80 transition-transform duration-200 ease-[cubic-bezier(0.2,0,0,1)]',
-            open && 'rotate-90',
-          )}
-        />
-        <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 gap-y-1">
-          <span data-slot="optional-section-title" className="text-sm font-medium">{title}</span>
-          <span className="min-w-0 break-words text-xs leading-5 text-muted-foreground">{summary}</span>
+        <ChevronRight aria-hidden className={cn('absolute start-1.5 size-4 shrink-0 text-muted-foreground transition-[rotate,color] duration-200 ease-out motion-reduce:transition-none', open && 'rotate-90 text-primary-ink')} />
+        <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-4 gap-y-0.5">
+          <span data-slot="optional-section-title" className="text-sm font-medium text-foreground [overflow-wrap:anywhere]">{title}</span>
+          {summary && summary !== error && !(hideSummaryWhenOpen && open) && <span data-slot="optional-summary" className="min-w-0 text-xs leading-5 text-balance text-muted-foreground tabular-nums [overflow-wrap:anywhere] md:text-[13px]">{summary}</span>}
         </span>
+        {dirtyLabel && !error && <span className="shrink-0 text-xs font-medium text-warning-ink">{dirtyLabel}</span>}
       </summary>
       <m.div
         initial={false}
@@ -92,6 +90,15 @@ export function OptionalSection({ id, title, summary, hint, error, defaultOpen, 
         onAnimationComplete={() => {
           if (openRef.current) {
             setSettled(true)
+            const section = innerRef.current?.closest('details')
+            const workspace = section?.closest<HTMLElement>('[data-slot$="-workspace"]')
+            const viewport = workspace?.parentElement
+            const footer = workspace?.querySelector('footer')
+            if (section && footer && viewport && section.firstElementChild === document.activeElement) {
+              const { top, bottom } = section.getBoundingClientRect()
+              const shift = Math.min(top - viewport.getBoundingClientRect().top - 8, bottom - footer.getBoundingClientRect().top + 8)
+              if (shift > 0) viewport.scrollBy({ top: shift, behavior: reduced ? 'instant' : 'smooth' })
+            }
           } else {
             setDomOpen(false)
             setSettled(false)
@@ -99,12 +106,12 @@ export function OptionalSection({ id, title, summary, hint, error, defaultOpen, 
         }}
         className={cn(settled && open ? 'overflow-visible' : 'overflow-hidden', !open && 'pointer-events-none')}
       >
-        <div ref={innerRef} className="flex min-w-0 flex-col gap-3 pt-3">
+        <div ref={innerRef} className="flex min-w-0 flex-col gap-3 pt-1 pb-4 [overflow-wrap:anywhere] sm:pl-[1.875rem]">
           {hint && <p className="text-xs leading-5 text-muted-foreground">{hint}</p>}
           {children}
         </div>
       </m.div>
     </details>
-    {error && <p role="alert" className="mt-2 text-xs leading-5 text-destructive-ink">{error}</p>}
+    {error && <p role="alert" className="pb-2 pl-7 text-xs leading-5 text-destructive-ink [overflow-wrap:anywhere]">{error}</p>}
   </section>
 }

@@ -55,12 +55,12 @@ export function LogRequestDetails({ row }: { row: {
       {models.length > 1 && <InfoItem wide label={t('logs:modelChain')} copy={chain}>{chain}</InfoItem>}
       {fields.map(([label, content]) => <InfoItem key={label} label={label} copy={content!}>{content}</InfoItem>)}
     </InfoGrid>
-    {d?.attempts?.length ? <details className="rounded-lg border border-border/70 bg-card p-3" open={d.attempts.length > 1 || d.attempts.some(a => a.outcome === 'failure')}>
-      <summary className="cursor-pointer text-[13px] leading-5 font-medium">{t('logs:attempts')} · {d.attempts.length}</summary>
-      <ol className="mt-3 space-y-3">
-        {d.attempts.map((attempt, index) => <li key={index} className={`min-w-0 space-y-2 rounded-lg p-3 text-[13px] leading-5 ${attempt.outcome === 'failure' ? 'bg-destructive-subtle ring-1 ring-inset ring-destructive-soft-border' : attempt.outcome === 'success' ? 'bg-success-subtle ring-1 ring-inset ring-success-soft-border' : 'bg-muted/35'}`}>
+    {d?.attempts?.length ? <details className="config-disclosure" open={d.attempts.length > 1 || d.attempts.some(a => a.outcome === 'failure')}>
+      <summary>{t('logs:attempts')} · {d.attempts.length}</summary>
+      <ol className="divide-y divide-border/70">
+        {d.attempts.map((attempt, index) => <li key={index} className={`min-w-0 space-y-1.5 py-2.5 text-[13px] leading-5 ${attempt.outcome === 'failure' ? 'border-s-2 border-destructive bg-destructive-subtle ps-3' : ''}`}>
           <div className="flex flex-wrap items-center gap-2"><span className="font-medium">#{index + 1} · {attempt.provider || '—'} · {t('analytics:dimChannel')} #{attempt.channel_id}</span>
-            <Badge variant={attempt.outcome === 'failure' ? 'destructive' : 'muted'}>{attempt.status || (attempt.outcome === 'failure' ? t('logs:failed') : attempt.outcome === 'success' ? t('common:success') : '—')}</Badge>
+            <Badge variant={attempt.outcome === 'failure' ? 'destructive' : attempt.outcome === 'success' ? 'success' : 'muted'}>{attempt.status || (attempt.outcome === 'failure' ? t('logs:failed') : attempt.outcome === 'success' ? t('common:success') : '—')}</Badge>
             <span className="ml-auto tabular-nums" title={t('logs:attemptDuration')}>{duration(attempt.duration_ms, locale)}</span>
           </div>
           <p className="break-words [overflow-wrap:anywhere]">{attempt.upstream_model} · {attempt.upstream_endpoint}</p>
@@ -74,10 +74,10 @@ export function LogRequestDetails({ row }: { row: {
       </ol>
       {d.attempts_truncated && <p className="mt-3 text-xs text-muted-foreground">{t('logs:attemptsTruncated')}</p>}
     </details> : null}
-    {d?.excluded?.length ? <details className="rounded-lg border border-border/70 bg-card p-3">
-      <summary className="cursor-pointer text-[13px] leading-5 font-medium">{t('logs:excludedCandidates')} · {d.excluded.length}</summary>
-      <ul className="mt-3 space-y-2">
-        {d.excluded.map((e, index) => <li key={index} className="min-w-0 rounded-lg bg-muted/30 p-3 text-[13px] leading-5">
+    {d?.excluded?.length ? <details className="config-disclosure">
+      <summary>{t('logs:excludedCandidates')} · {d.excluded.length}</summary>
+      <ul className="divide-y divide-border/70">
+        {d.excluded.map((e, index) => <li key={index} className="min-w-0 py-2 text-[13px] leading-5">
           <span className="font-medium">{t('analytics:dimChannel')} #{e.channel_id} · {t('logs:channelKey')} #{e.channel_key_id}</span>
           <p className="break-words text-muted-foreground [overflow-wrap:anywhere]">{excludedReason(e)}</p>
         </li>)}

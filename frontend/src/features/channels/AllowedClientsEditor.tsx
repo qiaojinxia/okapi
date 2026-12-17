@@ -1,4 +1,4 @@
-import { Check, ChevronDown, ChevronRight, Plus, X } from 'lucide-react'
+import { Check, Plus, X } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
@@ -234,17 +234,13 @@ export function AllowedClientsEditor({
           {renderChips(CHAT_CLIENTS)}
         </div>
 
-        <div className="flex flex-col gap-2 border-t border-border/60 pt-2.5">
+        <div className="min-w-0 border-t border-border">
           <button
             type="button"
-            onClick={() => setShowSdk((v) => !v)}
-            className="inline-flex w-fit cursor-pointer items-center gap-1 text-[11.5px] font-medium text-muted-foreground transition-[color,background-color,border-color] hover:text-foreground"
+            aria-expanded={showSdk}
+            onClick={() => setShowSdk(v => !v)}
+            className="disclosure-trigger flex w-full"
           >
-            {showSdk ? (
-              <ChevronDown aria-hidden className="h-3.5 w-3.5" />
-            ) : (
-              <ChevronRight aria-hidden className="h-3.5 w-3.5" />
-            )}
             <span>
               {showSdk ? t('admin:allowedClientsHideMore') : t('admin:allowedClientsShowMore')}
             </span>

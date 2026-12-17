@@ -79,8 +79,8 @@ export function CatalogSuggestionCard({ suggestion, snapshot, canApplyPrice, onA
     {s.notes.filter((note) => NOTE_CODES.includes(note.code)).map((note) => <p key={`${note.code}-${note.params?.above_tokens ?? ''}`} className="text-xs leading-5 text-muted-foreground">
       {t(`admin:modelCatalog.notes.${note.code}`, Object.fromEntries(NOTE_PARAMS.map((name) => [name, note.params?.[name] ?? '—'])))}
     </p>)}
-    {s.alternatives.length > 0 && <details className="text-xs leading-5 text-muted-foreground">
-      <summary className="cursor-pointer rounded-sm text-primary-ink outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">{t('admin:modelCatalog.alternatives')} {s.alternatives.length}</summary>
+    {s.alternatives.length > 0 && <details className="config-disclosure text-xs leading-5 text-muted-foreground">
+      <summary>{t('admin:modelCatalog.alternatives')}<span className="text-xs font-normal text-muted-foreground tabular-nums">{s.alternatives.length}</span></summary>
       <ul className="mt-1 space-y-0.5 font-mono">
         {s.alternatives.map((alternative) => <li key={alternative.key} className="break-all">
           {alternative.key} · {alternative.provider}

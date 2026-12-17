@@ -1,7 +1,7 @@
 import { useId, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
-import { ChevronDown, CircleHelp } from 'lucide-react'
+import { CircleHelp } from 'lucide-react'
 import { ErrorState } from '@/components/ui/state'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tooltip } from '@/components/ui/tooltip'
@@ -119,10 +119,9 @@ export function OperationsSummary({ days, range }: { days: number; range?: DateR
       <StatisticsStatus query={query} />
       <div className="ml-auto flex items-center gap-x-1.5 sm:gap-x-3">
         <Tooltip content={partialCost && !costExpanded ? t('admin:dashboardPartialCost') : ''}>
-          <button type="button" aria-expanded={costExpanded} aria-controls={costPanelId} onClick={() => setCostExpanded((expanded) => !expanded)} className="inline-flex min-h-11 items-center gap-1.5 rounded px-1 text-xs text-muted-foreground outline-none hover:bg-muted/60 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 sm:min-h-7">
-            {partialCost && <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-warning" />}
+          <button type="button" aria-expanded={costExpanded} aria-controls={costPanelId} onClick={() => setCostExpanded(expanded => !expanded)} className="disclosure-trigger disclosure-inline text-muted-foreground">
             {t('admin:dashboardCostDetails')}
-            <ChevronDown aria-hidden size={13} className={cn('transition-transform motion-reduce:transition-none', costExpanded && 'rotate-180')} />
+            {partialCost && <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-warning" />}
           </button>
         </Tooltip>
         <Link to="/admin/stats" search={{ ...search, measure: 'latency' }} aria-label={t('admin:dashboardQualityDetails')} className="inline-flex min-h-11 items-center rounded text-[13px] text-primary hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 sm:min-h-7">{t('admin:dashboardQualityTrend')}</Link>

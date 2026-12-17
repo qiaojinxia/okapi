@@ -1,4 +1,4 @@
-import { ArrowUpRight, ChevronDown } from 'lucide-react'
+import { ArrowUpRight } from 'lucide-react'
 import { useId, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
@@ -250,10 +250,9 @@ export function MetricsOverviewCharts({
       </Card>
       <Card className="col-span-full min-w-0" aria-label={t('monitor:metricsStatusMixTitle')} role="region">
         <button type="button" aria-expanded={expanded} aria-controls={summaryId} onClick={() => setExpanded(!expanded)}
-          className="flex min-h-12 w-full flex-wrap items-center gap-x-2 gap-y-1 rounded-xl px-3 py-2 text-xs outline-none hover:bg-muted/50 focus-visible:outline-2 focus-visible:outline-ring @min-[49rem]/monitor:hidden">
-          <span className="font-medium">{t('monitor:metricsStatusMixTitle')}</span>
-          <span className={cn('ml-auto text-muted-foreground tabular-nums', authPct != null && authPct < 85 && 'text-warning-ink')}>{t('monitor:cacheValue', { value: authPct == null ? '—' : formatPercent(authPct, locale) })}</span>
-          <ChevronDown aria-hidden className={cn('size-4 text-muted-foreground motion-safe:transition-transform', expanded && 'rotate-180')} />
+          className="disclosure-trigger flex w-full flex-wrap @min-[49rem]/monitor:hidden">
+          <span>{t('monitor:metricsStatusMixTitle')}</span>
+          <span className={cn('min-w-0 text-xs font-normal text-muted-foreground tabular-nums', authPct != null && authPct < 85 && 'text-warning-ink')}>{t('monitor:cacheValue', { value: authPct == null ? '—' : formatPercent(authPct, locale) })}</span>
         </button>
         <CardContent id={summaryId} className={cn('grid min-w-0 gap-3 px-3 py-2.5 tabular-nums @min-[49rem]/monitor:grid-cols-[1.5fr_1fr_2fr] @min-[49rem]/monitor:items-start', !expanded && '@max-[49rem]/monitor:hidden')}>
           <div className="min-w-0 space-y-1.5">
@@ -568,16 +567,12 @@ export function RoutesVisualSection({
             ]}
           />
           {routes.length > top && (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={() => setShowAll((v) => !v)}
-            >
+            <button type="button" aria-expanded={showAll} className="disclosure-trigger disclosure-inline text-muted-foreground"
+              onClick={() => setShowAll(v => !v)}>
               {showAll
                 ? t('monitor:metricsShowTopN', { n: top })
                 : t('monitor:metricsShowAllRoutes', { n: routes.length })}
-            </Button>
+            </button>
           )}
         </div>
       </div>

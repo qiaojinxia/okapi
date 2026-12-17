@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from '@tanstack/react-router'
 import type { PortalLogSearch } from '@/features/logs/search'
@@ -63,6 +63,25 @@ export function UsageOverview({ data, logSearch, metric, onMetricChange, classNa
       </div>} />
   }
 
+  const remaining = models.length - top.length
+  const toggle = remaining > 0 && (
+    <li role={expanded ? 'presentation' : undefined} className={cn('min-w-0 border-t border-border/60 transition-opacity', !expanded && active != null && active !== OTHER && 'opacity-60')}>
+      <button type="button" aria-expanded={expanded} className="disclosure-trigger flex w-full flex-wrap justify-between"
+        onClick={() => { setActive(null); setExpanded(v => !v) }} {...(!expanded && rest > 0 ? hover(OTHER) : {})}>
+        {expanded ? t('portal:showTopModels', { count: TOP }) : <>
+          <span className="flex min-w-0 items-center gap-2">
+            {rest > 0 && <span aria-hidden className="size-2 shrink-0 rounded-[2px]" style={{ background: OTHER_COLOR }} />}
+            {t('portal:otherModels', { count: remaining })}
+            <span className="sr-only">{t('portal:allModels', { count: models.length })}</span>
+          </span>
+          {rest > 0 && <span className="flex items-baseline gap-2.5 font-normal text-muted-foreground tabular-nums">
+            <span>{formatUsd(rest, locale)}</span>
+            <span className="w-12 text-right text-xs">{share(rest)}</span>
+          </span>}
+        </>}
+      </button>
+    </li>
+  )
   return <div data-slot="usage-overview" className={cn('grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,26.25rem),1fr))] items-stretch gap-4', className)}>
     <SpendTrendView rows={data.data} total={data.total} days={data.days} window={data.window} metric={metric} onMetricChange={onMetricChange} />
     <Card id="portal-models" tabIndex={-1} role="region" aria-label={t('portal:modelSnapshot')}
@@ -91,7 +110,7 @@ export function UsageOverview({ data, logSearch, metric, onMetricChange, classNa
                   : t('portal:modelCacheHit', { v: formatBp(hit.bp, locale) }),
               ].filter((part) => part !== null)
               const dimmed = active != null && active !== model.model
-              return <li key={model.model} className="min-w-0 border-t border-border/60 first:border-t-0">
+              const row = <li key={model.model} className="min-w-0 border-t border-border/60 first:border-t-0">
                 <Link to="/portal/logs" disabled={!logSearch} search={{ ...logSearch, model: model.model }} aria-label={t('portal:modelLogs', { model: model.model })} {...hover(model.model)}
                   className={cn('group grid min-w-0 grid-cols-[1.25rem_minmax(0,1fr)_auto] gap-x-3 gap-y-1 rounded-md px-1 py-3.5 outline-none transition-[background-color,opacity] hover:bg-muted/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 aria-disabled:pointer-events-none aria-disabled:opacity-60', dimmed && 'opacity-60')}>
                   <span aria-hidden className="pt-0.5 text-xs tabular-nums text-muted-foreground">{index + 1}</span>
@@ -109,29 +128,9 @@ export function UsageOverview({ data, logSearch, metric, onMetricChange, classNa
                   </span>
                 </Link>
               </li>
+              return index === TOP - 1 ? <Fragment key={model.model}>{row}{toggle}</Fragment> : row
             })}
-            {!expanded && rest > 0 && <li className={cn('min-w-0 border-t border-border/60 transition-opacity', active != null && active !== OTHER && 'opacity-60')}>
-              <button
-                type="button"
-                onClick={() => setExpanded(true)}
-                {...hover(OTHER)}
-                className="grid w-full cursor-pointer grid-cols-[1.25rem_minmax(0,1fr)_auto] gap-x-3 rounded-md px-1 py-3.5 text-left text-sm text-muted-foreground outline-none transition-[background-color,color] hover:bg-muted/50 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
-              >
-                <span aria-hidden />
-                <span className="flex min-w-0 items-center gap-2">
-                  <span aria-hidden className="size-2 shrink-0 rounded-[2px]" style={{ background: OTHER_COLOR }} />
-                  <span className="min-w-0 truncate">{t('portal:otherModels', { count: models.length - top.length })}</span>
-                </span>
-                <span className="flex items-baseline gap-2.5 tabular-nums">
-                  <span>{formatUsd(rest, locale)}</span>
-                  <span className="w-12 text-right text-xs">{share(rest)}</span>
-                </span>
-              </button>
-            </li>}
           </ol>
-          {models.length > TOP && <Button variant="ghost" size="xs" className="-ml-1.5 self-start" aria-expanded={expanded} onClick={() => setExpanded((v) => !v)}>
-            {expanded ? t('portal:showTopModels', { count: TOP }) : t('portal:allModels', { count: models.length })}
-          </Button>}
         </>}
       </div>
     </Card>

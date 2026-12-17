@@ -164,10 +164,10 @@ test('目录建议卡：价格、缓存倍率、规格和注意事项；填入�
   await card.getByRole('button', { name: '带入规格' }).click()
 
   await d.locator('#model-advanced-section > summary').click()
-  await d.locator('#model-cache-section > summary').click()
+  await expect(d.locator('[role=tab][aria-controls=model-cache-section]')).toHaveAttribute('aria-selected', 'true')
   await expect(d.locator('#ax-cache_ratio')).toHaveValue('0.1')
   await expect(d.locator('#ax-cache_write_ratio')).toHaveValue('1.25')
-  await d.locator('#model-cache-ttl-section > summary').click()
+  await expect(d.locator('#ind-cache_write_1h')).toBeVisible()
   await expect(d.locator('#ind-cache_write_1h')).toHaveValue('2')
 
   await d.getByRole('button', { name: '保存', exact: true }).click()

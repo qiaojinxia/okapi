@@ -1,4 +1,4 @@
-import { Plus, Sparkles, Trash2 } from 'lucide-react'
+import { Plus, Trash2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Badge } from '@/components/ui/badge'
@@ -18,7 +18,6 @@ import {
   type OverrideOp,
   type RequestOverrideRule,
 } from '@/features/channels/types'
-import { cn } from '@/lib/utils'
 
 interface ConditionDraft {
   id: number
@@ -534,23 +533,16 @@ export function RequestOverridesEditor({
         <Button type="button" size="sm" variant="ghost" className="text-xs text-muted-foreground" onClick={() => addRule(PRESETS.block)}>
           + {t('admin:requestOverridesPresetBlock')}
         </Button>
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          className="ml-auto text-xs"
-          aria-expanded={templatesOpen}
-          onClick={() => setTemplatesOpen((v) => !v)}
-        >
-          <Sparkles aria-hidden className="h-3.5 w-3.5 text-primary-ink" />
+        <button type="button" className="disclosure-trigger disclosure-inline ml-auto text-muted-foreground"
+          aria-expanded={templatesOpen} onClick={() => setTemplatesOpen(v => !v)}>
           {t('admin:requestOverridesTemplates', { n: REQUEST_OVERRIDE_PRESETS.length })}
-        </Button>
+        </button>
       </div>
 
       {templatesOpen && (
         <div
           data-slot="override-rule-templates"
-          className="flex flex-col gap-2.5 rounded-xl border border-border/75 bg-muted/20 p-2.5"
+          className="flex min-w-0 flex-col gap-2 border-t border-border pt-2"
         >
           <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={t('admin:overrideTemplateCategories')}>
             {OVERRIDE_TEMPLATE_CATEGORIES.map((cat) => {
@@ -561,12 +553,7 @@ export function RequestOverridesEditor({
                   type="button"
                   aria-pressed={active}
                   onClick={() => setTemplateCat(cat)}
-                  className={cn(
-                    'cursor-pointer rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors',
-                    active
-                      ? 'border-primary-soft-border bg-primary-soft text-primary-ink'
-                      : 'border-border/80 bg-card text-muted-foreground hover:border-muted-foreground/40 hover:text-foreground',
-                  )}
+                  className="disclosure-choice"
                 >
                   {t(`admin:overridePresetCat_${cat}`)}
                 </button>
@@ -580,7 +567,7 @@ export function RequestOverridesEditor({
                 type="button"
                 data-override-preset={preset.id}
                 onClick={() => addRules(preset.rules)}
-                className="flex min-w-0 cursor-pointer flex-col gap-1 rounded-lg border border-border/75 bg-card p-2.5 text-left transition-colors hover:border-primary/45 hover:bg-primary-subtle/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
+                className="flex min-w-0 cursor-pointer flex-col gap-1 border-b border-border/70 px-2 py-2.5 text-left outline-none transition-colors hover:bg-muted/45 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="truncate text-xs font-medium text-foreground">

@@ -3,7 +3,6 @@ import {
   ArrowDown,
   Bot,
   CheckCircle2,
-  ChevronRight,
   Download,
   Eraser,
   FileCode2,
@@ -1686,22 +1685,23 @@ function Workspace({ userId, group }: { userId: number | undefined; group: strin
                 onChange={(e) => setSystem(e.target.value)}
               />
             </Field>
-            <details open={toolsOpen} data-slot="playground-tools" className="group rounded-lg border border-border bg-card">
+            <details open={toolsOpen} data-slot="playground-tools" className="config-disclosure border-b border-border">
               <summary
-                onClick={(event) => {
+                className="flex-wrap gap-y-1"
+                onClick={event => {
                   event.preventDefault()
-                  setToolsOpen((open) => !open)
+                  setToolsOpen(open => !open)
                 }}
-                className="flex cursor-pointer list-none items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 [&::-webkit-details-marker]:hidden"
               >
-                <ChevronRight aria-hidden className="h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform group-open:rotate-90" />
-                <Wrench aria-hidden className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                <span className="flex-1">{t('portal:playgroundTools')}</span>
+                <span>{t('portal:playgroundTools')}</span>
                 {toolsParsed.tools !== null && (
-                  <Badge variant="muted">{t('portal:playgroundToolsCount', { n: toolsParsed.tools.length })}</Badge>
+                  <span className="text-xs font-normal text-muted-foreground tabular-nums">{t('portal:playgroundToolsCount', { n: toolsParsed.tools.length })}</span>
                 )}
+                {!toolsOpen && toolsParsed.error && <span className="text-xs font-normal text-destructive-ink">
+                  {t(toolsParsed.error === 'syntax' ? 'portal:playgroundToolsSyntax' : 'portal:playgroundToolsShape')}
+                </span>}
               </summary>
-              <div className="flex flex-col gap-2 border-t border-border p-3">
+              <div className="flex min-w-0 flex-col gap-2">
                 <Field
                   label={t('portal:playgroundToolsJson')}
                   htmlFor={ids.tools}
@@ -1952,12 +1952,9 @@ const TurnBubble = memo(function TurnBubble({
       <div className="min-w-0 flex-1 space-y-2">
         <div className="min-w-0 text-sm leading-6 text-foreground">
           {turn.reasoning !== undefined && turn.reasoning !== '' && (
-            <details className="group mb-2.5 rounded-lg border border-border/70 bg-muted/25 px-3 py-2 text-xs text-muted-foreground">
-              <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded-sm font-medium outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 [&::-webkit-details-marker]:hidden">
-                <ChevronRight aria-hidden className="h-3.5 w-3.5 shrink-0 transition-transform group-open:rotate-90" />
-                {t('portal:playgroundReasoning')}
-              </summary>
-              <div className="mt-1.5 whitespace-pre-wrap leading-5">{turn.reasoning}</div>
+            <details className="config-disclosure mb-2.5 text-xs text-muted-foreground">
+              <summary>{t('portal:playgroundReasoning')}</summary>
+              <div className="leading-5 whitespace-pre-wrap [overflow-wrap:anywhere]">{turn.reasoning}</div>
             </details>
           )}
           {turn.content !== '' && <Markdown source={turn.content} />}

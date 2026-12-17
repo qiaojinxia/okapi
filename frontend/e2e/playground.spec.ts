@@ -815,6 +815,11 @@ test('工具定义：折叠区里填 JSON，非法时报错并禁发，合法时
 
   await box.fill('{not json')
   await expect(page.getByRole('dialog').getByText('Not valid JSON.')).toBeVisible()
+  await section.locator('summary').press('Space')
+  await expect(box).toBeHidden()
+  await expect(section.locator('summary')).toContainText('Not valid JSON.')
+  await section.locator('summary').press('Enter')
+  await expect(box).toHaveValue('{not json')
   await closeSettings(page)
   await expect(page.getByRole('button', { name: 'Send' })).toBeDisabled()
 

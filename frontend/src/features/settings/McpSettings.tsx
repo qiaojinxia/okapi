@@ -120,7 +120,7 @@ export function McpSettings() {
             {connection.isError && <Alert tone="destructive" title={t('admin:mcpTestFailed')}><p className="text-xs leading-5">{t(CONNECTION_ERRORS[connection.error instanceof McpConnectionError ? connection.error.reason : 'network'])}</p></Alert>}
             {connection.isSuccess && <>
               <Alert tone="success" title={t('admin:mcpTestSuccess')}><p className="break-words text-xs leading-5">{connection.data.server} · {connection.data.version} · {connection.data.protocol}</p><p className="text-xs leading-5">{t('admin:mcpToolCount', { n: connection.data.tools.length })}</p></Alert>
-              <details className="min-w-0 rounded-md border border-border p-3"><summary className="cursor-pointer text-xs font-medium">{t('admin:mcpToolList')}</summary><ul className="mt-3 max-h-64 space-y-3 overflow-y-auto">{connection.data.tools.map((tool, index) => <li key={`${tool.name}-${index}`} className="break-words text-xs"><code className="font-medium break-all">{tool.name}</code><p className="mt-1 leading-5 text-muted-foreground">{tool.description}</p></li>)}</ul></details>
+              <details className="config-disclosure min-w-0 border-y border-border"><summary>{t('admin:mcpToolList')}</summary><ul className="mt-3 max-h-64 space-y-3 overflow-y-auto">{connection.data.tools.map((tool, index) => <li key={`${tool.name}-${index}`} className="break-words text-xs"><code className="font-medium break-all">{tool.name}</code><p className="mt-1 leading-5 text-muted-foreground">{tool.description}</p></li>)}</ul></details>
             </>}
             <p className="text-xs leading-5 text-muted-foreground">{t('admin:mcpTestScope')}</p>
           </CardContent>

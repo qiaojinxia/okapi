@@ -643,7 +643,7 @@ test('模型抽屉档位行：删掉中间一档后倍率不串到别的档位�
   await page.getByRole('row').filter({ hasText: 'gpt-5' }).getByRole('button', { name: '编辑', exact: true }).click()
   const drawer = page.locator('[data-slot="model-workspace"]')
   await drawer.locator('#model-advanced-section > summary').click()
-  await drawer.locator('#model-tiers-section > summary').click()
+  await drawer.locator('[role=tab][aria-controls=model-tiers-section]').click()
   const names = drawer.getByLabel('档位名', { exact: true })
   const ratios = drawer.getByLabel('命中倍率', { exact: true })
   for (const [name, ratio] of [['flex', '0.5'], ['batch', '0.6'], ['priority', '2']]) {
@@ -684,14 +684,13 @@ test('模型定价抽屉：倍率轴按十进制字符串提交，空档位行�
   await expect(drawer.locator('#m-name')).toHaveValue('gpt-5')
   await expect(drawer.locator('#m-name')).toHaveAttribute('readonly', '')
   await drawer.locator('#model-advanced-section > summary').click()
-  await drawer.locator('#model-ratio-editor > summary').click()
-  await drawer.locator('#model-cache-section > summary').click()
-  await drawer.locator('#model-tiers-section > summary').click()
+  await drawer.locator('[role=tab][aria-controls=model-ratio-editor]').click()
   await expect(drawer.locator('#ax-model_ratio')).toHaveValue('1.25')
-  await expect(drawer.locator('#ax-cache_write_ratio')).toHaveValue('1')
-
   await drawer.locator('#ax-model_ratio').fill('1.5')
+  await drawer.locator('[role=tab][aria-controls=model-cache-section]').click()
+  await expect(drawer.locator('#ax-cache_write_ratio')).toHaveValue('1')
   await drawer.locator('#ax-cache_ratio').fill('0.125')
+  await drawer.locator('[role=tab][aria-controls=model-tiers-section]').click()
   await drawer.getByRole('button', { name: '添加档位' }).click()
   await drawer.locator('#tier-0').fill('flex')
   await drawer.locator('#tratio-0').fill('0.5')
@@ -2485,13 +2484,13 @@ test('渠道 key 级参数：权重与并发上限各自 PATCH（空并发 = nul
 
   await drawer.locator('#kw-501').fill('30')
   await drawer.locator('#kc-501').fill('4')
-  const row501 = drawer.locator('#kw-501').locator('xpath=ancestor::div[contains(@class,"rounded-md")][1]')
+  const row501 = drawer.locator('[data-slot=channel-key-row]').filter({ has: page.locator('#kw-501') })
   let done = page.waitForRequest((r) => r.method() === 'PATCH' && r.url().endsWith('/keys/501'))
   await row501.getByRole('button', { name: '保存', exact: true }).click()
   await done
   expect(calls[0]).toEqual({ path: '/admin/channels/42/keys/501', method: 'PATCH', body: { weight: 30, max_concurrency: 4 } })
 
-  const row502 = drawer.locator('#kw-502').locator('xpath=ancestor::div[contains(@class,"rounded-md")][1]')
+  const row502 = drawer.locator('[data-slot=channel-key-row]').filter({ has: page.locator('#kw-502') })
   await drawer.locator('#kc-502').fill('')
   done = page.waitForRequest((r) => r.method() === 'PATCH' && r.url().endsWith('/keys/502'))
   await row502.getByRole('button', { name: '保存', exact: true }).click()

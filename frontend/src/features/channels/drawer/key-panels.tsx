@@ -30,11 +30,9 @@ export function KeySchedule({ channel, onDone, onDirtyChange }: {
     <KeyParamRow key={k.id} channelId={channel.id} provider={channel.provider} row={k}
       showIdentity={keys.length > 1} showCredential={false} refreshEnabled={refreshEnabled} onDone={onDone} onDirtyChange={change} />
   ))
+  if (keys.length <= 1) return <>{rows}</>
   return (
-    <section data-slot="channel-key-schedule" className="border-t border-border py-4 first:border-t-0 first:pt-0 last:pb-0">
-      {keys.length <= 1 ? rows
-        : <FieldGroup title={t('admin:channelKeys')} hint={t('admin:channelKeysHint')}>{rows}</FieldGroup>}
-    </section>
+    <FieldGroup title={t('admin:channelKeys')} hint={t('admin:channelKeysHint')}>{rows}</FieldGroup>
   )
 }
 

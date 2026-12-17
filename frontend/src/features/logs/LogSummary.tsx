@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next'
 import { useState } from 'react'
-import { ArrowUpRight, ChevronDown, CircleHelp } from 'lucide-react'
+import { ArrowUpRight, CircleHelp } from 'lucide-react'
 import { Stat } from '@/components/ui/stat'
 import { Button } from '@/components/ui/button'
 import { Tooltip } from '@/components/ui/tooltip'
@@ -78,11 +78,10 @@ export function LogSummary({ data, loading, error, onRetry, layout = 'page', onO
       { label: t('logs:avgTtft'), value: duration(valid?.avg_ttft_ms, locale), hint: valid && valid.ttft_samples > 0 ? t('logs:timingSamples', { n: valid.ttft_samples, latency: duration(valid.avg_latency_ms, locale) }) : t('logs:noTtftSamples') },
     ]
     return <section aria-label={t('logs:summary')} aria-busy={loading} className="shrink-0 overflow-hidden rounded-xl border border-border bg-card shadow-card">
-      <div className="flex min-h-7 flex-wrap items-center justify-between gap-x-3 border-b border-border/60 bg-muted/20 px-3 py-1 text-[11px] text-muted-foreground">
+      <div className="flex min-h-7 flex-wrap items-center justify-between gap-x-3 border-b border-border/60 bg-muted/20 px-3 text-[11px] text-muted-foreground">
         <Tooltip openOnClick content={t('logs:summaryHint')}><button type="button" className="inline-flex cursor-pointer items-center gap-1.5 rounded outline-none transition-[color,background-color,border-color] hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">{t('logs:summary')}<CircleHelp aria-hidden className="h-3 w-3" /></button></Tooltip>
-        <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)} className="ml-auto inline-flex min-h-9 cursor-pointer items-center gap-1 rounded text-xs text-primary-ink outline-none transition-colors hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 md:min-h-5">
+        <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)} className="disclosure-trigger disclosure-inline ml-auto text-muted-foreground">
           {t('logs:moreMetrics')}
-          <ChevronDown aria-hidden className={`h-3 w-3 transition-transform ${expanded ? 'rotate-180' : ''}`} />
         </button>
         {error && <span role="status">{t('logs:summaryError')} <Button size="sm" variant="ghost" className="h-6 px-1" onClick={onRetry}>{t('common:retry')}</Button></span>}
       </div>
@@ -216,8 +215,8 @@ export function ExtraMetrics({ data, expanded }: { data?: Partial<LogStats>; exp
         })}
       </div>}
     </div>
-  return expanded === undefined ? <details className="border-t border-border/60 px-3 text-xs">
-    <summary className="cursor-pointer py-1.5 text-muted-foreground outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">{t('logs:moreMetrics')}</summary>
+  return expanded === undefined ? <details className="config-disclosure px-3 text-xs">
+    <summary>{t('logs:moreMetrics')}</summary>
     {content}
   </details> : <div className="border-t border-border/60 px-3 text-xs">{content}</div>
 }

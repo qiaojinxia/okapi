@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { Bell, ChevronDown, CircleAlert, Info, TriangleAlert, X } from 'lucide-react'
+import { Bell, CircleAlert, Info, TriangleAlert, X } from 'lucide-react'
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Badge } from '@/components/ui/badge'
@@ -184,7 +184,7 @@ export function NoticeCenter() {
         </div>
         <NoticeClose onClose={close} />
       </header>
-      <ul className="min-h-0 space-y-2.5 overflow-y-auto overscroll-contain px-4 py-4 sm:px-5">
+      <ul className="min-h-0 divide-y divide-border overflow-y-auto overscroll-contain px-4 py-1 sm:px-5">
         {notices.map((notice) => <li key={versionOf(notice)}>
           <NoticeItem notice={notice} unread={isUnread(notice, seen)} onOpen={() => markRead([notice], notices)} />
         </li>)}
@@ -208,29 +208,23 @@ function NoticeItem({ notice, unread, onOpen }: { notice: Notice; unread: boolea
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   return (
-    <article data-slot="notice-item" data-unread={unread || undefined}
-      className={cn('rounded-lg border transition-colors motion-reduce:transition-none',
-        unread ? 'border-primary-subtle-border bg-primary-subtle hover:border-primary/50 hover:bg-primary-soft'
-          : 'border-border bg-card hover:border-control-border hover:bg-accent/40')}>
+    <article data-slot="notice-item" data-unread={unread || undefined}>
       <button type="button" aria-expanded={open}
-        className="flex w-full items-start gap-2 rounded-[inherit] p-3 text-start focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring sm:p-3.5"
+        className="disclosure-trigger notice-trigger flex w-full"
         onClick={() => {
           setOpen(!open)
           if (!open && unread) onOpen()
         }}>
-        <span className="flex min-w-0 flex-1 flex-col gap-1.5">
-          <span className="flex flex-wrap items-center gap-2">
-            <NoticeMeta level={notice.level} updatedAt={notice.updated_at} />
-            {unread && <span data-slot="notice-unread" className="inline-flex items-center gap-1.5 text-xs font-medium text-primary-ink">
-              <span aria-hidden className="size-1.5 rounded-full bg-primary" />{t('common:noticeUnread')}
-            </span>}
-          </span>
-          <span className={cn('text-sm leading-5 [overflow-wrap:anywhere]', unread ? 'font-semibold text-foreground' : 'font-medium text-foreground/85')}>{notice.title || t('common:noticeUntitled')}</span>
-          {!open && <span aria-hidden className="line-clamp-2 text-xs leading-5 text-muted-foreground [overflow-wrap:anywhere]">{notice.body}</span>}
+        <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 py-1.5 font-normal sm:gap-x-3">
+          <span className={cn('min-w-0 text-sm leading-5 [overflow-wrap:anywhere]', unread ? 'font-semibold text-foreground' : 'font-medium text-foreground/85')}>{notice.title || t('common:noticeUntitled')}</span>
+          {unread && <span data-slot="notice-unread" className="inline-flex items-center gap-1.5 text-xs font-medium text-primary-ink sm:order-1">
+            <span aria-hidden className="size-1.5 rounded-full bg-primary" />{t('common:noticeUnread')}
+          </span>}
+          <NoticeMeta level={notice.level} updatedAt={notice.updated_at} />
+          {!open && <span aria-hidden className="order-last basis-full truncate text-xs leading-5 font-normal text-muted-foreground">{notice.body}</span>}
         </span>
-        <ChevronDown aria-hidden className={cn('mt-1 size-4 shrink-0 motion-safe:transition-[rotate,color]', open ? 'rotate-180 text-primary-ink' : 'text-muted-foreground')} />
       </button>
-      {open && <p className={cn(bodyClass, 'mx-3 border-t border-border/80 py-3 text-sm leading-6 sm:mx-3.5')}>{notice.body}</p>}
+      {open && <p className={cn(bodyClass, 'ps-[1.875rem] pe-1.5 pb-3 text-sm leading-6')}>{notice.body}</p>}
     </article>
   )
 }

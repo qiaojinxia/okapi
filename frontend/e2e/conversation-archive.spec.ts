@@ -238,8 +238,10 @@ test('全站日志：纯 PG 模式下可切到「对话存档」页签查看对�
   await expect(viewer).toContainText('calc')
 
   // 展开思考过程
-  await viewer.getByText('思考过程（点击展开）').click()
-  await expect(viewer).toContainText('20^2 - 1 = 399')
+  const reasoning = viewer.locator('summary').filter({ hasText: /^思考过程$/ })
+  await expect(reasoning).toBeVisible()
+  await reasoning.press('Enter')
+  await expect(viewer.getByText('20^2 - 1 = 399', { exact: false })).toBeVisible()
 
   // 切换原始 JSON 视图
   await viewer.getByRole('button', { name: '原始 JSON' }).click()

@@ -485,7 +485,10 @@ test('高频厂商预设、声明式模板库与行为 Dry-Run 试跑预览端�
   const editDrawer = page.locator('[data-slot="channel-edit-workspace"]')
   await editDrawer.getByRole('tab', { name: '请求与计费行为', exact: true }).click()
 
-  await editDrawer.getByRole('button', { name: /规则模板/ }).click()
+  const overrides = editDrawer.getByRole('button', { name: /规则模板/ })
+  await expect(overrides).toHaveAttribute('aria-expanded', 'false')
+  await overrides.press('Enter')
+  await expect(overrides).toHaveAttribute('aria-expanded', 'true')
   await editDrawer.locator('[data-override-preset="move_max_tokens"]').click()
   await expect(editDrawer.locator('[data-slot="override-rule-card"]')).toHaveCount(1)
 
@@ -501,6 +504,13 @@ test('高频厂商预设、声明式模板库与行为 Dry-Run 试跑预览端�
   await expect(editDrawer.locator('[data-slot="behavior-dry-run-result"]')).toContainText('anthropic_to_openai')
   await expect(editDrawer.locator('[data-slot="dry-run-rule-trace"]')).toHaveCount(1)
   await expect(editDrawer.locator('[data-slot="dry-run-body-diff"]')).toContainText('max_completion_tokens')
+  const raw = editDrawer.getByRole('button', { name: '查看完整前后 JSON' })
+  await expect(raw).toHaveAttribute('aria-expanded', 'false')
+  await raw.press('Space')
+  const hide = editDrawer.getByRole('button', { name: '收起完整 JSON' })
+  await expect(hide).toHaveAttribute('aria-expanded', 'true')
+  await hide.press('Enter')
+  await expect(raw).toBeFocused()
   await expect.poll(() => calls.find((c) => c.path === '/admin/channels/simulate-behavior')?.body).toMatchObject({
     provider: 'openai_compat',
     ingress: 'messages',

@@ -42,8 +42,9 @@ export function KeyParamRow({
 
   const limit = parseLimit(conc)
   const parsedWeight = parseLimit(weight)
-  const valid = limit !== null && (limit === undefined || limit <= 2_147_483_647)
-    && parsedWeight != null && parsedWeight <= 2_147_483_647
+  const validConcurrency = limit !== null && (limit === undefined || limit <= 2_147_483_647)
+  const validWeight = parsedWeight != null && parsedWeight <= 2_147_483_647
+  const valid = validConcurrency && validWeight
 
   const enable = useMutation({
     mutationFn: () =>
@@ -77,7 +78,7 @@ export function KeyParamRow({
   })
 
   return (
-    <div className={showIdentity ? 'flex flex-wrap items-center gap-2 rounded-md border border-border/85 bg-card px-3 py-2.5 shadow-xs' : 'flex flex-wrap items-end gap-2'}>
+    <div data-slot="channel-key-row" className={showIdentity ? 'flex flex-wrap items-center gap-x-2 border-t border-border py-1' : 'flex flex-wrap items-end gap-x-2 border-t border-border first:border-t-0'}>
       {showIdentity && <div className="flex items-center">
         <Badge variant={row.status === 1 ? 'success' : row.status === 6 ? 'destructive' : 'muted'} dot className="font-mono">
           #{row.id}
@@ -85,12 +86,14 @@ export function KeyParamRow({
       </div>}
       <div className="min-w-0 basis-full">
         <OptionalSection id={`channel-key-options-${row.id}`} title={t('admin:channelKeyOptions')}
-          summary={t('admin:channelKeySummary', { concurrency: conc || t('admin:channelLimitUnlimited'), weight })}>
-          <div className="flex flex-wrap items-end gap-2">
+          error={!validWeight ? t('admin:channelKeyWeightInvalid') : !validConcurrency ? t('admin:channelConcurrencyInvalid') : undefined}
+          dirtyLabel={dirty ? t('admin:regUnsaved') : undefined}
+          summary={valid ? t('admin:channelKeySummary', { concurrency: conc || t('admin:channelLimitUnlimited'), weight }) : ''}>
+          <div className="flex flex-wrap items-end gap-2 max-md:[&_input]:h-11">
             <div className="flex flex-col gap-1.5">
               <Label htmlFor={`kw-${row.id}`}>{t('admin:keyWeight')}</Label>
               <Input
-                aria-invalid={parsedWeight == null}
+                aria-invalid={!validWeight}
                 id={`kw-${row.id}`}
                 className="w-20"
                 value={weight}
@@ -101,7 +104,7 @@ export function KeyParamRow({
             <div className="flex flex-col gap-1.5">
               <Label htmlFor={`kc-${row.id}`}>{t('admin:keyConcurrency')}</Label>
               <Input
-                aria-invalid={limit === null}
+                aria-invalid={!validConcurrency}
                 id={`kc-${row.id}`}
                 className="w-24"
                 value={conc}
@@ -110,8 +113,8 @@ export function KeyParamRow({
                 onChange={(e) => setConc(e.target.value)}
               />
             </div>
-            <div className="flex h-9 items-center">
-              <Button size="sm" variant="outline" disabled={save.isPending || !valid} onClick={() => save.mutate({ weight, conc })}>
+            <div className="flex h-9 items-center max-md:h-11">
+              <Button size="sm" variant="outline" className="max-md:min-h-11" disabled={save.isPending || !valid} onClick={() => save.mutate({ weight, conc })}>
                 {t('common:save')}
               </Button>
             </div>

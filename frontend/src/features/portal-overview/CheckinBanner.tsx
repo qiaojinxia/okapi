@@ -130,18 +130,15 @@ export function CheckinBanner({ quiet = false }: { quiet?: boolean }) {
             </div>
             <CheckinWeek today={d.today} recent={d.recent} signed={signed} pending={!!receipt?.pending} />
           </section>
-          <details className="group border-t border-border" onToggle={({ currentTarget }) => {
+          <details className="config-disclosure" onToggle={({ currentTarget }) => {
             const scroll = body.current
             if (!currentTarget.open || !scroll) return
             const bounds = scroll.getBoundingClientRect()
             const section = currentTarget.getBoundingClientRect()
             if (section.bottom > bounds.bottom) scroll.scrollTop += section.top - bounds.top
           }}>
-            <summary tabIndex={0} className="flex min-h-11 list-none items-center justify-between rounded-md text-sm font-medium text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
-              {t('portal:checkinDetails')}
-              <ChevronDown aria-hidden className="size-4 group-open:rotate-180 motion-safe:transition-transform" />
-            </summary>
-            <div className="space-y-3 pb-3 text-[13px] leading-5 text-muted-foreground motion-safe:animate-panel-enter">
+            <summary tabIndex={0}>{t('portal:checkinDetails')}</summary>
+            <div className="space-y-3 text-[13px] leading-5 text-muted-foreground motion-safe:animate-panel-enter">
               <p>{hasBonus ? t('portal:checkinDescWithBonus', { range: range(0), bonus: money(d.streak_bonus_micro), maxDays: cap })
                 : t('portal:checkinDesc', { range: range(0) })}</p>
               {hasBonus && streak > 0 && <div className="space-y-1.5 text-xs tabular-nums">

@@ -408,11 +408,11 @@ export function AuditPage() {
                 onChange={(e) => setDraft((d) => ({ ...d, target: e.target.value }))}
                 onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) submit(draft) }}
               />
-              {narrow && <Button variant="outline" className="h-11 justify-center aria-expanded:bg-primary-subtle aria-expanded:text-primary-ink"
+              {narrow && <button type="button" className="disclosure-trigger flex aria-expanded:text-primary-ink"
                 aria-expanded={advanced} aria-controls={advanced ? 'audit-people audit-source' : undefined} onClick={() => setAdvanced(value => !value)}>
-                <Filter aria-hidden className="size-4" />{t('admin:logsMoreFilters')}
+                {t('admin:logsMoreFilters')}
                 {advancedCount > 0 && <Badge>{advancedCount}</Badge>}
-              </Button>}
+              </button>}
               {showAdvanced && <div id="audit-people" className="contents">
               <Input
                 id="au-actor"

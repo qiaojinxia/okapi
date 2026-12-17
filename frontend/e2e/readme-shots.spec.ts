@@ -568,7 +568,7 @@ test('conversation archive', async ({ page }) => {
   await tab.getByText(ARCHIVE_TEXT.slice(0, 20)).first().click()
   const viewer = page.getByRole('dialog').locator('[data-slot="conversation-viewer"]')
   await expect(viewer).toBeVisible()
-  await viewer.getByText('思考过程（点击展开）').click()
+  await viewer.locator('summary').filter({ hasText: /^思考过程$/ }).click()
   await snap(page, 'admin-conversation-archive')
 })
 

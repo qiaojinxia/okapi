@@ -34,8 +34,8 @@ export function ModelPresetSummary({ preset, metadata, applied, canApplyPrice, o
         {t(referencePriceAvailable(preset) ? 'admin:modelPreset.applyPrice' : 'admin:modelPreset.priceExpired')}
       </Button>
     </div>}
-    <details open={showConditions} onToggle={(event) => setShowConditions(event.currentTarget.open)} className="text-xs leading-5 text-muted-foreground">
-      <summary className="cursor-pointer rounded-sm text-primary-ink outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">{t('admin:modelPreset.conditions')}</summary>
+    <details open={showConditions} onToggle={event => setShowConditions(event.currentTarget.open)} className="config-disclosure text-xs leading-5 text-muted-foreground">
+      <summary>{t('admin:modelPreset.conditions')}</summary>
       <p className="mt-1">{t('admin:modelPreset.scope')}</p>
       {applied && <p>{t('admin:modelPreset.customResetHint')}</p>}
       {preset.cache && <p>{t('admin:modelPreset.cachePrecision')}</p>}
