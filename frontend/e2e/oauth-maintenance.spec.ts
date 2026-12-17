@@ -80,11 +80,17 @@ for (const width of [390, 1366]) {
       const methods = drawer.getByRole('tablist', { name: '凭证接入方式', exact: true })
       const section = drawer.locator('[data-slot="channel-auth-method"] + section')
       const checkSpacing = async () => {
-        const [tabs, content] = await Promise.all([methods.boundingBox(), section.boundingBox()])
-        expect(content!.y - tabs!.y - tabs!.height).toBeGreaterThanOrEqual(16)
-        expect(content!.y - tabs!.y - tabs!.height).toBeLessThanOrEqual(20)
-        const heading = (await section.getByRole('heading').boundingBox())!
-        expect(heading.y - content!.y).toBeGreaterThanOrEqual(16)
+        const gaps = await section.evaluate(node => {
+          const top = node.getBoundingClientRect().top
+          const tablist = node.previousElementSibling!.querySelector('[role="tablist"]')!
+          return {
+            tabs: top - tablist.getBoundingClientRect().bottom,
+            heading: node.querySelector('h3')!.getBoundingClientRect().top - top,
+          }
+        })
+        expect(gaps.tabs).toBeGreaterThanOrEqual(16)
+        expect(gaps.tabs).toBeLessThanOrEqual(20)
+        expect(gaps.heading).toBeGreaterThanOrEqual(16)
         expect(await drawer.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true)
       }
       await expect(section.getByRole('heading')).toHaveText('用订阅账号登录')
@@ -103,6 +109,7 @@ for (const width of [390, 1366]) {
       await checkSpacing()
       await drawer.locator('#channel-connection-options > summary').click()
       await methods.getByRole('tab', { name: '浏览器授权', exact: true }).click()
+      await expect(section.getByRole('heading')).toHaveText('用订阅账号登录')
       await checkSpacing()
       await expect(drawer.getByLabel('渠道名', { exact: true })).toHaveValue('subscription-spacing')
     })

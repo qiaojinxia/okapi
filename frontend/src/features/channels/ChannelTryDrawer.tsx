@@ -102,12 +102,12 @@ export function ChannelTryDrawer({ channel, onClose }: { channel: ChannelRow; on
       }
     >
       <div className="form-sections">
-        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border/80 bg-muted/25 px-3.5 py-2.5 text-sm">
+        <div className="flex min-w-0 flex-wrap items-center gap-2 text-sm [overflow-wrap:anywhere]">
           <ProviderChip provider={channel.provider} compact />
           <span className="font-mono text-xs text-muted-foreground tabular-nums">#{channel.id}</span>
           <span className="font-semibold">{shownName}</span>
         </div>
-        <div className="flex flex-col gap-3 rounded-xl border border-border/80 bg-muted/25 p-4">
+        <div className="flex min-w-0 flex-col gap-3 border-t border-border pt-4">
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="try-model">{t('admin:channelTryModel')}</Label>
@@ -130,9 +130,9 @@ export function ChannelTryDrawer({ channel, onClose }: { channel: ChannelRow; on
               onChange={(e) => setPrompt(e.target.value)} />
           </div>
         </div>
-        <div className="flex flex-col gap-2.5 rounded-xl border border-border/80 bg-muted/25 p-4">
+        <div className="flex min-w-0 flex-col gap-2.5 border-t border-border pt-4">
           <div className="flex min-h-6 flex-wrap items-center gap-2 text-xs text-muted-foreground tabular-nums">
-            <span className="text-[13px] font-semibold text-foreground">{t('admin:channelTryOutput')}</span>
+            <span className="text-sm font-semibold text-foreground">{t('admin:channelTryOutput')}</span>
             {status}
             {timing.first !== null && <Badge variant="muted">{t('admin:channelTryFirst', { ms: timing.first })}</Badge>}
             {timing.total !== null && <Badge variant="muted">{t('admin:channelTryTotal', { ms: timing.total })}</Badge>}

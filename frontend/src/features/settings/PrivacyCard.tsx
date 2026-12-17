@@ -227,10 +227,10 @@ function ConversationArchiveCard() {
         </div>
 
         {/* 保留策略：永久保留 vs 定时清理 */}
-        <div className="flex flex-col gap-3 rounded-xl border border-border/75 bg-muted/20 p-3.5">
+        <div className="flex min-w-0 flex-col gap-3 border-t border-border pt-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-col gap-0.5">
-              <span className="text-sm font-medium text-foreground">
+              <span className="text-sm font-semibold text-foreground">
                 {t('admin:archiveRetentionMode')}
               </span>
               <span className="text-xs text-muted-foreground">
@@ -259,7 +259,7 @@ function ConversationArchiveCard() {
           </div>
 
           {retentionMode === 'scheduled' && (
-            <div className="flex flex-col gap-3 border-t border-border/60 pt-3">
+            <div className="flex flex-col gap-3">
               <div className="flex flex-wrap items-center gap-1.5">
                 {RETENTION_PRESETS.map((d) => (
                   <Button
@@ -316,7 +316,7 @@ function ConversationArchiveCard() {
         </div>
 
         {/* 体积上限与媒体剥离说明 */}
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid gap-3 border-t border-border pt-4 sm:grid-cols-2">
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="archive-max-kb">{t('admin:archiveMaxBodyKb')}</Label>
             <Select

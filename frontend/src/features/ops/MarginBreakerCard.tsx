@@ -194,7 +194,7 @@ export function MarginBreakerCard() {
       </CardHeader>
       <CardContent className="flex flex-col gap-4 pt-5">
         {form && (
-          <div className="flex max-w-3xl flex-col gap-4 rounded-xl border border-border/80 bg-muted/20 p-4">
+          <div className="flex min-w-0 max-w-3xl flex-col gap-4">
             <Switch
               label={t('admin:marginBreakerEnabled')}
               checked={form.enabled}

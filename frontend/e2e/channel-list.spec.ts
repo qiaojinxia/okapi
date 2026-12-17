@@ -214,6 +214,21 @@ test('渠道摘要：仅有渠道权限时不查账务，额度仍可用键盘�
   await expect(page.locator('#channel-quota-limits')).toHaveAttribute('open', '')
 })
 
+test('渠道表单：列表提示尚未退场时，Esc 一次关闭刚打开的额度弹窗', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await prepare(page)
+  const row = rowOf(page, 'bob-team')
+  const limit = row.getByRole('button', { name: '点击配置额度上限' })
+  await expect(row.getByRole('progressbar')).toHaveCount(2)
+  await row.getByRole('button', { name: /优先级 \d+/ }).focus()
+  await expect(page.getByRole('tooltip')).toContainText('点击调整优先级与调度参数')
+  await limit.press('Enter')
+  await expect(page.locator('#channel-quota-limits')).toHaveAttribute('open', '')
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(limit).toBeFocused()
+})
+
 test('渠道摘要：没有首字延迟仍保留趋势，单分位和多凭证额度标明范围', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await installChannelMocks(page)

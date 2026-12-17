@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { PricingModel } from './types'
 import { modelPrice, nonnegative } from './catalog-data'
+import { FieldGroup } from '@/components/ui/drawer'
 import { Input, Label } from '@/components/ui/input'
 import { formatUnitPrice } from '@/lib/money'
 
@@ -39,11 +40,9 @@ export function Simulator({ model, groupFactor }: { model: PricingModel; groupFa
       if (costs.every((cost) => cost !== null)) estimate = Math.round(costs.reduce((sum, cost) => sum + cost, 0))
     }
   }
-  return <section className="rounded-xl border border-border bg-muted/25 p-4">
-    <h3 className="text-sm font-semibold">{t('pricing:simulator')}</h3>
-    <p className="mt-1 text-xs leading-5 text-muted-foreground">{t('catalog:simContext')}</p>
-    {ttl && <p className="mt-1 text-xs leading-5 text-muted-foreground">{t('catalog:modelMeta.simTtlHint')}</p>}
-    <div className="mt-4 grid grid-cols-2 gap-3">
+  return <FieldGroup title={t('pricing:simulator')} hint={t('catalog:simContext')}>
+    {ttl && <p className="text-xs leading-5 text-muted-foreground">{t('catalog:modelMeta.simTtlHint')}</p>}
+    <div className="grid grid-cols-2 gap-3">
       {fields.map(([key, label]) => {
         const isCacheKey = key === 'cached' || key === 'cacheWrite' || key === 'cache_write_5m' || key === 'cache_write_1h'
         const isInvalid = fieldInvalid(key) || (cacheOverflow && (key === 'prompt' || isCacheKey))
@@ -56,11 +55,11 @@ export function Simulator({ model, groupFactor }: { model: PricingModel; groupFa
         </div>
       })}
     </div>
-    {invalid && <p id="sim-error" role="alert" className="mt-3 text-xs text-destructive-ink">{t(cacheOverflow ? 'catalog:simCacheOverflow' : 'catalog:simInvalid')}</p>}
-    <div className="mt-4 flex items-baseline justify-between gap-2 border-t border-border pt-3" aria-live="polite">
+    {invalid && <p id="sim-error" role="alert" className="text-xs text-destructive-ink">{t(cacheOverflow ? 'catalog:simCacheOverflow' : 'catalog:simInvalid')}</p>}
+    <div className="flex items-baseline justify-between gap-2 border-t border-border pt-3" aria-live="polite">
       <span className="text-xs text-muted-foreground">{t('pricing:simResult')}</span>
       <strong className="text-xl tracking-tight">{formatUnitPrice(estimate, i18n.language)}</strong>
     </div>
-    <p className="mt-2 text-xs leading-5 text-muted-foreground">{t('pricing:simNote')}</p>
-  </section>
+    <p className="text-xs leading-5 text-muted-foreground">{t('pricing:simNote')}</p>
+  </FieldGroup>
 }

@@ -60,7 +60,7 @@ export function ChannelVerifyDrawer({ channel, onClose }: { channel: ChannelRow;
     >
       <div className="form-sections">
         {/* 顶部渠道身份与参考库状态条 */}
-        <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-border/80 bg-muted/25 px-3.5 py-2.5 text-sm">
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-2.5 text-sm [overflow-wrap:anywhere]">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <ProviderChip provider={channel.provider} compact />
             <span className="font-mono text-xs text-muted-foreground tabular-nums">#{channel.id}</span>
@@ -103,7 +103,7 @@ export function ChannelVerifyDrawer({ channel, onClose }: { channel: ChannelRow;
         </div>
 
         {/* 验真参数与项目勾选 */}
-        <div className="flex flex-col gap-3.5 rounded-xl border border-border/80 bg-muted/25 p-4">
+        <div className="flex min-w-0 flex-col gap-3.5 border-t border-border pt-4">
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="verify-model">{t('admin:channelTryModel')}</Label>
@@ -231,7 +231,7 @@ export function ChannelVerifyDrawer({ channel, onClose }: { channel: ChannelRow;
 
         {/* 空闲占位 */}
         {v.phase === 'idle' && v.protocol === null && v.activePosterior === null && v.fingerprint === null && (
-          <div className="flex flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-border/80 bg-muted/15 px-6 py-10 text-center">
+          <div className="flex flex-col items-center justify-center gap-1.5 border-t border-border px-4 py-6 text-center">
             <ShieldCheck className="h-7 w-7 text-muted-foreground/60" />
             <p className="text-sm font-medium text-foreground">{t('admin:channelVerifyIdleTitle')}</p>
             <p className="max-w-md text-xs text-muted-foreground">{t('admin:channelVerifyIdleDesc')}</p>

@@ -130,6 +130,63 @@ test('出口代理页：列表只显示掩码地址与出口事实，熔断中�
   await expect.poll(() => created).toEqual({ url: 'http://10.0.0.3:3128', max_keys: 3, status: 1 })
 })
 
+test('编辑代理：常用分区直接可见，容量在窄屏换行，空地址保存不替换原凭证', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 })
+  await prepare(page, '/admin/proxies')
+  const row = page.getByRole('row').filter({ hasText: 'hk-1' })
+  await row.getByRole('button', { name: '编辑', exact: true }).click()
+  const dialog = await openedDialog(page)
+  const sections = dialog.locator('[data-slot=drawer-body] > [data-slot=field-group]')
+  await expect(sections).toHaveCount(3)
+  await expect(dialog.locator('#px-name')).toBeFocused()
+  await expect(dialog.locator('#px-url')).toHaveValue('')
+  await expect(dialog.locator('#px-url')).toHaveAttribute('placeholder', '留空保留当前地址')
+  await expect(dialog.getByText(proxies[0].url_masked, { exact: false })).toBeVisible()
+  const cap = dialog.locator('#px-cap')
+  const concurrent = dialog.locator('#px-concurrency')
+  await expect(cap).toBeVisible()
+  await expect(concurrent).toBeVisible()
+  await expect(dialog.locator('#px-note')).toBeVisible()
+  const flat = async () => {
+    expect(await sections.evaluateAll(nodes => nodes.map(node => {
+      const style = getComputedStyle(node)
+      return [style.borderTopWidth, style.borderInlineStartWidth, style.borderRadius, style.boxShadow, style.backgroundColor]
+    }))).toEqual(['0px', '1px', '1px'].map(top => [top, '0px', '0px', 'none', 'rgba(0, 0, 0, 0)']))
+    expect(await dialog.locator('[data-slot=drawer-body]').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+  }
+  await flat()
+  const left = (await cap.boundingBox())!
+  const right = (await concurrent.boundingBox())!
+  expect(right.x).toBeGreaterThan(left.x + left.width)
+  expect(Math.abs(left.y - right.y)).toBeLessThan(1)
+  await cap.fill('0')
+  const save = dialog.getByRole('button', { name: '保存', exact: true })
+  await expect(save).toBeDisabled()
+  await expect(cap).toHaveAttribute('aria-invalid', 'true')
+  await cap.fill('6')
+  await page.setViewportSize({ width: 320, height: 720 })
+  await expect(dialog).toHaveAttribute('data-placement', 'fullscreen')
+  await expect(dialog).toHaveCSS('transform', 'none')
+  await flat()
+  await expect(cap).toHaveValue('6')
+  expect((await concurrent.boundingBox())!.y).toBeGreaterThan((await cap.boundingBox())!.y)
+  await expect(save).toBeVisible()
+  await expect.poll(() => save.evaluate(button => {
+    const box = button.getBoundingClientRect()
+    return box.top >= 0 && box.left >= 0 && box.bottom <= innerHeight && box.right <= innerWidth
+      && box.height >= 44 && button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))
+  })).toBe(true)
+  let changed: Json | undefined
+  await page.route('**/admin/proxies/1', route => {
+    expect(route.request().method()).toBe('PATCH')
+    changed = route.request().postDataJSON()
+    return route.fulfill({ json: { ok: true } })
+  })
+  await save.click()
+  await expect(dialog).toHaveCount(0)
+  expect(changed).toEqual({ name: 'hk-1', max_keys: 6, max_concurrency: 4, note: null, status: 1 })
+})
+
 test('全局默认出口在系统设置：代理页页头直达「出口代理」页签，选代理组后整体 PUT；再回代理组页签看成员', async ({ page }) => {
   await prepare(page, '/admin/proxies')
   await page.getByRole('link', { name: '默认出口与探测' }).click()

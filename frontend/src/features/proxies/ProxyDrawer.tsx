@@ -133,11 +133,11 @@ export function ProxyDrawer({
           hint={isEdit ? t('admin:proxyUrlKeepHint', { current: proxy.url_masked }) : t('admin:proxyUrlFormatHint')}
           error={!urlValid ? t('errors:bad_request', { param: 'url' }) : undefined}
         >
-          <div className="flex flex-wrap gap-2 [&>input]:min-w-0 [&>input]:grow [&>input]:basis-56">
+          <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 sm:grid-cols-[8rem_minmax(0,1fr)_auto]">
             <Select
               id="px-scheme"
               aria-label={t('admin:proxyScheme')}
-              className="w-32 shrink-0"
+              className="min-w-0 max-sm:col-span-full"
               value={scheme}
               onChange={(v) => {
                 setScheme(v as Scheme)
@@ -152,7 +152,7 @@ export function ProxyDrawer({
               autoComplete="off"
               spellCheck={false}
               value={address}
-              placeholder={isEdit ? proxy.url_masked : 'user:pass@1.2.3.4:1080'}
+              placeholder={isEdit ? t('admin:proxyUrlKeepPlaceholder') : 'user:pass@1.2.3.4:1080'}
               aria-invalid={!urlValid}
               onChange={(e) => {
                 const next = e.target.value
@@ -165,6 +165,7 @@ export function ProxyDrawer({
             />
             <Button
               variant="outline"
+              className="max-md:min-h-11"
               disabled={url === '' || !urlValid}
               loading={test.isPending}
               onClick={() => test.mutate(undefined, { onSuccess: result => setProbe({ result, address: url }) })}
@@ -179,38 +180,39 @@ export function ProxyDrawer({
         )}
       </FieldGroup>
 
-      <FieldGroup title={t('admin:proxyCapacity')} hint={t('admin:proxyCapacityHint')}>
-        <Field
-          label={t('admin:proxyMaxKeys')}
-          htmlFor="px-cap"
-          error={maxKeys === undefined ? t('errors:bad_request', { param: 'max_keys' }) : undefined}
-        >
-          <Input
-            id="px-cap"
-            className="w-32"
-            inputMode="numeric"
-            value={cap}
-            placeholder={t('admin:channelLimitUnlimited')}
-            aria-invalid={maxKeys === undefined}
-            onChange={(e) => setCap(e.target.value)}
-          />
-        </Field>
-        <Field
-          label={t('admin:proxyMaxConcurrency')}
-          htmlFor="px-concurrency"
-          hint={t('admin:proxyMaxConcurrencyHint')}
-          error={concurrency === undefined ? t('errors:bad_request', { param: 'max_concurrency' }) : undefined}
-        >
-          <Input
-            id="px-concurrency"
-            className="w-32"
-            inputMode="numeric"
-            value={concurrencyRaw}
-            placeholder={t('admin:channelLimitUnlimited')}
-            aria-invalid={concurrency === undefined}
-            onChange={(e) => setConcurrencyRaw(e.target.value)}
-          />
-        </Field>
+      <FieldGroup title={t('admin:proxyCapacity')}>
+        <div className="grid min-w-0 gap-3 sm:grid-cols-2 sm:gap-4">
+          <Field
+            label={t('admin:proxyMaxKeys')}
+            htmlFor="px-cap"
+            hint={t('admin:proxyCapacityHint')}
+            error={maxKeys === undefined ? t('errors:bad_request', { param: 'max_keys' }) : undefined}
+          >
+            <Input
+              id="px-cap"
+              inputMode="numeric"
+              value={cap}
+              placeholder={t('admin:channelLimitUnlimited')}
+              aria-invalid={maxKeys === undefined}
+              onChange={(e) => setCap(e.target.value)}
+            />
+          </Field>
+          <Field
+            label={t('admin:proxyMaxConcurrency')}
+            htmlFor="px-concurrency"
+            hint={t('admin:proxyMaxConcurrencyHint')}
+            error={concurrency === undefined ? t('errors:bad_request', { param: 'max_concurrency' }) : undefined}
+          >
+            <Input
+              id="px-concurrency"
+              inputMode="numeric"
+              value={concurrencyRaw}
+              placeholder={t('admin:channelLimitUnlimited')}
+              aria-invalid={concurrency === undefined}
+              onChange={(e) => setConcurrencyRaw(e.target.value)}
+            />
+          </Field>
+        </div>
       </FieldGroup>
 
       <FieldGroup title={t('common:description')}>

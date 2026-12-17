@@ -217,7 +217,7 @@ export function ConnectionSection({
 
             <div
               data-slot="channel-vendor-presets"
-              className="mt-1 flex flex-col gap-2.5 rounded-xl border border-border/75 bg-muted/20 p-3"
+              className="mt-1 flex min-w-0 flex-col gap-2 border-y border-border py-3"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5">

@@ -30,6 +30,11 @@ function focusedPopover(root: HTMLElement) {
   if (trigger) return { popup, trigger }
 }
 
+export function isBehindModal(node: HTMLElement | null) {
+  const root = stack.at(-1)?.current
+  return !!root && !root.contains(node) && !focusedPopover(root)?.popup.contains(node)
+}
+
 /// 模态层（抽屉 / 确认框）的焦点收口。
 ///
 /// 为什么需要：这两个组件此前只做了"打开时把焦点送进去"，但焦点进去之后并不被关住——

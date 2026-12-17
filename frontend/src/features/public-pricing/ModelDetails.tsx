@@ -60,14 +60,14 @@ export function ModelDetails({ model, groups, group, factor, unit, tab, onTab, o
         items={[{ id: 'details', label: t('catalog:details'), icon: ReceiptText, panelId: 'model-details-panel' }, { id: 'code', label: t('catalog:examples'), icon: Terminal, panelId: 'model-code-panel' }]} />
     </div>
     <div role="tabpanel" id="model-details-panel" aria-labelledby="model-detail-tabs-details" hidden={tab !== 'details'} className={tab === 'details' ? cn(
-      'form-sections min-w-0 [overflow-wrap:anywhere] [&>section]:min-w-0 [&>[data-slot=field-group]]:gap-2 [&>[data-slot=field-group]]:p-3.5',
-      columns && 'grid! grid-cols-2 gap-3!',
+      'form-sections [overflow-wrap:anywhere] [&>[data-slot=field-group]]:gap-2',
+      columns && 'grid! grid-cols-2 gap-x-6! [&>section:nth-child(2)]:border-t-0 [&>section:nth-child(2)]:pt-0',
     ) : undefined}>
     {!columns && prices}
     <FieldGroup title={t('catalog:specifications')}>
       {model.catalog_config?.description && <p className="text-sm leading-6 text-muted-foreground">{model.catalog_config.description}</p>}
       {model.catalog_config?.kind && <div><Badge variant="info">{t(`catalog:modelKinds.${model.catalog_config.kind}`, { defaultValue: model.catalog_config.kind })}</Badge></div>}
-      <dl className="grid grid-cols-2 gap-3 rounded-lg bg-muted/40 p-4 text-sm">
+      <dl className="grid grid-cols-2 gap-3 text-sm">
         {[[t('catalog:context'), model.context_window], [t('catalog:maxOutput'), model.max_output]].map(([label, value]) =>
           <div key={label}><dt className="text-xs text-muted-foreground">{label}</dt><dd className="mt-1 font-medium">{typeof value === 'number' && value > 0 ? `${value.toLocaleString(i18n.language)} tokens` : t('catalog:notProvided')}</dd></div>)}
       </dl>

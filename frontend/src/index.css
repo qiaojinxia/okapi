@@ -98,7 +98,6 @@
   --shadow-tray: var(--tray-shadow);
   --shadow-control: var(--control-shadow);
   --shadow-inset: var(--inset-shadow);
-  --shadow-field-group: var(--field-group-shadow);
   --shadow-primary: var(--primary-shadow);
   --shadow-primary-hover: var(--primary-hover-shadow);
   --shadow-destructive: var(--destructive-shadow);
@@ -301,9 +300,6 @@
   --tray-shadow: 0 -8px 24px -14px oklch(0.2 0.005 70 / 0.18);
   --control-shadow: 0 1px 2px 0 oklch(0.205 0.005 70 / 0.04);
   --inset-shadow: inset 0 1px 2px 0 oklch(0 0 0 / 0.035);
-  --field-group-shadow:
-    inset 0 1px 0 0 oklch(1 0 0 / 0.55),
-    0 1px 2px 0 oklch(0.205 0.005 70 / 0.03);
   --primary-shadow:
     inset 0 1px 0 0 oklch(1 0 0 / 0.22),
     0 1px 2px 0 oklch(0 0 0 / 0.1),
@@ -420,9 +416,6 @@
   --tray-shadow: 0 -8px 24px -12px oklch(0 0 0 / 0.52);
   --control-shadow: inset 0 1px 0 0 oklch(1 0 0 / 0.04);
   --inset-shadow: inset 0 1px 2px 0 oklch(0 0 0 / 0.24);
-  --field-group-shadow:
-    inset 0 1px 0 0 oklch(1 0 0 / 0.035),
-    0 1px 2px 0 oklch(0 0 0 / 0.18);
   --primary-shadow:
     inset 0 1px 0 0 oklch(1 0 0 / 0.22),
     0 1px 2px 0 oklch(0 0 0 / 0.18);
@@ -777,10 +770,6 @@ select:not(.appearance-none, [multiple], [size]) {
   background-size: 200% 100%;
 }
 
-/* 抽屉表单的分区：每段一张浅底小卡，段标题用正文色。所有抽屉共用一套——此前只有渠道抽屉是卡片分区，
-   其余抽屉是细线分隔 + 灰色小标题，同一个站里两种表单长相。
-   只装饰顶层段落（抽屉正文的直接子元素，或 .form-sections / .channel-editor 容器的直接子元素），
-   嵌套的 key / 模型选择器仍保留自己的密度，不会出现层层套卡。 */
 .channel-editor,
 .form-sections {
   display: flex;
@@ -789,27 +778,12 @@ select:not(.appearance-none, [multiple], [size]) {
   gap: 1rem;
 }
 :is(.channel-editor, .form-sections, [data-slot="drawer-body"]) > [data-slot="field-group"] {
-  border: 1px solid color-mix(in oklch, var(--border) 82%, transparent);
-  border-radius: 0.875rem;
-  background: color-mix(in oklab, var(--muted) 28%, var(--card));
-  padding: 1rem 1.0625rem;
-  box-shadow: var(--field-group-shadow);
-  transition: border-color 0.15s ease;
-}
-.dark :is(.channel-editor, .form-sections, [data-slot="drawer-body"]) > [data-slot="field-group"] {
-  background: color-mix(in oklab, var(--muted) 32%, var(--card));
+  padding-block-end: 0;
 }
 /* 抽屉正文不是 flex 容器（里面常混着说明文字、确认框），段与段之间用外边距拉开 */
 [data-slot="drawer-body"] > :is([data-slot="field-group"], [data-slot="optional-section"]) + *,
 [data-slot="drawer-body"] > * + :is([data-slot="field-group"], [data-slot="optional-section"]) {
   margin-top: 1rem;
-}
-:is(.channel-editor, .form-sections, [data-slot="drawer-body"]) > [data-slot="field-group"] [data-slot="field-group-title"] {
-  color: var(--fg);
-  font-size: 0.8125rem;
-  font-weight: 600;
-  letter-spacing: normal;
-  text-transform: none;
 }
 :is(.channel-editor, .form-sections) > :is([data-slot="optional-section"], [data-slot="channel-key-row"]) + :is([data-slot="optional-section"], [data-slot="channel-key-row"]) {
   margin-top: -1rem;

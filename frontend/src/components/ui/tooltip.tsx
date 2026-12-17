@@ -3,6 +3,7 @@ import * as m from 'motion/react-m'
 import { cloneElement, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactElement, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import { isBehindModal } from '@/hooks/use-modal-focus'
 import { REDUCED_FADE, TOOLTIP_ENTER, TOOLTIP_EXIT } from '@/lib/motion'
 import { cn } from '@/lib/utils'
 
@@ -150,6 +151,7 @@ export function Tooltip({ content, side = 'top', openOnClick = false, disabledLa
     const outside = (e: PointerEvent) => { if (!anchor.current?.contains(e.target as Node) && !popup.current?.contains(e.target as Node)) hide() }
     const escape = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.isComposing || e.defaultPrevented) return
+      if (isBehindModal(anchor.current)) return hide()
       e.preventDefault()
       e.stopPropagation()
       hide()

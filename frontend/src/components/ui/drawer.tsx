@@ -176,7 +176,7 @@ function DrawerLayer({
   }, [side, narrow])
   const motion = reduced || full ? {
     initial: { opacity: 0 },
-    animate: { opacity: 1, transition: reduced ? REDUCED_FADE : OVERLAY_ENTER },
+    animate: { opacity: 1, scale: 1, y: 0, transition: reduced ? REDUCED_FADE : OVERLAY_ENTER },
     exit: { opacity: 0, transition: reduced ? REDUCED_FADE : MODAL_EXIT },
   } : side ? {
     initial: { x: '100%' }, animate: { x: 0, transition: SPRING_DRAWER }, exit: { x: '100%', transition: DRAWER_EXIT },
@@ -280,9 +280,9 @@ export function FieldGroup({
   children: React.ReactNode
 }) {
   return (
-    <section data-slot="field-group" className={cn('flex flex-col gap-3 border-t border-border py-4 first:border-t-0 first:pt-0 last:pb-0', className)}>
+    <section data-slot="field-group" className={cn('flex min-w-0 flex-col gap-2.5 border-t border-border py-4 first:border-t-0 first:pt-0 last:pb-0', className)}>
       <div className="flex flex-col gap-0.5">
-        <h3 data-slot="field-group-title" className="text-xs font-semibold text-muted-foreground">
+        <h3 data-slot="field-group-title" className="text-sm leading-5 font-semibold text-foreground">
           {title}
         </h3>
         {hint !== undefined && <p className="text-xs leading-5 text-muted-foreground">{hint}</p>}

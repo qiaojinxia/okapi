@@ -35,7 +35,7 @@ interface GuidedWorkspaceProps {
 ///
 /// 相比窄右侧抽屉，页内工作区作为页面主内容区的一枚页签呈现：
 /// - 顶部统一卡片头 + 可选分步引导条（`Steps variant="cards"`）+ 模式切换；
-/// - 中部双栏布局：左侧宽敞表单分区（复用 `.form-sections` 卡片节奏），右侧实时摘要与就绪检查清单；
+/// - 中部双栏布局：左侧表单分区，右侧实时摘要与就绪检查清单；
 /// - 底部吸底操作栏：缺项提示与主次按钮始终可见，长表单滚动不丢操作出口。
 export function GuidedWorkspace({
   title,
@@ -129,7 +129,7 @@ export function GuidedStepIntro({
   description: string
 }) {
   return (
-    <div className="mb-4 flex items-start gap-3 rounded-xl border border-primary-subtle-border bg-primary-subtle px-4 py-3">
+    <div className="flex items-start gap-3 rounded-xl border border-primary-subtle-border bg-primary-subtle px-4 py-3">
       <span
         aria-hidden
         className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary-soft text-xs font-semibold text-primary-ink tabular-nums ring-1 ring-inset ring-primary-soft-border"

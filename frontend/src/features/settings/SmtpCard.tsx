@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Mail, Send, Server } from 'lucide-react'
+import { Send } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Badge } from '@/components/ui/badge'
@@ -129,10 +129,10 @@ export function SmtpCard() {
           <fieldset disabled={busy || !canWrite} aria-busy={busy} className="flex min-w-0 flex-col gap-5">
             <p className="text-xs leading-5 text-muted-foreground">{t('admin:smtpHint')}</p>
             <form noValidate onSubmit={(event) => { event.preventDefault(); submit() }} className="flex min-w-0 flex-col gap-4">
-              <div className="grid min-w-0 gap-4 lg:grid-cols-2">
-                <section aria-labelledby="smtp-connection-title" className="min-w-0 rounded-xl border border-border">
-                  <h4 id="smtp-connection-title" className="flex items-center gap-2 border-b border-border/60 bg-muted/30 px-4 py-3 text-sm font-medium"><Server aria-hidden className="h-4 w-4 text-primary" />{t('admin:smtpConnection')}</h4>
-                  <div className="flex min-w-0 flex-col gap-4 p-3 sm:p-4">
+              <div className="grid min-w-0 gap-4 lg:grid-cols-2 lg:gap-6">
+                <section aria-labelledby="smtp-connection-title" className="min-w-0">
+                  <h4 id="smtp-connection-title" className="text-sm font-semibold">{t('admin:smtpConnection')}</h4>
+                  <div className="mt-3 flex min-w-0 flex-col gap-4">
                     <div className="grid min-w-0 gap-4 sm:grid-cols-[minmax(0,1fr)_8rem]">
                       <Field label={t('admin:smtpHost')} htmlFor="smtp-host">
                         <Input id="smtp-host" className={inputSize} autoComplete="off" spellCheck={false} placeholder="smtp.example.com" value={form.host} onChange={(event) => patch({ host: event.target.value })} />
@@ -158,9 +158,9 @@ export function SmtpCard() {
                     <p className="text-xs leading-5 text-muted-foreground">{t('admin:smtpUsernameHint')}</p>
                   </div>
                 </section>
-                <section aria-labelledby="smtp-sender-title" className="min-w-0 rounded-xl border border-border">
-                  <h4 id="smtp-sender-title" className="flex items-center gap-2 border-b border-border/60 bg-muted/30 px-4 py-3 text-sm font-medium"><Mail aria-hidden className="h-4 w-4 text-primary" />{t('admin:smtpSender')}</h4>
-                  <div className="flex min-w-0 flex-col gap-4 p-3 sm:p-4">
+                <section aria-labelledby="smtp-sender-title" className="min-w-0 border-border max-lg:border-t max-lg:pt-4 lg:border-s lg:ps-6">
+                  <h4 id="smtp-sender-title" className="text-sm font-semibold">{t('admin:smtpSender')}</h4>
+                  <div className="mt-3 flex min-w-0 flex-col gap-4">
                     <Field label={t('admin:smtpFrom')} htmlFor="smtp-from" required={hostFilled}>
                       <Input id="smtp-from" className={inputSize} type="email" autoComplete="off" placeholder="no-reply@example.com" aria-invalid={fromError} aria-describedby={fromError ? 'smtp-from-error' : undefined} value={form.from_address} onChange={(event) => patch({ from_address: event.target.value })} />
                       {fromError && <p id="smtp-from-error" role="alert" className="text-xs leading-5 text-destructive-ink">{t('admin:smtpAddressInvalid')}</p>}
@@ -188,8 +188,8 @@ export function SmtpCard() {
                 </div>
               </div>
             </form>
-            <section aria-labelledby="smtp-test-title" className="min-w-0 rounded-xl border border-dashed border-border bg-muted/20 p-3 sm:p-4">
-              <h4 id="smtp-test-title" className="flex items-center gap-2 text-sm font-medium"><Send aria-hidden className="h-4 w-4 text-primary" />{t('admin:smtpVerify')}</h4>
+            <section aria-labelledby="smtp-test-title" className="min-w-0 border-t border-border pt-4">
+              <h4 id="smtp-test-title" className="text-sm font-semibold">{t('admin:smtpVerify')}</h4>
               <p className="mt-2 text-xs leading-5 text-muted-foreground">{dirty ? t('admin:smtpUnsavedHint') : configured ? t('admin:smtpTestHint') : t('admin:smtpTestNeedsSave')}</p>
               <form noValidate onSubmit={(event) => { event.preventDefault(); if (canTest) test.mutate({ to: testTo.trim(), lang: i18n.language }) }} className="mt-3 grid min-w-0 items-end gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
                 <Field label={t('admin:smtpTestTo')} htmlFor="smtp-test-to">
