@@ -47,7 +47,7 @@ export function Select({
         onChange={(e) => onChange(e.target.value)}
         className={cn(
           inputClass,
-          'peer w-full appearance-none',
+          'peer w-full appearance-none border-input-strong disabled:border-input-strong enabled:not-focus-visible:not-aria-invalid:hover:border-muted-foreground',
           size === 'sm' ? 'h-8 py-0 pr-7 pl-2.5 text-base md:text-xs' : 'h-9 pr-8 pl-3',
         )}
       >

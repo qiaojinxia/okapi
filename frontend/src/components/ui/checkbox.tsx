@@ -53,7 +53,7 @@ export function Checkbox({
           aria-checked={indeterminate ? 'mixed' : checked}
           data-indeterminate={indeterminate || undefined}
           onChange={(e) => onChange(e.target.checked)}
-          className="peer h-4 w-4 cursor-inherit appearance-none rounded-[5px] border border-input bg-card shadow-xs transition-[border-color,background-color,box-shadow,scale] duration-150 ease-out motion-reduce:transition-none enabled:hover:border-primary checked:border-primary checked:bg-primary checked:shadow-specular data-[indeterminate]:border-primary data-[indeterminate]:bg-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring enabled:active:scale-[0.96] disabled:cursor-not-allowed"
+          className="peer h-4 w-4 cursor-inherit appearance-none rounded-[5px] border border-input-strong bg-card shadow-xs transition-[border-color,background-color,box-shadow,scale] duration-150 ease-out motion-reduce:transition-none enabled:hover:border-primary checked:border-primary checked:bg-primary checked:shadow-specular data-[indeterminate]:border-primary data-[indeterminate]:bg-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring enabled:active:scale-[0.96] disabled:cursor-not-allowed"
         />
         <AnimatePresence initial={false}>
           {(checked || indeterminate) && (

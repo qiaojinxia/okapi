@@ -23,6 +23,8 @@
   --color-border: var(--border);
   --color-control-border: var(--border-control);
   --color-input: var(--input);
+  --color-input-hover: var(--input-hover);
+  --color-input-strong: var(--input-strong);
   --color-switch-track: var(--switch-track);
   --color-scrim: var(--scrim);
   --color-ring: var(--primary);
@@ -241,9 +243,10 @@
   --muted-fg: oklch(0.47 0.021 258);
   --accent: oklch(0.938 0.012 258);
   --border: oklch(0.908 0.008 258);
-  /* 工具栏次级控件（outline 按钮、分段器、日期按钮）边框：衔接 --border 与 --input，同排视觉重量一致 */
   --border-control: oklch(0.827 0.013 258);
-  --input: oklch(0.64 0.022 258);
+  --input: oklch(0.924 0.003 70);
+  --input-hover: oklch(0.837 0.006 70);
+  --input-strong: oklch(0.64 0.022 258);
   --switch-track: oklch(0.63 0.021 258);
   --scrim: oklch(0.19 0.035 262 / 0.44);
   --primary: oklch(0.505 0.175 262);
@@ -358,7 +361,9 @@
   --accent: oklch(0.327 0.023 260);
   --border: oklch(0.338 0.019 260);
   --border-control: oklch(0.435 0.024 260);
-  --input: oklch(0.575 0.026 260);
+  --input-strong: oklch(0.575 0.026 260);
+  --input: var(--input-strong);
+  --input-hover: var(--muted-fg);
   --switch-track: oklch(0.575 0.029 260);
   --scrim: oklch(0.09 0.014 260 / 0.64);
   --primary: oklch(0.752 0.119 262);
@@ -459,6 +464,13 @@
   --chart-6: oklch(0.73 0.1 348);
   --chart-7: oklch(0.75 0.09 125);
   --chart-8: oklch(0.72 0.1 282);
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --input: var(--input-strong);
+    --input-hover: var(--muted-fg);
+  }
 }
 
 @layer base {
