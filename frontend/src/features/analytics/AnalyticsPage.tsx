@@ -44,6 +44,7 @@ export function AnalyticsPage() {
   const search = routeApi.useSearch()
   const navigate = useNavigate({ from: '/admin/stats' })
   const days = effectiveDays(search)
+  const presetDays = search.days === 1 || search.days === 30 ? search.days : undefined
   const view: AnalyticsView = search.view ?? 'trend'
 
   const trendParams = cubeParams(search, { stack: view === 'trend' ? search.stack : undefined, metric: search.measure ?? 'amount' })
@@ -133,7 +134,7 @@ export function AnalyticsPage() {
                 search: (prev) =>
                   cleanSearch({
                     ...prev,
-                    days: undefined,
+                    days: presetDays,
                     start_date: next.start,
                     end_date: next.end,
                     granularity: dayCount(next.start, next.end) > 31 ? undefined : prev.granularity,
@@ -142,7 +143,7 @@ export function AnalyticsPage() {
             }
             onClearRange={() =>
               void navigate({
-                search: (prev) => cleanSearch({ ...prev, start_date: undefined, end_date: undefined }),
+                search: (prev) => cleanSearch({ ...prev, days: presetDays, start_date: undefined, end_date: undefined }),
               })
             }
           />
@@ -155,7 +156,7 @@ export function AnalyticsPage() {
         trailing={
           <AnalysisControls
             className="max-sm:w-full max-sm:[&>button]:w-full"
-            value={search}
+            value={range ? { ...search, days: presetDays } : search}
             today={win?.today}
             onApply={(next) => void navigate({ search: cleanSearch(next) })}
           />

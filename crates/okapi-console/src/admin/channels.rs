@@ -211,7 +211,7 @@ async fn oauth_key_extras(
     extras
 }
 
-/// GET /admin/channels：`?q=`（名称 / 地址）、`provider`、`status` 过滤，`limit/offset` 切片；
+/// GET /admin/channels：`?q=`（名称 / 地址）、`provider`、`status`、`issue` 过滤，`limit/offset` 切片；
 /// 默认每页 20 条；需要全部渠道的调用方按 total 逐页读取。
 pub async fn list_channels(
     State(state): State<AppState>,
@@ -223,6 +223,10 @@ pub async fn list_channels(
         PermScope::Own => Some(actor.actor_user_id()),
         PermScope::All | PermScope::Denied => None,
     };
+    let issue = q.issue.as_deref();
+    if !matches!(issue, None | Some("no_key" | "auto_disabled")) {
+        return Err(AppError::bad_request().with_param("issue"));
+    }
     let list = okapi_store::admin::list_channels(
         &state.pg,
         okapi_store::admin::ChannelFilter {
@@ -230,6 +234,7 @@ pub async fn list_channels(
             query: q.keyword(),
             provider: q.provider(),
             status: q.status,
+            issue,
         },
         q.slice(),
     )

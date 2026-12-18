@@ -88,9 +88,18 @@ test('运营概览手机首屏对齐经营、质量与趋势，图表控件和�
   await expect(page.getByRole('region', { name: '经营概览' })).toBeInViewport({ ratio: 1 })
   await expect(page.getByRole('region', { name: '费用与调用质量' }).getByRole('link', { name: /成功率/ })).toBeInViewport()
   await expect(trend.getByRole('heading')).toBeInViewport()
-  await trend.getByRole('button', { name: '数据表' }).click()
+  const metric = trend.getByRole('group', { name: '图表指标' })
+  const reading = trend.getByRole('group', { name: '显示的序列' })
+  const plot = trend.getByLabel('趋势绘图区')
+  const table = trend.getByRole('button', { name: '数据表' })
+  await expect(plot).toBeVisible()
+  const [a, b, c, d] = await Promise.all([metric, reading, plot, table].map(item => item.boundingBox()))
+  expect(a!.y + a!.height).toBeLessThanOrEqual(b!.y)
+  expect(b!.y + b!.height).toBeLessThanOrEqual(c!.y)
+  expect(c!.y + c!.height).toBeLessThanOrEqual(d!.y)
+  await table.click()
   await expect(trend.getByRole('table')).toBeVisible()
-  await trend.getByRole('button', { name: '数据表' }).click()
+  await trend.getByRole('button', { name: '返回图表' }).click()
   await expect(trend.getByLabel('趋势绘图区')).toBeVisible()
   await expect(page.locator('[data-slot=dashboard-header]').getByRole('link', { name: '详细分析' })).toHaveAttribute('href', /^\/admin\/stats/)
 })
@@ -391,7 +400,7 @@ test('Dashboard 趋势口径用键盘切换后焦点仍在页签上，图表自�
   const trend = page.getByRole('group', { name: '请求量与收入趋势', exact: true })
   await trend.getByRole('button', { name: '数据表' }).click()
   await expect(trend.getByRole('table')).toBeVisible()
-  await metrics.getByRole('button', { name: '实际消费' }).click()
+  await metrics.getByRole('button', { name: '收入' }).click()
   await expect(trend.getByRole('table')).toHaveCount(0)
 })
 
@@ -443,7 +452,7 @@ test('首页自定义日期：刷新保留 4 天经营概览，渠道告警和�
   })
   const channels = () => requests.filter((url) => url.startsWith('/admin/stats/channels?'))
   const alertQuery = '/admin/stats/channels?days=7&limit=100&min_error_bp=500'
-  const issue = page.locator('#dashboard-attention').getByRole('link', { name: /渠道错误率超 5%/ })
+  const issue = page.locator('#dashboard-attention').getByRole('link', { name: /渠道错误率 ≥ 5%/ })
   const requestCard = page.getByRole('region', { name: '经营概览' }).getByRole('link', { name: /自定义日期 · 请求数/ })
   await page.goto(`/admin?${dates}`)
   await expect(requestCard).toBeVisible()
@@ -467,7 +476,7 @@ test('首页异常进入同窗渠道健康，质量页日期和页签刷新、�
   const requests = await prepareChannelAlert(page)
   await page.goto('/admin?days=30&scope=window')
   const attention = page.locator('#dashboard-attention')
-  const issue = attention.getByRole('link', { name: /渠道错误率超 5%/ })
+  const issue = attention.getByRole('link', { name: /渠道错误率 ≥ 5%/ })
   await expect(issue).toHaveAttribute('href', '/admin/quality?days=30&tab=channels')
   await issue.click()
   await expect(page.getByRole('tab', { name: '渠道健康' })).toHaveAttribute('aria-selected', 'true')
@@ -515,14 +524,14 @@ test('首页渠道待办写明统计时段，没选到渠道的失败单列；�
   await page.goto('/admin')
   const attention = page.locator('#dashboard-attention')
   // 只有 1 个真渠道超阈值；id=0 不算渠道，单独一条说"多少次请求没选到渠道"
-  await expect(attention.getByText('近 7 天有 1 个渠道错误率超 5%（如 kiro）')).toBeVisible()
+  await expect(attention.getByText('近 7 天有 1 个渠道错误率 ≥ 5%（如 kiro）')).toBeVisible()
   await expect(attention.getByText('近 7 天有 7 次请求没选到可用渠道就失败了')).toBeVisible()
   await expect(attention.getByText(/2 个渠道错误率/)).toHaveCount(0)
   await expect(attention.getByRole('link', { name: /没选到可用渠道/ })).toHaveAttribute('href', '/admin/quality?days=7&tab=channels')
   await expect(attention.getByRole('link', { name: /没选到可用渠道/ }).getByText('查看渠道健康', { exact: true })).toBeVisible()
   await page.goto('/admin?days=1')
   await expect.poll(() => days.at(-1)).toBe('1')
-  await expect(attention.getByText('近 24 小时有 1 个渠道错误率超 5%（如 kiro）')).toBeVisible()
+  await expect(attention.getByText('近 24 小时有 1 个渠道错误率 ≥ 5%（如 kiro）')).toBeVisible()
   await expect(attention.getByText('近 24 小时有 7 次请求没选到可用渠道就失败了')).toBeVisible()
 
   await page.goto('/admin/quality?days=1&tab=channels')
@@ -599,7 +608,7 @@ test('自定义日期同步概览、质量、图表和排行；详情、刷新�
     expect(query.get('days')).toBe('4')
     expect(query.get('end_date')).toBe('2026-09-13')
   }
-  const dates = 'days=4&start_date=2026-09-10&end_date=2026-09-13'
+  const dates = 'days=7&start_date=2026-09-10&end_date=2026-09-13'
   await expect(page.getByRole('link', { name: '详细分析', exact: true })).toHaveAttribute('href', `/admin/stats?${dates}`)
   await expect(summary.getByRole('link', { name: /自定义日期 · Token 数/ })).toHaveAttribute('href', `/admin/stats?${dates}&measure=tokens`)
   await expect(page.getByRole('link', { name: '查看质量趋势', exact: true })).toHaveAttribute('href', `/admin/stats?${dates}&measure=latency`)
@@ -660,7 +669,7 @@ test('Dashboard：刷新覆盖当前卡片，图表补零且日均按完整时�
   await expect(trend.locator('tbody tr')).toHaveCount(7)
   await expect(trend.locator('tbody tr').filter({ hasText: '2026-09-21' })).toContainText('0')
   const before = requests.filter((r) => r.startsWith('/admin/stats/trend')).length
-  await page.getByRole('group', { name: '图表指标' }).getByRole('button', { name: '实际消费' }).click()
+  await page.getByRole('group', { name: '图表指标' }).getByRole('button', { name: '收入' }).click()
   await expect(trend.getByRole('group', { name: '显示的序列' })).toContainText('US$168.00')
   expect(requests.filter((r) => r.startsWith('/admin/stats/trend'))).toHaveLength(before)
   const healthCount = requests.filter((r) => r === '/admin/diagnose').length
@@ -698,16 +707,22 @@ test('Dashboard 综合趋势默认同屏展示数量与收入，单位独立且�
   await expect(income).toHaveAttribute('aria-pressed', 'false')
   await expect(legend.getByRole('button', { name: /^请求数.*左轴$/ })).toBeDisabled()
   await expect(trend.locator('.recharts-line')).toHaveCount(0)
-  await income.click()
+  await expect(income).toHaveCSS('opacity', '1')
+  await expect(income).toHaveCSS('text-decoration-line', 'line-through')
   await trend.getByRole('button', { name: '数据表' }).click()
+  await expect(legend).toHaveCount(0)
   await expect(trend.getByRole('columnheader')).toHaveText(['日期', '请求数', '收入 (USD)'])
   await expect(trend.locator('tbody tr').filter({ hasText: '2026-09-20' }).locator('td')).toHaveText(['2026-09-20', '2,800', 'US$56.00'])
   await expect(trend.locator('tbody tr').filter({ hasText: '2026-09-21' }).locator('td')).toHaveText(['2026-09-21', '0', 'US$0.00'])
   const download = page.waitForEvent('download')
-  await trend.getByRole('button', { name: '导出 CSV' }).click()
+  await trend.getByRole('button', { name: '导出全部 CSV' }).click()
   const csv = await readFile((await (await download).path())!, 'utf8')
-  expect(csv).toContain('日期,请求数 (请求数),收入 (USD)')
+  expect(csv).toContain('日期,请求数,收入 (USD)')
   expect(csv).toContain('2026-09-20,2800,56')
+  await trend.getByRole('button', { name: '返回图表' }).click()
+  await expect(income).toHaveAttribute('aria-pressed', 'false')
+  await income.click()
+  await expect(trend.locator('.recharts-line')).toHaveCount(1)
   expect(requests.filter(isChart)).toHaveLength(1)
   expect(requests.filter(isUsage)).toHaveLength(1)
   await page.getByRole('button', { name: '近 30 天', exact: true }).click()
@@ -1042,6 +1057,7 @@ test('Dashboard 汇总每分钟更新当前时段，后台和离开页面停止�
   await page.clock.install()
   const requests = await prepare(page)
   await page.goto('/admin')
+  await expect(page.getByRole('region', { name: '费用与调用质量' })).toHaveAttribute('aria-busy', 'false')
   await expect(page.getByRole('region', { name: '费用与调用质量' }).locator('dd')).toHaveCount(5)
   // 带日期的 overview 是上一周期（指标卡环比），缓存 5 分钟、不随每分钟刷新，这里不计
   const count = (prefix: string) => requests.filter((url) => url.startsWith(prefix) && !(url.startsWith('/admin/stats/overview') && url.includes('start_date'))).length
@@ -1547,12 +1563,49 @@ test('Dashboard 站点速览直接呈现资源增量和异常数，停用与无�
   }
   await expect(page.getByRole('tooltip')).toHaveCount(0)
   const attention = page.locator('#dashboard-attention')
-  await expect(attention.getByRole('link')).toHaveCount(2)
+  await expect(attention.getByRole('link')).toHaveCount(3)
   await expect(attention).toContainText('4 个模型未配置定价')
-  const channelAction = attention.getByRole('link').filter({ hasText: '2 条已自动停用；2 条启用但无可用 key' })
-  await expect(channelAction).toHaveAttribute('href', '/admin/channels')
+  const autoDisabled = attention.getByRole('link').filter({ hasText: '2 条已自动停用' })
+  const noKey = attention.getByRole('link').filter({ hasText: '2 条启用但无可用 key' })
+  await expect(autoDisabled).toHaveAttribute('href', '/admin/channels?issue=auto_disabled')
+  await expect(noKey).toHaveAttribute('href', '/admin/channels?issue=no_key')
+  await expect(noKey).toContainText('严重')
   expect(requests.filter((url) => url === '/admin/stats/inventory')).toHaveLength(1)
   await page.screenshot({ path: 'test-results/dashboard-resource-summary-1366.png', animations: 'disabled' })
+})
+
+test('待办只展示当前管理员可处理的异常数，刷新重新核对可见渠道', async ({ page }) => {
+  await prepare(page)
+  await page.route('**/api/me', route => route.fulfill({ json: {
+    user_id: 3, key_id: 4, role: 10, permissions: ['billing.read', 'channel.read.own'], group: 'default', balance_micro: 0,
+  } }))
+  const cache: (string | undefined)[] = []
+  await page.route('**/admin/stats/inventory', route => {
+    cache.push(route.request().headers()['cache-control'])
+    return route.fulfill({ json: {
+      users: { total: 4 }, api_keys: { total: 5, active: 5 }, models: { total: 1, priced: 1 },
+      channels: { total: 12, healthy: 7, no_key: 3, auto_disabled: 2 },
+    } })
+  })
+  let missing = 1
+  const hits: string[] = []
+  await page.route('**/admin/channels?*', route => {
+    const params = new URL(route.request().url()).searchParams
+    const issue = params.get('issue')!
+    hits.push(issue)
+    return route.fulfill({ json: { data: [], total: issue === 'no_key' ? missing : 0 } })
+  })
+  await page.goto('/admin')
+  const issues = page.locator('#dashboard-attention a[href*="issue="]')
+  await expect(issues).toHaveCount(1)
+  await expect(issues).toContainText('1 条启用但无可用 key')
+  await expect(issues).toHaveAttribute('href', '/admin/channels?issue=no_key')
+  await expect.poll(() => hits.slice().sort()).toEqual(['auto_disabled', 'no_key'])
+  missing = 0
+  await page.getByRole('button', { name: '刷新', exact: true }).click()
+  await expect(issues).toHaveCount(0)
+  await expect.poll(() => hits.length).toBe(4)
+  expect(cache.at(-1)).toBe('no-cache')
 })
 
 test('Dashboard 资源汇总刷新失败后，待办不能把缺失的渠道状态报为正常', async ({ page }) => {
@@ -1639,7 +1692,7 @@ test('Token 趋势共用汇总数据，支持小时口径、补零、导出与�
   await expect(trend.locator('tbody tr')).toHaveCount(3)
   await expect(trend.locator('tbody tr').nth(1).locator('td')).toHaveText(['2026-09-26 01:00:00', '0'])
   const download = page.waitForEvent('download')
-  await trend.getByRole('button', { name: '导出 CSV' }).click()
+  await trend.getByRole('button', { name: '导出全部 CSV' }).click()
   expect(await readFile((await (await download).path())!, 'utf8')).toContain('2026-09-26 00:00:00,4000')
   expect(requests.filter(isChart)).toHaveLength(1)
   expect(requests.filter(isUsage)).toHaveLength(1)
@@ -1725,8 +1778,8 @@ for (const width of [1024, 1440]) {
     await expect(links.getByText('严重', { exact: true })).toHaveCount(6)
     const listId = await less.getAttribute('aria-controls')
     await expect(page.locator(`[id="${listId}"]`).getByRole('link')).toHaveCount(9)
-    await expect(actions.getByRole('link', { name: /渠道错误率超 5%/ })).toHaveAttribute('href', '/admin/quality?days=30&tab=channels')
-    await expect(actions.getByRole('link', { name: /渠道错误率超 5%/ }).getByText('查看渠道健康', { exact: true })).toBeVisible()
+    await expect(actions.getByRole('link', { name: /渠道错误率 ≥ 5%/ })).toHaveAttribute('href', '/admin/quality?days=30&tab=channels')
+    await expect(actions.getByRole('link', { name: /渠道错误率 ≥ 5%/ }).getByText('查看渠道健康', { exact: true })).toBeVisible()
     await expect(actions.getByRole('link', { name: /调度池是空的/ })).toHaveAttribute('href', '/admin/pools')
     // 严重的排在前面，提醒（积压、冷却中的 key、空池）在后
     await expect(actions.getByRole('link', { name: /outbox 积压/ })).toContainText('提醒')

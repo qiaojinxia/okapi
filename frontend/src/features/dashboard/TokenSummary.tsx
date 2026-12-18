@@ -70,7 +70,7 @@ export function TokenSummary({ days, range }: { days: number; range?: DateRange 
   const readComplete = requests > 0 && readCount === requests
   const writeComplete = requests > 0 && writeCount === requests
   const partial = !readComplete || !writeComplete
-  return <div role="region" aria-label={t('portal:tokenSnapshot')} className="flex min-w-0 flex-col gap-2">
+  return <div role="region" aria-label={t('portal:tokenSnapshot')} aria-busy={query.isPending} className="flex min-w-0 flex-col gap-2">
     <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
       <div className="flex min-w-0 flex-col gap-0.5">
         <Tooltip content={t('admin:dashboardTokenHint')}>
@@ -80,7 +80,7 @@ export function TokenSummary({ days, range }: { days: number; range?: DateRange 
           {query.isSuccess && collected ? <>{count(sum)} <span className="text-xs font-normal text-muted-foreground">{t('common:tokens')}</span></> : '—'}
         </span>
       </div>
-      <Link to="/admin/stats" search={{ ...dashboardSearch(days, range), measure: 'tokens' }} className={HEAD_LINK}>{t('admin:dashboardViewAll')}</Link>
+      <Link to="/admin/stats" disabled={!query.isSuccess} search={{ ...dashboardSearch(days, range), measure: 'tokens' }} className={`${HEAD_LINK} aria-disabled:pointer-events-none aria-disabled:opacity-50`}>{t('admin:dashboardViewAll')}</Link>
     </div>
     {query.isError ? <ErrorState message={describeError(query.error)} onRetry={() => void query.refetch()} /> : query.isPending ? <LoadingState /> : !collected ? <p className="py-6 text-xs text-muted-foreground">{t('analysis:notCollected')}</p> : <>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px]">

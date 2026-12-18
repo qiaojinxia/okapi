@@ -22,7 +22,8 @@ export function TrendCard({ days, range, metric, onMetricChange }: { days: numbe
   const tokens = values('tokens')
   const data = values('requests').map((point, i) => ({ bucket: point.bucket, requests: Number(point.value ?? 0), amount: Number(amount[i]?.value ?? 0), tokens: Number(tokens[i]?.value ?? 0) }))
   const selected = combined ? 'requests' : metric
-  const label = t(`charts:metric_${selected}`)
+  const metricLabel = (value: DashboardTrend) => value === 'combined' ? t('admin:dashboardCompareTrend') : value === 'amount' ? t('admin:kpiRevenue') : t(`charts:metric_${value}`)
+  const label = metricLabel(selected)
   const money = (v: number) => formatMoney(Math.round(v * 1_000_000), locale)
   const format = (v: number) => metric === 'amount'
     ? money(v)
@@ -44,24 +45,24 @@ export function TrendCard({ days, range, metric, onMetricChange }: { days: numbe
   ].filter(Boolean)
   // 标题、指标页签与图表自带的控件（数据表、导出）同一行；图表没出来时只留前两项。
   const head = (controls?: React.ReactNode) => <div className="flex flex-wrap items-center gap-3 max-sm:contents">
-    <h2 className="flex min-h-[34px] items-center text-[15px] font-semibold max-sm:order-first">{title}</h2>
+    <h2 className="flex min-h-6 items-center text-[15px] font-semibold sm:min-h-[34px]">{title}</h2>
     <span className="hidden flex-1 sm:block" />
-    <div className="max-w-full max-sm:order-1 max-sm:pt-1 sm:contents">
-      <Segmented size="sm" ariaLabel={t('charts:metric')} value={metric} onChange={onMetricChange} options={(['combined', 'requests', 'amount', 'tokens'] as const).map((value) => ({ value, label: value === 'combined' ? t('admin:dashboardCompareTrend') : t(`charts:metric_${value}`) }))} />
+    <div className="max-w-full max-sm:py-1 max-sm:[&>div]:w-full sm:contents">
+      <Segmented size="sm" className="max-sm:w-full max-sm:[&_button]:flex-1 max-sm:[&_button]:px-2" ariaLabel={t('charts:metric')} value={metric} onChange={onMetricChange} options={(['combined', 'requests', 'amount', 'tokens'] as const).map((value) => ({ value, label: metricLabel(value) }))} />
     </div>
-    {controls && <div className="ml-auto max-sm:order-last max-sm:pt-2">{controls}</div>}
+    {controls && <div className="ml-auto max-w-full">{controls}</div>}
   </div>
-  return <section data-slot="dashboard-trend" aria-label={title} className="flex min-w-0 flex-[2_1_35rem] flex-col gap-2.5 rounded-xl border border-border bg-card p-3.5 shadow-card max-sm:[&_[data-slot=chart-reading]]:order-1">
-    {q.isPending ? <>{head()}<LoadingState /></> : q.isError ? <>{head()}<ErrorState message={describeError(q.error)} onRetry={() => void q.refetch()} /></> : !q.data?.data.length ? <>{head()}<EmptyState hint={t('admin:trendEmptyHint')} /></> : <>
+  return <section data-slot="dashboard-trend" aria-label={title} aria-busy={q.isPending} className="flex min-w-0 flex-[2_1_35rem] flex-col gap-2.5 rounded-xl border border-border bg-card p-3.5 shadow-card">
+    {q.isPending ? <>{head()}<LoadingState className="min-h-60" /></> : q.isError ? <>{head()}<ErrorState message={describeError(q.error)} onRetry={() => void q.refetch()} /></> : !q.data?.data.length ? <>{head()}<EmptyState hint={t('admin:trendEmptyHint')} /></> : <>
       <TimeChart compact fill minPlotHeight={240} resetKey={metric} header={head} data={data} label={title} unit={metric === 'amount' ? 'USD' : label} format={format}
         secondaryAxis={combined ? { unit: 'USD', format: money } : undefined}
         partialBucket={partial}
         legendDetail={combined ? { requests: legendTotal(requests, 'requests'), amount: legendTotal(revenue, 'amount') } : { [selected]: legendTotal(total, selected) }}
-        legendExtra={<span className="inline-flex min-h-8 items-center gap-1.5 px-2 text-xs text-muted-foreground">{t('admin:dashboardAverageCharge')}<b className="text-sm font-semibold text-foreground tabular-nums">{requests > 0 ? money(revenue / requests) : '—'}</b></span>}
+        legendExtra={<span className="inline-flex min-h-8 items-center gap-1.5 px-2 text-xs text-muted-foreground max-sm:min-h-5 max-sm:px-0">{t('admin:dashboardAverageCharge')}<b className="text-sm font-semibold text-foreground tabular-nums">{requests > 0 ? money(revenue / requests) : '—'}</b></span>}
         series={combined ? [
-          { key: 'requests', label: t('admin:kpiRequests'), color: 'var(--color-primary)' },
-          { key: 'amount', label: t('admin:kpiRevenue'), color: 'var(--color-success)', axis: 'right' },
-        ] : [{ key: selected, label, color: metric === 'amount' ? 'var(--color-success)' : 'var(--color-primary)' }]} />
+          { key: 'requests', label: t('admin:kpiRequests'), color: 'var(--color-chart-1)' },
+          { key: 'amount', label: t('admin:kpiRevenue'), color: 'var(--color-chart-2)', axis: 'right' },
+        ] : [{ key: selected, label, color: metric === 'amount' ? 'var(--color-chart-2)' : 'var(--color-chart-1)' }]} />
       {notes.length > 0 && <p className="flex flex-wrap gap-x-4 gap-y-0.5 text-xs text-muted-foreground">{notes}</p>}
     </>}
   </section>

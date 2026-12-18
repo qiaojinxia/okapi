@@ -1,5 +1,5 @@
 import dayjs from 'dayjs'
-import { Ellipsis, Pencil, Power, PowerOff, Trash2 } from 'lucide-react'
+import { ChevronRight, Ellipsis, Pencil, Power, PowerOff, Trash2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -19,6 +19,8 @@ interface KeyTableProps {
   hasSession: boolean
   restricted: boolean
   quotaSupported: boolean
+  updating: boolean
+  pending: ReadonlyMap<number, string>
   resetKey: string
   onUsage: (id: number) => void
   onEdit: (key: MyKey, quotaOnly: boolean) => void
@@ -26,12 +28,12 @@ interface KeyTableProps {
   onRemove: (key: MyKey) => void
 }
 
-export function KeyTable({ rows, loginId, hasSession, restricted, quotaSupported, resetKey, onUsage, onEdit, onToggle, onRemove }: KeyTableProps) {
+export function KeyTable({ rows, loginId, hasSession, restricted, quotaSupported, updating, pending, resetKey, onUsage, onEdit, onToggle, onRemove }: KeyTableProps) {
   const { t, i18n } = useTranslation()
   const compact = useMediaQuery('(width < 48rem)')
   const amount = (v: number) => formatMoney(v, i18n.language)
   const now = dayjs()
-  return <Table stickyHeader={!compact} stickyFirstColumn={!compact} scrollResetKey={resetKey} aria-label={t('portal:keys')}
+  return <Table stickyHeader={!compact} stickyFirstColumn={!compact} scrollResetKey={resetKey} aria-label={t('portal:keys')} aria-busy={updating}
     className={compact ? 'table-fixed' : 'min-w-[1104px] table-fixed [&_th]:px-2 [&_td]:px-2 [&_td]:text-left [&_[data-slot=action-group]_button]:scroll-mx-10'}>
     {!compact && <>
       <colgroup>
@@ -48,6 +50,8 @@ export function KeyTable({ rows, loginId, hasSession, restricted, quotaSupported
     </>}
     <TBody>{rows.map(k => {
       const current = loginId === k.id
+      const progress = pending.get(k.id)
+      const locked = updating || !!progress || loginId === undefined
       const enabled = k.status === 1
       const expired = k.status === 3 || (!!k.expires_at && !dayjs(k.expires_at).isAfter(now))
       const soon = enabled && !expired && !!k.expires_at && dayjs(k.expires_at).isBefore(now.add(3, 'day'))
@@ -58,16 +62,17 @@ export function KeyTable({ rows, loginId, hasSession, restricted, quotaSupported
         k.ip_allowlist?.length && t('portal:keyIpPinned', { n: k.ip_allowlist.length }),
         k.scopes?.length && t('portal:keyScopesLimited', { n: k.scopes.length })].filter(Boolean).join(' · ')
       const metadata = [`#${k.id}`, restrictions].filter(Boolean).join(' · ')
-      const name = <button type="button" onClick={() => onUsage(k.id)} aria-haspopup="dialog"
+      const name = <button type="button" disabled={locked} onClick={() => onUsage(k.id)} aria-haspopup="dialog"
         aria-label={t('portal:keyUsageOpen', { name: k.name, id: k.id })} title={k.name}
-        className="inline-flex h-6 min-w-0 max-w-full items-center justify-self-start rounded text-left font-medium text-foreground transition-colors hover:text-primary-ink hover:underline focus-visible:outline-2 focus-visible:outline-ring max-md:h-11">
+        className="inline-flex h-6 min-w-0 max-w-full items-center justify-self-start gap-0.5 rounded text-left font-medium text-foreground transition-colors enabled:hover:text-primary-ink enabled:hover:underline focus-visible:outline-2 focus-visible:outline-ring max-md:h-11">
         <span className="truncate">{k.name}</span>
+        <ChevronRight aria-hidden className={cn('size-3.5 shrink-0 rtl:rotate-180', locked ? 'text-muted-foreground' : 'text-primary-ink')} />
       </button>
-      const status = <Badge dot variant={expired ? 'destructive' : enabled ? 'success' : 'muted'}>
+      const status = progress ? <span role="status" className="shrink-0 text-xs font-medium text-primary-ink">{progress}</span> : <Badge dot variant={expired ? 'destructive' : enabled ? 'success' : 'muted'}>
         {expired ? t('portal:keyExpired') : enabled ? t('common:enabled') : t('common:disabled')}
       </Badge>
       const session = current && <Badge variant="info" className="shrink-0">{t('portal:keyCurrentSession')}</Badge>
-      const token = <div className="flex min-w-0 items-center gap-1">
+      const token = <div inert={locked} className="flex min-w-0 items-center gap-1">
         <code className="min-w-0 rounded bg-muted/75 px-1.5 py-0.5 font-mono text-xs text-muted-foreground max-md:break-all md:truncate" title={`${k.key_prefix}…`}>{k.key_prefix}…</code>
         <KeyCopyButton id={k.id} name={k.name} status={k.copy_status} hasSession={hasSession} />
       </div>
@@ -79,23 +84,23 @@ export function KeyTable({ rows, loginId, hasSession, restricted, quotaSupported
       </span>
       const primary = left == null ? t('portal:keyQuotaUsed', { amount: amount(k.used_micro) }) : t('portal:keyQuotaRemaining', { amount: amount(left) })
       const detail = limit == null ? t('portal:keyUnlimited') : `${t('portal:keyQuotaUsed', { amount: amount(k.used_micro) })} / ${t('portal:keyQuotaTotal', { amount: amount(limit) })}`
-      const quota = <button type="button" data-slot="key-quick-quota" disabled={!quotaSupported} onClick={() => onEdit(k, true)}
+      const quota = <button type="button" data-slot="key-quick-quota" disabled={locked || !quotaSupported} onClick={() => onEdit(k, true)}
         title={`${primary} · ${detail}`} aria-label={quotaSupported ? `${t('portal:keyQuotaAdjust')} · ${k.name} #${k.id} · ${primary}` : undefined} aria-haspopup={quotaSupported ? 'dialog' : undefined}
         className="group/quota flex w-full min-w-0 items-center justify-between gap-1 rounded text-left tabular-nums focus-visible:outline-2 focus-visible:outline-ring max-md:min-h-11 md:whitespace-nowrap">
         <span className="min-w-0 [overflow-wrap:anywhere]">
-          <span className={cn('block font-medium leading-6 md:truncate', quotaSupported && 'text-primary-ink underline decoration-dotted underline-offset-4 group-hover/quota:decoration-solid', left === 0 && 'text-warning-ink')}>{primary}</span>
+          <span className={cn('block font-medium leading-6 md:truncate', !locked && quotaSupported && 'text-primary-ink underline decoration-dotted underline-offset-4 group-hover/quota:decoration-solid', left === 0 && 'text-warning-ink')}>{primary}</span>
           <span className="block text-[11px] leading-4 text-muted-foreground md:truncate">{limit == null || compact ? detail : `${amount(k.used_micro)} / ${t('portal:keyQuotaTotal', { amount: amount(limit) })}`}</span>
         </span>
-        {compact && quotaSupported && <span className="shrink-0 text-xs font-medium text-primary-ink">{t('portal:keyQuotaAdjust')}</span>}
+        {compact && quotaSupported && <span className={cn('shrink-0 text-xs font-medium', locked ? 'text-muted-foreground' : 'text-primary-ink')}>{t('portal:keyQuotaAdjust')}</span>}
       </button>
       const actions = restricted && !current ? <span className="text-muted-foreground">—</span> : <ActionGroup label={t('common:actions')}>
-        <IconButton icon={Pencil} label={t('common:edit')} onClick={() => onEdit(k, false)} />
-        <Menu strategy="fixed" trigger={<Button variant="ghost" size="icon" className={ICON_BUTTON_CLASS} aria-label={t('common:moreActions')}><Ellipsis aria-hidden /></Button>}>
+        <IconButton icon={Pencil} label={t('common:edit')} disabled={locked} onClick={() => onEdit(k, false)} />
+        <Menu strategy="fixed" trigger={<Button variant="ghost" size="icon" disabled={locked} className={ICON_BUTTON_CLASS} aria-label={t('common:moreActions')}><Ellipsis aria-hidden /></Button>}>
           <MenuLabel><span className="block max-w-52 truncate">#{k.id} · {k.name}</span></MenuLabel>
-          <MenuItem icon={enabled ? PowerOff : Power} disabled={current && enabled} onSelect={() => onToggle(k)}>
+          <MenuItem icon={enabled ? PowerOff : Power} disabled={locked || restricted || (current && enabled)} onSelect={() => onToggle(k)}>
             {current && enabled ? t('portal:keyCurrentNoDisable') : enabled ? t('common:disable') : t('common:enable')}
           </MenuItem>
-          <MenuItem icon={Trash2} disabled={current} destructive onSelect={() => onRemove(k)}>
+          <MenuItem icon={Trash2} disabled={locked || restricted || current} destructive onSelect={() => onRemove(k)}>
             {t(current ? 'portal:keyCurrentNoDelete' : 'common:delete')}
           </MenuItem>
         </Menu>
@@ -117,7 +122,7 @@ export function KeyTable({ rows, loginId, hasSession, restricted, quotaSupported
         </Td>
         <Td>{status}</Td><Td>{token}</Td><Td>{quota}</Td><Td>{expires}</Td>
         <Td><div className="flex justify-center">{actions}</div></Td>
-        <Td><KeyUsageSparkline trend={k.usage_trend} name={k.name} id={k.id} onClick={() => onUsage(k.id)} /></Td>
+        <Td inert={locked}><KeyUsageSparkline trend={k.usage_trend} name={k.name} id={k.id} onClick={() => { if (!locked) onUsage(k.id) }} /></Td>
         <Td className="tabular-nums"><span className="block truncate" title={formatCount(k.requests, i18n.language)}>{formatCount(k.requests, i18n.language)}</span></Td>
         <Td className="text-muted-foreground tabular-nums"><span className="block truncate" title={String(k.rpm_limit ?? '—')}>{k.rpm_limit ?? '—'}</span></Td>
         <Td className="text-xs whitespace-nowrap text-muted-foreground">{dayjs(k.created_at).format('YYYY-MM-DD')}</Td>

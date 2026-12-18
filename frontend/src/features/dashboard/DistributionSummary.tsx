@@ -1,5 +1,5 @@
 import { useId } from 'react'
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 import { ErrorState, LoadingState } from '@/components/ui/state'
@@ -24,7 +24,7 @@ function Ranking({ days, range, by, metric, onMetricChange }: { days: number; ra
   const locale = i18n.language
   const params = dashboardBreakdownParams(days, by, metric, range)
   const search = dashboardSearch(days, range)
-  const query = useQuery({ queryKey: qk.statsBreakdown(params), queryFn: () => dashboardFetch<BreakdownResp>(`/admin/stats/breakdown?${params}`), staleTime: DASHBOARD_STALE_TIME, placeholderData: keepPreviousData, retry: false })
+  const query = useQuery({ queryKey: qk.statsBreakdown(params), queryFn: () => dashboardFetch<BreakdownResp>(`/admin/stats/breakdown?${params}`), staleTime: DASHBOARD_STALE_TIME, retry: false })
   const title = metric === 'amount' ? t(by === 'model' ? 'portal:modelSnapshot' : 'admin:dashboardChannelRanking') : t(`admin:dashboardRanking_${by}_${metric}`)
   const data = query.isError ? undefined : query.data
   const rows = data?.data ?? []
@@ -39,23 +39,23 @@ function Ranking({ days, range, by, metric, onMetricChange }: { days: number; ra
     const name = row.label || (by === 'model' ? row.key || t('analysis:notCollected') : (row.channel_id ?? 0) > 0 ? t('admin:dashboardUnnamedChannel', { id: row.channel_id }) : t('admin:dashboardUnassignedChannel'))
     return by === 'channel' ? maskEmails(name) : name
   }
-  return <div role="region" aria-label={title} className="flex min-w-0 flex-col gap-2">
+  return <div role="region" aria-label={title} aria-busy={query.isPending} className="flex min-w-0 flex-col gap-2">
     <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
       <div className="flex min-w-0 flex-col gap-0.5">
         <span className="flex flex-wrap items-center text-xs text-muted-foreground">
           {dashboardPeriodLabel(days, range, t)} ·
           <select aria-label={t('admin:dashboardRankingSort', { by: t(by === 'model' ? 'admin:invModels' : 'admin:invChannels') })} value={metric}
             onChange={(event) => onMetricChange(event.target.value as RankingMetric)} className="min-h-8 min-w-0 rounded border border-transparent bg-transparent px-1 text-base text-muted-foreground outline-none hover:bg-muted focus-visible:border-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 md:text-xs lg:min-h-6">
-            {(['amount', 'requests', 'tokens'] as const).map((value) => <option key={value} value={value}>{t(`charts:metric_${value}`)}</option>)}
+            {(['amount', 'requests', 'tokens'] as const).map((value) => <option key={value} value={value}>{value === 'amount' ? t('admin:kpiRevenue') : t(`charts:metric_${value}`)}</option>)}
           </select>
         </span>
         <Tooltip content={t('admin:dashboardRankingDenominator')}>
           <span tabIndex={0} className="rounded text-lg leading-7 font-bold tabular-nums outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">{totalText}</span>
         </Tooltip>
       </div>
-      <Link to="/admin/stats" search={{ ...search, view: 'breakdown', by, metric: metric === 'amount' ? undefined : metric }} className={HEAD_LINK}>{t('admin:dashboardViewAll')}</Link>
+      <Link to="/admin/stats" disabled={!query.isSuccess} search={{ ...search, view: 'breakdown', by, metric: metric === 'amount' ? undefined : metric }} className={`${HEAD_LINK} aria-disabled:pointer-events-none aria-disabled:opacity-50`}>{t('admin:dashboardViewAll')}</Link>
     </div>
-    {query.isError ? <ErrorState message={describeError(query.error)} onRetry={() => void query.refetch()} /> : query.isPending ? <LoadingState /> : rows.length === 0 ? <p className="py-6 text-xs text-muted-foreground">{t('admin:trendEmptyHint')}</p> : <>
+    {query.isError ? <ErrorState message={describeError(query.error)} onRetry={() => void query.refetch()} /> : query.isPending ? <LoadingState className="min-h-60" /> : rows.length === 0 ? <p className="py-6 text-xs text-muted-foreground">{t('admin:trendEmptyHint')}</p> : <>
       <ol aria-label={title} className="flex flex-col gap-2">
         {visible.map((row, index) => {
           const name = nameOf(row)

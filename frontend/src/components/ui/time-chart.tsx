@@ -1,10 +1,11 @@
 import { lazy, Suspense, useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Download, Table2 } from 'lucide-react'
+import { ChartColumn, Download, Table2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Segmented } from '@/components/ui/segmented'
 import { Table, THead, TBody, Tr, Th, Td } from '@/components/ui/table'
 import { Pagination } from '@/components/ui/pagination'
+import { useMediaQuery } from '@/hooks/use-media-query'
 import { clampOffset, DEFAULT_PAGE_SIZE, PAGE_SIZES } from '@/hooks/use-pagination'
 import { downloadCsv } from '@/lib/csv'
 import { cn } from '@/lib/utils'
@@ -79,27 +80,35 @@ export function TimeChart({ data, series, format, unit, label, syncId, stacked =
   const visible = series.filter((s) => !hidden.includes(s.key))
   const seriesUnit = (s: ChartSeries) => s.axis === 'right' && secondaryAxis ? secondaryAxis.unit : unit
   const seriesFormat = (s: ChartSeries | undefined) => s?.axis === 'right' && secondaryAxis ? secondaryAxis.format : format
-  const seriesLabel = (s: ChartSeries) => secondaryAxis && seriesUnit(s) !== s.label ? `${s.label} (${seriesUnit(s)})` : s.label
-  const exportRows = () => downloadCsv('usage-chart', [t('charts:date'), ...series.map((s) => `${s.label} (${seriesUnit(s)})`)], data.map((d) => [d.bucket, ...series.map((s) => d[s.key])]))
+  const columnLabel = (s: ChartSeries) => seriesUnit(s) === s.label ? s.label : `${s.label} (${seriesUnit(s)})`
+  const seriesLabel = (s: ChartSeries) => secondaryAxis ? columnLabel(s) : s.label
+  const exportRows = () => downloadCsv('usage-chart', [t('charts:date'), ...series.map(columnLabel)], data.map((d) => [d.bucket, ...series.map((s) => d[s.key])]))
+  const footerTools = useMediaQuery('(width < 40rem)') && fill && !!header
   const legendOnTop = !!secondaryAxis || !!legendDetail || !!legendExtra
-  const legend = <div role="group" aria-label={t('charts:legend')} className={cn('flex flex-wrap items-center gap-x-1.5 gap-y-0.5', !legendOnTop && 'border-t border-border/60', !legendOnTop && (compact ? 'pt-1' : 'pt-3'))}>
-    {series.map((s) => <button type="button" key={s.key} aria-pressed={!hidden.includes(s.key)} disabled={!hidden.includes(s.key) && visible.length === 1} onClick={() => setHidden((previous) => previous.includes(s.key) ? previous.filter((key) => key !== s.key) : [...previous, s.key])} className={cn('inline-flex min-h-8 max-w-full items-center gap-2 rounded-md px-2 text-xs outline-none hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-default', secondaryAxis && 'px-1', hidden.includes(s.key) && 'opacity-45')}>
-      <span className={cn('relative shrink-0', s.axis === 'right' ? 'h-0.5 w-4 rounded-full' : 'h-2 w-2 rounded-full')} style={{ background: s.color }}>{s.axis === 'right' && <span className="absolute top-1/2 left-1/2 h-1.5 w-1.5 -translate-1/2 rounded-full ring-2 ring-card" style={{ background: s.color }} />}</span>
-      <span className="truncate">{legendDetail?.[s.key] ? s.label : seriesLabel(s)}{legendDetail?.[s.key] && <b className="ml-1.5 text-sm font-semibold text-foreground tabular-nums">{legendDetail[s.key]}</b>}{secondaryAxis && <span className="ml-1 text-muted-foreground">{t(s.axis === 'right' ? 'charts:rightAxis' : 'charts:leftAxis')}</span>}</span>
-    </button>)}
-    {legendExtra}
+  const legend = <div role="group" aria-label={t('charts:legend')} className={cn('flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5', legendOnTop && 'max-sm:w-full max-sm:justify-between', !legendOnTop && 'border-t border-border/60', !legendOnTop && (compact ? 'pt-1' : 'pt-3'))}>
+    {series.map((s) => {
+      const off = hidden.includes(s.key)
+      return <button type="button" key={s.key} aria-pressed={!off} disabled={!off && visible.length === 1}
+        onClick={() => setHidden((previous) => off ? previous.filter((key) => key !== s.key) : [...previous, s.key])}
+        className={cn('inline-flex min-h-8 max-w-full items-center gap-2 rounded-md px-2 text-xs outline-none transition-colors enabled:hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-default', secondaryAxis && 'px-1 max-sm:gap-1 max-sm:px-0', off && 'text-muted-foreground line-through')}>
+        <span aria-hidden className={cn('relative shrink-0 rounded-full transition-opacity', s.axis === 'right' ? 'h-0.5 w-4' : 'size-2', off && 'opacity-40')} style={{ background: s.color }}>{s.axis === 'right' && <span className="absolute top-1/2 left-1/2 size-1.5 -translate-1/2 rounded-full ring-2 ring-card" style={{ background: s.color }} />}</span>
+        <span className="truncate">{legendDetail?.[s.key] ? s.label : seriesLabel(s)}{legendDetail?.[s.key] && <b className="ml-1.5 text-sm font-semibold tabular-nums max-sm:ml-1">{legendDetail[s.key]}</b>}{secondaryAxis && <span className="ml-1 text-muted-foreground">{t(s.axis === 'right' ? 'charts:rightAxis' : 'charts:leftAxis')}</span>}</span>
+      </button>
+    })}
+    {!footerTools && legendExtra}
   </div>
-  const toolbar = controls ? <div className={cn('flex flex-wrap items-center', compact ? 'gap-1.5' : 'gap-2')}>
-    {!line && !secondaryAxis && <Segmented size="sm" ariaLabel={t('charts:type')} value={type} onChange={setType} options={[{ value: 'area', label: t('charts:area') }, { value: 'bar', label: t('charts:bar') }]} />}
-    <Button variant="ghost" size="sm" className={compact ? 'px-2' : undefined} aria-pressed={table} onClick={() => setTable(!table)}><Table2 className="h-3.5 w-3.5" />{t('charts:table')}</Button>
-    <Button variant="outline" size="sm" className={compact ? 'px-2.5' : undefined} onClick={exportRows}><Download className="h-3.5 w-3.5" />{t('charts:export')}</Button>
+  const toolbar = controls ? <div className={cn('flex max-w-full flex-wrap items-center', compact ? 'gap-1.5' : 'gap-2', footerTools && 'justify-end border-t border-border pt-1.5')}>
+    {!table && !line && !secondaryAxis && <Segmented size="sm" ariaLabel={t('charts:type')} value={type} onChange={setType} options={[{ value: 'area', label: t('charts:area') }, { value: 'bar', label: t('charts:bar') }]} />}
+    <Button variant="ghost" size="sm" className={cn('max-sm:min-h-11', compact && 'px-2')} onClick={() => setTable(!table)}>
+      {table ? <ChartColumn aria-hidden className="size-3.5" /> : <Table2 aria-hidden className="size-3.5" />}{t(table ? 'charts:backToChart' : 'charts:table')}
+    </Button>
+    <Button variant="outline" size="sm" className={cn('max-sm:min-h-11', compact && 'px-2.5')} onClick={exportRows}><Download aria-hidden className="size-3.5" />{t('charts:export')}</Button>
   </div> : null
   return (
     <div className={cn('min-w-0', compact ? 'space-y-2' : 'space-y-4', fill && 'flex flex-col lg:min-h-0 lg:flex-1')} role="group" aria-label={label}>
-      {header?.(toolbar)}
-      {/* 自带卡片头时单位由卡片自己交代，不再单占一行 */}
-      {(legendOnTop || !header) && <div data-slot="chart-reading" className="flex flex-wrap items-center justify-between gap-3">
-        {legendOnTop ? <>{secondaryAxis && <span className="sr-only">{t('charts:dualAxis', { left: unit, right: secondaryAxis.unit })}</span>}{legend}</> : <span className="text-xs text-muted-foreground">{t('charts:unit', { unit })}</span>}
+      {header?.(footerTools ? null : toolbar)}
+      {((legendOnTop && !table) || !header) && <div data-slot="chart-reading" className="flex flex-wrap items-center justify-between gap-3">
+        {legendOnTop && !table ? <>{secondaryAxis && <span className="sr-only">{t('charts:dualAxis', { left: unit, right: secondaryAxis.unit })}</span>}{legend}</> : <span className="text-xs text-muted-foreground">{t('charts:unit', { unit })}</span>}
         {!header && toolbar}
       </div>}
       {table ? (
@@ -117,7 +126,9 @@ export function TimeChart({ data, series, format, unit, label, syncId, stacked =
           </Suspense>
         </div>
       )}
-      {!legendOnTop && (!compact || series.length > 1) && legend}
+      {!table && !legendOnTop && (!compact || series.length > 1) && legend}
+      {footerTools && !table && legendExtra}
+      {footerTools && toolbar}
     </div>
   )
 }

@@ -50,7 +50,7 @@ export const qk = {
   channelProviders: ['channel-provider-capabilities'] as const,
   channelControlUsage: (id: number | undefined, tokenPeriod: string, costPeriod: string) => ['channel-control-usage', id, tokenPeriod, costPeriod] as const,
   adminChannels,
-  adminChannelsPage: (q: string, provider: string, status: string, page: Page) => paged([...adminChannels, q, provider, status] as const, page),
+  adminChannelsPage: (q: string, provider: string, status: string, page: Page, issue?: string) => paged([...adminChannels, q, provider, status, issue] as const, page),
   adminPricingRules,
   adminPricingRulesPage: (page: Page) => paged(adminPricingRules, page),
   adminUsersAll: adminUsers,

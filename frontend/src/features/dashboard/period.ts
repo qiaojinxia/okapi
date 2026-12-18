@@ -4,8 +4,9 @@ import type { AnalyticsSearch } from '@/routes/admin.stats'
 import { effectiveDays } from '@/lib/cube'
 import { qk } from '@/lib/query-keys'
 
-export function dashboardSearch(days: number, range?: DateRange | null): AnalyticsSearch {
-  return range ? { days: effectiveDays({ start_date: range.start, end_date: range.end }), start_date: range.start, end_date: range.end } : { days }
+export function dashboardSearch(days: number, range?: (DateRange & { presetDays?: number }) | null): AnalyticsSearch {
+  // 链接保留清空日期时要恢复的预设；接口由 cubeParams 按起止日计算实际天数。
+  return range ? { days: range.presetDays ?? days, start_date: range.start, end_date: range.end } : { days }
 }
 
 export function dashboardPeriodLabel(days: number, range: DateRange | null | undefined, t: TFunction): string {

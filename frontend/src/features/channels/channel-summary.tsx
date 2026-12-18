@@ -8,7 +8,6 @@ import type { EnrichedChannelRow, ReportState } from './useChannelsPage'
 import { cn } from '@/lib/utils'
 
 export interface ChannelSummaryData extends Pick<EnrichedChannelRow, 'channel' | 'enabled' | 'rowStat' | 'rowUsage'> {
-  hourlyStart?: number
   healthState: ReportState
   usageState: ReportState
   balancing: boolean
@@ -19,7 +18,7 @@ export function ChannelConcurrency({ channel, onEdit }: { channel: EnrichedChann
   const { t } = useTranslation()
   if (channel.keys.length !== 1) return null
   return <button type="button" data-slot="channel-concurrency" onClick={onEdit}
-    className="-mx-1 min-h-6 rounded px-1 font-medium whitespace-nowrap text-primary-ink tabular-nums underline decoration-dotted underline-offset-4 transition-colors hover:bg-primary-soft focus-visible:outline-2 focus-visible:outline-ring max-md:min-h-9">
+    className="-mx-1 min-h-6 rounded px-1 font-medium whitespace-nowrap tabular-nums underline decoration-muted-foreground/60 decoration-dotted underline-offset-4 transition-colors hover:text-primary-ink hover:decoration-solid focus-visible:outline-2 focus-visible:outline-ring max-md:min-h-9">
     {t('admin:channelConcurrencyChip', { value: channel.keys[0].max_concurrency ?? t('team:noLimit') })}
   </button>
 }
@@ -30,7 +29,7 @@ interface SummaryProps extends ChannelSummaryData {
   onLimits?: () => void
 }
 
-export function ChannelSummary({ channel, enabled, supportsBalance, balancing, onBalance, onLimits, rowStat, rowUsage, hourlyStart, healthState, usageState, layout = 'list' }: SummaryProps) {
+export function ChannelSummary({ channel, enabled, supportsBalance, balancing, onBalance, onLimits, rowStat, rowUsage, healthState, usageState, layout = 'list' }: SummaryProps) {
   const { t } = useTranslation()
   const list = layout === 'list'
   const showHealth = healthState !== 'hidden'
@@ -39,12 +38,12 @@ export function ChannelSummary({ channel, enabled, supportsBalance, balancing, o
     : healthState === 'partial' && !rowStat ? t('admin:channelStatsMissing') : t('admin:health24hIdle')
   const queryBalance = enabled && supportsBalance && !channel.last_balance
   return (
-    <div data-slot="channel-summary" className={cn('grid min-w-0 grid-cols-1 items-center gap-x-3 gap-y-2 border-t border-border/60 bg-muted/25 px-3.5 py-2',
+    <div data-slot="channel-summary" className={cn('grid min-w-0 grid-cols-1 items-center gap-x-3 gap-y-1.5 border-t border-border/60 px-3.5 py-2',
       list ? 'md:flex md:gap-4 md:px-4' : '@min-[21rem]/channel:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]',
       !showHealth && !showUsage && 'has-[[data-slot=channel-quota]:empty]:hidden')}>
       {showHealth && <div data-slot="channel-health" className={cn('@container/health col-span-full min-w-0', list && 'md:flex-1')}>
         {healthState === 'loading' ? <Skeleton className="h-11 w-full" /> : (
-          <Health24h stat={rowStat} hourlyStart={hourlyStart} emptyLabel={emptyHealth}
+          <Health24h stat={rowStat} emptyLabel={emptyHealth}
             channel={{ id: channel.id, name: channel.name, provider: channel.provider }} layout={layout} />
         )}
       </div>}

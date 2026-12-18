@@ -110,7 +110,6 @@ pub struct ChannelList {
 }
 
 /// 渠道列表过滤条件；`Default` = 不过滤。
-/// 四个字段里两个同为 `Option<&str>`，用结构体而非位置参数，换位不会静默编译通过。
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ChannelFilter<'a> {
     /// own 范围：只看该属主的渠道。
@@ -121,6 +120,7 @@ pub struct ChannelFilter<'a> {
     pub provider: Option<&'a str>,
     /// 状态精确匹配。
     pub status: Option<i16>,
+    pub issue: Option<&'a str>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -174,22 +174,42 @@ impl From<ChannelRowDb> for ChannelRow {
     }
 }
 
-/// 渠道列表；`filter` 的四个维度全部落在 SQL 里，`slice` 不分页时回全量。
+/// 渠道列表；`filter` 的全部维度都落在 SQL 里，`slice` 不分页时回全量。
 /// `ChannelList::enabled` 与 `Page::total` 都是过滤集内的计数。
 pub async fn list_channels(
     pool: &PgPool,
     filter: ChannelFilter<'_>,
     slice: crate::listing::Slice,
 ) -> Result<ChannelList, StoreError> {
-    let ChannelFilter {
-        owner,
-        query,
-        provider,
-        status,
-    } = filter;
-    let pattern = crate::listing::like_pattern(query);
+    let pattern = crate::listing::like_pattern(filter.query);
+    macro_rules! filtered_channels {
+        ($row:ty, $select:literal, $suffix:literal) => {
+            sqlx::query_as::<_, $row>(concat!(
+                $select,
+                r"
+                FROM channels c
+                WHERE c.deleted_at IS NULL AND ($1::bigint IS NULL OR c.owner_id = $1)
+                  AND ($2::text IS NULL OR c.name ILIKE $2 OR c.api_base ILIKE $2)
+                  AND ($3::text IS NULL OR c.provider = $3)
+                  AND ($4::smallint IS NULL OR c.status = $4)
+                  AND ($5::text IS NULL
+                    OR ($5 = 'auto_disabled' AND c.status = 3)
+                    OR ($5 = 'no_key' AND c.status = 1 AND NOT EXISTS (
+                        SELECT 1 FROM channel_keys k WHERE k.channel_id = c.id AND k.status = 1
+                    )))
+                ",
+                $suffix
+            ))
+            .bind(filter.owner)
+            .bind(pattern.as_deref())
+            .bind(filter.provider)
+            .bind(filter.status)
+            .bind(filter.issue)
+        };
+    }
     let (rows, counts) = tokio::try_join!(
-        sqlx::query_as::<_, ChannelRowDb>(
+        filtered_channels!(
+            ChannelRowDb,
             r"
         SELECT c.id, c.name, c.provider, c.api_base, c.status, c.priority, c.models,
                COALESCE(c.model_mapping, '{}'::jsonb) AS model_mapping,
@@ -210,49 +230,29 @@ pub async fn list_channels(
                            ) ORDER BY pc.pool_code)
                       FROM pool_channels pc WHERE pc.channel_id = c.id),
                    '[]'::jsonb
-               ) AS pool_members
-        FROM channels c
-        WHERE c.deleted_at IS NULL AND ($1::bigint IS NULL OR c.owner_id = $1)
-          AND ($2::text IS NULL OR c.name ILIKE $2 OR c.api_base ILIKE $2)
-          AND ($3::text IS NULL OR c.provider = $3)
-          AND ($4::smallint IS NULL OR c.status = $4)
-        ORDER BY (c.pinned_at IS NOT NULL) DESC, c.pinned_at DESC NULLS LAST, c.priority DESC, c.id
-        LIMIT $5 OFFSET $6
-        ",
+               ) AS pool_members",
+            r"ORDER BY (c.pinned_at IS NOT NULL) DESC, c.pinned_at DESC NULLS LAST, c.priority DESC, c.id
+              LIMIT $6 OFFSET $7"
         )
-        .bind(owner)
-        .bind(pattern.as_deref())
-        .bind(provider)
-        .bind(status)
         .bind(slice.limit)
         .bind(slice.offset)
         .fetch_all(pool),
         crate::listing::count_unless_all(
             slice,
-            sqlx::query!(
-                r#"SELECT COUNT(*) AS "total!", COUNT(*) FILTER (WHERE c.status = 1) AS "enabled!"
-           FROM channels c
-           WHERE c.deleted_at IS NULL AND ($1::bigint IS NULL OR c.owner_id = $1)
-             AND ($2::text IS NULL OR c.name ILIKE $2 OR c.api_base ILIKE $2)
-             AND ($3::text IS NULL OR c.provider = $3)
-             AND ($4::smallint IS NULL OR c.status = $4)"#,
-                owner,
-                pattern.as_deref(),
-                provider,
-                status
+            filtered_channels!(
+                (i64, i64),
+                "SELECT COUNT(*), COUNT(*) FILTER (WHERE c.status = 1)",
+                ""
             )
             .fetch_one(pool)
         ),
     )?;
-    let (total, enabled) = counts.map_or_else(
-        || {
-            (
-                crate::listing::len_as_total(rows.len()),
-                crate::listing::len_as_total(rows.iter().filter(|r| r.status == 1).count()),
-            )
-        },
-        |c| (c.total, c.enabled),
-    );
+    let (total, enabled) = counts.unwrap_or_else(|| {
+        (
+            crate::listing::len_as_total(rows.len()),
+            crate::listing::len_as_total(rows.iter().filter(|r| r.status == 1).count()),
+        )
+    });
     let data = rows.into_iter().map(ChannelRow::from).collect();
     Ok(ChannelList {
         page: crate::listing::Page { data, total },

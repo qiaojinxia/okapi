@@ -1,7 +1,8 @@
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getRouteApi } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
 import { useMe, usePermission } from '@/hooks/use-auth'
+import { invalidateChannels } from '@/lib/invalidate'
 import { useWorkspaceEditor } from '@/hooks/use-workspace-editor'
 import { useTranslation } from 'react-i18next'
 import type { ChannelEditFocus } from '@/features/channels/ChannelDrawer'
@@ -149,6 +150,8 @@ export function useChannelsPage() {
   const query = search.q ?? ''
   const providerFilter = search.provider ?? ''
   const statusFilter = search.status ?? ''
+  const issueFilter = search.issue
+  if (issueFilter && attentionOnly) setAttentionOnly(false)
   const [draft, setDraft] = useDraft(query)
   const [createDirty, setCreateDirty] = useState(false)
   const [diagnosing, setDiagnosing] = useState(false)
@@ -165,7 +168,7 @@ export function useChannelsPage() {
 
   // 切换筛选条件时自动清空多选，防止对当前视图外不可见的渠道误执行批量操作；
   // 切换每页条数时保留已选（见 E2E 契约：页宽切换保留选择）。
-  const pickScope = JSON.stringify([query, providerFilter, statusFilter, attentionOnly, canBatch])
+  const pickScope = JSON.stringify([query, providerFilter, statusFilter, issueFilter, attentionOnly, canBatch])
   type Pick = { id: number; name: string; status: number }
   const [selection, setSelection] = useState({ scope: pickScope, entries: new Map<number, Pick>() })
   if (selection.scope !== pickScope) setSelection({ scope: pickScope, entries: new Map() })
@@ -178,7 +181,7 @@ export function useChannelsPage() {
   })
   const picked = selection.entries
 
-  const setFilters = (next: { q?: string; provider?: string; status?: string }) => {
+  const setFilters = (next: { q?: string; provider?: string; status?: string; clearIssue?: boolean }) => {
     setAttentionOnly(false)
     void navigate({
       search: (prev) => ({
@@ -186,6 +189,7 @@ export function useChannelsPage() {
         ...('q' in next ? { q: text(next.q) } : {}),
         ...('provider' in next ? { provider: oneOf(next.provider, PROVIDERS) } : {}),
         ...('status' in next ? { status: oneOf(next.status, CHANNEL_STATUS_FILTERS) } : {}),
+        issue: next.clearIssue || 'status' in next ? undefined : prev.issue,
         page: undefined,
       }),
     })
@@ -200,8 +204,9 @@ export function useChannelsPage() {
     : healthRows.length < (health.data?.total_items ?? 0) ? 'partial' : 'ready'
   const usageState: ReportState = !canReadStats ? 'hidden' : usage.isError ? 'error' : !usageRows ? 'loading'
     : usageRows.length >= 10_000 ? 'partial' : 'ready'
-  const channels = useQuery({
-    queryKey: [...qk.adminChannels, query, providerFilter, statusFilter, pager.offset, pager.limit],
+  const channels = useQuery<ChannelPage>({
+    queryKey: qk.adminChannelsPage(query, providerFilter, statusFilter, pager, issueFilter),
+    meta: { issue: issueFilter },
     queryFn: () => {
       const params = new URLSearchParams({
         limit: String(pager.limit),
@@ -210,12 +215,13 @@ export function useChannelsPage() {
       if (query !== '') params.set('q', query)
       if (providerFilter !== '') params.set('provider', providerFilter)
       if (statusFilter !== '') params.set('status', CHANNEL_STATUS_VALUE[statusFilter])
+      if (issueFilter) params.set('issue', issueFilter)
       return apiFetch<ChannelPage>(`/admin/channels?${params}`)
     },
-    placeholderData: keepPreviousData,
+    placeholderData: (previous, last) => last?.meta?.issue === issueFilter ? previous : undefined,
   })
 
-  const invalidate = () => void queryClient.invalidateQueries({ queryKey: qk.adminChannels })
+  const invalidate = () => void invalidateChannels(queryClient)
   const fail = (err: unknown) => toast.error(describeError(err))
 
   const setStatus = useMutation({
@@ -242,7 +248,7 @@ export function useChannelsPage() {
         },
       )
     },
-    onSuccess: invalidate,
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: qk.adminChannels }),
     onError: fail,
     onSettled: () => setPinningId(null),
   })
@@ -394,7 +400,7 @@ export function useChannelsPage() {
       const orphan = enabled && pools.length === 0
       const rowStat = statById.get(c.id)
       const rowUsage = usageById.get(c.id)
-      const rowHealth = channelRowHealth(c.keys, enabled, orphan, rowStat)
+      const rowHealth = c.status === 3 ? 'destructive' : channelRowHealth(c.keys, enabled, orphan, rowStat)
       return { channel: c, enabled, pools, orphan, rowStat, rowUsage, rowHealth, egress: egressBadge(c) }
     })
   }, [rows, healthRows, usageRows, proxies.data, proxyGroups.data, t])
@@ -425,7 +431,7 @@ export function useChannelsPage() {
   }
   const allPicked = visibleRows.length > 0 && visibleRows.every((r) => picked.has(r.channel.id))
   const somePicked = visibleRows.some((r) => picked.has(r.channel.id))
-  const filtered = query !== '' || providerFilter !== '' || statusFilter !== ''
+  const filtered = query !== '' || providerFilter !== '' || statusFilter !== '' || issueFilter !== undefined
   const changePicks = (ids: number[], on: boolean) => {
     if (!canBatch || batch.isPending || (on && channels.isPlaceholderData)) return
     const entries = new Map(picked)
@@ -480,6 +486,7 @@ export function useChannelsPage() {
     query,
     providerFilter,
     statusFilter,
+    issueFilter,
     draft,
     setDraft,
     filtered,

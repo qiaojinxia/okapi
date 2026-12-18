@@ -9,7 +9,7 @@ import { KpiCards } from '@/features/dashboard/KpiCards'
 import { TrendCard } from '@/features/dashboard/TrendCard'
 import { OperationsSummary } from '@/features/dashboard/OperationsSummary'
 import { DistributionSummary } from '@/features/dashboard/DistributionSummary'
-import { dashboardBreakdownParams, dashboardChartParams, dashboardTrendParams, useDashboardChart, useDashboardOverview, withFreshDashboardQueries } from '@/features/dashboard/data'
+import { channelIssues, dashboardBreakdownParams, dashboardChartParams, dashboardTrendParams, useDashboardChart, useDashboardOverview, withFreshDashboardQueries } from '@/features/dashboard/data'
 import { dashboardOverviewKey, dashboardPeriodLabel } from './period'
 import { effectiveDays } from '@/lib/cube'
 import { qk } from '@/lib/query-keys'
@@ -25,18 +25,18 @@ const USAGE_AUTO_REFRESH_MS = 5 * 60_000
 export function DashboardPage() {
   const { t } = useTranslation()
   const { days: presetDays = 7, start_date, end_date, trend = 'combined', distribution = 'model', model_rank = 'amount', channel_rank = 'amount' } = routeApi.useSearch()
-  const range = start_date && end_date ? { start: start_date, end: end_date } : null
+  const range = start_date && end_date ? { start: start_date, end: end_date, presetDays } : null
   const days = effectiveDays({ days: presetDays, start_date, end_date })
   const alertDays = range ? 7 : days
   const overview = useDashboardOverview(days, range)
   const chart = useDashboardChart(days, range)
-  const calendar = overview.isError ? undefined : overview.data?.calendar
+  const calendar = overview.data?.calendar
   // Use authoritative server metadata, not the browser's possibly different date.
   const chartWindow = chart.isError ? undefined : chart.data?.window
   const start = calendar?.start_date ?? chartWindow?.start_date ?? chartWindow?.start_at?.slice(0, 10)
   const end = calendar?.end_date ?? chartWindow?.end_date ?? chartWindow?.end_at?.slice(0, 10)
   const timezone = calendar?.timezone ?? chartWindow?.timezone
-  const today = calendar?.today ?? chartWindow?.today ?? chartWindow?.end_at?.slice(0, 10)
+  const today = calendar?.today ?? chartWindow?.today ?? overview.today ?? chartWindow?.end_at?.slice(0, 10)
   const period = dashboardPeriodLabel(days, range, t)
   const navigate = routeApi.useNavigate()
   const queryClient = useQueryClient()
@@ -51,7 +51,7 @@ export function DashboardPage() {
     try {
       // 只刷新本页已挂载的查询，避免牵动其他页面的缓存。
       const refetch = async () => { await Promise.all([
-        qk.statsRealtime, dashboardOverviewKey(days, range), qk.statsInventory,
+        qk.statsRealtime, dashboardOverviewKey(days, range), qk.statsInventory, ...channelIssues.map(item => item.queryKey),
         qk.statsChannelAlerts(alertDays), qk.adminModels, qk.adminPools, qk.reconciliation, qk.diagnose,
         ...(withUsage ? [qk.statsTrend(dashboardTrendParams(days, range))] : []), qk.statsTrend(dashboardChartParams(days, range)),
         qk.statsBreakdown(dashboardBreakdownParams(days, 'model', model_rank, range)),
@@ -77,14 +77,15 @@ export function DashboardPage() {
     <div data-slot="dashboard-workspace" className="@container flex min-w-0 flex-col gap-2.5">
       <DashboardHeader
         title={t('admin:overview')}
-        days={days}
+        presetDays={presetDays}
         range={range}
         calendar={start && end && timezone ? { start, end, timezone } : undefined}
         today={today}
+        updating={overview.loading ? t('common:updatingPeriod', { period: range ? `${range.start} — ${range.end}` : period }) : undefined}
         refreshing={refreshing}
         onRefresh={() => void refresh()}
         onPeriod={(value) => void navigate({ search: (prev) => ({ ...prev, days: value, start_date: undefined, end_date: undefined }) })}
-        onRange={(value) => void navigate({ search: (prev) => ({ ...prev, days: undefined, start_date: value.start, end_date: value.end }) })}
+        onRange={(value) => void navigate({ search: (prev) => ({ ...prev, start_date: value.start, end_date: value.end }) })}
       />
       <AdminGettingStartedCard />
       <AttentionStrip days={alertDays} independentWindow={Boolean(range)} />

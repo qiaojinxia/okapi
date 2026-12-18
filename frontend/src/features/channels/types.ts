@@ -175,6 +175,9 @@ export const CHANNEL_STATUS_FILTERS = ['enabled', 'disabled'] as const
 export type ChannelStatusFilter = (typeof CHANNEL_STATUS_FILTERS)[number]
 export const CHANNEL_STATUS_VALUE: Record<ChannelStatusFilter, string> = { enabled: '1', disabled: '2' }
 
+export const CHANNEL_ISSUE_FILTERS = ['no_key', 'auto_disabled'] as const
+export type ChannelIssueFilter = (typeof CHANNEL_ISSUE_FILTERS)[number]
+
 export const CHANNEL_TABS = ['list', 'create'] as const
 export type ChannelTab = (typeof CHANNEL_TABS)[number]
 
@@ -191,6 +194,7 @@ export interface ChannelsSearch {
   q?: string
   provider?: Provider
   status?: ChannelStatusFilter
+  issue?: ChannelIssueFilter
 }
 
 

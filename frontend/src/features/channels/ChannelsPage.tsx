@@ -22,6 +22,7 @@ import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { useConfirm } from '@/components/ui/confirm'
+import { FilterChip } from '@/components/ui/filter-chip'
 import { PageHeader, Toolbar } from '@/components/ui/page'
 import { Pagination } from '@/components/ui/pagination'
 import { SearchInput } from '@/components/ui/search-input'
@@ -83,7 +84,7 @@ export function ChannelsPage() {
     if (window.matchMedia('(width < 48rem)').matches && viewport.getBoundingClientRect().top < 0) {
       viewport.scrollIntoView({ block: 'start', behavior: 'instant' })
     }
-  }, [page.pager.offset, page.pager.limit, page.query, page.providerFilter, page.statusFilter, page.focusingIssues])
+  }, [page.pager.offset, page.pager.limit, page.query, page.providerFilter, page.statusFilter, page.issueFilter, page.focusingIssues])
 
   useLayoutEffect(() => {
     const viewport = viewportRef.current
@@ -167,7 +168,6 @@ export function ChannelsPage() {
     stale: !listReady,
     selected: page.picked.has(item.channel.id),
     pickDisabled: !page.canBatch || batchLocked,
-    hourlyStart: page.health.data?.hourly_start,
     healthState: page.healthState,
     usageState: page.usageState,
     testing: page.testingId === item.channel.id,
@@ -189,10 +189,11 @@ export function ChannelsPage() {
         onChange={page.togglePickAll}
       />
       <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5 sm:gap-2">
-        {(page.issueCount > 0 || page.attentionOnly) && (
+        {!page.issueFilter && (page.issueCount > 0 || page.attentionOnly) && (
           <button
             type="button"
             data-slot="channel-attention-filter"
+            disabled={!listReady}
             aria-label={`${t('admin:channelAttentionOnly')} ${page.issueCount}`}
             aria-pressed={page.focusingIssues}
             onClick={() => page.setAttentionOnly((v) => !v)}
@@ -356,7 +357,7 @@ export function ChannelsPage() {
               <Segmented
                 size="field"
                 ariaLabel={t('common:status')}
-                value={page.statusFilter}
+                value={page.statusFilter || page.issueFilter || ''}
                 onChange={(status) => page.setFilters({ status })}
                 options={[
                   { value: '', label: t('common:all') },
@@ -373,6 +374,15 @@ export function ChannelsPage() {
                 placeholder={t('admin:channelAllProviders')}
                 options={PROVIDERS.map((p) => ({ value: p, label: p }))}
               />
+              {page.issueFilter && (
+                <FilterChip
+                  label={t('common:status')}
+                  value={t(page.issueFilter === 'no_key' ? 'admin:channelNoKeyFilter' : 'admin:channelAutoDisabledFilter')}
+                  removeLabel={t('admin:channelIssueClear')}
+                  onRemove={() => page.setFilters({ clearIssue: true })}
+                  className="h-9 max-md:h-11 max-md:[&_button]:size-10"
+                />
+              )}
               {page.filtered && (
                 <Button size="sm" variant="ghost" className="max-md:min-h-11" onClick={page.clearFilters}>
                   {t('common:clearFilters')}
@@ -617,14 +627,13 @@ interface ChannelRowActions {
 }
 
 /// 一行渠道（列表行或卡片）：入参都是原始值或引用稳定的对象，没变就整行跳过渲染。
-const ChannelRowView = memo(function ChannelRowView({ view, item, selected, pickDisabled, readOnly, stale, hourlyStart, healthState, usageState, testing, balancing, pinning, statusPending, actions }: {
+const ChannelRowView = memo(function ChannelRowView({ view, item, selected, pickDisabled, readOnly, stale, healthState, usageState, testing, balancing, pinning, statusPending, actions }: {
   view: ChannelViewMode
   item: EnrichedChannelRow
   selected: boolean
   pickDisabled: boolean
   readOnly: boolean
   stale: boolean
-  hourlyStart?: number
   healthState: ReportState
   usageState: ReportState
   testing: boolean
@@ -644,7 +653,6 @@ const ChannelRowView = memo(function ChannelRowView({ view, item, selected, pick
     stale,
     rowHealth: item.rowHealth,
     rowStat: item.rowStat,
-    hourlyStart,
     rowUsage: item.rowUsage,
     healthState,
     usageState,

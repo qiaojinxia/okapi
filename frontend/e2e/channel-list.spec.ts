@@ -55,7 +55,7 @@ const SPARE = {
   ...base, id: 5, name: 'spare-compat', provider: 'openai_compat', api_base: 'https://relay.example.com/v1',
   status: 2, models: ['gpt-4o-mini'], keys: [key({ id: 51, credential_kind: 0 })],
 }
-const CHANNELS: Json[] = [ALICE, BOB, CAROL, OPENAI, SPARE]
+const CHANNELS = [ALICE, BOB, CAROL, OPENAI, SPARE]
 
 const PROVIDERS = {
   data: [
@@ -97,7 +97,9 @@ const USAGE = {
   ],
 }
 
-async function installChannelMocks(page: Page, onList?: (url: URL) => void) {
+type ChannelMocks = { onList?: (url: URL) => void; channels?: typeof CHANNELS }
+
+async function installChannelMocks(page: Page, { onList, channels = CHANNELS }: ChannelMocks = {}) {
   await page.addInitScript(() => {
     localStorage.setItem('okapi.key', 'channel-list-fixture')
     localStorage.setItem('okapi.lang', 'zh-CN')
@@ -119,11 +121,14 @@ async function installChannelMocks(page: Page, onList?: (url: URL) => void) {
       const q = url.searchParams.get('q')?.toLowerCase() ?? ''
       const provider = url.searchParams.get('provider')
       const status = url.searchParams.get('status')
-      const hit = CHANNELS.filter(
+      const issue = url.searchParams.get('issue')
+      const hit = channels.filter(
         (c) =>
           (q === '' || String(c.name).toLowerCase().includes(q)) &&
           (provider === null || c.provider === provider) &&
-          (status === null || String(c.status) === status),
+          (status === null || String(c.status) === status) &&
+          (issue !== 'no_key' || (c.status === 1 && !c.keys.some(k => k.status === 1))) &&
+          (issue !== 'auto_disabled' || c.status === 3),
       )
       const offset = Number(url.searchParams.get('offset') ?? 0)
       const limit = url.searchParams.has('limit') ? Number(url.searchParams.get('limit')) : hit.length
@@ -144,8 +149,8 @@ async function installChannelMocks(page: Page, onList?: (url: URL) => void) {
   })
 }
 
-async function prepare(page: Page, { onList, path = '/admin/channels' }: { onList?: (url: URL) => void; path?: string } = {}) {
-  await installChannelMocks(page, onList)
+async function prepare(page: Page, { path = '/admin/channels', ...mocks }: ChannelMocks & { path?: string } = {}) {
+  await installChannelMocks(page, mocks)
   await page.goto(path)
   await expect(page.locator('#main-content').getByRole('heading', { name: '渠道' })).toBeVisible()
 }
@@ -232,8 +237,9 @@ test('渠道表单：列表提示尚未退场时，Esc 一次关闭刚打开的�
 test('渠道摘要：没有首字延迟仍保留趋势，单分位和多凭证额度标明范围', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await installChannelMocks(page)
+  const hourly = Array.from({ length: 24 }, (_, i) => ({ ts: nowSec - (23 - i) * 3600, requests: i === 23 ? 1 : 0, errors: 0 }))
   await page.route('**/admin/stats/channels?*', route => route.fulfill({ json: { data: [
-    { ...HEALTH.data[0], channel_id: 5, ttft_p50_ms: 0, ttft_p95_ms: 0 },
+    { ...HEALTH.data[0], channel_id: 5, ttft_p50_ms: 0, ttft_p95_ms: 0, hourly },
     { ...HEALTH.data[1], ttft_p50_ms: 0 },
   ] } }))
   await page.route('**/admin/channels/3/usage?*', route => route.fulfill({ json: {
@@ -245,6 +251,7 @@ test('渠道摘要：没有首字延迟仍保留趋势，单分位和多凭证�
   await page.goto('/admin/channels')
   const health = rowOf(page, 'spare-compat').locator('[data-slot=channel-health]')
   await expect(health.locator('[data-slot=health-24h-bars]')).toBeVisible()
+  await expect(health.locator('[data-slot=health-24h-bars]')).toHaveAttribute('aria-label', /每格 60 分钟/)
   const label = await health.locator('[data-slot=health-24h]').boundingBox()
   const bars = await health.locator('[data-slot=health-24h-bars]').boundingBox()
   expect(bars!.x).toBeCloseTo(label!.x, 0)
@@ -656,7 +663,94 @@ test('渠道列表：状态分段筛选把 status 带到接口与地址，与搜
   expect(hits).toContain('?limit=10&offset=0')
 })
 
+for (const [issue, name, state, enabled] of [
+  ['no_key', 'missing-11', '未配置密钥', 1],
+  ['auto_disabled', 'auto-10', '自动停用', 0],
+] as const) {
+  test(`渠道异常筛选 ${issue}：全量 11 条先筛选再分页，排除手动停用，清除后恢复全量`, async ({ page }) => {
+    const channels = [
+      ...Array.from({ length: 8 }, (_, i) => ({ ...SPARE, id: 101 + i, name: `healthy-${i + 1}`, status: 1 })),
+      { ...SPARE, id: 109, name: 'manual-9', keys: [] },
+      { ...SPARE, id: 110, name: 'auto-10', status: 3, keys: [] },
+      { ...SPARE, id: 111, name: 'missing-11', status: 1, keys: [] },
+    ]
+    const hits: string[] = []
+    await prepare(page, { path: `/admin/channels?issue=${issue}`, channels, onList: url => hits.push(url.search) })
+    const header = page.locator('[data-slot=page-header]')
+    const names = page.locator('[data-slot=channel-name]')
+    const chip = page.locator('[data-slot=filter-chip]')
+    const attention = page.locator('[data-slot=channel-attention-filter]')
+    await expect(header).toContainText(`共 1 条 · ${enabled} 启用`)
+    expect(hits.at(-1)).toBe(`?limit=10&offset=0&issue=${issue}`)
+    await expect(chip).toContainText(issue === 'no_key' ? '无可用密钥' : '自动停用')
+    await expect(attention).toHaveCount(0)
+    await expect(names).toHaveText([name])
+    await expect(page.locator('[data-slot=key-state-summary]')).toHaveText(state)
+    await page.getByRole('checkbox', { name: `勾选 ${name}` }).check()
+    await chip.getByRole('button', { name: '清除异常筛选' }).click()
+    await expect(page).not.toHaveURL(/issue=/)
+    await expect(chip).toHaveCount(0)
+    await expect(header).toContainText('共 11 条 · 9 启用')
+    expect(hits.at(-1)).toBe('?limit=10&offset=0')
+    await expect(names).toHaveText(channels.slice(0, 10).map(c => c.name))
+    await expect(page.getByRole('toolbar', { name: '已选 1 项' })).toHaveCount(0)
+    await attention.click()
+    await expect(names).toHaveText(['auto-10'])
+    await attention.click()
+    await page.getByRole('navigation', { name: '分页' }).getByRole('button', { name: '下一页' }).click()
+    await expect(names).toHaveText(['missing-11'])
+    expect(hits.at(-1)).toBe('?limit=10&offset=10')
+  })
+}
+
 for (const view of ['list', 'cards']) {
+  test(`渠道健康 ${view}：499/500/501 基点以 5% 为界，勾选不改变凭证和错误率`, async ({ page }) => {
+    await installChannelMocks(page, { channels: [ALICE, BOB, CAROL, { ...OPENAI, keys: [{ ...OPENAI.keys[0], status: 6 }] }, SPARE] })
+    const rates = [499, 500, 501].map((bp, i) => ({ ...HEALTH.data[i], requests: 10_000, errors: bp, error_rate_bp: bp }))
+    await page.route('**/admin/stats/channels?*', route => route.fulfill({ json: {
+      data: [...rates, { ...HEALTH.data[0], channel_id: OPENAI.id, requests: 0 }], total_items: 101,
+    } }))
+    await page.goto(`/admin/channels?view=${view}`)
+    const rows = page.locator(view === 'list' ? 'tbody tr' : '[data-slot=channel-card-grid] [data-slot=channel-card]')
+    const checkReadings = async () => {
+      await expect(rows.locator('[data-slot=key-state-summary]')).toHaveText([
+        '凭证 1/1 可用', '凭证 1/1 可用', '凭证 1/2 可用', '无可用密钥', '停用',
+      ])
+      await expect(rows.locator('[data-slot=health-24h]')).toHaveText([
+        /^错误率\s*4\.99%\s*近 24h · 10,000 次$/,
+        /^错误率偏高\s*5\.0%\s*近 24h · 10,000 次$/,
+        /^错误率偏高\s*5\.01%\s*近 24h · 10,000 次$/,
+        /无请求/, /暂无统计/,
+      ])
+      await expect(rows.nth(1)).toHaveAttribute('data-health', 'destructive')
+    }
+    await checkReadings()
+    await page.getByRole('checkbox', { name: '全选本页' }).check()
+    await expect(rows.nth(1)).toHaveAttribute('data-selected', 'true')
+    await checkReadings()
+  })
+
+  test(`渠道测活 ${view}：上次测试读数和未测过均为静态信息，仅测试按钮发请求`, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await prepare(page, { path: `/admin/channels?view=${view}` })
+    const tests: string[] = []
+    await page.route('**/admin/channels/*/test', route => {
+      const req = route.request()
+      tests.push(`${req.method()} ${new URL(req.url()).pathname}`)
+      return route.fulfill({ json: { ok: true, latency_ms: 210 } })
+    })
+    const cards = page.locator('[data-slot=channel-card]')
+    for (const [name, text] of [[ALICE_MASKED, '上次测试 1104 ms'], [CAROL_MASKED, '上次测试 upstream_timeout'], ['spare-compat', '未测过']]) {
+      const probe = cards.filter({ hasText: name }).locator('[data-slot=last-probe]')
+      await expect(probe).toContainText(text)
+      await expect(probe).not.toHaveRole('button')
+      await probe.click()
+    }
+    expect(tests).toEqual([])
+    await cards.filter({ hasText: ALICE_MASKED }).getByRole('button', { name: '测试', exact: true }).click()
+    await expect.poll(() => tests).toEqual(['POST /admin/channels/1/test'])
+  })
+
   test(`渠道防误操作 ${view}：换条件时锁住旧行，Esc 区分撤稿和清除，搜索宽度稳定`, async ({ page }) => {
     let release!: () => void
     const gate = new Promise<void>(resolve => { release = resolve })
@@ -791,13 +885,13 @@ test('渠道列表：双层结构化渠道卡片行——上层身份路由与�
 
   // 上层右侧：实时状态胶囊 + 最近测试 + 调度开关 + 操作按钮组
   const state = alice.locator('[data-slot="channel-status"]')
-  await expect(state).toContainText('正常')
-  await expect(state.locator('[data-slot="last-probe"]')).toContainText('1104 ms')
+  await expect(state.locator('[data-slot="key-state-summary"]')).toHaveText('凭证 1/1 可用')
+  await expect(state.locator('[data-slot="last-probe"]')).toContainText(/上次测试\s*1104 ms/)
   await expect(state.locator('[data-slot="last-probe"]')).toContainText('10-16 22:06')
   await expect(alice.locator('[data-slot="key-state-detail"]')).toHaveCount(0)
   await expect(alice.getByRole('switch', { name: `参与调度：${ALICE_MASKED}` })).toBeChecked()
   // 凭证到期属于编辑详情，不占列表
-  await expect(alice).not.toContainText('凭证')
+  await expect(alice).not.toContainText('到期')
   await expect(alice).not.toContainText('10-24 01:50 到期')
 
   // 下层区域一（额度）：每个窗口独占一行竖向排列
@@ -812,7 +906,7 @@ test('渠道列表：双层结构化渠道卡片行——上层身份路由与�
 
   // 下层区域二（24h 健康与 TTFT）
   const health = alice.locator('[data-slot="channel-health"]')
-  await expect(health.locator('[data-slot="health-24h"]')).toHaveText('近 24h 0.0% 错误 · 1 次')
+  await expect(health.locator('[data-slot="health-24h"]')).toHaveText(/^错误率\s*0\.0%\s*近 24h · 1 次$/)
   await expect(health.locator('[data-slot="health-ttft"]')).toContainText('TTFT p50 800 ms · p95 900 ms')
 
   // 下层区域三（近 30 天）
@@ -891,7 +985,7 @@ test('渠道列表：部分 key 不可用时展开告警条并提示恢复时间
   await prepare(page)
   const carol = rowOf(page, CAROL_MASKED)
   const status = carol.locator('[data-slot="channel-status"]')
-  await expect(status).toContainText('1/2 可用')
+  await expect(status.locator('[data-slot="key-state-summary"]')).toHaveText('凭证 1/2 可用')
   await expect(status.locator('[data-slot="last-probe"]')).toContainText('upstream_timeout')
   // 异常 key 诊断条独立展开，不挤进首行状态胶囊
   const detail = carol.locator('[data-slot="key-state-detail"]')
@@ -900,7 +994,7 @@ test('渠道列表：部分 key 不可用时展开告警条并提示恢复时间
   await expect(detail).not.toContainText('upstream_timeout')
   await expect(status).not.toContainText('冷却 1')
   const health = carol.locator('[data-slot="health-24h"]')
-  await expect(health).toContainText('15.0% 错误 · 80 次')
+  await expect(health).toHaveText(/^错误率偏高\s*15\.0%\s*近 24h · 80 次$/)
   await expect(carol.locator('[data-slot="health-ttft"]')).toContainText('渠道切换 5')
   // 自上而下三层：上层状态 → 诊断条 → 下层健康遥测
   const ys = []
@@ -929,7 +1023,7 @@ test('渠道列表：部分 key 不可用时展开告警条并提示恢复时间
   const spare = rowOf(page, 'spare-compat')
   await expect(spare.locator('[data-slot="channel-status"]')).toContainText('停用')
   await expect(spare.getByRole('switch', { name: '参与调度：spare-compat' })).not.toBeChecked()
-  await expect(spare).toContainText('未测过')
+  await expect(spare.locator('[data-slot="last-probe"]')).toHaveText('未测过')
   await expect(spare).toContainText('无请求')
   await expect(spare.locator('[data-slot="channel-name"]')).toHaveClass(/text-muted-foreground/)
   await expect(rowOf(page, 'openai-main').locator('[data-slot="channel-name"]')).not.toHaveClass(/text-muted-foreground/)
@@ -1074,7 +1168,11 @@ test('渠道操作：手机列表和卡片保留四个有短标签的触控动�
     const entry = toggle.getByRole('button', { name, exact: true })
     await entry.click()
     await expect(entry).toHaveAttribute('aria-pressed', 'true')
-    const group = page.locator('[data-slot=channel-card] [data-slot=action-group]').first()
+    const card = page.locator('[data-slot=channel-card]').first()
+    const group = card.locator('[data-slot=action-group]')
+    const bounds = await card.boundingBox()
+    const pool = await card.getByRole('button', { name: 'default', exact: true }).boundingBox()
+    expect(pool!.x).toBeGreaterThanOrEqual(bounds!.x + 12)
     const controls = group.getByRole('button')
     await expect(controls).toHaveCount(4)
     await expect.poll(() => panel.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0)
@@ -1371,7 +1469,7 @@ test('渠道列表：渠道名只有被识别为账号名才遮中间——邮�
   for (const raw of ['dave-claude-pro', 'erin@hot-shot.com', 'frank@gmail.com']) expect(html, raw).not.toContain(raw)
 })
 
-test('渠道列表：所见即可点——未入池/模型/优先级/额度直达对应配置段，测活与余额原地触发，30天消费直达日志，异常一键筛选', async ({ page }) => {
+test('渠道列表：未入池/模型/优先级/额度直达对应配置段，显式测活与余额刷新，30天消费直达日志，异常一键筛选', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await prepare(page)
   const calls: { method: string; path: string }[] = []
@@ -1430,12 +1528,14 @@ test('渠道列表：所见即可点——未入池/模型/优先级/额度直�
   await expect(drawer.locator('#channel-quota-limits')).toHaveAttribute('open', '')
   await page.keyboard.press('Escape')
 
-  // 6. 点击失败的测活结果原地重测；点击余额查询时间原地刷新余额
+  // 6. 测试失败读数不触发请求，显式按钮重测；点击余额查询时间原地刷新余额
   const carol = rowOf(page, CAROL_MASKED)
   await carol.locator('[data-slot="last-probe"]').click()
-  await expect.poll(() => calls.some((c) => c.method === 'POST' && c.path === '/admin/channels/3/test')).toBe(true)
   await openai.getByRole('button', { name: '20:45 查询' }).click()
-  await expect.poll(() => calls.some((c) => c.method === 'GET' && c.path === '/admin/channels/4/balance')).toBe(true)
+  const balance = { method: 'GET', path: '/admin/channels/4/balance' }
+  await expect.poll(() => calls).toEqual([balance])
+  await carol.getByRole('button', { name: '测试', exact: true }).click()
+  await expect.poll(() => calls).toEqual([balance, { method: 'POST', path: '/admin/channels/3/test' }])
 
   // 7. 近 30 天消费直链该渠道请求日志
   const aliceUsage = rowOf(page, ALICE_MASKED).locator('[data-slot="channel-usage"]')
@@ -1444,7 +1544,7 @@ test('渠道列表：所见即可点——未入池/模型/优先级/额度直�
   expect(Object.fromEntries(usageLink.searchParams)).toEqual({ channel_id: '1', hours: '720' })
 })
 
-test('渠道列表：置顶 / 取消置顶、横向卡片视图切换持久化、24 小时逐时成功率绿色柱与悬停明细', async ({ page }) => {
+test('渠道列表：置顶 / 取消置顶、横向卡片视图切换持久化、24 小时错误率与半小时趋势明细', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   const pinnedIds = new Set<number>()
   const pinCalls: { path: string; body: Json | null }[] = []
@@ -1484,8 +1584,9 @@ test('渠道列表：置顶 / 取消置顶、横向卡片视图切换持久化�
   })
   await page.reload()
 
-  // 1. 列表视图下的 24h 纤细成功率柱（全成功 48 根绿柱 / 异常混合绿黄红灰）
+  // 1. 列表视图下的 24h 趋势：不同状态按半小时分格
   const alice = rowOf(page, ALICE_MASKED)
+  await expect(alice.locator('[data-slot="health-24h-bars"]')).toHaveAttribute('aria-label', /每格 30 分钟/)
   await expect(alice.locator('[data-slot="health-24h-bar"]')).toHaveCount(48)
   await expect(alice.locator('[data-slot="health-24h-bar"][data-state="ok"]')).toHaveCount(48)
   const carol = rowOf(page, CAROL_MASKED)
@@ -1504,7 +1605,7 @@ test('渠道列表：置顶 / 取消置顶、横向卡片视图切换持久化�
   await expect(firstRow.locator('[data-slot="channel-pinned-badge"]')).toHaveText('置顶')
   await expect(firstRow.getByRole('button', { name: '取消置顶', exact: true })).toHaveAttribute('aria-pressed', 'true')
 
-  // 3. 切换到横向卡片视图：多列横向并排，展示 24h 成功率大号绿柱与悬停单时段明细，刷新后保持卡片模式
+  // 3. 切换到横向卡片视图：多列并排，保留相同的 24h 错误率与分格明细，刷新后保持卡片模式
   const viewToggle = page.locator('[data-slot="channel-view-toggle"]')
   await viewToggle.getByRole('button', { name: '卡片', exact: true }).click()
   const grid = page.locator('[data-slot="channel-card-grid"]')
@@ -1519,9 +1620,11 @@ test('渠道列表：置顶 / 取消置顶、横向卡片视图切换持久化�
   // 无横向溢出
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
 
-  // 悬停某根全绿时段柱：弹出结构化时段明细卡片
+  // 悬停全部成功的时段：弹出结构化时段明细卡片
   const aliceCard = cards.filter({ hasText: ALICE_MASKED })
-  await expect(aliceCard.locator('[data-slot="health-24h"]')).toContainText('100.0%')
+  await expect(aliceCard.locator('[data-slot="health-24h"]')).toHaveText(/^错误率\s*0\.0%\s*近 24h · 480 次$/)
+  await expect(cards.filter({ hasText: CAROL_MASKED }).locator('[data-slot="health-24h"]')).toHaveText(/^错误率偏高\s*15\.0%\s*近 24h · 80 次$/)
+  await expect(aliceCard.locator('[data-slot="health-24h-bars"]')).toHaveAttribute('aria-label', /每格 30 分钟/)
   await aliceCard.locator('[data-slot="health-24h-bar"]').nth(12).hover()
   const tip = page.getByRole('tooltip')
   await expect(tip).toContainText('全部成功')

@@ -85,6 +85,155 @@ async function prepare(page: Page, mode: 'account' | 'key' | 'legacy' = 'account
   return queries
 }
 
+function gate() {
+  let release!: () => void
+  const ready = new Promise<void>(resolve => { release = resolve })
+  return { ready, release }
+}
+
+test('密钥停用：慢请求与列表刷新期间仅锁定当前行，另一把密钥可重开编辑并保留草稿', async ({ page }) => {
+  await prepare(page)
+  await page.setViewportSize({ width: 390, height: 844 })
+  const toggle = gate(), refresh = gate()
+  const rows = [{ ...keys[0] }, { ...keys[1], name: 'service-2' }]
+  const writes: unknown[] = []
+  let refreshing = false
+  await page.route('**/api/me/keys?*', async route => {
+    if (rows[0].status === 2) {
+      refreshing = true
+      await refresh.ready
+    }
+    await route.fulfill({ json: { data: rows, total: rows.length, key_limits_supported: true } })
+  })
+  await page.route('**/api/me/keys/42', async route => {
+    writes.push([route.request().method(), route.request().postDataJSON()])
+    await toggle.ready
+    rows[0].status = 2
+    await route.fulfill({ json: { ok: true } })
+  })
+  await page.goto('/portal/keys')
+  const first = page.getByRole('row').filter({ hasText: 'production' })
+  const more = first.getByRole('button', { name: '更多操作' })
+  const edit = page.getByRole('row').filter({ hasText: 'service-2' }).getByRole('button', { name: '编辑', exact: true })
+  await more.click()
+  await page.getByRole('menuitem', { name: '停用', exact: true }).click()
+  await expect(first).toContainText('正在停用…')
+  await expect(more).toBeDisabled()
+  await expect(first.getByRole('button', { name: '编辑', exact: true })).toBeDisabled()
+  await expect(first.locator('[data-slot=key-quick-quota]')).toBeDisabled()
+  await more.evaluate((button: HTMLButtonElement) => button.click())
+  await expect(page.getByRole('menu')).toHaveCount(0)
+  await edit.click()
+  const dialog = page.getByRole('dialog', { name: '编辑密钥' })
+  const save = dialog.getByRole('button', { name: '保存', exact: true })
+  await expect(save).toBeEnabled()
+  await dialog.getByRole('button', { name: '取消', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  await edit.click()
+  const name = dialog.getByLabel('名称', { exact: true })
+  await name.fill('unsaved-service-2')
+  toggle.release()
+  await expect.poll(() => refreshing).toBe(true)
+  await expect(more).toBeDisabled()
+  await expect(save).toBeEnabled()
+  refresh.release()
+  await expect(first.getByText('停用', { exact: true })).toBeVisible()
+  await expect(more).toBeEnabled()
+  await expect(page.getByText('已停用 production', { exact: true })).toBeVisible()
+  await expect(name).toHaveValue('unsaved-service-2')
+  await expect(save).toBeEnabled()
+  expect(writes).toEqual([['PATCH', { status: 2 }]])
+})
+
+test('密钥停用失败：保留另一把密钥的草稿、解锁本行并允许重试', async ({ page }) => {
+  await prepare(page)
+  const toggle = gate()
+  const writes: unknown[] = []
+  const data = keys.map(key => ({ ...key }))
+  await page.route('**/api/me/keys?*', route => route.fulfill({ json: { data, total: data.length } }))
+  await page.route('**/api/me/keys/42', async route => {
+    writes.push(route.request().postDataJSON())
+    await toggle.ready
+    if (writes.length === 1) return route.fulfill({ status: 500, json: { error: { code: 'internal_error' } } })
+    data[0].status = 2
+    await route.fulfill({ json: { ok: true } })
+  })
+  await page.goto('/portal/keys')
+  const rows = page.locator('tbody tr')
+  const more = rows.first().getByRole('button', { name: '更多操作' })
+  const disable = page.getByRole('menuitem', { name: '停用', exact: true })
+  await more.click()
+  await disable.click()
+  await expect(more).toBeDisabled()
+  await rows.nth(1).getByRole('button', { name: '编辑', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '编辑密钥' })
+  const name = dialog.getByLabel('名称', { exact: true })
+  await name.fill('service-2')
+  toggle.release()
+  await expect(page.getByRole('alert').filter({ hasText: '服务内部错误' })).toBeVisible()
+  await expect(more).toBeEnabled()
+  await expect(rows.first().getByText('启用', { exact: true })).toBeVisible()
+  await expect(name).toHaveValue('service-2')
+  await expect(dialog.getByRole('button', { name: '保存', exact: true })).toBeEnabled()
+  await name.fill('production')
+  await dialog.getByRole('button', { name: '取消', exact: true }).click()
+  await more.click()
+  await disable.evaluate((button: HTMLButtonElement) => { button.click(); button.click() })
+  await expect(rows.first().getByText('停用', { exact: true })).toBeVisible()
+  await expect(more).toBeEnabled()
+  expect(writes).toEqual([{ status: 2 }, { status: 2 }])
+})
+
+test('密钥筛选：等待中保留旧行但不可操作，返回恢复前缀，切换登录即清空', async ({ page }) => {
+  await prepare(page)
+  const response = gate()
+  const prefix = 'sk-okapi-1234567'
+  const queries: string[] = []
+  await page.route('**/api/me/keys?*', async route => {
+    const query = new URL(route.request().url()).searchParams.get('q')
+    if (query) {
+      queries.push(query)
+      await response.ready
+    }
+    const data = [{ ...keys[0], key_prefix: prefix }, keys[1]].filter(key => !query || key.key_prefix.includes(query))
+    await route.fulfill({ json: { data, total: data.length, key_limits_supported: true } })
+  })
+  await page.goto('/portal/keys')
+  const search = page.getByRole('searchbox', { name: /搜索密钥/ })
+  const table = page.getByRole('table', { name: '密钥', exact: true })
+  const rows = table.locator('tbody tr')
+  const usage = page.getByRole('button', { name: '查看 production（#42）用量统计', exact: true })
+  await expect(rows).toHaveCount(2)
+  await expect(usage).toBeEnabled()
+  const originalTable = await table.elementHandle()
+  await search.fill(prefix + 'secret-never-send')
+  await expect(search).toHaveValue(prefix)
+  await expect(table).toHaveAttribute('aria-busy', 'true')
+  await expect(page.getByRole('status').filter({ hasText: '正在筛选…' })).toBeVisible()
+  await expect.poll(() => queries).toEqual([prefix])
+  expect(await originalTable.evaluate(node => node.isConnected)).toBe(true)
+  await expect(rows).toHaveCount(2)
+  await expect(usage).toBeDisabled()
+  await expect(rows.first().locator('[data-slot=key-quick-quota]')).toBeDisabled()
+  await expect(rows.last().getByRole('button', { name: '编辑', exact: true })).toBeDisabled()
+  await expect(rows.last().getByRole('button', { name: '更多操作' })).toBeDisabled()
+  response.release()
+  await expect(rows).toHaveCount(1)
+  await expect(table).toHaveAttribute('aria-busy', 'false')
+  await usage.click()
+  await page.getByRole('dialog').getByRole('button', { name: '近 30 天明细' }).click()
+  await expect(page).toHaveURL(/\/portal\/logs\?scope=user&api_key_id=42$/)
+  await page.goBack()
+  await expect(page).toHaveURL(/\/portal\/keys$/)
+  await expect(search).toHaveValue(prefix)
+  await expect(rows).toHaveCount(1)
+  expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage, history.state]))).not.toContain(prefix)
+  await page.evaluate(() => window.dispatchEvent(new StorageEvent('storage', { key: 'okapi.key' })))
+  await expect(search).toHaveValue('')
+  await expect(rows).toHaveCount(2)
+  expect(queries.every(query => query === prefix)).toBe(true)
+})
+
 test('密钥折线坐标：固定七天、零基线与大数范围稳定，不制造虚假波动', () => {
   expect(tokenTrendPoints([0, 0, 0, 0, 0, 0, 0]).split(' ').every((point) => point.endsWith(',25'))).toBe(true)
   expect(tokenTrendPoints([5, 5, 5, 5, 5, 5, 5]).split(' ').every((point) => point.endsWith(',3'))).toBe(true)

@@ -1,6 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { ChannelsPage } from '@/features/channels/ChannelsPage'
 import {
+  CHANNEL_ISSUE_FILTERS,
   CHANNEL_STATUS_FILTERS,
   CHANNEL_TABS,
   CHANNEL_VIEWS,
@@ -19,6 +20,7 @@ export const Route = createFileRoute('/admin/channels')({
     q: text(search.q),
     provider: oneOf(search.provider, PROVIDERS),
     status: oneOf(search.status, CHANNEL_STATUS_FILTERS),
+    issue: oneOf(search.issue, CHANNEL_ISSUE_FILTERS),
   }),
   component: ChannelsPage,
 })

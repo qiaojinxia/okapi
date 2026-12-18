@@ -331,6 +331,93 @@ async fn own_scope_isolates_channel_admins() {
     );
 }
 
+#[tokio::test]
+async fn channel_issues_apply_before_pagination_and_respect_read_scope() {
+    let env = setup().await;
+    let (other, admin) = mk_user(&env.pg, 100, None).await;
+    let prefix = Uuid::new_v4().simple().to_string();
+    let role = cpost(
+        &env,
+        &admin,
+        "/admin/roles",
+        json!({"role_code": format!("issues-{prefix}"), "display_name": "渠道自查",
+               "permissions": ["channel.read.own"]}),
+    )
+    .await
+    .json::<Value>()
+    .await
+    .unwrap()["admin_role_id"]
+        .as_i64()
+        .unwrap();
+    let (owner, token) = mk_user(&env.pg, 10, Some(role)).await;
+    for (name, provider, status, user, keys) in [
+        ("mixed", "openai", 1_i16, owner, &[1_i16, 2][..]),
+        ("manual", "openai", 2, owner, &[]),
+        ("empty", "openai", 1, owner, &[]),
+        ("cooling", "anthropic", 1, owner, &[2, 6]),
+        ("auto", "openai", 3, owner, &[1]),
+        ("deleted", "openai", 1, owner, &[]),
+        ("foreign", "openai", 1, other, &[]),
+        ("foreign-auto", "openai", 3, other, &[]),
+    ] {
+        let id = sqlx::query_scalar::<_, i64>(
+            "INSERT INTO channels (name, provider, status, owner_id, deleted_at)
+             VALUES ($1, $2, $3, $4, CASE WHEN $5 THEN now() END) RETURNING id",
+        )
+        .bind(format!("{prefix}-{name}"))
+        .bind(provider)
+        .bind(status)
+        .bind(user)
+        .bind(name == "deleted")
+        .fetch_one(&env.pg)
+        .await
+        .unwrap();
+        for key_status in keys {
+            sqlx::query(
+                "INSERT INTO channel_keys (channel_id, credential_ciphertext, status)
+                 VALUES ($1, $2, $3)",
+            )
+            .bind(id)
+            .bind(b"fixture".as_slice())
+            .bind(key_status)
+            .execute(&env.pg)
+            .await
+            .unwrap();
+        }
+    }
+    let path = format!("/admin/channels?limit=1&q={prefix}");
+    for (filter, name, total, enabled) in [
+        ("", "mixed", 5, 3),
+        ("&issue=no_key", "empty", 2, 2),
+        ("&issue=no_key&offset=1", "cooling", 2, 2),
+        ("&issue=no_key&provider=anthropic&status=1", "cooling", 1, 1),
+        ("-empty&issue=no_key", "empty", 1, 1),
+        ("&issue=auto_disabled", "auto", 1, 0),
+    ] {
+        let page = cget(&env, &token, &format!("{path}{filter}")).await;
+        assert_eq!(page["total"], total, "{filter}: {page}");
+        assert_eq!(page["enabled"], enabled);
+        assert_eq!(page["data"].as_array().unwrap().len(), 1);
+        let row = &page["data"][0];
+        assert_eq!(row["name"], format!("{prefix}-{name}"));
+        assert_eq!(row["can_write"], false);
+        assert!(row.get("owner_id").is_none());
+    }
+    for (issue, count) in [("no_key", 3), ("auto_disabled", 2)] {
+        let url = format!("{path}&issue={issue}");
+        let all = cget(&env, &admin, &url).await;
+        assert_eq!(all["total"], count);
+        assert!(all["data"][0].get("owner_id").is_none());
+        let manual = cget(&env, &token, &format!("{url}&status=2")).await;
+        assert_eq!(manual, json!({"total": 0, "enabled": 0, "data": []}));
+    }
+    let invalid = cget(&env, &token, &format!("{path}&issue=unknown")).await;
+    assert_eq!(invalid["error"]["param"], "issue");
+    let (_, denied) = mk_user(&env.pg, 1, None).await;
+    let blocked = cget(&env, &denied, &format!("{path}&issue=no_key")).await;
+    assert_eq!(blocked["error"]["code"], "permission_denied");
+}
+
 /// 池可见性 + 分组定价：池内渠道仅该池的分组可用、并按组倍率计价；
 /// 严格模式下未入池的渠道对所有人不可见。
 ///

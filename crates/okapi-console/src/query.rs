@@ -37,6 +37,8 @@ pub struct PageQuery {
     /// 过滤：协议（渠道列表）。
     #[serde(default)]
     pub provider: Option<String>,
+    #[serde(default)]
+    pub issue: Option<String>,
     /// 只看未定价模型（模型列表）。
     #[serde(default)]
     pub unpriced: bool,

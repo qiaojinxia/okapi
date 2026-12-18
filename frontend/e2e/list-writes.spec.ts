@@ -1363,12 +1363,10 @@ test('门户密钥：新建 POST /auth/keys 带分组与 IP；停用 PATCH statu
     return route.fulfill({ json: { total: 0, data: [] } })
   })
   await page.reload()
-  await expect(page.getByText('还没有密钥。点右上角「新建密钥」（需邮箱密码登录）。')).toBeVisible()
-  await page
-    .getByText('还没有密钥。点右上角「新建密钥」（需邮箱密码登录）。')
-    .locator('xpath=ancestor::div[contains(@class,"border-dashed")]')
-    .getByRole('button', { name: '新建密钥' })
-    .click()
+  await expect(page.getByText('创建第一把密钥，开始调用模型。')).toBeVisible()
+  const newKey = page.getByRole('button', { name: '新建密钥', exact: true })
+  await expect(newKey).toHaveCount(1)
+  await newKey.click()
   await expect(page.getByRole('dialog').getByRole('heading', { name: '新建密钥' })).toBeVisible()
 
   await page.route('**/api/me/keys*', (route) => {

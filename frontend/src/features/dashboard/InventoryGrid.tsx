@@ -37,9 +37,6 @@ function Cell({ label, value, sub, tooltip, summary, to, tone }: {
 }
 
 /// 站点规模速览：用户 / 活跃密钥 / 可用渠道 / 模型四个实体的存量与健康，2×2 贴在用量分布卡底部。
-///
-/// 纯 PG 计数，CH 未启用也照常显示。每格可点进对应管理页；渠道在“启用但零可用 key”时转黄、
-/// 有自动停用时转红，模型有未定价的转黄——渠道级开关绿着、key 全在冷却的渠道，在这里就该被看见。
 export function InventoryGrid() {
   const { t, i18n } = useTranslation()
   const locale = i18n.language
@@ -52,13 +49,13 @@ export function InventoryGrid() {
   </section>
   const d = q.data
   const n = (v: number) => formatCount(v, locale)
-  const channelTone = d.channels.auto_disabled > 0 ? 'bad' : d.channels.no_key > 0 ? 'warn' : undefined
+  const channelTone = d.channels.auto_disabled > 0 || d.channels.no_key > 0 ? 'bad' : undefined
   const channelHealthyLabel = t('admin:invChannelsHealthy', { n: n(d.channels.healthy), total: n(d.channels.total) })
-  const channelIssueItems: { text: string; tone: 'bad' | 'warn' }[] = [
-    ...(d.channels.auto_disabled > 0 ? [{ text: t('admin:invChannelsAutoDisabled', { n: n(d.channels.auto_disabled) }), tone: 'bad' as const }] : []),
-    ...(d.channels.no_key > 0 ? [{ text: t('admin:invChannelsNoKey', { n: n(d.channels.no_key) }), tone: 'warn' as const }] : []),
-  ]
-  const channelSub = channelIssueItems.map((i) => i.text).join(' · ') || channelHealthyLabel
+  const channelIssueItems = [
+    d.channels.auto_disabled > 0 ? t('admin:invChannelsAutoDisabled', { n: n(d.channels.auto_disabled) }) : '',
+    d.channels.no_key > 0 ? t('admin:invChannelsNoKey', { n: n(d.channels.no_key) }) : '',
+  ].filter(Boolean)
+  const channelSub = channelIssueItems.join(' · ') || channelHealthyLabel
   const channelTooltip = channelTone ? (
     <div className="space-y-1 text-left text-[11.5px] tabular-nums">
       <div className="flex items-center gap-1.5 font-medium text-foreground">
@@ -66,10 +63,10 @@ export function InventoryGrid() {
         <span>{channelHealthyLabel}</span>
       </div>
       {channelIssueItems.map((issue) => (
-        <div key={issue.text} className={cn('flex items-center gap-1.5', issue.tone === 'bad' ? 'text-destructive-ink' : 'text-warning-ink')}>
+        <div key={issue} className="flex items-center gap-1.5 text-destructive-ink">
           <span className="sr-only"> · </span>
-          <span aria-hidden className={cn('size-1.5 shrink-0 rounded-full', issue.tone === 'bad' ? 'bg-destructive' : 'bg-warning')} />
-          <span>{issue.text}</span>
+          <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-destructive" />
+          <span>{issue}</span>
         </div>
       ))}
     </div>

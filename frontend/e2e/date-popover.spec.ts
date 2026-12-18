@@ -347,6 +347,211 @@ test('用量分析页头提供统一自定义日期弹出框，应用后与高�
   await expect(page.getByRole('button', { name: '自定义日期', exact: true })).toBeVisible()
 })
 
+function gate() {
+  let release!: () => void
+  const ready = new Promise<void>(resolve => { release = resolve })
+  return { ready, release }
+}
+
+const periods = [
+  ['/admin', '/admin/stats/overview'],
+  ['/portal', '/api/me/stats/breakdown'],
+  ['/admin/stats', '/admin/stats/trend'],
+] as const
+
+async function preparePeriods(page: Page) {
+  await prepare(page)
+  const queries: URL[] = []
+  await page.route('**/api/me/keys?*', route => route.fulfill({ json: { total: 1, data: [{ requests: 1 }] } }))
+  await page.route('**/admin/stats/inventory', route => route.fulfill({ json: {
+    users: { total: 2, active: 2, new_today: 0, new_7d: 0 }, api_keys: { total: 1, active: 1, used_7d: 1 },
+    channels: { total: 1, healthy: 1, no_key: 0, auto_disabled: 0 }, models: { total: 1, priced: 1 },
+  } }))
+  await page.route(url => periods.some(([, endpoint]) => url.pathname === endpoint), route => {
+    const url = new URL(route.request().url())
+    queries.push(url)
+    const params = url.searchParams, today = NOW.toISOString().slice(0, 10)
+    const end = params.get('end_date') ?? today
+    const start = params.get('start_date') ?? new Date(Date.parse(end) - (Number(params.get('days')) - 1) * 86400_000).toISOString().slice(0, 10)
+    const days = (Date.parse(end) - Date.parse(start)) / 86400_000 + 1
+    const calendar = { start_date: start, end_date: end, today, timezone: 'UTC' }
+    const requests = days === 30 ? (end === today ? 36000 : 12000) : (end === today ? 8400 : 4200)
+    const total = { requests, tokens: requests * 2, prompt_tokens: requests, completion_tokens: requests, amount_micro: requests * 1000, discount_micro: 0, cached_tokens: 0, errors: 2, error_rate_bp: 1 }
+    const window = { ...calendar, start_at: `${start} 00:00:00`, end_at: `${end} 23:59:59` }
+    const data = [{ ...total, day: start, model: 'model-a', bucket: start }]
+    const json = url.pathname === '/admin/stats/overview' ? { days, calendar, today: total, yesterday: total, window: total }
+      : url.pathname === '/api/me/stats/breakdown' ? { days, window, total, data, scope: params.get('scope'), live: null }
+        : { days, window, total, data, scope: {}, previous: {}, granularity: 'day' }
+    return route.fulfill({ json })
+  })
+  return queries
+}
+
+test('运营自定义日期下钻：带上原来的近 30 天，分析仍按 4 天取数，清空恢复 30 天', async ({ page }) => {
+  const queries = await preparePeriods(page)
+  await page.goto('/admin?days=30&start_date=2026-09-10&end_date=2026-09-13')
+  const links = page.locator('main a[href^="/admin/stats?"]')
+  await expect(page.getByRole('region', { name: '经营概览' }).getByRole('link')).toHaveCount(4)
+  for (const href of await links.evaluateAll(nodes => nodes.map(node => (node as HTMLAnchorElement).href))) {
+    const params = new URL(href).searchParams
+    expect([params.get('days'), params.get('start_date'), params.get('end_date')]).toEqual(['30', '2026-09-10', '2026-09-13'])
+  }
+  queries.length = 0
+  await page.getByRole('link', { name: '详细分析', exact: true }).click()
+  await expect(page).toHaveURL(/\/admin\/stats\?days=30&start_date=2026-09-10/)
+  await expect.poll(() => queries.some(q => q.pathname === '/admin/stats/trend' && q.searchParams.get('days') === '4')).toBe(true)
+  await page.locator('[data-slot=date-filter-bar]').getByRole('button', { name: '2026-09-10 — 2026-09-13' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: '清空', exact: true }).click()
+  await expect(page.getByRole('button', { name: '近 30 天', exact: true })).toHaveAttribute('aria-pressed', 'true')
+})
+
+for (const [path, endpoint] of periods) for (const width of [390, 1280]) {
+  test(`页头日期 ${path} ${width}px：刷新后清空自定义恢复近 30 天，直接打开无预设的日期回近 7 天`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 })
+    const queries = await preparePeriods(page)
+    const bar = page.locator('[data-slot="date-filter-bar"]')
+    const preset = (days: number) => bar.getByRole('button', { name: `近 ${days} 天`, exact: true })
+    const selected = bar.getByRole('button', { name: '2026-09-10 — 2026-09-13', exact: true })
+    const panel = page.getByRole('dialog', { name: '自定义日期' })
+    const clear = async (days: number) => {
+      await selected.click()
+      await panel.getByRole('button', { name: '清空', exact: true }).click()
+      await expect(preset(days)).toHaveAttribute('aria-pressed', 'true')
+      await expect(page).toHaveURL(url => !url.searchParams.has('start_date') && !url.searchParams.has('end_date') && Number(url.searchParams.get('days') ?? 7) === days)
+      await expect.poll(() => queries.some(q => q.pathname === endpoint && !q.searchParams.has('start_date') && q.searchParams.get('days') === String(days))).toBe(true)
+    }
+    await page.goto(path)
+    await preset(30).click()
+    await expect(preset(30)).toHaveAttribute('aria-pressed', 'true')
+    await bar.getByRole('button', { name: '自定义日期', exact: true }).click()
+    await panel.getByLabel('开始日期').fill('2026-09-10')
+    await panel.getByLabel('结束日期').fill('2026-09-13')
+    await panel.getByRole('button', { name: '应用日期', exact: true }).click()
+    await expect(selected).toBeVisible()
+    await expect(preset(30)).toHaveAttribute('aria-pressed', 'false')
+    await expect(page).toHaveURL(/start_date=2026-09-10&end_date=2026-09-13/)
+    await expect.poll(() => queries.some(q => q.pathname === endpoint && q.searchParams.get('start_date') === '2026-09-10' && q.searchParams.get('end_date') === '2026-09-13' && q.searchParams.get('days') === '4')).toBe(true)
+    queries.length = 0
+    await page.reload()
+    await clear(30)
+    queries.length = 0
+    await page.goto(`${path}?${path === '/admin/stats' ? 'days=4&' : ''}start_date=2026-09-10&end_date=2026-09-13`)
+    await clear(7)
+  })
+}
+
+for (const width of [320, 390]) {
+  test(`运营页头 ${width}px：Tab 顺着刷新、分析、时段和日期向下移动，方向键只移动焦点`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 })
+    await preparePeriods(page)
+    await page.goto('/admin')
+    const header = page.locator('[data-slot="dashboard-header"]')
+    const button = (name: string) => header.getByRole('button', { name, exact: true })
+    const analysis = header.getByRole('link', { name: '详细分析', exact: true })
+    await expect(analysis).toHaveAttribute('href', /days=7/)
+    await button('刷新').focus()
+    let top = (await button('刷新').boundingBox())!.y
+    for (const control of [analysis, button('近 7 天'), button('概览口径'), button('自定义日期')]) {
+      await page.keyboard.press('Tab')
+      await expect(control).toBeFocused()
+      const y = (await control.boundingBox())!.y
+      expect(y).toBeGreaterThanOrEqual(top - 3)
+      top = y
+    }
+    await button('近 7 天').press('ArrowRight')
+    await expect(button('近 30 天')).toBeFocused()
+    await expect(button('近 7 天')).toHaveAttribute('aria-pressed', 'true')
+    await page.keyboard.press('Enter')
+    await expect(button('近 30 天')).toHaveAttribute('aria-pressed', 'true')
+    await expect(button('近 30 天')).toBeFocused()
+  })
+}
+
+for (const [path, endpoint] of periods.slice(0, 2)) {
+  test(`时段切换 ${path}：本期失败不展示旧值，上期失败只重试对照`, async ({ page }) => {
+    await preparePeriods(page)
+    await page.goto(path)
+    const summary = page.getByRole('region', { name: path === '/admin' ? '经营概览' : '用量概览', exact: true })
+    await expect(summary).toContainText('▲ 100%')
+    let current = 0, previous = 0
+    await page.route(url => url.pathname === endpoint, route => {
+      const isPrevious = new URL(route.request().url()).searchParams.has('start_date')
+      if ((isPrevious ? ++previous : ++current) === 1) return route.fulfill({ status: 500, json: { error: { code: 'internal_error' } } })
+      return route.fallback()
+    })
+    await page.getByRole('button', { name: '近 30 天', exact: true }).click()
+    const retry = page.getByRole('alert').getByRole('button', { name: '重试', exact: true })
+    await expect(retry).toBeVisible()
+    await expect(summary).not.toContainText(/8,400|36,000|▲|▼/)
+    expect(previous).toBe(0)
+    await retry.click()
+    await expect(summary.getByTitle('36,000', { exact: true })).toBeVisible()
+    await expect(page.getByRole('alert')).toContainText('较前 30 天')
+    await expect(summary).not.toContainText(/▲|▼/)
+    await retry.click()
+    await expect(summary).toContainText('▲ 200%')
+    expect([current, previous]).toEqual([2, 2])
+  })
+
+  test(`时段切换 ${path}：主汇总、上期、小趋势分批返回不混用，同窗刷新保留明细`, async ({ page }) => {
+    await preparePeriods(page)
+    await page.goto(path)
+    const admin = path === '/admin'
+    const summary = page.getByRole('region', { name: admin ? '经营概览' : '用量概览', exact: true })
+    const busy = admin ? summary.locator('[aria-busy]') : summary
+    const details = page.getByRole('link', { name: admin ? '详细分析' : '调用明细', exact: true })
+    const sparks = summary.locator('[data-slot=sparkline]')
+    await expect(summary.getByTitle('8,400', { exact: true })).toBeVisible()
+    await expect(summary).toContainText('▲ 100%')
+    await expect(sparks.first()).toBeAttached()
+    const current = gate(), previous = gate(), chart = gate(), refresh = gate()
+    const prevDates: string[] = []
+    let fetches = 0
+    await page.route(url => url.pathname === endpoint, async route => {
+      const params = new URL(route.request().url()).searchParams
+      if (params.has('start_date')) {
+        prevDates.push(`${params.get('start_date')} — ${params.get('end_date')}`)
+        await previous.ready
+      } else {
+        fetches++
+        await (fetches === 1 ? current : refresh).ready
+      }
+      return route.fallback()
+    })
+    if (admin) await page.route('**/admin/stats/trend?*', async route => { await chart.ready; return route.fallback() })
+    try {
+      await page.getByRole('button', { name: '近 30 天', exact: true }).click()
+      await expect(page.getByText('正在更新到近 30 天…', { exact: true })).toBeVisible()
+      await expect(busy).toHaveAttribute('aria-busy', 'true')
+      await expect(details).toHaveAttribute('aria-disabled', 'true')
+      await expect(summary).not.toContainText(/8,400|36,000|▲|▼/)
+      await expect(summary.locator('a[href^="/admin/stats"], a[href^="/portal/logs"], a[href="#portal-models"]')).toHaveCount(0)
+      await expect(sparks).toHaveCount(0)
+      expect(prevDates).toEqual([])
+      current.release()
+      await expect(summary.getByTitle('36,000', { exact: true })).toBeVisible()
+      await expect.poll(() => prevDates).toEqual(['2026-07-18 — 2026-08-16'])
+      await expect(summary).not.toContainText(/▲|▼/)
+      await expect(details).toHaveAttribute('href', admin ? /days=30/ : /start_date=2026-08-17&end_date=2026-09-15/)
+      if (admin) {
+        await expect(sparks).toHaveCount(0)
+        await expect(page.getByRole('region', { name: '费用与调用质量' }).locator('a[href]')).toHaveCount(0)
+      }
+      chart.release()
+      await expect(sparks.first()).toBeAttached()
+      previous.release()
+      await expect(summary).toContainText('▲ 200%')
+      await page.getByRole('button', { name: '刷新', exact: true }).click()
+      await expect.poll(() => fetches).toBe(2)
+      await expect(busy).toHaveAttribute('aria-busy', 'false')
+      await expect(summary.getByTitle('36,000', { exact: true })).toBeVisible()
+      await expect(details).toBeEnabled()
+    } finally {
+      current.release(); previous.release(); chart.release(); refresh.release()
+    }
+  })
+}
+
 test('筛选里的日期输入只出现在弹出框的内容里，页面上不再直接铺日期输入', () => {
   const root = fileURLToPath(new URL('../src/', import.meta.url))
   const files: string[] = []

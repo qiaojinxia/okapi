@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import dayjs from 'dayjs'
-import { ArrowUpRight, ChevronRight, Loader2, RefreshCw } from 'lucide-react'
+import { ArrowUpRight, ChevronRight, RefreshCw, TriangleAlert } from 'lucide-react'
 import { lazy, Suspense, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Badge } from '@/components/ui/badge'
@@ -54,18 +54,12 @@ function keyStateOf(keys: ChannelKeyRow[], enabled: boolean): KeyStateView {
   return { kind: 'partial', active, total: keys.length, counts: [...counts.entries()], titles, soonest }
 }
 
-/// 渠道行的语义健康度：决定卡片左侧色条与边框微色（无可用 key / 未入池 = destructive，部分不可用或近 24h 高错 = warning）。
 export function channelRowHealth(keys: ChannelKeyRow[], enabled: boolean, orphan: boolean, stat?: ChannelStatRow): 'normal' | 'warning' | 'destructive' | 'disabled' {
   if (!enabled) return 'disabled'
-  if (orphan) return 'destructive'
-  const state = keyStateOf(keys, enabled)
-  if (state.kind === 'noKeys' || (state.kind === 'partial' && state.active === 0)) return 'destructive'
-  if (state.kind === 'partial') return 'warning'
-  if (stat && stat.requests > 0 && stat.error_rate_bp >= BAD_BP) return 'warning'
-  return 'normal'
+  if (orphan || !keys.some(key => key.status === 1) || (stat && stat.requests > 0 && stat.error_rate_bp >= BAD_BP)) return 'destructive'
+  return keys.some(key => key.status !== 1) ? 'warning' : 'normal'
 }
 
-/// 状态点 + 文字（轻量珐琅语义胶囊）。异常态支持直接点击进入对应处理区。
 function StateDot({
   tone,
   title,
@@ -77,19 +71,12 @@ function StateDot({
   onClick?: () => void
   children: ReactNode
 }) {
-  const color = { success: 'text-success-ink', warning: 'text-warning-ink', destructive: 'text-destructive-ink', muted: 'text-muted-foreground' }[tone]
-  const surface = {
-    success: 'bg-success-soft ring-success-soft-border',
-    warning: 'bg-warning-soft ring-warning-soft-border',
-    destructive: 'bg-destructive-soft ring-destructive-soft-border',
-    muted: 'bg-muted/80 ring-border/75',
-  }[tone]
   const cls = cn(
-    'inline-flex h-[22px] shrink-0 items-center rounded-md px-2 text-xs leading-4 font-medium whitespace-nowrap ring-1 ring-inset',
-    'before:mr-1.5 before:inline-block before:size-1.5 before:shrink-0 before:rounded-full before:bg-current before:content-[""]',
-    color,
-    surface,
-    onClick && 'cursor-pointer transition-[filter,box-shadow] hover:brightness-95 dark:hover:brightness-110 outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
+    'inline-flex min-h-6 items-center rounded text-xs font-medium tabular-nums',
+    'before:mr-1.5 before:size-1.5 before:shrink-0 before:rounded-full before:bg-current',
+    tone === 'warning' ? 'text-warning-ink' : tone === 'destructive' ? 'text-destructive-ink' : 'text-muted-foreground',
+    tone === 'success' && 'before:bg-success',
+    onClick && 'underline decoration-dotted underline-offset-4 transition-colors hover:decoration-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
   )
   if (onClick) {
     return (
@@ -107,15 +94,16 @@ function StateDot({
 
 export function KeyStateSummary({
   keys,
-  enabled,
+  status,
   onInspectKeys,
 }: {
   keys: ChannelKeyRow[]
-  enabled: boolean
+  status: number
   onInspectKeys?: () => void
 }) {
   const { t } = useTranslation()
-  const state = keyStateOf(keys, enabled)
+  if (status === 3) return <StateDot tone="destructive">{t('admin:channelAutoDisabledFilter')}</StateDot>
+  const state = keyStateOf(keys, status === 1)
   switch (state.kind) {
     case 'disabled':
       return <StateDot tone="muted">{t('common:disabled')}</StateDot>
@@ -124,15 +112,15 @@ export function KeyStateSummary({
     case 'allActive':
       return (
         <StateDot tone="success" title={t('admin:keyStateAllActive', { n: state.total })}>
-          {t('admin:channelStateNormal')}
+          {t('admin:keyStateActive', { active: state.total, total: state.total })}
         </StateDot>
       )
     case 'partial':
       return (
         <StateDot tone={state.active === 0 ? 'destructive' : 'warning'} onClick={onInspectKeys}>
           {state.active === 0
-            ? t('admin:keyStateNoneActive')
-            : t('admin:keyStateSomeActive', { active: state.active, total: state.total })}
+            ? t('admin:channelNoKeyFilter')
+            : t('admin:keyStateActive', { active: state.active, total: state.total })}
         </StateDot>
       )
   }
@@ -204,100 +192,21 @@ export function KeyStateDetail({
 
 const stampOf = (when: dayjs.Dayjs) => (when.isSame(dayjs(), 'day') ? when.format('HH:mm') : when.format('MM-DD HH:mm'))
 
-/// 最近测试：延迟 + 测试时间；失败给错误码。直接点击即可重新发起一次测活。
-export function LastProbe({
-  probe,
-  onProbe,
-  probing = false,
-}: {
-  probe: ChannelProbe | null
-  onProbe?: () => void
-  probing?: boolean
-}) {
+export function LastProbe({ probe }: { probe: ChannelProbe | null }) {
   const { t } = useTranslation()
-  const when = probe ? dayjs(probe.at) : null
-  const failure = probe && !probe.ok
-    ? (probe.http_status !== undefined ? `HTTP ${probe.http_status}` : (probe.error_code ?? t('logs:failed')))
-    : null
-  const plainHint = when
-    ? t('admin:probeAt', { at: when.format('YYYY-MM-DD HH:mm') })
-    : undefined
-  const tooltipHint = when
-    ? (
-      <div className="w-[220px] max-w-full space-y-1.5 text-left whitespace-normal">
-        <div className="flex items-center justify-between gap-3 text-[11.5px]">
-          <span className="inline-flex min-w-0 items-center gap-1.5 font-medium">
-            <span aria-hidden className={cn('size-1.5 shrink-0 rounded-full', probe?.ok ? 'bg-success' : 'bg-destructive')} />
-            <span className={cn('truncate font-mono', probe?.ok ? 'text-foreground' : 'text-destructive-ink')}>
-              {probe?.ok ? `${probe.latency_ms} ms` : failure}
-            </span>
-          </span>
-        </div>
-        <p className="text-[11px] tabular-nums text-muted-foreground">
-          {plainHint}
-        </p>
-        {onProbe && (
-          <div className="border-t border-border/60 pt-1.5 text-[11px] text-muted-foreground">
-            {t('admin:channelClickProbe')}
-          </div>
-        )}
-      </div>
-    )
-    : (onProbe ? t('admin:channelClickProbe') : undefined)
-
-  const inner = (
-    <>
-      {probing && <Loader2 aria-hidden className="h-3 w-3 shrink-0 animate-spin text-muted-foreground" />}
-      {probe === null ? (
-        <span className="text-xs whitespace-nowrap text-muted-foreground">{t('admin:probeNever')}</span>
-      ) : (
-        <>
-          {probe.ok ? (
-            <span className={cn('shrink-0 font-mono text-xs font-semibold tabular-nums', probe.latency_ms >= 2_000 ? 'text-warning-ink' : 'text-foreground/85')}>
-              {probe.latency_ms} ms
-            </span>
-          ) : (
-            <span
-              className="min-w-0 truncate rounded-md bg-destructive-soft px-1.5 py-0.5 font-mono text-[11px] font-medium text-destructive-ink ring-1 ring-inset ring-destructive-soft-border"
-              title={failure ?? undefined}
-            >
-              {failure}
-            </span>
-          )}
-          {when && (
-            <span className="hidden text-[11px] text-muted-foreground tabular-nums sm:inline">
-              · {stampOf(when)}
-            </span>
-          )}
-        </>
-      )}
-    </>
-  )
-
-  if (onProbe) {
-    return (
-      <Tooltip content={tooltipHint ?? ''}>
-        <button
-          type="button"
-          data-slot="last-probe"
-          disabled={probing}
-          onClick={onProbe}
-          className="-mx-1.5 inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-0.5 whitespace-nowrap outline-none transition-[color,background-color,border-color] hover:bg-accent/80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-wait disabled:opacity-70"
-        >
-          {inner}
-        </button>
-      </Tooltip>
-    )
-  }
-
+  if (!probe) return <span data-slot="last-probe" className="text-xs text-muted-foreground">{t('admin:probeNever')}</span>
+  const when = dayjs(probe.at)
+  const result = probe.ok ? `${probe.latency_ms} ms`
+    : probe.http_status !== undefined ? `HTTP ${probe.http_status}` : probe.error_code ?? t('logs:failed')
+  const hint = t('admin:probeAt', { at: when.format('YYYY-MM-DD HH:mm') })
   return (
-    <span
-      data-slot="last-probe"
-      className="inline-flex min-w-0 items-baseline gap-1.5 whitespace-nowrap"
-      title={plainHint}
-    >
-      {inner}
-    </span>
+    <Tooltip content={`${hint} · ${result}`} className="min-w-0 max-w-full" openOnClick>
+      <span data-slot="last-probe" className="inline-flex min-w-0 items-baseline gap-1 text-xs whitespace-nowrap text-muted-foreground tabular-nums">
+        {t('admin:probeLast')}{' '}
+        <span className={cn('min-w-0 truncate', !probe.ok ? 'font-medium text-destructive-ink' : probe.latency_ms >= 2_000 && 'text-warning-ink')}>{result}</span>
+        <time dateTime={probe.at} className="max-sm:sr-only">· {stampOf(when)}</time>
+      </span>
+    </Tooltip>
   )
 }
 
@@ -362,7 +271,6 @@ export function LastBalance({
   )
 }
 
-/// 近 24h 健康：错误率 + 请求数 + 24 小时逐时成功率桶，取自 mv_channel_5min（与统计页渠道健康卡同源、同阈值）。
 export function useChannelHealth24h(enabled: boolean) {
   return useQuery({
     enabled,
@@ -376,20 +284,7 @@ export function useChannelHealth24h(enabled: boolean) {
   })
 }
 
-const DEFAULT_SLOT_COUNT = 48
 const DEFAULT_SLOT_SECS = 1_800
-
-function defaultHourlySlots(hourlyStart?: number): ChannelHourlyBucket[] {
-  const start =
-    hourlyStart ??
-    Math.floor(Date.now() / (DEFAULT_SLOT_SECS * 1000)) * DEFAULT_SLOT_SECS -
-      (DEFAULT_SLOT_COUNT - 1) * DEFAULT_SLOT_SECS
-  return Array.from({ length: DEFAULT_SLOT_COUNT }, (_, i) => ({
-    ts: start + i * DEFAULT_SLOT_SECS,
-    requests: 0,
-    errors: 0,
-  }))
-}
 
 function slotStateOf(slot: ChannelHourlyBucket): 'idle' | 'ok' | 'warn' | 'bad' {
   if (slot.requests <= 0) return 'idle'
@@ -398,29 +293,19 @@ function slotStateOf(slot: ChannelHourlyBucket): 'idle' | 'ok' | 'warn' | 'bad' 
   return errBp >= BAD_BP ? 'bad' : 'warn'
 }
 
-const SLOT_BAR_CLASS: Record<'idle' | 'ok' | 'warn' | 'bad', string> = {
-  idle: 'bg-border/90 dark:bg-muted',
-  ok: 'bg-success/85',
-  warn: 'bg-warning/90',
-  bad: 'bg-destructive/90',
+const SLOT_BAR_CLASS = {
+  idle: 'h-1 border border-muted-foreground/45',
+  ok: 'h-[38%] bg-muted-foreground/40',
+  warn: 'h-[68%] bg-warning',
+  bad: 'h-full bg-destructive',
 }
 
-/// 近 24 小时分段成功率细柱（默认 48 根 30 分钟纤细圆角竖条，左→右为 24h 前→现在）：
-/// 该时段全成功 = 绿，少量失败 (<5%) = 黄，高错误率 (≥5%) = 红，无请求 = 浅灰。
-export function SuccessRate24hBars({
-  hourly,
-  hourlyStart,
-  variant = 'compact',
-}: {
-  hourly?: ChannelHourlyBucket[]
-  hourlyStart?: number
-  variant?: 'compact' | 'expanded'
-}) {
+function HealthBars({ hourly: slots, variant }: { hourly: ChannelHourlyBucket[]; variant: 'compact' | 'expanded' }) {
   const { t, i18n } = useTranslation()
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null)
-  const slots = hourly && hourly.length > 0 ? hourly : defaultHourlySlots(hourlyStart)
   const stepSecs = slots.length >= 2 && slots[1].ts > slots[0].ts ? slots[1].ts - slots[0].ts : DEFAULT_SLOT_SECS
-  const activeSlot = hoveredIdx !== null ? slots[hoveredIdx] : slots[slots.length - 1]
+  const activeSlot = slots[Math.min(hoveredIdx ?? slots.length - 1, slots.length - 1)]
+  const minutes = formatCount(stepSecs / 60, i18n.language)
 
   const hoverCard = (() => {
     const start = dayjs.unix(activeSlot.ts)
@@ -431,7 +316,7 @@ export function SuccessRate24hBars({
       : `${start.format('MM-DD HH:mm')} – ${end.format('HH:mm')}`
     const state = slotStateOf(activeSlot)
     const okCount = Math.max(0, activeSlot.requests - activeSlot.errors)
-    const successBp = activeSlot.requests > 0 ? Math.max(0, 10_000 - Math.round((activeSlot.errors / activeSlot.requests) * 10_000)) : null
+    const errorBp = activeSlot.requests > 0 ? Math.round((activeSlot.errors / activeSlot.requests) * 10_000) : 0
     const dotClass = {
       idle: 'bg-muted-foreground/45',
       ok: 'bg-success',
@@ -453,8 +338,8 @@ export function SuccessRate24hBars({
             {state === 'idle'
               ? t('admin:health24hNoTraffic')
               : state === 'ok'
-                ? `${formatBp(10_000, i18n.language)} · ${t('admin:health24hAllSuccess')}`
-                : formatBp(successBp ?? 0, i18n.language)}
+                ? t('admin:health24hAllSuccess')
+                : `${t('admin:health24hErrorRate')} ${formatBp(errorBp, i18n.language)}`}
           </span>
         </div>
         {activeSlot.requests > 0 && (
@@ -478,16 +363,14 @@ export function SuccessRate24hBars({
   })()
 
   return (
-    <span className={cn('flex w-full min-w-0 flex-col gap-1', variant === 'compact' && 'col-start-1 max-w-[24rem]')} title="">
+    <span className={cn('flex w-full min-w-0 flex-col gap-0.5', variant === 'compact' && 'col-start-1 max-w-[24rem]')} title="">
       <Tooltip content={hoverCard} className="block w-full">
         <span
           data-slot="health-24h-bars"
-          aria-label={t('admin:health24hBarsLabel')}
+          role="img"
+          aria-label={t('admin:health24hBarsLabel', { minutes })}
           onMouseLeave={() => setHoveredIdx(null)}
-          className={cn(
-            'flex w-full items-center',
-            variant === 'expanded' ? 'h-[18px]' : 'h-3.5',
-          )}
+          className="flex h-4 w-full items-center"
         >
           {slots.map((slot, idx) => {
             const state = slotStateOf(slot)
@@ -503,8 +386,7 @@ export function SuccessRate24hBars({
                 <span
                   aria-hidden
                   className={cn(
-                    'block h-full rounded-full transition-[scale,opacity,filter] duration-100',
-                    variant === 'expanded' ? 'w-[4px]' : 'w-[3px]',
+                    'block w-2/3 max-w-1.5 rounded-[2px] transition-[scale,opacity,filter] duration-100',
                     SLOT_BAR_CLASS[state],
                     hovered && 'motion-safe:scale-y-115 brightness-110',
                     hoveredIdx !== null && !hovered && 'opacity-65',
@@ -515,27 +397,23 @@ export function SuccessRate24hBars({
           })}
         </span>
       </Tooltip>
-      {variant === 'expanded' && (
-        <span className="flex items-center justify-between text-[10.5px] leading-3 text-muted-foreground tabular-nums">
-          <span>{t('admin:health24hAgo')}</span>
-          <span>{t('admin:health24hNow')}</span>
-        </span>
-      )}
+      <span className={cn('flex items-center justify-between text-[11px] leading-4 text-muted-foreground tabular-nums', variant === 'compact' && 'md:sr-only')} aria-hidden>
+        <span>{t('admin:health24hAgo')}</span>
+        <span>{t('admin:health24hStep', { minutes })}</span>
+        <span>{t('admin:health24hNow')}</span>
+      </span>
     </span>
   )
 }
 
-/// 近 24h 健康遥测块：整块区域均可点击打开健康时间线（无论点错误率、24h 绿色柱还是 TTFT，都符合直觉）。
 export function Health24h({
   stat,
-  hourlyStart,
   channel,
   emptyLabel,
   layout = 'list',
 }: {
   emptyLabel: string
   stat: ChannelStatRow | undefined
-  hourlyStart?: number
   channel: { id: number; name: string; provider: string }
   layout?: 'list' | 'card'
 }) {
@@ -544,8 +422,6 @@ export function Health24h({
   const idle = !stat || stat.requests === 0
   const errorRate = idle ? 0 : stat.error_rate_bp
   const alertTone = errorRate >= BAD_BP ? 'text-destructive-ink' : errorRate >= WARN_BP ? 'text-warning-ink' : null
-  const tone = alertTone ?? 'text-foreground'
-  const successTone = alertTone ?? 'text-success-ink'
   const showLatency = !idle && (stat.ttft_p50_ms > 0 || stat.ttft_p95_ms > 0 || stat.failovers > 0)
   const latency = showLatency && (
     <span data-slot="health-ttft" className={cn('flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-4 text-muted-foreground tabular-nums',
@@ -559,93 +435,29 @@ export function Health24h({
       {stat.failovers > 0 && <Badge variant="warning">{t('admin:statFailovers')} {formatCount(stat.failovers, i18n.language)}</Badge>}
     </span>
   )
-  const successBp = idle ? null : Math.max(0, 10_000 - stat.error_rate_bp)
-
-  if (idle && !stat?.hourly?.length) {
-    return <>
-      <button type="button" onClick={() => setOpen(true)} title={t('admin:timelineOpen')}
-        className="flex min-h-9 w-full items-center gap-2 rounded-md text-left text-xs text-muted-foreground outline-none hover:text-primary-ink focus-visible:outline-2 focus-visible:outline-ring max-md:min-h-11">
-        <span data-slot="health-24h">{t('admin:channelStatus24h')} · <span>{emptyLabel}</span></span>
-        <ChevronRight aria-hidden className="size-3.5" />
-      </button>
-      {open && <Suspense fallback={null}><ChannelTimelineDrawer channel={channel} open onClose={() => setOpen(false)} /></Suspense>}
-    </>
-  }
-
-  if (layout === 'card') {
-    return (
-      <>
-        <button
-          type="button"
-          className="group/health flex w-full min-w-0 cursor-pointer flex-col gap-2 rounded-lg text-left outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-          title={idle || !stat.ttft_p95_ms ? t('admin:timelineOpen') : t('admin:health24hHint', { p95: stat.ttft_p95_ms })}
-          onClick={() => setOpen(true)}
-        >
-          <span className="flex w-full min-w-0 items-baseline justify-between gap-2 tabular-nums">
-            <span className="inline-flex items-center gap-1 text-[11px] leading-4 font-medium text-muted-foreground">
-              <span>{t('admin:health24hSuccessRate')}</span>
-              <ChevronRight
-                aria-hidden
-                className="h-3 w-3 shrink-0 text-muted-foreground/85 transition-[translate,color] motion-safe:group-hover/health:translate-x-0.5 group-hover/health:text-primary-ink group-focus-visible/health:text-primary-ink"
-              />
-            </span>
-            <span data-slot="health-24h" className="inline-flex min-w-0 flex-wrap items-baseline justify-end gap-x-1.5 text-right">
-              {idle ? (
-                <span className="text-xs text-muted-foreground">{t('admin:health24hIdle')}</span>
-              ) : (
-                <>
-                  <span className={cn('text-[15px] leading-5 font-semibold tracking-[-0.015em]', successTone)}>
-                    {formatBp(successBp ?? 0, i18n.language)}
-                  </span>
-                  <span className="text-[11.5px] text-muted-foreground">
-                    · {t('admin:channelUsageRequests', { n: formatCount(stat.requests, i18n.language) })}
-                  </span>
-                </>
-              )}
-            </span>
-          </span>
-          <SuccessRate24hBars hourly={stat?.hourly} hourlyStart={hourlyStart} variant="expanded" />
-          {latency}
-        </button>
-        {open && <Suspense fallback={null}><ChannelTimelineDrawer channel={channel} open onClose={() => setOpen(false)} /></Suspense>}
-      </>
-    )
-  }
-
   return (
     <>
       <button
         type="button"
-        className="group/health -mx-2 -my-1 grid min-h-11 w-[calc(100%+1rem)] min-w-0 cursor-pointer gap-x-4 gap-y-1 rounded-lg px-2 py-1 text-left outline-none transition-colors hover:bg-accent/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring @min-[26rem]/health:grid-cols-[minmax(0,1fr)_auto] @min-[26rem]/health:items-center"
+        aria-haspopup="dialog"
+        className={cn('group/health -mx-2 -my-1 grid min-h-11 w-[calc(100%+1rem)] min-w-0 grid-cols-1 items-center gap-x-4 gap-y-1 rounded-lg px-2 py-1 text-left outline-none transition-colors hover:bg-accent/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
+          layout === 'list' && '@min-[26rem]/health:grid-cols-[minmax(0,1fr)_auto]')}
         title={idle || !stat.ttft_p95_ms ? t('admin:timelineOpen') : t('admin:health24hHint', { p95: stat.ttft_p95_ms })}
         onClick={() => setOpen(true)}
       >
-        <span data-slot="health-24h" className="col-start-1 flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 tabular-nums">
-          <span className="inline-flex items-center gap-1 text-[11px] leading-4 font-medium text-muted-foreground">
-            <span>{t('admin:channelStatus24h')}</span>
-            <ChevronRight
-              aria-hidden
-              className="h-3 w-3 shrink-0 text-muted-foreground/85 transition-[translate,color] motion-safe:group-hover/health:translate-x-0.5 group-hover/health:text-primary-ink group-focus-visible/health:text-primary-ink"
-            />
+        <span data-slot="health-24h" className="col-start-1 flex min-w-0 flex-wrap items-center gap-x-1 gap-y-0.5 text-xs text-muted-foreground tabular-nums @max-[17rem]/health:text-[11px]">
+          {!idle && <span className={cn('inline-flex items-center gap-1 font-medium', alertTone)}>
+            {alertTone && <TriangleAlert aria-hidden className="size-3.5 shrink-0" />}
+            {t(errorRate >= BAD_BP ? 'admin:health24hHighError' : 'admin:health24hErrorRate')}{' '}
+            <strong className={cn('text-base leading-5 font-semibold', !alertTone && 'text-foreground')}>{formatBp(errorRate, i18n.language)}</strong>
+          </span>}{' '}
+          <span className={cn('inline-flex items-center gap-1', !idle && 'ml-auto')}>
+            {t('admin:channelStatus24h')} ·{' '}
+            <span>{idle ? emptyLabel : t('admin:channelUsageRequests', { n: formatCount(stat.requests, i18n.language) })}</span>
+            <ChevronRight aria-hidden className="size-3.5 shrink-0 transition-[translate,color] group-hover/health:text-primary-ink motion-safe:group-hover/health:translate-x-0.5" />
           </span>
-          {' '}
-          {idle ? (
-            <span className="text-[13px] leading-5 text-muted-foreground">{t('admin:health24hIdle')}</span>
-          ) : (
-            <span className="flex min-w-0 flex-wrap items-baseline gap-1">
-              <span className={cn('text-[16px] leading-5 font-semibold tracking-[-0.015em] tabular-nums', tone)}>
-                {formatBp(stat.error_rate_bp, i18n.language)}
-              </span>
-              <span className="text-xs text-muted-foreground">
-                {' '}{t('admin:health24hErrorRate')} ·{' '}
-                <span className="font-medium text-foreground/85">
-                  {t('admin:channelUsageRequests', { n: formatCount(stat.requests, i18n.language) })}
-                </span>
-              </span>
-            </span>
-          )}
         </span>
-        <SuccessRate24hBars hourly={stat?.hourly} hourlyStart={hourlyStart} variant="compact" />
+        {!!stat?.hourly?.length && <HealthBars hourly={stat.hourly} variant={layout === 'card' ? 'expanded' : 'compact'} />}
         {latency}
       </button>
       {open && <Suspense fallback={null}><ChannelTimelineDrawer channel={channel} open onClose={() => setOpen(false)} /></Suspense>}
@@ -771,9 +583,9 @@ export function ChannelUsage({
             className="size-3 shrink-0 text-muted-foreground transition-[translate,color] motion-safe:group-hover/usage:translate-x-0.5 motion-safe:group-hover/usage:-translate-y-0.5 group-hover/usage:text-primary-ink"
           />
         )}
-        <span>{t('admin:channelColUsage30')}</span>
+        <span>{t('admin:channelSpend30')}</span>
       </span>
-      <span data-slot="channel-spend" className="min-w-0 text-[17px] leading-5 font-semibold tracking-[-0.015em] text-foreground tabular-nums [overflow-wrap:anywhere]">
+      <span data-slot="channel-spend" className="min-w-0 text-base leading-5 font-semibold tracking-[-0.015em] text-foreground tabular-nums [overflow-wrap:anywhere]">
         {amount}
       </span>
       <span className="max-w-full text-xs leading-4 text-muted-foreground tabular-nums [overflow-wrap:anywhere] max-md:ml-auto md:text-right">

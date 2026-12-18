@@ -160,7 +160,8 @@ test('快速开始：无密钥直达创建，首次打开后清除参数；第 5
   await page.keyboard.press('Escape')
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await page.reload()
-  await expect(page.getByRole('main').getByText('还没有密钥', { exact: false })).toBeVisible()
+  await expect(page.getByRole('main').getByText('创建第一把密钥，开始调用模型。')).toBeVisible()
+  await expect(page.getByRole('main').getByRole('button', { name: '新建密钥', exact: true })).toHaveCount(1)
   await expect(page.getByRole('dialog')).toHaveCount(0)
   used = true
   await page.goto('/portal')

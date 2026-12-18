@@ -11,6 +11,10 @@ function refresh(client: QueryClient, keys: readonly Key[]): Promise<void> {
   return Promise.all(keys.map((queryKey) => client.invalidateQueries({ queryKey }))).then(() => undefined)
 }
 
+export function invalidateChannels(client: QueryClient): Promise<void> {
+  return refresh(client, [qk.adminChannels, qk.statsInventory])
+}
+
 /** 出口：代理、代理组、缺省出口互相引用，渠道行上也显示生效的出口。 */
 export function invalidateEgress(client: QueryClient): Promise<void> {
   return refresh(client, [qk.adminProxies, qk.adminProxyGroups, qk.egressDefault, qk.adminChannels])

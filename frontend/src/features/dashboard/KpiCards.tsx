@@ -37,9 +37,11 @@ function Kpi({ loading, label, hint, period, value, valueClassName, aside, sub, 
   const { t } = useTranslation()
   const card = 'flex min-w-0 flex-col gap-1 rounded-xl border border-border bg-card px-2.5 py-2.5 shadow-card @md:gap-1.5 @md:px-3.5'
   if (loading) return <div aria-hidden className={card}>
-    <Skeleton className="h-4 w-16 max-w-full" />
-    <Skeleton className="mt-0.5 h-[22px] w-28 max-w-full" />
-    <Skeleton className="h-3.5 w-24 max-w-full" />
+    <Skeleton className="h-5 w-16 max-w-full" />
+    <div className="flex flex-col gap-0.5">
+      <Skeleton className="h-[1.15em] w-28 max-w-full text-lg @md:text-[22px]" />
+      <Skeleton className="h-4 w-24 max-w-full" />
+    </div>
   </div>
   return <Link to="/admin/stats" search={search} aria-label={t('admin:dashboardOpenMetric', { label: t('admin:dashboardMetricLabel', { period, label }), value })}
     className={cn(card, 'kpi-enter group outline-none transition-[border-color,box-shadow] duration-150 hover:border-primary/40 hover:shadow-card-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70')}>
@@ -77,18 +79,23 @@ export function KpiCards({ days, range }: { days: number; range?: DateRange | nu
   const prev = useDashboardPreviousOverview(days, q.data?.calendar)
   const chart = useDashboardChart(days, range)
 
-  if (q.isError) {
+  if (q.error) {
     return <ErrorState message={describeError(q.error)} onRetry={() => void q.refetch()} />
   }
-  if (range && q.isSuccess && (q.data.calendar?.start_date !== range.start || q.data.calendar?.end_date !== range.end)) {
+  if (q.rangeUnavailable) {
     return <ErrorState message={t('admin:dashboardRangeUnavailable')} onRetry={() => void q.refetch()} />
   }
 
-  const loading = q.isPending
+  const loading = q.loading
   const cur = q.data?.window
   const yday = q.data?.yesterday
   const before = prev.isSuccess ? prev.data.window : undefined
-  const trend = chart.isError ? undefined : chart.data
+  const calendar = q.data?.calendar
+  const chartWindow = chart.data?.window
+  const trend = chart.isSuccess && (!calendar || !chartWindow || (
+    (!chartWindow.start_date || chartWindow.start_date === calendar.start_date) &&
+    (!chartWindow.end_date || chartWindow.end_date === calendar.end_date) && chartWindow.timezone === calendar.timezone
+  )) ? chart.data : undefined
   const search = dashboardSearch(days, range)
   const isToday = days === 1 && !range
   const period = dashboardPeriodLabel(days, range, t)
@@ -164,6 +171,7 @@ export function KpiCards({ days, range }: { days: number; range?: DateRange | nu
         sub={errorSub}
         spark={sparkValues(trend, 'error_rate')}
       />
+      {prev.isError && <ErrorState className="col-span-full" message={`${t('admin:dashboardVsPrevious', { days })} · ${describeError(prev.error)}`} onRetry={() => void prev.refetch()} />}
     </div>
   )
 }

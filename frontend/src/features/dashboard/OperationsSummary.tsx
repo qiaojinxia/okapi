@@ -104,10 +104,11 @@ export function OperationsSummary({ days, range }: { days: number; range?: DateR
     )}>
       <dt className="text-xs text-muted-foreground">{label}</dt>
       <dd className={cn('text-[17px] leading-6 font-semibold tabular-nums', rate?.tone === 'warn' && 'text-warning-ink', rate?.tone === 'bad' && 'text-destructive-ink')}>
-        {measure ? <Tooltip content={hint ?? ''}><Link to="/admin/stats" search={{ ...search, measure }} aria-label={t('admin:dashboardOpenMetric', { label: name ?? label, value: shown })} className="outline-none transition-[color,background-color] after:absolute after:inset-0 hover:text-primary focus-visible:after:rounded focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-primary/70">
+        {query.isPending ? <Skeleton className="h-6 w-16 max-w-full" /> : measure && query.isSuccess ? <Tooltip content={hint ?? ''}><Link to="/admin/stats" search={{ ...search, measure }} aria-label={t('admin:dashboardOpenMetric', { label: name ?? label, value: shown })} className="outline-none transition-[color,background-color] after:absolute after:inset-0 hover:text-primary focus-visible:after:rounded focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-primary/70">
           {content}
         </Link></Tooltip> : content}
       </dd>
+      {query.isPending && (measure === 'error_rate' || measure === 'ttft') && <Skeleton className="h-4 w-20 max-w-full" />}
       {sub && <p className="text-xs text-muted-foreground">{sub}</p>}
       {/* 成功率只给数值上色，与门户总览一致；进度条只留给成本覆盖率 */}
       {rate && meter && <div aria-hidden className="mt-1 h-1 overflow-hidden rounded-full bg-muted"><div className={cn('h-full rounded-full', rate.tone === 'good' ? 'bg-success' : rate.tone === 'warn' ? 'bg-warning' : 'bg-destructive')} style={{ width: `${rate.pct}%` }} /></div>}
@@ -124,15 +125,13 @@ export function OperationsSummary({ days, range }: { days: number; range?: DateR
             {partialCost && <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-warning" />}
           </button>
         </Tooltip>
-        <Link to="/admin/stats" search={{ ...search, measure: 'latency' }} aria-label={t('admin:dashboardQualityDetails')} className="inline-flex min-h-11 items-center rounded text-[13px] text-primary hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 sm:min-h-7">{t('admin:dashboardQualityTrend')}</Link>
+        <Link to="/admin/stats" disabled={!query.isSuccess} search={{ ...search, measure: 'latency' }} aria-label={t('admin:dashboardQualityDetails')} className="inline-flex min-h-11 items-center rounded text-[13px] text-primary hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 sm:min-h-7 aria-disabled:pointer-events-none aria-disabled:opacity-50">{t('admin:dashboardQualityTrend')}</Link>
       </div>
     </header>
     {query.isError && <div className="p-3"><ErrorState message={describeError(query.error)} onRetry={() => void query.refetch()} /></div>}
-    {query.isPending ? <div aria-hidden className={qualityGrid}>
-      {qualityMetrics.map((metric) => <div key={metric.label} className="flex min-w-0 flex-col gap-1.5 px-3.5 py-3"><Skeleton className="h-3 w-14" /><Skeleton className="h-5 w-20" /><Skeleton className="h-3 w-24 max-w-full" /></div>)}
-    </div> : <dl className={qualityGrid}>
+    <dl className={qualityGrid}>
       {qualityMetrics.map(renderMetric)}
-    </dl>}
+    </dl>
     <div id={costPanelId} hidden={!costExpanded}>
       {costExpanded && <div className="border-t border-border/70">
         <dl className="grid grid-cols-2 gap-px bg-border/60 [&>div]:bg-card @max-[32rem]/quality:[&>div:last-child]:col-span-full @min-[32rem]/quality:grid-cols-3">

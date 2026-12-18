@@ -75,7 +75,6 @@ export function ChannelGridCard({
   selected,
   rowHealth,
   rowStat,
-  hourlyStart,
   rowUsage,
   healthState,
   usageState,
@@ -124,38 +123,11 @@ export function ChannelGridCard({
         'group/row @container/channel relative flex h-full min-w-0 flex-col justify-between overflow-hidden rounded-xl border bg-card shadow-card transition-[border-color,box-shadow,background-color] duration-150',
         // 与列表行同理：屏幕外的卡片跳过样式、布局与绘制，滚到附近才渲染（占位取卡片常见高度）
         '[content-visibility:auto] [contain-intrinsic-block-size:auto_280px]',
-        selected
-          ? 'border-primary/50 bg-primary-subtle ring-1 ring-primary-soft-border'
-          : rowHealth === 'destructive'
-            ? 'border-destructive-subtle-border hover:border-destructive/50'
-            : rowHealth === 'warning'
-              ? 'border-warning-subtle-border hover:border-warning/55'
-              : pinned
-                ? 'border-primary-subtle-border hover:border-primary/50 hover:shadow-card-hover'
-                : enabled
-                  ? 'border-border/80 hover:border-border hover:shadow-card-hover'
-                  : 'border-border/65 bg-card/70 hover:border-border/90 hover:bg-card/90',
+        selected ? 'border-primary/50 bg-primary-subtle ring-1 ring-primary-soft-border'
+          : enabled ? 'border-border hover:border-control-border hover:shadow-card-hover'
+            : 'border-border/75 bg-card/70 hover:bg-card/90',
       )}
     >
-      {/* 左侧 3px 圆角语义状态条 */}
-      <span
-        aria-hidden
-        className={cn(
-          'pointer-events-none absolute top-3 bottom-3 left-[3px] w-[3px] rounded-full transition-[color,background-color,border-color]',
-          selected
-            ? 'bg-primary'
-            : rowHealth === 'destructive'
-              ? 'bg-destructive'
-              : rowHealth === 'warning'
-                ? 'bg-warning'
-                : pinned
-                  ? 'bg-primary/55'
-                  : enabled
-                    ? 'bg-transparent group-hover/row:bg-primary/45'
-                    : 'bg-transparent',
-        )}
-      />
-
       {/* 顶部：身份与控制（flex-1 让同行卡片的 24h 柱状带与底部遥测带水平对齐） */}
       <fieldset disabled={readOnly || stale} className={cn('min-w-0 flex-1 space-y-2 px-3.5 py-2.5 disabled:[&_button]:cursor-default disabled:[&_button]:no-underline', stale && 'opacity-60')}>
         <div className="flex flex-col gap-2 @min-[29rem]/channel:flex-row @min-[29rem]/channel:items-center">
@@ -169,7 +141,7 @@ export function ChannelGridCard({
             <ProviderMark
               provider={c.provider}
               size="sm"
-              className={cn(enabled ? 'group-hover/row:scale-[1.03]' : 'opacity-45 grayscale')}
+              className={cn('bg-muted bg-none shadow-none ring-0 dark:bg-muted', enabled ? 'group-hover/row:scale-[1.03]' : 'opacity-45 grayscale')}
             />
             <div className="flex min-w-0 flex-1 flex-nowrap items-center gap-1.5">
               <button
@@ -177,7 +149,7 @@ export function ChannelGridCard({
                 data-slot="channel-name"
                 onClick={() => onEdit()}
                 className={cn(
-                  'min-h-6 min-w-0 cursor-pointer line-clamp-2 rounded-sm text-left text-[14.5px] leading-5 font-semibold tracking-[-0.012em] underline-offset-2 [overflow-wrap:anywhere] transition-colors hover:text-primary-ink hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
+                  'min-h-6 min-w-0 cursor-pointer line-clamp-2 rounded-sm text-left text-[15px] leading-5 font-semibold tracking-[-0.012em] underline decoration-muted-foreground/50 decoration-dotted underline-offset-4 [overflow-wrap:anywhere] transition-colors hover:text-primary-ink hover:decoration-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
                   !enabled && 'text-muted-foreground',
                 )}
                 title={displayName}
@@ -213,15 +185,18 @@ export function ChannelGridCard({
 
           {readOnly && <span className="text-xs font-medium text-muted-foreground">{t(enabled ? 'common:enabled' : 'common:disabled')}</span>}
           {!readOnly && <div key={stale ? 'loading' : 'ready'} className="flex shrink-0 items-center justify-between gap-2 max-md:border-t max-md:border-border/60 max-md:pt-2">
-            <Switch
-              hideLabel
-              className="[&>span:last-child]:mt-0 max-md:min-h-11 max-md:min-w-11 max-md:items-center max-md:justify-center"
-              label={t('admin:channelScheduleToggle', { name: displayName })}
-              checked={enabled}
-              disabled={statusPending || stale}
-              onChange={onToggleStatus}
-            />
-            <ActionGroup label={t('common:actions')}>
+            <div className="flex items-center gap-1">
+              <Switch
+                hideLabel
+                className="[&>span:last-child]:mt-0 max-md:min-h-11 max-md:min-w-11 max-md:items-center max-md:justify-center"
+                label={t('admin:channelScheduleToggle', { name: displayName })}
+                checked={enabled}
+                disabled={statusPending || stale}
+                onChange={onToggleStatus}
+              />
+              <span aria-hidden className="hidden whitespace-nowrap text-xs text-muted-foreground @min-[21rem]/channel:@max-[29rem]/channel:inline">{t('admin:channelScheduleLabel')}</span>
+            </div>
+            <ActionGroup label={t('common:actions')} className="bg-transparent shadow-none ring-0 dark:bg-transparent">
               <IconButton
                 icon={Pin}
                 label={pinned ? t('admin:channelUnpin') : t('admin:channelPin')}
@@ -291,10 +266,10 @@ export function ChannelGridCard({
 
         {/* 状态与测活行 */}
         <div data-slot="channel-status" className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
-          <ProviderChip provider={c.provider} plans={plans} compact className={cn(!enabled && 'opacity-75')} />
+          <ProviderChip provider={c.provider} plans={plans} compact className="max-w-full truncate bg-transparent px-0 text-xs text-muted-foreground ring-0 dark:bg-transparent" />
           <KeyStateSummary
             keys={c.keys}
-            enabled={enabled}
+            status={c.status}
             onInspectKeys={() => onEdit(c.keys.length === 0 ? 'conn' : 'keys')}
           />
           {orphan && (
@@ -320,24 +295,21 @@ export function ChannelGridCard({
               </button>
             </Tooltip>
           )}
-          <div className="ml-auto">
-            <LastProbe probe={c.last_test} probing={testing} onProbe={readOnly || stale ? undefined : onTest} />
+          <div className="ml-auto min-w-0 max-w-full">
+            <LastProbe probe={c.last_test} />
           </div>
         </div>
 
         {/* 紧凑路由摘要行 */}
         <div
           data-slot="channel-meta"
-          className={cn(
-            'flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px] leading-5 text-muted-foreground',
-            !enabled && 'opacity-80',
-          )}
+          className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 text-xs leading-5 text-muted-foreground [&_button]:min-h-6 [&_button:enabled]:underline [&_button]:decoration-muted-foreground/60 [&_button]:decoration-dotted [&_button]:underline-offset-4 [&_button:enabled:hover]:decoration-solid max-md:[&_button]:min-h-9"
         >
           {pools.length > 0 && (
             <button
               type="button"
               onClick={() => onEdit('pools')}
-              className="inline-flex h-[19px] max-w-[8.5rem] shrink-0 cursor-pointer items-center truncate rounded-md bg-muted px-1.5 font-mono text-[11px] font-medium text-foreground/85 ring-1 ring-inset ring-border/75 outline-none transition-[color,background-color,border-color] hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
+              className="max-w-[8.5rem] truncate rounded font-medium outline-none transition-colors hover:text-primary-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
               title={pools.join(', ')}
             >
               {pools.length <= 2 ? pools.join(', ') : `${pools[0]} +${pools.length - 1}`}
@@ -387,8 +359,9 @@ export function ChannelGridCard({
           {c.keys.length > 1 && (
             <button
               type="button"
+              aria-label={t('admin:channelManageKeys', { n: c.keys.length })}
               onClick={() => onEdit('keys')}
-              className="inline-flex h-[19px] shrink-0 cursor-pointer items-center gap-1 rounded-md bg-muted/75 px-1.5 text-[11px] font-medium text-foreground/80 tabular-nums ring-1 ring-inset ring-border/65 outline-none transition-[color,background-color,border-color] hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
+              className="inline-flex shrink-0 items-center gap-1 rounded font-medium tabular-nums outline-none transition-colors hover:text-primary-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
             >
               <KeyRound aria-hidden className="h-3 w-3 opacity-75" />
               {c.keys.length}
@@ -435,7 +408,7 @@ export function ChannelGridCard({
       </fieldset>
 
       <ChannelSummary layout="card" channel={c} enabled={enabled} supportsBalance={supportsBalance && !readOnly && !stale} balancing={balancing}
-        onBalance={onBalance} onLimits={readOnly || stale ? undefined : () => onEdit('limits')} rowStat={rowStat} hourlyStart={hourlyStart}
+        onBalance={onBalance} onLimits={readOnly || stale ? undefined : () => onEdit('limits')} rowStat={rowStat}
         healthState={healthState} rowUsage={rowUsage} usageState={usageState} />
     </article>
   )

@@ -26,6 +26,7 @@ import { portalLogSearch } from '@/features/logs/search'
 import type { Me } from '@/hooks/use-auth'
 import { useMe } from '@/hooks/use-auth'
 import { apiFetch, PREFER_CACHED } from '@/lib/api'
+import { effectiveDays } from '@/lib/cube'
 import { describeError } from '@/lib/i18n'
 import { formatBp, formatCount, formatTokensPerSec } from '@/lib/money'
 import { delta, formatDuration, formatUsd } from './format'
@@ -47,10 +48,12 @@ export function PortalOverviewPage() {
   const queryClient = useQueryClient()
   const search = routeApi.useSearch()
   const navigate = routeApi.useNavigate()
-  const { days = 7, view } = search
+  const { view } = search
+  const days = effectiveDays(search)
   const usageScope = useUsageScope(search.scope)
   const { scope } = usageScope
   const range = search.start_date && search.end_date ? { start: search.start_date, end: search.end_date } : null
+  const period = range ? `${range.start} — ${range.end}` : days === 1 ? t('charts:today') : t(`common:days_${days}`)
   const [refreshing, setRefreshing] = useState(false)
   // 有入门引导时，签到入口不与下一步操作争夺注意力。
   const guideDismissed = useGuideDismissed()
@@ -72,20 +75,16 @@ export function PortalOverviewPage() {
     retry: false,
     enabled: usageScope.ready,
     refetchInterval: 30_000,
-    // 切范围 / 口径时留着上一份数字，新数据到了再换，不闪回骨架
+    // 仅保留服务端的「今天」供日期选择器使用。
     placeholderData: keepPreviousData,
   })
-  const total = q.isError ? undefined : q.data?.total
-  // 占位数据只保留画面，不用旧窗口拼新口径的明细或上一期查询。
-  const current = q.isError || q.isPlaceholderData ? undefined : q.data
+  const loading = q.isPending || q.isPlaceholderData
+  const current = q.isSuccess && !q.isPlaceholderData ? q.data : undefined
+  const total = current?.total
   const win = current?.window
-  const logSearch = q.isPlaceholderData ? undefined : portalLogSearch({
-    scope,
-    start_date: win?.start_date,
-    end_date: win?.end_date,
-    timezone: win?.timezone,
-  })
-  const loading = q.isPending
+  const logSearch = current && (!range || (range.start === win?.start_date && range.end === win.end_date))
+    ? portalLogSearch({ scope, start_date: win?.start_date, end_date: win?.end_date, timezone: win?.timezone })
+    : undefined
   // 吞吐量与管理端运营概览同一做法：全量口径不完整（窗口里有失败请求、按次计费的媒体请求等，它们没有可测的输出速度）
   // 但有实测样本时，显示样本值并注明样本数，而不是一律「—」
   const throughputSamples = total?.output_tps_samples ?? 0
@@ -101,7 +100,7 @@ export function PortalOverviewPage() {
   }
 
   // 上一段等长窗口：给三张主卡的「较前 N 天」。只在当前窗口回来之后查，口径与当前窗口一致
-  const span = q.data?.days ?? days
+  const span = current?.days ?? days
   const prevRange = win ? previousWindow(win.start_date, span) : null
   const prev = useQuery({
     queryKey: qk.myBreakdown(scope, span, `prev:${prevRange?.start}`),
@@ -123,20 +122,19 @@ export function PortalOverviewPage() {
   const hit = total ? cacheHit(total) : null
   const failed = current?.scope === scope && current.total?.requests > 0 ? current.total.errors : undefined
   const canFilterFailures = logSearch?.start_date && logSearch.end_date && logSearch.timezone
-    && (!range || (range.start === logSearch.start_date && range.end === logSearch.end_date))
   // 数字卡里的迷你趋势：逐日的 Token / 请求 / 金额，空日补零，与下方趋势图同一份数据
   const daily = useMemo(() => {
-    const w = q.isError ? undefined : q.data?.window
-    if (!q.data || !w) return null
+    const w = current?.window
+    if (!current || !w) return null
     const byDay = new Map<string, { tokens: number; requests: number; amount: number }>()
-    for (const row of q.data.data) {
+    for (const row of current.data) {
       const day = byDay.get(row.day) ?? { tokens: 0, requests: 0, amount: 0 }
       day.tokens += usageValue(row, 'tokens'); day.requests += row.requests; day.amount += row.amount_micro
       byDay.set(row.day, day)
     }
     const days = calendarDays(w.start_date, w.end_date).map((d) => byDay.get(d) ?? { tokens: 0, requests: 0, amount: 0 })
     return { tokens: days.map((d) => d.tokens), requests: days.map((d) => d.requests), amount: days.map((d) => d.amount) }
-  }, [q.data, q.isError])
+  }, [current])
 
   const health = <QualityStrip label={t('charts:performance')} loading={loading} items={[
     {
@@ -232,37 +230,12 @@ export function PortalOverviewPage() {
       <h1 className="sr-only">{t('portal:dashboard')}</h1>
       {/* 新用户优先看到下一步；已完成接入的账户直接展示数据。 */}
       <GettingStartedCard />
-      <section aria-label={t('portal:dashboardFilters')} className="flex min-w-0 flex-wrap items-center gap-x-1 gap-y-1.5 sm:flex-col sm:items-start md:flex-row md:justify-between md:gap-3">
-        <div className="contents sm:flex sm:min-w-0 sm:max-w-full sm:flex-1 sm:flex-col sm:gap-1.5 md:basis-[30rem]">
-          <div className="contents sm:flex sm:min-w-0 sm:flex-wrap sm:items-center sm:gap-x-3 sm:gap-y-1.5">
-            <UsageScope {...usageScope} onChange={(value) => {
-              usageScope.setScope(value)
-              void navigate({ search: (prev) => ({ ...prev, scope: value }) })
-            }} />
-            <DateFilterBar
-              className={range ? 'max-sm:order-1 max-sm:w-full' : 'max-sm:order-1 max-sm:w-full max-sm:flex-nowrap max-sm:gap-x-1.5 max-sm:[&_[role=group]_button]:px-2.5 max-sm:[&>span]:shrink-0'}
-              ariaLabel={t('charts:period')}
-              value={range ? 0 : days}
-              onChange={(value) => void navigate({ search: (prev) => ({ ...prev, days: value, start_date: undefined, end_date: undefined }) })}
-              options={[1, 7, 30, 90].map((d) => ({ value: d, label: d === 1 ? t('charts:today') : t(`common:days_${d}`) }))}
-              custom={
-                <DateRangePicker
-                  className={!range ? 'max-sm:size-11 max-sm:justify-center max-sm:p-0 max-sm:[&>span]:sr-only max-sm:[&>svg:last-child]:hidden' : undefined}
-                  today={q.data?.window?.today ?? new Date().toISOString().slice(0, 10)}
-                  value={range}
-                  onApply={(value) => void navigate({ search: (prev) => ({ ...prev, start_date: value.start, end_date: value.end }) })}
-                  onClear={() => void navigate({ search: (prev) => ({ ...prev, start_date: undefined, end_date: undefined }) })}
-                />
-              }
-            />
-          </div>
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] leading-5 max-sm:order-last max-sm:w-full">
-            {q.isPlaceholderData && <span role="status" className="text-muted-foreground">{t('common:loading')}</span>}
-            {win && <span data-slot="portal-calendar" className="tabular-nums text-muted-foreground">{win.start_date} — {win.end_date}{win.timezone ? ` · ${zoneLabel(win.timezone)}` : ''}</span>}
-            <LiveBadge live={current?.live ?? null} scope={scope} />
-          </div>
-        </div>
-        <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center gap-2 sm:ml-0">
+      <section aria-label={t('portal:dashboardFilters')} className="flex min-w-0 flex-wrap items-center gap-x-1 gap-y-1.5 sm:gap-x-3">
+        <UsageScope {...usageScope} onChange={(value) => {
+          usageScope.setScope(value)
+          void navigate({ search: (prev) => ({ ...prev, scope: value }) })
+        }} />
+        <div className="ms-auto flex min-w-0 max-w-full flex-wrap items-center gap-2">
           <CheckinBanner quiet={onboarding} />
           <div className="flex max-w-full flex-wrap items-center gap-2">
             <Button variant="outline" loading={refreshing} onClick={() => void refresh()} className="size-11 rounded-lg px-3 text-sm sm:w-auto md:h-9">
@@ -274,16 +247,38 @@ export function PortalOverviewPage() {
             </Link>
           </div>
         </div>
+        <DateFilterBar
+          className={range ? 'max-sm:w-full' : 'max-sm:w-full max-sm:flex-nowrap max-sm:gap-x-1.5 max-sm:[&_[role=group]_button]:px-2.5 max-sm:[&>span]:shrink-0'}
+          ariaLabel={t('charts:period')}
+          value={range ? 0 : days}
+          onChange={(value) => void navigate({ search: (prev) => ({ ...prev, days: value, start_date: undefined, end_date: undefined }) })}
+          options={[1, 7, 30, 90].map((d) => ({ value: d, label: d === 1 ? t('charts:today') : t(`common:days_${d}`) }))}
+          custom={
+            <DateRangePicker
+              className={!range ? 'max-sm:size-11 max-sm:justify-center max-sm:p-0 max-sm:[&>span]:sr-only max-sm:[&>svg:last-child]:hidden' : undefined}
+              today={q.data?.window?.today ?? new Date().toISOString().slice(0, 10)}
+              value={range}
+              onApply={(value) => void navigate({ search: (prev) => ({ ...prev, start_date: value.start, end_date: value.end }) })}
+              onClear={() => void navigate({ search: (prev) => ({ ...prev, start_date: undefined, end_date: undefined }) })}
+            />
+          }
+        />
+        <div className="flex min-h-5 w-full flex-wrap items-center gap-x-3 gap-y-1 text-[13px] leading-5">
+          <span role="status" className="text-muted-foreground empty:sr-only">{loading && t('common:updatingPeriod', { period })}</span>
+          {win && <span data-slot="portal-calendar" className="tabular-nums text-muted-foreground">{win.start_date} — {win.end_date}{win.timezone ? ` · ${zoneLabel(win.timezone)}` : ''}</span>}
+          <LiveBadge live={current?.live ?? null} scope={scope} />
+        </div>
       </section>
 
       <KpiStrip label={t('portal:dashboardMetrics')} loading={loading} cells={cells} />
+      {prev.isError && <ErrorState message={`${t('portal:vsPrevious', { days: span })} · ${describeError(prev.error)}`} onRetry={() => void prev.refetch()} />}
 
       {health}
 
       {q.isError ? (
         <ErrorState message={describeError(q.error)} onRetry={() => void q.refetch()} />
-      ) : q.isPending ? <LoadingState /> : q.data?.total && (
-        <UsageOverview data={q.data} logSearch={logSearch} metric={search.measure ?? 'amount'}
+      ) : loading ? <div className="min-h-80" aria-hidden><LoadingState /></div> : current?.total && (
+        <UsageOverview data={current} logSearch={logSearch} metric={search.measure ?? 'amount'}
           onMetricChange={(measure) => void navigate({ search: (prev) => ({ ...prev, measure }), resetScroll: false })} />
       )}
     </div>

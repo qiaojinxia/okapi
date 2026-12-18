@@ -1,12 +1,12 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useIsMutating, useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getRouteApi, Link } from '@tanstack/react-router'
 import dayjs from 'dayjs'
 import { BookOpen, FlaskConical, KeyRound, Plus, RotateCw } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Alert } from '@/components/ui/alert'
 import { Button, buttonVariants } from '@/components/ui/button'
-import { useConfirm } from '@/components/ui/confirm'
+import { ConfirmDialog } from '@/components/ui/confirm'
 import { CopyButton } from '@/components/ui/copy-button'
 import { Drawer } from '@/components/ui/drawer'
 import { Field } from '@/components/ui/field'
@@ -23,7 +23,7 @@ import { useGuide } from '@/features/portal-guide/guide-state'
 import { useMe } from '@/hooks/use-auth'
 import { useDebounced } from '@/hooks/use-debounced'
 import { usePagedQuery } from '@/hooks/use-paged-query'
-import { ApiError, apiFetch } from '@/lib/api'
+import { ApiError, apiFetch, registerAuthReset } from '@/lib/api'
 import { API_KEY_SCOPES } from '@/lib/contracts.gen'
 import { describeError } from '@/lib/i18n'
 import { formatRatio } from '@/lib/money'
@@ -43,6 +43,23 @@ interface SelectableGroup {
 }
 
 type Editor = { mode: 'create' } | { mode: 'edit' | 'quota'; key: MyKey }
+type KeyWrite =
+  | { id: number; action: 'save'; editor: Editor; body: Record<string, unknown> }
+  | { id: number; action: 'enable' | 'disable'; name: string }
+  | { id: number; action: 'delete' }
+
+const rowWrites = { mutationKey: qk.keys, exact: true }
+const createMutationKey = [...qk.keys, 'create'] as const
+const pendingLabels = {
+  save: 'common:loading', enable: 'portal:keyEnabling', disable: 'portal:keyDisabling', delete: 'portal:keyDeleting',
+} as const
+
+let sessionVersion = 0
+let savedSearch: { userId: number; keyId: number; value: string } | undefined
+registerAuthReset(() => {
+  savedSearch = undefined
+  sessionVersion++
+})
 
 function initialLimits(key?: MyKey): KeyLimitsDraft {
   return key ? {
@@ -59,6 +76,11 @@ function searchTerm(value: string) {
 }
 
 export function PortalKeysPage() {
+  const version = useSyncExternalStore(registerAuthReset, () => sessionVersion)
+  return <PortalKeysSession key={version} />
+}
+
+function PortalKeysSession() {
   const { t } = useTranslation()
   const { create: startCreating } = route.useSearch()
   const navigate = route.useNavigate()
@@ -73,8 +95,15 @@ export function PortalKeysPage() {
   const [scopes, setScopes] = useState<string[]>([])
   const [minted, setMinted] = useState<{ id: number; name: string; api_key: string; copy_available?: boolean } | null>(null)
   const [sessionMsg, setSessionMsg] = useState<string | null>(null)
-  const [keyQuery, setKeyQuery] = useState('')
-  const { confirm, dialog } = useConfirm()
+  const [filter, setFilter] = useState(savedSearch)
+  const keyQuery = filter && filter.userId === me.data?.user_id && filter.keyId === me.data.key_id ? filter.value : ''
+  const [deleting, setDeleting] = useState<MyKey | null>(null)
+  const creating = useIsMutating({ mutationKey: createMutationKey }) > 0
+  const writes = useMutationState({
+    filters: { ...rowWrites, status: 'pending' },
+    select: ({ state }) => state.variables as KeyWrite,
+  })
+  const pending = new Map(writes.map(({ id, action }) => [id, t(pendingLabels[action])]))
   const guide = useGuide()
   const noWebSession = me.data?.has_web_session === false
   const q = useDebounced(keyQuery.trim(), 220)
@@ -86,13 +115,16 @@ export function PortalKeysPage() {
     refetchInterval: 30_000,
     refetchIntervalInBackground: false,
   })
-  const changing = typing || keys.isPlaceholderData
-  const total = changing ? undefined : keys.data?.total
+  const changing = typing || keys.isPlaceholderData || (keys.data !== undefined && keys.isFetching && !keys.isFetchedAfterMount && !pending.size)
+  const total = keys.data?.total
   const search = (value: string) => {
-    setKeyQuery(searchTerm(value))
+    if (!me.data) return
+    const term = searchTerm(value)
+    savedSearch = term ? { userId: me.data.user_id, keyId: me.data.key_id, value: term } : undefined
+    setFilter(savedSearch)
     if (pager.offset) pager.onOffset(0)
   }
-  const invalidate = () => void queryClient.invalidateQueries({ queryKey: qk.keys })
+  const invalidate = () => queryClient.invalidateQueries({ queryKey: qk.keys })
   const groups = useQuery({
     queryKey: qk.myGroups,
     queryFn: () => apiFetch<{ current: string; data: SelectableGroup[] }>('/api/me/groups'),
@@ -127,7 +159,8 @@ export function PortalKeysPage() {
   }, [startCreating, me.data, navigate])
 
   const create = useMutation({
-    mutationFn: (arg: { name: string; group: string; ips: string[]; scopes: string[]; restrictions: Record<string, unknown> }) =>
+    mutationKey: createMutationKey,
+    mutationFn: (arg: { editor: Editor; name: string; group: string; ips: string[]; scopes: string[]; restrictions: Record<string, unknown> }) =>
       apiFetch<{ key_id: number; api_key: string; copy_available?: boolean }>('/auth/keys', {
         method: 'POST',
         body: {
@@ -140,44 +173,54 @@ export function PortalKeysPage() {
       }),
     onSuccess: (r, arg) => {
       setMinted({ id: r.key_id, name: arg.name, api_key: r.api_key, copy_available: r.copy_available })
-      setEditor(null)
+      setEditor(active => active === arg.editor ? null : active)
       setSessionMsg(null)
-      invalidate()
+      void invalidate()
     },
-    onError: (err) => {
+    onError: (err, arg) => {
       if (err instanceof ApiError && err.status === 401) {
-        setEditor(null)
+        setEditor(active => active === arg.editor ? null : active)
         setSessionMsg(t('portal:keysSessionRequired'))
         return
       }
       toast.error(describeError(err))
     },
   })
-  const patch = useMutation({
-    mutationFn: (arg: { id: number; body: Record<string, unknown> }) =>
-      apiFetch(`/api/me/keys/${arg.id}`, { method: 'PATCH', body: arg.body }),
-    onSuccess: () => {
-      toast.success(t('common:saved'))
-      setEditor(null)
-      invalidate()
+  const write = useMutation({
+    mutationKey: rowWrites.mutationKey,
+    mutationFn: (arg: KeyWrite) => {
+      const path = `/api/me/keys/${arg.id}`
+      if (arg.action === 'delete') return apiFetch(path, { method: 'DELETE' })
+      const body = arg.action === 'save' ? arg.body : { status: arg.action === 'enable' ? 1 : 2 }
+      return apiFetch(path, { method: 'PATCH', body })
+    },
+    onSuccess: (_, arg) => {
+      if (arg.action === 'save') {
+        setEditor(active => active === arg.editor ? null : active)
+        toast.success(t('common:saved'))
+      } else if (arg.action === 'delete') {
+        toast.success(t('common:deleted'))
+      } else {
+        toast.success(t(arg.action === 'enable' ? 'portal:keyEnabledToast' : 'portal:keyDisabledToast', { name: arg.name }))
+      }
+      return invalidate()
     },
   })
-  const remove = useMutation({
-    mutationFn: (id: number) => apiFetch(`/api/me/keys/${id}`, { method: 'DELETE' }),
-    onSuccess: () => {
-      toast.success(t('common:deleted'))
-      invalidate()
-    },
-  })
-  const busy = create.isPending || patch.isPending
+  const writeKey = (arg: KeyWrite) => {
+    if (!me.data || queryClient.isMutating({ ...rowWrites, predicate: ({ state }) => (state.variables as KeyWrite).id === arg.id })) return
+    if (arg.action !== 'save' && (changing || restricted || (arg.id === me.data.key_id && arg.action !== 'enable'))) return
+    write.mutate(arg)
+  }
+  const busy = editing ? pending.has(editing.id) : editor?.mode === 'create' && creating
   const quotaChanged = keyQuotaMicro(limits.quota) !== (editing?.quota_micro ?? null)
-  const disabled = !!limitsError || (quick ? restricted || !quotaSupported || !quotaChanged : !draft.trim())
-    || (restricted && !!editing && (editing.id !== me.data?.key_id || draft.trim() === editing.name))
+  const disabled = !me.data || (editor?.mode === 'create' && noWebSession) || !!limitsError
+    || (quick ? restricted || !quotaSupported || !quotaChanged : !draft.trim())
+    || (restricted && !!editing && (editing.id !== me.data.key_id || draft.trim() === editing.name))
   const submitEditor = () => {
     if (!editor || disabled || busy) return
     const quota = quotaSupported ? keyQuotaMicro(limits.quota) : undefined
     if (editor.mode === 'quota') {
-      patch.mutate({ id: editor.key.id, body: { quota_micro: quota } })
+      writeKey({ id: editor.key.id, action: 'save', editor, body: { quota_micro: quota } })
       return
     }
     const name = draft.trim()
@@ -186,10 +229,12 @@ export function PortalKeysPage() {
       quota_micro: quota,
       model_allowlist: limits.models.length ? limits.models : editing?.model_allowlist !== undefined ? null : undefined,
     }
-    if (editor.mode === 'create') create.mutate({ name, group, ips, scopes, restrictions })
-    else {
+    if (editor.mode === 'create') {
+      if (!queryClient.isMutating({ mutationKey: createMutationKey })) create.mutate({ editor, name, group, ips, scopes, restrictions })
+    } else {
       const nextScopes = scopes.length ? scopes : editing?.scopes?.length ? null : undefined
-      patch.mutate({ id: editor.key.id, body: restricted ? { name } : { ...restrictions, name, group_code: group || null, ip_allowlist: ips.length ? ips : null, ...(nextScopes !== undefined ? { scopes: nextScopes } : {}) } })
+      const body = restricted ? { name } : { ...restrictions, name, group_code: group || null, ip_allowlist: ips.length ? ips : null, ...(nextScopes !== undefined ? { scopes: nextScopes } : {}) }
+      writeKey({ id: editor.key.id, action: 'save', editor, body })
     }
   }
   const usageKey = rows.find(key => key.id === usageKeyId)
@@ -206,7 +251,7 @@ export function PortalKeysPage() {
         className="max-sm:[&_[data-slot=page-header-actions]]:w-full"
         title={t('portal:keys')}
         description={t('portal:keysDesc')}
-        meta={total !== undefined && t('common:resultCount', { n: total })}
+        meta={<span role="status">{changing ? t('portal:keysUpdating') : total !== undefined && t('common:resultCount', { n: total })}</span>}
         action={<>
           <Button variant="outline" className="max-sm:size-11 max-sm:px-0" disabled={typing} loading={keys.isFetching} onClick={() => void keys.refetch()}>
             <RotateCw aria-hidden className="size-[18px] sm:size-4" />
@@ -215,13 +260,19 @@ export function PortalKeysPage() {
           <Button variant="outline" className="max-sm:h-11 max-sm:grow max-sm:px-2" onClick={() => guide.open()}>
             <BookOpen className="h-4 w-4" />{t('portal:keysGuideAction')}
           </Button>
-          <Button className="max-sm:h-11 max-sm:grow max-sm:px-2" disabled={noWebSession} onClick={() => openEditor()}>
+          <Button className="max-sm:h-11 max-sm:grow max-sm:px-2" disabled={!me.data || noWebSession || creating} onClick={() => openEditor()}>
             <Plus className="h-4 w-4" />{t('portal:keyCreate')}
           </Button>
         </>}
       />
-      {dialog}
-      {!changing && rows.some(key => key.usage_trend === undefined) && <Alert tone="warning">{t('portal:keyTrendUpgradeHint')}</Alert>}
+      <ConfirmDialog onClose={() => setDeleting(null)} req={deleting && {
+        title: t('common:confirmDeleteTitle', { name: deleting.name }), description: t('common:confirmKeyDelete'),
+        requireText: deleting.name,
+        disabled: changing || !me.data || restricted || deleting.id === me.data.key_id || pending.has(deleting.id)
+          || !rows.some(k => k.id === deleting.id && k.name === deleting.name),
+        onConfirm: () => writeKey({ action: 'delete', id: deleting.id }),
+      }} />
+      {rows.some(key => key.usage_trend === undefined) && <Alert tone="warning">{t('portal:keyTrendUpgradeHint')}</Alert>}
       {(noWebSession || sessionMsg || restricted) && <Alert tone="warning" onClose={sessionMsg ? () => setSessionMsg(null) : undefined}>
         {sessionMsg ?? t(restricted ? 'errors:key_limits_session_required' : 'portal:keysSessionRequired')}
       </Alert>}
@@ -249,20 +300,18 @@ export function PortalKeysPage() {
           <span className="mt-1.5 block text-xs">{t(minted.copy_available ? 'portal:keyMintedSavedHint' : 'portal:keyMintedHint')}</span>
         </Alert>
       )}
-      <Toolbar filters={<SearchInput className="w-full sm:w-80" inputClassName="max-md:h-11" value={keyQuery} onChange={search}
+      <Toolbar filters={<SearchInput className="w-full sm:w-80" inputClassName="max-md:h-11" value={keyQuery} onChange={search} disabled={!me.data}
         placeholder={t('portal:keysSearchPlaceholder')} aria-label={t('portal:keysSearchPlaceholder')} />} />
-      <ListState query={changing ? { ...keys, isPending: true, isError: false } : keys} skeleton={{ rows: 4, cols: 6 }}
-        empty={q ? <EmptyState icon={KeyRound} title={t('common:noResults')} hint={t('common:noResultsHint')}
+      <ListState query={keys} skeleton={{ rows: 4, cols: 6 }}
+        empty={changing ? null : q ? <EmptyState icon={KeyRound} title={t('common:noResults')} hint={t('common:noResultsHint')}
           action={<Button variant="outline" onClick={() => search('')}>{t('common:clearFilters')}</Button>} />
-          : <EmptyState icon={KeyRound} hint={t('portal:keysEmptyHint')}
-            action={<Button variant="outline" disabled={noWebSession} onClick={() => openEditor()}><Plus className="h-4 w-4" />{t('portal:keyCreate')}</Button>} />}>
+          : <EmptyState icon={KeyRound} hint={noWebSession ? undefined : t('portal:keysEmptyHint')} />}>
         <KeyTable rows={rows} loginId={me.data?.key_id} restricted={restricted} hasSession={me.data?.has_web_session === true} quotaSupported={quotaSupported && !restricted}
-          resetKey={`${q}:${pager.offset}:${pager.limit}`} onUsage={setUsageKeyId} onEdit={openEditor}
-          onToggle={k => patch.mutate({ id: k.id, body: { status: k.status === 1 ? 2 : 1 } })}
-          onRemove={k => confirm({ title: t('common:confirmDeleteTitle', { name: k.name }), description: t('common:confirmKeyDelete'),
-            requireText: k.name, onConfirm: () => remove.mutate(k.id) })} />
+          updating={changing} pending={pending} resetKey={`${q}:${pager.offset}:${pager.limit}`}
+          onUsage={setUsageKeyId} onEdit={openEditor} onRemove={setDeleting}
+          onToggle={k => writeKey({ id: k.id, action: k.status === 1 ? 'disable' : 'enable', name: k.name })} />
       </ListState>
-      <Pagination {...pager} total={total} />
+      <Pagination {...pager} total={total} disabled={changing} />
       {usageKey && <KeyUsageDrawer key={usageKey.id} apiKey={usageKey} onClose={() => setUsageKeyId(null)} />}
       <Drawer open={editor !== null} presentation={quick ? 'compact' : 'standard'} dirty={quick ? quotaChanged : editorDirty}
         busy={busy} onClose={() => setEditor(null)}

@@ -1,4 +1,6 @@
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQueries, useQuery } from '@tanstack/react-query'
+import { usePermissionScope } from '@/hooks/use-auth'
+import { BAD_BP as CHANNEL_ALERT_BP } from '@/lib/health'
 import { Link } from '@tanstack/react-router'
 import { ChevronRight, TriangleAlert } from 'lucide-react'
 import { useEffect, useId, useState } from 'react'
@@ -10,7 +12,7 @@ import { apiFetch } from '@/lib/api'
 import { loadAll } from '@/lib/load-all'
 import { qk } from '@/lib/query-keys'
 import { cn } from '@/lib/utils'
-import { dashboardCachedFetch, useDashboardInventory } from './data'
+import { channelIssues, useDashboardInventory, dashboardCachedFetch } from './data'
 import { maskEmails } from '@/lib/mask'
 
 /// 与 /admin/stats/channels 的行形状对齐（渠道名字段是 `name`，不是 `channel_name`——
@@ -126,18 +128,17 @@ export function HealthSummary() {
   </Tooltip>)
 }
 
-/// 渠道错误率到这个基点数（5%）就进待办。
-const CHANNEL_ALERT_BP = 500
-
-/// 待办汇总。
-///
-/// 落地页的价值不是把所有数字摆出来，而是回答"我现在该做什么"。此前这里是一张
-/// 三方对账漂移表——那是排障工具，不是日常动线，且没有漂移时整页空着。
-/// 现在只列真正需要动手的项；全清时待办条整条不出现（页头的服务状态已说明一切正常），
-/// 检查没做完或失败时不能当成“全清”，由待办条保留提示和重试。
 function useAttention(days: number, independentWindow: boolean) {
   const { t } = useTranslation()
   const inventory = useDashboardInventory()
+  const scope = usePermissionScope()('channel.read')
+  const ownIssues = useQueries({
+    queries: scope === 'own' ? channelIssues.map(({ issue, queryKey }) => ({
+      queryKey,
+      queryFn: () => apiFetch<{ total: number }>(`/admin/channels?limit=1&offset=0&issue=${issue}`),
+      retry: false,
+    })) : [],
+  })
 
   const channels = useQuery({
     queryKey: qk.statsChannelAlerts(days),
@@ -243,19 +244,18 @@ function useAttention(days: number, independentWindow: boolean) {
     })
   }
 
-  // 与首屏资源使用同一份汇总，避免渠道已停用时页头仍然显示“暂无待办”。
-  const channelIssues = [
-    stock && stock.channels.auto_disabled > 0 ? t('admin:invChannelsAutoDisabled', { n: stock.channels.auto_disabled }) : '',
-    stock && stock.channels.no_key > 0 ? t('admin:invChannelsNoKey', { n: stock.channels.no_key }) : '',
-  ].filter(Boolean)
-  if (stock && channelIssues.length > 0) {
+  for (const [index, { issue }] of channelIssues.entries()) {
+    const mine = ownIssues[index]
+    const n = scope === 'all' ? stock?.channels[issue] : mine?.isSuccess ? mine.data.total : 0
+    if (!n) continue
     items.push({
-      key: 'channel-availability',
+      key: issue,
       summary: t('admin:dashboardAvailabilityIssue'),
-      text: t('admin:dashboardAvailabilityAction', { issues: channelIssues.join('；') }),
+      text: t(issue === 'auto_disabled' ? 'admin:invChannelsAutoDisabled' : 'admin:invChannelsNoKey', { n }),
       action: t('admin:attnGoChannels'),
       to: '/admin/channels',
-      tone: stock.channels.auto_disabled > 0 ? 'destructive' : 'warning',
+      search: { issue },
+      tone: 'destructive',
     })
   }
 
@@ -328,7 +328,7 @@ function useAttention(days: number, independentWindow: boolean) {
     })
   }
 
-  const queries = [channels, models, pools, drift, health, inventory]
+  const queries = [channels, models, pools, drift, health, inventory, ...ownIssues]
   const incomplete = queries.some((query) => query.isError)
   items.sort((a, b) => Number(b.tone === 'destructive') - Number(a.tone === 'destructive'))
 

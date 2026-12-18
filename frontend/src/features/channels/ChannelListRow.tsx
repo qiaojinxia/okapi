@@ -53,7 +53,6 @@ export function ChannelListRow({
   selected,
   rowHealth,
   rowStat,
-  hourlyStart,
   rowUsage,
   healthState,
   usageState,
@@ -98,45 +97,18 @@ export function ChannelListRow({
         <div
           data-slot="channel-card"
           className={cn(
-            'relative overflow-hidden rounded-2xl border bg-card shadow-card transition-[border-color,box-shadow,background-color] duration-150',
+            'relative overflow-hidden rounded-xl border bg-card shadow-card transition-[border-color,box-shadow,background-color] duration-150',
             '[content-visibility:auto] [contain-intrinsic-block-size:auto_150px]',
-            selected
-              ? 'border-primary/50 bg-primary-subtle ring-1 ring-primary-soft-border'
-              : rowHealth === 'destructive'
-                ? 'border-destructive-subtle-border hover:border-destructive/50'
-                : rowHealth === 'warning'
-                  ? 'border-warning-subtle-border hover:border-warning/55'
-                  : pinned
-                    ? 'border-primary-subtle-border hover:border-primary/50 hover:shadow-card-hover'
-                    : enabled
-                      ? 'border-border/80 hover:border-border hover:shadow-card-hover'
-                      : 'border-border/65 bg-card/70 hover:border-border/90 hover:bg-card/90',
+            selected ? 'border-primary/50 bg-primary-subtle ring-1 ring-primary-soft-border'
+              : enabled ? 'border-border hover:border-control-border hover:shadow-card-hover'
+                : 'border-border/75 bg-card/70 hover:bg-card/90',
           )}
         >
-          {/* 左侧 3px 圆角语义状态条：内缩避开圆角裁切，异常、置顶与选中常亮，健康态悬停轻亮 */}
-          <span
-            aria-hidden
-            className={cn(
-              'pointer-events-none absolute top-3 bottom-3 left-[3px] w-[3px] rounded-full transition-[color,background-color,border-color]',
-              selected
-                ? 'bg-primary'
-                : rowHealth === 'destructive'
-                  ? 'bg-destructive'
-                  : rowHealth === 'warning'
-                    ? 'bg-warning'
-                    : pinned
-                      ? 'bg-primary/55'
-                      : enabled
-                        ? 'bg-transparent group-hover/row:bg-primary/45'
-                        : 'bg-transparent',
-            )}
-          />
-
           {/* 上层：身份与路由 + 实时状态与快捷控制 */}
           <fieldset disabled={readOnly || stale} className={cn('min-w-0 px-3.5 py-2 sm:px-4 disabled:[&_button]:cursor-default disabled:[&_button]:no-underline', stale && 'opacity-60')}>
-            <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
+            <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
               {/* 左侧：勾选 + 品牌徽章 + 名称 / 协议档位 / 出口与路由（各项所见即可点） */}
-              <div className="flex min-w-0 flex-1 items-start gap-3">
+              <div className="flex min-w-0 flex-1 items-start gap-3 sm:basis-80">
                 <div className="flex h-10 items-center">
                   <Checkbox
                     srLabel={t('admin:batchPick', { name: shownChannelName(c) })}
@@ -148,12 +120,11 @@ export function ChannelListRow({
                 <ChannelIdentity channel={c} egress={egress} onEdit={onEdit} />
               </div>
 
-              {/* 右侧：状态胶囊 + 未入池 + 最近测活（点即重测）| 调度开关 + 动作组 */}
-              <div className="flex w-full min-w-0 shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1.5 max-sm:border-t max-sm:border-border/60 max-sm:pt-2 sm:w-auto sm:justify-end sm:gap-x-3 sm:pl-2">
-                <div data-slot="channel-status" className="flex min-w-0 flex-wrap items-center gap-2">
+              <div className="flex w-full min-w-0 max-w-full flex-wrap items-center justify-between gap-x-2 gap-y-1 sm:w-auto sm:justify-end sm:gap-x-3 sm:pl-2">
+                <div data-slot="channel-status" className="flex min-w-0 max-w-full flex-wrap items-center gap-x-2 gap-y-1 max-sm:w-full max-sm:justify-between">
                   <KeyStateSummary
                     keys={c.keys}
-                    enabled={enabled}
+                    status={c.status}
                     onInspectKeys={() => onEdit(c.keys.length === 0 ? 'conn' : 'keys')}
                   />
                   {orphan && (
@@ -179,22 +150,25 @@ export function ChannelListRow({
                       </button>
                     </Tooltip>
                   )}
-                  <LastProbe probe={c.last_test} probing={testing} onProbe={readOnly || stale ? undefined : onTest} />
+                  <LastProbe probe={c.last_test} />
                 </div>
 
                 <span aria-hidden className="hidden h-5 w-px bg-border/70 sm:inline-block" />
 
                 {readOnly && <span className="text-xs font-medium text-muted-foreground">{t(enabled ? 'common:enabled' : 'common:disabled')}</span>}
                 {!readOnly && <div key={stale ? 'loading' : 'ready'} className="flex min-w-0 items-center gap-2 max-sm:grow max-sm:justify-between md:gap-2.5">
-                  <Switch
-                    hideLabel
-                    className="[&>span:last-child]:mt-0 max-md:min-h-11 max-md:min-w-11 max-md:items-center max-md:justify-center"
-                    label={t('admin:channelScheduleToggle', { name: shownChannelName(c) })}
-                    checked={enabled}
-                    disabled={statusPending || stale}
-                    onChange={onToggleStatus}
-                  />
-                  <ActionGroup label={t('common:actions')}>
+                  <div className="flex items-center gap-1">
+                    <Switch
+                      hideLabel
+                      className="[&>span:last-child]:mt-0 max-md:min-h-11 max-md:min-w-11 max-md:items-center max-md:justify-center"
+                      label={t('admin:channelScheduleToggle', { name: shownChannelName(c) })}
+                      checked={enabled}
+                      disabled={statusPending || stale}
+                      onChange={onToggleStatus}
+                    />
+                    <span aria-hidden className="hidden text-xs whitespace-nowrap text-muted-foreground min-[380px]:max-sm:inline">{t('admin:channelScheduleLabel')}</span>
+                  </div>
+                  <ActionGroup label={t('common:actions')} className="bg-transparent shadow-none ring-0 dark:bg-transparent">
                     <IconButton
                       icon={Pin}
                       label={pinned ? t('admin:channelUnpin') : t('admin:channelPin')}
@@ -276,7 +250,7 @@ export function ChannelListRow({
           </fieldset>
 
           <ChannelSummary channel={c} enabled={enabled} supportsBalance={supportsBalance && !readOnly && !stale} balancing={balancing}
-            onBalance={onBalance} onLimits={readOnly || stale ? undefined : () => onEdit('limits')} rowStat={rowStat} hourlyStart={hourlyStart}
+            onBalance={onBalance} onLimits={readOnly || stale ? undefined : () => onEdit('limits')} rowStat={rowStat}
             healthState={healthState} rowUsage={rowUsage} usageState={usageState} />
         </div>
       </td>
@@ -375,7 +349,7 @@ function ChannelIdentity({
       <ProviderMark
         provider={c.provider}
         size="md"
-        className={cn(enabled ? 'group-hover/row:scale-[1.03]' : 'opacity-45 grayscale')}
+        className={cn('bg-muted bg-none shadow-none ring-0 dark:bg-muted', enabled ? 'group-hover/row:scale-[1.03]' : 'opacity-45 grayscale')}
       />
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         {/* 第一行：主标题（点击直达编辑）+ 编号 + 平台档位 + 控制台外链 */}
@@ -385,7 +359,7 @@ function ChannelIdentity({
             data-slot="channel-name"
             onClick={() => onEdit()}
             className={cn(
-              '-my-0.5 min-h-6 max-w-full cursor-pointer rounded-sm text-left text-[15px] leading-5 font-semibold tracking-[-0.012em] underline-offset-2 outline-none transition-[color,background-color,border-color] hover:text-primary-ink hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 max-md:line-clamp-2 max-md:[overflow-wrap:anywhere] md:truncate',
+              '-my-0.5 min-h-6 max-w-full cursor-pointer rounded-sm text-left text-[15px] leading-5 font-semibold tracking-[-0.012em] underline decoration-muted-foreground/50 decoration-dotted underline-offset-4 outline-none transition-colors hover:text-primary-ink hover:decoration-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 max-md:line-clamp-2 max-md:[overflow-wrap:anywhere] md:truncate',
               !enabled && 'text-muted-foreground',
             )}
             title={shownChannelName(c)}
@@ -404,7 +378,7 @@ function ChannelIdentity({
               {t('admin:channelPinned')}
             </span>
           )}
-          <ProviderChip provider={c.provider} plans={plans} compact className={cn(!enabled && 'opacity-75')} />
+          <ProviderChip provider={c.provider} plans={plans} compact className="max-w-full truncate bg-transparent px-0 text-xs text-muted-foreground ring-0 dark:bg-transparent" />
           {consoleUrl !== null && (
             <a
               href={consoleUrl}
@@ -422,10 +396,7 @@ function ChannelIdentity({
         {/* 第二行：账号/主机 · 出口 · 所属池 · 模型数 · 优先级 · 非 1.0 相对成本 · 多 key 数 */}
         <div
           data-slot="channel-meta"
-          className={cn(
-            'flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-5 text-muted-foreground',
-            !enabled && 'opacity-80',
-          )}
+          className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-5 text-muted-foreground [&_button]:min-h-6 [&_button:enabled]:underline [&_button]:decoration-muted-foreground/60 [&_button]:decoration-dotted [&_button]:underline-offset-4 [&_button:enabled:hover]:decoration-solid max-md:[&_button]:min-h-9"
         >
           {extra.length > 0 ? (
             <span className="inline-flex min-w-0 items-center gap-1">
@@ -475,7 +446,7 @@ function ChannelIdentity({
 
           <span
             data-slot="channel-schedule"
-            className="inline-flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1"
+            className="inline-flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 max-[380px]:-ms-20 max-[380px]:basis-[calc(100%+5rem)]"
           >
             <span className="sr-only">{t('admin:channelColSchedule')}</span>
             {pools.length > 0 && (
@@ -483,7 +454,7 @@ function ChannelIdentity({
                 <button
                   type="button"
                   onClick={() => onEdit('pools')}
-                  className="inline-flex h-[19px] max-w-[9rem] shrink-0 cursor-pointer items-center truncate rounded-md bg-muted px-1.5 font-mono text-[11px] font-medium text-foreground/85 ring-1 ring-inset ring-border/75 outline-none transition-[color,background-color,border-color] hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
+                  className="max-w-[9rem] truncate rounded font-medium outline-none transition-colors hover:text-primary-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                 >
                   {pools.length <= 2 ? pools.join(', ') : `${pools[0]} +${pools.length - 1}`}
                 </button>
@@ -544,11 +515,12 @@ function ChannelIdentity({
               </Tooltip>
             )}
             {c.keys.length > 1 && (
-              <Tooltip content={t('admin:keyStateAllActive', { n: c.keys.length })}>
+              <Tooltip content={t('admin:channelManageKeys', { n: c.keys.length })}>
                 <button
                   type="button"
+                  aria-label={t('admin:channelManageKeys', { n: c.keys.length })}
                   onClick={() => onEdit('keys')}
-                  className="inline-flex h-[19px] shrink-0 cursor-pointer items-center gap-1 rounded-md bg-muted/75 px-1.5 text-[11px] font-medium text-foreground/80 tabular-nums ring-1 ring-inset ring-border/65 outline-none transition-[color,background-color,border-color] hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
+                  className="inline-flex shrink-0 items-center gap-1 rounded font-medium tabular-nums outline-none transition-colors hover:text-primary-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                 >
                   <KeyRound aria-hidden className="h-3 w-3 opacity-75" />
                   {c.keys.length}
