@@ -19,10 +19,10 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { ActionGroup, ICON_BUTTON_CLASS, IconButton } from '@/components/ui/icon-button'
 import { Menu, MenuItem, MenuSeparator } from '@/components/ui/menu'
-import { Switch } from '@/components/ui/switch'
 import { Tooltip } from '@/components/ui/tooltip'
 import { formatClientLabel } from '@/features/channels/AllowedClientsEditor'
-import { ChannelConcurrency, ChannelSummary, type ChannelSummaryData } from './channel-summary'
+import { ChannelConcurrency, ChannelScheduleSwitch, ChannelSummary, type ChannelSummaryData } from './channel-summary'
+import { shownChannelName } from './useChannelsPage'
 import { useAccountCapabilities } from '@/features/channels/account-controls/api'
 import type { ChannelEditFocus } from '@/features/channels/ChannelDrawer'
 import { KeyStateDetail, KeyStateSummary, LastProbe } from '@/features/channels/ChannelHealthCell'
@@ -33,7 +33,7 @@ import {
   isOAuthProvider,
   providerConsoleUrl,
 } from '@/features/channels/types'
-import { maskAccount, maskChannelName } from '@/lib/mask'
+import { maskAccount } from '@/lib/mask'
 import { cn } from '@/lib/utils'
 
 function hostOf(base: string): string {
@@ -100,7 +100,7 @@ export function ChannelGridCard({
 }: ChannelGridCardProps) {
   const { t } = useTranslation()
   const { descriptor } = useAccountCapabilities(c.provider)
-  const displayName = maskChannelName(c.name, c.keys.map((k) => k.account_label))
+  const displayName = shownChannelName(c)
   const plans = [...new Set(c.keys.map((k) => k.account_plan).filter((v): v is string => Boolean(v)))]
   const accounts = [...new Set(c.keys.map((k) => k.account_label).filter((v): v is string => Boolean(v)))]
   const extra = accounts.filter((label) => label !== c.name)
@@ -184,18 +184,8 @@ export function ChannelGridCard({
           </div>
 
           {readOnly && <span className="text-xs font-medium text-muted-foreground">{t(enabled ? 'common:enabled' : 'common:disabled')}</span>}
-          {!readOnly && <div key={stale ? 'loading' : 'ready'} className="flex shrink-0 items-center justify-between gap-2 max-md:border-t max-md:border-border/60 max-md:pt-2">
-            <div className="flex items-center gap-1">
-              <Switch
-                hideLabel
-                className="[&>span:last-child]:mt-0 max-md:min-h-11 max-md:min-w-11 max-md:items-center max-md:justify-center"
-                label={t('admin:channelScheduleToggle', { name: displayName })}
-                checked={enabled}
-                disabled={statusPending || stale}
-                onChange={onToggleStatus}
-              />
-              <span aria-hidden className="hidden whitespace-nowrap text-xs text-muted-foreground @min-[21rem]/channel:@max-[29rem]/channel:inline">{t('admin:channelScheduleLabel')}</span>
-            </div>
+          {!readOnly && <div key={stale ? 'loading' : 'ready'} className="flex shrink-0 flex-wrap items-center justify-between gap-2 max-md:border-t max-md:border-border/60 max-md:pt-2">
+            <ChannelScheduleSwitch name={displayName} enabled={enabled} disabled={statusPending || stale} onChange={onToggleStatus} />
             <ActionGroup label={t('common:actions')} className="bg-transparent shadow-none ring-0 dark:bg-transparent">
               <IconButton
                 icon={Pin}

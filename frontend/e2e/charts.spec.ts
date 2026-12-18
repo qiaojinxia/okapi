@@ -1,7 +1,8 @@
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
+import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
-import { calendarDays, usageChart } from '../src/features/portal-overview/usage-chart-data'
+import { calendarDays, chartLeaders, modelColors, usageChart } from '../src/features/portal-overview/usage-chart-data'
 import type { BreakdownResp, BreakdownRow } from '../src/features/portal-overview/types'
 import { trendChart } from '../src/features/analytics/trend-data'
 import type { TrendResp } from '../src/lib/cube'
@@ -15,8 +16,8 @@ const row = (day: string, model: string, n = 1): BreakdownRow => ({ day, model, 
   completion_tokens: 4000 * n, reasoning_tokens: 1000 * n, amount_micro: 50_000 * n, discount_micro: 10_000 * n, original_micro: 60_000 * n, errors: n,
   performance_requests: 10 * n, latency_sum_ms: 20_000 * n, ttft_sum_ms: 1500 * n, ttft_samples: 10 * n })
 
-function report(start = '2026-08-29', end = '2026-09-04'): BreakdownResp {
-  const data = calendarDays(start, end).flatMap((day, i) => i === 2 ? [] : [row(day, 'claude-sonnet-4.5', i + 1), row(day, 'gpt-5.1', 8 - i)])
+function report(start = '2026-08-29', end = '2026-09-04', rows?: BreakdownRow[]): BreakdownResp {
+  const data = rows ?? calendarDays(start, end).flatMap((day, i) => i === 2 ? [] : [row(day, 'claude-sonnet-4.5', i + 1), row(day, 'gpt-5.1', 8 - i)])
   const sum = (field: keyof BreakdownRow) => data.reduce((n, r) => n + Number(r[field] ?? 0), 0)
   return { days: calendarDays(start, end).length, scope: 'key', live: { rpm: 12, tpm: 65000, rpd: 72, rpm_limit: 60, tpm_limit: 100000, rpd_limit: 1000 },
     window: { start_date: start, end_date: end, today: '2026-09-04', timezone: 'UTC', generated_at: '2026-09-04 10:00:00' }, data,
@@ -70,6 +71,44 @@ test('稀疏日历补零、比例留空、模型名带点仍守恒，时延按�
   expect(trend.data.find((r) => r.bucket === '2026-08-31')?.value).toBeNull()
 })
 
+test('特殊模型名与聚合桶互不覆盖，管理趋势按原始标识区分同名序列', () => {
+  const day = '2026-09-04'
+  const names = ['__proto__', 'model.[1]', 'bucket', 's0', 'other', 'Other', 'tail']
+  const rows = names.map((name, i) => row(day, name, names.length - i))
+  const chart = usageChart(rows, [day], 'requests', 'Other', { total: 'Total', latency: 'Latency', ttft: 'TTFT' })
+  expect(chart.series.map((s) => s.label)).toEqual([...names.slice(0, 6), 'Other'])
+  expect(new Set(chart.series.map((s) => s.identity ?? s.key)).size).toBe(7)
+  expect(chart.data[0]).toEqual({ bucket: day, s0: 70, s1: 60, s2: 50, s3: 40, s4: 30, s5: 20, other: 10 })
+
+  const trend = adminTrend()
+  trend.stack = 'channel'
+  trend.series = [{ key: '42', label: 'same' }, { key: '41', label: 'same' }]
+  trend.data = []
+  const series = () => trendChart(trend, 'requests', '', '', 'Other', 'Unknown').series.map((s) => s.identity)
+  const before = series()
+  expect(before[0]).not.toBe(before[1])
+  trend.series.reverse()
+  expect(series()).toEqual(before.reverse())
+})
+
+test('模型数量超出色板后，榜外模型进入前列不抢留榜模型的颜色', () => {
+  const rows = Array.from({ length: 9 }, (_, i) => row('2026-09-04', `model-${i}`, 9 - i))
+  const before = modelColors(rows)
+  const ranked = [rows[8], ...rows.slice(0, 8)]
+  const after = modelColors(ranked, before)
+  expect(new Set(ranked.slice(0, 8).map((r) => after.get(r.model))).size).toBe(8)
+  for (const { model } of rows.slice(0, 7)) expect(after.get(model)).toBe(before.get(model))
+  for (const model of rows) model.requests = 1
+  rows[8].requests = 1100
+  rows[7].requests = 1000
+  const visible = chartLeaders(rows, 'requests')
+  expect(visible).toEqual(['model-8', 'model-7'])
+  const chartColors = modelColors(ranked, before, visible)
+  const chart = usageChart(rows, ['2026-09-04'], 'requests', 'Other', { total: 'Total', latency: 'Latency', ttft: 'TTFT' }, chartColors)
+  expect(new Set(chart.series.map(s => s.color)).size).toBe(3)
+  for (const leader of ranked.slice(0, 8)) expect(chartColors.get(leader.model)).toBe(after.get(leader.model))
+})
+
 test('门户图表七种指标、样式、图例与精确数据表可用，切换不重复请求', async ({ page }) => {
   const requests = await prepare(page)
   await page.goto('/portal?view=trend')
@@ -95,6 +134,57 @@ test('门户图表七种指标、样式、图例与精确数据表可用，切�
   await plot.getByRole('button', { name: '面积图', exact: true }).click()
   await page.evaluate(() => window.scrollTo(0, 0))
   await page.screenshot({ path: 'test-results/usage-charts-desktop.png', fullPage: true, animations: 'disabled' })
+})
+
+test('门户刷新换榜后按模型保留隐藏和配色，切表不漏列，只剩隐藏模型时恢复柱子', async ({ page }) => {
+  await prepare(page)
+  const day = '2026-09-04', alpha = 'alpha.[0]', bravo = '__proto__'
+  let names = [alpha, bravo]
+  await page.route(currentBreakdown, (route) => route.fulfill({ json: report(day, day, names.map((name, i) => row(day, name, names.length - i))) }))
+  await page.goto('/portal?days=1')
+  const plot = page.getByRole('group', { name: '用量趋势', exact: true })
+  const legend = plot.getByRole('group', { name: '显示的序列' })
+  const model = (name: string) => legend.getByRole('button', { name, exact: true })
+  const swatch = (name: string) => model(name).locator('span[aria-hidden]')
+  const segments = page.locator('[data-slot="model-share-segment"]')
+  const bars = plot.locator('.recharts-bar-rectangle path')
+  const refresh = async (...ranking: string[]) => {
+    names = ranking
+    await page.getByRole('button', { name: '刷新', exact: true }).click()
+    await expect(segments).toHaveCount(ranking.length)
+    await expect(segments.first()).toHaveAttribute('data-key', ranking[0])
+  }
+  const alphaColor = await swatch(alpha).evaluate((node) => getComputedStyle(node).backgroundColor)
+  const bravoColor = await swatch(bravo).evaluate((node) => getComputedStyle(node).backgroundColor)
+  expect(alphaColor).not.toBe(bravoColor)
+  await model(alpha).click()
+  await refresh(bravo, alpha)
+  await expect(legend.getByRole('button')).toHaveText([bravo, alpha])
+  await expect(model(alpha)).toHaveAttribute('aria-pressed', 'false')
+  await expect(model(bravo)).toBeDisabled()
+  await expect(swatch(alpha)).toHaveCSS('background-color', alphaColor)
+  await expect(swatch(bravo)).toHaveCSS('background-color', bravoColor)
+  await expect(segments.first()).toHaveCSS('background-color', bravoColor)
+  await expect(segments.last()).toHaveCSS('background-color', alphaColor)
+  await expect(page.locator('#portal-models').getByRole('listitem').first()).toContainText('均 US$0.005/次')
+  await expect(bars).toHaveCount(1)
+  await expect(bars).toHaveCSS('fill', bravoColor)
+
+  await plot.getByRole('button', { name: '数据表' }).click()
+  await expect(plot.getByRole('columnheader')).toHaveText(['日期', bravo, alpha])
+  await expect(plot.getByRole('cell').first()).toHaveText(`${day}（截至目前）`)
+  const [download] = await Promise.all([page.waitForEvent('download'), plot.getByRole('button', { name: '导出全部 CSV' }).click()])
+  expect((await readFile((await download.path())!, 'utf8')).trim()).toBe(`日期,${bravo} (USD),${alpha} (USD)\n${day},0.1,0.05`)
+  await refresh(alpha)
+  await plot.getByRole('button', { name: '返回图表' }).click()
+  await expect(bars).toBeVisible()
+  await expect(bars).toHaveCSS('fill', alphaColor)
+  await refresh(alpha, bravo)
+  await expect(model(alpha)).toHaveAttribute('aria-pressed', 'true')
+  await model(alpha).click()
+  await refresh('new', bravo)
+  await refresh(alpha, bravo)
+  await expect(legend.getByRole('button', { pressed: true })).toHaveCount(2)
 })
 
 test('门户趋势口径在刷新、后退和切换日期后保留，口径不进查询参数', async ({ page }) => {

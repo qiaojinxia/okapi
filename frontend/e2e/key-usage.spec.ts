@@ -221,8 +221,8 @@ test('密钥筛选：等待中保留旧行但不可操作，返回恢复前缀�
   await expect(rows).toHaveCount(1)
   await expect(table).toHaveAttribute('aria-busy', 'false')
   await usage.click()
-  await page.getByRole('dialog').getByRole('button', { name: '近 30 天明细' }).click()
-  await expect(page).toHaveURL(/\/portal\/logs\?scope=user&api_key_id=42$/)
+  await page.getByRole('dialog').getByRole('link', { name: '查看近 7 天明细' }).click()
+  await expect(page).toHaveURL(url => url.pathname === '/portal/logs' && url.searchParams.get('scope') === 'user' && url.searchParams.get('api_key_id') === '42' && url.searchParams.get('start_date') === '2026-09-22')
   await page.goBack()
   await expect(page).toHaveURL(/\/portal\/keys$/)
   await expect(search).toHaveValue(prefix)
@@ -311,7 +311,7 @@ for (const mode of ['account', 'key', 'legacy'] as const) {
     await page.keyboard.press('Enter')
     const dialog = page.getByRole('dialog', { name: '密钥用量概览' })
     await expect(dialog).toContainText('#42')
-    await expect(dialog).toContainText('近 30 天 · 仅当前密钥')
+    await expect(dialog).toContainText('近 30 天汇总')
     await expect(dialog).toContainText('US$0.000869')
     await expect(dialog).toContainText('已排除退款 US$0.000202')
     await expect(dialog).toContainText('结算 73 · 失败 3 · 退款 1')
@@ -343,6 +343,99 @@ for (const mode of ['account', 'key', 'legacy'] as const) {
   })
 }
 
+test('密钥用量：轮询暂时缺行不关抽屉或重置时段，关闭后不自动重开', async ({ page }) => {
+  await page.clock.install()
+  await prepare(page)
+  let present = true, hits = 0
+  await page.route('**/api/me/keys?*', route => {
+    const data = present ? [{ ...keys[0], name: hits ? 'renamed' : 'production' }] : [keys[1]]
+    hits++
+    return route.fulfill({ json: { total: data.length, data } })
+  })
+  await page.goto('/portal/keys')
+  await page.getByRole('button', { name: '查看 production（#42）用量统计' }).click()
+  const dialog = page.getByRole('dialog', { name: '密钥用量概览' })
+  const range = dialog.getByRole('button', { name: '近 30 天', exact: true })
+  await range.click()
+  const details = dialog.getByRole('link', { name: '查看近 30 天明细' })
+  await expect(details).toHaveAttribute('href', /api_key_id=42.*start_date=2026-08-30/)
+  const first = await dialog.elementHandle()
+  for (const visible of [false, true, false]) {
+    present = visible
+    const prior = hits
+    await page.clock.fastForward(31_000)
+    await expect.poll(() => hits).toBeGreaterThan(prior)
+    await expect(page.locator('main tbody')).toContainText(visible ? '#42' : '#43')
+    expect(await first.evaluate(node => node.isConnected)).toBe(true)
+    await expect(dialog).toContainText('#42')
+    if (present) await expect(dialog).toContainText('renamed')
+    await expect(range).toHaveAttribute('aria-pressed', 'true')
+    await expect(details).toHaveAttribute('href', /api_key_id=42.*start_date=2026-08-30/)
+  }
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByRole('searchbox', { name: /搜索密钥/ })).toBeFocused()
+  present = true
+  await page.clock.fastForward(31_000)
+  await expect(page.getByRole('button', { name: '查看 renamed（#42）用量统计' })).toBeVisible()
+  await expect(dialog).toHaveCount(0)
+})
+
+test('密钥用量：连续两次全量列表确认移除才关闭，暂时缺行不误报启用', async ({ page }) => {
+  await page.clock.install()
+  await prepare(page)
+  let hits = 0
+  await page.route('**/api/me/keys?*', route => {
+    const data = hits++ === 0 ? [keys[0]] : []
+    return route.fulfill({ json: { total: data.length, data } })
+  })
+  await page.goto('/portal/keys')
+  await page.getByRole('button', { name: '查看 production（#42）用量统计' }).click()
+  const dialog = page.getByRole('dialog', { name: '密钥用量概览' })
+  await expect(dialog).toContainText('启用')
+  await page.clock.fastForward(31_000)
+  await expect(dialog).toContainText('状态待确认')
+  await expect(dialog).not.toContainText('启用')
+  await page.clock.fastForward(31_000)
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByRole('searchbox', { name: /搜索密钥/ })).toBeFocused()
+  expect(hits).toBe(3)
+})
+
+test('密钥用量：明确失权后立即关闭且不自动重开', async ({ page }) => {
+  await page.clock.install()
+  await prepare(page)
+  let denied = false
+  await page.route('**/api/me/keys?*', route => denied
+    ? route.fulfill({ status: 403, json: { error: { code: 'permission_denied' } } })
+    : route.fallback())
+  await page.goto('/portal/keys')
+  const opener = page.getByRole('button', { name: '查看 production（#42）用量统计' })
+  await opener.click()
+  const dialog = page.getByRole('dialog', { name: '密钥用量概览' })
+  await expect(dialog).toBeVisible()
+  denied = true
+  await page.clock.fastForward(31_000)
+  await page.clock.fastForward(2_000)
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByText('密钥不存在或已无权查看。')).toBeVisible()
+  denied = false
+  await page.clock.fastForward(31_000)
+  await expect(opener).toBeVisible()
+  await expect(dialog).toHaveCount(0)
+})
+
+test('密钥汇总：有记录但没有采集缓存或首字延迟时显示破折号', async ({ page }) => {
+  await prepare(page)
+  await page.route('**/api/me/logs/stat?*', route => route.fulfill({ json: { ...emptyStats, records: 1, settled: 1 } }))
+  await page.goto('/portal/keys')
+  await page.getByRole('button', { name: '查看 production（#42）用量统计' }).click()
+  const dialog = page.getByRole('dialog', { name: '密钥用量概览' })
+  await expect(dialog.getByRole('button', { name: /^缓存读取/ })).toContainText('—')
+  await expect(dialog.getByRole('button', { name: /^平均首字延迟/ })).toContainText('—')
+  await expect(dialog).not.toContainText('近 30 天暂无用量记录')
+})
+
 test('同名与停用密钥：切换后无旧数据串入，空记录与未采集不伪装为零', async ({ page }) => {
   const queries = await prepare(page)
   let release!: () => void
@@ -361,13 +454,12 @@ test('同名与停用密钥：切换后无旧数据串入，空记录与未采�
   await page.getByRole('button', { name: '查看 production（#43）用量统计' }).click()
   await expect(dialog).toContainText('#43')
   await expect(dialog).toContainText('停用')
-  await expect(dialog).toContainText('这把密钥还没有用量记录')
+  await expect(dialog).toContainText('近 30 天暂无用量记录。')
   release()
-  await expect(dialog.getByRole('button', { name: /^缓存读取/ })).toContainText('—')
-  await expect(dialog.getByRole('button', { name: /^平均首字延迟/ })).toContainText('—')
   await expect(dialog).not.toContainText('90,000')
-  await dialog.getByRole('button', { name: '近 30 天明细' }).click()
-  await expect(page).toHaveURL(/api_key_id=43$/)
+  await expect(dialog.getByRole('region', { name: '用量趋势' }).locator('.recharts-surface')).toHaveCount(0)
+  await dialog.getByRole('link', { name: '查看近 7 天明细' }).click()
+  await expect(page).toHaveURL(url => url.searchParams.get('api_key_id') === '43' && url.searchParams.get('start_date') === '2026-09-22')
   await expect.poll(() => queries.filter((url) => url.pathname === '/api/me/logs').at(-1)?.searchParams.get('api_key_id')).toBe('43')
 })
 
@@ -530,7 +622,7 @@ test('统计失败可重试或进入明细；真实缓存零与无首字样本�
   const dialog = page.getByRole('dialog', { name: '密钥用量概览' })
   await expect(dialog).toContainText('汇总暂不可用，仍可查看明细')
   await expect(dialog.getByRole('button', { name: /^实际消费/ })).toContainText('—')
-  await expect(dialog.getByRole('button', { name: '近 30 天明细' })).toBeEnabled()
+  await expect(dialog.getByRole('link', { name: '查看近 7 天明细' })).toBeEnabled()
   failures = false
   await dialog.getByRole('button', { name: '重试' }).click()
   await expect(dialog.getByRole('button', { name: /^缓存读取/ })).toContainText('缓存读取0')
@@ -558,7 +650,7 @@ for (const { width, language } of [{ width: 1920, language: 'zh-CN' }, { width: 
     }
     expect(await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true)
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-    const details = dialog.getByRole('button', { name: english ? 'Logs · Last 30 days' : '近 30 天明细', exact: true })
+    const details = dialog.getByRole('link', { name: english ? 'Logs · Last 7 days' : '查看近 7 天明细', exact: true })
     await expect(details).toBeInViewport()
     await details.focus()
     await page.keyboard.press('Tab')
@@ -573,13 +665,15 @@ test('密钥用量：趋势带查询窗口和时区，独立汇总仍按近 30 �
   await page.getByRole('button', { name: '查看 production（#42）用量统计' }).click()
   const dialog = page.getByRole('dialog')
   const trend = dialog.getByRole('region', { name: '用量趋势' })
-  const link = trend.getByRole('link')
+  const link = dialog.getByRole('link', { name: /查看近 .* 天明细/ })
+  await expect(link).toHaveCount(1)
   await expect(link).toHaveText('查看近 7 天明细')
   await expect(link).toHaveAttribute('href', /start_date=2026-09-22/)
   await trend.getByRole('button', { name: '近 30 天' }).click()
   await expect(link).toHaveText('查看近 30 天明细')
   await expect(link).toHaveAttribute('href', /start_date=2026-08-30/)
-  await expect(dialog.getByRole('button', { name: '近 30 天明细' })).toBeVisible()
+  await expect(link).toHaveCount(1)
+  await expect(dialog.getByRole('heading', { name: '近 30 天汇总' })).toBeVisible()
   await link.click()
   await expect(page).toHaveURL(/\/portal\/logs\?/)
   for (const path of ['/api/me/logs', '/api/me/logs/stat']) {
@@ -652,7 +746,10 @@ test('密钥用量折线：切换周期拿到新数据前不显示上一周期�
   await expect(panel).not.toContainText('US$0.00')
   release()
   await expect(panel.locator('[data-slot=key-series-total]')).toHaveText(['16,000', '8', 'US$3.20'])
-  await expect(panel.getByRole('link')).toHaveCount(0)
+  const details = page.getByRole('dialog').locator('[data-slot=key-usage-details]')
+  await expect(details).toHaveText('查看近 30 天明细')
+  await expect(details).toHaveAttribute('aria-disabled', 'true')
+  await expect(details).not.toHaveAttribute('href')
   await expect(range).toBeFocused()
 })
 
@@ -696,7 +793,7 @@ test('密钥用量折线：旧后端 / 异常响应视为不可用，而不是�
   await expect(trend.getByRole('status')).toHaveCount(0)
 })
 
-for (const { width, language } of [{ width: 390, language: 'zh-CN' }, { width: 1440, language: 'en' }]) {
+for (const { width, language } of [{ width: 320, language: 'en' }, { width: 390, language: 'zh-CN' }, { width: 1440, language: 'en' }]) {
   test(`密钥用量折线 ${width}px ${language}：折线与读数不撑宽抽屉，英文文案完整`, async ({ page }) => {
     await prepare(page, 'account', language)
     await page.setViewportSize({ width, height: 900 })
@@ -718,6 +815,11 @@ for (const { width, language } of [{ width: 390, language: 'zh-CN' }, { width: 1
     const box = (await trend.boundingBox())!
     const dialogBox = (await dialog.boundingBox())!
     expect(box.x + box.width).toBeLessThanOrEqual(dialogBox.x + dialogBox.width)
+    await trend.getByRole('button', { name: english ? 'Last 30 days' : '近 30 天' }).click()
+    const footer = dialog.locator('footer')
+    const details = footer.getByRole('link', { name: english ? 'Logs · Last 30 days' : '查看近 30 天明细' })
+    await expect(details).toBeInViewport()
+    expect((await footer.getByRole('button').boundingBox())!.y).toBeCloseTo((await details.boundingBox())!.y, 0)
     await page.screenshot({ path: `test-results/key-usage-trend-${width}-${language}.png`, animations: 'disabled' })
   })
 }

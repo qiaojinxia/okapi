@@ -4,7 +4,7 @@ import { Segmented } from '@/components/ui/segmented'
 import { TimeChart } from '@/components/ui/time-chart'
 import type { DashboardTrend } from './types'
 import { describeError } from '@/lib/i18n'
-import { formatCount, formatMoney, formatMoneyAggregate } from '@/lib/money'
+import { formatCount, formatMoney, formatMoneyAggregate, formatAverageMoney } from '@/lib/money'
 import { useDashboardChart } from './data'
 import { trendChart } from '@/features/analytics/trend-data'
 import type { DateRange } from '@/components/ui/date-range'
@@ -15,7 +15,7 @@ export function TrendCard({ days, range, metric, onMetricChange }: { days: numbe
   // 图表只要逐桶的请求 / 金额 / Token，走精简查询，不必等质量与 Token 构成的完整汇总。
   const q = useDashboardChart(days, range)
   const combined = metric === 'combined'
-  const title = t(metric === 'tokens' ? 'admin:dashboardTokenTrend' : 'admin:trendTitle')
+  const title = t(metric === 'tokens' ? 'admin:dashboardTokenTrend' : metric === 'requests' ? 'admin:dashboardRequestsTrend' : metric === 'amount' ? 'admin:dashboardRevenueTrend' : 'admin:trendTitle')
   // 三个视图读取同一次精简查询，空桶及小时粒度沿用统计页的日历处理。
   const values = (measure: 'amount' | 'requests' | 'tokens') => q.data?.data.length ? trendChart(q.data, measure, '', '', '', '').data : []
   const amount = values('amount')
@@ -30,6 +30,7 @@ export function TrendCard({ days, range, metric, onMetricChange }: { days: numbe
     : v.toLocaleString(locale, { maximumFractionDigits: 1 })
   const requests = data.reduce((sum, point) => sum + point.requests, 0)
   const revenue = data.reduce((sum, point) => sum + point.amount, 0)
+  const revenueMicro = Math.round(revenue * 1_000_000)
   const total = data.reduce((sum, point) => sum + point[selected], 0)
   const legendTotal = (value: number, measure: 'amount' | 'requests' | 'tokens') => measure === 'amount' ? formatMoneyAggregate(Math.round(value * 1_000_000), locale) : formatCount(value, locale)
   // 今天还没过完：最后一根柱子是「截至目前」，画浅一些并在图下说明
@@ -39,9 +40,8 @@ export function TrendCard({ days, range, metric, onMetricChange }: { days: numbe
   const hourly = q.data?.granularity === 'hour'
   const peak = data.reduce<(typeof data)[number] | undefined>((max, point) => !max || point[selected] > max[selected] ? point : max, undefined)
   const notes = [
-    !combined && <span key="average">{t(hourly ? 'admin:dashboardHourlyAverage' : 'admin:dashboardTrendAverage')} <b className="font-semibold text-foreground">{format(total / Math.max(data.length, 1))}</b></span>,
+    !combined && <span key="average">{t(hourly ? 'admin:dashboardHourlyAverage' : 'admin:dashboardTrendAverage')} <b className="font-semibold text-foreground">{metric === 'amount' ? formatAverageMoney(revenueMicro, data.length, locale) : format(total / Math.max(data.length, 1))}</b></span>,
     !combined && <span key="peak">{t(hourly ? 'admin:dashboardHourlyPeak' : 'admin:dashboardTrendPeak')} <b className="font-semibold text-foreground">{peak && peak[selected] > 0 ? `${format(peak[selected])} · ${peak.bucket.slice(5)}` : '—'}</b></span>,
-    partial && <span key="partial">{t('admin:dashboardTodayPartial', { date: partial.slice(5) })}</span>,
   ].filter(Boolean)
   // 标题、指标页签与图表自带的控件（数据表、导出）同一行；图表没出来时只留前两项。
   const head = (controls?: React.ReactNode) => <div className="flex flex-wrap items-center gap-3 max-sm:contents">
@@ -57,8 +57,9 @@ export function TrendCard({ days, range, metric, onMetricChange }: { days: numbe
       <TimeChart compact fill minPlotHeight={240} resetKey={metric} header={head} data={data} label={title} unit={metric === 'amount' ? 'USD' : label} format={format}
         secondaryAxis={combined ? { unit: 'USD', format: money } : undefined}
         partialBucket={partial}
+        chartNote={partial && <p className="text-xs text-muted-foreground">{t('admin:dashboardTodayPartial', { date: partial.slice(5) })}</p>}
         legendDetail={combined ? { requests: legendTotal(requests, 'requests'), amount: legendTotal(revenue, 'amount') } : { [selected]: legendTotal(total, selected) }}
-        legendExtra={<span className="inline-flex min-h-8 items-center gap-1.5 px-2 text-xs text-muted-foreground max-sm:min-h-5 max-sm:px-0">{t('admin:dashboardAverageCharge')}<b className="text-sm font-semibold text-foreground tabular-nums">{requests > 0 ? money(revenue / requests) : '—'}</b></span>}
+        legendExtra={<span className="inline-flex min-h-8 items-center gap-1.5 px-2 text-xs text-muted-foreground max-sm:min-h-5 max-sm:px-0">{t('admin:dashboardAverageCharge')}<b className="text-sm font-semibold text-foreground tabular-nums">{formatAverageMoney(revenueMicro, requests, locale)}</b></span>}
         series={combined ? [
           { key: 'requests', label: t('admin:kpiRequests'), color: 'var(--color-chart-1)' },
           { key: 'amount', label: t('admin:kpiRevenue'), color: 'var(--color-chart-2)', axis: 'right' },

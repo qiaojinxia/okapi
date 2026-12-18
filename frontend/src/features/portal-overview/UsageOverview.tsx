@@ -7,15 +7,15 @@ import { Button, buttonVariants } from '@/components/ui/button'
 import { EmptyState } from '@/components/ui/state'
 import { useGuide } from '@/features/portal-guide/guide-state'
 import { Card } from '@/components/ui/card'
-import { OTHER_COLOR } from '@/lib/chart'
-import { formatBp, formatCount } from '@/lib/money'
+import { CHART_PALETTE, OTHER_COLOR } from '@/lib/chart'
+import { formatBp, formatCount, formatAverageMoney } from '@/lib/money'
 import { cn } from '@/lib/utils'
 import { SpendTrendView } from './SpendTrendView'
 import type { BreakdownResp } from './types'
 import { sumByModel } from './types'
 import { cacheHit } from './cache-metrics'
 import { formatUsd } from './format'
-import { modelColors } from './usage-chart-data'
+import { chartLeaders, modelColors } from './usage-chart-data'
 import type { UsageMetric } from './usage-chart-data'
 
 /// 排行里先列出的前几名；展开后列出全部模型。
@@ -35,8 +35,17 @@ export function UsageOverview({ data, logSearch, metric, onMetricChange, classNa
   const locale = i18n.language
   const [expanded, setExpanded] = useState(false)
   const guide = useGuide()
-  const colors = modelColors(data.data)
   const models = [...sumByModel(data.data).values()].sort((a, b) => b.amount_micro - a.amount_micro || b.requests - a.requests || a.model.localeCompare(b.model))
+  const windowKey = [data.scope, data.days, data.window?.start_date, data.window?.end_date, data.window?.timezone].join(':')
+  const allocate = (previous?: ReadonlyMap<string, string>) => ({
+    windowKey, rows: data.data, metric,
+    colors: modelColors(models, previous, models.length > CHART_PALETTE.length ? chartLeaders(data.data, metric) : []),
+  })
+  const [palette, setPalette] = useState(() => allocate())
+  if (palette.rows !== data.data || palette.windowKey !== windowKey || palette.metric !== metric) {
+    setPalette(allocate(palette.windowKey === windowKey ? palette.colors : undefined))
+  }
+  const { colors } = palette
   const top = models.slice(0, TOP)
   const rest = models.slice(TOP).reduce((acc, m) => acc + m.amount_micro, 0)
   const listed = expanded ? models : top
@@ -83,7 +92,7 @@ export function UsageOverview({ data, logSearch, metric, onMetricChange, classNa
     </li>
   )
   return <div data-slot="usage-overview" className={cn('grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,26.25rem),1fr))] items-stretch gap-4', className)}>
-    <SpendTrendView rows={data.data} total={data.total} days={data.days} window={data.window} metric={metric} onMetricChange={onMetricChange} />
+    <SpendTrendView key={windowKey} colors={colors} rows={data.data} total={data.total} days={data.days} window={data.window} metric={metric} onMetricChange={onMetricChange} />
     <Card id="portal-models" tabIndex={-1} role="region" aria-label={t('portal:modelSnapshot')}
       className="flex min-w-0 scroll-mt-28 flex-col rounded-xl border-border p-4 outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:p-5">
       <div className="flex min-h-0 flex-1 flex-col gap-3">
@@ -103,7 +112,7 @@ export function UsageOverview({ data, logSearch, metric, onMetricChange, classNa
               const details = [
                 t('portal:modelRequests', { n: formatCount(model.requests, locale) }),
                 t('portal:modelTokens', { n: formatCount(model.prompt_tokens + model.completion_tokens, locale) }),
-                model.requests > 0 ? t('portal:modelAvg', { v: formatUsd(Math.round(model.amount_micro / model.requests), locale) }) : null,
+                model.requests > 0 ? t('portal:modelAvg', { v: formatAverageMoney(model.amount_micro, model.requests, locale) }) : null,
                 // 只采到部分请求时写明样本数，不把样本命中率当成全量
                 hit.bp == null ? null : hit.partial
                   ? t('portal:modelCacheHitMeasured', { v: formatBp(hit.bp, locale), n: hit.samples, total: model.requests })

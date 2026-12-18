@@ -704,6 +704,27 @@ for (const [issue, name, state, enabled] of [
 }
 
 for (const view of ['list', 'cards']) {
+  test(`渠道健康 ${view}：成功绿色，失败红色，无请求不报成功，极低失败率不显示为零`, async ({ page }) => {
+    await installChannelMocks(page)
+    await page.route('**/admin/stats/channels?*', route => route.fulfill({ json: { data: [
+      { ...HEALTH.data[0], requests: 230, errors: 0, error_rate_bp: 0 },
+      { ...HEALTH.data[1], requests: 100, errors: 1, error_rate_bp: 100 },
+      { ...HEALTH.data[2], requests: 80000, errors: 1, error_rate_bp: 0 },
+      { ...HEALTH.data[0], channel_id: OPENAI.id, requests: 0 },
+    ] } }))
+    await page.goto(`/admin/channels?view=${view}`)
+    const rates = page.locator('[data-slot=health-24h]')
+    await expect(rates.nth(0).locator('strong')).toHaveText('0.0%')
+    await expect(rates.nth(0).locator('strong')).toHaveClass(/text-success-ink/)
+    await expect(rates.nth(1).locator('strong')).toHaveText('1.0%')
+    await expect(rates.nth(1).locator('strong')).toHaveClass(/text-destructive-ink/)
+    await expect(rates.nth(1)).not.toContainText('偏高')
+    await expect(rates.nth(2).locator('strong')).toHaveText('<0.01%')
+    await expect(rates.nth(2).locator('strong')).toHaveClass(/text-destructive-ink/)
+    await expect(rates.nth(3)).toContainText('无请求')
+    await expect(rates.nth(3).locator('strong')).toHaveCount(0)
+  })
+
   test(`渠道健康 ${view}：499/500/501 基点以 5% 为界，勾选不改变凭证和错误率`, async ({ page }) => {
     await installChannelMocks(page, { channels: [ALICE, BOB, CAROL, { ...OPENAI, keys: [{ ...OPENAI.keys[0], status: 6 }] }, SPARE] })
     const rates = [499, 500, 501].map((bp, i) => ({ ...HEALTH.data[i], requests: 10_000, errors: bp, error_rate_bp: bp }))
@@ -1594,6 +1615,11 @@ test('渠道列表：置顶 / 取消置顶、横向卡片视图切换持久化�
   await expect(carol.locator('[data-slot="health-24h-bar"][data-state="bad"]')).toHaveCount(1)
   await expect(carol.locator('[data-slot="health-24h-bar"][data-state="warn"]')).toHaveCount(1)
   await expect(carol.locator('[data-slot="health-24h-bar"][data-state="ok"]')).toHaveCount(34)
+  const bars = carol.locator('[data-slot=health-24h-bar]')
+  await expect(bars.nth(12).locator('span')).toHaveClass(/bg-success/)
+  await expect(bars.nth(40).locator('span')).toHaveClass(/bg-destructive/)
+  await expect(bars.nth(41).locator('span')).toHaveClass(/bg-destructive/)
+  await expect(bars.first().locator('span')).not.toHaveClass(/bg-success|bg-destructive/)
 
   // 2. 置顶操作：点置顶按钮发 POST /pin，渠道移到列表首位并展示置顶徽章，再点取消置顶
   const spare = rowOf(page, 'spare-compat')

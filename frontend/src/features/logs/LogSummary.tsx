@@ -99,15 +99,15 @@ export function LogSummary({ data, loading, error, onRetry, layout = 'page', onO
   const interaction = onOpenDetails ? {
     onClick: onOpenDetails,
     layout: 'stacked' as const,
-    className: 'min-w-0 outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70',
-    aside: <ArrowUpRight aria-hidden className="absolute top-3 right-3 h-3.5 w-3.5 text-muted-foreground" />,
+    className: 'min-w-0 rounded-none border-0 px-2.5 py-2.5 shadow-none outline-none hover:bg-muted/50 hover:shadow-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary/70',
+    aside: <ArrowUpRight aria-hidden className="absolute top-3 right-2.5 h-3.5 w-3.5 text-muted-foreground" />,
   } : {}
   return <section aria-label={t('logs:summary')} aria-busy={loading} className="shrink-0 space-y-2">
-    <div className="flex flex-wrap items-center justify-between gap-1 text-xs text-muted-foreground">
-      <p>{t('logs:summaryHint')}</p>
+    <div className="flex flex-wrap items-center justify-between gap-1 text-xs text-muted-foreground empty:hidden">
+      {layout !== 'panel' && <p>{t('logs:summaryHint')}</p>}
       {error && <span role="status">{t('logs:summaryError')} <Button size="sm" variant="ghost" onClick={onRetry}>{t('common:retry')}</Button></span>}
     </div>
-    <div className={layout === 'panel' ? 'grid grid-cols-1 gap-2 min-[360px]:grid-cols-2' : 'grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-6'}>
+    <div className={layout === 'panel' ? 'grid grid-cols-1 gap-px border-y border-border bg-border min-[360px]:grid-cols-2' : 'grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-6'}>
       <Stat {...interaction} compact label={t('logs:netSpend')} value={valid ? logMoney(valid.amount_micro, locale) : '—'} loading={loading} sub={valid?.refunded ? t('logs:refundExcluded', { amount: logMoney(valid.refunded_amount_micro, locale) }) : t('logs:netSpendHint')} />
       <Stat {...interaction} compact label={t('logs:records')} value={count(valid?.records)} loading={loading} sub={statusHint} />
       <Stat {...interaction} compact label={t('logs:input')} value={count(valid?.prompt_tokens)} loading={loading} sub={t('logs:inputHint')} />

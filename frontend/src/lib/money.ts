@@ -116,6 +116,15 @@ export function formatUnitPrice(micro: number | null, locale: string): string {
   return micro > 0 && micro < thresholdMicro ? `<${formatted}` : formatted
 }
 
+export function formatAverageMoney(amountMicro: number, count: number, locale: string): string {
+  if (count <= 0) return '—'
+  const average = amountMicro / count
+  if (average !== 0 && Math.abs(average) < 1) {
+    return average > 0 ? `<${formatMoney(1, locale, 6)}` : `>${formatMoney(-1, locale, 6)}`
+  }
+  return formatMoneyAggregate(average, locale, true)
+}
+
 /// 聚合金额（KPI / 报表合计）。
 ///
 /// 遵循后台配置的 `money_decimal_places`（默认 2 位）；金额大到百万时切紧凑记法避免撑破卡片；

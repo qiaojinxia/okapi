@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { percentCeiling } from '../src/lib/chart'
-import { formatMoney } from '../src/lib/money'
+import { formatMoney, formatAverageMoney } from '../src/lib/money'
 import { logMoney } from '../src/features/logs/types'
 
 /// 不经浏览器的纯函数回归：显示精度与图表刻度。
@@ -13,6 +13,16 @@ test('单笔调用金额跟随后台小数位，但不足最小显示单位的�
   expect(logMoney(316_447, 'en-US')).toBe('$0.32')
   expect(logMoney(2_000_000, 'en-US')).toBe('$2.00')
   expect(logMoney(0, 'en-US')).toBe('$0.00')
+})
+
+test('每次请求均价：先除再格式化，非零微额、真零与无请求互不混淆', () => {
+  expect(formatAverageMoney(1_000_000, 1_000, 'zh-CN')).toBe('US$0.001')
+  expect(formatAverageMoney(1, 1, 'en-US')).toBe('$0.000001')
+  expect(formatAverageMoney(1, 3, 'en-US')).toBe('<$0.000001')
+  expect(formatAverageMoney(-1, 3, 'en-US')).toBe('>-$0.000001')
+  expect(formatAverageMoney(0, 3, 'en-US')).toBe('$0.00')
+  expect(formatAverageMoney(0, 0, 'en-US')).toBe('—')
+  expect(formatAverageMoney(168_000_000, 8_400, 'en-US')).toBe('$0.02')
 })
 
 test('比率图纵轴：小比率按数据收紧到整齐的上限，过半或无数据时画到 100%', () => {

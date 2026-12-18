@@ -2,7 +2,7 @@ import { useIsMutating, useMutation, useMutationState, useQuery, useQueryClient 
 import { getRouteApi, Link } from '@tanstack/react-router'
 import dayjs from 'dayjs'
 import { BookOpen, FlaskConical, KeyRound, Plus, RotateCw } from 'lucide-react'
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Alert } from '@/components/ui/alert'
 import { Button, buttonVariants } from '@/components/ui/button'
@@ -22,9 +22,10 @@ import { toast } from '@/components/ui/toast'
 import { useGuide } from '@/features/portal-guide/guide-state'
 import { useMe } from '@/hooks/use-auth'
 import { useDebounced } from '@/hooks/use-debounced'
+import { isBehindModal } from '@/hooks/use-modal-focus'
 import { usePagedQuery } from '@/hooks/use-paged-query'
 import { ApiError, apiFetch, registerAuthReset } from '@/lib/api'
-import { API_KEY_SCOPES } from '@/lib/contracts.gen'
+import { API_KEY_SCOPES, ERROR_CODES } from '@/lib/contracts.gen'
 import { describeError } from '@/lib/i18n'
 import { formatRatio } from '@/lib/money'
 import { qk } from '@/lib/query-keys'
@@ -87,7 +88,9 @@ function PortalKeysSession() {
   const queryClient = useQueryClient()
   const me = useMe()
   const [editor, setEditor] = useState<Editor | null>(null)
-  const [usageKeyId, setUsageKeyId] = useState<number | null>(null)
+  const [usage, setUsage] = useState<{ key: MyKey; viewer: string; missingAt?: number } | null>(null)
+  const page = useRef<HTMLDivElement>(null)
+  const previousUsage = useRef<MyKey | null>(null)
   const [draft, setDraft] = useState('')
   const [limits, setLimits] = useState<KeyLimitsDraft>(emptyKeyLimits)
   const [group, setGroup] = useState('')
@@ -117,6 +120,46 @@ function PortalKeysSession() {
   })
   const changing = typing || keys.isPlaceholderData || (keys.data !== undefined && keys.isFetching && !keys.isFetchedAfterMount && !pending.size)
   const total = keys.data?.total
+  const walletId = me.data?.wallet_user_id ?? me.data?.user_id
+  const viewer = me.data && `${me.data.user_id}:${walletId}:${me.data.key_id}`
+  const denied = [me.error, keys.error].some(err => err instanceof ApiError && err.status === 403 && err.code === ERROR_CODES.PERMISSION_DENIED)
+  const openUsage = (id: number) => {
+    if (!me.data || !viewer || denied || changing || pending.has(id)) return
+    if (walletId !== me.data.user_id && id !== me.data.key_id) return
+    const key = rows.find(row => row.id === id)
+    if (key) setUsage({ key, viewer })
+  }
+  const closeUsage = (id: number) => setUsage(active => active?.key.id === id ? null : active)
+  const available = keys.isSuccess && !changing
+  const currentKey = usage && available ? rows.find(row => row.id === usage.key.id) : undefined
+  // 仅两次完整且未筛选的结果都缺少该密钥，才按移除处理。
+  const missing = usage && available && !q && pager.offset === 0 && rows.length === total && !currentKey
+  const removed = missing && usage.missingAt != null && keys.dataUpdatedAt > usage.missingAt
+  const revoked = usage && (denied || removed || (viewer !== undefined && viewer !== usage.viewer))
+  const usageKey = revoked ? null : usage?.key ?? null
+  if (usage && !revoked) {
+    if (missing && usage.missingAt == null) setUsage({ ...usage, missingAt: keys.dataUpdatedAt })
+    if (currentKey && (currentKey !== usage.key || usage.missingAt != null)) setUsage({ key: currentKey, viewer: usage.viewer })
+  }
+  useEffect(() => {
+    if (!revoked) return
+    setUsage(null)
+    toast.error(t('portal:keyUsageUnavailable'))
+  }, [revoked, t])
+  useEffect(() => {
+    const previous = previousUsage.current
+    previousUsage.current = usageKey
+    if (!previous || usageKey) return
+    // Let the dialog restore its opener first; polling may have replaced or removed that row.
+    queueMicrotask(() => {
+      const root = page.current
+      if (!root || document.activeElement !== document.body || isBehindModal(root)) return
+      const label = t('portal:keyUsageOpen', { name: previous.name, id: previous.id })
+      const target = root.querySelector<HTMLButtonElement>(`button[aria-label="${CSS.escape(label)}"]:enabled`)
+        ?? root.querySelector<HTMLInputElement>('input[type="search"]')
+      target?.focus()
+    })
+  }, [usageKey, t])
   const search = (value: string) => {
     if (!me.data) return
     const term = searchTerm(value)
@@ -199,11 +242,15 @@ function PortalKeysSession() {
         setEditor(active => active === arg.editor ? null : active)
         toast.success(t('common:saved'))
       } else if (arg.action === 'delete') {
+        closeUsage(arg.id)
         toast.success(t('common:deleted'))
       } else {
         toast.success(t(arg.action === 'enable' ? 'portal:keyEnabledToast' : 'portal:keyDisabledToast', { name: arg.name }))
       }
       return invalidate()
+    },
+    onSettled: (_, error, arg) => {
+      if (error instanceof ApiError && error.status === 404 && error.code === ERROR_CODES.NOT_FOUND) closeUsage(arg.id)
     },
   })
   const writeKey = (arg: KeyWrite) => {
@@ -237,7 +284,6 @@ function PortalKeysSession() {
       writeKey({ id: editor.key.id, action: 'save', editor, body })
     }
   }
-  const usageKey = rows.find(key => key.id === usageKeyId)
   const groupPicker = (selectable.length > 0 || group !== '') && (
     <Field label={t('portal:keyGroup')} htmlFor="key-group" hint={t('portal:keyGroupHint')}>
       <Select id="key-group" className="w-full" value={group} onChange={setGroup}
@@ -246,7 +292,7 @@ function PortalKeysSession() {
     </Field>
   )
   return (
-    <div className="list-page">
+    <div ref={page} className="list-page">
       <PageHeader compact
         className="max-sm:[&_[data-slot=page-header-actions]]:w-full"
         title={t('portal:keys')}
@@ -308,11 +354,11 @@ function PortalKeysSession() {
           : <EmptyState icon={KeyRound} hint={noWebSession ? undefined : t('portal:keysEmptyHint')} />}>
         <KeyTable rows={rows} loginId={me.data?.key_id} restricted={restricted} hasSession={me.data?.has_web_session === true} quotaSupported={quotaSupported && !restricted}
           updating={changing} pending={pending} resetKey={`${q}:${pager.offset}:${pager.limit}`}
-          onUsage={setUsageKeyId} onEdit={openEditor} onRemove={setDeleting}
+          onUsage={openUsage} onEdit={openEditor} onRemove={setDeleting}
           onToggle={k => writeKey({ id: k.id, action: k.status === 1 ? 'disable' : 'enable', name: k.name })} />
       </ListState>
       <Pagination {...pager} total={total} disabled={changing} />
-      {usageKey && <KeyUsageDrawer key={usageKey.id} apiKey={usageKey} onClose={() => setUsageKeyId(null)} />}
+      {usageKey && <KeyUsageDrawer key={usageKey.id} apiKey={usageKey} unconfirmed={usage?.missingAt != null} onClose={() => closeUsage(usageKey.id)} />}
       <Drawer open={editor !== null} presentation={quick ? 'compact' : 'standard'} dirty={quick ? quotaChanged : editorDirty}
         busy={busy} onClose={() => setEditor(null)}
         title={t(quick ? 'portal:keyQuotaAdjust' : editing ? 'portal:keyRename' : 'portal:keyCreate')}

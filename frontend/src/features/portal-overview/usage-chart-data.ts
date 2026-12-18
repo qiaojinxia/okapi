@@ -1,6 +1,6 @@
 import type { BreakdownRow } from './types'
 import { aggregateCacheHit } from './cache-metrics'
-import { chartColor, OTHER_COLOR } from '../../lib/chart'
+import { CHART_PALETTE, chartColor, OTHER_COLOR } from '../../lib/chart'
 import type { ChartPoint, ChartSeries } from '@/components/ui/time-chart'
 
 export const USAGE_METRICS = ['amount', 'requests', 'tokens', 'original', 'cache', 'success', 'latency'] as const
@@ -19,18 +19,44 @@ export function usageValue(row: BreakdownRow, metric: UsageMetric): number {
     : metric === 'requests' ? row.requests : row.prompt_tokens + row.completion_tokens
 }
 
-/// 模型配色按窗口内金额排名固定：趋势图、模型排行、明细表里同一个模型永远同一种颜色，
-/// 不随切换指标变色。
-export function modelColors(rows: BreakdownRow[]): Map<string, string> {
-  const spend = new Map<string, number>()
-  for (const row of rows) spend.set(row.model, (spend.get(row.model) ?? 0) + row.amount_micro + row.requests * 1e-6)
-  return new Map([...spend].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([model], i) => [model, chartColor(i)]))
+// 榜首优先保留上次的颜色，新上榜的模型只分配剩余颜色，超出色板才复用。
+export function modelColors(models: BreakdownRow[], previous?: ReadonlyMap<string, string>, chartModels: string[] = []) {
+  const colors = new Map<string, string>()
+  const free = new Set(CHART_PALETTE)
+  const leaders = new Set(models.slice(0, CHART_PALETTE.length).map(({ model }) => model))
+  for (const [model, color] of previous ?? []) {
+    if (leaders.has(model) && free.delete(color)) colors.set(model, color)
+  }
+  const available = [...free]
+  for (const [i, { model }] of models.entries()) {
+    if (!colors.has(model)) colors.set(model, available.shift() ?? previous?.get(model) ?? chartColor(i))
+  }
+  if (models.length > CHART_PALETTE.length) {
+    const distinct = new Set(CHART_PALETTE)
+    for (const name of chartModels) if (leaders.has(name)) distinct.delete(colors.get(name)!)
+    for (const name of chartModels) {
+      if (leaders.has(name)) continue
+      const preferred = colors.get(name)!
+      const color = distinct.has(preferred) ? preferred : [...distinct][0]
+      colors.set(name, color)
+      distinct.delete(color)
+    }
+  }
+  return colors
 }
 
-/// 占比不到 1% 的模型画出来只有一条看不见的细缝：并进「其他」。
 const MIN_SERIES_SHARE = 0.01
 
-export function usageChart(rows: BreakdownRow[], days: string[], metric: UsageMetric, other: string, labels: { total: string; latency: string; ttft: string }, colors = modelColors(rows)) {
+export function chartLeaders(rows: BreakdownRow[], metric: UsageMetric) {
+  if (metric === 'cache' || metric === 'success' || metric === 'latency') return []
+  const rank = new Map<string, number>()
+  for (const row of rows) rank.set(row.model, (rank.get(row.model) ?? 0) + usageValue(row, metric))
+  const ranked = [...rank].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+  const sum = ranked.reduce((acc, [, value]) => acc + value, 0)
+  return ranked.filter(([, value], i) => i === 0 || (i < 6 && sum > 0 && value / sum >= MIN_SERIES_SHARE)).map(([name]) => name)
+}
+
+export function usageChart(rows: BreakdownRow[], days: string[], metric: UsageMetric, other: string, labels: { total: string; latency: string; ttft: string }, colors: ReadonlyMap<string, string> = modelColors(rows)) {
   const byDay = new Map<string, BreakdownRow[]>()
   for (const row of rows) byDay.set(row.day, [...(byDay.get(row.day) ?? []), row])
   if (metric === 'cache' || metric === 'success' || metric === 'latency') {
@@ -49,15 +75,10 @@ export function usageChart(rows: BreakdownRow[], days: string[], metric: UsageMe
     if (metric === 'latency') series.push({ key: 'ttft', label: labels.ttft, color: chartColor(1) })
     return { data, series, stacked: false, line: true }
   }
-  const rank = new Map<string, number>()
-  for (const row of rows) rank.set(row.model, (rank.get(row.model) ?? 0) + usageValue(row, metric))
-  const ranked = [...rank].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-  const sum = ranked.reduce((acc, [, value]) => acc + value, 0)
-  const models = ranked.map(([name]) => name)
-  const top = ranked.filter(([, value], i) => i === 0 || (i < 6 && sum > 0 && value / sum >= MIN_SERIES_SHARE)).map(([name]) => name)
-  const hasOther = models.length > top.length
+  const top = chartLeaders(rows, metric)
+  const hasOther = rows.some(row => !top.includes(row.model))
   // 独立序列 ID 防止带点号、方括号或 __proto__ 的模型名被当成属性路径。
-  const series = top.map((label, i) => ({ key: `s${i}`, label, color: colors.get(label) ?? chartColor(i) }))
+  const series: ChartSeries[] = top.map((label, i) => ({ key: `s${i}`, identity: `model:${label}`, label, color: colors.get(label) ?? chartColor(i) }))
   if (hasOther) series.push({ key: 'other', label: other, color: OTHER_COLOR })
   const data: ChartPoint[] = days.map((bucket) => {
     const point: ChartPoint = { bucket }

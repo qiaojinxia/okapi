@@ -2,9 +2,10 @@ import { Wallet } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
+import { Switch } from '@/components/ui/switch'
 import { ChannelQuotaCell } from './account-controls/ChannelQuotaCell'
 import { ChannelUsage, Health24h, LastBalance } from './ChannelHealthCell'
-import type { EnrichedChannelRow, ReportState } from './useChannelsPage'
+import { shownChannelName, type EnrichedChannelRow, type ReportState } from './useChannelsPage'
 import { cn } from '@/lib/utils'
 
 export interface ChannelSummaryData extends Pick<EnrichedChannelRow, 'channel' | 'enabled' | 'rowStat' | 'rowUsage'> {
@@ -21,6 +22,26 @@ export function ChannelConcurrency({ channel, onEdit }: { channel: EnrichedChann
     className="-mx-1 min-h-6 rounded px-1 font-medium whitespace-nowrap tabular-nums underline decoration-muted-foreground/60 decoration-dotted underline-offset-4 transition-colors hover:text-primary-ink hover:decoration-solid focus-visible:outline-2 focus-visible:outline-ring max-md:min-h-9">
     {t('admin:channelConcurrencyChip', { value: channel.keys[0].max_concurrency ?? t('team:noLimit') })}
   </button>
+}
+
+interface ScheduleSwitchProps {
+  name: string
+  enabled: boolean
+  disabled: boolean
+  onChange: (enabled: boolean) => void
+}
+
+export function ChannelScheduleSwitch({ name, enabled, disabled, onChange }: ScheduleSwitchProps) {
+  const { t } = useTranslation()
+  return (
+    <div className="relative flex shrink-0 items-center gap-1">
+      <Switch hideLabel label={t('admin:channelScheduleToggle', { name })} checked={enabled} disabled={disabled} onChange={onChange}
+        className="min-h-6 items-center justify-center before:absolute before:inset-0 max-md:min-h-12 max-md:min-w-11 max-md:pb-[18px] [&>span:last-child]:mt-0" />
+      <span aria-hidden className="pointer-events-none text-xs whitespace-nowrap text-muted-foreground max-md:absolute max-md:inset-x-0 max-md:bottom-1 max-md:text-center max-md:text-[11px] max-md:leading-4">
+        {t('admin:channelScheduleLabel')}
+      </span>
+    </div>
+  )
 }
 
 interface SummaryProps extends ChannelSummaryData {
@@ -44,7 +65,7 @@ export function ChannelSummary({ channel, enabled, supportsBalance, balancing, o
       {showHealth && <div data-slot="channel-health" className={cn('@container/health col-span-full min-w-0', list && 'md:flex-1')}>
         {healthState === 'loading' ? <Skeleton className="h-11 w-full" /> : (
           <Health24h stat={rowStat} emptyLabel={emptyHealth}
-            channel={{ id: channel.id, name: channel.name, provider: channel.provider }} layout={layout} />
+            channel={{ id: channel.id, displayName: shownChannelName(channel), provider: channel.provider }} layout={layout} />
         )}
       </div>}
       <div data-slot="channel-quota" className={cn('flex min-w-0 flex-col gap-2 empty:hidden',

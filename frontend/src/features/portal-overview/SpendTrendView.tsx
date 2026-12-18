@@ -7,7 +7,7 @@ import { TimeChart } from '@/components/ui/time-chart'
 import { formatBp, formatCount, formatMoneyAggregate } from '@/lib/money'
 import { cn } from '@/lib/utils'
 import type { BreakdownResp, BreakdownRow, BreakdownTotal } from './types'
-import { calendarDays, modelColors, usageChart, USAGE_METRICS } from './usage-chart-data'
+import { calendarDays, usageChart, USAGE_METRICS } from './usage-chart-data'
 import { aggregateCacheHit } from './cache-metrics'
 import { formatDuration, formatUsd } from './format'
 import type { UsageMetric } from './usage-chart-data'
@@ -24,8 +24,9 @@ export function zoneLabel(zone: string | undefined): string {
 
 /// 用量趋势：卡片头是标题、口径页签和图表自带的控件（图表类型、数据表、导出），
 /// 下面一行大字写这段时间该口径的合计（比率类口径给整段的汇总值），再是图。
-export function SpendTrendView({ rows, total, days, window, metric, onMetricChange, className }: {
+export function SpendTrendView({ rows, total, days, window, colors, metric, onMetricChange, className }: {
   rows: BreakdownRow[]; total: BreakdownTotal; days: number; window?: BreakdownResp['window']; metric: UsageMetric
+  colors: ReadonlyMap<string, string>
   onMetricChange: (metric: UsageMetric) => void
   className?: string
 }) {
@@ -37,7 +38,7 @@ export function SpendTrendView({ rows, total, days, window, metric, onMetricChan
   const ratio = metric === 'cache' || metric === 'success'
   const format = (v: number) => money ? formatMoneyAggregate(Math.round(v * 1_000_000), i18n.language, true)
     : `${v.toLocaleString(i18n.language, { maximumFractionDigits: ratio ? 2 : 0 })}${ratio ? '%' : metric === 'latency' ? ' ms' : ''}`
-  const chart = usageChart(rows, calendarDays(start, end), metric, t('analytics:other'), { total: t(`charts:metric_${metric}`), latency: t('charts:metric_latency'), ttft: t('analytics:ttft') }, modelColors(rows))
+  const chart = usageChart(rows, calendarDays(start, end), metric, t('analytics:other'), { total: t(`charts:metric_${metric}`), latency: t('charts:metric_latency'), ttft: t('analytics:ttft') }, colors)
   // 今天还没过完：最后一根柱子是「截至目前」，画浅一些
   const partial = window && window.end_date === window.today ? window.today : undefined
   // 只在口径本身有需要解释的地方加一句，常规口径不重复说明

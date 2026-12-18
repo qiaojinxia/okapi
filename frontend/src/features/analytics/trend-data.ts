@@ -49,7 +49,7 @@ export function trendChart(resp: TrendResp, metric: TrendMetric, label: string, 
     const source = resp.series ?? []
     // 按渠道堆叠时图例是渠道名（常常就是订阅账号的邮箱），遮住中间
     const named = (s: (typeof source)[number]) => resp.stack === 'channel' ? maskEmails(seriesLabel(s.key, s.label, unknown)) : seriesLabel(s.key, s.label, unknown)
-    const series: ChartSeries[] = source.map((s, i) => ({ key: `s${i}`, label: s.key === OTHER_KEY ? other : named(s), color: s.key === OTHER_KEY ? OTHER_COLOR : chartColor(i) }))
+    const series: ChartSeries[] = source.map((s, i) => ({ key: `s${i}`, identity: `${resp.stack}:${s.key}`, label: s.key === OTHER_KEY ? other : named(s), color: s.key === OTHER_KEY ? OTHER_COLOR : chartColor(i) }))
     const index = new Map((resp.data as StackedBucket[]).map((row) => [row.bucket, row]))
     const data: ChartPoint[] = buckets.map((bucket) => {
       const point: ChartPoint = { bucket }

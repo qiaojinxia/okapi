@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
+import dayjs from 'dayjs'
 import { BarChart3, ScrollText } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -7,6 +8,7 @@ import {
   Bar,
   BarChart,
   CartesianGrid,
+  type DotItemDotProps,
   Legend,
   Line,
   LineChart,
@@ -22,70 +24,55 @@ import { Segmented } from '@/components/ui/segmented'
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/state'
 import { ProviderChip, ProviderMark } from '@/features/channels/ProviderChip'
 import type { TimelinePoint, TimelineResp } from '@/lib/cube'
-import { BAD_BP, WARN_BP } from '@/lib/health'
 import { apiFetch } from '@/lib/api'
 import { describeError } from '@/lib/i18n'
-import { formatBp, formatCount } from '@/lib/money'
+import { formatCount } from '@/lib/money'
 import { qk } from '@/lib/query-keys'
-import { maskEmails } from '@/lib/mask'
+import { cn } from '@/lib/utils'
+import { channelTtft, formatChannelErrorRate, timelineZone } from './ChannelHealthCell'
 
 const RANGES = [6, 24, 168] as const
 type Range = (typeof RANGES)[number]
 
-/// 补齐时间轴上的空桶并统一粒度：≤24h 保持 5 分钟（72 / 288 个点），7 天并成小时
-/// （168 个点——2016 根 5 分钟柱会细成发丝）。空桶不补的话，只在一个时段有流量的
-/// 渠道会画成一根占满全宽的柱子，"从几点开始坏"就读不出来了。桶键与后端同格式
-/// （`YYYY-MM-DD HH:MM:SS`，UTC）。合并小时桶时分位数取该小时内的最大值——
-/// 时间线要回答"最糟到什么程度"，取均值会把一次 30s 的尖峰抹平。
-function fillTimeline(points: TimelinePoint[], hours: Range): TimelinePoint[] {
-  const stepMin = hours > 24 ? 60 : 5
-  const stepMs = stepMin * 60_000
-  const pad = (n: number) => String(n).padStart(2, '0')
-  const keyOf = (ms: number) => {
-    const d = new Date(Math.floor(ms / stepMs) * stepMs)
-    return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:00`
-  }
-  const merged = new Map<string, TimelinePoint>()
-  for (const p of points) {
-    const key = keyOf(Date.parse(`${p.bucket.replace(' ', 'T')}Z`))
-    const cur = merged.get(key)
-    if (cur === undefined) {
-      merged.set(key, { ...p, bucket: key })
-    } else {
-      const requests = cur.requests + p.requests
-      const errors = cur.errors + p.errors
-      merged.set(key, {
-        bucket: key,
-        requests,
-        errors,
-        error_rate_bp: requests > 0 ? Math.round((errors * 10_000) / requests) : 0,
-        ttft_p50_ms: Math.max(cur.ttft_p50_ms, p.ttft_p50_ms),
-        ttft_p95_ms: Math.max(cur.ttft_p95_ms, p.ttft_p95_ms),
-        failovers: cur.failovers + p.failovers,
-        tokens_per_1k_sec: Math.max(cur.tokens_per_1k_sec, p.tokens_per_1k_sec),
-      })
-    }
-  }
-  const out: TimelinePoint[] = []
-  const now = Date.now()
-  const start = now - hours * 3_600_000
-  for (let ms = Math.floor(start / stepMs) * stepMs; ms <= now; ms += stepMs) {
-    const key = keyOf(ms)
-    out.push(
-      merged.get(key) ?? {
-        bucket: key,
-        requests: 0,
-        errors: 0,
-        error_rate_bp: 0,
-        ttft_p50_ms: 0,
-        ttft_p95_ms: 0,
-        failovers: 0,
-        tokens_per_1k_sec: 0,
-      },
-    )
-  }
-  return out
+interface TimelineRow {
+  bucket: number
+  ok: number
+  errors: number
+  p50: number | null
+  p95: number | null
 }
+
+// 按 UTC 时间戳合并，夏令时回拨时同名的两个本地小时仍是独立的桶。
+function fillTimeline(points: TimelinePoint[], hours: Range): TimelineRow[] {
+  const stepMs = hours > 24 ? 3_600_000 : 300_000
+  const start = Math.floor(Date.now() / stepMs) * stepMs - hours * 3_600_000
+  const rows = Array.from({ length: hours * 3_600_000 / stepMs + 1 }, (_, i): TimelineRow => ({
+    bucket: start + i * stepMs, ok: 0, errors: 0, p50: null, p95: null,
+  }))
+  for (const point of points) {
+    const ms = Date.parse(`${point.bucket.replace(' ', 'T')}Z`)
+    const row = rows[Math.floor((ms - start) / stepMs)]
+    if (!row || !point.requests) continue
+    row.ok += point.requests - point.errors
+    row.errors += point.errors
+    const { p50, p95 } = channelTtft(point)
+    if (p50 != null && (row.p50 == null || p50 > row.p50)) row.p50 = p50
+    if (p95 != null && (row.p95 == null || p95 > row.p95)) row.p95 = p95
+  }
+  return rows
+}
+
+function isolatedDot({ cx, cy, index, points, stroke }: DotItemDotProps) {
+  if (cx == null || cy == null || points[index - 1]?.y != null || points[index + 1]?.y != null) return null
+  return <circle cx={cx} cy={cy} r={3} fill={stroke} />
+}
+
+function bucketTitle(ms: number) {
+  return `${dayjs(ms).format('MM-DD HH:mm')} ${timelineZone(ms)}`
+}
+
+const actionClass = cn(buttonVariants({ variant: 'outline', size: 'sm' }),
+  'h-auto min-h-11 min-w-0 gap-1 px-1.5 py-1 text-center whitespace-normal sm:px-2 md:min-h-8')
 
 /// 单渠道健康时间线（5 分钟桶，mv_channel_5min）。
 ///
@@ -97,7 +84,7 @@ export function ChannelTimelineDrawer({
   open,
   onClose,
 }: {
-  channel: { id: number; name: string; provider: string }
+  channel: { id: number; displayName: string; provider: string }
   open: boolean
   onClose: () => void
 }) {
@@ -111,30 +98,25 @@ export function ChannelTimelineDrawer({
     retry: false,
   })
 
-  const rangeLabel: Record<Range, string> = {
+  const durations: Record<Range, string> = {
     6: t('admin:timelineRange6h'),
     24: t('admin:timelineRange24h'),
     168: t('admin:timelineRange7d'),
   }
-  // 桶标签：24h 内给 HH:mm，7 天给 MM-DD HH:mm
-  const label = (bucket: string) => (hours > 24 ? bucket.slice(5, 16) : bucket.slice(11, 16))
-  const rows = fillTimeline(q.data?.data ?? [], hours).map((p) => ({
-    bucket: label(p.bucket),
-    ok: p.requests - p.errors,
-    errors: p.errors,
-    p50: p.ttft_p50_ms,
-    p95: p.ttft_p95_ms,
-    failovers: p.failovers,
-  }))
+  const rangeLabel = (range: Range) => t('admin:timelineRange', { duration: durations[range] })
+  const hourly = hours > 24
+  const rows = fillTimeline(q.data?.data ?? [], hours)
+  const first = rows[0].bucket
+  const last = rows[rows.length - 1].bucket
+  const startZone = timelineZone(first)
+  const endZone = timelineZone(last)
+  const zone = startZone === endZone ? endZone : `${startZone} → ${endZone}`
+  const tickFormat = dayjs(first).isSame(last, 'day') ? 'HH:mm' : 'MM-DD HH:mm'
+  const tickLabel = (ms: number) => startZone === endZone ? dayjs(ms).format(tickFormat) : bucketTitle(ms)
+  const hasTtft = rows.some(row => row.p50 != null || row.p95 != null)
   const total = q.data
-  const variant =
-    total === undefined
-      ? 'muted'
-      : total.error_rate_bp >= BAD_BP
-        ? 'destructive'
-        : total.error_rate_bp >= WARN_BP
-          ? 'warning'
-          : 'success'
+  const hasErrors = (total?.errors ?? 0) > 0
+  const variant = !total?.requests ? 'muted' : hasErrors ? 'destructive' : 'success'
 
   return (
     <Drawer
@@ -142,24 +124,18 @@ export function ChannelTimelineDrawer({
       onClose={onClose}
       size="lg"
       icon={<ProviderMark provider={channel.provider} />}
-      title={t('admin:timelineTitle', { name: maskEmails(channel.name) })}
-      description={t('admin:timelineDesc')}
+      title={t('admin:timelineTitle', { name: channel.displayName })}
+      description={t('admin:timelineDesc', { range: rangeLabel(hours), step: t(hourly ? 'admin:timelineStepHourly' : 'admin:timelineStep5m'), zone })}
       footer={
-        <div className="flex w-full flex-wrap items-center justify-between gap-2">
-          <div className="grid min-w-0 grid-cols-2 gap-2 sm:flex">
-            <Link
-              to="/admin/logs"
-              search={{ channel_id: channel.id, hours, errors_only: (total?.errors ?? 0) > 0 ? true : undefined }}
-              className={buttonVariants({ variant: 'outline', size: 'sm', className: 'h-auto min-h-11 gap-1 px-2 py-1 text-center whitespace-normal md:min-h-8' })}
-            >
-              <ScrollText aria-hidden className="size-3.5 max-sm:hidden" />{t('admin:timelineViewLogs')}
-            </Link>
-            <Link to="/admin/stats" search={{ channel_id: channel.id, days: hours > 24 ? 7 : 1 }}
-              className={buttonVariants({ variant: 'outline', size: 'sm', className: 'h-auto min-h-11 gap-1 px-2 py-1 text-center whitespace-normal md:min-h-8' })}>
-              <BarChart3 aria-hidden className="size-3.5 max-sm:hidden" />{t('admin:timelineViewAnalytics')}
-            </Link>
-          </div>
-          <Button variant="ghost" size="sm" className="max-md:min-h-11" onClick={onClose}>
+        <div className="grid w-full grid-cols-[minmax(0,1fr)_minmax(0,0.65fr)_auto] gap-1.5 sm:flex sm:items-center sm:gap-2">
+          <Link to="/admin/logs" search={{ channel_id: channel.id, hours, errors_only: hasErrors || undefined }} className={actionClass}>
+            <ScrollText aria-hidden className="size-3.5 max-sm:hidden" />
+            {t(hasErrors ? 'admin:timelineViewFailureLogs' : 'admin:timelineViewLogs', { duration: durations[hours] })}
+          </Link>
+          <Link to="/admin/stats" search={{ channel_id: channel.id, days: hourly ? 7 : 1 }} className={actionClass}>
+            <BarChart3 aria-hidden className="size-3.5 max-sm:hidden" />{t('admin:timelineViewAnalytics')}
+          </Link>
+          <Button variant="ghost" size="sm" className="max-md:min-h-11 max-sm:min-w-11 max-sm:px-1.5 sm:ms-auto" onClick={onClose}>
             {t('common:close')}
           </Button>
         </div>
@@ -168,17 +144,18 @@ export function ChannelTimelineDrawer({
       <div className="flex flex-col gap-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <Segmented
-            options={RANGES.map((r) => ({ value: r, label: rangeLabel[r] }))}
+            options={RANGES.map((r) => ({ value: r, label: rangeLabel(r) }))}
+            ariaLabel={t('admin:timelineRangeLabel')}
             value={hours}
             onChange={setHours}
             size="sm"
           />
           {total && (
-            <div className="flex items-center gap-2 text-xs text-muted-foreground">
+            <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-muted-foreground">
               <ProviderChip provider={channel.provider} compact />
               <span className="tabular-nums">{t('admin:health24hRequests', { n: formatCount(total.requests, locale) })}</span>
               <Badge variant={variant} dot>
-                {t('admin:timelineErrorRate', { v: formatBp(total.error_rate_bp, locale) })}
+                {t('admin:timelineErrorRate', { v: total.requests > 0 ? formatChannelErrorRate(total.error_rate_bp, total.errors, locale) : '—' })}
               </Badge>
             </div>
           )}
@@ -200,7 +177,7 @@ export function ChannelTimelineDrawer({
                     <dt className="text-muted-foreground">{t('admin:timelineTotal')}</dt>
                     <dd className="font-semibold">{formatCount(total?.requests ?? 0, locale)}</dd>
                   </div>
-                  <div className="flex items-center gap-1.5 rounded-md bg-primary-soft px-2 py-1 text-primary-ink ring-1 ring-inset ring-primary-soft-border">
+                  <div className="flex items-center gap-1.5 rounded-md bg-success-soft px-2 py-1 text-success-ink ring-1 ring-inset ring-success-soft-border">
                     <dt>{t('admin:timelineOk')}</dt>
                     <dd className="font-semibold">{formatCount((total?.requests ?? 0) - (total?.errors ?? 0), locale)}</dd>
                   </div>
@@ -216,28 +193,28 @@ export function ChannelTimelineDrawer({
                       保留时间粒度，取消桶间空隙并加同色描边，让低流量也清晰可见。 */}
                   <BarChart data={rows} barCategoryGap={0} barGap={0} margin={{ top: 8, right: 4, left: -16, bottom: 0 }}>
                     <CartesianGrid strokeDasharray="3 3" className="stroke-border" vertical={false} />
-                    <XAxis dataKey="bucket" fontSize={10} minTickGap={32} tick={{ fill: 'var(--color-muted-foreground)' }} axisLine={{ stroke: 'var(--color-border)' }} tickLine={false} />
+                    <XAxis dataKey="bucket" type="category" tickFormatter={tickLabel} fontSize={10} minTickGap={24} tick={{ fill: 'var(--color-muted-foreground)' }} axisLine={{ stroke: 'var(--color-border)' }} tickLine={false} />
                     <YAxis fontSize={10} allowDecimals={false} domain={[0, (max: number) => Math.max(2, Math.ceil(max * 1.15))]} tick={{ fill: 'var(--color-muted-foreground)' }} axisLine={false} tickLine={false} />
                     <Tooltip
                       cursor={{ fill: 'var(--color-primary)', fillOpacity: 0.08 }}
                       content={({ active, payload, label: bucket }) => {
-                        if (!active || !payload?.length) return null
+                        if (!active || !payload?.length || bucket == null) return null
                         const ok = Number(payload.find((p) => p.dataKey === 'ok')?.value ?? 0)
                         const errs = Number(payload.find((p) => p.dataKey === 'errors')?.value ?? 0)
                         const total = ok + errs
                         return (
                           <div className="note-body min-w-40 px-3 py-2 text-xs tabular-nums">
                             <p className="mb-1.5 border-b border-border/60 pb-1 font-mono text-[11px] font-medium text-muted-foreground">
-                              {String(bucket)}
+                              {bucketTitle(Number(bucket))}
                             </p>
                             <div className="space-y-1">
                               <div className="flex items-center justify-between gap-4">
                                 <span className="inline-flex items-center gap-1.5 text-muted-foreground">
-                                  <span className="h-2 w-2 rounded-full bg-primary" />
+                                  <span className="h-2 w-2 rounded-full bg-success" />
                                   {t('admin:timelineOk')}
                                   <span className="sr-only"> : </span>
                                 </span>
-                                <span className="font-medium text-foreground">{formatCount(ok, locale)}</span>
+                                <span className={ok > 0 ? 'font-semibold text-success-ink' : 'font-medium text-muted-foreground'}>{formatCount(ok, locale)}</span>
                               </div>
                               <div className="flex items-center justify-between gap-4">
                                 <span className="inline-flex items-center gap-1.5 text-muted-foreground">
@@ -252,7 +229,7 @@ export function ChannelTimelineDrawer({
                               {total > 0 && errs > 0 && (
                                 <div className="flex items-center justify-between gap-4 border-t border-border/50 pt-1 text-[11px]">
                                   <span className="text-muted-foreground">{t('admin:errorRate')}</span>
-                                  <span className="font-medium text-destructive-ink">{((errs / total) * 100).toFixed(1)}%</span>
+                                  <span className="font-medium text-destructive-ink">{formatChannelErrorRate(Math.round(errs / total * 10_000), errs, locale)}</span>
                                 </div>
                               )}
                             </div>
@@ -261,52 +238,58 @@ export function ChannelTimelineDrawer({
                       }}
                     />
                     <Legend itemSorter={null} />
-                    <Bar dataKey="ok" name={t('admin:timelineOk')} stackId="r" fill="var(--color-primary)" stroke="var(--color-primary)" strokeWidth={0.75} isAnimationActive={false} />
+                    <Bar dataKey="ok" name={t('admin:timelineOk')} stackId="r" fill="var(--color-success)" stroke="var(--color-success)" strokeWidth={0.75} isAnimationActive={false} />
                     <Bar dataKey="errors" name={t('logs:failed')} stackId="r" fill="var(--color-destructive)" stroke="var(--color-destructive)" strokeWidth={0.75} isAnimationActive={false} />
                   </BarChart>
                 </ResponsiveContainer>
               </div>
             </section>
             <section aria-label={t('admin:timelineTtft')} className="rounded-xl border border-border/85 bg-muted/20 p-4 shadow-xs">
-              <p className="mb-3 text-xs font-semibold text-foreground">{t('admin:timelineTtft')}</p>
-              <div className="h-44">
-                <ResponsiveContainer width="100%" height="100%">
-                  <LineChart data={rows} margin={{ top: 8, right: 8, left: -8, bottom: 0 }}>
-                    <CartesianGrid strokeDasharray="3 3" className="stroke-border" vertical={false} />
-                    <XAxis dataKey="bucket" fontSize={10} minTickGap={32} tick={{ fill: 'var(--color-muted-foreground)' }} axisLine={{ stroke: 'var(--color-border)' }} tickLine={false} />
-                    <YAxis fontSize={10} unit=" ms" tick={{ fill: 'var(--color-muted-foreground)' }} axisLine={false} tickLine={false} />
-                    <Tooltip
-                      cursor={{ stroke: 'var(--color-border)', strokeDasharray: '3 3' }}
-                      content={({ active, payload, label: bucket }) => {
-                        if (!active || !payload?.length) return null
-                        return (
-                          <div className="note-body min-w-36 px-3 py-2 text-xs tabular-nums">
-                            <p className="mb-1.5 border-b border-border/60 pb-1 font-mono text-[11px] font-medium text-muted-foreground">
-                              {String(bucket)}
-                            </p>
-                            <div className="space-y-1">
-                              {payload.map((entry) => (
-                                <div key={String(entry.dataKey)} className="flex items-center justify-between gap-4">
-                                  <span className="inline-flex items-center gap-1.5 text-muted-foreground">
-                                    <span className="h-2 w-2 rounded-full" style={{ backgroundColor: entry.color }} />
-                                    {entry.name}
-                                  </span>
-                                  <span className="font-medium text-foreground">
-                                    {entry.value == null ? '—' : `${formatCount(Number(entry.value), locale)} ms`}
-                                  </span>
-                                </div>
-                              ))}
-                            </div>
-                          </div>
-                        )
-                      }}
-                    />
-                    <Legend itemSorter={null} />
-                    <Line type="monotone" dataKey="p50" name="p50" stroke="var(--color-chart-1)" strokeWidth={1.75} dot={false} isAnimationActive={false} />
-                    <Line type="monotone" dataKey="p95" name="p95" stroke="var(--color-chart-2)" strokeWidth={1.75} dot={false} isAnimationActive={false} />
-                  </LineChart>
-                </ResponsiveContainer>
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs">
+                <p className="font-semibold text-foreground">{t('admin:timelineTtft')}</p>
+                {hourly && hasTtft && <p className="text-muted-foreground">{t('admin:timelineHourlyMax')}</p>}
               </div>
+              {!hasTtft ? <p className="text-sm text-muted-foreground">{t('admin:timelineTtftEmpty')}</p> : (
+                <div className="h-44">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <LineChart data={rows} margin={{ top: 8, right: 8, left: -8, bottom: 0 }}>
+                      <CartesianGrid strokeDasharray="3 3" className="stroke-border" vertical={false} />
+                      <XAxis dataKey="bucket" type="category" tickFormatter={tickLabel} fontSize={10} minTickGap={24} tick={{ fill: 'var(--color-muted-foreground)' }} axisLine={{ stroke: 'var(--color-border)' }} tickLine={false} />
+                      <YAxis fontSize={10} unit=" ms" tick={{ fill: 'var(--color-muted-foreground)' }} axisLine={false} tickLine={false} />
+                      <Tooltip
+                        filterNull={false}
+                        cursor={{ stroke: 'var(--color-border)', strokeDasharray: '3 3' }}
+                        content={({ active, payload, label: bucket }) => {
+                          if (!active || !payload?.length || bucket == null) return null
+                          return (
+                            <div className="note-body min-w-36 px-3 py-2 text-xs tabular-nums">
+                              <p className="mb-1.5 border-b border-border/60 pb-1 font-mono text-[11px] font-medium text-muted-foreground">
+                                {bucketTitle(Number(bucket))}
+                              </p>
+                              <div className="space-y-1">
+                                {payload.map((entry) => (
+                                  <div key={String(entry.dataKey)} className="flex items-center justify-between gap-4">
+                                    <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+                                      <span className="h-2 w-2 rounded-full" style={{ backgroundColor: entry.color }} />
+                                      {entry.name}
+                                    </span>
+                                    <span className="font-medium text-foreground">
+                                      {entry.value == null ? '—' : `${formatCount(Number(entry.value), locale)} ms`}
+                                    </span>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          )
+                        }}
+                      />
+                      <Legend itemSorter={null} />
+                      <Line type="monotone" dataKey="p50" name="p50" stroke="var(--color-chart-1)" strokeWidth={1.75} dot={isolatedDot} connectNulls={false} isAnimationActive={false} />
+                      <Line type="monotone" dataKey="p95" name="p95" stroke="var(--color-chart-2)" strokeWidth={1.75} dot={isolatedDot} connectNulls={false} isAnimationActive={false} />
+                    </LineChart>
+                  </ResponsiveContainer>
+                </div>
+              )}
             </section>
           </>
         )}

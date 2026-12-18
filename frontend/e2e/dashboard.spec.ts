@@ -397,10 +397,13 @@ test('Dashboard 趋势口径用键盘切换后焦点仍在页签上，图表自�
   await expect(requests).toHaveAttribute('aria-pressed', 'true')
   // 口径页签在图表组件里面：切换不能把它重新挂载，否则键盘焦点会丢
   await expect(requests).toBeFocused()
-  const trend = page.getByRole('group', { name: '请求量与收入趋势', exact: true })
+  const trend = page.locator('[data-slot=dashboard-trend]')
+  await expect(trend.getByRole('heading')).toHaveText('请求量趋势')
   await trend.getByRole('button', { name: '数据表' }).click()
-  await expect(trend.getByRole('table')).toBeVisible()
+  await expect(trend.getByRole('table', { name: '请求量趋势' })).toBeVisible()
+  await expect(trend).not.toContainText('以浅色显示')
   await metrics.getByRole('button', { name: '收入' }).click()
+  await expect(trend.getByRole('heading')).toHaveText('收入趋势')
   await expect(trend.getByRole('table')).toHaveCount(0)
 })
 
@@ -664,7 +667,8 @@ test('Dashboard：刷新覆盖当前卡片，图表补零且日均按完整时�
   await page.getByRole('group', { name: '图表指标' }).getByRole('button', { name: '请求数', exact: true }).click()
   await expect(page.getByText('日均（含今日）').locator('..')).toContainText('1,200')
   await expect(page.getByText('单日峰值').locator('..')).toContainText('4,200 · 09-26')
-  const trend = page.getByRole('group', { name: '请求量与收入趋势', exact: true })
+  const trend = page.locator('[data-slot=dashboard-trend]')
+  await expect(trend.getByRole('group', { name: '请求量趋势', exact: true })).toBeVisible()
   await trend.getByRole('button', { name: '数据表', exact: true }).click()
   await expect(trend.locator('tbody tr')).toHaveCount(7)
   await expect(trend.locator('tbody tr').filter({ hasText: '2026-09-21' })).toContainText('0')
@@ -677,6 +681,25 @@ test('Dashboard：刷新覆盖当前卡片，图表补零且日均按完整时�
   await expect.poll(() => requests.filter((r) => r === '/admin/diagnose').length).toBe(healthCount + 1)
   // 刷新同时覆盖精简图表与完整汇总两路。
   await expect.poll(() => requests.filter((r) => r.startsWith('/admin/stats/trend')).length).toBe(before + 2)
+})
+
+test('运营趋势：收入 1 美元、1,000 次请求的均价不是零，表格说明不依赖颜色', async ({ page }) => {
+  await prepare(page)
+  await page.route('**/admin/stats/trend?*', route => route.fulfill({ json: {
+    days: 7, granularity: 'day', total: { requests: 1000, amount_micro: 1000000 },
+    window: { today: '2026-09-26', start_at: '2026-09-20 00:00:00', end_at: '2026-09-26 12:30:00', timezone: 'UTC' },
+    data: [{ bucket: '2026-09-26', requests: 1000, amount_micro: 1000000, tokens: 12000 }],
+  } }))
+  await page.goto('/admin')
+  const trend = page.locator('[data-slot=dashboard-trend]')
+  await expect(trend).toContainText('US$0.001')
+  await expect(trend).toContainText('以浅色显示')
+  await trend.getByRole('button', { name: '数据表' }).click()
+  await expect(trend).not.toContainText('以浅色显示')
+  await expect(trend.locator('tbody tr').last()).toContainText('截至目前')
+  await expect(trend.locator('tbody tr').last()).toContainText('US$1.00')
+  await trend.getByRole('button', { name: '返回图表' }).click()
+  await expect(trend).toContainText('以浅色显示')
 })
 
 test('Dashboard 综合趋势默认同屏展示数量与收入，单位独立且导出保留两项原始值', async ({ page }) => {

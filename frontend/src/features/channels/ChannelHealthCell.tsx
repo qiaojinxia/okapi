@@ -13,7 +13,7 @@ import { apiFetch } from '@/lib/api'
 import { formatBp, formatCount, formatMoneyAggregate, formatUpstreamBalance } from '@/lib/money'
 import { qk } from '@/lib/query-keys'
 import { cn } from '@/lib/utils'
-import { numberFormat } from '@/lib/intl-cache'
+import { dateTimeFormat, numberFormat } from '@/lib/intl-cache'
 
 // 时间线抽屉带着 recharts：点开才加载，渠道列表的首包不背它
 const ChannelTimelineDrawer = lazy(() => import('@/features/channels/ChannelTimelineDrawer').then((m) => ({ default: m.ChannelTimelineDrawer })))
@@ -284,6 +284,15 @@ export function useChannelHealth24h(enabled: boolean) {
   })
 }
 
+export function timelineZone(ms: number) {
+  const parts = dateTimeFormat('en-US', { timeZoneName: 'shortOffset' }).formatToParts(ms)
+  return parts.find(part => part.type === 'timeZoneName')!.value.replace('GMT', 'UTC')
+}
+
+export function formatChannelErrorRate(bp: number, errors: number, locale: string) {
+  return bp === 0 && errors > 0 ? `<${formatBp(1, locale)}` : formatBp(bp, locale)
+}
+
 const DEFAULT_SLOT_SECS = 1_800
 
 function slotStateOf(slot: ChannelHourlyBucket): 'idle' | 'ok' | 'warn' | 'bad' {
@@ -295,8 +304,8 @@ function slotStateOf(slot: ChannelHourlyBucket): 'idle' | 'ok' | 'warn' | 'bad' 
 
 const SLOT_BAR_CLASS = {
   idle: 'h-1 border border-muted-foreground/45',
-  ok: 'h-[38%] bg-muted-foreground/40',
-  warn: 'h-[68%] bg-warning',
+  ok: 'h-[38%] bg-success',
+  warn: 'h-[68%] bg-destructive',
   bad: 'h-full bg-destructive',
 }
 
@@ -310,36 +319,25 @@ function HealthBars({ hourly: slots, variant }: { hourly: ChannelHourlyBucket[];
   const hoverCard = (() => {
     const start = dayjs.unix(activeSlot.ts)
     const end = dayjs.unix(activeSlot.ts + stepSecs)
-    const sameDay = start.isSame(dayjs(), 'day')
-    const range = sameDay
-      ? `${start.format('HH:mm')} – ${end.format('HH:mm')}`
-      : `${start.format('MM-DD HH:mm')} – ${end.format('HH:mm')}`
+    const startZone = timelineZone(start.valueOf())
+    const endZone = timelineZone(end.valueOf())
+    const until = end.format(start.isSame(end, 'day') ? 'HH:mm' : 'MM-DD HH:mm')
+    const range = `${start.format('MM-DD HH:mm')}${startZone !== endZone ? ` ${startZone}` : ''} – ${until} ${endZone}`
     const state = slotStateOf(activeSlot)
     const okCount = Math.max(0, activeSlot.requests - activeSlot.errors)
     const errorBp = activeSlot.requests > 0 ? Math.round((activeSlot.errors / activeSlot.requests) * 10_000) : 0
-    const dotClass = {
-      idle: 'bg-muted-foreground/45',
-      ok: 'bg-success',
-      warn: 'bg-warning',
-      bad: 'bg-destructive',
-    }[state]
-    const statusTextClass = {
-      idle: 'text-muted-foreground',
-      ok: 'text-success-ink',
-      warn: 'text-warning-ink',
-      bad: 'text-destructive-ink',
-    }[state]
+    const statusTextClass = state === 'idle' ? 'text-muted-foreground' : state === 'ok' ? 'text-success-ink' : 'text-destructive-ink'
     return (
-      <div className="w-[224px] max-w-full space-y-1.5 text-left whitespace-normal">
-        <div className="flex items-center justify-between gap-2 border-b border-border/60 pb-1.5">
+      <div className="w-[252px] max-w-full space-y-1.5 text-left whitespace-normal">
+        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-border/60 pb-1.5">
           <span className="font-mono text-[11px] font-medium text-foreground tabular-nums">{range}</span>
           <span className={cn('inline-flex items-center gap-1 text-[11px] font-semibold tabular-nums', statusTextClass)}>
-            <span aria-hidden className={cn('size-1.5 shrink-0 rounded-full', dotClass)} />
+            <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-current" />
             {state === 'idle'
               ? t('admin:health24hNoTraffic')
               : state === 'ok'
                 ? t('admin:health24hAllSuccess')
-                : `${t('admin:health24hErrorRate')} ${formatBp(errorBp, i18n.language)}`}
+                : `${t('admin:health24hErrorRate')} ${formatChannelErrorRate(errorBp, activeSlot.errors, i18n.language)}`}
           </span>
         </div>
         {activeSlot.requests > 0 && (
@@ -347,11 +345,10 @@ function HealthBars({ hourly: slots, variant }: { hourly: ChannelHourlyBucket[];
             <span className="text-muted-foreground">
               {t('admin:channelUsageRequests', { n: formatCount(activeSlot.requests, i18n.language) })}
             </span>
-            <span className="font-medium text-foreground/90">
-              {t('admin:health24hSlotSuccess', {
-                ok: formatCount(okCount, i18n.language),
-                err: formatCount(activeSlot.errors, i18n.language),
-              })}
+            <span className="font-medium text-muted-foreground">
+              <span className={cn(okCount > 0 && 'text-success-ink')}>{t('admin:health24hSlotOk', { ok: formatCount(okCount, i18n.language) })}</span>
+              {' · '}
+              <span className={cn(activeSlot.errors > 0 && 'text-destructive-ink')}>{t('admin:health24hSlotFailed', { err: formatCount(activeSlot.errors, i18n.language) })}</span>
             </span>
           </div>
         )}
@@ -406,6 +403,11 @@ function HealthBars({ hourly: slots, variant }: { hourly: ChannelHourlyBucket[];
   )
 }
 
+export function channelTtft(row: { requests: number; ttft_samples?: number; ttft_p50_ms: number | null; ttft_p95_ms: number | null }) {
+  const sample = (value: number | null) => row.requests > 0 && value != null && (row.ttft_samples ?? value) > 0 ? value : null
+  return { p50: sample(row.ttft_p50_ms), p95: sample(row.ttft_p95_ms) }
+}
+
 export function Health24h({
   stat,
   channel,
@@ -414,22 +416,23 @@ export function Health24h({
 }: {
   emptyLabel: string
   stat: ChannelStatRow | undefined
-  channel: { id: number; name: string; provider: string }
+  channel: { id: number; displayName: string; provider: string }
   layout?: 'list' | 'card'
 }) {
   const { t, i18n } = useTranslation()
   const [open, setOpen] = useState(false)
   const idle = !stat || stat.requests === 0
   const errorRate = idle ? 0 : stat.error_rate_bp
-  const alertTone = errorRate >= BAD_BP ? 'text-destructive-ink' : errorRate >= WARN_BP ? 'text-warning-ink' : null
-  const showLatency = !idle && (stat.ttft_p50_ms > 0 || stat.ttft_p95_ms > 0 || stat.failovers > 0)
+  const rateColor = stat && (stat.errors > 0 || errorRate > 0) ? 'text-destructive-ink' : 'text-success-ink'
+  const { p50, p95 } = stat ? channelTtft(stat) : { p50: null, p95: null }
+  const showLatency = !idle && (p50 != null || p95 != null || stat.failovers > 0)
   const latency = showLatency && (
     <span data-slot="health-ttft" className={cn('flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-4 text-muted-foreground tabular-nums',
       layout === 'list' && '@min-[26rem]/health:col-start-2 @min-[26rem]/health:row-span-2 @min-[26rem]/health:row-start-1 @min-[26rem]/health:max-w-52 @min-[26rem]/health:justify-end')}>
-      {(stat.ttft_p50_ms > 0 || stat.ttft_p95_ms > 0) && (
+      {(p50 != null || p95 != null) && (
         <span className="[overflow-wrap:anywhere]">
-          TTFT {stat.ttft_p50_ms > 0 && <>p50 <span className="font-medium text-foreground/80">{formatCount(stat.ttft_p50_ms, i18n.language)} ms</span></>}
-          {stat.ttft_p95_ms > 0 && <>{stat.ttft_p50_ms > 0 && ' · '}p95 <span className="font-medium text-foreground/80">{formatCount(stat.ttft_p95_ms, i18n.language)} ms</span></>}
+          TTFT {p50 != null && <>p50 <span className="font-medium text-foreground/80">{formatCount(p50, i18n.language)} ms</span></>}
+          {p95 != null && <>{p50 != null && ' · '}p95 <span className="font-medium text-foreground/80">{formatCount(p95, i18n.language)} ms</span></>}
         </span>
       )}
       {stat.failovers > 0 && <Badge variant="warning">{t('admin:statFailovers')} {formatCount(stat.failovers, i18n.language)}</Badge>}
@@ -442,14 +445,14 @@ export function Health24h({
         aria-haspopup="dialog"
         className={cn('group/health -mx-2 -my-1 grid min-h-11 w-[calc(100%+1rem)] min-w-0 grid-cols-1 items-center gap-x-4 gap-y-1 rounded-lg px-2 py-1 text-left outline-none transition-colors hover:bg-accent/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
           layout === 'list' && '@min-[26rem]/health:grid-cols-[minmax(0,1fr)_auto]')}
-        title={idle || !stat.ttft_p95_ms ? t('admin:timelineOpen') : t('admin:health24hHint', { p95: stat.ttft_p95_ms })}
+        title={p95 == null ? t('admin:timelineOpen') : t('admin:health24hHint', { p95 })}
         onClick={() => setOpen(true)}
       >
         <span data-slot="health-24h" className="col-start-1 flex min-w-0 flex-wrap items-center gap-x-1 gap-y-0.5 text-xs text-muted-foreground tabular-nums @max-[17rem]/health:text-[11px]">
-          {!idle && <span className={cn('inline-flex items-center gap-1 font-medium', alertTone)}>
-            {alertTone && <TriangleAlert aria-hidden className="size-3.5 shrink-0" />}
-            {t(errorRate >= BAD_BP ? 'admin:health24hHighError' : 'admin:health24hErrorRate')}{' '}
-            <strong className={cn('text-base leading-5 font-semibold', !alertTone && 'text-foreground')}>{formatBp(errorRate, i18n.language)}</strong>
+          {!idle && <span className="inline-flex items-center gap-1 font-medium">
+            {errorRate >= WARN_BP && <TriangleAlert aria-hidden className="size-3.5 shrink-0 text-destructive-ink" />}
+            <span className={rateColor}>{t(errorRate >= BAD_BP ? 'admin:health24hHighError' : 'admin:health24hErrorRate')}</span>{' '}
+            <strong className={cn('text-base leading-5 font-semibold', rateColor)}>{formatChannelErrorRate(errorRate, stat.errors, i18n.language)}</strong>
           </span>}{' '}
           <span className={cn('inline-flex items-center gap-1', !idle && 'ml-auto')}>
             {t('admin:channelStatus24h')} ·{' '}

@@ -697,8 +697,12 @@ test('渠道健康时间线：点近 24h 打开抽屉、hours 进查询、空态
   await page.goto('/admin/channels')
   await page.getByTitle(/健康时间线|Last-24h error rate/).click()
   const drawer = page.getByRole('dialog')
-  await expect(drawer.getByRole('heading', { name: /openai-main/ })).toBeVisible()
+  await expect(drawer).toHaveAccessibleName('openai-main · 健康时间线')
+  await expect(drawer.getByRole('heading', { name: 'openai-main · 健康时间线' })).toBeVisible()
   await expect(drawer.getByText('该时间段内这条渠道没有流量。')).toBeVisible()
+  const allLogs = drawer.getByRole('link', { name: '查看日志 · 24 小时' })
+  await expect(allLogs).toHaveAttribute('href', /hours=24/)
+  await expect(allLogs).not.toHaveAttribute('href', /errors_only/)
   expect(timelineQs[0]).toBe('24')
 
   empty = false
@@ -707,11 +711,11 @@ test('渠道健康时间线：点近 24h 打开抽屉、hours 进查询、空态
   await expect(drawer.getByText('请求量（成功 / 失败）')).toBeVisible()
   await expect(drawer.getByText('首字时延', { exact: true })).toBeVisible()
   await expect(drawer.getByText(/25\.0/)).toBeVisible()
-  const logs = drawer.getByRole('link', { name: '查看这段时间的日志' })
+  const logs = drawer.getByRole('link', { name: '查看失败日志 · 6 小时' })
   await expect(logs).toHaveAttribute('href', /\/admin\/logs\?.*channel_id=42/)
   await expect(logs).toHaveAttribute('href', /hours=6/)
   await expect(logs).toHaveAttribute('href', /errors_only=true/)
-  const analytics = drawer.getByRole('link', { name: '在用量分析中查看' })
+  const analytics = drawer.getByRole('link', { name: '查看按日分析' })
   await expect(analytics).toHaveAttribute('href', /\/admin\/stats\?.*channel_id=42/)
   await expect(analytics).toHaveAttribute('href', /days=1/)
   await expect(drawer).toHaveAttribute('data-placement', 'right')
@@ -723,6 +727,12 @@ test('渠道健康时间线：点近 24h 打开抽屉、hours 进查询、空态
   await drawer.getByRole('button', { name: '近 7 天' }).click()
   await expect.poll(() => timelineQs.at(-1)).toBe('168')
   await expect(analytics).toHaveAttribute('href', /days=7/)
+  const weeklyLogs = drawer.getByRole('link', { name: '查看失败日志 · 7 天' })
+  await expect(weeklyLogs).toHaveAttribute('href', /hours=168/)
+  await expect(weeklyLogs).toHaveAttribute('href', /errors_only=true/)
+  await expect(weeklyLogs).toBeInViewport({ ratio: 1 })
+  await expect(drawer.getByText('p50、p95 分别取每小时内的最大值')).toBeVisible()
+  expect(await drawer.locator('[data-slot=drawer-body]').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
 
   await page.clock.fastForward(21_000)
   await page.route(/\/admin\/stats\/channels\/\d+\/timeline/, (route) =>
@@ -733,9 +743,9 @@ test('渠道健康时间线：点近 24h 打开抽屉、hours 进查询、空态
 })
 
 for (const variant of [
-  { width: 1440, theme: 'light', requests: 2, errors: 0 },
-  { width: 1440, theme: 'dark', requests: 4, errors: 1 },
-  { width: 390, theme: 'light', requests: 2, errors: 0 },
+  { width: 1440, theme: 'light', requests: 2, errors: 0, samples: 2 },
+  { width: 1440, theme: 'dark', requests: 4, errors: 1, samples: 2 },
+  { width: 390, theme: 'light', requests: 2, errors: 0, samples: 0 },
 ]) test(`渠道健康时间线可读性 ${variant.width} ${variant.theme}：稀疏请求柱不消失，汇总和堆叠数值准确`, async ({ page }) => {
   await prepare(page)
   await page.setViewportSize({ width: variant.width, height: 900 })
@@ -744,7 +754,8 @@ for (const variant of [
   const now = Math.floor(Date.now() / 300000) * 300000
   const bucket = (minutes: number) => new Date(now - minutes * 60000).toISOString().slice(0, 19).replace('T', ' ')
   const health = { channel_id: 42, name: 'sparse-test', provider: 'openai', requests: variant.requests, errors: variant.errors,
-    error_rate_bp: Math.round(variant.errors / variant.requests * 10000), ttft_p50_ms: 120, ttft_p95_ms: 800, ttft_p99_ms: 900,
+    error_rate_bp: Math.round(variant.errors / variant.requests * 10000), ttft_samples: variant.samples,
+    ttft_p50_ms: variant.samples ? 120 : null, ttft_p95_ms: variant.samples ? 800 : null, ttft_p99_ms: variant.samples ? 900 : null,
     failovers: 0, sticky_rate_bp: 0, tokens_per_1k_sec: 0, amount_micro: 0 }
   await page.route('**/admin/channels?*', (route) => route.fulfill({ json: { data: [{
     id: 42, name: 'sparse-test', provider: 'openai', api_base: 'https://fixture.invalid/v1', status: 1, priority: 0,
@@ -768,7 +779,20 @@ for (const variant of [
   const section = drawer.getByRole('region', { name: '请求量（成功 / 失败）' })
   await expect(section.locator('dl > div').nth(0)).toHaveText(`总计${variant.requests}`)
   await expect(section.locator('dl > div').nth(1)).toHaveText(`成功${variant.requests - variant.errors}`)
+  await expect(section.locator('dl > div').nth(1)).toHaveClass(/text-success-ink/)
   await expect(section.locator('dl > div').nth(2)).toHaveText(`失败${variant.errors}`)
+  await expect(section.locator('.recharts-bar-rectangle path').first()).toHaveAttribute('fill', 'var(--color-success)')
+  if (variant.errors > 0) {
+    await expect(section.locator('dl > div').nth(2)).toHaveClass(/text-destructive-ink/)
+    await expect(section.locator('.recharts-bar-rectangle path').last()).toHaveAttribute('fill', 'var(--color-destructive)')
+  }
+  const latency = drawer.getByRole('region', { name: '首字时延' })
+  if (variant.samples) {
+    await expect(latency.locator('.recharts-line-dots circle')).toHaveCount(4)
+  } else {
+    await expect(latency).toContainText('该时段暂无可用的首字时延样本。')
+    await expect(latency.locator('.recharts-wrapper')).toHaveCount(0)
+  }
   const bars = section.locator('.recharts-bar-rectangle path')
   await expect(bars).toHaveCount(variant.errors > 0 ? 3 : 2)
   for (const bar of await bars.all()) {
@@ -792,6 +816,91 @@ for (const variant of [
     await expect(section.locator('dl > div').nth(0)).toHaveText(`总计${variant.requests}`)
     await expect(bars).toHaveCount(variant.errors > 0 ? 3 : 2)
   }
+})
+
+for (const fixture of [
+  { timezoneId: 'Asia/Shanghai', view: 'cards', name: 'demo-user-82', shown: 'de***82', at: '2026-11-01T15:30:00Z',
+    zone: 'UTC+8', slot: '11-01 23:30 – 11-02 00:00 UTC+8', first: '11-01 23:30 UTC+8', next: '11-02 00:30 UTC+8',
+    axis: '11-02 01:30', hour: '11-01 23:00 UTC+8' },
+  { timezoneId: 'America/Los_Angeles', view: 'list', name: 'demo-user-82@example.com', shown: 'de***82@example.com', at: '2026-11-01T08:30:00Z',
+    zone: 'UTC-7 → UTC-8', slot: '11-01 01:30 UTC-7 – 01:00 UTC-8', first: '11-01 01:30 UTC-7', next: '11-01 01:30 UTC-8',
+    axis: '11-01 02:30 UTC-8', hour: '11-01 01:00 UTC-7' },
+]) test.describe(`渠道健康时间线 ${fixture.timezoneId}`, () => {
+  test.use({ timezoneId: fixture.timezoneId })
+  test('账号遮挡、跨日和夏令时、空桶断线与每小时峰值', async ({ page }) => {
+    const at = Date.parse(fixture.at)
+    const bucket = (minutes: number) => new Date(at + minutes * 60_000).toISOString().slice(0, 19).replace('T', ' ')
+    await page.clock.setFixedTime(new Date(at + 2 * 3_600_000))
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await page.setViewportSize({ width: 320, height: 844 })
+    await prepare(page)
+    await page.addInitScript(view => localStorage.setItem('okapi.channels.view', view), fixture.view)
+    await page.route('**/admin/channels?*', route => route.fulfill({ json: { data: [{
+      id: 42, name: fixture.name, provider: 'codex', status: 1, priority: 0, models: ['fixture-model'],
+      keys: [{ status: 1, account_label: fixture.name }], settings: {}, pools: ['default'],
+      pool_members: [{ pool_code: 'default', priority_override: null, weight_override: null }],
+      cost_milli: 1000, last_test: null, last_balance: null,
+    }], total: 1, enabled: 1 } }))
+    const health = { channel_id: 42, provider: 'codex', name: fixture.name, requests: 7, errors: 0, error_rate_bp: 0,
+      ttft_samples: 6, ttft_p50_ms: 180, ttft_p95_ms: 780, failovers: 0, tokens_per_1k_sec: 0 }
+    await page.route('**/admin/stats/channels?*', route => route.fulfill({ json: { data: [{ ...health, hourly: [
+      { ts: at / 1000, requests: 6, errors: 0 }, { ts: at / 1000 + 1800, requests: 0, errors: 0 },
+      { ts: at / 1000 + 3600, requests: 1, errors: 0 },
+    ] }] } }))
+    await page.route('**/admin/stats/channels/42/timeline?*', route => route.fulfill({ json: {
+      ...health, hours: Number(new URL(route.request().url()).searchParams.get('hours')), data: [
+        { ...health, bucket: bucket(0), requests: 3, ttft_samples: 3, ttft_p50_ms: 240, ttft_p95_ms: 600 },
+        { ...health, bucket: bucket(5), requests: 0, ttft_samples: 0, ttft_p50_ms: 0, ttft_p95_ms: 0 },
+        { ...health, bucket: bucket(10), requests: 3, ttft_samples: 3, ttft_p50_ms: 130, ttft_p95_ms: 870 },
+        { ...health, bucket: bucket(60), requests: 1, ttft_samples: 0, ttft_p50_ms: null, ttft_p95_ms: null },
+      ],
+    } }))
+    await page.goto('/admin/channels')
+    const card = page.locator('[data-slot=channel-card]')
+    await expect(card.locator('[data-slot=channel-name]')).toHaveText(fixture.shown)
+    await expect(card.getByRole('switch', { name: `参与调度：${fixture.shown}`, exact: true })).toBeChecked()
+    const caption = card.locator('span[aria-hidden=true]').filter({ hasText: /^调度$/ })
+    await expect(caption).toBeVisible()
+    expect(await card.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await page.setViewportSize({ width: 1366, height: 940 })
+    await expect(caption).toBeVisible()
+    const slot = card.locator('[data-slot=health-24h-bar]').first()
+    await slot.hover()
+    await expect(page.getByRole('tooltip')).toContainText(fixture.slot)
+    await slot.click()
+    const drawer = page.getByRole('dialog')
+    const title = `${fixture.shown} · 健康时间线`
+    await expect(drawer).toHaveAccessibleName(title)
+    await expect(drawer.getByRole('heading')).toHaveText(title)
+    await expect(drawer.locator('header')).toContainText(`近 24 小时 · 每 5 分钟 · ${fixture.zone}`)
+    await drawer.getByRole('button', { name: '近 6 小时' }).click()
+    await expect(drawer.locator('header')).toContainText(`近 6 小时 · 每 5 分钟 · ${fixture.zone}`)
+    const requests = drawer.getByRole('region', { name: '请求量（成功 / 失败）' })
+    const latency = drawer.getByRole('region', { name: '首字时延' })
+    const bars = requests.locator('.recharts-bar-rectangle path')
+    const dots = latency.locator('.recharts-line-dots circle')
+    await expect(bars).toHaveCount(3)
+    await expect(dots).toHaveCount(4)
+    for (const chart of [requests, latency]) await expect(chart.locator('.recharts-xAxis-tick-labels')).toContainText(fixture.axis)
+    await bars.first().hover()
+    await expect(requests.locator('.recharts-tooltip-wrapper')).toContainText(fixture.first)
+    await bars.last().hover()
+    await expect(requests.locator('.recharts-tooltip-wrapper')).toContainText(fixture.next)
+    await dots.first().hover()
+    const tip = latency.locator('.recharts-tooltip-wrapper')
+    await expect(tip).toContainText(fixture.first)
+    await latency.locator('.recharts-wrapper').hover({ position: { x: 94, y: 38 } })
+    await expect(tip).toContainText('—')
+    await expect(tip).not.toContainText('0 ms')
+    await drawer.getByRole('button', { name: '近 7 天' }).click()
+    await expect(drawer.locator('header')).toContainText(`近 7 天 · 每小时 · ${fixture.zone}`)
+    await expect(bars).toHaveCount(2)
+    await expect(dots).toHaveCount(2)
+    await dots.first().hover()
+    await expect(tip).toContainText(fixture.hour)
+    await expect(tip).toContainText('240 ms')
+    await expect(tip).toContainText('870 ms')
+  })
 })
 
 test('审计页：空态、条件进 URL、详情抽屉、翻页按 offset 取数', async ({ page }) => {
@@ -2807,7 +2916,7 @@ test('总览 KPI / 实时状态：overview?days= 与 realtime?window=60；切窗
   await expect(summary).not.toContainText('昨日')
   await expect(page.getByText(/近 7 天/).first()).toBeVisible()
   await expect(page.getByRole('heading', { name: '请求量与收入趋势' })).toBeVisible()
-  const trend = page.getByRole('group', { name: '请求量与收入趋势' })
+  const trend = page.locator('[data-slot=dashboard-trend]')
   await trend.getByRole('button', { name: '数据表' }).click()
   await expect(trend.getByRole('cell', { name: '42', exact: true })).toBeVisible()
 
@@ -2818,6 +2927,7 @@ test('总览 KPI / 实时状态：overview?days= 与 realtime?window=60；切窗
   const metric = page.getByLabel('图表指标')
   await metric.getByRole('button', { name: '收入' }).click()
   await expect(metric.getByRole('button', { name: '收入' })).toHaveAttribute('aria-pressed', 'true')
+  await expect(trend.getByRole('heading', { name: '收入趋势', exact: true })).toBeVisible()
   await trend.getByRole('button', { name: '数据表' }).click()
   await expect(trend.getByRole('cell', { name: /\$1\.23/ })).toBeVisible()
 

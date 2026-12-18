@@ -19,10 +19,9 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { ActionGroup, ICON_BUTTON_CLASS, IconButton } from '@/components/ui/icon-button'
 import { Menu, MenuItem, MenuSeparator } from '@/components/ui/menu'
-import { Switch } from '@/components/ui/switch'
 import { Tooltip } from '@/components/ui/tooltip'
 import { formatClientLabel } from '@/features/channels/AllowedClientsEditor'
-import { ChannelConcurrency, ChannelSummary } from './channel-summary'
+import { ChannelConcurrency, ChannelScheduleSwitch, ChannelSummary } from './channel-summary'
 import { useAccountCapabilities } from '@/features/channels/account-controls/api'
 import type { ChannelEditFocus } from '@/features/channels/ChannelDrawer'
 import type { ChannelGridCardProps } from '@/features/channels/ChannelGridCard'
@@ -120,7 +119,7 @@ export function ChannelListRow({
                 <ChannelIdentity channel={c} egress={egress} onEdit={onEdit} />
               </div>
 
-              <div className="flex w-full min-w-0 max-w-full flex-wrap items-center justify-between gap-x-2 gap-y-1 sm:w-auto sm:justify-end sm:gap-x-3 sm:pl-2">
+              <div className="flex w-full min-w-0 max-w-full flex-wrap items-center justify-between gap-x-1.5 gap-y-1 sm:w-auto sm:justify-end">
                 <div data-slot="channel-status" className="flex min-w-0 max-w-full flex-wrap items-center gap-x-2 gap-y-1 max-sm:w-full max-sm:justify-between">
                   <KeyStateSummary
                     keys={c.keys}
@@ -156,18 +155,8 @@ export function ChannelListRow({
                 <span aria-hidden className="hidden h-5 w-px bg-border/70 sm:inline-block" />
 
                 {readOnly && <span className="text-xs font-medium text-muted-foreground">{t(enabled ? 'common:enabled' : 'common:disabled')}</span>}
-                {!readOnly && <div key={stale ? 'loading' : 'ready'} className="flex min-w-0 items-center gap-2 max-sm:grow max-sm:justify-between md:gap-2.5">
-                  <div className="flex items-center gap-1">
-                    <Switch
-                      hideLabel
-                      className="[&>span:last-child]:mt-0 max-md:min-h-11 max-md:min-w-11 max-md:items-center max-md:justify-center"
-                      label={t('admin:channelScheduleToggle', { name: shownChannelName(c) })}
-                      checked={enabled}
-                      disabled={statusPending || stale}
-                      onChange={onToggleStatus}
-                    />
-                    <span aria-hidden className="hidden text-xs whitespace-nowrap text-muted-foreground min-[380px]:max-sm:inline">{t('admin:channelScheduleLabel')}</span>
-                  </div>
+                {!readOnly && <div key={stale ? 'loading' : 'ready'} className="flex min-w-0 flex-wrap items-center gap-1.5 max-sm:grow max-sm:justify-between">
+                  <ChannelScheduleSwitch name={shownChannelName(c)} enabled={enabled} disabled={statusPending || stale} onChange={onToggleStatus} />
                   <ActionGroup label={t('common:actions')} className="bg-transparent shadow-none ring-0 dark:bg-transparent">
                     <IconButton
                       icon={Pin}
