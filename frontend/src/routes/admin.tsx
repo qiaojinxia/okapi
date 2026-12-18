@@ -53,7 +53,7 @@ function AdminLayout() {
     {
       title: t('admin:navSupply'),
       items: [
-        { to: '/admin/channels', label: t('admin:channels'), icon: Server, permission: 'channel.read' },
+        { to: '/admin/channels', label: t('admin:channels'), icon: Server, permission: 'channel.read', allowOwnScope: true },
         { to: '/admin/pools', label: t('admin:poolsTitle'), icon: Network, permission: 'channel.read' },
         { to: '/admin/proxies', label: t('admin:proxiesTitle'), icon: Globe, permission: 'channel.read' },
       ],
@@ -69,8 +69,8 @@ function AdminLayout() {
     {
       title: t('admin:navGrowth'),
       items: [
-        { to: '/admin/plans', label: t('admin:planListTitle'), icon: Package, permission: 'pricing.write' },
-        { to: '/admin/codes', label: t('admin:redeemNav'), icon: Gift, permission: 'pricing.write' },
+        { to: '/admin/plans', label: t('admin:planListTitle'), icon: Package, permission: ['pricing.read', 'pricing.write', 'user.balance_adjust'] },
+        { to: '/admin/codes', label: t('admin:redeemNav'), icon: Gift, permission: ['pricing.read', 'pricing.write', 'user.balance_adjust'] },
       ],
     },
     {
@@ -97,7 +97,7 @@ function AdminLayout() {
       items: [
         { to: '/admin/settings', label: t('admin:settingsTitle'), icon: Settings, permission: 'settings.read' },
         { to: '/admin/monitor', label: t('monitor:title'), icon: Activity, permission: 'settings.read' },
-        { to: '/admin/ops', label: t('admin:opsTitle'), icon: Wrench, permission: 'settings.write' },
+        { to: '/admin/ops', label: t('admin:opsTitle'), icon: Wrench, permission: ['settings.write', 'billing.read', 'billing.refund', 'cache.flush'] },
         { to: '/admin/audit', label: t('admin:auditTitle'), icon: History, permission: 'audit.read' },
       ],
     },

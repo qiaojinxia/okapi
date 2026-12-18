@@ -20,7 +20,7 @@ import type { NavGroup, NavItem } from '@/components/sidebar-nav'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Tooltip } from '@/components/ui/tooltip'
-import { useMe, usePermission } from '@/hooks/use-auth'
+import { useMe, usePermissionScope } from '@/hooks/use-auth'
 import { useMediaQuery } from '@/hooks/use-media-query'
 import { useModalFocus } from '@/hooks/use-modal-focus'
 import { toast } from '@/components/ui/toast'
@@ -111,7 +111,15 @@ export function Shell({ nav: rawNav, workspace, children, fitViewport = false, o
   const pageKey = useMatches({ select: (matches) => matches[matches.length - 1]?.pathname ?? '' })
   const [initialPageKey, setInitialPageKey] = useState<string | null>(pageKey)
   if (initialPageKey !== null && initialPageKey !== pageKey) setInitialPageKey(null)
-  const can = usePermission()
+  const scope = usePermissionScope()
+  const canAccess = (item: NavItem) => {
+    if (item.permission === undefined) return true
+    const list = Array.isArray(item.permission) ? item.permission : [item.permission]
+    return list.some((p) => {
+      const current = scope(p)
+      return current === 'all' || (item.allowOwnScope === true && current === 'own')
+    })
+  }
   const panel = useRef<HTMLElement>(null)
   const mobileOpen = open && !desktop
   useModalFocus(mobileOpen, panel, undefined, () => setOpen(false))
@@ -140,7 +148,7 @@ export function Shell({ nav: rawNav, workspace, children, fitViewport = false, o
   const nav = rawNav
     .map((g) => ({
       ...g,
-      items: g.items.filter((i) => i.permission === undefined || can(i.permission)),
+      items: g.items.filter(canAccess),
     }))
     .filter((g) => g.items.length > 0)
 
@@ -223,7 +231,7 @@ export function Shell({ nav: rawNav, workspace, children, fitViewport = false, o
           }
         }}
         className={cn(
-          'fixed inset-y-0 left-0 z-30 flex shrink-0 flex-col border-r border-sidebar-border bg-background text-sidebar-foreground',
+          'fixed inset-y-0 left-0 z-30 flex shrink-0 flex-col border-r border-sidebar-border bg-sidebar-panel text-sidebar-foreground',
           'w-72 max-w-[calc(100dvw-3rem)] transition-[translate] ease-[cubic-bezier(0.2,0,0,1)]',
           'md:sticky md:top-0 md:h-dvh md:w-[var(--nav-width)] md:translate-x-0 md:overflow-clip md:transition-[width] md:duration-200 md:[&>*]:w-[calc(var(--nav-width)-1px)]',
           mobileOpen ? 'translate-x-0 shadow-drawer duration-250' : '-translate-x-full duration-180',
@@ -264,7 +272,7 @@ export function Shell({ nav: rawNav, workspace, children, fitViewport = false, o
         />
 
         <div className={cn('shrink-0 space-y-1.5 border-t border-sidebar-border py-2', rail ? 'px-2.5' : 'px-3')}>
-          {workspace && (workspace.permission === undefined || can(workspace.permission)) && (
+          {workspace && canAccess(workspace) && (
             <div>
               {!rail && <p className="truncate px-3 pb-1 text-xs font-medium text-muted-foreground">{t('common:switchWorkspace')}</p>}
               <NavLink item={workspace} rail={rail} onClick={() => setOpen(false)} />

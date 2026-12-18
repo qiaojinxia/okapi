@@ -136,8 +136,11 @@ pub async fn me(
     let (sub, sub_until) = sub_res?;
     let sub_active = sub_until > chrono::Utc::now().timestamp();
     let (key_info, username, balance_expires_at) = profile_res?;
-    // super_admin 与"未绑定自定义角色的 admin"都是全权（对齐 new-api 迁移习惯）
-    let permissions: Vec<String> = if key.role >= 100 {
+    // super_admin 与"未绑定自定义角色的 admin"都是全权（对齐 new-api 迁移习惯）；
+    // 受限子 key 不得访问 /admin/* 或管理 MCP 工具，生效权限点返回空以避免前端露出失效入口。
+    let permissions: Vec<String> = if key.is_restricted() {
+        Vec::new()
+    } else if key.role >= 100 {
         vec!["*".to_owned()]
     } else if key.role >= 10 {
         key.permissions

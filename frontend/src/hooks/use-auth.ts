@@ -48,18 +48,29 @@ export function useMe() {
   })
 }
 
-/// 按权限点判断某个入口是否该出现。
-///
-/// 与后端 `AuthedKey::has_permission` 同语义（`*` 通配全权）。前端只用它决定
-/// **显示**，真正的拦截仍在后端——隐藏入口是体验，不是安全边界。
-///
-/// 数据未回来时返回 false（宁可少显示一瞬，也不要闪出一个马上消失的入口）。
-/// 收生成好的 `PermissionCode`：权限点写错在编译期就报出来，而不是让入口对自定义角色静默消失。
-export function usePermission(): (permission: PermissionCode) => boolean {
+export type PermissionScope = 'all' | 'own' | 'denied'
+
+/// 返回某权限点的生效范围，与后端 `AuthedKey::permission_scope` 同语义：
+/// `*`、`{p}`、`{p}.all` → `'all'`；`{p}.own` → `'own'`；其余或数据未回来时 → `'denied'`。
+/// 前端只用它决定**显示**，真正的拦截仍在后端——隐藏入口是体验，不是安全边界。
+export function usePermissionScope(): (permission: PermissionCode) => PermissionScope {
   const me = useMe()
   const perms = me.data?.permissions
   return (permission: PermissionCode) => {
-    if (perms === undefined) return false
-    return perms.includes('*') || perms.includes(permission)
+    if (perms === undefined) return 'denied'
+    if (perms.includes('*') || perms.includes(permission) || perms.includes(`${permission}.all`)) {
+      return 'all'
+    }
+    if (perms.includes(`${permission}.own`)) return 'own'
+    return 'denied'
   }
+}
+
+/// 按权限点判断某个入口是否具备全量（`all`）权限。
+///
+/// 与后端 `AuthedKey::has_permission` 同语义（`*` / `{p}` / `{p}.all`）。
+/// 收生成好的 `PermissionCode`：权限点写错在编译期就报出来，而不是让入口对自定义角色静默消失。
+export function usePermission(): (permission: PermissionCode) => boolean {
+  const scope = usePermissionScope()
+  return (permission: PermissionCode) => scope(permission) === 'all'
 }

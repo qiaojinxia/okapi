@@ -20,13 +20,16 @@ def backend_permissions() -> set[str]:
 
 
 def frontend_references() -> dict[str, set[str]]:
-    """前端出现的 permission: 'x.y' → 文件集合。"""
+    """前端出现的 permission: 'x.y' 或 permission: ['x.y', 'z.w'] → 文件集合。"""
     out: dict[str, set[str]] = {}
     for pattern in FRONTEND_GLOBS:
         for path in glob.glob(pattern, recursive=True):
             src = open(path, encoding='utf-8').read()
-            for m in re.finditer(r"permission:\s*'([^']+)'", src):
+            for m in re.finditer(r"permission:\s*['\"]([^'\"]+)['\"]", src):
                 out.setdefault(m.group(1), set()).add(path)
+            for m in re.finditer(r"permission:\s*\[([^\]]+)\]", src, re.DOTALL):
+                for item in re.finditer(r"['\"]([^'\"]+)['\"]", m.group(1)):
+                    out.setdefault(item.group(1), set()).add(path)
     return out
 
 

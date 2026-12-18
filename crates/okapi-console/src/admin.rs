@@ -95,6 +95,20 @@ pub use self::users::{
     LeaderboardQuery, UserUsageQuery, leaderboard, list_users, user_overview, user_usage,
 };
 
+/// 受限子 key（带配额 / 模型白名单 / 过期 / IP / 限流任一限制）不得调用管理面接口，
+/// 防止管理员外发的子 key 借 `/admin/keys/{id}` 自我放宽限制或执行越权管理。
+fn reject_restricted_key(key: &AuthedKey, permission: &str) -> Result<(), AppError> {
+    if key.is_restricted() {
+        let label = format!("{permission}:restricted_key");
+        super::audit_fallback::note_denied(key.actor_user_id(), key.role, key.key_id, &label);
+        return Err(
+            AppError::new(StatusCode::FORBIDDEN, codes::PERMISSION_DENIED)
+                .with_param("restricted_key"),
+        );
+    }
+    Ok(())
+}
+
 /// 权限点守卫（IMPLEMENTATION §6.2）：403 时 param 携带缺失的权限点，便于排障。
 pub(super) async fn guard(
     state: &CoreState,
@@ -109,6 +123,7 @@ pub(super) async fn guard(
                 .with_param(permission.to_owned()),
         );
     }
+    reject_restricted_key(&key, permission)?;
     super::audit_fallback::note_actor(key.actor_user_id(), key.key_id, permission);
     Ok(key)
 }
@@ -145,6 +160,7 @@ pub(super) async fn guard_scoped(
             )
         }
         scope => {
+            reject_restricted_key(&key, base)?;
             super::audit_fallback::note_actor(key.actor_user_id(), key.key_id, base);
             Ok((key, scope))
         }

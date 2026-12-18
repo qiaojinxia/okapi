@@ -321,8 +321,11 @@ pub async fn set_user_groups(
     .fetch_optional(&state.pg)
     .await
     .map_err(okapi_store::StoreError::from)?;
-    if live.is_none() {
+    let Some(target_role) = live else {
         return Err(AppError::new(StatusCode::NOT_FOUND, codes::NOT_FOUND));
+    };
+    if user_id != actor.actor_user_id() {
+        super::super::user_management::check_target_role(actor.role, target_role)?;
     }
     // 同一分组列两次会撞 user_groups 主键回 500；优先级该取哪一个也说不清，直接拒
     let mut seen = std::collections::HashSet::new();

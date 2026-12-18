@@ -117,7 +117,8 @@ pub(super) async fn explain_bill(
     .await
     .map_err(okapi_store::StoreError::from)?
     .ok_or_else(|| AppError::new(axum::http::StatusCode::NOT_FOUND, "record_not_found"))?;
-    let is_admin = key.permission_scope(permissions::BILLING_READ) == PermScope::All;
+    let is_admin =
+        !key.is_restricted() && key.permission_scope(permissions::BILLING_READ) == PermScope::All;
     if row.user_id != key.user_id && !is_admin {
         return Err(AppError::new(
             axum::http::StatusCode::FORBIDDEN,

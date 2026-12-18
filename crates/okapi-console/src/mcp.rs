@@ -287,6 +287,9 @@ async fn mcp_write_enabled(state: &AppState) -> bool {
 }
 
 fn allowed(key: &AuthedKey, spec: &ToolSpec) -> bool {
+    if (spec.permission.is_some() || spec.write) && key.is_restricted() {
+        return false;
+    }
     let resource_ok = match spec.permission {
         None => true,
         Some(perm)

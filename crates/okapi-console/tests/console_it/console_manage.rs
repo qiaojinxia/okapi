@@ -1670,3 +1670,274 @@ async fn codes_reject_separators_and_overlong_text_is_a_bad_request() {
     assert_eq!(status, 400, "{resp}");
     assert_eq!(resp["error"]["param"], "value_too_long");
 }
+
+/// 权限系统 P0 回归：
+/// - 受限子 key 不得访问 `/admin/*`（`guard` / `guard_scoped`）或管理 MCP 工具，`/api/me` 返回空权限；
+/// - `.all` 后缀与无后缀同权（不再误判为 Denied）；
+/// - 普通 admin 不得封禁/改组同级 admin，也不得改/删同级 admin 或 super_admin 的 API key；
+/// - `assign_role` 省略 `admin_role_id` 保持原绑定不静默提权，显式 `null` 才解绑，禁止自我降级/自绑角色，
+///   且 `assign_user_role` 在事务内阻止降级最后一名活跃超管。
+async fn make_admin_user(env: &Env, tag: &str) -> (i64, i64, String) {
+    let uid = okapi_store::provision::create_user(&env.pg, &format!("mg-{tag}-{}", env.suffix))
+        .await
+        .unwrap();
+    sqlx::query("UPDATE users SET role = 10 WHERE id = $1")
+        .bind(uid)
+        .execute(&env.pg)
+        .await
+        .unwrap();
+    let tok = format!("sk-{tag}-{}", env.suffix);
+    let kid = okapi_store::provision::create_api_key(&env.pg, uid, &hash(&tok), tag)
+        .await
+        .unwrap();
+    (uid, kid, tok)
+}
+
+async fn assert_restricted_key_blocked(env: &Env, super_id: i64) {
+    let restricted_token = format!("sk-rest-{}", env.suffix);
+    let restricted_key_id = okapi_store::provision::create_api_key(
+        &env.pg,
+        super_id,
+        &hash(&restricted_token),
+        "sk-rest",
+    )
+    .await
+    .unwrap();
+    sqlx::query("UPDATE api_keys SET rpm_limit = 10 WHERE id = $1")
+        .bind(restricted_key_id)
+        .execute(&env.pg)
+        .await
+        .unwrap();
+
+    for (m, path, body) in [
+        (reqwest::Method::GET, "/admin/users".to_owned(), None),
+        (reqwest::Method::GET, "/admin/channels".to_owned(), None),
+        (
+            reqwest::Method::PATCH,
+            format!("/admin/keys/{restricted_key_id}"),
+            Some(json!({"rpm_limit": null})),
+        ),
+    ] {
+        let (st, resp) = req(m, env.console, &path, &restricted_token, body).await;
+        assert_eq!(st, 403, "{path}: {resp}");
+        assert_eq!(resp["error"]["param"], "restricted_key", "{path}: {resp}");
+    }
+    let (st, me) = req(
+        reqwest::Method::GET,
+        env.console,
+        "/api/me",
+        &restricted_token,
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{me}");
+    assert_eq!(me["permissions"], json!([]));
+    assert_eq!(me["key_limits"]["restricted"], true);
+
+    let (st, mcp_list) = req(
+        reqwest::Method::POST,
+        env.console,
+        "/mcp",
+        &restricted_token,
+        Some(json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}})),
+    )
+    .await;
+    assert_eq!(st, 200, "{mcp_list}");
+    let tool_names: Vec<&str> = mcp_list["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|t| t["name"].as_str())
+        .collect();
+    assert!(tool_names.contains(&"query_balance"), "{tool_names:?}");
+    assert!(!tool_names.contains(&"platform_kpi"), "{tool_names:?}");
+    assert!(!tool_names.contains(&"channel_create"), "{tool_names:?}");
+}
+
+async fn assert_role_hierarchy_protected(env: &Env, super_id: i64, super_key_id: i64) -> i64 {
+    let (_, actor_key_id, actor_tok) = make_admin_user(env, "adm-a").await;
+    let (peer_admin, peer_key_id, _) = make_admin_user(env, "adm-b").await;
+    let victim_key_id: i64 = sqlx::query_scalar("SELECT id FROM api_keys WHERE key_hash = $1")
+        .bind(hash(&env.victim_token))
+        .fetch_one(&env.pg)
+        .await
+        .unwrap();
+
+    for (m, path, body, expected_param) in [
+        (
+            reqwest::Method::POST,
+            format!("/admin/users/{peer_admin}/manage"),
+            Some(json!({"action": "ban"})),
+            "peer_admin_protected",
+        ),
+        (
+            reqwest::Method::PATCH,
+            format!("/admin/keys/{super_key_id}"),
+            Some(json!({"name": "pwn"})),
+            "super_admin_protected",
+        ),
+        (
+            reqwest::Method::DELETE,
+            format!("/admin/keys/{super_key_id}"),
+            None,
+            "super_admin_protected",
+        ),
+        (
+            reqwest::Method::PATCH,
+            format!("/admin/keys/{peer_key_id}"),
+            Some(json!({"name": "pwn"})),
+            "peer_admin_protected",
+        ),
+        (
+            reqwest::Method::DELETE,
+            format!("/admin/keys/{peer_key_id}"),
+            None,
+            "peer_admin_protected",
+        ),
+        (
+            reqwest::Method::POST,
+            format!("/admin/users/{peer_admin}/groups"),
+            Some(json!({"groups": []})),
+            "peer_admin_protected",
+        ),
+        (
+            reqwest::Method::POST,
+            format!("/admin/users/{super_id}/groups"),
+            Some(json!({"groups": []})),
+            "super_admin_protected",
+        ),
+    ] {
+        let (st, resp) = req(m, env.console, &path, &actor_tok, body).await;
+        assert_eq!(st, 403, "{path}: {resp}");
+        assert_eq!(resp["error"]["param"], expected_param, "{path}: {resp}");
+    }
+    for kid in [actor_key_id, victim_key_id] {
+        let (st, resp) = req(
+            reqwest::Method::PATCH,
+            env.console,
+            &format!("/admin/keys/{kid}"),
+            &actor_tok,
+            Some(json!({"name": "renamed"})),
+        )
+        .await;
+        assert_eq!(st, 200, "kid={kid}: {resp}");
+    }
+    peer_admin
+}
+
+async fn assert_assign_role_semantics(env: &Env, super_id: i64, peer_admin: i64, role_id: i64) {
+    let post = |path: String, body: Value| async move {
+        req(
+            reqwest::Method::POST,
+            env.console,
+            &path,
+            &env.admin_token,
+            Some(body),
+        )
+        .await
+    };
+    let peer_path = || format!("/admin/users/{peer_admin}/role");
+    let (st, resp) = post(peer_path(), json!({"role": 10, "admin_role_id": role_id})).await;
+    assert_eq!(st, 200, "{resp}");
+    // 省略 admin_role_id：必须保留原绑定，不得清空为 NULL
+    let (st, resp) = post(peer_path(), json!({"role": 10})).await;
+    assert_eq!(st, 200, "{resp}");
+    let bound: Option<i64> = sqlx::query_scalar("SELECT admin_role_id FROM users WHERE id = $1")
+        .bind(peer_admin)
+        .fetch_one(&env.pg)
+        .await
+        .unwrap();
+    assert_eq!(bound, Some(role_id), "省略 admin_role_id 不得清空绑定");
+    // 显式传 null：解绑
+    let (st, resp) = post(peer_path(), json!({"admin_role_id": null})).await;
+    assert_eq!(st, 200, "{resp}");
+    let bound: Option<i64> = sqlx::query_scalar("SELECT admin_role_id FROM users WHERE id = $1")
+        .bind(peer_admin)
+        .fetch_one(&env.pg)
+        .await
+        .unwrap();
+    assert_eq!(bound, None, "显式 null 应解绑");
+    // 禁止自我降级 / 自绑自定义角色
+    for body in [json!({"role": 10}), json!({"admin_role_id": role_id})] {
+        let (st, resp) = post(format!("/admin/users/{super_id}/role"), body.clone()).await;
+        assert_eq!(st, 400, "{body}: {resp}");
+        assert_eq!(resp["error"]["param"], "self_target", "{body}: {resp}");
+    }
+    // 事务级最后活跃超管保护（临时把同库其余历史超管降为 10，断言后恢复）
+    let other_supers: Vec<i64> = sqlx::query_scalar(
+        "SELECT id FROM users WHERE role >= 100 AND status = 1 AND deleted_at IS NULL AND id <> $1",
+    )
+    .bind(super_id)
+    .fetch_all(&env.pg)
+    .await
+    .unwrap();
+    if !other_supers.is_empty() {
+        sqlx::query("UPDATE users SET role = 10 WHERE id = ANY($1)")
+            .bind(&other_supers)
+            .execute(&env.pg)
+            .await
+            .unwrap();
+    }
+    let outcome = okapi_store::admin::assign_user_role(&env.pg, super_id, Some(10), None)
+        .await
+        .unwrap();
+    if !other_supers.is_empty() {
+        sqlx::query("UPDATE users SET role = 100 WHERE id = ANY($1)")
+            .bind(&other_supers)
+            .execute(&env.pg)
+            .await
+            .unwrap();
+    }
+    assert_eq!(
+        outcome,
+        okapi_store::admin::AssignRoleOutcome::LastSuperAdmin,
+        "不得降级最后一名活跃超管"
+    );
+}
+
+#[tokio::test]
+async fn permission_p0_hardening_guards_restricted_keys_hierarchy_and_role_assign() {
+    let env = setup().await;
+    let (super_id, super_key_id): (i64, i64) =
+        sqlx::query_as("SELECT user_id, id FROM api_keys WHERE key_hash = $1")
+            .bind(hash(&env.admin_token))
+            .fetch_one(&env.pg)
+            .await
+            .unwrap();
+
+    assert_restricted_key_blocked(&env, super_id).await;
+
+    // `.all` 后缀生效
+    let all_role_id = okapi_store::admin::create_admin_role(
+        &env.pg,
+        &format!("ch-all-{}", env.suffix),
+        "Channel All",
+        &json!(["channel.read.all"]),
+    )
+    .await
+    .unwrap();
+    let (admin_all, _, admin_all_token) = make_admin_user(&env, "all").await;
+    let (st, resp) = req(
+        reqwest::Method::POST,
+        env.console,
+        &format!("/admin/users/{admin_all}/role"),
+        &env.admin_token,
+        Some(json!({"role": 10, "admin_role_id": all_role_id})),
+    )
+    .await;
+    assert_eq!(st, 200, "{resp}");
+    for path in ["/admin/channels", "/admin/pools"] {
+        let (st, resp) = req(
+            reqwest::Method::GET,
+            env.console,
+            path,
+            &admin_all_token,
+            None,
+        )
+        .await;
+        assert_eq!(st, 200, ".all 应放行 {path}: {resp}");
+    }
+
+    let peer_admin = assert_role_hierarchy_protected(&env, super_id, super_key_id).await;
+    assert_assign_role_semantics(&env, super_id, peer_admin, all_role_id).await;
+}

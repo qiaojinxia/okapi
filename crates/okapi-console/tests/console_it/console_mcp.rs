@@ -212,7 +212,7 @@ async fn explain_bill_own_scope() {
     )
     .await
     .unwrap();
-    okapi_store::admin::assign_user_role(&env.pg, scoped_id, Some(10), Some(role))
+    okapi_store::admin::assign_user_role(&env.pg, scoped_id, Some(10), Some(Some(role)))
         .await
         .unwrap();
     let scoped = rpc(&env, &scoped_token, "tools/call", args.clone()).await;

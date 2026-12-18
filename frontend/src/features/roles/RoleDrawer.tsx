@@ -16,6 +16,11 @@ import { roleOptions, type RoleRow } from '@/features/roles/api'
 import { apiFetch } from '@/lib/api'
 import { describeError } from '@/lib/i18n'
 import { qk } from '@/lib/query-keys'
+import { cn } from '@/lib/utils'
+
+/// 后端支持 `.own` 属主范围的渠道权限点：在权限网格内提供直接切换，不必手写 JSON。
+const SCOPED_OWN = new Set(['channel.read', 'channel.write'])
+const isManagedOwn = (permission: string) => permission.endsWith('.own') && SCOPED_OWN.has(permission.slice(0, -4))
 
 export function rolePermissions(value: unknown): string[] | null {
   return Array.isArray(value) && value.every(p => typeof p === 'string') ? [...new Set<string>(value)] : null
@@ -57,9 +62,9 @@ export function RoleDrawer({ initial, quick, active, writable, onClose, onCancel
   const dirty = code !== (initial?.role_code ?? '') || name !== (initial?.display_name ?? '') || added.length > 0 || removed.length > 0
   useLayoutEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange])
   const catalog = permissions.data?.data ?? []
-  const extra = original?.filter(p => !catalog.includes(p)) ?? []
+  const extra = original?.filter(p => !catalog.includes(p) && !isManagedOwn(p)) ?? []
   const unknown = extra.filter(p => p !== '*' && !catalog.includes(p.replace(/\.(own|all)$/, '')))
-  const elevated = added.filter(p => !p.endsWith('.read') || original?.includes(`${p}.own`) || original?.includes(`${p}.all`))
+  const elevated = added.filter(p => !(p.endsWith('.read') || p.endsWith('.read.own')) || (p.endsWith('.read') && (original?.includes(`${p}.own`) || original?.includes(`${p}.all`))))
   const valid = writable && original && permissions.isSuccess && (initial || (roles.isSuccess && !roles.isFetching)) && !duplicate &&
     !unknown.some(p => picked.has(p)) && dirty && code.trim() !== '' && picked.size > 0
   const save = useMutation({
@@ -77,10 +82,23 @@ export function RoleDrawer({ initial, quick, active, writable, onClose, onCancel
       description: t('admin:workspaceRoleGrantHint', { code: code.trim(), permissions: elevated.join(', ') }),
       onConfirm: () => save.mutate() })
   }
+  const setScoped = (base: string, mode: 'none' | 'own' | 'all') => setPicked(previous => {
+    const next = new Set(previous)
+    next.delete(base)
+    next.delete(`${base}.own`)
+    next.delete(`${base}.all`)
+    if (mode === 'all') next.add(base)
+    else if (mode === 'own') next.add(`${base}.own`)
+    return next
+  })
   const toggle = (items: string[]) => setPicked(previous => {
     const next = new Set(previous)
-    const remove = items.every(p => next.has(p))
+    const remove = items.every(p => next.has(p) || (SCOPED_OWN.has(p) && next.has(`${p}.all`)))
     for (const p of items) {
+      if (SCOPED_OWN.has(p)) {
+        next.delete(`${p}.own`)
+        next.delete(`${p}.all`)
+      }
       if (remove) next.delete(p)
       else next.add(p)
     }
@@ -151,9 +169,32 @@ export function RoleDrawer({ initial, quick, active, writable, onClose, onCancel
                   <span className="text-sm font-medium">{domain}</span>
                   <Button variant="ghost" size="sm" className="text-xs text-primary-ink max-md:h-11" onClick={() => toggle(items)}>{t('admin:permToggleGroup')}</Button>
                 </div>
-                <div className="grid gap-x-3 @min-[28rem]/permissions:grid-cols-2 @min-[43rem]/permissions:grid-cols-3">
-                  {items.map(p => <Checkbox key={p} label={p} checked={picked.has(p)} onChange={() => toggle([p])}
-                    className="min-h-11 min-w-0 break-all font-mono md:min-h-9" />)}
+                <div className={cn('grid gap-x-3 @min-[28rem]/permissions:grid-cols-2', !items.some(p => SCOPED_OWN.has(p)) && '@min-[43rem]/permissions:grid-cols-3')}>
+                  {items.map(p => {
+                    if (!SCOPED_OWN.has(p)) {
+                      return <Checkbox key={p} label={p} checked={picked.has(p)} onChange={() => toggle([p])}
+                        className="min-h-11 min-w-0 break-all font-mono md:min-h-9" />
+                    }
+                    const hasAll = picked.has(p) || picked.has(`${p}.all`)
+                    const hasOwn = picked.has(`${p}.own`)
+                    return (
+                      <div key={p} className="flex min-w-0 items-center justify-between gap-2">
+                        <Checkbox label={p} checked={hasAll} onChange={() => setScoped(p, hasAll ? 'none' : 'all')}
+                          className="min-h-11 min-w-0 break-all font-mono md:min-h-9" />
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant={hasOwn ? 'secondary' : 'ghost'}
+                          aria-pressed={hasOwn}
+                          aria-label={`${p}.own`}
+                          className={cn('shrink-0 font-mono', hasOwn ? 'bg-primary-soft text-primary-ink ring-1 ring-inset ring-primary-soft-border' : 'text-muted-foreground')}
+                          onClick={() => setScoped(p, hasOwn ? 'none' : 'own')}
+                        >
+                          {t('admin:permScopeOwn')}
+                        </Button>
+                      </div>
+                    )
+                  })}
                 </div>
               </div>)}
             </>}

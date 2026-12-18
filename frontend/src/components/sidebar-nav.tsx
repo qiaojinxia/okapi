@@ -13,7 +13,10 @@ export interface NavItem {
   to: string
   label: string
   icon?: LucideIcon
-  permission?: PermissionCode
+  /// 单个权限点或任一满足（anyOf）的权限点数组。
+  permission?: PermissionCode | readonly PermissionCode[]
+  /// 允许 `*.own` 范围看到该入口（例如仅持有 `channel.read.own` 的渠道管理员）。
+  allowOwnScope?: boolean
 }
 
 export interface NavGroup {

@@ -169,28 +169,74 @@ pub async fn create_admin_role(
     Ok(id)
 }
 
-/// 调整用户平台角色与自定义子角色绑定。返回是否命中行。
+/// `assign_user_role` 的结果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AssignRoleOutcome {
+    Updated,
+    NotFound,
+    LastSuperAdmin,
+}
+
+/// 调整用户平台角色与自定义子角色绑定。
+///
+/// `admin_role_id` 采用三态语义：`None` = 保持不变，`Some(None)` = 解绑，`Some(Some(id))` = 绑定。
+/// 降级 `super_admin` 时在事务内按 `id` 顺序锁住全部活跃超管行，防止并发降级留下零超管实例。
+// 入参来自 double_option 的三态补丁值，豁免理由同 console::double_option
+#[allow(clippy::option_option)]
 pub async fn assign_user_role(
     pool: &PgPool,
     user_id: i64,
     role: Option<i16>,
-    admin_role_id: Option<i64>,
-) -> Result<bool, StoreError> {
-    let result = sqlx::query!(
-        r#"
-        UPDATE users
-        SET role = COALESCE($2, role),
-            admin_role_id = $3,
-            updated_at = now()
-        WHERE id = $1 AND deleted_at IS NULL
-        "#,
-        user_id,
-        role,
-        admin_role_id
-    )
-    .execute(pool)
-    .await?;
-    Ok(result.rows_affected() > 0)
+    admin_role_id: Option<Option<i64>>,
+) -> Result<AssignRoleOutcome, StoreError> {
+    let mut tx = pool.begin().await?;
+    if role.is_some_and(|next| next < 100) {
+        let super_ids: Vec<i64> = sqlx::query_scalar(
+            "SELECT id FROM users
+             WHERE role >= 100 AND status = 1 AND deleted_at IS NULL
+             ORDER BY id
+             FOR UPDATE",
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        if super_ids.contains(&user_id) && super_ids.len() <= 1 {
+            return Ok(AssignRoleOutcome::LastSuperAdmin);
+        }
+    }
+    let result = match admin_role_id {
+        None => {
+            sqlx::query(
+                "UPDATE users
+                 SET role = COALESCE($2, role),
+                     updated_at = now()
+                 WHERE id = $1 AND deleted_at IS NULL",
+            )
+            .bind(user_id)
+            .bind(role)
+            .execute(&mut *tx)
+            .await?
+        }
+        Some(next_role_id) => {
+            sqlx::query(
+                "UPDATE users
+                 SET role = COALESCE($2, role),
+                     admin_role_id = $3,
+                     updated_at = now()
+                 WHERE id = $1 AND deleted_at IS NULL",
+            )
+            .bind(user_id)
+            .bind(role)
+            .bind(next_role_id)
+            .execute(&mut *tx)
+            .await?
+        }
+    };
+    tx.commit().await?;
+    Ok(if result.rows_affected() > 0 {
+        AssignRoleOutcome::Updated
+    } else {
+        AssignRoleOutcome::NotFound
+    })
 }
 
 // ---- API key 生命周期（用户自助 + 管理管控）----

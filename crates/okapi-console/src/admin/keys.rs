@@ -62,6 +62,31 @@ pub(super) fn ensure_positive(field: &str, value: Option<Option<i64>>) -> Result
     }
 }
 
+/// 阻止非同属主管理员改/删同级或更高角色用户的 key（防 admin 篡改 super_admin 或同级 admin 凭证）。
+async fn ensure_key_target_allowed(
+    state: &CoreState,
+    actor: &okapi_store::auth::AuthedKey,
+    key_id: i64,
+) -> Result<(), AppError> {
+    let owner: Option<(i64, i16)> = sqlx::query_as(
+        "SELECT k.user_id, u.role
+         FROM api_keys k
+         JOIN users u ON u.id = k.user_id
+         WHERE k.id = $1 AND k.deleted_at IS NULL",
+    )
+    .bind(key_id)
+    .fetch_optional(&state.pg)
+    .await
+    .map_err(okapi_store::StoreError::from)?;
+    let Some((owner_id, owner_role)) = owner else {
+        return Err(AppError::new(StatusCode::NOT_FOUND, codes::NOT_FOUND));
+    };
+    if owner_id != actor.actor_user_id() {
+        super::super::user_management::check_target_role(actor.role, owner_role)?;
+    }
+    Ok(())
+}
+
 /// PATCH /admin/keys/{id}：管理面改任意用户 key 的全部可写字段（含限额与分组覆盖）。
 pub async fn patch_api_key(
     State(state): State<CoreState>,
@@ -139,6 +164,7 @@ pub async fn patch_api_key(
             None => None,
         },
     };
+    ensure_key_target_allowed(&state, &actor, id).await?;
     let prev = super::super::audit_snapshots::api_key_snapshot(&state.pg, id, None).await;
     let changed = super::super::audit_snapshots::api_key_patch_changes(&patch);
     let touched = okapi_store::admin::patch_api_key(&state.pg, id, None, &patch).await?;
@@ -171,6 +197,7 @@ pub async fn delete_api_key(
     Path(id): Path<i64>,
 ) -> Result<Json<Value>, AppError> {
     let actor = guard(&state, &headers, permissions::USER_MANAGE).await?;
+    ensure_key_target_allowed(&state, &actor, id).await?;
     let prev = super::super::audit_snapshots::api_key_snapshot(&state.pg, id, None).await;
     let touched = okapi_store::admin::soft_delete_api_key(&state.pg, id, None).await?;
     let Some(touched) = touched else {

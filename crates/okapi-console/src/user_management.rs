@@ -8,6 +8,23 @@ use okapi_store::{
     mutate::{self, UserAction},
 };
 
+/// 校验目标用户角色不得高于或等于操作者（超管固定受 `super_admin_protected` 保护）。
+pub(crate) fn check_target_role(actor_role: i16, target_role: i16) -> Result<(), AppError> {
+    if target_role >= 100 {
+        return Err(
+            AppError::new(StatusCode::FORBIDDEN, codes::PERMISSION_DENIED)
+                .with_param("super_admin_protected"),
+        );
+    }
+    if target_role >= actor_role {
+        return Err(
+            AppError::new(StatusCode::FORBIDDEN, codes::PERMISSION_DENIED)
+                .with_param("peer_admin_protected"),
+        );
+    }
+    Ok(())
+}
+
 pub(super) async fn validate(
     state: &CoreState,
     actor: &AuthedKey,
@@ -29,12 +46,7 @@ pub(super) async fn validate(
         .await
         .map_err(okapi_store::StoreError::from)?
         .ok_or_else(|| AppError::new(StatusCode::NOT_FOUND, codes::NOT_FOUND))?;
-    if role >= 100 {
-        return Err(
-            AppError::new(StatusCode::FORBIDDEN, codes::PERMISSION_DENIED)
-                .with_param("super_admin_protected"),
-        );
-    }
+    check_target_role(actor.role, role)?;
     Ok(())
 }
 

@@ -67,9 +67,9 @@ export function UserDrawer({ row, focus, onCancel, ...surface }: UserDrawerProps
     usage: canAssist,
     balance: canCredit || canPrice,
     subscription: can('user.read'),
-    groups: canAssist && can('pricing.read') && can('user.manage'),
-    role: canAssign,
-    actions: can('user.manage') && me?.user_id !== userId && user.role < 100,
+    groups: canAssist && can('pricing.read') && can('user.manage') && (me?.user_id === userId || user.role < (me?.role ?? 0)),
+    role: canAssign && me?.user_id !== userId,
+    actions: can('user.manage') && me?.user_id !== userId && user.role < 100 && user.role < (me?.role ?? 0),
   }
   const labels = {
     usage: t('admin:userUsageTab'), balance: canCredit && canPrice ? t('admin:userBalanceAndPrice') : canCredit ? t('common:balance') : t('admin:usersMultiplier'),
@@ -160,7 +160,7 @@ export function UserDrawer({ row, focus, onCancel, ...surface }: UserDrawerProps
       </TabPanel>}
       {allowed.role && <TabPanel {...panel('role')} className="form-sections">
         {roles.isError && <ErrorState message={describeError(roles.error)} onRetry={() => void roles.refetch()} />}
-        <RoleSection userId={userId} username={user.username} roles={roles.data?.data ?? []} onDone={invalidate} onDirtyChange={setRoleDirty} />
+        <RoleSection userId={userId} username={user.username} currentRole={user.role} roles={roles.data?.data ?? []} onDone={invalidate} onDirtyChange={setRoleDirty} />
       </TabPanel>}
       {allowed.actions && <TabPanel {...panel('actions')} className="form-sections">
         <FieldGroup title={t('admin:userActions')} hint={t('admin:banHint')}>

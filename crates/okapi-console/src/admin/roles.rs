@@ -81,9 +81,9 @@ pub struct AssignRoleReq {
     /// 平台角色（1/10/100）；None = 不变。
     #[serde(default)]
     pub role: Option<i16>,
-    /// 自定义子角色 id；None = 解绑（admin 回到默认全权）。
-    #[serde(default)]
-    pub admin_role_id: Option<i64>,
+    /// 自定义子角色 id；省略 = 保持不变，null = 解绑（admin 回到默认全权），整数 = 绑定。
+    #[serde(default, deserialize_with = "super::super::double_option")]
+    pub admin_role_id: Option<Option<i64>>,
 }
 
 pub async fn assign_role(
@@ -98,8 +98,13 @@ pub async fn assign_role(
     {
         return Err(AppError::bad_request().with_param("role"));
     }
+    if user_id == actor.actor_user_id()
+        && (req.role.is_some_and(|r| r < actor.role) || req.admin_role_id.is_some())
+    {
+        return Err(AppError::bad_request().with_param("self_target"));
+    }
     // admin_role_id 有外键：不存在的子角色会让 UPDATE 撞约束变成 500，先挡成 404
-    if let Some(role_id) = req.admin_role_id {
+    if let Some(Some(role_id)) = req.admin_role_id {
         let known: bool =
             sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM admin_roles WHERE id = $1)")
                 .bind(role_id)
@@ -113,15 +118,31 @@ pub async fn assign_role(
         }
     }
     let prev = super::super::audit_snapshots::user_snapshot(&state.pg, user_id).await;
-    let hit = okapi_store::admin::assign_user_role(&state.pg, user_id, req.role, req.admin_role_id)
-        .await?;
-    if !hit {
-        return Err(AppError::new(StatusCode::NOT_FOUND, codes::NOT_FOUND));
+    match okapi_store::admin::assign_user_role(&state.pg, user_id, req.role, req.admin_role_id)
+        .await?
+    {
+        okapi_store::admin::AssignRoleOutcome::Updated => {}
+        okapi_store::admin::AssignRoleOutcome::NotFound => {
+            return Err(AppError::new(StatusCode::NOT_FOUND, codes::NOT_FOUND));
+        }
+        okapi_store::admin::AssignRoleOutcome::LastSuperAdmin => {
+            return Err(AppError::new(StatusCode::CONFLICT, codes::BAD_REQUEST)
+                .with_param("last_super_admin"));
+        }
     }
     state.sched.auth_flush().await;
     let prev_role = prev
         .as_ref()
         .and_then(|u| u.get("role").and_then(Value::as_i64));
+    let prev_admin_role_id = prev
+        .as_ref()
+        .and_then(|u| u.get("admin_role_id"))
+        .cloned()
+        .unwrap_or(Value::Null);
+    let after_admin_role_id = match req.admin_role_id {
+        None => prev_admin_role_id.clone(),
+        Some(next) => json!(next),
+    };
     audit(
         &state,
         &actor,
@@ -130,14 +151,14 @@ pub async fn assign_role(
         json!({
             "username": prev.as_ref().and_then(|u| u.get("username")),
             "role": req.role,
-            "admin_role_id": req.admin_role_id,
+            "admin_role_id": req.admin_role_id.map(|next| json!(next)),
             "before": {
                 "role": prev_role,
-                "admin_role_id": prev.as_ref().and_then(|u| u.get("admin_role_id")),
+                "admin_role_id": prev_admin_role_id,
             },
             "after": {
                 "role": req.role.map(i64::from).or(prev_role),
-                "admin_role_id": req.admin_role_id,
+                "admin_role_id": after_admin_role_id,
             },
         }),
     )

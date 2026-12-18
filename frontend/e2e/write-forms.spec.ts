@@ -908,6 +908,81 @@ test('角色工作区：非超管仅查看摘要，不请求编辑权限清单',
   expect(requests).not.toContain('GET /admin/permissions')
 })
 
+test('权限 P1：侧栏按 anyOf 与 .own 裁剪、角色抽屉切换 .own、解绑自定义角色发 null 并警示全权', async ({ page }) => {
+  // 1. 侧栏 anyOf + allowOwnScope：channel.read.own 仅见渠道不见渠道池；pricing.read 见套餐/兑换码；cache.flush 见运维
+  await prepare(page)
+  await page.route('**/api/me', route => route.fulfill({
+    json: { user_id: 2, key_id: 2, role: 10, group: 'default', balance_micro: 0, permissions: ['channel.read.own', 'pricing.read', 'cache.flush'] },
+  }))
+  await page.goto('/admin')
+  const nav = page.locator('aside nav').first()
+  await expect(nav.locator('a[href="/admin/channels"]')).toBeVisible()
+  await expect(nav.locator('a[href="/admin/pools"]')).toHaveCount(0)
+  await expect(nav.locator('a[href="/admin/plans"]')).toBeVisible()
+  await expect(nav.locator('a[href="/admin/codes"]')).toBeVisible()
+  await expect(nav.locator('a[href="/admin/ops"]')).toBeVisible()
+  await expect(nav.locator('a[href="/admin/users"]')).toHaveCount(0)
+  await expect(nav.locator('a[href="/admin/settings"]')).toHaveCount(0)
+
+  // 2. RoleDrawer：直接切换 channel.write.own 与 channel.write 互斥
+  const rolePosts: Json[] = []
+  await page.route('**/api/me', route => route.fulfill({
+    json: { user_id: 1, key_id: 1, role: 100, group: 'default', balance_micro: 0, permissions: ['*'] },
+  }))
+  await page.route('**/admin/roles?*', route => route.fulfill({ json: { total: 0, data: [] } }))
+  await page.route('**/admin/permissions', route => route.fulfill({
+    json: { data: ['channel.read', 'channel.write'] },
+  }))
+  await page.route('**/admin/roles', route => {
+    if (route.request().method() !== 'POST') return route.fallback()
+    rolePosts.push(route.request().postDataJSON())
+    return route.fulfill({ json: { admin_role_id: 9 } })
+  })
+  await page.goto('/admin/roles')
+  await page.getByRole('button', { name: '新建角色' }).first().click()
+  const editor = page.locator('[data-slot="role-workspace"]')
+  await editor.locator('#rcode').fill('ch_owner')
+  await editor.locator('#rname').fill('Channel Owner')
+  const ownRead = editor.getByRole('button', { name: 'channel.read.own' })
+  const ownWrite = editor.getByRole('button', { name: 'channel.write.own' })
+  const allWrite = editor.getByRole('checkbox', { name: 'channel.write', exact: true })
+  await allWrite.check()
+  await ownWrite.click()
+  await expect(ownWrite).toHaveAttribute('aria-pressed', 'true')
+  await expect(allWrite).not.toBeChecked()
+  await ownRead.click()
+  const savedRole = page.waitForRequest(r => r.method() === 'POST' && r.url().endsWith('/admin/roles'))
+  await editor.getByRole('button', { name: '新建', exact: true }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: '确认授权' }).click()
+  await savedRole
+  expect([...(rolePosts[0].permissions as string[])].sort()).toEqual(['channel.read.own', 'channel.write.own'])
+
+  // 3. RoleSection：解绑自定义角色时（admin role=10）弹出全权警告并显式发送 null
+  const assignBodies: Json[] = []
+  await page.route('**/admin/users?*', route => route.fulfill({
+    json: { total: 1, data: [{ id: 8, username: 'bob', email: null, role: 10, status: 1, balance_micro: 0, admin_role_id: 9, price_multiplier: '1' }] },
+  }))
+  await page.route('**/admin/users/8/overview', route => route.fulfill({
+    json: { user: { id: 8, username: 'bob', role: 10, status: 1, balance_micro: 0, price_multiplier: '1' }, groups: [], keys: [] },
+  }))
+  await page.route('**/admin/users/8/role', route => {
+    assignBodies.push(route.request().postDataJSON())
+    return route.fulfill({ json: { ok: true } })
+  })
+  await page.goto('/admin/users')
+  await page.getByRole('row').filter({ hasText: 'bob' }).getByRole('button', { name: '管理', exact: true }).click()
+  const userDrawer = page.locator('[data-slot="user-workspace"]')
+  await userDrawer.getByRole('tab', { name: '角色', exact: true }).click()
+  await userDrawer.locator('#arole').selectOption('__clear__')
+  await userDrawer.getByRole('button', { name: '应用角色' }).click()
+  const alert = page.getByRole('alertdialog')
+  await expect(alert).toContainText('默认全权访问')
+  const assigned = page.waitForRequest(r => r.method() === 'POST' && r.url().endsWith('/admin/users/8/role'))
+  await alert.getByRole('button', { name: '应用角色' }).click()
+  await assigned
+  expect(assignBodies).toEqual([{ admin_role_id: null }])
+})
+
 test('角色工作区：权限点来自后端清单、整组切换、无权限不放行、按 code 提交；删除经确认框且 409 以错误码文案提示', async ({ page }) => {
   await prepare(page)
   const posts: Json[] = []
@@ -932,7 +1007,7 @@ test('角色工作区：权限点来自后端清单、整组切换、无权限�
   })
 
   await page.goto('/admin/roles')
-  await page.getByRole('button', { name: '新建角色' }).click()
+  await page.getByRole('button', { name: '新建角色' }).first().click()
   const drawer = page.locator('[data-slot="role-workspace"]')
   const create = drawer.getByRole('button', { name: '新建', exact: true })
   await drawer.locator('#rcode').fill('finance')

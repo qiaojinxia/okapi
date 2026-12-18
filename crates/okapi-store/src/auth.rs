@@ -94,7 +94,7 @@ impl AuthedKey {
         self.permission_scope(permission) == PermScope::All
     }
 
-    /// 带资源范围的权限判定（#6267）：`{base}` = 全部资源，`{base}.own` = 仅属主资源。
+    /// 带资源范围的权限判定（#6267）：`{base}` 与 `{base}.all` = 全部资源，`{base}.own` = 仅属主资源。
     #[must_use]
     pub fn permission_scope(&self, base: &str) -> PermScope {
         if self.role >= 100 {
@@ -106,7 +106,10 @@ impl AuthedKey {
         match &self.permissions {
             None => PermScope::All,
             Some(points) => {
-                if points.iter().any(|p| p == "*" || p == base) {
+                if points
+                    .iter()
+                    .any(|p| p == "*" || p == base || p.strip_suffix(".all") == Some(base))
+                {
                     PermScope::All
                 } else if points.iter().any(|p| p.strip_suffix(".own") == Some(base)) {
                     PermScope::Own
@@ -450,6 +453,34 @@ mod scope_tests {
         let key:AuthedKey=serde_json::from_value(serde_json::json!({"key_id":1,"user_id":1,"key_status":1,"quota_limited":false,"user_status":1,"role":10,"permissions":["channel.write.own"],"group_code":"default","pools":["default"],"multiplier_scaled":1_000_000})).unwrap();
         assert_eq!(key.permission_scope("channel.write"), PermScope::Own);
         assert!(!key.has_permission("channel.write"));
+    }
+
+    #[test]
+    fn all_suffix_and_wildcard_grant_full_scope() {
+        let make = |role: i16, perms: serde_json::Value| -> AuthedKey {
+            serde_json::from_value(serde_json::json!({
+                "key_id": 1, "user_id": 1, "key_status": 1, "quota_limited": false,
+                "user_status": 1, "role": role, "permissions": perms,
+                "group_code": "default", "pools": ["default"], "multiplier_scaled": 1_000_000
+            }))
+            .unwrap()
+        };
+        let all_key = make(10, serde_json::json!(["channel.write.all"]));
+        assert_eq!(all_key.permission_scope("channel.write"), PermScope::All);
+        assert!(all_key.has_permission("channel.write"));
+        assert_eq!(all_key.permission_scope("channel.read"), PermScope::Denied);
+
+        let mixed = make(
+            10,
+            serde_json::json!(["channel.write.own", "channel.write.all"]),
+        );
+        assert_eq!(mixed.permission_scope("channel.write"), PermScope::All);
+
+        let wildcard = make(10, serde_json::json!(["*"]));
+        assert_eq!(wildcard.permission_scope("channel.write"), PermScope::All);
+
+        let user = make(1, serde_json::json!(["channel.write.all", "*"]));
+        assert_eq!(user.permission_scope("channel.write"), PermScope::Denied);
     }
 
     #[test]
