@@ -91,7 +91,10 @@ pub async fn session_key(
     let mut response = Json(json!({ "key_id": key_id, "api_key": token })).into_response();
     response
         .headers_mut()
-        .insert(header::CACHE_CONTROL, "no-store, private".parse().unwrap());
+        .insert(
+            header::CACHE_CONTROL,
+            axum::http::HeaderValue::from_static("no-store, private"),
+        );
     Ok(response)
 }
 
@@ -425,7 +428,10 @@ pub async fn create_key(
     .into_response();
     response
         .headers_mut()
-        .insert(header::CACHE_CONTROL, "no-store, private".parse().unwrap());
+        .insert(
+            header::CACHE_CONTROL,
+            axum::http::HeaderValue::from_static("no-store, private"),
+        );
     Ok(response)
 }
 

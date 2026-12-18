@@ -267,8 +267,10 @@ pub async fn flow(
             "entity_status": if other || !entity { Value::Null } else if key == "0" { json!("unassigned") } else { json!("missing") },
             "other": other, "value": v,
         });
-        if let Some(fields) = identities.get(id).and_then(Value::as_object) {
-            node.as_object_mut().unwrap().extend(fields.clone());
+        if let Some(fields) = identities.get(id).and_then(Value::as_object)
+            && let Some(obj) = node.as_object_mut()
+        {
+            obj.extend(fields.clone());
         }
         node
     }).collect();

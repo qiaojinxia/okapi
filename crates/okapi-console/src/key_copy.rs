@@ -21,12 +21,14 @@ pub async fn copy(
 ) -> Response {
     let result = read(&state, id, conn, &headers).await;
     let mut response = result.into_response();
-    response
-        .headers_mut()
-        .insert(header::CACHE_CONTROL, "no-store, private".parse().unwrap());
-    response
-        .headers_mut()
-        .insert(header::PRAGMA, "no-cache".parse().unwrap());
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("no-store, private"),
+    );
+    response.headers_mut().insert(
+        header::PRAGMA,
+        axum::http::HeaderValue::from_static("no-cache"),
+    );
     response
 }
 

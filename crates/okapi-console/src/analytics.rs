@@ -218,7 +218,7 @@ impl CubeQuery {
         self.start = w.start.to_string();
         self.end = (w.end + Days::new(1)).to_string();
         self.previous_start = (w.start - Days::new(u64::from(self.days())))
-            .max(chrono::NaiveDate::from_ymd_opt(1970, 1, 1).unwrap())
+            .max(chrono::DateTime::UNIX_EPOCH.date_naive())
             .to_string();
         self.window_meta = w.json();
         self.window_meta["start_at"] = json!(format!("{} 00:00:00", self.start));

@@ -48,7 +48,7 @@ fn merge(target: &mut Value, source: &Value) -> Result<(), &'static str> {
 /// Explicit zero is observed; null is absent; contradictory mirrors are errors.
 pub fn compatible_cache_details(value: &Value) -> Result<PromptTokensDetails, &'static str> {
     let root = value.as_object().ok_or("invalid_usage_object")?;
-    let mut details = Value::Object(Map::new());
+    let mut details = Map::new();
     for key in ["prompt_tokens_details", "input_tokens_details"] {
         if let Some(source) = root.get(key).filter(|v| !v.is_null()) {
             let source = source.as_object().ok_or("invalid_input_details")?;
@@ -58,29 +58,15 @@ pub fn compatible_cache_details(value: &Value) -> Result<PromptTokensDetails, &'
                 .chain(["audio_tokens", "image_tokens"])
             {
                 if let Some(value) = source.get(key) {
-                    merge(
-                        details
-                            .as_object_mut()
-                            .unwrap()
-                            .entry(key)
-                            .or_insert(Value::Null),
-                        value,
-                    )?;
+                    merge(details.entry(key).or_insert(Value::Null), value)?;
                 }
             }
         }
     }
     for key in CACHE_FIELDS {
         if let Some(source) = root.get(*key) {
-            merge(
-                details
-                    .as_object_mut()
-                    .unwrap()
-                    .entry(*key)
-                    .or_insert(Value::Null),
-                source,
-            )?;
+            merge(details.entry(*key).or_insert(Value::Null), source)?;
         }
     }
-    serde_json::from_value(details).map_err(|_| "invalid_cache_details")
+    serde_json::from_value(Value::Object(details)).map_err(|_| "invalid_cache_details")
 }

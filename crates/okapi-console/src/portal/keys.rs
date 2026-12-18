@@ -579,9 +579,10 @@ pub async fn rotate_key(
         "copy_available": ciphertext.is_some(),
     }))
     .into_response();
-    response
-        .headers_mut()
-        .insert(header::CACHE_CONTROL, "no-store, private".parse().unwrap());
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("no-store, private"),
+    );
     Ok(response)
 }
 

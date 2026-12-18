@@ -229,12 +229,13 @@ async fn viewer(state: &CoreState, headers: &HeaderMap) -> Result<Option<i64>, A
 }
 
 fn private_response(response: &mut Response) {
-    response
-        .headers_mut()
-        .insert(header::CACHE_CONTROL, "private, no-store".parse().unwrap());
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("private, no-store"),
+    );
     response.headers_mut().insert(
         header::VARY,
-        "Authorization, x-api-key, x-goog-api-key".parse().unwrap(),
+        axum::http::HeaderValue::from_static("Authorization, x-api-key, x-goog-api-key"),
     );
 }
 
