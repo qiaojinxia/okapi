@@ -4,7 +4,8 @@
 use axum::body::Bytes;
 use axum::http::{HeaderMap, HeaderValue, header};
 use okapi_engine::channel_test::ChannelPin;
-use okapi_engine::state::AppState;
+use okapi_engine::state::DataPlane;
+use okapi_kernel::state::CoreState;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -37,13 +38,19 @@ pub(super) struct ParsedResponse {
 
 #[derive(Clone)]
 pub(super) struct CallContext {
-    pub state: AppState,
+    pub state: CoreState,
+    pub data_plane: DataPlane,
     pub headers: HeaderMap,
     pub pin: ChannelPin,
 }
 
 impl CallContext {
-    pub(super) fn new(state: AppState, mut headers: HeaderMap, pin: ChannelPin) -> Self {
+    pub(super) fn new(
+        state: CoreState,
+        data_plane: DataPlane,
+        mut headers: HeaderMap,
+        pin: ChannelPin,
+    ) -> Self {
         headers.remove(crate::playground::SELECTED_KEY_HEADER);
         headers.insert(
             header::CONTENT_TYPE,
@@ -55,6 +62,7 @@ impl CallContext {
         );
         Self {
             state,
+            data_plane,
             headers,
             pin,
         }
@@ -67,21 +75,20 @@ pub(super) async fn invoke_pinned(
     body: &Value,
 ) -> Result<ParsedResponse, String> {
     let payload = serde_json::to_vec(body).map_err(|e| format!("encode request: {e}"))?;
-    let state = ctx.state.clone();
+    let data_plane = ctx.data_plane.clone();
     let headers = ctx.headers.clone();
     let pin = ctx.pin.clone();
     let trace = okapi_engine::diagnostics::Trace::new(&headers);
     let bytes = Bytes::from(payload);
 
     let call = async move {
-        let Ok(bridge) = state.data_plane() else {
+        let Ok(bridge) = data_plane.get() else {
             return Err("data plane unavailable".to_owned());
         };
-        let call_state = state.clone();
         let resp = match surface {
-            Surface::Chat => bridge.chat_completions(call_state, headers, bytes).await,
-            Surface::Responses => bridge.responses(call_state, headers, bytes).await,
-            Surface::Messages => bridge.messages(call_state, headers, bytes).await,
+            Surface::Chat => bridge.chat_completions(headers, bytes).await,
+            Surface::Responses => bridge.responses(headers, bytes).await,
+            Surface::Messages => bridge.messages(headers, bytes).await,
         };
         Ok(resp)
     };

@@ -6,7 +6,8 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use okapi_api::{codes, permissions};
-use okapi_engine::state::AppState;
+use okapi_engine::state::CacheInvalidator;
+use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use okapi_kernel::extract::Json as ExtractJson;
 use okapi_kernel::margin::{self, BlockEntry, BlockState, BreakerConfig};
@@ -15,7 +16,7 @@ use serde_json::{Value, json};
 
 /// GET /admin/margin-breaker：生效配置 + 全部条目（含 lifted，让人看见"谁解除的还在保护期"）。
 pub async fn list(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, AppError> {
     guard(&state, &headers, permissions::CHANNEL_READ).await?;
@@ -74,7 +75,8 @@ pub struct LiftReq {
 /// POST /admin/margin-breaker/lift：解除一对，并在 `lift_secs` 内免评估——
 /// 窗口里的旧亏损还在，不给这段时间它会在下一轮立刻被重新熔断。
 pub async fn lift(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
+    State(caches): State<CacheInvalidator>,
     headers: HeaderMap,
     ExtractJson(req): ExtractJson<LiftReq>,
 ) -> Result<Json<Value>, AppError> {
@@ -113,7 +115,7 @@ pub async fn lift(
             AppError::internal()
         })?;
     // 定向广播失效本进程与集群内所有数据面副本的 margin_cache
-    state.invalidate_cache(okapi_engine::state::CacheInvalidation::Margin);
+    caches.invalidate_cache(okapi_engine::state::CacheInvalidation::Margin);
     audit(
         &state,
         &actor,

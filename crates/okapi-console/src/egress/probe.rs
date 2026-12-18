@@ -5,7 +5,9 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::HeaderMap;
 use okapi_api::permissions;
-use okapi_engine::state::AppState;
+use okapi_engine::state::CacheInvalidator;
+use okapi_kernel::state::CoreState;
+use okapi_providers::HttpPool;
 use okapi_kernel::error::AppError;
 use okapi_kernel::extract::Json as ExtractJson;
 use okapi_kernel::extract::Path;
@@ -28,7 +30,7 @@ pub struct ProbeUrlReq {
 }
 
 pub(super) async fn probe_target(
-    state: &AppState,
+    state: &CoreState,
     target: Option<&str>,
 ) -> Result<String, AppError> {
     let target = target
@@ -52,11 +54,11 @@ pub(super) fn scrub(detail: &str, proxy_url: &str) -> String {
 }
 
 pub(super) async fn run_probe(
-    state: &AppState,
+    http: &HttpPool,
     proxy_url: &str,
     target: &str,
 ) -> (Value, ProbeOutcome) {
-    match okapi_providers::egress_probe::probe(&state.upstreams.http, Some(proxy_url), target).await
+    match okapi_providers::egress_probe::probe(http, Some(proxy_url), target).await
     {
         Ok(result) => (
             json!({
@@ -84,7 +86,9 @@ pub(super) enum ProbeOutcome {
 /// POST /admin/proxies/{id}/test：经该代理请求探测地址，记出口 IP / 国家 / 延迟。
 /// 成功即视为人工确认恢复（清熔断）；失败只记录。
 pub async fn test_proxy(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
+    State(http): State<HttpPool>,
+    State(caches): State<CacheInvalidator>,
     headers: HeaderMap,
     Path(id): Path<i64>,
     body: Option<Json<ProbeReq>>,
@@ -96,7 +100,7 @@ pub async fn test_proxy(
     let url = egress::proxy_url(&state.pg, id, state.master_key.as_deref())
         .await?
         .ok_or_else(not_found)?;
-    let (result, outcome) = run_probe(&state, &url, &target).await;
+    let (result, outcome) = run_probe(&http, &url, &target).await;
     let record = match &outcome {
         ProbeOutcome::Ok(r) => egress::ProbeRecord {
             ok: true,
@@ -120,7 +124,7 @@ pub async fn test_proxy(
     }
     if matches!(outcome, ProbeOutcome::Ok(_)) {
         // 恢复了：让缓存里被熔断滤掉的候选立刻回来
-        state.invalidate_cache(okapi_engine::state::CacheInvalidation::Channels);
+        caches.invalidate_cache(okapi_engine::state::CacheInvalidation::Channels);
     }
     audit(
         &state,
@@ -135,13 +139,14 @@ pub async fn test_proxy(
 
 /// POST /admin/proxies/test：保存前先试一个地址（不落库）。
 pub async fn test_proxy_url(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
+    State(http): State<HttpPool>,
     headers: HeaderMap,
     ExtractJson(req): ExtractJson<ProbeUrlReq>,
 ) -> Result<Json<Value>, AppError> {
     let (_actor, _) = guard_scoped(&state, &headers, permissions::CHANNEL_WRITE).await?;
     let (url, _) = parse_url(&req.url)?;
     let target = probe_target(&state, req.target.as_deref()).await?;
-    let (result, _) = run_probe(&state, &url, &target).await;
+    let (result, _) = run_probe(&http, &url, &target).await;
     Ok(Json(result))
 }

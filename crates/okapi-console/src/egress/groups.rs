@@ -9,7 +9,8 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use okapi_api::{codes, permissions};
-use okapi_engine::state::AppState;
+use okapi_engine::state::CacheInvalidator;
+use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use okapi_kernel::extract::Json as ExtractJson;
 use okapi_kernel::extract::Path;
@@ -28,7 +29,7 @@ pub(super) fn ensure_group_code(code: &str) -> Result<&str, AppError> {
 
 /// GET /admin/proxy-groups。
 pub async fn list_groups(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Query(q): Query<PageQuery>,
 ) -> Result<Json<Value>, AppError> {
@@ -51,7 +52,8 @@ pub struct UpsertGroupReq {
 
 /// POST /admin/proxy-groups：新建或覆盖（成员整组替换），同事务对账固定分配。
 pub async fn upsert_group(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
+    State(caches): State<CacheInvalidator>,
     headers: HeaderMap,
     ExtractJson(req): ExtractJson<UpsertGroupReq>,
 ) -> Result<Json<Value>, AppError> {
@@ -90,7 +92,7 @@ pub async fn upsert_group(
         },
     )
     .await?;
-    state.invalidate_cache(okapi_engine::state::CacheInvalidation::Channels);
+    caches.invalidate_cache(okapi_engine::state::CacheInvalidation::Channels);
     audit(
         &state,
         &actor,
@@ -104,7 +106,8 @@ pub async fn upsert_group(
 
 /// DELETE /admin/proxy-groups/{code}。被渠道直接绑定 / 是全局默认 → 409。
 pub async fn delete_group(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
+    State(caches): State<CacheInvalidator>,
     headers: HeaderMap,
     Path(code): Path<String>,
 ) -> Result<Json<Value>, AppError> {
@@ -114,7 +117,7 @@ pub async fn delete_group(
     if !egress::delete_group(&state.pg, &code).await? {
         return Err(not_found());
     }
-    state.invalidate_cache(okapi_engine::state::CacheInvalidation::Channels);
+    caches.invalidate_cache(okapi_engine::state::CacheInvalidation::Channels);
     audit(
         &state,
         &actor,
@@ -129,7 +132,7 @@ pub async fn delete_group(
 /// GET /admin/proxy-groups/{code}/assignments：有效出口是该组的全部 key 及其分配
 /// （含经全局默认继承的），供「哪个账号在哪个 IP 上」一览与手动调整。
 pub async fn group_assignments(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Path(code): Path<String>,
 ) -> Result<Json<Value>, AppError> {
@@ -161,7 +164,8 @@ pub struct AssignReq {
 
 /// POST /admin/proxy-groups/{code}/assignments：把一把 key 手动改分到组内另一个代理。
 pub async fn assign_key(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
+    State(caches): State<CacheInvalidator>,
     headers: HeaderMap,
     Path(code): Path<String>,
     ExtractJson(req): ExtractJson<AssignReq>,
@@ -177,7 +181,7 @@ pub async fn assign_key(
         .ok_or_else(not_found)?;
     ensure_channel_owner(&state, channel_id, &actor, scope).await?;
     egress::assign_key(&state.pg, req.key_id, req.proxy_id).await?;
-    state.invalidate_cache(okapi_engine::state::CacheInvalidation::Channels);
+    caches.invalidate_cache(okapi_engine::state::CacheInvalidation::Channels);
     audit(
         &state,
         &actor,
@@ -193,7 +197,7 @@ pub async fn assign_key(
 
 /// GET /admin/egress/default。
 pub async fn get_default(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, AppError> {
     guard_scoped(&state, &headers, permissions::CHANNEL_READ).await?;
@@ -203,7 +207,8 @@ pub async fn get_default(
 
 /// PUT /admin/egress/default：继承默认的渠道随之换出口（固定分配同事务对账）。要求 all 范围。
 pub async fn set_default(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
+    State(caches): State<CacheInvalidator>,
     headers: HeaderMap,
     ExtractJson(binding): ExtractJson<Binding>,
 ) -> Result<Json<Value>, AppError> {
@@ -219,7 +224,7 @@ pub async fn set_default(
     }
     validate_binding(&state, &binding, &actor, scope).await?;
     let report = egress::set_default_binding(&state.pg, &binding, actor.actor_user_id()).await?;
-    state.invalidate_cache(okapi_engine::state::CacheInvalidation::Channels);
+    caches.invalidate_cache(okapi_engine::state::CacheInvalidation::Channels);
     audit(
         &state,
         &actor,
@@ -235,7 +240,8 @@ pub async fn set_default(
 
 /// POST /admin/channels/{id}/egress：`{"mode":"inherit"|"direct"|"proxy"|"group", ...}`。
 pub async fn set_channel_egress(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
+    State(caches): State<CacheInvalidator>,
     headers: HeaderMap,
     Path(id): Path<i64>,
     ExtractJson(binding): ExtractJson<Binding>,
@@ -246,7 +252,7 @@ pub async fn set_channel_egress(
     let report = egress::set_channel_binding(&state.pg, id, &binding)
         .await?
         .ok_or_else(not_found)?;
-    state.invalidate_cache(okapi_engine::state::CacheInvalidation::Channels);
+    caches.invalidate_cache(okapi_engine::state::CacheInvalidation::Channels);
     audit(
         &state,
         &actor,

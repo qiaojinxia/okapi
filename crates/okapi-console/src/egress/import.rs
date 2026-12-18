@@ -5,7 +5,8 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::HeaderMap;
 use okapi_api::permissions;
-use okapi_engine::state::AppState;
+use okapi_engine::state::CacheInvalidator;
+use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use okapi_kernel::extract::Json as ExtractJson;
 use okapi_providers::http::ProxyEndpoint;
@@ -84,7 +85,8 @@ pub(super) fn import_line(line: &str, scheme: &str) -> Option<String> {
 /// 一个事务里建完；可选追加进代理组。回执逐行说明建了哪条、跳过哪条及原因。
 #[allow(clippy::too_many_lines)] // 校验 → 逐行解析 → 落库 → 入组的线性流程放同一视野
 pub async fn import_proxies(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
+    State(caches): State<CacheInvalidator>,
     headers: HeaderMap,
     ExtractJson(req): ExtractJson<ImportReq>,
 ) -> Result<Json<Value>, AppError> {
@@ -183,7 +185,7 @@ pub async fn import_proxies(
             json!({"line": line, "id": id, "name": name, "url_masked": endpoint.masked()})
         })
         .collect();
-    state.invalidate_cache(okapi_engine::state::CacheInvalidation::Channels);
+    caches.invalidate_cache(okapi_engine::state::CacheInvalidation::Channels);
     audit(
         &state,
         &actor,

@@ -4,7 +4,8 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use okapi_api::{codes, permissions};
-use okapi_engine::state::AppState;
+use okapi_engine::state::CacheInvalidator;
+use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use okapi_kernel::extract::Json as ExtractJson;
 use okapi_kernel::extract::Path;
@@ -37,7 +38,8 @@ pub struct UpsertGroupReq {
 
 /// 定价分组 upsert（改倍率后需 publish 生效；限额随鉴权缓存失效即时生效）。
 pub async fn upsert_group(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
+    State(caches): State<CacheInvalidator>,
     headers: HeaderMap,
     ExtractJson(req): ExtractJson<UpsertGroupReq>,
 ) -> Result<Json<Value>, AppError> {
@@ -78,12 +80,13 @@ pub async fn upsert_group(
     .await?;
     // 分组的池 / 限额变了，绑定该组的 key 鉴权缓存里还是旧值——与改角色同一动作，全量失效
     state.sched.auth_flush().await;
-    state.invalidate_cache(okapi_engine::state::CacheInvalidation::Pools);
+    caches.invalidate_cache(okapi_engine::state::CacheInvalidation::Pools);
     // 具备 pricing.publish 权限时，将单条分组变动增量合并进当前已发布价簿（不连坐模型定价草稿），
     // 保存即刻可用于套餐 / 用户 / Key 分配；仅具备 pricing.write 权限或站点尚未首发布时仍留草稿提示发布。
     let published_epoch = if actor.has_permission(permissions::PRICING_PUBLISH) {
         super::publish_group_delta(
             &state,
+            &caches,
             actor.actor_user_id(),
             super::GroupDelta::Upsert {
                 group_code,
@@ -169,7 +172,7 @@ pub(super) async fn ensure_group_usable(
 const MAX_GROUP_POOLS: usize = 8;
 
 /// 校验分组的有序池列表：去空白、不许重复、每个池都存在；空列表 = 只有 default。
-async fn group_pools(state: &AppState, requested: &[String]) -> Result<Vec<String>, AppError> {
+async fn group_pools(state: &CoreState, requested: &[String]) -> Result<Vec<String>, AppError> {
     let mut pools: Vec<String> = Vec::with_capacity(requested.len().max(1));
     for raw in requested {
         let code = super::super::identifiers::ensure_code("pools", raw.trim(), 32)?;
@@ -226,7 +229,8 @@ pub struct UpsertPoolReq {
 
 /// 渠道池 upsert（池 = 调度策略中心：成员集合 + 策略文档，docs/database.md §3.7）。
 pub async fn upsert_pool(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
+    State(caches): State<CacheInvalidator>,
     headers: HeaderMap,
     ExtractJson(req): ExtractJson<UpsertPoolReq>,
 ) -> Result<Json<Value>, AppError> {
@@ -268,7 +272,7 @@ pub async fn upsert_pool(
     )
     .await?;
     // 鉴权缓存里只有分组的池列表，没有池的策略：改池只需让路由缓存失效
-    state.invalidate_cache(okapi_engine::state::CacheInvalidation::Pools);
+    caches.invalidate_cache(okapi_engine::state::CacheInvalidation::Pools);
     audit(
         &state,
         &actor,
@@ -301,7 +305,7 @@ pub struct UserGroupItem {
 
 /// 覆盖式设置用户分组（§6.3）。
 pub async fn set_user_groups(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Path(user_id): Path<i64>,
     ExtractJson(req): ExtractJson<UserGroupsReq>,

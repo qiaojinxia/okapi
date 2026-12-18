@@ -5,7 +5,8 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use okapi_api::{codes, permissions};
-use okapi_engine::state::AppState;
+use okapi_engine::state::CacheInvalidator;
+use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use okapi_kernel::extract::Json as ExtractJson;
 use okapi_kernel::extract::Path;
@@ -159,7 +160,7 @@ pub(super) fn validate_rule_scope(scope: &Value) -> Result<(), AppError> {
 
 /// 定价规则 upsert（改动后需 publish 才进价簿；与模型/分组同一发布闸）。
 pub async fn upsert_pricing_rule(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     ExtractJson(req): ExtractJson<UpsertRuleReq>,
 ) -> Result<Json<Value>, AppError> {
@@ -218,7 +219,7 @@ pub async fn upsert_pricing_rule(
 
 /// 规则列表（按生效叠加序返回，管理端据此核对多规则连乘结果）；`limit/offset` 可选切片。
 pub async fn list_pricing_rules(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Query(q): Query<PageQuery>,
 ) -> Result<Json<Value>, AppError> {
@@ -244,7 +245,7 @@ pub async fn list_pricing_rules(
 }
 
 pub async fn delete_pricing_rule(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Path(rule_code): Path<String>,
 ) -> Result<Json<Value>, AppError> {
@@ -320,7 +321,8 @@ fn apply_group_delta(groups: &mut Vec<okapi_store::pricing::GroupRow>, op: Group
 /// - 若目标分组在当前已发布快照中已具完全相同的倍率（如仅改池/描述/限流/自选）或本就不存在，则不空增 epoch，直接返回当前 `Some(epoch)`；
 /// - 仅更新该条分组，不动 `models` / `overrides` / `rules` / `base_price_per_1m_micro`，确保模型定价草稿绝不被误发。
 pub(crate) async fn publish_group_delta(
-    state: &AppState,
+    state: &CoreState,
+    caches: &CacheInvalidator,
     publisher_user_id: i64,
     op: GroupDelta<'_>,
 ) -> Result<Option<i64>, AppError> {
@@ -376,7 +378,7 @@ pub(crate) async fn publish_group_delta(
     .map_err(okapi_store::StoreError::from)?;
     tx.commit().await.map_err(okapi_store::StoreError::from)?;
 
-    state.publish_pricing_epoch(epoch).await;
+    caches.publish_pricing_epoch(epoch).await;
     Ok(Some(epoch))
 }
 
@@ -384,7 +386,8 @@ pub(crate) async fn publish_group_delta(
 /// 鉴权与审计归调用方。给了 `expected_base` 就和这里读到的底价比：校验与快照用同一次读取，
 /// 管理员确认过的底价不会在两次读之间被换掉。
 pub(crate) async fn publish_pricing_inner(
-    state: &AppState,
+    state: &CoreState,
+    caches: &CacheInvalidator,
     publisher_user_id: i64,
     expected_base: Option<i64>,
 ) -> Result<i64, AppError> {
@@ -420,18 +423,20 @@ pub(crate) async fn publish_pricing_inner(
     .map_err(okapi_store::StoreError::from)?;
     tx.commit().await.map_err(okapi_store::StoreError::from)?;
     // 本进程立即热更 + NATS 广播（如有）+ Redis revision 递增（无 NATS 时 2s 收敛，30s 轮询兜底）
-    state.publish_pricing_epoch(epoch).await;
+    caches.publish_pricing_epoch(epoch).await;
     Ok(epoch)
 }
 
 pub async fn publish_pricing(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
+    State(caches): State<CacheInvalidator>,
     headers: HeaderMap,
     Query(query): Query<PublishPricingQuery>,
 ) -> Result<Json<Value>, AppError> {
     let actor = guard(&state, &headers, permissions::PRICING_PUBLISH).await?;
     let epoch = publish_pricing_inner(
         &state,
+        &caches,
         actor.actor_user_id(),
         query.expected_base_per_1m_micro,
     )
@@ -485,7 +490,7 @@ pub(super) fn ratio_literal(v: &Value) -> Option<String> {
 /// model_ratio 为主表（completion/cache 缺省 1），model_price → per_call；
 /// 非法值跳过并报告；导入后不自动发布 epoch（管理员 review 后手动 publish）。
 pub async fn import_newapi_pricing(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     ExtractJson(req): ExtractJson<ImportNewApiReq>,
 ) -> Result<Json<Value>, AppError> {

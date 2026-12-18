@@ -1,5 +1,5 @@
 //! 渠道 `settings` 的写入校验（API 版本、出口、模拟、额外字段、账号控制、OAuth 地址、Azure / Vertex 地址形状）。
-use okapi_engine::state::AppState;
+use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use serde_json::Value;
 
@@ -159,7 +159,7 @@ pub(crate) fn ensure_account_control(settings: Option<&Value>) -> Result<(), App
 }
 
 pub(crate) async fn validate_channel_settings(
-    state: &AppState,
+    state: &CoreState,
     provider: &str,
     settings: Option<&Value>,
 ) -> Result<(), AppError> {
@@ -218,7 +218,7 @@ pub(super) fn ensure_settings_advanced_routes(
 /// 网关刷新 token 时会把 refresh token POST 到这个地址，OAuth 登录端点写它时已校验，
 /// 但渠道设置的通用写入口此前没有——改一下 JSON 就能把刷新请求指向私网 / 元数据地址。
 pub(super) async fn ensure_settings_oauth_token_url(
-    state: &AppState,
+    state: &CoreState,
     settings: Option<&Value>,
 ) -> Result<(), AppError> {
     let Some(v) = settings.and_then(|s| s.get("oauth_token_url")) else {

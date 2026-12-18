@@ -5,7 +5,8 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use okapi_api::{codes, permissions};
-use okapi_engine::state::AppState;
+use okapi_engine::state::CacheInvalidator;
+use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use okapi_kernel::extract::Json as ExtractJson;
 use serde::Deserialize;
@@ -22,14 +23,15 @@ pub struct FlushReq {
 /// 缓存清理。auth 走 Redis 版本键（跨进程立即生效）；routing/pricebook 为进程内
 /// （单机 all 形态全局生效；多副本靠 TTL 收敛，NATS 广播 M2 relay 批接入）。
 pub async fn cache_flush(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
+    State(caches): State<CacheInvalidator>,
     headers: HeaderMap,
     ExtractJson(req): ExtractJson<FlushReq>,
 ) -> Result<Json<Value>, AppError> {
     let actor = guard(&state, &headers, permissions::CACHE_FLUSH).await?;
     match req.scope.as_str() {
         "auth" => state.sched.auth_flush().await,
-        "routing" => state.invalidate_routing_caches(),
+        "routing" => caches.invalidate_routing_caches(),
         "pricebook" => {
             let book = okapi_kernel::pricing_loader::load_pricebook(&state.pg)
                 .await
@@ -96,7 +98,7 @@ pub(super) const fn default_recon_limit() -> i64 {
 ///
 /// 权威源是 `billing_events` 求和，操作幂等；在途预扣保持不动（`avail + 在途 == 账本`）。
 pub async fn repair_reconciliation(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     ExtractJson(req): ExtractJson<RepairReq>,
 ) -> Result<Json<Value>, AppError> {
@@ -164,7 +166,7 @@ pub async fn repair_reconciliation(
 }
 
 pub async fn reconciliation(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Query(q): Query<ReconQuery>,
 ) -> Result<Json<Value>, AppError> {

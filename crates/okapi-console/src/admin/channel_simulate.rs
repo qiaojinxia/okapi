@@ -13,9 +13,9 @@ use axum::http::HeaderMap;
 use okapi_api::permissions;
 use okapi_engine::execution_plan::{self, ExecutionPlan, Requirements};
 use okapi_engine::ingress::Ingress;
-use okapi_engine::state::AppState;
 use okapi_kernel::error::AppError;
 use okapi_kernel::extract::Json as ExtractJson;
+use okapi_kernel::state::CoreState;
 use okapi_providers::advanced_routes::{self, RouteTrace};
 use okapi_providers::http::Outbound;
 use okapi_providers::registry::{self, ApiFormat, ProviderDescriptor};
@@ -134,7 +134,7 @@ struct ShapingSimulation {
 
 /// POST /admin/channels/simulate-behavior：只读预览渠道行为草稿（路由映射 + 参数/Header 改写）。
 pub async fn simulate_channel_behavior(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     ExtractJson(req): ExtractJson<SimulateChannelBehaviorReq>,
 ) -> Result<Json<Value>, AppError> {

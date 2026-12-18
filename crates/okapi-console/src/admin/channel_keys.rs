@@ -5,7 +5,8 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use okapi_api::{codes, permissions};
-use okapi_engine::state::AppState;
+use okapi_engine::state::CacheInvalidator;
+use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use okapi_kernel::extract::Json as ExtractJson;
 use okapi_kernel::extract::Path;
@@ -67,7 +68,8 @@ const fn default_weight() -> i32 {
 
 /// POST /admin/channels/{id}/keys：向已有渠道追加一把上游凭证 key。
 pub async fn add_channel_key(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
+    State(caches): State<CacheInvalidator>,
     headers: HeaderMap,
     Path(id): Path<i64>,
     ExtractJson(req): ExtractJson<AddChannelKeyReq>,
@@ -115,7 +117,7 @@ pub async fn add_channel_key(
     else {
         return Err(AppError::new(StatusCode::NOT_FOUND, codes::NOT_FOUND));
     };
-    state.invalidate_cache(okapi_engine::state::CacheInvalidation::Channels);
+    caches.invalidate_cache(okapi_engine::state::CacheInvalidation::Channels);
     audit(
         &state,
         &actor,
@@ -135,7 +137,8 @@ pub async fn add_channel_key(
 
 /// DELETE /admin/channels/{id}/keys/{key_id}：移除多 key 渠道的一把 key（禁止删空最后一把）。
 pub async fn delete_channel_key(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
+    State(caches): State<CacheInvalidator>,
     headers: HeaderMap,
     Path((id, key_id)): Path<(i64, i64)>,
 ) -> Result<Json<Value>, AppError> {
@@ -150,7 +153,7 @@ pub async fn delete_channel_key(
             return Err(AppError::new(StatusCode::CONFLICT, "channel_last_key"));
         }
     }
-    state.invalidate_cache(okapi_engine::state::CacheInvalidation::Channels);
+    caches.invalidate_cache(okapi_engine::state::CacheInvalidation::Channels);
     audit(
         &state,
         &actor,
@@ -184,7 +187,8 @@ pub struct PatchChannelKeyReq {
 
 /// PATCH /admin/channels/{id}/keys/{key_id}：调单把 key 的权重、并发、模型子集、RPM、日消费上限与状态。
 pub async fn update_channel_key(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
+    State(caches): State<CacheInvalidator>,
     headers: HeaderMap,
     Path((id, key_id)): Path<(i64, i64)>,
     ExtractJson(req): ExtractJson<PatchChannelKeyReq>,
@@ -240,7 +244,7 @@ pub async fn update_channel_key(
             .unwrap_or_default();
         state.sched.clear_channel_key_cooldowns(key_id, &list).await;
     }
-    state.invalidate_cache(okapi_engine::state::CacheInvalidation::Channels);
+    caches.invalidate_cache(okapi_engine::state::CacheInvalidation::Channels);
     audit(
         &state,
         &actor,

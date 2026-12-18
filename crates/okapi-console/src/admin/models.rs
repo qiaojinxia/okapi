@@ -4,7 +4,8 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::HeaderMap;
 use okapi_api::permissions;
-use okapi_engine::state::AppState;
+use okapi_engine::state::CacheInvalidator;
+use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use okapi_kernel::extract::Json as ExtractJson;
 use serde::Deserialize;
@@ -149,7 +150,8 @@ pub(super) fn model_price_selection(
 }
 
 pub async fn upsert_model(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
+    State(caches): State<CacheInvalidator>,
     headers: HeaderMap,
     ExtractJson(req): ExtractJson<UpsertModelReq>,
 ) -> Result<Json<Value>, AppError> {
@@ -188,7 +190,7 @@ pub async fn upsert_model(
         okapi_store::StoreError::InvalidData(param) => AppError::bad_request().with_param(param),
         e => e.into(),
     })?;
-    state.invalidate_cache(okapi_engine::state::CacheInvalidation::Models);
+    caches.invalidate_cache(okapi_engine::state::CacheInvalidation::Models);
     audit(
         &state,
         &actor,

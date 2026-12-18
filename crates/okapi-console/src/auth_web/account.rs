@@ -3,7 +3,7 @@ use super::{MaybeConnectInfo, critical_rate_guard, rand_token, site_base_url, si
 use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, header};
-use okapi_engine::state::AppState;
+use okapi_providers::PassUpstream;
 use okapi_kernel::error::AppError;
 use okapi_kernel::extract::Json as ExtractJson;
 use okapi_kernel::state::CoreState;
@@ -31,7 +31,8 @@ pub struct RegisterReq {
 }
 
 pub async fn register(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
+    State(pass): State<PassUpstream>,
     conn: MaybeConnectInfo,
     headers: HeaderMap,
     ExtractJson(req): ExtractJson<RegisterReq>,
@@ -51,7 +52,7 @@ pub async fn register(
     if policy.mode == super::super::registration::RegisterMode::InviteOnly && inviter.is_none() {
         return Err(AppError::new(StatusCode::FORBIDDEN, "invite_required"));
     }
-    verify_turnstile(&state, req.turnstile_token.as_deref()).await?;
+    verify_turnstile(&state, &pass, req.turnstile_token.as_deref()).await?;
     // 邮箱验证码（§11.27）：放在 Turnstile 之后、写库之前——码对上即销毁，
     // 若后面 email_taken 用户需重新取码，代价可接受（重复邮箱本就是异常路径）
     if policy.email_verification {
@@ -357,7 +358,8 @@ pub(super) const TURNSTILE_VERIFY_URL: &str =
 /// `settings.turnstile_verify_url` 可覆写 siteverify 地址（内网出口代理 / 自动化用例的 mock），
 /// 缺省 Cloudflare 官方端点。
 pub(super) async fn verify_turnstile(
-    state: &AppState,
+    state: &CoreState,
+    pass: &PassUpstream,
     token: Option<&str>,
 ) -> Result<(), AppError> {
     let rows = sqlx::query!(
@@ -389,9 +391,7 @@ pub(super) async fn verify_turnstile(
     );
     let verify_url = verify_url.unwrap_or_else(|| TURNSTILE_VERIFY_URL.to_owned());
     okapi_kernel::ssrf::validate_url(&state.pg, &verify_url).await?;
-    let outcome = state
-        .upstreams
-        .pass
+    let outcome = pass
         .probe(okapi_providers::custom_pass::PassRequest {
             method: axum::http::Method::POST,
             url: verify_url,

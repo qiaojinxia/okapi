@@ -64,7 +64,7 @@ fn backoff_secs(failures: i64, retry_after: Option<i64>) -> i64 {
     })
 }
 
-async fn observation(state: &AppState, key: i64) -> Option<Observation> {
+async fn observation(state: &okapi_kernel::state::CoreState, key: i64) -> Option<Observation> {
     let payload: Option<String> = state
         .sched
         .client()
@@ -245,7 +245,10 @@ fn merge_previous_snapshot(
     }
 }
 
-pub async fn read(state: &AppState, key: i64) -> Option<okapi_providers::account::quota::Snapshot> {
+pub async fn read(
+    state: &okapi_kernel::state::CoreState,
+    key: i64,
+) -> Option<okapi_providers::account::quota::Snapshot> {
     let mut observation = observation(state, key).await?;
     // A reauthorization to another account must never inherit the old quota state.
     let row = okapi_store::oauth_credentials::snapshot(&state.pg, key, state.master_key.as_deref())
@@ -608,7 +611,7 @@ pub async fn plan(state: &AppState, key: i64, provider: &str, plaintext: &str) -
 
 /// 一次管道读齐多把 OAuth key 的订阅档位（Cluster 安全，与 [`plan`] 保持同一身份校验口径）。
 pub async fn plan_many(
-    state: &AppState,
+    state: &okapi_kernel::state::CoreState,
     entries: &[(i64, &str, &str)],
 ) -> std::collections::HashMap<i64, String> {
     if entries.is_empty() {

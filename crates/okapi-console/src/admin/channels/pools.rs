@@ -5,7 +5,8 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use okapi_api::{codes, permissions};
-use okapi_engine::state::AppState;
+use okapi_engine::state::CacheInvalidator;
+use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use okapi_kernel::extract::{Json as ExtractJson, Path};
 use okapi_store::auth::PermScope;
@@ -49,7 +50,7 @@ pub(crate) fn ensure_pool_scope(scope: PermScope) -> Result<(), AppError> {
 
 /// 池成员列表归一化：去空白、去重、校验角色/标签/模型过滤与池存在（不存在回 404 而非让 FK 报 500）。
 pub(crate) async fn normalize_members(
-    state: &AppState,
+    state: &CoreState,
     reqs: Vec<PoolMemberReq>,
 ) -> Result<Vec<okapi_store::admin::PoolMember>, AppError> {
     let mut members: Vec<okapi_store::admin::PoolMember> = Vec::new();
@@ -132,7 +133,8 @@ pub struct SetPoolsReq {
 /// 覆盖式设置渠道所属的池及成员级覆盖（可见性由池表达，docs/database.md §3.7）。
 /// 空数组 = 从所有池移出 → 孤儿渠道，响应带 `orphan: true` 让前端明示后果。
 pub async fn set_channel_pools(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
+    State(caches): State<CacheInvalidator>,
     headers: HeaderMap,
     Path(id): Path<i64>,
     ExtractJson(req): ExtractJson<SetPoolsReq>,
@@ -144,7 +146,7 @@ pub async fn set_channel_pools(
     let prev_pools =
         super::super::super::audit_snapshots::channel_pools_snapshot(&state.pg, id).await;
     okapi_store::admin::set_channel_pools(&state.pg, id, &members).await?;
-    state.invalidate_cache(okapi_engine::state::CacheInvalidation::Channels);
+    caches.invalidate_cache(okapi_engine::state::CacheInvalidation::Channels);
     audit(
         &state,
         &actor,

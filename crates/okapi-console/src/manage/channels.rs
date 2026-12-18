@@ -6,7 +6,8 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use okapi_api::{codes, permissions};
-use okapi_engine::state::AppState;
+use okapi_engine::state::CacheInvalidator;
+use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use okapi_kernel::extract::{Json as ExtractJson, Path};
 use okapi_store::auth::PermScope;
@@ -62,7 +63,8 @@ fn normalize_batch_models(raw: Option<Vec<String>>) -> Result<Vec<String>, AppEr
 /// 批量启停/删除/切出口/切池/解冷/增删模型/改调度参数（对齐 new-api 批量操作）。
 /// own 范围拒绝批量：逐条属主校验会放大误操作面，own 角色请用单条端点。
 pub async fn batch_channels(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
+    State(caches): State<CacheInvalidator>,
     headers: HeaderMap,
     ExtractJson(req): ExtractJson<BatchChannelReq>,
 ) -> Result<Json<Value>, AppError> {
@@ -136,7 +138,7 @@ pub async fn batch_channels(
         }
         _ => return Err(AppError::bad_request().with_param("action")),
     };
-    state.invalidate_cache(okapi_engine::state::CacheInvalidation::Channels);
+    caches.invalidate_cache(okapi_engine::state::CacheInvalidation::Channels);
     audit(
         &state,
         &actor,
@@ -164,7 +166,7 @@ pub struct DuplicateReq {
 }
 
 pub async fn duplicate_channel(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Path(id): Path<i64>,
     ExtractJson(req): ExtractJson<DuplicateReq>,

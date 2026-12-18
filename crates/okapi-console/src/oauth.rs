@@ -9,7 +9,8 @@ use super::query::Query;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use okapi_engine::state::AppState;
+use okapi_kernel::state::CoreState;
+use okapi_providers::PassUpstream;
 use okapi_kernel::error::AppError;
 use okapi_kernel::extract::Path;
 use okapi_providers::custom_pass::{PassRequest, PassResponse};
@@ -91,7 +92,7 @@ struct ResolvedProvider {
     display_field: String,
 }
 
-async fn load_provider(state: &AppState, code: &str) -> Result<ResolvedProvider, AppError> {
+async fn load_provider(state: &CoreState, code: &str) -> Result<ResolvedProvider, AppError> {
     let raw = state
         .setting_fresh("oauth_providers")
         .await?
@@ -120,7 +121,7 @@ async fn load_provider(state: &AppState, code: &str) -> Result<ResolvedProvider,
     })
 }
 
-async fn redirect_uri(state: &AppState, code: &str) -> Result<String, AppError> {
+async fn redirect_uri(state: &CoreState, code: &str) -> Result<String, AppError> {
     let base = super::auth_web::site_base_url(state).await?;
     Ok(format!("{base}/auth/oauth/{code}/callback"))
 }
@@ -162,7 +163,7 @@ fn form_escape(s: &str) -> String {
 
 /// GET /auth/oauth/{provider}：302 到 IdP 授权页。
 pub async fn start(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     Path(code): Path<String>,
 ) -> Result<Response, AppError> {
     let provider = load_provider(&state, &code).await?;
@@ -207,7 +208,8 @@ pub struct CallbackQuery {
 // rustfmt 展开后过了 100 行（原先靠写得紧凑压在上限内）；拆分留到改这里的时候做
 #[allow(clippy::too_many_lines)]
 pub async fn callback(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
+    State(pass): State<PassUpstream>,
     Path(code): Path<String>,
     headers: HeaderMap,
     Query(q): Query<CallbackQuery>,
@@ -250,6 +252,7 @@ pub async fn callback(
     );
     let token_resp = fetch_json(
         &state,
+        &pass,
         PassRequest {
             method: axum::http::Method::POST,
             url: provider.token_url.clone(),
@@ -271,6 +274,7 @@ pub async fn callback(
     // userinfo
     let userinfo = fetch_json(
         &state,
+        &pass,
         PassRequest {
             method: axum::http::Method::GET,
             url: provider.userinfo_url.clone(),
@@ -326,7 +330,7 @@ pub async fn callback(
 }
 
 async fn audit_oauth_login(
-    state: &AppState,
+    state: &CoreState,
     user_id: i64,
     provider: &str,
     subject: &str,
@@ -358,9 +362,13 @@ async fn audit_oauth_login(
 }
 
 /// 经 PassUpstream 请求并解析 JSON（token/userinfo 共用）。
-async fn fetch_json(state: &AppState, req: PassRequest) -> Result<Value, AppError> {
+async fn fetch_json(
+    state: &CoreState,
+    pass: &PassUpstream,
+    req: PassRequest,
+) -> Result<Value, AppError> {
     okapi_kernel::ssrf::validate_api_base(&state.pg, &req.url).await?;
-    match state.upstreams.pass.probe(req).await {
+    match pass.probe(req).await {
         Ok(PassResponse::Ok { stream, .. }) => {
             let buf = super::outbound_body::collect(stream, 1024 * 1024).await?;
             serde_json::from_slice(&buf)
@@ -375,7 +383,7 @@ async fn fetch_json(state: &AppState, req: PassRequest) -> Result<Value, AppErro
 }
 
 /// GET /auth/oauth-providers：可用登录方式（仅 code 列表，公开）。
-pub async fn list_providers(State(state): State<AppState>) -> Result<axum::Json<Value>, AppError> {
+pub async fn list_providers(State(state): State<CoreState>) -> Result<axum::Json<Value>, AppError> {
     let raw = state.setting_fresh("oauth_providers").await?;
     let codes: Vec<String> = raw
         .and_then(|v| serde_json::from_value::<Vec<ProviderCfg>>(v).ok())

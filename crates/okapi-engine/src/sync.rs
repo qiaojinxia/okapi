@@ -1,11 +1,12 @@
 //! 运行时配置同步与跨副本缓存/价簿热更守护（SSRF、统计时区、Redis revision、NATS 广播与轮询兜底）。
 
 use crate::state::{self, AppState};
+use okapi_kernel::state::CoreState;
 use std::time::Duration;
 
 /// 把 `settings.ssrf_policy.allow_private` 及扩展运行时设置同步给出站连接（`okapi_providers` 进程级配置）。
 /// 读不到（PG 暂不可用）就沿用上一次的值，不往宽松或严格任一边猜。
-pub async fn sync_ssrf_policy(state: &AppState) {
+pub async fn sync_ssrf_policy(state: &CoreState) {
     sync_ssrf_only(state).await;
     for &key in okapi_providers::profiles::RUNTIME_SETTING_KEYS {
         if let Ok(value) = state.try_setting_cached(key).await {
@@ -15,7 +16,7 @@ pub async fn sync_ssrf_policy(state: &AppState) {
     sync_reporting_timezone(state).await;
 }
 
-async fn sync_ssrf_only(state: &AppState) {
+async fn sync_ssrf_only(state: &CoreState) {
     match state.try_setting_cached("ssrf_policy").await {
         Ok(policy) => {
             let allow = policy
@@ -36,7 +37,7 @@ async fn sync_ssrf_only(state: &AppState) {
 }
 
 /// 仅同步单条运行时设置（收到 `setting:<key>` 广播时调用，避免无关设置触发多余 PG 查询）。
-pub async fn sync_setting_runtime(state: &AppState, key: &str) {
+pub async fn sync_setting_runtime(state: &CoreState, key: &str) {
     if key == "ssrf_policy" {
         sync_ssrf_only(state).await;
     } else if okapi_providers::profiles::RUNTIME_SETTING_KEYS.contains(&key) {
@@ -50,7 +51,7 @@ pub async fn sync_setting_runtime(state: &AppState, key: &str) {
 
 /// 后台「统计时区」同步到本进程（CH 查询与 PG 会话时区都读它）。读不到就沿用当前值；
 /// 真变了就清掉看板查询缓存，免得 1 分钟内还拿旧时区切出来的结果。
-pub async fn sync_reporting_timezone(state: &AppState) {
+pub async fn sync_reporting_timezone(state: &CoreState) {
     if let Ok(value) = state
         .try_setting_cached(okapi_store::timezone::SETTING)
         .await

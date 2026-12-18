@@ -4,7 +4,8 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use okapi_api::{codes, permissions};
-use okapi_engine::state::AppState;
+use okapi_engine::state::CacheInvalidator;
+use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use okapi_kernel::extract::{Json as ExtractJson, Path};
 use okapi_store::pricing_entities as store;
@@ -14,7 +15,7 @@ use serde_json::{Value, json};
 // ---- 模型别名 CRUD（/admin/model-aliases）----
 
 pub async fn list_model_aliases(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, AppError> {
     guard(&state, &headers, permissions::PRICING_WRITE).await?;
@@ -49,7 +50,8 @@ const fn default_true() -> bool {
 }
 
 pub async fn upsert_model_alias(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
+    State(caches): State<CacheInvalidator>,
     headers: HeaderMap,
     ExtractJson(req): ExtractJson<UpsertModelAliasReq>,
 ) -> Result<Json<Value>, AppError> {
@@ -75,7 +77,7 @@ pub async fn upsert_model_alias(
     }
     let id =
         store::upsert_model_alias(&state.pg, pattern, target, req.priority, req.enabled).await?;
-    state.invalidate_cache(okapi_engine::state::CacheInvalidation::Models);
+    caches.invalidate_cache(okapi_engine::state::CacheInvalidation::Models);
     audit(
         &state,
         &actor,
@@ -90,7 +92,8 @@ pub async fn upsert_model_alias(
 }
 
 pub async fn delete_model_alias(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
+    State(caches): State<CacheInvalidator>,
     headers: HeaderMap,
     Path(id): Path<i64>,
 ) -> Result<Json<Value>, AppError> {
@@ -98,7 +101,7 @@ pub async fn delete_model_alias(
     let Some(pattern) = store::delete_model_alias(&state.pg, id).await? else {
         return Err(AppError::new(StatusCode::NOT_FOUND, codes::NOT_FOUND));
     };
-    state.invalidate_cache(okapi_engine::state::CacheInvalidation::Models);
+    caches.invalidate_cache(okapi_engine::state::CacheInvalidation::Models);
     audit(
         &state,
         &actor,
@@ -113,7 +116,7 @@ pub async fn delete_model_alias(
 // ---- 用户级专属模型定价 CRUD（/admin/users/{id}/pricing）----
 
 pub async fn list_user_pricing(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Path(user_id): Path<i64>,
 ) -> Result<Json<Value>, AppError> {
@@ -204,7 +207,7 @@ fn validate_user_override(req: &UpsertUserPricingReq) -> Result<(), AppError> {
 }
 
 pub async fn upsert_user_pricing(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Path(user_id): Path<i64>,
     ExtractJson(req): ExtractJson<UpsertUserPricingReq>,
@@ -252,7 +255,7 @@ pub async fn upsert_user_pricing(
 }
 
 pub async fn delete_user_pricing(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Path((user_id, model_name)): Path<(i64, String)>,
 ) -> Result<Json<Value>, AppError> {

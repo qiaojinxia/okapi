@@ -250,21 +250,21 @@ async fn main() -> anyhow::Result<()> {
 
 async fn run_console(cfg: Config) -> anyhow::Result<()> {
     let state = if let Some(gateway_url) = cfg.gateway_internal_url.as_deref() {
-        let bridge =
-            std::sync::Arc::new(okapi_engine::bridge::HttpDataPlaneBridge::new(gateway_url)?);
+        let base_bridge = okapi_engine::bridge::HttpDataPlaneBridge::new(gateway_url)?;
         tracing::info!(
             gateway_url,
             "okapi console 已启用独立 HTTP 数据面桥接（跳过本地 tokenizer 预热）"
         );
-        okapi_engine::build_state(
+        let state = okapi_engine::build_state(
             &cfg.database_url,
             &cfg.redis_url,
             &cfg.node,
             cfg.clickhouse_url.as_deref(),
             cfg.nats_url.as_deref(),
         )
-        .await?
-        .with_data_plane(bridge)
+        .await?;
+        let bridge = std::sync::Arc::new(base_bridge.with_runtime(&state));
+        state.with_data_plane(bridge)
     } else {
         gateway::build_state(
             &cfg.database_url,
@@ -321,6 +321,9 @@ async fn run_all(cfg: Config) -> anyhow::Result<()> {
         let worker_state = console_state.sharing_pg();
         (console_state, worker_state, gw_max.saturating_add(bg_max))
     };
+    // `GatewayDataPlane` 捕获构造期的状态快照：让 `console` 中继使用自己的 PG 池与 `settlements` 计数。
+    let console_bridge = gateway::data_plane_bridge(&console_state);
+    let console_state = console_state.with_data_plane(console_bridge);
     tracing::info!(
         gateway_pg_pool = gw_max,
         background_pg_pool = bg_max,

@@ -25,9 +25,10 @@ use okapi_engine::model_verify::{
     VerdictInput, VerifyCheckSelection, VerifyEvent, VerifyReport, bank_status, load_detector,
     synthesize_verdict,
 };
-use okapi_engine::state::AppState;
+use okapi_engine::state::DataPlane;
 use okapi_kernel::error::AppError;
 use okapi_kernel::extract::{Json as ExtractJson, Path};
+use okapi_kernel::state::CoreState;
 use okapi_store::AuthedKey;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -69,7 +70,7 @@ struct PreparedVerify {
 
 /// 查询当前模型验真参考库（Tokenizer 银行 + ModelTrace 行为指纹库）的本地状态。
 pub async fn verify_bank_status(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
 ) -> Result<Json<BankStatus>, AppError> {
     let _ = guard_scoped(&state, &headers, permissions::CHANNEL_READ).await?;
@@ -78,7 +79,7 @@ pub async fn verify_bank_status(
 
 /// 管理员手动强制刷新 ModelTrace / `lmfpd` 行为指纹参考库缓存。
 pub async fn refresh_verify_bank(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
 ) -> Result<Json<BankStatus>, AppError> {
     let (actor, _) = guard_scoped(&state, &headers, permissions::CHANNEL_WRITE).await?;
@@ -100,12 +101,13 @@ pub async fn refresh_verify_bank(
 
 /// 发起一次实时 SSE 流式渠道模型验真。
 pub async fn verify_channel(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
+    State(data_plane): State<DataPlane>,
     headers: HeaderMap,
     Path(channel_id): Path<i64>,
     ExtractJson(req): ExtractJson<VerifyReq>,
 ) -> Response {
-    let prepared = match prepare(&state, &headers, channel_id, req).await {
+    let prepared = match prepare(&state, data_plane, &headers, channel_id, req).await {
         Ok(p) => p,
         Err(error) => return error.into_response_with(None),
     };
@@ -126,7 +128,8 @@ pub async fn verify_channel(
 }
 
 async fn prepare(
-    state: &AppState,
+    state: &CoreState,
+    data_plane: DataPlane,
     headers: &HeaderMap,
     channel_id: i64,
     req: VerifyReq,
@@ -174,7 +177,7 @@ async fn prepare(
         return Err(AppError::bad_request().with_param("channel_orphan"));
     }
 
-    let _ = state.data_plane()?;
+    let _ = data_plane.get()?;
     let upstream_model = okapi_store::model_mapping::resolve(&model_mapping, &model).into_owned();
 
     let extensions = settings.get("extensions").cloned().unwrap_or(Value::Null);
@@ -207,7 +210,7 @@ async fn prepare(
         key_id: req.key_id,
         pools,
     };
-    let ctx = CallContext::new(state.clone(), headers.clone(), pin);
+    let ctx = CallContext::new(state.clone(), data_plane, headers.clone(), pin);
     let audit_meta = crate::audit_fallback::current_meta(Some(actor.key_id));
 
     Ok(PreparedVerify {

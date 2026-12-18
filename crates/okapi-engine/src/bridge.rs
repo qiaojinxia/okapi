@@ -20,26 +20,29 @@ use std::sync::Arc;
 use std::time::Duration;
 
 /// Data-plane entrypoints invoked by control-plane relay endpoints.
+///
+/// 实现方在构造期自行捕获所需上下文（例如进程内 `GatewayDataPlane` 持有不含 `data_plane` 的 `AppState`
+/// 避免 `Arc` 循环引用；远程 [`HttpDataPlaneBridge`] 持有 `base_url`、`client` 与可选签名密钥），
+/// 不再要求调用方在每次调用时反向回传全量 `AppState`。
+///
+/// # 替换契约（LSP）
+/// - 当任务局部 [`crate::channel_test::current`] 激活时，进程内实现直接读取该 pin；
+///   远程实现必须将其 HMAC 签名后写入内部头，未配置签名密钥时 fail-closed 返回 `503`（`channel_pin_secret_required`）。
+/// - 远程实现仅转发白名单请求头（见 `FORWARD_REQ_HEADERS`）。
 #[async_trait::async_trait]
 pub trait DataPlaneBridge: Send + Sync {
-    async fn chat_completions(&self, state: AppState, headers: HeaderMap, body: Bytes) -> Response;
+    async fn chat_completions(&self, headers: HeaderMap, body: Bytes) -> Response;
 
-    async fn responses(&self, state: AppState, headers: HeaderMap, body: Bytes) -> Response;
+    async fn responses(&self, headers: HeaderMap, body: Bytes) -> Response;
 
-    async fn messages(&self, state: AppState, headers: HeaderMap, body: Bytes) -> Response;
+    async fn messages(&self, headers: HeaderMap, body: Bytes) -> Response;
 
-    async fn images_generations(
-        &self,
-        state: AppState,
-        headers: HeaderMap,
-        body: Bytes,
-    ) -> Response;
+    async fn images_generations(&self, headers: HeaderMap, body: Bytes) -> Response;
 
-    async fn images_edits(&self, state: AppState, headers: HeaderMap, body: Bytes) -> Response;
+    async fn images_edits(&self, headers: HeaderMap, body: Bytes) -> Response;
 
     async fn playground_parameters(
         &self,
-        state: &AppState,
         headers: &HeaderMap,
         model: &str,
     ) -> Result<ParameterProfile, AppError>;
@@ -163,6 +166,9 @@ pub async fn playground_parameters(
 pub struct HttpDataPlaneBridge {
     base_url: Arc<str>,
     client: reqwest::Client,
+    signing_secret: Option<Arc<str>>,
+    /// 供只读 `playground_parameters` 复用的去桥接态快照（`data_plane = None`，避免 `Arc` 循环引用）。
+    parameters_state: Option<AppState>,
 }
 
 const FORWARD_REQ_HEADERS: &[&str] = &[
@@ -173,6 +179,9 @@ const FORWARD_REQ_HEADERS: &[&str] = &[
     "content-type",
     "accept",
     "user-agent",
+    "anthropic-version",
+    "anthropic-beta",
+    "openai-beta",
     "traceparent",
     "session-id",
     "session_id",
@@ -209,16 +218,32 @@ impl HttpDataPlaneBridge {
         Ok(Self {
             base_url: Arc::from(trimmed),
             client,
+            signing_secret: None,
+            parameters_state: None,
         })
     }
 
-    async fn relay_post(
-        &self,
-        state: &AppState,
-        path: &str,
-        headers: &HeaderMap,
-        body: Bytes,
-    ) -> Response {
+    /// 显式注入跨进程 `ChannelPin` 签名密钥（不绑定 `AppState`）。
+    #[must_use]
+    pub fn with_signing_secret(mut self, secret: impl Into<Arc<str>>) -> Self {
+        let secret = secret.into();
+        if !secret.trim().is_empty() {
+            self.signing_secret = Some(secret);
+        }
+        self
+    }
+
+    /// 绑定独立 `console` 的运行时快照（提取签名密钥并供 `playground_parameters` 复用，清除 `data_plane` 防环）。
+    #[must_use]
+    pub fn with_runtime(mut self, state: &AppState) -> Self {
+        self.signing_secret = channel_test::signing_secret(state).map(Arc::from);
+        let mut detached = state.clone();
+        detached.data_plane = None;
+        self.parameters_state = Some(detached);
+        self
+    }
+
+    async fn relay_post(&self, path: &str, headers: &HeaderMap, body: Bytes) -> Response {
         let url = format!("{}{path}", self.base_url);
         let mut req = self.client.post(&url);
         let mut has_content_type = false;
@@ -234,12 +259,12 @@ impl HttpDataPlaneBridge {
             req = req.header(header::CONTENT_TYPE, "application/json");
         }
         if let Some(pin) = channel_test::current() {
-            let Some(secret) = channel_test::signing_secret(state) else {
+            let Some(secret) = self.signing_secret.as_deref() else {
                 return AppError::new(StatusCode::SERVICE_UNAVAILABLE, codes::OVERLOADED)
                     .with_param("channel_pin_secret_required")
                     .into_response_with(None);
             };
-            let signed = channel_test::encode_signed_header(&pin, &secret);
+            let signed = channel_test::encode_signed_header(&pin, secret);
             req = req.header(channel_test::INTERNAL_PIN_HEADER, signed);
         }
         let upstream = match req.body(body).send().await {
@@ -270,42 +295,81 @@ impl HttpDataPlaneBridge {
 
 #[async_trait::async_trait]
 impl DataPlaneBridge for HttpDataPlaneBridge {
-    async fn chat_completions(&self, state: AppState, headers: HeaderMap, body: Bytes) -> Response {
-        self.relay_post(&state, "/v1/chat/completions", &headers, body)
+    async fn chat_completions(&self, headers: HeaderMap, body: Bytes) -> Response {
+        self.relay_post("/v1/chat/completions", &headers, body)
             .await
     }
 
-    async fn responses(&self, state: AppState, headers: HeaderMap, body: Bytes) -> Response {
-        self.relay_post(&state, "/v1/responses", &headers, body)
+    async fn responses(&self, headers: HeaderMap, body: Bytes) -> Response {
+        self.relay_post("/v1/responses", &headers, body).await
+    }
+
+    async fn messages(&self, headers: HeaderMap, body: Bytes) -> Response {
+        self.relay_post("/v1/messages", &headers, body).await
+    }
+
+    async fn images_generations(&self, headers: HeaderMap, body: Bytes) -> Response {
+        self.relay_post("/v1/images/generations", &headers, body)
             .await
     }
 
-    async fn messages(&self, state: AppState, headers: HeaderMap, body: Bytes) -> Response {
-        self.relay_post(&state, "/v1/messages", &headers, body)
-            .await
-    }
-
-    async fn images_generations(
-        &self,
-        state: AppState,
-        headers: HeaderMap,
-        body: Bytes,
-    ) -> Response {
-        self.relay_post(&state, "/v1/images/generations", &headers, body)
-            .await
-    }
-
-    async fn images_edits(&self, state: AppState, headers: HeaderMap, body: Bytes) -> Response {
-        self.relay_post(&state, "/v1/images/edits", &headers, body)
-            .await
+    async fn images_edits(&self, headers: HeaderMap, body: Bytes) -> Response {
+        self.relay_post("/v1/images/edits", &headers, body).await
     }
 
     async fn playground_parameters(
         &self,
-        state: &AppState,
         headers: &HeaderMap,
         model: &str,
     ) -> Result<ParameterProfile, AppError> {
+        let state = self.parameters_state.as_ref().ok_or_else(|| {
+            AppError::new(StatusCode::SERVICE_UNAVAILABLE, codes::OVERLOADED)
+                .with_param("data_plane_unavailable")
+        })?;
         playground_parameters(state, headers, model).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn with_runtime_detaches_data_plane_to_avoid_arc_cycles() {
+        let state = crate::state::tests::test_app_state();
+        let bridge = HttpDataPlaneBridge::new("http://127.0.0.1:18080")
+            .expect("valid bridge url")
+            .with_runtime(&state);
+        assert!(
+            bridge
+                .parameters_state
+                .as_ref()
+                .is_some_and(|s| s.data_plane.is_none())
+        );
+        let bridge_arc: Arc<dyn DataPlaneBridge> = Arc::new(bridge);
+        let weak = Arc::downgrade(&bridge_arc);
+        let attached = state.with_data_plane(bridge_arc);
+        drop(attached);
+        assert!(weak.upgrade().is_none(), "bridge must not leak via cycle");
+    }
+
+    #[tokio::test]
+    async fn http_bridge_fails_closed_without_pin_secret_or_runtime_state() {
+        let bridge = HttpDataPlaneBridge::new("http://127.0.0.1:1").expect("valid bridge url");
+        let err = bridge
+            .playground_parameters(&HeaderMap::new(), "gpt-5")
+            .await
+            .expect_err("missing runtime state must return 503");
+        assert_eq!(err.status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(err.param.as_deref(), Some("data_plane_unavailable"));
+
+        let pin = channel_test::ChannelPin {
+            channel_id: 1,
+            key_id: None,
+            pools: vec!["default".to_owned()],
+        };
+        let resp =
+            channel_test::scope(pin, bridge.chat_completions(HeaderMap::new(), Bytes::new())).await;
+        assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
     }
 }

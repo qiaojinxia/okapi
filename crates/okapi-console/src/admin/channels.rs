@@ -18,7 +18,8 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use okapi_api::{codes, permissions};
-use okapi_engine::state::AppState;
+use okapi_engine::state::CacheInvalidator;
+use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use okapi_kernel::extract::{Json as ExtractJson, Path};
 use okapi_store::auth::PermScope;
@@ -80,7 +81,8 @@ pub(crate) fn normalize_models(raw: &[String]) -> Result<Vec<String>, AppError> 
 }
 
 pub async fn create_channel(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
+    State(caches): State<CacheInvalidator>,
     headers: HeaderMap,
     ExtractJson(req): ExtractJson<CreateChannelReq>,
 ) -> Result<Json<Value>, AppError> {
@@ -132,7 +134,7 @@ pub async fn create_channel(
         .iter()
         .map(|member| member.pool_code.as_str())
         .collect();
-    state.invalidate_cache(okapi_engine::state::CacheInvalidation::Channels);
+    caches.invalidate_cache(okapi_engine::state::CacheInvalidation::Channels);
     audit(
         &state,
         &actor,
@@ -150,7 +152,7 @@ pub async fn create_channel(
 /// 订阅 OAuth key（§11.38）的列表附加字段：access token 到期、刷新健康度、能否刷新、
 /// 账号邮箱、订阅档位。只对 credential_kind=1 解密。
 async fn oauth_key_extras(
-    state: &AppState,
+    state: &CoreState,
     keys: &[okapi_store::admin::ChannelKeyRow],
     providers: &std::collections::HashMap<i64, &str>,
 ) -> std::collections::HashMap<i64, serde_json::Map<String, Value>> {
@@ -214,7 +216,7 @@ async fn oauth_key_extras(
 /// GET /admin/channels：`?q=`（名称 / 地址）、`provider`、`status`、`issue` 过滤，`limit/offset` 切片；
 /// 默认每页 20 条；需要全部渠道的调用方按 total 逐页读取。
 pub async fn list_channels(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Query(q): Query<PageQuery>,
 ) -> Result<Json<Value>, AppError> {
@@ -317,7 +319,8 @@ pub struct SetStatusReq {
 }
 
 pub async fn set_channel_status(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
+    State(caches): State<CacheInvalidator>,
     headers: HeaderMap,
     Path(id): Path<i64>,
     ExtractJson(req): ExtractJson<SetStatusReq>,
@@ -332,7 +335,7 @@ pub async fn set_channel_status(
     if !hit {
         return Err(AppError::new(StatusCode::NOT_FOUND, codes::NOT_FOUND));
     }
-    state.invalidate_cache(okapi_engine::state::CacheInvalidation::Channels);
+    caches.invalidate_cache(okapi_engine::state::CacheInvalidation::Channels);
     audit(
         &state,
         &actor,
@@ -356,7 +359,7 @@ pub struct SetPinnedReq {
 
 /// POST /admin/channels/{id}/pin：管理端渠道列表置顶 / 取消置顶（不影响路由调度优先级）。
 pub async fn set_channel_pinned(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Path(id): Path<i64>,
     ExtractJson(req): ExtractJson<SetPinnedReq>,
@@ -384,7 +387,8 @@ pub async fn set_channel_pinned(
 
 /// DELETE /admin/channels/{id}：软删除并停用其下 key（历史账单按 channel_id 仍可回溯），与批量删除同口径。
 pub async fn delete_channel(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
+    State(caches): State<CacheInvalidator>,
     headers: HeaderMap,
     Path(id): Path<i64>,
 ) -> Result<Json<Value>, AppError> {
@@ -394,7 +398,7 @@ pub async fn delete_channel(
     if !okapi_store::mutate::delete_channel(&state.pg, id).await? {
         return Err(AppError::new(StatusCode::NOT_FOUND, codes::NOT_FOUND));
     }
-    state.invalidate_cache(okapi_engine::state::CacheInvalidation::Channels);
+    caches.invalidate_cache(okapi_engine::state::CacheInvalidation::Channels);
     let deleted = prev.map(|v| {
         json!({
             "name": v["name"],

@@ -6,7 +6,8 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::HeaderMap;
 use okapi_api::permissions;
-use okapi_engine::state::AppState;
+use okapi_engine::state::CacheInvalidator;
+use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use okapi_kernel::extract::{Json as ExtractJson, Path};
 use okapi_store::mutate::{self, UserAction};
@@ -15,7 +16,8 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 pub async fn delete_model(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
+    State(caches): State<CacheInvalidator>,
     headers: HeaderMap,
     Path(model): Path<String>,
 ) -> Result<Json<Value>, AppError> {
@@ -24,7 +26,7 @@ pub async fn delete_model(
     if !mutate::delete_model(&state.pg, &model).await? {
         return Err(not_found());
     }
-    state.invalidate_cache(okapi_engine::state::CacheInvalidation::Models);
+    caches.invalidate_cache(okapi_engine::state::CacheInvalidation::Models);
     audit(
         &state,
         &actor,
@@ -37,7 +39,8 @@ pub async fn delete_model(
 }
 
 pub async fn delete_pool(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
+    State(caches): State<CacheInvalidator>,
     headers: HeaderMap,
     Path(code): Path<String>,
 ) -> Result<Json<Value>, AppError> {
@@ -48,7 +51,7 @@ pub async fn delete_pool(
     if !mutate::delete_channel_pool(&state.pg, &code).await? {
         return Err(not_found());
     }
-    state.invalidate_cache(okapi_engine::state::CacheInvalidation::Pools);
+    caches.invalidate_cache(okapi_engine::state::CacheInvalidation::Pools);
     audit(
         &state,
         &actor,
@@ -61,7 +64,8 @@ pub async fn delete_pool(
 }
 
 pub async fn delete_group(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
+    State(caches): State<CacheInvalidator>,
     headers: HeaderMap,
     Path(code): Path<String>,
 ) -> Result<Json<Value>, AppError> {
@@ -71,10 +75,11 @@ pub async fn delete_group(
         return Err(not_found());
     }
     state.sched.auth_flush().await;
-    state.invalidate_cache(okapi_engine::state::CacheInvalidation::Pools);
+    caches.invalidate_cache(okapi_engine::state::CacheInvalidation::Pools);
     let published_epoch = if actor.has_permission(permissions::PRICING_PUBLISH) {
         crate::admin::publish_group_delta(
             &state,
+            &caches,
             actor.actor_user_id(),
             crate::admin::GroupDelta::Delete { group_code: &code },
         )
@@ -105,7 +110,7 @@ pub async fn delete_group(
 }
 
 pub async fn delete_plan(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Path(code): Path<String>,
 ) -> Result<Json<Value>, AppError> {
@@ -127,7 +132,7 @@ pub async fn delete_plan(
 }
 
 pub async fn disable_redemption_batch(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Path(batch): Path<Uuid>,
 ) -> Result<Json<Value>, AppError> {
@@ -146,7 +151,7 @@ pub async fn disable_redemption_batch(
 }
 
 pub async fn delete_role(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Path(code): Path<String>,
 ) -> Result<Json<Value>, AppError> {
@@ -174,7 +179,7 @@ pub struct RuleToggleReq {
 
 /// 规则启停（活动上下线，不删配置便于复用）。
 pub async fn toggle_rule(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Path(code): Path<String>,
     ExtractJson(req): ExtractJson<RuleToggleReq>,
@@ -210,7 +215,7 @@ pub struct ManageUserReq {
 /// 安全约束：不可作用于自己；super_admin 不可被任何动作作用（即便调用方也是
 /// super_admin——避免互踢导致站点失去最高权限）。封禁/删除连带吊销令牌并刷新鉴权缓存。
 pub async fn manage_user(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Path(id): Path<i64>,
     ExtractJson(req): ExtractJson<ManageUserReq>,

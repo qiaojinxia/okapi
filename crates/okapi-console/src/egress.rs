@@ -10,7 +10,7 @@
 
 use axum::http::StatusCode;
 use okapi_api::codes;
-use okapi_engine::state::AppState;
+use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use okapi_providers::http::ProxyEndpoint;
 use okapi_store::AuthedKey;
@@ -60,7 +60,7 @@ fn owner_filter(scope: PermScope, actor: &AuthedKey) -> Option<i64> {
 }
 
 async fn ensure_proxy(
-    state: &AppState,
+    state: &CoreState,
     id: i64,
     actor: &AuthedKey,
     scope: PermScope,
@@ -76,7 +76,7 @@ async fn ensure_proxy(
 }
 
 async fn ensure_group(
-    state: &AppState,
+    state: &CoreState,
     code: &str,
     actor: &AuthedKey,
     scope: PermScope,
@@ -93,7 +93,7 @@ async fn ensure_group(
 
 /// 绑定目标必须存在且对操作者可见（建渠道、改绑定、批量绑定共用）。
 pub(super) async fn validate_binding(
-    state: &AppState,
+    state: &CoreState,
     binding: &Binding,
     actor: &AuthedKey,
     scope: PermScope,
@@ -107,7 +107,7 @@ pub(super) async fn validate_binding(
 
 /// 控制面按 key 解析出口（测活、拉模型、余额、换码 / 刷新）。出口不可用 → 409
 /// `egress_unavailable`：绝不退回直连。
-pub(super) async fn key_proxy(state: &AppState, key_id: i64) -> Result<Option<String>, AppError> {
+pub(super) async fn key_proxy(state: &CoreState, key_id: i64) -> Result<Option<String>, AppError> {
     let resolved = egress::resolve_for_key(&state.pg, key_id, state.master_key.as_deref())
         .await?
         .ok_or_else(not_found)?;

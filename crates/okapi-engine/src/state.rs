@@ -9,7 +9,9 @@ mod flow;
 mod metrics;
 mod settlement;
 
-pub use caches::{CacheInvalidation, ROUTING_INVALIDATE_SUBJECT, Retained, no_candidates_code};
+pub use caches::{
+    CacheInvalidation, CacheInvalidator, ROUTING_INVALIDATE_SUBJECT, Retained, no_candidates_code,
+};
 use flow::BacklogGuard;
 pub use settlement::SettlementBatcher;
 
@@ -64,6 +66,46 @@ impl axum::extract::FromRef<AppState> for CoreState {
 impl axum::extract::FromRef<AppState> for okapi_providers::HttpPool {
     fn from_ref(state: &AppState) -> Self {
         state.upstreams.http.clone()
+    }
+}
+
+/// 接口隔离（ISP）：仅需复用受 SSRF 保护的透传客户端（Turnstile / OAuth / 支付）的处理器
+/// 可直接提取 `State<PassUpstream>`，无需拉入全量 `AppState`。
+impl axum::extract::FromRef<AppState> for PassUpstream {
+    fn from_ref(state: &AppState) -> Self {
+        state.upstreams.pass.clone()
+    }
+}
+
+/// 接口隔离（ISP）：仅需调用数据面中继（Playground / 渠道试用 / 验真）的处理器可直接提取
+/// `State<DataPlane>`，无需暴露路由缓存、流控或全量 `AppState`。
+#[derive(Clone, Default)]
+pub struct DataPlane(Option<Arc<dyn crate::bridge::DataPlaneBridge>>);
+
+impl DataPlane {
+    /// 以已构造的桥接器包装（供测试或独立装配使用）。
+    #[must_use]
+    pub fn from_bridge(bridge: Arc<dyn crate::bridge::DataPlaneBridge>) -> Self {
+        Self(Some(bridge))
+    }
+
+    /// 借用底层数据面桥接器；未挂载时 fail-closed 返回 503。
+    pub fn get(
+        &self,
+    ) -> Result<&dyn crate::bridge::DataPlaneBridge, okapi_kernel::error::AppError> {
+        self.0.as_deref().ok_or_else(|| {
+            okapi_kernel::error::AppError::new(
+                axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                okapi_api::codes::OVERLOADED,
+            )
+            .with_param("data_plane_unavailable")
+        })
+    }
+}
+
+impl axum::extract::FromRef<AppState> for DataPlane {
+    fn from_ref(state: &AppState) -> Self {
+        Self(state.data_plane.clone())
     }
 }
 

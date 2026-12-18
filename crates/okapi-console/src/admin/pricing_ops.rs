@@ -6,7 +6,8 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use okapi_api::{codes, permissions};
 use okapi_domain::{GroupCode, ModelCode, TokenUsage, UserId};
-use okapi_engine::state::AppState;
+use okapi_engine::state::CacheInvalidator;
+use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use okapi_kernel::extract::{Json as ExtractJson, Path};
 use okapi_pricing::{CalcContext, PriceBook, RatioFp};
@@ -17,7 +18,7 @@ use std::collections::BTreeMap;
 
 /// GET /admin/pricing/epochs：查看已发布的价簿历史快照摘要。
 pub async fn list_pricing_epochs(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Query(q): Query<PageQuery>,
 ) -> Result<Json<Value>, AppError> {
@@ -124,7 +125,7 @@ fn index_source(rows: &PricingSourceRows) -> [BTreeMap<String, Value>; 4] {
 
 /// GET /admin/pricing/diff：对比两个定价版本（缺省：最新已发布 epoch vs 当前草稿）。
 pub async fn diff_pricing(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Query(q): Query<DiffPricingQuery>,
 ) -> Result<Json<Value>, AppError> {
@@ -175,7 +176,8 @@ pub async fn diff_pricing(
 
 /// POST /admin/pricing/epochs/{epoch}/rollback：将历史快照事务性恢复到草稿表并发布新 epoch。
 pub async fn rollback_pricing_epoch(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
+    State(caches): State<CacheInvalidator>,
     headers: HeaderMap,
     Path(target_epoch): Path<i64>,
 ) -> Result<Json<Value>, AppError> {
@@ -195,8 +197,8 @@ pub async fn rollback_pricing_epoch(
     )
     .await?;
 
-    state.publish_pricing_epoch(new_epoch).await;
-    state.invalidate_routing_caches();
+    caches.publish_pricing_epoch(new_epoch).await;
+    caches.invalidate_routing_caches();
     audit(
         &state,
         &actor,
@@ -261,7 +263,7 @@ fn quote_json(book: &PriceBook, ctx: &CalcContext, usage: TokenUsage) -> Value {
 
 /// POST /admin/pricing/simulate：对比「当前生效价簿」与「未发布草稿」的实时计价结果与差额。
 pub async fn simulate_pricing(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     ExtractJson(req): ExtractJson<SimulatePricingReq>,
 ) -> Result<Json<Value>, AppError> {

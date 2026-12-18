@@ -297,7 +297,13 @@ pub(super) async fn apply_pricing(
     if args.get("confirm").and_then(Value::as_bool) != Some(true) {
         return Ok(json!({"dry_run": true, "validation": sim}));
     }
-    let epoch = crate::admin::publish_pricing_inner(state, key.actor_user_id(), None).await?;
+    let epoch = crate::admin::publish_pricing_inner(
+        state,
+        &state.cache_invalidator(),
+        key.actor_user_id(),
+        None,
+    )
+    .await?;
     mcp_audit(
         state,
         key,

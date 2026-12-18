@@ -13,7 +13,8 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use okapi_api::{codes, permissions};
 use okapi_engine::channel_test::ChannelPin;
-use okapi_engine::state::AppState;
+use okapi_engine::state::DataPlane;
+use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use okapi_kernel::extract::Json as ExtractJson;
 use okapi_kernel::extract::Path;
@@ -35,14 +36,15 @@ pub struct TryReq {
 }
 
 pub async fn try_channel(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
+    State(data_plane): State<DataPlane>,
     headers: HeaderMap,
     Path(channel_id): Path<i64>,
     ExtractJson(req): ExtractJson<TryReq>,
 ) -> Response {
     match prepare(&state, &headers, channel_id, req).await {
         Ok((pin, body, responses)) => {
-            let bridge = match state.data_plane() {
+            let bridge = match data_plane.get() {
                 Ok(bridge) => bridge,
                 Err(error) => return error.into_response_with(None),
             };
@@ -50,12 +52,11 @@ pub async fn try_channel(
             // 试用台的选 key 头不适用：测试一律用登录的这把令牌
             headers.remove(super::playground::SELECTED_KEY_HEADER);
             let trace = okapi_engine::diagnostics::Trace::new(&headers);
-            let call_state = state.clone();
             let call = async move {
                 if responses {
-                    bridge.responses(call_state, headers, body).await
+                    bridge.responses(headers, body).await
                 } else {
-                    bridge.chat_completions(call_state, headers, body).await
+                    bridge.chat_completions(headers, body).await
                 }
             };
             trace
@@ -67,7 +68,7 @@ pub async fn try_channel(
 }
 
 async fn prepare(
-    state: &AppState,
+    state: &CoreState,
     headers: &HeaderMap,
     channel_id: i64,
     req: TryReq,

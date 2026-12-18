@@ -6,7 +6,8 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use okapi_api::{codes, permissions};
-use okapi_engine::state::AppState;
+use okapi_engine::state::CacheInvalidator;
+use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use okapi_kernel::extract::{Json as ExtractJson, Path};
 use serde::Deserialize;
@@ -14,7 +15,7 @@ use serde_json::{Value, json};
 
 /// Public shape of compiled provider descriptors & account hooks; no credentials or channel data.
 pub async fn channel_providers(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, AppError> {
     guard_scoped(&state, &headers, permissions::CHANNEL_READ).await?;
@@ -35,7 +36,7 @@ pub struct ChannelUsageQuery {
 /// `token_usage` / `cost_usage` 各按自己的周期给：查询参数指定的，否则是已配置上限的周期，都没有就是累计总量
 /// （抽屉里换周期时预览用）。只读本站账单，从不向上游发推理请求。
 pub async fn channel_usage(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Path(channel): Path<i64>,
     Query(query): Query<ChannelUsageQuery>,
@@ -98,7 +99,8 @@ pub struct RotateCredentialReq {
 /// POST /admin/channels/{id}/credential：轮换上游凭证并复位 key 状态机。
 /// 明文凭证不进审计 detail。
 pub async fn rotate_channel_credential(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
+    State(caches): State<CacheInvalidator>,
     headers: HeaderMap,
     Path(id): Path<i64>,
     ExtractJson(req): ExtractJson<RotateCredentialReq>,
@@ -131,7 +133,7 @@ pub async fn rotate_channel_credential(
             return Err(AppError::bad_request().with_param("channel_key_id"));
         }
     };
-    state.invalidate_cache(okapi_engine::state::CacheInvalidation::Channels);
+    caches.invalidate_cache(okapi_engine::state::CacheInvalidation::Channels);
     audit(
         &state,
         &actor,

@@ -9,7 +9,8 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use okapi_api::{codes, permissions};
-use okapi_engine::state::AppState;
+use okapi_engine::state::CacheInvalidator;
+use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use okapi_kernel::extract::{Json as ExtractJson, Path};
 use serde::Deserialize;
@@ -49,7 +50,8 @@ pub struct PatchChannelReq {
 /// PATCH /admin/channels/{id}：改渠道配置（缺省字段不动）。
 /// 启停仍走 `/status`，凭证走 `/credential`——三者审计语义不同，不合并。
 pub async fn update_channel(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
+    State(caches): State<CacheInvalidator>,
     headers: HeaderMap,
     Path(id): Path<i64>,
     ExtractJson(mut req): ExtractJson<PatchChannelReq>,
@@ -112,7 +114,7 @@ pub async fn update_channel(
     if !okapi_store::admin::patch_channel(&state.pg, id, patch).await? {
         return Err(AppError::new(StatusCode::NOT_FOUND, codes::NOT_FOUND));
     }
-    state.invalidate_cache(okapi_engine::state::CacheInvalidation::Channels);
+    caches.invalidate_cache(okapi_engine::state::CacheInvalidation::Channels);
     audit_channel_update(
         &state,
         &actor,
@@ -125,7 +127,7 @@ pub async fn update_channel(
     Ok(Json(json!({ "ok": true })))
 }
 
-async fn validate_update_basics(state: &AppState, req: &PatchChannelReq) -> Result<(), AppError> {
+async fn validate_update_basics(state: &CoreState, req: &PatchChannelReq) -> Result<(), AppError> {
     if let Some(provider) = &req.provider
         && okapi_providers::registry::lookup(provider).is_none()
     {
@@ -144,7 +146,7 @@ async fn validate_update_basics(state: &AppState, req: &PatchChannelReq) -> Resu
 }
 
 async fn resolve_channel_settings(
-    state: &AppState,
+    state: &CoreState,
     current: &okapi_store::admin::ChannelMeta,
     req: &mut PatchChannelReq,
 ) -> Result<(), AppError> {
@@ -199,7 +201,7 @@ fn validate_provider_and_base(
 }
 
 async fn audit_channel_update(
-    state: &AppState,
+    state: &CoreState,
     actor: &okapi_store::AuthedKey,
     id: i64,
     prev: Option<&Value>,

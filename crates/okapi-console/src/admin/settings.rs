@@ -5,7 +5,8 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use okapi_api::permissions;
-use okapi_engine::state::AppState;
+use okapi_engine::state::CacheInvalidator;
+use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use okapi_kernel::extract::Json as ExtractJson;
 use okapi_kernel::extract::Path;
@@ -47,7 +48,8 @@ fn is_structured_secret(key: &str) -> bool {
 
 /// 全局设置写入（如 site_notices / model_rpm_limits）。校验与密钥标注见 [`crate::settings_registry`]。
 pub async fn set_setting(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
+    State(caches): State<CacheInvalidator>,
     headers: HeaderMap,
     ExtractJson(mut req): ExtractJson<SetSettingReq>,
 ) -> Result<Json<Value>, AppError> {
@@ -81,7 +83,7 @@ pub async fn set_setting(
     let is_timezone = req.key == okapi_store::timezone::SETTING;
     okapi_store::admin::set_setting(&state.pg, &req.key, &req.value, actor.actor_user_id()).await?;
     // 定向失效该 settings 键（命中 request_policy 时同步清策略缓存），并广播 `"setting:<key>"` 到全集群
-    state.invalidate_setting_cache(&req.key).await;
+    caches.invalidate_setting_cache(&req.key).await;
     if is_timezone && okapi_store::timezone::apply_setting(Some(&req.value)) {
         // 本进程立即生效；别的副本由 routing.invalidate 广播 / 15s 轮询跟上
         state.stats_query_cache.invalidate_all();
@@ -112,7 +114,7 @@ pub async fn set_setting(
 
 /// 按登记的校验检查（必要时归一）要写入的值；不过就 400，`param` 是键名或校验给出的字段。
 async fn validate(
-    state: &AppState,
+    state: &CoreState,
     spec: &registry::SettingSpec,
     value: &mut Value,
 ) -> Result<(), AppError> {
@@ -143,7 +145,7 @@ async fn validate(
 /// 统计时区：null / 空串 = 跟随服务器；否则必须是 PG 与 ClickHouse 都认识的 IANA 名字——
 /// 两边任一不认识，之后每条统计查询（会话时区）都会失败。名字会拼进 ClickHouse SQL，
 /// 格式校验（`parse_setting`：只收 IANA 字符集）在任何查询之前。
-async fn validate_reporting_timezone(state: &AppState, value: &Value) -> Result<(), AppError> {
+async fn validate_reporting_timezone(state: &CoreState, value: &Value) -> Result<(), AppError> {
     let invalid = || AppError::bad_request().with_param(okapi_store::timezone::SETTING);
     let Some(zone) = okapi_store::timezone::parse_setting(value).map_err(|()| invalid())? else {
         return Ok(());
@@ -183,7 +185,7 @@ async fn validate_reporting_timezone(state: &AppState, value: &Value) -> Result<
 
 /// GET /admin/settings/{key}：单键读取（配置页回显；写权限同门槛，且与列表接口同口径脱敏敏感值）。
 pub async fn get_setting(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Path(key): Path<String>,
 ) -> Result<Json<Value>, AppError> {
@@ -228,7 +230,7 @@ pub struct SmtpTestReq {
 /// 未配置 501 `smtp_not_configured`；发送失败 502 `smtp_send_failed` + 参数带上游错误摘要
 /// （SMTP 错误码是排障唯一线索，此处不算"自然语言文案"）。
 pub async fn smtp_test(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     ExtractJson(req): ExtractJson<SmtpTestReq>,
 ) -> Result<Json<Value>, AppError> {
@@ -292,7 +294,7 @@ const MAX_CONTENT_FILTER_TEST_BYTES: usize = 2 * 1024 * 1024;
 /// POST /admin/settings/content-filter/test：后台内容合规试测（支持直接试测未保存草稿，
 /// 不传 `policy` 时读当前已保存配置；只读演练，不写审计兜底）。
 pub async fn test_content_filter(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     ExtractJson(req): ExtractJson<ContentFilterTestReq>,
 ) -> Result<Json<Value>, AppError> {

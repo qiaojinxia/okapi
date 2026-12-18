@@ -506,10 +506,7 @@ async fn http_data_plane_bridge_relays_to_remote_gateway_with_traceparent() {
         .unwrap();
     });
 
-    // 独立 console 状态（不经 gateway::build_state，挂 HttpDataPlaneBridge）
-    let console_state = engine::build_state(&database_url, &redis_url, "console-only", None, None)
-        .await
-        .unwrap();
+    // 独立 HttpDataPlaneBridge 不再要求调用方回传 AppState
     let bridge = HttpDataPlaneBridge::new(&format!("http://{addr}")).unwrap();
 
     let incoming_trace = "0af7651916cd43dd8448eb211c80319c";
@@ -521,7 +518,6 @@ async fn http_data_plane_bridge_relays_to_remote_gateway_with_traceparent() {
     );
     let resp = bridge
         .chat_completions(
-            console_state,
             headers,
             axum::body::Bytes::from_static(br#"{"model":"gpt-5","messages":[]}"#),
         )

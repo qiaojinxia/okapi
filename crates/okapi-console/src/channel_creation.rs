@@ -1,6 +1,6 @@
 //! Validated creation settings shared by API keys and account authorization plugins.
 use super::admin::{self, PoolMemberReq};
-use okapi_engine::state::AppState;
+use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -33,7 +33,7 @@ pub struct Prepared {
 }
 
 pub async fn endpoint<'a>(
-    state: &AppState,
+    state: &CoreState,
     provider: &str,
     configured: Option<&'a str>,
 ) -> Result<&'a str, AppError> {
@@ -49,7 +49,7 @@ pub async fn endpoint<'a>(
 }
 
 pub async fn prepare(
-    state: &AppState,
+    state: &CoreState,
     provider: &str,
     options: Options,
     scope: okapi_store::auth::PermScope,

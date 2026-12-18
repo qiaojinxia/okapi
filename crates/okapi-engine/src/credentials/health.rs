@@ -49,7 +49,7 @@ pub async fn read(state: &AppState, key: i64) -> Option<RefreshHealth> {
 
 /// 一次管道读齐多把 OAuth key 的刷新健康度（Cluster 安全，避免列表页逐 key 串行往返）。
 pub async fn read_many(
-    state: &AppState,
+    state: &okapi_kernel::state::CoreState,
     keys: &[i64],
 ) -> std::collections::HashMap<i64, RefreshHealth> {
     if keys.is_empty() {

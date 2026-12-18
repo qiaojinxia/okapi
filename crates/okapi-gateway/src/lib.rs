@@ -47,49 +47,50 @@ use std::time::Duration;
 use tower_http::classify::ServerErrorsFailureClass;
 use tower_http::trace::TraceLayer;
 
-struct GatewayDataPlane;
+struct GatewayDataPlane(AppState);
 
 #[async_trait::async_trait]
 impl bridge::DataPlaneBridge for GatewayDataPlane {
-    async fn chat_completions(&self, state: AppState, headers: HeaderMap, body: Bytes) -> Response {
-        chat::chat_completions(State(state), headers, body).await
+    async fn chat_completions(&self, headers: HeaderMap, body: Bytes) -> Response {
+        chat::chat_completions(State(self.0.clone()), headers, body).await
     }
 
-    async fn responses(&self, state: AppState, headers: HeaderMap, body: Bytes) -> Response {
-        chat::responses(State(state), headers, body).await
+    async fn responses(&self, headers: HeaderMap, body: Bytes) -> Response {
+        chat::responses(State(self.0.clone()), headers, body).await
     }
 
-    async fn messages(&self, state: AppState, headers: HeaderMap, body: Bytes) -> Response {
-        chat::messages(State(state), headers, body).await
+    async fn messages(&self, headers: HeaderMap, body: Bytes) -> Response {
+        chat::messages(State(self.0.clone()), headers, body).await
     }
 
-    async fn images_generations(
-        &self,
-        state: AppState,
-        headers: HeaderMap,
-        body: Bytes,
-    ) -> Response {
-        images::images_bytes(state, headers, body).await
+    async fn images_generations(&self, headers: HeaderMap, body: Bytes) -> Response {
+        images::images_bytes(self.0.clone(), headers, body).await
     }
 
-    async fn images_edits(&self, state: AppState, headers: HeaderMap, body: Bytes) -> Response {
-        images::edits_bytes(state, headers, body).await
+    async fn images_edits(&self, headers: HeaderMap, body: Bytes) -> Response {
+        images::edits_bytes(self.0.clone(), headers, body).await
     }
 
     async fn playground_parameters(
         &self,
-        state: &AppState,
         headers: &HeaderMap,
         model: &str,
     ) -> Result<ParameterProfile, AppError> {
-        chat::playground_parameters(state, headers, model).await
+        chat::playground_parameters(&self.0, headers, model).await
     }
 }
 
-/// 构造指向本 crate 数据面处理器的进程内桥接器（供 console 的 Playground 与渠道试用调用）。
+/// 构造指向本 crate 数据面处理器的进程内桥接器（清除内部 `data_plane` 避免 `Arc` 循环引用）。
 #[must_use]
-pub fn data_plane_bridge() -> Arc<dyn bridge::DataPlaneBridge> {
-    Arc::new(GatewayDataPlane)
+pub fn data_plane_bridge(state: &AppState) -> Arc<dyn bridge::DataPlaneBridge> {
+    let mut detached = state.clone();
+    detached.data_plane = None;
+    Arc::new(GatewayDataPlane(detached))
+}
+
+fn attach_data_plane(state: AppState) -> AppState {
+    let bridge = data_plane_bridge(&state);
+    state.with_data_plane(bridge)
 }
 
 /// 装配带数据面桥接器的共享状态（bin 启动与集成测试共用）。
@@ -101,11 +102,9 @@ pub async fn build_state(
     nats_url: Option<&str>,
 ) -> anyhow::Result<AppState> {
     estimate::warm_up();
-    Ok(
-        okapi_engine::build_state(database_url, redis_url, node, clickhouse_url, nats_url)
-            .await?
-            .with_data_plane(data_plane_bridge()),
-    )
+    Ok(attach_data_plane(
+        okapi_engine::build_state(database_url, redis_url, node, clickhouse_url, nats_url).await?,
+    ))
 }
 
 /// Assemble services around shared connections with the in-process data-plane bridge attached.
@@ -117,11 +116,9 @@ pub async fn build_state_with_resources(
     nats_url: Option<&str>,
 ) -> anyhow::Result<AppState> {
     estimate::warm_up();
-    Ok(
-        okapi_engine::build_state_with_resources(pg, redis, node, clickhouse_url, nats_url)
-            .await?
-            .with_data_plane(data_plane_bridge()),
-    )
+    Ok(attach_data_plane(
+        okapi_engine::build_state_with_resources(pg, redis, node, clickhouse_url, nats_url).await?,
+    ))
 }
 
 /// 使用已建好的共享客户端装配带数据面桥接器的 [`AppState`]。
@@ -134,11 +131,9 @@ pub async fn build_state_with_clients(
     nats: Option<async_nats::Client>,
 ) -> anyhow::Result<AppState> {
     estimate::warm_up();
-    Ok(
-        okapi_engine::build_state_with_clients(pg, pg_pool_max, redis, node, ch, nats)
-            .await?
-            .with_data_plane(data_plane_bridge()),
-    )
+    Ok(attach_data_plane(
+        okapi_engine::build_state_with_clients(pg, pg_pool_max, redis, node, ch, nats).await?,
+    ))
 }
 
 pub async fn run(cfg: Config) -> anyhow::Result<()> {

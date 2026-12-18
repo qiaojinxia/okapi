@@ -9,7 +9,8 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use okapi_api::{codes, permissions};
-use okapi_engine::state::AppState;
+use okapi_engine::state::CacheInvalidator;
+use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
 use okapi_kernel::extract::Json as ExtractJson;
 use okapi_kernel::extract::Path;
@@ -21,7 +22,7 @@ use serde_json::{Value, json};
 
 /// GET /admin/proxies：`?q=` 匹配名称 / 主机。只回掩码后的地址。
 pub async fn list_proxies(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Query(q): Query<PageQuery>,
 ) -> Result<Json<Value>, AppError> {
@@ -67,7 +68,7 @@ pub struct TrafficQuery {
 /// GET /admin/proxies/traffic：各代理在范围内的上下行字节与请求数，按范围自动分桶
 /// （1h 按分钟、24h 按 5 分钟、7d 按小时）。没有流量的代理不出现。
 pub async fn proxy_traffic(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     Query(q): Query<TrafficQuery>,
 ) -> Result<Json<Value>, AppError> {
@@ -139,7 +140,7 @@ pub struct CreateProxyReq {
 
 /// POST /admin/proxies。
 pub async fn create_proxy(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
     headers: HeaderMap,
     ExtractJson(req): ExtractJson<CreateProxyReq>,
 ) -> Result<Json<Value>, AppError> {
@@ -198,7 +199,8 @@ pub struct PatchProxyReq {
 
 /// PATCH /admin/proxies/{id}。换地址或重新启用会清熔断。
 pub async fn update_proxy(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
+    State(caches): State<CacheInvalidator>,
     headers: HeaderMap,
     Path(id): Path<i64>,
     ExtractJson(req): ExtractJson<PatchProxyReq>,
@@ -237,7 +239,7 @@ pub async fn update_proxy(
     )
     .await?
     .ok_or_else(not_found)?;
-    state.invalidate_cache(okapi_engine::state::CacheInvalidation::Channels);
+    caches.invalidate_cache(okapi_engine::state::CacheInvalidation::Channels);
     audit(
         &state,
         &actor,
@@ -257,7 +259,8 @@ pub async fn update_proxy(
 
 /// DELETE /admin/proxies/{id}。被渠道直接绑定 / 是全局默认 → 409；固定分配到它的 key 改分。
 pub async fn delete_proxy(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
+    State(caches): State<CacheInvalidator>,
     headers: HeaderMap,
     Path(id): Path<i64>,
 ) -> Result<Json<Value>, AppError> {
@@ -267,7 +270,7 @@ pub async fn delete_proxy(
     if !egress::delete_proxy(&state.pg, id).await? {
         return Err(not_found());
     }
-    state.invalidate_cache(okapi_engine::state::CacheInvalidation::Channels);
+    caches.invalidate_cache(okapi_engine::state::CacheInvalidation::Channels);
     audit(
         &state,
         &actor,

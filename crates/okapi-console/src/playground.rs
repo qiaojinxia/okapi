@@ -10,8 +10,9 @@ use axum::body::Bytes;
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::Response;
-use okapi_engine::state::AppState;
+use okapi_engine::state::DataPlane;
 use okapi_kernel::error::AppError;
+use okapi_kernel::state::CoreState;
 use serde_json::{Value, json};
 
 /// 试用台请求体上限：对话历史 + 系统提示词，1MB 已远超交互式用法。
@@ -27,7 +28,12 @@ pub const PLAYGROUND_IMAGE_EDIT_BODY_LIMIT: usize = 16 * 1024 * 1024;
 pub const SELECTED_KEY_HEADER: &str = "x-okapi-playground-key";
 
 /// POST /api/me/playground/chat：改写 `stream: true`、按需换成选用的令牌后交给数据面处理器。
-pub async fn chat(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
+pub async fn chat(
+    State(state): State<CoreState>,
+    State(data_plane): State<DataPlane>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
     if body.len() > PLAYGROUND_BODY_LIMIT {
         return AppError::new(StatusCode::PAYLOAD_TOO_LARGE, okapi_api::codes::BAD_REQUEST)
             .with_param("body_too_large")
@@ -40,7 +46,7 @@ pub async fn chat(State(state): State<AppState>, headers: HeaderMap, body: Bytes
         Ok(headers) => headers,
         Err(err) => return err.into_response_with(None),
     };
-    let bridge = match state.data_plane() {
+    let bridge = match data_plane.get() {
         Ok(bridge) => bridge,
         Err(err) => return err.into_response_with(None),
     };
@@ -48,7 +54,7 @@ pub async fn chat(State(state): State<AppState>, headers: HeaderMap, body: Bytes
     // including failover candidates and channel strip/inject rules, before billing.
     let value: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
     if let Some(model) = value.get("model").and_then(Value::as_str) {
-        match bridge.playground_parameters(&state, &headers, model).await {
+        match bridge.playground_parameters(&headers, model).await {
             Ok(profile) => {
                 if let Err(param) = profile.validate(&value) {
                     return AppError::new(StatusCode::BAD_REQUEST, okapi_api::codes::BAD_REQUEST)
@@ -62,20 +68,21 @@ pub async fn chat(State(state): State<AppState>, headers: HeaderMap, body: Bytes
     // This direct call bypasses the gateway router's diagnostic middleware.
     // Initialize after selecting the key so credential redaction uses the actual key.
     let trace = okapi_engine::diagnostics::Trace::new(&headers);
-    let call_state = state.clone();
     trace
-        .scope(Box::pin(bridge.chat_completions(call_state, headers, body)))
+        .scope(Box::pin(bridge.chat_completions(headers, body)))
         .await
 }
 
 /// POST /api/me/playground/images/generations：同源中继同步生图到数据面 `/v1/images/generations`。
 pub async fn images_generations(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
+    State(data_plane): State<DataPlane>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
     relay_image(
-        state,
+        &state,
+        data_plane,
         headers,
         body,
         PLAYGROUND_IMAGE_GEN_BODY_LIMIT,
@@ -86,12 +93,14 @@ pub async fn images_generations(
 
 /// POST /api/me/playground/images/edits：同源中继同步改图到数据面 `/v1/images/edits`。
 pub async fn images_edits(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
+    State(data_plane): State<DataPlane>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
     relay_image(
-        state,
+        &state,
+        data_plane,
         headers,
         body,
         PLAYGROUND_IMAGE_EDIT_BODY_LIMIT,
@@ -101,7 +110,8 @@ pub async fn images_edits(
 }
 
 async fn relay_image(
-    state: AppState,
+    state: &CoreState,
+    data_plane: DataPlane,
     headers: HeaderMap,
     body: Bytes,
     limit: usize,
@@ -118,25 +128,22 @@ async fn relay_image(
     {
         return err.into_response_with(None);
     }
-    let headers = match with_selected_key(&state, headers).await {
+    let headers = match with_selected_key(state, headers).await {
         Ok(headers) => headers,
         Err(err) => return err.into_response_with(None),
     };
-    let bridge = match state.data_plane() {
+    let bridge = match data_plane.get() {
         Ok(bridge) => bridge,
         Err(err) => return err.into_response_with(None),
     };
     let trace = okapi_engine::diagnostics::Trace::new(&headers);
-    let call_state = state.clone();
     if edit {
         trace
-            .scope(Box::pin(bridge.images_edits(call_state, headers, body)))
+            .scope(Box::pin(bridge.images_edits(headers, body)))
             .await
     } else {
         trace
-            .scope(Box::pin(
-                bridge.images_generations(call_state, headers, body),
-            ))
+            .scope(Box::pin(bridge.images_generations(headers, body)))
             .await
     }
 }
@@ -173,7 +180,8 @@ pub struct ParameterQuery {
 
 /// GET /api/me/playground/parameters?model=...; only safe parameter metadata.
 pub async fn parameters(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
+    State(data_plane): State<DataPlane>,
     headers: HeaderMap,
     query: Result<Query<ParameterQuery>, axum::extract::rejection::QueryRejection>,
 ) -> Result<Json<Value>, AppError> {
@@ -184,9 +192,9 @@ pub async fn parameters(
         return Err(AppError::bad_request());
     }
     let headers = with_selected_key(&state, headers).await?;
-    let profile = state
-        .data_plane()?
-        .playground_parameters(&state, &headers, query.model.trim())
+    let profile = data_plane
+        .get()?
+        .playground_parameters(&headers, query.model.trim())
         .await?;
     Ok(Json(json!(profile)))
 }
@@ -198,7 +206,7 @@ pub async fn parameters(
 /// 没保存加密副本的旧令牌无法解出，回 `key_copy_not_saved`（与"复制完整 Token"同一口径）。
 /// 令牌是否启用 / 过期 / 受限，仍由数据面处理器照常判定——试用台看到的就是 SDK 会看到的。
 async fn with_selected_key(
-    state: &AppState,
+    state: &CoreState,
     mut headers: HeaderMap,
 ) -> Result<HeaderMap, AppError> {
     let Some(raw) = headers.remove(SELECTED_KEY_HEADER) else {
@@ -319,7 +327,7 @@ pub fn sanitize_presets(raw: Option<&Value>) -> Vec<Preset> {
 }
 
 /// GET /api/playground/presets：公开只读（登录前的试用台占位页也要能列出）。
-pub async fn presets(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
+pub async fn presets(State(state): State<CoreState>) -> Result<Json<Value>, AppError> {
     let raw = state.setting_cached("playground_presets").await;
     Ok(Json(
         json!({ "data": sanitize_presets(raw.as_ref().as_ref()) }),

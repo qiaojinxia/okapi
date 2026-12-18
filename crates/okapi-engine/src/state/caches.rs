@@ -1,6 +1,7 @@
 //! 路由/配置短缓存查询、定向失效与跨副本同步广播。
 
-use super::AppState;
+use super::{AppState, RoutingCaches};
+use okapi_kernel::state::CoreState;
 use std::sync::Arc;
 
 /// 路由/配置缓存失效广播主题（与 `pricing.epoch` 同一条 NATS 通道）。
@@ -266,7 +267,26 @@ impl AppState {
             }
         }
     }
+}
 
+/// 接口隔离（ISP）：仅需触发缓存失效或定价 epoch 广播的控制面处理器可直接提取
+/// `State<CacheInvalidator>`，无需暴露上游客户端、流控、媒体或全量 `AppState`。
+#[derive(Clone)]
+pub struct CacheInvalidator {
+    core: CoreState,
+    routing: RoutingCaches,
+}
+
+impl axum::extract::FromRef<AppState> for CacheInvalidator {
+    fn from_ref(state: &AppState) -> Self {
+        Self {
+            core: state.core.clone(),
+            routing: state.routing.clone(),
+        }
+    }
+}
+
+impl CacheInvalidator {
     /// 按作用域广播路由/配置缓存失效。
     /// 非 `Setting` 作用域均只需同步清理本地缓存并 fire-and-forget 广播给其它副本；
     /// 单条 `settings` 键请调用 [`Self::invalidate_setting_cache`]。
@@ -292,8 +312,8 @@ impl AppState {
     /// 广播新发布的定价 epoch：本进程立即热更 PriceBook，同时并行发 NATS `pricing.epoch`
     ///（若已配置）并递增 Redis `sync:revisions["pricing"]`（无 NATS 时 2s 收敛，有 NATS 时丢广播兜底）。
     pub async fn publish_pricing_epoch(&self, epoch: i64) {
-        self.console_caches.public_catalog.invalidate_all();
-        let local_refreshed = match crate::refresh_pricebook_if_newer(self).await {
+        self.core.console_caches.public_catalog.invalidate_all();
+        let local_refreshed = match crate::refresh_pricebook_if_newer(&self.core).await {
             Ok(_) => true,
             Err(err) => {
                 tracing::warn!(error = %err, epoch, "发布定价后本进程立即刷新 PriceBook 失败（下轮同步补齐）");
@@ -301,7 +321,7 @@ impl AppState {
             }
         };
         let nats_fut = async {
-            if let Some(nats) = &self.nats
+            if let Some(nats) = &self.core.nats
                 && let Err(err) = nats
                     .publish("pricing.epoch", epoch.to_string().into())
                     .await
@@ -310,6 +330,7 @@ impl AppState {
             }
         };
         let rev_fut = self
+            .core
             .sched
             .sync_revision_bump(okapi_kernel::sched_redis::PRICING_REVISION_TOPIC);
         let ((), bumped) = tokio::join!(nats_fut, rev_fut);
@@ -326,7 +347,7 @@ impl AppState {
         let Ok(handle) = tokio::runtime::Handle::try_current() else {
             return;
         };
-        if let Some(nats) = self.nats.clone() {
+        if let Some(nats) = self.core.nats.clone() {
             okapi_kernel::metrics::global().record_routing_invalidation(true);
             let payload = wire.clone();
             // detach 说明：fire-and-forget 广播，失败由 revision 同步与 TTL 兜底
@@ -341,7 +362,7 @@ impl AppState {
         }
         // 无 NATS 时的主同步通道（有 NATS 时兼作丢广播安全网）：递增 Redis 单调 revision，
         // 严格连续时推进本副本游标以避免 2s 后自回声重复失效。
-        let sched = self.sched.clone();
+        let sched = self.core.sched.clone();
         let cursor = Arc::clone(&self.routing.sync_cursor);
         handle.spawn(async move {
             if let Some(rev) = sched.sync_revision_bump(&wire).await
@@ -357,7 +378,7 @@ impl AppState {
         match scope {
             CacheInvalidation::Setting(key) => {
                 okapi_kernel::metrics::global().record_routing_invalidation(false);
-                self.settings_cache.invalidate(key).await;
+                self.core.settings_cache.invalidate(key).await;
                 if key == okapi_kernel::policies::REQUEST_POLICY_SETTING {
                     self.routing.request_policy.invalidate_all();
                 }
@@ -383,32 +404,32 @@ impl AppState {
                 self.routing.request_policy.invalidate_all();
                 self.routing.content_filter.invalidate_all();
                 self.routing.pool_policies.invalidate_all();
-                self.settings_cache.invalidate_all();
-                self.console_caches.public_catalog.invalidate_all();
+                self.core.settings_cache.invalidate_all();
+                self.core.console_caches.public_catalog.invalidate_all();
             }
             CacheInvalidation::Channels => {
                 self.routing.routing_snapshot.mark_dirty();
                 self.routing.channel_cost_cache.invalidate_all();
                 self.routing.channel_control_cache.invalidate_all();
                 self.routing.channel_local_usage_cache.invalidate_all();
-                self.console_caches.public_catalog.invalidate_all();
+                self.core.console_caches.public_catalog.invalidate_all();
             }
             CacheInvalidation::Models => {
                 self.routing.model_catalog.mark_dirty();
                 self.routing.active_models_cache.invalidate_all();
                 self.routing.routing_snapshot.mark_dirty();
-                self.console_caches.public_catalog.invalidate_all();
+                self.core.console_caches.public_catalog.invalidate_all();
             }
             CacheInvalidation::Pools => {
                 self.routing.routing_snapshot.mark_dirty();
                 self.routing.pool_policies.invalidate_all();
-                self.console_caches.public_catalog.invalidate_all();
+                self.core.console_caches.public_catalog.invalidate_all();
             }
             CacheInvalidation::Margin => {
                 self.routing.margin_cache.invalidate_all();
             }
             CacheInvalidation::Setting(key) => {
-                self.settings_cache.invalidate_all();
+                self.core.settings_cache.invalidate_all();
                 if key == okapi_kernel::policies::REQUEST_POLICY_SETTING {
                     self.routing.request_policy.invalidate_all();
                 }
@@ -422,6 +443,44 @@ impl AppState {
     /// 只失效本进程全部路由缓存（兼容测试与 NATS 断流重连补刷）。
     pub fn invalidate_routing_caches_local(&self) {
         self.invalidate_cache_local_sync(&CacheInvalidation::All);
+    }
+}
+
+impl AppState {
+    /// 获取绑定到当前状态的缓存失效句柄（供仍持有 `&AppState` 的内部调用方复用）。
+    #[must_use]
+    pub fn cache_invalidator(&self) -> CacheInvalidator {
+        <CacheInvalidator as axum::extract::FromRef<Self>>::from_ref(self)
+    }
+
+    /// 按作用域广播路由/配置缓存失效。
+    pub fn invalidate_cache(&self, scope: CacheInvalidation) {
+        self.cache_invalidator().invalidate_cache(scope);
+    }
+
+    /// 定向失效单条 `settings` 键缓存，并广播 `"setting:<key>"` 到集群内其它副本。
+    pub async fn invalidate_setting_cache(&self, key: &str) {
+        self.cache_invalidator().invalidate_setting_cache(key).await;
+    }
+
+    /// 全量路由缓存失效并广播给其它实例。
+    pub fn invalidate_routing_caches(&self) {
+        self.cache_invalidator().invalidate_routing_caches();
+    }
+
+    /// 广播新发布的定价 epoch。
+    pub async fn publish_pricing_epoch(&self, epoch: i64) {
+        self.cache_invalidator().publish_pricing_epoch(epoch).await;
+    }
+
+    /// 按作用域只失效本进程缓存（广播接收端调用）。
+    pub async fn invalidate_cache_local(&self, scope: &CacheInvalidation) {
+        self.cache_invalidator().invalidate_cache_local(scope).await;
+    }
+
+    /// 只失效本进程全部路由缓存（兼容测试与 NATS 断流重连补刷）。
+    pub fn invalidate_routing_caches_local(&self) {
+        self.cache_invalidator().invalidate_routing_caches_local();
     }
 }
 
