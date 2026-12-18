@@ -536,8 +536,6 @@ struct Names {
     groups: HashMap<String, String>,
 }
 
-// rustfmt 展开后过了 100 行（原先靠写得紧凑压在上限内）；拆分留到改这里的时候做
-#[allow(clippy::too_many_lines)]
 async fn resolve_names(
     state: &CoreState,
     users: &[i64],
@@ -545,68 +543,21 @@ async fn resolve_names(
     channels: &[i64],
     groups: &[String],
 ) -> Result<Names, AppError> {
-    let mut names = Names::default();
-    let mut miss_users = Vec::new();
-    for &id in users {
-        if let Some(hit) = state.console_caches.users.get(&id).await {
-            names.users.insert(id, hit);
-        } else {
-            miss_users.push(id);
-        }
-    }
-    let mut miss_keys = Vec::new();
-    for &id in keys {
-        if let Some(hit) = state.console_caches.api_keys.get(&id).await {
-            names.keys.insert(id, hit);
-        } else {
-            miss_keys.push(id);
-        }
-    }
-    let mut miss_channels = Vec::new();
-    for &id in channels {
-        if let Some(hit) = state.console_caches.channels.get(&id).await {
-            names.channels.insert(id, hit);
-        } else {
-            miss_channels.push(id);
-        }
-    }
-
-    let (u_rows, k_rows, c_rows, g_rows) = tokio::try_join!(
+    let (users, keys, channels, g_rows) = tokio::try_join!(
         async {
-            if miss_users.is_empty() {
-                return Ok(Vec::new());
-            }
-            sqlx::query!(
-                r#"SELECT id, username FROM users WHERE id = ANY($1)"#,
-                &miss_users
-            )
-            .fetch_all(&state.pg)
-            .await
-            .map_err(okapi_store::StoreError::from)
+            crate::display_names::load_users(state, users)
+                .await
+                .map_err(okapi_store::StoreError::from)
         },
         async {
-            if miss_keys.is_empty() {
-                return Ok(Vec::new());
-            }
-            sqlx::query!(
-                r#"SELECT id, name, key_prefix, user_id FROM api_keys WHERE id = ANY($1)"#,
-                &miss_keys
-            )
-            .fetch_all(&state.pg)
-            .await
-            .map_err(okapi_store::StoreError::from)
+            crate::display_names::load_api_keys(state, keys)
+                .await
+                .map_err(okapi_store::StoreError::from)
         },
         async {
-            if miss_channels.is_empty() {
-                return Ok(Vec::new());
-            }
-            sqlx::query!(
-                r#"SELECT id, name, provider FROM channels WHERE id = ANY($1)"#,
-                &miss_channels
-            )
-            .fetch_all(&state.pg)
-            .await
-            .map_err(okapi_store::StoreError::from)
+            crate::display_names::load_channels(state, channels)
+                .await
+                .map_err(okapi_store::StoreError::from)
         },
         async {
             if groups.is_empty() {
@@ -621,37 +572,12 @@ async fn resolve_names(
             .map_err(okapi_store::StoreError::from)
         },
     )?;
-
-    for r in u_rows {
-        state
-            .console_caches
-            .users
-            .insert(r.id, r.username.clone())
-            .await;
-        names.users.insert(r.id, r.username);
-    }
-    for r in k_rows {
-        let entry = (r.name, r.key_prefix, r.user_id);
-        state
-            .console_caches
-            .api_keys
-            .insert(r.id, entry.clone())
-            .await;
-        names.keys.insert(r.id, entry);
-    }
-    for r in c_rows {
-        let entry = (r.name, r.provider);
-        state
-            .console_caches
-            .channels
-            .insert(r.id, entry.clone())
-            .await;
-        names.channels.insert(r.id, entry);
-    }
-    for (group_code, ratio) in g_rows {
-        names.groups.insert(group_code, ratio);
-    }
-    Ok(names)
+    Ok(Names {
+        users,
+        keys,
+        channels,
+        groups: g_rows.into_iter().collect(),
+    })
 }
 
 /// 过滤条件的名字回填：前端过滤芯片显示"用户 alice"而不是"用户 #42"。

@@ -40,8 +40,7 @@ pub async fn list(
     entries.sort_by_key(|(_, _, e)| std::cmp::Reverse(e.since));
 
     let ids: Vec<i64> = entries.iter().map(|(_, id, _)| *id).collect();
-    let names = sqlx::query!(r#"SELECT id, name FROM channels WHERE id = ANY($1)"#, &ids)
-        .fetch_all(&state.pg)
+    let names = crate::display_names::load_channels(&state, &ids)
         .await
         .map_err(okapi_store::StoreError::from)?;
     let now = chrono::Utc::now().timestamp();
@@ -51,7 +50,7 @@ pub async fn list(
             json!({
                 "group_code": group_code,
                 "channel_id": channel_id,
-                "channel_name": names.iter().find(|n| n.id == channel_id).map(|n| n.name.clone()),
+                "channel_name": names.get(&channel_id).map(|(name, _)| name.clone()),
                 "state": e.state,
                 "active": e.blocks_at(now),
                 "since": e.since,

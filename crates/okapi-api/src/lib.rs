@@ -8,6 +8,7 @@
 pub mod chat;
 pub mod contracts;
 pub mod error;
+pub mod json_probe;
 pub mod permissions;
 mod token_usage;
 

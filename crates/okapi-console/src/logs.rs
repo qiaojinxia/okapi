@@ -559,135 +559,47 @@ impl Names {
     }
 }
 
-async fn split_cached<V: Clone + Send + Sync + 'static>(
-    cache: &moka::future::Cache<i64, V>,
-    ids: Vec<i64>,
-    out: &mut HashMap<i64, V>,
-) -> Vec<i64> {
-    let mut misses = Vec::new();
-    for id in ids {
-        if let Some(hit) = cache.get(&id).await {
-            out.insert(id, hit);
-        } else {
-            misses.push(id);
-        }
-    }
-    misses
-}
-
-fn collect_positive_ids(iter: impl Iterator<Item = i64>) -> Vec<i64> {
-    let mut ids: Vec<i64> = iter.filter(|id| *id > 0).collect();
-    ids.sort_unstable();
-    ids.dedup();
-    ids
-}
-
 /// 有界 PG 批量点查 + 60s 展示名缓存：命中 `console_caches` 直接零 PG 往返，仅回源缺失 ID。
-// rustfmt 展开后过了 100 行（原先靠写得紧凑压在上限内）；拆分留到改这里的时候做
-#[allow(clippy::too_many_lines)]
 async fn resolve_names(state: &CoreState, rows: &[Value], q: &LogQuery) -> Names {
-    let key_ids = collect_positive_ids(
-        rows.iter()
-            .map(|r| ch_i64(r, "api_key_id"))
-            .chain(q.api_key_id),
-    );
-    let channel_ids = collect_positive_ids(
-        rows.iter()
-            .map(|r| ch_i64(r, "channel_id"))
-            .chain(q.channel_id),
-    );
-
-    let mut names = Names::default();
-    let miss_keys = split_cached(&state.console_caches.api_keys, key_ids, &mut names.keys).await;
-    let miss_channels = split_cached(
-        &state.console_caches.channels,
-        channel_ids,
-        &mut names.channels,
-    )
-    .await;
-
+    let key_ids: Vec<i64> = rows
+        .iter()
+        .map(|r| ch_i64(r, "api_key_id"))
+        .chain(q.api_key_id)
+        .collect();
+    let channel_ids: Vec<i64> = rows
+        .iter()
+        .map(|r| ch_i64(r, "channel_id"))
+        .chain(q.channel_id)
+        .collect();
     let (keys_res, channels_res) = tokio::join!(
-        async {
-            if miss_keys.is_empty() {
-                return Ok(Vec::new());
-            }
-            sqlx::query!(
-                r#"SELECT id, name, key_prefix, user_id FROM api_keys WHERE id = ANY($1)"#,
-                &miss_keys
-            )
-            .fetch_all(&state.pg)
-            .await
-        },
-        async {
-            if miss_channels.is_empty() {
-                return Ok(Vec::new());
-            }
-            sqlx::query!(
-                r#"SELECT id, name, provider FROM channels WHERE id = ANY($1)"#,
-                &miss_channels
-            )
-            .fetch_all(&state.pg)
-            .await
-        }
+        crate::display_names::load_api_keys(state, &key_ids),
+        crate::display_names::load_channels(state, &channel_ids),
     );
-    match keys_res {
-        Ok(rows) => {
-            for r in rows {
-                let entry = (r.name, r.key_prefix, r.user_id);
-                state
-                    .console_caches
-                    .api_keys
-                    .insert(r.id, entry.clone())
-                    .await;
-                names.keys.insert(r.id, entry);
-            }
-        }
-        Err(error) => names_unavailable("api_keys", &error),
-    }
-    match channels_res {
-        Ok(rows) => {
-            for r in rows {
-                let entry = (r.name, r.provider);
-                state
-                    .console_caches
-                    .channels
-                    .insert(r.id, entry.clone())
-                    .await;
-                names.channels.insert(r.id, entry);
-            }
-        }
-        Err(error) => names_unavailable("channels", &error),
-    }
-
-    let user_ids = collect_positive_ids(
-        rows.iter()
-            .map(|r| ch_i64(r, "user_id"))
-            .chain(q.user_id)
-            .chain(names.keys.values().map(|(_, _, owner)| *owner)),
-    );
-    let miss_users = split_cached(&state.console_caches.users, user_ids, &mut names.users).await;
-    if !miss_users.is_empty() {
-        match sqlx::query!(
-            r#"SELECT id, username FROM users WHERE id = ANY($1)"#,
-            &miss_users
-        )
-        .fetch_all(&state.pg)
+    let keys = keys_res.unwrap_or_else(|error| {
+        names_unavailable("api_keys", &error);
+        HashMap::new()
+    });
+    let channels = channels_res.unwrap_or_else(|error| {
+        names_unavailable("channels", &error);
+        HashMap::new()
+    });
+    let user_ids: Vec<i64> = rows
+        .iter()
+        .map(|r| ch_i64(r, "user_id"))
+        .chain(q.user_id)
+        .chain(keys.values().map(|(_, _, owner)| *owner))
+        .collect();
+    let users = crate::display_names::load_users(state, &user_ids)
         .await
-        {
-            Ok(rows) => {
-                for r in rows {
-                    state
-                        .console_caches
-                        .users
-                        .insert(r.id, r.username.clone())
-                        .await;
-                    names.users.insert(r.id, r.username);
-                }
-            }
-            Err(error) => names_unavailable("users", &error),
-        }
+        .unwrap_or_else(|error| {
+            names_unavailable("users", &error);
+            HashMap::new()
+        });
+    Names {
+        users,
+        keys,
+        channels,
     }
-    names
 }
 
 /// 名字只是给日志行配的显示列：PG 一时查不到时日志照样返回，但要留痕——

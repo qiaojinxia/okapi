@@ -218,15 +218,11 @@ async fn recover_one(state: &AppState, id: String) -> anyhow::Result<Option<Stri
             if inserted && input.log_type == 2 {
                 let mut input = input;
                 if input.member_user_id.is_none() {
-                    input.member_user_id = sqlx::query_scalar!(
-                        "SELECT member_user_id FROM api_keys WHERE id=$1",
-                        input.api_key_id
-                    )
-                    .fetch_optional(&state.pg)
-                    .await
-                    .ok()
-                    .flatten()
-                    .flatten();
+                    input.member_user_id =
+                        okapi_store::names::api_key_member_user_id(&state.pg, input.api_key_id)
+                            .await
+                            .ok()
+                            .flatten();
                 }
                 Box::pin(state.after_persisted(&input, inserted)).await;
             }

@@ -219,6 +219,36 @@ mod tests {
         }
     }
 
+    fn is_test_source(path: &std::path::Path) -> bool {
+        let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
+        name == "tests.rs" || name == "test_support.rs" || name.ends_with("_tests.rs")
+    }
+
+    fn for_each_production_code_line(
+        path: &std::path::Path,
+        mut f: impl FnMut(usize, &str),
+    ) {
+        if is_test_source(path) {
+            return;
+        }
+        let content = std::fs::read_to_string(path)
+            .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
+        let lines: Vec<&str> = content.lines().collect();
+        for (idx, line) in lines.iter().enumerate() {
+            if line.trim() == "#[cfg(test)]"
+                && lines.get(idx + 1).is_some_and(|next| {
+                    let next = next.trim();
+                    (next.starts_with("mod ") || next.starts_with("pub(crate) mod "))
+                        && !next.ends_with(';')
+                })
+            {
+                break;
+            }
+            let code = line.split("//").next().unwrap_or("");
+            f(idx + 1, code);
+        }
+    }
+
     #[test]
     fn production_sources_reuse_guarded_http_client() {
         // 仅允许出站连接池本体与两处受信任基础设施客户端直接构造 reqwest::Client；
@@ -241,13 +271,6 @@ mod tests {
                 let mut files = Vec::new();
                 visit_rs_files(&src, &mut files);
                 for path in files {
-                    let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
-                    if name == "tests.rs"
-                        || name == "test_support.rs"
-                        || name.ends_with("_tests.rs")
-                    {
-                        continue;
-                    }
                     let rel = path
                         .strip_prefix(workspace)
                         .expect("under workspace")
@@ -256,28 +279,71 @@ mod tests {
                     if ALLOWED.contains(&rel.as_str()) {
                         continue;
                     }
-                    let content = std::fs::read_to_string(&path)
-                        .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
-                    let lines: Vec<&str> = content.lines().collect();
-                    for (idx, line) in lines.iter().enumerate() {
-                        let trimmed = line.trim();
-                        if trimmed == "#[cfg(test)]"
-                            && lines.get(idx + 1).is_some_and(|next| {
-                                let next = next.trim();
-                                next.starts_with("mod ") || next.starts_with("pub(crate) mod ")
-                            })
-                        {
-                            break;
-                        }
-                        let code = line.split("//").next().unwrap_or("");
+                    for_each_production_code_line(&path, |line_no, code| {
                         assert!(
                             !code.contains("reqwest::Client::"),
-                            "SSRF/DIP guard violation: {rel}:{} constructs `reqwest::Client` directly instead of reusing `okapi_providers::HttpPool`",
-                            idx + 1
+                            "SSRF/DIP guard violation: {rel}:{line_no} constructs `reqwest::Client` directly instead of reusing `okapi_providers::HttpPool`"
                         );
-                    }
+                    });
                 }
             }
+        }
+    }
+
+    #[test]
+    fn production_raw_sql_stays_within_store_and_ledger_boundaries() {
+        // 仅 `okapi-store` 与 `okapi-ledger` 拥有 SQL 职责；
+        // 其余 crate 对裸 SQL 实行增量棘轮上限（只降不升），避免查询继续散落到上层。
+        const SQL_OWNER_CRATES: &[&str] = &["okapi-store", "okapi-ledger"];
+        const LEGACY_CAPS: &[(&str, usize)] = &[
+            ("okapi-console", 88),
+            ("okapi-kernel", 4), // ops/probes.rs
+        ];
+        let crates_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("crates dir");
+        for entry in std::fs::read_dir(crates_dir).expect("read crates dir") {
+            let pkg_dir = entry.expect("dir entry").path();
+            let src = pkg_dir.join("src");
+            if !src.is_dir() {
+                continue;
+            }
+            let crate_name = pkg_dir
+                .file_name()
+                .and_then(|s| s.to_str())
+                .expect("crate dir name");
+            if SQL_OWNER_CRATES.contains(&crate_name) {
+                continue;
+            }
+            let cap = LEGACY_CAPS
+                .iter()
+                .find_map(|&(name, limit)| (name == crate_name).then_some(limit))
+                .unwrap_or(0);
+            let mut files = Vec::new();
+            visit_rs_files(&src, &mut files);
+            files.sort();
+            let mut hits = Vec::new();
+            for path in files {
+                let rel = path
+                    .strip_prefix(crates_dir)
+                    .expect("under crates")
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                for_each_production_code_line(&path, |line_no, code| {
+                    if code.contains("sqlx::query")
+                        || code.contains("sqlx::raw_sql")
+                        || code.contains("QueryBuilder::")
+                    {
+                        hits.push(format!("{rel}:{line_no}"));
+                    }
+                });
+            }
+            assert!(
+                hits.len() <= cap,
+                "SRP/SQL boundary violation: `{crate_name}` has {} raw SQL sites (cap {cap}); move queries into `okapi-store`:\n{}",
+                hits.len(),
+                hits.join("\n")
+            );
         }
     }
 }

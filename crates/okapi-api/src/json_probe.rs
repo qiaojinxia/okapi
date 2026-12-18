@@ -1,6 +1,17 @@
 //! 热路径流式 JSON 探测共用的零 DOM 宽容反序列化辅助。
-use serde::de::{Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
+use serde::de::{Deserialize, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use std::borrow::Cow;
+
+/// 记录某个 JSON 键是否出现（即便值为 `null` 也返回 `true`），且不分配任何 DOM。
+#[derive(Default)]
+pub struct Present(pub bool);
+
+impl<'de> Deserialize<'de> for Present {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        IgnoredAny::deserialize(deserializer)?;
+        Ok(Self(true))
+    }
+}
 
 /// 宽容字符串字段：字符串零拷贝借用（有转义时才分配），非字符串 / `null` 静默跳过为 `None`。
 ///
@@ -96,4 +107,43 @@ pub fn opt_u64<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<u64>
         }
     }
     deserializer.deserialize_any(OptU64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Present, opt_str, opt_u64};
+    use serde::Deserialize;
+    use std::borrow::Cow;
+
+    #[derive(Deserialize)]
+    struct Probe<'a> {
+        #[serde(default)]
+        key: Present,
+        #[serde(default, borrow, deserialize_with = "opt_str")]
+        s: Option<Cow<'a, str>>,
+        #[serde(default, deserialize_with = "opt_u64")]
+        n: Option<u64>,
+    }
+
+    #[test]
+    fn lenient_fields_borrow_and_skip_mismatches() {
+        let p: Probe<'_> = serde_json::from_str(r#"{"key":null,"s":"ok","n":42}"#).unwrap();
+        assert!(p.key.0);
+        assert!(matches!(p.s, Some(Cow::Borrowed("ok"))));
+        assert_eq!(p.n, Some(42));
+
+        let escaped: Probe<'_> = serde_json::from_str(r#"{"s":"a\nb"}"#).unwrap();
+        assert!(!escaped.key.0);
+        assert!(matches!(escaped.s, Some(Cow::Owned(ref v)) if v == "a\nb"));
+
+        let wrong: Probe<'_> =
+            serde_json::from_str(r#"{"key":{"a":1},"s":[1,2],"n":-3}"#).unwrap();
+        assert!(wrong.key.0);
+        assert_eq!(wrong.s, None);
+        assert_eq!(wrong.n, None);
+
+        let float_n: Probe<'_> = serde_json::from_str(r#"{"s":null,"n":1.5}"#).unwrap();
+        assert_eq!(float_n.s, None);
+        assert_eq!(float_n.n, None);
+    }
 }

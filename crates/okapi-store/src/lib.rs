@@ -35,6 +35,7 @@ pub mod listing;
 pub mod model_config;
 pub mod model_mapping;
 pub mod mutate;
+pub mod names;
 pub mod netmatch;
 pub mod notify;
 pub mod oauth_credentials;

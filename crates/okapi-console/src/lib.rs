@@ -24,6 +24,7 @@ mod channel_verify;
 mod console_auth;
 pub mod conversations;
 mod core_source;
+mod display_names;
 pub mod dlq;
 pub mod egress;
 mod idempotency;

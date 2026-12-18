@@ -15,7 +15,6 @@ use okapi_store::conversation_archive::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::HashMap;
 use uuid::Uuid;
 
 #[derive(Deserialize, Default)]
@@ -75,31 +74,18 @@ async fn enrich_admin_summaries(
     channel_ids.sort_unstable();
     channel_ids.dedup();
 
-    let mut users: HashMap<i64, String> = HashMap::new();
-    if !user_ids.is_empty() {
-        let fetched: Vec<(i64, String)> =
-            sqlx::query_as("SELECT id, username FROM users WHERE id = ANY($1)")
-                .bind(&user_ids)
-                .fetch_all(&state.pg)
+    let (users, channels) = tokio::try_join!(
+        async {
+            crate::display_names::load_users(state, &user_ids)
                 .await
-                .map_err(okapi_store::StoreError::from)?;
-        for (id, name) in fetched {
-            users.insert(id, name);
-        }
-    }
-
-    let mut channels: HashMap<i64, String> = HashMap::new();
-    if !channel_ids.is_empty() {
-        let fetched: Vec<(i64, String)> =
-            sqlx::query_as("SELECT id, name FROM channels WHERE id = ANY($1)")
-                .bind(&channel_ids)
-                .fetch_all(&state.pg)
+                .map_err(okapi_store::StoreError::from)
+        },
+        async {
+            crate::display_names::load_channels(state, &channel_ids)
                 .await
-                .map_err(okapi_store::StoreError::from)?;
-        for (id, name) in fetched {
-            channels.insert(id, name);
-        }
-    }
+                .map_err(okapi_store::StoreError::from)
+        },
+    )?;
 
     Ok(rows
         .iter()
@@ -110,7 +96,10 @@ async fn enrich_admin_summaries(
                 "username": users.get(&r.user_id).cloned().unwrap_or_default(),
                 "api_key_id": r.api_key_id,
                 "channel_id": r.channel_id,
-                "channel_name": channels.get(&r.channel_id).cloned().unwrap_or_default(),
+                "channel_name": channels
+                    .get(&r.channel_id)
+                    .map(|(name, _)| name.clone())
+                    .unwrap_or_default(),
                 "model": r.model,
                 "requested_model": r.requested_model,
                 "endpoint": r.endpoint,

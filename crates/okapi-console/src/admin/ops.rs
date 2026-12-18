@@ -193,17 +193,9 @@ pub async fn reconciliation(
     };
     // 带上用户名：零漂移时直接跳过 PG 点查
     let ids: Vec<i64> = drifts.iter().map(|d| d.user_id).collect();
-    let names: std::collections::HashMap<i64, String> = if ids.is_empty() {
-        std::collections::HashMap::new()
-    } else {
-        sqlx::query!(r#"SELECT id, username FROM users WHERE id = ANY($1)"#, &ids)
-            .fetch_all(&state.pg)
-            .await
-            .map_err(okapi_store::StoreError::from)?
-            .into_iter()
-            .map(|r| (r.id, r.username))
-            .collect()
-    };
+    let names = crate::display_names::load_users(&state, &ids)
+        .await
+        .map_err(okapi_store::StoreError::from)?;
     let data: Vec<Value> = drifts
         .iter()
         .map(|d| {

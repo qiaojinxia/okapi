@@ -13,7 +13,7 @@ pub mod content_filter;
 pub mod error;
 pub mod extract;
 pub mod inflight;
-pub mod json_probe;
+pub use okapi_api::json_probe;
 pub mod mail;
 pub mod margin;
 pub mod metrics;
