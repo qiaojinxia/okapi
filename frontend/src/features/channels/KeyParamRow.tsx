@@ -1,4 +1,5 @@
 import { useMutation } from '@tanstack/react-query'
+import { Clock3, RotateCcw, TriangleAlert } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { ChannelKeyRow } from '@/features/channels/types'
@@ -10,6 +11,61 @@ import { Input, Label } from '@/components/ui/input'
 import { OptionalSection } from '@/components/ui/optional-section'
 import { toast } from '@/components/ui/toast'
 import { apiFetch } from '@/lib/api'
+import { dateTimeFormat } from '@/lib/intl-cache'
+import { cn } from '@/lib/utils'
+
+interface KeyRecoveryProps {
+  row: ChannelKeyRow
+  channelId: number
+  showIdentity?: boolean
+  onDone: () => void
+}
+
+export function KeyRecovery({ row, channelId, showIdentity, onDone }: KeyRecoveryProps) {
+  const { t, i18n } = useTranslation()
+  const enable = useMutation({
+    mutationFn: () => apiFetch(`/admin/channels/${channelId}/keys/${row.id}`, {
+      method: 'PATCH', body: { status: 1 },
+    }),
+    onSuccess: () => {
+      toast.success(t('admin:keyReEnabled'))
+      onDone()
+    },
+  })
+  const invalidOAuth = row.status === 6 && row.credential_kind === 1
+  const deadline = [2, 3, 4].includes(row.status) ? row.cooldown_until : null
+  const until = deadline && new Date(deadline)
+  const status = {
+    2: until ? t('admin:keyCooling') : t('admin:keyPaused'),
+    3: t('admin:keyLimited'),
+    4: t('admin:diagReasonKeyQuotaExhausted'),
+    5: t('admin:diagReasonKeyBanned'),
+    6: t('admin:keyInvalid'),
+  }[row.status]
+  const Icon = until ? Clock3 : TriangleAlert
+  return (
+    <div data-slot="key-recovery" className="flex min-w-0 items-center justify-between gap-2 ps-1.5">
+      <div id={`key-state-${row.id}`} className="flex min-w-0 items-start gap-2 text-sm leading-5">
+        <Icon aria-hidden className={cn('mt-0.5 size-4 shrink-0', row.status >= 5 ? 'text-destructive-ink' : 'text-warning-ink')} />
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-0.5 text-xs text-muted-foreground tabular-nums [overflow-wrap:anywhere] md:text-[13px]">
+          <span className="text-sm font-medium text-foreground">{showIdentity && `#${row.id} · `}{status}</span>
+          {row.failed_count > 0 && <span>{t('admin:keyFails', { n: row.failed_count })}</span>}
+          {deadline && until && <time dateTime={deadline} title={dateTimeFormat(i18n.language, { dateStyle: 'medium', timeStyle: 'long' }).format(until)}>
+            {t('admin:keyCooldownEnd', { until: dateTimeFormat(i18n.language, {
+              year: until.getFullYear() === new Date().getFullYear() ? undefined : 'numeric', month: 'short', day: 'numeric',
+              hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+            }).format(until) })}
+          </time>}
+          {row.status === 6 && <span>{t(invalidOAuth ? 'admin:keyRenewAccess' : 'admin:keyRecheck')}</span>}
+        </div>
+      </div>
+      {!invalidOAuth && <Button variant="ghost" size="sm" loading={enable.isPending} onClick={() => enable.mutate()}
+        aria-describedby={`key-state-${row.id}`} className="shrink-0 gap-1.5 px-2 text-primary-ink hover:bg-primary-subtle max-md:min-h-11">
+        <RotateCcw aria-hidden className="size-3.5" />{t('admin:keyReEnable')}
+      </Button>}
+    </div>
+  )
+}
 
 /// 单把 key 的权重、并发上限与状态。
 ///
@@ -48,18 +104,6 @@ export function KeyParamRow({
   const validWeight = parsedWeight != null && parsedWeight <= 2_147_483_647
   const valid = validConcurrency && validWeight
 
-  const enable = useMutation({
-    mutationFn: () =>
-      apiFetch(`/admin/channels/${channelId}/keys/${row.id}`, {
-        method: 'PATCH',
-        body: { status: 1 },
-      }),
-    onSuccess: () => {
-      toast.success(t('common:saved'))
-      onDone()
-    },
-  })
-
   const [saved, setSaved] = useState({ weight, conc })
   const dirty = saved.weight !== weight || saved.conc !== conc
   useEffect(() => onDirtyChange?.(row.id, dirty), [row.id, dirty, onDirtyChange])
@@ -79,18 +123,18 @@ export function KeyParamRow({
     },
   })
 
+  const summary = t('admin:channelKeySummary', { concurrency: conc || t('admin:channelLimitUnlimited'), weight })
+  const failures = row.status === 1 && row.failed_count > 0 ? t('admin:keyFails', { n: row.failed_count }) : ''
   return (
-    <div data-slot="channel-key-row" className={showIdentity ? 'flex flex-wrap items-center gap-x-2 border-t border-border py-1' : 'flex flex-wrap items-end gap-x-2 border-t border-border first:border-t-0'}>
-      {showIdentity && <div className="flex items-center">
-        <Badge variant={row.status === 1 ? 'success' : row.status === 6 ? 'destructive' : 'muted'} dot className="font-mono">
-          #{row.id}
-        </Badge>
-      </div>}
-      <div className="min-w-0 basis-full">
+    <div data-slot="channel-key-row" className={cn('min-w-0 border-t border-border', showIdentity ? 'py-1' : 'first:border-t-0')}>
+      {showIdentity && (row.status === 1
+        ? <Badge variant="success" dot className="font-mono">#{row.id}</Badge>
+        : <KeyRecovery row={row} channelId={channelId} onDone={onDone} showIdentity />)}
+      <div className="min-w-0">
         <OptionalSection id={`channel-key-options-${row.id}`} title={t('admin:channelKeyOptions')} defaultOpen={defaultOpen}
           error={!validWeight ? t('admin:channelKeyWeightInvalid') : !validConcurrency ? t('admin:channelConcurrencyInvalid') : undefined}
           dirtyLabel={dirty ? t('admin:regUnsaved') : undefined}
-          summary={valid ? t('admin:channelKeySummary', { concurrency: conc || t('admin:channelLimitUnlimited'), weight }) : ''}>
+          summary={valid ? [summary, failures].filter(Boolean).join(' · ') : failures}>
           <div className="flex flex-wrap items-end gap-2 max-md:[&_input]:h-11">
             <div className="flex flex-col gap-1.5">
               <Label htmlFor={`kc-${row.id}`}>{t('admin:keyConcurrency')}</Label>
@@ -110,33 +154,6 @@ export function KeyParamRow({
           </div>
         </OptionalSection>
       </div>
-      {row.status !== 1 && !(row.credential_kind === 1 && row.status === 6) && (
-        <div className="flex h-9 items-center">
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={enable.isPending}
-            onClick={() => enable.mutate()}
-          >
-            {t('admin:keyReEnable')}
-          </Button>
-        </div>
-      )}
-      {row.status === 6 && (
-        <span className="flex h-9 items-center text-xs text-destructive-ink">
-          {t('admin:keyInvalid')}
-        </span>
-      )}
-      {row.cooldown_until !== null && (
-        <span className="flex h-9 items-center text-xs text-destructive-ink">
-          {t('admin:keyCooling', { until: row.cooldown_until })}
-        </span>
-      )}
-      {row.failed_count > 0 && (
-        <span className="flex h-9 items-center text-xs text-muted-foreground">
-          {t('admin:keyFails', { n: row.failed_count })}
-        </span>
-      )}
       {showCredential && row.credential_kind === 1 && (
         <OAuthKeyHealth channelId={channelId} provider={provider} row={row} refreshEnabled={refreshEnabled} onDone={onDone} />
       )}

@@ -292,6 +292,71 @@ async function showPools(drawer: ReturnType<Page['getByRole']>) {
   }
 }
 
+test.describe('渠道密钥恢复', () => {
+  test.use({ timezoneId: 'Asia/Shanghai' })
+
+  test('失效的订阅密钥只提示重新授权，不显示恢复按钮或过期的冷却时间', async ({ page }) => {
+    await prepare(page, [{ ...channel, provider: 'codex', settings: {}, keys: [{ ...keyRow(2), credential_kind: 1, status: 6, cooldown_until: '2026-12-19T03:17:56Z' }] }])
+    const recovery = (await openScheduling(page)).locator('[data-slot=key-recovery]')
+    await expect(recovery).toContainText('请在「接入信息」中重新授权')
+    await expect(recovery.getByRole('button')).toHaveCount(0)
+    await expect(recovery.locator('time')).toHaveCount(0)
+  })
+
+  test('启用中的密钥不显示过期的冷却截止时间，失败计数不丢失', async ({ page }) => {
+    await prepare(page, [{ ...channel, settings: {}, keys: [{ ...keyRow(2), failed_count: 2, cooldown_until: '2020-12-19T03:17:56.732251Z' }] }])
+    const drawer = await openScheduling(page)
+    await expect(drawer.locator('[data-slot=key-recovery]')).toHaveCount(0)
+    await expect(drawer).not.toContainText('2020-12-19')
+    await expect(drawer).toContainText('连续失败 2 次')
+    await expect(drawer.getByRole('button', { name: '重新启用' })).toHaveCount(0)
+  })
+
+  for (const width of [320, 1440]) test(`单密钥冷却 ${width}px：状态在调度页顶部，按本地时间显示，恢复不提交参数`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 })
+    await page.clock.setFixedTime(new Date('2026-12-19T03:05:00Z'))
+    const until = '2026-12-19T03:17:56.732251Z'
+    const key = keyRow(2)
+    let restored = false
+    const calls: Json[] = []
+    const row = () => ({ ...channel, settings: {}, keys: [restored ? key : { ...key, status: 2, cooldown_until: until, failed_count: 1 }] })
+    await prepare(page, [row()])
+    await page.route('**/admin/channels?*', route => route.fulfill({ json: { data: [row()], total: 1, enabled: 1 } }))
+    let release!: () => void
+    const wait = new Promise<void>(resolve => { release = resolve })
+    await page.route('**/admin/channels/42/keys/2', async route => {
+      expect(route.request().method()).toBe('PATCH')
+      calls.push(route.request().postDataJSON())
+      await wait
+      restored = true
+      await route.fulfill({ json: { ok: true } })
+    })
+    const drawer = await openScheduling(page)
+    const recovery = drawer.locator('[data-slot=key-recovery]')
+    const enable = recovery.getByRole('button', { name: '重新启用' })
+    await expect(recovery).toContainText('密钥冷却中')
+    await expect(recovery).toContainText('连续失败 1 次')
+    await expect(recovery).not.toContainText('#2')
+    await expect(recovery.locator('time')).toHaveAttribute('datetime', until)
+    await expect(recovery.locator('time')).toContainText('11:17:56')
+    await expect(recovery).not.toContainText('T03:17')
+    const bounds = (await recovery.boundingBox())!
+    const settings = (await drawer.locator('#channel-schedule-options').boundingBox())!
+    expect(bounds.y + bounds.height).toBeLessThanOrEqual(settings.y)
+    expect(await recovery.evaluate(n => n.scrollWidth - n.clientWidth)).toBeLessThanOrEqual(1)
+    await drawer.locator('#channel-key-options-2 > summary').click()
+    await drawer.locator('#kw-2').fill('7')
+    await enable.press('Enter')
+    await expect(enable).toHaveAttribute('aria-busy', 'true')
+    await expect(enable).toBeDisabled()
+    await enable.evaluate(n => n.click())
+    release()
+    await expect(recovery).toHaveCount(0)
+    await expect(drawer.locator('#kw-2')).toHaveValue('7')
+    expect(calls).toEqual([{ status: 1 }])
+  })
+})
+
 for (const width of [390, 1440]) test(`单钥并发快改 ${width}px：一次进入，保存只影响对应密钥`, async ({ page }) => {
   await page.setViewportSize({ width, height: 844 })
   await prepare(page, [{ ...channel, settings: {}, keys: [keyRow(2)] }])

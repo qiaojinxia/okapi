@@ -6,6 +6,7 @@ import { Field } from '@/components/ui/field'
 import { OptionalSection } from '@/components/ui/optional-section'
 import { ChannelControlEditor } from '@/features/channels/ChannelControlEditor'
 import type { ChannelForm } from './use-channel-form'
+import { KeyRecovery } from '@/features/channels/KeyParamRow'
 import { KeySchedule } from './key-panels'
 
 /// 「调度」：优先级、相对成本、每把 key 的并发与权重、账号级控制（额度上限、暂停、授权续期）。
@@ -66,8 +67,12 @@ export function ScheduleSection({ f, channel, original, limitsOpen, scheduleOpen
   const scheduleSummary = scheduleCustom
     ? t('admin:channelScheduleSummary', { priority: form.priority, cost: form.cost })
     : t('admin:channelOptionsDefault')
+  const keyChannel = !only || only === 'keys' ? channel : undefined
   return (
     <>
+      {keyChannel?.keys.length === 1 && keyChannel.keys[0].status !== 1 && (
+        <KeyRecovery row={keyChannel.keys[0]} channelId={keyChannel.id} onDone={onDone} />
+      )}
       {(!only || only === 'schedule') && <OptionalSection id="channel-schedule-options" title={t('admin:channelScheduleOptions')} hint={t('admin:groupScheduleHint')}
         defaultOpen={scheduleOpen}
         summary={scheduleSummary}
@@ -103,7 +108,7 @@ export function ScheduleSection({ f, channel, original, limitsOpen, scheduleOpen
         </Field>
       </OptionalSection>}
 
-      {isEdit && (!only || only === 'keys') && <KeySchedule channel={channel} onDone={onDone} onDirtyChange={onKeyDirtyChange} defaultOpen={only === 'keys' && channel.keys.length === 1} />}
+      {keyChannel && <KeySchedule channel={keyChannel} onDone={onDone} onDirtyChange={onKeyDirtyChange} defaultOpen={only === 'keys' && keyChannel.keys.length === 1} />}
       {(!only || only === 'limits') && <ChannelControlEditor limitsOnly={only === 'limits'} value={settings.account_control}
         onChange={(account_control) => setSettings((s) => ({ ...s, account_control }))}
         onValidChange={setControlValid} provider={form.provider} channelId={channel?.id} limitsOpen={limitsOpen}
