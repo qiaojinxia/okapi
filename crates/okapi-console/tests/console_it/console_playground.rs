@@ -91,7 +91,7 @@ async fn mock_image_gen(body: axum::body::Bytes) -> axum::response::Response {
 async fn mock_image_edit(body: axum::body::Bytes) -> axum::response::Response {
     let req: Value = serde_json::from_slice(&body).unwrap();
     let images = req["images"].as_array().expect("edit must send images[]");
-    assert_ne!(images.as_slice(), []);
+    assert_eq!(images.len(), 1);
     let prompt = req["prompt"].as_str().unwrap_or_default();
     axum::Json(json!({
         "created": 1_700_000_000,
