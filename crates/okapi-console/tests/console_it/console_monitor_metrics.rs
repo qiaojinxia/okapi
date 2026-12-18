@@ -144,7 +144,7 @@ async fn monitor_metrics_aggregates_shared_nodes_and_exposes_raw_prometheus() {
     let redis = state.sched.client();
     let _: Result<i64, _> = redis.del(metrics_sync::REDIS_KEY).await;
 
-    // 1. 普通用户无 settings.read 权限，拒绝访问
+    // 1. 普通用户无 monitor.read 权限，拒绝访问
     let forbid = http
         .get(format!("http://{addr}/admin/monitor/metrics"))
         .bearer_auth(&user_token)
@@ -152,6 +152,8 @@ async fn monitor_metrics_aggregates_shared_nodes_and_exposes_raw_prometheus() {
         .await
         .unwrap();
     assert_eq!(forbid.status(), 403);
+    let forbid_body: Value = forbid.json().await.unwrap();
+    assert_eq!(forbid_body["error"]["param"], "monitor.read");
 
     // 记录几条进程内指标（含调度池质量降级）
     let m = okapi_kernel::metrics::global();

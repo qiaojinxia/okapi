@@ -22,6 +22,7 @@ import {
   fetchAdminConversations,
 } from '@/features/logs/conversation-api'
 import { describeError } from '@/lib/i18n'
+import { usePermission } from '@/hooks/use-auth'
 import { qk } from '@/lib/query-keys'
 
 const HOURS_OPTIONS = [
@@ -36,6 +37,7 @@ export function AdminConversationsTab() {
   const { t, i18n } = useTranslation()
   const queryClient = useQueryClient()
   const { confirm, dialog } = useConfirm()
+  const canManage = usePermission()('conversation.manage')
 
   const [searchDraft, setSearchDraft] = useState('')
   const [modelDraft, setModelDraft] = useState('')
@@ -253,23 +255,25 @@ export function AdminConversationsTab() {
           description={selected.request_id}
           footer={
             <div className="flex w-full items-center justify-between gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                className="border-destructive-soft-border text-destructive-ink hover:bg-destructive-soft"
-                disabled={remove.isPending}
-                onClick={() =>
-                  confirm({
-                    title: t('admin:archiveDeleteTitle'),
-                    description: t('admin:archiveDeleteDesc'),
-                    confirmLabel: t('common:delete'),
-                    onConfirm: () => remove.mutate(selected.request_id),
-                  })
-                }
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                {t('common:delete')}
-              </Button>
+              {canManage ? (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="border-destructive-soft-border text-destructive-ink hover:bg-destructive-soft"
+                  disabled={remove.isPending}
+                  onClick={() =>
+                    confirm({
+                      title: t('admin:archiveDeleteTitle'),
+                      description: t('admin:archiveDeleteDesc'),
+                      confirmLabel: t('common:delete'),
+                      onConfirm: () => remove.mutate(selected.request_id),
+                    })
+                  }
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  {t('common:delete')}
+                </Button>
+              ) : <span />}
               <Button variant="ghost" onClick={() => setSelected(null)}>
                 {t('common:close')}
               </Button>

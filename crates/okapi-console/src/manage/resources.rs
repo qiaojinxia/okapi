@@ -109,7 +109,8 @@ pub async fn delete_plan(
     headers: HeaderMap,
     Path(code): Path<String>,
 ) -> Result<Json<Value>, AppError> {
-    let actor = guard(&state, &headers, permissions::PRICING_WRITE).await?;
+    // 与 upsert_plan / create_redemptions 统一要求 user.balance_adjust（套餐决定发放额度，写删同权）。
+    let actor = guard(&state, &headers, permissions::USER_BALANCE_ADJUST).await?;
     let prev = crate::audit_snapshots::plan_snapshot(&state.pg, &code).await;
     if !mutate::delete_plan(&state.pg, &code).await? {
         return Err(not_found());
@@ -130,7 +131,8 @@ pub async fn disable_redemption_batch(
     headers: HeaderMap,
     Path(batch): Path<Uuid>,
 ) -> Result<Json<Value>, AppError> {
-    let actor = guard(&state, &headers, permissions::PRICING_WRITE).await?;
+    // 与 create_redemptions 统一要求 user.balance_adjust，避免能发码却无法止损停用批次。
+    let actor = guard(&state, &headers, permissions::USER_BALANCE_ADJUST).await?;
     let affected = mutate::disable_redemption_batch(&state.pg, batch).await?;
     audit(
         &state,

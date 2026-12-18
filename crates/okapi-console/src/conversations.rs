@@ -133,7 +133,7 @@ pub async fn admin_list(
     headers: HeaderMap,
     Query(q): Query<AdminArchiveQuery>,
 ) -> Result<Json<Value>, AppError> {
-    let _ = guard(&state, &headers, permissions::BILLING_READ).await?;
+    let _ = guard(&state, &headers, permissions::CONVERSATION_READ).await?;
     let request_id = parse_optional_uuid(q.request_id.as_deref())?;
     let filter = ArchiveFilter {
         user_id: q.user_id,
@@ -159,7 +159,7 @@ pub async fn admin_stats(
     State(state): State<CoreState>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, AppError> {
-    let _ = guard(&state, &headers, permissions::BILLING_READ).await?;
+    let _ = guard(&state, &headers, permissions::CONVERSATION_READ).await?;
     let policy = state.conversation_archive_policy().await;
     let s = stats(&state.pg, state.ch.as_ref()).await?;
     Ok(Json(json!({
@@ -179,7 +179,7 @@ pub async fn admin_cleanup(
     State(state): State<CoreState>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, AppError> {
-    let actor = guard(&state, &headers, permissions::SETTINGS_WRITE).await?;
+    let actor = guard(&state, &headers, permissions::CONVERSATION_MANAGE).await?;
     let stored = state
         .setting_fresh(okapi_kernel::policies::CONVERSATION_ARCHIVE_SETTING)
         .await?;
@@ -222,7 +222,7 @@ pub async fn admin_get(
     headers: HeaderMap,
     Path(raw_id): Path<String>,
 ) -> Result<Json<Value>, AppError> {
-    let _ = guard(&state, &headers, permissions::BILLING_READ).await?;
+    let _ = guard(&state, &headers, permissions::CONVERSATION_READ).await?;
     let request_id = parse_path_uuid(&raw_id)?;
     let Some(record) = get_by_request_id(&state.pg, state.ch.as_ref(), request_id, None).await?
     else {
@@ -237,7 +237,7 @@ pub async fn admin_delete(
     headers: HeaderMap,
     Path(raw_id): Path<String>,
 ) -> Result<Json<Value>, AppError> {
-    let actor = guard(&state, &headers, permissions::SETTINGS_WRITE).await?;
+    let actor = guard(&state, &headers, permissions::CONVERSATION_MANAGE).await?;
     let request_id = parse_path_uuid(&raw_id)?;
     let deleted = delete_by_request_id(&state.pg, state.ch.as_ref(), request_id).await?;
     audit(

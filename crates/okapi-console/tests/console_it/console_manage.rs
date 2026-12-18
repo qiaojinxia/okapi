@@ -748,6 +748,9 @@ async fn admin_list_surface_covers_every_resource() {
         "billing.read",
         "settings.read",
         "role.manage",
+        "conversation.read",
+        "conversation.manage",
+        "monitor.read",
     ] {
         assert!(perms.contains(&expect), "权限点清单缺 {expect}");
     }
@@ -1940,4 +1943,212 @@ async fn permission_p0_hardening_guards_restricted_keys_hierarchy_and_role_assig
 
     let peer_admin = assert_role_hierarchy_protected(&env, super_id, super_key_id).await;
     assert_assign_role_semantics(&env, super_id, peer_admin, all_role_id).await;
+}
+
+/// 权限系统 Batch 2 回归：
+/// - `conversation.read` / `conversation.manage` / `monitor.read` 独立于 `billing.read` / `settings.*`；
+/// - `delete_plan` 与 `disable_redemption_batch` 统一要求 `user.balance_adjust`；
+/// - `GET /admin/settings/{key}` 对整键密钥返 `null`，对对象内敏感字段打码，且 `smtp` 占位串写回保留原密码。
+async fn make_role_token(env: &Env, tag: &str, perms: Value) -> String {
+    let rid = okapi_store::admin::create_admin_role(
+        &env.pg,
+        &format!("b2-{tag}-{}", env.suffix),
+        tag,
+        &perms,
+    )
+    .await
+    .unwrap();
+    let uid = okapi_store::provision::create_user(&env.pg, &format!("b2-{tag}-{}", env.suffix))
+        .await
+        .unwrap();
+    let tok = format!("sk-b2-{tag}-{}", env.suffix);
+    okapi_store::provision::create_api_key(&env.pg, uid, &hash(&tok), tag)
+        .await
+        .unwrap();
+    let (st, resp) = req(
+        reqwest::Method::POST,
+        env.console,
+        &format!("/admin/users/{uid}/role"),
+        &env.admin_token,
+        Some(json!({"role": 10, "admin_role_id": rid})),
+    )
+    .await;
+    assert_eq!(st, 200, "{resp}");
+    tok
+}
+
+async fn assert_batch2_settings_redaction(env: &Env) {
+    let secret_key = format!("epay_key_b2_{}", env.suffix);
+    let _ = req(
+        reqwest::Method::POST,
+        env.console,
+        "/admin/settings",
+        &env.admin_token,
+        Some(json!({"key": secret_key, "value": "raw-secret-b2"})),
+    )
+    .await;
+    let (st, single) = req(
+        reqwest::Method::GET,
+        env.console,
+        &format!("/admin/settings/{secret_key}"),
+        &env.admin_token,
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{single}");
+    assert_eq!(single["value"], Value::Null);
+    assert_eq!(single["is_secret"], true);
+    assert_eq!(single["configured"], true);
+
+    let prev_smtp: Option<Value> =
+        sqlx::query_scalar("SELECT value FROM settings WHERE key = 'smtp'")
+            .fetch_optional(&env.pg)
+            .await
+            .unwrap();
+    let smtp_body = |password: &str, from_name: &str| {
+        json!({
+            "key": "smtp",
+            "value": {
+                "host": "smtp.example.test", "port": 587, "security": "starttls",
+                "username": "mailer", "password": password,
+                "from_address": "noreply@example.test", "from_name": from_name,
+            }
+        })
+    };
+    let (st, resp) = req(
+        reqwest::Method::POST,
+        env.console,
+        "/admin/settings",
+        &env.admin_token,
+        Some(smtp_body("smtp-real-password", "Okapi")),
+    )
+    .await;
+    assert_eq!(st, 200, "{resp}");
+    let (st, smtp_get) = req(
+        reqwest::Method::GET,
+        env.console,
+        "/admin/settings/smtp",
+        &env.admin_token,
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{smtp_get}");
+    assert_eq!(smtp_get["value"]["host"], "smtp.example.test");
+    assert_eq!(smtp_get["value"]["password"], "********");
+    assert!(!smtp_get.to_string().contains("smtp-real-password"));
+    let (st, resp) = req(
+        reqwest::Method::POST,
+        env.console,
+        "/admin/settings",
+        &env.admin_token,
+        Some(smtp_body("********", "Okapi Updated")),
+    )
+    .await;
+    assert_eq!(st, 200, "{resp}");
+    let stored_smtp: Value = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'smtp'")
+        .fetch_one(&env.pg)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM settings WHERE key = $1")
+        .bind(&secret_key)
+        .execute(&env.pg)
+        .await
+        .unwrap();
+    if let Some(val) = prev_smtp {
+        sqlx::query("UPDATE settings SET value = $1 WHERE key = 'smtp'")
+            .bind(val)
+            .execute(&env.pg)
+            .await
+            .unwrap();
+    } else {
+        sqlx::query("DELETE FROM settings WHERE key = 'smtp'")
+            .execute(&env.pg)
+            .await
+            .unwrap();
+    }
+    assert_eq!(stored_smtp["password"], "smtp-real-password");
+    assert_eq!(stored_smtp["from_name"], "Okapi Updated");
+}
+
+#[tokio::test]
+async fn permission_batch2_splits_monitor_conversations_plans_and_redacts_single_setting() {
+    let env = setup().await;
+    let settings_only =
+        make_role_token(&env, "sr", json!(["settings.read", "settings.write"])).await;
+    let monitor_only = make_role_token(&env, "mr", json!(["monitor.read"])).await;
+    let billing_only = make_role_token(&env, "br", json!(["billing.read"])).await;
+    let conv_read = make_role_token(&env, "cr", json!(["conversation.read"])).await;
+    let conv_manage = make_role_token(&env, "cm", json!(["conversation.manage"])).await;
+    let pricing_only = make_role_token(&env, "pw", json!(["pricing.write"])).await;
+    let dummy_id = Uuid::new_v4();
+
+    for (m, path, tok, expected_param) in [
+        (
+            reqwest::Method::GET,
+            "/admin/monitor/metrics".to_owned(),
+            &settings_only,
+            "monitor.read",
+        ),
+        (
+            reqwest::Method::GET,
+            "/admin/settings".to_owned(),
+            &monitor_only,
+            "settings.read",
+        ),
+        (
+            reqwest::Method::GET,
+            "/admin/conversations/stats".to_owned(),
+            &billing_only,
+            "conversation.read",
+        ),
+        (
+            reqwest::Method::DELETE,
+            format!("/admin/conversations/{dummy_id}"),
+            &settings_only,
+            "conversation.manage",
+        ),
+        (
+            reqwest::Method::DELETE,
+            format!("/admin/conversations/{dummy_id}"),
+            &conv_read,
+            "conversation.manage",
+        ),
+        (
+            reqwest::Method::DELETE,
+            "/admin/plans/no-such-plan".to_owned(),
+            &pricing_only,
+            "user.balance_adjust",
+        ),
+        (
+            reqwest::Method::DELETE,
+            format!("/admin/redemptions/{dummy_id}"),
+            &pricing_only,
+            "user.balance_adjust",
+        ),
+    ] {
+        let (st, resp) = req(m, env.console, &path, tok, None).await;
+        assert_eq!(st, 403, "{path}: {resp}");
+        assert_eq!(resp["error"]["param"], expected_param, "{path}: {resp}");
+    }
+    for (m, path, tok) in [
+        (
+            reqwest::Method::GET,
+            "/admin/monitor/metrics".to_owned(),
+            &monitor_only,
+        ),
+        (
+            reqwest::Method::GET,
+            "/admin/conversations/stats".to_owned(),
+            &conv_read,
+        ),
+        (
+            reqwest::Method::DELETE,
+            format!("/admin/conversations/{dummy_id}"),
+            &conv_manage,
+        ),
+    ] {
+        let (st, resp) = req(m, env.console, &path, tok, None).await;
+        assert_eq!(st, 200, "{path}: {resp}");
+    }
+    assert_batch2_settings_redaction(&env).await;
 }

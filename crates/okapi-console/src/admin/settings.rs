@@ -39,6 +39,12 @@ pub struct SetSettingReq {
     pub value: Value,
 }
 
+/// 整键标为 `secret` 但仍需表单回显非敏感字段的结构化设置项：
+/// 单键读取时仅对密钥字段打码，写回时对占位串做原值还原；审计日志仍保持整键脱敏。
+fn is_structured_secret(key: &str) -> bool {
+    matches!(key, okapi_kernel::mail::SETTING_KEY | "notify_channels")
+}
+
 /// 全局设置写入（如 site_notices / model_rpm_limits）。校验与密钥标注见 [`crate::settings_registry`]。
 pub async fn set_setting(
     State(state): State<AppState>,
@@ -48,18 +54,19 @@ pub async fn set_setting(
     let actor = guard(&state, &headers, permissions::SETTINGS_WRITE).await?;
     let spec = registry::lookup(&req.key);
     let secret = registry::is_secret(&req.key);
-    // 列表给的是打码后的值（支付 / OAuth 的密钥字段是占位串）：表单没改密钥就把占位串带回来，
+    let structured_secret = is_structured_secret(&req.key);
+    // 列表与单键读取给的都是打码后的值（支付 / OAuth / SMTP 的密钥字段是占位串）：表单没改密钥就把占位串带回来，
     // 这里换回库里的原值；认领不到原值的占位串（新增的 OAuth 提供方）要求重新填写
-    let before_redacted = if secret {
-        None
-    } else {
+    let before_redacted = if !secret || structured_secret {
         let stored = state.setting_fresh(&req.key).await?;
         let redacted = stored
             .as_ref()
             .map(super::super::manage::redact_secret_fields);
         req.value = super::super::manage::restore_redacted(req.value, stored.as_ref())
             .map_err(|()| AppError::bad_request().with_param(req.key.clone()))?;
-        redacted
+        (!secret).then_some(redacted).flatten()
+    } else {
+        None
     };
     match spec {
         Some(spec) => validate(&state, spec, &mut req.value).await?,
@@ -174,7 +181,7 @@ async fn validate_reporting_timezone(state: &AppState, value: &Value) -> Result<
     Ok(())
 }
 
-/// GET /admin/settings/{key}：单键读取（配置页回显；写权限同门槛防低权限窥探敏感配置）。
+/// GET /admin/settings/{key}：单键读取（配置页回显；写权限同门槛，且与列表接口同口径脱敏敏感值）。
 pub async fn get_setting(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -182,16 +189,32 @@ pub async fn get_setting(
 ) -> Result<Json<Value>, AppError> {
     let _ = guard(&state, &headers, permissions::SETTINGS_WRITE).await?;
     let value = state.setting_fresh(&key).await?;
+    let secret = registry::is_secret(&key);
+    let configured = value.as_ref().is_some_and(|v| !v.is_null());
+    let out_value = if secret && !is_structured_secret(&key) {
+        Value::Null
+    } else {
+        value
+            .as_ref()
+            .map_or(Value::Null, super::super::manage::redact_secret_fields)
+    };
     if key == okapi_store::timezone::SETTING {
         // 配置页要显示「跟随服务器」时服务器是哪个时区，以及本进程实际在用的时区
         return Ok(Json(json!({
             "key": key,
-            "value": value,
+            "value": out_value,
+            "is_secret": secret,
+            "configured": configured,
             "host_timezone": okapi_store::timezone::machine_timezone().ok(),
             "effective_timezone": okapi_store::timezone::reporting_timezone().ok(),
         })));
     }
-    Ok(Json(json!({ "key": key, "value": value })))
+    Ok(Json(json!({
+        "key": key,
+        "value": out_value,
+        "is_secret": secret,
+        "configured": configured,
+    })))
 }
 
 #[derive(Deserialize)]

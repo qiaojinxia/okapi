@@ -45,9 +45,10 @@ interface CodeRow {
 /// 放在抽屉里并把结果留在抽屉内让用户复制，而不是塞在列表页顶部。
 export function RedemptionsPage() {
   const { t, i18n } = useTranslation()
-  // 生成走 POST /admin/redemptions，后端要 user.balance_adjust（发码等于发钱）；导航只要 pricing.write，
-  // 没这项权限的看得到列表、停用得了批次，但不给一个点了必 403 的按钮
-  const canCreate = usePermission()('user.balance_adjust')
+  // 生成（POST /admin/redemptions）与停用批次（DELETE /admin/redemptions/:batch）均要求 user.balance_adjust，
+  // 与后端统一（发码与止损停用同权）；仅 pricing.read 时只读列表、不显示可点按钮
+  const can = usePermission()
+  const canCreate = can('user.balance_adjust')
   const queryClient = useQueryClient()
   // 状态筛选与页码都在地址里。此前写死 limit=100：一批码就能生成几百上千张，
   // 超出的那部分在页面上根本看不到
@@ -57,7 +58,7 @@ export function RedemptionsPage() {
   const setStatus = (value: string) =>
     void navigate({ search: withFilters({ status: oneOf(value, CODE_STATUS_FILTERS) }) })
   const [drawer, setDrawer] = useState(false)
-  const canDisable = usePermission()('pricing.write')
+  const canDisable = can('user.balance_adjust')
   const [batch, setBatch] = useState<CodeRow | null>(null)
   const batchId = batch?.batch_id ?? ''
   const unused = useQuery({

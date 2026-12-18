@@ -52,7 +52,7 @@ export function PlansPage() {
   const queryClient = useQueryClient()
   const can = usePermission()
   const canEdit = can('user.balance_adjust')
-  const canDelete = can('pricing.write')
+  const canDelete = can('user.balance_adjust')
   const hasActions = canEdit || canDelete
   const task = useWorkspaceEditor<PlanRow | undefined>()
   const { editor, visible } = task

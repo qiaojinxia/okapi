@@ -16,6 +16,7 @@ import { billingStatus } from '@/features/logs/types'
 import { formatCount, formatMoney } from '@/lib/money'
 import { TokenBreakdown } from '@/features/logs/TokenBreakdown'
 import { ConversationArchiveSection } from '@/features/logs/ConversationArchiveSection'
+import { usePermission } from '@/hooks/use-auth'
 import type { Snapshot } from '@/features/logs/types'
 import { maskEmails } from '@/lib/mask'
 import { RefundInline } from './RefundInline'
@@ -30,6 +31,7 @@ function parseSnapshot(raw: string): Snapshot | null {
 
 export function RowDetail({ row }: { row: LogRow }) {
   const { t, i18n } = useTranslation()
+  const canReadConversations = usePermission()('conversation.read')
   const locale = i18n.language
   const current = routeApi.useSearch()
   const { copied, copy } = useCopy()
@@ -204,7 +206,7 @@ export function RowDetail({ row }: { row: LogRow }) {
       <LogPerformanceDetails row={row} />
       <TokenBreakdown usage={row.usage} recorded={row.usage_details_recorded} />
       <LogBillingDetails row={{ ...row, pricing_snapshot: parseSnapshot(row.ratio_snapshot) }} status={row.status} />
-      <ConversationArchiveSection mode="admin" requestId={row.request_id} />
+      {canReadConversations && <ConversationArchiveSection mode="admin" requestId={row.request_id} />}
       <RefundInline row={row} />
     </DetailBody>
   )

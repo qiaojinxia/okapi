@@ -983,6 +983,47 @@ test('权限 P1：侧栏按 anyOf 与 .own 裁剪、角色抽屉切换 .own、�
   expect(assignBodies).toEqual([{ admin_role_id: null }])
 })
 
+test('权限 Batch 2：monitor.read / conversation.read 独立导航、仅读对话不查日志不显示删除、角色模板一键填充', async ({ page }) => {
+  await prepare(page)
+  let logCalls = 0
+  await page.route('**/api/me', route => route.fulfill({
+    json: { user_id: 2, key_id: 2, role: 10, group: 'default', balance_micro: 0, permissions: ['monitor.read', 'conversation.read'] },
+  }))
+  await page.route('**/admin/logs?*', route => {
+    logCalls += 1
+    return route.fulfill({ json: { data: [] } })
+  })
+  await page.route('**/admin/conversations?*', route => route.fulfill({
+    json: { data: [], backend: 'postgres', clickhouse_enabled: false },
+  }))
+  await page.goto('/admin/logs')
+  const nav = page.locator('aside nav').first()
+  await expect(nav.locator('a[href="/admin/monitor"]')).toBeVisible()
+  await expect(nav.locator('a[href="/admin/logs"]')).toBeVisible()
+  await expect(nav.locator('a[href="/admin/settings"]')).toHaveCount(0)
+  await expect(page.getByRole('tab', { name: '对话存档' })).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('tab', { name: '日志', exact: true })).toHaveCount(0)
+  expect(logCalls).toBe(0)
+
+  // 角色模板：点击「客服支持」自动填充代码、展示名并勾选对应权限
+  await page.route('**/api/me', route => route.fulfill({
+    json: { user_id: 1, key_id: 1, role: 100, group: 'default', balance_micro: 0, permissions: ['*'] },
+  }))
+  await page.route('**/admin/roles?*', route => route.fulfill({ json: { total: 0, data: [] } }))
+  await page.route('**/admin/permissions', route => route.fulfill({
+    json: { data: ['billing.read', 'conversation.read', 'user.assist', 'user.read', 'channel.read'] },
+  }))
+  await page.goto('/admin/roles')
+  await page.getByRole('button', { name: '新建角色' }).first().click()
+  const editor = page.locator('[data-slot="role-workspace"]')
+  await editor.getByRole('button', { name: '客服支持', exact: true }).click()
+  await expect(editor.locator('#rcode')).toHaveValue('support_agent')
+  await expect(editor.locator('#rname')).toHaveValue('客服支持')
+  await expect(editor.getByRole('checkbox', { name: 'conversation.read', exact: true })).toBeChecked()
+  await expect(editor.getByRole('checkbox', { name: 'user.assist', exact: true })).toBeChecked()
+  await expect(editor.getByRole('checkbox', { name: 'channel.read', exact: true })).not.toBeChecked()
+})
+
 test('角色工作区：权限点来自后端清单、整组切换、无权限不放行、按 code 提交；删除经确认框且 409 以错误码文案提示', async ({ page }) => {
   await prepare(page)
   const posts: Json[] = []

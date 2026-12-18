@@ -7,6 +7,7 @@ import { PageHeader } from '@/components/ui/page'
 import { Tabs } from '@/components/ui/tabs'
 import type { EntityKind, EntityOption } from '@/features/entity-search/EntitySearchInput'
 import { DEFAULT_PAGE_SIZE, PAGE_SIZES, usePagination } from '@/hooks/use-pagination'
+import { usePermission } from '@/hooks/use-auth'
 import { maskEmails } from '@/lib/mask'
 import { qk } from '@/lib/query-keys'
 import { AdminConversationsTab } from './AdminConversationsTab'
@@ -41,12 +42,17 @@ export function AdminLogsPage() {
     const edits = Object.fromEntries(unchanged.map(k => [k, draft[k]]))
     setForm({ applied, draft: { ...applied, ...edits } })
   }
-  const view: 'logs' | 'conversations' = search.view === 'conversations' ? 'conversations' : 'logs'
+  const can = usePermission()
+  const canLogs = can('billing.read')
+  const canConversations = can('conversation.read')
+  const view: 'logs' | 'conversations' = search.view === 'conversations'
+    ? (canConversations || !canLogs ? 'conversations' : 'logs')
+    : (!canLogs && canConversations ? 'conversations' : 'logs')
   const setView = (next: 'logs' | 'conversations') =>
     void navigate({ search: (prev) => ({ ...prev, view: next === 'conversations' ? 'conversations' : undefined }), replace: true })
 
   const pager = usePagination({ pageSizes: [...PAGE_SIZES, 200] })
-  const logs = useAdminLogs(applied, pager)
+  const logs = useAdminLogs(applied, pager, canLogs && view === 'logs')
   const rows = logs.isError || logs.isPlaceholderData ? [] : logs.data?.data ?? []
   const scope = logs.isError || logs.isPlaceholderData ? undefined : logs.data?.scope
   const known: Partial<Record<EntityKind, EntityOption[]>> = {
@@ -101,8 +107,8 @@ export function AdminLogsPage() {
         active={view}
         onChange={(v) => setView(v as 'logs' | 'conversations')}
         items={[
-          { id: 'logs', label: t('admin:logsNav'), icon: FileText },
-          { id: 'conversations', label: t('admin:archiveTabLabel'), icon: MessageSquareText },
+          ...(canLogs || !canConversations ? [{ id: 'logs', label: t('admin:logsNav'), icon: FileText }] : []),
+          ...(canConversations ? [{ id: 'conversations', label: t('admin:archiveTabLabel'), icon: MessageSquareText }] : []),
         ]}
       />
       {view === 'conversations' ? (

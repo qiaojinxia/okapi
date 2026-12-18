@@ -150,15 +150,14 @@ test('套餐工作区：订阅代码和铅笔直达完整编辑，离开页面�
   expect(posts).toEqual([])
 })
 
-test('套餐工作区：仅 pricing.write 可删除，不能新建、编辑或快速调价', async ({ page }) => {
+test('套餐工作区：仅 pricing.write 无 user.balance_adjust 时只读，不能新建、编辑、快速调价或删除', async ({ page }) => {
   const { row, posts } = await planEditor(page, 'zh-CN', ['pricing.read', 'pricing.write'])
   await expect(page.getByRole('button', { name: '新建套餐' })).toHaveCount(0)
   await expect(page.getByRole('tab', { name: '新建套餐' })).toHaveCount(0)
   await expect(row.getByRole('button', { name: '编辑' })).toHaveCount(0)
   await expect(row.getByRole('button', { name: 'metered' })).toHaveCount(0)
   await expect(row.getByTitle('快速调价')).toHaveCount(0)
-  await row.getByRole('button', { name: '删除' }).click()
-  await page.getByRole('alertdialog').getByRole('button', { name: '取消' }).click()
+  await expect(row.getByRole('button', { name: '删除' })).toHaveCount(0)
   expect(posts).toEqual([])
 })
 

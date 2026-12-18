@@ -14,6 +14,7 @@ import { ErrorState, LoadingState } from '@/components/ui/state'
 import { WorkspacePanel, type EditorModeProps } from '@/components/ui/workspace-panel'
 import { roleOptions, type RoleRow } from '@/features/roles/api'
 import { apiFetch } from '@/lib/api'
+import type { PermissionCode } from '@/lib/contracts.gen'
 import { describeError } from '@/lib/i18n'
 import { qk } from '@/lib/query-keys'
 import { cn } from '@/lib/utils'
@@ -21,6 +22,18 @@ import { cn } from '@/lib/utils'
 /// 后端支持 `.own` 属主范围的渠道权限点：在权限网格内提供直接切换，不必手写 JSON。
 const SCOPED_OWN = new Set(['channel.read', 'channel.write'])
 const isManagedOwn = (permission: string) => permission.endsWith('.own') && SCOPED_OWN.has(permission.slice(0, -4))
+
+type TemplatePermission = PermissionCode | 'channel.read.own' | 'channel.write.own'
+const ROLE_TEMPLATES: readonly {
+  code: string
+  permissions: readonly TemplatePermission[]
+}[] = [
+  { code: 'ops_readonly', permissions: ['channel.read', 'pricing.read', 'user.read', 'billing.read', 'monitor.read', 'audit.read', 'settings.read'] },
+  { code: 'channel_owner', permissions: ['channel.read.own', 'channel.write.own', 'monitor.read'] },
+  { code: 'pricing_manager', permissions: ['pricing.read', 'pricing.write', 'pricing.publish', 'channel.read'] },
+  { code: 'support_agent', permissions: ['user.read', 'user.assist', 'billing.read', 'conversation.read'] },
+  { code: 'finance_auditor', permissions: ['billing.read', 'billing.refund', 'user.read', 'user.balance_adjust', 'pricing.read', 'audit.read'] },
+]
 
 export function rolePermissions(value: unknown): string[] | null {
   return Array.isArray(value) && value.every(p => typeof p === 'string') ? [...new Set<string>(value)] : null
@@ -143,6 +156,35 @@ export function RoleDrawer({ initial, quick, active, writable, onClose, onCancel
       {dialog}
       <div className="form-sections @container/permissions" inert={save.isPending || !writable}>
         <FieldGroup title={t('common:basicInfo')}>
+          {!initial && writable && permissions.isSuccess && catalog.length > 0 && (() => {
+            const labels: Record<string, string> = {
+              ops_readonly: t('admin:roleTplOpsReadonly'),
+              channel_owner: t('admin:roleTplChannelOwner'),
+              pricing_manager: t('admin:roleTplPricing'),
+              support_agent: t('admin:roleTplSupport'),
+              finance_auditor: t('admin:roleTplFinance'),
+            }
+            const applyTemplate = (tplCode: string, tplPerms: readonly TemplatePermission[]) => {
+              if (code.trim() === '') setCode(tplCode)
+              if (name.trim() === '') setName(labels[tplCode] ?? tplCode)
+              const filtered = tplPerms.filter(p => catalog.includes(p) || (isManagedOwn(p) && catalog.includes(p.slice(0, -4))))
+              setPicked(new Set(filtered))
+            }
+            return (
+              <div className="mb-3 space-y-1.5" data-slot="role-templates">
+                <p className="text-xs font-medium text-muted-foreground">{t('admin:roleTemplates')}</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {ROLE_TEMPLATES.map(tpl => (
+                    <Button key={tpl.code} type="button" size="xs" variant="outline"
+                      onClick={() => applyTemplate(tpl.code, tpl.permissions)}>
+                      {labels[tpl.code]}
+                    </Button>
+                  ))}
+                </div>
+                <p className="text-xs text-muted-foreground">{t('admin:roleTemplatesHint')}</p>
+              </div>
+            )
+          })()}
           <div className="grid gap-3 @min-[26rem]/permissions:grid-cols-2">
             <div className="flex min-w-0 flex-col gap-1.5">
               <Label htmlFor="rcode">{t('admin:roleCode')}</Label>

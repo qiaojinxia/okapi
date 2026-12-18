@@ -31,6 +31,12 @@ pub const MCP_WRITE: &str = "mcp.write";
 /// 审计日志只读（谁在何时改了什么；含登录记录）。独立权限点：合规/只读运营角色
 /// 需要它却不该顺带拿到系统设置。
 pub const AUDIT_READ: &str = "audit.read";
+/// 对话存档只读（列表/统计/单条内容；含用户 prompt/response 敏感内容，与账务只读分离）。
+pub const CONVERSATION_READ: &str = "conversation.read";
+/// 对话存档清理与删除（与系统设置写权限分离，避免运营人员为清理存档被迫拿到全站配置写权限）。
+pub const CONVERSATION_MANAGE: &str = "conversation.manage";
+/// 运维监控只读（主机与中间件概况、Prometheus 指标、趋势与告警日志；与系统设置只读分离）。
+pub const MONITOR_READ: &str = "monitor.read";
 
 /// 全部权限点清单：由 `GET /admin/permissions` 暴露给前端角色编辑器，
 /// 避免前端硬编码字符串与后端漂移。新增权限点必须同步登记到此处（有用例把关）。
@@ -52,6 +58,9 @@ pub const ALL: &[&str] = &[
     CACHE_FLUSH,
     MCP_WRITE,
     AUDIT_READ,
+    CONVERSATION_READ,
+    CONVERSATION_MANAGE,
+    MONITOR_READ,
 ];
 
 #[cfg(test)]

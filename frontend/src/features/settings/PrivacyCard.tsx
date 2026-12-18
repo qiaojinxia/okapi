@@ -17,6 +17,7 @@ import {
   fetchArchiveStats,
   runArchiveCleanup,
 } from '@/features/logs/conversation-api'
+import { usePermission } from '@/hooks/use-auth'
 import { apiFetch } from '@/lib/api'
 import { invalidateSetting } from '@/lib/invalidate'
 import { qk } from '@/lib/query-keys'
@@ -76,11 +77,15 @@ function ConversationArchiveCard() {
   const settingQuery = useAdminSetting<{ value: Partial<ConversationArchivePolicy> | null }>(
     'conversation_archive',
   )
+  const can = usePermission()
   const canWrite = settingQuery.canWrite
+  const canReadArchive = can('conversation.read')
+  const canManageArchive = can('conversation.manage')
 
   const statsQuery = useQuery({
     queryKey: qk.adminConversationStats,
     queryFn: fetchArchiveStats,
+    enabled: canReadArchive,
     retry: false,
   })
 
@@ -332,13 +337,15 @@ function ConversationArchiveCard() {
           </div>
         </div>
 
-        {/* 操作栏：保存 + 立即清理 */}
+        </fieldset>
+
+        {/* 操作栏：保存（settings.write）+ 立即清理（conversation.manage） */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-3">
           <Button
             type="button"
             variant="outline"
             size="sm"
-            disabled={!canWrite || cleanup.isPending || activeRetentionDays === 0}
+            disabled={!canManageArchive || cleanup.isPending || activeRetentionDays === 0}
             onClick={() =>
               confirm({
                 title: t('admin:archiveCleanupConfirmTitle'),
@@ -362,7 +369,6 @@ function ConversationArchiveCard() {
             {t('common:save')}
           </Button>
         </div>
-        </fieldset>
       </CardContent>
     </Card>
   )

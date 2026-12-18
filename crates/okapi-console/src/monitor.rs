@@ -1,5 +1,5 @@
 //! 运维监控的控制面出口（§11.43）：实时概况、24 小时趋势、告警日志。
-//! 都是只读，但涉及主机与中间件内部状态，按 `settings.read` 把关（与系统设置同级）。
+//! 都是只读，但涉及主机与中间件内部状态，按独立权限点 `monitor.read` 把关。
 
 use super::query::Query;
 use axum::Json;
@@ -31,7 +31,7 @@ pub async fn overview(
     State(state): State<CoreState>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, AppError> {
-    super::admin::guard(&state, &headers, permissions::SETTINGS_READ).await?;
+    super::admin::guard(&state, &headers, permissions::MONITOR_READ).await?;
     let probes = probes(&state);
     let (rates, middleware) = tokio::join!(
         host::rates_recent(Duration::from_millis(500)),
@@ -54,7 +54,7 @@ pub async fn metrics(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Result<Json<ClusterMetricsResponse>, AppError> {
-    super::admin::guard(&state, &headers, permissions::SETTINGS_READ).await?;
+    super::admin::guard(&state, &headers, permissions::MONITOR_READ).await?;
     let (nodes, source) = match metrics_sync::load_live_nodes(state.sched.client()).await {
         Ok(live) if !live.is_empty() => (live, "shared"),
         _ => {
@@ -74,7 +74,7 @@ pub async fn metrics_raw(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
-    super::admin::guard(&state, &headers, permissions::SETTINGS_READ).await?;
+    super::admin::guard(&state, &headers, permissions::MONITOR_READ).await?;
     let body = metrics::global().render_prometheus(&state.runtime_metrics_snapshot("console"));
     Ok((
         [(
@@ -98,7 +98,7 @@ pub async fn history(
     headers: HeaderMap,
     Query(q): Query<HistoryQuery>,
 ) -> Result<Json<Value>, AppError> {
-    super::admin::guard(&state, &headers, permissions::SETTINGS_READ).await?;
+    super::admin::guard(&state, &headers, permissions::MONITOR_READ).await?;
     let hours = q.hours.unwrap_or(6).clamp(1, 24);
     let points = sampler::load(state.sched.client(), hours * 60)
         .await
@@ -128,7 +128,7 @@ pub async fn logs(
     headers: HeaderMap,
     Query(q): Query<LogsQuery>,
 ) -> Result<Json<Value>, AppError> {
-    super::admin::guard(&state, &headers, permissions::SETTINGS_READ).await?;
+    super::admin::guard(&state, &headers, permissions::MONITOR_READ).await?;
     let (entries, source) = match logbuf::load(state.sched.client()).await {
         Ok(entries) => (entries, "shared"),
         Err(_) => (logbuf::recent(), "local"),

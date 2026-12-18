@@ -70,6 +70,9 @@ export const PERMISSIONS = [
   'cache.flush',
   'mcp.write',
   'audit.read',
+  'conversation.read',
+  'conversation.manage',
+  'monitor.read',
 ] as const
 
 export type PermissionCode = (typeof PERMISSIONS)[number]
