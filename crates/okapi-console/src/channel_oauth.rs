@@ -285,7 +285,7 @@ pub async fn cookie_auth(
     }
     let web_base_url = trim_non_empty(req.web_base_url.as_deref());
     if let Some(url) = web_base_url.as_deref() {
-        okapi_kernel::ssrf::validate_api_base(&state.pg, url).await?;
+        okapi_kernel::ssrf::validate_url(&state.pg, url).await?;
     }
 
     let tokens = session_auth
@@ -478,7 +478,7 @@ async fn prepare_target(
         }
     };
     if let Some(url) = prepared.token_url.as_deref() {
-        okapi_kernel::ssrf::validate_api_base(&state.pg, url).await?;
+        okapi_kernel::ssrf::validate_url(&state.pg, url).await?;
     }
     Ok(prepared)
 }
@@ -715,7 +715,7 @@ pub async fn refresh(
         okapi_store::credential::open(state.master_key.as_deref(), &row.credential_ciphertext)?;
     let token_url = row.settings.get("oauth_token_url").and_then(Value::as_str);
     if let Some(url) = token_url {
-        okapi_kernel::ssrf::validate_api_base(&state.pg, url).await?;
+        okapi_kernel::ssrf::validate_url(&state.pg, url).await?;
     }
     let proxy = super::egress::key_proxy(&state, key).await?;
     let credential = okapi_engine::credentials::oauth::force_refresh_for(

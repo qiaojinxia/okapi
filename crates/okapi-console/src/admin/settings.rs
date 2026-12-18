@@ -133,7 +133,7 @@ async fn validate(
             let policy = okapi_kernel::policies::ProbePolicy::parse(value).ok_or_else(invalid)?;
             // 探测地址由后台按时请求：与上游地址同一道 SSRF 闸
             if let Some(target) = policy.target.as_deref() {
-                okapi_kernel::ssrf::validate_api_base(&state.pg, target).await?;
+                okapi_kernel::ssrf::validate_url(&state.pg, target).await?;
             }
             Ok(())
         }

@@ -83,6 +83,8 @@ http = "1.5"
 http-body = "1.1"
 tower-service = "0.3"
 percent-encoding = "2.3"
+# 已随 reqwest / sqlx 存在于依赖树；供 okapi-kernel 解析 URL 而无需依赖 reqwest
+url = "2"
 webpki-roots = "1"
 webpki-root-certs = "1"
 # client_tls 的响应解压（真机声明 gzip / deflate / br / zstd，见 IMPLEMENTATION §11.42）

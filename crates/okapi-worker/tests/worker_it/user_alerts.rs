@@ -119,11 +119,16 @@ async fn user_alerts_evaluate_low_balance_and_expiring_keys_with_mute_and_hmac()
         ])
         .await;
 
-    let first = user_alerts::evaluate_and_notify(&pg, &redis).await.unwrap();
+    let http = okapi_providers::HttpPool::new().unwrap();
+    let first = user_alerts::evaluate_and_notify(&pg, &redis, &http)
+        .await
+        .unwrap();
     assert_eq!(first.low_balance_sent, 1);
     assert_eq!(first.key_expiry_sent, 1);
 
-    let second = user_alerts::evaluate_and_notify(&pg, &redis).await.unwrap();
+    let second = user_alerts::evaluate_and_notify(&pg, &redis, &http)
+        .await
+        .unwrap();
     assert_eq!(second.low_balance_sent, 0);
     assert_eq!(second.key_expiry_sent, 0);
 

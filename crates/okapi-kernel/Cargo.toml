@@ -32,7 +32,7 @@ uuid = { workspace = true }
 sqlx.workspace = true
 chrono.workspace = true
 lettre = { workspace = true }
-reqwest = { workspace = true }
+url = { workspace = true }
 regex = { workspace = true }
 aho-corasick = { workspace = true }
 

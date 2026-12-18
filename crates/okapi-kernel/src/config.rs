@@ -82,7 +82,7 @@ fn parse_optional_http_url(name: &str, raw: Option<String>) -> anyhow::Result<Op
     let Some(trimmed) = raw.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty()) else {
         return Ok(None);
     };
-    let parsed = reqwest::Url::parse(&trimmed)
+    let parsed = url::Url::parse(&trimmed)
         .map_err(|error| anyhow::anyhow!("{name}={trimmed} 不是合法 URL：{error}"))?;
     anyhow::ensure!(
         matches!(parsed.scheme(), "http" | "https") && parsed.host_str().is_some(),

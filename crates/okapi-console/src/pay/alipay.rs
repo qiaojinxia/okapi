@@ -126,7 +126,7 @@ pub(super) async fn create_order(
     let _ = crypto::parse_rsa_public_key_pkcs1(&cfg.alipay_public_key)?;
     let site = super::super::auth_web::site_base_url(state).await?;
     let gateway_url = cfg.gateway_url().to_owned();
-    okapi_kernel::ssrf::validate_api_base(&state.pg, &gateway_url).await?;
+    okapi_kernel::ssrf::validate_url(&state.pg, &gateway_url).await?;
 
     let cents = quote_cents(amount_micro, cfg.usd_to_cny_milli)?;
     let total_amount = decimal_cents(cents);

@@ -76,7 +76,7 @@ impl ProbePolicy {
             serde_json::from_value::<Self>(value.clone()).ok()?
         };
         let target_ok = policy.target.as_deref().is_none_or(|target| {
-            reqwest::Url::parse(target)
+            url::Url::parse(target)
                 .is_ok_and(|url| matches!(url.scheme(), "http" | "https") && url.host().is_some())
         });
         ((60..=86_400).contains(&policy.interval_secs)

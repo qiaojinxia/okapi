@@ -367,7 +367,7 @@ async fn fetch_json(
     pass: &PassUpstream,
     req: PassRequest,
 ) -> Result<Value, AppError> {
-    okapi_kernel::ssrf::validate_api_base(&state.pg, &req.url).await?;
+    okapi_kernel::ssrf::validate_url(&state.pg, &req.url).await?;
     match pass.probe(req).await {
         Ok(PassResponse::Ok { stream, .. }) => {
             let buf = super::outbound_body::collect(stream, 1024 * 1024).await?;

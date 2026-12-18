@@ -2402,7 +2402,6 @@ dependencies = [
  "okapi-pricing",
  "okapi-store",
  "regex",
- "reqwest",
  "rustix",
  "serde",
  "serde_json",
@@ -2412,6 +2411,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "url",
  "uuid",
 ]
 

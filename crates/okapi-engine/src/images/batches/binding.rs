@@ -107,7 +107,7 @@ impl Binding {
         okapi_kernel::ssrf::validate_upstream_base(&state.pg, &self.api_base).await?;
         crate::credentials::validate_credential(&state.pg, &self.credential).await?;
         if let Some(gcs) = &self.gcs {
-            okapi_kernel::ssrf::validate_api_base(&state.pg, &gcs.api_base).await?;
+            okapi_kernel::ssrf::validate_url(&state.pg, &gcs.api_base).await?;
         }
         let outbound = Outbound {
             proxy_url: self.proxy_url.clone(),

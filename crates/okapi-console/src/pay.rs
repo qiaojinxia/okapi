@@ -358,7 +358,7 @@ pub async fn place_order(
                 .unwrap_or("https://api.stripe.com")
                 .trim_end_matches('/')
                 .to_owned();
-            okapi_kernel::ssrf::validate_api_base(&state.pg, &api).await?;
+            okapi_kernel::ssrf::validate_url(&state.pg, &api).await?;
             let resp = state
                 .upstreams
                 .pass

@@ -13,7 +13,6 @@ use okapi_store::user_alerts::ExpiringKeyAlertRow;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use std::collections::BTreeMap;
-use std::sync::OnceLock;
 use std::time::Duration;
 
 const SEND_TIMEOUT: Duration = Duration::from_secs(5);
@@ -21,14 +20,6 @@ const EMAIL_SEND_TIMEOUT: Duration = Duration::from_secs(25);
 const USER_ALERT_CONCURRENCY: usize = 16;
 const LOW_BALANCE_BATCH_LIMIT: i64 = 100;
 const EXPIRING_KEY_BATCH_LIMIT: i64 = 200;
-
-fn shared_http_client() -> &'static reqwest::Client {
-    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-    CLIENT.get_or_init(|| {
-        okapi_providers::http::guarded_direct_client()
-            .expect("guarded outbound HTTP client builds")
-    })
-}
 
 /// 轮次内复用的邮件发送上下文，避免对最多 300 个用户重复查 PG `settings.smtp` 与 `site_name`。
 struct EmailContext {
@@ -70,29 +61,16 @@ struct Target<'a> {
     min_interval_secs: i32,
 }
 
-/// 扫描一轮用户低余额与即将到期的 API key，并按用户偏好有界并发派发通知。
-pub async fn evaluate_and_notify(pg: &PgPool, redis: &Client) -> anyhow::Result<UserAlertReport> {
-    run_with_client(pg, redis, shared_http_client()).await
-}
-
-/// 复用进程共享的 [`okapi_providers::HttpPool`] 执行一轮用户级告警评估与派发。
-pub async fn evaluate_and_notify_with_http(
+/// 复用调用方传入的 [`okapi_providers::HttpPool`] 扫描一轮用户低余额与即将到期的 API key，并按用户偏好有界并发派发通知。
+pub async fn evaluate_and_notify(
     pg: &PgPool,
     redis: &Client,
     http: &okapi_providers::HttpPool,
 ) -> anyhow::Result<UserAlertReport> {
     let client = http.direct_probe_client();
-    run_with_client(pg, redis, &client).await
-}
-
-async fn run_with_client(
-    pg: &PgPool,
-    redis: &Client,
-    http: &reqwest::Client,
-) -> anyhow::Result<UserAlertReport> {
     let email_ctx = tokio::sync::OnceCell::new();
-    let low_balance_sent = eval_low_balance(pg, redis, http, &email_ctx).await?;
-    let key_expiry_sent = eval_expiring_keys(pg, redis, http, &email_ctx).await?;
+    let low_balance_sent = eval_low_balance(pg, redis, &client, &email_ctx).await?;
+    let key_expiry_sent = eval_expiring_keys(pg, redis, &client, &email_ctx).await?;
     Ok(UserAlertReport {
         low_balance_sent,
         key_expiry_sent,

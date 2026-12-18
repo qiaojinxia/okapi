@@ -92,7 +92,7 @@ pub async fn validate_credential(
     let Some(sa) = okapi_providers::vertex::ServiceAccount::parse(credential) else {
         return Ok(());
     };
-    okapi_kernel::ssrf::validate_api_base(pg, &sa.token_uri)
+    okapi_kernel::ssrf::validate_url(pg, &sa.token_uri)
         .await
         .map_err(|_| {
             okapi_kernel::error::AppError::bad_request().with_param("credential_token_uri")

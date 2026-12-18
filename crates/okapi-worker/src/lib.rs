@@ -348,6 +348,7 @@ async fn supervise(
         ch,
         reconcile: std::sync::Mutex::default(),
         last_archive_cleanup: std::sync::Mutex::default(),
+        unit_calibration_idle_until: std::sync::Mutex::default(),
     });
     let mut workers = recovery_workers;
     workers.extend([

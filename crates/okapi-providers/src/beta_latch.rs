@@ -12,10 +12,61 @@ use std::hash::{Hash, Hasher};
 use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-/// 上游拒收的 beta，按（记录归属，beta 名）存一小时。
-static REFUSED_BETAS: LazyLock<Mutex<HashMap<(String, String), Instant>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
+/// 上游拒收的 beta，按（记录归属，beta 名）有界缓存一小时。
+struct BetaLatch {
+    refused: Mutex<HashMap<(String, String), Instant>>,
+    max_entries: usize,
+    ttl: Duration,
+}
+
+impl BetaLatch {
+    fn new(max_entries: usize, ttl: Duration) -> Self {
+        Self {
+            refused: Mutex::new(HashMap::new()),
+            max_entries,
+            ttl,
+        }
+    }
+
+    fn drop_refused_at(&self, scope: &str, beta: &str, required: &[&str], now: Instant) -> String {
+        let refused = self.refused.lock().unwrap_or_else(PoisonError::into_inner);
+        beta_parts(beta)
+            .filter(|part| {
+                required.contains(part)
+                    || refused
+                        .get(&(scope.to_owned(), (*part).to_owned()))
+                        .is_none_or(|since| now.saturating_duration_since(*since) >= self.ttl)
+            })
+            .collect::<Vec<_>>()
+            .join(",")
+    }
+
+    fn record_at(&self, scope: &str, dropped: &[&str], now: Instant) {
+        if self.max_entries == 0 {
+            return;
+        }
+        let mut refused = self.refused.lock().unwrap_or_else(PoisonError::into_inner);
+        refused.retain(|_, since| now.saturating_duration_since(*since) < self.ttl);
+        for &name in dropped {
+            let key = (scope.to_owned(), name.to_owned());
+            if !refused.contains_key(&key)
+                && refused.len() >= self.max_entries
+                && let Some(oldest) = refused
+                    .iter()
+                    .min_by_key(|(_, since)| *since)
+                    .map(|(k, _)| k.clone())
+            {
+                refused.remove(&oldest);
+            }
+            refused.insert(key, now);
+        }
+    }
+}
+
 const REFUSED_BETA_TTL: Duration = Duration::from_mins(60);
+const MAX_REFUSED_BETAS: usize = 1024;
+static REFUSED_BETAS: LazyLock<BetaLatch> =
+    LazyLock::new(|| BetaLatch::new(MAX_REFUSED_BETAS, REFUSED_BETA_TTL));
 
 /// 用凭证的哈希做记录归属（不存凭证本身）：`prefix:` + 16 位十六进制。
 pub(crate) fn secret_scope(prefix: &str, secret: &str) -> String {
@@ -53,16 +104,7 @@ pub(crate) fn beta_parts(beta: &str) -> impl Iterator<Item = &str> {
 
 /// 这个归属当前被拉黑的 beta 先去掉（`required` 里的不动：缺了请求本身就过不了）。
 pub(crate) fn drop_refused(scope: &str, beta: &str, required: &[&str]) -> String {
-    let refused = REFUSED_BETAS.lock().unwrap_or_else(PoisonError::into_inner);
-    beta_parts(beta)
-        .filter(|part| {
-            required.contains(part)
-                || refused
-                    .get(&(scope.to_owned(), (*part).to_owned()))
-                    .is_none_or(|since| since.elapsed() >= REFUSED_BETA_TTL)
-        })
-        .collect::<Vec<_>>()
-        .join(",")
+    REFUSED_BETAS.drop_refused_at(scope, beta, required, Instant::now())
 }
 
 /// 400 点名了本次请求里非必备的 beta：记下并返回去掉它们的 beta 串；点名的都不在请求里（或是必备的）就是别的 400，不重发。
@@ -81,13 +123,8 @@ fn resend_without_refused(
     if dropped.is_empty() {
         return None;
     }
-    {
-        let mut refused = REFUSED_BETAS.lock().unwrap_or_else(PoisonError::into_inner);
-        refused.retain(|_, since| since.elapsed() < REFUSED_BETA_TTL);
-        for name in &dropped {
-            refused.insert((scope.to_owned(), (*name).clone()), Instant::now());
-        }
-    }
+    let dropped_refs: Vec<&str> = dropped.iter().copied().map(String::as_str).collect();
+    REFUSED_BETAS.record_at(scope, &dropped_refs, Instant::now());
     tracing::warn!(
         refused = ?dropped,
         "upstream refused anthropic-beta values; resending without them and leaving them out for an hour"
@@ -120,4 +157,34 @@ pub(crate) fn refusal_retry<T>(
     let next = resend_without_refused(scope, beta, required, body)?;
     *retried = true;
     Some(next)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BetaLatch, refused_betas};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn parses_refused_betas_from_error_message() {
+        let body = br#"{"error":{"message":"Unexpected value(s) `alpha`, `beta-2` for the `anthropic-beta` header"}}"#;
+        assert_eq!(refused_betas(body), vec!["alpha", "beta-2"]);
+        assert!(refused_betas(br#"{"error":{"message":"other error"}}"#).is_empty());
+    }
+
+    #[test]
+    fn latch_respects_required_ttl_and_capacity() {
+        let ttl = Duration::from_secs(60);
+        let latch = BetaLatch::new(2, ttl);
+        let t0 = Instant::now();
+        latch.record_at("s1", &["a"], t0);
+        latch.record_at("s1", &["b"], t0 + Duration::from_secs(1));
+        assert_eq!(latch.drop_refused_at("s1", "a, b, c", &["a"], t0 + Duration::from_secs(2)), "a,c");
+
+        // 超出容量时淘汰最早的 `a`
+        latch.record_at("s1", &["c"], t0 + Duration::from_secs(2));
+        assert_eq!(latch.drop_refused_at("s1", "a, b, c", &[], t0 + Duration::from_secs(3)), "a");
+
+        // TTL 到期后恢复
+        assert_eq!(latch.drop_refused_at("s1", "a, b, c", &[], t0 + ttl + Duration::from_secs(2)), "a,b,c");
+    }
 }

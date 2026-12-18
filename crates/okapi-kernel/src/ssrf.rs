@@ -8,7 +8,7 @@
 //! - 渠道的 API 地址（[`validate_upstream_base`]）缺省**接受 http**——自建 / 转售上游常常只有一个明文端口；
 //!   scheme 不是 SSRF 的防线（防的是私网目标，那道闸不变），明文传输的风险交给管理员自己取舍，
 //!   `allow_http_upstream: false` 可以强制只收 https；
-//! - 其余地址（令牌端点、回调、支付网关、探测地址……，[`validate_api_base`] / [`validate_url`]）缺省仅 https，
+//! - 其余地址（令牌端点、回调、支付网关、探测地址……，[`validate_url`]）缺省仅 https，
 //!   `allow_http: true` 放开。
 //!
 //! 内网上游场景另需 `allow_private: true`。完整形状：
@@ -77,11 +77,7 @@ pub async fn validate_upstream_base(pg: &sqlx::PgPool, api_base: &str) -> Result
 }
 
 /// 校验其余的出站地址（令牌端点、回调、支付网关、探测地址……）：缺省仅 https。
-/// 名字沿用旧的；渠道 API 地址请走 [`validate_upstream_base`]。
-pub async fn validate_api_base(pg: &sqlx::PgPool, api_base: &str) -> Result<(), AppError> {
-    validate_url(pg, api_base).await
-}
-
+/// 渠道 API 地址请走 [`validate_upstream_base`]。
 pub async fn validate_url(pg: &sqlx::PgPool, api_base: &str) -> Result<(), AppError> {
     validate_with(pg, api_base, Purpose::Other).await
 }
@@ -92,7 +88,7 @@ async fn validate_with(
     purpose: Purpose,
 ) -> Result<(), AppError> {
     let policy = load_policy(pg).await;
-    let parsed = reqwest::Url::parse(api_base)
+    let parsed = url::Url::parse(api_base)
         .map_err(|_| AppError::bad_request().with_param("api_base_host"))?;
     let host = parsed
         .host_str()

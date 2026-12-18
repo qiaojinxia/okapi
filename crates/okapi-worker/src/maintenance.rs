@@ -29,6 +29,7 @@ pub(super) struct MaintenanceContext {
     pub(super) ch: Option<ChSink>,
     pub(super) reconcile: std::sync::Mutex<ReconcileClock>,
     pub(super) last_archive_cleanup: std::sync::Mutex<Option<chrono::DateTime<chrono::Utc>>>,
+    pub(super) unit_calibration_idle_until: std::sync::Mutex<Option<std::time::Instant>>,
 }
 
 /// 启动时 NATS JetStream 可能尚未就绪；与 [`ChSink`] 同口径，首次失败后按周期自动补建拓扑，
@@ -392,7 +393,7 @@ pub(super) async fn maintenance_once(ctx: &MaintenanceContext, job: MaintenanceJ
             transport_tick(&ctx.pg, ctx.js.as_ref(), ch).await;
             true
         }
-        MaintenanceJob::unit_calibration => run_unit_calibration(ch).await,
+        MaintenanceJob::unit_calibration => run_unit_calibration(ctx, ch).await,
         MaintenanceJob::subscriptions => run_subscriptions(ctx).await,
         MaintenanceJob::sweep => run_sweep(ctx).await,
         MaintenanceJob::reconcile => run_reconcile(ctx).await,
@@ -407,16 +408,18 @@ pub(super) async fn maintenance_once(ctx: &MaintenanceContext, job: MaintenanceJ
 
 /// 历史语音字符校准做完以后（返回 0 = 已完成或没有可校准的），下一次检查推到十分钟后：
 /// 完成状态要读一次带 FINAL 的进度表，原来每 10 秒一次、永远在查。
-static UNIT_CALIBRATION_IDLE_UNTIL: std::sync::Mutex<Option<std::time::Instant>> =
-    std::sync::Mutex::new(None);
 const UNIT_CALIBRATION_IDLE_BACKOFF: std::time::Duration = std::time::Duration::from_mins(10);
 
-async fn run_unit_calibration(ch: Option<&okapi_store::ChClient>) -> bool {
+async fn run_unit_calibration(
+    ctx: &MaintenanceContext,
+    ch: Option<&okapi_store::ChClient>,
+) -> bool {
     let Some(ch) = ch else {
         return true;
     };
     let now = std::time::Instant::now();
-    if UNIT_CALIBRATION_IDLE_UNTIL
+    if ctx
+        .unit_calibration_idle_until
         .lock()
         .ok()
         .and_then(|until| *until)
@@ -426,7 +429,7 @@ async fn run_unit_calibration(ch: Option<&okapi_store::ChClient>) -> bool {
     }
     match legacy_speech::process_once(ch, 500).await {
         Ok(0) => {
-            if let Ok(mut until) = UNIT_CALIBRATION_IDLE_UNTIL.lock() {
+            if let Ok(mut until) = ctx.unit_calibration_idle_until.lock() {
                 *until = Some(now + UNIT_CALIBRATION_IDLE_BACKOFF);
             }
             true
@@ -609,7 +612,7 @@ async fn run_balance_expiry(ctx: &MaintenanceContext) -> bool {
         tracing::error!(error = %err, "余额低扫描失败");
         ok = false;
     }
-    if let Err(err) = crate::user_alerts::evaluate_and_notify_with_http(
+    if let Err(err) = crate::user_alerts::evaluate_and_notify(
         &ctx.pg,
         &ctx.redis,
         &ctx.state.upstreams.http,
