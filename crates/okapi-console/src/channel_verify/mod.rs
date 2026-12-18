@@ -145,23 +145,19 @@ async fn prepare(
         return Err(AppError::bad_request().with_param("checks"));
     }
 
-    let row: Option<(String, Value, Value, Value, Vec<String>, bool)> = sqlx::query_as(
-        r"SELECT c.provider, c.models, c.model_mapping, c.settings,
-                 COALESCE(array_agg(pc.pool_code::text) FILTER (WHERE pc.pool_code IS NOT NULL), '{}'),
-                 $2::bigint IS NULL OR EXISTS (
-                     SELECT 1 FROM channel_keys ck WHERE ck.channel_id = c.id AND ck.id = $2)
-          FROM channels c
-          LEFT JOIN pool_channels pc ON pc.channel_id = c.id
-          WHERE c.id = $1 AND c.deleted_at IS NULL
-          GROUP BY c.id",
-    )
-    .bind(channel_id)
-    .bind(req.key_id)
-    .fetch_optional(&state.pg)
-    .await
-    .map_err(okapi_store::StoreError::from)?;
+    let row = okapi_store::lookups::channel_pin_target(&state.pg, channel_id, req.key_id)
+        .await
+        .map_err(okapi_store::StoreError::from)?;
 
-    let Some((provider, models, model_mapping, settings, pools, key_ok)) = row else {
+    let Some(okapi_store::lookups::ChannelPinTarget {
+        provider,
+        models,
+        model_mapping,
+        settings,
+        pools,
+        key_ok,
+    }) = row
+    else {
         return Err(AppError::new(StatusCode::NOT_FOUND, codes::NOT_FOUND));
     };
     if !key_ok {

@@ -66,17 +66,12 @@ pub async fn groups(
                 .to_owned()
         })
         .collect();
-    let ratios: HashMap<String, String> = sqlx::query!(
-        r#"SELECT group_code, group_ratio::text AS "ratio!" FROM price_groups
-           WHERE group_code = ANY($1)"#,
-        &codes
-    )
-    .fetch_all(&state.pg)
-    .await
-    .map_err(okapi_store::StoreError::from)?
-    .into_iter()
-    .map(|r| (r.group_code, r.ratio))
-    .collect();
+    let ratios: HashMap<String, String> =
+        okapi_store::names::price_group_ratios(&state.pg, &codes)
+            .await
+            .map_err(okapi_store::StoreError::from)?
+            .into_iter()
+            .collect();
 
     let total_spend = rows.first().map_or(0, |r| ch_i64(r, "total_spend"));
     let total_groups = rows.first().map_or(0, |r| ch_i64(r, "total_groups"));

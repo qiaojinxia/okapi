@@ -233,7 +233,10 @@ async fn refresh_one(
         }
     };
     let outbound = okapi_providers::Outbound::from_settings(&target.settings, proxy_url);
-    let balance = match channel_balance::fetch(state, probe, base, &credential, &outbound).await {
+    let balance =
+        match channel_balance::fetch(&state.upstreams.pass, probe, base, &credential, &outbound)
+            .await
+        {
         Ok(balance) => balance,
         Err(error) => {
             tracing::warn!(channel_id, ?error, "channel balance could not be read");

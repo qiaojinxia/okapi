@@ -32,6 +32,7 @@ pub mod image_tasks;
 pub mod inventory;
 pub mod legacy_speech;
 pub mod listing;
+pub mod lookups;
 pub mod model_config;
 pub mod model_mapping;
 pub mod mutate;

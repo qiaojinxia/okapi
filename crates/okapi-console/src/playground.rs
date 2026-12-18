@@ -219,16 +219,14 @@ async fn with_selected_key(
         .filter(|id| *id > 0)
         .ok_or_else(AppError::bad_request)?;
     let login = crate::console_auth::authenticate(state, &headers).await?;
-    let row: Option<(String, Option<Vec<u8>>)> = sqlx::query_as(
-        "SELECT key_hash, key_ciphertext FROM api_keys WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL",
-    )
-    .bind(id)
-    .bind(login.user_id)
-    .fetch_optional(&state.pg)
-    .await
-    .map_err(okapi_store::StoreError::from)?;
-    let (hash, ciphertext) =
-        row.ok_or_else(|| AppError::new(StatusCode::NOT_FOUND, "not_found"))?;
+    let row = okapi_store::lookups::api_key_secret_row(&state.pg, id, login.user_id)
+        .await
+        .map_err(okapi_store::StoreError::from)?;
+    let okapi_store::lookups::ApiKeySecretRow {
+        key_hash: hash,
+        key_ciphertext: ciphertext,
+        ..
+    } = row.ok_or_else(|| AppError::new(StatusCode::NOT_FOUND, "not_found"))?;
     let ciphertext =
         ciphertext.ok_or_else(|| AppError::new(StatusCode::CONFLICT, "key_copy_not_saved"))?;
     let unavailable = || AppError::new(StatusCode::SERVICE_UNAVAILABLE, "key_copy_unavailable");

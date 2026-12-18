@@ -10,9 +10,9 @@ use super::{
     crypto, decimal_cents, default_rate, load_cfg, quote_cents, settle_paid_order, validation,
 };
 use axum::http::{HeaderMap, StatusCode};
-use okapi_engine::state::AppState;
 use okapi_kernel::error::AppError;
 use okapi_kernel::state::CoreState;
+use okapi_providers::PassUpstream;
 use okapi_providers::custom_pass::PassRequest;
 use rand::RngExt;
 use rand::distr::Alphanumeric;
@@ -110,7 +110,8 @@ fn single_header<'a>(
 }
 
 pub(super) async fn create_order(
-    state: &AppState,
+    state: &CoreState,
+    pass: &PassUpstream,
     user_id: i64,
     amount_micro: i64,
     order_no: &str,
@@ -185,9 +186,7 @@ pub(super) async fn create_order(
         &body,
     )?;
 
-    let resp = state
-        .upstreams
-        .pass
+    let resp = pass
         .probe(PassRequest {
             method: axum::http::Method::POST,
             url,

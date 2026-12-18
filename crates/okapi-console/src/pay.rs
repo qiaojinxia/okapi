@@ -18,10 +18,10 @@ use axum::Json;
 use axum::extract::{RawQuery, State};
 use axum::http::{HeaderMap, StatusCode};
 use md5::{Digest as Md5Digest, Md5};
-use okapi_engine::state::AppState;
 use okapi_kernel::error::AppError;
 use okapi_kernel::extract::Json as ExtractJson;
 use okapi_kernel::state::CoreState;
+use okapi_providers::PassUpstream;
 use okapi_providers::custom_pass::PassRequest;
 use okapi_store::payments::Acceptance;
 use rand::RngExt;
@@ -185,7 +185,8 @@ pub struct TopupReq {
 
 /// POST /api/me/topup：创建钱包充值订单并返回支付跳转信息。
 pub async fn topup(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
+    State(pass): State<PassUpstream>,
     headers: HeaderMap,
     ExtractJson(req): ExtractJson<TopupReq>,
 ) -> Result<Json<Value>, AppError> {
@@ -195,6 +196,7 @@ pub async fn topup(
     }
     let order = place_order(
         &state,
+        &pass,
         key.user_id,
         req.amount_micro,
         &req.gateway,
@@ -211,7 +213,8 @@ pub async fn topup(
 // 双网关下单线性分支，拆分割裂订单时序
 #[allow(clippy::too_many_lines)]
 pub async fn place_order(
-    state: &AppState,
+    state: &CoreState,
+    pass: &PassUpstream,
     user_id: i64,
     amount_micro: i64,
     gateway: &str,
@@ -359,9 +362,7 @@ pub async fn place_order(
                 .trim_end_matches('/')
                 .to_owned();
             okapi_kernel::ssrf::validate_url(&state.pg, &api).await?;
-            let resp = state
-                .upstreams
-                .pass
+            let resp = pass
                 .probe(PassRequest {
                     method: axum::http::Method::POST,
                     url: format!("{api}/v1/checkout/sessions"),
@@ -388,6 +389,7 @@ pub async fn place_order(
         "alipay" => {
             alipay::create_order(
                 state,
+                pass,
                 user_id,
                 amount_micro,
                 &order_no,
@@ -398,7 +400,8 @@ pub async fn place_order(
             .await
         }
         "wechat" => {
-            wechat::create_order(state, user_id, amount_micro, &order_no, plan, item_name).await
+            wechat::create_order(state, pass, user_id, amount_micro, &order_no, plan, item_name)
+                .await
         }
         _ => Err(AppError::bad_request().with_param("gateway")),
     }

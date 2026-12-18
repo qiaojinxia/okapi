@@ -63,28 +63,15 @@ pub(crate) async fn probe_channel(
     model: Option<&str>,
 ) -> Result<Value, AppError> {
     // 先取启用的 key：停用 / 失效的 key 测出来的 401 会把运维引到「渠道坏了」，其实别的 key 好好的
-    let row = sqlx::query!(
-        r#"
-        SELECT c.provider, c.api_base, c.model_mapping, c.settings,
-               NULLIF(c.settings ->> 'api_version', '') AS api_version,
-               ck.id AS channel_key_id, ck.credential_ciphertext
-        FROM channels c
-        JOIN channel_keys ck ON ck.channel_id = c.id
-        WHERE c.id = $1 AND c.deleted_at IS NULL
-        ORDER BY (ck.status = 1) DESC, ck.id
-        LIMIT 1
-        "#,
-        channel_id
-    )
-    .fetch_optional(&state.pg)
-    .await
-    .map_err(okapi_store::StoreError::from)?
-    .ok_or_else(|| {
-        AppError::new(
-            StatusCode::NOT_FOUND,
-            okapi_api::codes::NO_AVAILABLE_CHANNEL,
-        )
-    })?;
+    let row = okapi_store::lookups::channel_primary_credential(&state.pg, channel_id, true)
+        .await
+        .map_err(okapi_store::StoreError::from)?
+        .ok_or_else(|| {
+            AppError::new(
+                StatusCode::NOT_FOUND,
+                okapi_api::codes::NO_AVAILABLE_CHANNEL,
+            )
+        })?;
     let credential =
         okapi_store::credential::open(state.master_key.as_deref(), &row.credential_ciphertext)?;
     let base = row.api_base.unwrap_or_default();
@@ -128,27 +115,15 @@ pub async fn fetch_channel_models(
 ) -> Result<Json<Value>, AppError> {
     let (actor, scope) = guard_scoped(&state, &headers, permissions::CHANNEL_WRITE).await?;
     ensure_channel_owner(&state, channel_id, &actor, scope).await?;
-    let row = sqlx::query!(
-        r#"
-        SELECT c.provider, c.api_base, c.settings, ck.id AS channel_key_id,
-               ck.credential_ciphertext
-        FROM channels c
-        JOIN channel_keys ck ON ck.channel_id = c.id
-        WHERE c.id = $1 AND c.deleted_at IS NULL
-        ORDER BY (ck.status = 1) DESC, ck.id
-        LIMIT 1
-        "#,
-        channel_id
-    )
-    .fetch_optional(&state.pg)
-    .await
-    .map_err(okapi_store::StoreError::from)?
-    .ok_or_else(|| {
-        AppError::new(
-            StatusCode::NOT_FOUND,
-            okapi_api::codes::NO_AVAILABLE_CHANNEL,
-        )
-    })?;
+    let row = okapi_store::lookups::channel_primary_credential(&state.pg, channel_id, true)
+        .await
+        .map_err(okapi_store::StoreError::from)?
+        .ok_or_else(|| {
+            AppError::new(
+                StatusCode::NOT_FOUND,
+                okapi_api::codes::NO_AVAILABLE_CHANNEL,
+            )
+        })?;
     let credential =
         okapi_store::credential::open(state.master_key.as_deref(), &row.credential_ciphertext)?;
     let base = row.api_base.unwrap_or_default();

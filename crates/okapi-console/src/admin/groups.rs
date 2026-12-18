@@ -317,15 +317,10 @@ pub async fn set_user_groups(
         .map(|g| (g.group_code.clone(), g.priority))
         .collect();
     // 用户不存在（或已软删）→ 404，与改角色 / 改倍率一致；否则非空分组会撞 user_id 外键回 500。
-    // 查询文本与 manage.rs 同一句逐字相同，复用 .sqlx 里已有的离线缓存条目。
-    let live = sqlx::query_scalar!(
-        r#"SELECT role FROM users WHERE id = $1 AND deleted_at IS NULL"#,
-        user_id
-    )
-    .fetch_optional(&state.pg)
-    .await
-    .map_err(okapi_store::StoreError::from)?;
-    let Some(target_role) = live else {
+    let Some(target_role) = okapi_store::lookups::active_user_role(&state.pg, user_id)
+        .await
+        .map_err(okapi_store::StoreError::from)?
+    else {
         return Err(AppError::new(StatusCode::NOT_FOUND, codes::NOT_FOUND));
     };
     if user_id != actor.actor_user_id() {

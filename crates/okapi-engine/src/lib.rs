@@ -296,7 +296,7 @@ mod tests {
         // 其余 crate 对裸 SQL 实行增量棘轮上限（只降不升），避免查询继续散落到上层。
         const SQL_OWNER_CRATES: &[&str] = &["okapi-store", "okapi-ledger"];
         const LEGACY_CAPS: &[(&str, usize)] = &[
-            ("okapi-console", 88),
+            ("okapi-console", 71),
             ("okapi-kernel", 4), // ops/probes.rs
         ];
         let crates_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

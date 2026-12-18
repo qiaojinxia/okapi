@@ -6,7 +6,7 @@
 //! 没有公开余额接口，直接告知不支持。金额是**该货币**的 micro 整数：上游十进制经
 //! `parse_scaled_1e6` 定点解析，不经浮点。
 
-use super::state::AppState;
+use okapi_providers::PassUpstream;
 use serde_json::{Value, json};
 
 /// 上游余额响应体上限：这些接口都是几百字节的 JSON，8KB 已经很宽。
@@ -193,7 +193,7 @@ pub enum BalanceError {
 
 /// 按探针依次 GET 余额接口并解析成统一形状（走渠道自己的代理 / 额外头）。
 pub async fn fetch(
-    state: &AppState,
+    pass: &PassUpstream,
     probe: Probe,
     base: &str,
     credential: &str,
@@ -201,7 +201,7 @@ pub async fn fetch(
 ) -> Result<Balance, BalanceError> {
     let mut bodies = Vec::new();
     for url in probe.urls(base, chrono::Utc::now().date_naive()) {
-        bodies.push(get_json(state, url, credential, outbound).await?);
+        bodies.push(get_json(pass, url, credential, outbound).await?);
     }
     probe.parse(&bodies).ok_or(BalanceError::Shape)
 }
@@ -222,14 +222,12 @@ pub fn record(channel_id: i64, probe: Probe, balance: &Balance) -> Value {
 
 /// 带渠道凭证 GET 一个小 JSON（走渠道自己的代理 / 额外头）。
 async fn get_json(
-    state: &AppState,
+    pass: &PassUpstream,
     url: String,
     credential: &str,
     outbound: &okapi_providers::Outbound,
 ) -> Result<Value, BalanceError> {
-    let outcome = state
-        .upstreams
-        .pass
+    let outcome = pass
         .probe(okapi_providers::custom_pass::PassRequest {
             method: axum::http::Method::GET,
             url,

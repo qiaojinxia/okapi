@@ -10,13 +10,7 @@ use okapi_kernel::error::AppError;
 use okapi_kernel::state::CoreState;
 use serde_json::{Value, json};
 
-#[derive(sqlx::FromRow)]
-struct CopyKeyRow {
-    key_hash: String,
-    key_ciphertext: Option<Vec<u8>>,
-    key_prefix: String,
-    name: Option<String>,
-}
+use okapi_store::lookups::ApiKeySecretRow;
 
 pub async fn copy(
     State(state): State<CoreState>,
@@ -65,15 +59,10 @@ async fn read(
         ));
     }
     critical_rate_guard(state, headers, conn.0.as_ref(), "key_copy", 30).await?;
-    let row: Option<CopyKeyRow> = sqlx::query_as(
-        "SELECT key_hash, key_ciphertext, key_prefix, name FROM api_keys WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL",
-    )
-    .bind(id)
-    .bind(user_id)
-    .fetch_optional(&state.pg)
-    .await
-    .map_err(okapi_store::StoreError::from)?;
-    let CopyKeyRow {
+    let row = okapi_store::lookups::api_key_secret_row(&state.pg, id, user_id)
+        .await
+        .map_err(okapi_store::StoreError::from)?;
+    let ApiKeySecretRow {
         key_hash: hash,
         key_ciphertext: ciphertext,
         key_prefix,

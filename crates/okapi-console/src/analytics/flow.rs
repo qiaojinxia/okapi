@@ -117,40 +117,31 @@ pub(super) async fn flow_identities(
     keys: &[i64],
     channels: &[i64],
 ) -> Result<HashMap<String, Value>, AppError> {
-    let mut identities = HashMap::new();
-    if !users.is_empty() {
-        let rows: Vec<(i64, String, bool)> = sqlx::query_as(
-            "SELECT id, username, deleted_at IS NOT NULL FROM users WHERE id = ANY($1)",
-        )
-        .bind(users)
-        .fetch_all(&state.pg)
-        .await
-        .map_err(okapi_store::StoreError::from)?;
-        for (id, name, deleted) in rows {
-            identities.insert(
-                format!("user:{id}"),
-                json!({"label": name, "entity_status": if deleted { "deleted" } else { "active" }}),
-            );
-        }
+    let (user_rows, key_rows, channel_rows) = tokio::try_join!(
+        okapi_store::names::usernames_with_status(&state.pg, users),
+        okapi_store::names::api_key_labels_with_owner(&state.pg, keys),
+        okapi_store::names::channel_labels_with_status(&state.pg, channels),
+    )
+    .map_err(okapi_store::StoreError::from)?;
+    let mut identities =
+        HashMap::with_capacity(user_rows.len() + key_rows.len() + channel_rows.len());
+    for (id, name, deleted) in user_rows {
+        identities.insert(
+            format!("user:{id}"),
+            json!({"label": name, "entity_status": if deleted { "deleted" } else { "active" }}),
+        );
     }
-    if !keys.is_empty() {
-        let rows: Vec<(i64, String, String, Option<String>, bool)> = sqlx::query_as("SELECT k.id, k.name, k.key_prefix, u.username, k.deleted_at IS NOT NULL FROM api_keys k LEFT JOIN users u ON u.id = k.user_id WHERE k.id = ANY($1)")
-            .bind(keys).fetch_all(&state.pg).await.map_err(okapi_store::StoreError::from)?;
-        for (id, name, prefix, owner, deleted) in rows {
-            identities.insert(format!("api_key:{id}"), json!({"label": name, "key_prefix": prefix, "owner_name": owner, "entity_status": if deleted { "deleted" } else { "active" }}));
-        }
+    for (id, name, prefix, owner, deleted) in key_rows {
+        identities.insert(
+            format!("api_key:{id}"),
+            json!({"label": name, "key_prefix": prefix, "owner_name": owner, "entity_status": if deleted { "deleted" } else { "active" }}),
+        );
     }
-    if !channels.is_empty() {
-        let rows: Vec<(i64, String, String, bool)> = sqlx::query_as(
-            "SELECT id, name, provider, deleted_at IS NOT NULL FROM channels WHERE id = ANY($1)",
-        )
-        .bind(channels)
-        .fetch_all(&state.pg)
-        .await
-        .map_err(okapi_store::StoreError::from)?;
-        for (id, name, provider, deleted) in rows {
-            identities.insert(format!("channel:{id}"), json!({"label": name, "provider": provider, "entity_status": if deleted { "deleted" } else { "active" }}));
-        }
+    for (id, name, provider, deleted) in channel_rows {
+        identities.insert(
+            format!("channel:{id}"),
+            json!({"label": name, "provider": provider, "entity_status": if deleted { "deleted" } else { "active" }}),
+        );
     }
     Ok(identities)
 }

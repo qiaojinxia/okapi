@@ -49,3 +49,64 @@ pub async fn api_key_member_user_id(pool: &PgPool, key_id: i64) -> Result<Option
             .await?;
     Ok(row.flatten())
 }
+
+/// 批量按分组码查询倍率文本（空切片直接返回，零往返）。
+pub async fn price_group_ratios(
+    pool: &PgPool,
+    codes: &[String],
+) -> Result<Vec<(String, String)>, sqlx::Error> {
+    if codes.is_empty() {
+        return Ok(Vec::new());
+    }
+    sqlx::query_as("SELECT group_code, group_ratio::text FROM price_groups WHERE group_code = ANY($1)")
+        .bind(codes)
+        .fetch_all(pool)
+        .await
+}
+
+/// 批量查询用户名及软删标记（流向图身份标签用；空切片零往返）。
+pub async fn usernames_with_status(
+    pool: &PgPool,
+    ids: &[i64],
+) -> Result<Vec<(i64, String, bool)>, sqlx::Error> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    sqlx::query_as("SELECT id, username, deleted_at IS NOT NULL FROM users WHERE id = ANY($1)")
+        .bind(ids)
+        .fetch_all(pool)
+        .await
+}
+
+/// 批量查询 API key 标签、归属用户名及软删标记（流向图身份标签用；空切片零往返）。
+pub async fn api_key_labels_with_owner(
+    pool: &PgPool,
+    ids: &[i64],
+) -> Result<Vec<(i64, String, String, Option<String>, bool)>, sqlx::Error> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    sqlx::query_as(
+        "SELECT k.id, k.name, k.key_prefix, u.username, k.deleted_at IS NOT NULL \
+         FROM api_keys k LEFT JOIN users u ON u.id = k.user_id WHERE k.id = ANY($1)",
+    )
+    .bind(ids)
+    .fetch_all(pool)
+    .await
+}
+
+/// 批量查询渠道标签、provider 及软删标记（流向图身份标签用；空切片零往返）。
+pub async fn channel_labels_with_status(
+    pool: &PgPool,
+    ids: &[i64],
+) -> Result<Vec<(i64, String, String, bool)>, sqlx::Error> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    sqlx::query_as(
+        "SELECT id, name, provider, deleted_at IS NOT NULL FROM channels WHERE id = ANY($1)",
+    )
+    .bind(ids)
+    .fetch_all(pool)
+    .await
+}

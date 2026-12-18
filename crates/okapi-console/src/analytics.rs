@@ -560,16 +560,9 @@ async fn resolve_names(
                 .map_err(okapi_store::StoreError::from)
         },
         async {
-            if groups.is_empty() {
-                return Ok(Vec::new());
-            }
-            sqlx::query_as::<_, (String, String)>(
-                "SELECT group_code, group_ratio::text FROM price_groups WHERE group_code = ANY($1)",
-            )
-            .bind(groups)
-            .fetch_all(&state.pg)
-            .await
-            .map_err(okapi_store::StoreError::from)
+            okapi_store::names::price_group_ratios(&state.pg, groups)
+                .await
+                .map_err(okapi_store::StoreError::from)
         },
     )?;
     Ok(Names {

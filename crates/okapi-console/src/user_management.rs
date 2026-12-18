@@ -40,9 +40,7 @@ pub(super) async fn validate(
                 .with_param("super_admin_required"),
         );
     }
-    let role: i16 = sqlx::query_scalar("SELECT role FROM users WHERE id=$1 AND deleted_at IS NULL")
-        .bind(target)
-        .fetch_optional(&state.pg)
+    let role = okapi_store::lookups::active_user_role(&state.pg, target)
         .await
         .map_err(okapi_store::StoreError::from)?
         .ok_or_else(|| AppError::new(StatusCode::NOT_FOUND, codes::NOT_FOUND))?;

@@ -9,12 +9,12 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use okapi_api::{codes, permissions};
-use okapi_engine::state::AppState;
 use okapi_kernel::error::AppError;
 use okapi_kernel::extract::Path;
 use okapi_kernel::extract::{Json as ExtractJson, Query};
 use okapi_kernel::state::CoreState;
 use okapi_ledger::subscriptions::{self as flow, Receipt};
+use okapi_providers::PassUpstream;
 use okapi_store::subscriptions::{self as store, SubPlan, Subscription};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -217,7 +217,8 @@ pub struct CheckoutReq {
 ///
 /// 激活期内买别的套餐直接 409（不让用户付了钱再被拒）；同套餐 = 续期，允许。
 pub async fn checkout(
-    State(state): State<AppState>,
+    State(state): State<CoreState>,
+    State(pass): State<PassUpstream>,
     headers: HeaderMap,
     ExtractJson(req): ExtractJson<CheckoutReq>,
 ) -> Result<Json<Value>, AppError> {
@@ -291,6 +292,7 @@ pub async fn checkout(
     }
     let order = super::pay::place_order(
         &state,
+        &pass,
         key.user_id,
         plan.price_micro,
         &req.gateway,
@@ -329,13 +331,10 @@ pub async fn admin_grant(
     ExtractJson(req): ExtractJson<AdminGrantReq>,
 ) -> Result<Json<Value>, AppError> {
     let actor = guard(&state, &headers, permissions::USER_BALANCE_ADJUST).await?;
-    let exists = sqlx::query_scalar!(
-        r#"SELECT EXISTS(SELECT 1 FROM users WHERE id = $1 AND deleted_at IS NULL) AS "e!""#,
-        user_id
-    )
-    .fetch_one(&state.pg)
-    .await
-    .map_err(okapi_store::StoreError::from)?;
+    let exists = okapi_store::lookups::active_user_role(&state.pg, user_id)
+        .await
+        .map_err(okapi_store::StoreError::from)?
+        .is_some();
     if !exists {
         return Err(AppError::new(StatusCode::NOT_FOUND, codes::NOT_FOUND));
     }

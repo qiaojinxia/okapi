@@ -8,9 +8,9 @@ use super::{
     crypto, decimal_cents, default_rate, load_cfg, quote_cents, settle_paid_order, validation,
 };
 use axum::http::StatusCode;
-use okapi_engine::state::AppState;
 use okapi_kernel::error::AppError;
 use okapi_kernel::state::CoreState;
+use okapi_providers::PassUpstream;
 use okapi_providers::custom_pass::PassRequest;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -109,8 +109,10 @@ fn alipay_timestamp() -> String {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn create_order(
-    state: &AppState,
+    state: &CoreState,
+    pass: &PassUpstream,
     user_id: i64,
     amount_micro: i64,
     order_no: &str,
@@ -172,7 +174,7 @@ pub(super) async fn create_order(
         ),
         Product::F2f => {
             create_f2f_order(
-                state,
+                pass,
                 params,
                 &private_key,
                 gateway_url,
@@ -221,7 +223,7 @@ fn build_page_order(
 }
 
 async fn create_f2f_order(
-    state: &AppState,
+    pass: &PassUpstream,
     mut params: BTreeMap<&'static str, String>,
     private_key: &aws_lc_rs::signature::RsaKeyPair,
     gateway_url: String,
@@ -249,9 +251,7 @@ async fn create_f2f_order(
         pairs.append_pair("sign", &sign);
     }
     let body = form.query().ok_or_else(AppError::internal)?.to_owned();
-    let resp = state
-        .upstreams
-        .pass
+    let resp = pass
         .probe(PassRequest {
             method: axum::http::Method::POST,
             url: gateway_url,

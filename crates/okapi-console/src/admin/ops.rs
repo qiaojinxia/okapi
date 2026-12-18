@@ -110,14 +110,10 @@ pub async fn repair_reconciliation(
             // 看起来和真丢数据一模一样，照着修等于把正在结算的那笔退回去
             match okapi_kernel::repair::stable_drift(&state.pg, &state.ledger, user_id).await {
                 Ok(None) => {
-                    let exists = sqlx::query_scalar!(
-                        r#"SELECT EXISTS(SELECT 1 FROM users WHERE id = $1 AND deleted_at IS NULL)
-                           AS "e!""#,
-                        user_id
-                    )
-                    .fetch_one(&state.pg)
-                    .await
-                    .map_err(okapi_store::StoreError::from)?;
+                    let exists = okapi_store::lookups::active_user_role(&state.pg, user_id)
+                        .await
+                        .map_err(okapi_store::StoreError::from)?
+                        .is_some();
                     return Err(if exists {
                         // 账目正在变动 → 让管理员过几秒重试，而不是拿一个半截的账本去覆写
                         AppError::new(StatusCode::CONFLICT, codes::RECONCILE_UNSTABLE)

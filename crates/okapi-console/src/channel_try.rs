@@ -19,7 +19,7 @@ use okapi_kernel::error::AppError;
 use okapi_kernel::extract::Json as ExtractJson;
 use okapi_kernel::extract::Path;
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::json;
 
 /// 测试输出上限：够看出模型在正常说话，又不至于一次测试花掉可观的钱。
 const MAX_OUTPUT_TOKENS: u32 = 512;
@@ -81,22 +81,17 @@ async fn prepare(
     if prompt.chars().count() > MAX_PROMPT_CHARS {
         return Err(AppError::bad_request().with_param("prompt"));
     }
-    let row: Option<(String, Value, Vec<String>, bool)> = sqlx::query_as(
-        r"SELECT c.provider, c.models,
-                 COALESCE(array_agg(pc.pool_code::text) FILTER (WHERE pc.pool_code IS NOT NULL), '{}'),
-                 $2::bigint IS NULL OR EXISTS (
-                     SELECT 1 FROM channel_keys ck WHERE ck.channel_id = c.id AND ck.id = $2)
-          FROM channels c
-          LEFT JOIN pool_channels pc ON pc.channel_id = c.id
-          WHERE c.id = $1 AND c.deleted_at IS NULL
-          GROUP BY c.id",
-    )
-    .bind(channel_id)
-    .bind(req.key_id)
-    .fetch_optional(&state.pg)
-    .await
-    .map_err(okapi_store::StoreError::from)?;
-    let Some((provider, models, pools, key_ok)) = row else {
+    let row = okapi_store::lookups::channel_pin_target(&state.pg, channel_id, req.key_id)
+        .await
+        .map_err(okapi_store::StoreError::from)?;
+    let Some(okapi_store::lookups::ChannelPinTarget {
+        provider,
+        models,
+        pools,
+        key_ok,
+        ..
+    }) = row
+    else {
         return Err(AppError::new(StatusCode::NOT_FOUND, codes::NOT_FOUND));
     };
     if !key_ok {

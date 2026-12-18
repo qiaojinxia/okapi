@@ -211,17 +211,13 @@ pub async fn create_redemptions(
     if req.max_per_ip.is_some_and(|cap| cap <= 0) {
         return Err(AppError::bad_request().with_param("max_per_ip"));
     }
-    if let Some(bound) = req.bind_user_id {
-        let live = sqlx::query_scalar!(
-            r#"SELECT role FROM users WHERE id = $1 AND deleted_at IS NULL"#,
-            bound
-        )
-        .fetch_optional(&state.pg)
-        .await
-        .map_err(okapi_store::StoreError::from)?;
-        if live.is_none() {
-            return Err(AppError::bad_request().with_param("bind_user_id"));
-        }
+    if let Some(bound) = req.bind_user_id
+        && okapi_store::lookups::active_user_role(&state.pg, bound)
+            .await
+            .map_err(okapi_store::StoreError::from)?
+            .is_none()
+    {
+        return Err(AppError::bad_request().with_param("bind_user_id"));
     }
     let codes: Vec<String> = (0..req.count)
         .map(|_| {
