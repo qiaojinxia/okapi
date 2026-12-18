@@ -50,6 +50,9 @@ pub struct AdminPatchKeyReq {
     /// IP 白名单（地址 / CIDR 数组；null / 空 = 解除）。
     #[serde(default, deserialize_with = "super::super::double_option")]
     pub ip_allowlist: Option<Option<Vec<String>>>,
+    /// 能力作用域白名单（见 `okapi_api::permissions::API_KEY_SCOPES`；null / 空 = 解除）。
+    #[serde(default, deserialize_with = "super::super::double_option")]
+    pub scopes: Option<Option<Vec<String>>>,
 }
 
 /// 限额一律取正数：0 或负数会把 key 限死成不可用，属于误配而非合法配置。
@@ -161,6 +164,10 @@ pub async fn patch_api_key(
         max_concurrency: req.max_concurrency,
         ip_allowlist: match req.ip_allowlist.clone() {
             Some(list) => Some(super::super::portal::normalize_ip_allowlist(list)?),
+            None => None,
+        },
+        scopes: match req.scopes.clone() {
+            Some(list) => Some(super::super::portal::normalize_scopes(list)?),
             None => None,
         },
     };

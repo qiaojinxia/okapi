@@ -319,6 +319,13 @@ pub async fn endpoint(
     ExtractJson(req): ExtractJson<Value>,
 ) -> Result<Json<Value>, AppError> {
     let key = authenticate(&state, &headers).await?;
+    if !key.allows_scope("mcp") {
+        return Err(AppError::new(
+            axum::http::StatusCode::FORBIDDEN,
+            okapi_api::codes::PERMISSION_DENIED,
+        )
+        .with_param("scope:mcp"));
+    }
     let id = req.get("id").cloned().unwrap_or(Value::Null);
     let method = req.get("method").and_then(Value::as_str).unwrap_or("");
     let params = req.get("params").cloned().unwrap_or_else(|| json!({}));

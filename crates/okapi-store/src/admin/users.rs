@@ -179,15 +179,14 @@ pub enum AssignRoleOutcome {
 
 /// 调整用户平台角色与自定义子角色绑定。
 ///
-/// `admin_role_id` 采用三态语义：`None` = 保持不变，`Some(None)` = 解绑，`Some(Some(id))` = 绑定。
+/// `admin_role_ids` 采用覆盖语义：`None` = 保持不变，`Some(&[])` = 解绑全部，
+/// `Some(ids)` = 全量替换为给定角色集合（同时将首个角色 ID 同步到兼容列 `users.admin_role_id`）。
 /// 降级 `super_admin` 时在事务内按 `id` 顺序锁住全部活跃超管行，防止并发降级留下零超管实例。
-// 入参来自 double_option 的三态补丁值，豁免理由同 console::double_option
-#[allow(clippy::option_option)]
 pub async fn assign_user_role(
     pool: &PgPool,
     user_id: i64,
     role: Option<i16>,
-    admin_role_id: Option<Option<i64>>,
+    admin_role_ids: Option<&[i64]>,
 ) -> Result<AssignRoleOutcome, StoreError> {
     let mut tx = pool.begin().await?;
     if role.is_some_and(|next| next < 100) {
@@ -203,7 +202,7 @@ pub async fn assign_user_role(
             return Ok(AssignRoleOutcome::LastSuperAdmin);
         }
     }
-    let result = match admin_role_id {
+    let result = match admin_role_ids {
         None => {
             sqlx::query(
                 "UPDATE users
@@ -216,8 +215,12 @@ pub async fn assign_user_role(
             .execute(&mut *tx)
             .await?
         }
-        Some(next_role_id) => {
-            sqlx::query(
+        Some(ids) => {
+            let mut normalized: Vec<i64> = ids.to_vec();
+            normalized.sort_unstable();
+            normalized.dedup();
+            let primary = normalized.first().copied();
+            let updated = sqlx::query(
                 "UPDATE users
                  SET role = COALESCE($2, role),
                      admin_role_id = $3,
@@ -226,9 +229,27 @@ pub async fn assign_user_role(
             )
             .bind(user_id)
             .bind(role)
-            .bind(next_role_id)
+            .bind(primary)
             .execute(&mut *tx)
-            .await?
+            .await?;
+            if updated.rows_affected() > 0 {
+                sqlx::query("DELETE FROM user_admin_roles WHERE user_id = $1")
+                    .bind(user_id)
+                    .execute(&mut *tx)
+                    .await?;
+                if !normalized.is_empty() {
+                    sqlx::query(
+                        "INSERT INTO user_admin_roles (user_id, admin_role_id)
+                         SELECT $1, unnest($2::bigint[])
+                         ON CONFLICT DO NOTHING",
+                    )
+                    .bind(user_id)
+                    .bind(&normalized)
+                    .execute(&mut *tx)
+                    .await?;
+                }
+            }
+            updated
         }
     };
     tx.commit().await?;
@@ -264,6 +285,8 @@ pub struct ApiKeyPatch {
     pub pool_override: Option<Option<String>>,
     /// IP 白名单（地址 / CIDR 字符串数组；Some(None) = 解除限制）。
     pub ip_allowlist: Option<Option<serde_json::Value>>,
+    /// 能力作用域白名单（JSON 字符串数组；Some(None) = 解除限制）。
+    pub scopes: Option<Option<serde_json::Value>>,
     pub rpm_limit: Option<Option<i32>>,
     pub tpm_limit: Option<Option<i32>>,
     pub rpd_limit: Option<Option<i32>>,
@@ -314,7 +337,8 @@ pub async fn patch_api_key(
             quota_micro       = CASE WHEN $23::bool THEN $24::bigint ELSE quota_micro END,
             pool_override     = CASE WHEN $25::bool THEN $26::varchar ELSE pool_override END,
             daily_quota_micro = CASE WHEN $27::bool THEN $28::bigint ELSE daily_quota_micro END,
-            monthly_quota_micro = CASE WHEN $29::bool THEN $30::bigint ELSE monthly_quota_micro END
+            monthly_quota_micro = CASE WHEN $29::bool THEN $30::bigint ELSE monthly_quota_micro END,
+            scopes            = CASE WHEN $31::bool THEN $32::jsonb ELSE scopes END
         WHERE id = $1 AND deleted_at IS NULL
           AND ($2::bigint IS NULL OR user_id = $2)
         RETURNING key_hash, user_id
@@ -350,6 +374,8 @@ pub async fn patch_api_key(
     .bind(patch.daily_quota_micro.flatten())
     .bind(patch.monthly_quota_micro.is_some())
     .bind(patch.monthly_quota_micro.flatten())
+    .bind(patch.scopes.is_some())
+    .bind(patch.scopes.as_ref().and_then(Option::as_ref))
     .fetch_optional(pool)
     .await?;
     Ok(row.map(|r| TouchedApiKey {

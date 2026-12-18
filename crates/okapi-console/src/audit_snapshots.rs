@@ -65,6 +65,9 @@ pub(crate) fn api_key_patch_changes(patch: &okapi_store::admin::ApiKeyPatch) -> 
     if let Some(v) = &patch.ip_allowlist {
         changed.insert("ip_allowlist".into(), json!(v));
     }
+    if let Some(v) = &patch.scopes {
+        changed.insert("scopes".into(), json!(v));
+    }
     if let Some(v) = patch.rpm_limit {
         changed.insert("rpm_limit".into(), json!(v));
     }

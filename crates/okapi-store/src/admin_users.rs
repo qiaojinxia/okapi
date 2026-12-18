@@ -15,6 +15,7 @@ pub struct AdminUserRow {
     pub status: i16,
     pub balance_micro: i64,
     pub admin_role_id: Option<i64>,
+    pub admin_role_ids: Vec<i64>,
     pub price_multiplier: String,
     pub created_at: DateTime<Utc>,
 }
@@ -36,6 +37,13 @@ pub async fn list_users(
         sqlx::query_as::<_, AdminUserRow>(
             r"
             SELECT id, username, email, role, status, balance_micro, admin_role_id,
+                   ARRAY(
+                       SELECT role_id FROM (
+                           SELECT uar.admin_role_id AS role_id FROM user_admin_roles uar WHERE uar.user_id = users.id
+                           UNION
+                           SELECT users.admin_role_id AS role_id WHERE users.admin_role_id IS NOT NULL
+                       ) s ORDER BY role_id
+                   ) AS admin_role_ids,
                    price_multiplier::text AS price_multiplier, created_at
             FROM users
             WHERE deleted_at IS NULL
@@ -70,6 +78,8 @@ pub struct UserOverviewRow {
     pub role: i16,
     pub status: i16,
     pub balance_micro: i64,
+    pub admin_role_id: Option<i64>,
+    pub admin_role_ids: Vec<i64>,
     pub price_multiplier: String,
 }
 
@@ -101,7 +111,14 @@ pub async fn load_user_overview(
     user_id: i64,
 ) -> Result<Option<UserOverview>, StoreError> {
     let Some(user) = sqlx::query_as::<_, UserOverviewRow>(
-        r"SELECT id, username, role, status, balance_micro,
+        r"SELECT id, username, role, status, balance_micro, admin_role_id,
+                 ARRAY(
+                     SELECT role_id FROM (
+                         SELECT uar.admin_role_id AS role_id FROM user_admin_roles uar WHERE uar.user_id = users.id
+                         UNION
+                         SELECT users.admin_role_id AS role_id WHERE users.admin_role_id IS NOT NULL
+                     ) s ORDER BY role_id
+                 ) AS admin_role_ids,
                  price_multiplier::text AS price_multiplier
           FROM users
           WHERE id = $1 AND deleted_at IS NULL",

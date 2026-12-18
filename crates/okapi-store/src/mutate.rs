@@ -520,9 +520,26 @@ pub async fn delete_role(pool: &PgPool, role_code: &str) -> Result<bool, StoreEr
     )
     .fetch_one(&mut *tx)
     .await?;
-    if bound > 0 {
+    let bound_multi: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)::bigint
+         FROM user_admin_roles uar
+         JOIN users u ON u.id = uar.user_id
+         WHERE uar.admin_role_id = $1 AND u.deleted_at IS NULL",
+    )
+    .bind(role_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if bound > 0 || bound_multi > 0 {
         return Err(StoreError::Conflict("role_in_use"));
     }
+    sqlx::query(
+        "DELETE FROM user_admin_roles uar
+         USING users u
+         WHERE uar.user_id = u.id AND uar.admin_role_id = $1 AND u.deleted_at IS NOT NULL",
+    )
+    .bind(role_id)
+    .execute(&mut *tx)
+    .await?;
     sqlx::query!(
         r#"UPDATE users SET admin_role_id = NULL
            WHERE admin_role_id = $1 AND deleted_at IS NOT NULL"#,
@@ -605,7 +622,7 @@ pub async fn manage_user(
         UserAction::Promote | UserAction::Demote => {
             let role: i16 = if action == UserAction::Promote { 10 } else { 1 };
             // role < 100 守卫：super_admin 不可被降权，即便调用方越过上层校验
-            sqlx::query!(
+            let rows = sqlx::query!(
                 r#"UPDATE users SET role = $2, admin_role_id = NULL, updated_at = now()
                    WHERE id = $1 AND deleted_at IS NULL AND role < 100"#,
                 user_id,
@@ -613,7 +630,14 @@ pub async fn manage_user(
             )
             .execute(&mut *tx)
             .await?
-            .rows_affected()
+            .rows_affected();
+            if rows > 0 {
+                sqlx::query("DELETE FROM user_admin_roles WHERE user_id = $1")
+                    .bind(user_id)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+            rows
         }
         UserAction::Delete => sqlx::query!(
             r#"UPDATE users SET deleted_at = now(), status = 2, updated_at = now()

@@ -311,6 +311,9 @@ pub struct CreateKeyReq {
     /// IP 白名单（地址 / CIDR；只约束数据面调用）；缺省 = 不限。
     #[serde(default)]
     pub ip_allowlist: Option<Vec<String>>,
+    /// 能力作用域白名单（见 `okapi_api::permissions::API_KEY_SCOPES`）；缺省/空 = 不限。
+    #[serde(default)]
+    pub scopes: Option<Vec<String>>,
     /// 自助收紧速率 / 并发 / 日 Token 上限（新建子 key 仅收窄权限，无提权面）。
     #[serde(default)]
     pub rpm_limit: Option<i32>,
@@ -357,6 +360,7 @@ pub async fn create_key(
         super::super::portal::ensure_selectable(&state, user_id, code).await?;
     }
     let ip_allowlist = super::super::portal::normalize_ip_allowlist(req.ip_allowlist.clone())?;
+    let scopes = super::super::portal::normalize_scopes(req.scopes.clone())?;
     // Missing master key preserves hash-only issuance; never fall back to storing plaintext.
     let ciphertext = state
         .master_key
@@ -367,11 +371,11 @@ pub async fn create_key(
     let key_id = sqlx::query_scalar::<_, i64>(
         r"INSERT INTO api_keys (
               user_id, key_hash, key_prefix, name, expires_at, model_allowlist, group_override,
-              ip_allowlist, key_ciphertext, quota_mode, quota_micro, daily_quota_micro,
+              ip_allowlist, scopes, key_ciphertext, quota_mode, quota_micro, daily_quota_micro,
               monthly_quota_micro, rpm_limit, tpm_limit, rpd_limit, daily_token_limit, max_concurrency
           )
           VALUES (
-              $1, $2, $3, $4, $5, $6, $7, $8, $9,
+              $1, $2, $3, $4, $5, $6, $7, $8, $18, $9,
               CASE WHEN $10::bigint IS NULL THEN 0 ELSE 1 END,
               $10, $11, $12, $13, $14, $15, $16, $17
           ) RETURNING id",
@@ -393,6 +397,7 @@ pub async fn create_key(
     .bind(req.rpd_limit)
     .bind(req.daily_token_limit)
     .bind(req.max_concurrency)
+    .bind(&scopes)
     .fetch_one(&state.pg)
     .await
     .map_err(okapi_store::StoreError::from)?;
@@ -407,6 +412,7 @@ pub async fn create_key(
             req: &req,
             has_model_allowlist: allowlist.is_some(),
             has_ip_allowlist: ip_allowlist.is_some(),
+            has_scopes: scopes.is_some(),
         },
     )
     .await;
@@ -432,6 +438,7 @@ struct CreatedKeyAudit<'a> {
     req: &'a CreateKeyReq,
     has_model_allowlist: bool,
     has_ip_allowlist: bool,
+    has_scopes: bool,
 }
 
 async fn audit_key_created(state: &CoreState, info: CreatedKeyAudit<'_>) {
@@ -444,6 +451,7 @@ async fn audit_key_created(state: &CoreState, info: CreatedKeyAudit<'_>) {
         req,
         has_model_allowlist,
         has_ip_allowlist,
+        has_scopes,
     } = info;
     super::super::audit::record_event(
         state,
@@ -460,6 +468,7 @@ async fn audit_key_created(state: &CoreState, info: CreatedKeyAudit<'_>) {
             "expires_at": req.expires_at,
             "has_model_allowlist": has_model_allowlist,
             "has_ip_allowlist": has_ip_allowlist,
+            "has_scopes": has_scopes,
             "rpm_limit": req.rpm_limit,
             "tpm_limit": req.tpm_limit,
             "rpd_limit": req.rpd_limit,

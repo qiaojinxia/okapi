@@ -46,6 +46,7 @@ interface AdminKeyRow {
   model_allowlist: string[] | null
   group_override: string | null
   ip_allowlist: string[] | null
+  scopes?: string[] | null
   rpm_limit: number | null
   max_concurrency: number | null
   expires_at: string | null
@@ -268,10 +269,11 @@ export function AdminKeysPage() {
                     <span>{t('portal:keyRpm')} {k.rpm_limit ?? '—'}</span>
                   </div>
                   {recent}
-                  {(k.group_override || k.model_allowlist?.length || k.ip_allowlist?.length) ? <div className="flex flex-wrap gap-1 text-xs">
+                  {(k.group_override || k.model_allowlist?.length || k.ip_allowlist?.length || k.scopes?.length) ? <div className="flex flex-wrap gap-1 text-xs">
                     {k.group_override && <Link to="/admin/groups" className="text-primary-ink">{k.group_override}</Link>}
                     {!!k.model_allowlist?.length && <details><summary>{t('admin:keyModelsLimited', { n: k.model_allowlist.length })}</summary>{k.model_allowlist.join(', ')}</details>}
                     {!!k.ip_allowlist?.length && <details><summary>{t('admin:keyIpLimited', { n: k.ip_allowlist.length })}</summary>{k.ip_allowlist.join(', ')}</details>}
+                    {!!k.scopes?.length && <details><summary>{t('admin:keyScopesLimited', { n: k.scopes.length })}</summary>{k.scopes.join(', ')}</details>}
                   </div> : null}
                 </Td>
               </Tr>
@@ -292,7 +294,7 @@ export function AdminKeysPage() {
                       {k.name || '—'}
                     </span>
                     {/* 限模型 / 覆盖分组 / 限 IP 是排查"为什么这把 key 打不通"的直接线索 */}
-                    {(k.model_allowlist?.length || k.group_override || k.ip_allowlist?.length) && (
+                    {(k.model_allowlist?.length || k.group_override || k.ip_allowlist?.length || k.scopes?.length) && (
                       <span className="flex flex-wrap gap-1 pt-0.5">
                         {k.group_override && (
                           <Link to="/admin/groups" className="inline-flex">
@@ -309,6 +311,11 @@ export function AdminKeysPage() {
                         {k.ip_allowlist && k.ip_allowlist.length > 0 && (
                           <Badge variant="muted" title={k.ip_allowlist.join(', ')}>
                             {t('admin:keyIpLimited', { n: k.ip_allowlist.length })}
+                          </Badge>
+                        )}
+                        {k.scopes && k.scopes.length > 0 && (
+                          <Badge variant="muted" title={k.scopes.join(', ')}>
+                            {t('admin:keyScopesLimited', { n: k.scopes.length })}
                           </Badge>
                         )}
                       </span>

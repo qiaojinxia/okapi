@@ -25,6 +25,7 @@ pub struct PortalKeyRow {
     pub model_allowlist: Option<Value>,
     pub group_override: Option<String>,
     pub ip_allowlist: Option<Value>,
+    pub scopes: Option<Value>,
     pub expires_at: Option<DateTime<Utc>>,
     pub last_used_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
@@ -45,7 +46,7 @@ pub async fn list_user_keys(
             SELECT id, name, key_prefix, status, used_micro,
                    quota_mode, quota_micro, daily_quota_micro, monthly_quota_micro,
                    rpm_limit, tpm_limit, rpd_limit, daily_token_limit, max_concurrency,
-                   model_allowlist, group_override, ip_allowlist,
+                   model_allowlist, group_override, ip_allowlist, scopes,
                    expires_at, last_used_at, created_at
             FROM api_keys
             WHERE user_id = $1 AND deleted_at IS NULL AND session_hash IS NULL

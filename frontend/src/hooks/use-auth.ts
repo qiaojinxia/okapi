@@ -13,7 +13,7 @@ export interface Me {
   key_name?: string
   key_prefix?: string
   has_web_session?: boolean
-  key_limits?: { restricted: boolean } | null
+  key_limits?: { restricted: boolean; scopes?: string[] | null } | null
   group: string
   balance_micro: number
   /// 余额有效期（#1790-6）；null = 不过期。RFC3339。

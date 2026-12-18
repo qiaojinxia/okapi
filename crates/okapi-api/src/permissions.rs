@@ -63,6 +63,20 @@ pub const ALL: &[&str] = &[
     MONITOR_READ,
 ];
 
+/// API key 级能力作用域白名单（`api_keys.scopes`）；与前端 `contracts.gen.ts` 同步生成。
+/// NULL / 空数组 = 不限；配置任一作用域后该 key 视为受限子 key（`AuthedKey::is_restricted()`）。
+pub const API_KEY_SCOPES: &[&str] = &[
+    "chat",
+    "embeddings",
+    "images",
+    "audio",
+    "videos",
+    "models",
+    "billing",
+    "pass",
+    "mcp",
+];
+
 #[cfg(test)]
 mod tests {
     use super::ALL;

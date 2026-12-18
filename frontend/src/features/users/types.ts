@@ -6,6 +6,7 @@ export interface UserRow {
   status: number
   balance_micro: number
   admin_role_id: number | null
+  admin_role_ids?: number[]
   price_multiplier: string
 }
 
@@ -18,6 +19,8 @@ export interface Overview {
     role: number
     status: number
     balance_micro: number
+    admin_role_id?: number | null
+    admin_role_ids?: number[]
     /// 个人计价系数（十进制字符串；1 = 站内标准价）。
     price_multiplier: string
   }

@@ -32,6 +32,7 @@ async fn serve(app: Router) -> SocketAddr {
 struct Env {
     pg: PgPool,
     console: SocketAddr,
+    gateway: SocketAddr,
     suffix: String,
     admin_token: String,
     plain_token: String,
@@ -130,11 +131,13 @@ async fn setup() -> Env {
         ch.ensure_schema().await.unwrap();
     }
     let ch_enabled = state.ch.is_some();
+    let gateway = serve(gateway::router(state.clone())).await;
     let console = serve(console::router(state)).await;
 
     Env {
         pg,
         console,
+        gateway,
         suffix,
         admin_token,
         plain_token,
@@ -2151,4 +2154,223 @@ async fn permission_batch2_splits_monitor_conversations_plans_and_redacts_single
         assert_eq!(st, 200, "{path}: {resp}");
     }
     assert_batch2_settings_redaction(&env).await;
+}
+
+/// 权限系统 Batch 3 回归：
+/// - `user_admin_roles` 多角色绑定（权限并集、`admin_role_id` 与 `admin_role_ids` 互斥、
+///   省略保留、空数组清空、`delete_role` 保护、`demote` 清理）；
+/// - `api_keys.scopes` 细粒度作用域（非法值校验、受限子 key 标记、`/mcp` 与网关 `/v1/*` 拦截、
+///   `null` 解除）。
+async fn assert_batch3_multi_role(env: &Env) {
+    let post = |path: String, body: Value| async move {
+        req(
+            reqwest::Method::POST,
+            env.console,
+            &path,
+            &env.admin_token,
+            Some(body),
+        )
+        .await
+    };
+    let r_mon_code = format!("b3-mon-{}", env.suffix);
+    let r_aud_code = format!("b3-aud-{}", env.suffix);
+    let r_mon = okapi_store::admin::create_admin_role(
+        &env.pg,
+        &r_mon_code,
+        "Mon",
+        &json!(["monitor.read"]),
+    )
+    .await
+    .unwrap();
+    let r_aud =
+        okapi_store::admin::create_admin_role(&env.pg, &r_aud_code, "Aud", &json!(["audit.read"]))
+            .await
+            .unwrap();
+    let (uid, _, tok) = make_admin_user(env, "multi").await;
+    let role_path = format!("/admin/users/{uid}/role");
+
+    // 同时传单角色与多角色 → 400
+    let (st, resp) = post(
+        role_path.clone(),
+        json!({"admin_role_id": r_mon, "admin_role_ids": [r_mon]}),
+    )
+    .await;
+    assert_eq!(st, 400, "{resp}");
+    assert_eq!(resp["error"]["param"], "admin_role_ids");
+
+    // 绑定双角色：权限取并集
+    let (st, resp) = post(role_path.clone(), json!({"admin_role_ids": [r_aud, r_mon]})).await;
+    assert_eq!(st, 200, "{resp}");
+    for (path, expected) in [
+        ("/admin/monitor/metrics", 200),
+        ("/admin/audit", 200),
+        ("/admin/settings", 403),
+    ] {
+        let (st, resp) = req(reqwest::Method::GET, env.console, path, &tok, None).await;
+        assert_eq!(st, expected, "{path}: {resp}");
+    }
+    // 任一被绑定的角色均不可删除（包括非 primary 的第二角色）
+    for code in [&r_mon_code, &r_aud_code] {
+        let (st, resp) = req(
+            reqwest::Method::DELETE,
+            env.console,
+            &format!("/admin/roles/{code}"),
+            &env.admin_token,
+            None,
+        )
+        .await;
+        assert_eq!(st, 409, "{code}: {resp}");
+    }
+    // 省略角色字段保留双角色
+    let (st, resp) = post(role_path.clone(), json!({"role": 10})).await;
+    assert_eq!(st, 200, "{resp}");
+    let (st, users) = req(
+        reqwest::Method::GET,
+        env.console,
+        &format!("/admin/users?q=mg-multi-{}", env.suffix),
+        &env.admin_token,
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{users}");
+    let mut expected_ids = vec![r_mon, r_aud];
+    expected_ids.sort_unstable();
+    assert_eq!(users["data"][0]["admin_role_ids"], json!(expected_ids));
+
+    // demote 清理 user_admin_roles，随后两个角色可删除
+    let (st, resp) = post(
+        format!("/admin/users/{uid}/manage"),
+        json!({"action": "demote"}),
+    )
+    .await;
+    assert_eq!(st, 200, "{resp}");
+    for code in [&r_mon_code, &r_aud_code] {
+        let (st, resp) = req(
+            reqwest::Method::DELETE,
+            env.console,
+            &format!("/admin/roles/{code}"),
+            &env.admin_token,
+            None,
+        )
+        .await;
+        assert_eq!(st, 200, "{code}: {resp}");
+    }
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn permission_batch3_multi_role_union_and_api_key_scopes() {
+    let env = setup().await;
+    assert_batch3_multi_role(&env).await;
+
+    let super_id: i64 = sqlx::query_scalar("SELECT user_id FROM api_keys WHERE key_hash = $1")
+        .bind(hash(&env.admin_token))
+        .fetch_one(&env.pg)
+        .await
+        .unwrap();
+    let scoped_tok = format!("sk-b3-scope-{}", env.suffix);
+    let scoped_id =
+        okapi_store::provision::create_api_key(&env.pg, super_id, &hash(&scoped_tok), "sk-scope")
+            .await
+            .unwrap();
+    let patch_path = format!("/admin/keys/{scoped_id}");
+
+    let patch_scopes = |val: Value| {
+        let path = patch_path.clone();
+        let tok = env.admin_token.clone();
+        async move {
+            req(
+                reqwest::Method::PATCH,
+                env.console,
+                &path,
+                &tok,
+                Some(json!({"scopes": val})),
+            )
+            .await
+        }
+    };
+
+    // 非法作用域拒绝
+    let (st, resp) = patch_scopes(json!(["bogus"])).await;
+    assert_eq!(st, 400, "{resp}");
+    assert_eq!(resp["error"]["param"], "scopes:bogus");
+
+    // 设为仅 models
+    let (st, resp) = patch_scopes(json!(["models"])).await;
+    assert_eq!(st, 200, "{resp}");
+    let (st, me) = req(
+        reqwest::Method::GET,
+        env.console,
+        "/api/me",
+        &scoped_tok,
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{me}");
+    assert_eq!(me["permissions"], json!([]));
+    assert_eq!(me["key_limits"]["restricted"], true);
+    assert_eq!(me["key_limits"]["scopes"], json!(["models"]));
+
+    // 管理面与 /mcp 被拒
+    let (st, resp) = req(
+        reqwest::Method::GET,
+        env.console,
+        "/admin/users",
+        &scoped_tok,
+        None,
+    )
+    .await;
+    assert_eq!(st, 403, "{resp}");
+    assert_eq!(resp["error"]["param"], "restricted_key");
+    let (st, resp) = req(
+        reqwest::Method::POST,
+        env.console,
+        "/mcp",
+        &scoped_tok,
+        Some(json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}})),
+    )
+    .await;
+    assert_eq!(st, 403, "{resp}");
+    assert_eq!(resp["error"]["param"], "scope:mcp");
+
+    // 网关 /v1/models 放行，/v1/chat/completions 与 /v1/embeddings 拒绝
+    let (st, _) = req(
+        reqwest::Method::GET,
+        env.gateway,
+        "/v1/models",
+        &scoped_tok,
+        None,
+    )
+    .await;
+    assert_eq!(st, 200);
+    for (path, expected) in [
+        ("/v1/chat/completions", "scope:chat"),
+        ("/v1/embeddings", "scope:embeddings"),
+    ] {
+        let (st, resp) = req(
+            reqwest::Method::POST,
+            env.gateway,
+            path,
+            &scoped_tok,
+            Some(json!({})),
+        )
+        .await;
+        assert_eq!(st, 403, "{path}: {resp}");
+        assert_eq!(resp["error"]["param"], expected, "{path}: {resp}");
+    }
+
+    // 解除 scopes 后恢复非受限
+    let (st, resp) = patch_scopes(Value::Null).await;
+    assert_eq!(st, 200, "{resp}");
+    let (st, me) = req(
+        reqwest::Method::GET,
+        env.console,
+        "/api/me",
+        &scoped_tok,
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{me}");
+    assert_eq!(me["key_limits"]["restricted"], false);
+    assert_eq!(me["key_limits"]["scopes"], Value::Null);
 }

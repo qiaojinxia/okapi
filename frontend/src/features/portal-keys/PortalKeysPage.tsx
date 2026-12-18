@@ -24,9 +24,11 @@ import { useMe } from '@/hooks/use-auth'
 import { useDebounced } from '@/hooks/use-debounced'
 import { usePagedQuery } from '@/hooks/use-paged-query'
 import { ApiError, apiFetch } from '@/lib/api'
+import { API_KEY_SCOPES } from '@/lib/contracts.gen'
 import { describeError } from '@/lib/i18n'
 import { formatRatio } from '@/lib/money'
 import { qk } from '@/lib/query-keys'
+import { cn } from '@/lib/utils'
 import { fetchMyKeys, type MyKey } from './api'
 import { emptyKeyLimits, KeyLimitsFields, keyLimitsError, keyQuotaMicro, keyQuotaText, KeyQuotaField, type KeyLimitsDraft } from './KeyLimitsFields'
 import { KeyTable } from './KeyTable'
@@ -68,6 +70,7 @@ export function PortalKeysPage() {
   const [limits, setLimits] = useState<KeyLimitsDraft>(emptyKeyLimits)
   const [group, setGroup] = useState('')
   const [ips, setIps] = useState<string[]>([])
+  const [scopes, setScopes] = useState<string[]>([])
   const [minted, setMinted] = useState<{ id: number; name: string; api_key: string; copy_available?: boolean } | null>(null)
   const [sessionMsg, setSessionMsg] = useState<string | null>(null)
   const [keyQuery, setKeyQuery] = useState('')
@@ -105,6 +108,7 @@ export function PortalKeysPage() {
   const editorDirty = editor !== null && (
     draft !== (editing?.name ?? '') || group !== (editing?.group_override ?? '')
     || JSON.stringify(ips) !== JSON.stringify(editing?.ip_allowlist ?? [])
+    || JSON.stringify(scopes) !== JSON.stringify(editing?.scopes ?? [])
     || JSON.stringify(limits) !== JSON.stringify(initialLimits(editing))
   )
   const openEditor = (key?: MyKey, quotaOnly = false) => {
@@ -112,6 +116,7 @@ export function PortalKeysPage() {
     setDraft(key?.name ?? '')
     setGroup(key?.group_override ?? '')
     setIps(key?.ip_allowlist ?? [])
+    setScopes(key?.scopes ?? [])
     const initial = initialLimits(key)
     setLimits(quotaOnly ? { ...emptyKeyLimits(), quota: initial.quota } : initial)
   }
@@ -122,7 +127,7 @@ export function PortalKeysPage() {
   }, [startCreating, me.data, navigate])
 
   const create = useMutation({
-    mutationFn: (arg: { name: string; group: string; ips: string[]; restrictions: Record<string, unknown> }) =>
+    mutationFn: (arg: { name: string; group: string; ips: string[]; scopes: string[]; restrictions: Record<string, unknown> }) =>
       apiFetch<{ key_id: number; api_key: string; copy_available?: boolean }>('/auth/keys', {
         method: 'POST',
         body: {
@@ -130,6 +135,7 @@ export function PortalKeysPage() {
           name: arg.name,
           group_code: arg.group === '' ? undefined : arg.group,
           ip_allowlist: arg.ips.length === 0 ? undefined : arg.ips,
+          scopes: arg.scopes.length === 0 ? undefined : arg.scopes,
         },
       }),
     onSuccess: (r, arg) => {
@@ -180,8 +186,11 @@ export function PortalKeysPage() {
       quota_micro: quota,
       model_allowlist: limits.models.length ? limits.models : editing?.model_allowlist !== undefined ? null : undefined,
     }
-    if (editor.mode === 'create') create.mutate({ name, group, ips, restrictions })
-    else patch.mutate({ id: editor.key.id, body: restricted ? { name } : { ...restrictions, name, group_code: group || null, ip_allowlist: ips.length ? ips : null } })
+    if (editor.mode === 'create') create.mutate({ name, group, ips, scopes, restrictions })
+    else {
+      const nextScopes = scopes.length ? scopes : editing?.scopes?.length ? null : undefined
+      patch.mutate({ id: editor.key.id, body: restricted ? { name } : { ...restrictions, name, group_code: group || null, ip_allowlist: ips.length ? ips : null, ...(nextScopes !== undefined ? { scopes: nextScopes } : {}) } })
+    }
   }
   const usageKey = rows.find(key => key.id === usageKeyId)
   const groupPicker = (selectable.length > 0 || group !== '') && (
@@ -273,6 +282,26 @@ export function PortalKeysPage() {
               <KeyLimitsFields value={limits} onChange={setLimits} group={group || groups.data?.current || ''} quotaSupported={quotaSupported} used={used} groupPicker={groupPicker} />
               <Field label={t('portal:keyIp')} htmlFor="key-ips" hint={t('portal:keyIpHint')}>
                 <TagInput id="key-ips" value={ips} onChange={setIps} placeholder={t('portal:keyIpPlaceholder')} />
+              </Field>
+              <Field label={t('portal:keyScopes')} hint={t('portal:keyScopesHint')}>
+                <div className="flex flex-wrap gap-1.5" data-slot="key-scopes">
+                  {API_KEY_SCOPES.map((scope) => {
+                    const active = scopes.includes(scope)
+                    return (
+                      <Button
+                        key={scope}
+                        type="button"
+                        size="xs"
+                        variant={active ? 'secondary' : 'outline'}
+                        aria-pressed={active}
+                        className={cn('font-mono', active && 'bg-primary-soft text-primary-ink ring-1 ring-inset ring-primary-soft-border')}
+                        onClick={() => setScopes(prev => prev.includes(scope) ? prev.filter(s => s !== scope) : [...prev, scope])}
+                      >
+                        {scope}
+                      </Button>
+                    )
+                  })}
+                </div>
               </Field>
             </>}
           </>}

@@ -572,6 +572,7 @@ pub struct ApiKeyListRow {
     pub group_override: Option<String>,
     pub pool_override: Option<String>,
     pub ip_allowlist: Option<serde_json::Value>,
+    pub scopes: Option<serde_json::Value>,
     pub rpm_limit: Option<i32>,
     pub tpm_limit: Option<i32>,
     pub rpd_limit: Option<i32>,
@@ -604,7 +605,7 @@ pub async fn list_api_keys(
         SELECT k.id, k.user_id, u.username, k.team_id, k.name, k.key_prefix, k.status,
                k.quota_mode, k.quota_micro, k.daily_quota_micro, k.monthly_quota_micro,
                k.used_micro, k.model_allowlist,
-               k.group_override, k.pool_override, k.ip_allowlist, k.rpm_limit, k.tpm_limit,
+               k.group_override, k.pool_override, k.ip_allowlist, k.scopes, k.rpm_limit, k.tpm_limit,
                k.rpd_limit, k.daily_token_limit, k.max_concurrency,
                k.expires_at, k.last_used_at, k.created_at
         FROM api_keys k JOIN users u ON u.id = k.user_id

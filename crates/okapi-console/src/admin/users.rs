@@ -102,6 +102,7 @@ pub async fn list_users(
                 "status": r.status,
                 "balance_micro": r.balance_micro,
                 "admin_role_id": r.admin_role_id,
+                "admin_role_ids": r.admin_role_ids,
                 "price_multiplier": r.price_multiplier,
                 "created_at": r.created_at.to_rfc3339(),
             })
@@ -138,6 +139,8 @@ pub async fn user_overview(
             "id": user.id, "username": user.username, "role": user.role,
             "status": user.status, "balance_micro": user.balance_micro,
             "hot_balance_micro": hot_balance.as_micros(),
+            "admin_role_id": user.admin_role_id,
+            "admin_role_ids": user.admin_role_ids,
             "price_multiplier": user.price_multiplier,
         },
         "groups": overview.groups.iter().map(|g| json!({"code": g.group_code, "priority": g.priority})).collect::<Vec<_>>(),

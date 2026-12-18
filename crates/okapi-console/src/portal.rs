@@ -27,8 +27,8 @@ pub(super) use self::groups::ensure_selectable;
 pub use self::groups::{aff, groups};
 pub use self::keys::{PatchKeyReq, delete_key, keys, patch_key, rotate_key};
 pub(super) use self::keys::{
-    normalize_ip_allowlist, resolve_allowlist, validate_budget_cap, validate_key_limits,
-    validate_rate_caps,
+    normalize_ip_allowlist, normalize_scopes, resolve_allowlist, validate_budget_cap,
+    validate_key_limits, validate_rate_caps,
 };
 pub use self::redeem::{RedeemReq, redeem};
 
@@ -174,6 +174,7 @@ pub async fn me(
             "max_concurrency": key.max_concurrency,
             "model_allowlist": key.model_allowlist,
             "ip_allowlist": key.ip_allowlist,
+            "scopes": key.scopes,
             "expires_at": key.expires_at.map(|t| t.to_rfc3339()),
         })),
         "balance_micro": balance.as_micros(),

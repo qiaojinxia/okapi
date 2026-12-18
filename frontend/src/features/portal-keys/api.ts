@@ -38,6 +38,8 @@ export interface MyKey {
   group_override: string | null
   /// 数据面来源 IP 白名单（地址 / CIDR）；null = 不限。
   ip_allowlist: string[] | null
+  /// 能力作用域白名单（见 `API_KEY_SCOPES`）；null = 不限。
+  scopes?: string[] | null
   expires_at: string | null
   last_used_at: string | null
   created_at: string

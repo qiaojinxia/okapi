@@ -68,7 +68,7 @@ pub async fn api_key_snapshot(pg: &PgPool, id: i64, owner_id: Option<i64>) -> Op
     let row = sqlx::query(
         "SELECT user_id, name, key_prefix, status, quota_micro, daily_quota_micro,
                 monthly_quota_micro, expires_at, group_override, pool_override,
-                model_allowlist, ip_allowlist, rpm_limit, tpm_limit, rpd_limit,
+                model_allowlist, ip_allowlist, scopes, rpm_limit, tpm_limit, rpd_limit,
                 daily_token_limit, max_concurrency
          FROM api_keys
          WHERE id = $1 AND ($2::bigint IS NULL OR user_id = $2) AND deleted_at IS NULL",
@@ -91,6 +91,7 @@ pub async fn api_key_snapshot(pg: &PgPool, id: i64, owner_id: Option<i64>) -> Op
         "pool_override": row.try_get::<Option<String>, _>("pool_override").ok().flatten(),
         "model_allowlist": row.try_get::<Option<Value>, _>("model_allowlist").ok().flatten(),
         "ip_allowlist": row.try_get::<Option<Value>, _>("ip_allowlist").ok().flatten(),
+        "scopes": row.try_get::<Option<Value>, _>("scopes").ok().flatten(),
         "rpm_limit": row.try_get::<Option<i32>, _>("rpm_limit").ok().flatten(),
         "tpm_limit": row.try_get::<Option<i32>, _>("tpm_limit").ok().flatten(),
         "rpd_limit": row.try_get::<Option<i32>, _>("rpd_limit").ok().flatten(),
@@ -102,6 +103,13 @@ pub async fn api_key_snapshot(pg: &PgPool, id: i64, owner_id: Option<i64>) -> Op
 pub async fn user_snapshot(pg: &PgPool, id: i64) -> Option<Value> {
     let row = sqlx::query(
         "SELECT username, email, role, status, admin_role_id,
+                ARRAY(
+                    SELECT role_id FROM (
+                        SELECT uar.admin_role_id AS role_id FROM user_admin_roles uar WHERE uar.user_id = users.id
+                        UNION
+                        SELECT users.admin_role_id AS role_id WHERE users.admin_role_id IS NOT NULL
+                    ) s ORDER BY role_id
+                ) AS admin_role_ids,
                 price_multiplier::text AS price_multiplier, balance_expires_at
          FROM users WHERE id = $1 AND deleted_at IS NULL",
     )
@@ -115,6 +123,7 @@ pub async fn user_snapshot(pg: &PgPool, id: i64) -> Option<Value> {
         "role": row.try_get::<i16, _>("role").ok(),
         "status": row.try_get::<i16, _>("status").ok(),
         "admin_role_id": row.try_get::<Option<i64>, _>("admin_role_id").ok().flatten(),
+        "admin_role_ids": row.try_get::<Vec<i64>, _>("admin_role_ids").unwrap_or_default(),
         "price_multiplier": row.try_get::<String, _>("price_multiplier").ok(),
         "balance_expires_at": row.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("balance_expires_at").ok().flatten(),
     }))

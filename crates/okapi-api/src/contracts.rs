@@ -402,6 +402,11 @@ pub fn render_typescript() -> String {
     out.push_str("] as const\n\n");
     out.push_str("export type PermissionCode = (typeof PERMISSIONS)[number]\n\n");
 
+    out.push_str("export const API_KEY_SCOPES = [\n");
+    push_string_list(&mut out, crate::permissions::API_KEY_SCOPES, "  ");
+    out.push_str("] as const\n");
+    out.push_str("export type ApiKeyScope = (typeof API_KEY_SCOPES)[number]\n\n");
+
     out.push_str("export const TOOL_LOSS_POLICIES = [\n");
     push_string_list(&mut out, TOOL_LOSS_POLICIES, "  ");
     out.push_str("] as const\n");

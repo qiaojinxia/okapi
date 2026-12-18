@@ -77,6 +77,19 @@ export const PERMISSIONS = [
 
 export type PermissionCode = (typeof PERMISSIONS)[number]
 
+export const API_KEY_SCOPES = [
+  'chat',
+  'embeddings',
+  'images',
+  'audio',
+  'videos',
+  'models',
+  'billing',
+  'pass',
+  'mcp',
+] as const
+export type ApiKeyScope = (typeof API_KEY_SCOPES)[number]
+
 export const TOOL_LOSS_POLICIES = [
   'safe',
   'strict',

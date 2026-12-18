@@ -154,6 +154,7 @@ mod tests {
             max_concurrency: None,
             model_allowlist: None,
             ip_allowlist: None,
+            scopes: None,
             expires_at: None,
             member_user_id: None,
             member_monthly_limit_micro: None,

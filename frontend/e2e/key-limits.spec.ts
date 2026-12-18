@@ -213,3 +213,17 @@ test('密钥限制：最大金额编辑回显不丢失微美元精度', async ({
   await expect.poll(() => writes.length).toBe(1)
   expect(writes[0].body.quota_micro).toBe(9007199254740991)
 })
+
+test('密钥作用域：新建时勾选作用域随请求提交，未选时省略', async ({ page }) => {
+  const writes = await prepare(page)
+  await page.getByRole('button', { name: '新建密钥' }).click()
+  const dialog = page.getByRole('dialog', { name: '新建密钥' })
+  await dialog.getByLabel('名称').fill('scoped-bot')
+  const scopesBox = dialog.locator('[data-slot="key-scopes"]')
+  await scopesBox.getByRole('button', { name: 'chat', exact: true }).click()
+  await scopesBox.getByRole('button', { name: 'models', exact: true }).click()
+  await expect(scopesBox.getByRole('button', { name: 'chat', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await dialog.getByRole('button', { name: '新建', exact: true }).click()
+  await expect.poll(() => writes.length).toBe(1)
+  expect(writes[0]).toEqual({ method: 'POST', body: { name: 'scoped-bot', quota_micro: null, scopes: ['chat', 'models'] } })
+})

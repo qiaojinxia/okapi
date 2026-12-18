@@ -232,6 +232,63 @@ fn log_response_failure(class: &ServerErrorsFailureClass, latency: Duration) {
 }
 
 /// 组装路由（集成测试直接复用）。
+fn scope_for_path(path: &str) -> Option<&'static str> {
+    if matches!(path, "/v1/models" | "/v1beta/models") {
+        return Some("models");
+    }
+    if path.starts_with("/v1/chat/")
+        || path == "/v1/messages"
+        || path.starts_with("/v1/messages/")
+        || path == "/v1/responses"
+        || path.starts_with("/v1/responses/")
+        || path.starts_with("/v1beta/models/")
+        || path == "/v1/realtime"
+    {
+        return Some("chat");
+    }
+    if path == "/v1/embeddings" || path == "/v1/rerank" {
+        return Some("embeddings");
+    }
+    if path.starts_with("/v1/images/") || path.starts_with("/images/") {
+        return Some("images");
+    }
+    if path.starts_with("/v1/audio/") {
+        return Some("audio");
+    }
+    if path == "/v1/videos" || path.starts_with("/v1/videos/") {
+        return Some("videos");
+    }
+    if path.starts_with("/v1/dashboard/billing/") {
+        return Some("billing");
+    }
+    if path.starts_with("/pass/") {
+        return Some("pass");
+    }
+    None
+}
+
+/// 数据面 API key 作用域闸门：仅当凭证已成功鉴权且显式配置了 `scopes` 且未命中目标域时回 403；
+/// 匿名或无效 key 交给下游处理器返回各自方言的标准 401 信封，避免破坏错误格式一致性。
+async fn enforce_key_scope(
+    State(state): State<AppState>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    if let Some(required) = scope_for_path(request.uri().path())
+        && let Ok(key) = okapi_kernel::auth::authenticate(&state, request.headers()).await
+        && !key.allows_scope(required)
+    {
+        use axum::response::IntoResponse;
+        return AppError::new(
+            axum::http::StatusCode::FORBIDDEN,
+            okapi_api::codes::PERMISSION_DENIED,
+        )
+        .with_param(format!("scope:{required}"))
+        .into_response();
+    }
+    next.run(request).await
+}
+
 /// 请求体上限 32MB（网关不解压请求体，即为有效字节上限；防超大体/zip bomb，§3.7-8）。
 // Keep the route table and middleware ordering together for review.
 #[allow(clippy::too_many_lines)]
@@ -325,6 +382,10 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/models", get(models::list_models))
         .route("/healthz", get(okapi_kernel::build_info::healthz))
         .route("/metrics", get(metrics_endpoint))
+        .route_layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            enforce_key_scope,
+        ))
         .route_layer(axum::middleware::from_fn(observe_gateway_http))
         // 未知路径不经 route_layer（指标不按任意路径打标签），但其余 layer 照常套上。
         .fallback(unknown_route::handler)

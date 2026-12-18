@@ -89,6 +89,7 @@ pub async fn keys(
                 "model_allowlist": r.model_allowlist,
                 "group_override": r.group_override,
                 "ip_allowlist": r.ip_allowlist,
+                "scopes": r.scopes,
                 "expires_at": r.expires_at,
                 "last_used_at": r.last_used_at,
                 "created_at": r.created_at,
@@ -161,6 +162,9 @@ pub struct PatchKeyReq {
     /// 一条拼错的白名单会把 key 锁死而毫无提示。
     #[serde(default, deserialize_with = "super::super::double_option")]
     pub ip_allowlist: Option<Option<Vec<String>>>,
+    /// 能力作用域白名单（见 `okapi_api::permissions::API_KEY_SCOPES`）；null / 空数组 = 解除限制。
+    #[serde(default, deserialize_with = "super::super::double_option")]
+    pub scopes: Option<Option<Vec<String>>>,
     /// 自助收紧速率 / 并发 / 日 Token 上限：目标 key 若已有上限则只允许收紧（<= 当前值），不得放宽或清空。
     #[serde(default, deserialize_with = "super::super::double_option")]
     pub rpm_limit: Option<Option<i32>>,
@@ -187,6 +191,25 @@ pub(crate) fn normalize_ip_allowlist(list: Option<Vec<String>>) -> Result<Option
         }
         if !okapi_store::netmatch::is_valid_entry(&entry) {
             return Err(AppError::bad_request().with_param(format!("ip_allowlist:{entry}")));
+        }
+        out.push(entry);
+    }
+    Ok((!out.is_empty()).then(|| json!(out)))
+}
+
+/// 能力作用域归一化：去空白、去重、校验值域（`okapi_api::permissions::API_KEY_SCOPES`）；空数组等价于不限（存 null）。
+pub(crate) fn normalize_scopes(list: Option<Vec<String>>) -> Result<Option<Value>, AppError> {
+    let Some(list) = list else {
+        return Ok(None);
+    };
+    let mut out: Vec<String> = Vec::new();
+    for raw in list {
+        let entry = raw.trim().to_ascii_lowercase();
+        if entry.is_empty() || out.contains(&entry) {
+            continue;
+        }
+        if !okapi_api::permissions::API_KEY_SCOPES.contains(&entry.as_str()) {
+            return Err(AppError::bad_request().with_param(format!("scopes:{entry}")));
         }
         out.push(entry);
     }
@@ -297,6 +320,7 @@ impl PatchKeyReq {
             || self.rpd_limit.is_some()
             || self.daily_token_limit.is_some()
             || self.max_concurrency.is_some()
+            || self.scopes.is_some()
     }
 }
 
@@ -425,6 +449,10 @@ pub async fn patch_key(
         Some(list) => Some(normalize_ip_allowlist(list)?),
         None => None,
     };
+    let scopes = match req.scopes {
+        Some(list) => Some(normalize_scopes(list)?),
+        None => None,
+    };
     let model_allowlist = match req.model_allowlist {
         Some(list) => Some(resolve_allowlist(&state.pg, list).await?),
         None => None,
@@ -446,6 +474,7 @@ pub async fn patch_key(
         model_allowlist,
         group_override,
         ip_allowlist,
+        scopes,
         rpm_limit: req.rpm_limit,
         tpm_limit: req.tpm_limit,
         rpd_limit: req.rpd_limit,

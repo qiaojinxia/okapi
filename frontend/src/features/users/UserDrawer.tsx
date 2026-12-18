@@ -160,7 +160,15 @@ export function UserDrawer({ row, focus, onCancel, ...surface }: UserDrawerProps
       </TabPanel>}
       {allowed.role && <TabPanel {...panel('role')} className="form-sections">
         {roles.isError && <ErrorState message={describeError(roles.error)} onRetry={() => void roles.refetch()} />}
-        <RoleSection userId={userId} username={user.username} currentRole={user.role} roles={roles.data?.data ?? []} onDone={invalidate} onDirtyChange={setRoleDirty} />
+        <RoleSection
+          userId={userId}
+          username={user.username}
+          currentRole={user.role}
+          currentRoleIds={ov?.user.admin_role_ids ?? row.admin_role_ids ?? (row.admin_role_id != null ? [row.admin_role_id] : [])}
+          roles={roles.data?.data ?? []}
+          onDone={invalidate}
+          onDirtyChange={setRoleDirty}
+        />
       </TabPanel>}
       {allowed.actions && <TabPanel {...panel('actions')} className="form-sections">
         <FieldGroup title={t('admin:userActions')} hint={t('admin:banHint')}>

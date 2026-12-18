@@ -55,7 +55,8 @@ export function KeyTable({ rows, loginId, hasSession, restricted, quotaSupported
       const left = limit != null ? Math.max(0, limit - k.used_micro) : null
       const restrictions = [k.group_override && t('portal:keyGroupPinned', { group: k.group_override }),
         k.model_allowlist?.length && t('portal:keyModelsLimited', { n: k.model_allowlist.length }),
-        k.ip_allowlist?.length && t('portal:keyIpPinned', { n: k.ip_allowlist.length })].filter(Boolean).join(' · ')
+        k.ip_allowlist?.length && t('portal:keyIpPinned', { n: k.ip_allowlist.length }),
+        k.scopes?.length && t('portal:keyScopesLimited', { n: k.scopes.length })].filter(Boolean).join(' · ')
       const metadata = [`#${k.id}`, restrictions].filter(Boolean).join(' · ')
       const name = <button type="button" onClick={() => onUsage(k.id)} aria-haspopup="dialog"
         aria-label={t('portal:keyUsageOpen', { name: k.name, id: k.id })} title={k.name}
@@ -110,7 +111,7 @@ export function KeyTable({ rows, loginId, hasSession, restricted, quotaSupported
         <Td title={k.name}>
           <div className="grid min-w-0 grid-cols-[minmax(0,max-content)_auto] items-center gap-x-1.5">
             {name}
-            <span className="col-start-1 row-start-2 truncate text-[11px] leading-4 text-muted-foreground" title={[metadata, k.model_allowlist?.join(', '), k.ip_allowlist?.join(', ')].filter(Boolean).join('\n')}>{metadata}</span>
+            <span className="col-start-1 row-start-2 truncate text-[11px] leading-4 text-muted-foreground" title={[metadata, k.model_allowlist?.join(', '), k.ip_allowlist?.join(', '), k.scopes?.join(', ')].filter(Boolean).join('\n')}>{metadata}</span>
             {current && <div className="col-start-2 row-span-2 row-start-1 flex items-center">{session}</div>}
           </div>
         </Td>

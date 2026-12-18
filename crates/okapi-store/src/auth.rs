@@ -58,6 +58,9 @@ pub struct AuthedKey {
     /// key 级 IP 白名单（地址或 CIDR 字符串；None/空 = 不限）。此前列在库里、网关从不读。
     #[serde(default)]
     pub ip_allowlist: Option<Vec<String>>,
+    /// key 级能力作用域白名单（None/空 = 不限；值域见 `okapi_api::permissions::API_KEY_SCOPES`）。
+    #[serde(default)]
+    pub scopes: Option<Vec<String>>,
     pub expires_at: Option<DateTime<Utc>>,
     /// 团 key：归属成员（分账与限额锚点；None = 非团 key）。
     pub member_user_id: Option<i64>,
@@ -160,6 +163,16 @@ impl AuthedKey {
             || self.rpd_limit.is_some()
             || self.daily_token_limit.is_some()
             || self.max_concurrency.is_some()
+            || self.scopes.as_deref().is_some_and(|list| !list.is_empty())
+    }
+
+    /// 能力作用域检查：未配置 / 空数组 = 不限；配置了则目标作用域必须命中（`*` 通配）。
+    #[must_use]
+    pub fn allows_scope(&self, scope: &str) -> bool {
+        match self.scopes.as_deref() {
+            None | Some([]) => true,
+            Some(list) => list.iter().any(|item| item == "*" || item == scope),
+        }
     }
 
     /// 模型白名单检查（null = 不限；条目支持精确名与 `*` 通配，例如 `claude-*`、`*-mini`）。
@@ -274,18 +287,35 @@ pub async fn find_key_by_hash(
     .fetch_optional(pool)
     .await?;
 
-    let (quota_limited, session_hash, daily_token_limit, daily_quota_micro, monthly_quota_micro) =
-        if let Some(row) = &row {
-            sqlx::query_as::<_, (bool, Option<String>, Option<i64>, Option<i64>, Option<i64>)>(
-                "SELECT quota_mode = 1, session_hash, daily_token_limit, daily_quota_micro, monthly_quota_micro \
-                 FROM api_keys WHERE id = $1",
-            )
-            .bind(row.key_id)
-            .fetch_one(pool)
-            .await?
-        } else {
-            (false, None, None, None, None)
-        };
+    let (
+        quota_limited,
+        session_hash,
+        daily_token_limit,
+        daily_quota_micro,
+        monthly_quota_micro,
+        raw_scopes,
+    ) = if let Some(row) = &row {
+        sqlx::query_as::<
+            _,
+            (
+                bool,
+                Option<String>,
+                Option<i64>,
+                Option<i64>,
+                Option<i64>,
+                Option<serde_json::Value>,
+            ),
+        >(
+            "SELECT quota_mode = 1, session_hash, daily_token_limit, daily_quota_micro, monthly_quota_micro, scopes \
+             FROM api_keys WHERE id = $1",
+        )
+        .bind(row.key_id)
+        .fetch_one(pool)
+        .await?
+    } else {
+        (false, None, None, None, None, None)
+    };
+    let scopes = parse_policy(raw_scopes)?;
     // Team keys authenticate the member as well as the wallet. Removing a
     // membership or banning its user must disable their delegated credentials.
     let member = if let Some(r) = &row
@@ -299,41 +329,44 @@ pub async fn find_key_by_hash(
     } else {
         None
     };
-    row.map(|r| {
-        let (member_status, role, policy) = member.unwrap_or((1, r.role, r.admin_permissions));
-        Ok(AuthedKey {
-            key_id: r.key_id,
-            quota_limited,
-            user_id: r.user_id,
-            key_status: r.key_status,
-            user_status: if member_status == 1 {
-                r.user_status
-            } else {
-                member_status
-            },
-            role,
-            permissions: parse_policy(policy)?,
-            pools: r.pools,
-            group_code: r.group_code,
-            group_rpm_limit: r.group_rpm_limit,
-            group_rph_limit: r.group_rph_limit,
-            multiplier_scaled: r.multiplier_scaled,
-            rpm_limit: r.rpm_limit,
-            tpm_limit: r.tpm_limit,
-            rpd_limit: r.rpd_limit,
-            daily_token_limit,
-            daily_quota_micro,
-            monthly_quota_micro,
-            max_concurrency: r.max_concurrency,
-            model_allowlist: r.model_allowlist,
-            ip_allowlist: parse_policy(r.ip_allowlist)?,
-            expires_at: r.expires_at,
-            member_user_id: r.member_user_id,
-            member_monthly_limit_micro: r.member_monthly_limit_micro,
-            session_hash,
-        })
-    })
-    .transpose()
+    let Some(r) = row else {
+        return Ok(None);
+    };
+    let actor_id = r.member_user_id.unwrap_or(r.user_id);
+    let (member_status, role, policy) = member.unwrap_or((1, r.role, r.admin_permissions));
+    let permissions = resolve_actor_permissions(pool, actor_id, role, policy).await?;
+    Ok(Some(AuthedKey {
+        key_id: r.key_id,
+        quota_limited,
+        user_id: r.user_id,
+        key_status: r.key_status,
+        user_status: if member_status == 1 {
+            r.user_status
+        } else {
+            member_status
+        },
+        role,
+        permissions,
+        pools: r.pools,
+        group_code: r.group_code,
+        group_rpm_limit: r.group_rpm_limit,
+        group_rph_limit: r.group_rph_limit,
+        multiplier_scaled: r.multiplier_scaled,
+        rpm_limit: r.rpm_limit,
+        tpm_limit: r.tpm_limit,
+        rpd_limit: r.rpd_limit,
+        daily_token_limit,
+        daily_quota_micro,
+        monthly_quota_micro,
+        max_concurrency: r.max_concurrency,
+        model_allowlist: r.model_allowlist,
+        ip_allowlist: parse_policy(r.ip_allowlist)?,
+        scopes,
+        expires_at: r.expires_at,
+        member_user_id: r.member_user_id,
+        member_monthly_limit_micro: r.member_monthly_limit_micro,
+        session_hash,
+    }))
 }
 
 /// 为已验证的浏览器 `HttpOnly` 会话用户构造控制面 `AuthedKey`（`key_id = 0`，不对应任何 API key）。
@@ -392,36 +425,79 @@ pub async fn find_user_session_actor(
     .fetch_optional(pool)
     .await?;
 
-    row.map(|r| {
-        Ok(AuthedKey {
-            key_id: 0,
-            quota_limited: false,
-            user_id: r.0,
-            key_status: 1,
-            user_status: r.1,
-            role: r.2,
-            permissions: parse_policy(r.3)?,
-            multiplier_scaled: r.4,
-            group_code: r.5,
-            group_rpm_limit: r.6,
-            group_rph_limit: r.7,
-            pools: r.8,
-            rpm_limit: None,
-            tpm_limit: None,
-            rpd_limit: None,
-            daily_token_limit: None,
-            daily_quota_micro: None,
-            monthly_quota_micro: None,
-            max_concurrency: None,
-            model_allowlist: None,
-            ip_allowlist: None,
-            expires_at: None,
-            member_user_id: None,
-            member_monthly_limit_micro: None,
-            session_hash: Some(session_hash),
-        })
-    })
-    .transpose()
+    let Some(r) = row else {
+        return Ok(None);
+    };
+    let permissions = resolve_actor_permissions(pool, r.0, r.2, r.3).await?;
+    Ok(Some(AuthedKey {
+        key_id: 0,
+        quota_limited: false,
+        user_id: r.0,
+        key_status: 1,
+        user_status: r.1,
+        role: r.2,
+        permissions,
+        multiplier_scaled: r.4,
+        group_code: r.5,
+        group_rpm_limit: r.6,
+        group_rph_limit: r.7,
+        pools: r.8,
+        rpm_limit: None,
+        tpm_limit: None,
+        rpd_limit: None,
+        daily_token_limit: None,
+        daily_quota_micro: None,
+        monthly_quota_micro: None,
+        max_concurrency: None,
+        model_allowlist: None,
+        ip_allowlist: None,
+        scopes: None,
+        expires_at: None,
+        member_user_id: None,
+        member_monthly_limit_micro: None,
+        session_hash: Some(session_hash),
+    }))
+}
+
+/// 合并 `user_admin_roles` 与遗留 `users.admin_role_id` 指向的所有自定义角色权限（去重并集）。
+/// 普通用户（且未挂遗留角色）与 `super_admin` 跳过额外查询，不增加数据面热路径开销。
+async fn resolve_actor_permissions(
+    pool: &PgPool,
+    user_id: i64,
+    role: i16,
+    legacy_policy: Option<serde_json::Value>,
+) -> Result<Option<Vec<String>>, StoreError> {
+    if role >= 100 || (role < 10 && legacy_policy.is_none()) {
+        return Ok(None);
+    }
+    let rows: Vec<serde_json::Value> = sqlx::query_scalar(
+        "SELECT ar.permissions
+         FROM admin_roles ar
+         WHERE ar.id IN (
+             SELECT uar.admin_role_id FROM user_admin_roles uar WHERE uar.user_id = $1
+             UNION
+             SELECT u.admin_role_id FROM users u
+              WHERE u.id = $1 AND u.admin_role_id IS NOT NULL
+         )
+         ORDER BY ar.id",
+    )
+    .bind(user_id)
+    .fetch_all(pool)
+    .await?;
+    if rows.is_empty() {
+        return Ok(None);
+    }
+    let mut merged = Vec::new();
+    for raw in rows {
+        if let Some(points) = parse_policy(Some(raw))? {
+            for point in points {
+                if !merged.contains(&point) {
+                    merged.push(point);
+                }
+            }
+        }
+    }
+    Ok(Some(merged))
 }
 
 fn parse_policy(value: Option<serde_json::Value>) -> Result<Option<Vec<String>>, StoreError> {
@@ -517,5 +593,15 @@ mod scope_tests {
         key.daily_token_limit = None;
         key.rpm_limit = Some(10);
         assert!(key.is_restricted());
+        key.rpm_limit = None;
+        key.scopes = Some(vec!["chat".into()]);
+        assert!(key.is_restricted());
+        assert!(key.allows_scope("chat"));
+        assert!(!key.allows_scope("images"));
+        key.scopes = Some(vec!["*".into()]);
+        assert!(key.allows_scope("images"));
+        key.scopes = Some(vec![]);
+        assert!(!key.is_restricted());
+        assert!(key.allows_scope("images"));
     }
 }

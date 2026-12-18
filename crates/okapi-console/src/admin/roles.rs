@@ -81,11 +81,15 @@ pub struct AssignRoleReq {
     /// 平台角色（1/10/100）；None = 不变。
     #[serde(default)]
     pub role: Option<i16>,
-    /// 自定义子角色 id；省略 = 保持不变，null = 解绑（admin 回到默认全权），整数 = 绑定。
+    /// 兼容单角色绑定：省略 = 保持不变，null = 解绑全部，整数 = 仅绑定该角色。
     #[serde(default, deserialize_with = "super::super::double_option")]
     pub admin_role_id: Option<Option<i64>>,
+    /// 多角色覆盖绑定：省略 = 不变（回落 `admin_role_id`），空数组 = 解绑全部，非空 = 全量替换。
+    #[serde(default)]
+    pub admin_role_ids: Option<Vec<i64>>,
 }
 
+#[allow(clippy::too_many_lines)]
 pub async fn assign_role(
     State(state): State<CoreState>,
     headers: HeaderMap,
@@ -98,27 +102,42 @@ pub async fn assign_role(
     {
         return Err(AppError::bad_request().with_param("role"));
     }
+    if req.admin_role_id.is_some() && req.admin_role_ids.is_some() {
+        return Err(AppError::bad_request().with_param("admin_role_ids"));
+    }
+    let (next_roles, role_param): (Option<Vec<i64>>, &'static str) =
+        match (req.admin_role_ids, req.admin_role_id) {
+            (Some(mut ids), None) => {
+                ids.sort_unstable();
+                ids.dedup();
+                (Some(ids), "admin_role_ids")
+            }
+            (None, Some(single)) => (Some(single.into_iter().collect()), "admin_role_id"),
+            (None, None) | (Some(_), Some(_)) => (None, "admin_role_id"),
+        };
     if user_id == actor.actor_user_id()
-        && (req.role.is_some_and(|r| r < actor.role) || req.admin_role_id.is_some())
+        && (req.role.is_some_and(|r| r < actor.role) || next_roles.is_some())
     {
         return Err(AppError::bad_request().with_param("self_target"));
     }
-    // admin_role_id 有外键：不存在的子角色会让 UPDATE 撞约束变成 500，先挡成 404
-    if let Some(Some(role_id)) = req.admin_role_id {
-        let known: bool =
-            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM admin_roles WHERE id = $1)")
-                .bind(role_id)
+    // 外键约束：不存在的子角色会让写入撞约束变成 500，先挡成 404
+    if let Some(ids) = &next_roles
+        && !ids.is_empty()
+    {
+        let found: i64 =
+            sqlx::query_scalar("SELECT COUNT(*)::bigint FROM admin_roles WHERE id = ANY($1)")
+                .bind(ids)
                 .fetch_one(&state.pg)
                 .await
                 .map_err(okapi_store::StoreError::from)?;
-        if !known {
+        if found != i64::try_from(ids.len()).unwrap_or(i64::MAX) {
             return Err(
-                AppError::new(StatusCode::NOT_FOUND, codes::NOT_FOUND).with_param("admin_role_id")
+                AppError::new(StatusCode::NOT_FOUND, codes::NOT_FOUND).with_param(role_param)
             );
         }
     }
     let prev = super::super::audit_snapshots::user_snapshot(&state.pg, user_id).await;
-    match okapi_store::admin::assign_user_role(&state.pg, user_id, req.role, req.admin_role_id)
+    match okapi_store::admin::assign_user_role(&state.pg, user_id, req.role, next_roles.as_deref())
         .await?
     {
         okapi_store::admin::AssignRoleOutcome::Updated => {}
@@ -139,9 +158,14 @@ pub async fn assign_role(
         .and_then(|u| u.get("admin_role_id"))
         .cloned()
         .unwrap_or(Value::Null);
-    let after_admin_role_id = match req.admin_role_id {
-        None => prev_admin_role_id.clone(),
-        Some(next) => json!(next),
+    let prev_admin_role_ids = prev
+        .as_ref()
+        .and_then(|u| u.get("admin_role_ids"))
+        .cloned()
+        .unwrap_or_else(|| json!([]));
+    let (after_admin_role_id, after_admin_role_ids) = match &next_roles {
+        None => (prev_admin_role_id.clone(), prev_admin_role_ids.clone()),
+        Some(ids) => (json!(ids.first().copied()), json!(ids)),
     };
     audit(
         &state,
@@ -151,14 +175,17 @@ pub async fn assign_role(
         json!({
             "username": prev.as_ref().and_then(|u| u.get("username")),
             "role": req.role,
-            "admin_role_id": req.admin_role_id.map(|next| json!(next)),
+            "admin_role_id": next_roles.as_ref().map(|ids| json!(ids.first().copied())),
+            "admin_role_ids": next_roles,
             "before": {
                 "role": prev_role,
                 "admin_role_id": prev_admin_role_id,
+                "admin_role_ids": prev_admin_role_ids,
             },
             "after": {
                 "role": req.role.map(i64::from).or(prev_role),
                 "admin_role_id": after_admin_role_id,
+                "admin_role_ids": after_admin_role_ids,
             },
         }),
     )

@@ -973,14 +973,14 @@ test('权限 P1：侧栏按 anyOf 与 .own 裁剪、角色抽屉切换 .own、�
   await page.getByRole('row').filter({ hasText: 'bob' }).getByRole('button', { name: '管理', exact: true }).click()
   const userDrawer = page.locator('[data-slot="user-workspace"]')
   await userDrawer.getByRole('tab', { name: '角色', exact: true }).click()
-  await userDrawer.locator('#arole').selectOption('__clear__')
+  await userDrawer.getByRole('button', { name: '清空全部', exact: true }).click()
   await userDrawer.getByRole('button', { name: '应用角色' }).click()
   const alert = page.getByRole('alertdialog')
   await expect(alert).toContainText('默认全权访问')
   const assigned = page.waitForRequest(r => r.method() === 'POST' && r.url().endsWith('/admin/users/8/role'))
   await alert.getByRole('button', { name: '应用角色' }).click()
   await assigned
-  expect(assignBodies).toEqual([{ admin_role_id: null }])
+  expect(assignBodies).toEqual([{ admin_role_ids: [] }])
 })
 
 test('权限 Batch 2：monitor.read / conversation.read 独立导航、仅读对话不查日志不显示删除、角色模板一键填充', async ({ page }) => {
@@ -2494,12 +2494,12 @@ test('用户工作区其余页签：角色只发改动项、订阅仅列在售�
   expect(calls[0]).toEqual({ path: '/admin/users/7/role', method: 'POST', body: { role: 10 } })
   await expect(drawer.locator('#role')).toHaveValue('')
   await expect(apply).toBeDisabled()
-  await drawer.locator('#arole').selectOption('3')
+  await drawer.getByRole('checkbox', { name: 'Ops (ops_readonly)' }).check()
   done = page.waitForRequest((r) => r.url().endsWith('/role'))
   await apply.click()
   await page.getByRole('alertdialog').getByRole('button', { name: '应用角色' }).click()
   await done
-  expect(calls[1].body).toEqual({ admin_role_id: 3 })
+  expect(calls[1].body).toEqual({ admin_role_ids: [3] })
 
   // 订阅：下拉只列 kind=1 且在售的套餐；发放后当前订阅出现，"立即结束"经确认框走 DELETE
   await drawer.getByRole('tab', { name: '订阅', exact: true }).click()
