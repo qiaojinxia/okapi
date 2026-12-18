@@ -15,7 +15,7 @@ import { AppearanceControls } from '@/components/appearance-controls'
 import { BrandLockup } from '@/components/brand'
 import { NoticeCenter } from '@/components/notice-center'
 import { PoweredBy } from '@/components/powered-by'
-import { NavLink, SidebarNav } from '@/components/sidebar-nav'
+import { ACTIVE_NAV_CLASS, NavLink, SidebarNav } from '@/components/sidebar-nav'
 import type { NavGroup, NavItem } from '@/components/sidebar-nav'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -223,7 +223,7 @@ export function Shell({ nav: rawNav, workspace, children, fitViewport = false, o
           }
         }}
         className={cn(
-          'fixed inset-y-0 left-0 z-30 flex shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground',
+          'fixed inset-y-0 left-0 z-30 flex shrink-0 flex-col border-r border-sidebar-border bg-background text-sidebar-foreground',
           'w-72 max-w-[calc(100dvw-3rem)] transition-[translate] ease-[cubic-bezier(0.2,0,0,1)]',
           'md:sticky md:top-0 md:h-dvh md:w-[var(--nav-width)] md:translate-x-0 md:overflow-clip md:transition-[width] md:duration-200 md:[&>*]:w-[calc(var(--nav-width)-1px)]',
           mobileOpen ? 'translate-x-0 shadow-drawer duration-250' : '-translate-x-full duration-180',
@@ -231,7 +231,7 @@ export function Shell({ nav: rawNav, workspace, children, fitViewport = false, o
       >
         <div
           className={cn(
-            'flex h-14 shrink-0 items-center border-b border-sidebar-border',
+            'flex h-14 shrink-0 items-center border-b border-sidebar-border bg-background text-foreground',
             rail ? 'justify-center' : 'justify-between pr-2 pl-4',
           )}
         >
@@ -260,19 +260,20 @@ export function Shell({ nav: rawNav, workspace, children, fitViewport = false, o
           pendingPathname={pendingPathname}
           nav={nav}
           rail={rail}
-          onExpand={toggleCollapsed}
           onNavigate={() => setOpen(false)}
         />
 
-        {workspace && (workspace.permission === undefined || can(workspace.permission)) && (
-          <div className={cn('shrink-0 border-t border-sidebar-border py-2', rail ? 'px-2.5' : 'px-3')}>
-            {!rail && <p className="truncate px-3 pb-1 text-xs font-medium text-muted-foreground">{t('common:switchWorkspace')}</p>}
-            <NavLink item={workspace} rail={rail} onClick={() => setOpen(false)} />
+        <div className={cn('shrink-0 space-y-1.5 border-t border-sidebar-border py-2', rail ? 'px-2.5' : 'px-3')}>
+          {workspace && (workspace.permission === undefined || can(workspace.permission)) && (
+            <div>
+              {!rail && <p className="truncate px-3 pb-1 text-xs font-medium text-muted-foreground">{t('common:switchWorkspace')}</p>}
+              <NavLink item={workspace} rail={rail} onClick={() => setOpen(false)} />
+            </div>
+          )}
+          <div className="flex items-center gap-1">
+            <SidebarFooter rail={rail} onNavigate={() => setOpen(false)} />
+            {!desktop && <LogoutButton mobile />}
           </div>
-        )}
-        <div className="flex shrink-0 items-center gap-1 border-t border-sidebar-border p-2">
-          <SidebarFooter rail={rail} onNavigate={() => setOpen(false)} />
-          {!desktop && <LogoutButton mobile />}
         </div>
       </aside>
 
@@ -350,10 +351,10 @@ function SidebarFooter({ rail, onNavigate }: { rail: boolean; onNavigate: () => 
           to="/portal/profile"
           aria-label={t('profile:title')}
           onClick={onNavigate}
-          activeProps={{ className: 'bg-primary-soft text-primary-ink', 'aria-current': 'page' }}
-          className={cn('group flex min-h-12 w-full items-center gap-2 rounded-lg outline-none transition-colors hover:bg-sidebar-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring md:gap-3', rail ? 'justify-center' : 'p-2')}
+          activeProps={{ className: ACTIVE_NAV_CLASS, 'aria-current': 'page' }}
+          className={cn('group flex min-h-12 w-full items-center gap-2 rounded-lg outline-none transition-[background-color,color,box-shadow] duration-150 hover:bg-card/75 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none', rail ? 'justify-center' : 'px-1 py-1.5')}
         >
-          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary-soft text-xs font-semibold text-primary-ink ring-1 ring-inset ring-primary-soft-border">
+          <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-card text-xs font-semibold text-primary-ink ring-1 ring-inset ring-border">
             {initial}
           </span>
           {!rail && (
@@ -392,7 +393,7 @@ function TopBar({ desktop, workspaceLabel, title, navOpen, navigating, onOpenNav
   const me = useMe()
 
   return (
-    <header className="sticky top-0 z-20 flex min-h-14 shrink-0 flex-wrap items-center gap-y-1 border-b border-border bg-card px-3 py-1 sm:gap-x-1 sm:px-6 lg:px-8">
+    <header className="sticky top-0 z-20 flex min-h-14 shrink-0 flex-wrap items-center gap-y-1 border-b border-border bg-background px-3 py-1 sm:gap-x-1 sm:px-6 lg:px-8">
       {navigating && (
         <span aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] overflow-hidden">
           <span className="block h-full w-1/2 rounded-full bg-primary/65 animate-nav-progress" />

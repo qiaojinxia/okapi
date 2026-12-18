@@ -797,7 +797,7 @@ test('支付收款独立页签：空库可见全部 4 个收款渠道、支持�
   expect(writes.at(-1)).toEqual({ key: 'payment_alipay', value: null })
 })
 
-test('门户按任务分组，搜索支持分组、空态、清空和回车跳转', async ({ page }) => {
+test('门户按任务分组，侧栏直接展示功能，键盘可进入密钥页', async ({ page }) => {
   await prepare(page)
   await page.goto('/portal/ledger')
   const nav = page.getByRole('navigation', { name: 'Navigation', exact: true })
@@ -805,21 +805,14 @@ test('门户按任务分组，搜索支持分组、空态、清空和回车跳�
   await expect(usage.getByRole('link')).toHaveCount(4)
   expect(await usage.locator('a').evaluateAll((links) => links.map((link) => link.getAttribute('href'))))
     .toEqual(['/portal/keys', '/portal/models', '/portal/playground', '/portal/logs'])
-  const search = page.getByRole('searchbox', { name: 'Find a feature' })
-  await search.fill('billing')
-  // 账单分组：充值 / 订阅套餐 / 账户流水 / 邀请
-  await expect(nav.getByRole('link')).toHaveCount(4)
-  await search.fill('no-such-feature')
-  await expect(nav.getByRole('status')).toContainText('No matching features')
-  await search.press('Escape')
-  await expect(search).toHaveValue('')
-  await search.fill('keys')
-  await page.getByRole('button', { name: 'Clear', exact: true }).click()
-  await expect(search).toBeFocused()
-  await search.fill('keys')
-  await search.press('Enter')
+  const sidebar = page.locator('#app-navigation')
+  await expect(sidebar.locator('input, [role=search], kbd, .lucide-search')).toHaveCount(0)
+  await expect(nav.getByRole('link')).toHaveCount(11)
+  await sidebar.locator('a').first().focus()
+  await page.keyboard.press('Tab')
+  await expect(nav.getByRole('link').first()).toBeFocused()
+  await nav.locator('a[href="/portal/keys"]').press('Enter')
   await expect(page).toHaveURL(/\/portal\/keys$/)
-  await expect(search).toHaveValue('')
   await expect(nav.locator('[aria-current=page]')).toHaveAttribute('href', '/portal/keys')
 })
 
@@ -883,24 +876,59 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
   })
 }
 
-test('无管理权限不显示工作区入口，搜索也不泄漏受限功能', async ({ page }) => {
+test('无管理权限不显示工作区入口，访问受限地址回门户', async ({ page }) => {
   await prepare(page, [])
   await page.goto('/portal/ledger')
-  await expect(page.getByRole('complementary').locator('a[href="/admin"]')).toHaveCount(0)
+  const sidebar = page.getByRole('complementary')
+  await expect(sidebar.locator('nav a[href="/portal/ledger"]')).toBeVisible()
+  await expect(sidebar.locator('a[href^="/admin"]')).toHaveCount(0)
   await page.goto('/admin/settings')
-  await page.getByRole('searchbox', { name: 'Find a feature' }).fill('channels')
-  await expect(page.getByRole('navigation', { name: 'Navigation', exact: true }).getByRole('link')).toHaveCount(0)
-  // 返回门户固定在搜索区外，零结果时仍然可以离开。
-  await expect(page.getByRole('complementary').locator('a[href="/portal"]')).toBeVisible()
+  await expect(page).toHaveURL(/\/portal$/)
+  await expect(sidebar.locator('nav a[href="/portal"]')).toHaveAttribute('aria-current', 'page')
+  await expect(sidebar.locator('a[href^="/admin"]')).toHaveCount(0)
 })
 
-test('图标侧栏仍有可访问名称，搜索可展开并定位输入框，折叠偏好保留', async ({ page }) => {
+for (const theme of ['light', 'dark'] as const) {
+  test(`侧栏配色 ${theme}：导航沿用工作区底色，品牌栏与顶栏对齐，收起后仍有当前页标记`, async ({ page }) => {
+    await prepare(page)
+    await page.addInitScript(value => localStorage.setItem('okapi.theme', value), theme)
+    await page.setViewportSize({ width: 1366, height: 768 })
+    await page.goto('/admin/roles')
+    const sidebar = page.locator('#app-navigation')
+    const current = sidebar.locator('nav [aria-current=page]')
+    await expect(current).toHaveAttribute('href', '/admin/roles')
+    const bar = page.getByRole('banner')
+    const background = await sidebar.evaluate(n => getComputedStyle(n.parentElement!).backgroundColor)
+    await expect(bar).toHaveCSS('background-color', background)
+    await expect(sidebar).toHaveCSS('background-color', background)
+    const brand = sidebar.locator(':scope > :first-child')
+    await expect(brand).toHaveCSS('background-color', background)
+    await expect(brand).toHaveCSS('height', await bar.evaluate(n => getComputedStyle(n).height))
+    const card = await page.evaluate(() => {
+      const sample = document.createElement('div')
+      sample.style.backgroundColor = 'var(--card)'
+      document.body.appendChild(sample)
+      const color = getComputedStyle(sample).backgroundColor
+      sample.remove()
+      return color
+    })
+    expect(card).not.toBe(background)
+    await expect(current).toHaveCSS('background-color', card)
+    await expect(current.locator('[data-slot=nav-indicator]')).toBeInViewport({ ratio: 1 })
+    await bar.getByRole('button', { name: 'Collapse sidebar' }).click()
+    await expect(bar.getByRole('button', { name: 'Expand sidebar' })).toBeVisible()
+    await expect(current.locator('[data-slot=nav-indicator]')).toBeInViewport({ ratio: 1 })
+  })
+}
+
+test('图标侧栏保留可访问名称和折叠偏好，不再拦截搜索快捷键', async ({ page }) => {
   await prepare(page)
   await page.goto('/portal/ledger')
   await page.getByRole('button', { name: 'Collapse sidebar' }).click()
   await expect(page.getByRole('navigation').locator('a[href="/portal/keys"]')).toHaveAccessibleName(/.+/)
   await page.reload()
-  await expect(page.getByRole('button', { name: 'Expand sidebar' })).toBeVisible()
+  const expand = page.getByRole('button', { name: 'Expand sidebar' })
+  await expect(expand).toBeVisible()
   const keys = page.getByRole('navigation').locator('a[href="/portal/keys"]')
   await keys.focus()
   const tip = page.getByRole('tooltip')
@@ -909,8 +937,14 @@ test('图标侧栏仍有可访问名称，搜索可展开并定位输入框，�
   await page.keyboard.press('Escape')
   await expect(tip).toHaveCount(0)
   await expect(keys).toBeFocused()
-  await page.getByRole('button', { name: 'Find a feature' }).click()
-  await expect(page.getByRole('searchbox', { name: 'Find a feature' })).toBeFocused()
+  await expect(page.locator('#app-navigation .lucide-search')).toHaveCount(0)
+  const unhandled = await keys.evaluate(node => [{ key: '/' }, { key: 'k', ctrlKey: true }, { key: 'k', metaKey: true }]
+    .map(event => node.dispatchEvent(new KeyboardEvent('keydown', { ...event, bubbles: true, cancelable: true }))))
+  expect(unhandled).toEqual([true, true, true])
+  await expect(keys).toBeFocused()
+  await expand.click()
+  await expect(page.getByRole('button', { name: 'Collapse sidebar' })).toBeVisible()
+  await expect(page.locator('#app-navigation input')).toHaveCount(0)
 })
 
 test('手机导航锁定背景、循环焦点，Esc 和当前页链接均能关闭并恢复焦点', async ({ page }) => {
@@ -937,12 +971,8 @@ test('手机导航锁定背景、循环焦点，Esc 和当前页链接均能关�
   await expect(signOut).toBeFocused()
   await page.keyboard.press('Tab')
   await expect(first).toBeFocused()
-  const search = dialog.getByRole('searchbox')
-  await search.fill('missing')
-  await search.press('Escape')
-  await expect(dialog).toBeVisible()
-  await expect(search).toHaveValue('')
-  await search.press('Escape')
+  await expect(dialog.locator('input, [role=search], .lucide-search')).toHaveCount(0)
+  await page.keyboard.press('Escape')
   await expect(dialog).toHaveCount(0)
   await expect(opener).toBeFocused()
   await expect(page.locator('html')).not.toHaveCSS('overflow-y', 'hidden')
@@ -1077,18 +1107,18 @@ test('高级配置跳转专用表单，保存后刷新摘要并保留后续草�
   await expect(page.locator('#reg-gift')).toHaveValue('25')
 })
 
-test('中文输入法确认不触发搜索跳转，窄屏页签可定位且页面不横向溢出', async ({ page }) => {
+test('窄屏导航直接显示当前设置入口，页签可定位且页面不横向溢出', async ({ page }) => {
   await prepare(page, ['*'], 'zh-CN')
   await page.setViewportSize({ width: 320, height: 740 })
   await page.goto('/admin/settings')
   await page.getByRole('button', { name: '打开导航' }).click()
-  const search = page.getByRole('searchbox', { name: '搜索功能' })
-  await search.fill('settings')
-  await search.dispatchEvent('keydown', { key: 'Enter', code: 'Enter', isComposing: true, bubbles: true })
-  await expect(page.getByRole('dialog')).toBeVisible()
-  await expect(search).toHaveValue('settings')
-  await search.press('Escape')
-  await search.press('Escape')
+  const dialog = page.getByRole('dialog')
+  const current = dialog.locator('nav [aria-current=page]')
+  await expect(current).toHaveAttribute('href', '/admin/settings')
+  await expect(current).toBeInViewport({ ratio: 1 })
+  await expect(dialog.getByRole('searchbox')).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
   const tabs = page.getByRole('tablist')
   await tabs.getByRole('tab').first().focus()
   await page.keyboard.press('End')

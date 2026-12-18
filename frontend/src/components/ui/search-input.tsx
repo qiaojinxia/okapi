@@ -17,8 +17,6 @@ interface SearchInputProps
   onClear?: () => void
   /// 不画放大镜：占位文字已经说明用途、且紧挨着其他筛选控件时用。
   hideIcon?: boolean
-  /// 聚焦前在右侧展示的快捷键角标（如 `⌘K`），输入非空或获得焦点时自动隐藏。
-  shortcut?: string
   className?: string
   inputClassName?: string
 }
@@ -35,7 +33,6 @@ export function SearchInput({
   onClear,
   onKeyDown,
   hideIcon = false,
-  shortcut,
   className,
   inputClassName,
   ...props
@@ -75,21 +72,12 @@ export function SearchInput({
         }}
         className={cn(
           inputClass,
-          'h-9 w-full [&::-webkit-search-cancel-button]:appearance-none',
-          shortcut && value === '' ? 'pr-12' : 'pr-9',
+          'h-9 w-full pr-9 [&::-webkit-search-cancel-button]:appearance-none',
           hideIcon ? 'pl-3.5' : 'pl-9',
           inputClassName,
         )}
         {...props}
       />
-      {value === '' && shortcut !== undefined && (
-        <kbd
-          aria-hidden
-          className="pointer-events-none absolute right-2 hidden items-center rounded border border-border/80 bg-muted/60 px-1.5 py-0.5 font-sans text-[10px] font-medium leading-none text-muted-foreground group-focus-within/search:hidden md:inline-flex"
-        >
-          {shortcut}
-        </kbd>
-      )}
       <AnimatePresence initial={false}>
         {value !== '' && (
           <m.button
