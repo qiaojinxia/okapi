@@ -12,11 +12,18 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use bytes::Bytes;
 use okapi_api::codes;
-use okapi_domain::{ModelCode, TokenUsage};
+use okapi_domain::pool_policy::EffectivePoolPolicy;
+use okapi_domain::{ModelCode, Money, TokenUsage};
 use okapi_kernel::clients::ClientIdentity;
 use okapi_kernel::error::AppError;
-use okapi_kernel::sched_redis::response_affinity;
+use okapi_kernel::policies::ConversationArchivePolicy;
+use okapi_kernel::sched_redis::response_affinity::{self, ResponseParent};
+use okapi_pricing::{CalcContext, PriceBook, Quote};
+use okapi_providers::profiles::AdmissionHints;
 use okapi_providers::reasoning::{self, ReasoningDirective};
+use okapi_store::AuthedKey;
+use okapi_store::channels::ResolvedModel;
+use okapi_store::pool_policy::StoredPoolPolicy;
 use std::sync::Arc;
 use std::time::Instant;
 use uuid::Uuid;
@@ -84,72 +91,24 @@ pub(super) async fn handle_chat(
     outcome
 }
 
-// HTTP 与 Responses WS 每轮共用的鉴权、限额、报价与预扣链。
-#[allow(clippy::too_many_lines, clippy::too_many_arguments)]
-pub(super) async fn prepare_chat(
+struct PrefetchedInputs {
+    response_parent: Option<ResponseParent>,
+    rules_in: super::super::rule_inputs::RuleInputs,
+    stored_policy: Arc<StoredPoolPolicy>,
+    member_limit_result: Result<(), AppError>,
+}
+
+/// 首字前独立只读 IO 并发收敛（Responses 父绑定 / 规则输入 / 池策略 / 成员与令牌周期消费）；
+/// `member_limit_result` 延迟到预扣前再 `?` 抛出，保持与 `tools` / `price_above_max` 一致的错误优先级且零副作用。
+async fn prefetch_admission_inputs(
     state: &AppState,
-    headers: &HeaderMap,
+    book: &PriceBook,
+    key: &AuthedKey,
+    ingress: Ingress,
     body: &Bytes,
     parsed: Option<&serde_json::Value>,
-    request_id: Uuid,
-    started: Instant,
-    ingress: Ingress,
-    info: &ProbeInfo,
-) -> Result<RequestBilling, AppError> {
-    let key = match &info.authenticated {
-        Some(key) => Arc::clone(key),
-        None => super::super::auth::authenticate_data_plane(state, headers).await?,
-    };
-
-    // 模型解析（#3001 + §5.1）：别名→canonical + max_output；60s 进程缓存消除热路径 PG 读；
-    // 未命中剥 reasoning 后缀重试（§4.4）
-    let Some((meta, directive, variant)) =
-        resolve_with_directive(state, &info.requested_model).await?
-    else {
-        return Err(AppError::new(StatusCode::NOT_FOUND, codes::MODEL_NOT_FOUND));
-    };
-    let canonical = meta.canonical.clone();
-    if !key.allows_model(&canonical) {
-        return Err(AppError::new(
-            StatusCode::FORBIDDEN,
-            codes::MODEL_NOT_ALLOWED,
-        ));
-    }
-
-    // 请求体只在缺席（如 WS 入口）时解析一次：图片 / 附件估算、Responses 父绑定、原生工具与推理意图共用。
-    let owned_parsed: Option<serde_json::Value> = if parsed.is_none() {
-        serde_json::from_slice(body).ok()
-    } else {
-        None
-    };
-    let parsed = parsed.or(owned_parsed.as_ref());
-    if let Some(value) = parsed {
-        okapi_engine::content_filter::enforce_text(
-            state,
-            okapi_engine::content_filter::FilterContext {
-                headers,
-                key: &key,
-                request_id,
-                endpoint: ingress.endpoint(),
-                model: &canonical,
-            },
-            |max_bytes| okapi_kernel::content_filter::extract_chat_text(value, max_bytes),
-        )
-        .await?;
-    }
-
-    let book = state.pricebook.load();
-    let pin = super::super::channel_test::current();
-    // 分组的有序池列表里第一个登记了这个型号的池作主池（用它的调度策略），其后依次兜底
-    let serving =
-        super::super::candidates::serving_chain(state, &canonical, &key.pool_chain()).await;
-    let primary_pool = serving
-        .first()
-        .map_or(okapi_store::channels::DEFAULT_POOL, String::as_str);
-    let following: Vec<&str> = serving.iter().skip(1).map(String::as_str).collect();
-
-    // 首字前独立只读 IO 并发收敛（Responses 父绑定 / 规则输入 / 池策略 / 成员与令牌周期消费只读查询）；
-    // `member_limit_result` 延迟到预扣前再 `?` 抛出，保持与 `tools` / `price_above_max` 完全一致的错误优先级且零副作用。
+    primary_pool: &str,
+) -> Result<PrefetchedInputs, AppError> {
     let (response_parent, rules_in, stored_policy, member_limit_result) = Box::pin(async {
         let parent_fut = async {
             if matches!(ingress, Ingress::Responses | Ingress::ResponsesCompact) {
@@ -171,29 +130,35 @@ pub(super) async fn prepare_chat(
         };
         tokio::join!(
             parent_fut,
-            super::super::rule_inputs::collect(state, &book, key.user_id),
+            super::super::rule_inputs::collect(state, book, key.user_id),
             state.load_pool_policy(primary_pool),
-            super::super::auth::check_member_limit(state, &key),
+            super::super::auth::check_member_limit(state, key),
         )
     })
     .await;
-    let response_parent = response_parent?;
-    let now = chrono::Utc::now();
-    // 计价名（§11.25）：变体在价簿里配了价就按变体收，否则回退基座——修饰符改的是
-    // 上游行为，站长愿不愿意为它单独定价是另一回事，没配价不该让请求失败。
-    // 路由仍用 `canonical`：渠道声明的是基座模型名。
-    let billing_model = variant
-        .filter(|v| book.has_model(&ModelCode::from(v.as_str())))
-        .unwrap_or_else(|| canonical.clone());
-    // 预扣按请求声明档估（贵档多预扣；结算档只降不升另选）
-    let calc = super::super::admission::calc_context(
-        &key,
-        billing_model.as_str(),
+    Ok(PrefetchedInputs {
+        response_parent: response_parent?,
         rules_in,
-        now,
-        info.service_tier.clone(),
-    );
+        stored_policy,
+        member_limit_result,
+    })
+}
 
+struct PrimaryEstimate {
+    est_prompt: u32,
+    density: u32,
+    completion_cap: u32,
+    server_tools: super::super::server_tools::ToolAdmission,
+    base_usage: TokenUsage,
+}
+
+fn estimate_primary_usage(
+    ingress: Ingress,
+    info: &ProbeInfo,
+    meta: &ResolvedModel,
+    body: &Bytes,
+    parsed: Option<&serde_json::Value>,
+) -> Result<PrimaryEstimate, AppError> {
     // 估价（预扣补全缺省 = models.max_output，无则 2048，§5.1）
     let est_prompt = info.prompt_tokens;
     let density = estimate::prompt_density(est_prompt, info.prompt_chars);
@@ -229,150 +194,138 @@ pub(super) async fn prepare_chat(
         reasoning_tokens: 0,
         ..TokenUsage::default()
     };
-    let req_features = okapi_domain::pool_policy::RequestFeatures {
-        model: &canonical,
-        prompt_tokens: est_prompt,
-        has_tools: info.needs_tools || server_tools.has_tools(),
-        has_warm_cache: false,
-        session_key: info.session.as_deref(),
-    };
-    let effective_policy = Arc::new(stored_policy.resolve(&following, &req_features));
-    let pool_chain: Vec<&str> = match &pin {
-        Some(pin) => pin.pools.iter().map(String::as_str).collect(),
-        None => effective_policy
-            .pool_chain
-            .iter()
-            .map(String::as_str)
-            .collect(),
-    };
-    let est_usage = with_admission_hints(
+    Ok(PrimaryEstimate {
+        est_prompt,
+        density,
+        completion_cap,
+        server_tools,
         base_usage,
-        admission_hints(state, &canonical, &pool_chain).await,
-    );
-    // 降级型号可能只登记在列表里排在主池前面的池：估预扣按整个配置的池列表找候选
-    let configured_pools: Vec<&str> = match &pin {
-        Some(pin) => pin.pools.iter().map(String::as_str).collect(),
-        None => key.pool_chain(),
-    };
-    server_tools.admit(&book, &calc.model);
-    let est_quote = server_tools.quote(&book, &calc, est_usage)?;
+    })
+}
 
-    // reasoning 意图归一（§11.26）：模型名后缀是一条路，请求体参数是另一条，
-    // 合并到同一个 directive 后交给三向注入。**参数优先**——它是本次请求的显式意图。
-    // 合并只影响"往上游注入什么"，不影响上面 `variant` 已经定下的计费名：
-    // 与 OpenRouter 一致，只有模型名上的变体改计价，请求参数不改。
-    // 请求体上面已经解析过一次（`parsed`），推理意图与路由偏好直接从它取，别再各读一遍原文：
-    // 带 thinking 的请求（Claude Code 几乎全是）会让原文版的子串粗筛恒为真，白白多出整份解析。
-    let request_reasoning = match parsed {
-        Some(value) => reasoning::parse_request_value(value),
-        None => reasoning::parse_request(body),
-    };
-    let directive = request_reasoning.merge(directive);
-    // 顶层有没有统一 `reasoning` 对象：没有的话转发前的摘除什么也摘不到。解析失败（理论上不会：
-    // 入口已经解析过）按「有」走原来的路径。
-    let unified_reasoning = if parsed.is_none_or(reasoning::has_unified_object) {
-        UnifiedReasoning::Present
-    } else {
-        UnifiedReasoning::Absent
-    };
-
-    // 请求级单价上限（§11.24）：拿快照里的**最终**单价判——它已经过模型/分组/个人系数与
-    // 修饰器全链，正是这次真会按之的价。判在预扣之前：超限直接拒，别扣了钱再让用户发现贵。
-    let prefs = match parsed {
-        Some(value) => super::super::routing_prefs::parse_value(value)?,
-        None => super::super::routing_prefs::parse(body)?,
-    };
-    if let Some(over) = price_above_max(&est_quote, &prefs) {
-        return Err(
-            AppError::new(StatusCode::PAYMENT_REQUIRED, codes::PRICE_ABOVE_MAX).with_param(over),
-        );
+async fn resolve_fallbacks(
+    state: &AppState,
+    canonical: &str,
+    eligible: &[&str],
+    configured_pools: &[&str],
+) -> Result<Vec<(ResolvedModel, AdmissionHints)>, AppError> {
+    match eligible {
+        [] => Ok(Vec::new()),
+        [fb] => {
+            if let Some(fallback) = resolve_model(state, fb).await?
+                && fallback.canonical != canonical
+            {
+                let hints = admission_hints(state, &fallback.canonical, configured_pools).await;
+                Ok(vec![(fallback, hints)])
+            } else {
+                Ok(Vec::new())
+            }
+        }
+        many => {
+            let results = Box::pin(futures::future::join_all(many.iter().map(|fb| async {
+                let Some(fallback) = resolve_model(state, fb).await? else {
+                    return Ok::<_, AppError>(None);
+                };
+                if fallback.canonical == canonical {
+                    return Ok(None);
+                }
+                let hints = admission_hints(state, &fallback.canonical, configured_pools).await;
+                Ok(Some((fallback, hints)))
+            })))
+            .await;
+            let mut out = Vec::with_capacity(many.len());
+            for item in results {
+                if let Some(pair) = item? {
+                    out.push(pair);
+                }
+            }
+            Ok(out)
+        }
     }
+}
 
-    // Freeze every usable one-hop fallback before reserve. Never discover a dearer
-    // fallback after the hold has already been established.
-    let mut reserved_amount = est_quote.amount;
-    let mut reserved_tokens = reserved_token_count(&est_usage);
+struct FallbackFreezeCtx<'a> {
+    key: &'a AuthedKey,
+    book: &'a PriceBook,
+    calc: &'a CalcContext,
+    info: &'a ProbeInfo,
+    ingress: Ingress,
+    canonical: &'a str,
+    meta: &'a ResolvedModel,
+    quoted: &'a PrimaryQuote,
+    prefs: &'a super::super::routing_prefs::RoutingPrefs,
+    configured_pools: &'a [&'a str],
+    include_fallbacks: bool,
+}
+
+struct FrozenReservation {
+    reserved_amount: Money,
+    reserved_tokens: u64,
+    fallback_models: Vec<AdmittedFallback>,
+    snapshot: Arc<serde_json::Value>,
+}
+
+/// Freeze every usable one-hop fallback before reserve. Never discover a dearer
+/// fallback after the hold has already been established.
+async fn freeze_reservation(
+    state: &AppState,
+    ctx: &FallbackFreezeCtx<'_>,
+) -> Result<FrozenReservation, AppError> {
+    let mut reserved_amount = ctx.quoted.est_quote.amount;
+    let mut reserved_tokens = reserved_token_count(&ctx.quoted.est_usage);
     let mut fallback_models = Vec::new();
     let mut reservation_candidates = vec![super::super::reservation::Candidate::new(
         "primary",
-        &canonical,
-        calc.model.as_str(),
-        est_usage,
-        &est_quote,
+        ctx.canonical,
+        ctx.calc.model.as_str(),
+        ctx.quoted.est_usage,
+        &ctx.quoted.est_quote,
     )?];
-    // 测试钉住了渠道：换模型就不是在测它了
-    if prefs.allow_fallbacks && response_parent.is_none() && pin.is_none() {
-        let eligible: Vec<&str> = meta
+    if ctx.include_fallbacks {
+        let eligible: Vec<&str> = ctx
+            .meta
             .fallback_models
             .iter()
-            .filter(|fb| *fb != &canonical && key.allows_model(fb))
+            .filter(|fb| fb.as_str() != ctx.canonical && ctx.key.allows_model(fb))
             .map(String::as_str)
             .collect();
-        let resolved_fallbacks: Vec<(
-            okapi_store::channels::ResolvedModel,
-            okapi_providers::profiles::AdmissionHints,
-        )> = match eligible.as_slice() {
-            [] => Vec::new(),
-            [fb] => {
-                if let Some(fallback) = resolve_model(state, fb).await?
-                    && fallback.canonical != canonical
-                {
-                    let hints =
-                        admission_hints(state, &fallback.canonical, &configured_pools).await;
-                    vec![(fallback, hints)]
-                } else {
-                    Vec::new()
-                }
-            }
-            many => {
-                let results = Box::pin(futures::future::join_all(many.iter().map(|fb| async {
-                    let Some(fallback) = resolve_model(state, fb).await? else {
-                        return Ok::<_, AppError>(None);
-                    };
-                    if fallback.canonical == canonical {
-                        return Ok(None);
-                    }
-                    let hints =
-                        admission_hints(state, &fallback.canonical, &configured_pools).await;
-                    Ok(Some((fallback, hints)))
-                })))
-                .await;
-                let mut out = Vec::with_capacity(many.len());
-                for item in results {
-                    if let Some(pair) = item? {
-                        out.push(pair);
-                    }
-                }
-                out
-            }
-        };
-        for (fallback, hints) in resolved_fallbacks {
-            let mut fallback_calc = calc.clone();
+        for (fallback, hints) in
+            resolve_fallbacks(state, ctx.canonical, &eligible, ctx.configured_pools).await?
+        {
+            let mut fallback_calc = ctx.calc.clone();
             fallback_calc.model = ModelCode::from(fallback.canonical.as_str());
             let fallback_cap = admitted_completion_cap(
-                ingress,
-                info.completion_cap_req,
+                ctx.ingress,
+                ctx.info.completion_cap_req,
                 fallback.max_output.and_then(|n| u32::try_from(n).ok()),
             );
             let fallback_usage = with_admission_hints(
                 TokenUsage {
-                    completion_tokens: fallback_cap.saturating_mul(info.choices),
-                    ..base_usage
+                    completion_tokens: fallback_cap.saturating_mul(ctx.info.choices),
+                    ..ctx.quoted.estimate.base_usage
                 },
                 hints,
             );
-            // 兜底链里没给工具定价的备选模型直接跳过，不拖垮整个请求
-            if !server_tools.allows_fallback(&book, &fallback_calc.model) {
+            // 兜底链里没给工具定价、报价失败、超单价上限或冻结失败的备选直接跳过，不拖垮主模型
+            if !ctx
+                .quoted
+                .estimate
+                .server_tools
+                .allows_fallback(ctx.book, &fallback_calc.model)
+            {
                 continue;
             }
-            let Ok(quote) = server_tools.quote(&book, &fallback_calc, fallback_usage) else {
+            let Ok(quote) =
+                ctx.quoted
+                    .estimate
+                    .server_tools
+                    .quote(ctx.book, &fallback_calc, fallback_usage)
+            else {
                 continue;
             };
-            if price_above_max(&quote, &prefs).is_some() {
+            if price_above_max(&quote, ctx.prefs).is_some() {
                 continue;
             }
-            // 备选模型冻结不下来（用量或报价过不了校验）就和上面几种情形一样跳过：
-            // 这条备选只是兜底，不该拖垮主模型本来可以放行的请求
             let candidate = match super::super::reservation::Candidate::new(
                 "fallback",
                 &fallback.canonical,
@@ -389,136 +342,390 @@ pub(super) async fn prepare_chat(
             reservation_candidates.push(candidate);
             reserved_amount = reserved_amount.max(quote.amount);
             reserved_tokens = reserved_tokens.max(reserved_token_count(&fallback_usage));
-            let has_tier_pricing = book.has_tiers(&fallback_calc.model);
+            let has_tier_pricing = ctx.book.has_tiers(&fallback_calc.model);
             fallback_models.push(AdmittedFallback {
                 model: fallback.canonical.clone(),
                 calc: fallback_calc,
                 completion_cap: fallback_cap,
                 default_output_cap: default_output_cap(
-                    info.completion_cap_req,
+                    ctx.info.completion_cap_req,
                     fallback.max_output.and_then(|n| u32::try_from(n).ok()),
                 ),
                 has_tier_pricing,
             });
         }
     }
-    let reservation_snapshot = Arc::new(super::super::reservation::freeze(
-        &info.requested_model,
+    let snapshot = Arc::new(super::super::reservation::freeze(
+        &ctx.info.requested_model,
         reserved_amount,
         reservation_candidates,
     )?);
-
-    // 团成员月度限额 & 令牌周期预算（已在首字前并发段读完，这里按原顺序校验零等待）
-    member_limit_result?;
-    // 分组级 [rpm, rph] + 用户×模型 RPM：单次原子 Lua 往返（任一超限不空耗其他轴配额）
-    super::super::admission::check_group_and_model_rates(state, &key, &canonical).await?;
-    // 存档策略在预扣之前读：设置缓存未命中会查 PG 而挂起。调用方拿到 bill 后才装 CancelRefund，
-    // 预扣之后若还有 await，客户端恰在此时断开，预扣和并发槽就要悬到 TTL 过期才释放。
-    let archive_policy = state.conversation_archive_policy().await;
-
-    // 预扣（余额 + RPM/TPM/RPD + 并发，单 Lua 原子）
-    let super::super::admission::Reserved {
-        pool: reservation_pool,
-        source_window,
-    } = super::super::admission::reserve(
-        state,
-        &key,
-        request_id,
+    Ok(FrozenReservation {
         reserved_amount,
         reserved_tokens,
-        now,
-    )
-    .await?;
+        fallback_models,
+        snapshot,
+    })
+}
 
-    // —— 预扣已建立：此后一切失败路径必须退款（settle_failure），返回 bill 之前不能再有 await ——
-    let bill_model_for_tier = canonical.clone();
+struct BillingInputs<'a> {
+    state: &'a AppState,
+    headers: &'a HeaderMap,
+    body: &'a Bytes,
+    parsed: Option<&'a serde_json::Value>,
+    request_id: Uuid,
+    started: Instant,
+    ingress: Ingress,
+    info: &'a ProbeInfo,
+    key: &'a AuthedKey,
+    meta: &'a ResolvedModel,
+    canonical: String,
+    book: Arc<PriceBook>,
+    calc: CalcContext,
+    quoted: PrimaryQuote,
+    intent: RequestIntent,
+    response_parent: Option<ResponseParent>,
+    pin: Option<super::super::channel_test::ChannelPin>,
+    frozen: FrozenReservation,
+    archive_policy: ConversationArchivePolicy,
+}
+
+/// 预扣已建立后的**纯同步**装配：刻意不为 `async`，在编译期保证
+/// `admission::reserve(...).await?` 之后到调用方装上 `CancelRefund` 之间绝无 `.await`
+/// （避免客户端在此窗口断开导致预扣与并发槽悬到 TTL 过期）。
+fn finalize_billing(
+    input: BillingInputs<'_>,
+    reserved: super::super::admission::Reserved,
+) -> RequestBilling {
     let trace = super::super::diagnostics::Trace::current()
-        .unwrap_or_else(|| super::super::diagnostics::Trace::new(headers));
-    if let Some(directive) = directive {
+        .unwrap_or_else(|| super::super::diagnostics::Trace::new(input.headers));
+    if let Some(directive) = input.intent.directive {
         trace.set(
             "reasoning_effort",
             serde_json::json!(directive.effective_effort().as_str()),
         );
     }
-    if !effective_policy.matched_rules.is_empty() {
+    if !input.quoted.effective_policy.matched_rules.is_empty() {
         trace.set(
             "pool_policy_rules",
-            serde_json::json!(&effective_policy.matched_rules),
+            serde_json::json!(&input.quoted.effective_policy.matched_rules),
         );
     }
-    let effective_strategy = Some(effective_policy.strategy.clone());
-    let archive = (archive_policy.enabled && pin.is_none()).then(|| {
-        Arc::new(match parsed {
+    let effective_strategy = Some(input.quoted.effective_policy.strategy.clone());
+    let archive = (input.archive_policy.enabled && input.pin.is_none()).then(|| {
+        Arc::new(match input.parsed {
             Some(value) => okapi_engine::conversation_archive::prepare_request_value(
                 value,
-                archive_policy.max_body_bytes(),
+                input.archive_policy.max_body_bytes(),
             ),
             None => okapi_engine::conversation_archive::prepare_request(
-                body,
-                archive_policy.max_body_bytes(),
+                input.body,
+                input.archive_policy.max_body_bytes(),
             ),
         })
     });
-    let claude_code_native = ingress == Ingress::Anthropic
-        && okapi_providers::profiles::is_native_claude_code(body, user_agent(headers));
+    let claude_code_native = input.ingress == Ingress::Anthropic
+        && okapi_providers::profiles::is_native_claude_code(input.body, user_agent(input.headers));
     let client_identity =
-        ClientIdentity::detect(headers).with_claude_code_native(claude_code_native);
-    let bill = RequestBilling {
+        ClientIdentity::detect(input.headers).with_claude_code_native(claude_code_native);
+    let has_tier_pricing = input
+        .book
+        .has_tiers(&ModelCode::from(input.canonical.as_str()));
+    RequestBilling {
         trace,
-        state: state.clone(),
-        ingress,
-        book: Arc::clone(&book),
-        calc,
-        prefs,
-        unified_reasoning,
-        user_id: key.user_id,
-        key_id: key.key_id,
-        member_user_id: key.member_user_id,
-        request_id,
-        reservation_pool,
-        source_window,
-        est_prompt,
-        density,
-        completion_cap,
-        choices: info.choices,
+        state: input.state.clone(),
+        ingress: input.ingress,
+        book: input.book,
+        calc: input.calc,
+        prefs: input.intent.prefs,
+        unified_reasoning: input.intent.unified_reasoning,
+        user_id: input.key.user_id,
+        key_id: input.key.key_id,
+        member_user_id: input.key.member_user_id,
+        request_id: input.request_id,
+        reservation_pool: reserved.pool,
+        source_window: reserved.source_window,
+        est_prompt: input.quoted.estimate.est_prompt,
+        density: input.quoted.estimate.density,
+        completion_cap: input.quoted.estimate.completion_cap,
+        choices: input.info.choices,
         default_output_cap: default_output_cap(
-            info.completion_cap_req,
-            meta.max_output.and_then(|v| u32::try_from(v).ok()),
+            input.info.completion_cap_req,
+            input.meta.max_output.and_then(|v| u32::try_from(v).ok()),
         ),
-        directive,
-        model: canonical,
-        requested_model: info.requested_model.clone(),
-        group: key.group_code.clone(),
-        is_stream: info.stream,
-        started,
-        response_parent,
-        session: info.session.clone(),
+        directive: input.intent.directive,
+        model: input.canonical,
+        requested_model: input.info.requested_model.clone(),
+        group: input.key.group_code.clone(),
+        is_stream: input.info.stream,
+        started: input.started,
+        response_parent: input.response_parent,
+        session: input.info.session.clone(),
         client_type: client_identity.as_str(),
         claude_code_native,
-        codex_client: okapi_providers::profiles::codex_client::detect(headers),
-        client_ip: okapi_kernel::clients::detect_client_ip(headers),
-        client_headers: Arc::new(super::super::oauth_cred::client_headers(headers)),
-        user_agent: user_agent(headers).map(str::to_owned),
-        pools: match &pin {
+        codex_client: okapi_providers::profiles::codex_client::detect(input.headers),
+        client_ip: okapi_kernel::clients::detect_client_ip(input.headers),
+        client_headers: Arc::new(super::super::oauth_cred::client_headers(input.headers)),
+        user_agent: user_agent(input.headers).map(str::to_owned),
+        pools: match &input.pin {
             Some(pin) => pin.pools.clone(),
-            None => key.pool_chain().into_iter().map(str::to_owned).collect(),
+            None => input
+                .key
+                .pool_chain()
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
         },
-        pool_chain: pool_chain.iter().map(|p| (*p).to_owned()).collect(),
-        pin: pin.map(Arc::new),
+        pool_chain: input.quoted.pool_chain,
+        pin: input.pin.map(Arc::new),
         pool_strategy: effective_strategy,
-        effective_policy,
-        service_tier: info.service_tier.clone(),
-        has_tier_pricing: book.has_tiers(&ModelCode::from(bill_model_for_tier.as_str())),
-        fallback_models: Arc::new(fallback_models),
-        server_tools,
-        reserved_amount,
-        reservation_snapshot,
+        effective_policy: input.quoted.effective_policy,
+        service_tier: input.info.service_tier.clone(),
+        has_tier_pricing,
+        fallback_models: Arc::new(input.frozen.fallback_models),
+        server_tools: input.quoted.estimate.server_tools,
+        reserved_amount: input.frozen.reserved_amount,
+        reservation_snapshot: input.frozen.snapshot,
         downgraded_from: None,
         settlement: SettlementHandoff::default(),
         archive,
-    };
+    }
+}
 
-    Ok(bill)
+struct RequestIntent {
+    directive: Option<ReasoningDirective>,
+    unified_reasoning: UnifiedReasoning,
+    prefs: super::super::routing_prefs::RoutingPrefs,
+}
+
+fn resolve_request_intent(
+    body: &Bytes,
+    parsed: Option<&serde_json::Value>,
+    model_directive: Option<ReasoningDirective>,
+    est_quote: &Quote,
+) -> Result<RequestIntent, AppError> {
+    let request_reasoning = parsed.map_or_else(
+        || reasoning::parse_request(body),
+        reasoning::parse_request_value,
+    );
+    let directive = request_reasoning.merge(model_directive);
+    let unified_reasoning = if parsed.is_none_or(reasoning::has_unified_object) {
+        UnifiedReasoning::Present
+    } else {
+        UnifiedReasoning::Absent
+    };
+    let prefs = match parsed {
+        Some(value) => super::super::routing_prefs::parse_value(value)?,
+        None => super::super::routing_prefs::parse(body)?,
+    };
+    if let Some(over) = price_above_max(est_quote, &prefs) {
+        return Err(
+            AppError::new(StatusCode::PAYMENT_REQUIRED, codes::PRICE_ABOVE_MAX).with_param(over),
+        );
+    }
+    Ok(RequestIntent {
+        directive,
+        unified_reasoning,
+        prefs,
+    })
+}
+
+async fn authenticate_and_resolve(
+    state: &AppState,
+    headers: &HeaderMap,
+    info: &ProbeInfo,
+) -> Result<(Arc<AuthedKey>, ResolvedModel, Option<ReasoningDirective>, Option<String>), AppError> {
+    let key = match &info.authenticated {
+        Some(key) => Arc::clone(key),
+        None => super::super::auth::authenticate_data_plane(state, headers).await?,
+    };
+    let Some((meta, directive, variant)) =
+        resolve_with_directive(state, &info.requested_model).await?
+    else {
+        return Err(AppError::new(StatusCode::NOT_FOUND, codes::MODEL_NOT_FOUND));
+    };
+    if !key.allows_model(&meta.canonical) {
+        return Err(AppError::new(
+            StatusCode::FORBIDDEN,
+            codes::MODEL_NOT_ALLOWED,
+        ));
+    }
+    Ok((key, meta, directive, variant))
+}
+
+struct PrimaryQuoteCtx<'a> {
+    book: &'a PriceBook,
+    calc: &'a CalcContext,
+    stored_policy: &'a StoredPoolPolicy,
+    following: &'a [&'a str],
+    pin: Option<&'a super::super::channel_test::ChannelPin>,
+    info: &'a ProbeInfo,
+    canonical: &'a str,
+}
+
+struct PrimaryQuote {
+    estimate: PrimaryEstimate,
+    effective_policy: Arc<EffectivePoolPolicy>,
+    pool_chain: Vec<String>,
+    est_usage: TokenUsage,
+    est_quote: Quote,
+}
+
+async fn quote_primary_request(
+    state: &AppState,
+    ctx: &PrimaryQuoteCtx<'_>,
+    mut estimate: PrimaryEstimate,
+) -> Result<PrimaryQuote, AppError> {
+    let req_features = okapi_domain::pool_policy::RequestFeatures {
+        model: ctx.canonical,
+        prompt_tokens: estimate.est_prompt,
+        has_tools: ctx.info.needs_tools || estimate.server_tools.has_tools(),
+        has_warm_cache: false,
+        session_key: ctx.info.session.as_deref(),
+    };
+    let effective_policy = Arc::new(ctx.stored_policy.resolve(ctx.following, &req_features));
+    let pool_chain: Vec<String> = match ctx.pin {
+        Some(pin) => pin.pools.clone(),
+        None => effective_policy.pool_chain.clone(),
+    };
+    let pool_refs: Vec<&str> = pool_chain.iter().map(String::as_str).collect();
+    let est_usage = with_admission_hints(
+        estimate.base_usage,
+        admission_hints(state, ctx.canonical, &pool_refs).await,
+    );
+    estimate.server_tools.admit(ctx.book, &ctx.calc.model);
+    let est_quote = estimate.server_tools.quote(ctx.book, ctx.calc, est_usage)?;
+    Ok(PrimaryQuote {
+        estimate,
+        effective_policy,
+        pool_chain,
+        est_usage,
+        est_quote,
+    })
+}
+
+async fn enforce_request_filter(
+    state: &AppState,
+    ctx: okapi_engine::content_filter::FilterContext<'_>,
+    parsed: Option<&serde_json::Value>,
+) -> Result<(), AppError> {
+    if let Some(value) = parsed {
+        okapi_engine::content_filter::enforce_text(state, ctx, |max_bytes| {
+            okapi_kernel::content_filter::extract_chat_text(value, max_bytes)
+        })
+        .await?;
+    }
+    Ok(())
+}
+
+// HTTP 与 Responses WS 每轮共用的鉴权、限额、报价与预扣链。
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn prepare_chat(
+    state: &AppState,
+    headers: &HeaderMap,
+    body: &Bytes,
+    parsed: Option<&serde_json::Value>,
+    request_id: Uuid,
+    started: Instant,
+    ingress: Ingress,
+    info: &ProbeInfo,
+) -> Result<RequestBilling, AppError> {
+    let (key, meta, directive, variant) = authenticate_and_resolve(state, headers, info).await?;
+    let canonical = meta.canonical.clone();
+    // 鉴权与模型白名单通过后再按需解析请求体，避免未认证流量白耗解析开销。
+    let owned_parsed = parsed.is_none().then(|| serde_json::from_slice(body).ok()).flatten();
+    let parsed = parsed.or(owned_parsed.as_ref());
+    enforce_request_filter(
+        state,
+        okapi_engine::content_filter::FilterContext {
+            headers,
+            key: &key,
+            request_id,
+            endpoint: ingress.endpoint(),
+            model: &canonical,
+        },
+        parsed,
+    )
+    .await?;
+
+    let book = state.pricebook.load();
+    let pin = super::super::channel_test::current();
+    let serving =
+        super::super::candidates::serving_chain(state, &canonical, &key.pool_chain()).await;
+    let primary_pool = serving.first().map_or(okapi_store::channels::DEFAULT_POOL, String::as_str);
+    let following: Vec<&str> = serving.iter().skip(1).map(String::as_str).collect();
+    let prefetched =
+        prefetch_admission_inputs(state, &book, &key, ingress, body, parsed, primary_pool).await?;
+    let response_parent = prefetched.response_parent;
+    let now = chrono::Utc::now();
+    // 计价名（§11.25）：变体有价用变体，否则回退基座；路由仍用 `canonical`。
+    let billing_model = variant
+        .filter(|v| book.has_model(&ModelCode::from(v.as_str())))
+        .unwrap_or_else(|| canonical.clone());
+    let calc = super::super::admission::calc_context(
+        &key, &billing_model, prefetched.rules_in, now, info.service_tier.clone(),
+    );
+    let estimate = estimate_primary_usage(ingress, info, &meta, body, parsed)?;
+    let quote_ctx = PrimaryQuoteCtx {
+        book: &book,
+        calc: &calc,
+        stored_policy: &prefetched.stored_policy,
+        following: &following,
+        pin: pin.as_ref(),
+        info,
+        canonical: &canonical,
+    };
+    let quoted = quote_primary_request(state, &quote_ctx, estimate).await?;
+    let intent = resolve_request_intent(body, parsed, directive, &quoted.est_quote)?;
+    let configured_pools: Vec<&str> = pin.as_ref().map_or_else(
+        || key.pool_chain(),
+        |p| p.pools.iter().map(String::as_str).collect(),
+    );
+    let freeze_ctx = FallbackFreezeCtx {
+        key: &key,
+        book: &book,
+        calc: &calc,
+        info,
+        ingress,
+        canonical: &canonical,
+        meta: &meta,
+        quoted: &quoted,
+        prefs: &intent.prefs,
+        configured_pools: &configured_pools,
+        include_fallbacks: intent.prefs.allow_fallbacks && response_parent.is_none() && pin.is_none(),
+    };
+    let frozen = freeze_reservation(state, &freeze_ctx).await?;
+
+    prefetched.member_limit_result?;
+    super::super::admission::check_group_and_model_rates(state, &key, &canonical).await?;
+    let archive_policy = state.conversation_archive_policy().await;
+    let (amount, tokens) = (frozen.reserved_amount, frozen.reserved_tokens);
+    let reserved =
+        super::super::admission::reserve(state, &key, request_id, amount, tokens, now).await?;
+    Ok(finalize_billing(
+        BillingInputs {
+            state,
+            headers,
+            body,
+            parsed,
+            request_id,
+            started,
+            ingress,
+            info,
+            key: &key,
+            meta: &meta,
+            canonical,
+            book: Arc::clone(&book),
+            calc,
+            quoted,
+            intent,
+            response_parent,
+            pin,
+            frozen,
+            archive_policy,
+        },
+        reserved,
+    ))
 }
 
 /// 模型级降级（DESIGN §3.4.1）：请求模型**零可用候选**（渠道停用/冷却/全被限住）
