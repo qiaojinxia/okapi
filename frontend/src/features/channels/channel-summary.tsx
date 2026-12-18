@@ -15,6 +15,15 @@ export interface ChannelSummaryData extends Pick<EnrichedChannelRow, 'channel' |
   onBalance: () => void
 }
 
+export function ChannelConcurrency({ channel, onEdit }: { channel: EnrichedChannelRow['channel']; onEdit: () => void }) {
+  const { t } = useTranslation()
+  if (channel.keys.length !== 1) return null
+  return <button type="button" data-slot="channel-concurrency" onClick={onEdit}
+    className="-mx-1 min-h-6 rounded px-1 font-medium whitespace-nowrap text-primary-ink tabular-nums underline decoration-dotted underline-offset-4 transition-colors hover:bg-primary-soft focus-visible:outline-2 focus-visible:outline-ring max-md:min-h-9">
+    {t('admin:channelConcurrencyChip', { value: channel.keys[0].max_concurrency ?? t('team:noLimit') })}
+  </button>
+}
+
 interface SummaryProps extends ChannelSummaryData {
   layout?: 'list' | 'card'
   supportsBalance: boolean

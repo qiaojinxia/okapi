@@ -1,7 +1,7 @@
 //! 用户自助门户 API key 仓储：列表、限速上限读取、原子轮换与删除前快照。
 
 use crate::error::StoreError;
-use crate::listing::{Page, Slice, count_unless_all, len_as_total};
+use crate::listing::{Page, Slice, like_pattern};
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 use sqlx::PgPool;
@@ -35,9 +35,11 @@ pub async fn list_user_keys(
     pg: &PgPool,
     user_id: i64,
     delegated_key: Option<i64>,
+    query: Option<&str>,
     slice: Slice,
-) -> Result<Page<PortalKeyRow>, StoreError> {
-    let (data, total) = tokio::try_join!(
+) -> Result<(Page<PortalKeyRow>, bool), StoreError> {
+    let pattern = like_pattern(query);
+    let (data, (total, has_usage)) = tokio::try_join!(
         sqlx::query_as::<_, PortalKeyRow>(
             r"
             SELECT id, name, key_prefix, status, used_micro,
@@ -47,30 +49,32 @@ pub async fn list_user_keys(
                    expires_at, last_used_at, created_at
             FROM api_keys
             WHERE user_id = $1 AND deleted_at IS NULL AND session_hash IS NULL
-              AND ($4::bigint IS NULL OR id = $4)
+              AND ($2::bigint IS NULL OR id = $2)
+              AND ($3::text IS NULL OR name ILIKE $3 OR key_prefix ILIKE $3 OR group_override ILIKE $3)
             ORDER BY id
-            LIMIT $2 OFFSET $3
+            LIMIT $4 OFFSET $5
             ",
         )
         .bind(user_id)
+        .bind(delegated_key)
+        .bind(pattern.as_deref())
         .bind(slice.limit)
         .bind(slice.offset)
-        .bind(delegated_key)
         .fetch_all(pg),
-        count_unless_all(
-            slice,
-            sqlx::query_scalar::<_, i64>(
-                r"SELECT COUNT(*)::bigint FROM api_keys
-                  WHERE user_id = $1 AND deleted_at IS NULL AND session_hash IS NULL
-                    AND ($2::bigint IS NULL OR id = $2)",
-            )
-            .bind(user_id)
-            .bind(delegated_key)
-            .fetch_one(pg),
-        ),
+        sqlx::query_as::<_, (i64, bool)>(
+            r"SELECT COUNT(*) FILTER (WHERE $3::text IS NULL OR name ILIKE $3
+                        OR key_prefix ILIKE $3 OR group_override ILIKE $3),
+                     COALESCE(BOOL_OR(last_used_at IS NOT NULL OR used_micro > 0), false)
+              FROM api_keys
+              WHERE user_id = $1 AND deleted_at IS NULL AND session_hash IS NULL
+                AND ($2::bigint IS NULL OR id = $2)",
+        )
+        .bind(user_id)
+        .bind(delegated_key)
+        .bind(pattern.as_deref())
+        .fetch_one(pg),
     )?;
-    let total = total.unwrap_or_else(|| len_as_total(data.len()));
-    Ok(Page { data, total })
+    Ok((Page { data, total }, has_usage))
 }
 
 #[derive(Debug, sqlx::FromRow)]

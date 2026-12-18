@@ -33,7 +33,7 @@ async function prepare(page: Page, { session = true, status = 'available' } = {}
 }
 
 const label = '复制 production（#42）的完整 Token'
-test('密钥复制：Token 首列按钮紧邻脱敏值、按需获取完整值，刷新仍可复制且不持久化明文', async ({ page, context }) => {
+test('密钥复制：Token 列按钮紧邻脱敏值、按需获取完整值，刷新仍可复制且不持久化明文', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   const copies = await prepare(page)
   await page.setViewportSize({ width: 1440, height: 900 })
@@ -41,8 +41,9 @@ test('密钥复制：Token 首列按钮紧邻脱敏值、按需获取完整值�
   const button = page.getByRole('button', { name: label })
   await expect(button).toBeVisible()
   expect(copies).toHaveLength(0)
-  await expect(page.getByRole('columnheader').first()).toHaveText('Token')
-  const cell = page.locator('tbody td').first()
+  await expect(page.getByRole('columnheader').first()).toHaveText('名称')
+  await expect(page.getByRole('columnheader').nth(2)).toHaveText('Token')
+  const cell = page.locator('tbody td').nth(2)
   await expect(cell).toContainText('sk-okapi-copy-fix…')
   await expect(cell.getByRole('button')).toHaveAccessibleName(label)
   expect((await page.locator('tbody tr').boundingBox())!.height).toBeCloseTo(56, 2)

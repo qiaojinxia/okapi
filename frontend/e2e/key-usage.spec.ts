@@ -118,8 +118,8 @@ for (const { width, language } of [{ width: 1920, language: 'zh-CN' }, { width: 
       await expect(charts.nth(i).locator('svg')).toHaveCount(0)
     }
     const table = page.getByRole('table', { name: language === 'en' ? 'Keys' : '密钥', exact: true })
-    await expect(table.locator('thead th').first()).toHaveText('Token')
-    await expect(table.locator('thead th').nth(1)).toHaveText(language === 'en' ? 'Name' : '名称')
+    await expect(table.locator('thead th').first()).toHaveText(language === 'en' ? 'Name' : '名称')
+    await expect(table.locator('thead th').nth(2)).toHaveText('Token')
     await expect(table.getByRole('columnheader', { name: language === 'en' ? 'Prefix' : '前缀', exact: true })).toHaveCount(0)
     await expect(table.getByRole('columnheader', { name: language === 'en' ? 'Tokens · 7 days' : '近 7 天 Token', exact: true })).toBeVisible()
     for (const row of await table.locator('tbody tr').all()) expect((await row.boundingBox())!.height).toBe(56)
@@ -217,12 +217,12 @@ test('同名与停用密钥：切换后无旧数据串入，空记录与未采�
   await expect(dialog.getByRole('button', { name: /^缓存读取/ })).toContainText('—')
   await expect(dialog.getByRole('button', { name: /^平均首字延迟/ })).toContainText('—')
   await expect(dialog).not.toContainText('90,000')
-  await dialog.getByRole('button', { name: '查看 Token 明细' }).click()
+  await dialog.getByRole('button', { name: '近 30 天明细' }).click()
   await expect(page).toHaveURL(/api_key_id=43$/)
   await expect.poll(() => queries.filter((url) => url.pathname === '/api/me/logs').at(-1)?.searchParams.get('api_key_id')).toBe('43')
 })
 
-for (const width of [1024, 1440, 1920]) test(`密钥列表 ${width}：紧凑名称列、桌面完整展示、窄屏 Token 首列固定与统一行高`, async ({ page }) => {
+for (const width of [1024, 1440, 1920]) test(`密钥列表 ${width}：紧凑名称列、桌面完整展示、窄屏名称首列固定与统一行高`, async ({ page }) => {
   await prepare(page)
   await page.setViewportSize({ width, height: 900 })
   const longName = 'production-客服机器人-上海团队-长名称用于验证列宽和省略'.repeat(3)
@@ -236,8 +236,8 @@ for (const width of [1024, 1440, 1920]) test(`密钥列表 ${width}：紧凑名�
   await page.goto('/portal/keys')
   const rows = page.locator('tbody tr')
   await expect(rows).toHaveCount(3)
-  const tokenCell = rows.nth(1).locator('td').first()
-  const nameCell = rows.nth(1).locator('td').nth(1)
+  const tokenCell = rows.nth(1).locator('td').nth(2)
+  const nameCell = rows.nth(1).locator('td').first()
   expect((await tokenCell.boundingBox())!.width).toBeGreaterThanOrEqual(160)
   expect((await nameCell.boundingBox())!.width).toBeGreaterThanOrEqual(132)
   expect((await nameCell.boundingBox())!.width).toBeLessThanOrEqual(200)
@@ -257,7 +257,7 @@ for (const width of [1024, 1440, 1920]) test(`密钥列表 ${width}：紧凑名�
     await expect(row.locator('td').nth(4)).toHaveCSS('text-align', 'left')
     await expect(row.locator('td').nth(5)).toHaveCSS('text-align', 'left')
     await expect(row.locator('td').nth(6)).toHaveCSS('text-align', 'left')
-    const cell = row.locator('td').nth(1)
+    const cell = row.locator('td').first()
     await expect(cell).toHaveCSS('text-align', 'left')
     const rect = (await cell.boundingBox())!
     const content = (await cell.locator(':scope > div').boundingBox())!
@@ -266,10 +266,10 @@ for (const width of [1024, 1440, 1920]) test(`密钥列表 ${width}：紧凑名�
       const bounds = (await item.boundingBox())!
       expect(Math.abs(bounds.x - content.x)).toBeLessThan(1)
     }
-    const actions = row.locator('td').last()
+    const actions = row.locator('td').nth(5)
     const actionBounds = (await actions.boundingBox())!
-    const middleButton = (await actions.getByRole('button').nth(1).boundingBox())!
-    expect(Math.abs(middleButton.x + middleButton.width / 2 - headerBounds.x - headerBounds.width / 2)).toBeLessThan(1)
+    const groupBounds = (await actions.getByRole('group').boundingBox())!
+    expect(Math.abs(groupBounds.x + groupBounds.width / 2 - headerBounds.x - headerBounds.width / 2)).toBeLessThan(1)
     for (const button of await actions.getByRole('button').all()) {
       const bounds = (await button.boundingBox())!
       expect(bounds.x).toBeGreaterThanOrEqual(actionBounds.x)
@@ -280,15 +280,15 @@ for (const width of [1024, 1440, 1920]) test(`密钥列表 ${width}：紧凑名�
   const viewport = page.locator('[data-slot="table-viewport"]')
   if (width >= 1440) {
     expect(await viewport.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
-    await expect(rows.first().getByRole('button', { name: '删除', exact: true })).toBeInViewport({ ratio: 1 })
+    await expect(rows.first().getByRole('button', { name: '更多操作', exact: true })).toBeInViewport({ ratio: 1 })
   } else {
     expect(await viewport.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true)
   }
   await expect(rows.nth(1).locator('time')).toHaveAttribute('datetime', '2030-10-01T12:30:00Z')
   await expect(rows.nth(1).locator('time > span')).toHaveCount(2)
-  const left = (await tokenCell.boundingBox())!.x
+  const left = (await nameCell.boundingBox())!.x
   await page.locator('[data-slot="table-viewport"]').evaluate((el) => { el.scrollLeft = el.scrollWidth })
-  expect(Math.abs((await tokenCell.boundingBox())!.x - left)).toBeLessThan(1)
+  expect(Math.abs((await nameCell.boundingBox())!.x - left)).toBeLessThan(1)
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   await page.locator('[data-slot="table-viewport"]').evaluate((el) => { el.scrollLeft = 0 })
   await page.screenshot({ path: `test-results/key-list-layout-${width}.png`, animations: 'disabled' })
@@ -315,20 +315,19 @@ for (const { width, language } of [{ width: 1440, language: 'zh-CN' }, { width: 
     const table = page.getByRole('table')
     await expect(table.locator('tbody tr')).toHaveCount(14)
     await expect(table.locator('thead th')).toHaveText(language === 'en'
-      ? ['Token', 'Name', 'Status', 'Expires', 'Spend / Limit', 'Requests', 'RPM limit', 'Created', 'Tokens · 7 days', 'Actions']
-      : ['Token', '名称', '状态', '有效期', '消费 / 额度', '累计请求', 'RPM 上限', '创建时间', '近 7 天 Token', '操作'])
+      ? ['Name', 'Status', 'Token', 'Spend / Limit', 'Expires', 'Actions', 'Tokens · 7 days', 'Requests', 'RPM limit', 'Created']
+      : ['名称', '状态', 'Token', '消费 / 额度', '有效期', '操作', '近 7 天 Token', '累计请求', 'RPM 上限', '创建时间'])
     expect(await page.locator('[data-slot="table-viewport"]').evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
     for (const heading of await table.locator('thead th').all()) {
       expect(await heading.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
     }
     for (const row of await table.locator('tbody tr').all()) expect((await row.boundingBox())!.height).toBe(56)
     const first = table.locator('tbody tr').first()
-    const tokenCell = first.locator('td').first()
-    const before = await tokenCell.evaluate((el) => getComputedStyle(el).backgroundColor)
+    const name = first.locator('td').first()
+    const before = await name.evaluate((el) => getComputedStyle(el).backgroundColor)
     await first.locator('td').nth(1).hover()
-    await expect.poll(() => tokenCell.evaluate((el) => getComputedStyle(el).backgroundColor)).not.toBe(before)
-    const name = first.locator('td').nth(1)
-    const spend = first.locator('td').nth(4)
+    await expect.poll(() => name.evaluate((el) => getComputedStyle(el).backgroundColor)).not.toBe(before)
+    const spend = first.locator('[data-slot=key-quick-quota] > span').first()
     const namePrimary = (await name.getByRole('button').boundingBox())!
     const spendPrimary = (await spend.locator(':scope > span').first().boundingBox())!
     const nameSecondary = (await name.locator(':scope > div > span').boundingBox())!
@@ -382,7 +381,7 @@ test('统计失败可重试或进入明细；真实缓存零与无首字样本�
   const dialog = page.getByRole('dialog', { name: '密钥用量概览' })
   await expect(dialog).toContainText('汇总暂不可用，仍可查看明细')
   await expect(dialog.getByRole('button', { name: /^实际消费/ })).toContainText('—')
-  await expect(dialog.getByRole('button', { name: '查看 Token 明细' })).toBeEnabled()
+  await expect(dialog.getByRole('button', { name: '近 30 天明细' })).toBeEnabled()
   failures = false
   await dialog.getByRole('button', { name: '重试' }).click()
   await expect(dialog.getByRole('button', { name: /^缓存读取/ })).toContainText('缓存读取0')
@@ -410,7 +409,7 @@ for (const { width, language } of [{ width: 1920, language: 'zh-CN' }, { width: 
     }
     expect(await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true)
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-    const details = dialog.getByRole('button', { name: english ? 'View token details' : '查看 Token 明细', exact: true })
+    const details = dialog.getByRole('button', { name: english ? 'Logs · Last 30 days' : '近 30 天明细', exact: true })
     await expect(details).toBeInViewport()
     await details.focus()
     await page.keyboard.press('Tab')
@@ -418,6 +417,27 @@ for (const { width, language } of [{ width: 1920, language: 'zh-CN' }, { width: 
     await page.screenshot({ path: `test-results/key-usage-${width}-${language}.png`, animations: 'disabled' })
   })
 }
+
+test('密钥用量：趋势带查询窗口和时区，独立汇总仍按近 30 天打开', async ({ page }) => {
+  const queries = await prepare(page)
+  await page.goto('/portal/keys')
+  await page.getByRole('button', { name: '查看 production（#42）用量统计' }).click()
+  const dialog = page.getByRole('dialog')
+  const trend = dialog.getByRole('region', { name: '用量趋势' })
+  const link = trend.getByRole('link')
+  await expect(link).toHaveText('查看近 7 天明细')
+  await expect(link).toHaveAttribute('href', /start_date=2026-09-22/)
+  await trend.getByRole('button', { name: '近 30 天' }).click()
+  await expect(link).toHaveText('查看近 30 天明细')
+  await expect(link).toHaveAttribute('href', /start_date=2026-08-30/)
+  await expect(dialog.getByRole('button', { name: '近 30 天明细' })).toBeVisible()
+  await link.click()
+  await expect(page).toHaveURL(/\/portal\/logs\?/)
+  for (const path of ['/api/me/logs', '/api/me/logs/stat']) {
+    await expect.poll(() => queries.some(url => url.pathname === path && url.searchParams.get('start_date') === '2026-08-30'
+      && url.searchParams.get('end_date') === '2026-09-28' && url.searchParams.get('timezone') === 'UTC' && url.searchParams.get('api_key_id') === '42')).toBe(true)
+  }
+})
 
 test('密钥用量折线：打开即按需请求近 7 天序列，三个指标读数可切换，近 30 天换窗口重取', async ({ page }) => {
   const queries = await prepare(page)
@@ -483,6 +503,7 @@ test('密钥用量折线：切换周期拿到新数据前不显示上一周期�
   await expect(panel).not.toContainText('US$0.00')
   release()
   await expect(panel.locator('[data-slot=key-series-total]')).toHaveText(['16,000', '8', 'US$3.20'])
+  await expect(panel.getByRole('link')).toHaveCount(0)
   await expect(range).toBeFocused()
 })
 

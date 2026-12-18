@@ -180,13 +180,17 @@ function ModelCatalogWorkspace({
 
   const lookupStatus = lookupError && <ErrorState className="mt-4" message={describeError(lookupError.error)} onRetry={() => void Promise.all(catalog.details.filter(query => query.isError).map(query => query.refetch()))} />
   const pricingStatus = pricing.isError ? <ErrorState className="mt-5" message={describeError(pricing.error)} onRetry={() => void pricing.refetch()} /> : pricing.isPending || outOfRange ? <LoadingState /> : null
+  const groupSelector = <Select id="catalog-group" size="sm" aria-label={t('pricing:viewAsGroup')}
+    className="w-56 max-w-full @max-[26rem]/compare:[&_select]:h-11 max-sm:max-w-48 max-sm:[&_select]:h-11" value={group}
+    onChange={group => patch({ group: group || undefined })} placeholder={t('pricing:baseGroup')}
+    disabled={!pricing.isSuccess} options={groups.map(g => ({ value: g.code, label: `${groupName(g)} ×${formatRatio(g.ratio)}` }))} />
+  const compactGroup = narrow && !filtersOpen && !comparing && groups.length > 0
   const pricingControls = (
     <div className="flex min-w-0 flex-wrap items-center gap-x-5 gap-y-2 @max-[26rem]/compare:[&_label]:sr-only">
-      <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
+      {!compactGroup && <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
         <Label htmlFor="catalog-group" className="shrink-0">{t('pricing:viewAsGroup')}</Label>
-        <Select id="catalog-group" size="sm" className="w-56 max-w-full @max-[26rem]/compare:[&_select]:h-11" value={group} onChange={group => patch({ group: group || undefined })} placeholder={t('pricing:baseGroup')}
-          disabled={!pricing.isSuccess} options={groups.map(g => ({ value: g.code, label: `${groupName(g)} ×${formatRatio(g.ratio)}` }))} />
-      </div>
+        {groupSelector}
+      </div>}
       <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
         <Label className="shrink-0">{t('catalog:currencyUnit')}</Label>
         <Segmented size="sm" ariaLabel={t('pricing:tokenUnit')} value={unit} onChange={unit => patch({ unit: unit === '1M' ? undefined : unit })} options={[{ value: '1M', label: '1M tokens' }, { value: '1K', label: '1K tokens' }]} />
@@ -296,10 +300,13 @@ function ModelCatalogWorkspace({
               <h2 ref={resultsHeading} tabIndex={-1} className="flex max-w-full scroll-mt-24 flex-wrap items-baseline gap-x-2 text-sm font-semibold outline-none" aria-live="polite">
                 <span className={cn('min-w-0 truncate', !activeVendor && 'max-sm:sr-only')}>{activeVendor ? activeVendor.name || t('catalog:otherVendor') : t('catalog:allModels')}</span>
                 <span className={cn('font-normal text-muted-foreground', !active && total === totalModels && 'sr-only')}>{t('catalog:resultCount', { n: total })}</span>
-                <span className="min-w-0 text-xs font-normal text-muted-foreground [overflow-wrap:anywhere] sm:hidden">
+                {!compactGroup && <span className="min-w-0 text-xs font-normal text-muted-foreground [overflow-wrap:anywhere] sm:hidden">
                   {groupInfo ? `${groupName(groupInfo)} ×${formatRatio(groupInfo.ratio)}` : t('catalog:baseShort')} · USD / {unit}
-                </span>
+                </span>}
               </h2>
+              {compactGroup && <div className="flex w-full min-w-0 items-center justify-between gap-2 text-xs text-muted-foreground">
+                {groupSelector}<span className="shrink-0">USD / {unit}</span>
+              </div>}
               <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2 max-sm:w-full max-sm:justify-between"><Select className="min-w-0 max-sm:flex-1 max-sm:[&>select]:h-11" aria-label={t('catalog:sort')} value={search.sort ?? 'name'} onChange={(sort) => patch({ sort: sort as CatalogSearch['sort'] })}
                 options={[{ value: 'name', label: t('catalog:sortName') }, { value: 'input', label: t('catalog:sortInput') }, { value: 'output', label: t('catalog:sortOutput') }, ...(catalog.stats.data?.has_context ? [{ value: 'context', label: t('catalog:sortContext') }] : [])]} />
                 <Segmented className="max-[380px]:[&_button]:size-11 max-[380px]:[&_[data-slot=choice-text]]:sr-only max-[380px]:[&_svg]:size-[18px]" ariaLabel={t('catalog:view')} value={search.view ?? 'cards'} onChange={(view) => patch({ view: view === 'cards' ? undefined : view })} options={[{ value: 'cards', label: t('catalog:cards'), icon: LayoutGrid }, { value: 'table', label: t('catalog:table'), icon: List }]} /></div>

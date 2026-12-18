@@ -72,7 +72,7 @@ export function UserDrawer({ row, focus, onCancel, ...surface }: UserDrawerProps
     actions: can('user.manage') && me?.user_id !== userId && user.role < 100,
   }
   const labels = {
-    usage: t('admin:userUsageTab'), balance: canCredit ? t('common:balance') : t('admin:usersMultiplier'),
+    usage: t('admin:userUsageTab'), balance: canCredit && canPrice ? t('admin:userBalanceAndPrice') : canCredit ? t('common:balance') : t('admin:usersMultiplier'),
     subscription: t('admin:userSubscriptionTab'), groups: t('admin:userGroupsTab'),
     role: t('admin:usersRole'), actions: t('admin:userActions'),
   }

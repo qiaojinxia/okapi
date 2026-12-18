@@ -435,7 +435,7 @@ export function useChannelsPage() {
     setActiveTab('list')
   }
   const openEdit = (channel: ChannelRow, focus?: ChannelEditFocus) => {
-    if (editing.editor?.item.channel.id === channel.id) {
+    if (editing.editor?.item.channel.id === channel.id && (focus !== 'keys' || editing.dirty)) {
       editing.setVisible(true)
       return
     }

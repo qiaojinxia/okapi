@@ -1,4 +1,6 @@
-import { AlertTriangle, ArrowLeft, Coins, Info, Pencil, Plus, Rocket, SlidersHorizontal, Trash2, Upload } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, Coins, Ellipsis, Info, Pencil, Plus, Rocket, SlidersHorizontal, Trash2, Upload } from 'lucide-react'
+import { Menu, MenuItem, MenuLabel } from '@/components/ui/menu'
+import { maskChannelName } from '@/lib/mask'
 import { Tabs, TabPanel } from '@/components/ui/tabs'
 import { WorkspaceLeaveGuard } from '@/components/ui/workspace-leave-guard'
 import { useWorkspaceEditor } from '@/hooks/use-workspace-editor'
@@ -8,8 +10,9 @@ import { useTranslation } from 'react-i18next'
 import type { ModelListRow } from '@/features/models/types'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Drawer } from '@/components/ui/drawer'
 import { ListState } from '@/components/ui/list-state'
-import { EmptyState } from '@/components/ui/state'
+import { EmptyState, ErrorState } from '@/components/ui/state'
 import { toast } from '@/components/ui/toast'
 import { ActionGroup, IconButton } from '@/components/ui/icon-button'
 import { ImportDrawer } from '@/features/models/ImportDrawer'
@@ -69,7 +72,7 @@ export function ModelPricingPage() {
   const [importDirty, setImportDirty] = useState(false)
   const tab = importing ? 'import' : task.visible ? 'edit' : 'list'
   const open = (model?: ModelListRow, quick = false) => {
-    if (editor && model?.model_name === editor.item?.model_name) {
+    if (editor && model?.model_name === editor.item?.model_name && (!quick || task.dirty)) {
       task.setVisible(true)
       return
     }
@@ -108,10 +111,17 @@ export function ModelPricingPage() {
     queryFn: async () => ({ data: await loadAll<ChannelRow>('/admin/channels', (c) => c.id) }),
     retry: (failures, error) => failures < 1 && !(error instanceof ApiError && error.status === 403),
   })
-  const channelCount = new Map<string, number>()
-  for (const c of channels.data?.data ?? []) {
-    if (c.status !== 1) continue
-    for (const m of c.models) channelCount.set(m, (channelCount.get(m) ?? 0) + 1)
+  const [channelModel, setChannelModel] = useState<string | null>(null)
+  const byModel = new Map<string, ChannelRow[]>()
+  if (canReadChannels && channels.isSuccess) {
+    for (const channel of channels.data.data) {
+      if (channel.status !== 1) continue
+      for (const name of new Set(channel.models)) {
+        const matches = byModel.get(name)
+        if (matches) matches.push(channel)
+        else byModel.set(name, [channel])
+      }
+    }
   }
   const basePrice = models.data?.base_price_per_1m_micro ?? 2_000_000
   const publishedBase = models.data?.published_base_price_per_1m_micro ?? 2_000_000
@@ -253,7 +263,7 @@ export function ModelPricingPage() {
       )}
       <ListState
         query={models}
-        skeleton={{ rows: 6, cols: canReadChannels ? 12 : 11 }}
+        skeleton={{ rows: 6, cols: canReadChannels ? 6 : 5 }}
         empty={
           filtered ? (
             <EmptyState
@@ -274,131 +284,126 @@ export function ModelPricingPage() {
           stickyHeader
           scrollResetKey={`${query}:${onlyUnpriced}:${pager.offset}:${pager.limit}`}
           aria-label={t('admin:modelListTitle')}
-          className="[&_th]:px-2 [&_td]:px-2 [&_th:first-child]:pl-3 [&_td:first-child]:pl-3 [&_th:last-child]:pr-3 [&_td:last-child]:pr-3"
+          className="[&_th]:px-2 [&_td]:px-2 [&_th:first-child]:pl-3 [&_td:first-child]:pl-3 [&_th:last-child]:pr-3 [&_td:last-child]:pr-3 max-md:table-fixed max-md:[&_td]:flex max-md:[&_td]:h-auto max-md:[&_td]:min-w-0 max-md:[&_td]:items-center max-md:[&_td]:p-0"
         >
-          <THead>
+          <THead className="max-md:sr-only max-md:!absolute">
             <Tr>
               <Th>{t('admin:modelName')}</Th>
-              <Th>{t('admin:vendor')}</Th>
               <Th>{t('admin:pricingMode')}</Th>
-              <Th numeric>{t('catalog:modelRatio')}</Th>
-              <Th numeric>{t('catalog:completionRatio')}</Th>
               <Th numeric>{t('admin:perMillionCol')}</Th>
-              <Th numeric>{t('catalog:cacheRatio')}</Th>
-              <Th numeric>{t('admin:cacheWriteRatioShort')}</Th>
-              <Th numeric>{t('admin:audioRatioShort')}</Th>
-              <Th numeric>{t('catalog:imageRatio')}</Th>
-              {canReadChannels && <Th>{t('admin:modelChannelsCol')}</Th>}
+              {canReadChannels && <Th numeric>{t('admin:modelChannelsCol')}</Th>}
+              <Th>{t('admin:groupRatio')}</Th>
               <Th className="text-right">{t('common:actions')}</Th>
             </Tr>
           </THead>
           <TBody>
-            {rows.map((m) => (
-              <Tr key={m.model_name}>
-                <Td className="whitespace-nowrap text-xs">
-                  <div className="flex items-center gap-2.5">
-                    <VendorIcon vendor={modelVendor(m)} size="sm" />
+            {rows.map(m => {
+              const matches = byModel.get(m.model_name)
+              const vendor = modelVendor(m)
+              const mode = m.pricing_mode
+              const price = mode === 'ratio' && m.model_ratio !== null
+                ? `${formatUnitPrice(perMillion(m.model_ratio), i18n.language)} / ${formatUnitPrice(perMillion(m.model_ratio, Number(m.completion_ratio ?? '1')), i18n.language)}`
+                : mode === 'per_call' ? `${formatUnitPrice(m.per_call_price_micro, i18n.language)} / ${t('catalog:modelMeta.callUnit')}`
+                  : mode === 'tiered' ? t('admin:tierExpr') : t('admin:workspaceQuickPrice')
+              const deleteLocked = task.dirty && editor?.item?.model_name === m.model_name
+              const requestDelete = () => confirm({
+                title: t('common:confirmDeleteTitle', { name: m.model_name }),
+                description: t('common:confirmModelDelete'),
+                requireText: m.model_name,
+                onConfirm: () => remove.mutate(m.model_name),
+              })
+              return <Tr key={m.model_name} className="max-md:grid max-md:grid-cols-[minmax(0,1fr)_auto] max-md:items-center max-md:gap-x-2 max-md:gap-y-1 max-md:px-3 max-md:py-2">
+                <Td className="md:max-w-64">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="shrink-0 max-[360px]:hidden"><VendorIcon vendor={vendor} size="sm" /></span>
                     <div className="min-w-0">
-                      <button
-                        type="button"
-                        onClick={() => open(m)}
-                        className="block max-w-full cursor-pointer truncate rounded-sm text-left font-mono font-medium leading-5 outline-none transition-[color,background-color,border-color] hover:text-primary-ink hover:underline hover:underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
-                      >
+                      <button type="button" onClick={() => open(m)} title={m.model_name}
+                        className="block max-w-full rounded-sm text-left font-mono text-xs font-medium leading-5 [overflow-wrap:anywhere] hover:text-primary-ink hover:underline focus-visible:outline-2 focus-visible:outline-ring md:truncate">
                         {m.model_name}
                       </button>
-                      {(m.display_name || m.catalog_config?.kind) && <div className="mt-1 flex items-center gap-1.5 text-muted-foreground">
-                        {m.catalog_config?.kind && <Badge variant="muted">{t(`catalog:modelKinds.${m.catalog_config.kind}`, { defaultValue: m.catalog_config.kind })}</Badge>}
-                        {m.display_name && m.display_name !== m.model_name && <span>{m.display_name}</span>}
-                      </div>}
+                      <div className="flex items-center gap-1 text-xs text-muted-foreground">
+                        {m.catalog_config?.kind && <span className="shrink-0 max-md:hidden">{t(`catalog:modelKinds.${m.catalog_config.kind}`, { defaultValue: m.catalog_config.kind })}</span>}
+                        <span className="truncate" title={m.display_name ?? undefined}>{[vendor.name, m.display_name !== m.model_name && m.display_name].filter(Boolean).join(' · ')}</span>
+                      </div>
                     </div>
                   </div>
                 </Td>
-                <Td className="whitespace-nowrap text-xs text-muted-foreground">{modelVendor(m).name || '—'}</Td>
-                <Td>
-                  {m.pricing_mode === null ? (
-                    <Badge variant="destructive">{t('admin:unpriced')}</Badge>
-                  ) : (
-                    <Badge variant="muted">{m.pricing_mode}</Badge>
-                  )}
-                  {m.pricing_mode === 'per_call' && <p className="mt-1 whitespace-nowrap text-xs text-muted-foreground">{formatUnitPrice(m.per_call_price_micro, i18n.language)} / {t('catalog:modelMeta.callUnit')}</p>}
+                <Td className="max-md:justify-end">
+                  {mode === null ? <Badge variant="destructive">{t('admin:unpriced')}</Badge>
+                    : <Badge variant="muted">{t(`analysis:${mode}`, { defaultValue: mode })}</Badge>}
                 </Td>
-                <Td numeric>{formatRatio(m.model_ratio)}</Td>
-                <Td numeric>{formatRatio(m.completion_ratio)}</Td>
-                <Td numeric className={m.pricing_mode === 'ratio' && m.model_ratio !== null ? 'text-xs text-foreground/85' : 'text-xs text-muted-foreground'}>
-                  {m.pricing_mode !== 'ratio' || m.model_ratio === null ? '—' : (
-                    <button type="button" onClick={() => open(m, true)}
-                      title={t('admin:workspaceQuickPrice')}
-                      className="-mx-1 rounded px-1 py-1.5 font-medium tabular-nums underline decoration-muted-foreground/40 decoration-dotted underline-offset-4 hover:bg-primary-subtle hover:text-primary-ink focus-visible:outline-2 focus-visible:outline-ring">
-                      {`${formatUnitPrice(perMillion(m.model_ratio), i18n.language)} / ${formatUnitPrice(perMillion(
-                        m.model_ratio,
-                        Number(m.completion_ratio ?? '1'),
-                      ), i18n.language)}`}
+                <Td numeric className="max-md:whitespace-normal">
+                  <button type="button" data-slot="model-price" onClick={() => open(m, true)} title={t('admin:workspaceQuickPrice')}
+                    className="rounded px-1 py-1 text-sm font-medium text-primary-ink tabular-nums hover:bg-primary-subtle focus-visible:outline-2 focus-visible:outline-ring max-md:min-h-11 max-md:text-left">
+                    {mode === 'ratio' && <span className="block text-[11px] leading-4 font-normal text-muted-foreground md:hidden">{t('admin:perMillionCol')}</span>}
+                    <span className="underline decoration-dotted underline-offset-4">{price}</span>
+                  </button>
+                </Td>
+                {canReadChannels && <Td numeric className="max-md:justify-end">
+                  {channels.isPending ? <span className="text-xs text-muted-foreground">{t('common:loading')}</span> : channels.isError ? '—' : !matches ? (
+                    <Badge variant={mode === null ? 'muted' : 'destructive'}>{t('admin:modelNoChannel')}</Badge>
+                  ) : (
+                    <button type="button" data-slot="model-channels" aria-haspopup="dialog" onClick={() => setChannelModel(m.model_name)}
+                      className="min-h-11 rounded-sm text-xs font-medium text-primary-ink underline decoration-dotted underline-offset-4 hover:decoration-solid focus-visible:outline-2 focus-visible:outline-ring md:min-h-8">
+                      {t('admin:modelChannelCount', { n: matches.length })}
                     </button>
                   )}
-                </Td>
-                <Td numeric>{formatRatio(m.cache_ratio)}</Td>
-                <Td numeric>{formatRatio(m.cache_write_ratio)}</Td>
-                <Td numeric>
-                  {m.audio_ratio == null || Number(m.audio_ratio) === 1
-                    ? '—'
-                    : `${formatRatio(m.audio_ratio)} ×${formatRatio(m.audio_completion_ratio ?? '1')}`}
-                </Td>
-                <Td numeric>{formatRatio(m.image_ratio)}</Td>
-                {canReadChannels && <Td>
-                  {channels.isPending ? (
-                    <span className="text-xs text-muted-foreground">{t('common:loading')}</span>
-                  ) : channels.isError ? '—' : !channelCount.has(m.model_name) ? (
-                    <Badge variant={m.pricing_mode === null ? 'muted' : 'destructive'}>
-                      {t('admin:modelNoChannel')}
-                    </Badge>
-                  ) : (
-                    <Link
-                      to="/admin/channels"
-                      className="rounded-sm whitespace-nowrap text-xs text-muted-foreground underline decoration-dotted underline-offset-4 outline-none transition-[color,background-color,border-color] hover:text-primary-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
-                    >
-                      {t('admin:modelChannelCount', { n: channelCount.get(m.model_name) })}
-                    </Link>
-                  )}
                 </Td>}
-                <Td>
-                  <div className="flex items-center justify-end gap-0.5">
+                <Td className="max-md:col-start-1 max-md:row-start-3">
+                  <details className="w-full text-xs" data-slot="model-ratios">
+                    <summary className="cursor-pointer rounded py-2 text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring">
+                      <span className="md:hidden">{t('admin:groupRatio')} </span>{formatRatio(m.model_ratio)} / {formatRatio(m.completion_ratio)}
+                    </summary>
+                    <dl className="grid grid-cols-[1fr_auto] gap-x-2 gap-y-1 pb-2 tabular-nums [&_dd]:text-right [&_dt]:text-muted-foreground">
+                      <dt>{t('catalog:modelRatio')}</dt><dd>{formatRatio(m.model_ratio)}</dd>
+                      <dt>{t('catalog:completionRatio')}</dt><dd>{formatRatio(m.completion_ratio)}</dd>
+                      <dt>{t('catalog:cacheRatio')}</dt><dd>{formatRatio(m.cache_ratio)}</dd>
+                      <dt>{t('admin:cacheWriteRatioShort')}</dt><dd>{formatRatio(m.cache_write_ratio)}</dd>
+                      <dt>{t('admin:audioRatioShort')}</dt><dd>{m.audio_ratio == null || Number(m.audio_ratio) === 1 ? '—' : `${formatRatio(m.audio_ratio)} ×${formatRatio(m.audio_completion_ratio ?? '1')}`}</dd>
+                      <dt>{t('catalog:imageRatio')}</dt><dd>{formatRatio(m.image_ratio)}</dd>
+                    </dl>
+                  </details>
+                </Td>
+                <Td className="max-md:col-start-2 max-md:row-start-3 max-md:justify-end">
+                  <div className="hidden items-center justify-end gap-0.5 md:flex">
                     <ActionGroup label={t('common:actions')}>
-                      <IconButton
-                        icon={SlidersHorizontal}
-                        label={t('admin:workspaceQuickPrice')}
-                        onClick={() => open(m, true)}
-                      />
-                      <IconButton
-                        icon={Pencil}
-                        label={t('common:edit')}
-                        onClick={() => open(m)}
-                      />
-                      <IconButton
-                        icon={Trash2}
-                        label={t('common:delete')}
-                        disabled={task.dirty && editor?.item?.model_name === m.model_name}
-                        tooltip={task.dirty && editor?.item?.model_name === m.model_name ? t('admin:workspaceResolveBeforeDelete') : undefined}
-                        variant="destructive"
-                        onClick={() =>
-                          confirm({
-                            title: t('common:confirmDeleteTitle', { name: m.model_name }),
-                            description: t('common:confirmModelDelete'),
-                            requireText: m.model_name,
-                            onConfirm: () => remove.mutate(m.model_name),
-                          })
-                        }
-                      />
+                      <IconButton icon={SlidersHorizontal} label={t('admin:workspaceQuickPrice')} onClick={() => open(m, true)} />
+                      <IconButton icon={Pencil} label={t('common:edit')} onClick={() => open(m)} />
+                      <IconButton icon={Trash2} label={t('common:delete')} disabled={deleteLocked}
+                        tooltip={deleteLocked ? t('admin:workspaceResolveBeforeDelete') : undefined}
+                        variant="destructive" onClick={requestDelete} />
                     </ActionGroup>
+                  </div>
+                  <div className="md:hidden">
+                    <Menu strategy="fixed" trigger={<Button size="icon" variant="ghost" className="size-11" aria-label={t('common:moreActions')}><Ellipsis aria-hidden /></Button>}>
+                      <MenuLabel><span className="block max-w-52 truncate">{m.model_name}</span></MenuLabel>
+                      <MenuItem icon={Pencil} onSelect={() => open(m)}>{t('common:edit')}</MenuItem>
+                      <MenuItem icon={Trash2} disabled={deleteLocked} destructive onSelect={requestDelete}>{t(deleteLocked ? 'admin:workspaceResolveBeforeDelete' : 'common:delete')}</MenuItem>
+                    </Menu>
                   </div>
                 </Td>
               </Tr>
-            ))}
+            })}
           </TBody>
         </Table>
       </ListState>
 
       <Pagination {...pager} total={models.data?.total} />
       </TabPanel>
+      {canReadChannels && channelModel !== null && <Drawer title={t('admin:enabledModelChannels', { model: channelModel })} onClose={() => setChannelModel(null)}>
+        {channels.isError ? <ErrorState message={describeError(channels.error)} onRetry={() => void channels.refetch()} />
+          : byModel.has(channelModel) ? <ul className="divide-y divide-border">
+            {byModel.get(channelModel)?.map(channel => <li key={channel.id} className="flex min-w-0 flex-wrap items-center gap-2 py-3 first:pt-0">
+              <span className="font-mono text-xs text-muted-foreground">#{channel.id}</span>
+              <span className="min-w-0 font-medium [overflow-wrap:anywhere]">{maskChannelName(channel.name, channel.keys.map(k => k.account_label))}</span>
+              <Badge variant="muted">{channel.provider}</Badge>
+              <span className="ms-auto text-xs text-muted-foreground">{t('admin:priority')} {channel.priority}</span>
+            </li>)}
+          </ul> : <EmptyState hint={t('admin:modelNoChannel')} />}
+        <Link to="/admin/channels" className="mt-4 inline-flex min-h-11 items-center rounded-sm text-sm font-medium text-primary-ink hover:underline focus-visible:outline-2 focus-visible:outline-ring">
+          {t('admin:viewAllChannels')}
+        </Link>
+      </Drawer>}
 
       {dialog}
       {editor && (

@@ -28,7 +28,7 @@ import { roleLabel } from '@/lib/roles'
 
 const routeApi = getRouteApi('/admin/users')
 
-const quickClass = '-mx-1 cursor-pointer rounded px-1 py-1.5 underline decoration-muted-foreground/40 decoration-dotted underline-offset-4 hover:bg-primary-subtle hover:text-primary-ink focus-visible:outline-2 focus-visible:outline-ring'
+const quickClass = 'md:-mx-1 max-md:min-h-11 cursor-pointer rounded px-1 py-1.5 underline decoration-muted-foreground/40 decoration-dotted underline-offset-4 hover:bg-primary-subtle hover:text-primary-ink focus-visible:outline-2 focus-visible:outline-ring'
 export function UsersPage() {
   const { t, i18n } = useTranslation()
   // 搜索词与页码都在地址里：刷新 / 分享 / 从用户抽屉深链出去再后退，都回到原来那一页
@@ -134,70 +134,62 @@ export function UsersPage() {
           />
         }
       >
-        <Table stickyHeader scrollResetKey={`${query}:${pager.offset}:${pager.limit}`}>
-          <THead>
+        <Table stickyHeader className="max-md:table-fixed max-md:[&_td]:flex max-md:[&_td]:h-auto max-md:[&_td]:min-w-0 max-md:[&_td]:items-center max-md:[&_td]:p-0" scrollResetKey={`${query}:${pager.offset}:${pager.limit}`}>
+          <THead className="max-md:sr-only max-md:!absolute">
             <Tr>
-              <Th>ID</Th>
               <Th>{t('common:username')}</Th>
-              <Th>{t('admin:usersEmail')}</Th>
-              <Th>{t('admin:usersRole')}</Th>
               <Th>{t('common:status')}</Th>
               <Th numeric>{t('common:balance')}</Th>
-              {usage.enabled && <Th>{t('admin:usageColumn')}</Th>}
               <Th numeric>{t('admin:usersMultiplier')}</Th>
+              {usage.enabled && <Th>{t('admin:usageColumn')}</Th>}
+              <Th>{t('admin:usersRole')}</Th>
               <Th className="text-right">{t('common:actions')}</Th>
             </Tr>
           </THead>
           <TBody>
             {rows.map((u) => (
-              <Tr key={u.id}>
-                <Td className="font-mono text-muted-foreground tabular-nums">{u.id}</Td>
-                <Td className="max-w-48 font-medium">
-                  <button
-                    type="button"
-                    onClick={() => open(u, can('user.assist') ? 'usage' : undefined)}
-                    className="block max-w-full cursor-pointer truncate rounded-sm text-left outline-none transition-colors hover:text-primary-ink hover:underline hover:underline-offset-4 focus-visible:outline-2 focus-visible:outline-ring"
-                    title={u.username}
-                  >
-                    {u.username}
-                  </button>
-                </Td>
-                <Td className="max-w-48 truncate text-xs text-muted-foreground" title={u.email ?? undefined}>
-                  {u.email ?? '—'}
-                </Td>
-                <Td>
-                  <Badge variant={u.role >= 10 ? 'success' : 'muted'}>
-                    {roleLabel(u.role, t)}
-                    {u.admin_role_id != null ? ` #${u.admin_role_id}` : ''}
-                  </Badge>
+              <Tr key={u.id} className="max-md:grid max-md:grid-cols-[minmax(0,1fr)_auto_auto] max-md:items-center max-md:gap-x-2 max-md:gap-y-1 max-md:px-3 max-md:py-2">
+                <Td className="md:max-w-64">
+                  <div className="min-w-0">
+                    <button type="button" onClick={() => open(u, can('user.assist') ? 'usage' : undefined)}
+                      className="block max-w-full truncate rounded-sm text-left font-medium transition-colors hover:text-primary-ink hover:underline focus-visible:outline-2 focus-visible:outline-ring" title={u.username}>
+                      {u.username}
+                    </button>
+                    <span className="block text-xs text-muted-foreground [overflow-wrap:anywhere] md:truncate" title={u.email ?? undefined}>#{u.id}{u.email && ` · ${u.email}`}</span>
+                  </div>
                 </Td>
                 <Td>
                   <Badge dot variant={u.status === 1 ? 'success' : 'destructive'}>
                     {u.status === 1 ? t('common:enabled') : t('common:disabled')}
                   </Badge>
                 </Td>
-                <Td numeric className="font-medium">
+                <Td numeric className="font-medium max-md:col-start-1 max-md:flex-wrap max-md:gap-x-2 max-md:whitespace-normal">
+                  <span className="text-xs font-normal text-muted-foreground md:hidden">{t('common:balance')}</span>
                   {can('user.balance_adjust') ? <button type="button" className={quickClass} data-slot="user-quick-balance"
                     aria-description={t('admin:creditUsd')} title={t('admin:creditUsd')} onClick={() => open(u, 'balance')}>
                     {formatMoney(u.balance_micro, i18n.language)}
                   </button> : formatMoney(u.balance_micro, i18n.language)}
                 </Td>
-                {usage.enabled && (
-                  <Td>
-                    <UsageCell
-                      usage={usage.data?.[String(u.id)]}
-                      unavailable={usage.unavailable}
-                      link={{ user_id: u.id }}
-                    />
-                  </Td>
-                )}
-                <Td numeric className="font-mono text-xs">
+                <Td numeric className="text-xs max-md:col-span-2 max-md:justify-end max-md:gap-x-1">
+                  <span className="text-muted-foreground md:hidden">{t('admin:usersMultiplier')}</span>
                   {u.price_multiplier == null ? '—' : can('pricing.write') ? (
                     <button type="button" className={quickClass} data-slot="user-quick-price" title={t('admin:userMultiplier')}
                       onClick={() => open(u, 'multiplier')}>×{u.price_multiplier}</button>
                   ) : `×${u.price_multiplier}`}
                 </Td>
-                <Td>
+                {usage.enabled && (
+                  <Td className="max-md:col-span-2 max-md:gap-x-2 max-md:text-xs">
+                    <span className="text-muted-foreground md:hidden">{t('admin:usageColumn')}</span>
+                    <UsageCell usage={usage.data?.[String(u.id)]} unavailable={usage.unavailable} link={{ user_id: u.id }} />
+                  </Td>
+                )}
+                <Td className="max-md:justify-end">
+                  <Badge variant={u.role >= 10 ? 'success' : 'muted'}>
+                    {roleLabel(u.role, t)}
+                    {u.admin_role_id != null ? ` #${u.admin_role_id}` : ''}
+                  </Badge>
+                </Td>
+                <Td className="max-md:col-start-3 max-md:row-start-1 max-md:justify-end">
                   <div className="flex items-center justify-end">
                     <ActionGroup label={t('common:actions')}>
                       <IconButton icon={Settings2} label={t('admin:usersManage')} onClick={() => open(u)} />

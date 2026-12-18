@@ -72,6 +72,22 @@ test('无订阅：所有在售套餐可订阅，不售卖的只标兑换码；�
   await expect(page.getByRole('button', { name: '重试' })).toBeVisible()
 })
 
+test('续期入口：当前套餐排在末位时，手机首屏可确认价格，取消不下单', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const checkouts = await prepare(page, ACTIVE)
+  await page.route('**/api/plans', route => route.fulfill({ json: { data: [PLANS[1], PLANS[2], PLANS[0]] } }))
+  await page.goto('/portal/plans')
+  const renewal = page.locator('[data-slot=plan-renewal]')
+  await expect(renewal).toContainText('US$15.00')
+  const renew = page.getByRole('button', { name: '续期', exact: true })
+  await expect(renew).toBeInViewport({ ratio: 1 })
+  await renew.click()
+  const confirm = page.getByRole('alertdialog')
+  await expect(confirm).toContainText('Pro Monthly')
+  await confirm.getByRole('button', { name: '取消' }).click()
+  expect(checkouts).toEqual([])
+})
+
 test('有订阅：当前套餐高亮可续期，其它在售套餐停用并说明原因，总览余额卡挂订阅剩余', async ({ page }) => {
   await prepare(page, ACTIVE)
   await page.goto('/portal/plans')

@@ -58,7 +58,8 @@ test('密钥限制：编辑回显、权威消费、清空解除三项限制', as
   const row = page.locator('tbody tr')
   await expect(row).toContainText('限定 1 个模型')
   await expect(row).toContainText('US$2.00')
-  await expect(row).toContainText('上限 US$10.00')
+  await expect(row).toContainText('剩余 US$8.00')
+  await expect(row.locator('[data-slot=key-quick-quota]')).toHaveAttribute('title', /上限 US\$10.00/)
   await row.getByRole('button', { name: '编辑', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '编辑密钥' })
   await expect(dialog.getByLabel('累计消费上限（USD）')).toHaveValue('10')
@@ -70,6 +71,28 @@ test('密钥限制：编辑回显、权威消费、清空解除三项限制', as
   await dialog.getByRole('button', { name: '保存', exact: true }).click()
   await expect.poll(() => writes.length).toBe(1)
   expect(writes[0].body).toEqual({ name: 'production', group_code: null, ip_allowlist: null, expires_at: null, quota_micro: null, model_allowlist: null })
+})
+
+for (const width of [320, 390]) test(`密钥快改 ${width}px：首屏看名称、可用额度和到期，修改仅提交额度`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 844 })
+  const writes = await prepare(page)
+  const row = page.locator('tbody tr').first()
+  const amount = row.locator('[data-slot=key-quick-quota]')
+  for (const target of [row.getByText('production'), row.locator('time'), amount, row.getByRole('button', { name: '编辑', exact: true })]) {
+    await expect(target).toBeInViewport({ ratio: 1 })
+  }
+  await expect(amount).toContainText('剩余 US$8.00')
+  await amount.click()
+  const quota = page.locator('#key-quota')
+  await expect(quota).toBeFocused()
+  await quota.fill('10.00')
+  await expect(page.getByRole('dialog').getByRole('button', { name: '保存' })).toBeDisabled()
+  await quota.fill('1.8')
+  await expect(page.getByRole('dialog')).toContainText('额度不足')
+  await quota.fill('4.25')
+  await expect(page.getByRole('dialog')).toContainText('调整后剩余 US$2.25')
+  await page.getByRole('dialog').getByRole('button', { name: '保存' }).click()
+  await expect.poll(() => writes).toEqual([{ method: 'PATCH', body: { quota_micro: 4250000 } }])
 })
 
 test('密钥限制：非法金额和过去时间禁止提交，留空不限制', async ({ page }) => {
@@ -93,6 +116,21 @@ test('密钥限制：非法金额和过去时间禁止提交，留空不限制',
   await save.click()
   await expect.poll(() => writes.length).toBe(1)
   expect(writes[0].body).toEqual({ name: 'unlimited', quota_micro: null })
+})
+
+test('密钥快改：受限凭证没有所属账号会话时只展示当前值', async ({ page }) => {
+  await prepare(page)
+  await page.route('**/api/me', route => route.fulfill({ json: { user_id: 7, key_id: 42, role: 1, permissions: [], group: 'default',
+    balance_micro: 0, has_web_session: false, key_limits: { restricted: true } } }))
+  await page.reload()
+  await expect(page.getByText('修改受限密钥的访问权限', { exact: false })).toBeVisible()
+  const limit = page.locator('[data-slot=key-quick-quota]')
+  await expect(limit).toContainText('剩余 US$8.00')
+  await expect(limit).toBeDisabled()
+  await page.getByRole('button', { name: '编辑', exact: true }).click()
+  await expect(page.getByRole('dialog')).toContainText('修改受限密钥的访问权限')
+  await expect(page.locator('#key-quota')).toHaveCount(0)
+  await expect(page.locator('#key-name')).toHaveValue('production')
 })
 
 test('密钥限制：旧后端不可静默忽略额度配置', async ({ page }) => {
@@ -129,6 +167,41 @@ test('抽屉入场时焦点还在层外：定时器照旧把焦点送进第一�
   await expect(dialog).toBeVisible()
   await page.clock.runFor(100)
   await expect(dialog.getByLabel('名称', { exact: true })).toBeFocused()
+})
+
+test('密钥搜索：结果跨页、改词回首页，查询只传公开前缀', async ({ page }) => {
+  await prepare(page)
+  const requests: URL[] = []
+  const all = Array.from({ length: 12 }, (_, i) => ({ id: i + 1, name: i === 10 ? '美术工作室' : `project-${i}`, key_prefix: `sk-okapi-123456${i}`, status: 1,
+    group_override: i === 10 ? 'Design' : null, used_micro: 0, requests: 0, amount_micro: 0, usage_trend: null, created_at: '2026-01-02T00:00:00Z' }))
+  await page.route('**/api/me/keys?*', route => {
+    const url = new URL(route.request().url())
+    requests.push(url)
+    const q = (url.searchParams.get('q') || '').toLowerCase()
+    const offset = Number(url.searchParams.get('offset'))
+    const matches = all.filter(k => [k.name, k.group_override, k.key_prefix].some(s => s?.toLowerCase().includes(q)))
+    return route.fulfill({ json: { total: matches.length, data: matches.slice(offset, offset + 10) } })
+  })
+  await page.goto('/portal/keys')
+  const search = page.getByRole('searchbox', { name: /搜索密钥/ })
+  await expect(page.locator('tbody tr')).toHaveCount(10)
+  await search.fill('美术工作室')
+  await expect(page.locator('tbody tr')).toHaveCount(1)
+  await expect(page.locator('tbody')).toContainText('美术工作室')
+  await expect(page.getByRole('navigation', { name: '分页' })).toContainText('共 1')
+  await search.clear()
+  await page.getByRole('button', { name: '下一页', exact: true }).click()
+  await expect(page.locator('tbody tr')).toHaveCount(2)
+  await search.fill('design')
+  await expect(page.locator('tbody tr')).toHaveCount(1)
+  await expect(page).toHaveURL(/\/portal\/keys$/)
+  expect(requests.filter(u => u.searchParams.get('q') === 'design').map(u => u.searchParams.get('offset'))).toEqual(['0'])
+  await search.fill('no-such-key')
+  await expect(page.getByText('没有匹配的结果', { exact: true })).toBeVisible()
+  await search.fill('sk-okapi-1234567' + 'secret-never-send')
+  await expect(search).toHaveValue('sk-okapi-1234567')
+  await expect(page.locator('tbody')).toContainText('project-7')
+  expect(requests.some(u => u.href.includes('secret-never-send'))).toBe(false)
 })
 
 test('密钥限制：最大金额编辑回显不丢失微美元精度', async ({ page }) => {

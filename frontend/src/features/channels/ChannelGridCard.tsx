@@ -22,7 +22,7 @@ import { Menu, MenuItem, MenuSeparator } from '@/components/ui/menu'
 import { Switch } from '@/components/ui/switch'
 import { Tooltip } from '@/components/ui/tooltip'
 import { formatClientLabel } from '@/features/channels/AllowedClientsEditor'
-import { ChannelSummary, type ChannelSummaryData } from './channel-summary'
+import { ChannelConcurrency, ChannelSummary, type ChannelSummaryData } from './channel-summary'
 import { useAccountCapabilities } from '@/features/channels/account-controls/api'
 import type { ChannelEditFocus } from '@/features/channels/ChannelDrawer'
 import { KeyStateDetail, KeyStateSummary, LastProbe } from '@/features/channels/ChannelHealthCell'
@@ -357,6 +357,7 @@ export function ChannelGridCard({
           >
             {t('admin:channelModelCount', { n: c.models.length })}
           </button>
+          <ChannelConcurrency channel={c} onEdit={() => onEdit('keys')} />
           <button
             type="button"
             onClick={() => onEdit('schedule')}

@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
-import { Activity, Coins, Cpu, LineChart } from 'lucide-react'
+import { Link } from '@tanstack/react-router'
+import { Activity, ArrowUpRight, Coins, Cpu, LineChart } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -137,7 +138,15 @@ export function KeyUsageSeries({ keyId, name }: { keyId: number; name: string })
                 {peak && <div className="flex gap-1.5"><dt>{t('portal:keySeriesPeak')}</dt><dd className="font-medium tabular-nums text-foreground">{show(value(peak, metric), metric)} · {peak.day.slice(5)}</dd></div>}
               </dl>
             )}
-            <p className="text-[11px] leading-4 text-muted-foreground">{t('portal:keySeriesNote', { timezone: series.window.timezone })}</p>
+            <div className="flex flex-wrap items-center justify-between gap-x-2 text-xs text-muted-foreground">
+              <span>{t('portal:keySeriesNote', { timezone: series.window.timezone })}</span>
+              {series.window.start_date === series.data[0].day && series.window.end_date === series.data.at(-1)?.day && series.window.timezone && (
+                <Link to="/portal/logs" search={{ scope: 'user', api_key_id: keyId, start_date: series.window.start_date, end_date: series.window.end_date, timezone: series.window.timezone }}
+                  className="inline-flex min-h-11 items-center gap-1 rounded-sm font-medium text-primary-ink hover:underline focus-visible:outline-2 focus-visible:outline-ring md:min-h-7">
+                  {t('portal:keySeriesDetails', { n: days })}<ArrowUpRight aria-hidden className="size-3.5" />
+                </Link>
+              )}
+            </div>
           </>
         )}
       </div>

@@ -103,7 +103,7 @@ export function ScheduleSection({ f, channel, original, limitsOpen, scheduleOpen
         </Field>
       </OptionalSection>}
 
-      {isEdit && (!only || only === 'keys') && <KeySchedule channel={channel} onDone={onDone} onDirtyChange={onKeyDirtyChange} />}
+      {isEdit && (!only || only === 'keys') && <KeySchedule channel={channel} onDone={onDone} onDirtyChange={onKeyDirtyChange} defaultOpen={only === 'keys' && channel.keys.length === 1} />}
       {(!only || only === 'limits') && <ChannelControlEditor limitsOnly={only === 'limits'} value={settings.account_control}
         onChange={(account_control) => setSettings((s) => ({ ...s, account_control }))}
         onValidChange={setControlValid} provider={form.provider} channelId={channel?.id} limitsOpen={limitsOpen}

@@ -1286,7 +1286,8 @@ test('门户密钥：新建 POST /auth/keys 带分组与 IP；停用 PATCH statu
     if (route.request().method() !== 'PATCH') return route.fallback()
     return route.fulfill(apiError(500, 'internal_error'))
   })
-  await row.getByRole('button', { name: '停用', exact: true }).click()
+  await row.getByRole('button', { name: '更多操作', exact: true }).click()
+  await page.getByRole('menuitem', { name: '停用', exact: true }).click()
   await expect(page.getByRole('alert').filter({ hasText: '服务内部错误' })).toBeVisible()
   await page.getByRole('alert').getByRole('button', { name: '关闭', exact: true }).click()
   await page.route('**/api/me/keys/9', async (route) => {
@@ -1301,7 +1302,8 @@ test('门户密钥：新建 POST /auth/keys 带分组与 IP；停用 PATCH statu
     }
     await route.fulfill({ json: { ok: true } })
   })
-  await row.getByRole('button', { name: '停用', exact: true }).click()
+  await row.getByRole('button', { name: '更多操作', exact: true }).click()
+  await page.getByRole('menuitem', { name: '停用', exact: true }).click()
   await expect.poll(() => calls.length).toBe(3)
   expect(calls[2]).toEqual({
     path: '/api/me/keys/9',
@@ -1309,7 +1311,8 @@ test('门户密钥：新建 POST /auth/keys 带分组与 IP；停用 PATCH statu
     body: { status: 2 },
   })
   await dismissToasts(page)
-  await row.getByRole('button', { name: '启用', exact: true }).click()
+  await row.getByRole('button', { name: '更多操作', exact: true }).click()
+  await page.getByRole('menuitem', { name: '启用', exact: true }).click()
   await expect.poll(() => calls.length).toBe(4)
   expect(calls[3]).toEqual({
     path: '/api/me/keys/9',
@@ -1317,7 +1320,8 @@ test('门户密钥：新建 POST /auth/keys 带分组与 IP；停用 PATCH statu
     body: { status: 1 },
   })
 
-  await row.getByRole('button', { name: '删除', exact: true }).click()
+  await row.getByRole('button', { name: '更多操作', exact: true }).click()
+  await page.getByRole('menuitem', { name: '删除', exact: true }).click()
   const confirm = page.getByRole('alertdialog')
   await expect(confirm.getByRole('button', { name: '删除', exact: true })).toBeDisabled()
   await confirm.locator('#confirm-text').fill('laptop')
@@ -1340,7 +1344,8 @@ test('门户密钥：新建 POST /auth/keys 带分组与 IP；停用 PATCH statu
     }
     await route.fulfill({ json: { ok: true } })
   })
-  await row.getByRole('button', { name: '删除', exact: true }).click()
+  await row.getByRole('button', { name: '更多操作', exact: true }).click()
+  await page.getByRole('menuitem', { name: '删除', exact: true }).click()
   const retry = page.getByRole('alertdialog')
   await retry.locator('#confirm-text').fill('laptop')
   await retry.getByRole('button', { name: '删除', exact: true }).click()

@@ -26,9 +26,14 @@ pub async fn keys(
     let slice = q.slice();
     let delegated_key = key.member_user_id.map(|_| key.key_id);
     // 登录 key（session_hash 非空）不在这里：它们随登录会话在「登录设备」里管理
-    let page =
-        okapi_store::portal_keys::list_user_keys(&state.pg, key.user_id, delegated_key, slice)
-            .await?;
+    let (page, has_usage) = okapi_store::portal_keys::list_user_keys(
+        &state.pg,
+        key.user_id,
+        delegated_key,
+        q.keyword(),
+        slice,
+    )
+    .await?;
     let rows = page.data;
     let total = page.total;
 
@@ -94,7 +99,7 @@ pub async fn keys(
         })
         .collect();
     Ok(Json(
-        json!({ "data": data, "total": total, "key_limits_supported": true }),
+        json!({ "data": data, "total": total, "has_usage": has_usage, "key_limits_supported": true }),
     ))
 }
 

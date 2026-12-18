@@ -224,7 +224,7 @@ export function ChannelDrawer({
       id="channels-panel-edit" labelledBy="channels-tabs-edit" dataSlot="channel-edit-workspace"
       dirty={mainDirty || inlineDirty}
       busy={save.isPending}
-      quickPresentation={focus === 'schedule' ? 'compact' : 'standard'}
+      quickPresentation={focus === 'schedule' || (focus === 'keys' && channel.keys.length === 1) ? 'compact' : 'standard'}
       quickSubject={name}
       expandLabel={t('admin:workspaceFull')}
       onEscape={onCancel}
@@ -259,10 +259,11 @@ export function ChannelDrawer({
           {!separate && <Button
             className="px-5"
             loading={save.isPending}
-            disabled={save.isPending || (quick ? !quickValid || !mainDirty : !canSubmit || !settingsValid)}
+            variant={inlineDirty && !mainDirty ? 'outline' : 'default'}
+            disabled={save.isPending || (quick ? !quickValid || !mainDirty : !canSubmit || !settingsValid || (inlineDirty && !mainDirty))}
             onClick={() => save.mutate(configuration)}
           >
-            {t('common:save')}
+            {t(!quick && inlineDirty ? 'admin:saveChannelSettings' : 'common:save')}
           </Button>}
         </>
       }

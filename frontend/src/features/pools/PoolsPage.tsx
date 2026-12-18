@@ -96,14 +96,15 @@ export function PoolsPage() {
           />
         }
       >
-        <Table stickyHeader scrollResetKey={`${pager.offset}:${pager.limit}`}>
-          <THead>
+        <Table stickyHeader scrollResetKey={`${pager.offset}:${pager.limit}`}
+          className="max-md:table-fixed max-md:[&_td]:flex max-md:[&_td]:h-auto max-md:[&_td]:min-w-0 max-md:[&_td]:items-center max-md:[&_td]:p-0">
+          <THead className="max-md:sr-only max-md:!absolute">
             <Tr>
               <Th>{t('admin:poolCode')}</Th>
-              <Th>{t('admin:poolStrategy')}</Th>
-              <Th>{t('common:description')}</Th>
               <Th numeric>{t('admin:poolChannels')}</Th>
               <Th>{t('admin:poolRefs')}</Th>
+              <Th>{t('admin:poolStrategy')}</Th>
+              <Th>{t('common:description')}</Th>
               <Th className="text-right">{t('common:actions')}</Th>
             </Tr>
           </THead>
@@ -113,13 +114,13 @@ export function PoolsPage() {
               const rulesCount = p.policy?.rules?.length ?? 0
               const canaryPct = p.policy?.canary_percent ?? 0
               return (
-                <Tr key={p.pool_code}>
+                <Tr key={p.pool_code} className="max-md:grid max-md:grid-cols-[minmax(0,1fr)_auto] max-md:items-center max-md:gap-x-2 max-md:gap-y-1 max-md:px-3 max-md:py-2">
                   <Td>
-                    <span className="inline-flex items-center gap-1.5">
+                    <span className="inline-flex min-w-0 flex-wrap items-center gap-1.5">
                       <button
                         type="button"
                         onClick={() => open(p, 'basic')}
-                        className="cursor-pointer rounded-sm text-left font-mono text-xs font-medium outline-none transition-[color,background-color,border-color] hover:text-primary-ink hover:underline hover:underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
+                        className="min-w-0 cursor-pointer rounded-sm text-left font-mono text-xs font-medium [overflow-wrap:anywhere] outline-none transition-[color,background-color,border-color] hover:text-primary-ink hover:underline hover:underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70 max-md:min-h-11"
                       >
                         {p.pool_code}
                       </button>
@@ -131,7 +132,17 @@ export function PoolsPage() {
                       )}
                     </span>
                   </Td>
-                  <Td>
+                  <Td numeric className="max-md:justify-end">
+                    <button type="button" className="rounded px-1 py-1.5 font-medium text-primary-ink hover:underline focus-visible:outline-2 focus-visible:outline-ring max-md:min-h-11"
+                      aria-label={`${t('admin:poolTabMembers')} · ${p.pool_code}`} onClick={() => open(p, 'members')}>
+                      {p.channel_count === 0 ? <Badge variant="destructive">{t('admin:poolNoChannel')}</Badge> : <><span className="md:hidden">{t('admin:poolChannels')} </span>{p.channel_count}</>}
+                    </button>
+                  </Td>
+                  <Td className="text-xs text-muted-foreground max-md:col-span-full md:whitespace-nowrap">
+                    <span className="me-1 md:hidden">{t('admin:poolRefs')}</span>
+                    {refs === 0 ? '—' : t('admin:poolRefsDetail', { groups: p.group_count, keys: p.key_count })}
+                  </Td>
+                  <Td className="max-md:col-span-full">
                     <div className="flex flex-wrap items-center gap-1">
                       <Badge
                         variant={
@@ -154,24 +165,10 @@ export function PoolsPage() {
                       )}
                     </div>
                   </Td>
-                  <Td className="max-w-64 truncate text-xs text-muted-foreground" title={p.description ?? undefined}>
-                    {p.description ?? '—'}
+                  <Td className="text-xs text-muted-foreground md:max-w-64">
+                    <span className="line-clamp-2 [overflow-wrap:anywhere]" title={p.description ?? undefined}>{p.description ?? '—'}</span>
                   </Td>
-                  <Td numeric>
-                    <button type="button" className="rounded px-1 py-1.5 font-medium text-primary-ink hover:underline focus-visible:outline-2 focus-visible:outline-ring"
-                      aria-label={`${t('admin:poolTabMembers')} · ${p.pool_code}`} onClick={() => open(p, 'members')}>
-                      {p.channel_count === 0 ? <Badge variant="destructive">{t('admin:poolNoChannel')}</Badge> : p.channel_count}
-                    </button>
-                  </Td>
-                  <Td className="whitespace-nowrap text-xs text-muted-foreground">
-                    {refs === 0
-                      ? '—'
-                      : t('admin:poolRefsDetail', {
-                          groups: p.group_count,
-                          keys: p.key_count,
-                        })}
-                  </Td>
-                  <Td>
+                  <Td className="max-md:justify-end">
                     <div className="flex items-center justify-end">
                       <ActionGroup label={t('common:actions')}>
                         <IconButton

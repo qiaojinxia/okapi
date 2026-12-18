@@ -22,7 +22,7 @@ import { Menu, MenuItem, MenuSeparator } from '@/components/ui/menu'
 import { Switch } from '@/components/ui/switch'
 import { Tooltip } from '@/components/ui/tooltip'
 import { formatClientLabel } from '@/features/channels/AllowedClientsEditor'
-import { ChannelSummary } from './channel-summary'
+import { ChannelConcurrency, ChannelSummary } from './channel-summary'
 import { useAccountCapabilities } from '@/features/channels/account-controls/api'
 import type { ChannelEditFocus } from '@/features/channels/ChannelDrawer'
 import type { ChannelGridCardProps } from '@/features/channels/ChannelGridCard'
@@ -500,6 +500,7 @@ function ChannelIdentity({
                 {t('admin:channelModelCount', { n: c.models.length })}
               </button>
             </Tooltip>
+            <ChannelConcurrency channel={c} onEdit={() => onEdit('keys')} />
             <Tooltip content={t('admin:channelClickSchedule')}>
               <button
                 type="button"

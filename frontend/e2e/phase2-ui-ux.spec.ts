@@ -491,7 +491,7 @@ test('Phase 2: 门户模型广场留壳、顶栏余额/套餐余量快捷入口�
   await expect(page.getByRole('link', { name: /前往充值/ }).first()).toHaveAttribute('href', '/portal/topup?amount=5')
 })
 
-test('Phase 2: 门户密钥无会话前置提示、本地搜索过滤与接入指南跳转演练场', async ({ page }) => {
+test('Phase 2: 门户密钥无会话前置提示、服务端搜索过滤与接入指南跳转演练场', async ({ page }) => {
   await installAuth(page)
   let hasWebSession = false
   await page.route('**/*', async (route) => {
@@ -545,15 +545,11 @@ test('Phase 2: 门户密钥无会话前置提示、本地搜索过滤与接入�
     }
     if (path === '/api/me/groups') return route.fulfill({ json: { current: 'default', data: [] } })
     if (path === '/api/me/keys') {
-      return route.fulfill({
-        json: {
-          total: 2,
-          data: [
-            { id: 1, name: 'cursor-dev', key_prefix: 'sk-cur1', status: 1, used_micro: 0, amount_micro: 0, requests: 0, rpm_limit: null, created_at: '2026-12-01T00:00:00Z', last_used_at: null, group_override: 'vip', ip_allowlist: null, usage_trend: [0, 0, 0, 0, 0, 0, 0] },
-            { id: 2, name: 'prod-bot', key_prefix: 'sk-prd2', status: 1, used_micro: 0, amount_micro: 0, requests: 0, rpm_limit: null, created_at: '2026-12-01T00:00:00Z', last_used_at: null, group_override: null, ip_allowlist: null, usage_trend: [0, 0, 0, 0, 0, 0, 0] },
-          ],
-        },
-      })
+      const data = [
+        { id: 1, name: 'cursor-dev', key_prefix: 'sk-cur1', status: 1, used_micro: 0, amount_micro: 0, requests: 0, rpm_limit: null, created_at: '2026-12-01T00:00:00Z', last_used_at: null, group_override: 'vip', ip_allowlist: null, usage_trend: null },
+        { id: 2, name: 'prod-bot', key_prefix: 'sk-prd2', status: 1, used_micro: 0, amount_micro: 0, requests: 0, rpm_limit: null, created_at: '2026-12-01T00:00:00Z', last_used_at: null, group_override: null, ip_allowlist: null, usage_trend: null },
+      ].filter(k => k.name.includes(new URL(req.url()).searchParams.get('q') ?? ''))
+      return route.fulfill({ json: { data, total: data.length } })
     }
     if (path === '/api/me/stats/overview') {
       return route.fulfill({
@@ -579,8 +575,8 @@ test('Phase 2: 门户密钥无会话前置提示、本地搜索过滤与接入�
   await expect(page.getByRole('status').filter({ hasText: '新建密钥需邮箱密码登录' })).toBeVisible()
   await expect(page.getByRole('button', { name: '新建密钥' })).toBeDisabled()
 
-  // 2. 本地搜索过滤密钥列表
-  const search = page.getByPlaceholder('搜索密钥名称或前缀')
+  // 2. 服务端搜索过滤密钥列表
+  const search = page.getByPlaceholder('搜索密钥名称、前缀或分组')
   await search.fill('cursor')
   await expect(page.locator('tbody tr')).toHaveCount(1)
   await expect(page.locator('tbody')).toContainText('cursor-dev')

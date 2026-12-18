@@ -292,6 +292,27 @@ async function showPools(drawer: ReturnType<Page['getByRole']>) {
   }
 }
 
+for (const width of [390, 1440]) test(`单钥并发快改 ${width}px：一次进入，保存只影响对应密钥`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 844 })
+  await prepare(page, [{ ...channel, settings: {}, keys: [keyRow(2)] }])
+  const calls: Json[] = []
+  await page.route('**/admin/channels/42/keys/2', route => {
+    expect(route.request().method()).toBe('PATCH')
+    calls.push(route.request().postDataJSON())
+    return route.fulfill({ json: { ok: true } })
+  })
+  await page.locator('[data-slot=channel-concurrency]').click()
+  const drawer = page.getByRole('dialog')
+  await expect(drawer.locator('#kc-2')).toBeVisible()
+  const save = drawer.getByRole('button', { name: '保存并发与权重', exact: true })
+  await expect(save).toBeDisabled()
+  await drawer.locator('#kc-2').fill('8')
+  await expect(drawer.getByRole('button', { name: '保存', exact: true })).toHaveCount(0)
+  await save.click()
+  await expect.poll(() => calls).toEqual([{ max_concurrency: 8 }])
+  await expect(save).toBeDisabled()
+})
+
 test('a single credential hides its internal id and creates a selected pool without losing channel edits', async ({ page }) => {
   await prepare(page, [{ ...channel, settings: {}, keys: [keyRow(2)],
     pool_members: [{ pool_code: 'default', priority_override: null, weight_override: null }] }])
@@ -321,8 +342,9 @@ test('a single credential hides its internal id and creates a selected pool with
     calls.push({ path: '/admin/channels/42/keys/2', body: route.request().postDataJSON() })
     return route.fulfill({ json: { ok: true } })
   })
-  await drawer.locator('#channel-key-options-2').getByRole('button', { name: '保存', exact: true }).click()
-  await expect.poll(() => calls[0]).toEqual({ path: '/admin/channels/42/keys/2', body: { weight: 1, max_concurrency: 3 } })
+  await expect(drawer.locator('footer').getByRole('button', { name: '保存渠道设置' })).toBeEnabled()
+  await drawer.locator('#channel-key-options-2').getByRole('button', { name: '保存并发与权重', exact: true }).click()
+  await expect.poll(() => calls[0]).toEqual({ path: '/admin/channels/42/keys/2', body: { max_concurrency: 3 } })
   await showPools(drawer)
   await drawer.getByRole('button', { name: '新建调度池', exact: true }).click()
   await drawer.getByRole('textbox', { name: '池代码', exact: true }).fill(' fast ')

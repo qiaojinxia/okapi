@@ -25,10 +25,10 @@ export function useGuideProgress(): {
   })
   const rows = keys.data?.data ?? []
   const keyCount = keys.data?.total ?? rows.length
-  const called = rows.some((k) => k.last_used_at !== null || k.used_micro > 0 || k.requests > 0)
+  const called = keys.data?.has_usage === true || rows.some(k => k.last_used_at != null || k.used_micro > 0 || k.requests > 0)
   const done: Record<GuideStep, boolean> = { key: keyCount > 0, model: called, connect: called, call: called }
   return {
-    loading: keys.isPending,
+    loading: keys.isPending || keys.isError,
     keyCount,
     done,
     completed: GUIDE_STEPS.filter((step) => done[step]).length,

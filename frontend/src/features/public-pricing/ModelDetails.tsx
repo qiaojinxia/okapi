@@ -1,6 +1,10 @@
+import { Link } from '@tanstack/react-router'
+import { buttonVariants } from '@/components/ui/button'
+import { chatEndpointsFor } from './request-examples'
+import { getKey } from '@/lib/api'
 import { useTranslation } from 'react-i18next'
 import type { PricingGroup, PricingModel, TokenUnit } from './types'
-import { capabilityKeys, modelCapabilities, modelPrice, modelVendor, nonnegative } from './catalog-data'
+import { capabilityKeys, isAvailable, modelCapabilities, modelPrice, modelVendor, nonnegative } from './catalog-data'
 import type { PriceField } from './catalog-data'
 import { ModelAvailability, ModelId, ModelPriceSummary } from './ModelCatalogItem'
 import { VendorIcon } from '@/components/vendor-icon'
@@ -36,6 +40,7 @@ export function ModelDetails({ model, groups, group, factor, unit, tab, onTab, o
   if (model.capabilities?.vision === true || distinct(model.image_ratio)) rows.push(['imageIn', t('pricing:imageInPrice')])
   for (const key of INDEPENDENT_AXES) if (model.modality_ratios?.[key] != null) rows.push([key, t(`catalog:modelIndependentPrice.${key}`)])
   const groupName = (g: PricingGroup) => g.name || (g.code === 'default' ? t('flow:defaultGroup') : g.code)
+  const canTry = getKey() !== null && isAvailable(model, group) && chatEndpointsFor(model, group)?.length !== 0
   const canSimulate = model.mode === 'ratio' || model.mode === 'per_call'
   const columns = useMediaQuery('(width >= 960px)')
   const prices = (
@@ -50,7 +55,10 @@ export function ModelDetails({ model, groups, group, factor, unit, tab, onTab, o
       {(model.modality_ratios?.cache_write_5m != null || model.modality_ratios?.cache_write_1h != null) && <p className="text-xs leading-5 text-muted-foreground">{t('catalog:modelMeta.ttlHint')}</p>}
     </FieldGroup>
   )
-  return <Drawer presentation="wide" onClose={onClose} title={model.display_name || model.model} description={t('catalog:detailHint')}>
+  return <Drawer presentation="wide" onClose={onClose} title={model.display_name || model.model} description={t('catalog:detailHint')}
+    footer={canTry && <Link to="/portal/playground" search={{ model: model.model }} className={buttonVariants({ className: 'max-md:min-h-11' })}>
+      {t('portal:guideTryPlayground')}
+    </Link>}>
     <div className="contents sm:sticky sm:-top-5 sm:z-10 sm:-mx-6 sm:mb-3 sm:flex sm:min-w-0 sm:items-center sm:justify-between sm:gap-2 sm:bg-card sm:px-6 sm:py-2">
       <div className="flex min-w-0 items-center gap-3">
         <VendorIcon vendor={vendor} />

@@ -329,7 +329,7 @@ test('用户工作区：快改转完整管理、跨分区独立保存，换对�
   const work = page.locator('[data-slot="user-workspace"]')
   const tab = (name: string) => work.getByRole('tab', { name, exact: true })
   await expect(quick).toHaveCount(0)
-  await expect(tab('余额')).toHaveAttribute('aria-selected', 'true')
+  await expect(tab('余额与倍率')).toHaveAttribute('aria-selected', 'true')
   await expect(work.locator('#amt')).toHaveValue('-1.25')
   await work.locator('#multiplier').fill('0.88')
   await tab('角色').click()
@@ -337,7 +337,7 @@ test('用户工作区：快改转完整管理、跨分区独立保存，换对�
   await work.getByRole('button', { name: '应用角色' }).click()
   await expect(check).toContainText('alice (#7)')
   await check.getByRole('button', { name: '取消' }).click()
-  await tab('余额').click()
+  await tab('余额与倍率').click()
   for (let i = 0; i < 2; i++) {
     await expect(work.locator('#reason')).toHaveValue('invoice-7')
     await expect(work.locator('#amt')).toHaveValue('-1.25')
@@ -445,7 +445,7 @@ test('用户工作区：入账按 USD 输入换成 micro 整数，系数按字�
   await expect(drawer.getByRole('heading', { name: '用户 #7' })).toBeVisible()
 
   // 余额：界面填 USD，提交 micro 整数；浮点边界值也必须落到整数
-  await drawer.getByRole('tab', { name: '余额', exact: true }).click()
+  await drawer.getByRole('tab', { name: '余额与倍率', exact: true }).click()
   const credit = drawer.getByRole('button', { name: '入账', exact: true })
   await expect(credit).toBeDisabled()
   await drawer.locator('#amt').fill('12.34')
@@ -2211,7 +2211,7 @@ test('渠道抽屉其余页签：凭证轮换单独提交且清空输入；拉�
   await expect(page.getByRole('alert').filter({ hasText: '服务内部错误' })).toBeVisible()
 
   const saved = page.waitForRequest((r) => r.method() === 'PATCH' && r.url().endsWith('/admin/channels/42'))
-  await drawer.getByRole('button', { name: '保存', exact: true }).click()
+  await drawer.getByRole('button', { name: '保存渠道设置', exact: true }).click()
   await saved
   expect(calls[4]).toEqual({
     path: '/admin/channels/42',
@@ -2420,7 +2420,7 @@ test('用户工作区其余页签：角色只发改动项、订阅仅列在售�
   await expect(drawer.getByText('当前没有激活的订阅。')).toBeVisible()
 
   // 余额有效期：日期含当天 → 浏览器本地时间当天结束的 RFC3339；清空 → null（永不过期）
-  await drawer.getByRole('tab', { name: '余额', exact: true }).click()
+  await drawer.getByRole('tab', { name: '余额与倍率', exact: true }).click()
   await drawer.locator('#uexpiry').fill('2026-12-31')
   expiryFail = true
   await drawer.getByRole('button', { name: '保存', exact: true }).first().click()
@@ -2486,16 +2486,17 @@ test('渠道 key 级参数：权重与并发上限各自 PATCH（空并发 = nul
   await drawer.locator('#kc-501').fill('4')
   const row501 = drawer.locator('[data-slot=channel-key-row]').filter({ has: page.locator('#kw-501') })
   let done = page.waitForRequest((r) => r.method() === 'PATCH' && r.url().endsWith('/keys/501'))
-  await row501.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(drawer.getByRole('button', { name: '保存渠道设置', exact: true })).toBeDisabled()
+  await row501.getByRole('button', { name: '保存并发与权重', exact: true }).click()
   await done
   expect(calls[0]).toEqual({ path: '/admin/channels/42/keys/501', method: 'PATCH', body: { weight: 30, max_concurrency: 4 } })
 
   const row502 = drawer.locator('[data-slot=channel-key-row]').filter({ has: page.locator('#kw-502') })
   await drawer.locator('#kc-502').fill('')
   done = page.waitForRequest((r) => r.method() === 'PATCH' && r.url().endsWith('/keys/502'))
-  await row502.getByRole('button', { name: '保存', exact: true }).click()
+  await row502.getByRole('button', { name: '保存并发与权重', exact: true }).click()
   await done
-  expect(calls[1].body).toEqual({ weight: 50, max_concurrency: null })
+  expect(calls[1].body).toEqual({ max_concurrency: null })
   await page.route(/\/admin\/channels\/42\/keys\/\d+$/, (route) => route.fulfill(apiError(500, 'internal_error')))
   await row502.getByRole('button', { name: '重新启用' }).click()
   await expect(page.getByRole('alert').filter({ hasText: '服务内部错误' })).toBeVisible()
@@ -2510,7 +2511,9 @@ test('渠道 key 级参数：权重与并发上限各自 PATCH（空并发 = nul
   expect(calls[2].body).toEqual({ status: 1 })
 
   await page.route(/\/admin\/channels\/42\/keys\/\d+$/, (route) => route.fulfill(apiError(500, 'internal_error')))
-  await row501.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(row501.getByRole('button', { name: '保存并发与权重', exact: true })).toBeDisabled()
+  await drawer.locator('#kw-501').fill('31')
+  await row501.getByRole('button', { name: '保存并发与权重', exact: true }).click()
   await expect(page.getByRole('alert').filter({ hasText: '服务内部错误' })).toBeVisible()
   await page.getByRole('alert').getByRole('button', { name: '关闭', exact: true }).click()
   await page.keyboard.press('Escape')

@@ -1,8 +1,9 @@
+import { Link } from '@tanstack/react-router'
 import { Check, Rocket, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { GUIDE_STEPS, dismissGuide, useGuide, useGuideDismissed, useGuideProgress } from './guide-state'
 import type { GuideStep } from './guide-state'
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { useMe } from '@/hooks/use-auth'
 import { cn } from '@/lib/utils'
 
@@ -39,22 +40,22 @@ export function GettingStartedCard() {
       >
         <X aria-hidden className="h-4 w-4" />
       </button>
-      <div className="flex flex-wrap items-start justify-between gap-4 pr-8">
-        <div className="flex min-w-0 items-start gap-3">
-          <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary-soft text-primary-ink">
-            <Rocket className="h-4.5 w-4.5" />
-          </span>
-          <div className="flex min-w-0 flex-col gap-1">
-            <h2 className="text-base font-semibold">{t('portal:guideTitle')}</h2>
-            <p className="max-w-2xl text-sm leading-5 text-muted-foreground">{t('portal:guideCardDesc')}</p>
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 pr-7">
+        <div className="flex min-w-0 items-center gap-3">
+          <Rocket aria-hidden className="size-5 shrink-0 text-primary-ink" />
+          <div>
+            <h2 className="font-semibold">{t('portal:guideTitle')}</h2>
+            <p className="text-sm text-muted-foreground">{t(progress.done.key ? 'portal:guideCardDesc' : me.data?.has_web_session ? 'portal:guideFirstKey' : 'portal:keysSessionRequired')}</p>
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button onClick={() => guide.open()}>{t('portal:guideOpen')}</Button>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {progress.done.key ? <Button className="max-md:min-h-11" onClick={() => guide.open({ step: 'connect' })}>{t('portal:guideStepConnectTitle')}</Button>
+            : me.data?.has_web_session && <Link to="/portal/keys" search={{ create: true }} className={buttonVariants({ className: 'max-md:min-h-11' })}>{t('portal:keyCreate')}</Link>}
+          <Button className="max-md:min-h-11" variant="ghost" onClick={() => guide.open()}>{t('portal:guideOpen')}</Button>
         </div>
       </div>
 
-      <ol className="mt-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-4" aria-label={t('portal:guideSteps')}>
+      <ol className="mt-3 hidden gap-2 sm:grid sm:grid-cols-2 xl:grid-cols-4" aria-label={t('portal:guideSteps')}>
         {GUIDE_STEPS.map((step, index) => {
           const done = progress.done[step]
           return (

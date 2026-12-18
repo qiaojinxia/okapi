@@ -145,6 +145,30 @@ test('已有调用记录的用户不见卡片，顶栏入口仍可打开且四�
   expect(await page.evaluate(() => localStorage.getItem('okapi.guide.7'))).toBe('dismissed')
 })
 
+test('快速开始：无密钥直达创建，首次打开后清除参数；第 51 把已调用不再显示引导', async ({ page }) => {
+  await prepare(page)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.route('**/api/me', route => route.fulfill({ json: { user_id: 7, key_id: 1, role: 1, group: 'default', permissions: [], has_web_session: true, balance_micro: 0 } }))
+  let used = false
+  await page.route('**/api/me/keys?*', route => route.fulfill({ json: { total: used ? 51 : 0, has_usage: used,
+    data: used ? [{ id: 1, last_used_at: null, used_micro: 0, requests: 0 }] : [] } }))
+  await page.goto('/portal')
+  const card = page.getByRole('region', { name: '快速开始' })
+  await card.getByRole('link', { name: '新建密钥' }).click()
+  await expect(page.locator('#key-name')).toBeFocused()
+  await expect(page).toHaveURL(/\/portal\/keys$/)
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await page.reload()
+  await expect(page.getByRole('main').getByText('还没有密钥', { exact: false })).toBeVisible()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  used = true
+  await page.goto('/portal')
+  await page.getByRole('button', { name: '新手引导' }).click()
+  await expect(page.getByRole('dialog')).toContainText('已有 51 把密钥')
+  await expect(card).toHaveCount(0)
+})
+
 test('密钥页页头可打开接入指南', async ({ page }) => {
   await prepare(page)
   await page.goto('/portal/keys')

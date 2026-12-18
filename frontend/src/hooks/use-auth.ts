@@ -7,11 +7,13 @@ import { useMoneyDecimalPlaces } from './use-money-decimals'
 
 export interface Me {
   user_id: number
+  wallet_user_id?: number
   username?: string | null
   key_id: number
   key_name?: string
   key_prefix?: string
   has_web_session?: boolean
+  key_limits?: { restricted: boolean } | null
   group: string
   balance_micro: number
   /// 余额有效期（#1790-6）；null = 不过期。RFC3339。

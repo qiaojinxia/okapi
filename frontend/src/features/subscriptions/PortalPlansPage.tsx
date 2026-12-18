@@ -134,6 +134,8 @@ export function PortalPlansPage() {
     refetchInterval: 60_000,
   })
   const current = mine.data?.subscription ?? null
+  const renewable = plans.isSuccess && mine.isSuccess && current ? plans.data.data.find(p => p.plan_code === current.plan_code && p.purchasable) : undefined
+  const offers = plans.data?.data.filter(plan => plan !== renewable) ?? []
   const walletBalanceMicro = me.data?.balance_micro ?? null
 
   // 钱包结账的幂等键：同一套餐在成功前的重试（代理超时但后端已扣款、再点一次）共用一个键，后端不会扣第二次；
@@ -210,6 +212,20 @@ export function PortalPlansPage() {
     })
   }
 
+  const payment = <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
+    <span className="text-xs font-medium text-muted-foreground max-lg:sr-only">{t('portal:planPayWith')}</span>
+    <Segmented size="field" ariaLabel={t('portal:planPayWith')} value={gateway}
+      onChange={v => setSelectedGateway(v as 'wallet' | OnlineGateway)}
+      options={[
+        { value: 'wallet', label: t('portal:planPayWallet') },
+        ...onlineGateways.map(gw => ({ value: gw, label: gatewayLabel(gw) })),
+      ]} />
+  </div>
+  const offer = (plan: PublicPlan) => <PlanCard key={plan.plan_code} plan={plan} current={current} renewal={plan === renewable}
+    gateway={gateway} walletBalanceMicro={walletBalanceMicro} locale={locale}
+    busy={checkout.isPending && checkout.variables?.plan_code === plan.plan_code}
+    anyBusy={checkout.isPending || !mine.isSuccess} onBuy={() => startCheckout(plan)} />
+
   return (
     <div className="flex min-w-0 flex-col gap-3 sm:gap-4">
       {dialog}
@@ -221,24 +237,11 @@ export function PortalPlansPage() {
           <Wallet aria-hidden className="size-3.5 text-primary-ink" />
           {t('portal:planWalletBalance', { amount: formatMoney(walletBalanceMicro, locale) })}
         </span>}
-        action={
-          <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
-            <span className="text-xs font-medium text-muted-foreground max-lg:sr-only">{t('portal:planPayWith')}</span>
-            <Segmented
-              size="field"
-              ariaLabel={t('portal:planPayWith')}
-              value={gateway}
-              onChange={(v) => setSelectedGateway(v as 'wallet' | OnlineGateway)}
-              options={[
-                { value: 'wallet', label: t('portal:planPayWallet') },
-                ...onlineGateways.map((gw) => ({ value: gw, label: gatewayLabel(gw) })),
-              ]}
-            />
-          </div>
-        }
+        action={!current && payment}
       />
 
       <CurrentSubscription
+        renewal={renewable && <div data-slot="plan-renewal" className="space-y-3 border-t border-border pt-3">{payment}{offer(renewable)}</div>}
         data={mine.data ?? null}
         pending={mine.isPending}
         error={mine.isError ? describeError(mine.error) : null}
@@ -253,41 +256,17 @@ export function PortalPlansPage() {
         <TableSkeleton rows={3} cols={3} />
       ) : plans.data.data.length === 0 ? (
         <EmptyState hint={t('portal:plansEmpty')} />
-      ) : plans.data.data.length === 1 ? (
+      ) : offers.length === 0 ? (
+        <PlanGuideCard horizontal />
+      ) : offers.length === 1 ? (
         <div className="grid gap-3 sm:gap-4 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
-          <PlanCard
-            plan={plans.data.data[0]}
-            current={current}
-            gateway={gateway}
-            walletBalanceMicro={walletBalanceMicro}
-            busy={checkout.isPending && checkout.variables?.plan_code === plans.data.data[0].plan_code}
-            anyBusy={checkout.isPending}
-            onBuy={() => startCheckout(plans.data.data[0])}
-            locale={locale}
-          />
+          {offer(offers[0])}
           <PlanGuideCard />
         </div>
       ) : (
         <div className="flex flex-col gap-3 sm:gap-4">
-          <div
-            className={cn(
-              'grid gap-3 sm:gap-4',
-              plans.data.data.length === 2 ? 'md:grid-cols-2' : 'md:grid-cols-2 xl:grid-cols-3',
-            )}
-          >
-            {plans.data.data.map((p) => (
-              <PlanCard
-                key={p.plan_code}
-                plan={p}
-                current={current}
-                gateway={gateway}
-                walletBalanceMicro={walletBalanceMicro}
-                busy={checkout.isPending && checkout.variables?.plan_code === p.plan_code}
-                anyBusy={checkout.isPending}
-                onBuy={() => startCheckout(p)}
-                locale={locale}
-              />
-            ))}
+          <div className={cn('grid gap-3 sm:grid-cols-2 sm:gap-4', offers.length > 2 && 'xl:grid-cols-3')}>
+            {offers.map(offer)}
           </div>
           <PlanGuideCard horizontal />
         </div>
@@ -328,7 +307,9 @@ function CurrentSubscription({
   pending,
   error,
   onRefresh,
+  renewal,
 }: {
+  renewal?: React.ReactNode
   data: MySubscription | null
   pending: boolean
   error: string | null
@@ -400,9 +381,10 @@ function CurrentSubscription({
             )}
           </div>
           <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-muted-foreground">
-            <span>{t('portal:subExpiresAt', { at: fmt(sub.expires_at) })}</span>
+            <span className={cn(dayjs(sub.expires_at).diff(dayjs(), 'hour') <= 72 && 'font-semibold text-warning-ink')}>{t('portal:subExpiresAt', { at: fmt(sub.expires_at) })}</span>
             {sub.pool_until_unix === 0 && <span className="text-warning-ink">{t('portal:subPoolGap')}</span>}
           </div>
+          {renewal}
         </CardContent>
       )}
       {past.length > 0 && (
@@ -477,6 +459,7 @@ function QuotaBar({
 function PlanCard({
   plan,
   current,
+  renewal,
   gateway,
   walletBalanceMicro,
   busy,
@@ -486,6 +469,7 @@ function PlanCard({
 }: {
   plan: PublicPlan
   current: SubscriptionView | null
+  renewal: boolean
   gateway: 'wallet' | OnlineGateway
   walletBalanceMicro: number | null
   busy: boolean
@@ -508,6 +492,41 @@ function PlanCard({
         })
       : t(`portal:planPerPeriod_${plan.period}`, { amount: formatMoney(plan.quota_micro, locale) })
 
+  const checkoutRow = <>
+    <div className={cn('flex flex-wrap items-center justify-between gap-2', !renewal && 'mt-auto border-t border-border pt-3')}>
+      {plan.purchasable ? (
+        <span className="inline-flex min-w-0 flex-wrap items-baseline gap-x-2">
+          <span className="text-xs text-muted-foreground">{t(renewal ? 'portal:planCurrent' : 'portal:planPriceLabel')}</span>
+          <strong className="text-xl font-semibold tabular-nums [overflow-wrap:anywhere]">{formatMoney(plan.price_micro, locale)}</strong>
+          {renewal && <span className="text-xs text-muted-foreground">{t('portal:planValidFor', { days: plan.duration_days })}</span>}
+        </span>
+      ) : (
+        <span className="inline-flex items-center gap-1 text-sm text-muted-foreground">
+          <Ticket aria-hidden className="size-4" />{t('portal:planNotForSale')}
+        </span>
+      )}
+      {plan.purchasable ? (
+        <Button size="sm" className="max-md:min-h-11" loading={busy} disabled={blocked || walletShortfall > 0 || anyBusy}
+          title={blocked ? t('portal:planOtherActive') : walletShortfall > 0 ? t('portal:planWalletInsufficient', { amount: formatMoney(walletShortfall, locale) }) : undefined}
+          onClick={onBuy}>
+          {isCurrent ? t('portal:planRenew') : t('portal:planBuy')}<ArrowRight aria-hidden className="size-4" />
+        </Button>
+      ) : (
+        <Link to="/portal/topup" className={buttonVariants({ variant: 'outline', size: 'sm' })}>
+          <Ticket className="h-3.5 w-3.5" />{t('portal:planRedeemLink')}
+        </Link>
+      )}
+    </div>
+    {blocked && plan.purchasable && <p className="text-xs text-muted-foreground">{t('portal:planOtherActive')}</p>}
+    {!blocked && walletShortfall > 0 && <p className="text-xs text-muted-foreground">
+      {t('portal:planWalletInsufficient', { amount: formatMoney(walletShortfall, locale) })}{' '}
+      <Link to="/portal/topup" search={{ amount: Math.max(1, Math.ceil(walletShortfall / 10_000) / 100) }}
+        className="rounded-sm text-primary-ink outline-none hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">
+        {t('portal:planWalletTopupLink')}
+      </Link>
+    </p>}
+  </>
+  if (renewal) return checkoutRow
   return (
     <Card className={cn('flex min-w-0 flex-col', isCurrent && 'border-primary-subtle-border ring-1 ring-primary-soft-border')}>
       <CardHeader className="flex-row flex-wrap items-baseline gap-x-2 px-4 pt-4 pb-2">
@@ -549,59 +568,7 @@ function PlanCard({
             )}
           </div>
         )}
-        <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
-          {plan.purchasable ? (
-            <span className="inline-flex min-w-0 flex-wrap items-baseline gap-x-2">
-              <span className="text-xs text-muted-foreground">{t('portal:planPriceLabel')}</span>
-              <strong className="text-xl font-semibold tabular-nums [overflow-wrap:anywhere]">{formatMoney(plan.price_micro, locale)}</strong>
-            </span>
-          ) : (
-            <span className="inline-flex items-center gap-1 text-sm text-muted-foreground">
-              <Ticket aria-hidden className="size-4" />{t('portal:planNotForSale')}
-            </span>
-          )}
-          {plan.purchasable ? (
-            <Button
-              size="sm"
-              className="max-md:min-h-11"
-              variant={isCurrent ? 'outline' : 'default'}
-              loading={busy}
-              disabled={blocked || walletShortfall > 0 || anyBusy}
-              title={
-                blocked
-                  ? t('portal:planOtherActive')
-                  : walletShortfall > 0
-                    ? t('portal:planWalletInsufficient', { amount: formatMoney(walletShortfall, locale) })
-                    : undefined
-              }
-              onClick={onBuy}
-            >
-              {isCurrent ? t('portal:planRenew') : t('portal:planBuy')}
-              <ArrowRight className="h-4 w-4" />
-            </Button>
-          ) : (
-            <Link to="/portal/topup" className={buttonVariants({ variant: 'outline', size: 'sm' })}>
-              <Ticket className="h-3.5 w-3.5" />
-              {t('portal:planRedeemLink')}
-            </Link>
-          )}
-        </div>
-        {blocked && plan.purchasable && (
-          <p className="text-xs text-muted-foreground">{t('portal:planOtherActive')}</p>
-        )}
-        {!blocked && walletShortfall > 0 && (
-          <p className="text-xs text-muted-foreground">
-            {t('portal:planWalletInsufficient', { amount: formatMoney(walletShortfall, locale) })}{' '}
-            <Link
-              to="/portal/topup"
-              // 充值页起充 $1：差额不到 $1 时预填 $1，别把人带到一打开就报「最低 $1」的表单
-              search={{ amount: Math.max(1, Math.ceil(walletShortfall / 10_000) / 100) }}
-              className="rounded-sm text-primary-ink outline-none hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
-            >
-              {t('portal:planWalletTopupLink')}
-            </Link>
-          </p>
-        )}
+        {checkoutRow}
         {plan.description && <p className="text-sm leading-5 text-muted-foreground [overflow-wrap:anywhere]">{plan.description}</p>}
       </CardContent>
     </Card>

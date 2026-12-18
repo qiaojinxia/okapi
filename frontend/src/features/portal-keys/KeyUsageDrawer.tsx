@@ -9,6 +9,7 @@ import { KeyUsageSeries } from './KeyUsageSeries'
 import { LogSummary } from '@/features/logs/LogSummary'
 import type { LogStats } from '@/features/logs/types'
 import { apiFetch } from '@/lib/api'
+import { formatCount } from '@/lib/money'
 import { qk } from '@/lib/query-keys'
 
 interface UsageKey {
@@ -16,6 +17,9 @@ interface UsageKey {
   name: string
   key_prefix: string
   status: number
+  requests: number
+  rpm_limit: number | null
+  expires_at: string | null
   created_at?: string
   last_used_at?: string | null
 }
@@ -29,6 +33,7 @@ export function KeyUsageDrawer({ apiKey, onClose }: { apiKey: UsageKey; onClose:
     return Number.isNaN(time) ? null : new Intl.DateTimeFormat(i18n.language, { dateStyle: 'medium' }).format(time)
   }
   const created = date(apiKey.created_at)
+  const expired = apiKey.status === 3 || (!!apiKey.expires_at && Date.parse(apiKey.expires_at) <= Date.now())
   const lastUsed = date(apiKey.last_used_at)
   const stats = useQuery({
     queryKey: qk.keyUsage(apiKey.id),
@@ -58,9 +63,13 @@ export function KeyUsageDrawer({ apiKey, onClose }: { apiKey: UsageKey; onClose:
         <div className="min-w-0 flex-1 space-y-1.5">
           <div className="flex flex-wrap items-center gap-2">
             <span className="min-w-0 text-base font-semibold [overflow-wrap:anywhere]">{apiKey.name}</span>
-            <Badge dot variant={apiKey.status === 1 ? 'success' : 'muted'}>
-              {apiKey.status === 1 ? t('common:enabled') : t('common:disabled')}
+            <Badge dot variant={expired ? 'destructive' : apiKey.status === 1 ? 'success' : 'muted'}>
+              {expired ? t('portal:keyExpired') : apiKey.status === 1 ? t('common:enabled') : t('common:disabled')}
             </Badge>
+          </div>
+          <div className="flex flex-wrap gap-x-3 text-xs text-muted-foreground md:hidden">
+            <span>{t('portal:keyTotalRequestsColumn')} {formatCount(apiKey.requests, i18n.language)}</span>
+            <span>{t('portal:keyRpm')} {apiKey.rpm_limit ?? '—'}</span>
           </div>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-xs text-muted-foreground">
             <span>#{apiKey.id}</span><code>{apiKey.key_prefix}…</code>

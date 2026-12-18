@@ -33,7 +33,7 @@ export const qk = {
   myProfile: ['me', 'profile'] as const,
   meAff: ['me', 'aff'] as const,
   keys,
-  keysPage: (page: Page) => paged(keys, page),
+  keysPage: (page: Page, q = '') => paged([...keys, 'page', q] as const, page),
   /// 日志页的密钥筛选下拉（全量）；挂在 `keys` 前缀下，建 / 删 key 后一起失效。
   keysLogFilter: [...keys, 'log-filter'] as const,
   /// 新手引导用的密钥概览（有几把、是否调过）；与 `keys` 同前缀，建 / 删 key 后一起失效。

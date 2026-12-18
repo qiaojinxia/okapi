@@ -46,7 +46,7 @@ async function prepare(page: Page) {
   return requests
 }
 
-for (const width of [320, 390]) {
+for (const width of [768, 1024]) {
   test(`密钥宽表固定首列 ${width}px：翻列前后保留重叠内容，不跳过被固定列遮住的数据`, async ({ page }) => {
     await prepare(page)
     await page.setViewportSize({ width, height: 844 })
@@ -69,9 +69,9 @@ for (const width of [320, 390]) {
   })
 }
 
-test('密钥宽表 320px：键盘翻到最右侧后操作组完整可见，焦点从滚动区进入行内', async ({ page }) => {
+test('密钥宽表 768px：键盘翻到最右侧后焦点从滚动区进入行内，按钮不会被遮挡', async ({ page }) => {
   await prepare(page)
-  await page.setViewportSize({ width: 320, height: 844 })
+  await page.setViewportSize({ width: 768, height: 844 })
   await page.goto('/portal/keys')
   const viewport = page.getByRole('region', { name: '密钥滚动区域' })
   const row = viewport.locator('tbody tr').first()
@@ -90,18 +90,20 @@ test('密钥宽表 320px：键盘翻到最右侧后操作组完整可见，焦�
     await expect(target).toBeInViewport({ ratio: 1 })
     await expect.poll(async () => (await target.boundingBox())!.x).toBeGreaterThanOrEqual(first.x + first.width - 1)
   }
-  await expectUncovered(row.getByRole('group', { name: '操作' }))
+  await expectUncovered(row.locator('[data-slot=key-usage-sparkline]'))
   await page.keyboard.press('Tab')
   await expect(pinned.getByRole('button')).toBeFocused()
   await page.keyboard.press('Tab')
-  const name = row.getByRole('cell').nth(1).getByRole('button')
-  await expect(name).toBeFocused()
-  await expectUncovered(name)
+  const copy = row.getByRole('cell').nth(2).getByRole('button')
+  await expect(copy).toBeFocused()
+  await expectUncovered(copy)
+  await row.getByRole('button', { name: '编辑', exact: true }).focus()
+  await expectUncovered(row.getByRole('group', { name: '操作' }))
 })
 
 test('横向浏览按钮：键盘聚焦和回退不改变表格原有滚动位置，回到最左侧可继续向右', async ({ page }) => {
   await prepare(page)
-  await page.setViewportSize({ width: 390, height: 844 })
+  await page.setViewportSize({ width: 768, height: 844 })
   await page.goto('/portal/keys')
   const table = page.getByRole('table', { name: '密钥', exact: true })
   await expect(table.locator('tbody tr')).toHaveCount(KEY_PAGE)
@@ -139,7 +141,7 @@ test('横向浏览按钮：键盘聚焦和回退不改变表格原有滚动位�
 {
   test('密钥宽表窄屏：左右按钮与键盘可用，首列和表头固定，变宽后收起提示', async ({ page }) => {
     const requests = await prepare(page)
-    await page.setViewportSize({ width: 390, height: 844 })
+    await page.setViewportSize({ width: 768, height: 844 })
     await page.goto('/portal/keys')
     const table = page.getByRole('table', { name: '密钥', exact: true })
     await expect(table.locator('tbody tr')).toHaveCount(KEY_PAGE)
@@ -329,12 +331,18 @@ for (const { width, language, unpriced } of [
       expect(publishBox.x).toBeGreaterThan(countBox.x + countBox.width)
       await expect(page.getByRole('navigation', { name: language === 'en' ? 'Pagination' : '分页' })).toBeInViewport({ ratio: 1 })
     }
-    for (const index of [3, 4, 5, 6, 7, 8, 9]) {
-      await expect(table.locator('th').nth(index)).toHaveCSS('text-align', 'right')
-      await expect(table.locator('tbody tr').first().locator('td').nth(index)).toHaveCSS('text-align', 'right')
+    const first = table.locator('tbody tr').first()
+    if (width >= 768) {
+      for (const index of [2, 3]) {
+        await expect(table.locator('th').nth(index)).toHaveCSS('text-align', 'right')
+        await expect(first.locator('td').nth(index)).toHaveCSS('text-align', 'right')
+      }
+      for (const row of await table.locator('tbody tr').all()) expect(Math.abs((await row.boundingBox())!.height - 56)).toBeLessThanOrEqual(1)
+    } else {
+      await expect(first.locator('[data-slot=model-price]')).toBeInViewport({ ratio: 1 })
+      await expect(first.locator('[data-slot=model-channels]')).toBeInViewport({ ratio: 1 })
+      expect(await table.evaluate(el => el.scrollWidth <= el.parentElement!.clientWidth + 1)).toBe(true)
     }
-    // 窄屏操作按钮保留 44px 触控区域，边框合并可多占 1px。
-    for (const row of await table.locator('tbody tr').all()) expect(Math.abs((await row.boundingBox())!.height - 56)).toBeLessThanOrEqual(1)
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     await page.screenshot({ path: `test-results/pricing-layout-${width}-${language}-${unpriced}.png`, fullPage: true, animations: 'disabled' })
   })
@@ -372,13 +380,22 @@ for (const width of [1440, 390]) {
       const table = page.getByRole('table')
       await expect(table.locator('tbody tr')).toHaveCount(20)
       await expect(page.locator('[data-slot="page-header"] h1')).toHaveCSS('font-size', '20px')
-      await expect(table.locator('th').first()).toHaveCSS('font-size', '12px')
+      const summary = width < 768 && ['/admin/pools', '/admin/users', '/portal/keys'].includes(path)
+      if (!summary) await expect(table.locator('th').first()).toHaveCSS('font-size', '12px')
       await expect(table.locator('td').first()).toHaveCSS('font-size', '13px')
       await expect(table.locator('td').first()).toHaveCSS('line-height', '20px')
       await expect(page.locator('[data-slot="table-frame"]')).toHaveCSS('border-radius', '14px')
-      const header = (await table.locator('thead tr').boundingBox())!, row = (await table.locator('tbody tr').first().boundingBox())!
-      expect(Math.abs(header.height - 40), path).toBeLessThanOrEqual(1)
-      expect(Math.abs(row.height - 56), path).toBeLessThanOrEqual(1)
+      const row = (await table.locator('tbody tr').first().boundingBox())!
+      if (summary) {
+        expect(row.height).toBeLessThan(220)
+        expect(await table.evaluate(el => el.scrollWidth <= el.parentElement!.clientWidth + 1)).toBe(true)
+        const control = path === '/admin/pools' ? 'button[aria-label^="成员渠道"]' : path === '/admin/users' ? '[data-slot=user-quick-balance]' : '[aria-label="编辑"]'
+        await expect(table.locator(control).first()).toBeInViewport({ ratio: 1 })
+      } else {
+        const header = (await table.locator('thead tr').boundingBox())!
+        expect(Math.abs(header.height - 40), path).toBeLessThanOrEqual(1)
+        expect(Math.abs(row.height - 56), path).toBeLessThanOrEqual(1)
+      }
       const viewport = table.locator('..')
       expect(await viewport.evaluate((element) => element.scrollHeight > element.clientHeight), path).toBe(true)
       const footer = page.getByRole('navigation', { name: '分页' })

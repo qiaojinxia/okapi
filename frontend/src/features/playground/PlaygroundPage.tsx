@@ -109,6 +109,7 @@ import { toast } from '@/components/ui/toast'
 import { Tooltip } from '@/components/ui/tooltip'
 import { nonnegative } from '@/features/public-pricing/catalog-data'
 import { loadCatalog } from '@/features/public-pricing/catalog-loader'
+import { chatEndpointsFor } from '@/features/public-pricing/request-examples'
 import { useMe } from '@/hooks/use-auth'
 import { ApiError, getKey } from '@/lib/api'
 import { describeError } from '@/lib/i18n'
@@ -125,11 +126,13 @@ const routeApi = getRouteApi('/portal/playground')
 /// 数学求值、JSON 查询、时钟与实时 Okapi 模型价目查询）、Artifacts 预览分栏、多会话线程与 `/` 斜杠命令。
 export function PlaygroundPage() {
   const me = useMe()
-  const { api_key_id: requestedKey } = routeApi.useSearch()
+  const { api_key_id: requestedKey, model: requestedModel } = routeApi.useSearch()
   const [continuedKey, setContinuedKey] = useState<number>()
+  const [continuedModel, setContinuedModel] = useState<string>()
   // 手动改选只清除链接参数，保留当前输入；从侧栏返回则恢复原来的工作区。
-  return <Workspace key={`${me.data?.user_id}:${requestedKey ?? continuedKey}`} userId={me.data?.user_id}
-    group={me.data?.group ?? ''} requestedKey={requestedKey} onContinue={setContinuedKey} />
+  return <Workspace key={JSON.stringify([me.data?.user_id, requestedKey ?? continuedKey, requestedModel ?? continuedModel])} userId={me.data?.user_id}
+    group={me.data?.group ?? ''} requestedKey={requestedKey} onContinue={setContinuedKey}
+    requestedModel={requestedModel} onContinueModel={setContinuedModel} />
 }
 
 function formatDuration(ms: number): string {
@@ -153,10 +156,14 @@ interface WorkspaceProps {
   userId: number | undefined
   group: string
   requestedKey?: number
+  requestedModel?: string
   onContinue: (keyId: number) => void
+  onContinueModel: (model: string) => void
 }
 
-function Workspace({ userId, group, requestedKey, onContinue }: WorkspaceProps) {
+function Workspace({ userId, group, requestedKey, requestedModel, onContinue, onContinueModel }: WorkspaceProps) {
+  const [catalogTrial] = useState(requestedModel !== undefined)
+  const storeId = catalogTrial ? undefined : userId
   const { t, i18n } = useTranslation()
   const locale = i18n.language
   const isDesktop = useIsDesktopSplit()
@@ -176,7 +183,7 @@ function Workspace({ userId, group, requestedKey, onContinue }: WorkspaceProps) 
   }
   const { confirm, dialog } = useConfirm()
 
-  const [saved] = useState(() => requestedKey === undefined ? readSettings(userId) : null)
+  const [saved] = useState(() => requestedKey === undefined ? readSettings(storeId) : null)
   const [mode, setMode] = useState<PlaygroundMode>(saved?.mode ?? 'chat')
   const [agentPolicy, setAgentPolicy] = useState<AgentExecutionPolicy>(saved?.agentPolicy ?? 'auto')
   const [agentMaxSteps, setAgentMaxSteps] = useState<number>(saved?.agentMaxSteps ?? 8)
@@ -187,13 +194,13 @@ function Workspace({ userId, group, requestedKey, onContinue }: WorkspaceProps) 
   const [defaultImageModel, setDefaultImageModel] = useState<string>(saved?.defaultImageModel ?? '')
   const [confirmImageCalls, setConfirmImageCalls] = useState<boolean>(saved?.confirmImageCalls ?? true)
 
-  const [initialStore] = useState(() => readSessions(userId, readTurns(userId), saved?.mode ?? 'chat'))
-  const [initialActive] = useState(() => requestedKey !== undefined ? createSession('chat')
+  const [initialStore] = useState(() => readSessions(storeId, readTurns(storeId), saved?.mode ?? 'chat'))
+  const [initialActive] = useState(() => requestedKey !== undefined && !catalogTrial ? createSession('chat')
     : initialStore.sessions.find(s => s.id === initialStore.activeId) ?? initialStore.sessions[0])
   const [sessions, setSessions] = useState<PlaygroundSession[]>(initialStore.sessions)
   const [activeSessionId, setActiveSessionId] = useState(initialActive.id)
 
-  const chat = useChatStream(requestedKey === undefined ? userId : undefined, initialActive?.turns ?? [])
+  const chat = useChatStream(requestedKey === undefined ? storeId : undefined, initialActive?.turns ?? [])
   const [files, setFilesState] = useState<Record<string, WorkspaceFile>>(initialActive?.files ?? {})
   const filesRef = useRef(files)
   const [plan, setPlanState] = useState<AgentPlanStep[]>(initialActive?.plan ?? [])
@@ -222,7 +229,7 @@ function Workspace({ userId, group, requestedKey, onContinue }: WorkspaceProps) 
     [],
   )
 
-  const [model, setModel] = useState(saved?.model ?? '')
+  const [model, setModel] = useState(requestedModel ?? saved?.model ?? '')
   const [system, setSystem] = useState(saved?.system ?? '')
   const [temperature, setTemperature] = useState(
     saved?.temperature ?? (DEFAULT_TEMPERATURE === null ? '' : String(DEFAULT_TEMPERATURE)),
@@ -235,7 +242,7 @@ function Workspace({ userId, group, requestedKey, onContinue }: WorkspaceProps) 
   const [toolsOpen, setToolsOpen] = useState((saved?.tools ?? '').trim() !== '')
   const toolsParsed = useMemo(() => parseTools(tools), [tools])
   const navigate = routeApi.useNavigate()
-  const [savedKeyId, setSavedKeyId] = useState(saved?.keyId ?? '')
+  const [savedKeyId, setSavedKeyId] = useState(() => (catalogTrial ? readSettings(userId) : saved)?.keyId ?? '')
   const keyId = requestedKey === undefined ? savedKeyId : String(requestedKey)
   const [presetName, setPresetName] = useState('')
   const [draft, setDraft] = useState('')
@@ -252,9 +259,10 @@ function Workspace({ userId, group, requestedKey, onContinue }: WorkspaceProps) 
   const catalog = pricing.data?.models ?? []
   const keys = usePlaygroundKeys()
   const selectedKey = keys.choices.find((k) => String(k.id) === keyId && k.blocked === null) ?? null
-  const keyPending = keyId !== '' && (keys.isPending || (requestedKey !== undefined && keys.isFetching))
+  const strictKey = requestedKey !== undefined || (catalogTrial && keyId !== '')
+  const keyPending = keyId !== '' && (keys.isPending || (strictKey && keys.isFetching))
   const keyGone = keyId !== '' && !keyPending && selectedKey === null
-  const keyBlocked = requestedKey !== undefined && (keyGone || keys.isError)
+  const keyBlocked = strictKey && (keyGone || keys.isError)
   const keyReady = !keyPending && !keyBlocked
   const effectiveGroup = selectedKey?.group ?? group
   const available = modelsForKey(catalog, effectiveGroup, selectedKey?.allowlist ?? null)
@@ -268,12 +276,15 @@ function Workspace({ userId, group, requestedKey, onContinue }: WorkspaceProps) 
   const factorOf = (code: string) => (code ? nonnegative(pricing.data?.groups.find((g) => g.code === code)?.ratio) : 1)
   const factor = factorOf(effectiveGroup)
   const modelEntry = catalog.find((m) => m.model === modelValue.trim())
-  const modelDenied = modelEntry !== undefined && !available.includes(modelEntry.model)
+  const catalogReady = pricing.isSuccess && !pricing.isFetching
+  const modelDenied = catalogTrial ? keyReady && catalogReady && (!available.includes(modelValue.trim()) || chatEndpointsFor(modelEntry, effectiveGroup)?.length === 0)
+    : modelEntry !== undefined && !available.includes(modelEntry.model)
+  const modelReady = keyReady && (!catalogTrial || (catalogReady && !modelDenied))
 
   const parameters = useQuery({
     queryKey: qk.playgroundParameters(userId, selectedKey?.id ?? null, modelValue.trim()),
     queryFn: ({ signal }) => loadParameters(modelValue.trim(), selectedKey?.id ?? null, signal),
-    enabled: userId !== undefined && keyReady && modelValue.trim() !== '',
+    enabled: userId !== undefined && modelReady && modelValue.trim() !== '',
     staleTime: 30_000,
     retry: false,
   })
@@ -325,8 +336,9 @@ function Workspace({ userId, group, requestedKey, onContinue }: WorkspaceProps) 
     budgetOk &&
     toolsParsed.error === null &&
     modelValue.trim() !== '' &&
-    keyReady &&
+    modelReady && (!catalogTrial || parameters.isSuccess) &&
     !parameters.isFetching
+  const trialFailure = catalogTrial && keyReady && (pricing.isError || (modelReady && parameters.isError))
   const noModel = modelValue.trim() === '' && keyReady
   const paramsInvalid = !(tempOk && topPOk && maxOk && budgetOk)
 
@@ -342,8 +354,8 @@ function Workspace({ userId, group, requestedKey, onContinue }: WorkspaceProps) 
 
   // 持久化配置（含 Agent 模式、策略、步数与启用的内置工具组）
   useEffect(() => {
-    if (userId !== undefined && requestedKey === undefined) {
-      writeSettings(userId, {
+    if (storeId !== undefined && requestedKey === undefined) {
+      writeSettings(storeId, {
         model,
         system,
         temperature,
@@ -363,7 +375,7 @@ function Workspace({ userId, group, requestedKey, onContinue }: WorkspaceProps) 
       })
     }
   }, [
-    userId,
+    storeId,
     requestedKey,
     model,
     system,
@@ -416,10 +428,10 @@ function Workspace({ userId, group, requestedKey, onContinue }: WorkspaceProps) 
             },
             ...prev,
           ]
-      if (userId !== undefined) writeSessions(userId, updated, requestedKey === undefined ? activeSessionId : initialStore.activeId)
+      if (storeId !== undefined) writeSessions(storeId, updated, requestedKey === undefined ? activeSessionId : initialStore.activeId)
       return updated
     })
-  }, [chat.busy, chat.turns, files, plan, mode, activeSessionId, userId, requestedKey, initialStore.activeId])
+  }, [chat.busy, chat.turns, files, plan, mode, activeSessionId, storeId, requestedKey, initialStore.activeId])
 
   useEffect(() => {
     if (!parameters.data) return
@@ -437,13 +449,21 @@ function Workspace({ userId, group, requestedKey, onContinue }: WorkspaceProps) 
     setThinkingBudget('')
   }
 
+  const selectModel = (next: string) => {
+    setModel(next)
+    if (requestedModel !== undefined) {
+      onContinueModel(requestedModel)
+      void navigate({ search: { api_key_id: requestedKey }, replace: true, resetScroll: false })
+    }
+  }
+
   const changeModel = (next: string) => {
     resetParameters()
-    setModel(next)
+    selectModel(next)
   }
 
   const applyPreset = (p: Preset) => {
-    setModel(p.model)
+    selectModel(p.model)
     setSystem(p.system)
     setTemperature(p.temperature === null ? '' : String(p.temperature))
     setTopP(p.top_p === null ? '' : String(p.top_p))
@@ -623,11 +643,11 @@ function Workspace({ userId, group, requestedKey, onContinue }: WorkspaceProps) 
     resetParameters()
     const next = keys.choices.find((k) => String(k.id) === value && k.blocked === null) ?? null
     const nextAvailable = modelsForKey(catalog, next?.group ?? group, next?.allowlist ?? null).map((m) => m.model)
-    if (model !== '' && catalog.some((m) => m.model === model) && !nextAvailable.includes(model)) setModel('')
+    if (!catalogTrial && model !== '' && catalog.some((m) => m.model === model) && !nextAvailable.includes(model)) setModel('')
     setSavedKeyId(value)
     if (requestedKey !== undefined) {
       onContinue(requestedKey)
-      void navigate({ search: {}, replace: true, resetScroll: false })
+      void navigate({ search: { model: requestedModel }, replace: true, resetScroll: false })
     }
   }
 
@@ -1321,12 +1341,14 @@ function Workspace({ userId, group, requestedKey, onContinue }: WorkspaceProps) 
                   </div>
                 )}
 
-                {(keyIssue || modelDenied || toolsParsed.error !== null || noModel || paramsInvalid) && (
+                {(keyIssue || modelDenied || trialFailure || toolsParsed.error !== null || noModel || paramsInvalid) && (
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-xs text-warning-ink" role="status">
                     {keyIssue && <span>{keyIssue}</span>}
                     {keyBlocked && <button type="button" onClick={() => setConfigOpen(true)} className="font-medium underline underline-offset-2 max-md:min-h-11">{t('portal:playgroundChooseKey')}</button>}
                     {keyBlocked && keys.isError && <Button type="button" size="sm" variant="outline" onClick={() => void keys.refetch()}>{t('common:retry')}</Button>}
-                    {modelDenied && <span>{t('portal:playgroundModelDenied')}</span>}
+                    {trialFailure && <><span>{t('portal:playgroundTrialFailed')}</span>
+                      <Button type="button" size="sm" variant="outline" onClick={() => void (pricing.isError ? pricing : parameters).refetch()}>{t('common:retry')}</Button></>}
+                    {modelDenied && <span>{t(catalogTrial ? 'portal:playgroundTrialDenied' : 'portal:playgroundModelDenied')}</span>}
                     {noModel && <span>{t('portal:playgroundNeedModel')}</span>}
                     {paramsInvalid && (
                       <button

@@ -6,8 +6,9 @@ import { KeyParamRow } from '@/features/channels/KeyParamRow'
 import { OAuthKeyHealth } from '@/features/channels/oauth-key-health'
 
 /// 每把 key 的并发与权重属于调度；凭证状态（到期、刷新、重新授权）由 `CredentialStatus` 放在接入信息。
-export function KeySchedule({ channel, onDone, onDirtyChange }: {
+export function KeySchedule({ channel, onDone, onDirtyChange, defaultOpen }: {
   channel: ChannelRow
+  defaultOpen: boolean
   onDone: () => void
   onDirtyChange?: (dirty: boolean) => void
 }) {
@@ -27,7 +28,7 @@ export function KeySchedule({ channel, onDone, onDirtyChange }: {
   useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange])
   const refreshEnabled = channel.settings?.account_control?.refresh_mode !== 'external'
   const rows = keys.map((k) => (
-    <KeyParamRow key={k.id} channelId={channel.id} provider={channel.provider} row={k}
+    <KeyParamRow key={k.id} channelId={channel.id} provider={channel.provider} row={k} defaultOpen={defaultOpen}
       showIdentity={keys.length > 1} showCredential={false} refreshEnabled={refreshEnabled} onDone={onDone} onDirtyChange={change} />
   ))
   if (keys.length <= 1) return <>{rows}</>

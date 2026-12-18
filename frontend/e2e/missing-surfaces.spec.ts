@@ -2626,7 +2626,7 @@ test('模型定价：渠道加载或失败不能误报无渠道，重试成功�
   await expect(row).not.toContainText('无渠道')
   failing = false
   await page.getByRole('button', { name: '重试', exact: true }).click()
-  await expect(row.getByRole('link', { name: '1 条渠道' })).toBeVisible()
+  await expect(row.getByRole('button', { name: '1 条渠道' })).toBeVisible()
 })
 
 test('模型定价：仅看未定价进 URL 与查询；搜索 q 一并带上', async ({ page }) => {
@@ -2658,23 +2658,28 @@ test('模型定价：仅看未定价进 URL 与查询；搜索 q 一并带上', 
   })
   await page.route('**/admin/channels', (route) => {
     if (route.request().isNavigationRequest() || route.request().method() !== 'GET') return route.fallback()
-    return route.fulfill({ json: { data: [{ id: 1, status: 1, models: ['gpt-5'] }] } })
+    return route.fulfill({ json: { data: [
+      { id: 1, name: 'gpt-main', status: 1, models: ['gpt-5', 'gpt-5'], provider: 'openai', keys: [], priority: 10 },
+      { id: 2, name: 'offline', status: 2, models: ['gpt-5'] },
+      { id: 3, name: 'another-model', status: 1, models: ['gpt-5-mini'] },
+    ] } })
   })
 
   await page.goto('/admin/pricing')
   await expect(page.getByText('gpt-5')).toBeVisible()
   await expect(page.getByText('未定价', { exact: true })).toBeVisible()
   const o1 = page.getByRole('row').filter({ hasText: 'o1' })
-  await expect(o1.getByText('ratio')).toBeVisible()
-  await expect(o1.getByText('1.25').first()).toBeVisible()
-  await expect(o1.getByText('8')).toBeVisible()
+  await expect(o1.getByText('按 Token 计费')).toBeVisible()
   await expect(o1.getByText('US$2.50 / US$20.00')).toBeVisible()
-  await expect(o1.getByText('0.1')).toBeVisible()
-  await expect(o1.getByText('1.25').nth(1)).toBeVisible()
-  await expect(o1.getByText('2 ×1.5')).toBeVisible()
-  await expect(o1.getByText('1.5').last()).toBeVisible()
+  await o1.locator('summary').click()
+  await expect(o1.locator('dd')).toHaveText(['1.25', '8', '0.1', '1.25', '2 ×1.5', '1.5'])
   await expect(o1.getByText('无渠道')).toBeVisible()
-  await expect(page.getByRole('row').filter({ hasText: 'gpt-5' }).getByRole('link', { name: '1 条渠道' })).toHaveAttribute('href', '/admin/channels')
+  await page.getByRole('row').filter({ hasText: 'gpt-5' }).getByRole('button', { name: '1 条渠道' }).click()
+  const matching = page.getByRole('dialog', { name: 'gpt-5 · 启用渠道' })
+  await expect(matching.getByRole('listitem')).toHaveCount(1)
+  await expect(matching).toContainText('gpt-main')
+  await page.keyboard.press('Escape')
+  await expect(matching).toHaveCount(0)
   await page.getByRole('button', { name: /仅看未定价/ }).click()
   await expect(page).toHaveURL(/unpriced=true/)
   await expect.poll(() => qs.some((p) => p.get('unpriced') === 'true')).toBe(true)

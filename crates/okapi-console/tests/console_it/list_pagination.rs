@@ -180,6 +180,45 @@ async fn fetch(
     (body, ids)
 }
 
+#[tokio::test]
+async fn portal_key_search_respects_scope_before_paging() {
+    let bed = setup().await;
+    let ids: Vec<i64> =
+        sqlx::query_scalar("SELECT id FROM api_keys WHERE user_id = $1 ORDER BY id")
+            .bind(bed.user_id)
+            .fetch_all(&bed.pg)
+            .await
+            .unwrap();
+    sqlx::query("UPDATE api_keys SET name = 'Art_100%', group_override = 'default', last_used_at = NOW() WHERE id = $1")
+        .bind(ids[24])
+        .execute(&bed.pg)
+        .await
+        .unwrap();
+    for term in ["art_100%25", "_", "%25", "DEFAULT"] {
+        let path = format!("/api/me/keys?q={term}");
+        let (body, hits) = fetch(&bed, &path, &bed.user_token, 10, 0).await;
+        assert_eq!(body["total"], 1);
+        assert_eq!(hits, [ids[24].to_string()]);
+        let (other, _) = fetch(&bed, &path, &bed.admin_token, 10, 0).await;
+        assert_eq!(other["total"], 0);
+        assert_eq!(other["has_usage"], false);
+    }
+    let (body, hits) = fetch(&bed, "/api/me/keys?q=SK-PGU", &bed.user_token, 10, 0).await;
+    assert_eq!(body["total"], 25);
+    assert_eq!(hits.len(), 10);
+    assert_eq!(body["has_usage"], true);
+    let (page, used) = okapi_store::portal_keys::list_user_keys(
+        &bed.pg,
+        bed.user_id,
+        Some(ids[0]),
+        Some("Art"),
+        okapi_store::listing::Slice::new(Some(10), 0),
+    )
+    .await
+    .unwrap();
+    assert!(page.data.is_empty() && page.total == 0 && !used);
+}
+
 /// 每个列表端点都必须满足 B ++ C == A、B ∩ C == ∅、total 恒定。
 #[tokio::test]
 async fn list_endpoints_paginate_without_overlap_or_gaps() {

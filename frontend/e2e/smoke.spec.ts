@@ -405,7 +405,8 @@ test('删除密钥需二次确认：直接点删除不生效，取消后密钥�
   await expect(row).toBeVisible()
 
   // 点删除：只应弹确认框，密钥不能就这么消失
-  await row.getByRole('button', { name: /^删除$|^Delete$/ }).click()
+  await row.getByRole('button', { name: /^更多操作$|^More actions$/ }).click()
+  await page.getByRole('menuitem', { name: /^删除$|^Delete$/ }).click()
   const dialog = page.getByRole('alertdialog')
   await expect(dialog).toBeVisible()
   await expect(row).toBeVisible()
