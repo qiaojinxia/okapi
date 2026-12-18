@@ -36,7 +36,6 @@ rand = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
-thiserror = { workspace = true }
 tokio = { workspace = true }
 tower-http = { workspace = true }
 tracing = { workspace = true }
@@ -44,11 +43,11 @@ uuid = { workspace = true }
 sqlx.workspace = true
 chrono.workspace = true
 tokio-tungstenite = { workspace = true }
-reqwest = { workspace = true }
 
 [dev-dependencies]
 async_zip = { workspace = true }
 aws-lc-rs = { workspace = true }
+reqwest = { workspace = true }
 
 [lints]
 workspace = true

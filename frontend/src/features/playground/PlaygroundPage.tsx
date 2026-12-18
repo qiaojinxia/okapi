@@ -597,15 +597,18 @@ function Workspace({ userId, group, requestedKey, requestedModel, onContinue, on
     )
   }
 
-  const openWorkspaceTab = (tab: WorkspaceTab) => {
+  const openWorkspaceTab = useCallback((tab: WorkspaceTab) => {
     setWorkspaceTab(tab)
     setWorkspaceOpen(true)
-  }
+  }, [])
 
-  const openArtifactFile = (path: string) => {
-    setSelectedFile(path)
-    openWorkspaceTab('files')
-  }
+  const openArtifactFile = useCallback(
+    (path: string) => {
+      setSelectedFile(path)
+      openWorkspaceTab('files')
+    },
+    [openWorkspaceTab],
+  )
 
   const runSlashCommand = (cmd: SlashCommandId) => {
     setDraft('')

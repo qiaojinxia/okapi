@@ -34,25 +34,9 @@ pub fn deployment_url(endpoint: &str, deployment: &str, path: &str, api_version:
     format!(
         "{}/openai/deployments/{}{path}?api-version={}",
         normalize_endpoint(endpoint),
-        percent_encode(deployment),
-        percent_encode(api_version),
+        crate::aws_sigv4::uri_encode(deployment),
+        crate::aws_sigv4::uri_encode(api_version),
     )
-}
-
-fn percent_encode(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    for b in raw.bytes() {
-        match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(b as char);
-            }
-            _ => {
-                use std::fmt::Write as _;
-                let _ = write!(out, "%{b:02X}");
-            }
-        }
-    }
-    out
 }
 
 /// Azure OpenAI 部署目标（端点、API 版本、部署名与凭证），收敛多方法重复参数表。

@@ -28,10 +28,15 @@ fn route(model: &str, pool: &str, provider: &str) -> Route {
 
 #[test]
 fn endpoint_visibility_unions_the_group_pool_list_and_keeps_provider_boundaries() {
+    // `codex` 缺省按 §11.86 经 Responses 承接全部入口；显式关闭 `chat_via_responses` 以验证
+    // 仅 Responses 的 provider 与同池 `openai` / 另池 `gemini` 的端点边界不会被误合并。
+    let mut codex_responses_only = route("shared", "codex-pool", "codex");
+    codex_responses_only.capabilities = json!({"chat_via_responses": false});
     let routes = [
-        route("shared", "codex-pool", "codex"),
+        codex_responses_only,
         route("shared", "gemini-pool", "gemini"),
         route("openai-only", "codex-pool", "openai"),
+        route("codex-default", "codex-pool", "codex"),
     ];
     let groups = [
         group("codex", "codex-pool", None),
@@ -69,6 +74,9 @@ fn endpoint_visibility_unions_the_group_pool_list_and_keeps_provider_boundaries(
     let openai_endpoints: Value = serde_json::from_str(openai.endpoints.get()).unwrap();
     assert_eq!(openai_endpoints["codex"].as_array().unwrap().len(), 5);
     assert_eq!(openai_endpoints["gemini"], json!([]));
+    let codex_default_endpoints: Value =
+        serde_json::from_str(visibility(&signature("codex-default"), &groups).unwrap().endpoints.get()).unwrap();
+    assert_eq!(codex_default_endpoints["codex"].as_array().unwrap().len(), 5);
     assert_eq!(
         serde_json::from_str::<Value>(shared.groups.get()).unwrap(),
         json!(["codex", "gemini", "fallback", "combined"])

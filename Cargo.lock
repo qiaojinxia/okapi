@@ -2247,8 +2247,6 @@ dependencies = [
  "okapi-domain",
  "serde",
  "serde_json",
- "thiserror",
- "uuid",
 ]
 
 [[package]]
@@ -2372,7 +2370,6 @@ dependencies = [
  "serde_json",
  "sha2 0.11.0",
  "sqlx",
- "thiserror",
  "tiktoken-rs",
  "tokio",
  "tokio-tungstenite",
@@ -2451,7 +2448,6 @@ name = "okapi-providers"
 version = "0.1.0"
 dependencies = [
  "async-compression",
- "async-trait",
  "aws-lc-rs",
  "axum",
  "base64 0.22.1",

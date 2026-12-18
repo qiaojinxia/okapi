@@ -242,7 +242,8 @@ impl AppState {
             health: self.health.clone(),
             flow: super::flow_control_for_pool(pg_pool_max),
             media: self.media.clone(),
-            data_plane: self.data_plane.clone(),
+            // 清除旧桥接快照，避免子状态通过 `GatewayDataPlane` 继续访问父状态的 PG 池与 `settlements` 计数。
+            data_plane: None,
         }
     }
 
@@ -253,6 +254,7 @@ impl AppState {
     pub fn sharing_pg(&self) -> Self {
         let mut sibling = self.clone();
         sibling.core.settlements = okapi_kernel::shutdown::Pending::default();
+        sibling.data_plane = None;
         sibling
     }
 
@@ -367,9 +369,14 @@ pub(crate) mod tests {
     async fn isolated_pg_shares_runtime_caches_and_isolates_pool_flow() {
         let bg_pg = sqlx::PgPool::connect_lazy("postgres://127.0.0.1:5432/okapi_bg")
             .expect("lazy pool parses");
-        let gw = test_app_state();
+        let bridge: Arc<dyn crate::bridge::DataPlaneBridge> = Arc::new(
+            crate::bridge::HttpDataPlaneBridge::new("http://127.0.0.1:18080")
+                .expect("valid bridge url"),
+        );
+        let gw = test_app_state().with_data_plane(Arc::clone(&bridge));
 
         let bg = gw.with_isolated_pg(bg_pg, 4);
+        assert!(bg.data_plane.is_none());
         assert!(Arc::ptr_eq(&gw.core.pricebook, &bg.core.pricebook));
         assert!(Arc::ptr_eq(
             &gw.routing.sync_cursor,
@@ -382,7 +389,8 @@ pub(crate) mod tests {
         assert_eq!(gw.flow.settle_gate.available_permits(), 8);
         assert_eq!(bg.flow.settle_gate.available_permits(), 2);
         // 同一后台池上的第二个角色：同一道闸（合起来仍是池的一半），在途结算各算各的
-        let sibling = bg.sharing_pg();
+        let sibling = bg.clone().with_data_plane(bridge).sharing_pg();
+        assert!(sibling.data_plane.is_none());
         assert!(Arc::ptr_eq(&bg.flow.settle_gate, &sibling.flow.settle_gate));
 
         gw.routing

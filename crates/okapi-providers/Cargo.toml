@@ -19,7 +19,6 @@ memchr = "2.8"
 okapi-api = { workspace = true }
 okapi-domain = { workspace = true }
 
-async-trait = { workspace = true }
 # Bedrock SigV4（hmac/sha2）与 Vertex 服务账号 JWT RS256（aws-lc-rs：reqwest/rustls 现用的
 # crypto provider，不是新栈）——IMPLEMENTATION §11.35
 aws-lc-rs = { workspace = true }
