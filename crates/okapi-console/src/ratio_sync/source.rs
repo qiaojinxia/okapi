@@ -7,16 +7,18 @@ const MAX_PAGES: usize = 512;
 
 pub(super) async fn fetch(
     state: &CoreState,
+    http: &okapi_providers::HttpPool,
     url: &str,
     timeout: Duration,
 ) -> Result<PricingTable, &'static str> {
-    tokio::time::timeout(timeout, collect(state, url, timeout))
+    tokio::time::timeout(timeout, collect(state, http, url, timeout))
         .await
         .map_err(|_| "timeout")?
 }
 
 async fn collect(
     state: &CoreState,
+    http: &okapi_providers::HttpPool,
     raw: &str,
     timeout: Duration,
 ) -> Result<PricingTable, &'static str> {
@@ -24,17 +26,12 @@ async fn collect(
         .await
         .map_err(|_| "source_url_rejected")?;
     let mut url = reqwest::Url::parse(raw).map_err(|_| "source_url_rejected")?;
-    let client = reqwest::Client::builder()
-        .connect_timeout(Duration::from_secs(5))
-        .timeout(timeout)
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|_| "client_build")?;
+    let client = http.direct_probe_client();
     let mut progress = Progress::default();
     let mut total_bytes = 0;
     let mut table = PricingTable::new();
     for _ in 0..MAX_PAGES {
-        let value = read(&client, &url, &mut total_bytes).await?;
+        let value = read(&client, &url, timeout, &mut total_bytes).await?;
         let next = progress.advance(&value)?;
         table.extend(parse_source(&value).ok_or("unrecognized_shape")?);
         let Some(offset) = next else {
@@ -58,10 +55,12 @@ async fn collect(
 async fn read(
     client: &reqwest::Client,
     url: &reqwest::Url,
+    timeout: Duration,
     total_bytes: &mut usize,
 ) -> Result<Value, &'static str> {
     let mut response = client
         .get(url.clone())
+        .timeout(timeout)
         .header(reqwest::header::ACCEPT, "application/json")
         .send()
         .await

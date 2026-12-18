@@ -18,7 +18,7 @@ use okapi_kernel::error::AppError;
 use okapi_kernel::extract::Json as ExtractJson;
 use okapi_providers::advanced_routes::{self, RouteTrace};
 use okapi_providers::http::Outbound;
-use okapi_providers::registry::{self, AdapterKind, ApiFormat, ProviderDescriptor};
+use okapi_providers::registry::{self, ApiFormat, ProviderDescriptor};
 use okapi_providers::request_overrides::{self, OverrideContext, OverrideRejection, RuleTrace};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -367,16 +367,14 @@ fn simulate_route(
         Ok(plan) => {
             let target_format = plan.operation.api_format();
             let endpoint = adapter.endpoint(target_format, stream);
-            let url = render_builtin_url(
-                adapter.kind,
+            let url = adapter.builtin_url(
                 base,
-                endpoint,
                 target_format,
                 upstream_model,
                 stream,
                 settings.get("api_version").and_then(Value::as_str),
             );
-            let auth_headers = builtin_auth_headers(adapter.kind, target_format, outbound);
+            let auth_headers = builtin_auth_headers(adapter, target_format, outbound);
             (
                 RouteSimulation {
                     mode: "builtin_adapter",
@@ -407,92 +405,22 @@ fn simulate_route(
     }
 }
 
-fn render_builtin_url(
-    kind: AdapterKind,
-    base: &str,
-    endpoint: &str,
-    target_format: ApiFormat,
-    upstream_model: &str,
-    stream: bool,
-    api_version: Option<&str>,
-) -> String {
-    let base = base.trim().trim_end_matches('/');
-    let encoded_model = okapi_providers::gemini::path_segment(upstream_model);
-    match kind {
-        AdapterKind::OpenAi | AdapterKind::OpenAiCompatible | AdapterKind::CodexOAuth => {
-            let suffix = match target_format {
-                ApiFormat::Responses => "/responses",
-                ApiFormat::ResponsesCompact => "/responses/compact",
-                _ => "/chat/completions",
-            };
-            format!("{base}{suffix}")
-        }
-        AdapterKind::Anthropic | AdapterKind::AnthropicOAuth => format!("{base}/messages"),
-        AdapterKind::Gemini => {
-            if stream {
-                format!("{base}/models/{encoded_model}:streamGenerateContent?alt=sse")
-            } else {
-                format!("{base}/models/{encoded_model}:generateContent")
-            }
-        }
-        AdapterKind::Azure => {
-            let ver = api_version
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .unwrap_or("2024-10-21");
-            format!("{base}/openai/deployments/{encoded_model}/chat/completions?api-version={ver}")
-        }
-        AdapterKind::Bedrock | AdapterKind::Vertex | AdapterKind::CustomPass => {
-            let path = endpoint.replace("{model}", &encoded_model);
-            format!("{base}{path}")
-        }
-    }
-}
-
 fn builtin_auth_headers(
-    kind: AdapterKind,
+    adapter: &ProviderDescriptor,
     target_format: ApiFormat,
     outbound: &Outbound,
 ) -> Vec<(String, String)> {
     let mut headers = Vec::new();
-    match kind {
-        AdapterKind::OpenAi | AdapterKind::OpenAiCompatible | AdapterKind::CodexOAuth => {
-            headers.push((
-                "authorization".to_owned(),
-                format!("Bearer {PLACEHOLDER_KEY}"),
-            ));
-        }
-        AdapterKind::Azure => {
-            headers.push(("api-key".to_owned(), PLACEHOLDER_KEY.to_owned()));
-        }
-        AdapterKind::Anthropic | AdapterKind::AnthropicOAuth => {
-            headers.push(("x-api-key".to_owned(), PLACEHOLDER_KEY.to_owned()));
-            if !outbound
-                .extra_headers
-                .iter()
-                .any(|(k, _)| k.eq_ignore_ascii_case("anthropic-version"))
-            {
-                headers.push((
-                    "anthropic-version".to_owned(),
-                    okapi_providers::anthropic::ANTHROPIC_VERSION.to_owned(),
-                ));
-            }
-        }
-        AdapterKind::Gemini => {
-            headers.push(("x-goog-api-key".to_owned(), PLACEHOLDER_KEY.to_owned()));
-        }
-        AdapterKind::Bedrock | AdapterKind::Vertex | AdapterKind::CustomPass => {
-            if target_format == ApiFormat::Messages
-                && !outbound
-                    .extra_headers
-                    .iter()
-                    .any(|(k, _)| k.eq_ignore_ascii_case("anthropic-version"))
-            {
-                headers.push((
-                    "anthropic-version".to_owned(),
-                    okapi_providers::anthropic::ANTHROPIC_VERSION.to_owned(),
-                ));
-            }
+    if let Some((name, value)) = adapter.auth_header(PLACEHOLDER_KEY) {
+        headers.push((name.to_owned(), value));
+    }
+    for &(name, value) in adapter.protocol_headers(target_format) {
+        if !outbound
+            .extra_headers
+            .iter()
+            .any(|(k, _)| k.eq_ignore_ascii_case(name))
+        {
+            headers.push((name.to_owned(), value.to_owned()));
         }
     }
     headers
@@ -916,6 +844,55 @@ mod tests {
             json!(
                 "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse"
             )
+        );
+    }
+
+    #[test]
+    fn simulates_anthropic_oauth_bearer_header_and_azure_normalized_url() {
+        let oauth_req = SimulateChannelBehaviorReq {
+            provider: "anthropic_max".to_owned(),
+            api_base: None,
+            model_mapping: None,
+            settings: None,
+            ingress: Some("messages".to_owned()),
+            model: "claude-sonnet-4-5".to_owned(),
+            stream: false,
+            user_agent: None,
+            client_headers: BTreeMap::new(),
+            body: None,
+        };
+        let oauth_out = evaluate_channel_behavior(&oauth_req).expect("anthropic_max dry-run");
+        let headers = oauth_out["shaping"]["headers_after"].as_array().unwrap();
+        assert!(
+            headers
+                .iter()
+                .any(|h| h["name"] == "authorization" && h["value"] == "Bearer API_KEY"),
+            "expected Bearer auth header, got {headers:?}"
+        );
+        assert!(
+            !headers.iter().any(|h| h["name"] == "x-api-key"),
+            "anthropic_max must not emit x-api-key: {headers:?}"
+        );
+
+        let azure_req = SimulateChannelBehaviorReq {
+            provider: "azure".to_owned(),
+            api_base: Some("https://demo.openai.azure.com/openai/v1/".to_owned()),
+            model_mapping: None,
+            settings: None,
+            ingress: Some("openai".to_owned()),
+            model: "gpt-4o".to_owned(),
+            stream: false,
+            user_agent: None,
+            client_headers: BTreeMap::new(),
+            body: None,
+        };
+        let azure_out = evaluate_channel_behavior(&azure_req).expect("azure dry-run");
+        assert_eq!(
+            azure_out["route"]["upstream_url"],
+            json!(format!(
+                "https://demo.openai.azure.com/openai/deployments/gpt-4o/chat/completions?api-version={}",
+                okapi_providers::azure::DEFAULT_API_VERSION
+            ))
         );
     }
 }

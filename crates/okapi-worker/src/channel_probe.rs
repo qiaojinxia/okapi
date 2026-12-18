@@ -11,7 +11,9 @@
 //! 多副本：每把 key 的探测由 Redis 占位（SET NX EX，TTL = 探测间隔）选出一个副本，占位同时是「最近探过」的标记。
 
 use futures::{StreamExt, stream};
-use okapi_engine::channel_probe::{PROBEABLE_PROVIDERS, ProbeTarget, failure_kind, probe_model};
+use okapi_engine::channel_probe::{
+    ProbeTarget, failure_kind, probe_model, probeable_providers,
+};
 use okapi_engine::state::AppState;
 use okapi_kernel::policies::{CHANNEL_PROBE_SETTING, ChannelProbeMode, ChannelProbePolicy};
 use okapi_store::channels::{self, KeyFailure, ProbeKey};
@@ -84,10 +86,11 @@ pub async fn probe_round(
     let healthy = policy.mode == ChannelProbeMode::All;
     let lease = i64::try_from(policy.interval_secs).unwrap_or(900);
     let batch = usize::from(policy.batch_size);
+    let providers = probeable_providers();
     let mut claimed: Vec<ProbeKey> = Vec::new();
     'pages: loop {
         let page =
-            channels::probe_keys(&state.pg, healthy, PROBEABLE_PROVIDERS, *after, PAGE).await?;
+            channels::probe_keys(&state.pg, healthy, &providers, *after, PAGE).await?;
         if page.is_empty() {
             *after = 0;
             break;

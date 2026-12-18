@@ -54,8 +54,9 @@ impl Binding {
             .api_base
             .clone()
             .or_else(|| {
-                (c.provider == "gemini")
-                    .then(|| "https://generativelanguage.googleapis.com/v1beta".into())
+                okapi_providers::registry::lookup(&c.provider)
+                    .and_then(|adapter| adapter.default_base)
+                    .map(str::to_owned)
             })
             .ok_or_else(AppError::internal)?;
         let gcs = if c.provider == "vertex" {

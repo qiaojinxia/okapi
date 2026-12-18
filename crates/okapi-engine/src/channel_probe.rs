@@ -25,9 +25,11 @@ const PROBE_BODY_MAX_BYTES: usize = 8 * 1024 * 1024;
 /// 上游模型列表响应大小上限（Sub2API 0.1.180 吸收，防超大响应耗尽内存）。
 pub const FETCH_MODELS_MAX_BYTES: usize = 8 * 1024 * 1024;
 
-/// 后台探测能验的协议（静态 key 的直连渠道）。
-pub const PROBEABLE_PROVIDERS: &[&str] =
-    &["openai", "openai_compat", "azure", "anthropic", "gemini"];
+/// 后台探测能验的协议（直接从 `registry::BUILT_INS` 的静态 key 适配器派生）。
+#[must_use]
+pub fn probeable_providers() -> Vec<&'static str> {
+    registry::ids_where(registry::ProviderDescriptor::is_static_key)
+}
 
 /// 探测补全的输出上限。取 16 而非 1：实测有上游把 `max_tokens=1` 直接 400
 /// （`max_tokens must be greater than 2`），好模型会被误报成不可用；16 仍然便宜到可忽略，
@@ -69,45 +71,24 @@ pub fn probe_request(
         };
         return Ok((axum::http::Method::GET, url, bytes::Bytes::new()));
     };
-    let (url, payload) = match kind {
-        Some(AdapterKind::Anthropic) => (
-            format!("{base}/messages"),
-            json!({"model": m, "max_tokens": PROBE_MAX_TOKENS,
-                   "messages": [{"role": "user", "content": "ping"}]}),
-        ),
-        Some(AdapterKind::Gemini) => (
-            format!(
-                "{base}/models/{}:generateContent",
-                okapi_providers::gemini::path_segment(m)
-            ),
-            json!({"contents": [{"parts": [{"text": "ping"}]}],
-                   "generationConfig": {"maxOutputTokens": PROBE_MAX_TOKENS}}),
-        ),
-        Some(AdapterKind::Azure) => (
-            okapi_providers::azure::deployment_url(
-                base,
-                m,
-                "/chat/completions",
-                api_version.unwrap_or(okapi_providers::azure::DEFAULT_API_VERSION),
-            ),
-            json!({"model": m, "max_tokens": PROBE_MAX_TOKENS,
-                   "messages": [{"role": "user", "content": "ping"}]}),
-        ),
-        // custom_pass 是任意路径透传，没有「一次最小补全」的通用形状
-        Some(AdapterKind::CustomPass) => {
-            return Err(AppError::bad_request().with_param("model_probe_unsupported"));
-        }
-        _ => (
-            format!("{base}/chat/completions"),
-            json!({"model": m, "max_tokens": PROBE_MAX_TOKENS,
-                   "messages": [{"role": "user", "content": "ping"}]}),
-        ),
+    let Some(adapter) = registry::lookup(provider) else {
+        return Ok((
+            axum::http::Method::POST,
+            format!("{}/chat/completions", base.trim().trim_end_matches('/')),
+            probe_body(ApiFormat::ChatCompletions, m),
+        ));
     };
-    Ok((
-        axum::http::Method::POST,
-        url,
-        bytes::Bytes::from(serde_json::to_vec(&payload).unwrap_or_default()),
-    ))
+    // custom_pass 是任意路径透传，没有「一次最小补全」的通用形状
+    if adapter.kind == AdapterKind::CustomPass {
+        return Err(AppError::bad_request().with_param("model_probe_unsupported"));
+    }
+    let target_format = match adapter.kind {
+        AdapterKind::Anthropic => ApiFormat::Messages,
+        AdapterKind::Gemini => ApiFormat::Gemini,
+        _ => ApiFormat::ChatCompletions,
+    };
+    let url = adapter.builtin_url(base, target_format, m, false, api_version);
+    Ok((axum::http::Method::POST, url, probe_body(target_format, m)))
 }
 
 /// 探测要带上网关真实请求同款的协议头：`anthropic` 直连渠道的 `anthropic-version`（官方端点缺它直接 400）；
@@ -116,15 +97,15 @@ pub fn with_protocol_headers(
     provider: &str,
     mut headers: Vec<(String, String)>,
 ) -> Vec<(String, String)> {
-    if registry::lookup(provider).is_some_and(|adapter| adapter.kind == AdapterKind::Anthropic)
-        && !headers
-            .iter()
-            .any(|(name, _)| name.eq_ignore_ascii_case("anthropic-version"))
-    {
-        headers.push((
-            "anthropic-version".to_owned(),
-            okapi_providers::anthropic::ANTHROPIC_VERSION.to_owned(),
-        ));
+    if let Some(adapter) = registry::lookup(provider) {
+        for &(name, value) in adapter.protocol_headers(ApiFormat::ChatCompletions) {
+            if !headers
+                .iter()
+                .any(|(existing, _)| existing.eq_ignore_ascii_case(name))
+            {
+                headers.push((name.to_owned(), value.to_owned()));
+            }
+        }
     }
     headers
 }
@@ -153,15 +134,15 @@ pub async fn probe_body_problem(
     Some(("upstream_not_json", head))
 }
 
-/// 凭证头：与网关真实请求同款（Anthropic `x-api-key`、Gemini `x-goog-api-key`、Azure `api-key`，其余 Bearer）。
+/// 凭证头：复用 `ProviderDescriptor::auth_header`（`custom_pass` / 未知适配器回退 Bearer）。
 #[must_use]
-pub fn credential_header(provider: &str, credential: String) -> (String, String) {
-    match provider {
-        "anthropic" => ("x-api-key".to_owned(), credential),
-        "gemini" => ("x-goog-api-key".to_owned(), credential),
-        "azure" => ("api-key".to_owned(), credential),
-        _ => ("authorization".to_owned(), format!("Bearer {credential}")),
-    }
+pub fn credential_header(provider: &str, credential: &str) -> (String, String) {
+    registry::lookup(provider)
+        .and_then(|adapter| adapter.auth_header(credential))
+        .map_or_else(
+            || ("authorization".to_owned(), format!("Bearer {credential}")),
+            |(name, value)| (name.to_owned(), value),
+        )
 }
 
 /// 渠道配了 `advanced_routes`（自定义上游路径 / 鉴权头 / 查询参数鉴权）时，模型级探测要走的那条路由。
@@ -311,7 +292,7 @@ pub async fn probe_model(
         Some(target.model),
         target.api_version,
     )?;
-    let (auth_header, auth_value) = credential_header(target.provider, target.credential);
+    let (auth_header, auth_value) = credential_header(target.provider, &target.credential);
     let outbound = okapi_providers::Outbound::from_settings(target.settings, target.proxy_url);
     let started = std::time::Instant::now();
     let outcome = state
@@ -417,37 +398,15 @@ fn inference_probe_payload(
     if matches!(adapter.native_responses, NativeResponses::Required) {
         return (
             Surface::Responses { compact: false },
-            Bytes::from(
-                json!({"model": model, "input": "ping", "max_output_tokens": PROBE_MAX_TOKENS})
-                    .to_string(),
-            ),
+            probe_body(ApiFormat::Responses, model),
         );
     }
     match adapter.dialect(model) {
-        Dialect::Anthropic => (
-            Surface::Messages,
-            Bytes::from(
-                json!({"model": model, "max_tokens": PROBE_MAX_TOKENS,
-                       "messages": [{"role": "user", "content": "ping"}]})
-                .to_string(),
-            ),
-        ),
-        Dialect::Gemini => (
-            Surface::Generate,
-            Bytes::from(
-                json!({"contents": [{"parts": [{"text": "ping"}]}],
-                       "generationConfig": {"maxOutputTokens": PROBE_MAX_TOKENS}})
-                .to_string(),
-            ),
-        ),
-        Dialect::OpenAi | Dialect::Opaque => (
-            Surface::Chat,
-            Bytes::from(
-                json!({"model": model, "max_tokens": PROBE_MAX_TOKENS,
-                       "messages": [{"role": "user", "content": "ping"}]})
-                .to_string(),
-            ),
-        ),
+        Dialect::Anthropic => (Surface::Messages, probe_body(ApiFormat::Messages, model)),
+        Dialect::Gemini => (Surface::Generate, probe_body(ApiFormat::Gemini, model)),
+        Dialect::OpenAi | Dialect::Opaque => {
+            (Surface::Chat, probe_body(ApiFormat::ChatCompletions, model))
+        }
     }
 }
 
@@ -648,7 +607,7 @@ pub async fn probe_channel(
         ));
     }
 
-    let (auth_header, auth_value) = credential_header(input.provider, input.credential.to_owned());
+    let (auth_header, auth_value) = credential_header(input.provider, input.credential);
     let (method, url, body) = probe_request(
         input.provider,
         input.api_base,
@@ -766,7 +725,7 @@ pub async fn discover_models(
     } else {
         format!("{}/models", input.api_base)
     };
-    let (auth_header, auth_value) = credential_header(input.provider, input.credential.to_owned());
+    let (auth_header, auth_value) = credential_header(input.provider, input.credential);
     let outcome = state
         .upstreams
         .pass
@@ -905,22 +864,22 @@ mod credential_header_tests {
 
     #[test]
     fn the_credential_goes_out_in_the_header_the_gateway_uses_for_real_requests() {
-        let key = || "k-1".to_owned();
+        let key = "k-1";
         assert_eq!(
-            credential_header("anthropic", key()),
+            credential_header("anthropic", key),
             ("x-api-key".into(), "k-1".into())
         );
         assert_eq!(
-            credential_header("gemini", key()),
+            credential_header("gemini", key),
             ("x-goog-api-key".into(), "k-1".into())
         );
         assert_eq!(
-            credential_header("azure", key()),
+            credential_header("azure", key),
             ("api-key".into(), "k-1".into())
         );
         for provider in ["openai", "openai_compat"] {
             assert_eq!(
-                credential_header(provider, key()),
+                credential_header(provider, key),
                 ("authorization".into(), "Bearer k-1".into()),
                 "{provider}"
             );
@@ -934,7 +893,7 @@ mod credential_header_tests {
             .filter(|adapter| adapter.is_static_key())
             .map(|adapter| adapter.id)
             .collect();
-        assert_eq!(static_keys, super::PROBEABLE_PROVIDERS);
+        assert_eq!(static_keys, super::probeable_providers());
     }
 
     #[test]

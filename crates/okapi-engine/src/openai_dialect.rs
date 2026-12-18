@@ -32,7 +32,7 @@ pub fn outbound(cand: &ChannelCandidate) -> Outbound {
 }
 
 /// 官方 OpenAI 缺省地址（渠道未配置 api_base 时）。
-pub const DEFAULT_OPENAI_BASE: &str = "https://api.openai.com/v1";
+pub use okapi_providers::registry::DEFAULT_OPENAI_BASE;
 
 /// 渠道是否走 Azure 分派。
 pub fn is_azure(cand: &ChannelCandidate) -> bool {

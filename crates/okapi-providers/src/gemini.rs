@@ -21,7 +21,7 @@ pub fn path_segment(model: &str) -> String {
 }
 
 /// generateContent / streamGenerateContent?alt=sse 的 URL。
-fn generate_url(base: &str, model: &str, stream: bool) -> String {
+pub(crate) fn generate_url(base: &str, model: &str, stream: bool) -> String {
     let base = base.trim_end_matches('/');
     let model = path_segment(model);
     if stream {

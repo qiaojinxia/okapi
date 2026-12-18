@@ -49,7 +49,7 @@ pub const REQUIRED_BETAS: [&str; 3] = [
 ];
 /// 上游按这一句判定请求来自 Claude Code；必须是 system 数组首元素、逐字一致。
 pub const SYSTEM_PREFIX: &str = "You are Claude Code, Anthropic's official CLI for Claude.";
-pub const DEFAULT_API_BASE: &str = "https://api.anthropic.com/v1";
+pub const DEFAULT_API_BASE: &str = crate::registry::DEFAULT_ANTHROPIC_BASE;
 const TOKEN_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// 授权 URL：`state` 就是 verifier（Anthropic 的流程把它原样带回，换码时要一起提交）。

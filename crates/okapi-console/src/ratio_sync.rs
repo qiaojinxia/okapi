@@ -310,6 +310,7 @@ mod source;
 /// POST /admin/pricing/sync/fetch：并发拉取各源，返回差异表与各源状态。
 pub async fn fetch(
     State(state): State<CoreState>,
+    State(http): State<okapi_providers::HttpPool>,
     headers: HeaderMap,
     ExtractJson(req): ExtractJson<FetchReq>,
 ) -> Result<Json<Value>, AppError> {
@@ -333,9 +334,13 @@ pub async fn fetch(
     let local = local_table(&state.pg).await?;
     let results = futures::future::join_all(req.sources.iter().map(|s| {
         let state = state.clone();
+        let http = http.clone();
         async move {
             let name = s.name.trim().to_owned();
-            (name, source::fetch(&state, s.url.trim(), timeout).await)
+            (
+                name,
+                source::fetch(&state, &http, s.url.trim(), timeout).await,
+            )
         }
     }))
     .await;

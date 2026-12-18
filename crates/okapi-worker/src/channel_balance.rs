@@ -28,8 +28,6 @@ const TICK: Duration = Duration::from_secs(60);
 const IDLE: Duration = Duration::from_secs(60);
 /// 一次从库里取多少个候选渠道。
 const PAGE: i64 = 100;
-/// 有余额接口的协议；具体口径由 `Probe::for_channel` 按主机选。
-const BALANCE_PROVIDERS: [&str; 2] = ["openai", "openai_compat"];
 /// 渠道状态：启用 / 手动停用。
 const ENABLED: i16 = 1;
 const STOPPED: i16 = 2;
@@ -117,9 +115,10 @@ pub async fn refresh_round(
 ) -> Result<RoundReport, okapi_store::StoreError> {
     let lease = i64::try_from(policy.interval_secs).unwrap_or(3600);
     let batch = usize::from(policy.batch_size);
+    let providers = okapi_providers::registry::ids_where(|adapter| adapter.supports_balance);
     let mut claimed: Vec<BalanceTarget> = Vec::new();
     'pages: loop {
-        let page = channels::balance_targets(&state.pg, &BALANCE_PROVIDERS, *after, PAGE).await?;
+        let page = channels::balance_targets(&state.pg, &providers, *after, PAGE).await?;
         if page.is_empty() {
             *after = 0;
             break;

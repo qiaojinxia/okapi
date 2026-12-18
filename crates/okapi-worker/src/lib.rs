@@ -223,7 +223,7 @@ async fn supervise(
     stop: okapi_kernel::shutdown::Stop,
 ) -> anyhow::Result<()> {
     let pg = image_state.pg.clone();
-    let notifier = notify::Notifier::new(pg.clone(), redis.clone());
+    let notifier = notify::Notifier::with_http(pg.clone(), redis.clone(), &image_state.upstreams.http);
     let ledger = BalanceLedger::new(redis.clone());
 
     let ch = if let Some(client) = image_state.ch.clone() {

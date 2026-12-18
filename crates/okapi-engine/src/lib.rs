@@ -172,21 +172,21 @@ mod tests {
         }
     }
 
-    #[test]
-    fn sibling_role_sources_never_reference_gateway_or_alias_engine_as_gateway() {
-        fn visit_rs_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
-            for entry in std::fs::read_dir(dir)
-                .unwrap_or_else(|e| panic!("failed to read {}: {e}", dir.display()))
-            {
-                let path = entry.expect("dir entry").path();
-                if path.is_dir() {
-                    visit_rs_files(&path, out);
-                } else if path.extension().and_then(|s| s.to_str()) == Some("rs") {
-                    out.push(path);
-                }
+    fn visit_rs_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir)
+            .unwrap_or_else(|e| panic!("failed to read {}: {e}", dir.display()))
+        {
+            let path = entry.expect("dir entry").path();
+            if path.is_dir() {
+                visit_rs_files(&path, out);
+            } else if path.extension().and_then(|s| s.to_str()) == Some("rs") {
+                out.push(path);
             }
         }
+    }
 
+    #[test]
+    fn sibling_role_sources_never_reference_gateway_or_alias_engine_as_gateway() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
             .expect("crates dir");
@@ -214,6 +214,68 @@ mod tests {
                         path.display(),
                         idx + 1
                     );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn production_sources_reuse_guarded_http_client() {
+        // 仅允许出站连接池本体与两处受信任基础设施客户端直接构造 reqwest::Client；
+        // 其余对外请求必须复用 `okapi_providers::HttpPool` / `guarded_direct_client` 以保留 SSRF 连接期校验。
+        const ALLOWED: &[&str] = &[
+            "crates/okapi-providers/src/http.rs",
+            "crates/okapi-store/src/ch.rs",
+            "crates/okapi-engine/src/bridge.rs",
+        ];
+        let workspace = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .and_then(std::path::Path::parent)
+            .expect("workspace root");
+        for group in ["crates", "bins"] {
+            for entry in std::fs::read_dir(workspace.join(group)).expect("read workspace group") {
+                let src = entry.expect("dir entry").path().join("src");
+                if !src.is_dir() {
+                    continue;
+                }
+                let mut files = Vec::new();
+                visit_rs_files(&src, &mut files);
+                for path in files {
+                    let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
+                    if name == "tests.rs"
+                        || name == "test_support.rs"
+                        || name.ends_with("_tests.rs")
+                    {
+                        continue;
+                    }
+                    let rel = path
+                        .strip_prefix(workspace)
+                        .expect("under workspace")
+                        .to_string_lossy()
+                        .replace('\\', "/");
+                    if ALLOWED.contains(&rel.as_str()) {
+                        continue;
+                    }
+                    let content = std::fs::read_to_string(&path)
+                        .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
+                    let lines: Vec<&str> = content.lines().collect();
+                    for (idx, line) in lines.iter().enumerate() {
+                        let trimmed = line.trim();
+                        if trimmed == "#[cfg(test)]"
+                            && lines.get(idx + 1).is_some_and(|next| {
+                                let next = next.trim();
+                                next.starts_with("mod ") || next.starts_with("pub(crate) mod ")
+                            })
+                        {
+                            break;
+                        }
+                        let code = line.split("//").next().unwrap_or("");
+                        assert!(
+                            !code.contains("reqwest::Client::"),
+                            "SSRF/DIP guard violation: {rel}:{} constructs `reqwest::Client` directly instead of reusing `okapi_providers::HttpPool`",
+                            idx + 1
+                        );
+                    }
                 }
             }
         }

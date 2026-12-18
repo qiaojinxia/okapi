@@ -27,7 +27,7 @@ use serde_json::Value;
 use std::time::Instant;
 use uuid::Uuid;
 
-const DEFAULT_OPENAI_BASE: &str = "https://api.openai.com/v1";
+use okapi_providers::registry::DEFAULT_OPENAI_BASE;
 /// 视频请求在账单上的端点标签。结算核心按它认出「这笔要在同一事务里登记视频任务行」
 /// （`AppState::persist_success`），所以两边必须引用同一个常量，改名不能只改一边。
 pub const ENDPOINT: &str = "/v1/videos";

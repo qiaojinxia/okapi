@@ -85,15 +85,13 @@ use self::pump::{
 pub use self::routing::playground_parameters;
 use self::routing::{eligible_candidates, recovery_secs};
 use self::settle::{record_terminal, settle_commit, settle_failure};
-use self::stream::{
-    attempt_stream, capture_response_event, record_quota_headers, with_relayed,
-};
+use self::stream::{attempt_stream, capture_response_event, record_quota_headers, with_relayed};
 use self::upstream::{
     build_upstream_body, build_upstream_body_owned, dispatch_chat, response_writer,
     shape_upstream_body,
 };
 
-const DEFAULT_ANTHROPIC_BASE: &str = "https://api.anthropic.com/v1";
+use okapi_providers::registry::DEFAULT_ANTHROPIC_BASE;
 /// 首字窗口（连接 + 首个产出事件）；窗口内失败可无痕 failover。
 /// 缺省值——渠道可用 `retry_policy.first_output_timeout_secs` 覆盖（5..=300）。
 const FIRST_OUTPUT_TIMEOUT: Duration = Duration::from_secs(30);

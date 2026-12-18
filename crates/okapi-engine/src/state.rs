@@ -59,6 +59,14 @@ impl axum::extract::FromRef<AppState> for CoreState {
     }
 }
 
+/// 接口隔离（ISP）：仅需受 SSRF 保护的出站 HTTP 连接池的处理器可直接提取 `State<HttpPool>`，
+/// 无需拉入全量 `AppState` 或自行构造绕过 `GuardedResolver` 的 `reqwest::Client`。
+impl axum::extract::FromRef<AppState> for okapi_providers::HttpPool {
+    fn from_ref(state: &AppState) -> Self {
+        state.upstreams.http.clone()
+    }
+}
+
 /// 上游客户端：共享 HTTP 连接池、各家协议客户端、签名与鉴权，以及订阅凭证刷新的单飞闸。
 #[derive(Clone)]
 pub struct Upstreams {

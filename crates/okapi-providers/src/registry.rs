@@ -316,7 +316,87 @@ impl ProviderDescriptor {
     pub fn serves(&self, surface: MediaSurface) -> bool {
         self.media.contains(&surface)
     }
+
+    /// 内置适配器默认的单凭证鉴权头（与真实出站客户端保持一致）。
+    /// Bedrock / Vertex 需动态签名或换取云令牌，`custom_pass` 透传调用方或路由鉴权，均返回 `None`。
+    #[must_use]
+    pub fn auth_header(&self, credential: &str) -> Option<(&'static str, String)> {
+        match self.kind {
+            AdapterKind::OpenAi
+            | AdapterKind::OpenAiCompatible
+            | AdapterKind::CodexOAuth
+            | AdapterKind::AnthropicOAuth => {
+                Some(("authorization", format!("Bearer {credential}")))
+            }
+            AdapterKind::Azure => Some(("api-key", credential.to_owned())),
+            AdapterKind::Anthropic => Some(("x-api-key", credential.to_owned())),
+            AdapterKind::Gemini => Some(("x-goog-api-key", credential.to_owned())),
+            AdapterKind::Bedrock | AdapterKind::Vertex | AdapterKind::CustomPass => None,
+        }
+    }
+
+    /// 内置适配器在指定目标格式下必须附带的固定协议头（未由渠道显式覆写时）。
+    #[must_use]
+    pub const fn protocol_headers(
+        &self,
+        target_format: ApiFormat,
+    ) -> &'static [(&'static str, &'static str)] {
+        match (self.kind, target_format) {
+            (AdapterKind::Anthropic | AdapterKind::AnthropicOAuth, _)
+            | (
+                AdapterKind::Bedrock | AdapterKind::Vertex | AdapterKind::CustomPass,
+                ApiFormat::Messages,
+            ) => &[("anthropic-version", crate::anthropic::ANTHROPIC_VERSION)],
+            _ => &[],
+        }
+    }
+
+    /// 按内置适配器规则拼装上游请求 URL（渠道探测与 Dry-Run 预览共用，避免与真实客户端漂移）。
+    #[must_use]
+    pub fn builtin_url(
+        &self,
+        base: &str,
+        target_format: ApiFormat,
+        upstream_model: &str,
+        stream: bool,
+        api_version: Option<&str>,
+    ) -> String {
+        let base = base.trim().trim_end_matches('/');
+        match self.kind {
+            AdapterKind::OpenAi | AdapterKind::OpenAiCompatible | AdapterKind::CodexOAuth => {
+                let suffix = match target_format {
+                    ApiFormat::Responses => "/responses",
+                    ApiFormat::ResponsesCompact => "/responses/compact",
+                    _ => "/chat/completions",
+                };
+                format!("{base}{suffix}")
+            }
+            AdapterKind::Anthropic | AdapterKind::AnthropicOAuth => format!("{base}/messages"),
+            AdapterKind::Gemini => crate::gemini::generate_url(base, upstream_model, stream),
+            AdapterKind::Azure => {
+                let ver = api_version
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(crate::azure::DEFAULT_API_VERSION);
+                crate::azure::deployment_url(base, upstream_model, "/chat/completions", ver)
+            }
+            AdapterKind::Bedrock | AdapterKind::Vertex | AdapterKind::CustomPass => {
+                let encoded_model = crate::gemini::path_segment(upstream_model);
+                let path = self
+                    .endpoint(target_format, stream)
+                    .replace("{model}", &encoded_model);
+                format!("{base}{path}")
+            }
+        }
+    }
 }
+
+/// 官方 OpenAI 缺省 API 基址（唯一事实源，避免跨 crate 硬编码漂移）。
+pub const DEFAULT_OPENAI_BASE: &str = "https://api.openai.com/v1";
+/// 官方 Anthropic 缺省 API 基址（唯一事实源）。
+pub const DEFAULT_ANTHROPIC_BASE: &str = "https://api.anthropic.com/v1";
+/// 官方 Gemini 缺省 API 基址（唯一事实源）。
+pub const DEFAULT_GEMINI_BASE: &str = "https://generativelanguage.googleapis.com/v1beta";
 
 fn default_endpoint(format: ApiFormat, stream: bool) -> &'static str {
     match format {
@@ -425,8 +505,8 @@ pub const BUILT_INS: &[ProviderDescriptor] = &[
         endpoint_for: default_endpoint,
         validate_api_base: optional_api_base,
         credential: CredentialKind::StaticKey,
-        default_base: Some("https://api.openai.com/v1"),
-        api_base_placeholder: "https://api.openai.com/v1",
+        default_base: Some(DEFAULT_OPENAI_BASE),
+        api_base_placeholder: DEFAULT_OPENAI_BASE,
         needs_version_segment: false,
         supports_balance: true,
         native_responses: okapi_domain::provider_contract::OPENAI.native_responses,
@@ -445,8 +525,8 @@ pub const BUILT_INS: &[ProviderDescriptor] = &[
         endpoint_for: default_endpoint,
         validate_api_base: optional_api_base,
         credential: CredentialKind::StaticKey,
-        default_base: Some("https://api.openai.com/v1"),
-        api_base_placeholder: "https://api.openai.com/v1",
+        default_base: Some(DEFAULT_OPENAI_BASE),
+        api_base_placeholder: DEFAULT_OPENAI_BASE,
         needs_version_segment: false,
         supports_balance: true,
         native_responses: okapi_domain::provider_contract::OPENAI_COMPAT.native_responses,
@@ -486,8 +566,8 @@ pub const BUILT_INS: &[ProviderDescriptor] = &[
         endpoint_for: default_endpoint,
         validate_api_base: optional_api_base,
         credential: CredentialKind::StaticKey,
-        default_base: Some("https://api.anthropic.com/v1"),
-        api_base_placeholder: "https://api.anthropic.com/v1",
+        default_base: Some(DEFAULT_ANTHROPIC_BASE),
+        api_base_placeholder: DEFAULT_ANTHROPIC_BASE,
         needs_version_segment: true,
         supports_balance: false,
         native_responses: NativeResponses::Unsupported,
@@ -506,8 +586,8 @@ pub const BUILT_INS: &[ProviderDescriptor] = &[
         endpoint_for: default_endpoint,
         validate_api_base: optional_api_base,
         credential: CredentialKind::StaticKey,
-        default_base: Some("https://generativelanguage.googleapis.com/v1beta"),
-        api_base_placeholder: "https://generativelanguage.googleapis.com/v1beta",
+        default_base: Some(DEFAULT_GEMINI_BASE),
+        api_base_placeholder: DEFAULT_GEMINI_BASE,
         needs_version_segment: true,
         supports_balance: false,
         native_responses: NativeResponses::Unsupported,
@@ -624,6 +704,16 @@ pub const BUILT_INS: &[ProviderDescriptor] = &[
 #[must_use]
 pub fn lookup(id: &str) -> Option<&'static ProviderDescriptor> {
     BUILT_INS.iter().find(|registration| registration.id == id)
+}
+
+/// 按谓词从 [`BUILT_INS`] 派生适配器 id 列表，避免各角色重复硬编码协议白名单。
+#[must_use]
+pub fn ids_where(predicate: impl Fn(&ProviderDescriptor) -> bool) -> Vec<&'static str> {
+    BUILT_INS
+        .iter()
+        .filter(|registration| predicate(registration))
+        .map(|registration| registration.id)
+        .collect()
 }
 
 #[cfg(test)]
@@ -836,6 +926,64 @@ mod tests {
         assert_eq!(
             lookup("vertex").unwrap().endpoint(ApiFormat::Gemini, false),
             "/publishers/google/models/{model}:generateContent"
+        );
+    }
+
+    #[test]
+    fn auth_headers_and_builtin_urls_match_real_transport_contracts() {
+        assert_eq!(
+            lookup("anthropic").unwrap().auth_header("k"),
+            Some(("x-api-key", "k".to_owned()))
+        );
+        assert_eq!(
+            lookup("anthropic_max").unwrap().auth_header("k"),
+            Some(("authorization", "Bearer k".to_owned()))
+        );
+        assert_eq!(
+            lookup("codex").unwrap().auth_header("k"),
+            Some(("authorization", "Bearer k".to_owned()))
+        );
+        assert_eq!(
+            lookup("azure").unwrap().auth_header("k"),
+            Some(("api-key", "k".to_owned()))
+        );
+        assert_eq!(
+            lookup("gemini").unwrap().auth_header("k"),
+            Some(("x-goog-api-key", "k".to_owned()))
+        );
+        for id in ["bedrock", "vertex", "custom_pass"] {
+            assert_eq!(lookup(id).unwrap().auth_header("k"), None, "{id}");
+        }
+        assert_eq!(
+            lookup("azure").unwrap().builtin_url(
+                "https://res.openai.azure.com/openai/v1/",
+                ApiFormat::ChatCompletions,
+                "gpt-4o",
+                false,
+                Some("  "),
+            ),
+            format!(
+                "https://res.openai.azure.com/openai/deployments/gpt-4o/chat/completions?api-version={}",
+                crate::azure::DEFAULT_API_VERSION
+            )
+        );
+        assert_eq!(
+            lookup("gemini").unwrap().builtin_url(
+                DEFAULT_GEMINI_BASE,
+                ApiFormat::Gemini,
+                "gemini-2.5-pro",
+                true,
+                None,
+            ),
+            format!("{DEFAULT_GEMINI_BASE}/models/gemini-2.5-pro:streamGenerateContent?alt=sse")
+        );
+        assert_eq!(
+            ids_where(|adapter| adapter.supports_balance),
+            vec!["openai", "openai_compat"]
+        );
+        assert_eq!(
+            ids_where(ProviderDescriptor::is_static_key),
+            vec!["openai", "openai_compat", "azure", "anthropic", "gemini"]
         );
     }
 }

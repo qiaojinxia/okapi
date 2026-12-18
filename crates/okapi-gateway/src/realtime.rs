@@ -300,7 +300,7 @@ async fn prepare(
     let base = cand
         .api_base
         .clone()
-        .unwrap_or_else(|| "https://api.openai.com/v1".to_owned());
+        .unwrap_or_else(|| okapi_providers::registry::DEFAULT_OPENAI_BASE.to_owned());
     let ws_base = base
         .replacen("https://", "wss://", 1)
         .replacen("http://", "ws://", 1);

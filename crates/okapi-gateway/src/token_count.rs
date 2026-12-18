@@ -295,7 +295,7 @@ async fn forward_count(
     }
     let default_base = okapi_providers::registry::lookup(&candidate.provider)
         .and_then(|adapter| adapter.default_base)
-        .unwrap_or("https://api.openai.com/v1");
+        .unwrap_or(okapi_providers::registry::DEFAULT_OPENAI_BASE);
     let base = candidate.api_base.as_deref().unwrap_or(default_base);
     tokio::time::timeout(
         Duration::from_secs(candidate.first_output_timeout_secs.min(20)),

@@ -25,10 +25,8 @@ const EXPIRING_KEY_BATCH_LIMIT: i64 = 200;
 fn shared_http_client() -> &'static reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
     CLIENT.get_or_init(|| {
-        reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .unwrap_or_default()
+        okapi_providers::http::guarded_direct_client()
+            .expect("guarded outbound HTTP client builds")
     })
 }
 
@@ -74,7 +72,24 @@ struct Target<'a> {
 
 /// 扫描一轮用户低余额与即将到期的 API key，并按用户偏好有界并发派发通知。
 pub async fn evaluate_and_notify(pg: &PgPool, redis: &Client) -> anyhow::Result<UserAlertReport> {
-    let http = shared_http_client();
+    run_with_client(pg, redis, shared_http_client()).await
+}
+
+/// 复用进程共享的 [`okapi_providers::HttpPool`] 执行一轮用户级告警评估与派发。
+pub async fn evaluate_and_notify_with_http(
+    pg: &PgPool,
+    redis: &Client,
+    http: &okapi_providers::HttpPool,
+) -> anyhow::Result<UserAlertReport> {
+    let client = http.direct_probe_client();
+    run_with_client(pg, redis, &client).await
+}
+
+async fn run_with_client(
+    pg: &PgPool,
+    redis: &Client,
+    http: &reqwest::Client,
+) -> anyhow::Result<UserAlertReport> {
     let email_ctx = tokio::sync::OnceCell::new();
     let low_balance_sent = eval_low_balance(pg, redis, http, &email_ctx).await?;
     let key_expiry_sent = eval_expiring_keys(pg, redis, http, &email_ctx).await?;

@@ -414,6 +414,12 @@ impl HttpPool {
         )
     }
 
+    /// 复用无代理的直连探针/Webhook client（禁重定向 + [`crate::ssrf::GuardedResolver`]）。
+    #[must_use]
+    pub fn direct_probe_client(&self) -> reqwest::Client {
+        self.clients.probe_default.clone()
+    }
+
     /// RFC 6455 upgrade：独立 HTTP/1-only 池，代理与 TLS 校验保持一致。
     pub(crate) fn websocket(
         &self,
@@ -549,6 +555,13 @@ fn evict_lru_to_fit(cache: &mut HashMap<String, Cached>, target_len: usize) {
         };
         cache.remove(&oldest_key);
     }
+}
+
+/// 构造单个直连探针/Webhook client（禁重定向 + [`crate::ssrf::GuardedResolver`] 防 DNS 重绑定）。
+/// 持有 [`HttpPool`] 的调用方应优先复用 [`HttpPool::direct_probe_client`] 以共享连接池；
+/// 仅用于未持有 `HttpPool` 的独立构造点（如通知器单测）。
+pub fn guarded_direct_client() -> Result<reqwest::Client, UpstreamError> {
+    build_client(None, ClientPolicy::Probe)
 }
 
 fn build_client(

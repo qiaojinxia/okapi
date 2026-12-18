@@ -38,10 +38,18 @@ impl Notifier {
         Self {
             pg,
             redis,
-            http: reqwest::Client::builder()
-                .redirect(reqwest::redirect::Policy::none())
-                .build()
-                .unwrap_or_default(),
+            http: okapi_providers::http::guarded_direct_client()
+                .expect("guarded outbound HTTP client builds"),
+        }
+    }
+
+    /// 复用进程共享的 [`okapi_providers::HttpPool`] 直连探针池（禁重定向 + SSRF 连接期校验）。
+    #[must_use]
+    pub fn with_http(pg: PgPool, redis: Client, http: &okapi_providers::HttpPool) -> Self {
+        Self {
+            pg,
+            redis,
+            http: http.direct_probe_client(),
         }
     }
 
