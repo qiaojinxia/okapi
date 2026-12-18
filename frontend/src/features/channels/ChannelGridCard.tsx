@@ -52,6 +52,8 @@ export interface ChannelGridCardProps extends ChannelSummaryData {
   testing: boolean
   pinning: boolean
   statusPending: boolean
+  readOnly: boolean
+  stale: boolean
   pickDisabled?: boolean
   onTogglePick: () => void
   onToggleStatus: (on: boolean) => void
@@ -82,6 +84,8 @@ export function ChannelGridCard({
   balancing,
   pinning,
   statusPending,
+  readOnly,
+  stale,
   pickDisabled,
   onTogglePick,
   onToggleStatus,
@@ -153,7 +157,7 @@ export function ChannelGridCard({
       />
 
       {/* 顶部：身份与控制（flex-1 让同行卡片的 24h 柱状带与底部遥测带水平对齐） */}
-      <div className="flex-1 space-y-2 px-3.5 py-2.5">
+      <fieldset disabled={readOnly || stale} className={cn('min-w-0 flex-1 space-y-2 px-3.5 py-2.5 disabled:[&_button]:cursor-default disabled:[&_button]:no-underline', stale && 'opacity-60')}>
         <div className="flex flex-col gap-2 @min-[29rem]/channel:flex-row @min-[29rem]/channel:items-center">
           <div className="flex min-w-0 flex-1 items-center gap-2.5">
             <Checkbox
@@ -207,13 +211,14 @@ export function ChannelGridCard({
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center justify-between gap-2 max-md:border-t max-md:border-border/60 max-md:pt-2">
+          {readOnly && <span className="text-xs font-medium text-muted-foreground">{t(enabled ? 'common:enabled' : 'common:disabled')}</span>}
+          {!readOnly && <div key={stale ? 'loading' : 'ready'} className="flex shrink-0 items-center justify-between gap-2 max-md:border-t max-md:border-border/60 max-md:pt-2">
             <Switch
               hideLabel
               className="[&>span:last-child]:mt-0 max-md:min-h-11 max-md:min-w-11 max-md:items-center max-md:justify-center"
               label={t('admin:channelScheduleToggle', { name: displayName })}
               checked={enabled}
-              disabled={statusPending}
+              disabled={statusPending || stale}
               onChange={onToggleStatus}
             />
             <ActionGroup label={t('common:actions')}>
@@ -229,6 +234,7 @@ export function ChannelGridCard({
               <IconButton
                 icon={Activity}
                 label={t('admin:testChannel')}
+                tooltip={c.models[0] ? t('admin:channelProbeModel', { model: c.models[0] }) : t('admin:channelProbeConnection')}
                 mobileLabel={t('admin:testChannel')}
                 loading={testing}
                 onClick={onTest}
@@ -280,7 +286,7 @@ export function ChannelGridCard({
                 </MenuItem>
               </Menu>
             </ActionGroup>
-          </div>
+          </div>}
         </div>
 
         {/* 状态与测活行 */}
@@ -315,7 +321,7 @@ export function ChannelGridCard({
             </Tooltip>
           )}
           <div className="ml-auto">
-            <LastProbe probe={c.last_test} probing={testing} onProbe={onTest} />
+            <LastProbe probe={c.last_test} probing={testing} onProbe={readOnly || stale ? undefined : onTest} />
           </div>
         </div>
 
@@ -426,10 +432,10 @@ export function ChannelGridCard({
         {hasKeyAlert && (
           <KeyStateDetail keys={c.keys} enabled={enabled} onInspect={() => onEdit('keys')} />
         )}
-      </div>
+      </fieldset>
 
-      <ChannelSummary layout="card" channel={c} enabled={enabled} supportsBalance={supportsBalance} balancing={balancing}
-        onBalance={onBalance} onLimits={() => onEdit('limits')} rowStat={rowStat} hourlyStart={hourlyStart}
+      <ChannelSummary layout="card" channel={c} enabled={enabled} supportsBalance={supportsBalance && !readOnly && !stale} balancing={balancing}
+        onBalance={onBalance} onLimits={readOnly || stale ? undefined : () => onEdit('limits')} rowStat={rowStat} hourlyStart={hourlyStart}
         healthState={healthState} rowUsage={rowUsage} usageState={usageState} />
     </article>
   )

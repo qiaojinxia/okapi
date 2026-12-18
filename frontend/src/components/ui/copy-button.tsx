@@ -1,7 +1,7 @@
 import { Check, Copy } from 'lucide-react'
 import { AnimatePresence, useReducedMotion } from 'motion/react'
 import * as m from 'motion/react-m'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from '@/components/ui/toast'
 import { Tooltip } from '@/components/ui/tooltip'
@@ -12,26 +12,33 @@ import { cn } from '@/lib/utils'
 ///
 /// 此前五处 `navigator.clipboard.writeText` 都是点了没任何回应——用户不知道复制成没成，
 /// 往往连点三次再去粘贴。返回值 `copied` 供按钮切换成对勾 1.5s。
-export function useCopy(): { copied: boolean; copy: (text: string) => Promise<boolean> } {
+export function useCopy(value?: string): { copied: boolean; copy: (text: string) => Promise<boolean> } {
   const { t } = useTranslation()
   const [copied, setCopied] = useState(false)
   const timer = useRef<number | null>(null)
-  useEffect(
-    () => () => {
+  const revision = useRef(0)
+  useLayoutEffect(() => {
+    setCopied(false)
+    return () => {
+      revision.current++
       if (timer.current !== null) window.clearTimeout(timer.current)
-    },
-    [],
-  )
+    }
+  }, [value])
   const copy = useCallback(
     async (text: string): Promise<boolean> => {
+      const request = ++revision.current
       try {
         await navigator.clipboard.writeText(text)
+        if (request !== revision.current) return true
         setCopied(true)
         if (timer.current !== null) window.clearTimeout(timer.current)
         timer.current = window.setTimeout(() => setCopied(false), 1_500)
         return true
       } catch {
-        toast.error(t('common:copyFailed'))
+        if (request === revision.current) {
+          setCopied(false)
+          toast.error(t('common:copyFailed'))
+        }
         return false
       }
     },
@@ -52,7 +59,7 @@ interface CopyButtonProps {
 export function CopyButton({ value, label, size = 'sm', className }: CopyButtonProps) {
   const { t } = useTranslation()
   const reduced = useReducedMotion()
-  const { copied, copy } = useCopy()
+  const { copied, copy } = useCopy(value)
   const name = label ?? t('common:copy')
   const dim = size === 'xs' ? 'h-6 w-6' : 'h-7 w-7'
   const icon = size === 'xs' ? 'size-3.5' : 'size-4'

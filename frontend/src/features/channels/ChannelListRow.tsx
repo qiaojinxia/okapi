@@ -62,6 +62,8 @@ export function ChannelListRow({
   balancing,
   pinning,
   statusPending,
+  readOnly,
+  stale,
   pickDisabled,
   onTogglePick,
   onToggleStatus,
@@ -131,7 +133,7 @@ export function ChannelListRow({
           />
 
           {/* 上层：身份与路由 + 实时状态与快捷控制 */}
-          <div className="px-3.5 py-2 sm:px-4">
+          <fieldset disabled={readOnly || stale} className={cn('min-w-0 px-3.5 py-2 sm:px-4 disabled:[&_button]:cursor-default disabled:[&_button]:no-underline', stale && 'opacity-60')}>
             <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
               {/* 左侧：勾选 + 品牌徽章 + 名称 / 协议档位 / 出口与路由（各项所见即可点） */}
               <div className="flex min-w-0 flex-1 items-start gap-3">
@@ -177,18 +179,19 @@ export function ChannelListRow({
                       </button>
                     </Tooltip>
                   )}
-                  <LastProbe probe={c.last_test} probing={testing} onProbe={onTest} />
+                  <LastProbe probe={c.last_test} probing={testing} onProbe={readOnly || stale ? undefined : onTest} />
                 </div>
 
                 <span aria-hidden className="hidden h-5 w-px bg-border/70 sm:inline-block" />
 
-                <div className="flex min-w-0 items-center gap-2 max-sm:grow max-sm:justify-between md:gap-2.5">
+                {readOnly && <span className="text-xs font-medium text-muted-foreground">{t(enabled ? 'common:enabled' : 'common:disabled')}</span>}
+                {!readOnly && <div key={stale ? 'loading' : 'ready'} className="flex min-w-0 items-center gap-2 max-sm:grow max-sm:justify-between md:gap-2.5">
                   <Switch
                     hideLabel
                     className="[&>span:last-child]:mt-0 max-md:min-h-11 max-md:min-w-11 max-md:items-center max-md:justify-center"
                     label={t('admin:channelScheduleToggle', { name: shownChannelName(c) })}
                     checked={enabled}
-                    disabled={statusPending}
+                    disabled={statusPending || stale}
                     onChange={onToggleStatus}
                   />
                   <ActionGroup label={t('common:actions')}>
@@ -204,6 +207,7 @@ export function ChannelListRow({
                     <IconButton
                       icon={Activity}
                       label={t('admin:testChannel')}
+                      tooltip={c.models[0] ? t('admin:channelProbeModel', { model: c.models[0] }) : t('admin:channelProbeConnection')}
                       mobileLabel={t('admin:testChannel')}
                       loading={testing}
                       onClick={onTest}
@@ -255,7 +259,7 @@ export function ChannelListRow({
                       </MenuItem>
                     </Menu>
                   </ActionGroup>
-                </div>
+                </div>}
               </div>
             </div>
 
@@ -269,10 +273,10 @@ export function ChannelListRow({
                 />
               </div>
             )}
-          </div>
+          </fieldset>
 
-          <ChannelSummary channel={c} enabled={enabled} supportsBalance={supportsBalance} balancing={balancing}
-            onBalance={onBalance} onLimits={() => onEdit('limits')} rowStat={rowStat} hourlyStart={hourlyStart}
+          <ChannelSummary channel={c} enabled={enabled} supportsBalance={supportsBalance && !readOnly && !stale} balancing={balancing}
+            onBalance={onBalance} onLimits={readOnly || stale ? undefined : () => onEdit('limits')} rowStat={rowStat} hourlyStart={hourlyStart}
             healthState={healthState} rowUsage={rowUsage} usageState={usageState} />
         </div>
       </td>

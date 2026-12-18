@@ -164,6 +164,67 @@ test('只有用户读取权限时，令牌列表不提供不可访问的日志�
   expect(requests.filter((url) => url.pathname.startsWith('/admin/stats/'))).toHaveLength(0)
 })
 
+for (const width of [320, 390, 1366]) {
+  test(`令牌筛选与归属 ${width}px：清空关键词仍标明已应用用户，未应用前不能改错令牌`, async ({ page }) => {
+    await prepare(page)
+    await page.setViewportSize({ width, height: 844 })
+    await page.goto('/admin/keys?user_id=7&q=no-results')
+    await expect(page.locator('[data-slot=empty-state]')).toBeVisible()
+    const user = page.locator('#kuid')
+    const pending = page.locator('[data-slot=key-filter-pending]')
+    await user.fill('bob')
+    await page.getByRole('option', { name: /bob-production/ }).click()
+    await page.locator('#kq').locator('..').getByRole('button').click()
+    const row = page.locator('tbody tr').first()
+    await expect(row).toContainText('alice')
+    await expect(user).toHaveValue('bob-production')
+    await expect(pending).toContainText('alice #7')
+    await expect(row.getByRole('button', { name: width < 768 ? '更多操作' : '停用', exact: true })).toBeDisabled()
+    await pending.getByRole('button', { name: '撤销改动' }).click()
+    await expect(user).toHaveValue('alice')
+    await expect(pending).toHaveCount(0)
+    await user.fill('bob')
+    await page.getByRole('option', { name: /bob-production/ }).click()
+    await page.getByRole('button', { name: '搜索', exact: true }).click()
+    await expect(row).toContainText('bob-production')
+    await expect(page).toHaveURL(/user_id=42/)
+    await expect(pending).toHaveCount(0)
+    if (width < 768) {
+      await expect(row.getByText('启用', { exact: true })).toBeInViewport({ ratio: 1 })
+      await expect(row.getByRole('link', { name: '查看这把令牌近 7 天的调用' })).toBeInViewport({ ratio: 1 })
+      expect(await row.evaluate(n => n.closest('table')!.scrollWidth <= n.closest('table')!.parentElement!.clientWidth + 1)).toBe(true)
+      await row.getByRole('button', { name: '更多操作' }).click()
+      const menu = page.getByRole('menu')
+      await expect(menu).toContainText('#1 · key-1 · bob-production')
+      await expect(menu.getByRole('menuitem', { name: '删除' })).toBeVisible()
+      await page.keyboard.press('Escape')
+    }
+  })
+}
+
+test('令牌切换所属用户：新数据返回前不把旧用户的行当作新结果', async ({ page }) => {
+  await prepare(page)
+  let done!: () => void
+  const gate = new Promise<void>(resolve => { done = resolve })
+  await page.route('**/admin/keys?*', async route => {
+    if (!route.request().isNavigationRequest() && new URL(route.request().url()).searchParams.get('user_id') === '42') await gate
+    await route.fallback()
+  })
+  await page.goto('/admin/keys?user_id=7')
+  await expect(page.locator('tbody tr').first()).toContainText('alice')
+  const user = page.locator('#kuid')
+  await user.fill('bob')
+  await page.getByRole('option', { name: /bob-production/ }).click()
+  await page.getByRole('button', { name: '搜索', exact: true }).click()
+  await expect(page).toHaveURL(/user_id=42/)
+  await page.locator('#kq').fill('draft')
+  await expect(page.locator('[data-slot=key-filter-pending]')).not.toContainText('当前结果')
+  await expect(page.locator('tbody tr')).toHaveCount(0)
+  done()
+  await expect(page.locator('tbody tr').first()).toContainText('bob-production')
+  await expect(page.locator('[data-slot=key-filter-pending]')).toContainText('bob-production #42')
+})
+
 test('令牌翻页与筛选回到首行，加载下一页时旧行不能继续执行写操作', async ({ page }) => {
   await prepare(page)
   let release: () => void = () => undefined

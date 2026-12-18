@@ -272,6 +272,7 @@ export function balanceSupported(provider: string, descriptor?: ProviderDescript
 
 export interface ChannelRow {
   id: number
+  can_write?: boolean
   name: string
   provider: string
   api_base: string | null

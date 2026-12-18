@@ -590,6 +590,33 @@ test('调用示例可编辑与复制，地址指向网关，密钥不进入代�
   await page.screenshot({ path: 'test-results/catalog-api-examples.png', animations: 'disabled' })
 })
 
+test('调用示例：已复制只属于当前内容，切换语言和修改地址不替用户写剪贴板', async ({ page }) => {
+  await prepare(page)
+  await page.addInitScript(() => {
+    let text = ''
+    Object.defineProperty(navigator, 'clipboard', { value: {
+      writeText: async (value: string) => { text = value }, readText: async () => text,
+    } })
+  })
+  await page.goto('/pricing?vendor=openai')
+  await page.locator('article[data-model="gpt-4.1"]').getByRole('button', { name: '调用示例' }).click()
+  const drawer = page.getByRole('dialog')
+  const copy = drawer.getByRole('button', { name: '复制示例', exact: true })
+  const copied = drawer.getByRole('button', { name: '已复制到剪贴板', exact: true })
+  await copy.click()
+  await expect(copied).toBeVisible()
+  await drawer.getByRole('button', { name: 'Python', exact: true }).click()
+  await expect(copy).toBeVisible({ timeout: 600 })
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(/^curl /)
+  await copy.click()
+  await expect(copied).toBeVisible()
+  await drawer.locator('#example-base').fill('https://changed.example.test/v1')
+  await expect(copy).toBeVisible({ timeout: 600 })
+  const saved = await page.evaluate(() => navigator.clipboard.readText())
+  expect(saved).toContain('import ')
+  expect(saved).not.toContain('changed.example.test')
+})
+
 test('手机调用页签支持键盘与窄屏，已声明向量模型使用向量模板', async ({ page }) => {
   const { errors } = await prepare(page, [model('my-embedding-model', 'OpenAI', 'Text embeddings', { capabilities: { embedding: true } })], 'en', true)
   await page.setViewportSize({ width: 390, height: 844 })

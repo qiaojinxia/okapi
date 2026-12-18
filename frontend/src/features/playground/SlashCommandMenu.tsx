@@ -56,10 +56,8 @@ export function SlashCommandMenu({
             type="button"
             role="option"
             aria-selected={active}
-            onMouseDown={(e) => {
-              e.preventDefault()
-              onSelect(cmd.id)
-            }}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => onSelect(cmd.id)}
             className={cn(
               'flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors',
               active ? 'bg-primary-soft text-primary-ink' : 'text-foreground hover:bg-muted/60',

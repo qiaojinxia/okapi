@@ -27,7 +27,7 @@ export function ChannelConcurrency({ channel, onEdit }: { channel: EnrichedChann
 interface SummaryProps extends ChannelSummaryData {
   layout?: 'list' | 'card'
   supportsBalance: boolean
-  onLimits: () => void
+  onLimits?: () => void
 }
 
 export function ChannelSummary({ channel, enabled, supportsBalance, balancing, onBalance, onLimits, rowStat, rowUsage, hourlyStart, healthState, usageState, layout = 'list' }: SummaryProps) {

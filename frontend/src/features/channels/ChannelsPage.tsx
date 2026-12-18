@@ -71,6 +71,7 @@ export function ChannelsPage() {
   const showSelectionBar = selectionCount > 0
   if (reviewing && !showSelectionBar) setReviewing(false)
   const showWorkspace = page.activeTab !== 'list'
+  const probeHint = t(page.filtered || page.attentionOnly ? 'admin:channelProbeAllFiltered' : 'admin:channelProbeAll')
   const hiddenPicked = showSelectionBar
     ? selectionCount - page.visibleRows.filter(({ channel }) => page.picked.has(channel.id)).length
     : 0
@@ -105,44 +106,67 @@ export function ChannelsPage() {
   useLayoutEffect(() => {
     latest.current = { page, confirm, t, replaceCreate }
   })
+  const listReady = page.channels.isSuccess && !page.channels.isPlaceholderData
+  const batchLocked = !listReady || page.batch.isPending
   const runBatch = (action: 'enable' | 'disable' | 'delete' | 'clear_cooldown') => {
     const current = latest.current.page
-    if (!current.canBatch || current.picked !== page.picked || current.activeTab !== 'list' || current.channels.isPlaceholderData) {
+    if (!current.canBatch || current.picked !== page.picked || current.activeTab !== 'list' || !current.channels.isSuccess || current.channels.isPlaceholderData) {
       toast.warning(t('admin:channelPickChanged'))
       return
     }
     if (!current.batch.isPending) current.batch.mutate({ action, ids })
   }
-  const actions = useMemo<ChannelRowActions>(() => ({
-    togglePick: (c) => latest.current.page.togglePick(c.id),
-    toggleStatus: (c, on) => latest.current.page.setStatus.mutate({ id: c.id, status: on ? 1 : 2 }),
-    togglePin: (c) => latest.current.page.setPinned.mutate({ id: c.id, pinned: !c.pinned }),
-    test: (c) => latest.current.page.test.mutate(c),
-    balance: (c) => latest.current.page.balance.mutate(c),
-    edit: (c, focus) => latest.current.page.openEdit(c, focus),
-    tryOut: (c) => latest.current.page.setTrying(c),
-    verify: (c) => latest.current.page.setVerifying(c),
-    duplicate: (c) => latest.current.page.duplicate.mutate(c),
-    useAsTemplate: (c) => latest.current.replaceCreate(() => latest.current.page.openCreateFromTemplate(c)),
-    remove: (c) => {
-      const { confirm: ask, page: current, t: tr } = latest.current
-      if (current.editing.dirty && current.editingChannel?.id === c.id) {
-        toast.warning(tr('admin:workspaceResolveBeforeDelete'))
-        current.editing.setVisible(true)
-        return
-      }
-      ask({
-        title: tr('common:confirmDeleteTitle', { name: shownChannelName(c) }),
-        description: tr('common:confirmChannelDelete'),
-        requireText: shownChannelName(c),
-        onConfirm: () => current.remove.mutate(c.id),
-      })
-    },
-  }), [])
+  const pickedList = <>
+    {hiddenPicked > 0 && <p>{t('admin:channelBulkRange', { n: hiddenPicked })}</p>}
+    <ul className="mt-2 space-y-1 text-foreground">
+      {selection.map(c => <li key={c.id}>#{c.id} · {c.name}{!shownIds.has(c.id) && <span className="ms-2 text-warning-ink">{t('admin:channelOutside')}</span>}</li>)}
+    </ul>
+  </>
+  const actions = useMemo<ChannelRowActions>(() => {
+    const target = (c: ChannelRow) => {
+      const current = latest.current.page
+      if (!current.canWrite || current.activeTab !== 'list' || !current.channels.isSuccess || current.channels.isPlaceholderData) return
+      return current.visibleRows.some(row => row.channel.id === c.id && row.channel.can_write !== false) ? current : undefined
+    }
+    return {
+      togglePick: (c) => latest.current.page.togglePick(c.id),
+      toggleStatus: (c, on) => target(c)?.setStatus.mutate({ id: c.id, status: on ? 1 : 2 }),
+      togglePin: (c) => target(c)?.setPinned.mutate({ id: c.id, pinned: !c.pinned }),
+      test: (c) => target(c)?.test.mutate(c),
+      balance: (c) => target(c)?.balance.mutate(c),
+      edit: (c, focus) => target(c)?.openEdit(c, focus),
+      tryOut: (c) => target(c)?.setTrying(c),
+      verify: (c) => target(c)?.setVerifying(c),
+      duplicate: (c) => target(c)?.duplicate.mutate(c),
+      useAsTemplate: (c) => latest.current.replaceCreate(() => target(c)?.openCreateFromTemplate(c)),
+      remove: (c) => {
+        const current = target(c)
+        if (!current) return
+        const { confirm: ask, t: tr } = latest.current
+        if (current.editing.dirty && current.editingChannel?.id === c.id) {
+          toast.warning(tr('admin:workspaceResolveBeforeDelete'))
+          current.editing.setVisible(true)
+          return
+        }
+        ask({
+          title: tr('common:confirmDeleteTitle', { name: shownChannelName(c) }),
+          description: tr('common:confirmChannelDelete'),
+          requireText: shownChannelName(c),
+          onConfirm: () => {
+            const ready = target(c)
+            if (ready) ready.remove.mutate(c.id)
+            else toast.warning(tr('admin:channelPickChanged'))
+          },
+        })
+      },
+    }
+  }, [])
   const rowState = (item: EnrichedChannelRow) => ({
     item,
+    readOnly: !page.canWrite || item.channel.can_write === false,
+    stale: !listReady,
     selected: page.picked.has(item.channel.id),
-    pickDisabled: !page.canBatch || page.channels.isPlaceholderData || page.batch.isPending,
+    pickDisabled: !page.canBatch || batchLocked,
     hourlyStart: page.health.data?.hourly_start,
     healthState: page.healthState,
     usageState: page.usageState,
@@ -157,7 +181,7 @@ export function ChannelsPage() {
     <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-2 px-1 py-1 sm:px-4">
       <Checkbox
         checked={page.allPicked}
-        disabled={!page.canBatch || page.batch.isPending || page.channels.isPlaceholderData || page.visibleRows.length === 0}
+        disabled={!page.canBatch || batchLocked || page.visibleRows.length === 0}
         indeterminate={page.somePicked && !page.allPicked}
         label={t(compactLabels ? 'admin:channelPickAllShort' : 'admin:batchPickAll')}
         srLabel={t('admin:batchPickAll')}
@@ -214,7 +238,12 @@ export function ChannelsPage() {
       <PageHeader
         className={showWorkspace ? undefined : 'max-sm:[&_[data-slot=page-header-actions]]:w-full'}
         title={t('admin:channelsTitle')}
-        meta={!showWorkspace && page.channels.data && t('admin:channelsSummary', { total: page.total, enabled: page.enabledCount })}
+        meta={!showWorkspace && page.channels.data && (page.channels.isPlaceholderData
+          ? <span role="status">{page.query ? t('admin:channelFinding', { query: page.query }) : t('admin:channelUpdating')}</span>
+          : t('admin:channelsSummary', { total: page.total, enabled: page.enabledCount }))}
+        description={showWorkspace ? undefined : !page.canWrite ? t('admin:channelReadOnly')
+          : page.probeCount ? t('admin:channelProbeCount', { n: page.probeCount })
+            : page.filtered || page.attentionOnly ? probeHint : undefined}
         action={
           showWorkspace ? (
             <Button variant="outline" onClick={() => page.setActiveTab('list')}>
@@ -223,23 +252,25 @@ export function ChannelsPage() {
             </Button>
           ) : (
             <div className="flex max-w-full flex-wrap items-center gap-2 max-sm:grow max-sm:gap-1.5 max-sm:[&_button]:h-11 max-sm:[&_button]:grow max-sm:[&_button]:gap-1 max-sm:[&_button]:px-2.5 max-sm:[&_button]:text-[13px]">
-              <Button
+              {page.canWrite && <Button
                 variant="outline"
+                title={probeHint}
+                aria-description={probeHint}
                 loading={page.testAll.isPending}
-                disabled={page.enabledCount === 0 && !page.filtered}
+                disabled={page.channels.isPlaceholderData || (page.enabledCount === 0 && !page.filtered)}
                 onClick={() => page.testAll.mutate()}
               >
                 <Activity aria-hidden className="size-4 max-sm:hidden" />
                 {page.testAll.isPending ? t('admin:testAllRunning') : t('admin:testAll')}
-              </Button>
-              <Button variant="outline" onClick={() => page.setDiagnosing(true)}>
+              </Button>}
+              {page.canDiagnose && <Button variant="outline" onClick={() => page.setDiagnosing(true)}>
                 <RouteIcon aria-hidden className="size-4 max-sm:hidden" />
                 {t('admin:diagTitle')}
-              </Button>
-              <Button onClick={page.openCreate} className="max-[380px]:w-full">
+              </Button>}
+              {page.canWrite && <Button onClick={page.openCreate} className="max-[380px]:w-full">
                 <Plus aria-hidden className="size-4" strokeWidth={2.5} />
                 {t('admin:createChannel')}
-              </Button>
+              </Button>}
             </div>
           )
         }
@@ -260,14 +291,14 @@ export function ChannelsPage() {
             count: page.channels.data?.total,
             panelId: 'channels-panel-list',
           },
-          {
+          ...(page.canWrite ? [{
             id: 'create',
             label: t('admin:channelTabCreate'),
             icon: Plus,
             panelId: 'channels-panel-create',
             dirty: page.createDirty,
-          },
-          ...(fullEdit ? [{ id: 'edit', panelId: 'channels-panel-edit', dirty: editing.dirty,
+          }] : []),
+          ...(page.canWrite && fullEdit ? [{ id: 'edit', panelId: 'channels-panel-edit', dirty: editing.dirty,
             label: t('admin:editChannel', { name: shownChannelName(editor.item.channel) }) }] : []),
         ]}
       />
@@ -279,7 +310,7 @@ export function ChannelsPage() {
         active={page.activeTab === 'create'}
         className="min-h-0 flex-1 overflow-y-auto overscroll-contain rounded-xl [scrollbar-gutter:stable]"
       >
-        <WorkspaceDraft active={page.activeTab === 'create'}>
+        {page.canWrite && <WorkspaceDraft active={page.activeTab === 'create'}>
           <ChannelCreateWorkspace
             key={page.createSession}
             template={page.createTemplate}
@@ -289,7 +320,7 @@ export function ChannelsPage() {
             onCreated={page.handleCreated}
             onReset={() => replaceCreate(page.resetCreateWorkspace)}
           />
-        </WorkspaceDraft>
+        </WorkspaceDraft>}
       </TabPanel>
 
       <TabPanel
@@ -310,6 +341,7 @@ export function ChannelsPage() {
                   inputClassName="h-11 md:h-9"
                   aria-label={t('admin:channelSearchHint')}
                   value={page.draft}
+                  appliedValue={page.query}
                   placeholder={t('admin:channelSearchHint')}
                   onChange={page.setDraft}
                   onSubmit={page.applySearch}
@@ -317,11 +349,9 @@ export function ChannelsPage() {
                     if (page.query !== '') page.setFilters({ q: '' })
                   }}
                 />
-                {page.draft.trim() !== page.query && (
-                  <Button variant="outline" className="h-11 shrink-0 px-3 text-primary-ink md:h-9" onClick={page.applySearch}>
-                    {t('common:search')}
-                  </Button>
-                )}
+                <Button variant="outline" className="min-h-11 shrink-0 px-3 text-primary-ink md:min-h-9" disabled={page.draft.trim() === page.query} onClick={page.applySearch}>
+                  {t('common:search')}
+                </Button>
               </div>
               <Segmented
                 size="field"
@@ -384,13 +414,13 @@ export function ChannelsPage() {
           ) : (
             <EmptyState
               icon={Server}
-              hint={t('admin:channelsEmptyHint')}
-              action={
+              hint={page.canWrite ? t('admin:channelsEmptyHint') : undefined}
+              action={page.canWrite && (
                 <Button variant="outline" onClick={page.openCreate}>
                   <Plus className="h-4 w-4" />
                   {t('admin:createChannel')}
                 </Button>
-              }
+              )}
             />
           )
         ) : (
@@ -455,55 +485,58 @@ export function ChannelsPage() {
       </TabPanel>
 
       <SelectionBar count={selectionCount} onClear={page.clearSelection} onReview={() => setReviewing(true)}>
-        {hiddenPicked > 0 && !page.channels.isPlaceholderData && (
+        {hiddenPicked > 0 && listReady && (
           <span className="inline-flex items-center gap-1 text-xs font-medium text-warning-ink" role="status">
             <AlertTriangle aria-hidden className="size-3.5" />{t('admin:channelPickedElsewhere', { n: hiddenPicked })}
           </span>
         )}
-        <Button size="sm" variant="outline" loading={page.batch.isPending} disabled={page.channels.isPlaceholderData} onClick={() => runBatch('enable')}>
+        <Button size="sm" variant="outline" loading={page.batch.isPending} disabled={batchLocked} onClick={() => runBatch('enable')}>
           <Power className="h-3.5 w-3.5" />
           {t('common:enable')}
         </Button>
-        <Button size="sm" variant="outline" loading={page.batch.isPending} disabled={page.channels.isPlaceholderData} onClick={() => {
+        <Button size="sm" variant="outline" loading={page.batch.isPending} disabled={batchLocked} onClick={() => {
           const disable = () => runBatch('disable')
           if (hiddenPicked === 0) return disable()
           confirm({
             title: t('admin:channelBulkPause', { n: ids.length }),
-            description: <>
-              <p>{t('admin:channelBulkRange', { n: hiddenPicked })}</p>
-              <ul className="mt-2 space-y-1 text-foreground">
-                {selection.map(c => <li key={c.id}>#{c.id} · {c.name}{!shownIds.has(c.id) && <span className="ms-2 text-warning-ink">{t('admin:channelOutside')}</span>}</li>)}
-              </ul>
-            </>,
+            description: pickedList,
             confirmLabel: t('common:disable'), onConfirm: disable,
           })
         }}>
           <PowerOff className="h-3.5 w-3.5" />
           {t('common:disable')}
         </Button>
-        <Button size="sm" variant="outline" disabled={page.batch.isPending} onClick={() => page.setBatchEdit(true)}>
+        <Button size="sm" variant="outline" disabled={batchLocked} onClick={() => page.setBatchEdit(true)}>
           <SlidersHorizontal className="h-3.5 w-3.5" />
           {t('admin:channelBatchEdit')}
         </Button>
-        <Button size="sm" variant="outline" disabled={page.batch.isPending} onClick={() => page.setBatchEgress(true)}>
+        <Button size="sm" variant="outline" disabled={batchLocked} onClick={() => page.setBatchEgress(true)}>
           <Globe className="h-3.5 w-3.5" />
           {t('admin:egressBatchAction')}
         </Button>
-        <Button size="sm" variant="outline" loading={page.batch.isPending} disabled={page.channels.isPlaceholderData} onClick={() => runBatch('clear_cooldown')}>
+        <Button size="sm" variant="outline" loading={page.batch.isPending} disabled={batchLocked} onClick={() => runBatch('clear_cooldown')}>
           <RotateCcw className="h-3.5 w-3.5" />
           {t('admin:channelBatchClearCooldown')}
         </Button>
         <Button
           size="sm"
           variant="destructive"
-          disabled={page.batch.isPending || page.channels.isPlaceholderData}
-          onClick={() =>
+          disabled={batchLocked}
+          onClick={() => {
+            if (editing.dirty && editingChannel && page.picked.has(editingChannel.id)) {
+              toast.warning(t('admin:workspaceResolveBeforeDelete'))
+              editing.setVisible(true)
+              return
+            }
             confirm({
-              title: t('common:confirmDeleteTitle', { name: `${page.picked.size}` }),
-              description: t('common:confirmBatchDelete', { n: page.picked.size }),
+              title: t('admin:channelBulkDelete', { n: ids.length }),
+              description: <div className="space-y-2">
+                <p>{t('common:confirmBatchDelete', { n: ids.length })}</p>
+                {pickedList}
+              </div>,
               onConfirm: () => runBatch('delete'),
             })
-          }
+          }}
         >
           <Trash2 className="h-3.5 w-3.5" />
           {t('common:delete')}
@@ -526,7 +559,7 @@ export function ChannelsPage() {
         </ul>
       </Drawer>}
       {dialog}
-      {editor && editingChannel && (
+      {page.canWrite && editor && editingChannel && editingChannel.can_write !== false && (
         <ChannelDrawer
           key={editor.key}
           channel={editingChannel}
@@ -540,12 +573,12 @@ export function ChannelsPage() {
           onDone={page.invalidate}
         />
       )}
-      {page.trying !== null && <ChannelTryDrawer channel={page.trying} onClose={() => page.setTrying(null)} />}
-      {page.verifying !== null && (
+      {page.canWrite && page.trying !== null && <ChannelTryDrawer channel={page.trying} onClose={() => page.setTrying(null)} />}
+      {page.canWrite && page.verifying !== null && (
         <ChannelVerifyDrawer channel={page.verifying} onClose={() => page.setVerifying(null)} />
       )}
-      {page.diagnosing && <RouteDiagnosisDrawer onClose={() => page.setDiagnosing(false)} />}
-      {page.batchEdit && (
+      {page.canDiagnose && page.diagnosing && <RouteDiagnosisDrawer onClose={() => page.setDiagnosing(false)} />}
+      {page.canBatch && page.batchEdit && (
         <BatchChannelsDrawer
           ids={ids}
           onClose={() => page.setBatchEdit(false)}
@@ -555,7 +588,7 @@ export function ChannelsPage() {
           }}
         />
       )}
-      {page.batchEgress && (
+      {page.canBatch && page.batchEgress && (
         <BatchEgressDrawer
           ids={ids}
           onClose={() => page.setBatchEgress(false)}
@@ -584,11 +617,13 @@ interface ChannelRowActions {
 }
 
 /// 一行渠道（列表行或卡片）：入参都是原始值或引用稳定的对象，没变就整行跳过渲染。
-const ChannelRowView = memo(function ChannelRowView({ view, item, selected, pickDisabled, hourlyStart, healthState, usageState, testing, balancing, pinning, statusPending, actions }: {
+const ChannelRowView = memo(function ChannelRowView({ view, item, selected, pickDisabled, readOnly, stale, hourlyStart, healthState, usageState, testing, balancing, pinning, statusPending, actions }: {
   view: ChannelViewMode
   item: EnrichedChannelRow
   selected: boolean
   pickDisabled: boolean
+  readOnly: boolean
+  stale: boolean
   hourlyStart?: number
   healthState: ReportState
   usageState: ReportState
@@ -605,6 +640,8 @@ const ChannelRowView = memo(function ChannelRowView({ view, item, selected, pick
     orphan: item.orphan,
     selected,
     pickDisabled,
+    readOnly,
+    stale,
     rowHealth: item.rowHealth,
     rowStat: item.rowStat,
     hourlyStart,

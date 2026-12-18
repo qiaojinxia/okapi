@@ -346,6 +346,14 @@ for (const view of ['list', 'cards']) test(`渠道批量范围 ${view}：异常�
   await expect(prompt).toContainText('sample-0')
   await prompt.getByRole('button', { name: '取消' }).click()
   await expect(prompt).toHaveCount(0)
+  await bar.getByRole('button', { name: '删除', exact: true }).click()
+  await expect(prompt).toContainText('删除选中的 2 个渠道？')
+  await expect(prompt).toContainText('#101 · sample-0')
+  await expect(prompt).toContainText(`#${101 + limit} · sample-${limit}`)
+  await expect(prompt).toContainText('当前视图外')
+  await expect(prompt).not.toContainText(`sample-${limit + 1}`)
+  await prompt.getByRole('button', { name: '取消' }).click()
+  await expect(prompt).toHaveCount(0)
   expect(requests).toEqual([])
   await disable.click()
   await prompt.getByRole('button', { name: '停用', exact: true }).click()
@@ -598,7 +606,7 @@ test('渠道列表：页头统计是朴素文字，新建按钮沿用全局图�
   await expect(toolbar).not.toHaveClass(/border/)
   await expect(toolbar.locator('svg')).toHaveCount(2)
   await expect(toolbar.locator('#ch-search').locator('..').locator('svg.lucide-search[aria-hidden=true]')).toBeVisible()
-  await expect(toolbar.getByRole('button', { name: '搜索', exact: true })).toHaveCount(0)
+  await expect(toolbar.getByRole('button', { name: '搜索', exact: true })).toBeDisabled()
 })
 
 test('渠道列表：状态分段筛选把 status 带到接口与地址，与搜索 / 协议组合，清空筛选一起复位', async ({ page }) => {
@@ -632,7 +640,7 @@ test('渠道列表：状态分段筛选把 status 带到接口与地址，与搜
   const submit = page.locator('[data-slot="toolbar"]').getByRole('button', { name: '搜索', exact: true })
   await expect(submit).toBeVisible()
   await page.getByPlaceholder('按名称或地址搜索').press('Enter')
-  await expect(submit).toHaveCount(0)
+  await expect(submit).toBeDisabled()
   await expect(rows).toHaveCount(1)
   expect(hits.at(-1)).toBe('?limit=10&offset=0&q=bob&provider=anthropic_max&status=1')
 
@@ -646,6 +654,105 @@ test('渠道列表：状态分段筛选把 status 带到接口与地址，与搜
   await expect(rows).toHaveCount(5)
   await expect(status.getByRole('button', { name: '全部', exact: true })).toHaveAttribute('aria-pressed', 'true')
   expect(hits).toContain('?limit=10&offset=0')
+})
+
+for (const view of ['list', 'cards']) {
+  test(`渠道防误操作 ${view}：换条件时锁住旧行，Esc 区分撤稿和清除，搜索宽度稳定`, async ({ page }) => {
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    await installChannelMocks(page)
+    await page.route('**/admin/channels?*', async route => {
+      if (new URL(route.request().url()).searchParams.get('q') === 'bob') await gate
+      return route.fallback()
+    })
+    await page.goto(`/admin/channels?view=${view}&status=enabled`)
+    const search = page.locator('#ch-search')
+    const row = page.locator('[data-slot=channel-card]').first()
+    await expect(row.getByRole('switch')).toBeEnabled()
+    const width = (await search.boundingBox())!.width
+    await search.fill('bob')
+    expect((await search.boundingBox())!.width).toBe(width)
+    await search.press('Enter')
+    await expect(page.locator('[data-slot=table-viewport]')).toHaveAttribute('aria-busy', 'true')
+    await expect(row.getByRole('switch')).toBeDisabled()
+    for (const name of ['置顶', '测试', '编辑', '更多操作']) await expect(row.getByRole('button', { name, exact: true })).toBeDisabled()
+    release()
+    await expect(row).toContainText('bob-team')
+    await expect(row.getByRole('switch')).toBeEnabled()
+    expect((await search.boundingBox())!.width).toBe(width)
+    await search.fill('carol')
+    await search.press('Escape')
+    await expect(search).toHaveValue('bob')
+    await search.press('Escape')
+    await expect(page).not.toHaveURL(/q=bob/)
+    await expect(page).toHaveURL(/status=enabled/)
+    await search.fill('draft')
+    await page.getByRole('button', { name: '清空筛选' }).first().click()
+    await expect(search).toHaveValue('')
+    await expect(page).not.toHaveURL(/status=enabled/)
+  })
+  test(`渠道只读 ${view}：不提供写入和测试入口，不能通过创建链接误入表单`, async ({ page }) => {
+    await installChannelMocks(page)
+    await page.route('**/api/me', route => route.fulfill({ json: { user_id: 7, role: 10, permissions: ['channel.read'], key_id: 9, group: 'default', balance_micro: 0 } }))
+    await page.goto(`/admin/channels?view=${view}&tab=create`)
+    const row = page.locator('[data-slot=channel-card]').first()
+    await expect(row).toBeVisible()
+    await expect(row.getByRole('switch')).toHaveCount(0)
+    await expect(row.getByRole('button', { name: '编辑', exact: true })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: /测试全部启用渠道|新建渠道/ })).toHaveCount(0)
+    await expect(page.locator('#channels-tabs-create')).toHaveCount(0)
+    await expect(page.locator('#ch-search')).toBeEnabled()
+  })
+}
+
+test('渠道全量连通性：筛选不缩小范围，实际计数可见，无可测渠道不报成功', async ({ page }) => {
+  await installChannelMocks(page)
+  const tested: number[] = []
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  await page.route('**/admin/channels/*/test', async route => {
+    const req = route.request()
+    tested.push(Number(new URL(req.url()).pathname.split('/')[3]))
+    expect(req.postDataJSON()).toEqual({})
+    await gate
+    return route.fulfill({ json: { ok: true, latency_ms: 22 } })
+  })
+  await page.goto('/admin/channels?q=bob')
+  const header = page.locator('[data-slot=page-header]')
+  await expect(header).toContainText('共 1 条 · 1 启用')
+  await expect(header).toContainText('不受当前筛选影响')
+  const check = header.getByRole('button', { name: '测试全部启用渠道' })
+  await check.click()
+  await expect(header).toContainText('正在检查 4 个启用渠道')
+  release()
+  await expect(page.getByText(/测试完成：4 可达/)).toBeVisible()
+  expect(tested.sort()).toEqual([1, 2, 3, 4])
+  await page.route('**/admin/channels?status=1', route => route.fulfill({ json: { total: 0, enabled: 0, data: [] } }))
+  await check.click()
+  await expect(page.getByText(/没有可测试的启用渠道/)).toBeVisible()
+  expect(tested).toHaveLength(4)
+})
+
+test('渠道仅限自管：按行开放操作，全测不请求不可写的其他渠道', async ({ page }) => {
+  await installChannelMocks(page)
+  await page.route('**/api/me', route => route.fulfill({ json: { user_id: 7, role: 10, permissions: ['channel.read', 'channel.write.own'], key_id: 9, group: 'default', balance_micro: 0 } }))
+  const tested: string[] = []
+  await page.route('**/admin/channels?*', route => {
+    if (route.request().isNavigationRequest()) return route.fallback()
+    return route.fulfill({ json: { data: [{ ...BOB, can_write: false }, { ...OPENAI, can_write: true }], total: 2, enabled: 2 } })
+  })
+  await page.route('**/admin/channels/*/test', route => {
+    tested.push(new URL(route.request().url()).pathname)
+    return route.fulfill({ json: { ok: true, latency_ms: 20 } })
+  })
+  await page.goto('/admin/channels')
+  await expect(rowOf(page, 'bob-team')).toBeVisible()
+  await expect(rowOf(page, 'bob-team').getByRole('switch')).toHaveCount(0)
+  await expect(rowOf(page, 'openai-main').getByRole('switch')).toBeEnabled()
+  await expect(page.getByRole('checkbox', { name: '全选本页' })).toBeDisabled()
+  await page.getByRole('button', { name: '测试全部启用渠道' }).click()
+  await expect(page.getByText(/测试完成：1 可达/)).toBeVisible()
+  expect(tested).toEqual(['/admin/channels/4/test'])
 })
 
 test('渠道列表：地址里手敲 status=enabled 直接生效，数字和别的非法值都忽略', async ({ page }) => {

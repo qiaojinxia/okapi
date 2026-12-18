@@ -249,11 +249,17 @@ pub async fn list_channels(
         state.sched.channel_test_get_many(&ids),
         state.sched.channel_balance_get_many(&ids),
     );
+    let write_scope = actor.permission_scope(permissions::CHANNEL_WRITE);
     let data: Vec<Value> = list
         .page
         .data
         .into_iter()
         .map(|c| {
+            let can_write = match write_scope {
+                PermScope::All => true,
+                PermScope::Own => c.owner_id == Some(actor.actor_user_id()),
+                PermScope::Denied => false,
+            };
             let keys: Vec<Value> = keys
                 .iter()
                 .filter(|k| k.channel_id == c.id)
@@ -269,6 +275,7 @@ pub async fn list_channels(
                 .collect();
             json!({
                 "id": c.id, "name": c.name, "provider": c.provider,
+                "can_write": can_write,
                 "api_base": c.api_base, "status": c.status, "priority": c.priority,
                 "pinned": c.pinned_at.is_some(),
                 "pinned_at": c.pinned_at,

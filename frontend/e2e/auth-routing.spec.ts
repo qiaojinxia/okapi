@@ -96,6 +96,111 @@ for (const { width, lang, theme } of [
   })
 }
 
+test('注册策略：不把加载或失败显示为开放注册，重试不丢登录输入', async ({ page }) => {
+  await prepare(page)
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  let attempts = 0
+  await page.route('**/api/registration', async route => {
+    if (++attempts > 1) return route.fallback()
+    await gate
+    return route.fulfill({ status: 503, json: { error: { code: 'internal_error' } } })
+  })
+  await page.goto('/')
+  await page.locator('#email').fill('login@ok.test')
+  const register = page.getByRole('button', { name: '还没有账号？立即注册' })
+  await expect(page.getByText('正在读取注册规则…')).toBeVisible()
+  await expect(register).toHaveCount(0)
+  release()
+  await expect(page.getByText('无法读取注册规则，请重试。')).toBeVisible()
+  await expect(register).toHaveCount(0)
+  await page.getByRole('button', { name: '重试' }).click()
+  await expect(register).toBeVisible()
+  await expect(page.locator('#email')).toHaveValue('login@ok.test')
+  expect(attempts).toBe(2)
+})
+
+for (const lang of ['zh-CN', 'en'] as const) test(`注册验证码 ${lang}：换地址清码并独立冷却，错误就地修正`, async ({ page }) => {
+  await prepare(page, { lang })
+  await page.setViewportSize({ width: 320, height: 740 })
+  await page.route('**/api/registration', route => route.fulfill({ json: { mode: 'open', email_verification: true, allowed_domains: ['ok.test'] } }))
+  const sent: string[] = []
+  await page.route('**/auth/email-code', route => {
+    sent.push(route.request().postDataJSON().email)
+    return route.fulfill({ json: { ok: true } })
+  })
+  await page.route('**/auth/register', route => route.fulfill({ status: 400, json: { error: { code: 'bad_request', param: 'email_code_invalid' } } }))
+  await page.goto('/')
+  await page.locator('[data-slot=auth-help] button').click()
+  const email = page.locator('#reg-email'), code = page.locator('#reg-code'), send = page.locator('#reg-code + button')
+  await expect(email).toHaveAccessibleDescription(/ok\.test/)
+  await expect(code).toHaveAccessibleDescription(/6/)
+  await email.fill('first@ok.test')
+  const width = (await code.boundingBox())!.width
+  await send.click()
+  await expect(send).toContainText(/\d+/)
+  await code.fill('123456')
+  await code.press('End')
+  expect(await code.evaluate(n => n.scrollLeft)).toBe(0)
+  expect((await code.boundingBox())!.width).toBe(width)
+  await email.fill('FIRST@ok.test')
+  await expect(code).toHaveValue('123456')
+  await email.fill('second@ok.test')
+  await expect(code).toHaveValue('')
+  await expect(send).toBeEnabled()
+  await email.fill('first@ok.test')
+  await expect(send).toBeDisabled()
+  await code.fill('654321')
+  await page.locator('#reg-username').fill('test-user')
+  await page.locator('#reg-password').fill('example-only')
+  await page.locator('form button[type=submit]').click()
+  await expect(code).toBeFocused()
+  await expect(code).toHaveValue('')
+  await expect(code).toHaveAttribute('aria-invalid', 'true')
+  await expect(code).toHaveAccessibleDescription(/重新获取|request a new one/)
+  expect(sent).toEqual(['first@ok.test'])
+})
+
+test('注册验证码：晚到的回包只更新原地址，注册提交时锁定邮箱与验证码', async ({ page }) => {
+  await prepare(page)
+  let releaseCode!: () => void, releaseRegister!: () => void
+  const waitCode = new Promise<void>(resolve => { releaseCode = resolve })
+  const waitRegister = new Promise<void>(resolve => { releaseRegister = resolve })
+  await page.route('**/api/registration', route => route.fulfill({ json: { mode: 'open', email_verification: true, allowed_domains: [] } }))
+  await page.route('**/auth/email-code', async route => {
+    await waitCode
+    await route.fulfill({ json: { ok: true } })
+  })
+  await page.route('**/auth/register', async route => {
+    await waitRegister
+    await route.fulfill({ status: 400, json: { error: { code: 'bad_request', param: 'email_code_invalid' } } })
+  })
+  await page.goto('/')
+  await page.locator('[data-slot=auth-help] button').click()
+  const email = page.locator('#reg-email'), code = page.locator('#reg-code'), send = page.locator('#reg-code + button')
+  await email.fill('first@ok.test')
+  await send.click()
+  await expect(send).toHaveAttribute('aria-busy', 'true')
+  await email.fill('second@ok.test')
+  await expect(send).toBeEnabled()
+  const returned = page.waitForResponse('**/auth/email-code')
+  releaseCode()
+  await returned
+  await expect(send).toBeEnabled()
+  await email.fill('first@ok.test')
+  await expect(send).toContainText(/\d+/)
+  await code.fill('654321')
+  await page.locator('#reg-username').fill('example')
+  await page.locator('#reg-password').fill('example-pass')
+  await page.locator('form button[type=submit]').click()
+  await expect(email).not.toBeEditable()
+  await expect(code).not.toBeEditable()
+  releaseRegister()
+  await expect(code).toBeEditable()
+  await expect(code).toBeFocused()
+  await expect(code).toHaveValue('')
+})
+
 test('第三方登录下辅助操作仍在同一行，找回密码保留已填邮箱', async ({ page }) => {
   await prepare(page)
   await page.route('**/auth/oauth-providers', (route) => route.fulfill({ json: { providers: ['github'] } }))

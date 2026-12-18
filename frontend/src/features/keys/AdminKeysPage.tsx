@@ -1,7 +1,9 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link, getRouteApi } from '@tanstack/react-router'
 import dayjs from 'dayjs'
-import { Power, PowerOff, ScrollText, Trash2 } from 'lucide-react'
+import { Ellipsis, Power, PowerOff, ScrollText, Trash2 } from 'lucide-react'
+import { Menu, MenuItem, MenuLabel } from '@/components/ui/menu'
+import { useMediaQuery } from '@/hooks/use-media-query'
 import { useTranslation } from 'react-i18next'
 import { useState } from 'react'
 import { Badge } from '@/components/ui/badge'
@@ -73,6 +75,13 @@ export function AdminKeysPage() {
   const [draft, setDraft] = useDraft(query)
   const [userIdDraft, setUserIdDraft] = useDraft(uid === null ? '' : String(uid))
   const [filterError, setFilterError] = useState(false)
+  const compact = useMediaQuery('(width < 48rem)')
+  const pending = draft.trim() !== query || userIdDraft.trim() !== (uid === null ? '' : String(uid))
+  const discard = () => {
+    setDraft(query)
+    setUserIdDraft(uid === null ? '' : String(uid))
+    setFilterError(false)
+  }
   const invalidUser = filterError && !validUserFilter(userIdDraft)
   const { confirm, dialog } = useConfirm()
 
@@ -81,6 +90,12 @@ export function AdminKeysPage() {
     queryFn: (page) => apiFetch<Paged<AdminKeyRow>>(pagedPath('/admin/keys', page, { q: query, user_id: uid })),
   })
 
+  const switchingOwner = keys.isPlaceholderData && uid !== null && rows.some(row => row.user_id !== uid)
+  const owner = rows.find(row => row.user_id === uid)?.username
+  const currentScope = [
+    uid !== null && t('admin:keyFilterOwner', { name: owner ? `${owner} #${uid}` : `#${uid}` }),
+    query && t('admin:keyFilterQuery', { query }),
+  ].filter(Boolean).join(' · ') || t('admin:keyFilterAll')
   const invalidate = () => void queryClient.invalidateQueries({ queryKey: qk.adminKeysAll })
   // 两个条件一起提交，并在同一次导航里回第一页
   const applySearch = () => {
@@ -133,7 +148,7 @@ export function AdminKeysPage() {
       <PageHeader compact
         title={t('admin:keysNav')}
         description={t('admin:keysDesc')}
-        meta={keys.data && t('common:totalCount', { n: keys.data.total })}
+        meta={keys.data && !keys.isPlaceholderData && t('common:totalCount', { n: keys.data.total })}
       />
       <Toolbar
         selection={keys.isFetching ? <span role="status" className="text-xs text-muted-foreground">{t('common:loading')}</span> : undefined}
@@ -144,6 +159,7 @@ export function AdminKeysPage() {
               className="w-full"
               aria-label={t('admin:keySearch')}
               value={draft}
+              appliedValue={query}
               placeholder={t('admin:keySearchHint')}
               onChange={setDraft}
               onSubmit={applySearch}
@@ -168,13 +184,18 @@ export function AdminKeysPage() {
               <Button type="submit" size="sm" variant="outline">{t('common:search')}</Button>
               {(query !== '' || uid !== null || draft !== '' || userIdDraft !== '') && <Button size="sm" variant="ghost" onClick={clearFilters}>{t('common:clearFilters')}</Button>}
             </div>
+            {pending && <div data-slot="key-filter-pending" role="status" className="col-span-full flex flex-wrap items-center gap-x-2 text-xs text-warning-ink">
+              <span className="min-w-0 [overflow-wrap:anywhere]">{keys.isPlaceholderData || !keys.isSuccess
+                ? t('admin:keyFilterDraft') : t('admin:keyFilterPending', { scope: currentScope })}</span>
+              <Button type="button" variant="link" size="sm" className="px-0" onClick={discard}>{t('admin:logsDraftReset')}</Button>
+            </div>}
           </form>
         }
       />
 
       {dialog}
       <ListState
-        query={keys}
+        query={switchingOwner ? { isPending: true, isError: false, error: null, refetch: keys.refetch } : keys}
         skeleton={{ rows: 8, cols: 10 }}
         empty={
           <EmptyState title={query !== '' || uid !== null ? t('common:noResults') : undefined}
@@ -182,8 +203,8 @@ export function AdminKeysPage() {
             action={query !== '' || uid !== null ? <Button variant="outline" onClick={clearFilters}>{t('common:clearFilters')}</Button> : undefined} />
         }
       >
-        <Table stickyHeader aria-label={t('admin:keysNav')} aria-busy={keys.isFetching} scrollResetKey={`${query}:${uid}:${pager.offset}:${pager.limit}`}>
-          <THead>
+        <Table stickyHeader={!compact} className={compact ? 'table-fixed' : undefined} aria-label={t('admin:keysNav')} aria-busy={keys.isFetching} scrollResetKey={`${query}:${uid}:${pager.offset}:${pager.limit}`}>
+          {!compact && <THead>
             <Tr>
               <Th>ID</Th>
               <Th>{t('common:username')}</Th>
@@ -197,10 +218,64 @@ export function AdminKeysPage() {
               <Th>{t('admin:keyLastUsed')}</Th>
               {showActions && <Th className="text-right">{t('common:actions')}</Th>}
             </Tr>
-          </THead>
+          </THead>}
           <TBody>
-            {rows.map((k) => (
-              <Tr key={k.id}>
+            {rows.map((k) => {
+              const disabled = pending || setStatus.isPending || remove.isPending || keys.isFetching || keys.isPlaceholderData
+              const toggle = () => setStatus.mutate({ id: k.id, status: k.status === 1 ? 2 : 1 })
+              const askDelete = () => confirm({
+                title: t('common:confirmDeleteTitle', { name: compact ? `${k.name || k.key_prefix} #${k.id}` : k.key_prefix }),
+                description: t('common:confirmKeyDelete'),
+                onConfirm: () => remove.mutate(k.id),
+              })
+              const status = <Badge dot variant={k.status === 1 ? 'success' : 'muted'}>
+                {k.status === 1 ? t('common:enabled') : t('common:disabled')}
+              </Badge>
+              const logLink = canReadLogs && <Tooltip content={t('admin:keyViewLogs')}>
+                <Link to="/admin/logs" search={{ api_key_id: k.id, hours: 168 }}
+                  className={cn('inline-flex items-center justify-center focus-visible:outline-2 focus-visible:outline-ring', ICON_BUTTON_CLASS)}
+                  aria-label={t('admin:keyViewLogs')}>
+                  <ScrollText aria-hidden />
+                </Link>
+              </Tooltip>
+              const lastUsed = k.last_used_at ? dayjs(k.last_used_at).format('MM-DD HH:mm') : '—'
+              const recent = usage.enabled && <UsageCell usage={usage.data?.[String(k.id)]} unavailable={usage.unavailable} link={{ api_key_id: k.id }} />
+              const name = k.name || '—'
+              if (compact) return <Tr key={k.id}>
+                <Td className="space-y-1.5 py-2 [overflow-wrap:anywhere]" data-slot="admin-key-summary">
+                  <div className="flex items-center gap-2">
+                    <span className="min-w-0 flex-1 font-medium">{name}</span>
+                    {status}
+                    {showActions && <ActionGroup label={t('common:actions')}>
+                      {logLink}
+                      {canManage && <Menu strategy="fixed" trigger={<Button variant="ghost" size="icon" disabled={disabled} className={ICON_BUTTON_CLASS} aria-label={t('common:moreActions')}><Ellipsis aria-hidden /></Button>}>
+                        <MenuLabel><span className="block max-w-52 [overflow-wrap:anywhere]">#{k.id} · {name} · {k.username}</span></MenuLabel>
+                        <MenuItem icon={k.status === 1 ? PowerOff : Power} disabled={disabled} onSelect={toggle}>{t(k.status === 1 ? 'common:disable' : 'common:enable')}</MenuItem>
+                        <MenuItem icon={Trash2} destructive disabled={disabled} onSelect={askDelete}>{t('common:delete')}</MenuItem>
+                      </Menu>}
+                    </ActionGroup>}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                    <Link to="/admin/users" search={{ q: k.username }} className="min-h-6 text-primary-ink underline decoration-dotted underline-offset-4 focus-visible:outline-2 focus-visible:outline-ring">{k.username}</Link>
+                    <span className="text-muted-foreground">#{k.id}</span>
+                    <code className="rounded bg-muted px-1.5 py-0.5">{k.key_prefix}…</code>
+                  </div>
+                  <div className="flex flex-wrap justify-between gap-x-2 gap-y-1 text-xs text-muted-foreground tabular-nums">
+                    <span>{t('admin:keyLastUsed')} {lastUsed}</span><span>{t('admin:keyExpires')} {expiry(k)}</span>
+                  </div>
+                  <div className="flex flex-wrap justify-between gap-x-2 gap-y-1 text-xs tabular-nums">
+                    <span>{t('portal:keyUsed')} {formatMoney(k.used_micro, locale)}</span>
+                    <span>{t('portal:keyRpm')} {k.rpm_limit ?? '—'}</span>
+                  </div>
+                  {recent}
+                  {(k.group_override || k.model_allowlist?.length || k.ip_allowlist?.length) ? <div className="flex flex-wrap gap-1 text-xs">
+                    {k.group_override && <Link to="/admin/groups" className="text-primary-ink">{k.group_override}</Link>}
+                    {!!k.model_allowlist?.length && <details><summary>{t('admin:keyModelsLimited', { n: k.model_allowlist.length })}</summary>{k.model_allowlist.join(', ')}</details>}
+                    {!!k.ip_allowlist?.length && <details><summary>{t('admin:keyIpLimited', { n: k.ip_allowlist.length })}</summary>{k.ip_allowlist.join(', ')}</details>}
+                  </div> : null}
+                </Td>
+              </Tr>
+              return <Tr key={k.id}>
                 <Td className="font-mono text-muted-foreground tabular-nums">{k.id}</Td>
                 <Td className="max-w-40 truncate font-medium" title={k.username}>
                   <Link
@@ -245,65 +320,26 @@ export function AdminKeysPage() {
                     {k.key_prefix}…
                   </code>
                 </Td>
-                <Td>
-                  <Badge dot variant={k.status === 1 ? 'success' : 'muted'}>
-                    {k.status === 1 ? t('common:enabled') : t('common:disabled')}
-                  </Badge>
-                </Td>
+                <Td>{status}</Td>
                 <Td numeric>{formatMoney(k.used_micro, locale)}</Td>
-                {usage.enabled && (
-                  <Td className="whitespace-nowrap">
-                    <UsageCell
-                      usage={usage.data?.[String(k.id)]}
-                      unavailable={usage.unavailable}
-                      link={{ api_key_id: k.id }}
-                    />
-                  </Td>
-                )}
+                {usage.enabled && <Td className="whitespace-nowrap">{recent}</Td>}
                 <Td numeric>{k.rpm_limit ?? '—'}</Td>
                 <Td>{expiry(k)}</Td>
-                <Td className="whitespace-nowrap text-xs text-muted-foreground tabular-nums">
-                  {k.last_used_at ? dayjs(k.last_used_at).format('MM-DD HH:mm') : '—'}
-                </Td>
+                <Td className="whitespace-nowrap text-xs text-muted-foreground tabular-nums">{lastUsed}</Td>
                 {showActions && <Td>
                   <div className="flex items-center justify-end gap-0.5">
                     <ActionGroup label={t('common:actions')}>
-                      {canReadLogs && <Tooltip content={t('admin:keyViewLogs')}>
-                        <Link
-                          to="/admin/logs"
-                          search={{ api_key_id: k.id, hours: 168 }}
-                          className={cn('inline-flex items-center justify-center focus-visible:outline-2 focus-visible:outline-ring', ICON_BUTTON_CLASS)}
-                          aria-label={t('admin:keyViewLogs')}
-                        >
-                          <ScrollText aria-hidden />
-                        </Link>
-                      </Tooltip>}
+                      {logLink}
                       {canManage && <>
-                      <IconButton
-                        icon={k.status === 1 ? PowerOff : Power}
-                        disabled={setStatus.isPending || remove.isPending || keys.isFetching}
-                        label={k.status === 1 ? t('common:disable') : t('common:enable')}
-                        onClick={() => setStatus.mutate({ id: k.id, status: k.status === 1 ? 2 : 1 })}
-                      />
-                      <IconButton
-                        icon={Trash2}
-                        label={t('common:delete')}
-                        variant="destructive"
-                        disabled={setStatus.isPending || remove.isPending || keys.isFetching}
-                        onClick={() =>
-                          confirm({
-                            title: t('common:confirmDeleteTitle', { name: k.key_prefix }),
-                            description: t('common:confirmKeyDelete'),
-                            onConfirm: () => remove.mutate(k.id),
-                          })
-                        }
-                      />
+                        <IconButton icon={k.status === 1 ? PowerOff : Power} disabled={disabled}
+                          label={k.status === 1 ? t('common:disable') : t('common:enable')} onClick={toggle} />
+                        <IconButton icon={Trash2} label={t('common:delete')} variant="destructive" disabled={disabled} onClick={askDelete} />
                       </>}
                     </ActionGroup>
                   </div>
                 </Td>}
               </Tr>
-            ))}
+            })}
           </TBody>
         </Table>
       </ListState>

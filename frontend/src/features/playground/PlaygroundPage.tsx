@@ -104,6 +104,7 @@ import { IconButton, ICON_BUTTON_CLASS } from '@/components/ui/icon-button'
 import { Input } from '@/components/ui/input'
 import { Menu, MenuItem } from '@/components/ui/menu'
 import { Select } from '@/components/ui/select'
+import { ErrorState } from '@/components/ui/state'
 import { Textarea } from '@/components/ui/textarea'
 import { toast } from '@/components/ui/toast'
 import { Tooltip } from '@/components/ui/tooltip'
@@ -129,9 +130,17 @@ export function PlaygroundPage() {
   const { api_key_id: requestedKey, model: requestedModel } = routeApi.useSearch()
   const [continuedKey, setContinuedKey] = useState<number>()
   const [continuedModel, setContinuedModel] = useState<string>()
+  const { t } = useTranslation()
+  if (!me.data) {
+    if (me.isError) return <ErrorState message={describeError(me.error)} onRetry={() => void me.refetch()} />
+    return <div role="status" className="flex min-h-64 flex-1 flex-col justify-end gap-3 p-4 text-sm text-muted-foreground">
+      {t('portal:playgroundIdentityLoading')}
+      <div aria-hidden className="h-24 rounded-2xl border border-input bg-card motion-safe:animate-pulse" />
+    </div>
+  }
   // 手动改选只清除链接参数，保留当前输入；从侧栏返回则恢复原来的工作区。
-  return <Workspace key={JSON.stringify([me.data?.user_id, requestedKey ?? continuedKey, requestedModel ?? continuedModel])} userId={me.data?.user_id}
-    group={me.data?.group ?? ''} requestedKey={requestedKey} onContinue={setContinuedKey}
+  return <Workspace key={JSON.stringify([me.data.user_id, requestedKey ?? continuedKey, requestedModel ?? continuedModel])} userId={me.data.user_id}
+    group={me.data.group} requestedKey={requestedKey} onContinue={setContinuedKey}
     requestedModel={requestedModel} onContinueModel={setContinuedModel} />
 }
 
@@ -247,6 +256,7 @@ function Workspace({ userId, group, requestedKey, requestedModel, onContinue, on
   const [presetName, setPresetName] = useState('')
   const [draft, setDraft] = useState('')
   const [slashIndex, setSlashIndex] = useState(0)
+  const [slashDismissed, setSlashDismissed] = useState(false)
   const [configOpen, setConfigOpen] = useState(false)
 
   // 模型候选：本分组可用（模型广场与接入指南同口径），允许手输——目录缓存可能落后于站长刚加的模型
@@ -764,8 +774,9 @@ function Workspace({ userId, group, requestedKey, requestedModel, onContinue, on
     )
   }
 
-  const slashMatches = useMemo(() => matchSlashCommands(draft), [draft])
+  const slashMatches = useMemo(() => slashDismissed ? [] : matchSlashCommands(draft), [draft, slashDismissed])
   const safeSlashIndex = slashMatches.length > 0 ? slashIndex % slashMatches.length : 0
+  const activeCommand = slashMatches[safeSlashIndex]
 
   const runSlashCommand = (cmd: SlashCommandId) => {
     setDraft('')
@@ -810,8 +821,8 @@ function Workspace({ userId, group, requestedKey, requestedModel, onContinue, on
   })
 
   const submit = () => {
-    if (slashMatches.length > 0 && draft.trim() === slashMatches[safeSlashIndex].command) {
-      runSlashCommand(slashMatches[safeSlashIndex].id)
+    if (activeCommand) {
+      runSlashCommand(activeCommand.id)
       return
     }
     if (!paramsOk || chat.busy || draft.trim() === '') return
@@ -1163,7 +1174,7 @@ function Workspace({ userId, group, requestedKey, requestedModel, onContinue, on
                         </div>
                       </div>
 
-                      <div className="grid w-full grid-cols-1 gap-2.5 text-left sm:grid-cols-2">
+                      {!draft.trim() && <div className="grid w-full grid-cols-1 gap-2.5 text-left sm:grid-cols-2">
                         {[
                           ...(enabledToolGroups.includes('image') &&
                           (imageModels.length > 0 || defaultImageModel.trim() !== '')
@@ -1195,7 +1206,7 @@ function Workspace({ userId, group, requestedKey, requestedModel, onContinue, on
                             </span>
                           </button>
                         ))}
-                      </div>
+                      </div>}
                     </div>
                   ) : (
                     <div className="m-auto flex w-full max-w-lg flex-col items-center gap-5 text-center">
@@ -1213,7 +1224,7 @@ function Workspace({ userId, group, requestedKey, requestedModel, onContinue, on
                           <p className="text-xs text-muted-foreground">{t('portal:playgroundEmpty')}</p>
                         </div>
                       </div>
-                      <ul className="grid w-full gap-2" aria-label={t('portal:playgroundStartersLabel')}>
+                      {!draft.trim() && <ul className="grid w-full gap-2" aria-label={t('portal:playgroundStartersLabel')}>
                         {starters.map((starter) => (
                           <li key={starter}>
                             <button
@@ -1228,7 +1239,7 @@ function Workspace({ userId, group, requestedKey, requestedModel, onContinue, on
                             </button>
                           </li>
                         ))}
-                      </ul>
+                      </ul>}
                       <button
                         type="button"
                         onClick={() => setMode('agent')}
@@ -1434,33 +1445,31 @@ function Workspace({ userId, group, requestedKey, requestedModel, onContinue, on
                     aria-label={t('portal:playgroundInputPlaceholder')}
                     onChange={(e) => {
                       setDraft(e.target.value)
+                      setSlashDismissed(false)
                       setSlashIndex(0)
                     }}
                     onKeyDown={(e) => {
-                      if (slashMatches.length > 0) {
-                        if (e.key === 'ArrowDown') {
+                      if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
+                      if (activeCommand) {
+                        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
                           e.preventDefault()
-                          setSlashIndex((i) => (i + 1) % slashMatches.length)
-                          return
-                        }
-                        if (e.key === 'ArrowUp') {
-                          e.preventDefault()
-                          setSlashIndex((i) => (i - 1 + slashMatches.length) % slashMatches.length)
+                          const step = e.key === 'ArrowDown' ? 1 : -1
+                          setSlashIndex(i => (i + step + slashMatches.length) % slashMatches.length)
                           return
                         }
                         if (e.key === 'Escape') {
                           e.preventDefault()
-                          setDraft('')
+                          e.stopPropagation()
+                          setSlashDismissed(true)
                           return
                         }
-                        if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
+                        if (e.key === 'Tab' && !e.shiftKey) {
                           e.preventDefault()
-                          runSlashCommand(slashMatches[safeSlashIndex].id)
+                          submit()
                           return
                         }
                       }
-                      // 回车发送、Shift+回车换行（与主流聊天客户端一致）
-                      if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) {
+                      if (e.key === 'Enter' && !e.shiftKey) {
                         e.preventDefault()
                         submit()
                       }
@@ -1536,9 +1545,9 @@ function Workspace({ userId, group, requestedKey, requestedModel, onContinue, on
                         {t('portal:playgroundStop')}
                       </Button>
                     ) : (
-                      <Button type="submit" size="sm" className="h-8 rounded-xl px-3.5" disabled={!paramsOk || draft.trim() === ''}>
-                        <Send className="h-3.5 w-3.5" />
-                        {t('portal:playgroundSend')}
+                      <Button type="submit" size="sm" className="h-8 max-w-full rounded-xl px-3.5" disabled={!activeCommand && (!paramsOk || draft.trim() === '')}>
+                        {activeCommand ? <Play className="h-3.5 w-3.5" /> : <Send className="h-3.5 w-3.5" />}
+                        {activeCommand ? t('portal:playgroundRunCommand', { command: activeCommand.command }) : t('portal:playgroundSend')}
                       </Button>
                     )}
                   </div>

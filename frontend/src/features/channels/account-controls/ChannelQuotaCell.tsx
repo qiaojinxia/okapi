@@ -12,7 +12,7 @@ import { numberFormat } from '@/lib/intl-cache'
 /// 无额度能力时保留余额入口，未知采样不显示成零用量。
 export function ChannelQuotaCell({ channelId, provider, control, enabled = true, fallback = null, onLimits }: {
   channelId: number
-  onLimits: () => void
+  onLimits?: () => void
   provider: string
   /// 这条渠道保存的账号控制（列表行自带），上限从这里读，保存后立刻跟着变
   control?: Partial<AccountControl>
@@ -41,7 +41,7 @@ export function ChannelQuotaCell({ channelId, provider, control, enabled = true,
   if (!meters && !caps) {
     if (enabled && (capped || capabilities?.quota)) {
       return <>
-        <button type="button" onClick={onLimits} aria-busy={usage.isPending}
+        <button type="button" disabled={!onLimits} onClick={onLimits} aria-busy={usage.isPending}
           className="min-h-9 rounded-md text-left text-xs text-muted-foreground outline-none hover:text-primary-ink focus-visible:outline-2 focus-visible:outline-ring max-md:min-h-11">
           {t('admin:channelLimitsTitle')} · {usage.isPending ? t('common:loading') : t('admin:channelQuotaUnknown')}
         </button>
@@ -51,11 +51,11 @@ export function ChannelQuotaCell({ channelId, provider, control, enabled = true,
     return <>{fallback}</>
   }
   return (
-    <div className="relative flex w-full min-w-0 cursor-pointer flex-col gap-2 rounded-lg hover:bg-accent/65 focus-within:outline-2 focus-within:outline-ring" onClick={onLimits} title={t('admin:channelClickLimits')}>
+    <div className={onLimits ? 'relative flex w-full min-w-0 cursor-pointer flex-col gap-2 rounded-lg hover:bg-accent/65 focus-within:outline-2 focus-within:outline-ring' : 'flex min-w-0 flex-col gap-2'} onClick={onLimits} title={onLimits ? t('admin:channelClickLimits') : undefined}>
       {meters}
       {meters && caps && <div className="h-px bg-border/50" />}
       {caps}
-      <button type="button" className="sr-only">{t('admin:channelClickLimits')}</button>
+      {onLimits && <button type="button" className="sr-only">{t('admin:channelClickLimits')}</button>}
     </div>
   )
 }

@@ -92,6 +92,7 @@ export function UsersPage() {
                 className="min-w-0 flex-1"
                 aria-label={t('admin:usersSearch')}
                 value={draft}
+                appliedValue={query}
                 placeholder={t('admin:usersSearchHint')}
                 onChange={setDraft}
                 onSubmit={() => applySearch(draft)}

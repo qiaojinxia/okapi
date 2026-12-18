@@ -22,8 +22,8 @@ export function RequestExamples({ model, group }: { model: PricingModel; group: 
   const [prompt, setPrompt] = useState(t('catalog:samplePrompt'))
   const [stream, setStream] = useState(false)
   const [language, setLanguage] = useState<'curl' | 'python' | 'javascript' | 'body'>('curl')
-  const { copy, copied } = useCopy()
   const example = buildRequestExample(base, template, model.model, prompt, stream)
+  const { copy, copied } = useCopy(example?.[language])
   const supportsStream = requestTemplates.find((item) => item.id === template)?.stream
   const downloadShell = () => {
     if (!example) return

@@ -1283,9 +1283,11 @@ test('注册：关闭不摆表单；邀请制必填 aff；URL aff 不手填；�
   expect(new URL(oauthReq.url()).pathname).toBe('/auth/oauth/github')
 
   await page.goto('/')
-  await page.getByRole('button', { name: '还没有账号？立即注册' }).click()
   await expect(page.getByText('本站暂不开放注册。如需账号请联系站长。')).toBeVisible()
+  await expect(page.getByRole('button', { name: '还没有账号？立即注册' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '注册', exact: true })).toHaveCount(0)
   await expect(page.locator('#reg-email')).toHaveCount(0)
+  await expect(page.locator('#email')).toBeVisible()
 
   policy = {
     mode: 'invite_only',

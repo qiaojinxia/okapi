@@ -110,14 +110,19 @@ export function LoginForm() {
     const firstId = Object.keys(errors)[0]
     if (firstId) document.getElementById(firstId)?.focus()
   }
-  // 邮箱验证码：发送后 60s 冷却（与后端 verify:email:cd 一致），倒计时在按钮上
-  const [codeCooldown, setCodeCooldown] = useState(0)
-  const [codeSending, setCodeSending] = useState(false)
+  const address = regForm.email.trim().toLowerCase()
+  const [resendAt, setResendAt] = useState<Record<string, number>>({})
+  const [sending, setSending] = useState<Set<string>>(() => new Set())
+  const [now, setNow] = useState(Date.now)
+  const currentAddress = useRef(address)
+  const deadline = address.includes('@') ? resendAt[address] ?? 0 : 0
+  const codeCooldown = Math.max(0, Math.ceil((deadline - now) / 1000))
+  const codeSending = sending.has(address)
   useEffect(() => {
-    if (codeCooldown <= 0) return
-    const id = window.setTimeout(() => setCodeCooldown((s) => s - 1), 1000)
-    return () => window.clearTimeout(id)
-  }, [codeCooldown])
+    if (!codeCooldown) return
+    const timer = window.setTimeout(() => setNow(Date.now()), 1000)
+    return () => window.clearTimeout(timer)
+  }, [codeCooldown, deadline, now])
   // 邀请链接落地（/?aff=code）：注册请求隐式携带；邀请制下没带链接的人可手填
   const affFromUrl = new URLSearchParams(window.location.search).get('aff')
   const [affInput, setAffInput] = useState('')
@@ -143,7 +148,9 @@ export function LoginForm() {
     retry: 0,
     staleTime: 60_000,
   })
-  const regMode = regPolicy.data?.mode ?? 'open'
+  const regMode = regPolicy.isSuccess ? regPolicy.data.mode : undefined
+  const canRegister = regMode === 'open' || regMode === 'invite_only'
+  const domains = regPolicy.data?.allowed_domains ?? []
   const emailVerification = regPolicy.data?.email_verification ?? false
   const giftMicro =
     (regPolicy.data?.new_user_credit_micro ?? 0) +
@@ -157,6 +164,8 @@ export function LoginForm() {
   })
 
   const switchTab = (next: LoginTab) => {
+    if (busy) return
+    currentAddress.current = next === 'register' ? address : ''
     setTab(next)
     setError(null)
     setFieldErrors({})
@@ -187,24 +196,34 @@ export function LoginForm() {
       focusFirstError({ 'reg-email': t('auth:emailRequired') })
       return
     }
-    if (codeCooldown > 0) return
+    if (codeCooldown > 0 || codeSending || !emailVerification) return
     clearFieldError('reg-email')
-    setCodeSending(true)
+    clearFieldError('reg-code')
+    setSending(prev => new Set(prev).add(address))
     setError(null)
     try {
       await apiFetch('/auth/email-code', {
         method: 'POST',
         body: { email, lang: i18n.language },
       })
-      setCodeCooldown(60)
+      const sent = Date.now()
+      setResendAt(prev => ({ ...prev, [address]: sent + 60_000 }))
+      setNow(sent)
     } catch (err) {
-      setError(describeAuthError(err))
+      if (currentAddress.current === address) {
+        setFieldErrors(prev => ({ ...prev, 'reg-email': describeAuthError(err) }))
+      }
     } finally {
-      setCodeSending(false)
+      setSending(prev => {
+        const next = new Set(prev)
+        next.delete(address)
+        return next
+      })
     }
   }
 
   const submitRegister = async () => {
+    if (!canRegister || busy || codeSending) return
     const nextErrors: Record<string, string> = {}
     if (!regForm.email.trim() || !regForm.email.includes('@')) nextErrors['reg-email'] = t('auth:emailRequired')
     if (emailVerification && regForm.code.trim().length === 0) nextErrors['reg-code'] = t('auth:emailCodeRequired')
@@ -236,7 +255,13 @@ export function LoginForm() {
       })
       await enterPortal(navigate, 'web')
     } catch (err) {
-      setError(describeAuthError(err))
+      if (currentAddress.current !== address) return
+      if (err instanceof ApiError && err.code === 'bad_request' && (err.param === 'email_code_invalid' || err.param === 'email_code')) {
+        setRegForm(prev => ({ ...prev, code: '' }))
+        focusFirstError({ 'reg-code': describeAuthError(err) })
+      } else if (err instanceof ApiError && (err.code === 'email_domain_rejected' || err.code === 'email_taken')) {
+        focusFirstError({ 'reg-email': describeAuthError(err) })
+      } else setError(describeAuthError(err))
     } finally {
       setBusy(false)
     }
@@ -288,7 +313,7 @@ export function LoginForm() {
   return (
     <AuthLayout
       title={heading[0]}
-      subtitle={heading[1]}
+      subtitle={tab === 'register' && !canRegister ? undefined : heading[1]}
       mobileFooter={
         <Link to="/pricing" className="inline-flex min-h-8 items-center rounded-sm underline-offset-4 hover:text-foreground hover:underline outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">
           {t('pricing:title')}
@@ -304,22 +329,13 @@ export function LoginForm() {
           options={[
             { value: 'password', label: t('auth:tabPassword'), icon: Mail },
             { value: 'key', label: t('auth:tabKey'), icon: KeyRound },
-            ...(regMode === 'closed'
-              ? []
-              : [{ value: 'register' as const, label: t('auth:tabRegister'), icon: UserPlus }]),
+            ...(canRegister
+              ? [{ value: 'register' as const, label: t('auth:tabRegister'), icon: UserPlus }]
+              : []),
           ]}
         />
 
-        {tab === 'register' && regMode === 'closed' && (
-          <>
-            <Alert tone="warning">{t('auth:registrationClosed')}</Alert>
-            <Button variant="outline" size="lg" onClick={() => switchTab('password')}>
-              {t('auth:backToLogin')}
-            </Button>
-          </>
-        )}
-
-        {tab === 'register' && regMode !== 'closed' && (
+        {tab === 'register' && canRegister && (
           <form
             noValidate
             className="flex flex-col gap-4"
@@ -328,52 +344,42 @@ export function LoginForm() {
               void submitRegister()
             }}
           >
-            <Field label={t('auth:email')} htmlFor="reg-email" error={fieldErrors['reg-email']}>
-              <Input
-                id="reg-email"
-                type="email"
-                autoComplete="email"
-                aria-invalid={Boolean(fieldErrors['reg-email']) || undefined}
-                value={regForm.email}
+            <Field label={t('auth:email')} htmlFor="reg-email" error={fieldErrors['reg-email']}
+              hint={domains.length ? t('auth:allowedDomains', { domains: domains.join(', ') }) : undefined}>
+              <Input id="reg-email" type="email" autoComplete="email" value={regForm.email} readOnly={busy}
                 onChange={(e) => {
+                  const email = e.target.value
+                  const normalized = email.trim().toLowerCase()
                   clearFieldError('reg-email')
-                  setRegForm((f) => ({ ...f, email: e.target.value }))
+                  if (normalized !== address) {
+                    currentAddress.current = normalized
+                    clearFieldError('reg-code')
+                    setNow(Date.now())
+                  }
+                  setRegForm(prev => ({ ...prev, email, code: normalized === address ? prev.code : '' }))
                 }}
               />
             </Field>
             {emailVerification && (
-              <Field label={t('auth:emailCode')} htmlFor="reg-code" hint={t('auth:emailCodeHint')} error={fieldErrors['reg-code']}>
-                <div className="flex gap-2">
-                  <Input
-                    id="reg-code"
-                    inputMode="numeric"
-                    autoComplete="one-time-code"
-                    aria-invalid={Boolean(fieldErrors['reg-code']) || undefined}
-                    className="font-mono tracking-[0.3em]"
-                    value={regForm.code}
-                    onChange={(e) => {
-                      clearFieldError('reg-code')
-                      setRegForm((f) => ({ ...f, code: e.target.value }))
-                    }}
-                  />
-                  <Button
-                    type="button"
-                    variant="outline"
-                    className="shrink-0"
-                    loading={codeSending}
-                    disabled={codeCooldown > 0}
-                    onClick={() => void sendEmailCode()}
-                  >
-                    {codeCooldown > 0
-                      ? t('auth:resendIn', { seconds: codeCooldown })
-                      : t('auth:sendCode')}
-                  </Button>
-                </div>
+              <Field label={t('auth:emailCode')} htmlFor="reg-code" hint={t('auth:emailCodeHint')} error={fieldErrors['reg-code']}
+                trailing={<Button type="button" variant="outline" className="w-32 shrink-0 px-1.5 text-xs tabular-nums max-[360px]:w-28"
+                  loading={codeSending} disabled={codeCooldown > 0 || busy} onClick={() => void sendEmailCode()}>
+                  {codeCooldown > 0 ? t('auth:resendIn', { seconds: codeCooldown }) : t('auth:sendCode')}
+                </Button>}>
+                <Input id="reg-code" inputMode="numeric" autoComplete="one-time-code" readOnly={busy}
+                  className="min-w-0 flex-1 px-2 font-mono tracking-[0.2em] max-[360px]:tracking-[0.08em]"
+                  value={regForm.code}
+                  onChange={(e) => {
+                    clearFieldError('reg-code')
+                    setRegForm((f) => ({ ...f, code: e.target.value }))
+                  }}
+                />
               </Field>
             )}
             <Field label={t('auth:username')} htmlFor="reg-username" error={fieldErrors['reg-username']}>
               <Input
                 id="reg-username"
+                readOnly={busy}
                 autoComplete="username"
                 aria-invalid={Boolean(fieldErrors['reg-username']) || undefined}
                 value={regForm.username}
@@ -386,6 +392,7 @@ export function LoginForm() {
             <Field label={t('auth:passwordMin')} htmlFor="reg-password" error={fieldErrors['reg-password']}>
               <PasswordInput
                 id="reg-password"
+                readOnly={busy}
                 autoComplete="new-password"
                 aria-invalid={Boolean(fieldErrors['reg-password']) || undefined}
                 value={regForm.password}
@@ -399,6 +406,7 @@ export function LoginForm() {
               <Field label={t('auth:inviteCode')} htmlFor="reg-aff" hint={t('auth:inviteRequiredHint')} error={fieldErrors['reg-aff']}>
                 <Input
                   id="reg-aff"
+                  readOnly={busy}
                   autoComplete="off"
                   aria-invalid={Boolean(fieldErrors['reg-aff']) || undefined}
                   value={affInput}
@@ -409,11 +417,6 @@ export function LoginForm() {
                 />
               </Field>
             )}
-            {(regPolicy.data?.allowed_domains.length ?? 0) > 0 && (
-              <p className="text-xs text-muted-foreground">
-                {t('auth:allowedDomains', { domains: regPolicy.data?.allowed_domains.join(', ') })}
-              </p>
-            )}
             {(affFromUrl || giftMicro > 0) && (
               <Alert tone="success">
                 {[
@@ -423,7 +426,7 @@ export function LoginForm() {
               </Alert>
             )}
             {error && <Alert tone="destructive">{error}</Alert>}
-            <Button type="submit" size="lg" loading={busy}>
+            <Button type="submit" size="lg" disabled={codeSending} loading={busy}>
               {t('auth:tabRegister')}
             </Button>
           </form>
@@ -543,8 +546,13 @@ export function LoginForm() {
           </div>
         )}
 
+        {regPolicy.isPending && <span role="status" className="text-xs text-muted-foreground">{t('auth:registrationLoading')}</span>}
+        {regPolicy.isError && <Alert tone="warning" action={<Button type="button" size="sm" variant="outline" onClick={() => void regPolicy.refetch()}>{t('common:retry')}</Button>}>
+          {t('auth:registrationFailed')}
+        </Alert>}
+        {regMode === 'closed' && <p className="text-xs leading-5 text-muted-foreground">{t('auth:registrationClosed')}</p>}
         <div data-slot="auth-help" className="flex items-center justify-between gap-4 text-xs text-muted-foreground">
-          {tab === 'register' && regMode === 'closed' ? null : (
+          {(canRegister || tab === 'register') && (
             <button
               type="button"
               className="min-h-8 min-w-0 rounded-sm text-left leading-5 underline-offset-4 hover:text-foreground hover:underline outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"

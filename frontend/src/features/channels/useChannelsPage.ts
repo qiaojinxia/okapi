@@ -1,7 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getRouteApi } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
-import { usePermission } from '@/hooks/use-auth'
+import { useMe, usePermission } from '@/hooks/use-auth'
 import { useWorkspaceEditor } from '@/hooks/use-workspace-editor'
 import { useTranslation } from 'react-i18next'
 import type { ChannelEditFocus } from '@/features/channels/ChannelDrawer'
@@ -129,7 +129,12 @@ export function useChannelsPage() {
     }
   }
   const editing = useWorkspaceEditor<{ channel: ChannelRow; focus?: ChannelEditFocus }>()
-  const activeTab = search.tab === 'create' ? 'create' : editing.visible ? 'edit' : 'list'
+  const can = usePermission()
+  const canBatch = can('channel.write')
+  const canDiagnose = can('channel.read')
+  const permissions = useMe().data?.permissions
+  const canWrite = canBatch || permissions?.includes('channel.write.own') === true
+  const activeTab = !canWrite ? 'list' : search.tab === 'create' ? 'create' : editing.visible ? 'edit' : 'list'
   const setActiveTab = (next: ChannelTab | 'edit') => {
     editing.setVisible(next === 'edit')
     if ((search.tab === 'create') === (next === 'create')) return
@@ -160,7 +165,6 @@ export function useChannelsPage() {
 
   // 切换筛选条件时自动清空多选，防止对当前视图外不可见的渠道误执行批量操作；
   // 切换每页条数时保留已选（见 E2E 契约：页宽切换保留选择）。
-  const canBatch = usePermission()('channel.write')
   const pickScope = JSON.stringify([query, providerFilter, statusFilter, attentionOnly, canBatch])
   type Pick = { id: number; name: string; status: number }
   const [selection, setSelection] = useState({ scope: pickScope, entries: new Map<number, Pick>() })
@@ -187,7 +191,7 @@ export function useChannelsPage() {
     })
   }
 
-  const canReadStats = usePermission()('billing.read')
+  const canReadStats = can('billing.read')
   const health = useChannelHealth24h(canReadStats)
   const usage = useChannelUsage(canReadStats)
   const healthRows = canReadStats && health.isSuccess ? health.data.data : undefined
@@ -273,7 +277,7 @@ export function useChannelsPage() {
       return probeOne(c.id, c.models[0])
     },
     onSuccess: (r, c) => {
-      if (r.ok) toast.success(shownChannelName(c), t('admin:testOk', { ms: r.latency_ms ?? 0 }))
+      if (r.ok) toast.success(shownChannelName(c), [c.models[0], t('admin:testOk', { ms: r.latency_ms ?? 0 })].filter(Boolean).join(' · '))
       else if (r.error_code === 'upstream_not_json') toast.error(shownChannelName(c), t('admin:testNotJson'))
       else if (r.scope === 'model')
         toast.error(
@@ -310,10 +314,12 @@ export function useChannelsPage() {
     onSettled: () => setBalancingId(null),
   })
 
+  const [probeCount, setProbeCount] = useState(0)
   const testAll = useMutation({
     mutationFn: async () => {
       const rows = await loadAll<ChannelPage['data'][number]>('/admin/channels?status=1', (c) => c.id)
-      const ids = rows.map((c) => c.id)
+      const ids = rows.filter(c => c.can_write !== false).map(c => c.id)
+      setProbeCount(ids.length)
       let ok = 0
       let failed = 0
       const queue = [...ids]
@@ -332,12 +338,17 @@ export function useChannelsPage() {
       return { ok, failed, total: ids.length }
     },
     onSuccess: (r) => {
+      if (!r.total) {
+        toast.warning(t('admin:channelNoProbeTargets'))
+        return
+      }
       const msg = t('admin:testAllDone', r)
       if (r.failed > 0) toast.warning(msg)
       else toast.success(msg)
       invalidate()
     },
     onError: fail,
+    onSettled: () => setProbeCount(0),
   })
 
   const batch = useMutation({
@@ -474,7 +485,10 @@ export function useChannelsPage() {
     filtered,
     setFilters,
     applySearch: () => setFilters({ q: draft }),
-    clearFilters: () => setFilters({ q: '', provider: '', status: '' }),
+    clearFilters: () => {
+      setDraft('')
+      setFilters({ q: '', provider: '', status: '' })
+    },
     pager,
     channels,
     health,
@@ -487,6 +501,8 @@ export function useChannelsPage() {
     visibleRows,
     picked,
     canBatch,
+    canWrite,
+    canDiagnose,
     clearSelection,
     allPicked,
     somePicked,
@@ -524,6 +540,7 @@ export function useChannelsPage() {
     test,
     balance,
     testAll,
+    probeCount,
     batch,
   }
 }

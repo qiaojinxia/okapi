@@ -267,7 +267,28 @@ async fn own_scope_isolates_channel_admins() {
             .iter()
             .any(|c| c["id"].as_i64() == Some(id))
     };
-    assert!(in_list(&cget(&env, &x_token, &listing).await, channel_id));
+    let own = cget(&env, &x_token, &listing).await;
+    assert!(in_list(&own, channel_id));
+    assert_eq!(own["data"][0]["can_write"], true);
+    assert!(own["data"][0].get("owner_id").is_none());
+    let mixed_role = cpost(
+        &env,
+        &super_token,
+        "/admin/roles",
+        json!({"role_code": format!("mixed-{suffix}"), "display_name": "渠道查看与自管",
+               "permissions": ["channel.read", "channel.write.own"]}),
+    )
+    .await
+    .json::<Value>()
+    .await
+    .unwrap()["admin_role_id"]
+        .as_i64()
+        .unwrap();
+    let (_, mixed) = mk_user(&env.pg, 10, Some(mixed_role)).await;
+    let foreign = cget(&env, &mixed, &listing).await;
+    assert!(in_list(&foreign, channel_id));
+    assert_eq!(foreign["data"][0]["can_write"], false);
+    assert!(foreign["data"][0].get("owner_id").is_none());
     assert!(!in_list(&cget(&env, &y_token, &listing).await, channel_id));
     assert!(in_list(
         &cget(&env, &super_token, &listing).await,
