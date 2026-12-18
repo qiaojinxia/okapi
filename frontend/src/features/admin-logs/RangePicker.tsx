@@ -47,7 +47,7 @@ export function RangePicker({
           hint={t('admin:logsLocalTime')}
           invalidMessage={t('admin:logsInvalidRange')}
           step="0.001"
-          isValid={validRange}
+          isValid={range => validRange({ ...draft, ...range })}
         />
       }
     />

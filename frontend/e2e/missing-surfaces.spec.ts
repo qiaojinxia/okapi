@@ -1759,7 +1759,10 @@ test('账户流水：进账 micro→USD、标签与退款深链、加载更多 b
   await expect(page.getByText('充值到账').first()).toBeVisible()
   await expect(page.getByText('退款 · 按日志退款')).toBeVisible()
   const refundLink = page.getByRole('link', { name: /req-bill/ })
-  await expect(refundLink).toHaveAttribute('href', '/portal/logs?request_id=req-bill-xx')
+  const target = new URL((await refundLink.getAttribute('href'))!, page.url())
+  expect(target.pathname).toBe('/portal/logs')
+  expect(target.searchParams.get('request_id')).toBe('req-bill-xx')
+  expect(target.searchParams.get('scope')).toBe('user')
   await expect(page.getByText('订阅激活 · 赠送')).toBeVisible()
   await expect(page.getByText('订阅池')).toBeVisible()
 
@@ -3677,7 +3680,7 @@ test('兑换码停用整批：未使用可删、已核销禁点；DELETE 批次�
   await page.route('**/admin/redemptions?*', (route) =>
     route.fulfill({
       json: {
-        total: 2,
+        total: new URL(route.request().url()).searchParams.has('batch') ? 31 : 2,
         data: [
           {
             id: 1, batch_id: unusedBatch, amount_micro: 1_230_000, status: 1,
@@ -3714,6 +3717,10 @@ test('兑换码停用整批：未使用可删、已核销禁点；DELETE 批次�
   const confirm = page.getByRole('alertdialog')
   await expect(confirm.getByRole('heading', { name: '停用整批' })).toBeVisible()
   await expect(confirm).toContainText('整批未核销的兑换码将被停用')
+  await expect(confirm).toContainText(unusedBatch)
+  await expect(confirm).toContainText('预计停用 31 张')
+  await expect(confirm).toContainText('starter')
+  await expect(confirm).toContainText('US$1.23')
   await page.route('**/admin/redemptions/*', (route) => {
     if (route.request().method() !== 'DELETE') return route.fallback()
     return route.fulfill(apiError(500, 'internal_error'))

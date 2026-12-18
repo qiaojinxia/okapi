@@ -15,7 +15,7 @@ import { ADVANCED_KEYS, dimensionLabel } from './AnalysisControls'
 import { WorkspaceContent } from './WorkspaceHeader'
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/state'
 import { TBody, THead, Table, Td, Th, Tr } from '@/components/ui/table'
-import { cleanSearch, logsWindow } from '@/features/analytics/search'
+import { cleanSearch, logsWindow, reportLogWindow } from '@/features/analytics/search'
 import { cubeParams, effectiveDays } from '@/lib/cube'
 import type { BreakdownResp, BreakdownRow } from '@/lib/cube'
 import { OTHER_COLOR, chartColor } from '@/lib/chart'
@@ -151,17 +151,21 @@ export function BreakdownView({ search }: { search: AnalyticsSearch }) {
     void navigate({ search: (prev) => cleanSearch({ ...prev, ...patch, view: 'flow', by: undefined }) })
   }
 
+  const period = reportLogWindow(q.data?.window)
+  const unavailable = !['model', 'channel', 'user', 'api_key', 'group'].includes(by)
+    || (!!(search.start_date || search.end_date || q.data?.window) && !period)
+    || ADVANCED_KEYS.some(k => search[k] !== undefined && !['start_date', 'end_date', 'granularity'].includes(k)
+      && !(k === 'model_source' && search.model_source === 'billed'))
   const logsSearch = (row: BreakdownRow): LogSearch => {
     const s: LogSearch = {
       model: search.model,
       user_id: search.user_id,
       api_key_id: search.api_key_id,
       channel_id: search.channel_id,
-      // 分组筛选也要带过去：两边都按 group_code 过滤，漏掉它明细会混进其他分组
       group: search.group,
-      // 超过日志页 90 天上限的窗口改用绝对起点：hours 会被后端静默钳到 2160，对账漏掉更早的记录
-      ...logsWindow(effectiveDays(search)),
+      ...(period ?? logsWindow(effectiveDays(search))),
     }
+    if (by === 'group') s.group = row.key
     if (by === 'model') s.model = row.key
     if (by === 'channel') s.channel_id = row.channel_id
     if (by === 'user') s.user_id = row.user_id ?? undefined
@@ -266,6 +270,7 @@ export function BreakdownView({ search }: { search: AnalyticsSearch }) {
 
   return (
     <WorkspaceContent summary={headerSummary}>
+      {unavailable && rows.length > 0 && <p role="status" className="px-4 pt-3 text-xs leading-5 text-muted-foreground sm:px-5">{t('admin:logsUnsupported')}</p>}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/55 px-4 py-2.5 sm:px-5">
         <div className="flex flex-wrap items-center gap-1.5">
           <Segmented<BreakdownDim>
@@ -423,7 +428,7 @@ export function BreakdownView({ search }: { search: AnalyticsSearch }) {
               const displayName = displayNameOf(row)
               const focusable = by !== 'provider' && !!row.key
               const canTraceFlow = focusable && FLOW_TRACE_DIMS.has(by)
-              const canViewLogs = ['model', 'channel', 'user', 'api_key'].includes(by) && !ADVANCED_KEYS.some((k) => search[k] !== undefined)
+              const canViewLogs = !unavailable && !!row.key && (by === 'channel' ? !!row.channel_id : by === 'user' ? !!row.user_id : by === 'api_key' ? !!row.api_key_id : true)
               const providerKey = by === 'provider' ? row.key : by === 'channel' ? row.provider : undefined
               const barPct = maxShare > 0 ? (shareOf(row) / maxShare) * 100 : 0
               const segColor = showComposition ? topColorByKey.get(row.key) : undefined

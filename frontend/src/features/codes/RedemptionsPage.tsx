@@ -1,5 +1,5 @@
 import { Ban, Plus } from 'lucide-react'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getRouteApi } from '@tanstack/react-router'
 import dayjs from 'dayjs'
 import { useState } from 'react'
@@ -23,7 +23,7 @@ import { apiFetch } from '@/lib/api'
 import { formatMoney } from '@/lib/money'
 import { qk } from '@/lib/query-keys'
 import { oneOf } from '@/lib/search-params'
-import { useConfirm } from '@/components/ui/confirm'
+import { ConfirmDialog } from '@/components/ui/confirm'
 
 const routeApi = getRouteApi('/admin/codes')
 
@@ -57,7 +57,18 @@ export function RedemptionsPage() {
   const setStatus = (value: string) =>
     void navigate({ search: withFilters({ status: oneOf(value, CODE_STATUS_FILTERS) }) })
   const [drawer, setDrawer] = useState(false)
-  const { confirm, dialog } = useConfirm()
+  const canDisable = usePermission()('pricing.write')
+  const [batch, setBatch] = useState<CodeRow | null>(null)
+  const batchId = batch?.batch_id ?? ''
+  const unused = useQuery({
+    queryKey: qk.unusedBatch(batchId),
+    enabled: canDisable && !!batchId,
+    staleTime: 0,
+    retry: false,
+    queryFn: ({ signal }) => apiFetch<Paged<CodeRow>>(pagedPath('/admin/redemptions', { limit: 1, offset: 0 }, {
+      batch: batchId, status: String(CODE_STATUS.unused),
+    }), { signal }),
+  })
   const { query: codes, pager, rows } = usePagedQuery({
     queryKey: (page) => qk.adminRedemptionsPage(status, page),
     queryFn: (page) => apiFetch<Paged<CodeRow>>(pagedPath('/admin/redemptions', page, { status })),
@@ -122,7 +133,23 @@ export function RedemptionsPage() {
           </>
         }
       />
-      {dialog}
+      <ConfirmDialog onClose={() => setBatch(null)} req={batch && canDisable ? {
+        title: t('admin:disableBatch'),
+        confirmLabel: t('admin:disableBatch'),
+        disabled: unused.fetchStatus !== 'idle' || !unused.isSuccess || !(unused.data.total > 0) || disableBatch.isPending,
+        onConfirm: () => disableBatch.mutate(batch.batch_id),
+        description: <div className="space-y-2">
+          <p>{t('admin:codeBatch')} <span className="font-mono text-foreground">{batch.batch_id}</span></p>
+          <p>{t('admin:codeFaceValue')} <strong className="text-foreground">{formatMoney(batch.amount_micro, i18n.language)}</strong>
+            {batch.plan_code && <> · {t('admin:codePlan')} {batch.plan_code}</>}</p>
+          <div role="status" className="font-medium text-foreground">
+            {unused.isFetching || unused.isPending ? t('admin:codeBatchLoading') : unused.isError ? <>
+              {t('admin:codeBatchFailed')} <Button variant="outline" size="sm" onClick={() => void unused.refetch()}>{t('common:retry')}</Button>
+            </> : unused.data.total > 0 ? t('admin:codeBatchEstimate', { n: unused.data.total }) : t('admin:codeBatchEmpty')}
+          </div>
+          <p>{t('admin:disableBatchHint')}</p>
+        </div>,
+      } : null} />
 
       <ListState
         query={codes}
@@ -155,11 +182,11 @@ export function RedemptionsPage() {
       >
         <Table
           stickyHeader
-          className="min-w-[68rem] table-fixed"
+          className="table-fixed md:min-w-[68rem] max-md:[&_td]:h-auto max-md:[&_td]:min-w-0 max-md:[&_td]:p-0"
           scrollResetKey={`${status}:${pager.offset}:${pager.limit}`}
           aria-busy={codes.isFetching}
         >
-          <colgroup>
+          <colgroup className="max-md:hidden">
             <col className="w-14" />
             <col className="w-72" />
             <col className="w-24" />
@@ -170,7 +197,7 @@ export function RedemptionsPage() {
             <col className="w-28" />
             <col className="w-20" />
           </colgroup>
-          <THead>
+          <THead className="max-md:sr-only max-md:!absolute">
             <Tr>
               <Th>ID</Th>
               <Th>{t('admin:codeBatch')}</Th>
@@ -185,41 +212,34 @@ export function RedemptionsPage() {
           </THead>
           <TBody>
             {rows.map((c) => (
-              <Tr key={c.id}>
-                <Td className="font-mono text-muted-foreground tabular-nums">{c.id}</Td>
-                <Td>
-                  <span className="block truncate font-mono text-xs" title={c.batch_id}>
+              <Tr key={c.id} className="max-md:grid max-md:grid-cols-[minmax(0,1fr)_auto_auto] max-md:items-center max-md:gap-x-2 max-md:gap-y-1 max-md:px-3 max-md:py-2">
+                <Td className="font-mono text-muted-foreground tabular-nums max-md:col-start-1 max-md:row-start-1">{c.id}</Td>
+                <Td className="max-md:col-span-full max-md:row-start-2">
+                  <span className="block font-mono text-xs text-muted-foreground max-md:break-all md:truncate" title={c.batch_id}>
                     {c.batch_id}
                   </span>
                 </Td>
-                <Td numeric>{formatMoney(c.amount_micro, i18n.language)}</Td>
-                <Td>
+                <Td numeric className="font-medium max-md:col-start-2 max-md:row-start-1">{formatMoney(c.amount_micro, i18n.language)}</Td>
+                <Td className="max-md:col-start-3 max-md:row-start-1">
                   <Badge dot variant={c.status === CODE_STATUS.unused ? 'success' : 'muted'}>
                     {statusLabel(c.status)}
                   </Badge>
                 </Td>
-                <Td className="truncate" title={c.plan_code ?? undefined}>{c.plan_code ?? '—'}</Td>
-                <Td className="whitespace-nowrap text-xs text-muted-foreground tabular-nums">{dayjs(c.created_at).format('MM-DD HH:mm')}</Td>
-                <Td className="tabular-nums">{c.redeemed_by ?? '—'}</Td>
+                <Td className="max-md:col-span-2 max-md:row-start-3 max-md:text-xs md:truncate" title={c.plan_code ?? undefined}>{c.plan_code ?? '—'}</Td>
+                <Td className="whitespace-nowrap text-xs text-muted-foreground tabular-nums max-md:col-span-2 max-md:row-start-4">{dayjs(c.created_at).format('MM-DD HH:mm')}</Td>
+                <Td className="tabular-nums max-md:text-xs">{c.redeemed_by ?? <span className="max-md:hidden">—</span>}</Td>
                 <Td className="whitespace-nowrap text-xs text-muted-foreground tabular-nums">
-                  {c.redeemed_at ? dayjs(c.redeemed_at).format('MM-DD HH:mm') : '—'}
+                  {c.redeemed_at ? dayjs(c.redeemed_at).format('MM-DD HH:mm') : <span className="max-md:hidden">—</span>}
                 </Td>
-                <Td>
+                <Td className="max-md:col-start-3 max-md:row-span-2 max-md:row-start-3">
                   <div className="flex items-center justify-end">
                     <ActionGroup label={t('common:actions')}>
                       <IconButton
                         icon={Ban}
                         label={t('admin:disableBatch')}
                         variant="destructive"
-                        disabled={c.status !== CODE_STATUS.unused}
-                        onClick={() =>
-                          confirm({
-                            title: t('admin:disableBatch'),
-                            description: t('admin:disableBatchHint'),
-                            confirmLabel: t('admin:disableBatch'),
-                            onConfirm: () => disableBatch.mutate(c.batch_id),
-                          })
-                        }
+                        disabled={!canDisable || codes.isPlaceholderData || disableBatch.isPending || c.status !== CODE_STATUS.unused}
+                        onClick={() => setBatch(c)}
                       />
                     </ActionGroup>
                   </div>

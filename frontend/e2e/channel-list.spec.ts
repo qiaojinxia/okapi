@@ -297,6 +297,61 @@ test('视觉评审：渠道页英文截图', async ({ page }) => {
   await page.screenshot({ path: 'test-results/channel-after-en.png', fullPage: true })
 })
 
+for (const view of ['list', 'cards']) test(`渠道批量范围 ${view}：异常空页不恢复正常项，跨页可核对和移除，停用前确认`, async ({ page }) => {
+  await prepare(page)
+  const limit = view === 'list' ? 10 : 12
+  const items = Array.from({ length: limit + 2 }, (_, i) => ({ ...OPENAI, id: i + 101, name: `sample-${i}`, pools: ['default'], keys: i === 0 ? [] : OPENAI.keys }))
+  await page.route('**/admin/channels?*', route => {
+    if (route.request().isNavigationRequest()) return route.fallback()
+    const offset = Number(new URL(route.request().url()).searchParams.get('offset'))
+    return route.fulfill({ json: { data: items.slice(offset, offset + limit), total: items.length, enabled: items.length } })
+  })
+  const requests: unknown[] = []
+  await page.route('**/admin/channels/batch', route => {
+    requests.push(route.request().postDataJSON())
+    return route.fulfill({ json: { affected: 2 } })
+  })
+  await page.goto(`/admin/channels?view=${view}`)
+  const alerts = page.locator('[data-slot=channel-attention-filter]')
+  const select = page.getByRole('checkbox', { name: '全选本页' })
+  const pager = page.getByRole('navigation', { name: '分页' })
+  const bar = page.getByRole('toolbar').filter({ hasText: '已选' })
+  await alerts.click()
+  await select.check()
+  await expect(bar).toContainText('已选 1 项')
+  await pager.getByRole('button', { name: '下一页' }).click()
+  await expect(page.getByText('本页没有异常渠道')).toBeVisible()
+  await expect(alerts).toHaveAttribute('aria-pressed', 'true')
+  await expect(select).toBeDisabled()
+  await expect(page.locator('[data-slot=channel-card]')).toHaveCount(0)
+  await page.getByRole('button', { name: '查看全部', exact: true }).click()
+  await expect(bar).toHaveCount(0)
+  await pager.getByRole('button', { name: '上一页' }).click()
+  await alerts.click()
+  await expect(bar).toHaveCount(0)
+  await alerts.click()
+  await page.locator('[data-slot=channel-card]').first().getByRole('checkbox').first().check()
+  await pager.getByRole('button', { name: '下一页' }).click()
+  await expect(page.locator('[data-slot=channel-card]')).toHaveCount(2)
+  await select.check()
+  await bar.getByRole('button', { name: '已选 3 项' }).click()
+  const review = page.getByRole('dialog', { name: '核对已选渠道' })
+  await expect(review).toContainText('sample-0')
+  await review.getByRole('button', { name: `移除 sample-${limit + 1} #${limit + 102}` }).click()
+  await page.keyboard.press('Escape')
+  await expect(bar).toContainText('已选 2 项')
+  const disable = bar.getByRole('button', { name: '停用', exact: true })
+  const prompt = page.getByRole('alertdialog')
+  await disable.click()
+  await expect(prompt).toContainText('sample-0')
+  await prompt.getByRole('button', { name: '取消' }).click()
+  await expect(prompt).toHaveCount(0)
+  expect(requests).toEqual([])
+  await disable.click()
+  await prompt.getByRole('button', { name: '停用', exact: true }).click()
+  await expect.poll(() => requests).toEqual([{ action: 'disable', ids: [101, 101 + limit] }])
+})
+
 test('渠道卡片：按整行取页，切换视图保留筛选和已选项，窄屏不挤掉名称', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await prepare(page)
@@ -788,8 +843,15 @@ test('渠道列表：供应商控制台入口平时收起，悬停整行或键�
   await expect(link).toHaveCSS('opacity', '1')
 })
 
+async function waitForMenuLayout(page: Page) {
+  await expect(page.getByRole('progressbar')).toHaveCount(6)
+  await expect(page.locator('[data-slot="channel-spend"]').first()).toHaveText('$314.68')
+  await expect(rowOf(page, ALICE_MASKED)).toContainText('216.167.15.231')
+}
+
 test('渠道列表：「···」菜单收纳试聊 / 余额 / 额度上限 / 复制 / 删除，键盘可开可关', async ({ page }) => {
   await prepare(page)
+  await waitForMenuLayout(page)
   const openai = rowOf(page, 'openai-main')
   const more = openai.getByRole('button', { name: '更多操作', exact: true })
   await expect(more).toHaveAttribute('aria-haspopup', 'menu')
@@ -836,6 +898,7 @@ test('渠道列表：菜单项走原有动作——试聊开抽屉、复制带 -
     calls.push({ path: new URL(r.url()).pathname, method: r.method(), body: null })
     await route.fulfill({ json: { ok: true } })
   })
+  await waitForMenuLayout(page)
   const openai = rowOf(page, 'openai-main')
   const open = async (name: string) => {
     await openai.getByRole('button', { name: '更多操作', exact: true }).click()
@@ -862,10 +925,7 @@ test('渠道列表：菜单项走原有动作——试聊开抽屉、复制带 -
 test('渠道列表：菜单浮在表格之上不被裁掉；末行放不下就向上翻；触发器一动就收起', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 420 })
   await prepare(page)
-  // 等异步内容就位，避免菜单打开后行高变化把触发器移走。
-  await expect(page.getByRole('progressbar')).toHaveCount(6)
-  await expect(page.locator('[data-slot="channel-spend"]').first()).toHaveText('$314.68')
-  await expect(rowOf(page, ALICE_MASKED)).toContainText('216.167.15.231')
+  await waitForMenuLayout(page)
   const viewport = page.viewportSize()!
   const last = rowOf(page, 'spare-compat').getByRole('button', { name: '更多操作', exact: true })
   // 滚到表格底：末行贴着窗口下沿，下方放不下菜单。直接 el.click()，

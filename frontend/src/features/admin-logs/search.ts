@@ -23,6 +23,8 @@ export interface Draft {
   /// `datetime-local` 输入值（浏览器本地时区，形如 2026-08-30T00:00）；空串 = 用相对窗口
   from: string
   to: string
+  fromInstant?: string
+  toInstant?: string
 }
 
 const DEFAULT_HOURS = 24
@@ -33,8 +35,8 @@ export function invalidId(value: string): boolean {
   return !validEntityId(value)
 }
 
-export function validRange(draft: Pick<Draft, 'from' | 'to'>): boolean {
-  const from = toIso(draft.from), to = toIso(draft.to)
+export function validRange(draft: Pick<Draft, 'from' | 'to' | 'fromInstant' | 'toInstant'>): boolean {
+  const from = toIso(draft.from, draft.fromInstant), to = toIso(draft.to, draft.toInstant)
   return from !== undefined && (draft.to === '' || (to !== undefined && Date.parse(to) >= Date.parse(from)))
 }
 
@@ -48,8 +50,10 @@ function toLocalInput(iso: string | undefined): string {
 }
 
 /// datetime-local → RFC3339（UTC）。地址栏与后端只认 UTC，避免时区随浏览器漂移。
-function toIso(local: string): string | undefined {
+function toIso(local: string, original?: string): string | undefined {
   if (!local) return undefined
+  // 两个 UTC 时刻可能对应夏令时结束时的同一个墙上时间。
+  if (original && toLocalInput(original) === local) return new Date(original).toISOString()
   const d = new Date(local)
   return Number.isNaN(d.getTime()) ? undefined : d.toISOString()
 }
@@ -71,6 +75,8 @@ export function fromSearch(s: LogSearch): Draft {
     hours: s.hours ?? DEFAULT_HOURS,
     from: toLocalInput(s.from),
     to: toLocalInput(s.to),
+    fromInstant: s.from,
+    toInstant: s.to,
   }
 }
 
@@ -80,7 +86,7 @@ export function toSearch(d: Draft): LogSearch {
     const n = Number(v.trim())
     return Number.isInteger(n) && n > 0 ? n : undefined
   }
-  const from = toIso(d.from)
+  const from = toIso(d.from, d.fromInstant)
   return {
     model: d.model.trim() || undefined,
     user_id: id(d.user_id),
@@ -96,7 +102,7 @@ export function toSearch(d: Draft): LogSearch {
     // 绝对区间生效时相对窗口无意义，不写进地址
     hours: from !== undefined || d.hours === DEFAULT_HOURS ? undefined : d.hours,
     from,
-    to: from === undefined ? undefined : toIso(d.to),
+    to: from === undefined ? undefined : toIso(d.to, d.toInstant),
   }
 }
 
@@ -104,10 +110,10 @@ export const routeApi = getRouteApi('/admin/logs')
 
 export function toParams(f: Draft, offset: number, limit: number): string {
   const p = new URLSearchParams()
-  const from = toIso(f.from)
+  const from = toIso(f.from, f.fromInstant)
   if (from !== undefined) {
     p.set('from', from)
-    const to = toIso(f.to)
+    const to = toIso(f.to, f.toInstant)
     if (to !== undefined) p.set('to', to)
   } else {
     p.set('hours', String(f.hours))

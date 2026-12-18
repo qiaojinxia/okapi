@@ -467,6 +467,19 @@ async fn me_ledger_and_orders() {
         .await
         .unwrap();
     }
+    sqlx::query(
+        r#"WITH p AS (
+               INSERT INTO plans (plan_code, display_name, grant_micro, kind, period, duration_days)
+               VALUES (gen_random_uuid()::text, '新名称', 1000, 1, 3, 30) RETURNING id
+           )
+           UPDATE recharge_orders SET plan_id = p.id,
+                  subscription_snapshot = '{"display_name":"购买时名称","internal":"not-public"}'
+           FROM p WHERE user_id = $1 AND status = 1"#,
+    )
+    .bind(user_id)
+    .execute(&env.pg)
+    .await
+    .unwrap();
     let orders: Value = reqwest::Client::new()
         .get(format!("http://{}/api/me/orders", env.addr))
         .bearer_auth(&token)
@@ -486,6 +499,12 @@ async fn me_ledger_and_orders() {
         "原币种金额按文本透出，不走浮点"
     );
     assert_eq!(rows[1]["currency"], "CNY");
+    assert_eq!(rows[0]["kind"], "wallet");
+    assert!(rows[0]["plan_name"].is_null());
+    assert_eq!(rows[1]["kind"], "subscription");
+    assert_eq!(rows[1]["plan_name"], "购买时名称");
+    assert!(rows[1]["paid_at"].is_string());
+    assert!(!orders.to_string().contains("not-public"));
 
     // 无鉴权 401
     for path in ["/api/me/ledger", "/api/me/orders"] {
@@ -495,6 +514,60 @@ async fn me_ledger_and_orders() {
             .await
             .unwrap();
         assert_eq!(resp.status(), 401, "{path}");
+    }
+}
+
+#[tokio::test]
+async fn request_lookup_limits_restricted_key_and_allows_owner() {
+    let env = setup().await;
+    let (owner, token) = mk_user(&env.pg).await;
+    let restricted = format!("sk-okapi-limit-{}", Uuid::new_v4());
+    let hash = {
+        use sha2::{Digest, Sha256};
+        hex::encode(Sha256::digest(restricted.as_bytes()))
+    };
+    okapi_store::provision::create_api_key(&env.pg, owner, &hash, "sk-okapi-limit")
+        .await
+        .unwrap();
+    sqlx::query("UPDATE api_keys SET rpm_limit=5 WHERE user_id=$1 AND key_prefix='sk-okapi-limit'")
+        .bind(owner)
+        .execute(&env.pg)
+        .await
+        .unwrap();
+    let request = Uuid::new_v4();
+    sqlx::query(
+        r"INSERT INTO billing_records (request_id, log_type, user_id, api_key_id, group_code,
+              model_name, status, prompt_tokens, completion_tokens, amount_micro, original_amount_micro)
+           SELECT $1, 2, user_id, id, 'default', 'm-refund', 30, 5, 10, 200, 200
+           FROM api_keys WHERE user_id=$2 AND key_prefix='sk-okapi-pp'",
+    )
+    .bind(request)
+    .bind(owner)
+    .execute(&env.pg)
+    .await
+    .unwrap();
+    for (credential, expected) in [(&restricted, 0), (&token, 1)] {
+        for path in ["logs", "logs/stat"] {
+            let body: Value = reqwest::Client::new()
+                .get(format!(
+                    "http://{}/api/me/{path}?scope=user&request_id={request}",
+                    env.addr
+                ))
+                .bearer_auth(credential)
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            if path == "logs" {
+                assert_eq!(body["data"].as_array().unwrap().len(), expected);
+            } else {
+                assert_eq!(body["records"], expected);
+            }
+        }
     }
 }
 

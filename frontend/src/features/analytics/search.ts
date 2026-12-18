@@ -1,5 +1,24 @@
-import { DEFAULT_DAYS } from '@/lib/cube'
+import dayjs from 'dayjs'
+import timezone from 'dayjs/plugin/timezone.js'
+import utc from 'dayjs/plugin/utc.js'
+import { DEFAULT_DAYS, type BreakdownResp } from '@/lib/cube'
 import type { AnalyticsSearch } from '@/routes/admin.stats'
+
+dayjs.extend(utc)
+dayjs.extend(timezone)
+
+export function reportLogWindow(window: BreakdownResp['window']) {
+  if (!window?.start_date || !window.end_date || !window.timezone) return undefined
+  const { start_date: start, end_date: end, timezone: zone } = window
+  try {
+    const midnight = (date: string) => dayjs.tz(`${date} 00:00:00`, zone).toISOString()
+    const nextDate = dayjs.utc(end).add(1, 'day').format('YYYY-MM-DD')
+    return { from: midnight(start), to: midnight(nextDate) }
+  } catch (error) {
+    if (error instanceof RangeError) return undefined
+    throw error
+  }
+}
 
 /// 可作过滤的五个维度（与后端 CubeQuery 一一对应）。
 export const FILTER_DIMS = ['user_id', 'api_key_id', 'channel_id', 'model', 'group'] as const

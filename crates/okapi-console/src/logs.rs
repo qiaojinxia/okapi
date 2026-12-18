@@ -73,13 +73,12 @@ fn ch_cursor_datetime(input: &str) -> Option<String> {
     parse_ch_ts_utc(input).map(|t| t.format("%Y-%m-%d %H:%M:%S%.3f").to_string())
 }
 
-/// RFC3339 → CH DateTime64 参数字面量（UTC，秒精度足够——日志页不按毫秒对账）。
 fn ch_datetime(input: &str) -> Option<String> {
     chrono::DateTime::parse_from_rfc3339(input.trim())
         .ok()
         .map(|t| {
             t.with_timezone(&chrono::Utc)
-                .format("%Y-%m-%d %H:%M:%S")
+                .format("%Y-%m-%d %H:%M:%S%.3f")
                 .to_string()
         })
 }
@@ -422,7 +421,8 @@ fn format_log_row(
     let channel_id = ch_i64(r, "channel_id");
     let usage = log_usage(r);
     let mut item = json!({
-        "ts": ch_str(r, "ts"),
+        "ts": parse_ch_ts_utc(ch_str(r, "ts"))
+            .map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)),
         "request_id": ch_str(r, "request_id"),
         "upstream_request_id": ch_str(r, "upstream_request_id"),
         "log_type": ch_i64(r, "log_type"),
@@ -948,6 +948,45 @@ mod request_id_filter_tests {
             let filters = query(blank).filters().unwrap();
             assert!(!filters.clause.contains("p_reqid"));
             assert!(filters.params.iter().all(|(name, _)| name != "p_reqid"));
+        }
+    }
+
+    #[test]
+    fn absolute_range_preserves_subsecond_bounds() {
+        let filters = LogQuery {
+            from: Some("2026-12-15T10:30:00.100+08:00".to_owned()),
+            to: Some("2026-12-15T02:30:00.900Z".to_owned()),
+            ..LogQuery::default()
+        }
+        .filters()
+        .unwrap();
+        assert!(
+            filters
+                .params
+                .contains(&("p_from".to_owned(), "2026-12-15 02:30:00.100".to_owned()))
+        );
+        assert!(
+            filters
+                .params
+                .contains(&("p_to".to_owned(), "2026-12-15 02:30:00.900".to_owned()))
+        );
+    }
+
+    #[test]
+    fn log_instants_and_keyset_keep_the_same_utc_millisecond() {
+        for raw in [
+            "2026-12-15 02:30:00.123",
+            "2026-12-15T02:30:00.123Z",
+            "2026-12-15T10:30:00.123+08:00",
+            "2026-12-14T18:30:00.123-08:00",
+        ] {
+            let utc = super::parse_ch_ts_utc(raw).unwrap();
+            let iso = utc.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+            assert_eq!(iso, "2026-12-15T02:30:00.123Z");
+            assert_eq!(
+                super::ch_cursor_datetime(&iso).as_deref(),
+                Some("2026-12-15 02:30:00.123")
+            );
         }
     }
 

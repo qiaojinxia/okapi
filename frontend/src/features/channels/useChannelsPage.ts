@@ -160,18 +160,19 @@ export function useChannelsPage() {
 
   // 切换筛选条件时自动清空多选，防止对当前视图外不可见的渠道误执行批量操作；
   // 切换每页条数时保留已选（见 E2E 契约：页宽切换保留选择）。
-  const pickScope = `${query}\0${providerFilter}\0${statusFilter}\0${attentionOnly}`
-  const [pickedState, setPickedState] = useState<{ scope: string; ids: Set<number> }>(() => ({
-    scope: pickScope,
-    ids: new Set(),
-  }))
-  const picked = pickedState.scope === pickScope ? pickedState.ids : new Set<number>()
-  const setPicked = (next: Set<number> | ((prev: Set<number>) => Set<number>)) => {
-    setPickedState((prev) => {
-      const base = prev.scope === pickScope ? prev.ids : new Set<number>()
-      return { scope: pickScope, ids: typeof next === 'function' ? next(base) : next }
-    })
-  }
+  const canBatch = usePermission()('channel.write')
+  const pickScope = JSON.stringify([query, providerFilter, statusFilter, attentionOnly, canBatch])
+  type Pick = { id: number; name: string; status: number }
+  const [selection, setSelection] = useState({ scope: pickScope, entries: new Map<number, Pick>() })
+  if (selection.scope !== pickScope) setSelection({ scope: pickScope, entries: new Map() })
+  const clearSelection = () => setSelection({ scope: pickScope, entries: new Map() })
+  const removePicked = (id: number) => setSelection(prev => {
+    if (!prev.entries.has(id)) return prev
+    const entries = new Map(prev.entries)
+    entries.delete(id)
+    return { ...prev, entries }
+  })
+  const picked = selection.entries
 
   const setFilters = (next: { q?: string; provider?: string; status?: string }) => {
     setAttentionOnly(false)
@@ -219,7 +220,10 @@ export function useChannelsPage() {
         method: 'POST',
         body: { status: arg.status },
       }),
-    onSuccess: invalidate,
+    onSuccess: (_, { id }) => {
+      removePicked(id)
+      invalidate()
+    },
     onError: fail,
   })
 
@@ -243,6 +247,7 @@ export function useChannelsPage() {
     mutationFn: (id: number) => apiFetch(`/admin/channels/${id}`, { method: 'DELETE' }),
     onSuccess: (_, id) => {
       if (editing.editor?.item.channel.id === id) editing.finish()
+      removePicked(id)
       toast.success(t('common:deleted'))
       invalidate()
     },
@@ -336,14 +341,11 @@ export function useChannelsPage() {
   })
 
   const batch = useMutation({
-    mutationFn: (action: 'enable' | 'disable' | 'delete' | 'clear_cooldown') =>
-      apiFetch<{ affected: number }>('/admin/channels/batch', {
-        method: 'POST',
-        body: { ids: [...picked], action },
-      }),
+    mutationFn: (body: { action: 'enable' | 'disable' | 'delete' | 'clear_cooldown'; ids: number[] }) =>
+      apiFetch<{ affected: number }>('/admin/channels/batch', { method: 'POST', body }),
     onSuccess: (r) => {
       toast.success(t('admin:batchDone', { n: r.affected }))
-      setPicked(new Set())
+      clearSelection()
       invalidate()
     },
     onError: fail,
@@ -388,35 +390,46 @@ export function useChannelsPage() {
   const issueCount = enriched.filter(
     (r) => r.rowHealth === 'warning' || r.rowHealth === 'destructive',
   ).length
-  const focusingIssues = attentionOnly && issueCount > 0
+  const focusingIssues = attentionOnly
   const visibleRows = useMemo(
     () => focusingIssues
       ? enriched.filter((r) => r.rowHealth === 'warning' || r.rowHealth === 'destructive')
       : enriched,
     [enriched, focusingIssues],
   )
-
+  if (selection.scope === pickScope && picked.size && !channels.isPlaceholderData) {
+    let update: Map<number, Pick> | undefined
+    for (const { channel, rowHealth } of enriched) {
+      const saved = picked.get(channel.id)
+      if (!saved) continue
+      if (attentionOnly && (rowHealth === 'disabled' || (rowHealth === 'normal' && healthState === 'ready'))) {
+        update ??= new Map(picked)
+        update.delete(channel.id)
+      } else if (saved.status !== channel.status || saved.name !== shownChannelName(channel)) {
+        update ??= new Map(picked)
+        update.set(channel.id, { id: channel.id, name: shownChannelName(channel), status: channel.status })
+      }
+    }
+    if (update) setSelection({ scope: pickScope, entries: update })
+  }
   const allPicked = visibleRows.length > 0 && visibleRows.every((r) => picked.has(r.channel.id))
   const somePicked = visibleRows.some((r) => picked.has(r.channel.id))
   const filtered = query !== '' || providerFilter !== '' || statusFilter !== ''
-
-  const togglePick = (id: number) =>
-    setPicked((prev) => {
-      const next = new Set(prev)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
-      return next
-    })
-
-  const togglePickAll = (on: boolean) =>
-    setPicked((prev) => {
-      const next = new Set(prev)
-      for (const r of visibleRows) {
-        if (on) next.add(r.channel.id)
-        else next.delete(r.channel.id)
+  const changePicks = (ids: number[], on: boolean) => {
+    if (!canBatch || batch.isPending || (on && channels.isPlaceholderData)) return
+    const entries = new Map(picked)
+    const requested = new Set(ids)
+    if (on) {
+      for (const { channel } of visibleRows) {
+        if (requested.has(channel.id)) entries.set(channel.id, { id: channel.id, name: shownChannelName(channel), status: channel.status })
       }
-      return next
-    })
+    } else {
+      for (const id of ids) entries.delete(id)
+    }
+    setSelection({ scope: pickScope, entries })
+  }
+  const togglePick = (id: number) => changePicks([id], !picked.has(id))
+  const togglePickAll = (on: boolean) => changePicks(visibleRows.map(r => r.channel.id), on)
 
   const openCreate = () => setActiveTab('create')
   const openCreateFromTemplate = (channel: ChannelRow) => {
@@ -473,7 +486,8 @@ export function useChannelsPage() {
     enabledCount,
     visibleRows,
     picked,
-    setPicked,
+    canBatch,
+    clearSelection,
     allPicked,
     somePicked,
     togglePick,

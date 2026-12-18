@@ -62,6 +62,7 @@ export function ChannelListRow({
   balancing,
   pinning,
   statusPending,
+  pickDisabled,
   onTogglePick,
   onToggleStatus,
   onTogglePin,
@@ -138,6 +139,7 @@ export function ChannelListRow({
                   <Checkbox
                     srLabel={t('admin:batchPick', { name: shownChannelName(c) })}
                     checked={selected}
+                    disabled={pickDisabled}
                     onChange={onTogglePick}
                   />
                 </div>

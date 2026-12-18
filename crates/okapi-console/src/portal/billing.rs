@@ -195,37 +195,23 @@ pub async fn orders(
 ) -> Result<Json<Value>, AppError> {
     let key = authenticate(&state, &headers).await?;
     let limit = q.limit.clamp(1, 200);
-    let rows = sqlx::query!(
-        r#"SELECT id, order_no, amount_micro, currency, pay_amount::text AS "pay_amount?",
-                  gateway, status, paid_at, created_at
-           FROM recharge_orders
-           WHERE user_id = $1 AND ($2::bigint IS NULL OR id < $2)
-           ORDER BY id DESC LIMIT $3"#,
-        key.user_id,
-        q.before,
-        limit
+    let data: Vec<Value> = sqlx::query_scalar(
+        r"SELECT to_jsonb(o) FROM (
+               SELECT id, order_no, amount_micro, currency, pay_amount::text AS pay_amount,
+                      gateway, status, paid_at, created_at,
+                      CASE WHEN plan_id IS NULL THEN 'wallet' ELSE 'subscription' END AS kind,
+                      CASE WHEN plan_id IS NOT NULL THEN subscription_snapshot->>'display_name' END AS plan_name
+               FROM recharge_orders
+               WHERE user_id = $1 AND ($2::bigint IS NULL OR id < $2)
+               ORDER BY id DESC LIMIT $3
+           ) o ORDER BY id DESC",
     )
+    .bind(key.user_id)
+    .bind(q.before)
+    .bind(limit)
     .fetch_all(&state.pg)
     .await
     .map_err(okapi_store::StoreError::from)?;
-    let next_before = rows.last().map(|r| r.id);
-    let data: Vec<Value> = rows
-        .into_iter()
-        .map(|r| {
-            json!({
-                "id": r.id,
-                "order_no": r.order_no,
-                "amount_micro": r.amount_micro,
-                "currency": r.currency,
-                // 原币种支付金额按 NUMERIC 文本透出（展示层再格式化，不走浮点）
-                "pay_amount": r.pay_amount,
-                "gateway": r.gateway,
-                // 0 created 1 paid 2 failed 3 refunded
-                "status": r.status,
-                "paid_at": r.paid_at.map(|t| t.to_rfc3339()),
-                "created_at": r.created_at.to_rfc3339(),
-            })
-        })
-        .collect();
+    let next_before = data.last().and_then(|r| r["id"].as_i64());
     Ok(Json(json!({ "data": data, "next_before": next_before })))
 }

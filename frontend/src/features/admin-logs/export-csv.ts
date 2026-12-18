@@ -1,4 +1,5 @@
 import { downloadCsv, microToUsd } from '@/lib/csv'
+import { logInstant } from './log-time'
 import type { LogRow } from './types'
 
 export function exportCsv(rows: LogRow[]) {
@@ -42,7 +43,7 @@ export function exportCsv(rows: LogRow[]) {
       'prompt_source', 'completion_source', 'upstream_prompt_tokens', 'upstream_completion_tokens',
     ],
     rows.map((r) => [
-      r.ts,
+      logInstant(r.ts),
       r.is_error ? 'error' : 'ok',
       r.error_code,
       r.user_id,

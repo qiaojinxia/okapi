@@ -7,7 +7,8 @@ import { Input } from '@/components/ui/input'
 
 interface ConfirmRequest {
   title: string
-  description?: string
+  description?: React.ReactNode
+  disabled?: boolean
   requireText?: string
   confirmLabel?: string
   tone?: 'destructive' | 'default'
@@ -27,7 +28,7 @@ export function ConfirmDialog({ req, onClose }: { req: ConfirmRequest | null; on
   const { t } = useTranslation()
   const [typed, setTyped] = useState('')
   const needText = Boolean(req?.requireText)
-  const ready = req !== null && (!needText || typed.trim() === req.requireText)
+  const ready = req !== null && !req.disabled && (!needText || typed.trim() === req.requireText)
   const destructive = req?.tone !== 'default'
   const close = () => {
     setTyped('')
@@ -51,7 +52,7 @@ export function ConfirmDialog({ req, onClose }: { req: ConfirmRequest | null; on
             </span>
             <div className="flex min-w-0 flex-col gap-1 pt-0.5">
               <h2 className="text-sm font-semibold">{req.title}</h2>
-              {req.description && <p className="text-xs leading-5 text-muted-foreground">{req.description}</p>}
+              {req.description && <div className="text-xs leading-5 text-muted-foreground">{req.description}</div>}
             </div>
           </div>
           {needText && <div className="flex flex-col gap-1.5">

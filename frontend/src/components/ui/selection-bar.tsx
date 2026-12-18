@@ -10,12 +10,13 @@ import { cn } from '@/lib/utils'
 interface SelectionBarProps {
   count: number
   onClear: () => void
+  onReview?: () => void
   children: React.ReactNode
   className?: string
 }
 
 // 桌面表格独立滚动，操作条在分页下方占位；手机整页滚动，操作条吸底。
-export function SelectionBar({ count, onClear, children, className }: SelectionBarProps) {
+export function SelectionBar({ count, onClear, onReview, children, className }: SelectionBarProps) {
   const reduced = useReducedMotion()
   const lastCount = useRef(count)
   if (count > 0) lastCount.current = count
@@ -30,6 +31,7 @@ export function SelectionBar({ count, onClear, children, className }: SelectionB
           reduced={Boolean(reduced)}
           className={className}
           onClear={onClear}
+          onReview={onReview}
         >
           {children}
         </SelectionBarLayer>
@@ -43,12 +45,14 @@ function SelectionBarLayer({
   reduced,
   className,
   onClear,
+  onReview,
   children,
 }: {
   displayCount: number
   reduced: boolean
   className?: string
   onClear: () => void
+  onReview?: () => void
   children: React.ReactNode
 }) {
   const { t } = useTranslation()
@@ -72,9 +76,13 @@ function SelectionBarLayer({
           className,
         )}
       >
-        <span className="rounded-md bg-primary-soft px-2.5 py-1 text-xs font-semibold text-primary-ink ring-1 ring-inset ring-primary-soft-border tabular-nums">
+        {onReview ? (
+          <button type="button" aria-haspopup="dialog" onClick={onReview} className="min-h-8 rounded-md bg-primary-soft px-2.5 text-xs font-semibold text-primary-ink tabular-nums underline decoration-dotted underline-offset-4 ring-1 ring-inset ring-primary-soft-border hover:decoration-solid focus-visible:outline-2 focus-visible:outline-ring">
+            {t('common:selectedCount', { n: displayCount })}
+          </button>
+        ) : <span className="rounded-md bg-primary-soft px-2.5 py-1 text-xs font-semibold text-primary-ink ring-1 ring-inset ring-primary-soft-border tabular-nums">
           {t('common:selectedCount', { n: displayCount })}
-        </span>
+        </span>}
         <span className="mx-1 hidden h-5 w-px bg-border sm:block" aria-hidden />
         {children}
         <Button size="icon" variant="ghost" className="h-8 w-8" aria-label={t('common:clearSelection')} onClick={onClear}>

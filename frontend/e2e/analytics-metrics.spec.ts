@@ -108,6 +108,26 @@ test('分析窗口超过日志页 90 天上限时，调用明细深链改用绝�
   expect(long.get('model')).toBe('measured-zero')
 })
 
+test('分析下钻：按报表日期和时区保留自然日，日期选择与默认同口径，无法表示的筛选不误跳', async ({ page }) => {
+  await prepare(page)
+  await page.route('**/admin/stats/breakdown?*', route => route.fulfill({ json: {
+    window: { start_date: '2026-12-15', end_date: '2026-12-15', timezone: 'Asia/Shanghai' },
+    days: 1, by: 'model', total_requests: 3, total_tokens: 1600, total_amount_micro: 3000, scope: {},
+    data: [{ ...metrics, key: 'gpt-5.1', label: null, rank: 1, previous_rank: null, delta_bp: null, share_bp: 10000 }],
+  } }))
+  const view = page.getByRole('button', { name: '查看这一行的调用明细' })
+  for (const range of ['days=1', 'start_date=2026-12-15&end_date=2026-12-15']) {
+    await page.goto(`/admin/stats?view=breakdown&group=vip&${range}`)
+    await view.click()
+    await expect(page).toHaveURL(/\/admin\/logs\?/)
+    expect(Object.fromEntries(new URL(page.url()).searchParams)).toEqual({ model: 'gpt-5.1', group: 'vip',
+      from: '2026-12-14T16:00:00.000Z', to: '2026-12-15T16:00:00.000Z' })
+  }
+  await page.goto('/admin/stats?view=breakdown&node=east')
+  await expect(page.getByText(/当前维度或筛选无法原样带入日志/)).toBeVisible()
+  await expect(view).toHaveCount(0)
+})
+
 test('分析按分组筛选时，调用明细深链带上同一分组，明细不混进其他分组', async ({ page }) => {
   await prepare(page)
   await page.goto('/admin/stats?view=breakdown&group=vip')

@@ -30,16 +30,16 @@ export function FilterBar({
   onChange,
   onApply,
   onCommit,
+  pending,
   known,
   range,
 }: {
   draft: Draft
-  /// 已提交（地址栏里）的条件：标签显示的是它，不是还没点搜索的草稿。
   applied: Draft
+  pending: boolean
   onChange: (d: Draft) => void
   onApply: () => void
-  /// 立即提交一份条件（移除标签、清空）。
-  onCommit: (d: Draft) => void
+  onCommit: (patch: Partial<Draft>) => void
   known: Partial<Record<EntityKind, EntityOption[]>>
   /// 时间窗控件，排在模型搜索后面。
   range: React.ReactNode
@@ -89,9 +89,8 @@ export function FilterBar({
     return value
   }
   const chips = ADVANCED.filter((field) => applied[field].trim() !== '')
-  // 这一页的规矩是「草稿 → 点搜索才查」：清空也只清草稿，和改任何一个条件一样要再点搜索
-  const cleared: Draft = { ...draft, model: '', errors_only: false, ...Object.fromEntries(ADVANCED.map((field) => [field, ''])) }
-  const active = advancedCount + (draft.model.trim() ? 1 : 0) + (draft.errors_only ? 1 : 0)
+  const cleared: Draft = { ...draft, model: '', errors_only: false, ...Object.fromEntries(ADVANCED.map(field => [field, ''])) }
+  const active = advancedCount + (draft.model.trim() ? 1 : 0) + (applied.errors_only ? 1 : 0)
   return (
     <form
         data-slot="admin-log-filters"
@@ -107,12 +106,11 @@ export function FilterBar({
           inputClassName="h-11 md:h-9" placeholder={t('portal:logsModelHint')}
           value={draft.model} onChange={(model) => onChange({ ...draft, model })} onSubmit={() => { if (!invalid) onApply() }} />
         {range}
-        {/* 后半截是一组：窗口放不下一行时整组折到第二行（两行各有其物），而不是只把最后一个按钮挤下去；
-            浮层锚在这一组里的「更多筛选」下面，盖不到同一行的搜索 */}
+        {/* 快捷开关仅切换已生效的条件，不把未提交的输入一起带过去。 */}
         <div className="flex min-w-0 max-w-full flex-wrap items-center gap-x-3 gap-y-2">
-        <Switch
-          checked={draft.errors_only}
-          onChange={(v) => onChange({ ...draft, errors_only: v })}
+        <Switch className="items-center gap-2 max-md:min-h-11"
+          checked={applied.errors_only}
+          onChange={errors_only => onCommit({ errors_only })}
           label={t('logs:errorsOnly')}
         />
         <Popover
@@ -163,23 +161,26 @@ export function FilterBar({
             )
           }}
         </Popover>
-          <Button type="submit" className="h-11 px-3.5 md:h-9" disabled={invalid}>
+          <Button type="submit" className="h-11 px-3.5 max-[360px]:w-11 max-[360px]:px-0 md:h-9" disabled={invalid}>
             <Search className="size-4" />
-            {t('common:search')}
+            <span className="max-[360px]:sr-only">{t('common:search')}</span>
           </Button>
           {active > 0 && (
-            <Button type="button" size="sm" variant="ghost" className="-ml-1" onClick={() => onChange(cleared)}>
+            <Button type="button" size="sm" variant="ghost" className="-ml-1" onClick={() => { onChange(cleared); onCommit(cleared) }}>
               {t('common:clearFilters')}
             </Button>
           )}
         </div>
-      {/* 生效条件的标签跟在控件后面：这一行还有地方就接着排，没有才另起一行 */}
+        {pending && <div role="status" data-slot="admin-log-pending" className="flex min-w-0 flex-wrap items-center gap-x-2 text-xs text-warning-ink">
+          <span>{t('admin:logsDraft')}</span>
+          <Button variant="link" size="sm" className="px-0" onClick={() => onChange(applied)}>{t('admin:logsDraftReset')}</Button>
+        </div>}
       {chips.length > 0 && (
         <FilterChips label={t('analytics:activeFilters')} className="flex-1 basis-64">
           {chips.map((field) => (
             <FilterChip key={field} label={label[field]} value={chipValue(field)}
               removeLabel={t('analytics:removeFilter', { name: `${label[field]} ${chipValue(field)}` })}
-              onRemove={() => onCommit({ ...applied, [field]: '' })} />
+              onRemove={() => onCommit({ [field]: '' })} />
           ))}
         </FilterChips>
       )}

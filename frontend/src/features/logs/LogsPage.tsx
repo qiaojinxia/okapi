@@ -74,7 +74,7 @@ function params(f: Filter, before: number | null = null, limit?: number): string
 export function LogsPage() {
   const { t } = useTranslation()
   const search = routeApi.useSearch(), navigate = routeApi.useNavigate()
-  const usageScope = useUsageScope(search.scope)
+  const usageScope = useUsageScope(search.scope, search.request_id !== undefined)
   const applied: Filter = {
     scope: usageScope.scope, model: search.model ?? '', errorsOnly: search.errors_only === true,
     keyId: usageScope.scope === 'user' && search.api_key_id ? String(search.api_key_id) : '',
@@ -94,10 +94,11 @@ export function LogsPage() {
   const valid = validKey(draft.keyId) && validRequest(draft.requestId)
   const commit = (next: Filter) => {
     if (!validKey(next.keyId) || !validRequest(next.requestId)) return
-    usageScope.setScope(next.scope)
+    const leavingLookup = !!applied.requestId && !next.requestId.trim() && !next.keyId && next.scope === applied.scope
+    if (!applied.requestId && !next.requestId.trim()) usageScope.setScope(next.scope)
     setDraft(next)
     void navigate({ search: {
-      scope: next.scope, model: next.model.trim() || undefined, errors_only: next.errorsOnly ? true : undefined,
+      scope: leavingLookup ? usageScope.preferredScope ?? undefined : next.scope, model: next.model.trim() || undefined, errors_only: next.errorsOnly ? true : undefined,
       api_key_id: next.scope === 'user' && next.keyId ? Number(next.keyId) : undefined,
       request_id: next.requestId.trim() || undefined,
       start_date: next.range?.start, end_date: next.range?.end, timezone: next.range ? next.timezone : undefined,
@@ -108,9 +109,11 @@ export function LogsPage() {
     void navigate({ search: (prev) => ({ ...prev, view: next === 'conversations' ? 'conversations' : undefined }), replace: true })
   const hasFilters = Boolean(applied.model || applied.errorsOnly || applied.requestId || applied.keyId || applied.range)
   const resetFilters = () => commit({ ...applied, model: '', errorsOnly: false, requestId: '', keyId: '', range: null })
+  if (usageScope.lookupError) return <ErrorState message={describeError(usageScope.lookupError)} onRetry={() => void usageScope.retryLookup()} />
   return <LogList filter={applied} ready={usageScope.ready} limit={limit} onLimit={setLimit} view={view} onView={setView} onResetFilters={hasFilters ? resetFilters : undefined} filters={
     <section aria-label={t('logs:filters')} data-slot="log-filters" className="flex min-w-0 shrink-0 flex-wrap items-center gap-2 sm:gap-x-3">
-      <UsageScope {...usageScope} scope={applied.scope} onChange={(scope) => commit({ ...applied, scope, keyId: '' })} />
+      {usageScope.forceKey ? <span className="min-w-0 text-sm text-muted-foreground [overflow-wrap:anywhere]">{t('portal:scopeKey')} · {usageScope.keyLabel}</span>
+        : <UsageScope {...usageScope} scope={applied.scope} onChange={(scope) => commit({ ...applied, scope, keyId: '' })} />}
       {narrow && <button type="button" aria-controls={lookupId} aria-expanded={moreOpen}
         onClick={() => setMoreOpen(open => !open)} className="disclosure-trigger disclosure-inline ms-auto shrink-0 text-muted-foreground">
         {t('logs:moreFilters')}

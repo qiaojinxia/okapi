@@ -380,7 +380,7 @@ for (const width of [1440, 390]) {
       const table = page.getByRole('table')
       await expect(table.locator('tbody tr')).toHaveCount(20)
       await expect(page.locator('[data-slot="page-header"] h1')).toHaveCSS('font-size', '20px')
-      const summary = width < 768 && ['/admin/pools', '/admin/users', '/portal/keys'].includes(path)
+      const summary = width < 768 && ['/admin/pools', '/admin/users', '/portal/keys', '/portal/ledger'].includes(path)
       if (!summary) await expect(table.locator('th').first()).toHaveCSS('font-size', '12px')
       await expect(table.locator('td').first()).toHaveCSS('font-size', '13px')
       await expect(table.locator('td').first()).toHaveCSS('line-height', '20px')
@@ -389,8 +389,15 @@ for (const width of [1440, 390]) {
       if (summary) {
         expect(row.height).toBeLessThan(220)
         expect(await table.evaluate(el => el.scrollWidth <= el.parentElement!.clientWidth + 1)).toBe(true)
-        const control = path === '/admin/pools' ? 'button[aria-label^="成员渠道"]' : path === '/admin/users' ? '[data-slot=user-quick-balance]' : '[aria-label="编辑"]'
-        await expect(table.locator(control).first()).toBeInViewport({ ratio: 1 })
+        if (path === '/portal/ledger') {
+          const first = table.locator('tbody tr').first()
+          await expect(first.getByText('充值到账', { exact: true })).toBeInViewport({ ratio: 1 })
+          await expect(first.getByText('+US$2.00', { exact: true })).toBeInViewport({ ratio: 1 })
+          await expect(first.getByText(/变动后余额.*12\.00/)).toBeInViewport({ ratio: 1 })
+        } else {
+          const control = path === '/admin/pools' ? 'button[aria-label^="成员渠道"]' : path === '/admin/users' ? '[data-slot=user-quick-balance]' : '[aria-label="编辑"]'
+          await expect(table.locator(control).first()).toBeInViewport({ ratio: 1 })
+        }
       } else {
         const header = (await table.locator('thead tr').boundingBox())!
         expect(Math.abs(header.height - 40), path).toBeLessThanOrEqual(1)

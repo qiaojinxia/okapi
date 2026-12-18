@@ -112,6 +112,7 @@ export const qk = {
   adminKeys: (userId: number | null, q: string) => [...adminKeys, userId, q] as const,
   adminKeysPage: (userId: number | null, q: string, page: Page) => paged([...adminKeys, userId, q] as const, page),
   adminRedemptionsAll: adminRedemptions,
+  unusedBatch: (batch: string) => [...adminRedemptions, 'unused-batch', batch] as const,
   adminRedemptions: (status: string) => [...adminRedemptions, status] as const,
   adminRedemptionsPage: (status: string, page: Page) => paged([...adminRedemptions, status] as const, page),
   channelModels: (id: number) => ['admin', 'channel-models', id] as const,

@@ -518,9 +518,20 @@ for (const width of [390, 1440]) {
       await page.goto(path)
       const table = page.getByRole('table')
       await expect(table.locator('tbody tr')).toHaveCount(1)
-      await expect(table.locator('td').nth(1)).toHaveCSS('font-size', '13px')
-      expect(Math.abs((await table.locator('thead tr').boundingBox())!.height - 40)).toBeLessThanOrEqual(1)
-      expect(Math.abs((await table.locator('tbody tr').boundingBox())!.height - (width < 768 ? 56 : 44))).toBeLessThanOrEqual(1)
+      const compactAdmin = path === '/admin/logs' && width < 768
+      if (compactAdmin) {
+        await expect(table.locator('td')).toHaveCount(1)
+        await expect(table.locator('td')).toHaveCSS('font-size', '13px')
+        await expect(table.locator('tbody tr')).toBeInViewport({ ratio: 1 })
+        expect(await table.evaluate(el => el.scrollWidth <= el.parentElement!.clientWidth + 1)).toBe(true)
+        for (const field of ['成功', 'gpt-alpha', 'alice', 'OpenAI Primary', 'US$0.02']) await expect(table).toContainText(field)
+      } else {
+        await expect(table.locator('td').nth(1)).toHaveCSS('font-size', '13px')
+        expect(Math.abs((await table.locator('thead tr').boundingBox())!.height - 40)).toBeLessThanOrEqual(1)
+        expect(Math.abs((await table.locator('tbody tr').boundingBox())!.height - (width < 768 ? 56 : 44))).toBeLessThanOrEqual(1)
+        await expect(table.locator('[data-slot="log-token-usage"]')).toHaveCount(1)
+        await expect(table.getByRole('columnheader', { name: '响应速度', exact: true })).toBeVisible()
+      }
       if (path === '/admin/logs') {
         const frame = (await page.locator('[data-slot="table-frame"]').boundingBox())!
         const footer = page.getByRole('navigation', { name: '分页' })
@@ -529,8 +540,6 @@ for (const width of [390, 1440]) {
         await expect(footer).toBeInViewport({ ratio: 1 })
       }
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-      await expect(table.locator('[data-slot="log-token-usage"]')).toHaveCount(1)
-      await expect(table.getByRole('columnheader', { name: '响应速度', exact: true })).toBeVisible()
       await table.locator('tbody tr').click()
       const dialog = page.getByRole('dialog')
       await expect(dialog).toBeVisible()
@@ -560,6 +569,125 @@ async function prepare(page: Page) {
   })
   return queries
 }
+
+test('后台日志排障：异常字段不进入工单，重复的本地时间仍保留原始偏移与毫秒', async ({ browser, baseURL }) => {
+  const page = await browser.newPage({ baseURL, timezoneId: 'America/Los_Angeles' })
+  try {
+    const requests = await prepare(page)
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+    await page.route('**/admin/logs?*', route => {
+      if (route.request().isNavigationRequest()) return route.fallback()
+      const row = { ...log, model: 'ghp_FAKE_TEST_STRING', error_code: 'AIzaTEST_PRIVATE', is_error: true, ts: '2026-11-01T01:30:00.123-08:00' }
+      return route.fulfill({ json: { data: [row] } })
+    })
+    const from = '2026-11-01T09:30:00.100Z', to = '2026-11-01T09:30:00.900Z'
+    await page.goto(`/admin/logs?from=${from}&to=${to}&request_id=req-20`)
+    await page.locator('tbody tr').first().click()
+    await page.getByRole('button', { name: '复制排障信息' }).click()
+    const text = await page.evaluate(() => navigator.clipboard.readText())
+    expect(text).toContain('2026-11-01T09:30:00.123Z')
+    expect(text).not.toMatch(/ghp_|AIza|alice|203\.0\.113/)
+    await page.getByRole('link', { name: '在当前结果中筛选: 渠道' }).click()
+    await expect.poll(() => requests.some(req => req.pathname === '/admin/logs/stat' && req.searchParams.get('channel_id') === '1'
+      && req.searchParams.get('from') === from && req.searchParams.get('to') === to && !req.searchParams.has('request_id'))).toBe(true)
+  } finally { await page.close() }
+})
+
+test('管理日志：快速切换时新汇总不配旧列表，统计失败可以单独重试', async ({ page }) => {
+  await prepare(page)
+  let release!: () => void
+  const gate = new Promise<void>(done => { release = done })
+  let visits = 0
+  await page.route('**/admin/logs/stat?*', async route => {
+    if (!new URL(route.request().url()).searchParams.get('errors_only')) return route.fallback()
+    if (++visits === 1) return route.fulfill({ status: 503, json: { error: { code: 'internal_error' } } })
+    return route.fulfill({ json: { amount_micro: 600000, requests: 1, errors: 1, error_rate_bp: 10000 } })
+  })
+  await page.route('**/admin/logs?*', async route => {
+    if (route.request().isNavigationRequest() || !new URL(route.request().url()).searchParams.get('errors_only')) return route.fallback()
+    await gate
+    return route.fulfill({ json: { data: [{ ...log, model: 'failed-only', is_error: true }] } })
+  })
+  await page.goto('/admin/logs')
+  await expect(page.locator('tbody tr')).toContainText('gpt-alpha')
+  await page.getByRole('switch', { name: '只看失败' }).click()
+  await expect(page.getByText(/汇总暂不可用/)).toBeVisible()
+  await page.getByRole('button', { name: '重试' }).click()
+  await expect(page.locator('[data-slot=admin-log-summary]')).toContainText('0.60')
+  await expect(page.locator('tbody tr')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '导出本页 CSV' })).toBeDisabled()
+  release()
+  await expect(page.locator('tbody tr')).toContainText('failed-only')
+  await expect(page.getByRole('button', { name: '导出本页 CSV' })).toBeEnabled()
+})
+
+test('后台日志联动：草稿不导出，切换失败立即生效，慢统计与旧明细分离', async ({ page }) => {
+  await prepare(page)
+  let release!: () => void
+  const gate = new Promise<void>(ok => { release = ok })
+  await page.route('**/admin/logs/stat?*', async route => {
+    if (!new URL(route.request().url()).searchParams.has('errors_only')) return route.fallback()
+    await gate
+    await route.fulfill({ json: { requests: 0, amount_micro: 0, error_rate_bp: 0, tokens: 0 } })
+  })
+  await page.route('**/admin/logs?*', route => {
+    if (route.request().isNavigationRequest() || !new URL(route.request().url()).searchParams.has('errors_only')) return route.fallback()
+    return route.fulfill({ json: { data: [] } })
+  })
+  await page.goto('/admin/logs?limit=50')
+  const summary = page.locator('[data-slot=admin-log-summary]')
+  const model = page.locator('#lf-model')
+  const download = page.getByRole('button', { name: '导出本页 CSV' })
+  await expect(summary).toContainText('US$0.24')
+  await model.fill('claude-beta')
+  await model.press('Escape')
+  await expect(download).toBeDisabled()
+  await expect(page.getByText(/筛选待应用/)).toBeVisible()
+  await page.getByRole('switch', { name: '只看失败' }).click()
+  await expect(page).toHaveURL(/errors_only=true/)
+  expect(new URL(page.url()).searchParams.has('model')).toBe(false)
+  await expect(model).toHaveValue('claude-beta')
+  await expect(page.locator('[data-slot=empty-state]')).toBeVisible()
+  await expect(summary).toHaveAttribute('aria-busy', 'true')
+  await expect(summary).not.toContainText('US$0.24')
+  await expect(summary).not.toContainText('US$0.00')
+  await expect(download).toBeDisabled()
+  release()
+  await expect(summary).toContainText('US$0.00')
+  await page.getByRole('button', { name: '搜索', exact: true }).click()
+  await expect(page).toHaveURL(/model=claude-beta/)
+  expect(new URL(page.url()).searchParams.get('limit')).toBe('50')
+})
+
+test('后台日志排障：毫秒时间、导出与分享，保留条件下钻和显式扩大范围', async ({ browser, baseURL }) => {
+  const page = await browser.newPage({ baseURL, timezoneId: 'Asia/Shanghai', viewport: { width: 390, height: 844 } })
+  try {
+    await prepare(page)
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+    const anchor = 'ad764214-2224-4c2b-bd34-9b70c413a430'
+    const row = { ...log, model: 'gpt-alpha', ts: '2026-12-15 02:30:00.123', request_id: anchor, channel_name: 'private@example.test',
+      username: 'not-in-report', error_code: 'upstream_timeout', is_error: true, upstream_status: 504,
+      diagnostics: { error_message: 'raw-private-message' }, key_name: 'key-private', key_prefix: 'sk-test-123', channel_id: 8 }
+    await page.route('**/admin/logs?*', route => route.request().isNavigationRequest() ? route.fallback() : route.fulfill({ json: { data: [row] } }))
+    await page.goto('/admin/logs?limit=50&hours=1&group=pro&model=gpt-alpha&errors_only=true')
+    await expect(page.locator('tbody tr')).toContainText('10:30:00')
+    await expect(page.locator('[data-slot=admin-log-zone]')).toContainText('Asia/Shanghai')
+    const [file] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: '导出本页 CSV' }).click()])
+    expect(await readFile((await file.path())!, 'utf8')).toContain('2026-12-15T02:30:00.123Z')
+    await page.locator('tbody tr').click()
+    const dialog = page.getByRole('dialog')
+    await expect(dialog.getByText(anchor)).toBeInViewport({ ratio: 1 })
+    await dialog.getByRole('button', { name: '复制排障信息' }).click()
+    const copied = await page.evaluate(() => navigator.clipboard.readText())
+    for (const part of [anchor, 'gpt-alpha', 'upstream_timeout', '504', '#8', '2026-12-15T02:30:00.123Z']) expect(copied).toContain(part)
+    for (const secret of ['example.test', 'not-in-report', 'raw-private-message', 'key-private', 'sk-test', log.client_ip, log.upstream_request_id]) expect(copied).not.toContain(secret)
+    const recent = dialog.getByRole('link', { name: '仅看此对象近 7 天: 渠道' })
+    expect(Object.fromEntries(new URL((await recent.getAttribute('href'))!, page.url()).searchParams)).toEqual({ limit: '50', hours: '168', channel_id: '8' })
+    await dialog.getByRole('link', { name: '在当前结果中筛选: 渠道' }).click()
+    await expect(page).toHaveURL(/channel_id=8/)
+    expect(Object.fromEntries(new URL(page.url()).searchParams)).toEqual({ limit: '50', hours: '1', group: 'pro', model: 'gpt-alpha', errors_only: 'true', channel_id: '8' })
+  } finally { await page.close() }
+})
 
 async function pagedLogs(page: Page) {
   await prepare(page)
@@ -784,17 +912,25 @@ for (const width of [390, 1366, 1920]) test(`管理日志失败信息 ${width}px
   await expect(page.getByRole('switch', { name: '只看失败' })).not.toBeChecked()
   expect(queries[0].searchParams.has('errors_only')).toBe(false)
   const cells = rows.first().locator('td')
-  await expect(cells.nth(2).getByText('失败', { exact: true })).toBeVisible()
-  await expect(cells.nth(2).getByText('batch_failed', { exact: true })).toBeVisible()
-  await expect(cells.nth(3)).toHaveText('hold-fixture-01')
-  expect((await cells.nth(2).boundingBox())!.width).toBeGreaterThanOrEqual(104)
-  expect((await cells.nth(3).boundingBox())!.width).toBeGreaterThanOrEqual(120)
-  for (const locator of [cells.nth(2).getByText('batch_failed', { exact: true }), cells.nth(3)]) {
-    expect(await locator.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+  if (width < 768) {
+    await expect(cells).toHaveCount(1)
+    for (const text of ['失败', 'batch_failed', 'hold-fixture-01', 'batch-image', 'OpenAI Primary']) {
+      await expect(cells.first().getByText(text, { exact: true })).toBeInViewport({ ratio: 1 })
+    }
+    expect(await table.evaluate(el => el.scrollWidth <= el.parentElement!.clientWidth + 1)).toBe(true)
+  } else {
+    await expect(cells.nth(2).getByText('失败', { exact: true })).toBeVisible()
+    await expect(cells.nth(2).getByText('batch_failed', { exact: true })).toBeVisible()
+    await expect(cells.nth(3)).toHaveText('hold-fixture-01')
+    expect((await cells.nth(2).boundingBox())!.width).toBeGreaterThanOrEqual(104)
+    expect((await cells.nth(3).boundingBox())!.width).toBeGreaterThanOrEqual(120)
+    for (const locator of [cells.nth(2).getByText('batch_failed', { exact: true }), cells.nth(3)]) {
+      expect(await locator.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+    }
+    expect((await cells.nth(4).boundingBox())!.width).toBeGreaterThanOrEqual(112)
+    expect(Math.abs((await rows.first().boundingBox())!.height - 44)).toBeLessThanOrEqual(1)
   }
-  expect((await cells.nth(4).boundingBox())!.width).toBeGreaterThanOrEqual(112)
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-  expect(Math.abs((await rows.first().boundingBox())!.height - (width < 768 ? 56 : 44))).toBeLessThanOrEqual(1)
   await page.screenshot({ path: `test-results/admin-log-failures-${width}.png`, animations: 'disabled' })
 
   await page.getByRole('button', { name: '展开 failed-batch 的明细', exact: true }).click()
@@ -1295,16 +1431,23 @@ for (const width of [320, 390, 1280]) {
     const identities = page.getByLabel('调用对象', { exact: true })
     const wrapper = page.getByRole('table').locator('..')
     await identities.scrollIntoViewIfNeeded()
-    const viewport = await page.getByRole('dialog').boundingBox()
-    const objects = await identities.boundingBox()
-    expect(objects!.width).toBeLessThanOrEqual(viewport!.width)
-    expect(objects!.x).toBeGreaterThanOrEqual(viewport!.x)
-    expect(objects!.x + objects!.width).toBeLessThanOrEqual(viewport!.x + viewport!.width)
-    await wrapper.evaluate((node) => { node.scrollLeft = node.scrollWidth })
-    const moved = await identities.boundingBox()
-    expect(moved!.x).toBeGreaterThanOrEqual(viewport!.x)
-    expect(moved!.x + moved!.width).toBeLessThanOrEqual(viewport!.x + viewport!.width)
-    expect(await identities.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true)
+    const insets = () => identities.evaluate(node => {
+      const drawer = node.closest('[role=dialog]')!.getBoundingClientRect()
+      const objects = node.getBoundingClientRect()
+      return { left: objects.left - drawer.left, right: drawer.right - objects.right, overflow: node.scrollWidth - node.clientWidth }
+    })
+    const before = await insets()
+    expect(before.left).toBeGreaterThanOrEqual(0)
+    expect(before.right).toBeGreaterThanOrEqual(0)
+    const scrolled = await wrapper.evaluate(node => {
+      node.scrollLeft = node.scrollWidth
+      return node.scrollLeft
+    })
+    if (width === 1280) expect(scrolled).toBeGreaterThan(0)
+    const after = await insets()
+    expect(after.left).toBeCloseTo(before.left, 1)
+    expect(after.right).toBeCloseTo(before.right, 1)
+    expect(after.overflow).toBeLessThanOrEqual(0)
     await page.screenshot({ path: `test-results/log-identities-${width}.png`, animations: 'disabled' })
   })
 }

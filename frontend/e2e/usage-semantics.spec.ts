@@ -40,6 +40,67 @@ async function prepare(page: Page, mode: 'account' | 'key' | 'legacy' | 'signed-
   return requests
 }
 
+for (const role of ['owner', 'member', 'restricted']) test(`退款定位 ${role}：遵守原有权限，单次核对不覆盖本密钥偏好`, async ({ page }) => {
+  const requests = await prepare(page, 'key')
+  await page.addInitScript(() => localStorage.setItem('okapi.usage-scope', 'key'))
+  const requestId = 'bd398d88-7b2b-440e-962a-257ee91303f4'
+  await page.route('**/api/me', route => route.fulfill({ json: {
+    user_id: 1, wallet_user_id: role === 'member' ? 9 : 1, role: 1, key_id: 2, has_web_session: false,
+    key_limits: { restricted: role === 'restricted' }, group: 'default', permissions: [], balance_micro: 3000000,
+  } }))
+  await page.route('**/api/me/ledger?*', route => route.fulfill({ json: { next_before: null, data: [{
+    event_id: 1, event_type: 'refund', source: 'admin', request_id: requestId, created_at: '2026-11-01T10:00:00Z',
+    tags: [], pool: 0, delta_micro: 1230000, balance_after_micro: 2400000,
+  }] } }))
+  await page.goto('/portal/ledger')
+  await page.getByRole('link', { name: /查看这笔退款/ }).click()
+  const scope = role === 'owner' ? 'user' : 'key'
+  for (const endpoint of ['/api/me/logs', '/api/me/logs/stat']) {
+    await expect.poll(() => requests.some(r => r.pathname === endpoint && r.searchParams.get('request_id') === requestId && r.searchParams.get('scope') === scope)).toBe(true)
+  }
+  if (role === 'owner') await expect(page.getByRole('button', { name: '全账户', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  else {
+    await expect(page.getByRole('button', { name: '全账户', exact: true })).toHaveCount(0)
+    await page.goto(`/portal/logs?request_id=${requestId}&scope=user`)
+    await expect(page.locator('[data-slot=log-filters]')).toContainText('本密钥')
+    expect(requests.some(r => r.pathname.startsWith('/api/me/logs') && r.searchParams.get('scope') === 'user')).toBe(false)
+  }
+  await page.getByRole('button', { name: '清除定位条件' }).click()
+  await expect(page.getByRole('button', { name: '本密钥', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  expect(await page.evaluate(() => localStorage.getItem('okapi.usage-scope'))).toBe('key')
+})
+
+test('退款定位：保留指定密钥时移除请求 ID，不能静默改查登录密钥', async ({ page }) => {
+  const requests = await prepare(page, 'key')
+  await page.addInitScript(() => localStorage.setItem('okapi.usage-scope', 'key'))
+  await page.goto('/portal/logs?scope=user&api_key_id=9&request_id=bd398d88-7b2b-440e-962a-257ee91303f4')
+  await page.getByRole('textbox', { name: '请求 ID', exact: true }).clear()
+  await page.getByRole('button', { name: '搜索', exact: true }).click()
+  await expect.poll(() => requests.some(r => r.pathname === '/api/me/logs' && r.searchParams.get('scope') === 'user'
+    && r.searchParams.get('api_key_id') === '9' && !r.searchParams.has('request_id'))).toBe(true)
+})
+
+test('支付订单 320px：时间、用途、实付与状态同屏，订单号展示尾号但复制完整值', async ({ page }) => {
+  await prepare(page)
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  await page.setViewportSize({ width: 320, height: 844 })
+  const no = 'okp20261215013000ABC99872'
+  await page.route('**/api/me/orders?*', route => route.fulfill({ json: { data: [1, 2].map(id => ({
+    id, order_no: id === 1 ? no : 'okp20261215013000WAL97823', kind: id === 1 ? 'subscription' : 'wallet', plan_name: id === 1 ? 'Pro 月付' : null,
+    amount_micro: 15000000, pay_amount: '108.00', currency: 'CNY', gateway: 'alipay', status: id === 1 ? 1 : 0,
+    created_at: '2026-12-15T01:30:00Z', paid_at: id === 1 ? '2026-12-15T01:48:00Z' : null,
+  })), next_before: null } }))
+  await page.goto('/portal/ledger?tab=orders')
+  const paid = page.locator('tbody tr').first()
+  for (const label of ['Pro 月付', '108.00 CNY', '已支付', '…ABC99872']) await expect(paid.getByText(label)).toBeInViewport({ ratio: 1 })
+  await expect(paid).toContainText('支付时间')
+  await expect(page.locator('tbody tr').last()).toContainText('钱包充值')
+  await expect(page.locator('tbody tr').last()).toContainText('待支付')
+  await paid.getByRole('button', { name: '复制' }).click()
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(no)
+  expect(await page.locator('main table').evaluate(el => el.scrollWidth <= el.parentElement!.clientWidth + 1)).toBe(true)
+})
+
 test('明确 key 范围保留在 URL，模型缓存覆盖按请求数累加', () => {
   expect(overviewSearch({ scope: 'key' }).scope).toBe('key')
   expect(portalLogSearch({ scope: 'key' }).scope).toBe('key')

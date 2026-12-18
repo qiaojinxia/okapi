@@ -116,6 +116,7 @@ export interface BreakdownRow extends CubeMetrics {
 }
 
 export interface BreakdownResp {
+  window?: TrendResp['window']
   days: number
   by: string
   scope: ScopeEcho

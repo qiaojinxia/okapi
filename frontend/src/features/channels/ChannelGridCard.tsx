@@ -52,6 +52,7 @@ export interface ChannelGridCardProps extends ChannelSummaryData {
   testing: boolean
   pinning: boolean
   statusPending: boolean
+  pickDisabled?: boolean
   onTogglePick: () => void
   onToggleStatus: (on: boolean) => void
   onTogglePin: () => void
@@ -81,6 +82,7 @@ export function ChannelGridCard({
   balancing,
   pinning,
   statusPending,
+  pickDisabled,
   onTogglePick,
   onToggleStatus,
   onTogglePin,
@@ -157,6 +159,7 @@ export function ChannelGridCard({
             <Checkbox
               srLabel={t('admin:batchPick', { name: displayName })}
               checked={selected}
+              disabled={pickDisabled}
               onChange={onTogglePick}
             />
             <ProviderMark

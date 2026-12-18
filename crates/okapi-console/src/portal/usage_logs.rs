@@ -94,9 +94,12 @@ fn push_keyset_cursor(
 pub async fn list(
     State(state): State<CoreState>,
     headers: HeaderMap,
-    Query(q): Query<LogsQuery>,
+    Query(mut q): Query<LogsQuery>,
 ) -> Result<Json<Value>, AppError> {
     let key = authenticate(&state, &headers).await?;
+    if q.request_id.is_some() && (key.member_user_id.is_some() || key.is_restricted()) {
+        q.scope = None;
+    }
     let window = q.window(&state.pg).await?;
     let select = r"SELECT jsonb_build_object(
             'id', b.id, 'request_id', b.request_id, 'model', b.model_name,
@@ -181,9 +184,12 @@ pub async fn list(
 pub async fn stat(
     State(state): State<CoreState>,
     headers: HeaderMap,
-    Query(q): Query<LogsQuery>,
+    Query(mut q): Query<LogsQuery>,
 ) -> Result<Json<Value>, AppError> {
     let key = authenticate(&state, &headers).await?;
+    if q.request_id.is_some() && (key.member_user_id.is_some() || key.is_restricted()) {
+        q.scope = None;
+    }
     let window = q.window(&state.pg).await?;
     // Deliberately ignore cursor/limit: the summary describes ALL matching ledger rows.
     // Refunds change the original row to 30, retaining its original amount and usage.

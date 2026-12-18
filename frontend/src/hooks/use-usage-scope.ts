@@ -25,15 +25,22 @@ function setScope(value: Scope) {
 }
 
 // 仅决定展示范围，不参与鉴权。旧登录记录通过同一账户的有效 web 会话兼容。
-export function useUsageScope(requested?: Scope) {
+export function useUsageScope(requested?: Scope, temporary = false) {
   const me = useMe()
   const mode = getLoginMode()
   const accountLogin = mode === 'account' || (mode === null && me.data?.has_web_session === true)
   const saved = useSyncExternalStore(subscribe, snapshot)
-  const scope: Scope = accountLogin ? 'user' : requested ?? saved ?? 'key'
-  useEffect(() => { if (requested && !accountLogin) setScope(requested) }, [requested, accountLogin])
+  const forceKey = temporary && !!me.data && me.data.key_id > 0 && (me.data.key_limits?.restricted === true
+    || (me.data.wallet_user_id ?? me.data.user_id) !== me.data.user_id)
+  const scope: Scope = forceKey ? 'key' : accountLogin ? 'user' : requested ?? saved ?? 'key'
+  useEffect(() => { if (requested && !accountLogin && !temporary) setScope(requested) }, [requested, accountLogin, temporary])
   const keyLabel = me.data?.key_name
     ? `${me.data.key_name} · ${me.data.key_prefix ?? `#${me.data.key_id}`}`
     : me.data ? `#${me.data.key_id}` : '—'
-  return { scope, setScope, accountLogin, keyLabel, ready: mode !== null || !me.isPending }
+  return {
+    scope, setScope, accountLogin: accountLogin && !forceKey, forceKey, keyLabel, preferredScope: accountLogin ? 'user' : saved,
+    ready: temporary ? me.isSuccess : mode !== null || !me.isPending,
+    lookupError: temporary && me.isError ? me.error : null,
+    retryLookup: me.refetch,
+  }
 }

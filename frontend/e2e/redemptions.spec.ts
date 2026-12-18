@@ -39,6 +39,46 @@ async function prepare(page: Page, notice = false) {
   return hits
 }
 
+test('兑换码权限：只有读取权限时不允许停用，也不查询整批数量', async ({ page }) => {
+  const hits = await prepare(page)
+  await page.route('**/api/me', route => route.fulfill({ json: { user_id: 1, key_id: 1, role: 10, group: 'default', permissions: ['pricing.read'], balance_micro: 0 } }))
+  await page.goto('/admin/codes')
+  await expect(page.locator('tbody tr').first().getByRole('button', { name: '停用整批' })).toBeDisabled()
+  expect(hits).toEqual(['?limit=10&offset=0'])
+})
+
+test('兑换码确认：核对整批数量，加载中、读取失败或数量为零不能提交', async ({ page }) => {
+  await prepare(page)
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  let attempts = 0
+  await page.route('**/admin/redemptions?*', async route => {
+    const params = new URL(route.request().url()).searchParams
+    if (!params.has('batch')) return route.fallback()
+    expect(params.get('batch')).toBe('fixture-batch')
+    expect(params.get('status')).toBe('1')
+    if (++attempts === 1) {
+      await gate
+      return route.fulfill({ status: 500, json: { error: { code: 'internal_error' } } })
+    }
+    return route.fulfill({ json: { total: 0, data: [] } })
+  })
+  await page.goto('/admin/codes')
+  await page.locator('tbody tr').first().getByRole('button', { name: '停用整批' }).click()
+  const modal = page.getByRole('alertdialog')
+  const submit = modal.getByRole('button', { name: '停用整批' })
+  await expect(modal).toContainText('正在核对')
+  await expect(submit).toBeDisabled()
+  release()
+  await expect(modal).toContainText('未能核对')
+  await expect(submit).toBeDisabled()
+  await modal.getByRole('button', { name: '重试' }).click()
+  await expect(modal).toContainText('没有可停用')
+  await expect(submit).toBeDisabled()
+  await modal.getByRole('button', { name: '取消' }).click()
+  expect(attempts).toBe(2)
+})
+
 test('兑换码默认每页10条，翻页回首行，筛选复位，末页正确停用下一页', async ({ page }) => {
   const hits = await prepare(page)
   await page.goto('/admin/codes')
@@ -84,7 +124,13 @@ for (const viewport of [{ width: 1280, height: 720 }, { width: 390, height: 844 
     expect(await table.evaluate((el) => el.parentElement!.scrollHeight > el.parentElement!.clientHeight)).toBe(true)
     // 横、纵溢出留在表内，滚动到底时页头与分页仍完整可见。
     await table.evaluate((el) => { el.parentElement!.scrollTop = el.parentElement!.scrollHeight })
-    await expect(page.getByRole('columnheader', { name: 'ID', exact: true })).toBeInViewport({ ratio: 1 })
+    if (viewport.width >= 768) await expect(page.getByRole('columnheader', { name: 'ID', exact: true })).toBeInViewport({ ratio: 1 })
+    else {
+      const last = table.locator('tbody tr').last()
+      await expect(last.getByText('fixture-batch')).toBeInViewport({ ratio: 1 })
+      await expect(last.getByRole('button', { name: '停用整批' })).toBeInViewport({ ratio: 1 })
+      expect(await table.evaluate(el => el.scrollWidth <= el.parentElement!.clientWidth + 1)).toBe(true)
+    }
     await expect(pager).toBeInViewport({ ratio: 1 })
     await expect.poll(() => page.evaluate(() => ({
       width: document.documentElement.scrollWidth <= innerWidth,

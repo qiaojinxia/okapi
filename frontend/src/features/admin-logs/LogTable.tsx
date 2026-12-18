@@ -13,7 +13,8 @@ import { EmptyState, ErrorState } from '@/components/ui/state'
 import { TBody, THead, Table, Td, Th, Tr } from '@/components/ui/table'
 import type { Pager } from '@/hooks/use-pagination'
 import { describeError } from '@/lib/i18n'
-import { dateTimeFormat } from '@/lib/intl-cache'
+import { useMediaQuery } from '@/hooks/use-media-query'
+import { logTime } from './log-time'
 import { maskEmails } from '@/lib/mask'
 import { RowDetail } from './RowDetail'
 import { useAdminLogs } from './api'
@@ -22,7 +23,8 @@ import { toParams } from './search'
 import type { Draft } from './search'
 
 export function LogTable({ applied, pager, q }: { applied: Draft; pager: Pager; q: ReturnType<typeof useAdminLogs> }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const compact = useMediaQuery('(width < 48rem)')
   const [expanded, setExpanded] = useState<string | null>(null)
   const detailId = useId()
   const params = toParams(applied, pager.offset, pager.limit)
@@ -41,6 +43,31 @@ export function LogTable({ applied, pager, q }: { applied: Draft; pager: Pager; 
     <div className="list-page-section">
       {rows.length === 0 ? (
         <EmptyState hint={t('admin:logsEmptyHint')} />
+      ) : compact ? (
+        <Table dense aria-label={t('admin:logsNav')} scrollResetKey={params} className="table-fixed">
+          <TBody>{rows.map(row => (
+            <Tr key={row.request_id} className="cursor-pointer" selected={expanded === row.request_id} aria-expanded={expanded === row.request_id} onClick={() => toggle(row.request_id)}>
+              <Td className="px-2 py-2">
+                <div className="flex items-center gap-1.5">
+                  <RowExpander open={expanded === row.request_id} name={row.request_id} controls={detailId} onToggle={() => toggle(row.request_id)} />
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                      <Badge dot variant={row.is_error ? 'destructive' : 'success'}>{t(row.is_error ? 'logs:failed' : 'logs:ok')}</Badge>
+                      <span className="min-w-20 flex-1 truncate font-mono text-xs font-medium" title={row.model}>{row.model}</span>
+                      <span className="font-semibold tabular-nums [overflow-wrap:anywhere]">{logMoney(row.amount_micro, i18n.language)}</span>
+                    </div>
+                    {row.error_code && <div className="truncate font-mono text-xs text-destructive-ink" title={row.error_code}>{row.error_code}</div>}
+                    <div className="flex flex-wrap items-baseline gap-x-2 text-xs text-muted-foreground">
+                      <span className="tabular-nums" title={logTime(row.ts, i18n.language, true)}>{logTime(row.ts, i18n.language)}</span>
+                      <span className="min-w-0 truncate" title={row.username}>{row.username || `#${row.user_id}`}</span>
+                      <span className="min-w-0 truncate">{row.channel_name ? maskEmails(row.channel_name) : row.channel_id > 0 ? `#${row.channel_id}` : t('admin:dashboardUnassignedChannel')}</span>
+                    </div>
+                  </div>
+                </div>
+              </Td>
+            </Tr>
+          ))}</TBody>
+        </Table>
       ) : (
         <Table dense stickyHeader aria-label={t('admin:logsNav')} scrollResetKey={params} className="min-w-[79rem] table-fixed [&_td:not(:first-child)]:px-2.5 [&_th:not(:first-child)]:px-2.5" wrapperClassName="[container-type:inline-size]">
           <colgroup>
@@ -90,7 +117,7 @@ const AdminLogRow = memo(function AdminLogRow({ row: r, open, detailId, onToggle
       <Td className="px-1 text-muted-foreground">
         <RowExpander open={open} name={r.request_id} controls={detailId} onToggle={() => onToggle(r.request_id)} />
       </Td>
-      <Td className="whitespace-nowrap tabular-nums text-muted-foreground">{dateTimeFormat(locale, { timeZone: 'UTC', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).format(new Date(r.ts))}</Td>
+      <Td className="whitespace-nowrap tabular-nums text-muted-foreground" title={logTime(r.ts, locale, true)}>{logTime(r.ts, locale)}</Td>
       <Td className="py-1">
         <div className="flex min-w-0 flex-col items-start leading-tight">
           <Badge dot variant={r.is_error ? 'destructive' : 'success'} className={r.error_code ? 'min-h-5 py-0' : undefined}>

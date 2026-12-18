@@ -14,7 +14,8 @@ import {
   SlidersHorizontal,
   Trash2,
 } from 'lucide-react'
-import { memo, useLayoutEffect, useMemo, useRef } from 'react'
+import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Drawer } from '@/components/ui/drawer'
 import { WorkspaceDraft } from '@/components/ui/workspace-panel'
 import { toast } from '@/components/ui/toast'
 import { useTranslation } from 'react-i18next'
@@ -62,8 +63,13 @@ export function ChannelsPage() {
   const { editor } = editing
   const fullEdit = editor !== null && !editor.quick
   const viewportRef = useRef<HTMLDivElement>(null)
-  const selectionCount = page.activeTab === 'list' ? page.picked.size : 0
+  const [reviewing, setReviewing] = useState(false)
+  const selectionCount = page.activeTab === 'list' && page.canBatch ? page.picked.size : 0
+  const selection = [...page.picked.values()]
+  const ids = selection.map(c => c.id)
+  const shownIds = new Set(page.visibleRows.map(({ channel }) => channel.id))
   const showSelectionBar = selectionCount > 0
+  if (reviewing && !showSelectionBar) setReviewing(false)
   const showWorkspace = page.activeTab !== 'list'
   const hiddenPicked = showSelectionBar
     ? selectionCount - page.visibleRows.filter(({ channel }) => page.picked.has(channel.id)).length
@@ -99,6 +105,14 @@ export function ChannelsPage() {
   useLayoutEffect(() => {
     latest.current = { page, confirm, t, replaceCreate }
   })
+  const runBatch = (action: 'enable' | 'disable' | 'delete' | 'clear_cooldown') => {
+    const current = latest.current.page
+    if (!current.canBatch || current.picked !== page.picked || current.activeTab !== 'list' || current.channels.isPlaceholderData) {
+      toast.warning(t('admin:channelPickChanged'))
+      return
+    }
+    if (!current.batch.isPending) current.batch.mutate({ action, ids })
+  }
   const actions = useMemo<ChannelRowActions>(() => ({
     togglePick: (c) => latest.current.page.togglePick(c.id),
     toggleStatus: (c, on) => latest.current.page.setStatus.mutate({ id: c.id, status: on ? 1 : 2 }),
@@ -128,6 +142,7 @@ export function ChannelsPage() {
   const rowState = (item: EnrichedChannelRow) => ({
     item,
     selected: page.picked.has(item.channel.id),
+    pickDisabled: !page.canBatch || page.channels.isPlaceholderData || page.batch.isPending,
     hourlyStart: page.health.data?.hourly_start,
     healthState: page.healthState,
     usageState: page.usageState,
@@ -142,7 +157,7 @@ export function ChannelsPage() {
     <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-2 px-1 py-1 sm:px-4">
       <Checkbox
         checked={page.allPicked}
-        disabled={page.channels.isPlaceholderData}
+        disabled={!page.canBatch || page.batch.isPending || page.channels.isPlaceholderData || page.visibleRows.length === 0}
         indeterminate={page.somePicked && !page.allPicked}
         label={t(compactLabels ? 'admin:channelPickAllShort' : 'admin:batchPickAll')}
         srLabel={t('admin:batchPickAll')}
@@ -150,7 +165,7 @@ export function ChannelsPage() {
         onChange={page.togglePickAll}
       />
       <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5 sm:gap-2">
-        {page.issueCount > 0 && (
+        {(page.issueCount > 0 || page.attentionOnly) && (
           <button
             type="button"
             data-slot="channel-attention-filter"
@@ -392,7 +407,13 @@ export function ChannelsPage() {
               aria-busy={page.channels.isPlaceholderData || undefined}
               className="min-h-0 min-w-0 w-full flex-1 overflow-y-auto overscroll-contain px-0.5 pb-1"
             >
-              {page.viewMode === 'cards' ? (
+              {page.attentionOnly && page.visibleRows.length === 0 ? <>
+                {listControlBar}
+                <EmptyState title={t('admin:channelNoIssuesHere')} action={<div className="flex flex-wrap justify-center gap-2">
+                  <Button variant="outline" onClick={() => page.setAttentionOnly(false)}>{t('admin:channelResetIssues')}</Button>
+                  {page.pager.offset + page.pager.limit < page.total && <Button onClick={() => page.pager.onOffset(page.pager.offset + page.pager.limit)}>{t('common:nextPage')}</Button>}
+                </div>} />
+              </> : page.viewMode === 'cards' ? (
                 <div className="@container/cards flex flex-col gap-2">
                   <div className="sticky top-0 z-10 bg-background">
                     {listControlBar}
@@ -433,48 +454,54 @@ export function ChannelsPage() {
         <Pagination {...page.pager} total={page.channels.data?.total} />
       </TabPanel>
 
-      <SelectionBar
-        count={selectionCount}
-        onClear={() => page.setPicked(new Set())}
-      >
+      <SelectionBar count={selectionCount} onClear={page.clearSelection} onReview={() => setReviewing(true)}>
         {hiddenPicked > 0 && !page.channels.isPlaceholderData && (
           <span className="inline-flex items-center gap-1 text-xs font-medium text-warning-ink" role="status">
             <AlertTriangle aria-hidden className="size-3.5" />{t('admin:channelPickedElsewhere', { n: hiddenPicked })}
           </span>
         )}
-        <Button size="sm" variant="outline" loading={page.batch.isPending} onClick={() => page.batch.mutate('enable')}>
+        <Button size="sm" variant="outline" loading={page.batch.isPending} disabled={page.channels.isPlaceholderData} onClick={() => runBatch('enable')}>
           <Power className="h-3.5 w-3.5" />
-          {t('common:enabled')}
+          {t('common:enable')}
         </Button>
-        <Button size="sm" variant="outline" loading={page.batch.isPending} onClick={() => page.batch.mutate('disable')}>
+        <Button size="sm" variant="outline" loading={page.batch.isPending} disabled={page.channels.isPlaceholderData} onClick={() => {
+          const disable = () => runBatch('disable')
+          if (hiddenPicked === 0) return disable()
+          confirm({
+            title: t('admin:channelBulkPause', { n: ids.length }),
+            description: <>
+              <p>{t('admin:channelBulkRange', { n: hiddenPicked })}</p>
+              <ul className="mt-2 space-y-1 text-foreground">
+                {selection.map(c => <li key={c.id}>#{c.id} · {c.name}{!shownIds.has(c.id) && <span className="ms-2 text-warning-ink">{t('admin:channelOutside')}</span>}</li>)}
+              </ul>
+            </>,
+            confirmLabel: t('common:disable'), onConfirm: disable,
+          })
+        }}>
           <PowerOff className="h-3.5 w-3.5" />
-          {t('common:disabled')}
+          {t('common:disable')}
         </Button>
-        <Button size="sm" variant="outline" onClick={() => page.setBatchEdit(true)}>
+        <Button size="sm" variant="outline" disabled={page.batch.isPending} onClick={() => page.setBatchEdit(true)}>
           <SlidersHorizontal className="h-3.5 w-3.5" />
           {t('admin:channelBatchEdit')}
         </Button>
-        <Button size="sm" variant="outline" onClick={() => page.setBatchEgress(true)}>
+        <Button size="sm" variant="outline" disabled={page.batch.isPending} onClick={() => page.setBatchEgress(true)}>
           <Globe className="h-3.5 w-3.5" />
           {t('admin:egressBatchAction')}
         </Button>
-        <Button
-          size="sm"
-          variant="outline"
-          loading={page.batch.isPending}
-          onClick={() => page.batch.mutate('clear_cooldown')}
-        >
+        <Button size="sm" variant="outline" loading={page.batch.isPending} disabled={page.channels.isPlaceholderData} onClick={() => runBatch('clear_cooldown')}>
           <RotateCcw className="h-3.5 w-3.5" />
           {t('admin:channelBatchClearCooldown')}
         </Button>
         <Button
           size="sm"
           variant="destructive"
+          disabled={page.batch.isPending || page.channels.isPlaceholderData}
           onClick={() =>
             confirm({
               title: t('common:confirmDeleteTitle', { name: `${page.picked.size}` }),
               description: t('common:confirmBatchDelete', { n: page.picked.size }),
-              onConfirm: () => page.batch.mutate('delete'),
+              onConfirm: () => runBatch('delete'),
             })
           }
         >
@@ -483,6 +510,21 @@ export function ChannelsPage() {
         </Button>
       </SelectionBar>
 
+      {reviewing && showSelectionBar && <Drawer onClose={() => setReviewing(false)} title={t('admin:channelReview')}
+        description={t('common:selectedCount', { n: selectionCount })}>
+        <ul className="divide-y divide-border">
+          {selection.map(c => <li key={c.id} className="flex min-w-0 items-center justify-between gap-3 py-2">
+            <div className="min-w-0">
+              <strong className="text-sm font-medium [overflow-wrap:anywhere]">{c.name}</strong>
+              <div className="text-xs text-muted-foreground">#{c.id} · {t(c.status === 1 ? 'common:enabled' : 'common:disabled')}
+                {!shownIds.has(c.id) && <span className="ms-2 text-warning-ink">{t('admin:channelOutside')}</span>}
+              </div>
+            </div>
+            <Button variant="outline" size="sm" className="max-md:min-h-11" aria-label={t('admin:channelRemovePick', { name: `${c.name} #${c.id}` })}
+              onClick={() => { page.togglePick(c.id); if (selectionCount === 1) setReviewing(false) }}>{t('common:clearSelection')}</Button>
+          </li>)}
+        </ul>
+      </Drawer>}
       {dialog}
       {editor && editingChannel && (
         <ChannelDrawer
@@ -505,20 +547,20 @@ export function ChannelsPage() {
       {page.diagnosing && <RouteDiagnosisDrawer onClose={() => page.setDiagnosing(false)} />}
       {page.batchEdit && (
         <BatchChannelsDrawer
-          ids={[...page.picked]}
+          ids={ids}
           onClose={() => page.setBatchEdit(false)}
           onDone={() => {
-            page.setPicked(new Set())
+            page.clearSelection()
             page.invalidate()
           }}
         />
       )}
       {page.batchEgress && (
         <BatchEgressDrawer
-          ids={[...page.picked]}
+          ids={ids}
           onClose={() => page.setBatchEgress(false)}
           onDone={() => {
-            page.setPicked(new Set())
+            page.clearSelection()
             page.invalidate()
           }}
         />
@@ -542,10 +584,11 @@ interface ChannelRowActions {
 }
 
 /// 一行渠道（列表行或卡片）：入参都是原始值或引用稳定的对象，没变就整行跳过渲染。
-const ChannelRowView = memo(function ChannelRowView({ view, item, selected, hourlyStart, healthState, usageState, testing, balancing, pinning, statusPending, actions }: {
+const ChannelRowView = memo(function ChannelRowView({ view, item, selected, pickDisabled, hourlyStart, healthState, usageState, testing, balancing, pinning, statusPending, actions }: {
   view: ChannelViewMode
   item: EnrichedChannelRow
   selected: boolean
+  pickDisabled: boolean
   hourlyStart?: number
   healthState: ReportState
   usageState: ReportState
@@ -561,6 +604,7 @@ const ChannelRowView = memo(function ChannelRowView({ view, item, selected, hour
     enabled: item.enabled,
     orphan: item.orphan,
     selected,
+    pickDisabled,
     rowHealth: item.rowHealth,
     rowStat: item.rowStat,
     hourlyStart,

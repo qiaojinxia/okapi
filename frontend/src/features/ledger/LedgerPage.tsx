@@ -12,6 +12,8 @@ import { TableSkeleton } from '@/components/ui/skeleton'
 import { EmptyState, ErrorState } from '@/components/ui/state'
 import { TBody, THead, Table, Td, Th, Tr } from '@/components/ui/table'
 import { Tabs } from '@/components/ui/tabs'
+import { useMe } from '@/hooks/use-auth'
+import { useMediaQuery } from '@/hooks/use-media-query'
 import { DEFAULT_PAGE_SIZE } from '@/hooks/use-pagination'
 import { apiFetch } from '@/lib/api'
 import { describeError } from '@/lib/i18n'
@@ -111,6 +113,8 @@ function LoadMore({
 function LedgerTable() {
   const { t, i18n } = useTranslation()
   const locale = i18n.language
+  const me = useMe().data
+  const accountLookup = me && (me.wallet_user_id ?? me.user_id) === me.user_id && !me.key_limits?.restricted
   const q = usePaged<LedgerRow>(qk.myLedger, '/api/me/ledger')
   if (q.isError) return <ErrorState message={describeError(q.error)} onRetry={() => void q.refetch()} />
   if (q.isPending) return <TableSkeleton rows={6} cols={5} />
@@ -119,8 +123,8 @@ function LedgerTable() {
 
   return (
     <div className="list-page-section">
-      <Table stickyHeader>
-        <THead>
+      <Table stickyHeader className="max-md:table-fixed max-md:[&_td]:h-auto max-md:[&_td]:p-0">
+        <THead className="max-md:sr-only max-md:!absolute">
           <Tr>
             <Th>{t('logs:time')}</Th>
             <Th>{t('portal:ledgerSource')}</Th>
@@ -131,19 +135,20 @@ function LedgerTable() {
         </THead>
         <TBody>
           {rows.map((r) => (
-            <Tr key={r.event_id}>
-              <Td className="whitespace-nowrap text-xs">
+            <Tr key={r.event_id} className="max-md:grid max-md:grid-cols-2 max-md:items-center max-md:gap-x-2 max-md:gap-y-1 max-md:px-3 max-md:py-3">
+              <Td className="whitespace-nowrap text-xs text-muted-foreground max-md:col-span-full max-md:row-start-2">
                 {dayjs(r.created_at).format('YYYY-MM-DD HH:mm')}
               </Td>
-              <Td>
+              <Td className="max-md:col-start-1 max-md:row-start-1">
                 <Badge dot variant={sourceVariant(r)}>{t(`portal:ledgerSource_${r.source}`)}</Badge>
               </Td>
               {/* 进账绿、出账默认色：符号 + 颜色双编码，色弱用户也读得出方向 */}
-              <Td numeric className={r.delta_micro > 0 ? 'font-medium text-success-ink' : 'font-medium'}>
+              <Td numeric className={`max-md:whitespace-normal max-md:[overflow-wrap:anywhere] ${r.delta_micro > 0 ? 'font-medium text-success-ink' : 'font-medium'}`}>
                 {r.delta_micro > 0 ? '+' : ''}
                 {formatMoney(r.delta_micro, locale)}
               </Td>
-              <Td numeric className="text-xs text-muted-foreground">
+              <Td numeric className="text-xs text-muted-foreground max-md:col-span-full max-md:whitespace-normal">
+                <span className="md:hidden">{t('portal:ledgerBalanceAfter')} </span>
                 {r.balance_after_micro === null ? '—' : formatMoney(r.balance_after_micro, locale)}
                 {r.pool === 1 && (
                   <Badge variant="outline" className="ml-1.5 align-middle">
@@ -151,21 +156,14 @@ function LedgerTable() {
                   </Badge>
                 )}
               </Td>
-              <Td className="min-w-48 text-xs">
-                {describe(r, t)}
-                {r.request_id && (
-                  <>
-                    {' '}
-                    <Link
-                      to="/portal/logs"
-                      search={{ request_id: r.request_id }}
-                      className="rounded-sm font-mono text-muted-foreground underline decoration-dotted outline-none hover:text-primary-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
-                      title={r.request_id}
-                    >
-                      {r.request_id.slice(0, 8)}…
-                    </Link>
-                  </>
-                )}
+              <Td className="text-xs max-md:col-span-full max-md:flex max-md:flex-wrap max-md:items-center max-md:justify-between max-md:gap-1 md:min-w-48">
+                <span>{describe(r, t)}</span>
+                {r.request_id && <Link to="/portal/logs"
+                  search={{ request_id: r.request_id, scope: accountLookup ? 'user' : 'key' }}
+                  className="inline-flex min-h-8 items-center gap-1 rounded-sm text-primary-ink underline decoration-dotted underline-offset-4 hover:decoration-solid focus-visible:outline-2 focus-visible:outline-ring max-md:min-h-11"
+                  title={r.request_id}>
+                  {r.event_type === 'refund' && t('portal:refundLookup')}<span className="font-mono">{r.request_id.slice(0, 8)}…</span>
+                </Link>}
               </Td>
             </Tr>
           ))}
@@ -199,6 +197,8 @@ function describe(r: LedgerRow, t: (k: string, o?: Record<string, unknown>) => s
 
 interface OrderRow {
   id: number
+  kind?: 'subscription' | 'wallet'
+  plan_name?: string | null
   order_no: string
   amount_micro: number
   currency: string
@@ -219,6 +219,7 @@ const ORDER_STATUS: Record<OrderRow['status'], { key: string; variant: 'muted' |
 function OrdersTable() {
   const { t, i18n } = useTranslation()
   const locale = i18n.language
+  const compact = useMediaQuery('(width < 48rem)')
   const q = usePaged<OrderRow>(qk.myOrders, '/api/me/orders')
   if (q.isError) return <ErrorState message={describeError(q.error)} onRetry={() => void q.refetch()} />
   if (q.isPending) return <TableSkeleton rows={6} cols={5} />
@@ -227,39 +228,48 @@ function OrdersTable() {
 
   return (
     <div className="list-page-section">
-      <Table stickyHeader>
-        <THead>
-          <Tr>
-            <Th>{t('logs:time')}</Th>
-            <Th>{t('portal:orderNo')}</Th>
-            <Th numeric>{t('portal:orderCredit')}</Th>
-            <Th>{t('portal:orderPaid')}</Th>
-            <Th>{t('portal:orderGateway')}</Th>
-            <Th>{t('common:status')}</Th>
-          </Tr>
-        </THead>
+      <p className="text-xs leading-5 text-muted-foreground">{t('portal:orderStatusHint')}</p>
+      <Table stickyHeader={!compact} className={compact ? 'table-fixed' : undefined}>
+        {!compact && <THead><Tr>
+          <Th>{t('portal:orderPurpose')}</Th>
+          <Th>{t('common:status')}</Th>
+          <Th numeric>{t('portal:orderPaid')}</Th>
+          <Th numeric>{t('portal:orderPrice')}</Th>
+          <Th>{t('portal:orderGateway')}</Th>
+          <Th>{t('portal:orderCreatedAt')} / {t('portal:orderPaidAt')}</Th>
+          <Th>{t('portal:orderNo')}</Th>
+        </Tr></THead>}
         <TBody>
-          {rows.map((r) => {
+          {rows.map(r => {
             const st = ORDER_STATUS[r.status]
-            return (
-              <Tr key={r.id}>
-                <Td className="whitespace-nowrap text-xs">
-                  {dayjs(r.created_at).format('YYYY-MM-DD HH:mm')}
-                </Td>
-                <Td>
-                  <CopyText value={r.order_no} />
-                </Td>
-                <Td numeric>{formatMoney(r.amount_micro, locale)}</Td>
-                {/* 原币种金额是后端 NUMERIC 文本，直接拼货币码，不经浮点 */}
-                <Td className="text-xs">{r.pay_amount ? `${r.pay_amount} ${r.currency}` : '—'}</Td>
-                <Td>
-                  <Badge variant="muted">{r.gateway}</Badge>
-                </Td>
-                <Td>
-                  <Badge dot variant={st.variant}>{t(`portal:orderStatus_${st.key}`)}</Badge>
-                </Td>
-              </Tr>
-            )
+            const purpose = r.kind === 'subscription' ? [t('portal:orderSubscription'), r.plan_name].filter(Boolean).join(' · ') : t(r.kind === 'wallet' ? 'portal:orderWallet' : 'portal:orderUnknown')
+            const status = <Badge dot variant={st.variant}>{t(`portal:orderStatus_${st.key}`)}</Badge>
+            const paid = r.pay_amount ? `${r.pay_amount} ${r.currency}` : '—'
+            const amount = formatMoney(r.amount_micro, locale)
+            const created = dayjs(r.created_at).format('YYYY-MM-DD HH:mm')
+            const paidAt = r.paid_at && dayjs(r.paid_at).format('YYYY-MM-DD HH:mm')
+            return compact ? <Tr key={r.id}><Td className="space-y-1.5 py-3" data-slot="order-summary">
+              <div className="flex flex-wrap items-center justify-between gap-2 font-medium">
+                <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{purpose}</span>
+                <span className="tabular-nums">{paid}</span>{status}
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-x-2 text-xs text-muted-foreground">
+                <span>{t('portal:orderCreatedAt')} {created}</span>
+                <CopyText value={r.order_no} display={`…${r.order_no.slice(-8)}`} className="[&_button]:size-9" />
+              </div>
+              <div className="flex flex-wrap justify-between gap-x-2 text-xs text-muted-foreground">
+                <span>{r.gateway} · {amount}</span>
+                {paidAt && <span>{t('portal:orderPaidAt')} {paidAt}</span>}
+              </div>
+            </Td></Tr> : <Tr key={r.id}>
+              <Td className="max-w-48 text-sm [overflow-wrap:anywhere]">{purpose}</Td>
+              <Td>{status}</Td>
+              <Td numeric>{paid}</Td>
+              <Td numeric>{amount}</Td>
+              <Td><Badge variant="muted">{r.gateway}</Badge></Td>
+              <Td className="whitespace-nowrap text-xs tabular-nums">{created}<div className="text-muted-foreground">{paidAt ?? '—'}</div></Td>
+              <Td><CopyText value={r.order_no} /></Td>
+            </Tr>
           })}
         </TBody>
       </Table>
