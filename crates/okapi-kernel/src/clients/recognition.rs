@@ -636,7 +636,10 @@ mod tests {
         assert_eq!(dsh_via_title.signal, ClientSignal::AttributionHeader);
         let dsh_via_referer = detect_client_identity(&hm(&[
             ("user-agent", "OpenAI/JS 4.73.0"),
-            ("http-referer", "https://github.com/deepseek-ai/deepseek-harness"),
+            (
+                "http-referer",
+                "https://github.com/deepseek-ai/deepseek-harness",
+            ),
         ]));
         assert_eq!(dsh_via_referer.id, "deepseek-harness");
         assert_eq!(dsh_via_referer.signal, ClientSignal::AttributionHeader);
