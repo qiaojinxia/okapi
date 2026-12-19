@@ -10,6 +10,7 @@ import { ChoiceRail, choiceStyles, revealChoice } from './choice-rail'
 export interface TabItem {
   id: string
   label: string
+  shortLabel?: string
   icon?: LucideIcon
   groupLabel?: string
   /// 右侧计数徽章（待处理条数等）。
@@ -103,6 +104,7 @@ export function Tabs({
             role="tab"
             id={`${tabsId}-${item.id}`}
             aria-controls={item.panelId}
+            aria-label={item.shortLabel ? item.label : undefined}
             aria-description={item.dirty ? t('common:unsavedLeaveTitle') : undefined}
             aria-selected={on}
             tabIndex={entry === item.id ? 0 : -1}
@@ -159,7 +161,10 @@ export function Tabs({
                   )}
                 />
               )}
-              {item.dirty === undefined ? item.label : <span className="max-w-[min(52vw,18rem)] truncate" title={item.label}>{item.label}</span>}
+              {item.shortLabel ? <>
+                <span className="min-w-0 truncate @min-[39rem]/tabs:hidden" title={item.label}>{item.shortLabel}</span>
+                <span className="hidden @min-[39rem]/tabs:inline">{item.label}</span>
+              </> : item.dirty === undefined ? item.label : <span className="max-w-[min(52vw,18rem)] truncate" title={item.label}>{item.label}</span>}
               {item.dirty && <span aria-hidden data-slot="tab-dirty" className="size-1.5 shrink-0 rounded-full bg-warning" />}
               {item.count !== undefined && <TabCount n={item.count} active={on} />}
             </span>

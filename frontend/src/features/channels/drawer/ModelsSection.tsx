@@ -33,6 +33,7 @@ export function ModelsSection({ f, channel, poolsOpen, discover, onDone, onPools
     <>
       {only !== 'pools' && <FieldGroup
         title={t('admin:groupModels')}
+        className={isEdit && !only ? '[&_[data-slot=field-group-title]]:sr-only' : undefined}
         hint={
           modelsHintKey
             ? t(modelsHintKey)
@@ -40,10 +41,10 @@ export function ModelsSection({ f, channel, poolsOpen, discover, onDone, onPools
               ? t('admin:cloudModelsHint')
               : oauth
                 ? t('admin:oauthModelsHint')
-                : t('admin:groupModelsHint')
+                : isEdit && !only ? undefined : t('admin:groupModelsHint')
         }
       >
-        <ModelPicker value={models} onChange={setModels} />
+        <ModelPicker value={models} onChange={setModels} compact={isEdit} />
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="d-models">{t('admin:modelsManual')}</Label>
           <ModelTagsInput
@@ -55,7 +56,7 @@ export function ModelsSection({ f, channel, poolsOpen, discover, onDone, onPools
         </div>
         {(isEdit || !oauth) && (
           // 新建时凭证在引导的上一步已经填好，这里总能拉
-          <Button size="sm" variant="outline" className="self-start" disabled={!canDiscover || discover.isPending}
+          <Button size="sm" variant="outline" className="self-start max-md:min-h-11" disabled={!canDiscover || discover.isPending}
             onClick={() => discover.mutate()}>
             {t('admin:fetchModels')}
           </Button>

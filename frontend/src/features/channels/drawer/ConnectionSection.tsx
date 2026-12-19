@@ -172,6 +172,7 @@ export function ConnectionSection({
   const baseField = <div className="flex flex-col gap-1.5">
     <Field htmlFor="d-base" label={t('admin:apiBase')} error={isEdit && !f.endpointValid ? t('admin:channelStepNeedEndpoint') : undefined}>
       <Input id="d-base" value={form.api_base} placeholder={defaultBase ?? apiBasePlaceholder(form.provider, account.descriptor)} required={endpointRequired}
+        className={isEdit ? 'max-md:min-h-11' : undefined}
         onChange={(e) => setForm((f) => ({ ...f, api_base: e.target.value }))} />
     </Field>
     {needsVersionSegment(form.provider, form.api_base, account.descriptor) && (
@@ -183,7 +184,11 @@ export function ConnectionSection({
   return (
     <>
       {!egressOnly && <>
-      <FieldGroup title={t('admin:groupBasic')} hint={t('admin:groupBasicHint')}>
+      <FieldGroup
+        title={t('admin:groupBasic')}
+        hint={isEdit ? undefined : t('admin:groupBasicHint')}
+        className={isEdit ? '[&>div:first-child]:sr-only' : undefined}
+      >
         {!isEdit && showQuickProviders && (
           <div className="flex flex-col gap-2">
             <span className="text-xs font-medium text-muted-foreground">{t('admin:channelQuickProviders')}</span>
@@ -346,26 +351,35 @@ export function ConnectionSection({
             </div>
           </div>
         )}
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <div className={cn('grid grid-cols-1 gap-4 sm:grid-cols-2', isEdit && 'max-sm:gap-y-3')}>
           <Field htmlFor="d-name" label={t('admin:channelName')}
             error={isEdit && form.name.trim() === '' ? t('admin:channelNameRequired') : undefined}>
-            <Input id="d-name" value={form.name}
+            <Input id="d-name" value={form.name} className={isEdit ? 'max-md:min-h-11' : undefined}
               onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} />
           </Field>
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="d-provider">{t('admin:provider')}</Label>
-            {isEdit ? (
-              // 协议决定请求转换路径，改了等于换渠道语义；已有渠道只读，需要换就新建
-              <Input id="d-provider" value={providerLabel(form.provider)} readOnly className="opacity-60" />
-            ) : (
+          {isEdit ? (
+            <div className="flex min-w-0 items-baseline gap-2 sm:flex-col sm:items-start sm:gap-1.5">
+              <Label htmlFor="d-provider" className="shrink-0">{t('admin:provider')}</Label>
+              <div className="flex min-w-0 max-w-full flex-wrap items-baseline gap-x-2 gap-y-0.5 sm:py-3 md:py-2">
+                <input id="d-provider" readOnly value={providerLabel(form.provider)} aria-describedby="d-provider-hint"
+                  className="peer sr-only" onFocus={(event) => event.currentTarget.select()} />
+                <span aria-hidden className="min-w-0 rounded-sm text-sm font-medium select-all [overflow-wrap:anywhere] peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-ring">
+                  {providerLabel(form.provider)}
+                </span>
+                <span id="d-provider-hint" className="text-xs text-muted-foreground">{t('admin:channelProtocolFixed')}</span>
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="d-provider">{t('admin:provider')}</Label>
               <Select
                 id="d-provider"
                 value={form.provider}
                 onChange={selectProvider}
                 options={selectProviderIds.map((p) => ({ value: p, label: providerLabel(p) }))}
               />
-            )}
-          </div>
+            </div>
+          )}
           {endpointRequired && <div className="sm:col-span-2">{baseField}</div>}
         </div>
       </FieldGroup>
@@ -390,7 +404,7 @@ export function ConnectionSection({
               >
                 <Input
                   id={extraSetting.id}
-                  className="w-56"
+                  className={cn('w-56', isEdit && 'max-w-full max-md:min-h-11')}
                   value={settings[extraSetting.key] ?? ''}
                   placeholder={extraSetting.placeholder}
                   onChange={(e) => {

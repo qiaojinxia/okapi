@@ -96,7 +96,9 @@ export function OptionalSection({ id, title, summary, hint, error, dirtyLabel, h
             const footer = workspace?.querySelector('footer')
             if (section && footer && viewport && section.firstElementChild === document.activeElement) {
               const { top, bottom } = section.getBoundingClientRect()
-              const shift = Math.min(top - viewport.getBoundingClientRect().top - 8, bottom - footer.getBoundingClientRect().top + 8)
+              const tabs = workspace?.querySelector<HTMLElement>('[data-slot="workspace-section-tabs"]')
+              const visibleTop = Math.max(viewport.getBoundingClientRect().top, tabs?.getBoundingClientRect().bottom ?? 0)
+              const shift = Math.min(top - visibleTop - 8, bottom - footer.getBoundingClientRect().top + 8)
               if (shift > 0) viewport.scrollBy({ top: shift, behavior: reduced ? 'instant' : 'smooth' })
             }
           } else {

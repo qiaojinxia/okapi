@@ -4,6 +4,7 @@ import type { ComponentProps, ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ArrowUpRight } from 'lucide-react'
 import { Button } from './button'
+import { cn } from '@/lib/utils'
 import { Drawer } from './drawer'
 import { GuidedWorkspace } from './guided-workspace'
 
@@ -44,7 +45,8 @@ export function WorkspacePanel({ id, labelledBy, active, onEscape, ...workspace 
   }, [active, onEscape])
   return (
     <div ref={panel} id={id} role="tabpanel" tabIndex={0} aria-labelledby={labelledBy} hidden={!active}
-      className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain rounded-xl [container-type:size] [scroll-padding-block:1rem_6rem] [scrollbar-gutter:stable] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring motion-safe:animate-panel-enter">
+      className={cn('min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain rounded-xl [container-type:size] [scrollbar-gutter:stable] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
+        workspace.compactHeader ? '[scroll-padding-block:4.5rem_7rem]' : '[scroll-padding-block:1rem_6rem] motion-safe:animate-panel-enter')}>
       <GuidedWorkspace {...workspace} />
     </div>
   )

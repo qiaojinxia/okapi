@@ -649,6 +649,64 @@ async function openRuleEditor(page: Page, settings: Json, model_mapping: Record<
   }
 }
 
+test('渠道编辑横屏：工具栏不挤占表单，滚动后可操作并能到达保存按钮', async ({ page }) => {
+  await page.setViewportSize({ width: 568, height: 320 })
+  const { editor, behavior, save } = await openRuleEditor(page, {})
+  await behavior.click()
+  const viewport = page.locator('#channels-panel-edit')
+  await viewport.evaluate(el => { el.scrollTop = 280 })
+  const bounds = (await viewport.boundingBox())!
+  const tabs = (await editor.getByRole('tablist').first().boundingBox())!
+  expect(tabs.y + tabs.height).toBeLessThanOrEqual(bounds.y)
+  await editor.getByRole('switch', { name: '按响应模型计费' }).check()
+  await save.click({ trial: true })
+  await expect(save).toBeInViewport({ ratio: 1 })
+})
+
+for (const width of [320, 1440]) test(`渠道编辑导航 ${width}px：长页切签不丢焦，回到首项且保留草稿`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 800 })
+  const { editor, behavior, patches } = await openRuleEditor(page, {})
+  const viewport = page.locator('#channels-panel-edit')
+  const rail = editor.getByRole('tablist').first()
+  const scheduling = rail.getByRole('tab', { name: '调度', exact: true })
+  const visible = async () => {
+    const box = (await rail.boundingBox())!
+    const bounds = (await viewport.boundingBox())!
+    expect(box.y).toBeGreaterThanOrEqual(bounds.y)
+    expect(box.y + box.height).toBeLessThanOrEqual(bounds.y + bounds.height)
+    expect(await rail.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+    expect(box.height).toBeLessThanOrEqual(52)
+  }
+  await behavior.click()
+  const policy = editor.locator('#d-tool-loss')
+  await expect(policy).toHaveAccessibleDescription(/托管工具.*客户端工具/)
+  await policy.selectOption('strict')
+  await expect(policy).toHaveAccessibleDescription('只要有工具无法转换，就拒绝请求。')
+  await policy.selectOption('allow')
+  await expect(policy).toHaveAccessibleDescription(/继续转发请求/)
+  const toggle = editor.getByRole('switch', { name: '按响应模型计费' })
+  await toggle.check()
+  const mark = (await behavior.locator('[data-slot=tab-dirty]').boundingBox())!
+  const activeTab = (await behavior.boundingBox())!
+  expect(mark.x + mark.width).toBeLessThanOrEqual(activeTab.x + activeTab.width)
+  expect(mark.y).toBeGreaterThanOrEqual(activeTab.y)
+  await viewport.evaluate(el => { el.scrollTop = 480 })
+  await visible()
+  await behavior.press('ArrowLeft')
+  await expect(scheduling).toBeFocused()
+  await scheduling.press('Enter')
+  await expect(scheduling).toHaveAttribute('aria-selected', 'true')
+  const start = editor.locator('#channel-schedule-options > summary')
+  await expect(start).toBeInViewport({ ratio: 1 })
+  await visible()
+  await start.click({ trial: true })
+  await behavior.click()
+  await expect(toggle).toBeChecked()
+  await expect(behavior.locator('[data-slot=tab-dirty]')).toBeVisible()
+  await expect(editor.locator('#channel-behavior-options > summary')).toBeInViewport({ ratio: 1 })
+  expect(patches()).toHaveLength(0)
+})
+
 test('渠道设置：行为页签按实际修改标记，恢复或保存后清除', async ({ page }) => {
   const { editor, behavior, save, patches } = await openRuleEditor(page, {})
   await behavior.click()

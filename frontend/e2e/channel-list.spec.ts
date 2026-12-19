@@ -327,8 +327,10 @@ for (const view of ['list', 'cards']) test(`渠道批量范围 ${view}：异常�
   await alerts.click()
   await select.check()
   await expect(bar).toContainText('已选 1 项')
+  const controls = await page.getByRole('group', { name: '渠道列表', exact: true }).elementHandle()
   await pager.getByRole('button', { name: '下一页' }).click()
   await expect(page.getByText('本页没有异常渠道')).toBeVisible()
+  expect(await controls.evaluate(node => node.isConnected)).toBe(true)
   await expect(alerts).toHaveAttribute('aria-pressed', 'true')
   await expect(select).toBeDisabled()
   await expect(page.locator('[data-slot=channel-card]')).toHaveCount(0)
@@ -1370,8 +1372,35 @@ test('渠道列表：菜单浮在表格之上不被裁掉；末行放不下就�
 test('渠道操作：手机列表和卡片保留四个有短标签的触控动作，英文窄屏不挤出列表', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 844 })
   await prepare(page)
+  const expectMobileToolbar = async (names: string[]) => {
+    const actions = page.locator('[data-slot=page-header-actions]').getByRole('button')
+    for (const [i, name] of names.entries()) await expect(actions.nth(i)).toHaveAccessibleName(name)
+    const toolbar = page.locator('[data-slot=toolbar]')
+    const rows = [[actions, 3], [toolbar.locator('input, [data-slot=button]'), 2], [toolbar.locator('[role=group] button, select'), 4]] as const
+    let bottom = 0
+    for (const [row, count] of rows) {
+      await expect(row).toHaveCount(count)
+      const boxes = await row.evaluateAll(nodes => nodes.map(node => {
+        const { x, y, width, height, right, bottom } = node.getBoundingClientRect()
+        return { x, y, width, height, right, bottom }
+      }))
+      let right = 0
+      for (const box of boxes) {
+        expect(box.x).toBeGreaterThan(right)
+        expect(box.y).toBeGreaterThan(bottom)
+        expect(box.y).toBe(boxes[0].y)
+        expect(box.width).toBeGreaterThanOrEqual(44)
+        expect(box.height).toBeGreaterThanOrEqual(44)
+        expect(box.right).toBeLessThanOrEqual(304)
+        right = box.right
+      }
+      bottom = boxes[0].bottom
+    }
+  }
+  await expectMobileToolbar(['测试全部启用渠道', '路由诊断', '新建渠道'])
   await page.getByRole('banner').getByRole('button', { name: '语言', exact: true }).click()
   await page.getByRole('menuitem', { name: 'English', exact: true }).click()
+  await expectMobileToolbar(['Test all enabled', 'Route diagnosis', 'New channel'])
   const panel = page.locator('[data-slot=table-viewport]')
   const toggle = page.locator('[data-slot=channel-view-toggle]')
   for (const name of ['List', 'Cards']) {
@@ -1470,25 +1499,39 @@ for (const width of [320, 390]) {
   })
 }
 
-test('渠道列表 768px 英文：全选后表内仍可滚动，批选栏不遮挡分页', async ({ page }) => {
+test('渠道列表 768px 英文：全选后表内仍可滚动，批选栏不遮挡分页，键盘往返切换视图保留焦点与吸顶操作', async ({ page }) => {
   await page.setViewportSize({ width: 768, height: 700 })
   await prepare(page)
   await page.addInitScript(() => localStorage.setItem('okapi.lang', 'en'))
   await page.reload()
-  await page.getByRole('checkbox', { name: 'Select all on page' }).check()
   const viewport = page.locator('[data-slot="table-viewport"]')
+  const controls = viewport.getByRole('group', { name: 'Channels', exact: true })
+  const toggle = controls.getByRole('group', { name: 'View mode' })
+  const select = controls.getByRole('checkbox', { name: 'Select all on page' })
+  await select.check()
   const pager = page.getByRole('navigation', { name: 'Pagination' })
   const bar = page.getByRole('toolbar', { name: '5 selected' })
   await expect(bar).toHaveCSS('opacity', '1')
+  const expectSticky = async () => {
+    await expect.poll(() => viewport.evaluate(el => el.scrollTop)).toBeGreaterThan(0)
+    await expect(controls).toHaveCSS('position', 'sticky')
+    await expect(controls).toBeInViewport({ ratio: 1 })
+    const table = (await viewport.boundingBox())!
+    const header = (await controls.boundingBox())!
+    expect(Math.abs(header.y - table.y)).toBeLessThanOrEqual(1)
+    expect(header.y + header.height).toBeLessThan(table.y + table.height)
+    expect(await controls.locator('input, button').evaluateAll(items => items.every(item => {
+      const { x, y, width, height } = item.getBoundingClientRect()
+      return item.contains(document.elementFromPoint(x + width / 2, y + height / 2))
+    }))).toBe(true)
+  }
   await viewport.hover()
   await page.mouse.wheel(0, page.viewportSize()!.height)
-  await expect.poll(() => viewport.evaluate((el) => el.scrollTop)).toBeGreaterThan(0)
+  await expectSticky()
 
   const table = (await viewport.boundingBox())!
-  const header = (await viewport.locator('thead th').boundingBox())!
   const nav = (await pager.boundingBox())!
   const actions = (await bar.boundingBox())!
-  expect(header.y + header.height).toBeLessThan(table.y + table.height)
   expect(table.y + table.height).toBeLessThanOrEqual(nav.y)
   expect(nav.y + nav.height).toBeLessThanOrEqual(actions.y)
   expect(actions.y + actions.height).toBeLessThanOrEqual(page.viewportSize()!.height)
@@ -1496,6 +1539,23 @@ test('渠道列表 768px 英文：全选后表内仍可滚动，批选栏不遮�
     const root = document.documentElement
     return root.scrollWidth <= window.innerWidth && root.scrollHeight <= window.innerHeight
   })).toBe(true)
+
+  const original = await toggle.evaluateHandle(group => Array.from(group.querySelectorAll('button')))
+  await toggle.getByRole('button', { name: 'List' }).focus()
+  for (const [key, name, content] of [['ArrowRight', 'Cards', '[data-slot=channel-card-grid]'], ['ArrowLeft', 'List', 'table']]) {
+    const button = toggle.getByRole('button', { name, exact: true })
+    await page.keyboard.press(key)
+    await expect(button).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(button).toHaveAttribute('aria-pressed', 'true')
+    await expect(viewport.locator(content)).toBeVisible()
+    await expect(select).toBeEnabled()
+    await expect(select).toBeChecked()
+    await expect(button).toBeFocused()
+    expect(await original.evaluate(buttons => buttons.length === 2 && buttons.every(b => b.isConnected))).toBe(true)
+    await viewport.evaluate(el => { el.scrollTop = 200 })
+    await expectSticky()
+  }
 
   const size = pager.getByLabel('Rows per page')
   await size.click({ trial: true })

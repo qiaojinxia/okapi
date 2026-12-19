@@ -9,6 +9,7 @@ import { Tabs } from '@/components/ui/tabs'
 import { ClientProfileEditor } from '@/features/channels/ClientProfileEditor'
 import { OAuthCookieAuthCard, OAuthLoginCard, SessionKeyFields } from '@/features/channels/OAuthLoginCard'
 import { supportsExtension } from '@/features/channels/types'
+import { cn } from '@/lib/utils'
 import { OAUTH_IMPORT_PROBLEM_KEY } from './oauth-import'
 import { providerFormSpec } from './provider-form-spec'
 import type { ChannelForm, OAuthInputMode } from './use-channel-form'
@@ -28,6 +29,7 @@ export function ChannelCredentialSection({
   const { t } = useTranslation()
   const isEdit = channel !== undefined
   const rotating = isEdit && rotate.isPending
+  const editControls = isEdit ? 'max-md:[&_input:not([type=checkbox])]:min-h-11 max-md:[&_select]:min-h-11 max-md:[&_button]:min-h-11' : undefined
   const {
     form,
     account,
@@ -80,7 +82,7 @@ export function ChannelCredentialSection({
   const renderBody = () => {
     if (oauth && cookieAuth) {
       return (
-        <FieldGroup title={t('admin:oauthCookieTitle')} hint={t('admin:oauthCookieHint')}>
+        <FieldGroup title={t('admin:oauthCookieTitle')} hint={t('admin:oauthCookieHint')} className={editControls}>
           {!isEdit ? (
             <SessionKeyFields
               inputId="d-session-key"
@@ -117,7 +119,7 @@ export function ChannelCredentialSection({
         return <FieldGroup title={t('admin:oauthLoginTitle')} hint={t('admin:channelAuthLastStep')}>{null}</FieldGroup>
       }
       return (
-        <FieldGroup title={t('admin:oauthLoginTitle')} hint={t('admin:oauthLoginHint')}>
+        <FieldGroup title={t('admin:oauthLoginTitle')} hint={t('admin:oauthLoginHint')} className={editControls}>
           {keySelector('d-reauthorization-key')}
           <OAuthLoginCard
             provider={form.provider}
@@ -132,15 +134,20 @@ export function ChannelCredentialSection({
       )
     }
 
+    const rotateOnly = isEdit && !importToken
     return (
       <FieldGroup
         title={importToken ? t('admin:oauthTokenImport') : t('admin:groupCredential')}
-        hint={importToken ? t('admin:oauthTokenImportHint') : t('admin:groupCredentialHint')}
+        hint={importToken ? t('admin:oauthTokenImportHint') : rotateOnly ? undefined : t('admin:groupCredentialHint')}
+        className={cn(editControls,
+          rotateOnly && 'gap-1.5 [&>div:first-child]:sr-only',
+          isEdit && importToken && authItems.length > 1 && '[&_[data-slot=field-group-title]]:sr-only',
+        )}
       >
         {importToken && keySelector('d-rotation-key')}
-        <div className="flex items-end gap-2">
-          <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-            <Label htmlFor="d-cred">{isEdit ? t('admin:rotateCredential') : t('admin:credential')}</Label>
+        <div className={isEdit ? 'grid grid-cols-[minmax(0,1fr)_auto] gap-x-2 gap-y-1.5' : 'flex items-end gap-2'}>
+          <div className={isEdit ? 'contents' : 'flex min-w-0 flex-1 flex-col gap-1.5'}>
+            <Label htmlFor="d-cred" className={isEdit ? 'col-span-full' : undefined}>{isEdit ? t('admin:rotateCredential') : t('admin:credential')}</Label>
             <Input
               id="d-cred"
               type={isEdit || importToken ? 'password' : 'text'}
@@ -149,11 +156,11 @@ export function ChannelCredentialSection({
               value={credential}
               placeholder={importToken ? 'sk-ant-oat01-…' : formSpec.credentialPlaceholder}
               aria-invalid={importProblem !== null || undefined}
-              aria-describedby={importProblem !== null ? 'd-cred-problem' : undefined}
+              aria-describedby={importProblem !== null ? 'd-cred-problem' : rotateOnly ? 'd-cred-hint' : undefined}
               onChange={(e) => setCredential(e.target.value)}
             />
             {importProblem !== null && (
-              <div className="flex flex-wrap items-center gap-2">
+              <div className={cn('flex flex-wrap items-center gap-2', isEdit && 'col-span-full')}>
                 <p id="d-cred-problem" role="alert" className="text-xs text-destructive-ink">
                   {t(OAUTH_IMPORT_PROBLEM_KEY[importProblem])}
                 </p>
@@ -177,12 +184,13 @@ export function ChannelCredentialSection({
               </div>
             )}
             {formSpec.credentialHintKey && (
-              <p className="text-xs text-muted-foreground">{t(formSpec.credentialHintKey)}</p>
+              <p className={cn('text-xs text-muted-foreground', isEdit && 'col-span-full')}>{t(formSpec.credentialHintKey)}</p>
             )}
           </div>
           {isEdit && (
             <Button
               variant="outline"
+              className="col-start-2 row-start-2"
               aria-busy={rotating || undefined}
               disabled={
                 !accountReady ||
@@ -197,6 +205,7 @@ export function ChannelCredentialSection({
             </Button>
           )}
         </div>
+        {rotateOnly && <p id="d-cred-hint" className="text-xs leading-5 text-muted-foreground">{t('admin:groupCredentialHint')}</p>}
       </FieldGroup>
     )
   }

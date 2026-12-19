@@ -24,9 +24,11 @@ export type PickerModel = ConfiguredModel
 export function ModelPicker({
   value,
   onChange,
+  compact = false,
 }: {
   value: string[]
   onChange: (models: string[]) => void
+  compact?: boolean
 }) {
   const { t } = useTranslation()
   const [search, setSearch] = useState('')
@@ -72,41 +74,49 @@ export function ModelPicker({
     return <ErrorState message={describeError(models.error)} onRetry={() => void models.refetch()} />
   }
   return (
-    <div className="flex min-w-0 flex-col gap-3 rounded-xl border border-border/90 bg-card p-3.5 shadow-xs">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <Label className="text-foreground/85">{t('admin:pickModels')}</Label>
-        <Badge variant="default" aria-live="polite">{t('common:selectedCount', { n: value.length })}</Badge>
+    <div className="@container/picker flex min-w-0 flex-col gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums text-muted-foreground">
+        <Label className="text-[13px] text-foreground">{t('admin:pickModels')}</Label>
+        <span className="inline-flex items-center gap-2" aria-live="polite">
+          <span>{t('common:resultCount', { n: matched.length })}</span>
+          <span className="font-medium text-primary-ink">{t('common:selectedCount', { n: value.length })}</span>
+        </span>
       </div>
-      <SearchInput value={search} onChange={setSearch} placeholder={t('admin:pickModelsSearch')} aria-label={t('admin:pickModels')} />
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 pb-2.5">
-        <Button size="xs" variant={selectedOnly ? 'default' : 'outline'} aria-pressed={selectedOnly}
-          onClick={() => setSelectedOnly(!selectedOnly)}>{t('admin:onlySelectedModels')}</Button>
-        <div className="flex flex-wrap gap-1">
-          <Button size="xs" variant="ghost" disabled={matched.every((m) => picked.has(m.model_name))}
-            onClick={() => onChange([...new Set([...value, ...matchedNames])])}>{t('admin:selectMatchedModels')}</Button>
-          <Button size="xs" variant="ghost" disabled={!matched.some((m) => picked.has(m.model_name))}
-            onClick={() => onChange(value.filter((name) => !matchedNames.has(name)))}>{t('admin:clearMatchedModels')}</Button>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border/70 pb-2">
+        <SearchInput className="min-w-0 flex-1 basis-full @min-[36rem]/picker:basis-48" inputClassName="max-md:h-11"
+          value={search} onChange={setSearch} placeholder={t('admin:pickModelsSearch')} aria-label={t('admin:pickModels')} />
+        <div className="flex min-w-0 flex-auto flex-wrap items-center justify-between gap-1 @min-[36rem]/picker:flex-none [&_button]:max-md:min-h-11">
+          <Button size="xs" variant={selectedOnly ? 'default' : 'outline'} aria-pressed={selectedOnly}
+            onClick={() => setSelectedOnly(!selectedOnly)}>{t('admin:onlySelectedModels')}</Button>
+          <div className="flex flex-wrap gap-1">
+            <Button size="xs" variant="ghost" disabled={matched.every((m) => picked.has(m.model_name))}
+              onClick={() => onChange([...new Set([...value, ...matchedNames])])}>{t('admin:selectMatchedModels')}</Button>
+            <Button size="xs" variant="ghost" disabled={!matched.some((m) => picked.has(m.model_name))}
+              onClick={() => onChange(value.filter((name) => !matchedNames.has(name)))}>{t('admin:clearMatchedModels')}</Button>
+          </div>
         </div>
       </div>
-      <div className="flex max-h-72 min-w-0 flex-col gap-4 overflow-y-auto pr-1 [scrollbar-gutter:stable]">
+      <div className="flex max-h-72 min-w-0 flex-col gap-2 overflow-y-auto pr-1 [scrollbar-gutter:stable]">
         {ordered.length === 0 ? (
           <span className="px-2 py-4 text-center text-xs leading-5 text-muted-foreground">{t(models.isPending ? 'common:loading' : search.trim() ? 'common:noResults' : selectedOnly ? 'admin:pickSelectedEmpty' : 'admin:pickModelsEmpty')}</span>
         ) : (
           ordered.map(([vendor, list]) => (
-            <div key={vendor || 'other'} className="flex min-w-0 flex-col gap-2">
-              <div className="flex min-w-0 items-center gap-2">
+            <div key={vendor || 'other'} className="flex min-w-0 flex-col gap-1">
+              <div className="flex min-w-0 items-center gap-2 [&>span:first-child]:size-6 [&_img]:size-4">
                 <VendorIcon vendor={modelVendor({ vendor })} size="sm" />
                 <span className="min-w-0 flex-1 break-words text-xs font-semibold">{vendor || t('admin:vendorOther')}</span>
-                <span className="text-xs text-muted-foreground">{list.length}</span>
+                <span className="text-xs text-muted-foreground tabular-nums">{list.length}</span>
               </div>
-              <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2">
+              <div className={cn('grid min-w-0 grid-cols-1', compact ? 'gap-x-3 gap-y-1 @min-[32rem]/picker:grid-cols-2' : 'gap-2 sm:grid-cols-2')}>
                 {list.map((m) => (
                   <Checkbox
                     key={m.model_name}
                     label={m.model_name}
                     checked={picked.has(m.model_name)}
                     onChange={() => toggle(m.model_name)}
-                    className={cn('min-h-14 min-w-0 rounded-lg border bg-card px-3 py-2 font-mono transition-[color,background-color,border-color] hover:border-primary/40 focus-within:outline-2 focus-within:outline-offset-0 focus-within:outline-primary/45', picked.has(m.model_name) ? 'border-primary/50 bg-primary-subtle' : 'border-border')}
+                    className={cn('min-w-0 font-mono transition-colors duration-150 focus-within:outline-2 focus-within:-outline-offset-2 focus-within:outline-ring motion-reduce:transition-none',
+                      compact ? 'min-h-11 rounded-md px-2 py-1.5' : 'min-h-14 rounded-lg border border-border px-3 py-2',
+                      picked.has(m.model_name) ? 'border-primary/50 bg-primary-subtle' : 'hover:bg-muted/70')}
                     description={<>
                       {m.display_name && m.display_name !== m.model_name && <span className="break-words">{m.display_name}</span>}
                       {m.pricing_mode === null && <Badge variant="destructive">{t('admin:unpriced')}</Badge>}
@@ -118,7 +128,6 @@ export function ModelPicker({
           ))
         )}
       </div>
-      <span className="text-xs text-muted-foreground" aria-live="polite">{t('common:resultCount', { n: matched.length })}</span>
     </div>
   )
 }

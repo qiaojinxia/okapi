@@ -79,49 +79,50 @@ export function BehaviorSection({ f, channel, clientsOpen, clientsOnly, modelMap
       {supportsExtension(channel.provider, 'codex_client', descriptor) && (
         <CodexClientEditor settings={settings} onChange={setSettings} />
       )}
-      <OptionalSection id="channel-behavior-options" title={t('admin:groupBehavior')} hint={t('admin:groupBehaviorHint')} defaultOpen
+      <OptionalSection id="channel-behavior-options" title={t('admin:channelBehaviorOptions')} defaultOpen
         summary={t(behaviorCustom ? 'admin:channelOptionsCustomized' : 'admin:channelOptionsDefault')}>
-        <Switch
-          variant="card"
-          label={t('admin:thinkingToContent')}
-          description={t('admin:thinkingToContentHint')}
-          checked={settings.thinking_to_content}
-          onChange={(v) => setSettings((s) => ({ ...s, thinking_to_content: v }))}
-        />
-        <Switch
-          variant="card"
-          label={t('admin:billByResponseModel')}
-          description={t('admin:billByResponseModelHint')}
-          checked={settings.bill_by_response_model}
-          onChange={(v) => setSettings((s) => ({ ...s, bill_by_response_model: v }))}
-        />
-        <Switch
-          variant="card"
-          label={t('admin:trustUpstreamUsage')}
-          description={t(f.oauth ? 'admin:trustUpstreamUsageSubscriptionHint' : 'admin:trustUpstreamUsageHint')}
-          checked={trustUsage}
-          onChange={setTrustUsage}
-        />
-        {speaksOpenAi(channel.provider, descriptor) && (
+        <div className="-my-2 flex flex-col divide-y divide-border/70 [&>label]:min-h-11 [&>label]:gap-3 [&>label]:py-2.5 [&>label]:text-pretty">
           <Switch
-            variant="card"
-            label={t('admin:responsesNative')}
-            description={t('admin:responsesNativeHint')}
-            checked={settings.responses_native ?? defaultResponsesNative(channel.provider, descriptor)}
-            onChange={(v) => setSettings((s) => ({ ...s, responses_native: v }))}
+            label={t('admin:thinkingToContent')}
+            description={t('admin:thinkingToContentHint')}
+            checked={settings.thinking_to_content}
+            onChange={(v) => setSettings((s) => ({ ...s, thinking_to_content: v }))}
           />
-        )}
-        <div className="flex flex-col gap-4 border-t border-border/60 pt-4">
+          <Switch
+            label={t('admin:billByResponseModel')}
+            description={t('admin:billByResponseModelHint')}
+            checked={settings.bill_by_response_model}
+            onChange={(v) => setSettings((s) => ({ ...s, bill_by_response_model: v }))}
+          />
+          <Switch
+            label={t('admin:trustUpstreamUsage')}
+            description={t(f.oauth ? 'admin:trustUpstreamUsageSubscriptionHint' : 'admin:trustUpstreamUsageHint')}
+            checked={trustUsage}
+            onChange={setTrustUsage}
+          />
+          {speaksOpenAi(channel.provider, descriptor) && (
+            <Switch
+              label={t('admin:responsesNative')}
+              description={t('admin:responsesNativeHint')}
+              checked={settings.responses_native ?? defaultResponsesNative(channel.provider, descriptor)}
+              onChange={(v) => setSettings((s) => ({ ...s, responses_native: v }))}
+            />
+          )}
+        </div>
+        <div className="flex flex-col gap-4 border-t border-border/70 pt-3">
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="d-tool-loss" className="text-[13px] text-foreground">{t('admin:toolLossPolicy')}</Label>
-          <p className="text-xs leading-5 text-muted-foreground">{t('admin:toolLossPolicyHint')}</p>
           <Select
             id="d-tool-loss"
-            className="w-full max-w-md"
+            className="w-full max-w-md max-md:[&>select]:h-11"
+            aria-describedby="d-tool-loss-hint"
             value={settings.tool_loss_policy ?? 'safe'}
             onChange={(v) => setSettings((s) => ({ ...s, tool_loss_policy: TOOL_LOSS_POLICIES.find((p) => p === v) ?? 'safe' }))}
             options={TOOL_LOSS_POLICIES.map((p) => ({ value: p, label: t(`admin:toolLoss_${p}`) }))}
           />
+          <p id="d-tool-loss-hint" className="text-xs leading-5 text-pretty text-muted-foreground" aria-live="polite">
+            {t(`admin:toolLoss_${settings.tool_loss_policy ?? 'safe'}_hint`)}
+          </p>
         </div>
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="d-strip" className="text-[13px] text-foreground">{t('admin:stripFields')}</Label>

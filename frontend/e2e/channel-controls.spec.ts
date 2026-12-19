@@ -377,6 +377,39 @@ test('调度纠错定位到确实越界的额度窗口', async ({ page }) => {
   await expect(editor.getByRole('button', { name: '去修正' })).toHaveCount(0)
 })
 
+for (const width of [320, 1440]) test(`编辑接入 ${width}px：名称优先、协议可复制，轮换操作与输入对齐`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 844 })
+  const provider = width === 320 ? 'third_party_provider_with_a_long_unbroken_protocol_name' : channel.provider
+  await prepare(page, [{ ...channel, provider, settings: {}, keys: [keyRow(2)] }])
+  await page.getByRole('row').filter({ hasText: channel.name }).getByRole('button', { name: '编辑', exact: true }).click()
+  const panel = page.locator('[data-slot=channel-edit-workspace]').getByRole('tabpanel', { name: '接入信息' })
+  await expect(panel.getByRole('heading', { name: '接入信息', exact: true })).toHaveCount(1)
+  const name = panel.locator('#d-name')
+  await expect(name).toBeEditable()
+  expect(await name.evaluate(n => n.getBoundingClientRect().top - n.closest('[role=tabpanel]')!.getBoundingClientRect().top)).toBeLessThan(32)
+  const protocol = panel.locator('input#d-provider[readonly]')
+  await expect(protocol).toHaveAccessibleName('协议')
+  await expect(protocol).toHaveAccessibleDescription('创建后不可更改')
+  await expect(protocol).toHaveValue(provider)
+  const value = panel.getByText(provider, { exact: true })
+  await expect(value).toBeVisible()
+  expect(await value.evaluate(n => n.scrollWidth - n.clientWidth)).toBeLessThanOrEqual(1)
+  expect(await panel.evaluate(n => n.scrollWidth - n.clientWidth)).toBeLessThanOrEqual(1)
+  await name.press('Tab')
+  await expect(protocol).toBeFocused()
+  expect(await protocol.evaluate((n: HTMLInputElement) => n.value.slice(n.selectionStart!, n.selectionEnd!))).toBe(provider)
+  const credential = panel.getByLabel('轮换凭证', { exact: true })
+  const rotate = panel.getByRole('button', { name: '轮换', exact: true })
+  await expect(rotate).toBeDisabled()
+  expect((await credential.boundingBox())!.y).toBeCloseTo((await rotate.boundingBox())!.y, 0)
+  const options = panel.locator('#channel-connection-options')
+  await expect(options).not.toHaveAttribute('open')
+  await options.locator('summary').click()
+  for (const control of [name, panel.locator('#d-base'), credential, rotate]) {
+    await expect(control).toHaveCSS('height', width === 320 ? '44px' : '36px')
+  }
+})
+
 test('渠道轮换期间输入只读，失败可改、重试成功清空', async ({ page }) => {
   await prepare(page, [{ ...channel, settings: {}, keys: [keyRow(2)] }])
   const editor = await openScheduling(page)

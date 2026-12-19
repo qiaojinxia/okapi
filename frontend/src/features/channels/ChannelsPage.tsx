@@ -60,6 +60,7 @@ export function ChannelsPage() {
   const { confirm, dialog } = useConfirm()
   const page = useChannelsPage()
   const compactLabels = useMediaQuery('(width < 30rem)')
+  const compactProvider = useMediaQuery('(width < 380px)')
   const { editing, editingChannel } = page
   const { editor } = editing
   const fullEdit = editor !== null && !editor.quick
@@ -100,6 +101,7 @@ export function ChannelsPage() {
   const showSelectionBar = selectionCount > 0
   if (reviewing && !showSelectionBar) setReviewing(false)
   const showWorkspace = page.activeTab !== 'list'
+  const testLabel = t(page.testAll.isPending ? 'admin:testAllRunning' : 'admin:testAll')
   const probeHint = t(page.filtered || page.attentionOnly ? 'admin:channelProbeAllFiltered' : 'admin:channelProbeAll')
   const hiddenPicked = showSelectionBar
     ? selectionCount - page.visibleRows.filter(({ channel }) => page.picked.has(channel.id)).length
@@ -209,7 +211,12 @@ export function ChannelsPage() {
   })
 
   const listControlBar = (
-    <div data-slot="channel-list-controls" className="flex flex-wrap items-center justify-between gap-x-2 gap-y-2 px-1 py-1 sm:px-4">
+    <div
+      role="group"
+      aria-label={t('admin:channelTabList')}
+      data-slot="channel-list-controls"
+      className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 bg-background p-1 sm:px-4"
+    >
       <Checkbox
         checked={page.allPicked}
         disabled={!page.canBatch || batchLocked || page.visibleRows.length === 0}
@@ -266,9 +273,9 @@ export function ChannelsPage() {
   )
 
   return (
-    <div className={cn('list-page', showWorkspace && 'max-md:h-[calc(100dvh-6rem)]!')}>
+    <div className={cn('list-page', showWorkspace ? 'max-md:h-[calc(100dvh-6rem)]!' : '[--page-gap:0.75rem]')}>
       <PageHeader
-        className={showWorkspace ? undefined : 'max-sm:[&_[data-slot=page-header-actions]]:w-full'}
+        className={showWorkspace ? undefined : 'max-sm:gap-y-2 max-sm:[&_[data-slot=page-header-actions]]:w-full'}
         title={t('admin:channelsTitle')}
         meta={!showWorkspace && page.channels.data && (page.channels.isPlaceholderData
           ? <span role="status">{page.query ? t('admin:channelFinding', { query: page.query }) : t('admin:channelUpdating')}</span>
@@ -283,25 +290,26 @@ export function ChannelsPage() {
               {t('admin:channelBackToList')}
             </Button>
           ) : (
-            <div className="flex max-w-full flex-wrap items-center gap-2 max-sm:grow max-sm:gap-1.5 max-sm:[&_button]:h-11 max-sm:[&_button]:grow max-sm:[&_button]:gap-1 max-sm:[&_button]:px-2.5 max-sm:[&_button]:text-[13px]">
+            <div className="flex max-w-full flex-wrap items-center gap-2 max-sm:grow max-sm:[&_button]:h-11 max-sm:[&_button]:flex-1 max-sm:[&_button]:text-[13px] max-lg:[&_button]:gap-1 max-lg:[&_button]:px-2">
               {page.canWrite && <Button
                 variant="outline"
                 title={probeHint}
+                aria-label={testLabel}
                 aria-description={probeHint}
                 loading={page.testAll.isPending}
                 disabled={page.channels.isPlaceholderData || (page.enabledCount === 0 && !page.filtered)}
                 onClick={() => page.testAll.mutate()}
               >
-                <Activity aria-hidden className="size-4 max-sm:hidden" />
-                {page.testAll.isPending ? t('admin:testAllRunning') : t('admin:testAll')}
+                <Activity aria-hidden className="size-4" />
+                {compactLabels ? t('admin:channelTestShort') : testLabel}
               </Button>}
-              {page.canDiagnose && <Button variant="outline" onClick={() => page.setDiagnosing(true)}>
-                <RouteIcon aria-hidden className="size-4 max-sm:hidden" />
-                {t('admin:diagTitle')}
+              {page.canDiagnose && <Button variant="outline" aria-label={t('admin:diagTitle')} onClick={() => page.setDiagnosing(true)}>
+                <RouteIcon aria-hidden className="size-4" />
+                {t(compactLabels && page.canWrite ? 'admin:channelDiagShort' : 'admin:diagTitle')}
               </Button>}
-              {page.canWrite && <Button onClick={page.openCreate} className="max-[380px]:w-full">
+              {page.canWrite && <Button onClick={page.openCreate} aria-label={t('admin:createChannel')}>
                 <Plus aria-hidden className="size-4" strokeWidth={2.5} />
-                {t('admin:createChannel')}
+                {t(compactLabels ? 'admin:channelCreateShort' : 'admin:createChannel')}
               </Button>}
             </div>
           )
@@ -310,11 +318,11 @@ export function ChannelsPage() {
 
       <Tabs
         id="channels-tabs"
+        variant="underline"
         className={cn(
           !showWorkspace && !fullEdit && !page.createDirty && !page.createTemplate && 'max-md:hidden',
-          fullEdit && 'max-sm:[&_[role=tab]]:px-1.5 max-sm:[&_[role=tab]]:text-[13px] max-sm:[&_[role=tab]_svg]:hidden max-sm:[&_#channels-tabs-edit_.truncate]:whitespace-normal max-sm:[&_#channels-tabs-edit_.truncate]:[overflow-wrap:anywhere]',
+          fullEdit && 'max-sm:[&_[role=tab]]:px-1.5 max-sm:[&_[role=tab]]:text-[13px] max-sm:[&_[role=tab]_svg]:hidden max-sm:[&_#channels-tabs-edit]:min-w-0 max-sm:[&_#channels-tabs-edit]:shrink max-sm:[&_#channels-tabs-edit>span]:min-w-0 max-sm:[&_#channels-tabs-edit_.truncate]:max-w-full',
         )}
-        variant="underline"
         ariaLabel={t('admin:channelsTitle')}
         active={page.activeTab}
         onChange={(id) => page.setActiveTab(id as ChannelTab | 'edit')}
@@ -329,11 +337,13 @@ export function ChannelsPage() {
           ...(page.canWrite ? [{
             id: 'create',
             label: t('admin:channelTabCreate'),
+            shortLabel: fullEdit && compactLabels ? t('admin:channelCreateShort') : undefined,
             icon: Plus,
             panelId: 'channels-panel-create',
             dirty: page.createDirty,
           }] : []),
           ...(page.canWrite && fullEdit && editingChannel ? [{ id: 'edit', panelId: 'channels-panel-edit', dirty: editing.dirty,
+            shortLabel: compactLabels ? shownChannelName(editingChannel) : undefined,
             label: t('admin:editChannel', { name: shownChannelName(editingChannel) }) }] : []),
         ]}
       />
@@ -369,11 +379,11 @@ export function ChannelsPage() {
           filtersClassName="gap-2"
           filters={
             <>
-              <div className="flex w-full min-w-0 items-center gap-2 sm:w-85">
+              <div className="flex w-full min-w-0 items-center gap-2 sm:w-85 md:max-lg:w-78">
                 <SearchInput
                   id="ch-search"
                   className="flex-1"
-                  inputClassName="h-11 md:h-9"
+                  inputClassName="h-11 placeholder-shown:pr-2 md:h-9"
                   aria-label={t('admin:channelSearchHint')}
                   value={page.draft}
                   appliedValue={page.query}
@@ -391,6 +401,7 @@ export function ChannelsPage() {
               <Segmented
                 size="field"
                 ariaLabel={t('common:status')}
+                className="max-md:[&_button]:min-w-11 max-[380px]:[&_button]:px-1 md:max-lg:[&_button]:px-2"
                 value={page.statusFilter || page.issueFilter || ''}
                 onChange={(status) => page.setFilters({ status })}
                 options={[
@@ -401,11 +412,11 @@ export function ChannelsPage() {
               />
               <Select
                 id="ch-provider"
-                className="min-w-0 flex-1 basis-28 sm:max-w-40 max-md:[&>select]:h-11"
+                className="min-w-0 flex-1 basis-28 max-[380px]:basis-22 sm:max-w-40 max-md:[&>select]:h-11 max-sm:[&>select]:pl-2 max-sm:[&>select]:pr-6 max-sm:[&>svg]:right-1.5 max-sm:[&>select]:text-ellipsis"
                 aria-label={t('admin:provider')}
                 value={page.providerFilter}
                 onChange={(provider) => page.setFilters({ provider })}
-                placeholder={t('admin:channelAllProviders')}
+                placeholder={t(compactProvider && !page.providerFilter ? 'admin:provider' : 'admin:channelAllProviders')}
                 options={PROVIDERS.map((p) => ({ value: p, label: p }))}
               />
               {page.issueFilter && (
@@ -486,17 +497,14 @@ export function ChannelsPage() {
               aria-busy={page.channels.isPlaceholderData || undefined}
               className="min-h-0 min-w-0 w-full flex-1 overflow-y-auto overscroll-contain px-0.5 pb-1"
             >
-              {page.attentionOnly && page.visibleRows.length === 0 ? <>
-                {listControlBar}
+              {listControlBar}
+              {page.attentionOnly && page.visibleRows.length === 0 ? (
                 <EmptyState title={t('admin:channelNoIssuesHere')} action={<div className="flex flex-wrap justify-center gap-2">
                   <Button variant="outline" onClick={() => page.setAttentionOnly(false)}>{t('admin:channelResetIssues')}</Button>
                   {page.pager.offset + page.pager.limit < page.total && <Button onClick={() => page.pager.onOffset(page.pager.offset + page.pager.limit)}>{t('common:nextPage')}</Button>}
                 </div>} />
-              </> : page.viewMode === 'cards' ? (
-                <div className="@container/cards flex flex-col gap-2">
-                  <div className="sticky top-0 z-10 bg-background">
-                    {listControlBar}
-                  </div>
+              ) : page.viewMode === 'cards' ? (
+                <div className="@container/cards pt-2">
                   <div
                     data-slot="channel-card-grid"
                     aria-label={t('admin:channelsTitle')}
@@ -510,15 +518,8 @@ export function ChannelsPage() {
               ) : (
                 <table
                   aria-label={t('admin:channelsTitle')}
-                  className="-mt-2 w-full table-fixed border-separate border-spacing-x-0 border-spacing-y-2"
+                  className="w-full table-fixed border-separate border-spacing-x-0 border-spacing-y-2"
                 >
-                  <thead>
-                    <tr>
-                      <th className="sticky top-0 z-10 bg-background p-0 text-left font-normal">
-                        {listControlBar}
-                      </th>
-                    </tr>
-                  </thead>
                   <tbody className="motion-safe:animate-panel-enter">
                     {page.visibleRows.map((item) => (
                       <ChannelRowView key={item.channel.id} view="list" {...rowState(item)} />

@@ -60,7 +60,7 @@ export function GuidedWorkspace({
       data-slot={dataSlot}
       className={cn('flex min-w-0 flex-col gap-4 animate-fade-in', className)}
     >
-      <Card className="@container/workspace overflow-clip">
+      <Card className={cn('@container/workspace overflow-clip', compactHeader && 'flex min-h-[100cqh] flex-col [&>footer]:mt-auto')}>
         <div className={cn('flex flex-col gap-4 border-b border-border/80 bg-card px-4 py-3 sm:px-5', compactHeader && 'max-sm:sr-only')}>
           <div className="flex flex-wrap items-start justify-between gap-3 @max-[28rem]/workspace:flex-col">
             <div className="flex min-w-0 max-w-full flex-1 items-start gap-3 [&>svg]:shrink-0">

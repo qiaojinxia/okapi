@@ -61,5 +61,15 @@ export function useChannelNavigation(quick: boolean, focus?: ChannelEditFocus, j
     const frame = requestAnimationFrame(reveal)
     return () => cancelAnimationFrame(frame)
   }, [target, tab])
-  return { body, tab, setTab, go }
+  const selectTab = (next: EditTab) => {
+    setTarget(undefined)
+    setTab(next)
+    const content = body.current
+    const viewport = content?.closest<HTMLElement>('#channels-panel-edit')
+    if (viewport && content && viewport.scrollTop > 0) {
+      const offset = content.getBoundingClientRect().top - viewport.getBoundingClientRect().top - 8
+      if (offset < 0) viewport.scrollTop += offset
+    }
+  }
+  return { body, tab, selectTab, go }
 }

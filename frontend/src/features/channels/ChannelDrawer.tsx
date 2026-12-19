@@ -64,7 +64,7 @@ export function ChannelDrawer({
     setUnknownModels,
   } = f
   const tabsId = useId()
-  const { body, tab, setTab, go } = useChannelNavigation(quick, focus, jump)
+  const { body, tab, selectTab, go } = useChannelNavigation(quick, focus, jump)
   const [behaviorIssue, setBehaviorIssue] = useState<BehaviorIssue | null>(() => behaviorSettingsValid(settings) ? null : 'codes')
   const [modelMappingValid, setModelMappingValid] = useState(true)
   const [poolDraft, setPoolDraft] = useState<PoolDraft>()
@@ -235,6 +235,10 @@ export function ChannelDrawer({
     conn: t('admin:groupBasic'), models: t('admin:channelTabModels'),
     sched: t('admin:groupSchedule'), behavior: t('admin:groupBehavior'),
   }
+  const shortLabels = {
+    conn: t('admin:channelAccessShort'), models: t('admin:channelModelsShort'),
+    sched: t('admin:channelScheduleShort'), behavior: t('admin:channelBehaviorShort'),
+  }
   const priorityText = priority === null ? t('admin:channelNeedsFix') : String(configuration.priority)
   const costText = costMilli === null ? t('admin:channelNeedsFix') : costMilliToRatio(costMilli)
   const poolCodes = poolDraft?.codes ?? channel.pools
@@ -266,7 +270,7 @@ export function ChannelDrawer({
     <EditorSurface
       {...surface}
       compactHeader
-      className="max-sm:[&_footer>button]:px-2 max-sm:[&_footer>button]:text-[13px]"
+      className="animate-none max-sm:[&_footer>button]:px-2 max-sm:[&_footer>button]:text-[13px] [@container(height<16rem)]:[&_footer]:static"
       id="channels-panel-edit" labelledBy="channels-tabs-edit" dataSlot="channel-edit-workspace"
       dirty={mainDirty || inlineDirty}
       busy={save.isPending}
@@ -279,7 +283,7 @@ export function ChannelDrawer({
       description={mainDirty || inlineDirty ? t('admin:workspaceDraft') : t('admin:channelDrawerDesc')}
       icon={<ProviderMark provider={form.provider} />}
       hint={hint()}
-      aside={<GuidedSummaryCard title={t('admin:workspaceSummary')}>
+      aside={<GuidedSummaryCard title={t('admin:workspaceSummary')} className="gap-3 tabular-nums max-sm:gap-2.5 max-sm:p-3">
         <GuidedSummaryRow label={t('admin:provider')} value={form.provider} mono />
         <GuidedSummaryRow label={t('admin:groupModels')} value={models.length} />
         <GuidedSummaryRow label={t('admin:priority')} value={priorityText} />
@@ -317,17 +321,20 @@ export function ChannelDrawer({
         </>
       }
     >
-      <div ref={body} className="flex min-w-0 flex-col gap-4">
-        {!quick && <Tabs
-          id={tabsId}
-          className="w-full [&_[role=tablist]]:w-full [&_[role=tab]]:flex-1 [&_[role=tab]]:justify-center max-sm:[&_[role=tablist]]:grid max-sm:[&_[role=tablist]]:grid-cols-2 max-sm:[&_[role=tab]]:whitespace-normal max-sm:[&_[role=tab]]:px-1 max-sm:[&_[role=tab]]:text-xs"
-          items={EDIT_TABS.map(id => ({
-            id, panelId: `${tabsId}-panel-${id}`, label: labels[id],
-            dirty: changed[id] || pending.some(item => item.tab === id) || errors.some(item => item.tab === id) || undefined,
-          }))}
-          active={tab}
-          onChange={(id) => setTab(id as EditTab)}
-        />}
+      <div ref={body} className="flex min-w-0 flex-col gap-3">
+        {!quick && <div data-slot="workspace-section-tabs" className="sticky top-0 z-20 -my-2 bg-card py-2 [@container(height<16rem)]:static">
+          <Tabs
+            id={tabsId}
+            ariaLabel={title}
+            className="@container/tabs w-full [&_[role=tablist]]:w-full [&_[role=tab]]:flex-1 [&_[role=tab]]:justify-center [&_[role=tab]]:px-1 max-sm:[&_[role=tab]]:flex-auto max-sm:[&_[role=tab]]:px-0 max-sm:[&_[role=tab]]:text-xs max-sm:[&_[data-slot=tab-dirty]]:absolute max-sm:[&_[data-slot=tab-dirty]]:end-0 max-sm:[&_[data-slot=tab-dirty]]:-top-2"
+            items={EDIT_TABS.map(id => ({
+              id, panelId: `${tabsId}-panel-${id}`, label: labels[id], shortLabel: shortLabels[id],
+              dirty: changed[id] || pending.some(item => item.tab === id) || errors.some(item => item.tab === id) || undefined,
+            }))}
+            active={tab}
+            onChange={(id) => selectTab(id as EditTab)}
+          />
+        </div>}
 
         {account.isError && (
           <Alert
