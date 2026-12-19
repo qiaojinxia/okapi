@@ -889,7 +889,7 @@ test('无管理权限不显示工作区入口，访问受限地址回门户', as
 })
 
 for (const theme of ['light', 'dark'] as const) {
-  test(`侧栏配色 ${theme}：导航沿用工作区底色，品牌栏与顶栏对齐，收起后仍有当前页标记`, async ({ page }) => {
+  test(`侧栏配色 ${theme}：导航与工作区有轻微色差，品牌栏与顶栏同色，收起后保留层次及当前页标记`, async ({ page }) => {
     await prepare(page)
     await page.addInitScript(value => localStorage.setItem('okapi.theme', value), theme)
     await page.setViewportSize({ width: 1366, height: 768 })
@@ -898,25 +898,28 @@ for (const theme of ['light', 'dark'] as const) {
     const current = sidebar.locator('nav [aria-current=page]')
     await expect(current).toHaveAttribute('href', '/admin/roles')
     const bar = page.getByRole('banner')
-    const background = await sidebar.evaluate(n => getComputedStyle(n.parentElement!).backgroundColor)
+    const { background, panel, card } = await sidebar.evaluate(n => {
+      const sample = document.createElement('div')
+      n.appendChild(sample)
+      const color = (token: string) => {
+        sample.style.backgroundColor = `var(${token})`
+        return getComputedStyle(sample).backgroundColor
+      }
+      const values = { background: getComputedStyle(n.parentElement!).backgroundColor, panel: color('--color-sidebar-panel'), card: color('--card') }
+      sample.remove()
+      return values
+    })
+    expect(new Set([background, panel, card]).size).toBe(3)
     await expect(bar).toHaveCSS('background-color', background)
-    await expect(sidebar).toHaveCSS('background-color', background)
+    await expect(sidebar).toHaveCSS('background-color', panel)
     const brand = sidebar.locator(':scope > :first-child')
     await expect(brand).toHaveCSS('background-color', background)
     await expect(brand).toHaveCSS('height', await bar.evaluate(n => getComputedStyle(n).height))
-    const card = await page.evaluate(() => {
-      const sample = document.createElement('div')
-      sample.style.backgroundColor = 'var(--card)'
-      document.body.appendChild(sample)
-      const color = getComputedStyle(sample).backgroundColor
-      sample.remove()
-      return color
-    })
-    expect(card).not.toBe(background)
     await expect(current).toHaveCSS('background-color', card)
     await expect(current.locator('[data-slot=nav-indicator]')).toBeInViewport({ ratio: 1 })
     await bar.getByRole('button', { name: 'Collapse sidebar' }).click()
     await expect(bar.getByRole('button', { name: 'Expand sidebar' })).toBeVisible()
+    await expect(sidebar).toHaveCSS('background-color', panel)
     await expect(current.locator('[data-slot=nav-indicator]')).toBeInViewport({ ratio: 1 })
   })
 }

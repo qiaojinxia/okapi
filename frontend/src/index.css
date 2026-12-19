@@ -72,6 +72,7 @@
   --color-note-border: var(--note-border);
   /* 侧栏独立一组：与内容区拉开一档明度，让导航与数据面板有前后关系 */
   --color-sidebar: var(--sidebar);
+  --color-sidebar-panel: color-mix(in oklab, var(--bg) 96%, var(--sidebar-fg));
   --color-sidebar-foreground: var(--sidebar-fg);
   --color-sidebar-accent: var(--sidebar-accent);
   --color-sidebar-border: var(--sidebar-border);
