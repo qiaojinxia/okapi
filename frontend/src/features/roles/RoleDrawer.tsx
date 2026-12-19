@@ -1,4 +1,5 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
+import type { TFunction } from 'i18next'
 import { ArrowUpRight, ShieldCheck } from 'lucide-react'
 import { useLayoutEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -11,10 +12,11 @@ import { Drawer, FieldGroup } from '@/components/ui/drawer'
 import { GuidedSummaryCard, GuidedSummaryRow } from '@/components/ui/guided-workspace'
 import { Input, Label } from '@/components/ui/input'
 import { ErrorState, LoadingState } from '@/components/ui/state'
+import { Switch } from '@/components/ui/switch'
 import { WorkspacePanel, type EditorModeProps } from '@/components/ui/workspace-panel'
 import { roleOptions, type RoleRow } from '@/features/roles/api'
 import { apiFetch } from '@/lib/api'
-import type { PermissionCode } from '@/lib/contracts.gen'
+import { PERMISSIONS, type PermissionCode } from '@/lib/contracts.gen'
 import { describeError } from '@/lib/i18n'
 import { qk } from '@/lib/query-keys'
 import { cn } from '@/lib/utils'
@@ -34,6 +36,23 @@ const ROLE_TEMPLATES: readonly {
   { code: 'support_agent', permissions: ['user.read', 'user.assist', 'billing.read', 'conversation.read'] },
   { code: 'finance_auditor', permissions: ['billing.read', 'billing.refund', 'user.read', 'user.balance_adjust', 'pricing.read', 'audit.read'] },
 ]
+
+const knownPermissions = new Set<string>(PERMISSIONS)
+const permissionGroups = new Set(PERMISSIONS.map(p => p.split('.')[0]))
+
+function groupLabel(t: TFunction, domain: string) {
+  if (domain === '*') return t('admin:rolePermissionsCol')
+  return permissionGroups.has(domain) ? t(`admin:permGroups.${domain}`, { defaultValue: domain }) : domain
+}
+
+export function permissionLabel(t: TFunction, code: string): string {
+  if (code === '*') return t('admin:permWildcard')
+  const base = code.replace(/\.(own|all)$/, '')
+  if (!knownPermissions.has(base)) return code
+  const action = t(`admin:permActions.${base}`, { defaultValue: base })
+  if (base === code) return action
+  return t('admin:permScopeLabel', { action, scope: t(code.endsWith('.own') ? 'admin:permScopeOwn' : 'admin:scopeAll') })
+}
 
 export function rolePermissions(value: unknown): string[] | null {
   return Array.isArray(value) && value.every(p => typeof p === 'string') ? [...new Set<string>(value)] : null
@@ -63,6 +82,7 @@ export function RoleDrawer({ initial, quick, active, writable, onClose, onCancel
   const [code, setCode] = useState(initial?.role_code ?? '')
   const [name, setName] = useState(initial?.display_name ?? '')
   const [picked, setPicked] = useState(() => new Set(original))
+  const [showCodes, setShowCodes] = useState(false)
   const permissions = useQuery({
     queryKey: qk.adminPermissions,
     queryFn: () => apiFetch<{ data: string[] }>('/admin/permissions'),
@@ -92,7 +112,15 @@ export function RoleDrawer({ initial, quick, active, writable, onClose, onCancel
     if (!valid || save.isPending) return
     if (!elevated.length) return save.mutate()
     confirm({ title: t('admin:workspaceRoleGrant'), confirmLabel: t('admin:workspaceRoleGrant'),
-      description: t('admin:workspaceRoleGrantHint', { code: code.trim(), permissions: elevated.join(', ') }),
+      description: <>
+        <p>{t('admin:workspaceRoleGrantHint', { code: code.trim() })}</p>
+        <ul className="mt-2 space-y-1.5">
+          {elevated.map(p => <li key={p} className="flex flex-wrap items-baseline gap-x-2">
+            <span className="font-medium text-foreground">{permissionLabel(t, p)}</span>
+            <code>{p}</code>
+          </li>)}
+        </ul>
+      </>,
       onConfirm: () => save.mutate() })
   }
   const setScoped = (base: string, mode: 'none' | 'own' | 'all') => setPicked(previous => {
@@ -117,8 +145,19 @@ export function RoleDrawer({ initial, quick, active, writable, onClose, onCancel
     }
     return next
   })
+  const permissionCount = (
+    <div className="flex flex-wrap items-center justify-between gap-x-3 text-xs text-muted-foreground">
+      <span>{t('admin:permPickedCount', { n: picked.size })}</span>
+      <Switch label={t('admin:permShowCodes')} checked={showCodes} onChange={setShowCodes}
+        className="min-h-9 items-center gap-2 max-md:min-h-11 [&>span:first-child>span]:text-xs [&>span:last-child]:mt-0" />
+    </div>
+  )
+  const codeHint = (p: string) => showCodes && permissionLabel(t, p) !== p
+    ? <code className="min-w-0 font-mono text-xs font-normal text-muted-foreground [overflow-wrap:anywhere]">{p}</code> : undefined
   const tags = (items: string[]) => <div className="flex min-w-0 flex-wrap gap-1.5">
-    {items.map(p => <Badge className="whitespace-normal break-all font-mono" key={p} variant="muted">{p}</Badge>)}
+    {items.map(p => <Badge key={p} variant="muted" title={p} className="flex-wrap rounded-lg whitespace-normal [overflow-wrap:anywhere]">
+      {permissionLabel(t, p)}{codeHint(p)}
+    </Badge>)}
   </div>
   if (quick && initial) return (
     <Drawer open title={`${t('admin:workspaceRoleSummary')} · ${code}`} description={name} onClose={onClose}
@@ -127,8 +166,8 @@ export function RoleDrawer({ initial, quick, active, writable, onClose, onCancel
         {writable && original && <Button onClick={onExpand}>{t('admin:workspaceRoleEdit')}<ArrowUpRight aria-hidden className="size-4" /></Button>}
       </>}>
       {!original ? <Alert tone="warning">{t('admin:workspaceRoleInvalid')}</Alert> : <>
-        <p className="mb-4 text-sm font-medium">{t('admin:permPickedCount', { n: original.length })}</p>
-        {groupPermissions(original).map(([domain, items]) => <FieldGroup key={domain} title={domain}>{tags(items)}</FieldGroup>)}
+        {permissionCount}
+        {groupPermissions(original).map(([domain, items]) => <FieldGroup key={domain} title={groupLabel(t, domain)}>{tags(items)}</FieldGroup>)}
       </>}
     </Drawer>
   )
@@ -199,41 +238,49 @@ export function RoleDrawer({ initial, quick, active, writable, onClose, onCancel
           </div>
           {!initial && roles.isError && <ErrorState message={describeError(roles.error)} onRetry={() => void roles.refetch()} />}
         </FieldGroup>
-        <FieldGroup title={t('admin:rolePermissions')} hint={t('admin:permPickedCount', { n: picked.size })}>
+        <FieldGroup title={t('admin:rolePermissions')}>
+          {permissionCount}
           {permissions.isError ? <ErrorState message={describeError(permissions.error)} onRetry={() => void permissions.refetch()} />
             : permissions.isPending ? <LoadingState /> : <>
               {extra.length > 0 && <div className="space-y-2 rounded-lg bg-warning-subtle p-3 text-xs text-warning-ink">
                 <p>{t(unknown.length ? 'admin:workspaceRoleUnknown' : 'admin:workspaceRoleScoped')}</p>
-                {extra.map(p => <Checkbox key={p} label={p} checked={picked.has(p)} onChange={() => toggle([p])} className="me-4 min-h-9 break-all font-mono" />)}
+                {extra.map(p => <Checkbox key={p} label={permissionLabel(t, p)} description={codeHint(p)} checked={picked.has(p)}
+                  onChange={() => toggle([p])} className="me-4 min-h-11 max-w-full md:min-h-9" />)}
               </div>}
-              {groupPermissions(catalog).map(([domain, items]) => <div key={domain} className="border-t border-border pt-2">
+              {groupPermissions(catalog).map(([domain, items]) => <div key={domain} role="group" aria-label={groupLabel(t, domain)} className="border-t border-border pt-2">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-sm font-medium">{domain}</span>
+                  <h4 className="min-w-0 text-sm font-medium [overflow-wrap:anywhere]">{groupLabel(t, domain)}</h4>
                   <Button variant="ghost" size="sm" className="text-xs text-primary-ink max-md:h-11" onClick={() => toggle(items)}>{t('admin:permToggleGroup')}</Button>
                 </div>
-                <div className={cn('grid gap-x-3 @min-[28rem]/permissions:grid-cols-2', !items.some(p => SCOPED_OWN.has(p)) && '@min-[43rem]/permissions:grid-cols-3')}>
+                {items.some(p => SCOPED_OWN.has(p)) && <p className="mb-1 text-xs leading-5 text-muted-foreground">{t('admin:permScopeHint')}</p>}
+                <div className={cn('grid gap-x-3 @min-[28rem]/permissions:grid-cols-2', items.length >= 3 && !items.some(p => SCOPED_OWN.has(p)) && '@min-[43rem]/permissions:grid-cols-3')}>
                   {items.map(p => {
+                    const label = permissionLabel(t, p)
                     if (!SCOPED_OWN.has(p)) {
-                      return <Checkbox key={p} label={p} checked={picked.has(p)} onChange={() => toggle([p])}
-                        className="min-h-11 min-w-0 break-all font-mono md:min-h-9" />
+                      return <Checkbox key={p} label={label} description={codeHint(p)} checked={picked.has(p)} onChange={() => toggle([p])}
+                        className="min-h-11 min-w-0 py-1 md:min-h-9" />
                     }
                     const hasAll = picked.has(p) || picked.has(`${p}.all`)
                     const hasOwn = picked.has(`${p}.own`)
                     return (
-                      <div key={p} className="flex min-w-0 items-center justify-between gap-2">
-                        <Checkbox label={p} checked={hasAll} onChange={() => setScoped(p, hasAll ? 'none' : 'all')}
-                          className="min-h-11 min-w-0 break-all font-mono md:min-h-9" />
+                      <div key={p} className="grid min-w-0 grid-cols-[minmax(0,max-content)_auto] items-center justify-start gap-x-2">
+                        <Checkbox label={label} checked={hasAll} onChange={() => setScoped(p, hasAll ? 'none' : 'all')}
+                          className="min-h-11 min-w-0 py-1 md:min-h-9" />
                         <Button
                           type="button"
                           size="xs"
                           variant={hasOwn ? 'secondary' : 'ghost'}
                           aria-pressed={hasOwn}
-                          aria-label={`${p}.own`}
-                          className={cn('shrink-0 font-mono', hasOwn ? 'bg-primary-soft text-primary-ink ring-1 ring-inset ring-primary-soft-border' : 'text-muted-foreground')}
+                          aria-label={permissionLabel(t, `${p}.own`)}
+                          title={`${p}.own`}
+                          className={cn('shrink-0 max-md:min-h-11', hasOwn ? 'bg-primary-soft text-primary-ink ring-1 ring-inset ring-primary-soft-border' : 'text-muted-foreground')}
                           onClick={() => setScoped(p, hasOwn ? 'none' : 'own')}
                         >
                           {t('admin:permScopeOwn')}
                         </Button>
+                        {showCodes && <div className="col-span-full ps-6 pb-1 leading-4">
+                          {codeHint(hasOwn ? `${p}.own` : picked.has(`${p}.all`) ? `${p}.all` : p)}
+                        </div>}
                       </div>
                     )
                   })}

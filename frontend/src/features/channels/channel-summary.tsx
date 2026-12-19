@@ -140,7 +140,7 @@ export function ChannelSummary({ channel, enabled, supportsBalance, balancing, o
         )}
       </div>}
       <div data-slot="channel-quota" className={cn('flex min-w-0 flex-col gap-2 empty:hidden',
-        list ? 'md:basis-[clamp(11rem,24%,17rem)] md:has-[[role=progressbar]]:basis-[42%]' : 'peer has-[[role=progressbar]]:col-span-full',
+        list ? 'md:basis-[clamp(11rem,24%,17rem)] md:@min-[52rem]/channel:basis-[42%] md:[&_[data-slot=channel-balance]]:max-w-[17rem]' : 'peer has-[[role=progressbar]]:col-span-full',
         list && showHealth && 'md:border-l md:border-border/60 md:pl-3 md:@max-[52rem]/channel:has-[[role=progressbar]]:border-l-0 md:@max-[52rem]/channel:has-[[role=progressbar]]:pl-0',
         !showUsage && 'col-span-full',
         list && !showHealth && !showUsage && 'md:flex-1')}>

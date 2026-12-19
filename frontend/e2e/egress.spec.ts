@@ -95,16 +95,34 @@ async function openedDialog(page: Page) {
   return dialog
 }
 
-test('出口代理页：列表只显示掩码地址与出口事实，熔断中的代理有标记；新建代理提交地址与容量', async ({ page }) => {
+test('出口代理页：按需查看掩码地址与使用情况，出口变化与熔断常显；新建代理提交地址与容量', async ({ page }) => {
   await prepare(page, '/admin/proxies')
   const hk = page.getByRole('row').filter({ hasText: 'hk-1' })
-  await expect(hk).toContainText('socks5h://alice:***@10.0.0.1:1080')
-  await expect(hk).toContainText('203.0.113.7')
-  await expect(hk).toContainText('HK')
+  const jp = page.getByRole('row').filter({ hasText: 'jp-1' })
+  const endpoint = hk.locator('button[data-slot=proxy-endpoint]')
+  const tip = page.getByRole('tooltip')
+  await expect(endpoint).toBeVisible()
+  await expect(endpoint).toContainText(/socks5h/i, { useInnerText: true })
+  await expect(endpoint).toContainText(/10\.0\.0\.1\s*:1080/, { useInnerText: true })
+  await expect(hk).not.toContainText(/alice|\*\*\*|并发上限 4/, { useInnerText: true })
+  await expect(hk.getByText('203.0.113.7', { exact: true })).toBeVisible()
+  await expect(hk.getByText('HK', { exact: true })).toBeVisible()
   // 出口 IP 七天内变过：标出来，悬停看变化前后
   await expect(hk.getByText('出口 IP 变过')).toHaveAttribute('title', /203\.0\.113\.6 → 203\.0\.113\.7/)
-  await expect(hk).toContainText('并发上限 4')
-  await expect(page.getByRole('row').filter({ hasText: 'jp-1' })).toContainText('熔断中')
+  await expect(jp.getByText('熔断中')).toBeVisible()
+  await expect(jp.locator('[data-slot=proxy-usage]')).not.toContainText(/0 把密钥|密钥 0/, { useInnerText: true })
+  for (const reveal of ['hover', 'focus', 'click'] as const) {
+    await endpoint[reveal]()
+    await expect(tip.getByText(proxies[0].url_masked, { exact: true })).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(tip).toBeHidden()
+  }
+  await hk.locator('button[data-slot=proxy-usage]').click()
+  await expect(tip).toBeVisible()
+  for (const detail of ['直接绑定 1 个渠道', '并发上限 4', '密钥 1 / 2', '所在组：hk']) {
+    await expect(tip).toContainText(detail, { useInnerText: true })
+  }
+  await page.keyboard.press('Escape')
   // 被渠道直接绑定的代理删不掉：按钮直接禁用，而不是等后端 409
   await expect(hk.getByRole('button', { name: '删除', exact: true })).toBeDisabled()
   // 全局默认出口与后台探测是站点级配置，在系统设置里；本页只留直达按钮
@@ -450,10 +468,14 @@ for (const width of [320, 390, 768, 1440]) test(`代理列表 ${width}px：出�
   const first = list.getByRole('row').filter({ hasText: 'hk-1' })
   const viewport = page.locator('[data-slot=table-viewport]:visible').first()
   await expect(first).toContainText('203.0.113.7')
-  const address = first.getByText(proxies[0].url_masked, { exact: true })
-  await expect(address).toBeInViewport({ ratio: 1 })
+  const address = first.locator('button[data-slot=proxy-endpoint]')
+  const total = first.locator('button[data-slot=proxy-traffic]')
+  await expect(address).toContainText(/10\.0\.0\.1\s*:1080/, { useInnerText: true })
+  await expect(total).toContainText('48 MB', { useInnerText: true })
+  for (const trigger of [address, first.locator('button[data-slot=proxy-usage]'), total]) {
+    await expect(trigger).toBeInViewport({ ratio: 1 })
+  }
   expect(await address.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
-  await expect(first).toContainText('48 MB')
   await expect(first.getByRole('button', { name: '测试', exact: true })).toBeInViewport({ ratio: 1 })
   await expect(first.getByRole('button', { name: '删除', exact: true })).toBeDisabled()
   await expect(list.getByText(/最近连续失败 3 次/)).toBeVisible()
@@ -468,6 +490,35 @@ for (const width of [320, 390, 768, 1440]) test(`代理列表 ${width}px：出�
   expect(await viewport.evaluate(n => n.scrollWidth - n.clientWidth)).toBeLessThanOrEqual(1)
   await row.getByRole('button', { name: '调整 香港固定 的成员' }).click()
   await expect(page.getByRole('dialog').locator('#pg-pri-1')).toBeVisible()
+})
+
+test('代理列表：检测失败不沿用旧延迟，提示保留检测日期、原始错误与上次成功延迟', async ({ page }) => {
+  await prepare(page, '/admin/proxies?tab=groups')
+  const failed = {
+    ...proxies[0], exit_ip: proxies[0].host, previous_exit_ip: null, exit_ip_changed_at: null,
+    checked_at: new Date(2025, 5, 19, 12).toISOString(), last_error: 'unexpected EOF',
+  }
+  const recovered = { ...proxies[1], cooling: false, cooldown_until: null, failed_count: 0 }
+  await page.route('**/admin/proxies?*', route => route.fulfill({ json: { data: [failed, recovered], total: 2 } }))
+  await page.locator('#proxy-tabs-proxies').click()
+  const other = page.getByRole('row').filter({ hasText: recovered.name })
+  await expect(other.getByText('启用', { exact: true })).toBeVisible()
+  await expect(other.getByText('最近错误', { exact: true })).toBeVisible()
+  await expect(other).not.toContainText(/检测失败|熔断中|连续失败/)
+  const row = page.getByRole('row').filter({ hasText: failed.name })
+  const endpoint = row.locator('button[data-slot=proxy-endpoint]')
+  await expect(endpoint).toContainText(/socks5h.*1080/is, { useInnerText: true })
+  await expect(endpoint).not.toContainText(failed.host, { useInnerText: true })
+  await expect(row.getByText(failed.host, { exact: true })).toBeVisible()
+  const probe = row.locator('button[data-slot=proxy-probe]')
+  await expect(probe).toHaveText('最近错误', { useInnerText: true })
+  await expect(row).not.toContainText(/120\s*ms/, { useInnerText: true })
+  await probe.focus()
+  const tip = page.getByRole('tooltip')
+  await expect(tip).toBeVisible()
+  for (const detail of ['2025-06-19', failed.last_error, '上次成功延迟：120 ms']) {
+    await expect(tip).toContainText(detail, { useInnerText: true })
+  }
 })
 
 test('代理测试：分别锁定、重试清掉旧错误，缺少延迟时不显示 0 ms', async ({ page }) => {
@@ -737,6 +788,39 @@ test('代理流量：切换范围不显示旧数据，无流量时保留选择�
   await expect(filter).toHaveValue('')
 })
 
+test('代理列表：区分真实 0 B 和未统计，仅非零流量绘制趋势', async ({ page }) => {
+  await prepare(page, '/admin/proxies?tab=groups')
+  const series = traffic('24h')
+  const [active] = series.proxies
+  const now = active.points[1].t
+  await page.clock.setFixedTime(new Date((now + 60) * 1000))
+  active.points[0].t = now - 6 * 3600
+  series.proxies.push({
+    proxy_id: 3, up_bytes: 0, down_bytes: 0, requests: active.requests,
+    points: active.points.map(point => ({ ...point, up_bytes: 0, down_bytes: 0 })),
+  })
+  const data = [...proxies, { ...proxies[0], id: 3, name: 'zero-bytes', max_keys: null, assigned_keys: 0 }]
+  await page.route('**/admin/proxies?*', route => route.fulfill({ json: { data, total: data.length } }))
+  await page.route('**/admin/proxies/traffic?*', route => route.fulfill({ json: series }))
+  await page.locator('#proxy-tabs-proxies').click()
+  const rows = page.locator('#proxy-list').getByRole('row')
+  const zero = rows.filter({ hasText: 'zero-bytes' })
+  const missing = rows.filter({ hasText: 'jp-1' })
+  const line = rows.filter({ hasText: 'hk-1' }).locator('[data-slot=sparkline] polyline')
+  await expect(line).toBeVisible()
+  const hourly = await line.evaluate((el: SVGPolylineElement) => Array.from(el.points, point => point.y))
+  expect(hourly).toHaveLength(24)
+  expect(hourly.flatMap((y, i) => y < hourly[0] ? [i] : [])).toEqual([17, 23])
+  expect(hourly[23]).toBeLessThan(hourly[17])
+  const zeroTotal = zero.locator('button[data-slot=proxy-traffic]')
+  await expect(zeroTotal).toBeVisible()
+  await expect(zeroTotal).toContainText(/\b0 B\b/, { useInnerText: true })
+  await expect(zero.locator('[data-slot=proxy-usage]')).not.toContainText('0', { useInnerText: true })
+  await expect(missing.getByText('—', { exact: true })).toBeVisible()
+  await expect(zero.locator('[data-slot=sparkline]')).toHaveCount(0)
+  await expect(missing.locator('[data-slot=sparkline]')).toHaveCount(0)
+})
+
 test('流量：列表带近 24 小时流量；流量页签有上下行合计、趋势图和各代理汇总，换范围重新取数', async ({ page }) => {
   const ranges: string[] = []
   page.on('request', (request) => {
@@ -745,9 +829,21 @@ test('流量：列表带近 24 小时流量；流量页签有上下行合计、�
   })
   await prepare(page, '/admin/proxies')
   const hk = page.getByRole('row').filter({ hasText: 'hk-1' })
-  await expect(hk).toContainText('48 MB')
-  await expect(hk).toContainText('↓45 MB · ↑3 MB')
-  await expect(page.getByRole('row').filter({ hasText: 'jp-1' })).toContainText('—')
+  const total = hk.locator('button[data-slot=proxy-traffic]')
+  await expect(total).toContainText('48 MB', { useInnerText: true })
+  await expect(total.locator('[data-slot=sparkline]')).toBeVisible()
+  await expect(hk).not.toContainText(/45 MB|3 MB/, { useInnerText: true })
+  await expect(page.getByRole('row').filter({ hasText: 'jp-1' }).getByText('—', { exact: true })).toBeVisible()
+  const tip = page.getByRole('tooltip')
+  for (const reveal of ['focus', 'click'] as const) {
+    await total[reveal]()
+    await expect(tip).toBeVisible()
+    await expect(tip).toContainText(/下行\s*45 MB/, { useInnerText: true })
+    await expect(tip).toContainText(/上行\s*3 MB/, { useInnerText: true })
+    await expect(tip).toContainText(/请求数\s*120\b/, { useInnerText: true })
+    await page.keyboard.press('Escape')
+    await expect(tip).toBeHidden()
+  }
 
   await page.getByRole('tab', { name: '流量' }).click()
   await expect(page.getByText('下行').first()).toBeVisible()

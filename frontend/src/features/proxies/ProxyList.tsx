@@ -1,6 +1,6 @@
 import { useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query'
 import dayjs from 'dayjs'
-import { Activity, Pencil, Plus, Trash2 } from 'lucide-react'
+import { Activity, ArrowDown, ArrowUp, Gauge, KeyRound, Layers, Link2, Pencil, Plus, Timer, Trash2, TriangleAlert } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Badge } from '@/components/ui/badge'
@@ -9,21 +9,24 @@ import { useConfirm } from '@/components/ui/confirm'
 import { ActionGroup, IconButton } from '@/components/ui/icon-button'
 import { ListState } from '@/components/ui/list-state'
 import { Pagination } from '@/components/ui/pagination'
+import { Sparkline } from '@/components/ui/sparkline'
 import { EmptyState } from '@/components/ui/state'
 import { TBody, THead, Table, Td, Th, Tr } from '@/components/ui/table'
 import { toast } from '@/components/ui/toast'
+import { Tooltip } from '@/components/ui/tooltip'
+import { formatBytes, formatCount } from '@/features/monitor/format'
+import { usePermission } from '@/hooks/use-auth'
 import { pagedPath, usePagedQuery } from '@/hooks/use-paged-query'
 import type { Paged } from '@/hooks/use-paged-query'
 import { apiFetch } from '@/lib/api'
 import { describeError } from '@/lib/i18n'
 import { invalidateEgress } from '@/lib/invalidate'
 import { qk } from '@/lib/query-keys'
-import { usePermission } from '@/hooks/use-auth'
+import { cn } from '@/lib/utils'
 import { ProxyDrawer } from './ProxyDrawer'
 import { proxyTrafficOptions } from './options'
-import { formatBytes } from '@/features/monitor/format'
 import { useReportToast } from './report'
-import type { ProbeResult, ProxyRow } from './types'
+import type { ProbeResult, ProxyRow, ProxyTraffic } from './types'
 import { exitIpRecentlyChanged } from './types'
 import { ListToolbar, proxyTableLayout } from './ListToolbar'
 
@@ -48,20 +51,115 @@ function ProxyStatus({ proxy }: { proxy: ProxyRow }) {
   return <Badge variant="success" dot>{t('common:enabled')}</Badge>
 }
 
-/// 列表里的近 24 小时流量：合计加上下行。
-function TrafficCell({ row }: { row: { up_bytes: number; down_bytes: number } | undefined }) {
+const detailTrigger = 'min-w-0 max-w-full cursor-help rounded text-left outline-none transition-colors hover:bg-accent/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none'
+
+function ProxyEndpoint({ proxy }: { proxy: ProxyRow }) {
+  const { t } = useTranslation()
+  const host = proxy.host.includes(':') && !proxy.host.startsWith('[') ? `[${proxy.host}]` : proxy.host
+  return (
+    <Tooltip openOnClick className="min-w-0 max-w-full" content={
+      <span className="flex min-w-0 flex-col gap-1 text-left [overflow-wrap:anywhere]">
+        <span className="text-muted-foreground">{t('admin:proxyUrlLabel')}</span>
+        <span className="font-mono">{proxy.url_masked}</span>
+      </span>
+    }>
+      <button type="button" data-slot="proxy-endpoint" className={cn(detailTrigger, 'inline-flex items-center gap-1.5 text-xs leading-4 text-muted-foreground tabular-nums max-md:min-h-6')}>
+        <span className="sr-only">{t('admin:proxyUrlLabel')} </span>
+        <span className="font-mono uppercase">{proxy.scheme}</span>
+        {proxy.name !== `${proxy.host}:${proxy.port}` && <>
+          <span aria-hidden>·</span>
+          {proxy.host === proxy.exit_ip ? <span>{t('admin:proxyPort', { port: proxy.port })}</span> : (
+            <span className="inline-flex min-w-0 font-mono"><span className="truncate">{host}</span><span>:{proxy.port}</span></span>
+          )}
+        </>}
+      </button>
+    </Tooltip>
+  )
+}
+
+function ProbeCell({ proxy }: { proxy: ProxyRow }) {
+  const { t, i18n } = useTranslation()
+  const checked = proxy.checked_at && dayjs(proxy.checked_at)
+  const error = failureText(t, proxy.last_error)
+  const latency = proxy.latency_ms?.toLocaleString(i18n.language)
+  if (!checked && !error) {
+    return !proxy.exit_ip && !proxy.cooling && proxy.failed_count === 0 ? <span>{t('admin:proxyNeverTested')}</span> : null
+  }
+  const details = [
+    error && t('admin:proxyLastErrorHint', { reason: error }),
+    checked && t('admin:probeAt', { at: checked.format('YYYY-MM-DD HH:mm') }),
+    error && proxy.exit_ip && t('admin:proxyLastExit', { ip: proxy.exit_ip }),
+    error && latency && t('admin:proxyLastLatency', { ms: latency }),
+  ].filter(Boolean).join('\n')
+  return (
+    <Tooltip openOnClick content={details}>
+      <button type="button" data-slot="proxy-probe" className={cn(detailTrigger, 'inline-flex items-center gap-1 tabular-nums max-md:min-h-6',
+        error && (proxy.cooling ? 'text-warning-ink' : 'text-destructive-ink'))}>
+        {error ? (
+          <><TriangleAlert aria-hidden className="size-3.5" />{t('admin:proxyLastError')}</>
+        ) : (
+          <><Timer aria-hidden className="size-3.5" />{latency ? `${latency} ms` : t('admin:proxyProbeOk')}</>
+        )}
+      </button>
+    </Tooltip>
+  )
+}
+
+function UsageCell({ proxy }: { proxy: ProxyRow }) {
+  const { t, i18n } = useTranslation()
+  const count = (n: number) => n.toLocaleString(i18n.language)
+  const keys = proxy.max_keys === null ? count(proxy.assigned_keys) : `${count(proxy.assigned_keys)} / ${count(proxy.max_keys)}`
+  const details = [
+    t('admin:proxyUsageChannels', { n: count(proxy.channel_count) }),
+    proxy.max_keys === null ? t('admin:proxyUsageKeys', { n: count(proxy.assigned_keys) })
+      : t('admin:proxyKeyCapacity', { n: count(proxy.assigned_keys), max: count(proxy.max_keys) }),
+    proxy.max_concurrency !== null && t('admin:proxyUsageConcurrency', { n: count(proxy.max_concurrency) }),
+    proxy.groups.length > 0 && t('admin:proxyUsageGroups', { groups: proxy.groups.join(', ') }),
+  ].filter(Boolean).join('\n')
+  return (
+    <Tooltip openOnClick className="max-w-full" content={details}>
+      <button type="button" data-slot="proxy-usage" aria-label={details}
+        className={cn(detailTrigger, 'inline-flex flex-wrap items-center gap-x-3 gap-y-1 text-xs leading-5 text-muted-foreground tabular-nums max-md:min-h-6 @min-[58rem]/egress:max-w-48 [&>span]:inline-flex [&>span]:items-center [&>span]:gap-1 [&_svg]:size-3.5')}>
+        <span><Link2 aria-hidden />{t('admin:channelsTitle')} <span className="font-medium text-foreground">{formatCount(proxy.channel_count, i18n.language)}</span></span>
+        {(proxy.assigned_keys > 0 || proxy.max_keys !== null) && <span><KeyRound aria-hidden />{keys}</span>}
+        {proxy.max_concurrency !== null && <span><Gauge aria-hidden />{count(proxy.max_concurrency)}</span>}
+        {proxy.groups.length > 0 && <span><Layers aria-hidden />{count(proxy.groups.length)}</span>}
+      </button>
+    </Tooltip>
+  )
+}
+
+function hourlyTraffic(row: ProxyTraffic, updatedAt: number) {
+  const values = Array<number>(24).fill(0)
+  for (const point of row.points) {
+    const hoursAgo = Math.floor((updatedAt / 1000 - point.t) / 3600)
+    values[Math.max(0, Math.min(23, 23 - hoursAgo))] += point.up_bytes + point.down_bytes
+  }
+  return values
+}
+
+function TrafficCell({ row, updatedAt }: { row?: ProxyTraffic; updatedAt: number }) {
   const { t, i18n } = useTranslation()
   if (!row) return <span className="text-muted-foreground">—</span>
+  const bytes = (n: number) => formatBytes(n, i18n.language)
+  const total = bytes(row.up_bytes + row.down_bytes)
   return (
-    <span className="flex flex-col items-end tabular-nums">
-      <span className="font-medium text-foreground">{formatBytes(row.up_bytes + row.down_bytes, i18n.language)}</span>
-      <span className="text-[11px] text-muted-foreground">
-        {t('admin:proxyTrafficSplit', {
-          down: formatBytes(row.down_bytes, i18n.language),
-          up: formatBytes(row.up_bytes, i18n.language),
-        })}
+    <Tooltip openOnClick content={
+      <span className="grid grid-cols-[auto_auto] items-center gap-x-5 gap-y-1.5 text-left text-xs tabular-nums">
+        <span className="col-span-full border-b border-border/60 pb-1.5 font-medium">{t('admin:proxyTraffic24h')}</span>
+        <span className="inline-flex items-center gap-1 text-muted-foreground"><ArrowDown aria-hidden className="size-3.5 text-chart-1" />{t('admin:proxyTrafficDown')}</span>
+        <span className="text-right font-medium">{bytes(row.down_bytes)}</span>
+        <span className="inline-flex items-center gap-1 text-muted-foreground"><ArrowUp aria-hidden className="size-3.5 text-chart-2" />{t('admin:proxyTrafficUp')}</span>
+        <span className="text-right font-medium">{bytes(row.up_bytes)}</span>
+        <span className="text-muted-foreground">{t('admin:proxyTrafficRequests')}</span>
+        <span className="text-right font-medium">{row.requests.toLocaleString(i18n.language)}</span>
       </span>
-    </span>
+    }>
+      <button type="button" data-slot="proxy-traffic" className={cn(detailTrigger, 'inline-flex min-h-9 items-center justify-end gap-2 tabular-nums @max-[27rem]/egress:flex-col-reverse @max-[27rem]/egress:items-end @max-[27rem]/egress:gap-0')}>
+        <Sparkline values={hourlyTraffic(row, updatedAt)} area={false} className="h-5 w-[72px] shrink-0 @max-[27rem]/egress:h-4 @max-[27rem]/egress:w-16" />
+        <span className="min-w-16 text-right font-medium text-foreground"><span className="sr-only">{t('admin:proxyTraffic24h')} </span>{total}</span>
+      </button>
+    </Tooltip>
   )
 }
 
@@ -82,7 +180,7 @@ export function ProxyList() {
   })
   // 近 24 小时流量是附加列：没有 ClickHouse（501）或查不到时只显示「—」，不挡列表
   const traffic = useQuery({ ...proxyTrafficOptions('24h'), retry: false })
-  const trafficOf = (id: number) => traffic.data?.proxies.find((r) => r.proxy_id === id)
+  const trafficById = new Map(traffic.data?.proxies.map(row => [row.proxy_id, row]))
   const invalidate = () => void invalidateEgress(queryClient)
   const test = useMutation({
     mutationKey: testKey,
@@ -140,23 +238,21 @@ export function ProxyList() {
               const used = p.channel_count > 0 || p.is_default
               return (
                 <Tr key={p.id}>
-                  <Td className="@max-[58rem]/egress:col-span-full @max-[58rem]/egress:row-start-1 @max-[58rem]/egress:grid @max-[58rem]/egress:grid-cols-subgrid @max-[58rem]/egress:gap-y-0.5">
-                    <span className="flex min-w-0 max-w-64 flex-col gap-0.5 @max-[58rem]/egress:contents">
-                      <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+                  <Td>
+                    <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 @min-[58rem]/egress:max-w-52 @min-[58rem]/egress:flex-col @min-[58rem]/egress:items-start @min-[68rem]/egress:max-w-72">
+                      <span className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
                         {writable ? <button
                           type="button"
                           disabled={list.isPlaceholderData}
                           onClick={() => setDrawer({ proxy: p })}
-                          className="min-w-0 cursor-pointer truncate rounded-sm text-left font-medium underline decoration-dotted decoration-muted-foreground/60 underline-offset-4 outline-none transition-colors hover:text-primary-ink hover:decoration-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-md:text-sm"
+                          className="min-w-0 cursor-pointer truncate rounded-sm text-left font-medium underline decoration-dotted decoration-muted-foreground/60 underline-offset-4 outline-none transition-colors hover:text-primary-ink hover:decoration-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-md:min-h-6 max-md:text-sm"
                           title={p.name}
                         >
                           {p.name}
                         </button> : <span className="truncate font-medium" title={p.name}>{p.name}</span>}
                         {p.is_default && <Badge variant="info">{t('admin:egressDefaultBadge')}</Badge>}
                       </span>
-                      <span className="col-span-full font-mono text-xs text-muted-foreground [overflow-wrap:anywhere] @min-[58rem]/egress:truncate" title={p.url_masked}>
-                        {p.url_masked}
-                      </span>
+                      <ProxyEndpoint proxy={p} />
                       {p.note && <span className="col-span-full truncate text-xs text-muted-foreground" title={p.note}>{p.note}</span>}
                     </span>
                   </Td>
@@ -164,10 +260,10 @@ export function ProxyList() {
                     <ProxyStatus proxy={p} />
                   </Td>
                   <Td>
-                    <div className="flex min-w-0 flex-col items-start gap-1 text-xs leading-4 text-muted-foreground tabular-nums [overflow-wrap:anywhere]">
-                      {(p.exit_ip || p.checked_at) && (
-                        <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-                          <span className="font-mono font-medium text-foreground">{p.exit_ip ?? '—'}</span>
+                    <div className="flex min-w-0 flex-col items-start gap-0.5 text-xs leading-4 text-muted-foreground tabular-nums [overflow-wrap:anywhere]">
+                      {p.exit_ip && (
+                        <span className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
+                          <span className="font-mono font-medium text-foreground">{p.exit_ip}</span>
                           {p.exit_country && <Badge variant="outline">{p.exit_country}</Badge>}
                           {exitIpRecentlyChanged(p) && (
                             <Badge
@@ -183,39 +279,21 @@ export function ProxyList() {
                           )}
                         </span>
                       )}
-                      {p.checked_at ? (
-                        <time dateTime={p.checked_at} title={new Date(p.checked_at).toLocaleString(i18n.language)}>
-                          {p.latency_ms !== null ? `${p.latency_ms} ms · ` : ''}
-                          {dayjs(p.checked_at).format('MM-DD HH:mm')}
-                        </time>
-                      ) : !p.exit_ip && !p.last_error && !p.cooling && p.failed_count === 0 && <span>{t('admin:proxyNeverTested')}</span>}
-                      {p.last_error && !p.cooling && <span className="text-destructive-ink" title={failureText(t, p.last_error)}>
-                        {t('admin:proxyLastProbeFailed')}
-                      </span>}
+                      <ProbeCell proxy={p} />
                       {p.failed_count > 0 && <span>{t('admin:proxyRecentFailures', { n: p.failed_count })}</span>}
                       {p.cooling && p.cooldown_until && <time dateTime={p.cooldown_until} className="text-warning-ink">
                         {t('admin:proxyRecoveryAt', { time: dayjs(p.cooldown_until).format('MM-DD HH:mm') })}
                       </time>}
                     </div>
                   </Td>
-                  <Td className="@max-[58rem]/egress:col-span-full">
-                    <span className="flex min-w-0 flex-wrap gap-x-3 gap-y-1 text-xs leading-5 text-muted-foreground tabular-nums @min-[58rem]/egress:min-w-32 @min-[58rem]/egress:max-w-48 @min-[58rem]/egress:flex-col @min-[58rem]/egress:gap-y-0">
-                      <span>{t('admin:proxyUsageChannels', { n: p.channel_count })}</span>
-                      <span>{p.max_keys === null ? t('admin:proxyUsageKeys', { n: p.assigned_keys })
-                        : t('admin:proxyKeyCapacity', { n: p.assigned_keys, max: p.max_keys })}</span>
-                      {p.max_concurrency !== null && <span>{t('admin:proxyUsageConcurrency', { n: p.max_concurrency })}</span>}
-                      {p.groups.length > 0 && (
-                        <span className="max-w-full truncate @min-[58rem]/egress:w-0 @min-[58rem]/egress:min-w-full" title={p.groups.join(', ')}>
-                          {t('admin:proxyUsageGroups', { groups: p.groups.join(', ') })}
-                        </span>
-                      )}
-                    </span>
+                  <Td className="@max-[27rem]/egress:col-span-full">
+                    <UsageCell proxy={p} />
                   </Td>
                   <Td numeric className="@max-[58rem]/egress:col-start-2 @max-[58rem]/egress:row-start-2 @max-[58rem]/egress:self-start">
-                    <span className="text-xs text-muted-foreground @min-[58rem]/egress:hidden">{t('admin:proxyTraffic24h')} </span>
-                    <TrafficCell row={trafficOf(p.id)} />
+                    <span className="block text-xs text-muted-foreground @min-[58rem]/egress:hidden">{t('admin:proxyTraffic24h')}</span>
+                    <TrafficCell row={trafficById.get(p.id)} updatedAt={traffic.dataUpdatedAt} />
                   </Td>
-                  {writable && <Td className="@max-[58rem]/egress:col-span-full">
+                  {writable && <Td className="@max-[27rem]/egress:col-span-full">
                     <div className="flex items-center justify-end">
                       <ActionGroup label={t('common:actions')} className="@max-[27rem]/egress:w-full @max-[27rem]/egress:justify-around">
                         <IconButton

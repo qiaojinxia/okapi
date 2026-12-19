@@ -266,6 +266,35 @@ test('渠道摘要：平板余额旁的健康趋势不拥挤，宽屏时间条�
   }
 })
 
+test('渠道摘要：宽屏 48 格趋势保持紧凑，缺少首字延迟也不拉长或挤偏额度列', async ({ page }) => {
+  await page.setViewportSize({ width: 1760, height: 900 })
+  await installChannelMocks(page, { channels: [ALICE, BOB] })
+  const hourly = Array.from({ length: 48 }, (_, i) => ({ ts: nowSec - (47 - i) * 1800, requests: i === 18 || i === 20 ? 2 : 0, errors: 0 }))
+  await page.route('**/admin/stats/channels?*', route => route.fulfill({ json: { data: [
+    { ...HEALTH.data[0], requests: 4, hourly, ttft_p50_ms: null, ttft_p95_ms: null },
+    { ...HEALTH.data[1], requests: 4, hourly },
+  ] } }))
+  await page.route('**/admin/channels/1/usage?*', route => route.fulfill({ json: { timezone: 'UTC', quotas: [] } }))
+  await page.goto('/admin/channels')
+  const alice = rowOf(page, ALICE_MASKED), bob = rowOf(page, BOB.name)
+  await expect(alice.locator('[data-slot=health-24h-bar]')).toHaveCount(48)
+  await expect(bob.getByRole('progressbar').first()).toBeVisible()
+  for (const width of [1760, 1920, 1440]) {
+    await page.setViewportSize({ width, height: 900 })
+    for (const row of [alice, bob]) {
+      const [label, bars] = await row.locator('[data-slot=health-24h], [data-slot=health-24h-bars]').evaluateAll(
+        cells => cells.map(cell => cell.getBoundingClientRect().toJSON()),
+      )
+      expect(bars.width).toBeLessThanOrEqual(336)
+      expect(bars.width).toBeGreaterThanOrEqual(288)
+      expect(bars.width).toBeCloseTo(label.width, 0)
+      expect(bars.x).toBeCloseTo(label.x, 0)
+    }
+    const quotaLeft = (row: typeof alice) => row.locator('[data-slot=channel-quota]').evaluate(el => el.getBoundingClientRect().left)
+    expect(await quotaLeft(alice)).toBeCloseTo(await quotaLeft(bob), 0)
+  }
+})
+
 test('渠道摘要：没有首字延迟仍保留趋势，单分位和多凭证额度标明范围', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await installChannelMocks(page)

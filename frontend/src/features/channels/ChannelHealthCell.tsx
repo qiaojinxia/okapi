@@ -445,7 +445,7 @@ export function Health24h({
         type="button"
         aria-haspopup="dialog"
         className={cn('group/health -mx-2 -my-1 grid min-h-11 w-[calc(100%+1rem)] min-w-0 grid-cols-1 items-center gap-x-4 gap-y-1 rounded-lg px-2 py-1 text-left outline-none transition-colors hover:bg-accent/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
-          layout === 'list' && '@min-[26rem]/health:grid-cols-[minmax(0,1fr)_auto]')}
+          layout === 'list' && 'max-w-fit grid-cols-[minmax(0,21rem)]')}
         title={p95 == null ? t('admin:timelineOpen') : t('admin:health24hHint', { p95 })}
         onClick={() => setOpen(true)}
       >

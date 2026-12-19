@@ -15,8 +15,9 @@ import { TabPanel, Tabs } from '@/components/ui/tabs'
 import { toast } from '@/components/ui/toast'
 import { WorkspaceLeaveGuard } from '@/components/ui/workspace-leave-guard'
 import { fetchRoles, type RoleRow } from '@/features/roles/api'
-import { RoleDrawer, rolePermissions } from '@/features/roles/RoleDrawer'
+import { RoleDrawer, permissionLabel, rolePermissions } from '@/features/roles/RoleDrawer'
 import { useMe, usePermission } from '@/hooks/use-auth'
+import { useMediaQuery } from '@/hooks/use-media-query'
 import { usePagedQuery } from '@/hooks/use-paged-query'
 import { useWorkspaceEditor } from '@/hooks/use-workspace-editor'
 import { apiFetch } from '@/lib/api'
@@ -26,6 +27,7 @@ export function RolesPage() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const can = usePermission()
+  const compact = useMediaQuery('(width < 48rem)')
   const writable = (useMe().data?.role ?? 0) >= 100 && can('role.manage')
   const [saving, setSaving] = useState(false)
   const task = useWorkspaceEditor<RoleRow | undefined>()
@@ -82,33 +84,38 @@ export function RolesPage() {
       <TabPanel id="roles-list" labelledBy="roles-tabs-list" active={!visible} className="list-page-section">
         <ListState query={roles} skeleton={{ rows: 6, cols: writable ? 5 : 4 }}
           empty={<EmptyState hint={t('admin:rolesEmptyHint')} action={writable ? create : undefined} />}>
-          <Table stickyHeader scrollResetKey={`${pager.offset}:${pager.limit}`}>
+          <Table stickyHeader scrollResetKey={`${pager.offset}:${pager.limit}`} className="max-md:table-fixed max-md:[&_:is(th,td)]:px-2">
             <THead><Tr>
-              <Th>ID</Th>
+              {!compact && <Th>ID</Th>}
               <Th>{t('admin:roleCode')}</Th>
-              <Th>{t('admin:roleName')}</Th>
-              <Th>{t('admin:rolePermissionsCol')}</Th>
-              {writable && <Th className="text-right">{t('common:actions')}</Th>}
+              {!compact && <Th>{t('admin:roleName')}</Th>}
+              <Th className="max-md:w-20 max-md:text-center">{t('admin:rolePermissionsCol')}</Th>
+              {writable && <Th className="text-right max-md:w-28">{t('common:actions')}</Th>}
             </Tr></THead>
             <TBody>
               {rows.map(row => {
                 const permissions = rolePermissions(row.permissions)
                 const conflict = task.dirty && editor?.item?.id === row.id
                 return <Tr key={row.id}>
-                  <Td className="font-mono text-muted-foreground tabular-nums">{row.id}</Td>
-                  <Td className="whitespace-nowrap font-mono text-xs font-medium">
+                  {!compact && <Td className="font-mono text-muted-foreground tabular-nums">{row.id}</Td>}
+                  <Td className="font-mono text-xs font-medium [overflow-wrap:anywhere] md:whitespace-nowrap">
                     <button type="button" title={t('admin:workspaceRoleSummary')} onClick={() => open(row, true)}
-                      className="cursor-pointer rounded-sm py-2 text-left text-primary-ink hover:underline focus-visible:outline-2 focus-visible:outline-ring">
+                      className="max-w-full cursor-pointer rounded-sm text-left text-primary-ink hover:underline focus-visible:outline-2 focus-visible:outline-ring md:py-2">
                       {row.role_code}
                     </button>
+                    {compact && <div className="font-sans text-xs font-normal text-muted-foreground">#{row.id} · {row.display_name}</div>}
                   </Td>
-                  <Td className="min-w-32 max-w-64 break-words">{row.display_name}</Td>
-                  <Td>
-                    <div className="flex flex-wrap gap-1">
-                      {permissions?.slice(0, 4).map(p => <Badge key={p} variant="muted" className="font-mono">{p}</Badge>)}
-                      {permissions && permissions.length > 4 && <Badge variant="muted">{t('admin:permMore', { n: permissions.length - 4 })}</Badge>}
-                      {!permissions && <Badge variant="warning">{t('admin:workspaceRoleInvalid')}</Badge>}
-                    </div>
+                  {!compact && <Td className="min-w-32 max-w-64 break-words">{row.display_name}</Td>}
+                  <Td className="max-md:text-center">
+                    {!permissions ? <Badge variant="warning" className="rounded-lg whitespace-normal [overflow-wrap:anywhere]">{t('admin:workspaceRoleInvalid')}</Badge>
+                      : compact ? <button type="button" onClick={() => open(row, true)}
+                        className="min-h-11 w-full cursor-pointer rounded text-xs font-medium text-primary-ink underline decoration-dotted underline-offset-4 focus-visible:outline-2 focus-visible:outline-ring">
+                        <span className="sr-only">{t('admin:workspaceRoleSummary')} · {row.role_code} </span>
+                        {permissions.includes('*') ? t('admin:scopeAll') : permissions.length}
+                      </button> : <div className="flex min-w-52 flex-wrap gap-1">
+                        {permissions.slice(0, 4).map(p => <Badge key={p} variant="muted" title={p} className="rounded-lg whitespace-normal [overflow-wrap:anywhere]">{permissionLabel(t, p)}</Badge>)}
+                        {permissions.length > 4 && <Badge variant="muted">{t('admin:permMore', { n: permissions.length - 4 })}</Badge>}
+                      </div>}
                   </Td>
                   {writable && <Td>
                     <div className="flex items-center justify-end">
