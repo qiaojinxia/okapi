@@ -68,8 +68,9 @@ x-okapi-image: &okapi-image
 services:
   postgres:
     image: public.ecr.aws/docker/library/postgres:16-alpine
-    # 慢查询可观测：pg_stat_statements 按归一化语句累计次数 / 耗时（扩展需在库里
-    # `CREATE EXTENSION pg_stat_statements` 一次），超过 1 秒的语句另写进 PG 日志。
+    # 慢查询可观测 + SSD/OLTP 稳妥调优（单机默认 shared_buffers=256MB，大内存主机可通过 PG_SHARED_BUFFERS 调高；
+    # 关闭 JIT 避免带多子查询/视图的 OLTP SQL 出现 10–100ms 编译抖动）。
+    shm_size: 256m
     command:
       - postgres
       - -c
@@ -78,6 +79,16 @@ services:
       - pg_stat_statements.track=top
       - -c
       - log_min_duration_statement=1000
+      - -c
+      - shared_buffers=${PG_SHARED_BUFFERS:-256MB}
+      - -c
+      - random_page_cost=1.1
+      - -c
+      - effective_io_concurrency=200
+      - -c
+      - work_mem=16MB
+      - -c
+      - jit=off
     environment:
       POSTGRES_USER: okapi
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}

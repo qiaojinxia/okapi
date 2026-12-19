@@ -71,16 +71,23 @@ pub async fn my_breakdown(
          WHERE {owner} AND {range} \
          GROUP BY day, model ORDER BY day, spend DESC"
     );
-    // 钱包级窗口消费（与 scope 无关，恒按用户聚合）：余额是钱包的属性，"还能撑几天"
-    // 必须用整个钱包的日均消费算——合作商员工在 key 视角下若按自己那把 key 估，
-    // 会把公司钱包的寿命高估好几倍。mv_user_day 主键前缀点查，≤ days 行。
-    let wallet_sql = format!(
-        "SELECT sumMerge(amount) AS spend FROM mv_user_day \
-         WHERE user_id = {} AND {range}",
-        key.user_id
-    );
-    // 主表聚合 + 单次 mv_analysis_5min 明细增强 + 钱包窗口消费 + Redis 实时速率四路并行拉齐，
-    // 把原先 4 拍串行往返压成 1 拍并发。
+    // 钱包级窗口消费（与 scope 无关，恒按用户聚合）：user 视角下主表已包含全部 key，直接复用总金额免多扫一次；
+    // key 视角下再按 user_id 查 mv_user_day（余额是钱包属性，"还能撑几天"不能只看单把 key）。
+    let cached = super::super::stats_cache::prefer_cached(&headers, q.cached);
+    let wallet_fut = async {
+        if user_scope {
+            Ok::<_, AppError>(None)
+        } else {
+            let wallet_sql = format!(
+                "SELECT sumMerge(amount) AS spend FROM mv_user_day \
+                 WHERE user_id = {} AND {range}",
+                key.user_id
+            );
+            super::super::stats_cache::query(&state, &wallet_sql, &[], cached)
+                .await
+                .map(Some)
+        }
+    };
     let live_fut = async {
         if user_scope {
             Ok::<_, AppError>(Value::Null)
@@ -103,11 +110,10 @@ pub async fn my_breakdown(
             }))
         }
     };
-    let cached = super::super::stats_cache::prefer_cached(&headers, q.cached);
     let (rows, details, wallet_rows, live) = tokio::try_join!(
         super::super::stats_cache::query(&state, &sql, &[], cached),
         super::super::usage_details::fetch_enrich(&state, &owner, &range, historical, cached),
-        super::super::stats_cache::query(&state, &wallet_sql, &[], cached),
+        wallet_fut,
         live_fut,
     )?;
 
@@ -158,7 +164,10 @@ pub async fn my_breakdown(
     // 用百万分位：个人用户一天 2 笔 = 0.0007/min，千分位仍截成 0。
     let minutes = days * 1_440;
     let tokens = total[1].saturating_add(total[3]);
-    let wallet_spend = wallet_rows.first().map_or(0, |r| ch_i64(r, "spend"));
+    let wallet_spend = match wallet_rows {
+        Some(rows) => rows.first().map_or(0, |r| ch_i64(r, "spend")),
+        None => total[5],
+    };
 
     let errors: i64 = data.iter().map(|row| ch_i64(row, "errors")).sum();
     let mut response = json!({

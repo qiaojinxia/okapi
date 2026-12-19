@@ -1,6 +1,7 @@
 //! 渠道 key 的选路输入：key 级 RPM 窗、当日消费、在途、时延 EWMA，以及负毛利熔断名单。
 use super::SchedulerRedis;
 use fred::interfaces::{HashesInterface, KeysInterface, SortedSetsInterface};
+use okapi_store::CachedScript;
 
 /// 渠道 key 近 10 分钟（双 5 分钟桶）滚动质量读数：成功数、失败数与实时时延 EWMA。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -165,24 +166,32 @@ impl SchedulerRedis {
 
     /// 更新时延 EWMA：`new = old * 0.7 + sample * 0.3`（整数运算，非计费路径）。
     /// 权重偏向历史，单次抖动不足以改变选路；10min TTL 让长期不用的 key 自然回到无样本。
+    /// 读改写在同一脚本原子完成（单次往返 + 并发下无丢更新）。
     pub async fn channel_key_latency_record(&self, channel_key_id: i64, sample_ms: u32) {
+        static SCRIPT: CachedScript = CachedScript::new(
+            r"
+            local sample = tonumber(ARGV[1])
+            local old = tonumber(redis.call('GET', KEYS[1]))
+            local next_val = sample
+            if old and old >= 0 then
+                next_val = math.floor((old * 7 + sample * 3) / 10)
+            end
+            if next_val > 4294967295 then
+                next_val = 4294967295
+            end
+            redis.call('SET', KEYS[1], string.format('%.0f', next_val), 'EX', ARGV[2])
+            return next_val
+        ",
+        );
         let key = format!("lat:ck:{channel_key_id}");
-        let next = match self.client.get::<Option<u32>, _>(&key).await {
-            Ok(Some(old)) => (u64::from(old) * 7 + u64::from(sample_ms) * 3) / 10,
-            _ => u64::from(sample_ms),
-        };
-        let next = u32::try_from(next).unwrap_or(u32::MAX);
-        if let Err(err) = self
-            .client
-            .set::<(), _, _>(
-                &key,
-                next,
-                Some(fred::types::Expiration::EX(600)),
-                None,
-                false,
+        let res: Result<i64, _> = SCRIPT
+            .eval(
+                &self.client,
+                vec![key],
+                vec![sample_ms.to_string(), "600".to_owned()],
             )
-            .await
-        {
+            .await;
+        if let Err(err) = res {
             tracing::debug!(error = %err, "时延 EWMA 写入失败");
         }
     }

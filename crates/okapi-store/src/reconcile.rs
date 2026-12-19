@@ -14,6 +14,9 @@ pub struct ReconcileRow {
 
 /// 在历史读连接/事务内按游标分页读取待对账用户的展示余额与双池账本总额。
 /// `since = Some(ts)` 时仅扫 `billing_events` 在该时间后有变动的用户（增量对账）。
+/// 用单次集合聚合 `WHERE user_id = ANY(ARRAY(SELECT id FROM page)) GROUP BY user_id` 替代 `LEFT JOIN LATERAL`：
+/// InitPlan 数组条件可穿透 `billing_balance_totals` 视图里的 `UNION ALL` + `GROUP BY` 下推到各分区，
+/// 配合 `idx_be_user_pool_delta` 走覆盖索引扫描，同时保持单条语句的 MVCC 快照一致性。
 pub async fn reconcile_page(
     conn: &mut PgConnection,
     limit: i64,
@@ -30,17 +33,19 @@ pub async fn reconcile_page(
                 SELECT u.id, u.balance_micro FROM users u JOIN active a ON a.user_id = u.id
                 WHERE u.deleted_at IS NULL
                 ORDER BY u.id LIMIT $1
+            ), totals AS (
+                SELECT user_id,
+                       SUM(delta_micro) FILTER (WHERE pool = 0) AS wallet_sum,
+                       SUM(delta_micro) FILTER (WHERE pool = 1) AS sub_sum
+                FROM billing_balance_totals
+                WHERE user_id = ANY(ARRAY(SELECT id FROM page))
+                GROUP BY user_id
             )
             SELECT u.id AS user_id, u.balance_micro,
                    COALESCE(e.wallet_sum, 0)::bigint AS events_sum,
                    COALESCE(e.sub_sum, 0)::bigint AS sub_events_sum
             FROM page u
-            LEFT JOIN LATERAL (
-                SELECT SUM(delta_micro) FILTER (WHERE pool = 0) AS wallet_sum,
-                       SUM(delta_micro) FILTER (WHERE pool = 1) AS sub_sum
-                FROM billing_balance_totals
-                WHERE user_id = u.id
-            ) e ON true
+            LEFT JOIN totals e ON e.user_id = u.id
             ORDER BY u.id
             ",
         )
@@ -56,18 +61,20 @@ pub async fn reconcile_page(
                 SELECT id, balance_micro FROM users
                 WHERE deleted_at IS NULL AND id > $2
                 ORDER BY id LIMIT $1
+            ), totals AS (
+                SELECT user_id,
+                       SUM(delta_micro) FILTER (WHERE pool = 0) AS wallet_sum,
+                       SUM(delta_micro) FILTER (WHERE pool = 1) AS sub_sum
+                FROM billing_balance_totals
+                WHERE user_id = ANY(ARRAY(SELECT id FROM page))
+                GROUP BY user_id
             )
             SELECT u.id AS user_id,
                    u.balance_micro,
                    COALESCE(e.wallet_sum, 0)::bigint AS events_sum,
                    COALESCE(e.sub_sum, 0)::bigint AS sub_events_sum
             FROM page u
-            LEFT JOIN LATERAL (
-                SELECT SUM(delta_micro) FILTER (WHERE pool = 0) AS wallet_sum,
-                       SUM(delta_micro) FILTER (WHERE pool = 1) AS sub_sum
-                FROM billing_balance_totals
-                WHERE user_id = u.id
-            ) e ON true
+            LEFT JOIN totals e ON e.user_id = u.id
             ORDER BY u.id
             ",
         )
@@ -86,17 +93,25 @@ pub struct UserBalanceTotals {
     pub sub_events_sum: i64,
 }
 
-/// 在历史读连接/事务内读取单个活跃用户的 PG 展示快照与钱包/订阅双池账本总额。
+/// 在历史读连接/事务内读取单个活跃用户的 PG 展示快照与钱包/订阅双池账本总额（单次扫描双池）。
 pub async fn load_user_balance_totals_in(
     conn: &mut PgConnection,
     user_id: i64,
 ) -> Result<Option<UserBalanceTotals>, StoreError> {
     let row = sqlx::query_as::<_, UserBalanceTotals>(
         r"
+        WITH totals AS (
+            SELECT SUM(delta_micro) FILTER (WHERE pool = 0) AS wallet_sum,
+                   SUM(delta_micro) FILTER (WHERE pool = 1) AS sub_sum
+            FROM billing_balance_totals
+            WHERE user_id = $1
+        )
         SELECT u.balance_micro,
-               COALESCE((SELECT SUM(delta_micro) FROM billing_balance_totals e WHERE e.user_id = u.id AND e.pool = 0), 0)::bigint AS events_sum,
-               COALESCE((SELECT SUM(delta_micro) FROM billing_balance_totals e WHERE e.user_id = u.id AND e.pool = 1), 0)::bigint AS sub_events_sum
-        FROM users u WHERE u.id = $1 AND u.deleted_at IS NULL
+               COALESCE(t.wallet_sum, 0)::bigint AS events_sum,
+               COALESCE(t.sub_sum, 0)::bigint AS sub_events_sum
+        FROM users u
+        LEFT JOIN totals t ON true
+        WHERE u.id = $1 AND u.deleted_at IS NULL
         ",
     )
     .bind(user_id)

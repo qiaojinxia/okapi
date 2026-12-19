@@ -18,6 +18,8 @@ use serde_json::Value;
 #[derive(Default, Deserialize)]
 pub struct ToolQuery {
     #[serde(default)]
+    cached: bool,
+    #[serde(default)]
     days: Option<u32>,
     start_date: Option<String>,
     end_date: Option<String>,
@@ -76,7 +78,11 @@ fn validate(q: &ToolQuery) -> Result<(), AppError> {
     Ok(())
 }
 
-async fn response(state: &CoreState, q: ToolQuery) -> Result<Json<Value>, AppError> {
+async fn response(
+    state: &CoreState,
+    headers: &HeaderMap,
+    q: ToolQuery,
+) -> Result<Json<Value>, AppError> {
     validate(&q)?;
     let ch = state
         .ch
@@ -92,32 +98,36 @@ async fn response(state: &CoreState, q: ToolQuery) -> Result<Json<Value>, AppErr
     if matches!(q.granularity, Granularity::Hour) && window.days() > 31 {
         return Err(AppError::bad_request().with_param("granularity"));
     }
-    let mut result = server_tools::read(
-        ch,
-        &StatisticsQuery {
-            start: window.start,
-            end: window.end,
-            filters: Filters {
-                user_id: q.user_id,
-                api_key_id: q.api_key_id,
-                channel_id: q.channel_id,
-                model: q.model,
-                group: q.group,
-                endpoint: q.endpoint,
-                upstream_endpoint: q.upstream_endpoint,
-                node: q.node,
-                stream: q.stream,
-                request_type: q.request_type,
-                billing_type: q.billing_type,
-            },
-            model_source: q.model_source,
-            granularity: q.granularity,
-            by: q.by,
-            limit: q.limit.unwrap_or(20),
-            offset: q.offset,
+    let stats_q = StatisticsQuery {
+        start: window.start,
+        end: window.end,
+        filters: Filters {
+            user_id: q.user_id,
+            api_key_id: q.api_key_id,
+            channel_id: q.channel_id,
+            model: q.model,
+            group: q.group,
+            endpoint: q.endpoint,
+            upstream_endpoint: q.upstream_endpoint,
+            node: q.node,
+            stream: q.stream,
+            request_type: q.request_type,
+            billing_type: q.billing_type,
         },
-    )
-    .await?;
+        model_source: q.model_source,
+        granularity: q.granularity,
+        by: q.by,
+        limit: q.limit.unwrap_or(20),
+        offset: q.offset,
+    };
+    let (sql, bindings) = server_tools::build_query(&stats_q)?;
+    let params = bindings
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .collect::<Vec<_>>();
+    let cached = super::stats_cache::prefer_cached(headers, q.cached);
+    let rows = super::stats_cache::query(state, &sql, &params, cached).await?;
+    let mut result = server_tools::decode_rows(&stats_q, &rows)?;
     result["window"] = window.json();
     Ok(Json(result))
 }
@@ -131,7 +141,7 @@ pub async fn admin(
     if q.scope.is_some() {
         return Err(AppError::bad_request().with_param("scope"));
     }
-    response(&state, q).await
+    response(&state, &headers, q).await
 }
 
 pub async fn mine(
@@ -157,5 +167,5 @@ pub async fn mine(
     if !user_scope {
         q.api_key_id = Some(key.key_id);
     }
-    response(&state, q).await
+    response(&state, &headers, q).await
 }

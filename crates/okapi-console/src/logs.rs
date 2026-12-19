@@ -624,23 +624,14 @@ fn cache_hit(row: &Value, requests: i64, prompt: i64, cached: i64) -> Value {
     )
 }
 
-pub async fn stat(
-    State(state): State<CoreState>,
-    headers: HeaderMap,
-    Query(q): Query<LogQuery>,
-) -> Result<Json<Value>, AppError> {
-    super::admin::guard(&state, &headers, permissions::BILLING_READ).await?;
-    let ch = ch_or_disabled(&state)?;
-    let filters = q.filters()?;
-    let params = borrow(&filters.params);
-
+fn stat_summary_sql(clause: &str) -> String {
     // 聚合别名一律不与原始列同名（sum(prompt_tokens) AS prompt_tokens 会让
     // 同查询里其它聚合的 prompt_tokens 解析到别名上，报"聚合套聚合"）。
     let provenance_sql = super::usage_sources::raw_sql();
     let observations_sql = super::usage_observations::ch_sql();
     let units_sql = super::input_units::raw_sql();
     let rate_sql = super::output_rate::raw_sql();
-    let sql = format!(
+    format!(
         "SELECT {provenance_sql}, {observations_sql}, {units_sql}, {rate_sql}, count() AS requests, sum(is_error) AS errors, \
                 sum(prompt_tokens + completion_tokens) AS tokens, \
                 sum(cached_tokens) AS cached, sum(prompt_tokens) AS prompt, \
@@ -659,51 +650,82 @@ pub async fn stat(
                 count(cache_read_audio_tokens) AS cache_read_modal_samples, count(cache_write_audio_tokens) AS cache_write_modal_samples, \
                 sum(amount_micro) AS amount, sum(discount_micro) AS saved, \
                 uniqExact(user_id) AS users \
-         FROM request_log_calls WHERE {}",
-        filters.clause
-    );
+         FROM request_log_calls WHERE {clause}"
+    )
+}
+
+pub async fn stat(
+    State(state): State<CoreState>,
+    headers: HeaderMap,
+    Query(q): Query<LogQuery>,
+) -> Result<Json<Value>, AppError> {
+    super::admin::guard(&state, &headers, permissions::BILLING_READ).await?;
+    let ch = ch_or_disabled(&state)?;
+    let filters = q.filters()?;
+    let params = borrow(&filters.params);
+
+    let sql = stat_summary_sql(&filters.clause);
+    let calls_only_filter = matches!(q.log_type, Some(2 | 5));
     let finance_sql = format!(
         "SELECT count() AS financial_records,countIf(log_type NOT IN (2,5,6)) AS unclassified_records,sum(amount_micro) AS amount,sum(discount_micro) AS saved FROM request_log_raw WHERE {}",
         filters.clause
     );
-    // 两条全窗口聚合走统计短缓存：统计条每 15 秒轮询一次，多开几个标签页就是成倍的全窗口扫描。
-    // 最近 60 秒的 RPM / TPM 下面单独现查，不进缓存。
-    let cached = super::stats_cache::prefer_cached(&headers, q.cached);
-    let (rows, financial) = tokio::try_join!(
-        super::stats_cache::query(&state, &sql, &params, cached),
-        super::stats_cache::query(&state, &finance_sql, &params, cached)
-    )?;
-    ensure_classified_summary(&financial)?;
-    let mut row = rows.first().cloned().unwrap_or(Value::Null);
-    if let (Some(object), Some(finance)) = (row.as_object_mut(), financial.first()) {
-        for field in ["financial_records", "amount", "saved"] {
-            object.insert(field.to_owned(), finance[field].clone());
-        }
-    }
-
     let filtered = !filters.params.is_empty()
         || q.user_id.is_some()
         || q.api_key_id.is_some()
         || q.channel_id.is_some()
         || q.log_type.is_some()
         || q.errors_only == Some(true);
-    let (rpm, tpm, source) = if filtered {
-        let sql = format!(
-            "SELECT count() AS rpm, sum(prompt_tokens + completion_tokens) AS tpm \
-             FROM request_log_calls WHERE {} AND ts >= now() - INTERVAL 60 SECOND",
-            filters.clause
-        );
-        let recent = ch.query_with_params(&sql, &params).await?;
-        let recent = recent.first().cloned().unwrap_or(Value::Null);
-        (ch_i64(&recent, "rpm"), ch_i64(&recent, "tpm"), "clickhouse")
-    } else {
-        let window = state.sched.kpi_window(60).await;
-        (
-            window.iter().map(|s| s.requests).sum(),
-            window.iter().map(|s| s.tokens).sum(),
-            "redis",
-        )
+    // 全窗口统计与实时 60s RPM/TPM 全部并进同一拍并发：过滤态不再串行多等一趟 ClickHouse；
+    // 当 log_type 已限定为 2/5（调用类）时，主查询行集即财务全集，直接省去重复扫 raw 表。
+    let cached = super::stats_cache::prefer_cached(&headers, q.cached);
+    let finance_fut = async {
+        if calls_only_filter {
+            Ok::<_, AppError>(None)
+        } else {
+            super::stats_cache::query(&state, &finance_sql, &params, cached)
+                .await
+                .map(Some)
+        }
     };
+    let rate_fut = async {
+        if filtered {
+            let recent_sql = format!(
+                "SELECT count() AS rpm, sum(prompt_tokens + completion_tokens) AS tpm \
+                 FROM request_log_calls WHERE {} AND ts >= now() - INTERVAL 60 SECOND",
+                filters.clause
+            );
+            let recent = ch.query_with_params(&recent_sql, &params).await?;
+            let recent = recent.first().cloned().unwrap_or(Value::Null);
+            Ok::<_, AppError>((ch_i64(&recent, "rpm"), ch_i64(&recent, "tpm"), "clickhouse"))
+        } else {
+            let window = state.sched.kpi_window(60).await;
+            Ok((
+                window.iter().map(|s| s.requests).sum(),
+                window.iter().map(|s| s.tokens).sum(),
+                "redis",
+            ))
+        }
+    };
+    let (rows, financial, (rpm, tpm, source)) = tokio::try_join!(
+        super::stats_cache::query(&state, &sql, &params, cached),
+        finance_fut,
+        rate_fut,
+    )?;
+    let mut row = rows.first().cloned().unwrap_or(Value::Null);
+    if let Some(financial) = financial {
+        ensure_classified_summary(&financial)?;
+        if let (Some(object), Some(finance)) = (row.as_object_mut(), financial.first()) {
+            for field in ["financial_records", "amount", "saved"] {
+                object.insert(field.to_owned(), finance[field].clone());
+            }
+        }
+    } else if let Some(object) = row.as_object_mut() {
+        object.insert(
+            "financial_records".to_owned(),
+            object.get("requests").cloned().unwrap_or(json!(0)),
+        );
+    }
 
     let requests = ch_i64(&row, "requests");
     let prompt = ch_i64(&row, "prompt");

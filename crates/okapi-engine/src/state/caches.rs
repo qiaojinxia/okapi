@@ -212,9 +212,10 @@ impl AppState {
         order: crate::account_control::QuotaOrder,
         shape: Option<&crate::account_control::forecast::RequestShape>,
     ) -> Retained {
-        let next_quota_reset =
-            crate::account_control::retain_available(self, candidates, order, shape).await;
-        let blocked = self.margin_blocked_fields().await;
+        let (next_quota_reset, blocked) = tokio::join!(
+            crate::account_control::retain_available(self, candidates, order, shape),
+            self.margin_blocked_fields(),
+        );
         if blocked.is_empty() {
             return Retained {
                 margin_removed: 0,

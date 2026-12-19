@@ -159,6 +159,40 @@ where
         .collect()
 }
 
+async fn read_observation_and_burn(
+    state: &okapi_kernel::state::CoreState,
+    key: i64,
+    now: i64,
+) -> (Option<Observation>, Option<i64>) {
+    let pipe = state.sched.client().pipeline();
+    if pipe.get::<(), _>(format!("quota:ck:{key}")).await.is_err()
+        || pipe
+            .get::<(), _>(super::forecast::burn_key(key))
+            .await
+            .is_err()
+    {
+        return (None, None);
+    }
+    let values: Vec<Option<String>> = match pipe.all().await {
+        Ok(values) => values,
+        Err(error) => {
+            tracing::debug!(key, %error, "quota header baseline read unavailable");
+            return (None, None);
+        }
+    };
+    let prev = values
+        .first()
+        .and_then(Option::as_deref)
+        .and_then(|payload| serde_json::from_str::<Observation>(payload).ok())
+        .filter(|obs| now.saturating_sub(obs.snapshot.observed_at) <= OBSERVATION_MAX_AGE_SECS);
+    let burn_micro = match values.get(1) {
+        Some(Some(raw)) => raw.parse::<i64>().ok(),
+        Some(None) => Some(0),
+        None => None,
+    };
+    (prev, burn_micro)
+}
+
 /// 推理响应头带回的额度（见 `QuotaObserver::quota_from_headers`）：成功请求顺手刷新观测，
 /// 两次用量接口轮询之间不再是盲的——账号刚用满的那一刻，下一个请求就不再选它。
 /// 与轮询写同一份观测；预判基线仍只由轮询记（响应头每个请求都来，基线会被不停地挪）。
@@ -175,16 +209,19 @@ pub async fn observe_headers(
     else {
         return;
     };
-    let Some(mut snapshot) = observer.quota_from_headers(headers, chrono::Utc::now().timestamp())
-    else {
+    let now = chrono::Utc::now().timestamp();
+    let Some(mut snapshot) = observer.quota_from_headers(headers, now) else {
         return;
     };
     let Ok(credential) = stored_credential(&candidate.provider, &candidate.credential) else {
         return;
     };
     let current_identity = identity(&candidate.provider, &credential);
+    // 单次管道同时读上一条观测与当前烧速计数，省掉一次串行往返（Cluster 下逐条 GET 无 CROSSSLOT）
+    let (prev_observation, burn_micro) =
+        read_observation_and_burn(state, candidate.channel_key_id, now).await;
     // 响应头只携带本次返回的主窗口，保留同身份此前观测里的附加模型桶（如 Fable 周限额）与未出现的窗口。
-    if let Some(prev) = observation(state, candidate.channel_key_id).await
+    if let Some(prev) = prev_observation
         && prev.identity == current_identity
     {
         merge_previous_snapshot(&mut snapshot, prev.snapshot);
@@ -192,7 +229,7 @@ pub async fn observe_headers(
     let observation = Observation {
         identity: current_identity,
         snapshot,
-        burn_micro: super::forecast::current_burn(state, candidate.channel_key_id).await,
+        burn_micro,
     };
     let Ok(payload) = serde_json::to_string(&observation) else {
         return;
@@ -434,22 +471,19 @@ async fn observe(
     };
     // 路由靠额度观测：先落库，档位（只供展示，可能还要再请求一次上游）放在后面
     if let Ok(payload) = serde_json::to_string(&observation) {
-        let result: Result<(), _> = state
-            .sched
-            .client()
-            .set(
+        let (result, _): (Result<(), _>, Result<i64, _>) = tokio::join!(
+            state.sched.client().set(
                 format!("quota:ck:{}", row.id),
                 payload,
                 Some(Expiration::EX(OBSERVATION_MAX_AGE_SECS)),
                 None,
                 false,
-            )
-            .await;
-        let _: Result<i64, _> = state
-            .sched
-            .client()
-            .del(format!("quota:fail:ck:{}", row.id))
-            .await;
+            ),
+            state
+                .sched
+                .client()
+                .del(format!("quota:fail:ck:{}", row.id)),
+        );
         if let Err(error) = result {
             tracing::warn!(key=row.id,%error,"quota observation persistence failed");
         }

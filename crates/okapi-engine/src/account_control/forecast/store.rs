@@ -3,7 +3,7 @@
 //! 预判只是辅助信号：读写失败一律吞掉（留 debug 日志），绝不能让它拖慢或打断推理与结算。
 //! 键都是单键操作 / 管道内逐条 GET，Cluster 下不会 CROSSSLOT。
 
-use super::model::{self, Reading, ThetaState};
+use super::model::{self, ThetaState};
 use crate::state::AppState;
 use fred::interfaces::KeysInterface;
 use fred::types::{Expiration, SetOptions};
@@ -22,7 +22,7 @@ const HISTORY_CAP: i64 = 6_000;
 /// 响应头样本的最小间隔：每个响应都写会把留存刷爆，一分钟一条足够做回归。
 const HISTORY_GATE_SECS: i64 = 60;
 
-fn burn_key(key: i64) -> String {
+pub(super) fn burn_key(key: i64) -> String {
     format!("burn:ck:{key}")
 }
 fn header_key(key: i64) -> String {
@@ -144,31 +144,137 @@ pub async fn load(state: &AppState, keys: &[i64]) -> HashMap<i64, KeyState> {
         .collect()
 }
 
-/// 把一条读数喂给这把 key 这个窗口的 θ 估计。
-pub async fn learn(state: &AppState, key: i64, window_secs: i64, reading: Reading) {
-    let redis = state.sched.client();
-    let name = theta_key(key, window_secs);
-    let mut estimate: ThetaState = redis
-        .get::<Option<String>, _>(&name)
-        .await
-        .ok()
-        .flatten()
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_default();
-    estimate.observe(&reading);
-    if let Ok(text) = serde_json::to_string(&estimate) {
-        let saved: Result<(), _> = redis
-            .set(
-                name,
+/// 单次管道同时读烧速计数与指定窗口的 θ 状态；Redis 不可用或烧速损坏时返回 None。
+pub async fn load_burn_and_thetas(
+    state: &AppState,
+    key: i64,
+    windows: &[i64],
+) -> Option<(i64, BTreeMap<i64, ThetaState>)> {
+    let pipe = state.sched.client().pipeline();
+    if pipe.get::<(), _>(burn_key(key)).await.is_err() {
+        return None;
+    }
+    for &window_secs in windows {
+        if pipe
+            .get::<(), _>(theta_key(key, window_secs))
+            .await
+            .is_err()
+        {
+            return None;
+        }
+    }
+    let values: Vec<Option<String>> = match pipe.all().await {
+        Ok(values) => values,
+        Err(error) => {
+            tracing::debug!(key, %error, "quota burn and theta state unavailable");
+            return None;
+        }
+    };
+    let burn_micro = match values.first() {
+        Some(Some(raw)) => raw.parse::<i64>().ok()?,
+        Some(None) => 0,
+        None => return None,
+    };
+    let thetas = windows
+        .iter()
+        .enumerate()
+        .map(|(idx, &window_secs)| {
+            let estimate = values
+                .get(1 + idx)
+                .and_then(Option::as_deref)
+                .and_then(|text| serde_json::from_str::<ThetaState>(text).ok())
+                .unwrap_or_default();
+            (window_secs, estimate)
+        })
+        .collect();
+    Some((burn_micro, thetas))
+}
+
+/// 单次管道读齐指定窗口的 θ 状态（缺失或读失败的窗口按默认初始状态处理）。
+pub async fn load_thetas(state: &AppState, key: i64, windows: &[i64]) -> BTreeMap<i64, ThetaState> {
+    if windows.is_empty() {
+        return BTreeMap::new();
+    }
+    let pipe = state.sched.client().pipeline();
+    for &window_secs in windows {
+        if pipe
+            .get::<(), _>(theta_key(key, window_secs))
+            .await
+            .is_err()
+        {
+            return BTreeMap::new();
+        }
+    }
+    let values: Vec<Option<String>> = match pipe.all().await {
+        Ok(values) => values,
+        Err(error) => {
+            tracing::debug!(key, %error, "quota theta state unavailable");
+            return BTreeMap::new();
+        }
+    };
+    windows
+        .iter()
+        .enumerate()
+        .map(|(idx, &window_secs)| {
+            let estimate = values
+                .get(idx)
+                .and_then(Option::as_deref)
+                .and_then(|text| serde_json::from_str::<ThetaState>(text).ok())
+                .unwrap_or_default();
+            (window_secs, estimate)
+        })
+        .collect()
+}
+
+/// 单次管道合并写入响应头观测（可选）与所有已更新窗口的 θ 状态（Cluster 下逐条 SET 无 CROSSSLOT）。
+pub async fn save_header_and_thetas(
+    state: &AppState,
+    key: i64,
+    header: Option<&HeaderObservation>,
+    thetas: &BTreeMap<i64, ThetaState>,
+) {
+    let header_text = header.and_then(|obs| serde_json::to_string(obs).ok());
+    let theta_entries: Vec<(i64, String)> = thetas
+        .iter()
+        .filter_map(|(&window_secs, estimate)| {
+            Some((window_secs, serde_json::to_string(estimate).ok()?))
+        })
+        .collect();
+    if header_text.is_none() && theta_entries.is_empty() {
+        return;
+    }
+    let pipe = state.sched.client().pipeline();
+    if let Some(text) = header_text
+        && pipe
+            .set::<(), _, _>(
+                header_key(key),
+                text,
+                Some(Expiration::EX(HEADER_TTL_SECS)),
+                None,
+                false,
+            )
+            .await
+            .is_err()
+    {
+        return;
+    }
+    for (window_secs, text) in theta_entries {
+        if pipe
+            .set::<(), _, _>(
+                theta_key(key, window_secs),
                 text,
                 Some(Expiration::EX(THETA_TTL_SECS)),
                 None,
                 false,
             )
-            .await;
-        if let Err(error) = saved {
-            tracing::debug!(key, window_secs, %error, "quota theta state not saved");
+            .await
+            .is_err()
+        {
+            return;
         }
+    }
+    if let Err(error) = pipe.last::<()>().await {
+        tracing::debug!(key, %error, "quota forecast observations not saved");
     }
 }
 
@@ -211,24 +317,5 @@ pub async fn history_append(state: &AppState, key: i64, sample: &serde_json::Val
         .await;
     if let Err(error) = pushed {
         tracing::debug!(key, %error, "quota sample not kept");
-    }
-}
-
-pub async fn header_save(state: &AppState, key: i64, observation: &HeaderObservation) {
-    if let Ok(text) = serde_json::to_string(observation) {
-        let saved: Result<(), _> = state
-            .sched
-            .client()
-            .set(
-                header_key(key),
-                text,
-                Some(Expiration::EX(HEADER_TTL_SECS)),
-                None,
-                false,
-            )
-            .await;
-        if let Err(error) = saved {
-            tracing::debug!(key, %error, "quota header observation not saved");
-        }
     }
 }

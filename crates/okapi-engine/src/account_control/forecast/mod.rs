@@ -225,6 +225,11 @@ pub async fn record_burn(state: &AppState, key: i64, upstream_cost_micro: i64) {
     store::burn_add(state, key, upstream_cost_micro).await;
 }
 
+/// 这把 key 的烧速计数 Redis 键名（供同模块管道批量读取复用）。
+pub(super) fn burn_key(key: i64) -> String {
+    store::burn_key(key)
+}
+
 /// 这把 key 当前的烧速计数；None = Redis 读失败（基线未知），Some(0) = 还没有计数。
 pub async fn current_burn(state: &AppState, key: i64) -> Option<i64> {
     store::burn_get(state, key).await
@@ -237,15 +242,18 @@ pub async fn record_poll(state: &AppState, key: i64, snapshot: &Snapshot, burn_m
         return;
     };
     let mut samples = Vec::new();
+    let mut readings = Vec::new();
+    let mut unique_windows = Vec::new();
     for window in &snapshot.windows {
         let Some(window_secs) = window.window_secs else {
             continue;
         };
         samples.push(json!([window_secs, window.used_percent, window.resets_at]));
         if store::TRACKED_WINDOWS.contains(&window_secs) {
-            store::learn(
-                state,
-                key,
+            if !unique_windows.contains(&window_secs) {
+                unique_windows.push(window_secs);
+            }
+            readings.push((
                 window_secs,
                 Reading {
                     at: snapshot.observed_at,
@@ -253,21 +261,27 @@ pub async fn record_poll(state: &AppState, key: i64, snapshot: &Snapshot, burn_m
                     resets_at: window.resets_at,
                     burn_micro,
                 },
-            )
-            .await;
+            ));
         }
     }
-    if !samples.is_empty() {
-        let sample = json!({"t": snapshot.observed_at, "s": "poll", "b": burn_micro, "w": samples});
-        store::history_append(state, key, &sample, false).await;
+    let mut thetas = store::load_thetas(state, key, &unique_windows).await;
+    for (window_secs, reading) in readings {
+        thetas.entry(window_secs).or_default().observe(&reading);
     }
+    let history_sample = (!samples.is_empty())
+        .then(|| json!({"t": snapshot.observed_at, "s": "poll", "b": burn_micro, "w": samples}));
+    tokio::join!(
+        store::save_header_and_thetas(state, key, None, &thetas),
+        async {
+            if let Some(sample) = &history_sample {
+                store::history_append(state, key, sample, false).await;
+            }
+        }
+    );
 }
 
 /// 响应头读数：窗口用量落成百分点，超出 105 的读数当单位不对丢弃（防止口径猜错时污染估计）。
 pub async fn record_headers(state: &AppState, key: i64, limits: &UnifiedLimits, at: i64) {
-    let Some(burn_micro) = store::burn_get(state, key).await else {
-        return;
-    };
     let windows: Vec<store::HeaderWindow> = limits
         .windows
         .iter()
@@ -285,36 +299,43 @@ pub async fn record_headers(state: &AppState, key: i64, limits: &UnifiedLimits, 
     if windows.is_empty() {
         return;
     }
-    store::header_save(
-        state,
-        key,
-        &store::HeaderObservation {
-            at,
-            burn_micro,
-            windows: windows.clone(),
-        },
-    )
-    .await;
+    let mut unique_windows = Vec::with_capacity(windows.len());
     for window in &windows {
-        store::learn(
-            state,
-            key,
-            window.window_secs,
-            Reading {
+        if !unique_windows.contains(&window.window_secs) {
+            unique_windows.push(window.window_secs);
+        }
+    }
+    // 1 次读管道取回烧速计数 + 所有窗口 θ，1 次写管道并发 history_append（7~8 RTT → 2 RTT）
+    let Some((burn_micro, mut thetas)) =
+        store::load_burn_and_thetas(state, key, &unique_windows).await
+    else {
+        return;
+    };
+    for window in &windows {
+        thetas
+            .entry(window.window_secs)
+            .or_default()
+            .observe(&Reading {
                 at,
                 used: window.used,
                 resets_at: window.resets_at,
                 burn_micro,
-            },
-        )
-        .await;
+            });
     }
     let sample = json!({
         "t": at, "s": "hdr", "b": burn_micro,
         "w": windows.iter().map(|w| json!([w.window_secs, round2(w.used), w.resets_at])).collect::<Vec<_>>(),
         "claim": limits.representative_claim, "st": limits.status,
     });
-    store::history_append(state, key, &sample, true).await;
+    let observation = store::HeaderObservation {
+        at,
+        burn_micro,
+        windows,
+    };
+    tokio::join!(
+        store::save_header_and_thetas(state, key, Some(&observation), &thetas),
+        store::history_append(state, key, &sample, true),
+    );
 }
 
 /// 挂在订阅渠道的上游调用上的响应观测钩子：把限额头记进当前尝试的诊断，

@@ -316,8 +316,15 @@ pub async fn retain_available(
     let mut excluded: Vec<serde_json::Value> = Vec::new();
     let mut earliest_reset: Option<i64> = None;
     let now = chrono::Utc::now().timestamp();
-    // 额度预判输入与各候选 key 的额度观测并发各用一次管道读齐；没有订阅渠道的候选集零往返
-    let (forecast_state, quota_observations) = tokio::join!(
+    // 去重渠道集合后，把 Redis 预判输入、额度观测与渠道策略/本地上限一次性并发拉齐
+    let mut unique_channels = Vec::new();
+    let mut seen_channels = std::collections::HashSet::new();
+    for candidate in candidates.iter() {
+        if seen_channels.insert(candidate.channel_id) {
+            unique_channels.push(candidate.channel_id);
+        }
+    }
+    let (forecast_state, quota_observations, channel_checks) = tokio::join!(
         Box::pin(async {
             match shape {
                 Some(_) if candidates.iter().any(|c| has_quota_hook(&c.provider)) => {
@@ -328,32 +335,23 @@ pub async fn retain_available(
             }
         }),
         Box::pin(quota::read_batch_with_burn(state, candidates.iter())),
+        Box::pin(futures::future::join_all(unique_channels.into_iter().map(
+            |channel_id| async move {
+                let loaded = policy(state, channel_id)
+                    .await
+                    .map_err(|error| reason(&error));
+                let local = match &loaded {
+                    Ok(policy) => Some(
+                        local_block(state, channel_id, policy)
+                            .await
+                            .map_err(|error| reason(&error)),
+                    ),
+                    Err(_) => None,
+                };
+                (channel_id, loaded, local)
+            },
+        ))),
     );
-    // 候选集跨多条渠道时，按去重后的 channel_id 并发加载策略与本地上限，避免循环内串行往返 PG
-    let mut unique_channels = Vec::new();
-    let mut seen_channels = std::collections::HashSet::new();
-    for candidate in candidates.iter() {
-        if seen_channels.insert(candidate.channel_id) {
-            unique_channels.push(candidate.channel_id);
-        }
-    }
-    let channel_checks = Box::pin(futures::future::join_all(unique_channels.into_iter().map(
-        |channel_id| async move {
-            let loaded = policy(state, channel_id)
-                .await
-                .map_err(|error| reason(&error));
-            let local = match &loaded {
-                Ok(policy) => Some(
-                    local_block(state, channel_id, policy)
-                        .await
-                        .map_err(|error| reason(&error)),
-                ),
-                Err(_) => None,
-            };
-            (channel_id, loaded, local)
-        },
-    )))
-    .await;
     let mut policies: std::collections::HashMap<i64, Result<Arc<Policy>, String>> =
         std::collections::HashMap::with_capacity(channel_checks.len());
     let mut local_blocks: std::collections::HashMap<i64, Result<Option<LocalBlock>, String>> =
@@ -646,7 +644,7 @@ pub async fn admit_with(
     .await
 }
 
-/// 账号准入：渠道策略 → 本地上限 → 上游额度观测（`quota`：这把 key 此刻的观测，没有就是 None）。
+/// 账号准入：渠道策略 → 本地上限与上游额度观测并发（`quota`：这把 key 此刻的观测，没有就是 None）。
 async fn admit_against(
     state: &AppState,
     channel: i64,
@@ -654,10 +652,11 @@ async fn admit_against(
     quota: impl Future<Output = Option<okapi_providers::account::quota::Snapshot>>,
 ) -> Result<(), UpstreamError> {
     let policy = policy(state, channel).await?;
-    if let Some(block) = local_block(state, channel, &policy).await? {
+    let (local, quota) = tokio::join!(local_block(state, channel, &policy), quota);
+    if let Some(block) = local? {
         return Err(blocked(block.reason));
     }
-    if let Some(quota) = quota.await
+    if let Some(quota) = quota
         && quota_blocked(&policy, &quota, chrono::Utc::now().timestamp(), warm)
     {
         return Err(blocked("upstream_quota"));

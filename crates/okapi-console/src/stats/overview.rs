@@ -78,12 +78,81 @@ pub(super) async fn overview_sources(
     Ok(rows)
 }
 
+/// 将今日 / 昨日 / 窗口三档 `mv_user_day`（底层 `mv_calendar_minute`）合并为单次条件聚合扫描，
+/// 消除 3× 重复扫描（`uniqExactIf` 仍按各自窗口独立去重，结果与三路查询完全一致）。
+fn combined_overview_totals_sql(
+    union_filter: &str,
+    today_filter: &str,
+    yesterday_filter: &str,
+    range: &str,
+) -> String {
+    let bucket_cols = |prefix: &str, cond: &str| {
+        format!(
+            "countMergeIf(financial_records, {cond}) AS {prefix}_financial_records, \
+             countMergeIf(requests, {cond}) AS {prefix}_requests, \
+             sumMergeIf(tokens, {cond}) AS {prefix}_tokens, \
+             sumMergeIf(amount, {cond}) AS {prefix}_amount_micro, \
+             sumMergeIf(original, {cond}) AS {prefix}_original_micro, \
+             sumMergeIf(discount, {cond}) AS {prefix}_discount_micro, \
+             sumMergeIf(upstream_cost, {cond}) AS {prefix}_upstream_cost_micro, \
+             sumMergeIf(errors, {cond}) AS {prefix}_errors, \
+             uniqExactIf(user_id, ({cond}) AND finalizeAggregation(u.requests)>0) AS {prefix}_active_users"
+        )
+    };
+    format!(
+        "SELECT {}, {}, {} FROM (SELECT * FROM mv_user_day WHERE {union_filter}) AS u",
+        bucket_cols("today", today_filter),
+        bucket_cols("yesterday", yesterday_filter),
+        bucket_cols("window", range),
+    )
+}
+
+fn unpack_combined_bucket(row: &Value, prefix: &str) -> Vec<Value> {
+    let mut obj = serde_json::Map::with_capacity(9);
+    for field in [
+        "financial_records",
+        "requests",
+        "tokens",
+        "amount_micro",
+        "original_micro",
+        "discount_micro",
+        "upstream_cost_micro",
+        "errors",
+        "active_users",
+    ] {
+        let key = format!("{prefix}_{field}");
+        obj.insert(
+            field.to_owned(),
+            row.get(&key).cloned().unwrap_or(Value::Null),
+        );
+    }
+    vec![Value::Object(obj)]
+}
+
+async fn overview_totals_combined(
+    state: &CoreState,
+    union_filter: &str,
+    today_filter: &str,
+    yesterday_filter: &str,
+    range: &str,
+    cached: bool,
+) -> Result<(Vec<Value>, Vec<Value>, Vec<Value>), AppError> {
+    let sql = combined_overview_totals_sql(union_filter, today_filter, yesterday_filter, range);
+    let rows = super::super::stats_cache::query(state, &sql, &[], cached).await?;
+    let Some(row) = rows.first() else {
+        return Ok((Vec::new(), Vec::new(), Vec::new()));
+    };
+    Ok((
+        unpack_combined_bucket(row, "today"),
+        unpack_combined_bucket(row, "yesterday"),
+        unpack_combined_bucket(row, "window"),
+    ))
+}
+
 /// 常态（无历史语音字符校准）下将今日/昨日/窗口 3 路 provenance 与成本覆盖率合并为
 /// 单次 `mv_analysis_5min GROUP BY day` 扫描，由 Rust 按日期区间折算三档，减少 75% 宽表扫描。
-fn daily_overview_analysis_sql(range: &str, today_filter: &str, yesterday_filter: &str) -> String {
-    let filter = super::super::usage_details::with_ts5_pruning(&format!(
-        "{range} OR {today_filter} OR {yesterday_filter}"
-    ));
+fn daily_overview_analysis_sql(union_filter: &str) -> String {
+    let filter = super::super::usage_details::with_ts5_pruning(union_filter);
     format!(
         "SELECT toDate(ts5) AS day, \
                 countIfMerge(cost_known) AS known, \
@@ -187,6 +256,60 @@ pub struct OverviewQuery {
     pub end_date: Option<String>,
 }
 
+struct OverviewSlice {
+    today: Vec<Value>,
+    yesterday: Vec<Value>,
+    window: Vec<Value>,
+    today_known: [i64; 3],
+    yesterday_known: [i64; 3],
+    window_known: [i64; 3],
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn load_historical_overview(
+    state: &CoreState,
+    union_filter: &str,
+    today_filter: &str,
+    yesterday_filter: &str,
+    range: &str,
+    today_date: &str,
+    yesterday_date: &str,
+    window_start: &str,
+    window_end: &str,
+    cached: bool,
+) -> Result<OverviewSlice, AppError> {
+    let coverage_filter = super::super::usage_details::with_ts5_pruning(union_filter);
+    let coverage_sql = format!(
+        "SELECT toDate(ts5) AS day, countIfMerge(cost_known) AS known, sumMerge(known_amount) AS revenue, sumMerge(known_cost) AS cost FROM mv_analysis_5min WHERE {coverage_filter} GROUP BY day"
+    );
+    let (today, yesterday, window, coverage) = tokio::try_join!(
+        overview_sources(state, today_filter, cached, true),
+        overview_sources(state, yesterday_filter, cached, true),
+        overview_sources(state, range, cached, true),
+        super::super::stats_cache::query(state, &coverage_sql, &[], cached),
+    )?;
+    let known_for = |start: &str, end: &str| {
+        let mut sums = [0_i64; 3];
+        for row in coverage
+            .iter()
+            .filter(|r| r["day"].as_str().is_some_and(|d| d >= start && d <= end))
+        {
+            for (sum, key) in sums.iter_mut().zip(["known", "revenue", "cost"]) {
+                *sum = sum.saturating_add(ch_i64(row, key));
+            }
+        }
+        sums
+    };
+    Ok(OverviewSlice {
+        today,
+        yesterday,
+        window,
+        today_known: known_for(today_date, today_date),
+        yesterday_known: known_for(yesterday_date, yesterday_date),
+        window_known: known_for(window_start, window_end),
+    })
+}
+
 /// GET /admin/stats/overview：所选日历窗口 KPI，另附今日与昨日全天参考。
 /// 与 `margin` 的按日趋势同源；日期校验、时区及边界复用分析页的口径。
 pub async fn overview(
@@ -216,54 +339,44 @@ pub async fn overview(
     let cached = super::super::stats_cache::prefer_cached(&headers, q.cached);
     let today_date = chrono::NaiveDate::parse_from_str(&calendar.today, "%Y-%m-%d")
         .map_err(|_| AppError::internal())?;
-    let yesterday_date = (today_date - chrono::Days::new(1)).to_string();
+    let yesterday_naive = today_date - chrono::Days::new(1);
+    let yesterday_date = yesterday_naive.to_string();
     let today_filter = format!("day = toDate('{}')", calendar.today);
     let yesterday_filter = format!("day = toDate('{yesterday_date}')");
     let window_start = calendar.start.to_string();
     let window_end = calendar.end.to_string();
-
-    let (today, yesterday, window, today_known, yesterday_known, window_known) = if historical {
-        let coverage_filter = super::super::usage_details::with_ts5_pruning(&format!(
-            "{range} OR {today_filter} OR {yesterday_filter}"
-        ));
-        let coverage_sql = format!(
-            "SELECT toDate(ts5) AS day, countIfMerge(cost_known) AS known, sumMerge(known_amount) AS revenue, sumMerge(known_cost) AS cost FROM mv_analysis_5min WHERE {coverage_filter} GROUP BY day"
-        );
-        let (today, yesterday, window, coverage) = tokio::try_join!(
-            overview_sources(&state, &today_filter, cached, true),
-            overview_sources(&state, &yesterday_filter, cached, true),
-            overview_sources(&state, &range, cached, true),
-            super::super::stats_cache::query(&state, &coverage_sql, &[], cached),
-        )?;
-        let known_for = |start: &str, end: &str| {
-            let mut sums = [0_i64; 3];
-            for row in coverage
-                .iter()
-                .filter(|r| r["day"].as_str().is_some_and(|d| d >= start && d <= end))
-            {
-                for (sum, key) in sums.iter_mut().zip(["known", "revenue", "cost"]) {
-                    *sum = sum.saturating_add(ch_i64(row, key));
-                }
-            }
-            sums
-        };
-        let today_known = known_for(&calendar.today, &calendar.today);
-        let yesterday_known = known_for(&yesterday_date, &yesterday_date);
-        let window_known = known_for(&window_start, &window_end);
-        (
-            today,
-            yesterday,
-            window,
-            today_known,
-            yesterday_known,
-            window_known,
-        )
+    // 常规 7d/30d 窗口已包含今日与昨日，合并并集条件可消除多余的 OR 分支。
+    let union_filter = if calendar.start <= yesterday_naive && calendar.end >= today_date {
+        range.clone()
     } else {
-        let analysis_sql = daily_overview_analysis_sql(&range, &today_filter, &yesterday_filter);
-        let (mut today, mut yesterday, mut window, daily_analysis) = tokio::try_join!(
-            overview_totals(&state, &today_filter, cached),
-            overview_totals(&state, &yesterday_filter, cached),
-            overview_totals(&state, &range, cached),
+        format!("{range} OR {today_filter} OR {yesterday_filter}")
+    };
+
+    let slice = if historical {
+        Box::pin(load_historical_overview(
+            &state,
+            &union_filter,
+            &today_filter,
+            &yesterday_filter,
+            &range,
+            &calendar.today,
+            &yesterday_date,
+            &window_start,
+            &window_end,
+            cached,
+        ))
+        .await?
+    } else {
+        let analysis_sql = daily_overview_analysis_sql(&union_filter);
+        let ((mut today, mut yesterday, mut window), daily_analysis) = tokio::try_join!(
+            overview_totals_combined(
+                &state,
+                &union_filter,
+                &today_filter,
+                &yesterday_filter,
+                &range,
+                cached,
+            ),
             super::super::stats_cache::query(&state, &analysis_sql, &[], cached),
         )?;
         let (today_known, today_src) =
@@ -275,22 +388,22 @@ pub async fn overview(
         attach_overview_sources(&mut today, &today_src)?;
         attach_overview_sources(&mut yesterday, &yesterday_src)?;
         attach_overview_sources(&mut window, &window_src)?;
-        (
+        OverviewSlice {
             today,
             yesterday,
             window,
             today_known,
             yesterday_known,
             window_known,
-        )
+        }
     };
 
     Ok(Json(json!({
         "days": days,
         "calendar": calendar.json(),
-        "today": pack_overview(&today, today_known),
-        "yesterday": pack_overview(&yesterday, yesterday_known),
-        "window": pack_overview(&window, window_known),
+        "today": pack_overview(&slice.today, slice.today_known),
+        "yesterday": pack_overview(&slice.yesterday, slice.yesterday_known),
+        "window": pack_overview(&slice.window, slice.window_known),
     })))
 }
 
@@ -368,14 +481,29 @@ mod tests {
 
     #[test]
     fn daily_overview_analysis_collapses_into_single_mv_scan_and_folds_windows_accurately() {
-        let sql = daily_overview_analysis_sql(
-            "day >= toDate('2026-06-01') AND day <= toDate('2026-06-03')",
-            "day = toDate('2026-06-03')",
-            "day = toDate('2026-06-02')",
-        );
+        let union_filter = "day >= toDate('2026-06-01') AND day <= toDate('2026-06-03')";
+        let sql = daily_overview_analysis_sql(union_filter);
         assert_eq!(sql.matches("FROM mv_analysis_5min").count(), 1);
         assert!(sql.contains("SELECT toDate(ts5) AS day"));
         assert!(sql.contains("GROUP BY day"));
+
+        let totals_sql = combined_overview_totals_sql(
+            union_filter,
+            "day = toDate('2026-06-03')",
+            "day = toDate('2026-06-02')",
+            union_filter,
+        );
+        assert_eq!(totals_sql.matches("FROM mv_user_day").count(), 1);
+        assert!(
+            totals_sql
+                .contains("countMergeIf(requests, day = toDate('2026-06-03')) AS today_requests")
+        );
+        assert!(
+            totals_sql.contains(
+                "countMergeIf(requests, day = toDate('2026-06-02')) AS yesterday_requests"
+            )
+        );
+        assert!(totals_sql.contains("uniqExactIf(user_id,"));
 
         let daily_rows = vec![
             json!({

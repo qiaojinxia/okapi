@@ -172,6 +172,57 @@ fn prepare_row(
     })
 }
 
+/// 按 request_id 排序加事务级锁，与 `record_settlement`（单条 / 失败账单 / 回落）同一把锁，
+/// 再查是否已落账。锁的 CTE 必须是主查询的驱动表：PG 不执行没被引用的 SELECT 型 CTE，
+/// MATERIALIZED 保证整组锁按序取完；易变函数在 ORDER BY 之后求值，取锁顺序就是排好的顺序。
+async fn lock_and_find_existing_request_ids(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    batch_uuids: &[Uuid],
+) -> Result<HashSet<Uuid>, LedgerError> {
+    let pruned_since = crate::pg::uuid_v7_created_since(batch_uuids);
+    let mut req_id_strs: Vec<String> = batch_uuids.iter().map(Uuid::to_string).collect();
+    req_id_strs.sort();
+    let existing_ids: Vec<Uuid> = if let Some(since) = pruned_since {
+        sqlx::query_scalar(
+            "WITH locked AS MATERIALIZED (
+                 SELECT r, pg_advisory_xact_lock($1, hashtext(r))
+                   FROM UNNEST($2::text[]) AS r
+                  ORDER BY r
+             )
+             SELECT DISTINCT l.r::uuid
+               FROM locked l
+              WHERE EXISTS (
+                    SELECT 1 FROM billing_financial_records b
+                     WHERE b.request_id = l.r::uuid
+                       AND b.created_at >= $3
+              )",
+        )
+        .bind(SETTLEMENT_LOCK_NS)
+        .bind(&req_id_strs)
+        .bind(since)
+        .fetch_all(&mut **tx)
+        .await?
+    } else {
+        sqlx::query_scalar(
+            "WITH locked AS MATERIALIZED (
+                 SELECT r, pg_advisory_xact_lock($1, hashtext(r))
+                   FROM UNNEST($2::text[]) AS r
+                  ORDER BY r
+             )
+             SELECT DISTINCT l.r::uuid
+               FROM locked l
+              WHERE EXISTS (
+                    SELECT 1 FROM billing_financial_records b WHERE b.request_id = l.r::uuid
+              )",
+        )
+        .bind(SETTLEMENT_LOCK_NS)
+        .bind(&req_id_strs)
+        .fetch_all(&mut **tx)
+        .await?
+    };
+    Ok(existing_ids.into_iter().collect())
+}
+
 async fn commit_pg_batch(
     pg: &PgPool,
     items: &[OwnedSettlementInput],
@@ -218,34 +269,11 @@ async fn commit_pg_batch(
         return Ok(Vec::new());
     }
 
-    let mut req_id_strs: Vec<String> = locked_rows
+    let batch_uuids: Vec<Uuid> = locked_rows
         .iter()
-        .map(|r| items[r.index].request_id.to_string())
+        .map(|r| items[r.index].request_id)
         .collect();
-    req_id_strs.sort();
-
-    // 按 request_id 排序加事务级锁，与 `record_settlement`（单条 / 失败账单 / 回落）同一把锁，
-    // 再查是否已落账。锁的 CTE 必须是主查询的驱动表：PG 不执行没被引用的 SELECT 型 CTE，
-    // 以前写成「WITH locked … SELECT … FROM billing_financial_records」时一把锁都没拿，
-    // 批量路径与单条路径之间并不按 request_id 互斥。MATERIALIZED 保证整组锁按序取完；
-    // 易变函数在 ORDER BY 之后求值，取锁顺序就是排好的顺序。
-    let existing_ids: Vec<Uuid> = sqlx::query_scalar(
-        "WITH locked AS MATERIALIZED (
-             SELECT r, pg_advisory_xact_lock($1, hashtext(r))
-               FROM UNNEST($2::text[]) AS r
-              ORDER BY r
-         )
-         SELECT DISTINCT l.r::uuid
-           FROM locked l
-          WHERE EXISTS (
-                SELECT 1 FROM billing_financial_records b WHERE b.request_id = l.r::uuid
-          )",
-    )
-    .bind(SETTLEMENT_LOCK_NS)
-    .bind(&req_id_strs)
-    .fetch_all(&mut *tx)
-    .await?;
-    let existing_set: HashSet<Uuid> = existing_ids.into_iter().collect();
+    let existing_set = lock_and_find_existing_request_ids(&mut tx, &batch_uuids).await?;
 
     let mut new_rows: Vec<&PreparedRow> = Vec::with_capacity(locked_rows.len());
     for row in locked_rows {

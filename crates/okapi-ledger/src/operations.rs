@@ -18,6 +18,7 @@ async fn replayed(
     };
     Ok(sqlx::query_scalar::<_, bool>(
         "SELECT EXISTS(SELECT 1 FROM billing_events WHERE user_id = $1 \
+         AND event_type <> 'commit' \
          AND created_at > now() - interval '7 days' AND payload->>'idempotency' = $2)",
     )
     .bind(user_id)

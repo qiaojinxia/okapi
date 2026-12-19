@@ -158,31 +158,30 @@ fn metrics(row: &Value) -> Result<Value, StoreError> {
     )
 }
 
-/// Read only the requested scope; every numerical aggregate is range checked.
-pub async fn read(ch: &ChClient, q: &StatisticsQuery) -> Result<Value, StoreError> {
-    let (sql, bindings) = query::sql(q)?;
-    let params = bindings
-        .iter()
-        .map(|(k, v)| (k.as_str(), v.as_str()))
-        .collect::<Vec<_>>();
-    let rows = ch.query_with_params(&sql, &params).await?;
+/// 构造 server-tools 统计 SQL 与参数绑定（供控制面复用 `stats_cache` 与重查询并发闸）。
+pub fn build_query(q: &StatisticsQuery) -> Result<(String, Vec<(String, String)>), StoreError> {
+    query::sql(q)
+}
+
+/// 校验并组装 `build_query` 返回的行集。
+pub fn decode_rows(q: &StatisticsQuery, rows: &[Value]) -> Result<Value, StoreError> {
     let mut total = None;
     let mut data = Vec::new();
     let mut total_rows = 0;
     for row in rows {
-        if integer(&row, "calendar_missing")? != 0 {
+        if integer(row, "calendar_missing")? != 0 {
             return Err(StoreError::InvalidData(
                 "statistics_calendar_history_incomplete",
             ));
         }
-        if integer(&row, "source_invalid")? != 0 {
+        if integer(row, "source_invalid")? != 0 {
             return Err(StoreError::InvalidData(
                 "statistics_request_history_incomplete",
             ));
         }
-        let packed = metrics(&row)?;
-        total_rows = integer(&row, "total_rows")?;
-        if integer(&row, "is_total")? == 1 {
+        let packed = metrics(row)?;
+        total_rows = integer(row, "total_rows")?;
+        if integer(row, "is_total")? == 1 {
             total = Some(packed);
         } else {
             let bucket = row["bucket"].as_str().ok_or_else(invalid)?;
@@ -198,6 +197,17 @@ pub async fn read(ch: &ChClient, q: &StatisticsQuery) -> Result<Value, StoreErro
         "limit":q.limit.clamp(1,100),"offset":q.offset,"quantity_basis":"physical_calls",
         "fee_basis":"financial_records","tokens_included":false}),
     )
+}
+
+/// Read only the requested scope; every numerical aggregate is range checked.
+pub async fn read(ch: &ChClient, q: &StatisticsQuery) -> Result<Value, StoreError> {
+    let (sql, bindings) = build_query(q)?;
+    let params = bindings
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .collect::<Vec<_>>();
+    let rows = ch.query_with_params(&sql, &params).await?;
+    decode_rows(q, &rows)
 }
 
 #[cfg(test)]

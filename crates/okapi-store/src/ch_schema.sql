@@ -387,3 +387,8 @@ ALTER TABLE mv_calendar_minute ADD INDEX IF NOT EXISTS idx_cal_apikey api_key_id
 ALTER TABLE mv_calendar_minute ADD INDEX IF NOT EXISTS idx_cal_group group_code TYPE set(256) GRANULARITY 4;
 ALTER TABLE mv_calendar_minute ADD INDEX IF NOT EXISTS idx_cal_model model TYPE set(256) GRANULARITY 4;
 ALTER TABLE mv_calendar_minute ADD INDEX IF NOT EXISTS idx_cal_client client_type TYPE set(64) GRANULARITY 4;
+
+-- 非时间前缀排序键的 MV 补齐时间 minmax 跳数索引，让按时间范围扫描快速跳过历史 granule。
+ALTER TABLE mv_channel_5min ADD INDEX IF NOT EXISTS idx_chan_ts5 ts5 TYPE minmax GRANULARITY 1;
+ALTER TABLE mv_model_hour ADD INDEX IF NOT EXISTS idx_model_hour hour TYPE minmax GRANULARITY 1;
+ALTER TABLE mv_error_hour ADD INDEX IF NOT EXISTS idx_err_hour hour TYPE minmax GRANULARITY 1;

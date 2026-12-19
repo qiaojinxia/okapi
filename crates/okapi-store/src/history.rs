@@ -343,8 +343,8 @@ async fn carry_records(
 /// deliveries or any batch still referenced by a DLQ entry.
 pub async fn prune_delivery(pg: &PgPool, now: DateTime<Utc>) -> Result<(), StoreError> {
     let cutoff = now - chrono::Duration::days(7);
-    // Bound lock duration and memory per pass. Remaining history is handled next sweep.
-    for _ in 0..10 {
+    // Bound lock duration and memory per pass (up to 50k rows/pass; stops early once caught up).
+    for _ in 0..50 {
         let mut tx = pg.begin().await?;
         sqlx::query("SET LOCAL lock_timeout='2s'")
             .execute(&mut *tx)

@@ -665,6 +665,14 @@ mod url_tests {
                 .any(|s| s.contains("ALTER TABLE mv_calendar_minute ADD INDEX")),
             "mv_calendar_minute skipping indexes must run in post_mv_ddl"
         );
+        for mv in ["mv_channel_5min", "mv_model_hour", "mv_error_hour"] {
+            assert!(
+                post_mv
+                    .iter()
+                    .any(|s| s.contains(&format!("ALTER TABLE {mv} ADD INDEX"))),
+                "{mv} minmax time skipping index must run in post_mv_ddl"
+            );
+        }
         for stmt in &post_mv {
             let mv = super::extract_alter_mv_name(stmt).expect("post_mv stmt must name mv_*");
             let rewritten = super::rewrite_mv_alter_target(stmt, mv, "`.inner_id.test-uuid`");

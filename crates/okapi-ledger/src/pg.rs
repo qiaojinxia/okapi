@@ -382,27 +382,39 @@ pub async fn record_settlement_in_tx(
         .inserted)
 }
 
-/// Same single-CTE write as [`record_settlement_in_tx`], optionally folding the
-/// `billing_sync` intent row and pending-queue probe into the same round trip so
-/// `sync::record` holds row locks for one fewer RTT and can skip redundant probes.
-#[allow(clippy::too_many_lines)]
-pub(crate) async fn record_settlement_with_sync_in_tx(
-    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    input: SettlementInput<'_>,
-    insert_billing_sync: bool,
-) -> Result<SettlementWrite, LedgerError> {
-    let (usage_details, event_payload, outbox_payload) = build_settlement_payloads(&input)?;
-    // 两参形式与单参 bigint 形式的锁互不相撞（sqlx 迁移锁用的是单参）；
-    // 不同 request_id 撞上同一个 hashtext 只是短暂串行，不影响正确性
-    okapi_store::history::read_and_xact_lock(tx, SETTLEMENT_LOCK_NS, &input.request_id.to_string())
-        .await?;
+/// 从一批请求 ID 中提取保守的 `billing_records.created_at` 下界（仅当全部 ID 均为合理时间窗内的 UUIDv7）。
+/// 向前回退 1 天覆盖跨节点时钟偏移与跨零点重试；只要存在任意非 UUIDv7（如旧测试 UUIDv4）即返回 `None` 保持全分区扫描。
+pub(crate) fn uuid_v7_created_since(ids: &[Uuid]) -> Option<chrono::DateTime<chrono::Utc>> {
+    const MIN_UNIX_SECS: i64 = 1_577_836_800; // 2020-01-01T00:00:00Z
+    if ids.is_empty() {
+        return None;
+    }
+    let max_unix_secs = chrono::Utc::now().timestamp().saturating_add(3_600);
+    let mut min_ts: Option<chrono::DateTime<chrono::Utc>> = None;
+    for id in ids {
+        if id.get_version() != Some(uuid::Version::SortRand) {
+            return None;
+        }
+        let (secs, nanos) = id.get_timestamp()?.to_unix();
+        let secs = i64::try_from(secs).ok()?;
+        if !(MIN_UNIX_SECS..=max_unix_secs).contains(&secs) {
+            return None;
+        }
+        let dt = chrono::DateTime::from_timestamp(secs, nanos)?;
+        min_ts = Some(min_ts.map_or(dt, |cur| cur.min(dt)));
+    }
+    min_ts.map(|ts| ts - chrono::Duration::days(1))
+}
 
-    let (already_recorded, user_rows, key_rows, has_other_pending): (bool, i64, i64, bool) =
-        sqlx::query_as(
+macro_rules! settlement_cte_sql {
+    ($existing_predicate:literal) => {
+        concat!(
             r"
         WITH existing AS (
             SELECT EXISTS(
-                SELECT 1 FROM billing_financial_records WHERE request_id = $1
+                ",
+            $existing_predicate,
+            r"
             ) AS present
         ),
         ins_record AS (
@@ -485,8 +497,39 @@ pub(crate) async fn record_settlement_with_sync_in_tx(
                    OR EXISTS(SELECT 1 FROM subscription_sync WHERE user_id = $4)
                ELSE true END AS has_other_pending
           FROM existing
-        ",
+        "
         )
+    };
+}
+
+const SETTLEMENT_SQL_PRUNED: &str = settlement_cte_sql!(
+    "SELECT 1 FROM billing_financial_records WHERE request_id = $1 AND created_at >= $41"
+);
+const SETTLEMENT_SQL_UNBOUNDED: &str =
+    settlement_cte_sql!("SELECT 1 FROM billing_financial_records WHERE request_id = $1");
+
+/// Same single-CTE write as [`record_settlement_in_tx`], optionally folding the
+/// `billing_sync` intent row and pending-queue probe into the same round trip so
+/// `sync::record` holds row locks for one fewer RTT and can skip redundant probes.
+#[allow(clippy::too_many_lines)]
+pub(crate) async fn record_settlement_with_sync_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    input: SettlementInput<'_>,
+    insert_billing_sync: bool,
+) -> Result<SettlementWrite, LedgerError> {
+    let (usage_details, event_payload, outbox_payload) = build_settlement_payloads(&input)?;
+    // 两参形式与单参 bigint 形式的锁互不相撞（sqlx 迁移锁用的是单参）；
+    // 不同 request_id 撞上同一个 hashtext 只是短暂串行，不影响正确性
+    okapi_store::history::read_and_xact_lock(tx, SETTLEMENT_LOCK_NS, &input.request_id.to_string())
+        .await?;
+
+    let pruned_since = uuid_v7_created_since(&[input.request_id]);
+    let sql = if pruned_since.is_some() {
+        SETTLEMENT_SQL_PRUNED
+    } else {
+        SETTLEMENT_SQL_UNBOUNDED
+    };
+    let mut query = sqlx::query_as::<_, (bool, i64, i64, bool)>(sql)
         .bind(input.request_id)
         .bind(input.upstream_request_id.map(bounded_upstream_id))
         .bind(input.log_type)
@@ -526,9 +569,12 @@ pub(crate) async fn record_settlement_with_sync_in_tx(
         .bind(input.balance_after.map(Money::as_micros))
         .bind(event_payload)
         .bind(outbox_payload)
-        .bind(insert_billing_sync)
-        .fetch_one(&mut **tx)
-        .await?;
+        .bind(insert_billing_sync);
+    if let Some(since) = pruned_since {
+        query = query.bind(since);
+    }
+    let (already_recorded, user_rows, key_rows, has_other_pending) =
+        query.fetch_one(&mut **tx).await?;
 
     if already_recorded {
         tracing::warn!(request_id = %input.request_id, "结算重放：request_id 已落账，跳过");
@@ -831,5 +877,58 @@ mod upstream_id_tests {
         assert_eq!(cut.chars().count(), 128);
         assert!(long.starts_with(cut));
         assert_eq!(super::bounded_upstream_id(&"a".repeat(128)).len(), 128);
+    }
+
+    #[test]
+    fn uuid_v7_created_since_prunes_only_when_every_id_is_valid_v7() {
+        use chrono::TimeZone as _;
+        use uuid::{Timestamp, Uuid};
+
+        assert_eq!(super::uuid_v7_created_since(&[]), None);
+        let v4 = Uuid::new_v4();
+        assert_eq!(super::uuid_v7_created_since(&[v4]), None);
+
+        let t1 = chrono::Utc.with_ymd_and_hms(2025, 6, 15, 12, 0, 0).unwrap();
+        let t2 = chrono::Utc.with_ymd_and_hms(2025, 6, 18, 9, 30, 0).unwrap();
+        let u1 = Uuid::new_v7(Timestamp::from_unix_time(
+            u64::try_from(t1.timestamp()).unwrap(),
+            0,
+            0,
+            0,
+        ));
+        let u2 = Uuid::new_v7(Timestamp::from_unix_time(
+            u64::try_from(t2.timestamp()).unwrap(),
+            0,
+            0,
+            0,
+        ));
+        assert_eq!(
+            super::uuid_v7_created_since(&[u2, u1]),
+            Some(t1 - chrono::Duration::days(1)),
+            "should take earliest timestamp minus 1 day skew buffer"
+        );
+        assert_eq!(
+            super::uuid_v7_created_since(&[u1, v4]),
+            None,
+            "mixed v7 + v4 must disable pruning"
+        );
+
+        let ancient = Uuid::new_v7(Timestamp::from_unix_time(1_500_000_000, 0, 0, 0));
+        assert_eq!(
+            super::uuid_v7_created_since(&[ancient]),
+            None,
+            "pre-2020 timestamp must disable pruning"
+        );
+        let far_future = Uuid::new_v7(Timestamp::from_unix_time(
+            u64::try_from((chrono::Utc::now() + chrono::Duration::days(30)).timestamp()).unwrap(),
+            0,
+            0,
+            0,
+        ));
+        assert_eq!(
+            super::uuid_v7_created_since(&[far_future]),
+            None,
+            "far-future timestamp must disable pruning"
+        );
     }
 }

@@ -173,11 +173,27 @@ pub struct UserLoginRow {
 }
 
 /// 查询某用户最近 N 条登录审计记录（成功与失败）。
+/// 优先裁剪到近 90 天分区并走 `idx_audit_actor_time`，仅当近 90 天不足 `limit` 条时再放宽到全量。
 pub async fn list_recent_user_logins(
     pg: &PgPool,
     actor: &str,
     limit: i64,
 ) -> Result<Vec<UserLoginRow>, StoreError> {
+    let rows = sqlx::query_as::<_, UserLoginRow>(
+        "SELECT action, detail, host(ip) AS ip, user_agent, created_at \
+         FROM audit_logs \
+         WHERE actor = $1 AND action IN ('user.login', 'user.login_failed') \
+           AND created_at >= now() - interval '90 days' \
+         ORDER BY id DESC LIMIT $2",
+    )
+    .bind(actor)
+    .bind(limit)
+    .fetch_all(pg)
+    .await?;
+    let wanted = usize::try_from(limit.max(0)).unwrap_or(0);
+    if rows.len() >= wanted {
+        return Ok(rows);
+    }
     let rows = sqlx::query_as::<_, UserLoginRow>(
         "SELECT action, detail, host(ip) AS ip, user_agent, created_at \
          FROM audit_logs \
