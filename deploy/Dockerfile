@@ -20,6 +20,7 @@ FROM public.ecr.aws/docker/library/rust:1.99.0-slim-bookworm AS builder
 WORKDIR /src
 # MIMIC_TLS=1（默认）：安装 cmake / clang / libclang / git 并从源码编译 BoringSSL（Claude Code TLS 握手，IMPLEMENTATION §11.42）；
 # MIMIC_TLS=0：跳过 C++ 工具链与 BoringSSL，纯 Rust 快速构建（不支持 Claude Code 定制 TLS 拟真，其余供应商与协议照常工作）。
+ARG TARGETARCH
 ARG MIMIC_TLS=1
 RUN apt-get update && if [ "$MIMIC_TLS" = "1" ]; then \
       apt-get install -y --no-install-recommends pkg-config libssl-dev cmake make clang libclang-dev git; \
@@ -38,7 +39,7 @@ ARG OKAPI_BUILD=dev
 # 挂载属于构建缓存：部署收尾的 `docker builder prune --keep-storage` 按最近使用保留，刚用过的不会先被清。
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
-    --mount=type=cache,target=/src/target,sharing=locked \
+    --mount=type=cache,id=okapi-target-${TARGETARCH}-${MIMIC_TLS},target=/src/target,sharing=locked \
     if [ "$MIMIC_TLS" = "1" ]; then \
       cargo build --release --locked --bin okapi --features embed-web; \
     else \

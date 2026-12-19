@@ -38,8 +38,9 @@ x-okapi-env: &okapi-env
 
 x-okapi-image: &okapi-image
   # 默认拉取官方多架构预构建镜像（linux/amd64 + linux/arm64）；如需本地源码构建请追加 `--build`，
-  # 或设置 OKAPI_IMAGE 指定版本标签（如 ghcr.io/qiaojinxia/okapi:v0.1.0 或 :main）。
+  # 或设置 OKAPI_IMAGE 指定版本标签（如 ghcr.io/qiaojinxia/okapi:v0.1.0、:main 或纯 Rust 轻量版 :lite）。
   image: ${OKAPI_IMAGE:-ghcr.io/qiaojinxia/okapi:latest}
+  pull_policy: missing
   build:
     context: ..
     dockerfile: deploy/Dockerfile

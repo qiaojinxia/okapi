@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       publish_latest:
-        description: '同时发布 :latest 标签（正式 v* tag 默认发布；手动触发分支构建时按需开启）'
+        description: '同时发布 :latest / :lite 标签（正式 v* tag 默认发布；手动触发分支构建时按需开启）'
         type: boolean
         default: false
 
@@ -109,10 +109,28 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - platform: linux/amd64
+          - variant: full
+            mimic_tls: '1'
+            suffix: ''
+            platform: linux/amd64
             arch: amd64
             runner: ubuntu-24.04
-          - platform: linux/arm64
+          - variant: full
+            mimic_tls: '1'
+            suffix: ''
+            platform: linux/arm64
+            arch: arm64
+            runner: ubuntu-24.04-arm
+          - variant: lite
+            mimic_tls: '0'
+            suffix: '-lite'
+            platform: linux/amd64
+            arch: amd64
+            runner: ubuntu-24.04
+          - variant: lite
+            mimic_tls: '0'
+            suffix: '-lite'
+            platform: linux/arm64
             arch: arm64
             runner: ubuntu-24.04-arm
     steps:
@@ -124,7 +142,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - id: build
-        name: 构建并按 digest 推送单架构镜像 (${{ matrix.platform }})
+        name: 构建并按 digest 推送单架构镜像 (${{ matrix.variant }} / ${{ matrix.platform }})
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
@@ -135,11 +153,11 @@ jobs:
           build-args: |
             OKAPI_BUILD=${{ needs.plan.outputs.build_id }}
             OKAPI_VERSION=${{ needs.plan.outputs.version }}
-            MIMIC_TLS=1
+            MIMIC_TLS=${{ matrix.mimic_tls }}
           outputs: type=image,name=${{ needs.plan.outputs.image }},push-by-digest=true,name-canonical=true,push=true
-          cache-from: type=gha,scope=okapi-release-${{ matrix.arch }}
-          cache-to: type=gha,mode=max,scope=okapi-release-${{ matrix.arch }}
-      - name: 容器冒烟检查 (${{ matrix.platform }})
+          cache-from: type=gha,scope=okapi-release-${{ matrix.variant }}-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,ignore-error=true,scope=okapi-release-${{ matrix.variant }}-${{ matrix.arch }}
+      - name: 容器冒烟检查 (${{ matrix.variant }} / ${{ matrix.platform }})
         env:
           IMAGE: ${{ needs.plan.outputs.image }}
           DIGEST: ${{ steps.build.outputs.digest }}
@@ -148,6 +166,11 @@ jobs:
           docker pull "${IMAGE}@${DIGEST}"
           docker run --rm "${IMAGE}@${DIGEST}" --version
           docker run --rm "${IMAGE}@${DIGEST}" --help >/dev/null
+          uid="$(docker run --rm --entrypoint id "${IMAGE}@${DIGEST}" -u)"
+          if [ "$uid" != "65534" ]; then
+            echo "期望非 root UID 65534，实际为 ${uid}" >&2
+            exit 1
+          fi
       - name: 记录单架构 digest
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
@@ -158,20 +181,21 @@ jobs:
       - name: 上传 digest 清单
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: digest-${{ matrix.arch }}
+          name: digest-${{ matrix.variant }}-${{ matrix.arch }}
           path: digests/*
           if-no-files-found: error
           retention-days: 1
-      - name: 提取预编译二进制并打包 tar.gz (${{ matrix.arch }})
+      - name: 提取预编译二进制并打包 tar.gz (${{ matrix.variant }} / ${{ matrix.arch }})
         if: needs.plan.outputs.is_release == 'true'
         env:
           IMAGE: ${{ needs.plan.outputs.image }}
           DIGEST: ${{ steps.build.outputs.digest }}
           VERSION: ${{ needs.plan.outputs.version }}
           ARCH: ${{ matrix.arch }}
+          SUFFIX: ${{ matrix.suffix }}
         run: |
           set -euo pipefail
-          pkg="okapi-${VERSION}-linux-${ARCH}"
+          pkg="okapi-${VERSION}-linux-${ARCH}${SUFFIX}"
           mkdir -p "stage/${pkg}" release-assets
           cid=$(docker create "${IMAGE}@${DIGEST}")
           trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
@@ -180,11 +204,11 @@ jobs:
           cp LICENSE README.md "stage/${pkg}/"
           tar -C stage -czf "release-assets/${pkg}.tar.gz" "${pkg}"
           ls -lh "release-assets/${pkg}.tar.gz"
-      - name: 上传预编译发布包 (${{ matrix.arch }})
+      - name: 上传预编译发布包 (${{ matrix.variant }} / ${{ matrix.arch }})
         if: needs.plan.outputs.is_release == 'true'
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: release-bin-${{ matrix.arch }}
+          name: release-bin-${{ matrix.variant }}-${{ matrix.arch }}
           path: release-assets/*.tar.gz
           if-no-files-found: error
           retention-days: 1
@@ -197,11 +221,21 @@ jobs:
     permissions:
       contents: read
       packages: write
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - variant: full
+            suffix: ''
+            latest_tag: latest
+          - variant: lite
+            suffix: '-lite'
+            latest_tag: lite
     steps:
-      - name: 下载各架构 digest
+      - name: 下载各架构 digest (${{ matrix.variant }})
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
-          pattern: digest-*
+          pattern: digest-${{ matrix.variant }}-*
           merge-multiple: true
           path: digests
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
@@ -210,7 +244,7 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: 创建并校验多架构镜像清单
+      - name: 创建并校验多架构镜像清单 (${{ matrix.variant }})
         env:
           IMAGE: ${{ needs.plan.outputs.image }}
           IS_RELEASE: ${{ needs.plan.outputs.is_release }}
@@ -219,19 +253,22 @@ jobs:
           VERSION: ${{ needs.plan.outputs.version }}
           SHORT_SHA: ${{ needs.plan.outputs.short_sha }}
           REF_NAME: ${{ needs.plan.outputs.ref_name }}
+          SUFFIX: ${{ matrix.suffix }}
+          LATEST_TAG: ${{ matrix.latest_tag }}
         run: |
           set -euo pipefail
-          tags=("${IMAGE}:sha-${SHORT_SHA}")
+          shopt -s nullglob
+          tags=("${IMAGE}:sha-${SHORT_SHA}${SUFFIX}")
           if [ "$IS_RELEASE" = "true" ]; then
-            tags+=("${IMAGE}:${VERSION}")
+            tags+=("${IMAGE}:${VERSION}${SUFFIX}")
             if [ "$IS_PRERELEASE" != "true" ] && [[ "$VERSION" =~ ^v([0-9]+)\.([0-9]+)\.[0-9]+$ ]]; then
-              tags+=("${IMAGE}:v${BASH_REMATCH[1]}.${BASH_REMATCH[2]}")
+              tags+=("${IMAGE}:v${BASH_REMATCH[1]}.${BASH_REMATCH[2]}${SUFFIX}")
             fi
           elif [ "$REF_NAME" = "main" ]; then
-            tags+=("${IMAGE}:main")
+            tags+=("${IMAGE}:main${SUFFIX}")
           fi
           if [ "$PUBLISH_LATEST" = "true" ]; then
-            tags+=("${IMAGE}:latest")
+            tags+=("${IMAGE}:${LATEST_TAG}")
           fi
 
           sources=()
@@ -250,7 +287,7 @@ jobs:
 
           echo "Publishing tags: ${tags[*]}"
           docker buildx imagetools create "${args[@]}" "${sources[@]}"
-          docker buildx imagetools inspect "${IMAGE}:sha-${SHORT_SHA}"
+          docker buildx imagetools inspect "${IMAGE}:sha-${SHORT_SHA}${SUFFIX}"
 
   # 仅在推送 v* tag 时创建 GitHub Release，附带 Linux amd64/arm64 预编译包与 SHA256SUMS.txt。
   github-release:
@@ -269,8 +306,14 @@ jobs:
       - name: 生成 SHA256SUMS.txt
         run: |
           set -euo pipefail
+          shopt -s nullglob
           cd release-assets
-          sha256sum okapi-*.tar.gz > SHA256SUMS.txt
+          archives=(okapi-*.tar.gz)
+          if [ "${#archives[@]}" -ne 4 ]; then
+            echo "期望 4 个预编译发布包（full/lite × amd64/arm64），实际收到 ${#archives[@]}" >&2
+            exit 1
+          fi
+          sha256sum okapi-*.tar.gz | sort -k2 > SHA256SUMS.txt
           cat SHA256SUMS.txt
       - name: 发布 GitHub Release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
@@ -285,6 +328,8 @@ jobs:
 
             ```bash
             docker pull ${{ needs.plan.outputs.image }}:${{ needs.plan.outputs.version }}
+            # 轻量纯 Rust 版（MIMIC_TLS=0，不含 C++ / BoringSSL）
+            docker pull ${{ needs.plan.outputs.image }}:${{ needs.plan.outputs.version }}-lite
             ```
 
             ### Linux 预编译二进制（内嵌 Web 前端，Debian 12+ / Ubuntu 24.04+，glibc >= 2.36）

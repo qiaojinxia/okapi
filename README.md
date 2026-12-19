@@ -128,7 +128,7 @@ docker compose --env-file deploy/.env -f deploy/docker-compose.yml --profile sin
 ```
 
 > [!NOTE]
-> - 镜像标签：`ghcr.io/qiaojinxia/okapi:latest` 指向最新正式版（`v*` tag），`ghcr.io/qiaojinxia/okapi:main` 跟踪 `main` 分支，可通过 `OKAPI_IMAGE` 环境变量切换或固定版本。
+> - 镜像标签：`ghcr.io/qiaojinxia/okapi:latest` 指向最新正式版（`v*` tag），`ghcr.io/qiaojinxia/okapi:main` 跟踪 `main` 分支，轻量纯 Rust 版（`MIMIC_TLS=0`）对应 `:lite` / `:vX.Y.Z-lite` / `:main-lite`，可通过 `OKAPI_IMAGE` 环境变量切换或固定版本。
 > - 如需直接部署裸机二进制，可前往 [GitHub Releases](https://github.com/qiaojinxia/okapi/releases) 下载 Linux `amd64` / `arm64` 预编译包（附 `SHA256SUMS.txt`）；如需本机从源码构建镜像，在上方命令末尾追加 `--build` 即可。
 
 启动完成后三步即可发起第一次调用：
@@ -296,7 +296,7 @@ flowchart LR
 <details>
 <summary><b>部署与迁移</b>（6 项已落地，1 项待办）</summary>
 
-- [x] 官方多架构容器镜像（`ghcr.io/qiaojinxia/okapi`，`linux/amd64` + `linux/arm64`）与 GitHub Releases 预编译二进制（内嵌前端 + `SHA256SUMS`）
+- [x] 官方多架构容器镜像（`ghcr.io/qiaojinxia/okapi`，`linux/amd64` + `linux/arm64`，含标准版与 `MIMIC_TLS=0` 纯 Rust `-lite` 版）与 GitHub Releases 预编译二进制（内嵌前端 + `SHA256SUMS.txt`）
 - [x] Docker Compose 单机 / 多角色双 profile（NATS 改为 `--profile nats` 按需启用，默认直连 PG Outbox 投递）
 - [x] Kubernetes manifests（gateway 带 HPA）与 `deploy/nginx-sse.conf` 反代模板
 - [x] `okapi migrate newapi` / `okapi migrate okapi-old` 双源幂等迁移（支持 dry-run）
