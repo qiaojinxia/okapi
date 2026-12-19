@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useMutationState, useQuery, useQueryClient, type Mutation, type UseMutationOptions } from '@tanstack/react-query'
 import { getRouteApi } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
 import { useMe, usePermission } from '@/hooks/use-auth'
@@ -77,6 +77,26 @@ export interface ChannelEgressBadge {
   label: string
   title: string
   mono: boolean
+}
+
+const mutationChannelId = ({ state }: Mutation) => (state.variables as ChannelRow).id
+
+function useRowMutation<T>(action: 'test' | 'balance' | 'pin', options: UseMutationOptions<T, Error, ChannelRow>) {
+  const client = useQueryClient()
+  const filters = { mutationKey: [...qk.adminChannels, action], exact: true }
+  const { mutate } = useMutation({ ...options, mutationKey: filters.mutationKey })
+  const pending = useMutationState({ filters: { ...filters, status: 'pending' }, select: mutationChannelId })
+  return {
+    pending: new Set(pending),
+    mutate: (channel: ChannelRow) => {
+      // 同一轮事件里还没重渲染，直接查 mutation 缓存防止重复提交。
+      if (!client.isMutating({ ...filters, predicate: m => mutationChannelId(m) === channel.id })) mutate(channel)
+    },
+  }
+}
+
+function channelResult(c: ChannelRow, action: 'test' | 'balance', tone: 'success' | 'error', description: string) {
+  toast(shownChannelName(c), { action: `channel:${c.id}:${action}`, tone, description })
 }
 
 interface ProbeResponse {
@@ -160,9 +180,6 @@ export function useChannelsPage() {
   const [verifying, setVerifying] = useState<ChannelRow | null>(null)
   const [batchEgress, setBatchEgress] = useState(false)
   const [batchEdit, setBatchEdit] = useState(false)
-  const [testingId, setTestingId] = useState<number | null>(null)
-  const [balancingId, setBalancingId] = useState<number | null>(null)
-  const [pinningId, setPinningId] = useState<number | null>(null)
 
   const proxies = useQuery(proxyOptions())
   const proxyGroups = useQuery(proxyGroupOptions())
@@ -238,20 +255,13 @@ export function useChannelsPage() {
     onError: fail,
   })
 
-  const setPinned = useMutation({
-    mutationFn: (arg: { id: number; pinned: boolean }) => {
-      setPinningId(arg.id)
-      return apiFetch<{ ok: boolean; pinned: boolean; pinned_at: string | null }>(
-        `/admin/channels/${arg.id}/pin`,
-        {
-          method: 'POST',
-          body: { pinned: arg.pinned },
-        },
-      )
-    },
-    onSuccess: () => void queryClient.invalidateQueries({ queryKey: qk.adminChannels }),
+  const setPinned = useRowMutation('pin', {
+    mutationFn: (c: ChannelRow) => apiFetch<{ ok: boolean; pinned: boolean; pinned_at: string | null }>(
+      `/admin/channels/${c.id}/pin`,
+      { method: 'POST', body: { pinned: !c.pinned } },
+    ),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: qk.adminChannels }),
     onError: fail,
-    onSettled: () => setPinningId(null),
   })
 
   const remove = useMutation({
@@ -278,47 +288,40 @@ export function useChannelsPage() {
     onError: fail,
   })
 
-  const test = useMutation({
-    mutationFn: (c: ChannelRow) => {
-      setTestingId(c.id)
-      return probeOne(c.id, c.models[0])
-    },
+  const test = useRowMutation('test', {
+    mutationFn: (c: ChannelRow) => probeOne(c.id, c.models[0]),
     onSuccess: (r, c) => {
-      if (r.ok) toast.success(shownChannelName(c), [c.models[0], t('admin:testOk', { ms: r.latency_ms ?? 0 })].filter(Boolean).join(' · '))
-      else if (r.error_code === 'upstream_not_json') toast.error(shownChannelName(c), t('admin:testNotJson'))
-      else if (r.scope === 'model')
-        toast.error(
-          shownChannelName(c),
-          t('admin:testModelFail', {
-            model: c.models[0] ?? '',
-            code: r.error_code ?? String(r.http_status ?? ''),
-            detail: (r.upstream_body ?? '').slice(0, 120),
-          }),
-        )
-      else toast.error(shownChannelName(c), t('admin:testFail', { code: r.error_code ?? 'unknown' }))
+      let description: string
+      if (r.ok) {
+        const result = r.latency_ms == null ? t('admin:testOkNoLatency') : t('admin:testOk', { ms: r.latency_ms })
+        description = [c.models[0], result].filter(Boolean).join(' · ')
+      } else if (r.error_code === 'upstream_not_json') {
+        description = t('admin:testNotJson')
+      } else if (r.scope === 'model') {
+        description = t('admin:testModelFail', {
+          model: c.models[0] ?? '',
+          code: r.error_code ?? String(r.http_status ?? ''),
+          detail: (r.upstream_body ?? '').slice(0, 120),
+        })
+      } else {
+        description = t('admin:testFail', { code: r.error_code ?? 'unknown' })
+      }
+      channelResult(c, 'test', r.ok ? 'success' : 'error', description)
       invalidate()
     },
-    onError: fail,
-    onSettled: () => setTestingId(null),
+    onError: (err, c) => channelResult(c, 'test', 'error', t('admin:testFail', { code: describeError(err) })),
   })
 
-  const balance = useMutation({
-    mutationFn: (c: ChannelRow) => {
-      setBalancingId(c.id)
-      return apiFetch<ChannelBalance>(`/admin/channels/${c.id}/balance`)
-    },
+  const balance = useRowMutation('balance', {
+    mutationFn: (c: ChannelRow) => apiFetch<ChannelBalance>(`/admin/channels/${c.id}/balance`),
     onSuccess: (r, c) => {
-      toast.success(
-        shownChannelName(c),
-        t('admin:balanceResult', {
-          amount: formatUpstreamBalance(r.balance_micro, r.currency, i18n.language),
-          probe: r.probe,
-        }),
-      )
+      channelResult(c, 'balance', 'success', t('admin:balanceResult', {
+        amount: formatUpstreamBalance(r.balance_micro, r.currency, i18n.language),
+        probe: r.probe,
+      }))
       invalidate()
     },
-    onError: fail,
-    onSettled: () => setBalancingId(null),
+    onError: (err, c) => channelResult(c, 'balance', 'error', `${t('admin:balanceQuery')} · ${describeError(err)}`),
   })
 
   const [probeCount, setProbeCount] = useState(0)
@@ -415,12 +418,14 @@ export function useChannelsPage() {
       : enriched,
     [enriched, focusingIssues],
   )
+  const canManage = (channel: ChannelRow) => canBatch && channel.can_write !== false
   if (selection.scope === pickScope && picked.size && !channels.isPlaceholderData) {
     let update: Map<number, Pick> | undefined
     for (const { channel, rowHealth } of enriched) {
       const saved = picked.get(channel.id)
       if (!saved) continue
-      if (attentionOnly && (rowHealth === 'disabled' || (rowHealth === 'normal' && healthState === 'ready'))) {
+      const outsideFilter = attentionOnly && (rowHealth === 'disabled' || (rowHealth === 'normal' && healthState === 'ready'))
+      if (!canManage(channel) || outsideFilter) {
         update ??= new Map(picked)
         update.delete(channel.id)
       } else if (saved.status !== channel.status || saved.name !== shownChannelName(channel)) {
@@ -430,15 +435,17 @@ export function useChannelsPage() {
     }
     if (update) setSelection({ scope: pickScope, entries: update })
   }
-  const allPicked = visibleRows.length > 0 && visibleRows.every((r) => picked.has(r.channel.id))
-  const somePicked = visibleRows.some((r) => picked.has(r.channel.id))
+  const pickableRows = visibleRows.filter(({ channel }) => canManage(channel))
+  const showPickAll = canBatch && (visibleRows.length === 0 || pickableRows.length > 0)
+  const allPicked = pickableRows.length > 0 && pickableRows.every((r) => picked.has(r.channel.id))
+  const somePicked = pickableRows.some((r) => picked.has(r.channel.id))
   const filtered = query !== '' || providerFilter !== '' || statusFilter !== '' || issueFilter !== undefined
   const changePicks = (ids: number[], on: boolean) => {
     if (!canBatch || batch.isPending || (on && channels.isPlaceholderData)) return
     const entries = new Map(picked)
     const requested = new Set(ids)
     if (on) {
-      for (const { channel } of visibleRows) {
+      for (const { channel } of pickableRows) {
         if (requested.has(channel.id)) entries.set(channel.id, { id: channel.id, name: shownChannelName(channel), status: channel.status })
       }
     } else {
@@ -447,7 +454,7 @@ export function useChannelsPage() {
     setSelection({ scope: pickScope, entries })
   }
   const togglePick = (id: number) => changePicks([id], !picked.has(id))
-  const togglePickAll = (on: boolean) => changePicks(visibleRows.map(r => r.channel.id), on)
+  const togglePickAll = (on: boolean) => changePicks(pickableRows.map(r => r.channel.id), on)
 
   const openCreate = () => setActiveTab('create')
   const openCreateFromTemplate = (channel: ChannelRow) => {
@@ -511,9 +518,11 @@ export function useChannelsPage() {
     visibleRows,
     picked,
     canBatch,
+    canManage,
     canWrite,
     canDiagnose,
     clearSelection,
+    showPickAll,
     allPicked,
     somePicked,
     togglePick,
@@ -541,9 +550,6 @@ export function useChannelsPage() {
     openCreateFromTemplate,
     resetCreateWorkspace,
     handleCreated,
-    testingId,
-    balancingId,
-    pinningId,
     invalidate,
     setStatus,
     setPinned,

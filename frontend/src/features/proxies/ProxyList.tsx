@@ -1,6 +1,6 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query'
 import dayjs from 'dayjs'
-import { Activity, Pencil, Plus, Trash2, Upload } from 'lucide-react'
+import { Activity, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Badge } from '@/components/ui/badge'
@@ -15,6 +15,7 @@ import { toast } from '@/components/ui/toast'
 import { pagedPath, usePagedQuery } from '@/hooks/use-paged-query'
 import type { Paged } from '@/hooks/use-paged-query'
 import { apiFetch } from '@/lib/api'
+import { describeError } from '@/lib/i18n'
 import { invalidateEgress } from '@/lib/invalidate'
 import { qk } from '@/lib/query-keys'
 import { usePermission } from '@/hooks/use-auth'
@@ -24,7 +25,9 @@ import { formatBytes } from '@/features/monitor/format'
 import { useReportToast } from './report'
 import type { ProbeResult, ProxyRow } from './types'
 import { exitIpRecentlyChanged } from './types'
-import { ListToolbar } from './ListToolbar'
+import { ListToolbar, proxyTableLayout } from './ListToolbar'
+
+const testKey = [...qk.adminProxies, 'test'] as const
 
 /// 最近一次失败的原因：网关记的连接失败码、核实 / 测试用的探测码翻成人话，其余（测试失败的原文）照原样。
 function failureText(t: (key: string, options?: Record<string, unknown>) => string, raw: string | null) {
@@ -62,14 +65,16 @@ function TrafficCell({ row }: { row: { up_bytes: number; down_bytes: number } | 
   )
 }
 
-export function ProxyList({ onImport }: { onImport: () => void }) {
+export function ProxyList() {
   const { t, i18n } = useTranslation()
-  const can = usePermission()
-  const writable = can('channel.write')
+  const writable = usePermission()('channel.write')
   const queryClient = useQueryClient()
   const { confirm, dialog } = useConfirm()
   const [drawer, setDrawer] = useState<{ proxy?: ProxyRow } | null>(null)
-  const [testingId, setTestingId] = useState<number | null>(null)
+  const testing = useMutationState({
+    filters: { mutationKey: testKey, status: 'pending' },
+    select: mutation => (mutation.state.variables as ProxyRow).id,
+  })
   const report = useReportToast()
   const { query: list, pager, rows } = usePagedQuery({
     queryKey: (page) => qk.adminProxiesPage(page),
@@ -80,27 +85,24 @@ export function ProxyList({ onImport }: { onImport: () => void }) {
   const trafficOf = (id: number) => traffic.data?.proxies.find((r) => r.proxy_id === id)
   const invalidate = () => void invalidateEgress(queryClient)
   const test = useMutation({
-    mutationFn: (id: number) => apiFetch<ProbeResult>(`/admin/proxies/${id}/test`, { method: 'POST' }),
-    onMutate: (id) => setTestingId(id),
-    onSuccess: (r) => {
+    mutationKey: testKey,
+    mutationFn: (proxy: ProxyRow) => apiFetch<ProbeResult>(`/admin/proxies/${proxy.id}/test`, { method: 'POST' }),
+    onSuccess: (r, proxy) => {
+      const action = `proxy:${proxy.id}:test`
       if (r.ok && r.exit_ip_changed) {
-        // 出口 IP 变了：固定分配在它上面的账号都随之换了 IP，用警告而不是成功提示
-        toast.warning(t('admin:proxyExitChangedToast', r.exit_ip_changed))
+        toast(proxy.name, { action, tone: 'warning', description: t('admin:proxyExitChangedToast', r.exit_ip_changed) })
       } else if (r.ok) {
-        toast.success(
-          t('admin:proxyProbeOkToast', {
-            ip: r.exit_ip ?? t('admin:proxyExitUnknown'),
-            ms: r.latency_ms ?? 0,
-          }),
-        )
+        const ip = r.exit_ip ?? t('admin:proxyExitUnknown')
+        const description = r.latency_ms == null ? `${t('admin:proxyProbeOk')} · ${ip}`
+          : t('admin:proxyProbeOkToast', { ip, ms: r.latency_ms })
+        toast(proxy.name, { action, tone: 'success', description })
       } else {
-        toast.error(
-          `${t(`admin:proxyProbe_${r.error_code ?? 'probe_failed'}`, { defaultValue: r.error_code ?? '' })}${r.error ? `：${r.error}` : ''}`,
-        )
+        const reason = t(`admin:proxyProbe_${r.error_code ?? 'probe_failed'}`, { defaultValue: r.error_code ?? t('admin:proxyProbeFailed') })
+        toast(proxy.name, { action, tone: 'error', description: [reason, r.error].filter(Boolean).join(' · ') })
       }
       invalidate()
     },
-    onSettled: () => setTestingId(null),
+    onError: (error, proxy) => toast(proxy.name, { action: `proxy:${proxy.id}:test`, tone: 'error', description: describeError(error) }),
   })
   const remove = useMutation({
     mutationFn: (id: number) => apiFetch(`/admin/proxies/${id}`, { method: 'DELETE' }),
@@ -119,15 +121,10 @@ export function ProxyList({ onImport }: { onImport: () => void }) {
   return (
     <>
       {dialog}
-      <ListToolbar total={list.data?.total}>
-        {writable && <Button variant="outline" onClick={onImport}>
-          <Upload className="h-4 w-4" />
-          {t('admin:proxyImport')}
-        </Button>}
-        {create}
-      </ListToolbar>
-      <ListState query={list} skeleton={{ rows: 6, cols: writable ? 6 : 5 }} empty={<EmptyState hint={t('admin:proxiesEmptyHint')} action={create} />}>
-        <Table stickyHeader scrollResetKey={`${pager.offset}:${pager.limit}`}>
+      <ListToolbar total={list.data?.total}>{create}</ListToolbar>
+      <ListState query={list} skeleton={{ rows: 6, cols: writable ? 6 : 5 }}
+        empty={<EmptyState title={t('admin:proxiesEmptyTitle')} hint={writable ? t('admin:proxiesEmptyHint') : undefined} />}>
+        <Table stickyHeader scrollResetKey={`${pager.offset}:${pager.limit}`} className={proxyTableLayout}>
           <THead>
             <Tr>
               <Th>{t('admin:proxyName')}</Th>
@@ -143,41 +140,33 @@ export function ProxyList({ onImport }: { onImport: () => void }) {
               const used = p.channel_count > 0 || p.is_default
               return (
                 <Tr key={p.id}>
-                  <Td>
-                    <span className="flex max-w-72 flex-col">
-                      <span className="flex items-center gap-1.5">
+                  <Td className="@max-[58rem]/egress:col-span-full @max-[58rem]/egress:row-start-1 @max-[58rem]/egress:grid @max-[58rem]/egress:grid-cols-subgrid @max-[58rem]/egress:gap-y-0.5">
+                    <span className="flex min-w-0 max-w-64 flex-col gap-0.5 @max-[58rem]/egress:contents">
+                      <span className="flex min-w-0 flex-wrap items-center gap-1.5">
                         {writable ? <button
                           type="button"
+                          disabled={list.isPlaceholderData}
                           onClick={() => setDrawer({ proxy: p })}
-                          className="cursor-pointer truncate rounded-sm text-left font-medium outline-none transition-[color,background-color,border-color] hover:text-primary-ink hover:underline hover:underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
+                          className="min-w-0 cursor-pointer truncate rounded-sm text-left font-medium underline decoration-dotted decoration-muted-foreground/60 underline-offset-4 outline-none transition-colors hover:text-primary-ink hover:decoration-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-md:text-sm"
                           title={p.name}
                         >
                           {p.name}
-                        </button> : <span className="truncate font-medium">{p.name}</span>}
+                        </button> : <span className="truncate font-medium" title={p.name}>{p.name}</span>}
                         {p.is_default && <Badge variant="info">{t('admin:egressDefaultBadge')}</Badge>}
                       </span>
-                      <span className="truncate font-mono text-xs text-muted-foreground" title={p.url_masked}>
+                      <span className="col-span-full font-mono text-xs text-muted-foreground [overflow-wrap:anywhere] @min-[58rem]/egress:truncate" title={p.url_masked}>
                         {p.url_masked}
                       </span>
-                      {p.note && <span className="truncate text-xs text-muted-foreground">{p.note}</span>}
+                      {p.note && <span className="col-span-full truncate text-xs text-muted-foreground" title={p.note}>{p.note}</span>}
                     </span>
                   </Td>
-                  <Td>
-                    <span className="flex flex-col items-start gap-1">
-                      <ProxyStatus proxy={p} />
-                      {p.failed_count > 0 && !p.cooling && (
-                        <span className="text-xs text-muted-foreground">
-                          {t('admin:proxyRecentFailures', { n: p.failed_count })}
-                        </span>
-                      )}
-                    </span>
+                  <Td className="@max-[58rem]/egress:col-start-2 @max-[58rem]/egress:row-start-1 @max-[58rem]/egress:justify-self-end @max-[58rem]/egress:self-start">
+                    <ProxyStatus proxy={p} />
                   </Td>
                   <Td>
-                    {p.checked_at === null ? (
-                      <span className="text-xs text-muted-foreground">{t('admin:proxyNeverTested')}</span>
-                    ) : (
-                      <span className="flex flex-col text-xs">
-                        <span className="flex items-center gap-1.5">
+                    <div className="flex min-w-0 flex-col items-start gap-1 text-xs leading-4 text-muted-foreground tabular-nums [overflow-wrap:anywhere]">
+                      {(p.exit_ip || p.checked_at) && (
+                        <span className="flex min-w-0 flex-wrap items-center gap-1.5">
                           <span className="font-mono font-medium text-foreground">{p.exit_ip ?? '—'}</span>
                           {p.exit_country && <Badge variant="outline">{p.exit_country}</Badge>}
                           {exitIpRecentlyChanged(p) && (
@@ -193,57 +182,57 @@ export function ProxyList({ onImport }: { onImport: () => void }) {
                             </Badge>
                           )}
                         </span>
-                        {p.last_error && !p.cooling && (
-                          <span className="truncate text-destructive-ink" title={failureText(t, p.last_error)}>
-                            {t('admin:proxyLastProbeFailed')}
-                          </span>
-                        )}
-                        <span
-                          className="text-[11px] text-muted-foreground tabular-nums"
-                          title={new Date(p.checked_at).toLocaleString(i18n.language)}
-                        >
+                      )}
+                      {p.checked_at ? (
+                        <time dateTime={p.checked_at} title={new Date(p.checked_at).toLocaleString(i18n.language)}>
                           {p.latency_ms !== null ? `${p.latency_ms} ms · ` : ''}
                           {dayjs(p.checked_at).format('MM-DD HH:mm')}
-                        </span>
-                      </span>
-                    )}
+                        </time>
+                      ) : !p.exit_ip && !p.last_error && !p.cooling && p.failed_count === 0 && <span>{t('admin:proxyNeverTested')}</span>}
+                      {p.last_error && !p.cooling && <span className="text-destructive-ink" title={failureText(t, p.last_error)}>
+                        {t('admin:proxyLastProbeFailed')}
+                      </span>}
+                      {p.failed_count > 0 && <span>{t('admin:proxyRecentFailures', { n: p.failed_count })}</span>}
+                      {p.cooling && p.cooldown_until && <time dateTime={p.cooldown_until} className="text-warning-ink">
+                        {t('admin:proxyRecoveryAt', { time: dayjs(p.cooldown_until).format('MM-DD HH:mm') })}
+                      </time>}
+                    </div>
                   </Td>
-                  <Td className="text-xs">
-                    <span className="flex flex-col">
+                  <Td className="@max-[58rem]/egress:col-span-full">
+                    <span className="flex min-w-0 flex-wrap gap-x-3 gap-y-1 text-xs leading-5 text-muted-foreground tabular-nums @min-[58rem]/egress:min-w-32 @min-[58rem]/egress:max-w-48 @min-[58rem]/egress:flex-col @min-[58rem]/egress:gap-y-0">
                       <span>{t('admin:proxyUsageChannels', { n: p.channel_count })}</span>
-                      <span className="text-muted-foreground">
-                        {t('admin:proxyUsageKeys', { n: p.assigned_keys })}
-                        {p.max_keys !== null ? ` / ${p.max_keys}` : ''}
-                      </span>
-                      {p.max_concurrency !== null && (
-                        <span className="text-muted-foreground">
-                          {t('admin:proxyUsageConcurrency', { n: p.max_concurrency })}
-                        </span>
-                      )}
+                      <span>{p.max_keys === null ? t('admin:proxyUsageKeys', { n: p.assigned_keys })
+                        : t('admin:proxyKeyCapacity', { n: p.assigned_keys, max: p.max_keys })}</span>
+                      {p.max_concurrency !== null && <span>{t('admin:proxyUsageConcurrency', { n: p.max_concurrency })}</span>}
                       {p.groups.length > 0 && (
-                        <span className="truncate text-muted-foreground" title={p.groups.join(', ')}>
+                        <span className="max-w-full truncate @min-[58rem]/egress:w-0 @min-[58rem]/egress:min-w-full" title={p.groups.join(', ')}>
                           {t('admin:proxyUsageGroups', { groups: p.groups.join(', ') })}
                         </span>
                       )}
                     </span>
                   </Td>
-                  <Td numeric className="text-xs">
+                  <Td numeric className="@max-[58rem]/egress:col-start-2 @max-[58rem]/egress:row-start-2 @max-[58rem]/egress:self-start">
+                    <span className="text-xs text-muted-foreground @min-[58rem]/egress:hidden">{t('admin:proxyTraffic24h')} </span>
                     <TrafficCell row={trafficOf(p.id)} />
                   </Td>
-                  {writable && <Td>
-                    <div className="flex items-center justify-end gap-0.5">
-                      <ActionGroup label={t('common:actions')}>
+                  {writable && <Td className="@max-[58rem]/egress:col-span-full">
+                    <div className="flex items-center justify-end">
+                      <ActionGroup label={t('common:actions')} className="@max-[27rem]/egress:w-full @max-[27rem]/egress:justify-around">
                         <IconButton
                           icon={Activity}
                           label={t('admin:proxyTest')}
-                          loading={testingId === p.id}
-                          disabled={test.isPending && testingId !== p.id}
-                          onClick={() => test.mutate(p.id)}
+                          mobileLabel={t('admin:proxyTest')}
+                          loading={testing.includes(p.id)}
+                          disabled={list.isPlaceholderData}
+                          onClick={() => {
+                            if (!queryClient.isMutating({ mutationKey: testKey, predicate: m => (m.state.variables as ProxyRow).id === p.id })) test.mutate(p)
+                          }}
                         />
-                        <IconButton icon={Pencil} label={t('common:edit')} onClick={() => setDrawer({ proxy: p })} />
+                        <IconButton icon={Pencil} label={t('common:edit')} mobileLabel={t('common:edit')} disabled={list.isPlaceholderData} onClick={() => setDrawer({ proxy: p })} />
                         <IconButton
                           icon={Trash2}
                           label={t('common:delete')}
+                          mobileLabel={t('common:delete')}
                           tooltip={
                             p.is_default
                               ? t('admin:proxyCannotDeleteDefault')
@@ -252,7 +241,7 @@ export function ProxyList({ onImport }: { onImport: () => void }) {
                                 : undefined
                           }
                           variant="destructive"
-                          disabled={used}
+                          disabled={used || list.isPlaceholderData || remove.isPending}
                           onClick={() =>
                             confirm({
                               title: t('common:confirmDeleteTitle', { name: p.name }),

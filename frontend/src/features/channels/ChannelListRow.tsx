@@ -21,7 +21,7 @@ import { ActionGroup, ICON_BUTTON_CLASS, IconButton } from '@/components/ui/icon
 import { Menu, MenuItem, MenuSeparator } from '@/components/ui/menu'
 import { Tooltip } from '@/components/ui/tooltip'
 import { formatClientLabel } from '@/features/channels/AllowedClientsEditor'
-import { ChannelConcurrency, ChannelScheduleSwitch, ChannelSummary } from './channel-summary'
+import { ChannelConcurrency, ChannelPools, ChannelPoolWarning, ChannelScheduleSwitch, ChannelSummary } from '@/features/channels/channel-summary'
 import { useAccountCapabilities } from '@/features/channels/account-controls/api'
 import type { ChannelEditFocus } from '@/features/channels/ChannelDrawer'
 import type { ChannelGridCardProps } from '@/features/channels/ChannelGridCard'
@@ -62,6 +62,7 @@ export function ChannelListRow({
   statusPending,
   readOnly,
   stale,
+  canManage,
   pickDisabled,
   onTogglePick,
   onToggleStatus,
@@ -108,15 +109,15 @@ export function ChannelListRow({
             <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
               {/* 左侧：勾选 + 品牌徽章 + 名称 / 协议档位 / 出口与路由（各项所见即可点） */}
               <div className="flex min-w-0 flex-1 items-start gap-3 sm:basis-80">
-                <div className="flex h-10 items-center">
+                {canManage && <div className="flex h-10 items-center">
                   <Checkbox
                     srLabel={t('admin:batchPick', { name: shownChannelName(c) })}
                     checked={selected}
                     disabled={pickDisabled}
                     onChange={onTogglePick}
                   />
-                </div>
-                <ChannelIdentity channel={c} egress={egress} onEdit={onEdit} />
+                </div>}
+                <ChannelIdentity channel={c} egress={egress} canManage={canManage} onEdit={onEdit} />
               </div>
 
               <div className="flex w-full min-w-0 max-w-full flex-wrap items-center justify-between gap-x-1.5 gap-y-1 sm:w-auto sm:justify-end">
@@ -126,29 +127,7 @@ export function ChannelListRow({
                     status={c.status}
                     onInspectKeys={() => onEdit(c.keys.length === 0 ? 'conn' : 'keys')}
                   />
-                  {orphan && (
-                    <Tooltip
-                      content={
-                        <div className="w-[240px] max-w-full space-y-2 text-left">
-                          <div className="flex items-start gap-2 text-[11.5px] leading-relaxed text-foreground">
-                            <span aria-hidden className="mt-1.5 size-1.5 shrink-0 rounded-full bg-destructive" />
-                            <span>{t('admin:poolOrphanWarning')}</span>
-                          </div>
-                          <div className="border-t border-border/60 pt-1.5 text-[11px] text-muted-foreground">
-                            {t('admin:channelClickPools')}
-                          </div>
-                        </div>
-                      }
-                    >
-                      <button
-                        type="button"
-                        onClick={() => onEdit('pools')}
-                        className="inline-flex min-h-[22px] shrink-0 cursor-pointer items-center rounded-md bg-destructive-soft px-2 py-0 text-[11px] font-medium whitespace-nowrap text-destructive-ink ring-1 ring-inset ring-destructive-soft-border outline-none transition-[color,background-color,border-color] hover:bg-destructive/16 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
-                      >
-                        {t('admin:channelOrphan')}
-                      </button>
-                    </Tooltip>
-                  )}
+                  {orphan && <ChannelPoolWarning onEdit={canManage ? () => onEdit('pools') : undefined} />}
                   <LastProbe probe={c.last_test} />
                 </div>
 
@@ -228,7 +207,7 @@ export function ChannelListRow({
 
             {/* 异常凭证诊断条：露出错误原因，整条点击直达凭证与恢复操作 */}
             {hasKeyAlert && (
-              <div className="mt-2 pl-7 sm:pl-[4.75rem]">
+              <div className={cn('mt-2', canManage ? 'pl-7 sm:pl-[4.75rem]' : 'sm:pl-12')}>
                 <KeyStateDetail
                   keys={c.keys}
                   enabled={enabled}
@@ -287,40 +266,14 @@ function ModelPreviewCard({ models, title, hint }: { models: string[]; title: st
   )
 }
 
-function PoolsPreviewCard({ pools, title, hint }: { pools: string[]; title: string; hint: string }) {
-  return (
-    <div className="max-w-64 space-y-2 text-left">
-      <div className="flex items-center justify-between gap-3 border-b border-border/60 pb-1.5 text-[11px] font-medium text-muted-foreground">
-        <span>{title}</span>
-        <span className="tabular-nums">{pools.length}</span>
-      </div>
-      <div className="flex flex-wrap gap-1">
-        {pools.map((p) => (
-          <code
-            key={p}
-            className="rounded bg-muted/85 px-1.5 py-0.5 font-mono text-[11px] text-foreground/90 ring-1 ring-inset ring-border/60"
-          >
-            {p}
-          </code>
-        ))}
-      </div>
-      <div className="border-t border-border/55 pt-1.5 text-[11px] text-muted-foreground">{hint}</div>
-    </div>
-  )
-}
-
-/// 渠道身份与路由摘要块（所见即可点）：
-/// 第一行：名称（点击编辑接入）+ #ID + 平台/档位胶囊 + 供应商控制台直达；
-/// 第二行：账号或主机名 + 出口代理（点击直达出口配置）+ 所属池（点击直达池配置）+ 模型数（悬停见模型表、点击直达模型编辑）+ 优先级/成本（点击直达调度）+ 多 key 数。
-function ChannelIdentity({
-  channel: c,
-  egress,
-  onEdit,
-}: {
+interface ChannelIdentityProps {
   channel: ChannelRow
   egress?: { label: string; title: string; mono: boolean }
+  canManage: boolean
   onEdit: (focus?: ChannelEditFocus) => void
-}) {
+}
+
+function ChannelIdentity({ channel: c, egress, canManage, onEdit }: ChannelIdentityProps) {
   const { t } = useTranslation()
   const { descriptor } = useAccountCapabilities(c.provider)
   const plans = [...new Set(c.keys.map((k) => k.account_plan).filter((v): v is string => Boolean(v)))]
@@ -435,20 +388,13 @@ function ChannelIdentity({
 
           <span
             data-slot="channel-schedule"
-            className="inline-flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 max-[380px]:-ms-20 max-[380px]:basis-[calc(100%+5rem)]"
+            className={cn(
+              'inline-flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1',
+              canManage ? 'max-[380px]:-ms-20 max-[380px]:basis-[calc(100%+5rem)]' : 'max-[380px]:-ms-13 max-[380px]:basis-[calc(100%+3.25rem)]',
+            )}
           >
             <span className="sr-only">{t('admin:channelColSchedule')}</span>
-            {pools.length > 0 && (
-              <Tooltip content={<PoolsPreviewCard pools={pools} title={t('admin:poolsTitle')} hint={t('admin:channelClickPools')} />}>
-                <button
-                  type="button"
-                  onClick={() => onEdit('pools')}
-                  className="max-w-[9rem] truncate rounded font-medium outline-none transition-colors hover:text-primary-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-                >
-                  {pools.length <= 2 ? pools.join(', ') : `${pools[0]} +${pools.length - 1}`}
-                </button>
-              </Tooltip>
-            )}
+            <ChannelPools pools={pools} onEdit={canManage ? () => onEdit('pools') : undefined} />
             <Tooltip
               content={
                 <ModelPreviewCard

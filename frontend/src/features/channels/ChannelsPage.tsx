@@ -162,12 +162,14 @@ export function ChannelsPage() {
     return {
       togglePick: (c) => latest.current.page.togglePick(c.id),
       toggleStatus: (c, on) => target(c)?.setStatus.mutate({ id: c.id, status: on ? 1 : 2 }),
-      togglePin: (c) => target(c)?.setPinned.mutate({ id: c.id, pinned: !c.pinned }),
+      togglePin: (c) => target(c)?.setPinned.mutate(c),
       test: (c) => target(c)?.test.mutate(c),
       balance: (c) => target(c)?.balance.mutate(c),
       edit: (c, focus) => {
+        const current = target(c)
+        if (!current || (focus === 'pools' && !current.canManage(c))) return
         const active = document.activeElement
-        target(c)?.openEdit(c, focus, clickedButton.current ?? (active instanceof HTMLButtonElement ? active : null))
+        current.openEdit(c, focus, clickedButton.current ?? (active instanceof HTMLButtonElement ? active : null))
       },
       tryOut: (c) => target(c)?.setTrying(c),
       verify: (c) => target(c)?.setVerifying(c),
@@ -200,12 +202,13 @@ export function ChannelsPage() {
     readOnly: !page.canWrite || item.channel.can_write === false,
     stale: !listReady,
     selected: page.picked.has(item.channel.id),
-    pickDisabled: !page.canBatch || batchLocked,
+    canManage: page.canManage(item.channel),
+    pickDisabled: batchLocked,
     healthState: page.healthState,
     usageState: page.usageState,
-    testing: page.testingId === item.channel.id,
-    balancing: page.balancingId === item.channel.id,
-    pinning: page.pinningId === item.channel.id,
+    testing: page.test.pending.has(item.channel.id),
+    balancing: page.balance.pending.has(item.channel.id),
+    pinning: page.setPinned.pending.has(item.channel.id),
     statusPending: page.setStatus.isPending,
     actions,
   })
@@ -217,16 +220,16 @@ export function ChannelsPage() {
       data-slot="channel-list-controls"
       className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 bg-background p-1 sm:px-4"
     >
-      <Checkbox
+      {page.showPickAll && <Checkbox
         checked={page.allPicked}
-        disabled={!page.canBatch || batchLocked || page.visibleRows.length === 0}
+        disabled={batchLocked || page.visibleRows.length === 0}
         indeterminate={page.somePicked && !page.allPicked}
         label={t(compactLabels ? 'admin:channelPickAllShort' : 'admin:batchPickAll')}
         srLabel={t('admin:batchPickAll')}
         className="shrink-0 text-muted-foreground max-md:min-h-11 max-[380px]:gap-1.5 [&_span.text-sm]:whitespace-nowrap [&_span.text-sm]:text-xs [&_span.text-sm]:font-medium [&_span.text-sm]:text-muted-foreground"
         onChange={page.togglePickAll}
-      />
-      <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5 sm:gap-2">
+      />}
+      <div className="ms-auto flex min-w-0 max-w-full flex-wrap items-center gap-1.5 sm:gap-2">
         {!page.issueFilter && (page.issueCount > 0 || page.attentionOnly) && (
           <button
             type="button"
@@ -667,11 +670,11 @@ interface ChannelRowActions {
   remove: (c: ChannelRow) => void
 }
 
-/// 一行渠道（列表行或卡片）：入参都是原始值或引用稳定的对象，没变就整行跳过渲染。
-const ChannelRowView = memo(function ChannelRowView({ view, item, selected, pickDisabled, readOnly, stale, healthState, usageState, testing, balancing, pinning, statusPending, actions }: {
+interface ChannelRowViewProps {
   view: ChannelViewMode
   item: EnrichedChannelRow
   selected: boolean
+  canManage: boolean
   pickDisabled: boolean
   readOnly: boolean
   stale: boolean
@@ -682,13 +685,17 @@ const ChannelRowView = memo(function ChannelRowView({ view, item, selected, pick
   pinning: boolean
   statusPending: boolean
   actions: ChannelRowActions
-}) {
+}
+
+/// 一行渠道（列表行或卡片）：入参都是原始值或引用稳定的对象，没变就整行跳过渲染。
+const ChannelRowView = memo(function ChannelRowView({ view, item, selected, canManage, pickDisabled, readOnly, stale, healthState, usageState, testing, balancing, pinning, statusPending, actions }: ChannelRowViewProps) {
   const c = item.channel
   const props = {
     channel: c,
     enabled: item.enabled,
     orphan: item.orphan,
     selected,
+    canManage,
     pickDisabled,
     readOnly,
     stale,

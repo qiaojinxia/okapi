@@ -1,4 +1,4 @@
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, type UseQueryResult } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { ArrowUpRight, Layers, Play, Settings2, SlidersHorizontal } from 'lucide-react'
 import { useEffect, useId, useState, useRef } from 'react'
@@ -9,8 +9,9 @@ import { FieldGroup } from '@/components/ui/drawer'
 import { EditorSurface, type EditorModeProps } from '@/components/ui/workspace-panel'
 import { GuidedSummaryCard, GuidedSummaryRow } from '@/components/ui/guided-workspace'
 import { Input, Label } from '@/components/ui/input'
+import { OptionalSection } from '@/components/ui/optional-section'
 import { Select } from '@/components/ui/select'
-import { EmptyState, LoadingState } from '@/components/ui/state'
+import { EmptyState, ErrorState, LoadingState } from '@/components/ui/state'
 import { TabPanel, Tabs } from '@/components/ui/tabs'
 import { PoolPolicyEditor } from '@/features/pools/PoolPolicyEditor'
 import { PoolReach } from '@/features/pools/PoolReach'
@@ -28,6 +29,7 @@ import {
 import type { PoolDetail, PoolPolicy, PoolRow, RoutingStrategy } from '@/features/pools/types'
 import { apiFetch } from '@/lib/api'
 import { isMachineCode } from '@/lib/codes'
+import { describeError } from '@/lib/i18n'
 import { qk } from '@/lib/query-keys'
 import { poolOptions } from './pool-options'
 
@@ -49,22 +51,18 @@ function initialPolicyOf(pool: PoolRow | undefined): PoolPolicy {
   }
 }
 
-export function PoolDrawer({
-  pool,
-  initialTab = 'basic',
-  onDone,
-  onCancel,
-  ...surface
-}: EditorModeProps & {
+interface PoolDrawerProps extends EditorModeProps {
   pool: PoolRow | undefined
-  initialTab?: PoolDrawerTab
+  entry: PoolDrawerTab
   onCancel: () => void
   onDone: () => void
-}) {
+}
+
+export function PoolDrawer({ pool, entry, onDone, onCancel, ...surface }: PoolDrawerProps) {
   const { t } = useTranslation()
   const tabsId = useId()
   const isEdit = pool !== undefined
-  const [tab, setTab] = useState<PoolDrawerTab>(isEdit ? initialTab : 'basic')
+  const [tab, setTab] = useState<PoolDrawerTab>(isEdit ? entry : 'basic')
   const [code, setCode] = useState(pool?.pool_code ?? '')
   const [description, setDescription] = useState(pool?.description ?? '')
   const [strategy, setStrategy] = useState<RoutingStrategy>(strategyOf(pool?.routing_strategy))
@@ -111,20 +109,26 @@ export function PoolDrawer({
   const snapshot = JSON.stringify([code, description, strategy, policy])
   const [initial] = useState(snapshot)
   const dirty = initial !== snapshot
+  const members = useRef<HTMLDivElement>(null)
   const simulation = useRef<HTMLDivElement>(null)
   const jumpToSimulation = () => {
     const aside = simulation.current?.closest('aside')
     if (aside && aside.clientHeight < aside.scrollHeight) aside.scrollTop = 0
     const target = simulation.current?.querySelector('input')
     if (target && !window.matchMedia('(pointer: coarse)').matches) target.focus({ preventScroll: true })
-    target?.scrollIntoView({ block: 'nearest' })
+    simulation.current?.scrollIntoView({ block: 'start' })
   }
-  const canSimulate = isEdit && !surface.quick
+  const destination = isEdit && surface.active && !surface.quick ? entry : undefined
   useEffect(() => {
-    if (initialTab !== 'simulate' || !canSimulate) return
-    const frame = requestAnimationFrame(jumpToSimulation)
+    if (destination !== 'simulate' && destination !== 'members') return
+    const frame = requestAnimationFrame(() => {
+      if (destination === 'simulate') return jumpToSimulation()
+      const summary = members.current?.querySelector('summary')
+      summary?.focus({ preventScroll: true })
+      summary?.scrollIntoView({ block: 'start' })
+    })
     return () => cancelAnimationFrame(frame)
-  }, [initialTab, canSimulate])
+  }, [destination])
   return (
     <EditorSurface
       {...surface}
@@ -222,6 +226,14 @@ export function PoolDrawer({
         </div>
       </div>
 
+      {destination === 'members' && (
+        <div ref={members} className="mt-4 border-t border-border/70">
+          <OptionalSection id="pool-members" title={t('admin:poolTabMembers')} summary="" hint={t('admin:poolMembersHint')} defaultOpen>
+            <PoolMembers detail={detail} />
+          </OptionalSection>
+        </div>
+      )}
+
       {!surface.quick && <div className="mt-4 space-y-3 border-t border-border/70 pt-4
         [&_[data-slot=field-group]]:gap-3 [&_[data-slot=field-group]]:border-border/70
         [&_label]:text-[13px] [&_label]:leading-5 [&_label]:text-foreground [&_p]:leading-5
@@ -239,63 +251,76 @@ export function PoolDrawer({
         >
           <div className="form-sections">
             <FieldGroup title={t('admin:poolTabMembers')} hint={t('admin:poolMembersHint')} className="gap-3">
-              {detail.isPending ? (
-                <LoadingState className="py-4" />
-              ) : (detail.data?.members?.length ?? 0) === 0 ? (
-                <EmptyState
-                  hint={t('admin:poolMembersEmpty')}
-                  action={
-                    <Link
-                      to="/admin/channels"
-                      className={buttonVariants({ variant: 'outline', className: 'max-md:min-h-11 pointer-coarse:min-h-11' })}
-                    >
-                      {t('admin:poolMembersGoChannels')}
-                      <ArrowUpRight className="size-4" aria-hidden />
-                    </Link>
-                  }
-                />
-              ) : (
-                <ul className="divide-y divide-border/60 text-xs leading-5 text-muted-foreground [overflow-wrap:anywhere]">
-                  {(detail.data?.members ?? []).map((m) => {
-                    const role = roleOf(m.role)
-                    const enabledInPool = m.enabled !== false
-                    return (
-                      <li key={m.channel_id} className="flex min-w-0 flex-col gap-1.5 py-3 first:pt-0 last:pb-0">
-                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                          <Link
-                            to="/admin/channels"
-                            search={{ q: m.name }}
-                            className="inline-flex min-h-6 min-w-0 items-center gap-1 rounded-sm text-sm font-medium text-foreground outline-none hover:text-primary-ink hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
-                          >
-                            {m.name}
-                            <ArrowUpRight className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-                          </Link>
-                          <span className="font-mono">{m.provider}</span>
-                          <Badge variant={role === 'canary' ? 'info' : 'muted'}>{t(ROLE_LABEL[role])}</Badge>
-                          {!enabledInPool && <Badge variant="warning">{t('admin:poolMemberDrained')}</Badge>}
-                        </div>
-                        <div className="flex flex-wrap gap-x-3 gap-y-1 tabular-nums">
-                          <span>{t('admin:priority')} {m.priority_override ?? m.priority}</span>
-                          {m.weight_override !== null && <span>{t('admin:keyWeight')} {m.weight_override}</span>}
-                          <span>{t('admin:poolMemberKeyCount', { n: m.active_keys })}</span>
-                        </div>
-                        {m.tags && m.tags.length > 0 && (
-                          <div className="flex flex-wrap gap-x-2 gap-y-1 font-mono">
-                            {m.tags.map((tag) => <span key={tag}>#{tag}</span>)}
-                          </div>
-                        )}
-                        {m.model_filter && m.model_filter.length > 0 && (
-                          <p>{t('admin:poolMemberFilter', { models: m.model_filter.join(', ') })}</p>
-                        )}
-                      </li>
-                    )
-                  })}
-                </ul>
-              )}
+              <PoolMembers detail={detail} />
             </FieldGroup>
           </div>
         </TabPanel>
       )}
     </EditorSurface>
+  )
+}
+
+interface PoolMembersProps {
+  detail: UseQueryResult<PoolDetail>
+}
+
+function PoolMembers({ detail }: PoolMembersProps) {
+  const { t } = useTranslation()
+  if (detail.isError) return <ErrorState message={describeError(detail.error)} onRetry={() => void detail.refetch()} />
+  if (detail.isPending) return <LoadingState className="py-4" />
+  const { members } = detail.data
+  if (members.length === 0) {
+    return (
+      <EmptyState
+        hint={t('admin:poolMembersEmpty')}
+        action={
+          <Link
+            to="/admin/channels"
+            className={buttonVariants({ variant: 'outline', className: 'max-md:min-h-11 pointer-coarse:min-h-11' })}
+          >
+            {t('admin:poolMembersGoChannels')}
+            <ArrowUpRight className="size-4" aria-hidden />
+          </Link>
+        }
+      />
+    )
+  }
+  return (
+    <ul className="divide-y divide-border/60 text-xs leading-5 text-muted-foreground [overflow-wrap:anywhere]">
+      {members.map((m) => {
+        const role = roleOf(m.role)
+        const enabledInPool = m.enabled !== false
+        return (
+          <li key={m.channel_id} className="flex min-w-0 flex-col gap-1.5 py-3 first:pt-0 last:pb-0">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <Link
+                to="/admin/channels"
+                search={{ q: m.name }}
+                className="inline-flex min-h-6 min-w-0 items-center gap-1 rounded-sm text-sm font-medium text-foreground outline-none hover:text-primary-ink hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
+              >
+                {m.name}
+                <ArrowUpRight className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+              </Link>
+              <span className="font-mono">{m.provider}</span>
+              <Badge variant={role === 'canary' ? 'info' : 'muted'}>{t(ROLE_LABEL[role])}</Badge>
+              {!enabledInPool && <Badge variant="warning">{t('admin:poolMemberDrained')}</Badge>}
+            </div>
+            <div className="flex flex-wrap gap-x-3 gap-y-1 tabular-nums">
+              <span>{t('admin:priority')} {m.priority_override ?? m.priority}</span>
+              {m.weight_override !== null && <span>{t('admin:keyWeight')} {m.weight_override}</span>}
+              <span>{t('admin:poolMemberKeyCount', { n: m.active_keys })}</span>
+            </div>
+            {m.tags && m.tags.length > 0 && (
+              <div className="flex flex-wrap gap-x-2 gap-y-1 font-mono">
+                {m.tags.map((tag) => <span key={tag}>#{tag}</span>)}
+              </div>
+            )}
+            {m.model_filter && m.model_filter.length > 0 && (
+              <p>{t('admin:poolMemberFilter', { models: m.model_filter.join(', ') })}</p>
+            )}
+          </li>
+        )
+      })}
+    </ul>
   )
 }

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import type { Page } from '@playwright/test'
+import type { Page, Route } from '@playwright/test'
 import { fileURLToPath } from 'node:url'
 import { channelCreatePanel, toModelsStep } from './channel-steps'
 
@@ -1036,11 +1036,105 @@ for (const view of ['list', 'cards']) {
     await expect(row).toBeVisible()
     await expect(row.getByRole('switch')).toHaveCount(0)
     await expect(row.getByRole('button', { name: '编辑', exact: true })).toHaveCount(0)
+    const panel = page.locator('[data-slot=table-viewport]')
+    await expect(panel.getByRole('checkbox')).toHaveCount(0)
+    await expect(panel.getByRole('button', { name: /default|未入池/ })).toHaveCount(0)
+    await expect(panel.getByText('未入池，请联系管理员')).toBeVisible()
     await expect(page.getByRole('button', { name: /测试全部启用渠道|新建渠道/ })).toHaveCount(0)
     await expect(page.locator('#channels-tabs-create')).toHaveCount(0)
     await expect(page.locator('#ch-search')).toBeEnabled()
   })
 }
+
+test('渠道测活：双击不重发，两行并发切卡片仍锁定，乱序失败后重试只替换本行提示', async ({ page }) => {
+  await prepare(page, { channels: [ALICE, OPENAI] })
+  const requests: Route[] = []
+  await page.route('**/admin/channels/*/test', route => { requests.push(route) })
+  const rows = page.locator('[data-slot=channel-card]')
+  const alice = rows.filter({ hasText: ALICE_MASKED }).getByRole('button', { name: '测试', exact: true })
+  const other = rows.filter({ hasText: OPENAI.name }).getByRole('button', { name: '测试', exact: true })
+  const toasts = page.locator('[data-slot=toaster]')
+  const alerts = toasts.getByRole('alert')
+  await alice.evaluate((button: HTMLButtonElement) => { button.click(); button.click() })
+  await expect(alice).toBeDisabled()
+  await other.click()
+  await expect.poll(() => requests.map(r => [new URL(r.request().url()).pathname, r.request().postDataJSON()])).toEqual([
+    ['/admin/channels/1/test', { model: ALICE.models[0] }], ['/admin/channels/4/test', { model: OPENAI.models[0] }],
+  ])
+  for (const button of [alice, other]) await expect(button).toHaveAttribute('aria-busy', 'true')
+  await page.locator('[data-slot=channel-view-toggle]').getByRole('button', { name: '卡片' }).click()
+  await expect(page.locator('[data-slot=channel-card-grid]')).toBeVisible()
+  await expect(rows.first().getByRole('button', { name: '编辑', exact: true })).toBeEnabled()
+  for (const button of [alice, other]) await expect(button).toBeDisabled()
+  await requests[1].fulfill({ json: { ok: false, scope: 'model', error_code: 'upstream_not_json' } })
+  await expect(alerts.filter({ hasText: OPENAI.name })).toContainText('上游返回的是网页而不是 JSON')
+  await expect(other).toBeEnabled()
+  await expect(alice).toBeDisabled()
+  await requests[0].fulfill({ json: { ok: false, error_code: 'probe_timeout' } })
+  await expect(alerts.filter({ hasText: ALICE_MASKED })).toContainText('测活失败：probe_timeout')
+  await expect(alice).toBeEnabled()
+  await alice.press('Enter')
+  await expect.poll(() => requests.length).toBe(3)
+  await requests[2].fulfill({ json: { ok: true } })
+  const success = toasts.getByRole('status').filter({ hasText: ALICE_MASKED })
+  await expect(success.getByText(`${ALICE.models[0]} · 连通正常`, { exact: true })).toBeVisible()
+  await expect(alerts.filter({ hasText: ALICE_MASKED })).toHaveCount(0)
+  await expect(alerts).toContainText(OPENAI.name)
+  await expect(toasts).not.toContainText(ALICE.name)
+})
+
+test('渠道余额和置顶：两行分别锁定，跨操作可并发，余额重试保留同渠道的测活错误', async ({ page }) => {
+  const channel = { ...OPENAI, pinned: false }
+  await prepare(page, { path: '/admin/channels?view=cards', channels: [channel, { ...SPARE, status: 1 }] })
+  const balances: Route[] = []
+  const pins: Route[] = []
+  await page.route('**/admin/channels/*/balance', route => { balances.push(route) })
+  await page.route('**/admin/channels/*/pin', route => { pins.push(route) })
+  await page.route('**/admin/channels/4/test', route => route.fulfill({ status: 500, json: { error: { code: 'internal_error' } } }))
+  const rows = page.locator('[data-slot=channel-card]')
+  const main = rows.filter({ hasText: OPENAI.name })
+  const spare = rows.filter({ hasText: SPARE.name })
+  const refresh = main.getByRole('button', { name: '20:45 查询' })
+  const query = spare.getByRole('button', { name: '查上游余额' })
+  const pinMain = main.getByRole('button', { name: '置顶', exact: true })
+  const pinSpare = spare.getByRole('button', { name: '置顶', exact: true })
+  const toasts = page.locator('[data-slot=toaster]')
+  const errors = toasts.getByRole('alert').filter({ hasText: OPENAI.name })
+  await refresh.evaluate((button: HTMLButtonElement) => { button.click(); button.click() })
+  await query.click()
+  await pinMain.evaluate((button: HTMLButtonElement) => { button.click(); button.click() })
+  await pinSpare.click()
+  await expect.poll(() => balances.map(r => new URL(r.request().url()).pathname)).toEqual(['/admin/channels/4/balance', '/admin/channels/5/balance'])
+  await expect.poll(() => pins.map(r => new URL(r.request().url()).pathname)).toEqual(['/admin/channels/4/pin', '/admin/channels/5/pin'])
+  for (const button of [refresh, query, pinMain, pinSpare]) await expect(button).toBeDisabled()
+  await page.locator('[data-slot=channel-view-toggle]').getByRole('button', { name: '列表' }).click()
+  await expect(rowOf(page, OPENAI.name).getByRole('switch')).toBeEnabled()
+  await main.getByRole('button', { name: '更多操作' }).click()
+  await expect(page.getByRole('menuitem', { name: '查上游余额' })).toBeDisabled()
+  await page.keyboard.press('Escape')
+  expect(pins[0].request().postDataJSON()).toEqual({ pinned: true })
+  channel.pinned = true
+  await pins[0].fulfill({ json: { ok: true, pinned: true, pinned_at: NOW.toISOString() } })
+  await expect(main.getByRole('button', { name: '取消置顶', exact: true })).toBeEnabled()
+  await expect(pinSpare).toBeDisabled()
+  await expect(refresh).toBeDisabled()
+  await balances[0].fulfill({ status: 500, json: { error: { code: 'internal_error' } } })
+  await expect(errors).toContainText('查上游余额')
+  await expect(refresh).toBeEnabled()
+  await expect(query).toBeDisabled()
+  await main.getByRole('button', { name: '测试', exact: true }).press('Enter')
+  await expect(errors).toHaveCount(2)
+  await refresh.press('Enter')
+  await expect.poll(() => balances.length).toBe(3)
+  await balances[2].fulfill({ json: OPENAI.last_balance })
+  await expect(toasts.getByRole('status').filter({ hasText: OPENAI.name })).toContainText('12.34')
+  await expect(errors).toContainText('测活失败：服务内部错误')
+  await expect(query).toBeDisabled()
+  await balances[1].fulfill({ json: OPENAI.last_balance })
+  await pins[1].fulfill({ status: 500, json: { error: { code: 'internal_error' } } })
+  await expect(query).toBeEnabled()
+  await expect(pinSpare).toBeEnabled()
+})
 
 test('渠道全量连通性：筛选不缩小范围，实际计数可见，无可测渠道不报成功', async ({ page }) => {
   await installChannelMocks(page)
@@ -1070,26 +1164,65 @@ test('渠道全量连通性：筛选不缩小范围，实际计数可见，无�
   expect(tested).toHaveLength(4)
 })
 
-test('渠道仅限自管：按行开放操作，全测不请求不可写的其他渠道', async ({ page }) => {
-  await installChannelMocks(page)
+test('渠道仅限自管：两视图按行开放操作，入池为静态提示，全测跳过不可写渠道', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 844 })
+  const channels = [{ ...ALICE, can_write: true }, { ...BOB, can_write: false, pools: ['default', 'north', 'west'] }, { ...OPENAI, can_write: true }]
+  await installChannelMocks(page, { channels })
   await page.route('**/api/me', route => route.fulfill({ json: { user_id: 7, role: 10, permissions: ['channel.read', 'channel.write.own'], key_id: 9, group: 'default', balance_micro: 0 } }))
   const tested: string[] = []
-  await page.route('**/admin/channels?*', route => {
-    if (route.request().isNavigationRequest()) return route.fallback()
-    return route.fulfill({ json: { data: [{ ...BOB, can_write: false }, { ...OPENAI, can_write: true }], total: 2, enabled: 2 } })
-  })
   await page.route('**/admin/channels/*/test', route => {
     tested.push(new URL(route.request().url()).pathname)
     return route.fulfill({ json: { ok: true, latency_ms: 20 } })
   })
   await page.goto('/admin/channels')
-  await expect(rowOf(page, 'bob-team')).toBeVisible()
-  await expect(rowOf(page, 'bob-team').getByRole('switch')).toHaveCount(0)
-  await expect(rowOf(page, 'openai-main').getByRole('switch')).toBeEnabled()
-  await expect(page.getByRole('checkbox', { name: '全选本页' })).toBeDisabled()
+  const panel = page.locator('[data-slot=table-viewport]')
+  const rows = panel.locator('[data-slot=channel-card]')
+  for (const mode of ['列表', '卡片']) {
+    const entry = panel.locator('[data-slot=channel-view-toggle]').getByRole('button', { name: mode })
+    await entry.click()
+    await expect(entry).toHaveAttribute('aria-pressed', 'true')
+    const pooled = rows.filter({ hasText: ALICE_MASKED })
+    const orphan = rows.filter({ hasText: OPENAI.name })
+    await expect(orphan.getByRole('switch')).toBeEnabled()
+    await expect(pooled.getByRole('button', { name: '编辑', exact: true })).toBeEnabled()
+    await expect(rows.filter({ hasText: BOB.name }).getByRole('switch')).toHaveCount(0)
+    await expect(panel.getByRole('checkbox')).toHaveCount(0)
+    await expect(rows.getByRole('button', { name: /default|未入池/ })).toHaveCount(0)
+    const preview = rows.filter({ hasText: BOB.name }).getByText('default +2', { exact: true })
+    await preview.focus()
+    await expect(preview).toBeFocused()
+    await expect(page.getByRole('tooltip')).toContainText('north')
+    await expect(page.getByRole('tooltip')).toContainText('west')
+    await expect(page.getByRole('tooltip')).not.toContainText('点击配置')
+    await preview.press('Escape')
+    await expect(page.getByRole('tooltip')).toHaveCount(0)
+    const pool = pooled.getByText('default', { exact: true })
+    await expect(pool).toBeVisible()
+    expect((await pool.boundingBox())!.x).toBeGreaterThanOrEqual((await pooled.boundingBox())!.x + 12)
+    await expect(orphan.getByText('未入池，请联系管理员')).toBeVisible()
+    expect(await panel.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0)
+  }
   await page.getByRole('button', { name: '测试全部启用渠道' }).click()
-  await expect(page.getByText(/测试完成：1 可达/)).toBeVisible()
-  expect(tested).toEqual(['/admin/channels/4/test'])
+  await expect(page.getByText(/测试完成：2 可达/)).toBeVisible()
+  expect(tested.sort()).toEqual(['/admin/channels/1/test', '/admin/channels/4/test'])
+})
+
+test('渠道卡片：全站可写仍按行限制批选，池名和未入池能直接编辑', async ({ page }) => {
+  const channels = [{ ...ALICE, can_write: false }, BOB, OPENAI]
+  await prepare(page, { path: '/admin/channels?view=cards', channels })
+  const rows = page.locator('[data-slot=channel-card]')
+  await expect(rows).toHaveCount(3)
+  const locked = rows.filter({ hasText: ALICE_MASKED })
+  await expect(locked.getByRole('checkbox')).toHaveCount(0)
+  await expect(locked.getByRole('button', { name: 'default' })).toHaveCount(0)
+  for (const [name, label] of [[BOB.name, 'default'], [OPENAI.name, '未入池']]) {
+    await rows.filter({ hasText: name }).getByRole('button', { name: label, exact: true }).click()
+    await expect(page.getByRole('dialog').locator('#channel-pools')).toHaveAttribute('open', '')
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+  }
+  await page.getByRole('checkbox', { name: '全选本页' }).check()
+  await expect(page.getByRole('toolbar', { name: '已选 2 项' })).toBeVisible()
 })
 
 test('渠道列表：地址里手敲 status=enabled 直接生效，数字和别的非法值都忽略', async ({ page }) => {

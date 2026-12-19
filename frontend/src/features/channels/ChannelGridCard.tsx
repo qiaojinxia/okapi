@@ -19,9 +19,8 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { ActionGroup, ICON_BUTTON_CLASS, IconButton } from '@/components/ui/icon-button'
 import { Menu, MenuItem, MenuSeparator } from '@/components/ui/menu'
-import { Tooltip } from '@/components/ui/tooltip'
 import { formatClientLabel } from '@/features/channels/AllowedClientsEditor'
-import { ChannelConcurrency, ChannelScheduleSwitch, ChannelSummary, type ChannelSummaryData } from './channel-summary'
+import { ChannelConcurrency, ChannelPools, ChannelPoolWarning, ChannelScheduleSwitch, ChannelSummary, type ChannelSummaryData } from '@/features/channels/channel-summary'
 import { shownChannelName } from './useChannelsPage'
 import { useAccountCapabilities } from '@/features/channels/account-controls/api'
 import type { ChannelEditFocus } from '@/features/channels/ChannelDrawer'
@@ -54,6 +53,7 @@ export interface ChannelGridCardProps extends ChannelSummaryData {
   statusPending: boolean
   readOnly: boolean
   stale: boolean
+  canManage: boolean
   pickDisabled?: boolean
   onTogglePick: () => void
   onToggleStatus: (on: boolean) => void
@@ -85,6 +85,7 @@ export function ChannelGridCard({
   statusPending,
   readOnly,
   stale,
+  canManage,
   pickDisabled,
   onTogglePick,
   onToggleStatus,
@@ -130,12 +131,12 @@ export function ChannelGridCard({
       <fieldset disabled={readOnly || stale} className={cn('@container/channel min-w-0 space-y-2 px-3.5 py-2.5 [content-visibility:auto] [contain-intrinsic-block-size:auto_190px] disabled:[&_button]:cursor-default disabled:[&_button]:no-underline', stale && 'opacity-60')}>
         <div className="flex flex-col gap-2 @min-[29rem]/channel:flex-row @min-[29rem]/channel:items-center">
           <div className="flex min-w-0 flex-1 items-center gap-2.5">
-            <Checkbox
+            {canManage && <Checkbox
               srLabel={t('admin:batchPick', { name: displayName })}
               checked={selected}
               disabled={pickDisabled}
               onChange={onTogglePick}
-            />
+            />}
             <ProviderMark
               provider={c.provider}
               size="sm"
@@ -260,29 +261,7 @@ export function ChannelGridCard({
             status={c.status}
             onInspectKeys={() => onEdit(c.keys.length === 0 ? 'conn' : 'keys')}
           />
-          {orphan && (
-            <Tooltip
-              content={
-                <div className="w-[240px] max-w-full space-y-2 text-left">
-                  <div className="flex items-start gap-2 text-[11.5px] leading-relaxed text-foreground">
-                    <span aria-hidden className="mt-1.5 size-1.5 shrink-0 rounded-full bg-destructive" />
-                    <span>{t('admin:poolOrphanWarning')}</span>
-                  </div>
-                  <div className="border-t border-border/60 pt-1.5 text-[11px] text-muted-foreground">
-                    {t('admin:channelClickPools')}
-                  </div>
-                </div>
-              }
-            >
-              <button
-                type="button"
-                onClick={() => onEdit('pools')}
-                className="inline-flex min-h-[22px] shrink-0 cursor-pointer items-center rounded-md bg-destructive-soft px-2 py-0 text-[11px] font-medium whitespace-nowrap text-destructive-ink ring-1 ring-inset ring-destructive-soft-border outline-none transition-[color,background-color,border-color] hover:bg-destructive/16 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
-              >
-                {t('admin:channelOrphan')}
-              </button>
-            </Tooltip>
-          )}
+          {orphan && <ChannelPoolWarning onEdit={canManage ? () => onEdit('pools') : undefined} />}
           <div className="ml-auto min-w-0 max-w-full">
             <LastProbe probe={c.last_test} />
           </div>
@@ -293,16 +272,7 @@ export function ChannelGridCard({
           data-slot="channel-meta"
           className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 text-xs leading-5 text-muted-foreground [&_button]:min-h-6 [&_button:enabled]:underline [&_button]:decoration-muted-foreground/60 [&_button]:decoration-dotted [&_button]:underline-offset-4 [&_button:enabled:hover]:decoration-solid max-md:[&_button]:min-h-9"
         >
-          {pools.length > 0 && (
-            <button
-              type="button"
-              onClick={() => onEdit('pools')}
-              className="max-w-[8.5rem] truncate rounded font-medium outline-none transition-colors hover:text-primary-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-              title={pools.join(', ')}
-            >
-              {pools.length <= 2 ? pools.join(', ') : `${pools[0]} +${pools.length - 1}`}
-            </button>
-          )}
+          <ChannelPools layout="card" pools={pools} onEdit={canManage ? () => onEdit('pools') : undefined} />
           {(c.settings?.allowed_clients?.length ?? 0) > 0 && (
             <button
               type="button"

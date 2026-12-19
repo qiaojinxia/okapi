@@ -22,6 +22,49 @@ function composeUrl(scheme: Scheme, raw: string): string {
   return `${scheme}://${trimmed}`
 }
 
+interface AddressInputProps extends Pick<React.AriaAttributes, 'aria-describedby' | 'aria-invalid'> {
+  id: string
+  scheme: Scheme
+  value: string
+  placeholder: string
+  onChange: (scheme: Scheme, address: string) => void
+  children: React.ReactNode
+}
+
+function AddressInput({ scheme, value, onChange, children, ...input }: AddressInputProps) {
+  const { t } = useTranslation()
+  return (
+    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 sm:grid-cols-[8rem_minmax(0,1fr)_auto]">
+      <Select
+        id="px-scheme"
+        aria-label={t('admin:proxyScheme')}
+        className="min-w-0 max-sm:col-span-full max-md:[&_select]:h-11"
+        value={scheme}
+        onChange={(next) => {
+          const raw = URL_PATTERN.test(value.trim()) ? value.replace(/^(\s*)[^:]+:/, `$1${next}:`) : value
+          onChange(next as Scheme, raw)
+        }}
+        options={SCHEMES.map((s) => ({ value: s, label: s }))}
+      />
+      <Input
+        {...input}
+        className="min-w-0 font-mono text-base max-md:h-11 md:text-sm"
+        type="text"
+        autoComplete="off"
+        spellCheck={false}
+        value={value}
+        onChange={(e) => {
+          const next = e.target.value
+          const prefix = next.trimStart().toLowerCase()
+          const typed = SCHEMES.find((s) => prefix.startsWith(`${s}://`))
+          onChange(typed ?? scheme, next)
+        }}
+      />
+      {children}
+    </div>
+  )
+}
+
 function parseCap(raw: string): number | null | undefined {
   const trimmed = raw.trim()
   if (trimmed === '') return null
@@ -58,7 +101,6 @@ export function ProxyDrawer({
   const concurrency = parseCap(concurrencyRaw)
   const [note, setNote] = useState(proxy?.note ?? '')
   const [enabled, setEnabled] = useState((proxy?.status ?? 1) === 1)
-  const [probe, setProbe] = useState<{ result: ProbeResult; address: string } | null>(null)
   const maxKeys = parseCap(cap)
   // 新建时空着只禁用保存、不报错：还没填就标红没有意义
   const urlValid = url === '' || URL_PATTERN.test(url)
@@ -133,48 +175,29 @@ export function ProxyDrawer({
           hint={isEdit ? t('admin:proxyUrlKeepHint', { current: proxy.url_masked }) : t('admin:proxyUrlFormatHint')}
           error={!urlValid ? t('errors:bad_request', { param: 'url' }) : undefined}
         >
-          <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 sm:grid-cols-[8rem_minmax(0,1fr)_auto]">
-            <Select
-              id="px-scheme"
-              aria-label={t('admin:proxyScheme')}
-              className="min-w-0 max-sm:col-span-full"
-              value={scheme}
-              onChange={(v) => {
-                setScheme(v as Scheme)
-                setProbe(null)
-              }}
-              options={SCHEMES.map((s) => ({ value: s, label: s }))}
-            />
-            <Input
-              id="px-url"
-              className="font-mono text-base md:text-sm"
-              type="text"
-              autoComplete="off"
-              spellCheck={false}
-              value={address}
-              placeholder={isEdit ? t('admin:proxyUrlKeepPlaceholder') : 'user:pass@1.2.3.4:1080'}
-              aria-invalid={!urlValid}
-              onChange={(e) => {
-                const next = e.target.value
-                // 粘贴了完整 URL 就让下拉框跟上，免得两处显示的协议对不上
-                const typed = SCHEMES.find((s) => next.trim().toLowerCase().startsWith(`${s}://`))
-                if (typed) setScheme(typed)
-                setAddress(next)
-                setProbe(null)
-              }}
-            />
+          <AddressInput
+            id="px-url"
+            scheme={scheme}
+            value={address}
+            placeholder={isEdit ? t('admin:proxyUrlKeepPlaceholder') : 'user:pass@1.2.3.4:1080'}
+            onChange={(nextScheme, raw) => {
+              setScheme(nextScheme)
+              setAddress(raw)
+              test.reset()
+            }}
+          >
             <Button
               variant="outline"
               className="max-md:min-h-11"
               disabled={url === '' || !urlValid}
               loading={test.isPending}
-              onClick={() => test.mutate(undefined, { onSuccess: result => setProbe({ result, address: url }) })}
+              onClick={() => test.mutate()}
             >
               {t('admin:proxyTest')}
             </Button>
-          </div>
+          </AddressInput>
         </Field>
-        {probe?.address === url && <ProbeSummary result={probe.result} />}
+        {test.data && <ProbeSummary result={test.data} />}
         {scheme.startsWith('socks') && (
           <p role="note" className="text-xs text-muted-foreground">{t('admin:proxySocksDnsHint')}</p>
         )}

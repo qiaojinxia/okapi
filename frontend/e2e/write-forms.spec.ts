@@ -2062,6 +2062,103 @@ test('团队：建团提交去空格的名字，成员表单把月度上限 USD 
   await expect(page.getByRole('button', { name: '创建团队' })).toHaveCount(0)
 })
 
+async function mockPoolEntries(page: Page) {
+  await prepare(page)
+  const writes: string[] = []
+  const pool = { pool_code: 'sandbox', description: 'preview', routing_strategy: 'priority_weighted', builtin: false, channel_count: 1, group_count: 0, key_count: 0 }
+  const empty = { ...pool, pool_code: 'empty', channel_count: 0 }
+  const member = { channel_id: 42, name: 'openai-main', provider: 'openai', status: 1, priority: 0, priority_override: null, weight_override: null, models: ['gpt-5'], active_keys: 1 }
+  await page.route('**/admin/pools**', route => {
+    const request = route.request()
+    if (request.isNavigationRequest()) return route.fallback()
+    const path = new URL(request.url()).pathname
+    if (request.method() !== 'GET') {
+      writes.push(`${request.method()} ${path}`)
+      return route.fulfill({ json: { ok: true } })
+    }
+    if (path === '/admin/pools/empty') return route.fulfill({ json: { ...empty, members: [], models: [], groups: [] } })
+    if (path === '/admin/pools/sandbox') return route.fulfill({ json: { ...pool, members: [member], models: member.models, groups: [] } })
+    return route.fulfill({ json: { total: 2, data: [pool, empty] } })
+  })
+  return writes
+}
+
+test('调度池：空池与成员加载失败分开提示，重试保留快改草稿', async ({ page }) => {
+  const writes = await mockPoolEntries(page)
+  let failing = true
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  await page.route('**/admin/pools/sandbox', async route => {
+    if (route.request().method() !== 'GET') return route.fallback()
+    if (failing) return route.fulfill(apiError(500, 'internal_error'))
+    await pending
+    return route.fallback()
+  })
+  await page.goto('/admin/pools')
+  await page.getByRole('button', { name: '成员渠道 · empty' }).click()
+  const empty = await openedDialog(page)
+  await expect(empty.getByText(/该调度池暂无成员渠道/)).toBeVisible()
+  await expect(empty.getByRole('link', { name: '前往渠道页入池' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(empty).toBeHidden()
+
+  await page.getByRole('button', { name: '成员渠道 · sandbox' }).click()
+  const quick = await openedDialog(page)
+  await expect(quick.getByRole('alert')).toContainText('服务内部错误')
+  await expect(quick.locator('[data-slot="empty-state"]')).toHaveCount(0)
+  await quick.getByRole('tab', { name: '基础设置' }).click()
+  await quick.locator('#pool-desc').fill('保留输入')
+  await quick.getByRole('tab', { name: /成员渠道/ }).click()
+  failing = false
+  await quick.getByRole('button', { name: '重试' }).click()
+  await expect(quick.getByRole('status')).toContainText('加载中')
+  release()
+  await expect(quick.getByRole('link', { name: 'openai-main' })).toBeVisible()
+  await expect(quick.getByRole('alert')).toHaveCount(0)
+  await quick.getByRole('tab', { name: '基础设置' }).click()
+  await expect(quick.locator('#pool-desc')).toHaveValue('保留输入')
+  expect(writes).toEqual([])
+})
+
+test('调度池：手机同池反复定位成员和模拟，保留草稿且不提交', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const writes = await mockPoolEntries(page)
+  await page.goto('/admin/pools')
+  const row = page.getByRole('row').filter({ hasText: 'sandbox' })
+  await row.getByRole('button', { name: '编辑', exact: true }).click()
+  const workspace = page.locator('[data-slot="pool-workspace"]')
+  const description = workspace.locator('#pool-desc')
+  const model = workspace.locator('#sim-model')
+  const member = workspace.getByRole('link', { name: 'openai-main' })
+  const back = page.getByRole('button', { name: '返回列表' })
+  await description.fill('未提交的描述')
+  await expect(member).toBeHidden()
+  await workspace.locator('#policy-canary').fill('35')
+  await model.fill('draft-model')
+  for (let i = 0; i < 2; i++) {
+    await back.click()
+    await row.getByRole('button', { name: '成员渠道 · sandbox' }).click()
+    await expect(member).toBeInViewport({ ratio: 1 })
+    await expect(description).toHaveValue('未提交的描述')
+    await expect(workspace.locator('#policy-canary')).toHaveValue('35')
+    await workspace.locator('#pool-members summary').click()
+    await expect(member).toBeHidden()
+    await model.scrollIntoViewIfNeeded()
+  }
+  for (let i = 0; i < 2; i++) {
+    await description.scrollIntoViewIfNeeded()
+    await expect(model).not.toBeInViewport()
+    await back.click()
+    await row.getByRole('button', { name: '策略模拟' }).click()
+    await expect(model).toBeInViewport({ ratio: 1 })
+    await expect(model).toHaveValue('draft-model')
+    await expect(workspace.locator('#sim-tokens')).toBeInViewport({ ratio: 1 })
+  }
+  await expect(workspace.locator('#policy-canary')).toHaveValue('35')
+  await expect(description).toHaveValue('未提交的描述')
+  expect(writes).toEqual([])
+})
+
 test('调度池工作区：基础快改和策略模拟共用草稿，改参数后不显示旧结果', async ({ page }) => {
   await prepare(page)
   const pool = { pool_code: 'sandbox', description: 'preview', routing_strategy: 'priority_weighted', builtin: false, channel_count: 1, group_count: 0, key_count: 0 }

@@ -20,7 +20,7 @@ import { AssignmentsDrawer } from './AssignmentsDrawer'
 import { usePermission } from '@/hooks/use-auth'
 import type { ProxyGroupRow } from './types'
 import { GROUP_MODE_LABEL } from './types'
-import { ListToolbar } from './ListToolbar'
+import { ListToolbar, proxyTableLayout } from './ListToolbar'
 
 interface GroupListProps {
   onOpen: (group?: ProxyGroupRow, quick?: boolean) => void
@@ -59,11 +59,10 @@ export function GroupList({ onOpen, draftCode, onDeleted }: GroupListProps) {
   return (
     <>
       {dialog}
-      <ListToolbar total={list.data?.total}>
-        {create}
-      </ListToolbar>
-      <ListState query={list} skeleton={{ rows: 4, cols: 5 }} empty={<EmptyState hint={t('admin:proxyGroupsEmptyHint')} action={create} />}>
-        <Table stickyHeader scrollResetKey={`${pager.offset}:${pager.limit}`}>
+      <ListToolbar total={list.data?.total}>{create}</ListToolbar>
+      <ListState query={list} skeleton={{ rows: 4, cols: 5 }}
+        empty={<EmptyState title={t('admin:proxyGroupsEmptyTitle')} hint={t('admin:proxyGroupsEmptyHint')} />}>
+        <Table stickyHeader scrollResetKey={`${pager.offset}:${pager.limit}`} className={proxyTableLayout}>
           <THead>
             <Tr>
               <Th>{t('admin:proxyGroupCode')}</Th>
@@ -77,69 +76,78 @@ export function GroupList({ onOpen, draftCode, onDeleted }: GroupListProps) {
             {rows.map((g) => (
               <Tr key={g.code}>
                 <Td>
-                  <span className="flex flex-col">
-                    <span className="flex items-center gap-1.5">
+                  <span className="flex min-w-0 flex-col gap-0.5 [overflow-wrap:anywhere]">
+                    <span className="flex min-w-0 flex-wrap items-center gap-1.5">
                       {writable ? <button
-                        type="button" onClick={() => onOpen(g)} disabled={remove.isPending}
-                        className="cursor-pointer rounded-sm text-left font-medium outline-none hover:text-primary-ink hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+                        type="button" onClick={() => onOpen(g)} disabled={remove.isPending || list.isPlaceholderData}
+                        className="min-w-0 cursor-pointer rounded-sm text-left font-medium underline decoration-muted-foreground/60 decoration-dotted underline-offset-4 outline-none hover:text-primary-ink hover:decoration-solid focus-visible:outline-2 focus-visible:outline-ring max-md:text-sm"
                       >{g.name}</button> : <span className="font-medium">{g.name}</span>}
                       {g.is_default && <Badge variant="info">{t('admin:egressDefaultBadge')}</Badge>}
                     </span>
-                    <span className="font-mono text-xs text-muted-foreground">{g.code}</span>
+                    {g.name !== g.code && <span className="font-mono text-xs text-muted-foreground">{g.code}</span>}
                   </span>
                 </Td>
-                <Td>
-                  <Badge variant={g.mode === 'pinned' ? 'default' : 'muted'}>{t(GROUP_MODE_LABEL[g.mode])}</Badge>
+                <Td className="@max-[58rem]/egress:justify-self-end">
+                  <Badge variant="muted">{t(GROUP_MODE_LABEL[g.mode])}</Badge>
                 </Td>
-                <Td>
-                  <div className="flex max-w-80 flex-wrap gap-1">
+                <Td className="@max-[58rem]/egress:col-span-full">
+                  <div className="flex max-w-80 flex-wrap items-center gap-1.5 @max-[58rem]/egress:max-w-none">
                     {g.members.length === 0 ? (
                       <Badge variant="destructive">{t('admin:proxyGroupNoMembers')}</Badge>
                     ) : (
                       g.members.map(m => (
                         <Badge key={m.proxy_id} variant={m.status !== 1 ? 'muted' : m.cooling ? 'warning' : 'outline'}
+                          className="rounded-lg whitespace-normal [overflow-wrap:anywhere]"
                           title={g.mode === 'pinned' ? t('admin:proxyUsageKeys', { n: m.assigned_keys }) : undefined}>
-                          {m.name}{g.mode === 'pinned' ? ` · ${m.assigned_keys}` : ''}
+                          {m.name}{g.mode === 'pinned' && ` · ${t('admin:proxyPinnedCount', { n: m.assigned_keys })}`}
+                          {m.status !== 1 ? ` · ${t('common:disabled')}` : m.cooling ? ` · ${t('admin:proxyCooling')}` : null}
                         </Badge>
                       ))
                     )}
                     {writable && <button type="button" aria-label={t('admin:workspaceProxyMembers', { name: g.name })}
                       className="min-h-11 cursor-pointer rounded-sm px-1 text-xs text-primary-ink hover:underline focus-visible:outline-2 focus-visible:outline-ring md:min-h-6"
-                      disabled={remove.isPending} onClick={() => onOpen(g, true)}>{t('admin:workspaceQuick')}</button>}
+                      disabled={remove.isPending || list.isPlaceholderData} onClick={() => onOpen(g, true)}>{t('admin:workspaceQuick')}</button>}
                   </div>
                 </Td>
-                <Td className="text-xs">
-                  <span className="flex flex-col items-start">
+                <Td className="@max-[27rem]/egress:col-span-full">
+                  <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs leading-5 text-muted-foreground tabular-nums @min-[58rem]/egress:flex-col @min-[58rem]/egress:items-start">
                     <span>{t('admin:proxyUsageChannels', { n: g.channel_count })}</span>
                     {g.unassigned_keys > 0 && (
                       <button
                         type="button"
+                        disabled={list.isPlaceholderData}
                         onClick={() => setAssignments(g)}
-                        className="cursor-pointer rounded-sm text-left text-warning-ink underline-offset-2 outline-none hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
+                        className="cursor-pointer rounded-sm text-left text-warning-ink underline decoration-dotted underline-offset-4 outline-none hover:decoration-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-md:min-h-11"
                       >
                         {t('admin:proxyGroupUnassigned', { n: g.unassigned_keys })}
                       </button>
                     )}
                   </span>
                 </Td>
-                <Td>
-                  <div className="flex items-center justify-end gap-0.5">
-                    <ActionGroup label={t('common:actions')}>
-                      <IconButton icon={ListTree} label={t('admin:proxyAssignmentsTitle', { name: g.name })} onClick={() => setAssignments(g)} />
+                <Td className="@max-[27rem]/egress:col-span-full">
+                  <div className="flex items-center justify-end">
+                    <ActionGroup label={t('common:actions')} className={writable ? '@max-[27rem]/egress:w-full @max-[27rem]/egress:justify-around' : undefined}>
+                      <IconButton icon={ListTree} label={t('admin:proxyAssignmentsTitle', { name: g.name })}
+                        mobileLabel={t('admin:proxyAssignmentsShort')} className="max-md:data-[caption]:w-auto max-md:min-w-12 max-md:px-2"
+                        disabled={list.isPlaceholderData} onClick={() => setAssignments(g)} />
                       {writable && <>
-                      <IconButton icon={Pencil} label={t('common:edit')} disabled={remove.isPending} onClick={() => onOpen(g)} />
-                      <IconButton
-                        icon={Trash2}
-                        label={t('common:delete')}
-                        variant="destructive"
-                        tooltip={draftCode === g.code ? t('admin:workspaceResolveBeforeDelete') : undefined}
-                        disabled={g.channel_count > 0 || g.is_default || draftCode === g.code || remove.isPending}
-                        onClick={() => confirm({
-                          title: t('common:confirmDeleteTitle', { name: g.name }),
-                          description: t('admin:proxyGroupDeleteConfirm'),
-                          onConfirm: () => remove.mutate(g.code),
-                        })}
-                      />
+                        <IconButton icon={Pencil} label={t('common:edit')} mobileLabel={t('common:edit')}
+                          disabled={remove.isPending || list.isPlaceholderData} onClick={() => onOpen(g)} />
+                        <IconButton
+                          icon={Trash2}
+                          label={t('common:delete')}
+                          mobileLabel={t('common:delete')}
+                          variant="destructive"
+                          tooltip={draftCode === g.code ? t('admin:workspaceResolveBeforeDelete')
+                            : g.is_default ? t('admin:proxyCannotDeleteDefault')
+                              : g.channel_count > 0 ? t('admin:proxyCannotDeleteInUse') : undefined}
+                          disabled={g.channel_count > 0 || g.is_default || draftCode === g.code || remove.isPending || list.isPlaceholderData}
+                          onClick={() => confirm({
+                            title: t('common:confirmDeleteTitle', { name: g.name }),
+                            description: t('admin:proxyGroupDeleteConfirm'),
+                            onConfirm: () => remove.mutate(g.code),
+                          })}
+                        />
                       </>}
                     </ActionGroup>
                   </div>

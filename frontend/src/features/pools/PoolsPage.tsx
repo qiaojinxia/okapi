@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, Layers, Pencil, Play, Plus, Trash2 } from 'lucide-react'
+import { useState } from 'react'
 import { Tabs, TabPanel } from '@/components/ui/tabs'
 import { WorkspaceLeaveGuard } from '@/components/ui/workspace-leave-guard'
 import { useWorkspaceEditor } from '@/hooks/use-workspace-editor'
@@ -30,14 +31,16 @@ import { qk } from '@/lib/query-keys'
 export function PoolsPage() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
-  const task = useWorkspaceEditor<{ pool?: PoolRow; tab?: PoolDrawerTab }>()
+  const task = useWorkspaceEditor<{ pool?: PoolRow }>()
   const { editor, visible } = task
+  const [entry, setEntry] = useState<PoolDrawerTab>('policy')
   const open = (pool?: PoolRow, tab: PoolDrawerTab = 'policy') => {
+    if (pool) setEntry(tab)
     if (editor && pool?.pool_code === editor.item.pool?.pool_code) {
       task.setVisible(true)
       return
     }
-    task.start({ pool, tab }, !!pool && (tab === 'basic' || tab === 'members'))
+    task.start({ pool }, !!pool && (tab === 'basic' || tab === 'members'))
   }
   const { confirm, dialog } = useConfirm()
   const { query: pools, pager, rows } = usePagedQuery({
@@ -74,7 +77,8 @@ export function PoolsPage() {
       {task.dialog}
       <WorkspaceLeaveGuard dirty={task.dirty} />
       <Tabs id="pools-tabs" variant="underline" ariaLabel={t('admin:poolsPageTitle')}
-        active={!visible ? 'list' : editor?.item.pool ? 'edit' : 'create'} onChange={id => id === 'create' ? open() : task.setVisible(id === 'edit')}
+        active={!visible ? 'list' : editor?.item.pool ? 'edit' : 'create'}
+        onChange={id => id === 'list' ? task.setVisible(false) : open(id === 'edit' ? editor?.item.pool : undefined)}
         items={[
           { id: 'list', label: t('admin:workspacePoolList'), panelId: 'pools-list', icon: Layers },
           { id: 'create', label: t('admin:poolCreate'), icon: Plus, panelId: editor && !editor.item.pool ? 'pools-edit' : undefined, dirty: !editor?.item.pool && task.dirty },
@@ -144,15 +148,7 @@ export function PoolsPage() {
                   </Td>
                   <Td className="max-md:col-span-full">
                     <div className="flex flex-wrap items-center gap-1">
-                      <Badge
-                        variant={
-                          strategyOf(p.routing_strategy) === 'priority_weighted'
-                            ? 'muted'
-                            : 'default'
-                        }
-                      >
-                        {t(STRATEGY_LABEL[strategyOf(p.routing_strategy)])}
-                      </Badge>
+                      <Badge variant="muted">{t(STRATEGY_LABEL[strategyOf(p.routing_strategy)])}</Badge>
                       {canaryPct > 0 && (
                         <Badge variant="default" className="text-[10px]">
                           {t('admin:poolPolicyCanaryBadge', { pct: canaryPct })}
@@ -219,10 +215,13 @@ export function PoolsPage() {
         <PoolDrawer
           key={editor.key}
           pool={editor.item.pool}
-          initialTab={editor.item.tab}
+          entry={entry}
           quick={editor.quick}
           active={visible}
-          onExpand={task.expand}
+          onExpand={() => {
+            setEntry('policy')
+            task.expand()
+          }}
           onDirtyChange={task.setDirty}
           onCancel={() => task.discard(task.finish)}
           onClose={task.finish}

@@ -130,6 +130,54 @@ test('出口代理页：列表只显示掩码地址与出口事实，熔断中�
   await expect.poll(() => created).toEqual({ url: 'http://10.0.0.3:3128', max_keys: 3, status: 1 })
 })
 
+test('代理地址：粘贴完整 URL 后切换协议，显示、测试和提交一致', async ({ page }) => {
+  await prepare(page, '/admin/proxies')
+  const probes: Json[] = []
+  let created: Json | undefined
+  await page.route('**/admin/proxies/test', route => {
+    expect(route.request().method()).toBe('POST')
+    probes.push(route.request().postDataJSON())
+    return route.fulfill({ json: { ok: true, exit_ip: `203.0.113.${probes.length}`, target: 'https://example.test/' } })
+  })
+  await page.route('**/admin/proxies', route => {
+    if (route.request().method() !== 'POST') return route.fallback()
+    created = route.request().postDataJSON()
+    return route.fulfill({ json: { id: 3 } })
+  })
+  await page.getByRole('button', { name: '添加代理' }).click()
+  const drawer = await openedDialog(page)
+  const scheme = drawer.locator('#px-scheme')
+  const address = drawer.locator('#px-url')
+  const probe = drawer.getByRole('button', { name: '测试', exact: true })
+  const save = drawer.getByRole('button', { name: '保存', exact: true })
+  await address.fill('ftp://proxy.example.test:80')
+  await scheme.selectOption('socks5')
+  await expect(address).toHaveValue('ftp://proxy.example.test:80')
+  await expect(address).toHaveAttribute('aria-invalid', 'true')
+  await expect(address).toHaveAccessibleDescription('请求参数有误（url）')
+  await expect(probe).toBeDisabled()
+  await expect(save).toBeDisabled()
+  await address.fill('Proxy.Example.test:80')
+  await scheme.selectOption('http')
+  await expect(address).toHaveValue('Proxy.Example.test:80')
+
+  const endpoint = 'Alice%40hk:p%3Ass%2F%23@Proxy.Example.test:80/'
+  await address.fill(`  HTTPS://${endpoint}  `)
+  await expect(scheme).toHaveValue('https')
+  await expect(address).toHaveAccessibleDescription(/选择协议并填写/)
+  await probe.click()
+  await expect(drawer.getByRole('status')).toContainText('203.0.113.1')
+  await scheme.selectOption('http')
+  await expect(address).toHaveValue(`  http://${endpoint}  `)
+  await expect(drawer.getByText('203.0.113.1')).toHaveCount(0)
+  await probe.click()
+  await expect(drawer.getByRole('status')).toContainText('203.0.113.2')
+  expect(probes).toEqual([{ url: `HTTPS://${endpoint}` }, { url: `http://${endpoint}` }])
+  await save.click()
+  await expect(drawer).toHaveCount(0)
+  expect(created).toEqual({ url: `http://${endpoint}`, status: 1 })
+})
+
 test('编辑代理：常用分区直接可见，容量在窄屏换行，空地址保存不替换原凭证', async ({ page }) => {
   await page.setViewportSize({ width: 1366, height: 768 })
   await prepare(page, '/admin/proxies')
@@ -141,6 +189,9 @@ test('编辑代理：常用分区直接可见，容量在窄屏换行，空地�
   await expect(dialog.locator('#px-name')).toBeFocused()
   await expect(dialog.locator('#px-url')).toHaveValue('')
   await expect(dialog.locator('#px-url')).toHaveAttribute('placeholder', '留空保留当前地址')
+  await dialog.locator('#px-scheme').selectOption('https')
+  await expect(dialog.locator('#px-url')).toHaveValue('')
+  await expect(dialog.getByRole('button', { name: '测试', exact: true })).toBeDisabled()
   await expect(dialog.getByText(proxies[0].url_masked, { exact: false })).toBeVisible()
   const cap = dialog.locator('#px-cap')
   const concurrent = dialog.locator('#px-concurrency')
@@ -392,6 +443,68 @@ test('代理工作区：同码不能覆盖，窄屏可编辑成员，只读账�
   await expect(page.getByRole('button', { name: /批量导入|新建代理|编辑|删除/ })).toHaveCount(0)
 })
 
+for (const width of [320, 390, 768, 1440]) test(`代理列表 ${width}px：出口、状态和操作不横滚，代理组也能直接调整`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 844 })
+  await prepare(page, '/admin/proxies')
+  const list = page.locator('#proxy-list')
+  const first = list.getByRole('row').filter({ hasText: 'hk-1' })
+  const viewport = page.locator('[data-slot=table-viewport]:visible').first()
+  await expect(first).toContainText('203.0.113.7')
+  const address = first.getByText(proxies[0].url_masked, { exact: true })
+  await expect(address).toBeInViewport({ ratio: 1 })
+  expect(await address.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+  await expect(first).toContainText('48 MB')
+  await expect(first.getByRole('button', { name: '测试', exact: true })).toBeInViewport({ ratio: 1 })
+  await expect(first.getByRole('button', { name: '删除', exact: true })).toBeDisabled()
+  await expect(list.getByText(/最近连续失败 3 次/)).toBeVisible()
+  await expect(list.getByRole('button', { name: '批量导入' })).toHaveCount(0)
+  await expect(page.locator('#proxy-tabs-import')).toBeVisible()
+  expect(await viewport.evaluate(n => n.scrollWidth - n.clientWidth)).toBeLessThanOrEqual(1)
+  await page.locator('#proxy-tabs-groups').click()
+  const row = page.getByRole('row').filter({ hasText: '香港固定' })
+  await expect(row.getByRole('button', { name: '编辑' })).toBeInViewport({ ratio: 1 })
+  await expect(row).toContainText('熔断中')
+  await expect(row).toContainText('1 把密钥')
+  expect(await viewport.evaluate(n => n.scrollWidth - n.clientWidth)).toBeLessThanOrEqual(1)
+  await row.getByRole('button', { name: '调整 香港固定 的成员' }).click()
+  await expect(page.getByRole('dialog').locator('#pg-pri-1')).toBeVisible()
+})
+
+test('代理测试：分别锁定、重试清掉旧错误，缺少延迟时不显示 0 ms', async ({ page }) => {
+  await prepare(page, '/admin/proxies')
+  let release!: () => void
+  const gate = new Promise<void>(done => { release = done })
+  const ids: number[] = []
+  await page.route('**/admin/proxies/*/test', async route => {
+    const id = Number(route.request().url().split('/').at(-2))
+    ids.push(id)
+    if (id === 1 && ids.length === 1) {
+      await gate
+      return route.fulfill({ json: { ok: false, error_code: 'probe_timeout' } })
+    }
+    return route.fulfill({ json: { ok: true, exit_ip: '203.0.113.9' } })
+  })
+  const probe = (name: string) => page.getByRole('row').filter({ hasText: name }).getByRole('button', { name: '测试', exact: true })
+  const first = probe('hk-1'), second = probe('jp-1')
+  await first.evaluate(btn => { btn.click(); btn.click() })
+  const notices = page.locator('[data-slot=toaster]')
+  try {
+    await expect(first).toHaveAttribute('aria-busy', 'true')
+    await second.click()
+    await expect(notices.getByRole('status')).toContainText('jp-1')
+    await expect(second).toBeEnabled()
+    await expect(first).toBeDisabled()
+  } finally {
+    release()
+  }
+  await expect(notices.getByRole('alert')).toContainText('hk-1')
+  await first.click()
+  await expect(notices.getByRole('alert')).toHaveCount(0)
+  await expect(notices.getByRole('status').filter({ hasText: 'hk-1' })).toContainText('203.0.113.9')
+  await expect(notices).not.toContainText('0 ms')
+  expect(ids).toEqual([1, 2, 1])
+})
+
 test('代理工作区：导入、流量与代理组切换恢复各自的页码', async ({ page }) => {
   await prepare(page, '/admin/proxies')
   await page.route('**/admin/proxies?*', route => route.request().isNavigationRequest() ? route.fallback() : route.fulfill({ json: { data: proxies, total: 40 } }))
@@ -458,7 +571,7 @@ test('批量导入：按行提交、带上缺省协议与统一设置，逐行�
       assignment: { assigned: 1, released: 0, unassigned: 0 },
     } })
   })
-  await page.getByRole('button', { name: '批量导入' }).click()
+  await page.locator('#proxy-tabs-import').click()
   const drawer = page.locator('[data-slot="proxy-import-workspace"]')
   await expect(page.getByRole('dialog')).toHaveCount(0)
   const submit = drawer.getByRole('button', { name: /导入 \d+ 行/ })
@@ -553,6 +666,75 @@ test('代理流量：三项合计并排，窄屏英文和长数字不溢出', as
     expect(await totals.evaluate(el => el.scrollWidth <= el.clientWidth &&
       [...el.querySelectorAll('dt, dd')].every(cell => cell.scrollWidth <= cell.clientWidth))).toBe(true)
   }
+})
+
+test('代理流量：切换范围不显示旧数据，无流量时保留选择并可查看全部', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await prepare(page, '/admin/proxies?tab=groups')
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  await page.route('**/admin/proxies/traffic?*', async route => {
+    const range = new URL(route.request().url()).searchParams.get('range')
+    const data = traffic(range)
+    if (range === '1h') {
+      await gate
+      const point = data.proxies[0].points[1]
+      const { up_bytes, down_bytes, requests } = point
+      data.proxies = [{ proxy_id: 2, up_bytes, down_bytes, requests, points: [point] }]
+    }
+    if (range === '7d') data.proxies.push({ ...data.proxies[0], proxy_id: 91 })
+    return route.fulfill({ json: data })
+  })
+  await page.locator('#proxy-tabs-traffic').click()
+  const panel = page.locator('#proxy-traffic')
+  const filter = panel.getByRole('combobox', { name: '代理' })
+  const chart = panel.getByRole('group', { name: '流量趋势' })
+  const totals = panel.locator('dl dd')
+  const hk = panel.getByRole('button', { name: 'hk-1' })
+  await expect(filter.locator('option[value="2"]')).toHaveText('jp-1')
+  await hk.click()
+  await expect(filter).toHaveValue('1')
+  await expect(totals).toHaveText(['45 MB', '3 MB', '120'])
+  await panel.getByRole('button', { name: '近 1 小时' }).click()
+  try {
+    await expect(panel.getByRole('status')).toHaveText('加载中…')
+    await expect(filter).toHaveValue('1')
+    await expect(totals).toHaveCount(0)
+    await expect(chart).toHaveCount(0)
+    await expect(panel.getByRole('row')).toHaveCount(0)
+  } finally {
+    release()
+  }
+  await expect(panel.getByText('hk-1 在这段时间没有流量')).toBeVisible()
+  await expect(filter.locator('option:checked')).toHaveText('hk-1')
+  await page.locator('#proxy-tabs-import').click()
+  await page.locator('#px-import-prefix').fill('west')
+  await page.getByRole('button', { name: '返回流量' }).click()
+  await expect(page.locator('#proxy-tabs-traffic')).toHaveAttribute('aria-selected', 'true')
+  await expect(filter).toHaveValue('1')
+  await expect(totals).toHaveCount(0)
+  await expect(chart).toHaveCount(0)
+  await expect(panel.getByRole('button', { name: 'jp-1' })).toBeVisible()
+  await page.setViewportSize({ width: 320, height: 720 })
+  const summary = panel.getByRole('table', { name: '各代理流量' })
+  await expect(summary).toContainText('jp-1')
+  expect(await summary.evaluate(n => n.scrollWidth - n.parentElement!.clientWidth)).toBeLessThanOrEqual(1)
+  await panel.getByRole('button', { name: '查看全部代理' }).click()
+  await expect(filter).toHaveValue('')
+  await expect(totals).toHaveText(['30 MB', '2 MB', '80'])
+  await expect(chart.getByRole('button', { name: '导出全部 CSV' })).toBeVisible()
+  await expect(panel.getByText(/每分钟统计一次，保留 7 天/)).toBeVisible()
+
+  await panel.getByRole('button', { name: '近 7 天' }).click()
+  await filter.selectOption('91')
+  await expect(filter.locator('option:checked')).toHaveText('#91')
+  await panel.getByRole('button', { name: '近 24 小时' }).click()
+  await expect(panel.getByText('#91 在这段时间没有流量')).toBeVisible()
+  await expect(filter.locator('option:checked')).toHaveText('#91')
+  await hk.click()
+  await expect(filter).toHaveValue('1')
+  await hk.click()
+  await expect(filter).toHaveValue('')
 })
 
 test('流量：列表带近 24 小时流量；流量页签有上下行合计、趋势图和各代理汇总，换范围重新取数', async ({ page }) => {
