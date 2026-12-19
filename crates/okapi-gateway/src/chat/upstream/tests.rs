@@ -783,18 +783,13 @@ async fn converted_codex_request_normalizes_non_uuid_prompt_cache_key_to_match_s
         br#"{"model":"gpt-6.3-astra","prompt_cache_key":"20261212T171126-bbc5298ebe534f99b86d512c7bf28cb0","messages":[{"role":"system","content":"be terse"},{"role":"user","content":"hi"}]}"#,
     );
     let parsed: serde_json::Value = serde_json::from_slice(&raw).expect("json");
-    let built = build_upstream_body(
-        &bill,
-        &info,
-        &cand,
-        &raw,
-        "gpt-6.3-astra",
-        Some(&parsed),
-    )
-    .expect("converted codex build succeeds");
+    let built = build_upstream_body(&bill, &info, &cand, &raw, "gpt-6.3-astra", Some(&parsed))
+        .expect("converted codex build succeeds");
     let v: serde_json::Value = serde_json::from_slice(&built).expect("valid json");
-    let expected =
-        okapi_providers::oauth::codex::conversation_id(&bill.user_id.to_string(), "a1b2c3d4e5f60718");
+    let expected = okapi_providers::oauth::codex::conversation_id(
+        &bill.user_id.to_string(),
+        "a1b2c3d4e5f60718",
+    );
     assert_eq!(
         v["prompt_cache_key"], expected,
         "converted Codex requests without a session header must align body prompt_cache_key with the canonical UUID header"
