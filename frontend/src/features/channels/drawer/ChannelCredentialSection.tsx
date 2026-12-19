@@ -27,6 +27,7 @@ export function ChannelCredentialSection({
 }) {
   const { t } = useTranslation()
   const isEdit = channel !== undefined
+  const rotating = isEdit && rotate.isPending
   const {
     form,
     account,
@@ -67,6 +68,7 @@ export function ChannelCredentialSection({
         <Label htmlFor={id}>{t('admin:oauthTokenTarget')}</Label>
         <Select
           id={id}
+          disabled={rotating}
           value={rotationKeyId === undefined ? '' : String(rotationKeyId)}
           placeholder={t('admin:oauthTokenTarget')}
           onChange={(value) => setRotationKeyId(Number(value))}
@@ -137,11 +139,12 @@ export function ChannelCredentialSection({
       >
         {importToken && keySelector('d-rotation-key')}
         <div className="flex items-end gap-2">
-          <div className="flex flex-1 flex-col gap-1.5">
+          <div className="flex min-w-0 flex-1 flex-col gap-1.5">
             <Label htmlFor="d-cred">{isEdit ? t('admin:rotateCredential') : t('admin:credential')}</Label>
             <Input
               id="d-cred"
-              type={importToken ? 'password' : 'text'}
+              type={isEdit || importToken ? 'password' : 'text'}
+              readOnly={rotating}
               autoComplete="off"
               value={credential}
               placeholder={importToken ? 'sk-ant-oat01-…' : formSpec.credentialPlaceholder}
@@ -180,16 +183,17 @@ export function ChannelCredentialSection({
           {isEdit && (
             <Button
               variant="outline"
+              aria-busy={rotating || undefined}
               disabled={
                 !accountReady ||
                 credential.trim() === '' ||
                 importProblem !== null ||
-                rotate.isPending ||
+                rotating ||
                 (importToken && channel.keys.length > 1 && rotationKeyId === undefined)
               }
               onClick={() => rotate.mutate()}
             >
-              {t('admin:rotate')}
+              {rotating ? t('admin:channelRotating') : t('admin:rotate')}
             </Button>
           )}
         </div>
@@ -200,7 +204,7 @@ export function ChannelCredentialSection({
   return (
     <>
       {authItems.length > 1 && (
-        <div data-slot="channel-auth-method" className="flex min-w-0 max-w-full">
+        <fieldset data-slot="channel-auth-method" disabled={rotating} className="flex min-w-0 max-w-full disabled:opacity-60">
           <Tabs
             ariaLabel={t('admin:oauthInputMethod')}
             active={oauthInput}
@@ -221,7 +225,7 @@ export function ChannelCredentialSection({
               }
             }}
           />
-        </div>
+        </fieldset>
       )}
       {renderBody()}
       {!isEdit &&

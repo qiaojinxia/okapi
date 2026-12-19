@@ -233,9 +233,8 @@ test('新建渠道以页内页签呈现：支持快捷协议卡片、切换列�
   await expect(panel.locator('#d-name')).toHaveValue('tab-draft-anthropic')
 })
 
-test('批量配置（增删模型 / 调度参数 / 调度池 / 解冷）、作为模板新建与条件改写规则端到端提交', async ({ page }) => {
-  const calls = await prepare(page)
-  const sampleChannel = {
+function sampleAnthropicChannel() {
+  return {
     id: 42,
     name: 'openai-prod',
     provider: 'anthropic',
@@ -252,6 +251,11 @@ test('批量配置（增删模型 / 调度参数 / 调度池 / 解冷）、作�
     last_test: null,
     last_balance: null,
   }
+}
+
+test('批量配置（增删模型 / 调度参数 / 调度池 / 解冷）、作为模板新建与条件改写规则端到端提交', async ({ page }) => {
+  const calls = await prepare(page)
+  const sampleChannel = sampleAnthropicChannel()
   await page.route('**/admin/channels/providers', (route) =>
     route.fulfill({
       json: {
@@ -365,6 +369,107 @@ test('批量配置（增删模型 / 调度参数 / 调度池 / 解冷）、作�
   await expect(createPanel.locator('#d-provider')).toHaveValue('anthropic')
   await expect(createPanel.locator('#d-name')).toHaveValue('')
   await expect(createPanel.locator('[data-slot="guided-summary"]')).toContainText('1 个模型')
+})
+
+test('渠道行为：状态码映射与拦截码保留错误草稿，全部修正后才允许保存和试跑', async ({ page }) => {
+  const calls = await prepare(page)
+  const patches = () => calls.filter((c) => c.path === '/admin/channels/42' && c.method === 'PATCH')
+  const channel = sampleAnthropicChannel()
+  const initial = {
+    ...channel.settings,
+    status_code_mapping: { '503': 429 },
+    request_overrides: [{ op: 'return_error', enabled: true, status: 403, value: 'client_blocked' }],
+  }
+  await page.route('**/admin/channels?*', (route) => {
+    const settings = patches().at(-1)?.body?.settings ?? initial
+    return route.fulfill({ json: { data: [{ ...channel, settings }], total: 1, enabled: 1 } })
+  })
+  const editor = page.locator('[data-slot="channel-edit-workspace"]')
+  const behavior = editor.getByRole('tab', { name: /请求与计费行为/ })
+  const open = async () => {
+    await page.goto('/admin/channels')
+    await page.getByRole('row').filter({ hasText: channel.name }).getByRole('button', { name: '编辑', exact: true }).click()
+    await behavior.click()
+  }
+  await open()
+  const save = editor.getByRole('button', { name: '保存', exact: true })
+  const mapping = editor.locator('[data-slot="status-code-mapping-editor"]')
+  const rows = mapping.locator('[data-slot="status-code-mapping-row"]')
+  const target = rows.first().getByRole('textbox', { name: '返回状态码' })
+  const status = editor.getByRole('textbox', { name: 'HTTP 状态码' })
+  const error = '请输入 400 至 599 的整数。'
+  await expect(target).toHaveValue('429')
+  await expect(status).toHaveValue('403')
+  await editor.getByRole('textbox', { name: '拒绝原因码' }).fill('legacy_client')
+  await expect(save).toBeEnabled()
+  await editor.locator('#channel-behavior-dry-run > summary').click()
+  const run = editor.getByRole('button', { name: '试跑当前草稿' })
+  await expect(run).toBeEnabled()
+
+  for (const raw of ['200', '']) {
+    await target.fill(raw)
+    await expect(target).toHaveValue(raw)
+    await expect(target).toHaveAttribute('aria-invalid', 'true')
+    await expect(target).toHaveAccessibleDescription(error)
+    await expect(mapping.getByText(error, { exact: true })).toBeVisible()
+    await expect(save).toBeDisabled()
+    await expect(run).toBeDisabled()
+  }
+  await status.fill('999')
+  await expect(status).toHaveAttribute('aria-invalid', 'true')
+  await expect(status).toHaveAccessibleDescription(error)
+  const section = editor.locator('#channel-behavior-options > summary')
+  await section.click()
+  await editor.getByRole('tab', { name: '接入信息' }).click()
+  await expect(save).toBeDisabled()
+  await editor.getByRole('button', { name: '去修正' }).press('Enter')
+  await expect(status).toBeFocused()
+  await expect(status).toBeInViewport()
+  await expect(target).toHaveValue('')
+  await expect(status).toHaveValue('999')
+  await section.click()
+  await expect(section).toHaveAttribute('aria-expanded', 'false')
+  await expect(section.locator('..')).not.toHaveAttribute('open')
+  await editor.getByRole('button', { name: '去修正' }).click()
+  await expect(status).toBeFocused()
+  await expect.poll(() => status.evaluate(node => {
+    const b = node.getBoundingClientRect()
+    return document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2) === node
+  })).toBe(true)
+  await target.fill('502')
+  await expect(target).toHaveAccessibleDescription('')
+  await expect(save).toBeDisabled()
+  await expect(run).toBeDisabled()
+  await status.fill('451')
+  await expect(status).toHaveAccessibleDescription('')
+  await expect(save).toBeEnabled()
+
+  await mapping.getByRole('button', { name: '新增映射' }).click()
+  const extra = rows.nth(1)
+  await expect(extra.locator('input[aria-invalid="true"]')).toHaveCount(2)
+  await expect(extra.getByText(error, { exact: true })).toHaveCount(1)
+  await expect(save).toBeDisabled()
+  await extra.getByRole('textbox', { name: '返回状态码' }).fill('400')
+  const source = extra.getByRole('textbox', { name: '上游状态码' })
+  await source.fill('503')
+  await expect(source).toHaveAttribute('aria-invalid', 'true')
+  await expect(source).toHaveAccessibleDescription('上游状态码重复，请修改或删除重复行。')
+  await expect(save).toBeDisabled()
+  await extra.getByRole('button', { name: '删除' }).click()
+  await expect(rows).toHaveCount(1)
+  await expect(editor.locator('#channel-behavior-options [aria-invalid="true"]')).toHaveCount(0)
+  await expect(run).toBeEnabled()
+  expect(patches()).toHaveLength(0)
+  await save.click()
+  await expect.poll(() => patches().map((p) => p.body)).toMatchObject([{
+    settings: {
+      status_code_mapping: { '503': 502 },
+      request_overrides: [{ op: 'return_error', status: 451, value: 'legacy_client' }],
+    },
+  }])
+  await open()
+  await expect(target).toHaveValue('502')
+  await expect(status).toHaveValue('451')
 })
 
 test('高频厂商预设、声明式模板库与行为 Dry-Run 试跑预览端到端闭环', async ({ page }) => {

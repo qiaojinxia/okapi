@@ -35,7 +35,7 @@ export function QuotaLimitControls({ capabilities, draft, channelId, defaultOpen
       <h4 className="text-xs font-medium text-foreground">{t('admin:channelUpstreamLimits')}</h4>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">{quotaWindows.map((seconds) => <div key={seconds} className="flex min-w-0 flex-col gap-1.5">
         <Label htmlFor={`channel-quota-${seconds}`}>{quotaLabel(seconds)}</Label>
-        <Input id={`channel-quota-${seconds}`} inputMode="numeric" value={quotaText(seconds)} placeholder={t('admin:channelLimitUnlimited')} aria-invalid={!quotaValid}
+        <Input id={`channel-quota-${seconds}`} inputMode="numeric" value={quotaText(seconds)} placeholder={t('admin:channelLimitUnlimited')} aria-invalid={!draft.validQuota(seconds)}
           onChange={(e) => changeQuota(seconds, e.target.value)} />
       </div>)}<p className="text-xs leading-5 text-muted-foreground sm:col-span-2">{t('admin:channelQuotaIndependentHint')}</p></div>
       {channelId !== undefined && <QuotaObservation usage={usage} policy={policy} />}

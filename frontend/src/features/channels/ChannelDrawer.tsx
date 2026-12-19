@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useId, useRef, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { ChannelRow } from '@/features/channels/types'
 import { Alert } from '@/components/ui/alert'
@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button'
 import { EditorSurface, type EditorModeProps } from '@/components/ui/workspace-panel'
 import { GuidedSummaryCard, GuidedSummaryRow } from '@/components/ui/guided-workspace'
 import { TabPanel, Tabs } from '@/components/ui/tabs'
-import { toast } from '@/components/ui/toast'
+import { dismissToast, toast } from '@/components/ui/toast'
 import { ProviderMark } from '@/features/channels/ProviderChip'
 import { channelSettingsForSave } from '@/features/channels/types'
 import { configuredModelsOptions } from '@/features/models/configured-models'
@@ -15,49 +15,26 @@ import { ApiError, apiFetch } from '@/lib/api'
 import { describeError } from '@/lib/i18n'
 import { maskChannelName } from '@/lib/mask'
 import { qk } from '@/lib/query-keys'
-import { BehaviorSection } from './drawer/BehaviorSection'
+import { BehaviorSection, behaviorSettingsValid } from './drawer/BehaviorSection'
 import { ConnectionSection } from './drawer/ConnectionSection'
 import { ModelsSection } from './drawer/ModelsSection'
 import { ScheduleSection } from './drawer/ScheduleSection'
 import { useChannelForm } from './drawer/use-channel-form'
+import { EDIT_TABS, useChannelNavigation, type ChannelEditFocus, type EditTab, type EditTarget } from './drawer/use-channel-navigation'
 
-const EDIT_TABS = ['conn', 'models', 'sched', 'behavior'] as const
-type EditTab = (typeof EDIT_TABS)[number]
-export type ChannelEditFocus = 'conn' | 'egress' | 'models' | 'pools' | 'schedule' | 'keys' | 'limits' | 'clients'
-
-function initialTabFor(focus: ChannelEditFocus | undefined): EditTab {
-  switch (focus) {
-    case 'models':
-    case 'pools':
-      return 'models'
-    case 'schedule':
-    case 'keys':
-    case 'limits':
-      return 'sched'
-    case 'clients':
-      return 'behavior'
-    default:
-      return 'conn'
-  }
-}
-
-const FOCUS_SECTION_ID: Partial<Record<ChannelEditFocus, string>> = {
-  egress: 'channel-egress-edit',
-  pools: 'channel-pools',
-  schedule: 'channel-schedule-options',
-  limits: 'channel-quota-limits',
-  clients: 'channel-allowed-clients',
-}
+export type { ChannelEditFocus } from './drawer/use-channel-navigation'
 
 export function ChannelDrawer({
   channel,
   focus,
+  jump,
   onDone,
   onCancel,
   ...surface
 }: EditorModeProps & {
   channel: ChannelRow
   focus?: ChannelEditFocus
+  jump?: { focus: ChannelEditFocus }
   onDone: () => void
   onCancel: () => void
 }) {
@@ -85,7 +62,8 @@ export function ChannelDrawer({
     setUnknownModels,
   } = f
   const tabsId = useId()
-  const [tab, setTab] = useState<EditTab>(() => initialTabFor(focus))
+  const { body, tab, setTab, go } = useChannelNavigation(quick, focus, jump)
+  const [behaviorValid, setBehaviorValid] = useState(() => behaviorSettingsValid(settings))
   const [poolsDirty, setPoolsDirty] = useState(false)
   const [egressDirty, setEgressDirty] = useState(false)
   const [keyDirty, setKeyDirty] = useState(false)
@@ -100,8 +78,8 @@ export function ChannelDrawer({
     cost_milli: costMilli ?? undefined,
   }
   const [baseline, setBaseline] = useState(configuration)
-  const mainDirty = JSON.stringify(configuration) !== JSON.stringify(baseline) || priority === null || costMilli === null || !controlValid
-  const inlineDirty = poolsDirty || egressDirty || keyDirty || credential !== ''
+  const [cleanupPending, setCleanupPending] = useState(() => Boolean(initial.settings?.account_control?.usage || (initial.settings && 'proxy_url' in initial.settings)))
+  const mainDirty = JSON.stringify(configuration) !== JSON.stringify(baseline) || priority === null || costMilli === null || !controlValid || (!quick && !behaviorValid)
   const controls = configuration.settings.account_control
   const originalControls = baseline.settings.account_control
   const limitPatch: Record<string, unknown> = {}
@@ -118,7 +96,11 @@ export function ChannelDrawer({
   } : focus === 'models' ? { models } : focus === 'limits'
     ? { settings_patch: { account_control: limitPatch } }
     : { settings_patch: { allowed_clients: configuration.settings.allowed_clients ?? null } }
+  const saveNotice = useRef<number | null>(null)
   const save = useMutation({
+    onMutate: () => {
+      if (saveNotice.current !== null) dismissToast(saveNotice.current)
+    },
     mutationFn: (values: typeof configuration) => apiFetch(`/admin/channels/${channel.id}`, {
       method: 'PATCH',
       body: quick ? quickPatch : {
@@ -128,11 +110,15 @@ export function ChannelDrawer({
     }),
     onSuccess: (_, values) => {
       setBaseline(values)
-      toast.success(t('common:saved'))
+      if (!quick && cleanupPending) {
+        f.setSettings(values.settings)
+        setCleanupPending(false)
+      }
+      saveNotice.current = toast.success(t(quick ? 'common:saved' : 'admin:channelSettingsSaved'))
       onDone()
       if (quick) surface.onClose()
     },
-    onError: err => toast.error(describeError(err)),
+    onError: err => { saveNotice.current = toast.error(describeError(err)) },
   })
 
   const rotate = useMutation({
@@ -186,26 +172,27 @@ export function ChannelDrawer({
       ),
   })
 
-  const canSubmit = form.name.trim() !== ''
-  const settingsValid =
-    endpointValid && controlValid && concurrencyValid && costMilli !== null && priority !== null
+  type Destination = EditTarget & { label: string; rotate?: boolean }
+  const errors: Destination[] = []
+  if (!form.name.trim()) errors.push({ tab: 'conn', selector: '#d-name', label: t('admin:channelName') })
+  if (!endpointValid) errors.push({ tab: 'conn', selector: '#d-base', label: t('admin:apiBase') })
+  if (priority === null) errors.push({ tab: 'sched', selector: '#d-priority', label: t('admin:priority') })
+  if (costMilli === null) errors.push({ tab: 'sched', selector: '#d-cost', label: t('admin:channelCostMilli') })
+  if (!controlValid || !concurrencyValid) errors.push({
+    tab: 'sched', label: t('admin:groupSchedule'),
+    selector: ':is(#channel-quota-limits, #channel-limits, #channel-authorization-options) [aria-invalid=true]',
+  })
+  if (!behaviorValid) errors.push({ tab: 'behavior', selector: '#channel-behavior-options [aria-invalid=true]', label: t('admin:channelStatusCodes') })
+  const pending: Destination[] = []
+  if (credential !== '') pending.push({ tab: 'conn', selector: '#d-cred', label: t('admin:groupCredential'), rotate: true })
+  if (egressDirty) pending.push({ tab: 'conn', selector: '[data-channel-save=egress]', label: t('admin:egressTitle') })
+  if (poolsDirty) pending.push({ tab: 'models', selector: '[data-channel-save=pools]', label: t('admin:poolMembership') })
+  if (keyDirty) pending.push({
+    tab: 'sched', label: t('admin:channelKeyOptions'),
+    selector: '[data-slot=channel-key-row][data-dirty] :is(input[aria-invalid=true], [data-channel-save=keys])',
+  })
   const quickValid = focus === 'schedule' ? costMilli !== null && priority !== null
     : focus === 'limits' ? controlValid : true
-  const body = useRef<HTMLDivElement>(null)
-
-  // 从快改转到完整配置时，定位到原字段；切回工作区时保留用户的滚动位置。
-  useEffect(() => {
-    if (!focus || quick) return
-    const targetId = FOCUS_SECTION_ID[focus]
-    if (!targetId) return
-    const frame = requestAnimationFrame(() => {
-      body.current
-        ?.querySelector<HTMLElement>(`#${targetId}`)
-        ?.scrollIntoView({ block: 'nearest', behavior: 'instant' })
-    })
-    return () => cancelAnimationFrame(frame)
-  }, [focus, quick])
-
   const name = maskChannelName(channel.name, channel.keys.map(k => k.account_label))
   const title = t('admin:editChannel', { name })
   const separate = quick && (focus === 'pools' || focus === 'egress' || focus === 'keys')
@@ -218,9 +205,35 @@ export function ChannelDrawer({
     conn: t('admin:groupBasic'), models: t('admin:channelTabModels'),
     sched: t('admin:groupSchedule'), behavior: t('admin:groupBehavior'),
   }
+  const inlineDirty = pending.length > 0
+  const action = (destination: Destination, text: string) => (
+    <Button key={destination.selector} variant="link" size="sm" disabled={save.isPending}
+      className="h-auto min-h-6 px-1.5 text-xs underline underline-offset-4 max-sm:min-h-9"
+      onClick={() => go(destination)}>{text}</Button>
+  )
+  const canSave = quick ? mainDirty && quickValid : errors.length === 0 && (mainDirty || (cleanupPending && !inlineDirty))
+  const hint = () => {
+    const issue = errors[0]
+    if (issue) return <>
+      <span className="text-destructive-ink">{t('admin:channelSectionInvalid', { section: issue.label })}</span>{' '}
+      {action(issue, t('admin:channelGoFix'))}
+    </>
+    if (pending.length === 1) return <>
+      {t('admin:channelSectionPending', { section: pending[0].label })}{' '}
+      {action(pending[0], t(pending[0].rotate ? 'admin:channelGoRotate' : 'admin:channelGoSave'))}
+    </>
+    if (inlineDirty) return <>{t('admin:channelPendingSections')} {pending.map(item => action(item, item.label))}</>
+    if (cleanupPending) return t('admin:channelCleanupPending')
+    if (mainDirty) return <>
+      <span className="sm:hidden">{t('admin:channelDraftKept')}</span>
+      <span className="max-sm:hidden">{t('admin:regUnsaved')}</span>
+    </>
+  }
   return (
     <EditorSurface
       {...surface}
+      compactHeader
+      className="max-sm:[&_footer>button]:px-2 max-sm:[&_footer>button]:text-[13px]"
       id="channels-panel-edit" labelledBy="channels-tabs-edit" dataSlot="channel-edit-workspace"
       dirty={mainDirty || inlineDirty}
       busy={save.isPending}
@@ -232,7 +245,7 @@ export function ChannelDrawer({
       quickTitle={quickTitle[focus ?? 'conn']}
       description={mainDirty || inlineDirty ? t('admin:workspaceDraft') : t('admin:channelDrawerDesc')}
       icon={<ProviderMark provider={form.provider} />}
-      hint={inlineDirty ? t('admin:workspaceIndependent') : mainDirty ? t('admin:regUnsaved') : undefined}
+      hint={hint()}
       aside={<GuidedSummaryCard title={t('admin:workspaceSummary')}>
         <GuidedSummaryRow label={t('admin:provider')} value={form.provider} mono />
         <GuidedSummaryRow label={t('admin:groupModels')} value={models.length} />
@@ -247,8 +260,8 @@ export function ChannelDrawer({
           {baseline.api_base !== form.api_base && <p>{t('admin:apiBase')}</p>}
           {(JSON.stringify(baseline.models) !== JSON.stringify(models) || JSON.stringify(baseline.model_mapping) !== JSON.stringify(configuration.model_mapping)) && <p>{labels.models}</p>}
           {(baseline.trust_upstream_usage !== f.trustUsage || JSON.stringify(baseline.settings) !== JSON.stringify(configuration.settings)) && <p>{t('admin:workspaceSettingsChanged')}</p>}
+          {!behaviorValid && <p>{t('admin:channelStatusCodes')}</p>}
         </div>}
-        {inlineDirty && <span className="text-xs leading-5 text-warning-ink">{t('admin:workspaceIndependent')}</span>}
       </GuidedSummaryCard>}
       quickFooter={separate ? <Button variant="outline" onClick={onCancel}>{t(inlineDirty ? 'common:cancel' : 'common:close')}</Button> : undefined}
       footer={
@@ -260,7 +273,7 @@ export function ChannelDrawer({
             className="px-5"
             loading={save.isPending}
             variant={inlineDirty && !mainDirty ? 'outline' : 'default'}
-            disabled={save.isPending || (quick ? !quickValid || !mainDirty : !canSubmit || !settingsValid || (inlineDirty && !mainDirty))}
+            disabled={!canSave}
             onClick={() => save.mutate(configuration)}
           >
             {t(!quick && inlineDirty ? 'admin:saveChannelSettings' : 'common:save')}
@@ -272,12 +285,13 @@ export function ChannelDrawer({
         {!quick && <Tabs
           id={tabsId}
           className="w-full [&_[role=tablist]]:w-full [&_[role=tab]]:flex-1 [&_[role=tab]]:justify-center max-sm:[&_[role=tablist]]:grid max-sm:[&_[role=tablist]]:grid-cols-2 max-sm:[&_[role=tab]]:whitespace-normal max-sm:[&_[role=tab]]:px-1 max-sm:[&_[role=tab]]:text-xs"
-          items={EDIT_TABS.map(id => ({ id, panelId: `${tabsId}-panel-${id}`, label: labels[id] }))}
+          items={EDIT_TABS.map(id => ({
+            id, panelId: `${tabsId}-panel-${id}`, label: labels[id],
+            dirty: pending.some(item => item.tab === id) || errors.some(item => item.tab === id) || undefined,
+          }))}
           active={tab}
           onChange={(id) => setTab(id as EditTab)}
         />}
-
-        {(poolsDirty || egressDirty) && <Alert tone="warning">{t('admin:channelInlineUnsavedHint')}</Alert>}
 
         {account.isError && (
           <Alert
@@ -351,7 +365,7 @@ export function ChannelDrawer({
           active={tab === 'behavior'}
           className={tab === 'behavior' ? 'channel-editor' : undefined}
         >
-          <BehaviorSection f={f} channel={channel} clientsOpen={focus === 'clients'} clientsOnly={quick} />
+          <BehaviorSection f={f} channel={channel} clientsOpen={focus === 'clients'} clientsOnly={quick} onValidChange={setBehaviorValid} />
         </TabPanel>
       </div>
     </EditorSurface>

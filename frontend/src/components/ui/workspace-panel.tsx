@@ -19,15 +19,17 @@ export function WorkspacePanel({ id, labelledBy, active, onEscape, ...workspace 
   useLayoutEffect(() => {
     const node = panel.current
     if (!active || !node || document.activeElement === document.getElementById(labelledBy)) return
-    const target = node.querySelector<HTMLElement>('h2') ?? node
-    target.tabIndex = -1
+    const activeTab = workspace.compactHeader && window.matchMedia('(width < 40rem)').matches
+      ? node.querySelector<HTMLElement>('[role=tab][aria-selected=true]') : null
+    const target = activeTab ?? node.querySelector<HTMLElement>('h2') ?? node
+    if (!activeTab) target.tabIndex = -1
     const frame = requestAnimationFrame(() => {
       if (node.contains(document.activeElement) || node.hidden) return
       target.focus({ preventScroll: true })
     })
     if (node.getBoundingClientRect().top < 0) node.scrollIntoView({ block: 'start', behavior: 'instant' })
     return () => cancelAnimationFrame(frame)
-  }, [active, labelledBy])
+  }, [active, labelledBy, workspace.compactHeader])
   useEffect(() => {
     if (!active || !onEscape) return
     const escape = (event: KeyboardEvent) => {

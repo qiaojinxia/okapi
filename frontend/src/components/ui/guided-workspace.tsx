@@ -23,7 +23,8 @@ interface GuidedWorkspaceProps {
   aside?: ReactNode
   wideAside?: boolean
   /// 底部固定操作栏左侧状态提示（例如当前步骤还缺哪些必填项）。
-  hint?: string | null
+  hint?: ReactNode
+  compactHeader?: boolean
   /// 底部固定操作栏动作区（上一步 / 下一步 / 创建等）。
   footer: ReactNode
   dataSlot?: string
@@ -45,6 +46,7 @@ export function GuidedWorkspace({
   steps,
   aside,
   wideAside,
+  compactHeader,
   hint,
   footer,
   dataSlot = 'guided-workspace',
@@ -59,7 +61,7 @@ export function GuidedWorkspace({
       className={cn('flex min-w-0 flex-col gap-4 animate-fade-in', className)}
     >
       <Card className="@container/workspace overflow-clip">
-        <div className="flex flex-col gap-4 border-b border-border/80 bg-card px-4 py-3 sm:px-5">
+        <div className={cn('flex flex-col gap-4 border-b border-border/80 bg-card px-4 py-3 sm:px-5', compactHeader && 'max-sm:sr-only')}>
           <div className="flex flex-wrap items-start justify-between gap-3 @max-[28rem]/workspace:flex-col">
             <div className="flex min-w-0 max-w-full flex-1 items-start gap-3 [&>svg]:shrink-0">
               {icon}

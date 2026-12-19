@@ -170,9 +170,10 @@ export function ConnectionSection({
       ? CHANNEL_VENDOR_PRESETS
       : CHANNEL_VENDOR_PRESETS.filter((p) => p.category === vendorCategory)
   const baseField = <div className="flex flex-col gap-1.5">
-    <Label htmlFor="d-base">{t('admin:apiBase')}</Label>
-    <Input id="d-base" value={form.api_base} placeholder={defaultBase ?? apiBasePlaceholder(form.provider, account.descriptor)} required={endpointRequired}
-      onChange={(e) => setForm((f) => ({ ...f, api_base: e.target.value }))} />
+    <Field htmlFor="d-base" label={t('admin:apiBase')} error={isEdit && !f.endpointValid ? t('admin:channelStepNeedEndpoint') : undefined}>
+      <Input id="d-base" value={form.api_base} placeholder={defaultBase ?? apiBasePlaceholder(form.provider, account.descriptor)} required={endpointRequired}
+        onChange={(e) => setForm((f) => ({ ...f, api_base: e.target.value }))} />
+    </Field>
     {needsVersionSegment(form.provider, form.api_base, account.descriptor) && (
       <p role="note" className="text-xs text-warning-ink">{t('admin:apiBaseVersionHint', { example: apiBasePlaceholder(form.provider, account.descriptor) })}</p>
     )}
@@ -346,14 +347,11 @@ export function ConnectionSection({
           </div>
         )}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="d-name">{t('admin:channelName')}</Label>
-            <Input
-              id="d-name"
-              value={form.name}
-              onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
-            />
-          </div>
+          <Field htmlFor="d-name" label={t('admin:channelName')}
+            error={isEdit && form.name.trim() === '' ? t('admin:channelNameRequired') : undefined}>
+            <Input id="d-name" value={form.name}
+              onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} />
+          </Field>
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="d-provider">{t('admin:provider')}</Label>
             {isEdit ? (

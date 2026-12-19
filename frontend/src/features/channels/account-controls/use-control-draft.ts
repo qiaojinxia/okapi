@@ -24,10 +24,11 @@ export function useControlDraft(value: AccountControl | undefined, capabilities:
   const validNumber = (name: keyof typeof numbers, min: number, max: number) =>
     /^\d+$/.test(numbers[name]) && Number.isSafeInteger(Number(numbers[name])) && Number(numbers[name]) >= min && Number(numbers[name]) <= max
   const commonValid = commonNumbers.every(([name, , min, max]) => validNumber(name, min, max))
-  const quotaValid = !subscription || !capabilities?.quota || quotaWindows.every((seconds) => {
+  const validQuota = (seconds: number) => {
     const limit = parseLimit(quotaText(seconds))
     return limit !== null && (limit === undefined || limit <= 100)
-  })
+  }
+  const quotaValid = !subscription || !capabilities?.quota || quotaWindows.every(validQuota)
   // 本地上限任何渠道都能设，所以不看是不是订阅渠道
   const tokenLimit = parseLimit(tokenDraft)
   const tokenValid = tokenLimit !== null
@@ -77,7 +78,7 @@ export function useControlDraft(value: AccountControl | undefined, capabilities:
   const setRenewal = (enabled: boolean) => onChange({ ...policy, refresh_mode: enabled ? 'managed' : 'external' })
   const commonChanged = commonNumbers.some(([name]) => policy[name] !== defaults[name])
   return { policy, legacyUsage, numbers, validNumber, commonValid, commonChanged,
-    quotaWindows, quotaText, quotaValid, changeQuota, tokenDraft, tokenPeriod, tokenValid,
+    quotaWindows, quotaText, validQuota, quotaValid, changeQuota, tokenDraft, tokenPeriod, tokenValid,
     changeTokens, changeTokenPeriod, costDraft, costPeriod, costValid, changeCost, changeCostPeriod,
     refreshValid, changeNumber, setRenewal }
 }

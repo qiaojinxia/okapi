@@ -88,6 +88,7 @@ export function ChannelEgress({
         </div>
       )}
       <Button
+        data-channel-save="egress"
         size="sm"
         variant="outline"
         className="self-start"

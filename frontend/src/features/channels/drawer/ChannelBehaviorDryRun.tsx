@@ -217,12 +217,14 @@ export function ChannelBehaviorDryRun({
   models,
   modelMapping,
   settings,
+  behaviorValid,
 }: {
   provider: string
   apiBase: string
   models: string[]
   modelMapping: Record<string, string>
   settings: ChannelSettings
+  behaviorValid: boolean
 }) {
   const { t } = useTranslation()
   const initialModel = models[0] ?? 'gpt-5'
@@ -254,8 +256,9 @@ export function ChannelBehaviorDryRun({
       }),
   })
 
+  const canRun = behaviorValid && model.trim() !== '' && !run.isPending
   const handleRun = () => {
-    if (model.trim() === '') return
+    if (!canRun) return
     let parsed: unknown
     try {
       parsed = JSON.parse(bodyText)
@@ -417,7 +420,7 @@ export function ChannelBehaviorDryRun({
             type="button"
             size="sm"
             loading={run.isPending}
-            disabled={model.trim() === '' || run.isPending}
+            disabled={!canRun}
             onClick={handleRun}
           >
             <Play aria-hidden className="h-3.5 w-3.5" />

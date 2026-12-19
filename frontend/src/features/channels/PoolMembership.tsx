@@ -255,6 +255,7 @@ export function PoolMembership({
     >
       <PoolMembershipEditor value={members} onChange={setMembers} />
       <Button
+        data-channel-save="pools"
         size="sm"
         variant="outline"
         className="self-start"

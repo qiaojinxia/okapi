@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { costMilliToRatio, type ChannelRow } from '@/features/channels/types'
 import { numberFormat } from '@/lib/intl-cache'
@@ -23,6 +24,7 @@ export function ScheduleSection({ f, channel, original, limitsOpen, scheduleOpen
   onDone: () => void
 }) {
   const { t, i18n } = useTranslation()
+  const [expanded, setExpanded] = useState(Boolean(scheduleOpen))
   const isEdit = channel !== undefined
   const { form, setForm, costMilli, settings, setSettings, setControlValid, newConcurrency, setNewConcurrency, concurrencyValid, priority, importToken } = f
   if (only === 'schedule' && original) {
@@ -63,6 +65,8 @@ export function ScheduleSection({ f, channel, original, limitsOpen, scheduleOpen
       </section>
     )
   }
+  const priorityError = priority === null ? t('admin:channelQuickPriorityInvalid') : undefined
+  const costError = costMilli === null ? t('admin:channelQuickCostInvalid') : undefined
   const scheduleCustom = form.priority !== '0' || form.cost !== '1'
   const scheduleSummary = scheduleCustom
     ? t('admin:channelScheduleSummary', { priority: form.priority, cost: form.cost })
@@ -74,37 +78,34 @@ export function ScheduleSection({ f, channel, original, limitsOpen, scheduleOpen
         <KeyRecovery row={keyChannel.keys[0]} channelId={keyChannel.id} onDone={onDone} />
       )}
       {(!only || only === 'schedule') && <OptionalSection id="channel-schedule-options" title={t('admin:channelScheduleOptions')} hint={t('admin:groupScheduleHint')}
-        defaultOpen={scheduleOpen}
+        defaultOpen={expanded}
+        onOpenChange={setExpanded}
         summary={scheduleSummary}
-        error={costMilli === null ? t('errors:bad_request', { param: 'cost_milli' })
-          : priority === null ? t('errors:bad_request', { param: 'priority' }) : undefined}>
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="d-priority">{t('admin:priority')}</Label>
+        hideSummaryWhenOpen
+        error={expanded ? undefined : [priorityError, costError].filter(Boolean).join(' ')}>
+        <Field htmlFor="d-priority" label={t('admin:priority')} error={priorityError}>
           <Input
             id="d-priority"
             className="w-24"
             inputMode="numeric"
             value={form.priority}
-            aria-invalid={priority === null}
             onChange={(e) => setForm((f) => ({ ...f, priority: e.target.value }))}
           />
-        </div>
+        </Field>
         <Field
           label={t('admin:channelCostMilli')}
           htmlFor="d-cost"
           hint={t('admin:channelCostMilliHint')}
-          error={costMilli === null ? t('errors:bad_request', { param: 'cost_milli' }) : undefined}
+          error={costError}
+          trailing={<span aria-hidden className="order-first text-sm text-muted-foreground">×</span>}
         >
-          <div className="flex items-center gap-2">
-            <span className="text-sm text-muted-foreground">×</span>
-            <Input
-              id="d-cost"
-              className="w-24"
-              inputMode="decimal"
-              value={form.cost}
-              onChange={(e) => setForm((f) => ({ ...f, cost: e.target.value }))}
-            />
-          </div>
+          <Input
+            id="d-cost"
+            className="w-24"
+            inputMode="decimal"
+            value={form.cost}
+            onChange={(e) => setForm((f) => ({ ...f, cost: e.target.value }))}
+          />
         </Field>
       </OptionalSection>}
 

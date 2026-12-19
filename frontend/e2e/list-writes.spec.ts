@@ -1457,20 +1457,20 @@ test('通知配置：间隔保留原始输入，非法值定位到字段，留�
   expect(posts[1]).toEqual({ key: 'notify_channels', value: [{ ...channel, min_interval_secs: 0 }] })
 })
 
-// 右下角的提示框可能正好盖在页脚按钮上：鼠标移去点按钮就是悬停。一句话的成功提示悬停也照常消失，
-// 否则它会一直挡着（连续保存两次就卡住）；错误提示悬停时停住，留时间读完。
-test('提示框：成功提示悬停照常消失不挡按钮，错误提示悬停时停住、移开后再消失', async ({ page }) => {
+test('右上角提示：简短成功消息照常消失，错误悬停时暂停、移开后再消失', async ({ page }) => {
   await page.clock.install()
   const channel = { type: 'webhook', url: 'https://hooks.example.com/okapi', events: ['drift'], min_interval_secs: 60 }
   const { open, panel, posts } = await prepareNotifications(page, [channel])
   await open()
-  const toasts = page.locator('[aria-live="polite"]')
+  const toasts = page.locator('[data-slot=toaster][aria-live="polite"]')
   const save = panel.getByRole('button', { name: '保存', exact: true })
   await save.click()
   await expect.poll(() => posts.length).toBe(1)
   const success = toasts.getByRole('status').filter({ hasText: '已保存' })
   await expect(success).toBeVisible()
   await success.hover()
+  const inset = await success.evaluate(node => [node.offsetTop, innerWidth - node.offsetLeft - node.offsetWidth])
+  expect(inset).toEqual([20, 20])
   await page.clock.runFor(4_000)
   await expect(success).toHaveCount(0)
 

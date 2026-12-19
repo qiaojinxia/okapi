@@ -157,7 +157,8 @@ test('Phase 1: ChannelDrawer 切签不丢调度池草稿、提示区块内未保
   const poolsSection = drawer.locator('#channel-pools')
   await poolsSection.locator('summary').click()
   await drawer.getByRole('checkbox', { name: 'premium', exact: true }).check()
-  await expect(drawer.getByText(/调度池或出口代理区有未点击区块内保存的修改/)).toBeVisible()
+  await expect(drawer.locator('footer')).toContainText('调度池尚未保存')
+  await expect(drawer.locator('footer').getByRole('button', { name: '去保存' })).toBeVisible()
 
   await drawer.getByRole('tab', { name: '接入信息', exact: true }).click()
   await drawer.getByRole('tab', { name: '模型与调度池', exact: true }).click()

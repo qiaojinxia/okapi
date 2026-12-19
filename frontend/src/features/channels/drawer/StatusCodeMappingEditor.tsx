@@ -10,11 +10,20 @@ interface StatusRow {
   to: string
 }
 
-function validErrorStatus(raw: string): number | null {
-  const trimmed = raw.trim()
-  if (!/^\d{3}$/.test(trimmed)) return null
-  const n = Number(trimmed)
-  return n >= 400 && n <= 599 ? n : null
+export function validErrorStatus(raw: string) {
+  return /^[45]\d{2}$/.test(raw.trim())
+}
+
+function checkRows(rows: StatusRow[]) {
+  const sources = new Set<string>()
+  const checked = rows.map((row) => {
+    const from = row.from.trim()
+    const fromBad = !validErrorStatus(from)
+    const duplicate = sources.has(from)
+    if (!fromBad) sources.add(from)
+    return { ...row, fromBad, duplicate, toBad: !validErrorStatus(row.to) }
+  })
+  return { rows: checked, valid: checked.every((r) => !r.fromBad && !r.duplicate && !r.toBad) }
 }
 
 /// 渠道级上游错误状态码归一化映射（`settings.status_code_mapping`）。
@@ -22,27 +31,23 @@ function validErrorStatus(raw: string): number | null {
 export function StatusCodeMappingEditor({
   value,
   onChange,
+  onValidChange,
 }: {
   value: Record<string, number>
   onChange: (next: Record<string, number>) => void
+  onValidChange: (valid: boolean) => void
 }) {
   const { t } = useTranslation()
   const seq = useRef(0)
-  const [rows, setRows] = useState<StatusRow[]>(() =>
+  const [rows, setRows] = useState(() => checkRows(
     Object.entries(value).map(([from, to]) => ({ id: seq.current++, from, to: String(to) })),
-  )
+  ).rows)
 
   const commit = (next: StatusRow[]) => {
-    setRows(next)
-    const obj: Record<string, number> = {}
-    for (const row of next) {
-      const fromCode = validErrorStatus(row.from)
-      const toCode = validErrorStatus(row.to)
-      if (fromCode !== null && toCode !== null) {
-        obj[String(fromCode)] = toCode
-      }
-    }
-    onChange(obj)
+    const checked = checkRows(next)
+    setRows(checked.rows)
+    onValidChange(checked.valid)
+    if (checked.valid) onChange(Object.fromEntries(next.map((r) => [r.from.trim(), Number(r.to)])))
   }
 
   const updateRow = (id: number, patch: Partial<StatusRow>) =>
@@ -60,29 +65,32 @@ export function StatusCodeMappingEditor({
       </div>
 
       {rows.map((row) => {
-        const fromBad = row.from.trim() !== '' && validErrorStatus(row.from) === null
-        const toBad = row.to.trim() !== '' && validErrorStatus(row.to) === null
+        const { fromBad, toBad, duplicate } = row
+        const errorId = `channel-status-${row.id}-error`
+        const duplicateId = `channel-status-${row.id}-duplicate`
         return (
           <div
             key={row.id}
             data-slot="status-code-mapping-row"
-            className="flex items-center gap-2 rounded-lg border border-border/65 bg-card/75 p-2"
+            className="grid grid-cols-[minmax(0,7rem)_auto_minmax(0,7rem)_1fr] items-center gap-2 rounded-lg border border-border/65 bg-card/75 p-2"
           >
             <Input
-              className="h-8 w-28 font-mono text-base md:text-xs"
+              className="h-8 min-w-0 font-mono text-base md:text-xs"
               inputMode="numeric"
               value={row.from}
-              aria-invalid={fromBad}
+              aria-invalid={fromBad || duplicate}
+              aria-describedby={duplicate ? duplicateId : fromBad ? errorId : undefined}
               placeholder="503"
               aria-label={t('admin:statusCodeMappingFrom')}
               onChange={(e) => updateRow(row.id, { from: e.target.value })}
             />
             <ArrowRight aria-hidden className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
             <Input
-              className="h-8 w-28 font-mono text-base md:text-xs"
+              className="h-8 min-w-0 font-mono text-base md:text-xs"
               inputMode="numeric"
               value={row.to}
               aria-invalid={toBad}
+              aria-describedby={toBad ? errorId : undefined}
               placeholder="429"
               aria-label={t('admin:statusCodeMappingTo')}
               onChange={(e) => updateRow(row.id, { to: e.target.value })}
@@ -97,6 +105,12 @@ export function StatusCodeMappingEditor({
             >
               <Trash2 className="h-3.5 w-3.5" />
             </Button>
+            {(fromBad || toBad || duplicate) && (
+              <p role="alert" className="col-span-full flex flex-col text-xs leading-5 text-destructive-ink">
+                {duplicate && <span id={duplicateId}>{t('admin:channelMappingDuplicate')}</span>}
+                {(fromBad || toBad) && <span id={errorId}>{t('admin:channelHttpStatusInvalid')}</span>}
+              </p>
+            )}
           </div>
         )
       })}

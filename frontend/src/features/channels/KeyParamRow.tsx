@@ -126,7 +126,7 @@ export function KeyParamRow({
   const summary = t('admin:channelKeySummary', { concurrency: conc || t('admin:channelLimitUnlimited'), weight })
   const failures = row.status === 1 && row.failed_count > 0 ? t('admin:keyFails', { n: row.failed_count }) : ''
   return (
-    <div data-slot="channel-key-row" className={cn('min-w-0 border-t border-border', showIdentity ? 'py-1' : 'first:border-t-0')}>
+    <div data-slot="channel-key-row" data-dirty={dirty || undefined} className={cn('min-w-0 border-t border-border', showIdentity ? 'py-1' : 'first:border-t-0')}>
       {showIdentity && (row.status === 1
         ? <Badge variant="success" dot className="font-mono">#{row.id}</Badge>
         : <KeyRecovery row={row} channelId={channelId} onDone={onDone} showIdentity />)}
@@ -147,7 +147,7 @@ export function KeyParamRow({
                 inputMode="numeric" onChange={e => setWeight(e.target.value)} />
             </div>
             <div className="flex h-9 items-center max-md:h-11">
-              <Button size="sm" variant={dirty ? 'default' : 'outline'} className="max-md:min-h-11" disabled={save.isPending || !valid || !dirty} onClick={() => save.mutate({ weight, conc })}>
+              <Button data-channel-save="keys" size="sm" variant={dirty ? 'default' : 'outline'} className="max-md:min-h-11" disabled={save.isPending || !valid || !dirty} onClick={() => save.mutate({ weight, conc })}>
                 {t('admin:saveKeyOptions')}
               </Button>
             </div>

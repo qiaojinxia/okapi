@@ -47,18 +47,17 @@ function push(input: ToastInput): number {
     tone,
     title: input.title,
     description: input.description,
-    // 错误多停 2s 且悬停/键盘聚焦均暂停（WCAG 2.2.1）；移开/失焦后自动收起，避免长期遮挡右下角抽屉页脚按钮
     duration: input.duration ?? (tone === 'error' ? 6_000 : 3_600),
   }
   items = [
+    item,
     ...items.filter(
       (existing) =>
         existing.tone !== item.tone ||
         existing.title !== item.title ||
         existing.description !== item.description,
     ),
-    item,
-  ].slice(-MAX_VISIBLE)
+  ].slice(0, MAX_VISIBLE)
   emit()
   return id
 }
@@ -98,7 +97,8 @@ export function Toaster() {
   }, [])
   return (
     <div
-      className="pointer-events-none fixed inset-x-0 bottom-0 z-[70] flex flex-col items-center gap-2 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:items-end sm:p-6"
+      data-slot="toaster"
+      className="pointer-events-none fixed top-0 inset-x-0 z-[70] flex flex-col items-end gap-2 pt-[max(var(--inset),env(safe-area-inset-top))] pr-[max(var(--inset),env(safe-area-inset-right))] pl-[max(var(--inset),env(safe-area-inset-left))] [--inset:0.75rem] sm:[--inset:1.25rem]"
       aria-live="polite"
       aria-relevant="additions text"
     >
@@ -117,8 +117,6 @@ function ToastCard({ item, ref }: { item: ToastItem; ref?: React.Ref<HTMLDivElem
   const reduced = useReducedMotion()
   const [paused, setPaused] = useState(false)
   const Icon = TONE[item.tone].icon
-  // 悬停或键盘聚焦暂停计时：正要读错误详情时消息滑走是最恼人的交互。只对要读的消息暂停（错误、警告、
-  // 带说明的）：一句话的成功提示盖在右下角按钮上时，鼠标移过去点按钮就是悬停，暂停会让它一直挡着。
   const pausable = item.tone === 'error' || item.tone === 'warning' || item.description !== undefined
 
   useEffect(() => {
@@ -130,22 +128,22 @@ function ToastCard({ item, ref }: { item: ToastItem; ref?: React.Ref<HTMLDivElem
   return (
     <m.div
       ref={ref}
-      layout="position"
+      layout={reduced ? false : 'position'}
       role={isPresent ? (item.tone === 'error' ? 'alert' : 'status') : undefined}
       aria-hidden={!isPresent || undefined}
       onMouseEnter={pausable ? () => setPaused(true) : undefined}
       onMouseLeave={pausable ? () => setPaused(false) : undefined}
       onFocus={pausable ? () => setPaused(true) : undefined}
       onBlur={pausable ? () => setPaused(false) : undefined}
-      initial={reduced ? { opacity: 0 } : { opacity: 0, y: 16, scale: 0.96 }}
-      animate={reduced ? { opacity: 1, transition: REDUCED_FADE } : { opacity: 1, y: 0, scale: 1, transition: SPRING_SNAPPY }}
+      initial={reduced ? { opacity: 0 } : { opacity: 0, x: 12, y: -8, scale: 0.98 }}
+      animate={reduced ? { opacity: 1, transition: REDUCED_FADE } : { opacity: 1, x: 0, y: 0, scale: 1, transition: SPRING_SNAPPY }}
       exit={
         reduced
           ? { opacity: 0, transition: REDUCED_FADE }
-          : { opacity: 0, y: -8, scale: 0.97, filter: 'blur(3px)', transition: POPOVER_EXIT }
+          : { opacity: 0, x: 8, y: -4, scale: 0.98, transition: POPOVER_EXIT }
       }
       className={cn(
-        'flex w-full max-w-sm items-start gap-3 rounded-xl border bg-popover p-3.5 pr-2.5 text-sm shadow-popover',
+        'flex w-fit min-w-[min(13rem,100%)] max-w-full origin-top-right items-start gap-3 rounded-xl border bg-popover p-3.5 pr-2.5 text-sm shadow-popover sm:max-w-sm',
         isPresent ? 'pointer-events-auto' : 'pointer-events-none',
         TONE[item.tone].border,
       )}

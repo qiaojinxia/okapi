@@ -18,6 +18,7 @@ import {
   type OverrideOp,
   type RequestOverrideRule,
 } from '@/features/channels/types'
+import { validErrorStatus } from './StatusCodeMappingEditor'
 
 interface ConditionDraft {
   id: number
@@ -79,6 +80,10 @@ function toDraft(rule: RequestOverrideRule, nextId: () => number): RuleDraft {
   }
 }
 
+function invalidStatus(rule: RuleDraft) {
+  return rule.op === 'return_error' && !validErrorStatus(rule.statusText)
+}
+
 function toWire(draft: RuleDraft): RequestOverrideRule {
   const conditions: OverrideCondition[] = draft.conditions
     .filter((c) => c.field.trim() !== '')
@@ -130,8 +135,7 @@ function toWire(draft: RuleDraft): RequestOverrideRule {
       rule.value = draft.valueText
       break
     case 'return_error': {
-      const code = Number(draft.statusText.trim())
-      rule.status = Number.isInteger(code) && code >= 400 && code <= 599 ? code : 400
+      rule.status = Number(draft.statusText)
       if (draft.valueText.trim() !== '') {
         rule.value = draft.valueText.trim()
       }
@@ -182,9 +186,11 @@ const OVERRIDE_TEMPLATE_CATEGORIES: readonly ('all' | OverridePresetCategory)[] 
 export function RequestOverridesEditor({
   value,
   onChange,
+  onValidChange,
 }: {
   value: RequestOverrideRule[]
   onChange: (next: RequestOverrideRule[]) => void
+  onValidChange: (valid: boolean) => void
 }) {
   const { t } = useTranslation()
   const seq = useRef(0)
@@ -198,12 +204,17 @@ export function RequestOverridesEditor({
     const incoming = JSON.stringify(value)
     if (incoming !== lastCommittedRef.current) {
       lastCommittedRef.current = incoming
-      setDrafts(value.map((r) => toDraft(r, nextId)))
+      const next = value.map((r) => toDraft(r, nextId))
+      setDrafts(next)
+      onValidChange(!next.some(invalidStatus))
     }
-  }, [value])
+  }, [value, onValidChange])
 
   const commit = (next: RuleDraft[]) => {
     setDrafts(next)
+    const valid = !next.some(invalidStatus)
+    onValidChange(valid)
+    if (!valid) return
     const wired = next.map(toWire)
     lastCommittedRef.current = JSON.stringify(wired)
     onChange(wired)
@@ -290,6 +301,7 @@ export function RequestOverridesEditor({
         <div className="flex flex-col gap-3">
           {drafts.map((rule, idx) => {
             const needsPath = rule.op !== 'return_error'
+            const statusErrorId = invalidStatus(rule) ? `channel-override-${rule.id}-error` : undefined
             const isHeaderOp = rule.op === 'set_header' || rule.op === 'delete_header'
             const needsFrom = rule.op === 'move' || rule.op === 'copy'
             const needsPattern = rule.op === 'replace' || rule.op === 'regex_replace'
@@ -427,8 +439,15 @@ export function RequestOverridesEditor({
                           value={rule.statusText}
                           placeholder="403"
                           aria-label={t('admin:overrideErrorStatus')}
+                          aria-invalid={Boolean(statusErrorId)}
+                          aria-describedby={statusErrorId}
                           onChange={(e) => updateRule(rule.id, { statusText: e.target.value })}
                         />
+                        {statusErrorId && (
+                          <p id={statusErrorId} role="alert" className="text-xs leading-5 text-destructive-ink">
+                            {t('admin:channelHttpStatusInvalid')}
+                          </p>
+                        )}
                       </div>
                       <div className="flex flex-col gap-1 sm:col-span-2">
                         <Label className="text-[11px] text-muted-foreground">{t('admin:overrideErrorReason')}</Label>

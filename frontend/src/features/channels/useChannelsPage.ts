@@ -129,7 +129,8 @@ export function useChannelsPage() {
       /* ignore storage failure */
     }
   }
-  const editing = useWorkspaceEditor<{ channel: ChannelRow; focus?: ChannelEditFocus }>()
+  const editing = useWorkspaceEditor<{ channel: ChannelRow; focus?: ChannelEditFocus; opener: HTMLButtonElement | null }>()
+  const [reentry, setReentry] = useState<{ key: number; opener: HTMLButtonElement | null; jump?: { focus: ChannelEditFocus } }>()
   const can = usePermission()
   const canBatch = can('channel.write')
   const canDiagnose = can('channel.read')
@@ -464,13 +465,15 @@ export function useChannelsPage() {
     resetCreateWorkspace()
     setActiveTab('list')
   }
-  const openEdit = (channel: ChannelRow, focus?: ChannelEditFocus) => {
+  const openEdit = (channel: ChannelRow, focus: ChannelEditFocus | undefined, opener: HTMLButtonElement | null) => {
     if (editing.editor?.item.channel.id === channel.id && (focus !== 'keys' || editing.dirty)) {
+      setReentry({ key: editing.editor.key, opener, jump: focus ? { focus } : undefined })
       editing.setVisible(true)
       return
     }
-    editing.start({ channel, focus }, !!focus && focus !== 'conn')
+    editing.start({ channel, focus, opener }, !!focus && focus !== 'conn')
   }
+  const resumed = reentry?.key === editing.editor?.key ? reentry : undefined
   const current = editing.editor?.item.channel
   const editingChannel = current && (rows.find(c => c.id === current.id) ?? current)
 
@@ -519,6 +522,8 @@ export function useChannelsPage() {
     createDirty,
     setCreateDirty,
     editingChannel,
+    editOpener: resumed ? resumed.opener : editing.editor?.item.opener ?? null,
+    jump: resumed?.jump,
     openEdit,
     diagnosing,
     setDiagnosing,

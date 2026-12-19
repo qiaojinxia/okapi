@@ -64,6 +64,34 @@ export function ChannelsPage() {
   const { editor } = editing
   const fullEdit = editor !== null && !editor.quick
   const viewportRef = useRef<HTMLDivElement>(null)
+  const clickedButton = useRef<HTMLButtonElement | null>(null)
+  const pendingReturn = useRef<HTMLButtonElement | null | undefined>(undefined)
+  const backToList = () => {
+    pendingReturn.current = page.activeTab === 'edit' ? page.editOpener : null
+    page.setActiveTab('list')
+  }
+  useLayoutEffect(() => {
+    if (page.activeTab !== 'list' || pendingReturn.current === undefined) return
+    const opener = pendingReturn.current
+    pendingReturn.current = undefined
+    for (const target of [opener, document.getElementById('channels-tabs-list'), document.getElementById('ch-search')]) {
+      if (!target?.isConnected) continue
+      target.focus({ preventScroll: true })
+      if (document.activeElement !== target) continue
+      const viewport = viewportRef.current
+      if (viewport?.contains(target)) {
+        const controls = viewport.querySelector('[data-slot=channel-list-controls]')
+        const box = target.getBoundingClientRect()
+        const bounds = viewport.getBoundingClientRect()
+        const top = controls?.getBoundingClientRect().bottom ?? bounds.top
+        if (box.top < Math.max(0, top) || box.bottom > Math.min(bounds.bottom, window.innerHeight)) {
+          target.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' })
+        }
+      }
+      break
+    }
+  }, [page.activeTab])
+
   const [reviewing, setReviewing] = useState(false)
   const selectionCount = page.activeTab === 'list' && page.canBatch ? page.picked.size : 0
   const selection = [...page.picked.values()]
@@ -135,7 +163,10 @@ export function ChannelsPage() {
       togglePin: (c) => target(c)?.setPinned.mutate({ id: c.id, pinned: !c.pinned }),
       test: (c) => target(c)?.test.mutate(c),
       balance: (c) => target(c)?.balance.mutate(c),
-      edit: (c, focus) => target(c)?.openEdit(c, focus),
+      edit: (c, focus) => {
+        const active = document.activeElement
+        target(c)?.openEdit(c, focus, clickedButton.current ?? (active instanceof HTMLButtonElement ? active : null))
+      },
       tryOut: (c) => target(c)?.setTrying(c),
       verify: (c) => target(c)?.setVerifying(c),
       duplicate: (c) => target(c)?.duplicate.mutate(c),
@@ -178,7 +209,7 @@ export function ChannelsPage() {
   })
 
   const listControlBar = (
-    <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-2 px-1 py-1 sm:px-4">
+    <div data-slot="channel-list-controls" className="flex flex-wrap items-center justify-between gap-x-2 gap-y-2 px-1 py-1 sm:px-4">
       <Checkbox
         checked={page.allPicked}
         disabled={!page.canBatch || batchLocked || page.visibleRows.length === 0}
@@ -247,7 +278,7 @@ export function ChannelsPage() {
             : page.filtered || page.attentionOnly ? probeHint : undefined}
         action={
           showWorkspace ? (
-            <Button variant="outline" onClick={() => page.setActiveTab('list')}>
+            <Button variant="outline" onClick={backToList}>
               <ArrowLeft aria-hidden className="h-4 w-4" />
               {t('admin:channelBackToList')}
             </Button>
@@ -279,7 +310,10 @@ export function ChannelsPage() {
 
       <Tabs
         id="channels-tabs"
-        className={!showWorkspace && !fullEdit && !page.createDirty && !page.createTemplate ? 'max-md:hidden' : undefined}
+        className={cn(
+          !showWorkspace && !fullEdit && !page.createDirty && !page.createTemplate && 'max-md:hidden',
+          fullEdit && 'max-sm:[&_[role=tab]]:px-1.5 max-sm:[&_[role=tab]]:text-[13px] max-sm:[&_[role=tab]_svg]:hidden max-sm:[&_#channels-tabs-edit_.truncate]:whitespace-normal max-sm:[&_#channels-tabs-edit_.truncate]:[overflow-wrap:anywhere]',
+        )}
         variant="underline"
         ariaLabel={t('admin:channelsTitle')}
         active={page.activeTab}
@@ -299,8 +333,8 @@ export function ChannelsPage() {
             panelId: 'channels-panel-create',
             dirty: page.createDirty,
           }] : []),
-          ...(page.canWrite && fullEdit ? [{ id: 'edit', panelId: 'channels-panel-edit', dirty: editing.dirty,
-            label: t('admin:editChannel', { name: shownChannelName(editor.item.channel) }) }] : []),
+          ...(page.canWrite && fullEdit && editingChannel ? [{ id: 'edit', panelId: 'channels-panel-edit', dirty: editing.dirty,
+            label: t('admin:editChannel', { name: shownChannelName(editingChannel) }) }] : []),
         ]}
       />
       {editing.dialog}
@@ -444,6 +478,11 @@ export function ChannelsPage() {
             <div
               ref={viewportRef}
               data-slot="table-viewport"
+              onClickCapture={({ target, currentTarget }) => {
+                clickedButton.current = target instanceof Element && currentTarget.contains(target)
+                  ? target.closest('button') ?? target.closest('[data-slot="channel-quota"]')?.querySelector('button') ?? null
+                  : null
+              }}
               aria-busy={page.channels.isPlaceholderData || undefined}
               className="min-h-0 min-w-0 w-full flex-1 overflow-y-auto overscroll-contain px-0.5 pb-1"
             >
@@ -574,6 +613,7 @@ export function ChannelsPage() {
           key={editor.key}
           channel={editingChannel}
           focus={editor.item.focus}
+          jump={page.jump}
           quick={editor.quick}
           active={page.activeTab === 'edit'}
           onExpand={editing.expand}

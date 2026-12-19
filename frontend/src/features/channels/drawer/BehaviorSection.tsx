@@ -1,5 +1,6 @@
+import { useLayoutEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { ChannelRow } from '@/features/channels/types'
+import type { ChannelRow, ChannelSettings } from '@/features/channels/types'
 import { Label } from '@/components/ui/input'
 import { OptionalSection } from '@/components/ui/optional-section'
 import { AllowedClientsEditor } from '@/features/channels/AllowedClientsEditor'
@@ -20,17 +21,33 @@ import { ExtraHeadersEditor, InjectFieldsEditor } from './request-editors'
 import { AdvancedRoutesEditor } from './AdvancedRoutesEditor'
 import { ChannelBehaviorDryRun } from './ChannelBehaviorDryRun'
 import { RequestOverridesEditor } from './RequestOverridesEditor'
-import { StatusCodeMappingEditor } from './StatusCodeMappingEditor'
+import { StatusCodeMappingEditor, validErrorStatus } from './StatusCodeMappingEditor'
+
+export function behaviorSettingsValid(settings: ChannelSettings) {
+  const mappings = Object.entries(settings.status_code_mapping ?? {})
+  return mappings.every(([from, to]) => validErrorStatus(from) && validErrorStatus(String(to)))
+    && new Set(mappings.map(([from]) => from.trim())).size === mappings.length
+    && (settings.request_overrides ?? []).every((rule) =>
+      rule.op !== 'return_error' || rule.status === undefined || validErrorStatus(String(rule.status)),
+    )
+}
 
 /// 「请求与计费行为」（只在编辑时有）：客户端模拟、思考内容、按响应模型计费、请求改写。
-export function BehaviorSection({ f, channel, clientsOpen, clientsOnly }: {
+export function BehaviorSection({ f, channel, clientsOpen, clientsOnly, onValidChange }: {
   clientsOnly?: boolean
   f: ChannelForm
   channel: ChannelRow
   clientsOpen?: boolean
+  onValidChange: (valid: boolean) => void
 }) {
   const { t } = useTranslation()
   const { form, settings, setSettings, account, trustUsage, setTrustUsage } = f
+  const [rulesValid, setRulesValid] = useState(true)
+  const [mappingValid, setMappingValid] = useState(true)
+  const valid = rulesValid && mappingValid && behaviorSettingsValid(settings)
+  useLayoutEffect(() => {
+    if (!clientsOnly) onValidChange(valid)
+  }, [clientsOnly, onValidChange, valid])
   const descriptor = account.descriptor
   const behaviorCustom = settings.thinking_to_content || settings.bill_by_response_model
     || trustUsage !== f.oauth
@@ -123,18 +140,24 @@ export function BehaviorSection({ f, channel, clientsOpen, clientsOnly }: {
         />
         <RequestOverridesEditor
           value={settings.request_overrides ?? []}
+          onValidChange={setRulesValid}
           onChange={(request_overrides) =>
-            setSettings(({ request_overrides: _drop, ...s }) =>
-              request_overrides.length === 0 ? s : { ...s, request_overrides },
-            )
+            setSettings((settings) => {
+              if (request_overrides.length) return { ...settings, request_overrides }
+              const { request_overrides: _drop, ...rest } = settings
+              return rest
+            })
           }
         />
         <StatusCodeMappingEditor
           value={settings.status_code_mapping ?? {}}
+          onValidChange={setMappingValid}
           onChange={(status_code_mapping) =>
-            setSettings(({ status_code_mapping: _drop, ...s }) =>
-              Object.keys(status_code_mapping).length === 0 ? s : { ...s, status_code_mapping },
-            )
+            setSettings((settings) => {
+              if (Object.keys(status_code_mapping).length) return { ...settings, status_code_mapping }
+              const { status_code_mapping: _drop, ...rest } = settings
+              return rest
+            })
           }
         />
         {isStaticKeyProvider(channel.provider, descriptor) && (
@@ -155,6 +178,7 @@ export function BehaviorSection({ f, channel, clientsOpen, clientsOnly }: {
         models={f.models}
         modelMapping={f.modelMapping}
         settings={settings}
+        behaviorValid={valid}
       />
       </>}
     </>
