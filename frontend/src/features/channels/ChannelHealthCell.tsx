@@ -229,8 +229,8 @@ export function LastBalance({
     : null
   return (
     <div data-slot="channel-balance" className="flex min-w-0 flex-col gap-1" title={t('admin:balanceProbe', { probe: balance.probe })}>
-      <div className="flex min-w-0 items-center justify-between gap-2">
-        <span className="text-[11px] leading-4 font-medium text-muted-foreground">
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
+        <span className="text-xs leading-4 font-medium text-muted-foreground">
           {t('admin:channelBalanceLabel')}
         </span>
         {onRefresh ? (
@@ -252,7 +252,7 @@ export function LastBalance({
         )}
       </div>
       <div className="flex min-w-0 items-center gap-3">
-        <span className={cn('shrink-0 text-[17px] leading-5 font-semibold tracking-[-0.015em] tabular-nums', balance.balance_micro <= 0 ? 'text-destructive-ink' : 'text-foreground')}>
+        <span className={cn('min-w-0 text-base leading-5 font-semibold tracking-[-0.015em] tabular-nums [overflow-wrap:anywhere]', balance.balance_micro <= 0 ? 'text-destructive-ink' : 'text-foreground')}>
           {formatUpstreamBalance(balance.balance_micro, balance.currency, i18n.language, true)}
         </span>
         {usedPct !== null && (
@@ -360,7 +360,7 @@ function HealthBars({ hourly: slots, variant }: { hourly: ChannelHourlyBucket[];
   })()
 
   return (
-    <span className={cn('flex w-full min-w-0 flex-col gap-0.5', variant === 'compact' && 'col-start-1 max-w-[24rem]')} title="">
+    <span className={cn('flex w-full min-w-0 flex-col gap-0.5', variant === 'compact' && 'col-start-1')} title="">
       <Tooltip content={hoverCard} className="block w-full">
         <span
           data-slot="health-24h-bars"
@@ -383,7 +383,8 @@ function HealthBars({ hourly: slots, variant }: { hourly: ChannelHourlyBucket[];
                 <span
                   aria-hidden
                   className={cn(
-                    'block w-2/3 max-w-1.5 rounded-[2px] transition-[scale,opacity,filter] duration-100',
+                    'block w-2/3 rounded-[2px] transition-[scale,opacity,filter] duration-100',
+                    variant === 'compact' ? 'max-w-2.5' : 'max-w-1.5',
                     SLOT_BAR_CLASS[state],
                     hovered && 'motion-safe:scale-y-115 brightness-110',
                     hoveredIdx !== null && !hovered && 'opacity-65',
@@ -431,8 +432,8 @@ export function Health24h({
       layout === 'list' && '@min-[26rem]/health:col-start-2 @min-[26rem]/health:row-span-2 @min-[26rem]/health:row-start-1 @min-[26rem]/health:max-w-52 @min-[26rem]/health:justify-end')}>
       {(p50 != null || p95 != null) && (
         <span className="[overflow-wrap:anywhere]">
-          TTFT {p50 != null && <>p50 <span className="font-medium text-foreground/80">{formatCount(p50, i18n.language)} ms</span></>}
-          {p95 != null && <>{p50 != null && ' · '}p95 <span className="font-medium text-foreground/80">{formatCount(p95, i18n.language)} ms</span></>}
+          TTFT {p50 != null && <span className="inline-block">p50 <span className="font-medium text-foreground">{formatCount(p50, i18n.language)} ms</span></span>}
+          {p95 != null && <>{p50 != null && ' · '}<span className="inline-block">p95 <span className="font-medium text-foreground">{formatCount(p95, i18n.language)} ms</span></span></>}
         </span>
       )}
       {stat.failovers > 0 && <Badge variant="warning">{t('admin:statFailovers')} {formatCount(stat.failovers, i18n.language)}</Badge>}
@@ -448,7 +449,7 @@ export function Health24h({
         title={p95 == null ? t('admin:timelineOpen') : t('admin:health24hHint', { p95 })}
         onClick={() => setOpen(true)}
       >
-        <span data-slot="health-24h" className="col-start-1 flex min-w-0 flex-wrap items-center gap-x-1 gap-y-0.5 text-xs text-muted-foreground tabular-nums @max-[17rem]/health:text-[11px]">
+        <span data-slot="health-24h" className="col-start-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-4 text-muted-foreground tabular-nums">
           {!idle && <span className="inline-flex items-center gap-1 font-medium">
             {errorRate >= WARN_BP && <TriangleAlert aria-hidden className="size-3.5 shrink-0 text-destructive-ink" />}
             <span className={rateColor}>{t(errorRate >= BAD_BP ? 'admin:health24hHighError' : 'admin:health24hErrorRate')}</span>{' '}
@@ -579,7 +580,7 @@ export function ChannelUsage({
   )
   const inner = (
     <>
-      <span className="inline-flex items-center gap-1 text-[11px] leading-4 font-medium whitespace-nowrap text-muted-foreground">
+      <span className="inline-flex items-center gap-1 text-xs leading-4 font-medium whitespace-nowrap text-muted-foreground">
         {channelId !== undefined && (
           <ArrowUpRight
             aria-hidden

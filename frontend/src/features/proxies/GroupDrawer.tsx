@@ -25,12 +25,18 @@ interface MemberDraft {
   weight: string
 }
 
-function memberOf(draft: MemberDraft): ProxyGroupMember | null {
+function parseMember(draft: MemberDraft) {
   const priority = Number(draft.priority.trim() || '0')
   const weight = Number(draft.weight.trim() || '1')
-  if (!Number.isInteger(priority) || priority < -1000 || priority > 1000) return null
-  if (!Number.isInteger(weight) || weight < 1 || weight > 1_000_000) return null
-  return { proxy_id: draft.proxy_id, priority, weight }
+  return {
+    proxy_id: draft.proxy_id,
+    priority: Number.isInteger(priority) && priority >= -1000 && priority <= 1000 ? priority : null,
+    weight: Number.isInteger(weight) && weight >= 1 && weight <= 1_000_000 ? weight : null,
+  }
+}
+
+function validMember(member: ReturnType<typeof parseMember>): member is ProxyGroupMember {
+  return member.priority !== null && member.weight !== null
 }
 
 /// 代理组抽屉：新建与编辑共用（成员整组替换）。
@@ -63,8 +69,8 @@ export function GroupDrawer({ group, onDone, onCancel, onBusyChange, ...surface 
   const [adding, setAdding] = useState('')
   const proxies = useQuery(proxyOptions())
   const available = (proxies.data ?? []).filter((p) => !members.some((m) => m.proxy_id === p.id))
-  const parsed = members.map(memberOf)
-  const membersValid = parsed.every((m) => m !== null)
+  const parsed = members.map(parseMember)
+  const membersValid = parsed.every(validMember)
   const codeValid = CODE_PATTERN.test(code.trim())
   const catalog = useQuery({ ...proxyGroupOptions(), enabled: !isEdit, staleTime: 0 })
   const duplicate = !isEdit && catalog.data?.some(g => g.code === code.trim())
@@ -84,7 +90,7 @@ export function GroupDrawer({ group, onDone, onCancel, onBusyChange, ...surface 
           name: name.trim() === '' ? undefined : name.trim(),
           mode,
           description: description.trim() === '' ? undefined : description.trim(),
-          members: parsed.filter((m): m is ProxyGroupMember => m !== null),
+          members: parsed.filter(validMember),
         },
       }),
     onSuccess: (r) => {
@@ -109,10 +115,12 @@ export function GroupDrawer({ group, onDone, onCancel, onBusyChange, ...surface 
         <GuidedSummaryRow label={t('admin:proxyGroupMode')} value={t(GROUP_MODE_LABEL[mode])} />
         <GuidedSummaryRow label={t('admin:proxyGroupMembers')} value={group && group.members.length !== members.length ? `${group.members.length} → ${members.length}` : members.length} />
         {group && <p className="text-xs text-muted-foreground">{t('admin:proxyUsageChannels', { n: group.channel_count })}</p>}
-        <ul className="space-y-2 border-t border-border pt-3 text-xs">
-          {members.map(m => <li key={m.proxy_id} className="flex flex-wrap justify-between gap-1">
+        <ul className="space-y-2 border-t border-border pt-3 text-xs empty:hidden">
+          {members.map((m, i) => <li key={m.proxy_id} className="flex flex-wrap justify-between gap-1">
             <span>{proxies.data?.find(p => p.id === m.proxy_id)?.name ?? `#${m.proxy_id}`}</span>
-            <span className="text-muted-foreground tabular-nums">{t('admin:priority')} {m.priority || '0'}{mode === 'rotate' && ` · ${t('admin:keyWeight')} ${m.weight || '1'}`}</span>
+            {validMember(parsed[i]) ? (
+              <span className="text-muted-foreground tabular-nums">{t('admin:priority')} {parsed[i].priority}{mode === 'rotate' && ` · ${t('admin:keyWeight')} ${parsed[i].weight}`}</span>
+            ) : <span className="text-destructive-ink">{t('admin:channelNeedsFix')}</span>}
           </li>)}
         </ul>
         {group && group.unassigned_keys > 0 && <p className="text-xs text-warning-ink">{t('admin:proxyGroupUnassigned', { n: group.unassigned_keys })}</p>}
@@ -122,15 +130,15 @@ export function GroupDrawer({ group, onDone, onCancel, onBusyChange, ...surface 
         <Button loading={save.isPending} disabled={invalid} onClick={() => save.mutate()}>{t('common:save')}</Button>
       </>}
     >
-      <div className="form-sections @container/members [overflow-wrap:anywhere]">
+      <div className="form-sections @container/members [overflow-wrap:anywhere] max-md:[&_input]:h-11 max-md:[&_select]:h-11">
       {!surface.quick && <>
-      <FieldGroup title={t('common:basicInfo')}>
+      <FieldGroup title={t('common:basicInfo')} className="gap-3">
         {!isEdit && catalog.isError && <ErrorState message={describeError(catalog.error)} onRetry={() => void catalog.refetch()} />}
         <div className="grid gap-3 @min-[26rem]/members:grid-cols-2">
           <Field
             label={t('admin:proxyGroupCode')}
             htmlFor="pg-code"
-            hint={t('admin:proxyGroupCodeHint')}
+            hint={isEdit ? undefined : t('admin:proxyGroupCodeHint')}
             error={duplicate ? t('admin:workspaceProxyDuplicate') : code !== '' && !codeValid ? t('errors:bad_request', { param: 'code' }) : undefined}
           >
             <Input
@@ -152,10 +160,10 @@ export function GroupDrawer({ group, onDone, onCancel, onBusyChange, ...surface 
         </Field>
       </FieldGroup>
 
-      <FieldGroup title={t('admin:proxyGroupMode')} hint={t(GROUP_MODE_HINT[mode])}>
+      <FieldGroup title={t('admin:proxyGroupMode')} hint={t(GROUP_MODE_HINT[mode])} className="gap-3">
         <Select
           id="pg-mode"
-          className="w-full max-w-56"
+          className="w-full sm:max-w-56"
           value={mode}
           onChange={(v) => setMode(v as ProxyGroupMode)}
           options={GROUP_MODES.map((m) => ({ value: m, label: t(GROUP_MODE_LABEL[m]) }))}
@@ -168,51 +176,58 @@ export function GroupDrawer({ group, onDone, onCancel, onBusyChange, ...surface 
       </FieldGroup>
 
       </>}
-      <FieldGroup title={t('admin:proxyGroupMembers')} hint={t('admin:proxyGroupMembersHint')}>
+      <FieldGroup title={t('admin:proxyGroupMembers')} hint={t('admin:proxyGroupMembersHint')} className="gap-3">
         {proxies.isError && <ErrorState message={describeError(proxies.error)} onRetry={() => void proxies.refetch()} />}
-        {members.length === 0 && (
+        {members.length === 0 ? (
           <p className="text-xs text-warning-ink">{t('admin:egressGroupEmptyWarn')}</p>
+        ) : (
+          <ul className="divide-y divide-border">
+            {members.map((m, i) => {
+              const proxy = proxies.data?.find((p) => p.id === m.proxy_id)
+              const { priority, weight } = parsed[i]
+              return (
+                <li key={m.proxy_id} className="grid min-w-0 grid-cols-[repeat(2,minmax(0,1fr))_auto] items-start gap-3 py-3 first:pt-0 last:pb-0 @min-[34rem]/members:grid-cols-[minmax(0,1fr)_7rem_7rem_auto]">
+                  <div className="flex min-w-0 flex-col gap-0.5 @max-[34rem]/members:col-span-full @min-[34rem]/members:pt-2.5">
+                    <span className="text-sm font-medium text-foreground">{proxy?.name ?? `#${m.proxy_id}`}</span>
+                    <span className="font-mono text-xs text-muted-foreground">{proxy?.url_masked ?? ''}</span>
+                  </div>
+                  <Field label={t('admin:priority')} htmlFor={`pg-pri-${m.proxy_id}`}
+                    error={priority === null ? t('admin:proxyMemberPriorityInvalid') : undefined}>
+                    <Input
+                      id={`pg-pri-${m.proxy_id}`}
+                      className="min-w-0 px-2 tabular-nums"
+                      inputMode="numeric"
+                      value={m.priority}
+                      onChange={(e) => patch(i, 'priority', e.target.value)}
+                    />
+                  </Field>
+                  <Field label={t('admin:keyWeight')} htmlFor={`pg-w-${m.proxy_id}`}
+                    error={weight === null ? t('admin:proxyMemberWeightInvalid') : undefined}>
+                    <Input
+                      id={`pg-w-${m.proxy_id}`}
+                      className="min-w-0 px-2 tabular-nums"
+                      inputMode="numeric"
+                      value={m.weight}
+                      onChange={(e) => patch(i, 'weight', e.target.value)}
+                    />
+                  </Field>
+                  <IconButton
+                    icon={X}
+                    label={t('common:delete')}
+                    variant="destructive"
+                    className="mt-5.5 md:size-9"
+                    onClick={() => setMembers((list) => list.filter((_, j) => j !== i))}
+                  />
+                </li>
+              )
+            })}
+          </ul>
         )}
-        {members.map((m, i) => {
-          const proxy = proxies.data?.find((p) => p.id === m.proxy_id)
-          const invalid = parsed[i] === null
-          return (
-            <div key={m.proxy_id} className="grid min-w-0 grid-cols-[1fr_1fr_auto] items-end gap-2 @min-[28rem]/members:grid-cols-[minmax(0,1fr)_5rem_5rem_auto]">
-              <div className="flex min-w-0 flex-col @max-[28rem]/members:col-span-full">
-                <span className="truncate text-sm font-medium">{proxy?.name ?? `#${m.proxy_id}`}</span>
-                <span className="truncate font-mono text-xs text-muted-foreground">{proxy?.url_masked ?? ''}</span>
-              </div>
-              <Field label={t('admin:priority')} htmlFor={`pg-pri-${m.proxy_id}`} className="w-full max-w-20">
-                <Input
-                  id={`pg-pri-${m.proxy_id}`}
-                  inputMode="numeric"
-                  value={m.priority}
-                  aria-invalid={invalid}
-                  onChange={(e) => patch(i, 'priority', e.target.value)}
-                />
-              </Field>
-              <Field label={t('admin:keyWeight')} htmlFor={`pg-w-${m.proxy_id}`} className="w-full max-w-20">
-                <Input
-                  id={`pg-w-${m.proxy_id}`}
-                  inputMode="numeric"
-                  value={m.weight}
-                  aria-invalid={invalid}
-                  onChange={(e) => patch(i, 'weight', e.target.value)}
-                />
-              </Field>
-              <IconButton
-                icon={X}
-                label={t('common:delete')}
-                onClick={() => setMembers((list) => list.filter((_, j) => j !== i))}
-              />
-            </div>
-          )
-        })}
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="grid min-w-0 grid-cols-1 items-center gap-3 @min-[19rem]/members:grid-cols-[minmax(0,1fr)_auto]">
           <Select
             id="pg-add"
             aria-label={t('admin:proxyGroupAddMember')}
-            className="min-w-0 grow basis-52 [&_select]:min-w-0"
+            className="min-w-0 [&_select]:min-w-0"
             value={adding}
             placeholder={t('admin:proxyGroupAddMember')}
             onChange={setAdding}
@@ -220,6 +235,7 @@ export function GroupDrawer({ group, onDone, onCancel, onBusyChange, ...surface 
           />
           <Button
             variant="outline"
+            className="max-md:h-11"
             disabled={!available.some(p => String(p.id) === adding)}
             onClick={() => {
               setMembers((list) => [...list, { proxy_id: Number(adding), priority: '0', weight: '1' }])

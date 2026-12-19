@@ -299,8 +299,17 @@ test('批量配置（增删模型 / 调度参数 / 调度池 / 解冷）、作�
   await page.getByRole('button', { name: '批量配置', exact: true }).click()
   const schedDrawer = page.getByRole('dialog')
   await schedDrawer.getByRole('tab', { name: '优先级与成本', exact: true }).click()
-  await schedDrawer.locator('#batch-priority').fill('25')
-  await schedDrawer.locator('#batch-cost').fill('0.75')
+  const priority = schedDrawer.locator('#batch-priority')
+  const cost = schedDrawer.locator('#batch-cost')
+  await priority.fill('1.5')
+  await cost.fill('101')
+  await expect(priority).toHaveAttribute('aria-invalid', 'true')
+  await expect(priority).toHaveAccessibleDescription('请输入有效的整数优先级。')
+  await expect(cost).toHaveAccessibleDescription('相对成本须为 0 至 100 的数字。')
+  await cost.fill('0.75')
+  await expect(schedDrawer.getByRole('button', { name: '保存', exact: true })).toBeDisabled()
+  await priority.fill('25')
+  await expect(schedDrawer.getByRole('alert')).toHaveCount(0)
   await schedDrawer.getByRole('button', { name: '保存', exact: true }).click()
   await expect(schedDrawer).toBeHidden()
   await expect.poll(() => calls.filter((c) => c.path === '/admin/channels/batch').at(-1)?.body).toEqual({
@@ -648,6 +657,49 @@ async function openRuleEditor(page: Page, settings: Json, model_mapping: Record<
     run: editor.getByRole('button', { name: '试跑当前草稿' }),
   }
 }
+
+for (const width of [320, 1440]) test(`渠道成对字段 ${width}px：请求头、注入字段与模型映射不挤压，长试算结果可换行`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 800 })
+  const target = `org-us-east/anthropic-${'production'.repeat(12)}`
+  const { editor, behavior, save } = await openRuleEditor(page, {
+    extra_headers: { 'X-Client-Region': 'us-east-1' }, inject_request_fields: { temperature: 0.6 },
+  }, { 'claude-demo': target })
+  const pair = async (name: string, value: string) => {
+    const left = editor.getByRole('textbox', { name, exact: true })
+    const right = editor.getByRole('textbox', { name: value, exact: true })
+    const row = left.locator('..')
+    await expect(row).toHaveCSS('border-top-width', '0px')
+    for (const input of [left, right]) {
+      await expect(input).toHaveCSS('height', width === 320 ? '44px' : '36px')
+      await expect(input).not.toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)')
+      if (width === 320) await expect(input).toHaveCSS('font-size', '16px')
+    }
+    const [a, b] = await row.getByRole('textbox').evaluateAll(els => els.map(el => el.getBoundingClientRect().toJSON()))
+    expect(a.width).toBeCloseTo(b.width, 0)
+    if (width === 320) {
+      expect(b.top).toBeGreaterThan(a.bottom)
+      expect(a.width).toBeGreaterThan(220)
+      await expect(row.getByRole('button')).toHaveCSS('height', '44px')
+    } else {
+      expect(a.top).toBe(b.top)
+      expect(b.left - a.right).toBeCloseTo(12, 0)
+    }
+    expect(await left.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+    return right
+  }
+  await editor.getByRole('tab', { name: '模型与调度池' }).click()
+  await pair('对外模型 / 模式', '上游目标模型')
+  await editor.locator('#model-mapping-preview').fill('claude-demo')
+  const result = editor.locator('[data-slot=model-mapping-preview-result]')
+  await expect(result).toHaveText(target)
+  expect(await result.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+  await behavior.click()
+  await pair('字段名', '字段值')
+  const headerValue = await pair('请求头名称', '请求头的值')
+  await headerValue.fill('')
+  await expect(headerValue).toHaveAccessibleDescription('请输入请求头的值。')
+  await expect(save).toBeDisabled()
+})
 
 test('渠道编辑横屏：工具栏不挤占表单，滚动后可操作并能到达保存按钮', async ({ page }) => {
   await page.setViewportSize({ width: 568, height: 320 })

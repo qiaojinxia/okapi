@@ -6,6 +6,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { FieldGroup } from '@/components/ui/drawer'
 import { Input, Label } from '@/components/ui/input'
+import { costMilliToRatio } from '@/features/channels/types'
 import { Switch } from '@/components/ui/switch'
 import {
   AFFINITY_LABEL,
@@ -32,127 +33,108 @@ function TraceView({ title, trace }: { title: string; trace: DecisionTrace }) {
       ? AFFINITY_LABEL[eff.affinity_mode as AffinityMode]
       : AFFINITY_LABEL.prefer_warm
 
-  const reasonLabel = (reason: string) => {
-    const key = `admin:poolSimReason_${reason}`
-    const translated = t(key)
-    return translated === key ? reason : translated
-  }
-
   return (
-    <div className="flex flex-col gap-3 rounded-xl border border-border bg-card p-3.5 shadow-card">
+    <section className="flex min-w-0 flex-col gap-3 border-t border-border/70 pt-4 text-[13px] leading-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-xs font-semibold text-foreground">{title}</span>
-        <div className="flex flex-wrap items-center gap-1.5">
-          <Badge variant="muted" className="font-mono">
-            {t('admin:poolPolicyVersion', { v: trace.policy_version })}
-          </Badge>
-          <Badge variant={trace.canary_selected ? 'default' : 'muted'}>
+        <h3 className="text-sm font-semibold text-foreground">{title}</h3>
+        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          <span className="font-mono">{t('admin:poolPolicyVersion', { v: trace.policy_version })}</span>
+          <span className={trace.canary_selected ? 'text-info-ink' : undefined}>
             {trace.canary_selected ? t('admin:poolSimCanaryHit') : t('admin:poolSimCanaryMiss')}
-          </Badge>
+          </span>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-2 rounded-lg bg-muted/40 p-2.5 text-xs sm:grid-cols-2">
-        <div>
-          <span className="text-muted-foreground">{t('admin:poolSimPoolChain')}: </span>
-          <span className="font-mono">{eff.pool_chain.join(' → ')}</span>
-        </div>
-        <div>
-          <span className="text-muted-foreground">{t('admin:poolStrategy')}: </span>
-          <span>{t(STRATEGY_LABEL[strategyOf(eff.strategy)])}</span>
-        </div>
-        <div>
-          <span className="text-muted-foreground">{t('admin:poolAffinityMode')}: </span>
-          <span>{t(affinityKey)}</span>
-        </div>
-        <div>
-          <span className="text-muted-foreground">{t('admin:poolSimMatchedRules')}: </span>
-          {eff.matched_rules.length === 0 ? (
-            <span className="text-muted-foreground">{t('admin:poolSimNoRules')}</span>
-          ) : (
-            <span className="font-mono">{eff.matched_rules.join(', ')}</span>
-          )}
-        </div>
-      </div>
+      <dl className="grid grid-cols-[fit-content(42%)_minmax(0,1fr)] gap-x-3 gap-y-1.5 [&_dt]:text-muted-foreground">
+        <dt>{t('admin:poolSimPoolChain')}</dt>
+        <dd className="font-mono">{eff.pool_chain.join(' → ')}</dd>
+        <dt>{t('admin:poolStrategy')}</dt>
+        <dd>{t(STRATEGY_LABEL[strategyOf(eff.strategy)])}</dd>
+        <dt>{t('admin:poolAffinityMode')}</dt>
+        <dd>{t(affinityKey)}</dd>
+        <dt>{t('admin:poolSimMatchedRules')}</dt>
+        <dd className={eff.matched_rules.length === 0 ? 'text-muted-foreground' : 'font-mono'}>
+          {eff.matched_rules.length === 0 ? t('admin:poolSimNoRules') : eff.matched_rules.join(', ')}
+        </dd>
+      </dl>
 
-      <div className="flex flex-col gap-1.5">
-        <div className="text-xs font-medium text-foreground">
+      <div className="flex flex-col gap-2">
+        <h4 className="font-semibold text-foreground">
           {t('admin:poolSimOrdered', { n: trace.ordered_candidates.length })}
-        </div>
+        </h4>
         {trace.ordered_candidates.length === 0 ? (
-          <p className="text-xs text-destructive-ink">{t('admin:poolSimNoOrdered')}</p>
+          <p className="text-destructive-ink">{t('admin:poolSimNoOrdered')}</p>
         ) : (
-          <div className="divide-y divide-border/70 overflow-hidden rounded-lg border border-border/75 bg-card">
+          <ol className="divide-y divide-border/60">
             {trace.ordered_candidates.map((c, idx) => (
-              <div
+              <li
                 key={`${c.channel_key_id}-${idx}`}
-                className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-2.5 py-2 text-xs"
+                className="flex min-w-0 flex-col gap-1.5 py-3 first:pt-0 last:pb-0"
               >
-                <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                  <span className="w-5 shrink-0 font-mono text-muted-foreground tabular-nums">#{idx + 1}</span>
-                  <span className="font-medium text-foreground">{maskEmails(c.channel_name)}</span>
-                  <span className="font-mono text-[11px] text-muted-foreground">{c.provider}</span>
-                  <Badge variant={c.pool_role === 'canary' ? 'default' : 'muted'} className="min-h-5 px-1.5 py-0 text-[10.5px]">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <span className="inline-flex min-w-0 items-baseline gap-2">
+                    <span className="shrink-0 text-muted-foreground tabular-nums">#{idx + 1}</span>
+                    <span className="min-w-0 text-sm font-medium text-foreground">{maskEmails(c.channel_name)}</span>
+                  </span>
+                  <span className="font-mono text-xs text-muted-foreground">{c.provider}</span>
+                  <Badge variant={c.pool_role === 'canary' ? 'info' : 'muted'}>
                     {t(ROLE_LABEL[roleOf(c.pool_role)])}
                   </Badge>
                   {c.pool_rank > 0 && (
-                    <span className="text-[11px] text-muted-foreground tabular-nums">rank {c.pool_rank}</span>
+                    <span className="text-xs text-muted-foreground tabular-nums">
+                      {t('admin:poolCandidateRank', { n: c.pool_rank })}
+                    </span>
                   )}
+                </div>
+                <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-xs leading-5 text-muted-foreground tabular-nums">
+                  <span>{t('admin:priority')} {c.priority}</span>
+                  <span>{t('admin:keyWeight')} {c.weight}</span>
+                  <span>{t('admin:channelCostMilli')} ×{costMilliToRatio(c.cost_milli)}</span>
                   {c.urgency_score !== undefined && (
-                    <Badge variant="default" className="min-h-5 px-1.5 py-0 font-mono text-[10.5px]">
+                    <span className="text-info-ink">
                       {t('admin:poolSimUrgencyBadge', {
                         score: c.urgency_score,
                         window: c.dominant_window ?? '—',
                       })}
-                    </Badge>
+                    </span>
                   )}
-                  {c.quality_status && (
-                    <Badge
-                      variant={c.quality_status === 'healthy' ? 'muted' : 'destructive'}
-                      className="min-h-5 px-1.5 py-0 text-[10.5px]"
-                    >
-                      {t(`admin:poolSimQuality_${c.quality_status}`)}
-                      {c.error_rate_milli !== undefined && c.error_rate_milli > 0
-                        ? ` ${(c.error_rate_milli / 10).toFixed(1)}%`
-                        : ''}
-                      {c.latency_ms !== undefined ? ` · ${c.latency_ms.toLocaleString(i18n.language)} ms` : ''}
-                    </Badge>
-                  )}
+                  {c.quality_status && <span className={c.quality_status === 'healthy' ? undefined : 'text-warning-ink'}>
+                    {t(`admin:poolSimQuality_${c.quality_status}`)}
+                  </span>}
+                  {c.error_rate_milli !== undefined && c.error_rate_milli > 0 && <span className="text-destructive-ink">
+                    {t('admin:errorRate')} {(c.error_rate_milli / 10).toFixed(1)}%
+                  </span>}
+                  {c.latency_ms !== undefined && <span>{c.latency_ms.toLocaleString(i18n.language)} ms</span>}
                 </div>
-                <span className="inline-flex shrink-0 items-center gap-2 font-mono text-[11px] whitespace-nowrap text-muted-foreground tabular-nums">
-                  <span>P{c.priority}</span>
-                  <span>W{c.weight}</span>
-                  <span>{c.cost_milli}‰</span>
-                </span>
-              </div>
+              </li>
             ))}
-          </div>
+          </ol>
         )}
       </div>
 
       {trace.rejected_candidates.length > 0 && (
-        <div className="flex flex-col gap-1.5">
-          <div className="text-xs font-medium text-muted-foreground">
+        <div className="flex flex-col gap-2">
+          <h4 className="font-semibold text-foreground">
             {t('admin:poolSimRejected', { n: trace.rejected_candidates.length })}
-          </div>
-          <div className="divide-y divide-border/60 rounded-lg bg-muted/30">
+          </h4>
+          <ul className="divide-y divide-border/60">
             {trace.rejected_candidates.map((r, idx) => (
-              <div
+              <li
                 key={`${r.channel_key_id}-${idx}`}
-                className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 text-xs"
+                className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 py-3 first:pt-0 last:pb-0"
               >
-                <span className="text-muted-foreground">
-                  {maskEmails(r.channel_name)} ({r.provider})
+                <span>
+                  {maskEmails(r.channel_name)} <span className="font-mono text-xs text-muted-foreground">{r.provider}</span>
                 </span>
-                <Badge variant="destructive" className="text-[10px]">
-                  {reasonLabel(r.reason)}
-                </Badge>
-              </div>
+                <span className="text-xs leading-5 text-warning-ink">
+                  {t(`admin:poolSimReason_${r.reason}`, { defaultValue: r.reason })}
+                </span>
+              </li>
             ))}
-          </div>
+          </ul>
         </div>
       )}
-    </div>
+    </section>
   )
 }
 
@@ -202,8 +184,9 @@ export function PoolSimulatePanel({
 
   return (
     <div className="form-sections">
-      <FieldGroup title={t('admin:poolSimTitle')} hint={t('admin:poolSimHint')}>
-        <div className="grid min-w-0 grid-cols-1 gap-3 @min-[23rem]/simulation:grid-cols-[8rem_minmax(0,1fr)]">
+      <FieldGroup title={t('admin:poolSimTitle')} hint={t('admin:poolSimHint')} className="gap-3">
+        <div className="grid min-w-0 grid-cols-1 items-end gap-3 @min-[23rem]/simulation:grid-cols-[8rem_minmax(0,1fr)]
+          [&_label]:text-[13px] [&_label]:leading-5 [&_label]:text-foreground max-md:[&_input]:min-h-11 pointer-coarse:[&_input]:min-h-11">
           <div className="col-span-full flex min-w-0 flex-col gap-1.5">
             <Label htmlFor="sim-model">{t('admin:poolSimModel')}</Label>
             <Input
@@ -222,7 +205,7 @@ export function PoolSimulatePanel({
               </datalist>
             )}
           </div>
-          <div className="flex flex-col gap-1.5">
+          <div className="flex min-w-0 flex-col gap-1.5">
             <Label htmlFor="sim-tokens">{t('admin:poolSimPromptTokens')}</Label>
             <Input
               id="sim-tokens"
@@ -232,7 +215,7 @@ export function PoolSimulatePanel({
               onChange={(e) => setPromptTokens(e.target.value)}
             />
           </div>
-          <div className="flex flex-col gap-1.5">
+          <div className="flex min-w-0 flex-col gap-1.5">
             <Label htmlFor="sim-session">{t('admin:poolSimSessionKey')}</Label>
             <Input
               id="sim-session"
@@ -248,16 +231,18 @@ export function PoolSimulatePanel({
           checked={hasTools}
           onChange={setHasTools}
           label={t('admin:poolSimHasTools')}
+          className="items-center max-md:min-h-11 pointer-coarse:min-h-11"
         />
         <Switch
           checked={compareDraft}
           onChange={setCompareDraft}
           label={t('admin:poolSimCompareDraft')}
+          className="items-center max-md:min-h-11 pointer-coarse:min-h-11"
         />
 
         <Button
-          size="sm"
-          className="self-start"
+          variant="outline"
+          className="self-start max-md:min-h-11 pointer-coarse:min-h-11"
           loading={run.isPending}
           onClick={() => {
             if (model.trim() === '') {
@@ -267,7 +252,7 @@ export function PoolSimulatePanel({
             run.mutate(request)
           }}
         >
-          <Play className="h-3.5 w-3.5" />
+          <Play aria-hidden className="size-4" />
           {t('admin:poolSimRun')}
         </Button>
       </FieldGroup>

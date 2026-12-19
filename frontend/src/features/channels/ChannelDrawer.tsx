@@ -283,7 +283,7 @@ export function ChannelDrawer({
       description={mainDirty || inlineDirty ? t('admin:workspaceDraft') : t('admin:channelDrawerDesc')}
       icon={<ProviderMark provider={form.provider} />}
       hint={hint()}
-      aside={<GuidedSummaryCard title={t('admin:workspaceSummary')} className="gap-3 tabular-nums max-sm:gap-2.5 max-sm:p-3">
+      aside={<GuidedSummaryCard title={t('admin:workspaceSummary')}>
         <GuidedSummaryRow label={t('admin:provider')} value={form.provider} mono />
         <GuidedSummaryRow label={t('admin:groupModels')} value={models.length} />
         <GuidedSummaryRow label={t('admin:priority')} value={priorityText} />

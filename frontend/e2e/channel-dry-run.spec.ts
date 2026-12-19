@@ -44,6 +44,22 @@ async function openDryRun(page: Page) {
     stale: panel.getByRole('status').filter({ hasText: '请重新模拟' }), result: panel.locator('[data-slot="behavior-dry-run-result"]') }
 }
 
+test('渠道试跑：手机多行请求头分别传递，参数、结果与主保存分区展示', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 720 })
+  const { panel, run, result, calls } = await openDryRun(page)
+  const headers = panel.locator('#dry-run-headers')
+  await headers.fill('X-Region: east\nX-Test: time:12')
+  await run.click()
+  await expect(result).toBeVisible()
+  expect(calls[0]).toMatchObject({ client_headers: { 'X-Region': 'east', 'X-Test': 'time:12' } })
+  await expect(headers).toHaveValue('X-Region: east\nX-Test: time:12')
+  for (const field of ['#dry-run-ingress', '#dry-run-model', '#dry-run-ua', '#dry-run-headers']) {
+    await expect(panel.locator(field)).toHaveCSS('font-size', '16px')
+    expect((await panel.locator(field).boundingBox())!.height).toBeGreaterThanOrEqual(44)
+  }
+  expect(await result.evaluate(n => n.scrollWidth - n.clientWidth)).toBeLessThanOrEqual(1)
+})
+
 test('渠道试跑：各入口保留手写内容和 JSON 错误，重置只恢复当前入口的自动样例', async ({ page }) => {
   const { panel, body, model, ingress, stream, run, calls } = await openDryRun(page)
   const custom = '{"messages":[{"role":"user","content":"Hi"}]}'

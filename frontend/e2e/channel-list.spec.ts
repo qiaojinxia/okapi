@@ -214,6 +214,10 @@ test('渠道摘要：仅有渠道权限时不查账务，额度仍可用键盘�
   const bob = rowOf(page, 'bob-team')
   await expect(bob.getByRole('progressbar')).toHaveCount(2)
   await expect(page.locator('[data-slot=channel-health], [data-slot=channel-usage]')).toHaveCount(0)
+  const balance = rowOf(page, OPENAI.name).locator('[data-slot=channel-quota]')
+  const summary = rowOf(page, OPENAI.name).locator('[data-slot=channel-summary]')
+  await expect(balance).toBeVisible()
+  expect((await balance.boundingBox())!.width).toBeGreaterThan((await summary.boundingBox())!.width * 0.8)
   await expect(rowOf(page, 'spare-compat').locator('[data-slot=channel-summary]')).toBeHidden()
   expect(requests).toEqual([])
   await bob.getByRole('button', { name: '点击配置额度上限' }).press('Enter')
@@ -233,6 +237,33 @@ test('渠道表单：列表提示尚未退场时，Esc 一次关闭刚打开的�
   await page.keyboard.press('Escape')
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(limit).toBeFocused()
+})
+
+test('渠道摘要：平板余额旁的健康趋势不拥挤，宽屏时间条与数据同宽', async ({ page }) => {
+  await page.setViewportSize({ width: 768, height: 900 })
+  await installChannelMocks(page, { channels: [OPENAI, BOB] })
+  const hourly = Array.from({ length: 48 }, (_, i) => ({ ts: nowSec - (47 - i) * 1800, requests: 3, errors: 0 }))
+  await page.route('**/admin/stats/channels?*', route => route.fulfill({ json: { data: [
+    { ...HEALTH.data[1], channel_id: OPENAI.id, hourly }, { ...HEALTH.data[1], hourly },
+  ] } }))
+  await page.goto('/admin/channels')
+  const row = rowOf(page, OPENAI.name)
+  const health = row.locator('[data-slot=channel-health]')
+  await expect(health.locator('[data-slot=health-24h-bar]')).toHaveCount(48)
+  await expect(row.locator('[data-slot=channel-balance]')).toBeVisible()
+  expect((await health.boundingBox())!.width).toBeGreaterThanOrEqual(220)
+  const quota = rowOf(page, BOB.name).getByRole('progressbar').first()
+  await expect(quota).toBeVisible()
+  expect((await quota.boundingBox())!.width).toBeGreaterThanOrEqual(100)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  for (const item of [row, rowOf(page, BOB.name)]) {
+    const [label, bars] = await item.locator('[data-slot=health-24h], [data-slot=health-24h-bars]').evaluateAll(
+      cells => cells.map(cell => cell.getBoundingClientRect().toJSON()),
+    )
+    expect(bars.width).toBeGreaterThanOrEqual(220)
+    expect(bars.width).toBeCloseTo(label.width, 0)
+    expect(bars.x).toBeCloseTo(label.x, 0)
+  }
 })
 
 test('渠道摘要：没有首字延迟仍保留趋势，单分位和多凭证额度标明范围', async ({ page }) => {
@@ -1892,6 +1923,9 @@ test('渠道列表：置顶 / 取消置顶、横向卡片视图切换持久化�
   // 1440px 下两张卡横向并排（第二张卡 x 明显在第一张卡右侧、y 对齐）
   expect(secondBox.x).toBeGreaterThan(firstBox.x + firstBox.width - 2)
   expect(Math.abs(secondBox.y - firstBox.y)).toBeLessThanOrEqual(2)
+  const healthTops = await cards.locator('[data-slot=channel-health]').evaluateAll(cells => cells.slice(0, 3).map(el => el.getBoundingClientRect().top))
+  expect(healthTops).toHaveLength(3)
+  expect(Math.max(...healthTops) - Math.min(...healthTops)).toBeLessThanOrEqual(1)
   // 无横向溢出
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
 

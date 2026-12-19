@@ -1,10 +1,10 @@
-import { ArrowRight, Plus, Trash2 } from 'lucide-react'
+import { ArrowRight, Plus } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
 import { Input, Label } from '@/components/ui/input'
 import { OptionalSection } from '@/components/ui/optional-section'
-import { useKeyValueRows } from './request-editors'
+import { KeyValuePair, useKeyValueRows } from './request-editors'
 
 /// 客户端实时预览解析（与后端 `okapi_store::model_mapping::resolve` 同一优先级：精确 > 通配 `*` > 正则 `re:`）。
 function previewResolve(mapping: Record<string, string>, model: string): string {
@@ -79,52 +79,32 @@ export function ModelMappingEditor({
         ? t('admin:modelMappingCount', { n: rows.length })
         : t('admin:channelOptionsDefault')}
     >
-      <div data-slot="model-mapping-editor" className="flex flex-col gap-3">
-        {rows.map((row) => (
-          <div
+      <div data-slot="model-mapping-editor" className="@container/pair flex min-w-0 flex-col gap-3">
+        {rows.map((row, index) => (
+          <KeyValuePair
             key={row.id}
-            data-slot="model-mapping-row"
-            className="flex flex-wrap items-center gap-2 rounded-lg border border-border/65 bg-card/75 p-2"
-          >
-            <Input
-              className="h-8 min-w-36 flex-1 font-mono text-base md:text-xs"
-              value={row.name}
-              placeholder="claude-* / re:^gpt-(.+)$"
-              aria-label={t('admin:modelMappingSource')}
-              aria-invalid={row.nameBad}
-              aria-describedby={row.nameBad ? `channel-model-${row.id}-source` : undefined}
-              onChange={(e) => updateRow(row.id, { name: e.target.value })}
-            />
-            <ArrowRight aria-hidden className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-            <Input
-              className="h-8 min-w-36 flex-1 font-mono text-base md:text-xs"
-              value={row.val}
-              placeholder="us.anthropic.claude-*-v1:0"
-              aria-label={t('admin:modelMappingTarget')}
-              aria-invalid={row.valueBad}
-              aria-describedby={row.valueBad ? `channel-model-${row.id}-target` : undefined}
-              onChange={(e) => updateRow(row.id, { val: e.target.value })}
-            />
-            <Button
-              type="button"
-              size="icon"
-              variant="ghost"
-              className="h-8 w-8 shrink-0 text-muted-foreground hover:text-destructive-ink"
-              aria-label={t('common:delete')}
-              onClick={() => removeRow(row.id)}
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-            </Button>
-            {(row.nameBad || row.valueBad) && (
-              <p role="alert" className="flex basis-full flex-col text-xs leading-5 text-destructive-ink">
-                {row.nameBad && <span id={`channel-model-${row.id}-source`}>{t(row.duplicate ? 'admin:channelModelDuplicate' : 'admin:channelModelRequired')}</span>}
-                {row.valueBad && <span id={`channel-model-${row.id}-target`}>{t('admin:channelTargetRequired')}</span>}
-              </p>
-            )}
-          </div>
+            row={row}
+            first={index === 0}
+            mapping
+            name={{
+              id: `channel-model-${row.id}-source`,
+              label: t('admin:modelMappingSource'),
+              placeholder: 'claude-* / re:^gpt-(.+)$',
+              error: t(row.duplicate ? 'admin:channelModelDuplicate' : 'admin:channelModelRequired'),
+            }}
+            value={{
+              id: `channel-model-${row.id}-target`,
+              label: t('admin:modelMappingTarget'),
+              placeholder: 'us.anthropic.claude-*-v1:0',
+              error: t('admin:channelTargetRequired'),
+            }}
+            removeLabel={t('common:delete')}
+            updateRow={updateRow}
+            removeRow={removeRow}
+          />
         ))}
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 max-md:[&>button]:min-h-11">
           <Button type="button" size="sm" variant="outline" onClick={() => addRow()}>
             <Plus className="h-3.5 w-3.5" />
             {t('admin:modelMappingAdd')}
@@ -150,14 +130,12 @@ export function ModelMappingEditor({
         </div>
 
         {rows.length > 0 && (
-          <div className="flex flex-col gap-1.5 rounded-xl border border-border/60 bg-muted/25 p-3">
-            <Label htmlFor="model-mapping-preview" className="text-xs text-muted-foreground">
-              {t('admin:modelMappingPreviewLabel')}
-            </Label>
-            <div className="flex flex-wrap items-center gap-2">
+          <div className="flex min-w-0 flex-col gap-1.5">
+            <Label htmlFor="model-mapping-preview">{t('admin:modelMappingPreviewLabel')}</Label>
+            <div className="grid grid-cols-1 items-center gap-x-3 gap-y-1.5 @min-[28rem]/pair:grid-cols-2">
               <Input
                 id="model-mapping-preview"
-                className="h-8 min-w-40 flex-1 font-mono text-base md:text-xs"
+                className="min-w-0 max-md:h-11"
                 value={sample}
                 disabled={!valid}
                 placeholder="claude-sonnet-4"
@@ -166,10 +144,10 @@ export function ModelMappingEditor({
               {preview !== '' && (
                 <code
                   data-slot="model-mapping-preview-result"
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-primary-subtle-border bg-primary-subtle px-2.5 py-1 font-mono text-xs text-foreground"
+                  className="flex min-w-0 items-start gap-1.5 font-mono text-[13px] leading-5 text-foreground"
                 >
-                  <ArrowRight aria-hidden className="h-3 w-3 text-primary" />
-                  {preview}
+                  <ArrowRight aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground @max-[28rem]/pair:rotate-90" />
+                  <span className="min-w-0 [overflow-wrap:anywhere]">{preview}</span>
                 </code>
               )}
             </div>

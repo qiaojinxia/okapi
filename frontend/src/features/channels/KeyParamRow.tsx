@@ -5,7 +5,6 @@ import { useTranslation } from 'react-i18next'
 import type { ChannelKeyRow } from '@/features/channels/types'
 import { parseLimit } from './account-controls/policy'
 import { OAuthKeyHealth } from './oauth-key-health'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
@@ -16,6 +15,8 @@ import { describeError } from '@/lib/i18n'
 import { dateTimeFormat } from '@/lib/intl-cache'
 import { qk } from '@/lib/query-keys'
 import { cn } from '@/lib/utils'
+
+export const parameterRowClass = 'grid min-w-0 grid-cols-1 items-start gap-3 md:@min-[29rem]/params:grid-cols-[minmax(0,1fr)_12.5rem]'
 
 interface KeyRecoveryProps {
   row: ChannelKeyRow
@@ -149,36 +150,42 @@ export function KeyParamRow({
     : ''
   const failures = row.status === 1 && row.failed_count > 0 ? t('admin:keyFails', { n: row.failed_count }) : ''
   return (
-    <div data-slot="channel-key-row" data-dirty={dirty || undefined} className={cn('min-w-0 border-t border-border', showIdentity ? 'py-1' : 'first:border-t-0')}>
-      {showIdentity && (row.status === 1
-        ? <Badge variant="success" dot className="font-mono">#{row.id}</Badge>
-        : <KeyRecovery row={row} channelId={channelId} onDone={onDone} showIdentity />)}
+    <div data-slot="channel-key-row" data-dirty={dirty || undefined} className="min-w-0 border-t border-border first:border-t-0">
+      {showIdentity && row.status !== 1 && <KeyRecovery row={row} channelId={channelId} onDone={onDone} showIdentity />}
       <div className="min-w-0">
-        <OptionalSection id={`channel-key-options-${row.id}`} title={t('admin:channelKeyOptions')} defaultOpen={defaultOpen}
+        <OptionalSection id={`channel-key-options-${row.id}`} defaultOpen={defaultOpen}
+          title={showIdentity && row.status === 1 ? <span className="inline-flex max-w-full flex-wrap items-center gap-x-2 gap-y-0.5">
+            <span className="inline-flex items-center gap-1.5 font-mono text-xs tabular-nums">
+              <span aria-hidden className="size-1.5 rounded-full bg-success" />#{row.id}
+            </span>
+            {t('admin:channelKeyOptions')}
+          </span> : t('admin:channelKeyOptions')}
           onOpenChange={setExpanded}
           error={expanded ? undefined : [weightError, concurrencyError].filter(Boolean).join(' ')}
           dirtyLabel={dirty && !issue ? t('admin:channelKeyUnsaved') : undefined}
           summary={[summary, failures].filter(Boolean).join(' · ')}>
-          <div className="@container/key flex flex-wrap items-start gap-3">
-            <div className="grid w-full min-w-0 grid-cols-2 items-start gap-3 sm:max-w-[22rem] md:@min-[29rem]/key:flex-1">
-              <Field htmlFor={`kc-${row.id}`} label={t('admin:keyConcurrency')} error={expanded ? concurrencyError : undefined}>
-                <Input id={`kc-${row.id}`} className="min-w-0 h-11 md:h-9 px-2 tabular-nums" value={conc}
-                  aria-invalid={!validConcurrency} placeholder={t('team:noLimit')} inputMode="numeric" onChange={e => setConc(e.target.value)} />
-              </Field>
-              <Field htmlFor={`kw-${row.id}`} label={t('admin:keyWeight')} error={expanded ? weightError : undefined}>
-                <Input id={`kw-${row.id}`} className="min-w-0 h-11 md:h-9 px-2 tabular-nums" value={weight}
-                  aria-invalid={!validWeight} inputMode="numeric" onChange={e => setWeight(e.target.value)} />
-              </Field>
+          <div className="@container/params">
+            <div className={parameterRowClass}>
+              <div className="grid min-w-0 grid-cols-2 items-start gap-3">
+                <Field htmlFor={`kc-${row.id}`} label={t('admin:keyConcurrency')} error={expanded ? concurrencyError : undefined}>
+                  <Input id={`kc-${row.id}`} className="h-11 min-w-0 px-2 tabular-nums md:h-9" value={conc}
+                    aria-invalid={!validConcurrency} placeholder={t('team:noLimit')} inputMode="numeric" onChange={e => setConc(e.target.value)} />
+                </Field>
+                <Field htmlFor={`kw-${row.id}`} label={t('admin:keyWeight')} error={expanded ? weightError : undefined}>
+                  <Input id={`kw-${row.id}`} className="h-11 min-w-0 px-2 tabular-nums md:h-9" value={weight}
+                    aria-invalid={!validWeight} inputMode="numeric" onChange={e => setWeight(e.target.value)} />
+                </Field>
+              </div>
+              <Button data-channel-save="keys" size="sm" variant={defaultOpen && dirty ? 'default' : 'outline'}
+                className="h-11 w-full md:h-9 md:@min-[29rem]/params:mt-5.5"
+                aria-describedby={failed ? `key-save-error-${row.id}` : undefined}
+                loading={save.isPending} disabled={Boolean(issue) || !dirty}
+                onClick={() => {
+                  if (!client.isMutating({ mutationKey })) save.mutate(patch)
+                }}>
+                {t('admin:saveKeyOptions')}
+              </Button>
             </div>
-            <Button data-channel-save="keys" size="sm" variant={defaultOpen && dirty ? 'default' : 'outline'}
-              className="h-11 w-full shrink-0 sm:max-w-[22rem] md:h-9 md:@min-[29rem]/key:mt-5.5 md:@min-[29rem]/key:w-auto"
-              aria-describedby={failed ? `key-save-error-${row.id}` : undefined}
-              loading={save.isPending} disabled={Boolean(issue) || !dirty}
-              onClick={() => {
-                if (!client.isMutating({ mutationKey })) save.mutate(patch)
-              }}>
-              {t('admin:saveKeyOptions')}
-            </Button>
           </div>
           {failed && <p id={`key-save-error-${row.id}`} className="text-xs text-destructive-ink">
             {t('admin:channelKeyFailed', { section: label(save.variables) })} · {describeError(save.error)}

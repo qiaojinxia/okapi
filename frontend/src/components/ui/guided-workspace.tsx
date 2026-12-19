@@ -162,14 +162,14 @@ export function GuidedSummaryCard({
     <div
       data-slot="guided-summary"
       className={cn(
-        'flex flex-col gap-4 rounded-xl border border-border/85 bg-muted/25 p-4 dark:bg-muted/20',
+        'flex min-w-0 flex-col gap-2.5 rounded-xl border border-border bg-muted/25 p-3 tabular-nums sm:gap-3 sm:p-4 dark:bg-muted/20',
         className,
       )}
     >
-      <div className="flex flex-col gap-0.5">
-        <h3 className="text-xs font-semibold tracking-wide text-foreground">{title}</h3>
+      <div className="flex min-w-0 flex-col gap-1 [overflow-wrap:anywhere]">
+        <h3 className="text-[13px] leading-5 font-semibold text-foreground">{title}</h3>
         {subtitle !== undefined && (
-          <p className="text-[11px] leading-4 text-muted-foreground">{subtitle}</p>
+          <p className="text-xs leading-5 text-pretty text-muted-foreground">{subtitle}</p>
         )}
       </div>
       {children}
@@ -187,8 +187,8 @@ export function GuidedSummaryRow({
   mono?: boolean
 }) {
   return (
-    <div className="flex items-baseline justify-between gap-3 text-xs">
-      <span className="shrink-0 text-muted-foreground">{label}</span>
+    <div className="flex min-w-0 items-baseline justify-between gap-3 text-xs leading-5">
+      <span className="max-w-[55%] text-muted-foreground [overflow-wrap:anywhere]">{label}</span>
       <span className={cn('min-w-0 text-right font-medium text-foreground [overflow-wrap:anywhere]', mono && 'font-mono')}>
         {value}
       </span>

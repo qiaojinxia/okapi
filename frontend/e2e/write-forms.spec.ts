@@ -2066,7 +2066,8 @@ test('调度池工作区：基础快改和策略模拟共用草稿，改参数�
   await prepare(page)
   const pool = { pool_code: 'sandbox', description: 'preview', routing_strategy: 'priority_weighted', builtin: false, channel_count: 1, group_count: 0, key_count: 0 }
   const requests: Json[] = []
-  const trace = { policy_version: 4, canary_selected: false, effective_policy: { pool_chain: ['sandbox'], strategy: 'priority_weighted', affinity_mode: 'off', matched_rules: [], guardrails: {} }, ordered_candidates: [], rejected_candidates: [] }
+  const candidate = { channel_id: 2, channel_key_id: 5, channel_name: 'sample', provider: 'openai', pool_rank: 1, pool_role: 'primary', priority: 2, weight: 1, cost_milli: 625, quality_status: 'healthy', error_rate_milli: 1000 }
+  const trace = { policy_version: 4, canary_selected: false, effective_policy: { pool_chain: ['sandbox'], strategy: 'priority_weighted', affinity_mode: 'off', matched_rules: [], guardrails: {} }, ordered_candidates: [candidate], rejected_candidates: [] }
   await page.route('**/admin/pools**', route => {
     if (route.request().isNavigationRequest()) return route.fallback()
     const url = new URL(route.request().url())
@@ -2089,6 +2090,14 @@ test('调度池工作区：基础快改和策略模拟共用草稿，改参数�
   await workspace.getByRole('button', { name: '运行模拟' }).click()
   await expect.poll(() => requests.length).toBe(1)
   expect(requests[0]).toMatchObject({ model: 'sample-chat', draft_policy: { canary_percent: 35 } })
+  const side = workspace.locator('aside')
+  await expect(side.getByRole('heading', { name: '当前已保存策略' })).toBeVisible()
+  await expect(side.getByRole('heading', { name: '未保存草稿预览' })).toBeVisible()
+  const savedPolicy = side.locator('section').filter({ has: page.getByRole('heading', { name: '当前已保存策略' }) })
+  await expect(savedPolicy.getByText('相对成本 ×0.625')).toBeVisible()
+  await expect(savedPolicy.getByText('错误率 100.0%')).toHaveClass(/text-destructive-ink/)
+  await expect(savedPolicy.getByText('健康', { exact: true })).toBeVisible()
+  await expect(side.getByRole('button', { name: '运行模拟' })).toHaveCSS('background-color', await workspace.locator('#sim-model').evaluate(n => getComputedStyle(n).backgroundColor))
   await page.getByRole('button', { name: '返回列表' }).click()
   await page.getByRole('tab', { name: '配置 sandbox' }).click()
   await expect(workspace.locator('#policy-canary')).toHaveValue('35')

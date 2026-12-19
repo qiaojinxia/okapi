@@ -11,7 +11,7 @@ const INSTANT_TRANSITION = { duration: 0.01 } as const
 
 interface OptionalSectionProps {
   id: string
-  title: string
+  title: ReactNode
   summary: string
   hint?: string
   error?: string

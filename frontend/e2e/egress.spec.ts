@@ -59,11 +59,11 @@ function traffic(range: string | null) {
   }
 }
 
-async function prepare(page: Page, path: string) {
-  await page.addInitScript(() => {
+async function prepare(page: Page, path: string, language = 'zh-CN') {
+  await page.addInitScript(lang => {
     localStorage.setItem('okapi.key', 'egress-ui-fixture')
-    localStorage.setItem('okapi.lang', 'zh-CN')
-  })
+    localStorage.setItem('okapi.lang', lang)
+  }, language)
   await page.route('**/*', async (route) => {
     const request = route.request()
     const url = new URL(request.url())
@@ -314,6 +314,58 @@ test('代理工作区：组成员快改无损展开，组与导入草稿互不�
   await expect(panel.locator('#px-import')).toHaveValue(raw)
 })
 
+test('代理组成员：逐项校验，数字框与删除对齐，留空按默认值提交', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await prepare(page, '/admin/proxies?tab=groups')
+  await page.getByRole('button', { name: '香港固定', exact: true }).click()
+  const work = page.locator('[data-slot="proxy-group-workspace"]')
+  const priority = work.locator('#pg-pri-1')
+  const weight = work.locator('#pg-w-1')
+  const save = work.getByRole('button', { name: '保存', exact: true })
+  const row = work.getByRole('listitem').filter({ has: page.locator('#pg-pri-1') })
+  await weight.fill('0')
+  await expect(save).toBeDisabled()
+  await expect(work.locator('input[aria-invalid=true]')).toHaveCount(1)
+  await expect(weight).toHaveAttribute('aria-invalid', 'true')
+  await expect(weight).toHaveAccessibleDescription(/1 至 1000000/)
+  await expect(row.getByRole('alert')).toBeVisible()
+  for (const [width, height, minWidth] of [[390, 44, 120], [320, 44, 80], [1366, 36, 100]]) {
+    await page.setViewportSize({ width, height: 844 })
+    await expect(priority).toHaveCSS('height', `${height}px`)
+    const [left, right, remove] = await row.locator('input, button').evaluateAll(nodes => nodes.map(node => {
+      const { x, y, width, height } = node.getBoundingClientRect()
+      return { x, y, width, height }
+    }))
+    expect(left.width).toBeGreaterThanOrEqual(minWidth)
+    expect(right.width).toBeCloseTo(left.width, 0)
+    expect(right.x - left.x - left.width).toBeCloseTo(12, 0)
+    expect([right.y, remove.y]).toEqual([left.y, left.y])
+    expect([right.height, remove.height]).toEqual([height, height])
+    expect(await row.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+  }
+  await priority.fill('-1001')
+  await expect(row.getByRole('alert')).toHaveCount(2)
+  await weight.fill('1000000')
+  await expect(weight).not.toHaveAttribute('aria-invalid', 'true')
+  await expect(priority).toHaveAccessibleDescription(/-1000 至 1000/)
+  await expect(save).toBeDisabled()
+  await priority.fill('-1000')
+  await work.locator('#pg-pri-2').fill(' ')
+  await work.locator('#pg-w-2').fill('')
+  await expect(work.getByRole('alert')).toHaveCount(0)
+  await expect(save).toBeEnabled()
+  let saved: Json | undefined
+  await page.route('**/admin/proxy-groups', route => {
+    if (route.request().method() !== 'POST') return route.fallback()
+    saved = route.request().postDataJSON()
+    return route.fulfill({ json: {} })
+  })
+  await save.click()
+  await expect.poll(() => saved?.members).toEqual([
+    { proxy_id: 1, priority: -1000, weight: 1000000 }, { proxy_id: 2, priority: 0, weight: 1 },
+  ])
+})
+
 test('代理工作区：同码不能覆盖，窄屏可编辑成员，只读账号只能查看', async ({ page }) => {
   await prepare(page, '/admin/proxies?tab=groups')
   await page.setViewportSize({ width: 320, height: 800 })
@@ -474,6 +526,33 @@ test('高级设置里的出口配置键给「前往设置」，跳到「出口�
   await expect(page.getByRole('tab', { name: '代理', exact: true })).toBeFocused()
   await expect(page.getByRole('switch', { name: '开启后台探测' })).toBeVisible()
   await expect(page.getByRole('dialog')).toHaveCount(0)
+})
+
+test('代理流量：三项合计并排，窄屏英文和长数字不溢出', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await prepare(page, '/admin/proxies?tab=groups', 'en')
+  await page.route('**/admin/proxies/traffic?*', route => {
+    const data = traffic('24h')
+    data.proxies[0].requests = Number.MAX_SAFE_INTEGER
+    return route.fulfill({ json: data })
+  })
+  await page.locator('#proxy-tabs-traffic').click()
+  const totals = page.locator('#proxy-traffic dl')
+  await expect(totals.locator('dt')).toHaveText(['Download', 'Upload', 'Requests'])
+  await expect(totals.locator('dd')).toHaveText(['45 MB', '3 MB', /9,?007\.2T/])
+  await expect(page.getByRole('group', { name: 'Traffic trend' })).toBeInViewport()
+  for (const width of [390, 320, 1366]) {
+    await page.setViewportSize({ width, height: 844 })
+    const cells = await totals.locator('dd').evaluateAll(nodes => nodes.map(node => {
+      const { x, y } = node.getBoundingClientRect()
+      return { x, y }
+    }))
+    expect(cells[0].x).toBeLessThan(cells[1].x)
+    expect(cells[1].x).toBeLessThan(cells[2].x)
+    expect(cells.map(cell => cell.y)).toEqual(Array(3).fill(cells[0].y))
+    expect(await totals.evaluate(el => el.scrollWidth <= el.clientWidth &&
+      [...el.querySelectorAll('dt, dd')].every(cell => cell.scrollWidth <= cell.clientWidth))).toBe(true)
+  }
 })
 
 test('流量：列表带近 24 小时流量；流量页签有上下行合计、趋势图和各代理汇总，换范围重新取数', async ({ page }) => {

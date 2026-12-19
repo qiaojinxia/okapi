@@ -60,7 +60,8 @@ export function ChannelSummary({ channel, enabled, supportsBalance, balancing, o
   const queryBalance = enabled && supportsBalance && !channel.last_balance
   return (
     <div data-slot="channel-summary" className={cn('grid min-w-0 grid-cols-1 items-center gap-x-3 gap-y-1.5 border-t border-border/60 px-3.5 py-2',
-      list ? 'md:flex md:gap-4 md:px-4' : '@min-[21rem]/channel:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]',
+      list ? 'md:flex md:gap-3 md:px-4 md:@max-[52rem]/channel:has-[[role=progressbar]]:grid md:@max-[52rem]/channel:grid-cols-[minmax(0,1fr)_11.5rem]'
+        : '@min-[21rem]/cards:grid-cols-2 @min-[45rem]/cards:content-between @min-[45rem]/cards:items-start [content-visibility:auto] [contain-intrinsic-block-size:auto_140px]',
       !showHealth && !showUsage && 'has-[[data-slot=channel-quota]:empty]:hidden')}>
       {showHealth && <div data-slot="channel-health" className={cn('@container/health col-span-full min-w-0', list && 'md:flex-1')}>
         {healthState === 'loading' ? <Skeleton className="h-11 w-full" /> : (
@@ -69,9 +70,10 @@ export function ChannelSummary({ channel, enabled, supportsBalance, balancing, o
         )}
       </div>}
       <div data-slot="channel-quota" className={cn('flex min-w-0 flex-col gap-2 empty:hidden',
-        list ? 'md:basis-[42%]' : 'peer has-[[role=progressbar]]:col-span-full',
-        list && showHealth && 'md:border-l md:border-border/60 md:pl-4',
-        !showUsage && 'col-span-full')}>
+        list ? 'md:basis-[clamp(11rem,24%,17rem)] md:has-[[role=progressbar]]:basis-[42%]' : 'peer has-[[role=progressbar]]:col-span-full',
+        list && showHealth && 'md:border-l md:border-border/60 md:pl-3 md:@max-[52rem]/channel:has-[[role=progressbar]]:border-l-0 md:@max-[52rem]/channel:has-[[role=progressbar]]:pl-0',
+        !showUsage && 'col-span-full',
+        list && !showHealth && !showUsage && 'md:flex-1')}>
         <ChannelQuotaCell channelId={channel.id} provider={channel.provider} control={channel.settings?.account_control}
           enabled={enabled} onLimits={onLimits} fallback={queryBalance && (
             <Button size="sm" variant="ghost" className="w-fit max-w-full text-primary-ink max-md:min-h-11" loading={balancing} onClick={onBalance}>
@@ -81,7 +83,7 @@ export function ChannelSummary({ channel, enabled, supportsBalance, balancing, o
         <LastBalance balance={channel.last_balance} refreshing={balancing} onRefresh={supportsBalance ? onBalance : undefined} />
       </div>
       {showUsage && <div className={cn('min-w-0', list
-        ? 'border-t border-border/60 pt-2 md:ml-auto md:basis-[13rem] md:border-t-0 md:border-l md:pt-0 md:pl-4'
+        ? 'border-t border-border/60 pt-2 md:ml-auto md:basis-[clamp(11.5rem,23%,13rem)] md:border-t-0 md:border-l md:pt-0 md:pl-3'
         : 'peer-empty:col-span-full peer-has-[[role=progressbar]]:col-span-full')}>
         {usageState === 'loading' ? <Skeleton className="h-11 w-full" /> : (
           <ChannelUsage usage={rowUsage} channelId={channel.id} partial={usageState === 'partial'} />

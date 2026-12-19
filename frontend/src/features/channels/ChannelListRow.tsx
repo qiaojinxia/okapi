@@ -96,7 +96,7 @@ export function ChannelListRow({
         <div
           data-slot="channel-card"
           className={cn(
-            'relative overflow-hidden rounded-xl border bg-card shadow-card transition-[border-color,box-shadow,background-color] duration-150',
+            '@container/channel relative overflow-hidden rounded-xl border bg-card shadow-card transition-[border-color,box-shadow,background-color] duration-150',
             '[content-visibility:auto] [contain-intrinsic-block-size:auto_150px]',
             selected ? 'border-primary/50 bg-primary-subtle ring-1 ring-primary-soft-border'
               : enabled ? 'border-border hover:border-control-border hover:shadow-card-hover'

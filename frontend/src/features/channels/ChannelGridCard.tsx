@@ -120,16 +120,14 @@ export function ChannelGridCard({
       data-pinned={pinned || undefined}
       data-health={rowHealth}
       className={cn(
-        'group/row @container/channel relative flex h-full min-w-0 flex-col justify-between overflow-hidden rounded-xl border bg-card shadow-card transition-[border-color,box-shadow,background-color] duration-150',
-        // 与列表行同理：屏幕外的卡片跳过样式、布局与绘制，滚到附近才渲染（占位取卡片常见高度）
-        '[content-visibility:auto] [contain-intrinsic-block-size:auto_280px]',
+        'group/row relative grid min-w-0 grid-cols-1 overflow-hidden rounded-xl border bg-card shadow-card transition-[border-color,box-shadow,background-color] duration-150',
+        '@min-[45rem]/cards:row-span-2 @min-[45rem]/cards:grid-rows-subgrid @min-[45rem]/cards:gap-y-0',
         selected ? 'border-primary/50 bg-primary-subtle ring-1 ring-primary-soft-border'
           : enabled ? 'border-border hover:border-control-border hover:shadow-card-hover'
             : 'border-border/75 bg-card/70 hover:bg-card/90',
       )}
     >
-      {/* 顶部：身份与控制（flex-1 让同行卡片的 24h 柱状带与底部遥测带水平对齐） */}
-      <fieldset disabled={readOnly || stale} className={cn('min-w-0 flex-1 space-y-2 px-3.5 py-2.5 disabled:[&_button]:cursor-default disabled:[&_button]:no-underline', stale && 'opacity-60')}>
+      <fieldset disabled={readOnly || stale} className={cn('@container/channel min-w-0 space-y-2 px-3.5 py-2.5 [content-visibility:auto] [contain-intrinsic-block-size:auto_190px] disabled:[&_button]:cursor-default disabled:[&_button]:no-underline', stale && 'opacity-60')}>
         <div className="flex flex-col gap-2 @min-[29rem]/channel:flex-row @min-[29rem]/channel:items-center">
           <div className="flex min-w-0 flex-1 items-center gap-2.5">
             <Checkbox

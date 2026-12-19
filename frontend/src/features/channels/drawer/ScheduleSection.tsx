@@ -5,11 +5,10 @@ import { costMilliToRatio, parseChannelCost, type AccountControl, type ChannelRo
 import { defaults } from '@/features/channels/account-controls/policy'
 import { numberFormat } from '@/lib/intl-cache'
 import { Input, Label } from '@/components/ui/input'
-import { cn } from '@/lib/utils'
 import { OptionalSection } from '@/components/ui/optional-section'
 import { ChannelControlEditor } from '@/features/channels/ChannelControlEditor'
 import type { ChannelForm } from './use-channel-form'
-import { KeyRecovery } from '@/features/channels/KeyParamRow'
+import { KeyRecovery, parameterRowClass } from '@/features/channels/KeyParamRow'
 import { KeySchedule, type KeyDraft } from './key-panels'
 
 function controlKey(value?: AccountControl) {
@@ -39,7 +38,7 @@ export function ScheduleSection({ f, channel, original, limitsOpen, scheduleOpen
   const percent = costMilli === null ? null : numberFormat(i18n.language, { style: 'percent', maximumFractionDigits: 1 }).format(costMilli / 1000)
   const compact = only === 'schedule' && original
   const fields = (
-    <div className={cn('grid w-full grid-cols-2 items-start gap-x-3 gap-y-1.5', !compact && 'sm:max-w-[22rem]')}>
+    <div className="grid w-full min-w-0 grid-cols-2 items-start gap-x-3 gap-y-1.5">
       <div className="flex flex-wrap items-baseline gap-x-1.5">
         <Label htmlFor="d-priority" className={compact ? 'text-[13px] text-foreground' : undefined}>{t('admin:priority')}</Label>
         {compact && <span className="text-xs text-muted-foreground" id="d-priority-before">{t('admin:channelScheduleOriginal', { value: compact.priority })}</span>}
@@ -95,10 +94,14 @@ export function ScheduleSection({ f, channel, original, limitsOpen, scheduleOpen
         summary={scheduleSummary}
         hideSummaryWhenOpen
         error={expanded ? undefined : [priorityError, costError].filter(Boolean).join(' ')}>
-        {fields}
-        {percent !== null && <p id="d-cost-hint" className="text-xs leading-5 text-muted-foreground tabular-nums" aria-live="polite">
-          {t('admin:channelCostPreview', { percent })}
-        </p>}
+        <div className="@container/params">
+          <div className={parameterRowClass}>
+            {fields}
+            {percent !== null && <p id="d-cost-hint" className="self-end text-xs leading-5 text-pretty text-muted-foreground tabular-nums" aria-live="polite">
+              {t('admin:channelCostPreview', { percent })}
+            </p>}
+          </div>
+        </div>
       </OptionalSection>}
 
       {keyChannel && <KeySchedule channel={keyChannel} onDone={onDone} onDirtyChange={onKeyDirtyChange} defaultOpen={only === 'keys' && keyChannel.keys.length === 1} />}

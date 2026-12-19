@@ -138,9 +138,8 @@ export function PoolDrawer({
       onEscape={onCancel}
       hint={dirty ? t('admin:regUnsaved') : undefined}
       wideAside={isEdit}
-      headerAction={pool ? <Button variant="outline" onClick={jumpToSimulation}><Play aria-hidden className="size-4" />{t('admin:poolTabSimulate')}</Button> : undefined}
-      aside={pool ? <div ref={simulation} className="@container/simulation min-w-0 space-y-3">
-        <p className="text-xs leading-5 text-primary-ink">{t('admin:workspacePolicyHint')}</p>
+      headerAction={pool ? <Button variant="outline" className="max-md:min-h-11 pointer-coarse:min-h-11" onClick={jumpToSimulation}><Play aria-hidden className="size-4" />{t('admin:poolTabSimulate')}</Button> : undefined}
+      aside={pool ? <div ref={simulation} className="@container/simulation min-w-0 @max-[55rem]/workspace:border-t @max-[55rem]/workspace:border-border/70 @max-[55rem]/workspace:pt-4">
         <PoolSimulatePanel poolCode={pool.pool_code} draftPolicy={policy} suggestedModels={detail.data?.models ?? []} />
       </div> : <GuidedSummaryCard title={t('admin:workspaceSummary')}>
         <GuidedSummaryRow label={t('admin:poolCode')} value={code || '—'} />
@@ -168,10 +167,14 @@ export function PoolDrawer({
 
       <div role={surface.quick ? 'tabpanel' : undefined} id={`${tabsId}-panel-basic`}
         aria-labelledby={surface.quick ? `${tabsId}-basic` : undefined} hidden={surface.quick && tab !== 'basic'}>
-        <div className="form-sections [&>[data-slot=field-group]:first-child]:sm:grid [&>[data-slot=field-group]:first-child]:sm:grid-cols-2 [&>[data-slot=field-group]:first-child>div:first-child]:sm:col-span-full">
-          <FieldGroup title={t('common:basicInfo')} hint={t('admin:poolCodeHint')}>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="pool-code">{t('admin:poolCode')}</Label>
+        <div className="form-sections @container/pool-basic max-md:[&_:is(input,select)]:min-h-11 pointer-coarse:[&_:is(input,select)]:min-h-11">
+          <FieldGroup
+            title={t('common:basicInfo')}
+            hint={isEdit ? undefined : t('admin:poolCodeHint')}
+            className="gap-3 @min-[28rem]/pool-basic:grid @min-[28rem]/pool-basic:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] [&>div:first-child]:col-span-full"
+          >
+            <div className="flex min-w-0 flex-col gap-1.5">
+              <Label htmlFor="pool-code" className="text-[13px] leading-5 text-foreground">{t('admin:poolCode')}</Label>
               <Input
                 id="pool-code"
                 className="font-mono text-base md:text-sm"
@@ -183,18 +186,18 @@ export function PoolDrawer({
                 onChange={(e) => setCode(e.target.value)}
               />
               {codeExists && (
-                <p role="alert" className="text-xs text-destructive-ink">
+                <p role="alert" className="text-xs leading-5 text-destructive-ink">
                   {t('admin:poolCodeExists')}
                 </p>
               )}
               {codeInvalid && (
-                <p role="alert" className="text-xs text-destructive-ink">
+                <p role="alert" className="text-xs leading-5 text-destructive-ink">
                   {t('admin:codeFormatInvalid', { max: 32 })}
                 </p>
               )}
             </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="pool-desc">{t('common:description')}</Label>
+            <div className="flex min-w-0 flex-col gap-1.5">
+              <Label htmlFor="pool-desc" className="text-[13px] leading-5 text-foreground">{t('common:description')}</Label>
               <Input
                 id="pool-desc"
                 value={description}
@@ -203,24 +206,28 @@ export function PoolDrawer({
             </div>
           </FieldGroup>
 
-          <FieldGroup title={t('admin:poolStrategy')} hint={t('admin:poolStrategyHint')}>
+          <FieldGroup title={t('admin:poolStrategy')} hint={t('admin:poolStrategyHint')} className="gap-3 border-border/70">
             <Select
               id="pool-strategy"
-              className="w-60"
+              aria-label={t('admin:poolStrategy')}
+              className="w-full @min-[28rem]/pool-basic:max-w-60"
               value={strategy}
               onChange={(v) => setStrategy(strategyOf(v))}
               options={ROUTING_STRATEGIES.map((s) => ({ value: s, label: t(STRATEGY_LABEL[s]) }))}
             />
-            <p className="text-xs text-muted-foreground">{t(STRATEGY_HINT[strategy])}</p>
+            <p className="text-xs leading-5 text-muted-foreground">{t(STRATEGY_HINT[strategy])}</p>
           </FieldGroup>
 
-          {/* 编辑态就地看这个池给得出什么、哪些分组的池列表含它 */}
-          {isEdit && <PoolReach poolCode={pool.pool_code} />}
+          {isEdit && <PoolReach poolCode={pool.pool_code} className="flex-row flex-wrap items-center gap-x-3 rounded-none border-0 bg-transparent p-0 leading-5 [overflow-wrap:anywhere] [&_span]:whitespace-normal" />}
         </div>
       </div>
 
-      {!surface.quick && <div className="mt-5 space-y-3">
-        <h3 className="font-semibold">{t('admin:poolTabPolicy')}</h3>
+      {!surface.quick && <div className="mt-4 space-y-3 border-t border-border/70 pt-4
+        [&_[data-slot=field-group]]:gap-3 [&_[data-slot=field-group]]:border-border/70
+        [&_label]:text-[13px] [&_label]:leading-5 [&_label]:text-foreground [&_p]:leading-5
+        [&_:is(input:not([type=checkbox]),select)]:min-h-9 md:[&_:is(input:not([type=checkbox]),select)]:text-sm
+        max-md:[&_:is(input:not([type=checkbox]),select)]:min-h-11 pointer-coarse:[&_:is(input:not([type=checkbox]),select)]:min-h-11">
+        <h3 className="text-sm font-semibold text-foreground">{t('admin:poolTabPolicy')}</h3>
         <PoolPolicyEditor policy={policy} onChange={setPolicy} poolCodes={allPoolCodes} />
       </div>}
 
@@ -231,7 +238,7 @@ export function PoolDrawer({
           active={tab === 'members'}
         >
           <div className="form-sections">
-            <FieldGroup title={t('admin:poolTabMembers')} hint={t('admin:poolMembersHint')}>
+            <FieldGroup title={t('admin:poolTabMembers')} hint={t('admin:poolMembersHint')} className="gap-3">
               {detail.isPending ? (
                 <LoadingState className="py-4" />
               ) : (detail.data?.members?.length ?? 0) === 0 ? (
@@ -240,69 +247,51 @@ export function PoolDrawer({
                   action={
                     <Link
                       to="/admin/channels"
-                      className={buttonVariants({ variant: 'outline', size: 'sm' })}
+                      className={buttonVariants({ variant: 'outline', className: 'max-md:min-h-11 pointer-coarse:min-h-11' })}
                     >
                       {t('admin:poolMembersGoChannels')}
-                      <ArrowUpRight className="h-3.5 w-3.5" aria-hidden />
+                      <ArrowUpRight className="size-4" aria-hidden />
                     </Link>
                   }
                 />
               ) : (
-                <div className="flex flex-col gap-2">
+                <ul className="divide-y divide-border/60 text-xs leading-5 text-muted-foreground [overflow-wrap:anywhere]">
                   {(detail.data?.members ?? []).map((m) => {
                     const role = roleOf(m.role)
                     const enabledInPool = m.enabled !== false
                     return (
-                      <div
-                        key={m.channel_id}
-                        className="flex flex-col gap-1.5 rounded-md border border-border/80 bg-card px-3 py-2.5 text-xs"
-                      >
-                        <div className="flex flex-wrap items-center gap-2">
+                      <li key={m.channel_id} className="flex min-w-0 flex-col gap-1.5 py-3 first:pt-0 last:pb-0">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                           <Link
                             to="/admin/channels"
                             search={{ q: m.name }}
-                            className="inline-flex items-center gap-1 rounded-sm font-medium text-foreground outline-none hover:text-primary-ink hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
+                            className="inline-flex min-h-6 min-w-0 items-center gap-1 rounded-sm text-sm font-medium text-foreground outline-none hover:text-primary-ink hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70"
                           >
                             {m.name}
-                            <ArrowUpRight className="h-3 w-3 opacity-60" aria-hidden />
+                            <ArrowUpRight className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
                           </Link>
-                        <Badge variant="muted" className="font-mono text-[10px]">
-                          {m.provider}
-                        </Badge>
-                        <Badge variant={role === 'canary' ? 'default' : 'muted'} className="text-[10px]">
-                          {t(ROLE_LABEL[role])}
-                        </Badge>
-                        {!enabledInPool && (
-                          <Badge variant="destructive" className="text-[10px]">
-                            {t('admin:poolMemberDrained')}
-                          </Badge>
-                        )}
-                        <span className="ml-auto font-mono text-[11px] text-muted-foreground">
-                          P{m.priority_override ?? m.priority}
-                          {m.weight_override !== null ? ` · W${m.weight_override}` : ''} ·{' '}
-                          {m.active_keys} keys
-                        </span>
-                      </div>
-                      {((m.tags && m.tags.length > 0) ||
-                        (m.model_filter && m.model_filter.length > 0)) && (
-                        <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
-                          {(m.tags ?? []).map((tag) => (
-                            <Badge key={tag} variant="muted" className="font-mono text-[10px]">
-                              #{tag}
-                            </Badge>
-                          ))}
-                          {m.model_filter && m.model_filter.length > 0 && (
-                            <span className="font-mono">
-                              filter: {m.model_filter.join(', ')}
-                            </span>
-                          )}
+                          <span className="font-mono">{m.provider}</span>
+                          <Badge variant={role === 'canary' ? 'info' : 'muted'}>{t(ROLE_LABEL[role])}</Badge>
+                          {!enabledInPool && <Badge variant="warning">{t('admin:poolMemberDrained')}</Badge>}
                         </div>
-                      )}
-                    </div>
-                  )
-                })}
-              </div>
-            )}
+                        <div className="flex flex-wrap gap-x-3 gap-y-1 tabular-nums">
+                          <span>{t('admin:priority')} {m.priority_override ?? m.priority}</span>
+                          {m.weight_override !== null && <span>{t('admin:keyWeight')} {m.weight_override}</span>}
+                          <span>{t('admin:poolMemberKeyCount', { n: m.active_keys })}</span>
+                        </div>
+                        {m.tags && m.tags.length > 0 && (
+                          <div className="flex flex-wrap gap-x-2 gap-y-1 font-mono">
+                            {m.tags.map((tag) => <span key={tag}>#{tag}</span>)}
+                          </div>
+                        )}
+                        {m.model_filter && m.model_filter.length > 0 && (
+                          <p>{t('admin:poolMemberFilter', { models: m.model_filter.join(', ') })}</p>
+                        )}
+                      </li>
+                    )
+                  })}
+                </ul>
+              )}
             </FieldGroup>
           </div>
         </TabPanel>

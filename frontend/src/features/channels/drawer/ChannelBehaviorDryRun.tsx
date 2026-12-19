@@ -315,28 +315,26 @@ export function ChannelBehaviorDryRun({
       summary={summary}
       hint={t('admin:behaviorDryRunHint')}
     >
-      <div data-slot="channel-behavior-dry-run" className="flex flex-col gap-3">
-        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-          <div className="flex flex-col gap-1">
-            <Label htmlFor="dry-run-ingress" className="text-[11px] text-muted-foreground">
+      <div data-slot="channel-behavior-dry-run" className="@container/trial flex min-w-0 flex-col gap-3">
+        <div className="grid min-w-0 grid-cols-1 gap-3 @min-[32rem]/trial:grid-cols-2">
+          <div className="flex min-w-0 flex-col gap-1.5">
+            <Label htmlFor="dry-run-ingress">
               {t('admin:behaviorDryRunIngress')}
             </Label>
             <Select
               id="dry-run-ingress"
-              size="sm"
+              className="max-md:[&>select]:h-11"
               value={ingress}
               onChange={(next) => setIngress(next as IngressOption)}
               options={[...INGRESS_OPTIONS]}
             />
           </div>
 
-          <div className="flex flex-col gap-1">
-            <Label htmlFor="dry-run-model" className="text-[11px] text-muted-foreground">
-              {t('admin:behaviorDryRunModel')}
-            </Label>
+          <div className="flex min-w-0 flex-col gap-1.5">
+            <Label htmlFor="dry-run-model">{t('admin:behaviorDryRunModel')}</Label>
             <Input
               id="dry-run-model"
-              className="h-8 font-mono text-base md:text-xs"
+              className="min-w-0 font-mono max-md:h-11"
               list="dry-run-channel-models"
               value={model}
               placeholder="gpt-5"
@@ -351,26 +349,23 @@ export function ChannelBehaviorDryRun({
             )}
           </div>
 
-          <div className="flex flex-col gap-1">
-            <Label htmlFor="dry-run-ua" className="text-[11px] text-muted-foreground">
-              {t('admin:behaviorDryRunUserAgent')}
-            </Label>
+          <div className="flex min-w-0 flex-col gap-1.5">
+            <Label htmlFor="dry-run-ua">{t('admin:behaviorDryRunUserAgent')}</Label>
             <Input
               id="dry-run-ua"
-              className="h-8 font-mono text-base md:text-xs"
+              className="min-w-0 font-mono max-md:h-11"
               value={userAgent}
               placeholder="ClaudeCode/2.1"
               onChange={(e) => setUserAgent(e.target.value)}
             />
           </div>
 
-          <div className="flex flex-col gap-1">
-            <Label htmlFor="dry-run-headers" className="text-[11px] text-muted-foreground">
-              {t('admin:behaviorDryRunClientHeaders')}
-            </Label>
-            <Input
+          <div className="flex min-w-0 flex-col gap-1.5">
+            <Label htmlFor="dry-run-headers">{t('admin:behaviorDryRunClientHeaders')}</Label>
+            <Textarea
               id="dry-run-headers"
-              className="h-8 font-mono text-base md:text-xs"
+              rows={1}
+              className="min-h-9 resize-y field-sizing-content py-2 max-md:min-h-11 md:text-sm"
               value={headersText}
               placeholder="X-Tenant-Id: acme"
               onChange={(e) => setHeadersText(e.target.value)}
@@ -380,14 +375,12 @@ export function ChannelBehaviorDryRun({
 
         <div className="flex flex-col gap-1.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <Label htmlFor="dry-run-body" className="text-[11px] text-muted-foreground">
-              {t('admin:behaviorDryRunSampleBody')}
-            </Label>
+            <Label htmlFor="dry-run-body">{t('admin:behaviorDryRunSampleBody')}</Label>
             <Button
               type="button"
               size="sm"
               variant="ghost"
-              className="h-6 px-2 text-[11px] text-muted-foreground"
+              className="px-2 text-xs text-muted-foreground max-md:min-h-11"
               onClick={() => setDrafts({ ...drafts, [ingress]: undefined })}
             >
               <RotateCcw aria-hidden className="h-3 w-3" />
@@ -420,7 +413,8 @@ export function ChannelBehaviorDryRun({
           />
           <Button
             type="button"
-            size="sm"
+            variant="outline"
+            className="max-md:min-h-11"
             loading={pending}
             disabled={!canRun}
             onClick={handleRun}
@@ -447,7 +441,7 @@ export function ChannelBehaviorDryRun({
             )}
 
             {/* 1. 路由与协议解析 */}
-            <div className="flex flex-col gap-2.5 rounded-xl border border-border/80 bg-card p-3 shadow-xs">
+            <div className="flex min-w-0 flex-col gap-3 border-t border-border/70 pt-4 [overflow-wrap:anywhere]">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5">
                   <FlaskConical aria-hidden className="h-3.5 w-3.5 text-primary-ink" />
@@ -475,9 +469,9 @@ export function ChannelBehaviorDryRun({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 gap-2 rounded-lg bg-muted/35 p-2.5 text-xs sm:grid-cols-2">
+              <div className="grid min-w-0 grid-cols-1 gap-3 text-xs leading-5 sm:grid-cols-2">
                 <div className="flex flex-col gap-0.5">
-                  <span className="text-[11px] text-muted-foreground">
+                  <span className="text-xs text-muted-foreground">
                     {t('admin:behaviorDryRunResolvedModel')}
                   </span>
                   <span className="inline-flex flex-wrap items-center gap-1 font-mono text-foreground">
@@ -492,7 +486,7 @@ export function ChannelBehaviorDryRun({
                 </div>
 
                 <div className="flex flex-col gap-0.5">
-                  <span className="text-[11px] text-muted-foreground">
+                  <span className="text-xs text-muted-foreground">
                     {t('admin:behaviorDryRunConverter')}
                   </span>
                   {data.route.converter ? (
@@ -506,13 +500,13 @@ export function ChannelBehaviorDryRun({
                       </Badge>
                     </div>
                   ) : (
-                    <span className="text-destructive-ink">{data.route.error ?? '—'}</span>
+                    <span className={data.route.error ? 'text-destructive-ink' : 'text-muted-foreground'}>{data.route.error ?? '—'}</span>
                   )}
                 </div>
 
                 {data.route.upstream_url && (
                   <div className="flex flex-col gap-0.5 sm:col-span-2">
-                    <span className="text-[11px] text-muted-foreground">
+                    <span className="text-xs text-muted-foreground">
                       {t('admin:behaviorDryRunUpstreamUrl')}
                     </span>
                     <code
@@ -562,7 +556,7 @@ export function ChannelBehaviorDryRun({
             {(data.shaping.stripped_fields.length > 0 ||
               data.shaping.injected_fields.length > 0 ||
               data.shaping.rule_traces.length > 0) && (
-              <div className="flex flex-col gap-2 rounded-xl border border-border/80 bg-card p-3 shadow-xs">
+              <div className="flex min-w-0 flex-col gap-3 border-t border-border/70 pt-4 [overflow-wrap:anywhere]">
                 <span className="text-xs font-semibold text-foreground">
                   {t('admin:behaviorDryRunRuleTraces')}
                 </span>
@@ -643,7 +637,7 @@ export function ChannelBehaviorDryRun({
             )}
 
             {/* 3. 请求体 Diff 与出站 Headers */}
-            <div className="flex flex-col gap-2.5 rounded-xl border border-border/80 bg-card p-3 shadow-xs">
+            <div className="flex min-w-0 flex-col gap-3 border-t border-border/70 pt-4 [overflow-wrap:anywhere]">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-foreground">
                   {t('admin:behaviorDryRunDiffCard')}

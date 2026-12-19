@@ -59,17 +59,18 @@ export function TrafficPanel() {
   )
 
   const toolbar = (
-    <div className="flex flex-wrap items-center justify-end gap-2">
+    <div className="grid min-w-0 grid-cols-1 items-center gap-3 sm:flex sm:flex-wrap sm:justify-end">
       <Select
         aria-label={t('admin:proxyTrafficProxy')}
         value={proxy}
         onChange={setProxy}
         placeholder={t('admin:proxyTrafficAll')}
         options={rows.map((r) => ({ value: String(r.proxy_id), label: nameOf(r.proxy_id) }))}
-        className="w-full sm:w-48"
+        className="w-full min-w-0 sm:w-48 [&_select]:min-w-0 max-md:[&_select]:h-11"
       />
       <Segmented
         size="field"
+        className="max-sm:w-full max-sm:[&>button]:flex-1 max-sm:[&>button]:px-1.5"
         ariaLabel={t('admin:proxyTrafficRange')}
         value={range}
         onChange={setRange}
@@ -116,12 +117,12 @@ export function TrafficPanel() {
       {toolbar}
       <div className="min-h-0 !flex-1 !shrink overflow-y-auto pr-0.5">
         <div className="flex flex-col gap-4 pb-1">
-          <Card className="space-y-4 p-5">
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <Card className="space-y-3 p-3.5 sm:p-5">
+            <dl className="grid grid-cols-3 gap-x-3 gap-y-1 border-b border-border pb-3 [overflow-wrap:anywhere]">
               <Total label={t('admin:proxyTrafficDown')} value={formatBytes(total.down, locale)} />
               <Total label={t('admin:proxyTrafficUp')} value={formatBytes(total.up, locale)} />
               <Total label={t('admin:proxyTrafficRequests')} value={formatCount(total.requests, locale)} />
-            </div>
+            </dl>
             <TimeChart
               stacked
               defaultType="area"
@@ -179,9 +180,9 @@ export function TrafficPanel() {
 
 function Total({ label, value }: { label: string; value: string }) {
   return (
-    <div className="rounded-xl border border-border/75 bg-muted/25 px-4 py-3">
-      <p className="text-xs text-muted-foreground">{label}</p>
-      <p className="mt-1 text-xl leading-7 font-semibold tracking-tight tabular-nums">{value}</p>
+    <div className="row-span-2 grid min-w-0 grid-cols-1 grid-rows-subgrid">
+      <dt className="text-xs text-muted-foreground">{label}</dt>
+      <dd className="text-base font-semibold tracking-tight text-foreground tabular-nums sm:text-xl">{value}</dd>
     </div>
   )
 }

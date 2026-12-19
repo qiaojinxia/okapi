@@ -150,21 +150,24 @@ export function BatchChannelsDrawer({
         )}
 
         {tab === 'schedule' && (
-          <div className="flex flex-col gap-4">
+          <div className="@container/schedule flex min-w-0 flex-col gap-3">
             <p className="text-xs leading-5 text-muted-foreground">{t('admin:channelBatchScheduleHint')}</p>
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="batch-priority">{t('admin:priority')}</Label>
+            <div className="grid grid-cols-1 items-start gap-3 @min-[30rem]/schedule:grid-cols-2">
+              <Field
+                htmlFor="batch-priority"
+                label={t('admin:priority')}
+                hint={t('admin:priorityHint')}
+                error={!priorityValid ? t('admin:channelQuickPriorityInvalid') : undefined}
+              >
                 <Input
                   id="batch-priority"
+                  className="tabular-nums max-md:h-11"
                   inputMode="numeric"
                   value={priorityText}
-                  aria-invalid={!priorityValid}
                   placeholder={t('admin:channelBatchPriorityPlaceholder')}
                   onChange={(e) => setPriorityText(e.target.value)}
                 />
-                <p className="text-xs leading-5 text-muted-foreground">{t('admin:priorityHint')}</p>
-              </div>
+              </Field>
               <Field
                 htmlFor="batch-cost"
                 label={t('admin:channelCostMilli')}
@@ -173,6 +176,7 @@ export function BatchChannelsDrawer({
               >
                 <Input
                   id="batch-cost"
+                  className="tabular-nums max-md:h-11"
                   inputMode="decimal"
                   value={costText}
                   placeholder={t('admin:channelBatchCostPlaceholder')}

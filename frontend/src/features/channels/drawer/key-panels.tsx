@@ -39,7 +39,9 @@ export function KeySchedule({ channel, onDone, onDirtyChange, defaultOpen }: {
   ))
   if (keys.length <= 1) return <>{rows}</>
   return (
-    <FieldGroup title={t('admin:channelKeys')} hint={t('admin:channelKeysHint')}>{rows}</FieldGroup>
+    <FieldGroup title={t('admin:channelKeys')} hint={t('admin:channelKeysHint')}>
+      <div>{rows}</div>
+    </FieldGroup>
   )
 }
 
