@@ -2322,9 +2322,14 @@ test('渠道抽屉其余页签：凭证轮换单独提交且清空输入；拉�
     body: { pools: [] },
   })
 
+  const poolSave = drawer.getByRole('button', { name: '保存池成员关系' })
+  await expect(poolSave).toBeDisabled()
+  await drawer.getByRole('checkbox', { name: 'default（内置默认池）' }).check()
+  await expect(poolSave).toBeEnabled()
   await page.route('**/admin/channels/42/pools', (route) => route.fulfill(apiError(500, 'internal_error')))
-  await drawer.getByRole('button', { name: '保存池成员关系' }).click()
+  await poolSave.click()
   await expect(page.getByRole('alert').filter({ hasText: '服务内部错误' })).toBeVisible()
+  await expect(poolSave).toBeEnabled()
 
   const saved = page.waitForRequest((r) => r.method() === 'PATCH' && r.url().endsWith('/admin/channels/42'))
   await drawer.getByRole('button', { name: '保存渠道设置', exact: true }).click()

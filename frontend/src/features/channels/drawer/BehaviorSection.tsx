@@ -32,23 +32,34 @@ export function behaviorSettingsValid(settings: ChannelSettings) {
     )
 }
 
+export type BehaviorIssue = 'codes' | 'headers' | 'inject' | 'routes'
+
 /// 「请求与计费行为」（只在编辑时有）：客户端模拟、思考内容、按响应模型计费、请求改写。
-export function BehaviorSection({ f, channel, clientsOpen, clientsOnly, onValidChange }: {
+export function BehaviorSection({ f, channel, clientsOpen, clientsOnly, modelMappingValid, onIssueChange }: {
   clientsOnly?: boolean
   f: ChannelForm
   channel: ChannelRow
   clientsOpen?: boolean
-  onValidChange: (valid: boolean) => void
+  modelMappingValid: boolean
+  onIssueChange: (issue: BehaviorIssue | null) => void
 }) {
   const { t } = useTranslation()
   const { form, settings, setSettings, account, trustUsage, setTrustUsage } = f
+  const descriptor = account.descriptor
+  const showRoutes = isStaticKeyProvider(channel.provider, descriptor)
+  const [injectValid, setInjectValid] = useState(true)
+  const [headersValid, setHeadersValid] = useState(true)
   const [rulesValid, setRulesValid] = useState(true)
   const [mappingValid, setMappingValid] = useState(true)
-  const valid = rulesValid && mappingValid && behaviorSettingsValid(settings)
+  const [routesValid, setRoutesValid] = useState(true)
+  const issue: BehaviorIssue | null = !injectValid ? 'inject'
+    : !headersValid ? 'headers'
+    : !rulesValid || !mappingValid || !behaviorSettingsValid(settings) ? 'codes'
+    : showRoutes && !routesValid ? 'routes'
+    : null
   useLayoutEffect(() => {
-    if (!clientsOnly) onValidChange(valid)
-  }, [clientsOnly, onValidChange, valid])
-  const descriptor = account.descriptor
+    if (!clientsOnly) onIssueChange(issue)
+  }, [clientsOnly, onIssueChange, issue])
   const behaviorCustom = settings.thinking_to_content || settings.bill_by_response_model
     || trustUsage !== f.oauth
     || (settings.tool_loss_policy ?? 'safe') !== 'safe'
@@ -124,18 +135,24 @@ export function BehaviorSection({ f, channel, clientsOpen, clientsOnly, onValidC
         </div>
         <InjectFieldsEditor
           value={settings.inject_request_fields ?? {}}
+          onValidChange={setInjectValid}
           onChange={(inject_request_fields) =>
-            setSettings(({ inject_request_fields: _drop, ...s }) =>
-              Object.keys(inject_request_fields).length === 0 ? s : { ...s, inject_request_fields },
-            )
+            setSettings((s) => {
+              if (Object.keys(inject_request_fields).length) return { ...s, inject_request_fields }
+              const { inject_request_fields: _drop, ...rest } = s
+              return rest
+            })
           }
         />
         <ExtraHeadersEditor
           value={settings.extra_headers ?? {}}
+          onValidChange={setHeadersValid}
           onChange={(extra_headers) =>
-            setSettings(({ extra_headers: _drop, ...s }) =>
-              Object.keys(extra_headers).length === 0 ? s : { ...s, extra_headers },
-            )
+            setSettings((s) => {
+              if (Object.keys(extra_headers).length) return { ...s, extra_headers }
+              const { extra_headers: _drop, ...rest } = s
+              return rest
+            })
           }
         />
         <RequestOverridesEditor
@@ -160,13 +177,16 @@ export function BehaviorSection({ f, channel, clientsOpen, clientsOnly, onValidC
             })
           }
         />
-        {isStaticKeyProvider(channel.provider, descriptor) && (
+        {showRoutes && (
           <AdvancedRoutesEditor
             value={settings.advanced_routes ?? []}
+            onValidChange={setRoutesValid}
             onChange={(advanced_routes) =>
-              setSettings(({ advanced_routes: _drop, ...s }) =>
-                advanced_routes.length === 0 ? s : { ...s, advanced_routes },
-              )
+              setSettings((s) => {
+                if (advanced_routes.length) return { ...s, advanced_routes }
+                const { advanced_routes: _drop, ...rest } = s
+                return rest
+              })
             }
           />
         )}
@@ -178,7 +198,7 @@ export function BehaviorSection({ f, channel, clientsOpen, clientsOnly, onValidC
         models={f.models}
         modelMapping={f.modelMapping}
         settings={settings}
-        behaviorValid={valid}
+        behaviorValid={modelMappingValid && issue === null}
       />
       </>}
     </>

@@ -385,13 +385,22 @@ export function providerConsoleUrl(provider: string, apiBase: string | null): st
 }
 
 /// 相对成本：千分比整数 ↔ 表单里的倍数字符串（"0.5" ↔ 500）。
-/// 计费链路不碰浮点；这里只是把整数换成人看的写法，解析时四舍五入回整数。
 export function costMilliToRatio(milli: number): string {
   return (milli / 1000).toString()
 }
 
+const invalidCost = { milli: null, error: 'admin:channelQuickCostInvalid' } as const
+
+export function parseChannelCost(text: string) {
+  const match = /^(\d*)(?:\.(\d*))?$/.exec(text.trim())
+  if (!match || (!match[1] && !match[2])) return invalidCost
+  const whole = Number(match[1])
+  const fraction = match[2] ?? ''
+  if (whole > 100 || (whole === 100 && /[1-9]/.test(fraction))) return invalidCost
+  if (fraction.length > 3) return { milli: null, error: 'admin:channelCostPrecision' } as const
+  return { milli: whole * 1000 + Number(fraction.padEnd(3, '0')), error: undefined }
+}
+
 export function ratioToCostMilli(text: string): number | null {
-  const v = Number(text.trim())
-  if (text.trim() === '' || !Number.isFinite(v) || v < 0 || v > 100) return null
-  return Math.round(v * 1000)
+  return parseChannelCost(text).milli
 }

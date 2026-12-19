@@ -1,5 +1,5 @@
 import { Plus, Route, Trash2 } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { AdvancedRoute } from '@/lib/contracts.gen'
 import { ADVANCED_ROUTE_CONVERTERS } from '@/lib/contracts.gen'
@@ -102,13 +102,10 @@ function toRow(id: number, r: AdvancedRoute): RouteRow {
   }
 }
 
-function toDto(row: RouteRow): AdvancedRoute | null {
-  const incoming = row.incoming_path.trim()
-  const upstream = row.upstream_path.trim()
-  if (!incoming || !upstream) return null
+function toDto(row: RouteRow): AdvancedRoute {
   const dto: AdvancedRoute = {
-    incoming_path: incoming,
-    upstream_path: upstream,
+    incoming_path: row.incoming_path.trim(),
+    upstream_path: row.upstream_path.trim(),
   }
   const streamPath = row.stream_upstream_path.trim()
   if (streamPath) dto.stream_upstream_path = streamPath
@@ -144,28 +141,40 @@ function safeUpstreamPath(raw: string): boolean {
   )
 }
 
+function checkRows(rows: RouteRow[]) {
+  const checked = rows.map((row) => ({
+    ...row,
+    upstreamBad: !safeUpstreamPath(row.upstream_path),
+    streamBad: row.stream_upstream_path.trim() !== '' && !safeUpstreamPath(row.stream_upstream_path),
+  }))
+  return { rows: checked, valid: checked.every((row) => !row.upstreamBad && !row.streamBad) }
+}
+
 /// 声明式路由映射编辑器（`settings.advanced_routes`）：
 /// 通过渠道 JSON 直接配置非标准上游路径、自定义鉴权头/查询参数与注册表协议转换器。
 export function AdvancedRoutesEditor({
   value,
   onChange,
+  onValidChange,
 }: {
   value: AdvancedRoute[]
   onChange: (next: AdvancedRoute[]) => void
+  onValidChange: (valid: boolean) => void
 }) {
   const { t } = useTranslation()
   const seq = useRef(0)
-  const [rows, setRows] = useState<RouteRow[]>(() =>
+  const [{ rows, valid }, setDraft] = useState(() => checkRows(
     value.map((route) => toRow(seq.current++, route)),
-  )
+  ))
   const [templatesOpen, setTemplatesOpen] = useState(false)
   const lastCommittedRef = useRef(JSON.stringify(value))
 
+  useLayoutEffect(() => { onValidChange(valid) }, [onValidChange, valid])
   useEffect(() => {
     const incoming = JSON.stringify(value)
     if (incoming !== lastCommittedRef.current) {
       lastCommittedRef.current = incoming
-      setRows(value.map((route) => toRow(seq.current++, route)))
+      setDraft(checkRows(value.map((route) => toRow(seq.current++, route))))
     }
   }, [value])
 
@@ -179,8 +188,10 @@ export function AdvancedRoutesEditor({
   )
 
   const commit = (next: RouteRow[]) => {
-    setRows(next)
-    const serialized = next.map(toDto).filter((item): item is AdvancedRoute => item !== null)
+    const checked = checkRows(next)
+    setDraft(checked)
+    if (!checked.valid) return
+    const serialized = next.map(toDto)
     lastCommittedRef.current = JSON.stringify(serialized)
     onChange(serialized)
   }
@@ -204,9 +215,8 @@ export function AdvancedRoutesEditor({
       </div>
 
       {rows.map((row, idx) => {
-        const upstreamBad = row.upstream_path.trim() !== '' && !safeUpstreamPath(row.upstream_path)
-        const streamBad =
-          row.stream_upstream_path.trim() !== '' && !safeUpstreamPath(row.stream_upstream_path)
+        const { upstreamBad, streamBad } = row
+        const id = `channel-route-${row.id}`
         const allowedConverters = allowedConvertersFor(row.incoming_path)
         const rowConverterOptions = allowedConverters.map((name) => ({
           value: name,
@@ -268,30 +278,36 @@ export function AdvancedRoutesEditor({
               </div>
 
               <div className="flex flex-col gap-1">
-                <Label className="text-[11px] text-muted-foreground">{t('admin:advancedRoutesUpstream')}</Label>
+                <Label htmlFor={`${id}-path`} className="text-[11px] text-muted-foreground">{t('admin:advancedRoutesUpstream')}</Label>
                 <Input
+                  id={`${id}-path`}
                   className="h-8 font-mono text-base md:text-xs"
                   value={row.upstream_path}
                   aria-invalid={upstreamBad}
+                  aria-describedby={upstreamBad ? `${id}-path-error` : undefined}
                   placeholder="/api/v2/chat/completions"
                   onChange={(e) => updateRow(row.id, { upstream_path: e.target.value })}
                 />
                 {upstreamBad && (
-                  <p className="text-[11px] text-destructive-ink">{t('admin:advancedRoutesInvalidPath')}</p>
+                  <p role="alert" id={`${id}-path-error`} className="text-xs leading-5 text-destructive-ink">
+                    {t(row.upstream_path.trim() ? 'admin:advancedRoutesInvalidPath' : 'admin:channelRouteRequired')}
+                  </p>
                 )}
               </div>
 
               <div className="flex flex-col gap-1">
-                <Label className="text-[11px] text-muted-foreground">{t('admin:advancedRoutesStreamUpstream')}</Label>
+                <Label htmlFor={`${id}-stream`} className="text-[11px] text-muted-foreground">{t('admin:advancedRoutesStreamUpstream')}</Label>
                 <Input
+                  id={`${id}-stream`}
                   className="h-8 font-mono text-base md:text-xs"
                   value={row.stream_upstream_path}
                   aria-invalid={streamBad}
+                  aria-describedby={streamBad ? `${id}-stream-error` : undefined}
                   placeholder="/v1/models/{model}:streamGenerateContent?alt=sse"
                   onChange={(e) => updateRow(row.id, { stream_upstream_path: e.target.value })}
                 />
                 {streamBad && (
-                  <p className="text-[11px] text-destructive-ink">{t('admin:advancedRoutesInvalidPath')}</p>
+                  <p role="alert" id={`${id}-stream-error`} className="text-xs leading-5 text-destructive-ink">{t('admin:advancedRoutesInvalidPath')}</p>
                 )}
               </div>
             </div>

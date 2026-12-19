@@ -1,4 +1,4 @@
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -19,6 +19,7 @@ import { usePermission } from '@/hooks/use-auth'
 import { apiFetch } from '@/lib/api'
 import { describeError } from '@/lib/i18n'
 import { parseInt32 } from '@/lib/int32'
+import { qk } from '@/lib/query-keys'
 
 /// 缺省成员关系：只进 default 池、不覆盖（role/enabled/tags/model_filter 缺省由后端默认补齐）。
 export function defaultMembership(): PoolMember[] {
@@ -197,6 +198,13 @@ export function PoolMembershipEditor({
   )
 }
 
+function membershipKey(members: PoolMember[]) {
+  return JSON.stringify([...members].sort((a, b) => a.pool_code.localeCompare(b.pool_code)).map(m => [
+    m.pool_code, m.priority_override, m.weight_override, roleOf(m.role), m.enabled !== false,
+    m.tags ?? [], m.model_filter ?? [],
+  ]))
+}
+
 /// 编辑态：编辑器 + 单独保存（成员关系是独立端点，审计为 channel.set_pools）。
 export function PoolMembership({
   channelId,
@@ -213,24 +221,32 @@ export function PoolMembership({
 }) {
   const { t } = useTranslation()
   const [members, setMembers] = useState<PoolMember[]>(current)
-  const [savedJson, setSavedJson] = useState(() => JSON.stringify(current))
-  const dirty = JSON.stringify(members) !== savedJson
+  const [savedKey, setSavedKey] = useState(() => membershipKey(current))
+  const dirty = membershipKey(members) !== savedKey
 
   useEffect(() => {
     onDirtyChange?.(dirty)
   }, [dirty, onDirtyChange])
 
+  const action = `channel:${channelId}:pools`
+  const client = useQueryClient()
+  const mutationKey = [...qk.adminChannels, channelId, 'pools'] as const
   const save = useMutation({
+    mutationKey,
     mutationFn: (submitted: PoolMember[]) =>
       apiFetch<{ ok: boolean; orphan: boolean }>(`/admin/channels/${channelId}/pools`, {
         method: 'POST',
         body: { pools: submitted },
       }),
     onSuccess: (r, submitted) => {
-      setSavedJson(JSON.stringify(submitted))
-      toast.success(r.orphan ? t('admin:poolsSavedOrphan') : t('admin:poolsSaved'))
+      setSavedKey(membershipKey(submitted))
+      toast(t(r.orphan ? 'admin:poolsSavedOrphan' : 'admin:poolsSaved'), {
+        tone: 'success', action,
+        save: r.orphan ? undefined : { group: `channel:${channelId}`, label: t('admin:poolMembership') },
+      })
       onDone()
     },
+    onError: error => { toast(describeError(error), { tone: 'error', action }) },
   })
 
   const memberSummary = (member: PoolMember) => {
@@ -259,8 +275,10 @@ export function PoolMembership({
         size="sm"
         variant="outline"
         className="self-start"
-        disabled={save.isPending}
-        onClick={() => save.mutate(members)}
+        disabled={!dirty || save.isPending}
+        onClick={() => {
+          if (!client.isMutating({ mutationKey })) save.mutate(members)
+        }}
       >
         {t('admin:savePools')}
       </Button>

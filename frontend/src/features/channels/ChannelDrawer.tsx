@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useId, useRef, useState } from 'react'
+import { useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { ChannelRow } from '@/features/channels/types'
 import { Alert } from '@/components/ui/alert'
@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button'
 import { EditorSurface, type EditorModeProps } from '@/components/ui/workspace-panel'
 import { GuidedSummaryCard, GuidedSummaryRow } from '@/components/ui/guided-workspace'
 import { TabPanel, Tabs } from '@/components/ui/tabs'
-import { dismissToast, toast } from '@/components/ui/toast'
+import { toast } from '@/components/ui/toast'
 import { ProviderMark } from '@/features/channels/ProviderChip'
 import { channelSettingsForSave } from '@/features/channels/types'
 import { configuredModelsOptions } from '@/features/models/configured-models'
@@ -15,7 +15,8 @@ import { ApiError, apiFetch } from '@/lib/api'
 import { describeError } from '@/lib/i18n'
 import { maskChannelName } from '@/lib/mask'
 import { qk } from '@/lib/query-keys'
-import { BehaviorSection, behaviorSettingsValid } from './drawer/BehaviorSection'
+import { BehaviorSection, behaviorSettingsValid, type BehaviorIssue } from './drawer/BehaviorSection'
+import type { KeyDraft } from './drawer/key-panels'
 import { ConnectionSection } from './drawer/ConnectionSection'
 import { ModelsSection } from './drawer/ModelsSection'
 import { ScheduleSection } from './drawer/ScheduleSection'
@@ -63,10 +64,11 @@ export function ChannelDrawer({
   } = f
   const tabsId = useId()
   const { body, tab, setTab, go } = useChannelNavigation(quick, focus, jump)
-  const [behaviorValid, setBehaviorValid] = useState(() => behaviorSettingsValid(settings))
+  const [behaviorIssue, setBehaviorIssue] = useState<BehaviorIssue | null>(() => behaviorSettingsValid(settings) ? null : 'codes')
+  const [modelMappingValid, setModelMappingValid] = useState(true)
   const [poolsDirty, setPoolsDirty] = useState(false)
   const [egressDirty, setEgressDirty] = useState(false)
-  const [keyDirty, setKeyDirty] = useState(false)
+  const [keyDrafts, setKeyDrafts] = useState<KeyDraft[]>([])
   const configuration = {
     name: form.name,
     api_base: form.api_base,
@@ -79,7 +81,7 @@ export function ChannelDrawer({
   }
   const [baseline, setBaseline] = useState(configuration)
   const [cleanupPending, setCleanupPending] = useState(() => Boolean(initial.settings?.account_control?.usage || (initial.settings && 'proxy_url' in initial.settings)))
-  const mainDirty = JSON.stringify(configuration) !== JSON.stringify(baseline) || priority === null || costMilli === null || !controlValid || (!quick && !behaviorValid)
+  const mainDirty = JSON.stringify(configuration) !== JSON.stringify(baseline) || priority === null || costMilli === null || !controlValid || (!quick && (!modelMappingValid || behaviorIssue !== null))
   const controls = configuration.settings.account_control
   const originalControls = baseline.settings.account_control
   const limitPatch: Record<string, unknown> = {}
@@ -96,11 +98,9 @@ export function ChannelDrawer({
   } : focus === 'models' ? { models } : focus === 'limits'
     ? { settings_patch: { account_control: limitPatch } }
     : { settings_patch: { allowed_clients: configuration.settings.allowed_clients ?? null } }
-  const saveNotice = useRef<number | null>(null)
+  const group = `channel:${channel.id}`
+  const actionId = `${group}:settings`
   const save = useMutation({
-    onMutate: () => {
-      if (saveNotice.current !== null) dismissToast(saveNotice.current)
-    },
     mutationFn: (values: typeof configuration) => apiFetch(`/admin/channels/${channel.id}`, {
       method: 'PATCH',
       body: quick ? quickPatch : {
@@ -114,11 +114,14 @@ export function ChannelDrawer({
         f.setSettings(values.settings)
         setCleanupPending(false)
       }
-      saveNotice.current = toast.success(t(quick ? 'common:saved' : 'admin:channelSettingsSaved'))
+      toast(t(quick ? 'common:saved' : 'admin:channelSettingsSaved'), {
+        tone: 'success', action: actionId,
+        save: quick ? undefined : { group, label: t('admin:channelSaveLabel') },
+      })
       onDone()
       if (quick) surface.onClose()
     },
-    onError: err => { saveNotice.current = toast.error(describeError(err)) },
+    onError: err => { toast(describeError(err), { tone: 'error', action: actionId }) },
   })
 
   const rotate = useMutation({
@@ -182,15 +185,29 @@ export function ChannelDrawer({
     tab: 'sched', label: t('admin:groupSchedule'),
     selector: ':is(#channel-quota-limits, #channel-limits, #channel-authorization-options) [aria-invalid=true]',
   })
-  if (!behaviorValid) errors.push({ tab: 'behavior', selector: '#channel-behavior-options [aria-invalid=true]', label: t('admin:channelStatusCodes') })
+  const labelsByIssue = {
+    codes: t('admin:channelStatusCodes'), routes: t('admin:advancedRoutes'),
+    headers: t('admin:extraHeaders'), inject: t('admin:injectFields'),
+  }
+  if (!modelMappingValid) errors.push({ tab: 'models', selector: '#channel-model-mapping [aria-invalid=true]', label: t('admin:channelModelMapping') })
+  if (behaviorIssue) errors.push({ tab: 'behavior', selector: '#channel-behavior-options [aria-invalid=true]', label: labelsByIssue[behaviorIssue] })
   const pending: Destination[] = []
   if (credential !== '') pending.push({ tab: 'conn', selector: '#d-cred', label: t('admin:groupCredential'), rotate: true })
   if (egressDirty) pending.push({ tab: 'conn', selector: '[data-channel-save=egress]', label: t('admin:egressTitle') })
   if (poolsDirty) pending.push({ tab: 'models', selector: '[data-channel-save=pools]', label: t('admin:poolMembership') })
-  if (keyDirty) pending.push({
-    tab: 'sched', label: t('admin:channelKeyOptions'),
-    selector: '[data-slot=channel-key-row][data-dirty] :is(input[aria-invalid=true], [data-channel-save=keys])',
-  })
+  const key = keyDrafts.find(item => item.issue) ?? keyDrafts[0]
+  let keyError: Destination | undefined
+  if (key) {
+    const field = key.issue ? t(key.issue === 'weight' ? 'admin:keyWeight' : 'admin:keyConcurrency') : t('admin:channelKeyOptions')
+    const section = channel.keys.length > 1 ? t('admin:channelKeyLabel', { id: key.id, field }) : field
+    const destination: Destination = {
+      tab: 'sched',
+      label: keyDrafts.length > 1 && !key.issue ? t('admin:channelKeyMore', { section, n: keyDrafts.length }) : section,
+      selector: key.issue ? `#${key.issue === 'weight' ? 'kw' : 'kc'}-${key.id}` : `#channel-key-options-${key.id} [data-channel-save=keys]`,
+    }
+    if (key.issue) keyError = destination
+    pending.push(destination)
+  }
   const quickValid = focus === 'schedule' ? costMilli !== null && priority !== null
     : focus === 'limits' ? controlValid : true
   const name = maskChannelName(channel.name, channel.keys.map(k => k.account_label))
@@ -213,7 +230,7 @@ export function ChannelDrawer({
   )
   const canSave = quick ? mainDirty && quickValid : errors.length === 0 && (mainDirty || (cleanupPending && !inlineDirty))
   const hint = () => {
-    const issue = errors[0]
+    const issue = errors[0] ?? keyError
     if (issue) return <>
       <span className="text-destructive-ink">{t('admin:channelSectionInvalid', { section: issue.label })}</span>{' '}
       {action(issue, t('admin:channelGoFix'))}
@@ -260,7 +277,8 @@ export function ChannelDrawer({
           {baseline.api_base !== form.api_base && <p>{t('admin:apiBase')}</p>}
           {(JSON.stringify(baseline.models) !== JSON.stringify(models) || JSON.stringify(baseline.model_mapping) !== JSON.stringify(configuration.model_mapping)) && <p>{labels.models}</p>}
           {(baseline.trust_upstream_usage !== f.trustUsage || JSON.stringify(baseline.settings) !== JSON.stringify(configuration.settings)) && <p>{t('admin:workspaceSettingsChanged')}</p>}
-          {!behaviorValid && <p>{t('admin:channelStatusCodes')}</p>}
+          {!modelMappingValid && <p>{t('admin:channelModelMapping')}</p>}
+          {behaviorIssue && <p>{labelsByIssue[behaviorIssue]}</p>}
         </div>}
       </GuidedSummaryCard>}
       quickFooter={separate ? <Button variant="outline" onClick={onCancel}>{t(inlineDirty ? 'common:cancel' : 'common:close')}</Button> : undefined}
@@ -340,6 +358,7 @@ export function ChannelDrawer({
             discover={discover}
             onDone={onDone}
             onPoolsDirtyChange={setPoolsDirty}
+            onMappingValidChange={setModelMappingValid}
           />
         </TabPanel>
         <TabPanel
@@ -355,7 +374,7 @@ export function ChannelDrawer({
             original={baseline}
             limitsOpen={focus === 'limits'}
             scheduleOpen={focus === 'schedule'}
-            onKeyDirtyChange={setKeyDirty}
+            onKeyDirtyChange={setKeyDrafts}
             onDone={onDone}
           />
         </TabPanel>
@@ -365,7 +384,8 @@ export function ChannelDrawer({
           active={tab === 'behavior'}
           className={tab === 'behavior' ? 'channel-editor' : undefined}
         >
-          <BehaviorSection f={f} channel={channel} clientsOpen={focus === 'clients'} clientsOnly={quick} onValidChange={setBehaviorValid} />
+          <BehaviorSection f={f} channel={channel} clientsOpen={focus === 'clients'} clientsOnly={quick}
+            modelMappingValid={modelMappingValid} onIssueChange={setBehaviorIssue} />
         </TabPanel>
       </div>
     </EditorSurface>

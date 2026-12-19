@@ -5,13 +5,14 @@ import { useTranslation } from 'react-i18next'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Drawer } from '@/components/ui/drawer'
+import { Field } from '@/components/ui/field'
 import { Input, Label } from '@/components/ui/input'
 import { Segmented } from '@/components/ui/segmented'
 import { Tabs } from '@/components/ui/tabs'
 import { toast } from '@/components/ui/toast'
 import { ModelPicker } from '@/features/channels/ModelPicker'
 import { PoolMembershipEditor, defaultMembership } from '@/features/channels/PoolMembership'
-import { ratioToCostMilli } from '@/features/channels/types'
+import { parseChannelCost } from '@/features/channels/types'
 import { ModelTagsInput } from '@/features/models/model-input'
 import type { PoolMember } from '@/features/pools/types'
 import { apiFetch } from '@/lib/api'
@@ -43,8 +44,8 @@ export function BatchChannelsDrawer({
   const priorityValid = priorityBlank || parsedPriority !== null
 
   const costBlank = costText.trim() === ''
-  const parsedCostMilli = costBlank ? undefined : ratioToCostMilli(costText)
-  const costValid = costBlank || parsedCostMilli !== null
+  const cost = costBlank ? undefined : parseChannelCost(costText)
+  const costValid = cost?.milli !== null
 
   const canSubmit =
     tab === 'models'
@@ -68,7 +69,7 @@ export function BatchChannelsDrawer({
             ids,
             action: 'set_schedule',
             ...(parsedPriority !== undefined ? { priority: parsedPriority } : {}),
-            ...(parsedCostMilli !== undefined ? { cost_milli: parsedCostMilli } : {}),
+            ...(cost ? { cost_milli: cost.milli } : {}),
           },
         })
       }
@@ -164,18 +165,20 @@ export function BatchChannelsDrawer({
                 />
                 <p className="text-xs leading-5 text-muted-foreground">{t('admin:priorityHint')}</p>
               </div>
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="batch-cost">{t('admin:channelCostMilli')}</Label>
+              <Field
+                htmlFor="batch-cost"
+                label={t('admin:channelCostMilli')}
+                hint={t('admin:channelCostMilliHint')}
+                error={cost?.error && t(cost.error)}
+              >
                 <Input
                   id="batch-cost"
                   inputMode="decimal"
                   value={costText}
-                  aria-invalid={!costValid}
                   placeholder={t('admin:channelBatchCostPlaceholder')}
                   onChange={(e) => setCostText(e.target.value)}
                 />
-                <p className="text-xs leading-5 text-muted-foreground">{t('admin:channelCostMilliHint')}</p>
-              </div>
+              </Field>
             </div>
           </div>
         )}

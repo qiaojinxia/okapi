@@ -6,26 +6,32 @@ import { KeyParamRow } from '@/features/channels/KeyParamRow'
 import { OAuthKeyHealth } from '@/features/channels/oauth-key-health'
 
 /// 每把 key 的并发与权重属于调度；凭证状态（到期、刷新、重新授权）由 `CredentialStatus` 放在接入信息。
+export interface KeyDraft {
+  id: number
+  issue?: 'weight' | 'concurrency'
+}
+
 export function KeySchedule({ channel, onDone, onDirtyChange, defaultOpen }: {
   channel: ChannelRow
   defaultOpen: boolean
   onDone: () => void
-  onDirtyChange?: (dirty: boolean) => void
+  onDirtyChange?: (drafts: KeyDraft[]) => void
 }) {
   const { t } = useTranslation()
   const keys = channel.keys ?? []
-  const [changed, setChanged] = useState<Set<number>>(() => new Set())
-  const change = useCallback((id: number, dirty: boolean) => {
+  const [changed, setChanged] = useState<KeyDraft[]>([])
+  const change = useCallback((id: number, dirty: boolean, issue?: KeyDraft['issue']) => {
     setChanged(previous => {
-      if (previous.has(id) === dirty) return previous
-      const next = new Set(previous)
-      if (dirty) next.add(id)
-      else next.delete(id)
+      const current = previous.find(item => item.id === id)
+      if (Boolean(current) === dirty && (!dirty || current?.issue === issue)) return previous
+      const next = previous.filter(item => item.id !== id)
+      if (dirty) next.push({ id, issue })
       return next
     })
   }, [])
-  const dirty = keys.some(key => changed.has(key.id))
-  useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange])
+  useEffect(() => {
+    onDirtyChange?.(changed.filter(item => channel.keys.some(k => k.id === item.id)))
+  }, [changed, channel.keys, onDirtyChange])
   const refreshEnabled = channel.settings?.account_control?.refresh_mode !== 'external'
   const rows = keys.map((k) => (
     <KeyParamRow key={k.id} channelId={channel.id} provider={channel.provider} row={k} defaultOpen={defaultOpen}

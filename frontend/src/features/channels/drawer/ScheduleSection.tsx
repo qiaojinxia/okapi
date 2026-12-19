@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { costMilliToRatio, type ChannelRow } from '@/features/channels/types'
+import { costMilliToRatio, parseChannelCost, type ChannelRow } from '@/features/channels/types'
 import { numberFormat } from '@/lib/intl-cache'
 import { Input, Label } from '@/components/ui/input'
 import { Field } from '@/components/ui/field'
@@ -8,12 +8,12 @@ import { OptionalSection } from '@/components/ui/optional-section'
 import { ChannelControlEditor } from '@/features/channels/ChannelControlEditor'
 import type { ChannelForm } from './use-channel-form'
 import { KeyRecovery } from '@/features/channels/KeyParamRow'
-import { KeySchedule } from './key-panels'
+import { KeySchedule, type KeyDraft } from './key-panels'
 
 /// 「调度」：优先级、相对成本、每把 key 的并发与权重、账号级控制（额度上限、暂停、授权续期）。
 export function ScheduleSection({ f, channel, original, limitsOpen, scheduleOpen, onDone, only, onKeyDirtyChange }: {
   original?: { priority: number; cost_milli?: number }
-  onKeyDirtyChange?: (dirty: boolean) => void
+  onKeyDirtyChange?: (drafts: KeyDraft[]) => void
   only?: 'schedule' | 'keys' | 'limits'
   f: ChannelForm
   channel: ChannelRow | undefined
@@ -27,6 +27,8 @@ export function ScheduleSection({ f, channel, original, limitsOpen, scheduleOpen
   const [expanded, setExpanded] = useState(Boolean(scheduleOpen))
   const isEdit = channel !== undefined
   const { form, setForm, costMilli, settings, setSettings, setControlValid, newConcurrency, setNewConcurrency, concurrencyValid, priority, importToken } = f
+  const costErrorKey = costMilli === null ? parseChannelCost(form.cost).error : undefined
+  const costError = costErrorKey && t(costErrorKey)
   if (only === 'schedule' && original) {
     const percent = costMilli === null ? null : numberFormat(i18n.language, { style: 'percent', maximumFractionDigits: 1 }).format(costMilli / 1000)
     return (
@@ -55,7 +57,7 @@ export function ScheduleSection({ f, channel, original, limitsOpen, scheduleOpen
         </p>
         <div className="text-[13px] leading-5">
           <p id="d-cost-hint" aria-live="polite" className="tabular-nums">
-            {percent === null ? <span className="text-destructive-ink">{t('admin:channelQuickCostInvalid')}</span> : t('admin:channelQuickCost', { percent })}
+            {percent === null ? <span className="text-destructive-ink">{costError}</span> : t('admin:channelQuickCost', { percent })}
           </p>
           <details className="config-disclosure mt-2">
             <summary tabIndex={0}>{t('admin:channelQuickRules')}</summary>
@@ -66,7 +68,6 @@ export function ScheduleSection({ f, channel, original, limitsOpen, scheduleOpen
     )
   }
   const priorityError = priority === null ? t('admin:channelQuickPriorityInvalid') : undefined
-  const costError = costMilli === null ? t('admin:channelQuickCostInvalid') : undefined
   const scheduleCustom = form.priority !== '0' || form.cost !== '1'
   const scheduleSummary = scheduleCustom
     ? t('admin:channelScheduleSummary', { priority: form.priority, cost: form.cost })

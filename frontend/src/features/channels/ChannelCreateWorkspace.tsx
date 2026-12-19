@@ -269,14 +269,10 @@ export function ChannelCreateWorkspace({
     else create.mutate()
   }
 
+  const blocker = mode === 'all' || last ? allMissing : missing[current]
   const next = () => {
-    if (mode === 'all') {
-      if (allMissing !== null) return
-      submitChannel()
-      return
-    }
-    if (missing[current] !== null) return
-    if (!last) {
+    if (blocker !== null) return
+    if (mode === 'guided' && !last) {
       setStep(steps[index + 1]!)
       return
     }
@@ -483,7 +479,7 @@ export function ChannelCreateWorkspace({
           : undefined
       }
       aside={aside}
-      hint={mode === 'guided' ? missing[current] : allMissing}
+      hint={blocker}
       footer={
         mode === 'guided' ? (
           <>
@@ -500,7 +496,7 @@ export function ChannelCreateWorkspace({
             <Button
               className="px-5"
               loading={busy}
-              disabled={missing[current] !== null || busy || (last && !loginFlow && !canSubmit)}
+              disabled={blocker !== null || busy || (last && !loginFlow && !canSubmit)}
               onClick={next}
             >
               {!last ? (

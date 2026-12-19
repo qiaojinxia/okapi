@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
 import { fileURLToPath } from 'node:url'
+import { channelCreatePanel, toModelsStep } from './channel-steps'
 
 // 渠道列表的版面与行内交互：状态分段筛选、「···」行菜单、行内五块信息（渠道 / 状态 / 用量 / 额度 / 调度操作）。
 // 接口桩，不碰数据库；固定"现在"让「今天 HH:mm」「x 分钟后」这类文案可重复。
@@ -583,6 +584,113 @@ test('调度快改：桌面居中、窄屏底部，保留草稿和原值，遮�
   await confirm.getByRole('button', { name: '放弃修改' }).click()
   await expect(editor).toHaveCount(0)
   await expect(trigger).toBeFocused()
+})
+
+const costPrecision = '相对成本最多保留 3 位小数，最小步长为 0.001。'
+
+test('渠道成本精度：快改拦截超精度与非十进制，完整编辑重开回显并可明确保存 0', async ({ page }) => {
+  const channel = { ...OPENAI }
+  await prepare(page, { channels: [channel] })
+  const changes: Json[] = []
+  await page.route('**/admin/channels/4', route => {
+    expect(route.request().method()).toBe('PATCH')
+    const body = route.request().postDataJSON()
+    changes.push(body)
+    channel.cost_milli = body.cost_milli
+    return route.fulfill({ json: { ok: true } })
+  })
+  const row = rowOf(page, channel.name)
+  await row.getByRole('button', { name: /优先级 5/ }).click()
+  const quick = page.getByRole('dialog')
+  const cost = quick.locator('#d-cost')
+  const save = quick.getByRole('button', { name: '保存', exact: true })
+  for (const value of ['0.0004', '0.1250', '1.2345']) {
+    await cost.fill(value)
+    await expect(cost).toHaveValue(value)
+    await expect(cost).toHaveAttribute('aria-invalid', 'true')
+    await expect(quick.locator('#d-cost-hint')).toHaveText(costPrecision)
+    await expect(save).toBeDisabled()
+  }
+  for (const value of ['1e-3', '0x2', '100.001', '']) {
+    await cost.fill(value)
+    await expect(quick.locator('#d-cost-hint')).toHaveText('相对成本须为 0 至 100 的数字。')
+    await expect(save).toBeDisabled()
+  }
+  await cost.fill('0.125')
+  await expect(quick.locator('#d-cost-hint')).toContainText('12.5%')
+  await save.click()
+  await expect(quick).toBeHidden()
+  expect(changes).toEqual([{ cost_milli: 125 }])
+  await expect(row).toContainText('×0.125')
+
+  await row.getByRole('button', { name: '编辑', exact: true }).click()
+  const editor = page.locator('[data-slot="channel-edit-workspace"]')
+  await editor.getByRole('tab', { name: '调度', exact: true }).click()
+  await editor.locator('#channel-schedule-options > summary').click()
+  const fullCost = editor.locator('#d-cost')
+  const fullSave = editor.locator('footer').getByRole('button', { name: '保存', exact: true })
+  await expect(fullCost).toHaveValue('0.125')
+  await expect(fullCost).toHaveAccessibleDescription(/0\.001/)
+  await fullCost.fill('0.0004')
+  await expect(fullCost).toHaveAccessibleDescription(costPrecision)
+  await expect(fullSave).toBeDisabled()
+  await fullCost.fill('0')
+  await fullSave.click()
+  await expect.poll(() => changes.map(change => change.cost_milli)).toEqual([125, 0])
+})
+
+test('渠道成本精度：新建阻止舍入，三位小数 1.005 精确提交', async ({ page }) => {
+  await prepare(page)
+  const changes: Json[] = []
+  await page.route('**/admin/channels', route => {
+    if (route.request().method() !== 'POST') return route.fallback()
+    changes.push(route.request().postDataJSON())
+    return route.fulfill({ json: { id: 6 } })
+  })
+  await page.getByRole('tab', { name: '新建渠道', exact: true }).click()
+  const create = channelCreatePanel(page)
+  await create.locator('#d-base').fill(OPENAI.api_base)
+  await toModelsStep(create)
+  await create.locator('#d-models').fill('gpt-5')
+  await create.locator('#d-models').press('Enter')
+  await create.locator('#channel-schedule-options > summary').click()
+  const cost = create.locator('#d-cost')
+  const submit = create.getByRole('button', { name: '新建', exact: true })
+  await expect(submit).toBeEnabled()
+  await cost.fill('0.0004')
+  await expect(cost).toHaveAccessibleDescription(costPrecision)
+  await expect(submit).toBeDisabled()
+  await cost.fill('1.005')
+  await submit.click()
+  await expect.poll(() => changes.map(change => change.cost_milli)).toEqual([1005])
+})
+
+test('渠道成本精度：批量超精度禁交，空白只改优先级，.5 保存为 500', async ({ page }) => {
+  await prepare(page)
+  const changes: Json[] = []
+  await page.route('**/admin/channels/batch', route => {
+    changes.push(route.request().postDataJSON())
+    return route.fulfill({ json: { affected: 1 } })
+  })
+  const batch = page.getByRole('dialog')
+  const cost = batch.locator('#batch-cost')
+  const save = batch.getByRole('button', { name: '保存', exact: true })
+  for (const value of ['  ', '.5']) {
+    await page.getByRole('checkbox', { name: '勾选 openai-main' }).check()
+    await page.getByRole('button', { name: '批量配置', exact: true }).click()
+    await batch.getByRole('tab', { name: '优先级与成本' }).click()
+    await batch.locator('#batch-priority').fill('7')
+    await cost.fill('0.0004')
+    await expect(cost).toHaveAccessibleDescription(costPrecision)
+    await expect(save).toBeDisabled()
+    await cost.fill(value)
+    await save.click()
+    await expect(batch).toBeHidden()
+  }
+  expect(changes).toEqual([
+    { action: 'set_schedule', ids: [4], priority: 7 },
+    { action: 'set_schedule', ids: [4], priority: 7, cost_milli: 500 },
+  ])
 })
 
 test('渠道工作区：列表只调整优先级时只提交优先级', async ({ page }) => {

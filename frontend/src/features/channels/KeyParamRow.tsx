@@ -11,6 +11,7 @@ import { Input, Label } from '@/components/ui/input'
 import { OptionalSection } from '@/components/ui/optional-section'
 import { toast } from '@/components/ui/toast'
 import { apiFetch } from '@/lib/api'
+import { describeError } from '@/lib/i18n'
 import { dateTimeFormat } from '@/lib/intl-cache'
 import { cn } from '@/lib/utils'
 
@@ -84,7 +85,7 @@ export function KeyParamRow({
   onDirtyChange,
 }: {
   defaultOpen?: boolean
-  onDirtyChange?: (id: number, dirty: boolean) => void
+  onDirtyChange?: (id: number, dirty: boolean, issue?: 'weight' | 'concurrency') => void
   channelId: number
   provider: string
   row: ChannelKeyRow
@@ -106,7 +107,15 @@ export function KeyParamRow({
 
   const [saved, setSaved] = useState({ weight, conc })
   const dirty = saved.weight !== weight || saved.conc !== conc
-  useEffect(() => onDirtyChange?.(row.id, dirty), [row.id, dirty, onDirtyChange])
+  const issue = !validWeight ? 'weight' : !validConcurrency ? 'concurrency' : undefined
+  useEffect(() => onDirtyChange?.(row.id, dirty, issue), [row.id, dirty, issue, onDirtyChange])
+  const group = `channel:${channelId}`
+  const action = `${group}:key:${row.id}`
+  const label = (values: typeof saved) => {
+    const both = values.weight !== saved.weight && values.conc !== saved.conc
+    const field = both ? t('admin:channelKeyOptions') : t(values.weight !== saved.weight ? 'admin:keyWeight' : 'admin:keyConcurrency')
+    return showIdentity ? t('admin:channelKeyLabel', { id: row.id, field }) : t('admin:channelKeyOptions')
+  }
   const save = useMutation({
     mutationFn: (values: typeof saved) =>
       apiFetch(`/admin/channels/${channelId}/keys/${row.id}`, {
@@ -117,9 +126,13 @@ export function KeyParamRow({
         },
       }),
     onSuccess: (_, values) => {
+      const section = label(values)
       setSaved(values)
-      toast.success(`${t('admin:channelKeyOptions')} · ${t('common:saved')}`)
+      toast(t('admin:channelKeySaved', { section }), { tone: 'success', action, save: { group, label: section } })
       onDone()
+    },
+    onError: (error, values) => {
+      toast(t('admin:channelKeyFailed', { section: label(values) }), { tone: 'error', action, description: describeError(error) })
     },
   })
 
@@ -147,11 +160,16 @@ export function KeyParamRow({
                 inputMode="numeric" onChange={e => setWeight(e.target.value)} />
             </div>
             <div className="flex h-9 items-center max-md:h-11">
-              <Button data-channel-save="keys" size="sm" variant={dirty ? 'default' : 'outline'} className="max-md:min-h-11" disabled={save.isPending || !valid || !dirty} onClick={() => save.mutate({ weight, conc })}>
+              <Button data-channel-save="keys" size="sm" variant={dirty ? 'default' : 'outline'} className="max-md:min-h-11"
+                aria-describedby={showIdentity && save.isError ? `key-save-error-${row.id}` : undefined}
+                disabled={save.isPending || !valid || !dirty} onClick={() => save.mutate({ weight, conc })}>
                 {t('admin:saveKeyOptions')}
               </Button>
             </div>
           </div>
+          {showIdentity && save.isError && <p id={`key-save-error-${row.id}`} className="text-xs text-destructive-ink">
+            {t('admin:channelKeyFailed', { section: label(save.variables) })} · {describeError(save.error)}
+          </p>}
         </OptionalSection>
       </div>
       {showCredential && row.credential_kind === 1 && (

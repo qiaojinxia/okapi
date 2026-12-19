@@ -170,6 +170,15 @@ function buildSampleBody(ingress: IngressOption, model: string, stream: boolean)
   }
 }
 
+function parseSampleBody(text: string): Record<string, unknown> | null {
+  try {
+    const body: unknown = JSON.parse(text)
+    return body && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : null
+  } catch {
+    return null
+  }
+}
+
 function parseClientHeaders(raw: string): Record<string, string> {
   const out: Record<string, string> = {}
   for (const line of raw.split('\n')) {
@@ -233,55 +242,52 @@ export function ChannelBehaviorDryRun({
   const [stream, setStream] = useState(false)
   const [userAgent, setUserAgent] = useState('')
   const [headersText, setHeadersText] = useState('')
-  const [bodyText, setBodyText] = useState(() => buildSampleBody('chat_completions', initialModel, false))
-  const [bodyError, setBodyError] = useState<string | null>(null)
+  const [drafts, setDrafts] = useState<Partial<Record<IngressOption, { text: string; invalid?: boolean }>>>({})
   const [showRawJson, setShowRawJson] = useState(false)
+  const draft = drafts[ingress]
+  const bodyText = draft?.text ?? buildSampleBody(ingress, model, stream)
+  const editBody = (text: string, invalid = false) => setDrafts({ ...drafts, [ingress]: { text, invalid } })
 
+  const makeRequest = (body: Record<string, unknown>) => ({
+    provider,
+    api_base: apiBase.trim() || null,
+    model_mapping: Object.keys(modelMapping).length > 0 ? modelMapping : null,
+    settings: channelSettingsForSave(settings),
+    ingress,
+    model: model.trim(),
+    stream,
+    user_agent: userAgent.trim() || null,
+    client_headers: parseClientHeaders(headersText),
+    body,
+  })
   const run = useMutation({
-    mutationFn: (parsedBody: Record<string, unknown>) =>
-      apiFetch<SimulateBehaviorResponse>('/admin/channels/simulate-behavior', {
-        method: 'POST',
-        body: {
-          provider,
-          api_base: apiBase.trim() || null,
-          model_mapping: Object.keys(modelMapping).length > 0 ? modelMapping : null,
-          settings: channelSettingsForSave(settings),
-          ingress,
-          model: model.trim(),
-          stream,
-          user_agent: userAgent.trim() || null,
-          client_headers: parseClientHeaders(headersText),
-          body: parsedBody,
-        },
-      }),
+    meta: { inlineError: true },
+    mutationFn: (body: ReturnType<typeof makeRequest>) =>
+      apiFetch<SimulateBehaviorResponse>('/admin/channels/simulate-behavior', { method: 'POST', body }),
   })
 
-  const canRun = behaviorValid && model.trim() !== '' && !run.isPending
+  const snapshot = () => JSON.stringify([
+    provider, apiBase, models, modelMapping, settings, ingress, model, stream, userAgent, headersText, bodyText,
+  ])
+  const [submitted, setSubmitted] = useState<string | null>(null)
+  // 改回原值也不能让已经失效的慢响应重新出现。
+  if (submitted !== null && (!behaviorValid || submitted !== snapshot())) setSubmitted(null)
+  const stale = !run.isIdle && submitted === null
+  const pending = run.isPending && !stale
+  const canRun = behaviorValid && model.trim() !== '' && !pending
   const handleRun = () => {
     if (!canRun) return
-    let parsed: unknown
-    try {
-      parsed = JSON.parse(bodyText)
-    } catch {
-      setBodyError(t('admin:behaviorDryRunInvalidJson'))
+    const body = parseSampleBody(bodyText)
+    if (!body) {
+      editBody(bodyText, true)
+      document.getElementById('dry-run-body')?.focus()
       return
     }
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      setBodyError(t('admin:behaviorDryRunInvalidJson'))
-      return
-    }
-    setBodyError(null)
-    run.mutate(parsed as Record<string, unknown>)
+    setSubmitted(snapshot())
+    run.mutate(makeRequest(body))
   }
 
-  const handleIngressChange = (next: string) => {
-    const chosen = next as IngressOption
-    setIngress(chosen)
-    setBodyText(buildSampleBody(chosen, model, stream))
-    setBodyError(null)
-  }
-
-  const data = run.data
+  const data = stale ? undefined : run.data
   const ruleCount = (settings.request_overrides?.length ?? 0) + (settings.advanced_routes?.length ?? 0)
   const summary =
     ruleCount > 0
@@ -319,7 +325,7 @@ export function ChannelBehaviorDryRun({
               id="dry-run-ingress"
               size="sm"
               value={ingress}
-              onChange={handleIngressChange}
+              onChange={(next) => setIngress(next as IngressOption)}
               options={[...INGRESS_OPTIONS]}
             />
           </div>
@@ -382,10 +388,7 @@ export function ChannelBehaviorDryRun({
               size="sm"
               variant="ghost"
               className="h-6 px-2 text-[11px] text-muted-foreground"
-              onClick={() => {
-                setBodyText(buildSampleBody(ingress, model, stream))
-                setBodyError(null)
-              }}
+              onClick={() => setDrafts({ ...drafts, [ingress]: undefined })}
             >
               <RotateCcw aria-hidden className="h-3 w-3" />
               {t('admin:behaviorDryRunResetSample')}
@@ -395,15 +398,16 @@ export function ChannelBehaviorDryRun({
             id="dry-run-body"
             rows={5}
             value={bodyText}
-            aria-invalid={bodyError !== null}
+            aria-invalid={draft?.invalid ?? false}
+            aria-describedby={draft?.invalid ? 'dry-run-body-error' : undefined}
             onChange={(e) => {
-              setBodyText(e.target.value)
-              if (bodyError) setBodyError(null)
+              const text = e.target.value
+              editBody(text, draft?.invalid && !parseSampleBody(text))
             }}
           />
-          {bodyError && (
-            <p role="alert" className="text-xs text-destructive-ink">
-              {bodyError}
+          {draft?.invalid && (
+            <p id="dry-run-body-error" role="alert" className="text-xs text-destructive-ink">
+              {t('admin:behaviorDryRunInvalidJson')}
             </p>
           )}
         </div>
@@ -412,14 +416,12 @@ export function ChannelBehaviorDryRun({
           <Switch
             label={t('admin:behaviorDryRunStream')}
             checked={stream}
-            onChange={(next) => {
-              setStream(next)
-            }}
+            onChange={setStream}
           />
           <Button
             type="button"
             size="sm"
-            loading={run.isPending}
+            loading={pending}
             disabled={!canRun}
             onClick={handleRun}
           >
@@ -428,7 +430,9 @@ export function ChannelBehaviorDryRun({
           </Button>
         </div>
 
-        {run.isError && (
+        {stale ? (
+          <p role="status" className="text-sm text-warning-ink">{t('admin:workspaceRerun')}</p>
+        ) : run.isError && (
           <Alert tone="destructive">{describeError(run.error)}</Alert>
         )}
 

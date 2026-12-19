@@ -13,7 +13,7 @@ import { ModelMappingEditor } from './ModelMappingEditor'
 import { providerFormSpec } from './provider-form-spec'
 
 /// 「模型与渠道池」：服务的模型（手填 / 从上游拉取）、模型映射与池成员关系。
-export function ModelsSection({ f, channel, poolsOpen, discover, onDone, onPoolsDirtyChange, only }: {
+export function ModelsSection({ f, channel, poolsOpen, discover, onDone, onPoolsDirtyChange, onMappingValidChange, only }: {
   only?: 'models' | 'pools'
   f: ChannelForm
   channel: ChannelRow | undefined
@@ -21,6 +21,7 @@ export function ModelsSection({ f, channel, poolsOpen, discover, onDone, onPools
   discover: { isPending: boolean; mutate: () => void }
   onDone: () => void
   onPoolsDirtyChange?: (dirty: boolean) => void
+  onMappingValidChange?: (valid: boolean) => void
 }) {
   const { t } = useTranslation()
   const isEdit = channel !== undefined
@@ -66,7 +67,7 @@ export function ModelsSection({ f, channel, poolsOpen, discover, onDone, onPools
         )}
       </FieldGroup>}
       {isEdit && !only && (
-        <ModelMappingEditor value={modelMapping} onChange={setModelMapping} />
+        <ModelMappingEditor value={modelMapping} onChange={setModelMapping} onValidChange={onMappingValidChange} />
       )}
       {isEdit && canManagePools && only !== 'models' && (
         <PoolMembership
