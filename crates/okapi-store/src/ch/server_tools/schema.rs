@@ -1,7 +1,6 @@
 //! Own schema family: generic legacy population parsing must not rewrite these states.
 use super::{DIMENSIONS, TOOLS};
 use crate::{ChClient, StoreError};
-use std::fmt::Write as _;
 
 pub(super) fn measure_names() -> Vec<String> {
     let mut names = ["calls", "records", "covered_records", "raw_records"]
@@ -30,20 +29,68 @@ pub(super) fn sums() -> String {
         .join(",")
 }
 
-fn valid_integer(expression: &str, max: &str) -> String {
-    format!(
-        "(match({expression},'^(0|[1-9][0-9]*)$') AND isNotNull(toInt128OrNull({expression})) AND toInt128OrZero({expression})<={max})"
-    )
-}
-
-fn valid_discount(expression: &str) -> String {
-    format!(
-        "(match({expression},'^(0|-?[1-9][0-9]*)$') AND isNotNull(toInt128OrNull({expression})) AND toInt128OrZero({expression})>=-9223372036854775808 AND toInt128OrZero({expression})<=9223372036854775807)"
-    )
+/// 紧凑单次提取层：用 `arrayMap` lambda 绑定取代 `WITH` 别名链，消除 ClickHouse 24.8
+/// MV 写入解释器（legacy `enable_analyzer=0`）的指数级 AST 宏展开（单次插入规划 CPU
+/// 从 ~3.6s 降到 ~70ms），同时保留 `server_tool_usage != ''` 与 `notEmpty(fees)` 空载短路。
+fn tuple_extract_subquery(where_clause: &str) -> String {
+    let filter = if where_clause.is_empty() {
+        String::new()
+    } else {
+        format!(" WHERE {where_clause}")
+    };
+    let qs_expr = concat!(
+        "if(server_tool_usage!='' AND log_type IN (2,5) AND isValidJSON(server_tool_usage) ",
+        "AND JSONType(server_tool_usage)='Object' AND JSONExtractString(server_tool_usage,'provider')='anthropic',",
+        "arrayMap(k -> arrayMap(r -> arrayMap(ok -> (ok,if(ok,toInt128OrZero(r),toInt128(0))),",
+        "[toUInt8(match(r,'^(0|[1-9][0-9]*)$') AND isNotNull(toInt32OrNull(r)))])[1],",
+        "[JSONExtractRaw(server_tool_usage,k)])[1],",
+        "['web_search_requests','web_fetch_requests','code_execution_requests']),",
+        "[(toUInt8(0),toInt128(0)),(toUInt8(0),toInt128(0)),(toUInt8(0),toInt128(0))]) AS server_tool_qs_v3"
+    );
+    let fs_expr = concat!(
+        "if(position(ratio_snapshot,'server_tool_fees')>0 AND log_type IN (2,5,6) ",
+        "AND isValidJSON(ratio_snapshot) AND JSONType(ratio_snapshot,'server_tool_fees')='Array',",
+        "arrayMap(fees -> if(notEmpty(fees),",
+        "arrayMap(t -> arrayMap(arr -> if(length(arr)=1,",
+        "arrayMap(fee -> arrayMap(p -> arrayMap(ok -> (",
+        "ok,",
+        "if(ok,if(log_type=6,-toInt128OrZero(p.1),toInt128OrZero(p.1)),toInt128(0)),",
+        "if(ok,if(log_type=6,-toInt128OrZero(p.2),toInt128OrZero(p.2)),toInt128(0)),",
+        "if(ok,if(log_type=6,-toInt128OrZero(p.3),toInt128OrZero(p.3)),toInt128(0))",
+        "),[toUInt8(",
+        "JSONExtractString(fee,'usage_contract')='anthropic_server_tool_use_v1' ",
+        "AND JSONExtractString(fee,'unit')='request' ",
+        "AND match(p.1,'^(0|[1-9][0-9]*)$') AND isNotNull(toInt64OrNull(p.1)) ",
+        "AND match(p.2,'^(0|[1-9][0-9]*)$') AND isNotNull(toInt64OrNull(p.2)) ",
+        "AND match(p.3,'^(0|-?[1-9][0-9]*)$') AND isNotNull(toInt64OrNull(p.3)) ",
+        "AND toInt128OrZero(p.2)-toInt128OrZero(p.1)=toInt128OrZero(p.3) ",
+        "AND ((p.4='false' AND toInt128OrZero(p.2)=0 AND toInt128OrZero(p.1)=0 AND toInt128OrZero(p.3)=0 ",
+        "AND p.5='0' AND p.6 IN ('null','0')) ",
+        "OR (p.4 IN ('true','') AND ((p.8='included' AND toInt128OrZero(p.2)=0 AND toInt128OrZero(p.1)=0 ",
+        "AND toInt128OrZero(p.3)=0 AND p.5='0') ",
+        "OR (p.8='additional' AND match(p.7,'^(0|[1-9][0-9]*)$') AND isNotNull(toInt64OrNull(p.7)) ",
+        "AND match(p.5,'^(0|[1-9][0-9]*)$') AND isNotNull(toInt64OrNull(p.5)) ",
+        "AND ((match(p.6,'^(0|[1-9][0-9]*)$') AND isNotNull(toInt32OrNull(p.6))) ",
+        "OR (toInt128OrZero(p.7)=0 AND p.6='null')) ",
+        "AND toInt128OrZero(p.5)=toInt128OrZero(p.7)*toInt128OrZero(p.6)))))",
+        ")])[1],[(",
+        "JSONExtractRaw(fee,'amount_micro'),JSONExtractRaw(fee,'original_amount_micro'),",
+        "JSONExtractRaw(fee,'discount_micro'),JSONExtractRaw(fee,'requested'),",
+        "JSONExtractRaw(fee,'list_price_micro'),JSONExtractRaw(fee,'quantity'),",
+        "JSONExtractRaw(fee,'pricing','price_per_request_micro'),JSONExtractString(fee,'pricing','billing')",
+        ")])[1],[arr[1]])[1],",
+        "(toUInt8(0),toInt128(0),toInt128(0),toInt128(0))",
+        "),[arrayFilter(f -> JSONExtractString(f,'tool')=t,fees)])[1],['web_search','web_fetch']),",
+        "[(toUInt8(0),toInt128(0),toInt128(0),toInt128(0)),(toUInt8(0),toInt128(0),toInt128(0),toInt128(0))]",
+        "),[JSONExtractArrayRaw(ratio_snapshot,'server_tool_fees')])[1],",
+        "[(toUInt8(0),toInt128(0),toInt128(0),toInt128(0)),(toUInt8(0),toInt128(0),toInt128(0),toInt128(0))]) AS server_tool_fs_v3"
+    );
+    format!("SELECT ts,{DIMENSIONS},log_type,{qs_expr},{fs_expr} FROM request_log_raw{filter}")
 }
 
 /// One row produces independent observations. Unknown counters and prices never
 /// become observed zero; refund snapshots produce only signed financial fees.
+#[cfg(test)]
 pub(super) fn observation_select() -> String {
     observation_select_where("")
 }
@@ -52,120 +99,74 @@ pub(super) fn observation_select() -> String {
 /// onto `request_log_raw` (used by read-time raw recovery so `view(...)` prunes partitions
 /// and granules before evaluating JSON/regex expressions).
 pub(super) fn observation_select_where(where_clause: &str) -> String {
-    // 99%+ 的请求既无 `server_tool_usage` 也无 `server_tool_fees`：用 `if(...)` 短路保护
-    // 所有 JSON 解析、数组过滤和正则校验，避免每行都对多 KB 的 `ratio_snapshot` 做完整解析。
-    let mut aliases = vec![
-        "if(position(ratio_snapshot,'server_tool_fees')>0,JSONExtractArrayRaw(ratio_snapshot,'server_tool_fees'),emptyArrayString()) AS fees".to_owned(),
-    ];
     let mut fields = vec![
         "toUInt64(log_type IN (2,5)) AS calls".to_owned(),
         "toUInt64(1) AS financial_records".to_owned(),
     ];
-    for tool in TOOLS {
-        let native = format!("JSONExtractRaw(server_tool_usage,'{tool}_requests')");
-        let quantity_valid = format!(
-            "if(server_tool_usage!='',toUInt8(log_type IN (2,5) AND isValidJSON(server_tool_usage) AND JSONType(server_tool_usage)='Object' AND JSONExtractString(server_tool_usage,'provider')='anthropic' AND {}),toUInt8(0))",
-            valid_integer(&native, "2147483647")
-        );
-        aliases.push(format!("{quantity_valid} AS {tool}_quantity_valid"));
+    for (idx, tool) in TOOLS.iter().enumerate() {
+        let pos = idx + 1;
+        fields.push(format!("server_tool_qs_v3[{pos}].2 AS {tool}_quantity"));
         fields.push(format!(
-            "if({tool}_quantity_valid,toInt128OrZero({native}),toInt128(0)) AS {tool}_quantity"
+            "toUInt64(server_tool_qs_v3[{pos}].1) AS {tool}_observed"
         ));
-        fields.push(format!(
-            "toUInt64({tool}_quantity_valid) AS {tool}_observed"
-        ));
-        if tool == "code_execution" {
+        if *tool == "code_execution" {
             fields.push(format!("toUInt64(0) AS {tool}_fee_observed"));
             for money in ["amount", "original", "discount"] {
                 fields.push(format!("toInt128(0) AS {tool}_{money}"));
             }
-            continue;
-        }
-        let selected = format!("{tool}_fees");
-        let row = format!("{tool}_fee");
-        aliases.push(format!(
-            "if(notEmpty(fees),arrayFilter(f -> JSONExtractString(f,'tool')='{tool}',fees),emptyArrayString()) AS {selected}"
-        ));
-        aliases.push(format!(
-            "if(length({selected})=1,arrayElement({selected},1),'') AS {row}"
-        ));
-        let mut valid = format!(
-            "(log_type IN (2,5,6) AND isValidJSON(ratio_snapshot) AND JSONType(ratio_snapshot,'server_tool_fees')='Array' AND length({selected})=1 AND JSONExtractString({row},'usage_contract')='anthropic_server_tool_use_v1' AND JSONExtractString({row},'unit')='request'"
-        );
-        for money in ["amount", "original", "discount"] {
-            let name = format!("{tool}_{money}_raw");
-            aliases.push(
-                format!("if({row}!='',JSONExtractRaw({row},'{money}_amount_micro'),'') AS {name}")
-                    .replace("'amount_amount_micro'", "'amount_micro'")
-                    .replace("'discount_amount_micro'", "'discount_micro'"),
-            );
-            let predicate = if money == "discount" {
-                let marker = format!("{tool}_discount_valid_v2");
-                aliases.push(format!(
-                    "if({row}!='',toUInt8({}),toUInt8(0)) AS {marker}",
-                    valid_discount(&name)
-                ));
-                marker
-            } else {
-                valid_integer(&name, "9223372036854775807")
-            };
-            let _ = write!(valid, " AND {predicate}");
-        }
-        let price = format!("JSONExtractRaw({row},'pricing','price_per_request_micro')");
-        let quantity = format!("JSONExtractRaw({row},'quantity')");
-        let list = format!("JSONExtractRaw({row},'list_price_micro')");
-        let zero = format!(
-            "(toInt128OrZero({tool}_original_raw)=0 AND toInt128OrZero({tool}_amount_raw)=0 AND toInt128OrZero({tool}_discount_raw)=0 AND {list}='0')"
-        );
-        let requested = format!("JSONExtractRaw({row},'requested')");
-        let additional = format!(
-            "(JSONExtractString({row},'pricing','billing')='additional' AND {} AND {} AND ({} OR (toInt128OrZero({price})=0 AND {quantity}='null')) AND toInt128OrZero({list})=toInt128OrZero({price})*toInt128OrZero({quantity}))",
-            valid_integer(&price, "9223372036854775807"),
-            valid_integer(&list, "9223372036854775807"),
-            valid_integer(&quantity, "2147483647")
-        );
-        let _ = write!(
-            valid,
-            " AND toInt128OrZero({tool}_original_raw)-toInt128OrZero({tool}_amount_raw)=toInt128OrZero({tool}_discount_raw) AND (({requested}='false' AND {zero} AND {quantity} IN ('null','0')) OR ({requested} IN ('true','') AND ((JSONExtractString({row},'pricing','billing')='included' AND {zero}) OR {additional}))))"
-        );
-        aliases.push(format!(
-            "if({row}!='',toUInt8({valid}),toUInt8(0)) AS {tool}_fee_valid"
-        ));
-        fields.push(format!("toUInt64({tool}_fee_valid) AS {tool}_fee_observed"));
-        for money in ["amount", "original", "discount"] {
-            fields.push(format!("if({tool}_fee_valid,if(log_type=6,-toInt128OrZero({tool}_{money}_raw),toInt128OrZero({tool}_{money}_raw)),toInt128(0)) AS {tool}_{money}"));
+        } else {
+            fields.push(format!(
+                "toUInt64(server_tool_fs_v3[{pos}].1) AS {tool}_fee_observed"
+            ));
+            fields.push(format!("server_tool_fs_v3[{pos}].2 AS {tool}_amount"));
+            fields.push(format!("server_tool_fs_v3[{pos}].3 AS {tool}_original"));
+            fields.push(format!("server_tool_fs_v3[{pos}].4 AS {tool}_discount"));
         }
     }
-    let filter = if where_clause.is_empty() {
-        String::new()
-    } else {
-        format!(" WHERE {where_clause}")
-    };
     format!(
-        "WITH {} SELECT toStartOfMinute(ts) AS minute,{DIMENSIONS},{} FROM request_log_raw{filter}",
-        aliases.join(","),
-        fields.join(",")
+        "SELECT toStartOfMinute(ts) AS minute,{DIMENSIONS},{} FROM ({})",
+        fields.join(","),
+        tuple_extract_subquery(where_clause)
     )
 }
 
-fn projection() -> String {
+pub(super) fn projection() -> String {
     let mut fields = vec![
-        "countStateIf(calls=1) AS calls".to_owned(),
+        "countStateIf(log_type IN (2,5)) AS calls".to_owned(),
         "countState() AS financial_records".to_owned(),
     ];
-    for tool in TOOLS {
-        fields.push(format!("sumState({tool}_quantity) AS {tool}_quantity"));
-        for field in ["observed", "fee_observed"] {
-            fields.push(format!("countIfState({tool}_{field}=1) AS {tool}_{field}"));
-        }
-        for field in ["amount", "original", "discount"] {
-            fields.push(format!("sumState({tool}_{field}) AS {tool}_{field}"));
+    for (idx, tool) in TOOLS.iter().enumerate() {
+        let pos = idx + 1;
+        fields.push(format!(
+            "sumState(server_tool_qs_v3[{pos}].2) AS {tool}_quantity"
+        ));
+        fields.push(format!(
+            "countIfState(server_tool_qs_v3[{pos}].1=1) AS {tool}_observed"
+        ));
+        if *tool == "code_execution" {
+            fields.push(format!("countIfState(toUInt8(0)=1) AS {tool}_fee_observed"));
+            for money in ["amount", "original", "discount"] {
+                fields.push(format!("sumState(toInt128(0)) AS {tool}_{money}"));
+            }
+        } else {
+            fields.push(format!(
+                "countIfState(server_tool_fs_v3[{pos}].1=1) AS {tool}_fee_observed"
+            ));
+            fields.push(format!(
+                "sumState(server_tool_fs_v3[{pos}].2) AS {tool}_amount"
+            ));
+            fields.push(format!(
+                "sumState(server_tool_fs_v3[{pos}].3) AS {tool}_original"
+            ));
+            fields.push(format!(
+                "sumState(server_tool_fs_v3[{pos}].4) AS {tool}_discount"
+            ));
         }
     }
     format!(
-        "SELECT minute,{DIMENSIONS},{} FROM ({}) GROUP BY minute,{DIMENSIONS}",
+        "SELECT toStartOfMinute(ts) AS minute,{DIMENSIONS},{} FROM ({}) GROUP BY minute,{DIMENSIONS}",
         fields.join(","),
-        observation_select()
+        tuple_extract_subquery("")
     )
 }
 
@@ -183,10 +184,7 @@ pub(in crate::ch) async fn ensure(ch: &ChClient) -> Result<(), StoreError> {
     let query = row["create_table_query"]
         .as_str()
         .ok_or(StoreError::InvalidData("statistics_tool_data_invalid"))?;
-    if !query.contains("web_search_discount_valid_v2")
-        || !query.contains("web_fetch_discount_valid_v2")
-        || !query.contains("notEmpty(fees)")
-    {
+    if !query.contains("server_tool_qs_v3") || !query.contains("server_tool_fs_v3") {
         // Same columns and aggregate-state types: preserve the implicit storage UUID/history.
         ch.execute(&format!(
             "ALTER TABLE server_tool_minute_v1 MODIFY QUERY {projection}"

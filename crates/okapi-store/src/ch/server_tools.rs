@@ -217,13 +217,26 @@ mod tests {
     #[test]
     fn mv_observation_select_short_circuits_empty_tool_payloads_and_prunes_reads() {
         let mv_select = schema::observation_select();
+        let mv_proj = schema::projection();
         assert!(mv_select.contains("position(ratio_snapshot,'server_tool_fees')>0"));
-        assert!(mv_select.contains("emptyArrayString()"));
-        assert!(mv_select.contains("if(server_tool_usage!='',"));
+        assert!(mv_select.contains("if(server_tool_usage!=''"));
         assert!(mv_select.contains("if(notEmpty(fees),"));
-        assert!(mv_select.contains("web_search_discount_valid_v2"));
-        assert!(mv_select.contains("web_fetch_discount_valid_v2"));
+        assert!(mv_select.contains("AS server_tool_qs_v3"));
+        assert!(mv_select.contains("AS server_tool_fs_v3"));
+        assert!(!mv_select.contains("WITH "));
         assert!(!mv_select.contains(" FROM request_log_raw WHERE "));
+        assert!(mv_proj.contains("countStateIf(log_type IN (2,5)) AS calls"));
+        assert!(mv_proj.contains("countIfState(server_tool_qs_v3[1].1=1) AS web_search_observed"));
+        assert!(
+            mv_proj.contains("countIfState(server_tool_fs_v3[1].1=1) AS web_search_fee_observed")
+        );
+        assert!(mv_proj.contains("countIfState(toUInt8(0)=1) AS code_execution_fee_observed"));
+        assert!(!mv_proj.contains("WITH "));
+        assert!(
+            mv_proj.len() < 4_500,
+            "MV projection must stay compact without WITH macro blowup: {} bytes",
+            mv_proj.len()
+        );
 
         let q = StatisticsQuery {
             start: chrono::NaiveDate::from_ymd_opt(2026, 12, 13).unwrap(),
