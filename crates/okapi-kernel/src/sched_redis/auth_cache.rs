@@ -36,20 +36,34 @@ impl SchedulerRedis {
     // - 单 key 版本键 `auth:kv:<hash>`：单 key 禁用/轮换/删除/会话退出走 `auth_del`（仅递增该 key 滑动版本并删缓存，
     //   既防并发回源把旧快照写回缓存，又不再连坐冲掉全集群其他用户的鉴权缓存）。
 
-    /// 读鉴权缓存（全局版本、单 key 版本或 schema 任一不匹配均视为 miss）。
-    pub async fn auth_get(&self, key_hash: &str) -> Option<AuthedKey> {
+    /// 读鉴权缓存并返回同批次读取的双版本号（全局版本、单 key 版本或 schema 任一不匹配均视为 miss）。
+    /// 未命中时调用方可直接复用随本趟管道带回的 `AuthVersion` 写回缓存，省去一次额外的 `auth_version` RTT。
+    pub async fn auth_get_with_version(
+        &self,
+        key_hash: &str,
+    ) -> (Option<AuthedKey>, Option<AuthVersion>) {
         let keys = vec![
             auth_cache_key(key_hash),
             "auth:ver".to_owned(),
             auth_key_ver_key(key_hash),
         ];
-        let values: Vec<Option<String>> = self.get_many(keys).await.ok()?;
-        let payload = values.first()?.as_deref()?;
+        let Ok(values): Result<Vec<Option<String>>, _> = self.get_many(keys).await else {
+            return (None, None);
+        };
         let current = AuthVersion {
             global: parse_ver(values.get(1).and_then(Option::as_deref)),
             key: parse_ver(values.get(2).and_then(Option::as_deref)),
         };
-        decode_if_valid(payload, current)
+        let decoded = values
+            .first()
+            .and_then(Option::as_deref)
+            .and_then(|payload| decode_if_valid(payload, current));
+        (decoded, Some(current))
+    }
+
+    /// 读鉴权缓存（全局版本、单 key 版本或 schema 任一不匹配均视为 miss）。
+    pub async fn auth_get(&self, key_hash: &str) -> Option<AuthedKey> {
+        self.auth_get_with_version(key_hash).await.0
     }
 
     /// Capture before reading PG; never stamp an old snapshot with a newer version.

@@ -307,8 +307,50 @@ pub async fn artifact_owned(
         .bind(id).bind(index).bind(user).bind(key).fetch_optional(pool).await?)
 }
 
+/// Cheap read-only existence check before opening `FOR UPDATE SKIP LOCKED` transactions.
+pub async fn has_pending_work(pool: &PgPool, offload_enabled: bool) -> Result<bool, StoreError> {
+    let has_work: bool = sqlx::query_scalar(
+        "SELECT \
+           EXISTS( \
+             SELECT 1 FROM image_tasks \
+             WHERE (status='queued' AND NOT cancel_requested AND expires_at>now()) \
+                OR (status IN ('preparing','processing') AND lease_until<=now()) \
+                OR billing_pending \
+           ) \
+           OR EXISTS( \
+             SELECT 1 FROM image_task_objects o \
+             JOIN image_tasks t ON t.id=o.task_id \
+             WHERE (o.lease_until IS NULL OR o.lease_until<=now()) \
+               AND o.retry_at<=now() \
+               AND (o.state IN ('pending','deleting') OR (t.expires_at<=now() AND NOT t.billing_pending)) \
+           ) \
+           OR ($1 AND EXISTS( \
+             SELECT 1 FROM image_task_artifacts a \
+             JOIN image_tasks t ON t.id=a.task_id \
+             WHERE t.status='completed' \
+               AND t.expires_at>now()+interval '3 minutes' \
+               AND octet_length(a.content)>0 \
+               AND NOT EXISTS( \
+                 SELECT 1 FROM image_task_objects o \
+                 WHERE o.task_id=a.task_id AND o.image_index=a.image_index \
+               ) \
+           ))",
+    )
+    .bind(offload_enabled)
+    .fetch_one(pool)
+    .await?;
+    Ok(has_work)
+}
+
 /// Terminal rows with unsettled balances must survive until reconciliation has finished.
 pub async fn cleanup(pool: &PgPool) -> Result<u64, StoreError> {
+    let has_expired: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM image_tasks WHERE expires_at<=now())")
+            .fetch_one(pool)
+            .await?;
+    if !has_expired {
+        return Ok(0);
+    }
     sqlx::query(r#"UPDATE image_tasks SET status='failed',payload=NULL,client_ip=NULL,storage_budget=$1,completed_at=now(),error='{"code":"image_task_expired"}'::jsonb WHERE status='queued' AND expires_at<=now()"#)
         .bind(TASK_OVERHEAD_BYTES).execute(pool).await?;
     Ok(sqlx::query("DELETE FROM image_tasks WHERE id IN (SELECT id FROM image_tasks t WHERE status IN ('completed','failed','cancelled') AND NOT billing_pending AND expires_at<=now() AND NOT EXISTS(SELECT 1 FROM image_task_objects o WHERE o.task_id=t.id) ORDER BY expires_at LIMIT 100 FOR UPDATE SKIP LOCKED)")

@@ -15,6 +15,9 @@ pub async fn run_one(state: &AppState) -> Result<bool, AppError> {
 }
 
 async fn run_one_inner(state: &AppState) -> Result<bool, AppError> {
+    if !store::has_pending_work(&state.pg, state.media.image_storage.offload_enabled()).await? {
+        return Ok(false);
+    }
     if recover_one(state).await? || settle_one(state, None).await? {
         return Ok(true);
     }
@@ -196,13 +199,15 @@ async fn settle_one(state: &AppState, id: Option<Uuid>) -> Result<bool, AppError
 
 /// Bounded worker concurrency. The stop signal stops admission; live work gets its normal deadline.
 ///
-/// 空闲时每秒只派一个去探（恢复 / 结算 / 对象搬运 / 认领各查一遍），探到活了下一拍再补满到 4 个：
-/// 原来空闲也每秒补满 4 个，每个都是两个事务、六七条语句，线上占了全库 BEGIN 的八成。
-/// 新任务的接手延迟不变（最多一拍）。
+/// 空闲时先用单条只读 `EXISTS` 探针（0 事务、0 回滚），无活时按 1s→2s→4s→5s 退避；
+/// 一旦探到活立刻重置回 1s 并按并发上限派发，有活吞吐不变。
 pub async fn run_worker(state: AppState, mut stop: watch::Receiver<bool>) {
     const CONCURRENCY: usize = 4;
+    const BASE_POLL: Duration = Duration::from_secs(1);
+    const MAX_IDLE_POLL: Duration = Duration::from_secs(5);
     let mut work: JoinSet<Result<bool, AppError>> = JoinSet::new();
-    let mut tick = tokio::time::interval(Duration::from_secs(1));
+    let mut next_probe = tokio::time::Instant::now();
+    let mut backoff = BASE_POLL;
     let mut cleanup = tokio::time::interval(Duration::from_mins(1));
     let mut idle = false;
     loop {
@@ -213,16 +218,47 @@ pub async fn run_worker(state: AppState, mut stop: watch::Receiver<bool>) {
             _=stop.changed()=>break,
             Some(result)=work.join_next(),if !work.is_empty()=>{
                 match result {
-                    Ok(Ok(did_work)) => idle = !did_work,
+                    Ok(Ok(true)) => {
+                        idle = false;
+                        backoff = BASE_POLL;
+                        next_probe = next_probe.min(tokio::time::Instant::now() + BASE_POLL);
+                    }
+                    Ok(Ok(false)) => {
+                        if work.is_empty() {
+                            idle = true;
+                        }
+                    }
                     Ok(Err(error)) => tracing::error!(?error,"image task execution failed"),
                     Err(error) => tracing::error!(%error,"image worker task panicked"),
                 }
             }
-            _=tick.tick()=>{
-                let target = if idle { 1 } else { CONCURRENCY };
-                while work.len()<target {
-                    let state=state.clone();
-                    work.spawn(async move { run_one(&state).await });
+            () = tokio::time::sleep_until(next_probe) => {
+                if work.len() < CONCURRENCY {
+                    let offload = state.media.image_storage.offload_enabled();
+                    match store::has_pending_work(&state.pg, offload).await {
+                        Ok(false) => {
+                            idle = true;
+                            next_probe = tokio::time::Instant::now() + backoff;
+                            backoff = (backoff * 2).min(MAX_IDLE_POLL);
+                        }
+                        Ok(true) => {
+                            let target = if idle { 1 } else { CONCURRENCY };
+                            idle = false;
+                            backoff = BASE_POLL;
+                            next_probe = tokio::time::Instant::now() + BASE_POLL;
+                            while work.len() < target {
+                                let state = state.clone();
+                                work.spawn(async move { run_one(&state).await });
+                            }
+                        }
+                        Err(error) => {
+                            tracing::error!(%error, "image task pending check failed");
+                            next_probe = tokio::time::Instant::now() + backoff;
+                            backoff = (backoff * 2).min(MAX_IDLE_POLL);
+                        }
+                    }
+                } else {
+                    next_probe = tokio::time::Instant::now() + BASE_POLL;
                 }
             }
             _=cleanup.tick()=>{

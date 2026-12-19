@@ -67,9 +67,10 @@ pub(super) fn prepared(keys: &str, table: &str, predicate: &str, historical: boo
         keys
     };
     let details_and_units = format!("{}, {}", merged_sql(&FIELDS), super::input_units::MERGED);
+    let pruned = super::usage_details::with_ts5_pruning(predicate);
     let aggregate = format!(
         "WITH toStartOfHour(ts5) AS hour, toDate(ts5) AS day, toUInt8(1) AS source_scope \
-         SELECT {keys}, {details_and_units} FROM mv_analysis_5min WHERE {predicate}"
+         SELECT {keys}, {details_and_units} FROM mv_analysis_5min WHERE {pruned}"
     );
     let base = super::measurement_coverage::aggregate_source(keys, &aggregate);
     if !historical {
@@ -154,9 +155,10 @@ pub(super) fn with_provenance(
         merged_sql(&FIELDS),
         super::input_units::MERGED,
     );
+    let pruned = super::usage_details::with_ts5_pruning(predicate);
     let aggregate = format!(
         "WITH toStartOfHour(ts5) AS hour, toDate(ts5) AS day, toUInt8(1) AS source_scope \
-         SELECT {keys}, {all_merged} FROM mv_analysis_5min WHERE {predicate}"
+         SELECT {keys}, {all_merged} FROM mv_analysis_5min WHERE {pruned}"
     );
     let base = super::measurement_coverage::aggregate_source(keys, &aggregate);
     if !historical {

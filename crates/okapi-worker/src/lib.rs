@@ -43,6 +43,9 @@ use okapi_kernel::config::Config;
 use okapi_ledger::BalanceLedger;
 use std::time::Duration;
 
+/// ClickHouse 批写合批周期：聚合 4 秒内的账单事件再批量写入 `request_log_raw`，
+/// 相比每秒写入可减少约 4 倍 CH 小分片与 MV 扇出开销，高流量时仍靠 `TRANSPORT_MAX_DRAIN_ROUNDS` 连拍排空。
+const CHSINK_INTERVAL: Duration = Duration::from_secs(4);
 const SWEEP_INTERVAL: Duration = Duration::from_mins(1);
 const RECONCILE_INTERVAL: Duration = Duration::from_mins(5);
 const PARTITION_INTERVAL: Duration = Duration::from_hours(6);
@@ -362,7 +365,7 @@ async fn supervise(
         ops_sampler,
     ]);
     for (job, interval) in [
-        (MaintenanceJob::chsink_tick, Duration::from_secs(1)),
+        (MaintenanceJob::chsink_tick, CHSINK_INTERVAL),
         (MaintenanceJob::unit_calibration, Duration::from_secs(10)),
         (MaintenanceJob::subscriptions, SUBSCRIPTION_INTERVAL),
         (MaintenanceJob::sweep, SWEEP_INTERVAL),

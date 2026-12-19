@@ -78,11 +78,30 @@ impl Probes {
         json!({"postgres": postgres, "redis": redis, "clickhouse": clickhouse, "nats": nats})
     }
 
+    /// 供每分钟趋势采样器使用的轻量快照：跳过 PG `largest_tables()`（`pg_total_relation_size`
+    /// 全表扫描）、CH 5 次串行系统表探测及 NATS stream 枚举，仅采集趋势图实际消费的字段。
+    pub async fn sample_snapshot(&self) -> Value {
+        let (postgres, redis, clickhouse, nats) = tokio::join!(
+            guarded(self.postgres_sample()),
+            guarded(self.redis_sample()),
+            self.clickhouse_sample_or_off(),
+            self.nats_sample_or_off(),
+        );
+        json!({"postgres": postgres, "redis": redis, "clickhouse": clickhouse, "nats": nats})
+    }
+
     async fn clickhouse_or_off(&self) -> Value {
         if self.ch.is_none() {
             return json!({"ok": false, "configured": false});
         }
         guarded(self.clickhouse()).await
+    }
+
+    async fn clickhouse_sample_or_off(&self) -> Value {
+        if self.ch.is_none() {
+            return json!({"ok": false, "configured": false});
+        }
+        guarded(self.clickhouse_sample()).await
     }
 
     async fn nats_or_off(&self) -> Value {
@@ -92,62 +111,111 @@ impl Probes {
         guarded(self.nats()).await
     }
 
-    pub async fn postgres(&self) -> anyhow::Result<Value> {
-        let row: (String, i32, i64, i64, i64, i64, Option<f64>, f64) = sqlx::query_as(
-            "SELECT current_setting('server_version'),
-                    current_setting('max_connections')::int,
-                    (SELECT count(*) FROM pg_stat_activity WHERE backend_type = 'client backend'),
-                    (SELECT count(*) FROM pg_stat_activity
-                      WHERE backend_type = 'client backend' AND state = 'active'),
-                    (SELECT count(*) FROM pg_stat_activity
-                      WHERE backend_type = 'client backend' AND state LIKE 'idle in transaction%'),
-                    pg_database_size(current_database()),
-                    (SELECT extract(epoch FROM max(now() - query_start))::float8 FROM pg_stat_activity
-                      WHERE state = 'active' AND pid <> pg_backend_pid()
-                        AND backend_type = 'client backend'),
-                    extract(epoch FROM now() - pg_postmaster_start_time())::float8",
+    async fn nats_sample_or_off(&self) -> Value {
+        if self.nats.is_none() {
+            return json!({"ok": false, "configured": false});
+        }
+        guarded(self.nats_sample()).await
+    }
+
+    async fn postgres_sample(&self) -> anyhow::Result<Value> {
+        let (conns, active, db_bytes): (i64, i64, i64) = sqlx::query_as(
+            "SELECT count(*) FILTER (WHERE backend_type = 'client backend'),
+                    count(*) FILTER (WHERE backend_type = 'client backend' AND state = 'active'),
+                    pg_database_size(current_database())
+               FROM pg_stat_activity",
         )
         .fetch_one(&self.pg)
         .await?;
-        let (version, max_conn, conns, active, idle_tx, db_bytes, longest, uptime) = row;
-        let stats: (i64, i64, i64, i64, i64) = sqlx::query_as(
-            "SELECT blks_hit, blks_read, xact_commit, xact_rollback, deadlocks
-               FROM pg_stat_database WHERE datname = current_database()",
-        )
-        .fetch_one(&self.pg)
-        .await?;
-        let (hit, read, commit, rollback, deadlocks) = stats;
-        let pool_max = self.pg.options().get_max_connections();
         Ok(json!({
-            "version": version,
-            "uptime_secs": uptime as i64,
             "connections": conns,
             "active": active,
-            "idle_in_transaction": idle_tx,
-            "max_connections": max_conn,
-            "longest_query_secs": longest,
             "database_bytes": db_bytes,
-            "cache_hit_ratio": (hit + read > 0).then(|| hit as f64 / (hit + read) as f64),
-            "commits": commit,
-            "rollbacks": rollback,
-            "deadlocks": deadlocks,
+        }))
+    }
+
+    pub async fn postgres(&self) -> anyhow::Result<Value> {
+        #[derive(sqlx::FromRow)]
+        struct PgOverviewRow {
+            version: String,
+            max_conn: i32,
+            conns: i64,
+            active: i64,
+            idle_tx: i64,
+            db_bytes: i64,
+            longest: Option<f64>,
+            uptime: f64,
+            hit: i64,
+            read: i64,
+            commit: i64,
+            rollback: i64,
+            deadlocks: i64,
+        }
+        let overview_fut = sqlx::query_as::<_, PgOverviewRow>(
+            "SELECT current_setting('server_version') AS version,
+                    current_setting('max_connections')::int AS max_conn,
+                    a.conns,
+                    a.active,
+                    a.idle_tx,
+                    pg_database_size(current_database()) AS db_bytes,
+                    a.longest,
+                    extract(epoch FROM now() - pg_postmaster_start_time())::float8 AS uptime,
+                    d.blks_hit AS hit,
+                    d.blks_read AS read,
+                    d.xact_commit AS commit,
+                    d.xact_rollback AS rollback,
+                    d.deadlocks
+               FROM (
+                 SELECT count(*) FILTER (WHERE backend_type = 'client backend') AS conns,
+                        count(*) FILTER (WHERE backend_type = 'client backend' AND state = 'active') AS active,
+                        count(*) FILTER (WHERE backend_type = 'client backend' AND state LIKE 'idle in transaction%') AS idle_tx,
+                        extract(epoch FROM max(now() - query_start) FILTER (
+                          WHERE state = 'active' AND pid <> pg_backend_pid()
+                            AND backend_type = 'client backend'
+                        ))::float8 AS longest
+                   FROM pg_stat_activity
+               ) a
+               CROSS JOIN (
+                 SELECT blks_hit, blks_read, xact_commit, xact_rollback, deadlocks
+                   FROM pg_stat_database
+                  WHERE datname = current_database()
+               ) d",
+        )
+        .fetch_one(&self.pg);
+        let (row, tables) = tokio::try_join!(
+            async { overview_fut.await.map_err(anyhow::Error::from) },
+            self.largest_tables(),
+        )?;
+        let pool_max = self.pg.options().get_max_connections();
+        Ok(json!({
+            "version": row.version,
+            "uptime_secs": row.uptime as i64,
+            "connections": row.conns,
+            "active": row.active,
+            "idle_in_transaction": row.idle_tx,
+            "max_connections": row.max_conn,
+            "longest_query_secs": row.longest,
+            "database_bytes": row.db_bytes,
+            "cache_hit_ratio": (row.hit + row.read > 0).then(|| row.hit as f64 / (row.hit + row.read) as f64),
+            "commits": row.commit,
+            "rollbacks": row.rollback,
+            "deadlocks": row.deadlocks,
             "pool": {"size": self.pg.size(), "idle": self.pg.num_idle(), "max": pool_max},
-            "tables": self.largest_tables().await?,
+            "tables": tables,
         }))
     }
 
     /// 最大的几张表。分区表只数父表：父表自身不占空间（pg_total_relation_size 为 0），
     /// 把各分区的大小加回父表，否则日志表看着是 0。
     async fn largest_tables(&self) -> anyhow::Result<Value> {
-        let mut tables: Vec<(String, i64, i64)> = sqlx::query_as(
+        let base_fut = sqlx::query_as::<_, (String, i64, i64)>(
             "SELECT c.relname::text, pg_total_relation_size(c.oid), c.reltuples::bigint
                FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
               WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'm') AND NOT c.relispartition
               ORDER BY 2 DESC LIMIT 8",
         )
-        .fetch_all(&self.pg)
-        .await?;
-        let parts: Vec<(String, i64, i64)> = sqlx::query_as(
+        .fetch_all(&self.pg);
+        let parts_fut = sqlx::query_as::<_, (String, i64, i64)>(
             "SELECT p.relname::text, sum(pg_total_relation_size(c.oid))::bigint,
                     sum(greatest(c.reltuples, 0))::bigint
                FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid
@@ -155,9 +223,10 @@ impl Probes {
                JOIN pg_namespace n ON n.oid = p.relnamespace
               WHERE n.nspname = 'public' GROUP BY p.relname",
         )
-        .fetch_all(&self.pg)
-        .await
-        .unwrap_or_default();
+        .fetch_all(&self.pg);
+        let (base_res, parts_res) = tokio::join!(base_fut, parts_fut);
+        let mut tables = base_res?;
+        let parts = parts_res.unwrap_or_default();
         for (name, bytes, rows) in parts {
             match tables.iter_mut().find(|t| t.0 == name) {
                 Some(t) => {
@@ -173,6 +242,17 @@ impl Probes {
             .into_iter()
             .map(|(name, bytes, rows)| json!({"name": name, "bytes": bytes, "rows": rows.max(0)}))
             .collect())
+    }
+
+    async fn redis_sample(&self) -> anyhow::Result<Value> {
+        let raw: String = self.redis.info(None).await?;
+        let info = parse_redis_info(&raw);
+        let get = |k: &str| info.get(k).and_then(|v| v.parse::<f64>().ok());
+        Ok(json!({
+            "clients": get("connected_clients"),
+            "used_memory": get("used_memory"),
+            "ops_per_sec": get("instantaneous_ops_per_sec"),
+        }))
     }
 
     pub async fn redis(&self) -> anyhow::Result<Value> {
@@ -206,37 +286,54 @@ impl Probes {
         }))
     }
 
+    async fn clickhouse_sample(&self) -> anyhow::Result<Value> {
+        let ch = self
+            .ch
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("clickhouse off"))?;
+        let rows = ch
+            .query_json_each_row(
+                "SELECT \
+                   (SELECT anyOrNull(value) FROM system.metrics WHERE metric = 'Query') AS queries, \
+                   (SELECT anyOrNull(value) FROM system.asynchronous_metrics WHERE metric = 'MemoryResident') AS memory_resident, \
+                   (SELECT sum(bytes_on_disk) FROM system.parts WHERE active AND database = currentDatabase()) AS database_bytes",
+            )
+            .await?;
+        let row = rows.first();
+        Ok(json!({
+            "queries": row.and_then(|r| num(&r["queries"])),
+            "memory_resident": row.and_then(|r| num(&r["memory_resident"])),
+            "database_bytes": row.and_then(|r| int(&r["database_bytes"])).unwrap_or(0),
+        }))
+    }
+
     pub async fn clickhouse(&self) -> anyhow::Result<Value> {
         let ch = self
             .ch
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("clickhouse off"))?;
-        let head = ch
-            .query_json_each_row("SELECT version() AS v, uptime() AS up")
-            .await?;
-        let metrics = ch
-            .query_json_each_row(
+        let (head_res, metrics_res, resident_res, disks_res, tables_res) = tokio::join!(
+            ch.query_json_each_row("SELECT version() AS v, uptime() AS up"),
+            ch.query_json_each_row(
                 "SELECT metric, value FROM system.metrics WHERE metric IN \
                  ('Query','TCPConnection','HTTPConnection','MemoryTracking','BackgroundMergesAndMutationsPoolTask')",
-            )
-            .await?;
-        let resident = ch
-            .query_json_each_row(
+            ),
+            ch.query_json_each_row(
                 "SELECT metric, value FROM system.asynchronous_metrics \
                  WHERE metric IN ('MemoryResident','OSMemoryTotal')",
-            )
-            .await
-            .unwrap_or_default();
-        let disks = ch
-            .query_json_each_row("SELECT name, free_space, total_space FROM system.disks")
-            .await?;
-        let tables = ch
-            .query_json_each_row(
+            ),
+            ch.query_json_each_row("SELECT name, free_space, total_space FROM system.disks"),
+            ch.query_json_each_row(
                 "SELECT table, sum(bytes_on_disk) AS bytes, sum(rows) AS rows, count() AS parts \
                  FROM system.parts WHERE active AND database = currentDatabase() \
                  GROUP BY table ORDER BY bytes DESC",
-            )
-            .await?;
+            ),
+        );
+        let head = head_res?;
+        let metrics = metrics_res?;
+        let resident = resident_res.unwrap_or_default();
+        let disks = disks_res?;
+        let tables = tables_res?;
         let metric = |rows: &[Value], name: &str| {
             rows.iter()
                 .find(|r| r["metric"] == name)
@@ -263,6 +360,19 @@ impl Probes {
                 "name": t["table"], "bytes": int(&t["bytes"]), "rows": int(&t["rows"]), "parts": int(&t["parts"]),
             })).collect::<Vec<_>>(),
         }))
+    }
+
+    async fn nats_sample(&self) -> anyhow::Result<Value> {
+        let client = self
+            .nats
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("nats off"))?;
+        let js = async_nats::jetstream::new(client.clone());
+        let jetstream = match js.query_account().await {
+            Ok(a) => json!({ "storage_bytes": a.storage }),
+            Err(e) => json!({ "error": e.to_string() }),
+        };
+        Ok(json!({ "jetstream": jetstream }))
     }
 
     pub async fn nats(&self) -> anyhow::Result<Value> {

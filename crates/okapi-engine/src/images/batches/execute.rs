@@ -153,12 +153,15 @@ fn remote_state(state: JobState) -> store::RemoteState {
 
 /// At most two native control/collection steps execute per worker process.
 ///
-/// 三个阶段轮流跑；上一步什么都没做（空闲）时每秒只派一步去探，探到活了再补满两个——
-/// 空闲时不再每秒两条完整的认领查询。
+/// 空闲时用单条只读 `EXISTS` 探针覆盖三个阶段（0 事务、0 `SET LOCAL`、0 回滚），无活时按 1s→2s→4s→5s 退避；
+/// 探到哪一阶段有活就只派该阶段并立刻重置回 1s。
 pub async fn run_worker(state: AppState, mut stop: watch::Receiver<bool>) {
     const CONCURRENCY: usize = 2;
+    const BASE_POLL: Duration = Duration::from_secs(1);
+    const MAX_IDLE_POLL: Duration = Duration::from_secs(5);
     let mut work: JoinSet<(u8, Result<bool, AppError>)> = JoinSet::new();
-    let mut tick = tokio::time::interval(Duration::from_secs(1));
+    let mut next_probe = tokio::time::Instant::now();
+    let mut backoff = BASE_POLL;
     let mut phase = 0_u8;
     let mut idle = false;
     loop {
@@ -169,25 +172,63 @@ pub async fn run_worker(state: AppState, mut stop: watch::Receiver<bool>) {
             _=stop.changed()=>break,
             Some(result)=work.join_next(),if !work.is_empty()=>{
                 match result {
-                    Ok((_, Ok(did_work))) => idle = !did_work,
+                    Ok((_, Ok(true))) => {
+                        idle = false;
+                        backoff = BASE_POLL;
+                        next_probe = next_probe.min(tokio::time::Instant::now() + BASE_POLL);
+                    }
+                    Ok((_, Ok(false))) => {
+                        if work.is_empty() {
+                            idle = true;
+                        }
+                    }
                     Ok((phase, Err(error))) => tracing::error!(?error,phase,"native image batch step failed"),
                     Err(error) => tracing::error!(%error,"native image batch worker panicked"),
                 }
             },
-            _=tick.tick()=>{
-                let target = if idle { 1 } else { CONCURRENCY };
-                while work.len()<target {
-                    let state=state.clone();
-                    phase = (phase + 1) % 3;
-                    let phase = phase;
-                    work.spawn(async move {
-                        let result = match phase {
-                            0 => run_one(&state,None).await,
-                            1 => run_cleanup(&state,None).await,
-                            _ => run_statistics(&state,None).await,
-                        };
-                        (phase, result)
-                    });
+            () = tokio::time::sleep_until(next_probe) => {
+                if work.len() < CONCURRENCY {
+                    match store::pending_work(&state.pg).await {
+                        Ok(pending) if !pending.any() => {
+                            idle = true;
+                            next_probe = tokio::time::Instant::now() + backoff;
+                            backoff = (backoff * 2).min(MAX_IDLE_POLL);
+                        }
+                        Ok(pending) => {
+                            let target = if idle { 1 } else { CONCURRENCY };
+                            idle = false;
+                            backoff = BASE_POLL;
+                            next_probe = tokio::time::Instant::now() + BASE_POLL;
+                            let eligible = [pending.work, pending.cleanup, pending.statistics];
+                            while work.len() < target {
+                                let mut chosen = None;
+                                for _ in 0..3 {
+                                    phase = (phase + 1) % 3;
+                                    if eligible[usize::from(phase)] {
+                                        chosen = Some(phase);
+                                        break;
+                                    }
+                                }
+                                let Some(chosen) = chosen else { break };
+                                let state = state.clone();
+                                work.spawn(async move {
+                                    let result = match chosen {
+                                        0 => run_one(&state, None).await,
+                                        1 => run_cleanup(&state, None).await,
+                                        _ => run_statistics(&state, None).await,
+                                    };
+                                    (chosen, result)
+                                });
+                            }
+                        }
+                        Err(error) => {
+                            tracing::error!(?error, "native image batch pending check failed");
+                            next_probe = tokio::time::Instant::now() + backoff;
+                            backoff = (backoff * 2).min(MAX_IDLE_POLL);
+                        }
+                    }
+                } else {
+                    next_probe = tokio::time::Instant::now() + BASE_POLL;
                 }
             },
         }

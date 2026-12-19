@@ -288,23 +288,62 @@ pub async fn pick_for_new_key(
 
 /// 一把 key 此刻的出口（控制面：刷新 token、配额轮询、测活、余额、视频回源）。
 /// 固定出口熔断中照样返回它（宁可失败也不换 IP）；轮换组健康成员优先。None = key 不存在。
+/// 直接内联查询替代 `VOLATILE` 函数 `egress_pick`，避免每调用一次都重规划 5 表查询及在 `direct` 模式下扫 `proxies`。
 pub async fn resolve_for_key(
     pool: &PgPool,
     key_id: i64,
     master_key: Option<&str>,
 ) -> Result<Option<Resolved>, StoreError> {
-    let row = sqlx::query!(
-        r#"
-        SELECT ep.mode AS "mode!", ep.proxy_id, ep.url_ciphertext
-        FROM channel_keys k
-        CROSS JOIN LATERAL egress_pick(k.channel_id, k.id, false) ep
-        WHERE k.id = $1
-        "#,
-        key_id
+    let row: Option<(String, Option<i64>, Option<Vec<u8>>)> = sqlx::query_as(
+        r"
+        WITH key_eff AS (
+            SELECT k.id AS key_id,
+                   k.egress_proxy_id AS key_proxy_id,
+                   CASE
+                       WHEN c.egress_mode IS NOT NULL THEN c.egress_mode::text
+                       WHEN (d.value ->> 'mode') IN ('proxy', 'group') THEN d.value ->> 'mode'
+                       ELSE 'direct'
+                   END AS mode,
+                   CASE
+                       WHEN c.egress_mode IS NOT NULL THEN c.egress_proxy_id
+                       WHEN (d.value ->> 'mode') = 'proxy'
+                            AND (d.value ->> 'proxy_id') ~ '^[0-9]{1,18}$'
+                       THEN (d.value ->> 'proxy_id')::bigint
+                       ELSE NULL
+                   END AS eff_proxy_id,
+                   CASE
+                       WHEN c.egress_mode IS NOT NULL THEN c.egress_group_code::text
+                       WHEN (d.value ->> 'mode') = 'group' THEN d.value ->> 'group_code'
+                       ELSE NULL
+                   END AS eff_group_code
+            FROM channel_keys k
+            JOIN channels c ON c.id = k.channel_id
+            LEFT JOIN settings d ON d.key = 'egress_default'
+            WHERE k.id = $1
+        )
+        SELECT e.mode, px.id AS proxy_id, px.url_ciphertext
+        FROM key_eff e
+        LEFT JOIN proxy_groups g ON e.mode = 'group' AND g.code = e.eff_group_code
+        LEFT JOIN LATERAL (
+            SELECT p.id, p.url_ciphertext
+            FROM proxies p
+            LEFT JOIN proxy_group_members m ON m.group_code = g.code AND m.proxy_id = p.id
+            WHERE e.mode <> 'direct'
+              AND p.status = 1
+              AND ((e.mode = 'proxy' AND p.id = e.eff_proxy_id)
+                OR (g.mode = 'pinned' AND p.id = e.key_proxy_id AND m.proxy_id IS NOT NULL)
+                OR (g.mode = 'rotate' AND m.proxy_id IS NOT NULL))
+            ORDER BY (p.cooldown_until IS NOT NULL AND p.cooldown_until > now()),
+                     m.priority DESC NULLS LAST,
+                     -ln(1 - random()) / GREATEST(COALESCE(m.weight, 1), 1)
+            LIMIT 1
+        ) px ON e.mode <> 'direct'
+        ",
     )
+    .bind(key_id)
     .fetch_optional(pool)
     .await?;
-    row.map(|r| resolved(master_key, &r.mode, r.proxy_id, r.url_ciphertext.as_deref()))
+    row.map(|(mode, proxy_id, url)| resolved(master_key, &mode, proxy_id, url.as_deref()))
         .transpose()
 }
 

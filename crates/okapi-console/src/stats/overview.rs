@@ -81,6 +81,9 @@ pub(super) async fn overview_sources(
 /// 常态（无历史语音字符校准）下将今日/昨日/窗口 3 路 provenance 与成本覆盖率合并为
 /// 单次 `mv_analysis_5min GROUP BY day` 扫描，由 Rust 按日期区间折算三档，减少 75% 宽表扫描。
 fn daily_overview_analysis_sql(range: &str, today_filter: &str, yesterday_filter: &str) -> String {
+    let filter = super::super::usage_details::with_ts5_pruning(&format!(
+        "{range} OR {today_filter} OR {yesterday_filter}"
+    ));
     format!(
         "SELECT toDate(ts5) AS day, \
                 countIfMerge(cost_known) AS known, \
@@ -88,7 +91,7 @@ fn daily_overview_analysis_sql(range: &str, today_filter: &str, yesterday_filter
                 sumMerge(known_cost) AS cost, \
                 {}, {}, {} \
          FROM mv_analysis_5min \
-         WHERE {range} OR {today_filter} OR {yesterday_filter} \
+         WHERE {filter} \
          GROUP BY day",
         super::super::usage_sources::merged_sql(),
         super::super::token_details::merged_sql(&super::super::token_details::FIELDS),
@@ -220,8 +223,11 @@ pub async fn overview(
     let window_end = calendar.end.to_string();
 
     let (today, yesterday, window, today_known, yesterday_known, window_known) = if historical {
+        let coverage_filter = super::super::usage_details::with_ts5_pruning(&format!(
+            "{range} OR {today_filter} OR {yesterday_filter}"
+        ));
         let coverage_sql = format!(
-            "SELECT toDate(ts5) AS day, countIfMerge(cost_known) AS known, sumMerge(known_amount) AS revenue, sumMerge(known_cost) AS cost FROM mv_analysis_5min WHERE {range} OR {today_filter} OR {yesterday_filter} GROUP BY day"
+            "SELECT toDate(ts5) AS day, countIfMerge(cost_known) AS known, sumMerge(known_amount) AS revenue, sumMerge(known_cost) AS cost FROM mv_analysis_5min WHERE {coverage_filter} GROUP BY day"
         );
         let (today, yesterday, window, coverage) = tokio::try_join!(
             overview_sources(&state, &today_filter, cached, true),

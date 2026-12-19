@@ -217,6 +217,39 @@ fn wildcard_match(pattern: &str, text: &str) -> bool {
     pi == p.len()
 }
 
+#[derive(sqlx::FromRow)]
+struct KeyIdentityRow {
+    key_id: i64,
+    user_id: i64,
+    key_status: i16,
+    quota_limited: bool,
+    session_hash: Option<String>,
+    user_status: i16,
+    role: i16,
+    admin_permissions: Option<serde_json::Value>,
+    multiplier_scaled: i64,
+    rpm_limit: Option<i32>,
+    tpm_limit: Option<i32>,
+    rpd_limit: Option<i32>,
+    daily_token_limit: Option<i64>,
+    daily_quota_micro: Option<i64>,
+    monthly_quota_micro: Option<i64>,
+    max_concurrency: Option<i32>,
+    model_allowlist: Option<serde_json::Value>,
+    ip_allowlist: Option<serde_json::Value>,
+    scopes: Option<serde_json::Value>,
+    expires_at: Option<DateTime<Utc>>,
+    member_user_id: Option<i64>,
+    member_monthly_limit_micro: Option<i64>,
+    member_status: Option<i16>,
+    member_role: Option<i16>,
+    member_admin_permissions: Option<serde_json::Value>,
+    group_code: String,
+    group_rpm_limit: Option<i32>,
+    group_rph_limit: Option<i32>,
+    pools: Vec<String>,
+}
+
 /// 按 key 哈希查找（SHA-256 hex；明文不落库）。
 #[allow(clippy::too_many_lines)] // One joined identity snapshot, including delegated team ownership.
 pub async fn find_key_by_hash(
@@ -225,23 +258,32 @@ pub async fn find_key_by_hash(
 ) -> Result<Option<AuthedKey>, StoreError> {
     // 用 CTE 先定生效分组，再由它推出池列表：池默认跟随生效定价分组，
     // 这样"改分组"同时改价与改可用上游，符合直觉；key 可用 pool_override 单独钉住一个池。
-    let row = sqlx::query!(
-        r#"
+    // 合并 api_keys 全部字段与团队成员身份到单条 SQL，避免缓存未命中时额外 1–2 趟 PG 往返。
+    let row = sqlx::query_as::<_, KeyIdentityRow>(
+        r"
         WITH resolved AS (
             SELECT k.id AS key_id,
                    k.user_id,
                    k.status AS key_status,
+                   (k.quota_mode = 1) AS quota_limited,
+                   k.session_hash,
                    u.status AS user_status,
                    u.role,
                    ar.permissions AS admin_permissions,
                    (u.price_multiplier * 1000000)::bigint AS multiplier_scaled,
-                   k.rpm_limit, k.tpm_limit, k.rpd_limit, k.max_concurrency,
+                   k.rpm_limit, k.tpm_limit, k.rpd_limit,
+                   k.daily_token_limit, k.daily_quota_micro, k.monthly_quota_micro,
+                   k.max_concurrency,
                    k.model_allowlist,
                    k.ip_allowlist,
+                   k.scopes,
                    k.expires_at,
                    k.member_user_id,
                    k.pool_override,
                    tm.monthly_spend_limit_micro AS member_monthly_limit_micro,
+                   mu.status AS member_status,
+                   mu.role AS member_role,
+                   mar.permissions AS member_admin_permissions,
                    COALESCE(
                        k.group_override,
                        (SELECT ug.group_code FROM user_groups ug
@@ -255,89 +297,67 @@ pub async fn find_key_by_hash(
             LEFT JOIN admin_roles ar ON ar.id = u.admin_role_id
             LEFT JOIN team_members tm
                    ON tm.team_user_id = k.user_id AND tm.member_user_id = k.member_user_id
+            LEFT JOIN users mu ON mu.id = tm.member_user_id AND mu.deleted_at IS NULL
+            LEFT JOIN admin_roles mar ON mar.id = mu.admin_role_id
             WHERE k.key_hash = $1 AND k.deleted_at IS NULL AND u.deleted_at IS NULL
         )
-        SELECT r.key_id AS "key_id!",
-               r.user_id AS "user_id!",
-               r.key_status AS "key_status!",
-               r.user_status AS "user_status!",
-               r.role AS "role!",
-               r.admin_permissions AS "admin_permissions?",
-               r.multiplier_scaled AS "multiplier_scaled!",
-               r.rpm_limit, r.tpm_limit, r.rpd_limit, r.max_concurrency,
+        SELECT r.key_id,
+               r.user_id,
+               r.key_status,
+               r.quota_limited,
+               r.session_hash,
+               r.user_status,
+               r.role,
+               r.admin_permissions,
+               r.multiplier_scaled,
+               r.rpm_limit, r.tpm_limit, r.rpd_limit,
+               r.daily_token_limit, r.daily_quota_micro, r.monthly_quota_micro,
+               r.max_concurrency,
                r.model_allowlist,
                r.ip_allowlist,
+               r.scopes,
                r.expires_at,
                r.member_user_id,
                r.member_monthly_limit_micro,
-               r.group_code AS "group_code!",
-               pg.rpm_limit AS "group_rpm_limit?",
-               pg.rph_limit AS "group_rph_limit?",
+               r.member_status,
+               r.member_role,
+               r.member_admin_permissions,
+               r.group_code,
+               pg.rpm_limit AS group_rpm_limit,
+               pg.rph_limit AS group_rph_limit,
                CASE WHEN r.pool_override IS NOT NULL THEN ARRAY[r.pool_override::text]
                     ELSE COALESCE(
                         (SELECT array_agg(gp.pool_code::text ORDER BY gp.position)
                            FROM price_group_pools gp WHERE gp.group_code = r.group_code),
                         ARRAY['default'])
-               END AS "pools!"
+               END AS pools
         FROM resolved r
         LEFT JOIN price_groups pg ON pg.group_code = r.group_code
-        "#,
-        key_hash
+        ",
     )
+    .bind(key_hash)
     .fetch_optional(pool)
     .await?;
 
-    let (
-        quota_limited,
-        session_hash,
-        daily_token_limit,
-        daily_quota_micro,
-        monthly_quota_micro,
-        raw_scopes,
-    ) = if let Some(row) = &row {
-        sqlx::query_as::<
-            _,
-            (
-                bool,
-                Option<String>,
-                Option<i64>,
-                Option<i64>,
-                Option<i64>,
-                Option<serde_json::Value>,
-            ),
-        >(
-            "SELECT quota_mode = 1, session_hash, daily_token_limit, daily_quota_micro, monthly_quota_micro, scopes \
-             FROM api_keys WHERE id = $1",
-        )
-        .bind(row.key_id)
-        .fetch_one(pool)
-        .await?
-    } else {
-        (false, None, None, None, None, None)
-    };
-    let scopes = parse_policy(raw_scopes)?;
-    // Team keys authenticate the member as well as the wallet. Removing a
-    // membership or banning its user must disable their delegated credentials.
-    let member = if let Some(r) = &row
-        && let Some(id) = r.member_user_id
-    {
-        let found: Option<(i16, i16, Option<serde_json::Value>)> = sqlx::query_as(
-            "SELECT u.status,u.role,ar.permissions FROM users u JOIN team_members tm ON tm.member_user_id=u.id AND tm.team_user_id=$1 LEFT JOIN admin_roles ar ON ar.id=u.admin_role_id WHERE u.id=$2 AND u.deleted_at IS NULL"
-        ).bind(r.user_id).bind(id).fetch_optional(pool).await?;
-        let Some(found) = found else { return Ok(None) };
-        Some(found)
-    } else {
-        None
-    };
     let Some(r) = row else {
         return Ok(None);
     };
+    let scopes = parse_policy(r.scopes)?;
+    // Team keys authenticate the member as well as the wallet. Removing a
+    // membership or banning its user must disable their delegated credentials.
+    let (member_status, role, policy) = if r.member_user_id.is_some() {
+        let (Some(status), Some(role)) = (r.member_status, r.member_role) else {
+            return Ok(None);
+        };
+        (status, role, r.member_admin_permissions)
+    } else {
+        (1, r.role, r.admin_permissions)
+    };
     let actor_id = r.member_user_id.unwrap_or(r.user_id);
-    let (member_status, role, policy) = member.unwrap_or((1, r.role, r.admin_permissions));
     let permissions = resolve_actor_permissions(pool, actor_id, role, policy).await?;
     Ok(Some(AuthedKey {
         key_id: r.key_id,
-        quota_limited,
+        quota_limited: r.quota_limited,
         user_id: r.user_id,
         key_status: r.key_status,
         user_status: if member_status == 1 {
@@ -355,9 +375,9 @@ pub async fn find_key_by_hash(
         rpm_limit: r.rpm_limit,
         tpm_limit: r.tpm_limit,
         rpd_limit: r.rpd_limit,
-        daily_token_limit,
-        daily_quota_micro,
-        monthly_quota_micro,
+        daily_token_limit: r.daily_token_limit,
+        daily_quota_micro: r.daily_quota_micro,
+        monthly_quota_micro: r.monthly_quota_micro,
         max_concurrency: r.max_concurrency,
         model_allowlist: r.model_allowlist,
         ip_allowlist: parse_policy(r.ip_allowlist)?,
@@ -365,7 +385,7 @@ pub async fn find_key_by_hash(
         expires_at: r.expires_at,
         member_user_id: r.member_user_id,
         member_monthly_limit_micro: r.member_monthly_limit_micro,
-        session_hash,
+        session_hash: r.session_hash,
     }))
 }
 

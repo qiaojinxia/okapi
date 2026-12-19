@@ -20,8 +20,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-/// 没通知到的改动最多旧这么久。两份快照同一个上限：目录加载是两条小查询，没必要放得比拓扑更久。
-const DEFAULT_SNAPSHOT_TTL: Duration = Duration::from_secs(5);
+/// 没通知到的改动最多旧这么久（控制台写入与 key_health 变更均主动推失效，TTL 只兜底手工改库与代理冷却到期）。
+/// 30s TTL（18s 后台单飞预刷）较原先 5s 将空闲态后台 PG 拓扑重载频次降低 6 倍。
+const DEFAULT_SNAPSHOT_TTL: Duration = Duration::from_secs(30);
 const DEFAULT_MODEL_CATALOG_TTL: Duration = DEFAULT_SNAPSHOT_TTL;
 /// 快照的 TTL 是硬上限：控制台的写入、key 进出轮转（`key_health`）都会通知失效，TTL 兜的是没通知到的
 /// （手工改库、出口代理冷却到期这类时间条件）。旧过 TTL 还照样交出去的话，空闲很久后的第一个请求拿到的

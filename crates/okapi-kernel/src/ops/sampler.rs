@@ -58,7 +58,7 @@ pub async fn run(probes: Probes, node: String, mut stop: tokio::sync::watch::Rec
 async fn collect(probes: &Probes, node: &str, rates: Rates) -> Value {
     let h = host::host();
     let (mid, app_nodes) = tokio::join!(
-        Box::pin(probes.snapshot()),
+        Box::pin(probes.sample_snapshot()),
         super::metrics_sync::load_live_nodes(&probes.redis),
     );
     let app = app_nodes

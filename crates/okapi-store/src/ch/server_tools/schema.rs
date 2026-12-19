@@ -45,8 +45,18 @@ fn valid_discount(expression: &str) -> String {
 /// One row produces independent observations. Unknown counters and prices never
 /// become observed zero; refund snapshots produce only signed financial fees.
 pub(super) fn observation_select() -> String {
-    let mut aliases =
-        vec!["JSONExtractArrayRaw(ratio_snapshot,'server_tool_fees') AS fees".to_owned()];
+    observation_select_where("")
+}
+
+/// Same projection as [`observation_select`], with an optional `WHERE ...` pushed directly
+/// onto `request_log_raw` (used by read-time raw recovery so `view(...)` prunes partitions
+/// and granules before evaluating JSON/regex expressions).
+pub(super) fn observation_select_where(where_clause: &str) -> String {
+    // 99%+ 的请求既无 `server_tool_usage` 也无 `server_tool_fees`：用 `if(...)` 短路保护
+    // 所有 JSON 解析、数组过滤和正则校验，避免每行都对多 KB 的 `ratio_snapshot` 做完整解析。
+    let mut aliases = vec![
+        "if(position(ratio_snapshot,'server_tool_fees')>0,JSONExtractArrayRaw(ratio_snapshot,'server_tool_fees'),emptyArrayString()) AS fees".to_owned(),
+    ];
     let mut fields = vec![
         "toUInt64(log_type IN (2,5)) AS calls".to_owned(),
         "toUInt64(1) AS financial_records".to_owned(),
@@ -54,7 +64,7 @@ pub(super) fn observation_select() -> String {
     for tool in TOOLS {
         let native = format!("JSONExtractRaw(server_tool_usage,'{tool}_requests')");
         let quantity_valid = format!(
-            "(log_type IN (2,5) AND isValidJSON(server_tool_usage) AND JSONType(server_tool_usage)='Object' AND JSONExtractString(server_tool_usage,'provider')='anthropic' AND {})",
+            "if(server_tool_usage!='',toUInt8(log_type IN (2,5) AND isValidJSON(server_tool_usage) AND JSONType(server_tool_usage)='Object' AND JSONExtractString(server_tool_usage,'provider')='anthropic' AND {}),toUInt8(0))",
             valid_integer(&native, "2147483647")
         );
         aliases.push(format!("{quantity_valid} AS {tool}_quantity_valid"));
@@ -74,22 +84,27 @@ pub(super) fn observation_select() -> String {
         let selected = format!("{tool}_fees");
         let row = format!("{tool}_fee");
         aliases.push(format!(
-            "arrayFilter(f -> JSONExtractString(f,'tool')='{tool}',fees) AS {selected}"
+            "if(notEmpty(fees),arrayFilter(f -> JSONExtractString(f,'tool')='{tool}',fees),emptyArrayString()) AS {selected}"
         ));
-        aliases.push(format!("arrayElement({selected},1) AS {row}"));
+        aliases.push(format!(
+            "if(length({selected})=1,arrayElement({selected},1),'') AS {row}"
+        ));
         let mut valid = format!(
             "(log_type IN (2,5,6) AND isValidJSON(ratio_snapshot) AND JSONType(ratio_snapshot,'server_tool_fees')='Array' AND length({selected})=1 AND JSONExtractString({row},'usage_contract')='anthropic_server_tool_use_v1' AND JSONExtractString({row},'unit')='request'"
         );
         for money in ["amount", "original", "discount"] {
             let name = format!("{tool}_{money}_raw");
             aliases.push(
-                format!("JSONExtractRaw({row},'{money}_amount_micro') AS {name}")
+                format!("if({row}!='',JSONExtractRaw({row},'{money}_amount_micro'),'') AS {name}")
                     .replace("'amount_amount_micro'", "'amount_micro'")
                     .replace("'discount_amount_micro'", "'discount_micro'"),
             );
             let predicate = if money == "discount" {
                 let marker = format!("{tool}_discount_valid_v2");
-                aliases.push(format!("{} AS {marker}", valid_discount(&name)));
+                aliases.push(format!(
+                    "if({row}!='',toUInt8({}),toUInt8(0)) AS {marker}",
+                    valid_discount(&name)
+                ));
                 marker
             } else {
                 valid_integer(&name, "9223372036854775807")
@@ -113,14 +128,21 @@ pub(super) fn observation_select() -> String {
             valid,
             " AND toInt128OrZero({tool}_original_raw)-toInt128OrZero({tool}_amount_raw)=toInt128OrZero({tool}_discount_raw) AND (({requested}='false' AND {zero} AND {quantity} IN ('null','0')) OR ({requested} IN ('true','') AND ((JSONExtractString({row},'pricing','billing')='included' AND {zero}) OR {additional}))))"
         );
-        aliases.push(format!("{valid} AS {tool}_fee_valid"));
+        aliases.push(format!(
+            "if({row}!='',toUInt8({valid}),toUInt8(0)) AS {tool}_fee_valid"
+        ));
         fields.push(format!("toUInt64({tool}_fee_valid) AS {tool}_fee_observed"));
         for money in ["amount", "original", "discount"] {
             fields.push(format!("if({tool}_fee_valid,if(log_type=6,-toInt128OrZero({tool}_{money}_raw),toInt128OrZero({tool}_{money}_raw)),toInt128(0)) AS {tool}_{money}"));
         }
     }
+    let filter = if where_clause.is_empty() {
+        String::new()
+    } else {
+        format!(" WHERE {where_clause}")
+    };
     format!(
-        "WITH {} SELECT toStartOfMinute(ts) AS minute,{DIMENSIONS},{} FROM request_log_raw",
+        "WITH {} SELECT toStartOfMinute(ts) AS minute,{DIMENSIONS},{} FROM request_log_raw{filter}",
         aliases.join(","),
         fields.join(",")
     )
@@ -163,6 +185,7 @@ pub(in crate::ch) async fn ensure(ch: &ChClient) -> Result<(), StoreError> {
         .ok_or(StoreError::InvalidData("statistics_tool_data_invalid"))?;
     if !query.contains("web_search_discount_valid_v2")
         || !query.contains("web_fetch_discount_valid_v2")
+        || !query.contains("notEmpty(fees)")
     {
         // Same columns and aggregate-state types: preserve the implicit storage UUID/history.
         ch.execute(&format!(

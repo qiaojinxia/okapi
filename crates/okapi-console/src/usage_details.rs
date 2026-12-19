@@ -133,6 +133,141 @@ fn parse_date(value: &str) -> Result<NaiveDate, AppError> {
         .ok_or_else(|| AppError::bad_request().with_param("date_range"))
 }
 
+/// 从包含 `day` 或 `hour` 约束的过滤谓词中提取保守的裸列 `ts5` 时间包络，
+/// 用于挂在 `mv_analysis_5min` 的 `WHERE` 前缀以触发 `PARTITION BY toYYYYMM(ts5)` 与
+/// `ORDER BY (ts5, ...)` 主键区间裁剪（避免 `toDate(ts5)` 被 `throwIf` 包裹后全表扫描）。
+///
+/// 任意 IANA 时区偏移均在 `UTC-12..UTC+14` 之内：对本地日界 `[min_day, max_day]`
+/// 向外各留足 1 天 UTC 余量（`min_day - 1d 00:00:00 UTC` 至 `max_day + 2d 00:00:00 UTC`）
+/// 恒为严格超集，既不会漏行，也不会隐藏任何跨午夜的 5 分钟桶。
+pub(crate) fn with_ts5_pruning(predicate: &str) -> String {
+    match ts5_pruning_prefix(predicate) {
+        Some(prefix) => format!("{prefix} AND ({predicate})"),
+        None => predicate.to_owned(),
+    }
+}
+
+fn ts5_pruning_prefix(predicate: &str) -> Option<String> {
+    if predicate.contains("ts5 ")
+        || predicate.contains("ts5>")
+        || predicate.contains("ts5<")
+        || predicate.contains("ts5=")
+        || predicate.contains("NOT ")
+        || predicate.contains("not ")
+    {
+        return None;
+    }
+    if predicate.contains("day") && predicate.contains("toDate('") {
+        let mut min_start: Option<NaiveDate> = None;
+        let mut max_end: Option<NaiveDate> = None;
+        let mut all_have_start = true;
+        let mut all_have_end = true;
+        for branch in predicate.split(" OR ") {
+            let (branch_start, branch_end) = extract_day_bounds(branch)?;
+            match branch_start {
+                Some(d) => min_start = Some(min_start.map_or(d, |cur| cur.min(d))),
+                None => all_have_start = false,
+            }
+            match branch_end {
+                Some(d) => max_end = Some(max_end.map_or(d, |cur| cur.max(d))),
+                None => all_have_end = false,
+            }
+        }
+        let mut parts = Vec::new();
+        if all_have_start
+            && let Some(start) = min_start
+            && let Some(low) = start.checked_sub_days(Days::new(1))
+        {
+            parts.push(format!("ts5 >= toDateTime('{low} 00:00:00', 'UTC')"));
+        }
+        if all_have_end
+            && let Some(end) = max_end
+            && let Some(high) = end.checked_add_days(Days::new(2))
+        {
+            parts.push(format!("ts5 < toDateTime('{high} 00:00:00', 'UTC')"));
+        }
+        if !parts.is_empty() {
+            return Some(parts.join(" AND "));
+        }
+        return None;
+    }
+    if !predicate.contains(" OR ") && !predicate.contains(" or ") {
+        if let Some(rest) = predicate.split("hour >= fromUnixTimestamp(").nth(1)
+            && let Some(digits) = rest.split(')').next()
+            && !digits.is_empty()
+            && digits.bytes().all(|b| b.is_ascii_digit() || b == b'-')
+        {
+            return Some(format!("ts5 >= fromUnixTimestamp({digits})"));
+        }
+        if let Some(rest) = predicate.split("hour >= now() - INTERVAL ").nth(1) {
+            let mut tokens = rest.split_whitespace();
+            if let (Some(n), Some(unit)) = (tokens.next(), tokens.next())
+                && !n.is_empty()
+                && n.bytes().all(|b| b.is_ascii_digit())
+                && matches!(unit, "DAY" | "HOUR" | "MINUTE" | "SECOND")
+            {
+                return Some(format!("ts5 >= now() - INTERVAL {n} {unit}"));
+            }
+        }
+    }
+    None
+}
+
+fn extract_day_bounds(branch: &str) -> Option<(Option<NaiveDate>, Option<NaiveDate>)> {
+    if branch.contains("today()")
+        || branch.contains(" or ")
+        || branch.contains("!=")
+        || branch.contains("<>")
+    {
+        return None;
+    }
+    let mut start: Option<NaiveDate> = None;
+    let mut end: Option<NaiveDate> = None;
+    let marker = "toDate('";
+    let mut search_from = 0;
+    while let Some(rel) = branch[search_from..].find(marker) {
+        let pos = search_from + rel;
+        let date_start = pos + marker.len();
+        let date_end = date_start + 10;
+        let date_str = branch.get(date_start..date_end)?;
+        if !branch[date_end..].starts_with("')") {
+            return None;
+        }
+        let date = NaiveDate::parse_from_str(date_str, "%Y-%m-%d").ok()?;
+        let lhs = branch[..pos].trim_end();
+        let (op_prefix, is_lower, is_upper) = if let Some(p) = lhs.strip_suffix(">=") {
+            (p, true, false)
+        } else if let Some(p) = lhs.strip_suffix("<=") {
+            (p, false, true)
+        } else if let Some(p) = lhs.strip_suffix('>') {
+            (p, true, false)
+        } else if let Some(p) = lhs.strip_suffix('<') {
+            (p, false, true)
+        } else if let Some(p) = lhs.strip_suffix('=') {
+            (p, true, true)
+        } else {
+            search_from = date_end + 2;
+            continue;
+        };
+        let col = op_prefix.trim_end();
+        if let Some(before_day) = col.strip_suffix("day")
+            && before_day
+                .as_bytes()
+                .last()
+                .is_none_or(|b| !b.is_ascii_alphanumeric() && *b != b'_')
+        {
+            if is_lower {
+                start = Some(start.map_or(date, |cur| cur.max(date)));
+            }
+            if is_upper {
+                end = Some(end.map_or(date, |cur| cur.min(date)));
+            }
+        }
+        search_from = date_end + 2;
+    }
+    Some((start, end))
+}
+
 fn row_key(row: &Value) -> (String, String) {
     (
         row["day"].as_str().unwrap_or_default().to_owned(),
@@ -173,7 +308,7 @@ pub(super) enum FetchedDetails {
 }
 
 fn unified_details_sql(owner: &str, range: &str) -> String {
-    let predicate = format!("{owner} AND {range}");
+    let predicate = with_ts5_pruning(&format!("{owner} AND {range}"));
     format!(
         "WITH toStartOfHour(ts5) AS hour, toDate(ts5) AS day \
          SELECT day, model, \
@@ -257,6 +392,7 @@ async fn metrics_rows(
     cached: bool,
 ) -> Result<(ModelDayRows, ModelDayRows), AppError> {
     let predicate = format!("{owner} AND {range}");
+    let combined_predicate = with_ts5_pruning(&predicate);
     let combined_sql = format!(
         "WITH toStartOfHour(ts5) AS hour, toDate(ts5) AS day \
          SELECT day, model, \
@@ -269,7 +405,7 @@ async fn metrics_rows(
                 toInt64(countIfMerge(ttft_samples)) AS ttft_samples, \
                 {}, \
                 toInt64(countMerge(requests)) AS cache_expected \
-         FROM mv_analysis_5min WHERE {predicate} GROUP BY day, model",
+         FROM mv_analysis_5min WHERE {combined_predicate} GROUP BY day, model",
         super::cache_usage::MERGED,
     );
     let rate_sql = format!(
@@ -647,5 +783,43 @@ mod tests {
         assert!(seen.contains("latency_sum"));
         assert!(seen.contains("ttft_sum"));
         assert!(seen.contains("legacy_characters"));
+        assert!(sql.contains("ts5 >= toDateTime('2026-11-30 00:00:00', 'UTC')"));
+    }
+
+    #[test]
+    fn ts5_pruning_extracts_conservative_utc_envelopes_and_skips_unsafe_predicates() {
+        assert_eq!(
+            with_ts5_pruning("day >= toDate('2026-12-13') AND day <= toDate('2026-12-19')"),
+            "ts5 >= toDateTime('2026-12-12 00:00:00', 'UTC') AND ts5 < toDateTime('2026-12-21 00:00:00', 'UTC') AND (day >= toDate('2026-12-13') AND day <= toDate('2026-12-19'))"
+        );
+        assert_eq!(
+            with_ts5_pruning(
+                "day >= toDate('2026-12-13') AND day <= toDate('2026-12-19') OR day = toDate('2026-12-19') OR day = toDate('2026-12-18')"
+            ),
+            "ts5 >= toDateTime('2026-12-12 00:00:00', 'UTC') AND ts5 < toDateTime('2026-12-21 00:00:00', 'UTC') AND (day >= toDate('2026-12-13') AND day <= toDate('2026-12-19') OR day = toDate('2026-12-19') OR day = toDate('2026-12-18'))"
+        );
+        assert_eq!(
+            with_ts5_pruning("user_id = 7 AND day >= toDate('2026-12-01')"),
+            "ts5 >= toDateTime('2026-11-30 00:00:00', 'UTC') AND (user_id = 7 AND day >= toDate('2026-12-01'))"
+        );
+        assert_eq!(
+            with_ts5_pruning(
+                "hour >= fromUnixTimestamp(1797600000) AND model IN ({rate_key_0:String})"
+            ),
+            "ts5 >= fromUnixTimestamp(1797600000) AND (hour >= fromUnixTimestamp(1797600000) AND model IN ({rate_key_0:String}))"
+        );
+        assert_eq!(
+            with_ts5_pruning("hour >= now() - INTERVAL 7 DAY"),
+            "ts5 >= now() - INTERVAL 7 DAY AND (hour >= now() - INTERVAL 7 DAY)"
+        );
+        // 不安全或已带 ts5 的谓词必须原样保留
+        for untouched in [
+            "ts5 >= fromUnixTimestamp(1797600000)",
+            "day = today()",
+            "day >= toDate('2026-12-01') OR user_id = 7",
+            "NOT (day = toDate('2026-12-01'))",
+        ] {
+            assert_eq!(with_ts5_pruning(untouched), untouched);
+        }
     }
 }

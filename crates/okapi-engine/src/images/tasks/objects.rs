@@ -63,6 +63,11 @@ impl Storage {
             fetch: config.fetch,
         })
     }
+    pub(super) fn offload_enabled(&self) -> bool {
+        self.active
+            .as_ref()
+            .is_some_and(|id| self.stores.contains_key(id))
+    }
     fn find(&self, reference: &ObjectRef) -> Result<&S3Store, StorageError> {
         self.stores
             .get(&reference.store_id)

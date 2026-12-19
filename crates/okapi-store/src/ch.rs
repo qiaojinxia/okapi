@@ -307,6 +307,31 @@ impl ChClient {
         Ok(())
     }
 
+    /// 旧版 `proj_ts_desc` 仅在确实仍存在时才执行 `DROP PROJECTION`，避免每次启动白跑 ~4.7s DDL 元数据同步。
+    async fn drop_legacy_projection_if_present(&self) -> Result<(), StoreError> {
+        let rows = self
+            .query_json_each_row(
+                "SELECT position(create_table_query, 'PROJECTION proj_ts_desc') > 0 AS has_legacy \
+                 FROM system.tables \
+                 WHERE database = currentDatabase() AND name = 'request_log_raw'",
+            )
+            .await?;
+        let exists = rows
+            .first()
+            .and_then(|r| {
+                r["has_legacy"]
+                    .as_u64()
+                    .or_else(|| r["has_legacy"].as_str().and_then(|s| s.parse().ok()))
+            })
+            .unwrap_or(0)
+            > 0;
+        if exists {
+            self.execute("ALTER TABLE request_log_raw DROP PROJECTION IF EXISTS proj_ts_desc")
+                .await?;
+        }
+        Ok(())
+    }
+
     /// 应用嵌入式 schema（幂等；okapi 库需已存在，容器由 CLICKHOUSE_DB 创建）。
     pub async fn ensure_schema(&self) -> Result<(), StoreError> {
         // 建库兜底（本地/CI 容器已建时是 no-op）
@@ -326,6 +351,7 @@ impl ChClient {
         for sql in base_ddl {
             self.execute(&sql).await?;
         }
+        self.drop_legacy_projection_if_present().await?;
         let read_views = population::read_views()?;
         self.execute_concurrent(materialized_views).await?;
         let mut mv_storage = std::collections::HashMap::<String, String>::new();

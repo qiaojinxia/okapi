@@ -9,7 +9,51 @@ use axum::http::HeaderMap;
 use okapi_api::codes;
 use okapi_store::AuthedKey;
 use sha2::{Digest, Sha256};
+use std::future::Future;
 use std::sync::Arc;
+
+tokio::task_local! {
+    /// 单次 HTTP 请求生命周期内的鉴权复用槽：由网关作用域中间件写入，同一任务内下游处理器调用
+    /// `authenticate()` 命中同 `key_hash` 时直接复用结果（0 Redis / 0 PG / 不重复计无效 key）。
+    /// 长连接 WebSocket 升级后的帧循环运行在独立 spawn 任务中，不受本槽影响。
+    static REQUEST_AUTH: (String, Result<Arc<AuthedKey>, AppError>);
+}
+
+/// 从请求头提取 API key 明文（Bearer / `x-api-key` / `x-goog-api-key`）。
+#[must_use]
+pub fn extract_token(headers: &HeaderMap) -> Option<&str> {
+    let bearer = headers
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "));
+    // Anthropic 协议客户端（Claude Code 等）用 x-api-key 头；Gemini SDK 用 x-goog-api-key
+    // （`?key=` 查询串由 gemini 入口搬进该头）
+    bearer
+        .or_else(|| headers.get("x-api-key").and_then(|v| v.to_str().ok()))
+        .or_else(|| headers.get("x-goog-api-key").and_then(|v| v.to_str().ok()))
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+}
+
+/// 在当前请求作用域内绑定已完成的鉴权结果，供同一请求链上的 `authenticate()` 直接复用。
+pub fn scope_request_auth<F: Future>(
+    key_hash: String,
+    outcome: Result<Arc<AuthedKey>, AppError>,
+    fut: F,
+) -> tokio::task::futures::TaskLocalFuture<(String, Result<Arc<AuthedKey>, AppError>), F> {
+    REQUEST_AUTH.scope((key_hash, outcome), fut)
+}
+
+/// 对已提取出的明文 token 执行完整鉴权，并返回 `(key_hash, outcome)` 供中间件挂入请求复用槽。
+pub async fn authenticate_token_with_hash(
+    state: &CoreState,
+    headers: &HeaderMap,
+    token: &str,
+) -> (String, Result<Arc<AuthedKey>, AppError>) {
+    let key_hash = hex::encode(Sha256::digest(token.as_bytes()));
+    let outcome = authenticate_hash(state, headers, &key_hash).await;
+    (key_hash, outcome)
+}
 
 /// Bearer 鉴权：SHA-256(key) → Redis 缓存（auth:key:*，60s + 版本失效）→ PG 回源。
 /// 缓存在 Redis 而非进程内：console 的角色/分组变更经 auth:ver 跨进程立即失效
@@ -18,40 +62,49 @@ pub async fn authenticate(
     state: &CoreState,
     headers: &HeaderMap,
 ) -> Result<Arc<AuthedKey>, AppError> {
-    let bearer = headers
-        .get(axum::http::header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "));
-    // Anthropic 协议客户端（Claude Code 等）用 x-api-key 头；Gemini SDK 用 x-goog-api-key
-    // （`?key=` 查询串由 gemini 入口搬进该头）
-    let token = bearer
-        .or_else(|| headers.get("x-api-key").and_then(|v| v.to_str().ok()))
-        .or_else(|| headers.get("x-goog-api-key").and_then(|v| v.to_str().ok()))
-        .map(str::trim)
-        .filter(|v| !v.is_empty());
-    let Some(token) = token else {
+    let Some(token) = extract_token(headers) else {
         return Err(reject_invalid_key(state, headers).await);
     };
 
     let key_hash = hex::encode(Sha256::digest(token.as_bytes()));
+    if let Some(cached) = REQUEST_AUTH
+        .try_with(|(cached_hash, outcome)| (*cached_hash == key_hash).then(|| outcome.clone()))
+        .ok()
+        .flatten()
+    {
+        return cached;
+    }
 
-    let authed = if let Some(hit) = state.sched.auth_get(&key_hash).await {
+    authenticate_hash(state, headers, &key_hash).await
+}
+
+async fn authenticate_hash(
+    state: &CoreState,
+    headers: &HeaderMap,
+    key_hash: &str,
+) -> Result<Arc<AuthedKey>, AppError> {
+    let (hit, initial_version) = state.sched.auth_get_with_version(key_hash).await;
+    let authed = if let Some(hit) = hit {
         crate::metrics::global().record_auth_cache(true);
         Arc::new(hit)
     } else {
         crate::metrics::global().record_auth_cache(false);
         let mut resolved = None;
+        let mut prefetched_version = initial_version;
         for _ in 0..3 {
-            let version = state.sched.auth_version(&key_hash).await;
-            let found = okapi_store::auth::find_key_by_hash(&state.pg, &key_hash).await?;
+            let version = match prefetched_version.take() {
+                Some(v) => Some(v),
+                None => state.sched.auth_version(key_hash).await,
+            };
+            let found = okapi_store::auth::find_key_by_hash(&state.pg, key_hash).await?;
             let Some(found) = found else {
                 return Err(reject_invalid_key(state, headers).await);
             };
             if let Some(version) = version {
-                if state.sched.auth_version(&key_hash).await != Some(version) {
+                if state.sched.auth_version(key_hash).await != Some(version) {
                     continue;
                 }
-                state.sched.auth_set(&key_hash, &found, version).await;
+                state.sched.auth_set(key_hash, &found, version).await;
             }
             resolved = Some(Arc::new(found));
             break;
@@ -137,4 +190,41 @@ async fn reject_invalid_key(state: &CoreState, headers: &HeaderMap) -> AppError 
         }
     }
     AppError::unauthorized(codes::INVALID_API_KEY)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::http::HeaderValue;
+
+    #[test]
+    fn extract_token_reads_bearer_x_api_key_and_x_goog_api_key_in_order() {
+        let mut h = HeaderMap::new();
+        assert_eq!(extract_token(&h), None);
+        h.insert("x-goog-api-key", HeaderValue::from_static("gk-1"));
+        assert_eq!(extract_token(&h), Some("gk-1"));
+        h.insert("x-api-key", HeaderValue::from_static("ak-2"));
+        assert_eq!(extract_token(&h), Some("ak-2"));
+        h.insert("authorization", HeaderValue::from_static("Bearer sk-3"));
+        assert_eq!(extract_token(&h), Some("sk-3"));
+    }
+
+    #[tokio::test]
+    async fn scope_request_auth_reuses_cached_outcome_only_for_matching_hash() {
+        let err = AppError::unauthorized(codes::KEY_DISABLED);
+        let outcome: Result<Arc<AuthedKey>, AppError> = Err(err);
+        scope_request_auth("hash-a".to_owned(), outcome, async {
+            let hit = REQUEST_AUTH
+                .try_with(|c| (c.0 == "hash-a").then(|| c.1.clone()))
+                .ok()
+                .flatten();
+            assert!(matches!(hit, Some(Err(e)) if e.code == codes::KEY_DISABLED));
+            let miss = REQUEST_AUTH
+                .try_with(|c| (c.0 == "hash-b").then(|| c.1.clone()))
+                .ok()
+                .flatten();
+            assert!(miss.is_none());
+        })
+        .await;
+    }
 }

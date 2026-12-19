@@ -84,8 +84,9 @@ fn time_sql(table: &str) -> &'static str {
 }
 
 fn uncalibrated(keys: &str, predicate: &str) -> String {
+    let pruned = super::usage_details::with_ts5_pruning(predicate);
     let aggregate = format!(
-        "WITH toStartOfHour(ts5) AS hour, toDate(ts5) AS day SELECT {keys}, {MERGED} FROM mv_analysis_5min WHERE {predicate}"
+        "WITH toStartOfHour(ts5) AS hour, toDate(ts5) AS day SELECT {keys}, {MERGED} FROM mv_analysis_5min WHERE {pruned}"
     );
     super::measurement_coverage::aggregate_source(keys, &aggregate)
 }

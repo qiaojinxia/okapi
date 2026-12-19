@@ -220,6 +220,57 @@ pub async fn cancel(pg: &PgPool, id: Uuid, uid: i64, kid: i64) -> Result<Option<
         .bind(id).bind(uid).bind(kid).fetch_optional(pg).await?)
 }
 
+pub struct PendingWork {
+    pub work: bool,
+    pub cleanup: bool,
+    pub statistics: bool,
+}
+
+impl PendingWork {
+    pub const fn any(&self) -> bool {
+        self.work || self.cleanup || self.statistics
+    }
+}
+
+/// Read-only existence probe across all three batch worker phases to avoid idle transactions
+/// (`BEGIN` + `SET LOCAL` + `FOR UPDATE SKIP LOCKED` + `ROLLBACK`) when no batch work is due.
+pub async fn pending_work(pg: &PgPool) -> Result<PendingWork, Error> {
+    let (work, cleanup, statistics): (bool, bool, bool) = sqlx::query_as(
+        "SELECT \
+           EXISTS( \
+             SELECT 1 FROM image_batches \
+             WHERE completed_at IS NULL \
+               AND next_run_at<=clock_timestamp() \
+               AND (lease_until IS NULL OR lease_until<=clock_timestamp()) \
+           ), \
+           EXISTS( \
+             SELECT 1 FROM image_batches b \
+             WHERE b.completed_at IS NOT NULL \
+               AND NOT b.cleanup_done \
+               AND (b.delete_requested OR b.expires_at<=clock_timestamp()) \
+               AND NOT EXISTS( \
+                 SELECT 1 FROM image_batch_downloads d \
+                 WHERE d.batch_id=b.id AND d.expires_at>clock_timestamp() \
+               ) \
+               AND b.next_run_at<=clock_timestamp() \
+               AND (b.lease_until IS NULL OR b.lease_until<=clock_timestamp()) \
+           ), \
+           EXISTS( \
+             SELECT 1 FROM image_batch_statistics \
+             WHERE delivered_at IS NULL \
+               AND next_attempt_at<=clock_timestamp() \
+               AND (lease_until IS NULL OR lease_until<=clock_timestamp()) \
+           )",
+    )
+    .fetch_one(pg)
+    .await?;
+    Ok(PendingWork {
+        work,
+        cleanup,
+        statistics,
+    })
+}
+
 pub struct Page {
     pub data: Vec<Batch>,
     pub has_more: bool,

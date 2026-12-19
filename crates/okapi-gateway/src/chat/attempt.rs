@@ -714,22 +714,26 @@ fn is_transient_retry(err: &AttemptError) -> bool {
 }
 
 async fn record_candidate_success(bill: &RequestBilling, cand: &ChannelCandidate) {
-    // 账号测试是钉住的，不该改写管理员真实会话的粘性。
-    if let Some(session) = bill
-        .session
-        .as_ref()
-        .filter(|_| bill.pin.is_none() && bill.effective_policy.affinity_mode != "off")
-    {
-        bill.state
-            .sched
-            .sticky_set_for_model(bill.user_id, &bill.model, session, cand.channel_key_id)
-            .await;
-    }
-    super::super::key_health::success(&bill.state, cand).await;
-    bill.state
+    // 账号测试是钉住的，不该改写管理员真实会话的粘性；三路独立 Redis/健康状态并发落盘，
+    // 将首字前的 2–4 趟串行往返压成 1 拍并发，同时保证返回前粘性已可见。
+    let sticky_fut = async {
+        if let Some(session) = bill
+            .session
+            .as_ref()
+            .filter(|_| bill.pin.is_none() && bill.effective_policy.affinity_mode != "off")
+        {
+            bill.state
+                .sched
+                .sticky_set_for_model(bill.user_id, &bill.model, session, cand.channel_key_id)
+                .await;
+        }
+    };
+    let health_fut = super::super::key_health::success(&bill.state, cand);
+    let quality_fut = bill
+        .state
         .sched
-        .channel_key_quality_record(cand.channel_key_id, true)
-        .await;
+        .channel_key_quality_record(cand.channel_key_id, true);
+    tokio::join!(sticky_fut, health_fut, quality_fut);
 }
 
 async fn record_candidate_failure(

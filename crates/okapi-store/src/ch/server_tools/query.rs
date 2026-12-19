@@ -102,9 +102,14 @@ pub(super) fn sql(q: &StatisticsQuery) -> Result<(String, Bindings), StoreError>
     let keys = format!("hour,{DIMENSIONS}");
     let start = "toDateTime({tool_start:Date},{tool_zone:String})";
     let end = "toDateTime({tool_end:Date}+INTERVAL 1 DAY,{tool_zone:String})";
-    let coarse = format!(
-        "hour>=toStartOfHour(toTimeZone({start},'UTC')) AND hour<toStartOfHour(toTimeZone({end}-INTERVAL 1 SECOND,'UTC'))+INTERVAL 1 HOUR AND {scope}"
-    );
+    let utc_start = format!("toStartOfHour(toTimeZone({start},'UTC'))");
+    let utc_end =
+        format!("toStartOfHour(toTimeZone({end}-INTERVAL 1 SECOND,'UTC'))+INTERVAL 1 HOUR");
+    // 边界已对齐到整小时：`ts5`/`minute`/`ts` 裸列比较与 `toStartOfHour(...)` 数学等价，
+    // 但能直接触发 `PARTITION BY` 与 `ORDER BY` 主键区间裁剪。
+    let coarse_ts5 = format!("ts5>={utc_start} AND ts5<{utc_end} AND {scope}");
+    let coarse_minute = format!("minute>={utc_start} AND minute<{utc_end} AND {scope}");
+    let coarse_raw = format!("ts>={utc_start} AND ts<{utc_end} AND {scope}");
     let retained = schema::retained();
     let source_counts = observation_counts(true);
     let raw_counts = observation_counts(false);
@@ -115,7 +120,7 @@ pub(super) fn sql(q: &StatisticsQuery) -> Result<(String, Bindings), StoreError>
         .filter(|name| !matches!(name.as_str(), "covered_records" | "raw_records"))
         .cloned()
         .collect::<Vec<_>>();
-    let raw = schema::observation_select();
+    let raw = schema::observation_select_where(&coarse_raw);
     let raw_sum = measures
         .iter()
         .map(|name| {
@@ -147,8 +152,8 @@ pub(super) fn sql(q: &StatisticsQuery) -> Result<(String, Bindings), StoreError>
     // subquery's whole tree for every outer column reference: the aggregate-state sources and
     // the raw JSON projection (inlined, the raw recovery alone cost ~2 s of planning per read).
     let sql = format!(
-        "WITH e AS (SELECT * FROM view(WITH toStartOfHour(ts5) AS hour SELECT {keys},toInt128(countMerge(requests)) AS expected_calls,toInt128(countMerge(financial_records)) AS expected_records FROM mv_analysis_5min WHERE {coarse} GROUP BY {keys})), \
-         a AS (SELECT * FROM view(SELECT toStartOfHour(minute) AS hour,{DIMENSIONS},toInt128(countMerge(calls)) AS source_calls,toInt128(countMerge(financial_records)) AS source_records,{source_counts} FROM server_tool_minute_v1 WHERE toStartOfHour(minute)>=toStartOfHour(toTimeZone({start},'UTC')) AND toStartOfHour(minute)<toStartOfHour(toTimeZone({end}-INTERVAL 1 SECOND,'UTC'))+INTERVAL 1 HOUR AND {scope} GROUP BY {keys})), \
+        "WITH e AS (SELECT * FROM view(WITH toStartOfHour(ts5) AS hour SELECT {keys},toInt128(countMerge(requests)) AS expected_calls,toInt128(countMerge(financial_records)) AS expected_records FROM mv_analysis_5min WHERE {coarse_ts5} GROUP BY {keys})), \
+         a AS (SELECT * FROM view(SELECT toStartOfHour(minute) AS hour,{DIMENSIONS},toInt128(countMerge(calls)) AS source_calls,toInt128(countMerge(financial_records)) AS source_records,{source_counts} FROM server_tool_minute_v1 WHERE {coarse_minute} GROUP BY {keys})), \
          missing AS (SELECT {keys} FROM e LEFT JOIN a USING ({keys}) WHERE expected_records!=source_records OR source_web_search_fee_observed<source_records OR source_web_fetch_fee_observed<source_records), \
          raw_facts AS (SELECT minute,toStartOfHour(minute) AS hour,{DIMENSIONS},{raw_sum} FROM view({raw}) WHERE (hour,{DIMENSIONS}) IN (SELECT {keys} FROM missing) AND {scope} GROUP BY minute,{keys}), \
          r AS (SELECT {keys},sum(calls) AS raw_calls,sum(records) AS raw_n,{raw_counts} FROM raw_facts GROUP BY {keys}), \
@@ -157,7 +162,7 @@ pub(super) fn sql(q: &StatisticsQuery) -> Result<(String, Bindings), StoreError>
              if(use_raw,raw_calls,source_calls) AS covered_calls,if(use_raw,raw_n,source_records) AS covered_n,\
              throwIf(source_records>expected_records OR raw_n>expected_records OR covered_calls>expected_calls,'statistics_request_history_incomplete') AS invalid \
              FROM e LEFT JOIN a USING ({keys}) LEFT JOIN r USING ({keys})), \
-         retained_facts AS (SELECT * FROM view(SELECT minute,toStartOfHour(minute) AS hour,{DIMENSIONS},{retained} FROM server_tool_minute_v1 WHERE toStartOfHour(minute)>=toStartOfHour(toTimeZone({start},'UTC')) AND toStartOfHour(minute)<toStartOfHour(toTimeZone({end}-INTERVAL 1 SECOND,'UTC'))+INTERVAL 1 HOUR AND {scope} GROUP BY minute,{keys})), \
+         retained_facts AS (SELECT * FROM view(SELECT minute,toStartOfHour(minute) AS hour,{DIMENSIONS},{retained} FROM server_tool_minute_v1 WHERE {coarse_minute} GROUP BY minute,{keys})), \
          facts AS (SELECT minute,{DIMENSIONS},{selected},records AS covered_records,toInt128(0) AS raw_records FROM retained_facts INNER JOIN mode USING ({keys}) WHERE NOT use_raw AND invalid=0 \
              UNION ALL SELECT minute,{DIMENSIONS},{selected},records AS covered_records,records AS raw_records FROM raw_facts INNER JOIN mode USING ({keys}) WHERE use_raw AND invalid=0 \
              UNION ALL SELECT hour+toIntervalSecond(throwIf(hour<{start} OR hour+INTERVAL 1 HOUR>{end} OR toDate(hour,{{tool_zone:String}})!=toDate(hour+INTERVAL 3599 SECOND,{{tool_zone:String}}),'statistics_calendar_history_incomplete')) AS minute,{DIMENSIONS},expected_calls-covered_calls AS calls,expected_records-covered_n AS records,{zero},toInt128(0) AS covered_records,toInt128(0) AS raw_records FROM mode WHERE expected_records>covered_n AND invalid=0), \

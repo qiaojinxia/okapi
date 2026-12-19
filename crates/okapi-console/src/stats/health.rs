@@ -125,7 +125,7 @@ pub async fn clients(
             "SELECT client_type, countMerge(requests) AS reqs, {tokens} AS toks, \
                     sumMerge(amount) AS spend, sumMerge(errors) AS errs, uniqMerge(users) AS uniq_users, \
                     sum(countMerge(requests)) OVER () AS total_requests, count() OVER () AS total_items \
-             FROM mv_client_day LEFT JOIN {correction} c USING (client_type) WHERE {range} \
+             FROM (SELECT * FROM mv_client_day WHERE {range}) LEFT JOIN {correction} c USING (client_type) \
              GROUP BY client_type ORDER BY reqs DESC, client_type ASC LIMIT {limit} OFFSET {offset}"
         )
     } else {

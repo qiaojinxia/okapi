@@ -4,10 +4,9 @@
 //! （< 20 µs、零 SQL、零缓存失效风暴），且在内存中实时评估 `cooldown_until < now`。
 
 use crate::channels::{
-    ChannelCandidate, DEFAULT_POOL, ResolvedModel, extra_headers_from, responses_native_for,
-    retry_knobs, rotation_members,
+    ChannelCandidate, DEFAULT_POOL, EgressMember, ResolvedModel, extra_headers_from,
+    responses_native_for, retry_knobs,
 };
-use crate::egress::Resolved;
 use crate::error::StoreError;
 use chrono::{DateTime, Utc};
 use sqlx::PgPool;
@@ -191,11 +190,10 @@ struct SnapshotRow {
     aws_region: Option<String>,
     oauth_token_url: Option<String>,
     extensions: Option<serde_json::Value>,
-    egress_mode: String,
-    egress_proxy_id: Option<i64>,
-    egress_url: Option<Vec<u8>>,
-    egress_max_concurrency: Option<i32>,
-    egress_members: Option<serde_json::Value>,
+    channel_egress_mode: Option<String>,
+    channel_egress_proxy_id: Option<i64>,
+    channel_egress_group_code: Option<String>,
+    key_egress_proxy_id: Option<i64>,
     extra_headers: Option<serde_json::Value>,
     capabilities: serde_json::Value,
     cost_milli: i64,
@@ -210,87 +208,263 @@ struct SnapshotRow {
     credential_ciphertext: Vec<u8>,
 }
 
-/// 单条 SQL 拉取全站活跃渠道 × 密钥 × 启用的池成员拓扑，一次性解密并建立内存倒排索引。
+#[derive(sqlx::FromRow)]
+struct HealthyProxyRow {
+    id: i64,
+    url_ciphertext: Vec<u8>,
+    max_concurrency: Option<i32>,
+}
+
+#[derive(sqlx::FromRow)]
+struct ProxyGroupMemberRow {
+    code: String,
+    mode: String,
+    proxy_id: Option<i64>,
+    priority: Option<i32>,
+    weight: Option<i32>,
+}
+
+struct EgressDefault {
+    mode: String,
+    proxy_id: Option<i64>,
+    group_code: Option<String>,
+}
+
+impl EgressDefault {
+    fn from_setting(value: Option<&serde_json::Value>) -> Self {
+        let mode = value
+            .and_then(|v| v.get("mode"))
+            .and_then(serde_json::Value::as_str);
+        match mode {
+            Some("proxy") => {
+                let proxy_id = value
+                    .and_then(|v| v.get("proxy_id"))
+                    .and_then(|raw| match raw {
+                        serde_json::Value::Number(n) => {
+                            let s = n.to_string();
+                            ((1..=18).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit()))
+                                .then(|| s.parse::<i64>().ok())
+                                .flatten()
+                        }
+                        serde_json::Value::String(s)
+                            if (1..=18).contains(&s.len())
+                                && s.bytes().all(|b| b.is_ascii_digit()) =>
+                        {
+                            s.parse::<i64>().ok()
+                        }
+                        _ => None,
+                    });
+                Self {
+                    mode: "proxy".to_owned(),
+                    proxy_id,
+                    group_code: None,
+                }
+            }
+            Some("group") => Self {
+                mode: "group".to_owned(),
+                proxy_id: None,
+                group_code: value
+                    .and_then(|v| v.get("group_code"))
+                    .and_then(serde_json::Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned),
+            },
+            _ => Self {
+                mode: "direct".to_owned(),
+                proxy_id: None,
+                group_code: None,
+            },
+        }
+    }
+}
+
+struct ProxyGroupTopology {
+    mode: String,
+    /// 已按 `(priority DESC, proxy_id ASC)` 排好序的成员列表 `(proxy_id, priority, weight)`。
+    members: Vec<(i64, i32, i32)>,
+}
+
+enum EgressPlan<'a> {
+    Direct,
+    Single(i64),
+    Rotate(&'a str),
+}
+
+fn open_cached(
+    cache: &mut HashMap<i64, String>,
+    id: i64,
+    ciphertext: &[u8],
+    master_key: Option<&str>,
+) -> Result<String, StoreError> {
+    if let Some(plain) = cache.get(&id) {
+        return Ok(plain.clone());
+    }
+    let plain = crate::credential::open(master_key, ciphertext)?;
+    cache.insert(id, plain.clone());
+    Ok(plain)
+}
+
+/// 并行拉取全站活跃渠道 × 密钥 × 启用的池成员与健康代理拓扑，在内存中一次性解析与解密，
+/// 避免在笛卡尔行集上逐行调用 `VOLATILE` 函数 `egress_pick` 与重复 JSON 聚合/解密。
 #[allow(clippy::too_many_lines)]
 pub async fn load_routing_snapshot(
     pool: &PgPool,
     master_key: Option<&str>,
 ) -> Result<RoutingSnapshot, StoreError> {
-    let rows = sqlx::query_as::<_, SnapshotRow>(
-        r"
-        SELECT pc.pool_code,
-               pc.role AS pool_role,
-               pc.tags AS pool_tags,
-               pc.model_filter AS pool_model_filter,
-               c.id AS channel_id,
-               c.name AS channel_name,
-               c.provider,
-               c.api_base,
-               c.models,
-               COALESCE(pc.priority_override, c.priority) AS priority,
-               c.trust_upstream_usage,
-               c.model_mapping,
-               COALESCE((c.settings ->> 'thinking_to_content')::boolean, false) AS thinking_to_content,
-               COALESCE((c.settings ->> 'bill_by_response_model')::boolean, false) AS bill_by_response_model,
-               c.settings -> 'strip_request_fields' AS strip_request_fields,
-               c.settings -> 'inject_request_fields' AS inject_request_fields,
-               c.settings -> 'allowed_clients' AS allowed_clients,
-               c.settings -> 'request_overrides' AS request_overrides,
-               c.settings -> 'status_code_mapping' AS status_code_mapping,
-               c.settings -> 'advanced_routes' AS advanced_routes,
-               (c.settings ->> 'responses_native')::boolean AS responses_native,
-               NULLIF(c.settings ->> 'tool_loss_policy', '') AS tool_loss_policy,
-               NULLIF(c.settings ->> 'api_version', '') AS api_version,
-               NULLIF(c.settings ->> 'aws_region', '') AS aws_region,
-               NULLIF(c.settings ->> 'oauth_token_url', '') AS oauth_token_url,
-               c.settings -> 'extensions' AS extensions,
-               ep.mode AS egress_mode,
-               ep.proxy_id AS egress_proxy_id,
-               ep.url_ciphertext AS egress_url,
-               ep.max_concurrency AS egress_max_concurrency,
-               rot.members AS egress_members,
-               c.settings -> 'extra_headers' AS extra_headers,
-               c.capabilities,
-               GREATEST(COALESCE((c.upstream_unit_cost ->> 'relative_cost_milli')::bigint, 1000), 0) AS cost_milli,
-               c.retry_policy,
-               ck.id AS channel_key_id,
-               COALESCE(pc.weight_override, ck.weight) AS weight,
-               ck.max_concurrency,
-               ck.rpm_limit,
-               ck.daily_spend_cap_micro,
-               ck.model_subset,
-               ck.cooldown_until,
-               ck.credential_ciphertext
-        FROM channels c
-        JOIN channel_keys ck ON ck.channel_id = c.id
-        JOIN pool_channels pc ON pc.channel_id = c.id AND pc.enabled = true
-        CROSS JOIN LATERAL egress_pick(c.id, ck.id, true) ep
-        LEFT JOIN LATERAL (
-            SELECT json_agg(json_build_object(
-                       'id', p.id, 'url', encode(p.url_ciphertext, 'hex'),
-                       'priority', m.priority, 'weight', m.weight,
-                       'max_concurrency', p.max_concurrency)
-                   ORDER BY m.priority DESC, p.id) AS members
-            FROM channel_egress e
-            JOIN proxy_groups g ON g.code = e.group_code AND g.mode = 'rotate'
-            JOIN proxy_group_members m ON m.group_code = g.code
-            JOIN proxies p ON p.id = m.proxy_id
-            WHERE e.channel_id = c.id AND e.mode = 'group' AND p.status = 1
-              AND (p.cooldown_until IS NULL OR p.cooldown_until <= now())
-        ) rot ON true
-        WHERE c.status = 1
-          AND c.deleted_at IS NULL
-          AND ck.status = 1
-          AND (ep.mode = 'direct' OR ep.proxy_id IS NOT NULL)
-        ",
-    )
-    .fetch_all(pool)
-    .await?;
+    let (rows, healthy_proxies, group_rows, default_setting) = tokio::try_join!(
+        sqlx::query_as::<_, SnapshotRow>(
+            r"
+            SELECT pc.pool_code,
+                   pc.role AS pool_role,
+                   pc.tags AS pool_tags,
+                   pc.model_filter AS pool_model_filter,
+                   c.id AS channel_id,
+                   c.name AS channel_name,
+                   c.provider,
+                   c.api_base,
+                   c.models,
+                   COALESCE(pc.priority_override, c.priority) AS priority,
+                   c.trust_upstream_usage,
+                   c.model_mapping,
+                   COALESCE((c.settings ->> 'thinking_to_content')::boolean, false) AS thinking_to_content,
+                   COALESCE((c.settings ->> 'bill_by_response_model')::boolean, false) AS bill_by_response_model,
+                   c.settings -> 'strip_request_fields' AS strip_request_fields,
+                   c.settings -> 'inject_request_fields' AS inject_request_fields,
+                   c.settings -> 'allowed_clients' AS allowed_clients,
+                   c.settings -> 'request_overrides' AS request_overrides,
+                   c.settings -> 'status_code_mapping' AS status_code_mapping,
+                   c.settings -> 'advanced_routes' AS advanced_routes,
+                   (c.settings ->> 'responses_native')::boolean AS responses_native,
+                   NULLIF(c.settings ->> 'tool_loss_policy', '') AS tool_loss_policy,
+                   NULLIF(c.settings ->> 'api_version', '') AS api_version,
+                   NULLIF(c.settings ->> 'aws_region', '') AS aws_region,
+                   NULLIF(c.settings ->> 'oauth_token_url', '') AS oauth_token_url,
+                   c.settings -> 'extensions' AS extensions,
+                   c.egress_mode AS channel_egress_mode,
+                   c.egress_proxy_id AS channel_egress_proxy_id,
+                   c.egress_group_code AS channel_egress_group_code,
+                   ck.egress_proxy_id AS key_egress_proxy_id,
+                   c.settings -> 'extra_headers' AS extra_headers,
+                   c.capabilities,
+                   GREATEST(COALESCE((c.upstream_unit_cost ->> 'relative_cost_milli')::bigint, 1000), 0) AS cost_milli,
+                   c.retry_policy,
+                   ck.id AS channel_key_id,
+                   COALESCE(pc.weight_override, ck.weight) AS weight,
+                   ck.max_concurrency,
+                   ck.rpm_limit,
+                   ck.daily_spend_cap_micro,
+                   ck.model_subset,
+                   ck.cooldown_until,
+                   ck.credential_ciphertext
+            FROM channels c
+            JOIN channel_keys ck ON ck.channel_id = c.id
+            JOIN pool_channels pc ON pc.channel_id = c.id AND pc.enabled = true
+            WHERE c.status = 1
+              AND c.deleted_at IS NULL
+              AND ck.status = 1
+            ",
+        )
+        .fetch_all(pool),
+        sqlx::query_as::<_, HealthyProxyRow>(
+            "SELECT id, url_ciphertext, max_concurrency \
+             FROM proxies \
+             WHERE status = 1 AND (cooldown_until IS NULL OR cooldown_until <= now())",
+        )
+        .fetch_all(pool),
+        sqlx::query_as::<_, ProxyGroupMemberRow>(
+            "SELECT g.code, g.mode, m.proxy_id, m.priority, m.weight \
+             FROM proxy_groups g \
+             LEFT JOIN proxy_group_members m ON m.group_code = g.code \
+             ORDER BY g.code, m.priority DESC NULLS LAST, m.proxy_id",
+        )
+        .fetch_all(pool),
+        sqlx::query_scalar::<_, serde_json::Value>(
+            "SELECT value FROM settings WHERE key = 'egress_default'",
+        )
+        .fetch_optional(pool),
+    )?;
+
+    let egress_default = EgressDefault::from_setting(default_setting.as_ref());
+    let proxies_by_id: HashMap<i64, HealthyProxyRow> =
+        healthy_proxies.into_iter().map(|p| (p.id, p)).collect();
+    let mut groups: HashMap<String, ProxyGroupTopology> = HashMap::new();
+    for row in group_rows {
+        let entry = groups
+            .entry(row.code)
+            .or_insert_with(|| ProxyGroupTopology {
+                mode: row.mode,
+                members: Vec::new(),
+            });
+        if let Some(proxy_id) = row.proxy_id {
+            entry
+                .members
+                .push((proxy_id, row.priority.unwrap_or(0), row.weight.unwrap_or(1)));
+        }
+    }
+
+    let mut decrypted_keys: HashMap<i64, String> = HashMap::new();
+    let mut decrypted_proxies: HashMap<i64, String> = HashMap::new();
+    let mut rotation_cache: HashMap<String, Arc<[EgressMember]>> = HashMap::new();
 
     let mut items = Vec::with_capacity(rows.len());
     let mut candidate_rows = 0_usize;
     let mut first_row_error: Option<StoreError> = None;
     for r in rows {
+        // 先按 channel_egress + egress_pick(healthy_only = true) 口径判定出口是否可用；
+        // 无可用健康出口的行不进入候选集合（与原 SQL `ep.mode = 'direct' OR ep.proxy_id IS NOT NULL` 一致）。
+        let (eff_mode, eff_proxy_id, eff_group_code) = match r.channel_egress_mode.as_deref() {
+            Some(mode) => (
+                mode,
+                r.channel_egress_proxy_id,
+                r.channel_egress_group_code.as_deref(),
+            ),
+            None => (
+                egress_default.mode.as_str(),
+                egress_default.proxy_id,
+                egress_default.group_code.as_deref(),
+            ),
+        };
+        let egress_plan = match eff_mode {
+            "direct" => EgressPlan::Direct,
+            "proxy" => match eff_proxy_id.filter(|id| proxies_by_id.contains_key(id)) {
+                Some(id) => EgressPlan::Single(id),
+                None => continue,
+            },
+            "group" => {
+                let Some(code) = eff_group_code else {
+                    continue;
+                };
+                let Some(group) = groups.get(code) else {
+                    continue;
+                };
+                match group.mode.as_str() {
+                    "pinned" => {
+                        let Some(pid) = r.key_egress_proxy_id else {
+                            continue;
+                        };
+                        if !proxies_by_id.contains_key(&pid)
+                            || !group.members.iter().any(|(id, _, _)| *id == pid)
+                        {
+                            continue;
+                        }
+                        EgressPlan::Single(pid)
+                    }
+                    "rotate" => {
+                        if !group
+                            .members
+                            .iter()
+                            .any(|(id, _, _)| proxies_by_id.contains_key(id))
+                        {
+                            continue;
+                        }
+                        EgressPlan::Rotate(code)
+                    }
+                    _ => continue,
+                }
+            }
+            _ => continue,
+        };
+
         let models = served_models(&r.models, r.model_subset.as_ref());
         if models.is_empty() {
             continue;
@@ -298,7 +472,12 @@ pub async fn load_routing_snapshot(
         candidate_rows += 1;
         // 故障隔离：单把损坏/密文不可解的密钥不得拖垮全站健康渠道快照；仅当所有活跃行全部失败
         // （例如全局 master_key 缺失或配错）时才 fail-closed 向上报错。
-        let credential = match crate::credential::open(master_key, &r.credential_ciphertext) {
+        let credential = match open_cached(
+            &mut decrypted_keys,
+            r.channel_key_id,
+            &r.credential_ciphertext,
+            master_key,
+        ) {
             Ok(cred) => cred,
             Err(error) => {
                 tracing::error!(
@@ -313,42 +492,85 @@ pub async fn load_routing_snapshot(
         };
         let responses_native = responses_native_for(&r.provider, r.responses_native);
         let (same_key_retries, first_output_timeout_secs) = retry_knobs(r.retry_policy.as_ref());
-        let (proxy_url, egress_proxy_id) = match crate::egress::resolved(
-            master_key,
-            &r.egress_mode,
-            r.egress_proxy_id,
-            r.egress_url.as_deref(),
-        ) {
-            Ok(Resolved::Proxy { id, url }) => (Some(url), Some(id)),
-            Ok(Resolved::Direct | Resolved::Unavailable) => (None, None),
-            Err(error) => {
-                tracing::error!(
-                    channel_id = r.channel_id,
-                    channel_key_id = r.channel_key_id,
-                    %error,
-                    "skipping channel key with unreadable egress credential in routing snapshot"
-                );
-                first_row_error.get_or_insert(error);
-                continue;
-            }
-        };
-        let egress_rotation = match r
-            .egress_members
-            .map(|members| rotation_members(master_key, members))
-            .transpose()
-        {
-            Ok(members) => members.filter(|m| !m.is_empty()).map(Arc::from),
-            Err(error) => {
-                tracing::error!(
-                    channel_id = r.channel_id,
-                    channel_key_id = r.channel_key_id,
-                    %error,
-                    "skipping channel key with unreadable rotation egress in routing snapshot"
-                );
-                first_row_error.get_or_insert(error);
-                continue;
-            }
-        };
+        let (proxy_url, egress_proxy_id, egress_max_concurrency, egress_rotation) =
+            match egress_plan {
+                EgressPlan::Direct => (None, None, None, None),
+                EgressPlan::Single(pid) => {
+                    let proxy = &proxies_by_id[&pid];
+                    match open_cached(
+                        &mut decrypted_proxies,
+                        pid,
+                        &proxy.url_ciphertext,
+                        master_key,
+                    ) {
+                        Ok(url) => (Some(url), Some(pid), proxy.max_concurrency, None),
+                        Err(error) => {
+                            tracing::error!(
+                                channel_id = r.channel_id,
+                                channel_key_id = r.channel_key_id,
+                                %error,
+                                "skipping channel key with unreadable egress credential in routing snapshot"
+                            );
+                            first_row_error.get_or_insert(error);
+                            continue;
+                        }
+                    }
+                }
+                EgressPlan::Rotate(code) => {
+                    let members_arc = if let Some(cached) = rotation_cache.get(code) {
+                        Arc::clone(cached)
+                    } else {
+                        let group = &groups[code];
+                        let mut built = Vec::new();
+                        let mut group_err: Option<StoreError> = None;
+                        for &(pid, priority, weight) in &group.members {
+                            let Some(proxy) = proxies_by_id.get(&pid) else {
+                                continue;
+                            };
+                            match open_cached(
+                                &mut decrypted_proxies,
+                                pid,
+                                &proxy.url_ciphertext,
+                                master_key,
+                            ) {
+                                Ok(url) => built.push(EgressMember {
+                                    proxy_id: pid,
+                                    url,
+                                    priority,
+                                    weight,
+                                    max_concurrency: proxy.max_concurrency,
+                                }),
+                                Err(error) => {
+                                    group_err = Some(error);
+                                    break;
+                                }
+                            }
+                        }
+                        if let Some(error) = group_err {
+                            tracing::error!(
+                                channel_id = r.channel_id,
+                                channel_key_id = r.channel_key_id,
+                                %error,
+                                "skipping channel key with unreadable rotation egress in routing snapshot"
+                            );
+                            first_row_error.get_or_insert(error);
+                            continue;
+                        }
+                        let arc: Arc<[EgressMember]> = Arc::from(built);
+                        rotation_cache.insert(code.to_owned(), Arc::clone(&arc));
+                        arc
+                    };
+                    let Some(first) = members_arc.first() else {
+                        continue;
+                    };
+                    (
+                        Some(first.url.clone()),
+                        Some(first.proxy_id),
+                        first.max_concurrency,
+                        Some(members_arc),
+                    )
+                }
+            };
         let pool_tags: Vec<String> = serde_json::from_value(r.pool_tags).unwrap_or_default();
         let pool_model_filter: Option<Vec<String>> = r
             .pool_model_filter
@@ -383,7 +605,7 @@ pub async fn load_routing_snapshot(
             extensions: r.extensions.unwrap_or_default(),
             proxy_url,
             egress_proxy_id,
-            egress_max_concurrency: egress_proxy_id.and(r.egress_max_concurrency),
+            egress_max_concurrency: egress_proxy_id.and(egress_max_concurrency),
             egress_rotation,
             extra_headers: extra_headers_from(r.extra_headers),
             channel_id: r.channel_id,
@@ -746,5 +968,32 @@ mod tests {
         );
         assert_eq!(catalog.resolve("a中b文c").unwrap().canonical, "gpt-5");
         assert!(catalog.resolve("unknown-model").is_none());
+    }
+
+    #[test]
+    fn egress_default_parses_direct_numeric_and_string_proxy_and_group() {
+        let direct = EgressDefault::from_setting(None);
+        assert_eq!(direct.mode, "direct");
+        assert_eq!(direct.proxy_id, None);
+        assert_eq!(direct.group_code, None);
+
+        let num_proxy =
+            EgressDefault::from_setting(Some(&json!({"mode": "proxy", "proxy_id": 42})));
+        assert_eq!(num_proxy.mode, "proxy");
+        assert_eq!(num_proxy.proxy_id, Some(42));
+
+        let str_proxy =
+            EgressDefault::from_setting(Some(&json!({"mode": "proxy", "proxy_id": "108"})));
+        assert_eq!(str_proxy.mode, "proxy");
+        assert_eq!(str_proxy.proxy_id, Some(108));
+
+        let group =
+            EgressDefault::from_setting(Some(&json!({"mode": "group", "group_code": "us-rot"})));
+        assert_eq!(group.mode, "group");
+        assert_eq!(group.group_code.as_deref(), Some("us-rot"));
+
+        let empty_group =
+            EgressDefault::from_setting(Some(&json!({"mode": "group", "group_code": ""})));
+        assert_eq!(empty_group.group_code, None);
     }
 }

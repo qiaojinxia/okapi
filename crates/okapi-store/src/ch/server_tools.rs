@@ -199,3 +199,39 @@ pub async fn read(ch: &ChClient, q: &StatisticsQuery) -> Result<Value, StoreErro
         "fee_basis":"financial_records","tokens_included":false}),
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mv_observation_select_short_circuits_empty_tool_payloads_and_prunes_reads() {
+        let mv_select = schema::observation_select();
+        assert!(mv_select.contains("position(ratio_snapshot,'server_tool_fees')>0"));
+        assert!(mv_select.contains("emptyArrayString()"));
+        assert!(mv_select.contains("if(server_tool_usage!='',"));
+        assert!(mv_select.contains("if(notEmpty(fees),"));
+        assert!(mv_select.contains("web_search_discount_valid_v2"));
+        assert!(mv_select.contains("web_fetch_discount_valid_v2"));
+        assert!(!mv_select.contains(" FROM request_log_raw WHERE "));
+
+        let q = StatisticsQuery {
+            start: chrono::NaiveDate::from_ymd_opt(2026, 12, 13).unwrap(),
+            end: chrono::NaiveDate::from_ymd_opt(2026, 12, 19).unwrap(),
+            filters: Filters {
+                user_id: Some(7),
+                ..Default::default()
+            },
+            model_source: ModelSource::Billed,
+            granularity: Granularity::Day,
+            by: Breakdown::Model,
+            limit: 20,
+            offset: 0,
+        };
+        let (sql, _) = query::sql(&q).unwrap();
+        assert!(sql.contains("FROM mv_analysis_5min WHERE ts5>="));
+        assert!(sql.contains("FROM server_tool_minute_v1 WHERE minute>="));
+        assert!(!sql.contains("WHERE toStartOfHour(minute)>="));
+        assert!(sql.contains("FROM request_log_raw WHERE ts>="));
+    }
+}

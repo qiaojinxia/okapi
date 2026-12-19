@@ -41,7 +41,7 @@ pub async fn groups(
             "SELECT group_code, countMerge(requests) AS reqs, {tokens} AS toks, \
                     sumMerge(amount) AS spend, sumMerge(discount) AS saved, sumMerge(errors) AS errs, \
                     sum(sumMerge(amount)) OVER () AS total_spend, count() OVER () AS total_groups \
-             FROM mv_group_day LEFT JOIN {correction} c USING (group_code) WHERE {range} \
+             FROM (SELECT * FROM mv_group_day WHERE {range}) LEFT JOIN {correction} c USING (group_code) \
              GROUP BY group_code ORDER BY spend DESC LIMIT 50"
         )
     } else {
@@ -195,8 +195,9 @@ pub async fn margin(
     );
     let allow_cache = super::super::stats_cache::allowed(&headers);
     let cached = super::super::stats_cache::prefer_cached(&headers, q.cached);
+    let coverage_filter = super::super::usage_details::with_ts5_pruning(&range);
     let coverage_sql = format!(
-        "SELECT toDate(ts5) AS day, countIfMerge(cost_known) AS known, sumMerge(known_amount) AS revenue, sumMerge(known_cost) AS cost FROM mv_analysis_5min WHERE {range} GROUP BY day"
+        "SELECT toDate(ts5) AS day, countIfMerge(cost_known) AS known, sumMerge(known_amount) AS revenue, sumMerge(known_cost) AS cost FROM mv_analysis_5min WHERE {coverage_filter} GROUP BY day"
     );
     let (rows, coverage, freshness) = tokio::try_join!(
         super::super::stats_cache::query(&state, &sql, &[], cached),

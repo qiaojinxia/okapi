@@ -262,15 +262,39 @@ fn scope_for_path(path: &str) -> Option<&'static str> {
     None
 }
 
+/// 从请求头或 Gemini `/v1beta/*` 查询串提取待鉴权 token；缺凭证返回 `None`，不触发非法 key 计数。
+fn token_for_scope(request: &axum::extract::Request) -> Option<String> {
+    if let Some(token) = okapi_kernel::auth::extract_token(request.headers()) {
+        return Some(token.to_owned());
+    }
+    if request.uri().path().starts_with("/v1beta/")
+        && let Ok(query) = okapi_kernel::extract::query_from_uri::<chat::GeminiQuery>(request.uri())
+    {
+        return query
+            .key
+            .map(|k| k.trim().to_owned())
+            .filter(|k| !k.is_empty());
+    }
+    None
+}
+
 /// 数据面 API key 作用域闸门：仅当凭证已成功鉴权且显式配置了 `scopes` 且未命中目标域时回 403；
-/// 匿名或无效 key 交给下游处理器返回各自方言的标准 401 信封，避免破坏错误格式一致性。
+/// 匿名请求直接交由下游处理器处理；已带凭证的请求将本次鉴权结果挂入请求级复用槽，
+/// 避免下游 `authenticate_data_plane` 重复打 Redis / PG 或重复累加无效 key 限流计数。
 async fn enforce_key_scope(
     State(state): State<AppState>,
     request: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> Response {
-    if let Some(required) = scope_for_path(request.uri().path())
-        && let Ok(key) = okapi_kernel::auth::authenticate(&state, request.headers()).await
+    let Some(required) = scope_for_path(request.uri().path()) else {
+        return next.run(request).await;
+    };
+    let Some(token) = token_for_scope(&request) else {
+        return next.run(request).await;
+    };
+    let (key_hash, outcome) =
+        okapi_kernel::auth::authenticate_token_with_hash(&state, request.headers(), &token).await;
+    if let Ok(ref key) = outcome
         && !key.allows_scope(required)
     {
         use axum::response::IntoResponse;
@@ -281,7 +305,7 @@ async fn enforce_key_scope(
         .with_param(format!("scope:{required}"))
         .into_response();
     }
-    next.run(request).await
+    okapi_kernel::auth::scope_request_auth(key_hash, outcome, next.run(request)).await
 }
 
 /// 请求体上限 32MB（网关不解压请求体，即为有效字节上限；防超大体/zip bomb，§3.7-8）。
