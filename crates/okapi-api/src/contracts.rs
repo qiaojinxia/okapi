@@ -17,6 +17,7 @@ pub const KNOWN_CLIENT_TYPES: &[&str] = &[
     "claude-code",
     "codex-cli",
     "gemini-cli",
+    "deepseek-harness",
     "zcode",
     "opencode",
     "cursor",

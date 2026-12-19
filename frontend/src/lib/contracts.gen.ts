@@ -101,6 +101,7 @@ export const KNOWN_CLIENT_TYPES = [
   'claude-code',
   'codex-cli',
   'gemini-cli',
+  'deepseek-harness',
   'zcode',
   'opencode',
   'cursor',

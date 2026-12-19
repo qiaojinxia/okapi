@@ -250,6 +250,9 @@ const AGENT_UA_SUBSTRING_RULES: &[(&str, &str)] = &[
     ("geminicli", "gemini-cli"),
     ("gemini-cli", "gemini-cli"),
     ("gemini_cli", "gemini-cli"),
+    ("deepseek-harness", "deepseek-harness"),
+    ("deepseek_harness", "deepseek-harness"),
+    ("deepseek harness", "deepseek-harness"),
     ("opencode", "opencode"),
     ("roo-code", "roo-code"),
     ("roocode", "roo-code"),
@@ -311,6 +314,8 @@ const TITLE_TOKEN_RULES: &[(&str, &str)] = &[
     ("gemini cli", "gemini-cli"),
     ("gemini-cli", "gemini-cli"),
     ("geminicli", "gemini-cli"),
+    ("deepseek harness", "deepseek-harness"),
+    ("deepseek-harness", "deepseek-harness"),
     ("z code", "zcode"),
     ("zcode", "zcode"),
     ("z-code", "zcode"),
@@ -351,6 +356,8 @@ const TITLE_TOKEN_RULES: &[(&str, &str)] = &[
 
 /// L3（来源头 `HTTP-Referer` / `Referer`）：只认官方域名 / 仓库路径，防普通网页路径误报。
 const REFERER_DOMAIN_RULES: &[(&str, &str)] = &[
+    ("deepseek-ai/deepseek-harness", "deepseek-harness"),
+    ("deepseek-harness", "deepseek-harness"),
     ("zcode.z.ai", "zcode"),
     ("zcode.ai", "zcode"),
     ("opencode.ai", "opencode"),
@@ -611,6 +618,29 @@ mod tests {
         assert_eq!(opencode_via_referer.id, "opencode");
         assert_eq!(opencode_via_referer.signal, ClientSignal::AttributionHeader);
 
+        let dsh_desktop = detect_client_identity(&hm(&[(
+            "user-agent",
+            "deepseek-harness/0.3.0-rc.3 (+https://github.com/deepseek-ai/deepseek-harness) dsh-profile/desktop",
+        )]));
+        assert_eq!(dsh_desktop.id, "deepseek-harness");
+        assert_eq!(dsh_desktop.signal, ClientSignal::AgentUserAgent);
+        assert_eq!(
+            detect_client_type(&hm(&[("user-agent", "deepseek-harness/0.2.2-rc.5")])),
+            "deepseek-harness"
+        );
+        let dsh_via_title = detect_client_identity(&hm(&[
+            ("user-agent", "OpenAI/JS 4.73.0"),
+            ("x-title", "DeepSeek Harness"),
+        ]));
+        assert_eq!(dsh_via_title.id, "deepseek-harness");
+        assert_eq!(dsh_via_title.signal, ClientSignal::AttributionHeader);
+        let dsh_via_referer = detect_client_identity(&hm(&[
+            ("user-agent", "OpenAI/JS 4.73.0"),
+            ("http-referer", "https://github.com/deepseek-ai/deepseek-harness"),
+        ]));
+        assert_eq!(dsh_via_referer.id, "deepseek-harness");
+        assert_eq!(dsh_via_referer.signal, ClientSignal::AttributionHeader);
+
         let plain_ai_sdk = detect_client_identity(&hm(&[("user-agent", "ai-sdk/4.2.0")]));
         assert_eq!(plain_ai_sdk.id, "vercel-ai-sdk");
         assert_eq!(plain_ai_sdk.signal, ClientSignal::SdkOrHttpUserAgent);
@@ -626,6 +656,8 @@ mod tests {
             "akiro/0.1",
             "mongoose/1.0",
             "android/14.0",
+            "dsh/0.25.9",
+            "deepseek/1.0",
         ] {
             assert_eq!(
                 detect_client_type(&hm(&[("user-agent", ua)])),
