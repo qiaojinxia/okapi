@@ -586,6 +586,39 @@ test('调度快改：桌面居中、窄屏底部，保留草稿和原值，遮�
   await expect(trigger).toBeFocused()
 })
 
+test('渠道调度数值：窄屏并排显示完整长数字，按实际比例预览和识别默认值', async ({ page }) => {
+  await prepare(page, { channels: [{ ...OPENAI, priority: 0 }] })
+  await rowOf(page, OPENAI.name).getByRole('button', { name: '编辑', exact: true }).click()
+  await page.setViewportSize({ width: 320, height: 720 })
+  const editor = page.locator('[data-slot=channel-edit-workspace]')
+  const tab = editor.getByRole('tab', { name: '调度', exact: true })
+  const section = editor.locator('#channel-schedule-options > summary')
+  const priority = editor.locator('#d-priority')
+  const cost = editor.locator('#d-cost')
+  await tab.click()
+  await section.click()
+  await priority.fill('-2147483648')
+  await cost.fill('100.000')
+  await cost.blur()
+  const left = (await priority.boundingBox())!
+  const right = (await cost.boundingBox())!
+  expect(left.y).toBe(right.y)
+  expect(left.width).toBe(right.width)
+  expect(left.height).toBeGreaterThanOrEqual(44)
+  for (const field of [priority, cost]) expect(await field.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+  await expect(tab.locator('[data-slot=tab-dirty]')).toBeVisible()
+  await priority.fill('')
+  await cost.fill('.625')
+  await expect(cost).toHaveAccessibleDescription(/62\.5%.*0\.001/)
+  await expect(editor.locator('aside')).toContainText('1 → 0.625')
+  await expect(editor.locator('aside')).not.toContainText('0 → 0')
+  await cost.fill('1.00')
+  await section.click()
+  await expect(section).toContainText('使用默认设置')
+  await expect(editor.locator('[data-slot=tab-dirty]')).toHaveCount(0)
+  await expect(editor.getByRole('button', { name: '保存', exact: true })).toBeDisabled()
+})
+
 const costPrecision = '相对成本最多保留 3 位小数，最小步长为 0.001。'
 
 test('渠道成本精度：快改拦截超精度与非十进制，完整编辑重开回显并可明确保存 0', async ({ page }) => {

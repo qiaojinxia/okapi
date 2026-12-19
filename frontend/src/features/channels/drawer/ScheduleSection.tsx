@@ -1,18 +1,24 @@
+import { hashKey } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { costMilliToRatio, parseChannelCost, type ChannelRow } from '@/features/channels/types'
+import { costMilliToRatio, parseChannelCost, type AccountControl, type ChannelRow, type ChannelSettings } from '@/features/channels/types'
+import { defaults } from '@/features/channels/account-controls/policy'
 import { numberFormat } from '@/lib/intl-cache'
 import { Input, Label } from '@/components/ui/input'
-import { Field } from '@/components/ui/field'
+import { cn } from '@/lib/utils'
 import { OptionalSection } from '@/components/ui/optional-section'
 import { ChannelControlEditor } from '@/features/channels/ChannelControlEditor'
 import type { ChannelForm } from './use-channel-form'
 import { KeyRecovery } from '@/features/channels/KeyParamRow'
 import { KeySchedule, type KeyDraft } from './key-panels'
 
+function controlKey(value?: AccountControl) {
+  return hashKey([{ ...defaults, local_cost: null, local_tokens: null, quota_limits: {}, ...value }])
+}
+
 /// 「调度」：优先级、相对成本、每把 key 的并发与权重、账号级控制（额度上限、暂停、授权续期）。
 export function ScheduleSection({ f, channel, original, limitsOpen, scheduleOpen, onDone, only, onKeyDirtyChange }: {
-  original?: { priority: number; cost_milli?: number }
+  original?: { priority: number; cost_milli?: number; settings: ChannelSettings }
   onKeyDirtyChange?: (drafts: KeyDraft[]) => void
   only?: 'schedule' | 'keys' | 'limits'
   f: ChannelForm
@@ -29,31 +35,38 @@ export function ScheduleSection({ f, channel, original, limitsOpen, scheduleOpen
   const { form, setForm, costMilli, settings, setSettings, setControlValid, newConcurrency, setNewConcurrency, concurrencyValid, priority, importToken } = f
   const costErrorKey = costMilli === null ? parseChannelCost(form.cost).error : undefined
   const costError = costErrorKey && t(costErrorKey)
-  if (only === 'schedule' && original) {
-    const percent = costMilli === null ? null : numberFormat(i18n.language, { style: 'percent', maximumFractionDigits: 1 }).format(costMilli / 1000)
+  const priorityError = priority === null ? t('admin:channelQuickPriorityInvalid') : undefined
+  const percent = costMilli === null ? null : numberFormat(i18n.language, { style: 'percent', maximumFractionDigits: 1 }).format(costMilli / 1000)
+  const compact = only === 'schedule' && original
+  const fields = (
+    <div className={cn('grid w-full grid-cols-2 items-start gap-x-3 gap-y-1.5', !compact && 'sm:max-w-[22rem]')}>
+      <div className="flex flex-wrap items-baseline gap-x-1.5">
+        <Label htmlFor="d-priority" className={compact ? 'text-[13px] text-foreground' : undefined}>{t('admin:priority')}</Label>
+        {compact && <span className="text-xs text-muted-foreground" id="d-priority-before">{t('admin:channelScheduleOriginal', { value: compact.priority })}</span>}
+      </div>
+      <div className="flex flex-wrap items-baseline gap-x-1.5">
+        <Label htmlFor="d-cost" className={compact ? 'text-[13px] text-foreground' : undefined}>{t('admin:channelCostMilli')}</Label>
+        {compact && <span className="text-xs text-muted-foreground" id="d-cost-before">{t('admin:channelScheduleOriginal', { value: `×${costMilliToRatio(compact.cost_milli ?? 1000)}` })}</span>}
+      </div>
+      <Input id="d-priority" inputMode="numeric" value={form.priority} placeholder="0" className="h-11 min-w-0 px-1.5 tabular-nums sm:px-2 md:h-9"
+        aria-invalid={priority === null} aria-describedby={compact ? 'd-priority-before d-priority-hint' : priorityError ? 'd-priority-hint' : undefined}
+        onChange={e => setForm(previous => ({ ...previous, priority: e.target.value }))} />
+      <div className="relative min-w-0">
+        <span aria-hidden className="pointer-events-none absolute inset-y-0 start-2 flex items-center text-sm text-muted-foreground">×</span>
+        <Input id="d-cost" inputMode="decimal" value={form.cost} className="h-11 ps-6 pe-2 tabular-nums md:h-9"
+          aria-invalid={costMilli === null} aria-describedby={compact ? 'd-cost-before d-cost-hint' : 'd-cost-hint'}
+          onChange={e => setForm(previous => ({ ...previous, cost: e.target.value }))} />
+      </div>
+      {!compact && priorityError && <p id="d-priority-hint" role="alert" hidden={!expanded} className="text-xs leading-5 text-destructive-ink">{priorityError}</p>}
+      {!compact && costError && <p id="d-cost-hint" role="alert" hidden={!expanded} className="col-start-2 text-xs leading-5 text-destructive-ink">{costError}</p>}
+    </div>
+  )
+  if (compact) {
     return (
       <section id="channel-schedule-options" className="space-y-3">
-        <div className="grid grid-cols-2 items-start gap-x-4 gap-y-1.5">
-          <div className="flex flex-wrap items-baseline gap-x-1.5">
-            <Label htmlFor="d-priority" className="text-[13px] text-foreground">{t('admin:priority')}</Label>
-            <span className="text-xs text-muted-foreground" id="d-priority-before">{t('admin:channelScheduleOriginal', { value: original.priority })}</span>
-          </div>
-          <div className="flex flex-wrap items-baseline gap-x-1.5">
-            <Label htmlFor="d-cost" className="text-[13px] text-foreground">{t('admin:channelCostMilli')}</Label>
-            <span className="text-xs text-muted-foreground" id="d-cost-before">{t('admin:channelScheduleOriginal', { value: `×${costMilliToRatio(original.cost_milli ?? 1000)}` })}</span>
-          </div>
-          <Input id="d-priority" inputMode="numeric" value={form.priority} className="h-11 min-w-0 tabular-nums md:h-10"
-            aria-invalid={priority === null} aria-describedby="d-priority-before d-priority-hint"
-            onChange={e => setForm(previous => ({ ...previous, priority: e.target.value }))} />
-          <div className="relative min-w-0">
-            <span aria-hidden className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-sm text-muted-foreground">×</span>
-            <Input id="d-cost" inputMode="decimal" value={form.cost} className="h-11 pl-7 tabular-nums md:h-10"
-              aria-invalid={costMilli === null} aria-describedby="d-cost-before d-cost-hint"
-              onChange={e => setForm(previous => ({ ...previous, cost: e.target.value }))} />
-          </div>
-        </div>
+        {fields}
         <p id="d-priority-hint" className="text-[13px] leading-5 text-muted-foreground">
-          {priority === null ? <span role="alert" className="text-destructive-ink">{t('admin:channelQuickPriorityInvalid')}</span> : t('admin:channelQuickPriority')}
+          {priorityError ? <span role="alert" className="text-destructive-ink">{priorityError}</span> : t('admin:channelQuickPriority')}
         </p>
         <div className="text-[13px] leading-5">
           <p id="d-cost-hint" aria-live="polite" className="tabular-nums">
@@ -67,11 +80,9 @@ export function ScheduleSection({ f, channel, original, limitsOpen, scheduleOpen
       </section>
     )
   }
-  const priorityError = priority === null ? t('admin:channelQuickPriorityInvalid') : undefined
-  const scheduleCustom = form.priority !== '0' || form.cost !== '1'
-  const scheduleSummary = scheduleCustom
-    ? t('admin:channelScheduleSummary', { priority: form.priority, cost: form.cost })
-    : t('admin:channelOptionsDefault')
+  const scheduleSummary = priority === null || costMilli === null ? ''
+    : (priority ?? 0) === 0 && costMilli === 1000 ? t('admin:channelOptionsDefault')
+    : t('admin:channelScheduleSummary', { priority: priority ?? 0, cost: costMilliToRatio(costMilli) })
   const keyChannel = !only || only === 'keys' ? channel : undefined
   return (
     <>
@@ -84,35 +95,19 @@ export function ScheduleSection({ f, channel, original, limitsOpen, scheduleOpen
         summary={scheduleSummary}
         hideSummaryWhenOpen
         error={expanded ? undefined : [priorityError, costError].filter(Boolean).join(' ')}>
-        <Field htmlFor="d-priority" label={t('admin:priority')} error={priorityError}>
-          <Input
-            id="d-priority"
-            className="w-24"
-            inputMode="numeric"
-            value={form.priority}
-            onChange={(e) => setForm((f) => ({ ...f, priority: e.target.value }))}
-          />
-        </Field>
-        <Field
-          label={t('admin:channelCostMilli')}
-          htmlFor="d-cost"
-          hint={t('admin:channelCostMilliHint')}
-          error={costError}
-          trailing={<span aria-hidden className="order-first text-sm text-muted-foreground">×</span>}
-        >
-          <Input
-            id="d-cost"
-            className="w-24"
-            inputMode="decimal"
-            value={form.cost}
-            onChange={(e) => setForm((f) => ({ ...f, cost: e.target.value }))}
-          />
-        </Field>
+        {fields}
+        {percent !== null && <p id="d-cost-hint" className="text-xs leading-5 text-muted-foreground tabular-nums" aria-live="polite">
+          {t('admin:channelCostPreview', { percent })}
+        </p>}
       </OptionalSection>}
 
       {keyChannel && <KeySchedule channel={keyChannel} onDone={onDone} onDirtyChange={onKeyDirtyChange} defaultOpen={only === 'keys' && keyChannel.keys.length === 1} />}
       {(!only || only === 'limits') && <ChannelControlEditor limitsOnly={only === 'limits'} value={settings.account_control}
-        onChange={(account_control) => setSettings((s) => ({ ...s, account_control }))}
+        onChange={(next) => {
+          const saved = original?.settings.account_control
+          const account_control = original && controlKey(next) === controlKey(saved) ? saved : next
+          setSettings(s => ({ ...s, account_control }))
+        }}
         onValidChange={setControlValid} provider={form.provider} channelId={channel?.id} limitsOpen={limitsOpen}
         concurrencyValid={concurrencyValid}
         summaryPrefix={!isEdit && newConcurrency ? t('admin:channelConcurrencySummary', { count: newConcurrency }) : undefined}

@@ -2207,6 +2207,86 @@ test('渠道池编辑：选路策略可改，提交不带任何降级字段（�
   expect(deletes).toEqual(['/admin/pools/spare'])
 })
 
+test('渠道调度池：保存中继续勾选，回读和清空同步摘要', async ({ page }) => {
+  await prepare(page)
+  let members = CHANNEL.pool_members
+  const posts: string[][] = []
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  await page.route('**/admin/channels?*', route => {
+    const pools = members.map(m => m.pool_code)
+    const channel = { ...CHANNEL, settings: {}, pools, pool_members: members }
+    return route.fulfill({ json: { data: [channel], total: 1, enabled: 1 } })
+  })
+  await page.route('**/admin/pools', route => route.fulfill({
+    json: { data: ['default', 'vip', 'fast'].map(pool_code => ({ pool_code, builtin: pool_code === 'default' })) },
+  }))
+  await page.route('**/admin/channels/42/pools', async route => {
+    expect(route.request().method()).toBe('POST')
+    const { pools } = route.request().postDataJSON() as { pools: typeof CHANNEL.pool_members }
+    posts.push(pools.map(m => m.pool_code))
+    await pending
+    members = pools
+    await route.fulfill({ json: { ok: true, orphan: pools.length === 0 } })
+  })
+
+  await page.goto('/admin/channels')
+  await page.getByRole('row').filter({ hasText: CHANNEL.name }).getByRole('button', { name: '编辑', exact: true }).click()
+  const editor = page.locator('[data-slot=channel-edit-workspace]')
+  const aside = editor.locator('aside')
+  const section = editor.locator('#channel-pools')
+  const save = section.locator('[data-channel-save=pools]')
+  const check = (name: string) => section.getByRole('checkbox', { name, exact: true })
+  await editor.getByRole('tab', { name: '模型与调度池' }).click()
+  await section.locator('summary').click()
+  await expect(aside).toContainText('default')
+  await expect(save).toBeDisabled()
+  await check('vip').check()
+  await expect(aside).toContainText('default, vip')
+  await expect(aside).toContainText('未保存')
+  await expect(editor.locator('footer').getByRole('button', { name: '保存渠道设置' })).toBeDisabled()
+  await save.click()
+  await expect(save).toHaveAttribute('aria-busy', 'true')
+  await expect(save).toBeDisabled()
+  await check('fast').check()
+  await expect(aside).toContainText('default, vip, fast')
+  await expect.poll(() => posts).toEqual([['default', 'vip']])
+  const readback = page.waitForResponse('**/admin/channels?*')
+  release()
+  await readback
+  await expect(save).toBeEnabled()
+  await expect(section.locator('summary')).toContainText('default, vip, fast')
+  await expect(aside).toContainText('default, vip, fast')
+  await expect(aside).toContainText('未保存')
+  await save.click()
+  await expect(aside).not.toContainText('未保存')
+  await expect(aside).toContainText('default, vip, fast')
+  await expect(save).toBeDisabled()
+
+  for (const name of ['default（内置默认池）', 'vip', 'fast']) await check(name).uncheck()
+  await expect(aside).toContainText('未加入')
+  await expect(aside).toContainText('未保存')
+  await save.click()
+  await expect(aside).not.toContainText('未保存')
+  await expect(aside).toContainText('未加入')
+  await expect(save).toBeDisabled()
+  await page.getByRole('button', { name: '返回列表' }).click()
+  members = [{ ...CHANNEL.pool_members[0], pool_code: 'vip' }]
+  const search = page.getByPlaceholder('按名称或地址搜索')
+  await search.fill(CHANNEL.name)
+  const updated = page.waitForResponse(response => {
+    const url = new URL(response.url())
+    return url.pathname === '/admin/channels' && url.searchParams.get('q') === CHANNEL.name
+  })
+  await search.press('Enter')
+  await updated
+  await page.locator('#channels-tabs-edit').click()
+  await expect(aside).toContainText('vip')
+  await expect(check('vip')).toBeChecked()
+  await expect(save).toBeDisabled()
+  expect(posts).toEqual([['default', 'vip'], ['default', 'vip', 'fast'], []])
+})
+
 test('渠道抽屉其余页签：凭证轮换单独提交且清空输入；拉上游模型并入清单；调度页签的成本随保存走，池成员单独保存并按覆盖值落体；新建同时带池成员', async ({ page }) => {
   // 一条用例走完编辑四个页签再新建两次，含查询失败重试的退避，超出默认 20s
   test.setTimeout(45_000)

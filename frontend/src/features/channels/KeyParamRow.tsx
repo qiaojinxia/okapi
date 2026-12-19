@@ -1,4 +1,4 @@
-import { useMutation } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Clock3, RotateCcw, TriangleAlert } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -7,12 +7,14 @@ import { parseLimit } from './account-controls/policy'
 import { OAuthKeyHealth } from './oauth-key-health'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Input, Label } from '@/components/ui/input'
+import { Field } from '@/components/ui/field'
+import { Input } from '@/components/ui/input'
 import { OptionalSection } from '@/components/ui/optional-section'
 import { toast } from '@/components/ui/toast'
 import { apiFetch } from '@/lib/api'
 import { describeError } from '@/lib/i18n'
 import { dateTimeFormat } from '@/lib/intl-cache'
+import { qk } from '@/lib/query-keys'
 import { cn } from '@/lib/utils'
 
 interface KeyRecoveryProps {
@@ -99,44 +101,52 @@ export function KeyParamRow({
   const [weight, setWeight] = useState(String(row.weight))
   const [conc, setConc] = useState(row.max_concurrency === null ? '' : String(row.max_concurrency))
 
+  const [expanded, setExpanded] = useState(Boolean(defaultOpen))
+  const [saved, setSaved] = useState({ weight: row.weight, max_concurrency: row.max_concurrency })
   const limit = parseLimit(conc)
   const parsedWeight = parseLimit(weight)
   const validConcurrency = limit !== null && (limit === undefined || limit <= 2_147_483_647)
   const validWeight = parsedWeight != null && parsedWeight <= 2_147_483_647
-  const valid = validConcurrency && validWeight
-
-  const [saved, setSaved] = useState({ weight, conc })
-  const dirty = saved.weight !== weight || saved.conc !== conc
+  const weightError = validWeight ? undefined : t(parsedWeight == null ? 'admin:channelKeyWeightPositive' : 'admin:channelKeyWeightInvalid')
+  const concurrencyError = validConcurrency ? undefined : t(limit === null ? 'admin:channelKeyConcurrencyPositive' : 'admin:channelConcurrencyInvalid')
   const issue = !validWeight ? 'weight' : !validConcurrency ? 'concurrency' : undefined
+  const patch: Partial<typeof saved> = {}
+  if (validWeight && parsedWeight !== saved.weight) patch.weight = parsedWeight
+  if (validConcurrency && (limit ?? null) !== saved.max_concurrency) patch.max_concurrency = limit ?? null
+  const dirty = Boolean(issue) || Object.keys(patch).length > 0
   useEffect(() => onDirtyChange?.(row.id, dirty, issue), [row.id, dirty, issue, onDirtyChange])
+
   const group = `channel:${channelId}`
   const action = `${group}:key:${row.id}`
-  const label = (values: typeof saved) => {
-    const both = values.weight !== saved.weight && values.conc !== saved.conc
-    const field = both ? t('admin:channelKeyOptions') : t(values.weight !== saved.weight ? 'admin:keyWeight' : 'admin:keyConcurrency')
-    return showIdentity ? t('admin:channelKeyLabel', { id: row.id, field }) : t('admin:channelKeyOptions')
+  const label = (submitted: typeof patch) => {
+    if (!showIdentity) return t('admin:channelKeyOptions')
+    const field = submitted.weight === undefined ? t('admin:keyConcurrency')
+      : submitted.max_concurrency === undefined ? t('admin:keyWeight') : t('admin:channelKeyOptions')
+    return t('admin:channelKeyLabel', { id: row.id, field })
   }
+  const client = useQueryClient()
+  const mutationKey = [...qk.adminChannels, channelId, 'keys', row.id] as const
   const save = useMutation({
-    mutationFn: (values: typeof saved) =>
-      apiFetch(`/admin/channels/${channelId}/keys/${row.id}`, {
-        method: 'PATCH',
-        body: {
-          weight: values.weight !== saved.weight ? parseLimit(values.weight) : undefined,
-          max_concurrency: values.conc !== saved.conc ? parseLimit(values.conc) ?? null : undefined,
-        },
-      }),
-    onSuccess: (_, values) => {
-      const section = label(values)
-      setSaved(values)
+    mutationKey,
+    mutationFn: (submitted: typeof patch) => apiFetch(`/admin/channels/${channelId}/keys/${row.id}`, {
+      method: 'PATCH', body: submitted,
+    }),
+    onSuccess: (_, submitted) => {
+      const section = label(submitted)
+      setSaved(previous => ({ ...previous, ...submitted }))
       toast(t('admin:channelKeySaved', { section }), { tone: 'success', action, save: { group, label: section } })
       onDone()
     },
-    onError: (error, values) => {
-      toast(t('admin:channelKeyFailed', { section: label(values) }), { tone: 'error', action, description: describeError(error) })
+    onError: (error, submitted) => {
+      toast(t('admin:channelKeyFailed', { section: label(submitted) }), { tone: 'error', action, description: describeError(error) })
     },
   })
 
-  const summary = t('admin:channelKeySummary', { concurrency: conc || t('admin:channelLimitUnlimited'), weight })
+  const failed = showIdentity && save.isError && !issue
+    && save.variables.weight === patch.weight && save.variables.max_concurrency === patch.max_concurrency
+  const summary = !expanded && validWeight && validConcurrency
+    ? t('admin:channelKeySummary', { concurrency: limit ?? t('admin:channelLimitUnlimited'), weight: parsedWeight })
+    : ''
   const failures = row.status === 1 && row.failed_count > 0 ? t('admin:keyFails', { n: row.failed_count }) : ''
   return (
     <div data-slot="channel-key-row" data-dirty={dirty || undefined} className={cn('min-w-0 border-t border-border', showIdentity ? 'py-1' : 'first:border-t-0')}>
@@ -145,29 +155,32 @@ export function KeyParamRow({
         : <KeyRecovery row={row} channelId={channelId} onDone={onDone} showIdentity />)}
       <div className="min-w-0">
         <OptionalSection id={`channel-key-options-${row.id}`} title={t('admin:channelKeyOptions')} defaultOpen={defaultOpen}
-          error={!validWeight ? t('admin:channelKeyWeightInvalid') : !validConcurrency ? t('admin:channelConcurrencyInvalid') : undefined}
-          dirtyLabel={dirty ? t('admin:regUnsaved') : undefined}
-          summary={valid ? [summary, failures].filter(Boolean).join(' · ') : failures}>
-          <div className="flex flex-wrap items-end gap-2 max-md:[&_input]:h-11">
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor={`kc-${row.id}`}>{t('admin:keyConcurrency')}</Label>
-              <Input aria-invalid={!validConcurrency} id={`kc-${row.id}`} className="w-24" value={conc}
-                placeholder={t('team:noLimit')} inputMode="numeric" onChange={e => setConc(e.target.value)} />
+          onOpenChange={setExpanded}
+          error={expanded ? undefined : [weightError, concurrencyError].filter(Boolean).join(' ')}
+          dirtyLabel={dirty && !issue ? t('admin:channelKeyUnsaved') : undefined}
+          summary={[summary, failures].filter(Boolean).join(' · ')}>
+          <div className="@container/key flex flex-wrap items-start gap-3">
+            <div className="grid w-full min-w-0 grid-cols-2 items-start gap-3 sm:max-w-[22rem] md:@min-[29rem]/key:flex-1">
+              <Field htmlFor={`kc-${row.id}`} label={t('admin:keyConcurrency')} error={expanded ? concurrencyError : undefined}>
+                <Input id={`kc-${row.id}`} className="min-w-0 h-11 md:h-9 px-2 tabular-nums" value={conc}
+                  aria-invalid={!validConcurrency} placeholder={t('team:noLimit')} inputMode="numeric" onChange={e => setConc(e.target.value)} />
+              </Field>
+              <Field htmlFor={`kw-${row.id}`} label={t('admin:keyWeight')} error={expanded ? weightError : undefined}>
+                <Input id={`kw-${row.id}`} className="min-w-0 h-11 md:h-9 px-2 tabular-nums" value={weight}
+                  aria-invalid={!validWeight} inputMode="numeric" onChange={e => setWeight(e.target.value)} />
+              </Field>
             </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor={`kw-${row.id}`}>{t('admin:keyWeight')}</Label>
-              <Input aria-invalid={!validWeight} id={`kw-${row.id}`} className="w-20" value={weight}
-                inputMode="numeric" onChange={e => setWeight(e.target.value)} />
-            </div>
-            <div className="flex h-9 items-center max-md:h-11">
-              <Button data-channel-save="keys" size="sm" variant={dirty ? 'default' : 'outline'} className="max-md:min-h-11"
-                aria-describedby={showIdentity && save.isError ? `key-save-error-${row.id}` : undefined}
-                disabled={save.isPending || !valid || !dirty} onClick={() => save.mutate({ weight, conc })}>
-                {t('admin:saveKeyOptions')}
-              </Button>
-            </div>
+            <Button data-channel-save="keys" size="sm" variant={defaultOpen && dirty ? 'default' : 'outline'}
+              className="h-11 w-full shrink-0 sm:max-w-[22rem] md:h-9 md:@min-[29rem]/key:mt-5.5 md:@min-[29rem]/key:w-auto"
+              aria-describedby={failed ? `key-save-error-${row.id}` : undefined}
+              loading={save.isPending} disabled={Boolean(issue) || !dirty}
+              onClick={() => {
+                if (!client.isMutating({ mutationKey })) save.mutate(patch)
+              }}>
+              {t('admin:saveKeyOptions')}
+            </Button>
           </div>
-          {showIdentity && save.isError && <p id={`key-save-error-${row.id}`} className="text-xs text-destructive-ink">
+          {failed && <p id={`key-save-error-${row.id}`} className="text-xs text-destructive-ink">
             {t('admin:channelKeyFailed', { section: label(save.variables) })} · {describeError(save.error)}
           </p>}
         </OptionalSection>

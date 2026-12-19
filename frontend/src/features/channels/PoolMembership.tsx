@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useLayoutEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -205,28 +205,40 @@ function membershipKey(members: PoolMember[]) {
   ]))
 }
 
+export interface PoolDraft {
+  codes: string[]
+  dirty: boolean
+}
+
+interface PoolMembershipProps {
+  channelId: number
+  current: PoolMember[]
+  defaultOpen?: boolean
+  onDone: () => void
+  onPoolsChange?: (draft: PoolDraft) => void
+}
+
 /// 编辑态：编辑器 + 单独保存（成员关系是独立端点，审计为 channel.set_pools）。
 export function PoolMembership({
   channelId,
   current,
   defaultOpen,
   onDone,
-  onDirtyChange,
-}: {
-  channelId: number
-  current: PoolMember[]
-  defaultOpen?: boolean
-  onDone: () => void
-  onDirtyChange?: (dirty: boolean) => void
-}) {
+  onPoolsChange,
+}: PoolMembershipProps) {
   const { t } = useTranslation()
+  const source = membershipKey(current)
   const [members, setMembers] = useState<PoolMember[]>(current)
-  const [savedKey, setSavedKey] = useState(() => membershipKey(current))
-  const dirty = membershipKey(members) !== savedKey
+  const [saved, setSaved] = useState({ source, key: source })
+  const dirty = membershipKey(members) !== saved.key
+  if (source !== saved.source) {
+    setSaved({ source, key: source })
+    if (!dirty) setMembers(current)
+  }
 
-  useEffect(() => {
-    onDirtyChange?.(dirty)
-  }, [dirty, onDirtyChange])
+  useLayoutEffect(() => {
+    onPoolsChange?.({ codes: members.map(m => m.pool_code), dirty })
+  }, [members, dirty, onPoolsChange])
 
   const action = `channel:${channelId}:pools`
   const client = useQueryClient()
@@ -239,7 +251,7 @@ export function PoolMembership({
         body: { pools: submitted },
       }),
     onSuccess: (r, submitted) => {
-      setSavedKey(membershipKey(submitted))
+      setSaved(previous => ({ ...previous, key: membershipKey(submitted) }))
       toast(t(r.orphan ? 'admin:poolsSavedOrphan' : 'admin:poolsSaved'), {
         tone: 'success', action,
         save: r.orphan ? undefined : { group: `channel:${channelId}`, label: t('admin:poolMembership') },
@@ -275,7 +287,8 @@ export function PoolMembership({
         size="sm"
         variant="outline"
         className="self-start"
-        disabled={!dirty || save.isPending}
+        loading={save.isPending}
+        disabled={!dirty}
         onClick={() => {
           if (!client.isMutating({ mutationKey })) save.mutate(members)
         }}
