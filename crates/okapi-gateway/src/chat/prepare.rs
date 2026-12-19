@@ -244,20 +244,6 @@ async fn resolve_fallbacks(
     }
 }
 
-struct FallbackFreezeCtx<'a> {
-    key: &'a AuthedKey,
-    book: &'a PriceBook,
-    calc: &'a CalcContext,
-    info: &'a ProbeInfo,
-    ingress: Ingress,
-    canonical: &'a str,
-    meta: &'a ResolvedModel,
-    quoted: &'a PrimaryQuote,
-    prefs: &'a super::super::routing_prefs::RoutingPrefs,
-    configured_pools: &'a [&'a str],
-    include_fallbacks: bool,
-}
-
 struct FrozenReservation {
     reserved_amount: Money,
     reserved_tokens: u64,
@@ -269,19 +255,24 @@ struct FrozenReservation {
 /// fallback after the hold has already been established.
 async fn freeze_reservation(
     state: &AppState,
-    ctx: &FallbackFreezeCtx<'_>,
+    ctx: &QuoteCtx<'_>,
+    quoted: &PrimaryQuote,
+    prefs: &super::super::routing_prefs::RoutingPrefs,
+    configured_pools: &[&str],
 ) -> Result<FrozenReservation, AppError> {
-    let mut reserved_amount = ctx.quoted.est_quote.amount;
-    let mut reserved_tokens = reserved_token_count(&ctx.quoted.est_usage);
+    let mut reserved_amount = quoted.est_quote.amount;
+    let mut reserved_tokens = reserved_token_count(&quoted.est_usage);
     let mut fallback_models = Vec::new();
     let mut reservation_candidates = vec![super::super::reservation::Candidate::new(
         "primary",
         ctx.canonical,
         ctx.calc.model.as_str(),
-        ctx.quoted.est_usage,
-        &ctx.quoted.est_quote,
+        quoted.est_usage,
+        &quoted.est_quote,
     )?];
-    if ctx.include_fallbacks {
+    let include_fallbacks =
+        prefs.allow_fallbacks && ctx.response_parent.is_none() && ctx.pin.is_none();
+    if include_fallbacks {
         let eligible: Vec<&str> = ctx
             .meta
             .fallback_models
@@ -290,7 +281,7 @@ async fn freeze_reservation(
             .map(String::as_str)
             .collect();
         for (fallback, hints) in
-            resolve_fallbacks(state, ctx.canonical, &eligible, ctx.configured_pools).await?
+            resolve_fallbacks(state, ctx.canonical, &eligible, configured_pools).await?
         {
             let mut fallback_calc = ctx.calc.clone();
             fallback_calc.model = ModelCode::from(fallback.canonical.as_str());
@@ -302,13 +293,12 @@ async fn freeze_reservation(
             let fallback_usage = with_admission_hints(
                 TokenUsage {
                     completion_tokens: fallback_cap.saturating_mul(ctx.info.choices),
-                    ..ctx.quoted.estimate.base_usage
+                    ..quoted.estimate.base_usage
                 },
                 hints,
             );
             // 兜底链里没给工具定价、报价失败、超单价上限或冻结失败的备选直接跳过，不拖垮主模型
-            if !ctx
-                .quoted
+            if !quoted
                 .estimate
                 .server_tools
                 .allows_fallback(ctx.book, &fallback_calc.model)
@@ -316,14 +306,14 @@ async fn freeze_reservation(
                 continue;
             }
             let Ok(quote) =
-                ctx.quoted
+                quoted
                     .estimate
                     .server_tools
                     .quote(ctx.book, &fallback_calc, fallback_usage)
             else {
                 continue;
             };
-            if price_above_max(&quote, ctx.prefs).is_some() {
+            if price_above_max(&quote, prefs).is_some() {
                 continue;
             }
             let candidate = match super::super::reservation::Candidate::new(
@@ -534,7 +524,15 @@ async fn authenticate_and_resolve(
     state: &AppState,
     headers: &HeaderMap,
     info: &ProbeInfo,
-) -> Result<(Arc<AuthedKey>, ResolvedModel, Option<ReasoningDirective>, Option<String>), AppError> {
+) -> Result<
+    (
+        Arc<AuthedKey>,
+        ResolvedModel,
+        Option<ReasoningDirective>,
+        Option<String>,
+    ),
+    AppError,
+> {
     let key = match &info.authenticated {
         Some(key) => Arc::clone(key),
         None => super::super::auth::authenticate_data_plane(state, headers).await?,
@@ -553,14 +551,21 @@ async fn authenticate_and_resolve(
     Ok((key, meta, directive, variant))
 }
 
-struct PrimaryQuoteCtx<'a> {
+struct QuoteCtx<'a> {
+    key: &'a AuthedKey,
+    meta: &'a ResolvedModel,
+    canonical: &'a str,
     book: &'a PriceBook,
     calc: &'a CalcContext,
+    ingress: Ingress,
+    info: &'a ProbeInfo,
+    body: &'a Bytes,
+    parsed: Option<&'a serde_json::Value>,
+    directive: Option<ReasoningDirective>,
     stored_policy: &'a StoredPoolPolicy,
     following: &'a [&'a str],
     pin: Option<&'a super::super::channel_test::ChannelPin>,
-    info: &'a ProbeInfo,
-    canonical: &'a str,
+    response_parent: Option<&'a ResponseParent>,
 }
 
 struct PrimaryQuote {
@@ -573,7 +578,7 @@ struct PrimaryQuote {
 
 async fn quote_primary_request(
     state: &AppState,
-    ctx: &PrimaryQuoteCtx<'_>,
+    ctx: &QuoteCtx<'_>,
     mut estimate: PrimaryEstimate,
 ) -> Result<PrimaryQuote, AppError> {
     let req_features = okapi_domain::pool_policy::RequestFeatures {
@@ -618,6 +623,21 @@ async fn enforce_request_filter(
     Ok(())
 }
 
+async fn quote_and_freeze(
+    state: &AppState,
+    ctx: &QuoteCtx<'_>,
+) -> Result<(PrimaryQuote, RequestIntent, FrozenReservation), AppError> {
+    let estimate = estimate_primary_usage(ctx.ingress, ctx.info, ctx.meta, ctx.body, ctx.parsed)?;
+    let quoted = quote_primary_request(state, ctx, estimate).await?;
+    let intent = resolve_request_intent(ctx.body, ctx.parsed, ctx.directive, &quoted.est_quote)?;
+    let configured_pools: Vec<&str> = ctx.pin.map_or_else(
+        || ctx.key.pool_chain(),
+        |p| p.pools.iter().map(String::as_str).collect(),
+    );
+    let frozen = freeze_reservation(state, ctx, &quoted, &intent.prefs, &configured_pools).await?;
+    Ok((quoted, intent, frozen))
+}
+
 // HTTP 与 Responses WS 每轮共用的鉴权、限额、报价与预扣链。
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn prepare_chat(
@@ -633,69 +653,60 @@ pub(super) async fn prepare_chat(
     let (key, meta, directive, variant) = authenticate_and_resolve(state, headers, info).await?;
     let canonical = meta.canonical.clone();
     // 鉴权与模型白名单通过后再按需解析请求体，避免未认证流量白耗解析开销。
-    let owned_parsed = parsed.is_none().then(|| serde_json::from_slice(body).ok()).flatten();
+    let owned_parsed = parsed
+        .is_none()
+        .then(|| serde_json::from_slice(body).ok())
+        .flatten();
     let parsed = parsed.or(owned_parsed.as_ref());
-    enforce_request_filter(
-        state,
-        okapi_engine::content_filter::FilterContext {
-            headers,
-            key: &key,
-            request_id,
-            endpoint: ingress.endpoint(),
-            model: &canonical,
-        },
-        parsed,
-    )
-    .await?;
+    let filter_ctx = okapi_engine::content_filter::FilterContext {
+        headers,
+        key: &key,
+        request_id,
+        endpoint: ingress.endpoint(),
+        model: &canonical,
+    };
+    enforce_request_filter(state, filter_ctx, parsed).await?;
 
     let book = state.pricebook.load();
     let pin = super::super::channel_test::current();
     let serving =
         super::super::candidates::serving_chain(state, &canonical, &key.pool_chain()).await;
-    let primary_pool = serving.first().map_or(okapi_store::channels::DEFAULT_POOL, String::as_str);
+    let primary_pool = serving
+        .first()
+        .map_or(okapi_store::channels::DEFAULT_POOL, String::as_str);
     let following: Vec<&str> = serving.iter().skip(1).map(String::as_str).collect();
     let prefetched =
         prefetch_admission_inputs(state, &book, &key, ingress, body, parsed, primary_pool).await?;
-    let response_parent = prefetched.response_parent;
     let now = chrono::Utc::now();
     // 计价名（§11.25）：变体有价用变体，否则回退基座；路由仍用 `canonical`。
     let billing_model = variant
         .filter(|v| book.has_model(&ModelCode::from(v.as_str())))
         .unwrap_or_else(|| canonical.clone());
     let calc = super::super::admission::calc_context(
-        &key, &billing_model, prefetched.rules_in, now, info.service_tier.clone(),
+        &key,
+        &billing_model,
+        prefetched.rules_in,
+        now,
+        info.service_tier.clone(),
     );
-    let estimate = estimate_primary_usage(ingress, info, &meta, body, parsed)?;
-    let quote_ctx = PrimaryQuoteCtx {
+    let response_parent = prefetched.response_parent;
+    let quote_ctx = QuoteCtx {
+        key: &key,
+        meta: &meta,
+        canonical: &canonical,
         book: &book,
         calc: &calc,
+        ingress,
+        info,
+        body,
+        parsed,
+        directive,
         stored_policy: &prefetched.stored_policy,
         following: &following,
         pin: pin.as_ref(),
-        info,
-        canonical: &canonical,
+        response_parent: response_parent.as_ref(),
     };
-    let quoted = quote_primary_request(state, &quote_ctx, estimate).await?;
-    let intent = resolve_request_intent(body, parsed, directive, &quoted.est_quote)?;
-    let configured_pools: Vec<&str> = pin.as_ref().map_or_else(
-        || key.pool_chain(),
-        |p| p.pools.iter().map(String::as_str).collect(),
-    );
-    let freeze_ctx = FallbackFreezeCtx {
-        key: &key,
-        book: &book,
-        calc: &calc,
-        info,
-        ingress,
-        canonical: &canonical,
-        meta: &meta,
-        quoted: &quoted,
-        prefs: &intent.prefs,
-        configured_pools: &configured_pools,
-        include_fallbacks: intent.prefs.allow_fallbacks && response_parent.is_none() && pin.is_none(),
-    };
-    let frozen = freeze_reservation(state, &freeze_ctx).await?;
-
+    let (quoted, intent, frozen) = quote_and_freeze(state, &quote_ctx).await?;
     prefetched.member_limit_result?;
     super::super::admission::check_group_and_model_rates(state, &key, &canonical).await?;
     let archive_policy = state.conversation_archive_policy().await;

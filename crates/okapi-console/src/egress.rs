@@ -10,8 +10,8 @@
 
 use axum::http::StatusCode;
 use okapi_api::codes;
-use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
+use okapi_kernel::state::CoreState;
 use okapi_providers::http::ProxyEndpoint;
 use okapi_store::AuthedKey;
 use okapi_store::auth::PermScope;

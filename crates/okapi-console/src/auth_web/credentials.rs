@@ -89,12 +89,10 @@ pub async fn session_key(
         state.sched.auth_del(hash).await;
     }
     let mut response = Json(json!({ "key_id": key_id, "api_key": token })).into_response();
-    response
-        .headers_mut()
-        .insert(
-            header::CACHE_CONTROL,
-            axum::http::HeaderValue::from_static("no-store, private"),
-        );
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("no-store, private"),
+    );
     Ok(response)
 }
 
@@ -426,12 +424,10 @@ pub async fn create_key(
         "copy_available": ciphertext.is_some(),
     }))
     .into_response();
-    response
-        .headers_mut()
-        .insert(
-            header::CACHE_CONTROL,
-            axum::http::HeaderValue::from_static("no-store, private"),
-        );
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("no-store, private"),
+    );
     Ok(response)
 }
 

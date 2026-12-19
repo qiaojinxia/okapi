@@ -237,12 +237,12 @@ async fn refresh_one(
         match channel_balance::fetch(&state.upstreams.pass, probe, base, &credential, &outbound)
             .await
         {
-        Ok(balance) => balance,
-        Err(error) => {
-            tracing::warn!(channel_id, ?error, "channel balance could not be read");
-            return Outcome::Failed;
-        }
-    };
+            Ok(balance) => balance,
+            Err(error) => {
+                tracing::warn!(channel_id, ?error, "channel balance could not be read");
+                return Outcome::Failed;
+            }
+        };
     let mut record = channel_balance::record(channel_id, probe, &balance);
     record["auto"] = json!(true);
     state

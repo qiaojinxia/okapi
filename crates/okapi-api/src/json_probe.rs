@@ -136,8 +136,7 @@ mod tests {
         assert!(!escaped.key.0);
         assert!(matches!(escaped.s, Some(Cow::Owned(ref v)) if v == "a\nb"));
 
-        let wrong: Probe<'_> =
-            serde_json::from_str(r#"{"key":{"a":1},"s":[1,2],"n":-3}"#).unwrap();
+        let wrong: Probe<'_> = serde_json::from_str(r#"{"key":{"a":1},"s":[1,2],"n":-3}"#).unwrap();
         assert!(wrong.key.0);
         assert_eq!(wrong.s, None);
         assert_eq!(wrong.n, None);

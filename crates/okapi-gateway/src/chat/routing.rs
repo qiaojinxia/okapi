@@ -251,16 +251,18 @@ async fn apply_runtime_gates(
         (sticky_hit, active_cooldowns, warm_key, retained)
     } else {
         let (sticky_hit, active_cooldowns, retained) = Box::pin(async {
-            let retain_fut = bill.state.retain_margin_ok_ordered(
-                &bill.group,
-                candidates,
-                quota_order,
-                None,
-            );
+            let retain_fut =
+                bill.state
+                    .retain_margin_ok_ordered(&bill.group, candidates, quota_order, None);
             tokio::join!(sticky_fut, cooldown_fut, retain_fut)
         })
         .await;
-        (sticky_hit, active_cooldowns, warm_key_of(sticky_hit), retained)
+        (
+            sticky_hit,
+            active_cooldowns,
+            warm_key_of(sticky_hit),
+            retained,
+        )
     };
     // 跳过处于 `(channel_key, model)` Redis 冷却中的候选；管理员点名测试（pin）不受冷却过滤。
     let mut next_model_cooldown: Option<i64> = None;
@@ -328,7 +330,10 @@ pub(super) async fn eligible_candidates(
         candidates.insert(0, hit);
     }
 
-    Ok((candidates.with_warm_key(affinity.warm_key), affinity.sticky_key))
+    Ok((
+        candidates.with_warm_key(affinity.warm_key),
+        affinity.sticky_key,
+    ))
 }
 
 /// 额度预判用的请求形状：冷启动与热请求各按价簿折一次 API 等价美元，与结算同一个计价器。

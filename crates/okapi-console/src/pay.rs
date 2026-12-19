@@ -400,8 +400,16 @@ pub async fn place_order(
             .await
         }
         "wechat" => {
-            wechat::create_order(state, pass, user_id, amount_micro, &order_no, plan, item_name)
-                .await
+            wechat::create_order(
+                state,
+                pass,
+                user_id,
+                amount_micro,
+                &order_no,
+                plan,
+                item_name,
+            )
+            .await
         }
         _ => Err(AppError::bad_request().with_param("gateway")),
     }

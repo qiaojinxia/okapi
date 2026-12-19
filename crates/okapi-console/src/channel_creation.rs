@@ -1,7 +1,7 @@
 //! Validated creation settings shared by API keys and account authorization plugins.
 use super::admin::{self, PoolMemberReq};
-use okapi_kernel::state::CoreState;
 use okapi_kernel::error::AppError;
+use okapi_kernel::state::CoreState;
 use serde::Deserialize;
 use serde_json::{Value, json};
 

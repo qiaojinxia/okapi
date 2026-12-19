@@ -168,7 +168,10 @@ mod tests {
     fn parses_refused_betas_from_error_message() {
         let body = br#"{"error":{"message":"Unexpected value(s) `alpha`, `beta-2` for the `anthropic-beta` header"}}"#;
         assert_eq!(refused_betas(body), vec!["alpha", "beta-2"]);
-        assert!(refused_betas(br#"{"error":{"message":"other error"}}"#).is_empty());
+        assert_eq!(
+            refused_betas(br#"{"error":{"message":"other error"}}"#),
+            Vec::<String>::new()
+        );
     }
 
     #[test]
@@ -178,13 +181,22 @@ mod tests {
         let t0 = Instant::now();
         latch.record_at("s1", &["a"], t0);
         latch.record_at("s1", &["b"], t0 + Duration::from_secs(1));
-        assert_eq!(latch.drop_refused_at("s1", "a, b, c", &["a"], t0 + Duration::from_secs(2)), "a,c");
+        assert_eq!(
+            latch.drop_refused_at("s1", "a, b, c", &["a"], t0 + Duration::from_secs(2)),
+            "a,c"
+        );
 
         // 超出容量时淘汰最早的 `a`
         latch.record_at("s1", &["c"], t0 + Duration::from_secs(2));
-        assert_eq!(latch.drop_refused_at("s1", "a, b, c", &[], t0 + Duration::from_secs(3)), "a");
+        assert_eq!(
+            latch.drop_refused_at("s1", "a, b, c", &[], t0 + Duration::from_secs(3)),
+            "a"
+        );
 
         // TTL 到期后恢复
-        assert_eq!(latch.drop_refused_at("s1", "a, b, c", &[], t0 + ttl + Duration::from_secs(2)), "a,b,c");
+        assert_eq!(
+            latch.drop_refused_at("s1", "a, b, c", &[], t0 + ttl + Duration::from_secs(2)),
+            "a,b,c"
+        );
     }
 }

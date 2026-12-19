@@ -264,19 +264,6 @@ impl AppState {
         self.data_plane = Some(bridge);
         self
     }
-
-    /// Borrow the in-process data-plane bridge, failing closed with 503 if unattached.
-    pub fn data_plane(
-        &self,
-    ) -> Result<&dyn crate::bridge::DataPlaneBridge, okapi_kernel::error::AppError> {
-        self.data_plane.as_deref().ok_or_else(|| {
-            okapi_kernel::error::AppError::new(
-                axum::http::StatusCode::SERVICE_UNAVAILABLE,
-                okapi_api::codes::OVERLOADED,
-            )
-            .with_param("data_plane_unavailable")
-        })
-    }
 }
 
 #[cfg(test)]

@@ -438,7 +438,8 @@ async fn prepare_target(
     } else {
         let provider = trim_non_empty(spec.provider.as_deref())
             .ok_or_else(|| AppError::bad_request().with_param("provider"))?;
-        let prepared = super::channel_creation::prepare(state, &provider, spec.options, scope).await?;
+        let prepared =
+            super::channel_creation::prepare(state, &provider, spec.options, scope).await?;
         let name = super::identifiers::ensure_display_name(
             "name",
             spec.name.as_deref().unwrap_or_default(),
@@ -653,15 +654,27 @@ fn map_session_auth_error(
             AppError::new(StatusCode::BAD_REQUEST, "oauth_session_key_invalid")
         }
         SessionAuthError::CloudflareBlocked => {
-            tracing::warn!(provider, ?mode, "oauth session_key blocked by Cloudflare challenge");
+            tracing::warn!(
+                provider,
+                ?mode,
+                "oauth session_key blocked by Cloudflare challenge"
+            );
             AppError::new(StatusCode::BAD_GATEWAY, "oauth_cloudflare_blocked")
         }
         SessionAuthError::OrganizationNotFound => {
-            tracing::warn!(provider, ?mode, "oauth session_key has no matching organization");
+            tracing::warn!(
+                provider,
+                ?mode,
+                "oauth session_key has no matching organization"
+            );
             AppError::new(StatusCode::BAD_REQUEST, "oauth_organization_not_found")
         }
         SessionAuthError::OrgNotAllowed => {
-            tracing::warn!(provider, ?mode, "oauth session_key organization disallows OAuth");
+            tracing::warn!(
+                provider,
+                ?mode,
+                "oauth session_key organization disallows OAuth"
+            );
             AppError::new(StatusCode::FORBIDDEN, "oauth_org_not_allowed")
         }
         SessionAuthError::AuthorizeFailed(reason) => {
@@ -694,9 +707,8 @@ fn map_upstream_exchange_status(err: UpstreamError) -> AppError {
             AppError::new(StatusCode::BAD_GATEWAY, codes::UPSTREAM_ERROR)
                 .with_param(format!("oauth_exchange_status_{status}"))
         }
-        other => {
-            AppError::new(StatusCode::BAD_GATEWAY, codes::UPSTREAM_ERROR).with_param(other.error_code())
-        }
+        other => AppError::new(StatusCode::BAD_GATEWAY, codes::UPSTREAM_ERROR)
+            .with_param(other.error_code()),
     }
 }
 

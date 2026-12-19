@@ -175,7 +175,8 @@ async fn prepare_candidate(
     parsed: &mut Option<serde_json::Value>,
 ) -> Result<PreparedCandidate, UpstreamError> {
     let upstream_model = cand.upstream_model(&bill.model).into_owned();
-    let body_up = build_upstream_body_owned(bill, info, cand, body, &upstream_model, parsed.take())?;
+    let body_up =
+        build_upstream_body_owned(bill, info, cand, body, &upstream_model, parsed.take())?;
     let responses_body = bill.ingress == Ingress::Responses
         || ExecutionPlan::compile(bill.ingress, cand, &bill.model, Requirements::default())
             .is_ok_and(ExecutionPlan::native_responses);
@@ -227,7 +228,11 @@ pub(super) async fn try_model(
                 let rejection = build_error_reply(&err);
                 let channel = (cand.channel_id, cand.channel_key_id);
                 if !can_failover {
-                    return Err(ForwardFailure::app(rejection, ledger.failover, Some(channel)));
+                    return Err(ForwardFailure::app(
+                        rejection,
+                        ledger.failover,
+                        Some(channel),
+                    ));
                 }
                 tracing::debug!(
                     request_id = %bill.request_id,
@@ -235,7 +240,9 @@ pub(super) async fn try_model(
                     code = %rejection.code,
                     "候选组不出上游请求体，换下一个候选"
                 );
-                ledger.build_rejection_reply.get_or_insert((rejection, channel));
+                ledger
+                    .build_rejection_reply
+                    .get_or_insert((rejection, channel));
                 continue;
             }
         };
@@ -272,7 +279,15 @@ pub(super) async fn try_model(
                     ledger.rollback_busy(previous, code);
                     continue;
                 }
-                record_candidate_failure(bill, &cand, code, upstream_status, failure_kind, model_fault).await;
+                record_candidate_failure(
+                    bill,
+                    &cand,
+                    code,
+                    upstream_status,
+                    failure_kind,
+                    model_fault,
+                )
+                .await;
                 ledger.record_retryable(&cand, code, upstream_status, failure_kind);
                 // 先判再自增：拒绝改投时不虚增 failover_count
                 if !can_failover {
@@ -666,9 +681,14 @@ fn try_fallback_responses_to_chat(
         "上游无 /responses，本次改走降级链（可在渠道设置关闭 responses_native）"
     );
     cand.responses_native = false;
-    let Ok(rebuilt) =
-        build_upstream_body(run.bill, run.info, cand, run.raw_body, run.upstream_model, None)
-    else {
+    let Ok(rebuilt) = build_upstream_body(
+        run.bill,
+        run.info,
+        cand,
+        run.raw_body,
+        run.upstream_model,
+        None,
+    ) else {
         return false;
     };
     *body_up = rebuilt;

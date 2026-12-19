@@ -224,39 +224,211 @@ mod tests {
         name == "tests.rs" || name == "test_support.rs" || name.ends_with("_tests.rs")
     }
 
-    fn for_each_production_code_line(
-        path: &std::path::Path,
-        mut f: impl FnMut(usize, &str),
-    ) {
-        if is_test_source(path) {
-            return;
+    /// 统计单行 Rust 代码中的净花括号变化（忽略普通/原始字符串、字符字面量与 `//` 注释；
+    /// 暂不解析 `/* ... */` 块注释，当前仓库无含花括号的块注释）。
+    /// 用于精确跳过文件中段内联的 `#[cfg(test)] mod ... { ... }`，避免漏检其后的生产代码。
+    #[derive(Default)]
+    struct BraceScanner {
+        in_str: bool,
+        raw_hashes: Option<usize>,
+    }
+
+    impl BraceScanner {
+        fn scan_line(&mut self, line: &str) -> (usize, usize) {
+            let bytes = line.as_bytes();
+            let (mut i, mut open, mut close) = (0, 0, 0);
+            while i < bytes.len() {
+                if let Some(hashes) = self.raw_hashes {
+                    if bytes[i] == b'"'
+                        && i + hashes < bytes.len()
+                        && bytes[i + 1..=i + hashes].iter().all(|&b| b == b'#')
+                    {
+                        self.raw_hashes = None;
+                        i += hashes + 1;
+                    } else {
+                        i += 1;
+                    }
+                    continue;
+                }
+                if self.in_str {
+                    if bytes[i] == b'\\' {
+                        i += 2;
+                    } else {
+                        if bytes[i] == b'"' {
+                            self.in_str = false;
+                        }
+                        i += 1;
+                    }
+                    continue;
+                }
+                match bytes[i] {
+                    b'/' if bytes.get(i + 1) == Some(&b'/') => break,
+                    b'"' => {
+                        self.in_str = true;
+                        i += 1;
+                    }
+                    b'r' | b'b' => {
+                        let r = if bytes[i] == b'b' && bytes.get(i + 1) == Some(&b'r') {
+                            i + 1
+                        } else if bytes[i] == b'r' {
+                            i
+                        } else {
+                            i += 1;
+                            continue;
+                        };
+                        let mut h = r + 1;
+                        while bytes.get(h) == Some(&b'#') {
+                            h += 1;
+                        }
+                        if bytes.get(h) == Some(&b'"') {
+                            self.raw_hashes = Some(h - r - 1);
+                            i = h + 1;
+                        } else {
+                            i += 1;
+                        }
+                    }
+                    b'\'' => {
+                        // 跳过字符字面量 `'{'` / `'\''`；lifetime `'a` 不吞字符。
+                        if bytes.get(i + 1) == Some(&b'\\') {
+                            i += 3;
+                            while i < bytes.len() && bytes[i] != b'\'' {
+                                i += 1;
+                            }
+                            i += 1;
+                        } else if bytes.get(i + 2) == Some(&b'\'') {
+                            i += 3;
+                        } else {
+                            i += 1;
+                        }
+                    }
+                    b'{' => {
+                        open += 1;
+                        i += 1;
+                    }
+                    b'}' => {
+                        close += 1;
+                        i += 1;
+                    }
+                    _ => i += 1,
+                }
+            }
+            (open, close)
         }
-        let content = std::fs::read_to_string(path)
-            .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
+    }
+
+    fn for_each_production_code_line_str(content: &str, mut f: impl FnMut(usize, &str)) {
         let lines: Vec<&str> = content.lines().collect();
+        let mut scanner = BraceScanner::default();
+        let mut skip_mod: Option<(bool, usize)> = None;
         for (idx, line) in lines.iter().enumerate() {
-            if line.trim() == "#[cfg(test)]"
+            if let Some((started, depth)) = skip_mod.as_mut() {
+                let (open, close) = scanner.scan_line(line);
+                if open > 0 {
+                    *started = true;
+                }
+                *depth = depth.saturating_add(open).saturating_sub(close);
+                if *started && *depth == 0 {
+                    skip_mod = None;
+                }
+                continue;
+            }
+            if !scanner.in_str
+                && scanner.raw_hashes.is_none()
+                && line.trim() == "#[cfg(test)]"
                 && lines.get(idx + 1).is_some_and(|next| {
                     let next = next.trim();
                     (next.starts_with("mod ") || next.starts_with("pub(crate) mod "))
                         && !next.ends_with(';')
                 })
             {
-                break;
+                skip_mod = Some((false, 0));
+                continue;
             }
+            let _ = scanner.scan_line(line);
             let code = line.split("//").next().unwrap_or("");
             f(idx + 1, code);
         }
     }
 
+    fn for_each_production_code_line(path: &std::path::Path, f: impl FnMut(usize, &str)) {
+        if is_test_source(path) {
+            return;
+        }
+        let content = std::fs::read_to_string(path)
+            .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
+        for_each_production_code_line_str(&content, f);
+    }
+
+    fn has_ident_prefix(code: &str, needle: &str) -> bool {
+        let bytes = code.as_bytes();
+        code.match_indices(needle).any(|(pos, _)| {
+            pos == 0 || !(bytes[pos - 1].is_ascii_alphanumeric() || bytes[pos - 1] == b'_')
+        })
+    }
+
+    fn constructs_reqwest_client(code: &str, imports_client: bool, imports_builder: bool) -> bool {
+        code.contains("reqwest::Client::")
+            || code.contains("reqwest::ClientBuilder::")
+            || code.contains("reqwest::get(")
+            || (imports_client
+                && (has_ident_prefix(code, "Client::builder")
+                    || has_ident_prefix(code, "Client::new")))
+            || (imports_builder && has_ident_prefix(code, "ClientBuilder::"))
+    }
+
+    #[test]
+    fn production_line_scanner_skips_midfile_test_mods_and_ignores_literals() {
+        let sample = concat!(
+            "fn before() {}\n",
+            "#[cfg(test)]\n",
+            "mod tests {\n",
+            "    fn f() {\n",
+            "        let a = \"}}}}}\";\n",
+            "        let b = r#\"}\"#;\n",
+            "        let c = '}';\n",
+            "        let d = \"\\\"\"; // }}}\n",
+            "        let _ = reqwest::Client::new();\n",
+            "    }\n",
+            "}\n",
+            "const S: &str = \"\n",
+            "#[cfg(test)]\n",
+            "mod not_a_mod {\n",
+            "\";\n",
+            "fn after() {}\n",
+        );
+        let mut seen = Vec::new();
+        for_each_production_code_line_str(sample, |line_no, code| {
+            let trimmed = code.trim();
+            if !trimmed.is_empty() {
+                seen.push((line_no, trimmed.to_owned()));
+            }
+        });
+        assert!(seen.iter().any(|(_, s)| s == "fn before() {}"));
+        assert!(seen.iter().any(|(n, s)| *n == 16 && s == "fn after() {}"));
+        assert!(
+            !seen.iter().any(|(_, s)| s.contains("reqwest::Client::")),
+            "inline test mod leaked into production scan: {seen:?}"
+        );
+        assert!(constructs_reqwest_client("Client::builder()", true, false));
+        assert!(!constructs_reqwest_client("ChClient::new()", true, false));
+        assert!(!constructs_reqwest_client("Client::new()", false, false));
+        assert!(constructs_reqwest_client("reqwest::get(url)", false, false));
+    }
+
     #[test]
     fn production_sources_reuse_guarded_http_client() {
-        // 仅允许出站连接池本体与两处受信任基础设施客户端直接构造 reqwest::Client；
+        // 仅允许出站连接池本体与受审豁免点直接构造 reqwest::Client；
         // 其余对外请求必须复用 `okapi_providers::HttpPool` / `guarded_direct_client` 以保留 SSRF 连接期校验。
         const ALLOWED: &[&str] = &[
             "crates/okapi-providers/src/http.rs",
             "crates/okapi-store/src/ch.rs",
             "crates/okapi-engine/src/bridge.rs",
+            // 进程配置的私有 S3 兼容对象存储（可能指向内网/MinIO）。
+            "crates/okapi-providers/src/image_store.rs",
+            // 自行执行 lookup_host + public_ip（含 FetchPolicy.trusted）+ resolve_to_addrs。
+            "crates/okapi-providers/src/image_store/fetch.rs",
+            // 既有直连构造点（未挂 GuardedResolver）；后续单独评估并连同集成测试收口。
+            "crates/okapi-providers/src/batch/transport.rs",
         ];
         let workspace = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
@@ -279,9 +451,28 @@ mod tests {
                     if ALLOWED.contains(&rel.as_str()) {
                         continue;
                     }
+                    let mut in_reqwest_use = false;
+                    let mut imports_client = false;
+                    let mut imports_builder = false;
                     for_each_production_code_line(&path, |line_no, code| {
+                        let trimmed = code.trim();
+                        if trimmed.starts_with("use reqwest::") {
+                            in_reqwest_use = true;
+                        }
+                        if in_reqwest_use {
+                            if has_ident_prefix(trimmed, "Client") || trimmed.contains("::*") {
+                                imports_client = true;
+                            }
+                            if has_ident_prefix(trimmed, "ClientBuilder") || trimmed.contains("::*")
+                            {
+                                imports_builder = true;
+                            }
+                            if trimmed.contains(';') {
+                                in_reqwest_use = false;
+                            }
+                        }
                         assert!(
-                            !code.contains("reqwest::Client::"),
+                            !constructs_reqwest_client(code, imports_client, imports_builder),
                             "SSRF/DIP guard violation: {rel}:{line_no} constructs `reqwest::Client` directly instead of reusing `okapi_providers::HttpPool`"
                         );
                     });

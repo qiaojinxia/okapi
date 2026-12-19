@@ -382,9 +382,7 @@ impl HttpPool {
                 claude_account: crate::client_tls::BoringTlsPool::new(
                     crate::client_tls::Shape::Account,
                 )?,
-                browser: crate::client_tls::BoringTlsPool::new(
-                    crate::client_tls::Shape::Browser,
-                )?,
+                browser: crate::client_tls::BoringTlsPool::new(crate::client_tls::Shape::Browser)?,
             }),
         })
     }

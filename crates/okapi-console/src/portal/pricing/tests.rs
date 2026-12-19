@@ -74,9 +74,17 @@ fn endpoint_visibility_unions_the_group_pool_list_and_keeps_provider_boundaries(
     let openai_endpoints: Value = serde_json::from_str(openai.endpoints.get()).unwrap();
     assert_eq!(openai_endpoints["codex"].as_array().unwrap().len(), 5);
     assert_eq!(openai_endpoints["gemini"], json!([]));
-    let codex_default_endpoints: Value =
-        serde_json::from_str(visibility(&signature("codex-default"), &groups).unwrap().endpoints.get()).unwrap();
-    assert_eq!(codex_default_endpoints["codex"].as_array().unwrap().len(), 5);
+    let codex_default_endpoints: Value = serde_json::from_str(
+        visibility(&signature("codex-default"), &groups)
+            .unwrap()
+            .endpoints
+            .get(),
+    )
+    .unwrap();
+    assert_eq!(
+        codex_default_endpoints["codex"].as_array().unwrap().len(),
+        5
+    );
     assert_eq!(
         serde_json::from_str::<Value>(shared.groups.get()).unwrap(),
         json!(["codex", "gemini", "fallback", "combined"])

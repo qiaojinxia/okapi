@@ -6,11 +6,11 @@ use axum::extract::State;
 use axum::http::HeaderMap;
 use okapi_api::permissions;
 use okapi_engine::state::CacheInvalidator;
-use okapi_kernel::state::CoreState;
-use okapi_providers::HttpPool;
 use okapi_kernel::error::AppError;
 use okapi_kernel::extract::Json as ExtractJson;
 use okapi_kernel::extract::Path;
+use okapi_kernel::state::CoreState;
+use okapi_providers::HttpPool;
 use okapi_store::egress;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -58,8 +58,7 @@ pub(super) async fn run_probe(
     proxy_url: &str,
     target: &str,
 ) -> (Value, ProbeOutcome) {
-    match okapi_providers::egress_probe::probe(http, Some(proxy_url), target).await
-    {
+    match okapi_providers::egress_probe::probe(http, Some(proxy_url), target).await {
         Ok(result) => (
             json!({
                 "ok": true, "target": target, "status": result.status,

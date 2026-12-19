@@ -612,12 +612,9 @@ async fn run_balance_expiry(ctx: &MaintenanceContext) -> bool {
         tracing::error!(error = %err, "余额低扫描失败");
         ok = false;
     }
-    if let Err(err) = crate::user_alerts::evaluate_and_notify(
-        &ctx.pg,
-        &ctx.redis,
-        &ctx.state.upstreams.http,
-    )
-    .await
+    if let Err(err) =
+        crate::user_alerts::evaluate_and_notify(&ctx.pg, &ctx.redis, &ctx.state.upstreams.http)
+            .await
     {
         tracing::error!(error = %err, "用户级告警评估失败");
         ok = false;

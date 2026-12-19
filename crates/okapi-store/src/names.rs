@@ -41,7 +41,10 @@ pub async fn channel_labels(
 }
 
 /// 查询 API key 归属的团队成员 ID（旧版结算补偿日志补全用）。
-pub async fn api_key_member_user_id(pool: &PgPool, key_id: i64) -> Result<Option<i64>, sqlx::Error> {
+pub async fn api_key_member_user_id(
+    pool: &PgPool,
+    key_id: i64,
+) -> Result<Option<i64>, sqlx::Error> {
     let row: Option<Option<i64>> =
         sqlx::query_scalar("SELECT member_user_id FROM api_keys WHERE id = $1")
             .bind(key_id)
@@ -58,10 +61,12 @@ pub async fn price_group_ratios(
     if codes.is_empty() {
         return Ok(Vec::new());
     }
-    sqlx::query_as("SELECT group_code, group_ratio::text FROM price_groups WHERE group_code = ANY($1)")
-        .bind(codes)
-        .fetch_all(pool)
-        .await
+    sqlx::query_as(
+        "SELECT group_code, group_ratio::text FROM price_groups WHERE group_code = ANY($1)",
+    )
+    .bind(codes)
+    .fetch_all(pool)
+    .await
 }
 
 /// 批量查询用户名及软删标记（流向图身份标签用；空切片零往返）。
