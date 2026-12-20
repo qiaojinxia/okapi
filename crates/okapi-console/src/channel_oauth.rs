@@ -661,6 +661,17 @@ fn map_session_auth_error(
             );
             AppError::new(StatusCode::BAD_GATEWAY, "oauth_cloudflare_blocked")
         }
+        SessionAuthError::ClientAttestationRequired => {
+            tracing::warn!(
+                provider,
+                ?mode,
+                "oauth session_key rejected by upstream client attestation"
+            );
+            AppError::new(
+                StatusCode::BAD_GATEWAY,
+                "oauth_client_attestation_required",
+            )
+        }
         SessionAuthError::OrganizationNotFound => {
             tracing::warn!(
                 provider,

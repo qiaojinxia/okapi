@@ -3,11 +3,11 @@
 //! 链路对齐 Sub2API `CookieAuth` / `SetupTokenCookieAuth`：
 //! 1. `GET {web_base}/api/organizations`（Chrome TLS/H2 + `Cookie: sessionKey=…`）选出订阅组织 UUID；
 //! 2. `POST {web_base}/v1/oauth/{org_uuid}/authorize` 静默同意并拿到回调里的 `code`（校验 `state`）；
-//! 3. 复用 `anthropic_max::exchange` / `exchange_setup_token` 换取标准 `OAuthCredential`。
+//! 3. 复用 `anthropic_max::exchange` 换取标准 `OAuthCredential`（不再在换码体传 `expires_in`）。
 //!
 //! `sessionKey` 仅在内存里使用一次，绝不落库、不进日志或错误文案。
 
-use super::{CLIENT_ID, REDIRECT_URI, SCOPE, TOKEN_URL, json_body};
+use super::{CLIENT_ID, REDIRECT_URI, REFRESH_SCOPE, TOKEN_URL, json_body};
 use crate::account::{SessionAuthContext, SessionAuthError, SessionAuthMode};
 use crate::error::UpstreamError;
 use crate::oauth::{Pkce, Tokens};
@@ -17,9 +17,10 @@ use std::time::Duration;
 
 pub const WEB_BASE_URL: &str = "https://claude.ai";
 pub const SESSION_KEY_PREFIX: &str = "sk-ant-sid";
+/// 内部 Cookie 授权不申请 Console 专属的 `org:create_api_key`（对齐 Sub2API `ScopeAPI`），
+/// 否则订阅组织会在 `/v1/oauth/{org}/authorize` 直接 400 拒收。
+pub const SESSION_OAUTH_SCOPE: &str = REFRESH_SCOPE;
 pub const SETUP_TOKEN_SCOPE: &str = "user:inference";
-/// `claude setup-token` 申请的 1 年有效期（秒）。
-pub const SETUP_TOKEN_EXPIRES_IN: i64 = 31_536_000;
 
 const SESSION_AUTH_TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_SESSION_KEY_LEN: usize = 512;
@@ -105,7 +106,7 @@ pub async fn authorize(ctx: SessionAuthContext<'_>) -> Result<Tokens, SessionAut
     )
     .await?;
     let scope = match ctx.mode {
-        SessionAuthMode::Oauth => SCOPE,
+        SessionAuthMode::Oauth => SESSION_OAUTH_SCOPE,
         SessionAuthMode::SetupToken => SETUP_TOKEN_SCOPE,
     };
     let code = request_authorization_code(
@@ -124,22 +125,10 @@ pub async fn authorize(ctx: SessionAuthContext<'_>) -> Result<Tokens, SessionAut
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or(TOKEN_URL);
-    let mut tokens = match ctx.mode {
-        SessionAuthMode::Oauth => {
-            super::exchange(ctx.http, token_url, &code, &pkce.verifier, ctx.proxy_url).await?
-        }
-        SessionAuthMode::SetupToken => {
-            super::exchange_setup_token(
-                ctx.http,
-                token_url,
-                &code,
-                &pkce.verifier,
-                SETUP_TOKEN_EXPIRES_IN,
-                ctx.proxy_url,
-            )
-            .await?
-        }
-    };
+    // 对齐 Sub2API（2026-06-23 5bd9368a）：Setup Token 换码不再传 `expires_in`，
+    // 由上游按授权码绑定的 `user:inference` scope 签发长效令牌。
+    let mut tokens =
+        super::exchange(ctx.http, token_url, &code, &pkce.verifier, ctx.proxy_url).await?;
     if ctx.mode == SessionAuthMode::SetupToken && tokens.scope.is_none() {
         tokens.scope = Some(SETUP_TOKEN_SCOPE.to_owned());
     }
@@ -368,7 +357,7 @@ async fn send_browser(
     browser.send(request).await
 }
 
-/// 区分 Cloudflare 质询拦截、组织策略拒绝、sessionKey 失效与其他上游状态错误。
+/// 区分 Cloudflare 质询拦截、上游客户端校验要求、组织策略拒绝、sessionKey 失效与其他上游状态错误。
 fn classify_web_error(
     status: u16,
     headers: &reqwest::header::HeaderMap,
@@ -376,6 +365,9 @@ fn classify_web_error(
 ) -> SessionAuthError {
     if is_cloudflare_challenge(status, headers, body) {
         return SessionAuthError::CloudflareBlocked;
+    }
+    if matches!(status, 400 | 403) && is_client_attestation_required(body) {
+        return SessionAuthError::ClientAttestationRequired;
     }
     if status == 401 {
         return SessionAuthError::InvalidSession;
@@ -427,9 +419,17 @@ fn is_cloudflare_challenge(
     has_cf_marker || (is_html && text.contains("cloudflare"))
 }
 
+fn is_client_attestation_required(body: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(&body[..body.len().min(2048)]).to_ascii_lowercase();
+    text.contains("missing_client_attestation")
+        || text.contains("client_attestation_required")
+        || text.contains("client_attestation_failed")
+}
+
 fn is_org_not_allowed(body: &[u8]) -> bool {
     let text = String::from_utf8_lossy(&body[..body.len().min(2048)]).to_ascii_lowercase();
     text.contains("oauth_org_not_allowed")
+        || text.contains("oauth_not_allowed_for_organization")
         || (text.contains("oauth") && text.contains("not allowed"))
 }
 
@@ -577,6 +577,22 @@ mod tests {
             ),
             SessionAuthError::OrgNotAllowed
         ));
+        assert!(matches!(
+            classify_web_error(
+                403,
+                &json_headers,
+                br#"{"type":"error","error":{"type":"permission_error","message":"OAuth authentication is currently not allowed for this organization.","details":{"error_code":"oauth_not_allowed_for_organization"}}}"#
+            ),
+            SessionAuthError::OrgNotAllowed
+        ));
+        assert!(matches!(
+            classify_web_error(
+                400,
+                &json_headers,
+                br#"{"type":"error","error":{"type":"invalid_request_error","message":"This request couldn't be completed.","details":{"error_code":"missing_client_attestation"}},"request_id":"req_test"}"#
+            ),
+            SessionAuthError::ClientAttestationRequired
+        ));
     }
 
     #[test]
@@ -607,8 +623,7 @@ mod tests {
     }
 
     #[cfg(feature = "mimic-tls")]
-    #[tokio::test]
-    async fn full_session_key_flow_handles_oauth_and_setup_token_modes() {
+    async fn spawn_mock_oauth_server() -> (String, std::sync::Arc<std::sync::Mutex<Vec<Value>>>) {
         use axum::routing::{get, post};
         use std::sync::{Arc, Mutex};
 
@@ -639,8 +654,13 @@ mod tests {
                             assert_eq!(org, "org-sub");
                             seen_auth.lock().unwrap().push(body.clone());
                             let state = body["state"].as_str().unwrap();
+                            let code = if body["scope"] == SETUP_TOKEN_SCOPE {
+                                "auth-code-setup"
+                            } else {
+                                "auth-code-full"
+                            };
                             axum::Json(serde_json::json!({
-                                "redirect_uri": format!("{REDIRECT_URI}?code=auth-code-1&state={state}")
+                                "redirect_uri": format!("{REDIRECT_URI}?code={code}&state={state}")
                             }))
                         }
                     },
@@ -652,10 +672,14 @@ mod tests {
                     let seen_tok = seen_tok.clone();
                     async move {
                         seen_tok.lock().unwrap().push(body.clone());
-                        if body.get("expires_in").is_some() {
+                        assert!(
+                            body.get("expires_in").is_none(),
+                            "token exchange payload must omit expires_in"
+                        );
+                        if body["code"] == "auth-code-setup" {
                             axum::Json(serde_json::json!({
                                 "access_token": "sk-ant-oat01-setup",
-                                "expires_in": SETUP_TOKEN_EXPIRES_IN,
+                                "expires_in": 31_536_000,
                                 "account": {"uuid": "acct-1", "email_address": "u@example.com"}
                             }))
                         } else {
@@ -663,7 +687,7 @@ mod tests {
                                 "access_token": "sk-ant-oat01-full",
                                 "refresh_token": "sk-ant-ort01-full",
                                 "expires_in": 28800,
-                                "scope": SCOPE,
+                                "scope": SESSION_OAUTH_SCOPE,
                                 "account": {"uuid": "acct-1", "email_address": "u@example.com"}
                             }))
                         }
@@ -673,8 +697,14 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        (format!("http://{addr}"), seen)
+    }
+
+    #[cfg(feature = "mimic-tls")]
+    #[tokio::test]
+    async fn full_session_key_flow_handles_oauth_and_setup_token_modes() {
+        let (base, seen) = spawn_mock_oauth_server().await;
         let http = crate::http::HttpPool::new().unwrap();
-        let base = format!("http://{addr}");
         let token_url = format!("{base}/v1/oauth/token");
 
         // 1) 标准完整 OAuth 模式
@@ -709,15 +739,21 @@ mod tests {
         .unwrap();
         assert_eq!(setup.access_token, "sk-ant-oat01-setup");
         assert!(setup.refresh_token.is_none());
-        assert_eq!(setup.expires_in, SETUP_TOKEN_EXPIRES_IN);
+        assert_eq!(setup.expires_in, 31_536_000);
         assert_eq!(setup.scope.as_deref(), Some(SETUP_TOKEN_SCOPE));
 
         let calls = seen.lock().unwrap();
         assert_eq!(calls.len(), 4);
-        assert_eq!(calls[0]["scope"], SCOPE);
+        assert_eq!(calls[0]["scope"], SESSION_OAUTH_SCOPE);
+        assert!(
+            !calls[0]["scope"]
+                .as_str()
+                .unwrap()
+                .contains("org:create_api_key")
+        );
         assert!(calls[1].get("expires_in").is_none());
         assert_eq!(calls[2]["scope"], SETUP_TOKEN_SCOPE);
-        assert_eq!(calls[3]["expires_in"], SETUP_TOKEN_EXPIRES_IN);
+        assert!(calls[3].get("expires_in").is_none());
     }
 
     #[cfg(feature = "mimic-tls")]

@@ -109,37 +109,6 @@ pub async fn exchange(
     post_token(http, token_url, json_body(&body)?, proxy_url).await
 }
 
-/// Setup Token 换码（等价 `claude setup-token`）：带 `expires_in`（1 年），只申请推理权限、无 refresh_token。
-pub async fn exchange_setup_token(
-    http: &crate::http::HttpPool,
-    token_url: &str,
-    code: &str,
-    verifier: &str,
-    expires_in: i64,
-    proxy_url: Option<&str>,
-) -> Result<Tokens, UpstreamError> {
-    #[derive(Serialize)]
-    struct SetupExchange<'a> {
-        grant_type: &'a str,
-        code: &'a str,
-        redirect_uri: &'a str,
-        client_id: &'a str,
-        code_verifier: &'a str,
-        state: &'a str,
-        expires_in: i64,
-    }
-    let body = SetupExchange {
-        grant_type: "authorization_code",
-        code,
-        redirect_uri: REDIRECT_URI,
-        client_id: CLIENT_ID,
-        code_verifier: verifier,
-        state: verifier,
-        expires_in,
-    };
-    post_token(http, token_url, json_body(&body)?, proxy_url).await
-}
-
 /// 刷新（JSON 体）。照 CLI：总是申请 `REFRESH_SCOPE`，被拒 `invalid_scope` 再按 token 原有的 scope 重试一次；
 /// 不带 `expires_in`（那只出现在 `CLAUDE_CODE_OAUTH_REFRESH_TOKEN` 环境变量登录的路径上）。
 ///

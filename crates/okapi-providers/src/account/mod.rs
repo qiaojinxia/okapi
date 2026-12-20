@@ -51,6 +51,9 @@ pub enum SessionAuthError {
     /// 命中 Cloudflare 人机质询（403 `cf-mitigated: challenge` 等），需换出口代理或改用浏览器授权。
     #[error("oauth_cloudflare_blocked")]
     CloudflareBlocked,
+    /// 上游要求浏览器客户端校验（如 Anthropic 400 `missing_client_attestation`），需换干净出口代理或改用浏览器授权。
+    #[error("oauth_client_attestation_required")]
+    ClientAttestationRequired,
     /// 账号下没有可用组织，或指定的 `organization_uuid` 未命中。
     #[error("oauth_organization_not_found")]
     OrganizationNotFound,

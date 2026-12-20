@@ -2021,6 +2021,7 @@ export default {
     oauth_session_key_format: 'Invalid sessionKey format. Paste a claude.ai sk-ant-sid01-… / sk-ant-sid02-… value or sessionKey cookie.',
     oauth_session_key_invalid: 'This sessionKey is invalid or expired. Sign in to claude.ai again and copy a fresh sessionKey.',
     oauth_cloudflare_blocked: 'claude.ai returned a Cloudflare challenge. Switch this channel to a cleaner egress proxy and retry, or use Browser authorization instead.',
+    oauth_client_attestation_required: 'Upstream requires browser client attestation (missing_client_attestation), so headless sessionKey authorization was rejected. Switch to a cleaner egress proxy and retry, or use Browser authorization instead.',
     oauth_organization_not_found: 'No usable organization was found for this sessionKey. Make sure the account has an active Claude subscription.',
     oauth_org_not_allowed: 'OAuth authorization is not allowed for this organization. Use another organization or an API key channel.',
     oauth_authorize_failed: 'Upstream OAuth authorization returned an unexpected response ({{param}}). Retry or use Browser authorization.',

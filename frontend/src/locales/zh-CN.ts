@@ -2014,6 +2014,7 @@ export default {
     oauth_session_key_format: 'sessionKey 格式不正确，请粘贴 claude.ai 的 sk-ant-sid01-… / sk-ant-sid02-… 或完整 sessionKey Cookie',
     oauth_session_key_invalid: '该 sessionKey 已失效或未登录，请重新登录 claude.ai 后再提取',
     oauth_cloudflare_blocked: 'claude.ai 触发了 Cloudflare 人机校验，请为渠道更换干净的出口代理后重试，或改用「浏览器授权」',
+    oauth_client_attestation_required: '上游要求浏览器客户端校验（missing_client_attestation），纯 sessionKey 静默授权无法通过；请更换干净的出口代理重试，或改用「浏览器授权」',
     oauth_organization_not_found: '该 sessionKey 下未找到可用组织，请确认账号已激活 Claude 订阅',
     oauth_org_not_allowed: '当前组织策略不允许 OAuth 授权，请改用其他组织或 API Key 渠道',
     oauth_authorize_failed: '上游 OAuth 授权响应异常（{{param}}），请重试或改用「浏览器授权」',
