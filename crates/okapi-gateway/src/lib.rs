@@ -262,18 +262,71 @@ fn scope_for_path(path: &str) -> Option<&'static str> {
     None
 }
 
-/// 从请求头或 Gemini `/v1beta/*` 查询串提取待鉴权 token；缺凭证返回 `None`，不触发非法 key 计数。
+/// 提取 OpenAI 浏览器 WebSocket 子协议凭证 `openai-insecure-api-key.<key>`。
+pub(crate) fn ws_subprotocol_token(headers: &axum::http::HeaderMap) -> Option<&str> {
+    headers
+        .get("sec-websocket-protocol")
+        .and_then(|v| v.to_str().ok())?
+        .split(',')
+        .map(str::trim)
+        .find_map(|p| p.strip_prefix("openai-insecure-api-key."))
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+}
+
+/// 缺少 `Authorization` 头时，将 OpenAI WS 子协议凭证写入克隆/可变 `HeaderMap`（保留 `x-okapi-peer-ip` 等来源头）。
+pub(crate) fn inject_ws_subprotocol_auth(headers: &mut axum::http::HeaderMap) -> bool {
+    if headers.contains_key(axum::http::header::AUTHORIZATION) {
+        return false;
+    }
+    let Some(token) = ws_subprotocol_token(headers) else {
+        return false;
+    };
+    let Ok(value) = axum::http::HeaderValue::from_str(&format!("Bearer {token}")) else {
+        return false;
+    };
+    headers.insert(axum::http::header::AUTHORIZATION, value);
+    true
+}
+
+/// 从 Gemini `/v1beta/*` 查询串提取 `?key=`（仅当请求未携带 `Authorization` 与 `x-goog-api-key` 时生效，
+/// 与 `chat::gemini_generate` / `models::gemini_models` 的回退口径严格一致）。
+pub(crate) fn gemini_query_token(
+    headers: &axum::http::HeaderMap,
+    uri: &axum::http::Uri,
+) -> Option<String> {
+    if headers.contains_key(axum::http::header::AUTHORIZATION)
+        || headers.contains_key("x-goog-api-key")
+    {
+        return None;
+    }
+    let query = okapi_kernel::extract::query_from_uri::<chat::GeminiQuery>(uri).ok()?;
+    let raw = query.key?;
+    if axum::http::HeaderValue::from_str(&raw).is_err() {
+        return None;
+    }
+    let token = raw.trim();
+    (!token.is_empty()).then(|| token.to_owned())
+}
+
+/// 按各入口实际鉴权优先级提取待校验 token（请求头 / WS 子协议 / Gemini `?key=`）；
+/// 缺凭证返回 `None`，不触发非法 key 计数，并确保中间件与下游处理器解析同一把凭证。
 fn token_for_scope(request: &axum::extract::Request) -> Option<String> {
-    if let Some(token) = okapi_kernel::auth::extract_token(request.headers()) {
+    let headers = request.headers();
+    let path = request.uri().path();
+    // WS 端点无 Authorization 时优先采纳 `openai-insecure-api-key.<key>`，防止同时携带合法 x-api-key 绕过 scope 闸门。
+    if matches!(path, "/v1/realtime" | "/v1/responses")
+        && !headers.contains_key(axum::http::header::AUTHORIZATION)
+        && let Some(token) = ws_subprotocol_token(headers)
+        && axum::http::HeaderValue::from_str(&format!("Bearer {token}")).is_ok()
+    {
         return Some(token.to_owned());
     }
-    if request.uri().path().starts_with("/v1beta/")
-        && let Ok(query) = okapi_kernel::extract::query_from_uri::<chat::GeminiQuery>(request.uri())
-    {
-        return query
-            .key
-            .map(|k| k.trim().to_owned())
-            .filter(|k| !k.is_empty());
+    if let Some(token) = okapi_kernel::auth::extract_token(headers) {
+        return Some(token.to_owned());
+    }
+    if path.starts_with("/v1beta/") {
+        return gemini_query_token(headers, request.uri());
     }
     None
 }
@@ -441,4 +494,133 @@ pub fn router(state: AppState) -> Router {
             okapi_kernel::trace_context::propagate,
         ))
         .with_state(state)
+}
+
+#[cfg(test)]
+mod scope_token_tests {
+    use super::*;
+    use axum::body::Body;
+    use axum::extract::Request;
+
+    fn req(uri: &str, headers: &[(&str, &str)]) -> Request {
+        let mut builder = Request::builder().uri(uri);
+        for &(k, v) in headers {
+            builder = builder.header(k, v);
+        }
+        builder.body(Body::empty()).expect("valid test request")
+    }
+
+    #[test]
+    fn ws_subprotocol_token_is_extracted_for_scope_and_beats_x_api_key_without_authorization() {
+        for path in ["/v1/realtime?model=gpt-realtime", "/v1/responses"] {
+            assert_eq!(
+                token_for_scope(&req(
+                    path,
+                    &[(
+                        "sec-websocket-protocol",
+                        "realtime, openai-insecure-api-key.sk-ws-1"
+                    )],
+                ))
+                .as_deref(),
+                Some("sk-ws-1"),
+            );
+            // 同时带 x-api-key 且无 Authorization 时，WS handler 会把子协议写入 Authorization，
+            // scope 中间件必须取同一把子协议凭证，禁止借 x-api-key 绕过 scope。
+            assert_eq!(
+                token_for_scope(&req(
+                    path,
+                    &[
+                        ("x-api-key", "sk-header"),
+                        ("sec-websocket-protocol", "openai-insecure-api-key.sk-ws-2"),
+                    ],
+                ))
+                .as_deref(),
+                Some("sk-ws-2"),
+            );
+            // 显式带 Authorization 时以 Authorization 为准，忽略子协议。
+            assert_eq!(
+                token_for_scope(&req(
+                    path,
+                    &[
+                        ("authorization", "Bearer sk-bearer"),
+                        ("sec-websocket-protocol", "openai-insecure-api-key.sk-ws-3"),
+                    ],
+                ))
+                .as_deref(),
+                Some("sk-bearer"),
+            );
+        }
+        // 非 WS 路径不采纳子协议凭证。
+        assert_eq!(
+            token_for_scope(&req(
+                "/v1/chat/completions",
+                &[("sec-websocket-protocol", "openai-insecure-api-key.sk-ws-4")],
+            )),
+            None,
+        );
+    }
+
+    #[test]
+    fn inject_ws_subprotocol_auth_preserves_peer_ip_and_forwarded_headers() {
+        let mut headers = axum::http::HeaderMap::new();
+        headers.insert(
+            okapi_kernel::clients::PEER_IP_HEADER,
+            axum::http::HeaderValue::from_static("203.0.113.9"),
+        );
+        headers.insert(
+            "sec-websocket-protocol",
+            axum::http::HeaderValue::from_static("realtime, openai-insecure-api-key.sk-rt"),
+        );
+        assert!(inject_ws_subprotocol_auth(&mut headers));
+        assert_eq!(
+            headers
+                .get(axum::http::header::AUTHORIZATION)
+                .and_then(|v| v.to_str().ok()),
+            Some("Bearer sk-rt"),
+        );
+        assert_eq!(
+            headers
+                .get(okapi_kernel::clients::PEER_IP_HEADER)
+                .and_then(|v| v.to_str().ok()),
+            Some("203.0.113.9"),
+        );
+    }
+
+    #[test]
+    fn gemini_query_token_respects_existing_authorization_and_goog_headers() {
+        assert_eq!(
+            token_for_scope(&req(
+                "/v1beta/models/gemini-2.5-pro:generateContent?key=sk-gem",
+                &[],
+            ))
+            .as_deref(),
+            Some("sk-gem"),
+        );
+        // 携带非 Bearer Authorization 或空 x-goog-api-key 时，handler 不读取 ?key=，中间件亦不得回退读取。
+        assert_eq!(
+            token_for_scope(&req(
+                "/v1beta/models/gemini-2.5-pro:generateContent?key=sk-gem",
+                &[("authorization", "Basic abc")],
+            )),
+            None,
+        );
+        assert_eq!(
+            token_for_scope(&req("/v1beta/models?key=sk-gem", &[("x-goog-api-key", "")])),
+            None,
+        );
+        assert_eq!(
+            token_for_scope(&req(
+                "/v1beta/models/gemini-2.5-pro:generateContent?key=sk-bad%0A",
+                &[],
+            )),
+            None,
+        );
+        assert_eq!(
+            token_for_scope(&req(
+                "/v1beta/models/gemini-2.5-pro:generateContent?key=sk%0Abad",
+                &[],
+            )),
+            None,
+        );
+    }
 }

@@ -239,7 +239,9 @@ pub async fn gemini_generate(
     // `?key=` 查询串鉴权：搬进头里让 authenticate 统一处理（不改鉴权主链）
     if !headers.contains_key(header::AUTHORIZATION)
         && !headers.contains_key("x-goog-api-key")
-        && let Some(key) = query.key.as_deref()
+        && let Some(raw) = query.key.as_deref()
+        && axum::http::HeaderValue::from_str(raw).is_ok()
+        && let Some(key) = Some(raw.trim()).filter(|k| !k.is_empty())
         && let Ok(value) = axum::http::HeaderValue::from_str(key)
     {
         headers.insert("x-goog-api-key", value);

@@ -284,6 +284,7 @@ struct ProxyGroupTopology {
     members: Vec<(i64, i32, i32)>,
 }
 
+#[derive(Clone, Copy)]
 enum EgressPlan<'a> {
     Direct,
     Single(i64),
@@ -304,13 +305,14 @@ fn open_cached(
     Ok(plain)
 }
 
-/// 并行拉取全站活跃渠道 × 密钥 × 启用的池成员与健康代理拓扑，在内存中一次性解析与解密，
-/// 避免在笛卡尔行集上逐行调用 `VOLATILE` 函数 `egress_pick` 与重复 JSON 聚合/解密。
-#[allow(clippy::too_many_lines)]
-pub async fn load_routing_snapshot(
-    pool: &PgPool,
-    master_key: Option<&str>,
-) -> Result<RoutingSnapshot, StoreError> {
+struct SnapshotInputs {
+    rows: Vec<SnapshotRow>,
+    egress_default: EgressDefault,
+    proxies_by_id: HashMap<i64, HealthyProxyRow>,
+    groups: HashMap<String, ProxyGroupTopology>,
+}
+
+async fn fetch_snapshot_inputs(pool: &PgPool) -> Result<SnapshotInputs, StoreError> {
     let (rows, healthy_proxies, group_rows, default_setting) = tokio::try_join!(
         sqlx::query_as::<_, SnapshotRow>(
             r"
@@ -383,10 +385,8 @@ pub async fn load_routing_snapshot(
         )
         .fetch_optional(pool),
     )?;
-
     let egress_default = EgressDefault::from_setting(default_setting.as_ref());
-    let proxies_by_id: HashMap<i64, HealthyProxyRow> =
-        healthy_proxies.into_iter().map(|p| (p.id, p)).collect();
+    let proxies_by_id = healthy_proxies.into_iter().map(|p| (p.id, p)).collect();
     let mut groups: HashMap<String, ProxyGroupTopology> = HashMap::new();
     for row in group_rows {
         let entry = groups
@@ -401,70 +401,237 @@ pub async fn load_routing_snapshot(
                 .push((proxy_id, row.priority.unwrap_or(0), row.weight.unwrap_or(1)));
         }
     }
+    Ok(SnapshotInputs {
+        rows,
+        egress_default,
+        proxies_by_id,
+        groups,
+    })
+}
 
+/// 按 `channel_egress + egress_pick(healthy_only = true)` 口径判定出口计划；无可用健康出口返回 `None`。
+fn plan_egress<'a>(
+    r: &'a SnapshotRow,
+    default: &'a EgressDefault,
+    proxies: &HashMap<i64, HealthyProxyRow>,
+    groups: &HashMap<String, ProxyGroupTopology>,
+) -> Option<EgressPlan<'a>> {
+    let (eff_mode, eff_proxy_id, eff_group_code) = match r.channel_egress_mode.as_deref() {
+        Some(mode) => (
+            mode,
+            r.channel_egress_proxy_id,
+            r.channel_egress_group_code.as_deref(),
+        ),
+        None => (
+            default.mode.as_str(),
+            default.proxy_id,
+            default.group_code.as_deref(),
+        ),
+    };
+    match eff_mode {
+        "direct" => Some(EgressPlan::Direct),
+        "proxy" => eff_proxy_id
+            .filter(|id| proxies.contains_key(id))
+            .map(EgressPlan::Single),
+        "group" => {
+            let code = eff_group_code?;
+            let group = groups.get(code)?;
+            match group.mode.as_str() {
+                "pinned" => {
+                    let pid = r.key_egress_proxy_id?;
+                    (proxies.contains_key(&pid)
+                        && group.members.iter().any(|(id, _, _)| *id == pid))
+                    .then_some(EgressPlan::Single(pid))
+                }
+                "rotate" => group
+                    .members
+                    .iter()
+                    .any(|(id, _, _)| proxies.contains_key(id))
+                    .then_some(EgressPlan::Rotate(code)),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+struct ResolvedEgress {
+    proxy_url: Option<String>,
+    proxy_id: Option<i64>,
+    max_concurrency: Option<i32>,
+    rotation: Option<Arc<[EgressMember]>>,
+}
+
+#[derive(Default)]
+struct EgressDecryptCache {
+    proxies: HashMap<i64, String>,
+    rotations: HashMap<String, Arc<[EgressMember]>>,
+}
+
+fn resolve_row_egress(
+    plan: EgressPlan<'_>,
+    proxies: &HashMap<i64, HealthyProxyRow>,
+    groups: &HashMap<String, ProxyGroupTopology>,
+    cache: &mut EgressDecryptCache,
+    master_key: Option<&str>,
+) -> Result<Option<ResolvedEgress>, StoreError> {
+    match plan {
+        EgressPlan::Direct => Ok(Some(ResolvedEgress {
+            proxy_url: None,
+            proxy_id: None,
+            max_concurrency: None,
+            rotation: None,
+        })),
+        EgressPlan::Single(pid) => {
+            let proxy = &proxies[&pid];
+            let url = open_cached(&mut cache.proxies, pid, &proxy.url_ciphertext, master_key)?;
+            Ok(Some(ResolvedEgress {
+                proxy_url: Some(url),
+                proxy_id: Some(pid),
+                max_concurrency: proxy.max_concurrency,
+                rotation: None,
+            }))
+        }
+        EgressPlan::Rotate(code) => {
+            let members = if let Some(cached) = cache.rotations.get(code) {
+                Arc::clone(cached)
+            } else {
+                let mut built = Vec::new();
+                for &(pid, priority, weight) in &groups[code].members {
+                    let Some(proxy) = proxies.get(&pid) else {
+                        continue;
+                    };
+                    let url =
+                        open_cached(&mut cache.proxies, pid, &proxy.url_ciphertext, master_key)?;
+                    built.push(EgressMember {
+                        proxy_id: pid,
+                        url,
+                        priority,
+                        weight,
+                        max_concurrency: proxy.max_concurrency,
+                    });
+                }
+                let arc: Arc<[EgressMember]> = Arc::from(built);
+                cache.rotations.insert(code.to_owned(), Arc::clone(&arc));
+                arc
+            };
+            let Some(first) = members.first() else {
+                return Ok(None);
+            };
+            Ok(Some(ResolvedEgress {
+                proxy_url: Some(first.url.clone()),
+                proxy_id: Some(first.proxy_id),
+                max_concurrency: first.max_concurrency,
+                rotation: Some(members),
+            }))
+        }
+    }
+}
+
+fn parse_string_list_setting(
+    raw: Option<serde_json::Value>,
+    channel_id: i64,
+    setting_name: &'static str,
+) -> Vec<String> {
+    raw.and_then(|v| {
+        if v.is_null() {
+            return Some(Vec::new());
+        }
+        serde_json::from_value(v)
+            .inspect_err(|error| {
+                tracing::warn!(channel_id, setting = setting_name, %error, "channel setting is not a string list; ignored");
+            })
+            .ok()
+    })
+    .unwrap_or_default()
+}
+
+fn build_candidate(
+    r: SnapshotRow,
+    credential: String,
+    egress: ResolvedEgress,
+) -> (String, Option<DateTime<Utc>>, ChannelCandidate) {
+    let responses_native = responses_native_for(&r.provider, r.responses_native);
+    let (same_key_retries, first_output_timeout_secs) = retry_knobs(r.retry_policy.as_ref());
+    let pool_tags: Vec<String> = serde_json::from_value(r.pool_tags).unwrap_or_default();
+    let pool_model_filter: Option<Vec<String>> = r
+        .pool_model_filter
+        .and_then(|v| serde_json::from_value(v).ok());
+    let allowed_clients =
+        parse_string_list_setting(r.allowed_clients, r.channel_id, "allowed_clients");
+    let strip_request_fields =
+        parse_string_list_setting(r.strip_request_fields, r.channel_id, "strip_request_fields");
+    let candidate = ChannelCandidate {
+        api_version: r.api_version,
+        aws_region: r.aws_region,
+        oauth_token_url: r.oauth_token_url,
+        extensions: r.extensions.unwrap_or_default(),
+        proxy_url: egress.proxy_url,
+        egress_proxy_id: egress.proxy_id,
+        egress_max_concurrency: egress.proxy_id.and(egress.max_concurrency),
+        egress_rotation: egress.rotation,
+        extra_headers: extra_headers_from(r.extra_headers),
+        channel_id: r.channel_id,
+        channel_key_id: r.channel_key_id,
+        channel_name: r.channel_name,
+        provider: r.provider,
+        api_base: r.api_base,
+        credential,
+        priority: r.priority,
+        weight: r.weight,
+        trust_upstream_usage: r.trust_upstream_usage,
+        max_concurrency: r.max_concurrency,
+        rpm_limit: r.rpm_limit,
+        daily_spend_cap_micro: r.daily_spend_cap_micro,
+        model_mapping: r.model_mapping,
+        thinking_to_content: r.thinking_to_content,
+        bill_by_response_model: r.bill_by_response_model,
+        strip_request_fields,
+        allowed_clients,
+        inject_request_fields: r
+            .inject_request_fields
+            .and_then(|v| v.as_object().cloned())
+            .unwrap_or_default(),
+        request_overrides: r.request_overrides.unwrap_or(serde_json::Value::Null),
+        status_code_mapping: r.status_code_mapping.unwrap_or(serde_json::Value::Null),
+        advanced_routes: r.advanced_routes.unwrap_or(serde_json::Value::Null),
+        responses_native,
+        tool_loss_policy: r.tool_loss_policy,
+        capabilities: r.capabilities,
+        cost_milli: r.cost_milli,
+        same_key_retries,
+        first_output_timeout_secs,
+        pool_rank: 0,
+        pool_role: r.pool_role,
+        pool_tags,
+        pool_model_filter,
+        count_in_flight: false,
+        warm_affinity: false,
+    };
+    (r.pool_code, r.cooldown_until, candidate)
+}
+
+/// 并行拉取全站活跃渠道 × 密钥 × 启用的池成员与健康代理拓扑，在内存中一次性解析与解密，
+/// 避免在笛卡尔行集上逐行调用 `VOLATILE` 函数 `egress_pick` 与重复 JSON 聚合/解密。
+pub async fn load_routing_snapshot(
+    pool: &PgPool,
+    master_key: Option<&str>,
+) -> Result<RoutingSnapshot, StoreError> {
+    let inputs = fetch_snapshot_inputs(pool).await?;
     let mut decrypted_keys: HashMap<i64, String> = HashMap::new();
-    let mut decrypted_proxies: HashMap<i64, String> = HashMap::new();
-    let mut rotation_cache: HashMap<String, Arc<[EgressMember]>> = HashMap::new();
-
-    let mut items = Vec::with_capacity(rows.len());
+    let mut egress_cache = EgressDecryptCache::default();
+    let mut items = Vec::with_capacity(inputs.rows.len());
     let mut candidate_rows = 0_usize;
     let mut first_row_error: Option<StoreError> = None;
-    for r in rows {
-        // 先按 channel_egress + egress_pick(healthy_only = true) 口径判定出口是否可用；
-        // 无可用健康出口的行不进入候选集合（与原 SQL `ep.mode = 'direct' OR ep.proxy_id IS NOT NULL` 一致）。
-        let (eff_mode, eff_proxy_id, eff_group_code) = match r.channel_egress_mode.as_deref() {
-            Some(mode) => (
-                mode,
-                r.channel_egress_proxy_id,
-                r.channel_egress_group_code.as_deref(),
-            ),
-            None => (
-                egress_default.mode.as_str(),
-                egress_default.proxy_id,
-                egress_default.group_code.as_deref(),
-            ),
+    for r in inputs.rows {
+        let Some(plan) = plan_egress(
+            &r,
+            &inputs.egress_default,
+            &inputs.proxies_by_id,
+            &inputs.groups,
+        ) else {
+            continue;
         };
-        let egress_plan = match eff_mode {
-            "direct" => EgressPlan::Direct,
-            "proxy" => match eff_proxy_id.filter(|id| proxies_by_id.contains_key(id)) {
-                Some(id) => EgressPlan::Single(id),
-                None => continue,
-            },
-            "group" => {
-                let Some(code) = eff_group_code else {
-                    continue;
-                };
-                let Some(group) = groups.get(code) else {
-                    continue;
-                };
-                match group.mode.as_str() {
-                    "pinned" => {
-                        let Some(pid) = r.key_egress_proxy_id else {
-                            continue;
-                        };
-                        if !proxies_by_id.contains_key(&pid)
-                            || !group.members.iter().any(|(id, _, _)| *id == pid)
-                        {
-                            continue;
-                        }
-                        EgressPlan::Single(pid)
-                    }
-                    "rotate" => {
-                        if !group
-                            .members
-                            .iter()
-                            .any(|(id, _, _)| proxies_by_id.contains_key(id))
-                        {
-                            continue;
-                        }
-                        EgressPlan::Rotate(code)
-                    }
-                    _ => continue,
-                }
-            }
-            _ => continue,
-        };
-
         let models = served_models(&r.models, r.model_subset.as_ref());
         if models.is_empty() {
             continue;
@@ -490,162 +657,29 @@ pub async fn load_routing_snapshot(
                 continue;
             }
         };
-        let responses_native = responses_native_for(&r.provider, r.responses_native);
-        let (same_key_retries, first_output_timeout_secs) = retry_knobs(r.retry_policy.as_ref());
-        let (proxy_url, egress_proxy_id, egress_max_concurrency, egress_rotation) =
-            match egress_plan {
-                EgressPlan::Direct => (None, None, None, None),
-                EgressPlan::Single(pid) => {
-                    let proxy = &proxies_by_id[&pid];
-                    match open_cached(
-                        &mut decrypted_proxies,
-                        pid,
-                        &proxy.url_ciphertext,
-                        master_key,
-                    ) {
-                        Ok(url) => (Some(url), Some(pid), proxy.max_concurrency, None),
-                        Err(error) => {
-                            tracing::error!(
-                                channel_id = r.channel_id,
-                                channel_key_id = r.channel_key_id,
-                                %error,
-                                "skipping channel key with unreadable egress credential in routing snapshot"
-                            );
-                            first_row_error.get_or_insert(error);
-                            continue;
-                        }
-                    }
-                }
-                EgressPlan::Rotate(code) => {
-                    let members_arc = if let Some(cached) = rotation_cache.get(code) {
-                        Arc::clone(cached)
-                    } else {
-                        let group = &groups[code];
-                        let mut built = Vec::new();
-                        let mut group_err: Option<StoreError> = None;
-                        for &(pid, priority, weight) in &group.members {
-                            let Some(proxy) = proxies_by_id.get(&pid) else {
-                                continue;
-                            };
-                            match open_cached(
-                                &mut decrypted_proxies,
-                                pid,
-                                &proxy.url_ciphertext,
-                                master_key,
-                            ) {
-                                Ok(url) => built.push(EgressMember {
-                                    proxy_id: pid,
-                                    url,
-                                    priority,
-                                    weight,
-                                    max_concurrency: proxy.max_concurrency,
-                                }),
-                                Err(error) => {
-                                    group_err = Some(error);
-                                    break;
-                                }
-                            }
-                        }
-                        if let Some(error) = group_err {
-                            tracing::error!(
-                                channel_id = r.channel_id,
-                                channel_key_id = r.channel_key_id,
-                                %error,
-                                "skipping channel key with unreadable rotation egress in routing snapshot"
-                            );
-                            first_row_error.get_or_insert(error);
-                            continue;
-                        }
-                        let arc: Arc<[EgressMember]> = Arc::from(built);
-                        rotation_cache.insert(code.to_owned(), Arc::clone(&arc));
-                        arc
-                    };
-                    let Some(first) = members_arc.first() else {
-                        continue;
-                    };
-                    (
-                        Some(first.url.clone()),
-                        Some(first.proxy_id),
-                        first.max_concurrency,
-                        Some(members_arc),
-                    )
-                }
-            };
-        let pool_tags: Vec<String> = serde_json::from_value(r.pool_tags).unwrap_or_default();
-        let pool_model_filter: Option<Vec<String>> = r
-            .pool_model_filter
-            .and_then(|v| serde_json::from_value(v).ok());
-        let allowed_clients: Vec<String> = r
-            .allowed_clients
-            .and_then(|v| {
-                if v.is_null() {
-                    return Some(Vec::new());
-                }
-                serde_json::from_value(v)
-                    .inspect_err(|error| {
-                        tracing::warn!(channel_id = r.channel_id, %error, "settings.allowed_clients is not a string list; ignored");
-                    })
-                    .ok()
-            })
-            .unwrap_or_default();
-        let strip_request_fields = r
-            .strip_request_fields
-            .and_then(|v| {
-                serde_json::from_value(v)
-                    .inspect_err(|error| {
-                        tracing::warn!(channel_id = r.channel_id, %error, "settings.strip_request_fields is not a string list; ignored");
-                    })
-                    .ok()
-            })
-            .unwrap_or_default();
-        let candidate = ChannelCandidate {
-            api_version: r.api_version,
-            aws_region: r.aws_region,
-            oauth_token_url: r.oauth_token_url,
-            extensions: r.extensions.unwrap_or_default(),
-            proxy_url,
-            egress_proxy_id,
-            egress_max_concurrency: egress_proxy_id.and(egress_max_concurrency),
-            egress_rotation,
-            extra_headers: extra_headers_from(r.extra_headers),
-            channel_id: r.channel_id,
-            channel_key_id: r.channel_key_id,
-            channel_name: r.channel_name,
-            provider: r.provider,
-            api_base: r.api_base,
-            credential,
-            priority: r.priority,
-            weight: r.weight,
-            trust_upstream_usage: r.trust_upstream_usage,
-            max_concurrency: r.max_concurrency,
-            rpm_limit: r.rpm_limit,
-            daily_spend_cap_micro: r.daily_spend_cap_micro,
-            model_mapping: r.model_mapping,
-            thinking_to_content: r.thinking_to_content,
-            bill_by_response_model: r.bill_by_response_model,
-            strip_request_fields,
-            allowed_clients,
-            inject_request_fields: r
-                .inject_request_fields
-                .and_then(|v| v.as_object().cloned())
-                .unwrap_or_default(),
-            request_overrides: r.request_overrides.unwrap_or(serde_json::Value::Null),
-            status_code_mapping: r.status_code_mapping.unwrap_or(serde_json::Value::Null),
-            advanced_routes: r.advanced_routes.unwrap_or(serde_json::Value::Null),
-            responses_native,
-            tool_loss_policy: r.tool_loss_policy,
-            capabilities: r.capabilities,
-            cost_milli: r.cost_milli,
-            same_key_retries,
-            first_output_timeout_secs,
-            pool_rank: 0,
-            pool_role: r.pool_role,
-            pool_tags,
-            pool_model_filter,
-            count_in_flight: false,
-            warm_affinity: false,
+        let is_rotate = matches!(plan, EgressPlan::Rotate(_));
+        let egress = match resolve_row_egress(
+            plan,
+            &inputs.proxies_by_id,
+            &inputs.groups,
+            &mut egress_cache,
+            master_key,
+        ) {
+            Ok(Some(egress)) => egress,
+            Ok(None) => continue,
+            Err(error) => {
+                let msg = if is_rotate {
+                    "skipping channel key with unreadable rotation egress in routing snapshot"
+                } else {
+                    "skipping channel key with unreadable egress credential in routing snapshot"
+                };
+                tracing::error!(channel_id = r.channel_id, channel_key_id = r.channel_key_id, %error, "{msg}");
+                first_row_error.get_or_insert(error);
+                continue;
+            }
         };
-        items.push((r.pool_code, models, r.cooldown_until, candidate));
+        let (pool_code, cooldown_until, candidate) = build_candidate(r, credential, egress);
+        items.push((pool_code, models, cooldown_until, candidate));
     }
     if candidate_rows > 0
         && items.is_empty()

@@ -131,13 +131,15 @@ fn unpack_combined_bucket(row: &Value, prefix: &str) -> Vec<Value> {
 
 async fn overview_totals_combined(
     state: &CoreState,
-    union_filter: &str,
-    today_filter: &str,
-    yesterday_filter: &str,
-    range: &str,
+    filters: &OverviewFilters<'_>,
     cached: bool,
 ) -> Result<(Vec<Value>, Vec<Value>, Vec<Value>), AppError> {
-    let sql = combined_overview_totals_sql(union_filter, today_filter, yesterday_filter, range);
+    let sql = combined_overview_totals_sql(
+        filters.union,
+        filters.today,
+        filters.yesterday,
+        filters.range,
+    );
     let rows = super::super::stats_cache::query(state, &sql, &[], cached).await?;
     let Some(row) = rows.first() else {
         return Ok((Vec::new(), Vec::new(), Vec::new()));
@@ -265,27 +267,30 @@ struct OverviewSlice {
     window_known: [i64; 3],
 }
 
-#[allow(clippy::too_many_arguments)]
+struct OverviewFilters<'a> {
+    union: &'a str,
+    today: &'a str,
+    yesterday: &'a str,
+    range: &'a str,
+    today_date: &'a str,
+    yesterday_date: &'a str,
+    window_start: &'a str,
+    window_end: &'a str,
+}
+
 async fn load_historical_overview(
     state: &CoreState,
-    union_filter: &str,
-    today_filter: &str,
-    yesterday_filter: &str,
-    range: &str,
-    today_date: &str,
-    yesterday_date: &str,
-    window_start: &str,
-    window_end: &str,
+    filters: &OverviewFilters<'_>,
     cached: bool,
 ) -> Result<OverviewSlice, AppError> {
-    let coverage_filter = super::super::usage_details::with_ts5_pruning(union_filter);
+    let coverage_filter = super::super::usage_details::with_ts5_pruning(filters.union);
     let coverage_sql = format!(
         "SELECT toDate(ts5) AS day, countIfMerge(cost_known) AS known, sumMerge(known_amount) AS revenue, sumMerge(known_cost) AS cost FROM mv_analysis_5min WHERE {coverage_filter} GROUP BY day"
     );
     let (today, yesterday, window, coverage) = tokio::try_join!(
-        overview_sources(state, today_filter, cached, true),
-        overview_sources(state, yesterday_filter, cached, true),
-        overview_sources(state, range, cached, true),
+        overview_sources(state, filters.today, cached, true),
+        overview_sources(state, filters.yesterday, cached, true),
+        overview_sources(state, filters.range, cached, true),
         super::super::stats_cache::query(state, &coverage_sql, &[], cached),
     )?;
     let known_for = |start: &str, end: &str| {
@@ -304,9 +309,9 @@ async fn load_historical_overview(
         today,
         yesterday,
         window,
-        today_known: known_for(today_date, today_date),
-        yesterday_known: known_for(yesterday_date, yesterday_date),
-        window_known: known_for(window_start, window_end),
+        today_known: known_for(filters.today_date, filters.today_date),
+        yesterday_known: known_for(filters.yesterday_date, filters.yesterday_date),
+        window_known: known_for(filters.window_start, filters.window_end),
     })
 }
 
@@ -352,31 +357,23 @@ pub async fn overview(
         format!("{range} OR {today_filter} OR {yesterday_filter}")
     };
 
+    let filters = OverviewFilters {
+        union: &union_filter,
+        today: &today_filter,
+        yesterday: &yesterday_filter,
+        range: &range,
+        today_date: &calendar.today,
+        yesterday_date: &yesterday_date,
+        window_start: &window_start,
+        window_end: &window_end,
+    };
+
     let slice = if historical {
-        Box::pin(load_historical_overview(
-            &state,
-            &union_filter,
-            &today_filter,
-            &yesterday_filter,
-            &range,
-            &calendar.today,
-            &yesterday_date,
-            &window_start,
-            &window_end,
-            cached,
-        ))
-        .await?
+        Box::pin(load_historical_overview(&state, &filters, cached)).await?
     } else {
-        let analysis_sql = daily_overview_analysis_sql(&union_filter);
+        let analysis_sql = daily_overview_analysis_sql(filters.union);
         let ((mut today, mut yesterday, mut window), daily_analysis) = tokio::try_join!(
-            overview_totals_combined(
-                &state,
-                &union_filter,
-                &today_filter,
-                &yesterday_filter,
-                &range,
-                cached,
-            ),
+            overview_totals_combined(&state, &filters, cached),
             super::super::stats_cache::query(&state, &analysis_sql, &[], cached),
         )?;
         let (today_known, today_src) =

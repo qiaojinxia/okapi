@@ -129,15 +129,19 @@ async fn gemini_models(
     uri: &axum::http::Uri,
     mut headers: HeaderMap,
 ) -> Result<Json<serde_json::Value>, AppError> {
-    let query: GeminiModelsQuery = okapi_kernel::extract::query_from_uri(uri)?;
+    let query: crate::chat::GeminiQuery = okapi_kernel::extract::query_from_uri(uri)?;
     if !headers.contains_key("x-goog-api-key")
         && !headers.contains_key(axum::http::header::AUTHORIZATION)
-        && let Some(token) = query.key
+        && let Some(raw) = query.key
     {
-        headers.insert(
-            "x-goog-api-key",
-            token.parse().map_err(|_| AppError::bad_request())?,
-        );
+        let _: axum::http::HeaderValue = raw.parse().map_err(|_| AppError::bad_request())?;
+        let token = raw.trim();
+        if !token.is_empty() {
+            headers.insert(
+                "x-goog-api-key",
+                token.parse().map_err(|_| AppError::bad_request())?,
+            );
+        }
     }
     let key = super::auth::authenticate_data_plane(state, &headers).await?;
     let cards = state.active_model_cards().await?;
@@ -154,11 +158,6 @@ async fn gemini_models(
         })
         .collect();
     Ok(Json(json!({ "models": models })))
-}
-
-#[derive(serde::Deserialize)]
-pub struct GeminiModelsQuery {
-    pub key: Option<String>,
 }
 
 #[cfg(test)]

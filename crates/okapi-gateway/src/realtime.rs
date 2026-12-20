@@ -44,17 +44,6 @@ pub struct RealtimeQuery {
     pub model: String,
 }
 
-/// Bearer 头缺省时兼容 OpenAI 客户端子协议 `openai-insecure-api-key.<key>`。
-fn token_from_subprotocol(headers: &HeaderMap) -> Option<String> {
-    headers
-        .get("sec-websocket-protocol")
-        .and_then(|v| v.to_str().ok())?
-        .split(',')
-        .map(str::trim)
-        .find_map(|p| p.strip_prefix("openai-insecure-api-key."))
-        .map(str::to_owned)
-}
-
 /// 不校验 `Origin`：凭据只有请求头 `Authorization` 与 `openai-insecure-api-key.<key>` 子协议两种，
 /// 都得调用方主动带上，浏览器不会替跨站页面自动附带（没有可被劫持的 cookie 会话），
 /// 跨站 WebSocket 劫持（CSWSH）不适用；而浏览器里直连 Realtime 是受支持的用法（子协议就是为它留的），
@@ -71,13 +60,8 @@ pub async fn realtime(
     let auth_headers = if headers.contains_key(axum::http::header::AUTHORIZATION) {
         Some(headers.clone())
     } else {
-        token_from_subprotocol(&headers).map(|token| {
-            let mut synth = HeaderMap::new();
-            if let Ok(v) = axum::http::HeaderValue::from_str(&format!("Bearer {token}")) {
-                synth.insert(axum::http::header::AUTHORIZATION, v);
-            }
-            synth
-        })
+        let mut synth = headers.clone();
+        crate::inject_ws_subprotocol_auth(&mut synth).then_some(synth)
     };
     let key = match &auth_headers {
         Some(auth) => super::auth::authenticate_data_plane(&state, auth).await,

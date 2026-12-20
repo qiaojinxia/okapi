@@ -50,20 +50,7 @@ pub async fn upgrade(
     upgrade: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
 ) -> Response {
     let connection = Uuid::new_v4();
-    if !headers.contains_key("authorization") {
-        let token = headers
-            .get("sec-websocket-protocol")
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| {
-                v.split(',')
-                    .map(str::trim)
-                    .find_map(|v| v.strip_prefix("openai-insecure-api-key."))
-            })
-            .map(str::to_owned);
-        if let Some(token) = token.and_then(|v| format!("Bearer {v}").parse().ok()) {
-            headers.insert("authorization", token);
-        }
-    }
+    crate::inject_ws_subprotocol_auth(&mut headers);
     let key = match crate::auth::authenticate_data_plane(&state, &headers).await {
         Ok(key) => key,
         Err(error) => return error.into_response_with(Some(connection)),

@@ -29,6 +29,38 @@ pub(super) fn sums() -> String {
         .join(",")
 }
 
+/// 与 `tuple_extract_subquery` 内 `server_tool_fs_v3` 数组字面量严格对齐的计费工具顺序。
+const FEE_TOOLS: [&str; 2] = ["web_search", "web_fetch"];
+
+const fn str_eq(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+const _: () = {
+    // 防止重排或扩展 `TOOLS` 时与 `tuple_extract_subquery` 中 ClickHouse 数组字面量静默错位。
+    assert!(TOOLS.len() == 3);
+    assert!(str_eq(TOOLS[0], "web_search"));
+    assert!(str_eq(TOOLS[1], "web_fetch"));
+    assert!(str_eq(TOOLS[2], "code_execution"));
+    assert!(str_eq(FEE_TOOLS[0], "web_search"));
+    assert!(str_eq(FEE_TOOLS[1], "web_fetch"));
+};
+
+fn fee_tuple_pos(tool: &str) -> Option<usize> {
+    FEE_TOOLS.iter().position(|&t| t == tool).map(|i| i + 1)
+}
+
 /// 紧凑单次提取层：用 `arrayMap` lambda 绑定取代 `WITH` 别名链，消除 ClickHouse 24.8
 /// MV 写入解释器（legacy `enable_analyzer=0`）的指数级 AST 宏展开（单次插入规划 CPU
 /// 从 ~3.6s 降到 ~70ms），同时保留 `server_tool_usage != ''` 与 `notEmpty(fees)` 空载短路。
@@ -109,18 +141,18 @@ pub(super) fn observation_select_where(where_clause: &str) -> String {
         fields.push(format!(
             "toUInt64(server_tool_qs_v3[{pos}].1) AS {tool}_observed"
         ));
-        if *tool == "code_execution" {
+        if let Some(fee_pos) = fee_tuple_pos(tool) {
+            fields.push(format!(
+                "toUInt64(server_tool_fs_v3[{fee_pos}].1) AS {tool}_fee_observed"
+            ));
+            fields.push(format!("server_tool_fs_v3[{fee_pos}].2 AS {tool}_amount"));
+            fields.push(format!("server_tool_fs_v3[{fee_pos}].3 AS {tool}_original"));
+            fields.push(format!("server_tool_fs_v3[{fee_pos}].4 AS {tool}_discount"));
+        } else {
             fields.push(format!("toUInt64(0) AS {tool}_fee_observed"));
             for money in ["amount", "original", "discount"] {
                 fields.push(format!("toInt128(0) AS {tool}_{money}"));
             }
-        } else {
-            fields.push(format!(
-                "toUInt64(server_tool_fs_v3[{pos}].1) AS {tool}_fee_observed"
-            ));
-            fields.push(format!("server_tool_fs_v3[{pos}].2 AS {tool}_amount"));
-            fields.push(format!("server_tool_fs_v3[{pos}].3 AS {tool}_original"));
-            fields.push(format!("server_tool_fs_v3[{pos}].4 AS {tool}_discount"));
         }
     }
     format!(
@@ -143,24 +175,24 @@ pub(super) fn projection() -> String {
         fields.push(format!(
             "countIfState(server_tool_qs_v3[{pos}].1=1) AS {tool}_observed"
         ));
-        if *tool == "code_execution" {
+        if let Some(fee_pos) = fee_tuple_pos(tool) {
+            fields.push(format!(
+                "countIfState(server_tool_fs_v3[{fee_pos}].1=1) AS {tool}_fee_observed"
+            ));
+            fields.push(format!(
+                "sumState(server_tool_fs_v3[{fee_pos}].2) AS {tool}_amount"
+            ));
+            fields.push(format!(
+                "sumState(server_tool_fs_v3[{fee_pos}].3) AS {tool}_original"
+            ));
+            fields.push(format!(
+                "sumState(server_tool_fs_v3[{fee_pos}].4) AS {tool}_discount"
+            ));
+        } else {
             fields.push(format!("countIfState(toUInt8(0)=1) AS {tool}_fee_observed"));
             for money in ["amount", "original", "discount"] {
                 fields.push(format!("sumState(toInt128(0)) AS {tool}_{money}"));
             }
-        } else {
-            fields.push(format!(
-                "countIfState(server_tool_fs_v3[{pos}].1=1) AS {tool}_fee_observed"
-            ));
-            fields.push(format!(
-                "sumState(server_tool_fs_v3[{pos}].2) AS {tool}_amount"
-            ));
-            fields.push(format!(
-                "sumState(server_tool_fs_v3[{pos}].3) AS {tool}_original"
-            ));
-            fields.push(format!(
-                "sumState(server_tool_fs_v3[{pos}].4) AS {tool}_discount"
-            ));
         }
     }
     format!(
