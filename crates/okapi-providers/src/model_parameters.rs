@@ -3,6 +3,7 @@
 //! Claude Fable / Mythos 5.2 were added 2026-11-09 from platform.claude.com/docs/en/models/fable-5-2/whats-new-fable-5-2.
 //! Claude Haiku 5.5, GPT-6.1 Terra / 6.2 Astra / 6.2 Sol / 6.3 Astra and Gemini 4 were added 2026-12-11
 //! from each provider's model pages (docs/model-parameters.md lists what each page states).
+//! Claude Opus 5.6 and Sonnet 5.6 were added 2026-12-21 (all five effort levels, default `medium`, adaptive thinking always on).
 //! The table matches exact upstream IDs (plus OpenAI's dated `-YYYY-MM-DD` snapshots). An ID outside it
 //! that belongs to a family whose request shape is documented family-wide borrows only that shape
 //! (see [`family`]) and stays `known: false`; any other custom alias remains passthrough.
@@ -385,9 +386,9 @@ fn curated(dialect: Dialect, model: &str, api_base: Option<&str>) -> Option<Para
         let model = claude_alias(model);
         let levels: &[&'static str] = match model {
             "claude-fable-5-2" | "claude-fable-5-1" | "claude-fable-5" | "claude-mythos-5-2"
-            | "claude-mythos-5-1" | "claude-mythos-5" | "claude-opus-5-5" | "claude-opus-5"
-            | "claude-opus-4-8" | "claude-opus-4-7" | "claude-sonnet-5-5" | "claude-sonnet-5"
-            | "claude-haiku-5-5" => &CLAUDE_EFFORTS,
+            | "claude-mythos-5-1" | "claude-mythos-5" | "claude-opus-5-6" | "claude-opus-5-5"
+            | "claude-opus-5" | "claude-opus-4-8" | "claude-opus-4-7" | "claude-sonnet-5-6"
+            | "claude-sonnet-5-5" | "claude-sonnet-5" | "claude-haiku-5-5" => &CLAUDE_EFFORTS,
             "claude-opus-4-6" | "claude-sonnet-4-6" => &["low", "medium", "high", "max"],
             "claude-opus-4-5" => &["low", "medium", "high"],
             "claude-sonnet-4-5" | "claude-sonnet-4" | "claude-opus-4" | "claude-haiku-4-5" => {
@@ -404,8 +405,11 @@ fn curated(dialect: Dialect, model: &str, api_base: Option<&str>) -> Option<Para
             _ => return None,
         };
         // Adaptive thinking uses effort, not a fabricated fixed budget.
-        // "Most Claude models default to high effort"; Opus 5.5 and Haiku 5.5 default to medium.
-        let default = if matches!(model, "claude-opus-5-5" | "claude-haiku-5-5") {
+        // "Most Claude models default to high effort"; Opus 5.5/5.6, Sonnet 5.6 and Haiku 5.5 default to medium.
+        let default = if matches!(
+            model,
+            "claude-opus-5-6" | "claude-sonnet-5-6" | "claude-opus-5-5" | "claude-haiku-5-5"
+        ) {
             "medium"
         } else {
             "high"
@@ -863,6 +867,38 @@ mod tests {
         assert!(!profile(Dialect::Anthropic, "claude-fable-5-3", None).known);
     }
 
+    /// Opus 5.6 / Sonnet 5.6 (released 2026-12-21): adaptive thinking always on, all five effort levels,
+    /// API default `medium` (Sonnet 5.6 changed default from 5.5's `high` to `medium`), no sampling params.
+    #[test]
+    fn opus_and_sonnet_5_6_default_to_medium_effort_without_sampling() {
+        let opus_5_5 = profile(Dialect::Anthropic, "claude-opus-5-5", None);
+        for model in ["claude-opus-5-6", "claude-sonnet-5-6"] {
+            let p = profile(Dialect::Anthropic, model, None);
+            assert!(p.known, "{model}");
+            assert_eq!(
+                p.efforts,
+                ["low", "medium", "high", "xhigh", "max"],
+                "{model}"
+            );
+            assert_eq!(p.default_effort, Some("medium"), "{model}");
+            assert_eq!(p, opus_5_5, "{model}");
+            assert_eq!(
+                p.validate(&json!({"temperature": 0.5})),
+                Err("temperature"),
+                "{model}"
+            );
+            assert!(
+                p.validate(&json!({"reasoning_effort": "xhigh"})).is_ok(),
+                "{model}"
+            );
+            assert!(
+                p.validate(&json!({"reasoning_effort": "max"})).is_ok(),
+                "{model}"
+            );
+        }
+        assert!(!profile(Dialect::Anthropic, "claude-opus-5-7", None).known);
+    }
+
     /// 2026-12-11 按各家型号页补的（docs/model-parameters.md 记着每页原话）。
     #[test]
     fn models_added_from_the_2026_12_11_pages() {
@@ -1279,6 +1315,8 @@ mod tests {
     fn native_effort_survives_adaptive_thinking() {
         let all: &[&str] = &["low", "medium", "high", "xhigh", "max"];
         for (model, efforts) in [
+            ("claude-sonnet-5-6", all),
+            ("claude-opus-5-6", all),
             ("claude-sonnet-5-5", all),
             ("claude-opus-5-5", all),
             ("claude-fable-5-2", all),

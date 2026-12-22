@@ -32,6 +32,12 @@ Added 2026-12-11 from the providers' model pages:
   default `high`. `minimal` is rejected and thinking cannot be turned off on all four.
   Argon routes to Carbon from 2026-12-15.
 
+Added 2026-12-21 from Anthropic's model pages and pricing table:
+
+- `claude-opus-5-6`, `claude-sonnet-5-6`: adaptive thinking always on, all five effort levels
+  (`low`, `medium`, `high`, `xhigh`, `max`), default `medium` (Sonnet 5.6 changed default from
+  5.5's `high` to `medium`); omit sampling parameters (`temperature`, `top_p`, `top_k`).
+
 **Family fallback.** An ID outside the table that belongs to a family whose request shape
 is documented family-wide borrows only that shape and stays `known: false`. The relay does
 not refuse an effort level on the upstream's behalf, and the playground still says the rules

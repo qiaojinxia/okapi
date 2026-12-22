@@ -806,6 +806,29 @@ mod tests {
         assert_eq!(opus.cache_read_ratio.as_deref(), Some("0.05"));
         assert_eq!(opus.cache_write_ratio.as_deref(), Some("1.25"));
         assert_eq!(opus.cache_write_1h_ratio.as_deref(), Some("2"));
+        // Opus 5.6 ($4 / $20) 与 Sonnet 5.6 ($2 / $10)：缓存读均为 0.05×，写 1.25× / 1h 2×
+        let opus56 = catalog.suggest("claude-opus-5-6").unwrap();
+        assert_eq!(
+            (
+                opus56.input_per_1m.as_deref(),
+                opus56.output_per_1m.as_deref()
+            ),
+            (Some("4"), Some("20"))
+        );
+        assert_eq!(opus56.cache_read_ratio.as_deref(), Some("0.05"));
+        assert_eq!(opus56.cache_write_ratio.as_deref(), Some("1.25"));
+        assert_eq!(opus56.cache_write_1h_ratio.as_deref(), Some("2"));
+        let sonnet56 = catalog.suggest("claude-sonnet-5-6").unwrap();
+        assert_eq!(
+            (
+                sonnet56.input_per_1m.as_deref(),
+                sonnet56.output_per_1m.as_deref()
+            ),
+            (Some("2"), Some("10"))
+        );
+        assert_eq!(sonnet56.cache_read_ratio.as_deref(), Some("0.05"));
+        assert_eq!(sonnet56.cache_write_ratio.as_deref(), Some("1.25"));
+        assert_eq!(sonnet56.cache_write_1h_ratio.as_deref(), Some("2"));
         let fable = catalog.suggest("claude-fable-5-1").unwrap();
         assert_eq!(fable.cache_read_ratio.as_deref(), Some("0.025"));
 

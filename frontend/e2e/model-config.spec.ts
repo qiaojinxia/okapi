@@ -295,6 +295,17 @@ test('官方预设数据白名单、来源、独立副本和促销期限；不�
   expect(presetMetadata(findModelPreset('gpt-6-astra')!).capabilities.vision).toBe(true)
   expect(presetMetadata(findModelPreset('gpt-6-astra')!).input_modalities).toEqual(['text', 'image'])
   expect(presetCache(findModelPreset('claude-opus-5-5')!)).toMatchObject({ cache_ratio: '0.05', ttl: { cache_write_5m: '1.25', cache_write_1h: '2' } })
+  // Opus 5.6 ($4 / $20, cache read $0.20 = 0.05x) and Sonnet 5.6 ($2 / $10, cache read $0.10 = 0.05x), 1M / 128K
+  const opus56 = findModelPreset('claude-opus-5-6')!
+  expect(opus56).toMatchObject({ displayName: 'Claude Opus 5.6', vendor: 'Anthropic', checkedAt: '2026-12-21',
+    contextWindow: 1_000_000, maxOutput: 128_000, referencePrice: { input: '4', output: '20' },
+    source: 'https://platform.claude.com/docs/en/models/opus-5-6/overview' })
+  expect(presetCache(opus56)).toMatchObject({ cache_ratio: '0.05', cache_write_ratio: '1.25', ttl: { cache_write_5m: '1.25', cache_write_1h: '2' } })
+  const sonnet56 = findModelPreset('claude-sonnet-5-6')!
+  expect(sonnet56).toMatchObject({ displayName: 'Claude Sonnet 5.6', vendor: 'Anthropic', checkedAt: '2026-12-21',
+    contextWindow: 1_000_000, maxOutput: 128_000, referencePrice: { input: '2', output: '10' },
+    source: 'https://platform.claude.com/docs/en/models/sonnet-5-6/overview' })
+  expect(presetCache(sonnet56)).toMatchObject({ cache_ratio: '0.05', cache_write_ratio: '1.25', ttl: { cache_write_5m: '1.25', cache_write_1h: '2' } })
   // Fable 5.2 (released 2026-11-09): $8 / $40, cache read $0.20 = 0.025x, writes $10 / $16 = 1.25x / 2x, 1M context, 128K output
   const fable52 = findModelPreset('claude-fable-5-2')!
   expect(fable52).toMatchObject({ displayName: 'Claude Fable 5.2', vendor: 'Anthropic', checkedAt: '2026-11-09',
