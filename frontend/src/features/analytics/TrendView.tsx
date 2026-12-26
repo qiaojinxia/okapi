@@ -1,5 +1,7 @@
 import { useNavigate } from '@tanstack/react-router'
+import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
+import { numberFormat } from '@/lib/intl-cache'
 import type { AnalyticsSearch, StackDim } from '@/features/analytics/route-state'
 import { STACK_DIMS } from '@/features/analytics/route-state'
 import { Segmented } from '@/components/ui/segmented'
@@ -22,7 +24,8 @@ function shortBucket(bucket: string): string {
 export function formatTrendValue(n: number, metric: TrendMetric, locale: string): string {
   if (metric === 'amount') return formatMoneyAggregate(n * 1_000_000, locale, true)
   const ratio = metric === 'cache' || metric === 'error_rate'
-  return `${n.toLocaleString(locale, { maximumFractionDigits: ratio || metric === 'throughput' ? 2 : 0 })}${ratio ? '%' : (metric === 'latency' || metric === 'ttft') ? ' ms' : metric === 'throughput' ? ' Token/s' : ''}`
+  const formatted = numberFormat(locale, { maximumFractionDigits: ratio || metric === 'throughput' ? 2 : 0 }).format(n)
+  return `${formatted}${ratio ? '%' : (metric === 'latency' || metric === 'ttft') ? ' ms' : metric === 'throughput' ? ' Token/s' : ''}`
 }
 
 export function TrendView({
@@ -45,10 +48,15 @@ export function TrendView({
   const setStack = (v: StackDim | 'none') => void navigate({ resetScroll: false, search: (prev) => cleanSearch({ ...prev, stack: v === 'none' ? undefined : v }) })
   const pickMetric = (measure: TrendMetric) => void navigate({ resetScroll: false, search: (prev) => cleanSearch({ ...prev, measure }) })
 
-  // 从当前响应直接算出峰值与均量（不额外发请求），放在工作区顶栏右侧作为即时洞察。
+  // 从当前响应直接算出图表与峰值/均量（与 TrendPlot 共享同一份 chart 对象，避免双算）。
+  const computedChart = useMemo(() => {
+    if (error != null || isLoading || !resp || resp.data.length === 0) return null
+    return trendChart(resp, metric, t(`charts:metric_${metric}`), t('analytics:ttft'), t('analytics:other'), t('analysis:notCollected'))
+  }, [error, isLoading, resp, metric, t])
+
   let summary: React.ReactNode = null
-  if (error == null && !isLoading && resp && resp.data.length > 0) {
-    const chart = trendChart(resp, metric, t(`charts:metric_${metric}`), t('analytics:ttft'), t('analytics:other'), t('analysis:notCollected'))
+  if (computedChart && resp) {
+    const chart = computedChart
     const additive = STACKABLE.includes(metric)
     if (!resp.stack) {
       const vals = chart.data
@@ -122,7 +130,7 @@ export function TrendView({
         ) : !resp.data.length ? (
           <EmptyState hint={t('admin:trendEmptyHint')} />
         ) : (
-          <TrendPlot key={`${metric}-${resp.stack ?? 'none'}`} resp={resp} metric={metric} hideWindowFooter />
+          <TrendPlot key={`${metric}-${resp.stack ?? 'none'}`} resp={resp} metric={metric} precomputedChart={computedChart ?? undefined} hideWindowFooter />
         )}
       </div>
     </WorkspaceContent>
@@ -135,15 +143,20 @@ export function TrendPlot({
   compact = false,
   paginateTable = false,
   hideWindowFooter = false,
+  precomputedChart,
 }: {
   resp: TrendResp
   metric: TrendMetric
   compact?: boolean
   paginateTable?: boolean
   hideWindowFooter?: boolean
+  precomputedChart?: ReturnType<typeof trendChart>
 }) {
   const { t, i18n } = useTranslation()
-  const chart = trendChart(resp, metric, t(`charts:metric_${metric}`), t('analytics:ttft'), t('analytics:other'), t('analysis:notCollected'))
+  const chart = useMemo(
+    () => precomputedChart ?? trendChart(resp, metric, t(`charts:metric_${metric}`), t('analytics:ttft'), t('analytics:other'), t('analysis:notCollected')),
+    [precomputedChart, resp, metric, t],
+  )
   const ratio = metric === 'cache' || metric === 'error_rate'
   const unit = metric === 'amount' ? 'USD' : ratio ? '%' : (metric === 'latency' || metric === 'ttft') ? 'ms' : metric === 'throughput' ? 'Token/s' : t(`charts:metric_${metric}`)
   const format = (n: number) => formatTrendValue(n, metric, i18n.language)

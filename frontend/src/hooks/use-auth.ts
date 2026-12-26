@@ -54,6 +54,7 @@ export async function fetchMe(key?: string): Promise<Me> {
 
 const selectStatsAvailable = (me: Me): boolean => me.stats_available !== false
 const selectPermissions = (me: Me): string[] => me.permissions
+const selectHasAdminPermission = (me: Me): boolean => me.permissions.length > 0
 const selectNeedsPasswordBind = (me: Me): boolean =>
   me.has_password === false && !isPinnedPortalKey(me)
 
@@ -103,6 +104,18 @@ export function useNeedsPasswordBind(): boolean {
     select: selectNeedsPasswordBind,
   })
   return data === true
+}
+
+/// 仅订阅「是否具备任意管理权限」原始布尔值，消除余额刷新击穿 AdminLayout / PortalLayout 壳层重渲染。
+export function useHasAdminPermission(): boolean | undefined {
+  const { data } = useQuery({
+    queryKey: qk.me,
+    queryFn: () => fetchMe(),
+    enabled: hasStoredSession(),
+    staleTime: 15_000,
+    select: selectHasAdminPermission,
+  })
+  return data
 }
 
 /// 后端是否启用了 ClickHouse 统计库：仅当 `/api/me` 显式返回 `false` 时跳过统计查询。

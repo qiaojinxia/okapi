@@ -40,6 +40,12 @@ interface MenuProps {
 export function Menu({ trigger, align = 'end', strategy = 'absolute', className, children }: MenuProps) {
   const reduced = useReducedMotion()
   const [open, setOpen] = useState(false)
+  // 懒挂载弹层（同 Tooltip）：关闭静止时不挂空闲 Portal 与 AnimatePresence，避免每表格行白养一份子树
+  const [mounted, setMounted] = useState(false)
+  const openMenu = () => {
+    setMounted(true)
+    setOpen(true)
+  }
   const [place, setPlace] = useState<{
     top?: number
     bottom?: number
@@ -106,14 +112,20 @@ export function Menu({ trigger, align = 'end', strategy = 'absolute', className,
   useEffect(() => {
     if (!open || strategy !== 'fixed') return undefined
     const anchor = root.current?.getBoundingClientRect()
+    let frame = 0
     const dismiss = () => setOpen(false)
     const dismissIfMoved = () => {
-      const now = root.current?.getBoundingClientRect()
-      if (!anchor || !now || Math.abs(now.top - anchor.top) > 1 || Math.abs(now.left - anchor.left) > 1) setOpen(false)
+      if (frame) return
+      frame = requestAnimationFrame(() => {
+        frame = 0
+        const now = root.current?.getBoundingClientRect()
+        if (!anchor || !now || Math.abs(now.top - anchor.top) > 1 || Math.abs(now.left - anchor.left) > 1) setOpen(false)
+      })
     }
     window.addEventListener('resize', dismiss)
-    window.addEventListener('scroll', dismissIfMoved, true)
+    window.addEventListener('scroll', dismissIfMoved, { capture: true, passive: true })
     return () => {
+      cancelAnimationFrame(frame)
       window.removeEventListener('resize', dismiss)
       window.removeEventListener('scroll', dismissIfMoved, true)
     }
@@ -125,8 +137,9 @@ export function Menu({ trigger, align = 'end', strategy = 'absolute', className,
   }
 
   const flipped = strategy === 'fixed' && place.bottom !== undefined
-  const menuPanel = (
-    <AnimatePresence>
+  const showPortal = open || mounted
+  const menuPanel = showPortal ? (
+    <AnimatePresence onExitComplete={() => setMounted(false)}>
       {open && (
         <MenuPanel
           key="menu-panel"
@@ -146,7 +159,7 @@ export function Menu({ trigger, align = 'end', strategy = 'absolute', className,
         </MenuPanel>
       )}
     </AnimatePresence>
-  )
+  ) : null
 
   const button = cloneElement(trigger, {
     id: trigger.props.id ?? `${id}-trigger`,
@@ -157,21 +170,22 @@ export function Menu({ trigger, align = 'end', strategy = 'absolute', className,
       trigger.props.onClick?.(e)
       if (e.defaultPrevented) return
       startAtEnd.current = false
-      setOpen(v => !v)
+      if (open) setOpen(false)
+      else openMenu()
     },
     onKeyDown: (e) => {
       trigger.props.onKeyDown?.(e)
       if (e.defaultPrevented || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return
       e.preventDefault()
       startAtEnd.current = e.key === 'ArrowUp'
-      setOpen(true)
+      openMenu()
     },
   })
   const label = trigger.props['aria-label']
   return (
     <div ref={root} className="relative inline-flex" onBlur={handleBlur}>
       {label ? <Tooltip content={open ? '' : label} side={strategy === 'fixed' ? 'top' : 'bottom'}>{button}</Tooltip> : button}
-      {strategy === 'fixed' ? createPortal(menuPanel, document.body) : menuPanel}
+      {showPortal && (strategy === 'fixed' ? createPortal(menuPanel, document.body) : menuPanel)}
     </div>
   )
 }

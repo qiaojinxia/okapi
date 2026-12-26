@@ -134,7 +134,7 @@ export function ChannelListRow({
                 <span aria-hidden className="hidden h-5 w-px bg-border/70 sm:inline-block" />
 
                 {readOnly && <span className="text-xs font-medium text-muted-foreground">{t(enabled ? 'common:enabled' : 'common:disabled')}</span>}
-                {!readOnly && <div key={stale ? 'loading' : 'ready'} className="flex min-w-0 flex-wrap items-center gap-1.5 max-sm:grow max-sm:justify-between">
+                {!readOnly && <div className="flex min-w-0 flex-wrap items-center gap-1.5 max-sm:grow max-sm:justify-between">
                   <ChannelScheduleSwitch name={shownChannelName(c)} enabled={enabled} disabled={statusPending || stale} onChange={onToggleStatus} />
                   <ActionGroup label={t('common:actions')} className="bg-transparent shadow-none ring-0 dark:bg-transparent">
                     <IconButton

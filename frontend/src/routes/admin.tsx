@@ -22,10 +22,11 @@ import {
   Users,
   Wrench,
 } from 'lucide-react'
+import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Shell } from '@/components/layout'
 import type { NavGroup } from '@/components/layout'
-import { useMe } from '@/hooks/use-auth'
+import { useHasAdminPermission } from '@/hooks/use-auth'
 import { getKey, getLoginMode } from '@/lib/api'
 import { loadAdminCopy } from '@/lib/i18n'
 
@@ -42,13 +43,13 @@ export const Route = createFileRoute('/admin')({
 
 function AdminLayout() {
   const { t } = useTranslation()
-  const me = useMe()
+  const hasAdmin = useHasAdminPermission()
   // 哪些页面要撑满视口由叶子路由的 staticData 说了算（见 main.tsx 的类型声明）
   const fitViewport = useMatches({
     select: (matches) => matches.find((m) => m.staticData.fitViewport)?.staticData.fitViewport ?? false,
   })
   // 分组顺序即运维动线：先看总览 → 接入供应商 → 配模型价 → 管用户 → 看数 → 调系统
-  const nav: NavGroup[] = [
+  const nav = useMemo<NavGroup[]>(() => [
     { items: [{ to: '/admin', label: t('admin:overview'), icon: LayoutDashboard }] },
     {
       title: t('admin:navSupply'),
@@ -101,16 +102,20 @@ function AdminLayout() {
         { to: '/admin/audit', label: t('admin:auditTitle'), icon: History, permission: 'audit.read' },
       ],
     },
-  ]
+  ], [t])
+  const workspace = useMemo(
+    () => ({ to: '/portal', label: t('common:portal'), icon: User }),
+    [t],
+  )
   // 没有任何管理权限的账号不进后台外壳，回门户：接口本就 403（真正的拦截在后端），
   // 这里只是别让人对着一屏报错，与导航按权限点隐藏入口同一口径
-  if (me.data && me.data.permissions.length === 0) {
+  if (hasAdmin === false) {
     return <Navigate to="/portal" replace />
   }
   return (
     <Shell
       nav={nav}
-      workspace={{ to: '/portal', label: t('common:portal'), icon: User }}
+      workspace={workspace}
       fitViewport={fitViewport}
     >
       <Outlet />

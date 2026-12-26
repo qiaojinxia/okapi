@@ -35,6 +35,8 @@ interface PopoverProps {
 export function Popover({ trigger, label, open, onOpenChange, align = 'start', className, children }: PopoverProps) {
   const id = useId()
   const reduced = useReducedMotion()
+  const [mounted, setMounted] = useState(open)
+  if (open && !mounted) setMounted(true)
   const anchor = useRef<HTMLSpanElement>(null)
   const panel = useRef<HTMLDivElement>(null)
   const place = useAnchoredPosition(open, anchor, panel, align)
@@ -102,8 +104,8 @@ export function Popover({ trigger, label, open, onOpenChange, align = 'start', c
           },
         })}
       </span>
-      {createPortal(
-        <AnimatePresence>
+      {(open || mounted) && createPortal(
+        <AnimatePresence onExitComplete={() => setMounted(false)}>
           {open && (
             <PopoverPanel
               key="popover-panel"
@@ -239,7 +241,7 @@ function useAnchoredPosition(
       frame = requestAnimationFrame(update)
     }
     window.addEventListener('resize', schedule)
-    window.addEventListener('scroll', schedule, true)
+    window.addEventListener('scroll', schedule, { capture: true, passive: true })
     window.visualViewport?.addEventListener('resize', schedule)
     window.visualViewport?.addEventListener('scroll', schedule)
     const observer = new ResizeObserver(schedule)

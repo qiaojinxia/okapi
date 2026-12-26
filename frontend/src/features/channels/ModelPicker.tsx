@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useDeferredValue, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -32,6 +32,7 @@ export function ModelPicker({
 }) {
   const { t } = useTranslation()
   const [search, setSearch] = useState('')
+  const deferredSearch = useDeferredValue(search)
   const [selectedOnly, setSelectedOnly] = useState(false)
   const models = useQuery(configuredModelsOptions())
 
@@ -72,11 +73,12 @@ export function ModelPicker({
         : indexedCatalog,
     [indexedCatalog, registered, selectedOnly, value],
   )
+  const pickedFilter = selectedOnly ? picked : null
   const { matched, matchedNames, ordered } = useMemo(() => {
-    const terms = search.normalize('NFKC').toLowerCase().trim().split(/\s+/).filter(Boolean)
+    const terms = deferredSearch.normalize('NFKC').toLowerCase().trim().split(/\s+/).filter(Boolean)
     const filtered: PickerModel[] = []
     for (const item of candidates) {
-      if (selectedOnly && !picked.has(item.model.model_name)) continue
+      if (pickedFilter && !pickedFilter.has(item.model.model_name)) continue
       if (terms.length > 0 && !terms.every((term) => item.searchText.includes(term))) continue
       filtered.push(item.model)
     }
@@ -95,7 +97,7 @@ export function ModelPicker({
       return a.localeCompare(b)
     })
     return { matched: filtered, matchedNames: names, ordered: sorted }
-  }, [candidates, picked, search, selectedOnly])
+  }, [candidates, pickedFilter, deferredSearch])
 
   if (models.isError) {
     return <ErrorState message={describeError(models.error)} onRetry={() => void models.refetch()} />
@@ -128,7 +130,7 @@ export function ModelPicker({
           <span className="px-2 py-4 text-center text-xs leading-5 text-muted-foreground">{t(models.isPending ? 'common:loading' : search.trim() ? 'common:noResults' : selectedOnly ? 'admin:pickSelectedEmpty' : 'admin:pickModelsEmpty')}</span>
         ) : (
           ordered.map(([vendor, list]) => (
-            <div key={vendor || 'other'} className="flex min-w-0 flex-col gap-1">
+            <div key={vendor || 'other'} className="flex min-w-0 flex-col gap-1 [content-visibility:auto] [contain-intrinsic-size:auto_160px]">
               <div className="flex min-w-0 items-center gap-2 [&>span:first-child]:size-6 [&_img]:size-4">
                 <VendorIcon vendor={modelVendor({ vendor })} size="sm" />
                 <span className="min-w-0 flex-1 break-words text-xs font-semibold">{vendor || t('admin:vendorOther')}</span>

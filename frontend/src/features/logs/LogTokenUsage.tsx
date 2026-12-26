@@ -1,18 +1,20 @@
 import { ArrowDown, ArrowUp, Database, Zap, ZapOff } from 'lucide-react'
+import { memo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Tooltip } from '@/components/ui/tooltip'
+import { formatNumber } from '@/lib/intl-cache'
 import { cn } from '@/lib/utils'
 import { cacheRead, cacheReadShare, cacheWrite } from './types'
 import type { LogRow } from './types'
 
 /** Cache quantities are input subsets, not additional tokens or guaranteed savings. */
-export function LogTokenUsage({ row, compact = false }: { row: Pick<LogRow, 'usage' | 'usage_details_recorded'>; compact?: boolean }) {
+export const LogTokenUsage = memo(function LogTokenUsage({ row, compact = false }: { row: Pick<LogRow, 'usage' | 'usage_details_recorded'>; compact?: boolean }) {
   const { t, i18n } = useTranslation(), locale = i18n.language
   const read = cacheRead(row), write = cacheWrite(row)
   const hit = read !== null && read > 0, writing = write !== null && write > 0
   const share = cacheReadShare(row, locale)
   const missing = t(row.usage_details_recorded ? 'logs:unreported' : 'logs:notRecorded')
-  const number = (value: number) => value.toLocaleString(locale)
+  const number = (value: number) => formatNumber(value, locale)
   // 按字符计费的行与按 Token 计费的行共用同一套外壳、图标块和字号，列表里上下两行读起来是同一种东西。
   if (row.usage.input_unit === 'characters') return <div data-slot="log-character-usage" className={cn('grid w-full gap-0.5 text-left text-xs leading-4 tabular-nums whitespace-nowrap', compact ? 'min-w-52' : 'min-w-72')}>
     <span className="inline-flex items-center gap-1.5">
@@ -71,4 +73,4 @@ export function LogTokenUsage({ row, compact = false }: { row: Pick<LogRow, 'usa
       </Tooltip>
     </div>
   </div>
-}
+})

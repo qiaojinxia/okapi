@@ -242,15 +242,31 @@ export function useChannelsPage() {
   const invalidate = () => void invalidateChannels(queryClient)
   const fail = (err: unknown) => toast.error(describeError(err))
 
+  const [pendingStatusIds, setPendingStatusIds] = useState<ReadonlySet<number>>(() => new Set())
   const setStatus = useMutation({
     mutationFn: (arg: { id: number; status: number }) =>
       apiFetch(`/admin/channels/${arg.id}/status`, {
         method: 'POST',
         body: { status: arg.status },
       }),
+    onMutate: ({ id }) => {
+      setPendingStatusIds((prev) => {
+        const next = new Set(prev)
+        next.add(id)
+        return next
+      })
+    },
     onSuccess: (_, { id }) => {
       removePicked(id)
       invalidate()
+    },
+    onSettled: (_, __, { id }) => {
+      setPendingStatusIds((prev) => {
+        if (!prev.has(id)) return prev
+        const next = new Set(prev)
+        next.delete(id)
+        return next
+      })
     },
     onError: fail,
   })
@@ -552,6 +568,7 @@ export function useChannelsPage() {
     handleCreated,
     invalidate,
     setStatus,
+    pendingStatusIds,
     setPinned,
     remove,
     duplicate,

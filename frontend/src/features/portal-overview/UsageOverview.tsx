@@ -1,4 +1,4 @@
-import { Fragment, useState } from 'react'
+import { Fragment, memo, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from '@tanstack/react-router'
 import type { PortalLogSearch } from '@/features/logs/search'
@@ -23,19 +23,21 @@ const TOP = 5
 /// 「其余模型」那一段的键（不会与模型名冲突）。
 const OTHER = '\u0000other'
 
+const MemoSpendTrendView = memo(SpendTrendView)
+
 /// 趋势 + 模型消费排行：回答「钱花在哪、怎么变的」。两张卡等宽并排，窄了上下叠放。
-/// 排行先用一条分段条看占比（颜色与趋势图里的模型一致），下面每个模型一行：
-/// 名次、名称、金额与占比，再给请求数、Token、每次均价和缓存命中——原先单独一张明细表的内容并在这里。
+/// 排行与悬停态隔离在独立 `ModelRankCard` 中，鼠标划过模型排行时绝不重渲染左侧 Recharts 趋势图。
 export function UsageOverview({ data, logSearch, metric, onMetricChange, className }: {
   data: BreakdownResp; logSearch: PortalLogSearch | undefined; metric: UsageMetric
   onMetricChange: (metric: UsageMetric) => void
   className?: string
 }) {
-  const { t, i18n } = useTranslation()
-  const locale = i18n.language
-  const [expanded, setExpanded] = useState(false)
+  const { t } = useTranslation()
   const guide = useGuide()
-  const models = [...sumByModel(data.data).values()].sort((a, b) => b.amount_micro - a.amount_micro || b.requests - a.requests || a.model.localeCompare(b.model))
+  const models = useMemo(
+    () => [...sumByModel(data.data).values()].sort((a, b) => b.amount_micro - a.amount_micro || b.requests - a.requests || a.model.localeCompare(b.model)),
+    [data.data],
+  )
   const windowKey = [data.scope, data.days, data.window?.start_date, data.window?.end_date, data.window?.timezone].join(':')
   const allocate = (previous?: ReadonlyMap<string, string>) => ({
     windowKey, rows: data.data, metric,
@@ -46,22 +48,6 @@ export function UsageOverview({ data, logSearch, metric, onMetricChange, classNa
     setPalette(allocate(palette.windowKey === windowKey ? palette.colors : undefined))
   }
   const { colors } = palette
-  const top = models.slice(0, TOP)
-  const rest = models.slice(TOP).reduce((acc, m) => acc + m.amount_micro, 0)
-  const listed = expanded ? models : top
-  const sum = data.total.amount_micro
-  const share = (micro: number) => sum > 0 ? formatBp(Math.round(Math.min(1, micro / sum) * 10_000), locale) : '—'
-  // 分段条：前 5 个模型各一段（颜色与趋势图一致），其余合并成灰色一段；宽度按占比，再小也留 3px
-  const slices = sum > 0 ? [...top.map((m) => ({ key: m.model, micro: m.amount_micro, color: colors.get(m.model) ?? OTHER_COLOR })), { key: OTHER, micro: rest, color: OTHER_COLOR }]
-    .filter((slice) => slice.micro > 0) : []
-  // 悬停排行某一行时分段条突出对应一段，其余变淡
-  const [active, setActive] = useState<string | null>(null)
-  const hover = (key: string) => ({ onMouseEnter: () => setActive(key), onMouseLeave: () => setActive(null), onFocus: () => setActive(key), onBlur: () => setActive(null) })
-  // 悬停的行在条上对应哪一段：有金额的前几名是自己那段，展开后榜外的并在「其余」那段；
-  // 金额为 0 的行条上没有段，条就不动——否则每一段都被判成「别人」，整条一起变暗
-  const activeSlice = active == null ? null
-    : slices.some((slice) => slice.key === active) ? active
-      : models.some((m) => m.model === active && m.amount_micro > 0) && slices.some((slice) => slice.key === OTHER) ? OTHER : null
 
   // 整个时段没有调用：给一个带下一步的空态，而不是左右两张卡重复同一句话
   if (data.data.length === 0) {
@@ -71,6 +57,41 @@ export function UsageOverview({ data, logSearch, metric, onMetricChange, classNa
         <Button size="sm" variant="ghost" onClick={() => guide.open()}>{t('portal:guideOpen')}</Button>
       </div>} />
   }
+
+  return (
+    <div data-slot="usage-overview" className={cn('grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,26.25rem),1fr))] items-stretch gap-4', className)}>
+      <MemoSpendTrendView key={windowKey} colors={colors} rows={data.data} total={data.total} days={data.days} window={data.window} metric={metric} onMetricChange={onMetricChange} />
+      <ModelRankCard models={models} colors={colors} sum={data.total.amount_micro} logSearch={logSearch} />
+    </div>
+  )
+}
+
+function ModelRankCard({
+  models,
+  colors,
+  sum,
+  logSearch,
+}: {
+  models: ReturnType<typeof sumByModel> extends Map<string, infer V> ? V[] : never
+  colors: ReadonlyMap<string, string>
+  sum: number
+  logSearch: PortalLogSearch | undefined
+}) {
+  const { t, i18n } = useTranslation()
+  const locale = i18n.language
+  const [expanded, setExpanded] = useState(false)
+  const [active, setActive] = useState<string | null>(null)
+  const top = models.slice(0, TOP)
+  const rest = models.slice(TOP).reduce((acc, m) => acc + m.amount_micro, 0)
+  const listed = expanded ? models : top
+  const share = (micro: number) => sum > 0 ? formatBp(Math.round(Math.min(1, micro / sum) * 10_000), locale) : '—'
+  // 分段条：前 5 个模型各一段（颜色与趋势图一致），其余合并成灰色一段；宽度按占比，再小也留 3px
+  const slices = sum > 0 ? [...top.map((m) => ({ key: m.model, micro: m.amount_micro, color: colors.get(m.model) ?? OTHER_COLOR })), { key: OTHER, micro: rest, color: OTHER_COLOR }]
+    .filter((slice) => slice.micro > 0) : []
+  const hover = (key: string) => ({ onMouseEnter: () => setActive(key), onMouseLeave: () => setActive(null), onFocus: () => setActive(key), onBlur: () => setActive(null) })
+  const activeSlice = active == null ? null
+    : slices.some((slice) => slice.key === active) ? active
+      : models.some((m) => m.model === active && m.amount_micro > 0) && slices.some((slice) => slice.key === OTHER) ? OTHER : null
 
   const remaining = models.length - top.length
   const toggle = remaining > 0 && (
@@ -91,8 +112,8 @@ export function UsageOverview({ data, logSearch, metric, onMetricChange, classNa
       </button>
     </li>
   )
-  return <div data-slot="usage-overview" className={cn('grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,26.25rem),1fr))] items-stretch gap-4', className)}>
-    <SpendTrendView key={windowKey} colors={colors} rows={data.data} total={data.total} days={data.days} window={data.window} metric={metric} onMetricChange={onMetricChange} />
+
+  return (
     <Card id="portal-models" tabIndex={-1} role="region" aria-label={t('portal:modelSnapshot')}
       className="flex min-w-0 scroll-mt-28 flex-col rounded-xl border-border p-4 outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:p-5">
       <div className="flex min-h-0 flex-1 flex-col gap-3">
@@ -143,5 +164,5 @@ export function UsageOverview({ data, logSearch, metric, onMetricChange, classNa
         </>}
       </div>
     </Card>
-  </div>
+  )
 }

@@ -93,10 +93,24 @@ export default defineConfig({
             {
               name: 'vendor-icons',
               test: /node_modules[\\/]lucide-react[\\/]/,
+              minShareCount: 3,
               priority: 10,
             },
             {
-              name: 'ui-shared',
+              // 拆分 ui-shared（原 154 KB 单块）为三层：登录页/公开价目页只拉极小 ui-core，不拖入导航外壳与大表组件
+              name: 'ui-core',
+              test: /src[\\/]components[\\/]ui[\\/](?:button|badge|card|input|state|alert|skeleton|toast|tooltip|checkbox|copy-button|switch)\./,
+              minShareCount: 2,
+              priority: 7,
+            },
+            {
+              name: 'ui-shell',
+              test: /src[\\/]components[\\/](?:layout|sidebar-nav|brand|powered-by|notice-center|appearance-controls)\./,
+              minShareCount: 2,
+              priority: 6,
+            },
+            {
+              name: 'ui-data',
               test: /src[\\/]components[\\/](?!ui[\\/]time-chart-plot)/,
               minShareCount: 2,
               priority: 5,

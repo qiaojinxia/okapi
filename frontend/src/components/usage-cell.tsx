@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import dayjs from 'dayjs'
+import { memo } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { EntityUsage, EntityUsageResp } from '@/lib/cube'
 import { usePermission, useStatsAvailable } from '@/hooks/use-auth'
@@ -9,6 +9,14 @@ import { formatMoney } from '@/lib/money'
 import { qk } from '@/lib/query-keys'
 
 const DAYS = 7
+
+function localTodayIso(): string {
+  const now = new Date()
+  const y = now.getFullYear()
+  const m = String(now.getMonth() + 1).padStart(2, '0')
+  const d = String(now.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
 
 /// 列表页当页实体的行内用量（Sub2API 用户 / key 列表每行直接显示 today / total 消费）。
 ///
@@ -31,7 +39,7 @@ export function useEntityUsage(kind: 'user' | 'api_key', ids: number[]) {
 }
 
 /// 一格两行："今日 $x"主行，"7 天 $y · 最近 MM-DD"副行；点击进用量分析（已按该实体过滤）。
-export function UsageCell({
+export const UsageCell = memo(function UsageCell({
   usage,
   unavailable,
   link,
@@ -46,7 +54,8 @@ export function UsageCell({
   if (usage === undefined) {
     return <span className="text-xs text-muted-foreground">{t('admin:usageNone', { days: DAYS })}</span>
   }
-  const last = usage.last_day ? dayjs(usage.last_day) : null
+  const lastDay = usage.last_day && usage.last_day.length >= 10 ? usage.last_day.slice(0, 10) : ''
+  const showLastDay = lastDay !== '' && lastDay !== localTodayIso()
   return (
     <Link
       to="/admin/stats"
@@ -59,8 +68,8 @@ export function UsageCell({
       </span>
       <span className="text-xs text-muted-foreground tabular-nums">
         {t('admin:usageWindow', { days: DAYS, v: formatMoney(usage.window_micro, locale) })}
-        {last && !last.isSame(dayjs(), 'day') ? ` · ${last.format('MM-DD')}` : ''}
+        {showLastDay ? ` · ${lastDay.slice(5, 10)}` : ''}
       </span>
     </Link>
   )
-}
+})

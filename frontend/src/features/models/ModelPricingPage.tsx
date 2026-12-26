@@ -5,7 +5,7 @@ import { Tabs, TabPanel } from '@/components/ui/tabs'
 import { WorkspaceLeaveGuard } from '@/components/ui/workspace-leave-guard'
 import { useWorkspaceEditor } from '@/hooks/use-workspace-editor'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { memo, useCallback, useMemo, useState } from 'react'
+import { lazy, memo, Suspense, useCallback, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { ModelListRow } from '@/features/models/types'
 import { Badge } from '@/components/ui/badge'
@@ -15,10 +15,15 @@ import { ListState } from '@/components/ui/list-state'
 import { EmptyState, ErrorState } from '@/components/ui/state'
 import { toast } from '@/components/ui/toast'
 import { ActionGroup, IconButton } from '@/components/ui/icon-button'
-import { ImportDrawer } from '@/features/models/ImportDrawer'
 import { modelVendor } from '@/features/public-pricing/catalog-data'
 import { VendorIcon } from '@/components/vendor-icon'
-import { ModelDrawer } from '@/features/models/ModelDrawer'
+
+const ImportDrawer = lazy(() =>
+  import('@/features/models/ImportDrawer').then((mod) => ({ default: mod.ImportDrawer })),
+)
+const ModelDrawer = lazy(() =>
+  import('@/features/models/ModelDrawer').then((mod) => ({ default: mod.ModelDrawer })),
+)
 import { PageHeader, Toolbar, ToolbarSearch } from '@/components/ui/page'
 import { Pagination } from '@/components/ui/pagination'
 import { ModelSearchInput } from '@/features/models/model-input'
@@ -423,30 +428,36 @@ export function ModelPricingPage() {
 
       {dialog}
       {editor && (
-        <ModelDrawer
-          key={editor.key}
-          basePriceMicro={basePrice}
-          model={editor.item}
-          active={tab === 'edit'}
-          quick={editor.quick}
-          onExpand={task.expand}
-          onDirtyChange={task.setDirty}
-          onCancel={() => task.discard(task.finish)}
-          onClose={task.finish}
-          onDone={() => {
-            toast.warning(t('admin:requiresPublish'))
-            invalidate()
-          }}
-        />
+        <Suspense fallback={null}>
+          <ModelDrawer
+            key={editor.key}
+            basePriceMicro={basePrice}
+            model={editor.item}
+            active={tab === 'edit'}
+            quick={editor.quick}
+            onExpand={task.expand}
+            onDirtyChange={task.setDirty}
+            onCancel={() => task.discard(task.finish)}
+            onClose={task.finish}
+            onDone={() => {
+              toast.warning(t('admin:requiresPublish'))
+              invalidate()
+            }}
+          />
+        </Suspense>
       )}
-      {importOpen && <ImportDrawer active={importing} blocked={task.dirty} onBusyChange={setImportBusy} onDirtyChange={setImportDirty} onClose={() => {
-        setImportOpen(false)
-        setImportDirty(false)
-        setImporting(false)
-      }} onDone={() => {
-        if (editor) task.finish()
-        invalidate()
-      }} />}
+      {importOpen && (
+        <Suspense fallback={null}>
+          <ImportDrawer active={importing} blocked={task.dirty} onBusyChange={setImportBusy} onDirtyChange={setImportDirty} onClose={() => {
+            setImportOpen(false)
+            setImportDirty(false)
+            setImporting(false)
+          }} onDone={() => {
+            if (editor) task.finish()
+            invalidate()
+          }} />
+        </Suspense>
+      )}
     </div>
   )
 }

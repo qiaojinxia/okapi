@@ -7,9 +7,12 @@ import { createRoot } from 'react-dom/client'
 import { useTranslation } from 'react-i18next'
 import { buttonVariants } from '@/components/ui/button'
 import { EmptyState, ErrorState } from '@/components/ui/state'
+import { fetchMe } from '@/hooks/use-auth'
+import { hasStoredSession } from '@/lib/api'
 import { describeError, initI18n } from '@/lib/i18n'
 import { SPRING_SNAPPY } from '@/lib/motion'
 import { queryClient } from '@/lib/query-client'
+import { qk } from '@/lib/query-keys'
 import { routeTree } from './routeTree.gen'
 import './index.css'
 
@@ -98,7 +101,8 @@ function warmInitialRoute(): void {
 
 // 语言包是单独的块：下载完再挂 React，第一帧就是译好的文案。下载失败也照样挂（文案退成原始键），
 // 页面至少能用、能刷新重试，失败原因留在控制台。
-// 动画特性包（domMax，约 100 KB）并行预热但不阻塞首屏挂载：下载完成前组件静态渲染，到位后自动接管动画。
+// 动画特性包（domMax，约 100 KB）推迟到浏览器空闲时再预热，不抢首屏关键 JS/API 带宽；
+// 若 LazyMotion 提前触发则直接按需拉取同一份 promise。
 let motionFeaturesPromise: Promise<FeatureBundle> | null = null
 const loadMotionFeatures: LazyFeatureBundle = () => {
   motionFeaturesPromise ??= import('@/lib/motion-features')
@@ -109,7 +113,17 @@ const loadMotionFeatures: LazyFeatureBundle = () => {
     })
   return motionFeaturesPromise
 }
-void loadMotionFeatures().catch(() => undefined)
+const scheduleIdle = window.requestIdleCallback ?? ((cb: () => void) => window.setTimeout(cb, 250))
+scheduleIdle(() => {
+  void loadMotionFeatures().catch(() => undefined)
+})
+if (hasStoredSession()) {
+  void queryClient.prefetchQuery({
+    queryKey: qk.me,
+    queryFn: () => fetchMe(),
+    staleTime: 15_000,
+  })
+}
 warmInitialRoute()
 void initI18n({ admin: router.latestLocation.pathname.startsWith('/admin') })
   .catch(() => undefined)

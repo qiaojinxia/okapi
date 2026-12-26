@@ -49,19 +49,34 @@ export function AutocompleteInput({
   const [active, setActive] = useState<string | null>(null)
   const [filterOnInput, setFilterOnInput] = useState(false)
   const expanded = open && !disabled && !readOnly
-  const matches = useMemo(() => {
-    const query = browseOnFocus && !filterOnInput ? '' : normalize(value)
-    const terms = query.split(/\s+/).filter(Boolean)
-    const unique = [...new Map(options.map((option) => [option.value, option])).values()]
-    const rank = (option: InputSuggestion) => {
-      const id = normalize(option.value)
-      return id === query ? 0 : id.startsWith(query) ? 1 : id.includes(query) ? 2 : 3
+  // 预去重并预计算 NFKC 归一化索引：目录不变时零重复 normalize，消除每次按键 O(N log N) NFKC 排序开销
+  const indexed = useMemo(() => {
+    const seen = new Set<string>()
+    const out: Array<{ option: InputSuggestion; idNorm: string; haystack: string }> = []
+    for (const option of options) {
+      if (seen.has(option.value)) continue
+      seen.add(option.value)
+      const idNorm = normalize(option.value)
+      const haystack = option.label || option.description
+        ? `${idNorm} ${normalize(`${option.label ?? ''} ${option.description ?? ''}`)}`
+        : idNorm
+      out.push({ option, idNorm, haystack })
     }
-    return unique.filter((option) => {
-      const text = normalize(`${option.value} ${option.label ?? ''} ${option.description ?? ''}`)
-      return terms.every((term) => text.includes(term))
-    }).sort((a, b) => rank(a) - rank(b))
-  }, [options, value, browseOnFocus, filterOnInput])
+    return out
+  }, [options])
+  const matches = useMemo(() => {
+    if (!expanded) return [] as InputSuggestion[]
+    const query = browseOnFocus && !filterOnInput ? '' : normalize(value)
+    if (!query) return indexed.map((item) => item.option)
+    const terms = query.split(/\s+/).filter(Boolean)
+    const buckets: InputSuggestion[][] = [[], [], [], []]
+    for (const item of indexed) {
+      if (!terms.every((term) => item.haystack.includes(term))) continue
+      const rank = item.idNorm === query ? 0 : item.idNorm.startsWith(query) ? 1 : item.idNorm.includes(query) ? 2 : 3
+      buckets[rank].push(item.option)
+    }
+    return [...buckets[0], ...buckets[1], ...buckets[2], ...buckets[3]]
+  }, [expanded, indexed, value, browseOnFocus, filterOnInput])
   const visible = matches.slice(0, 40)
   const activeIndex = visible.findIndex((option) => option.value === active)
 
@@ -116,7 +131,7 @@ export function AutocompleteInput({
     const observer = new ResizeObserver(schedule)
     if (input.current) observer.observe(input.current)
     document.addEventListener('pointerdown', outside)
-    window.addEventListener('scroll', schedule, true)
+    window.addEventListener('scroll', schedule, { capture: true, passive: true })
     window.addEventListener('resize', schedule)
     window.visualViewport?.addEventListener('resize', schedule)
     window.visualViewport?.addEventListener('scroll', schedule)

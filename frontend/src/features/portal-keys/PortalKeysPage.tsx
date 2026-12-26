@@ -2,7 +2,7 @@ import { useIsMutating, useMutation, useMutationState, useQuery, useQueryClient 
 import { getRouteApi, Link } from '@tanstack/react-router'
 import dayjs from 'dayjs'
 import { BookOpen, FlaskConical, KeyRound, Plus, RotateCw } from 'lucide-react'
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Alert } from '@/components/ui/alert'
 import { Button, buttonVariants } from '@/components/ui/button'
@@ -33,7 +33,10 @@ import { cn } from '@/lib/utils'
 import { fetchMyKeys, type MyKey } from './api'
 import { emptyKeyLimits, KeyLimitsFields, keyLimitsError, keyQuotaMicro, keyQuotaText, KeyQuotaField, type KeyLimitsDraft } from './KeyLimitsFields'
 import { KeyTable } from './KeyTable'
-import { KeyUsageDrawer } from './KeyUsageDrawer'
+
+const KeyUsageDrawer = lazy(() =>
+  import('./KeyUsageDrawer').then((mod) => ({ default: mod.KeyUsageDrawer })),
+)
 
 const route = getRouteApi('/portal/keys')
 
@@ -359,7 +362,11 @@ function PortalKeysSession() {
           onToggle={k => writeKey({ id: k.id, action: k.status === 1 ? 'disable' : 'enable', name: k.name })} />
       </ListState>
       <Pagination {...pager} total={total} disabled={changing} />
-      {usageKey && <KeyUsageDrawer key={usageKey.id} apiKey={usageKey} unconfirmed={usage?.missingAt != null} onClose={() => closeUsage(usageKey.id)} />}
+      {usageKey && (
+        <Suspense fallback={null}>
+          <KeyUsageDrawer key={usageKey.id} apiKey={usageKey} unconfirmed={usage?.missingAt != null} onClose={() => closeUsage(usageKey.id)} />
+        </Suspense>
+      )}
       <Drawer open={editor !== null} presentation={quick ? 'compact' : 'standard'} dirty={quick ? quotaChanged : editorDirty}
         busy={busy} onClose={() => setEditor(null)}
         title={t(quick ? 'portal:keyQuotaAdjust' : editing ? 'portal:keyRename' : 'portal:keyCreate')}

@@ -1,5 +1,5 @@
 import { ArrowLeft, Settings2, UserPlus, Users } from 'lucide-react'
-import { memo, useCallback, useRef, useState } from 'react'
+import { lazy, memo, Suspense, useCallback, useRef, useState } from 'react'
 import { getRouteApi } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 import { Badge } from '@/components/ui/badge'
@@ -15,9 +15,14 @@ import { UsageCell, useEntityUsage } from '@/components/usage-cell'
 import type { EntityUsage } from '@/lib/cube'
 import { Tabs } from '@/components/ui/tabs'
 import { WorkspaceLeaveGuard } from '@/components/ui/workspace-leave-guard'
-import { CreateUserDrawer } from '@/features/users/CreateUserDrawer'
-import { UserDrawer } from '@/features/users/UserDrawer'
 import type { UserQuick, UserRow } from '@/features/users/types'
+
+const CreateUserDrawer = lazy(() =>
+  import('@/features/users/CreateUserDrawer').then((mod) => ({ default: mod.CreateUserDrawer })),
+)
+const UserDrawer = lazy(() =>
+  import('@/features/users/UserDrawer').then((mod) => ({ default: mod.UserDrawer })),
+)
 import { usePermission } from '@/hooks/use-auth'
 import { useWorkspaceEditor } from '@/hooks/use-workspace-editor'
 import { useDraft } from '@/hooks/use-draft'
@@ -184,18 +189,26 @@ export function UsersPage() {
       <Pagination {...pager} total={users.data?.total} />
       </div>
 
-      {creating && <CreateUserDrawer onClose={() => setCreating(false)} />}
-      {editor && <UserDrawer
-        key={editor.key}
-        row={rows.find(u => u.id === editor.item.user.id) ?? editor.item.user}
-        focus={editor.item.focus}
-        quick={editor.quick}
-        active={visible}
-        onExpand={task.expand}
-        onDirtyChange={task.setDirty}
-        onCancel={() => task.discard(task.finish)}
-        onClose={task.finish}
-      />}
+      {creating && (
+        <Suspense fallback={null}>
+          <CreateUserDrawer onClose={() => setCreating(false)} />
+        </Suspense>
+      )}
+      {editor && (
+        <Suspense fallback={null}>
+          <UserDrawer
+            key={editor.key}
+            row={rows.find(u => u.id === editor.item.user.id) ?? editor.item.user}
+            focus={editor.item.focus}
+            quick={editor.quick}
+            active={visible}
+            onExpand={task.expand}
+            onDirtyChange={task.setDirty}
+            onCancel={() => task.discard(task.finish)}
+            onClose={task.finish}
+          />
+        </Suspense>
+      )}
     </div>
   )
 }

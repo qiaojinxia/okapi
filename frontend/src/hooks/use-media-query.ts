@@ -1,15 +1,45 @@
-import { useEffect, useState } from 'react'
+import { useSyncExternalStore } from 'react'
 
-/// 订阅媒体查询（如 `(min-width: 768px)`）。侧栏"折叠成图标栏"只在桌面端成立，
-/// 移动端同一份状态要渲染成全宽抽屉，故需要在 JS 里知道当前断点。
-export function useMediaQuery(query: string): boolean {
-  const [matches, setMatches] = useState(() => window.matchMedia(query).matches)
-  useEffect(() => {
+interface SharedMediaEntry {
+  mq: MediaQueryList
+  listeners: Set<() => void>
+  onChange: () => void
+}
+
+const sharedQueries = new Map<string, SharedMediaEntry>()
+
+function getEntry(query: string): SharedMediaEntry {
+  let entry = sharedQueries.get(query)
+  if (!entry) {
     const mq = window.matchMedia(query)
-    const onChange = () => setMatches(mq.matches)
-    onChange()
-    mq.addEventListener('change', onChange)
-    return () => mq.removeEventListener('change', onChange)
-  }, [query])
-  return matches
+    const listeners = new Set<() => void>()
+    const onChange = () => {
+      for (const listener of listeners) listener()
+    }
+    entry = { mq, listeners, onChange }
+    sharedQueries.set(query, entry)
+  }
+  return entry
+}
+
+/// 订阅媒体查询（如 `(min-width: 768px)`）。同一查询串全站共享单个 `MediaQueryList` 监听，
+/// 避免几十个卡片/布局组件重复注册冗余原生事件监听。
+export function useMediaQuery(query: string): boolean {
+  return useSyncExternalStore(
+    (onStoreChange) => {
+      const entry = getEntry(query)
+      if (entry.listeners.size === 0) {
+        entry.mq.addEventListener('change', entry.onChange)
+      }
+      entry.listeners.add(onStoreChange)
+      return () => {
+        entry.listeners.delete(onStoreChange)
+        if (entry.listeners.size === 0) {
+          entry.mq.removeEventListener('change', entry.onChange)
+        }
+      }
+    },
+    () => getEntry(query).mq.matches,
+    () => false,
+  )
 }

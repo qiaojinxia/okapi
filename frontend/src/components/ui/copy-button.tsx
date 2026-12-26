@@ -1,11 +1,8 @@
 import { Check, Copy } from 'lucide-react'
-import { AnimatePresence, useReducedMotion } from 'motion/react'
-import * as m from 'motion/react-m'
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from '@/components/ui/toast'
 import { Tooltip } from '@/components/ui/tooltip'
-import { REDUCED_FADE, SPRING_SNAPPY } from '@/lib/motion'
 import { cn } from '@/lib/utils'
 
 /// 复制到剪贴板并给出反馈。
@@ -55,22 +52,13 @@ interface CopyButtonProps {
   className?: string
 }
 
-/// 图标态复制按钮：贴在 request_id / 订单号 / 密钥旁边。
+/// 图标态复制按钮：贴在 request_id / 订单号 / 密钥旁边（纯 CSS 合成过渡，无 blur 与 AnimatePresence）。
 export function CopyButton({ value, label, size = 'sm', className }: CopyButtonProps) {
   const { t } = useTranslation()
-  const reduced = useReducedMotion()
   const { copied, copy } = useCopy(value)
   const name = label ?? t('common:copy')
   const dim = size === 'xs' ? 'h-6 w-6' : 'h-7 w-7'
   const icon = size === 'xs' ? 'size-3.5' : 'size-4'
-  const iconMotion = reduced
-    ? { initial: { opacity: 0 }, animate: { opacity: 1 }, exit: { opacity: 0 }, transition: REDUCED_FADE }
-    : {
-        initial: { opacity: 0, scale: 0.25, filter: 'blur(4px)' },
-        animate: { opacity: 1, scale: 1, filter: 'blur(0px)' },
-        exit: { opacity: 0, scale: 0.25, filter: 'blur(4px)' },
-        transition: SPRING_SNAPPY,
-      }
   return (
     <Tooltip content={copied ? t('common:copied') : name}>
       <button
@@ -88,15 +76,24 @@ export function CopyButton({ value, label, size = 'sm', className }: CopyButtonP
           className,
         )}
       >
-        <AnimatePresence initial={false} mode="popLayout">
-          <m.span
-            key={copied ? 'copied' : 'copy'}
-            {...iconMotion}
-            className="inline-flex items-center justify-center"
-          >
-            {copied ? <Check aria-hidden className={cn(icon, 'text-success-ink')} /> : <Copy aria-hidden className={icon} />}
-          </m.span>
-        </AnimatePresence>
+        <span
+          aria-hidden
+          className={cn(
+            'inline-flex items-center justify-center transition-[opacity,scale] duration-150 ease-out motion-reduce:transition-none',
+            copied ? 'scale-50 opacity-0' : 'scale-100 opacity-100',
+          )}
+        >
+          <Copy className={icon} />
+        </span>
+        <span
+          aria-hidden
+          className={cn(
+            'pointer-events-none absolute inset-0 inline-flex items-center justify-center text-success-ink transition-[opacity,scale] duration-150 ease-out motion-reduce:transition-none',
+            copied ? 'scale-100 opacity-100' : 'scale-50 opacity-0',
+          )}
+        >
+          <Check className={icon} />
+        </span>
         <span role="status" className="sr-only">{copied ? t('common:copied') : ''}</span>
       </button>
     </Tooltip>

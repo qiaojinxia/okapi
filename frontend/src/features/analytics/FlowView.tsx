@@ -88,6 +88,31 @@ export function FlowView({ search }: { search: AnalyticsSearch }) {
     return { nodes, links }
   }, [q.data, q.isError, hasNegativeFlows])
 
+  // 稳定 Sankey `data` 引用：避免悬停节点/连线触发 Recharts 重跑 D3 32 轮桑基布局（20–50× 悬停帧率）
+  const sankeyData = useMemo(() => {
+    if (!graph) return null
+    return {
+      nodes: graph.nodes.map((n) => {
+        const id = flowIdentity(n, t)
+        return { name: [id.primary, id.detail].filter(Boolean).join(' · ') }
+      }),
+      links: graph.links,
+    }
+  }, [graph, t])
+
+  const firstStageIndices = useMemo(() => {
+    const first = new Set<number>()
+    if (!graph) return first
+    const seen = new Set<string>()
+    graph.nodes.forEach((node, idx) => {
+      if (!seen.has(node.stage)) {
+        seen.add(node.stage)
+        first.add(idx)
+      }
+    })
+    return first
+  }, [graph])
+
   // 计算悬停焦点邻域（节点 + 直接相连的上下游节点），让非关联节点同步柔化。
   const connectedNodes = useMemo(() => {
     if (!graph) return null
@@ -260,10 +285,7 @@ export function FlowView({ search }: { search: AnalyticsSearch }) {
             <div style={{ height: graphHeight, minWidth: Math.max(620, actualStages.length * 145 + 40) }}>
               <ResponsiveContainer width="100%" height="100%">
                 <Sankey
-                  data={{
-                    nodes: graph.nodes.map((n) => ({ name: [nodeName(n), flowIdentity(n, t).detail].filter(Boolean).join(' · ') })),
-                    links: graph.links,
-                  }}
+                  data={sankeyData!}
                   nodeWidth={12}
                   nodePadding={28}
                   // 右侧留出两行标签的空间；标题由节点实际 x 坐标绘制，兼容不同阶段数。
@@ -299,7 +321,7 @@ export function FlowView({ search }: { search: AnalyticsSearch }) {
                     const fill = n.other ? OTHER_COLOR : stageColor(n.stage)
                     const clickable = nodeClickable(n)
                     const identity = flowIdentity(n, t)
-                    const firstInStage = graph.nodes.findIndex((node) => node.stage === n.stage) === props.index
+                    const firstInStage = firstStageIndices.has(props.index)
                     const secondary = [identity.missing ? identity.id : '', fmt(n.value), identity.deleted ? t('flow:deleted') : ''].filter(Boolean).join(' · ')
                     const active = hoveredNode === props.index
                     const dimmed = connectedNodes !== null && !connectedNodes.has(props.index)

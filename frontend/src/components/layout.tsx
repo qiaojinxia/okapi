@@ -445,6 +445,40 @@ function SidebarFooter({ rail, onNavigate }: { rail: boolean; onNavigate: () => 
 /// "我在哪个价格组"，放在常驻位置省掉一次跳转。
 /// 侧栏收放也在这里：窄屏是抽屉菜单，桌面是收起/展开切换——同一位置一个按钮
 /// 只随断点换职责，比塞在侧栏底部更符合"控制不在它所控制的东西里面"的直觉。
+/// 独立余额徽章组件：只有这一小块订阅完整 `useMe()`，避免余额每次跳动重渲染整个 TopBar 与公告/主题按钮。
+function TopBarBalance() {
+  const { t, i18n } = useTranslation()
+  const me = useMe()
+  if (!me.data) return null
+  return (
+    <div className="hidden min-w-0 flex-wrap items-center gap-1.5 sm:flex">
+      <Link to="/portal/topup" className="inline-flex rounded-full outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+        <Badge variant="outline" className="h-7 gap-1.5 bg-card px-2.5 font-medium shadow-xs tabular-nums transition-[border-color] duration-150 hover:border-primary/40">
+          <Wallet aria-hidden className="size-3.5 text-muted-foreground" strokeWidth={2.4} />
+          <span className="font-normal text-muted-foreground">{t('common:balance')}</span>{' '}
+          <span className="font-semibold text-foreground">{formatMoney(me.data.balance_micro, i18n.language)}</span>
+        </Badge>
+      </Link>
+      {me.data.subscription_until_unix > 0 && (
+        <Link to="/portal/plans" className="inline-flex rounded-full outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+          <Badge variant="info" className="h-7 px-2.5 font-medium tabular-nums transition-opacity hover:opacity-85">
+            {t('portal:topBarSubQuota', { amount: formatMoney(me.data.subscription_remaining_micro, i18n.language) })}
+          </Badge>
+        </Link>
+      )}
+      <Link
+        to="/portal/models"
+        search={{ group: me.data.group, available: true }}
+        className="inline-flex rounded-full outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+      >
+        <Badge variant="muted" className="h-7 px-2.5 font-mono text-[11px] transition-[color] duration-150 hover:text-foreground">
+          {me.data.group}
+        </Badge>
+      </Link>
+    </div>
+  )
+}
+
 function TopBar({ desktop, workspaceLabel, title, navOpen, navigating, onOpenNav, collapsed, onToggleNav, onHelp }: {
   desktop: boolean
   workspaceLabel: string
@@ -456,8 +490,7 @@ function TopBar({ desktop, workspaceLabel, title, navOpen, navigating, onOpenNav
   onToggleNav: () => void
   onHelp?: () => void
 }) {
-  const { t, i18n } = useTranslation()
-  const me = useMe()
+  const { t } = useTranslation()
 
   return (
     <header className="sticky top-0 z-20 flex min-h-14 shrink-0 flex-wrap items-center gap-y-1 border-b border-border bg-background px-3 py-1 sm:gap-x-1 sm:px-6 lg:px-8">
@@ -497,33 +530,7 @@ function TopBar({ desktop, workspaceLabel, title, navOpen, navigating, onOpenNav
         <span className="truncate font-semibold text-foreground" title={title}>{title}</span>
       </p>
 
-      {me.data && (
-        <div className="hidden min-w-0 flex-wrap items-center gap-1.5 sm:flex">
-          <Link to="/portal/topup" className="inline-flex rounded-full outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
-            <Badge variant="outline" className="h-7 gap-1.5 bg-card px-2.5 font-medium shadow-xs tabular-nums transition-[border-color] duration-150 hover:border-primary/40">
-              <Wallet aria-hidden className="size-3.5 text-muted-foreground" strokeWidth={2.4} />
-              <span className="font-normal text-muted-foreground">{t('common:balance')}</span>{' '}
-              <span className="font-semibold text-foreground">{formatMoney(me.data.balance_micro, i18n.language)}</span>
-            </Badge>
-          </Link>
-          {me.data.subscription_until_unix > 0 && (
-            <Link to="/portal/plans" className="inline-flex rounded-full outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
-              <Badge variant="info" className="h-7 px-2.5 font-medium tabular-nums transition-opacity hover:opacity-85">
-                {t('portal:topBarSubQuota', { amount: formatMoney(me.data.subscription_remaining_micro, i18n.language) })}
-              </Badge>
-            </Link>
-          )}
-          <Link
-            to="/portal/models"
-            search={{ group: me.data.group, available: true }}
-            className="inline-flex rounded-full outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-          >
-            <Badge variant="muted" className="h-7 px-2.5 font-mono text-[11px] transition-[color] duration-150 hover:text-foreground">
-              {me.data.group}
-            </Badge>
-          </Link>
-        </div>
-      )}
+      <TopBarBalance />
 
       <span className="mx-1 hidden h-5 w-px bg-border sm:block" aria-hidden />
 

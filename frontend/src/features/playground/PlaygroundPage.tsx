@@ -26,8 +26,6 @@ import {
 import { PlaygroundComposer, type PlaygroundComposerHandle } from './PlaygroundComposer'
 import { PlaygroundEmptyState } from './PlaygroundEmptyState'
 import { PlaygroundHeader } from './PlaygroundHeader'
-import { PlaygroundSessionsDrawer } from './PlaygroundSessionsDrawer'
-import { PlaygroundSettingsDrawer } from './PlaygroundSettingsDrawer'
 import type { SlashCommandId } from './SlashCommandMenu'
 import { TurnBubble } from './TurnBubble'
 import { readTurns, useChatStream, type ToolCall, type Turn } from './use-chat-stream'
@@ -41,9 +39,15 @@ import { describeError } from '@/lib/i18n'
 
 const routeApi = getRouteApi('/portal/playground')
 
-// Agent 工作区面板（文件预览 / 计划 / 工具 / MCP）只在展开时下载，避免 Chat 首屏背负其体积。
+// Agent 工作区与设置/会话抽屉全部按需懒加载：60fps 流式输出期间关闭态抽屉零渲染零打包负担。
 const AgentWorkspacePanel = lazy(() =>
   import('./AgentWorkspacePanel').then((mod) => ({ default: mod.AgentWorkspacePanel })),
+)
+const PlaygroundSessionsDrawer = lazy(() =>
+  import('./PlaygroundSessionsDrawer').then((mod) => ({ default: mod.PlaygroundSessionsDrawer })),
+)
+const PlaygroundSettingsDrawer = lazy(() =>
+  import('./PlaygroundSettingsDrawer').then((mod) => ({ default: mod.PlaygroundSettingsDrawer })),
 )
 
 /// 试用台（IMPLEMENTATION §11.39）：支持「极简对话（Chat）」与「轻量 Agent 工作台（Agent）」双模式。
@@ -740,70 +744,78 @@ function Workspace({ userId, group, requestedKey, requestedModel, onContinue, on
         </Drawer>
       )}
 
-      <PlaygroundSessionsDrawer
-        open={sessionsOpen}
-        onClose={() => setSessionsOpen(false)}
-        mode={mode}
-        sessions={sessions}
-        activeSessionId={activeSessionId}
-        onNewSession={startNewSession}
-        onSwitchSession={switchSession}
-        onDeleteSession={deleteSession}
-      />
+      {sessionsOpen && (
+        <Suspense fallback={null}>
+          <PlaygroundSessionsDrawer
+            open={sessionsOpen}
+            onClose={() => setSessionsOpen(false)}
+            mode={mode}
+            sessions={sessions}
+            activeSessionId={activeSessionId}
+            onNewSession={startNewSession}
+            onSwitchSession={switchSession}
+            onDeleteSession={deleteSession}
+          />
+        </Suspense>
+      )}
 
-      <PlaygroundSettingsDrawer
-        open={configOpen}
-        onClose={() => setConfigOpen(false)}
-        userId={userId}
-        locale={locale}
-        keyReady={cfg.keyReady}
-        keyPending={cfg.keyPending}
-        keyBlocked={cfg.keyBlocked}
-        keyIssue={keyIssue}
-        keyChoices={cfg.keys.choices}
-        selectedKey={cfg.selectedKey}
-        onChangeKey={cfg.changeKey}
-        effectiveGroup={cfg.effectiveGroup}
-        pricingReady={cfg.pricing.isSuccess}
-        available={cfg.available}
-        modelValue={cfg.modelValue}
-        modelEntry={cfg.modelEntry}
-        modelDenied={cfg.modelDenied}
-        factor={cfg.factor}
-        onChangeModel={cfg.changeModel}
-        system={cfg.system}
-        onSystemChange={cfg.setSystem}
-        tools={cfg.tools}
-        toolsParsed={cfg.toolsParsed}
-        onToolsChange={cfg.setTools}
-        profile={cfg.profile}
-        parametersFetching={cfg.parameters.isFetching}
-        parametersError={cfg.parameters.isError}
-        temperature={cfg.temperature}
-        onTemperatureChange={cfg.setTemperature}
-        topP={cfg.topP}
-        onTopPChange={cfg.setTopP}
-        maxTokens={cfg.maxTokens}
-        onMaxTokensChange={cfg.setMaxTokens}
-        reasoningEffort={cfg.reasoningEffort}
-        effortValue={cfg.effortValue}
-        onReasoningEffortChange={cfg.setReasoningEffort}
-        thinkingBudget={cfg.thinkingBudget}
-        onThinkingBudgetChange={cfg.setThinkingBudget}
-        tempEnabled={cfg.tempEnabled}
-        topPEnabled={cfg.topPEnabled}
-        tempOk={cfg.tempOk}
-        topPOk={cfg.topPOk}
-        maxOk={cfg.maxOk}
-        budgetOk={cfg.budgetOk}
-        paramsOk={cfg.paramsOk}
-        tempNum={cfg.tempNum}
-        topPNum={cfg.topPNum}
-        maxNum={cfg.maxNum}
-        budgetNum={cfg.budgetNum}
-        onResetParameters={cfg.resetParameters}
-        onApplyPreset={cfg.applyPreset}
-      />
+      {configOpen && (
+        <Suspense fallback={null}>
+          <PlaygroundSettingsDrawer
+            open={configOpen}
+            onClose={() => setConfigOpen(false)}
+            userId={userId}
+            locale={locale}
+            keyReady={cfg.keyReady}
+            keyPending={cfg.keyPending}
+            keyBlocked={cfg.keyBlocked}
+            keyIssue={keyIssue}
+            keyChoices={cfg.keys.choices}
+            selectedKey={cfg.selectedKey}
+            onChangeKey={cfg.changeKey}
+            effectiveGroup={cfg.effectiveGroup}
+            pricingReady={cfg.pricing.isSuccess}
+            available={cfg.available}
+            modelValue={cfg.modelValue}
+            modelEntry={cfg.modelEntry}
+            modelDenied={cfg.modelDenied}
+            factor={cfg.factor}
+            onChangeModel={cfg.changeModel}
+            system={cfg.system}
+            onSystemChange={cfg.setSystem}
+            tools={cfg.tools}
+            toolsParsed={cfg.toolsParsed}
+            onToolsChange={cfg.setTools}
+            profile={cfg.profile}
+            parametersFetching={cfg.parameters.isFetching}
+            parametersError={cfg.parameters.isError}
+            temperature={cfg.temperature}
+            onTemperatureChange={cfg.setTemperature}
+            topP={cfg.topP}
+            onTopPChange={cfg.setTopP}
+            maxTokens={cfg.maxTokens}
+            onMaxTokensChange={cfg.setMaxTokens}
+            reasoningEffort={cfg.reasoningEffort}
+            effortValue={cfg.effortValue}
+            onReasoningEffortChange={cfg.setReasoningEffort}
+            thinkingBudget={cfg.thinkingBudget}
+            onThinkingBudgetChange={cfg.setThinkingBudget}
+            tempEnabled={cfg.tempEnabled}
+            topPEnabled={cfg.topPEnabled}
+            tempOk={cfg.tempOk}
+            topPOk={cfg.topPOk}
+            maxOk={cfg.maxOk}
+            budgetOk={cfg.budgetOk}
+            paramsOk={cfg.paramsOk}
+            tempNum={cfg.tempNum}
+            topPNum={cfg.topPNum}
+            maxNum={cfg.maxNum}
+            budgetNum={cfg.budgetNum}
+            onResetParameters={cfg.resetParameters}
+            onApplyPreset={cfg.applyPreset}
+          />
+        </Suspense>
+      )}
     </div>
   )
 }

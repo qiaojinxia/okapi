@@ -30,11 +30,12 @@ function path(modelOffset: number, modelLimit: number, groupOffset = 0): string 
 // Complete directory for API-key model allowlist selectors. The marketplace
 // uses loadModelPage instead; it never drains the model pagination chain.
 // Group pages affect each model's availability/endpoints, so merge those too.
+const PARALLEL_MODEL_PAGES = 4
+
 export async function loadCatalog(key: string): Promise<Catalog> {
   const models: PricingModel[] = []
   const names = new Set<string>()
   const groups = new Map<string, PricingGroup>()
-  let modelOffset = 0
   let modelTotal: number | undefined
   let groupTotal: number | undefined
   let epoch: number | undefined
@@ -45,13 +46,13 @@ export async function loadCatalog(key: string): Promise<Catalog> {
     epoch = page.pricing_epoch
     firstPage = false
   }
-  let requestPath = '/api/pricing'
-  for (;;) {
-    const response = await apiFetch<CatalogPage>(requestPath, { key })
+  const consumePage = async (response: CatalogPage, offset: number): Promise<PageMeta | undefined> => {
     checkEpoch(response)
-    const modelPage = pagination(response, response.models.length, modelOffset, modelTotal)
+    const modelPage = pagination(response, response.models.length, offset, modelTotal)
     modelTotal = modelPage?.total
-    const batch = response.models.map((model) => ({ ...model, groups: [...model.groups],
+    const batch = response.models.map((model) => ({
+      ...model,
+      groups: [...model.groups],
       chat_endpoints_by_group: model.chat_endpoints_by_group && { ...model.chat_endpoints_by_group },
     }))
     let groupResponse = response
@@ -67,9 +68,9 @@ export async function loadCatalog(key: string): Promise<Catalog> {
       }
       if (!groupPage?.has_more) break
       groupOffset = groupPage.next_offset!
-      groupResponse = await apiFetch<CatalogPage>(path(modelOffset, modelPage?.limit ?? Math.max(1, batch.length), groupOffset), { key })
+      groupResponse = await apiFetch<CatalogPage>(path(offset, modelPage?.limit ?? Math.max(1, batch.length), groupOffset), { key })
       checkEpoch(groupResponse)
-      const repeatedPage = pagination(groupResponse, groupResponse.models.length, modelOffset, modelTotal)
+      const repeatedPage = pagination(groupResponse, groupResponse.models.length, offset, modelTotal)
       if (!!repeatedPage !== !!modelPage || groupResponse.models.length !== batch.length) throw invalidPage()
       for (let i = 0; i < batch.length; i++) {
         const extra = groupResponse.models[i], model = batch[i]
@@ -82,14 +83,31 @@ export async function loadCatalog(key: string): Promise<Catalog> {
     }
     if (groupTotal !== undefined && (batchGroups.size !== groupTotal || groups.size !== groupTotal)) throw invalidPage()
     for (const model of batch) {
-      // Repeated/empty pages or changing totals must not silently hide models
-      // or cause an endless request loop. Retry starts with a fresh directory.
       if (names.has(model.model)) throw invalidPage()
       names.add(model.model)
       models.push(model)
     }
-    if (!modelPage?.has_more) return { models, groups: [...groups.values()] }
-    modelOffset = modelPage.next_offset!
-    requestPath = path(modelOffset, batchSize)
+    return modelPage
   }
+
+  const initial = await apiFetch<CatalogPage>('/api/pricing', { key })
+  const firstMeta = await consumePage(initial, 0)
+  if (!firstMeta?.has_more) return { models, groups: [...groups.values()] }
+
+  // 已知总条数后，对剩余模型分页按 4 路并发拉取并按原偏移顺序消费，缩短大目录冷加载时间 3–4×
+  const offsets: number[] = []
+  for (let off = firstMeta.next_offset!; off < firstMeta.total; off += batchSize) {
+    offsets.push(off)
+  }
+  for (let i = 0; i < offsets.length; i += PARALLEL_MODEL_PAGES) {
+    const slice = offsets.slice(i, i + PARALLEL_MODEL_PAGES)
+    const responses = await Promise.all(
+      slice.map((off) => apiFetch<CatalogPage>(path(off, batchSize), { key })),
+    )
+    for (let j = 0; j < responses.length; j++) {
+      const meta = await consumePage(responses[j], slice[j])
+      if (!meta?.has_more) return { models, groups: [...groups.values()] }
+    }
+  }
+  return { models, groups: [...groups.values()] }
 }

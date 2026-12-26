@@ -1,4 +1,4 @@
-import { memo } from 'react'
+import { memo, useRef } from 'react'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { CopyButton } from '@/components/ui/copy-button'
@@ -239,10 +239,65 @@ const MarkdownBlock = memo(
   (prev, next) => prev.blockKey === next.blockKey && sameBlock(prev.block, next.block),
 )
 
+/// 在字符串中扫描处于代码围栏之外的最后一个 `\n\n` 边界，用于流式增量解析复用已完成前缀块（O(N²) → O(N)）。
+function findSafeSplitOffset(normalized: string): number {
+  let inFence: string | null = null
+  let lastBreak = 0
+  let pos = 0
+  const len = normalized.length
+  while (pos < len) {
+    const nl = normalized.indexOf('\n', pos)
+    const end = nl === -1 ? len : nl
+    const line = normalized.slice(pos, end)
+    if (inFence === null) {
+      const fence = FENCE.exec(line)
+      if (fence) {
+        inFence = fence[1]
+      } else if (line.trim() === '' && nl !== -1) {
+        lastBreak = nl + 1
+      }
+    } else if (isClosingFence(line, inFence)) {
+      inFence = null
+    }
+    if (nl === -1) break
+    pos = nl + 1
+  }
+  return lastBreak
+}
+
 /// 渲染一整段回复。每个块各占一个元素，块间距由 `space-y` 统一。
-/// 按原文记忆：流式输出时只有最后一条在变，且内部逐块按值记忆，前方已完成块不再重新解析。
+/// 按原文记忆 + 增量前缀缓存：流式追加时只重解析最后一个未定稿块，避免长回复每帧 O(N²) 扫描。
 export const Markdown = memo(function Markdown({ source }: { source: string }) {
-  const blocks = parseBlocks(source)
+  const cacheRef = useRef<{ prefix: string; prefixBlocks: Block[] }>({ prefix: '', prefixBlocks: [] })
+  const normalized = source.includes('\r') ? source.replace(/\r\n?/g, '\n') : source
+  let blocks: Block[]
+  const prev = cacheRef.current
+  if (prev.prefix.length > 0 && normalized.startsWith(prev.prefix)) {
+    const tail = normalized.slice(prev.prefix.length)
+    const relSplit = findSafeSplitOffset(tail)
+    if (relSplit > 0) {
+      const newlyCommitted = parseBlocks(tail.slice(0, relSplit))
+      const nextPrefix = prev.prefix + tail.slice(0, relSplit)
+      const nextPrefixBlocks = [...prev.prefixBlocks, ...newlyCommitted]
+      cacheRef.current = { prefix: nextPrefix, prefixBlocks: nextPrefixBlocks }
+      const rest = tail.slice(relSplit)
+      blocks = rest ? [...nextPrefixBlocks, ...parseBlocks(rest)] : nextPrefixBlocks
+    } else {
+      blocks = tail ? [...prev.prefixBlocks, ...parseBlocks(tail)] : prev.prefixBlocks
+    }
+  } else {
+    const split = findSafeSplitOffset(normalized)
+    if (split > 0) {
+      const prefix = normalized.slice(0, split)
+      const prefixBlocks = parseBlocks(prefix)
+      cacheRef.current = { prefix, prefixBlocks }
+      const rest = normalized.slice(split)
+      blocks = rest ? [...prefixBlocks, ...parseBlocks(rest)] : prefixBlocks
+    } else {
+      cacheRef.current = { prefix: '', prefixBlocks: [] }
+      blocks = parseBlocks(normalized)
+    }
+  }
   return (
     <div className="space-y-2 break-words [overflow-wrap:anywhere]">
       {blocks.map((block, index) => {

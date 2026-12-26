@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, Layers, Pencil, Play, Plus, Trash2 } from 'lucide-react'
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import { Tabs, TabPanel } from '@/components/ui/tabs'
 import { WorkspaceLeaveGuard } from '@/components/ui/workspace-leave-guard'
 import { useWorkspaceEditor } from '@/hooks/use-workspace-editor'
@@ -15,8 +15,11 @@ import { Pagination } from '@/components/ui/pagination'
 import { EmptyState } from '@/components/ui/state'
 import { TBody, THead, Table, Td, Th, Tr } from '@/components/ui/table'
 import { toast } from '@/components/ui/toast'
-import { PoolDrawer } from '@/features/pools/PoolDrawer'
 import type { PoolDrawerTab } from '@/features/pools/PoolDrawer'
+
+const PoolDrawer = lazy(() =>
+  import('@/features/pools/PoolDrawer').then((mod) => ({ default: mod.PoolDrawer })),
+)
 import { STRATEGY_LABEL, strategyOf } from '@/features/pools/types'
 import type { PoolRow } from '@/features/pools/types'
 import { pagedPath, usePagedQuery } from '@/hooks/use-paged-query'
@@ -212,24 +215,26 @@ export function PoolsPage() {
       </TabPanel>
 
       {editor && (
-        <PoolDrawer
-          key={editor.key}
-          pool={editor.item.pool}
-          entry={entry}
-          quick={editor.quick}
-          active={visible}
-          onExpand={() => {
-            setEntry('policy')
-            task.expand()
-          }}
-          onDirtyChange={task.setDirty}
-          onCancel={() => task.discard(task.finish)}
-          onClose={task.finish}
-          onDone={() => {
-            toast.success(t('common:saved'))
-            invalidate()
-          }}
-        />
+        <Suspense fallback={null}>
+          <PoolDrawer
+            key={editor.key}
+            pool={editor.item.pool}
+            entry={entry}
+            quick={editor.quick}
+            active={visible}
+            onExpand={() => {
+              setEntry('policy')
+              task.expand()
+            }}
+            onDirtyChange={task.setDirty}
+            onCancel={() => task.discard(task.finish)}
+            onClose={task.finish}
+            onDone={() => {
+              toast.success(t('common:saved'))
+              invalidate()
+            }}
+          />
+        </Suspense>
       )}
     </div>
   )

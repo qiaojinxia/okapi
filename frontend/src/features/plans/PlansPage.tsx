@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react'
 import { Link } from '@tanstack/react-router'
 import { ArrowLeft, Package, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
@@ -14,8 +15,11 @@ import { toast } from '@/components/ui/toast'
 import { ActionGroup, IconButton } from '@/components/ui/icon-button'
 import { PageHeader } from '@/components/ui/page'
 import { Pagination } from '@/components/ui/pagination'
-import { PlanDrawer } from '@/features/plans/PlanDrawer'
 import { TBody, THead, Table, Td, Th, Tr } from '@/components/ui/table'
+
+const PlanDrawer = lazy(() =>
+  import('@/features/plans/PlanDrawer').then((mod) => ({ default: mod.PlanDrawer })),
+)
 import { pagedPath, usePagedQuery } from '@/hooks/use-paged-query'
 import type { Paged } from '@/hooks/use-paged-query'
 import { apiFetch } from '@/lib/api'
@@ -238,21 +242,23 @@ export function PlansPage() {
       </TabPanel>
 
       {editor && (
-        <PlanDrawer
-          key={editor.key}
-          initial={editor.item}
-          writable={canEdit}
-          quick={editor.quick}
-          active={visible}
-          onExpand={task.expand}
-          onDirtyChange={task.setDirty}
-          onCancel={() => task.discard(task.finish)}
-          onClose={task.finish}
-          onDone={() => {
-            toast.success(t('common:saved'))
-            invalidate()
-          }}
-        />
+        <Suspense fallback={null}>
+          <PlanDrawer
+            key={editor.key}
+            initial={editor.item}
+            writable={canEdit}
+            quick={editor.quick}
+            active={visible}
+            onExpand={task.expand}
+            onDirtyChange={task.setDirty}
+            onCancel={() => task.discard(task.finish)}
+            onClose={task.finish}
+            onDone={() => {
+              toast.success(t('common:saved'))
+              invalidate()
+            }}
+          />
+        </Suspense>
       )}
     </div>
   )

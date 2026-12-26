@@ -170,10 +170,9 @@ export function ModelPicker({ value, available, catalog, factor, locale, emptyHi
                     type="button"
                     role="option"
                     aria-selected={selected}
-                    onMouseEnter={() => setActiveIndex(idx)}
                     onClick={() => pick(id, close)}
                     className={cn(
-                      'flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left outline-none transition-[color,background-color,border-color] hover:bg-muted/75 focus-visible:bg-muted/75',
+                      'flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left outline-none transition-[color,background-color,border-color] hover:bg-muted/75 focus-visible:bg-muted/75 [content-visibility:auto] [contain-intrinsic-size:auto_48px]',
                       (selected || active) && 'bg-muted/70',
                     )}
                   >

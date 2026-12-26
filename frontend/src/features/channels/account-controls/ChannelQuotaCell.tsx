@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { memo, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { formatUpstreamBalance } from '@/lib/money'
 import type { AccountControl } from '../types'
@@ -7,10 +7,50 @@ import type { UsageResponse } from './api'
 import { CompactMeter, QuotaMeters, useResetSpan } from './QuotaMeters'
 import { numberFormat } from '@/lib/intl-cache'
 
+/// 共享 IntersectionObserver：仅对进入视口（含上下 200px 预读区）的渠道行开启额度查询与 60s 轮询，
+/// 消除长列表首屏瞬间齐发 50–96 个独立额度请求的网络与渲染风暴。
+const visibilityCallbacks = new WeakMap<Element, (visible: boolean) => void>()
+let sharedObserver: IntersectionObserver | null = null
+
+function getQuotaObserver(): IntersectionObserver | null {
+  if (typeof IntersectionObserver === 'undefined') return null
+  if (!sharedObserver) {
+    sharedObserver = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          visibilityCallbacks.get(entry.target)?.(entry.isIntersecting)
+        }
+      },
+      { rootMargin: '200px 0px' },
+    )
+  }
+  return sharedObserver
+}
+
+function useNearViewport(): { ref: React.RefObject<HTMLDivElement | null>; visible: boolean } {
+  const ref = useRef<HTMLDivElement | null>(null)
+  const [visible, setVisible] = useState(() => typeof IntersectionObserver === 'undefined')
+  useEffect(() => {
+    const el = ref.current
+    const observer = getQuotaObserver()
+    if (!el || !observer) {
+      setVisible(true)
+      return undefined
+    }
+    visibilityCallbacks.set(el, setVisible)
+    observer.observe(el)
+    return () => {
+      visibilityCallbacks.delete(el)
+      observer.unobserve(el)
+    }
+  }, [])
+  return { ref, visible }
+}
+
 /// 列表卡片里的额度区：订阅渠道是上游各窗口的用量条（配了百分比上限的窗口带一道刻度），
 /// 设了成本 / Token 上限的渠道再加「已用 / 上限」的仪表。只有这两种情况才查询，与编辑抽屉共用同一份查询缓存。
 /// 无额度能力时保留余额入口，未知采样不显示成零用量。
-export function ChannelQuotaCell({ channelId, provider, control, enabled = true, fallback = null, onLimits }: {
+export const ChannelQuotaCell = memo(function ChannelQuotaCell({ channelId, provider, control, enabled = true, fallback = null, onLimits }: {
   channelId: number
   onLimits?: () => void
   provider: string
@@ -21,12 +61,18 @@ export function ChannelQuotaCell({ channelId, provider, control, enabled = true,
   fallback?: ReactNode
 }) {
   const { t } = useTranslation()
+  const { ref, visible } = useNearViewport()
   const { capabilities } = useAccountCapabilities(provider)
   const cost = control?.local_cost ?? undefined, tokens = control?.local_tokens ?? undefined
   const capped = Boolean(cost || tokens)
-  // 列表里每行各查一次：一分钟刷一次就够（额度观测由 worker 维护、网关每次请求顺带更新，最长保留 10 分钟）
-  const usage = useAccountUsage(channelId, { tokens: tokens?.period ?? 'total', cost: cost?.period ?? 'total' },
-    enabled && (Boolean(capabilities?.quota) || capped), 60_000)
+  const wantsQuota = enabled && (Boolean(capabilities?.quota) || capped)
+  // 列表里仅可视区附近的行发请求与 60s 轮询（切走自动暂停轮询，保留 React Query 缓存）
+  const usage = useAccountUsage(
+    channelId,
+    { tokens: tokens?.period ?? 'total', cost: cost?.period ?? 'total' },
+    wantsQuota && visible,
+    visible ? 60_000 : undefined,
+  )
   // 列表里只是附加信息：响应缺字段或格式不对时不显示，绝不影响整张表
   const quotas = enabled && capabilities?.quota && Array.isArray(usage.data?.quotas) ? usage.data.quotas : []
   const observed = quotas.find(entry => entry.quota)
@@ -40,25 +86,25 @@ export function ChannelQuotaCell({ channelId, provider, control, enabled = true,
     ? <LocalCapMeters control={control} usage={usage.data} /> : null
   if (!meters && !caps) {
     if (enabled && (capped || capabilities?.quota)) {
-      return <>
-        <button type="button" disabled={!onLimits} onClick={onLimits} aria-busy={usage.isPending}
+      return <div ref={ref} className="contents">
+        <button type="button" disabled={!onLimits} onClick={onLimits} aria-busy={visible && usage.isPending}
           className="min-h-9 rounded-md text-left text-xs text-muted-foreground outline-none hover:text-primary-ink focus-visible:outline-2 focus-visible:outline-ring max-md:min-h-11">
-          {t('admin:channelLimitsTitle')} · {usage.isPending ? t('common:loading') : t('admin:channelQuotaUnknown')}
+          {t('admin:channelLimitsTitle')} · {visible && usage.isPending ? t('common:loading') : t('admin:channelQuotaUnknown')}
         </button>
         {fallback}
-      </>
+      </div>
     }
-    return <>{fallback}</>
+    return <div ref={ref} className="contents">{fallback}</div>
   }
   return (
-    <div className={onLimits ? 'relative flex w-full min-w-0 cursor-pointer flex-col gap-2 rounded-lg hover:bg-accent/65 focus-within:outline-2 focus-within:outline-ring' : 'flex min-w-0 flex-col gap-2'} onClick={onLimits} title={onLimits ? t('admin:channelClickLimits') : undefined}>
+    <div ref={ref} className={onLimits ? 'relative flex w-full min-w-0 cursor-pointer flex-col gap-2 rounded-lg hover:bg-accent/65 focus-within:outline-2 focus-within:outline-ring' : 'flex min-w-0 flex-col gap-2'} onClick={onLimits} title={onLimits ? t('admin:channelClickLimits') : undefined}>
       {meters}
       {meters && caps && <div className="h-px bg-border/50" />}
       {caps}
       {onLimits && <button type="button" className="sr-only">{t('admin:channelClickLimits')}</button>}
     </div>
   )
-}
+})
 
 /// 成本 / Token 上限的仪表：每项独占一行竖向排列，避免「已用 / 上限」与恢复倒计时被裁断。
 function LocalCapMeters({ control, usage }: { control?: Partial<AccountControl>; usage: UsageResponse }) {

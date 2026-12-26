@@ -336,84 +336,12 @@ function TrendsTab({ interval, search, onChange }: {
   if (q.isError) return <>{header}<ErrorState message={describeError(q.error)} onRetry={() => void q.refetch()} /></>
   const samples = q.data.data
   if (samples.length === 0) return <>{header}<EmptyState title={t('monitor:noSamples')} hint={t('monitor:noSamplesHint')} /></>
-  const point = (s: Sample) => ({ bucket: dayjs.unix(s.t).format('YYYY-MM-DD HH:mm') })
-  // 字节类纵轴按窗口内最大值换成 KB / MB / GB，刻度才读得懂
-  const net = byteScale(samples.flatMap((s) => [s.net_rx, s.net_tx]))
-  const mem = byteScale(samples.flatMap((s) => [s.redis_mem, s.ch_mem]))
-  const charts = [
-    {
-      title: t('monitor:chartUsage'), unit: '%', percent: true, format: (v: number) => formatPercent(v, locale),
-      series: [
-        { key: 'cpu', label: t('monitor:cpu'), color: chartColor(0) },
-        { key: 'mem', label: t('monitor:memory'), color: chartColor(1) },
-        { key: 'disk', label: t('monitor:disk'), color: chartColor(2) },
-      ],
-      data: samples.map((s) => ({ ...point(s), cpu: s.cpu, mem: ratio(s.mem_used, s.mem_total), disk: ratio(s.disk_used, s.disk_total) })),
-    },
-    {
-      title: t('monitor:chartNetwork'), unit: `${net.unit}/s`, format: (v: number) => formatRate(v * net.base, locale),
-      series: [
-        { key: 'rx', label: t('monitor:netIn'), color: chartColor(0) },
-        { key: 'tx', label: t('monitor:netOut'), color: chartColor(1) },
-      ],
-      data: samples.map((s) => ({ ...point(s), rx: net.scale(s.net_rx), tx: net.scale(s.net_tx) })),
-    },
-    {
-      title: t('monitor:chartConnections'), unit: t('monitor:unitConnections'), format: (v: number) => formatCount(v, locale),
-      series: [
-        { key: 'pg', label: t('monitor:pgConnections'), color: chartColor(0) },
-        { key: 'redis', label: t('monitor:redisClients'), color: chartColor(1) },
-      ],
-      data: samples.map((s) => ({ ...point(s), pg: s.pg_conns, redis: s.redis_clients })),
-    },
-    {
-      title: t('monitor:chartMemory'), unit: mem.unit, format: (v: number) => formatBytes(v * mem.base, locale),
-      series: [
-        { key: 'redis', label: 'Redis', color: chartColor(0) },
-        { key: 'ch', label: 'ClickHouse', color: chartColor(1) },
-      ],
-      data: samples.map((s) => ({ ...point(s), redis: mem.scale(s.redis_mem), ch: mem.scale(s.ch_mem) })),
-    },
-  ]
-  const appCharts = [
-    {
-      title: t('monitor:chartGatewayTraffic'),
-      unit: 'req/s',
-      format: (v: number) => `${formatCount(v, locale)} req/s`,
-      secondaryAxis: { unit: '%', format: (v: number) => formatPercent(v, locale, 2) },
-      series: [
-        { key: 'rps', label: t('monitor:seriesGwRps'), color: chartColor(0) },
-        { key: 'err5xx', label: t('monitor:seriesGw5xx'), color: chartColor(3), axis: 'right' as const },
-      ],
-      data: samples.map((s) => ({ ...point(s), rps: s.gw_rps ?? null, err5xx: s.gw_5xx_rate ?? null })),
-    },
-    {
-      title: t('monitor:chartGatewayLatency'),
-      unit: 'ms',
-      format: (v: number) => formatMs(v, locale),
-      series: [
-        { key: 'gwP95', label: t('monitor:seriesGwP95'), color: chartColor(0) },
-        { key: 'ttftP95', label: t('monitor:seriesTtftP95'), color: chartColor(1) },
-      ],
-      data: samples.map((s) => ({ ...point(s), gwP95: s.gw_p95_ms ?? null, ttftP95: s.ttft_p95_ms ?? null })),
-    },
-    {
-      title: t('monitor:chartSchedulingEvents'),
-      unit: '/min',
-      format: (v: number) => `${formatCount(v, locale)} /min`,
-      series: [
-        { key: 'failovers', label: t('monitor:seriesFailoversPm'), color: chartColor(2) },
-      ],
-      data: samples.map((s) => ({ ...point(s), failovers: s.failovers_pm ?? null })),
-    },
-    {
-      title: t('monitor:chartSettleBacklog'),
-      unit: t('monitor:unitItems'),
-      format: (v: number) => formatCount(v, locale),
-      series: [{ key: 'backlog', label: t('monitor:seriesSettleBacklog'), color: chartColor(0) }],
-      data: samples.map((s) => ({ ...point(s), backlog: s.settle_backlog ?? null })),
-    },
-  ]
+  const pad2 = (n: number) => (n < 10 ? `0${n}` : String(n))
+  // 单遍零 dayjs() 格式化时间桶，并只构造当前激活组的 2 张图（避免 24h 窗口白跑 11,520 次 dayjs() 再丢弃 6/8 图）
+  const buckets = samples.map((s) => {
+    const d = new Date(s.t * 1000)
+    return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`
+  })
   const hasTraffic = samples.some(s => s.gw_rps != null || s.gw_5xx_rate != null || s.gw_p95_ms != null || s.ttft_p95_ms != null)
   const hasDelivery = samples.some(s => s.failovers_pm != null || s.settle_backlog != null)
   const group = search.group ?? (hasTraffic ? 'traffic' : 'resource')
@@ -421,7 +349,94 @@ function TrendsTab({ interval, search, onChange }: {
   if (hasTraffic || group === 'traffic') available.push('traffic')
   available.push('resource', 'middleware')
   if (hasDelivery || group === 'delivery') available.push('delivery')
-  const shown = { traffic: appCharts.slice(0, 2), delivery: appCharts.slice(2), resource: charts.slice(0, 2), middleware: charts.slice(2) }[group]
+  const shown = (() => {
+    if (group === 'traffic') {
+      return [
+        {
+          title: t('monitor:chartGatewayTraffic'),
+          unit: 'req/s',
+          format: (v: number) => `${formatCount(v, locale)} req/s`,
+          secondaryAxis: { unit: '%', format: (v: number) => formatPercent(v, locale, 2) },
+          series: [
+            { key: 'rps', label: t('monitor:seriesGwRps'), color: chartColor(0) },
+            { key: 'err5xx', label: t('monitor:seriesGw5xx'), color: chartColor(3), axis: 'right' as const },
+          ],
+          data: samples.map((s, i) => ({ bucket: buckets[i]!, rps: s.gw_rps ?? null, err5xx: s.gw_5xx_rate ?? null })),
+        },
+        {
+          title: t('monitor:chartGatewayLatency'),
+          unit: 'ms',
+          format: (v: number) => formatMs(v, locale),
+          series: [
+            { key: 'gwP95', label: t('monitor:seriesGwP95'), color: chartColor(0) },
+            { key: 'ttftP95', label: t('monitor:seriesTtftP95'), color: chartColor(1) },
+          ],
+          data: samples.map((s, i) => ({ bucket: buckets[i]!, gwP95: s.gw_p95_ms ?? null, ttftP95: s.ttft_p95_ms ?? null })),
+        },
+      ]
+    }
+    if (group === 'delivery') {
+      return [
+        {
+          title: t('monitor:chartSchedulingEvents'),
+          unit: '/min',
+          format: (v: number) => `${formatCount(v, locale)} /min`,
+          series: [
+            { key: 'failovers', label: t('monitor:seriesFailoversPm'), color: chartColor(2) },
+          ],
+          data: samples.map((s, i) => ({ bucket: buckets[i]!, failovers: s.failovers_pm ?? null })),
+        },
+        {
+          title: t('monitor:chartSettleBacklog'),
+          unit: t('monitor:unitItems'),
+          format: (v: number) => formatCount(v, locale),
+          series: [{ key: 'backlog', label: t('monitor:seriesSettleBacklog'), color: chartColor(0) }],
+          data: samples.map((s, i) => ({ bucket: buckets[i]!, backlog: s.settle_backlog ?? null })),
+        },
+      ]
+    }
+    if (group === 'middleware') {
+      const mem = byteScale(samples.flatMap((s) => [s.redis_mem, s.ch_mem]))
+      return [
+        {
+          title: t('monitor:chartConnections'), unit: t('monitor:unitConnections'), format: (v: number) => formatCount(v, locale),
+          series: [
+            { key: 'pg', label: t('monitor:pgConnections'), color: chartColor(0) },
+            { key: 'redis', label: t('monitor:redisClients'), color: chartColor(1) },
+          ],
+          data: samples.map((s, i) => ({ bucket: buckets[i]!, pg: s.pg_conns, redis: s.redis_clients })),
+        },
+        {
+          title: t('monitor:chartMemory'), unit: mem.unit, format: (v: number) => formatBytes(v * mem.base, locale),
+          series: [
+            { key: 'redis', label: 'Redis', color: chartColor(0) },
+            { key: 'ch', label: 'ClickHouse', color: chartColor(1) },
+          ],
+          data: samples.map((s, i) => ({ bucket: buckets[i]!, redis: mem.scale(s.redis_mem), ch: mem.scale(s.ch_mem) })),
+        },
+      ]
+    }
+    const net = byteScale(samples.flatMap((s) => [s.net_rx, s.net_tx]))
+    return [
+      {
+        title: t('monitor:chartUsage'), unit: '%', percent: true, format: (v: number) => formatPercent(v, locale),
+        series: [
+          { key: 'cpu', label: t('monitor:cpu'), color: chartColor(0) },
+          { key: 'mem', label: t('monitor:memory'), color: chartColor(1) },
+          { key: 'disk', label: t('monitor:disk'), color: chartColor(2) },
+        ],
+        data: samples.map((s, i) => ({ bucket: buckets[i]!, cpu: s.cpu, mem: ratio(s.mem_used, s.mem_total), disk: ratio(s.disk_used, s.disk_total) })),
+      },
+      {
+        title: t('monitor:chartNetwork'), unit: `${net.unit}/s`, format: (v: number) => formatRate(v * net.base, locale),
+        series: [
+          { key: 'rx', label: t('monitor:netIn'), color: chartColor(0) },
+          { key: 'tx', label: t('monitor:netOut'), color: chartColor(1) },
+        ],
+        data: samples.map((s, i) => ({ bucket: buckets[i]!, rx: net.scale(s.net_rx), tx: net.scale(s.net_tx) })),
+      },
+    ]
+  })()
   const latest = samples[samples.length - 1]
   return (
     <div data-slot="monitor-trends" className="flex min-w-0 flex-col gap-3">
@@ -542,7 +557,7 @@ function logRowKeys(entries: LogEntry[]): [string, LogEntry][] {
 /// 刷新回来的是新对象，按字段比较：内容没变的行不重渲染（也不重新格式化时间）。
 const MonitorLogRow = memo(function MonitorLogRow({ entry: e }: { entry: LogEntry }) {
   return (
-    <Tr>
+    <Tr className="[content-visibility:auto] [contain-intrinsic-size:auto_42px]">
       <Td className="whitespace-nowrap align-top text-xs tabular-nums text-muted-foreground" title={e.ts}>{dayjs(e.ts).format('MM-DD HH:mm:ss')}</Td>
       <Td className="align-top"><Badge variant={e.level === 'ERROR' ? 'destructive' : 'warning'}>{e.level}</Badge></Td>
       <Td className="align-top text-xs"><div className="truncate" title={e.node}>{e.node || '—'}</div><div className="text-muted-foreground">{e.role}</div></Td>

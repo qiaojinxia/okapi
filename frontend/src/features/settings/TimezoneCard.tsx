@@ -17,12 +17,29 @@ interface TimezoneSetting {
   effective_timezone?: string | null
 }
 
-/// 当前时刻该时区相对 UTC 的偏移（`UTC+08:00`）；浏览器不认识的名字返回空串。
-export function utcOffsetLabel(zone: string, at: Date = new Date()): string {
+const offsetFormatters = new Map<string, Intl.DateTimeFormat | null>()
+const wholeHourCache = new Map<string, boolean>()
+
+function getOffsetFormatter(zone: string): Intl.DateTimeFormat | null {
+  const cached = offsetFormatters.get(zone)
+  if (cached !== undefined) return cached
   try {
-    const part = new Intl.DateTimeFormat('en-US', { timeZone: zone, timeZoneName: 'longOffset' })
-      .formatToParts(at)
-      .find((p) => p.type === 'timeZoneName')?.value
+    const fmt = new Intl.DateTimeFormat('en-US', { timeZone: zone, timeZoneName: 'longOffset' })
+    offsetFormatters.set(zone, fmt)
+    return fmt
+  } catch {
+    offsetFormatters.set(zone, null)
+    return null
+  }
+}
+
+/// 当前时刻该时区相对 UTC 的偏移（`UTC+08:00`）；浏览器不认识的名字返回空串。
+/// 按时区缓存 DateTimeFormat 实例，避免设置页挂载时为 418 个时区重复构造 1,254 次 Intl 格式化器。
+export function utcOffsetLabel(zone: string, at: Date = new Date()): string {
+  const fmt = getOffsetFormatter(zone)
+  if (!fmt) return ''
+  try {
+    const part = fmt.formatToParts(at).find((p) => p.type === 'timeZoneName')?.value
     if (!part) return ''
     return part === 'GMT' ? 'UTC+00:00' : part.replace('GMT', 'UTC')
   } catch {
@@ -33,10 +50,15 @@ export function utcOffsetLabel(zone: string, at: Date = new Date()): string {
 /// 与 UTC 的时差在一年里是否都是整小时（取 1 月与 7 月，覆盖夏令时）。按小时汇总的历史按 UTC 整点切，
 /// 半小时 / 45 分钟时差的时区切不出精确的本地日界，后端拒绝保存；这里提前置灰。
 export function wholeHourZone(zone: string, year: number = new Date().getUTCFullYear()): boolean {
-  return [0, 6].every((month) => {
+  const cacheKey = `${zone}|${year}`
+  const cached = wholeHourCache.get(cacheKey)
+  if (cached !== undefined) return cached
+  const result = [0, 6].every((month) => {
     const label = utcOffsetLabel(zone, new Date(Date.UTC(year, month, 15, 12)))
     return label === '' || label.endsWith(':00')
   })
+  wholeHourCache.set(cacheKey, result)
+  return result
 }
 
 function browserZones(): string[] {

@@ -232,7 +232,7 @@ export function ChannelsPage() {
     testing: page.test.pending.has(item.channel.id),
     balancing: page.balance.pending.has(item.channel.id),
     pinning: page.setPinned.pending.has(item.channel.id),
-    statusPending: page.setStatus.isPending,
+    statusPending: page.pendingStatusIds.has(item.channel.id),
     actions,
   })
 

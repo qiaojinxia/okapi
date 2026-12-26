@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import dayjs from 'dayjs'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Bar, BarChart, LabelList, ResponsiveContainer, Tooltip, XAxis } from 'recharts'
 import { Badge } from '@/components/ui/badge'
 import { FieldGroup } from '@/components/ui/drawer'
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/state'
@@ -51,46 +51,7 @@ export function UsageSection({ userId }: { userId: number }) {
         hint={d.stats_available ? undefined : t('errors:stats_disabled')}
       >
         {d.stats_available && d.daily.length > 0 ? (
-          <div className="h-24">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={d.daily.map((x) => ({ ...x, day: x.day.slice(5), usd: x.amount_micro / 1_000_000 }))} margin={{ top: 14, right: 4, left: 4, bottom: 0 }}>
-                <XAxis dataKey="day" fontSize={10} />
-                <Tooltip
-                  cursor={{ fill: 'var(--color-primary)', fillOpacity: 0.08 }}
-                  content={({ active, payload }) => {
-                    const row = payload?.[0]?.payload as { day?: string; amount_micro?: number; requests?: number } | undefined
-                    if (!active || !row) return null
-                    return (
-                      <div className="note-body min-w-36 px-3 py-2 text-xs tabular-nums">
-                        <p className="mb-1.5 border-b border-border/60 pb-1 font-mono text-[11px] font-medium text-muted-foreground">
-                          {row.day}
-                        </p>
-                        <div className="space-y-1">
-                          <div className="flex items-baseline justify-between gap-4">
-                            <span className="text-muted-foreground">{t('common:amount')}</span>
-                            <span className="font-semibold text-foreground">{formatMoney(row.amount_micro ?? 0, locale)}</span>
-                          </div>
-                          <div className="flex items-baseline justify-between gap-4">
-                            <span className="text-muted-foreground">{t('common:requests')}</span>
-                            <span className="font-medium text-foreground/90">{formatCount(row.requests ?? 0, locale)}</span>
-                          </div>
-                        </div>
-                      </div>
-                    )
-                  }}
-                />
-                <Bar
-                  dataKey="usd"
-                  fill="var(--color-primary)"
-                  radius={[3, 3, 0, 0]}
-                  isAnimationActive={false}
-                >
-                  {/* 柱顶直接标当天消费，0 不标 */}
-                  <LabelList dataKey="amount_micro" position="top" fontSize={9} fill="var(--color-muted-foreground)" formatter={(v) => Number(v) > 0 ? formatMoney(Number(v), locale) : ''} />
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
+          <DailyMiniBars daily={d.daily} locale={locale} />
         ) : (
           d.stats_available && <EmptyState className="py-4" hint={t('admin:userUsage7dEmpty')} />
         )}
@@ -136,6 +97,69 @@ export function UsageSection({ userId }: { userId: number }) {
           </ul>
         )}
       </FieldGroup>
+    </div>
+  )
+}
+
+/// 7 日轻量内联柱图：替代为 7 根柱子拉入 412 KB Recharts 的依赖，零外库开销且保留金额标注与悬浮详情。
+function DailyMiniBars({
+  daily,
+  locale,
+}: {
+  daily: { day: string; requests: number; amount_micro: number }[]
+  locale: string
+}) {
+  const { t } = useTranslation()
+  const [hovered, setHovered] = useState<number | null>(null)
+  const maxMicro = Math.max(1, ...daily.map((d) => d.amount_micro))
+  const active = hovered !== null ? daily[hovered] : null
+
+  return (
+    <div className="relative" onMouseLeave={() => setHovered(null)}>
+      <div className="grid h-24 items-end gap-1.5 pt-4" style={{ gridTemplateColumns: `repeat(${daily.length}, minmax(0, 1fr))` }}>
+        {daily.map((row, idx) => {
+          const pct = row.amount_micro > 0 ? Math.max(8, Math.round((row.amount_micro / maxMicro) * 100)) : 0
+          const dayLabel = row.day.slice(5)
+          const amountLabel = row.amount_micro > 0 ? formatMoney(row.amount_micro, locale) : ''
+          return (
+            <div
+              key={row.day}
+              onMouseEnter={() => setHovered(idx)}
+              className="group flex h-full min-w-0 flex-col items-center justify-end gap-1 rounded px-0.5 transition-colors hover:bg-primary/8"
+            >
+              <div className="flex w-full flex-1 flex-col items-center justify-end">
+                {amountLabel && (
+                  <span className="mb-0.5 max-w-full truncate text-[9px] leading-none text-muted-foreground tabular-nums">
+                    {amountLabel}
+                  </span>
+                )}
+                <div
+                  className="w-full max-w-8 rounded-t-[3px] bg-primary transition-opacity"
+                  style={{ height: `${pct}%`, minHeight: row.amount_micro > 0 ? '3px' : '0px', opacity: hovered !== null && hovered !== idx ? 0.55 : 1 }}
+                />
+              </div>
+              <span className="text-[10px] leading-none text-muted-foreground tabular-nums">{dayLabel}</span>
+            </div>
+          )
+        })}
+      </div>
+      {active && (
+        <div className="note-body pointer-events-none absolute -top-2 right-0 z-10 min-w-36 px-3 py-2 text-xs tabular-nums">
+          <p className="mb-1 border-b border-border/60 pb-1 font-mono text-[11px] font-medium text-muted-foreground">
+            {active.day.slice(5)}
+          </p>
+          <div className="space-y-0.5">
+            <div className="flex items-baseline justify-between gap-4">
+              <span className="text-muted-foreground">{t('common:amount')}</span>
+              <span className="font-semibold text-foreground">{formatMoney(active.amount_micro, locale)}</span>
+            </div>
+            <div className="flex items-baseline justify-between gap-4">
+              <span className="text-muted-foreground">{t('common:requests')}</span>
+              <span className="font-medium text-foreground/90">{formatCount(active.requests, locale)}</span>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
