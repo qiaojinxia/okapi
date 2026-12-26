@@ -72,11 +72,11 @@ pub async fn my_breakdown(
          WHERE {owner} AND {range} \
          GROUP BY day, model ORDER BY day, spend DESC"
     );
-    // 钱包级窗口消费（与 scope 无关，恒按用户聚合）：user 视角下主表已包含全部 key，直接复用总金额免多扫一次；
-    // key 视角下再按 user_id 查 mv_user_day（余额是钱包属性，"还能撑几天"不能只看单把 key）。
+    let pinned = crate::console_auth::pinned_portal_key_id(&key).is_some();
+    // 钱包级窗口消费（普通 key 切单 key 视角仍可看钱包估算；但受限子 key / 团队委派 key 严禁越界窥探整账户总消耗）。
     let cached = super::super::stats_cache::prefer_cached(&headers, q.cached);
     let wallet_fut = async {
-        if user_scope {
+        if user_scope || pinned {
             Ok::<_, AppError>(None)
         } else {
             let wallet_sql = format!(
@@ -224,14 +224,22 @@ pub async fn my_daily(
     )?;
     let days = calendar.days();
     let range = calendar.day_filter();
+    let user_scope = crate::console_auth::portal_user_scope(&key, true);
+    let (table, owner_filter) = if user_scope {
+        ("mv_user_model_day", format!("user_id = {}", key.user_id))
+    } else {
+        (
+            "mv_key_model_day",
+            format!("user_id = {} AND api_key_id = {}", key.user_id, key.key_id),
+        )
+    };
     let sql = format!(
         "SELECT day, model, countMerge(requests) AS requests, \
                 sumMerge(tokens) AS tokens, sumMerge(amount) AS amount_micro, \
                 sumMerge(discount) AS discount_micro \
-         FROM mv_user_model_day \
-         WHERE user_id = {} AND {range} \
-         GROUP BY day, model ORDER BY day, amount_micro DESC",
-        key.user_id
+         FROM {table} \
+         WHERE {owner_filter} AND {range} \
+         GROUP BY day, model ORDER BY day, amount_micro DESC"
     );
     let cached = super::super::stats_cache::prefer_cached(&headers, q.cached);
     let rows = super::super::stats_cache::query(&state, &sql, &[], cached).await?;
@@ -248,24 +256,19 @@ pub async fn my_daily(
             })
         })
         .collect();
-    let predicate = format!("user_id = {} AND {range}", key.user_id);
+    let predicate = format!("{owner_filter} AND {range}");
     let (sources, rates) = tokio::try_join!(
         super::super::usage_sources::fetch(
             &state,
             "day, model",
-            "mv_user_model_day",
+            table,
             &predicate,
             &data,
             historical,
             cached,
         ),
         super::super::output_rate::fetch_model_days(
-            &state,
-            &data,
-            "mv_user_model_day",
-            &predicate,
-            historical,
-            cached,
+            &state, &data, table, &predicate, historical, cached,
         ),
     )?;
     super::super::usage_sources::apply(&mut data, &sources)?;

@@ -9,7 +9,13 @@ import type { SettingRow } from './setting-catalog'
 /// - 等待 `/api/me` 权限就绪后再发起请求，避免首帧误判只读。
 /// - 拥有 `settings.write` 时走单项接口 `GET /admin/settings/:key`（敏感字段已脱敏；保留附加元信息如 `host_timezone`）。
 /// - 仅拥有 `settings.read` 时走已脱敏的列表接口 `GET /admin/settings`（复用 `qk.adminSettings` 缓存），避免 403 报错。
-export function useAdminSetting<T extends { value: unknown } = { value: unknown }>(
+export interface AdminSettingPayload {
+  value: unknown
+  is_secret?: boolean
+  configured?: boolean
+}
+
+export function useAdminSetting<T extends AdminSettingPayload = AdminSettingPayload>(
   key: string,
   options?: { retry?: boolean },
 ) {
@@ -32,7 +38,11 @@ export function useAdminSetting<T extends { value: unknown } = { value: unknown 
       })
       const rows = Array.isArray(list.data) ? list.data : []
       const row = rows.find((item) => isRecord(item) && item.key === key)
-      return { value: row ? row.value : null } as T
+      return {
+        value: row ? row.value : null,
+        is_secret: row?.is_secret === true,
+        configured: row?.configured === true,
+      } as T
     },
     ...(options?.retry !== undefined ? { retry: options.retry } : {}),
   })

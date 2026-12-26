@@ -1,7 +1,6 @@
 //! 登录后的凭据：会话 key、TOTP 两步验证、门户自建 API key。
 use super::{
     MaybeConnectInfo, critical_rate_guard, rand_token, require_session, session_hash, session_id,
-    session_user,
 };
 use axum::Json;
 use axum::extract::State;
@@ -35,7 +34,8 @@ pub async fn session_key(
 ) -> Result<Response, AppError> {
     let sid = session_id(&headers)
         .ok_or_else(|| AppError::unauthorized(okapi_api::codes::SESSION_REQUIRED))?;
-    let user_id = session_user(&state, &sid).await?;
+    // 经 require_session 同步校验 PG 用户活跃态（status=1 且未软删），避免仅凭 Redis 残留会话签发登录 key。
+    let user_id = require_session(&state, &headers).await?;
     let bound = session_hash(&sid);
     let name = body
         .and_then(|Json(req)| req.name)

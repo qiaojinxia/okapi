@@ -132,10 +132,6 @@ impl KeyRing {
         self.keys.iter()
     }
 
-    pub(crate) fn find_by_id(&self, id: &[u8]) -> Option<&KeyEntry> {
-        self.keys.iter().find(|entry| entry.id.as_slice() == id)
-    }
-
     pub(crate) fn is_current_v2(&self, magic: [u8; 4], stored: &[u8]) -> bool {
         stored.len() >= V2_MIN_LEN
             && stored.starts_with(&magic)
@@ -183,18 +179,50 @@ impl KeyRing {
             return Err(StoreError::InvalidData(err_code));
         }
         let key_id = &stored[4..4 + KEY_ID_LEN];
-        let entry = self
-            .find_by_id(key_id)
-            .ok_or(StoreError::InvalidData(err_code))?;
         let nonce: [u8; NONCE_LEN] = stored[4 + KEY_ID_LEN..4 + KEY_ID_LEN + NONCE_LEN]
             .try_into()
             .map_err(|_| StoreError::InvalidData(err_code))?;
         let ct = &stored[4 + KEY_ID_LEN + NONCE_LEN..];
         let aad = build_v2_aad(magic, key_id, domain, context_aad);
-        entry
-            .derive_cipher(domain)
-            .decrypt(&Nonce::from(nonce), Payload { msg: ct, aad: &aad })
-            .map_err(|_| StoreError::InvalidData(err_code))
+        for entry in self.keys.iter().filter(|e| e.id.as_slice() == key_id) {
+            if let Ok(plain) = entry
+                .derive_cipher(domain)
+                .decrypt(&Nonce::from(nonce), Payload { msg: ct, aad: &aad })
+            {
+                return Ok(plain);
+            }
+        }
+        Err(StoreError::InvalidData(err_code))
+    }
+
+    pub(crate) fn seal_credential(&self, plaintext: &str) -> Result<Vec<u8>, StoreError> {
+        self.seal_v2(
+            MAGIC_V2,
+            DOMAIN_CREDENTIAL,
+            &[],
+            plaintext.as_bytes(),
+            "credential_seal_failed",
+        )
+    }
+
+    pub(crate) fn open_credential(&self, stored: &[u8]) -> Result<String, StoreError> {
+        if !is_sealed(stored) {
+            return String::from_utf8(stored.to_vec())
+                .map_err(|_| StoreError::InvalidData("channel_key credential not utf-8"));
+        }
+        let plain = if stored.starts_with(&MAGIC_V2) && stored.len() >= V2_MIN_LEN {
+            self.open_v2(
+                MAGIC_V2,
+                DOMAIN_CREDENTIAL,
+                &[],
+                stored,
+                "credential_open_failed",
+            )?
+        } else {
+            open_v1_with_ring(self, stored)?
+        };
+        String::from_utf8(plain)
+            .map_err(|_| StoreError::InvalidData("channel_key credential not utf-8"))
     }
 }
 
@@ -213,11 +241,13 @@ pub fn validate_master_key(master_key_spec: &str) -> Result<(), StoreError> {
     Ok(())
 }
 
-/// 该字节串是否为本模块封装的密文（v1 `okc1` 或 v2 `okc2`）。
+const V1_MIN_LEN: usize = MAGIC_V1.len() + NONCE_LEN + 16;
+
+/// 该字节串是否为本模块封装的密文（v1 `okc1` 或 v2 `okc2`；v1 至少含 4B 魔数 + 12B nonce + 16B GCM tag）。
 #[must_use]
 pub fn is_sealed(stored: &[u8]) -> bool {
     (stored.len() >= V2_MIN_LEN && stored.starts_with(&MAGIC_V2))
-        || (stored.len() > MAGIC_V1.len() + NONCE_LEN && stored.starts_with(&MAGIC_V1))
+        || (stored.len() >= V1_MIN_LEN && stored.starts_with(&MAGIC_V1))
 }
 
 /// 该密文是否已由当前活跃主密钥使用最新 v2 信封封装。
@@ -379,6 +409,8 @@ pub struct SealStats {
     pub already_sealed: u64,
     /// 非 UTF-8 或无法解密、跳过的行 ID。
     pub unreadable: Vec<i64>,
+    /// 并发写入导致 CAS 多次重试仍未落盘的行 ID（运维不得在此之前摘除旧主密钥）。
+    pub conflicts: Vec<i64>,
 }
 
 /// 把存量明文凭证一次性封起来（`okapi seal-credentials`）。
@@ -400,6 +432,8 @@ pub async fn rotate_existing(
     seal_or_rotate_channel_keys(pool, master_key_spec, true).await
 }
 
+const MAX_CAS_RETRIES: usize = 3;
+
 async fn seal_or_rotate_channel_keys(
     pool: &sqlx::PgPool,
     master_key_spec: &str,
@@ -411,32 +445,57 @@ async fn seal_or_rotate_channel_keys(
             .fetch_all(pool)
             .await?;
     let mut stats = SealStats::default();
-    for (id, stored) in rows {
-        let skip = if rotate {
-            ring.is_current_v2(MAGIC_V2, &stored)
-        } else {
-            is_sealed(&stored)
-        };
-        if skip {
-            stats.already_sealed += 1;
-            continue;
+    for (id, mut stored) in rows {
+        let mut resolved = false;
+        for attempt in 0..=MAX_CAS_RETRIES {
+            let skip = if rotate {
+                ring.is_current_v2(MAGIC_V2, &stored)
+            } else {
+                is_sealed(&stored)
+            };
+            if skip {
+                stats.already_sealed += 1;
+                resolved = true;
+                break;
+            }
+            let Ok(plain) = ring.open_credential(&stored) else {
+                stats.unreadable.push(id);
+                resolved = true;
+                break;
+            };
+            let sealed = ring.seal_credential(&plain)?;
+            let affected = sqlx::query(
+                "UPDATE channel_keys SET credential_ciphertext = $2, updated_at = now() \
+                 WHERE id = $1 AND credential_ciphertext = $3",
+            )
+            .bind(id)
+            .bind(sealed)
+            .bind(&stored)
+            .execute(pool)
+            .await?
+            .rows_affected();
+            if affected > 0 {
+                stats.sealed += affected;
+                resolved = true;
+                break;
+            }
+            if attempt == MAX_CAS_RETRIES {
+                break;
+            }
+            let Some(fresh): Option<Vec<u8>> =
+                sqlx::query_scalar("SELECT credential_ciphertext FROM channel_keys WHERE id = $1")
+                    .bind(id)
+                    .fetch_optional(pool)
+                    .await?
+            else {
+                resolved = true;
+                break;
+            };
+            stored = fresh;
         }
-        let Ok(plain) = open(Some(master_key_spec), &stored) else {
-            stats.unreadable.push(id);
-            continue;
-        };
-        let sealed = seal(master_key_spec, &plain)?;
-        let affected = sqlx::query(
-            "UPDATE channel_keys SET credential_ciphertext = $2, updated_at = now() \
-             WHERE id = $1 AND credential_ciphertext = $3",
-        )
-        .bind(id)
-        .bind(sealed)
-        .bind(&stored)
-        .execute(pool)
-        .await?
-        .rows_affected();
-        stats.sealed += affected;
+        if !resolved {
+            stats.conflicts.push(id);
+        }
     }
     Ok(stats)
 }

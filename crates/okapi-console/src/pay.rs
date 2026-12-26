@@ -191,6 +191,12 @@ pub async fn topup(
     ExtractJson(req): ExtractJson<TopupReq>,
 ) -> Result<Json<Value>, AppError> {
     let key = authenticate(&state, &headers).await?;
+    if crate::console_auth::pinned_portal_key_id(&key).is_some() {
+        return Err(AppError::new(
+            StatusCode::FORBIDDEN,
+            okapi_api::codes::PERMISSION_DENIED,
+        ));
+    }
     if req.amount_micro < MIN_TOPUP_MICRO {
         return Err(AppError::bad_request().with_param("amount_micro"));
     }

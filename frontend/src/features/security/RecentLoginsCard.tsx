@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Pagination } from '@/components/ui/pagination'
 import { ErrorState, LoadingState } from '@/components/ui/state'
+import { isPinnedPortalKey, useMe } from '@/hooks/use-auth'
 import { clampOffset } from '@/hooks/use-pagination'
 import { apiFetch } from '@/lib/api'
 import { describeError } from '@/lib/i18n'
@@ -34,6 +35,8 @@ interface LoginRow {
 /// 挤出这 20 条窗口之外，先筛再看比翻完 20 行快。
 export function RecentLoginsCard({ preview = false, active = true }: { preview?: boolean; active?: boolean }) {
   const { t } = useTranslation()
+  const me = useMe()
+  const pinned = isPinnedPortalKey(me.data)
   const [failedOnly, setFailedOnly] = useState(false)
   const [offset, setOffset] = useState(0)
   const [pageSize, setPageSize] = useState(5)
@@ -41,7 +44,7 @@ export function RecentLoginsCard({ preview = false, active = true }: { preview?:
     queryKey: qk.myLogins,
     queryFn: () => apiFetch<{ data: LoginRow[] }>('/api/me/logins'),
     staleTime: 30_000,
-    enabled: active,
+    enabled: active && !pinned && me.data !== undefined,
     retry: false,
   })
   const all = q.data?.data ?? []
@@ -80,7 +83,7 @@ export function RecentLoginsCard({ preview = false, active = true }: { preview?:
         <CardDescription className="col-span-2">{preview ? t('portal:loginsDesc') : t('security:loginsFullDesc')}</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-3 pt-4">
-        {!preview && failedCount > 0 && (
+        {!preview && !pinned && failedCount > 0 && (
           <div className="flex flex-wrap items-center gap-2">
             <Button
               type="button"
@@ -93,7 +96,9 @@ export function RecentLoginsCard({ preview = false, active = true }: { preview?:
             </Button>
           </div>
         )}
-        {q.isPending ? <LoadingState className="py-4" /> : q.isError ? <ErrorState message={describeError(q.error)} onRetry={() => void q.refetch()} /> : filtered.length === 0 ? (
+        {pinned ? (
+          <p className="rounded-lg border border-dashed border-border/80 bg-muted/25 px-3.5 py-3 text-xs leading-5 text-muted-foreground">{t('portal:keysSessionRequired')}</p>
+        ) : q.isPending ? <LoadingState className="py-4" /> : q.isError ? <ErrorState message={describeError(q.error)} onRetry={() => void q.refetch()} /> : filtered.length === 0 ? (
           <p className="rounded-lg border border-dashed border-border/80 bg-muted/25 px-3.5 py-3 text-xs leading-5 text-muted-foreground">{t('portal:loginsEmpty')}</p>
         ) : (
           <ul className="flex flex-col divide-y divide-border/70 text-xs">
@@ -121,7 +126,7 @@ export function RecentLoginsCard({ preview = false, active = true }: { preview?:
             ))}
           </ul>
         )}
-        {!preview && q.isSuccess && <Pagination total={filtered.length} limit={pageSize} offset={offset} onOffset={setOffset}
+        {!preview && !pinned && q.isSuccess && <Pagination total={filtered.length} limit={pageSize} offset={offset} onOffset={setOffset}
           pageSizes={[5, 10]} onLimit={(next) => { setPageSize(next); setOffset(0) }} disabled={q.isFetching} className="rounded-lg shadow-none" />}
       </CardContent>
     </Card>

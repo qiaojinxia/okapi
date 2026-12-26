@@ -20,12 +20,12 @@ import type { NavGroup } from '@/components/layout'
 import { GuideDrawer } from '@/features/portal-guide/GuideDrawer'
 import { GuideContext } from '@/features/portal-guide/guide-state'
 import type { GuideRequest } from '@/features/portal-guide/guide-state'
-import { getKey } from '@/lib/api'
+import { getKey, getLoginMode } from '@/lib/api'
 import { useMe } from '@/hooks/use-auth'
 
 export const Route = createFileRoute('/portal')({
   beforeLoad: () => {
-    if (getKey() === null) {
+    if (getKey() === null && getLoginMode() !== 'account') {
       throw redirect({ to: '/' })
     }
   },

@@ -115,7 +115,7 @@ pub async fn discard_handler(
     if req.ids.is_empty() {
         return Err(AppError::bad_request().with_param("ids"));
     }
-    let outcome = store::discard(&state.pg, &req.ids, actor.user_id).await?;
+    let outcome = store::discard(&state.pg, &req.ids, actor.actor_user_id()).await?;
     if outcome.partial_batch {
         return Err(AppError::bad_request().with_param("delivery_batch_members"));
     }

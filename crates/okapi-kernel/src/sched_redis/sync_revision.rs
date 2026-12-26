@@ -118,17 +118,15 @@ impl RevisionCursor {
         }
     }
 
-    /// 将最新快照与本地游标对比，返回发生变更的有序主题列表并更新本地游标。
-    pub fn diff(&mut self, snapshot: &HashMap<String, u64>) -> Vec<String> {
+    /// 仅计算变更主题与远端版本，不提前推进本地游标（供“先应用成功再提交游标”模式使用，
+    /// 避免重载失败后下轮轮询跳过重试）。
+    pub fn peek_diff(&mut self, snapshot: &HashMap<String, u64>) -> Vec<(String, u64)> {
         if !self.seeded {
             self.seed_if_unseeded(snapshot.clone());
             return Vec::new();
         }
-
-        // Redis 重启/清空导致某主题消失时，把本地记录归零，保证下次写入 1 能被立刻捕获。
         self.revisions
             .retain(|topic, _| snapshot.get(topic).copied().unwrap_or(0) > 0);
-
         let mut changed = Vec::new();
         for (topic, &remote_rev) in snapshot {
             if remote_rev == 0 {
@@ -136,12 +134,28 @@ impl RevisionCursor {
             }
             let local_rev = self.revisions.get(topic).copied().unwrap_or(0);
             if remote_rev != local_rev {
-                changed.push(topic.clone());
-                self.revisions.insert(topic.clone(), remote_rev);
+                changed.push((topic.clone(), remote_rev));
             }
         }
-        changed.sort();
+        changed.sort_by(|a, b| a.0.cmp(&b.0));
         changed
+    }
+
+    /// 确认指定主题已应用成功并推进本地游标。
+    pub fn commit(&mut self, topic: &str, remote_rev: u64) {
+        if !self.seeded || remote_rev == 0 {
+            return;
+        }
+        self.revisions.insert(topic.to_owned(), remote_rev);
+    }
+
+    /// 将最新快照与本地游标对比，返回发生变更的有序主题列表并更新本地游标。
+    pub fn diff(&mut self, snapshot: &HashMap<String, u64>) -> Vec<String> {
+        let changed = self.peek_diff(snapshot);
+        for (topic, rev) in &changed {
+            self.revisions.insert(topic.clone(), *rev);
+        }
+        changed.into_iter().map(|(topic, _)| topic).collect()
     }
 }
 

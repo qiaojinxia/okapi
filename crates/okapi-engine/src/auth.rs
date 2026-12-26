@@ -22,6 +22,14 @@ pub async fn authenticate_data_plane(
 ) -> Result<Arc<AuthedKey>, AppError> {
     state.check_settle_backlog()?;
     let authed = authenticate(state, headers).await?;
+    if let Some(required) = okapi_kernel::auth::current_required_scope()
+        && !authed.allows_scope(required)
+    {
+        return Err(
+            AppError::new(axum::http::StatusCode::FORBIDDEN, codes::PERMISSION_DENIED)
+                .with_param(format!("scope:{required}")),
+        );
+    }
     if authed
         .ip_allowlist
         .as_deref()

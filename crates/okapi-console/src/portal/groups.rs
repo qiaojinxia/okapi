@@ -122,6 +122,12 @@ pub async fn aff(
     headers: HeaderMap,
 ) -> Result<Json<Value>, AppError> {
     let key = authenticate(&state, &headers).await?;
+    if crate::console_auth::pinned_portal_key_id(&key).is_some() {
+        return Err(AppError::new(
+            axum::http::StatusCode::FORBIDDEN,
+            okapi_api::codes::PERMISSION_DENIED,
+        ));
+    }
     let code = match okapi_store::portal_aff::find_active_aff_code(&state.pg, key.user_id).await? {
         Some(code) => code,
         None => generate_aff_code(&state, key.user_id).await?,

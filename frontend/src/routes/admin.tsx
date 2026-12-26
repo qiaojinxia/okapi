@@ -26,12 +26,12 @@ import { useTranslation } from 'react-i18next'
 import { Shell } from '@/components/layout'
 import type { NavGroup } from '@/components/layout'
 import { useMe } from '@/hooks/use-auth'
-import { getKey } from '@/lib/api'
+import { getKey, getLoginMode } from '@/lib/api'
 import { loadAdminCopy } from '@/lib/i18n'
 
 export const Route = createFileRoute('/admin')({
   beforeLoad: async () => {
-    if (getKey() === null) {
+    if (getKey() === null && getLoginMode() !== 'account') {
       throw redirect({ to: '/' })
     }
     // admin 文案单独成块，到位前不渲染管理端（否则第一帧露出原始键）
@@ -69,8 +69,8 @@ function AdminLayout() {
     {
       title: t('admin:navGrowth'),
       items: [
-        { to: '/admin/plans', label: t('admin:planListTitle'), icon: Package, permission: ['pricing.read', 'user.balance_adjust'] },
-        { to: '/admin/codes', label: t('admin:redeemNav'), icon: Gift, permission: ['pricing.read', 'user.balance_adjust'] },
+        { to: '/admin/plans', label: t('admin:planListTitle'), icon: Package, permission: 'pricing.read' },
+        { to: '/admin/codes', label: t('admin:redeemNav'), icon: Gift, permission: 'pricing.read' },
       ],
     },
     {
@@ -97,7 +97,7 @@ function AdminLayout() {
       items: [
         { to: '/admin/settings', label: t('admin:settingsTitle'), icon: Settings, permission: 'settings.read' },
         { to: '/admin/monitor', label: t('monitor:title'), icon: Activity, permission: 'monitor.read' },
-        { to: '/admin/ops', label: t('admin:opsTitle'), icon: Wrench, permission: ['settings.write', 'billing.read', 'billing.refund', 'cache.flush'] },
+        { to: '/admin/ops', label: t('admin:opsTitle'), icon: Wrench, permission: ['settings.write', 'billing.read', 'billing.refund', 'channel.read'] },
         { to: '/admin/audit', label: t('admin:auditTitle'), icon: History, permission: 'audit.read' },
       ],
     },

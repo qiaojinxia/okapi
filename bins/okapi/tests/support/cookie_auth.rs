@@ -108,6 +108,7 @@ async fn web_auth_mock() -> (SocketAddr, WebAuthMock) {
 }
 
 #[tokio::test]
+#[allow(clippy::too_many_lines)]
 async fn cookie_auth_creates_oauth_and_setup_token_channels_and_reauthorizes_safely() {
     let env = setup().await;
     let (web, mock) = web_auth_mock().await;

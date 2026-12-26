@@ -516,7 +516,7 @@ async fn audit_self_key_update(
     let (before, after) = super::super::audit_snapshots::diff_fields(prev, &changed);
     super::super::audit::record_event(
         state,
-        &format!("user:{}", key.user_id),
+        &format!("user:{}", key.actor_user_id()),
         "apikey.update",
         &id.to_string(),
         json!({
@@ -638,7 +638,7 @@ pub async fn delete_key(
     state.sched.auth_del(&touched.key_hash).await;
     super::super::audit::record_event(
         &state,
-        &format!("user:{}", key.user_id),
+        &format!("user:{}", key.actor_user_id()),
         "apikey.delete",
         &id.to_string(),
         json!({

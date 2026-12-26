@@ -195,10 +195,16 @@ pub async fn set_balance_expiry(
 ) -> Result<Json<Value>, AppError> {
     let actor = guard(&state, &headers, permissions::USER_BALANCE_ADJUST).await?;
     let prev = super::super::audit_snapshots::user_snapshot(&state.pg, user_id).await;
-    if !okapi_store::mutate::set_user_balance_expiry(&state.pg, user_id, req.expires_at).await? {
+    // 持 UserGuard 与慢路径准入串行化，防止并发的 reserve_for_key 读到旧有效期后在失效之后再写回 clean:{uid}。
+    let user_guard = okapi_ledger::holds::UserGuard::acquire(&state.pg, user_id).await?;
+    let updated =
+        okapi_store::mutate::set_user_balance_expiry(&state.pg, user_id, req.expires_at).await?;
+    if !updated {
+        drop(user_guard);
         return Err(AppError::new(StatusCode::NOT_FOUND, codes::NOT_FOUND));
     }
     let _ = state.ledger.invalidate_admission_fast_path(user_id).await;
+    drop(user_guard);
     audit(
         &state,
         &actor,

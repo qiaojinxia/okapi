@@ -102,7 +102,17 @@ impl Mailer {
 
     /// 直读 PG（worker 无 AppState 时用）。库读不出来是 `Settings`，没有这一行或形状不对才是 `NotConfigured`。
     pub async fn from_pg(pg: &sqlx::PgPool) -> Result<Self, MailError> {
-        let value = okapi_store::admin::get_setting(pg, SETTING_KEY).await?;
+        Self::from_pg_with_key(pg, None).await
+    }
+
+    pub async fn from_pg_with_key(
+        pg: &sqlx::PgPool,
+        master_key: Option<&str>,
+    ) -> Result<Self, MailError> {
+        let value = okapi_store::admin::get_setting(pg, SETTING_KEY)
+            .await?
+            .map(|v| okapi_store::settings_crypto::open_setting_value(master_key, SETTING_KEY, v))
+            .transpose()?;
         Self::from_config(SmtpConfig::from_value(value.as_ref()))
     }
 

@@ -30,8 +30,8 @@ struct EmailContext {
 }
 
 impl EmailContext {
-    async fn load(pg: &PgPool) -> Self {
-        let mailer = Mailer::from_pg(pg).await.ok();
+    async fn load(pg: &PgPool, master_key: Option<&str>) -> Self {
+        let mailer = Mailer::from_pg_with_key(pg, master_key).await.ok();
         let site_name = if mailer.is_some() {
             okapi_store::housekeeping::load_setting(pg, "site_name")
                 .await
@@ -69,14 +69,73 @@ pub async fn evaluate_and_notify(
     redis: &Client,
     http: &okapi_providers::HttpPool,
 ) -> anyhow::Result<UserAlertReport> {
+    evaluate_and_notify_with_key(pg, redis, http, None).await
+}
+
+/// 带主密钥环的用户告警扫描：用于解密 `user_alert_prefs.webhook_secret` 的 `oka2:` 信封。
+pub async fn evaluate_and_notify_with_key(
+    pg: &PgPool,
+    redis: &Client,
+    http: &okapi_providers::HttpPool,
+    master_key: Option<&str>,
+) -> anyhow::Result<UserAlertReport> {
     let client = http.direct_probe_client();
     let email_ctx = tokio::sync::OnceCell::new();
-    let low_balance_sent = eval_low_balance(pg, redis, &client, &email_ctx).await?;
-    let key_expiry_sent = eval_expiring_keys(pg, redis, &client, &email_ctx).await?;
+    let low_balance_sent = eval_low_balance(pg, redis, &client, &email_ctx, master_key).await?;
+    let key_expiry_sent = eval_expiring_keys(pg, redis, &client, &email_ctx, master_key).await?;
     Ok(UserAlertReport {
         low_balance_sent,
         key_expiry_sent,
     })
+}
+
+fn decode_webhook_secret(
+    master_key: Option<&str>,
+    user_id: i64,
+    raw: Option<&str>,
+) -> Option<String> {
+    let stored = raw?.trim();
+    if stored.is_empty() {
+        return None;
+    }
+    match okapi_store::user_alerts::open_webhook_secret(master_key, user_id, stored) {
+        Ok(plain) => Some(plain),
+        Err(err) => {
+            tracing::warn!(user_id, error = %err, "用户告警 webhook_secret 解密失败，跳过签名");
+            None
+        }
+    }
+}
+
+const LOW_BALANCE_CURSOR_KEY: &str = "maint:cursor:user_alerts_low_balance";
+const EXPIRING_KEY_CURSOR_KEY: &str = "maint:cursor:user_alerts_expiring_keys";
+const CURSOR_TTL_SECS: i64 = 86_400;
+
+async fn load_cursor(redis: &Client, key: &str) -> i64 {
+    redis
+        .get::<Option<String>, _>(key)
+        .await
+        .ok()
+        .flatten()
+        .and_then(|s| s.parse::<i64>().ok())
+        .filter(|&v| v > 0)
+        .unwrap_or(0)
+}
+
+async fn save_cursor(redis: &Client, key: &str, value: i64) {
+    if value <= 0 {
+        let _: Result<(), _> = redis.del(key).await;
+    } else {
+        let _: Result<(), _> = redis
+            .set(
+                key,
+                value.to_string(),
+                Some(Expiration::EX(CURSOR_TTL_SECS)),
+                None,
+                false,
+            )
+            .await;
+    }
 }
 
 async fn eval_low_balance(
@@ -84,9 +143,11 @@ async fn eval_low_balance(
     redis: &Client,
     http: &reqwest::Client,
     email_ctx: &tokio::sync::OnceCell<EmailContext>,
+    master_key: Option<&str>,
 ) -> anyhow::Result<usize> {
     let mut total_sent = 0usize;
-    let mut after_user_id = 0i64;
+    let mut after_user_id = load_cursor(redis, LOW_BALANCE_CURSOR_KEY).await;
+    let mut wrapped = false;
     for _ in 0..MAX_ALERT_PAGES_PER_ROUND {
         let rows = okapi_store::user_alerts::list_low_balance_alerts_page(
             pg,
@@ -100,13 +161,15 @@ async fn eval_low_balance(
         }
         let sent = futures::stream::iter(rows)
             .map(|r| async move {
+                let decoded_secret =
+                    decode_webhook_secret(master_key, r.user_id, r.webhook_secret.as_deref());
                 let target = Target {
                     user_id: r.user_id,
                     email: r.email.as_deref(),
                     language: &r.language,
                     email_enabled: r.email_enabled,
                     webhook_url: r.webhook_url.as_deref(),
-                    webhook_secret: r.webhook_secret.as_deref(),
+                    webhook_secret: decoded_secret.as_deref(),
                     min_interval_secs: r.min_interval_secs,
                 };
                 let payload = json!({
@@ -120,6 +183,7 @@ async fn eval_low_balance(
                         redis,
                         http,
                         email_ctx,
+                        master_key,
                         &target,
                         "user_balance_low",
                         &payload,
@@ -132,9 +196,16 @@ async fn eval_low_balance(
             .await;
         total_sent += sent;
         if i64::try_from(fetched).unwrap_or(i64::MAX) < LOW_BALANCE_BATCH_LIMIT {
+            wrapped = true;
             break;
         }
     }
+    save_cursor(
+        redis,
+        LOW_BALANCE_CURSOR_KEY,
+        if wrapped { 0 } else { after_user_id },
+    )
+    .await;
     Ok(total_sent)
 }
 
@@ -143,9 +214,11 @@ async fn eval_expiring_keys(
     redis: &Client,
     http: &reqwest::Client,
     email_ctx: &tokio::sync::OnceCell<EmailContext>,
+    master_key: Option<&str>,
 ) -> anyhow::Result<usize> {
     let mut grouped: BTreeMap<i64, Vec<ExpiringKeyAlertRow>> = BTreeMap::new();
-    let mut after_key_id = 0i64;
+    let mut after_key_id = load_cursor(redis, EXPIRING_KEY_CURSOR_KEY).await;
+    let mut wrapped = false;
     for _ in 0..MAX_ALERT_PAGES_PER_ROUND {
         let rows = okapi_store::user_alerts::list_expiring_key_alerts_page(
             pg,
@@ -161,22 +234,31 @@ async fn eval_expiring_keys(
             grouped.entry(row.user_id).or_default().push(row);
         }
         if i64::try_from(fetched).unwrap_or(i64::MAX) < EXPIRING_KEY_BATCH_LIMIT {
+            wrapped = true;
             break;
         }
     }
+    save_cursor(
+        redis,
+        EXPIRING_KEY_CURSOR_KEY,
+        if wrapped { 0 } else { after_key_id },
+    )
+    .await;
 
     let sent = futures::stream::iter(grouped)
         .map(|(user_id, items)| async move {
             let Some(first) = items.first() else {
                 return 0usize;
             };
+            let decoded_secret =
+                decode_webhook_secret(master_key, user_id, first.webhook_secret.as_deref());
             let target = Target {
                 user_id,
                 email: first.email.as_deref(),
                 language: &first.language,
                 email_enabled: first.email_enabled,
                 webhook_url: first.webhook_url.as_deref(),
-                webhook_secret: first.webhook_secret.as_deref(),
+                webhook_secret: decoded_secret.as_deref(),
                 min_interval_secs: first.min_interval_secs,
             };
             let keys: Vec<Value> = items
@@ -201,6 +283,7 @@ async fn eval_expiring_keys(
                     redis,
                     http,
                     email_ctx,
+                    master_key,
                     &target,
                     "user_key_expiring",
                     &payload,
@@ -214,11 +297,13 @@ async fn eval_expiring_keys(
     Ok(sent)
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn deliver_once(
     pg: &PgPool,
     redis: &Client,
     http: &reqwest::Client,
     email_ctx: &tokio::sync::OnceCell<EmailContext>,
+    master_key: Option<&str>,
     target: &Target<'_>,
     event: &str,
     payload: &Value,
@@ -253,7 +338,9 @@ async fn deliver_once(
         if target.email_enabled
             && let Some(email) = target.email.filter(|e| !e.trim().is_empty())
         {
-            let ctx = email_ctx.get_or_init(|| EmailContext::load(pg)).await;
+            let ctx = email_ctx
+                .get_or_init(|| EmailContext::load(pg, master_key))
+                .await;
             send_email(ctx, email, target.language, event, &at, payload).await
         } else {
             false

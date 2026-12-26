@@ -1,5 +1,5 @@
 import { keepPreviousData, useQueries, useQuery } from '@tanstack/react-query'
-import { usePermissionScope } from '@/hooks/use-auth'
+import { usePermission, usePermissionScope } from '@/hooks/use-auth'
 import { BAD_BP as CHANNEL_ALERT_BP } from '@/lib/health'
 import { Link } from '@tanstack/react-router'
 import { ChevronRight, TriangleAlert } from 'lucide-react'
@@ -55,11 +55,14 @@ interface Item {
 }
 
 function useDashboardHealth() {
+  const can = usePermission()
+  const enabled = can('billing.read')
   return useQuery({
     queryKey: qk.diagnose,
     queryFn: () => apiFetch<Diagnose>('/admin/diagnose'),
+    enabled,
     staleTime: 15_000,
-    refetchInterval: 30_000,
+    refetchInterval: enabled ? 30_000 : false,
     retry: false,
   })
 }
@@ -68,7 +71,9 @@ function useDashboardHealth() {
 /// 单机形态没有 NATS / CH 是正常配置；各组件逐项状态放进悬停说明和读屏名称。
 export function HealthSummary() {
   const { t } = useTranslation()
+  const can = usePermission()
   const health = useDashboardHealth()
+  if (!can('billing.read')) return null
   const h = health.isError ? undefined : health.data
   const frame = (children: React.ReactNode) => <span role="region" aria-label={t('admin:dashboardSystemHealth')} className="inline-flex">{children}</span>
   if (health.isError) return frame(<a href="#dashboard-attention" className="rounded text-warning-ink underline underline-offset-2 outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">{t('admin:dashboardSystemUnavailable')}</a>)
@@ -130,8 +135,12 @@ export function HealthSummary() {
 
 function useAttention(days: number, independentWindow: boolean) {
   const { t } = useTranslation()
-  const inventory = useDashboardInventory()
+  const can = usePermission()
   const scope = usePermissionScope()('channel.read')
+  const canBilling = can('billing.read')
+  const canPricing = can('pricing.read')
+  const canAllChannels = scope === 'all'
+  const inventory = useDashboardInventory()
   const ownIssues = useQueries({
     queries: scope === 'own' ? channelIssues.map(({ issue, queryKey }) => ({
       queryKey,
@@ -145,6 +154,7 @@ function useAttention(days: number, independentWindow: boolean) {
     // 只要错误率 ≥ 5% 的渠道（含没选到渠道的 id=0 桶）：交给后端先筛再取前 100。以前取请求量前 20
     // 再在这里筛，排在 20 名以外的故障渠道永远不提醒
     queryFn: () => dashboardCachedFetch<{ data: ChannelStat[] }>(`/admin/stats/channels?days=${days}&limit=100&min_error_bp=${CHANNEL_ALERT_BP}`),
+    enabled: canBilling,
     staleTime: 60_000,
     placeholderData: keepPreviousData,
     retry: false,
@@ -154,6 +164,7 @@ function useAttention(days: number, independentWindow: boolean) {
     // 只要「未定价」的第一个名字和数量：交给后端筛（`unpriced` 与下面的 `pricing_mode === null` 同一判据）。
     // 不传 limit 只回第一页 20 个，第 21 个以后的未定价模型原先看不到名字
     queryFn: () => apiFetch<{ data: ModelRow[]; unpriced?: number }>('/admin/models?unpriced=true&limit=1'),
+    enabled: canPricing,
     staleTime: 60_000,
     retry: false,
   })
@@ -161,6 +172,7 @@ function useAttention(days: number, independentWindow: boolean) {
     queryKey: qk.adminPools,
     // 逐页拿全：只看第一页时第 21 个以后的空池子不会被提醒
     queryFn: async () => ({ data: await loadAll<PoolRow>('/admin/pools', (p) => p.pool_code) }),
+    enabled: canAllChannels,
     staleTime: 60_000,
     retry: false,
   })
@@ -168,6 +180,7 @@ function useAttention(days: number, independentWindow: boolean) {
     queryKey: qk.reconciliation,
     // 该端点返回 { drift_count, drifts }；首页待办优先命中 worker 写进 Redis 的对账快照，点刷新才现场重算
     queryFn: () => dashboardCachedFetch<ReconResp>('/admin/reconciliation'),
+    enabled: canBilling,
     staleTime: 60_000,
     retry: false,
   })

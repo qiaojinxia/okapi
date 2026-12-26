@@ -166,6 +166,12 @@ pub(crate) async fn validate_channel_settings(
     if settings.is_some_and(|s| !s.is_object()) {
         return Err(AppError::bad_request().with_param("settings"));
     }
+    if settings
+        .and_then(|s| s.get("responses_native"))
+        .is_some_and(|v| !v.is_null() && !v.is_boolean())
+    {
+        return Err(AppError::bad_request().with_param("settings.responses_native"));
+    }
     ensure_settings_api_version(settings)?;
     ensure_settings_outbound(settings)?;
     ensure_settings_allowed_clients(settings)?;

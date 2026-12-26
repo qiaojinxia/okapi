@@ -92,9 +92,47 @@ pub(super) fn read_views() -> Result<Vec<String>, StoreError> {
     Ok(views)
 }
 
-/// Rewrite canonical MV table identifiers following SQL `FROM` / `JOIN` keywords
-/// (case-insensitive, arbitrary whitespace) to their zero-storage logical guard views,
-/// while skipping string literals, quoted identifiers, and SQL comments.
+/// 结束 `FROM` 逗号表列表的子句关键字（避免误把 `WHERE`/`GROUP` 后的逗号当作表分隔符）。
+fn ends_from_clause(word: &str) -> bool {
+    [
+        "WHERE", "PREWHERE", "GROUP", "ORDER", "LIMIT", "HAVING", "SETTINGS", "UNION", "FORMAT",
+        "INTO", "SELECT", "WINDOW", "QUALIFY", "ON", "USING",
+    ]
+    .iter()
+    .any(|kw| word.eq_ignore_ascii_case(kw))
+}
+
+/// 扫描引号包裹的标识符并返回去引号后的明文切片（若含转义引号则返回 None，由安全路径跳过）。
+fn scan_quoted_ident(sql: &str, start: usize) -> (usize, Option<&str>) {
+    let bytes = sql.as_bytes();
+    let quote = bytes[start];
+    let mut i = start + 1;
+    let mut has_escape = false;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' && i + 1 < bytes.len() {
+            has_escape = true;
+            i += 2;
+        } else if bytes[i] == quote {
+            let inner_end = i;
+            i += 1;
+            if i < bytes.len() && bytes[i] == quote {
+                has_escape = true;
+                i += 1;
+            } else {
+                let inner = (!has_escape).then_some(&sql[start + 1..inner_end]);
+                return (i, inner);
+            }
+        } else {
+            i += 1;
+        }
+    }
+    (i, None)
+}
+
+/// Rewrite canonical MV table identifiers following SQL `FROM` / `JOIN` (including comma-joins,
+/// quoted identifiers, and `<db>.<table>` qualifiers) to their zero-storage logical guard views,
+/// while skipping string literals and ClickHouse SQL comments (`--`, `#`, nested `/* */`).
+#[allow(clippy::too_many_lines)]
 pub(super) fn sql(sql: &str) -> Result<String, StoreError> {
     let specs = spec::specs()?;
     let bytes = sql.as_bytes();
@@ -103,6 +141,9 @@ pub(super) fn sql(sql: &str) -> Result<String, StoreError> {
     let mut cursor = 0usize;
     let mut i = 0usize;
     let mut expect_table = false;
+    let mut in_from_clause = false;
+    let mut just_rewrote_view = false;
+    let mut paren_depth: usize = 0;
 
     while i < len {
         match bytes[i] {
@@ -112,6 +153,7 @@ pub(super) fn sql(sql: &str) -> Result<String, StoreError> {
             // Single-quoted string literal (supports '' and \' escapes)
             b'\'' => {
                 expect_table = false;
+                just_rewrote_view = false;
                 i += 1;
                 while i < len {
                     if bytes[i] == b'\\' && i + 1 < len {
@@ -128,38 +170,62 @@ pub(super) fn sql(sql: &str) -> Result<String, StoreError> {
                     }
                 }
             }
-            // Double-quoted or backtick-quoted identifier
-            b'"' | b'`' => {
-                let quote = bytes[i];
-                expect_table = false;
-                i += 1;
-                while i < len {
-                    if bytes[i] == quote {
-                        i += 1;
-                        if i < len && bytes[i] == quote {
-                            i += 1;
-                        } else {
-                            break;
-                        }
-                    } else {
-                        i += 1;
-                    }
-                }
-            }
-            // Single-line SQL comment `-- ...`
+            // Single-line SQL comment `-- ...` or ClickHouse `# ...`
             b'-' if i + 1 < len && bytes[i + 1] == b'-' => {
                 i += 2;
                 while i < len && bytes[i] != b'\n' {
                     i += 1;
                 }
             }
-            // Block SQL comment `/* ... */`
-            b'/' if i + 1 < len && bytes[i + 1] == b'*' => {
-                i += 2;
-                while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+            b'#' => {
+                i += 1;
+                while i < len && bytes[i] != b'\n' {
                     i += 1;
                 }
-                i = (i + 2).min(len);
+            }
+            // Nested block SQL comment `/* ... /* ... */ ... */`
+            b'/' if i + 1 < len && bytes[i + 1] == b'*' => {
+                i += 2;
+                let mut depth = 1usize;
+                while i < len && depth > 0 {
+                    if i + 1 < len && bytes[i] == b'/' && bytes[i + 1] == b'*' {
+                        depth += 1;
+                        i += 2;
+                    } else if i + 1 < len && bytes[i] == b'*' && bytes[i + 1] == b'/' {
+                        depth -= 1;
+                        i += 2;
+                    } else {
+                        i += 1;
+                    }
+                }
+            }
+            // Double-quoted or backtick-quoted identifier
+            b'"' | b'`' => {
+                let start = i;
+                let (next_i, unquoted) = scan_quoted_ident(sql, start);
+                i = next_i;
+                just_rewrote_view = false;
+                if expect_table
+                    && let Some(name) = unquoted
+                    && specs.iter().any(|s| s.name == name)
+                {
+                    output.push_str(&sql[cursor..start]);
+                    output.push_str(&guard_view_name(name));
+                    cursor = i;
+                    expect_table = false;
+                    just_rewrote_view = true;
+                } else if expect_table {
+                    // Check for `<db>.<table>` qualifier following this identifier
+                    let mut look = i;
+                    while look < len && bytes[look].is_ascii_whitespace() {
+                        look += 1;
+                    }
+                    if look < len && bytes[look] == b'.' {
+                        i = look + 1;
+                    } else {
+                        expect_table = false;
+                    }
+                }
             }
             b if b.is_ascii_alphabetic() || b == b'_' => {
                 let start = i;
@@ -168,18 +234,65 @@ pub(super) fn sql(sql: &str) -> Result<String, StoreError> {
                     i += 1;
                 }
                 let word = &sql[start..i];
+                if just_rewrote_view && word.eq_ignore_ascii_case("FINAL") {
+                    // Regular ClickHouse VIEW rejects `FINAL`; drop redundant modifier on guard views.
+                    output.push_str(&sql[cursor..start]);
+                    cursor = i;
+                    just_rewrote_view = false;
+                    continue;
+                }
+                just_rewrote_view = false;
                 if expect_table && specs.iter().any(|s| s.name == word) {
                     output.push_str(&sql[cursor..start]);
                     output.push_str(&guard_view_name(word));
                     cursor = i;
                     expect_table = false;
-                } else {
-                    expect_table =
-                        word.eq_ignore_ascii_case("FROM") || word.eq_ignore_ascii_case("JOIN");
+                    just_rewrote_view = true;
+                } else if expect_table {
+                    let mut look = i;
+                    while look < len && bytes[look].is_ascii_whitespace() {
+                        look += 1;
+                    }
+                    if look < len && bytes[look] == b'.' {
+                        // `<db>.<table>`: keep expect_table = true across the dot
+                        i = look + 1;
+                    } else {
+                        expect_table = false;
+                    }
+                } else if word.eq_ignore_ascii_case("FROM") {
+                    expect_table = true;
+                    in_from_clause = true;
+                    paren_depth = 0;
+                } else if word.eq_ignore_ascii_case("JOIN") {
+                    expect_table = true;
+                } else if in_from_clause && paren_depth == 0 && ends_from_clause(word) {
+                    in_from_clause = false;
                 }
+            }
+            b'(' => {
+                if in_from_clause {
+                    paren_depth = paren_depth.saturating_add(1);
+                }
+                expect_table = false;
+                just_rewrote_view = false;
+                i += 1;
+            }
+            b')' => {
+                if in_from_clause {
+                    paren_depth = paren_depth.saturating_sub(1);
+                }
+                expect_table = false;
+                just_rewrote_view = false;
+                i += 1;
+            }
+            b',' => {
+                expect_table = in_from_clause && paren_depth == 0;
+                just_rewrote_view = false;
+                i += 1;
             }
             _ => {
                 expect_table = false;
+                just_rewrote_view = false;
                 i += 1;
             }
         }

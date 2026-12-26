@@ -589,7 +589,10 @@ async fn bridge_session(state: AppState, client: WebSocket, mut prep: Prep) {
 async fn session_alive(state: &AppState, prep: &Prep, conn_id: &str) -> bool {
     let key = super::auth::authenticate_data_plane(state, &prep.auth_headers)
         .await
-        .is_ok_and(|k| (k.user_id, k.key_id) == (prep.key.user_id, prep.key.key_id));
+        .is_ok_and(|k| {
+            (k.user_id, k.key_id) == (prep.key.user_id, prep.key.key_id)
+                && k.allows_scope("realtime")
+        });
     key && state.sched.ws_lease_renew(prep.key.key_id, conn_id).await
 }
 

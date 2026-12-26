@@ -24,6 +24,10 @@ pub(super) async fn settle(
     } else {
         None
     };
+    let member_user_id = okapi_store::names::api_key_member_user_id(&state.pg, row.api_key_id)
+        .await
+        .ok()
+        .flatten();
     let input = SettlementInput {
         source_window: None,
         dimensions: UsageDimensions::new(
@@ -40,7 +44,7 @@ pub(super) async fn settle(
         log_type: if units > 0 { 2 } else { 5 },
         user_id: row.user_id,
         api_key_id: row.api_key_id,
-        member_user_id: None,
+        member_user_id,
         group_code: &row.group_code,
         model_name: &row.model_name,
         channel_id: Some(row.channel_id),

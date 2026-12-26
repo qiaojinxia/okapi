@@ -86,7 +86,7 @@ pub async fn start(
         .collect();
     let authorization = auth.authorize(&pkce, &nonce);
     let stored = json!({ "provider": req.provider, "verifier": pkce.verifier,
-        "actor_id":actor.user_id, "channel_id":req.channel_id, "channel_key_id":req.channel_key_id });
+        "actor_id": actor.actor_user_id(), "channel_id": req.channel_id, "channel_key_id": req.channel_key_id });
     if !state
         .sched
         .oauth_cred_state_set(&authorization.state, &stored.to_string(), STATE_TTL_SECS)
@@ -149,7 +149,7 @@ pub async fn exchange(
     let provider = stored["provider"].as_str().unwrap_or_default().to_owned();
     let verifier = stored["verifier"].as_str().unwrap_or_default().to_owned();
     let auth = authorizer(&provider)?;
-    if stored["actor_id"].as_i64() != Some(actor.user_id)
+    if stored["actor_id"].as_i64() != Some(actor.actor_user_id())
         || stored["channel_id"]
             .as_i64()
             .is_some_and(|id| Some(id) != req.channel_id)
@@ -595,7 +595,7 @@ async fn commit_credential(
                         .is_some_and(
                             okapi_providers::registry::ProviderDescriptor::trusts_reported_usage,
                         ),
-                    owner_id: Some(actor.user_id),
+                    owner_id: Some(actor.actor_user_id()),
                     settings: Some(&settings),
                     priority: creation.priority,
                     max_concurrency: creation.max_concurrency,

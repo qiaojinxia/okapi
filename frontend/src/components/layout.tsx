@@ -125,9 +125,10 @@ export function Shell({ nav: rawNav, workspace, children, fitViewport = false, o
   useModalFocus(mobileOpen, panel, undefined, () => setOpen(false))
   const navigate = useNavigate()
 
-  // 当前登录用的 key 失效了（在别处被删除 / 停用 / 过期）：清掉本地 key 回登录页并说明原因
+  // 当前登录用的 key 失效了（在别处被删除 / 停用 / 过期）：清掉本地 key 并尽量吊销 HttpOnly 会话 Cookie 后回登录页
   useEffect(() => registerAuthExpired(() => {
     clearKey()
+    void fetch('/auth/logout', { method: 'POST', credentials: 'same-origin' }).catch(() => undefined)
     toast.error(t('common:loginKeyRevoked'))
     void navigate({ to: '/' })
   }), [navigate, t])

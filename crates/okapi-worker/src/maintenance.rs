@@ -25,7 +25,6 @@ pub(super) struct MaintenanceContext {
     pub(super) redis: fred::clients::Client,
     pub(super) sched: SchedulerRedis,
     pub(super) node: String,
-    pub(super) nats: Option<async_nats::Client>,
     pub(super) notifier: notify::Notifier,
     pub(super) js: Option<JsSink>,
     pub(super) ch: Option<ChSink>,
@@ -264,9 +263,12 @@ impl Drop for AbortOnDrop {
     }
 }
 
-/// 距离上次确权续租已逼近或超过租约 TTL 时，视为租约失效（留 2s 安全裕度防双主重叠）。
+/// 距离上次确权续租已逼近或超过租约 TTL 时，视为租约失效。
+/// 留足大于 `REDIS_COMMAND_TIMEOUT`（5s）的安全裕度（TTL ≥ 15s 时留 6s），
+/// 并对单次续租 RPC 施加剩余时间超时，防止黑洞超时后与其他副本双主重叠。
 fn lease_grace_window(lock_ttl_secs: i64) -> Duration {
-    Duration::from_secs(u64::try_from(lock_ttl_secs.saturating_sub(2).max(1)).unwrap_or(1))
+    let margin = if lock_ttl_secs >= 15 { 6 } else { 2 };
+    Duration::from_secs(u64::try_from(lock_ttl_secs.saturating_sub(margin).max(1)).unwrap_or(1))
 }
 
 /// 一轮维护跑完后记进 `okapi_worker_maintenance_runs_total` 的结果：工作函数自己报成败
@@ -286,6 +288,7 @@ fn round_outcome(stopped: bool, lease_lost: bool, ok: bool) -> Option<&'static s
 /// 在 Redis 分布式维护租约保护下执行一轮后台任务（含自动心跳续租、失锁中止与 CAS 释放）。
 /// `work` 返回 `true` 表示这一轮没有出错；结果在跑完后记指标（见 [`round_outcome`]）。
 /// 返回 `true` 表示收到了停机信号，调用方应立即退出循环。
+#[allow(clippy::too_many_lines)]
 pub(crate) fn run_leased<'a, F>(
     sched: &'a SchedulerRedis,
     node: &'a str,
@@ -332,13 +335,39 @@ where
                 let mut last_confirmed = tokio::time::Instant::now();
                 let mut next_wait = heartbeat_interval;
                 loop {
-                    tokio::time::sleep(next_wait).await;
-                    match sched
-                        .maintenance_extend_status(job, &token, lock_ttl_secs)
-                        .await
+                    let remaining = grace.saturating_sub(last_confirmed.elapsed());
+                    if remaining.is_zero() {
+                        tracing::warn!(
+                            job,
+                            "maintenance lease grace window exhausted; cancelling in-flight round"
+                        );
+                        let _ = lost_tx.send(true);
+                        return;
+                    }
+                    tokio::time::sleep(next_wait.min(remaining)).await;
+                    let remaining = grace.saturating_sub(last_confirmed.elapsed());
+                    if remaining.is_zero() {
+                        tracing::warn!(
+                            job,
+                            "maintenance lease grace window exhausted before extend; cancelling in-flight round"
+                        );
+                        let _ = lost_tx.send(true);
+                        return;
+                    }
+                    let extend_started = tokio::time::Instant::now();
+                    let renewed = match tokio::time::timeout(
+                        remaining,
+                        sched.maintenance_extend_status(job, &token, lock_ttl_secs),
+                    )
+                    .await
                     {
+                        Ok(status) => status,
+                        Err(_) => LeaseRenew::TransientError,
+                    };
+                    match renewed {
                         LeaseRenew::Extended => {
-                            last_confirmed = tokio::time::Instant::now();
+                            // 以发出 RPC 时刻作为确权基点，确保服务端真实 TTL 不会早于本地计时到期。
+                            last_confirmed = extend_started;
                             next_wait = heartbeat_interval;
                         }
                         LeaseRenew::Lost => {
@@ -620,19 +649,10 @@ async fn run_margin(ctx: &MaintenanceContext, ch: Option<&okapi_store::ChClient>
     .await
     {
         Ok(report) if !report.tripped.is_empty() || report.pruned > 0 => {
-            if let Some(client) = &ctx.nats
-                && let Err(err) = client
-                    .publish(
-                        okapi_engine::state::ROUTING_INVALIDATE_SUBJECT,
-                        okapi_engine::state::CacheInvalidation::Margin
-                            .to_wire()
-                            .into(),
-                    )
-                    .await
-            {
-                // 广播丢了有 10s TTL 兜底，不算这一轮失败
-                tracing::debug!(error = %err, "margin 变更广播失败（依赖 10s TTL 兜底）");
-            }
+            // 统一经 `state.invalidate_cache` 失效本地 margin_cache、推进 Redis revision 并带 origin/rev 广播 NATS，
+            // 覆盖无 NATS 集群与 `okapi all` 单进程场景。
+            ctx.state
+                .invalidate_cache(okapi_engine::state::CacheInvalidation::Margin);
             true
         }
         Ok(_) => true,
@@ -659,9 +679,13 @@ async fn run_balance_expiry(ctx: &MaintenanceContext) -> bool {
         tracing::error!(error = %err, "余额低扫描失败");
         ok = false;
     }
-    if let Err(err) =
-        crate::user_alerts::evaluate_and_notify(&ctx.pg, &ctx.redis, &ctx.state.upstreams.http)
-            .await
+    if let Err(err) = crate::user_alerts::evaluate_and_notify_with_key(
+        &ctx.pg,
+        &ctx.redis,
+        &ctx.state.upstreams.http,
+        ctx.state.master_key.as_deref(),
+    )
+    .await
     {
         tracing::error!(error = %err, "用户级告警评估失败");
         ok = false;

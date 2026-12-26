@@ -282,8 +282,10 @@ where
     )
 }
 
-/// 统计自 `since` 起订阅池（`pool = 1`）的净消耗（`commit` 与 `refund` 净额，下钳为 0）。
-/// 不计入 `sub_grant` / `sub_reset` / `sub_expire` 等池重置事件。
+/// 统计自 `since` 起订阅池（`pool = 1`）的净消耗（`commit`、`refund` 与跨窗修正事件
+/// `sub_expire (actor = 'system:window')` 净额，下钳为 0）。
+/// 不计入普通周期重置 / 过期清空（`sub_grant` / `sub_reset` / 非 `system:window` 的 `sub_expire`），
+/// 同时精确抵消旧窗延迟结算与过期窗管理员退款对新周期的串窗污染。
 pub async fn pool_spent_since<'e, E>(
     executor: E,
     user_id: i64,
@@ -297,7 +299,10 @@ where
          FROM billing_events
          WHERE user_id = $1
            AND pool = 1
-           AND event_type IN ('commit', 'refund')
+           AND (
+               event_type IN ('commit', 'refund')
+               OR (event_type = 'sub_expire' AND actor = 'system:window')
+           )
            AND created_at >= $2",
     )
     .bind(user_id)

@@ -321,11 +321,15 @@ pub async fn callback(
         okapi_store::identity::OAuthLinkOutcome::Existing(id)
         | okapi_store::identity::OAuthLinkOutcome::Created(id) => id,
         okapi_store::identity::OAuthLinkOutcome::UserDisabled => {
+            let target: String = format!("oauth:{}:{subject}", provider.code)
+                .chars()
+                .take(128)
+                .collect();
             super::audit::record_event(
                 &state,
                 "anon",
                 "user.login_failed",
-                &format!("oauth:{}:{subject}", provider.code),
+                &target,
                 json!({
                     "method": "oauth",
                     "provider": provider.code,
@@ -405,11 +409,15 @@ async fn audit_oauth_login(
         .get(header::USER_AGENT)
         .and_then(|v| v.to_str().ok())
         .map(|s| s.chars().take(200).collect::<String>());
+    let target: String = format!("oauth:{provider}:{subject}")
+        .chars()
+        .take(128)
+        .collect();
     super::audit::record_event(
         state,
         &format!("user:{user_id}"),
         "user.login",
-        &format!("oauth:{provider}:{subject}"),
+        &target,
         json!({
             "method": "oauth",
             "provider": provider,

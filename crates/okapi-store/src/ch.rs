@@ -115,6 +115,8 @@ impl ChClient {
         // (10s by default, 3s on older servers). Reusing one the server is closing
         // fails as "error sending request"; evict idle connections before that.
         let http = reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(5))
             .timeout(Duration::from_secs(30))
             .pool_idle_timeout(Duration::from_secs(2))

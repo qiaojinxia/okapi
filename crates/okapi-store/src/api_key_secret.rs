@@ -13,8 +13,12 @@ const MAGIC_V1: [u8; 4] = *b"okk1";
 const MAGIC_V2: [u8; 4] = *b"okk2";
 const DOMAIN_API_KEY: &[u8] = b"okapi:api-key:v2";
 
-pub fn seal(master: &str, user_id: i64, hash: &str, token: &str) -> Result<Vec<u8>, StoreError> {
-    let ring = KeyRing::parse(master)?;
+fn seal_with_ring(
+    ring: &KeyRing,
+    user_id: i64,
+    hash: &str,
+    token: &str,
+) -> Result<Vec<u8>, StoreError> {
     let context = format!(":{user_id}:{hash}");
     ring.seal_v2(
         MAGIC_V2,
@@ -25,8 +29,12 @@ pub fn seal(master: &str, user_id: i64, hash: &str, token: &str) -> Result<Vec<u
     )
 }
 
-pub fn open(master: &str, user_id: i64, hash: &str, stored: &[u8]) -> Result<String, StoreError> {
-    let ring = KeyRing::parse(master)?;
+fn open_with_ring(
+    ring: &KeyRing,
+    user_id: i64,
+    hash: &str,
+    stored: &[u8],
+) -> Result<String, StoreError> {
     let plain = if stored.starts_with(&MAGIC_V2) && stored.len() >= V2_MIN_LEN {
         let context = format!(":{user_id}:{hash}");
         ring.open_v2(
@@ -61,11 +69,22 @@ pub fn open(master: &str, user_id: i64, hash: &str, stored: &[u8]) -> Result<Str
     String::from_utf8(plain).map_err(|_| StoreError::InvalidData("api_key_plaintext_invalid"))
 }
 
-/// 将 `okk1` 或旧主密钥封装的 `api_keys.key_ciphertext` 轮换至当前活跃主密钥 `okk2`（逐行 CAS）。
+pub fn seal(master: &str, user_id: i64, hash: &str, token: &str) -> Result<Vec<u8>, StoreError> {
+    let ring = KeyRing::parse(master)?;
+    seal_with_ring(&ring, user_id, hash, token)
+}
+
+pub fn open(master: &str, user_id: i64, hash: &str, stored: &[u8]) -> Result<String, StoreError> {
+    let ring = KeyRing::parse(master)?;
+    open_with_ring(&ring, user_id, hash, stored)
+}
+
+/// 将 `okk1` 或旧主密钥封装的 `api_keys.key_ciphertext` 轮换至当前活跃主密钥 `okk2`（逐行 CAS + 冲突重试）。
 pub async fn rotate_existing(
     pg: &sqlx::PgPool,
     master_key_spec: &str,
 ) -> Result<SealStats, StoreError> {
+    const MAX_CAS_RETRIES: usize = 3;
     let ring = KeyRing::parse(master_key_spec)?;
     let rows: Vec<(i64, i64, String, Vec<u8>)> = sqlx::query_as(
         "SELECT id, user_id, key_hash, key_ciphertext FROM api_keys \
@@ -74,26 +93,53 @@ pub async fn rotate_existing(
     .fetch_all(pg)
     .await?;
     let mut stats = SealStats::default();
-    for (id, user_id, hash, stored) in rows {
-        if ring.is_current_v2(MAGIC_V2, &stored) {
-            stats.already_sealed += 1;
-            continue;
+    for (id, user_id, mut hash, mut stored) in rows {
+        let mut resolved = false;
+        for attempt in 0..=MAX_CAS_RETRIES {
+            if ring.is_current_v2(MAGIC_V2, &stored) {
+                stats.already_sealed += 1;
+                resolved = true;
+                break;
+            }
+            let Ok(plain) = open_with_ring(&ring, user_id, &hash, &stored) else {
+                stats.unreadable.push(id);
+                resolved = true;
+                break;
+            };
+            let resealed = seal_with_ring(&ring, user_id, &hash, &plain)?;
+            let affected = sqlx::query(
+                "UPDATE api_keys SET key_ciphertext = $2 WHERE id = $1 AND key_ciphertext = $3",
+            )
+            .bind(id)
+            .bind(resealed)
+            .bind(&stored)
+            .execute(pg)
+            .await?
+            .rows_affected();
+            if affected > 0 {
+                stats.sealed += affected;
+                resolved = true;
+                break;
+            }
+            if attempt == MAX_CAS_RETRIES {
+                break;
+            }
+            let fresh: Option<(String, Option<Vec<u8>>)> =
+                sqlx::query_as("SELECT key_hash, key_ciphertext FROM api_keys WHERE id = $1")
+                    .bind(id)
+                    .fetch_optional(pg)
+                    .await?;
+            if let Some((next_hash, Some(next_ct))) = fresh {
+                hash = next_hash;
+                stored = next_ct;
+            } else {
+                resolved = true;
+                break;
+            }
         }
-        let Ok(plain) = open(master_key_spec, user_id, &hash, &stored) else {
-            stats.unreadable.push(id);
-            continue;
-        };
-        let resealed = seal(master_key_spec, user_id, &hash, &plain)?;
-        let affected = sqlx::query(
-            "UPDATE api_keys SET key_ciphertext = $2 WHERE id = $1 AND key_ciphertext = $3",
-        )
-        .bind(id)
-        .bind(resealed)
-        .bind(&stored)
-        .execute(pg)
-        .await?
-        .rows_affected();
-        stats.sealed += affected;
+        if !resolved {
+            stats.conflicts.push(id);
+        }
     }
     Ok(stats)
 }

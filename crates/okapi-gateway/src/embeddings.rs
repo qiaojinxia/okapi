@@ -42,14 +42,7 @@ struct RerankProbe {
     documents: serde_json::Value,
 }
 
-/// 估算 embeddings/rerank 输入的 prompt tokens（chat 链路同款 tiktoken 计数）。
-///
-/// 取代 chars/4 启发：那个式子对中文能差三到四倍（405 汉字 ≈ 108 tokens），预扣
-/// 失准，且上游不返 usage 时它就是计费口径、直接少收。分词器按模型名选
-/// （`estimate::encoding_for`，OpenAI 系 embedding 模型走 cl100k）。
-/// 数字元素是预分词的 token id 序列，个数即约 token 数。对象逐个取值往下数：rerank 的标准形状
-/// `documents: [{"text": "…"}]`（Jina / Cohere）以前按 0 计，上游不返 usage 时文档文本整段白送。
-fn estimate_input_tokens(model: &str, inputs: &[&serde_json::Value]) -> u32 {
+fn collect_input_texts<'a>(inputs: &[&'a serde_json::Value]) -> (Vec<&'a str>, usize) {
     fn collect<'a>(input: &'a serde_json::Value, texts: &mut Vec<&'a str>, raw_tokens: &mut usize) {
         match input {
             serde_json::Value::String(s) => texts.push(s.as_str()),
@@ -72,7 +65,21 @@ fn estimate_input_tokens(model: &str, inputs: &[&serde_json::Value]) -> u32 {
     for input in inputs {
         collect(input, &mut texts, &mut raw_tokens);
     }
+    (texts, raw_tokens)
+}
+
+/// 估算 embeddings/rerank 输入的 prompt tokens（chat 链路同款 tiktoken 计数，大正文 offload 到阻塞池）。
+async fn estimate_input_tokens_offloaded(model: &str, inputs: &[&serde_json::Value]) -> u32 {
+    let (texts, raw_tokens) = collect_input_texts(inputs);
     // 无 chat 协议结构：message_count=0，只保留请求级常量（与旧式 +3 对齐）
+    super::estimate::estimate_prompt_tokens_offloaded(model, &texts, 0)
+        .await
+        .saturating_add(u32::try_from(raw_tokens).unwrap_or(u32::MAX))
+}
+
+#[cfg(test)]
+fn estimate_input_tokens(model: &str, inputs: &[&serde_json::Value]) -> u32 {
+    let (texts, raw_tokens) = collect_input_texts(inputs);
     super::estimate::estimate_prompt_tokens(model, &texts, 0)
         .saturating_add(u32::try_from(raw_tokens).unwrap_or(u32::MAX))
 }
@@ -102,7 +109,6 @@ pub async fn embeddings(
         &probe.model,
         "/embeddings",
         &[&probe.input],
-        || estimate_input_tokens(&probe.model, &[&probe.input]),
     )
     .await
     {
@@ -133,7 +139,6 @@ pub async fn rerank(State(state): State<AppState>, headers: HeaderMap, body: Byt
         &probe.model,
         "/rerank",
         &[&query, &probe.documents],
-        || estimate_input_tokens(&probe.model, &[&query, &probe.documents]),
     )
     .await
     {
@@ -154,10 +159,9 @@ async fn handle(
     requested_model: &str,
     upstream_path: &str,
     filter_inputs: &[&serde_json::Value],
-    estimate: impl FnOnce() -> u32,
 ) -> Result<Response, AppError> {
-    // 分词放在鉴权之后：匿名请求不该让网关替它跑整段 BPE（与 images 先鉴权再碰请求体同一纪律）
-    let est_prompt = estimate();
+    // 分词放在鉴权之后且大正文 offload 到阻塞池：匿名请求不该让网关替它跑整段 BPE
+    let est_prompt = estimate_input_tokens_offloaded(requested_model, filter_inputs).await;
 
     let meta = super::admission::resolve_allowed_model(state, &key, requested_model).await?;
     let canonical = meta.canonical;

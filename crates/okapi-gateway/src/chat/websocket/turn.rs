@@ -1,9 +1,8 @@
 use super::super::{
     AppError, ChatEvent, FailureReply, ForwardFailure, Ingress, ProbeInfo, RequestBilling,
     RespMeta, ResponsesRequestProbe, StatusCode, UsageProbe, capture_chunk_meta,
-    capture_response_event, check_input, codes, elapsed_ms_i32, estimate_prompt_tokens,
-    media_tokens_async, prepare_chat, request_features, session_hash_with_prefix, settle_failure,
-    settle_stream,
+    capture_response_event, check_input, codes, elapsed_ms_i32, media_tokens_async, prepare_chat,
+    request_features, session_hash_with_prefix, settle_failure, settle_stream,
 };
 use super::{Session, Work, bridge, history, routing};
 use futures::StreamExt;
@@ -63,6 +62,14 @@ async fn probe(session: &Session, work: &Work, body: &super::Bytes) -> Result<Pr
     let features = request_features(Ingress::Responses, &value);
     // 基于展开后的完整历史请求体计入图片与附件估算（含大 PDF 阻塞线程池卸载），避免桥接 HTTP 时漏算历史媒体
     let media_tokens = media_tokens_async(Ingress::Responses, &value).await;
+    let segments = probe.prompt_segments();
+    let prompt_chars = segments.iter().map(|s| s.chars().count()).sum();
+    let prompt_tokens = crate::estimate::estimate_prompt_tokens_offloaded(
+        &probe.model,
+        &segments,
+        messages.len().max(1),
+    )
+    .await;
     Ok(ProbeInfo {
         authenticated: None,
         requested_model: probe.model.clone(),
@@ -73,12 +80,8 @@ async fn probe(session: &Session, work: &Work, body: &super::Bytes) -> Result<Pr
             probe.completion_cap_req()
         },
         choices: 1,
-        prompt_tokens: estimate_prompt_tokens(
-            &probe.model,
-            &probe.prompt_segments(),
-            messages.len().max(1),
-        ),
-        prompt_chars: probe.prompt_chars(),
+        prompt_tokens,
+        prompt_chars,
         media_tokens: Some(media_tokens),
         session: session_hash_with_prefix(
             &session.headers,

@@ -65,7 +65,15 @@ pub fn signing_secret(state: &AppState) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
-/// 将 [`ChannelPin`] 编码为带 30s 有效期的 HMAC-SHA256 签名头值。
+/// 解析逗号分隔的密钥环（如在线轮换期的 `new_key,old_key`）；非空项按优先级排序。
+fn signing_secrets(raw: &str) -> Vec<&str> {
+    raw.split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+/// 将 [`ChannelPin`] 编码为带 30s 有效期的 HMAC-SHA256 签名头值（密钥环场景使用首位活跃主密钥签名）。
 #[must_use]
 pub fn encode_signed_header(pin: &ChannelPin, secret: &str) -> String {
     encode_signed_header_at(pin, secret, chrono::Utc::now().timestamp())
@@ -78,11 +86,13 @@ fn encode_signed_header_at(pin: &ChannelPin, secret: &str, now_unix: i64) -> Str
     };
     let json = serde_json::to_vec(&payload).unwrap_or_default();
     let encoded = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&json);
-    let mac = hmac_sha256(secret.as_bytes(), encoded.as_bytes());
+    let primary = signing_secrets(secret).into_iter().next().unwrap_or(secret);
+    let mac = hmac_sha256(primary.as_bytes(), encoded.as_bytes());
     format!("{encoded}.{}", hex::encode(mac))
 }
 
 /// 校验并解码签名后的 [`ChannelPin`] 头；篡改、签名错误或过期一律返回 `None`。
+/// 支持逗号分隔的密钥环：滚动轮换期间环内任一密钥匹配即放行。
 #[must_use]
 pub fn decode_signed_header(raw: &str, secret: &str) -> Option<ChannelPin> {
     decode_signed_header_at(raw, secret, chrono::Utc::now().timestamp())
@@ -94,8 +104,17 @@ fn decode_signed_header_at(raw: &str, secret: &str, now_unix: i64) -> Option<Cha
     if supplied.len() != 32 {
         return None;
     }
-    let expected = hmac_sha256(secret.as_bytes(), encoded.as_bytes());
-    if !constant_time_eq(&supplied, &expected) {
+    let candidates = signing_secrets(secret);
+    let matched = if candidates.is_empty() {
+        let expected = hmac_sha256(secret.as_bytes(), encoded.as_bytes());
+        constant_time_eq(&supplied, &expected)
+    } else {
+        candidates.into_iter().any(|candidate| {
+            let expected = hmac_sha256(candidate.as_bytes(), encoded.as_bytes());
+            constant_time_eq(&supplied, &expected)
+        })
+    };
+    if !matched {
         return None;
     }
     let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD

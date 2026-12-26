@@ -81,12 +81,27 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-// 未知对象/数组不序列化到列表或 title 属性。
+const SECRET_FIELD_SEGMENTS = new Set([
+  'key',
+  'secret',
+  'password',
+  'passwd',
+  'token',
+  'credential',
+  'credentials',
+  'webhook',
+])
+
+function isSecretKeyName(key: string): boolean {
+  return key.toLowerCase().split(/[_.-]/).some((segment) => SECRET_FIELD_SEGMENTS.has(segment))
+}
+
+// 未知对象/数组不序列化到列表或 title 属性；分段规则与后端 `manage/settings.rs` 保持一致。
 export function containsSecret(value: unknown): boolean {
   if (Array.isArray(value)) return value.some(containsSecret)
   if (!isRecord(value)) return false
   return Object.entries(value).some(([key, item]) =>
-    /secret|password|credential|token|(^|_)key($|_)/i.test(key) || containsSecret(item),
+    isSecretKeyName(key) || containsSecret(item),
   )
 }
 

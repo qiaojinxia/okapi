@@ -142,9 +142,10 @@ pub async fn list_usage_logs(
         )";
     let mut query = filtered(select, filter);
     push_keyset_cursor(&mut query, before, before_ts, filter.user_id)?;
+    let clamped = limit.clamp(1, 200);
     query
         .push(" ORDER BY b.created_at DESC, b.id DESC LIMIT ")
-        .push_bind(limit + 1);
+        .push_bind(clamped.saturating_add(1));
     Ok(query.build_query_scalar().fetch_all(pg).await?)
 }
 
@@ -159,24 +160,59 @@ pub async fn stat_usage_logs(
 }
 
 /// 按已校验的 IANA 时区自然日聚合消费序列（仅返回有调用的日子，零值由调用方按窗口补齐）。
+/// 时区全程通过绑定参数传入（不拼 SQL 字面量），杜绝内部接口误用导致的注入风险。
 pub async fn series_usage_logs(
     pg: &PgPool,
     filter: &PortalLogFilter<'_>,
     timezone: &str,
 ) -> Result<Vec<Value>, StoreError> {
-    let tz = timezone.replace('\'', "''");
-    let day = format!("((b.created_at AT TIME ZONE '{tz}')::date)");
-    let select = format!(
-        r"SELECT jsonb_build_object(
-            'day', {day}::text,
-            'requests', COUNT(*),
-            'errors', COUNT(*) FILTER (WHERE b.log_type = 5 OR b.status = 40 OR b.request_failed),
-            'tokens', COALESCE(SUM(b.prompt_tokens::bigint + b.completion_tokens::bigint), 0),
-            'amount_micro', COALESCE(SUM(b.amount_micro) FILTER (WHERE b.status = 20), 0)
-        )"
+    let mut query =
+        QueryBuilder::<Postgres>::new("WITH scoped AS (SELECT (b.created_at AT TIME ZONE ");
+    query.push_bind(timezone);
+    query.push(
+        ")::date AS day, b.log_type, b.status, b.request_failed, b.prompt_tokens, b.completion_tokens, b.amount_micro",
     );
-    let mut query = filtered(&select, filter);
-    query.push(format!(" GROUP BY {day}"));
+    query
+        .push(" FROM billing_records b LEFT JOIN api_keys k ON k.id = b.api_key_id AND k.user_id = b.user_id WHERE b.user_id = ")
+        .push_bind(filter.user_id);
+    if !filter.user_scope && filter.key_id > 0 {
+        query.push(" AND b.api_key_id = ").push_bind(filter.key_id);
+    }
+    if let Some(id) = filter.api_key_id {
+        query.push(" AND b.api_key_id = ").push_bind(id);
+    }
+    if let Some(id) = filter.request_id {
+        query.push(" AND b.request_id = ").push_bind(id);
+    }
+    if let Some(model) = filter.model.map(str::trim).filter(|m| !m.is_empty()) {
+        query.push(" AND b.model_name = ").push_bind(model);
+    }
+    if filter.errors_only {
+        query.push(" AND (b.log_type = 5 OR b.status = 40 OR b.request_failed)");
+    }
+    if let Some(window) = &filter.window {
+        query
+            .push(" AND b.created_at >= (")
+            .push_bind(window.start)
+            .push("::date::timestamp AT TIME ZONE ")
+            .push_bind(window.timezone)
+            .push(")");
+        query
+            .push(" AND b.created_at < ((")
+            .push_bind(window.end)
+            .push("::date + 1)::timestamp AT TIME ZONE ")
+            .push_bind(window.timezone)
+            .push(")");
+    }
+    query.push(
+        r") SELECT jsonb_build_object(
+            'day', day::text,
+            'requests', COUNT(*),
+            'errors', COUNT(*) FILTER (WHERE log_type = 5 OR status = 40 OR request_failed),
+            'tokens', COALESCE(SUM(prompt_tokens::bigint + completion_tokens::bigint), 0),
+            'amount_micro', COALESCE(SUM(amount_micro) FILTER (WHERE status = 20), 0)
+        ) FROM scoped GROUP BY day",
+    );
     Ok(query.build_query_scalar().fetch_all(pg).await?)
 }
 

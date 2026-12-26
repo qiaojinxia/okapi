@@ -1,5 +1,4 @@
 //! count_tokens：本地估算或转给上游 tokenizer（不计费）。
-use super::super::estimate::estimate_prompt_tokens;
 use super::super::ingress::Ingress;
 use super::super::scheduler::order_candidates;
 use super::super::state::AppState;
@@ -146,8 +145,13 @@ pub(super) async fn count_tokens_inner(
             AppError::new(StatusCode::TOO_MANY_REQUESTS, codes::RATE_LIMITED).with_param(param),
         );
     }
-    let tokens =
-        estimate_prompt_tokens(&probe.model, &probe.prompt_segments(), probe.messages.len());
+    let segments = probe.prompt_segments();
+    let tokens = crate::estimate::estimate_prompt_tokens_offloaded(
+        &probe.model,
+        &segments,
+        probe.messages.len(),
+    )
+    .await;
     Ok(axum::Json(serde_json::json!({ "input_tokens": tokens })).into_response())
 }
 

@@ -14,7 +14,7 @@ import { OptionalSection } from '@/components/ui/optional-section'
 import type { MetricView, MonitorSearch } from '@/routes/admin.monitor'
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/state'
 import { TBody, THead, Table, Td, Th, Tr } from '@/components/ui/table'
-import { apiFetch, getKey } from '@/lib/api'
+import { ApiError, apiFetch, getKey } from '@/lib/api'
 import { describeError } from '@/lib/i18n'
 import { qk } from '@/lib/query-keys'
 import { cn } from '@/lib/utils'
@@ -36,7 +36,7 @@ async function fetchRawPrometheus(): Promise<string> {
     credentials: 'same-origin',
     headers,
   })
-  if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
+  if (!resp.ok) throw new ApiError(resp.status, `http_${resp.status}`)
   return resp.text()
 }
 

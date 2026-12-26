@@ -68,6 +68,21 @@ async fn handle(
     started: Instant,
 ) -> Result<Response, AppError> {
     let key = super::auth::authenticate_data_plane(state, headers).await?;
+    if !matches!(
+        *method,
+        Method::GET
+            | Method::POST
+            | Method::PUT
+            | Method::PATCH
+            | Method::DELETE
+            | Method::HEAD
+            | Method::OPTIONS
+    ) {
+        return Err(AppError::new(
+            StatusCode::METHOD_NOT_ALLOWED,
+            codes::BAD_REQUEST,
+        ));
+    }
     let origin = Origin::labeled("custom_pass", headers);
 
     // 渠道点查（透传非热路径，直接 PG；可见性与 chat 同一矩阵语义）
@@ -122,7 +137,7 @@ async fn handle(
         return Err(AppError::bad_request().with_param("per_call_required"));
     }
     super::auth::check_member_limit(state, &key).await?;
-    super::auth::check_group_rate(state, &key).await?;
+    super::admission::check_group_and_model_rates(state, &key, billing_model).await?;
 
     let super::admission::Reserved {
         pool: reservation_pool,
@@ -214,6 +229,8 @@ async fn handle(
             settle(
                 state,
                 &key,
+                channel_id,
+                channel.key_id,
                 billing_model,
                 &quote,
                 started,
@@ -223,9 +240,11 @@ async fn handle(
                 &mut failure,
             )
             .await?;
+            let safe_ct = safe_pass_content_type(&content_type);
             let mut out = Response::builder()
                 .status(StatusCode::from_u16(status).unwrap_or(StatusCode::OK))
-                .header(header::CONTENT_TYPE, content_type)
+                .header(header::CONTENT_TYPE, safe_ct)
+                .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
                 .body(Body::from_stream(stream))
                 .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
             if let Ok(value) = axum::http::HeaderValue::from_str(&request_id.to_string()) {
@@ -244,6 +263,8 @@ async fn handle(
             settle(
                 state,
                 &key,
+                channel_id,
+                channel.key_id,
                 billing_model,
                 &quote,
                 started,
@@ -256,6 +277,7 @@ async fn handle(
             let out = Response::builder()
                 .status(StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY))
                 .header(header::CONTENT_TYPE, "application/json")
+                .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
                 .body(Body::from(body))
                 .unwrap_or_else(|_| StatusCode::BAD_GATEWAY.into_response());
             Ok(out)
@@ -268,6 +290,8 @@ async fn handle(
             settle(
                 state,
                 &key,
+                channel_id,
+                channel.key_id,
                 billing_model,
                 &quote,
                 started,
@@ -289,11 +313,29 @@ async fn handle(
     }
 }
 
+/// 阻止上游返回 `text/html` / `image/svg+xml` 等可在同源浏览器执行脚本的 MIME 类型。
+fn safe_pass_content_type(raw: &str) -> &str {
+    let media = raw.split(';').next().unwrap_or("").trim();
+    if media.eq_ignore_ascii_case("text/html")
+        || media.eq_ignore_ascii_case("application/xhtml+xml")
+        || media.eq_ignore_ascii_case("image/svg+xml")
+        || media.eq_ignore_ascii_case("text/xml")
+        || media.eq_ignore_ascii_case("application/xml")
+        || raw.is_empty()
+    {
+        "application/octet-stream"
+    } else {
+        raw
+    }
+}
+
 /// 成功 commit（per_call 终额），失败 refund；均落 billing_records。
 #[allow(clippy::too_many_arguments)]
 async fn settle(
     state: &AppState,
     key: &okapi_store::AuthedKey,
+    channel_id: i64,
+    channel_key_id: i64,
     billing_model: &str,
     quote: &okapi_pricing::Quote,
     started: Instant,
@@ -334,6 +376,8 @@ async fn settle(
         (BillingState::Failed, 5_i16, "refund", 0, Money::ZERO, pool)
     };
     let input = SettlementInput {
+        channel_id: Some(channel_id),
+        channel_key_id: Some(channel_key_id),
         log_type,
         state: billing_state,
         amount,

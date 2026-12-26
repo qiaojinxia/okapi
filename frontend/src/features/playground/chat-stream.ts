@@ -199,9 +199,12 @@ export function streamSse(url: string, body: unknown, key: string, cb: StreamCal
   void (async () => {
     let resp: Response
     try {
+      const reqHeaders: Record<string, string> = { 'Content-Type': 'application/json', ...headers }
+      if (key) reqHeaders.Authorization = `Bearer ${key}`
       resp = await fetch(url, {
         method: 'POST',
-        headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', ...headers },
+        credentials: 'same-origin',
+        headers: reqHeaders,
         body: JSON.stringify(body),
         signal: controller.signal,
       })

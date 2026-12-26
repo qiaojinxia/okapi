@@ -300,7 +300,10 @@ fn anthropic_messages_composes_cleanly_to_responses_and_back() {
     assert_eq!(resp_req["model"], "gpt-5-codex");
     assert!(resp_req.get("instructions").is_none());
     assert_eq!(resp_req["input"][0]["role"], "developer");
-    assert_eq!(resp_req["input"][0]["content"][0]["text"], "You are helpful.");
+    assert_eq!(
+        resp_req["input"][0]["content"][0]["text"],
+        "You are helpful."
+    );
     assert_eq!(resp_req["max_output_tokens"], 256);
     assert_eq!(resp_req["stream"], true);
     assert_eq!(resp_req["input"][1]["role"], "user");

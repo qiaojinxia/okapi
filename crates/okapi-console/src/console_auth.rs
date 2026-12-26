@@ -350,6 +350,8 @@ mod tests {
             member_user_id: None,
             member_monthly_limit_micro: None,
             session_hash: None,
+            has_group_override: false,
+            has_pool_override: false,
         };
         assert_eq!(pinned_portal_key_id(&base), None);
         assert!(!portal_user_scope(&base, false));

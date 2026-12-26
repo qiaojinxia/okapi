@@ -140,6 +140,34 @@ async fn settle_expired_reservation(
         return Ok(None);
     }
 
+    // 若该请求仍在 settlement_retry 重试队列或隔离区中等待补账，绝不能提前退回 Redis 预扣，
+    // 否则在最长 5 分钟退避窗口内用户可重复消费并透支余额；查询失败时同样 fail-closed 跳过。
+    match okapi_engine::settlement_retry::is_retained_in_redis(
+        ledger.client(),
+        reservation.request_id,
+    )
+    .await
+    {
+        Ok(true) => {
+            tracing::info!(
+                user_id,
+                request_id = %reservation.request_id,
+                "skip expired reservation refund: entry still retained in settlement retry journal or quarantine"
+            );
+            return Ok(None);
+        }
+        Err(error) => {
+            tracing::warn!(
+                user_id,
+                request_id = %reservation.request_id,
+                %error,
+                "skip expired reservation refund: unable to inspect settlement retry journal"
+            );
+            return Ok(None);
+        }
+        Ok(false) => {}
+    }
+
     let refund = ledger
         .refund(user_id, reservation.api_key_id, reservation.request_id)
         .await?;

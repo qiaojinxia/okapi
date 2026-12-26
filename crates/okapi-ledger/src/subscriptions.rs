@@ -174,15 +174,20 @@ async fn roll_locked(
     };
     let mut tx = guard.connection()?.begin().await?;
     let target_quota = if let Some(weekly_cap) = current.weekly_quota_micro {
+        let frozen_micro = frozen.as_micros().max(0);
         let period_used = if window_advanced {
             0
         } else {
-            store::pool_spent_since(&mut *tx, current.user_id, ws).await?
+            store::pool_spent_since(&mut *tx, current.user_id, ws)
+                .await?
+                .saturating_add(frozen_micro)
         };
         let week_used = if week_advanced {
             0
         } else if let Some(week_start) = wws {
-            store::pool_spent_since(&mut *tx, current.user_id, week_start).await?
+            store::pool_spent_since(&mut *tx, current.user_id, week_start)
+                .await?
+                .saturating_add(frozen_micro)
         } else {
             0
         };

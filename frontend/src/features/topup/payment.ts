@@ -23,11 +23,10 @@ export function resolveOnlineGateways(configured?: string[]): OnlineGateway[] {
   return filtered.length > 0 ? filtered : [...DEFAULT_ONLINE_GATEWAYS]
 }
 
-/// 支付地址只认 http(s)。它来自网关配置 / 支付服务商的应答，被误配或被改写成 `javascript:` 之类时，
-/// 直接赋给 `location.href`（或当表单 action）会在本站源下执行脚本。
+/// 支付地址只认绝对 http(s) URL（禁止相对路径与 `javascript:`/`data:`，避免向本站源自动提交表单或执行脚本）。
 export function isHttpUrl(url: string): boolean {
   try {
-    const { protocol } = new URL(url, window.location.href)
+    const { protocol } = new URL(url)
     return protocol === 'https:' || protocol === 'http:'
   } catch {
     return false

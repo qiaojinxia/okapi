@@ -119,71 +119,21 @@ impl Probes {
     }
 
     async fn postgres_sample(&self) -> anyhow::Result<Value> {
-        let (conns, active, db_bytes): (i64, i64, i64) = sqlx::query_as(
-            "SELECT count(*) FILTER (WHERE backend_type = 'client backend'),
-                    count(*) FILTER (WHERE backend_type = 'client backend' AND state = 'active'),
-                    pg_database_size(current_database())
-               FROM pg_stat_activity",
-        )
-        .fetch_one(&self.pg)
-        .await?;
+        let sample = okapi_store::ops_probes::postgres_sample(&self.pg).await?;
         Ok(json!({
-            "connections": conns,
-            "active": active,
-            "database_bytes": db_bytes,
+            "connections": sample.connections,
+            "active": sample.active,
+            "database_bytes": sample.database_bytes,
         }))
     }
 
     pub async fn postgres(&self) -> anyhow::Result<Value> {
-        #[derive(sqlx::FromRow)]
-        struct PgOverviewRow {
-            version: String,
-            max_conn: i32,
-            conns: i64,
-            active: i64,
-            idle_tx: i64,
-            db_bytes: i64,
-            longest: Option<f64>,
-            uptime: f64,
-            hit: i64,
-            read: i64,
-            commit: i64,
-            rollback: i64,
-            deadlocks: i64,
-        }
-        let overview_fut = sqlx::query_as::<_, PgOverviewRow>(
-            "SELECT current_setting('server_version') AS version,
-                    current_setting('max_connections')::int AS max_conn,
-                    a.conns,
-                    a.active,
-                    a.idle_tx,
-                    pg_database_size(current_database()) AS db_bytes,
-                    a.longest,
-                    extract(epoch FROM now() - pg_postmaster_start_time())::float8 AS uptime,
-                    d.blks_hit AS hit,
-                    d.blks_read AS read,
-                    d.xact_commit AS commit,
-                    d.xact_rollback AS rollback,
-                    d.deadlocks
-               FROM (
-                 SELECT count(*) FILTER (WHERE backend_type = 'client backend') AS conns,
-                        count(*) FILTER (WHERE backend_type = 'client backend' AND state = 'active') AS active,
-                        count(*) FILTER (WHERE backend_type = 'client backend' AND state LIKE 'idle in transaction%') AS idle_tx,
-                        extract(epoch FROM max(now() - query_start) FILTER (
-                          WHERE state = 'active' AND pid <> pg_backend_pid()
-                            AND backend_type = 'client backend'
-                        ))::float8 AS longest
-                   FROM pg_stat_activity
-               ) a
-               CROSS JOIN (
-                 SELECT blks_hit, blks_read, xact_commit, xact_rollback, deadlocks
-                   FROM pg_stat_database
-                  WHERE datname = current_database()
-               ) d",
-        )
-        .fetch_one(&self.pg);
         let (row, tables) = tokio::try_join!(
-            async { overview_fut.await.map_err(anyhow::Error::from) },
+            async {
+                okapi_store::ops_probes::postgres_overview(&self.pg)
+                    .await
+                    .map_err(anyhow::Error::from)
+            },
             self.largest_tables(),
         )?;
         let pool_max = self.pg.options().get_max_connections();
@@ -208,23 +158,10 @@ impl Probes {
     /// 最大的几张表。分区表只数父表：父表自身不占空间（pg_total_relation_size 为 0），
     /// 把各分区的大小加回父表，否则日志表看着是 0。
     async fn largest_tables(&self) -> anyhow::Result<Value> {
-        let base_fut = sqlx::query_as::<_, (String, i64, i64)>(
-            "SELECT c.relname::text, pg_total_relation_size(c.oid), c.reltuples::bigint
-               FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-              WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'm') AND NOT c.relispartition
-              ORDER BY 2 DESC LIMIT 8",
-        )
-        .fetch_all(&self.pg);
-        let parts_fut = sqlx::query_as::<_, (String, i64, i64)>(
-            "SELECT p.relname::text, sum(pg_total_relation_size(c.oid))::bigint,
-                    sum(greatest(c.reltuples, 0))::bigint
-               FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid
-               JOIN pg_class p ON p.oid = i.inhparent
-               JOIN pg_namespace n ON n.oid = p.relnamespace
-              WHERE n.nspname = 'public' GROUP BY p.relname",
-        )
-        .fetch_all(&self.pg);
-        let (base_res, parts_res) = tokio::join!(base_fut, parts_fut);
+        let (base_res, parts_res) = tokio::join!(
+            okapi_store::ops_probes::largest_base_tables(&self.pg),
+            okapi_store::ops_probes::partitioned_table_sizes(&self.pg),
+        );
         let mut tables = base_res?;
         let parts = parts_res.unwrap_or_default();
         for (name, bytes, rows) in parts {

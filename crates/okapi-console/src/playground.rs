@@ -464,6 +464,8 @@ mod tests {
             member_user_id,
             member_monthly_limit_micro: None,
             session_hash: None,
+            has_group_override: false,
+            has_pool_override: false,
         }
     }
 

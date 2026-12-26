@@ -7,6 +7,7 @@ import { Input, Label } from '@/components/ui/input'
 import { Segmented } from '@/components/ui/segmented'
 import { toast } from '@/components/ui/toast'
 import { apiFetch } from '@/lib/api'
+import { isHttpUrl } from '@/features/topup/payment'
 import { describeError } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 import { useAccountCapabilities } from './account-controls/api'
@@ -76,7 +77,9 @@ export function useOAuthLogin({ provider, name, models, channelId, channelKeyId,
       } }),
     onSuccess: (r) => {
       setStarted(r)
-      window.open(r.authorize_url, '_blank', 'noopener,noreferrer')
+      if (isHttpUrl(r.authorize_url)) {
+        window.open(r.authorize_url, '_blank', 'noopener,noreferrer')
+      }
     },
   })
 
@@ -157,7 +160,7 @@ export function OAuthLoginSteps({ login, codeId, action }: { login: OAuthLogin; 
               <LogIn className="h-4 w-4" />
               {started ? t('admin:oauthReopen') : t('admin:oauthStart')}
             </Button>
-            {started && (
+            {started && isHttpUrl(started.authorize_url) && (
               <a href={started.authorize_url} target="_blank" rel="noreferrer noopener" className="inline-flex items-center gap-1 rounded-sm text-xs text-primary-ink outline-none hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70">
                 <ExternalLink className="h-3.5 w-3.5" />
                 {t('admin:oauthOpenLink')}

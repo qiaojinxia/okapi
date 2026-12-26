@@ -176,7 +176,8 @@ function PortalKeysSession() {
   const selectable = groups.data?.data ?? []
   const editing = editor && editor.mode !== 'create' ? editor.key : undefined
   const quick = editor?.mode === 'quota'
-  const restricted = me.data?.key_limits?.restricted === true && (!me.data.has_web_session || (me.data.wallet_user_id ?? me.data.user_id) !== me.data.user_id)
+  const isDelegated = me.data !== undefined && (me.data.wallet_user_id ?? me.data.user_id) !== me.data.user_id
+  const restricted = isDelegated || (me.data?.key_limits?.restricted === true && !me.data.has_web_session)
   const quotaSupported = keys.data?.key_limits_supported === true
   const used = rows.find(k => k.id === editing?.id)?.used_micro ?? editing?.used_micro
   const limitsError = restricted && editing && !quick ? null : keyLimitsError(limits)

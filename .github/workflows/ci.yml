@@ -45,7 +45,7 @@ jobs:
           python3 scripts/test_core_test_summary.py
           python3 scripts/api-surface.py --check docs/api-surface.json
       - name: clippy（-D warnings）
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
   # 全量隔离测试单机要 53–102 分钟：按套件轮转分成 4 片，各自一套 services，互不共享库
   test:

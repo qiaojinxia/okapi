@@ -736,7 +736,10 @@ async fn relay_images_generations_and_edits_bill_selected_key() {
         .unwrap();
     assert_eq!(gen_resp.status(), 200);
     let gen_json: Value = gen_resp.json().await.unwrap();
-    assert_eq!(gen_json["data"][0]["revised_prompt"], "refined: minimalist okapi icon");
+    assert_eq!(
+        gen_json["data"][0]["revised_prompt"],
+        "refined: minimalist okapi icon"
+    );
     assert!(
         gen_json["data"][0]["b64_json"]
             .as_str()
@@ -817,7 +820,10 @@ async fn relay_images_rejects_streaming_oversize_and_unauth() {
     // 改图超 16MB → 413
     let huge_edit = "a".repeat(console::playground::PLAYGROUND_IMAGE_EDIT_BODY_LIMIT + 128);
     let resp = client
-        .post(format!("http://{}/api/me/playground/images/edits", env.addr))
+        .post(format!(
+            "http://{}/api/me/playground/images/edits",
+            env.addr
+        ))
         .bearer_auth(&env.token)
         .header("content-type", "application/json")
         .body(format!(r#"{{"model":"m","prompt":"{huge_edit}"}}"#))

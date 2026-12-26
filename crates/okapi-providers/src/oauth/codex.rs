@@ -501,12 +501,15 @@ async fn collect_json(handle: StreamHandle) -> Result<ChatResponse, UpstreamErro
     .await
 }
 
+const MAX_CODEX_STREAM_ITEMS: usize = 4_096;
+
 async fn collect_json_with_timeouts(
     mut handle: StreamHandle,
     idle_timeout: Duration,
     total_timeout: Duration,
 ) -> Result<ChatResponse, UpstreamError> {
     let mut items: Vec<(u64, Value)> = Vec::new();
+    let mut total_bytes: usize = 0;
     let mut terminal: Option<Value> = None;
     let total_deadline = tokio::time::Instant::now() + total_timeout;
     loop {
@@ -524,6 +527,10 @@ async fn collect_json_with_timeouts(
         let ChatEvent::Data { raw, .. } = event? else {
             break;
         };
+        total_bytes = total_bytes.saturating_add(raw.len());
+        if total_bytes > crate::limits::MAX_BODY {
+            return Err(UpstreamError::Stream("response_too_large".into()));
+        }
         let Ok(parsed) = serde_json::from_str::<Value>(&raw) else {
             continue;
         };
@@ -534,6 +541,9 @@ async fn collect_json_with_timeouts(
         {
             "response.output_item.done" => {
                 if let Some(item) = parsed.get("item").cloned() {
+                    if items.len() >= MAX_CODEX_STREAM_ITEMS {
+                        return Err(UpstreamError::Stream("response_too_large".into()));
+                    }
                     let index = parsed.get("output_index").and_then(Value::as_u64);
                     items.push((index.unwrap_or(u64::MAX), item));
                 }

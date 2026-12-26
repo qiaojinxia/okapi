@@ -282,11 +282,16 @@ async fn run_console(cfg: Config) -> anyhow::Result<()> {
     console::run_with_state(cfg, state, true, okapi_kernel::shutdown::stop_on_signal()).await
 }
 
-const ALL_ROLES_DRAIN_CAP: std::time::Duration = std::time::Duration::from_secs(45);
+/// 收到正常停机信号（SIGTERM/SIGINT）后其余角色的排水上限：对齐 §14.3（5m SSE + 30s 结算，同 Compose `stop_grace_period: 5m30s`），
+/// 避免 worker 率先 1–2s 退出后提前强杀正在排水的 gateway 与 console。
+const ALL_ROLES_SIGNAL_DRAIN_CAP: std::time::Duration = std::time::Duration::from_secs(330);
+/// 某兄弟角色异常退出（非停机信号）时的兜底宽限期：足以让在途结算与归档 batcher 落盘。
+const ALL_ROLES_CRASH_DRAIN_CAP: std::time::Duration = std::time::Duration::from_secs(45);
 
 async fn coordinate_roles<F1, F2, F3>(
     stop_tx: tokio::sync::watch::Sender<bool>,
-    drain_cap: std::time::Duration,
+    signal_drain_cap: std::time::Duration,
+    crash_drain_cap: std::time::Duration,
     gateway_fut: F1,
     worker_fut: F2,
     console_fut: F3,
@@ -302,11 +307,16 @@ where
     roles.spawn(async move { ("console", console_fut.await) });
 
     let mut first_err: Option<anyhow::Error> = None;
+    let mut drain_cap = crash_drain_cap;
     if let Some(done) = roles.join_next().await {
-        // 任一角色先退出（无论成功或报错），立刻向其余兄弟角色广播停机信号，
-        // 让它们完整走完 30s 结算优雅排水，而不是被 `try_join!` 直接 drop 截断在途账单。
+        // 先判断此次退出是否由停机信号触发：若是（例如 SIGTERM 后 worker 先正常结束），
+        // 其余角色应享有完整的 5m30s SSE + 结算排水窗口；否则为兄弟角色异常退出，立即广播停机并按 crash 宽限排水。
+        let signal_initiated = *stop_tx.borrow();
         stop_tx.send_replace(true);
         record_role_exit(done, &mut first_err);
+        if signal_initiated && first_err.is_none() {
+            drain_cap = signal_drain_cap;
+        }
     }
 
     let deadline = tokio::time::Instant::now() + drain_cap;
@@ -421,7 +431,8 @@ async fn run_all(cfg: Config) -> anyhow::Result<()> {
     let outcome =
         coordinate_roles(
             stop_tx,
-            ALL_ROLES_DRAIN_CAP,
+            ALL_ROLES_SIGNAL_DRAIN_CAP,
+            ALL_ROLES_CRASH_DRAIN_CAP,
             async move { gateway::run_with_state(gw_cfg, gateway_state, false, gw_stop).await },
             async move {
                 worker::run_with_state(worker_cfg, worker_state, redis, false, worker_stop).await
@@ -436,6 +447,7 @@ async fn run_all(cfg: Config) -> anyhow::Result<()> {
 /// `okapi seal-credentials [--rotate]`：
 /// - 缺省：把存量明文渠道凭证与出口代理地址一次性封成 `okc2` 信封（幂等）；
 /// - `--rotate`：同时将历史 v1 信封与旧主密钥密文（渠道凭证、代理、TOTP、可复制 API Key）轮换至当前活跃主密钥。
+#[allow(clippy::too_many_lines)]
 async fn seal_credentials(cfg: &Config, rotate: bool) -> anyhow::Result<()> {
     let Some(master_key) = cfg.master_key.as_deref() else {
         anyhow::bail!("需要 OKAPI_MASTER_KEY（32 字节 hex）才能封装凭证");
@@ -451,10 +463,14 @@ async fn seal_credentials(cfg: &Config, rotate: bool) -> anyhow::Result<()> {
         sealed = stats.sealed,
         already_sealed = stats.already_sealed,
         unreadable = stats.unreadable.len(),
+        conflicts = stats.conflicts.len(),
         "存量渠道凭证封装完成"
     );
     for id in &stats.unreadable {
         tracing::warn!(channel_key_id = id, "凭证无法读取或解密，已跳过");
+    }
+    for id in &stats.conflicts {
+        tracing::warn!(channel_key_id = id, "凭证因并发写入 CAS 冲突未能落盘");
     }
     let proxies = if rotate {
         okapi_store::egress::rotate_existing(&pg, master_key).await?
@@ -466,32 +482,92 @@ async fn seal_credentials(cfg: &Config, rotate: bool) -> anyhow::Result<()> {
         sealed = proxies.sealed,
         already_sealed = proxies.already_sealed,
         unreadable = proxies.unreadable.len(),
+        conflicts = proxies.conflicts.len(),
         "存量代理地址封装完成"
     );
     for id in &proxies.unreadable {
         tracing::warn!(proxy_id = id, "代理地址无法读取或解密，已跳过");
     }
+    for id in &proxies.conflicts {
+        tracing::warn!(proxy_id = id, "代理地址因并发写入 CAS 冲突未能落盘");
+    }
+    let mut total_unreadable = stats.unreadable.len() + proxies.unreadable.len();
+    let mut total_conflicts = stats.conflicts.len() + proxies.conflicts.len();
+    let alert_secrets =
+        okapi_store::user_alerts::seal_or_rotate_secrets(&pg, master_key, rotate).await?;
+    tracing::info!(
+        rotate,
+        sealed = alert_secrets.sealed,
+        already_sealed = alert_secrets.already_sealed,
+        unreadable = alert_secrets.unreadable.len(),
+        conflicts = alert_secrets.conflicts.len(),
+        "用户告警 webhook_secret 封装完成"
+    );
+    for id in &alert_secrets.unreadable {
+        tracing::warn!(user_id = id, "告警 webhook_secret 无法解密，已跳过");
+    }
+    for id in &alert_secrets.conflicts {
+        tracing::warn!(
+            user_id = id,
+            "告警 webhook_secret 因并发写入 CAS 冲突未能落盘"
+        );
+    }
+    total_unreadable += alert_secrets.unreadable.len();
+    total_conflicts += alert_secrets.conflicts.len();
+    let (settings_stats, settings_unreadable, settings_conflicts) =
+        okapi_store::settings_crypto::seal_or_rotate_settings(&pg, master_key, rotate).await?;
+    tracing::info!(
+        rotate,
+        sealed = settings_stats.sealed,
+        already_sealed = settings_stats.already_sealed,
+        unreadable = settings_unreadable.len(),
+        conflicts = settings_conflicts.len(),
+        "系统设置敏感字段封装完成"
+    );
+    for key in &settings_unreadable {
+        tracing::warn!(setting_key = %key, "系统设置密文无法解密，已跳过");
+    }
+    for key in &settings_conflicts {
+        tracing::warn!(setting_key = %key, "系统设置因并发写入 CAS 冲突未能落盘");
+    }
+    total_unreadable += settings_unreadable.len();
+    total_conflicts += settings_conflicts.len();
     if rotate {
         let totp = okapi_store::identity::rotate_existing_totp(&pg, master_key).await?;
         tracing::info!(
             sealed = totp.sealed,
             already_sealed = totp.already_sealed,
             unreadable = totp.unreadable.len(),
+            conflicts = totp.conflicts.len(),
             "用户 TOTP 密文轮换完成"
         );
         for id in &totp.unreadable {
             tracing::warn!(user_id = id, "TOTP 密文无法解密，已跳过");
+        }
+        for id in &totp.conflicts {
+            tracing::warn!(user_id = id, "TOTP 密文因并发写入 CAS 冲突未能落盘");
         }
         let keys = okapi_store::api_key_secret::rotate_existing(&pg, master_key).await?;
         tracing::info!(
             sealed = keys.sealed,
             already_sealed = keys.already_sealed,
             unreadable = keys.unreadable.len(),
+            conflicts = keys.conflicts.len(),
             "可复制 API Key 密文轮换完成"
         );
         for id in &keys.unreadable {
             tracing::warn!(api_key_id = id, "API Key 密文无法解密，已跳过");
         }
+        for id in &keys.conflicts {
+            tracing::warn!(api_key_id = id, "API Key 密文因并发写入 CAS 冲突未能落盘");
+        }
+        total_unreadable += totp.unreadable.len() + keys.unreadable.len();
+        total_conflicts += totp.conflicts.len() + keys.conflicts.len();
+    }
+    if total_unreadable > 0 || total_conflicts > 0 {
+        anyhow::bail!(
+            "seal-credentials 未完全收敛（unreadable={total_unreadable}, conflicts={total_conflicts}），请先排查或重试后再摘除旧主密钥"
+        );
     }
     Ok(())
 }
@@ -515,6 +591,7 @@ mod tests {
         let wk_flag = Arc::clone(&wk_drained);
         let result = coordinate_roles(
             stop_tx,
+            Duration::from_secs(5),
             Duration::from_secs(2),
             async move {
                 let _ = gw_stop.wait_for(|s| *s).await;

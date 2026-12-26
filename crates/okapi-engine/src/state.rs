@@ -267,6 +267,17 @@ impl AppState {
         self.data_plane = Some(bridge);
         self
     }
+
+    /// 覆盖路由与模型目录快照的 TTL（主要用于集成测试在短窗口内验证未通知变更的过期收敛）。
+    #[must_use]
+    pub fn with_snapshot_ttl(mut self, ttl: std::time::Duration) -> Self {
+        self.routing.model_catalog =
+            Arc::new(super::routing_snapshot::ModelCatalogHandle::with_ttl(ttl));
+        self.routing.routing_snapshot = Arc::new(
+            super::routing_snapshot::RoutingSnapshotHandle::with_ttl(ttl),
+        );
+        self
+    }
 }
 
 #[cfg(test)]

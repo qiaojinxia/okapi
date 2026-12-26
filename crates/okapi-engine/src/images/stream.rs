@@ -78,7 +78,7 @@ pub(super) async fn start(
                 if let Err(error) = settle(&ctx, &candidate, failovers, &collected).await {
                     tracing::error!(request_id=%ctx.request_id, error=?error, "image stream settlement failed");
                     // A settlement failure may follow a committed PG transaction. Never refund blindly.
-                    failure.error(&error);
+                    failure.settlement_failed(&error);
                     collected.frames.clear();
                     collected.failed = true;
                 } else if !collected.frames.is_empty() {

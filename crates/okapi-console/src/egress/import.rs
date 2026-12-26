@@ -134,6 +134,14 @@ pub async fn import_proxies(
             skipped.push(json!({"line": line_no, "reason": "invalid"}));
             continue;
         };
+        if scope == okapi_store::auth::PermScope::Own
+            && okapi_kernel::ssrf::validate_proxy_host(&state.pg, &endpoint.host, endpoint.port)
+                .await
+                .is_err()
+        {
+            skipped.push(json!({"line": line_no, "reason": "ssrf_blocked"}));
+            continue;
+        }
         let key = (
             endpoint.scheme.clone(),
             endpoint.host.clone(),

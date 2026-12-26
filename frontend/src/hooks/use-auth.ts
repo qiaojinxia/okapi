@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { apiFetch, getKey } from '@/lib/api'
+import { apiFetch, getKey, getLoginMode } from '@/lib/api'
 import type { PermissionCode } from '@/lib/contracts.gen'
 import { setMoneyDecimalPlaces } from '@/lib/money'
 import { qk } from '@/lib/query-keys'
@@ -32,6 +32,13 @@ export interface Me {
   payment_gateways?: string[]
 }
 
+/// 与后端 `console_auth::pinned_portal_key_id` 同语义：受限个人子 key 或委派团队 key 锁定为单 key 视角，
+/// 不得访问主账户会话、登录记录、账本流水、订单或订阅接口。
+export function isPinnedPortalKey(me?: Me | null): boolean {
+  if (!me || me.key_id <= 0) return false
+  return me.key_limits?.restricted === true || (me.wallet_user_id ?? me.user_id) !== me.user_id
+}
+
 export function useMe() {
   useMoneyDecimalPlaces()
   return useQuery({
@@ -43,7 +50,7 @@ export function useMe() {
       }
       return data
     },
-    enabled: getKey() !== null,
+    enabled: getKey() !== null || getLoginMode() === 'account',
     staleTime: 15_000,
   })
 }

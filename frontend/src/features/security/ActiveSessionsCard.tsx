@@ -11,6 +11,7 @@ import { useConfirm } from '@/components/ui/confirm'
 import { Pagination } from '@/components/ui/pagination'
 import { ErrorState, LoadingState } from '@/components/ui/state'
 import { toast } from '@/components/ui/toast'
+import { isPinnedPortalKey, useMe } from '@/hooks/use-auth'
 import { clampOffset } from '@/hooks/use-pagination'
 import { apiFetch } from '@/lib/api'
 import { describeError } from '@/lib/i18n'
@@ -76,6 +77,8 @@ function groupByDevice(rows: SessionRow[]): DeviceGroup[] {
 /// 有效 web 会话（与「最近登录」审计卡分开：审计是尝试记录，这里是还能兑 key 的 cookie）。
 export function ActiveSessionsCard({ preview = false, active = true }: { preview?: boolean; active?: boolean }) {
   const { t } = useTranslation()
+  const me = useMe()
+  const pinned = isPinnedPortalKey(me.data)
   const [offset, setOffset] = useState(0)
   const [pageSize, setPageSize] = useState(5)
   const queryClient = useQueryClient()
@@ -84,7 +87,7 @@ export function ActiveSessionsCard({ preview = false, active = true }: { preview
     queryKey: qk.mySessions,
     queryFn: () => apiFetch<{ data: SessionRow[]; limit: number | null }>('/api/me/sessions'),
     staleTime: 15_000,
-    enabled: active,
+    enabled: active && !pinned && me.data !== undefined,
     retry: false,
   })
   const rows = q.data?.data ?? []
@@ -151,7 +154,9 @@ export function ActiveSessionsCard({ preview = false, active = true }: { preview
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-3 pt-4">
-        {q.isPending ? <LoadingState className="py-4" /> : q.isError ? <ErrorState message={describeError(q.error)} onRetry={() => void q.refetch()} /> : devices.length === 0 ? (
+        {pinned ? (
+          <p className="rounded-lg border border-dashed border-border/80 bg-muted/25 px-3.5 py-3 text-xs leading-5 text-muted-foreground">{t('portal:keysSessionRequired')}</p>
+        ) : q.isPending ? <LoadingState className="py-4" /> : q.isError ? <ErrorState message={describeError(q.error)} onRetry={() => void q.refetch()} /> : devices.length === 0 ? (
           <p className="rounded-lg border border-dashed border-border/80 bg-muted/25 px-3.5 py-3 text-xs leading-5 text-muted-foreground">{t('security:sessionsEmpty')}</p>
         ) : (
           <ul className="flex flex-col divide-y divide-border/70 text-xs">
@@ -193,9 +198,9 @@ export function ActiveSessionsCard({ preview = false, active = true }: { preview
             ))}
           </ul>
         )}
-        {!preview && q.isSuccess && <Pagination total={devices.length} limit={pageSize} offset={offset} onOffset={setOffset}
+        {!preview && !pinned && q.isSuccess && <Pagination total={devices.length} limit={pageSize} offset={offset} onOffset={setOffset}
           pageSizes={[5, 10]} onLimit={(next) => { setPageSize(next); setOffset(0) }} disabled={q.isFetching || revokeDevice.isPending || revokeAll.isPending} className="rounded-lg shadow-none" />}
-        {!preview && devices.length > 0 && (
+        {!preview && !pinned && devices.length > 0 && (
           <Button
             type="button"
             variant="outline"

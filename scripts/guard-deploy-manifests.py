@@ -92,14 +92,24 @@ def check_k8s(problems: list[str]) -> str:
         labels = dep['spec']['template']['metadata']['labels']
         if dep['spec']['selector']['matchLabels'] != labels:
             problems.append(f'{K8S}: {name} selector 与 pod labels 不一致')
+        if spec.get('automountServiceAccountToken') is not False:
+            problems.append(f'{K8S}: {name} 应设置 automountServiceAccountToken: false')
+        if labels.get('role') == 'worker':
+            strategy = dep['spec'].get('strategy', {}).get('type')
+            if strategy != 'Recreate':
+                problems.append(f'{K8S}: {name} 单副本 worker 应设置 strategy.type: Recreate（避免滚动更新短暂双活）')
         replicas = hpa_max.get(name, dep['spec'].get('replicas', 1))
         for c in spec.get('containers', []):
             if 'image' not in c:
                 problems.append(f'{K8S}: {name}/{c.get("name")} 缺 image')
+            if c.get('securityContext', {}).get('readOnlyRootFilesystem') is not True:
+                problems.append(f'{K8S}: {name}/{c.get("name")} 应设置 securityContext.readOnlyRootFilesystem: true')
             res = c.get('resources', {})
             if 'requests' not in res or 'limits' not in res:
                 problems.append(f'{K8S}: {name}/{c.get("name")} 缺 resources.requests/limits')
             env = {e['name']: e.get('value') for e in c.get('env', []) if 'name' in e}
+            if labels.get('role') == 'console' and not env.get('OKAPI_GATEWAY_INTERNAL_URL'):
+                problems.append(f'{K8S}: {name}/{c.get("name")} 独立 console 应配置 OKAPI_GATEWAY_INTERNAL_URL 指向 gateway Service')
             pool_total += replicas * int(env.get('OKAPI_PG_POOL', '16'))
             broad = {'10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16'} & {
                 e.strip() for e in (env.get('OKAPI_TRUSTED_PROXIES') or '').split(',')
@@ -150,6 +160,15 @@ def check_nginx(problems: list[str]) -> str:
         problems.append(f'{NGINX}: 控制面 SSE location 没覆盖 /admin/channels/*/verify')
     prefixes = check_nginx_gateway_routes(text, problems)
     check_nginx_access_log(text, problems)
+    locs = nginx_locations(text)
+    for mod, pat, loc_body in locs:
+        if mod == '' and pat == '/pass/' and not re.search(r'gzip\s+off\s*;', loc_body):
+            problems.append(f'{NGINX}: location /pass/ 应禁用 gzip off（流式透传不得被压缩缓冲）')
+        if mod == '' and pat == '/':
+            if not re.search(r'proxy_set_header\s+Connection\s+""\s*;', loc_body):
+                problems.append(f'{NGINX}: location / 应设置 proxy_set_header Connection "" 以启用 upstream keepalive')
+            if not re.search(r'proxy_read_timeout\s+(\d+[smh]|\d+)\s*;', loc_body):
+                problems.append(f'{NGINX}: location / 应放宽 proxy_read_timeout（覆盖慢管理接口）')
     return f'控制面 SSE location 就位，网关 {prefixes} 个路径前缀全覆盖，访问日志脱敏'
 
 
@@ -213,15 +232,18 @@ def check_nginx_gateway_routes(text: str, problems: list[str]) -> int:
 
 
 def check_nginx_access_log(text: str, problems: list[str]) -> None:
-    """访问日志格式不能写原始 $request / 查询串：Gemini 原生入口支持 ?key=<API key>。"""
+    """访问日志格式不能写原始 $request / 查询串：Gemini 原生入口支持 ?key=<API key>，OAuth/支付回调带 code/sign。"""
     fmt = re.search(r'log_format\s+okapi_redacted\s+(.*?);', text, re.S)
     if fmt is None:
         problems.append(f'{NGINX}: 缺少脱敏的 log_format okapi_redacted（缺省 combined 会把 ?key= 写进访问日志）')
         return
-    if re.search(r'\$request\b|\$request_uri|\$args|\$query_string|\$is_args', fmt.group(1)):
+    fmt_body = fmt.group(1)
+    if re.search(r'\$request\b|\$request_uri|\$args|\$query_string|\$is_args', fmt_body):
         problems.append(f'{NGINX}: log_format okapi_redacted 直接写了原始 $request / 查询串，?key= 会进日志')
-    if not re.search(r'map\s+\$request\s+\$okapi_logged_request\s*\{[^}]*key=', text):
-        problems.append(f'{NGINX}: 缺少把 key= 参数值抹掉的 map $request $okapi_logged_request')
+    query_free = bool(re.search(r'\$request_method\s+\$uri\s+\$server_protocol', fmt_body))
+    has_map = bool(re.search(r'map\s+\$request\s+\$okapi_logged_request\s*\{[^}]*key=', text))
+    if not query_free and not has_map:
+        problems.append(f'{NGINX}: okapi_redacted 应仅记 "$request_method $uri $server_protocol"（不含查询串）或提供 key= 脱敏 map')
     if not re.search(r'access_log\s+\S+\s+okapi_redacted\s*;', text):
         problems.append(f'{NGINX}: server 里没有用 okapi_redacted 记访问日志（access_log … okapi_redacted;）')
 
@@ -252,6 +274,12 @@ def check_compose(path: str, problems: list[str], app_services: bool) -> str:
                         problems.append(f'{path}: {name} 依赖 {dep} 未等 service_healthy')
                     if 'healthcheck' not in services.get(dep, {}):
                         problems.append(f'{path}: {dep} 被 service_healthy 依赖却没有 healthcheck')
+            if name == 'console' and 'multi' in (svc.get('profiles') or []):
+                env = svc.get('environment') or {}
+                if isinstance(env, dict) and not env.get('OKAPI_GATEWAY_INTERNAL_URL'):
+                    problems.append(f'{path}: multi profile 的 console 应设置 OKAPI_GATEWAY_INTERNAL_URL')
+        elif name == 'clickhouse' and 'healthcheck' not in svc:
+            problems.append(f'{path}: clickhouse 服务缺少 healthcheck')
     if app_services and apps == 0:
         problems.append(f'{path}: 没有任何应用服务（build 段）')
     return f'{len(services)} 个服务，{apps} 个应用服务'

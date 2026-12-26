@@ -109,7 +109,11 @@ impl QuotaObserver for ClaudeAccount {
         scope.is_none_or(|granted| granted.split_whitespace().any(|s| s == "user:profile"))
     }
 
-    fn quota_from_headers(&self, headers: &[(String, String)], now: i64) -> Option<quota::Snapshot> {
+    fn quota_from_headers(
+        &self,
+        headers: &[(String, String)],
+        now: i64,
+    ) -> Option<quota::Snapshot> {
         let mut map = reqwest::header::HeaderMap::new();
         for (name, value) in headers {
             if let (Ok(k), Ok(v)) = (
@@ -463,6 +467,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::too_many_lines)]
     fn unified_headers_populate_five_hour_and_seven_day_quota_and_setup_token_skips_poll() {
         assert!(ClaudeAccount.can_poll(None));
         assert!(ClaudeAccount.can_poll(Some("user:inference user:profile")));

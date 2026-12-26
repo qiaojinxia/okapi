@@ -174,7 +174,8 @@ pub async fn duplicate_channel(
     let (actor, scope) = guard_scoped(&state, &headers, permissions::CHANNEL_WRITE).await?;
     ensure_channel_owner(&state, id, &actor, scope).await?;
     let name = crate::identifiers::ensure_display_name("name", &req.name, 128)?;
-    let new_id = mutate::duplicate_channel(&state.pg, id, name)
+    let copy_pools = scope == okapi_store::auth::PermScope::All;
+    let new_id = mutate::duplicate_channel_with_pools(&state.pg, id, name, copy_pools)
         .await?
         .ok_or_else(not_found)?;
     audit(

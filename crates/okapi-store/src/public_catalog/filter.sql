@@ -14,7 +14,7 @@ AND ($4::text IS NULL OR m.model_name = $4)
 AND ($9::text IS NULL OR p.pricing_mode = $9)
 AND ($11::text[] IS NULL OR regexp_replace(lower(btrim(m.vendor)), '[[:space:]._-]+', '', 'g') = ANY($11))
 AND (($5::text IS NULL AND $6::text IS NULL AND NOT $10::boolean) OR EXISTS (
-    SELECT 1 FROM channels c JOIN pool_channels pc ON pc.channel_id = c.id
+    SELECT 1 FROM channels c JOIN pool_channels pc ON pc.channel_id = c.id AND pc.enabled = true
     WHERE c.status = 1 AND c.deleted_at IS NULL AND c.models ? m.model_name
     AND EXISTS (
         SELECT 1 FROM price_groups g
@@ -36,8 +36,8 @@ AND (($5::text IS NULL AND $6::text IS NULL AND NOT $10::boolean) OR EXISTS (
         WHEN '/v1/responses' THEN TRUE
         WHEN '/v1/responses/compact' THEN
             (c.provider = 'codex'
-             OR (c.provider = 'openai' AND COALESCE((c.settings ->> 'responses_native')::boolean, TRUE))
-             OR (c.provider = 'openai_compat' AND COALESCE((c.settings ->> 'responses_native')::boolean, FALSE)))
+             OR (c.provider = 'openai' AND COALESCE(CASE WHEN jsonb_typeof(c.settings -> 'responses_native') = 'boolean' THEN (c.settings ->> 'responses_native')::boolean END, TRUE))
+             OR (c.provider = 'openai_compat' AND COALESCE(CASE WHEN jsonb_typeof(c.settings -> 'responses_native') = 'boolean' THEN (c.settings ->> 'responses_native')::boolean END, FALSE)))
             AND (c.capabilities -> 'compact') IS DISTINCT FROM 'false'::jsonb
         WHEN '/v1/messages' THEN c.provider <> 'gemini'
             AND (c.provider <> 'codex' OR (c.capabilities -> 'chat_via_responses') IS DISTINCT FROM 'false'::jsonb)

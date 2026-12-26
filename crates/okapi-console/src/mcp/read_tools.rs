@@ -103,11 +103,21 @@ pub(super) async fn explain_bill(
         .ok_or_else(|| AppError::new(axum::http::StatusCode::NOT_FOUND, "record_not_found"))?;
     let is_admin =
         !key.is_restricted() && key.permission_scope(permissions::BILLING_READ) == PermScope::All;
-    if row.user_id != key.user_id && !is_admin {
-        return Err(AppError::new(
-            axum::http::StatusCode::FORBIDDEN,
-            "permission_denied",
-        ));
+    if !is_admin {
+        if row.user_id != key.user_id {
+            return Err(AppError::new(
+                axum::http::StatusCode::FORBIDDEN,
+                "permission_denied",
+            ));
+        }
+        if let Some(pinned) = crate::console_auth::pinned_portal_key_id(key)
+            && row.api_key_id != Some(pinned)
+        {
+            return Err(AppError::new(
+                axum::http::StatusCode::FORBIDDEN,
+                "permission_denied",
+            ));
+        }
     }
     Ok(json!({
         "request_id": row.request_id,

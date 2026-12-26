@@ -536,7 +536,7 @@ export function LoginForm() {
                   key={p}
                   variant="outline"
                   onClick={() => {
-                    window.location.href = `/auth/oauth/${p}`
+                    window.location.href = `/auth/oauth/${encodeURIComponent(p)}`
                   }}
                 >
                   {t('auth:oauthWith', { provider: providerName(p) })}

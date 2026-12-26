@@ -81,7 +81,13 @@ pub async fn set_setting(
     }
     let requires_publish = spec.is_some_and(|spec| spec.requires_publish);
     let is_timezone = req.key == okapi_store::timezone::SETTING;
-    okapi_store::admin::set_setting(&state.pg, &req.key, &req.value, actor.actor_user_id()).await?;
+    let stored_value = okapi_store::settings_crypto::seal_setting_value(
+        state.master_key.as_deref(),
+        &req.key,
+        &req.value,
+    )?;
+    okapi_store::admin::set_setting(&state.pg, &req.key, &stored_value, actor.actor_user_id())
+        .await?;
     // 定向失效该 settings 键（命中 request_policy 时同步清策略缓存），并广播 `"setting:<key>"` 到全集群
     caches.invalidate_setting_cache(&req.key).await;
     if is_timezone && okapi_store::timezone::apply_setting(Some(&req.value)) {
@@ -227,18 +233,25 @@ pub async fn smtp_test(
     if !to.contains('@') {
         return Err(AppError::bad_request().with_param("to"));
     }
-    // 绕过 60s 设置缓存：配置页"保存→测试"是连贯操作，必须读到刚保存的值
-    let mailer = okapi_kernel::mail::Mailer::from_pg(&state.pg)
-        .await
-        .map_err(|error| match error {
-            okapi_kernel::mail::MailError::NotConfigured => {
-                AppError::new(StatusCode::NOT_IMPLEMENTED, "smtp_not_configured")
-            }
-            other => {
-                tracing::error!(error = %other, "SMTP 配置读取失败");
-                AppError::internal()
-            }
-        })?;
+    // 绕过 60s 设置缓存：配置页"保存→测试"是连贯操作，必须读到刚保存的值；发信前按 ssrf_policy 校验 SMTP 主机。
+    let mailer =
+        okapi_kernel::mail::Mailer::from_pg_with_key(&state.pg, state.master_key.as_deref())
+            .await
+            .map_err(|error| match error {
+                okapi_kernel::mail::MailError::NotConfigured => {
+                    AppError::new(StatusCode::NOT_IMPLEMENTED, "smtp_not_configured")
+                }
+                other => {
+                    tracing::error!(error = %other, "SMTP 配置读取失败");
+                    AppError::internal()
+                }
+            })?;
+    okapi_kernel::ssrf::validate_proxy_host(
+        &state.pg,
+        mailer.config().host.trim(),
+        mailer.config().effective_port(),
+    )
+    .await?;
     let accept = headers
         .get(axum::http::header::ACCEPT_LANGUAGE)
         .and_then(|v| v.to_str().ok());
@@ -255,9 +268,13 @@ pub async fn smtp_test(
         .await
     {
         tracing::warn!(error = %err, "SMTP 测试发送失败");
-        return Err(
-            AppError::new(StatusCode::BAD_GATEWAY, "smtp_send_failed").with_param(err.to_string())
-        );
+        let reason = match err {
+            okapi_kernel::mail::MailError::Address(_) => "invalid_address",
+            okapi_kernel::mail::MailError::Smtp(_) => "transport_error",
+            okapi_kernel::mail::MailError::Build(_) => "message_build_error",
+            _ => "send_failed",
+        };
+        return Err(AppError::new(StatusCode::BAD_GATEWAY, "smtp_send_failed").with_param(reason));
     }
     audit(
         &state,

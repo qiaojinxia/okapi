@@ -2,6 +2,7 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import type { ChannelIssueFilter } from '@/features/channels/types'
 import { cubeParams } from '@/lib/cube'
 import type { InventoryResp, TrendResp } from '@/lib/cube'
+import { usePermission } from '@/hooks/use-auth'
 import { apiFetch, PREFER_CACHED } from '@/lib/api'
 import { qk } from '@/lib/query-keys'
 import type { RankingMetric } from './types'
@@ -62,26 +63,30 @@ export const channelIssues = (['auto_disabled', 'no_key'] as const satisfies rea
 }))
 
 export function useDashboardInventory() {
+  const can = usePermission()
   return useQuery({
     queryKey: qk.statsInventory,
     queryFn: ({ client, queryKey }) => apiFetch<InventoryResp>('/admin/stats/inventory', {
       fresh: freshQueries > 0 || client.getQueryState(queryKey)?.isInvalidated,
     }),
+    enabled: can('billing.read'),
     staleTime: 60_000,
     retry: false,
   })
 }
 
 export function useDashboardOverview(days: number, range?: DateRange | null) {
+  const can = usePermission()
+  const enabled = can('billing.read')
   const params = cubeParams(dashboardSearch(days, range), { cached: 'true' })
-  const query = useQuery({ queryKey: dashboardOverviewKey(days, range), queryFn: () => dashboardFetch<OverviewResp>(`/admin/stats/overview?${params}`), staleTime: DASHBOARD_STALE_TIME, placeholderData: keepPreviousData, retry: false })
+  const query = useQuery({ queryKey: dashboardOverviewKey(days, range), queryFn: () => dashboardFetch<OverviewResp>(`/admin/stats/overview?${params}`), enabled, staleTime: DASHBOARD_STALE_TIME, placeholderData: keepPreviousData, retry: false })
   // 切换时只沿用服务端的「今天」维持日期选择器，不沿用任何统计窗口。
   const current = query.isSuccess && !query.isPlaceholderData ? query.data : undefined
   const rangeUnavailable = !!range && !!current && (current.calendar?.start_date !== range.start || current.calendar?.end_date !== range.end)
   return {
     data: rangeUnavailable ? undefined : current,
     today: query.data?.calendar?.today,
-    loading: query.isPending || query.isPlaceholderData,
+    loading: enabled && (query.isPending || query.isPlaceholderData),
     rangeUnavailable,
     error: query.error,
     refetch: query.refetch,
@@ -91,11 +96,12 @@ export function useDashboardOverview(days: number, range?: DateRange | null) {
 /// 上一个等长周期的汇总，只给指标卡算环比。今天视角不用（今天没过完，和昨天全天比没意义）；
 /// 上期数据不再变化，缓存久一些，页面刷新也不跟着重查。
 export function useDashboardPreviousOverview(days: number, current?: OverviewResp['calendar']) {
+  const can = usePermission()
   const range = current && days > 1 ? previousRange(current.start_date, days) : null
   return useQuery({
     queryKey: range ? dashboardOverviewKey(days, range) : qk.statsOverviewPrevious(days),
     queryFn: () => dashboardFetch<OverviewResp>(`/admin/stats/overview?${cubeParams(dashboardSearch(days, range), { cached: 'true' })}`),
-    enabled: range !== null,
+    enabled: can('billing.read') && range !== null,
     staleTime: 5 * 60_000,
     retry: false,
   })
@@ -109,12 +115,14 @@ function previousRange(start: string, days: number): DateRange | null {
 }
 
 export function useDashboardChart(days: number, range?: DateRange | null) {
+  const can = usePermission()
   const params = dashboardChartParams(days, range)
-  return useQuery({ queryKey: qk.statsTrend(params), queryFn: () => dashboardFetch<TrendResp>(`/admin/stats/trend?${params}`), staleTime: DASHBOARD_STALE_TIME, retry: false })
+  return useQuery({ queryKey: qk.statsTrend(params), queryFn: () => dashboardFetch<TrendResp>(`/admin/stats/trend?${params}`), enabled: can('billing.read'), staleTime: DASHBOARD_STALE_TIME, retry: false })
 }
 
 // 费用、质量与 Token 构成共用一次完整汇总查询，保持相同时间窗与数据口径。
 export function useDashboardUsage(days: number, range?: DateRange | null) {
+  const can = usePermission()
   const params = dashboardTrendParams(days, range)
-  return useQuery({ queryKey: qk.statsTrend(params), queryFn: () => dashboardFetch<TrendResp>(`/admin/stats/trend?${params}`), staleTime: DASHBOARD_STALE_TIME, retry: false })
+  return useQuery({ queryKey: qk.statsTrend(params), queryFn: () => dashboardFetch<TrendResp>(`/admin/stats/trend?${params}`), enabled: can('billing.read'), staleTime: DASHBOARD_STALE_TIME, retry: false })
 }

@@ -25,7 +25,7 @@ const GROUPS_FROM: &str = r"FROM price_groups g
         JOIN jsonb_to_recordset($5::jsonb -> 'models') AS mp(model_name text)
             ON mp.model_name = m.model_name
         JOIN channels c ON c.models ? m.model_name
-        JOIN pool_channels pc ON pc.channel_id = c.id
+        JOIN pool_channels pc ON pc.channel_id = c.id AND pc.enabled = true
         WHERE m.model_name = $3 AND m.status = 1 AND c.status = 1 AND c.deleted_at IS NULL
         AND (EXISTS (SELECT 1 FROM price_group_pools gp WHERE gp.group_code = g.group_code AND gp.pool_code = pc.pool_code)
             OR (pc.pool_code = 'default' AND NOT EXISTS (SELECT 1 FROM price_group_pools gp WHERE gp.group_code = g.group_code)))
@@ -164,10 +164,12 @@ pub async fn list_served_routes(
     Ok(sqlx::query_as(
         r"SELECT DISTINCT mn.name AS model_name, pc.pool_code,
                   c.provider, COALESCE(c.model_mapping ->> mn.name, mn.name) AS upstream_model,
-                  (c.settings ->> 'responses_native')::boolean AS responses_native, c.capabilities
+                  CASE WHEN jsonb_typeof(c.settings -> 'responses_native') = 'boolean'
+                       THEN (c.settings ->> 'responses_native')::boolean END AS responses_native,
+                  c.capabilities
            FROM channels c
            CROSS JOIN LATERAL jsonb_array_elements_text(c.models) AS mn(name)
-           JOIN pool_channels pc ON pc.channel_id = c.id
+           JOIN pool_channels pc ON pc.channel_id = c.id AND pc.enabled = true
            WHERE c.status = 1 AND c.deleted_at IS NULL
              AND ($1::text[] IS NULL OR (c.models ?| $1 AND mn.name = ANY($1)))
              AND ($2::text[] IS NULL OR pc.pool_code = ANY($2))",

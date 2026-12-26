@@ -105,8 +105,7 @@ pub(super) async fn attempt_json(
     retry: i16,
 ) -> Result<Response, AttemptError> {
     let channel = (cand.channel_id, cand.channel_key_id);
-    let (result, mut relayed) =
-        capture_relayed(dispatch_chat(bill, cand, base, body, false)).await;
+    let (result, mut relayed) = capture_relayed(dispatch_chat(bill, cand, base, body, false)).await;
     record_quota_headers(bill, cand, std::mem::take(&mut relayed.quota));
     match result {
         Ok(ChatResponse::Json {

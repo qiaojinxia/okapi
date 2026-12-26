@@ -226,6 +226,12 @@ fn plan_revision_actions(topics: &[String]) -> RevisionActions {
 
 /// 将本轮检测到的变更 revision 主题落到本进程缓存与运行时配置上（供轮询器与单测共用）。
 pub async fn apply_revision_topics(state: &AppState, topics: &[String]) {
+    let _ = apply_revision_topics_checked(state, topics).await;
+}
+
+/// 应用变更主题并返回本轮失败的主题列表：仅失败项保留旧游标，下轮自动重试（防止瞬时 PG 抖动导致节点永久旧价计费）。
+async fn apply_revision_topics_checked(state: &AppState, topics: &[String]) -> Vec<&'static str> {
+    let mut failed: Vec<&'static str> = Vec::new();
     let actions = plan_revision_actions(topics);
     if actions.force_reload_pricing {
         match okapi_kernel::pricing_loader::load_pricebook(&state.pg).await {
@@ -238,7 +244,11 @@ pub async fn apply_revision_topics(state: &AppState, topics: &[String]) {
                 );
             }
             Err(err) => {
-                tracing::warn!(error = %err, "revision 触发的 PriceBook 强制重载失败");
+                failed.push(okapi_kernel::sched_redis::PRICING_FLUSH_REVISION_TOPIC);
+                if actions.refresh_pricing {
+                    failed.push(okapi_kernel::sched_redis::PRICING_REVISION_TOPIC);
+                }
+                tracing::warn!(error = %err, "revision 触发的 PriceBook 强制重载失败，保留游标待重试");
             }
         }
     } else if actions.refresh_pricing {
@@ -252,7 +262,8 @@ pub async fn apply_revision_topics(state: &AppState, topics: &[String]) {
             }
             Ok(false) => {}
             Err(err) => {
-                tracing::warn!(error = %err, "revision 触发的 PriceBook 热更失败");
+                failed.push(okapi_kernel::sched_redis::PRICING_REVISION_TOPIC);
+                tracing::warn!(error = %err, "revision 触发的 PriceBook 热更失败，保留游标待重试");
             }
         }
     }
@@ -261,6 +272,7 @@ pub async fn apply_revision_topics(state: &AppState, topics: &[String]) {
         apply_invalidation_scope(state, scope).await;
         tracing::debug!(?scope, "路由/配置缓存已通过 revision 同步按作用域失效");
     }
+    failed
 }
 
 /// 无 NATS 轻量配置同步（有 NATS 时同时作为丢广播自愈安全网）：
@@ -320,11 +332,23 @@ pub fn spawn_revision_sync_with_interval(state: AppState, interval: Duration) {
                                 tracing::info!("revision 同步已从 Redis 异常恢复");
                             }
                             let changed = match state.routing.sync_cursor.lock() {
-                                Ok(mut guard) => guard.diff(&snapshot),
-                                Err(poisoned) => poisoned.into_inner().diff(&snapshot),
+                                Ok(mut guard) => guard.peek_diff(&snapshot),
+                                Err(poisoned) => poisoned.into_inner().peek_diff(&snapshot),
                             };
                             if !changed.is_empty() {
-                                apply_revision_topics(&state, &changed).await;
+                                let topics: Vec<String> =
+                                    changed.iter().map(|(t, _)| t.clone()).collect();
+                                let failed = apply_revision_topics_checked(&state, &topics).await;
+                                let mut guard = state
+                                    .routing
+                                    .sync_cursor
+                                    .lock()
+                                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                                for (topic, rev) in changed {
+                                    if !failed.contains(&topic.as_str()) {
+                                        guard.commit(&topic, rev);
+                                    }
+                                }
                             }
                         }
                         Err(err) => {
@@ -451,27 +475,33 @@ pub fn spawn_routing_invalidate_subscriber(state: AppState) {
     ));
 }
 
-async fn handle_pricing_epoch_msg(state: &AppState, payload: &[u8]) {
+async fn handle_pricing_epoch_msg(state: &AppState, payload: &[u8]) -> bool {
     if payload == b"force" {
         match okapi_kernel::pricing_loader::load_pricebook(&state.pg).await {
             Ok(book) => {
                 state.pricebook.replace(book);
                 state.console_caches.public_catalog.invalidate_all();
                 tracing::info!(epoch = state.pricebook.epoch(), "PriceBook 广播强制重载");
+                true
             }
             Err(err) => {
                 tracing::warn!(error = %err, "广播强制重载失败");
+                false
             }
         }
-        return;
-    }
-    match refresh_pricebook_if_newer(state).await {
-        Ok(true) => {
-            state.console_caches.public_catalog.invalidate_all();
-            tracing::info!(epoch = state.pricebook.epoch(), "PriceBook 广播热更");
+    } else {
+        match refresh_pricebook_if_newer(state).await {
+            Ok(true) => {
+                state.console_caches.public_catalog.invalidate_all();
+                tracing::info!(epoch = state.pricebook.epoch(), "PriceBook 广播热更");
+                true
+            }
+            Ok(false) => true,
+            Err(err) => {
+                tracing::warn!(error = %err, "广播热更失败");
+                false
+            }
         }
-        Ok(false) => {}
-        Err(err) => tracing::warn!(error = %err, "广播热更失败"),
     }
 }
 
@@ -534,13 +564,14 @@ pub fn spawn_epoch_subscriber(state: AppState) {
                                 if is_self_nats_msg(&state, msg.headers.as_ref()) {
                                     continue;
                                 }
-                                handle_pricing_epoch_msg(&state, msg.payload.as_ref()).await;
-                                let topic = if msg.payload.as_ref() == b"force" {
-                                    okapi_kernel::sched_redis::PRICING_FLUSH_REVISION_TOPIC
-                                } else {
-                                    okapi_kernel::sched_redis::PRICING_REVISION_TOPIC
-                                };
-                                observe_nats_revision(&state, topic, msg.headers.as_ref());
+                                if handle_pricing_epoch_msg(&state, msg.payload.as_ref()).await {
+                                    let topic = if msg.payload.as_ref() == b"force" {
+                                        okapi_kernel::sched_redis::PRICING_FLUSH_REVISION_TOPIC
+                                    } else {
+                                        okapi_kernel::sched_redis::PRICING_REVISION_TOPIC
+                                    };
+                                    observe_nats_revision(&state, topic, msg.headers.as_ref());
+                                }
                             }
                             let ran_for = started.elapsed();
                             backoff = next_nats_backoff(backoff, ran_for);
@@ -590,6 +621,7 @@ pub fn spawn_epoch_poller(state: AppState) {
                     }
                     match refresh_pricebook_if_newer(&state).await {
                         Ok(true) => {
+                            state.console_caches.public_catalog.invalidate_all();
                             tracing::info!(epoch = state.pricebook.epoch(), "PriceBook 已热更");
                         }
                         Ok(false) => {}
@@ -603,7 +635,7 @@ pub fn spawn_epoch_poller(state: AppState) {
 
 /// 启动共享状态的后台同步（epoch 轮询/广播、路由缓存失效广播、无 NATS revision 轻量同步、SSRF 与扩展运行时配置同步）。
 /// 选路快照的后台定时刷新：每秒看一眼，快照过了 TTL 的六成就在后台重载，请求路径不再同步加载
-/// （见 `RoutingSnapshotHandle::refresh_ahead`）。两个快照各花一条全量查询，约每 3 秒一次。
+/// （见 `RoutingSnapshotHandle::refresh_ahead`）。默认 30s TTL，约每 18 秒后台单飞预刷一次。
 pub fn spawn_snapshot_refresher(state: AppState) {
     let stop = state.settlements.subscribe_draining();
     tokio::spawn(okapi_kernel::supervision::run(

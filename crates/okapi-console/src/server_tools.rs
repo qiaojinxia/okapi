@@ -156,6 +156,24 @@ pub async fn mine(
         Some(_) => return Err(AppError::bad_request().with_param("scope")),
     };
     let user_scope = crate::console_auth::portal_user_scope(&key, requested_user_scope);
+    if matches!(q.by, Breakdown::Channel | Breakdown::Node | Breakdown::User)
+        || (!user_scope && matches!(q.by, Breakdown::ApiKey))
+    {
+        return Err(AppError::new(
+            StatusCode::FORBIDDEN,
+            codes::PERMISSION_DENIED,
+        ));
+    }
+    if matches!(q.model_source, ModelSource::Upstream)
+        || q.channel_id.is_some()
+        || q.node.is_some()
+        || q.upstream_endpoint.is_some()
+    {
+        return Err(AppError::new(
+            StatusCode::FORBIDDEN,
+            codes::PERMISSION_DENIED,
+        ));
+    }
     if q.user_id.is_some_and(|v| v != key.user_id)
         || (!user_scope && q.api_key_id.is_some_and(|v| v != key.key_id))
     {

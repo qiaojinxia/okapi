@@ -171,6 +171,159 @@ pub async fn active_user_email(pg: &PgPool, user_id: i64) -> Result<Option<Strin
     Ok(email.flatten())
 }
 
+const ALERT_SECRET_PREFIX: &str = "oka2:";
+const ALERT_MAGIC_V2: [u8; 4] = *b"oka2";
+const ALERT_DOMAIN_V2: &[u8] = b"okapi:user-alert:v2";
+
+/// 封装 `user_alert_prefs.webhook_secret`：配置了 `OKAPI_MASTER_KEY` 时以 HKDF-SHA256
+/// 域隔离信封加密并绑定 `user_id` AAD（`oka2:<hex>`）；未配置主密钥时保持明文以兼容既有部署。
+pub fn seal_webhook_secret(
+    master_key_spec: Option<&str>,
+    user_id: i64,
+    plain: &str,
+) -> Result<String, StoreError> {
+    let Some(spec) = master_key_spec else {
+        return Ok(plain.to_owned());
+    };
+    let ring = crate::credential::KeyRing::parse(spec)?;
+    seal_webhook_secret_with_ring(&ring, user_id, plain)
+}
+
+fn seal_webhook_secret_with_ring(
+    ring: &crate::credential::KeyRing,
+    user_id: i64,
+    plain: &str,
+) -> Result<String, StoreError> {
+    let ctx = format!(":{user_id}");
+    let raw = ring.seal_v2(
+        ALERT_MAGIC_V2,
+        ALERT_DOMAIN_V2,
+        ctx.as_bytes(),
+        plain.as_bytes(),
+        "user_alert_secret_seal_failed",
+    )?;
+    Ok(format!("{ALERT_SECRET_PREFIX}{}", hex::encode(raw)))
+}
+
+/// 解密 `user_alert_prefs.webhook_secret`：识别 `oka2:<hex>` 信封并按 `user_id` AAD 解密；
+/// 无前缀的存量明文原样返回。
+pub fn open_webhook_secret(
+    master_key_spec: Option<&str>,
+    user_id: i64,
+    stored: &str,
+) -> Result<String, StoreError> {
+    let Some(hex_body) = stored.strip_prefix(ALERT_SECRET_PREFIX) else {
+        return Ok(stored.to_owned());
+    };
+    let spec = master_key_spec.ok_or(StoreError::InvalidData(
+        "user_alert_secret_sealed_but_no_master_key",
+    ))?;
+    let ring = crate::credential::KeyRing::parse(spec)?;
+    open_webhook_secret_with_ring(&ring, user_id, hex_body)
+}
+
+fn open_webhook_secret_with_ring(
+    ring: &crate::credential::KeyRing,
+    user_id: i64,
+    hex_body: &str,
+) -> Result<String, StoreError> {
+    let raw = hex::decode(hex_body)
+        .map_err(|_| StoreError::InvalidData("user_alert_secret_envelope_invalid"))?;
+    let ctx = format!(":{user_id}");
+    let plain = ring.open_v2(
+        ALERT_MAGIC_V2,
+        ALERT_DOMAIN_V2,
+        ctx.as_bytes(),
+        &raw,
+        "user_alert_secret_open_failed",
+    )?;
+    String::from_utf8(plain)
+        .map_err(|_| StoreError::InvalidData("user_alert_secret_plaintext_invalid"))
+}
+
+/// 封装或轮换存量 `user_alert_prefs.webhook_secret`（逐行 CAS + 冲突重试，供 `okapi seal-credentials [--rotate]` 调用）。
+pub async fn seal_or_rotate_secrets(
+    pg: &PgPool,
+    master_key_spec: &str,
+    rotate: bool,
+) -> Result<crate::credential::SealStats, StoreError> {
+    const MAX_CAS_RETRIES: usize = 3;
+    let ring = crate::credential::KeyRing::parse(master_key_spec)?;
+    let rows: Vec<(i64, String)> = sqlx::query_as(
+        "SELECT user_id, webhook_secret FROM user_alert_prefs \
+         WHERE webhook_secret IS NOT NULL AND webhook_secret <> '' ORDER BY user_id",
+    )
+    .fetch_all(pg)
+    .await?;
+    let mut stats = crate::credential::SealStats::default();
+    for (user_id, mut stored) in rows {
+        let mut resolved = false;
+        for attempt in 0..=MAX_CAS_RETRIES {
+            let skip = if let Some(hex_body) = stored.strip_prefix(ALERT_SECRET_PREFIX) {
+                if rotate {
+                    hex::decode(hex_body).is_ok_and(|raw| ring.is_current_v2(ALERT_MAGIC_V2, &raw))
+                } else {
+                    true
+                }
+            } else {
+                false
+            };
+            if skip {
+                stats.already_sealed += 1;
+                resolved = true;
+                break;
+            }
+            let plain = match stored.strip_prefix(ALERT_SECRET_PREFIX) {
+                Some(hex_body) => {
+                    if let Ok(p) = open_webhook_secret_with_ring(&ring, user_id, hex_body) {
+                        p
+                    } else {
+                        stats.unreadable.push(user_id);
+                        resolved = true;
+                        break;
+                    }
+                }
+                None => stored.clone(),
+            };
+            let sealed = seal_webhook_secret_with_ring(&ring, user_id, &plain)?;
+            let affected = sqlx::query(
+                "UPDATE user_alert_prefs SET webhook_secret = $2, updated_at = now() \
+                 WHERE user_id = $1 AND webhook_secret = $3",
+            )
+            .bind(user_id)
+            .bind(sealed)
+            .bind(&stored)
+            .execute(pg)
+            .await?
+            .rows_affected();
+            if affected > 0 {
+                stats.sealed += affected;
+                resolved = true;
+                break;
+            }
+            if attempt == MAX_CAS_RETRIES {
+                break;
+            }
+            let fresh: Option<Option<String>> = sqlx::query_scalar(
+                "SELECT webhook_secret FROM user_alert_prefs WHERE user_id = $1",
+            )
+            .bind(user_id)
+            .fetch_optional(pg)
+            .await?;
+            if let Some(next) = fresh.flatten().filter(|s| !s.is_empty()) {
+                stored = next;
+            } else {
+                resolved = true;
+                break;
+            }
+        }
+        if !resolved {
+            stats.conflicts.push(user_id);
+        }
+    }
+    Ok(stats)
+}
+
 /// 写入或更新用户个人告警偏好。
 pub async fn upsert_alert_pref(
     pg: &PgPool,

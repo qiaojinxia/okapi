@@ -355,7 +355,7 @@ async fn run(
 async fn lease_alive(session: &Session, principal: (i64, i64)) -> bool {
     let valid = crate::auth::authenticate_data_plane(&session.state, &session.headers)
         .await
-        .is_ok_and(|k| (k.user_id, k.key_id) == principal);
+        .is_ok_and(|k| (k.user_id, k.key_id) == principal && k.allows_scope("chat"));
     valid
         && session
             .state

@@ -620,7 +620,7 @@ pub fn plan_effort(
         && keep_native
         && current.get("reasoning_effort").is_none()
         && (native_responses || current.get("reasoning").is_none())
-        && (source.get("thinking").is_some()
+        && (has_explicit_thinking(source)
             || current
                 .get("model")
                 .and_then(Value::as_str)
@@ -643,6 +643,15 @@ fn crossing_native_effort(
         .and_then(Value::as_str)
         .map(str::to_ascii_lowercase)
         .filter(|level| dialect != Dialect::Anthropic && profile.efforts.contains(&level.as_str()))
+}
+
+/// 判断客户端是否显式配置了有效的原生 `thinking` 对象（`null` 与 `false` 等价于未开启，
+/// 与 `WorkingBody::extract_effort_source_hints` 保持一致）。
+#[must_use]
+pub fn has_explicit_thinking(source: &Value) -> bool {
+    source
+        .get("thinking")
+        .is_some_and(|v| !v.is_null() && *v != Value::Bool(false))
 }
 
 /// Apply a pre-computed [`EffortPlan`] in-place on `v`.
@@ -680,7 +689,7 @@ pub fn apply_effort_plan(
                     }
                     // Opus 4.5 supports effort independently of thinking; newer
                     // models support adaptive. Don't overwrite explicit native thinking.
-                    if source.get("thinking").is_none()
+                    if !has_explicit_thinking(source)
                         && obj
                             .get("model")
                             .and_then(Value::as_str)

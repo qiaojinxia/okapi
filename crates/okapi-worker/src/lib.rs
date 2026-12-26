@@ -279,7 +279,8 @@ async fn supervise(
 ) -> anyhow::Result<()> {
     let pg = image_state.pg.clone();
     let notifier =
-        notify::Notifier::with_http(pg.clone(), redis.clone(), &image_state.upstreams.http);
+        notify::Notifier::with_http(pg.clone(), redis.clone(), &image_state.upstreams.http)
+            .with_master_key(image_state.master_key.as_deref());
     let ledger = BalanceLedger::new(redis.clone());
 
     let ch = if let Some(client) = image_state.ch.clone() {
@@ -398,7 +399,6 @@ async fn supervise(
         redis,
         sched: image_state.sched.clone(),
         node: cfg.node.clone(),
-        nats: image_state.nats.clone(),
         notifier,
         js,
         ch,

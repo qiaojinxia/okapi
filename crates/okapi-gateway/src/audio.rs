@@ -240,22 +240,32 @@ async fn handle_transcriptions(
     started: Instant,
     path: &str,
 ) -> Result<Response, AppError> {
+    const MAX_MULTIPART_PARTS: usize = 64;
     let key = super::auth::authenticate_data_plane(state, headers).await?;
 
-    // 解析全部 part（file 保留 filename/content-type，重组时 boundary 重生成）
+    // 解析全部 part（file 保留 filename/content-type，重组时 boundary 重生成），限制分片数量防微片 DoS
     let mut parts: Vec<(String, Option<String>, Option<String>, Bytes)> = Vec::new();
     let mut model = String::new();
+    let mut response_format = String::new();
     while let Some(field) = multipart
         .next_field()
         .await
         .map_err(|_| AppError::bad_request())?
     {
+        if parts.len() >= MAX_MULTIPART_PARTS {
+            return Err(AppError::bad_request().with_param("multipart"));
+        }
         let name = field.name().unwrap_or_default().to_owned();
         let filename = field.file_name().map(str::to_owned);
         let content_type = field.content_type().map(str::to_owned);
         let data = field.bytes().await.map_err(|_| AppError::bad_request())?;
         if name == "model" {
             String::from_utf8_lossy(&data).trim().clone_into(&mut model);
+        } else if name == "response_format" {
+            String::from_utf8_lossy(&data)
+                .trim()
+                .to_ascii_lowercase()
+                .clone_into(&mut response_format);
         }
         parts.push((name, filename, content_type, data));
     }
@@ -377,9 +387,15 @@ async fn handle_transcriptions(
             .await
             .inspect_err(|error| failure.error(error))?;
             failure.disarm();
+            let resp_content_type = match response_format.as_str() {
+                "text" => "text/plain; charset=utf-8",
+                "srt" => "application/x-subrip; charset=utf-8",
+                "vtt" => "text/vtt; charset=utf-8",
+                _ => "application/json",
+            };
             let mut out = Response::builder()
                 .status(resp.status)
-                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::CONTENT_TYPE, resp_content_type)
                 .body(Body::from(resp.body))
                 .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
             if let Ok(value) = axum::http::HeaderValue::from_str(&request_id.to_string()) {

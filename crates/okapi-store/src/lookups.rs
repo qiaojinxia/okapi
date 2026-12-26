@@ -201,8 +201,10 @@ pub async fn user_inviter_in_tx(
     Ok(row.flatten())
 }
 
-/// 读取 Turnstile 校验相关的 `settings` 文本键值。
-pub async fn turnstile_settings(pool: &PgPool) -> Result<Vec<(String, String)>, sqlx::Error> {
+/// 读取 Turnstile 校验相关的 `settings` 文本键值（清空为 JSON `null` 时返回 `None`，避免整站注册 500）。
+pub async fn turnstile_settings(
+    pool: &PgPool,
+) -> Result<Vec<(String, Option<String>)>, sqlx::Error> {
     sqlx::query_as(
         "SELECT key, value #>> '{}' FROM settings \
          WHERE key IN ('turnstile_secret', 'turnstile_verify_url')",

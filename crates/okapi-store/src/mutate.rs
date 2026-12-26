@@ -30,6 +30,8 @@ pub async fn delete_channel(pool: &PgPool, channel_id: i64) -> Result<bool, Stor
         )
         .execute(&mut *tx)
         .await?;
+        // 释放被删除渠道占用的固定出口槽位，及时补位处于排队态的 pinned key
+        crate::egress::reconcile(&mut tx).await?;
     }
     tx.commit().await?;
     Ok(affected > 0)
@@ -91,6 +93,9 @@ pub async fn batch_delete_channels(pool: &PgPool, ids: &[i64]) -> Result<u64, St
     .bind(ids)
     .execute(&mut *tx)
     .await?;
+    if affected > 0 {
+        crate::egress::reconcile(&mut tx).await?;
+    }
     tx.commit().await?;
     Ok(affected)
 }
@@ -286,12 +291,23 @@ pub async fn batch_set_channel_schedule(
     .rows_affected())
 }
 
-/// 复制渠道（对齐 new-api "复制渠道"）：连同 key 与可见组克隆。
+/// 复制渠道（对齐 new-api "复制渠道"）：默认连同 key 与池绑定一并克隆。
 /// 新渠道**默认停用**——避免半配置的复制体立刻进调度。返回新 id；None = 源不存在。
 pub async fn duplicate_channel(
     pool: &PgPool,
     channel_id: i64,
     new_name: &str,
+) -> Result<Option<i64>, StoreError> {
+    duplicate_channel_with_pools(pool, channel_id, new_name, true).await
+}
+
+/// 复制渠道（可按权限范围控制是否克隆 `pool_channels` 绑定：`channel.write.own` 必须为 `false`，
+/// 防止未审核的新渠道借复制直接进入共享路由池）。
+pub async fn duplicate_channel_with_pools(
+    pool: &PgPool,
+    channel_id: i64,
+    new_name: &str,
+    copy_pools: bool,
 ) -> Result<Option<i64>, StoreError> {
     let mut tx = pool.begin().await?;
     let new_id = sqlx::query_scalar!(
@@ -329,10 +345,12 @@ pub async fn duplicate_channel(
                 CASE WHEN status IN (5, 6) THEN last_error END
            FROM channel_keys WHERE channel_id = $1"
     ).bind(channel_id).bind(new_id).execute(&mut *tx).await?;
-    sqlx::query(
-        "INSERT INTO pool_channels (pool_code,channel_id,priority_override,weight_override,role,enabled,tags,model_filter)
-         SELECT pool_code,$2,priority_override,weight_override,role,enabled,tags,model_filter FROM pool_channels WHERE channel_id=$1"
-    ).bind(channel_id).bind(new_id).execute(&mut *tx).await?;
+    if copy_pools {
+        sqlx::query(
+            "INSERT INTO pool_channels (pool_code,channel_id,priority_override,weight_override,role,enabled,tags,model_filter)
+             SELECT pool_code,$2,priority_override,weight_override,role,enabled,tags,model_filter FROM pool_channels WHERE channel_id=$1"
+        ).bind(channel_id).bind(new_id).execute(&mut *tx).await?;
+    }
     crate::egress::reconcile(&mut tx).await?;
     tx.commit().await?;
     Ok(Some(new_id))

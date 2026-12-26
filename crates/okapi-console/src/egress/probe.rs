@@ -42,13 +42,37 @@ pub(super) async fn probe_target(
     Ok(target.to_owned())
 }
 
-/// 错误摘要里不能带出代理密码。
+fn percent_decode_lossy(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let Ok(hex_str) = std::str::from_utf8(&bytes[i + 1..i + 3])
+            && let Ok(val) = u8::from_str_radix(hex_str, 16)
+        {
+            out.push(val);
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// 错误摘要里不能带出代理密码（同时覆盖百分号编码态与解码原文，防止底层传输报错泄露明文口令）。
 pub(super) fn scrub(detail: &str, proxy_url: &str) -> String {
     let mut clean = detail.replace(proxy_url, "[proxy]");
     if let Ok(url) = reqwest::Url::parse(proxy_url)
         && let Some(password) = url.password().filter(|p| !p.is_empty())
     {
         clean = clean.replace(password, "***");
+        let decoded = percent_decode_lossy(password);
+        if !decoded.is_empty() && decoded != password {
+            clean = clean.replace(&decoded, "***");
+        }
     }
     clean
 }

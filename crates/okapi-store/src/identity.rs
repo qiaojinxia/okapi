@@ -366,9 +366,7 @@ fn totp_at(secret: &[u8], counter: u64) -> u32 {
 const TOTP_MAGIC_V2: [u8; 4] = *b"okt2";
 const TOTP_DOMAIN_V2: &[u8] = b"okapi:totp:v2";
 
-/// AES-256-GCM + HKDF-SHA256 域隔离信封加密（`okt2 || key_id(8B) || nonce(12B) || ct`）。
-pub fn seal_totp_secret(master_key_spec: &str, secret: &[u8]) -> Result<Vec<u8>, StoreError> {
-    let ring = KeyRing::parse(master_key_spec)?;
+fn seal_totp_with_ring(ring: &KeyRing, secret: &[u8]) -> Result<Vec<u8>, StoreError> {
     ring.seal_v2(
         TOTP_MAGIC_V2,
         TOTP_DOMAIN_V2,
@@ -378,12 +376,10 @@ pub fn seal_totp_secret(master_key_spec: &str, secret: &[u8]) -> Result<Vec<u8>,
     )
 }
 
-/// 解密 TOTP 密钥：优先按 `okt2` HKDF 域隔离信封解，兼容历史 v1（`nonce(12B) || ct`）与密钥环轮换。
-pub fn open_totp_secret(master_key_spec: &str, sealed: &[u8]) -> Result<Vec<u8>, StoreError> {
+fn open_totp_with_ring(ring: &KeyRing, sealed: &[u8]) -> Result<Vec<u8>, StoreError> {
     if sealed.len() < 12 {
         return Err(StoreError::InvalidData("totp_ciphertext_too_short"));
     }
-    let ring = KeyRing::parse(master_key_spec)?;
     if sealed.starts_with(&TOTP_MAGIC_V2)
         && sealed.len() >= V2_MIN_LEN
         && let Ok(plain) = ring.open_v2(
@@ -408,11 +404,24 @@ pub fn open_totp_secret(master_key_spec: &str, sealed: &[u8]) -> Result<Vec<u8>,
     Err(StoreError::InvalidData("totp_open_failed"))
 }
 
-/// 将存量 v1 或旧主密钥加密的 `users.totp_secret_ciphertext` 轮换为当前活跃密钥 `okt2`（逐行 CAS）。
+/// AES-256-GCM + HKDF-SHA256 域隔离信封加密（`okt2 || key_id(8B) || nonce(12B) || ct`）。
+pub fn seal_totp_secret(master_key_spec: &str, secret: &[u8]) -> Result<Vec<u8>, StoreError> {
+    let ring = KeyRing::parse(master_key_spec)?;
+    seal_totp_with_ring(&ring, secret)
+}
+
+/// 解密 TOTP 密钥：优先按 `okt2` HKDF 域隔离信封解，兼容历史 v1（`nonce(12B) || ct`）与密钥环轮换。
+pub fn open_totp_secret(master_key_spec: &str, sealed: &[u8]) -> Result<Vec<u8>, StoreError> {
+    let ring = KeyRing::parse(master_key_spec)?;
+    open_totp_with_ring(&ring, sealed)
+}
+
+/// 将存量 v1 或旧主密钥加密的 `users.totp_secret_ciphertext` 轮换为当前活跃密钥 `okt2`（逐行 CAS + 冲突重试）。
 pub async fn rotate_existing_totp(
     pool: &PgPool,
     master_key_spec: &str,
 ) -> Result<SealStats, StoreError> {
+    const MAX_CAS_RETRIES: usize = 3;
     let ring = KeyRing::parse(master_key_spec)?;
     let rows: Vec<(i64, Vec<u8>)> = sqlx::query_as(
         "SELECT id, totp_secret_ciphertext FROM users \
@@ -421,27 +430,53 @@ pub async fn rotate_existing_totp(
     .fetch_all(pool)
     .await?;
     let mut stats = SealStats::default();
-    for (user_id, stored) in rows {
-        if ring.is_current_v2(TOTP_MAGIC_V2, &stored) {
-            stats.already_sealed += 1;
-            continue;
+    for (user_id, mut stored) in rows {
+        let mut resolved = false;
+        for attempt in 0..=MAX_CAS_RETRIES {
+            if ring.is_current_v2(TOTP_MAGIC_V2, &stored) {
+                stats.already_sealed += 1;
+                resolved = true;
+                break;
+            }
+            let Ok(plain) = open_totp_with_ring(&ring, &stored) else {
+                stats.unreadable.push(user_id);
+                resolved = true;
+                break;
+            };
+            let resealed = seal_totp_with_ring(&ring, &plain)?;
+            let affected = sqlx::query(
+                "UPDATE users SET totp_secret_ciphertext = $2, updated_at = now() \
+                 WHERE id = $1 AND totp_secret_ciphertext = $3",
+            )
+            .bind(user_id)
+            .bind(resealed)
+            .bind(&stored)
+            .execute(pool)
+            .await?
+            .rows_affected();
+            if affected > 0 {
+                stats.sealed += affected;
+                resolved = true;
+                break;
+            }
+            if attempt == MAX_CAS_RETRIES {
+                break;
+            }
+            let fresh: Option<Option<Vec<u8>>> =
+                sqlx::query_scalar("SELECT totp_secret_ciphertext FROM users WHERE id = $1")
+                    .bind(user_id)
+                    .fetch_optional(pool)
+                    .await?;
+            if let Some(next) = fresh.flatten() {
+                stored = next;
+            } else {
+                resolved = true;
+                break;
+            }
         }
-        let Ok(plain) = open_totp_secret(master_key_spec, &stored) else {
-            stats.unreadable.push(user_id);
-            continue;
-        };
-        let resealed = seal_totp_secret(master_key_spec, &plain)?;
-        let affected = sqlx::query(
-            "UPDATE users SET totp_secret_ciphertext = $2, updated_at = now() \
-             WHERE id = $1 AND totp_secret_ciphertext = $3",
-        )
-        .bind(user_id)
-        .bind(resealed)
-        .bind(&stored)
-        .execute(pool)
-        .await?
-        .rows_affected();
-        stats.sealed += affected;
+        if !resolved {
+            stats.conflicts.push(user_id);
+        }
     }
     Ok(stats)
 }

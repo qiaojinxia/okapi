@@ -179,7 +179,15 @@ impl CoreState {
     /// 直接读库、不经缓存。认证链接用的站点地址、OAuth 与支付凭据这类设置，管理员改了要在每个
     /// 副本上立刻生效，不能吃缓存的 60 秒 TTL；[`Self::try_setting_cached`] 未命中时也走这里。
     pub async fn setting_fresh(&self, key: &str) -> Result<Option<serde_json::Value>, AppError> {
-        Ok(okapi_store::admin::get_setting(&self.pg, key).await?)
+        let Some(value) = okapi_store::admin::get_setting(&self.pg, key).await? else {
+            return Ok(None);
+        };
+        let opened = okapi_store::settings_crypto::open_setting_value(
+            self.master_key.as_deref(),
+            key,
+            value,
+        )?;
+        Ok(Some(opened))
     }
 
     /// Typed settings read: absence is cacheable; database failure is not absence.

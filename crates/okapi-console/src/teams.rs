@@ -133,6 +133,14 @@ pub async fn upsert_member(
     if !matches!(req.role.as_str(), "admin" | "member") {
         return Err(AppError::bad_request().with_param("role"));
     }
+    let actor_is_owner = role.as_deref() == Some("owner");
+    // 仅 owner 可指派 admin 角色；非 owner 禁止修改自身（防止 admin 自我解除月限额）。
+    if !actor_is_owner && (req.role == "admin" || req.user_id == actor) {
+        return Err(
+            AppError::new(StatusCode::FORBIDDEN, okapi_api::codes::PERMISSION_DENIED)
+                .with_param("team_role"),
+        );
+    }
     // 负限额在网关判定 spent >= limit 下等于永久封禁该成员；上限只能是不限额(null)或非负
     if req.monthly_spend_limit_micro.is_some_and(|v| v < 0) {
         return Err(AppError::bad_request().with_param("monthly_spend_limit_micro"));
@@ -143,6 +151,7 @@ pub async fn upsert_member(
         req.user_id,
         &req.role,
         req.monthly_spend_limit_micro,
+        actor_is_owner,
     )
     .await?
     {
@@ -156,6 +165,12 @@ pub async fn upsert_member(
             return Err(
                 AppError::new(StatusCode::FORBIDDEN, okapi_api::codes::PERMISSION_DENIED)
                     .with_param("team_owner"),
+            );
+        }
+        UpsertMemberOutcome::ProtectedAdmin => {
+            return Err(
+                AppError::new(StatusCode::FORBIDDEN, okapi_api::codes::PERMISSION_DENIED)
+                    .with_param("team_role"),
             );
         }
         UpsertMemberOutcome::Updated => {}

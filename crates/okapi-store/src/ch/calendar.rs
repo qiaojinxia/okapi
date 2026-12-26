@@ -167,46 +167,70 @@ fn calendar_functions(sql: &str, zone: &str) -> String {
 }
 
 fn expand_daily_references(sql: &str, name: &str, select: &str, zone: &str) -> String {
-    let mut sql = sql.to_owned();
-    for keyword in ["FROM", "JOIN"] {
-        let marker = format!("{keyword} {name}");
-        let mut replaced = String::with_capacity(sql.len());
-        let mut cursor = 0;
-        for (start, _) in sql.match_indices(&marker) {
-            let end = start + marker.len();
-            if sql
-                .as_bytes()
-                .get(end)
-                .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
-            {
-                continue;
+    let bytes = sql.as_bytes();
+    let len = bytes.len();
+    let mut replaced = String::with_capacity(len + 64);
+    let mut cursor = 0usize;
+    let mut i = 0usize;
+    let mut prev_kw: Option<(usize, &str)> = None;
+
+    while i < len {
+        match bytes[i] {
+            b' ' | b'\t' | b'\r' | b'\n' => {
+                i += 1;
             }
-            let scoped = super::population::reference_scope(name, &sql[end..]).map_or_else(
-                || select.to_owned(),
-                |predicate| scope::apply(select, predicate, zone),
-            );
-            replaced.push_str(&sql[cursor..start]);
-            let _ = write!(replaced, "{keyword} ({scoped})");
-            if !has_alias(&sql[end..]) {
-                let _ = write!(replaced, " AS {name}");
+            b if b.is_ascii_alphabetic() || b == b'_' => {
+                let start = i;
+                i += 1;
+                while i < len && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                    i += 1;
+                }
+                let word = &sql[start..i];
+                if let Some((kw_start, kw)) = prev_kw.take()
+                    && word == name
+                {
+                    let scoped = super::population::reference_scope(name, &sql[i..]).map_or_else(
+                        || select.to_owned(),
+                        |predicate| scope::apply(select, predicate, zone),
+                    );
+                    replaced.push_str(&sql[cursor..kw_start]);
+                    let _ = write!(replaced, "{kw} ({scoped})");
+                    if !has_alias(&sql[i..]) {
+                        let _ = write!(replaced, " AS {name}");
+                    }
+                    cursor = i;
+                } else if word.eq_ignore_ascii_case("FROM") || word.eq_ignore_ascii_case("JOIN") {
+                    prev_kw = Some((start, word));
+                }
             }
-            cursor = end;
+            _ => {
+                prev_kw = None;
+                i += 1;
+            }
         }
-        replaced.push_str(&sql[cursor..]);
-        sql = replaced;
     }
-    sql
+    replaced.push_str(&sql[cursor..]);
+    replaced
 }
 
 fn has_alias(suffix: &str) -> bool {
-    let word = suffix.split_whitespace().next().unwrap_or_default();
-    word == "AS"
-        || word.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-            && ![
-                "WHERE", "GROUP", "ORDER", "LIMIT", "UNION", "FORMAT", "HAVING", "JOIN", "LEFT",
-                "RIGHT", "INNER", "OUTER", "FULL", "CROSS", "ON", "USING",
-            ]
-            .contains(&word)
+    let word = suffix
+        .split_whitespace()
+        .next()
+        .unwrap_or_default()
+        .trim_end_matches([',', ';', ')']);
+    if word.eq_ignore_ascii_case("AS") {
+        return true;
+    }
+    word.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && ![
+            "WHERE", "PREWHERE", "GROUP", "ORDER", "LIMIT", "UNION", "FORMAT", "HAVING", "JOIN",
+            "LEFT", "RIGHT", "INNER", "OUTER", "FULL", "CROSS", "ON", "USING", "SETTINGS", "FINAL",
+            "GLOBAL", "ANY", "ALL", "SEMI", "ANTI", "ASOF", "ARRAY", "SAMPLE", "WINDOW", "QUALIFY",
+            "INTO",
+        ]
+        .iter()
+        .any(|kw| word.eq_ignore_ascii_case(kw))
 }
 
 #[cfg(test)]

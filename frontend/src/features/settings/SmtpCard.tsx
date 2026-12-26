@@ -71,14 +71,15 @@ export function SmtpCard() {
   const queryClient = useQueryClient()
   const [draft, setDraft] = useState<Draft | null>(null)
   const [testTo, setTestTo] = useState('')
-  const current = useAdminSetting<{ value: unknown }>('smtp', { retry: false })
+  const current = useAdminSetting('smtp', { retry: false })
   const canWrite = current.canWrite
+  const redactedReadOnly = !canWrite && current.data?.is_secret === true && current.data?.configured === true && current.data?.value == null
   const saved = readSmtp(current.data?.value)
   const form = draft?.value ?? saved ?? EMPTY
   const portText = draft?.port ?? (form.port === 0 ? '' : String(form.port))
   const port = readPort(portText)
   const patch = (next: Partial<Smtp>) => setDraft({ value: { ...form, ...next }, port: portText })
-  const configured = !!saved?.host.trim() && !!saved.from_address.trim()
+  const configured = redactedReadOnly || (!!saved?.host.trim() && !!saved.from_address.trim())
   const hostFilled = form.host.trim() !== ''
   const fromValid = !hostFilled || validEmail(form.from_address)
   const replyValid = validReplyTo(form.reply_to)
@@ -125,6 +126,7 @@ export function SmtpCard() {
     </CardHeader>
     <CardContent className="px-4 sm:px-5">
       {current.isPending ? <LoadingState /> : current.isError ? <ErrorState message={describeError(current.error)} onRetry={() => void current.refetch()} />
+        : redactedReadOnly ? <p className="text-xs leading-5 text-muted-foreground">{t('admin:settingSecretsHidden')}</p>
         : saved === null ? <ErrorState message={t('admin:smtpConfigInvalid')} onRetry={() => void current.refetch()} /> :
           <fieldset disabled={busy || !canWrite} aria-busy={busy} className="flex min-w-0 flex-col gap-5">
             <p className="text-xs leading-5 text-muted-foreground">{t('admin:smtpHint')}</p>

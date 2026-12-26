@@ -188,6 +188,8 @@ const FORWARD_REQ_HEADERS: &[&str] = &[
     "x-session-id",
     "x-forwarded-for",
     "x-real-ip",
+    "cf-connecting-ip",
+    "true-client-ip",
     "x-okapi-edge-key",
 ];
 
@@ -210,8 +212,10 @@ impl HttpDataPlaneBridge {
             "gateway_internal_url must be an http/https URL with a host"
         );
         let client = reqwest::Client::builder()
+            .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(10))
+            .read_timeout(Duration::from_secs(300))
             .pool_max_idle_per_host(32)
             .build()
             .map_err(|err| anyhow::anyhow!("http data-plane bridge client: {err}"))?;
@@ -248,7 +252,7 @@ impl HttpDataPlaneBridge {
         let mut req = self.client.post(&url);
         let mut has_content_type = false;
         for &name in FORWARD_REQ_HEADERS {
-            if let Some(val) = headers.get(name) {
+            for val in headers.get_all(name) {
                 if name == "content-type" {
                     has_content_type = true;
                 }

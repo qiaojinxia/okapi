@@ -212,14 +212,23 @@ pub async fn complete_batch(pg: &PgPool, id: Uuid) -> Result<(), StoreError> {
     .fetch_optional(&mut *tx)
     .await?;
     if completed.is_some() {
+        // 先按主键升序锁行再更新，避免与并发 relay/lease 更新交叉持锁触发 PG 40P01 死锁。
         sqlx::query(
-            "UPDATE billing_outbox o
+            "WITH targets AS (
+                 SELECT o.id
+                 FROM billing_outbox o
+                 JOIN billing_ch_events e
+                   ON e.batch_id = $1
+                  AND o.event_id = CASE WHEN e.event_key LIKE 'outbox:%'
+                      THEN substring(e.event_key FROM 8)::uuid END
+                 ORDER BY o.id
+                 FOR UPDATE OF o
+             )
+             UPDATE billing_outbox o
              SET status = 1, published_at = COALESCE(o.published_at, now()),
                  ch_batch_id = $1, next_retry_at = NULL
-             FROM billing_ch_events e
-             WHERE e.batch_id = $1
-               AND o.event_id = CASE WHEN e.event_key LIKE 'outbox:%'
-                   THEN substring(e.event_key FROM 8)::uuid END",
+             FROM targets t
+             WHERE o.id = t.id",
         )
         .bind(id)
         .execute(&mut *tx)
@@ -257,16 +266,25 @@ pub async fn record_batch_failure(
         return Ok(());
     }
     sqlx::query(
-        "UPDATE billing_outbox o
-         SET status = CASE WHEN b.status = 2 THEN 2 ELSE o.status END,
-             retry_count = b.retry_count,
-             next_retry_at = b.next_retry_at,
-             ch_batch_id = b.id
-         FROM billing_ch_events e
-         JOIN billing_ch_batches b ON b.id = e.batch_id
-         WHERE b.id = $1
-           AND o.event_id = CASE WHEN e.event_key LIKE 'outbox:%'
-               THEN substring(e.event_key FROM 8)::uuid END",
+        "WITH targets AS (
+             SELECT o.id, b.status AS batch_status, b.retry_count AS batch_retry_count,
+                    b.next_retry_at AS batch_next_retry_at, b.id AS batch_id
+             FROM billing_outbox o
+             JOIN billing_ch_events e
+               ON e.batch_id = $1
+              AND o.event_id = CASE WHEN e.event_key LIKE 'outbox:%'
+                  THEN substring(e.event_key FROM 8)::uuid END
+             JOIN billing_ch_batches b ON b.id = e.batch_id
+             ORDER BY o.id
+             FOR UPDATE OF o
+         )
+         UPDATE billing_outbox o
+         SET status = CASE WHEN t.batch_status = 2 THEN 2 ELSE o.status END,
+             retry_count = t.batch_retry_count,
+             next_retry_at = t.batch_next_retry_at,
+             ch_batch_id = t.batch_id
+         FROM targets t
+         WHERE o.id = t.id",
     )
     .bind(id)
     .execute(&mut *tx)
@@ -335,13 +353,21 @@ pub async fn apply_relay_outcomes(
     let mut tx = pg.begin().await?;
     if !update.published_ids.is_empty() {
         sqlx::query(
-            "UPDATE billing_outbox o
+            "WITH targets AS (
+                 SELECT o.id
+                 FROM billing_outbox o
+                 JOIN UNNEST($1::bigint[], $2::timestamptz[]) AS c(id, lease_at)
+                   ON o.id = c.id
+                 WHERE o.status = 0
+                   AND o.ch_batch_id IS NULL
+                   AND o.next_retry_at = c.lease_at
+                 ORDER BY o.id
+                 FOR UPDATE OF o
+             )
+             UPDATE billing_outbox o
              SET status = 1, published_at = now(), stats_protocol = 1, next_retry_at = NULL
-             FROM UNNEST($1::bigint[], $2::timestamptz[]) AS c(id, lease_at)
-             WHERE o.id = c.id
-               AND o.status = 0
-               AND o.ch_batch_id IS NULL
-               AND o.next_retry_at = c.lease_at",
+             FROM targets t
+             WHERE o.id = t.id",
         )
         .bind(update.published_ids)
         .bind(update.published_leases)
@@ -350,14 +376,22 @@ pub async fn apply_relay_outcomes(
     }
     if !update.dead_ids.is_empty() {
         sqlx::query(
-            "WITH claimed AS (
-                 UPDATE billing_outbox o
-                 SET status = 2, retry_count = o.retry_count + 1, next_retry_at = NULL
-                 FROM UNNEST($1::bigint[], $2::timestamptz[]) AS c(id, lease_at)
-                 WHERE o.id = c.id
-                   AND o.status = 0
+            "WITH targets AS (
+                 SELECT o.id
+                 FROM billing_outbox o
+                 JOIN UNNEST($1::bigint[], $2::timestamptz[]) AS c(id, lease_at)
+                   ON o.id = c.id
+                 WHERE o.status = 0
                    AND o.ch_batch_id IS NULL
                    AND o.next_retry_at = c.lease_at
+                 ORDER BY o.id
+                 FOR UPDATE OF o
+             ),
+             claimed AS (
+                 UPDATE billing_outbox o
+                 SET status = 2, retry_count = o.retry_count + 1, next_retry_at = NULL
+                 FROM targets t
+                 WHERE o.id = t.id
                  RETURNING o.event_id, o.payload, o.retry_count
              )
              INSERT INTO billing_dlq (source, payload, error, retry_count, event_key)
@@ -372,14 +406,22 @@ pub async fn apply_relay_outcomes(
     }
     if !update.retry_ids.is_empty() {
         sqlx::query(
-            "UPDATE billing_outbox o
+            "WITH targets AS (
+                 SELECT o.id
+                 FROM billing_outbox o
+                 JOIN UNNEST($1::bigint[], $2::timestamptz[]) AS c(id, lease_at)
+                   ON o.id = c.id
+                 WHERE o.status = 0
+                   AND o.ch_batch_id IS NULL
+                   AND o.next_retry_at = c.lease_at
+                 ORDER BY o.id
+                 FOR UPDATE OF o
+             )
+             UPDATE billing_outbox o
              SET retry_count = o.retry_count + 1,
                  next_retry_at = now() + make_interval(secs => least(300, 5 * power(2, least(o.retry_count, 6))))
-             FROM UNNEST($1::bigint[], $2::timestamptz[]) AS c(id, lease_at)
-             WHERE o.id = c.id
-               AND o.status = 0
-               AND o.ch_batch_id IS NULL
-               AND o.next_retry_at = c.lease_at",
+             FROM targets t
+             WHERE o.id = t.id",
         )
         .bind(update.retry_ids)
         .bind(update.retry_leases)

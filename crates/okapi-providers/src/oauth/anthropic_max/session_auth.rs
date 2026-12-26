@@ -79,7 +79,10 @@ fn is_valid_session_key(key: &str) -> bool {
         return false;
     };
     let bytes = rest.as_bytes();
-    if bytes.len() < 4 || !bytes[0].is_ascii_digit() || !bytes[1].is_ascii_digit() || bytes[2] != b'-'
+    if bytes.len() < 4
+        || !bytes[0].is_ascii_digit()
+        || !bytes[1].is_ascii_digit()
+        || bytes[2] != b'-'
     {
         return false;
     }
@@ -119,6 +122,7 @@ pub async fn authorize(ctx: SessionAuthContext<'_>) -> Result<Tokens, SessionAut
         &pkce,
     )
     .await?;
+    #[allow(clippy::drop_non_drop)]
     drop(browser);
     let token_url = ctx
         .token_url
@@ -184,7 +188,11 @@ fn select_organization(orgs: &[Organization], requested: Option<&str>) -> Option
     }
     orgs.iter()
         .filter(valid)
-        .find(|o| o.capabilities.iter().any(|c| c.eq_ignore_ascii_case("chat")))
+        .find(|o| {
+            o.capabilities
+                .iter()
+                .any(|c| c.eq_ignore_ascii_case("chat"))
+        })
         .or_else(|| orgs.iter().find(valid))
         .map(|o| o.uuid.trim().to_owned())
 }
@@ -387,11 +395,7 @@ fn classify_web_error(
     })
 }
 
-fn is_cloudflare_challenge(
-    status: u16,
-    headers: &reqwest::header::HeaderMap,
-    body: &[u8],
-) -> bool {
+fn is_cloudflare_challenge(status: u16, headers: &reqwest::header::HeaderMap, body: &[u8]) -> bool {
     if headers
         .get("cf-mitigated")
         .and_then(|v| v.to_str().ok())
@@ -493,7 +497,10 @@ mod tests {
             "foo=1; bar=2",
         ] {
             assert!(
-                matches!(normalize_session_key(bad), Err(SessionAuthError::InvalidFormat)),
+                matches!(
+                    normalize_session_key(bad),
+                    Err(SessionAuthError::InvalidFormat)
+                ),
                 "{bad}"
             );
         }
@@ -511,7 +518,10 @@ mod tests {
                 capabilities: vec!["chat".into(), "claude_max".into()],
             },
         ];
-        assert_eq!(select_organization(&orgs, None).as_deref(), Some("org-chat"));
+        assert_eq!(
+            select_organization(&orgs, None).as_deref(),
+            Some("org-chat")
+        );
         assert_eq!(
             select_organization(&orgs, Some("org-api")).as_deref(),
             Some("org-api")
@@ -764,7 +774,9 @@ mod tests {
         let app = axum::Router::new()
             .route(
                 "/api/organizations",
-                get(|| async { axum::Json(serde_json::json!([{"uuid": "org-1", "capabilities": ["chat"]}])) }),
+                get(|| async {
+                    axum::Json(serde_json::json!([{"uuid": "org-1", "capabilities": ["chat"]}]))
+                }),
             )
             .route(
                 "/v1/oauth/org-1/authorize",

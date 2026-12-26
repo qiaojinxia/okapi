@@ -10,6 +10,7 @@ use std::pin::Pin;
 use std::time::Duration;
 
 const PASS_TIMEOUT: Duration = Duration::from_mins(5);
+const PROBE_TIMEOUT: Duration = Duration::from_secs(90);
 
 pub struct PassRequest {
     pub method: reqwest::Method,
@@ -74,13 +75,13 @@ impl PassUpstream {
             self.http.request(&outbound, req.method, req.url)?
         };
         let mut builder = builder
-            .timeout(PASS_TIMEOUT)
+            .timeout(if probe { PROBE_TIMEOUT } else { PASS_TIMEOUT })
             .header(req.auth_header.as_str(), req.auth_value.as_str());
         if let Some(ct) = &req.content_type {
             builder = builder.header(reqwest::header::CONTENT_TYPE, ct.as_str());
         }
         if !req.body.is_empty() {
-            builder = builder.body(req.body.to_vec());
+            builder = builder.body(req.body);
         }
 
         let resp = builder

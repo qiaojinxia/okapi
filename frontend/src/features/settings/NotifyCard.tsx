@@ -62,8 +62,9 @@ export function NotifyCard() {
   const sequence = useRef(0)
   const focusAfterDelete = useRef<string | null>(null)
   const formRef = useRef<HTMLFormElement>(null)
-  const current = useAdminSetting<{ value: unknown }>('notify_channels', { retry: false })
+  const current = useAdminSetting('notify_channels', { retry: false })
   const canWrite = current.canWrite
+  const redactedReadOnly = !canWrite && current.data?.is_secret === true && current.data?.configured === true && current.data?.value == null
   const loaded = useMemo(() => readChannels(current.data?.value)?.map((channel, index) => ({
     id: `saved-${index}`, channel, interval: String(channel.min_interval_secs ?? 300),
   })) ?? null, [current.data])
@@ -128,10 +129,13 @@ export function NotifyCard() {
   return <Card className="min-w-0">
     <CardHeader className="flex-row flex-wrap items-center justify-between gap-2">
       <CardTitle>{t('admin:notify')}</CardTitle>
-      {current.isSuccess && loaded !== null && <Badge variant="outline">{t('common:resultCount', { n: list.length })}</Badge>}
+      {redactedReadOnly
+        ? <Badge variant="outline">{t('admin:smtpConfigured')}</Badge>
+        : current.isSuccess && loaded !== null && <Badge variant="outline">{t('common:resultCount', { n: list.length })}</Badge>}
     </CardHeader>
     <CardContent className="px-4 sm:px-5">
       {current.isPending ? <LoadingState /> : current.isError ? <ErrorState message={describeError(current.error)} onRetry={() => void current.refetch()} />
+        : redactedReadOnly ? <EmptyState hint={t('admin:settingSecretsHidden')} />
         : loaded === null ? <ErrorState message={t('admin:notifyConfigInvalid')} onRetry={() => void current.refetch()} /> :
           <form ref={formRef} noValidate onSubmit={(event) => { event.preventDefault(); submit() }}>
             <fieldset disabled={save.isPending || !canWrite} aria-busy={save.isPending} className="flex min-w-0 flex-col gap-4">

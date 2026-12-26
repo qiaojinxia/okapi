@@ -30,6 +30,7 @@ pub struct Notifier {
     pg: PgPool,
     redis: Client,
     http: reqwest::Client,
+    master_key: Option<std::sync::Arc<str>>,
 }
 
 impl Notifier {
@@ -40,6 +41,7 @@ impl Notifier {
             redis,
             http: okapi_providers::http::guarded_direct_client()
                 .expect("guarded outbound HTTP client builds"),
+            master_key: None,
         }
     }
 
@@ -50,13 +52,32 @@ impl Notifier {
             pg,
             redis,
             http: http.direct_probe_client(),
+            master_key: None,
         }
+    }
+
+    /// 注入集群主密钥环，用于透明解密 `settings.notify_channels` 与 `settings.smtp` 中的 `oks2:` 密文。
+    #[must_use]
+    pub fn with_master_key(mut self, master_key: Option<&str>) -> Self {
+        self.master_key = master_key.map(std::sync::Arc::from);
+        self
     }
 
     /// 事件分发：读通道配置 → 订阅过滤 → 频率闸 → webhook POST。
     pub async fn dispatch(&self, event: &str, payload: &Value) {
         let channels = match store::notify_channels_config(&self.pg).await {
-            Ok(channels) => channels,
+            Ok(Some(raw)) => match okapi_store::settings_crypto::open_setting_value(
+                self.master_key.as_deref(),
+                "notify_channels",
+                raw,
+            ) {
+                Ok(opened) => Some(opened),
+                Err(error) => {
+                    tracing::error!(event, %error, "notification configuration could not be decrypted");
+                    return;
+                }
+            },
+            Ok(None) => None,
             Err(error) => {
                 tracing::error!(event, %error, "notification configuration could not be read");
                 return;
@@ -163,7 +184,12 @@ impl Notifier {
         if recipients.is_empty() {
             return false;
         }
-        let mailer = match okapi_kernel::mail::Mailer::from_pg(&self.pg).await {
+        let mailer = match okapi_kernel::mail::Mailer::from_pg_with_key(
+            &self.pg,
+            self.master_key.as_deref(),
+        )
+        .await
+        {
             Ok(m) => m,
             Err(okapi_kernel::mail::MailError::NotConfigured) => {
                 tracing::warn!(event, "email 通知通道跳过：SMTP 未配置");

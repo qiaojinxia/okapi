@@ -70,6 +70,12 @@ pub struct AuthedKey {
     /// 登录 key 只在请求带着这条会话的 cookie、且会话仍有效时可用（gateway::auth 校验）。
     #[serde(default)]
     pub session_hash: Option<String>,
+    /// 该 key 是否被单独覆盖了定价分组（`api_keys.group_override IS NOT NULL`）。
+    #[serde(default)]
+    pub has_group_override: bool,
+    /// 该 key 是否被单独钉住了渠道池（`api_keys.pool_override IS NOT NULL`）。
+    #[serde(default)]
+    pub has_pool_override: bool,
 }
 
 impl AuthedKey {
@@ -164,6 +170,8 @@ impl AuthedKey {
             || self.daily_token_limit.is_some()
             || self.max_concurrency.is_some()
             || self.scopes.as_deref().is_some_and(|list| !list.is_empty())
+            || self.has_group_override
+            || self.has_pool_override
     }
 
     /// 能力作用域检查：未配置 / 空数组 = 不限；配置了则目标作用域必须命中（`*` 通配）。
@@ -248,6 +256,8 @@ struct KeyIdentityRow {
     group_rpm_limit: Option<i32>,
     group_rph_limit: Option<i32>,
     pools: Vec<String>,
+    has_group_override: bool,
+    has_pool_override: bool,
 }
 
 /// 按 key 哈希查找（SHA-256 hex；明文不落库）。
@@ -279,6 +289,7 @@ pub async fn find_key_by_hash(
                    k.scopes,
                    k.expires_at,
                    k.member_user_id,
+                   k.group_override,
                    k.pool_override,
                    tm.monthly_spend_limit_micro AS member_monthly_limit_micro,
                    mu.status AS member_status,
@@ -330,7 +341,9 @@ pub async fn find_key_by_hash(
                         (SELECT array_agg(gp.pool_code::text ORDER BY gp.position)
                            FROM price_group_pools gp WHERE gp.group_code = r.group_code),
                         ARRAY['default'])
-               END AS pools
+               END AS pools,
+               (r.group_override IS NOT NULL) AS has_group_override,
+               (r.pool_override IS NOT NULL) AS has_pool_override
         FROM resolved r
         LEFT JOIN price_groups pg ON pg.group_code = r.group_code
         ",
@@ -386,6 +399,8 @@ pub async fn find_key_by_hash(
         member_user_id: r.member_user_id,
         member_monthly_limit_micro: r.member_monthly_limit_micro,
         session_hash: r.session_hash,
+        has_group_override: r.has_group_override,
+        has_pool_override: r.has_pool_override,
     }))
 }
 
@@ -476,6 +491,8 @@ pub async fn find_user_session_actor(
         member_user_id: None,
         member_monthly_limit_micro: None,
         session_hash: Some(session_hash),
+        has_group_override: false,
+        has_pool_override: false,
     }))
 }
 

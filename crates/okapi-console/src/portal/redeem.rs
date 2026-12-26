@@ -118,7 +118,7 @@ async fn audit_redemption_claim(
 ) {
     super::super::audit::record_event(
         state,
-        &format!("user:{}", key.user_id),
+        &format!("user:{}", key.actor_user_id()),
         "redemption.claim",
         &claimed.code_id.to_string(),
         json!({

@@ -93,6 +93,12 @@ pub async fn ledger(
     Query(q): Query<LedgerQuery>,
 ) -> Result<Json<Value>, AppError> {
     let key = authenticate(&state, &headers).await?;
+    if crate::console_auth::pinned_portal_key_id(&key).is_some() {
+        return Err(AppError::new(
+            axum::http::StatusCode::FORBIDDEN,
+            okapi_api::codes::PERMISSION_DENIED,
+        ));
+    }
     let limit = q.limit.clamp(1, 200);
     let rows =
         okapi_store::payments::list_user_ledger_events(&state.pg, key.user_id, q.before, limit)
@@ -165,6 +171,12 @@ pub async fn orders(
     Query(q): Query<LedgerQuery>,
 ) -> Result<Json<Value>, AppError> {
     let key = authenticate(&state, &headers).await?;
+    if crate::console_auth::pinned_portal_key_id(&key).is_some() {
+        return Err(AppError::new(
+            axum::http::StatusCode::FORBIDDEN,
+            okapi_api::codes::PERMISSION_DENIED,
+        ));
+    }
     let limit = q.limit.clamp(1, 200);
     let data =
         okapi_store::payments::list_user_recharge_orders(&state.pg, key.user_id, q.before, limit)

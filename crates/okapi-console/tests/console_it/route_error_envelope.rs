@@ -112,6 +112,8 @@ fn public_endpoint(endpoint: &Endpoint) -> bool {
                     | "/auth/login"
                     | "/auth/logout"
                     | "/pay/callback/stripe"
+                    | "/pay/callback/alipay"
+                    | "/pay/callback/wechat"
             )
         )
 }

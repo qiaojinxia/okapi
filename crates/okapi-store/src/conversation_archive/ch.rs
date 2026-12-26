@@ -273,6 +273,28 @@ pub(super) async fn delete_by_request_id(
 
 pub(super) async fn prune_before(ch: &ChClient, cutoff: DateTime<Utc>) -> Result<(), StoreError> {
     super::ensure_ch_table(ch).await?;
+    // 严格早于 cutoff UTC 日期的整天分区直接 O(1) DROP PARTITION，避免重写大块 data parts。
+    let cutoff_ymd = cutoff.format("%Y%m%d").to_string();
+    let parts_sql = format!(
+        "SELECT DISTINCT partition \
+         FROM system.parts \
+         WHERE database = currentDatabase() \
+           AND table = 'conversation_archives' \
+           AND active = 1 \
+           AND length(partition) = 8 \
+           AND partition < '{cutoff_ymd}' \
+         ORDER BY partition"
+    );
+    if let Ok(rows) = ch.query_json_each_row(&parts_sql).await {
+        for row in rows {
+            let part = ch_str(&row, "partition");
+            if part.len() == 8 && part.bytes().all(|b| b.is_ascii_digit()) {
+                let drop_sql = format!("ALTER TABLE conversation_archives DROP PARTITION '{part}'");
+                let _ = ch.execute(&drop_sql).await;
+            }
+        }
+    }
+    // 边界当天（cutoff 所在 UTC 日）若存在早于 cutoff 的记录，再做轻量 DELETE 收口。
     let cutoff_str = fmt_ch_ts(cutoff);
     let sql = format!(
         "ALTER TABLE conversation_archives DELETE WHERE created_at < toDateTime64('{cutoff_str}', 3, 'UTC') SETTINGS mutations_sync = 0"

@@ -15,12 +15,13 @@
 # console 在 Ingress 之后，请求不是直接的环回连接；没配这个口令时初始化一律 403
 # （setup_token_required），集群里就建不出第一个管理员。初始化完成后可以从 Secret 里去掉。
 ---
-# 连接数总账（扩容前必须核）：每个 pod 各开一套 PG 池，总连接 = Σ(副本数 × OKAPI_PG_POOL)。
+# 连接数总账（扩容前必须核）：每个 pod 各开一套 PG 池（gateway/console/worker 另各占 1 条
+# egress_traffic 专用写连接，且滚动更新 maxSurge 期间会有短时峰值），总连接 = Σ(副本数 × OKAPI_PG_POOL)。
 #   gateway 10（HPA 上限）× 12 = 120
 #   console   2            ×  8 =  16
 #   worker    1            × 16 =  16
-#                              合计 152，另需给迁移/运维/监控留出余量
-# 故 PostgreSQL 的 max_connections 至少要 200。PgBouncer 仅支持 session 模式，
+#                              稳态池上限 152（叠加 egress_traffic 连接与滚动 surge 峰值约 200+），
+# 故 PostgreSQL 的 max_connections 建议 >= 260（最低不少于 200）。PgBouncer 仅支持 session 模式，
 # 或按实际副本上限把这几个值调小——改 HPA maxReplicas 时记得回来一起改。
 apiVersion: apps/v1
 kind: Deployment
@@ -38,8 +39,11 @@ spec:
       # SIGTERM 后 gateway 关监听、排完在途 SSE（IMPLEMENTATION §14.3 口径 5min）再等后台结算
       # 落账（≤30s）才退出；K8s 缺省 30s 就 SIGKILL，长流会被掐在半截、账留在 Redis 预扣
       terminationGracePeriodSeconds: 330
+      automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
         seccompProfile: { type: RuntimeDefault }
       containers:
         - name: gateway
@@ -47,7 +51,16 @@ spec:
           args: ["gateway"]
           securityContext:
             allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
             capabilities: { drop: ["ALL"] }
+          lifecycle:
+            # 滚动摘流宽限：等待 EndpointSlice / kube-proxy / Ingress 摘除该 Pod 再让进程收 SIGTERM 关监听
+            preStop:
+              exec:
+                command: ["/bin/sh", "-c", "sleep 5"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
           envFrom:
             - secretRef: { name: okapi-env }
           env:
@@ -85,6 +98,9 @@ spec:
           resources:
             requests: { cpu: "1", memory: 512Mi }
             limits: { cpu: "4", memory: 2Gi }
+      volumes:
+        - name: tmp
+          emptyDir: {}
 ---
 apiVersion: v1
 kind: Service
@@ -129,8 +145,11 @@ spec:
       # console 也承载付费 SSE（Playground 中继、渠道试用）和它们的后台结算：K8s 缺省 30s 就 SIGKILL，
       # 滚动发布会把在途的流掐在半截。排水口径同 gateway（§14.3）
       terminationGracePeriodSeconds: 330
+      automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
         seccompProfile: { type: RuntimeDefault }
       containers:
         - name: console
@@ -138,12 +157,24 @@ spec:
           args: ["console"]
           securityContext:
             allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
             capabilities: { drop: ["ALL"] }
+          lifecycle:
+            preStop:
+              exec:
+                command: ["/bin/sh", "-c", "sleep 5"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
           envFrom:
             - secretRef: { name: okapi-env }
           env:
             - name: OKAPI_CONSOLE_BIND
               value: 0.0.0.0:8081
+            # 多角色形态启用独立 HTTP 数据面桥接：Playground / 渠道试用中继到 okapi-gateway，
+            # 跳过 console 本地 tokenizer 预热并避免控制面直接承载上游数据面调用。
+            - name: OKAPI_GATEWAY_INTERNAL_URL
+              value: http://okapi-gateway
             # 2 副本 × 8 = 16 条（控制面是点查为主，不需要大池）
             - name: OKAPI_PG_POOL
               value: "8"
@@ -165,6 +196,9 @@ spec:
           resources:
             requests: { cpu: 250m, memory: 256Mi }
             limits: { cpu: "2", memory: 1Gi }
+      volumes:
+        - name: tmp
+          emptyDir: {}
 ---
 apiVersion: v1
 kind: Service
@@ -184,22 +218,33 @@ metadata:
 spec:
   # worker 保持单副本即可（同 README）：对账 / 清扫 / 分区 / 冷却恢复等周期任务不互斥，多副本只是重复劳动。
   # 只有 chsink 吞吐不够时才加——relay/chsink 走 outbox SKIP LOCKED + JetStream durable，多副本安全。
+  # 使用 Recreate 策略避免滚动发布时新旧 worker 短暂双活并叠加双倍 PG 连接。
   replicas: 1
+  strategy:
+    type: Recreate
   selector:
     matchLabels: { app: okapi, role: worker }
   template:
     metadata:
       labels: { app: okapi, role: worker }
     spec:
+      terminationGracePeriodSeconds: 60
+      automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
         seccompProfile: { type: RuntimeDefault }
       containers:
         - name: worker
           image: ghcr.io/qiaojinxia/okapi:latest
           securityContext:
             allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
             capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
           env:
             # worker 做批量写（outbox relay / chsink），池给大些；单副本 × 16 = 16 条
             - name: OKAPI_PG_POOL
@@ -210,6 +255,9 @@ spec:
           resources:
             requests: { cpu: 250m, memory: 256Mi }
             limits: { cpu: "2", memory: 1Gi }
+      volumes:
+        - name: tmp
+          emptyDir: {}
 ---
 apiVersion: policy/v1
 kind: PodDisruptionBudget

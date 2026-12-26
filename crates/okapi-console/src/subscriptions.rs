@@ -194,6 +194,13 @@ pub async fn mine(
     Query(query): Query<SubscriptionQuery>,
 ) -> Result<Json<Value>, AppError> {
     let key = authenticate(&state, &headers).await?;
+    // 团队成员委派 key 与受限个人子 key 只能查看单把密钥视图，不得读取主账户订阅与历史。
+    if crate::console_auth::pinned_portal_key_id(&key).is_some() {
+        return Err(AppError::new(
+            StatusCode::FORBIDDEN,
+            codes::PERMISSION_DENIED,
+        ));
+    }
     Ok(Json(
         current_and_history(&state, key.user_id, query.pending_before).await?,
     ))
@@ -216,6 +223,14 @@ pub async fn checkout(
     ExtractJson(req): ExtractJson<CheckoutReq>,
 ) -> Result<Json<Value>, AppError> {
     let key = authenticate(&state, &headers).await?;
+    // 团队成员委派 key 与受限个人子 key 均不得发起订阅下单（既防止钱包扣款绕过成员/子 key 限额，
+    // 也防止外部网关刷单耗尽主账户下单限流），与会话/财务接口保持同一隔离口径。
+    if crate::console_auth::pinned_portal_key_id(&key).is_some() {
+        return Err(AppError::new(
+            StatusCode::FORBIDDEN,
+            codes::PERMISSION_DENIED,
+        ));
+    }
     let plan = store::find_sub_plan(&state.pg, req.plan_code.trim())
         .await?
         .ok_or_else(|| {
@@ -240,9 +255,7 @@ pub async fn checkout(
         .map_err(|_| AppError::new(StatusCode::BAD_REQUEST, PLAN_NOT_PURCHASABLE))?;
     }
     if req.gateway == "wallet" {
-        // 团队成员 key 花的是团队主账户的钱包：推理走成员月限额，这里一次就能把余额换成订阅、绕过限额，
-        // 所以和轮换密钥一样只许主账户自己的 key
-        if key.member_user_id.is_some() {
+        if key.member_user_id.is_some() || key.is_restricted() {
             return Err(AppError::new(
                 StatusCode::FORBIDDEN,
                 codes::PERMISSION_DENIED,
@@ -331,7 +344,7 @@ pub async fn admin_grant(
     if !exists {
         return Err(AppError::new(StatusCode::NOT_FOUND, codes::NOT_FOUND));
     }
-    let actor_tag = format!("admin:{}", actor.user_id);
+    let actor_tag = format!("admin:{}", actor.actor_user_id());
     let source = crate::idempotency::source(&headers, &actor_tag)?
         .unwrap_or_else(|| format!("{actor_tag}:{}", uuid::Uuid::new_v4()));
     let accepted = store::grant_plan_snapshot(&state.pg, user_id, &source).await?;
@@ -371,7 +384,7 @@ pub async fn admin_cancel(
     let Some(active) = store::active_for_user(&state.pg, user_id).await? else {
         return Err(AppError::new(StatusCode::NOT_FOUND, codes::NOT_FOUND));
     };
-    let actor_tag = format!("admin:{}", actor.user_id);
+    let actor_tag = format!("admin:{}", actor.actor_user_id());
     let ended = cancel(&state, active.id, &actor_tag).await?;
     audit(
         &state,

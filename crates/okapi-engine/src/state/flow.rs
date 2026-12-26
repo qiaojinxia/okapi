@@ -149,6 +149,7 @@ impl AppState {
         Box::pin(self.settle_write_inner(input))
     }
 
+    #[allow(clippy::too_many_lines)]
     async fn settle_write_inner(&self, mut input: okapi_ledger::SettlementInput<'_>) {
         let backlog = BacklogGuard::enter(&self.flow.settle_backlog);
         self.prepare_settlement(&mut input).await;
@@ -207,8 +208,19 @@ impl AppState {
                 let _backlog = backlog;
                 let started = std::time::Instant::now();
                 let mut backoff = std::time::Duration::from_secs(2);
+                let mut draining = state.settlements.subscribe_draining();
                 while started.elapsed() < super::settlement::BACKGROUND_SETTLEMENT_WINDOW {
-                    tokio::time::sleep(backoff).await;
+                    if *draining.borrow() {
+                        let _ = crate::settlement_retry::save(&state, &owned.as_input()).await;
+                        return;
+                    }
+                    tokio::select! {
+                        _ = draining.changed() => {
+                            let _ = crate::settlement_retry::save(&state, &owned.as_input()).await;
+                            return;
+                        }
+                        () = tokio::time::sleep(backoff) => {}
+                    }
                     backoff = (backoff * 2).min(super::settlement::BACKGROUND_SETTLEMENT_MAX_DELAY);
                     let attempt = {
                         let _permit = state.flow.settle_gate.acquire().await;
@@ -220,8 +232,13 @@ impl AppState {
                             tracing::error!(
                                 request_id = %owned.request_id,
                                 error = %err,
-                                "permanent error in background settlement write; aborting"
+                                "permanent error in background settlement write; quarantining"
                             );
+                            let _ = crate::settlement_retry::quarantine_direct(
+                                &state,
+                                &owned.as_input(),
+                            )
+                            .await;
                             return;
                         }
                         Err(_) => {

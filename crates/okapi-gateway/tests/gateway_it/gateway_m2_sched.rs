@@ -202,6 +202,10 @@ struct TestEnv {
 }
 
 async fn setup(channels: &[(&str, i32)]) -> TestEnv {
+    setup_with_ttl(channels, None).await
+}
+
+async fn setup_with_ttl(channels: &[(&str, i32)], snapshot_ttl: Option<Duration>) -> TestEnv {
     okapi_store::test_support::assert_isolated();
     let database_url = std::env::var("DATABASE_URL").expect("需要 DATABASE_URL");
     let redis_url = std::env::var("OKAPI_REDIS_URL").expect("需要 OKAPI_REDIS_URL");
@@ -255,9 +259,12 @@ async fn setup(channels: &[(&str, i32)]) -> TestEnv {
     }
 
     published_pricing::publish(&pg, user_id).await;
-    let state = gateway::build_state(&database_url, &redis_url, "test-node", None, None)
+    let mut state = gateway::build_state(&database_url, &redis_url, "test-node", None, None)
         .await
         .unwrap();
+    if let Some(ttl) = snapshot_ttl {
+        state = state.with_snapshot_ttl(ttl);
+    }
     state
         .ledger
         .credit(user_id, Money::from_micros(10_000_000))
@@ -687,11 +694,12 @@ async fn a_key_the_gateway_takes_out_of_rotation_is_skipped_by_the_next_request(
     }
 }
 
-/// 没人通知的改动（这里是直接改库停掉模型）最多旧一个快照 TTL（5 秒）：模型解析直接查模型目录快照，
+/// 没人通知的改动（这里是直接改库停掉模型）最多旧一个快照 TTL：模型解析直接查模型目录快照，
 /// 前面不再叠 60 秒的进程缓存——以前这一步要等最多两分钟，期间停掉的模型照样接请求。
+/// 生产默认 TTL 为 30s，这里覆盖为 1s 以快速确定性地验证 TTL 硬上限收敛。
 #[tokio::test]
 async fn an_unnotified_model_change_is_seen_within_the_snapshot_ttl() {
-    let env = setup(&[("/ok/v1", 0)]).await;
+    let env = setup_with_ttl(&[("/ok/v1", 0)], Some(Duration::from_secs(1))).await;
     let resp = post_chat(&env, &env.model, None).await;
     assert_eq!(resp.status(), 200);
     let _ = resp.text().await.unwrap();
@@ -701,7 +709,7 @@ async fn an_unnotified_model_change_is_seen_within_the_snapshot_ttl() {
         .execute(&env.pg)
         .await
         .unwrap();
-    tokio::time::sleep(Duration::from_secs(6)).await; // 选路快照 TTL 5s
+    tokio::time::sleep(Duration::from_millis(1500)).await; // 选路快照 TTL 1s（测试覆盖）
     let resp = post_chat(&env, &env.model, None).await;
     let status = resp.status();
     let body = resp.text().await.unwrap();

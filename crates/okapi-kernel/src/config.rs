@@ -1,7 +1,7 @@
 use std::net::SocketAddr;
 
 /// 运行配置（M1：环境变量 + .env；配置中心不引入）。
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Config {
     pub database_url: String,
     pub redis_url: String,
@@ -20,6 +20,29 @@ pub struct Config {
     /// 独立 `console` 角色可选配置的内网 `gateway` 基址（如 `http://okapi-gateway:80`）。
     /// 配置后 `console` 跳过本地数据面/tokenizer 装配，Playground 与渠道试用经流式 HTTP 桥接至 `gateway`。
     pub gateway_internal_url: Option<String>,
+}
+
+impl std::fmt::Debug for Config {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Config")
+            .field("database_url", &"[redacted]")
+            .field("redis_url", &"[redacted]")
+            .field("bind", &self.bind)
+            .field("single_user_mode", &self.single_user_mode)
+            .field("node", &self.node)
+            .field("console_bind", &self.console_bind)
+            .field(
+                "clickhouse_url",
+                &self.clickhouse_url.as_ref().map(|_| "[configured]"),
+            )
+            .field("nats_url", &self.nats_url.as_ref().map(|_| "[configured]"))
+            .field(
+                "master_key",
+                &self.master_key.as_ref().map(|_| "[redacted]"),
+            )
+            .field("gateway_internal_url", &self.gateway_internal_url)
+            .finish()
+    }
 }
 
 impl Config {

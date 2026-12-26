@@ -20,7 +20,7 @@ def backend_permissions() -> set[str]:
 
 
 def frontend_references() -> dict[str, set[str]]:
-    """前端出现的 permission: 'x.y' 或 permission: ['x.y', 'z.w'] → 文件集合。"""
+    """前端出现的 permission: 'x.y' / permission: ['x.y', ...] / can('x.y') / scope('x.y') → 文件集合。"""
     out: dict[str, set[str]] = {}
     for pattern in FRONTEND_GLOBS:
         for path in glob.glob(pattern, recursive=True):
@@ -30,7 +30,20 @@ def frontend_references() -> dict[str, set[str]]:
             for m in re.finditer(r"permission:\s*\[([^\]]+)\]", src, re.DOTALL):
                 for item in re.finditer(r"['\"]([^'\"]+)['\"]", m.group(1)):
                     out.setdefault(item.group(1), set()).add(path)
+            for m in re.finditer(
+                r"\b(?:can|scope|usePermission\(\)|usePermissionScope\(\))\s*\(\s*['\"]([^'\"]+)['\"]\s*\)",
+                src,
+            ):
+                out.setdefault(m.group(1), set()).add(path)
     return out
+
+
+def is_known_permission(perm: str, known: set[str]) -> bool:
+    if perm in known:
+        return True
+    # 支持三段属主范围权限点（如 channel.read.own / channel.write.all），校验基础段存在于后端清单
+    parts = perm.split('.')
+    return len(parts) == 3 and parts[2] in ('own', 'all') and f'{parts[0]}.{parts[1]}' in known
 
 
 def main() -> int:
@@ -40,7 +53,7 @@ def main() -> int:
         return 1
 
     used = frontend_references()
-    unknown = {p: files for p, files in used.items() if p not in known}
+    unknown = {p: files for p, files in used.items() if not is_known_permission(p, known)}
     if unknown:
         print(f'❌ 前端引用了 {len(unknown)} 个后端不存在的权限点：')
         for p, files in sorted(unknown.items()):

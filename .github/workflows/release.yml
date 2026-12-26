@@ -148,8 +148,8 @@ jobs:
           context: .
           file: deploy/Dockerfile
           platforms: ${{ matrix.platform }}
-          provenance: false
-          sbom: false
+          provenance: mode=min
+          sbom: true
           build-args: |
             OKAPI_BUILD=${{ needs.plan.outputs.build_id }}
             OKAPI_VERSION=${{ needs.plan.outputs.version }}

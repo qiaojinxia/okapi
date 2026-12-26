@@ -69,9 +69,12 @@ fn freshness(age: Duration, ttl: Duration) -> Freshness {
 }
 
 /// 快照给出空候选、且已旧过这个时长时，先同步重载确认一次：空结果就是这次请求直接 503。
-/// 刚加载的快照不重复确认，所以确认频率最多每个时长一次。
+/// 刚加载的快照不重复确认，所以确认频率最多每个时长一次；与 30s TTL 解耦，上限 1s，
+/// 避免唯一 key 或出口代理冷却到期后整站多卡 5 秒 503。
+const MAX_EMPTY_RECHECK_AGE: Duration = Duration::from_secs(1);
+
 fn empty_recheck_age(ttl: Duration) -> Duration {
-    ttl / 5
+    (ttl / 5).min(MAX_EMPTY_RECHECK_AGE)
 }
 
 /// 最近一次全量加载：排队等锁的请求据此沿用别人刚做完的加载，加载刚失败时据此退避。
@@ -500,7 +503,20 @@ impl ModelCatalogHandle {
                 .unwrap_or(snap);
             return Ok(current.resolve(requested));
         }
-        let snap = self.refresh_singleflight(pg, arrived, false).await?;
+        let snap = match self.refresh_singleflight(pg, arrived, false).await {
+            Ok(snap) => snap,
+            Err(err) => {
+                if let Some(stale) = self.current() {
+                    tracing::warn!(
+                        error = %err,
+                        "模型目录脏刷新失败，已降级沿用旧快照"
+                    );
+                    stale
+                } else {
+                    return Err(err);
+                }
+            }
+        };
         Ok(snap.resolve(requested))
     }
 

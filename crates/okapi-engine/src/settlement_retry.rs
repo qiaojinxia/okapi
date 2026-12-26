@@ -52,6 +52,12 @@ static DEFER_SCRIPT: CachedScript = CachedScript::new(
 static QUARANTINE_SCRIPT: CachedScript = CachedScript::new(
     "local p=redis.call('HGET',KEYS[1],ARGV[1]); if p==ARGV[2] then redis.call('HSET',KEYS[3],ARGV[1],p);redis.call('HDEL',KEYS[1],ARGV[1]);redis.call('ZREM',KEYS[2],ARGV[1]);redis.call('HDEL',KEYS[4],ARGV[1]) end return 1",
 );
+static QUARANTINE_DIRECT_SCRIPT: CachedScript = CachedScript::new(
+    "redis.call('HSET',KEYS[3],ARGV[1],ARGV[2]);redis.call('HDEL',KEYS[1],ARGV[1]);redis.call('ZREM',KEYS[2],ARGV[1]);redis.call('HDEL',KEYS[4],ARGV[1]);return 1",
+);
+static IS_RETAINED_SCRIPT: CachedScript = CachedScript::new(
+    "if redis.call('HEXISTS',KEYS[1],ARGV[1])==1 or redis.call('HEXISTS',KEYS[2],ARGV[1])==1 then return 1 end return 0",
+);
 
 fn configured_limit(name: &str, default: i64, max: i64) -> i64 {
     okapi_store::env_config::number(name, default, |v| *v > 0 && *v <= max)
@@ -127,6 +133,45 @@ async fn save_at(state: &AppState, input: &SettlementInput<'_>, due_ms: i64) -> 
 
 pub async fn remove(state: &AppState, id: uuid::Uuid) -> anyhow::Result<()> {
     remove_ids(state, vec![id.to_string()]).await
+}
+
+/// 检查 `request_id` 是否仍在重试队列或隔离区中保留：供悬置预扣清扫跳过，
+/// 避免 PG 故障恢复期重试退避尚未到期时提前退回预扣、打开双花与负余额窗口。
+pub async fn is_retained_in_redis(
+    client: &fred::clients::Client,
+    id: uuid::Uuid,
+) -> Result<bool, fred::error::Error> {
+    let retained: i64 = IS_RETAINED_SCRIPT
+        .eval(client, vec![PAYLOADS, QUARANTINE], vec![id.to_string()])
+        .await?;
+    Ok(retained == 1)
+}
+
+/// 遇到永久性落账错误时直接将账单载荷写入隔离区（并清理活动重试队列），禁止静默退款丢账。
+pub async fn quarantine_direct(
+    state: &AppState,
+    input: &SettlementInput<'_>,
+) -> anyhow::Result<()> {
+    let [payloads, order, attempts, quarantine] = keys(state);
+    let mut payload = serde_json::to_string(input)?;
+    if payload.len() > MAX_PAYLOAD_BYTES && input.dimensions.diagnostics.is_some() {
+        let mut slim = input.clone();
+        slim.dimensions.diagnostics = None;
+        payload = serde_json::to_string(&slim)?;
+    }
+    let _: i64 = QUARANTINE_DIRECT_SCRIPT
+        .eval(
+            state.sched.client(),
+            vec![
+                payloads.as_ref(),
+                order.as_ref(),
+                quarantine.as_ref(),
+                attempts.as_ref(),
+            ],
+            vec![input.request_id.to_string(), payload],
+        )
+        .await?;
+    Ok(())
 }
 
 async fn remove_ids(state: &AppState, ids: Vec<String>) -> anyhow::Result<()> {

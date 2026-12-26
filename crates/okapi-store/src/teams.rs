@@ -94,11 +94,12 @@ pub async fn list_user_teams(
     Ok(Page { data, total })
 }
 
-/// 成员 upsert 语义结果：保护 `owner` 不被降权、区分外键不存在的用户。
+/// 成员 upsert 语义结果：保护 `owner` / 同级 `admin` 不被越权修改、区分不存在或非活跃个人账户。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UpsertMemberOutcome {
     Updated,
     ProtectedOwner,
+    ProtectedAdmin,
     UserNotFound,
 }
 
@@ -108,8 +109,20 @@ pub async fn upsert_member(
     member_user_id: i64,
     role: &str,
     monthly_spend_limit_micro: Option<i64>,
+    actor_is_owner: bool,
 ) -> Result<UpsertMemberOutcome, StoreError> {
-    let result = sqlx::query(
+    // 仅允许加入活跃的个人账户，禁止把团队合成账户或已停用/软删账号拉入成员列表。
+    let eligible: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM users WHERE id = $1 AND kind = 'personal' AND status = 1 AND deleted_at IS NULL)",
+    )
+    .bind(member_user_id)
+    .fetch_one(pg)
+    .await?;
+    if !eligible {
+        return Ok(UpsertMemberOutcome::UserNotFound);
+    }
+
+    let sql = if actor_is_owner {
         r"
         INSERT INTO team_members (team_user_id, member_user_id, role, monthly_spend_limit_micro)
         VALUES ($1, $2, $3, $4)
@@ -117,16 +130,33 @@ pub async fn upsert_member(
             role = EXCLUDED.role,
             monthly_spend_limit_micro = EXCLUDED.monthly_spend_limit_micro
         WHERE team_members.role <> 'owner'
-        ",
-    )
-    .bind(team_id)
-    .bind(member_user_id)
-    .bind(role)
-    .bind(monthly_spend_limit_micro)
-    .execute(pg)
-    .await;
+        "
+    } else {
+        // admin 仅能管理普通 member，不能修改 owner 或其他 admin（含自身）的角色与限额。
+        r"
+        INSERT INTO team_members (team_user_id, member_user_id, role, monthly_spend_limit_micro)
+        VALUES ($1, $2, $3, $4)
+        ON CONFLICT (team_user_id, member_user_id) DO UPDATE SET
+            role = EXCLUDED.role,
+            monthly_spend_limit_micro = EXCLUDED.monthly_spend_limit_micro
+        WHERE team_members.role = 'member'
+        "
+    };
+    let result = sqlx::query(sql)
+        .bind(team_id)
+        .bind(member_user_id)
+        .bind(role)
+        .bind(monthly_spend_limit_micro)
+        .execute(pg)
+        .await;
     match result {
-        Ok(done) if done.rows_affected() == 0 => Ok(UpsertMemberOutcome::ProtectedOwner),
+        Ok(done) if done.rows_affected() == 0 => {
+            if actor_is_owner {
+                Ok(UpsertMemberOutcome::ProtectedOwner)
+            } else {
+                Ok(UpsertMemberOutcome::ProtectedAdmin)
+            }
+        }
         Ok(_) => Ok(UpsertMemberOutcome::Updated),
         Err(error)
             if error

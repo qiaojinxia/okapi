@@ -17,6 +17,9 @@ tokio::task_local! {
     /// `authenticate()` 命中同 `key_hash` 时直接复用结果（0 Redis / 0 PG / 不重复计无效 key）。
     /// 长连接 WebSocket 升级后的帧循环运行在独立 spawn 任务中，不受本槽影响。
     static REQUEST_AUTH: (String, Result<Arc<AuthedKey>, AppError>);
+    /// 当前请求路径要求的数据面能力作用域（如 `"chat"` / `"embeddings"`），由网关作用域中间件写入，
+    /// 供 `authenticate_data_plane` 兜底复核，彻底杜绝中间件与下游处理器提取不同凭证头绕过 scope 检查。
+    static REQUIRED_SCOPE: &'static str;
 }
 
 /// 从请求头提取 API key 明文（Bearer / `x-api-key` / `x-goog-api-key`）。
@@ -42,6 +45,20 @@ pub fn scope_request_auth<F: Future>(
     fut: F,
 ) -> tokio::task::futures::TaskLocalFuture<(String, Result<Arc<AuthedKey>, AppError>), F> {
     REQUEST_AUTH.scope((key_hash, outcome), fut)
+}
+
+/// 在当前请求作用域内绑定该路由要求的数据面能力作用域，供下游 `authenticate_data_plane` 强制复核。
+pub fn scope_required_scope<F: Future>(
+    required: &'static str,
+    fut: F,
+) -> tokio::task::futures::TaskLocalFuture<&'static str, F> {
+    REQUIRED_SCOPE.scope(required, fut)
+}
+
+/// 读取当前请求作用域内绑定的必需能力作用域（无绑定时返回 `None`）。
+#[must_use]
+pub fn current_required_scope() -> Option<&'static str> {
+    REQUIRED_SCOPE.try_with(|s| *s).ok()
 }
 
 /// 对已提取出的明文 token 执行完整鉴权，并返回 `(key_hash, outcome)` 供中间件挂入请求复用槽。

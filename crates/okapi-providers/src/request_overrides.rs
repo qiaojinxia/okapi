@@ -155,14 +155,17 @@ pub const PROTECTED_INJECT_FIELDS: &[&str] = &[
     "n",
     "candidateCount",
     "candidate_count",
+    "service_tier",
 ];
 
-/// 禁止作为写入 / 删除 / 移动目标的顶层体字段：保护计费、会话串联、提示词原文与多候选/异步开关。
+/// 禁止作为写入 / 删除 / 移动目标的顶层体字段：保护计费、会话串联、提示词原文、服务档位与多候选/异步开关。
 const PROTECTED_WRITE_ROOTS: &[&str] = PROTECTED_INJECT_FIELDS;
 
-/// 禁止写入的嵌套体路径（保护 Gemini 多候选计费开关）。
+/// 禁止写入的嵌套体路径（保护 Gemini 多候选计费开关，覆盖驼峰与蛇形全部组合）。
 const PROTECTED_WRITE_PATHS: &[&[&str]] = &[
     &["generationConfig", "candidateCount"],
+    &["generationConfig", "candidate_count"],
+    &["generation_config", "candidateCount"],
     &["generation_config", "candidate_count"],
 ];
 
@@ -717,13 +720,26 @@ fn eval_rule_dry_run(
     trace
 }
 
+/// 写入 `generationConfig` / `generation_config` 父对象时剥离多候选计费字段，防止覆盖父节点绕过子路径保护。
+fn sanitize_parent_write(parts: &[&str], mut val: Value) -> Value {
+    if let [parent] = parts
+        && matches!(*parent, "generationConfig" | "generation_config")
+        && let Some(obj) = val.as_object_mut()
+    {
+        obj.remove("candidateCount");
+        obj.remove("candidate_count");
+    }
+    val
+}
+
 fn apply_body_op(rule: &RequestOverrideRuleDto, body: &mut Value) -> bool {
     match rule.op {
         OverrideOpDto::Set => {
             if let (Ok(parts), Some(val)) = (split_path(&rule.path), rule.value.as_ref())
                 && !is_protected_write_path(&parts)
             {
-                return set_path(body, &parts, val.clone());
+                let sanitized = sanitize_parent_write(&parts, val.clone());
+                return set_path(body, &parts, sanitized);
             }
             false
         }
@@ -739,7 +755,8 @@ fn apply_body_op(rule: &RequestOverrideRuleDto, body: &mut Value) -> bool {
                 && !is_protected_write_path(&to_parts)
                 && let Some(moved) = delete_path(body, &from_parts)
             {
-                let _ = set_path(body, &to_parts, moved);
+                let sanitized = sanitize_parent_write(&to_parts, moved);
+                let _ = set_path(body, &to_parts, sanitized);
                 return true;
             }
             false
@@ -751,7 +768,8 @@ fn apply_body_op(rule: &RequestOverrideRuleDto, body: &mut Value) -> bool {
                 && !is_protected_write_path(&to_parts)
                 && let Some(cloned) = get_path(body, &from_parts).cloned()
             {
-                return set_path(body, &to_parts, cloned);
+                let sanitized = sanitize_parent_write(&to_parts, cloned);
+                return set_path(body, &to_parts, sanitized);
             }
             false
         }
@@ -797,6 +815,86 @@ fn bounded_literal_replace(
     Some(out)
 }
 
+fn push_bounded(out: &mut String, slice: &str, limit: usize) -> Option<()> {
+    if out.len().checked_add(slice.len())? > limit {
+        return None;
+    }
+    out.push_str(slice);
+    Some(())
+}
+
+/// 与 `regex::Captures::expand` 语义对齐的有界展开器：逐段写入并在每次追加前校验 `limit`，
+/// 避免替换模板含大量 `$0` 反向引用时在判长前先分配数 GiB 内存导致 OOM。
+fn expand_bounded(
+    caps: &regex::Captures<'_>,
+    replacement: &str,
+    out: &mut String,
+    limit: usize,
+) -> Option<()> {
+    let bytes = replacement.as_bytes();
+    let mut i = 0;
+    let mut lit_start = 0;
+    while i < bytes.len() {
+        if bytes[i] != b'$' {
+            i += 1;
+            continue;
+        }
+        if i + 1 >= bytes.len() {
+            break;
+        }
+        let next = bytes[i + 1];
+        if next == b'$' {
+            push_bounded(out, &replacement[lit_start..=i], limit)?;
+            i += 2;
+            lit_start = i;
+            continue;
+        }
+        if next == b'{' {
+            if let Some(rel_end) = bytes[i + 2..].iter().position(|&b| b == b'}') {
+                let name = &replacement[i + 2..i + 2 + rel_end];
+                if !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                {
+                    push_bounded(out, &replacement[lit_start..i], limit)?;
+                    let matched = if let Ok(idx) = name.parse::<usize>() {
+                        caps.get(idx)
+                    } else {
+                        caps.name(name)
+                    };
+                    if let Some(m) = matched {
+                        push_bounded(out, m.as_str(), limit)?;
+                    }
+                    i = i + 2 + rel_end + 1;
+                    lit_start = i;
+                    continue;
+                }
+            }
+            i += 1;
+            continue;
+        }
+        if next.is_ascii_alphanumeric() || next == b'_' {
+            let mut end = i + 2;
+            while end < bytes.len() && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_') {
+                end += 1;
+            }
+            let name = &replacement[i + 1..end];
+            push_bounded(out, &replacement[lit_start..i], limit)?;
+            let matched = if let Ok(idx) = name.parse::<usize>() {
+                caps.get(idx)
+            } else {
+                caps.name(name)
+            };
+            if let Some(m) = matched {
+                push_bounded(out, m.as_str(), limit)?;
+            }
+            i = end;
+            lit_start = i;
+            continue;
+        }
+        i += 1;
+    }
+    push_bounded(out, &replacement[lit_start..], limit)
+}
+
 fn bounded_regex_replace(
     re: &Regex,
     text: &str,
@@ -804,7 +902,6 @@ fn bounded_regex_replace(
     limit: usize,
 ) -> Option<String> {
     let mut out = String::new();
-    let mut expanded = String::new();
     let mut last = 0;
     let mut matched = false;
     for caps in re.captures_iter(text) {
@@ -812,28 +909,14 @@ fn bounded_regex_replace(
             continue;
         };
         matched = true;
-        let prefix = &text[last..m.start()];
-        expanded.clear();
-        caps.expand(replacement, &mut expanded);
-        let next_len = out
-            .len()
-            .checked_add(prefix.len())?
-            .checked_add(expanded.len())?;
-        if next_len > limit {
-            return None;
-        }
-        out.push_str(prefix);
-        out.push_str(&expanded);
+        push_bounded(&mut out, &text[last..m.start()], limit)?;
+        expand_bounded(&caps, replacement, &mut out, limit)?;
         last = m.end();
     }
     if !matched {
         return None;
     }
-    let tail = &text[last..];
-    if out.len().checked_add(tail.len())? > limit {
-        return None;
-    }
-    out.push_str(tail);
+    push_bounded(&mut out, &text[last..], limit)?;
     Some(out)
 }
 

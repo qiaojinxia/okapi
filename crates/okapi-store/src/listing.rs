@@ -926,6 +926,7 @@ pub async fn list_active_model_pricing(
 pub struct BillingRecordDetail {
     pub request_id: uuid::Uuid,
     pub user_id: i64,
+    pub api_key_id: Option<i64>,
     pub model_name: String,
     pub status: i16,
     pub log_type: i16,
@@ -948,7 +949,7 @@ pub async fn explain_billing_record(
     request_id: uuid::Uuid,
 ) -> Result<Option<BillingRecordDetail>, StoreError> {
     Ok(sqlx::query_as::<_, BillingRecordDetail>(
-        "SELECT request_id, user_id, model_name, status, log_type,
+        "SELECT request_id, user_id, api_key_id, model_name, status, log_type,
                 prompt_tokens, cached_tokens, completion_tokens, reasoning_tokens,
                 amount_micro, original_amount_micro, discount_micro,
                 pricing_epoch, pricing_snapshot, error_code, created_at

@@ -133,6 +133,16 @@ pub async fn put_alerts(
         }
     }
     let (update_secret, new_secret) = normalize_secret(req.webhook_secret)?;
+    let sealed_secret = new_secret
+        .as_deref()
+        .map(|plain| {
+            okapi_store::user_alerts::seal_webhook_secret(
+                state.master_key.as_deref(),
+                user_id,
+                plain,
+            )
+        })
+        .transpose()?;
     let row = okapi_store::user_alerts::upsert_alert_pref(
         &state.pg,
         UpsertAlertPref {
@@ -141,7 +151,7 @@ pub async fn put_alerts(
             key_expiry_warn_days: req.key_expiry_warn_days,
             email_enabled: req.email_enabled,
             webhook_url: webhook_url.as_deref(),
-            webhook_secret: new_secret.as_deref(),
+            webhook_secret: sealed_secret.as_deref(),
             min_interval_secs: min_interval,
             update_secret,
         },

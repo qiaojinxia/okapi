@@ -328,6 +328,7 @@ fn is_multipart(headers: &HeaderMap) -> bool {
 }
 
 async fn read_multipart(req: Request, state: &AppState) -> Result<Input, AppError> {
+    const MAX_MULTIPART_PARTS: usize = 64;
     let mut form = axum::extract::Multipart::from_request(req, state)
         .await
         .map_err(|error| {
@@ -339,6 +340,9 @@ async fn read_multipart(req: Request, state: &AppState) -> Result<Input, AppErro
         .await
         .map_err(|error| multipart_error(&error))?
     {
+        if parts.len() >= MAX_MULTIPART_PARTS {
+            return Err(AppError::bad_request().with_param("multipart"));
+        }
         let name = field.name().unwrap_or_default().to_owned();
         let filename = field.file_name().map(str::to_owned);
         let content_type = field.content_type().map(str::to_owned);

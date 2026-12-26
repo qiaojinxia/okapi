@@ -62,10 +62,7 @@ fn extract_effort_source_hints(source: &serde_json::Value) -> serde_json::Value 
             serde_json::json!({ "effort": effort }),
         );
     }
-    if obj
-        .get("thinking")
-        .is_some_and(|v| !v.is_null() && *v != serde_json::Value::Bool(false))
-    {
+    if okapi_providers::model_parameters::has_explicit_thinking(source) {
         hints.insert("thinking".into(), serde_json::Value::Bool(true));
     }
     if source
@@ -583,11 +580,13 @@ fn clamp_cap_slot(slot: &mut serde_json::Value, max_allowed: u64, changed: &mut 
     }
 }
 
-/// 准入后防线：渠道级字段增删或 `request_overrides` 只能单调收紧输出上限，绝不允许突破预扣上限或删除既有上限。
+/// 准入后防线：渠道级字段增删或 `request_overrides` 只能单调收紧输出上限与候选数，
+/// 绝不允许突破预扣上限、删除既有上限或抬升多候选计费倍数（`n`/`candidateCount`/`candidate_count`）。
 fn enforce_admitted_output_cap(
     value: &mut serde_json::Value,
     pre_cap: Option<OutputCapSnapshot>,
     admitted_cap: u32,
+    admitted_choices: u32,
 ) -> bool {
     let Some(obj) = value.as_object_mut() else {
         return false;
@@ -597,6 +596,7 @@ fn enforce_admitted_output_cap(
             prev.value.min(u64::from(admitted_cap))
         })
         .max(1);
+    let max_choices = u64::from(admitted_choices.max(1));
     let mut changed = false;
     let mut has_cap = false;
 
@@ -615,6 +615,23 @@ fn enforce_admitted_output_cap(
             .and_then(|nested| nested.get_mut(child))
         {
             has_cap |= clamp_cap_slot(entry, max_allowed, &mut changed);
+        }
+    }
+    for key in ["n", "candidateCount", "candidate_count"] {
+        if let Some(entry) = obj.get_mut(key) {
+            let _ = clamp_cap_slot(entry, max_choices, &mut changed);
+        }
+    }
+    for parent in ["generationConfig", "generation_config"] {
+        if let Some(nested) = obj
+            .get_mut(parent)
+            .and_then(serde_json::Value::as_object_mut)
+        {
+            for child in ["candidateCount", "candidate_count"] {
+                if let Some(entry) = nested.get_mut(child) {
+                    let _ = clamp_cap_slot(entry, max_choices, &mut changed);
+                }
+            }
         }
     }
 
@@ -763,7 +780,8 @@ fn shape_and_maybe_verify(
         header_patch = outcome.headers;
     }
     if needs_fields || override_rules.is_some() {
-        changed |= enforce_admitted_output_cap(&mut value, pre_cap, bill.completion_cap);
+        changed |=
+            enforce_admitted_output_cap(&mut value, pre_cap, bill.completion_cap, bill.choices);
     }
     if let Some(parent) = &bill.response_parent
         && value

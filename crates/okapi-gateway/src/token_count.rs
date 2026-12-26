@@ -177,7 +177,7 @@ async fn count_authorized(
         }
     }
     if mode == CountMode::Estimate {
-        return estimate_response(candidates[0].upstream_model(canonical).as_ref(), &value);
+        return estimate_response(candidates[0].upstream_model(canonical).as_ref(), &value).await;
     }
     let body = if prefs.directive_present {
         super::routing_prefs::strip(&body).unwrap_or(body)
@@ -235,7 +235,7 @@ async fn count_authorized(
         }
     }
     if mode == CountMode::Auto && unsupported && parent.is_none() {
-        return estimate_response(candidates[0].upstream_model(canonical).as_ref(), &value);
+        return estimate_response(candidates[0].upstream_model(canonical).as_ref(), &value).await;
     }
     Err(last_error)
 }
@@ -361,7 +361,7 @@ fn count_response(tokens: u32, estimated: bool, source: &'static str) -> Respons
 }
 
 /// 显式估算只接受完整的文本上下文。任何服务端引用或多模态/不透明项都交原生计数。
-fn estimate_response(model: &str, value: &Value) -> Result<Response, AppError> {
+async fn estimate_response(model: &str, value: &Value) -> Result<Response, AppError> {
     let unavailable = || AppError::bad_request().with_param("token_count_estimate_unavailable");
     for field in ["previous_response_id", "conversation", "prompt"] {
         if value.get(field).is_some_and(|v| !v.is_null()) {
@@ -430,7 +430,7 @@ fn estimate_response(model: &str, value: &Value) -> Result<Response, AppError> {
     }
     let segments: Vec<&str> = texts.iter().map(String::as_str).collect();
     Ok(count_response(
-        super::estimate::estimate_prompt_tokens(model, &segments, messages),
+        super::estimate::estimate_prompt_tokens_offloaded(model, &segments, messages).await,
         true,
         "local_estimate",
     ))

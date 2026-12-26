@@ -270,6 +270,7 @@ pub fn safe_upstream_path(raw: &str) -> bool {
         || trimmed.contains('\\')
         || trimmed.contains("://")
         || trimmed.contains('@')
+        || trimmed.contains('#')
         || trimmed
             .bytes()
             .any(|b| b < 0x20 || b == 0x7f || matches!(b, b' ' | b'\t' | b'\r' | b'\n'))

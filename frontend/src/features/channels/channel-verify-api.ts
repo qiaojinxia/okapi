@@ -257,13 +257,15 @@ export function streamChannelVerify(
   void (async () => {
     let resp: Response
     try {
+      const reqHeaders: Record<string, string> = {
+        'Content-Type': 'application/json',
+        Accept: 'text/event-stream',
+      }
+      if (key) reqHeaders.Authorization = `Bearer ${key}`
       resp = await fetch(`/admin/channels/${channelId}/verify`, {
         method: 'POST',
-        headers: {
-          Authorization: `Bearer ${key}`,
-          'Content-Type': 'application/json',
-          Accept: 'text/event-stream',
-        },
+        credentials: 'same-origin',
+        headers: reqHeaders,
         body: JSON.stringify(body),
         signal: controller.signal,
       })

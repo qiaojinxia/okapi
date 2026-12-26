@@ -361,9 +361,20 @@ pub(super) async fn verify_turnstile(
     let mut secret = None;
     let mut verify_url = None;
     for (key, value) in rows {
+        let value = value.filter(|v| !v.trim().is_empty());
         match key.as_str() {
-            "turnstile_secret" => secret = Some(value),
-            "turnstile_verify_url" => verify_url = Some(value).filter(|v| !v.trim().is_empty()),
+            "turnstile_secret" => {
+                secret = value
+                    .map(|v| {
+                        okapi_store::settings_crypto::open_setting_string(
+                            state.master_key.as_deref(),
+                            "turnstile_secret",
+                            &v,
+                        )
+                    })
+                    .transpose()?;
+            }
+            "turnstile_verify_url" => verify_url = value,
             _ => {}
         }
     }
@@ -410,10 +421,11 @@ pub(super) async fn verify_turnstile(
 }
 
 pub(super) fn urlencoding_escape(s: &str) -> String {
-    // 表单值最小转义（secret/token 均为 URL-safe 字符集，防御性处理 & = %）
+    // 表单值转义（防御性处理 % & = +，避免 + 在 application/x-www-form-urlencoded 中被解为空格）
     s.replace('%', "%25")
         .replace('&', "%26")
         .replace('=', "%3D")
+        .replace('+', "%2B")
 }
 
 #[cfg(test)]

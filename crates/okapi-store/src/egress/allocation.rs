@@ -385,37 +385,64 @@ async fn seal_or_rotate_proxies(
     master_key_spec: &str,
     rotate: bool,
 ) -> Result<crate::credential::SealStats, StoreError> {
-    crate::credential::validate_master_key(master_key_spec)?;
+    const MAX_CAS_RETRIES: usize = 3;
+    let ring = crate::credential::KeyRing::parse(master_key_spec)?;
     let rows: Vec<(i64, Vec<u8>)> =
         sqlx::query_as("SELECT id, url_ciphertext FROM proxies ORDER BY id")
             .fetch_all(pool)
             .await?;
     let mut stats = crate::credential::SealStats::default();
-    for (id, stored) in rows {
-        let skip = if rotate {
-            crate::credential::is_current_sealed(master_key_spec, &stored)?
-        } else {
-            crate::credential::is_sealed(&stored)
-        };
-        if skip {
-            stats.already_sealed += 1;
-            continue;
+    for (id, mut stored) in rows {
+        let mut resolved = false;
+        for attempt in 0..=MAX_CAS_RETRIES {
+            let skip = if rotate {
+                ring.is_current_v2(*b"okc2", &stored)
+            } else {
+                crate::credential::is_sealed(&stored)
+            };
+            if skip {
+                stats.already_sealed += 1;
+                resolved = true;
+                break;
+            }
+            let Ok(plain) = ring.open_credential(&stored) else {
+                stats.unreadable.push(id);
+                resolved = true;
+                break;
+            };
+            let sealed = ring.seal_credential(&plain)?;
+            let affected = sqlx::query(
+                "UPDATE proxies SET url_ciphertext = $2, updated_at = now() \
+                 WHERE id = $1 AND url_ciphertext = $3",
+            )
+            .bind(id)
+            .bind(sealed)
+            .bind(&stored)
+            .execute(pool)
+            .await?
+            .rows_affected();
+            if affected > 0 {
+                stats.sealed += affected;
+                resolved = true;
+                break;
+            }
+            if attempt == MAX_CAS_RETRIES {
+                break;
+            }
+            let Some(fresh): Option<Vec<u8>> =
+                sqlx::query_scalar("SELECT url_ciphertext FROM proxies WHERE id = $1")
+                    .bind(id)
+                    .fetch_optional(pool)
+                    .await?
+            else {
+                resolved = true;
+                break;
+            };
+            stored = fresh;
         }
-        let Ok(plain) = crate::credential::open(Some(master_key_spec), &stored) else {
-            stats.unreadable.push(id);
-            continue;
-        };
-        let sealed = crate::credential::seal(master_key_spec, &plain)?;
-        stats.sealed += sqlx::query(
-            "UPDATE proxies SET url_ciphertext = $2, updated_at = now() \
-             WHERE id = $1 AND url_ciphertext = $3",
-        )
-        .bind(id)
-        .bind(sealed)
-        .bind(&stored)
-        .execute(pool)
-        .await?
-        .rows_affected();
+        if !resolved {
+            stats.conflicts.push(id);
+        }
     }
     Ok(stats)
 }

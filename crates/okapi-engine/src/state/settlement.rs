@@ -167,19 +167,32 @@ async fn run_batcher(
                 let _ = reply.send(outcome);
             }
             if finish.needs_work() {
-                let sem = Arc::clone(&cleanup_sem);
-                cleanups.spawn(async move {
-                    let _guard = sem.acquire_owned().await;
-                    if futures::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(finish.run()))
-                        .await
-                        .is_err()
-                    {
-                        tracing::error!(
+                // 先抢占信号量再 spawn，避免 PG 退化期间清理协程在信号量外无界堆积内存；
+                // 满载时直接让 worker `sync::recover_pending` 兜底消费持久化的 `billing_sync` 行。
+                match Arc::clone(&cleanup_sem).try_acquire_owned() {
+                    Ok(permit) => {
+                        cleanups.spawn(async move {
+                            let _guard = permit;
+                            if futures::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(
+                                finish.run(),
+                            ))
+                            .await
+                            .is_err()
+                            {
+                                tracing::error!(
+                                    batch_len,
+                                    "settlement batch cleanup panicked; billing_sync rows remain for recovery"
+                                );
+                            }
+                        });
+                    }
+                    Err(_) => {
+                        tracing::debug!(
                             batch_len,
-                            "settlement batch cleanup panicked; billing_sync rows remain for recovery"
+                            "settlement batch cleanup concurrency saturated; deferring billing_sync cleanup to worker"
                         );
                     }
-                });
+                }
             }
         } else {
             tracing::error!(
@@ -469,6 +482,15 @@ impl AppState {
                 Ok(inserted) => return Ok(Settled::Persisted(inserted)),
                 Err(error) => {
                     tracing::error!(request_id=%input.request_id, %error, attempt, "durable settlement persistence failed");
+                    if super::super::settlement_retry::permanent_failure(&error) {
+                        tracing::error!(
+                            request_id=%input.request_id, %error,
+                            "permanent settlement error; quarantining immediately without refund"
+                        );
+                        let _ =
+                            super::super::settlement_retry::quarantine_direct(self, &input).await;
+                        return Ok(Settled::HandedOff);
+                    }
                     if attempt < 2 {
                         tokio::time::sleep(delay).await;
                         delay *= 4;
@@ -516,8 +538,19 @@ impl AppState {
         let _backlog = super::BacklogGuard::enter(&self.flow.settle_backlog);
         let started = std::time::Instant::now();
         let mut delay = std::time::Duration::from_secs(2);
+        let mut draining = self.settlements.subscribe_draining();
         while started.elapsed() < BACKGROUND_SETTLEMENT_WINDOW {
-            tokio::time::sleep(delay).await;
+            if *draining.borrow() {
+                let _ = super::super::settlement_retry::save(self, &input).await;
+                return;
+            }
+            tokio::select! {
+                _ = draining.changed() => {
+                    let _ = super::super::settlement_retry::save(self, &input).await;
+                    return;
+                }
+                () = tokio::time::sleep(delay) => {}
+            }
             delay = (delay * 2).min(BACKGROUND_SETTLEMENT_MAX_DELAY);
             match Box::pin(self.persist_success(input.clone())).await {
                 Ok(inserted) => {
@@ -527,11 +560,15 @@ impl AppState {
                 }
                 Err(error) => {
                     if super::super::settlement_retry::permanent_failure(&error) {
+                        // 永久性错误（含 ReservationConflict，PG 可能已落账）必须转入隔离区待人工核查，
+                        // 严禁跌落到下方的 `ledger.refund` 擅自退还用户预扣。
                         tracing::error!(
                             request_id=%input.request_id, %error,
-                            "permanent settlement error in background retry; aborting"
+                            "permanent settlement error in background retry; quarantining without refund"
                         );
-                        break;
+                        let _ =
+                            super::super::settlement_retry::quarantine_direct(self, &input).await;
+                        return;
                     }
                     if super::super::settlement_retry::save(self, &input)
                         .await

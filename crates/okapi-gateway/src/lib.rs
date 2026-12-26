@@ -324,8 +324,10 @@ pub(crate) fn gemini_query_token(
 fn token_for_scope(request: &axum::extract::Request) -> Option<String> {
     let headers = request.headers();
     let path = request.uri().path();
-    // WS 端点无 Authorization 时优先采纳 `openai-insecure-api-key.<key>`，防止同时携带合法 x-api-key 绕过 scope 闸门。
-    if matches!(path, "/v1/realtime" | "/v1/responses")
+    // WS 升级端点（仅 GET）无 Authorization 时优先采纳 `openai-insecure-api-key.<key>`，
+    // 避免 POST /v1/responses 带伪造子协议头 + 合法 x-api-key 绕过 scope 闸门。
+    if *request.method() == axum::http::Method::GET
+        && matches!(path, "/v1/realtime" | "/v1/responses")
         && !headers.contains_key(axum::http::header::AUTHORIZATION)
         && let Some(token) = ws_subprotocol_token(headers)
         && axum::http::HeaderValue::from_str(&format!("Bearer {token}")).is_ok()
@@ -342,8 +344,8 @@ fn token_for_scope(request: &axum::extract::Request) -> Option<String> {
 }
 
 /// 数据面 API key 作用域闸门：仅当凭证已成功鉴权且显式配置了 `scopes` 且未命中目标域时回 403；
-/// 匿名请求直接交由下游处理器处理；已带凭证的请求将本次鉴权结果挂入请求级复用槽，
-/// 避免下游 `authenticate_data_plane` 重复打 Redis / PG 或重复累加无效 key 限流计数。
+/// 匿名请求直接交由下游处理器处理；同时将 `required` 挂入任务局部槽，确保下游 `authenticate_data_plane`
+/// 无论命中复用槽还是回源鉴权都强制复核 scope。
 async fn enforce_key_scope(
     State(state): State<AppState>,
     request: axum::extract::Request,
@@ -353,7 +355,7 @@ async fn enforce_key_scope(
         return next.run(request).await;
     };
     let Some(token) = token_for_scope(&request) else {
-        return next.run(request).await;
+        return okapi_kernel::auth::scope_required_scope(required, next.run(request)).await;
     };
     let (key_hash, outcome) =
         okapi_kernel::auth::authenticate_token_with_hash(&state, request.headers(), &token).await;
@@ -368,7 +370,11 @@ async fn enforce_key_scope(
         .with_param(format!("scope:{required}"))
         .into_response();
     }
-    okapi_kernel::auth::scope_request_auth(key_hash, outcome, next.run(request)).await
+    okapi_kernel::auth::scope_required_scope(
+        required,
+        okapi_kernel::auth::scope_request_auth(key_hash, outcome, next.run(request)),
+    )
+    .await
 }
 
 /// 请求体上限 32MB（网关不解压请求体，即为有效字节上限；防超大体/zip bomb，§3.7-8）。
