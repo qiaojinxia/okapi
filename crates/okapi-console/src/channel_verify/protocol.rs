@@ -2,7 +2,7 @@
 
 use super::wire::{ParsedResponse, Surface, invoke_pinned};
 use super::{PreparedVerify, elapsed_ms};
-use okapi_engine::model_verify::{
+use crate::model_verify::{
     CheckStatus, ModelNameCheck, ProtocolCheckResult, SignatureCheck, ToolCallCheck,
 };
 use serde_json::{Value, json};

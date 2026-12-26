@@ -292,25 +292,9 @@ async fn billing_states(
     if ids.is_empty() {
         return Ok(HashMap::new());
     }
-    let states = if let Some((from_ts, to_ts)) = billing_time_window(rows) {
-        sqlx::query_as::<_, (uuid::Uuid, i64, i16)>(
-            "SELECT request_id,user_id,status FROM billing_financial_records \
-             WHERE request_id=ANY($1) AND created_at >= $2 AND created_at <= $3",
-        )
-        .bind(&ids)
-        .bind(from_ts)
-        .bind(to_ts)
-        .fetch_all(&state.pg)
-        .await
-    } else {
-        sqlx::query_as::<_, (uuid::Uuid, i64, i16)>(
-            "SELECT request_id,user_id,status FROM billing_financial_records WHERE request_id=ANY($1)",
-        )
-        .bind(&ids)
-        .fetch_all(&state.pg)
-        .await
-    }
-    .map_err(okapi_store::StoreError::from)?;
+    let states =
+        okapi_store::listing::billing_financial_states(&state.pg, &ids, billing_time_window(rows))
+            .await?;
     Ok(states
         .into_iter()
         .map(|(request, user, status)| (request, (user, status)))

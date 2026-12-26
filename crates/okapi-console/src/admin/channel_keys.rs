@@ -91,13 +91,10 @@ pub async fn add_channel_key(
     super::super::portal::validate_budget_cap("daily_spend_cap_micro", req.daily_spend_cap_micro)?;
     let subset = normalize_subset(req.model_subset)?;
     okapi_engine::credentials::validate_credential(&state.pg, &req.credential).await?;
-    let provider: String =
-        sqlx::query_scalar("SELECT provider FROM channels WHERE id = $1 AND deleted_at IS NULL")
-            .bind(id)
-            .fetch_optional(&state.pg)
-            .await
-            .map_err(okapi_store::StoreError::from)?
-            .ok_or_else(|| AppError::new(StatusCode::NOT_FOUND, codes::NOT_FOUND))?;
+    let provider = okapi_store::lookups::channel_provider(&state.pg, id)
+        .await
+        .map_err(okapi_store::StoreError::from)?
+        .ok_or_else(|| AppError::new(StatusCode::NOT_FOUND, codes::NOT_FOUND))?;
     let credential =
         super::super::channel_credentials::normalize(&provider, req.credential.trim())?;
     let Some(key_id) = okapi_store::admin::add_channel_key(
@@ -228,9 +225,7 @@ pub async fn update_channel_key(
         return Err(AppError::new(StatusCode::NOT_FOUND, codes::NOT_FOUND));
     }
     if req.status == Some(1) {
-        let models: Option<Value> = sqlx::query_scalar("SELECT models FROM channels WHERE id = $1")
-            .bind(id)
-            .fetch_optional(&state.pg)
+        let models = okapi_store::lookups::channel_models_json(&state.pg, id)
             .await
             .ok()
             .flatten();

@@ -24,21 +24,7 @@ pub(super) async fn load(
     }
     let start = today - Duration::days(6);
     let end = today + Duration::days(1);
-    let rows: Vec<(i64, NaiveDate, i64)> = sqlx::query_as(
-        "SELECT api_key_id, (created_at AT TIME ZONE 'UTC')::date AS day, \
-                SUM(prompt_tokens::bigint + completion_tokens::bigint)::bigint AS tokens \
-         FROM billing_records \
-         WHERE user_id = $1 AND api_key_id = ANY($2) \
-           AND created_at >= ($3::date::timestamp AT TIME ZONE 'UTC') \
-           AND created_at < ($4::date::timestamp AT TIME ZONE 'UTC') \
-         GROUP BY api_key_id, day",
-    )
-    .bind(user_id)
-    .bind(key_ids)
-    .bind(start)
-    .bind(end)
-    .fetch_all(pg)
-    .await?;
+    let rows = okapi_store::portal_keys::key_token_trends(pg, user_id, key_ids, start, end).await?;
 
     let days: Vec<String> = (0..7)
         .map(|day| (start + Duration::days(day)).to_string())

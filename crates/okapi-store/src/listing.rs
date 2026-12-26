@@ -786,6 +786,248 @@ pub async fn list_settings(pool: &PgPool) -> Result<Vec<SettingListRow>, StoreEr
         .collect())
 }
 
+#[derive(Debug, sqlx::FromRow, Serialize)]
+pub struct AdminRoleRow {
+    pub id: i64,
+    pub role_code: String,
+    pub display_name: String,
+    pub permissions: serde_json::Value,
+}
+
+/// 分页列出自定义管理角色及总数。
+pub async fn list_admin_roles(
+    pool: &PgPool,
+    slice: Slice,
+) -> Result<Page<AdminRoleRow>, StoreError> {
+    let (data, total) = tokio::try_join!(
+        sqlx::query_as::<_, AdminRoleRow>(
+            "SELECT id, role_code, display_name, permissions FROM admin_roles \
+             ORDER BY id LIMIT $1 OFFSET $2",
+        )
+        .bind(slice.limit)
+        .bind(slice.offset)
+        .fetch_all(pool),
+        count_unless_all(
+            slice,
+            sqlx::query_scalar::<_, i64>("SELECT COUNT(*)::bigint FROM admin_roles")
+                .fetch_one(pool)
+        ),
+    )?;
+    let total = total.unwrap_or_else(|| len_as_total(data.len()));
+    Ok(Page { data, total })
+}
+
+#[derive(Debug, sqlx::FromRow)]
+pub struct BillingRecordSummary {
+    pub user_id: i64,
+    pub username: Option<String>,
+    pub model_name: String,
+    pub status: i16,
+    pub log_type: i16,
+    pub amount_micro: i64,
+    pub original_amount_micro: i64,
+    pub prompt_tokens: i32,
+    pub completion_tokens: i32,
+    pub error_code: Option<String>,
+    pub created_at: DateTime<Utc>,
+}
+
+/// 按 `request_id` 查询最新账单摘要（管理面退款预览用）。
+pub async fn lookup_billing_record(
+    pool: &PgPool,
+    request_id: uuid::Uuid,
+) -> Result<Option<BillingRecordSummary>, StoreError> {
+    Ok(sqlx::query_as::<_, BillingRecordSummary>(
+        "SELECT br.user_id, u.username, br.model_name, br.status, br.log_type,
+                br.amount_micro, br.original_amount_micro,
+                br.prompt_tokens, br.completion_tokens,
+                br.error_code, br.created_at
+         FROM billing_records br
+         LEFT JOIN users u ON u.id = br.user_id
+         WHERE br.request_id = $1
+         ORDER BY br.created_at DESC
+         LIMIT 1",
+    )
+    .bind(request_id)
+    .fetch_optional(pool)
+    .await?)
+}
+
+/// 在历史读视图事务中按 `request_id` 查询财务账单状态（区分已退/未扣费/不存在）。
+pub async fn billing_financial_status(
+    conn: &mut sqlx::PgConnection,
+    request_id: uuid::Uuid,
+) -> Result<Option<i16>, StoreError> {
+    Ok(sqlx::query_scalar::<_, i16>(
+        "SELECT status FROM billing_financial_records WHERE request_id = $1 \
+         ORDER BY created_at DESC LIMIT 1",
+    )
+    .bind(request_id)
+    .fetch_optional(conn)
+    .await?)
+}
+
+/// 批量按 `request_id`（及可选时间窗裁剪分区）查询财务账单状态（日志页对账补全用）。
+pub async fn billing_financial_states(
+    pool: &PgPool,
+    ids: &[uuid::Uuid],
+    window: Option<(DateTime<Utc>, DateTime<Utc>)>,
+) -> Result<Vec<(uuid::Uuid, i64, i16)>, StoreError> {
+    let rows = if let Some((from_ts, to_ts)) = window {
+        sqlx::query_as::<_, (uuid::Uuid, i64, i16)>(
+            "SELECT request_id, user_id, status FROM billing_financial_records \
+             WHERE request_id = ANY($1) AND created_at >= $2 AND created_at <= $3",
+        )
+        .bind(ids)
+        .bind(from_ts)
+        .bind(to_ts)
+        .fetch_all(pool)
+        .await?
+    } else {
+        sqlx::query_as::<_, (uuid::Uuid, i64, i16)>(
+            "SELECT request_id, user_id, status FROM billing_financial_records \
+             WHERE request_id = ANY($1)",
+        )
+        .bind(ids)
+        .fetch_all(pool)
+        .await?
+    };
+    Ok(rows)
+}
+
+#[derive(Debug, sqlx::FromRow)]
+pub struct ActiveModelPricingRow {
+    pub model_name: String,
+    pub pricing_mode: String,
+    pub model_ratio: Option<String>,
+    pub completion_ratio: Option<String>,
+    pub cache_ratio: Option<String>,
+    pub per_call_price_micro: Option<i64>,
+}
+
+/// 列出全部启用中模型的基线定价行（MCP `list_models_pricing` 用）。
+pub async fn list_active_model_pricing(
+    pool: &PgPool,
+) -> Result<Vec<ActiveModelPricingRow>, StoreError> {
+    Ok(sqlx::query_as::<_, ActiveModelPricingRow>(
+        "SELECT m.model_name, p.pricing_mode,
+                p.model_ratio::text AS model_ratio,
+                p.completion_ratio::text AS completion_ratio,
+                p.cache_ratio::text AS cache_ratio,
+                p.per_call_price_micro
+         FROM models m JOIN model_pricing p ON p.model_id = m.id
+         WHERE m.status = 1 ORDER BY m.model_name",
+    )
+    .fetch_all(pool)
+    .await?)
+}
+
+#[derive(Debug, sqlx::FromRow)]
+pub struct BillingRecordDetail {
+    pub request_id: uuid::Uuid,
+    pub user_id: i64,
+    pub model_name: String,
+    pub status: i16,
+    pub log_type: i16,
+    pub prompt_tokens: i32,
+    pub cached_tokens: i32,
+    pub completion_tokens: i32,
+    pub reasoning_tokens: i32,
+    pub amount_micro: i64,
+    pub original_amount_micro: i64,
+    pub discount_micro: i64,
+    pub pricing_epoch: Option<i64>,
+    pub pricing_snapshot: Option<serde_json::Value>,
+    pub error_code: Option<String>,
+    pub created_at: DateTime<Utc>,
+}
+
+/// 按 `request_id` 查询账单详情与定价快照（MCP `explain_bill` 用）。
+pub async fn explain_billing_record(
+    pool: &PgPool,
+    request_id: uuid::Uuid,
+) -> Result<Option<BillingRecordDetail>, StoreError> {
+    Ok(sqlx::query_as::<_, BillingRecordDetail>(
+        "SELECT request_id, user_id, model_name, status, log_type,
+                prompt_tokens, cached_tokens, completion_tokens, reasoning_tokens,
+                amount_micro, original_amount_micro, discount_micro,
+                pricing_epoch, pricing_snapshot, error_code, created_at
+         FROM billing_records WHERE request_id = $1",
+    )
+    .bind(request_id)
+    .fetch_optional(pool)
+    .await?)
+}
+
+pub struct McpLogSearch<'a> {
+    pub days: i32,
+    pub user_id: Option<i64>,
+    pub model: Option<&'a str>,
+    pub status: Option<i16>,
+    pub limit: i64,
+}
+
+pub type McpLogRow = (
+    uuid::Uuid,
+    i64,
+    String,
+    i16,
+    i64,
+    Option<String>,
+    DateTime<Utc>,
+);
+
+/// MCP `search_logs` 动态条件检索（固定时间下界避免跨全部分区扫描）。
+pub async fn search_billing_logs(
+    pool: &PgPool,
+    filter: McpLogSearch<'_>,
+) -> Result<Vec<McpLogRow>, StoreError> {
+    let mut query = sqlx::QueryBuilder::<sqlx::Postgres>::new(
+        "SELECT request_id, user_id, model_name, status, amount_micro, error_code, created_at \
+         FROM billing_records WHERE created_at >= now() - make_interval(days => ",
+    );
+    query.push_bind(filter.days).push(")");
+    if let Some(user_id) = filter.user_id {
+        query.push(" AND user_id = ").push_bind(user_id);
+    }
+    if let Some(model) = filter.model {
+        query.push(" AND model_name = ").push_bind(model);
+    }
+    if let Some(status) = filter.status {
+        query.push(" AND status = ").push_bind(status);
+    }
+    query
+        .push(" ORDER BY created_at DESC LIMIT ")
+        .push_bind(filter.limit);
+    Ok(query.build_query_as().fetch_all(pool).await?)
+}
+
+#[derive(Debug, sqlx::FromRow)]
+pub struct CashflowRow {
+    pub event_type: String,
+    pub is_today: bool,
+    pub is_credit: bool,
+    pub delta: i64,
+}
+
+/// 资金流水按类型/当日/借贷方向汇总（管理面资金概况用）。
+pub async fn cashflow_summary(pool: &PgPool, days: i32) -> Result<Vec<CashflowRow>, StoreError> {
+    Ok(sqlx::query_as::<_, CashflowRow>(
+        "SELECT event_type,
+                (created_at >= date_trunc('day', now())) AS is_today,
+                (delta_micro > 0) AS is_credit,
+                SUM(delta_micro)::bigint AS delta
+         FROM billing_events
+         WHERE event_type IN ('recharge', 'adjust', 'expire')
+           AND created_at >= now() - make_interval(days => $1)
+           AND delta_micro <> 0
+         GROUP BY event_type, 2, 3",
+    )
+    .bind(days)
+    .fetch_all(pool)
+    .await?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

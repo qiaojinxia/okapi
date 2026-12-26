@@ -147,3 +147,92 @@ pub async fn cancel_failed_order(pool: &sqlx::PgPool, order_no: &str) -> Result<
     .await?;
     Ok(())
 }
+
+#[derive(sqlx::FromRow)]
+pub struct UserLedgerEventRow {
+    pub event_id: i64,
+    pub event_type: String,
+    pub delta_micro: i64,
+    pub balance_after_micro: Option<i64>,
+    pub payload: Option<serde_json::Value>,
+    pub actor: String,
+    pub request_id: Option<uuid::Uuid>,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+    pub pool: i16,
+}
+
+/// 门户 `/api/me/ledger`：按 keyset 倒序查询用户的非消费动账流水。
+pub async fn list_user_ledger_events(
+    pool: &sqlx::PgPool,
+    user_id: i64,
+    before: Option<i64>,
+    limit: i64,
+) -> Result<Vec<UserLedgerEventRow>, StoreError> {
+    Ok(sqlx::query_as(
+        "SELECT event_id, event_type, delta_micro, balance_after_micro, payload, actor,
+                request_id, created_at, pool
+         FROM billing_events
+         WHERE user_id = $1
+           AND event_type <> 'commit'
+           AND event_type IN ('recharge', 'adjust', 'refund', 'expire',
+                              'sub_grant', 'sub_reset', 'sub_expire',
+                              'sub_purchase', 'checkin')
+           AND delta_micro <> 0
+           AND ($2::bigint IS NULL OR event_id < $2)
+         ORDER BY event_id DESC LIMIT $3",
+    )
+    .bind(user_id)
+    .bind(before)
+    .bind(limit)
+    .fetch_all(pool)
+    .await?)
+}
+
+/// 统计用户过去 24 小时内的待支付订单数（防止无限建单刷库）。
+pub async fn count_recent_pending_orders(
+    pool: &sqlx::PgPool,
+    user_id: i64,
+) -> Result<i64, StoreError> {
+    Ok(sqlx::query_scalar(
+        "SELECT COUNT(*) FROM recharge_orders
+         WHERE user_id = $1 AND status = 0 AND created_at > now() - interval '1 day'",
+    )
+    .bind(user_id)
+    .fetch_one(pool)
+    .await?)
+}
+
+/// 按订单号查询订单归属用户 ID。
+pub async fn order_user_id(pool: &sqlx::PgPool, order_no: &str) -> Result<Option<i64>, StoreError> {
+    Ok(
+        sqlx::query_scalar("SELECT user_id FROM recharge_orders WHERE order_no = $1")
+            .bind(order_no)
+            .fetch_optional(pool)
+            .await?,
+    )
+}
+
+/// 门户 `/api/me/orders`：按 keyset 倒序查询用户的充值与订阅订单。
+pub async fn list_user_recharge_orders(
+    pool: &sqlx::PgPool,
+    user_id: i64,
+    before: Option<i64>,
+    limit: i64,
+) -> Result<Vec<serde_json::Value>, StoreError> {
+    Ok(sqlx::query_scalar(
+        r"SELECT to_jsonb(o) FROM (
+               SELECT id, order_no, amount_micro, currency, pay_amount::text AS pay_amount,
+                      gateway, status, paid_at, created_at,
+                      CASE WHEN plan_id IS NULL THEN 'wallet' ELSE 'subscription' END AS kind,
+                      CASE WHEN plan_id IS NOT NULL THEN subscription_snapshot->>'display_name' END AS plan_name
+               FROM recharge_orders
+               WHERE user_id = $1 AND ($2::bigint IS NULL OR id < $2)
+               ORDER BY id DESC LIMIT $3
+           ) o ORDER BY id DESC",
+    )
+    .bind(user_id)
+    .bind(before)
+    .bind(limit)
+    .fetch_all(pool)
+    .await?)
+}

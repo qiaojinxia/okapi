@@ -7,89 +7,36 @@ use crate::query::Query;
 use axum::{Json, extract::State, http::HeaderMap};
 use okapi_kernel::error::AppError;
 use okapi_kernel::state::CoreState;
+use okapi_store::portal_logs::{
+    PortalLogFilter, PortalLogWindow, list_usage_logs, series_usage_logs, stat_usage_logs,
+};
 use serde_json::{Value, json};
-use sqlx::{Postgres, QueryBuilder};
 use std::collections::HashMap;
 
-fn filtered(
-    sql: &str,
-    q: &LogsQuery,
-    window: Option<&LogWindow>,
+fn build_filter<'a>(
+    q: &'a LogsQuery,
+    window: Option<&'a LogWindow>,
     user_id: i64,
     key_id: i64,
     user_scope: bool,
-) -> Result<QueryBuilder<Postgres>, AppError> {
+) -> Result<PortalLogFilter<'a>, AppError> {
     if q.api_key_id.is_some_and(|id| id <= 0) {
         return Err(AppError::bad_request().with_param("api_key_id"));
     }
-    let mut query = QueryBuilder::new(sql);
-    query.push(" FROM billing_records b LEFT JOIN api_keys k ON k.id = b.api_key_id AND k.user_id = b.user_id WHERE b.user_id = ").push_bind(user_id);
-    if !user_scope && key_id > 0 {
-        query.push(" AND b.api_key_id = ").push_bind(key_id);
-    }
-    if let Some(id) = q.api_key_id {
-        query.push(" AND b.api_key_id = ").push_bind(id);
-    }
-    if let Some(id) = q.request_id {
-        query.push(" AND b.request_id = ").push_bind(id);
-    }
-    if let Some(model) = q.model.as_deref().map(str::trim).filter(|m| !m.is_empty()) {
-        query.push(" AND b.model_name = ").push_bind(model);
-    }
-    if q.errors_only == Some(true) {
-        // Request failure and financial disposition are independent: an all-failed
-        // batch releases its hold (status=30), while log_type=5 retains its outcome.
-        query.push(" AND (b.log_type = 5 OR b.status = 40 OR b.request_failed)");
-    }
-    if let Some(window) = window {
-        query
-            .push(" AND b.created_at >= (")
-            .push_bind(window.start)
-            .push("::date::timestamp AT TIME ZONE ")
-            .push_bind(&window.timezone)
-            .push(")");
-        query
-            .push(" AND b.created_at < ((")
-            .push_bind(window.end)
-            .push("::date + 1)::timestamp AT TIME ZONE ")
-            .push_bind(&window.timezone)
-            .push(")");
-    }
-    Ok(query)
-}
-
-fn push_keyset_cursor(
-    query: &mut QueryBuilder<Postgres>,
-    before: Option<i64>,
-    before_ts: Option<chrono::DateTime<chrono::Utc>>,
-    user_id: i64,
-) -> Result<(), AppError> {
-    match (before, before_ts) {
-        (Some(before), Some(before_ts)) => {
-            // 显式 (created_at, id) 复合游标：直接触发月分区剪枝 + idx_br_user_time 倒序范围扫描，
-            // 无需先跨分区点查游标行。
-            query
-                .push(" AND (b.created_at, b.id) < (")
-                .push_bind(before_ts)
-                .push(", ")
-                .push_bind(before)
-                .push(")");
-        }
-        (Some(before), None) => {
-            // 兼容旧客户端仅传 `before`：通过同用户子查询还原 (created_at, id)。
-            query
-                .push(" AND (b.created_at, b.id) < (SELECT c.created_at, c.id FROM billing_records c WHERE c.id = ")
-                .push_bind(before)
-                .push(" AND c.user_id = ")
-                .push_bind(user_id)
-                .push(")");
-        }
-        (None, Some(_)) => {
-            return Err(AppError::bad_request().with_param("before"));
-        }
-        (None, None) => {}
-    }
-    Ok(())
+    Ok(PortalLogFilter {
+        user_id,
+        key_id,
+        user_scope,
+        api_key_id: q.api_key_id,
+        request_id: q.request_id,
+        model: q.model.as_deref(),
+        errors_only: q.errors_only == Some(true),
+        window: window.map(|w| PortalLogWindow {
+            start: w.start,
+            end: w.end,
+            timezone: &w.timezone,
+        }),
+    })
 }
 
 pub async fn list(
@@ -100,64 +47,13 @@ pub async fn list(
     let key = authenticate(&state, &headers).await?;
     let user_scope =
         crate::console_auth::portal_user_scope(&key, q.scope.as_deref() == Some("user"));
+    if q.before.is_none() && q.before_ts.is_some() {
+        return Err(AppError::bad_request().with_param("before"));
+    }
     let window = q.window(&state.pg).await?;
-    let select = r"SELECT jsonb_build_object(
-            'id', b.id, 'request_id', b.request_id, 'model', b.model_name,
-            'log_type', b.log_type, 'status', b.status,
-            'is_error', (b.log_type = 5 OR b.status = 40 OR COALESCE(b.request_failed, false)),
-            'upstream_request_id', b.upstream_request_id,
-            'api_key_id', b.api_key_id, 'key_name', COALESCE(k.name, ''),
-            'usage', jsonb_build_object(
-                'prompt_tokens', b.prompt_tokens, 'cached_tokens', b.cached_tokens,
-                'input_unit', b.usage_details->'input_unit', 'input_characters', b.usage_details->'input_characters',
-                'completion_tokens', b.completion_tokens, 'reasoning_tokens', b.reasoning_tokens,
-                'upstream_usage', b.usage_details->'tokens'->'upstream_usage',
-                'reported_details', b.usage_details->'tokens'->'reported_details',
-                'server_tool_usage', b.usage_details->'tokens'->'server_tool_usage',
-                'prompt_source', COALESCE(b.usage_details->>'prompt_source', 'unknown'),
-                'completion_source', COALESCE(b.usage_details->>'completion_source', 'unknown'),
-                'cache_read_reported', COALESCE(b.cache_read_reported, NULLIF(b.cached_tokens > 0, false)),
-                'cache_write_reported', b.cache_write_reported,
-                'cache_write_tokens', b.usage_details->'tokens'->'cache_write_tokens',
-                'cache_write_5m_tokens', b.usage_details->'tokens'->'cache_write_5m_tokens',
-                'cache_write_1h_tokens', b.usage_details->'tokens'->'cache_write_1h_tokens',
-                'audio_prompt_tokens', b.usage_details->'tokens'->'audio_prompt_tokens',
-                'image_prompt_tokens', b.usage_details->'tokens'->'image_prompt_tokens',
-                'audio_completion_tokens', b.usage_details->'tokens'->'audio_completion_tokens',
-                'image_completion_tokens', b.usage_details->'tokens'->'image_completion_tokens',
-                'cache_read_modalities', b.usage_details->'tokens'->'cache_read_modalities',
-                'cache_write_modalities', b.usage_details->'tokens'->'cache_write_modalities'
-            ),
-            'usage_details_recorded', b.usage_details IS NOT NULL,
-            'requested_model', NULLIF(b.usage_details->>'requested_model', ''),
-            'endpoint', NULLIF(b.usage_details->>'endpoint', ''),
-            'pool', b.pool, 'amount_micro', b.amount_micro,
-            'net_amount_micro', CASE WHEN b.status = 20 THEN b.amount_micro ELSE 0 END,
-            'original_amount_micro', b.original_amount_micro, 'discount_micro', b.discount_micro,
-            'pricing_snapshot', b.pricing_snapshot, 'error_code', b.error_code,
-            'diagnostics', b.usage_details->'diagnostics',
-            'latency_ms', b.latency_ms, 'ttft_ms', b.ttft_ms,
-            'is_stream', b.is_stream, 'created_at', b.created_at
-        )";
-    let mut query = filtered(
-        select,
-        &q,
-        window.as_ref(),
-        key.user_id,
-        key.key_id,
-        user_scope,
-    )?;
-    push_keyset_cursor(&mut query, q.before, q.before_ts, key.user_id)?;
+    let filter = build_filter(&q, window.as_ref(), key.user_id, key.key_id, user_scope)?;
     let limit = q.limit.clamp(1, 200);
-    // Fetch one extra row so exactly-full final pages do not advertise another page.
-    query
-        .push(" ORDER BY b.created_at DESC, b.id DESC LIMIT ")
-        .push_bind(limit + 1);
-    let mut data: Vec<Value> = query
-        .build_query_scalar()
-        .fetch_all(&state.pg)
-        .await
-        .map_err(okapi_store::StoreError::from)?;
+    let mut data = list_usage_logs(&state.pg, &filter, q.before, q.before_ts, limit).await?;
     let has_more = data.len() > usize::try_from(limit).unwrap_or(200);
     if has_more {
         data.pop();
@@ -197,22 +93,11 @@ pub async fn stat(
     let user_scope =
         crate::console_auth::portal_user_scope(&key, q.scope.as_deref() == Some("user"));
     let window = q.window(&state.pg).await?;
+    let filter = build_filter(&q, window.as_ref(), key.user_id, key.key_id, user_scope)?;
     // Deliberately ignore cursor/limit: the summary describes ALL matching ledger rows.
     // Refunds change the original row to 30, retaining its original amount and usage.
     let summary = summary_sql();
-    let mut query = filtered(
-        &summary,
-        &q,
-        window.as_ref(),
-        key.user_id,
-        key.key_id,
-        user_scope,
-    )?;
-    let mut result: Value = query
-        .build_query_scalar()
-        .fetch_one(&state.pg)
-        .await
-        .map_err(okapi_store::StoreError::from)?;
+    let mut result = stat_usage_logs(&state.pg, &summary, &filter).await?;
     let observed_row = result.clone();
     crate::usage_observations::enrich(
         &observed_row,
@@ -316,11 +201,6 @@ pub struct SeriesQuery {
 }
 
 /// 按日用量序列（密钥用量折线图）。
-///
-/// 数据源与 `list` / `stat` 完全相同——PG 账本 + 同一条 `filtered` 谓词，金额不经 CH、不受
-/// 当前页影响；窗口内每个自然日都有一行（没有调用的日子补零，由服务端补，前端不必猜时区）。
-/// 口径：`requests` 是账本行数，`tokens` 是输入 + 输出，`amount_micro` 只计已结算（status=20，
-/// 退款行不计，同 `stat.amount_micro`），`errors` 与 `stat.errors` 同一判定。
 pub async fn series(
     State(state): State<CoreState>,
     headers: HeaderMap,
@@ -339,7 +219,7 @@ pub async fn series(
         end,
         timezone: timezone.to_owned(),
     };
-    let filter = LogsQuery {
+    let query_filter = LogsQuery {
         limit: 0,
         before: None,
         before_ts: None,
@@ -352,33 +232,14 @@ pub async fn series(
         end_date: None,
         timezone: None,
     };
-    // 时区名已对照 pg_timezone_names 逐字匹配过（`pg_timezones::local_today`，只含字母数字与 `_+-/`），内联进分组表达式是安全的；
-    // 仍转义单引号作兜底。绑定参数在 SELECT 前缀里不可用（`filtered` 只接受静态前缀）。
-    let tz = timezone.replace('\'', "''");
-    let day = format!("((b.created_at AT TIME ZONE '{tz}')::date)");
-    let select = format!(
-        r"SELECT jsonb_build_object(
-            'day', {day}::text,
-            'requests', COUNT(*),
-            'errors', COUNT(*) FILTER (WHERE b.log_type = 5 OR b.status = 40 OR b.request_failed),
-            'tokens', COALESCE(SUM(b.prompt_tokens::bigint + b.completion_tokens::bigint), 0),
-            'amount_micro', COALESCE(SUM(b.amount_micro) FILTER (WHERE b.status = 20), 0)
-        )"
-    );
-    let mut query = filtered(
-        &select,
-        &filter,
+    let filter = build_filter(
+        &query_filter,
         Some(&window),
         key.user_id,
         key.key_id,
         user_scope,
     )?;
-    query.push(format!(" GROUP BY {day}"));
-    let rows: Vec<Value> = query
-        .build_query_scalar()
-        .fetch_all(&state.pg)
-        .await
-        .map_err(okapi_store::StoreError::from)?;
+    let rows = series_usage_logs(&state.pg, &filter, timezone).await?;
     let by_day: HashMap<String, &Value> = rows
         .iter()
         .filter_map(|row| Some((row["day"].as_str()?.to_owned(), row)))
@@ -417,38 +278,4 @@ pub async fn series(
         "total": { "requests": total[0], "errors": total[1], "tokens": total[2], "amount_micro": total[3] },
         "data": data,
     })))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use chrono::TimeZone;
-
-    #[test]
-    fn keyset_cursor_uses_direct_tuple_when_timestamp_present_and_rejects_half_cursor() {
-        let ts = chrono::Utc.with_ymd_and_hms(2026, 12, 7, 12, 0, 0).unwrap();
-
-        let mut direct = QueryBuilder::<Postgres>::new("SELECT 1 FROM billing_records b WHERE 1=1");
-        push_keyset_cursor(&mut direct, Some(42), Some(ts), 7).unwrap();
-        let direct_sql = direct.sql();
-        let sql = direct_sql.as_str();
-        assert!(sql.contains("(b.created_at, b.id) < ($1, $2)"));
-        assert!(!sql.contains("SELECT c.created_at"));
-
-        let mut legacy = QueryBuilder::<Postgres>::new("SELECT 1 FROM billing_records b WHERE 1=1");
-        push_keyset_cursor(&mut legacy, Some(42), None, 7).unwrap();
-        assert!(
-            legacy
-                .sql()
-                .as_str()
-                .contains("SELECT c.created_at, c.id FROM billing_records c")
-        );
-
-        let mut half = QueryBuilder::<Postgres>::new("SELECT 1 FROM billing_records b WHERE 1=1");
-        assert!(push_keyset_cursor(&mut half, None, Some(ts), 7).is_err());
-
-        let mut empty = QueryBuilder::<Postgres>::new("SELECT 1 FROM billing_records b WHERE 1=1");
-        push_keyset_cursor(&mut empty, None, None, 7).unwrap();
-        assert!(!empty.sql().as_str().contains("(b.created_at, b.id)"));
-    }
 }

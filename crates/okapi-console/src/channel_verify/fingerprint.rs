@@ -2,12 +2,12 @@
 
 use super::wire::invoke_pinned;
 use super::{PreparedVerify, build_text_probe_body, elapsed_ms, emit};
-use axum::response::sse::Event;
-use futures::stream::{FuturesUnordered, StreamExt};
-use okapi_engine::model_verify::{
+use crate::model_verify::{
     ChallengeSampleSummary, FingerprintReport, Output, VerifyEvent, evaluate_challenge_text,
     generate_challenges, load_detector, score_outputs,
 };
+use axum::response::sse::Event;
+use futures::stream::{FuturesUnordered, StreamExt};
 use std::convert::Infallible;
 use std::time::Instant;
 use tokio::sync::mpsc;

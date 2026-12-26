@@ -124,12 +124,9 @@ pub async fn assign_role(
     if let Some(ids) = &next_roles
         && !ids.is_empty()
     {
-        let found: i64 =
-            sqlx::query_scalar("SELECT COUNT(*)::bigint FROM admin_roles WHERE id = ANY($1)")
-                .bind(ids)
-                .fetch_one(&state.pg)
-                .await
-                .map_err(okapi_store::StoreError::from)?;
+        let found = okapi_store::lookups::count_admin_roles_by_ids(&state.pg, ids)
+            .await
+            .map_err(okapi_store::StoreError::from)?;
         if found != i64::try_from(ids.len()).unwrap_or(i64::MAX) {
             return Err(
                 AppError::new(StatusCode::NOT_FOUND, codes::NOT_FOUND).with_param(role_param)
@@ -200,24 +197,10 @@ pub async fn list_roles(
     Query(q): Query<PageQuery>,
 ) -> Result<Json<Value>, AppError> {
     guard(&state, &headers, permissions::ROLE_MANAGE).await?;
-    let slice = q.slice();
-    let (rows, total) = tokio::try_join!(
-        sqlx::query!(
-            r#"SELECT id, role_code, display_name, permissions FROM admin_roles
-           ORDER BY id LIMIT $1 OFFSET $2"#,
-            slice.limit,
-            slice.offset
-        )
-        .fetch_all(&state.pg),
-        okapi_store::listing::count_unless_all(
-            slice,
-            sqlx::query_scalar!(r#"SELECT COUNT(*)::bigint AS "c!" FROM admin_roles"#)
-                .fetch_one(&state.pg)
-        ),
-    )
-    .map_err(okapi_store::StoreError::from)?;
-    let total = total.unwrap_or_else(|| okapi_store::listing::len_as_total(rows.len()));
-    let data: Vec<Value> = rows
+    let page = okapi_store::listing::list_admin_roles(&state.pg, q.slice()).await?;
+    let total = page.total;
+    let data: Vec<Value> = page
+        .data
         .into_iter()
         .map(|r| {
             json!({

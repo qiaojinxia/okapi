@@ -36,8 +36,12 @@ enum Role {
         #[arg(long, default_value_t = false)]
         dry_run: bool,
     },
-    /// 存量渠道凭证一次性信封加密（幂等；需 OKAPI_MASTER_KEY）
-    SealCredentials,
+    /// 存量凭证一次性信封加密 / 主密钥轮换重加密（幂等；需 OKAPI_MASTER_KEY）
+    SealCredentials {
+        /// 同时将历史 v1 信封与旧主密钥封装的渠道凭证、代理、TOTP 与可复制 API Key 轮换至当前活跃密钥
+        #[arg(long, default_value_t = false)]
+        rotate: bool,
+    },
 }
 
 impl Role {
@@ -45,7 +49,7 @@ impl Role {
     fn needs_redis(&self) -> bool {
         !matches!(
             self,
-            Self::SealCredentials | Self::Migrate { dry_run: true, .. }
+            Self::SealCredentials { .. } | Self::Migrate { dry_run: true, .. }
         )
     }
 }
@@ -82,7 +86,7 @@ fn start_ops_log(role: &Role, cfg: &Config) -> Option<OpsTelemetry> {
         Role::Console => "console",
         Role::Worker => "worker",
         Role::All => "all",
-        Role::Migrate { .. } | Role::SealCredentials => return None,
+        Role::Migrate { .. } | Role::SealCredentials { .. } => return None,
     };
     let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
     let mut handles = Vec::new();
@@ -163,7 +167,7 @@ async fn main() -> anyhow::Result<()> {
     let ops_telemetry = start_ops_log(&cli.role, &cfg);
 
     let outcome = match cli.role {
-        Role::SealCredentials => seal_credentials(&cfg).await,
+        Role::SealCredentials { rotate } => seal_credentials(&cfg, rotate).await,
         Role::Gateway => gateway::run(cfg).await,
         Role::Worker => worker::run(cfg).await,
         Role::Console => run_console(cfg).await,
@@ -429,33 +433,65 @@ async fn run_all(cfg: Config) -> anyhow::Result<()> {
     outcome
 }
 
-/// `okapi seal-credentials`：把存量明文渠道凭证一次性封成 AES-GCM 信封。
-/// 幂等，可反复跑；已封的行原样跳过。
-async fn seal_credentials(cfg: &Config) -> anyhow::Result<()> {
+/// `okapi seal-credentials [--rotate]`：
+/// - 缺省：把存量明文渠道凭证与出口代理地址一次性封成 `okc2` 信封（幂等）；
+/// - `--rotate`：同时将历史 v1 信封与旧主密钥密文（渠道凭证、代理、TOTP、可复制 API Key）轮换至当前活跃主密钥。
+async fn seal_credentials(cfg: &Config, rotate: bool) -> anyhow::Result<()> {
     let Some(master_key) = cfg.master_key.as_deref() else {
         anyhow::bail!("需要 OKAPI_MASTER_KEY（32 字节 hex）才能封装凭证");
     };
     let pg = okapi_store::connect_pg(&cfg.database_url).await?;
-    let stats = okapi_store::credential::seal_existing(&pg, master_key).await?;
+    let stats = if rotate {
+        okapi_store::credential::rotate_existing(&pg, master_key).await?
+    } else {
+        okapi_store::credential::seal_existing(&pg, master_key).await?
+    };
     tracing::info!(
+        rotate,
         sealed = stats.sealed,
         already_sealed = stats.already_sealed,
         unreadable = stats.unreadable.len(),
         "存量渠道凭证封装完成"
     );
     for id in &stats.unreadable {
-        tracing::warn!(channel_key_id = id, "凭证非 UTF-8，已跳过");
+        tracing::warn!(channel_key_id = id, "凭证无法读取或解密，已跳过");
     }
-    // 出口代理 URL 含认证信息，同一信封（§11.41；迁移来的旧 settings.proxy_url 是明文）
-    let proxies = okapi_store::egress::seal_existing(&pg, master_key).await?;
+    let proxies = if rotate {
+        okapi_store::egress::rotate_existing(&pg, master_key).await?
+    } else {
+        okapi_store::egress::seal_existing(&pg, master_key).await?
+    };
     tracing::info!(
+        rotate,
         sealed = proxies.sealed,
         already_sealed = proxies.already_sealed,
         unreadable = proxies.unreadable.len(),
         "存量代理地址封装完成"
     );
     for id in &proxies.unreadable {
-        tracing::warn!(proxy_id = id, "代理地址非 UTF-8，已跳过");
+        tracing::warn!(proxy_id = id, "代理地址无法读取或解密，已跳过");
+    }
+    if rotate {
+        let totp = okapi_store::identity::rotate_existing_totp(&pg, master_key).await?;
+        tracing::info!(
+            sealed = totp.sealed,
+            already_sealed = totp.already_sealed,
+            unreadable = totp.unreadable.len(),
+            "用户 TOTP 密文轮换完成"
+        );
+        for id in &totp.unreadable {
+            tracing::warn!(user_id = id, "TOTP 密文无法解密，已跳过");
+        }
+        let keys = okapi_store::api_key_secret::rotate_existing(&pg, master_key).await?;
+        tracing::info!(
+            sealed = keys.sealed,
+            already_sealed = keys.already_sealed,
+            unreadable = keys.unreadable.len(),
+            "可复制 API Key 密文轮换完成"
+        );
+        for id in &keys.unreadable {
+            tracing::warn!(api_key_id = id, "API Key 密文无法解密，已跳过");
+        }
     }
     Ok(())
 }

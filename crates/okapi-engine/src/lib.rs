@@ -5,7 +5,7 @@
 //! - **共享状态与同步**：`bootstrap`、`sync`、`state`、`bridge`、`auth`、`conversation_archive`、
 //!   `diagnostics`、`settlement_retry`、`user_turns`
 //! - **渠道凭证与账号治理**：`account_control`、`channel_*`、`credentials`、`key_gate`、`key_health`、
-//!   `model_verify`、`oauth_cred`
+//!   `oauth_cred`
 //! - **数据面执行与异步媒体**：`admission`、`candidates`、`dialect`、`execution_plan`、`extensions`、`failure`、
 //!   `ingress`、`openai_dialect`、`policy_pipeline`、`request_policy`、`rule_inputs`、`scheduler`、`server_tools`、
 //!   `stream_policy`、`upstream_cost`、`upstream_failure`、`images`、`videos`
@@ -31,7 +31,6 @@ pub mod channel_test;
 pub mod credentials;
 pub mod key_gate;
 pub mod key_health;
-pub mod model_verify;
 pub mod oauth_cred;
 
 // ---- 数据面准入、调度、协议执行与异步媒体 ----
@@ -485,7 +484,6 @@ mod tests {
         // 其余 crate 对裸 SQL 实行增量棘轮上限（只降不升），避免查询继续散落到上层。
         const SQL_OWNER_CRATES: &[&str] = &["okapi-store", "okapi-ledger"];
         const LEGACY_CAPS: &[(&str, usize)] = &[
-            ("okapi-console", 63),
             ("okapi-kernel", 4), // ops/probes.rs
         ];
         let crates_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

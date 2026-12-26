@@ -679,6 +679,72 @@ pub async fn set_pricing_rule_enabled(
     Ok(affected > 0)
 }
 
+/// 在兑换事务中为用户授予价格分组（幂等，不覆盖既有优先级）。
+pub async fn grant_user_group_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    user_id: i64,
+    group_code: &str,
+) -> Result<(), StoreError> {
+    sqlx::query(
+        "INSERT INTO user_groups(user_id,group_code,priority) VALUES ($1,$2,0) \
+         ON CONFLICT (user_id,group_code) DO NOTHING",
+    )
+    .bind(user_id)
+    .bind(group_code)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+/// 在兑换事务中单调延长用户钱包有效期（只往后推，绝不缩短既有有效期）。
+pub async fn extend_user_balance_expiry_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    user_id: i64,
+    expires_at: chrono::DateTime<chrono::Utc>,
+) -> Result<(), StoreError> {
+    sqlx::query(
+        "UPDATE users SET balance_expires_at = GREATEST(balance_expires_at, $2), updated_at = now() \
+         WHERE id = $1",
+    )
+    .bind(user_id)
+    .bind(expires_at)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+/// 设置或清除用户钱包余额有效期，返回是否命中未软删用户。
+pub async fn set_user_balance_expiry(
+    pool: &PgPool,
+    user_id: i64,
+    expires_at: Option<chrono::DateTime<chrono::Utc>>,
+) -> Result<bool, StoreError> {
+    let affected = sqlx::query(
+        "UPDATE users SET balance_expires_at = $2, updated_at = now() \
+         WHERE id = $1 AND deleted_at IS NULL",
+    )
+    .bind(user_id)
+    .bind(expires_at)
+    .execute(pool)
+    .await?
+    .rows_affected();
+    Ok(affected > 0)
+}
+
+/// 绑定新用户的邀请人（忽略自邀）。
+pub async fn bind_user_inviter(
+    pool: &PgPool,
+    user_id: i64,
+    inviter_id: i64,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE users SET inviter_id = $2, updated_at = now() WHERE id = $1 AND $2 <> $1")
+        .bind(user_id)
+        .bind(inviter_id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

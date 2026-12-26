@@ -395,38 +395,35 @@ async fn prepare_target(
         let Some(key_id) = spec.channel_key_id else {
             return Err(AppError::bad_request().with_param("channel_key_id"));
         };
-        let existing = sqlx::query!(
-            r#"SELECT provider, settings FROM channels WHERE id = $1 AND deleted_at IS NULL"#,
-            channel_id
-        )
-        .fetch_optional(&state.pg)
-        .await
-        .map_err(okapi_store::StoreError::from)?
-        .ok_or_else(|| AppError::new(StatusCode::NOT_FOUND, codes::NOT_FOUND))?;
+        let (existing_provider, existing_settings) =
+            okapi_store::lookups::channel_provider_and_settings(&state.pg, channel_id)
+                .await
+                .map_err(okapi_store::StoreError::from)?
+                .ok_or_else(|| AppError::new(StatusCode::NOT_FOUND, codes::NOT_FOUND))?;
         if let Some(requested) = trim_non_empty(spec.provider.as_deref())
-            && requested != existing.provider
+            && requested != existing_provider
         {
             return Err(AppError::bad_request().with_param("channel_provider_mismatch"));
         }
         super::admin::ensure_max_concurrency(spec.options.max_concurrency)?;
         super::admin::validate_channel_settings(
             state,
-            &existing.provider,
+            &existing_provider,
             spec.options.settings.as_ref(),
         )
         .await?;
         if token_url.is_none() {
-            token_url = settings_token_url(&existing.settings);
+            token_url = settings_token_url(&existing_settings);
         }
         let key = okapi_store::oauth_credentials::target(&state.pg, channel_id, key_id)
             .await?
             .ok_or_else(|| AppError::new(StatusCode::NOT_FOUND, codes::NOT_FOUND))?;
-        if key.provider != existing.provider {
+        if key.provider != existing_provider {
             return Err(AppError::bad_request().with_param("channel_provider_mismatch"));
         }
         let proxy_url = super::egress::key_proxy(state, key_id).await?;
         PreparedAuth {
-            provider: existing.provider,
+            provider: existing_provider,
             token_url,
             proxy_url,
             target: OAuthTarget::Reauthorize {
@@ -667,10 +664,7 @@ fn map_session_auth_error(
                 ?mode,
                 "oauth session_key rejected by upstream client attestation"
             );
-            AppError::new(
-                StatusCode::BAD_GATEWAY,
-                "oauth_client_attestation_required",
-            )
+            AppError::new(StatusCode::BAD_GATEWAY, "oauth_client_attestation_required")
         }
         SessionAuthError::OrganizationNotFound => {
             tracing::warn!(

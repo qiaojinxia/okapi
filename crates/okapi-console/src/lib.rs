@@ -37,6 +37,7 @@ pub mod manage;
 pub mod margin;
 pub mod mcp;
 mod measurement_coverage;
+pub mod model_verify;
 mod monitor;
 mod notices;
 pub mod oauth;

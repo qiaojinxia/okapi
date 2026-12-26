@@ -150,26 +150,14 @@ async fn validate_reporting_timezone(state: &CoreState, value: &Value) -> Result
     let Some(zone) = okapi_store::timezone::parse_setting(value).map_err(|()| invalid())? else {
         return Ok(());
     };
-    let known: bool =
-        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_timezone_names WHERE name = $1)")
-            .bind(&zone)
-            .fetch_one(&state.pg)
-            .await
-            .map_err(|error| AppError::from(okapi_store::StoreError::from(error)))?;
+    let known = okapi_store::timezone::pg_timezone_exists(&state.pg, &zone).await?;
     if !known {
         return Err(invalid());
     }
     // 只收与 UTC 差整小时的时区（含夏令时期间）：按小时汇总的历史桶按 UTC 整点切，半小时 / 45 分钟
     // 时差的时区（Asia/Kolkata、Asia/Kathmandu、Australia/Adelaide…）切不出精确的本地日界，
     // 统计查询会按 `statistics_calendar_history_incomplete` 拒绝。前后各一年按周取样，覆盖夏令时。
-    let whole_hours: bool = sqlx::query_scalar(
-        "SELECT bool_and(mod(extract(epoch FROM (t AT TIME ZONE $1) - (t AT TIME ZONE 'UTC'))::bigint, 3600) = 0) \
-           FROM generate_series(now() - interval '1 year', now() + interval '1 year', interval '7 days') AS t",
-    )
-    .bind(&zone)
-    .fetch_one(&state.pg)
-    .await
-    .map_err(|error| AppError::from(okapi_store::StoreError::from(error)))?;
+    let whole_hours = okapi_store::timezone::pg_timezone_is_whole_hours(&state.pg, &zone).await?;
     if !whole_hours {
         return Err(AppError::bad_request().with_param("reporting_timezone_whole_hours"));
     }

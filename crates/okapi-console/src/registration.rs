@@ -115,13 +115,9 @@ pub async fn resolve_inviter(
     let Some(code) = aff_code.map(str::trim).filter(|c| !c.is_empty()) else {
         return Ok(None);
     };
-    let id = sqlx::query_scalar!(
-        r#"SELECT id FROM users WHERE aff_code = $1 AND deleted_at IS NULL AND status = 1"#,
-        code
-    )
-    .fetch_optional(&state.pg)
-    .await
-    .map_err(okapi_store::StoreError::from)?;
+    let id = okapi_store::lookups::active_user_by_aff_code(&state.pg, code)
+        .await
+        .map_err(okapi_store::StoreError::from)?;
     Ok(id)
 }
 

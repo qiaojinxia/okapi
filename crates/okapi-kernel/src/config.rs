@@ -51,11 +51,17 @@ impl Config {
         let clickhouse_url = optional_env("OKAPI_CLICKHOUSE_URL");
         let nats_url = optional_env("OKAPI_NATS_URL");
         let master_key = master_key_from_env();
-        // 主密钥写错（不是 64 位 hex）时启动照常、到第一次加密才炸，表现成某个写操作莫名 500：
-        // 启动时就封一次试试
+        if master_key.is_none()
+            && non_blank(std::env::var("OKAPI_MASTER_KEY_PREVIOUS").ok()).is_some()
+        {
+            anyhow::bail!("已配置 OKAPI_MASTER_KEY_PREVIOUS 但未配置活跃的 OKAPI_MASTER_KEY");
+        }
+        // 主密钥写错（不是 64 位 hex，或密钥环中任一项非法）时启动即拒绝，避免运行到首次写才 500
         if let Some(key) = master_key.as_deref() {
             okapi_store::credential::seal(key, "probe").map_err(|error| {
-                anyhow::anyhow!("OKAPI_MASTER_KEY 无效（应为 64 位 hex，即 32 字节）：{error}")
+                anyhow::anyhow!(
+                    "OKAPI_MASTER_KEY / OKAPI_MASTER_KEY_PREVIOUS 无效（每项须为 64 位 hex，即 32 字节）：{error}"
+                )
             })?;
         }
         let console_bind = socket_addr("OKAPI_CONSOLE_BIND", "127.0.0.1:8081")?;
@@ -101,8 +107,20 @@ fn socket_addr(name: &str, default: &str) -> anyhow::Result<SocketAddr> {
 
 /// `.env.example` 的空值表示未配置，与没有该变量一致。
 /// 非空错误值必须保留，让加密层拒绝，不能静默改成明文存储。
+/// 若同时配置了 `OKAPI_MASTER_KEY_PREVIOUS`（支持逗号分隔多把历史密钥），自动拼入密钥环末尾供轮换解密。
 pub fn master_key_from_env() -> Option<String> {
-    non_blank(std::env::var("OKAPI_MASTER_KEY").ok())
+    compose_master_key_ring(
+        std::env::var("OKAPI_MASTER_KEY").ok(),
+        std::env::var("OKAPI_MASTER_KEY_PREVIOUS").ok(),
+    )
+}
+
+fn compose_master_key_ring(active: Option<String>, previous: Option<String>) -> Option<String> {
+    let active = non_blank(active)?;
+    match non_blank(previous) {
+        Some(prev) => Some(format!("{active},{prev}")),
+        None => Some(active),
+    }
 }
 
 /// 可选的连接串：空值（compose 里 `${OKAPI_NATS_URL:-}` 展开出来的）与没设一致。
@@ -118,7 +136,7 @@ fn non_blank(value: Option<String>) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::non_blank;
+    use super::{compose_master_key_ring, non_blank};
 
     #[test]
     fn blank_master_key_is_unconfigured() {
@@ -143,5 +161,23 @@ mod tests {
                 okapi_store::credential::seal_or_plain(normalized.as_deref(), "fixture").is_err()
             );
         }
+    }
+
+    #[test]
+    fn master_key_ring_combines_active_and_previous_keys() {
+        let active = hex::encode([7_u8; 32]);
+        let prev = hex::encode([8_u8; 32]);
+        assert_eq!(compose_master_key_ring(None, Some(prev.clone())), None);
+        let ring = compose_master_key_ring(Some(active.clone()), Some(prev.clone())).unwrap();
+        let old_ct = okapi_store::credential::seal(&prev, "legacy-secret").unwrap();
+        assert_eq!(
+            okapi_store::credential::open(Some(&ring), &old_ct).unwrap(),
+            "legacy-secret"
+        );
+        let new_ct = okapi_store::credential::seal(&ring, "fresh-secret").unwrap();
+        assert_eq!(
+            okapi_store::credential::open(Some(&active), &new_ct).unwrap(),
+            "fresh-secret"
+        );
     }
 }

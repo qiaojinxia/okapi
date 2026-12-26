@@ -17,8 +17,7 @@ use sha2::{Digest, Sha256};
 
 /// GET /api/setup/status：users 表空 = 待初始化。
 pub async fn status(State(state): State<CoreState>) -> Result<Json<Value>, AppError> {
-    let users = sqlx::query_scalar!(r#"SELECT COUNT(*)::bigint AS "c!" FROM users"#)
-        .fetch_one(&state.pg)
+    let users = okapi_store::lookups::count_users(&state.pg)
         .await
         .map_err(okapi_store::StoreError::from)?;
     Ok(Json(json!({ "needs_setup": users == 0 })))

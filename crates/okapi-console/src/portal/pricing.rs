@@ -26,41 +26,12 @@ use query::{CatalogQuery, PageMeta, Selection};
 #[cfg(test)]
 mod tests;
 
-#[derive(sqlx::FromRow, Serialize)]
-struct PricingRow {
-    #[serde(rename = "model")]
-    model_name: String,
-    display_name: Option<String>,
-    vendor: Option<String>,
-    capabilities: Value,
-    context_window: Option<i32>,
-    max_output: Option<i32>,
-    catalog_config: Value,
-    #[serde(rename = "mode")]
-    pricing_mode: String,
-    model_ratio: Option<String>,
-    completion_ratio: Option<String>,
-    cache_ratio: Option<String>,
-    cache_write_ratio: Option<String>,
-    audio_ratio: Option<String>,
-    audio_completion_ratio: Option<String>,
-    image_ratio: Option<String>,
-    modality_ratios: Option<Value>,
-    server_tool_prices: Option<Value>,
-    per_call_price_micro: Option<i64>,
-    #[serde(skip)]
-    total_count: i64,
-}
-#[derive(sqlx::FromRow)]
-struct Route {
-    model_name: String,
-    pool_code: String,
-    provider: String,
-    upstream_model: String,
-    responses_native: Option<bool>,
-    capabilities: Value,
-}
-#[derive(sqlx::FromRow, Serialize)]
+use okapi_store::public_catalog::{
+    PricingModelRow as PricingRow, ServedRouteRow as Route, begin_read_only_snapshot,
+    latest_pricing_epoch, list_served_routes, pricing_epoch_snapshot,
+};
+
+#[derive(Serialize)]
 struct Group {
     code: String,
     name: Option<String>,
@@ -156,22 +127,7 @@ async fn routes(
     models: Option<&[String]>,
     pools: Option<&[String]>,
 ) -> Result<Vec<Route>, AppError> {
-    Ok(sqlx::query_as(
-        r"SELECT DISTINCT mn.name AS model_name, pc.pool_code,
-                  c.provider, COALESCE(c.model_mapping ->> mn.name, mn.name) AS upstream_model,
-                  (c.settings ->> 'responses_native')::boolean AS responses_native, c.capabilities
-           FROM channels c
-           CROSS JOIN LATERAL jsonb_array_elements_text(c.models) AS mn(name)
-           JOIN pool_channels pc ON pc.channel_id = c.id
-           WHERE c.status = 1 AND c.deleted_at IS NULL
-             AND ($1::text[] IS NULL OR (c.models ?| $1 AND mn.name = ANY($1)))
-             AND ($2::text[] IS NULL OR pc.pool_code = ANY($2))",
-    )
-    .bind(models)
-    .bind(pools)
-    .fetch_all(conn)
-    .await
-    .map_err(okapi_store::StoreError::from)?)
+    Ok(list_served_routes(conn, models, pools).await?)
 }
 
 /// Both public entry points default to bounded pages; paged=false is not an unbounded export.
@@ -242,16 +198,7 @@ fn private_response(response: &mut Response) {
 async fn snapshot(
     state: &CoreState,
 ) -> Result<sqlx::Transaction<'static, sqlx::Postgres>, AppError> {
-    let mut tx = state
-        .pg
-        .begin()
-        .await
-        .map_err(okapi_store::StoreError::from)?;
-    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-        .execute(&mut *tx)
-        .await
-        .map_err(okapi_store::StoreError::from)?;
-    Ok(tx)
+    Ok(begin_read_only_snapshot(&state.pg).await?)
 }
 
 fn empty_response() -> Response {
@@ -397,11 +344,7 @@ pub(super) async fn load_published_pricing_cached(
     state: &CoreState,
     conn: &mut sqlx::PgConnection,
 ) -> Result<Arc<CachedPublishedPricing>, AppError> {
-    let latest_epoch: Option<i64> =
-        sqlx::query_scalar("SELECT epoch FROM pricing_epochs ORDER BY epoch DESC LIMIT 1")
-            .fetch_optional(&mut *conn)
-            .await
-            .map_err(okapi_store::StoreError::from)?;
+    let latest_epoch = latest_pricing_epoch(&mut *conn).await?;
     let Some(epoch) = latest_epoch else {
         let empty = okapi_store::pricing::PublishedPricing {
             source: okapi_store::pricing::PricingSourceRows {
@@ -425,12 +368,7 @@ pub(super) async fn load_published_pricing_cached(
     if let Some(hit) = state.console_caches.published_pricing.get(&epoch).await {
         return Ok(hit);
     }
-    let snapshot: serde_json::Value =
-        sqlx::query_scalar("SELECT snapshot FROM pricing_epochs WHERE epoch = $1")
-            .bind(epoch)
-            .fetch_one(&mut *conn)
-            .await
-            .map_err(okapi_store::StoreError::from)?;
+    let snapshot = pricing_epoch_snapshot(&mut *conn, epoch).await?;
     let base_price_per_1m_micro = snapshot.get("base_price_per_1m_micro").cloned();
     let mut source: okapi_store::pricing::PricingSourceRows = serde_json::from_value(snapshot)
         .map_err(|_| okapi_store::StoreError::InvalidData("pricing_snapshot"))?;

@@ -78,19 +78,6 @@ pub struct LedgerQuery {
     pub before: Option<i64>,
 }
 
-#[derive(sqlx::FromRow)]
-struct LedgerDbRow {
-    event_id: i64,
-    event_type: String,
-    delta_micro: i64,
-    balance_after_micro: Option<i64>,
-    payload: Option<Value>,
-    actor: String,
-    request_id: Option<uuid::Uuid>,
-    created_at: chrono::DateTime<chrono::Utc>,
-    pool: i16,
-}
-
 /// GET /api/me/ledger：账户流水——余额的**非消费**变动（充值 / 兑换与补偿 /
 /// 管理调整 / 退款 / 过期清零），每条带变动后余额。
 ///
@@ -107,25 +94,9 @@ pub async fn ledger(
 ) -> Result<Json<Value>, AppError> {
     let key = authenticate(&state, &headers).await?;
     let limit = q.limit.clamp(1, 200);
-    let rows: Vec<LedgerDbRow> = sqlx::query_as(
-        "SELECT event_id, event_type, delta_micro, balance_after_micro, payload, actor,
-                request_id, created_at, pool
-         FROM billing_events
-         WHERE user_id = $1
-           AND event_type <> 'commit'
-           AND event_type IN ('recharge', 'adjust', 'refund', 'expire',
-                              'sub_grant', 'sub_reset', 'sub_expire',
-                              'sub_purchase', 'checkin')
-           AND delta_micro <> 0
-           AND ($2::bigint IS NULL OR event_id < $2)
-         ORDER BY event_id DESC LIMIT $3",
-    )
-    .bind(key.user_id)
-    .bind(q.before)
-    .bind(limit)
-    .fetch_all(&state.pg)
-    .await
-    .map_err(okapi_store::StoreError::from)?;
+    let rows =
+        okapi_store::payments::list_user_ledger_events(&state.pg, key.user_id, q.before, limit)
+            .await?;
     let next_before = rows.last().map(|r| r.event_id);
     let data: Vec<Value> = rows
         .into_iter()
@@ -195,23 +166,9 @@ pub async fn orders(
 ) -> Result<Json<Value>, AppError> {
     let key = authenticate(&state, &headers).await?;
     let limit = q.limit.clamp(1, 200);
-    let data: Vec<Value> = sqlx::query_scalar(
-        r"SELECT to_jsonb(o) FROM (
-               SELECT id, order_no, amount_micro, currency, pay_amount::text AS pay_amount,
-                      gateway, status, paid_at, created_at,
-                      CASE WHEN plan_id IS NULL THEN 'wallet' ELSE 'subscription' END AS kind,
-                      CASE WHEN plan_id IS NOT NULL THEN subscription_snapshot->>'display_name' END AS plan_name
-               FROM recharge_orders
-               WHERE user_id = $1 AND ($2::bigint IS NULL OR id < $2)
-               ORDER BY id DESC LIMIT $3
-           ) o ORDER BY id DESC",
-    )
-    .bind(key.user_id)
-    .bind(q.before)
-    .bind(limit)
-    .fetch_all(&state.pg)
-    .await
-    .map_err(okapi_store::StoreError::from)?;
+    let data =
+        okapi_store::payments::list_user_recharge_orders(&state.pg, key.user_id, q.before, limit)
+            .await?;
     let next_before = data.last().and_then(|r| r["id"].as_i64());
     Ok(Json(json!({ "data": data, "next_before": next_before })))
 }

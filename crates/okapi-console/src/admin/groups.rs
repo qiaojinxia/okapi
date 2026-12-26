@@ -197,13 +197,9 @@ pub(super) async fn ensure_pool_exists(
     state: &okapi_kernel::state::CoreState,
     pool_code: &str,
 ) -> Result<(), AppError> {
-    let exists = sqlx::query_scalar!(
-        r#"SELECT EXISTS(SELECT 1 FROM channel_pools WHERE pool_code = $1) AS "e!""#,
-        pool_code
-    )
-    .fetch_one(&state.pg)
-    .await
-    .map_err(okapi_store::StoreError::from)?;
+    let exists = okapi_store::lookups::channel_pool_exists(&state.pg, pool_code)
+        .await
+        .map_err(okapi_store::StoreError::from)?;
     if exists {
         Ok(())
     } else {

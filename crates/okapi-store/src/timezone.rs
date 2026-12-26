@@ -172,6 +172,50 @@ pub fn apply_setting(value: Option<&serde_json::Value>) -> bool {
     changed
 }
 
+/// 检查给定 IANA 时区名是否存在于 PG `pg_timezone_names`。
+pub async fn pg_timezone_exists(pg: &sqlx::PgPool, zone: &str) -> Result<bool, crate::StoreError> {
+    Ok(
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_timezone_names WHERE name = $1)")
+            .bind(zone)
+            .fetch_one(pg)
+            .await?,
+    )
+}
+
+/// 检查给定时区在前后一年每周采样点上与 UTC 时差是否均为整小时（含夏令时）。
+pub async fn pg_timezone_is_whole_hours(
+    pg: &sqlx::PgPool,
+    zone: &str,
+) -> Result<bool, crate::StoreError> {
+    Ok(sqlx::query_scalar(
+        "SELECT bool_and(mod(extract(epoch FROM (t AT TIME ZONE $1) - (t AT TIME ZONE 'UTC'))::bigint, 3600) = 0) \
+         FROM generate_series(now() - interval '1 year', now() + interval '1 year', interval '7 days') AS t",
+    )
+    .bind(zone)
+    .fetch_one(pg)
+    .await?)
+}
+
+/// 加载 PG 全部受支持的 IANA 时区名称集合（供进程内缓存一次）。
+pub async fn pg_timezone_names(pg: &sqlx::PgPool) -> Result<Vec<String>, crate::StoreError> {
+    Ok(sqlx::query_scalar("SELECT name FROM pg_timezone_names")
+        .fetch_all(pg)
+        .await?)
+}
+
+/// 按 PG 服务器时钟与已校验的 IANA 时区计算当地日期。
+pub async fn pg_local_today(
+    pg: &sqlx::PgPool,
+    zone: &str,
+) -> Result<chrono::NaiveDate, crate::StoreError> {
+    Ok(sqlx::query_scalar::<_, chrono::NaiveDate>(
+        "SELECT (CURRENT_TIMESTAMP AT TIME ZONE $1)::date",
+    )
+    .bind(zone)
+    .fetch_one(pg)
+    .await?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

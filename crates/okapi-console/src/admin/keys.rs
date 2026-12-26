@@ -71,16 +71,9 @@ async fn ensure_key_target_allowed(
     actor: &okapi_store::auth::AuthedKey,
     key_id: i64,
 ) -> Result<(), AppError> {
-    let owner: Option<(i64, i16)> = sqlx::query_as(
-        "SELECT k.user_id, u.role
-         FROM api_keys k
-         JOIN users u ON u.id = k.user_id
-         WHERE k.id = $1 AND k.deleted_at IS NULL",
-    )
-    .bind(key_id)
-    .fetch_optional(&state.pg)
-    .await
-    .map_err(okapi_store::StoreError::from)?;
+    let owner = okapi_store::lookups::api_key_owner_role(&state.pg, key_id)
+        .await
+        .map_err(okapi_store::StoreError::from)?;
     let Some((owner_id, owner_role)) = owner else {
         return Err(AppError::new(StatusCode::NOT_FOUND, codes::NOT_FOUND));
     };

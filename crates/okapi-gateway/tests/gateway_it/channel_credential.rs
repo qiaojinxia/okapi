@@ -159,7 +159,10 @@ async fn sealed_credential_is_ciphertext_at_rest_yet_serves_traffic() {
     let env = setup(true, true).await;
 
     let stored = stored_bytes(&env.pg, env.channel_key_id).await;
-    assert!(stored.starts_with(b"okc1"), "落库应带信封前缀");
+    assert!(
+        stored.starts_with(b"okc2") && okapi_store::credential::is_sealed(&stored),
+        "落库应带 v2 HKDF 信封前缀"
+    );
     assert!(
         !String::from_utf8_lossy(&stored).contains("sk-upstream"),
         "库里绝不能出现明文片段"

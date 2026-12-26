@@ -125,21 +125,7 @@ pub async fn cashflow(
     // 符号进 GROUP BY 而非 Rust 侧拆：adjust 双向并存（正 = 兑换/补偿/返利，
     // 负 = 管理员扣减），先 SUM 再看符号拿到的是净值，扣减会被入账吞掉。
     // SUM(bigint) 在 PG 返回 numeric（防溢出语义），显式收回 bigint。
-    let rows = sqlx::query!(
-        r#"SELECT event_type,
-                  (created_at >= date_trunc('day', now())) AS "is_today!",
-                  (delta_micro > 0) AS "is_credit!",
-                  SUM(delta_micro)::bigint AS "delta!: i64"
-           FROM billing_events
-           WHERE event_type IN ('recharge', 'adjust', 'expire')
-             AND created_at >= now() - make_interval(days => $1)
-             AND delta_micro <> 0
-           GROUP BY event_type, 2, 3"#,
-        days
-    )
-    .fetch_all(&state.pg)
-    .await
-    .map_err(okapi_store::StoreError::from)?;
+    let rows = okapi_store::listing::cashflow_summary(&state.pg, days).await?;
 
     let pack = |today_only: bool| {
         let mut recharge = 0_i64;

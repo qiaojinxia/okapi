@@ -633,9 +633,12 @@ fn client_builder(
             builder = builder.dns_resolver(std::sync::Arc::new(crate::ssrf::GuardedResolver));
         }
     } else {
-        // 直连：域名的解析结果在连接时过 SSRF 校验，reqwest 只连校验过的地址（见 `ssrf` 模块：保存 URL 时
-        // 解析一次挡不住 DNS 重绑定）。经 HTTP/HTTPS/socks5h 代理的连接由代理去解析目标，这里管不到
-        builder = builder.dns_resolver(std::sync::Arc::new(crate::ssrf::GuardedResolver));
+        // 直连：显式禁用进程环境代理（HTTP_PROXY/HTTPS_PROXY），避免绕过连接期 SSRF 校验；
+        // 域名的解析结果在连接时过 GuardedResolver，reqwest 只连校验过的地址（见 `ssrf` 模块：保存 URL 时
+        // 解析一次挡不住 DNS 重绑定）。经显式 HTTP/HTTPS/socks5h 代理的连接由代理去解析目标，这里管不到
+        builder = builder
+            .no_proxy()
+            .dns_resolver(std::sync::Arc::new(crate::ssrf::GuardedResolver));
     }
     Ok(builder)
 }

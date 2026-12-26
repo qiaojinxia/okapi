@@ -215,22 +215,13 @@ pub(super) async fn accept_wallet_redemption(
     )
     .await?;
     if let Some(group) = &claimed.grant_group {
-        sqlx::query!("INSERT INTO user_groups(user_id,group_code,priority) VALUES ($1,$2,0) ON CONFLICT (user_id,group_code) DO NOTHING",user_id,group)
-            .execute(&mut **tx).await.map_err(okapi_store::StoreError::from)?;
+        okapi_store::mutate::grant_user_group_in_tx(tx, user_id, group).await?;
     }
     if let Some(days) = claimed.balance_valid_days {
         let expires = chrono::Utc::now() + chrono::Duration::days(i64::from(days));
         // 到期是整个钱包的一个时间点，到点连旧钱一起清零：兑换码只能把它往后推，不能缩短用户
         // 已有的有效期（已有 300 天的用户兑一个 30 天的码，不该在第 30 天丢掉旧钱）。
-        // GREATEST 忽略 NULL：原本没有有效期的钱包照旧按这个码设置。
-        sqlx::query!(
-            "UPDATE users SET balance_expires_at=GREATEST(balance_expires_at,$2),updated_at=now() WHERE id=$1",
-            user_id,
-            expires
-        )
-        .execute(&mut **tx)
-        .await
-        .map_err(okapi_store::StoreError::from)?;
+        okapi_store::mutate::extend_user_balance_expiry_in_tx(tx, user_id, expires).await?;
     }
     Ok(operation_id)
 }

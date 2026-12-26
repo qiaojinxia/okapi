@@ -16,10 +16,7 @@ static NAMES: OnceCell<HashSet<String>> = OnceCell::const_new();
 async fn names(pg: &PgPool) -> Result<&'static HashSet<String>, AppError> {
     NAMES
         .get_or_try_init(|| async {
-            let rows: Vec<String> = sqlx::query_scalar("SELECT name FROM pg_timezone_names")
-                .fetch_all(pg)
-                .await
-                .map_err(okapi_store::StoreError::from)?;
+            let rows = okapi_store::timezone::pg_timezone_names(pg).await?;
             Ok::<_, AppError>(rows.into_iter().collect())
         })
         .await
@@ -30,9 +27,5 @@ pub(crate) async fn local_today(pg: &PgPool, timezone: &str) -> Result<NaiveDate
     if timezone.len() > 128 || !names(pg).await?.contains(timezone) {
         return Err(AppError::bad_request().with_param("timezone"));
     }
-    sqlx::query_scalar::<_, NaiveDate>("SELECT (CURRENT_TIMESTAMP AT TIME ZONE $1)::date")
-        .bind(timezone)
-        .fetch_one(pg)
-        .await
-        .map_err(|error| okapi_store::StoreError::from(error).into())
+    Ok(okapi_store::timezone::pg_local_today(pg, timezone).await?)
 }

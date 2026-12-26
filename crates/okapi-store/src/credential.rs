@@ -1,83 +1,297 @@
-//! 渠道凭证落库信封（AES-256-GCM，主密钥 `OKAPI_MASTER_KEY`，32 字节 hex）。
+//! 渠道凭证落库信封（AES-256-GCM + HKDF-SHA256 域隔离 + 版本化密钥环）。
 //!
-//! 落库布局：`MAGIC(4B) || nonce(12B) || ciphertext`。
+//! 密钥环格式（`OKAPI_MASTER_KEY`，可叠加 `OKAPI_MASTER_KEY_PREVIOUS`）：
+//! - 单把 32 字节 hex，或英文逗号分隔的多把 32 字节 hex（第一把为当前写密钥，其余为历史解密密钥）。
 //!
-//! **前缀而非"试解密再回退"**：上游 key 就是一串可打印 ASCII，与密文在字节层面
-//! 无从区分，试解密失败时分不清"这是明文"还是"主密钥配错了"——前者该放行，
-//! 后者必须炸。有了 MAGIC，两种情形在读取时是两条确定的分支。
-//!
-//! 升级不需要停机：无前缀的行按历史明文读，写入时才封。存量明文会一直是明文，
-//! 直到被凭证轮换重写——想一次性收口用 `okapi seal-credentials`。
+//! 落库布局：
+//! - **v2（当前写入格式）**：`okc2(4B) || key_id(8B) || nonce(12B) || ciphertext_with_tag`
+//!   - `key_id` = `SHA-256("okapi:key-id:v1" || raw_key)[..8]`，零泄漏主密钥且 $O(1)$ 定位密钥环条目。
+//!   - AES-256-GCM 密钥由 RFC 5869 HKDF-SHA256 派生（`salt = "okapi-master-hkdf-v2"`，`info = domain`），
+//!     使渠道凭证、TOTP、可复制 API Key 各自使用密码学独立的子密钥；AAD 绑定 `magic || key_id || domain || context`。
+//! - **v1（历史只读兼容）**：`okc1(4B) || nonce(12B) || ciphertext`，直接使用主密钥原始 32 字节解密。
+//! - **无前缀（历史明文）**：升级前落库明文按 UTF-8 读取，写入时升级为 `okc2`；离线一次性收口/轮换用
+//!   `okapi seal-credentials [--rotate]`。
 
 use crate::StoreError;
-use aes_gcm::aead::{Aead, AeadCore, KeyInit, OsRng};
+use aes_gcm::aead::{Aead, AeadCore, KeyInit, OsRng, Payload};
 use aes_gcm::{Aes256Gcm, Key, Nonce};
+use hmac::{Hmac, KeyInit as HmacKeyInit, Mac};
+use sha2::{Digest, Sha256};
 
-/// 信封版本前缀（okapi credential v1）。换算法/换密钥派生方式时递增。
-const MAGIC: &[u8; 4] = b"okc1";
-const NONCE_LEN: usize = 12;
+/// 历史 v1 信封前缀（原始主密钥、无 AAD）。
+const MAGIC_V1: [u8; 4] = *b"okc1";
+/// 当前 v2 信封前缀（HKDF 域隔离 + key_id + AAD）。
+const MAGIC_V2: [u8; 4] = *b"okc2";
+const DOMAIN_CREDENTIAL: &[u8] = b"okapi:credential:v2";
+const HKDF_SALT_V2: &[u8] = b"okapi-master-hkdf-v2";
+const KEY_ID_TAG: &[u8] = b"okapi:key-id:v1";
 
-/// 主密钥 hex → cipher。TOTP 信封（`identity`）共用同一把主密钥与同一套校验。
-pub(crate) fn master_cipher(master_key_hex: &str) -> Result<Aes256Gcm, StoreError> {
-    let bytes = hex::decode(master_key_hex.trim())
-        .map_err(|_| StoreError::InvalidData("master_key_not_hex"))?;
-    let key: [u8; 32] = bytes
-        .try_into()
-        .map_err(|_| StoreError::InvalidData("master_key_must_be_32_bytes"))?;
-    Ok(Aes256Gcm::new(&Key::<Aes256Gcm>::from(key)))
+pub(crate) const KEY_ID_LEN: usize = 8;
+pub(crate) const NONCE_LEN: usize = 12;
+pub(crate) const TAG_LEN: usize = 16;
+pub(crate) const V2_MIN_LEN: usize = 4 + KEY_ID_LEN + NONCE_LEN + TAG_LEN;
+
+/// RFC 5869 HKDF-SHA256（Extract + Expand）。
+pub(crate) fn hkdf_sha256(salt: &[u8], ikm: &[u8], info: &[u8], out: &mut [u8]) {
+    type HmacSha256 = Hmac<Sha256>;
+
+    let salt_bytes = if salt.is_empty() {
+        &[0u8; 32][..]
+    } else {
+        salt
+    };
+    let mut extract = <HmacSha256 as HmacKeyInit>::new_from_slice(salt_bytes)
+        .expect("HMAC-SHA256 accepts any key length");
+    extract.update(ikm);
+    let prk = extract.finalize().into_bytes();
+
+    let mut prev: &[u8] = &[];
+    let mut prev_buf = [0u8; 32];
+    let mut written = 0usize;
+    let mut counter = 1u8;
+    while written < out.len() {
+        let mut expand = <HmacSha256 as HmacKeyInit>::new_from_slice(&prk)
+            .expect("HMAC-SHA256 accepts 32-byte PRK");
+        expand.update(prev);
+        expand.update(info);
+        expand.update(&[counter]);
+        let block = expand.finalize().into_bytes();
+        prev_buf.copy_from_slice(&block);
+        prev = &prev_buf;
+
+        let take = (out.len() - written).min(prev_buf.len());
+        out[written..written + take].copy_from_slice(&prev_buf[..take]);
+        written += take;
+        counter = counter.checked_add(1).expect("HKDF output <= 255 blocks");
+    }
 }
 
-/// 该字节串是否为本模块封装的密文。
+#[derive(Clone)]
+pub(crate) struct KeyEntry {
+    raw: [u8; 32],
+    id: [u8; KEY_ID_LEN],
+}
+
+impl KeyEntry {
+    fn from_hex(hex_str: &str) -> Result<Self, StoreError> {
+        let bytes = hex::decode(hex_str.trim())
+            .map_err(|_| StoreError::InvalidData("master_key_not_hex"))?;
+        let raw: [u8; 32] = bytes
+            .try_into()
+            .map_err(|_| StoreError::InvalidData("master_key_must_be_32_bytes"))?;
+        let mut hasher = Sha256::new();
+        hasher.update(KEY_ID_TAG);
+        hasher.update(raw);
+        let digest = hasher.finalize();
+        let mut id = [0u8; KEY_ID_LEN];
+        id.copy_from_slice(&digest[..KEY_ID_LEN]);
+        Ok(Self { raw, id })
+    }
+
+    pub(crate) fn derive_cipher(&self, domain: &[u8]) -> Aes256Gcm {
+        let mut subkey = [0u8; 32];
+        hkdf_sha256(HKDF_SALT_V2, &self.raw, domain, &mut subkey);
+        Aes256Gcm::new(&Key::<Aes256Gcm>::from(subkey))
+    }
+
+    pub(crate) fn legacy_cipher(&self) -> Aes256Gcm {
+        Aes256Gcm::new(&Key::<Aes256Gcm>::from(self.raw))
+    }
+}
+
+/// 版本化主密钥环：首项为当前写入密钥，其余为轮换期只读历史密钥。
+#[derive(Clone)]
+pub(crate) struct KeyRing {
+    keys: Vec<KeyEntry>,
+}
+
+impl KeyRing {
+    pub(crate) fn parse(spec: &str) -> Result<Self, StoreError> {
+        let trimmed = spec.trim();
+        if trimmed.is_empty() {
+            return Err(StoreError::InvalidData("master_key_not_hex"));
+        }
+        let mut keys: Vec<KeyEntry> = Vec::new();
+        for part in trimmed.split(',') {
+            let entry = KeyEntry::from_hex(part)?;
+            if !keys.iter().any(|existing| existing.raw == entry.raw) {
+                keys.push(entry);
+            }
+        }
+        if keys.is_empty() {
+            return Err(StoreError::InvalidData("master_key_not_hex"));
+        }
+        Ok(Self { keys })
+    }
+
+    pub(crate) fn active(&self) -> &KeyEntry {
+        &self.keys[0]
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &KeyEntry> {
+        self.keys.iter()
+    }
+
+    pub(crate) fn find_by_id(&self, id: &[u8]) -> Option<&KeyEntry> {
+        self.keys.iter().find(|entry| entry.id.as_slice() == id)
+    }
+
+    pub(crate) fn is_current_v2(&self, magic: [u8; 4], stored: &[u8]) -> bool {
+        stored.len() >= V2_MIN_LEN
+            && stored.starts_with(&magic)
+            && &stored[4..4 + KEY_ID_LEN] == self.active().id.as_slice()
+    }
+
+    pub(crate) fn seal_v2(
+        &self,
+        magic: [u8; 4],
+        domain: &[u8],
+        context_aad: &[u8],
+        plaintext: &[u8],
+        err_code: &'static str,
+    ) -> Result<Vec<u8>, StoreError> {
+        let active = self.active();
+        let cipher = active.derive_cipher(domain);
+        let nonce = Aes256Gcm::generate_nonce(&mut OsRng);
+        let aad = build_v2_aad(magic, &active.id, domain, context_aad);
+        let ct = cipher
+            .encrypt(
+                &nonce,
+                Payload {
+                    msg: plaintext,
+                    aad: &aad,
+                },
+            )
+            .map_err(|_| StoreError::InvalidData(err_code))?;
+        let mut out = Vec::with_capacity(4 + KEY_ID_LEN + NONCE_LEN + ct.len());
+        out.extend_from_slice(&magic);
+        out.extend_from_slice(&active.id);
+        out.extend_from_slice(&nonce);
+        out.extend(ct);
+        Ok(out)
+    }
+
+    pub(crate) fn open_v2(
+        &self,
+        magic: [u8; 4],
+        domain: &[u8],
+        context_aad: &[u8],
+        stored: &[u8],
+        err_code: &'static str,
+    ) -> Result<Vec<u8>, StoreError> {
+        if stored.len() < V2_MIN_LEN || !stored.starts_with(&magic) {
+            return Err(StoreError::InvalidData(err_code));
+        }
+        let key_id = &stored[4..4 + KEY_ID_LEN];
+        let entry = self
+            .find_by_id(key_id)
+            .ok_or(StoreError::InvalidData(err_code))?;
+        let nonce: [u8; NONCE_LEN] = stored[4 + KEY_ID_LEN..4 + KEY_ID_LEN + NONCE_LEN]
+            .try_into()
+            .map_err(|_| StoreError::InvalidData(err_code))?;
+        let ct = &stored[4 + KEY_ID_LEN + NONCE_LEN..];
+        let aad = build_v2_aad(magic, key_id, domain, context_aad);
+        entry
+            .derive_cipher(domain)
+            .decrypt(&Nonce::from(nonce), Payload { msg: ct, aad: &aad })
+            .map_err(|_| StoreError::InvalidData(err_code))
+    }
+}
+
+fn build_v2_aad(magic: [u8; 4], key_id: &[u8], domain: &[u8], context_aad: &[u8]) -> Vec<u8> {
+    let mut aad = Vec::with_capacity(magic.len() + key_id.len() + domain.len() + context_aad.len());
+    aad.extend_from_slice(&magic);
+    aad.extend_from_slice(key_id);
+    aad.extend_from_slice(domain);
+    aad.extend_from_slice(context_aad);
+    aad
+}
+
+/// 校验主密钥环语法并确保每把密钥均合法（供启动探测调用）。
+pub fn validate_master_key(master_key_spec: &str) -> Result<(), StoreError> {
+    let _ = KeyRing::parse(master_key_spec)?;
+    Ok(())
+}
+
+/// 该字节串是否为本模块封装的密文（v1 `okc1` 或 v2 `okc2`）。
 #[must_use]
 pub fn is_sealed(stored: &[u8]) -> bool {
-    stored.len() > MAGIC.len() + NONCE_LEN && stored.starts_with(MAGIC)
+    (stored.len() >= V2_MIN_LEN && stored.starts_with(&MAGIC_V2))
+        || (stored.len() > MAGIC_V1.len() + NONCE_LEN && stored.starts_with(&MAGIC_V1))
 }
 
-/// 封装一条凭证。
-pub fn seal(master_key_hex: &str, plaintext: &str) -> Result<Vec<u8>, StoreError> {
-    let cipher = master_cipher(master_key_hex)?;
-    let nonce = Aes256Gcm::generate_nonce(&mut OsRng);
-    let ct = cipher
-        .encrypt(&nonce, plaintext.as_bytes())
-        .map_err(|_| StoreError::InvalidData("credential_seal_failed"))?;
-    let mut out = Vec::with_capacity(MAGIC.len() + NONCE_LEN + ct.len());
-    out.extend_from_slice(MAGIC);
-    out.extend_from_slice(&nonce);
-    out.extend(ct);
-    Ok(out)
+/// 该密文是否已由当前活跃主密钥使用最新 v2 信封封装。
+pub fn is_current_sealed(master_key_spec: &str, stored: &[u8]) -> Result<bool, StoreError> {
+    let ring = KeyRing::parse(master_key_spec)?;
+    Ok(ring.is_current_v2(MAGIC_V2, stored))
+}
+
+/// 封装一条凭证（使用密钥环中当前活跃主密钥 + HKDF-SHA256 `okc2` 信封）。
+pub fn seal(master_key_spec: &str, plaintext: &str) -> Result<Vec<u8>, StoreError> {
+    let ring = KeyRing::parse(master_key_spec)?;
+    ring.seal_v2(
+        MAGIC_V2,
+        DOMAIN_CREDENTIAL,
+        &[],
+        plaintext.as_bytes(),
+        "credential_seal_failed",
+    )
 }
 
 /// 落库形态：配了主密钥就封，没配就退回明文。
 ///
 /// 没配主密钥仍放行（而不是拒绝建渠道）是刻意的：加密是本次补上的能力，
 /// 不该让既有部署一升级就建不了渠道。缺密钥的告警在 `warn_if_unprotected`。
-pub fn seal_or_plain(master_key_hex: Option<&str>, plaintext: &str) -> Result<Vec<u8>, StoreError> {
-    match master_key_hex {
+pub fn seal_or_plain(
+    master_key_spec: Option<&str>,
+    plaintext: &str,
+) -> Result<Vec<u8>, StoreError> {
+    match master_key_spec {
         Some(key) => seal(key, plaintext),
         None => Ok(plaintext.as_bytes().to_vec()),
     }
 }
 
-/// 读出一条凭证：有 MAGIC 走解密（缺主密钥即错），无 MAGIC 按历史明文读。
-pub fn open(master_key_hex: Option<&str>, stored: &[u8]) -> Result<String, StoreError> {
+/// 读出一条凭证：支持 `okc2`（按 `key_id` 定向解密）、历史 `okc1`（遍历密钥环）与无前缀历史明文。
+pub fn open(master_key_spec: Option<&str>, stored: &[u8]) -> Result<String, StoreError> {
     if !is_sealed(stored) {
         return String::from_utf8(stored.to_vec())
             .map_err(|_| StoreError::InvalidData("channel_key credential not utf-8"));
     }
-    let key = master_key_hex.ok_or(StoreError::InvalidData(
+    let key = master_key_spec.ok_or(StoreError::InvalidData(
         "credential_sealed_but_no_master_key",
     ))?;
-    let cipher = master_cipher(key)?;
-    let body = &stored[MAGIC.len()..];
+    let ring = KeyRing::parse(key)?;
+    let plain = if stored.starts_with(&MAGIC_V2) && stored.len() >= V2_MIN_LEN {
+        ring.open_v2(
+            MAGIC_V2,
+            DOMAIN_CREDENTIAL,
+            &[],
+            stored,
+            "credential_open_failed",
+        )?
+    } else {
+        open_v1_with_ring(&ring, stored)?
+    };
+    String::from_utf8(plain)
+        .map_err(|_| StoreError::InvalidData("channel_key credential not utf-8"))
+}
+
+fn open_v1_with_ring(ring: &KeyRing, stored: &[u8]) -> Result<Vec<u8>, StoreError> {
+    let body = &stored[MAGIC_V1.len()..];
+    if body.len() < NONCE_LEN {
+        return Err(StoreError::InvalidData("credential_ciphertext_too_short"));
+    }
     let (nonce, ct) = body.split_at(NONCE_LEN);
     let nonce: [u8; NONCE_LEN] = nonce
         .try_into()
         .map_err(|_| StoreError::InvalidData("credential_ciphertext_too_short"))?;
-    let plain = cipher
-        .decrypt(&Nonce::from(nonce), ct)
-        .map_err(|_| StoreError::InvalidData("credential_open_failed"))?;
-    String::from_utf8(plain)
-        .map_err(|_| StoreError::InvalidData("channel_key credential not utf-8"))
+    for entry in ring.iter() {
+        if let Ok(plain) = entry.legacy_cipher().decrypt(&Nonce::from(nonce), ct) {
+            return Ok(plain);
+        }
+    }
+    Err(StoreError::InvalidData("credential_open_failed"))
 }
 
 /// OAuth 订阅凭证（IMPLEMENTATION §11.38）：与静态 key 共用同一个 `credential_ciphertext` 列，
@@ -150,49 +364,78 @@ impl OAuthCredential {
 }
 
 /// 未配主密钥时提示一次：凭证会明文落库。
-pub fn warn_if_unprotected(master_key_hex: Option<&str>) {
-    if master_key_hex.is_none() {
+pub fn warn_if_unprotected(master_key_spec: Option<&str>) {
+    if master_key_spec.is_none() {
         tracing::warn!("未配置 OKAPI_MASTER_KEY，渠道凭证将明文落库");
     }
 }
 
-/// `seal_existing` 的统计。
+/// `seal_existing` / `rotate_existing` 的统计。
 #[derive(Debug, Default)]
 pub struct SealStats {
-    /// 本次新封的明文行。
+    /// 本次新封或重加密的行。
     pub sealed: u64,
-    /// 已是密文、跳过的行。
+    /// 已满足目标密文形态、跳过的行。
     pub already_sealed: u64,
-    /// 非 UTF-8、封不了的行（channel_key id）。
+    /// 非 UTF-8 或无法解密、跳过的行 ID。
     pub unreadable: Vec<i64>,
 }
 
 /// 把存量明文凭证一次性封起来（`okapi seal-credentials`）。
 ///
-/// 幂等：已带 MAGIC 的行跳过，重复跑不会二次封装。逐行独立更新——一行坏数据
-/// 不该挡住其余行收口，坏行 id 汇总返回给运维。
+/// 幂等：已带 `okc1`/`okc2` 前缀的行跳过，重复跑不会二次封装。逐行 CAS 更新。
 pub async fn seal_existing(
     pool: &sqlx::PgPool,
-    master_key_hex: &str,
+    master_key_spec: &str,
 ) -> Result<SealStats, StoreError> {
-    let rows = sqlx::query!(r#"SELECT id, credential_ciphertext FROM channel_keys ORDER BY id"#)
-        .fetch_all(pool)
-        .await?;
+    seal_or_rotate_channel_keys(pool, master_key_spec, false).await
+}
+
+/// 轮换升级存量渠道凭证（`okapi seal-credentials --rotate`）：
+/// 将明文、历史 `okc1` 以及旧主密钥封装的 `okc2` 统一重加密为当前活跃密钥的 `okc2`。
+pub async fn rotate_existing(
+    pool: &sqlx::PgPool,
+    master_key_spec: &str,
+) -> Result<SealStats, StoreError> {
+    seal_or_rotate_channel_keys(pool, master_key_spec, true).await
+}
+
+async fn seal_or_rotate_channel_keys(
+    pool: &sqlx::PgPool,
+    master_key_spec: &str,
+    rotate: bool,
+) -> Result<SealStats, StoreError> {
+    let ring = KeyRing::parse(master_key_spec)?;
+    let rows: Vec<(i64, Vec<u8>)> =
+        sqlx::query_as("SELECT id, credential_ciphertext FROM channel_keys ORDER BY id")
+            .fetch_all(pool)
+            .await?;
     let mut stats = SealStats::default();
-    for row in rows {
-        if is_sealed(&row.credential_ciphertext) {
+    for (id, stored) in rows {
+        let skip = if rotate {
+            ring.is_current_v2(MAGIC_V2, &stored)
+        } else {
+            is_sealed(&stored)
+        };
+        if skip {
             stats.already_sealed += 1;
             continue;
         }
-        let Ok(plain) = std::str::from_utf8(&row.credential_ciphertext) else {
-            stats.unreadable.push(row.id);
+        let Ok(plain) = open(Some(master_key_spec), &stored) else {
+            stats.unreadable.push(id);
             continue;
         };
-        let sealed = seal(master_key_hex, plain)?;
+        let sealed = seal(master_key_spec, &plain)?;
         let affected = sqlx::query(
-            "UPDATE channel_keys SET credential_ciphertext=$2,updated_at=now() WHERE id=$1 AND credential_ciphertext=$3"
-        ).bind(row.id).bind(sealed).bind(&row.credential_ciphertext)
-            .execute(pool).await?.rows_affected();
+            "UPDATE channel_keys SET credential_ciphertext = $2, updated_at = now() \
+             WHERE id = $1 AND credential_ciphertext = $3",
+        )
+        .bind(id)
+        .bind(sealed)
+        .bind(&stored)
+        .execute(pool)
+        .await?
+        .rows_affected();
         stats.sealed += affected;
     }
     Ok(stats)
@@ -202,20 +445,93 @@ pub async fn seal_existing(
 mod tests {
     use super::*;
 
-    fn key() -> String {
+    fn key_a() -> String {
         hex::encode([7u8; 32])
     }
 
+    fn key_b() -> String {
+        hex::encode([9u8; 32])
+    }
+
+    fn seal_legacy_v1(raw_key_hex: &str, plaintext: &str) -> Vec<u8> {
+        let entry = KeyEntry::from_hex(raw_key_hex).unwrap();
+        let nonce = Aes256Gcm::generate_nonce(&mut OsRng);
+        let ct = entry
+            .legacy_cipher()
+            .encrypt(&nonce, plaintext.as_bytes())
+            .unwrap();
+        let mut out = MAGIC_V1.to_vec();
+        out.extend_from_slice(&nonce);
+        out.extend(ct);
+        out
+    }
+
+    /// RFC 5869 Appendix A.1（SHA-256 基本测试向量）。
     #[test]
-    fn seal_open_roundtrip() {
-        let sealed = seal(&key(), "sk-upstream-secret").unwrap();
+    fn hkdf_sha256_matches_rfc5869_test_case_1() {
+        let ikm = hex::decode("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b").unwrap();
+        let salt = hex::decode("000102030405060708090a0b0c").unwrap();
+        let info = hex::decode("f0f1f2f3f4f5f6f7f8f9").unwrap();
+        let expected = hex::decode(
+            "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865",
+        )
+        .unwrap();
+        let mut okm = vec![0u8; expected.len()];
+        hkdf_sha256(&salt, &ikm, &info, &mut okm);
+        assert_eq!(okm, expected);
+    }
+
+    #[test]
+    fn seal_open_roundtrip_and_v2_header() {
+        let sealed = seal(&key_a(), "sk-upstream-secret").unwrap();
+        assert!(sealed.starts_with(&MAGIC_V2));
         assert!(is_sealed(&sealed));
-        assert_eq!(open(Some(&key()), &sealed).unwrap(), "sk-upstream-secret");
+        assert!(is_current_sealed(&key_a(), &sealed).unwrap());
+        assert_eq!(open(Some(&key_a()), &sealed).unwrap(), "sk-upstream-secret");
+    }
+
+    #[test]
+    fn key_ring_rotates_and_opens_legacy_v1_and_previous_v2() {
+        let old_v1 = seal_legacy_v1(&key_a(), "sk-from-v1");
+        let old_v2 = seal(&key_a(), "sk-from-old-v2").unwrap();
+        let ring = format!("{},{}", key_b(), key_a());
+
+        assert!(is_sealed(&old_v1));
+        assert!(!is_current_sealed(&ring, &old_v1).unwrap());
+        assert!(!is_current_sealed(&ring, &old_v2).unwrap());
+        assert_eq!(open(Some(&ring), &old_v1).unwrap(), "sk-from-v1");
+        assert_eq!(open(Some(&ring), &old_v2).unwrap(), "sk-from-old-v2");
+
+        // 新写入恒使用活跃主密钥（key_b）
+        let fresh = seal(&ring, "sk-fresh").unwrap();
+        assert!(is_current_sealed(&ring, &fresh).unwrap());
+        assert_eq!(open(Some(&key_b()), &fresh).unwrap(), "sk-fresh");
+        assert!(
+            open(Some(&key_a()), &fresh).is_err(),
+            "旧主密钥绝不能解开新主密钥封装的密文"
+        );
+    }
+
+    #[test]
+    fn hkdf_domains_are_cryptographically_isolated() {
+        let ring = KeyRing::parse(&key_a()).unwrap();
+        let cred_ct = ring
+            .seal_v2(MAGIC_V2, DOMAIN_CREDENTIAL, &[], b"secret", "err")
+            .unwrap();
+        assert!(
+            ring.open_v2(MAGIC_V2, b"okapi:totp:v2", &[], &cred_ct, "err")
+                .is_err(),
+            "跨业务域必须无法解密"
+        );
+        // 即使篡改 key_id 或 magic 也会因 AAD 校验失败
+        let mut swapped = cred_ct;
+        swapped[5] ^= 1;
+        assert!(open(Some(&key_a()), &swapped).is_err());
     }
 
     #[test]
     fn sealed_bytes_do_not_leak_plaintext() {
-        let sealed = seal(&key(), "sk-upstream-secret").unwrap();
+        let sealed = seal(&key_a(), "sk-upstream-secret").unwrap();
         assert!(
             !sealed
                 .windows(6)
@@ -226,62 +542,62 @@ mod tests {
 
     #[test]
     fn legacy_plaintext_row_still_reads() {
-        // 升级前落库的明文行：无主密钥、有主密钥两种情形都必须能读出来
         let legacy = b"sk-legacy-plaintext".to_vec();
         assert_eq!(open(None, &legacy).unwrap(), "sk-legacy-plaintext");
-        assert_eq!(open(Some(&key()), &legacy).unwrap(), "sk-legacy-plaintext");
+        assert_eq!(
+            open(Some(&key_a()), &legacy).unwrap(),
+            "sk-legacy-plaintext"
+        );
     }
 
     #[test]
     fn sealed_row_without_master_key_is_an_error_not_garbage() {
-        // 丢了主密钥要炸得明确，绝不能把密文当明文发给上游
-        let sealed = seal(&key(), "sk-upstream-secret").unwrap();
+        let sealed = seal(&key_a(), "sk-upstream-secret").unwrap();
         assert!(open(None, &sealed).is_err());
     }
 
     #[test]
     fn wrong_master_key_fails_closed() {
-        let sealed = seal(&key(), "sk-upstream-secret").unwrap();
-        assert!(open(Some(&hex::encode([9u8; 32])), &sealed).is_err());
+        let sealed = seal(&key_a(), "sk-upstream-secret").unwrap();
+        assert!(open(Some(&key_b()), &sealed).is_err());
     }
 
     #[test]
     fn tampered_ciphertext_is_rejected() {
-        let mut sealed = seal(&key(), "sk-upstream-secret").unwrap();
+        let mut sealed = seal(&key_a(), "sk-upstream-secret").unwrap();
         let last = sealed.len() - 1;
         sealed[last] ^= 0xff;
         assert!(
-            open(Some(&key()), &sealed).is_err(),
+            open(Some(&key_a()), &sealed).is_err(),
             "GCM 认证标签应拒绝篡改"
         );
     }
 
     #[test]
     fn seal_or_plain_follows_master_key_presence() {
-        assert!(is_sealed(&seal_or_plain(Some(&key()), "sk-x").unwrap()));
+        assert!(is_sealed(&seal_or_plain(Some(&key_a()), "sk-x").unwrap()));
         assert_eq!(seal_or_plain(None, "sk-x").unwrap(), b"sk-x".to_vec());
     }
 
     #[test]
     fn nonce_is_fresh_per_seal() {
-        let a = seal(&key(), "sk-x").unwrap();
-        let b = seal(&key(), "sk-x").unwrap();
+        let a = seal(&key_a(), "sk-x").unwrap();
+        let b = seal(&key_a(), "sk-x").unwrap();
         assert_ne!(a, b, "同明文两次封装必须不同（nonce 复用会毁掉 GCM）");
     }
 
     #[test]
-    fn rejects_bad_master_key() {
+    fn rejects_bad_master_key_and_partial_ring() {
         assert!(seal("not-hex", "sk-x").is_err());
-        assert!(
-            seal(&hex::encode([1u8; 16]), "sk-x").is_err(),
-            "长度须 32 字节"
-        );
+        assert!(seal(&hex::encode([1u8; 16]), "sk-x").is_err());
+        assert!(seal(&format!("{},not-hex", key_a()), "sk-x").is_err());
+        assert!(seal(&format!("{},", key_a()), "sk-x").is_err());
     }
 
     #[test]
     fn short_prefixed_value_is_treated_as_plaintext() {
-        // 恰好以 okc1 开头但长度不足信封的历史明文，不该被当密文
-        assert_eq!(open(Some(&key()), b"okc1").unwrap(), "okc1");
+        assert_eq!(open(Some(&key_a()), b"okc1").unwrap(), "okc1");
+        assert_eq!(open(Some(&key_a()), b"okc2short").unwrap(), "okc2short");
     }
 
     #[test]
@@ -297,12 +613,10 @@ mod tests {
         let text = cred.to_plaintext();
         assert!(text.contains(r#""kind":"oauth""#));
         assert_eq!(OAuthCredential::parse(&text).unwrap(), cred);
-        // 静态 key、别的 JSON 都不是 OAuth 凭证
         assert!(OAuthCredential::parse("sk-ant-api03-plain").is_none());
         assert!(
             OAuthCredential::parse(r#"{"type":"service_account","client_email":"x"}"#).is_none()
         );
-        // 到期判定含边界
         assert!(cred.needs_refresh(1_700_000_000 - 120, 120));
         assert!(!cred.needs_refresh(1_700_000_000 - 121, 120));
         let extreme = OAuthCredential {

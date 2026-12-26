@@ -100,7 +100,7 @@ async fn encrypted_key_copy_requires_matching_owner_session_and_hides_secrets_in
             .await
             .unwrap();
     assert_eq!(hash, hex::encode(Sha256::digest(token.as_bytes())));
-    assert!(stored.starts_with(b"okk1"));
+    assert!(stored.starts_with(b"okk2"));
     assert!(!stored.windows(token.len()).any(|w| w == token.as_bytes()));
     for _ in 0..2 {
         let response = copy(&env, id).send().await.unwrap();

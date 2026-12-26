@@ -504,6 +504,61 @@ pub fn advance_window(
     (start, end)
 }
 
+#[derive(Debug, sqlx::FromRow)]
+pub struct PendingGrantRow {
+    pub id: uuid::Uuid,
+    pub sequence: i64,
+    pub plan_snapshot: serde_json::Value,
+    pub created_at: DateTime<Utc>,
+    pub last_error: Option<String>,
+}
+
+/// 检查用户是否有待同步到 Redis 订阅池的队列记录。
+pub async fn has_pending_sync(pool: &PgPool, user_id: i64) -> Result<bool, StoreError> {
+    Ok(
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM subscription_sync WHERE user_id = $1)")
+            .bind(user_id)
+            .fetch_one(pool)
+            .await?,
+    )
+}
+
+/// 分页查询用户尚未落账的待生效订阅发放单。
+pub async fn list_pending_grants(
+    pool: &PgPool,
+    user_id: i64,
+    before: Option<i64>,
+    limit: i64,
+) -> Result<Vec<PendingGrantRow>, StoreError> {
+    Ok(sqlx::query_as::<_, PendingGrantRow>(
+        "SELECT id, sequence, plan_snapshot, created_at, last_error \
+         FROM subscription_grants \
+         WHERE user_id = $1 AND applied_at IS NULL \
+           AND ($2::bigint IS NULL OR sequence < $2) \
+         ORDER BY sequence DESC LIMIT $3",
+    )
+    .bind(user_id)
+    .bind(before)
+    .bind(limit)
+    .fetch_all(pool)
+    .await?)
+}
+
+/// 按幂等源键查询已受理订阅发放单的套餐快照。
+pub async fn grant_plan_snapshot(
+    pool: &PgPool,
+    user_id: i64,
+    source: &str,
+) -> Result<Option<serde_json::Value>, StoreError> {
+    Ok(sqlx::query_scalar(
+        "SELECT plan_snapshot FROM subscription_grants WHERE user_id = $1 AND source = $2",
+    )
+    .bind(user_id)
+    .bind(source)
+    .fetch_optional(pool)
+    .await?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -293,6 +293,47 @@ async fn restore_rules_and_overrides_in_tx(
     Ok(())
 }
 
+/// 在定价发布事务中加事务级咨询锁，串行化全量与分组增量发布。
+pub async fn lock_publish_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    lock_key: i64,
+) -> Result<(), StoreError> {
+    sqlx::query("SELECT pg_advisory_xact_lock($1)")
+        .bind(lock_key)
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
+
+/// 在定价发布事务中写入新的 `pricing_epochs` 快照行并返回新 `epoch`。
+pub async fn insert_epoch_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    snapshot: &serde_json::Value,
+    diff_summary: Option<&serde_json::Value>,
+    published_by: i64,
+) -> Result<i64, StoreError> {
+    let epoch: i64 = if let Some(diff) = diff_summary {
+        sqlx::query_scalar(
+            "INSERT INTO pricing_epochs (snapshot, diff_summary, published_by) \
+             VALUES ($1, $2, $3) RETURNING epoch",
+        )
+        .bind(snapshot)
+        .bind(diff)
+        .bind(published_by)
+        .fetch_one(&mut **tx)
+        .await?
+    } else {
+        sqlx::query_scalar(
+            "INSERT INTO pricing_epochs (snapshot, published_by) VALUES ($1, $2) RETURNING epoch",
+        )
+        .bind(snapshot)
+        .bind(published_by)
+        .fetch_one(&mut **tx)
+        .await?
+    };
+    Ok(epoch)
+}
+
 #[cfg(test)]
 mod tests {
     use super::format_scaled_ratio;

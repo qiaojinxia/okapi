@@ -367,29 +367,52 @@ pub(crate) fn resolved(
 /// `okapi seal-credentials` 的代理部分：把迁移来的明文代理 URL 封成信封。幂等。
 pub async fn seal_existing(
     pool: &PgPool,
-    master_key_hex: &str,
+    master_key_spec: &str,
 ) -> Result<crate::credential::SealStats, StoreError> {
-    let rows = sqlx::query!(r#"SELECT id, url_ciphertext FROM proxies ORDER BY id"#)
-        .fetch_all(pool)
-        .await?;
+    seal_or_rotate_proxies(pool, master_key_spec, false).await
+}
+
+/// `okapi seal-credentials --rotate` 的代理部分：将明文、`okc1` 及旧主密钥 `okc2` 轮换至活跃密钥 `okc2`。
+pub async fn rotate_existing(
+    pool: &PgPool,
+    master_key_spec: &str,
+) -> Result<crate::credential::SealStats, StoreError> {
+    seal_or_rotate_proxies(pool, master_key_spec, true).await
+}
+
+async fn seal_or_rotate_proxies(
+    pool: &PgPool,
+    master_key_spec: &str,
+    rotate: bool,
+) -> Result<crate::credential::SealStats, StoreError> {
+    crate::credential::validate_master_key(master_key_spec)?;
+    let rows: Vec<(i64, Vec<u8>)> =
+        sqlx::query_as("SELECT id, url_ciphertext FROM proxies ORDER BY id")
+            .fetch_all(pool)
+            .await?;
     let mut stats = crate::credential::SealStats::default();
-    for row in rows {
-        if crate::credential::is_sealed(&row.url_ciphertext) {
+    for (id, stored) in rows {
+        let skip = if rotate {
+            crate::credential::is_current_sealed(master_key_spec, &stored)?
+        } else {
+            crate::credential::is_sealed(&stored)
+        };
+        if skip {
             stats.already_sealed += 1;
             continue;
         }
-        let Ok(plain) = std::str::from_utf8(&row.url_ciphertext) else {
-            stats.unreadable.push(row.id);
+        let Ok(plain) = crate::credential::open(Some(master_key_spec), &stored) else {
+            stats.unreadable.push(id);
             continue;
         };
-        let sealed = crate::credential::seal(master_key_hex, plain)?;
-        stats.sealed += sqlx::query!(
-            r#"UPDATE proxies SET url_ciphertext = $2, updated_at = now()
-               WHERE id = $1 AND url_ciphertext = $3"#,
-            row.id,
-            sealed,
-            row.url_ciphertext
+        let sealed = crate::credential::seal(master_key_spec, &plain)?;
+        stats.sealed += sqlx::query(
+            "UPDATE proxies SET url_ciphertext = $2, updated_at = now() \
+             WHERE id = $1 AND url_ciphertext = $3",
         )
+        .bind(id)
+        .bind(sealed)
+        .bind(&stored)
         .execute(pool)
         .await?
         .rows_affected();

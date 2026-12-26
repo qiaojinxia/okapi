@@ -339,14 +339,7 @@ pub(super) async fn bind_inviter(state: &CoreState, user_id: i64, inviter: Optio
     let Some(inviter_id) = inviter else {
         return;
     };
-    let result = sqlx::query!(
-        r#"UPDATE users SET inviter_id = $2, updated_at = now() WHERE id = $1 AND $2 <> $1"#,
-        user_id,
-        inviter_id
-    )
-    .execute(&state.pg)
-    .await;
-    if let Err(err) = result {
+    if let Err(err) = okapi_store::mutate::bind_user_inviter(&state.pg, user_id, inviter_id).await {
         tracing::warn!(user_id, error = %err, "aff 绑定失败（忽略）");
     }
 }
@@ -362,19 +355,15 @@ pub(super) async fn verify_turnstile(
     pass: &PassUpstream,
     token: Option<&str>,
 ) -> Result<(), AppError> {
-    let rows = sqlx::query!(
-        r#"SELECT key, value #>> '{}' AS "v!" FROM settings
-           WHERE key IN ('turnstile_secret', 'turnstile_verify_url')"#
-    )
-    .fetch_all(&state.pg)
-    .await
-    .map_err(okapi_store::StoreError::from)?;
+    let rows = okapi_store::lookups::turnstile_settings(&state.pg)
+        .await
+        .map_err(okapi_store::StoreError::from)?;
     let mut secret = None;
     let mut verify_url = None;
-    for row in rows {
-        match row.key.as_str() {
-            "turnstile_secret" => secret = Some(row.v),
-            "turnstile_verify_url" => verify_url = Some(row.v).filter(|v| !v.trim().is_empty()),
+    for (key, value) in rows {
+        match key.as_str() {
+            "turnstile_secret" => secret = Some(value),
+            "turnstile_verify_url" => verify_url = Some(value).filter(|v| !v.trim().is_empty()),
             _ => {}
         }
     }

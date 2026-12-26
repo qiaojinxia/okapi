@@ -3,9 +3,9 @@
 //! web 会话存 Redis（console 层），本模块只管凭证与密钥学。
 
 use crate::StoreError;
-use crate::credential::master_cipher;
-use aes_gcm::aead::{Aead, AeadCore, OsRng};
-use aes_gcm::{Aes256Gcm, Nonce};
+use crate::credential::{KeyRing, SealStats, V2_MIN_LEN};
+use aes_gcm::Nonce;
+use aes_gcm::aead::{Aead, OsRng};
 use argon2::Argon2;
 use argon2::password_hash::rand_core::OsRng as HashOsRng;
 use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
@@ -363,30 +363,87 @@ fn totp_at(secret: &[u8], counter: u64) -> u32 {
 
 // ---- TOTP 密钥信封加密 ----
 
-/// AES-256-GCM 加密（nonce 12B 前置拼接存储）。
-pub fn seal_totp_secret(master_key_hex: &str, secret: &[u8]) -> Result<Vec<u8>, StoreError> {
-    let cipher = master_cipher(master_key_hex)?;
-    let nonce = Aes256Gcm::generate_nonce(&mut OsRng);
-    let mut out = nonce.to_vec();
-    let ct = cipher
-        .encrypt(&nonce, secret)
-        .map_err(|_| StoreError::InvalidData("totp_seal_failed"))?;
-    out.extend(ct);
-    Ok(out)
+const TOTP_MAGIC_V2: [u8; 4] = *b"okt2";
+const TOTP_DOMAIN_V2: &[u8] = b"okapi:totp:v2";
+
+/// AES-256-GCM + HKDF-SHA256 域隔离信封加密（`okt2 || key_id(8B) || nonce(12B) || ct`）。
+pub fn seal_totp_secret(master_key_spec: &str, secret: &[u8]) -> Result<Vec<u8>, StoreError> {
+    let ring = KeyRing::parse(master_key_spec)?;
+    ring.seal_v2(
+        TOTP_MAGIC_V2,
+        TOTP_DOMAIN_V2,
+        &[],
+        secret,
+        "totp_seal_failed",
+    )
 }
 
-pub fn open_totp_secret(master_key_hex: &str, sealed: &[u8]) -> Result<Vec<u8>, StoreError> {
+/// 解密 TOTP 密钥：优先按 `okt2` HKDF 域隔离信封解，兼容历史 v1（`nonce(12B) || ct`）与密钥环轮换。
+pub fn open_totp_secret(master_key_spec: &str, sealed: &[u8]) -> Result<Vec<u8>, StoreError> {
     if sealed.len() < 12 {
         return Err(StoreError::InvalidData("totp_ciphertext_too_short"));
     }
-    let cipher = master_cipher(master_key_hex)?;
+    let ring = KeyRing::parse(master_key_spec)?;
+    if sealed.starts_with(&TOTP_MAGIC_V2)
+        && sealed.len() >= V2_MIN_LEN
+        && let Ok(plain) = ring.open_v2(
+            TOTP_MAGIC_V2,
+            TOTP_DOMAIN_V2,
+            &[],
+            sealed,
+            "totp_open_failed",
+        )
+    {
+        return Ok(plain);
+    }
     let (nonce, ct) = sealed.split_at(12);
     let nonce: [u8; 12] = nonce
         .try_into()
         .map_err(|_| StoreError::InvalidData("totp_ciphertext_too_short"))?;
-    cipher
-        .decrypt(&Nonce::from(nonce), ct)
-        .map_err(|_| StoreError::InvalidData("totp_open_failed"))
+    for entry in ring.iter() {
+        if let Ok(plain) = entry.legacy_cipher().decrypt(&Nonce::from(nonce), ct) {
+            return Ok(plain);
+        }
+    }
+    Err(StoreError::InvalidData("totp_open_failed"))
+}
+
+/// 将存量 v1 或旧主密钥加密的 `users.totp_secret_ciphertext` 轮换为当前活跃密钥 `okt2`（逐行 CAS）。
+pub async fn rotate_existing_totp(
+    pool: &PgPool,
+    master_key_spec: &str,
+) -> Result<SealStats, StoreError> {
+    let ring = KeyRing::parse(master_key_spec)?;
+    let rows: Vec<(i64, Vec<u8>)> = sqlx::query_as(
+        "SELECT id, totp_secret_ciphertext FROM users \
+         WHERE totp_secret_ciphertext IS NOT NULL ORDER BY id",
+    )
+    .fetch_all(pool)
+    .await?;
+    let mut stats = SealStats::default();
+    for (user_id, stored) in rows {
+        if ring.is_current_v2(TOTP_MAGIC_V2, &stored) {
+            stats.already_sealed += 1;
+            continue;
+        }
+        let Ok(plain) = open_totp_secret(master_key_spec, &stored) else {
+            stats.unreadable.push(user_id);
+            continue;
+        };
+        let resealed = seal_totp_secret(master_key_spec, &plain)?;
+        let affected = sqlx::query(
+            "UPDATE users SET totp_secret_ciphertext = $2, updated_at = now() \
+             WHERE id = $1 AND totp_secret_ciphertext = $3",
+        )
+        .bind(user_id)
+        .bind(resealed)
+        .bind(&stored)
+        .execute(pool)
+        .await?
+        .rows_affected();
+        stats.sealed += affected;
+    }
+    Ok(stats)
 }
 
 /// 找回密码用：按 email 取**可重设密码**的账户（启用、未删、有密码——OAuth-only 账户没有
@@ -467,6 +524,68 @@ pub async fn disable_totp(
     Ok(sqlx::query!("UPDATE users SET totp_secret_ciphertext=NULL,totp_last_counter=NULL,updated_at=now() WHERE id=$1 AND status=1 AND deleted_at IS NULL AND totp_secret_ciphertext=$2 AND (totp_last_counter IS NULL OR totp_last_counter<$3)",user_id,sealed,counter).execute(pool).await?.rows_affected()==1)
 }
 
+pub type MeKeyProfile = (String, String, Option<i64>, i64);
+pub type MeProfile = (
+    Option<MeKeyProfile>,
+    Option<String>,
+    Option<chrono::DateTime<chrono::Utc>>,
+);
+
+/// 门户 `/api/me` 一次点查：优先关联 `api_keys` 获取密钥名、前缀、限额、操作者用户名与钱包有效期，
+/// 缺失密钥时回退至 `users` 表读取。
+pub async fn load_me_profile(
+    pool: &PgPool,
+    key_id: i64,
+    wallet_user_id: i64,
+    actor_user_id: i64,
+) -> Result<MeProfile, StoreError> {
+    type KeyRow = (
+        String,
+        String,
+        String,
+        Option<i64>,
+        i64,
+        Option<chrono::DateTime<chrono::Utc>>,
+    );
+    let key_row: Option<KeyRow> = if key_id > 0 {
+        sqlx::query_as(
+            "SELECT k.name, k.key_prefix, actor.username, k.quota_micro, k.used_micro, \
+                    wallet.balance_expires_at \
+             FROM api_keys k \
+             JOIN users actor ON actor.id = COALESCE(k.member_user_id, k.user_id) \
+             JOIN users wallet ON wallet.id = k.user_id \
+             WHERE k.id = $1 AND k.user_id = $2",
+        )
+        .bind(key_id)
+        .bind(wallet_user_id)
+        .fetch_optional(pool)
+        .await?
+    } else {
+        None
+    };
+    if let Some((name, prefix, username, quota, used, expires)) = key_row {
+        return Ok((Some((name, prefix, quota, used)), Some(username), expires));
+    }
+    let (username, expires): (Option<String>, Option<chrono::DateTime<chrono::Utc>>) =
+        if actor_user_id == wallet_user_id {
+            sqlx::query_as("SELECT username, balance_expires_at FROM users WHERE id = $1")
+                .bind(wallet_user_id)
+                .fetch_optional(pool)
+                .await?
+                .map_or((None, None), |(u, e)| (Some(u), e))
+        } else {
+            sqlx::query_as(
+                "SELECT (SELECT username FROM users WHERE id = $1), \
+                        (SELECT balance_expires_at FROM users WHERE id = $2)",
+            )
+            .bind(actor_user_id)
+            .bind(wallet_user_id)
+            .fetch_one(pool)
+            .await?
+        };
+    Ok((None, username, expires))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -513,17 +632,40 @@ mod tests {
     }
 
     #[test]
-    fn totp_seal_roundtrip() {
-        let master = hex::encode([7u8; 32]);
+    fn totp_seal_roundtrip_and_key_ring_rotation() {
+        use aes_gcm::aead::AeadCore;
+        let master_a = hex::encode([7u8; 32]);
+        let master_b = hex::encode([8u8; 32]);
+        let ring = format!("{master_b},{master_a}");
         let (secret, url) = generate_totp_secret("a@b.c");
         assert!(url.starts_with("otpauth://totp/Okapi:"));
-        let sealed = seal_totp_secret(&master, &secret).unwrap();
+
+        let sealed = seal_totp_secret(&master_a, &secret).unwrap();
+        assert!(sealed.starts_with(&TOTP_MAGIC_V2));
         assert_ne!(sealed, secret);
-        let opened = open_totp_secret(&master, &sealed).unwrap();
-        assert_eq!(opened, secret);
+        assert_eq!(open_totp_secret(&master_a, &sealed).unwrap(), secret);
+        assert_eq!(open_totp_secret(&ring, &sealed).unwrap(), secret);
         assert!(
-            open_totp_secret(&hex::encode([8u8; 32]), &sealed).is_err(),
+            open_totp_secret(&master_b, &sealed).is_err(),
             "错钥必须失败"
         );
+
+        // 历史 v1（12B nonce || ct，无魔数、原始主密钥）在轮换密钥环下仍可平滑解密
+        let entry_a = KeyRing::parse(&master_a).unwrap();
+        let nonce = aes_gcm::Aes256Gcm::generate_nonce(&mut aes_gcm::aead::OsRng);
+        let mut legacy = nonce.to_vec();
+        legacy.extend(
+            entry_a
+                .active()
+                .legacy_cipher()
+                .encrypt(&nonce, secret.as_slice())
+                .unwrap(),
+        );
+        assert_eq!(open_totp_secret(&ring, &legacy).unwrap(), secret);
+        // 篡改密文必须 fail-closed
+        let mut tampered = sealed;
+        let last = tampered.len() - 1;
+        tampered[last] ^= 1;
+        assert!(open_totp_secret(&ring, &tampered).is_err());
     }
 }

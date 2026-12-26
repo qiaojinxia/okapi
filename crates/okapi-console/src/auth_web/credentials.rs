@@ -55,36 +55,17 @@ pub async fn session_key(
     }
     let token = format!("sk-okapi-{}", rand_token(43));
     let key_hash = hex::encode(Sha256::digest(token.as_bytes()));
-    let mut tx = state
-        .pg
-        .begin()
-        .await
-        .map_err(okapi_store::StoreError::from)?;
-    let revoked: Vec<String> = sqlx::query_scalar(
-        "UPDATE api_keys SET deleted_at = now() \
-         WHERE user_id = $1 AND session_hash IS NOT NULL AND deleted_at IS NULL \
-           AND (session_hash = $2 OR (cardinality($3::text[]) > 0 AND NOT (session_hash = ANY($3)))) \
-         RETURNING key_hash",
+    let key_prefix: String = token.chars().take(16).collect();
+    let (key_id, revoked) = okapi_store::portal_keys::issue_session_api_key(
+        &state.pg,
+        user_id,
+        &bound,
+        &live,
+        &key_hash,
+        &key_prefix,
+        &name,
     )
-    .bind(user_id)
-    .bind(&bound)
-    .bind(&live)
-    .fetch_all(&mut *tx)
-    .await
-    .map_err(okapi_store::StoreError::from)?;
-    let key_id: i64 = sqlx::query_scalar(
-        "INSERT INTO api_keys (user_id, key_hash, key_prefix, name, session_hash) \
-         VALUES ($1, $2, $3, $4, $5) RETURNING id",
-    )
-    .bind(user_id)
-    .bind(&key_hash)
-    .bind(token.chars().take(16).collect::<String>())
-    .bind(&name)
-    .bind(&bound)
-    .fetch_one(&mut *tx)
-    .await
-    .map_err(okapi_store::StoreError::from)?;
-    tx.commit().await.map_err(okapi_store::StoreError::from)?;
+    .await?;
     for hash in &revoked {
         state.sched.auth_del(hash).await;
     }
@@ -369,39 +350,30 @@ pub async fn create_key(
         .map(|master| okapi_store::api_key_secret::seal(master, user_id, &key_hash, &token))
         .transpose()?;
     let key_prefix: String = token.chars().take(16).collect();
-    let key_id = sqlx::query_scalar::<_, i64>(
-        r"INSERT INTO api_keys (
-              user_id, key_hash, key_prefix, name, expires_at, model_allowlist, group_override,
-              ip_allowlist, scopes, key_ciphertext, quota_mode, quota_micro, daily_quota_micro,
-              monthly_quota_micro, rpm_limit, tpm_limit, rpd_limit, daily_token_limit, max_concurrency
-          )
-          VALUES (
-              $1, $2, $3, $4, $5, $6, $7, $8, $18, $9,
-              CASE WHEN $10::bigint IS NULL THEN 0 ELSE 1 END,
-              $10, $11, $12, $13, $14, $15, $16, $17
-          ) RETURNING id",
+    let key_id = okapi_store::portal_keys::create_user_api_key(
+        &state.pg,
+        okapi_store::portal_keys::NewUserApiKey {
+            user_id,
+            key_hash: &key_hash,
+            key_prefix: &key_prefix,
+            name,
+            expires_at: req.expires_at,
+            model_allowlist: allowlist.as_ref(),
+            group_override: group_code,
+            ip_allowlist: ip_allowlist.as_ref(),
+            scopes: scopes.as_ref(),
+            key_ciphertext: ciphertext.as_deref(),
+            quota_micro: req.quota_micro,
+            daily_quota_micro: req.daily_quota_micro,
+            monthly_quota_micro: req.monthly_quota_micro,
+            rpm_limit: req.rpm_limit,
+            tpm_limit: req.tpm_limit,
+            rpd_limit: req.rpd_limit,
+            daily_token_limit: req.daily_token_limit,
+            max_concurrency: req.max_concurrency,
+        },
     )
-    .bind(user_id)
-    .bind(key_hash)
-    .bind(&key_prefix)
-    .bind(name)
-    .bind(req.expires_at)
-    .bind(&allowlist)
-    .bind(group_code)
-    .bind(&ip_allowlist)
-    .bind(&ciphertext)
-    .bind(req.quota_micro)
-    .bind(req.daily_quota_micro)
-    .bind(req.monthly_quota_micro)
-    .bind(req.rpm_limit)
-    .bind(req.tpm_limit)
-    .bind(req.rpd_limit)
-    .bind(req.daily_token_limit)
-    .bind(req.max_concurrency)
-    .bind(&scopes)
-    .fetch_one(&state.pg)
-    .await
-    .map_err(okapi_store::StoreError::from)?;
+    .await?;
     audit_key_created(
         &state,
         CreatedKeyAudit {

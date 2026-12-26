@@ -172,3 +172,124 @@ pub async fn sum_user_key_usage(pg: &PgPool, user_id: i64) -> Result<i64, StoreE
     .await?;
     Ok(used)
 }
+
+/// 签发新的 Web 会话绑定 API key，并同事务作废同一会话旧 key 及已过期会话遗留 key。
+/// 返回 `(新 key_id, 被吊销的旧 key_hash 列表)` 供调用方清理鉴权缓存。
+pub async fn issue_session_api_key(
+    pg: &PgPool,
+    user_id: i64,
+    session_hash: &str,
+    live_session_hashes: &[String],
+    key_hash: &str,
+    key_prefix: &str,
+    name: &str,
+) -> Result<(i64, Vec<String>), StoreError> {
+    let mut tx = pg.begin().await?;
+    let revoked: Vec<String> = sqlx::query_scalar(
+        "UPDATE api_keys SET deleted_at = now() \
+         WHERE user_id = $1 AND session_hash IS NOT NULL AND deleted_at IS NULL \
+           AND (session_hash = $2 OR (cardinality($3::text[]) > 0 AND NOT (session_hash = ANY($3)))) \
+         RETURNING key_hash",
+    )
+    .bind(user_id)
+    .bind(session_hash)
+    .bind(live_session_hashes)
+    .fetch_all(&mut *tx)
+    .await?;
+    let key_id: i64 = sqlx::query_scalar(
+        "INSERT INTO api_keys (user_id, key_hash, key_prefix, name, session_hash) \
+         VALUES ($1, $2, $3, $4, $5) RETURNING id",
+    )
+    .bind(user_id)
+    .bind(key_hash)
+    .bind(key_prefix)
+    .bind(name)
+    .bind(session_hash)
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok((key_id, revoked))
+}
+
+pub struct NewUserApiKey<'a> {
+    pub user_id: i64,
+    pub key_hash: &'a str,
+    pub key_prefix: &'a str,
+    pub name: &'a str,
+    pub expires_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub model_allowlist: Option<&'a serde_json::Value>,
+    pub group_override: Option<&'a str>,
+    pub ip_allowlist: Option<&'a serde_json::Value>,
+    pub scopes: Option<&'a serde_json::Value>,
+    pub key_ciphertext: Option<&'a [u8]>,
+    pub quota_micro: Option<i64>,
+    pub daily_quota_micro: Option<i64>,
+    pub monthly_quota_micro: Option<i64>,
+    pub rpm_limit: Option<i32>,
+    pub tpm_limit: Option<i32>,
+    pub rpd_limit: Option<i32>,
+    pub daily_token_limit: Option<i64>,
+    pub max_concurrency: Option<i32>,
+}
+
+/// 创建用户普通 API key 并返回主键 ID。
+pub async fn create_user_api_key(pg: &PgPool, input: NewUserApiKey<'_>) -> Result<i64, StoreError> {
+    let key_id = sqlx::query_scalar::<_, i64>(
+        r"INSERT INTO api_keys (
+              user_id, key_hash, key_prefix, name, expires_at, model_allowlist, group_override,
+              ip_allowlist, scopes, key_ciphertext, quota_mode, quota_micro, daily_quota_micro,
+              monthly_quota_micro, rpm_limit, tpm_limit, rpd_limit, daily_token_limit, max_concurrency
+          )
+          VALUES (
+              $1, $2, $3, $4, $5, $6, $7, $8, $18, $9,
+              CASE WHEN $10::bigint IS NULL THEN 0 ELSE 1 END,
+              $10, $11, $12, $13, $14, $15, $16, $17
+          ) RETURNING id",
+    )
+    .bind(input.user_id)
+    .bind(input.key_hash)
+    .bind(input.key_prefix)
+    .bind(input.name)
+    .bind(input.expires_at)
+    .bind(input.model_allowlist)
+    .bind(input.group_override)
+    .bind(input.ip_allowlist)
+    .bind(input.key_ciphertext)
+    .bind(input.quota_micro)
+    .bind(input.daily_quota_micro)
+    .bind(input.monthly_quota_micro)
+    .bind(input.rpm_limit)
+    .bind(input.tpm_limit)
+    .bind(input.rpd_limit)
+    .bind(input.daily_token_limit)
+    .bind(input.max_concurrency)
+    .bind(input.scopes)
+    .fetch_one(pg)
+    .await?;
+    Ok(key_id)
+}
+
+/// 批量按 UTC 日聚合指定密钥区间内的 token 用量（供门户密钥 7 天趋势图使用）。
+pub async fn key_token_trends(
+    pg: &PgPool,
+    user_id: i64,
+    key_ids: &[i64],
+    start: chrono::NaiveDate,
+    end: chrono::NaiveDate,
+) -> Result<Vec<(i64, chrono::NaiveDate, i64)>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT api_key_id, (created_at AT TIME ZONE 'UTC')::date AS day, \
+                SUM(prompt_tokens::bigint + completion_tokens::bigint)::bigint AS tokens \
+         FROM billing_records \
+         WHERE user_id = $1 AND api_key_id = ANY($2) \
+           AND created_at >= ($3::date::timestamp AT TIME ZONE 'UTC') \
+           AND created_at < ($4::date::timestamp AT TIME ZONE 'UTC') \
+         GROUP BY api_key_id, day",
+    )
+    .bind(user_id)
+    .bind(key_ids)
+    .bind(start)
+    .bind(end)
+    .fetch_all(pg)
+    .await
+}

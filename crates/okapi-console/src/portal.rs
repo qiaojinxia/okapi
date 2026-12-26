@@ -42,65 +42,17 @@ use okapi_kernel::state::CoreState;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-type KeyProfileRow = (
-    String,
-    String,
-    String,
-    Option<i64>,
-    i64,
-    Option<chrono::DateTime<chrono::Utc>>,
-);
-
-type MeProfile = (
-    Option<(String, String, Option<i64>, i64)>,
-    Option<String>,
-    Option<chrono::DateTime<chrono::Utc>>,
-);
-
 async fn load_me_profile(
     state: &CoreState,
     key: &okapi_store::AuthedKey,
-) -> Result<MeProfile, AppError> {
-    let key_row: Option<KeyProfileRow> = if key.key_id > 0 {
-        sqlx::query_as(
-            "SELECT k.name, k.key_prefix, actor.username, k.quota_micro, k.used_micro, \
-                    wallet.balance_expires_at \
-             FROM api_keys k \
-             JOIN users actor ON actor.id = COALESCE(k.member_user_id, k.user_id) \
-             JOIN users wallet ON wallet.id = k.user_id \
-             WHERE k.id = $1 AND k.user_id = $2",
-        )
-        .bind(key.key_id)
-        .bind(key.user_id)
-        .fetch_optional(&state.pg)
-        .await
-        .map_err(okapi_store::StoreError::from)?
-    } else {
-        None
-    };
-    if let Some((name, prefix, username, quota, used, expires)) = key_row {
-        return Ok((Some((name, prefix, quota, used)), Some(username), expires));
-    }
-    let (username, expires): (Option<String>, Option<chrono::DateTime<chrono::Utc>>) =
-        if key.actor_user_id() == key.user_id {
-            sqlx::query_as("SELECT username, balance_expires_at FROM users WHERE id = $1")
-                .bind(key.user_id)
-                .fetch_optional(&state.pg)
-                .await
-                .map_err(okapi_store::StoreError::from)?
-                .map_or((None, None), |(u, e)| (Some(u), e))
-        } else {
-            sqlx::query_as(
-                "SELECT (SELECT username FROM users WHERE id = $1), \
-                        (SELECT balance_expires_at FROM users WHERE id = $2)",
-            )
-            .bind(key.actor_user_id())
-            .bind(key.user_id)
-            .fetch_one(&state.pg)
-            .await
-            .map_err(okapi_store::StoreError::from)?
-        };
-    Ok((None, username, expires))
+) -> Result<okapi_store::identity::MeProfile, AppError> {
+    Ok(okapi_store::identity::load_me_profile(
+        &state.pg,
+        key.key_id,
+        key.user_id,
+        key.actor_user_id(),
+    )
+    .await?)
 }
 
 /// GET /api/me：身份、余额与**生效权限点**（热余额为准，快照列对账用）。

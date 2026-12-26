@@ -68,13 +68,7 @@ async fn cancel(
 
 /// 门户 / 管理端共用的订阅视图：PG 行 + Redis 池实时值。
 pub async fn view(state: &CoreState, sub: &Subscription) -> Result<Value, AppError> {
-    let pending = sqlx::query_scalar!(
-        r#"SELECT EXISTS(SELECT 1 FROM subscription_sync WHERE user_id=$1) AS "pending!""#,
-        sub.user_id
-    )
-    .fetch_one(&state.pg)
-    .await
-    .map_err(okapi_store::StoreError::from)?;
+    let pending = store::has_pending_sync(&state.pg, sub.user_id).await?;
     let pending = pending && sub.status == 1;
     let (remaining, until) = if sub.status != 1 {
         (Some(0), Some(0))
@@ -164,8 +158,7 @@ async fn current_and_history(
         None => None,
     };
     let history = store::history_for_user(&state.pg, user_id, 20).await?;
-    let mut pending=sqlx::query!("SELECT id,sequence,plan_snapshot,created_at,last_error FROM subscription_grants WHERE user_id=$1 AND applied_at IS NULL AND ($2::bigint IS NULL OR sequence<$2) ORDER BY sequence DESC LIMIT 21",user_id,before)
-        .fetch_all(&state.pg).await.map_err(okapi_store::StoreError::from)?;
+    let mut pending = store::list_pending_grants(&state.pg, user_id, before, 21).await?;
     let more = pending.len() > 20;
     pending.truncate(20);
     let next = if more {
@@ -341,14 +334,7 @@ pub async fn admin_grant(
     let actor_tag = format!("admin:{}", actor.user_id);
     let source = crate::idempotency::source(&headers, &actor_tag)?
         .unwrap_or_else(|| format!("{actor_tag}:{}", uuid::Uuid::new_v4()));
-    let accepted = sqlx::query_scalar!(
-        "SELECT plan_snapshot FROM subscription_grants WHERE user_id=$1 AND source=$2",
-        user_id,
-        source
-    )
-    .fetch_optional(&state.pg)
-    .await
-    .map_err(okapi_store::StoreError::from)?;
+    let accepted = store::grant_plan_snapshot(&state.pg, user_id, &source).await?;
     let plan = if let Some(snapshot) = accepted {
         let plan: SubPlan = serde_json::from_value(snapshot).map_err(|_| AppError::internal())?;
         if plan.plan_code != req.plan_code.trim() {

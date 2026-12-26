@@ -281,15 +281,7 @@ const TOOLS: &[ToolSpec] = &[
 
 /// 写工具全局开关（三道闸第一道）。
 async fn mcp_write_enabled(state: &AppState) -> bool {
-    sqlx::query_scalar!(
-        r#"SELECT COALESCE((value #>> '{}')::boolean, false) AS "v!"
-           FROM settings WHERE key = 'mcp_write_enabled'"#
-    )
-    .fetch_optional(&state.pg)
-    .await
-    .ok()
-    .flatten()
-    .unwrap_or(false)
+    okapi_store::lookups::mcp_write_enabled(&state.pg).await
 }
 
 fn allowed(key: &AuthedKey, spec: &ToolSpec) -> bool {
@@ -500,12 +492,7 @@ pub(super) async fn diagnose(state: &okapi_kernel::state::CoreState) -> Result<V
 async fn probe_all(state: &okapi_kernel::state::CoreState) -> Result<Value, AppError> {
     // 各探针互不依赖，并发跑、各自限时：串行时总耗时是七项之和，任何一项卡住（PG 池满、
     // ClickHouse 不通）都会把首页待办条和 MCP 巡检一起拖住。超时按失败计（与连接不上同一口径）。
-    let pg_ok = async {
-        sqlx::query_scalar!(r#"SELECT 1 AS "one!""#)
-            .fetch_one(&state.pg)
-            .await
-            .is_ok()
-    };
+    let pg_ok = async { okapi_store::lookups::ping_pg(&state.pg).await };
     // Redis 探活：随手读一个余额（错误 = 不可达）
     let redis_ok = async { state.ledger.balance(0).await.is_ok() };
     let ch_ok = async {
@@ -515,12 +502,9 @@ async fn probe_all(state: &okapi_kernel::state::CoreState) -> Result<Value, AppE
         }
     };
     let outbox_pending = async {
-        sqlx::query_scalar!(
-            r#"SELECT COUNT(*)::bigint AS "c!" FROM billing_outbox WHERE status = 0"#
-        )
-        .fetch_one(&state.pg)
-        .await
-        .unwrap_or(-1)
+        okapi_store::lookups::count_pending_outbox(&state.pg)
+            .await
+            .unwrap_or(-1)
     };
     // 只数未处理的：已丢弃的毒消息不该让健康面板永远红
     let dlq_depth = async { super::dlq::pending_depth(&state.pg).await.unwrap_or(-1) };
@@ -536,13 +520,9 @@ async fn probe_all(state: &okapi_kernel::state::CoreState) -> Result<Value, AppE
             })
     };
     let cooling_keys = async {
-        sqlx::query_scalar!(
-            r#"SELECT COUNT(*)::bigint AS "c!" FROM channel_keys
-           WHERE status <> 1 AND cooldown_until > now()"#
-        )
-        .fetch_one(&state.pg)
-        .await
-        .unwrap_or(-1)
+        okapi_store::lookups::count_cooling_channel_keys(&state.pg)
+            .await
+            .unwrap_or(-1)
     };
     let (pg_ok, redis_ok, ch_ok, outbox_pending, dlq_depth, delivery, cooling_keys) = tokio::join!(
         bounded(pg_ok, false),

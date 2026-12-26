@@ -726,7 +726,9 @@ mod allocation;
 mod groups;
 
 pub(crate) use allocation::resolved;
-pub use allocation::{assign_key, pick_for_new_key, reconcile, resolve_for_key, seal_existing};
+pub use allocation::{
+    assign_key, pick_for_new_key, reconcile, resolve_for_key, rotate_existing, seal_existing,
+};
 use allocation::{lock_assignments, reconcile_locked};
 pub use groups::{
     add_group_members, bind_new_channel, default_binding, delete_group, group_assignments,

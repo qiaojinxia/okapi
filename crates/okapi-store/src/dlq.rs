@@ -181,3 +181,23 @@ pub async fn insert_jetstream_dead_letter(
     .await?;
     Ok(())
 }
+
+#[derive(Debug, sqlx::FromRow)]
+pub struct PendingDlqRow {
+    pub id: i64,
+    pub source: String,
+    pub error: Option<String>,
+    pub retry_count: i32,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+}
+
+/// 列出待处理（`status = 0`）的 DLQ 条目摘要（MCP `dlq_list` 用）。
+pub async fn list_pending_dlq(pool: &PgPool, limit: i64) -> Result<Vec<PendingDlqRow>, StoreError> {
+    Ok(sqlx::query_as::<_, PendingDlqRow>(
+        "SELECT id, source, error, retry_count, created_at FROM billing_dlq \
+         WHERE status = 0 ORDER BY id DESC LIMIT $1",
+    )
+    .bind(limit)
+    .fetch_all(pool)
+    .await?)
+}

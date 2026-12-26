@@ -32,12 +32,9 @@ async fn read_ch_watermarks(ch: &ChClient) -> Result<(i64, i64), AppError> {
 
 async fn fetch_freshness(state: &CoreState, ch: &ChClient) -> Result<Value, AppError> {
     let latest_outbox = async {
-        sqlx::query_scalar::<_, DateTime<Utc>>(
-            "SELECT created_at FROM billing_outbox ORDER BY id DESC LIMIT 1",
-        )
-        .fetch_optional(&state.pg)
-        .await
-        .map_err(|e| AppError::from(okapi_store::StoreError::from(e)))
+        okapi_store::lookups::latest_outbox_created_at(&state.pg)
+            .await
+            .map_err(|e| AppError::from(okapi_store::StoreError::from(e)))
     };
     let backlog_fut = async {
         okapi_store::delivery::backlog(&state.pg)

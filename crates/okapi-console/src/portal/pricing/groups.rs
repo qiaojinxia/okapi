@@ -42,52 +42,29 @@ impl Selection {
     }
 }
 
-#[derive(sqlx::FromRow)]
-struct GroupPageRow {
-    code: String,
-    name: Option<String>,
-    ratio: String,
-    pools: Vec<String>,
-    self_select: bool,
-    is_default: bool,
-    total_count: i64,
-}
+use okapi_store::public_catalog::{
+    CatalogGroupFilter, GroupPageRow, count_catalog_groups, list_catalog_groups,
+};
 
-impl GroupPageRow {
-    fn into_group(self) -> Group {
-        Group {
-            code: self.code,
-            name: self.name,
-            ratio: self.ratio,
-            pools: self.pools,
-            self_select: self.self_select,
-            is_default: self.is_default,
-        }
+fn into_group(row: GroupPageRow) -> Group {
+    Group {
+        code: row.code,
+        name: row.name,
+        ratio: row.ratio,
+        pools: row.pools,
+        self_select: row.self_select,
+        is_default: row.is_default,
     }
 }
 
-const FROM: &str = r"FROM price_groups g
-    JOIN jsonb_to_recordset($5::jsonb -> 'groups') AS pg(group_code text, ratio_scaled bigint)
-        ON pg.group_code = g.group_code
-    WHERE ($1::text IS NULL OR g.group_code ILIKE $1 ESCAPE E'\\' OR g.description ILIKE $1 ESCAPE E'\\')
-    AND ($2::text IS NULL OR g.group_code = $2)
-    AND (g.self_select OR EXISTS (
-        SELECT 1 FROM user_groups ug WHERE ug.group_code = g.group_code AND ug.user_id = $4
-    ) OR (g.is_default AND NOT EXISTS (
-        SELECT 1 FROM user_groups ug WHERE ug.user_id = $4 AND NOT EXISTS (
-            SELECT 1 FROM user_subscriptions s WHERE s.user_id = ug.user_id AND s.status = 1
-                AND s.granted_group AND s.group_code_snapshot = ug.group_code)
-    )))
-    AND ($3::text IS NULL OR EXISTS (
-        SELECT 1 FROM models m
-        JOIN jsonb_to_recordset($5::jsonb -> 'models') AS mp(model_name text)
-            ON mp.model_name = m.model_name
-        JOIN channels c ON c.models ? m.model_name
-        JOIN pool_channels pc ON pc.channel_id = c.id
-        WHERE m.model_name = $3 AND m.status = 1 AND c.status = 1 AND c.deleted_at IS NULL
-        AND (EXISTS (SELECT 1 FROM price_group_pools gp WHERE gp.group_code = g.group_code AND gp.pool_code = pc.pool_code)
-            OR (pc.pool_code = 'default' AND NOT EXISTS (SELECT 1 FROM price_group_pools gp WHERE gp.group_code = g.group_code)))
-    ))";
+fn to_store_filter(selection: &Selection) -> CatalogGroupFilter {
+    CatalogGroupFilter {
+        slice: selection.slice,
+        pattern: selection.pattern.clone(),
+        code: selection.code.clone(),
+        model: selection.model.clone(),
+    }
+}
 
 async fn count_only(
     conn: &mut sqlx::PgConnection,
@@ -95,18 +72,8 @@ async fn count_only(
     user_id: Option<i64>,
     published: &serde_json::Value,
 ) -> Result<i64, AppError> {
-    let mut count_query = sqlx::QueryBuilder::<sqlx::Postgres>::new("SELECT COUNT(*) ");
-    count_query.push(FROM);
-    Ok(count_query
-        .build_query_scalar()
-        .bind(&selection.pattern)
-        .bind(&selection.code)
-        .bind(&selection.model)
-        .bind(user_id)
-        .bind(published)
-        .fetch_one(conn)
-        .await
-        .map_err(okapi_store::StoreError::from)?)
+    let filter = to_store_filter(selection);
+    Ok(count_catalog_groups(conn, &filter, user_id, published).await?)
 }
 
 pub(super) async fn read(
@@ -115,30 +82,9 @@ pub(super) async fn read(
     user_id: Option<i64>,
     published: &serde_json::Value,
 ) -> Result<(Vec<Group>, paging::Meta), AppError> {
-    let mut data_query = sqlx::QueryBuilder::<sqlx::Postgres>::new(
-        "SELECT g.group_code AS code, g.description AS name, (pg.ratio_scaled / 1000000::numeric)::numeric(12,6)::text AS ratio, COALESCE((SELECT array_agg(gp.pool_code::text ORDER BY gp.position) FROM price_group_pools gp WHERE gp.group_code = g.group_code), ARRAY['default']::text[]) AS pools, g.self_select, g.is_default, COUNT(*) OVER() AS total_count ",
-    );
-    data_query
-        .push(FROM)
-        .push(" ORDER BY g.sort_order, g.group_code LIMIT $6 OFFSET $7");
-    let rows: Vec<GroupPageRow> = data_query
-        .build_query_as()
-        .bind(&selection.pattern)
-        .bind(&selection.code)
-        .bind(&selection.model)
-        .bind(user_id)
-        .bind(published)
-        .bind(selection.slice.capped_limit())
-        .bind(selection.slice.offset)
-        .fetch_all(&mut *conn)
-        .await
-        .map_err(okapi_store::StoreError::from)?;
-    let total = match rows.first() {
-        Some(first) => first.total_count,
-        None if selection.slice.offset == 0 => 0,
-        None => count_only(conn, selection, user_id, published).await?,
-    };
-    let groups: Vec<Group> = rows.into_iter().map(GroupPageRow::into_group).collect();
+    let filter = to_store_filter(selection);
+    let (rows, total) = list_catalog_groups(conn, &filter, user_id, published).await?;
+    let groups: Vec<Group> = rows.into_iter().map(into_group).collect();
     let page = paging::Meta::new(total, selection.slice, groups.len());
     Ok((groups, page))
 }

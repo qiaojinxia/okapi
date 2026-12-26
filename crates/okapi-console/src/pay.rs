@@ -236,14 +236,7 @@ pub async fn place_order(
         )
         .with_param("place_order"));
     }
-    let pending: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM recharge_orders
-         WHERE user_id = $1 AND status = 0 AND created_at > now() - interval '1 day'",
-    )
-    .bind(user_id)
-    .fetch_one(&state.pg)
-    .await
-    .map_err(okapi_store::StoreError::from)?;
+    let pending = okapi_store::payments::count_recent_pending_orders(&state.pg, user_id).await?;
     if pending >= MAX_PENDING_ORDERS {
         return Err(AppError::new(
             StatusCode::TOO_MANY_REQUESTS,
@@ -440,14 +433,7 @@ async fn settle_paid_order(
     order_no: &str,
     proof: &okapi_store::payments::PaymentProof<'_>,
 ) -> Result<bool, AppError> {
-    let Some(user_id) = sqlx::query_scalar!(
-        "SELECT user_id FROM recharge_orders WHERE order_no=$1",
-        order_no
-    )
-    .fetch_optional(&state.pg)
-    .await
-    .map_err(okapi_store::StoreError::from)?
-    else {
+    let Some(user_id) = okapi_store::payments::order_user_id(&state.pg, order_no).await? else {
         return Err(AppError::new(StatusCode::NOT_FOUND, "not_found").with_param("order_no"));
     };
     let mut guard = okapi_ledger::holds::UserGuard::acquire(&state.pg, user_id).await?;
@@ -695,16 +681,11 @@ async fn aff_reward_in_tx(
     if bp <= 0 {
         return None;
     }
-    let inviter_id = sqlx::query_scalar!(
-        r#"SELECT inviter_id FROM users WHERE id = $1 AND deleted_at IS NULL"#,
-        invitee
-    )
-    .fetch_optional(&mut **tx)
-    .await
-    .ok()
-    .flatten()
-    .flatten()
-    .filter(|inviter| *inviter != invitee)?;
+    let inviter_id = okapi_store::lookups::user_inviter_in_tx(tx, invitee)
+        .await
+        .ok()
+        .flatten()
+        .filter(|inviter| *inviter != invitee)?;
     // i128 里乘：单笔上限 2^53 微元 × 1 万基点放不进 i64，saturating 会把大额返利算少
     let reward = i64::try_from(i128::from(amount_micro) * i128::from(bp.min(10_000)) / 10_000)
         .unwrap_or(i64::MAX);

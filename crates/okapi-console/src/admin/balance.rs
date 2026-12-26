@@ -195,16 +195,7 @@ pub async fn set_balance_expiry(
 ) -> Result<Json<Value>, AppError> {
     let actor = guard(&state, &headers, permissions::USER_BALANCE_ADJUST).await?;
     let prev = super::super::audit_snapshots::user_snapshot(&state.pg, user_id).await;
-    let updated = sqlx::query!(
-        r#"UPDATE users SET balance_expires_at = $2, updated_at = now()
-           WHERE id = $1 AND deleted_at IS NULL"#,
-        user_id,
-        req.expires_at
-    )
-    .execute(&state.pg)
-    .await
-    .map_err(okapi_store::StoreError::from)?;
-    if updated.rows_affected() == 0 {
+    if !okapi_store::mutate::set_user_balance_expiry(&state.pg, user_id, req.expires_at).await? {
         return Err(AppError::new(StatusCode::NOT_FOUND, codes::NOT_FOUND));
     }
     let _ = state.ledger.invalidate_admission_fast_path(user_id).await;
@@ -241,23 +232,7 @@ pub async fn billing_record_lookup(
     Path(request_id): Path<Uuid>,
 ) -> Result<Json<Value>, AppError> {
     guard(&state, &headers, permissions::BILLING_READ).await?;
-    let row = sqlx::query!(
-        r#"
-        SELECT br.user_id, u.username, br.model_name, br.status, br.log_type,
-               br.amount_micro, br.original_amount_micro,
-               br.prompt_tokens, br.completion_tokens,
-               br.error_code, br.created_at
-        FROM billing_records br
-        LEFT JOIN users u ON u.id = br.user_id
-        WHERE br.request_id = $1
-        ORDER BY br.created_at DESC
-        LIMIT 1
-        "#,
-        request_id
-    )
-    .fetch_optional(&state.pg)
-    .await
-    .map_err(okapi_store::StoreError::from)?;
+    let row = okapi_store::listing::lookup_billing_record(&state.pg, request_id).await?;
     let Some(r) = row else {
         return Err(AppError::new(StatusCode::NOT_FOUND, codes::NOT_FOUND).with_param("request_id"));
     };
@@ -303,14 +278,8 @@ pub async fn refund_by_request(
     .map_err(AppError::from)?;
     let Some((refund, balance_after)) = outcome else {
         let mut history = okapi_store::history::read(&state.pg).await?;
-        let status = sqlx::query_scalar!(
-            r#"SELECT status AS "status!" FROM billing_financial_records WHERE request_id = $1
-               ORDER BY created_at DESC LIMIT 1"#,
-            req.request_id
-        )
-        .fetch_optional(&mut *history)
-        .await
-        .map_err(okapi_store::StoreError::from)?;
+        let status =
+            okapi_store::listing::billing_financial_status(&mut history, req.request_id).await?;
         history
             .commit()
             .await

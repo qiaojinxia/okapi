@@ -2,11 +2,11 @@
 
 use super::wire::invoke_pinned;
 use super::{PreparedVerify, build_text_probe_body, elapsed_ms, emit};
-use axum::response::sse::Event;
-use okapi_engine::model_verify::{
+use crate::model_verify::{
     TokenizerObservation, TokenizerPosterior, TokenizerReport, TokenizerVerdict, VerifyEvent,
     compute_posterior, compute_verdict, next_probes, probing_done, wrap_probe_text,
 };
+use axum::response::sse::Event;
 use std::collections::HashSet;
 use std::convert::Infallible;
 use std::time::Instant;

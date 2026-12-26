@@ -331,11 +331,7 @@ pub(crate) async fn publish_group_delta(
         .begin()
         .await
         .map_err(okapi_store::StoreError::from)?;
-    sqlx::query("SELECT pg_advisory_xact_lock($1)")
-        .bind(PRICING_PUBLISH_LOCK_KEY)
-        .execute(&mut *tx)
-        .await
-        .map_err(okapi_store::StoreError::from)?;
+    okapi_store::pricing_epochs::lock_publish_in_tx(&mut tx, PRICING_PUBLISH_LOCK_KEY).await?;
 
     let mut published = okapi_store::pricing::published_pricing(&mut tx).await?;
     if published.source.epoch == 0 {
@@ -366,16 +362,13 @@ pub(crate) async fn publish_group_delta(
             "action": "delete",
         }),
     };
-    let epoch: i64 = sqlx::query_scalar(
-        "INSERT INTO pricing_epochs (snapshot, diff_summary, published_by) \
-         VALUES ($1, $2, $3) RETURNING epoch",
+    let epoch = okapi_store::pricing_epochs::insert_epoch_in_tx(
+        &mut tx,
+        &snapshot,
+        Some(&diff_summary),
+        publisher_user_id,
     )
-    .bind(&snapshot)
-    .bind(&diff_summary)
-    .bind(publisher_user_id)
-    .fetch_one(&mut *tx)
-    .await
-    .map_err(okapi_store::StoreError::from)?;
+    .await?;
     tx.commit().await.map_err(okapi_store::StoreError::from)?;
 
     caches.publish_pricing_epoch(epoch).await;
@@ -396,11 +389,7 @@ pub(crate) async fn publish_pricing_inner(
         .begin()
         .await
         .map_err(okapi_store::StoreError::from)?;
-    sqlx::query("SELECT pg_advisory_xact_lock($1)")
-        .bind(PRICING_PUBLISH_LOCK_KEY)
-        .execute(&mut *tx)
-        .await
-        .map_err(okapi_store::StoreError::from)?;
+    okapi_store::pricing_epochs::lock_publish_in_tx(&mut tx, PRICING_PUBLISH_LOCK_KEY).await?;
     let rows = okapi_store::pricing::load_pricing_source_rows(&state.pg).await?;
     let base = okapi_kernel::pricing_loader::draft_base_price(&state.pg).await?;
     if expected_base.is_some_and(|expected| expected != base) {
@@ -413,14 +402,13 @@ pub(crate) async fn publish_pricing_inner(
     let mut snapshot = serde_json::to_value(&rows).map_err(|_| AppError::internal())?;
     snapshot["base_price_per_1m_micro"] = json!(base);
 
-    let epoch: i64 = sqlx::query_scalar(
-        "INSERT INTO pricing_epochs (snapshot, published_by) VALUES ($1, $2) RETURNING epoch",
+    let epoch = okapi_store::pricing_epochs::insert_epoch_in_tx(
+        &mut tx,
+        &snapshot,
+        None,
+        publisher_user_id,
     )
-    .bind(&snapshot)
-    .bind(publisher_user_id)
-    .fetch_one(&mut *tx)
-    .await
-    .map_err(okapi_store::StoreError::from)?;
+    .await?;
     tx.commit().await.map_err(okapi_store::StoreError::from)?;
     // 本进程立即热更 + NATS 广播（如有）+ Redis revision 递增（无 NATS 时 2s 收敛，30s 轮询兜底）
     caches.publish_pricing_epoch(epoch).await;
