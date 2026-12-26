@@ -216,7 +216,7 @@ pub struct Media {
     pub image_download_gate: Arc<tokio::sync::Semaphore>,
     pub batch_submit_gate: Arc<tokio::sync::Semaphore>,
     /// Private image object stores; credentials stay in process configuration.
-    pub image_storage: Arc<super::images::tasks::objects::Storage>,
+    pub image_storage: Arc<super::image_storage::Storage>,
 }
 
 impl AppState {
@@ -360,7 +360,7 @@ pub(crate) mod tests {
                 image_download_gate: Arc::new(tokio::sync::Semaphore::new(4)),
                 batch_submit_gate: Arc::new(tokio::sync::Semaphore::new(2)),
                 image_storage: Arc::new(
-                    crate::images::tasks::objects::Storage::from_env().expect("storage"),
+                    crate::image_storage::Storage::from_env().expect("storage"),
                 ),
             },
             data_plane: None,

@@ -222,7 +222,7 @@ enum Settled {
 }
 
 impl AppState {
-    pub(crate) async fn prepare_settlement(&self, input: &mut SettlementInput<'_>) {
+    pub async fn prepare_settlement(&self, input: &mut SettlementInput<'_>) {
         if input.dimensions.diagnostics.is_none() {
             input.dimensions.diagnostics = super::super::diagnostics::snapshot();
         }
@@ -346,7 +346,7 @@ impl AppState {
         &self,
         input: SettlementInput<'_>,
     ) -> Result<bool, okapi_ledger::LedgerError> {
-        let video_task = input.dimensions.endpoint == super::super::videos::ENDPOINT;
+        let video_task = input.dimensions.endpoint == "/v1/videos";
         if !video_task && input.source_window.is_none() {
             match self
                 .flow
@@ -443,7 +443,7 @@ impl AppState {
     /// 跟账务持久性无关、互不依赖，一起发；不压在客户端的结尾帧前面。
     ///
     /// 以前后一半由各入口在 `settle_success` 返回后自己调（八处），后台补写与异步图片任务各漏了几项。
-    pub(crate) async fn after_persisted(&self, input: &SettlementInput<'_>, inserted: bool) {
+    pub async fn after_persisted(&self, input: &SettlementInput<'_>, inserted: bool) {
         let counters = async {
             if inserted {
                 tokio::join!(

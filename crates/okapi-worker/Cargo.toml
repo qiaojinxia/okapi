@@ -13,6 +13,7 @@ mimic-tls = ["okapi-engine/mimic-tls", "okapi-providers/mimic-tls"]
 [dependencies]
 okapi-kernel = { workspace = true }
 okapi-engine = { workspace = true }
+okapi-media = { workspace = true }
 okapi-domain = { workspace = true }
 okapi-ledger = { workspace = true }
 okapi-providers = { workspace = true }

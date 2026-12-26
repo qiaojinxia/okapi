@@ -6,9 +6,10 @@
 //!   `diagnostics`、`settlement_retry`、`user_turns`
 //! - **渠道凭证与账号治理**：`account_control`、`channel_*`、`credentials`、`key_gate`、`key_health`、
 //!   `oauth_cred`
-//! - **数据面执行与异步媒体**：`admission`、`candidates`、`dialect`、`execution_plan`、`extensions`、`failure`、
-//!   `ingress`、`openai_dialect`、`policy_pipeline`、`request_policy`、`rule_inputs`、`scheduler`、`server_tools`、
-//!   `stream_policy`、`upstream_cost`、`upstream_failure`、`images`、`videos`
+//! - **数据面执行辅助**：`admission`、`candidates`、`dialect`、`execution_plan`、`extensions`、`failure`、
+//!   `image_storage`、`ingress`、`openai_dialect`、`policy_pipeline`、`request_policy`、`rule_inputs`、
+//!   `scheduler`、`server_tools`、`stream_policy`、`upstream_cost`、`upstream_failure`
+//!   （异步图片与视频执行器已拆入独立的 `okapi-media`，不污染 `okapi-console`）。
 
 // ---- 共享状态、装配、桥接与后台同步 ----
 pub mod auth;
@@ -33,7 +34,7 @@ pub mod key_gate;
 pub mod key_health;
 pub mod oauth_cred;
 
-// ---- 数据面准入、调度、协议执行与异步媒体 ----
+// ---- 数据面准入、调度与协议执行辅助 ----
 pub mod admission;
 pub mod candidates;
 pub mod content_filter;
@@ -41,7 +42,7 @@ pub mod dialect;
 pub mod execution_plan;
 pub mod extensions;
 pub mod failure;
-pub mod images;
+pub mod image_storage;
 pub mod ingress;
 pub mod openai_dialect;
 pub mod policy_pipeline;
@@ -52,7 +53,6 @@ pub mod server_tools;
 pub mod stream_policy;
 pub mod upstream_cost;
 pub mod upstream_failure;
-pub mod videos;
 
 pub use bootstrap::{
     SETTLE_DRAIN_CAP, build_ch_optional, build_state, build_state_with_clients,
@@ -69,6 +69,7 @@ pub use sync::{
 #[cfg(test)]
 mod tests {
     #[test]
+    #[allow(clippy::too_many_lines)]
     fn workspace_crate_dependency_boundaries_are_enforced() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
@@ -106,6 +107,19 @@ mod tests {
                 ],
             ),
             (
+                "okapi-media",
+                &[
+                    "okapi-api",
+                    "okapi-domain",
+                    "okapi-engine",
+                    "okapi-kernel",
+                    "okapi-ledger",
+                    "okapi-pricing",
+                    "okapi-providers",
+                    "okapi-store",
+                ],
+            ),
+            (
                 "okapi-gateway",
                 &[
                     "okapi-api",
@@ -113,6 +127,7 @@ mod tests {
                     "okapi-engine",
                     "okapi-kernel",
                     "okapi-ledger",
+                    "okapi-media",
                     "okapi-pricing",
                     "okapi-providers",
                     "okapi-store",
@@ -138,6 +153,7 @@ mod tests {
                     "okapi-engine",
                     "okapi-kernel",
                     "okapi-ledger",
+                    "okapi-media",
                     "okapi-providers",
                     "okapi-store",
                 ],

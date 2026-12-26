@@ -1,6 +1,4 @@
-//! Durable S3 offload. PG remains readable until conditional upload is confirmed.
-mod db;
-use super::{AppError, AppState};
+//! 私有图片对象存储配置与读/写句柄（供 `AppState::media` 与 `okapi-media` 共用，不含任务调度或 ZIP 打包逻辑）。
 use okapi_providers::{
     aws_sigv4::payload_hash,
     image_store::{ObjectRef, S3Config, S3Store, StorageError, fetch::FetchPolicy},
@@ -27,6 +25,7 @@ pub struct Storage {
     pub copy_urls: bool,
     pub fetch: FetchPolicy,
 }
+
 impl Storage {
     pub fn from_env() -> Result<Self, StorageError> {
         match std::env::var("OKAPI_IMAGE_STORAGE") {
@@ -37,6 +36,7 @@ impl Storage {
             Err(_) => Err(StorageError("image_storage_config")),
         }
     }
+
     pub fn new(config: StorageConfig) -> Result<Self, StorageError> {
         config.fetch.validate()?;
         if config.stores.len() > 16 {
@@ -63,16 +63,25 @@ impl Storage {
             fetch: config.fetch,
         })
     }
-    pub(super) fn offload_enabled(&self) -> bool {
+
+    #[must_use]
+    pub fn offload_enabled(&self) -> bool {
         self.active
             .as_ref()
             .is_some_and(|id| self.stores.contains_key(id))
     }
-    fn find(&self, reference: &ObjectRef) -> Result<&S3Store, StorageError> {
+
+    #[must_use]
+    pub fn active_store(&self) -> Option<&S3Store> {
+        self.active.as_ref().and_then(|id| self.stores.get(id))
+    }
+
+    pub fn find(&self, reference: &ObjectRef) -> Result<&S3Store, StorageError> {
         self.stores
             .get(&reference.store_id)
             .ok_or(StorageError("image_store_unavailable"))
     }
+
     pub async fn download(
         &self,
         artifact: okapi_store::image_tasks::StoredArtifact,
@@ -103,52 +112,4 @@ impl Storage {
         }
         Ok((bytes, artifact.content_type))
     }
-}
-
-pub(super) fn error(error: StorageError) -> AppError {
-    AppError::new(
-        axum::http::StatusCode::BAD_GATEWAY,
-        okapi_api::codes::UPSTREAM_ERROR,
-    )
-    .with_param(error.0)
-}
-
-pub(super) async fn run_one(state: &AppState) -> Result<bool, AppError> {
-    let active = state
-        .media
-        .image_storage
-        .active
-        .as_ref()
-        .and_then(|id| state.media.image_storage.stores.get(id));
-    let Some(mut work) = db::claim(&state.pg, active).await? else {
-        return Ok(false);
-    };
-    let result = async {
-        let store = state.media.image_storage.find(&work.reference)?;
-        if work.deleting {
-            store.delete(&work.reference).await?;
-            Ok(None)
-        } else {
-            let bytes = work
-                .content
-                .take()
-                .ok_or(StorageError("image_object_source_missing"))?;
-            if payload_hash(&bytes) != work.hash {
-                return Err(StorageError("image_object_integrity"));
-            }
-            store
-                .put(&work.reference, bytes, &work.mime)
-                .await
-                .map(Some)
-        }
-    }
-    .await;
-    match result {
-        Ok(reference) => db::finish(&state.pg, &work, reference).await?,
-        Err(error) => {
-            db::retry(&state.pg, &work, error.0).await?;
-            tracing::warn!(object_id=%work.id,error=error.0,"image object operation deferred");
-        }
-    }
-    Ok(true)
 }

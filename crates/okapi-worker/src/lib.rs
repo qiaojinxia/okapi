@@ -313,7 +313,7 @@ async fn supervise(
         tokio::spawn(supervision::run("image_batches", image_stopped.clone(), {
             let state = image_state.clone();
             let stop = image_stopped.clone();
-            move || okapi_engine::images::batches::run_worker(state.clone(), stop.clone())
+            move || okapi_media::images::batches::run_worker(state.clone(), stop.clone())
         }));
     let recovery_workers: Vec<_> = [false, true]
         .into_iter()
@@ -337,7 +337,7 @@ async fn supervise(
         // Image and credential workers share the same assembled state and credential gates.
         let image_state = image_state.clone();
         let stop = image_stopped.clone();
-        move || okapi_engine::images::tasks::run_worker(image_state.clone(), stop.clone())
+        move || okapi_media::images::tasks::run_worker(image_state.clone(), stop.clone())
     }));
 
     let credential_worker =

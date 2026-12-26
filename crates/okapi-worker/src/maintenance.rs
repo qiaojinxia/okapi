@@ -779,7 +779,7 @@ pub(super) async fn run_recovery(
             _=stop.changed()=>return,
             _=tick.tick()=>{
                 let work=async {
-                    if video {okapi_engine::videos::poll_pending(&state).await}
+                    if video {okapi_media::videos::poll_pending(&state).await}
                     else {okapi_engine::settlement_retry::recover(&state).await.map(|_|())}
                 };
                 tokio::select! {

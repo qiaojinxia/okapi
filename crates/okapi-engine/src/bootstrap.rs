@@ -237,7 +237,7 @@ pub async fn build_state_with_clients(
         media: state::Media {
             image_download_gate: Arc::new(tokio::sync::Semaphore::new(4)),
             batch_submit_gate: Arc::new(tokio::sync::Semaphore::new(2)),
-            image_storage: Arc::new(crate::images::tasks::objects::Storage::from_env()?),
+            image_storage: Arc::new(crate::image_storage::Storage::from_env()?),
         },
         data_plane: None,
     };

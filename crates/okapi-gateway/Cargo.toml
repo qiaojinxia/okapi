@@ -13,6 +13,7 @@ mimic-tls = ["okapi-engine/mimic-tls", "okapi-providers/mimic-tls"]
 [dependencies]
 okapi-kernel = { workspace = true }
 okapi-engine = { workspace = true }
+okapi-media = { workspace = true }
 # 请求体里找 `"provider"` 键名（SIMD 子串查找；已经随 regex / serde_json 进依赖树）
 memchr = "2.8"
 tiktoken-rs = { workspace = true }

@@ -114,7 +114,7 @@ export function TeamDetailCard({ team, active, onClose, onDirtyChange, onIssuing
                 <Td numeric>{m.monthly_spend_limit_micro === null ? t('team:noLimit') : money(m.monthly_spend_limit_micro)}</Td>
                 <Td numeric>{money(m.total_spend_micro)}</Td>
                 {canManage && <Td className="text-right">
-                  {(m.role === 'member' || m.role === 'admin') && <IconButton icon={Pencil} label={t('team:editMember', { name: m.username })} onClick={() => setEditing(m)} />}
+                  {(m.role === 'member' || (m.role === 'admin' && team.role === 'owner')) && <IconButton icon={Pencil} label={t('team:editMember', { name: m.username })} onClick={() => setEditing(m)} />}
                 </Td>}
               </Tr>
             ))}</TBody>
@@ -175,9 +175,11 @@ function MemberDrawer({ team, members, initial, onClose, onDirtyChange }: Member
         <Input id="muid" inputMode="numeric" value={userId} disabled={!!initial} aria-invalid={!!userId && !id} onChange={e => setUserId(e.target.value)} />
       </Field>
       <Field label={t('team:memberRole')} htmlFor="mrole">
-        <Select id="mrole" value={role} onChange={setRole} className="w-full" options={[
-          { value: 'member', label: t('team:roleMember') }, { value: 'admin', label: t('team:roleAdmin') },
-        ]} />
+        <Select id="mrole" value={role} onChange={setRole} className="w-full" options={
+          team.role === 'owner'
+            ? [{ value: 'member', label: t('team:roleMember') }, { value: 'admin', label: t('team:roleAdmin') }]
+            : [{ value: 'member', label: t('team:roleMember') }]
+        } />
       </Field>
       <Field label={t('team:monthlyLimit')} htmlFor="mlimit" error={invalid ? t('team:invalidLimit') : undefined}>
         <Input id="mlimit" inputMode="decimal" value={limit} placeholder={t('team:noLimit')} onChange={e => setLimit(e.target.value)} />

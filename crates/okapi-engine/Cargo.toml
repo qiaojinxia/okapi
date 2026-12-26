@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
-description = "Okapi 共享运行时底座：AppState、凭证与账号控制、选路缓存、结算重试、异步媒体执行器"
+description = "Okapi 共享运行时底座：AppState、凭证与账号控制、选路缓存、结算重试与协议执行辅助"
 
 [features]
 default = ["mimic-tls"]
@@ -22,7 +22,6 @@ anyhow = { workspace = true }
 arc-swap = { workspace = true }
 async-nats = { workspace = true }
 async-trait = { workspace = true }
-async_zip = { workspace = true }
 axum = { workspace = true }
 base64 = { workspace = true }
 bytes = { workspace = true }
