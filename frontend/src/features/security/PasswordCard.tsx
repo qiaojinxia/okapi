@@ -34,7 +34,7 @@ export function PasswordCard() {
   const boundEmail = me.data?.email ?? ''
   const needsBind = me.data?.has_password === false
   const pinned = isPinnedPortalKey(me.data)
-  const hasWebSession = me.data?.has_web_session === true
+  const hasWebSession = me.data?.has_web_session === true && getLoginMode() !== 'key'
 
   const bind = useMutation({
     mutationFn: async () => {

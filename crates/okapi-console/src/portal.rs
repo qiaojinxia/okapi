@@ -73,11 +73,6 @@ pub async fn me(
                 state.ledger.balance(key.user_id),
                 state.ledger.sub_balance(key.user_id),
                 async {
-                    // 纯 Cookie 会话（key_id == 0）或会话绑定的登录 key 才视为账号会话态；
-                    // 手工 API Key 不因浏览器残留 Cookie 而误判为非密钥登录。
-                    if key.key_id > 0 && key.session_hash.is_none() {
-                        return false;
-                    }
                     super::auth_web::require_session(&state, &headers)
                         .await
                         .is_ok_and(|user_id| user_id == key.actor_user_id())
