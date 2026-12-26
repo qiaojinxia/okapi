@@ -60,22 +60,22 @@ pub(super) fn prefer_cached(headers: &HeaderMap, query_cached: bool) -> bool {
 /// 同一条 SQL 在不同统计时区下切出的日 / 小时桶不同：时区是键的一部分，改时区后不会命中旧结果。
 /// 对 `(zone, sql, params)` 做长度前缀 SHA-256 摘要作为定长 64B 键，避免在 moka 与 SWR 表里常驻数 KB 原始 SQL。
 fn key(sql: &str, params: &[(&str, &str)]) -> String {
-    let zone = okapi_store::timezone::reporting_timezone().unwrap_or_default();
-    let mut hasher = Sha256::new();
-    let mut feed = |part: &str| {
+    fn feed(hasher: &mut Sha256, part: &str) {
         hasher.update(u64::try_from(part.len()).unwrap_or(u64::MAX).to_le_bytes());
         hasher.update(part.as_bytes());
-    };
-    feed(&zone);
-    feed(sql);
+    }
+    let zone = okapi_store::timezone::reporting_timezone().unwrap_or_default();
+    let mut hasher = Sha256::new();
+    feed(&mut hasher, zone);
+    feed(&mut hasher, sql);
     hasher.update(
         u64::try_from(params.len())
             .unwrap_or(u64::MAX)
             .to_le_bytes(),
     );
     for (name, val) in params {
-        feed(name);
-        feed(val);
+        feed(&mut hasher, name);
+        feed(&mut hasher, val);
     }
     hex::encode(hasher.finalize())
 }
