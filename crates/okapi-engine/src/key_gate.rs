@@ -39,26 +39,48 @@ pub async fn rpm_ok(state: &AppState, cand: &ChannelCandidate) -> bool {
 /// 会产生费用的请求用的整套闸：RPM + 当日消费。
 /// 两项上限同时存在时并发查 Redis（1 RTT 替代 2 串行 RTT），且保持 RPM 优先的拒绝语义。
 pub async fn check(state: &AppState, cand: &ChannelCandidate) -> Result<(), Closed> {
-    let has_rpm = cand.rpm_limit.is_some_and(|n| n > 0);
-    match (has_rpm, cand.daily_spend_cap_micro) {
-        (false, None) => Ok(()),
-        (true, None) => {
-            if !rpm_ok(state, cand).await {
+    check_parts(
+        state,
+        cand.channel_key_id,
+        cand.rpm_limit,
+        cand.daily_spend_cap_micro,
+    )
+    .await
+}
+
+/// 按离散字段执行 key 级 RPM + 当日消费闸（供 `custom_pass` 等不构造完整 `ChannelCandidate` 的入口复用）。
+pub async fn check_parts(
+    state: &AppState,
+    channel_key_id: i64,
+    rpm_limit: Option<i32>,
+    daily_spend_cap_micro: Option<i64>,
+) -> Result<(), Closed> {
+    let rpm = rpm_limit.filter(|n| *n > 0);
+    match (rpm, daily_spend_cap_micro) {
+        (None, None) => Ok(()),
+        (Some(limit), None) => {
+            if !state
+                .sched
+                .channel_key_rate_ok(channel_key_id, i64::from(limit))
+                .await
+            {
                 return Err(Closed::Rpm);
             }
             Ok(())
         }
-        (false, Some(cap)) => {
-            if state.sched.channel_key_spend_get(cand.channel_key_id).await >= cap {
+        (None, Some(cap)) => {
+            if state.sched.channel_key_spend_get(channel_key_id).await >= cap {
                 return Err(Closed::DailySpend);
             }
             Ok(())
         }
-        (true, Some(cap)) => {
+        (Some(limit), Some(cap)) => {
             let (rpm_allowed, spent) = Box::pin(async {
                 tokio::join!(
-                    rpm_ok(state, cand),
-                    state.sched.channel_key_spend_get(cand.channel_key_id),
+                    state
+                        .sched
+                        .channel_key_rate_ok(channel_key_id, i64::from(limit)),
+                    state.sched.channel_key_spend_get(channel_key_id),
                 )
             })
             .await;

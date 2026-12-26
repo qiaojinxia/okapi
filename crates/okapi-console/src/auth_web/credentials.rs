@@ -122,7 +122,8 @@ pub async fn totp_enroll(
         .as_deref()
         .ok_or_else(|| AppError::new(StatusCode::NOT_IMPLEMENTED, "totp_disabled"))?;
     let (secret, otpauth_url) = identity::generate_totp_secret(&user_id.to_string());
-    let sealed = identity::seal_totp_secret(master, &secret).map_err(|_| AppError::internal())?;
+    let sealed = identity::seal_totp_secret_for_user(master, user_id, &secret)
+        .map_err(|_| AppError::internal())?;
     let pending = rand_token(32);
     let binding = totp_binding(&headers, user_id, &pending)?;
     if !state
@@ -160,7 +161,8 @@ pub async fn totp_confirm(
         .master_key
         .as_deref()
         .ok_or_else(|| AppError::new(StatusCode::NOT_IMPLEMENTED, "totp_disabled"))?;
-    let secret = identity::open_totp_secret(master, &sealed).map_err(|_| AppError::internal())?;
+    let secret = identity::open_totp_secret_for_user(master, user_id, &sealed)
+        .map_err(|_| AppError::internal())?;
     let Some(counter) =
         identity::matching_totp_counter(&secret, &req.code, chrono::Utc::now().timestamp())
     else {
@@ -227,7 +229,8 @@ pub async fn totp_disable(
         .master_key
         .as_deref()
         .ok_or_else(|| AppError::new(StatusCode::NOT_IMPLEMENTED, "totp_disabled"))?;
-    let secret = identity::open_totp_secret(master, &sealed).map_err(|_| AppError::internal())?;
+    let secret = identity::open_totp_secret_for_user(master, user_id, &sealed)
+        .map_err(|_| AppError::internal())?;
     let Some(counter) =
         identity::matching_totp_counter(&secret, &req.code, chrono::Utc::now().timestamp())
     else {

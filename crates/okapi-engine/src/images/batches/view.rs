@@ -227,14 +227,23 @@ pub async fn models(State(state): State<AppState>, headers: HeaderMap) -> Respon
         }
         let cards = state.active_model_cards().await?;
         let pool_chain = key.pool_chain();
+        // 价簿与用户规则输入在循环外一次性读取，消除逐模型的 N+1 Redis/PG 往返
+        let book = state.pricebook.load();
+        let rules_in = crate::rule_inputs::collect(&state, &book, key.user_id).await;
+        let now = chrono::Utc::now();
         let mut data = Vec::new();
         for card in cards.iter() {
             let name = card.model_name.as_str();
-            if !key.allows_model(name)
-                || super::super::prepare_model(&state, &key, name, 1)
-                    .await
-                    .is_err()
-            {
+            if !key.allows_model(name) {
+                continue;
+            }
+            let calc = crate::admission::calc_context(&key, name, rules_in, now, None);
+            let Ok(unit_quote) =
+                okapi_pricing::calculate(&book, &calc, okapi_domain::TokenUsage::default())
+            else {
+                continue;
+            };
+            if unit_quote.snapshot.mode != "per_call" {
                 continue;
             }
             let rows =

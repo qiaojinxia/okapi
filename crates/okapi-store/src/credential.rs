@@ -17,12 +17,16 @@ use aes_gcm::aead::{Aead, AeadCore, KeyInit, OsRng, Payload};
 use aes_gcm::{Aes256Gcm, Key, Nonce};
 use hmac::{Hmac, KeyInit as HmacKeyInit, Mac};
 use sha2::{Digest, Sha256};
+use zeroize::Zeroize;
 
 /// 历史 v1 信封前缀（原始主密钥、无 AAD）。
 const MAGIC_V1: [u8; 4] = *b"okc1";
-/// 当前 v2 信封前缀（HKDF 域隔离 + key_id + AAD）。
+/// 当前 v2 渠道凭证信封前缀（HKDF 域隔离 + key_id + AAD）。
 const MAGIC_V2: [u8; 4] = *b"okc2";
+/// 当前 v2 出口代理 URL 信封前缀（独立 HKDF 域 `okapi:proxy:v2`）。
+pub(crate) const MAGIC_PROXY_V2: [u8; 4] = *b"okp2";
 const DOMAIN_CREDENTIAL: &[u8] = b"okapi:credential:v2";
+const DOMAIN_PROXY: &[u8] = b"okapi:proxy:v2";
 const HKDF_SALT_V2: &[u8] = b"okapi-master-hkdf-v2";
 const KEY_ID_TAG: &[u8] = b"okapi:key-id:v1";
 
@@ -43,7 +47,7 @@ pub(crate) fn hkdf_sha256(salt: &[u8], ikm: &[u8], info: &[u8], out: &mut [u8]) 
     let mut extract = <HmacSha256 as HmacKeyInit>::new_from_slice(salt_bytes)
         .expect("HMAC-SHA256 accepts any key length");
     extract.update(ikm);
-    let prk = extract.finalize().into_bytes();
+    let mut prk = extract.finalize().into_bytes();
 
     let mut prev: &[u8] = &[];
     let mut prev_buf = [0u8; 32];
@@ -55,8 +59,9 @@ pub(crate) fn hkdf_sha256(salt: &[u8], ikm: &[u8], info: &[u8], out: &mut [u8]) 
         expand.update(prev);
         expand.update(info);
         expand.update(&[counter]);
-        let block = expand.finalize().into_bytes();
+        let mut block = expand.finalize().into_bytes();
         prev_buf.copy_from_slice(&block);
+        block.as_mut_slice().zeroize();
         prev = &prev_buf;
 
         let take = (out.len() - written).min(prev_buf.len());
@@ -64,6 +69,8 @@ pub(crate) fn hkdf_sha256(salt: &[u8], ikm: &[u8], info: &[u8], out: &mut [u8]) 
         written += take;
         counter = counter.checked_add(1).expect("HKDF output <= 255 blocks");
     }
+    prk.as_mut_slice().zeroize();
+    prev_buf.zeroize();
 }
 
 #[derive(Clone)]
@@ -72,13 +79,23 @@ pub(crate) struct KeyEntry {
     id: [u8; KEY_ID_LEN],
 }
 
+impl Drop for KeyEntry {
+    fn drop(&mut self) {
+        self.raw.zeroize();
+    }
+}
+
 impl KeyEntry {
     fn from_hex(hex_str: &str) -> Result<Self, StoreError> {
-        let bytes = hex::decode(hex_str.trim())
+        let mut bytes = hex::decode(hex_str.trim())
             .map_err(|_| StoreError::InvalidData("master_key_not_hex"))?;
-        let raw: [u8; 32] = bytes
-            .try_into()
-            .map_err(|_| StoreError::InvalidData("master_key_must_be_32_bytes"))?;
+        if bytes.len() != 32 {
+            bytes.zeroize();
+            return Err(StoreError::InvalidData("master_key_must_be_32_bytes"));
+        }
+        let mut raw = [0u8; 32];
+        raw.copy_from_slice(&bytes);
+        bytes.zeroize();
         let mut hasher = Sha256::new();
         hasher.update(KEY_ID_TAG);
         hasher.update(raw);
@@ -91,7 +108,9 @@ impl KeyEntry {
     pub(crate) fn derive_cipher(&self, domain: &[u8]) -> Aes256Gcm {
         let mut subkey = [0u8; 32];
         hkdf_sha256(HKDF_SALT_V2, &self.raw, domain, &mut subkey);
-        Aes256Gcm::new(&Key::<Aes256Gcm>::from(subkey))
+        let cipher = Aes256Gcm::new(&Key::<Aes256Gcm>::from(subkey));
+        subkey.zeroize();
+        cipher
     }
 
     pub(crate) fn legacy_cipher(&self) -> Aes256Gcm {
@@ -205,12 +224,30 @@ impl KeyRing {
         )
     }
 
+    pub(crate) fn seal_proxy(&self, plaintext: &str) -> Result<Vec<u8>, StoreError> {
+        self.seal_v2(
+            MAGIC_PROXY_V2,
+            DOMAIN_PROXY,
+            &[],
+            plaintext.as_bytes(),
+            "proxy_seal_failed",
+        )
+    }
+
     pub(crate) fn open_credential(&self, stored: &[u8]) -> Result<String, StoreError> {
         if !is_sealed(stored) {
             return String::from_utf8(stored.to_vec())
                 .map_err(|_| StoreError::InvalidData("channel_key credential not utf-8"));
         }
-        let plain = if stored.starts_with(&MAGIC_V2) && stored.len() >= V2_MIN_LEN {
+        let plain = if stored.starts_with(&MAGIC_PROXY_V2) && stored.len() >= V2_MIN_LEN {
+            self.open_v2(
+                MAGIC_PROXY_V2,
+                DOMAIN_PROXY,
+                &[],
+                stored,
+                "proxy_open_failed",
+            )?
+        } else if stored.starts_with(&MAGIC_V2) && stored.len() >= V2_MIN_LEN {
             self.open_v2(
                 MAGIC_V2,
                 DOMAIN_CREDENTIAL,
@@ -243,10 +280,12 @@ pub fn validate_master_key(master_key_spec: &str) -> Result<(), StoreError> {
 
 const V1_MIN_LEN: usize = MAGIC_V1.len() + NONCE_LEN + 16;
 
-/// 该字节串是否为本模块封装的密文（v1 `okc1` 或 v2 `okc2`；v1 至少含 4B 魔数 + 12B nonce + 16B GCM tag）。
+/// 该字节串是否为本模块封装的密文（v1 `okc1`、v2 渠道 `okc2` 或 v2 代理 `okp2`；
+/// v1 至少含 4B 魔数 + 12B nonce + 16B GCM tag）。
 #[must_use]
 pub fn is_sealed(stored: &[u8]) -> bool {
-    (stored.len() >= V2_MIN_LEN && stored.starts_with(&MAGIC_V2))
+    (stored.len() >= V2_MIN_LEN
+        && (stored.starts_with(&MAGIC_V2) || stored.starts_with(&MAGIC_PROXY_V2)))
         || (stored.len() >= V1_MIN_LEN && stored.starts_with(&MAGIC_V1))
 }
 
@@ -282,7 +321,24 @@ pub fn seal_or_plain(
     }
 }
 
-/// 读出一条凭证：支持 `okc2`（按 `key_id` 定向解密）、历史 `okc1`（遍历密钥环）与无前缀历史明文。
+/// 封装一条出口代理 URL（独立 HKDF 域 `okapi:proxy:v2`，魔数 `okp2`）。
+pub fn seal_proxy(master_key_spec: &str, plaintext: &str) -> Result<Vec<u8>, StoreError> {
+    let ring = KeyRing::parse(master_key_spec)?;
+    ring.seal_proxy(plaintext)
+}
+
+/// 出口代理 URL 落库形态：配了主密钥就封 `okp2`，没配退回明文。
+pub fn seal_proxy_or_plain(
+    master_key_spec: Option<&str>,
+    plaintext: &str,
+) -> Result<Vec<u8>, StoreError> {
+    match master_key_spec {
+        Some(key) => seal_proxy(key, plaintext),
+        None => Ok(plaintext.as_bytes().to_vec()),
+    }
+}
+
+/// 读出一条凭证或代理 URL：支持 `okp2` / `okc2`（按 `key_id` 定向解密）、历史 `okc1` 与历史明文。
 pub fn open(master_key_spec: Option<&str>, stored: &[u8]) -> Result<String, StoreError> {
     if !is_sealed(stored) {
         return String::from_utf8(stored.to_vec())
@@ -292,19 +348,7 @@ pub fn open(master_key_spec: Option<&str>, stored: &[u8]) -> Result<String, Stor
         "credential_sealed_but_no_master_key",
     ))?;
     let ring = KeyRing::parse(key)?;
-    let plain = if stored.starts_with(&MAGIC_V2) && stored.len() >= V2_MIN_LEN {
-        ring.open_v2(
-            MAGIC_V2,
-            DOMAIN_CREDENTIAL,
-            &[],
-            stored,
-            "credential_open_failed",
-        )?
-    } else {
-        open_v1_with_ring(&ring, stored)?
-    };
-    String::from_utf8(plain)
-        .map_err(|_| StoreError::InvalidData("channel_key credential not utf-8"))
+    ring.open_credential(stored)
 }
 
 fn open_v1_with_ring(ring: &KeyRing, stored: &[u8]) -> Result<Vec<u8>, StoreError> {
@@ -657,6 +701,20 @@ mod tests {
     fn short_prefixed_value_is_treated_as_plaintext() {
         assert_eq!(open(Some(&key_a()), b"okc1").unwrap(), "okc1");
         assert_eq!(open(Some(&key_a()), b"okc2short").unwrap(), "okc2short");
+        assert_eq!(open(Some(&key_a()), b"okp2short").unwrap(), "okp2short");
+    }
+
+    #[test]
+    fn proxy_envelope_uses_isolated_domain_and_opens_transparently() {
+        let url = "socks5h://u:p@proxy.example.com:1080";
+        let sealed = seal_proxy(&key_a(), url).unwrap();
+        assert!(sealed.starts_with(&MAGIC_PROXY_V2));
+        assert!(is_sealed(&sealed));
+        assert_eq!(open(Some(&key_a()), &sealed).unwrap(), url);
+        // 把代理魔数改成渠道魔数试图跨域解密必须 fail-closed
+        let mut swapped = sealed.clone();
+        swapped[..4].copy_from_slice(&MAGIC_V2);
+        assert!(open(Some(&key_a()), &swapped).is_err());
     }
 
     #[test]

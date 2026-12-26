@@ -174,7 +174,7 @@ pub(super) async fn verify_login(
             .totp_secret_ciphertext
             .as_deref()
             .ok_or_else(|| ("totp_secret_missing", AppError::internal()))?;
-        let secret = identity::open_totp_secret(master, sealed)
+        let secret = identity::open_totp_secret_for_user(master, user.user_id, sealed)
             .map_err(|_| ("totp_secret_unreadable", AppError::internal()))?;
         let counter =
             identity::matching_totp_counter(&secret, code, chrono::Utc::now().timestamp());

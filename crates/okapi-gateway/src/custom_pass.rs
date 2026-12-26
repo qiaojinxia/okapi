@@ -138,6 +138,19 @@ async fn handle(
     }
     super::auth::check_member_limit(state, &key).await?;
     super::admission::check_group_and_model_rates(state, &key, billing_model).await?;
+    if let Err(closed) = super::key_gate::check_parts(
+        state,
+        channel.key_id,
+        channel.rpm_limit,
+        channel.daily_spend_cap_micro,
+    )
+    .await
+    {
+        return Err(
+            AppError::new(StatusCode::TOO_MANY_REQUESTS, codes::RATE_LIMITED)
+                .with_param(closed.param()),
+        );
+    }
 
     let super::admission::Reserved {
         pool: reservation_pool,
@@ -226,6 +239,13 @@ async fn handle(
             content_type,
             stream,
         }) => {
+            super::key_health::record_success_parts(
+                state,
+                "custom_pass",
+                channel.key_id,
+                channel.egress_proxy_id,
+            )
+            .await;
             settle(
                 state,
                 &key,
@@ -253,13 +273,25 @@ async fn handle(
             Ok(out)
         }
         Ok(PassResponse::ErrStatus { status, body }) => {
+            let upstream_err = okapi_providers::UpstreamError::Status {
+                status,
+                body: body.clone(),
+                retry_after_secs: None,
+            };
             if let Some(trace) = super::diagnostics::Trace::current() {
-                trace.failure(&okapi_providers::UpstreamError::Status {
-                    status,
-                    body: body.clone(),
-                    retry_after_secs: None,
-                });
+                trace.failure(&upstream_err);
             }
+            let kind = super::upstream_failure::failure_kind_of(&upstream_err);
+            super::key_health::record_failure_parts(
+                state,
+                "custom_pass",
+                channel.key_id,
+                channel.egress_proxy_id,
+                channel.proxy_url.as_deref(),
+                upstream_err.error_code(),
+                kind,
+            )
+            .await;
             settle(
                 state,
                 &key,
@@ -286,6 +318,19 @@ async fn handle(
             tracing::warn!(request_id = %request_id, error = %err, "custom_pass 上游失败");
             if let Some(trace) = super::diagnostics::Trace::current() {
                 trace.failure(&err);
+            }
+            if err.error_code() != codes::NO_AVAILABLE_CHANNEL {
+                let kind = super::upstream_failure::failure_kind_of(&err);
+                super::key_health::record_failure_parts(
+                    state,
+                    "custom_pass",
+                    channel.key_id,
+                    channel.egress_proxy_id,
+                    channel.proxy_url.as_deref(),
+                    err.error_code(),
+                    kind,
+                )
+                .await;
             }
             settle(
                 state,

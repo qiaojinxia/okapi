@@ -1,0 +1,55 @@
+# Okapi K8s 最小权限 NetworkPolicy 参考模板（按需与 deploy/k8s/okapi.yaml 配套应用）。
+# 依赖支持 NetworkPolicy 的 CNI（Cilium / Calico / Antrea 等）。
+# 请按集群实际的 Ingress 控制器与监控命名空间标签调整 namespaceSelector。
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: okapi-gateway-ingress
+spec:
+  podSelector:
+    matchLabels: { app: okapi, role: gateway }
+  policyTypes: [Ingress]
+  ingress:
+    # 允许 console 通过 OKAPI_GATEWAY_INTERNAL_URL 经内网 HTTP 桥接调用数据面
+    - from:
+        - podSelector:
+            matchLabels: { app: okapi, role: console }
+      ports:
+        - protocol: TCP
+          port: 8080
+    # 允许 Ingress 控制器转发外部 API 流量至 gateway（按集群实际标签调整）
+    - from:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: ingress-nginx }
+      ports:
+        - protocol: TCP
+          port: 8080
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: okapi-console-ingress
+spec:
+  podSelector:
+    matchLabels: { app: okapi, role: console }
+  policyTypes: [Ingress]
+  ingress:
+    # 仅允许 Ingress 控制器访问控制面与前端 SPA（按集群实际标签调整）
+    - from:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: ingress-nginx }
+      ports:
+        - protocol: TCP
+          port: 8081
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: okapi-worker-deny-ingress
+spec:
+  podSelector:
+    matchLabels: { app: okapi, role: worker }
+  policyTypes: [Ingress]
+  # worker 不对外监听任何业务端口，默认拒绝全部入站流量
+  ingress: []

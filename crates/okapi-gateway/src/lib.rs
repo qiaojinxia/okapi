@@ -343,9 +343,9 @@ fn token_for_scope(request: &axum::extract::Request) -> Option<String> {
     None
 }
 
-/// 数据面 API key 作用域闸门：仅当凭证已成功鉴权且显式配置了 `scopes` 且未命中目标域时回 403；
-/// 匿名请求直接交由下游处理器处理；同时将 `required` 挂入任务局部槽，确保下游 `authenticate_data_plane`
-/// 无论命中复用槽还是回源鉴权都强制复核 scope。
+/// 数据面鉴权与作用域前置闸门：在 Axum 提取 `body: Bytes`（32/128 MiB）之前执行过载检查、
+/// 凭证鉴权、能力作用域与 IP 白名单校验，避免匿名或非法凭证请求在 401/403 之前消耗大内存缓冲；
+/// 同时将已鉴权结果与 `required` 挂入任务局部槽，下游 `authenticate_data_plane` 直接复用结果（零额外 IO）。
 async fn enforce_key_scope(
     State(state): State<AppState>,
     request: axum::extract::Request,
@@ -354,21 +354,43 @@ async fn enforce_key_scope(
     let Some(required) = scope_for_path(request.uri().path()) else {
         return next.run(request).await;
     };
+    if let Err(err) = state.check_settle_backlog() {
+        return err.into_response_with(Some(okapi_kernel::clients::new_request_id()));
+    }
     let Some(token) = token_for_scope(&request) else {
-        return okapi_kernel::auth::scope_required_scope(required, next.run(request)).await;
+        let err = okapi_kernel::auth::reject_invalid_key(&state, request.headers()).await;
+        return err.into_response_with(Some(okapi_kernel::clients::new_request_id()));
     };
     let (key_hash, outcome) =
         okapi_kernel::auth::authenticate_token_with_hash(&state, request.headers(), &token).await;
-    if let Ok(ref key) = outcome
-        && !key.allows_scope(required)
-    {
-        use axum::response::IntoResponse;
+    let key = match outcome {
+        Ok(ref key) => key,
+        Err(err) => {
+            return err.into_response_with(Some(okapi_kernel::clients::new_request_id()));
+        }
+    };
+    if !key.allows_scope(required) {
         return AppError::new(
             axum::http::StatusCode::FORBIDDEN,
             okapi_api::codes::PERMISSION_DENIED,
         )
         .with_param(format!("scope:{required}"))
-        .into_response();
+        .into_response_with(Some(okapi_kernel::clients::new_request_id()));
+    }
+    if key
+        .ip_allowlist
+        .as_deref()
+        .is_some_and(|list| !list.is_empty())
+    {
+        let ip = okapi_kernel::clients::client_ip(request.headers());
+        if !key.allows_ip(ip) {
+            return AppError::new(
+                axum::http::StatusCode::FORBIDDEN,
+                okapi_api::codes::IP_NOT_ALLOWED,
+            )
+            .with_param(ip.map(|i| i.to_string()).unwrap_or_default())
+            .into_response_with(Some(okapi_kernel::clients::new_request_id()));
+        }
     }
     okapi_kernel::auth::scope_required_scope(
         required,

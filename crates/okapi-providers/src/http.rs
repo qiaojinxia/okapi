@@ -576,16 +576,13 @@ pub(crate) fn build_batch_client(
     if let Some(raw) = proxy_url {
         let url =
             parse_proxy_url(raw).ok_or_else(|| UpstreamError::Channel("proxy_url".to_owned()))?;
-        let is_local_dns_socks = url.scheme().eq_ignore_ascii_case("socks5");
         let proxy = reqwest::Proxy::all(url)
             .map_err(|e| UpstreamError::Channel(format!("proxy_url: {e}")))?;
         builder = builder.proxy(proxy);
-        if is_local_dns_socks {
-            builder = builder.dns_resolver(std::sync::Arc::new(crate::ssrf::GuardedResolver));
-        }
-    } else {
-        builder = builder.dns_resolver(std::sync::Arc::new(crate::ssrf::GuardedResolver));
     }
+    // 直连与所有显式代理（http/https/socks5/socks5h）统一挂载连接期 GuardedResolver：
+    // 对直连校验目标域名，对代理校验代理主机本身（防 DNS 重绑定指向内网/元数据）及 socks5:// 本机解析。
+    builder = builder.dns_resolver(std::sync::Arc::new(crate::ssrf::GuardedResolver));
     builder
         .build()
         .map_err(|e| UpstreamError::Channel(e.to_string()))
@@ -624,18 +621,17 @@ fn client_builder(
     if let Some(raw) = proxy_url {
         let url =
             parse_proxy_url(raw).ok_or_else(|| UpstreamError::Channel("proxy_url".to_owned()))?;
-        let is_local_dns_socks = url.scheme().eq_ignore_ascii_case("socks5");
         let proxy = reqwest::Proxy::all(url)
             .map_err(|e| UpstreamError::Channel(format!("proxy_url: {e}")))?;
-        builder = builder.proxy(proxy);
-        if is_local_dns_socks {
-            // socks5://（非 socks5h://）由本机解析目标域名再交给代理，同样挂载连接期 SSRF 校验
-            builder = builder.dns_resolver(std::sync::Arc::new(crate::ssrf::GuardedResolver));
-        }
+        // 显式代理同样挂 GuardedResolver：reqwest 在连接代理主机（http/https/socks5h）或本机解析目标（socks5）时
+        // 均经此校验，防止代理域名 DNS 重绑定到内网/元数据；IP 字面量与 allow_private=true 仍按策略放行。
+        builder = builder
+            .proxy(proxy)
+            .dns_resolver(std::sync::Arc::new(crate::ssrf::GuardedResolver));
     } else {
         // 直连：显式禁用进程环境代理（HTTP_PROXY/HTTPS_PROXY），避免绕过连接期 SSRF 校验；
         // 域名的解析结果在连接时过 GuardedResolver，reqwest 只连校验过的地址（见 `ssrf` 模块：保存 URL 时
-        // 解析一次挡不住 DNS 重绑定）。经显式 HTTP/HTTPS/socks5h 代理的连接由代理去解析目标，这里管不到
+        // 解析一次挡不住 DNS 重绑定）。
         builder = builder
             .no_proxy()
             .dns_resolver(std::sync::Arc::new(crate::ssrf::GuardedResolver));

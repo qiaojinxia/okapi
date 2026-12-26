@@ -287,7 +287,7 @@ pub async fn create_proxy(
     input: &NewProxy<'_>,
     master_key: Option<&str>,
 ) -> Result<i64, StoreError> {
-    let sealed = crate::credential::seal_or_plain(master_key, input.url)?;
+    let sealed = crate::credential::seal_proxy_or_plain(master_key, input.url)?;
     let id = sqlx::query_scalar!(
         r#"
         INSERT INTO proxies (name, owner_id, url_ciphertext, scheme, host, port, username,
@@ -321,7 +321,7 @@ pub async fn create_proxies(
     let mut tx = pool.begin().await?;
     let mut ids = Vec::with_capacity(inputs.len());
     for input in inputs {
-        let sealed = crate::credential::seal_or_plain(master_key, input.url)?;
+        let sealed = crate::credential::seal_proxy_or_plain(master_key, input.url)?;
         let id = sqlx::query_scalar!(
             r#"
             INSERT INTO proxies (name, owner_id, url_ciphertext, scheme, host, port, username,
@@ -377,7 +377,7 @@ pub async fn update_proxy(
 ) -> Result<Option<ReconcileReport>, StoreError> {
     let sealed = patch
         .url
-        .map(|(url, _)| crate::credential::seal_or_plain(master_key, url))
+        .map(|(url, _)| crate::credential::seal_proxy_or_plain(master_key, url))
         .transpose()?;
     let endpoint = patch.url.map(|(_, endpoint)| endpoint);
     let mut tx = pool.begin().await?;

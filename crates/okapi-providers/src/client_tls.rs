@@ -658,7 +658,11 @@ impl Hop {
                 tls,
                 auth,
             } => {
-                let tcp = TcpStream::connect((host.as_str(), *proxy_port))
+                // 代理主机同样过连接期 SSRF 解析校验，消除代理域名 DNS 重绑定窗口
+                let addrs = crate::ssrf::resolve_checked(host, *proxy_port)
+                    .await
+                    .map_err(|e| ConnectError::proxy(format!("dns: {e}")))?;
+                let tcp = TcpStream::connect(addrs.as_slice())
                     .await
                     .map(nodelay)
                     .map_err(|e| ConnectError::proxy(format!("tcp connect error: {e}")))?;
@@ -678,7 +682,10 @@ impl Hop {
                 remote_dns,
                 auth,
             } => {
-                let mut tcp = TcpStream::connect((host.as_str(), *proxy_port))
+                let addrs = crate::ssrf::resolve_checked(host, *proxy_port)
+                    .await
+                    .map_err(|e| ConnectError::proxy(format!("dns: {e}")))?;
+                let mut tcp = TcpStream::connect(addrs.as_slice())
                     .await
                     .map(nodelay)
                     .map_err(|e| ConnectError::proxy(format!("tcp connect error: {e}")))?;

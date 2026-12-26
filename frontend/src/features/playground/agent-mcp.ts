@@ -1,5 +1,5 @@
 import type { AgentStarterTask, BuiltinToolExecResult } from './agent-tools'
-import { getKey } from '@/lib/api'
+import { getKey, getLoginMode } from '@/lib/api'
 
 /// Okapi 内置系统 MCP 服务（`POST /mcp`）发现出的单个工具定义。
 /// 工具清单由服务端按当前用户 RBAC 权限与全局 `mcp_write_enabled` 动态过滤返回。
@@ -116,7 +116,7 @@ async function postMcpRpc(
   message: string
 }> {
   const key = getKey()
-  if (!key) {
+  if (!key && getLoginMode() !== 'account') {
     return { ok: false, code: 'auth', message: 'Not authenticated' }
   }
   const id = rpcSeq++
@@ -125,11 +125,11 @@ async function postMcpRpc(
     const response = await fetch('/mcp', {
       method: 'POST',
       redirect: 'error',
-      // 复用同源登录会话 Cookie + Bearer 登录令牌，严禁发往第三方 URL
+      // 复用同源登录会话 Cookie（纯 Cookie 会话免本地 Bearer）或显式 API Key，严禁发往第三方 URL
       credentials: 'same-origin',
       signal: linked.signal,
       headers: {
-        Authorization: `Bearer ${key}`,
+        ...(key ? { Authorization: `Bearer ${key}` } : {}),
         'Content-Type': 'application/json',
         Accept: 'application/json, text/event-stream',
       },

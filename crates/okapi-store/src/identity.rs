@@ -364,33 +364,60 @@ fn totp_at(secret: &[u8], counter: u64) -> u32 {
 // ---- TOTP 密钥信封加密 ----
 
 const TOTP_MAGIC_V2: [u8; 4] = *b"okt2";
+/// 当前写入格式：AAD 额外绑定 `user_id`（防止密文跨用户互换移植），兼容读取 `okt2` 与历史 v1。
+const TOTP_MAGIC_V3: [u8; 4] = *b"okt3";
 const TOTP_DOMAIN_V2: &[u8] = b"okapi:totp:v2";
 
-fn seal_totp_with_ring(ring: &KeyRing, secret: &[u8]) -> Result<Vec<u8>, StoreError> {
-    ring.seal_v2(
-        TOTP_MAGIC_V2,
-        TOTP_DOMAIN_V2,
-        &[],
-        secret,
-        "totp_seal_failed",
-    )
+fn seal_totp_with_ring(
+    ring: &KeyRing,
+    user_id: Option<i64>,
+    secret: &[u8],
+) -> Result<Vec<u8>, StoreError> {
+    if let Some(uid) = user_id {
+        ring.seal_v2(
+            TOTP_MAGIC_V3,
+            TOTP_DOMAIN_V2,
+            &uid.to_be_bytes(),
+            secret,
+            "totp_seal_failed",
+        )
+    } else {
+        ring.seal_v2(
+            TOTP_MAGIC_V2,
+            TOTP_DOMAIN_V2,
+            &[],
+            secret,
+            "totp_seal_failed",
+        )
+    }
 }
 
-fn open_totp_with_ring(ring: &KeyRing, sealed: &[u8]) -> Result<Vec<u8>, StoreError> {
+fn open_totp_with_ring(
+    ring: &KeyRing,
+    user_id: Option<i64>,
+    sealed: &[u8],
+) -> Result<Vec<u8>, StoreError> {
     if sealed.len() < 12 {
         return Err(StoreError::InvalidData("totp_ciphertext_too_short"));
     }
-    if sealed.starts_with(&TOTP_MAGIC_V2)
-        && sealed.len() >= V2_MIN_LEN
-        && let Ok(plain) = ring.open_v2(
+    if sealed.starts_with(&TOTP_MAGIC_V3) && sealed.len() >= V2_MIN_LEN {
+        let uid = user_id.ok_or(StoreError::InvalidData("totp_open_failed"))?;
+        return ring.open_v2(
+            TOTP_MAGIC_V3,
+            TOTP_DOMAIN_V2,
+            &uid.to_be_bytes(),
+            sealed,
+            "totp_open_failed",
+        );
+    }
+    if sealed.starts_with(&TOTP_MAGIC_V2) && sealed.len() >= V2_MIN_LEN {
+        return ring.open_v2(
             TOTP_MAGIC_V2,
             TOTP_DOMAIN_V2,
             &[],
             sealed,
             "totp_open_failed",
-        )
-    {
-        return Ok(plain);
+        );
     }
     let (nonce, ct) = sealed.split_at(12);
     let nonce: [u8; 12] = nonce
@@ -404,19 +431,39 @@ fn open_totp_with_ring(ring: &KeyRing, sealed: &[u8]) -> Result<Vec<u8>, StoreEr
     Err(StoreError::InvalidData("totp_open_failed"))
 }
 
-/// AES-256-GCM + HKDF-SHA256 域隔离信封加密（`okt2 || key_id(8B) || nonce(12B) || ct`）。
+/// AES-256-GCM + HKDF-SHA256 域隔离信封加密（绑定 `user_id` AAD：`okt3 || key_id(8B) || nonce(12B) || ct`）。
+pub fn seal_totp_secret_for_user(
+    master_key_spec: &str,
+    user_id: i64,
+    secret: &[u8],
+) -> Result<Vec<u8>, StoreError> {
+    let ring = KeyRing::parse(master_key_spec)?;
+    seal_totp_with_ring(&ring, Some(user_id), secret)
+}
+
+/// 解密指定用户的 TOTP 密钥：优先校验 `okt3`（绑定 `user_id` AAD），兼容历史 `okt2` 与 v1。
+pub fn open_totp_secret_for_user(
+    master_key_spec: &str,
+    user_id: i64,
+    sealed: &[u8],
+) -> Result<Vec<u8>, StoreError> {
+    let ring = KeyRing::parse(master_key_spec)?;
+    open_totp_with_ring(&ring, Some(user_id), sealed)
+}
+
+/// AES-256-GCM + HKDF-SHA256 域隔离信封加密（兼容旧调用方：`okt2` 无 `user_id` AAD）。
 pub fn seal_totp_secret(master_key_spec: &str, secret: &[u8]) -> Result<Vec<u8>, StoreError> {
     let ring = KeyRing::parse(master_key_spec)?;
-    seal_totp_with_ring(&ring, secret)
+    seal_totp_with_ring(&ring, None, secret)
 }
 
-/// 解密 TOTP 密钥：优先按 `okt2` HKDF 域隔离信封解，兼容历史 v1（`nonce(12B) || ct`）与密钥环轮换。
+/// 解密历史 TOTP 密钥（`okt2` 或 v1）。
 pub fn open_totp_secret(master_key_spec: &str, sealed: &[u8]) -> Result<Vec<u8>, StoreError> {
     let ring = KeyRing::parse(master_key_spec)?;
-    open_totp_with_ring(&ring, sealed)
+    open_totp_with_ring(&ring, None, sealed)
 }
 
-/// 将存量 v1 或旧主密钥加密的 `users.totp_secret_ciphertext` 轮换为当前活跃密钥 `okt2`（逐行 CAS + 冲突重试）。
+/// 将存量 v1、`okt2` 或旧主密钥加密的 `users.totp_secret_ciphertext` 轮换为当前活跃密钥 `okt3`（绑定 `user_id` AAD，逐行 CAS + 冲突重试）。
 pub async fn rotate_existing_totp(
     pool: &PgPool,
     master_key_spec: &str,
@@ -433,17 +480,17 @@ pub async fn rotate_existing_totp(
     for (user_id, mut stored) in rows {
         let mut resolved = false;
         for attempt in 0..=MAX_CAS_RETRIES {
-            if ring.is_current_v2(TOTP_MAGIC_V2, &stored) {
+            if ring.is_current_v2(TOTP_MAGIC_V3, &stored) {
                 stats.already_sealed += 1;
                 resolved = true;
                 break;
             }
-            let Ok(plain) = open_totp_with_ring(&ring, &stored) else {
+            let Ok(plain) = open_totp_with_ring(&ring, Some(user_id), &stored) else {
                 stats.unreadable.push(user_id);
                 resolved = true;
                 break;
             };
-            let resealed = seal_totp_with_ring(&ring, &plain)?;
+            let resealed = seal_totp_with_ring(&ring, Some(user_id), &plain)?;
             let affected = sqlx::query(
                 "UPDATE users SET totp_secret_ciphertext = $2, updated_at = now() \
                  WHERE id = $1 AND totp_secret_ciphertext = $3",
@@ -702,5 +749,23 @@ mod tests {
         let last = tampered.len() - 1;
         tampered[last] ^= 1;
         assert!(open_totp_secret(&ring, &tampered).is_err());
+    }
+
+    #[test]
+    fn totp_v3_binds_user_id_aad_and_opens_legacy_v2() {
+        let master = hex::encode([9u8; 32]);
+        let (secret, _) = generate_totp_secret("u42@example.com");
+        let v3 = seal_totp_secret_for_user(&master, 42, &secret).unwrap();
+        assert!(v3.starts_with(&TOTP_MAGIC_V3));
+        assert_eq!(open_totp_secret_for_user(&master, 42, &v3).unwrap(), secret);
+        assert!(
+            open_totp_secret_for_user(&master, 99, &v3).is_err(),
+            "跨用户移植密文必须被 user_id AAD 拒绝"
+        );
+        assert!(open_totp_secret(&master, &v3).is_err());
+
+        // 历史 okt2（无 user_id AAD）仍可经 open_totp_secret_for_user 平滑读取
+        let v2 = seal_totp_secret(&master, &secret).unwrap();
+        assert_eq!(open_totp_secret_for_user(&master, 42, &v2).unwrap(), secret);
     }
 }

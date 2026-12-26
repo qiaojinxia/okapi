@@ -1,4 +1,4 @@
-import { getKey } from '@/lib/api'
+import { getKey, getLoginMode } from '@/lib/api'
 import { isRecord } from './setting-catalog'
 
 // 导出的是模板，不读登录凭证，也不把密钥放进提示词或剪贴板。
@@ -34,18 +34,17 @@ export class McpConnectionError extends Error {
 // 这是服务端可达性诊断，不等价于外部 AI 客户端已配置成功。
 export async function testMcpConnection(): Promise<McpConnection> {
   const key = getKey()
-  if (!key) throw new McpConnectionError('auth')
+  if (!key && getLoginMode() !== 'account') throw new McpConnectionError('auth')
   const signal = AbortSignal.timeout(10_000)
   async function rpc(id: number, method: string, params?: unknown): Promise<Record<string, unknown>> {
     const response = await fetch('/mcp', {
       method: 'POST',
       redirect: 'error',
-      // 网页登录的 key 绑定登录会话，只在带着会话 cookie 时有效（同源才会带上）；
-      // 外部 AI 客户端用的是用户自己建的 API key，与这里的诊断无关
+      // 网页登录复用同源 HttpOnly Cookie（纯 Cookie 会话免本地 Bearer）；外部 key 登录时附带 Authorization
       credentials: 'same-origin',
       signal,
       headers: {
-        Authorization: `Bearer ${key}`,
+        ...(key ? { Authorization: `Bearer ${key}` } : {}),
         'Content-Type': 'application/json',
         Accept: 'application/json, text/event-stream',
       },

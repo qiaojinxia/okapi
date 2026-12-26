@@ -76,6 +76,28 @@ pub async fn failure_for_status(
 
 /// 登记一次上游失败。只有瞬态失败参与连续计数，也只有它留本地标记等成功来清。
 pub async fn failure(state: &AppState, cand: &ChannelCandidate, code: &str, kind: KeyFailure) {
+    record_failure_parts(
+        state,
+        &cand.provider,
+        cand.channel_key_id,
+        cand.egress_proxy_id,
+        cand.proxy_url.as_deref(),
+        code,
+        kind,
+    )
+    .await;
+}
+
+/// 按离散字段登记一次上游失败（供 `custom_pass` 等不构造完整 `ChannelCandidate` 的入口复用）。
+pub async fn record_failure_parts(
+    state: &AppState,
+    provider: &str,
+    channel_key_id: i64,
+    egress_proxy_id: Option<i64>,
+    proxy_url: Option<&str>,
+    code: &str,
+    kind: KeyFailure,
+) {
     let outcome = match kind {
         KeyFailure::Request => "request_error",
         KeyFailure::Unreachable { .. } => "unreachable",
@@ -84,31 +106,23 @@ pub async fn failure(state: &AppState, cand: &ChannelCandidate, code: &str, kind
         KeyFailure::QuotaExhausted => "quota_exhausted",
         KeyFailure::Invalid => "invalid",
     };
-    okapi_kernel::metrics::global().record_upstream_outcome(&cand.provider, outcome);
+    okapi_kernel::metrics::global().record_upstream_outcome(provider, outcome);
     // 登记失败不阻断请求，但要留痕：计数丢了，熔断和冷却就不会触发，坏 key 会继续接流量
-    if let Err(error) = mark_failed(state, cand.channel_key_id, code, kind).await {
-        tracing::warn!(channel_key_id = cand.channel_key_id, code, %error, "channel key failure could not be recorded");
+    if let Err(error) = mark_failed(state, channel_key_id, code, kind).await {
+        tracing::warn!(channel_key_id, code, %error, "channel key failure could not be recorded");
     }
     if matches!(kind, KeyFailure::Transient) {
-        state
-            .health
-            .key_failures
-            .insert(cand.channel_key_id, ())
-            .await;
-        state.sched.health_mark_key_dirty(cand.channel_key_id).await;
+        state.health.key_failures.insert(channel_key_id, ()).await;
+        state.sched.health_mark_key_dirty(channel_key_id).await;
         state.health.dirty_keys_cache.invalidate(&0).await;
     }
     if let KeyFailure::Unreachable { proxy_hop } = kind
-        && let Some(proxy) = cand.egress_proxy_id
+        && let Some(proxy) = egress_proxy_id
     {
         let timed_out = code == okapi_api::codes::UPSTREAM_TIMEOUT;
         // 少见分支装箱：别让每个调用方的 future 都背上归因与核实的状态
         Box::pin(proxy_unreachable(
-            state,
-            proxy,
-            cand.proxy_url.as_deref(),
-            proxy_hop,
-            timed_out,
+            state, proxy, proxy_url, proxy_hop, timed_out,
         ))
         .await;
     }
@@ -248,10 +262,26 @@ async fn cluster_egress_dirty(state: &AppState, proxy_id: i64) -> bool {
 /// 上游给出了可用响应：这把 key 是好的，清掉它的连续失败计数；走的出口代理同理。
 /// 本地标记与 5s 缓存的集群脏集任一命中即回 PG 清零，健康 key 零额外热路径 IO。
 pub async fn success(state: &AppState, cand: &ChannelCandidate) {
-    okapi_kernel::metrics::global().record_upstream_outcome(&cand.provider, "ok");
+    record_success_parts(
+        state,
+        &cand.provider,
+        cand.channel_key_id,
+        cand.egress_proxy_id,
+    )
+    .await;
+}
+
+/// 按离散字段记录一次上游成功（供 `custom_pass` 等不构造完整 `ChannelCandidate` 的入口复用）。
+pub async fn record_success_parts(
+    state: &AppState,
+    provider: &str,
+    channel_key_id: i64,
+    egress_proxy_id: Option<i64>,
+) {
+    okapi_kernel::metrics::global().record_upstream_outcome(provider, "ok");
     // 装箱保持调用方（images / chat / audio 等大状态机）的 future 尺寸精简
     Box::pin(async {
-        if let Some(proxy) = cand.egress_proxy_id
+        if let Some(proxy) = egress_proxy_id
             && (state.health.egress_failures.contains_key(&proxy)
                 || cluster_egress_dirty(state, proxy).await)
         {
@@ -260,26 +290,16 @@ pub async fn success(state: &AppState, cand: &ChannelCandidate) {
             state.health.dirty_egress_cache.invalidate(&0).await;
             let _ = okapi_store::egress::clear_failures(&state.pg, proxy).await;
         }
-        if !state.health.key_failures.contains_key(&cand.channel_key_id)
-            && !cluster_key_dirty(state, cand.channel_key_id).await
+        if !state.health.key_failures.contains_key(&channel_key_id)
+            && !cluster_key_dirty(state, channel_key_id).await
         {
             return;
         }
-        state
-            .health
-            .key_failures
-            .invalidate(&cand.channel_key_id)
-            .await;
-        state
-            .sched
-            .health_clear_key_dirty(cand.channel_key_id)
-            .await;
+        state.health.key_failures.invalidate(&channel_key_id).await;
+        state.sched.health_clear_key_dirty(channel_key_id).await;
         state.health.dirty_keys_cache.invalidate(&0).await;
-        state
-            .sched
-            .overload_backoff_reset(cand.channel_key_id)
-            .await;
-        let _ = channels::clear_key_failures(&state.pg, cand.channel_key_id).await;
+        state.sched.overload_backoff_reset(channel_key_id).await;
+        let _ = channels::clear_key_failures(&state.pg, channel_key_id).await;
     })
     .await;
 }

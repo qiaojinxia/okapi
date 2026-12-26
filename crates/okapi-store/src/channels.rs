@@ -673,6 +673,8 @@ fn retry_policy_i64(
 pub struct PassChannel {
     pub key_id: i64,
     pub max_concurrency: Option<i32>,
+    pub rpm_limit: Option<i32>,
+    pub daily_spend_cap_micro: Option<i64>,
     pub api_base: String,
     pub credential: String,
     pub settings: serde_json::Value,
@@ -746,16 +748,31 @@ pub async fn custom_pass_channel(
     pools: &[&str],
     master_key: Option<&str>,
 ) -> Result<Option<PassChannel>, StoreError> {
+    #[derive(sqlx::FromRow)]
+    struct PassChannelRow {
+        api_base: Option<String>,
+        settings: serde_json::Value,
+        credential_ciphertext: Vec<u8>,
+        key_id: i64,
+        max_concurrency: Option<i32>,
+        rpm_limit: Option<i32>,
+        daily_spend_cap_micro: Option<i64>,
+        egress_mode: String,
+        egress_proxy_id: Option<i64>,
+        egress_url: Option<Vec<u8>>,
+        egress_max_concurrency: Option<i32>,
+    }
     let chain: Vec<String> = if pools.is_empty() {
         vec![DEFAULT_POOL.to_owned()]
     } else {
         pools.iter().map(|p| (*p).to_owned()).collect()
     };
-    let row = sqlx::query!(
-        r#"
-        SELECT c.api_base, c.settings, ck.credential_ciphertext, ck.id AS key_id, ck.max_concurrency,
-               ep.mode AS "egress_mode!", ep.proxy_id AS "egress_proxy_id?",
-               ep.url_ciphertext AS "egress_url?", ep.max_concurrency AS "egress_max_concurrency?"
+    let row = sqlx::query_as::<_, PassChannelRow>(
+        r"
+        SELECT c.api_base, c.settings, ck.credential_ciphertext, ck.id AS key_id,
+               ck.max_concurrency, ck.rpm_limit, ck.daily_spend_cap_micro,
+               ep.mode AS egress_mode, ep.proxy_id AS egress_proxy_id,
+               ep.url_ciphertext AS egress_url, ep.max_concurrency AS egress_max_concurrency
         FROM channels c
         JOIN channel_keys ck ON ck.channel_id = c.id
         CROSS JOIN LATERAL egress_pick(c.id, ck.id, true) ep
@@ -772,10 +789,10 @@ pub async fn custom_pass_channel(
           )
         ORDER BY ck.id
         LIMIT 1
-        "#,
-        channel_id,
-        &chain
+        ",
     )
+    .bind(channel_id)
+    .bind(&chain)
     .fetch_optional(pool)
     .await?;
     row.map(|r| {
@@ -792,6 +809,8 @@ pub async fn custom_pass_channel(
         Ok(PassChannel {
             key_id: r.key_id,
             max_concurrency: r.max_concurrency,
+            rpm_limit: r.rpm_limit,
+            daily_spend_cap_micro: r.daily_spend_cap_micro,
             api_base: r.api_base.unwrap_or_default(),
             credential,
             settings: r.settings,

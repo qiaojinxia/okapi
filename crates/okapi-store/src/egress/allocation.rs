@@ -396,7 +396,7 @@ async fn seal_or_rotate_proxies(
         let mut resolved = false;
         for attempt in 0..=MAX_CAS_RETRIES {
             let skip = if rotate {
-                ring.is_current_v2(*b"okc2", &stored)
+                ring.is_current_v2(crate::credential::MAGIC_PROXY_V2, &stored)
             } else {
                 crate::credential::is_sealed(&stored)
             };
@@ -410,7 +410,7 @@ async fn seal_or_rotate_proxies(
                 resolved = true;
                 break;
             };
-            let sealed = ring.seal_credential(&plain)?;
+            let sealed = ring.seal_proxy(&plain)?;
             let affected = sqlx::query(
                 "UPDATE proxies SET url_ciphertext = $2, updated_at = now() \
                  WHERE id = $1 AND url_ciphertext = $3",

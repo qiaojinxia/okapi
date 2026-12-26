@@ -26,6 +26,7 @@ import subprocess
 import sys
 
 K8S = 'deploy/k8s/okapi.yaml'
+K8S_NETPOL = 'deploy/k8s/networkpolicy.yaml'
 NGINX = 'deploy/nginx-sse.conf'
 COMPOSE = 'deploy/docker-compose.yml'
 COMPOSE_DEV = 'deploy/docker-compose.dev.yml'
@@ -124,6 +125,10 @@ def check_k8s(problems: list[str]) -> str:
                 # 有 liveness 就得有 startupProbe：否则首启慢迁移期间 kubelet 会反复杀容器
                 if 'livenessProbe' in c and 'startupProbe' not in c:
                     problems.append(f'{K8S}: {name}/{c.get("name")} 有 livenessProbe 却没有 startupProbe（慢迁移会被反复杀）')
+                if labels.get('role') in ('gateway', 'console'):
+                    pre_stop = c.get('lifecycle', {}).get('preStop')
+                    if not pre_stop:
+                        problems.append(f'{K8S}: {name}/{c.get("name")} 对外服务应配置 lifecycle.preStop 摘流宽限')
         if labels.get('role') in ('gateway', 'console'):
             grace = spec.get('terminationGracePeriodSeconds', 30)
             if grace < DRAIN_SECS:
@@ -134,9 +139,19 @@ def check_k8s(problems: list[str]) -> str:
             sel = d['spec'].get('selector', {})
             if not any(dep['spec']['template']['metadata']['labels'] == sel for dep in deployments.values()):
                 problems.append(f'{K8S}: Service {d["metadata"]["name"]} 的 selector 没有对应 Deployment')
+    netpol_docs = load_yaml_docs(K8S_NETPOL)
+    if not netpol_docs:
+        problems.append(f'{K8S_NETPOL}: 缺少 NetworkPolicy 模板')
+    for np in netpol_docs:
+        if np.get('kind') != 'NetworkPolicy' or not np.get('metadata', {}).get('name'):
+            problems.append(f'{K8S_NETPOL}: 文档不是合法 NetworkPolicy 或缺 metadata.name')
+            continue
+        sel = np.get('spec', {}).get('podSelector', {}).get('matchLabels', {})
+        if not any(dep['spec']['template']['metadata']['labels'] == sel for dep in deployments.values()):
+            problems.append(f'{K8S_NETPOL}: NetworkPolicy {np["metadata"]["name"]} 的 podSelector 没有对应 Deployment')
     if pool_total > PG_BUDGET:
         problems.append(f'{K8S}: Σ(副本上限 × OKAPI_PG_POOL) = {pool_total} > 预算 {PG_BUDGET}（改 HPA 时同步改池大小）')
-    return f'{len(deployments)} 个 Deployment，PG 连接总账 {pool_total}/{PG_BUDGET}'
+    return f'{len(deployments)} 个 Deployment，{len(netpol_docs)} 条 NetworkPolicy，PG 连接总账 {pool_total}/{PG_BUDGET}'
 
 
 def check_nginx(problems: list[str]) -> str:

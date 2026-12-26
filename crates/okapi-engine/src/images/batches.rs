@@ -130,7 +130,10 @@ async fn submit(state: &AppState, req: Request, id: Uuid) -> Result<Batch, AppEr
     let bytes = Bytes::from_request(req, state)
         .await
         .map_err(|e| AppError::new(e.status(), codes::BAD_REQUEST).with_param("body"))?;
-    let (input, units, proof) = request::Input::read(&bytes)?;
+    // 128 MiB JSON/Base64 校验 offload 到阻塞池，避免长时间占用 Tokio 异步工作线程
+    let (input, units, proof) = tokio::task::spawn_blocking(move || request::Input::read(&bytes))
+        .await
+        .map_err(|_| AppError::internal())??;
     let idempotency = headers
         .get("idempotency-key")
         .map(|v| {
@@ -200,7 +203,12 @@ async fn submit(state: &AppState, req: Request, id: Uuid) -> Result<Batch, AppEr
     let candidate = candidates.first().ok_or_else(|| {
         AppError::new(StatusCode::SERVICE_UNAVAILABLE, codes::NO_AVAILABLE_CHANNEL)
     })?;
-    let payload = input.jsonl(id)?;
+    let (input, payload) = tokio::task::spawn_blocking(move || {
+        let payload = input.jsonl(id)?;
+        Ok::<_, AppError>((input, payload))
+    })
+    .await
+    .map_err(|_| AppError::internal())??;
     let binding = binding::Binding::capture(state, candidate, &input.metadata, &payload).await?;
     let serialized = binding.encode(state)?;
     let unit = &prepared.unit_quote;

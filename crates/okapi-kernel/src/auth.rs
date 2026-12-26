@@ -185,7 +185,7 @@ async fn session_alive(
 
 /// 无效凭证计数（缺 token / 哈希未命中）。超限改回 429，避免扫 key 打满 401。
 /// 鉴权成功后的模型 / IP 白名单失败不计——那是授权，不是猜密钥。
-async fn reject_invalid_key(state: &CoreState, headers: &HeaderMap) -> AppError {
+pub async fn reject_invalid_key(state: &CoreState, headers: &HeaderMap) -> AppError {
     let limit = state
         .setting_cached("critical_rate_limits")
         .await

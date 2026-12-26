@@ -1,5 +1,5 @@
 import type { PricingModel } from '@/features/public-pricing/types'
-import { getKey } from '@/lib/api'
+import { getKey, getLoginMode } from '@/lib/api'
 
 /// 工具调用产出的图片缩略预览引用（仅保存轻量元数据，严禁把大图 base64 写入 sessionStorage 或回传模型上下文）。
 export interface ToolCallImagePreview {
@@ -462,7 +462,7 @@ export async function executeImageTool(
   })
 
   const key = getKey()
-  if (!key) {
+  if (!key && getLoginMode() !== 'account') {
     return fail({ error: 'Not authenticated' })
   }
 
@@ -573,7 +573,7 @@ export async function executeImageTool(
       credentials: 'same-origin',
       signal: linked.signal,
       headers: {
-        Authorization: `Bearer ${key}`,
+        ...(key ? { Authorization: `Bearer ${key}` } : {}),
         'Content-Type': 'application/json',
         ...(ctx.selectedKeyId !== null ? { 'X-Okapi-Playground-Key': String(ctx.selectedKeyId) } : {}),
       },
