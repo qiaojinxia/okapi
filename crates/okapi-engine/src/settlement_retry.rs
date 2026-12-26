@@ -63,6 +63,16 @@ fn configured_limit(name: &str, default: i64, max: i64) -> i64 {
     okapi_store::env_config::number(name, default, |v| *v > 0 && *v <= max)
 }
 
+/// 缓存 `OKAPI_SETTLEMENT_JOURNAL_MAX` 的字符串形式，避免每笔结算都重复读取环境变量并格式化。
+fn journal_max_str() -> &'static str {
+    static LIMIT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    LIMIT
+        .get_or_init(|| {
+            configured_limit("OKAPI_SETTLEMENT_JOURNAL_MAX", 100_000, 1_000_000).to_string()
+        })
+        .as_str()
+}
+
 /// 结算开始前留底的宽限期：正常落账会在此之前把它删掉，worker 只接手真正卡住或进程
 /// 已退出的那些。没有宽限时 worker 每秒都会和仍在进行的结算抢同一用户锁、重复做 PG 工作，
 /// 赢了还会让网关跳过渠道 key 的消费反馈（日消费上限因此少计）。
@@ -120,7 +130,7 @@ async fn save_at(state: &AppState, input: &SettlementInput<'_>, due_ms: i64) -> 
                 input.request_id.to_string(),
                 payload,
                 due_ms.to_string(),
-                configured_limit("OKAPI_SETTLEMENT_JOURNAL_MAX", 100_000, 1_000_000).to_string(),
+                journal_max_str().to_owned(),
             ],
         )
         .await?;

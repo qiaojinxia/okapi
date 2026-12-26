@@ -601,19 +601,29 @@ impl BalanceLedger {
 
     /// 读订阅池：`(剩余, 可用截止 unix 秒)`；无订阅为 `(0, 0)`。
     pub async fn sub_balance(&self, user_id: i64) -> Result<(Money, i64), LedgerError> {
+        let (_, sub, until) = self.balance_and_sub(user_id).await?;
+        Ok((sub, until))
+    }
+
+    /// 单次 `HMGET` 同时读取钱包热余额与订阅池 `(avail, sub, sub_until)`，省去 `/api/me` 二次往返。
+    pub async fn balance_and_sub(&self, user_id: i64) -> Result<(Money, Money, i64), LedgerError> {
         let raw: Vec<Option<String>> = self
             .client
-            .hmget(Self::bal_key(user_id), vec!["sub", "sub_until"])
+            .hmget(Self::bal_key(user_id), vec!["avail", "sub", "sub_until"])
             .await?;
         let num = |i: usize| -> Result<i64, LedgerError> {
             raw.get(i)
                 .and_then(Option::as_deref)
                 .map(str::parse::<i64>)
                 .transpose()
-                .map_err(|_| LedgerError::UnexpectedReply("sub_balance"))
+                .map_err(|_| LedgerError::UnexpectedReply("balance_and_sub"))
                 .map(|v| v.unwrap_or(0))
         };
-        Ok((Money::from_micros(num(0)?), num(1)?))
+        Ok((
+            Money::from_micros(num(0)?),
+            Money::from_micros(num(1)?),
+            num(2)?,
+        ))
     }
 
     /// 余额有效期到期清零：原子取出全部可用余额并返回（在途预扣不动，
@@ -705,6 +715,31 @@ impl BalanceLedger {
             .map_err(|_| LedgerError::UnexpectedReply("balance"))?
             .unwrap_or(0);
         Ok(Money::from_micros(micros))
+    }
+
+    /// 批量读取多个钱包的热余额（单次 Redis 流水线，消除团队列表 N+1）。
+    pub async fn balances_many(&self, user_ids: &[i64]) -> Result<Vec<Money>, LedgerError> {
+        if user_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let pipe = self.client.pipeline();
+        for &user_id in user_ids {
+            let _: () = pipe.hget(Self::bal_key(user_id), "avail").await?;
+        }
+        let raw: Vec<Option<String>> = pipe.all().await?;
+        if raw.len() != user_ids.len() {
+            return Err(LedgerError::UnexpectedReply("balances_many"));
+        }
+        raw.into_iter()
+            .map(|entry| {
+                let micros = entry
+                    .map(|s| s.parse::<i64>())
+                    .transpose()
+                    .map_err(|_| LedgerError::UnexpectedReply("balances_many"))?
+                    .unwrap_or(0);
+                Ok(Money::from_micros(micros))
+            })
+            .collect()
     }
 
     pub async fn subscription_window(&self, user_id: i64) -> Result<Option<String>, LedgerError> {

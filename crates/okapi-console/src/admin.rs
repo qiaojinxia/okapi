@@ -137,10 +137,14 @@ pub(super) async fn authenticate_first(
     next: axum::middleware::Next,
 ) -> axum::response::Response {
     use axum::response::IntoResponse;
-    if request.uri().path().starts_with("/admin/")
-        && let Err(error) = authenticate(&state, request.headers()).await
-    {
-        return error.into_response();
+    if request.uri().path().starts_with("/admin/") {
+        let key = match authenticate(&state, request.headers()).await {
+            Ok(key) => key,
+            Err(error) => return error.into_response(),
+        };
+        if let Some(fp) = super::console_auth::auth_fingerprint(request.headers()) {
+            return super::console_auth::scope_console_auth(fp, key, next.run(request)).await;
+        }
     }
     next.run(request).await
 }

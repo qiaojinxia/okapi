@@ -16,22 +16,49 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// 看板查询缓存条目：支持 Stale-While-Revalidate（过期后先秒回旧值、后台单飞刷新）。
+/// 入缓存时预估字节权重并缓存于 `approx_bytes`，避免 moka weigher 在插入/淘汰时反复把结果集重新序列化为 JSON。
 #[derive(Clone, Debug)]
 pub struct CachedQueryRows {
     pub rows: Arc<Vec<serde_json::Value>>,
     pub fresh_until: Instant,
+    pub approx_bytes: u32,
 }
 
 impl CachedQueryRows {
     pub fn fresh(rows: Arc<Vec<serde_json::Value>>, fresh_ttl: Duration) -> Self {
+        let approx_bytes = u32::try_from(estimate_json_slice_bytes(rows.as_slice()))
+            .unwrap_or(u32::MAX)
+            .max(1);
         Self {
             rows,
             fresh_until: Instant::now() + fresh_ttl,
+            approx_bytes,
         }
     }
 
     pub fn is_fresh(&self) -> bool {
         Instant::now() < self.fresh_until
+    }
+}
+
+fn estimate_json_slice_bytes(values: &[serde_json::Value]) -> usize {
+    values
+        .iter()
+        .fold(24usize, |acc, v| acc.saturating_add(estimate_json_bytes(v)))
+}
+
+fn estimate_json_bytes(value: &serde_json::Value) -> usize {
+    match value {
+        serde_json::Value::Null => 4,
+        serde_json::Value::Bool(_) => 5,
+        serde_json::Value::Number(_) => 16,
+        serde_json::Value::String(s) => s.len().saturating_add(24),
+        serde_json::Value::Array(items) => estimate_json_slice_bytes(items),
+        serde_json::Value::Object(map) => map.iter().fold(48usize, |acc, (k, v)| {
+            acc.saturating_add(k.len())
+                .saturating_add(24)
+                .saturating_add(estimate_json_bytes(v))
+        }),
     }
 }
 
@@ -121,8 +148,10 @@ pub fn build_query_cache() -> QueryCache {
     Cache::builder()
         .max_capacity(16 * 1024 * 1024)
         .weigher(|key: &String, entry: &CachedQueryRows| {
-            let bytes = serde_json::to_vec(entry.rows.as_ref()).map_or(usize::MAX, |v| v.len());
-            u32::try_from(key.len().saturating_add(bytes)).unwrap_or(u32::MAX)
+            u32::try_from(key.len())
+                .unwrap_or(u32::MAX)
+                .saturating_add(entry.approx_bytes)
+                .max(1)
         })
         // SWR 容忍窗 3 分钟：30s 内直接命中，30–180s 秒回旧值并后台单飞刷新
         .time_to_live(Duration::from_secs(180))

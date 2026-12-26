@@ -85,10 +85,10 @@ pub async fn list_my_teams(
 ) -> Result<Json<Value>, AppError> {
     let me = require_session(&state, &headers).await?;
     let page = store::list_user_teams(&state.pg, me, q.slice()).await?;
+    let team_ids: Vec<i64> = page.data.iter().map(|r| r.team_user_id).collect();
+    let balances = state.ledger.balances_many(&team_ids).await?;
     let mut data = Vec::with_capacity(page.data.len());
-    for r in page.data {
-        // 团钱包余额走热账本（团数量少，逐个查可接受）
-        let balance = state.ledger.balance(r.team_user_id).await?;
+    for (r, balance) in page.data.into_iter().zip(balances) {
         data.push(json!({
             "team_id": r.team_user_id,
             "name": display_name(&r.username),
@@ -591,12 +591,14 @@ pub async fn team_usage(
         ));
     }
     let rows = store::list_team_member_usage(&state.pg, team_id).await?;
+    let member_ids: Vec<i64> = rows.iter().map(|r| r.member_user_id).collect();
+    let (spends, balance_res) = tokio::join!(
+        state.sched.member_spend_get_many(team_id, &member_ids),
+        state.ledger.balance(team_id),
+    );
+    let balance = balance_res?;
     let mut data = Vec::with_capacity(rows.len());
-    for r in rows {
-        let month_spend = state
-            .sched
-            .member_spend_get(team_id, r.member_user_id)
-            .await;
+    for (r, month_spend) in rows.into_iter().zip(spends) {
         data.push(json!({
             "member_user_id": r.member_user_id,
             "username": r.username,
@@ -606,7 +608,6 @@ pub async fn team_usage(
             "month_spend_micro": month_spend,
         }));
     }
-    let balance = state.ledger.balance(team_id).await?;
     Ok(Json(json!({
         "team_id": team_id,
         "balance_micro": balance.as_micros(),

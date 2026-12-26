@@ -365,9 +365,9 @@ impl Metrics {
                 .snapshot()
                 .into_iter()
                 .map(|((role, method, route, class), count)| HttpRequestMetric {
-                    role,
-                    method,
-                    route,
+                    role: role.to_owned(),
+                    method: method.to_string(),
+                    route: route.to_string(),
                     status_class: class.to_owned(),
                     count,
                 })
@@ -377,8 +377,8 @@ impl Metrics {
                 .snapshot()
                 .into_iter()
                 .map(|((role, route), hist)| HttpDurationMetric {
-                    role,
-                    route,
+                    role: role.to_owned(),
+                    route: route.to_string(),
                     hist: hist.to_data(),
                 })
                 .collect(),
@@ -387,7 +387,7 @@ impl Metrics {
                 .snapshot()
                 .into_iter()
                 .map(|((provider, outcome), count)| UpstreamRequestMetric {
-                    provider,
+                    provider: provider.to_string(),
                     outcome: outcome.to_owned(),
                     count,
                 })
@@ -397,7 +397,7 @@ impl Metrics {
                 .snapshot()
                 .into_iter()
                 .map(|(provider, hist)| ProviderHistMetric {
-                    provider,
+                    provider: provider.to_string(),
                     hist: hist.to_data(),
                 })
                 .collect(),

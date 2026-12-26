@@ -10,7 +10,7 @@ use axum::extract::{MatchedPath, Request};
 use axum::http::{HeaderMap, StatusCode};
 use axum::middleware::Next;
 use axum::response::Response;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fmt::Write as _;
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
@@ -47,6 +47,7 @@ const MAX_UPSTREAM_SERIES: usize = 256;
 const MAX_PROVIDER_SERIES: usize = 64;
 const MAX_MAINT_SERIES: usize = 128;
 const MAX_POOL_QUALITY_SERIES: usize = 128;
+const MAX_INTERNED_LABELS: usize = 512;
 
 /// 采集时刻从 `AppState` 实时读取的运行时水位快照（无后台轮询开销）。
 #[derive(Debug, Clone, Default)]
@@ -258,12 +259,13 @@ impl<K: Ord + Clone> BoundedHistogramMap<K> {
 
 /// 进程级 Prometheus 指标注册表。
 pub struct Metrics {
-    http_requests: BoundedCounterMap<(String, String, String, &'static str)>,
-    http_duration: BoundedHistogramMap<(String, String)>,
+    label_intern: RwLock<HashSet<Arc<str>>>,
+    http_requests: BoundedCounterMap<(&'static str, Arc<str>, Arc<str>, &'static str)>,
+    http_duration: BoundedHistogramMap<(&'static str, Arc<str>)>,
     http_in_flight_gateway: AtomicI64,
     http_in_flight_console: AtomicI64,
-    upstream_requests: BoundedCounterMap<(String, &'static str)>,
-    upstream_ttft: BoundedHistogramMap<String>,
+    upstream_requests: BoundedCounterMap<(Arc<str>, &'static str)>,
+    upstream_ttft: BoundedHistogramMap<Arc<str>>,
     upstream_failovers: AtomicU64,
     auth_cache_hits: AtomicU64,
     auth_cache_misses: AtomicU64,
@@ -280,14 +282,16 @@ pub struct Metrics {
 
 impl Metrics {
     fn new() -> Self {
+        let other: Arc<str> = Arc::from("_other");
         Self {
+            label_intern: RwLock::new(HashSet::new()),
             http_requests: BoundedCounterMap::new(
                 MAX_HTTP_REQ_SERIES,
-                ("_other".into(), "_other".into(), "_other".into(), "other"),
+                ("_other", Arc::clone(&other), Arc::clone(&other), "other"),
             ),
             http_duration: BoundedHistogramMap::new(
                 MAX_HTTP_DUR_SERIES,
-                ("_other".into(), "_other".into()),
+                ("_other", Arc::clone(&other)),
                 HTTP_BUCKETS_US,
                 true,
             ),
@@ -295,11 +299,11 @@ impl Metrics {
             http_in_flight_console: AtomicI64::new(0),
             upstream_requests: BoundedCounterMap::new(
                 MAX_UPSTREAM_SERIES,
-                ("_other".into(), "other"),
+                (Arc::clone(&other), "other"),
             ),
             upstream_ttft: BoundedHistogramMap::new(
                 MAX_PROVIDER_SERIES,
-                "_other".into(),
+                other,
                 TTFT_BUCKETS_US,
                 true,
             ),
@@ -324,6 +328,27 @@ impl Metrics {
         }
     }
 
+    /// 有界标签驻留表：借用 `&str` 命中只做一次 `Arc::clone`，避免热路径每次请求为路由/方法/供应商重复堆分配 `String`。
+    fn intern_label(&self, raw: &str) -> Arc<str> {
+        if let Ok(guard) = self.label_intern.read()
+            && let Some(existing) = guard.get(raw)
+        {
+            return Arc::clone(existing);
+        }
+        let mut guard = self
+            .label_intern
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(existing) = guard.get(raw) {
+            return Arc::clone(existing);
+        }
+        let interned: Arc<str> = Arc::from(raw);
+        if guard.len() < MAX_INTERNED_LABELS {
+            guard.insert(Arc::clone(&interned));
+        }
+        interned
+    }
+
     pub fn record_http(
         &self,
         role: &'static str,
@@ -332,11 +357,23 @@ impl Metrics {
         status: u16,
         duration: Duration,
     ) {
+        let route = self.intern_label(route);
+        self.record_http_interned(role, method, route, status, duration);
+    }
+
+    fn record_http_interned(
+        &self,
+        role: &'static str,
+        method: &str,
+        route: Arc<str>,
+        status: u16,
+        duration: Duration,
+    ) {
         let class = status_class(status);
+        let method = self.intern_label(method);
         self.http_requests
-            .inc((role.to_owned(), method.to_owned(), route.to_owned(), class));
-        self.http_duration
-            .observe_duration((role.to_owned(), route.to_owned()), duration);
+            .inc((role, method, Arc::clone(&route), class));
+        self.http_duration.observe_duration((role, route), duration);
     }
 
     fn in_flight_gauge(&self, role: &'static str) -> &AtomicI64 {
@@ -348,12 +385,13 @@ impl Metrics {
     }
 
     pub fn record_upstream_outcome(&self, provider: &str, outcome: &'static str) {
-        self.upstream_requests.inc((provider.to_owned(), outcome));
+        let provider = self.intern_label(provider);
+        self.upstream_requests.inc((provider, outcome));
     }
 
     pub fn record_upstream_ttft(&self, provider: &str, duration: Duration) {
-        self.upstream_ttft
-            .observe_duration(provider.to_owned(), duration);
+        let provider = self.intern_label(provider);
+        self.upstream_ttft.observe_duration(provider, duration);
     }
 
     pub fn record_upstream_failover(&self) {
@@ -423,7 +461,7 @@ impl Metrics {
             let _ = writeln!(
                 out,
                 "okapi_http_requests_total{{role=\"{}\",method=\"{}\",route=\"{}\",status_class=\"{}\"}} {count}",
-                esc(&role),
+                esc(role),
                 esc(&method),
                 esc(&route),
                 esc(class)
@@ -435,7 +473,7 @@ impl Metrics {
         );
         out.push_str("# TYPE okapi_http_request_duration_seconds histogram\n");
         for ((role, route), hist) in self.http_duration.snapshot() {
-            let labels = format!("role=\"{}\",route=\"{}\"", esc(&role), esc(&route));
+            let labels = format!("role=\"{}\",route=\"{}\"", esc(role), esc(&route));
             hist.write_series(out, "okapi_http_request_duration_seconds", &labels);
         }
 
@@ -663,24 +701,25 @@ impl Drop for InFlightGuard {
 
 /// Axum 中间件：记录 HTTP 请求量、分桶耗时直方图与实时在途请求数。
 pub async fn observe_http(role: &'static str, req: Request, next: Next) -> Response {
-    let route = req
+    let route_raw = req
         .extensions()
         .get::<MatchedPath>()
-        .map_or("_unmatched", MatchedPath::as_str)
-        .to_owned();
-    if route == "/metrics" {
+        .map_or("_unmatched", MatchedPath::as_str);
+    if route_raw == "/metrics" {
         return next.run(req).await;
     }
-    let method = req.method().as_str().to_owned();
-    let gauge = global().in_flight_gauge(role);
+    let metrics = global();
+    let route = metrics.intern_label(route_raw);
+    let method = req.method().clone();
+    let gauge = metrics.in_flight_gauge(role);
     gauge.fetch_add(1, Ordering::Relaxed);
     let _guard = InFlightGuard(gauge);
     let started = Instant::now();
     let resp = next.run(req).await;
-    global().record_http(
+    metrics.record_http_interned(
         role,
-        &method,
-        &route,
+        method.as_str(),
+        route,
         resp.status().as_u16(),
         started.elapsed(),
     );

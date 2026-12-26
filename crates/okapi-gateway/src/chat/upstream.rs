@@ -136,8 +136,62 @@ impl<'a> WorkingBody<'a> {
             Ok(self.raw)
         }
     }
+
+    fn into_prepared(self, keep_value: bool) -> Result<PreparedBody, UpstreamError> {
+        if keep_value {
+            Ok(PreparedBody::Value {
+                raw: self.raw,
+                value: self.value.into_owned(),
+                dirty: self.dirty,
+            })
+        } else {
+            self.into_bytes().map(PreparedBody::Bytes)
+        }
+    }
 }
 
+/// 上游请求体中间形态：候选需要出站塑形时暂存已解析的 `Value`，交由 `shape_and_verify_prepared`
+/// 原地塑形并只序列化一次；无需塑形时直接持有 `Bytes` 零拷贝透传。
+pub(super) enum PreparedBody {
+    Bytes(Bytes),
+    Value {
+        raw: Bytes,
+        value: serde_json::Value,
+        dirty: bool,
+    },
+}
+
+impl PreparedBody {
+    pub(super) fn into_bytes(self) -> Result<Bytes, UpstreamError> {
+        match self {
+            Self::Bytes(bytes) => Ok(bytes),
+            Self::Value { raw, value, dirty } => {
+                if dirty {
+                    serde_json::to_vec(&value)
+                        .map(Bytes::from)
+                        .map_err(|e| UpstreamError::Build(e.to_string()))
+                } else {
+                    Ok(raw)
+                }
+            }
+        }
+    }
+}
+
+/// 判断该候选是否需要在发往上游前做 JSON 出站塑形（覆写规则、字段增删、推理清理、续聊校验）。
+pub(super) fn needs_outbound_shape(bill: &RequestBilling, cand: &ChannelCandidate) -> bool {
+    bill.prefs.directive_present
+        || bill.unified_reasoning != UnifiedReasoning::Absent
+        || !cand.strip_request_fields.is_empty()
+        || !cand.inject_request_fields.is_empty()
+        || cand
+            .request_overrides
+            .as_array()
+            .is_some_and(|rules| !rules.is_empty())
+        || bill.response_parent.is_some()
+}
+
+#[cfg(test)]
 pub(super) fn build_upstream_body(
     bill: &RequestBilling,
     info: &ProbeInfo,
@@ -153,10 +207,12 @@ pub(super) fn build_upstream_body(
                 .map_err(|e| UpstreamError::Build(e.to_string()))?,
         ),
     };
-    build_upstream_body_cow(bill, info, cand, source, upstream_model, parsed_source)
+    let (working, _) = build_working_body(bill, info, cand, source, upstream_model, parsed_source)?;
+    working.into_bytes()
 }
 
 /// 与 [`build_upstream_body`] 语义一致，但接管已解析的 `Value` 所有权，首跳改写免深拷贝。
+#[cfg(test)]
 pub(super) fn build_upstream_body_owned(
     bill: &RequestBilling,
     info: &ProbeInfo,
@@ -172,17 +228,63 @@ pub(super) fn build_upstream_body_owned(
                 .map_err(|e| UpstreamError::Build(e.to_string()))?,
         ),
     };
-    build_upstream_body_cow(bill, info, cand, source, upstream_model, parsed_source)
+    let (working, _) = build_working_body(bill, info, cand, source, upstream_model, parsed_source)?;
+    working.into_bytes()
 }
 
-fn build_upstream_body_cow(
+/// 构造上游请求体并返回单次编译好的 [`ExecutionPlan`]；`keep_value = true` 时保留 `Value` 供后续原地塑形。
+pub(super) fn build_upstream_body_prepared(
     bill: &RequestBilling,
     info: &ProbeInfo,
     cand: &ChannelCandidate,
     source: &Bytes,
     upstream_model: &str,
-    parsed_source: Cow<'_, serde_json::Value>,
-) -> Result<Bytes, UpstreamError> {
+    source_value: Option<serde_json::Value>,
+    keep_value: bool,
+) -> Result<(PreparedBody, ExecutionPlan), UpstreamError> {
+    let parsed_source = match source_value {
+        Some(v) => Cow::Owned(v),
+        None => Cow::Owned(
+            serde_json::from_slice::<serde_json::Value>(source)
+                .map_err(|e| UpstreamError::Build(e.to_string()))?,
+        ),
+    };
+    let (working, plan) =
+        build_working_body(bill, info, cand, source, upstream_model, parsed_source)?;
+    let prepared = working.into_prepared(keep_value)?;
+    Ok((prepared, plan))
+}
+
+/// Responses WebSocket 专用：在单棵 `Value` 上原地完成请求体构造与出站塑形，消除中间多次编解码与整树克隆。
+pub(super) fn build_and_shape_ws_value(
+    bill: &RequestBilling,
+    info: &ProbeInfo,
+    cand: &ChannelCandidate,
+    source: &Bytes,
+    upstream_model: &str,
+    original: serde_json::Value,
+) -> Result<serde_json::Value, UpstreamError> {
+    let (working, plan) = build_working_body(
+        bill,
+        info,
+        cand,
+        source,
+        upstream_model,
+        Cow::Owned(original),
+    )?;
+    let mut value = working.value.into_owned();
+    let _ = shape_value_in_place(bill, cand, &mut value, Some(plan.native_responses()), false)?;
+    Ok(value)
+}
+
+fn build_working_body<'a>(
+    bill: &RequestBilling,
+    info: &ProbeInfo,
+    cand: &ChannelCandidate,
+    source: &Bytes,
+    upstream_model: &str,
+    parsed_source: Cow<'a, serde_json::Value>,
+) -> Result<(WorkingBody<'a>, ExecutionPlan), UpstreamError> {
     let plan = ExecutionPlan::compile(
         bill.ingress,
         cand,
@@ -204,7 +306,7 @@ fn build_upstream_body_cow(
         if info.requested_model != upstream_model && bill.ingress != Ingress::Gemini {
             rewrite_model_value(working.as_mut(), &info.requested_model, upstream_model)?;
         }
-        return working.into_bytes();
+        return Ok((working, plan));
     }
 
     // 缺省输出上限写进入口方言的原文，由下面的出向转换器翻译成上游自己的字段：写在转换之后，
@@ -271,7 +373,7 @@ fn build_upstream_body_cow(
         match effort_plan {
             okapi_providers::model_parameters::EffortPlan::Fallback => {}
             okapi_providers::model_parameters::EffortPlan::Unchanged => {
-                return working.into_bytes();
+                return Ok((working, plan));
             }
             plan_to_apply => {
                 let (target, effort_source) = working.as_mut_with_effort_source();
@@ -282,14 +384,14 @@ fn build_upstream_body_cow(
                     effort_source,
                     native_responses,
                 )?;
-                return working.into_bytes();
+                return Ok((working, plan));
             }
         }
     }
     if let Some(directive) = bill.directive {
         apply_fallback_reasoning(&mut working, plan.operation, directive)?;
     }
-    working.into_bytes()
+    Ok((working, plan))
 }
 
 /// 转换成 Responses 打到 Codex 订阅的请求（Chat / Claude 客户端）用的会话 id：客户端没有 Codex 的会话
@@ -672,14 +774,16 @@ fn enforce_admitted_output_cap(
     changed
 }
 
+#[cfg(test)]
 pub(super) fn shape_upstream_body(
     bill: &RequestBilling,
     cand: &ChannelCandidate,
     body: Bytes,
 ) -> Result<Bytes, UpstreamError> {
-    shape_and_maybe_verify(bill, cand, body, false).map(|(body, _)| body)
+    shape_and_maybe_verify(bill, cand, body, None, false).map(|(body, _)| body)
 }
 
+#[cfg(test)]
 fn shape_and_verify_outbound(
     bill: &RequestBilling,
     cand: &ChannelCandidate,
@@ -691,7 +795,44 @@ fn shape_and_verify_outbound(
     ),
     UpstreamError,
 > {
-    shape_and_maybe_verify(bill, cand, body, true)
+    shape_and_maybe_verify(bill, cand, body, None, true)
+}
+
+/// 对已准备的请求体执行出站塑形与 `server_tools` 终检：
+/// 若持有 `PreparedBody::Value`，原地塑形并最多序列化一次；无改动时零拷贝透传原始 `Bytes`。
+pub(super) fn shape_and_verify_prepared(
+    bill: &RequestBilling,
+    cand: &ChannelCandidate,
+    body: PreparedBody,
+    native_responses: bool,
+) -> Result<
+    (
+        Bytes,
+        okapi_providers::request_overrides::OverrideHeaderPatch,
+    ),
+    UpstreamError,
+> {
+    match body {
+        PreparedBody::Bytes(bytes) => {
+            shape_and_maybe_verify(bill, cand, bytes, Some(native_responses), true)
+        }
+        PreparedBody::Value {
+            raw,
+            mut value,
+            dirty,
+        } => {
+            let (changed, header_patch) =
+                shape_value_in_place(bill, cand, &mut value, Some(native_responses), true)?;
+            if dirty || changed {
+                let encoded = serde_json::to_vec(&value)
+                    .map(Bytes::from)
+                    .map_err(|e| UpstreamError::Build(e.to_string()))?;
+                Ok((encoded, header_patch))
+            } else {
+                Ok((raw, header_patch))
+            }
+        }
+    }
 }
 
 /// 单次解析完成出站塑形（路由偏好摘除、统一 reasoning 摘除、渠道字段增删、条件改写规则、
@@ -700,10 +841,56 @@ fn shape_and_maybe_verify(
     bill: &RequestBilling,
     cand: &ChannelCandidate,
     body: Bytes,
+    native_responses: Option<bool>,
     verify_tools: bool,
 ) -> Result<
     (
         Bytes,
+        okapi_providers::request_overrides::OverrideHeaderPatch,
+    ),
+    UpstreamError,
+> {
+    use okapi_providers::request_overrides::OverrideHeaderPatch;
+
+    if !needs_outbound_shape(bill, cand) {
+        if verify_tools {
+            bill.server_tools.verify_outbound_bytes(&body)?;
+        }
+        return Ok((body, OverrideHeaderPatch::default()));
+    }
+    let mut value: serde_json::Value = match serde_json::from_slice(&body) {
+        Ok(value) => value,
+        Err(err) if bill.response_parent.is_some() => {
+            return Err(UpstreamError::Build(err.to_string()));
+        }
+        Err(_) => {
+            if verify_tools {
+                bill.server_tools.verify_outbound(&body)?;
+            }
+            return Ok((body, OverrideHeaderPatch::default()));
+        }
+    };
+    let (changed, header_patch) =
+        shape_value_in_place(bill, cand, &mut value, native_responses, verify_tools)?;
+    if !changed {
+        return Ok((body, header_patch));
+    }
+    let encoded = serde_json::to_vec(&value)
+        .map(Bytes::from)
+        .map_err(|e| UpstreamError::Build(e.to_string()))?;
+    Ok((encoded, header_patch))
+}
+
+/// 在已解析的 JSON 树上原地执行出站塑形与校验，返回 `(是否改写过 body, header 覆写补丁)`。
+fn shape_value_in_place(
+    bill: &RequestBilling,
+    cand: &ChannelCandidate,
+    value: &mut serde_json::Value,
+    native_responses: Option<bool>,
+    verify_tools: bool,
+) -> Result<
+    (
+        bool,
         okapi_providers::request_overrides::OverrideHeaderPatch,
     ),
     UpstreamError,
@@ -722,43 +909,33 @@ fn shape_and_maybe_verify(
         || bill.response_parent.is_some();
     if !needs_shape {
         if verify_tools {
-            bill.server_tools.verify_outbound_bytes(&body)?;
+            bill.server_tools.verify_outbound_value(value)?;
         }
-        return Ok((body, OverrideHeaderPatch::default()));
+        return Ok((false, OverrideHeaderPatch::default()));
     }
     let native_responses = if bill.unified_reasoning == UnifiedReasoning::Absent {
         false
+    } else if let Some(native) = native_responses {
+        native
     } else {
         ExecutionPlan::compile(bill.ingress, cand, &bill.model, Requirements::default())?
             .native_responses()
     };
-    let mut value: serde_json::Value = match serde_json::from_slice(&body) {
-        Ok(value) => value,
-        Err(err) if bill.response_parent.is_some() => {
-            return Err(UpstreamError::Build(err.to_string()));
-        }
-        Err(_) => {
-            if verify_tools {
-                bill.server_tools.verify_outbound(&body)?;
-            }
-            return Ok((body, OverrideHeaderPatch::default()));
-        }
-    };
     let mut changed = false;
-    let pre_cap = extract_output_cap(&value);
+    let pre_cap = extract_output_cap(value);
     if bill.prefs.directive_present {
-        changed |= super::super::routing_prefs::strip_value(&mut value);
+        changed |= super::super::routing_prefs::strip_value(value);
     }
     if bill.unified_reasoning != UnifiedReasoning::Absent {
         changed |= if native_responses {
-            reasoning::strip_unified_for_responses_value(&mut value)
+            reasoning::strip_unified_for_responses_value(value)
         } else {
-            reasoning::strip_unified_value(&mut value)
+            reasoning::strip_unified_value(value)
         };
     }
     if needs_fields {
         changed |= adjust_request_fields_value(
-            &mut value,
+            value,
             &cand.strip_request_fields,
             &cand.inject_request_fields,
         );
@@ -774,14 +951,13 @@ fn shape_and_maybe_verify(
             user_agent: bill.user_agent.as_deref(),
             client_headers: &bill.client_headers,
         };
-        let outcome = apply_rules(rules, &ctx, &mut value)
+        let outcome = apply_rules(rules, &ctx, value)
             .map_err(|rej| UpstreamError::Build(rej.encode_build_reason()))?;
         changed |= outcome.body_changed;
         header_patch = outcome.headers;
     }
     if needs_fields || override_rules.is_some() {
-        changed |=
-            enforce_admitted_output_cap(&mut value, pre_cap, bill.completion_cap, bill.choices);
+        changed |= enforce_admitted_output_cap(value, pre_cap, bill.completion_cap, bill.choices);
     }
     if let Some(parent) = &bill.response_parent
         && value
@@ -794,15 +970,9 @@ fn shape_and_maybe_verify(
         ));
     }
     if verify_tools {
-        bill.server_tools.verify_outbound_value(&value)?;
+        bill.server_tools.verify_outbound_value(value)?;
     }
-    if !changed {
-        return Ok((body, header_patch));
-    }
-    let encoded = serde_json::to_vec(&value)
-        .map(Bytes::from)
-        .map_err(|e| UpstreamError::Build(e.to_string()))?;
-    Ok((encoded, header_patch))
+    Ok((changed, header_patch))
 }
 
 /// 入口协议 × 渠道协议统一分派：传输走 [`AppState::infer_plan`]（兼容内置适配器与
@@ -810,13 +980,13 @@ fn shape_and_maybe_verify(
 pub(super) async fn dispatch_chat(
     bill: &RequestBilling,
     cand: &ChannelCandidate,
+    plan: ExecutionPlan,
     base: &str,
     body: Bytes,
+    override_headers: &okapi_providers::request_overrides::OverrideHeaderPatch,
     stream: bool,
 ) -> Result<ChatResponse, UpstreamError> {
-    let plan = ExecutionPlan::compile(bill.ingress, cand, &bill.model, Requirements::default())?;
     let native_responses = plan.native_responses();
-    let (body, override_headers) = shape_and_verify_outbound(bill, cand, body)?;
     let upstream_model = cand.upstream_model(&bill.model).into_owned();
     // 订阅 provider 额外带上客户端身份头（真实 Claude Code / Codex CLI 经网关出去时上游看到它自己）
     let mut outbound = super::super::oauth_cred::outbound_with_client(
@@ -884,14 +1054,23 @@ pub(super) fn wrap_responses_egress(
     okapi_providers::convert::registry::wrap_chat_as_responses(resp, upstream_model)
 }
 
+pub(super) fn response_writer_for_plan(
+    bill: &RequestBilling,
+    cand: &ChannelCandidate,
+    plan: ExecutionPlan,
+) -> Option<ResponseWriter> {
+    let native = bill.ingress == Ingress::Responses && plan.native_responses();
+    native.then(|| ResponseWriter::new(ResponseBinding::from_candidate(cand)))
+}
+
+#[cfg(test)]
 pub(super) fn response_writer(
     bill: &RequestBilling,
     cand: &ChannelCandidate,
 ) -> Option<ResponseWriter> {
-    let native = bill.ingress == Ingress::Responses
-        && ExecutionPlan::compile(bill.ingress, cand, &bill.model, Requirements::default())
-            .is_ok_and(ExecutionPlan::native_responses);
-    native.then(|| ResponseWriter::new(ResponseBinding::from_candidate(cand)))
+    ExecutionPlan::compile(bill.ingress, cand, &bill.model, Requirements::default())
+        .ok()
+        .and_then(|plan| response_writer_for_plan(bill, cand, plan))
 }
 
 #[cfg(test)]

@@ -1,8 +1,10 @@
 //! 流式首字前：缓冲首段事件、识别空流 / 空补全 / 请求导致的停止。
+use super::super::execution_plan::ExecutionPlan;
 use super::super::ingress::Ingress;
 use super::{
     AttemptError, ForwardFailure, RequestBilling, STARTED_IDLE_WINDOW, cand_info, classify_fatal,
-    dispatch_chat, elapsed_ms_i32, first_output_window, response_writer, spawn_stream_pump,
+    dispatch_chat, elapsed_ms_i32, first_output_window, response_writer_for_plan,
+    spawn_stream_pump,
 };
 use axum::response::Response;
 use bytes::Bytes;
@@ -10,6 +12,7 @@ use futures::StreamExt;
 use okapi_api::codes;
 use okapi_kernel::error::AppError;
 use okapi_kernel::sched_redis::response_affinity::ResponseWriter;
+use okapi_providers::request_overrides::OverrideHeaderPatch;
 use okapi_providers::response_relay::{self, Relayed, capture_relayed};
 use okapi_providers::{ChatEvent, ChatResponse, UpstreamError};
 use okapi_store::ChannelCandidate;
@@ -47,15 +50,25 @@ pub(super) fn first_output_buffer_full(buffered: &[ChatEvent]) -> bool {
 pub(super) async fn attempt_stream(
     bill: &RequestBilling,
     cand: &ChannelCandidate,
+    plan: ExecutionPlan,
     base: &str,
     body: Bytes,
+    override_headers: &OverrideHeaderPatch,
     failover: i16,
     sticky_layer: i16,
     retry: i16,
     last_resort: bool,
 ) -> Result<Response, AttemptError> {
     let channel = (cand.channel_id, cand.channel_key_id);
-    let connect = capture_relayed(dispatch_chat(bill, cand, base, body, true));
+    let connect = capture_relayed(dispatch_chat(
+        bill,
+        cand,
+        plan,
+        base,
+        body,
+        override_headers,
+        true,
+    ));
     let first_output_window = first_output_window(cand);
     let (resp, relayed) = match tokio::time::timeout(first_output_window, connect).await {
         Err(_) => return Err(stream_timeout(bill)),
@@ -120,7 +133,7 @@ pub(super) async fn attempt_stream(
             false
         }
     };
-    let mut writer = response_writer(bill, cand);
+    let mut writer = response_writer_for_plan(bill, cand, plan);
     for event in &buffered {
         capture_response_event(&mut writer, bill, event)
             .await

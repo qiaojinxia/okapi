@@ -146,7 +146,7 @@ pub async fn assign_role(
                 .with_param("last_super_admin"));
         }
     }
-    state.sched.auth_flush().await;
+    crate::console_auth::invalidate_user_auth(&state, user_id).await;
     let prev_role = prev
         .as_ref()
         .and_then(|u| u.get("role").and_then(Value::as_i64));

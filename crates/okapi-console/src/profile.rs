@@ -9,6 +9,10 @@ use serde_json::{Value, json};
 
 async fn owner(state: &CoreState, headers: &HeaderMap) -> Result<i64, AppError> {
     let key = authenticate(state, headers).await?;
+    // 纯 Cookie 会话（key_id == 0）已通过 `authenticate_session` 验证活跃会话与用户状态，免二次往返。
+    if key.key_id == 0 {
+        return Ok(key.actor_user_id());
+    }
     let user_id = super::auth_web::require_session(state, headers).await?;
     if user_id != key.actor_user_id() {
         return Err(AppError::unauthorized(okapi_api::codes::INVALID_API_KEY));

@@ -526,6 +526,45 @@ pub async fn resolve_model(
     }))
 }
 
+/// 批量解析模型别名 → canonical 真名（与 [`resolve_model`] 同判据，1 次查询替代 N 次往返）。
+/// 未命中启用模型或别名的请求名不出现在返回映射中。
+pub async fn resolve_model_canonicals_batch(
+    pool: &PgPool,
+    requested: &[String],
+) -> Result<std::collections::HashMap<String, String>, StoreError> {
+    if requested.is_empty() {
+        return Ok(std::collections::HashMap::new());
+    }
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        r"
+        SELECT req.name, resolved.canonical
+        FROM unnest($1::text[]) AS req(name)
+        CROSS JOIN LATERAL (
+            SELECT m.model_name AS canonical
+            FROM models m
+            WHERE m.status = 1
+              AND (
+                    m.model_name = req.name
+                    OR m.model_name = (
+                        SELECT target_model FROM model_aliases
+                        WHERE enabled
+                          AND (pattern = req.name
+                               OR req.name LIKE REPLACE(REPLACE(REPLACE(REPLACE(pattern, '\', '\\'), '%', '\%'), '_', '\_'), '*', '%'))
+                        ORDER BY (pattern = req.name) DESC, priority DESC, pattern
+                        LIMIT 1
+                    )
+                  )
+            ORDER BY (m.model_name = req.name) DESC
+            LIMIT 1
+        ) AS resolved
+        ",
+    )
+    .bind(requested)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().collect())
+}
+
 /// 路由诊断的模型身份（不过滤 `status`，以区分“已停用”与“不存在”）。
 #[derive(Debug, Clone)]
 pub struct DiagModel {

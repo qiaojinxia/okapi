@@ -15,7 +15,40 @@ use okapi_kernel::error::AppError;
 use okapi_kernel::state::CoreState;
 use okapi_store::AuthedKey;
 use sha2::{Digest, Sha256};
+use std::future::Future;
 use std::sync::Arc;
+
+tokio::task_local! {
+    /// 单次控制台 HTTP 请求生命周期内的鉴权复用槽：由 `admin::authenticate_first` 写入，
+    /// 同一任务内下游处理器调用 `authenticate()` / `guard()` 命中同凭证指纹时直接复用（0 Redis / 0 PG）。
+    static CONSOLE_AUTH: ([u8; 32], Arc<AuthedKey>);
+}
+
+/// 计算当前请求凭证的 SHA-256 指纹（与 `authenticate` 同口径：显式 API key 优先，否则 `okapi_session` Cookie）。
+pub(crate) fn auth_fingerprint(headers: &HeaderMap) -> Option<[u8; 32]> {
+    if let Some(token) = okapi_kernel::auth::extract_token(headers) {
+        let mut h = Sha256::new();
+        h.update(b"key:");
+        h.update(token.as_bytes());
+        return Some(h.finalize().into());
+    }
+    if let Some(sid) = session_id(headers) {
+        let mut h = Sha256::new();
+        h.update(b"sess:");
+        h.update(sid.as_bytes());
+        return Some(h.finalize().into());
+    }
+    None
+}
+
+/// 在当前请求作用域内绑定已完成的控制面鉴权结果，供同请求内的 `guard()` / `authenticate()` 复用。
+pub(crate) fn scope_console_auth<F: Future>(
+    fingerprint: [u8; 32],
+    key: Arc<AuthedKey>,
+    fut: F,
+) -> tokio::task::futures::TaskLocalFuture<([u8; 32], Arc<AuthedKey>), F> {
+    CONSOLE_AUTH.scope((fingerprint, key), fut)
+}
 
 pub(crate) fn has_api_key_header(headers: &HeaderMap) -> bool {
     let bearer = headers
@@ -40,6 +73,14 @@ pub(crate) async fn authenticate(
     state: &CoreState,
     headers: &HeaderMap,
 ) -> Result<Arc<AuthedKey>, AppError> {
+    if let Some(fp) = auth_fingerprint(headers)
+        && let Some(cached) = CONSOLE_AUTH
+            .try_with(|(cached_fp, key)| (*cached_fp == fp).then(|| Arc::clone(key)))
+            .ok()
+            .flatten()
+    {
+        return Ok(cached);
+    }
     if has_api_key_header(headers) {
         return okapi_kernel::auth::authenticate(state, headers).await;
     }
@@ -100,8 +141,8 @@ pub(crate) async fn invalidate_user_auth(state: &CoreState, user_id: i64) {
             return;
         }
     };
-    for session in state.sched.web_session_list(user_id).await {
-        let hash = hex::encode(Sha256::digest(session.sid.as_bytes()));
+    for sid in state.sched.web_session_sids(user_id).await {
+        let hash = hex::encode(Sha256::digest(sid.as_bytes()));
         cache_keys.push(format!("sess:{hash}"));
     }
     state.sched.auth_del_many(&cache_keys).await;

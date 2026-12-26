@@ -130,6 +130,28 @@ impl SchedulerRedis {
         value.and_then(|v| v.parse().ok()).unwrap_or(0)
     }
 
+    /// 批量读取团成员本月消费计数（单次 Redis 批量读，消除 `team_usage` N+1）。
+    pub async fn member_spend_get_many(&self, team: i64, members: &[i64]) -> Vec<i64> {
+        if members.is_empty() {
+            return Vec::new();
+        }
+        let month = chrono::Utc::now().format("%Y%m").to_string();
+        let keys: Vec<String> = members
+            .iter()
+            .map(|member| format!("spend:tm:{team}:{member}:{month}"))
+            .collect();
+        let values: Vec<Option<String>> = self.get_many(keys).await.unwrap_or_default();
+        (0..members.len())
+            .map(|idx| {
+                values
+                    .get(idx)
+                    .and_then(Option::as_deref)
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(0)
+            })
+            .collect()
+    }
+
     /// 结算后累加（40d TTL 覆盖整月 + 复核余量）。
     pub async fn member_spend_add(&self, team: i64, member: i64, amount_micro: i64) {
         if amount_micro <= 0 {

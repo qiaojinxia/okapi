@@ -80,16 +80,14 @@ use self::prepare::with_admission_hints;
 use self::prepare::{handle_chat, prepare_chat};
 #[cfg(test)]
 use self::pump::advance_stream_sequence;
-use self::pump::{
-    CandInfo, cand_info, first_output_window, settle_stream, spawn_stream_pump, upstream_endpoint,
-};
+use self::pump::{CandInfo, cand_info, first_output_window, settle_stream, spawn_stream_pump};
 pub use self::routing::playground_parameters;
 use self::routing::{eligible_candidates, recovery_secs};
 use self::settle::{record_terminal, settle_commit, settle_failure};
 use self::stream::{attempt_stream, capture_response_event, record_quota_headers, with_relayed};
 use self::upstream::{
-    build_upstream_body, build_upstream_body_owned, dispatch_chat, response_writer,
-    shape_upstream_body,
+    PreparedBody, build_and_shape_ws_value, build_upstream_body_prepared, dispatch_chat,
+    needs_outbound_shape, response_writer_for_plan, shape_and_verify_prepared,
 };
 
 use okapi_providers::registry::DEFAULT_ANTHROPIC_BASE;

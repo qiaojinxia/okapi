@@ -204,9 +204,7 @@ pub async fn logout(State(state): State<CoreState>, headers: HeaderMap) -> Respo
                 tracing::error!(%error, "退出登录时作废会话绑定的登录 key 失败");
                 Vec::new()
             });
-        for hash in &revoked {
-            state.sched.auth_del(hash).await;
-        }
+        state.sched.auth_del_many(&revoked).await;
         if let Some(uid) = user_id {
             super::super::audit::record_event(
                 &state,

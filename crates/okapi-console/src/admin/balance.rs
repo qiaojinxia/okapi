@@ -53,7 +53,7 @@ pub async fn set_user_multiplier(
     if !okapi_store::admin::set_user_multiplier(&state.pg, user_id, raw).await? {
         return Err(AppError::new(StatusCode::NOT_FOUND, codes::NOT_FOUND));
     }
-    state.sched.auth_flush().await;
+    crate::console_auth::invalidate_user_auth(&state, user_id).await;
     audit(
         &state,
         &actor,

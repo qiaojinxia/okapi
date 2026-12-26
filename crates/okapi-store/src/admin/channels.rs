@@ -365,6 +365,72 @@ pub async fn set_channel_pools(
     Ok(())
 }
 
+/// 批量覆盖多条渠道所属的池（单事务按主键升序加锁 + 一次删除 + 批量写入，避免 N 次事务往返）。
+/// 返回实际存在且未软删、已完成更新的渠道数量。
+pub async fn batch_set_channel_pools(
+    pool: &PgPool,
+    channel_ids: &[i64],
+    members: &[PoolMember],
+) -> Result<u64, StoreError> {
+    if channel_ids.is_empty() {
+        return Ok(0);
+    }
+    let mut tx = pool.begin().await?;
+    let valid_ids: Vec<i64> = sqlx::query_scalar(
+        "SELECT id FROM channels WHERE id = ANY($1) AND deleted_at IS NULL ORDER BY id FOR UPDATE",
+    )
+    .bind(channel_ids)
+    .fetch_all(&mut *tx)
+    .await?;
+    if valid_ids.is_empty() {
+        tx.commit().await?;
+        return Ok(0);
+    }
+    sqlx::query("DELETE FROM pool_channels WHERE channel_id = ANY($1)")
+        .bind(&valid_ids)
+        .execute(&mut *tx)
+        .await?;
+    for m in members {
+        let role = if m.role.is_empty() {
+            "primary"
+        } else {
+            m.role.as_str()
+        };
+        let tags_json = serde_json::to_value(&m.tags).unwrap_or_else(|_| serde_json::json!([]));
+        let filter_json = m
+            .model_filter
+            .as_ref()
+            .map(|f| serde_json::to_value(f).unwrap_or_else(|_| serde_json::json!([])));
+        sqlx::query(
+            r"
+            INSERT INTO pool_channels
+                (pool_code, channel_id, priority_override, weight_override, role, enabled, tags, model_filter)
+            SELECT $1, cid, $3::integer, $4::integer, $5, $6::boolean, $7::jsonb, $8::jsonb
+            FROM unnest($2::bigint[]) AS cid
+            ON CONFLICT (pool_code, channel_id) DO UPDATE SET
+                priority_override = EXCLUDED.priority_override,
+                weight_override   = EXCLUDED.weight_override,
+                role              = EXCLUDED.role,
+                enabled           = EXCLUDED.enabled,
+                tags              = EXCLUDED.tags,
+                model_filter      = EXCLUDED.model_filter
+            ",
+        )
+        .bind(&m.pool_code)
+        .bind(&valid_ids)
+        .bind(m.priority_override)
+        .bind(m.weight_override)
+        .bind(role)
+        .bind(m.enabled)
+        .bind(tags_json)
+        .bind(filter_json)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(u64::try_from(valid_ids.len()).unwrap_or(u64::MAX))
+}
+
 /// 便捷形式：只给池码、不带覆盖（测试与迁移器用）。
 pub async fn set_channel_pool_codes(
     pool: &PgPool,

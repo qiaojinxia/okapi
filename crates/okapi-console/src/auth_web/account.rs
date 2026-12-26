@@ -501,10 +501,11 @@ pub async fn password_change(
 
     let mut revoked_sessions = 0usize;
     let mut cache_keys = Vec::new();
-    for session in state.sched.web_session_list(user_id).await {
-        if session.sid != sid && state.sched.web_session_revoke(user_id, &session.sid).await {
+    for other_sid in state.sched.web_session_sids(user_id).await {
+        if other_sid != sid {
+            state.sched.web_session_del(&other_sid).await;
             revoked_sessions += 1;
-            cache_keys.push(format!("sess:{}", super::session_hash(&session.sid)));
+            cache_keys.push(format!("sess:{}", super::session_hash(&other_sid)));
         }
     }
     match okapi_store::admin::soft_delete_user_session_keys(

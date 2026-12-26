@@ -257,18 +257,24 @@ pub(crate) async fn resolve_allowlist(
     let Some(Value::Array(items)) = normalize_allowlist(list)? else {
         return Ok(None);
     };
-    let mut out: Vec<String> = Vec::with_capacity(items.len());
-    for item in items {
-        let Some(entry) = item.as_str() else {
-            continue;
-        };
+    let entries: Vec<&str> = items.iter().filter_map(Value::as_str).collect();
+    let to_resolve: Vec<String> = entries
+        .iter()
+        .filter(|entry| !entry.contains('*'))
+        .map(|entry| (*entry).to_owned())
+        .collect();
+    let resolved_map = okapi_store::channels::resolve_model_canonicals_batch(pg, &to_resolve)
+        .await
+        .map_err(AppError::from)?;
+    let mut out: Vec<String> = Vec::with_capacity(entries.len());
+    for entry in entries {
         let resolved = if entry.contains('*') {
             entry.to_owned()
         } else {
-            okapi_store::channels::resolve_model(pg, entry)
-                .await
-                .map_err(AppError::from)?
-                .map_or_else(|| entry.to_owned(), |meta| meta.canonical)
+            resolved_map
+                .get(entry)
+                .cloned()
+                .unwrap_or_else(|| entry.to_owned())
         };
         if !out.contains(&resolved) {
             out.push(resolved);

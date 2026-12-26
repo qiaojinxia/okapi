@@ -65,27 +65,28 @@ pub async fn me(
     headers: HeaderMap,
 ) -> Result<Json<Value>, AppError> {
     let key = authenticate(&state, &headers).await?;
-    // 余额、订阅池、Web 会话态、合并后的用户/密钥/余额有效期 PG 点查、金额小数位设置五路并行，
-    // 把原先 6-7 拍串行往返压成 1 拍并发，且消除余额有效期的重复 users 表点查。
-    let (balance, sub_res, has_web_session, profile_res, raw_decimals, payment_gateways) =
-        Box::pin(async {
-            tokio::join!(
-                state.ledger.balance(key.user_id),
-                state.ledger.sub_balance(key.user_id),
-                async {
+    // 余额与订阅池合并为单次 HMGET，与 Web 会话态、用户/密钥 PG 点查、小数位设置、支付网关五路并行；
+    // 纯 Cookie 会话（key_id == 0）已由 `authenticate` 校验完毕，跳过重复 `require_session`。
+    let (bal_res, has_web_session, profile_res, raw_decimals, payment_gateways) = Box::pin(async {
+        tokio::join!(
+            state.ledger.balance_and_sub(key.user_id),
+            async {
+                if key.key_id == 0 {
+                    true
+                } else {
                     super::auth_web::require_session(&state, &headers)
                         .await
                         .is_ok_and(|user_id| user_id == key.actor_user_id())
-                },
-                load_me_profile(&state, &key),
-                state.setting_cached(crate::admin::settings::MONEY_DECIMAL_PLACES_SETTING),
-                crate::pay::configured_gateways(&state),
-            )
-        })
-        .await;
-    let balance = balance?;
-    // 订阅池（§11.28）：热值一次 HMGET；窗口外 / 越界为负对用户都显示 0
-    let (sub, sub_until) = sub_res?;
+                }
+            },
+            load_me_profile(&state, &key),
+            state.setting_cached(crate::admin::settings::MONEY_DECIMAL_PLACES_SETTING),
+            crate::pay::configured_gateways(&state),
+        )
+    })
+    .await;
+    // 订阅池（§11.28）：热值与主余额同一次 HMGET 读出；窗口外 / 越界为负对用户都显示 0
+    let (balance, sub, sub_until) = bal_res?;
     let sub_active = sub_until > chrono::Utc::now().timestamp();
     let profile = profile_res?;
     let pinned = crate::console_auth::pinned_portal_key_id(&key).is_some();

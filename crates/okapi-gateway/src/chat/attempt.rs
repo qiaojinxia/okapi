@@ -1,10 +1,11 @@
 //! failover 主循环：逐个候选尝试、401 强刷、429 冷却、耗尽后的回复与致命错误分类。
-use super::super::execution_plan::{ExecutionPlan, Requirements};
+use super::super::execution_plan::ExecutionPlan;
 use super::super::ingress::Ingress;
 use super::{
-    AttemptError, FailureReply, ForwardFailure, ProbeInfo, RequestBilling, attempt_json,
-    attempt_stream, build_upstream_body, build_upstream_body_owned, eligible_candidates,
-    failure_kind_of, lost_tools, recovery_secs, retriable, upstream_endpoint,
+    AttemptError, FailureReply, ForwardFailure, PreparedBody, ProbeInfo, RequestBilling,
+    attempt_json, attempt_stream, build_upstream_body_prepared, eligible_candidates,
+    failure_kind_of, lost_tools, needs_outbound_shape, recovery_secs, retriable,
+    shape_and_verify_prepared,
 };
 use axum::http::StatusCode;
 use axum::response::Response;
@@ -162,7 +163,8 @@ enum ForeignAction {
 
 struct PreparedCandidate {
     upstream_model: String,
-    body_up: Bytes,
+    body_up: PreparedBody,
+    plan: ExecutionPlan,
     responses_body: bool,
     base: String,
 }
@@ -175,12 +177,18 @@ async fn prepare_candidate(
     parsed: &mut Option<serde_json::Value>,
 ) -> Result<PreparedCandidate, UpstreamError> {
     let upstream_model = cand.upstream_model(&bill.model).into_owned();
-    let body_up =
-        build_upstream_body_owned(bill, info, cand, body, &upstream_model, parsed.take())?;
-    let responses_body = bill.ingress == Ingress::Responses
-        || ExecutionPlan::compile(bill.ingress, cand, &bill.model, Requirements::default())
-            .is_ok_and(ExecutionPlan::native_responses);
-    let body_up = strip_known_foreign_content(bill, cand, responses_body, body_up).await;
+    let keep_value = needs_outbound_shape(bill, cand);
+    let (body_up, plan) = build_upstream_body_prepared(
+        bill,
+        info,
+        cand,
+        body,
+        &upstream_model,
+        parsed.take(),
+        keep_value,
+    )?;
+    let responses_body = bill.ingress == Ingress::Responses || plan.native_responses();
+    let body_up = strip_known_foreign_content(bill, cand, responses_body, body_up).await?;
     let base = cand.api_base.clone().unwrap_or_else(|| {
         okapi_providers::registry::lookup(&cand.provider)
             .and_then(|adapter| adapter.default_base)
@@ -190,6 +198,7 @@ async fn prepare_candidate(
     Ok(PreparedCandidate {
         upstream_model,
         body_up,
+        plan,
         responses_body,
         base,
     })
@@ -248,7 +257,7 @@ pub(super) async fn try_model(
         };
         ledger.attempted += 1;
         let last_resort = index + 1 == total || ledger.attempted >= attempt_cap || !can_failover;
-        let endpoint = upstream_endpoint(&cand, &bill.model, bill.is_stream, bill.ingress);
+        let endpoint = prepared.plan.endpoint_for(&cand, bill.is_stream);
         let previous =
             ledger.begin_candidate(&cand, &prepared.upstream_model, endpoint.into_owned());
         let run = CandidateRun {
@@ -263,7 +272,14 @@ pub(super) async fn try_model(
             last_resort,
             oauth: super::super::oauth_cred::is_oauth_provider(&cand.provider),
         };
-        match run_candidate_loop(&run, &mut cand, prepared.body_up, &mut ledger.last_upstream).await
+        match run_candidate_loop(
+            &run,
+            &mut cand,
+            prepared.plan,
+            prepared.body_up,
+            &mut ledger.last_upstream,
+        )
+        .await
         {
             Ok(resp) => {
                 record_candidate_success(bill, &cand).await;
@@ -319,37 +335,42 @@ async fn strip_known_foreign_content(
     bill: &RequestBilling,
     cand: &ChannelCandidate,
     responses_body: bool,
-    body_up: Bytes,
-) -> Bytes {
+    body_up: PreparedBody,
+) -> Result<PreparedBody, UpstreamError> {
     if responses_body
         && let Some(session) = bill.session.as_deref()
         && let Some(known) =
             super::foreign_content::rejected(bill.user_id, session, cand.channel_key_id).await
-        && let Some((stripped, dropped)) =
-            okapi_providers::responses::without_encrypted_items(&body_up, |_, digest| {
+    {
+        let bytes = body_up.into_bytes()?;
+        if let Some((stripped, dropped)) =
+            okapi_providers::responses::without_encrypted_items(&bytes, |_, digest| {
                 digest.is_some_and(|digest| known.contains(&digest))
             })
-    {
-        tracing::debug!(
-            request_id = %bill.request_id,
-            channel_key = cand.channel_key_id,
-            reasoning = dropped.reasoning,
-            compaction = dropped.compaction,
-            "去掉本账号拒过的加密项"
-        );
-        bill.trace.set(
-            "dropped_known_foreign",
-            serde_json::json!({"reasoning": dropped.reasoning, "compaction": dropped.compaction}),
-        );
-        return stripped;
+        {
+            tracing::debug!(
+                request_id = %bill.request_id,
+                channel_key = cand.channel_key_id,
+                reasoning = dropped.reasoning,
+                compaction = dropped.compaction,
+                "去掉本账号拒过的加密项"
+            );
+            bill.trace.set(
+                "dropped_known_foreign",
+                serde_json::json!({"reasoning": dropped.reasoning, "compaction": dropped.compaction}),
+            );
+            return Ok(PreparedBody::Bytes(stripped));
+        }
+        return Ok(PreparedBody::Bytes(bytes));
     }
-    body_up
+    Ok(body_up)
 }
 
 async fn run_candidate_loop(
     run: &CandidateRun<'_>,
     cand: &mut ChannelCandidate,
-    mut body_up: Bytes,
+    mut plan: ExecutionPlan,
+    initial_body: PreparedBody,
     last_upstream: &mut Option<(String, String)>,
 ) -> Result<Response, AttemptError> {
     // §3.6：连接/超时/5xx 允许同 key 先重试；次数按渠道配并与池策略上限取较小值
@@ -362,14 +383,32 @@ async fn run_candidate_loop(
     let mut refreshed_401 = false;
     let mut dropped_reasoning = false;
     let mut waited_429_secs: i64 = 0;
+    let mut pending_body = Some(initial_body);
+    let mut body_up = Bytes::new();
+    let mut override_headers = okapi_providers::request_overrides::OverrideHeaderPatch::default();
     loop {
         if run.oauth {
             fetch_fresh_oauth(run.bill, cand, run.failover).await?;
         }
-        let mut err = match send_once(run, cand, body_up.clone(), retry).await {
-            Ok(resp) => break Ok(resp),
-            Err(err) => err,
-        };
+        run.bill.trace.begin(
+            cand,
+            run.upstream_model,
+            &plan.endpoint_for(cand, run.bill.is_stream),
+        );
+        if let Some(unshaped) = pending_body.take() {
+            let (encoded, headers) =
+                shape_and_verify_prepared(run.bill, cand, unshaped, plan.native_responses())
+                    .map_err(|err| {
+                        classify_fatal(err, run.failover, (cand.channel_id, cand.channel_key_id))
+                    })?;
+            body_up = encoded;
+            override_headers = headers;
+        }
+        let mut err =
+            match send_once(run, cand, plan, body_up.clone(), &override_headers, retry).await {
+                Ok(resp) => break Ok(resp),
+                Err(err) => err,
+            };
         if run.oauth && handle_oauth_401(run.bill, cand, &mut err, &mut refreshed_401).await {
             retry = retry.saturating_add(1);
             continue;
@@ -398,7 +437,11 @@ async fn run_candidate_loop(
             }
             ForeignAction::None => {}
         }
-        if try_fallback_responses_to_chat(run, cand, &err, &mut body_up, last_upstream) {
+        if let Some((rebuilt, next_plan)) =
+            try_fallback_responses_to_chat(run, cand, plan, &err, last_upstream)
+        {
+            plan = next_plan;
+            pending_body = Some(rebuilt);
             continue;
         }
         if retry < same_key_retries && is_transient_retry(&err) {
@@ -444,21 +487,20 @@ async fn fetch_fresh_oauth(
 async fn send_once(
     run: &CandidateRun<'_>,
     cand: &ChannelCandidate,
+    plan: ExecutionPlan,
     body_up: Bytes,
+    override_headers: &okapi_providers::request_overrides::OverrideHeaderPatch,
     retry: i16,
 ) -> Result<Response, AttemptError> {
-    run.bill.trace.begin(
-        cand,
-        run.upstream_model,
-        &upstream_endpoint(cand, &run.bill.model, run.bill.is_stream, run.bill.ingress),
-    );
     let attempt = async {
         if run.info.stream {
             attempt_stream(
                 run.bill,
                 cand,
+                plan,
                 run.base,
                 body_up,
+                override_headers,
                 run.failover,
                 run.sticky_layer,
                 retry,
@@ -469,8 +511,10 @@ async fn send_once(
             attempt_json(
                 run.bill,
                 cand,
+                plan,
                 run.base,
                 body_up,
+                override_headers,
                 run.failover,
                 run.sticky_layer,
                 retry,
@@ -652,28 +696,22 @@ async fn handle_foreign_encrypted_content(
 fn try_fallback_responses_to_chat(
     run: &CandidateRun<'_>,
     cand: &mut ChannelCandidate,
+    plan: ExecutionPlan,
     err: &AttemptError,
-    body_up: &mut Bytes,
     last_upstream: &mut Option<(String, String)>,
-) -> bool {
+) -> Option<(PreparedBody, ExecutionPlan)> {
     if !(run.bill.ingress == Ingress::Responses
         && run.bill.response_parent.is_none()
         && cand.responses_native
         && ToolLossPolicy::parse(cand.tool_loss_policy.as_deref())
             .admits(&lost_tools(run.info, run.bill))
-        && ExecutionPlan::compile(
-            run.bill.ingress,
-            cand,
-            &run.bill.model,
-            Requirements::default(),
-        )
-        .is_ok_and(ExecutionPlan::can_fallback_to_chat)
+        && plan.can_fallback_to_chat()
         && matches!(
             err,
             AttemptError::Fatal(f) if matches!(f.upstream_status, Some(404 | 405))
         ))
     {
-        return false;
+        return None;
     }
     tracing::info!(
         request_id = %run.bill.request_id,
@@ -681,22 +719,24 @@ fn try_fallback_responses_to_chat(
         "上游无 /responses，本次改走降级链（可在渠道设置关闭 responses_native）"
     );
     cand.responses_native = false;
-    let Ok(rebuilt) = build_upstream_body(
+    let keep_value = needs_outbound_shape(run.bill, cand);
+    let (rebuilt, next_plan) = build_upstream_body_prepared(
         run.bill,
         run.info,
         cand,
         run.raw_body,
         run.upstream_model,
         None,
-    ) else {
-        return false;
-    };
-    *body_up = rebuilt;
+        keep_value,
+    )
+    .ok()?;
     *last_upstream = Some((
         run.upstream_model.to_owned(),
-        upstream_endpoint(cand, &run.bill.model, run.bill.is_stream, run.bill.ingress).into_owned(),
+        next_plan
+            .endpoint_for(cand, run.bill.is_stream)
+            .into_owned(),
     ));
-    true
+    Some((rebuilt, next_plan))
 }
 
 fn is_transient_retry(err: &AttemptError) -> bool {

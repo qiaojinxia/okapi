@@ -187,8 +187,9 @@ async fn group_pools(state: &CoreState, requested: &[String]) -> Result<Vec<Stri
     if pools.is_empty() {
         pools.push(okapi_store::channels::DEFAULT_POOL.to_owned());
     }
-    for code in &pools {
-        ensure_pool_exists(state, code).await?;
+    let known = okapi_store::admin::existing_pool_codes(&state.pg, &pools).await?;
+    if pools.iter().any(|code| !known.iter().any(|k| k == code)) {
+        return Err(AppError::new(StatusCode::NOT_FOUND, codes::NOT_FOUND).with_param("pool_code"));
     }
     Ok(pools)
 }
@@ -333,7 +334,7 @@ pub async fn set_user_groups(
     }
     // 绑在新可选范围之外的 key 同一事务里改回跟随用户分组（见 store 注释）
     let keys_reset = okapi_store::admin::set_user_groups(&state.pg, user_id, &groups).await?;
-    state.sched.auth_flush().await;
+    crate::console_auth::invalidate_user_auth(&state, user_id).await;
     audit(
         &state,
         &actor,

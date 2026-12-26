@@ -45,10 +45,10 @@ pub async fn session_key(
     // 仍有效的会话；列表里连本会话都没有说明 Redis 读出了问题，那就只作废本会话的上一把
     let mut live: Vec<String> = state
         .sched
-        .web_session_list(user_id)
+        .web_session_sids(user_id)
         .await
         .iter()
-        .map(|s| session_hash(&s.sid))
+        .map(|sid| session_hash(sid))
         .collect();
     if !live.contains(&bound) {
         live.clear();
@@ -66,9 +66,7 @@ pub async fn session_key(
         &name,
     )
     .await?;
-    for hash in &revoked {
-        state.sched.auth_del(hash).await;
-    }
+    state.sched.auth_del_many(&revoked).await;
     let mut response = Json(json!({ "key_id": key_id, "api_key": token })).into_response();
     response.headers_mut().insert(
         header::CACHE_CONTROL,

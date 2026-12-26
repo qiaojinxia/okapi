@@ -172,46 +172,123 @@ impl SchedulerRedis {
         Ok(value.and_then(|value| value.parse().ok()))
     }
 
-    /// 该用户仍有效的 web 会话（过期成员顺手从索引摘掉）。
-    pub async fn web_session_list(&self, user_id: i64) -> Vec<WebSessionRow> {
+    /// 批量检查索引中仍属于 `user_id` 的有效会话 `(sid, meta_key)`，顺手清理已过期或异属成员。
+    /// Redis 读失败时绝不清理该成员（避免把仍存活的会话从索引摘除导致永久登出）。
+    async fn web_session_live_entries(&self, user_id: i64) -> Vec<(String, String)> {
         let idx = format!("sess:{{{user_id}}}:idx");
         let members: Vec<String> = self.client.smembers(&idx).await.unwrap_or_default();
-        let mut out = Vec::with_capacity(members.len());
+        if members.is_empty() {
+            return Vec::new();
+        }
+        let mut valid: Vec<(String, String, String)> = Vec::with_capacity(members.len());
+        let mut stale: Vec<String> = Vec::new();
         for sid in members {
-            let meta_key = Self::web_session_keys(&sid).map(|(_, _, meta)| meta);
-            let owner = match self.web_session_get_raw(&sid).await {
-                Ok(owner) => owner,
-                // 读失败不等于会话已死：把它从索引里摘掉，`web_session_check` 的成员资格检查
-                // 就再也过不了，还活着的会话等于被永久登出。这次先不列它
-                Err(error) => {
-                    tracing::warn!(%error, user_id, "读取 web 会话失败，本次不列出也不清理");
-                    continue;
-                }
-            };
-            match (owner, meta_key) {
-                (Some(uid), Some(meta_key)) if uid == user_id => {
-                    let meta: std::collections::HashMap<String, String> =
-                        self.client.hgetall(meta_key).await.unwrap_or_default();
-                    let created_at = meta
-                        .get("created_at")
-                        .and_then(|s| s.parse::<i64>().ok())
-                        .unwrap_or(0);
-                    out.push(WebSessionRow {
-                        sid,
-                        ip: meta.get("ip").filter(|s| !s.is_empty()).cloned(),
-                        ua: meta.get("ua").filter(|s| !s.is_empty()).cloned(),
-                        created_at,
-                        // 旧会话没有毫秒字段：按秒补齐（同秒并列时靠 keep 钉住新会话即可）
-                        created_ms: meta
-                            .get("created_ms")
-                            .and_then(|s| s.parse::<i64>().ok())
-                            .unwrap_or(created_at.saturating_mul(1000)),
-                    });
-                }
-                _ => {
-                    let _: Result<i64, _> = self.client.srem(&idx, sid.as_str()).await;
+            match Self::web_session_keys(&sid) {
+                Some((web, _, meta)) => valid.push((sid, web, meta)),
+                None => stale.push(sid),
+            }
+        }
+        let mut live: Vec<(String, String)> = Vec::with_capacity(valid.len());
+        if !valid.is_empty() {
+            let pipe = self.client.pipeline();
+            let mut queued = true;
+            for (_, web, _) in &valid {
+                if let Err(error) = pipe.get::<(), _>(web.as_str()).await {
+                    tracing::warn!(%error, user_id, "批量读取 web 会话入队失败，本次不列出也不清理");
+                    queued = false;
+                    break;
                 }
             }
+            if queued {
+                let owners = pipe.try_all::<Option<String>>().await;
+                if owners.len() == valid.len() {
+                    for ((sid, _, meta), owner) in valid.into_iter().zip(owners) {
+                        match owner {
+                            Ok(Some(raw)) if raw.parse::<i64>().ok() == Some(user_id) => {
+                                live.push((sid, meta));
+                            }
+                            Ok(_) => stale.push(sid),
+                            // 读失败不等于会话已死：把它从索引里摘掉，`web_session_check` 的成员资格检查
+                            // 就再也过不了，还活着的会话等于被永久登出。这次先不列它
+                            Err(error) => {
+                                tracing::warn!(%error, user_id, "读取 web 会话失败，本次不列出也不清理");
+                            }
+                        }
+                    }
+                } else {
+                    tracing::warn!(
+                        user_id,
+                        expected = valid.len(),
+                        got = owners.len(),
+                        "批量读取 web 会话回执长度不匹配，本次不列出也不清理"
+                    );
+                }
+            }
+        }
+        if !stale.is_empty() {
+            let pipe = self.client.pipeline();
+            let mut queued = true;
+            for sid in &stale {
+                if pipe.srem::<(), _, _>(&idx, sid.as_str()).await.is_err() {
+                    queued = false;
+                    break;
+                }
+            }
+            if queued {
+                let _: Result<Vec<fred::types::Value>, _> = pipe.all().await;
+            }
+        }
+        live
+    }
+
+    /// 该用户仍有效的 web 会话 ID 列表（仅查活跃态，不拉 `HGETALL` 展示元数据）。
+    pub async fn web_session_sids(&self, user_id: i64) -> Vec<String> {
+        self.web_session_live_entries(user_id)
+            .await
+            .into_iter()
+            .map(|(sid, _)| sid)
+            .collect()
+    }
+
+    /// 该用户仍有效的 web 会话（过期成员顺手从索引摘掉，全量流水线化）。
+    pub async fn web_session_list(&self, user_id: i64) -> Vec<WebSessionRow> {
+        let live = self.web_session_live_entries(user_id).await;
+        if live.is_empty() {
+            return Vec::new();
+        }
+        let pipe = self.client.pipeline();
+        let mut queued = true;
+        for (_, meta_key) in &live {
+            if pipe.hgetall::<(), _>(meta_key.as_str()).await.is_err() {
+                queued = false;
+                break;
+            }
+        }
+        let mut metas = if queued {
+            pipe.try_all::<std::collections::HashMap<String, String>>()
+                .await
+                .into_iter()
+        } else {
+            Vec::new().into_iter()
+        };
+        let mut out = Vec::with_capacity(live.len());
+        for (sid, _) in live {
+            let meta = metas.next().and_then(Result::ok).unwrap_or_default();
+            let created_at = meta
+                .get("created_at")
+                .and_then(|s| s.parse::<i64>().ok())
+                .unwrap_or(0);
+            out.push(WebSessionRow {
+                sid,
+                ip: meta.get("ip").filter(|s| !s.is_empty()).cloned(),
+                ua: meta.get("ua").filter(|s| !s.is_empty()).cloned(),
+                created_at,
+                // 旧会话没有毫秒字段：按秒补齐（同秒并列时靠 keep 钉住新会话即可）
+                created_ms: meta
+                    .get("created_ms")
+                    .and_then(|s| s.parse::<i64>().ok())
+                    .unwrap_or(created_at.saturating_mul(1000)),
+            });
         }
         out.sort_by_key(|row| std::cmp::Reverse(row.created_ms));
         out

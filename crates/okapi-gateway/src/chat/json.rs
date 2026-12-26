@@ -1,9 +1,10 @@
 //! 非流式：上游 JSON 应答的取数、非 JSON 2xx 的判定与透传。
 use super::super::estimate;
+use super::super::execution_plan::ExecutionPlan;
 use super::super::ingress::Ingress;
 use super::{
     AttemptError, ForwardFailure, RequestBilling, cand_info, classify_fatal, dispatch_chat,
-    non_json_failure, non_json_kind, record_quota_headers, response_writer, settle_commit,
+    non_json_failure, non_json_kind, record_quota_headers, response_writer_for_plan, settle_commit,
     with_relayed,
 };
 use axum::body::Body;
@@ -13,6 +14,7 @@ use bytes::Bytes;
 use okapi_api::codes;
 use okapi_kernel::error::AppError;
 use okapi_kernel::error::with_request_id;
+use okapi_providers::request_overrides::OverrideHeaderPatch;
 use okapi_providers::response_relay::capture_relayed;
 use okapi_providers::{ChatEvent, ChatResponse};
 use okapi_store::ChannelCandidate;
@@ -95,17 +97,29 @@ pub(super) fn extract_body_meta(body: &Bytes) -> RespMeta {
 
 // ---- 非流式 ----
 
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn attempt_json(
     bill: &RequestBilling,
     cand: &ChannelCandidate,
+    plan: ExecutionPlan,
     base: &str,
     body: Bytes,
+    override_headers: &OverrideHeaderPatch,
     failover: i16,
     sticky_layer: i16,
     retry: i16,
 ) -> Result<Response, AttemptError> {
     let channel = (cand.channel_id, cand.channel_key_id);
-    let (result, mut relayed) = capture_relayed(dispatch_chat(bill, cand, base, body, false)).await;
+    let (result, mut relayed) = capture_relayed(dispatch_chat(
+        bill,
+        cand,
+        plan,
+        base,
+        body,
+        override_headers,
+        false,
+    ))
+    .await;
     record_quota_headers(bill, cand, std::mem::take(&mut relayed.quota));
     match result {
         Ok(ChatResponse::Json {
@@ -126,7 +140,7 @@ pub(super) async fn attempt_json(
                     model_fault: None,
                 });
             }
-            if let Some(mut writer) = response_writer(bill, cand) {
+            if let Some(mut writer) = response_writer_for_plan(bill, cand, plan) {
                 writer
                     .capture(&bill.state.sched, bill.user_id, bill.key_id, &body)
                     .await

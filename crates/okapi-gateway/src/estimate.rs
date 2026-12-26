@@ -186,11 +186,10 @@ fn with_overhead(body: usize, message_count: usize) -> u32 {
     u32::try_from(body.saturating_add(overhead)).unwrap_or(u32::MAX)
 }
 
-/// 启动时把 BPE 表建起来。首次分词要建表（实测 ~2.5ms），不预热就由线上第一个
-/// 请求承担；分词本身典型 37-66µs，超长 prompt 被 `EXACT_TOKENIZE_BUDGET` 钉在亚毫秒级。
+/// 启动时仅预热当代模型共用的 `o200k_base` BPE 表（首次建表 ~2.5ms）；
+/// 老模型专用的 `cl100k_base`（约 15–20 MiB 堆内存）改为按需懒加载，避免现代部署白占常驻内存。
 pub fn warm_up() {
     let _ = o200k();
-    let _ = cl100k();
 }
 
 /// 预扣用的 prompt token 估算：正文精确分词 + 每消息协议开销。

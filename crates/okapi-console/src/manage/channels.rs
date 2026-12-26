@@ -101,11 +101,7 @@ pub async fn batch_channels(
                 .pools
                 .ok_or_else(|| AppError::bad_request().with_param("pools"))?;
             let members = crate::admin::normalize_members(&state, raw_pools).await?;
-            let valid_ids = mutate::existing_channel_ids(&state.pg, &req.ids).await?;
-            for cid in &valid_ids {
-                okapi_store::admin::set_channel_pools(&state.pg, *cid, &members).await?;
-            }
-            valid_ids.len() as u64
+            okapi_store::admin::batch_set_channel_pools(&state.pg, &req.ids, &members).await?
         }
         "clear_cooldown" => {
             let (affected, keys) =

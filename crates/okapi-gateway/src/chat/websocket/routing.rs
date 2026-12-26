@@ -1,8 +1,8 @@
 use super::super::{
     AppError, AttemptError, Bytes, CandInfo, ChannelCandidate, ForwardFailure, Ingress, ProbeInfo,
     RequestBilling, ResponseBinding, ResponseWriter, StatusCode, StreamHandle, UpstreamError,
-    build_upstream_body, cand_info, classify_fatal, codes, eligible_candidates,
-    first_output_window, retriable, shape_upstream_body,
+    build_and_shape_ws_value, cand_info, classify_fatal, codes, eligible_candidates,
+    first_output_window, retriable,
 };
 use super::{
     Session, Work, bridge, history,
@@ -84,22 +84,7 @@ fn body(
     cand: &ChannelCandidate,
     work: &Work,
 ) -> Result<Bytes, UpstreamError> {
-    let original: Value =
-        serde_json::from_slice(&work.body).map_err(|e| UpstreamError::Build(e.to_string()))?;
-    // 没写输出上限时按预扣封顶补上，由 build_upstream_body 在转换前对 Responses 原文做（与 HTTP 同一处）
-    let built = build_upstream_body(
-        bill,
-        probe,
-        cand,
-        &work.body,
-        cand.upstream_model(&bill.model).as_ref(),
-        Some(&original),
-    )?;
-    let shaped = shape_upstream_body(bill, cand, built)?;
-    let mut value: Value =
-        serde_json::from_slice(&shaped).map_err(|e| UpstreamError::Build(e.to_string()))?;
-    // Channel customization cannot turn a warmup into generation, alter lanes or inject history.
-    for field in [
+    const PROTECTED_FIELDS: [&str; 8] = [
         "type",
         "stream_id",
         "generate",
@@ -108,24 +93,45 @@ fn body(
         "conversation",
         "stream",
         "background",
-    ] {
-        if original.get(field) != value.get(field) {
+    ];
+    let original: Value =
+        serde_json::from_slice(&work.body).map_err(|e| UpstreamError::Build(e.to_string()))?;
+    let saved_protected: [Option<Value>; 8] =
+        PROTECTED_FIELDS.map(|field| original.get(field).cloned());
+    // 没写输出上限时按预扣封顶补上，由 build_and_shape_ws_value 在单次解析树上原地完成转换与塑形
+    let mut value = build_and_shape_ws_value(
+        bill,
+        probe,
+        cand,
+        &work.body,
+        cand.upstream_model(&bill.model).as_ref(),
+        original,
+    )?;
+    // Channel customization cannot turn a warmup into generation, alter lanes or inject history.
+    for (field, saved) in PROTECTED_FIELDS.into_iter().zip(&saved_protected) {
+        if saved.as_ref() != value.get(field) {
             return Err(UpstreamError::Build(format!(
                 "responses_ws_protected_field:{field}"
             )));
         }
     }
+    let encoded = serde_json::to_vec(&value)
+        .map(Bytes::from)
+        .map_err(|e| UpstreamError::Build(e.to_string()))?;
     if okapi_providers::registry::lookup(&cand.provider)
         .is_some_and(|adapter| adapter.kind == okapi_providers::registry::AdapterKind::CodexOAuth)
     {
-        value = serde_json::from_slice(&codex::prepare_body(&shaped)?)
+        value = serde_json::from_slice(&codex::prepare_body(&encoded)?)
             .map_err(|e| UpstreamError::Build(e.to_string()))?;
         value
             .as_object_mut()
             .ok_or_else(|| UpstreamError::Build("body_not_object".into()))?
             .remove("stream");
+        return serde_json::to_vec(&value)
+            .map(Bytes::from)
+            .map_err(|e| UpstreamError::Build(e.to_string()));
     }
-    Ok(Bytes::from(value.to_string()))
+    Ok(encoded)
 }
 
 // Keep slot ownership, protocol selection and the no-replay boundary in one place.

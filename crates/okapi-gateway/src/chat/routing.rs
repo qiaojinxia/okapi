@@ -163,28 +163,35 @@ fn apply_protocol_gates(
         vision: info.needs_vision,
         server_tools: bill.server_tools.has_tools(),
     };
-    candidates
-        .retain(|c| ExecutionPlan::compile(bill.ingress, c, &bill.model, requirements).is_ok());
     // 转成别家方言会丢工具：渠道按 tool_loss_policy 决定还能不能走。全被挡下时说清是哪些工具过不去。
     let lost = lost_tools(info, bill);
-    if !lost.is_empty() {
-        retain_or_reject(
-            candidates,
-            |c| {
-                ExecutionPlan::compile(bill.ingress, c, &bill.model, requirements)
-                    .is_ok_and(|plan| !plan.converts(bill.ingress))
-                    || ToolLossPolicy::parse(c.tool_loss_policy.as_deref()).admits(&lost)
-            },
-            || {
-                let blocking = if lost.client.is_empty() {
-                    lost.all()
-                } else {
-                    lost.client.clone()
-                };
+    if lost.is_empty() {
+        candidates
+            .retain(|c| ExecutionPlan::compile(bill.ingress, c, &bill.model, requirements).is_ok());
+    } else {
+        let mut had_supported = false;
+        candidates.retain(|c| {
+            let Ok(plan) = ExecutionPlan::compile(bill.ingress, c, &bill.model, requirements)
+            else {
+                return false;
+            };
+            had_supported = true;
+            !plan.converts(bill.ingress)
+                || ToolLossPolicy::parse(c.tool_loss_policy.as_deref()).admits(&lost)
+        });
+        if had_supported && candidates.is_empty() {
+            let blocking = if lost.client.is_empty() {
+                lost.all()
+            } else {
+                lost.client.clone()
+            };
+            return Err(ForwardFailure::app(
                 AppError::new(StatusCode::BAD_REQUEST, codes::TOOL_CONVERSION_UNSUPPORTED)
-                    .with_param(blocking.join(","))
-            },
-        )?;
+                    .with_param(blocking.join(",")),
+                0,
+                None,
+            ));
+        }
     }
     // 模型没配工具价格的搜索/抓取只走订阅：API key 渠道上游按次收费，不能白送。
     if bill.server_tools.subscription_only() {
