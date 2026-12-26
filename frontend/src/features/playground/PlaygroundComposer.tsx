@@ -8,7 +8,8 @@ import {
   Square,
   Wrench,
 } from 'lucide-react'
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
+import type { Ref } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { PlaygroundMode } from './agent-sessions'
 import type { WorkspaceFile } from './agent-tools'
@@ -20,11 +21,16 @@ import type { AgentRunState } from './use-chat-stream'
 import { Button } from '@/components/ui/button'
 import { Tooltip } from '@/components/ui/tooltip'
 
+export interface PlaygroundComposerHandle {
+  setDraft: (value: string) => void
+  focus: () => void
+}
+
 interface PlaygroundComposerProps {
+  ref?: Ref<PlaygroundComposerHandle>
   inputId: string
   mode: PlaygroundMode
-  draft: string
-  onDraftChange: (value: string) => void
+  onHasDraftChange?: (hasDraft: boolean) => void
   busy: boolean
   paramsOk: boolean
   agentState: AgentRunState
@@ -50,16 +56,16 @@ interface PlaygroundComposerProps {
   agentPolicy: AgentExecutionPolicy
   hasCustomSettings: boolean
   onRunSlashCommand: (cmd: SlashCommandId) => void
-  onSend: () => void
+  onSend: (text: string) => boolean
   onStop: () => void
   onContinueAgent: () => void
 }
 
 export function PlaygroundComposer({
+  ref,
   inputId,
   mode,
-  draft,
-  onDraftChange,
+  onHasDraftChange,
   busy,
   paramsOk,
   agentState,
@@ -90,15 +96,37 @@ export function PlaygroundComposer({
   onContinueAgent,
 }: PlaygroundComposerProps) {
   const { t } = useTranslation()
+  const inputRef = useRef<HTMLTextAreaElement>(null)
   const attachInputRef = useRef<HTMLInputElement>(null)
+  // 输入草稿独立驻留在输入栏内部，敲字时只重渲染本组件，不波及整棵对话历史树。
+  const [draft, setDraft] = useState('')
   const [slashIndex, setSlashIndex] = useState(0)
   const [slashDismissed, setSlashDismissed] = useState(false)
+
+  const hasDraft = draft.trim() !== ''
+  useEffect(() => {
+    onHasDraftChange?.(hasDraft)
+  }, [hasDraft, onHasDraftChange])
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      setDraft: (value: string) => {
+        setDraft(value)
+        setSlashDismissed(false)
+        setSlashIndex(0)
+      },
+      focus: () => inputRef.current?.focus(),
+    }),
+    [],
+  )
 
   const slashMatches = useMemo(() => (slashDismissed ? [] : matchSlashCommands(draft)), [draft, slashDismissed])
   const safeSlashIndex = slashMatches.length > 0 ? slashIndex % slashMatches.length : 0
   const activeCommand = slashMatches[safeSlashIndex]
 
   const selectSlash = (cmd: SlashCommandId) => {
+    setDraft('')
     setSlashIndex(0)
     onRunSlashCommand(cmd)
   }
@@ -108,7 +136,11 @@ export function PlaygroundComposer({
       selectSlash(activeCommand.id)
       return
     }
-    onSend()
+    if (onSend(draft)) {
+      setDraft('')
+      setSlashDismissed(false)
+      setSlashIndex(0)
+    }
   }
 
   const fileCount = Object.keys(files).length
@@ -241,6 +273,7 @@ export function PlaygroundComposer({
           )}
 
           <textarea
+            ref={inputRef}
             id={inputId}
             rows={2}
             className="block max-h-48 min-h-14 w-full resize-none overflow-y-auto bg-transparent px-4 pt-3 pb-1.5 font-sans text-base leading-6 text-foreground outline-none [field-sizing:content] placeholder:text-muted-foreground md:text-sm"
@@ -252,7 +285,7 @@ export function PlaygroundComposer({
             }
             aria-label={t('portal:playgroundInputPlaceholder')}
             onChange={(e) => {
-              onDraftChange(e.target.value)
+              setDraft(e.target.value)
               setSlashDismissed(false)
               setSlashIndex(0)
             }}

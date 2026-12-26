@@ -13,15 +13,19 @@ import {
   Users,
   Wallet,
 } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Shell } from '@/components/layout'
 import type { NavGroup } from '@/components/layout'
-import { GuideDrawer } from '@/features/portal-guide/GuideDrawer'
 import { GuideContext } from '@/features/portal-guide/guide-state'
 import type { GuideRequest } from '@/features/portal-guide/guide-state'
 import { getKey, getLoginMode } from '@/lib/api'
 import { useMe } from '@/hooks/use-auth'
+
+// 接入引导抽屉只在用户主动点开时加载，不拖慢门户首屏。
+const GuideDrawer = lazy(() =>
+  import('@/features/portal-guide/GuideDrawer').then((mod) => ({ default: mod.GuideDrawer })),
+)
 
 export const Route = createFileRoute('/portal')({
   beforeLoad: () => {
@@ -41,8 +45,13 @@ function PortalLayout() {
   // 引导抽屉挂在外壳层：顶栏 ?、总览卡、密钥页都能打开同一个实例；
   // 点了抽屉里的深链（管理密钥 / 用量日志）即关，不然抽屉会盖在目标页上
   const [guide, setGuide] = useState<GuideRequest | null>(null)
+  const [guideMounted, setGuideMounted] = useState(false)
   const pathname = useRouterState({ select: (s) => s.location.pathname })
   useEffect(() => { setGuide(null) }, [pathname])
+  const openGuide = (req?: GuideRequest) => {
+    setGuideMounted(true)
+    setGuide(req ?? {})
+  }
   // 从接入到排查的常用入口相邻；账单、账号各成一组。
   const nav: NavGroup[] = [
     { items: [{ to: '/portal', label: t('portal:dashboard'), icon: LayoutDashboard }] },
@@ -73,16 +82,20 @@ function PortalLayout() {
     },
   ]
   return (
-    <GuideContext.Provider value={{ open: (req) => setGuide(req ?? {}) }}>
+    <GuideContext.Provider value={{ open: openGuide }}>
       <Shell
         fitViewport={fitViewport}
         nav={nav}
         workspace={me.data?.permissions.length ? { to: '/admin', label: t('common:admin'), icon: SlidersHorizontal } : undefined}
-        onHelp={() => setGuide({})}
+        onHelp={() => openGuide()}
       >
         <Outlet />
       </Shell>
-      <GuideDrawer open={guide !== null} {...guide} onClose={() => setGuide(null)} />
+      {guideMounted && (
+        <Suspense fallback={null}>
+          <GuideDrawer open={guide !== null} {...guide} onClose={() => setGuide(null)} />
+        </Suspense>
+      )}
     </GuideContext.Provider>
   )
 }

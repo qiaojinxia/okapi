@@ -14,7 +14,7 @@ import {
   SlidersHorizontal,
   Trash2,
 } from 'lucide-react'
-import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { lazy, memo, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Drawer } from '@/components/ui/drawer'
 import { WorkspaceDraft } from '@/components/ui/workspace-panel'
 import { toast } from '@/components/ui/toast'
@@ -30,18 +30,11 @@ import { Segmented } from '@/components/ui/segmented'
 import { Select } from '@/components/ui/select'
 import { SelectionBar } from '@/components/ui/selection-bar'
 import { TableSkeleton } from '@/components/ui/skeleton'
-import { EmptyState, ErrorState } from '@/components/ui/state'
+import { EmptyState, ErrorState, LoadingState } from '@/components/ui/state'
 import { TabPanel, Tabs } from '@/components/ui/tabs'
 import { WorkspaceLeaveGuard } from '@/components/ui/workspace-leave-guard'
-import { BatchChannelsDrawer } from '@/features/channels/BatchChannelsDrawer'
-import { ChannelCreateWorkspace } from '@/features/channels/ChannelCreateWorkspace'
-import { ChannelDrawer } from '@/features/channels/ChannelDrawer'
-import { BatchEgressDrawer } from '@/features/channels/ChannelEgress'
 import { ChannelGridCard } from '@/features/channels/ChannelGridCard'
 import { ChannelListRow } from '@/features/channels/ChannelListRow'
-import { ChannelTryDrawer } from '@/features/channels/ChannelTryDrawer'
-import { ChannelVerifyDrawer } from '@/features/channels/ChannelVerifyDrawer'
-import { RouteDiagnosisDrawer } from '@/features/channels/RouteDiagnosis'
 import {
   shownChannelName,
   useChannelsPage,
@@ -53,6 +46,29 @@ import type { ChannelEditFocus } from '@/features/channels/ChannelDrawer'
 import { useMediaQuery } from '@/hooks/use-media-query'
 import { describeError } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
+
+// 重型编辑/新建/诊断/批改抽屉按需懒加载，显著压缩渠道列表首屏 JS 体积。
+const BatchChannelsDrawer = lazy(() =>
+  import('@/features/channels/BatchChannelsDrawer').then((mod) => ({ default: mod.BatchChannelsDrawer })),
+)
+const ChannelCreateWorkspace = lazy(() =>
+  import('@/features/channels/ChannelCreateWorkspace').then((mod) => ({ default: mod.ChannelCreateWorkspace })),
+)
+const ChannelDrawer = lazy(() =>
+  import('@/features/channels/ChannelDrawer').then((mod) => ({ default: mod.ChannelDrawer })),
+)
+const BatchEgressDrawer = lazy(() =>
+  import('@/features/channels/ChannelEgress').then((mod) => ({ default: mod.BatchEgressDrawer })),
+)
+const ChannelTryDrawer = lazy(() =>
+  import('@/features/channels/ChannelTryDrawer').then((mod) => ({ default: mod.ChannelTryDrawer })),
+)
+const ChannelVerifyDrawer = lazy(() =>
+  import('@/features/channels/ChannelVerifyDrawer').then((mod) => ({ default: mod.ChannelVerifyDrawer })),
+)
+const RouteDiagnosisDrawer = lazy(() =>
+  import('@/features/channels/RouteDiagnosis').then((mod) => ({ default: mod.RouteDiagnosisDrawer })),
+)
 
 /// 渠道列表页（纯视图装配层）：状态与变更编排见 `useChannelsPage`，列表行结构见 `ChannelListRow`。
 export function ChannelsPage() {
@@ -94,6 +110,13 @@ export function ChannelsPage() {
   }, [page.activeTab])
 
   const [reviewing, setReviewing] = useState(false)
+  const [createMounted, setCreateMounted] = useState(
+    () => page.activeTab === 'create' || page.createDirty || Boolean(page.createTemplate),
+  )
+  const shouldMountCreate = createMounted || page.activeTab === 'create' || page.createDirty || Boolean(page.createTemplate)
+  useEffect(() => {
+    if (!createMounted && shouldMountCreate) setCreateMounted(true)
+  }, [createMounted, shouldMountCreate])
   const selectionCount = page.activeTab === 'list' && page.canBatch ? page.picked.size : 0
   const selection = [...page.picked.values()]
   const ids = selection.map(c => c.id)
@@ -358,16 +381,18 @@ export function ChannelsPage() {
         active={page.activeTab === 'create'}
         className="min-h-0 flex-1 overflow-y-auto overscroll-contain rounded-xl [scrollbar-gutter:stable]"
       >
-        {page.canWrite && <WorkspaceDraft active={page.activeTab === 'create'}>
-          <ChannelCreateWorkspace
-            key={page.createSession}
-            template={page.createTemplate}
-            onDirtyChange={page.setCreateDirty}
-            onClearTemplate={() => replaceCreate(page.resetCreateWorkspace)}
-            onCancel={() => page.setActiveTab('list')}
-            onCreated={page.handleCreated}
-            onReset={() => replaceCreate(page.resetCreateWorkspace)}
-          />
+        {page.canWrite && shouldMountCreate && <WorkspaceDraft active={page.activeTab === 'create'}>
+          <Suspense fallback={<LoadingState />}>
+            <ChannelCreateWorkspace
+              key={page.createSession}
+              template={page.createTemplate}
+              onDirtyChange={page.setCreateDirty}
+              onClearTemplate={() => replaceCreate(page.resetCreateWorkspace)}
+              onCancel={() => page.setActiveTab('list')}
+              onCreated={page.handleCreated}
+              onReset={() => replaceCreate(page.resetCreateWorkspace)}
+            />
+          </Suspense>
         </WorkspaceDraft>}
       </TabPanel>
 
@@ -612,46 +637,48 @@ export function ChannelsPage() {
         </ul>
       </Drawer>}
       {dialog}
-      {page.canWrite && editor && editingChannel && editingChannel.can_write !== false && (
-        <ChannelDrawer
-          key={editor.key}
-          channel={editingChannel}
-          focus={editor.item.focus}
-          jump={page.jump}
-          quick={editor.quick}
-          active={page.activeTab === 'edit'}
-          onExpand={editing.expand}
-          onDirtyChange={editing.setDirty}
-          onClose={editing.finish}
-          onCancel={() => editing.discard(editing.finish)}
-          onDone={page.invalidate}
-        />
-      )}
-      {page.canWrite && page.trying !== null && <ChannelTryDrawer channel={page.trying} onClose={() => page.setTrying(null)} />}
-      {page.canWrite && page.verifying !== null && (
-        <ChannelVerifyDrawer channel={page.verifying} onClose={() => page.setVerifying(null)} />
-      )}
-      {page.canDiagnose && page.diagnosing && <RouteDiagnosisDrawer onClose={() => page.setDiagnosing(false)} />}
-      {page.canBatch && page.batchEdit && (
-        <BatchChannelsDrawer
-          ids={ids}
-          onClose={() => page.setBatchEdit(false)}
-          onDone={() => {
-            page.clearSelection()
-            page.invalidate()
-          }}
-        />
-      )}
-      {page.canBatch && page.batchEgress && (
-        <BatchEgressDrawer
-          ids={ids}
-          onClose={() => page.setBatchEgress(false)}
-          onDone={() => {
-            page.clearSelection()
-            page.invalidate()
-          }}
-        />
-      )}
+      <Suspense fallback={null}>
+        {page.canWrite && editor && editingChannel && editingChannel.can_write !== false && (
+          <ChannelDrawer
+            key={editor.key}
+            channel={editingChannel}
+            focus={editor.item.focus}
+            jump={page.jump}
+            quick={editor.quick}
+            active={page.activeTab === 'edit'}
+            onExpand={editing.expand}
+            onDirtyChange={editing.setDirty}
+            onClose={editing.finish}
+            onCancel={() => editing.discard(editing.finish)}
+            onDone={page.invalidate}
+          />
+        )}
+        {page.canWrite && page.trying !== null && <ChannelTryDrawer channel={page.trying} onClose={() => page.setTrying(null)} />}
+        {page.canWrite && page.verifying !== null && (
+          <ChannelVerifyDrawer channel={page.verifying} onClose={() => page.setVerifying(null)} />
+        )}
+        {page.canDiagnose && page.diagnosing && <RouteDiagnosisDrawer onClose={() => page.setDiagnosing(false)} />}
+        {page.canBatch && page.batchEdit && (
+          <BatchChannelsDrawer
+            ids={ids}
+            onClose={() => page.setBatchEdit(false)}
+            onDone={() => {
+              page.clearSelection()
+              page.invalidate()
+            }}
+          />
+        )}
+        {page.canBatch && page.batchEgress && (
+          <BatchEgressDrawer
+            ids={ids}
+            onClose={() => page.setBatchEgress(false)}
+            onDone={() => {
+              page.clearSelection()
+              page.invalidate()
+            }}
+          />
+        )}
+      </Suspense>
     </div>
   )
 }

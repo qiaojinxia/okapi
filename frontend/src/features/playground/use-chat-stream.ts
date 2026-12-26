@@ -5,7 +5,7 @@ import { streamChat } from './chat-stream'
 import type { ChatParams, ChatUsage, ToolCallDelta } from './chat-stream'
 import { toWireMessages } from './messages'
 import type { AgentExecutionPolicy } from './settings'
-import { getKey } from '@/lib/api'
+import { getKey, hasStoredSession } from '@/lib/api'
 
 /// 模型发起的一次工具调用。`result` 是执行或回填结果；有值才算"已回填"。
 export interface ToolCall {
@@ -239,8 +239,8 @@ export function useChatStream(userId?: number, initialTurns?: Turn[]) {
 
   const runInternal = useCallback(
     (base: Turn[], text: string | null, opts: SendOptions, step: number) => {
-      const key = getKey()
-      if (key === null || (text !== null && text.trim() === '') || opts.model.trim() === '') return
+      if (!hasStoredSession() || (text !== null && text.trim() === '') || opts.model.trim() === '') return
+      const key = getKey() ?? ''
       cancelledRef.current = false
       const agent = opts.agent
       const systemText = agent?.enabled && agent.buildSystem ? agent.buildSystem() : opts.system
@@ -279,18 +279,75 @@ export function useChatStream(userId?: number, initialTurns?: Turn[]) {
         setAgentState(IDLE_AGENT)
       }
       const startedAt = performance.now()
-      abortRef.current = streamChat(params, key, {
-        onDelta: (d) =>
-          patchLast((t) => ({
-            ...t,
-            content: t.content + d.content,
-            reasoning: d.reasoning ? (t.reasoning ?? '') + d.reasoning : t.reasoning,
-            toolCalls: mergeToolCalls(t.toolCalls, d.toolCalls),
-            model: t.model ?? d.model,
-            usage: d.usage ?? t.usage,
-            ttftMs: t.ttftMs ?? (d.content !== '' || d.reasoning !== '' || d.toolCalls.length > 0 ? Math.round(performance.now() - startedAt) : undefined),
-          })),
+      // 将高频 SSE token 增量合批到每帧最多一次 React 提交（60fps），收尾/报错/中断前同步冲刷，
+      // 既消除 200+ token/s 导致的整页重渲染掉帧，又保持首字延迟精确且不丢任何字符。
+      let pendingContent = ''
+      let pendingReasoning = ''
+      let pendingToolCalls: ToolCallDelta[] = []
+      let pendingModel: string | null = null
+      let pendingUsage: ChatUsage | null = null
+      let pendingTtftMs: number | undefined
+      let flushFrame = 0
+
+      const flushPending = () => {
+        if (flushFrame !== 0) {
+          cancelAnimationFrame(flushFrame)
+          flushFrame = 0
+        }
+        if (
+          pendingContent === '' &&
+          pendingReasoning === '' &&
+          pendingToolCalls.length === 0 &&
+          pendingModel === null &&
+          pendingUsage === null
+        ) {
+          return
+        }
+        const contentDelta = pendingContent
+        const reasoningDelta = pendingReasoning
+        const toolCallDeltas = pendingToolCalls
+        const modelDelta = pendingModel
+        const usageDelta = pendingUsage
+        const ttftDelta = pendingTtftMs
+        pendingContent = ''
+        pendingReasoning = ''
+        pendingToolCalls = []
+        pendingModel = null
+        pendingUsage = null
+        pendingTtftMs = undefined
+        patchLast((t) => ({
+          ...t,
+          content: contentDelta !== '' ? t.content + contentDelta : t.content,
+          reasoning: reasoningDelta !== '' ? (t.reasoning ?? '') + reasoningDelta : t.reasoning,
+          toolCalls: toolCallDeltas.length > 0 ? mergeToolCalls(t.toolCalls, toolCallDeltas) : t.toolCalls,
+          model: t.model ?? modelDelta,
+          usage: usageDelta ?? t.usage,
+          ttftMs: t.ttftMs ?? ttftDelta,
+        }))
+      }
+
+      const stopStream = streamChat(params, key, {
+        onDelta: (d) => {
+          if (d.content !== '') pendingContent += d.content
+          if (d.reasoning !== '') pendingReasoning += d.reasoning
+          if (d.toolCalls.length > 0) pendingToolCalls.push(...d.toolCalls)
+          if (pendingModel === null && d.model !== null) pendingModel = d.model
+          if (d.usage !== null) pendingUsage = d.usage
+          if (
+            pendingTtftMs === undefined &&
+            (d.content !== '' || d.reasoning !== '' || d.toolCalls.length > 0)
+          ) {
+            pendingTtftMs = Math.round(performance.now() - startedAt)
+          }
+          if (flushFrame === 0) {
+            flushFrame = requestAnimationFrame(() => {
+              flushFrame = 0
+              flushPending()
+            })
+          }
+        },
         onDone: () => {
+          flushPending()
           abortRef.current = null
           const current = turnsRef.current
           if (current.length === 0) {
@@ -413,6 +470,7 @@ export function useChatStream(userId?: number, initialTurns?: Turn[]) {
           })()
         },
         onError: (code, status, param, message) => {
+          flushPending()
           patchLast((t) => ({
             ...t,
             streaming: false,
@@ -424,6 +482,10 @@ export function useChatStream(userId?: number, initialTurns?: Turn[]) {
           setAgentState(IDLE_AGENT)
         },
       }, opts.keyId)
+      abortRef.current = () => {
+        flushPending()
+        stopStream()
+      }
     },
     [patchLast, setTurns],
   )

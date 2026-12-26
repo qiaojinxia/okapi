@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -35,40 +35,67 @@ export function ModelPicker({
   const [selectedOnly, setSelectedOnly] = useState(false)
   const models = useQuery(configuredModelsOptions())
 
-  const picked = new Set(value)
-  const toggle = (name: string) => {
-    const next = new Set(picked)
-    if (next.has(name)) next.delete(name)
-    else next.add(name)
-    onChange([...next])
-  }
+  const picked = useMemo(() => new Set(value), [value])
+  const toggle = useCallback(
+    (name: string) => {
+      const next = new Set(value)
+      if (next.has(name)) next.delete(name)
+      else next.add(name)
+      onChange([...next])
+    },
+    [value, onChange],
+  )
 
   const catalog = models.data?.data ?? []
-  const registered = new Set(catalog.map((model) => model.model_name))
+  const indexedCatalog = useMemo(
+    () =>
+      catalog.map((m) => ({
+        model: m,
+        searchText: `${m.model_name} ${m.display_name ?? ''} ${m.vendor ?? ''}`.normalize('NFKC').toLowerCase(),
+      })),
+    [catalog],
+  )
+  const registered = useMemo(() => new Set(catalog.map((model) => model.model_name)), [catalog])
   // 手动添加的模型也属于“已选”，不能在查看选择结果时漏掉。
-  const candidates: PickerModel[] = selectedOnly ? [
-    ...catalog,
-    ...value.filter((name) => !registered.has(name)).map((model_name) => ({ model_name, vendor: null, pricing_mode: null })),
-  ] : catalog
-  const terms = search.normalize('NFKC').toLowerCase().trim().split(/\s+/).filter(Boolean)
-  const matched = candidates.filter((m) => {
-    const text = `${m.model_name} ${m.display_name ?? ''} ${m.vendor ?? ''}`.normalize('NFKC').toLowerCase()
-    return (!selectedOnly || picked.has(m.model_name)) && terms.every((term) => text.includes(term))
-  })
-  const matchedNames = new Set(matched.map((m) => m.model_name))
-  const groups = new Map<string, PickerModel[]>()
-  for (const m of matched) {
-    const key = m.vendor ?? ''
-    const list = groups.get(key) ?? []
-    list.push(m)
-    groups.set(key, list)
-  }
-  // 未归类的排到末尾
-  const ordered = [...groups.entries()].sort(([a], [b]) => {
-    if (a === '') return 1
-    if (b === '') return -1
-    return a.localeCompare(b)
-  })
+  const candidates = useMemo(
+    () =>
+      selectedOnly
+        ? [
+            ...indexedCatalog,
+            ...value
+              .filter((name) => !registered.has(name))
+              .map((model_name) => ({
+                model: { model_name, vendor: null, pricing_mode: null } as PickerModel,
+                searchText: model_name.normalize('NFKC').toLowerCase(),
+              })),
+          ]
+        : indexedCatalog,
+    [indexedCatalog, registered, selectedOnly, value],
+  )
+  const { matched, matchedNames, ordered } = useMemo(() => {
+    const terms = search.normalize('NFKC').toLowerCase().trim().split(/\s+/).filter(Boolean)
+    const filtered: PickerModel[] = []
+    for (const item of candidates) {
+      if (selectedOnly && !picked.has(item.model.model_name)) continue
+      if (terms.length > 0 && !terms.every((term) => item.searchText.includes(term))) continue
+      filtered.push(item.model)
+    }
+    const names = new Set(filtered.map((m) => m.model_name))
+    const groups = new Map<string, PickerModel[]>()
+    for (const m of filtered) {
+      const key = m.vendor ?? ''
+      const list = groups.get(key)
+      if (list) list.push(m)
+      else groups.set(key, [m])
+    }
+    // 未归类的排到末尾
+    const sorted = [...groups.entries()].sort(([a], [b]) => {
+      if (a === '') return 1
+      if (b === '') return -1
+      return a.localeCompare(b)
+    })
+    return { matched: filtered, matchedNames: names, ordered: sorted }
+  }, [candidates, picked, search, selectedOnly])
 
   if (models.isError) {
     return <ErrorState message={describeError(models.error)} onRetry={() => void models.refetch()} />

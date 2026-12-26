@@ -172,13 +172,13 @@ export function Shell({ nav: rawNav, workspace, children, fitViewport = false, o
     }))
     .filter((g) => g.items.length > 0)
 
-  // 首屏稳定空闲后静默预热当前工作区侧栏路由的 JS chunk（路由无 loader，不触发任何后端请求），
-  // 让后续点击侧栏切换页面零下载等待。一次只预热一个、每个之间再等一次空闲：
-  // 一口气全拉会在用户刚开始操作时连着解析执行两百多 KB，滚动和点击都会卡一下。
-  // 省流量模式不预热，悬停时的 intent 预加载照常。
-  const navTargetsKey = nav.flatMap((g) => g.items.map((i) => i.to)).join('|')
+  // 首屏稳定空闲后仅静默预热工作区最常用的前 3 个相邻路由，其余由悬停/聚焦时的 intent 预加载按需触发，
+  // 避免后台连续下载解析 15–20 个冷门页面块造成主线程卡顿和多余带宽消耗。
+  const navTargetsKey = nav.flatMap((g) => g.items.map((i) => i.to)).slice(0, 4).join('|')
   useEffect(() => {
-    const targets = navTargetsKey ? navTargetsKey.split('|').filter((to) => to !== router.latestLocation.pathname) : []
+    const targets = navTargetsKey
+      ? navTargetsKey.split('|').filter((to) => to !== router.latestLocation.pathname).slice(0, 3)
+      : []
     const saveData = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData === true
     if (targets.length === 0 || saveData) return undefined
     let cancelled = false

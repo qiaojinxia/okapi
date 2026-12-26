@@ -27,6 +27,16 @@ const TABLE_SEP = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/
 
 const splitRow = (line: string): string[] => line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((cell) => cell.trim())
 
+function isClosingFence(line: string, marker: string): boolean {
+  const trimmed = line.trim()
+  if (trimmed.length < marker.length) return false
+  const ch = marker[0]
+  for (let i = 0; i < trimmed.length; i++) {
+    if (trimmed[i] !== ch) return false
+  }
+  return true
+}
+
 /// 把一段 markdown 切成块。纯函数，便于单测。
 export function parseBlocks(source: string): Block[] {
   const lines = source.replace(/\r\n?/g, '\n').split('\n')
@@ -44,7 +54,7 @@ export function parseBlocks(source: string): Block[] {
       const marker = fence[1]
       const body: string[] = []
       i++
-      while (i < lines.length && !(lines[i].trimStart().startsWith(marker) && lines[i].trim().replace(new RegExp(`^${marker[0]}+`), '') === '')) body.push(lines[i++])
+      while (i < lines.length && !isClosingFence(lines[i], marker)) body.push(lines[i++])
       blocks.push({ kind: 'code', lang: fence[2], text: body.join('\n') })
       continue
     }
@@ -154,51 +164,90 @@ function CodeBlock({ lang, text }: { lang: string; text: string }) {
 
 const HEADING_SIZE = ['text-base', 'text-base', 'text-sm', 'text-sm', 'text-sm', 'text-sm']
 
+function sameBlock(a: Block, b: Block): boolean {
+  if (a.kind !== b.kind) return false
+  switch (a.kind) {
+    case 'rule':
+      return true
+    case 'code':
+      return b.kind === 'code' && a.lang === b.lang && a.text === b.text
+    case 'heading':
+      return b.kind === 'heading' && a.level === b.level && a.text === b.text
+    case 'quote':
+      return b.kind === 'quote' && a.text === b.text
+    case 'para':
+      return b.kind === 'para' && a.text === b.text
+    case 'list':
+      return (
+        b.kind === 'list' &&
+        a.ordered === b.ordered &&
+        a.items.length === b.items.length &&
+        a.items.every((item, idx) => item === b.items[idx])
+      )
+    case 'table':
+      return (
+        b.kind === 'table' &&
+        a.head.length === b.head.length &&
+        a.rows.length === b.rows.length &&
+        a.head.every((cell, idx) => cell === b.head[idx]) &&
+        a.rows.every((row, rIdx) => row.length === b.rows[rIdx].length && row.every((cell, cIdx) => cell === b.rows[rIdx][cIdx]))
+      )
+  }
+}
+
+/// 单个内容块按值记忆：长回复流式追加时，前方已完成的段落、代码块与表格全部跳过行内正则解析与 DOM diff。
+const MarkdownBlock = memo(
+  function MarkdownBlock({ block, blockKey }: { block: Block; blockKey: string }) {
+    switch (block.kind) {
+      case 'code':
+        return <CodeBlock lang={block.lang} text={block.text} />
+      case 'heading':
+        return <p className={`pt-1 font-semibold ${HEADING_SIZE[block.level - 1]}`}>{renderInline(block.text, blockKey)}</p>
+      case 'rule':
+        return <hr className="border-border" />
+      case 'quote':
+        return <blockquote className="whitespace-pre-wrap border-l-2 border-border pl-3 text-muted-foreground">{renderInline(block.text, blockKey)}</blockquote>
+      case 'list': {
+        const List = block.ordered ? 'ol' : 'ul'
+        return (
+          <List className={`space-y-1 pl-5 ${block.ordered ? 'list-decimal' : 'list-disc'}`}>
+            {block.items.map((item, i) => <li key={i} className="whitespace-pre-wrap pl-0.5">{renderInline(item, `${blockKey}-${i}`)}</li>)}
+          </List>
+        )
+      }
+      case 'table':
+        return (
+          <div className="overflow-x-auto rounded-lg border border-border">
+            <table className="w-full border-collapse text-xs">
+              <thead className="bg-muted/60">
+                <tr>{block.head.map((cell, i) => <th key={i} scope="col" className="border-b border-border px-2.5 py-1.5 text-left font-semibold">{renderInline(cell, `${blockKey}-h${i}`)}</th>)}</tr>
+              </thead>
+              <tbody>
+                {block.rows.map((row, r) => (
+                  <tr key={r} className="border-b border-border/60 last:border-0">
+                    {block.head.map((_, c) => <td key={c} className="px-2.5 py-1.5 align-top">{renderInline(row[c] ?? '', `${blockKey}-${r}-${c}`)}</td>)}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )
+      default:
+        return <p className="whitespace-pre-wrap">{renderInline(block.text, blockKey)}</p>
+    }
+  },
+  (prev, next) => prev.blockKey === next.blockKey && sameBlock(prev.block, next.block),
+)
+
 /// 渲染一整段回复。每个块各占一个元素，块间距由 `space-y` 统一。
-/// 按原文记忆：流式输出时只有最后一条在变，前面的回复不再每个字重新解析一遍。
+/// 按原文记忆：流式输出时只有最后一条在变，且内部逐块按值记忆，前方已完成块不再重新解析。
 export const Markdown = memo(function Markdown({ source }: { source: string }) {
   const blocks = parseBlocks(source)
   return (
     <div className="space-y-2 break-words [overflow-wrap:anywhere]">
       {blocks.map((block, index) => {
         const key = `b${index}`
-        switch (block.kind) {
-          case 'code':
-            return <CodeBlock key={key} lang={block.lang} text={block.text} />
-          case 'heading':
-            return <p key={key} className={`pt-1 font-semibold ${HEADING_SIZE[block.level - 1]}`}>{renderInline(block.text, key)}</p>
-          case 'rule':
-            return <hr key={key} className="border-border" />
-          case 'quote':
-            return <blockquote key={key} className="whitespace-pre-wrap border-l-2 border-border pl-3 text-muted-foreground">{renderInline(block.text, key)}</blockquote>
-          case 'list': {
-            const List = block.ordered ? 'ol' : 'ul'
-            return (
-              <List key={key} className={`space-y-1 pl-5 ${block.ordered ? 'list-decimal' : 'list-disc'}`}>
-                {block.items.map((item, i) => <li key={i} className="whitespace-pre-wrap pl-0.5">{renderInline(item, `${key}-${i}`)}</li>)}
-              </List>
-            )
-          }
-          case 'table':
-            return (
-              <div key={key} className="overflow-x-auto rounded-lg border border-border">
-                <table className="w-full border-collapse text-xs">
-                  <thead className="bg-muted/60">
-                    <tr>{block.head.map((cell, i) => <th key={i} scope="col" className="border-b border-border px-2.5 py-1.5 text-left font-semibold">{renderInline(cell, `${key}-h${i}`)}</th>)}</tr>
-                  </thead>
-                  <tbody>
-                    {block.rows.map((row, r) => (
-                      <tr key={r} className="border-b border-border/60 last:border-0">
-                        {block.head.map((_, c) => <td key={c} className="px-2.5 py-1.5 align-top">{renderInline(row[c] ?? '', `${key}-${r}-${c}`)}</td>)}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )
-          default:
-            return <p key={key} className="whitespace-pre-wrap">{renderInline(block.text, key)}</p>
-        }
+        return <MarkdownBlock key={key} block={block} blockKey={key} />
       })}
     </div>
   )

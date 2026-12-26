@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import dayjs from 'dayjs'
 import { ArrowUpRight, ChevronRight, RefreshCw, TriangleAlert } from 'lucide-react'
-import { lazy, Suspense, useState, type ReactNode } from 'react'
+import { lazy, memo, Suspense, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Badge } from '@/components/ui/badge'
 import { Tooltip } from '@/components/ui/tooltip'
@@ -302,98 +302,105 @@ function slotStateOf(slot: ChannelHourlyBucket): 'idle' | 'ok' | 'warn' | 'bad' 
   return errBp >= BAD_BP ? 'bad' : 'warn'
 }
 
-const SLOT_BAR_CLASS = {
-  idle: 'h-1 border border-muted-foreground/45',
-  ok: 'h-[38%] bg-success',
-  warn: 'h-[68%] bg-destructive',
-  bad: 'h-full bg-destructive',
+const SLOT_BAR_GEOM = {
+  idle: { y: 6, height: 4, className: 'fill-transparent stroke-muted-foreground/45' },
+  ok: { y: 5, height: 6, className: 'fill-success' },
+  warn: { y: 2.5, height: 11, className: 'fill-destructive' },
+  bad: { y: 0, height: 16, className: 'fill-destructive' },
+} as const
+
+/// 仅在 Tooltip 真正挂载显示时才格式化时间与时区，避免渠道列表首屏为 50 行构建上百次 Intl 格式化器。
+function HealthSlotHoverCard({ slot, stepSecs }: { slot: ChannelHourlyBucket; stepSecs: number }) {
+  const { t, i18n } = useTranslation()
+  const start = dayjs.unix(slot.ts)
+  const end = dayjs.unix(slot.ts + stepSecs)
+  const startZone = timelineZone(start.valueOf())
+  const endZone = timelineZone(end.valueOf())
+  const until = end.format(start.isSame(end, 'day') ? 'HH:mm' : 'MM-DD HH:mm')
+  const range = `${start.format('MM-DD HH:mm')}${startZone !== endZone ? ` ${startZone}` : ''} – ${until} ${endZone}`
+  const state = slotStateOf(slot)
+  const okCount = Math.max(0, slot.requests - slot.errors)
+  const errorBp = slot.requests > 0 ? Math.round((slot.errors / slot.requests) * 10_000) : 0
+  const statusTextClass = state === 'idle' ? 'text-muted-foreground' : state === 'ok' ? 'text-success-ink' : 'text-destructive-ink'
+  return (
+    <div className="w-[252px] max-w-full space-y-1.5 text-left whitespace-normal">
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-border/60 pb-1.5">
+        <span className="font-mono text-[11px] font-medium text-foreground tabular-nums">{range}</span>
+        <span className={cn('inline-flex items-center gap-1 text-[11px] font-semibold tabular-nums', statusTextClass)}>
+          <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-current" />
+          {state === 'idle'
+            ? t('admin:health24hNoTraffic')
+            : state === 'ok'
+              ? t('admin:health24hAllSuccess')
+              : `${t('admin:health24hErrorRate')} ${formatChannelErrorRate(errorBp, slot.errors, i18n.language)}`}
+        </span>
+      </div>
+      {slot.requests > 0 && (
+        <div className="flex items-center justify-between gap-3 text-[11.5px] tabular-nums">
+          <span className="text-muted-foreground">
+            {t('admin:channelUsageRequests', { n: formatCount(slot.requests, i18n.language) })}
+          </span>
+          <span className="font-medium text-muted-foreground">
+            <span className={cn(okCount > 0 && 'text-success-ink')}>{t('admin:health24hSlotOk', { ok: formatCount(okCount, i18n.language) })}</span>
+            {' · '}
+            <span className={cn(slot.errors > 0 && 'text-destructive-ink')}>{t('admin:health24hSlotFailed', { err: formatCount(slot.errors, i18n.language) })}</span>
+          </span>
+        </div>
+      )}
+      <div className="border-t border-border/55 pt-1 text-[10.5px] text-muted-foreground">
+        {t('admin:timelineOpen')}
+      </div>
+    </div>
+  )
 }
 
-function HealthBars({ hourly: slots, variant }: { hourly: ChannelHourlyBucket[]; variant: 'compact' | 'expanded' }) {
+const HealthBars = memo(function HealthBars({ hourly: slots, variant }: { hourly: ChannelHourlyBucket[]; variant: 'compact' | 'expanded' }) {
   const { t, i18n } = useTranslation()
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null)
   const stepSecs = slots.length >= 2 && slots[1].ts > slots[0].ts ? slots[1].ts - slots[0].ts : DEFAULT_SLOT_SECS
   const activeSlot = slots[Math.min(hoveredIdx ?? slots.length - 1, slots.length - 1)]
   const minutes = formatCount(stepSecs / 60, i18n.language)
-
-  const hoverCard = (() => {
-    const start = dayjs.unix(activeSlot.ts)
-    const end = dayjs.unix(activeSlot.ts + stepSecs)
-    const startZone = timelineZone(start.valueOf())
-    const endZone = timelineZone(end.valueOf())
-    const until = end.format(start.isSame(end, 'day') ? 'HH:mm' : 'MM-DD HH:mm')
-    const range = `${start.format('MM-DD HH:mm')}${startZone !== endZone ? ` ${startZone}` : ''} – ${until} ${endZone}`
-    const state = slotStateOf(activeSlot)
-    const okCount = Math.max(0, activeSlot.requests - activeSlot.errors)
-    const errorBp = activeSlot.requests > 0 ? Math.round((activeSlot.errors / activeSlot.requests) * 10_000) : 0
-    const statusTextClass = state === 'idle' ? 'text-muted-foreground' : state === 'ok' ? 'text-success-ink' : 'text-destructive-ink'
-    return (
-      <div className="w-[252px] max-w-full space-y-1.5 text-left whitespace-normal">
-        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-border/60 pb-1.5">
-          <span className="font-mono text-[11px] font-medium text-foreground tabular-nums">{range}</span>
-          <span className={cn('inline-flex items-center gap-1 text-[11px] font-semibold tabular-nums', statusTextClass)}>
-            <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-current" />
-            {state === 'idle'
-              ? t('admin:health24hNoTraffic')
-              : state === 'ok'
-                ? t('admin:health24hAllSuccess')
-                : `${t('admin:health24hErrorRate')} ${formatChannelErrorRate(errorBp, activeSlot.errors, i18n.language)}`}
-          </span>
-        </div>
-        {activeSlot.requests > 0 && (
-          <div className="flex items-center justify-between gap-3 text-[11.5px] tabular-nums">
-            <span className="text-muted-foreground">
-              {t('admin:channelUsageRequests', { n: formatCount(activeSlot.requests, i18n.language) })}
-            </span>
-            <span className="font-medium text-muted-foreground">
-              <span className={cn(okCount > 0 && 'text-success-ink')}>{t('admin:health24hSlotOk', { ok: formatCount(okCount, i18n.language) })}</span>
-              {' · '}
-              <span className={cn(activeSlot.errors > 0 && 'text-destructive-ink')}>{t('admin:health24hSlotFailed', { err: formatCount(activeSlot.errors, i18n.language) })}</span>
-            </span>
-          </div>
-        )}
-        <div className="border-t border-border/55 pt-1 text-[10.5px] text-muted-foreground">
-          {t('admin:timelineOpen')}
-        </div>
-      </div>
-    )
-  })()
+  const slotWidth = 10
+  const barWidth = variant === 'compact' ? 6.5 : 6
+  const barOffset = (slotWidth - barWidth) / 2
 
   return (
     <span className={cn('flex w-full min-w-0 flex-col gap-0.5', variant === 'compact' && 'col-start-1')} title="">
-      <Tooltip content={hoverCard} className="block w-full">
-        <span
+      <Tooltip content={<HealthSlotHoverCard slot={activeSlot} stepSecs={stepSecs} />} className="block w-full">
+        <svg
           data-slot="health-24h-bars"
           role="img"
           aria-label={t('admin:health24hBarsLabel', { minutes })}
+          viewBox={`0 0 ${slots.length * slotWidth} 16`}
+          preserveAspectRatio="none"
           onMouseLeave={() => setHoveredIdx(null)}
-          className="flex h-4 w-full items-center"
+          className="block h-4 w-full overflow-visible [&:hover_[data-slot=health-24h-bar]:not(:hover)]:opacity-65"
         >
           {slots.map((slot, idx) => {
             const state = slotStateOf(slot)
-            const hovered = hoveredIdx === idx
+            const geom = SLOT_BAR_GEOM[state]
             return (
-              <span
+              <rect
                 key={slot.ts}
                 data-slot="health-24h-bar"
                 data-state={state}
+                x={idx * slotWidth + barOffset}
+                y={geom.y}
+                width={barWidth}
+                height={geom.height}
+                rx={1}
+                strokeWidth={state === 'idle' ? 1 : 0}
+                vectorEffect={state === 'idle' ? 'non-scaling-stroke' : undefined}
+                pointerEvents="all"
                 onMouseEnter={() => setHoveredIdx(idx)}
-                className="flex h-full min-w-0 flex-1 items-center justify-center"
-              >
-                <span
-                  aria-hidden
-                  className={cn(
-                    'block w-2/3 rounded-[2px] transition-[scale,opacity,filter] duration-100',
-                    variant === 'compact' ? 'max-w-2.5' : 'max-w-1.5',
-                    SLOT_BAR_CLASS[state],
-                    hovered && 'motion-safe:scale-y-115 brightness-110',
-                    hoveredIdx !== null && !hovered && 'opacity-65',
-                  )}
-                />
-              </span>
+                className={cn(
+                  'transition-opacity duration-100',
+                  geom.className,
+                )}
+              />
             )
           })}
-        </span>
+        </svg>
       </Tooltip>
       <span className={cn('flex items-center justify-between text-[11px] leading-4 text-muted-foreground tabular-nums', variant === 'compact' && 'md:sr-only')} aria-hidden>
         <span>{t('admin:health24hAgo')}</span>
@@ -402,7 +409,7 @@ function HealthBars({ hourly: slots, variant }: { hourly: ChannelHourlyBucket[];
       </span>
     </span>
   )
-}
+})
 
 export function channelTtft(row: { requests: number; ttft_samples?: number; ttft_p50_ms: number | null; ttft_p95_ms: number | null }) {
   const sample = (value: number | null) => row.requests > 0 && value != null && (row.ttft_samples ?? value) > 0 ? value : null

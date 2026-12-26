@@ -65,13 +65,21 @@ export const MAX_TOOL_CALLS = 256
 /// 一个 SSE 事件的 data 行 JSON → 增量。认不出的块返回空增量而不是抛错：
 /// 上游偶发的心跳 / 未知事件不该打断一段正在显示的回复。
 export function applyChunk(data: string): StreamDelta {
-  const empty: StreamDelta = { content: '', reasoning: '', toolCalls: [], model: null, usage: null, finish: null }
   let raw: RawChunk
   try {
     raw = JSON.parse(data) as RawChunk
   } catch {
-    return empty
+    return emptyDelta()
   }
+  return applyParsedChunk(raw)
+}
+
+function emptyDelta(): StreamDelta {
+  return { content: '', reasoning: '', toolCalls: [], model: null, usage: null, finish: null }
+}
+
+function applyParsedChunk(raw: RawChunk): StreamDelta {
+  const empty = emptyDelta()
   if (typeof raw.type === 'string' && raw.type.startsWith('response.')) return applyResponsesEvent(raw, empty)
   const choice = raw.choices?.[0]
   const usage = raw.usage
@@ -245,18 +253,19 @@ export function streamSse(url: string, body: unknown, key: string, cb: StreamCal
             cb.onDone()
             return
           }
-          let error: ErrorEnvelope['error']
+          let parsedJson: (RawChunk & ErrorEnvelope) | null = null
           try {
-            error = (JSON.parse(data) as ErrorEnvelope)?.error
+            parsedJson = JSON.parse(data) as RawChunk & ErrorEnvelope
           } catch {
             // Keep unknown or malformed SSE chunks compatible with applyChunk.
           }
+          const error = parsedJson?.error
           if (error && typeof error === 'object') {
             cb.onError(error.code ?? error.type ?? 'stream_error', 0, error.param, errorMessage(error))
             await reader.cancel().catch(() => {})
             return
           }
-          cb.onDelta(applyChunk(data))
+          if (parsedJson) cb.onDelta(applyParsedChunk(parsedJson))
         }
       }
       // 没有 [DONE] 也算正常收尾（Anthropic / Gemini 方言经转换后可能不发）

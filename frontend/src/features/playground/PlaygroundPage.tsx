@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { getRouteApi } from '@tanstack/react-router'
 import { ArrowDown, CheckCircle2, ListTodo, Loader2 } from 'lucide-react'
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { pickImageModels, revokeImageAssets } from './agent-images'
 import { discoverMcpTools } from './agent-mcp'
@@ -20,7 +20,7 @@ import {
   type BuiltinToolExecResult,
   type WorkspaceFile,
 } from './agent-tools'
-import { AgentWorkspacePanel, type WorkspaceTab } from './AgentWorkspacePanel'
+import type { WorkspaceTab } from './AgentWorkspacePanel'
 import { estimateCost } from './cost'
 import { conversationMarkdown, downloadText } from './export'
 import { modelsForKey, usePlaygroundKeys, type KeyChoice } from './keys'
@@ -32,7 +32,7 @@ import {
   readAttachedFiles,
   runAgentToolBatch,
 } from './playground-helpers'
-import { PlaygroundComposer } from './PlaygroundComposer'
+import { PlaygroundComposer, type PlaygroundComposerHandle } from './PlaygroundComposer'
 import { PlaygroundEmptyState } from './PlaygroundEmptyState'
 import { PlaygroundHeader } from './PlaygroundHeader'
 import { PlaygroundSessionsDrawer } from './PlaygroundSessionsDrawer'
@@ -45,7 +45,7 @@ import { TurnBubble } from './TurnBubble'
 import { readTurns, useChatStream, type ToolCall, type Turn } from './use-chat-stream'
 import { useConfirm } from '@/components/ui/confirm'
 import { Drawer } from '@/components/ui/drawer'
-import { ErrorState } from '@/components/ui/state'
+import { ErrorState, LoadingState } from '@/components/ui/state'
 import { toast } from '@/components/ui/toast'
 import { nonnegative } from '@/features/public-pricing/catalog-data'
 import { loadCatalog } from '@/features/public-pricing/catalog-loader'
@@ -56,6 +56,11 @@ import { describeError } from '@/lib/i18n'
 import { qk } from '@/lib/query-keys'
 
 const routeApi = getRouteApi('/portal/playground')
+
+// Agent 工作区面板（文件预览 / 计划 / 工具 / MCP）只在展开时下载，避免 Chat 首屏背负其体积。
+const AgentWorkspacePanel = lazy(() =>
+  import('./AgentWorkspacePanel').then((mod) => ({ default: mod.AgentWorkspacePanel })),
+)
 
 /// 试用台（IMPLEMENTATION §11.39）：支持「极简对话（Chat）」与「轻量 Agent 工作台（Agent）」双模式。
 ///
@@ -138,7 +143,8 @@ function Workspace({ userId, group, requestedKey, requestedModel, onContinue, on
   const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>('files')
   const [sessionsOpen, setSessionsOpen] = useState(false)
   const [configOpen, setConfigOpen] = useState(false)
-  const [draft, setDraft] = useState('')
+  const [hasDraft, setHasDraft] = useState(false)
+  const composerRef = useRef<PlaygroundComposerHandle>(null)
 
   const setFiles = useCallback(
     (updater: Record<string, WorkspaceFile> | ((prev: Record<string, WorkspaceFile>) => Record<string, WorkspaceFile>)) => {
@@ -181,6 +187,10 @@ function Workspace({ userId, group, requestedKey, requestedModel, onContinue, on
     staleTime: 60_000,
   })
   const catalog = pricing.data?.models ?? []
+  const catalogByModel = useMemo(
+    () => new Map(catalog.map((item) => [item.model, item])),
+    [catalog],
+  )
   const keys = usePlaygroundKeys()
   const selectedKey = keys.choices.find((k) => String(k.id) === keyId && k.blocked === null) ?? null
   const strictKey = requestedKey !== undefined || (catalogTrial && keyId !== '')
@@ -189,9 +199,13 @@ function Workspace({ userId, group, requestedKey, requestedModel, onContinue, on
   const keyBlocked = strictKey && (keyGone || keys.isError)
   const keyReady = !keyPending && !keyBlocked
   const effectiveGroup = selectedKey?.group ?? group
-  const available = modelsForKey(catalog, effectiveGroup, selectedKey?.allowlist ?? null)
-    .map((m) => m.model)
-    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
+  const available = useMemo(
+    () =>
+      modelsForKey(catalog, effectiveGroup, selectedKey?.allowlist ?? null)
+        .map((m) => m.model)
+        .sort((a, b) => a.localeCompare(b, undefined, { numeric: true })),
+    [catalog, effectiveGroup, selectedKey?.allowlist],
+  )
   const imageModels = useMemo(
     () => pickImageModels(catalog, available).map((m) => m.model),
     [catalog, available],
@@ -202,7 +216,7 @@ function Workspace({ userId, group, requestedKey, requestedModel, onContinue, on
     [pricing.data],
   )
   const factor = factorOf(effectiveGroup)
-  const modelEntry = catalog.find((m) => m.model === modelValue.trim())
+  const modelEntry = catalogByModel.get(modelValue.trim())
   const catalogReady = pricing.isSuccess && !pricing.isFetching
   const modelDenied = catalogTrial
     ? keyReady && catalogReady && (!available.includes(modelValue.trim()) || chatEndpointsFor(modelEntry, effectiveGroup)?.length === 0)
@@ -496,11 +510,11 @@ function Workspace({ userId, group, requestedKey, requestedModel, onContinue, on
   const logRef = useRef<HTMLDivElement>(null)
   const stick = useRef(true)
   const [away, setAway] = useState(false)
-  const toBottom = () => {
+  const toBottom = useCallback(() => {
     stick.current = true
     setAway(false)
     logRef.current?.scrollTo({ top: logRef.current.scrollHeight })
-  }
+  }, [])
   useEffect(() => {
     if (stick.current) logRef.current?.scrollTo({ top: logRef.current.scrollHeight })
   }, [chat.turns])
@@ -514,7 +528,7 @@ function Workspace({ userId, group, requestedKey, requestedModel, onContinue, on
     setFiles({})
     setPlan([])
     setSelectedFile(null)
-    setDraft('')
+    composerRef.current?.setDraft('')
     setSessionsOpen(false)
   }
 
@@ -611,7 +625,6 @@ function Workspace({ userId, group, requestedKey, requestedModel, onContinue, on
   )
 
   const runSlashCommand = (cmd: SlashCommandId) => {
-    setDraft('')
     switch (cmd) {
       case 'agent':
         setMode('agent')
@@ -641,18 +654,37 @@ function Workspace({ userId, group, requestedKey, requestedModel, onContinue, on
     }
   }
 
-  const sendDraft = () => {
-    if (!paramsOk || chat.busy || draft.trim() === '') return
-    chat.send(draft, options())
-    setDraft('')
+  const optionsRef = useRef(options)
+  optionsRef.current = options
+
+  const sendDraft = (text: string): boolean => {
+    if (!paramsOk || chat.busy || text.trim() === '') return false
+    chat.send(text, options())
     toBottom()
+    return true
   }
 
-  const regenerate = () => {
+  const regenerate = useCallback(() => {
     if (!paramsOk || chat.busy) return
-    chat.regenerate(options())
+    chat.regenerate(optionsRef.current())
     toBottom()
-  }
+  }, [paramsOk, chat, toBottom])
+
+  const submitLastToolResults = useCallback(
+    (turnId: number, results: Record<string, string>) => {
+      chat.submitToolResults(turnId, results, optionsRef.current())
+      toBottom()
+    },
+    [chat, toBottom],
+  )
+
+  const approveLastTools = useCallback(
+    (turnId: number, manual: Record<string, string>) => {
+      void chat.approveToolCalls(turnId, optionsRef.current(), manual)
+      toBottom()
+    },
+    [chat, toBottom],
+  )
 
   const handleAttachFiles = async (list: FileList | null) => {
     if (!list || list.length === 0) return
@@ -694,46 +726,48 @@ function Workspace({ userId, group, requestedKey, requestedModel, onContinue, on
   const workspaceBadgeCount = fileCount + plan.length
 
   const workspaceElement = (
-    <AgentWorkspacePanel
-      tab={workspaceTab}
-      onTabChange={setWorkspaceTab}
-      plan={plan}
-      files={files}
-      selectedFile={selectedFile}
-      onSelectFile={setSelectedFile}
-      onUpsertFile={(path, content) => {
-        setFiles((prev) => ({ ...prev, [path]: { path, content, updatedAt: Date.now() } }))
-      }}
-      onDeleteFile={(path) => {
-        setFiles((prev) => {
-          const next = { ...prev }
-          delete next[path]
-          return next
-        })
-        if (selectedFile === path) setSelectedFile(null)
-      }}
-      onUploadFiles={handleAttachFiles}
-      enabledGroups={enabledToolGroups}
-      onToggleGroup={toggleToolGroup}
-      imageModels={imageModels}
-      defaultImageModel={defaultImageModel}
-      onDefaultImageModelChange={setDefaultImageModel}
-      confirmImageCalls={confirmImageCalls}
-      onConfirmImageCallsChange={setConfirmImageCalls}
-      mcpEnabled={mcpEnabled}
-      onToggleMcp={() => setMcpEnabled((v) => !v)}
-      mcpCatalog={mcpQuery.data ?? null}
-      mcpLoading={mcpQuery.isFetching}
-      mcpError={mcpQuery.isError}
-      onRefreshMcp={() => void mcpQuery.refetch()}
-      policy={agentPolicy}
-      onPolicyChange={setAgentPolicy}
-      maxSteps={agentMaxSteps}
-      onMaxStepsChange={setAgentMaxSteps}
-      telemetry={telemetry}
-      locale={locale}
-      onClose={() => setWorkspaceOpen(false)}
-    />
+    <Suspense fallback={<LoadingState />}>
+      <AgentWorkspacePanel
+        tab={workspaceTab}
+        onTabChange={setWorkspaceTab}
+        plan={plan}
+        files={files}
+        selectedFile={selectedFile}
+        onSelectFile={setSelectedFile}
+        onUpsertFile={(path, content) => {
+          setFiles((prev) => ({ ...prev, [path]: { path, content, updatedAt: Date.now() } }))
+        }}
+        onDeleteFile={(path) => {
+          setFiles((prev) => {
+            const next = { ...prev }
+            delete next[path]
+            return next
+          })
+          if (selectedFile === path) setSelectedFile(null)
+        }}
+        onUploadFiles={handleAttachFiles}
+        enabledGroups={enabledToolGroups}
+        onToggleGroup={toggleToolGroup}
+        imageModels={imageModels}
+        defaultImageModel={defaultImageModel}
+        onDefaultImageModelChange={setDefaultImageModel}
+        confirmImageCalls={confirmImageCalls}
+        onConfirmImageCallsChange={setConfirmImageCalls}
+        mcpEnabled={mcpEnabled}
+        onToggleMcp={() => setMcpEnabled((v) => !v)}
+        mcpCatalog={mcpQuery.data ?? null}
+        mcpLoading={mcpQuery.isFetching}
+        mcpError={mcpQuery.isError}
+        onRefreshMcp={() => void mcpQuery.refetch()}
+        policy={agentPolicy}
+        onPolicyChange={setAgentPolicy}
+        maxSteps={agentMaxSteps}
+        onMaxStepsChange={setAgentMaxSteps}
+        telemetry={telemetry}
+        locale={locale}
+        onClose={() => setWorkspaceOpen(false)}
+      />
+    </Suspense>
   )
 
   return (
@@ -817,7 +851,7 @@ function Workspace({ userId, group, requestedKey, requestedModel, onContinue, on
                   <PlaygroundEmptyState
                     mode={mode}
                     modelTitle={modelEntry?.display_name || modelValue}
-                    hasDraft={draft.trim() !== ''}
+                    hasDraft={hasDraft}
                     activeMcpCount={activeMcpTools.length}
                     enabledToolGroups={enabledToolGroups}
                     showImageStarter={
@@ -826,8 +860,8 @@ function Workspace({ userId, group, requestedKey, requestedModel, onContinue, on
                     }
                     showMcpOpsStarters={mcpEnabled && Boolean(mcpQuery.data?.hasAdminTools)}
                     onPickPrompt={(prompt) => {
-                      setDraft(prompt)
-                      document.getElementById(inputId)?.focus()
+                      composerRef.current?.setDraft(prompt)
+                      composerRef.current?.focus()
                     }}
                     onSwitchToAgent={() => setMode('agent')}
                   />
@@ -840,7 +874,7 @@ function Workspace({ userId, group, requestedKey, requestedModel, onContinue, on
                       cost={
                         turn.role === 'assistant'
                           ? estimateCost(
-                              catalog.find((m) => m.model === turn.requested),
+                              turn.requested ? catalogByModel.get(turn.requested) : undefined,
                               factorOf(turn.group ?? group),
                               turn.usage,
                             )
@@ -849,18 +883,12 @@ function Workspace({ userId, group, requestedKey, requestedModel, onContinue, on
                       onRegenerate={index === lastAssistant && !chat.busy && paramsOk ? regenerate : undefined}
                       onToolResults={
                         index === lastAssistant && !chat.busy && paramsOk
-                          ? (results) => {
-                              chat.submitToolResults(turn.id, results, options())
-                              toBottom()
-                            }
+                          ? (results) => submitLastToolResults(turn.id, results)
                           : undefined
                       }
                       onApproveTools={
                         index === lastAssistant && !chat.busy && paramsOk && mode === 'agent'
-                          ? (manual) => {
-                              void chat.approveToolCalls(turn.id, options(), manual)
-                              toBottom()
-                            }
+                          ? (manual) => approveLastTools(turn.id, manual)
                           : undefined
                       }
                       onOpenArtifact={openArtifactFile}
@@ -883,10 +911,10 @@ function Workspace({ userId, group, requestedKey, requestedModel, onContinue, on
             )}
 
             <PlaygroundComposer
+              ref={composerRef}
               inputId={inputId}
               mode={mode}
-              draft={draft}
-              onDraftChange={setDraft}
+              onHasDraftChange={setHasDraft}
               busy={chat.busy}
               paramsOk={paramsOk}
               agentState={chat.agentState}

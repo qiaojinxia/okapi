@@ -6,7 +6,7 @@ import { useTranslation } from 'react-i18next'
 import { Input } from '@/components/ui/input'
 import { AutocompleteInput } from '@/components/ui/autocomplete-input'
 import type { InputSuggestion } from '@/components/ui/autocomplete-input'
-import { EASE_OUT, REDUCED_FADE, SPRING_SNAPPY } from '@/lib/motion'
+import { EASE_OUT, REDUCED_FADE } from '@/lib/motion'
 import { cn } from '@/lib/utils'
 
 interface TagInputProps extends Pick<React.InputHTMLAttributes<HTMLInputElement>, 'aria-invalid' | 'aria-describedby'> {
@@ -162,12 +162,11 @@ function TagChip({
   return (
     <m.span
       ref={ref}
-      layout="position"
       aria-hidden={!isPresent || undefined}
       initial={reduced ? { opacity: 0 } : { opacity: 0, scale: 0.88 }}
       animate={{ opacity: 1, scale: 1 }}
       exit={reduced ? { opacity: 0 } : { opacity: 0, scale: 0.88 }}
-      transition={reduced ? REDUCED_FADE : { duration: 0.16, ease: EASE_OUT, layout: SPRING_SNAPPY }}
+      transition={reduced ? REDUCED_FADE : { duration: 0.16, ease: EASE_OUT }}
       className={cn(
         'inline-flex min-w-0 max-w-full items-center gap-1 rounded-lg border py-0 pr-1 pl-2.5 font-mono text-xs transition-[color,background-color,border-color] duration-150 md:py-0.5',
         !isPresent && 'pointer-events-none',

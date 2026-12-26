@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import dayjs from 'dayjs'
 import { Activity, Cpu, Gauge, HardDrive, MemoryStick, Network, RotateCw, ScrollText, TrendingUp } from 'lucide-react'
-import { memo, useEffect, useState } from 'react'
+import { lazy, memo, Suspense, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -23,8 +23,10 @@ import { cn } from '@/lib/utils'
 import { byteScale, formatBytes, formatCount, formatMs, formatPercent, formatRate, formatUptime, ratio, usageTone } from './format'
 import { getRouteApi } from '@tanstack/react-router'
 import type { MonitorSearch, MonitorTab, TrendGroup } from '@/routes/admin.monitor'
-import { MetricsTab } from './MetricsTab'
 import type { LogEntry, LogsResp, Overview, Probe, Sample, TableSize } from './types'
+
+// 指标页引入 Recharts 图表集，按页签懒加载，避免打开默认「概览」时下载整套图表依赖。
+const MetricsTab = lazy(() => import('./MetricsTab').then((mod) => ({ default: mod.MetricsTab })))
 
 const routeApi = getRouteApi('/admin/monitor')
 const REFRESH = [0, 10, 30] as const
@@ -77,7 +79,11 @@ export function MonitorPage() {
       <Tabs id="monitor-tabs" variant="underline" ariaLabel={t('monitor:title')} items={items} active={tab} onChange={(id) => setTab(id as MonitorTab)}
         className="[&_[role=tab]]:scroll-mt-20 max-sm:[&_[role=tab]]:px-2 max-sm:[&_[role=tab]]:text-[13px] max-sm:[&_[role=tab]_svg]:hidden" />
       {tab === 'overview' && <OverviewTab interval={interval} onLogs={() => go({ tab: 'logs' }, 'inspect')} />}
-      {tab === 'metrics' && <MetricsTab interval={interval} search={search} go={go} />}
+      {tab === 'metrics' && (
+        <Suspense fallback={<LoadingState />}>
+          <MetricsTab interval={interval} search={search} go={go} />
+        </Suspense>
+      )}
       {tab === 'trends' && <TrendsTab interval={interval} search={search} onChange={patch => go({ ...search, ...patch }, 'replace')} />}
       {tab === 'logs' && <LogsTab interval={interval} />}
     </div>

@@ -1,5 +1,5 @@
 import { ArrowLeft, Settings2, UserPlus, Users } from 'lucide-react'
-import { useState } from 'react'
+import { memo, useCallback, useRef, useState } from 'react'
 import { getRouteApi } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 import { Badge } from '@/components/ui/badge'
@@ -12,6 +12,7 @@ import { SearchInput } from '@/components/ui/search-input'
 import { ListState } from '@/components/ui/list-state'
 import { TBody, THead, Table, Td, Th, Tr } from '@/components/ui/table'
 import { UsageCell, useEntityUsage } from '@/components/usage-cell'
+import type { EntityUsage } from '@/lib/cube'
 import { Tabs } from '@/components/ui/tabs'
 import { WorkspaceLeaveGuard } from '@/components/ui/workspace-leave-guard'
 import { CreateUserDrawer } from '@/features/users/CreateUserDrawer'
@@ -32,23 +33,30 @@ const routeApi = getRouteApi('/admin/users')
 
 const quickClass = 'md:-mx-1 max-md:min-h-11 cursor-pointer rounded px-1 py-1.5 underline decoration-muted-foreground/40 decoration-dotted underline-offset-4 hover:bg-primary-subtle hover:text-primary-ink focus-visible:outline-2 focus-visible:outline-ring'
 export function UsersPage() {
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
   // 搜索词与页码都在地址里：刷新 / 分享 / 从用户抽屉深链出去再后退，都回到原来那一页
   const search = routeApi.useSearch()
   const navigate = routeApi.useNavigate()
   const query = search.q ?? ''
   const [draft, setDraft] = useDraft(query)
   const can = usePermission()
+  const canManage = can('user.manage')
+  const canAssist = can('user.assist')
+  const canAdjustBalance = can('user.balance_adjust')
+  const canWritePricing = can('pricing.write')
   const [creating, setCreating] = useState(false)
   const task = useWorkspaceEditor<{ user: UserRow; focus?: UserQuick }>()
   const { editor, visible } = task
-  const open = (user: UserRow, focus?: UserQuick) => {
-    if (editor?.item.user.id === user.id && (!focus || task.dirty)) {
-      task.setVisible(true)
+  const taskRef = useRef(task)
+  taskRef.current = task
+  const open = useCallback((user: UserRow, focus?: UserQuick) => {
+    const current = taskRef.current
+    if (current.editor?.item.user.id === user.id && (!focus || current.dirty)) {
+      current.setVisible(true)
       return
     }
-    task.start({ user, focus }, !!focus)
-  }
+    current.start({ user, focus }, !!focus)
+  }, [])
   // 搜索词与页码同一次导航更新：只按"新词 + 第一页"请求一次，不会先按旧页码空跑一趟
   const applySearch = (value: string) =>
     void navigate({ search: withFilters({ q: text(value) }), resetScroll: false })
@@ -75,7 +83,7 @@ export function UsersPage() {
           <Button variant="outline" onClick={() => task.setVisible(false)}>
             <ArrowLeft aria-hidden className="size-4" />{t('admin:workspaceBack')}
           </Button>
-        ) : can('user.manage') ? (
+        ) : canManage ? (
           <Button onClick={() => setCreating(true)}>
             <UserPlus aria-hidden className="size-4" />{t('admin:userCreate')}
           </Button>
@@ -158,55 +166,17 @@ export function UsersPage() {
           </THead>
           <TBody>
             {rows.map((u) => (
-              <Tr key={u.id} className="max-md:grid max-md:grid-cols-[minmax(0,1fr)_auto_auto] max-md:items-center max-md:gap-x-2 max-md:gap-y-1 max-md:px-3 max-md:py-2">
-                <Td className="md:max-w-64">
-                  <div className="min-w-0">
-                    <button type="button" onClick={() => open(u, can('user.assist') ? 'usage' : undefined)}
-                      className="block max-w-full truncate rounded-sm text-left font-medium transition-colors hover:text-primary-ink hover:underline focus-visible:outline-2 focus-visible:outline-ring" title={u.username}>
-                      {u.username}
-                    </button>
-                    <span className="block text-xs text-muted-foreground [overflow-wrap:anywhere] md:truncate" title={u.email ?? undefined}>#{u.id}{u.email && ` · ${u.email}`}</span>
-                  </div>
-                </Td>
-                <Td>
-                  <Badge dot variant={u.status === 1 ? 'success' : 'destructive'}>
-                    {u.status === 1 ? t('common:enabled') : t('common:disabled')}
-                  </Badge>
-                </Td>
-                <Td numeric className="font-medium max-md:col-start-1 max-md:flex-wrap max-md:gap-x-2 max-md:whitespace-normal">
-                  <span className="text-xs font-normal text-muted-foreground md:hidden">{t('common:balance')}</span>
-                  {can('user.balance_adjust') ? <button type="button" className={quickClass} data-slot="user-quick-balance"
-                    aria-description={t('admin:creditUsd')} title={t('admin:creditUsd')} onClick={() => open(u, 'balance')}>
-                    {formatMoney(u.balance_micro, i18n.language)}
-                  </button> : formatMoney(u.balance_micro, i18n.language)}
-                </Td>
-                <Td numeric className="text-xs max-md:col-span-2 max-md:justify-end max-md:gap-x-1">
-                  <span className="text-muted-foreground md:hidden">{t('admin:usersMultiplier')}</span>
-                  {u.price_multiplier == null ? '—' : can('pricing.write') ? (
-                    <button type="button" className={quickClass} data-slot="user-quick-price" title={t('admin:userMultiplier')}
-                      onClick={() => open(u, 'multiplier')}>×{u.price_multiplier}</button>
-                  ) : `×${u.price_multiplier}`}
-                </Td>
-                {usage.enabled && (
-                  <Td className="max-md:col-span-2 max-md:gap-x-2 max-md:text-xs">
-                    <span className="text-muted-foreground md:hidden">{t('admin:usageColumn')}</span>
-                    <UsageCell usage={usage.data?.[String(u.id)]} unavailable={usage.unavailable} link={{ user_id: u.id }} />
-                  </Td>
-                )}
-                <Td className="max-md:justify-end">
-                  <Badge variant={u.role >= 10 ? 'success' : 'muted'}>
-                    {roleLabel(u.role, t)}
-                    {u.admin_role_id != null ? ` #${u.admin_role_id}` : ''}
-                  </Badge>
-                </Td>
-                <Td className="max-md:col-start-3 max-md:row-start-1 max-md:justify-end">
-                  <div className="flex items-center justify-end">
-                    <ActionGroup label={t('common:actions')}>
-                      <IconButton icon={Settings2} label={t('admin:usersManage')} onClick={() => open(u)} />
-                    </ActionGroup>
-                  </div>
-                </Td>
-              </Tr>
+              <UserTableRow
+                key={u.id}
+                user={u}
+                usageEnabled={usage.enabled}
+                usage={usage.data?.[String(u.id)]}
+                usageUnavailable={usage.unavailable}
+                canAssist={canAssist}
+                canAdjustBalance={canAdjustBalance}
+                canWritePricing={canWritePricing}
+                onOpen={open}
+              />
             ))}
           </TBody>
         </Table>
@@ -229,3 +199,98 @@ export function UsersPage() {
     </div>
   )
 }
+
+/// 单行用户记录按 props 记忆：搜索框敲字或开关抽屉时，数据未变的行直接跳过重渲染。
+const UserTableRow = memo(function UserTableRow({
+  user: u,
+  usageEnabled,
+  usage,
+  usageUnavailable,
+  canAssist,
+  canAdjustBalance,
+  canWritePricing,
+  onOpen,
+}: {
+  user: UserRow
+  usageEnabled: boolean
+  usage: EntityUsage | undefined
+  usageUnavailable: boolean
+  canAssist: boolean
+  canAdjustBalance: boolean
+  canWritePricing: boolean
+  onOpen: (user: UserRow, focus?: UserQuick) => void
+}) {
+  const { t, i18n } = useTranslation()
+  return (
+    <Tr className="max-md:grid max-md:grid-cols-[minmax(0,1fr)_auto_auto] max-md:items-center max-md:gap-x-2 max-md:gap-y-1 max-md:px-3 max-md:py-2">
+      <Td className="md:max-w-64">
+        <div className="min-w-0">
+          <button
+            type="button"
+            onClick={() => onOpen(u, canAssist ? 'usage' : undefined)}
+            className="block max-w-full truncate rounded-sm text-left font-medium transition-colors hover:text-primary-ink hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+            title={u.username}
+          >
+            {u.username}
+          </button>
+          <span className="block text-xs text-muted-foreground [overflow-wrap:anywhere] md:truncate" title={u.email ?? undefined}>
+            #{u.id}{u.email && ` · ${u.email}`}
+          </span>
+        </div>
+      </Td>
+      <Td>
+        <Badge dot variant={u.status === 1 ? 'success' : 'destructive'}>
+          {u.status === 1 ? t('common:enabled') : t('common:disabled')}
+        </Badge>
+      </Td>
+      <Td numeric className="font-medium max-md:col-start-1 max-md:flex-wrap max-md:gap-x-2 max-md:whitespace-normal">
+        <span className="text-xs font-normal text-muted-foreground md:hidden">{t('common:balance')}</span>
+        {canAdjustBalance ? (
+          <button
+            type="button"
+            className={quickClass}
+            data-slot="user-quick-balance"
+            aria-description={t('admin:creditUsd')}
+            title={t('admin:creditUsd')}
+            onClick={() => onOpen(u, 'balance')}
+          >
+            {formatMoney(u.balance_micro, i18n.language)}
+          </button>
+        ) : formatMoney(u.balance_micro, i18n.language)}
+      </Td>
+      <Td numeric className="text-xs max-md:col-span-2 max-md:justify-end max-md:gap-x-1">
+        <span className="text-muted-foreground md:hidden">{t('admin:usersMultiplier')}</span>
+        {u.price_multiplier == null ? '—' : canWritePricing ? (
+          <button
+            type="button"
+            className={quickClass}
+            data-slot="user-quick-price"
+            title={t('admin:userMultiplier')}
+            onClick={() => onOpen(u, 'multiplier')}
+          >
+            ×{u.price_multiplier}
+          </button>
+        ) : `×${u.price_multiplier}`}
+      </Td>
+      {usageEnabled && (
+        <Td className="max-md:col-span-2 max-md:gap-x-2 max-md:text-xs">
+          <span className="text-muted-foreground md:hidden">{t('admin:usageColumn')}</span>
+          <UsageCell usage={usage} unavailable={usageUnavailable} link={{ user_id: u.id }} />
+        </Td>
+      )}
+      <Td className="max-md:justify-end">
+        <Badge variant={u.role >= 10 ? 'success' : 'muted'}>
+          {roleLabel(u.role, t)}
+          {u.admin_role_id != null ? ` #${u.admin_role_id}` : ''}
+        </Badge>
+      </Td>
+      <Td className="max-md:col-start-3 max-md:row-start-1 max-md:justify-end">
+        <div className="flex items-center justify-end">
+          <ActionGroup label={t('common:actions')}>
+            <IconButton icon={Settings2} label={t('admin:usersManage')} onClick={() => onOpen(u)} />
+          </ActionGroup>
+        </div>
+      </Td>
+    </Tr>
+  )
+})
