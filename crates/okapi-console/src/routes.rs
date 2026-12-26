@@ -421,6 +421,23 @@ fn portal_routes() -> ConsoleRouter {
             post(teams::create_team).get(teams::list_my_teams),
         )
         .route("/api/teams/{id}/members", post(teams::upsert_member))
+        .route(
+            "/api/teams/{id}/invites",
+            get(teams::list_team_invites).post(teams::create_invite),
+        )
+        .route(
+            "/api/teams/{id}/invites/{invite_id}",
+            delete(teams::revoke_invite),
+        )
+        .route("/api/me/team-invites", get(teams::list_my_invites))
+        .route(
+            "/api/me/team-invites/{invite_id}/accept",
+            post(teams::accept_invite),
+        )
+        .route(
+            "/api/me/team-invites/{invite_id}/decline",
+            post(teams::decline_invite),
+        )
         .route("/api/teams/{id}/keys", post(teams::create_team_key))
         .route("/api/teams/{id}/usage", get(teams::team_usage))
         .route("/pay/callback/epay", get(pay::epay_callback))

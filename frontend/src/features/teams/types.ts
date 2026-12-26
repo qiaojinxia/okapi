@@ -33,3 +33,23 @@ export interface UsageResp {
   balance_micro: number
   members: MemberRow[]
 }
+
+export interface TeamInviteRow {
+  invite_id: number
+  invitee_hint: string
+  role: string
+  monthly_spend_limit_micro: number | null
+  expires_at: string
+  created_at: string
+}
+
+export interface MyTeamInviteRow {
+  invite_id: number
+  team_id: number
+  team_name: string
+  inviter_username: string
+  role: string
+  monthly_spend_limit_micro: number | null
+  expires_at: string
+  created_at: string
+}

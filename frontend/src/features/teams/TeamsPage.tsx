@@ -11,6 +11,7 @@ import { PageHeader } from '@/components/ui/page'
 import { Tabs } from '@/components/ui/tabs'
 import { toast } from '@/components/ui/toast'
 import { WorkspaceLeaveGuard } from '@/components/ui/workspace-leave-guard'
+import { PendingInvitesCard } from '@/features/teams/PendingInvitesCard'
 import { TeamDetailCard } from '@/features/teams/TeamDetailCard'
 import { TeamListCard } from '@/features/teams/TeamListCard'
 import type { TeamRow } from '@/features/teams/types'
@@ -74,6 +75,7 @@ export function TeamsPage() {
           ]} />}
         <div id="teams-list" hidden={visible} role={active ? 'tabpanel' : undefined}
           aria-labelledby={active ? 'teams-tabs-list' : undefined} className="list-page-section">
+          <PendingInvitesCard enabled={!locked} />
           <TeamListCard teams={rows} total={teams.data?.total} pager={pager} loading={teams.isPending}
             error={teams.isError ? describeError(teams.error) : null} onRetry={() => void teams.refetch()}
             onPick={open} onCreate={() => setCreating(true)} />

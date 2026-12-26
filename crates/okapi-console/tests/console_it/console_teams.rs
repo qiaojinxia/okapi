@@ -211,10 +211,27 @@ async fn team_wallet_member_limit_full_cycle() {
         .unwrap();
     assert_eq!(demote.status(), 403, "owner cannot demote the team owner");
 
-    // 加一个不存在的用户：成员外键冲突是输入错误（404 + param），不是 500
-    let missing = client
+    // 禁止通过 POST /members 强行把非成员拉入团队（必须走邀请确认流，P1-8）
+    let forced = client
         .post(format!(
             "http://{}/api/teams/{team_id}/members",
+            env.console
+        ))
+        .header(reqwest::header::COOKIE, &owner_cookie)
+        .json(&json!({"user_id": bob_id, "role": "member", "monthly_spend_limit_micro": 600}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        forced.status(),
+        404,
+        "POST /members 不得直接强拉尚未接受邀请的非成员"
+    );
+
+    // 邀请一个不存在的用户：404 + param=invitee
+    let missing = client
+        .post(format!(
+            "http://{}/api/teams/{team_id}/invites",
             env.console
         ))
         .header(reqwest::header::COOKIE, &owner_cookie)
@@ -225,10 +242,76 @@ async fn team_wallet_member_limit_full_cycle() {
     assert_eq!(missing.status(), 404);
     let missing: Value = missing.json().await.unwrap();
     assert_eq!(missing["error"]["code"], "not_found");
-    assert_eq!(missing["error"]["param"], "user_id");
+    assert_eq!(missing["error"]["param"], "invitee");
 
-    // owner 加 bob（限额 600 micro）
-    let added = client
+    // owner 发起邀请给 bob（限额 600 micro）；未确认前 bob 仍不可发团 key，且邀请列表不泄露 username
+    let invite_resp = client
+        .post(format!(
+            "http://{}/api/teams/{team_id}/invites",
+            env.console
+        ))
+        .header(reqwest::header::COOKIE, &owner_cookie)
+        .json(&json!({"user_id": bob_id, "role": "member", "monthly_spend_limit_micro": 600}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(invite_resp.status(), 200);
+    let invite_body: Value = invite_resp.json().await.unwrap();
+    let invite_id = invite_body["invite_id"].as_i64().unwrap();
+    assert_eq!(invite_body["invitee_hint"], format!("#{bob_id}"));
+    assert!(invite_body.get("username").is_none());
+
+    // 重复邀请返回 409 team_invite_pending
+    let dup_invite = client
+        .post(format!(
+            "http://{}/api/teams/{team_id}/invites",
+            env.console
+        ))
+        .header(reqwest::header::COOKIE, &owner_cookie)
+        .json(&json!({"user_id": bob_id, "role": "member"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(dup_invite.status(), 409);
+
+    // 局外人不能代为接受 bob 的邀请（404）
+    let steal = client
+        .post(format!(
+            "http://{}/api/me/team-invites/{invite_id}/accept",
+            env.console
+        ))
+        .header(reqwest::header::COOKIE, &outsider_cookie)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(steal.status(), 404);
+
+    // bob 查看并接受邀请，正式入团
+    let my_invites: Value = client
+        .get(format!("http://{}/api/me/team-invites", env.console))
+        .header(reqwest::header::COOKIE, &bob_cookie)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(my_invites["data"].as_array().unwrap().len(), 1);
+    assert_eq!(my_invites["data"][0]["invite_id"], invite_id);
+
+    let accepted = client
+        .post(format!(
+            "http://{}/api/me/team-invites/{invite_id}/accept",
+            env.console
+        ))
+        .header(reqwest::header::COOKIE, &bob_cookie)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(accepted.status(), 200);
+
+    // 入团后 owner 可通过 POST /members 更新 bob 的配置
+    let updated = client
         .post(format!(
             "http://{}/api/teams/{team_id}/members",
             env.console
@@ -239,7 +322,7 @@ async fn team_wallet_member_limit_full_cycle() {
         .send()
         .await
         .unwrap();
-    assert_eq!(added.status(), 200);
+    assert_eq!(updated.status(), 200);
     // bob（member）不能管理成员
     let bob_manage = client
         .post(format!(

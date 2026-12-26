@@ -60,6 +60,36 @@ async fn make_actor(pg: &PgPool, tag: &str) -> Actor {
     }
 }
 
+fn idor_probes(vk: i64, vt: i64, victim_sid: &str) -> Vec<(&'static str, String, Option<Value>)> {
+    vec![
+        ("DELETE", format!("/api/me/keys/{vk}"), None),
+        (
+            "PATCH",
+            format!("/api/me/keys/{vk}"),
+            Some(json!({"name": "stolen"})),
+        ),
+        ("DELETE", format!("/api/me/sessions/{victim_sid}"), None),
+        (
+            "POST",
+            format!("/api/teams/{vt}/members"),
+            Some(json!({"user_id": 1, "role": "admin"})),
+        ),
+        ("GET", format!("/api/teams/{vt}/invites"), None),
+        (
+            "POST",
+            format!("/api/teams/{vt}/invites"),
+            Some(json!({"user_id": 1, "role": "member"})),
+        ),
+        ("DELETE", format!("/api/teams/{vt}/invites/1"), None),
+        (
+            "POST",
+            format!("/api/teams/{vt}/keys"),
+            Some(json!({"name": "stolen"})),
+        ),
+        ("GET", format!("/api/teams/{vt}/usage"), None),
+    ]
+}
+
 /// A 拿 B 的资源 id 去打门户端点，一条都不许过。
 #[tokio::test]
 async fn portal_id_routes_reject_another_users_resources() {
@@ -95,28 +125,7 @@ async fn portal_id_routes_reject_another_users_resources() {
         .await;
 
     let client = reqwest::Client::new();
-    let vk = victim.key_id;
-    let vt = victim.user_id;
-    let probes: Vec<(&str, String, Option<Value>)> = vec![
-        ("DELETE", format!("/api/me/keys/{vk}"), None),
-        (
-            "PATCH",
-            format!("/api/me/keys/{vk}"),
-            Some(json!({"name": "stolen"})),
-        ),
-        ("DELETE", format!("/api/me/sessions/{victim_sid}"), None),
-        (
-            "POST",
-            format!("/api/teams/{vt}/members"),
-            Some(json!({"member_user_id": 1, "role": "admin"})),
-        ),
-        (
-            "POST",
-            format!("/api/teams/{vt}/keys"),
-            Some(json!({"name": "stolen"})),
-        ),
-        ("GET", format!("/api/teams/{vt}/usage"), None),
-    ];
+    let probes = idor_probes(victim.key_id, victim.user_id, &victim_sid);
 
     let mut problems: Vec<String> = Vec::new();
     for (method, path, body) in &probes {

@@ -11,7 +11,10 @@ use okapi_kernel::error::AppError;
 use okapi_kernel::extract::Json as ExtractJson;
 use okapi_kernel::extract::Path;
 use okapi_kernel::state::CoreState;
-use okapi_store::teams::{self as store, NewTeamKey, UpsertMemberOutcome};
+use okapi_store::teams::{
+    self as store, AcceptInviteOutcome, CreateInviteOutcome, InviteTarget, NewTeamKey,
+    RevokeInviteOutcome, UpdateMemberOutcome,
+};
 use rand::RngExt;
 use rand::distr::Alphanumeric;
 use serde::Deserialize;
@@ -113,7 +116,10 @@ fn default_member_role() -> String {
     "member".to_owned()
 }
 
-/// POST /api/teams/{id}/members：owner/admin 加人或调限额（upsert）。
+const TEAM_INVITE_TTL_DAYS: i32 = 7;
+
+/// POST /api/teams/{id}/members：owner/admin 调整**既有成员**的角色与月度上限（禁止借此强行拉入非成员；
+/// 新成员须走 `POST /api/teams/{id}/invites` 并由被邀请人确认）。
 pub async fn upsert_member(
     State(state): State<CoreState>,
     conn: super::auth_web::MaybeConnectInfo,
@@ -145,7 +151,7 @@ pub async fn upsert_member(
     if req.monthly_spend_limit_micro.is_some_and(|v| v < 0) {
         return Err(AppError::bad_request().with_param("monthly_spend_limit_micro"));
     }
-    match store::upsert_member(
+    match store::update_member(
         &state.pg,
         team_id,
         req.user_id,
@@ -155,25 +161,25 @@ pub async fn upsert_member(
     )
     .await?
     {
-        UpsertMemberOutcome::UserNotFound => {
+        UpdateMemberOutcome::NotMember => {
             return Err(
                 AppError::new(StatusCode::NOT_FOUND, okapi_api::codes::NOT_FOUND)
                     .with_param("user_id"),
             );
         }
-        UpsertMemberOutcome::ProtectedOwner => {
+        UpdateMemberOutcome::ProtectedOwner => {
             return Err(
                 AppError::new(StatusCode::FORBIDDEN, okapi_api::codes::PERMISSION_DENIED)
                     .with_param("team_owner"),
             );
         }
-        UpsertMemberOutcome::ProtectedAdmin => {
+        UpdateMemberOutcome::ProtectedAdmin => {
             return Err(
                 AppError::new(StatusCode::FORBIDDEN, okapi_api::codes::PERMISSION_DENIED)
                     .with_param("team_role"),
             );
         }
-        UpsertMemberOutcome::Updated => {}
+        UpdateMemberOutcome::Updated => {}
     }
     // 仅失效该团队下受影响成员的团 key 鉴权缓存，不再触发全站 auth_flush
     crate::console_auth::invalidate_team_member_auth(&state, team_id, req.user_id).await;
@@ -188,6 +194,297 @@ pub async fn upsert_member(
             "role": req.role,
             "monthly_spend_limit_micro": req.monthly_spend_limit_micro,
         }),
+        None,
+    )
+    .await;
+    Ok(Json(json!({ "ok": true })))
+}
+
+// ---- 邀请确认流（P1-8） ----
+
+#[derive(Deserialize)]
+pub struct CreateInviteReq {
+    /// 被邀请人邮箱（推荐）或用户 ID，二选一。
+    #[serde(default)]
+    pub email: Option<String>,
+    #[serde(default)]
+    pub user_id: Option<i64>,
+    #[serde(default = "default_member_role")]
+    pub role: String,
+    #[serde(default)]
+    pub monthly_spend_limit_micro: Option<i64>,
+}
+
+fn parse_invite_target(
+    email: Option<&str>,
+    user_id: Option<i64>,
+) -> Result<(Option<String>, Option<i64>), AppError> {
+    let email = email
+        .map(|s| s.trim().to_lowercase())
+        .filter(|s| !s.is_empty());
+    match (email, user_id) {
+        (Some(addr), None) => {
+            if !super::identifiers::valid_email(&addr) {
+                return Err(AppError::bad_request().with_param("email"));
+            }
+            Ok((Some(addr), None))
+        }
+        (None, Some(uid)) if uid > 0 => Ok((None, Some(uid))),
+        _ => Err(AppError::bad_request().with_param("invitee")),
+    }
+}
+
+/// POST /api/teams/{id}/invites：owner/admin 发起成员邀请（7 天有效），须被邀请人接受后方可入团。
+pub async fn create_invite(
+    State(state): State<CoreState>,
+    conn: super::auth_web::MaybeConnectInfo,
+    headers: HeaderMap,
+    Path(team_id): Path<i64>,
+    ExtractJson(req): ExtractJson<CreateInviteReq>,
+) -> Result<Json<Value>, AppError> {
+    super::auth_web::critical_rate_guard(&state, &headers, conn.0.as_ref(), "teams", 30).await?;
+    let actor = require_session(&state, &headers).await?;
+    let actor_role = store::member_role(&state.pg, team_id, actor).await?;
+    if !can_manage(actor_role.as_deref()) {
+        return Err(AppError::new(
+            StatusCode::FORBIDDEN,
+            okapi_api::codes::PERMISSION_DENIED,
+        ));
+    }
+    if !matches!(req.role.as_str(), "admin" | "member") {
+        return Err(AppError::bad_request().with_param("role"));
+    }
+    if actor_role.as_deref() != Some("owner") && req.role == "admin" {
+        return Err(
+            AppError::new(StatusCode::FORBIDDEN, okapi_api::codes::PERMISSION_DENIED)
+                .with_param("team_role"),
+        );
+    }
+    if req.monthly_spend_limit_micro.is_some_and(|v| v < 0) {
+        return Err(AppError::bad_request().with_param("monthly_spend_limit_micro"));
+    }
+
+    let (email, user_id) = parse_invite_target(req.email.as_deref(), req.user_id)?;
+    let target = match (email.as_deref(), user_id) {
+        (Some(addr), _) => InviteTarget::Email(addr),
+        (None, Some(uid)) => InviteTarget::UserId(uid),
+        (None, None) => return Err(AppError::bad_request().with_param("invitee")),
+    };
+
+    let created = match store::create_invite(
+        &state.pg,
+        team_id,
+        actor,
+        target,
+        &req.role,
+        req.monthly_spend_limit_micro,
+        TEAM_INVITE_TTL_DAYS,
+    )
+    .await?
+    {
+        CreateInviteOutcome::Created(row) => row,
+        CreateInviteOutcome::InviteeNotFound => {
+            return Err(
+                AppError::new(StatusCode::NOT_FOUND, okapi_api::codes::NOT_FOUND)
+                    .with_param("invitee"),
+            );
+        }
+        CreateInviteOutcome::SelfInvite => {
+            return Err(AppError::bad_request().with_param("self_target"));
+        }
+        CreateInviteOutcome::AlreadyMember => {
+            return Err(AppError::new(StatusCode::CONFLICT, "already_team_member"));
+        }
+        CreateInviteOutcome::AlreadyPending => {
+            return Err(AppError::new(StatusCode::CONFLICT, "team_invite_pending"));
+        }
+    };
+
+    super::audit::record_event(
+        &state,
+        &format!("user:{actor}"),
+        "team.invite_create",
+        &format!("{team_id}:{}", created.id),
+        json!({
+            "team_id": team_id,
+            "invite_id": created.id,
+            "invitee_user_id": created.invitee_user_id,
+            "role": req.role,
+            "monthly_spend_limit_micro": req.monthly_spend_limit_micro,
+        }),
+        None,
+    )
+    .await;
+
+    Ok(Json(json!({
+        "invite_id": created.id,
+        "team_id": team_id,
+        "invitee_hint": created.invitee_email_hint.unwrap_or_else(|| format!("#{}", created.invitee_user_id)),
+        "role": req.role,
+        "monthly_spend_limit_micro": req.monthly_spend_limit_micro,
+        "expires_at": created.expires_at.to_rfc3339(),
+        "created_at": created.created_at.to_rfc3339(),
+    })))
+}
+
+/// GET /api/teams/{id}/invites：owner/admin 查看本团待确认的邀请列表（不暴露未确认用户的 username）。
+pub async fn list_team_invites(
+    State(state): State<CoreState>,
+    headers: HeaderMap,
+    Path(team_id): Path<i64>,
+) -> Result<Json<Value>, AppError> {
+    let actor = require_session(&state, &headers).await?;
+    let actor_role = store::member_role(&state.pg, team_id, actor).await?;
+    if !can_manage(actor_role.as_deref()) {
+        return Err(AppError::new(
+            StatusCode::FORBIDDEN,
+            okapi_api::codes::PERMISSION_DENIED,
+        ));
+    }
+    let rows = store::list_team_invites(&state.pg, team_id).await?;
+    let data: Vec<Value> = rows
+        .into_iter()
+        .map(|r| {
+            json!({
+                "invite_id": r.id,
+                "invitee_hint": r.invitee_email_hint.unwrap_or_else(|| format!("#{}", r.invitee_user_id)),
+                "role": r.role,
+                "monthly_spend_limit_micro": r.monthly_spend_limit_micro,
+                "expires_at": r.expires_at.to_rfc3339(),
+                "created_at": r.created_at.to_rfc3339(),
+            })
+        })
+        .collect();
+    Ok(Json(json!({ "data": data })))
+}
+
+/// DELETE /api/teams/{id}/invites/{invite_id}：owner/admin 撤回待确认邀请。
+pub async fn revoke_invite(
+    State(state): State<CoreState>,
+    conn: super::auth_web::MaybeConnectInfo,
+    headers: HeaderMap,
+    Path((team_id, invite_id)): Path<(i64, i64)>,
+) -> Result<Json<Value>, AppError> {
+    super::auth_web::critical_rate_guard(&state, &headers, conn.0.as_ref(), "teams", 30).await?;
+    let actor = require_session(&state, &headers).await?;
+    let actor_role = store::member_role(&state.pg, team_id, actor).await?;
+    if !can_manage(actor_role.as_deref()) {
+        return Err(AppError::new(
+            StatusCode::FORBIDDEN,
+            okapi_api::codes::PERMISSION_DENIED,
+        ));
+    }
+    let actor_is_owner = actor_role.as_deref() == Some("owner");
+    match store::revoke_invite(&state.pg, team_id, invite_id, actor_is_owner).await? {
+        RevokeInviteOutcome::Revoked => {}
+        RevokeInviteOutcome::ProtectedAdmin => {
+            return Err(
+                AppError::new(StatusCode::FORBIDDEN, okapi_api::codes::PERMISSION_DENIED)
+                    .with_param("team_role"),
+            );
+        }
+        RevokeInviteOutcome::NotFound => {
+            return Err(
+                AppError::new(StatusCode::NOT_FOUND, okapi_api::codes::NOT_FOUND)
+                    .with_param("invite"),
+            );
+        }
+    }
+    super::audit::record_event(
+        &state,
+        &format!("user:{actor}"),
+        "team.invite_revoke",
+        &format!("{team_id}:{invite_id}"),
+        json!({ "team_id": team_id, "invite_id": invite_id }),
+        None,
+    )
+    .await;
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// GET /api/me/team-invites：当前用户收到的待确认团队邀请。
+pub async fn list_my_invites(
+    State(state): State<CoreState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, AppError> {
+    let me = require_session(&state, &headers).await?;
+    let rows = store::list_user_invites(&state.pg, me).await?;
+    let data: Vec<Value> = rows
+        .into_iter()
+        .map(|r| {
+            json!({
+                "invite_id": r.id,
+                "team_id": r.team_user_id,
+                "team_name": display_name(&r.team_username),
+                "inviter_username": r.inviter_username,
+                "role": r.role,
+                "monthly_spend_limit_micro": r.monthly_spend_limit_micro,
+                "expires_at": r.expires_at.to_rfc3339(),
+                "created_at": r.created_at.to_rfc3339(),
+            })
+        })
+        .collect();
+    Ok(Json(json!({ "data": data })))
+}
+
+/// POST /api/me/team-invites/{invite_id}/accept：被邀请人接受邀请并正式入团。
+pub async fn accept_invite(
+    State(state): State<CoreState>,
+    conn: super::auth_web::MaybeConnectInfo,
+    headers: HeaderMap,
+    Path(invite_id): Path<i64>,
+) -> Result<Json<Value>, AppError> {
+    super::auth_web::critical_rate_guard(&state, &headers, conn.0.as_ref(), "teams", 30).await?;
+    let me = require_session(&state, &headers).await?;
+    let (team_id, role) = match store::accept_invite(&state.pg, invite_id, me).await? {
+        AcceptInviteOutcome::Accepted { team_id, role } => (team_id, role),
+        AcceptInviteOutcome::NotFound => {
+            return Err(
+                AppError::new(StatusCode::NOT_FOUND, okapi_api::codes::NOT_FOUND)
+                    .with_param("invite"),
+            );
+        }
+        AcceptInviteOutcome::Expired => {
+            return Err(AppError::new(StatusCode::CONFLICT, "team_invite_expired"));
+        }
+    };
+    crate::console_auth::invalidate_team_member_auth(&state, team_id, me).await;
+    super::audit::record_event(
+        &state,
+        &format!("user:{me}"),
+        "team.invite_accept",
+        &format!("{team_id}:{invite_id}"),
+        json!({ "team_id": team_id, "invite_id": invite_id, "role": role }),
+        None,
+    )
+    .await;
+    Ok(Json(json!({
+        "ok": true,
+        "team_id": team_id,
+        "role": role,
+    })))
+}
+
+/// POST /api/me/team-invites/{invite_id}/decline：被邀请人拒绝邀请。
+pub async fn decline_invite(
+    State(state): State<CoreState>,
+    conn: super::auth_web::MaybeConnectInfo,
+    headers: HeaderMap,
+    Path(invite_id): Path<i64>,
+) -> Result<Json<Value>, AppError> {
+    super::auth_web::critical_rate_guard(&state, &headers, conn.0.as_ref(), "teams", 30).await?;
+    let me = require_session(&state, &headers).await?;
+    let Some(team_id) = store::decline_invite(&state.pg, invite_id, me).await? else {
+        return Err(
+            AppError::new(StatusCode::NOT_FOUND, okapi_api::codes::NOT_FOUND).with_param("invite"),
+        );
+    };
+    super::audit::record_event(
+        &state,
+        &format!("user:{me}"),
+        "team.invite_decline",
+        &format!("{team_id}:{invite_id}"),
+        json!({ "team_id": team_id, "invite_id": invite_id }),
         None,
     )
     .await;

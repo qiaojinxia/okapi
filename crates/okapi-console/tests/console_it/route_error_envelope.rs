@@ -188,7 +188,9 @@ fn console_probe_body(path: &str) -> Value {
         "/api/me/subscriptions/checkout" => json!({"plan_code": "audit", "gateway": "stripe"}),
         "/api/me/topup" => json!({"amount_micro": 1_000_000, "gateway": "stripe"}),
         "/api/teams" => json!({"name": "audit"}),
-        "/api/teams/{id}/members" | "/admin/reconciliation/repair" => json!({"user_id": 1}),
+        "/api/teams/{id}/members" | "/api/teams/{id}/invites" | "/admin/reconciliation/repair" => {
+            json!({"user_id": 1})
+        }
         "/auth/totp/confirm" => json!({"pending": "00", "code": "000000"}),
         "/auth/totp/enroll" => json!({"password": "audit-fixture"}),
         "/auth/totp/disable" => json!({"password": "audit-fixture", "code": "000000"}),

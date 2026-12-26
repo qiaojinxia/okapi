@@ -1945,24 +1945,48 @@ test('团队：建团提交去空格的名字，成员表单把月度上限 USD 
   let teams: Json[] = []
   const members: Json[] = [
     { member_user_id: 1, username: 'alice', role: 'owner', monthly_spend_limit_micro: null, total_spend_micro: 3_000_000, month_spend_micro: 250_000 },
+    { member_user_id: 42, username: 'user-42', role: 'admin', monthly_spend_limit_micro: 19_990_000, total_spend_micro: 0, month_spend_micro: 0 },
   ]
+  let teamInvites: Json[] = []
+  let nextInviteId = 100
+  await page.route('**/api/me/team-invites', (route) => route.fulfill({ json: { data: [] } }))
   await page.route('**/api/teams?*', (route) => route.fulfill({ json: { data: teams, total: teams.length } }))
   await page.route('**/api/teams', async (route) => {
     if (route.request().method() !== 'POST') return route.fallback()
     const body = route.request().postDataJSON() as Json
     posts.push({ path: '/api/teams', body })
-    teams = [{ team_id: 9, name: body.name, role: 'owner', member_count: 1, monthly_spend_limit_micro: null, balance_micro: 0 }]
+    teams = [{ team_id: 9, name: body.name, role: 'owner', member_count: 2, monthly_spend_limit_micro: null, balance_micro: 0 }]
     await route.fulfill({ json: { team_id: 9 } })
   })
   await page.route('**/api/teams/9/usage', (route) =>
     route.fulfill({ json: { team_id: 9, balance_micro: 12_500_000, members } }),
   )
+  await page.route('**/api/teams/9/invites', async (route) => {
+    if (route.request().method() === 'GET') {
+      return route.fulfill({ json: { data: teamInvites } })
+    }
+    const body = route.request().postDataJSON() as Json
+    posts.push({ path: '/api/teams/9/invites', body })
+    const id = nextInviteId++
+    const hint = typeof body.email === 'string' ? body.email : `#${String(body.user_id)}`
+    teamInvites = [
+      ...teamInvites,
+      {
+        invite_id: id,
+        invitee_hint: hint,
+        role: body.role,
+        monthly_spend_limit_micro: body.monthly_spend_limit_micro,
+        expires_at: '2026-12-31T00:00:00Z',
+        created_at: '2026-12-26T00:00:00Z',
+      },
+    ]
+    await route.fulfill({ json: { invite_id: id, team_id: 9, invitee_hint: hint } })
+  })
   await page.route(/\/api\/teams\/9\/(members|keys)$/, async (route) => {
     const path = new URL(route.request().url()).pathname
     const body = route.request().postDataJSON() as Json
     posts.push({ path, body })
     if (path.endsWith('/members')) {
-      members.push({ member_user_id: body.user_id, username: `user-${body.user_id}`, role: body.role, monthly_spend_limit_micro: body.monthly_spend_limit_micro, total_spend_micro: 0, month_spend_micro: 0 })
       await route.fulfill({ json: { ok: true } })
     } else {
       await route.fulfill({ json: { api_key: 'sk-okapi-team-plaintext-once' } })
@@ -1992,7 +2016,7 @@ test('团队：建团提交去空格的名字，成员表单把月度上限 USD 
     if (route.request().method() !== 'POST') return route.fallback()
     const body = route.request().postDataJSON() as Json
     posts.push({ path: '/api/teams', body })
-    teams = [{ team_id: 9, name: body.name, role: 'owner', member_count: 1, monthly_spend_limit_micro: null, balance_micro: 0 }]
+    teams = [{ team_id: 9, name: body.name, role: 'owner', member_count: 2, monthly_spend_limit_micro: null, balance_micro: 0 }]
     await route.fulfill({ json: { team_id: 9 } })
   })
   const created = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/api/teams'))
@@ -2004,43 +2028,53 @@ test('团队：建团提交去空格的名字，成员表单把月度上限 USD 
   const detail = page.locator('[data-slot="team-workspace"]')
   await expect(detail.getByRole('heading', { name: 'Data Team' })).toBeVisible()
   await expect(detail.getByRole('row').filter({ hasText: 'alice' })).toContainText('所有者')
-  const openMember = detail.getByRole('button', { name: '加入 / 更新成员' })
-  await openMember.click()
+  const openInvite = detail.getByRole('button', { name: '邀请成员' })
+  await openInvite.click()
   const member = await openedDialog(page)
-  const add = member.getByRole('button', { name: '加入 / 更新成员' })
-  await expect(add).toBeDisabled()
-  await member.locator('#muid').fill('42')
+  const sendInvite = member.getByRole('button', { name: '发送邀请' })
+  await expect(sendInvite).toBeDisabled()
+  await member.locator('#muid').fill('bob@example.com')
   await member.locator('#mrole').selectOption('admin')
   await member.locator('#mlimit').fill('19.99')
-  await page.route(/\/api\/teams\/9\/members$/, (route) => {
+  await page.route(/\/api\/teams\/9\/invites$/, (route) => {
     if (route.request().method() !== 'POST') return route.fallback()
     return route.fulfill(apiError(500, 'internal_error'))
   })
-  await add.click()
+  await sendInvite.click()
   await expect(page.getByRole('alert').filter({ hasText: '服务内部错误' })).toBeVisible()
   await page.getByRole('alert').getByRole('button', { name: '关闭', exact: true }).click()
-  await page.route(/\/api\/teams\/9\/(members|keys)$/, async (route) => {
-    const path = new URL(route.request().url()).pathname
-    const body = route.request().postDataJSON() as Json
-    posts.push({ path, body })
-    if (path.endsWith('/members')) {
-      members.push({ member_user_id: body.user_id, username: `user-${body.user_id}`, role: body.role, monthly_spend_limit_micro: body.monthly_spend_limit_micro, total_spend_micro: 0, month_spend_micro: 0 })
-      await route.fulfill({ json: { ok: true } })
-    } else {
-      await route.fulfill({ json: { api_key: 'sk-okapi-team-plaintext-once' } })
+  await page.route(/\/api\/teams\/9\/invites$/, async (route) => {
+    if (route.request().method() === 'GET') {
+      return route.fulfill({ json: { data: teamInvites } })
     }
+    const body = route.request().postDataJSON() as Json
+    posts.push({ path: '/api/teams/9/invites', body })
+    const id = nextInviteId++
+    const hint = typeof body.email === 'string' ? body.email : `#${String(body.user_id)}`
+    teamInvites = [
+      ...teamInvites,
+      {
+        invite_id: id,
+        invitee_hint: hint,
+        role: body.role,
+        monthly_spend_limit_micro: body.monthly_spend_limit_micro,
+        expires_at: '2026-12-31T00:00:00Z',
+        created_at: '2026-12-26T00:00:00Z',
+      },
+    ]
+    await route.fulfill({ json: { invite_id: id, team_id: 9, invitee_hint: hint } })
   })
-  const upserted = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/members'))
-  await add.click()
-  await upserted
-  expect(posts[1]).toEqual({ path: '/api/teams/9/members', body: { user_id: 42, role: 'admin', monthly_spend_limit_micro: 19_990_000 } })
-  await expect(detail.getByRole('row').filter({ hasText: 'user-42' })).toContainText('管理员')
-  // 提交后表单清空；上限留空 = 不限（null）
+  const invited = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/invites'))
+  await sendInvite.click()
+  await invited
+  expect(posts[1]).toEqual({ path: '/api/teams/9/invites', body: { email: 'bob@example.com', role: 'admin', monthly_spend_limit_micro: 19_990_000 } })
+  await expect(detail.getByRole('row').filter({ hasText: 'bob@example.com' })).toContainText('管理员')
+  // 提交后表单清空；支持用户 ID 邀请且上限留空 = 不限（null）
   await expect(member).toBeHidden()
-  await openMember.click()
+  await openInvite.click()
   await expect(member.locator('#muid')).toHaveValue('')
   await member.locator('#muid').fill('43')
-  await add.click()
+  await sendInvite.click()
   await expect(member).toBeHidden()
   await expect.poll(() => posts.length).toBe(3)
   expect(posts[2].body).toEqual({ user_id: 43, role: 'member', monthly_spend_limit_micro: null })
@@ -2057,7 +2091,6 @@ test('团队：建团提交去空格的名字，成员表单把月度上限 USD 
     const body = route.request().postDataJSON() as Json
     posts.push({ path, body })
     if (path.endsWith('/members')) {
-      members.push({ member_user_id: body.user_id, username: `user-${body.user_id}`, role: body.role, monthly_spend_limit_micro: body.monthly_spend_limit_micro, total_spend_micro: 0, month_spend_micro: 0 })
       await route.fulfill({ json: { ok: true } })
     } else {
       await route.fulfill({ json: { api_key: 'sk-okapi-team-plaintext-once' } })
