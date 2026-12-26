@@ -241,7 +241,7 @@ async fn recover_one(state: &AppState, id: String) -> anyhow::Result<Option<Stri
     }
 }
 
-fn permanent_failure(error: &okapi_ledger::LedgerError) -> bool {
+pub(crate) fn permanent_failure(error: &okapi_ledger::LedgerError) -> bool {
     use okapi_ledger::LedgerError;
     match error {
         LedgerError::InvalidSettlement

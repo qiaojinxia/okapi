@@ -22,14 +22,37 @@ pub(super) async fn admit(tx: &mut PgConnection, events: Vec<Event>) -> anyhow::
     Ok(())
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum DeliveryOutcome {
+    Empty,
+    Delivered(usize),
+    Failed(usize),
+}
+
+impl DeliveryOutcome {
+    pub(super) const fn rows(self) -> usize {
+        match self {
+            Self::Empty => 0,
+            Self::Delivered(n) | Self::Failed(n) => n,
+        }
+    }
+
+    pub(super) const fn is_failed(self) -> bool {
+        matches!(self, Self::Failed(_))
+    }
+}
+
 /// Deliver exactly the saved rows, even when fresh events arrive or a prior PG commit failed.
 ///
 /// 采用两阶段短租约（与 `nats_relay::relay_once` 同口径）：先在 <1ms 事务里写入 5 分钟租约并立即释放
 /// PG 连接与行锁，再执行 ClickHouse HTTP 写入，最后用短事务按 CAS 落盘结果；避免 CH 慢请求期间把
 /// PG 连接钉死在 `idle in transaction` 并阻塞 `VACUUM`。
-pub(super) async fn deliver_once(pg: &PgPool, ch: &ChClient) -> anyhow::Result<usize> {
+pub(super) async fn deliver_once_outcome(
+    pg: &PgPool,
+    ch: &ChClient,
+) -> anyhow::Result<DeliveryOutcome> {
     let Some(batch) = store::claim_next_batch(pg).await? else {
-        return Ok(0);
+        return Ok(DeliveryOutcome::Empty);
     };
     let lease_at = batch
         .next_retry_at
@@ -38,15 +61,14 @@ pub(super) async fn deliver_once(pg: &PgPool, ch: &ChClient) -> anyhow::Result<u
         .rows
         .as_array()
         .context("stored delivery rows must be an array")?;
-    anyhow::ensure!(
-        rows.len() == usize::try_from(batch.event_count)?,
-        "stored delivery size mismatch"
-    );
+    let event_count = usize::try_from(batch.event_count)?;
+    anyhow::ensure!(rows.len() == event_count, "stored delivery size mismatch");
     let token = format!("billing-batch-v1-{}", batch.id);
     // ClickHouse HTTP I/O runs with zero PostgreSQL transaction/connection held.
     let insert_result = ch
         .insert_json_each_row("request_log_raw", rows, &token)
         .await;
+    let failed = insert_result.is_err();
     let finalize = match insert_result {
         Ok(()) => store::complete_batch(pg, batch.id).await,
         Err(err) => {
@@ -64,5 +86,9 @@ pub(super) async fn deliver_once(pg: &PgPool, ch: &ChClient) -> anyhow::Result<u
         let _ = store::release_batch_lease(pg, batch.id, lease_at).await;
         return Err(err.into());
     }
-    Ok(usize::try_from(batch.event_count)?)
+    if failed {
+        Ok(DeliveryOutcome::Failed(event_count))
+    } else {
+        Ok(DeliveryOutcome::Delivered(event_count))
+    }
 }

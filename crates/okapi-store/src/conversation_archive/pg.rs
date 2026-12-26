@@ -130,6 +130,7 @@ pub(super) async fn get(
     pg: &PgPool,
     request_id: Uuid,
     owner_user_id: Option<i64>,
+    owner_api_key_id: Option<i64>,
 ) -> Result<Option<ArchiveRecord>, StoreError> {
     let row = sqlx::query(
         r"SELECT request_id, user_id, api_key_id, channel_id, model, requested_model,
@@ -137,10 +138,13 @@ pub(super) async fn get(
                  request_body, response_body, response_text, reasoning_text, tool_calls,
                  truncated, created_at
           FROM conversation_archives
-          WHERE request_id = $1 AND ($2::bigint IS NULL OR user_id = $2)",
+          WHERE request_id = $1
+            AND ($2::bigint IS NULL OR user_id = $2)
+            AND ($3::bigint IS NULL OR api_key_id = $3)",
     )
     .bind(request_id)
     .bind(owner_user_id)
+    .bind(owner_api_key_id)
     .fetch_optional(pg)
     .await?;
 

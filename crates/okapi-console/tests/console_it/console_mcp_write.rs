@@ -163,12 +163,18 @@ async fn mcp_write_full_scenario() {
         &env,
         "channel_create",
         json!({"name": format!("mcp-{suffix}"), "api_base": "http://127.0.0.1:9/v1",
-            "credential": "c", "models": [format!("m-{suffix}")]}),
+            "credential": "c", "models": [format!("m-{suffix}")], "priority": 7}),
     )
     .await;
     let channel_id = created["result"]["structuredContent"]["channel_id"]
         .as_i64()
         .expect("必须返回渠道 id");
+    let created_priority: i32 = sqlx::query_scalar("SELECT priority FROM channels WHERE id = $1")
+        .bind(channel_id)
+        .fetch_one(&env.pg)
+        .await
+        .unwrap();
+    assert_eq!(created_priority, 7, "channel_create 必须落实入参 priority");
     // 与 REST 同一套入参校验：未知 provider、带控制字符的名称、OAuth 渠道的裸 token 之外的垃圾都拒
     // （此前 MCP 通道一概放过，建出配置坏掉的渠道）
     let base = "http://127.0.0.1:9/v1";
@@ -252,6 +258,10 @@ async fn mcp_write_full_scenario() {
     let sc = &preview["result"]["structuredContent"];
     assert_eq!(sc["dry_run"], true);
     assert_eq!(sc["balance_after_micro"], 5_000_000);
+    let adjust_token = sc["confirm_token"]
+        .as_str()
+        .expect("dry-run 必须签发一次性 confirm_token")
+        .to_owned();
 
     let events = sqlx::query_scalar!(
         r#"SELECT COUNT(*)::bigint AS "c!" FROM billing_events WHERE user_id = $1"#,
@@ -261,6 +271,15 @@ async fn mcp_write_full_scenario() {
     .await
     .unwrap();
     assert_eq!(events, 0, "dry-run 不得产生账务事件");
+
+    // 跳过 dry-run 直接传 confirm=true（无 token）必须被服务端拦截
+    let skipped = call(
+        &env,
+        "user_adjust_balance",
+        json!({"user_id": target, "amount_micro": 5_000_000, "confirm": true}),
+    )
+    .await;
+    assert_tool_error(&skipped, "bad_request");
 
     // 与 REST 同一条金额不变量：超出 2^53-1 的值挡在入口，不一路送进账本
     let too_big = call(
@@ -273,15 +292,34 @@ async fn mcp_write_full_scenario() {
     let applied = call(
         &env,
         "user_adjust_balance",
-        json!({"user_id": target, "amount_micro": 5_000_000, "confirm": true}),
+        json!({"user_id": target, "amount_micro": 5_000_000, "confirm": true, "confirm_token": adjust_token}),
     )
     .await;
     assert_eq!(
         applied["result"]["structuredContent"]["balance_after_micro"],
         5_000_000
     );
-    // 智能体超时后原样重发 confirm=true：带同一个 idempotency_key 只入账一次，第二次回 replayed
-    let keyed = json!({"user_id": target, "amount_micro": 1_000_000, "confirm": true, "idempotency_key": "retry-1"});
+    // 一次性令牌消耗后不得复用
+    let reused = call(
+        &env,
+        "user_adjust_balance",
+        json!({"user_id": target, "amount_micro": 5_000_000, "confirm": true, "confirm_token": adjust_token}),
+    )
+    .await;
+    assert_tool_error(&reused, "bad_request");
+
+    // 智能体超时后原样重发 confirm=true：带同一个 idempotency_key + confirm_token 只入账一次，第二次回 replayed
+    let retry_preview = call(
+        &env,
+        "user_adjust_balance",
+        json!({"user_id": target, "amount_micro": 1_000_000}),
+    )
+    .await;
+    let retry_token = retry_preview["result"]["structuredContent"]["confirm_token"]
+        .as_str()
+        .expect("dry-run 必须签发 confirm_token")
+        .to_owned();
+    let keyed = json!({"user_id": target, "amount_micro": 1_000_000, "confirm": true, "confirm_token": retry_token, "idempotency_key": "retry-1"});
     let first = call(&env, "user_adjust_balance", keyed.clone()).await;
     assert_eq!(
         first["result"]["structuredContent"]["balance_after_micro"], 6_000_000,
@@ -299,8 +337,12 @@ async fn mcp_write_full_scenario() {
     .await;
     assert_eq!(bad["result"]["isError"], true, "{bad}");
 
-    // ban：dry-run 不动，confirm 后 status=2
-    let _ = call(&env, "user_ban", json!({"user_id": target})).await;
+    // ban：dry-run 不动，confirm 携令牌后 status=2
+    let ban_dry = call(&env, "user_ban", json!({"user_id": target})).await;
+    let ban_token = ban_dry["result"]["structuredContent"]["confirm_token"]
+        .as_str()
+        .expect("user_ban dry-run 必须签发 confirm_token")
+        .to_owned();
     let status = sqlx::query_scalar!(r#"SELECT status FROM users WHERE id = $1"#, target)
         .fetch_one(&env.pg)
         .await
@@ -309,7 +351,7 @@ async fn mcp_write_full_scenario() {
     let _ = call(
         &env,
         "user_ban",
-        json!({"user_id": target, "confirm": true}),
+        json!({"user_id": target, "confirm": true, "confirm_token": ban_token}),
     )
     .await;
     let status = sqlx::query_scalar!(r#"SELECT status FROM users WHERE id = $1"#, target)
@@ -331,11 +373,15 @@ async fn mcp_write_full_scenario() {
 
     let dry = call(&env, "dlq_requeue", json!({"ids": [dlq_id]})).await;
     assert_eq!(dry["result"]["structuredContent"]["dry_run"], true);
+    let dlq_token = dry["result"]["structuredContent"]["confirm_token"]
+        .as_str()
+        .expect("dlq_requeue dry-run 必须签发 confirm_token")
+        .to_owned();
 
     let done = call(
         &env,
         "dlq_requeue",
-        json!({"ids": [dlq_id], "confirm": true}),
+        json!({"ids": [dlq_id], "confirm": true, "confirm_token": dlq_token}),
     )
     .await;
     assert_eq!(done["result"]["structuredContent"]["requeued"], 1);
@@ -370,8 +416,17 @@ async fn mcp_write_full_scenario() {
 
     let dry = call(&env, "apply_pricing", json!({})).await;
     assert_eq!(dry["result"]["structuredContent"]["dry_run"], true);
+    let pricing_token = dry["result"]["structuredContent"]["confirm_token"]
+        .as_str()
+        .expect("apply_pricing dry-run 必须签发 confirm_token")
+        .to_owned();
 
-    let applied = call(&env, "apply_pricing", json!({"confirm": true})).await;
+    let applied = call(
+        &env,
+        "apply_pricing",
+        json!({"confirm": true, "confirm_token": pricing_token}),
+    )
+    .await;
     let epoch = applied["result"]["structuredContent"]["epoch"]
         .as_i64()
         .expect("必须返回新 epoch");
@@ -411,6 +466,10 @@ async fn mcp_write_full_scenario() {
     let sc = &dry["result"]["structuredContent"];
     assert_eq!(sc["dry_run"], true);
     assert!(sc["codes"].is_null(), "预览不得吐出明文码：{dry}");
+    let redeem_token = sc["confirm_token"]
+        .as_str()
+        .expect("redemption_create dry-run 必须签发 confirm_token")
+        .to_owned();
     assert_eq!(
         sqlx::query_scalar!(r#"SELECT COUNT(*)::bigint AS "c!" FROM redemption_codes"#)
             .fetch_one(&env.pg)
@@ -420,12 +479,14 @@ async fn mcp_write_full_scenario() {
         "dry-run 一张码都不许落库"
     );
 
-    let minted = call(
-        &env,
-        "redemption_create",
-        json!({"count": 3, "amount_micro": 2_000_000, "confirm": true}),
-    )
-    .await;
+    let redeem_req = json!({
+        "count": 3,
+        "amount_micro": 2_000_000,
+        "confirm": true,
+        "confirm_token": redeem_token,
+        "idempotency_key": format!("redeem-{suffix}"),
+    });
+    let minted = call(&env, "redemption_create", redeem_req.clone()).await;
     let sc = &minted["result"]["structuredContent"];
     assert_eq!(sc["dry_run"], false);
     let codes = sc["codes"].as_array().expect("确认后返回明文码");
@@ -436,6 +497,17 @@ async fn mcp_write_full_scenario() {
             .all(|c| c.as_str().unwrap().starts_with("okapi-"))
     );
     let batch = uuid::Uuid::parse_str(sc["batch_id"].as_str().unwrap()).unwrap();
+    let replayed = call(&env, "redemption_create", redeem_req).await;
+    let rep_sc = &replayed["result"]["structuredContent"];
+    assert_eq!(
+        rep_sc["replayed"], true,
+        "同幂等键重放不重复制码：{replayed}"
+    );
+    assert_eq!(rep_sc["batch_id"], batch.to_string());
+    assert!(
+        rep_sc["codes"].is_null(),
+        "重放不得再次吐出明文码：{replayed}"
+    );
     let rows = sqlx::query!(
         r#"SELECT amount_micro, status, code_hash FROM redemption_codes WHERE batch_id = $1"#,
         batch

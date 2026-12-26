@@ -7,7 +7,9 @@ use super::{
     prune_conversation_archives, reconcile_and_notify, subscriptions_tick,
     sweep_expired_reservations, transport_tick,
 };
-use okapi_kernel::sched_redis::{MaintenanceLease, ReconcileCheckpoint, SchedulerRedis};
+use okapi_kernel::sched_redis::{
+    LeaseRenew, MaintenanceLease, ReconcileCheckpoint, SchedulerRedis,
+};
 use okapi_ledger::BalanceLedger;
 use sqlx::PgPool;
 use std::time::Duration;
@@ -262,11 +264,18 @@ impl Drop for AbortOnDrop {
     }
 }
 
+/// 距离上次确权续租已逼近或超过租约 TTL 时，视为租约失效（留 2s 安全裕度防双主重叠）。
+fn lease_grace_window(lock_ttl_secs: i64) -> Duration {
+    Duration::from_secs(u64::try_from(lock_ttl_secs.saturating_sub(2).max(1)).unwrap_or(1))
+}
+
 /// 一轮维护跑完后记进 `okapi_worker_maintenance_runs_total` 的结果：工作函数自己报成败
-/// （`true` = 这一轮没有出错），被停机打断的一轮不记。领到锁时还不知道成败，不能在那时就记。
-fn round_outcome(stopped: bool, ok: bool) -> Option<&'static str> {
+/// （`true` = 这一轮没有出错），被停机打断的一轮不记，租约丢失单独记 `lease_lost`。
+fn round_outcome(stopped: bool, lease_lost: bool, ok: bool) -> Option<&'static str> {
     if stopped {
         None
+    } else if lease_lost {
+        Some("lease_lost")
     } else if ok {
         Some("ok")
     } else {
@@ -274,7 +283,7 @@ fn round_outcome(stopped: bool, ok: bool) -> Option<&'static str> {
     }
 }
 
-/// 在 Redis 分布式维护租约保护下执行一轮后台任务（含自动心跳续租与 CAS 释放）。
+/// 在 Redis 分布式维护租约保护下执行一轮后台任务（含自动心跳续租、失锁中止与 CAS 释放）。
 /// `work` 返回 `true` 表示这一轮没有出错；结果在跑完后记指标（见 [`round_outcome`]）。
 /// 返回 `true` 表示收到了停机信号，调用方应立即退出循环。
 pub(crate) fn run_leased<'a, F>(
@@ -311,30 +320,68 @@ where
             }
         };
         let heartbeat_secs = u64::try_from((lock_ttl_secs / 3).max(5)).unwrap_or(5);
+        let heartbeat_interval = Duration::from_secs(heartbeat_secs);
+        let transient_retry = Duration::from_secs(2).min(heartbeat_interval);
+        let grace = lease_grace_window(lock_ttl_secs);
+        let (lost_tx, mut lost_rx) = tokio::sync::watch::channel(false);
+        let has_lease = token.is_some();
         let heartbeat = token.as_ref().map(|token| {
             let sched = sched.clone();
             let token = token.clone();
             AbortOnDrop(tokio::spawn(async move {
-                let mut renew = tokio::time::interval(Duration::from_secs(heartbeat_secs));
-                renew.tick().await;
+                let mut last_confirmed = tokio::time::Instant::now();
+                let mut next_wait = heartbeat_interval;
                 loop {
-                    renew.tick().await;
-                    if !sched.maintenance_extend(job, &token, lock_ttl_secs).await {
-                        tracing::warn!(job, "maintenance lease heartbeat lost");
-                        return;
+                    tokio::time::sleep(next_wait).await;
+                    match sched
+                        .maintenance_extend_status(job, &token, lock_ttl_secs)
+                        .await
+                    {
+                        LeaseRenew::Extended => {
+                            last_confirmed = tokio::time::Instant::now();
+                            next_wait = heartbeat_interval;
+                        }
+                        LeaseRenew::Lost => {
+                            tracing::warn!(job, "maintenance lease lost; cancelling in-flight round");
+                            let _ = lost_tx.send(true);
+                            return;
+                        }
+                        LeaseRenew::TransientError => {
+                            if last_confirmed.elapsed() >= grace {
+                                tracing::warn!(
+                                    job,
+                                    "maintenance lease extend failed until TTL expiry; cancelling in-flight round"
+                                );
+                                let _ = lost_tx.send(true);
+                                return;
+                            }
+                            next_wait = transient_retry;
+                        }
                     }
                 }
             }))
         });
-        let (stopped, ok) = tokio::select! {
-            _ = stop.changed() => (true, false),
-            ok = &mut work => (false, ok),
+        let wait_lost = async {
+            if !has_lease {
+                std::future::pending::<()>().await;
+                return;
+            }
+            while !*lost_rx.borrow() {
+                if lost_rx.changed().await.is_err() {
+                    std::future::pending::<()>().await;
+                }
+            }
+        };
+        let (stopped, lease_lost, ok) = tokio::select! {
+            _ = stop.changed() => (true, false, false),
+            () = wait_lost => (false, true, false),
+            ok = &mut work => (false, false, ok),
         };
         drop(heartbeat);
-        if let Some(token) = token {
+        if !lease_lost && let Some(token) = token {
             sched.maintenance_release(job, &token).await;
         }
-        if let Some(outcome) = round_outcome(stopped, ok) {
+        if let Some(outcome) = round_outcome(stopped, lease_lost, ok) {
             okapi_kernel::metrics::global().record_worker_maintenance(job, outcome);
         }
         stopped
@@ -738,9 +785,16 @@ mod tests {
     /// 指标在一轮跑完后按成败记，不在领到锁时记「ran」：失败的一轮要能从监控上看出来。
     #[test]
     fn round_outcome_reports_success_or_failure_after_the_round() {
-        assert_eq!(round_outcome(false, true), Some("ok"));
-        assert_eq!(round_outcome(false, false), Some("failed"));
-        assert_eq!(round_outcome(true, false), None, "停机打断的一轮不记");
+        assert_eq!(round_outcome(false, false, true), Some("ok"));
+        assert_eq!(round_outcome(false, false, false), Some("failed"));
+        assert_eq!(round_outcome(false, true, false), Some("lease_lost"));
+        assert_eq!(
+            round_outcome(true, false, false),
+            None,
+            "停机打断的一轮不记"
+        );
+        assert_eq!(lease_grace_window(120), Duration::from_secs(118));
+        assert_eq!(lease_grace_window(1), Duration::from_secs(1));
     }
 
     #[test]

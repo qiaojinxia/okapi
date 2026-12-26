@@ -118,6 +118,17 @@ impl SchedulerRedis {
             tracing::warn!(error = %err, "auth_del 单 key 版本递增失败（依赖 60s TTL 兜底）");
         }
     }
+
+    /// 批量精确失效一组 key / 会话缓存（单用户或单团队成员变更时使用），避免跨租户缓存雪崩。
+    pub async fn auth_del_many(&self, key_hashes: &[String]) {
+        use futures::StreamExt as _;
+        if key_hashes.is_empty() {
+            return;
+        }
+        futures::stream::iter(key_hashes.iter().map(String::as_str))
+            .for_each_concurrent(16, |hash| self.auth_del(hash))
+            .await;
+    }
 }
 
 fn decode_if_valid(payload: &str, current: AuthVersion) -> Option<AuthedKey> {

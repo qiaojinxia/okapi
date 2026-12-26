@@ -109,6 +109,79 @@ fn single_header<'a>(
     Ok(value)
 }
 
+struct NativeOrderReq<'a> {
+    api: &'a str,
+    site: &'a str,
+    order_no: &'a str,
+    item_name: &'a str,
+    total_cents: i64,
+}
+
+async fn request_native_code_url(
+    pass: &PassUpstream,
+    cfg: &WechatCfg,
+    private_key: &aws_lc_rs::signature::RsaKeyPair,
+    req: NativeOrderReq<'_>,
+) -> Result<String, AppError> {
+    let url = format!("{}{NATIVE_PATH}", req.api);
+    let parsed_url = reqwest::Url::parse(&url).map_err(|_| AppError::internal())?;
+    let canonical_path = match parsed_url.query() {
+        Some(q) => format!("{}?{q}", parsed_url.path()),
+        None => parsed_url.path().to_owned(),
+    };
+    let notify_url = format!("{}/pay/callback/wechat", req.site);
+    let body = json!({
+        "appid": cfg.appid,
+        "mchid": cfg.mchid,
+        "description": req.item_name,
+        "out_trade_no": req.order_no,
+        "notify_url": notify_url,
+        "amount": {
+            "total": req.total_cents,
+            "currency": "CNY",
+        },
+    })
+    .to_string();
+    let timestamp = chrono::Utc::now().timestamp();
+    let nonce_str: String = rand::rng()
+        .sample_iter(&Alphanumeric)
+        .take(32)
+        .map(char::from)
+        .collect();
+    let auth = build_authorization(
+        cfg,
+        private_key,
+        "POST",
+        &canonical_path,
+        timestamp,
+        &nonce_str,
+        &body,
+    )?;
+
+    let resp = pass
+        .probe(PassRequest {
+            method: axum::http::Method::POST,
+            url,
+            auth_header: "authorization".to_owned(),
+            auth_value: auth,
+            content_type: Some("application/json".to_owned()),
+            body: bytes::Bytes::from(body),
+            proxy_url: None,
+            extra_headers: vec![
+                ("accept".to_owned(), "application/json".to_owned()),
+                ("user-agent".to_owned(), "okapi-payment/1.0".to_owned()),
+            ],
+        })
+        .await;
+    let payload = validation::read_pass_json(resp).await?;
+    payload
+        .get("code_url")
+        .and_then(Value::as_str)
+        .filter(|u| validation::valid_qr_url(u, &["weixin", "https"]))
+        .map(str::to_owned)
+        .ok_or_else(validation::gateway_error)
+}
+
 pub(super) async fn create_order(
     state: &CoreState,
     pass: &PassUpstream,
@@ -151,62 +224,26 @@ pub(super) async fn create_order(
     )
     .await?;
 
-    let url = format!("{api}{NATIVE_PATH}");
-    let parsed_url = reqwest::Url::parse(&url).map_err(|_| AppError::internal())?;
-    let canonical_path = match parsed_url.query() {
-        Some(q) => format!("{}?{q}", parsed_url.path()),
-        None => parsed_url.path().to_owned(),
-    };
-    let notify_url = format!("{site}/pay/callback/wechat");
-    let body = json!({
-        "appid": cfg.appid,
-        "mchid": cfg.mchid,
-        "description": item_name,
-        "out_trade_no": order_no,
-        "notify_url": notify_url,
-        "amount": {
-            "total": total,
-            "currency": "CNY",
-        },
-    })
-    .to_string();
-    let timestamp = chrono::Utc::now().timestamp();
-    let nonce_str: String = rand::rng()
-        .sample_iter(&Alphanumeric)
-        .take(32)
-        .map(char::from)
-        .collect();
-    let auth = build_authorization(
+    let code_url = match request_native_code_url(
+        pass,
         &cfg,
         &private_key,
-        "POST",
-        &canonical_path,
-        timestamp,
-        &nonce_str,
-        &body,
-    )?;
-
-    let resp = pass
-        .probe(PassRequest {
-            method: axum::http::Method::POST,
-            url,
-            auth_header: "authorization".to_owned(),
-            auth_value: auth,
-            content_type: Some("application/json".to_owned()),
-            body: bytes::Bytes::from(body),
-            proxy_url: None,
-            extra_headers: vec![
-                ("accept".to_owned(), "application/json".to_owned()),
-                ("user-agent".to_owned(), "okapi-payment/1.0".to_owned()),
-            ],
-        })
-        .await;
-    let payload = validation::read_pass_json(resp).await?;
-    let code_url = payload
-        .get("code_url")
-        .and_then(Value::as_str)
-        .filter(|u| validation::valid_qr_url(u, &["weixin", "https"]))
-        .ok_or_else(validation::gateway_error)?;
+        NativeOrderReq {
+            api: &api,
+            site: &site,
+            order_no,
+            item_name,
+            total_cents: total,
+        },
+    )
+    .await
+    {
+        Ok(url) => url,
+        Err(err) => {
+            let _ = okapi_store::payments::cancel_failed_order(&state.pg, order_no).await;
+            return Err(err);
+        }
+    };
 
     Ok(json!({
         "order_no": order_no,

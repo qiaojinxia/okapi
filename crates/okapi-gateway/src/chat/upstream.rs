@@ -62,7 +62,10 @@ fn extract_effort_source_hints(source: &serde_json::Value) -> serde_json::Value 
             serde_json::json!({ "effort": effort }),
         );
     }
-    if obj.contains_key("thinking") {
+    if obj
+        .get("thinking")
+        .is_some_and(|v| !v.is_null() && *v != serde_json::Value::Bool(false))
+    {
         hints.insert("thinking".into(), serde_json::Value::Bool(true));
     }
     if source
@@ -483,43 +486,172 @@ fn with_anthropic_default_cap_value(
 }
 
 /// 渠道字段透传控制（new-api rc.23 #6847 对齐）：先剥除配置的顶层字段，再浅合并强制注入的字段。
-/// 方言无关（对入口原文生效，转换路径自然继承）；受保护键两边都不动（防误配打断主链）。
+/// 方言无关（对入口原文生效，转换路径自然继承）；受保护键两边都不动（防误配打断主链与计费边界）。
 /// 两项都没配时不解析（缺省零开销）；配了也只解析一次。
 pub(super) fn adjust_request_fields_value(
     value: &mut serde_json::Value,
     strip: &[String],
     inject: &serde_json::Map<String, serde_json::Value>,
 ) -> bool {
-    const STRIP_PROTECTED: [&str; 5] = [
-        "model",
-        "messages",
-        "stream",
-        "previous_response_id",
-        "conversation",
-    ];
-    const INJECT_PROTECTED: [&str; 6] = [
-        "model",
-        "messages",
-        "stream",
-        "provider",
-        "previous_response_id",
-        "conversation",
-    ];
+    use okapi_providers::request_overrides::{PROTECTED_INJECT_FIELDS, PROTECTED_STRIP_FIELDS};
+
     let Some(obj) = value.as_object_mut() else {
         return false;
     };
     let mut changed = false;
     for field in strip {
-        if !STRIP_PROTECTED.contains(&field.as_str()) && obj.remove(field).is_some() {
+        if !PROTECTED_STRIP_FIELDS.contains(&field.as_str()) && obj.remove(field).is_some() {
             changed = true;
         }
     }
     for (key, val) in inject {
-        if !INJECT_PROTECTED.contains(&key.as_str()) {
-            obj.insert(key.clone(), val.clone());
+        if !PROTECTED_INJECT_FIELDS.contains(&key.as_str()) {
+            let mut sanitized = val.clone();
+            if matches!(key.as_str(), "generationConfig" | "generation_config")
+                && let Some(nested) = sanitized.as_object_mut()
+            {
+                nested.remove("candidateCount");
+                nested.remove("candidate_count");
+            }
+            obj.insert(key.clone(), sanitized);
             changed = true;
         }
     }
+    changed
+}
+
+#[derive(Debug, Clone, Copy)]
+enum OutputCapSlot {
+    MaxTokens,
+    MaxCompletionTokens,
+    MaxOutputTokens,
+    GeminiCamel,
+    GeminiSnake,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct OutputCapSnapshot {
+    slot: OutputCapSlot,
+    value: u64,
+}
+
+fn extract_output_cap(value: &serde_json::Value) -> Option<OutputCapSnapshot> {
+    let obj = value.as_object()?;
+    for (key, slot) in [
+        ("max_completion_tokens", OutputCapSlot::MaxCompletionTokens),
+        ("max_tokens", OutputCapSlot::MaxTokens),
+        ("max_output_tokens", OutputCapSlot::MaxOutputTokens),
+    ] {
+        if let Some(v) = obj.get(key).and_then(serde_json::Value::as_u64) {
+            return Some(OutputCapSnapshot { slot, value: v });
+        }
+    }
+    if let Some(v) = obj
+        .get("generationConfig")
+        .and_then(|g| g.get("maxOutputTokens"))
+        .and_then(serde_json::Value::as_u64)
+    {
+        return Some(OutputCapSnapshot {
+            slot: OutputCapSlot::GeminiCamel,
+            value: v,
+        });
+    }
+    if let Some(v) = obj
+        .get("generation_config")
+        .and_then(|g| g.get("max_output_tokens"))
+        .and_then(serde_json::Value::as_u64)
+    {
+        return Some(OutputCapSnapshot {
+            slot: OutputCapSlot::GeminiSnake,
+            value: v,
+        });
+    }
+    None
+}
+
+fn clamp_cap_slot(slot: &mut serde_json::Value, max_allowed: u64, changed: &mut bool) -> bool {
+    if slot.is_null() {
+        return false;
+    }
+    match slot.as_u64() {
+        Some(v) if v > 0 && v <= max_allowed => true,
+        _ => {
+            *slot = serde_json::json!(max_allowed);
+            *changed = true;
+            true
+        }
+    }
+}
+
+/// 准入后防线：渠道级字段增删或 `request_overrides` 只能单调收紧输出上限，绝不允许突破预扣上限或删除既有上限。
+fn enforce_admitted_output_cap(
+    value: &mut serde_json::Value,
+    pre_cap: Option<OutputCapSnapshot>,
+    admitted_cap: u32,
+) -> bool {
+    let Some(obj) = value.as_object_mut() else {
+        return false;
+    };
+    let max_allowed = pre_cap
+        .map_or(u64::from(admitted_cap), |prev| {
+            prev.value.min(u64::from(admitted_cap))
+        })
+        .max(1);
+    let mut changed = false;
+    let mut has_cap = false;
+
+    for key in ["max_tokens", "max_completion_tokens", "max_output_tokens"] {
+        if let Some(entry) = obj.get_mut(key) {
+            has_cap |= clamp_cap_slot(entry, max_allowed, &mut changed);
+        }
+    }
+    for (parent, child) in [
+        ("generationConfig", "maxOutputTokens"),
+        ("generation_config", "max_output_tokens"),
+    ] {
+        if let Some(entry) = obj
+            .get_mut(parent)
+            .and_then(serde_json::Value::as_object_mut)
+            .and_then(|nested| nested.get_mut(child))
+        {
+            has_cap |= clamp_cap_slot(entry, max_allowed, &mut changed);
+        }
+    }
+
+    if !has_cap && let Some(prev) = pre_cap {
+        let restored = serde_json::json!(max_allowed);
+        match prev.slot {
+            OutputCapSlot::MaxTokens => {
+                obj.insert("max_tokens".to_owned(), restored);
+            }
+            OutputCapSlot::MaxCompletionTokens => {
+                obj.insert("max_completion_tokens".to_owned(), restored);
+            }
+            OutputCapSlot::MaxOutputTokens => {
+                obj.insert("max_output_tokens".to_owned(), restored);
+            }
+            OutputCapSlot::GeminiCamel => {
+                if let Some(nested) = obj
+                    .entry("generationConfig")
+                    .or_insert_with(|| serde_json::json!({}))
+                    .as_object_mut()
+                {
+                    nested.insert("maxOutputTokens".to_owned(), restored);
+                }
+            }
+            OutputCapSlot::GeminiSnake => {
+                if let Some(nested) = obj
+                    .entry("generation_config")
+                    .or_insert_with(|| serde_json::json!({}))
+                    .as_object_mut()
+                {
+                    nested.insert("max_output_tokens".to_owned(), restored);
+                }
+            }
+        }
+        changed = true;
+    }
+
     changed
 }
 
@@ -596,6 +728,7 @@ fn shape_and_maybe_verify(
         }
     };
     let mut changed = false;
+    let pre_cap = extract_output_cap(&value);
     if bill.prefs.directive_present {
         changed |= super::super::routing_prefs::strip_value(&mut value);
     }
@@ -628,6 +761,9 @@ fn shape_and_maybe_verify(
             .map_err(|rej| UpstreamError::Build(rej.encode_build_reason()))?;
         changed |= outcome.body_changed;
         header_patch = outcome.headers;
+    }
+    if needs_fields || override_rules.is_some() {
+        changed |= enforce_admitted_output_cap(&mut value, pre_cap, bill.completion_cap);
     }
     if let Some(parent) = &bill.response_parent
         && value

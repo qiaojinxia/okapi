@@ -173,11 +173,8 @@ pub async fn assign_key(
     let (actor, scope) = guard_scoped(&state, &headers, permissions::CHANNEL_WRITE).await?;
     ensure_group(&state, &code, &actor, scope).await?;
     ensure_proxy(&state, req.proxy_id, &actor, scope).await?;
-    let channel_id: i64 = sqlx::query_scalar("SELECT channel_id FROM channel_keys WHERE id = $1")
-        .bind(req.key_id)
-        .fetch_optional(&state.pg)
-        .await
-        .map_err(okapi_store::StoreError::from)?
+    let channel_id = egress::channel_id_of_key(&state.pg, req.key_id)
+        .await?
         .ok_or_else(not_found)?;
     ensure_channel_owner(&state, channel_id, &actor, scope).await?;
     egress::assign_key(&state.pg, req.key_id, req.proxy_id).await?;

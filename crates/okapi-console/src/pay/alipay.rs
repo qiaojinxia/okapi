@@ -162,7 +162,7 @@ pub(super) async fn create_order(
     params.insert("timestamp", alipay_timestamp());
     params.insert("version", "1.0".to_owned());
 
-    match product {
+    let result = match product {
         Product::Page => build_page_order(
             params,
             &private_key,
@@ -184,7 +184,11 @@ pub(super) async fn create_order(
             )
             .await
         }
+    };
+    if result.is_err() {
+        let _ = okapi_store::payments::cancel_failed_order(&state.pg, order_no).await;
     }
+    result
 }
 
 fn build_page_order(

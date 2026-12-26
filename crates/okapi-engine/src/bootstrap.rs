@@ -146,6 +146,7 @@ fn build_routing_caches() -> state::RoutingCaches {
             .time_to_live(Duration::from_mins(1))
             .build(),
         sync_cursor: Arc::default(),
+        instance_id: Arc::from(uuid::Uuid::new_v4().to_string()),
     }
 }
 

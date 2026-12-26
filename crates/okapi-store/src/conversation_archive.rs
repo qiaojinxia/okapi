@@ -167,8 +167,19 @@ pub async fn get_by_request_id(
     request_id: Uuid,
     owner_user_id: Option<i64>,
 ) -> Result<Option<ArchiveRecord>, StoreError> {
+    get_by_request_id_scoped(pg_pool, ch_client, request_id, owner_user_id, None).await
+}
+
+/// 按 `request_id` 读取完整对话存档，并支持按 `owner_user_id` 与 `owner_api_key_id` 同时隔离。
+pub async fn get_by_request_id_scoped(
+    pg_pool: &PgPool,
+    ch_client: Option<&ChClient>,
+    request_id: Uuid,
+    owner_user_id: Option<i64>,
+    owner_api_key_id: Option<i64>,
+) -> Result<Option<ArchiveRecord>, StoreError> {
     if let Some(ch_client) = ch_client {
-        match ch::get(ch_client, request_id, owner_user_id).await {
+        match ch::get(ch_client, request_id, owner_user_id, owner_api_key_id).await {
             Ok(Some(rec)) => return Ok(Some(rec)),
             // 不在 ClickHouse：可能是 ClickHouse 写失败时落进 PG 的那几条
             Ok(None) => {}
@@ -178,7 +189,7 @@ pub async fn get_by_request_id(
             Err(err) => return Err(err),
         }
     }
-    pg::get(pg_pool, request_id, owner_user_id).await
+    pg::get(pg_pool, request_id, owner_user_id, owner_api_key_id).await
 }
 
 /// 分页检索对话存档列表。

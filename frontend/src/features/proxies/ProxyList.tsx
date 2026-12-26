@@ -15,7 +15,7 @@ import { TBody, THead, Table, Td, Th, Tr } from '@/components/ui/table'
 import { toast } from '@/components/ui/toast'
 import { Tooltip } from '@/components/ui/tooltip'
 import { formatBytes, formatCount } from '@/features/monitor/format'
-import { usePermission } from '@/hooks/use-auth'
+import { usePermissionScope } from '@/hooks/use-auth'
 import { pagedPath, usePagedQuery } from '@/hooks/use-paged-query'
 import type { Paged } from '@/hooks/use-paged-query'
 import { apiFetch } from '@/lib/api'
@@ -165,7 +165,7 @@ function TrafficCell({ row, updatedAt }: { row?: ProxyTraffic; updatedAt: number
 
 export function ProxyList() {
   const { t, i18n } = useTranslation()
-  const writable = usePermission()('channel.write')
+  const writable = usePermissionScope()('channel.write') !== 'denied'
   const queryClient = useQueryClient()
   const { confirm, dialog } = useConfirm()
   const [drawer, setDrawer] = useState<{ proxy?: ProxyRow } | null>(null)

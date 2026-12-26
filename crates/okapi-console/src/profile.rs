@@ -1,23 +1,11 @@
 //! Session-owned profile editing. API keys cannot change their owner's identity.
 use crate::console_auth::authenticate;
-use axum::{
-    Json,
-    extract::State,
-    http::{HeaderMap, StatusCode},
-};
+use axum::{Json, extract::State, http::HeaderMap};
 use okapi_kernel::error::AppError;
 use okapi_kernel::extract::Json as ExtractJson;
 use okapi_kernel::state::CoreState;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{Value, json};
-
-#[derive(sqlx::FromRow, Serialize)]
-struct Profile {
-    username: String,
-    email: Option<String>,
-    language: String,
-    created_at: chrono::DateTime<chrono::Utc>,
-}
 
 async fn owner(state: &CoreState, headers: &HeaderMap) -> Result<i64, AppError> {
     let key = authenticate(state, headers).await?;
@@ -33,8 +21,8 @@ pub async fn get(
     headers: HeaderMap,
 ) -> Result<Json<Value>, AppError> {
     let user_id = owner(&state, &headers).await?;
-    let row = sqlx::query_as::<_, Profile>("SELECT username,email,language,created_at FROM users WHERE id=$1 AND deleted_at IS NULL AND status=1 AND kind='user'")
-        .bind(user_id).fetch_optional(&state.pg).await.map_err(okapi_store::StoreError::from)?
+    let row = okapi_store::identity::get_user_profile(&state.pg, user_id)
+        .await?
         .ok_or_else(|| AppError::unauthorized(okapi_api::codes::INVALID_API_KEY))?;
     Ok(Json(json!(row)))
 }
@@ -57,14 +45,10 @@ pub async fn update(
     if !matches!(req.language.as_str(), "auto" | "zh-CN" | "en") {
         return Err(AppError::bad_request().with_param("language"));
     }
-    let row = sqlx::query_as::<_, Profile>("UPDATE users SET username=$2,language=$3,updated_at=now() WHERE id=$1 AND deleted_at IS NULL AND status=1 AND kind='user' RETURNING username,email,language,created_at")
-        .bind(user_id).bind(&username).bind(&req.language).fetch_optional(&state.pg).await
-        .map_err(|error| {
-            if error.as_database_error().is_some_and(sqlx::error::DatabaseError::is_unique_violation) {
-                AppError::new(StatusCode::CONFLICT, "profile_username_taken")
-            } else { okapi_store::StoreError::from(error).into() }
-        })?
-        .ok_or_else(|| AppError::unauthorized(okapi_api::codes::INVALID_API_KEY))?;
+    let row =
+        okapi_store::identity::update_user_profile(&state.pg, user_id, &username, &req.language)
+            .await?
+            .ok_or_else(|| AppError::unauthorized(okapi_api::codes::INVALID_API_KEY))?;
     super::audit::record_event(
         &state,
         &format!("user:{user_id}"),

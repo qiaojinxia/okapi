@@ -99,6 +99,10 @@ pub async fn test_proxy(
     let url = egress::proxy_url(&state.pg, id, state.master_key.as_deref())
         .await?
         .ok_or_else(not_found)?;
+    if scope == okapi_store::auth::PermScope::Own {
+        let (_, endpoint) = parse_url(&url)?;
+        okapi_kernel::ssrf::validate_proxy_host(&state.pg, &endpoint.host, endpoint.port).await?;
+    }
     let (result, outcome) = run_probe(&http, &url, &target).await;
     let record = match &outcome {
         ProbeOutcome::Ok(r) => egress::ProbeRecord {
@@ -143,8 +147,11 @@ pub async fn test_proxy_url(
     headers: HeaderMap,
     ExtractJson(req): ExtractJson<ProbeUrlReq>,
 ) -> Result<Json<Value>, AppError> {
-    let (_actor, _) = guard_scoped(&state, &headers, permissions::CHANNEL_WRITE).await?;
-    let (url, _) = parse_url(&req.url)?;
+    let (_actor, scope) = guard_scoped(&state, &headers, permissions::CHANNEL_WRITE).await?;
+    let (url, endpoint) = parse_url(&req.url)?;
+    if scope == okapi_store::auth::PermScope::Own {
+        okapi_kernel::ssrf::validate_proxy_host(&state.pg, &endpoint.host, endpoint.port).await?;
+    }
     let target = probe_target(&state, req.target.as_deref()).await?;
     let (result, _) = run_probe(&http, &url, &target).await;
     Ok(Json(result))

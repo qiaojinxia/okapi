@@ -427,8 +427,6 @@ mod tests {
             "crates/okapi-providers/src/image_store.rs",
             // 自行执行 lookup_host + public_ip（含 FetchPolicy.trusted）+ resolve_to_addrs。
             "crates/okapi-providers/src/image_store/fetch.rs",
-            // 既有直连构造点（未挂 GuardedResolver）；后续单独评估并连同集成测试收口。
-            "crates/okapi-providers/src/batch/transport.rs",
         ];
         let workspace = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
@@ -487,7 +485,7 @@ mod tests {
         // 其余 crate 对裸 SQL 实行增量棘轮上限（只降不升），避免查询继续散落到上层。
         const SQL_OWNER_CRATES: &[&str] = &["okapi-store", "okapi-ledger"];
         const LEGACY_CAPS: &[(&str, usize)] = &[
-            ("okapi-console", 71),
+            ("okapi-console", 63),
             ("okapi-kernel", 4), // ops/probes.rs
         ];
         let crates_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

@@ -479,6 +479,35 @@ pub async fn find_user_session_actor(
     }))
 }
 
+/// 列出指定用户拥有或作为团队成员持有的全部活跃 API key 哈希，供单用户局部失效鉴权缓存使用。
+pub async fn user_key_hashes(pool: &PgPool, user_id: i64) -> Result<Vec<String>, StoreError> {
+    let hashes: Vec<String> = sqlx::query_scalar(
+        "SELECT key_hash FROM api_keys
+         WHERE (user_id = $1 OR member_user_id = $1) AND deleted_at IS NULL",
+    )
+    .bind(user_id)
+    .fetch_all(pool)
+    .await?;
+    Ok(hashes)
+}
+
+/// 列出某团队下指定成员的全部活跃团密钥哈希，避免调限额/成员变更触发全站 `auth_flush`。
+pub async fn team_member_key_hashes(
+    pool: &PgPool,
+    team_id: i64,
+    member_user_id: i64,
+) -> Result<Vec<String>, StoreError> {
+    let hashes: Vec<String> = sqlx::query_scalar(
+        "SELECT key_hash FROM api_keys
+         WHERE user_id = $1 AND member_user_id = $2 AND deleted_at IS NULL",
+    )
+    .bind(team_id)
+    .bind(member_user_id)
+    .fetch_all(pool)
+    .await?;
+    Ok(hashes)
+}
+
 /// 合并 `user_admin_roles` 与遗留 `users.admin_role_id` 指向的所有自定义角色权限（去重并集）。
 /// 普通用户（且未挂遗留角色）与 `super_admin` 跳过额外查询，不增加数据面热路径开销。
 async fn resolve_actor_permissions(

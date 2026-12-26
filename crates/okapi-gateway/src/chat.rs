@@ -61,8 +61,10 @@ use self::input::PDF_MAX_PAGES;
 use self::input::PDF_PAGE_TOKENS;
 #[cfg(test)]
 use self::input::media_tokens;
-use self::input::{IMAGE_INPUT_TOKENS, attachment_tokens, image_inputs, lost_tools, parse_checked};
+#[cfg(test)]
+use self::input::{attachment_tokens, image_inputs};
 pub(super) use self::input::{check_input, request_features};
+use self::input::{lost_tools, media_tokens_async, parse_checked};
 #[cfg(test)]
 use self::json::non_stream_content_chars;
 use self::json::{RespMeta, attempt_json, capture_chunk_meta, upstream_passthrough_response};
@@ -122,6 +124,9 @@ struct ProbeInfo {
     /// prompt 精确分词结果（tiktoken；预扣与密度的共同输入）。
     prompt_tokens: u32,
     prompt_chars: usize,
+    /// 可选预计算媒体 token（图片 + 附件）：Responses WS 对展开后的历史体提前算好后传入，
+    /// HTTP 入口留 `None` 由 `prepare_chat` 对已解析请求体统一计算。
+    media_tokens: Option<u32>,
     /// L2 会话标识（头优先，缺省消息前缀哈希）。
     session: Option<String>,
     /// 请求特征（能力感知路由输入，§3.8）。

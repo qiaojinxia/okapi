@@ -109,6 +109,7 @@ pub(super) async fn get(
     ch: &ChClient,
     request_id: Uuid,
     owner_user_id: Option<i64>,
+    owner_api_key_id: Option<i64>,
 ) -> Result<Option<ArchiveRecord>, StoreError> {
     super::ensure_ch_table(ch).await?;
     // 不带 FINAL：24.8 在 FINAL 下既不自动 PREWHERE，也不用跳数索引，一次点查会把该用户全部存档的正文读一遍
@@ -124,11 +125,17 @@ pub(super) async fn get(
     );
     let req_str = request_id.to_string();
     let uid_str;
+    let kid_str;
     let mut params: Vec<(&str, &str)> = vec![("req_id", &req_str)];
     if let Some(uid) = owner_user_id {
         uid_str = uid.max(0).to_string();
         sql.push_str(" AND user_id = toUInt64({uid:String})");
         params.push(("uid", &uid_str));
+    }
+    if let Some(kid) = owner_api_key_id {
+        kid_str = kid.max(0).to_string();
+        sql.push_str(" AND api_key_id = toUInt64({kid:String})");
+        params.push(("kid", &kid_str));
     }
     sql.push_str(" ORDER BY created_at DESC LIMIT 1");
     let rows = ch.query_with_params(&sql, &params).await?;

@@ -46,7 +46,16 @@ pub(crate) async fn authenticate(
     let Some(sid) = session_id(headers) else {
         return okapi_kernel::auth::authenticate(state, headers).await;
     };
-    let user_id = super::auth_web::session_user(state, &sid).await?;
+    authenticate_session(state, &sid).await
+}
+
+/// 验证浏览器会话并加载活跃用户身份（缓存走 `sess:{sha256(sid)}` + `auth:ver`）。
+/// 封禁或软删除用户统一拒绝，避免仅凭残留 Redis 会话继续访问控制面接口。
+pub(crate) async fn authenticate_session(
+    state: &CoreState,
+    sid: &str,
+) -> Result<Arc<AuthedKey>, AppError> {
+    let user_id = super::auth_web::session_user(state, sid).await?;
     let hash = hex::encode(Sha256::digest(sid.as_bytes()));
     let cache_key = format!("sess:{hash}");
     let authed = if let Some(hit) = state.sched.auth_get(&cache_key).await {
@@ -80,11 +89,69 @@ pub(crate) async fn authenticate(
     Ok(authed)
 }
 
+/// 仅失效指定用户的 API key 与 Web 会话鉴权缓存，避免普通用户的订阅/兑换/团队操作冲掉全站缓存。
+/// 若 PG 查询键列表失败，则安全回退至全局 `auth_flush`（fail-safe）。
+pub(crate) async fn invalidate_user_auth(state: &CoreState, user_id: i64) {
+    let mut cache_keys = match okapi_store::auth::user_key_hashes(&state.pg, user_id).await {
+        Ok(hashes) => hashes,
+        Err(err) => {
+            tracing::warn!(user_id, error = %err, "加载用户密钥哈希失败，退回全局 auth_flush");
+            state.sched.auth_flush().await;
+            return;
+        }
+    };
+    for session in state.sched.web_session_list(user_id).await {
+        let hash = hex::encode(Sha256::digest(session.sid.as_bytes()));
+        cache_keys.push(format!("sess:{hash}"));
+    }
+    state.sched.auth_del_many(&cache_keys).await;
+}
+
+/// 仅失效某团队下指定成员的团密钥鉴权缓存，禁止普通团队管理触发全局 `auth_flush`。
+pub(crate) async fn invalidate_team_member_auth(
+    state: &CoreState,
+    team_id: i64,
+    member_user_id: i64,
+) {
+    match okapi_store::auth::team_member_key_hashes(&state.pg, team_id, member_user_id).await {
+        Ok(hashes) => state.sched.auth_del_many(&hashes).await,
+        Err(err) => {
+            tracing::warn!(
+                team_id,
+                member_user_id,
+                error = %err,
+                "加载团成员密钥哈希失败（依赖 60s TTL 兜底）"
+            );
+        }
+    }
+}
+
+/// 委派团密钥或受限个人子密钥只能访问自身对应的单把密钥视图，不得放宽至 `scope=user` 或切换查询他钥。
+#[must_use]
+pub(crate) fn pinned_portal_key_id(key: &AuthedKey) -> Option<i64> {
+    (key.key_id > 0 && (key.member_user_id.is_some() || key.is_restricted())).then_some(key.key_id)
+}
+
+/// 计算门户数据接口的有效视图口径：`true` = 钱包主体级（`user`），`false` = 单密钥级（`key`）。
+/// - 委派团密钥与受限子密钥恒锁定为单密钥视角（`false`）；
+/// - 浏览器主会话（`key_id == 0`）不对应单把密钥，恒为钱包主体视角（`true`）；
+/// - 未受限主账户 API key 按请求参数切换。
+#[must_use]
+pub(crate) fn portal_user_scope(key: &AuthedKey, requested_user_scope: bool) -> bool {
+    if pinned_portal_key_id(key).is_some() {
+        false
+    } else if key.key_id == 0 {
+        true
+    } else {
+        requested_user_scope
+    }
+}
+
 /// 浏览器 Cookie 写操作同源检查（CSRF 防护）。
 ///
 /// 仅在状态变更方法（`POST`/`PUT`/`PATCH`/`DELETE`）且请求以 `okapi_session` Cookie 鉴权
 /// （未携带 API key 头）时生效：
-/// - 拒绝 `Sec-Fetch-Site: cross-site`；
+/// - 拒绝 `Sec-Fetch-Site: cross-site` 与 `same-site`（阻断跨站及同主域兄弟子域 CSRF）；
 /// - 若存在 `Origin` 头，拒绝与当前 `Host` 不一致的跨源请求。
 pub(crate) async fn csrf_guard(request: Request<Body>, next: Next) -> Response {
     if is_csrf_violation(request.method(), request.uri().path(), request.headers()) {
@@ -109,7 +176,9 @@ fn is_csrf_violation(method: &Method, path: &str, headers: &HeaderMap) -> bool {
     if headers
         .get("sec-fetch-site")
         .and_then(|v| v.to_str().ok())
-        .is_some_and(|site| site.eq_ignore_ascii_case("cross-site"))
+        .is_some_and(|site| {
+            site.eq_ignore_ascii_case("cross-site") || site.eq_ignore_ascii_case("same-site")
+        })
     {
         return true;
     }
@@ -181,6 +250,17 @@ mod tests {
             &cross_fetch
         ));
 
+        let same_site_subdomain = headers_with(&[
+            ("cookie", "okapi_session=abc"),
+            ("sec-fetch-site", "same-site"),
+            ("host", "api.example.com"),
+        ]);
+        assert!(is_csrf_violation(
+            &Method::POST,
+            "/api/me/keys",
+            &same_site_subdomain
+        ));
+
         let cross_origin = headers_with(&[
             ("cookie", "okapi_session=abc"),
             ("origin", "https://evil.example"),
@@ -239,5 +319,57 @@ mod tests {
         ] {
             assert!(!is_csrf_violation(&Method::POST, callback, &webhook));
         }
+    }
+
+    #[test]
+    fn portal_scope_pins_restricted_and_delegated_keys_and_widens_cookie_sessions() {
+        let base = AuthedKey {
+            key_id: 5,
+            user_id: 10,
+            key_status: 1,
+            quota_limited: false,
+            user_status: 1,
+            role: 1,
+            permissions: None,
+            pools: vec!["default".into()],
+            group_code: "default".into(),
+            group_rpm_limit: None,
+            group_rph_limit: None,
+            multiplier_scaled: 1_000_000,
+            rpm_limit: None,
+            tpm_limit: None,
+            rpd_limit: None,
+            daily_token_limit: None,
+            daily_quota_micro: None,
+            monthly_quota_micro: None,
+            max_concurrency: None,
+            model_allowlist: None,
+            ip_allowlist: None,
+            scopes: None,
+            expires_at: None,
+            member_user_id: None,
+            member_monthly_limit_micro: None,
+            session_hash: None,
+        };
+        assert_eq!(pinned_portal_key_id(&base), None);
+        assert!(!portal_user_scope(&base, false));
+        assert!(portal_user_scope(&base, true));
+
+        let mut cookie = base.clone();
+        cookie.key_id = 0;
+        assert_eq!(pinned_portal_key_id(&cookie), None);
+        assert!(portal_user_scope(&cookie, false));
+        assert!(portal_user_scope(&cookie, true));
+
+        let mut restricted = base.clone();
+        restricted.rpm_limit = Some(5);
+        assert_eq!(pinned_portal_key_id(&restricted), Some(5));
+        assert!(!portal_user_scope(&restricted, true));
+        assert!(!portal_user_scope(&restricted, false));
+
+        let mut delegated = base;
+        delegated.member_user_id = Some(99);
+        assert_eq!(pinned_portal_key_id(&delegated), Some(5));
+        assert!(!portal_user_scope(&delegated, true));
     }
 }

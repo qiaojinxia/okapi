@@ -35,12 +35,15 @@ mod verification;
 mod web_sessions;
 
 pub use self::auth_cache::AuthVersion;
-pub use self::background_leases::{MaintenanceLease, ReconcileCheckpoint};
+pub use self::background_leases::{LeaseRenew, MaintenanceLease, ReconcileCheckpoint};
 pub use self::channel_keys::{KeyQualitySample, channel_lease_key};
 use self::kpi::KPI_TTL_SECS;
 pub use self::kpi::{KPI_WINDOW_MAX, KpiSecond};
 pub use self::session_affinity::StickyHit;
-pub use self::sync_revision::{PRICING_REVISION_TOPIC, RevisionCursor, SYNC_REVISIONS_KEY};
+pub use self::sync_revision::{
+    PRICING_FLUSH_REVISION_TOPIC, PRICING_REVISION_TOPIC, RevisionCursor, SYNC_REVISIONS_KEY,
+};
+pub use self::verification::{McpConfirmOutcome, McpIdemClaim};
 pub use self::web_sessions::WebSessionRow;
 
 #[derive(Clone)]

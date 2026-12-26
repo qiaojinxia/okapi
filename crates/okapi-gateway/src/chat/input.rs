@@ -152,53 +152,146 @@ pub(super) const PDF_MAX_PAGES: u32 = 1_000;
 /// 音频每 token 至少对应的字节数：码率不低于 32 kbps（4000 B/s），各家最高约 32 token/s（Gemini）。
 pub(super) const AUDIO_BYTES_PER_TOKEN: usize = 125;
 
+/// 单个或多个 PDF base64 总字节超过该阈值时转入 `spawn_blocking` 解码，避免阻塞 Tokio 工作线程。
+const PDF_BLOCKING_THRESHOLD_BYTES: usize = 64 * 1024;
+
 /// 内联文件与音频输入的 token 上界（只看请求里带着的数据；URL / file_id 本地取不到，不计）。
 /// 只用于预扣与缺用量时的兜底，实际仍按上游用量结算。
+#[cfg(test)]
 pub(super) fn attachment_tokens(ingress: Ingress, v: &serde_json::Value) -> u32 {
-    input_roots(ingress, v)
-        .into_iter()
-        .flatten()
-        .map(count_attachments)
-        .fold(0, u32::saturating_add)
+    let mut inline = 0_u32;
+    let mut pdfs = Vec::new();
+    for root in input_roots(ingress, v).into_iter().flatten() {
+        collect_attachment_work(root, &mut inline, &mut pdfs);
+    }
+    pdfs.into_iter()
+        .map(pdf_base64_tokens)
+        .fold(inline, u32::saturating_add)
 }
 
-pub(super) fn count_attachments(value: &serde_json::Value) -> u32 {
-    match value {
-        serde_json::Value::Array(items) => items
+/// 异步版本：当请求携带大体积 PDF base64（超过 64 KiB）时将解码与页计数卸载到阻塞线程池。
+pub(super) async fn attachment_tokens_async(ingress: Ingress, v: &serde_json::Value) -> u32 {
+    let mut inline = 0_u32;
+    let mut pdfs = Vec::new();
+    for root in input_roots(ingress, v).into_iter().flatten() {
+        collect_attachment_work(root, &mut inline, &mut pdfs);
+    }
+    let pdf_bytes: usize = pdfs.iter().map(|s| s.len()).sum();
+    if pdf_bytes <= PDF_BLOCKING_THRESHOLD_BYTES {
+        return pdfs
+            .into_iter()
+            .map(pdf_base64_tokens)
+            .fold(inline, u32::saturating_add);
+    }
+    let owned: Vec<String> = pdfs.into_iter().map(str::to_owned).collect();
+    let pdf_tokens = tokio::task::spawn_blocking(move || {
+        owned
             .iter()
-            .map(count_attachments)
-            .fold(0, u32::saturating_add),
+            .map(|data| pdf_base64_tokens(data))
+            .fold(0_u32, u32::saturating_add)
+    })
+    .await
+    .unwrap_or(0);
+    inline.saturating_add(pdf_tokens)
+}
+
+/// 计算请求内全部图片与附件的估算 token 上界（大 PDF 自动卸载到阻塞线程池）。
+pub(super) async fn media_tokens_async(ingress: Ingress, v: &serde_json::Value) -> u32 {
+    image_inputs(ingress, v)
+        .saturating_mul(IMAGE_INPUT_TOKENS)
+        .saturating_add(attachment_tokens_async(ingress, v).await)
+}
+
+fn push_media_work<'a>(
+    mime: Option<&str>,
+    base64_data: &'a str,
+    inline: &mut u32,
+    pdfs: &mut Vec<&'a str>,
+) {
+    let mime = mime.unwrap_or_default();
+    if mime.starts_with("audio/") {
+        *inline = inline.saturating_add(saturating_u32(
+            base64_data.len() / 4 * 3 / AUDIO_BYTES_PER_TOKEN,
+        ));
+    } else if mime == "application/pdf" {
+        pdfs.push(base64_data);
+    }
+}
+
+fn push_data_url_work<'a>(url: &'a str, inline: &mut u32, pdfs: &mut Vec<&'a str>) {
+    if let Some((mime, data)) = url
+        .strip_prefix("data:")
+        .and_then(|rest| rest.split_once(";base64,"))
+    {
+        push_media_work(Some(mime), data, inline, pdfs);
+    }
+}
+
+fn collect_attachment_work<'a>(
+    value: &'a serde_json::Value,
+    inline: &mut u32,
+    pdfs: &mut Vec<&'a str>,
+) {
+    match value {
+        serde_json::Value::Array(items) => {
+            for item in items {
+                collect_attachment_work(item, inline, pdfs);
+            }
+        }
         serde_json::Value::Object(obj) => {
-            let own = match obj.get("type").and_then(serde_json::Value::as_str) {
+            match obj.get("type").and_then(serde_json::Value::as_str) {
                 // Anthropic document：base64 PDF 或纯文本
                 Some("document") => match str_at(value, "/source/type") {
-                    Some("base64") => str_at(value, "/source/data").map_or(0, |data| {
-                        media_tokens(str_at(value, "/source/media_type"), data)
-                    }),
-                    Some("text") => str_at(value, "/source/data")
-                        .map_or(0, |text| saturating_u32(text.len() / 2)),
-                    _ => 0,
+                    Some("base64") => {
+                        if let Some(data) = str_at(value, "/source/data") {
+                            push_media_work(
+                                str_at(value, "/source/media_type"),
+                                data,
+                                inline,
+                                pdfs,
+                            );
+                        }
+                    }
+                    Some("text") => {
+                        if let Some(text) = str_at(value, "/source/data") {
+                            *inline = inline.saturating_add(saturating_u32(text.len() / 2));
+                        }
+                    }
+                    _ => {}
                 },
                 // OpenAI chat file / Responses input_file：data URL
-                Some("file") => str_at(value, "/file/file_data").map_or(0, data_url_tokens),
-                Some("input_file") => str_at(value, "/file_data").map_or(0, data_url_tokens),
-                Some("input_audio") => str_at(value, "/input_audio/data")
-                    .map_or(0, |data| media_tokens(Some("audio/"), data)),
-                _ => ["inlineData", "inline_data"]
-                    .iter()
-                    .filter_map(|key| obj.get(*key))
-                    .map(|media| {
-                        let mime =
-                            str_at(media, "/mimeType").or_else(|| str_at(media, "/mime_type"));
-                        str_at(media, "/data").map_or(0, |data| media_tokens(mime, data))
-                    })
-                    .fold(0, u32::saturating_add),
-            };
-            obj.values()
-                .map(count_attachments)
-                .fold(own, u32::saturating_add)
+                Some("file") => {
+                    if let Some(url) = str_at(value, "/file/file_data") {
+                        push_data_url_work(url, inline, pdfs);
+                    }
+                }
+                Some("input_file") => {
+                    if let Some(url) = str_at(value, "/file_data") {
+                        push_data_url_work(url, inline, pdfs);
+                    }
+                }
+                Some("input_audio") => {
+                    if let Some(data) = str_at(value, "/input_audio/data") {
+                        push_media_work(Some("audio/"), data, inline, pdfs);
+                    }
+                }
+                _ => {
+                    for key in ["inlineData", "inline_data"] {
+                        if let Some(media) = obj.get(key)
+                            && let Some(data) = str_at(media, "/data")
+                        {
+                            let mime =
+                                str_at(media, "/mimeType").or_else(|| str_at(media, "/mime_type"));
+                            push_media_work(mime, data, inline, pdfs);
+                        }
+                    }
+                }
+            }
+            for child in obj.values() {
+                collect_attachment_work(child, inline, pdfs);
+            }
         }
-        _ => 0,
+        _ => {}
     }
 }
 
@@ -206,26 +299,22 @@ pub(super) fn str_at<'a>(value: &'a serde_json::Value, pointer: &str) -> Option<
     value.pointer(pointer).and_then(serde_json::Value::as_str)
 }
 
-pub(super) fn data_url_tokens(url: &str) -> u32 {
-    url.strip_prefix("data:")
-        .and_then(|rest| rest.split_once(";base64,"))
-        .map_or(0, |(mime, data)| media_tokens(Some(mime), data))
-}
-
-/// 按媒体类型估 base64 数据的 token 上界；图片另按张计，其它类型无从估计。
-pub(super) fn media_tokens(mime: Option<&str>, base64_data: &str) -> u32 {
+fn pdf_base64_tokens(base64_data: &str) -> u32 {
     use base64::Engine as _;
-    let mime = mime.unwrap_or_default();
-    if mime.starts_with("audio/") {
-        return saturating_u32(base64_data.len() / 4 * 3 / AUDIO_BYTES_PER_TOKEN);
-    }
-    if mime != "application/pdf" {
-        return 0;
-    }
     let pages = base64::prelude::BASE64_STANDARD
         .decode(base64_data.trim())
         .map_or(1, |pdf| pdf_pages(&pdf));
     pages.max(1).saturating_mul(PDF_PAGE_TOKENS)
+}
+
+#[cfg(test)]
+pub(super) fn media_tokens(mime: Option<&str>, base64_data: &str) -> u32 {
+    let mut inline = 0_u32;
+    let mut pdfs = Vec::new();
+    push_media_work(mime, base64_data, &mut inline, &mut pdfs);
+    pdfs.into_iter()
+        .map(pdf_base64_tokens)
+        .fold(inline, u32::saturating_add)
 }
 
 /// 页对象数：`/Type /Page`（不含 `/Pages` 目录节点），空格可有可无；数到 [`PDF_MAX_PAGES`] 为止。
@@ -377,5 +466,28 @@ mod check_input_tests {
         );
         // Responses 的输入可以只靠 previous_response_id 续上，这里不要求
         assert!(check_input(Ingress::Responses, &json!({"model": "m"})).is_ok());
+    }
+
+    #[tokio::test]
+    async fn attachment_tokens_async_offloads_large_pdfs_and_matches_sync() {
+        use base64::Engine as _;
+        // 超过 64 KiB 的 PDF base64 触发 spawn_blocking 路径，结果必须与同步版一致
+        let mut raw_pdf = b"%PDF-1.4\n/Type /Page\n/Type /Page\n/Type /Pages\n".to_vec();
+        raw_pdf.resize(60 * 1024, b' ');
+        let encoded = base64::prelude::BASE64_STANDARD.encode(&raw_pdf);
+        assert!(encoded.len() > super::PDF_BLOCKING_THRESHOLD_BYTES);
+        let body = json!({
+            "messages": [{
+                "role": "user",
+                "content": [{
+                    "type": "document",
+                    "source": {"type": "base64", "media_type": "application/pdf", "data": encoded}
+                }]
+            }]
+        });
+        let sync_tokens = super::attachment_tokens(Ingress::Anthropic, &body);
+        let async_tokens = super::attachment_tokens_async(Ingress::Anthropic, &body).await;
+        assert_eq!(sync_tokens, 2 * super::PDF_PAGE_TOKENS);
+        assert_eq!(async_tokens, sync_tokens);
     }
 }

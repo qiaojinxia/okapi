@@ -3,10 +3,10 @@ use super::super::estimate;
 use super::super::ingress::Ingress;
 use super::super::state::AppState;
 use super::{
-    AdmittedFallback, CancelRefund, FailureReply, ForwardFailure, IMAGE_INPUT_TOKENS, ProbeInfo,
-    RequestBilling, SettlementHandoff, UnifiedReasoning, admitted_completion_cap,
-    attachment_tokens, default_output_cap, image_inputs, model_candidates, price_above_max,
-    resolve_model, settle_failure, try_model, upstream_passthrough_response, user_agent,
+    AdmittedFallback, CancelRefund, FailureReply, ForwardFailure, ProbeInfo, RequestBilling,
+    SettlementHandoff, UnifiedReasoning, admitted_completion_cap, default_output_cap,
+    media_tokens_async, model_candidates, price_above_max, resolve_model, settle_failure,
+    try_model, upstream_passthrough_response, user_agent,
 };
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
@@ -78,7 +78,12 @@ pub(super) async fn handle_chat(
     let outcome = match Box::pin(forward(&bill, info, body, parsed)).await {
         Ok(resp) => Ok(resp),
         Err(failure) => {
-            settle_failure(&bill, &failure).await;
+            // 若 `attempt_json` 等路径已通过 `bill.settlement.hand_off()` 移交终态结算责任（含
+            // `settle_commit` 算价失败已完成退款与终态落库，或 `settle_success` 已承接提交），
+            // 此处不得再次退款或覆写终态账单记录。
+            if !bill.settlement.handed_off() {
+                settle_failure(&bill, &failure).await;
+            }
             match failure.reply {
                 FailureReply::App(err) => Err(err),
                 FailureReply::Upstream { status, body } => Ok(upstream_passthrough_response(
@@ -152,7 +157,7 @@ struct PrimaryEstimate {
     base_usage: TokenUsage,
 }
 
-fn estimate_primary_usage(
+async fn estimate_primary_usage(
     ingress: Ingress,
     info: &ProbeInfo,
     meta: &ResolvedModel,
@@ -162,12 +167,15 @@ fn estimate_primary_usage(
     // 估价（预扣补全缺省 = models.max_output，无则 2048，§5.1）
     let est_prompt = info.prompt_tokens;
     let density = estimate::prompt_density(est_prompt, info.prompt_chars);
-    // 图片输入另计（密度只描述文本，先算完再加）
-    let est_prompt = parsed.map_or(est_prompt, |v| {
-        est_prompt
-            .saturating_add(image_inputs(ingress, v).saturating_mul(IMAGE_INPUT_TOKENS))
-            .saturating_add(attachment_tokens(ingress, v))
-    });
+    // 图片与附件输入另计（密度只描述文本，先算完再加；大体积 PDF 卸载到阻塞线程池）
+    let media_tokens = match info.media_tokens {
+        Some(tokens) => tokens,
+        None => match parsed {
+            Some(v) => media_tokens_async(ingress, v).await,
+            None => 0,
+        },
+    };
+    let est_prompt = est_prompt.saturating_add(media_tokens);
     let completion_cap = admitted_completion_cap(
         ingress,
         info.completion_cap_req,
@@ -627,7 +635,8 @@ async fn quote_and_freeze(
     state: &AppState,
     ctx: &QuoteCtx<'_>,
 ) -> Result<(PrimaryQuote, RequestIntent, FrozenReservation), AppError> {
-    let estimate = estimate_primary_usage(ctx.ingress, ctx.info, ctx.meta, ctx.body, ctx.parsed)?;
+    let estimate =
+        estimate_primary_usage(ctx.ingress, ctx.info, ctx.meta, ctx.body, ctx.parsed).await?;
     let quoted = quote_primary_request(state, ctx, estimate).await?;
     let intent = resolve_request_intent(ctx.body, ctx.parsed, ctx.directive, &quoted.est_quote)?;
     let configured_pools: Vec<&str> = ctx.pin.map_or_else(

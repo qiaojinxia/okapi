@@ -14,14 +14,20 @@ const FLUSH_EVERY: Duration = Duration::from_mins(1);
 const INDEX_REFRESH: Duration = Duration::from_mins(1);
 
 pub fn spawn(cfg: &Config) {
-    let (_tx, rx) = tokio::sync::watch::channel(false);
-    let _ = spawn_with_stop(cfg, rx);
+    let _ = spawn_inner(cfg, None);
 }
 
 /// 启动支持优雅停机末次刷盘的出口代理流量落库任务（收到 `stop` 信号后立刻刷出最后一分钟缓冲）。
 pub fn spawn_with_stop(
     cfg: &Config,
-    mut stop: tokio::sync::watch::Receiver<bool>,
+    stop: tokio::sync::watch::Receiver<bool>,
+) -> Option<tokio::task::JoinHandle<()>> {
+    spawn_inner(cfg, Some(stop))
+}
+
+fn spawn_inner(
+    cfg: &Config,
+    mut stop: Option<tokio::sync::watch::Receiver<bool>>,
 ) -> Option<tokio::task::JoinHandle<()>> {
     let url = cfg.clickhouse_url.as_ref()?;
     let ch = match okapi_store::ChClient::new(url, "okapi") {
@@ -48,11 +54,16 @@ pub fn spawn_with_stop(
         tick.tick().await;
         loop {
             let shutting_down = tokio::select! {
-                _ = stop.changed() => true,
+                () = async {
+                    match &mut stop {
+                        Some(rx) => { let _ = rx.changed().await; }
+                        None => std::future::pending::<()>().await,
+                    }
+                } => true,
                 _ = tick.tick() => false,
             };
             super::guarded("egress_traffic", flusher.flush()).await;
-            if shutting_down || *stop.borrow() {
+            if shutting_down || stop.as_ref().is_some_and(|rx| *rx.borrow()) {
                 return;
             }
         }

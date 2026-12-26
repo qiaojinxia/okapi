@@ -38,6 +38,8 @@ const UPSTREAM_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 const IDLE_TIMEOUT: Duration = Duration::from_mins(5);
 const SESSION_MAX: Duration = Duration::from_mins(8);
 const DEFAULT_COMPLETION_CAP: u32 = 4096;
+/// Realtime 单帧与单消息体积上限（16 MiB）：覆盖大段 PCM 音频与图像事件，防止恶意超大帧触发 OOM。
+const MAX_WS_MESSAGE_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Deserialize)]
 pub struct RealtimeQuery {
@@ -74,10 +76,21 @@ pub async fn realtime(
 
     let detected_client = okapi_kernel::clients::detect_client_type(&headers);
     let origin = super::admission::Origin::labeled("realtime", &headers);
-    match prepare(&state, &key, &q.model, request_id, origin, detected_client).await {
+    match Box::pin(prepare(
+        &state,
+        &key,
+        &q.model,
+        request_id,
+        origin,
+        detected_client,
+    ))
+    .await
+    {
         Ok(mut prep) => {
             prep.auth_headers = auth_headers.unwrap_or_default();
             ws.protocols(["realtime"])
+                .max_message_size(MAX_WS_MESSAGE_BYTES)
+                .max_frame_size(MAX_WS_MESSAGE_BYTES)
                 .on_upgrade(move |socket| async move {
                     // 受下线跟踪：进程退出前等会话收尾落账，不留给 10 分钟后的过期退款
                     let pending = state.settlements.clone();
@@ -85,6 +98,33 @@ pub async fn realtime(
                 })
         }
         Err(err) => err.into_response_with(Some(request_id)),
+    }
+}
+
+/// 仅看护 WS 连接租约的 RAII 守卫：在 `ws_lease_acquire` 成功到预扣完成转交 `Admission`
+/// 之间的空档里，如果客户端断开取消 future，也能立即释放连接槽而不挂满租约 TTL。
+struct WsLeaseGuard(Option<(AppState, i64, String)>);
+
+impl WsLeaseGuard {
+    fn arm(state: &AppState, key_id: i64, conn_id: String) -> Self {
+        Self(Some((state.clone(), key_id, conn_id)))
+    }
+
+    fn take(&mut self) -> Option<(AppState, i64, String)> {
+        self.0.take()
+    }
+}
+
+impl Drop for WsLeaseGuard {
+    fn drop(&mut self) {
+        if let Some((state, key_id, conn_id)) = self.0.take()
+            && tokio::runtime::Handle::try_current().is_ok()
+        {
+            let pending = state.settlements.clone();
+            pending.spawn(async move {
+                state.sched.ws_lease_release(key_id, &conn_id).await;
+            });
+        }
     }
 }
 
@@ -105,7 +145,9 @@ impl Admission {
 
 impl Drop for Admission {
     fn drop(&mut self) {
-        if let Some((state, key_id, conn_id)) = self.lease.take() {
+        if let Some((state, key_id, conn_id)) = self.lease.take()
+            && tokio::runtime::Handle::try_current().is_ok()
+        {
             let pending = state.settlements.clone();
             pending.spawn(async move {
                 state.sched.ws_lease_release(key_id, &conn_id).await;
@@ -210,6 +252,8 @@ async fn prepare(
                 .with_param("realtime_conns"),
         );
     }
+    // 占槽后零 await 装上租约守卫，避免预扣期间取消 future 泄漏 WS 连接槽
+    let mut lease_guard = WsLeaseGuard::arm(state, key.key_id, conn_id);
 
     let reserved =
         super::admission::reserve(state, key, request_id, est.amount, u64::from(cap) * 2, now)
@@ -220,7 +264,9 @@ async fn prepare(
     } = match reserved {
         Ok(reserved) => reserved,
         Err(err) => {
-            state.sched.ws_lease_release(key.key_id, &conn_id).await;
+            if let Some((lease_state, key_id, cid)) = lease_guard.take() {
+                lease_state.sched.ws_lease_release(key_id, &cid).await;
+            }
             return Err(err);
         }
     };
@@ -239,7 +285,7 @@ async fn prepare(
                 origin: &origin,
             },
         ),
-        lease: Some((state.clone(), key.key_id, conn_id.clone())),
+        lease: lease_guard.take(),
     };
     admission.failure.error(&AppError::new(
         StatusCode::from_u16(499).unwrap_or(StatusCode::BAD_REQUEST),
@@ -259,8 +305,9 @@ async fn prepare(
     {
         Ok(candidates) => candidates,
         Err(err) => {
-            admission.disarm();
+            // 先完成幂等释放再解除守卫：即使释放中途被取消，Drop 仍会兜底释放
             release_reservation_and_slot(state, key, request_id, reservation_pool).await;
+            admission.disarm();
             return Err(err);
         }
     };
@@ -273,8 +320,8 @@ async fn prepare(
         }
     }
     let Some(cand) = picked else {
-        admission.disarm();
         release_reservation_and_slot(state, key, request_id, reservation_pool).await;
+        admission.disarm();
         return Err(AppError::new(
             StatusCode::SERVICE_UNAVAILABLE,
             codes::NO_AVAILABLE_CHANNEL,
@@ -289,8 +336,9 @@ async fn prepare(
         .replacen("https://", "wss://", 1)
         .replacen("http://", "ws://", 1);
     let upstream_url = format!(
-        "{}/realtime?model={upstream_model}",
-        ws_base.trim_end_matches('/')
+        "{}/realtime?model={}",
+        ws_base.trim_end_matches('/'),
+        encode_query_component(&upstream_model)
     );
 
     Ok(Prep {
@@ -545,9 +593,30 @@ async fn session_alive(state: &AppState, prep: &Prep, conn_id: &str) -> bool {
     key && state.sched.ws_lease_renew(prep.key.key_id, conn_id).await
 }
 
+/// RFC 3986 查询参数值百分号编码：避免模型名含 `&`/`#`/`/`/空格等字符污染上游 WS URL 查询串。
+fn encode_query_component(raw: &str) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(raw.len());
+    for byte in raw.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(char::from(byte));
+        } else {
+            let _ = write!(out, "%{byte:02X}");
+        }
+    }
+    out
+}
+
 /// 客户端事件里的 temperature 与 HTTP 入口（`chat::check_input`）同一口径：负数或不是数就不转给上游，
 /// 回一条 error 事件、会话继续。返回出错的参数名。
 fn client_frame_error(text: &str) -> Option<&'static str> {
+    // 跳过高频音频流事件（如 `input_audio_buffer.append`），仅在可能含受检事件或 Unicode 转义时做全量 JSON 解析
+    if !text.contains("session.update")
+        && !text.contains("response.create")
+        && !text.contains("\\u")
+    {
+        return None;
+    }
     let v: serde_json::Value = serde_json::from_str(text).ok()?;
     let (holder, param) = match v.get("type")?.as_str()? {
         "session.update" => (v.get("session")?, "session.temperature"),
@@ -740,8 +809,24 @@ mod frame_tests {
                 None,
             ),
             ("not json", None),
+            (
+                r#"{"type":"session.\u0075pdate","session":{"temperature":-0.5}}"#,
+                Some("session.temperature"),
+            ),
         ] {
             assert_eq!(client_frame_error(frame), param, "{frame}");
         }
+    }
+
+    #[test]
+    fn upstream_model_query_component_is_percent_encoded() {
+        assert_eq!(
+            super::encode_query_component("gpt-4o-realtime-preview_2025.06~1"),
+            "gpt-4o-realtime-preview_2025.06~1"
+        );
+        assert_eq!(
+            super::encode_query_component("vendor/model&extra=1#frag"),
+            "vendor%2Fmodel%26extra%3D1%23frag"
+        );
     }
 }

@@ -15,6 +15,16 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 
+/// 查询某把渠道 key 所属的渠道 id（用于代理组手动分配的属主鉴权）。
+pub async fn channel_id_of_key(pool: &PgPool, key_id: i64) -> Result<Option<i64>, StoreError> {
+    let channel_id: Option<i64> =
+        sqlx::query_scalar("SELECT channel_id FROM channel_keys WHERE id = $1")
+            .bind(key_id)
+            .fetch_optional(pool)
+            .await?;
+    Ok(channel_id)
+}
+
 /// 全局默认出口所在的 settings 键（值为 [`Binding`] 的 JSON；不允许 `inherit`）。
 pub const DEFAULT_SETTING: &str = "egress_default";
 

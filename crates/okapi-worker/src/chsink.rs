@@ -10,16 +10,33 @@ use super::delivery::{self, Event};
 
 /// Retry existing batches first, then atomically claim a fresh batch.
 pub async fn process_once(pg: &PgPool, ch: &ChClient) -> anyhow::Result<usize> {
-    let delivered = delivery::deliver_once(pg, ch).await?;
-    if delivered > 0 {
-        return Ok(delivered);
+    Ok(process_once_outcome(pg, ch).await?.rows())
+}
+
+pub(super) async fn process_once_outcome(
+    pg: &PgPool,
+    ch: &ChClient,
+) -> anyhow::Result<delivery::DeliveryOutcome> {
+    match delivery::deliver_once_outcome(pg, ch).await? {
+        delivery::DeliveryOutcome::Empty => {}
+        outcome => return Ok(outcome),
+    }
+    if okapi_store::delivery::has_backed_off_batches(pg).await? {
+        return Ok(delivery::DeliveryOutcome::Failed(0));
     }
     let admitted = admit_outbox(pg, false).await?;
     if admitted == 0 {
-        return Ok(0);
+        return Ok(delivery::DeliveryOutcome::Empty);
     }
-    let delivered = delivery::deliver_once(pg, ch).await?;
-    Ok(delivered.max(admitted))
+    match delivery::deliver_once_outcome(pg, ch).await? {
+        delivery::DeliveryOutcome::Delivered(n) => {
+            Ok(delivery::DeliveryOutcome::Delivered(n.max(admitted)))
+        }
+        delivery::DeliveryOutcome::Failed(n) => {
+            Ok(delivery::DeliveryOutcome::Failed(n.max(admitted)))
+        }
+        delivery::DeliveryOutcome::Empty => Ok(delivery::DeliveryOutcome::Delivered(admitted)),
+    }
 }
 
 /// Recover confirmed modern publications whose JS handoff has stalled.

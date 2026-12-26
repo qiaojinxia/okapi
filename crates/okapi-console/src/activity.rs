@@ -84,7 +84,8 @@ pub async fn my_activity(
         .ch
         .as_ref()
         .ok_or_else(|| AppError::new(StatusCode::NOT_IMPLEMENTED, codes::STATS_DISABLED))?;
-    let user_scope = matches!(q.scope, Some(Scope::User)) || key.key_id == 0;
+    let user_scope =
+        crate::console_auth::portal_user_scope(&key, matches!(q.scope, Some(Scope::User)));
     let owner = owner_filter(key.user_id, key.key_id, user_scope);
     // day 来自 CH 服务端时区，返回同源 today/timezone，避免浏览器跨日偏移。
     // 直读 mv_calendar_minute 的 minute 最小值（跳过 mv_key_model_day 的全历史 9 列多维重聚合），

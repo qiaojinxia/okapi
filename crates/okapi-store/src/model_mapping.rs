@@ -12,6 +12,7 @@ use regex::{Regex, RegexBuilder};
 use serde_json::{Map, Value};
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, RwLock};
 
 pub const MAX_ENTRIES: usize = 512;
@@ -21,7 +22,13 @@ pub const REGEX_PREFIX: &str = "re:";
 pub const REGEX_SIZE_LIMIT: usize = 64 * 1024;
 const REGEX_CACHE_CAP: usize = 256;
 
-static REGEX_CACHE: LazyLock<RwLock<HashMap<String, Arc<Regex>>>> =
+struct RegexEntry {
+    regex: Arc<Regex>,
+    last_used: AtomicU64,
+}
+
+static REGEX_TICK: AtomicU64 = AtomicU64::new(1);
+static REGEX_CACHE: LazyLock<RwLock<HashMap<String, RegexEntry>>> =
     LazyLock::new(|| RwLock::new(HashMap::new()));
 
 /// 写入端校验并规整 `model_mapping`：
@@ -145,16 +152,33 @@ fn compile_bounded_regex(pattern: &str) -> Result<Regex, &'static str> {
 
 fn cached_regex(pattern: &str) -> Result<Arc<Regex>, &'static str> {
     if let Ok(guard) = REGEX_CACHE.read()
-        && let Some(re) = guard.get(pattern)
+        && let Some(entry) = guard.get(pattern)
     {
-        return Ok(Arc::clone(re));
+        entry.last_used.store(
+            REGEX_TICK.fetch_add(1, Ordering::Relaxed),
+            Ordering::Relaxed,
+        );
+        return Ok(Arc::clone(&entry.regex));
     }
     let compiled = Arc::new(compile_bounded_regex(pattern)?);
     if let Ok(mut guard) = REGEX_CACHE.write() {
-        if guard.len() >= REGEX_CACHE_CAP {
-            guard.clear();
+        while guard.len() >= REGEX_CACHE_CAP {
+            let Some(oldest) = guard
+                .iter()
+                .min_by_key(|(_, e)| e.last_used.load(Ordering::Relaxed))
+                .map(|(k, _)| k.clone())
+            else {
+                break;
+            };
+            guard.remove(&oldest);
         }
-        guard.insert(pattern.to_owned(), Arc::clone(&compiled));
+        guard.insert(
+            pattern.to_owned(),
+            RegexEntry {
+                regex: Arc::clone(&compiled),
+                last_used: AtomicU64::new(REGEX_TICK.fetch_add(1, Ordering::Relaxed)),
+            },
+        );
     }
     Ok(compiled)
 }

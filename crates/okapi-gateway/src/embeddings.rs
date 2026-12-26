@@ -84,11 +84,17 @@ pub async fn embeddings(
 ) -> Response {
     let request_id = okapi_kernel::clients::new_request_id();
     let started = Instant::now();
+    // 鉴权置于 JSON 全量解析之前：避免匿名流量用 32 MiB 请求体消耗 CPU/内存（与 chat/entry 一致）
+    let key = match super::auth::authenticate_data_plane(&state, &headers).await {
+        Ok(key) => key,
+        Err(err) => return err.into_response_with(Some(request_id)),
+    };
     let Ok(probe) = serde_json::from_slice::<EmbeddingsProbe>(&body) else {
         return AppError::bad_request().into_response_with(Some(request_id));
     };
     match handle(
         &state,
+        key,
         &headers,
         &body,
         request_id,
@@ -109,12 +115,17 @@ pub async fn embeddings(
 pub async fn rerank(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
     let request_id = okapi_kernel::clients::new_request_id();
     let started = Instant::now();
+    let key = match super::auth::authenticate_data_plane(&state, &headers).await {
+        Ok(key) => key,
+        Err(err) => return err.into_response_with(Some(request_id)),
+    };
     let Ok(probe) = serde_json::from_slice::<RerankProbe>(&body) else {
         return AppError::bad_request().into_response_with(Some(request_id));
     };
     let query = serde_json::Value::String(probe.query.clone());
     match handle(
         &state,
+        key,
         &headers,
         &body,
         request_id,
@@ -135,6 +146,7 @@ pub async fn rerank(State(state): State<AppState>, headers: HeaderMap, body: Byt
 #[allow(clippy::too_many_lines, clippy::too_many_arguments)]
 async fn handle(
     state: &AppState,
+    key: std::sync::Arc<okapi_store::AuthedKey>,
     headers: &HeaderMap,
     body: &Bytes,
     request_id: Uuid,
@@ -144,7 +156,6 @@ async fn handle(
     filter_inputs: &[&serde_json::Value],
     estimate: impl FnOnce() -> u32,
 ) -> Result<Response, AppError> {
-    let key = super::auth::authenticate_data_plane(state, headers).await?;
     // 分词放在鉴权之后：匿名请求不该让网关替它跑整段 BPE（与 images 先鉴权再碰请求体同一纪律）
     let est_prompt = estimate();
 

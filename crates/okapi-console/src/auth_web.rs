@@ -103,14 +103,15 @@ pub(crate) fn rand_token(len: usize) -> String {
         .collect()
 }
 
-/// 会话鉴权：Cookie → Redis → user_id。
+/// 会话鉴权：Cookie → Redis → 校验用户活跃状态 → user_id。
 pub(super) async fn require_session(
     state: &CoreState,
     headers: &HeaderMap,
 ) -> Result<i64, AppError> {
     let sid = session_id(headers)
         .ok_or_else(|| AppError::unauthorized(okapi_api::codes::SESSION_REQUIRED))?;
-    session_user(state, &sid).await
+    let actor = crate::console_auth::authenticate_session(state, &sid).await?;
+    Ok(actor.user_id)
 }
 
 /// 会话 id → 用户。会话存储不可达是服务端故障：报 503，不伪装成 401——前端把 401 当成

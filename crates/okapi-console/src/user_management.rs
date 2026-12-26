@@ -62,6 +62,6 @@ pub(super) async fn apply(
     if matches!(action, UserAction::Ban | UserAction::Delete) {
         state.sched.web_session_revoke_user(target).await;
     }
-    state.sched.auth_flush().await;
+    crate::console_auth::invalidate_user_auth(state, target).await;
     Ok(())
 }

@@ -55,7 +55,7 @@ function AdminLayout() {
       items: [
         { to: '/admin/channels', label: t('admin:channels'), icon: Server, permission: 'channel.read', allowOwnScope: true },
         { to: '/admin/pools', label: t('admin:poolsTitle'), icon: Network, permission: 'channel.read' },
-        { to: '/admin/proxies', label: t('admin:proxiesTitle'), icon: Globe, permission: 'channel.read' },
+        { to: '/admin/proxies', label: t('admin:proxiesTitle'), icon: Globe, permission: 'channel.read', allowOwnScope: true },
       ],
     },
     {

@@ -144,8 +144,11 @@ pub async fn create_proxy(
     headers: HeaderMap,
     ExtractJson(req): ExtractJson<CreateProxyReq>,
 ) -> Result<Json<Value>, AppError> {
-    let (actor, _) = guard_scoped(&state, &headers, permissions::CHANNEL_WRITE).await?;
+    let (actor, scope) = guard_scoped(&state, &headers, permissions::CHANNEL_WRITE).await?;
     let (url, endpoint) = parse_url(&req.url)?;
+    if scope == okapi_store::auth::PermScope::Own {
+        okapi_kernel::ssrf::validate_proxy_host(&state.pg, &endpoint.host, endpoint.port).await?;
+    }
     let default_name = format!("{}:{}", endpoint.host, endpoint.port);
     let name = ensure_name(req.name.as_deref().unwrap_or(&default_name))?;
     ensure_max_keys(req.max_keys)?;
@@ -215,6 +218,11 @@ pub async fn update_proxy(
         .filter(|u| !u.is_empty())
         .map(parse_url)
         .transpose()?;
+    if scope == okapi_store::auth::PermScope::Own
+        && let Some((_, endpoint)) = &url
+    {
+        okapi_kernel::ssrf::validate_proxy_host(&state.pg, &endpoint.host, endpoint.port).await?;
+    }
     ensure_max_keys(req.max_keys.flatten())?;
     ensure_max_concurrency(req.max_concurrency.flatten())?;
     ensure_status(req.status)?;

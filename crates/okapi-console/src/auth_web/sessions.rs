@@ -139,6 +139,11 @@ pub(super) fn session_cookie_with_security(sid: &str, secure: bool) -> String {
     format!("{SESSION_COOKIE}={sid}{flag}; HttpOnly; SameSite=Lax; Path=/; Max-Age=604800")
 }
 
+pub(super) fn clear_session_cookie_with_security(secure: bool) -> String {
+    let flag = if secure { "; Secure" } else { "" };
+    format!("{SESSION_COOKIE}={flag}; HttpOnly; SameSite=Lax; Path=/; Max-Age=0")
+}
+
 /// 密码 + TOTP 校验；`Err((审计原因, 对外错误))`。
 pub(super) async fn verify_login(
     state: &CoreState,
@@ -187,7 +192,7 @@ pub(super) async fn verify_login(
     Ok(user)
 }
 
-pub async fn logout(State(state): State<CoreState>, headers: HeaderMap) -> Json<Value> {
+pub async fn logout(State(state): State<CoreState>, headers: HeaderMap) -> Response {
     if let Some(sid) = session_id(&headers) {
         let user_id = super::session_user(&state, &sid).await.ok();
         state.sched.web_session_del(&sid).await;
@@ -214,7 +219,21 @@ pub async fn logout(State(state): State<CoreState>, headers: HeaderMap) -> Json<
             .await;
         }
     }
-    Json(json!({ "ok": true }))
+    let mut response = Json(json!({ "ok": true })).into_response();
+    if let Ok(cookie) = clear_session_cookie_with_security(secure_cookie()).parse() {
+        response.headers_mut().insert(header::SET_COOKIE, cookie);
+    }
+    response
+}
+
+fn ensure_owner_session_access(key: &okapi_store::auth::AuthedKey) -> Result<(), AppError> {
+    if crate::console_auth::pinned_portal_key_id(key).is_some() {
+        return Err(AppError::new(
+            StatusCode::FORBIDDEN,
+            okapi_api::codes::PERMISSION_DENIED,
+        ));
+    }
+    Ok(())
 }
 
 /// 吊销 web 会话是安全相关的写操作：留一条审计，记下是哪把 key 把哪个会话踢掉的
@@ -242,6 +261,7 @@ pub async fn list_sessions(
     headers: HeaderMap,
 ) -> Result<Json<Value>, AppError> {
     let key = crate::console_auth::authenticate(&state, &headers).await?;
+    ensure_owner_session_access(&key)?;
     let current = session_id(&headers);
     let data: Vec<Value> = state
         .sched
@@ -272,6 +292,7 @@ pub async fn revoke_session(
     Path(sid): Path<String>,
 ) -> Result<Json<Value>, AppError> {
     let key = crate::console_auth::authenticate(&state, &headers).await?;
+    ensure_owner_session_access(&key)?;
     if sid.len() != 32 || !sid.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(AppError::bad_request().with_param("session"));
     }
@@ -312,6 +333,7 @@ pub async fn revoke_all_sessions(
     headers: HeaderMap,
 ) -> Result<Json<Value>, AppError> {
     let key = crate::console_auth::authenticate(&state, &headers).await?;
+    ensure_owner_session_access(&key)?;
     state.sched.web_session_revoke_user(key.user_id).await;
     audit_session_revoke(
         &state,
@@ -332,6 +354,9 @@ mod cookie_tests {
             let cookie = session_cookie_with_security("sid", secure);
             assert_eq!(cookie.contains("; Secure"), secure);
             assert!(cookie.contains("HttpOnly; SameSite=Lax; Path=/"));
+            let cleared = clear_session_cookie_with_security(secure);
+            assert_eq!(cleared.contains("; Secure"), secure);
+            assert!(cleared.contains("HttpOnly; SameSite=Lax; Path=/; Max-Age=0"));
         }
     }
 }

@@ -61,14 +61,14 @@ pub async fn record_batch(
 /// [`record_batch`] 拆成两段：返回时 PG 事务已提交、Redis 已逐条结账（余额已是结算后的数），
 /// 调用方可以先回复请求；返回的 [`BatchFinish`] 再删 `billing_sync`、按需恢复（先结账后删，两阶段同步不变）。
 /// 回复后、删除前进程退出，`billing_sync` 行留着由恢复流程认领——与「结账后、删除前」崩溃的处理相同。
-pub async fn record_batch_then_finish<'a>(
-    pg: &'a PgPool,
-    ledger: &'a BalanceLedger,
-    items: &'a [OwnedSettlementInput],
-) -> (Vec<Result<BatchOutcome, LedgerError>>, BatchFinish<'a>) {
+pub async fn record_batch_then_finish(
+    pg: &PgPool,
+    ledger: &BalanceLedger,
+    items: &[OwnedSettlementInput],
+) -> (Vec<Result<BatchOutcome, LedgerError>>, BatchFinish) {
     let mut finish = BatchFinish {
-        pg,
-        ledger,
+        pg: pg.clone(),
+        ledger: ledger.clone(),
         committed: None,
     };
     let mut results: Vec<Option<Result<BatchOutcome, LedgerError>>> =
@@ -127,17 +127,23 @@ pub async fn record_batch_then_finish<'a>(
 }
 
 /// 批量落账的第二段：`billing_sync` 清理与结账失败的恢复（见 [`record_batch_then_finish`]）。
+/// 持有廉价克隆的 `PgPool` / `BalanceLedger` 句柄，便于调用方把慢恢复卸载到独立受跟踪任务，避免阻塞微批主循环。
 #[must_use = "结账后的 billing_sync 清理与恢复必须执行"]
-pub struct BatchFinish<'a> {
-    pg: &'a PgPool,
-    ledger: &'a BalanceLedger,
+pub struct BatchFinish {
+    pg: PgPool,
+    ledger: BalanceLedger,
     committed: Option<RedisCommitted>,
 }
 
-impl BatchFinish<'_> {
+impl BatchFinish {
+    #[must_use]
+    pub const fn needs_work(&self) -> bool {
+        self.committed.is_some()
+    }
+
     pub async fn run(self) {
         if let Some(done) = self.committed {
-            cleanup_after_commit(self.pg, self.ledger, done).await;
+            cleanup_after_commit(&self.pg, &self.ledger, done).await;
         }
     }
 }
@@ -638,25 +644,40 @@ async fn commit_redis(
         synced_users: Vec::with_capacity(committed.len()),
         recover_users: HashSet::new(),
     };
+    let mut accounted: HashSet<Uuid> = HashSet::with_capacity(committed.len());
 
     while let Some(joined) = set.join_next().await {
-        if let Ok((user_id, request_id, expected_pool, outcome)) = joined {
-            match outcome {
-                Ok(CommitOutcome::Committed { pool, .. }) if pool == expected_pool => {
-                    done.synced_ids.push(request_id);
-                    done.synced_users.push(user_id);
+        match joined {
+            Ok((user_id, request_id, expected_pool, outcome)) => {
+                accounted.insert(request_id);
+                match outcome {
+                    Ok(CommitOutcome::Committed { pool, .. }) if pool == expected_pool => {
+                        done.synced_ids.push(request_id);
+                        done.synced_users.push(user_id);
+                    }
+                    Ok(CommitOutcome::Committed { .. }) => {
+                        tracing::error!(%request_id, user_id, "batch settlement pool mismatch; deferring recovery");
+                        done.recover_users.insert(user_id);
+                    }
+                    Ok(CommitOutcome::NoReservation) => {
+                        done.recover_users.insert(user_id);
+                    }
+                    Err(error) => {
+                        tracing::error!(%request_id, user_id, %error, "batch settlement Redis commit failed; deferring recovery");
+                        done.recover_users.insert(user_id);
+                    }
                 }
-                Ok(CommitOutcome::Committed { .. }) => {
-                    tracing::error!(%request_id, user_id, "batch settlement pool mismatch; deferring recovery");
-                    done.recover_users.insert(user_id);
-                }
-                Ok(CommitOutcome::NoReservation) => {
-                    done.recover_users.insert(user_id);
-                }
-                Err(error) => {
-                    tracing::error!(%request_id, user_id, %error, "batch settlement Redis commit failed; deferring recovery");
-                    done.recover_users.insert(user_id);
-                }
+            }
+            Err(error) => {
+                tracing::error!(%error, "batch settlement Redis commit task aborted/panicked; deferring recovery");
+            }
+        }
+    }
+    if accounted.len() < committed.len() {
+        for &idx in committed {
+            let item = &items[idx];
+            if !accounted.contains(&item.request_id) {
+                done.recover_users.insert(item.user_id);
             }
         }
     }

@@ -144,8 +144,10 @@ def check_nginx(problems: list[str]) -> str:
         problems.append(f'{NGINX}: 控制面 SSE location 没有 proxy_buffering off')
     if not re.search(r'proxy_read_timeout\s+(\d+[smh]|\d+)\s*;', body):
         problems.append(f'{NGINX}: 控制面 SSE location 没有放宽 proxy_read_timeout')
-    if 'admin/channels' not in block.group(0):
+    if 'admin/channels' not in block.group(0) or 'try' not in block.group(0):
         problems.append(f'{NGINX}: 控制面 SSE location 没覆盖 /admin/channels/*/try')
+    if 'verify' not in block.group(0):
+        problems.append(f'{NGINX}: 控制面 SSE location 没覆盖 /admin/channels/*/verify')
     prefixes = check_nginx_gateway_routes(text, problems)
     check_nginx_access_log(text, problems)
     return f'控制面 SSE location 就位，网关 {prefixes} 个路径前缀全覆盖，访问日志脱敏'

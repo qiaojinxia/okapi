@@ -190,6 +190,7 @@ fn revision_sync_interval_from_raw(has_nats: bool, raw: Option<&str>) -> Duratio
 #[derive(Debug, Default, PartialEq, Eq)]
 struct RevisionActions {
     refresh_pricing: bool,
+    force_reload_pricing: bool,
     scopes: Vec<state::CacheInvalidation>,
 }
 
@@ -203,6 +204,10 @@ fn plan_revision_actions(topics: &[String]) -> RevisionActions {
         }
         if trimmed == okapi_kernel::sched_redis::PRICING_REVISION_TOPIC {
             actions.refresh_pricing = true;
+            continue;
+        }
+        if trimmed == okapi_kernel::sched_redis::PRICING_FLUSH_REVISION_TOPIC {
+            actions.force_reload_pricing = true;
             continue;
         }
         let scope = state::CacheInvalidation::from_wire(trimmed);
@@ -222,9 +227,24 @@ fn plan_revision_actions(topics: &[String]) -> RevisionActions {
 /// 将本轮检测到的变更 revision 主题落到本进程缓存与运行时配置上（供轮询器与单测共用）。
 pub async fn apply_revision_topics(state: &AppState, topics: &[String]) {
     let actions = plan_revision_actions(topics);
-    if actions.refresh_pricing {
+    if actions.force_reload_pricing {
+        match okapi_kernel::pricing_loader::load_pricebook(&state.pg).await {
+            Ok(book) => {
+                state.pricebook.replace(book);
+                state.console_caches.public_catalog.invalidate_all();
+                tracing::info!(
+                    epoch = state.pricebook.epoch(),
+                    "PriceBook 已通过 revision 同步强制重载"
+                );
+            }
+            Err(err) => {
+                tracing::warn!(error = %err, "revision 触发的 PriceBook 强制重载失败");
+            }
+        }
+    } else if actions.refresh_pricing {
         match refresh_pricebook_if_newer(state).await {
             Ok(true) => {
+                state.console_caches.public_catalog.invalidate_all();
                 tracing::info!(
                     epoch = state.pricebook.epoch(),
                     "PriceBook 已通过 revision 同步热更"
@@ -323,6 +343,22 @@ pub fn spawn_revision_sync_with_interval(state: AppState, interval: Duration) {
     ));
 }
 
+fn is_self_nats_msg(state: &AppState, headers: Option<&async_nats::HeaderMap>) -> bool {
+    headers
+        .and_then(|h| h.get(state::NATS_ORIGIN_HEADER))
+        .is_some_and(|origin| origin.as_str() == state.routing.instance_id.as_ref())
+}
+
+fn observe_nats_revision(state: &AppState, topic: &str, headers: Option<&async_nats::HeaderMap>) {
+    if let Some(rev) = headers
+        .and_then(|h| h.get(state::NATS_REVISION_HEADER))
+        .and_then(|v| v.as_str().parse::<u64>().ok())
+        && let Ok(mut guard) = state.routing.sync_cursor.lock()
+    {
+        guard.observe_remote_rev(topic, rev);
+    }
+}
+
 /// routing.invalidate 广播订阅：任一实例改了渠道/池/模型/设置/熔断，全集群立即弃用旧缓存。
 ///
 /// 由 `okapi_kernel::supervision` 托管并在断流后按退避自动重订、主动补刷本地路由缓存与 SSRF 策略，
@@ -373,11 +409,19 @@ pub fn spawn_routing_invalidate_subscriber(state: AppState) {
                                 let Some(msg) = msg else {
                                     break;
                                 };
+                                if is_self_nats_msg(&state, msg.headers.as_ref()) {
+                                    continue;
+                                }
                                 let scope = std::str::from_utf8(&msg.payload).map_or(
                                     state::CacheInvalidation::All,
                                     state::CacheInvalidation::from_wire,
                                 );
                                 apply_invalidation_scope(&state, &scope).await;
+                                observe_nats_revision(
+                                    &state,
+                                    &scope.to_wire(),
+                                    msg.headers.as_ref(),
+                                );
                                 tracing::debug!(?scope, "路由缓存已按作用域失效");
                             }
                             let ran_for = started.elapsed();
@@ -405,6 +449,30 @@ pub fn spawn_routing_invalidate_subscriber(state: AppState) {
             }
         },
     ));
+}
+
+async fn handle_pricing_epoch_msg(state: &AppState, payload: &[u8]) {
+    if payload == b"force" {
+        match okapi_kernel::pricing_loader::load_pricebook(&state.pg).await {
+            Ok(book) => {
+                state.pricebook.replace(book);
+                state.console_caches.public_catalog.invalidate_all();
+                tracing::info!(epoch = state.pricebook.epoch(), "PriceBook 广播强制重载");
+            }
+            Err(err) => {
+                tracing::warn!(error = %err, "广播强制重载失败");
+            }
+        }
+        return;
+    }
+    match refresh_pricebook_if_newer(state).await {
+        Ok(true) => {
+            state.console_caches.public_catalog.invalidate_all();
+            tracing::info!(epoch = state.pricebook.epoch(), "PriceBook 广播热更");
+        }
+        Ok(false) => {}
+        Err(err) => tracing::warn!(error = %err, "广播热更失败"),
+    }
 }
 
 /// pricing.epoch 广播订阅（主通道；30s 轮询为丢广播兜底，DESIGN §3.3）。
@@ -460,19 +528,19 @@ pub fn spawn_epoch_subscriber(state: AppState) {
                                     _ = stop.changed() => return,
                                     item = sub.next() => item,
                                 };
-                                if msg.is_none() {
+                                let Some(msg) = msg else {
                                     break;
+                                };
+                                if is_self_nats_msg(&state, msg.headers.as_ref()) {
+                                    continue;
                                 }
-                                match refresh_pricebook_if_newer(&state).await {
-                                    Ok(true) => {
-                                        tracing::info!(
-                                            epoch = state.pricebook.epoch(),
-                                            "PriceBook 广播热更"
-                                        );
-                                    }
-                                    Ok(false) => {}
-                                    Err(err) => tracing::warn!(error = %err, "广播热更失败"),
-                                }
+                                handle_pricing_epoch_msg(&state, msg.payload.as_ref()).await;
+                                let topic = if msg.payload.as_ref() == b"force" {
+                                    okapi_kernel::sched_redis::PRICING_FLUSH_REVISION_TOPIC
+                                } else {
+                                    okapi_kernel::sched_redis::PRICING_REVISION_TOPIC
+                                };
+                                observe_nats_revision(&state, topic, msg.headers.as_ref());
                             }
                             let ran_for = started.elapsed();
                             backoff = next_nats_backoff(backoff, ran_for);
@@ -537,21 +605,35 @@ pub fn spawn_epoch_poller(state: AppState) {
 /// 选路快照的后台定时刷新：每秒看一眼，快照过了 TTL 的六成就在后台重载，请求路径不再同步加载
 /// （见 `RoutingSnapshotHandle::refresh_ahead`）。两个快照各花一条全量查询，约每 3 秒一次。
 pub fn spawn_snapshot_refresher(state: AppState) {
-    // detach 说明：进程级后台循环，随运行时结束；单次刷新失败下一秒再试
-    tokio::spawn(async move {
-        let mut tick = tokio::time::interval(Duration::from_secs(1));
-        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        loop {
-            tick.tick().await;
-            tokio::join!(
-                state
-                    .routing
-                    .routing_snapshot
-                    .refresh_ahead(&state.pg, state.master_key.as_deref()),
-                state.routing.model_catalog.refresh_ahead(&state.pg),
-            );
-        }
-    });
+    let stop = state.settlements.subscribe_draining();
+    tokio::spawn(okapi_kernel::supervision::run(
+        "snapshot_refresher",
+        stop.clone(),
+        move || {
+            let state = state.clone();
+            let mut stop = stop.clone();
+            async move {
+                let mut tick = tokio::time::interval(Duration::from_secs(1));
+                tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                loop {
+                    tokio::select! {
+                        _ = stop.changed() => return,
+                        _ = tick.tick() => {}
+                    }
+                    if *stop.borrow() {
+                        return;
+                    }
+                    tokio::join!(
+                        state
+                            .routing
+                            .routing_snapshot
+                            .refresh_ahead(&state.pg, state.master_key.as_deref()),
+                        state.routing.model_catalog.refresh_ahead(&state.pg),
+                    );
+                }
+            }
+        },
+    ));
 }
 
 pub fn spawn_state_sync(state: &AppState) {
@@ -634,14 +716,16 @@ mod tests {
             ]
         );
 
-        // `all` 合并其它路由缓存作用域，但保留独立的 `pricing` 刷新标志
+        // `all` 合并其它路由缓存作用域，但保留独立的 `pricing` / `pricing_flush` 刷新标志
         let merged = plan_revision_actions(&[
             "channels".into(),
             "all".into(),
             "pricing".into(),
+            "pricing_flush".into(),
             "pools".into(),
         ]);
         assert!(merged.refresh_pricing);
+        assert!(merged.force_reload_pricing);
         assert_eq!(merged.scopes, vec![state::CacheInvalidation::All]);
     }
 

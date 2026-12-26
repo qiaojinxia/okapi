@@ -149,17 +149,13 @@ pub(crate) async fn synchronize(
             match result.as_str() {
                 "applied" => {}
                 "missing" => {
-                    // Whole-key loss also loses its receipts. Rebuild from PG and
-                    // advance the durable sequence atomically with the balances.
+                    // Whole-key loss also loses its receipts. Rebuild from authoritative
+                    // ledger totals and advance the durable sequence atomically with balances.
                     let totals = okapi_store::history::totals(guard.connection()?, user_id).await?;
-                    let wallet =
-                        sqlx::query_scalar!("SELECT balance_micro FROM users WHERE id=$1", user_id)
-                            .fetch_one(guard.connection()?)
-                            .await?;
                     guard
                         .repair(
                             ledger,
-                            Money::from_micros(wallet),
+                            Money::from_micros(totals.wallet),
                             Money::from_micros(totals.subscription),
                         )
                         .await?;

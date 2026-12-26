@@ -95,6 +95,11 @@ where
 }
 
 pub async fn run(cfg: Config) -> anyhow::Result<()> {
+    let base_bridge = cfg
+        .gateway_internal_url
+        .as_deref()
+        .map(okapi_engine::bridge::HttpDataPlaneBridge::new)
+        .transpose()?;
     let state = okapi_engine::build_state(
         &cfg.database_url,
         &cfg.redis_url,
@@ -103,6 +108,12 @@ pub async fn run(cfg: Config) -> anyhow::Result<()> {
         cfg.nats_url.as_deref(),
     )
     .await?;
+    let state = if let Some(base_bridge) = base_bridge {
+        let bridge = std::sync::Arc::new(base_bridge.with_runtime(&state));
+        state.with_data_plane(bridge)
+    } else {
+        state
+    };
     run_with_state(cfg, state, true, okapi_kernel::shutdown::stop_on_signal()).await
 }
 
@@ -130,21 +141,30 @@ async fn serve(
         state.spawn_metrics_publisher("console");
     }
     let settlements = state.settlements.clone();
+    let settle_batcher = std::sync::Arc::clone(&state.flow.settle_batcher);
     let archive_batcher = std::sync::Arc::clone(&state.flow.archive_batcher);
     let app = router(state);
     let listener = tokio::net::TcpListener::bind(cfg.console_bind).await?;
     tracing::info!(bind = %cfg.console_bind, "okapi console 启动");
+    let drain_on_stop = {
+        let settlements = settlements.clone();
+        async move {
+            stop.await;
+            settlements.drain();
+        }
+    };
     // with_connect_info：关键接口限流在 CDN 头缺省时回退直连 socket IP
     axum::serve(
         listener,
         app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
     )
-    .with_graceful_shutdown(stop)
+    .with_graceful_shutdown(drain_on_stop)
     .await?;
     // 同 gateway：Playground 中继与渠道试用经 DataPlaneBridge 走数据面，结算在响应之后的后台任务里，
     // 连接排完不等于账已落，等它们归零再退出，免得滚动发布时留下只剩 Redis 预扣的请求
     settlements.drain();
     settlements.wait_idle(okapi_engine::SETTLE_DRAIN_CAP).await;
+    settle_batcher.drain(okapi_engine::SETTLE_DRAIN_CAP).await;
     archive_batcher.drain(okapi_engine::ARCHIVE_DRAIN_CAP).await;
     tracing::info!("okapi console 已下线");
     Ok(())

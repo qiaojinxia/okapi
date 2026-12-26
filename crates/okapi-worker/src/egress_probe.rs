@@ -38,21 +38,30 @@ pub async fn run(
                     ..ProbePolicy::default()
                 }
             });
-        // 租约时长略短于间隔：下一轮醒来时已过期，可以重新争
-        let lease = i64::try_from(policy.interval_secs.saturating_sub(5).max(30)).unwrap_or(600);
-        if policy.enabled
-            && state
-                .sched
-                .egress_probe_claim(state.node.as_ref(), lease)
-                .await
-        {
-            tokio::select! {
-                _ = stop.changed() => return,
-                result = probe_round(&state, &policy, &notifier) => {
-                    if let Err(error) = result {
-                        tracing::warn!(error = %error, "egress probe round failed");
+        // 周期占位略短于间隔，活跃执行锁走统一维护心跳续租（避免代理数量多时单轮超时导致双副本重叠探测）
+        let round_ttl =
+            i64::try_from(policy.interval_secs.saturating_sub(5).max(30)).unwrap_or(600);
+        if policy.enabled {
+            let stopped = crate::maintenance::run_leased(
+                &state.sched,
+                state.node.as_ref(),
+                "egress_probe",
+                crate::maintenance::MAINT_LOCK_TTL_SECS,
+                round_ttl,
+                &mut stop,
+                async {
+                    match probe_round(&state, &policy, &notifier).await {
+                        Ok(_) => true,
+                        Err(error) => {
+                            tracing::warn!(error = %error, "egress probe round failed");
+                            false
+                        }
                     }
-                }
+                },
+            )
+            .await;
+            if stopped {
+                return;
             }
         }
         // 关闭时也按缺省间隔回来看一眼设置；租约让多副本里每轮只有一个在探

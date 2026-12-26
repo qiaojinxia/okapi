@@ -2,6 +2,31 @@
 use super::SchedulerRedis;
 use fred::interfaces::KeysInterface;
 use fred::types::{Expiration, SetOptions};
+use okapi_store::CachedScript;
+
+/// MCP 高危写工具一次性确认令牌的消费结果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum McpConfirmOutcome {
+    /// 令牌匹配且已原子消耗，允许首次执行。
+    Ok,
+    /// 令牌已被同一 `idempotency_key` 与相同参数消费过，允许走幂等重放路径。
+    Replay,
+    /// 令牌缺失、过期、已消费或参数/身份不匹配。
+    Denied,
+}
+
+/// MCP 写工具幂等声明结果（例如 `redemption_create` 防止超时重试重复制码）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum McpIdemClaim {
+    /// 首次占锁成功，调用方应执行实际写入并随后调用 `mcp_idem_complete` 或 `mcp_idem_abort`。
+    Acquired,
+    /// 相同幂等键已执行完成，返回已落库的结果标识（如 `batch_id`）。
+    Completed(String),
+    /// 另一并发请求仍在执行中。
+    InProgress,
+    /// Redis 不可用（fail-closed，避免重复签发凭证）。
+    BackendError,
+}
 
 impl SchedulerRedis {
     /// OAuth state 一次性键（CSRF 防线）：写入带 TTL。
@@ -191,6 +216,155 @@ impl SchedulerRedis {
     }
     pub async fn totp_pending_del(&self, binding: &str) {
         let _: Result<i64, _> = self.client.del(format!("totp:pending:{binding}")).await;
+    }
+
+    // ---- MCP 高危写工具一次性确认令牌与幂等声明 ----
+
+    /// 签发 MCP 高危写工具一次性确认令牌（Redis key 带 `{token_hash}` hash tag 以兼容 Cluster 多键脚本）。
+    /// 返回 false = Redis 故障（调用方必须 fail-closed，不得返回不可校验的令牌）。
+    pub async fn mcp_confirm_set(&self, token_hash: &str, binding: &str, ttl_secs: i64) -> bool {
+        let result: Result<(), _> = self
+            .client
+            .set(
+                format!("mcp:confirm:{{{token_hash}}}"),
+                binding,
+                Some(Expiration::EX(ttl_secs)),
+                None,
+                false,
+            )
+            .await;
+        if let Err(err) = &result {
+            tracing::warn!(error = %err, "mcp_confirm_set 失败");
+        }
+        result.is_ok()
+    }
+
+    /// 原子校验并消耗 MCP 确认令牌：
+    /// - 命中且绑定指纹一致 → 删除一次性令牌（若有 `replay_id` 则同槽写入重放窗口）并返回 `Ok`；
+    /// - 令牌存在但绑定不一致 → 删除令牌防探测并返回 `Denied`；
+    /// - 令牌已消耗但同一 `replay_id` + 相同绑定命中重放窗口 → 返回 `Replay`；
+    /// - 其它情况或 Redis 异常 → fail-closed 返回 `Denied`。
+    pub async fn mcp_confirm_consume(
+        &self,
+        token_hash: &str,
+        expected_binding: &str,
+        replay_id: Option<&str>,
+        replay_ttl_secs: i64,
+    ) -> McpConfirmOutcome {
+        static SCRIPT: CachedScript = CachedScript::new(
+            r"
+            local cur = redis.call('GET', KEYS[1])
+            if cur == ARGV[1] then
+                redis.call('DEL', KEYS[1])
+                if ARGV[2] ~= '' then
+                    redis.call('SET', KEYS[2], ARGV[1], 'EX', tonumber(ARGV[3]), 'NX')
+                end
+                return 1
+            end
+            if cur then
+                redis.call('DEL', KEYS[1])
+                return 0
+            end
+            if ARGV[2] ~= '' then
+                local rep = redis.call('GET', KEYS[2])
+                if rep == ARGV[1] then
+                    return 2
+                end
+            end
+            return 0
+            ",
+        );
+        let confirm_key = format!("mcp:confirm:{{{token_hash}}}");
+        let (keys, has_replay) = match replay_id {
+            Some(rid) => (
+                vec![
+                    confirm_key,
+                    format!("mcp:confirm_replay:{{{token_hash}}}:{rid}"),
+                ],
+                "1",
+            ),
+            None => (vec![confirm_key], ""),
+        };
+        let args = vec![
+            expected_binding.to_owned(),
+            has_replay.to_owned(),
+            replay_ttl_secs.to_string(),
+        ];
+        match SCRIPT.eval::<i64, _, _>(&self.client, keys, args).await {
+            Ok(1) => McpConfirmOutcome::Ok,
+            Ok(2) => McpConfirmOutcome::Replay,
+            Ok(_) => McpConfirmOutcome::Denied,
+            Err(err) => {
+                tracing::warn!(error = %err, "mcp_confirm_consume 失败（fail-closed）");
+                McpConfirmOutcome::Denied
+            }
+        }
+    }
+
+    /// 抢占 MCP 写工具幂等执行权（如 `redemption_create` 防止超时重试重复落库）。
+    pub async fn mcp_idem_claim(&self, key_hash: &str, pending_ttl_secs: i64) -> McpIdemClaim {
+        static SCRIPT: CachedScript = CachedScript::new(
+            r"
+            local cur = redis.call('GET', KEYS[1])
+            if not cur then
+                redis.call('SET', KEYS[1], 'pending', 'EX', tonumber(ARGV[1]))
+                return 'acquired'
+            end
+            return cur
+            ",
+        );
+        let key = format!("mcp:idem:{key_hash}");
+        match SCRIPT
+            .eval::<String, _, _>(&self.client, vec![key], vec![pending_ttl_secs.to_string()])
+            .await
+        {
+            Ok(val) if val == "acquired" => McpIdemClaim::Acquired,
+            Ok(val) if val == "pending" => McpIdemClaim::InProgress,
+            Ok(val) => match val.strip_prefix("done:") {
+                Some(done) => McpIdemClaim::Completed(done.to_owned()),
+                None => McpIdemClaim::BackendError,
+            },
+            Err(err) => {
+                tracing::warn!(error = %err, "mcp_idem_claim 失败");
+                McpIdemClaim::BackendError
+            }
+        }
+    }
+
+    /// 标记 MCP 写工具幂等执行已完成并缓存结果标识（不存明文凭证，仅存 batch_id 等引用）。
+    pub async fn mcp_idem_complete(&self, key_hash: &str, result_id: &str, ttl_secs: i64) {
+        let result: Result<(), _> = self
+            .client
+            .set(
+                format!("mcp:idem:{key_hash}"),
+                format!("done:{result_id}"),
+                Some(Expiration::EX(ttl_secs)),
+                None,
+                false,
+            )
+            .await;
+        if let Err(err) = result {
+            tracing::warn!(error = %err, "mcp_idem_complete 失败");
+        }
+    }
+
+    /// 写入失败时释放处于 `pending` 态的幂等占锁，允许调用方重试。
+    pub async fn mcp_idem_abort(&self, key_hash: &str) {
+        static SCRIPT: CachedScript = CachedScript::new(
+            r"
+            if redis.call('GET', KEYS[1]) == 'pending' then
+                return redis.call('DEL', KEYS[1])
+            end
+            return 0
+            ",
+        );
+        let _: Result<i64, _> = SCRIPT
+            .eval(
+                &self.client,
+                vec![format!("mcp:idem:{key_hash}")],
+                Vec::<String>::new(),
+            )
+            .await;
     }
 }
 

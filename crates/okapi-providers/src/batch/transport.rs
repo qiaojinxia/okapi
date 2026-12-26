@@ -1,14 +1,13 @@
 use super::{BatchError, MAX_CONTROL_BYTES};
-use crate::http::{Outbound, apply_extra_headers, proxy_url_ok};
+use crate::http::{Outbound, apply_extra_headers, build_batch_client, proxy_url_ok};
 use bytes::Bytes;
-use reqwest::{Client, Method, RequestBuilder, Response, Url};
+use reqwest::{Method, RequestBuilder, Response, Url};
 use serde_json::Value;
 use std::io::Write;
-use std::time::Duration;
 
 #[derive(Clone)]
 pub(super) struct Transport {
-    client: Client,
+    client: reqwest::Client,
     header: &'static str,
     credential: String,
     extra: Vec<(String, String)>,
@@ -22,23 +21,20 @@ impl Transport {
         if credential.is_empty() || reqwest::header::HeaderValue::from_str(credential).is_err() {
             return Err(BatchError::invalid("batch_credential"));
         }
-        let mut builder = Client::builder()
-            .no_proxy()
-            .connect_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_mins(1))
-            .redirect(reqwest::redirect::Policy::none())
-            .retry(reqwest::retry::never());
-        if let Some(proxy) = &outbound.proxy_url {
-            if !proxy_url_ok(proxy) {
-                return Err(BatchError::invalid("batch_proxy"));
-            }
-            builder = builder
-                .proxy(reqwest::Proxy::all(proxy).map_err(|_| BatchError::invalid("batch_proxy"))?);
+        if let Some(proxy) = &outbound.proxy_url
+            && !proxy_url_ok(proxy)
+        {
+            return Err(BatchError::invalid("batch_proxy"));
         }
+        let client = build_batch_client(outbound.proxy_url.as_deref()).map_err(|_| {
+            if outbound.proxy_url.is_some() {
+                BatchError::invalid("batch_proxy")
+            } else {
+                BatchError::invalid("batch_client")
+            }
+        })?;
         Ok(Self {
-            client: builder
-                .build()
-                .map_err(|_| BatchError::invalid("batch_client"))?,
+            client,
             header,
             credential: credential.to_owned(),
             extra: outbound

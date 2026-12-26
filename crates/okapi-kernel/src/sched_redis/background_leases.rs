@@ -16,6 +16,17 @@ pub enum MaintenanceLease {
     RedisUnavailable,
 }
 
+/// 维护任务心跳续租结果：区分「确权丢失（锁已被覆盖或过期）」与「Redis 瞬时网络故障」。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LeaseRenew {
+    /// 续租成功，TTL 已刷新。
+    Extended,
+    /// Redis 确认锁已不再属于本 token（必须中止本地任务，防双主脑裂）。
+    Lost,
+    /// Redis 瞬时错误（在距上次确认续租超过 TTL 之前应持续快速重试）。
+    TransientError,
+}
+
 /// 跨副本共享的对账进度检查点（Unix 秒时间戳）。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ReconcileCheckpoint {
@@ -206,6 +217,20 @@ impl SchedulerRedis {
 
     /// 维护任务活跃锁续租（CAS：仅当持有者 token 匹配时刷新 TTL）。
     pub async fn maintenance_extend(&self, job: &str, token: &str, lock_ttl_secs: i64) -> bool {
+        matches!(
+            self.maintenance_extend_status(job, token, lock_ttl_secs)
+                .await,
+            LeaseRenew::Extended
+        )
+    }
+
+    /// 区分确权丢锁与 Redis 瞬断的续租状态查询（供 `run_leased` 决定快速重试还是立即中止任务）。
+    pub async fn maintenance_extend_status(
+        &self,
+        job: &str,
+        token: &str,
+        lock_ttl_secs: i64,
+    ) -> LeaseRenew {
         static SCRIPT: CachedScript = CachedScript::new(
             "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('EXPIRE', KEYS[1], ARGV[2]) else return 0 end",
         );
@@ -216,7 +241,14 @@ impl SchedulerRedis {
                 vec![token.to_owned(), lock_ttl_secs.max(1).to_string()],
             )
             .await;
-        matches!(renewed, Ok(1))
+        match renewed {
+            Ok(1) => LeaseRenew::Extended,
+            Ok(_) => LeaseRenew::Lost,
+            Err(error) => {
+                tracing::debug!(job, %error, "maintenance lease extend transient Redis error");
+                LeaseRenew::TransientError
+            }
+        }
     }
 
     /// 释放维护任务活跃锁（CAS：仅删自己的锁，保留 `maint:round:{job}` 周期占位）。

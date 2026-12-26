@@ -5,7 +5,8 @@
 use super::query::{PageQuery, Query};
 use axum::Json;
 use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse, Response};
 use okapi_kernel::error::AppError;
 use okapi_kernel::extract::Json as ExtractJson;
 use okapi_kernel::extract::Path;
@@ -36,9 +37,11 @@ pub struct CreateTeamReq {
 /// POST /api/teams：建 team 用户（kind=team）+ 创建人入 owner。
 pub async fn create_team(
     State(state): State<CoreState>,
+    conn: super::auth_web::MaybeConnectInfo,
     headers: HeaderMap,
     ExtractJson(req): ExtractJson<CreateTeamReq>,
 ) -> Result<Json<Value>, AppError> {
+    super::auth_web::critical_rate_guard(&state, &headers, conn.0.as_ref(), "teams", 30).await?;
     let creator = require_session(&state, &headers).await?;
     let name = req.name.trim();
     if name.is_empty() || name.len() > 48 {
@@ -113,10 +116,12 @@ fn default_member_role() -> String {
 /// POST /api/teams/{id}/members：owner/admin 加人或调限额（upsert）。
 pub async fn upsert_member(
     State(state): State<CoreState>,
+    conn: super::auth_web::MaybeConnectInfo,
     headers: HeaderMap,
     Path(team_id): Path<i64>,
     ExtractJson(req): ExtractJson<AddMemberReq>,
 ) -> Result<Json<Value>, AppError> {
+    super::auth_web::critical_rate_guard(&state, &headers, conn.0.as_ref(), "teams", 30).await?;
     let actor = require_session(&state, &headers).await?;
     let role = store::member_role(&state.pg, team_id, actor).await?;
     if !can_manage(role.as_deref()) {
@@ -155,8 +160,8 @@ pub async fn upsert_member(
         }
         UpsertMemberOutcome::Updated => {}
     }
-    // 团 key 的鉴权缓存（含限额快照）失效
-    state.sched.auth_flush().await;
+    // 仅失效该团队下受影响成员的团 key 鉴权缓存，不再触发全站 auth_flush
+    crate::console_auth::invalidate_team_member_auth(&state, team_id, req.user_id).await;
     super::audit::record_event(
         &state,
         &format!("user:{actor}"),
@@ -185,10 +190,12 @@ pub struct TeamKeyReq {
 /// POST /api/teams/{id}/keys：任意成员给自己发团 key（扣团钱包，明文一次）。
 pub async fn create_team_key(
     State(state): State<CoreState>,
+    conn: super::auth_web::MaybeConnectInfo,
     headers: HeaderMap,
     Path(team_id): Path<i64>,
     ExtractJson(req): ExtractJson<TeamKeyReq>,
-) -> Result<Json<Value>, AppError> {
+) -> Result<Response, AppError> {
+    super::auth_web::critical_rate_guard(&state, &headers, conn.0.as_ref(), "teams", 30).await?;
     let member = require_session(&state, &headers).await?;
     if store::member_role(&state.pg, team_id, member)
         .await?
@@ -237,11 +244,20 @@ pub async fn create_team_key(
         None,
     )
     .await;
-    Ok(Json(json!({
+    let mut response = Json(json!({
         "key_id": key_id,
         // 明文仅本次返回
         "api_key": token,
-    })))
+    }))
+    .into_response();
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("no-store, private"),
+    );
+    response
+        .headers_mut()
+        .insert(header::PRAGMA, HeaderValue::from_static("no-cache"));
+    Ok(response)
 }
 
 // ---- 成员分账 ----

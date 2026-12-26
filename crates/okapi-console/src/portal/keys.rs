@@ -24,12 +24,22 @@ pub async fn keys(
 ) -> Result<Json<Value>, AppError> {
     let key = authenticate(&state, &headers).await?;
     let slice = q.slice();
-    let delegated_key = key.member_user_id.map(|_| key.key_id);
+    let scoped_key = if key.member_user_id.is_some()
+        || (key.is_restricted()
+            && super::super::auth_web::require_session(&state, &headers)
+                .await
+                .ok()
+                != Some(key.user_id))
+    {
+        Some(key.key_id)
+    } else {
+        None
+    };
     // 登录 key（session_hash 非空）不在这里：它们随登录会话在「登录设备」里管理
     let (page, has_usage) = okapi_store::portal_keys::list_user_keys(
         &state.pg,
         key.user_id,
-        delegated_key,
+        scoped_key,
         q.keyword(),
         slice,
     )

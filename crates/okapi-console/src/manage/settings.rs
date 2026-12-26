@@ -22,7 +22,14 @@ fn is_secret_field(name: &str) -> bool {
         .any(|segment| {
             matches!(
                 segment,
-                "key" | "secret" | "password" | "passwd" | "token" | "credential" | "credentials"
+                "key"
+                    | "secret"
+                    | "password"
+                    | "passwd"
+                    | "token"
+                    | "credential"
+                    | "credentials"
+                    | "webhook"
             )
         })
 }
@@ -212,6 +219,12 @@ mod tests {
         assert_eq!(
             redact_secret_fields(&oauth),
             json!([{"code": "github", "client_id": "Iv1.abc", "client_secret": REDACTED}])
+        );
+        // 含令牌的 webhook 地址按 webhook 段打码，不泄露给仅读设置的管理员
+        let alert = json!({"webhook_url": "https://hooks.slack.com/services/T0/B0/SECRET", "enabled": true});
+        assert_eq!(
+            redact_secret_fields(&alert),
+            json!({"webhook_url": REDACTED, "enabled": true})
         );
         // 没配的密钥照实显示为空，前端据此提示「未配置」
         let unset = json!({"secret_key": "", "webhook_secret": null});

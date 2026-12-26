@@ -40,7 +40,7 @@ pub async fn usage(
     let days = q.days.clamp(1, 90);
     let cached = crate::stats_cache::prefer_cached(&headers, q.cached);
 
-    let user_scope = q.scope == "user" || key.key_id == 0;
+    let user_scope = crate::console_auth::portal_user_scope(&key, q.scope == "user");
     // 「近 N 天」= 含今天在内的 N 个自然日（与总览、库存同口径）：`day > today() - N`
     let sql = if user_scope {
         format!(

@@ -165,7 +165,10 @@ fn form_escape(s: &str) -> String {
 pub async fn start(
     State(state): State<CoreState>,
     Path(code): Path<String>,
+    conn: super::auth_web::MaybeConnectInfo,
+    headers: HeaderMap,
 ) -> Result<Response, AppError> {
+    super::auth_web::critical_rate_guard(&state, &headers, conn.0.as_ref(), "oauth", 30).await?;
     let provider = load_provider(&state, &code).await?;
     let redirect = redirect_uri(&state, &provider.code).await?;
     let token: String = rand::rng()
@@ -211,9 +214,11 @@ pub async fn callback(
     State(state): State<CoreState>,
     State(pass): State<PassUpstream>,
     Path(code): Path<String>,
+    conn: super::auth_web::MaybeConnectInfo,
     headers: HeaderMap,
     Query(q): Query<CallbackQuery>,
 ) -> Result<Response, AppError> {
+    super::auth_web::critical_rate_guard(&state, &headers, conn.0.as_ref(), "oauth", 30).await?;
     let cookie_name = format!("okapi_oauth_{code}=");
     let bound = headers
         .get(header::COOKIE)
@@ -301,9 +306,43 @@ pub async fn callback(
         .unwrap_or(&subject)
         .to_owned();
 
-    let user_id =
-        okapi_store::identity::link_oauth_user(&state.pg, &provider.code, &subject, &display)
-            .await?;
+    let reg_policy = super::registration::RegistrationPolicy::load(&state).await?;
+    let email = userinfo.get("email").and_then(Value::as_str);
+    let allow_registration = oauth_registration_error(&reg_policy, email).is_none();
+    let user_id = match okapi_store::identity::link_oauth_user_checked(
+        &state.pg,
+        &provider.code,
+        &subject,
+        &display,
+        allow_registration,
+    )
+    .await?
+    {
+        okapi_store::identity::OAuthLinkOutcome::Existing(id)
+        | okapi_store::identity::OAuthLinkOutcome::Created(id) => id,
+        okapi_store::identity::OAuthLinkOutcome::UserDisabled => {
+            super::audit::record_event(
+                &state,
+                "anon",
+                "user.login_failed",
+                &format!("oauth:{}:{subject}", provider.code),
+                json!({
+                    "method": "oauth",
+                    "provider": provider.code,
+                    "subject": subject,
+                    "reason": "user_disabled",
+                }),
+                None,
+            )
+            .await;
+            return Err(AppError::unauthorized(okapi_api::codes::KEY_DISABLED));
+        }
+        okapi_store::identity::OAuthLinkOutcome::RegistrationClosed => {
+            let err = oauth_registration_error(&reg_policy, email)
+                .unwrap_or_else(|| AppError::new(StatusCode::FORBIDDEN, "registration_closed"));
+            return Err(err);
+        }
+    };
 
     // web session（含会话数上限裁剪，§11.37）+ 回前端（?oauth=done 触发兑 key）
     let ip = okapi_kernel::clients::detect_client_ip(&headers);
@@ -327,6 +366,30 @@ pub async fn callback(
         resp.headers_mut().insert(header::SET_COOKIE, value);
     }
     Ok(resp)
+}
+
+fn oauth_registration_error(
+    policy: &super::registration::RegistrationPolicy,
+    email: Option<&str>,
+) -> Option<AppError> {
+    match policy.mode {
+        super::registration::RegisterMode::Closed => {
+            return Some(AppError::new(StatusCode::FORBIDDEN, "registration_closed"));
+        }
+        super::registration::RegisterMode::InviteOnly => {
+            return Some(AppError::new(StatusCode::FORBIDDEN, "invite_required"));
+        }
+        super::registration::RegisterMode::Open => {}
+    }
+    if policy.email_domain_mode != super::registration::DomainMode::Any
+        && !email.is_some_and(|addr| policy.domain_allowed(addr))
+    {
+        return Some(AppError::new(
+            StatusCode::FORBIDDEN,
+            "email_domain_rejected",
+        ));
+    }
+    None
 }
 
 async fn audit_oauth_login(
@@ -416,5 +479,54 @@ mod form_tests {
         assert_eq!(super::form_escape("https://x/cb"), "https://x/cb");
         assert_eq!(super::form_escape("AZaz09-._~"), "AZaz09-._~");
         assert_eq!(super::form_escape("码"), "%E7%A0%81");
+    }
+
+    #[test]
+    fn oauth_registration_policy_blocks_closed_invite_only_and_disallowed_domains() {
+        use crate::registration::{DomainMode, RegisterMode, RegistrationPolicy};
+
+        let open = RegistrationPolicy::default();
+        assert!(super::oauth_registration_error(&open, None).is_none());
+
+        let closed = RegistrationPolicy {
+            mode: RegisterMode::Closed,
+            ..RegistrationPolicy::default()
+        };
+        assert_eq!(
+            super::oauth_registration_error(&closed, Some("a@example.com"))
+                .unwrap()
+                .code,
+            "registration_closed"
+        );
+
+        let invite_only = RegistrationPolicy {
+            mode: RegisterMode::InviteOnly,
+            ..RegistrationPolicy::default()
+        };
+        assert_eq!(
+            super::oauth_registration_error(&invite_only, Some("a@example.com"))
+                .unwrap()
+                .code,
+            "invite_required"
+        );
+
+        let allowlist = RegistrationPolicy {
+            email_domain_mode: DomainMode::Allowlist,
+            email_domains: vec!["corp.example".into()],
+            ..RegistrationPolicy::default()
+        };
+        assert_eq!(
+            super::oauth_registration_error(&allowlist, None)
+                .unwrap()
+                .code,
+            "email_domain_rejected"
+        );
+        assert_eq!(
+            super::oauth_registration_error(&allowlist, Some("u@other.example"))
+                .unwrap()
+                .code,
+            "email_domain_rejected"
+        );
+        assert!(super::oauth_registration_error(&allowlist, Some("u@corp.example")).is_none());
     }
 }

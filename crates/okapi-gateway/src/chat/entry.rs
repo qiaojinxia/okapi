@@ -52,6 +52,7 @@ pub async fn chat_completions(
         choices: probe.choices(),
         prompt_tokens,
         prompt_chars,
+        media_tokens: None,
         session: session_hash_with_prefix(
             &headers,
             probe.prompt_cache_key.as_deref(),
@@ -170,6 +171,7 @@ pub(super) async fn responses_entry(
         choices: 1,
         prompt_tokens,
         prompt_chars,
+        media_tokens: None,
         session: session_hash_with_prefix(
             &headers,
             probe.prompt_cache_key.as_deref(),
@@ -281,6 +283,7 @@ pub async fn gemini_generate(
         choices: probe.choices(),
         prompt_tokens,
         prompt_chars,
+        media_tokens: None,
         session: session_hash_with_prefix(
             &headers,
             probe.cached_content.as_deref(),
@@ -346,6 +349,7 @@ pub async fn messages(State(state): State<AppState>, headers: HeaderMap, body: B
         choices: 1,
         prompt_tokens,
         prompt_chars,
+        media_tokens: None,
         session: session_hash_with_prefix(
             &headers,
             probe.client_session_id().as_deref(),

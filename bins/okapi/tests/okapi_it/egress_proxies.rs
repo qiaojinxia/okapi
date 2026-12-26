@@ -913,7 +913,8 @@ async fn default_egress_applies_to_inheriting_channels_and_guards_deletes() {
     assert_eq!(status, 200);
 }
 
-/// own 范围的渠道管理员：只看得见、绑得上自己的代理；全局默认要 all 范围。
+/// own 范围的渠道管理员：只看得见、绑得上自己的代理；全局默认要 all 范围；私网/环回代理地址必须拒。
+#[allow(clippy::too_many_lines)]
 #[tokio::test]
 async fn own_scope_admin_only_sees_and_binds_its_own_proxies() {
     let _serial = SERIAL.lock().await;
@@ -977,12 +978,37 @@ async fn own_scope_admin_only_sees_and_binds_its_own_proxies() {
         (status, body["error"]["param"].clone()),
         (403, json!("owner"))
     );
+    // own 范围子管理员在 allow_private=false 时不得借代理建/探内网地址
+    let (blocked_create, blocked_body) = bed
+        .call(
+            reqwest::Method::POST,
+            "/admin/proxies",
+            &own_token,
+            Some(json!({"url": "http://127.0.0.1:3128"})),
+        )
+        .await;
+    assert_eq!(
+        (blocked_create, blocked_body["error"]["param"].clone()),
+        (400, json!("api_base_private_target"))
+    );
+    let (blocked_test, blocked_test_body) = bed
+        .call(
+            reqwest::Method::POST,
+            "/admin/proxies/test",
+            &own_token,
+            Some(json!({"url": "http://169.254.169.254:80"})),
+        )
+        .await;
+    assert_eq!(
+        (blocked_test, blocked_test_body["error"]["param"].clone()),
+        (400, json!("api_base_private_target"))
+    );
     let (status, created) = bed
         .call(
             reqwest::Method::POST,
             "/admin/proxies",
             &own_token,
-            Some(json!({"url": "http://10.1.2.3:3128"})),
+            Some(json!({"url": "http://1.2.3.4:3128"})),
         )
         .await;
     assert_eq!(status, 200, "{created}");

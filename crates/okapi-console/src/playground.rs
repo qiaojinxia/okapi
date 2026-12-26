@@ -203,6 +203,29 @@ pub async fn parameters(
 /// 登录 key 先证明身份，选用的令牌必须与它同属一个用户（别人的 id 一律 404，不泄露存在性）。
 /// 没保存加密副本的旧令牌无法解出，回 `key_copy_not_saved`（与"复制完整 Token"同一口径）。
 /// 令牌是否启用 / 过期 / 受限，仍由数据面处理器照常判定——试用台看到的就是 SDK 会看到的。
+fn check_selected_key_access(
+    login: &okapi_store::AuthedKey,
+    selected_id: i64,
+    owner_session_verified: bool,
+) -> Result<(), AppError> {
+    if selected_id == login.key_id {
+        return Ok(());
+    }
+    if login.member_user_id.is_some() {
+        return Err(AppError::new(
+            StatusCode::FORBIDDEN,
+            okapi_api::codes::PERMISSION_DENIED,
+        ));
+    }
+    if login.is_restricted() && !owner_session_verified {
+        return Err(AppError::new(
+            StatusCode::FORBIDDEN,
+            "key_limits_session_required",
+        ));
+    }
+    Ok(())
+}
+
 async fn with_selected_key(
     state: &CoreState,
     mut headers: HeaderMap,
@@ -217,6 +240,12 @@ async fn with_selected_key(
         .filter(|id| *id > 0)
         .ok_or_else(AppError::bad_request)?;
     let login = crate::console_auth::authenticate(state, &headers).await?;
+    let owner_session_verified = if id != login.key_id && login.is_restricted() {
+        crate::auth_web::require_session(state, &headers).await.ok() == Some(login.user_id)
+    } else {
+        false
+    };
+    check_selected_key_access(&login, id, owner_session_verified)?;
     let row = okapi_store::lookups::api_key_secret_row(&state.pg, id, login.user_id)
         .await
         .map_err(okapi_store::StoreError::from)?;
@@ -401,5 +430,62 @@ mod tests {
             sanitize_presets(None).is_empty(),
             "sanitize_presets(None) should be empty"
         );
+    }
+
+    fn sample_key(
+        key_id: i64,
+        quota_limited: bool,
+        member_user_id: Option<i64>,
+    ) -> okapi_store::AuthedKey {
+        okapi_store::AuthedKey {
+            key_id,
+            user_id: 10,
+            key_status: 1,
+            quota_limited,
+            user_status: 1,
+            role: 1,
+            permissions: None,
+            pools: vec!["default".into()],
+            group_code: "default".into(),
+            group_rpm_limit: None,
+            group_rph_limit: None,
+            multiplier_scaled: 1_000_000,
+            rpm_limit: None,
+            tpm_limit: None,
+            rpd_limit: None,
+            daily_token_limit: None,
+            daily_quota_micro: None,
+            monthly_quota_micro: None,
+            max_concurrency: None,
+            model_allowlist: None,
+            ip_allowlist: None,
+            scopes: None,
+            expires_at: None,
+            member_user_id,
+            member_monthly_limit_micro: None,
+            session_hash: None,
+        }
+    }
+
+    #[test]
+    fn selected_key_blocks_restricted_and_delegated_escalation() {
+        let unrestricted = sample_key(1, false, None);
+        assert!(check_selected_key_access(&unrestricted, 2, false).is_ok());
+
+        let cookie_session = sample_key(0, false, None);
+        assert!(check_selected_key_access(&cookie_session, 2, false).is_ok());
+
+        let restricted = sample_key(1, true, None);
+        assert!(check_selected_key_access(&restricted, 1, false).is_ok());
+        let err = check_selected_key_access(&restricted, 2, false).unwrap_err();
+        assert_eq!(err.status, StatusCode::FORBIDDEN);
+        assert_eq!(err.code, "key_limits_session_required");
+        assert!(check_selected_key_access(&restricted, 2, true).is_ok());
+
+        let delegated = sample_key(3, false, Some(99));
+        assert!(check_selected_key_access(&delegated, 3, false).is_ok());
+        let err = check_selected_key_access(&delegated, 2, true).unwrap_err();
+        assert_eq!(err.status, StatusCode::FORBIDDEN);
+        assert_eq!(err.code, okapi_api::codes::PERMISSION_DENIED);
     }
 }

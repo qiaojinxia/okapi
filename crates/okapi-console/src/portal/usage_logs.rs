@@ -17,13 +17,14 @@ fn filtered(
     window: Option<&LogWindow>,
     user_id: i64,
     key_id: i64,
+    user_scope: bool,
 ) -> Result<QueryBuilder<Postgres>, AppError> {
     if q.api_key_id.is_some_and(|id| id <= 0) {
         return Err(AppError::bad_request().with_param("api_key_id"));
     }
     let mut query = QueryBuilder::new(sql);
     query.push(" FROM billing_records b LEFT JOIN api_keys k ON k.id = b.api_key_id AND k.user_id = b.user_id WHERE b.user_id = ").push_bind(user_id);
-    if q.scope.as_deref() != Some("user") && key_id > 0 {
+    if !user_scope && key_id > 0 {
         query.push(" AND b.api_key_id = ").push_bind(key_id);
     }
     if let Some(id) = q.api_key_id {
@@ -94,12 +95,11 @@ fn push_keyset_cursor(
 pub async fn list(
     State(state): State<CoreState>,
     headers: HeaderMap,
-    Query(mut q): Query<LogsQuery>,
+    Query(q): Query<LogsQuery>,
 ) -> Result<Json<Value>, AppError> {
     let key = authenticate(&state, &headers).await?;
-    if q.request_id.is_some() && (key.member_user_id.is_some() || key.is_restricted()) {
-        q.scope = None;
-    }
+    let user_scope =
+        crate::console_auth::portal_user_scope(&key, q.scope.as_deref() == Some("user"));
     let window = q.window(&state.pg).await?;
     let select = r"SELECT jsonb_build_object(
             'id', b.id, 'request_id', b.request_id, 'model', b.model_name,
@@ -139,7 +139,14 @@ pub async fn list(
             'latency_ms', b.latency_ms, 'ttft_ms', b.ttft_ms,
             'is_stream', b.is_stream, 'created_at', b.created_at
         )";
-    let mut query = filtered(select, &q, window.as_ref(), key.user_id, key.key_id)?;
+    let mut query = filtered(
+        select,
+        &q,
+        window.as_ref(),
+        key.user_id,
+        key.key_id,
+        user_scope,
+    )?;
     push_keyset_cursor(&mut query, q.before, q.before_ts, key.user_id)?;
     let limit = q.limit.clamp(1, 200);
     // Fetch one extra row so exactly-full final pages do not advertise another page.
@@ -173,7 +180,7 @@ pub async fn list(
         None
     };
     Ok(Json(json!({
-        "scope": if q.scope.as_deref() == Some("user") || key.key_id == 0 { "user" } else { "key" },
+        "scope": if user_scope { "user" } else { "key" },
         "window": window.map(|w| json!({ "start_date": w.start, "end_date": w.end, "timezone": w.timezone })),
         "data": data,
         "next_before": next_before,
@@ -184,17 +191,23 @@ pub async fn list(
 pub async fn stat(
     State(state): State<CoreState>,
     headers: HeaderMap,
-    Query(mut q): Query<LogsQuery>,
+    Query(q): Query<LogsQuery>,
 ) -> Result<Json<Value>, AppError> {
     let key = authenticate(&state, &headers).await?;
-    if q.request_id.is_some() && (key.member_user_id.is_some() || key.is_restricted()) {
-        q.scope = None;
-    }
+    let user_scope =
+        crate::console_auth::portal_user_scope(&key, q.scope.as_deref() == Some("user"));
     let window = q.window(&state.pg).await?;
     // Deliberately ignore cursor/limit: the summary describes ALL matching ledger rows.
     // Refunds change the original row to 30, retaining its original amount and usage.
     let summary = summary_sql();
-    let mut query = filtered(&summary, &q, window.as_ref(), key.user_id, key.key_id)?;
+    let mut query = filtered(
+        &summary,
+        &q,
+        window.as_ref(),
+        key.user_id,
+        key.key_id,
+        user_scope,
+    )?;
     let mut result: Value = query
         .build_query_scalar()
         .fetch_one(&state.pg)
@@ -314,6 +327,8 @@ pub async fn series(
     Query(q): Query<SeriesQuery>,
 ) -> Result<Json<Value>, AppError> {
     let key = authenticate(&state, &headers).await?;
+    let user_scope =
+        crate::console_auth::portal_user_scope(&key, q.scope.as_deref() == Some("user"));
     let timezone = q.timezone.as_deref().unwrap_or("UTC");
     // PG 校验 IANA 时区并给出当地"今天"：不用浏览器时钟，也不依赖 ClickHouse。
     let today = crate::pg_timezones::local_today(&state.pg, timezone).await?;
@@ -350,7 +365,14 @@ pub async fn series(
             'amount_micro', COALESCE(SUM(b.amount_micro) FILTER (WHERE b.status = 20), 0)
         )"
     );
-    let mut query = filtered(&select, &filter, Some(&window), key.user_id, key.key_id)?;
+    let mut query = filtered(
+        &select,
+        &filter,
+        Some(&window),
+        key.user_id,
+        key.key_id,
+        user_scope,
+    )?;
     query.push(format!(" GROUP BY {day}"));
     let rows: Vec<Value> = query
         .build_query_scalar()
@@ -388,8 +410,8 @@ pub async fn series(
         })
         .collect();
     Ok(Json(json!({
-        "scope": if q.scope.as_deref() == Some("user") || key.key_id == 0 { "user" } else { "key" },
-        "api_key_id": q.api_key_id,
+        "scope": if user_scope { "user" } else { "key" },
+        "api_key_id": if user_scope { q.api_key_id } else { Some(key.key_id) },
         "days": days,
         "window": { "start_date": start.to_string(), "end_date": end.to_string(), "timezone": timezone },
         "total": { "requests": total[0], "errors": total[1], "tokens": total[2], "amount_micro": total[3] },

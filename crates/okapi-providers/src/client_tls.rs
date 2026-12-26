@@ -26,7 +26,7 @@ use hyper_util::rt::TokioExecutor;
 use std::collections::HashMap;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, OnceLock, RwLock};
 use std::task::Poll;
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -160,12 +160,22 @@ impl Shape {
     }
 }
 
+/// 单类 BoringSSL 连接池缓存上限（防高频切换代理/账号导致连接池与 FD 无界堆积）。
+const MAX_TLS_POOLS: usize = 256;
+/// 命中快路径触发闲置清理的最小间隔（秒）。
+const POOL_SWEEP_INTERVAL_SECS: u64 = 60;
+/// 每个连接池按 host 保留的闲置连接上限。
+const POOL_MAX_IDLE_PER_HOST: usize = 32;
+/// `Content-Encoding` 允许的最大解码层数（且禁止同名编码重复嵌套），防止恶意上游构造压缩炸弹。
+const MAX_CONTENT_CODINGS: usize = 3;
+
 /// BoringSSL 出站连接池：按（账号, 出口代理）分开，避免不同账号共用同一条 keep-alive 连接。
-/// 闲置的池与 `HttpPool` 的 reqwest 池一样按时淘汰。
+/// 闲置的池与 `HttpPool` 的 reqwest 池一样按时淘汰，且总条目受 LRU 上限约束。
 pub(crate) struct BoringTlsPool {
     shape: Shape,
     ssl: SslConnector,
     pools: RwLock<HashMap<PoolKey, (Pool, AtomicU64)>>,
+    last_sweep: AtomicU64,
 }
 
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -174,12 +184,39 @@ struct PoolKey {
     proxy: Option<String>,
 }
 
+fn evict_idle_pools<K: Eq + std::hash::Hash, V>(
+    pools: &mut HashMap<K, (V, AtomicU64)>,
+    now: u64,
+    idle_secs: u64,
+) {
+    pools.retain(|_, (_, last_used)| {
+        now.saturating_sub(last_used.load(Ordering::Relaxed)) < idle_secs
+    });
+}
+
+fn evict_lru_pools<K: Eq + std::hash::Hash + Clone, V>(
+    pools: &mut HashMap<K, (V, AtomicU64)>,
+    target_len: usize,
+) {
+    while pools.len() > target_len {
+        let Some(oldest_key) = pools
+            .iter()
+            .min_by_key(|(_, (_, last_used))| last_used.load(Ordering::Relaxed))
+            .map(|(k, _)| k.clone())
+        else {
+            break;
+        };
+        pools.remove(&oldest_key);
+    }
+}
+
 impl BoringTlsPool {
     pub(crate) fn new(shape: Shape) -> Result<Self, UpstreamError> {
         Ok(Self {
             shape,
             ssl: ssl_connector(shape, None)?,
             pools: RwLock::new(HashMap::new()),
+            last_sweep: AtomicU64::new(0),
         })
     }
 
@@ -189,7 +226,25 @@ impl BoringTlsPool {
             shape,
             ssl: ssl_connector(shape, Some(root_der))?,
             pools: RwLock::new(HashMap::new()),
+            last_sweep: AtomicU64::new(0),
         })
+    }
+
+    fn maybe_sweep(&self, now: u64) {
+        let prev = self.last_sweep.load(Ordering::Relaxed);
+        if now.saturating_sub(prev) < POOL_SWEEP_INTERVAL_SECS {
+            return;
+        }
+        if self
+            .last_sweep
+            .compare_exchange(prev, now, Ordering::AcqRel, Ordering::Relaxed)
+            .is_err()
+        {
+            return;
+        }
+        if let Ok(mut guard) = self.pools.try_write() {
+            evict_idle_pools(&mut guard, now, POOL_ENTRY_IDLE.as_secs());
+        }
     }
 
     fn pool(&self, account: Option<&str>, proxy_url: Option<&str>) -> Result<Pool, UpstreamError> {
@@ -201,11 +256,17 @@ impl BoringTlsPool {
                 .map(str::to_owned),
         };
         let now = crate::http::now_secs();
-        if let Ok(guard) = self.pools.read()
-            && let Some((pool, last_used)) = guard.get(&key)
-        {
-            last_used.store(now, Ordering::Relaxed);
-            return Ok(pool.clone());
+        let hit = if let Ok(guard) = self.pools.read() {
+            guard.get(&key).map(|(pool, last_used)| {
+                last_used.store(now, Ordering::Relaxed);
+                pool.clone()
+            })
+        } else {
+            None
+        };
+        if let Some(pool) = hit {
+            self.maybe_sweep(now);
+            return Ok(pool);
         }
         let hop = match key.proxy.as_deref() {
             Some(url) => Hop::parse(url)?,
@@ -220,9 +281,9 @@ impl BoringTlsPool {
             last_used.store(now, Ordering::Relaxed);
             return Ok(pool.clone());
         }
-        guard.retain(|_, (_, last_used)| {
-            now.saturating_sub(last_used.load(Ordering::Relaxed)) < POOL_ENTRY_IDLE.as_secs()
-        });
+        evict_idle_pools(&mut guard, now, POOL_ENTRY_IDLE.as_secs());
+        evict_lru_pools(&mut guard, MAX_TLS_POOLS.saturating_sub(1));
+        self.last_sweep.store(now, Ordering::Relaxed);
         let built = pool(self.shape, &self.ssl, hop, meter);
         guard.insert(key, (built.clone(), AtomicU64::new(now)));
         Ok(built)
@@ -374,17 +435,26 @@ fn arrange_messages(request: &mut http::Request<reqwest::Body>) {
 }
 
 /// `Content-Encoding` 里的编码，按上游施加的顺序（`gzip, br` = 先 gzip 再 br）；`identity` 不算。
-/// 同名头出现多次按出现顺序合并。没有头、全是 `identity`、或有一个认不出的 → `None`。
+/// 同名头出现多次按出现顺序合并。没有头、全是 `identity`、含重复/超层数编码、或有一个认不出的 → `None`。
 fn content_codings(headers: &http::HeaderMap) -> Option<Vec<String>> {
-    let mut codings = Vec::new();
+    let mut codings: Vec<String> = Vec::new();
     for value in headers.get_all(http::header::CONTENT_ENCODING) {
         for token in value.to_str().ok()?.split(',') {
             let token = token.trim().to_ascii_lowercase();
-            match token.as_str() {
-                "" | "identity" => {}
-                "gzip" | "x-gzip" | "deflate" | "br" | "zstd" => codings.push(token),
+            let canonical = match token.as_str() {
+                "" | "identity" => continue,
+                "gzip" | "x-gzip" => "gzip",
+                "deflate" => "deflate",
+                "br" => "br",
+                "zstd" => "zstd",
                 _ => return None,
+            };
+            if codings.iter().any(|existing| existing == canonical)
+                || codings.len() >= MAX_CONTENT_CODINGS
+            {
+                return None;
             }
+            codings.push(canonical.to_owned());
         }
     }
     (!codings.is_empty()).then_some(codings)
@@ -494,7 +564,9 @@ fn pool(
     meter: Option<Arc<crate::egress_meter::Counter>>,
 ) -> Pool {
     let mut builder = Client::builder(TokioExecutor::new());
-    builder.pool_idle_timeout(POOL_IDLE);
+    builder
+        .pool_idle_timeout(POOL_IDLE)
+        .pool_max_idle_per_host(POOL_MAX_IDLE_PER_HOST);
     if shape.uses_chrome_h2() {
         builder
             .http2_initial_stream_window_size(6_291_456)
@@ -627,22 +699,35 @@ fn nodelay(tcp: TcpStream) -> TcpStream {
     tcp
 }
 
+fn cached_proxy_tls_config() -> Result<Arc<tokio_rustls::rustls::ClientConfig>, ConnectError> {
+    use tokio_rustls::rustls;
+    static CONFIG: OnceLock<Result<Arc<rustls::ClientConfig>, String>> = OnceLock::new();
+    CONFIG
+        .get_or_init(|| {
+            let roots: rustls::RootCertStore =
+                webpki_roots::TLS_SERVER_ROOTS.iter().cloned().collect();
+            let config = rustls::ClientConfig::builder_with_provider(Arc::new(
+                rustls::crypto::aws_lc_rs::default_provider(),
+            ))
+            .with_safe_default_protocol_versions()
+            .map_err(|e| format!("proxy tls: {e}"))?
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+            Ok(Arc::new(config))
+        })
+        .clone()
+        .map_err(ConnectError::proxy)
+}
+
 async fn proxy_tls(
     host: &str,
     tcp: TcpStream,
 ) -> Result<tokio_rustls::client::TlsStream<TcpStream>, ConnectError> {
     use tokio_rustls::rustls;
-    let roots: rustls::RootCertStore = webpki_roots::TLS_SERVER_ROOTS.iter().cloned().collect();
-    let config = rustls::ClientConfig::builder_with_provider(Arc::new(
-        rustls::crypto::aws_lc_rs::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()
-    .map_err(|e| ConnectError::proxy(format!("proxy tls: {e}")))?
-    .with_root_certificates(roots)
-    .with_no_client_auth();
+    let config = cached_proxy_tls_config()?;
     let name = rustls::pki_types::ServerName::try_from(host.to_owned())
         .map_err(|e| ConnectError::proxy(format!("proxy tls: {e}")))?;
-    tokio_rustls::TlsConnector::from(Arc::new(config))
+    tokio_rustls::TlsConnector::from(config)
         .connect(name, tcp)
         .await
         .map_err(|e| ConnectError::proxy(format!("proxy tls: {e}")))

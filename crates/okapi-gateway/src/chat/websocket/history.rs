@@ -135,6 +135,10 @@ pub(super) struct Capture {
     root: Option<String>,
     id: Option<String>,
     items: BTreeMap<u64, Value>,
+    /// 增量字节计量：基座（input + 空 output + root）与逐条 output item 长度之和，
+    /// 消除每个 `response.output_item.done` 对全历史做 `O(N^2)` 克隆与 `to_vec`。
+    base_bytes: usize,
+    items_bytes: usize,
     bytes: Option<OwnedSemaphorePermit>,
     budget: Arc<Semaphore>,
     // Account for rendered replay HTTP requests independently from cached snapshots.
@@ -148,24 +152,27 @@ impl Capture {
         budget: Arc<Semaphore>,
         request: OwnedSemaphorePermit,
     ) -> Result<Self, AppError> {
+        let empty: &[Value] = &[];
+        let base_bytes = serde_json::to_vec(&(&input, empty, &root))
+            .map_err(|_| invalid())?
+            .len();
         let mut capture = Self {
             input,
             root,
             id: None,
             items: BTreeMap::new(),
+            base_bytes,
+            items_bytes: 0,
             bytes: None,
             budget,
             _request: request,
         };
-        capture.reserve(&[])?;
+        capture.reserve_size(base_bytes, 0)?;
         Ok(capture)
     }
 
-    fn reserve(&mut self, output: &[Value]) -> Result<(), AppError> {
-        let size = serde_json::to_vec(&(&self.input, output, &self.root))
-            .map_err(|_| invalid())?
-            .len();
-        if size > MAX_MESSAGE || self.input.len().saturating_add(output.len()) > MAX_ITEMS {
+    fn reserve_size(&mut self, size: usize, output_len: usize) -> Result<(), AppError> {
+        if size > MAX_MESSAGE || self.input.len().saturating_add(output_len) > MAX_ITEMS {
             return Err(limit());
         }
         let held = self
@@ -185,6 +192,13 @@ impl Capture {
             }
         }
         Ok(())
+    }
+
+    fn reserve(&mut self, output: &[Value]) -> Result<(), AppError> {
+        let size = serde_json::to_vec(&(&self.input, output, &self.root))
+            .map_err(|_| invalid())?
+            .len();
+        self.reserve_size(size, output.len())
     }
 
     pub fn event(
@@ -233,11 +247,21 @@ impl Capture {
                 .get("item")
                 .filter(|item| item.is_object())
                 .ok_or_else(invalid)?;
-            if self.items.get(&index).is_some_and(|old| old != item) {
-                return Err(invalid());
+            if let Some(old) = self.items.get(&index) {
+                if old != item {
+                    return Err(invalid());
+                }
+            } else {
+                let delta = serde_json::to_vec(item)
+                    .map_err(|_| invalid())?
+                    .len()
+                    .saturating_add(usize::from(!self.items.is_empty()));
+                let next_items_bytes = self.items_bytes.saturating_add(delta);
+                let next_total = self.base_bytes.saturating_add(next_items_bytes);
+                self.reserve_size(next_total, self.items.len().saturating_add(1))?;
+                self.items_bytes = next_items_bytes;
+                self.items.insert(index, item.clone());
             }
-            self.items.insert(index, item.clone());
-            self.reserve(&self.items.values().cloned().collect::<Vec<_>>())?;
         }
         if matches!(kind, "response.completed" | "response.incomplete") {
             let id = self.id.clone().ok_or_else(invalid)?;

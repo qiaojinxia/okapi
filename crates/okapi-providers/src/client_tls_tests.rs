@@ -234,17 +234,18 @@ async fn browser_shape_speaks_http2_over_tls_when_alpn_negotiates_h2() {
         let tls = acceptor.accept(tcp).await.unwrap();
         assert_eq!(tls.get_ref().1.alpn_protocol(), Some(b"h2".as_slice()));
         let io = hyper_util::rt::TokioIo::new(tls);
-        let svc = hyper::service::service_fn(|req: http::Request<hyper::body::Incoming>| async move {
-            let cookie = req
-                .headers()
-                .get("cookie")
-                .and_then(|v| v.to_str().ok())
-                .unwrap_or("-")
-                .to_owned();
-            let version = format!("{:?}", req.version());
-            let body = format!("{version}|{cookie}");
-            Ok::<_, std::convert::Infallible>(http::Response::new(body))
-        });
+        let svc =
+            hyper::service::service_fn(|req: http::Request<hyper::body::Incoming>| async move {
+                let cookie = req
+                    .headers()
+                    .get("cookie")
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("-")
+                    .to_owned();
+                let version = format!("{:?}", req.version());
+                let body = format!("{version}|{cookie}");
+                Ok::<_, std::convert::Infallible>(http::Response::new(body))
+            });
         let _ = hyper::server::conn::http2::Builder::new(TokioExecutor::new())
             .serve_connection(io, svc)
             .await;
@@ -252,7 +253,10 @@ async fn browser_shape_speaks_http2_over_tls_when_alpn_negotiates_h2() {
     let proxy = connect_proxy(None).await;
     let tls = BoringTlsPool::with_root(Shape::Browser, CA).unwrap();
     let request = reqwest::Client::new()
-        .get(format!("https://localhost:{}/api/organizations", addr.port()))
+        .get(format!(
+            "https://localhost:{}/api/organizations",
+            addr.port()
+        ))
         .header("cookie", "sessionKey=sk-ant-sid02-test")
         .build()
         .unwrap();
@@ -1022,4 +1026,45 @@ async fn browser_sessions_reuse_within_one_session_and_never_share_across_sessio
     let resp = timeout(WAIT, second.send(get())).await.unwrap().unwrap();
     assert_eq!(resp.text().await.unwrap(), "ok");
     assert_eq!(accepted.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn content_codings_rejects_duplicate_and_overly_nested_layers() {
+    let parse = |raw: &str| {
+        let mut h = http::HeaderMap::new();
+        h.insert(
+            http::header::CONTENT_ENCODING,
+            http::HeaderValue::from_str(raw).unwrap(),
+        );
+        content_codings(&h)
+    };
+    assert_eq!(parse("gzip, br"), Some(vec!["gzip".into(), "br".into()]));
+    assert_eq!(
+        parse("gzip, br, zstd"),
+        Some(vec!["gzip".into(), "br".into(), "zstd".into()])
+    );
+    assert_eq!(
+        parse("gzip, x-gzip"),
+        None,
+        "重复编码必须拒绝以防嵌套解压炸弹"
+    );
+    assert_eq!(parse("gzip, br, deflate, zstd"), None, "超过 3 层必须拒绝");
+}
+
+#[test]
+fn pool_lru_and_idle_eviction_enforce_bounds() {
+    let mut map: HashMap<u32, ((), AtomicU64)> = HashMap::new();
+    map.insert(1, ((), AtomicU64::new(10)));
+    map.insert(2, ((), AtomicU64::new(50)));
+    map.insert(3, ((), AtomicU64::new(90)));
+    map.insert(4, ((), AtomicU64::new(95)));
+
+    evict_idle_pools(&mut map, 100, 60);
+    assert!(!map.contains_key(&1));
+    assert_eq!(map.len(), 3);
+
+    evict_lru_pools(&mut map, 2);
+    assert_eq!(map.len(), 2);
+    assert!(!map.contains_key(&2));
+    assert!(map.contains_key(&3) && map.contains_key(&4));
 }

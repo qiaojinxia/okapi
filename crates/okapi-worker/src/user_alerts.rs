@@ -20,6 +20,8 @@ const EMAIL_SEND_TIMEOUT: Duration = Duration::from_secs(25);
 const USER_ALERT_CONCURRENCY: usize = 16;
 const LOW_BALANCE_BATCH_LIMIT: i64 = 100;
 const EXPIRING_KEY_BATCH_LIMIT: i64 = 200;
+/// 每轮游标翻页上限：既覆盖数千级活跃低余额/即将过期用户不饥饿，又保证单轮维护时间有界。
+const MAX_ALERT_PAGES_PER_ROUND: usize = 20;
 
 /// 轮次内复用的邮件发送上下文，避免对最多 300 个用户重复查 PG `settings.smtp` 与 `site_name`。
 struct EmailContext {
@@ -83,42 +85,57 @@ async fn eval_low_balance(
     http: &reqwest::Client,
     email_ctx: &tokio::sync::OnceCell<EmailContext>,
 ) -> anyhow::Result<usize> {
-    let rows =
-        okapi_store::user_alerts::list_low_balance_alerts(pg, LOW_BALANCE_BATCH_LIMIT).await?;
-
-    let sent = futures::stream::iter(rows)
-        .map(|r| async move {
-            let target = Target {
-                user_id: r.user_id,
-                email: r.email.as_deref(),
-                language: &r.language,
-                email_enabled: r.email_enabled,
-                webhook_url: r.webhook_url.as_deref(),
-                webhook_secret: r.webhook_secret.as_deref(),
-                min_interval_secs: r.min_interval_secs,
-            };
-            let payload = json!({
-                "user_id": r.user_id,
-                "balance_micro": r.balance_micro,
-                "threshold_micro": r.threshold_micro,
-            });
-            usize::from(
-                deliver_once(
-                    pg,
-                    redis,
-                    http,
-                    email_ctx,
-                    &target,
-                    "user_balance_low",
-                    &payload,
+    let mut total_sent = 0usize;
+    let mut after_user_id = 0i64;
+    for _ in 0..MAX_ALERT_PAGES_PER_ROUND {
+        let rows = okapi_store::user_alerts::list_low_balance_alerts_page(
+            pg,
+            after_user_id,
+            LOW_BALANCE_BATCH_LIMIT,
+        )
+        .await?;
+        let fetched = rows.len();
+        if let Some(last) = rows.last() {
+            after_user_id = last.user_id;
+        }
+        let sent = futures::stream::iter(rows)
+            .map(|r| async move {
+                let target = Target {
+                    user_id: r.user_id,
+                    email: r.email.as_deref(),
+                    language: &r.language,
+                    email_enabled: r.email_enabled,
+                    webhook_url: r.webhook_url.as_deref(),
+                    webhook_secret: r.webhook_secret.as_deref(),
+                    min_interval_secs: r.min_interval_secs,
+                };
+                let payload = json!({
+                    "user_id": r.user_id,
+                    "balance_micro": r.balance_micro,
+                    "threshold_micro": r.threshold_micro,
+                });
+                usize::from(
+                    deliver_once(
+                        pg,
+                        redis,
+                        http,
+                        email_ctx,
+                        &target,
+                        "user_balance_low",
+                        &payload,
+                    )
+                    .await,
                 )
-                .await,
-            )
-        })
-        .buffer_unordered(USER_ALERT_CONCURRENCY)
-        .fold(0usize, |acc, n| async move { acc + n })
-        .await;
-    Ok(sent)
+            })
+            .buffer_unordered(USER_ALERT_CONCURRENCY)
+            .fold(0usize, |acc, n| async move { acc + n })
+            .await;
+        total_sent += sent;
+        if i64::try_from(fetched).unwrap_or(i64::MAX) < LOW_BALANCE_BATCH_LIMIT {
+            break;
+        }
+    }
+    Ok(total_sent)
 }
 
 async fn eval_expiring_keys(
@@ -127,12 +144,25 @@ async fn eval_expiring_keys(
     http: &reqwest::Client,
     email_ctx: &tokio::sync::OnceCell<EmailContext>,
 ) -> anyhow::Result<usize> {
-    let rows =
-        okapi_store::user_alerts::list_expiring_key_alerts(pg, EXPIRING_KEY_BATCH_LIMIT).await?;
-
     let mut grouped: BTreeMap<i64, Vec<ExpiringKeyAlertRow>> = BTreeMap::new();
-    for row in rows {
-        grouped.entry(row.user_id).or_default().push(row);
+    let mut after_key_id = 0i64;
+    for _ in 0..MAX_ALERT_PAGES_PER_ROUND {
+        let rows = okapi_store::user_alerts::list_expiring_key_alerts_page(
+            pg,
+            after_key_id,
+            EXPIRING_KEY_BATCH_LIMIT,
+        )
+        .await?;
+        let fetched = rows.len();
+        if let Some(last) = rows.last() {
+            after_key_id = last.key_id;
+        }
+        for row in rows {
+            grouped.entry(row.user_id).or_default().push(row);
+        }
+        if i64::try_from(fetched).unwrap_or(i64::MAX) < EXPIRING_KEY_BATCH_LIMIT {
+            break;
+        }
     }
 
     let sent = futures::stream::iter(grouped)

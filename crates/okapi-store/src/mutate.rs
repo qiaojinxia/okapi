@@ -152,7 +152,7 @@ pub async fn batch_add_channel_models(
     }
     let mut tx = pool.begin().await?;
     let rows: Vec<(i64, serde_json::Value)> = sqlx::query_as(
-        "SELECT id, models FROM channels WHERE id = ANY($1) AND deleted_at IS NULL FOR UPDATE",
+        "SELECT id, models FROM channels WHERE id = ANY($1) AND deleted_at IS NULL ORDER BY id FOR UPDATE",
     )
     .bind(ids)
     .fetch_all(&mut *tx)
@@ -211,7 +211,7 @@ pub async fn batch_remove_channel_models(
     }
     let mut tx = pool.begin().await?;
     let rows: Vec<(i64, serde_json::Value)> = sqlx::query_as(
-        "SELECT id, models FROM channels WHERE id = ANY($1) AND deleted_at IS NULL FOR UPDATE",
+        "SELECT id, models FROM channels WHERE id = ANY($1) AND deleted_at IS NULL ORDER BY id FOR UPDATE",
     )
     .bind(ids)
     .fetch_all(&mut *tx)
@@ -392,6 +392,7 @@ pub async fn delete_channel_pool(pool: &PgPool, pool_code: &str) -> Result<bool,
 /// 仍被其他模型的降级链引用时回 `Conflict`——静默删除会让那些模型的兜底
 /// 悄悄变短，且只在主模型全挂的最脆弱时刻才暴露。
 pub async fn delete_model(pool: &PgPool, model_name: &str) -> Result<bool, StoreError> {
+    let mut tx = pool.begin().await?;
     let referrers = sqlx::query_scalar!(
         r#"
         SELECT COUNT(*)::bigint AS "c!"
@@ -400,15 +401,16 @@ pub async fn delete_model(pool: &PgPool, model_name: &str) -> Result<bool, Store
         "#,
         model_name
     )
-    .fetch_one(pool)
+    .fetch_one(&mut *tx)
     .await?;
     if referrers > 0 {
         return Err(StoreError::Conflict("model_in_fallback_chain"));
     }
     let affected = sqlx::query!(r#"DELETE FROM models WHERE model_name = $1"#, model_name)
-        .execute(pool)
+        .execute(&mut *tx)
         .await?
         .rows_affected();
+    tx.commit().await?;
     Ok(affected > 0)
 }
 

@@ -25,6 +25,18 @@ pub struct CheckinSummary {
     pub recent: Vec<CheckinRecord>,
 }
 
+/// 按指定时区读取数据库当前自然日。
+pub async fn today_in_timezone<'e, E>(executor: E, zone: &str) -> Result<NaiveDate, StoreError>
+where
+    E: sqlx::Executor<'e, Database = Postgres>,
+{
+    let today: NaiveDate = sqlx::query_scalar("SELECT (now() AT TIME ZONE $1)::date")
+        .bind(zone)
+        .fetch_one(executor)
+        .await?;
+    Ok(today)
+}
+
 /// 查询用户今日签到状态、连签基线、累计统计与近期记录。
 pub async fn summary(
     pool: &PgPool,

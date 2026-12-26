@@ -41,6 +41,9 @@ pub const CLIENT_VERSION: &str = "0.177.1";
 pub const WEBSOCKET_BETA: &str = "responses_websockets=2026-02-06";
 const TOKEN_TIMEOUT: Duration = Duration::from_secs(20);
 const MODELS_TIMEOUT: Duration = Duration::from_secs(20);
+/// 非流式聚合 SSE 的单块空闲超时与总超时：防止上游卡死在未发终态事件导致请求与渠道许可无限挂起。
+const COLLECT_JSON_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+const COLLECT_JSON_TOTAL_TIMEOUT: Duration = Duration::from_mins(5);
 
 /// 授权 URL：`state` 独立随机值（与 Anthropic 不同，这里不复用 verifier）。
 #[must_use]
@@ -489,10 +492,35 @@ pub async fn list_models(
 /// 把 Responses SSE 聚合成一个非流式 Responses 对象：取终态事件（`response.completed` /
 /// `.incomplete` / `.failed`）的 `response`；其 `output` 为空时用 `response.output_item.done`
 /// 按 `output_index` 逐项拼回（该后端的终态事件有时不带完整 output）。
-async fn collect_json(mut handle: StreamHandle) -> Result<ChatResponse, UpstreamError> {
+async fn collect_json(handle: StreamHandle) -> Result<ChatResponse, UpstreamError> {
+    collect_json_with_timeouts(
+        handle,
+        COLLECT_JSON_IDLE_TIMEOUT,
+        COLLECT_JSON_TOTAL_TIMEOUT,
+    )
+    .await
+}
+
+async fn collect_json_with_timeouts(
+    mut handle: StreamHandle,
+    idle_timeout: Duration,
+    total_timeout: Duration,
+) -> Result<ChatResponse, UpstreamError> {
     let mut items: Vec<(u64, Value)> = Vec::new();
     let mut terminal: Option<Value> = None;
-    while let Some(event) = handle.events.next().await {
+    let total_deadline = tokio::time::Instant::now() + total_timeout;
+    loop {
+        let now = tokio::time::Instant::now();
+        if now >= total_deadline {
+            return Err(UpstreamError::Timeout);
+        }
+        let step_deadline = (now + idle_timeout).min(total_deadline);
+        let next = tokio::time::timeout_at(step_deadline, handle.events.next())
+            .await
+            .map_err(|_| UpstreamError::Timeout)?;
+        let Some(event) = next else {
+            break;
+        };
         let ChatEvent::Data { raw, .. } = event? else {
             break;
         };
@@ -870,6 +898,45 @@ mod tests {
         assert!(matches!(
             collect_json(truncated).await,
             Err(UpstreamError::Stream(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn collect_json_enforces_idle_and_total_timeouts() {
+        let stalled = StreamHandle {
+            upstream_request_id: None,
+            events: Box::pin(futures::stream::pending()),
+        };
+        assert!(matches!(
+            collect_json_with_timeouts(stalled, Duration::from_millis(20), Duration::from_secs(1),)
+                .await,
+            Err(UpstreamError::Timeout)
+        ));
+
+        let trickle = StreamHandle {
+            upstream_request_id: None,
+            events: Box::pin(futures::stream::unfold((), |()| async {
+                tokio::time::sleep(Duration::from_millis(15)).await;
+                Some((
+                    Ok(ChatEvent::Data {
+                        event: None,
+                        raw: r#"{"type":"response.in_progress"}"#.into(),
+                        usage: None,
+                        content_chars: 0,
+                        has_output: false,
+                    }),
+                    (),
+                ))
+            })),
+        };
+        assert!(matches!(
+            collect_json_with_timeouts(
+                trickle,
+                Duration::from_millis(100),
+                Duration::from_millis(45),
+            )
+            .await,
+            Err(UpstreamError::Timeout)
         ));
     }
 }

@@ -17,7 +17,7 @@ import { apiFetch } from '@/lib/api'
 import { invalidateEgress } from '@/lib/invalidate'
 import { qk } from '@/lib/query-keys'
 import { AssignmentsDrawer } from './AssignmentsDrawer'
-import { usePermission } from '@/hooks/use-auth'
+import { usePermissionScope } from '@/hooks/use-auth'
 import type { ProxyGroupRow } from './types'
 import { GROUP_MODE_LABEL } from './types'
 import { ListToolbar, proxyTableLayout } from './ListToolbar'
@@ -30,8 +30,7 @@ interface GroupListProps {
 
 export function GroupList({ onOpen, draftCode, onDeleted }: GroupListProps) {
   const { t } = useTranslation()
-  const can = usePermission()
-  const writable = can('channel.write')
+  const writable = usePermissionScope()('channel.write') !== 'denied'
   const queryClient = useQueryClient()
   const { confirm, dialog } = useConfirm()
   const [assignments, setAssignments] = useState<ProxyGroupRow | null>(null)

@@ -72,6 +72,7 @@ fn test_state() -> crate::state::AppState {
             pool_policies: moka::future::Cache::builder().max_capacity(4).build(),
             active_models_cache: moka::future::Cache::builder().max_capacity(1).build(),
             sync_cursor: Arc::default(),
+            instance_id: Arc::from("test-instance"),
         },
         health: crate::state::HealthMarks {
             key_failures: moka::future::Cache::builder().max_capacity(4).build(),
@@ -171,6 +172,7 @@ fn test_billing(ingress: Ingress, model: &str) -> (RequestBilling, ProbeInfo) {
         choices: 1,
         prompt_tokens: 10,
         prompt_chars: 10,
+        media_tokens: None,
         session: None,
         needs_tools: false,
         needs_vision: false,
@@ -800,4 +802,68 @@ async fn converted_codex_request_normalizes_non_uuid_prompt_cache_key_to_match_s
     );
     assert_eq!(v["input"][0]["role"], "developer");
     assert_eq!(v["input"][0]["content"][0]["text"], "be terse");
+}
+
+#[tokio::test]
+async fn post_admission_overrides_cannot_raise_or_strip_output_cap_or_inject_background() {
+    let (mut bill, _info) = test_billing(Ingress::OpenAi, "gpt-5");
+    bill.completion_cap = 2048;
+
+    // 1. Attempting to raise max_tokens via request_overrides is clamped to admitted cap.
+    let mut cand = candidate("openai_compat", None);
+    cand.request_overrides = serde_json::json!([
+        {"op": "set", "path": "max_tokens", "value": 999_999}
+    ]);
+    let raw = Bytes::from_static(
+        br#"{"model":"gpt-5","messages":[{"role":"user","content":"hi"}],"max_tokens":1024}"#,
+    );
+    let shaped = shape_upstream_body(&bill, &cand, raw).expect("clamped");
+    let v: serde_json::Value = serde_json::from_slice(&shaped).unwrap();
+    assert_eq!(v["max_tokens"], serde_json::json!(1024));
+
+    // 2. Stripping max_tokens restores the admitted cap instead of leaving it uncapped.
+    let mut cand_strip = candidate("openai_compat", None);
+    cand_strip.strip_request_fields = vec!["max_tokens".into(), "background".into()];
+    cand_strip
+        .inject_request_fields
+        .insert("background".into(), serde_json::json!(true));
+    cand_strip
+        .inject_request_fields
+        .insert("n".into(), serde_json::json!(4));
+    let raw2 = Bytes::from_static(
+        br#"{"model":"gpt-5","messages":[{"role":"user","content":"hi"}],"max_tokens":512}"#,
+    );
+    let shaped2 = shape_upstream_body(&bill, &cand_strip, raw2).expect("restored");
+    let v2: serde_json::Value = serde_json::from_slice(&shaped2).unwrap();
+    assert_eq!(v2["max_tokens"], serde_json::json!(512));
+    assert!(v2.get("background").is_none());
+    assert!(v2.get("n").is_none());
+
+    // 3. Legitimate move max_tokens -> max_completion_tokens within cap stays intact.
+    let mut cand_move = candidate("openai_compat", None);
+    cand_move.request_overrides = serde_json::json!([
+        {"op": "move", "from": "max_tokens", "path": "max_completion_tokens"}
+    ]);
+    let raw3 = Bytes::from_static(
+        br#"{"model":"gpt-5","messages":[{"role":"user","content":"hi"}],"max_tokens":768}"#,
+    );
+    let shaped3 = shape_upstream_body(&bill, &cand_move, raw3).expect("moved");
+    let v3: serde_json::Value = serde_json::from_slice(&shaped3).unwrap();
+    assert!(v3.get("max_tokens").is_none());
+    assert_eq!(v3["max_completion_tokens"], serde_json::json!(768));
+
+    // 4. Gemini generationConfig.maxOutputTokens raised via inject is clamped and candidateCount stripped.
+    let mut cand_gemini = candidate("gemini", None);
+    cand_gemini.inject_request_fields.insert(
+        "generationConfig".into(),
+        serde_json::json!({"maxOutputTokens": 65536, "candidateCount": 5}),
+    );
+    let raw4 = Bytes::from_static(br#"{"contents":[{"parts":[{"text":"hi"}]}]}"#);
+    let shaped4 = shape_upstream_body(&bill, &cand_gemini, raw4).expect("gemini clamped");
+    let v4: serde_json::Value = serde_json::from_slice(&shaped4).unwrap();
+    assert_eq!(
+        v4["generationConfig"]["maxOutputTokens"],
+        serde_json::json!(2048)
+    );
+    assert!(v4["generationConfig"].get("candidateCount").is_none());
 }

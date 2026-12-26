@@ -198,13 +198,14 @@ const TOOLS: &[ToolSpec] = &[
     },
     ToolSpec {
         name: "user_adjust_balance",
-        description: "Credit a user's balance (micro-USD, positive only). Two-phase: dry-run preview unless confirm=true. Pass the same idempotency_key when retrying a confirm=true call: a repeat is answered with replayed=true and credits nothing.",
+        description: "Credit a user's balance (micro-USD, positive only). Two-phase: first call with confirm=false to get a single-use confirm_token bound to these arguments, then call with confirm=true and confirm_token. Pass the same idempotency_key and confirm_token when retrying a confirm=true call.",
         schema: || {
             json!({"type": "object", "required": ["user_id", "amount_micro"], "properties": {
                 "user_id": {"type": "integer"},
                 "amount_micro": {"type": "integer", "minimum": 1},
                 "reason": {"type": "string"},
                 "confirm": {"type": "boolean", "default": false},
+                "confirm_token": {"type": "string"},
                 "idempotency_key": {"type": "string", "minLength": 1, "maxLength": 128}}})
         },
         permission: Some(permissions::USER_BALANCE_ADJUST),
@@ -212,11 +213,12 @@ const TOOLS: &[ToolSpec] = &[
     },
     ToolSpec {
         name: "user_ban",
-        description: "Disable a user (status=2) and flush auth cache. Two-phase: confirm=true required.",
+        description: "Disable a user (status=2) and invalidate auth cache. Two-phase: dry-run returns a single-use confirm_token; commit requires confirm=true and confirm_token.",
         schema: || {
             json!({"type": "object", "required": ["user_id"], "properties": {
                 "user_id": {"type": "integer"},
-                "confirm": {"type": "boolean", "default": false}}})
+                "confirm": {"type": "boolean", "default": false},
+                "confirm_token": {"type": "string"}}})
         },
         permission: Some(permissions::USER_MANAGE),
         write: true,
@@ -230,33 +232,37 @@ const TOOLS: &[ToolSpec] = &[
     },
     ToolSpec {
         name: "apply_pricing",
-        description: "Publish pricing epoch after validation. Two-phase: confirm=true required.",
+        description: "Publish pricing epoch after validation. Two-phase: dry-run returns a single-use confirm_token; commit requires confirm=true and confirm_token.",
         schema: || {
             json!({"type": "object", "properties": {
-                "confirm": {"type": "boolean", "default": false}}})
+                "confirm": {"type": "boolean", "default": false},
+                "confirm_token": {"type": "string"}}})
         },
         permission: Some(permissions::PRICING_PUBLISH),
         write: true,
     },
     ToolSpec {
         name: "dlq_requeue",
-        description: "Requeue DLQ entries. Selecting a persisted CH batch member restores its whole original batch; legacy entries return to outbox. Returns actual member count. Two-phase: confirm=true required.",
+        description: "Requeue DLQ entries. Selecting a persisted CH batch member restores its whole original batch; legacy entries return to outbox. Returns actual member count. Two-phase: dry-run returns a single-use confirm_token; commit requires confirm=true and confirm_token.",
         schema: || {
             json!({"type": "object", "required": ["ids"], "properties": {
                 "ids": {"type": "array", "items": {"type": "integer"}},
-                "confirm": {"type": "boolean", "default": false}}})
+                "confirm": {"type": "boolean", "default": false},
+                "confirm_token": {"type": "string"}}})
         },
         permission: Some(permissions::BILLING_REFUND),
         write: true,
     },
     ToolSpec {
         name: "redemption_create",
-        description: "Generate redemption codes (plaintext returned once). Two-phase: confirm=true required.",
+        description: "Generate redemption codes (plaintext returned once). Two-phase: dry-run returns a single-use confirm_token; commit requires confirm=true and confirm_token. Pass idempotency_key to prevent duplicate code batches on retry.",
         schema: || {
             json!({"type": "object", "required": ["count", "amount_micro"], "properties": {
                 "count": {"type": "integer", "minimum": 1, "maximum": 1000},
                 "amount_micro": {"type": "integer", "minimum": 1},
-                "confirm": {"type": "boolean", "default": false}}})
+                "confirm": {"type": "boolean", "default": false},
+                "confirm_token": {"type": "string"},
+                "idempotency_key": {"type": "string", "minLength": 1, "maxLength": 128}}})
         },
         permission: Some(permissions::USER_BALANCE_ADJUST),
         write: true,
@@ -295,7 +301,11 @@ fn allowed(key: &AuthedKey, spec: &ToolSpec) -> bool {
         Some(perm)
             if matches!(
                 spec.name,
-                "channel_create" | "channel_toggle" | "channel_test" | "explain_bill"
+                "channel_health"
+                    | "channel_create"
+                    | "channel_toggle"
+                    | "channel_test"
+                    | "explain_bill"
             ) =>
         {
             key.permission_scope(perm) != PermScope::Denied
@@ -417,7 +427,7 @@ async fn tools_call(state: &AppState, key: &Arc<AuthedKey>, params: &Value) -> R
         "list_models_pricing" => list_models_pricing(state).await,
         "explain_bill" => explain_bill(state, key, &args).await,
         "platform_kpi" => platform_kpi(state).await,
-        "channel_health" => channel_health(state).await,
+        "channel_health" => channel_health(state, key).await,
         "usage_stats" => usage_stats(state, &args).await,
         "search_logs" => search_logs(state, &args).await,
         "reconciliation_status" => reconciliation_status(state, &args).await,

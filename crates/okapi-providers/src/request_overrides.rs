@@ -21,6 +21,7 @@ use serde_json::{Map, Value};
 use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::Hasher as _;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, RwLock};
 
 pub const MAX_RULES: usize = 32;
@@ -32,11 +33,37 @@ pub const REGEX_SIZE_LIMIT: usize = 64 * 1024;
 pub const MAX_ERROR_REASON_LEN: usize = 128;
 const RUNTIME_CACHE_CAP: usize = 256;
 
-type RulesCacheMap = HashMap<u64, (Value, Arc<[RequestOverrideRuleDto]>)>;
+struct LruEntry<V> {
+    value: V,
+    last_used: AtomicU64,
+}
 
+type RulesCacheMap = HashMap<u64, LruEntry<(Value, Arc<[RequestOverrideRuleDto]>)>>;
+
+static CACHE_TICK: AtomicU64 = AtomicU64::new(1);
 static RULES_CACHE: LazyLock<RwLock<RulesCacheMap>> = LazyLock::new(|| RwLock::new(HashMap::new()));
-static REGEX_CACHE: LazyLock<RwLock<HashMap<String, Arc<Regex>>>> =
+static REGEX_CACHE: LazyLock<RwLock<HashMap<String, LruEntry<Arc<Regex>>>>> =
     LazyLock::new(|| RwLock::new(HashMap::new()));
+
+fn next_cache_tick() -> u64 {
+    CACHE_TICK.fetch_add(1, Ordering::Relaxed)
+}
+
+fn evict_lru_one<K: Eq + std::hash::Hash + Clone, V>(
+    map: &mut HashMap<K, LruEntry<V>>,
+    cap: usize,
+) {
+    while map.len() >= cap {
+        let Some(oldest) = map
+            .iter()
+            .min_by_key(|(_, entry)| entry.last_used.load(Ordering::Relaxed))
+            .map(|(k, _)| k.clone())
+        else {
+            break;
+        };
+        map.remove(&oldest);
+    }
+}
 
 /// 零分配结构化 JSON 哈希：供 `request_overrides` 与 `advanced_routes` 热路径缓存键复用。
 pub(crate) fn structural_json_hash(value: &Value) -> u64 {
@@ -91,21 +118,85 @@ pub(crate) fn structural_json_hash(value: &Value) -> u64 {
 /// `UpstreamError::Build` 承载 `return_error` 拒绝的前缀（`override_reject:<status>:<reason>`）。
 pub const OVERRIDE_REJECT_PREFIX: &str = "override_reject:";
 
-/// 禁止作为写入 / 删除 / 移动目标的顶层体字段：保护计费、会话串联与提示词原文。
-const PROTECTED_WRITE_ROOTS: &[&str] = &[
+/// 禁止渠道 `strip_request_fields` 剥离的顶层字段：保护计费、会话串联、提示词原文与多候选/异步开关。
+pub const PROTECTED_STRIP_FIELDS: &[&str] = &[
     "model",
     "messages",
     "input",
     "contents",
     "system",
+    "instructions",
+    "systemInstruction",
+    "system_instruction",
+    "stream",
+    "previous_response_id",
+    "conversation",
+    "background",
+    "n",
+    "candidateCount",
+    "candidate_count",
+];
+
+/// 禁止渠道 `inject_request_fields` 与 `request_overrides` 写入 / 删除 / 移动的顶层字段。
+pub const PROTECTED_INJECT_FIELDS: &[&str] = &[
+    "model",
+    "messages",
+    "input",
+    "contents",
+    "system",
+    "instructions",
+    "systemInstruction",
+    "system_instruction",
     "stream",
     "provider",
     "previous_response_id",
     "conversation",
+    "background",
+    "n",
+    "candidateCount",
+    "candidate_count",
+];
+
+/// 禁止作为写入 / 删除 / 移动目标的顶层体字段：保护计费、会话串联、提示词原文与多候选/异步开关。
+const PROTECTED_WRITE_ROOTS: &[&str] = PROTECTED_INJECT_FIELDS;
+
+/// 禁止写入的嵌套体路径（保护 Gemini 多候选计费开关）。
+const PROTECTED_WRITE_PATHS: &[&[&str]] = &[
+    &["generationConfig", "candidateCount"],
+    &["generation_config", "candidate_count"],
 ];
 
 /// 禁止作为 `copy` 源或 `body:` 条件读取的敏感对话正文路径。
-const SENSITIVE_READ_ROOTS: &[&str] = &["messages", "input", "contents", "system"];
+const SENSITIVE_READ_ROOTS: &[&str] = &[
+    "messages",
+    "input",
+    "contents",
+    "system",
+    "instructions",
+    "systemInstruction",
+    "system_instruction",
+];
+
+/// 单字段字符串替换产出的硬上限（1 MiB），防止短串换长串放大导致单请求 OOM。
+const MAX_REPLACE_OUTPUT_CAP: usize = 1024 * 1024;
+const REPLACE_GROWTH_SLACK: usize = 64 * 1024;
+
+fn is_protected_write_path(parts: &[&str]) -> bool {
+    parts
+        .first()
+        .is_some_and(|root| PROTECTED_WRITE_ROOTS.contains(root))
+        || PROTECTED_WRITE_PATHS
+            .iter()
+            .any(|protected| parts.starts_with(protected))
+}
+
+fn replace_output_limit(input_len: usize) -> usize {
+    let cap = input_len.max(MAX_REPLACE_OUTPUT_CAP);
+    input_len
+        .saturating_mul(2)
+        .saturating_add(REPLACE_GROWTH_SLACK)
+        .min(cap)
+}
 
 /// 规则求值上下文（全部借用，热路径零克隆）。
 pub struct OverrideContext<'a> {
@@ -262,10 +353,11 @@ pub fn parse_rules_runtime(value: &Value) -> Option<Arc<[RequestOverrideRuleDto]
     }
     let key = structural_json_hash(value);
     if let Ok(guard) = RULES_CACHE.read()
-        && let Some((cached_raw, cached_rules)) = guard.get(&key)
-        && cached_raw == value
+        && let Some(entry) = guard.get(&key)
+        && &entry.value.0 == value
     {
-        return Some(Arc::clone(cached_rules));
+        entry.last_used.store(next_cache_tick(), Ordering::Relaxed);
+        return Some(Arc::clone(&entry.value.1));
     }
     let parsed: Vec<RequestOverrideRuleDto> = serde_json::from_value(value.clone()).ok()?;
     if parsed.is_empty() {
@@ -273,10 +365,14 @@ pub fn parse_rules_runtime(value: &Value) -> Option<Arc<[RequestOverrideRuleDto]
     }
     let arc: Arc<[RequestOverrideRuleDto]> = Arc::from(parsed);
     if let Ok(mut guard) = RULES_CACHE.write() {
-        if guard.len() >= RUNTIME_CACHE_CAP {
-            guard.clear();
-        }
-        guard.insert(key, (value.clone(), Arc::clone(&arc)));
+        evict_lru_one(&mut guard, RUNTIME_CACHE_CAP);
+        guard.insert(
+            key,
+            LruEntry {
+                value: (value.clone(), Arc::clone(&arc)),
+                last_used: AtomicU64::new(next_cache_tick()),
+            },
+        );
     }
     Some(arc)
 }
@@ -450,7 +546,7 @@ fn split_path(path: &str) -> Result<Vec<&str>, &'static str> {
 
 fn validate_body_path(path: &str, check_protected_write: bool) -> Result<(), &'static str> {
     let parts = split_path(path)?;
-    if check_protected_write && PROTECTED_WRITE_ROOTS.contains(&parts[0]) {
+    if check_protected_write && is_protected_write_path(&parts) {
         return Err("request_overrides");
     }
     Ok(())
@@ -476,16 +572,21 @@ fn compile_bounded_regex(pattern: &str) -> Result<Regex, &'static str> {
 
 fn cached_regex(pattern: &str) -> Result<Arc<Regex>, &'static str> {
     if let Ok(guard) = REGEX_CACHE.read()
-        && let Some(re) = guard.get(pattern)
+        && let Some(entry) = guard.get(pattern)
     {
-        return Ok(Arc::clone(re));
+        entry.last_used.store(next_cache_tick(), Ordering::Relaxed);
+        return Ok(Arc::clone(&entry.value));
     }
     let compiled = Arc::new(compile_bounded_regex(pattern)?);
     if let Ok(mut guard) = REGEX_CACHE.write() {
-        if guard.len() >= RUNTIME_CACHE_CAP {
-            guard.clear();
-        }
-        guard.insert(pattern.to_owned(), Arc::clone(&compiled));
+        evict_lru_one(&mut guard, RUNTIME_CACHE_CAP);
+        guard.insert(
+            pattern.to_owned(),
+            LruEntry {
+                value: Arc::clone(&compiled),
+                last_used: AtomicU64::new(next_cache_tick()),
+            },
+        );
     }
     Ok(compiled)
 }
@@ -620,7 +721,7 @@ fn apply_body_op(rule: &RequestOverrideRuleDto, body: &mut Value) -> bool {
     match rule.op {
         OverrideOpDto::Set => {
             if let (Ok(parts), Some(val)) = (split_path(&rule.path), rule.value.as_ref())
-                && !PROTECTED_WRITE_ROOTS.contains(&parts[0])
+                && !is_protected_write_path(&parts)
             {
                 return set_path(body, &parts, val.clone());
             }
@@ -628,14 +729,14 @@ fn apply_body_op(rule: &RequestOverrideRuleDto, body: &mut Value) -> bool {
         }
         OverrideOpDto::Delete => split_path(&rule.path)
             .ok()
-            .filter(|parts| !PROTECTED_WRITE_ROOTS.contains(&parts[0]))
+            .filter(|parts| !is_protected_write_path(parts))
             .and_then(|parts| delete_path(body, &parts))
             .is_some(),
         OverrideOpDto::Move => {
             if let (Some(from_raw), Ok(to_parts)) = (rule.from.as_deref(), split_path(&rule.path))
                 && let Ok(from_parts) = split_path(from_raw)
-                && !PROTECTED_WRITE_ROOTS.contains(&from_parts[0])
-                && !PROTECTED_WRITE_ROOTS.contains(&to_parts[0])
+                && !is_protected_write_path(&from_parts)
+                && !is_protected_write_path(&to_parts)
                 && let Some(moved) = delete_path(body, &from_parts)
             {
                 let _ = set_path(body, &to_parts, moved);
@@ -647,7 +748,7 @@ fn apply_body_op(rule: &RequestOverrideRuleDto, body: &mut Value) -> bool {
             if let (Some(from_raw), Ok(to_parts)) = (rule.from.as_deref(), split_path(&rule.path))
                 && let Ok(from_parts) = split_path(from_raw)
                 && !SENSITIVE_READ_ROOTS.contains(&from_parts[0])
-                && !PROTECTED_WRITE_ROOTS.contains(&to_parts[0])
+                && !is_protected_write_path(&to_parts)
                 && let Some(cloned) = get_path(body, &from_parts).cloned()
             {
                 return set_path(body, &to_parts, cloned);
@@ -662,6 +763,80 @@ fn apply_body_op(rule: &RequestOverrideRuleDto, body: &mut Value) -> bool {
     }
 }
 
+fn bounded_literal_replace(
+    text: &str,
+    pat: &str,
+    replacement: &str,
+    limit: usize,
+) -> Option<String> {
+    let mut out = String::new();
+    let mut last = 0;
+    let mut matched = false;
+    for (idx, _) in text.match_indices(pat) {
+        matched = true;
+        let prefix = &text[last..idx];
+        let next_len = out
+            .len()
+            .checked_add(prefix.len())?
+            .checked_add(replacement.len())?;
+        if next_len > limit {
+            return None;
+        }
+        out.push_str(prefix);
+        out.push_str(replacement);
+        last = idx + pat.len();
+    }
+    if !matched {
+        return None;
+    }
+    let tail = &text[last..];
+    if out.len().checked_add(tail.len())? > limit {
+        return None;
+    }
+    out.push_str(tail);
+    Some(out)
+}
+
+fn bounded_regex_replace(
+    re: &Regex,
+    text: &str,
+    replacement: &str,
+    limit: usize,
+) -> Option<String> {
+    let mut out = String::new();
+    let mut expanded = String::new();
+    let mut last = 0;
+    let mut matched = false;
+    for caps in re.captures_iter(text) {
+        let Some(m) = caps.get(0) else {
+            continue;
+        };
+        matched = true;
+        let prefix = &text[last..m.start()];
+        expanded.clear();
+        caps.expand(replacement, &mut expanded);
+        let next_len = out
+            .len()
+            .checked_add(prefix.len())?
+            .checked_add(expanded.len())?;
+        if next_len > limit {
+            return None;
+        }
+        out.push_str(prefix);
+        out.push_str(&expanded);
+        last = m.end();
+    }
+    if !matched {
+        return None;
+    }
+    let tail = &text[last..];
+    if out.len().checked_add(tail.len())? > limit {
+        return None;
+    }
+    out.push_str(tail);
+    Some(out)
+}
+
 fn apply_string_replace(rule: &RequestOverrideRuleDto, body: &mut Value, is_regex: bool) -> bool {
     let Ok(parts) = split_path(&rule.path) else {
         return false;
@@ -669,7 +844,7 @@ fn apply_string_replace(rule: &RequestOverrideRuleDto, body: &mut Value, is_rege
     let Some(pat) = rule.pattern.as_deref() else {
         return false;
     };
-    if PROTECTED_WRITE_ROOTS.contains(&parts[0]) || pat.is_empty() {
+    if is_protected_write_path(&parts) || pat.is_empty() {
         return false;
     }
     let replacement = rule.value.as_ref().and_then(Value::as_str).unwrap_or("");
@@ -679,21 +854,20 @@ fn apply_string_replace(rule: &RequestOverrideRuleDto, body: &mut Value, is_rege
     let Some(text) = target.as_str() else {
         return false;
     };
-    if is_regex {
+    let limit = replace_output_limit(text.len());
+    let next = if is_regex {
         let Ok(re) = cached_regex(pat) else {
             return false;
         };
-        let next = re.replace_all(text, replacement);
-        if next.as_ref() != text {
-            *target = Value::String(next.into_owned());
-            return true;
-        }
+        bounded_regex_replace(&re, text, replacement, limit)
     } else {
-        let next = text.replace(pat, replacement);
-        if next != text {
-            *target = Value::String(next);
-            return true;
-        }
+        bounded_literal_replace(text, pat, replacement, limit)
+    };
+    if let Some(next) = next
+        && next != text
+    {
+        *target = Value::String(next);
+        return true;
     }
     false
 }
@@ -952,9 +1126,52 @@ mod tests {
             json!([{"op":"regex_replace","path":"user","pattern":"[invalid","value":"x"}]),
             json!([{"op":"return_error","status":200,"value":"nope"}]),
             json!([{"op":"set","path":"temperature","value":0.5,"conditions":[{"field":"body:messages","matcher":"exists"}]}]),
+            json!([{"op":"set","path":"background","value":true}]),
+            json!([{"op":"set","path":"n","value":4}]),
+            json!([{"op":"set","path":"candidateCount","value":3}]),
+            json!([{"op":"set","path":"generationConfig.candidateCount","value":3}]),
+            json!([{"op":"set","path":"instructions","value":"override"}]),
+            json!([{"op":"set","path":"systemInstruction.parts","value":[]}]),
+            json!([{"op":"copy","from":"instructions","path":"metadata.leaked"}]),
+            json!([{"op":"copy","from":"systemInstruction","path":"metadata.leaked"}]),
         ] {
             assert!(validate_rules_value(&bad).is_err(), "must reject: {bad}");
         }
+    }
+
+    #[test]
+    fn string_replace_aborts_amplification_past_output_limit() {
+        let expansion = "X".repeat(3000);
+        let rules = validate_rules_value(&json!([
+            {
+                "op": "replace",
+                "path": "metadata.tag",
+                "pattern": "a",
+                "value": expansion
+            },
+            {
+                "op": "regex_replace",
+                "path": "metadata.regex_tag",
+                "pattern": "a",
+                "value": expansion
+            }
+        ]))
+        .expect("valid rules");
+        let original = "a".repeat(500);
+        let mut body = json!({
+            "model": "gpt-5",
+            "metadata": {
+                "tag": original,
+                "regex_tag": original
+            }
+        });
+        let outcome = apply_rules(&rules, &ctx(), &mut body).expect("bounded");
+        assert!(!outcome.body_changed);
+        assert_eq!(body["metadata"]["tag"].as_str(), Some(original.as_str()));
+        assert_eq!(
+            body["metadata"]["regex_tag"].as_str(),
+            Some(original.as_str())
+        );
     }
 
     #[test]

@@ -92,24 +92,96 @@ pub(super) fn read_views() -> Result<Vec<String>, StoreError> {
     Ok(views)
 }
 
-/// Rewrite canonical MV table identifiers following `FROM ` / `JOIN ` to their
-/// zero-storage logical guard views in a single pass.
+/// Rewrite canonical MV table identifiers following SQL `FROM` / `JOIN` keywords
+/// (case-insensitive, arbitrary whitespace) to their zero-storage logical guard views,
+/// while skipping string literals, quoted identifiers, and SQL comments.
 pub(super) fn sql(sql: &str) -> Result<String, StoreError> {
     let specs = spec::specs()?;
-    let mut output = String::with_capacity(sql.len() + 64);
-    let mut cursor = 0;
-    for (i, _) in sql.match_indices("mv_") {
-        if !sql[..i].ends_with("FROM ") && !sql[..i].ends_with("JOIN ") {
-            continue;
-        }
-        let end = sql[i..]
-            .find(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-            .map_or(sql.len(), |n| i + n);
-        let name = &sql[i..end];
-        if specs.iter().any(|s| s.name == name) {
-            output.push_str(&sql[cursor..i]);
-            output.push_str(&guard_view_name(name));
-            cursor = end;
+    let bytes = sql.as_bytes();
+    let len = bytes.len();
+    let mut output = String::with_capacity(len + 64);
+    let mut cursor = 0usize;
+    let mut i = 0usize;
+    let mut expect_table = false;
+
+    while i < len {
+        match bytes[i] {
+            b' ' | b'\t' | b'\r' | b'\n' => {
+                i += 1;
+            }
+            // Single-quoted string literal (supports '' and \' escapes)
+            b'\'' => {
+                expect_table = false;
+                i += 1;
+                while i < len {
+                    if bytes[i] == b'\\' && i + 1 < len {
+                        i += 2;
+                    } else if bytes[i] == b'\'' {
+                        i += 1;
+                        if i < len && bytes[i] == b'\'' {
+                            i += 1;
+                        } else {
+                            break;
+                        }
+                    } else {
+                        i += 1;
+                    }
+                }
+            }
+            // Double-quoted or backtick-quoted identifier
+            b'"' | b'`' => {
+                let quote = bytes[i];
+                expect_table = false;
+                i += 1;
+                while i < len {
+                    if bytes[i] == quote {
+                        i += 1;
+                        if i < len && bytes[i] == quote {
+                            i += 1;
+                        } else {
+                            break;
+                        }
+                    } else {
+                        i += 1;
+                    }
+                }
+            }
+            // Single-line SQL comment `-- ...`
+            b'-' if i + 1 < len && bytes[i + 1] == b'-' => {
+                i += 2;
+                while i < len && bytes[i] != b'\n' {
+                    i += 1;
+                }
+            }
+            // Block SQL comment `/* ... */`
+            b'/' if i + 1 < len && bytes[i + 1] == b'*' => {
+                i += 2;
+                while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                    i += 1;
+                }
+                i = (i + 2).min(len);
+            }
+            b if b.is_ascii_alphabetic() || b == b'_' => {
+                let start = i;
+                i += 1;
+                while i < len && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                    i += 1;
+                }
+                let word = &sql[start..i];
+                if expect_table && specs.iter().any(|s| s.name == word) {
+                    output.push_str(&sql[cursor..start]);
+                    output.push_str(&guard_view_name(word));
+                    cursor = i;
+                    expect_table = false;
+                } else {
+                    expect_table =
+                        word.eq_ignore_ascii_case("FROM") || word.eq_ignore_ascii_case("JOIN");
+                }
+            }
+            _ => {
+                expect_table = false;
+                i += 1;
+            }
         }
     }
     output.push_str(&sql[cursor..]);
@@ -138,6 +210,18 @@ mod tests {
         let rewritten =
             sql("SELECT countMerge(requests) FROM mv_analysis_5min WHERE user_id = 7").unwrap();
         assert!(rewritten.contains("FROM population_guard_mv_analysis_5min "));
+        // 兼容小写关键字与换行/多空白
+        let lower_ws = sql("SELECT 1\nfrom\n\tmv_analysis_5min\njoin  mv_model_hour").unwrap();
+        assert!(lower_ws.contains("from\n\tpopulation_guard_mv_analysis_5min"));
+        assert!(lower_ws.contains("join  population_guard_mv_model_hour"));
+        // 字符串字面量与注释中的同名片段绝不误改
+        let literal = sql(
+            "SELECT 'FROM mv_analysis_5min' AS note /* JOIN mv_model_hour */ -- FROM mv_analysis_5min\nFROM mv_analysis_5min",
+        )
+        .unwrap();
+        assert!(literal.starts_with(
+            "SELECT 'FROM mv_analysis_5min' AS note /* JOIN mv_model_hour */ -- FROM mv_analysis_5min\nFROM population_guard_mv_analysis_5min"
+        ));
         let untouched = sql("SELECT * FROM mv_analysis_5min_backup").unwrap();
         assert_eq!(untouched, "SELECT * FROM mv_analysis_5min_backup");
     }

@@ -2,7 +2,8 @@ use super::super::{
     AppError, ChatEvent, FailureReply, ForwardFailure, Ingress, ProbeInfo, RequestBilling,
     RespMeta, ResponsesRequestProbe, StatusCode, UsageProbe, capture_chunk_meta,
     capture_response_event, check_input, codes, elapsed_ms_i32, estimate_prompt_tokens,
-    prepare_chat, request_features, session_hash_with_prefix, settle_failure, settle_stream,
+    media_tokens_async, prepare_chat, request_features, session_hash_with_prefix, settle_failure,
+    settle_stream,
 };
 use super::{Session, Work, bridge, history, routing};
 use futures::StreamExt;
@@ -52,7 +53,7 @@ fn report(session: &Session, work: &Work, failure: &ForwardFailure) {
     }
 }
 
-fn probe(session: &Session, work: &Work, body: &super::Bytes) -> Result<ProbeInfo, AppError> {
+async fn probe(session: &Session, work: &Work, body: &super::Bytes) -> Result<ProbeInfo, AppError> {
     let value: Value = serde_json::from_slice(body).map_err(|_| AppError::bad_request())?;
     let probe = <ResponsesRequestProbe as serde::Deserialize>::deserialize(&value)
         .map_err(|_| AppError::bad_request())?;
@@ -60,6 +61,8 @@ fn probe(session: &Session, work: &Work, body: &super::Bytes) -> Result<ProbeInf
     check_input(Ingress::Responses, &value)?;
     let messages = probe.input_messages();
     let features = request_features(Ingress::Responses, &value);
+    // 基于展开后的完整历史请求体计入图片与附件估算（含大 PDF 阻塞线程池卸载），避免桥接 HTTP 时漏算历史媒体
+    let media_tokens = media_tokens_async(Ingress::Responses, &value).await;
     Ok(ProbeInfo {
         authenticated: None,
         requested_model: probe.model.clone(),
@@ -76,6 +79,7 @@ fn probe(session: &Session, work: &Work, body: &super::Bytes) -> Result<ProbeInf
             messages.len().max(1),
         ),
         prompt_chars: probe.prompt_chars(),
+        media_tokens: Some(media_tokens),
         session: session_hash_with_prefix(
             &session.headers,
             probe.prompt_cache_key.as_deref(),
@@ -122,7 +126,7 @@ async fn execute(session: &Session, work: &Work) -> bool {
             return true;
         }
     };
-    let info = match probe(session, work, &estimate) {
+    let info = match probe(session, work, &estimate).await {
         Ok(info) => info,
         Err(error) => {
             session
@@ -224,8 +228,9 @@ impl Progress {
         else {
             return;
         };
-        if usage.is_some() {
-            self.usage = *usage;
+        if let Some(reported) = *usage {
+            // 与 HTTP 流泵（pump.rs）一致的单调合并：防止后续部分事件覆写先前已上报的 prompt/cached 用量
+            self.usage = Some(reported.with_previous(self.usage));
         }
         self.chars = self.chars.saturating_add(*content_chars);
         self.output_seen |= has_output;

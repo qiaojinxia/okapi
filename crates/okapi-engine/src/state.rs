@@ -10,7 +10,8 @@ mod metrics;
 mod settlement;
 
 pub use caches::{
-    CacheInvalidation, CacheInvalidator, ROUTING_INVALIDATE_SUBJECT, Retained, no_candidates_code,
+    CacheInvalidation, CacheInvalidator, NATS_ORIGIN_HEADER, NATS_REVISION_HEADER,
+    ROUTING_INVALIDATE_SUBJECT, Retained, no_candidates_code,
 };
 use flow::BacklogGuard;
 pub use settlement::SettlementBatcher;
@@ -159,6 +160,8 @@ pub struct RoutingCaches {
     pub active_models_cache: Cache<u8, Arc<Vec<okapi_store::pricing::ActiveModelCard>>>,
     /// 本进程已应用的 Redis `sync:revisions` 游标（`okapi all` 下多角色共用同一份 `Arc`，免自回声重复失效）。
     pub sync_cursor: Arc<std::sync::Mutex<okapi_kernel::sched_redis::RevisionCursor>>,
+    /// 本进程唯一实例标识（附着于 NATS 广播头 `x-okapi-origin`，用于跳过写节点的自回声失效）。
+    pub instance_id: Arc<str>,
 }
 
 /// 渠道 key 与出口代理的健康标记：本地标记加 5s 集群脏集缓存，成功时才回 PG 清零。
@@ -332,6 +335,7 @@ pub(crate) mod tests {
                 pool_policies: Cache::builder().max_capacity(16).build(),
                 active_models_cache: Cache::builder().max_capacity(1).build(),
                 sync_cursor: Arc::default(),
+                instance_id: Arc::from(uuid::Uuid::new_v4().to_string()),
             },
             health: HealthMarks {
                 key_failures: Cache::builder().max_capacity(16).build(),

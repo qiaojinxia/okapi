@@ -487,6 +487,12 @@ pub async fn my_logins(
     headers: HeaderMap,
 ) -> Result<Json<Value>, AppError> {
     let key = crate::console_auth::authenticate(&state, &headers).await?;
+    if crate::console_auth::pinned_portal_key_id(&key).is_some() {
+        return Err(AppError::new(
+            StatusCode::FORBIDDEN,
+            okapi_api::codes::PERMISSION_DENIED,
+        ));
+    }
     let actor = format!("user:{}", key.user_id);
     let rows = store::list_recent_user_logins(&state.pg, &actor, 20).await?;
     let data: Vec<Value> = rows

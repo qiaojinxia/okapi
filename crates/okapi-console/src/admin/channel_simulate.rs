@@ -28,22 +28,6 @@ const MAX_BODY_BYTES: usize = 64 * 1024;
 const MAX_CLIENT_HEADERS: usize = 32;
 const PLACEHOLDER_KEY: &str = "API_KEY";
 
-const STRIP_PROTECTED: [&str; 5] = [
-    "model",
-    "messages",
-    "stream",
-    "previous_response_id",
-    "conversation",
-];
-const INJECT_PROTECTED: [&str; 6] = [
-    "model",
-    "messages",
-    "stream",
-    "provider",
-    "previous_response_id",
-    "conversation",
-];
-
 fn default_provider() -> String {
     "openai_compat".to_owned()
 }
@@ -499,7 +483,9 @@ fn apply_static_field_adjustments(
         .and_then(Value::as_array)
     {
         for field in arr.iter().filter_map(Value::as_str) {
-            if !STRIP_PROTECTED.contains(&field) && obj.remove(field).is_some() {
+            if !request_overrides::PROTECTED_STRIP_FIELDS.contains(&field)
+                && obj.remove(field).is_some()
+            {
                 stripped.push(field.to_owned());
             }
         }
@@ -510,7 +496,7 @@ fn apply_static_field_adjustments(
         .and_then(Value::as_object)
     {
         for (key, val) in map {
-            if !INJECT_PROTECTED.contains(&key.as_str()) {
+            if !request_overrides::PROTECTED_INJECT_FIELDS.contains(&key.as_str()) {
                 obj.insert(key.clone(), val.clone());
                 injected.push(key.clone());
             }

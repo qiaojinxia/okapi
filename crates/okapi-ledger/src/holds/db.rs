@@ -3,24 +3,15 @@ use crate::LedgerError;
 use sqlx::Acquire;
 use uuid::Uuid;
 
-#[derive(sqlx::FromRow)]
-struct WindowRow {
-    id: i64,
-    window_start: chrono::DateTime<chrono::Utc>,
-    until_at: chrono::DateTime<chrono::Utc>,
-}
 pub(super) async fn window(
     guard: &mut UserGuard,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Result<Option<(String, i64)>, LedgerError> {
-    let row: Option<WindowRow> = sqlx::query_as("SELECT id,window_start,LEAST(window_end,expires_at) AS until_at FROM user_subscriptions WHERE user_id=$1 AND status=1 AND window_start<=$2 AND window_end>$2 AND expires_at>$2 ORDER BY id DESC LIMIT 1")
-        .bind(guard.user_id).bind(now).fetch_optional(guard.connection()?).await?;
-    Ok(row.map(|r| {
-        (
-            format!("{}:{}", r.id, r.window_start.timestamp_micros()),
-            r.until_at.timestamp(),
-        )
-    }))
+    let user_id = guard.user_id;
+    let current = crate::windows::current_at(guard.connection()?, user_id, now).await?;
+    Ok(current
+        .filter(|w| w.until > now.timestamp())
+        .map(|w| (w.token, w.until)))
 }
 
 pub(super) async fn get(guard: &mut UserGuard, id: Uuid) -> Result<Hold, LedgerError> {

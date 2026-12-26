@@ -278,11 +278,75 @@ async fn run_console(cfg: Config) -> anyhow::Result<()> {
     console::run_with_state(cfg, state, true, okapi_kernel::shutdown::stop_on_signal()).await
 }
 
-struct StopOnDrop(tokio::sync::watch::Sender<bool>);
+const ALL_ROLES_DRAIN_CAP: std::time::Duration = std::time::Duration::from_secs(45);
 
-impl Drop for StopOnDrop {
-    fn drop(&mut self) {
-        self.0.send_replace(true);
+async fn coordinate_roles<F1, F2, F3>(
+    stop_tx: tokio::sync::watch::Sender<bool>,
+    drain_cap: std::time::Duration,
+    gateway_fut: F1,
+    worker_fut: F2,
+    console_fut: F3,
+) -> anyhow::Result<()>
+where
+    F1: std::future::Future<Output = anyhow::Result<()>> + Send + 'static,
+    F2: std::future::Future<Output = anyhow::Result<()>> + Send + 'static,
+    F3: std::future::Future<Output = anyhow::Result<()>> + Send + 'static,
+{
+    let mut roles = tokio::task::JoinSet::new();
+    roles.spawn(async move { ("gateway", gateway_fut.await) });
+    roles.spawn(async move { ("worker", worker_fut.await) });
+    roles.spawn(async move { ("console", console_fut.await) });
+
+    let mut first_err: Option<anyhow::Error> = None;
+    if let Some(done) = roles.join_next().await {
+        // 任一角色先退出（无论成功或报错），立刻向其余兄弟角色广播停机信号，
+        // 让它们完整走完 30s 结算优雅排水，而不是被 `try_join!` 直接 drop 截断在途账单。
+        stop_tx.send_replace(true);
+        record_role_exit(done, &mut first_err);
+    }
+
+    let deadline = tokio::time::Instant::now() + drain_cap;
+    while !roles.is_empty() {
+        match tokio::time::timeout_at(deadline, roles.join_next()).await {
+            Ok(Some(done)) => record_role_exit(done, &mut first_err),
+            Ok(None) => break,
+            Err(_) => {
+                tracing::warn!(
+                    remaining = roles.len(),
+                    timeout_secs = drain_cap.as_secs(),
+                    "okapi all 其余角色未在宽限期内下线，已强制中止"
+                );
+                roles.abort_all();
+                while roles.join_next().await.is_some() {}
+                break;
+            }
+        }
+    }
+
+    match first_err {
+        Some(err) => Err(err),
+        None => Ok(()),
+    }
+}
+
+fn record_role_exit(
+    done: Result<(&'static str, anyhow::Result<()>), tokio::task::JoinError>,
+    first_err: &mut Option<anyhow::Error>,
+) {
+    match done {
+        Ok((role, Ok(()))) => tracing::info!(role, "okapi all 角色正常退出"),
+        Ok((role, Err(err))) => {
+            tracing::error!(role, error = %err, "okapi all 角色异常退出，触发其余角色优雅排水");
+            if first_err.is_none() {
+                *first_err = Some(err);
+            }
+        }
+        Err(join_err) => {
+            tracing::error!(error = %join_err, "okapi all 角色任务 panic/中止，触发其余角色优雅排水");
+            if first_err.is_none() {
+                *first_err = Some(anyhow::Error::from(join_err));
+            }
+        }
     }
 }
 
@@ -333,9 +397,8 @@ async fn run_all(cfg: Config) -> anyhow::Result<()> {
     );
 
     let (stop_tx, _) = tokio::sync::watch::channel(false);
-    let _stop_guard = StopOnDrop(stop_tx.clone());
     let signal_tx = stop_tx.clone();
-    tokio::spawn(async move {
+    let signal_task = tokio::spawn(async move {
         okapi_kernel::shutdown::signal().await;
         signal_tx.send_replace(true);
     });
@@ -348,18 +411,22 @@ async fn run_all(cfg: Config) -> anyhow::Result<()> {
 
     let gw_cfg = cfg.clone();
     let worker_cfg = cfg.clone();
-    tokio::try_join!(
-        gateway::run_with_state(gw_cfg, gateway_state, false, wait_stop(stop_tx.subscribe()),),
-        worker::run_with_state(
-            worker_cfg,
-            worker_state,
-            redis,
-            false,
-            wait_stop(stop_tx.subscribe()),
-        ),
-        console::run_with_state(cfg, console_state, false, wait_stop(stop_tx.subscribe()),),
-    )
-    .map(|_| ())
+    let gw_stop = wait_stop(stop_tx.subscribe());
+    let worker_stop = wait_stop(stop_tx.subscribe());
+    let console_stop = wait_stop(stop_tx.subscribe());
+    let outcome =
+        coordinate_roles(
+            stop_tx,
+            ALL_ROLES_DRAIN_CAP,
+            async move { gateway::run_with_state(gw_cfg, gateway_state, false, gw_stop).await },
+            async move {
+                worker::run_with_state(worker_cfg, worker_state, redis, false, worker_stop).await
+            },
+            async move { console::run_with_state(cfg, console_state, false, console_stop).await },
+        )
+        .await;
+    signal_task.abort();
+    outcome
 }
 
 /// `okapi seal-credentials`：把存量明文渠道凭证一次性封成 AES-GCM 信封。
@@ -391,4 +458,52 @@ async fn seal_credentials(cfg: &Config) -> anyhow::Result<()> {
         tracing::warn!(proxy_id = id, "代理地址非 UTF-8，已跳过");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::coordinate_roles;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Duration;
+
+    #[tokio::test]
+    async fn sibling_failure_signals_stop_and_waits_for_graceful_drain() {
+        let (stop_tx, _) = tokio::sync::watch::channel(false);
+        let mut gw_stop = stop_tx.subscribe();
+        let mut wk_stop = stop_tx.subscribe();
+        let gw_drained = Arc::new(AtomicBool::new(false));
+        let wk_drained = Arc::new(AtomicBool::new(false));
+
+        let gw_flag = Arc::clone(&gw_drained);
+        let wk_flag = Arc::clone(&wk_drained);
+        let result = coordinate_roles(
+            stop_tx,
+            Duration::from_secs(2),
+            async move {
+                let _ = gw_stop.wait_for(|s| *s).await;
+                tokio::time::sleep(Duration::from_millis(30)).await;
+                gw_flag.store(true, Ordering::Release);
+                Ok(())
+            },
+            async move {
+                let _ = wk_stop.wait_for(|s| *s).await;
+                tokio::time::sleep(Duration::from_millis(30)).await;
+                wk_flag.store(true, Ordering::Release);
+                Ok(())
+            },
+            async move { anyhow::bail!("console bind failed") },
+        )
+        .await;
+
+        assert!(result.is_err());
+        assert!(
+            gw_drained.load(Ordering::Acquire),
+            "gateway must finish graceful drain after sibling failure"
+        );
+        assert!(
+            wk_drained.load(Ordering::Acquire),
+            "worker must finish graceful drain after sibling failure"
+        );
+    }
 }

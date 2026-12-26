@@ -11,7 +11,8 @@ use okapi_kernel::error::AppError;
 use okapi_kernel::extract::Path;
 use okapi_kernel::state::CoreState;
 use okapi_store::conversation_archive::{
-    ArchiveFilter, ArchiveSummary, delete_by_request_id, get_by_request_id, list, prune, stats,
+    ArchiveFilter, ArchiveSummary, delete_by_request_id, get_by_request_id,
+    get_by_request_id_scoped, list, prune, stats,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -268,9 +269,17 @@ pub async fn portal_list(
         );
     }
     let request_id = parse_optional_uuid(q.request_id.as_deref())?;
-    let api_key_id = match q.scope.as_deref() {
-        Some("user") => q.api_key_id,
-        _ => Some(key.key_id),
+    let user_scope =
+        crate::console_auth::portal_user_scope(&key, q.scope.as_deref() == Some("user"));
+    let api_key_id = if user_scope {
+        q.api_key_id
+    } else if q.api_key_id.is_some_and(|id| id != key.key_id) {
+        return Err(AppError::new(
+            StatusCode::FORBIDDEN,
+            codes::PERMISSION_DENIED,
+        ));
+    } else {
+        Some(key.key_id)
     };
     let filter = ArchiveFilter {
         user_id: Some(key.user_id),
@@ -304,8 +313,15 @@ pub async fn portal_get(
         );
     }
     let request_id = parse_path_uuid(&raw_id)?;
-    let Some(record) =
-        get_by_request_id(&state.pg, state.ch.as_ref(), request_id, Some(key.user_id)).await?
+    let pinned_key_id = crate::console_auth::pinned_portal_key_id(&key);
+    let Some(record) = get_by_request_id_scoped(
+        &state.pg,
+        state.ch.as_ref(),
+        request_id,
+        Some(key.user_id),
+        pinned_key_id,
+    )
+    .await?
     else {
         return Err(AppError::new(StatusCode::NOT_FOUND, codes::NOT_FOUND));
     };

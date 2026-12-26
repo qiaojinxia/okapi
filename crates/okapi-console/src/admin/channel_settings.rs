@@ -237,15 +237,6 @@ pub(super) async fn ensure_settings_oauth_token_url(
 
 /// `inject_request_fields`：对象、最多 32 键 / 4KB，受保护键不可写。
 pub(super) fn inject_request_fields_ok(value: &Value) -> bool {
-    // 与数据面注入时跳过的受保护键（`chat::upstream::adjust_request_fields_value`）保持一致：少两键时能存、却静默不生效
-    const PROTECTED: &[&str] = &[
-        "model",
-        "messages",
-        "stream",
-        "provider",
-        "previous_response_id",
-        "conversation",
-    ];
     let Some(obj) = value.as_object() else {
         return false;
     };
@@ -258,8 +249,21 @@ pub(super) fn inject_request_fields_ok(value: &Value) -> bool {
     {
         return false;
     }
-    obj.keys()
-        .all(|k| !k.is_empty() && !PROTECTED.contains(&k.as_str()))
+    obj.iter().all(|(k, v)| {
+        if k.is_empty()
+            || okapi_providers::request_overrides::PROTECTED_INJECT_FIELDS.contains(&k.as_str())
+        {
+            return false;
+        }
+        if matches!(k.as_str(), "generationConfig" | "generation_config")
+            && v.as_object().is_some_and(|nested| {
+                nested.contains_key("candidateCount") || nested.contains_key("candidate_count")
+            })
+        {
+            return false;
+        }
+        true
+    })
 }
 
 /// `status_code_mapping`：缺省/null 放行；对象、最多 32 项，键值均为 400..=599 合法 HTTP 错误状态码。

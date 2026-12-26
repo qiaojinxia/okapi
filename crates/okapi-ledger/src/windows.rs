@@ -21,6 +21,14 @@ pub(crate) async fn current(
     connection: &mut PgConnection,
     user_id: i64,
 ) -> Result<Option<Window>, LedgerError> {
+    current_at(connection, user_id, Utc::now()).await
+}
+
+pub(crate) async fn current_at(
+    connection: &mut PgConnection,
+    user_id: i64,
+    now: DateTime<Utc>,
+) -> Result<Option<Window>, LedgerError> {
     let row: Option<WindowRow> = sqlx::query_as(
         "SELECT id, window_start, week_window_start,
                     LEAST(window_end, COALESCE(week_window_end, expires_at), expires_at) AS until_at
@@ -33,23 +41,33 @@ pub(crate) async fn current(
     .fetch_optional(connection)
     .await?;
     Ok(row.map(|(id, window_start, week_window_start, until_at)| {
-        let token = match week_window_start {
-            Some(wws) => format!(
-                "{id}:{}:{}",
-                window_start.timestamp_micros(),
-                wws.timestamp_micros()
-            ),
-            None => format!("{id}:{}", window_start.timestamp_micros()),
-        };
-        Window {
-            token,
-            until: if window_start <= Utc::now() {
-                until_at.map_or(0, |until| until.timestamp())
-            } else {
-                0
-            },
-        }
+        build_window(id, window_start, week_window_start, until_at, now)
     }))
+}
+
+fn build_window(
+    id: i64,
+    window_start: DateTime<Utc>,
+    week_window_start: Option<DateTime<Utc>>,
+    until_at: Option<DateTime<Utc>>,
+    now: DateTime<Utc>,
+) -> Window {
+    let token = match week_window_start {
+        Some(wws) => format!(
+            "{id}:{}:{}",
+            window_start.timestamp_micros(),
+            wws.timestamp_micros()
+        ),
+        None => format!("{id}:{}", window_start.timestamp_micros()),
+    };
+    Window {
+        token,
+        until: if window_start <= now {
+            until_at.map_or(0, |until| until.timestamp())
+        } else {
+            0
+        },
+    }
 }
 
 pub(crate) async fn replaced(
@@ -109,4 +127,33 @@ pub(crate) async fn revise_expiry(
         user_id, request_id, delta, serde_json::json!({"reason":reason,"source_window":source}))
         .execute(&mut **tx).await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::TimeZone;
+
+    #[test]
+    fn build_window_formats_weekly_cap_token_and_respects_not_started_window() {
+        let ws = Utc.with_ymd_and_hms(2026, 12, 1, 0, 0, 0).unwrap();
+        let wws = Utc.with_ymd_and_hms(2026, 11, 30, 0, 0, 0).unwrap();
+        let until = Utc.with_ymd_and_hms(2026, 12, 7, 0, 0, 0).unwrap();
+        let active_now = Utc.with_ymd_and_hms(2026, 12, 2, 0, 0, 0).unwrap();
+        let before_now = Utc.with_ymd_and_hms(2026, 11, 29, 0, 0, 0).unwrap();
+
+        let weekly = build_window(42, ws, Some(wws), Some(until), active_now);
+        assert_eq!(
+            weekly.token,
+            format!("42:{}:{}", ws.timestamp_micros(), wws.timestamp_micros())
+        );
+        assert_eq!(weekly.until, until.timestamp());
+
+        let plain = build_window(42, ws, None, Some(until), active_now);
+        assert_eq!(plain.token, format!("42:{}", ws.timestamp_micros()));
+        assert_eq!(plain.until, until.timestamp());
+
+        let future = build_window(42, ws, Some(wws), Some(until), before_now);
+        assert_eq!(future.until, 0);
+    }
 }

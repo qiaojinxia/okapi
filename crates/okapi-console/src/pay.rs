@@ -361,7 +361,10 @@ pub async fn place_order(
                 .unwrap_or("https://api.stripe.com")
                 .trim_end_matches('/')
                 .to_owned();
-            okapi_kernel::ssrf::validate_url(&state.pg, &api).await?;
+            if let Err(err) = okapi_kernel::ssrf::validate_url(&state.pg, &api).await {
+                let _ = okapi_store::payments::cancel_failed_order(&state.pg, &order_no).await;
+                return Err(err);
+            }
             let resp = pass
                 .probe(PassRequest {
                     method: axum::http::Method::POST,
@@ -374,9 +377,22 @@ pub async fn place_order(
                     extra_headers: vec![("idempotency-key".to_owned(), order_no.clone())],
                 })
                 .await;
-            let session = validation::read_pass_json(resp).await?;
-            let (session_id, pay_url) = validation::checkout_response(&session)?;
+            let session = match validation::read_pass_json(resp).await {
+                Ok(session) => session,
+                Err(err) => {
+                    let _ = okapi_store::payments::cancel_failed_order(&state.pg, &order_no).await;
+                    return Err(err);
+                }
+            };
+            let (session_id, pay_url) = match validation::checkout_response(&session) {
+                Ok(pair) => pair,
+                Err(err) => {
+                    let _ = okapi_store::payments::cancel_failed_order(&state.pg, &order_no).await;
+                    return Err(err);
+                }
+            };
             if !okapi_store::payments::bind_checkout(&state.pg, &order_no, session_id).await? {
+                let _ = okapi_store::payments::cancel_failed_order(&state.pg, &order_no).await;
                 return Err(validation::gateway_error());
             }
             Ok(json!({
@@ -477,7 +493,7 @@ async fn settle_paid_order(
         tx.commit().await.map_err(okapi_store::StoreError::from)?;
         okapi_ledger::subscriptions::finish(&mut guard, &state.ledger, user_id, id).await;
         drop(guard);
-        state.sched.auth_flush().await;
+        crate::console_auth::invalidate_user_auth(state, user_id).await;
         finish_aff_reward(state, reward).await;
         audit_settled(
             state,

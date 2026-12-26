@@ -224,8 +224,7 @@ impl<S: Subscriber> Layer<S> for OpsLogLayer {
 
 /// 启动写 Redis 的后台任务（每进程一次；`all` 模式三个角色共用）。
 pub fn spawn_flusher(redis: fred::clients::Client, node: &str, role: &str) {
-    let (_tx, rx) = tokio::sync::watch::channel(false);
-    let _ = spawn_flusher_with_stop(redis, node, role, rx);
+    let _ = spawn_flusher_inner(redis, node, role, None);
 }
 
 /// 启动支持优雅停机末次刷盘的告警日志写入任务（收到 `stop` 信号后立即把剩余缓冲刷入 Redis 再退出）。
@@ -233,7 +232,16 @@ pub fn spawn_flusher_with_stop(
     redis: fred::clients::Client,
     node: &str,
     role: &str,
-    mut stop: tokio::sync::watch::Receiver<bool>,
+    stop: tokio::sync::watch::Receiver<bool>,
+) -> Option<tokio::task::JoinHandle<()>> {
+    spawn_flusher_inner(redis, node, role, Some(stop))
+}
+
+fn spawn_flusher_inner(
+    redis: fred::clients::Client,
+    node: &str,
+    role: &str,
+    mut stop: Option<tokio::sync::watch::Receiver<bool>>,
 ) -> Option<tokio::task::JoinHandle<()>> {
     if ORIGIN.set((node.to_owned(), role.to_owned())).is_err() {
         return None;
@@ -244,11 +252,16 @@ pub fn spawn_flusher_with_stop(
         let mut failures = 0u32;
         loop {
             let shutting_down = tokio::select! {
-                _ = stop.changed() => true,
+                () = async {
+                    match &mut stop {
+                        Some(rx) => { let _ = rx.changed().await; }
+                        None => std::future::pending::<()>().await,
+                    }
+                } => true,
                 _ = tick.tick() => false,
             };
             super::guarded("ops_logbuf", flush_pending(&redis, &mut failures)).await;
-            if shutting_down || *stop.borrow() {
+            if shutting_down || stop.as_ref().is_some_and(|rx| *rx.borrow()) {
                 return;
             }
         }

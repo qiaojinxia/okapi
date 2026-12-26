@@ -38,10 +38,16 @@ spec:
       # SIGTERM 后 gateway 关监听、排完在途 SSE（IMPLEMENTATION §14.3 口径 5min）再等后台结算
       # 落账（≤30s）才退出；K8s 缺省 30s 就 SIGKILL，长流会被掐在半截、账留在 Redis 预扣
       terminationGracePeriodSeconds: 330
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: { type: RuntimeDefault }
       containers:
         - name: gateway
           image: ghcr.io/qiaojinxia/okapi:latest
           args: ["gateway"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: ["ALL"] }
           envFrom:
             - secretRef: { name: okapi-env }
           env:
@@ -123,10 +129,16 @@ spec:
       # console 也承载付费 SSE（Playground 中继、渠道试用）和它们的后台结算：K8s 缺省 30s 就 SIGKILL，
       # 滚动发布会把在途的流掐在半截。排水口径同 gateway（§14.3）
       terminationGracePeriodSeconds: 330
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: { type: RuntimeDefault }
       containers:
         - name: console
           image: ghcr.io/qiaojinxia/okapi:latest
           args: ["console"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: ["ALL"] }
           envFrom:
             - secretRef: { name: okapi-env }
           env:
@@ -140,9 +152,16 @@ spec:
               value: ""
           ports:
             - containerPort: 8081
+          startupProbe:
+            httpGet: { path: /healthz, port: 8081 }
+            periodSeconds: 10
+            failureThreshold: 60
           readinessProbe:
             httpGet: { path: /healthz, port: 8081 }
             periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /healthz, port: 8081 }
+            periodSeconds: 10
           resources:
             requests: { cpu: 250m, memory: 256Mi }
             limits: { cpu: "2", memory: 1Gi }
@@ -172,9 +191,15 @@ spec:
     metadata:
       labels: { app: okapi, role: worker }
     spec:
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: { type: RuntimeDefault }
       containers:
         - name: worker
           image: ghcr.io/qiaojinxia/okapi:latest
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: ["ALL"] }
           env:
             # worker 做批量写（outbox relay / chsink），池给大些；单副本 × 16 = 16 条
             - name: OKAPI_PG_POOL
@@ -185,3 +210,21 @@ spec:
           resources:
             requests: { cpu: 250m, memory: 256Mi }
             limits: { cpu: "2", memory: 1Gi }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: okapi-gateway
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: { app: okapi, role: gateway }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: okapi-console
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: { app: okapi, role: console }

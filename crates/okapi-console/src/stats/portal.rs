@@ -54,7 +54,8 @@ pub async fn my_breakdown(
     )?;
     let days = window.days();
     let range = window.day_filter();
-    let user_scope = q.scope.as_deref() == Some("user") || key.key_id == 0;
+    let user_scope =
+        crate::console_auth::portal_user_scope(&key, q.scope.as_deref() == Some("user"));
     let key_filter = if user_scope {
         String::new()
     } else {

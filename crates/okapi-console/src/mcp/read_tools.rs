@@ -31,8 +31,10 @@ pub(super) async fn query_usage(
         .and_then(Value::as_u64)
         .unwrap_or(7)
         .clamp(1, 90);
-    let scope = args.get("scope").and_then(Value::as_str).unwrap_or("key");
-    let sql = if scope == "user" {
+    let requested_user_scope = args.get("scope").and_then(Value::as_str) == Some("user");
+    let user_scope = crate::console_auth::portal_user_scope(key, requested_user_scope);
+    let scope = if user_scope { "user" } else { "key" };
+    let sql = if user_scope {
         format!(
             "SELECT day, countMerge(requests) AS requests, sumMerge(tokens) AS tokens, \
              sumMerge(amount) AS amount_micro FROM mv_user_day \
@@ -52,15 +54,17 @@ pub(super) async fn query_usage(
 }
 
 pub(super) async fn list_my_keys(state: &CoreState, key: &AuthedKey) -> Result<Value, AppError> {
-    let rows = sqlx::query!(
-        r#"SELECT id, name, key_prefix, status, used_micro FROM api_keys
-           WHERE user_id = $1 AND deleted_at IS NULL ORDER BY id"#,
-        key.user_id
+    // 复用门户仓储：自动排除登录会话密钥（session_hash IS NULL），并将委派团密钥与受限子密钥锁定为单钥视角。
+    let (page, _) = okapi_store::portal_keys::list_user_keys(
+        &state.pg,
+        key.user_id,
+        crate::console_auth::pinned_portal_key_id(key),
+        None,
+        okapi_store::listing::Slice::ALL,
     )
-    .fetch_all(&state.pg)
-    .await
-    .map_err(okapi_store::StoreError::from)?;
-    let data: Vec<Value> = rows
+    .await?;
+    let data: Vec<Value> = page
+        .data
         .into_iter()
         .map(|r| {
             json!({"id": r.id, "name": r.name, "key_prefix": r.key_prefix,
@@ -165,10 +169,15 @@ pub(super) async fn platform_kpi(state: &CoreState) -> Result<Value, AppError> {
     Ok(json!({"today": rows.first().cloned().unwrap_or_else(|| json!({}))}))
 }
 
-pub(super) async fn channel_health(state: &CoreState) -> Result<Value, AppError> {
+pub(super) async fn channel_health(state: &CoreState, key: &AuthedKey) -> Result<Value, AppError> {
+    let owner = (key.permission_scope(permissions::CHANNEL_READ) != PermScope::All)
+        .then_some(key.actor_user_id());
     let channels = okapi_store::admin::list_channels(
         &state.pg,
-        okapi_store::admin::ChannelFilter::default(),
+        okapi_store::admin::ChannelFilter {
+            owner,
+            ..Default::default()
+        },
         okapi_store::listing::Slice::ALL,
     )
     .await?;

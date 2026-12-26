@@ -32,12 +32,7 @@ async fn pg_today<'e, E>(executor: E, zone: &str) -> Result<NaiveDate, AppError>
 where
     E: sqlx::Executor<'e, Database = sqlx::Postgres>,
 {
-    let today: NaiveDate = sqlx::query_scalar("SELECT (now() AT TIME ZONE $1)::date")
-        .bind(zone)
-        .fetch_one(executor)
-        .await
-        .map_err(okapi_store::StoreError::from)?;
-    Ok(today)
+    Ok(okapi_store::checkins::today_in_timezone(executor, zone).await?)
 }
 
 /// GET /api/me/checkin：返回当前签到策略、今日是否已签、当前连签天数、累计统计与近期记录。

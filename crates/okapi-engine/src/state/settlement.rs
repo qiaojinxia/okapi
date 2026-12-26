@@ -3,15 +3,30 @@ use okapi_ledger::pg::OwnedSettlementInput;
 use okapi_ledger::sync::BatchOutcome;
 use okapi_ledger::{BalanceLedger, LedgerError, SettlementInput};
 use sqlx::{Connection as _, PgPool};
-use std::sync::Arc;
-use tokio::sync::{OnceCell, Semaphore, mpsc, oneshot};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::sync::{Semaphore, mpsc, oneshot};
 
 const BATCH_MAX_ITEMS: usize = 64;
 const BATCH_QUEUE_CAPACITY: usize = 2048;
+/// 批后清理（`billing_sync` 删除与个别异常用户的 `UserGuard` 恢复）并发上限：
+/// 卸载到独立 `JoinSet` 后既不阻挡微批主循环，也不会在 PG 降级时无界堆积清理任务。
+const BATCH_CLEANUP_MAX_CONCURRENCY: usize = 16;
 
 struct BatchSubmit {
     input: OwnedSettlementInput,
     reply: oneshot::Sender<Result<BatchOutcome, LedgerError>>,
+}
+
+#[derive(Default)]
+enum BatcherState {
+    #[default]
+    Idle,
+    Running {
+        tx: mpsc::Sender<BatchSubmit>,
+        handle: tokio::task::JoinHandle<()>,
+    },
+    Drained,
 }
 
 /// 普通成功结算的进程内微批组提交器：把上一批写库期间攒下的（最多 64 笔）普通结算合并成一次
@@ -20,13 +35,43 @@ struct BatchSubmit {
 /// 不拖累同批其他用户。
 #[derive(Default)]
 pub struct SettlementBatcher {
-    tx: OnceCell<mpsc::Sender<BatchSubmit>>,
+    state: Mutex<BatcherState>,
 }
 
 impl SettlementBatcher {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    fn sender(
+        &self,
+        pg: &PgPool,
+        ledger: &BalanceLedger,
+        gate: &Arc<Semaphore>,
+    ) -> Option<mpsc::Sender<BatchSubmit>> {
+        let mut guard = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match &*guard {
+            BatcherState::Running { tx, .. } => Some(tx.clone()),
+            BatcherState::Drained => None,
+            BatcherState::Idle => {
+                let (tx, rx) = mpsc::channel(BATCH_QUEUE_CAPACITY);
+                let handle = tokio::spawn(run_batcher(
+                    pg.clone(),
+                    ledger.clone(),
+                    Arc::clone(gate),
+                    rx,
+                ));
+                *guard = BatcherState::Running {
+                    tx: tx.clone(),
+                    handle,
+                };
+                Some(tx)
+            }
+        }
     }
 
     async fn submit(
@@ -36,24 +81,40 @@ impl SettlementBatcher {
         gate: &Arc<Semaphore>,
         input: OwnedSettlementInput,
     ) -> Result<BatchOutcome, LedgerError> {
-        let tx = self
-            .tx
-            .get_or_init(|| async {
-                let (tx, rx) = mpsc::channel(BATCH_QUEUE_CAPACITY);
-                tokio::spawn(run_batcher(
-                    pg.clone(),
-                    ledger.clone(),
-                    Arc::clone(gate),
-                    rx,
-                ));
-                tx
-            })
-            .await;
+        let Some(tx) = self.sender(pg, ledger, gate) else {
+            return Ok(BatchOutcome::Fallback);
+        };
         let (reply, rx) = oneshot::channel();
         if tx.try_send(BatchSubmit { input, reply }).is_err() {
             return Ok(BatchOutcome::Fallback);
         }
         rx.await.unwrap_or(Ok(BatchOutcome::Fallback))
+    }
+
+    /// 优雅下线收尾：关闭提交通道并限时等待微批协程完成已回复批次的 `finish.run()` 清理，
+    /// 避免在 `settlements.wait_idle` 返回后截断 `billing_sync` 清理与异常恢复。
+    pub async fn drain(&self, cap: Duration) {
+        let running = {
+            let mut guard = self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            match std::mem::replace(&mut *guard, BatcherState::Drained) {
+                BatcherState::Running { tx, handle } => Some((tx, handle)),
+                BatcherState::Idle | BatcherState::Drained => None,
+            }
+        };
+        let Some((tx, mut handle)) = running else {
+            return;
+        };
+        drop(tx);
+        if tokio::time::timeout(cap, &mut handle).await.is_err() {
+            tracing::warn!(
+                timeout_secs = cap.as_secs(),
+                "结算微批组提交器未在下线窗口内完成余批收尾，已中止等待"
+            );
+            handle.abort();
+        }
     }
 }
 
@@ -64,7 +125,11 @@ async fn run_batcher(
     mut rx: mpsc::Receiver<BatchSubmit>,
 ) {
     let mut pending: Vec<BatchSubmit> = Vec::with_capacity(BATCH_MAX_ITEMS);
+    let mut cleanups = tokio::task::JoinSet::new();
+    let cleanup_sem = Arc::new(Semaphore::new(BATCH_CLEANUP_MAX_CONCURRENCY));
     while let Some(first) = rx.recv().await {
+        // 顺手回收已完成的清理任务，防止 JoinSet 堆积句柄
+        while cleanups.try_join_next().is_some() {}
         pending.push(first);
         // 自然组提交：只收此刻已在队列里的（上一批写库期间到达的），不为凑批干等。原来固定再等 2 ms，
         // 线上几乎每批只有一笔，这 2 ms 每次都压在客户端的结尾帧前面
@@ -78,13 +143,14 @@ async fn run_batcher(
         let batch_len = batch.len();
         let (inputs, replies): (Vec<_>, Vec<_>) =
             batch.into_iter().map(|b| (b.input, b.reply)).unzip();
-        let _permit = gate.acquire().await;
+        let permit = gate.acquire().await;
         let started = std::time::Instant::now();
         // 单批 panic 兜底：不让微批协程永久退出（退出会导致后续所有提交永久退化为单笔路径）
         let outcomes = futures::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(
             okapi_ledger::sync::record_batch_then_finish(&pg, &ledger, &inputs),
         ))
         .await;
+        drop(permit);
         if let Ok((outcomes, finish)) = outcomes {
             let fallbacks = outcomes
                 .iter()
@@ -95,20 +161,25 @@ async fn run_batcher(
                 started.elapsed(),
                 fallbacks,
             );
-            // PG 已提交、Redis 已结账（余额已是结算后的数）就先回复：billing_sync 清理（一次往返 + 一次
-            // 单独提交的落盘）与结账失败的恢复不再压在客户端的结尾帧前面。仍在本批的许可内做完，
-            // 下一批照旧排在它后面。
+            // PG 已提交、Redis 已结账（余额已是结算后的数）就先回复；随后把 `finish.run()`
+            // 卸载到受追踪的有限并发 `JoinSet`，避免单个用户的 `UserGuard` 慢恢复队头阻塞整台网关的微批提交。
             for (reply, outcome) in replies.into_iter().zip(outcomes) {
                 let _ = reply.send(outcome);
             }
-            if futures::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(finish.run()))
-                .await
-                .is_err()
-            {
-                tracing::error!(
-                    batch_len,
-                    "settlement batch cleanup panicked; billing_sync rows remain for recovery"
-                );
+            if finish.needs_work() {
+                let sem = Arc::clone(&cleanup_sem);
+                cleanups.spawn(async move {
+                    let _guard = sem.acquire_owned().await;
+                    if futures::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(finish.run()))
+                        .await
+                        .is_err()
+                    {
+                        tracing::error!(
+                            batch_len,
+                            "settlement batch cleanup panicked; billing_sync rows remain for recovery"
+                        );
+                    }
+                });
             }
         } else {
             tracing::error!(
@@ -125,6 +196,8 @@ async fn run_batcher(
             }
         }
     }
+    // 优雅下线时等所有已派发的批后清理与异常恢复任务收敛（由 `SettlementBatcher::drain` 限时兜底）
+    while cleanups.join_next().await.is_some() {}
 }
 
 /// 一笔普通结算的去向。
@@ -433,8 +506,10 @@ impl AppState {
 
 /// 落账与留底都失败后的后台重试窗口：覆盖预扣保护期（600s），PG 与 Redis 任一恢复即收敛。
 /// 预扣若先被 sweep 退回，迟到的落账会经 billing_sync → repair 补扣，账最终仍正确。
-const BACKGROUND_SETTLEMENT_WINDOW: std::time::Duration = std::time::Duration::from_mins(10);
-const BACKGROUND_SETTLEMENT_MAX_DELAY: std::time::Duration = std::time::Duration::from_secs(30);
+pub(super) const BACKGROUND_SETTLEMENT_WINDOW: std::time::Duration =
+    std::time::Duration::from_mins(10);
+pub(super) const BACKGROUND_SETTLEMENT_MAX_DELAY: std::time::Duration =
+    std::time::Duration::from_secs(30);
 
 impl AppState {
     async fn settle_in_background(&self, input: SettlementInput<'_>) {
@@ -451,6 +526,13 @@ impl AppState {
                     return;
                 }
                 Err(error) => {
+                    if super::super::settlement_retry::permanent_failure(&error) {
+                        tracing::error!(
+                            request_id=%input.request_id, %error,
+                            "permanent settlement error in background retry; aborting"
+                        );
+                        break;
+                    }
                     if super::super::settlement_retry::save(self, &input)
                         .await
                         .is_ok()

@@ -133,3 +133,17 @@ pub async fn bind_checkout(
         order_no,session
     ).execute(pool).await?.rows_affected() == 1)
 }
+
+/// 外部收银台下单失败时将尚未绑定会话的待支付单标记为失败关闭（`status = 2`），
+/// 避免反复重试失败持续占用用户每日 20 笔待支付配额。
+pub async fn cancel_failed_order(pool: &sqlx::PgPool, order_no: &str) -> Result<(), StoreError> {
+    sqlx::query(
+        "UPDATE recharge_orders
+         SET status = 2
+         WHERE order_no = $1 AND status = 0 AND checkout_session_id IS NULL",
+    )
+    .bind(order_no)
+    .execute(pool)
+    .await?;
+    Ok(())
+}

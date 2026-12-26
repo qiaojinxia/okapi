@@ -33,7 +33,7 @@ pub async fn grant(
     actor: &str,
 ) -> Result<Receipt, AppError> {
     let receipt = flow::request(&state.pg, &state.ledger, user_id, plan, source, actor).await?;
-    state.sched.auth_flush().await;
+    crate::console_auth::invalidate_user_auth(state, user_id).await;
     Ok(receipt)
 }
 
@@ -60,8 +60,8 @@ async fn cancel(
     actor: &str,
 ) -> Result<Option<Subscription>, AppError> {
     let ended = flow::end(&state.pg, &state.ledger, subscription_id, 3, actor).await?;
-    if ended.as_ref().is_some_and(|s| s.granted_group) {
-        state.sched.auth_flush().await;
+    if let Some(sub) = ended.as_ref().filter(|s| s.granted_group) {
+        crate::console_auth::invalidate_user_auth(state, sub.user_id).await;
     }
     Ok(ended)
 }
@@ -266,7 +266,7 @@ pub async fn checkout(
             "system:wallet_sub",
         )
         .await?;
-        state.sched.auth_flush().await;
+        crate::console_auth::invalidate_user_auth(&state, key.user_id).await;
         let mut body = receipt_view(&state, &purchased.receipt).await?;
         body["paid"] = json!(true);
         body["gateway"] = json!("wallet");

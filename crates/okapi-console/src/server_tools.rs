@@ -150,11 +150,12 @@ pub async fn mine(
     Query(mut q): Query<ToolQuery>,
 ) -> Result<Json<Value>, AppError> {
     let key = crate::console_auth::authenticate(&state, &headers).await?;
-    let user_scope = match q.scope.as_deref() {
+    let requested_user_scope = match q.scope.as_deref() {
         None | Some("key") => false,
         Some("user") => true,
         Some(_) => return Err(AppError::bad_request().with_param("scope")),
     };
+    let user_scope = crate::console_auth::portal_user_scope(&key, requested_user_scope);
     if q.user_id.is_some_and(|v| v != key.user_id)
         || (!user_scope && q.api_key_id.is_some_and(|v| v != key.key_id))
     {

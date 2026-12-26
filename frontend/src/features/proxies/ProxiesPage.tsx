@@ -8,7 +8,7 @@ import { Button, buttonVariants } from '@/components/ui/button'
 import { PageHeader } from '@/components/ui/page'
 import { TabPanel, Tabs } from '@/components/ui/tabs'
 import { WorkspaceLeaveGuard } from '@/components/ui/workspace-leave-guard'
-import { usePermission } from '@/hooks/use-auth'
+import { usePermission, usePermissionScope } from '@/hooks/use-auth'
 import { useWorkspaceEditor } from '@/hooks/use-workspace-editor'
 import { invalidateEgress } from '@/lib/invalidate'
 import { GroupDrawer } from './GroupDrawer'
@@ -24,7 +24,8 @@ const routeApi = getRouteApi('/admin/proxies')
 export function ProxiesPage() {
   const { t } = useTranslation()
   const can = usePermission()
-  const writable = can('channel.write')
+  const scope = usePermissionScope()
+  const writable = scope('channel.write') !== 'denied'
   const queryClient = useQueryClient()
   const report = useReportToast()
   const search = routeApi.useSearch()

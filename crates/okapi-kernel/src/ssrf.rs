@@ -82,6 +82,57 @@ pub async fn validate_url(pg: &sqlx::PgPool, api_base: &str) -> Result<(), AppEr
     validate_with(pg, api_base, Purpose::Other).await
 }
 
+/// 校验出口代理主机（`channel.write.own` 子管理员创建/修改/探测代理时使用）：
+/// 当 `ssrf_policy.allow_private` 关闭时拒绝环回、私网、元数据及 `.localhost`/`.internal` 主机。
+pub async fn validate_proxy_host(pg: &sqlx::PgPool, host: &str, port: u16) -> Result<(), AppError> {
+    let policy = load_policy(pg).await;
+    validate_host_against_policy(host, port, &policy).await
+}
+
+fn check_static_host(host: &str, policy: &SsrfPolicy) -> Result<(), AppError> {
+    let host = host.trim().trim_matches(['[', ']']).to_ascii_lowercase();
+    if host.is_empty() {
+        return Err(AppError::bad_request().with_param("api_base_host"));
+    }
+    if !policy.allow_private
+        && let Ok(ip) = host.parse::<IpAddr>()
+        && is_private_ip(ip)
+    {
+        return Err(AppError::bad_request().with_param("api_base_private_target"));
+    }
+    if !policy.allow_private
+        && (host == "localhost" || host.ends_with(".localhost") || host.ends_with(".internal"))
+    {
+        return Err(AppError::bad_request().with_param("api_base_private_target"));
+    }
+    Ok(())
+}
+
+async fn validate_host_against_policy(
+    host: &str,
+    port: u16,
+    policy: &SsrfPolicy,
+) -> Result<(), AppError> {
+    check_static_host(host, policy)?;
+    let host = host.trim().trim_matches(['[', ']']);
+    // 域名也看解析结果：公网域名解析到 169.254.169.254 / 内网段同样能打到内网。保存配置时
+    // 解析一次；解析失败不拦（运行时同样连不上）。保存之后域名再改指内网（DNS 重绑定）由出站连接时的
+    // 同一判据拦（`okapi_providers::ssrf`）。
+    if !policy.allow_private && host.parse::<IpAddr>().is_err() {
+        let resolved = tokio::time::timeout(
+            std::time::Duration::from_secs(3),
+            tokio::net::lookup_host((host, port)),
+        )
+        .await;
+        if let Ok(Ok(mut addrs)) = resolved
+            && addrs.any(|addr| is_private_ip(addr.ip()))
+        {
+            return Err(AppError::bad_request().with_param("api_base_private_target"));
+        }
+    }
+    Ok(())
+}
+
 async fn validate_with(
     pg: &sqlx::PgPool,
     api_base: &str,
@@ -106,35 +157,8 @@ async fn validate_with(
     } else {
         return Err(AppError::bad_request().with_param("api_base_scheme"));
     }
-    let host = host.trim_matches(['[', ']']);
-    if !policy.allow_private
-        && let Ok(ip) = host.parse::<IpAddr>()
-        && is_private_ip(ip)
-    {
-        return Err(AppError::bad_request().with_param("api_base_private_target"));
-    }
-    if !policy.allow_private
-        && (host == "localhost" || host.ends_with(".localhost") || host.ends_with(".internal"))
-    {
-        return Err(AppError::bad_request().with_param("api_base_private_target"));
-    }
-    // 域名也看解析结果：公网域名解析到 169.254.169.254 / 内网段同样能打到内网。保存配置时
-    // 解析一次；解析失败不拦（运行时同样连不上）。保存之后域名再改指内网（DNS 重绑定）由出站连接时的
-    // 同一判据拦（`okapi_providers::ssrf`）。
-    if !policy.allow_private && host.parse::<IpAddr>().is_err() {
-        let port = parsed.port_or_known_default().unwrap_or(443);
-        let resolved = tokio::time::timeout(
-            std::time::Duration::from_secs(3),
-            tokio::net::lookup_host((host, port)),
-        )
-        .await;
-        if let Ok(Ok(mut addrs)) = resolved
-            && addrs.any(|addr| is_private_ip(addr.ip()))
-        {
-            return Err(AppError::bad_request().with_param("api_base_private_target"));
-        }
-    }
-    Ok(())
+    let port = parsed.port_or_known_default().unwrap_or(443);
+    validate_host_against_policy(host, port, &policy).await
 }
 
 #[cfg(test)]
@@ -202,5 +226,32 @@ mod tests {
         }
         assert!(!is_private_ip("8.8.8.8".parse().unwrap()));
         assert!(!is_private_ip("2606:4700::1".parse().unwrap()));
+    }
+
+    #[test]
+    fn proxy_host_check_blocks_private_loopback_and_internal_when_strict() {
+        let strict = SsrfPolicy::default();
+        for blocked in [
+            "127.0.0.1",
+            "[::1]",
+            "169.254.169.254",
+            "10.0.0.1",
+            "localhost",
+            "proxy.internal",
+        ] {
+            assert!(
+                check_static_host(blocked, &strict).is_err(),
+                "must reject {blocked}"
+            );
+        }
+        assert!(check_static_host("1.2.3.4", &strict).is_ok());
+        assert!(check_static_host("proxy.example.com", &strict).is_ok());
+
+        let open = SsrfPolicy {
+            allow_private: true,
+            ..SsrfPolicy::default()
+        };
+        assert!(check_static_host("127.0.0.1", &open).is_ok());
+        assert!(check_static_host("proxy.internal", &open).is_ok());
     }
 }

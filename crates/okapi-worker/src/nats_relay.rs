@@ -31,6 +31,7 @@ pub(super) struct CachedConsumer {
 pub(super) struct JsBatchReport {
     pub(super) delivered: usize,
     pub(super) fetched: usize,
+    pub(super) ch_failed: bool,
 }
 
 /// 创建或更新持久化 `chsink` 消费者并缓存其元数据；NATS 异常时调用方可丢弃缓存重新调用以自愈。
@@ -254,7 +255,11 @@ pub async fn chsink_js_once(
 ) -> anyhow::Result<usize> {
     // Resume pending direct/JS batches even if NATS is temporarily unavailable.
     super::chsink::recover_published(pg).await?;
-    let delivered = delivery::deliver_once(pg, ch).await?;
+    let outcome = delivery::deliver_once_outcome(pg, ch).await?;
+    if outcome.is_failed() || okapi_store::delivery::has_backed_off_batches(pg).await? {
+        return Ok(outcome.rows());
+    }
+    let delivered = outcome.rows();
     let cached = ensure_consumer(js).await?;
     let report = chsink_js_fetch_and_admit(pg, &cached, ch, Duration::from_secs(1)).await?;
     Ok(if report.fetched > 0 {
@@ -275,7 +280,23 @@ pub(super) async fn chsink_js_with_consumer(
     let mut delivered = 0;
     if run_recovery {
         super::chsink::recover_published(pg).await?;
-        delivered = delivery::deliver_once(pg, ch).await?;
+        let outcome = delivery::deliver_once_outcome(pg, ch).await?;
+        if outcome.is_failed() {
+            return Ok(JsBatchReport {
+                delivered: 0,
+                fetched: 0,
+                ch_failed: true,
+            });
+        }
+        delivered = outcome.rows();
+    }
+    // ClickHouse 存在退避中批次时暂停从 JetStream 拉取与 ACK，让新事件安全滞留在 JetStream 避免批量进 DLQ。
+    if okapi_store::delivery::has_backed_off_batches(pg).await? {
+        return Ok(JsBatchReport {
+            delivered,
+            fetched: 0,
+            ch_failed: true,
+        });
     }
     let mut report = chsink_js_fetch_and_admit(pg, cached, ch, fetch_expires).await?;
     report.delivered += delivered;
@@ -350,8 +371,16 @@ async fn chsink_js_fetch_and_admit(
         Duration::from_secs(10),
     )
     .await;
-    let delivered = delivery::deliver_once(pg, ch).await?;
-    Ok(JsBatchReport { delivered, fetched })
+    let outcome = delivery::deliver_once_outcome(pg, ch).await?;
+    Ok(JsBatchReport {
+        delivered: if outcome.is_failed() {
+            0
+        } else {
+            outcome.rows()
+        },
+        fetched,
+        ch_failed: outcome.is_failed(),
+    })
 }
 
 async fn acknowledge_with_budget<I, F, E>(acknowledgements: I, budget: Duration)

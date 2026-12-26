@@ -183,22 +183,32 @@ async fn serve(
     }
 
     let settlements = state.settlements.clone();
+    let settle_batcher = Arc::clone(&state.flow.settle_batcher);
     let archive_batcher = Arc::clone(&state.flow.archive_batcher);
     let app = router(state);
     let listener = tokio::net::TcpListener::bind(cfg.bind).await?;
     tracing::info!(bind = %cfg.bind, "okapi gateway 启动");
+    // Realtime 会话在升级后脱离了 HTTP 排水：停机信号一到即先触发 `settlements.drain()`，
+    // 让升级连接与后台 sync 协程与长 SSE 并发收尾，而非等全部 SSE 结束才通知它们。
+    let drain_on_stop = {
+        let settlements = settlements.clone();
+        async move {
+            stop.await;
+            settlements.drain();
+        }
+    };
     // with_connect_info：直连（无 CDN 头）时 key 级 IP 白名单与 client_ip 列都要用到对端地址
     axum::serve(
         listener,
         app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
     )
-    .with_graceful_shutdown(stop)
+    .with_graceful_shutdown(drain_on_stop)
     .await?;
     // 连接排完 ≠ 账已落：流式/非流式 chat 的结算在响应之后的后台任务里，
     // 这里等它们归零再退出，否则最后一批请求只剩 Redis 预扣、要靠对账才能收口
-    // Realtime 会话在升级后脱离了 HTTP 排水：通知它们收尾，结算同样计入下面的等待
     settlements.drain();
     settlements.wait_idle(SETTLE_DRAIN_CAP).await;
+    settle_batcher.drain(SETTLE_DRAIN_CAP).await;
     // 在途流式结算结束后再冲刷对话存档微批（独立短超时，不拖住财务结算）
     archive_batcher.drain(ARCHIVE_DRAIN_CAP).await;
     tracing::info!("okapi gateway 已下线");

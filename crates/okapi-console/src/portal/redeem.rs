@@ -63,7 +63,7 @@ pub async fn redeem(
                 okapi_ledger::subscriptions::finish(&mut guard, &state.ledger, key.user_id, id)
                     .await;
             drop(guard);
-            state.sched.auth_flush().await;
+            crate::console_auth::invalidate_user_auth(&state, key.user_id).await;
             // 码已经核销、订阅已经入队：回执视图读失败（PG / Redis 抖一下）不能回 500，
             // 否则用户以为没兑成、拿同一个码再试只会得到「兑换码无效」
             let mut body = match super::super::subscriptions::receipt_view(&state, &receipt).await {
@@ -91,6 +91,10 @@ pub async fn redeem(
                 okapi_ledger::Pool::Wallet,
             )
             .await;
+            drop(guard);
+            if claimed.grant_group.is_some() {
+                crate::console_auth::invalidate_user_auth(&state, key.user_id).await;
+            }
             audit_redemption_claim(&state, &key, &claimed, "wallet", receipt.operation_id).await;
             Ok(Json(json!({
                 "amount_micro": claimed.amount_micro,

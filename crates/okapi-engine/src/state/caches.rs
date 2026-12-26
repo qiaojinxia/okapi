@@ -6,6 +6,10 @@ use std::sync::Arc;
 
 /// 路由/配置缓存失效广播主题（与 `pricing.epoch` 同一条 NATS 通道）。
 pub const ROUTING_INVALIDATE_SUBJECT: &str = "routing.invalidate";
+/// 广播发送端进程标识头：订阅端跳过自身发出的广播，消除写节点自回声二次失效。
+pub const NATS_ORIGIN_HEADER: &str = "x-okapi-origin";
+/// 广播携带的 Redis `sync:revisions` 版本号头：兄弟节点收到后推进本地游标，消除 15s 后的二次失效。
+pub const NATS_REVISION_HEADER: &str = "x-okapi-rev";
 
 /// `routing.invalidate` 广播的作用域：按变更域定向失效，避免改一条无关设置（如公告、存档策略）
 /// 或单次毛利熔断让全集群所有网关重载路由快照、清空 `settings_cache`。
@@ -321,26 +325,68 @@ impl CacheInvalidator {
                 false
             }
         };
-        let nats_fut = async {
-            if let Some(nats) = &self.core.nats
-                && let Err(err) = nats
-                    .publish("pricing.epoch", epoch.to_string().into())
-                    .await
-            {
-                tracing::debug!(error = %err, epoch, "pricing.epoch 广播发送失败（revision / 轮询兜底）");
-            }
-        };
-        let rev_fut = self
+        let bumped = self
             .core
             .sched
-            .sync_revision_bump(okapi_kernel::sched_redis::PRICING_REVISION_TOPIC);
-        let ((), bumped) = tokio::join!(nats_fut, rev_fut);
+            .sync_revision_bump(okapi_kernel::sched_redis::PRICING_REVISION_TOPIC)
+            .await;
         if local_refreshed
             && let Some(rev) = bumped
             && let Ok(mut guard) = self.routing.sync_cursor.lock()
         {
             guard.observe_local_bump(okapi_kernel::sched_redis::PRICING_REVISION_TOPIC, rev);
         }
+        if let Some(nats) = &self.core.nats {
+            let mut headers = async_nats::HeaderMap::new();
+            headers.insert(NATS_ORIGIN_HEADER, self.routing.instance_id.as_ref());
+            if let Some(rev) = bumped {
+                headers.insert(NATS_REVISION_HEADER, rev.to_string().as_str());
+            }
+            if let Err(err) = nats
+                .publish_with_headers("pricing.epoch", headers, epoch.to_string().into())
+                .await
+            {
+                tracing::debug!(error = %err, epoch, "pricing.epoch 广播发送失败（revision / 轮询兜底）");
+            }
+        }
+    }
+
+    /// 运维/MCP 强制刷新 PriceBook：先在本进程从 PG 全量重载并清公开目录缓存，再通过 NATS
+    /// `pricing.epoch`（`"force"`）与 Redis `sync:revisions["pricing_flush"]` 广播给集群内其它副本。
+    pub async fn flush_pricebook(&self) -> Result<(), okapi_kernel::error::AppError> {
+        let book = okapi_kernel::pricing_loader::load_pricebook(&self.core.pg)
+            .await
+            .map_err(|err| {
+                tracing::error!(error = %err, "pricebook 重载失败");
+                okapi_kernel::error::AppError::internal()
+            })?;
+        self.core.pricebook.replace(book);
+        self.core.console_caches.public_catalog.invalidate_all();
+
+        let bumped = self
+            .core
+            .sched
+            .sync_revision_bump(okapi_kernel::sched_redis::PRICING_FLUSH_REVISION_TOPIC)
+            .await;
+        if let Some(rev) = bumped
+            && let Ok(mut guard) = self.routing.sync_cursor.lock()
+        {
+            guard.observe_local_bump(okapi_kernel::sched_redis::PRICING_FLUSH_REVISION_TOPIC, rev);
+        }
+        if let Some(nats) = &self.core.nats {
+            let mut headers = async_nats::HeaderMap::new();
+            headers.insert(NATS_ORIGIN_HEADER, self.routing.instance_id.as_ref());
+            if let Some(rev) = bumped {
+                headers.insert(NATS_REVISION_HEADER, rev.to_string().as_str());
+            }
+            if let Err(err) = nats
+                .publish_with_headers("pricing.epoch", headers, "force".into())
+                .await
+            {
+                tracing::debug!(error = %err, "pricebook force reload 广播发送失败（revision 兜底）");
+            }
+        }
+        Ok(())
     }
 
     fn publish_invalidation(&self, scope: CacheInvalidation) {
@@ -348,28 +394,33 @@ impl CacheInvalidator {
         let Ok(handle) = tokio::runtime::Handle::try_current() else {
             return;
         };
-        if let Some(nats) = self.core.nats.clone() {
-            okapi_kernel::metrics::global().record_routing_invalidation(true);
-            let payload = wire.clone();
-            // detach 说明：fire-and-forget 广播，失败由 revision 同步与 TTL 兜底
-            handle.spawn(async move {
+        let nats = self.core.nats.clone();
+        let sched = self.core.sched.clone();
+        let cursor = Arc::clone(&self.routing.sync_cursor);
+        let origin = Arc::clone(&self.routing.instance_id);
+        // 先推进 Redis 单调 revision，再携带 origin 与 rev 广播 NATS：
+        // - 写节点跳过自回声；
+        // - 兄弟节点应用后推进 sync_cursor，不再在 15s 后的轮询中重复失效。
+        handle.spawn(async move {
+            let bumped = sched.sync_revision_bump(&wire).await;
+            if let Some(rev) = bumped
+                && let Ok(mut guard) = cursor.lock()
+            {
+                guard.observe_local_bump(&wire, rev);
+            }
+            if let Some(nats) = nats {
+                okapi_kernel::metrics::global().record_routing_invalidation(true);
+                let mut headers = async_nats::HeaderMap::new();
+                headers.insert(NATS_ORIGIN_HEADER, origin.as_ref());
+                if let Some(rev) = bumped {
+                    headers.insert(NATS_REVISION_HEADER, rev.to_string().as_str());
+                }
                 if let Err(err) = nats
-                    .publish(ROUTING_INVALIDATE_SUBJECT, payload.into())
+                    .publish_with_headers(ROUTING_INVALIDATE_SUBJECT, headers, wire.into())
                     .await
                 {
                     tracing::debug!(error = %err, "路由缓存失效广播发送失败（revision / TTL 兜底）");
                 }
-            });
-        }
-        // 无 NATS 时的主同步通道（有 NATS 时兼作丢广播安全网）：递增 Redis 单调 revision，
-        // 严格连续时推进本副本游标以避免 2s 后自回声重复失效。
-        let sched = self.core.sched.clone();
-        let cursor = Arc::clone(&self.routing.sync_cursor);
-        handle.spawn(async move {
-            if let Some(rev) = sched.sync_revision_bump(&wire).await
-                && let Ok(mut guard) = cursor.lock()
-            {
-                guard.observe_local_bump(&wire, rev);
             }
         });
     }
@@ -472,6 +523,11 @@ impl AppState {
     /// 广播新发布的定价 epoch。
     pub async fn publish_pricing_epoch(&self, epoch: i64) {
         self.cache_invalidator().publish_pricing_epoch(epoch).await;
+    }
+
+    /// 强制重载本地 PriceBook 并广播给集群内其它副本。
+    pub async fn flush_pricebook(&self) -> Result<(), okapi_kernel::error::AppError> {
+        self.cache_invalidator().flush_pricebook().await
     }
 
     /// 按作用域只失效本进程缓存（广播接收端调用）。

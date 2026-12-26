@@ -17,6 +17,8 @@ pub const SYNC_REVISIONS_KEY: &str = "sync:revisions";
 
 /// 定价 epoch 发布的 revision 主题名（其余主题复用 `CacheInvalidation::to_wire()`）。
 pub const PRICING_REVISION_TOPIC: &str = "pricing";
+/// 运维手动强制重载 PriceBook 的 revision 主题名（跨副本同步强制刷新，不受 epoch 单调短路影响）。
+pub const PRICING_FLUSH_REVISION_TOPIC: &str = "pricing_flush";
 
 impl SchedulerRedis {
     /// 递增指定同步主题的单调版本号，返回新版本；Redis 异常时降级忽略（由 TTL 兜底）。
@@ -104,6 +106,18 @@ impl RevisionCursor {
         }
     }
 
+    /// 兄弟副本通过 NATS 广播立刻应用了远端变更并附带对应 Redis revision 时单调推进游标，
+    /// 避免 15s 后的 revision 轮询对同一变更再次执行全量缓存失效。
+    pub fn observe_remote_rev(&mut self, topic: &str, remote_rev: u64) {
+        if !self.seeded || remote_rev == 0 {
+            return;
+        }
+        let prev = self.revisions.get(topic).copied().unwrap_or(0);
+        if remote_rev > prev {
+            self.revisions.insert(topic.to_owned(), remote_rev);
+        }
+    }
+
     /// 将最新快照与本地游标对比，返回发生变更的有序主题列表并更新本地游标。
     pub fn diff(&mut self, snapshot: &HashMap<String, u64>) -> Vec<String> {
         if !self.seeded {
@@ -159,6 +173,24 @@ mod tests {
         assert_eq!(
             cursor.diff(&map(&[("channels", 6), ("models", 2), ("pricing", 1)])),
             EMPTY
+        );
+    }
+
+    #[test]
+    fn remote_rev_advances_cursor_monotonically_without_retriggering_diff() {
+        let mut cursor = RevisionCursor::default();
+        cursor.seed_if_unseeded(map(&[("channels", 5), ("models", 2)]));
+
+        // NATS 广播带来远端新版本后，单调推进游标，避免下轮 revision 轮询重复失效
+        cursor.observe_remote_rev("channels", 6);
+        assert_eq!(cursor.diff(&map(&[("channels", 6), ("models", 2)])), EMPTY);
+        // 乱序到达的旧版本不会回退游标
+        cursor.observe_remote_rev("channels", 4);
+        assert_eq!(cursor.diff(&map(&[("channels", 6), ("models", 2)])), EMPTY);
+        // 后续继续推进依然能被检出
+        assert_eq!(
+            cursor.diff(&map(&[("channels", 7), ("models", 2)])),
+            vec!["channels"]
         );
     }
 

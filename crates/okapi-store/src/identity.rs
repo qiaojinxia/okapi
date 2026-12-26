@@ -140,23 +140,57 @@ pub async fn find_login_user(
     }))
 }
 
-/// OAuth 首登注册或复用绑定（(provider, subject) 唯一）：返回 user_id。
+/// Result of resolving or creating an OAuth user binding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OAuthLinkOutcome {
+    /// Existing active user matched `(provider, subject)`.
+    Existing(i64),
+    /// Newly created user bound to `(provider, subject)`.
+    Created(i64),
+    /// Existing linked user is disabled (`status != 1`) or soft-deleted.
+    UserDisabled,
+    /// No existing binding and new-user registration is disallowed by policy.
+    RegistrationClosed,
+}
+
+async fn find_oauth_user_status(
+    pool: &PgPool,
+    provider: &str,
+    subject: &str,
+) -> Result<Option<(i64, i16, bool)>, StoreError> {
+    let row: Option<(i64, i16, bool)> = sqlx::query_as(
+        r"SELECT u.id, u.status, u.deleted_at IS NOT NULL
+          FROM oauth_identities oi
+          JOIN users u ON u.id = oi.user_id
+          WHERE oi.provider = $1 AND oi.subject = $2",
+    )
+    .bind(provider)
+    .bind(subject)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row)
+}
+
+/// OAuth 首登注册或复用绑定（(provider, subject) 唯一），并校验用户启停状态与注册开关。
 /// username 冲突时追加随机后缀重试一次。
-pub async fn link_oauth_user(
+pub async fn link_oauth_user_checked(
     pool: &PgPool,
     provider: &str,
     subject: &str,
     display: &str,
-) -> Result<i64, StoreError> {
-    if let Some(user_id) = sqlx::query_scalar!(
-        r#"SELECT user_id FROM oauth_identities WHERE provider = $1 AND subject = $2"#,
-        provider,
-        subject
-    )
-    .fetch_optional(pool)
-    .await?
+    allow_registration: bool,
+) -> Result<OAuthLinkOutcome, StoreError> {
+    if let Some((user_id, status, deleted)) =
+        find_oauth_user_status(pool, provider, subject).await?
     {
-        return Ok(user_id);
+        return if status == 1 && !deleted {
+            Ok(OAuthLinkOutcome::Existing(user_id))
+        } else {
+            Ok(OAuthLinkOutcome::UserDisabled)
+        };
+    }
+    if !allow_registration {
+        return Ok(OAuthLinkOutcome::RegistrationClosed);
     }
 
     let mut tx = pool.begin().await?;
@@ -196,18 +230,89 @@ pub async fn link_oauth_user(
     .await?;
     if let Some(id) = inserted {
         tx.commit().await?;
-        return Ok(id);
+        return Ok(OAuthLinkOutcome::Created(id));
     }
     // The losing transaction also owns its provisional user. Never commit it.
     tx.rollback().await?;
-    let winner = sqlx::query_scalar!(
-        r#"SELECT user_id FROM oauth_identities WHERE provider = $1 AND subject = $2"#,
-        provider,
-        subject
+    match find_oauth_user_status(pool, provider, subject).await? {
+        Some((winner, status, deleted)) if status == 1 && !deleted => {
+            Ok(OAuthLinkOutcome::Existing(winner))
+        }
+        Some(_) => Ok(OAuthLinkOutcome::UserDisabled),
+        None => Err(StoreError::Sqlx(sqlx::Error::RowNotFound)),
+    }
+}
+
+/// OAuth 首登注册或复用绑定（(provider, subject) 唯一）：返回 user_id。
+/// username 冲突时追加随机后缀重试一次。
+pub async fn link_oauth_user(
+    pool: &PgPool,
+    provider: &str,
+    subject: &str,
+    display: &str,
+) -> Result<i64, StoreError> {
+    match link_oauth_user_checked(pool, provider, subject, display, true).await? {
+        OAuthLinkOutcome::Existing(id) | OAuthLinkOutcome::Created(id) => Ok(id),
+        OAuthLinkOutcome::UserDisabled | OAuthLinkOutcome::RegistrationClosed => {
+            Err(StoreError::Sqlx(sqlx::Error::RowNotFound))
+        }
+    }
+}
+
+/// 门户个人资料展示行。
+#[derive(Debug, Clone, serde::Serialize, sqlx::FromRow)]
+pub struct UserProfileRow {
+    pub username: String,
+    pub email: Option<String>,
+    pub language: String,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+}
+
+/// 查询活跃普通用户个人资料。
+pub async fn get_user_profile(
+    pool: &PgPool,
+    user_id: i64,
+) -> Result<Option<UserProfileRow>, StoreError> {
+    let row = sqlx::query_as::<_, UserProfileRow>(
+        "SELECT username, email, language, created_at
+         FROM users
+         WHERE id = $1 AND deleted_at IS NULL AND status = 1 AND kind = 'user'",
     )
-    .fetch_one(pool)
+    .bind(user_id)
+    .fetch_optional(pool)
     .await?;
-    Ok(winner)
+    Ok(row)
+}
+
+/// 更新活跃普通用户用户名与语言偏好；用户名冲突返回 `StoreError::Conflict("profile_username_taken")`。
+pub async fn update_user_profile(
+    pool: &PgPool,
+    user_id: i64,
+    username: &str,
+    language: &str,
+) -> Result<Option<UserProfileRow>, StoreError> {
+    let row = sqlx::query_as::<_, UserProfileRow>(
+        "UPDATE users
+         SET username = $2, language = $3, updated_at = now()
+         WHERE id = $1 AND deleted_at IS NULL AND status = 1 AND kind = 'user'
+         RETURNING username, email, language, created_at",
+    )
+    .bind(user_id)
+    .bind(username)
+    .bind(language)
+    .fetch_optional(pool)
+    .await
+    .map_err(|error| {
+        if error
+            .as_database_error()
+            .is_some_and(sqlx::error::DatabaseError::is_unique_violation)
+        {
+            StoreError::Conflict("profile_username_taken")
+        } else {
+            StoreError::from(error)
+        }
+    })?;
+    Ok(row)
 }
 
 // ---- TOTP（RFC 6238，HMAC-SHA1，30s 步长，6 位）----

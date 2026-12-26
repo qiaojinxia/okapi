@@ -24,6 +24,21 @@ use std::time::{Duration, Instant};
 /// 30s TTL（18s 后台单飞预刷）较原先 5s 将空闲态后台 PG 拓扑重载频次降低 6 倍。
 const DEFAULT_SNAPSHOT_TTL: Duration = Duration::from_secs(30);
 const DEFAULT_MODEL_CATALOG_TTL: Duration = DEFAULT_SNAPSHOT_TTL;
+/// 加载失败后的退避上限：与 30s TTL 解耦，防止单次瞬时 PG 抖动把整站锁在失败退避里 30 秒。
+const MAX_FAILURE_BACKOFF: Duration = Duration::from_secs(1);
+
+fn failure_backoff(ttl: Duration) -> Duration {
+    ttl.min(MAX_FAILURE_BACKOFF)
+}
+
+/// 保证后台 SWR 刷新任务即使 panic 也会清除 `swr_inflight`，防止后续永久失去后台预刷能力。
+struct SwrInflightGuard(Arc<AtomicBool>);
+
+impl Drop for SwrInflightGuard {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
 /// 快照的 TTL 是硬上限：控制台的写入、key 进出轮转（`key_health`）都会通知失效，TTL 兜的是没通知到的
 /// （手工改库、出口代理冷却到期这类时间条件）。旧过 TTL 还照样交出去的话，空闲很久后的第一个请求拿到的
 /// 是很久以前的拓扑：已恢复的唯一账号被当成不存在（整站 503），已封禁、额度耗尽的 key 继续接流量。
@@ -102,7 +117,7 @@ pub struct RoutingSnapshotHandle {
     /// 避免“先清脏标记再查 PG”期间并发请求读到已停用渠道的旧快照，同时保证加载途中新到的失效不会丢失。
     desired_gen: AtomicU64,
     applied_gen: AtomicU64,
-    swr_inflight: AtomicBool,
+    swr_inflight: Arc<AtomicBool>,
     refresh_lock: tokio::sync::Mutex<()>,
     ttl: Duration,
     last_attempt: Mutex<Option<RefreshAttempt>>,
@@ -125,7 +140,7 @@ impl RoutingSnapshotHandle {
             snapshot: ArcSwapOption::empty(),
             desired_gen: AtomicU64::new(0),
             applied_gen: AtomicU64::new(0),
-            swr_inflight: AtomicBool::new(false),
+            swr_inflight: Arc::new(AtomicBool::new(false)),
             refresh_lock: tokio::sync::Mutex::new(()),
             ttl,
             last_attempt: Mutex::new(None),
@@ -178,28 +193,36 @@ impl RoutingSnapshotHandle {
         fresh: bool,
     ) -> Result<Vec<ChannelCandidate>, StoreError> {
         let arrived = Instant::now();
-        if !fresh
-            && !self.is_dirty()
-            && let Some(snap) = self.current()
-        {
-            let age = snap.age();
-            let force = match freshness(age, self.ttl) {
-                Freshness::Reload => false,
-                serve => {
-                    if serve == Freshness::ServeAndRevalidate {
-                        self.spawn_refresh(pg.clone(), master_key.map(str::to_owned));
+        if !fresh && let Some(snap) = self.current() {
+            if !self.is_dirty() {
+                let age = snap.age();
+                let force = match freshness(age, self.ttl) {
+                    Freshness::Reload => false,
+                    serve => {
+                        if serve == Freshness::ServeAndRevalidate {
+                            self.spawn_refresh(pg.clone(), master_key.map(str::to_owned));
+                        }
+                        let found = snap.candidates_for_model(model, pool_chain, Utc::now());
+                        if !found.is_empty() || age < empty_recheck_age(self.ttl) {
+                            return Ok(found);
+                        }
+                        // 空候选：哪怕没过 TTL 也要拿新拓扑确认
+                        true
                     }
-                    let found = snap.candidates_for_model(model, pool_chain, Utc::now());
-                    if !found.is_empty() || age < empty_recheck_age(self.ttl) {
-                        return Ok(found);
-                    }
-                    // 空候选：哪怕没过 TTL 也要拿新拓扑确认
-                    true
-                }
-            };
-            // PG 不可用时宁可按旧快照选路，也别让整站报错（加载失败已在 `refresh_singleflight` 里记过）
+                };
+                // PG 不可用时宁可按旧快照选路，也别让整站报错（加载失败已在 `refresh_singleflight` 里记过）
+                let current = match self
+                    .refresh_singleflight(pg, master_key, arrived, force)
+                    .await
+                {
+                    Ok(reloaded) => reloaded,
+                    Err(_) => snap,
+                };
+                return Ok(current.candidates_for_model(model, pool_chain, Utc::now()));
+            }
+            // 快照已标脏但内存仍有最近一次有效拓扑：尝试单飞重载，PG 瞬态故障时退回旧快照避免整站 503。
             let current = match self
-                .refresh_singleflight(pg, master_key, arrived, force)
+                .refresh_singleflight(pg, master_key, arrived, false)
                 .await
             {
                 Ok(reloaded) => reloaded,
@@ -283,7 +306,10 @@ impl RoutingSnapshotHandle {
         let attempt = last.as_ref()?;
         match &attempt.error {
             None if attempt.started >= arrived => self.current().map(Ok),
-            Some(error) if attempt.started >= arrived || attempt.finished.elapsed() < self.ttl => {
+            Some(error)
+                if attempt.started >= arrived
+                    || attempt.finished.elapsed() < failure_backoff(self.ttl) =>
+            {
                 Some(Err(recent_failure(
                     "routing snapshot",
                     error,
@@ -364,14 +390,15 @@ impl RoutingSnapshotHandle {
             return;
         };
         let this = Arc::clone(self);
+        let guard = SwrInflightGuard(Arc::clone(&self.swr_inflight));
         handle.spawn(async move {
+            let _guard = guard;
             let result = this
                 .refresh_singleflight(&pg, master_key.as_deref(), arrived, false)
                 .await;
             if let Err(error) = result {
                 tracing::debug!(%error, "routing snapshot background refresh failed");
             }
-            this.swr_inflight.store(false, Ordering::Release);
         });
     }
 }
@@ -383,7 +410,7 @@ pub struct ModelCatalogHandle {
     snapshot: ArcSwapOption<ModelCatalogSnapshot>,
     desired_gen: AtomicU64,
     applied_gen: AtomicU64,
-    swr_inflight: AtomicBool,
+    swr_inflight: Arc<AtomicBool>,
     refresh_lock: tokio::sync::Mutex<()>,
     ttl: Duration,
     last_failure: Mutex<Option<(Instant, String)>>,
@@ -406,7 +433,7 @@ impl ModelCatalogHandle {
             snapshot: ArcSwapOption::empty(),
             desired_gen: AtomicU64::new(0),
             applied_gen: AtomicU64::new(0),
-            swr_inflight: AtomicBool::new(false),
+            swr_inflight: Arc::new(AtomicBool::new(false)),
             refresh_lock: tokio::sync::Mutex::new(()),
             ttl,
             last_failure: Mutex::new(None),
@@ -566,12 +593,13 @@ impl ModelCatalogHandle {
             return;
         };
         let this = Arc::clone(self);
+        let guard = SwrInflightGuard(Arc::clone(&self.swr_inflight));
         handle.spawn(async move {
+            let _guard = guard;
             let result = this.refresh_singleflight(&pg, arrived, false).await;
             if let Err(error) = result {
                 tracing::debug!(%error, "model catalog snapshot background refresh failed");
             }
-            this.swr_inflight.store(false, Ordering::Release);
         });
     }
 }
@@ -875,6 +903,38 @@ mod tests {
             2,
             "after the backoff the next request tries again"
         );
+    }
+
+    #[tokio::test]
+    async fn dirty_snapshot_falls_back_on_transient_error_and_caps_failure_backoff() {
+        let handle = Arc::new(RoutingSnapshotHandle::with_ttl(Duration::from_secs(30)));
+        install_loader(&handle, true, Duration::ZERO);
+        handle.store(Arc::new(snapshot_serving(&["gpt-5"], 101)));
+        handle.mark_dirty();
+
+        // 已标脏但 PG 短暂故障：非 fresh 请求退回旧快照，不引发整站 503。
+        assert_eq!(key_ids(&handle, "gpt-5", false).await.unwrap(), vec![101]);
+        assert_eq!(loads(&handle), 1);
+
+        // 失败退避上限固定为 1s（而非 30s TTL）：1s 后恢复正常即可立即重载。
+        assert_eq!(
+            failure_backoff(Duration::from_secs(30)),
+            MAX_FAILURE_BACKOFF
+        );
+        install_loader(&handle, false, Duration::ZERO);
+        tokio::time::sleep(MAX_FAILURE_BACKOFF + Duration::from_millis(50)).await;
+        assert_eq!(key_ids(&handle, "gpt-5", false).await.unwrap(), vec![999]);
+        assert_eq!(loads(&handle), 2);
+    }
+
+    #[test]
+    fn swr_inflight_guard_clears_flag_on_drop() {
+        let flag = Arc::new(AtomicBool::new(true));
+        {
+            let _guard = SwrInflightGuard(Arc::clone(&flag));
+            assert!(flag.load(Ordering::Acquire));
+        }
+        assert!(!flag.load(Ordering::Acquire));
     }
 
     fn catalog_of(models: &[&str]) -> ModelCatalogSnapshot {

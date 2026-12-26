@@ -87,30 +87,53 @@ impl AppState {
                     .await?
             };
         // 热账本丢失自愈：余额不足且这个用户的余额键根本不存在，说明 Redis 丢了数据
-        // （重启未持久化 / 淘汰 / FLUSHDB），不是用户没钱。按 PG 账本重建一次再准入，
-        // 不必等每日全量对账和人工修复。重建总会写回余额字段，同一用户最多触发一次。
+        // （重启未持久化 / 淘汰 / FLUSHDB），不是用户没钱。先按用户排队（`admission_turns`）再二次确认
+        // 键状态并执行按账本重建，防止高并发单用户把 PG 连接池打穿在同一个 UserGuard 锁上；
+        // 排队放行的并发请求若发现键已被前一个请求重建，直接重试准入即可。
         if matches!(outcome, okapi_ledger::ReserveOutcome::Insufficient { .. })
             && matches!(
                 self.ledger.balance_present(request.user_id).await,
                 Ok(false)
             )
         {
-            tracing::warn!(
-                user_id = request.user_id,
-                "hot balance missing; rebuilding from the ledger"
-            );
-            match okapi_kernel::repair::repair_balance(&self.pg, &self.ledger, request.user_id)
-                .await
-            {
-                Ok(Some(_)) => {
+            let _turn = self
+                .flow
+                .admission_turns
+                .wait(request.user_id, crate::user_turns::ADMISSION_WAIT)
+                .await?;
+            match self.ledger.balance_present(request.user_id).await {
+                Ok(true) => {
                     return self
                         .ledger
                         .reserve_for_key(&self.pg, limited, request, now)
                         .await;
                 }
-                Ok(None) => {}
+                Ok(false) => {
+                    tracing::warn!(
+                        user_id = request.user_id,
+                        "hot balance missing; rebuilding from the ledger"
+                    );
+                    match okapi_kernel::repair::repair_balance(
+                        &self.pg,
+                        &self.ledger,
+                        request.user_id,
+                    )
+                    .await
+                    {
+                        Ok(Some(_)) => {
+                            return self
+                                .ledger
+                                .reserve_for_key(&self.pg, limited, request, now)
+                                .await;
+                        }
+                        Ok(None) => {}
+                        Err(error) => {
+                            tracing::error!(user_id = request.user_id, %error, "hot balance rebuild failed");
+                        }
+                    }
+                }
                 Err(error) => {
-                    tracing::error!(user_id = request.user_id, %error, "hot balance rebuild failed");
+                    tracing::debug!(user_id = request.user_id, %error, "balance_present recheck failed");
                 }
             }
         }
@@ -155,6 +178,15 @@ impl AppState {
                     let _ = crate::settlement_retry::remove(self, input.request_id).await;
                     return;
                 }
+                Err(err) if crate::settlement_retry::permanent_failure(&err) => {
+                    tracing::error!(
+                        request_id = %input.request_id,
+                        error = %err,
+                        "permanent settlement write error; dropping without retry"
+                    );
+                    let _ = crate::settlement_retry::remove(self, input.request_id).await;
+                    return;
+                }
                 Err(err) if attempt < 2 => {
                     tracing::warn!(request_id = %input.request_id, error = %err, attempt, "记账失败，退避重试");
                     tokio::time::sleep(delay).await;
@@ -173,22 +205,40 @@ impl AppState {
             let owned = okapi_ledger::pg::OwnedSettlementInput::from(input);
             self.settlements.spawn(async move {
                 let _backlog = backlog;
-                loop {
-                    tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-                    let persisted = {
+                let started = std::time::Instant::now();
+                let mut backoff = std::time::Duration::from_secs(2);
+                while started.elapsed() < super::settlement::BACKGROUND_SETTLEMENT_WINDOW {
+                    tokio::time::sleep(backoff).await;
+                    backoff = (backoff * 2).min(super::settlement::BACKGROUND_SETTLEMENT_MAX_DELAY);
+                    let attempt = {
                         let _permit = state.flow.settle_gate.acquire().await;
-                        okapi_ledger::record_settlement(&state.pg, owned.as_input())
-                            .await
-                            .is_ok()
+                        okapi_ledger::record_settlement(&state.pg, owned.as_input()).await
                     };
-                    if persisted
-                        || crate::settlement_retry::save(&state, &owned.as_input())
-                            .await
-                            .is_ok()
-                    {
-                        return;
+                    match attempt {
+                        Ok(()) => return,
+                        Err(err) if crate::settlement_retry::permanent_failure(&err) => {
+                            tracing::error!(
+                                request_id = %owned.request_id,
+                                error = %err,
+                                "permanent error in background settlement write; aborting"
+                            );
+                            return;
+                        }
+                        Err(_) => {
+                            if crate::settlement_retry::save(&state, &owned.as_input())
+                                .await
+                                .is_ok()
+                            {
+                                return;
+                            }
+                        }
                     }
                 }
+                tracing::error!(
+                    request_id = %owned.request_id,
+                    user_id = owned.user_id,
+                    "background settlement write abandoned after retry window expired"
+                );
             });
         }
     }

@@ -12,6 +12,7 @@ use bytes::Bytes;
 use okapi_api::contracts::{AdvancedRouteAuthDto, AdvancedRouteDto};
 use serde_json::Value;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, RwLock};
 
 const MAX_ROUTES: usize = 32;
@@ -21,8 +22,15 @@ const MAX_PATH_LEN: usize = 512;
 const MAX_HEADER_LEN: usize = 64;
 const ROUTES_CACHE_CAP: usize = 256;
 
-type RoutesCacheMap = HashMap<u64, (Value, Arc<[AdvancedRouteDto]>)>;
+struct RoutesCacheEntry {
+    raw: Value,
+    routes: Arc<[AdvancedRouteDto]>,
+    last_used: AtomicU64,
+}
 
+type RoutesCacheMap = HashMap<u64, RoutesCacheEntry>;
+
+static ROUTES_CACHE_TICK: AtomicU64 = AtomicU64::new(1);
 static ROUTES_CACHE: LazyLock<RwLock<RoutesCacheMap>> =
     LazyLock::new(|| RwLock::new(HashMap::new()));
 
@@ -33,10 +41,14 @@ fn parse_routes_cached(raw: &Value) -> Option<Arc<[AdvancedRouteDto]>> {
     }
     let key = crate::request_overrides::structural_json_hash(raw);
     if let Ok(guard) = ROUTES_CACHE.read()
-        && let Some((cached_raw, cached_routes)) = guard.get(&key)
-        && cached_raw == raw
+        && let Some(entry) = guard.get(&key)
+        && &entry.raw == raw
     {
-        return Some(Arc::clone(cached_routes));
+        entry.last_used.store(
+            ROUTES_CACHE_TICK.fetch_add(1, Ordering::Relaxed),
+            Ordering::Relaxed,
+        );
+        return Some(Arc::clone(&entry.routes));
     }
     let routes: Vec<AdvancedRouteDto> = arr
         .iter()
@@ -47,10 +59,24 @@ fn parse_routes_cached(raw: &Value) -> Option<Arc<[AdvancedRouteDto]>> {
     }
     let arc: Arc<[AdvancedRouteDto]> = Arc::from(routes);
     if let Ok(mut guard) = ROUTES_CACHE.write() {
-        if guard.len() >= ROUTES_CACHE_CAP {
-            guard.clear();
+        while guard.len() >= ROUTES_CACHE_CAP {
+            let Some(oldest) = guard
+                .iter()
+                .min_by_key(|(_, e)| e.last_used.load(Ordering::Relaxed))
+                .map(|(k, _)| *k)
+            else {
+                break;
+            };
+            guard.remove(&oldest);
         }
-        guard.insert(key, (raw.clone(), Arc::clone(&arc)));
+        guard.insert(
+            key,
+            RoutesCacheEntry {
+                raw: raw.clone(),
+                routes: Arc::clone(&arc),
+                last_used: AtomicU64::new(ROUTES_CACHE_TICK.fetch_add(1, Ordering::Relaxed)),
+            },
+        );
     }
     Some(arc)
 }

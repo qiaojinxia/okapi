@@ -7,23 +7,13 @@ use axum::http::HeaderMap;
 use okapi_kernel::error::AppError;
 use okapi_kernel::extract::Json as ExtractJson;
 use okapi_kernel::state::CoreState;
+use okapi_store::user_alerts::{AlertPrefRow, UpsertAlertPref};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 const DEFAULT_MIN_INTERVAL_SECS: i32 = 3600;
 const MIN_INTERVAL_SECS: i32 = 60;
 const MAX_INTERVAL_SECS: i32 = 604_800;
-
-#[derive(sqlx::FromRow)]
-struct AlertPrefRow {
-    low_balance_threshold_micro: Option<i64>,
-    key_expiry_warn_days: Option<i32>,
-    email_enabled: bool,
-    webhook_url: Option<String>,
-    webhook_secret: Option<String>,
-    min_interval_secs: i32,
-    updated_at: chrono::DateTime<chrono::Utc>,
-}
 
 async fn owner_session(state: &CoreState, headers: &HeaderMap) -> Result<i64, AppError> {
     let key = authenticate(state, headers).await?;
@@ -63,15 +53,7 @@ pub async fn get_alerts(
     headers: HeaderMap,
 ) -> Result<Json<Value>, AppError> {
     let user_id = owner_session(&state, &headers).await?;
-    let row = sqlx::query_as::<_, AlertPrefRow>(
-        "SELECT low_balance_threshold_micro, key_expiry_warn_days, email_enabled, \
-                webhook_url, webhook_secret, min_interval_secs, updated_at \
-         FROM user_alert_prefs WHERE user_id = $1",
-    )
-    .bind(user_id)
-    .fetch_optional(&state.pg)
-    .await
-    .map_err(okapi_store::StoreError::from)?;
+    let row = okapi_store::user_alerts::get_alert_pref(&state.pg, user_id).await?;
     Ok(Json(serialize_pref(row)))
 }
 
@@ -145,47 +127,26 @@ pub async fn put_alerts(
         okapi_kernel::ssrf::validate_url(&state.pg, url).await?;
     }
     if req.email_enabled {
-        let email: Option<String> = sqlx::query_scalar(
-            "SELECT email FROM users WHERE id = $1 AND deleted_at IS NULL AND status = 1",
-        )
-        .bind(user_id)
-        .fetch_optional(&state.pg)
-        .await
-        .map_err(okapi_store::StoreError::from)?
-        .flatten();
+        let email = okapi_store::user_alerts::active_user_email(&state.pg, user_id).await?;
         if email.as_deref().is_none_or(|e| e.trim().is_empty()) {
             return Err(AppError::bad_request().with_param("email_required"));
         }
     }
     let (update_secret, new_secret) = normalize_secret(req.webhook_secret)?;
-    let row = sqlx::query_as::<_, AlertPrefRow>(
-        r"INSERT INTO user_alert_prefs (
-              user_id, low_balance_threshold_micro, key_expiry_warn_days,
-              email_enabled, webhook_url, webhook_secret, min_interval_secs, updated_at
-          )
-          VALUES ($1, $2, $3, $4, $5, $6, $7, now())
-          ON CONFLICT (user_id) DO UPDATE SET
-              low_balance_threshold_micro = EXCLUDED.low_balance_threshold_micro,
-              key_expiry_warn_days = EXCLUDED.key_expiry_warn_days,
-              email_enabled = EXCLUDED.email_enabled,
-              webhook_url = EXCLUDED.webhook_url,
-              webhook_secret = CASE WHEN $8::bool THEN EXCLUDED.webhook_secret ELSE user_alert_prefs.webhook_secret END,
-              min_interval_secs = EXCLUDED.min_interval_secs,
-              updated_at = now()
-          RETURNING low_balance_threshold_micro, key_expiry_warn_days, email_enabled,
-                    webhook_url, webhook_secret, min_interval_secs, updated_at",
+    let row = okapi_store::user_alerts::upsert_alert_pref(
+        &state.pg,
+        UpsertAlertPref {
+            user_id,
+            low_balance_threshold_micro: req.low_balance_threshold_micro,
+            key_expiry_warn_days: req.key_expiry_warn_days,
+            email_enabled: req.email_enabled,
+            webhook_url: webhook_url.as_deref(),
+            webhook_secret: new_secret.as_deref(),
+            min_interval_secs: min_interval,
+            update_secret,
+        },
     )
-    .bind(user_id)
-    .bind(req.low_balance_threshold_micro)
-    .bind(req.key_expiry_warn_days)
-    .bind(req.email_enabled)
-    .bind(webhook_url.as_deref())
-    .bind(new_secret.as_deref())
-    .bind(min_interval)
-    .bind(update_secret)
-    .fetch_one(&state.pg)
-    .await
-    .map_err(okapi_store::StoreError::from)?;
+    .await?;
 
     super::super::audit::record_event(
         &state,

@@ -54,6 +54,27 @@ pub async fn credit(
     Ok(crate::transfers::finish(&mut guard, ledger, user_id, id, crate::Pool::Wallet).await)
 }
 
+/// 若热账本键因 Redis 重启或淘汰而缺失，在 `UserGuard` 内按权威账本 `billing_balance_totals`
+/// 重建热余额，防止 `debit` 静默扣 0 或 `expire` 误把未到期的可用额当 0 并永久清空 `balance_expires_at`。
+async fn ensure_hot_balance(
+    guard: &mut UserGuard,
+    ledger: &BalanceLedger,
+    user_id: i64,
+) -> Result<(), LedgerError> {
+    if ledger.balance_present(user_id).await? {
+        return Ok(());
+    }
+    let totals = okapi_store::history::totals(guard.connection()?, user_id).await?;
+    guard
+        .repair(
+            ledger,
+            Money::from_micros(totals.wallet),
+            Money::from_micros(totals.subscription),
+        )
+        .await?;
+    Ok(())
+}
+
 /// Administrative clawback: drain the hot balance by `amount` (non-negative; a
 /// negative amount is rejected with `InvalidAmount`), capped
 /// at the currently available funds — same clamp as `expire`. The event carries
@@ -80,6 +101,7 @@ pub async fn debit(
         return Err(LedgerError::Replayed);
     }
     guard.synchronize(ledger).await?;
+    ensure_hot_balance(&mut guard, ledger, user_id).await?;
     let available = ledger.balance(user_id).await?.as_micros().max(0);
     let applied = amount.as_micros().min(available);
     if applied == 0 {
@@ -130,6 +152,7 @@ pub async fn refund(
     };
     let mut guard = UserGuard::acquire(db, user_id).await?;
     guard.synchronize(ledger).await?;
+    ensure_hot_balance(&mut guard, ledger, user_id).await?;
     let mut tx = guard.connection()?.begin().await?;
     let result = pg::admin_refund_in_tx(&mut tx, request_id, reason, actor).await?;
     let Some(refund) = result else {
@@ -196,6 +219,7 @@ pub async fn expire(
 ) -> Result<Money, LedgerError> {
     let mut guard = UserGuard::acquire(db, user_id).await?;
     guard.synchronize(ledger).await?;
+    ensure_hot_balance(&mut guard, ledger, user_id).await?;
     let mut tx = guard.connection()?.begin().await?;
     let due = sqlx::query_scalar!(
         "SELECT id FROM users WHERE id=$1 AND balance_expires_at < $2 AND deleted_at IS NULL FOR UPDATE",

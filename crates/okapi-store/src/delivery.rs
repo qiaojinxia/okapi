@@ -188,6 +188,16 @@ pub async fn release_batch_lease(
     Ok(())
 }
 
+/// 是否存在因 ClickHouse 写入失败而处于退避重试中的批次（用于 JetStream 消费背压）。
+pub async fn has_backed_off_batches(pg: &PgPool) -> Result<bool, StoreError> {
+    let backed_off = sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT 1 FROM billing_ch_batches WHERE status = 0 AND retry_count > 0)",
+    )
+    .fetch_one(pg)
+    .await?;
+    Ok(backed_off)
+}
+
 /// 标记批次投递完成、压缩冻结载荷并回写对应 `billing_outbox`。
 pub async fn complete_batch(pg: &PgPool, id: Uuid) -> Result<(), StoreError> {
     let mut tx = pg.begin().await?;
@@ -232,7 +242,7 @@ pub async fn record_batch_failure(
     let updated = sqlx::query_scalar::<_, Uuid>(
         "UPDATE billing_ch_batches
          SET retry_count = retry_count + 1,
-             next_retry_at = now() + make_interval(secs => least(300, 5 * power(2, retry_count))),
+             next_retry_at = now() + make_interval(secs => least(300, 20 * power(2, retry_count))),
              status = CASE WHEN retry_count + 1 >= $2 THEN 2 ELSE 0 END
          WHERE id = $1 AND status = 0 AND next_retry_at = $3
          RETURNING id",

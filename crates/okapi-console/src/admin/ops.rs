@@ -20,8 +20,8 @@ pub struct FlushReq {
     pub scope: String,
 }
 
-/// 缓存清理。auth 走 Redis 版本键（跨进程立即生效）；routing/pricebook 为进程内
-/// （单机 all 形态全局生效；多副本靠 TTL 收敛，NATS 广播 M2 relay 批接入）。
+/// 缓存清理。auth 走 Redis 版本键（跨进程立即生效）；routing 与 pricebook 均同步本进程
+/// 并经 NATS + Redis `sync:revisions` 广播给集群内其它副本。
 pub async fn cache_flush(
     State(state): State<CoreState>,
     State(caches): State<CacheInvalidator>,
@@ -32,15 +32,7 @@ pub async fn cache_flush(
     match req.scope.as_str() {
         "auth" => state.sched.auth_flush().await,
         "routing" => caches.invalidate_routing_caches(),
-        "pricebook" => {
-            let book = okapi_kernel::pricing_loader::load_pricebook(&state.pg)
-                .await
-                .map_err(|err| {
-                    tracing::error!(error = %err, "pricebook 重载失败");
-                    AppError::internal()
-                })?;
-            state.pricebook.replace(book);
-        }
+        "pricebook" => caches.flush_pricebook().await?,
         _ => return Err(AppError::bad_request().with_param("scope")),
     }
     audit(
