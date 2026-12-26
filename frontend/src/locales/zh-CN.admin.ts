@@ -2093,6 +2093,7 @@ export default {
   resetPasswordSubmit: '重置密码',
   resetPasswordConfirmDesc: '将覆盖该用户的登录密码并吊销其全部在线网页会话，确定继续？',
   resetPasswordDone: '已重置密码并吊销全部网页会话',
+  resetPasswordNoEmail: '该账号尚未绑定登录邮箱（例如纯第三方登录账号或团队钱包），不能重置登录密码。',
   testChannel: '测试',
   testOk: '连通正常（{{ms}} ms）',
   testFail: '测活失败：{{code}}',

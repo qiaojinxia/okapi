@@ -1934,7 +1934,7 @@ test('团队：手机创建居中，Esc 还焦，回车只提交一次，普通�
   await page.getByRole('button', { name: 'Dev', exact: true }).click()
   const work = page.locator('[data-slot="team-workspace"]')
   await expect(work.getByText('alice')).toBeVisible()
-  await expect(work.getByRole('button', { name: /加入|编辑成员/ })).toHaveCount(0)
+  await expect(work.getByRole('button', { name: /邀请成员|编辑成员/ })).toHaveCount(0)
   await expect(work.getByRole('button', { name: '给自己发团 key' })).toBeEnabled()
   expect(await work.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
 })

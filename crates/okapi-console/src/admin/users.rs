@@ -358,8 +358,22 @@ pub async fn reset_user_password(
         .ok_or_else(|| AppError::new(StatusCode::NOT_FOUND, codes::NOT_FOUND))?;
     crate::user_management::check_target_role(actor.role, target_role)?;
 
-    if !okapi_store::identity::set_password(&state.pg, user_id, &req.password).await? {
-        return Err(AppError::new(StatusCode::NOT_FOUND, codes::NOT_FOUND));
+    match okapi_store::identity::admin_reset_password(&state.pg, user_id, actor.role, &req.password)
+        .await?
+    {
+        okapi_store::identity::AdminResetPasswordOutcome::Updated => {}
+        okapi_store::identity::AdminResetPasswordOutcome::NotFound => {
+            return Err(AppError::new(StatusCode::NOT_FOUND, codes::NOT_FOUND));
+        }
+        okapi_store::identity::AdminResetPasswordOutcome::ProtectedRole => {
+            return Err(AppError::new(
+                StatusCode::FORBIDDEN,
+                codes::PERMISSION_DENIED,
+            ));
+        }
+        okapi_store::identity::AdminResetPasswordOutcome::NoEmail => {
+            return Err(AppError::new(StatusCode::CONFLICT, "user_email_required"));
+        }
     }
 
     let revoked_session_keys =
@@ -374,8 +388,9 @@ pub async fn reset_user_password(
                 0
             }
         };
-    state.sched.web_session_revoke_user(user_id).await;
+    // 先清理既有会话与密钥的鉴权缓存，再销毁 Redis 会话索引，确保 auth:key:sess:* 同步清空。
     crate::console_auth::invalidate_user_auth(&state, user_id).await;
+    state.sched.web_session_revoke_user(user_id).await;
 
     audit(
         &state,

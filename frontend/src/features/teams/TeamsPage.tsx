@@ -75,7 +75,7 @@ export function TeamsPage() {
           ]} />}
         <div id="teams-list" hidden={visible} role={active ? 'tabpanel' : undefined}
           aria-labelledby={active ? 'teams-tabs-list' : undefined} className="list-page-section">
-          <PendingInvitesCard enabled={!locked} />
+          <PendingInvitesCard enabled={!locked && teams.isSuccess} />
           <TeamListCard teams={rows} total={teams.data?.total} pager={pager} loading={teams.isPending}
             error={teams.isError ? describeError(teams.error) : null} onRetry={() => void teams.refetch()}
             onPick={open} onCreate={() => setCreating(true)} />

@@ -100,7 +100,6 @@ export function SecurityPage() {
         className="grid min-w-0 items-start gap-5 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)] xl:grid-cols-2"
       >
         <div className="flex min-w-0 flex-col gap-5">
-        <PasswordCard />
         <Card
           data-slot="security-totp"
           role="region"
@@ -244,6 +243,7 @@ export function SecurityPage() {
             )}
           </CardContent>
         </Card>
+        <PasswordCard />
         </div>
 
         <div data-slot="security-sidebar" className="flex min-w-0 flex-col gap-4">

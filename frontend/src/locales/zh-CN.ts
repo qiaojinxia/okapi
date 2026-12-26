@@ -2047,6 +2047,7 @@ export default {
     team_invite_expired: '该团队邀请已失效或已处理',
     password_already_set: '该账号已设置密码，请使用修改密码功能',
     password_unchanged: '新密码不能与当前密码相同',
+    user_email_required: '该账号尚未绑定登录邮箱，不能直接重置密码',
     already_initialized: '系统已初始化',
     oauth_code_invalid: '授权码无效或已过期（每个授权码只能用一次），请重新发起授权',
     oauth_session_key_format: 'sessionKey 格式不正确，请粘贴 claude.ai 的 sk-ant-sid01-… / sk-ant-sid02-… 或完整 sessionKey Cookie',

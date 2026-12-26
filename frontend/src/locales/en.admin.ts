@@ -2192,6 +2192,7 @@ export default {
   resetPasswordSubmit: 'Reset password',
   resetPasswordConfirmDesc: 'Overwrite this user\'s login password and revoke all of their active web sessions?',
   resetPasswordDone: 'Password reset and all web sessions revoked',
+  resetPasswordNoEmail: 'This account has no sign-in email bound yet (for example an OAuth-only account or team wallet), so its password cannot be reset.',
   testChannel: 'Test',
   testOk: 'Reachable ({{ms}} ms)',
   testFail: 'Test failed: {{code}}',

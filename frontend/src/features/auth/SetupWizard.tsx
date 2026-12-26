@@ -99,7 +99,7 @@ export function SetupWizard() {
           })
           setKey(api_key, 'account')
         } catch {
-          setKey(apiKey, 'account')
+          setKey(apiKey, 'key')
         }
       } else {
         setKey(apiKey)

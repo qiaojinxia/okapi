@@ -106,10 +106,7 @@ pub async fn run(
                 .with_param("setup_token_required"),
         );
     }
-    let username = req.username.trim();
-    if username.is_empty() || username.len() > 64 {
-        return Err(AppError::bad_request().with_param("username"));
-    }
+    let username = super::identifiers::normalize_username(&req.username)?;
 
     let (email, password_hash) =
         parse_setup_credentials(req.email.as_deref(), req.password.as_deref()).await?;
@@ -125,7 +122,7 @@ pub async fn run(
 
     let created = okapi_store::provision::setup_first_admin_with_credentials(
         &state.pg,
-        username,
+        &username,
         email.as_deref(),
         password_hash.as_deref(),
         &key_hash,

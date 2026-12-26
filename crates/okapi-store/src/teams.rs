@@ -4,14 +4,18 @@ use crate::StoreError;
 use crate::listing::{Page, Slice, count_unless_all, len_as_total};
 use sqlx::PgPool;
 
-/// 成员角色查询；`None` 表示非成员。
+/// 成员角色查询；`None` 表示非成员或团队主体已停用/删除。
 pub async fn member_role(
     pg: &PgPool,
     team_id: i64,
     member_id: i64,
 ) -> Result<Option<String>, StoreError> {
     let role = sqlx::query_scalar::<_, String>(
-        "SELECT role FROM team_members WHERE team_user_id = $1 AND member_user_id = $2",
+        "SELECT tm.role \
+         FROM team_members tm \
+         JOIN users t ON t.id = tm.team_user_id \
+         WHERE tm.team_user_id = $1 AND tm.member_user_id = $2 \
+           AND t.kind = 'team' AND t.status = 1 AND t.deleted_at IS NULL",
     )
     .bind(team_id)
     .bind(member_id)
@@ -382,7 +386,7 @@ pub async fn list_user_invites(
         JOIN users t ON t.id = ti.team_user_id
         JOIN users inv ON inv.id = ti.inviter_user_id
         WHERE ti.invitee_user_id = $1 AND ti.status = 'pending'
-          AND ti.expires_at > now() AND t.deleted_at IS NULL
+          AND ti.expires_at > now() AND t.kind = 'team' AND t.status = 1 AND t.deleted_at IS NULL
         ORDER BY ti.created_at DESC
         LIMIT 100
         ",
@@ -423,7 +427,7 @@ pub async fn accept_invite(
         return Ok(AcceptInviteOutcome::Expired);
     }
     let team_active: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM users WHERE id = $1 AND kind = 'team' AND deleted_at IS NULL)",
+        "SELECT EXISTS(SELECT 1 FROM users WHERE id = $1 AND kind = 'team' AND status = 1 AND deleted_at IS NULL)",
     )
     .bind(team_id)
     .fetch_one(&mut *tx)
@@ -435,7 +439,7 @@ pub async fn accept_invite(
         .bind(invite_id)
         .execute(&mut *tx)
         .await?;
-    sqlx::query(
+    let inserted = sqlx::query(
         "INSERT INTO team_members (team_user_id, member_user_id, role, monthly_spend_limit_micro) \
          VALUES ($1, $2, $3, $4) \
          ON CONFLICT (team_user_id, member_user_id) DO NOTHING",
@@ -446,8 +450,23 @@ pub async fn accept_invite(
     .bind(monthly_limit)
     .execute(&mut *tx)
     .await?;
+    let effective_role = if inserted.rows_affected() == 0 {
+        sqlx::query_scalar::<_, String>(
+            "SELECT role FROM team_members WHERE team_user_id = $1 AND member_user_id = $2",
+        )
+        .bind(team_id)
+        .bind(invitee_user_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .unwrap_or(role)
+    } else {
+        role
+    };
     tx.commit().await?;
-    Ok(AcceptInviteOutcome::Accepted { team_id, role })
+    Ok(AcceptInviteOutcome::Accepted {
+        team_id,
+        role: effective_role,
+    })
 }
 
 /// 被邀请人拒绝邀请；返回对应的 `team_id` 供写审计日志。

@@ -3,6 +3,7 @@ import { Link } from '@tanstack/react-router'
 import { KeyRound, ScrollText, UserRound } from 'lucide-react'
 import { lazy, Suspense, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { useConfirm } from '@/components/ui/confirm'
@@ -227,42 +228,46 @@ export function UserDrawer({ row, focus, onCancel, ...surface }: UserDrawerProps
           </div>
         </FieldGroup>
         <FieldGroup title={t('admin:resetPasswordTitle')} hint={t('admin:resetPasswordHint')}>
-          <form
-            noValidate
-            className="flex max-w-md flex-col gap-3"
-            onSubmit={(e) => {
-              e.preventDefault()
-              submitResetPassword()
-            }}
-          >
-            <Field label={t('admin:resetPasswordNew')} htmlFor="admin-reset-password">
-              <PasswordInput
-                id="admin-reset-password"
-                autoComplete="new-password"
-                value={resetPassword}
-                onChange={(e) => {
-                  setResetPasswordError(null)
-                  setResetPassword(e.target.value)
-                }}
-              />
-            </Field>
-            <Field label={t('auth:confirmPassword')} htmlFor="admin-reset-password-confirm" error={resetPasswordError}>
-              <PasswordInput
-                id="admin-reset-password-confirm"
-                autoComplete="new-password"
-                value={resetPasswordConfirm}
-                onChange={(e) => {
-                  setResetPasswordError(null)
-                  setResetPasswordConfirm(e.target.value)
-                }}
-              />
-            </Field>
-            <div>
-              <Button type="submit" variant="outline" loading={resetPw.isPending}>
-                {t('admin:resetPasswordSubmit')}
-              </Button>
-            </div>
-          </form>
+          {row.email ? (
+            <form
+              noValidate
+              className="flex max-w-md flex-col gap-3"
+              onSubmit={(e) => {
+                e.preventDefault()
+                submitResetPassword()
+              }}
+            >
+              <Field label={t('admin:resetPasswordNew')} htmlFor="admin-reset-password">
+                <PasswordInput
+                  id="admin-reset-password"
+                  autoComplete="new-password"
+                  value={resetPassword}
+                  onChange={(e) => {
+                    setResetPasswordError(null)
+                    setResetPassword(e.target.value)
+                  }}
+                />
+              </Field>
+              <Field label={t('auth:confirmPassword')} htmlFor="admin-reset-password-confirm" error={resetPasswordError}>
+                <PasswordInput
+                  id="admin-reset-password-confirm"
+                  autoComplete="new-password"
+                  value={resetPasswordConfirm}
+                  onChange={(e) => {
+                    setResetPasswordError(null)
+                    setResetPasswordConfirm(e.target.value)
+                  }}
+                />
+              </Field>
+              <div>
+                <Button type="submit" variant="outline" loading={resetPw.isPending}>
+                  {t('admin:resetPasswordSubmit')}
+                </Button>
+              </div>
+            </form>
+          ) : (
+            <Alert tone="info">{t('admin:resetPasswordNoEmail')}</Alert>
+          )}
         </FieldGroup>
       </TabPanel>}
     </EditorSurface>

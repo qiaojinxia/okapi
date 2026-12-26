@@ -548,6 +548,8 @@ pub enum BindCredentialsOutcome {
     Bound { email: String },
     /// 账号已设置密码，拒绝通过绑定接口覆盖。
     AlreadySet,
+    /// 账号已绑定第三方 OAuth 登录，禁止仅凭裸 API Key 绑定密码，须走网页会话。
+    SessionRequired,
     /// 账号尚未绑定邮箱且请求未提供邮箱。
     EmailRequired,
     /// 目标邮箱已被其它账号占用。
@@ -556,28 +558,34 @@ pub enum BindCredentialsOutcome {
     NotFound,
 }
 
-/// 原子地为 `password_hash IS NULL` 的活跃账号首次绑定密码（及尚未设置的邮箱）。
-/// 若账号已有密码则拒绝，防止持 API Key 者借绑定接口劫持已有密码的账号。
+/// 原子地为 `password_hash IS NULL` 的活跃个人账号（`kind = 'user'`）首次绑定密码（及尚未设置的邮箱）。
+/// - 已有密码的账号恒返回 `AlreadySet`，防止持 API Key 劫持已有密码账号；
+/// - 已绑定 OAuth 的账号要求 `caller_has_web_session == true`，防止裸 API Key 接管 OAuth-only 账号并提权为网页会话。
 pub async fn bind_initial_credentials(
     pool: &PgPool,
     user_id: i64,
     supplied_email: Option<&str>,
     password: &str,
+    caller_has_web_session: bool,
 ) -> Result<BindCredentialsOutcome, StoreError> {
     let hash = hash_password_async(password).await?;
     let mut tx = pool.begin().await?;
-    let row: Option<(Option<String>, bool)> = sqlx::query_as(
-        "SELECT email, (password_hash IS NOT NULL) \
-         FROM users WHERE id = $1 AND status = 1 AND deleted_at IS NULL FOR UPDATE",
+    let row: Option<(Option<String>, bool, bool)> = sqlx::query_as(
+        "SELECT email, (password_hash IS NOT NULL), \
+                EXISTS(SELECT 1 FROM oauth_identities WHERE user_id = users.id) \
+         FROM users WHERE id = $1 AND kind = 'user' AND status = 1 AND deleted_at IS NULL FOR UPDATE",
     )
     .bind(user_id)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((existing_email, has_password)) = row else {
+    let Some((existing_email, has_password, has_oauth)) = row else {
         return Ok(BindCredentialsOutcome::NotFound);
     };
     if has_password {
         return Ok(BindCredentialsOutcome::AlreadySet);
+    }
+    if has_oauth && !caller_has_web_session {
+        return Ok(BindCredentialsOutcome::SessionRequired);
     }
     let final_email = match (existing_email, supplied_email) {
         (Some(existing), _) if !existing.trim().is_empty() => existing,
@@ -586,7 +594,7 @@ pub async fn bind_initial_credentials(
     };
     let updated = sqlx::query(
         "UPDATE users SET email = $2, password_hash = $3, updated_at = now() \
-         WHERE id = $1 AND status = 1 AND deleted_at IS NULL AND password_hash IS NULL",
+         WHERE id = $1 AND kind = 'user' AND status = 1 AND deleted_at IS NULL AND password_hash IS NULL",
     )
     .bind(user_id)
     .bind(&final_email)
@@ -604,6 +612,61 @@ pub async fn bind_initial_credentials(
         }
         Err(err) => Err(err.into()),
     }
+}
+
+/// 管理员重置目标用户密码的结果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AdminResetPasswordOutcome {
+    Updated,
+    NotFound,
+    ProtectedRole,
+    NoEmail,
+}
+
+/// 管理员原子重置低权限个人用户的密码：
+/// 仅允许 `kind = 'user'` 且已绑定邮箱（`email IS NOT NULL`）的非超管/低于操作者的用户，
+/// 防止误将团队钱包或无邮箱 OAuth 账号写入无法登录的密码哈希。
+pub async fn admin_reset_password(
+    pool: &PgPool,
+    target_user_id: i64,
+    actor_role: i16,
+    password: &str,
+) -> Result<AdminResetPasswordOutcome, StoreError> {
+    let hash = hash_password_async(password).await?;
+    let mut tx = pool.begin().await?;
+    let row: Option<(i16, Option<String>, String)> = sqlx::query_as(
+        "SELECT role, email, kind FROM users WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
+    )
+    .bind(target_user_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((target_role, email, kind)) = row else {
+        return Ok(AdminResetPasswordOutcome::NotFound);
+    };
+    if kind != "user" {
+        return Ok(AdminResetPasswordOutcome::NotFound);
+    }
+    if target_role >= 100 || target_role >= actor_role {
+        return Ok(AdminResetPasswordOutcome::ProtectedRole);
+    }
+    if email.as_deref().map(str::trim).is_none_or(str::is_empty) {
+        return Ok(AdminResetPasswordOutcome::NoEmail);
+    }
+    let done = sqlx::query(
+        "UPDATE users SET password_hash = $2, updated_at = now() \
+         WHERE id = $1 AND kind = 'user' AND email IS NOT NULL AND deleted_at IS NULL \
+           AND role < 100 AND role < $3",
+    )
+    .bind(target_user_id)
+    .bind(&hash)
+    .bind(actor_role)
+    .execute(&mut *tx)
+    .await?;
+    if done.rows_affected() != 1 {
+        return Ok(AdminResetPasswordOutcome::ProtectedRole);
+    }
+    tx.commit().await?;
+    Ok(AdminResetPasswordOutcome::Updated)
 }
 
 /// 管理员手动新建用户的结果。

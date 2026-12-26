@@ -377,17 +377,33 @@ pub async fn password_bind(
         return Err(AppError::bad_request().with_param("email"));
     }
     let user_id = key.actor_user_id();
+    let caller_has_web_session = if key.key_id > 0 && key.session_hash.is_none() {
+        false
+    } else if let Some(sid) = super::session_id(&headers) {
+        let session_matches = super::require_session(&state, &headers)
+            .await
+            .is_ok_and(|uid| uid == user_id);
+        session_matches
+            && (key.key_id == 0
+                || key.session_hash.as_deref() == Some(super::session_hash(&sid).as_str()))
+    } else {
+        false
+    };
     let bound_email = match identity::bind_initial_credentials(
         &state.pg,
         user_id,
         email.as_deref(),
         &req.password,
+        caller_has_web_session,
     )
     .await?
     {
         identity::BindCredentialsOutcome::Bound { email } => email,
         identity::BindCredentialsOutcome::AlreadySet => {
             return Err(AppError::new(StatusCode::CONFLICT, "password_already_set"));
+        }
+        identity::BindCredentialsOutcome::SessionRequired => {
+            return Err(AppError::unauthorized(okapi_api::codes::SESSION_REQUIRED));
         }
         identity::BindCredentialsOutcome::EmailRequired => {
             return Err(AppError::bad_request().with_param("email"));
@@ -411,16 +427,13 @@ pub async fn password_bind(
     )
     .await;
 
-    let already_has_session = super::require_session(&state, &headers)
-        .await
-        .is_ok_and(|uid| uid == user_id);
     let mut resp = Json(json!({
         "ok": true,
         "email": bound_email,
         "has_web_session": true,
     }))
     .into_response();
-    if !already_has_session {
+    if !caller_has_web_session {
         let ip = okapi_kernel::clients::detect_client_ip(&headers)
             .or_else(|| conn.0.as_ref().map(|a| a.ip().to_string()));
         let sid = super::open_web_session(&state, user_id, ip.as_deref(), &headers).await;

@@ -2054,6 +2054,7 @@ export default {
     team_invite_expired: 'This team invitation has expired or was already handled',
     password_already_set: 'This account already has a password set — use change password instead',
     password_unchanged: 'New password must be different from your current password',
+    user_email_required: 'This account has no sign-in email bound yet and cannot have its password reset',
     already_initialized: 'Already initialized',
     oauth_code_invalid: 'The authorization code is invalid or expired (each code works once). Start the authorization again.',
     oauth_session_key_format: 'Invalid sessionKey format. Paste a claude.ai sk-ant-sid01-… / sk-ant-sid02-… value or sessionKey cookie.',
