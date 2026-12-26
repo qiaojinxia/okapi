@@ -15,7 +15,7 @@ import { TBody, THead, Table, Td, Th, Tr } from '@/components/ui/table'
 import { toast } from '@/components/ui/toast'
 import { Tooltip } from '@/components/ui/tooltip'
 import { formatBytes, formatCount } from '@/features/monitor/format'
-import { usePermissionScope } from '@/hooks/use-auth'
+import { usePermissionScope, useStatsAvailable } from '@/hooks/use-auth'
 import { pagedPath, usePagedQuery } from '@/hooks/use-paged-query'
 import type { Paged } from '@/hooks/use-paged-query'
 import { apiFetch } from '@/lib/api'
@@ -179,7 +179,8 @@ export function ProxyList() {
     queryFn: (page) => apiFetch<Paged<ProxyRow>>(pagedPath('/admin/proxies', page)),
   })
   // 近 24 小时流量是附加列：没有 ClickHouse（501）或查不到时只显示「—」，不挡列表
-  const traffic = useQuery({ ...proxyTrafficOptions('24h'), retry: false })
+  const statsAvailable = useStatsAvailable()
+  const traffic = useQuery({ ...proxyTrafficOptions('24h'), enabled: statsAvailable, retry: false })
   const trafficById = new Map(traffic.data?.proxies.map(row => [row.proxy_id, row]))
   const invalidate = () => void invalidateEgress(queryClient)
   const test = useMutation({

@@ -5,7 +5,7 @@ import { ArrowUpRight, FileText, RefreshCw } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { DateFilterBar } from '@/components/date-filter-bar'
-import { ErrorState, LoadingState } from '@/components/ui/state'
+import { EmptyState, ErrorState, LoadingState } from '@/components/ui/state'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { DateRangePicker } from '@/components/ui/date-range'
 import { UsageScope } from '@/components/usage-scope'
@@ -24,8 +24,8 @@ import { GUIDE_STEPS, useGuideDismissed, useGuideProgress } from '@/features/por
 import { CheckinBanner } from '@/features/portal-overview/CheckinBanner'
 import { portalLogSearch } from '@/features/logs/search'
 import type { Me } from '@/hooks/use-auth'
-import { useMe } from '@/hooks/use-auth'
-import { apiFetch, PREFER_CACHED } from '@/lib/api'
+import { useMe, useStatsAvailable } from '@/hooks/use-auth'
+import { apiFetch, pollWhileAvailable, PREFER_CACHED } from '@/lib/api'
 import { effectiveDays } from '@/lib/cube'
 import { describeError } from '@/lib/i18n'
 import { formatBp, formatCount, formatTokensPerSec } from '@/lib/money'
@@ -45,6 +45,7 @@ export function PortalOverviewPage() {
   const { t, i18n } = useTranslation()
   const locale = i18n.language
   const me = useMe()
+  const statsAvailable = useStatsAvailable()
   const queryClient = useQueryClient()
   const search = routeApi.useSearch()
   const navigate = routeApi.useNavigate()
@@ -73,12 +74,12 @@ export function PortalOverviewPage() {
     },
     // CH 未启用时 501 属预期；限流器计数每分钟翻桶，30s 刷一次够
     retry: false,
-    enabled: usageScope.ready,
-    refetchInterval: 30_000,
+    enabled: usageScope.ready && statsAvailable,
+    refetchInterval: statsAvailable ? pollWhileAvailable(30_000) : false,
     // 仅保留服务端的「今天」供日期选择器使用。
     placeholderData: keepPreviousData,
   })
-  const loading = q.isPending || q.isPlaceholderData
+  const loading = statsAvailable && (q.isPending || q.isPlaceholderData)
   const current = q.isSuccess && !q.isPlaceholderData ? q.data : undefined
   const total = current?.total
   const win = current?.window
@@ -95,8 +96,13 @@ export function PortalOverviewPage() {
   const refresh = async () => {
     setRefreshing(true)
     freshNext.current = true
-    try { await Promise.all([q.refetch(), me.refetch(), queryClient.refetchQueries({ queryKey: qk.myCheckin, exact: true, type: 'active' })]) }
-    finally { setRefreshing(false) }
+    try {
+      await Promise.all([
+        ...(statsAvailable ? [q.refetch()] : []),
+        me.refetch(),
+        queryClient.refetchQueries({ queryKey: qk.myCheckin, exact: true, type: 'active' }),
+      ])
+    } finally { setRefreshing(false) }
   }
 
   // 上一段等长窗口：给三张主卡的「较前 N 天」。只在当前窗口回来之后查，口径与当前窗口一致
@@ -105,7 +111,7 @@ export function PortalOverviewPage() {
   const prev = useQuery({
     queryKey: qk.myBreakdown(scope, span, `prev:${prevRange?.start}`),
     queryFn: () => apiFetch<BreakdownResp>(`/api/me/stats/breakdown?scope=${scope}&start_date=${prevRange!.start}&end_date=${prevRange!.end}`, { headers: PREFER_CACHED }),
-    enabled: usageScope.ready && prevRange !== null,
+    enabled: usageScope.ready && statsAvailable && prevRange !== null,
     retry: false,
     staleTime: 5 * 60_000,
   })
@@ -158,7 +164,7 @@ export function PortalOverviewPage() {
     {
       label: t('analytics:ttft'),
       value: total?.avg_ttft_ms == null ? '—' : formatDuration(total.avg_ttft_ms, locale),
-      ...(q.isError
+      ...(q.isError || !statsAvailable
         ? { sub: t('charts:statisticsUnavailable') }
         : total?.avg_ttft_ms == null
           ? { sub: t('charts:ttftNoSamples'), subTitle: t('charts:ttftUnavailable') }
@@ -275,7 +281,9 @@ export function PortalOverviewPage() {
 
       {health}
 
-      {q.isError ? (
+      {!statsAvailable ? (
+        <EmptyState title={t('charts:statisticsUnavailable')} />
+      ) : q.isError ? (
         <ErrorState message={describeError(q.error)} onRetry={() => void q.refetch()} />
       ) : loading ? <div className="min-h-80" aria-hidden><LoadingState /></div> : current?.total && (
         <UsageOverview data={current} logSearch={logSearch} metric={search.measure ?? 'amount'}

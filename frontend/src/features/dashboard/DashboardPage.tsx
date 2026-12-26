@@ -11,6 +11,7 @@ import { OperationsSummary } from '@/features/dashboard/OperationsSummary'
 import { DistributionSummary } from '@/features/dashboard/DistributionSummary'
 import { channelIssues, dashboardBreakdownParams, dashboardChartParams, dashboardTrendParams, useDashboardChart, useDashboardOverview, withFreshDashboardQueries } from '@/features/dashboard/data'
 import { dashboardOverviewKey, dashboardPeriodLabel } from './period'
+import { useStatsAvailable } from '@/hooks/use-auth'
 import { effectiveDays } from '@/lib/cube'
 import { qk } from '@/lib/query-keys'
 
@@ -40,6 +41,7 @@ export function DashboardPage() {
   const period = dashboardPeriodLabel(days, range, t)
   const navigate = routeApi.useNavigate()
   const queryClient = useQueryClient()
+  const statsAvailable = useStatsAvailable()
   const [refreshing, setRefreshing] = useState(false)
   const usageRefreshedAt = useRef(0)
   const refresh = useCallback(async (auto = false) => {
@@ -49,19 +51,23 @@ export function DashboardPage() {
     const withUsage = !auto || Date.now() - usageRefreshedAt.current >= USAGE_AUTO_REFRESH_MS
     if (withUsage) usageRefreshedAt.current = Date.now()
     try {
-      // 只刷新本页已挂载的查询，避免牵动其他页面的缓存。
+      // 只刷新本页已挂载的查询，避免牵动其他页面的缓存；未启用 ClickHouse 时跳过统计查询。
       const refetch = async () => { await Promise.all([
-        qk.statsRealtime, dashboardOverviewKey(days, range), qk.statsInventory, ...channelIssues.map(item => item.queryKey),
-        qk.statsChannelAlerts(alertDays), qk.adminModels, qk.adminPools, qk.reconciliation, qk.diagnose,
-        ...(withUsage ? [qk.statsTrend(dashboardTrendParams(days, range))] : []), qk.statsTrend(dashboardChartParams(days, range)),
-        qk.statsBreakdown(dashboardBreakdownParams(days, 'model', model_rank, range)),
-        qk.statsBreakdown(dashboardBreakdownParams(days, 'channel', channel_rank, range)),
+        qk.statsRealtime, ...channelIssues.map(item => item.queryKey),
+        qk.adminModels, qk.adminPools, qk.reconciliation, qk.diagnose,
+        ...(statsAvailable ? [
+          dashboardOverviewKey(days, range), qk.statsInventory, qk.statsChannelAlerts(alertDays),
+          ...(withUsage ? [qk.statsTrend(dashboardTrendParams(days, range))] : []),
+          qk.statsTrend(dashboardChartParams(days, range)),
+          qk.statsBreakdown(dashboardBreakdownParams(days, 'model', model_rank, range)),
+          qk.statsBreakdown(dashboardBreakdownParams(days, 'channel', channel_rank, range)),
+        ] : []),
       ].map((queryKey) => queryClient.refetchQueries({ queryKey, exact: true, type: 'active' }))) }
       // 只有手动点刷新才绕过服务端缓存（no-cache）重跑全部统计与对账；每分钟的自动刷新和首次打开一样走缓存，
       // 否则开着首页的每个标签页每分钟都要清缓存重跑十几条 ClickHouse 聚合和一次全量对账。
       await (auto ? refetch() : withFreshDashboardQueries(refetch))
     } finally { if (!auto) setRefreshing(false) }
-  }, [days, alertDays, start_date, end_date, model_rank, channel_rank, queryClient])
+  }, [days, alertDays, start_date, end_date, model_rank, channel_rank, queryClient, statsAvailable])
 
   // 汇总、排行和诊断也定期更新，避免首页停留后只剩实时数字在变化。
   useEffect(() => {

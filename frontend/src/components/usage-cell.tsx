@@ -3,7 +3,7 @@ import { Link } from '@tanstack/react-router'
 import dayjs from 'dayjs'
 import { useTranslation } from 'react-i18next'
 import type { EntityUsage, EntityUsageResp } from '@/lib/cube'
-import { usePermission } from '@/hooks/use-auth'
+import { usePermission, useStatsAvailable } from '@/hooks/use-auth'
 import { apiFetch } from '@/lib/api'
 import { formatMoney } from '@/lib/money'
 import { qk } from '@/lib/query-keys'
@@ -16,7 +16,8 @@ const DAYS = 7
 /// CH 未启用时 501 → 静默给"—"。ids 去重排序后作 query key，翻页即换。
 export function useEntityUsage(kind: 'user' | 'api_key', ids: number[]) {
   const can = usePermission()
-  const allowed = can('billing.read')
+  const statsAvailable = useStatsAvailable()
+  const allowed = can('billing.read') && statsAvailable
   const key = [...new Set(ids)].sort((a, b) => a - b).join(',')
   const q = useQuery({
     queryKey: qk.entityUsage(kind, key, DAYS),
@@ -26,7 +27,7 @@ export function useEntityUsage(kind: 'user' | 'api_key', ids: number[]) {
     retry: false,
     staleTime: 60_000,
   })
-  return { enabled: allowed, data: q.data?.data, unavailable: q.isError }
+  return { enabled: allowed, data: q.data?.data, unavailable: !allowed || q.isError }
 }
 
 /// 一格两行："今日 $x"主行，"7 天 $y · 最近 MM-DD"副行；点击进用量分析（已按该实体过滤）。

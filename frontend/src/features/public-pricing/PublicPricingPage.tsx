@@ -28,7 +28,7 @@ import { Select } from '@/components/ui/select'
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/state'
 import { TBody, THead, Table, Th, Tr } from '@/components/ui/table'
 import { useMediaQuery } from '@/hooks/use-media-query'
-import { getKey } from '@/lib/api'
+import { hasStoredSession } from '@/lib/api'
 import { describeError } from '@/lib/i18n'
 import { formatRatio } from '@/lib/money'
 import { cn } from '@/lib/utils'
@@ -75,7 +75,7 @@ function ModelCatalogWorkspace({
   embedded: boolean
 }) {
   const { t, i18n } = useTranslation()
-  const signedIn = getKey() !== null
+  const signedIn = hasStoredSession()
   const vendorNav = useRef<HTMLElement>(null)
   const [filtersOpen, setFiltersOpen] = useState(false)
   const filtersButton = useRef<HTMLButtonElement>(null)
@@ -84,6 +84,34 @@ function ModelCatalogWorkspace({
   const patch = (values: Partial<CatalogSearch>, replace = true) => {
     const resetPage = ['q', 'vendor', 'group', 'mode', 'capability', 'available', 'sort', 'pageSize'].some((key) => key in values)
     onNavigate((old) => ({ ...old, ...(resetPage ? { page: undefined } : {}), ...values }), replace)
+  }
+  const patchRef = useRef(patch)
+  patchRef.current = patch
+  const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const urlQuery = search.q ?? ''
+  const [queryDraft, setQueryDraft] = useState(urlQuery)
+  useEffect(() => {
+    if (searchTimer.current !== null) {
+      clearTimeout(searchTimer.current)
+      searchTimer.current = null
+    }
+    setQueryDraft(urlQuery)
+  }, [urlQuery])
+  useEffect(() => () => {
+    if (searchTimer.current !== null) clearTimeout(searchTimer.current)
+  }, [])
+  const handleSearchChange = (q: string) => {
+    setQueryDraft(q)
+    if (searchTimer.current !== null) clearTimeout(searchTimer.current)
+    if (q === '') {
+      searchTimer.current = null
+      patch({ q: undefined })
+      return
+    }
+    searchTimer.current = setTimeout(() => {
+      searchTimer.current = null
+      patchRef.current({ q })
+    }, 200)
   }
   const unit: TokenUnit = search.unit ?? '1M'
   const catalog = usePagedCatalog(search)
@@ -102,13 +130,13 @@ function ModelCatalogWorkspace({
   const pageSize = search.pageSize ?? 24
   const offset = ((search.page ?? 1) - 1) * pageSize
   const clampedPage = Math.min(search.page ?? 1, Math.max(1, Math.ceil(total / pageSize)))
-  const outOfRange = pricing.isSuccess && clampedPage !== (search.page ?? 1)
+  const outOfRange = pricing.isSuccess && !catalog.page.isPlaceholderData && clampedPage !== (search.page ?? 1)
   const comparedIds = (search.compare?.split(',') ?? []).filter(id => !catalog.missing.has(id))
   const normalizedCompare = comparedIds.join(',') || undefined
   const canCompare = comparedIds.length >= 2
   const comparing = Boolean(search.comparing && canCompare && !search.model)
   useEffect(() => {
-    if (!pricing.isSuccess) return
+    if (!pricing.isSuccess || catalog.page.isPlaceholderData) return
     if (search.group && !groups.some((g) => g.code === search.group)) {
       onNavigate((old) => ({ ...old, group: undefined, page: undefined }), true)
     } else if (outOfRange) {
@@ -116,7 +144,7 @@ function ModelCatalogWorkspace({
     } else if (search.compare !== normalizedCompare || (search.comparing && !comparing)) {
       onNavigate(old => ({ ...old, compare: normalizedCompare, comparing: comparing || undefined }), true)
     }
-  }, [pricing.isSuccess, groups, search.group, outOfRange, clampedPage, search.compare, normalizedCompare, search.comparing, comparing, onNavigate])
+  }, [pricing.isSuccess, catalog.page.isPlaceholderData, groups, search.group, outOfRange, clampedPage, search.compare, normalizedCompare, search.comparing, comparing, onNavigate])
   const groupInfo = groups.find((g) => g.code === group)
   const factor = group ? nonnegative(groupInfo?.ratio) : 1
   const query = search.q?.trim() ?? ''
@@ -161,7 +189,14 @@ function ModelCatalogWorkspace({
   const active = !!(query || search.vendor || search.mode || search.capability || search.available)
   // 窄屏筛选面板收起时，用计数提醒还有哪些条件在生效（否则 0 条结果会让人摸不着头脑）
   const activeFilterCount = [search.mode, search.capability, search.available].filter(Boolean).length
-  const clear = () => patch({ q: undefined, vendor: undefined, mode: undefined, capability: undefined, available: undefined })
+  const clear = () => {
+    if (searchTimer.current !== null) {
+      clearTimeout(searchTimer.current)
+      searchTimer.current = null
+    }
+    setQueryDraft('')
+    patch({ q: undefined, vendor: undefined, mode: undefined, capability: undefined, available: undefined })
+  }
   const groupName = (g: PricingGroup) => g.name || (g.code === 'default' ? t('flow:defaultGroup') : g.code)
   const activeVendor = vendors.find((v) => v.vendor.id === search.vendor)?.vendor
   useEffect(() => {
@@ -243,7 +278,7 @@ function ModelCatalogWorkspace({
         <div className="@container/catalog min-w-0 w-full flex-1">
           <div className="grid min-w-0 items-center gap-2 @min-[48rem]/catalog:grid-cols-[minmax(13rem,1fr)_minmax(0,auto)]">
             <div className="flex min-w-0 items-center gap-2">
-              <SearchInput className="min-w-0 flex-1" value={search.q ?? ''} onChange={q => patch({ q: q || undefined })}
+              <SearchInput className="min-w-0 flex-1" value={queryDraft} onChange={handleSearchChange}
                 aria-label={t('pricing:searchHint')} placeholder={t(narrow ? 'catalog:searchShort' : 'catalog:searchPlaceholder')} inputClassName="h-11 rounded-lg pl-9 text-base md:h-10 md:text-sm" />
               <button ref={filtersButton} type="button" aria-expanded={filtersOpen} aria-controls="catalog-filters" onClick={() => setFiltersOpen(open => !open)}
                 aria-label={t('catalog:filtersAndPricing')}
@@ -313,9 +348,9 @@ function ModelCatalogWorkspace({
             </div>
             {total === 0 ? <EmptyState title={t('common:noResults')} hint={totalModels ? t('catalog:emptyHint') : t('catalog:emptyCatalog')}
               action={active ? <Button variant="outline" size="sm" onClick={clear}>{t('catalog:clearFilters')}</Button> : undefined} />
-              : search.view === 'table' ? <Table><THead><Tr><Th>{t('pricing:model')}</Th><Th>{t('catalog:specifications')}</Th><Th>{t('catalog:billingMode')}</Th><Th numeric>{t('pricing:promptPrice')} / {unit}</Th><Th numeric>{t('pricing:completionPrice')} / {unit}</Th><Th>{t('catalog:availability')}</Th><Th><span className="sr-only">{t('catalog:details')}</span></Th></Tr></THead><TBody>
+              : search.view === 'table' ? <Table aria-busy={catalog.page.isPlaceholderData} wrapperClassName={cn('transition-opacity duration-150', catalog.page.isPlaceholderData && 'opacity-65')}><THead><Tr><Th>{t('pricing:model')}</Th><Th>{t('catalog:specifications')}</Th><Th>{t('catalog:billingMode')}</Th><Th numeric>{t('pricing:promptPrice')} / {unit}</Th><Th numeric>{t('pricing:completionPrice')} / {unit}</Th><Th>{t('catalog:availability')}</Th><Th><span className="sr-only">{t('catalog:details')}</span></Th></Tr></THead><TBody>
                 {shown.map((model) => <ModelTableRow key={model.model} model={model} groups={groups} group={group} factor={factor} unit={unit} onOpen={() => patch({ model: model.model, tab: undefined }, false)} onExamples={() => patch({ model: model.model, tab: 'code' }, false)} {...compareProps(model)} />)}
-              </TBody></Table> : <div className="grid grid-cols-1 gap-3 @min-[38rem]/catalog:grid-cols-2 @min-[55rem]/catalog:grid-cols-3">
+              </TBody></Table> : <div aria-busy={catalog.page.isPlaceholderData} className={cn('grid grid-cols-1 gap-3 transition-opacity duration-150 @min-[38rem]/catalog:grid-cols-2 @min-[55rem]/catalog:grid-cols-3', catalog.page.isPlaceholderData && 'opacity-65')}>
                 {shown.map((model) => <ModelCard key={model.model} model={model} groups={groups} group={group} factor={factor} unit={unit} onOpen={() => patch({ model: model.model, tab: undefined }, false)} onExamples={() => patch({ model: model.model, tab: 'code' }, false)} {...compareProps(model)} />)}
               </div>}
             {total > 12 && <div className="mt-6 flex flex-col gap-3 rounded-xl border border-border bg-card p-4 shadow-card">

@@ -6,7 +6,7 @@ export function Skeleton({ className, ...props }: React.HTMLAttributes<HTMLDivEl
   return (
     <div
       aria-hidden
-      className={cn('rounded-md skeleton-shimmer animate-shimmer', className)}
+      className={cn('relative overflow-hidden rounded-md skeleton-shimmer', className)}
       {...props}
     />
   )

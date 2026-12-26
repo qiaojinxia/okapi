@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { apiFetch, getKey, getLoginMode } from '@/lib/api'
+import { apiFetch, hasStoredSession } from '@/lib/api'
 import type { PermissionCode } from '@/lib/contracts.gen'
 import { setMoneyDecimalPlaces } from '@/lib/money'
 import { qk } from '@/lib/query-keys'
@@ -32,6 +32,8 @@ export interface Me {
   money_decimal_places?: number
   /// 站点已完整配置的在线支付网关（`alipay` / `wechat` / `epay` / `stripe`）。
   payment_gateways?: string[]
+  /// 后端是否已启用 ClickHouse 统计分析库；省略时默认视为可用以兼容旧版服务端。
+  stats_available?: boolean
 }
 
 /// 与后端 `console_auth::pinned_portal_key_id` 同语义：受限个人子 key 或委派团队 key 锁定为单 key 视角，
@@ -41,20 +43,28 @@ export function isPinnedPortalKey(me?: Me | null): boolean {
   return me.key_limits?.restricted === true || (me.wallet_user_id ?? me.user_id) !== me.user_id
 }
 
+export async function fetchMe(key?: string): Promise<Me> {
+  const data = await apiFetch<Me>('/api/me', key ? { key } : undefined)
+  if (typeof data.money_decimal_places === 'number') {
+    setMoneyDecimalPlaces(data.money_decimal_places)
+  }
+  return data
+}
+
 export function useMe() {
   useMoneyDecimalPlaces()
   return useQuery({
     queryKey: qk.me,
-    queryFn: async () => {
-      const data = await apiFetch<Me>('/api/me')
-      if (typeof data.money_decimal_places === 'number') {
-        setMoneyDecimalPlaces(data.money_decimal_places)
-      }
-      return data
-    },
-    enabled: getKey() !== null || getLoginMode() === 'account',
+    queryFn: () => fetchMe(),
+    enabled: hasStoredSession(),
     staleTime: 15_000,
   })
+}
+
+/// 后端是否启用了 ClickHouse 统计库：仅当 `/api/me` 显式返回 `false` 时跳过统计查询。
+export function useStatsAvailable(): boolean {
+  const me = useMe()
+  return me.data?.stats_available !== false
 }
 
 export type PermissionScope = 'all' | 'own' | 'denied'

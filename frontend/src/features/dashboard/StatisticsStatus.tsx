@@ -13,7 +13,7 @@ export function StatisticsStatus({ query }: { query: UseQueryResult<TrendResp> }
   const time = query.dataUpdatedAt > 0 ? new Date(query.dataUpdatedAt).toLocaleTimeString(i18n.language, { hour: '2-digit', minute: '2-digit' }) : ''
   const Icon = query.isError || delayed ? AlertTriangle : query.isFetching ? RefreshCw : Clock3
   const label = query.isError ? t('admin:dashboardStatsFailed') : delayed ? t('admin:dashboardStatsDelayed')
-    : query.isPending ? t('common:loading') : t('admin:dashboardStatsUpdated', { time })
+    : query.isLoading ? t('common:loading') : t('admin:dashboardStatsUpdated', { time })
   const eventTime = (value: string | null) => value ? new Date(value).toLocaleString(i18n.language) : t('analysis:notCollected')
   const backlog = delayed
     ? t('analysis:backlog', { n: freshness.pending_events, failed: freshness.failed_events, age: freshness.queue_age_seconds ?? freshness.event_gap_seconds ?? 0 })

@@ -70,7 +70,10 @@ export function AutocompleteInput({
     if (!expanded || !panel.current) return
     const element = panel.current
     let previousPosition = ''
-    const position = () => {
+    let frame = 0
+    let stableFrames = 0
+    const startedAt = performance.now()
+    const position = (settle = false) => {
       const bounds = input.current?.getBoundingClientRect()
       if (!bounds) return
       const viewport = window.visualViewport
@@ -84,32 +87,48 @@ export function AutocompleteInput({
       const upwards = below < 220 && above > below
       const height = Math.min(320, Math.max(0, upwards ? above : below))
       const signature = [x, width, bounds.top, bounds.bottom, height, upwards].join(',')
-      if (signature === previousPosition) return
-      previousPosition = signature
-      Object.assign(element.style, {
-        width: `${width}px`, left: `${x}px`, maxHeight: `${height}px`,
-        top: upwards ? `${bounds.top - 4}px` : `${bounds.bottom + 4}px`,
-        transform: upwards ? 'translateY(-100%)' : 'none',
-      })
+      if (signature !== previousPosition) {
+        previousPosition = signature
+        stableFrames = 0
+        Object.assign(element.style, {
+          width: `${width}px`, left: `${x}px`, maxHeight: `${height}px`,
+          top: upwards ? `${bounds.top - 4}px` : `${bounds.bottom + 4}px`,
+          transform: upwards ? 'translateY(-100%)' : 'none',
+        })
+      } else if (settle) {
+        stableFrames += 1
+      }
+      // 抽屉入场通过 transform 位移锚点且不触发 ResizeObserver：仅在刚展开且位置未连续稳定时短暂跟随，
+      // 稳定后立即停帧，后续交由滚动、视口与尺寸事件按需重定位，空闲态保持 0 Hz。
+      if (settle && stableFrames < 3 && performance.now() - startedAt < 600) {
+        frame = requestAnimationFrame(() => position(true))
+      }
     }
-    position()
+    const schedule = () => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => position(false))
+    }
+    position(true)
     element.showPopover()
     const outside = (event: PointerEvent) => {
       if (!root.current?.contains(event.target as Node)) setOpen(false)
     }
-    // 抽屉通过 transform 入场，ResizeObserver 不会报告位置变化。
-    // 只在候选展开时跟随锚点；位置未变时不写样式，也覆盖滚动和软键盘变化。
-    let frame = 0
-    const follow = () => {
-      position()
-      frame = requestAnimationFrame(follow)
-    }
-    frame = requestAnimationFrame(follow)
+    const observer = new ResizeObserver(schedule)
+    if (input.current) observer.observe(input.current)
     document.addEventListener('pointerdown', outside)
+    window.addEventListener('scroll', schedule, true)
+    window.addEventListener('resize', schedule)
+    window.visualViewport?.addEventListener('resize', schedule)
+    window.visualViewport?.addEventListener('scroll', schedule)
     return () => {
       if (element.matches(':popover-open')) element.hidePopover()
       cancelAnimationFrame(frame)
+      observer.disconnect()
       document.removeEventListener('pointerdown', outside)
+      window.removeEventListener('scroll', schedule, true)
+      window.removeEventListener('resize', schedule)
+      window.visualViewport?.removeEventListener('resize', schedule)
+      window.visualViewport?.removeEventListener('scroll', schedule)
     }
   }, [expanded])
 

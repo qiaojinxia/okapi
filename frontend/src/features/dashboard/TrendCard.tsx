@@ -2,6 +2,7 @@ import { useTranslation } from 'react-i18next'
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/state'
 import { Segmented } from '@/components/ui/segmented'
 import { TimeChart } from '@/components/ui/time-chart'
+import { useStatsAvailable } from '@/hooks/use-auth'
 import type { DashboardTrend } from './types'
 import { describeError } from '@/lib/i18n'
 import { formatCount, formatMoney, formatMoneyAggregate, formatAverageMoney } from '@/lib/money'
@@ -12,6 +13,7 @@ import type { DateRange } from '@/components/ui/date-range'
 export function TrendCard({ days, range, metric, onMetricChange }: { days: number; range?: DateRange | null; metric: DashboardTrend; onMetricChange: (value: DashboardTrend) => void }) {
   const { t, i18n } = useTranslation()
   const locale = i18n.language
+  const statsAvailable = useStatsAvailable()
   // 图表只要逐桶的请求 / 金额 / Token，走精简查询，不必等质量与 Token 构成的完整汇总。
   const q = useDashboardChart(days, range)
   const combined = metric === 'combined'
@@ -52,8 +54,8 @@ export function TrendCard({ days, range, metric, onMetricChange }: { days: numbe
     </div>
     {controls && <div className="ml-auto max-w-full">{controls}</div>}
   </div>
-  return <section data-slot="dashboard-trend" aria-label={title} aria-busy={q.isPending} className="flex min-w-0 flex-[2_1_35rem] flex-col gap-2.5 rounded-xl border border-border bg-card p-3.5 shadow-card">
-    {q.isPending ? <>{head()}<LoadingState className="min-h-60" /></> : q.isError ? <>{head()}<ErrorState message={describeError(q.error)} onRetry={() => void q.refetch()} /></> : !q.data?.data.length ? <>{head()}<EmptyState hint={t('admin:trendEmptyHint')} /></> : <>
+  return <section data-slot="dashboard-trend" aria-label={title} aria-busy={q.isLoading} className="flex min-w-0 flex-[2_1_35rem] flex-col gap-2.5 rounded-xl border border-border bg-card p-3.5 shadow-card">
+    {!statsAvailable ? <>{head()}<EmptyState hint={t('charts:statisticsUnavailable')} /></> : q.isLoading ? <>{head()}<LoadingState className="min-h-60" /></> : q.isError ? <>{head()}<ErrorState message={describeError(q.error)} onRetry={() => void q.refetch()} /></> : !q.data?.data.length ? <>{head()}<EmptyState hint={t('admin:trendEmptyHint')} /></> : <>
       <TimeChart compact fill minPlotHeight={240} resetKey={metric} header={head} data={data} label={title} unit={metric === 'amount' ? 'USD' : label} format={format}
         secondaryAxis={combined ? { unit: 'USD', format: money } : undefined}
         partialBucket={partial}

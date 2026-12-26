@@ -40,6 +40,11 @@ export function getKey(): string | null {
   return readLocal(KEY_STORAGE)
 }
 
+/// 当前浏览器是否持有本地 API Key 或纯 HttpOnly 会话登录态。
+export function hasStoredSession(): boolean {
+  return getKey() !== null || getLoginMode() === 'account'
+}
+
 export function setKey(key: string, mode: 'account' | 'key' = 'key'): void {
   resetAuthContext()
   localStorage.setItem(KEY_STORAGE, key)
@@ -75,6 +80,16 @@ interface ErrorEnvelope {
 /// 统计类 GET 声明接受服务端短缓存（30 s 新鲜 + 过期后秒回旧值并后台刷新），URL 契约不变；
 /// 手动刷新改传 `fresh`（`Cache-Control: no-cache`）回源。
 export const PREFER_CACHED: Readonly<Record<string, string>> = { 'X-Okapi-Prefer-Cached': '1' }
+
+/// 轮询间隔守卫：后端明确返回 501（可选能力未启用，如未接 ClickHouse）或 403（无权）时
+/// 立即停止定时轮询，避免后台持续请求失败接口。
+export function pollWhileAvailable(ms: number) {
+  return (query: { state: { error: unknown } }): number | false => {
+    const error = query.state.error
+    if (error instanceof ApiError && (error.status === 501 || error.status === 403)) return false
+    return ms
+  }
+}
 
 export async function apiFetch<T>(
   path: string,

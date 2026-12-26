@@ -121,7 +121,6 @@
   --animate-slide-in-right: slide-in-right 0.26s cubic-bezier(0.16, 1, 0.3, 1);
   --animate-slide-in-left: slide-in-left 0.26s cubic-bezier(0.16, 1, 0.3, 1);
   --animate-zoom-in: zoom-in 0.18s cubic-bezier(0.16, 1, 0.3, 1);
-  --animate-shimmer: shimmer 1.6s linear infinite;
   --animate-toast-in: toast-in 0.24s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
@@ -203,12 +202,12 @@
     transform: scale(1) translateY(0);
   }
 }
-@keyframes shimmer {
+@keyframes shimmer-sweep {
   from {
-    background-position: 200% 0;
+    transform: translateX(-100%);
   }
   to {
-    background-position: -200% 0;
+    transform: translateX(100%);
   }
 }
 @keyframes toast-in {
@@ -483,7 +482,6 @@
     font-family: var(--font-sans);
     /* 数字等宽：KPI / 表格里的金额跳动时不会左右抖 */
     font-variant-numeric: tabular-nums;
-    text-rendering: optimizeLegibility;
     /* 与选区/滚动条一致的品牌光标色，输入触感收尾一致 */
     caret-color: var(--primary);
     /* 杜绝窄视口横向杂散滚动条，同时不破坏 position: sticky */
@@ -492,6 +490,11 @@
     scrollbar-gutter: stable;
     /* 为粘性顶栏（h-14 = 3.5rem）留足滚动聚焦与锚点跳转净空，避免焦点被遮挡（WCAG 2.4.11） */
     scroll-padding-block-start: 4.5rem;
+  }
+
+  h1,
+  h2 {
+    text-rendering: optimizeLegibility;
   }
 
   body {
@@ -772,15 +775,29 @@ select:not(.appearance-none, [multiple], [size]) {
   }
 }
 
-/* 骨架屏底纹：随主题变换的两档灰度扫光 */
+/* 骨架屏底纹：随主题变换的 GPU 合成扫光（仅 transform，不触发主线程每帧重绘） */
 @utility skeleton-shimmer {
-  background: linear-gradient(
-    90deg,
-    var(--muted) 0%,
-    color-mix(in oklab, var(--muted) 60%, var(--card)) 50%,
-    var(--muted) 100%
-  );
-  background-size: 200% 100%;
+  background-color: var(--muted);
+  &::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(
+      90deg,
+      transparent 0%,
+      color-mix(in oklab, var(--muted) 40%, var(--card)) 50%,
+      transparent 100%
+    );
+    transform: translateX(-100%);
+    animation: shimmer-sweep 1.6s linear infinite;
+    pointer-events: none;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    &::after {
+      animation: none;
+      display: none;
+    }
+  }
 }
 
 .channel-editor,

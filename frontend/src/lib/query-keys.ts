@@ -29,7 +29,8 @@ const publicPricing = ['public-pricing'] as const
 const statsOverview = (days: number) => ['admin', 'stats', 'overview', days] as const
 
 export const qk = {
-  me: ['me'] as const,
+  /// 当前登录身份；独立于 `['me', 'profile' | 'teams' | ...]`，避免失效身份时误伤全部个人子查询。
+  me: ['me', 'identity'] as const,
   myProfile: ['me', 'profile'] as const,
   meAff: ['me', 'aff'] as const,
   keys,

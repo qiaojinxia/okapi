@@ -1,5 +1,5 @@
 import { keepPreviousData, queryOptions } from '@tanstack/react-query'
-import { apiFetch } from '@/lib/api'
+import { apiFetch, pollWhileAvailable } from '@/lib/api'
 import { loadAll } from '@/lib/load-all'
 import { qk } from '@/lib/query-keys'
 import type { EgressBinding, ProxyGroupRow, ProxyRow, TrafficRange, TrafficResp } from './types'
@@ -31,6 +31,6 @@ export const proxyTrafficOptions = (range: TrafficRange) =>
     queryKey: qk.adminProxyTraffic(range),
     queryFn: () => apiFetch<TrafficResp>(`/admin/proxies/traffic?range=${range}`),
     staleTime: 60_000,
-    refetchInterval: 60_000,
+    refetchInterval: pollWhileAvailable(60_000),
     placeholderData: keepPreviousData,
   })

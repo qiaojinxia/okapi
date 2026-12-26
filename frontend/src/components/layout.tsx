@@ -47,7 +47,7 @@ function MobileScrim({ onClose }: { onClose: () => void }) {
       animate={{ opacity: 1, transition: OVERLAY_ENTER }}
       exit={{ opacity: 0, transition: OVERLAY_EXIT }}
       className={cn(
-        'fixed inset-0 z-30 bg-scrim backdrop-blur-[2px] md:hidden',
+        'fixed inset-0 z-30 bg-scrim md:hidden',
         !isPresent && 'pointer-events-none',
       )}
       onClick={onClose}
@@ -60,8 +60,14 @@ function loadCollapsed(): boolean | null {
   return saved === 'rail' ? true : saved === 'full' ? false : null
 }
 
-function revealLateTable({ target, currentTarget, animationName }: React.AnimationEvent<HTMLDivElement>) {
+function observeLateTable(
+  event: React.AnimationEvent<HTMLDivElement>,
+  observerRef: React.MutableRefObject<MutationObserver | null>,
+) {
+  const { target, currentTarget, animationName } = event
   if (target !== currentTarget || animationName !== 'page-enter') return
+  observerRef.current?.disconnect()
+  observerRef.current = null
   const skeleton = currentTarget.querySelector(':is(.list-page, .list-page-section):not([hidden]) > [data-slot="table-skeleton"]')
   if (!skeleton?.parentElement) return
   const list = skeleton.parentElement
@@ -69,9 +75,11 @@ function revealLateTable({ target, currentTarget, animationName }: React.Animati
   const observer = new MutationObserver(() => {
     if (skeleton.parentElement === list) return
     observer.disconnect()
+    if (observerRef.current === observer) observerRef.current = null
     list.querySelector(':is(:scope, :scope > .list-page-section) > [data-slot="table-frame"][data-density]')
       ?.classList.add('motion-safe:animate-panel-enter')
   })
+  observerRef.current = observer
   observer.observe(list, { childList: true })
 }
 
@@ -110,8 +118,18 @@ export function Shell({ nav: rawNav, workspace, children, fitViewport = false, o
   // 入场动画的 key 跟着「正在渲染的叶子路由」走，而不是 resolvedLocation：路由库先把新页面渲染出来，
   // 之后才更新 resolvedLocation，按后者做 key 会让新页面刚挂上就被拆掉重挂一遍。
   const pageKey = useMatches({ select: (matches) => matches[matches.length - 1]?.pathname ?? '' })
-  const [initialPageKey, setInitialPageKey] = useState<string | null>(pageKey)
-  if (initialPageKey !== null && initialPageKey !== pageKey) setInitialPageKey(null)
+  const initialPageKey = useRef<string | null>(pageKey)
+  const animatePageEnter = initialPageKey.current !== pageKey
+  const lateTableObserver = useRef<MutationObserver | null>(null)
+  useEffect(() => {
+    if (initialPageKey.current !== null && initialPageKey.current !== pageKey) {
+      initialPageKey.current = null
+    }
+    return () => {
+      lateTableObserver.current?.disconnect()
+      lateTableObserver.current = null
+    }
+  }, [pageKey])
   const scope = usePermissionScope()
   const canAccess = (item: NavItem) => {
     if (item.permission === undefined) return true
@@ -235,7 +253,7 @@ export function Shell({ nav: rawNav, workspace, children, fitViewport = false, o
         className={cn(
           'fixed inset-y-0 left-0 z-30 flex shrink-0 flex-col border-r border-sidebar-border bg-sidebar-panel text-sidebar-foreground',
           'w-72 max-w-[calc(100dvw-3rem)] transition-[translate] ease-[cubic-bezier(0.2,0,0,1)]',
-          'md:sticky md:top-0 md:h-dvh md:w-[var(--nav-width)] md:translate-x-0 md:overflow-clip md:transition-[width] md:duration-200 md:[&>*]:w-[calc(var(--nav-width)-1px)]',
+          'md:sticky md:top-0 md:h-dvh md:w-[var(--nav-width)] md:translate-x-0 md:overflow-clip md:[&>*]:w-[calc(var(--nav-width)-1px)]',
           mobileOpen ? 'translate-x-0 shadow-drawer duration-250' : '-translate-x-full duration-180',
         )}
       >
@@ -306,8 +324,8 @@ export function Shell({ nav: rawNav, workspace, children, fitViewport = false, o
             {/* 仅换页时重播入场过渡：同页筛选 / 分页 / 切参数不重播 */}
             <div
               key={pageKey}
-              className={cn(initialPageKey === null && 'motion-safe:animate-page-enter', fitActive && 'min-h-0 flex-1')}
-              onAnimationEnd={revealLateTable}
+              className={cn(animatePageEnter && 'motion-safe:animate-page-enter', fitActive && 'min-h-0 flex-1')}
+              onAnimationEnd={(event) => observeLateTable(event, lateTableObserver)}
             >
               {children}
             </div>

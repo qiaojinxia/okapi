@@ -1,7 +1,10 @@
 import { createFileRoute, redirect } from '@tanstack/react-router'
 import { AuthEntryError, AuthEntryPage } from '@/features/auth/AuthEntryPage'
 import { LoadingState } from '@/components/ui/state'
-import { ApiError, apiFetch, clearKey, getKey, getLoginMode } from '@/lib/api'
+import { fetchMe } from '@/hooks/use-auth'
+import { ApiError, clearKey, getKey, getLoginMode } from '@/lib/api'
+import { queryClient } from '@/lib/query-client'
+import { qk } from '@/lib/query-keys'
 
 export const Route = createFileRoute('/')({
   beforeLoad: async ({ location }) => {
@@ -14,7 +17,13 @@ export const Route = createFileRoute('/')({
       return
     }
     try {
-      await apiFetch('/api/me', key ? { key } : undefined)
+      // 写入 qk.me 缓存，随后重定向到 /portal 时 useMe 直接复用，省去一次重复 /api/me 往返。
+      await queryClient.fetchQuery({
+        queryKey: qk.me,
+        queryFn: () => fetchMe(key ?? undefined),
+        staleTime: 15_000,
+        retry: false,
+      })
     } catch (error) {
       // Only an authentication rejection invalidates the saved credential.
       // Network/5xx failures must not log the user out or create redirect loops.

@@ -72,12 +72,14 @@ mod user_management;
 
 use axum::Router;
 use axum::extract::Request;
-use axum::http::{Method, header};
+use axum::http::{Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use okapi_engine::state::AppState;
 use okapi_kernel::config::Config;
+use std::time::Duration;
+use tower_http::classify::ServerErrorsFailureClass;
 use tower_http::trace::TraceLayer;
 
 /// PATCH 补丁字段的三态解码：字段缺省 = 不改（`None`），显式 `null` = 置空
@@ -199,6 +201,18 @@ async fn bound_console_request(req: Request, next: Next) -> Response {
     }
 }
 
+/// 控制台的 501（例如未启用 ClickHouse 时的 `stats_disabled`）属于预期能力边界而非服务端故障，
+/// 不记为 ERROR，避免把运维错误日志环缓冲与 Redis 错误队列刷满。
+fn log_response_failure(class: &ServerErrorsFailureClass, latency: Duration) {
+    if matches!(
+        class,
+        ServerErrorsFailureClass::StatusCode(status) if *status == StatusCode::NOT_IMPLEMENTED
+    ) {
+        return;
+    }
+    tracing::error!(classification = %class, latency = ?latency, "response failed");
+}
+
 /// 组装路由（集成测试直接复用）。按域拆分子路由见 [`routes`]，与 IMPLEMENTATION §11.6
 /// 的接口面清单一一对应：供应商接入 / 定价配置 / 用户与权限 / 运维统计 / 用户自助 / 认证。
 pub fn router(state: AppState) -> Router {
@@ -229,7 +243,15 @@ pub fn router(state: AppState) -> Router {
         .layer(axum::middleware::from_fn(
             okapi_kernel::security_headers::apply,
         ))
-        .layer(TraceLayer::new_for_http().make_span_with(okapi_kernel::clients::request_span))
+        .layer(
+            TraceLayer::new_for_http()
+                .make_span_with(okapi_kernel::clients::request_span)
+                .on_failure(
+                    |class: ServerErrorsFailureClass, latency: Duration, _span: &tracing::Span| {
+                        log_response_failure(&class, latency);
+                    },
+                ),
+        )
         .layer(axum::middleware::from_fn(
             okapi_kernel::trace_context::propagate,
         ))

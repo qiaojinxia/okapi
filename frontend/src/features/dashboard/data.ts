@@ -2,7 +2,7 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import type { ChannelIssueFilter } from '@/features/channels/types'
 import { cubeParams } from '@/lib/cube'
 import type { InventoryResp, TrendResp } from '@/lib/cube'
-import { usePermission } from '@/hooks/use-auth'
+import { usePermission, useStatsAvailable } from '@/hooks/use-auth'
 import { apiFetch, PREFER_CACHED } from '@/lib/api'
 import { qk } from '@/lib/query-keys'
 import type { RankingMetric } from './types'
@@ -64,12 +64,13 @@ export const channelIssues = (['auto_disabled', 'no_key'] as const satisfies rea
 
 export function useDashboardInventory() {
   const can = usePermission()
+  const statsAvailable = useStatsAvailable()
   return useQuery({
     queryKey: qk.statsInventory,
     queryFn: ({ client, queryKey }) => apiFetch<InventoryResp>('/admin/stats/inventory', {
       fresh: freshQueries > 0 || client.getQueryState(queryKey)?.isInvalidated,
     }),
-    enabled: can('billing.read'),
+    enabled: can('billing.read') && statsAvailable,
     staleTime: 60_000,
     retry: false,
   })
@@ -77,7 +78,8 @@ export function useDashboardInventory() {
 
 export function useDashboardOverview(days: number, range?: DateRange | null) {
   const can = usePermission()
-  const enabled = can('billing.read')
+  const statsAvailable = useStatsAvailable()
+  const enabled = can('billing.read') && statsAvailable
   const params = cubeParams(dashboardSearch(days, range), { cached: 'true' })
   const query = useQuery({ queryKey: dashboardOverviewKey(days, range), queryFn: () => dashboardFetch<OverviewResp>(`/admin/stats/overview?${params}`), enabled, staleTime: DASHBOARD_STALE_TIME, placeholderData: keepPreviousData, retry: false })
   // 切换时只沿用服务端的「今天」维持日期选择器，不沿用任何统计窗口。
@@ -97,11 +99,12 @@ export function useDashboardOverview(days: number, range?: DateRange | null) {
 /// 上期数据不再变化，缓存久一些，页面刷新也不跟着重查。
 export function useDashboardPreviousOverview(days: number, current?: OverviewResp['calendar']) {
   const can = usePermission()
+  const statsAvailable = useStatsAvailable()
   const range = current && days > 1 ? previousRange(current.start_date, days) : null
   return useQuery({
     queryKey: range ? dashboardOverviewKey(days, range) : qk.statsOverviewPrevious(days),
     queryFn: () => dashboardFetch<OverviewResp>(`/admin/stats/overview?${cubeParams(dashboardSearch(days, range), { cached: 'true' })}`),
-    enabled: can('billing.read') && range !== null,
+    enabled: can('billing.read') && statsAvailable && range !== null,
     staleTime: 5 * 60_000,
     retry: false,
   })
@@ -116,13 +119,15 @@ function previousRange(start: string, days: number): DateRange | null {
 
 export function useDashboardChart(days: number, range?: DateRange | null) {
   const can = usePermission()
+  const statsAvailable = useStatsAvailable()
   const params = dashboardChartParams(days, range)
-  return useQuery({ queryKey: qk.statsTrend(params), queryFn: () => dashboardFetch<TrendResp>(`/admin/stats/trend?${params}`), enabled: can('billing.read'), staleTime: DASHBOARD_STALE_TIME, retry: false })
+  return useQuery({ queryKey: qk.statsTrend(params), queryFn: () => dashboardFetch<TrendResp>(`/admin/stats/trend?${params}`), enabled: can('billing.read') && statsAvailable, staleTime: DASHBOARD_STALE_TIME, retry: false })
 }
 
 // 费用、质量与 Token 构成共用一次完整汇总查询，保持相同时间窗与数据口径。
 export function useDashboardUsage(days: number, range?: DateRange | null) {
   const can = usePermission()
+  const statsAvailable = useStatsAvailable()
   const params = dashboardTrendParams(days, range)
-  return useQuery({ queryKey: qk.statsTrend(params), queryFn: () => dashboardFetch<TrendResp>(`/admin/stats/trend?${params}`), enabled: can('billing.read'), staleTime: DASHBOARD_STALE_TIME, retry: false })
+  return useQuery({ queryKey: qk.statsTrend(params), queryFn: () => dashboardFetch<TrendResp>(`/admin/stats/trend?${params}`), enabled: can('billing.read') && statsAvailable, staleTime: DASHBOARD_STALE_TIME, retry: false })
 }

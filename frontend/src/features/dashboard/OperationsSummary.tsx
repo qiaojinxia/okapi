@@ -5,6 +5,7 @@ import { CircleHelp } from 'lucide-react'
 import { ErrorState } from '@/components/ui/state'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tooltip } from '@/components/ui/tooltip'
+import { useStatsAvailable } from '@/hooks/use-auth'
 import { describeError } from '@/lib/i18n'
 import { formatBp, formatCount, formatMoneyAggregate } from '@/lib/money'
 import { useDashboardUsage } from './data'
@@ -38,6 +39,7 @@ export function OperationsSummary({ days, range }: { days: number; range?: DateR
   const [costExpanded, setCostExpanded] = useState(false)
   const costPanelId = useId()
   const locale = i18n.language
+  const statsAvailable = useStatsAvailable()
   const query = useDashboardUsage(days, range)
   const search = dashboardSearch(days, range)
   const total = query.isError ? undefined : query.data?.total
@@ -77,7 +79,7 @@ export function OperationsSummary({ days, range }: { days: number; range?: DateR
     {
       label: t('charts:ttftLabel'), name: t('analytics:ttft'), ...ttft, measure: 'ttft',
       hint: ttftSamples > 0 ? t('charts:ttftHint', { count: ttftSamples }) : t('charts:ttftUnavailable'),
-      sub: ttftSamples > 0 ? sampleText(ttftSamples) : query.isPending ? undefined : t(query.isError ? 'charts:statisticsUnavailable' : 'charts:ttftNoSamples'),
+      sub: ttftSamples > 0 ? sampleText(ttftSamples) : query.isLoading ? undefined : t(query.isError || !statsAvailable ? 'charts:statisticsUnavailable' : 'charts:ttftNoSamples'),
     },
     { label: t('charts:metric_latency'), ...latency, measure: 'latency', hint: hasRequests ? t('admin:dashboardLatencyCaption') : undefined },
     {
@@ -104,20 +106,20 @@ export function OperationsSummary({ days, range }: { days: number; range?: DateR
     )}>
       <dt className="text-xs text-muted-foreground">{label}</dt>
       <dd className={cn('text-[17px] leading-6 font-semibold tabular-nums', rate?.tone === 'warn' && 'text-warning-ink', rate?.tone === 'bad' && 'text-destructive-ink')}>
-        {query.isPending ? <Skeleton className="h-6 w-16 max-w-full" /> : measure && query.isSuccess ? <Tooltip content={hint ?? ''}><Link to="/admin/stats" search={{ ...search, measure }} aria-label={t('admin:dashboardOpenMetric', { label: name ?? label, value: shown })} className="outline-none transition-[color,background-color] after:absolute after:inset-0 hover:text-primary focus-visible:after:rounded focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-primary/70">
+        {query.isLoading ? <Skeleton className="h-6 w-16 max-w-full" /> : measure && query.isSuccess ? <Tooltip content={hint ?? ''}><Link to="/admin/stats" search={{ ...search, measure }} aria-label={t('admin:dashboardOpenMetric', { label: name ?? label, value: shown })} className="outline-none transition-[color,background-color] after:absolute after:inset-0 hover:text-primary focus-visible:after:rounded focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-primary/70">
           {content}
         </Link></Tooltip> : content}
       </dd>
-      {query.isPending && (measure === 'error_rate' || measure === 'ttft') && <Skeleton className="h-4 w-20 max-w-full" />}
+      {query.isLoading && (measure === 'error_rate' || measure === 'ttft') && <Skeleton className="h-4 w-20 max-w-full" />}
       {sub && <p className="text-xs text-muted-foreground">{sub}</p>}
       {/* 成功率只给数值上色，与门户总览一致；进度条只留给成本覆盖率 */}
       {rate && meter && <div aria-hidden className="mt-1 h-1 overflow-hidden rounded-full bg-muted"><div className={cn('h-full rounded-full', rate.tone === 'good' ? 'bg-success' : rate.tone === 'warn' ? 'bg-warning' : 'bg-destructive')} style={{ width: `${rate.pct}%` }} /></div>}
     </div>
   }
-  return <section className="@container/quality min-w-0 overflow-hidden rounded-xl border border-border bg-card shadow-card" aria-label={t('admin:dashboardOperations')} aria-busy={query.isPending}>
+  return <section className="@container/quality min-w-0 overflow-hidden rounded-xl border border-border bg-card shadow-card" aria-label={t('admin:dashboardOperations')} aria-busy={query.isLoading}>
     <header className="flex flex-wrap items-center gap-x-2 gap-y-0.5 border-b border-border/70 px-2.5 py-1 sm:gap-x-3 sm:px-3.5 sm:py-1.5">
       <h2 className="text-[15px] font-semibold">{t('admin:dashboardQuality')}</h2>
-      <StatisticsStatus query={query} />
+      {statsAvailable && <StatisticsStatus query={query} />}
       <div className="ml-auto flex items-center gap-x-1.5 sm:gap-x-3">
         <Tooltip content={partialCost && !costExpanded ? t('admin:dashboardPartialCost') : ''}>
           <button type="button" aria-expanded={costExpanded} aria-controls={costPanelId} onClick={() => setCostExpanded(expanded => !expanded)} className="disclosure-trigger disclosure-inline text-muted-foreground">

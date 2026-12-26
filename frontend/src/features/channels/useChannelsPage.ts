@@ -1,7 +1,7 @@
 import { useMutation, useMutationState, useQuery, useQueryClient, type Mutation, type UseMutationOptions } from '@tanstack/react-query'
 import { getRouteApi } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
-import { useMe, usePermission } from '@/hooks/use-auth'
+import { useMe, usePermission, useStatsAvailable } from '@/hooks/use-auth'
 import { invalidateChannels } from '@/lib/invalidate'
 import { useWorkspaceEditor } from '@/hooks/use-workspace-editor'
 import { useTranslation } from 'react-i18next'
@@ -213,7 +213,7 @@ export function useChannelsPage() {
     })
   }
 
-  const canReadStats = can('billing.read')
+  const canReadStats = can('billing.read') && useStatsAvailable()
   const health = useChannelHealth24h(canReadStats)
   const usage = useChannelUsage(canReadStats)
   const healthRows = canReadStats && health.isSuccess ? health.data.data : undefined

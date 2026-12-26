@@ -141,6 +141,7 @@ pub async fn me(
         "permissions": permissions,
         "money_decimal_places": money_decimal_places,
         "payment_gateways": payment_gateways,
+        "stats_available": state.ch.is_some(),
     })))
 }
 

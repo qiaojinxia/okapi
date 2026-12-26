@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { Skeleton } from '@/components/ui/skeleton'
 import { ErrorState } from '@/components/ui/state'
 import { Tooltip } from '@/components/ui/tooltip'
+import { usePermission, useStatsAvailable } from '@/hooks/use-auth'
 import { describeError } from '@/lib/i18n'
 import { formatCount } from '@/lib/money'
 import { cn } from '@/lib/utils'
@@ -40,7 +41,10 @@ function Cell({ label, value, sub, tooltip, summary, to, tone }: {
 export function InventoryGrid() {
   const { t, i18n } = useTranslation()
   const locale = i18n.language
+  const can = usePermission()
+  const statsAvailable = useStatsAvailable()
   const q = useDashboardInventory()
+  if (!can('billing.read') || !statsAvailable) return null
   const frame = 'grid grid-cols-2 gap-px overflow-hidden rounded-[10px] border border-border bg-border'
   if (q.isError) return <section aria-label={t('admin:dashboardInventory')}><ErrorState message={describeError(q.error)} onRetry={() => void q.refetch()} /></section>
   if (!q.data) return <section aria-label={t('admin:dashboardInventory')} aria-busy className={frame}>

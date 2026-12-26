@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { ErrorState, LoadingState } from '@/components/ui/state'
 import { Tooltip } from '@/components/ui/tooltip'
 import { Tabs } from '@/components/ui/tabs'
+import { usePermission, useStatsAvailable } from '@/hooks/use-auth'
 import type { BreakdownResp } from '@/lib/cube'
 import { describeError } from '@/lib/i18n'
 import { formatBp, formatCount, formatMoney, formatMoneyAggregate } from '@/lib/money'
@@ -22,9 +23,12 @@ import { maskEmails } from '@/lib/mask'
 function Ranking({ days, range, by, metric, onMetricChange }: { days: number; range?: DateRange | null; by: 'model' | 'channel'; metric: RankingMetric; onMetricChange: (metric: RankingMetric) => void }) {
   const { t, i18n } = useTranslation()
   const locale = i18n.language
+  const can = usePermission()
+  const statsAvailable = useStatsAvailable()
+  const enabled = can('billing.read') && statsAvailable
   const params = dashboardBreakdownParams(days, by, metric, range)
   const search = dashboardSearch(days, range)
-  const query = useQuery({ queryKey: qk.statsBreakdown(params), queryFn: () => dashboardFetch<BreakdownResp>(`/admin/stats/breakdown?${params}`), staleTime: DASHBOARD_STALE_TIME, retry: false })
+  const query = useQuery({ queryKey: qk.statsBreakdown(params), queryFn: () => dashboardFetch<BreakdownResp>(`/admin/stats/breakdown?${params}`), enabled, staleTime: DASHBOARD_STALE_TIME, retry: false })
   const title = metric === 'amount' ? t(by === 'model' ? 'portal:modelSnapshot' : 'admin:dashboardChannelRanking') : t(`admin:dashboardRanking_${by}_${metric}`)
   const data = query.isError ? undefined : query.data
   const rows = data?.data ?? []
@@ -39,7 +43,7 @@ function Ranking({ days, range, by, metric, onMetricChange }: { days: number; ra
     const name = row.label || (by === 'model' ? row.key || t('analysis:notCollected') : (row.channel_id ?? 0) > 0 ? t('admin:dashboardUnnamedChannel', { id: row.channel_id }) : t('admin:dashboardUnassignedChannel'))
     return by === 'channel' ? maskEmails(name) : name
   }
-  return <div role="region" aria-label={title} aria-busy={query.isPending} className="flex min-w-0 flex-col gap-2">
+  return <div role="region" aria-label={title} aria-busy={query.isLoading} className="flex min-w-0 flex-col gap-2">
     <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
       <div className="flex min-w-0 flex-col gap-0.5">
         <span className="flex flex-wrap items-center text-xs text-muted-foreground">
@@ -55,7 +59,7 @@ function Ranking({ days, range, by, metric, onMetricChange }: { days: number; ra
       </div>
       <Link to="/admin/stats" disabled={!query.isSuccess} search={{ ...search, view: 'breakdown', by, metric: metric === 'amount' ? undefined : metric }} className={`${HEAD_LINK} aria-disabled:pointer-events-none aria-disabled:opacity-50`}>{t('admin:dashboardViewAll')}</Link>
     </div>
-    {query.isError ? <ErrorState message={describeError(query.error)} onRetry={() => void query.refetch()} /> : query.isPending ? <LoadingState className="min-h-60" /> : rows.length === 0 ? <p className="py-6 text-xs text-muted-foreground">{t('admin:trendEmptyHint')}</p> : <>
+    {!enabled ? <p className="py-6 text-xs text-muted-foreground">{t('charts:statisticsUnavailable')}</p> : query.isError ? <ErrorState message={describeError(query.error)} onRetry={() => void query.refetch()} /> : query.isLoading ? <LoadingState className="min-h-60" /> : rows.length === 0 ? <p className="py-6 text-xs text-muted-foreground">{t('admin:trendEmptyHint')}</p> : <>
       <ol aria-label={title} className="flex flex-col gap-2">
         {visible.map((row, index) => {
           const name = nameOf(row)

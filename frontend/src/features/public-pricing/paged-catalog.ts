@@ -27,11 +27,12 @@ export function catalogParams(search: CatalogSearch): string {
 }
 
 // Expand group metadata only for this model page. Never follow the models' next_offset.
-export async function loadModelPage(params: string, key: string, signal?: AbortSignal): Promise<ModelPage> {
+export async function loadModelPage(params: string, key?: string, signal?: AbortSignal): Promise<ModelPage> {
   const query = new URLSearchParams(params)
   query.set('group_limit', '100')
   const offset = Number(query.get('offset') ?? 0)
-  const first = await apiFetch<ModelPage>(`/api/pricing?${query}`, { key, signal })
+  const init = key ? { key, signal } : { signal }
+  const first = await apiFetch<ModelPage>(`/api/pricing?${query}`, init)
   if (!pagination(first, first.models.length, offset) || first.limit !== Number(query.get('limit'))) throw invalid()
   const models = first.models.map((model) => ({ ...model, groups: [...model.groups], chat_endpoints_by_group: model.chat_endpoints_by_group && { ...model.chat_endpoints_by_group } }))
   if (new Set(models.map((m) => m.model)).size !== models.length) throw invalid()
@@ -43,7 +44,7 @@ export async function loadModelPage(params: string, key: string, signal?: AbortS
     if (!meta.has_more) break
     groupOffset = meta.next_offset!
     query.set('group_offset', String(groupOffset))
-    response = await apiFetch<ModelPage>(`/api/pricing?${query}`, { key, signal })
+    response = await apiFetch<ModelPage>(`/api/pricing?${query}`, init)
     if (response.pricing_epoch !== first.pricing_epoch || !pagination(response, response.models.length, offset, first.total)
       || response.models.length !== models.length) throw invalid()
     for (let i = 0; i < models.length; i++) {
@@ -59,8 +60,9 @@ export async function loadModelPage(params: string, key: string, signal?: AbortS
 }
 
 // Facet pages contain only counts, never model objects. Counts remain independent of the card page.
-export async function loadCatalogStatistics(key: string, signal?: AbortSignal): Promise<CatalogStatistics> {
-  const first = await apiFetch<CatalogStatistics>('/api/pricing/stats?vendor_limit=100', { key, signal })
+export async function loadCatalogStatistics(key?: string, signal?: AbortSignal): Promise<CatalogStatistics> {
+  const init = key ? { key, signal } : { signal }
+  const first = await apiFetch<CatalogStatistics>('/api/pricing/stats?vendor_limit=100', init)
   if (!Number.isSafeInteger(first.total) || first.total < 0 || !Array.isArray(first.capabilities) || typeof first.has_context !== 'boolean') throw invalid()
   const vendors = [...first.vendors]
   let response = first, offset = 0
@@ -69,7 +71,7 @@ export async function loadCatalogStatistics(key: string, signal?: AbortSignal): 
     if (!meta) throw invalid()
     if (!meta.has_more) break
     offset = meta.next_offset!
-    response = await apiFetch<CatalogStatistics>(`/api/pricing/stats?vendor_limit=100&vendor_offset=${offset}`, { key, signal })
+    response = await apiFetch<CatalogStatistics>(`/api/pricing/stats?vendor_limit=100&vendor_offset=${offset}`, init)
     if (response.pricing_epoch !== first.pricing_epoch || response.total !== first.total) throw invalid()
     vendors.push(...response.vendors)
   }
@@ -89,7 +91,7 @@ export function catalogVendors(statistics?: CatalogStatistics) {
   return [...map.values()].sort((a, b) => a.vendor.id === 'other' ? 1 : b.vendor.id === 'other' ? -1 : b.count - a.count || a.vendor.name.localeCompare(b.vendor.name))
 }
 
-export async function loadCatalogModel(id: string, key: string, signal?: AbortSignal): Promise<ModelPage> {
+export async function loadCatalogModel(id: string, key?: string, signal?: AbortSignal): Promise<ModelPage> {
   const result = await loadModelPage(new URLSearchParams({ model: id, limit: '1', offset: '0' }).toString(), key, signal)
   if (result.total > 1 || result.models.some((m) => m.model !== id)) throw invalid()
   return result

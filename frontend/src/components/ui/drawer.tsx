@@ -203,7 +203,7 @@ function DrawerLayer({
         initial={{ opacity: 0 }}
         animate={{ opacity: 1, transition: reduced ? REDUCED_FADE : OVERLAY_ENTER }}
         exit={{ opacity: 0, transition: reduced ? REDUCED_FADE : OVERLAY_EXIT }}
-        className="absolute inset-0 bg-scrim backdrop-blur-[2px]"
+        className="absolute inset-0 bg-scrim"
         onClick={onRequestClose}
       />
       <m.aside

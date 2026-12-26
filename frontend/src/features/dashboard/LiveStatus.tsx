@@ -1,7 +1,8 @@
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Tooltip } from '@/components/ui/tooltip'
-import { apiFetch } from '@/lib/api'
+import { usePermission } from '@/hooks/use-auth'
+import { apiFetch, pollWhileAvailable } from '@/lib/api'
 import { describeError } from '@/lib/i18n'
 import { formatBp, formatCount, formatMoneyAggregate } from '@/lib/money'
 import { qk } from '@/lib/query-keys'
@@ -16,12 +17,15 @@ interface RealtimeResp {
 export function LiveStatus() {
   const { t, i18n } = useTranslation()
   const locale = i18n.language
+  const allowed = usePermission()('billing.read')
   const q = useQuery({
     queryKey: qk.statsRealtime,
     queryFn: () => apiFetch<RealtimeResp>('/admin/stats/realtime?window=60'),
-    refetchInterval: 5_000,
+    enabled: allowed,
+    refetchInterval: allowed ? pollWhileAvailable(5_000) : false,
     retry: false,
   })
+  if (!allowed) return null
   const frame = (children: React.ReactNode) => <span role="region" aria-label={t('admin:dashboardLive')} className="inline-flex">{children}</span>
   if (q.isError) return frame(<span role="alert" className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5 text-warning-ink">
     <span aria-hidden className="size-[7px] shrink-0 rounded-full bg-warning" />

@@ -11,6 +11,7 @@ import { EmptyState, ErrorState, LoadingState } from '@/components/ui/state'
 import { TBody, THead, Table, Td, Th, Tr } from '@/components/ui/table'
 import { TimeChart } from '@/components/ui/time-chart'
 import { byteScale, formatBytes, formatCount } from '@/features/monitor/format'
+import { useStatsAvailable } from '@/hooks/use-auth'
 import { chartColor } from '@/lib/chart'
 import { describeError } from '@/lib/i18n'
 import { proxyOptions, proxyTrafficOptions } from './options'
@@ -47,7 +48,8 @@ export function TrafficPanel() {
   const locale = i18n.language
   const [range, setRange] = useState<TrafficRange>('24h')
   const [proxy, setProxy] = useState('')
-  const traffic = useQuery(proxyTrafficOptions(range))
+  const statsAvailable = useStatsAvailable()
+  const traffic = useQuery({ ...proxyTrafficOptions(range), enabled: statsAvailable, retry: false })
   const names = useQuery(proxyOptions())
   const labels = new Map(names.data?.map(({ id, name }) => [id, name]))
   const nameOf = (id: number) => labels.get(id) ?? `#${id}`
@@ -76,6 +78,9 @@ export function TrafficPanel() {
     </div>
   )
 
+  if (!statsAvailable) {
+    return <EmptyState title={t('charts:statisticsUnavailable')} />
+  }
   if (traffic.isError) {
     return (
       <>

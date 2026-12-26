@@ -17,8 +17,8 @@ import { Table, THead, TBody, Tr, Th, Td } from '@/components/ui/table'
 import { roleLabel } from '@/lib/roles'
 import { ActiveSessionsCard } from '@/features/security/ActiveSessionsCard'
 import { RecentLoginsCard } from '@/features/security/RecentLoginsCard'
-import { useMe } from '@/hooks/use-auth'
-import { apiFetch, PREFER_CACHED } from '@/lib/api'
+import { useMe, useStatsAvailable } from '@/hooks/use-auth'
+import { apiFetch, pollWhileAvailable, PREFER_CACHED } from '@/lib/api'
 import { describeError } from '@/lib/i18n'
 import { formatCount, formatMoney } from '@/lib/money'
 import { qk } from '@/lib/query-keys'
@@ -33,6 +33,7 @@ const routeApi = getRouteApi('/portal/profile')
 export function ProfilePage() {
   const { t, i18n } = useTranslation()
   const me = useMe()
+  const statsAvailable = useStatsAvailable()
   const search = routeApi.useSearch(), navigate = routeApi.useNavigate()
   const tab = search.tab ?? 'activity'
   const profile = useQuery({ queryKey: qk.myProfile, enabled: me.data?.has_web_session === true, retry: false, staleTime: 60_000, queryFn: () => apiFetch<AccountProfile>('/api/me/profile') })
@@ -44,8 +45,8 @@ export function ProfilePage() {
     // 一整年的日历热力图：服务端短缓存即可（`X-Okapi-Prefer-Cached`，URL 契约不变），停留时 5 分钟补一次就够
     queryFn: () => apiFetch<ActivityResponse>(`/api/me/stats/activity?scope=${scope}${year === undefined ? '' : `&year=${year}`}`, { headers: PREFER_CACHED }),
     retry: false,
-    enabled: usageScope.ready && tab === 'activity',
-    refetchInterval: 5 * 60_000,
+    enabled: usageScope.ready && tab === 'activity' && statsAvailable,
+    refetchInterval: statsAvailable ? pollWhileAvailable(5 * 60_000) : false,
   })
   const currentYear = Number(query.data?.today.slice(0, 4) ?? new Date().getUTCFullYear())
   const selectedYear = year ?? query.data?.year ?? currentYear
@@ -99,7 +100,7 @@ export function ProfilePage() {
               </div>
             </div>
           </div>
-          {query.isPending ? <LoadingState /> : query.isError ? <ErrorState message={describeError(query.error)} onRetry={() => void query.refetch()} />
+          {!statsAvailable ? <EmptyState title={t('charts:statisticsUnavailable')} /> : query.isPending ? <LoadingState /> : query.isError ? <ErrorState message={describeError(query.error)} onRetry={() => void query.refetch()} />
             : <ActivityContent key={`${query.data.scope}-${query.data.year}`} data={query.data} />}
         </div>
       </TabPanel>

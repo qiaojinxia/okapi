@@ -1,5 +1,5 @@
 import { keepPreviousData, useQueries, useQuery } from '@tanstack/react-query'
-import { usePermission, usePermissionScope } from '@/hooks/use-auth'
+import { usePermission, usePermissionScope, useStatsAvailable } from '@/hooks/use-auth'
 import { BAD_BP as CHANNEL_ALERT_BP } from '@/lib/health'
 import { Link } from '@tanstack/react-router'
 import { ChevronRight, TriangleAlert } from 'lucide-react'
@@ -8,7 +8,7 @@ import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
 import { Tooltip } from '@/components/ui/tooltip'
 import type { ReconResp } from '@/features/ops/ReconciliationCard'
-import { apiFetch } from '@/lib/api'
+import { apiFetch, pollWhileAvailable } from '@/lib/api'
 import { loadAll } from '@/lib/load-all'
 import { qk } from '@/lib/query-keys'
 import { cn } from '@/lib/utils'
@@ -62,7 +62,7 @@ function useDashboardHealth() {
     queryFn: () => apiFetch<Diagnose>('/admin/diagnose'),
     enabled,
     staleTime: 15_000,
-    refetchInterval: enabled ? 30_000 : false,
+    refetchInterval: enabled ? pollWhileAvailable(30_000) : false,
     retry: false,
   })
 }
@@ -138,6 +138,7 @@ function useAttention(days: number, independentWindow: boolean) {
   const can = usePermission()
   const scope = usePermissionScope()('channel.read')
   const canBilling = can('billing.read')
+  const statsAvailable = useStatsAvailable()
   const canPricing = can('pricing.read')
   const canAllChannels = scope === 'all'
   const inventory = useDashboardInventory()
@@ -154,7 +155,7 @@ function useAttention(days: number, independentWindow: boolean) {
     // 只要错误率 ≥ 5% 的渠道（含没选到渠道的 id=0 桶）：交给后端先筛再取前 100。以前取请求量前 20
     // 再在这里筛，排在 20 名以外的故障渠道永远不提醒
     queryFn: () => dashboardCachedFetch<{ data: ChannelStat[] }>(`/admin/stats/channels?days=${days}&limit=100&min_error_bp=${CHANNEL_ALERT_BP}`),
-    enabled: canBilling,
+    enabled: canBilling && statsAvailable,
     staleTime: 60_000,
     placeholderData: keepPreviousData,
     retry: false,

@@ -41,7 +41,12 @@ export function Table({
   useLayoutEffect(() => {
     const viewport = wrapper.current, content = table.current
     if (!viewport || !content) return
+    let lastScrollLeft = viewport.scrollLeft
+    let scrollFrame = 0
+    let lastPinnedHeight = ''
+    let lastPinnedWidth = ''
     const measure = () => {
+      lastScrollLeft = viewport.scrollLeft
       const next = {
         horizontal: viewport.scrollWidth > viewport.clientWidth + 1,
         vertical: viewport.scrollHeight > viewport.clientHeight + 1,
@@ -53,9 +58,26 @@ export function Table({
     const head = stickyHeader ? content.tHead : null
     const first = stickyFirstColumn ? content.querySelector('tr > :first-child:not([colspan])') : null
     const resize = () => {
-      if (head) viewport.style.setProperty('--table-pinned-height', `${head.getBoundingClientRect().height}px`)
-      if (first) viewport.style.setProperty('--table-pinned-width', `${first.getBoundingClientRect().width}px`)
+      // 先批量读布局，再按变化写 CSS 变量，避免交替读写触发布局抖动。
+      const nextHeight = head ? `${head.getBoundingClientRect().height}px` : ''
+      const nextWidth = first ? `${first.getBoundingClientRect().width}px` : ''
+      if (head && nextHeight !== lastPinnedHeight) {
+        viewport.style.setProperty('--table-pinned-height', nextHeight)
+        lastPinnedHeight = nextHeight
+      }
+      if (first && nextWidth !== lastPinnedWidth) {
+        viewport.style.setProperty('--table-pinned-width', nextWidth)
+        lastPinnedWidth = nextWidth
+      }
       measure()
+    }
+    const onScroll = () => {
+      // 纯纵向滚动不会改变横向翻列按钮状态，直接跳过避免长表滚动时每帧触发测量。
+      if (viewport.scrollLeft === lastScrollLeft || scrollFrame !== 0) return
+      scrollFrame = requestAnimationFrame(() => {
+        scrollFrame = 0
+        measure()
+      })
     }
     resize()
     const observer = new ResizeObserver(resize)
@@ -63,9 +85,13 @@ export function Table({
     observer.observe(content)
     if (head) observer.observe(head)
     if (first) observer.observe(first)
-    viewport.addEventListener('scroll', measure, { passive: true })
-    return () => { observer.disconnect(); viewport.removeEventListener('scroll', measure) }
-  }, [scroll.horizontal, stickyHeader, stickyFirstColumn])
+    viewport.addEventListener('scroll', onScroll, { passive: true })
+    return () => {
+      cancelAnimationFrame(scrollFrame)
+      observer.disconnect()
+      viewport.removeEventListener('scroll', onScroll)
+    }
+  }, [stickyHeader, stickyFirstColumn])
   useLayoutEffect(() => {
     if (scrollResetKey !== undefined && wrapper.current) wrapper.current.scrollTop = 0
   }, [scrollResetKey])
@@ -152,7 +178,7 @@ export function Tr({ className, selected = false, ...props }: TrProps) {
     <tr
       data-selected={selected || undefined}
       className={cn(
-        'group/row transition-[background-color,box-shadow] duration-150 hover:bg-accent/50 data-[selected]:bg-primary-subtle data-[selected]:shadow-[inset_3px_0_0_var(--primary)] data-[selected]:hover:bg-primary-soft',
+        'group/row transition-colors duration-100 hover:bg-accent/50 data-[selected]:bg-primary-subtle data-[selected]:shadow-[inset_3px_0_0_var(--primary)] data-[selected]:hover:bg-primary-soft',
         className,
       )}
       {...props}

@@ -106,14 +106,24 @@ export function Tooltip({ content, side = 'top', openOnClick = false, disabledLa
   useLayoutEffect(() => {
     const tip = popup.current, trigger = anchor.current
     if (!visible || !tip || !trigger) return
-    let frame = 0, previous = ''
-    const place = () => {
+    let frame = 0
+    let previous = ''
+    let lastBounds = ''
+    let stableFrames = 0
+    const startedAt = performance.now()
+    const place = (settle = false) => {
       const viewport = window.visualViewport
       const left = (viewport?.offsetLeft ?? 0) + 8, top = (viewport?.offsetTop ?? 0) + 8
       const width = (viewport?.width ?? window.innerWidth) - 16
       const height = (viewport?.height ?? window.innerHeight) - 16
-      tip.style.maxWidth = `${Math.max(0, Math.min(320, width))}px`
-      tip.style.maxHeight = `${Math.max(0, height)}px`
+      const maxWidth = `${Math.max(0, Math.min(320, width))}px`
+      const maxHeight = `${Math.max(0, height)}px`
+      const boundsKey = `${maxWidth}:${maxHeight}`
+      if (boundsKey !== lastBounds) {
+        tip.style.maxWidth = maxWidth
+        tip.style.maxHeight = maxHeight
+        lastBounds = boundsKey
+      }
       // 提示卡的尺寸取布局尺寸（offset*），不取 getBoundingClientRect：入场动画期间它缩放在 96%，
       // 按缩小后的宽度贴边夹位，放大到 100% 时会探出视口几个像素。
       const target = trigger.getBoundingClientRect(), box = { width: tip.offsetWidth, height: tip.offsetHeight }
@@ -132,14 +142,38 @@ export function Tooltip({ content, side = 'top', openOnClick = false, disabledLa
         tip.style.top = `${y}px`
         tip.style.transformOrigin = beside ? 'left center' : onTop ? 'bottom center' : 'top center'
         previous = next
+        stableFrames = 0
+      } else if (settle) {
+        stableFrames += 1
       }
       tip.style.visibility = 'visible'
-      // 抽屉入场可能改变锚点位置而不改变大小。
-      frame = requestAnimationFrame(place)
+      // 抽屉入场通过 transform 位移锚点且不触发 ResizeObserver：仅在刚打开且位置尚未连续稳定时短暂跟随，
+      // 稳定后立即停帧，静止状态下保持 0 Hz 零重排开销。
+      if (settle && stableFrames < 3 && performance.now() - startedAt < 600) {
+        frame = requestAnimationFrame(() => place(true))
+      }
     }
-    place()
-    return () => cancelAnimationFrame(frame)
-  }, [visible, content, side])
+    const schedule = () => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => place(false))
+    }
+    place(true)
+    const observer = new ResizeObserver(schedule)
+    observer.observe(trigger)
+    observer.observe(tip)
+    window.addEventListener('scroll', schedule, true)
+    window.addEventListener('resize', schedule)
+    window.visualViewport?.addEventListener('resize', schedule)
+    window.visualViewport?.addEventListener('scroll', schedule)
+    return () => {
+      cancelAnimationFrame(frame)
+      observer.disconnect()
+      window.removeEventListener('scroll', schedule, true)
+      window.removeEventListener('resize', schedule)
+      window.visualViewport?.removeEventListener('resize', schedule)
+      window.visualViewport?.removeEventListener('scroll', schedule)
+    }
+  }, [visible, side])
 
   // 页面滚动、离开控件或 Escape 收起；提示本身可悬停阅读。
   useEffect(() => {

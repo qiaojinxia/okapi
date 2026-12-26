@@ -6,8 +6,9 @@ import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Tooltip } from '@/components/ui/tooltip'
 import { InlineStat } from '@/components/ui/stat'
+import { useStatsAvailable } from '@/hooks/use-auth'
 import { DEFAULT_PAGE_SIZE } from '@/hooks/use-pagination'
-import { ApiError, apiFetch, PREFER_CACHED } from '@/lib/api'
+import { ApiError, apiFetch, pollWhileAvailable, PREFER_CACHED } from '@/lib/api'
 import { formatBp, formatCount, formatMoneyAggregate } from '@/lib/money'
 import { qk } from '@/lib/query-keys'
 import { ExtraMetrics } from '@/features/logs/LogSummary'
@@ -26,6 +27,7 @@ export function refreshStatNext() {
 export function StatBar({ applied }: { applied: Draft }) {
   const { t, i18n } = useTranslation()
   const locale = i18n.language
+  const statsAvailable = useStatsAvailable()
   const [expanded, setExpanded] = useState(false)
   // 统计不分页：使用固定参数，不随明细表换页宽而重新请求。
   const params = toParams(applied, 0, DEFAULT_PAGE_SIZE)
@@ -36,9 +38,12 @@ export function StatBar({ applied }: { applied: Draft }) {
       freshNext = false
       return apiFetch<StatResp>(`/admin/logs/stat?${params}`, { signal, fresh, headers: fresh ? undefined : PREFER_CACHED })
     },
-    refetchInterval: 15_000,
+    enabled: statsAvailable,
+    refetchInterval: statsAvailable ? pollWhileAvailable(15_000) : false,
     retry: false,
   })
+
+  if (!statsAvailable) return null
 
   if (q.isError) {
     if (q.error instanceof ApiError && q.error.status === 501) return null
@@ -48,7 +53,7 @@ export function StatBar({ applied }: { applied: Draft }) {
   }
   const s = q.data
   const cell = (label: string, value: string, tone?: 'warn' | 'bad') => (
-    <InlineStat label={label} value={q.isPending ? <span aria-hidden className="skeleton-shimmer my-1 block h-4 w-16 max-w-full animate-shimmer rounded-md" /> : value} tone={tone ?? 'default'} className="px-3 py-2 max-sm:py-1.5" />
+    <InlineStat label={label} value={q.isPending ? <span aria-hidden className="relative my-1 block h-4 w-16 max-w-full overflow-hidden rounded-md skeleton-shimmer" /> : value} tone={tone ?? 'default'} className="px-3 py-2 max-sm:py-1.5" />
   )
   const errBp = Number.isFinite(s?.error_rate_bp) ? s!.error_rate_bp : 0
   const countOrDash = (n: number | undefined | null) =>

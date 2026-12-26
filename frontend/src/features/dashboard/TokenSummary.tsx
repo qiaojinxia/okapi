@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { Badge } from '@/components/ui/badge'
 import { ErrorState, LoadingState } from '@/components/ui/state'
 import { Tooltip } from '@/components/ui/tooltip'
+import { useStatsAvailable } from '@/hooks/use-auth'
 import type { CubeMetrics, TokenSource } from '@/lib/cube'
 import { segments } from '@/features/portal-overview/token-segments'
 import { describeError } from '@/lib/i18n'
@@ -53,7 +54,7 @@ function SourceQuality({ total }: { total: Partial<CubeMetrics> }) {
 /// 版式和模型 / 渠道排行一致——名称、数量、占比，下面一条占比条。缓存上报覆盖率和来源详情放在底部。
 export function TokenSummary({ days, range }: { days: number; range?: DateRange | null }) {
   const { t, i18n } = useTranslation()
-  const locale = i18n.language, query = useDashboardUsage(days, range)
+  const locale = i18n.language, statsAvailable = useStatsAvailable(), query = useDashboardUsage(days, range)
   const total = query.isError ? undefined : query.data?.total
   const collected = total?.prompt_tokens != null && total.completion_tokens != null
   const requests = total?.requests ?? 0
@@ -70,7 +71,7 @@ export function TokenSummary({ days, range }: { days: number; range?: DateRange 
   const readComplete = requests > 0 && readCount === requests
   const writeComplete = requests > 0 && writeCount === requests
   const partial = !readComplete || !writeComplete
-  return <div role="region" aria-label={t('portal:tokenSnapshot')} aria-busy={query.isPending} className="flex min-w-0 flex-col gap-2">
+  return <div role="region" aria-label={t('portal:tokenSnapshot')} aria-busy={query.isLoading} className="flex min-w-0 flex-col gap-2">
     <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
       <div className="flex min-w-0 flex-col gap-0.5">
         <Tooltip content={t('admin:dashboardTokenHint')}>
@@ -82,7 +83,7 @@ export function TokenSummary({ days, range }: { days: number; range?: DateRange 
       </div>
       <Link to="/admin/stats" disabled={!query.isSuccess} search={{ ...dashboardSearch(days, range), measure: 'tokens' }} className={`${HEAD_LINK} aria-disabled:pointer-events-none aria-disabled:opacity-50`}>{t('admin:dashboardViewAll')}</Link>
     </div>
-    {query.isError ? <ErrorState message={describeError(query.error)} onRetry={() => void query.refetch()} /> : query.isPending ? <LoadingState /> : !collected ? <p className="py-6 text-xs text-muted-foreground">{t('analysis:notCollected')}</p> : <>
+    {!statsAvailable ? <p className="py-6 text-xs text-muted-foreground">{t('charts:statisticsUnavailable')}</p> : query.isError ? <ErrorState message={describeError(query.error)} onRetry={() => void query.refetch()} /> : query.isLoading ? <LoadingState /> : !collected ? <p className="py-6 text-xs text-muted-foreground">{t('analysis:notCollected')}</p> : <>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px]">
         <Tooltip content={t('admin:dashboardRecordedTokenHint')}><Badge variant="muted" tabIndex={0} className="min-h-5 text-[11px]">{t('admin:dashboardRecordedTokens')}</Badge></Tooltip>
         <span className="text-muted-foreground">{t('admin:dashboardTokenTotal', { input: count(total?.prompt_tokens), output: count(total?.completion_tokens) })}</span>
