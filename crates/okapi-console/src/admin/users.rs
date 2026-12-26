@@ -6,6 +6,7 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use okapi_api::{codes, permissions};
 use okapi_kernel::error::AppError;
+use okapi_kernel::extract::Json as ExtractJson;
 use okapi_kernel::extract::Path;
 use okapi_kernel::state::CoreState;
 use serde::Deserialize;
@@ -256,4 +257,137 @@ pub async fn user_usage(
         "by_model": by_model,
         "ledger": ledger,
     })))
+}
+
+#[derive(Deserialize)]
+pub struct CreateUserReq {
+    pub username: String,
+    pub email: String,
+    pub password: String,
+    /// 可选内置角色（默认 1=普通用户；10=管理员仅允许 super_admin 创建；不允许直建 100）。
+    #[serde(default)]
+    pub role: Option<i16>,
+}
+
+/// POST /admin/users：管理员手动创建带账号密码的用户。
+pub async fn create_user(
+    State(state): State<CoreState>,
+    headers: HeaderMap,
+    ExtractJson(req): ExtractJson<CreateUserReq>,
+) -> Result<Json<Value>, AppError> {
+    let actor = guard(&state, &headers, permissions::USER_MANAGE).await?;
+    let email = req.email.trim().to_lowercase();
+    if !crate::identifiers::valid_email(&email) {
+        return Err(AppError::bad_request().with_param("email"));
+    }
+    if req.password.len() < 8 {
+        return Err(AppError::bad_request().with_param("password"));
+    }
+    let username = crate::identifiers::normalize_username(&req.username)?;
+    let role = req.role.unwrap_or(1);
+    if !matches!(role, 1 | 10) {
+        return Err(AppError::bad_request().with_param("role"));
+    }
+    if role >= actor.role {
+        return Err(
+            AppError::new(StatusCode::FORBIDDEN, codes::PERMISSION_DENIED)
+                .with_param("super_admin_required"),
+        );
+    }
+
+    let id = match okapi_store::identity::admin_create_user(
+        &state.pg,
+        &email,
+        &username,
+        &req.password,
+        role,
+    )
+    .await?
+    {
+        okapi_store::identity::AdminCreateUserOutcome::Created(id) => id,
+        okapi_store::identity::AdminCreateUserOutcome::EmailTaken => {
+            return Err(AppError::new(StatusCode::CONFLICT, "email_taken"));
+        }
+        okapi_store::identity::AdminCreateUserOutcome::UsernameTaken => {
+            return Err(AppError::new(
+                StatusCode::CONFLICT,
+                "profile_username_taken",
+            ));
+        }
+    };
+
+    audit(
+        &state,
+        &actor,
+        "admin.user_create",
+        &id.to_string(),
+        json!({ "username": username, "email": email, "role": role }),
+    )
+    .await;
+
+    Ok(Json(json!({
+        "id": id,
+        "username": username,
+        "email": email,
+        "role": role,
+    })))
+}
+
+#[derive(Deserialize)]
+pub struct ResetUserPasswordReq {
+    pub password: String,
+}
+
+/// POST /admin/users/{id}/password：管理员重置低权限用户密码并强制踢掉其全部会话。
+pub async fn reset_user_password(
+    State(state): State<CoreState>,
+    headers: HeaderMap,
+    Path(user_id): Path<i64>,
+    ExtractJson(req): ExtractJson<ResetUserPasswordReq>,
+) -> Result<Json<Value>, AppError> {
+    let actor = guard(&state, &headers, permissions::USER_MANAGE).await?;
+    if req.password.len() < 8 {
+        return Err(AppError::bad_request().with_param("password"));
+    }
+    if user_id == actor.actor_user_id() {
+        return Err(AppError::bad_request().with_param("self_target"));
+    }
+    let target_role = okapi_store::lookups::active_user_role(&state.pg, user_id)
+        .await
+        .map_err(okapi_store::StoreError::from)?
+        .ok_or_else(|| AppError::new(StatusCode::NOT_FOUND, codes::NOT_FOUND))?;
+    crate::user_management::check_target_role(actor.role, target_role)?;
+
+    if !okapi_store::identity::set_password(&state.pg, user_id, &req.password).await? {
+        return Err(AppError::new(StatusCode::NOT_FOUND, codes::NOT_FOUND));
+    }
+
+    let revoked_session_keys =
+        match okapi_store::admin::soft_delete_user_session_keys(&state.pg, user_id, None).await {
+            Ok(hashes) => {
+                let count = hashes.len();
+                state.sched.auth_del_many(&hashes).await;
+                count
+            }
+            Err(error) => {
+                tracing::error!(user_id, %error, "管理员重置密码后作废会话绑定 key 失败");
+                0
+            }
+        };
+    state.sched.web_session_revoke_user(user_id).await;
+    crate::console_auth::invalidate_user_auth(&state, user_id).await;
+
+    audit(
+        &state,
+        &actor,
+        "admin.user_password_reset",
+        &user_id.to_string(),
+        json!({
+            "sessions_revoked": true,
+            "revoked_session_keys": revoked_session_keys,
+        }),
+    )
+    .await;
+
+    Ok(Json(json!({ "ok": true })))
 }

@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import {
   ChevronRight,
   CircleHelp,
+  KeyRound,
   LogOut,
   Menu as MenuIcon,
   PanelLeftClose,
@@ -20,7 +21,7 @@ import type { NavGroup, NavItem } from '@/components/sidebar-nav'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Tooltip } from '@/components/ui/tooltip'
-import { useMe, usePermissionScope } from '@/hooks/use-auth'
+import { isPinnedPortalKey, useMe, usePermissionScope } from '@/hooks/use-auth'
 import { useMediaQuery } from '@/hooks/use-media-query'
 import { useModalFocus } from '@/hooks/use-modal-focus'
 import { toast } from '@/components/ui/toast'
@@ -301,6 +302,7 @@ export function Shell({ nav: rawNav, workspace, children, fitViewport = false, o
         {/* 左缘随侧栏移动，表格和图表只按最终可用宽度排版一次。 */}
         <main id="main-content" tabIndex={-1} className={cn('flex flex-1 flex-col scroll-mt-16 px-4 py-5 outline-none sm:px-6 md:w-[calc(100cqw-var(--nav-width))] lg:px-8', fitActive && 'min-h-0')}>
           <div className={cn('mx-auto flex w-full max-w-[1600px] flex-col gap-4', fitActive && 'min-h-0 flex-1 [&>*]:shrink-0')}>
+            <BindPasswordBanner pathname={pathname} />
             {/* 仅换页时重播入场过渡：同页筛选 / 分页 / 切参数不重播 */}
             <div
               key={pageKey}
@@ -316,6 +318,49 @@ export function Shell({ nav: rawNav, workspace, children, fitViewport = false, o
             <PoweredBy className="absolute inset-x-0 top-1 text-center text-[11px] leading-3" />
           </div>
         </main>
+      </div>
+    </div>
+  )
+}
+
+function BindPasswordBanner({ pathname }: { pathname: string }) {
+  const { t } = useTranslation()
+  const me = useMe()
+  const [dismissed, setDismissed] = useState(false)
+  if (
+    dismissed ||
+    pathname === '/portal/security' ||
+    me.data?.has_password !== false ||
+    isPinnedPortalKey(me.data)
+  ) {
+    return null
+  }
+  return (
+    <div
+      role="status"
+      data-slot="bind-password-banner"
+      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-muted/40 px-4 py-2.5 text-sm"
+    >
+      <div className="flex min-w-0 items-center gap-2 text-foreground">
+        <KeyRound aria-hidden className="size-4 shrink-0 text-primary" />
+        <span>{t('security:bindBanner')}</span>
+      </div>
+      <div className="flex items-center gap-1.5">
+        <Link
+          to="/portal/security"
+          className="inline-flex h-8 items-center rounded-lg bg-primary px-3 text-xs font-medium text-primary-foreground transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+        >
+          {t('security:bindBannerAction')}
+        </Link>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="size-8 text-muted-foreground"
+          aria-label={t('common:close')}
+          onClick={() => setDismissed(true)}
+        >
+          <X aria-hidden className="size-4" />
+        </Button>
       </div>
     </div>
   )

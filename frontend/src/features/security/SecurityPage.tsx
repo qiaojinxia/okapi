@@ -11,6 +11,7 @@ import { Input } from '@/components/ui/input'
 import { PageHeader } from '@/components/ui/page'
 import { PasswordInput } from '@/components/ui/password-input'
 import { ActiveSessionsCard } from './ActiveSessionsCard'
+import { PasswordCard } from './PasswordCard'
 import { RecentLoginsCard } from './RecentLoginsCard'
 import { toast } from '@/components/ui/toast'
 import { ApiError, apiFetch } from '@/lib/api'
@@ -98,6 +99,8 @@ export function SecurityPage() {
         data-slot="security-grid"
         className="grid min-w-0 items-start gap-5 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)] xl:grid-cols-2"
       >
+        <div className="flex min-w-0 flex-col gap-5">
+        <PasswordCard />
         <Card
           data-slot="security-totp"
           role="region"
@@ -241,6 +244,7 @@ export function SecurityPage() {
             )}
           </CardContent>
         </Card>
+        </div>
 
         <div data-slot="security-sidebar" className="flex min-w-0 flex-col gap-4">
           <Card className="border-border/80 bg-muted/30 shadow-none">

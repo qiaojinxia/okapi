@@ -7,7 +7,9 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { useConfirm } from '@/components/ui/confirm'
 import { FieldGroup } from '@/components/ui/drawer'
+import { Field } from '@/components/ui/field'
 import { GuidedSummaryCard, GuidedSummaryRow } from '@/components/ui/guided-workspace'
+import { PasswordInput } from '@/components/ui/password-input'
 import { ErrorState, LoadingState } from '@/components/ui/state'
 import { TabPanel, Tabs } from '@/components/ui/tabs'
 import { EditorSurface, type EditorModeProps } from '@/components/ui/workspace-panel'
@@ -55,6 +57,10 @@ export function UserDrawer({ row, focus, onCancel, ...surface }: UserDrawerProps
   const [roleDirty, setRoleDirty] = useState(false)
   const [groupsDirty, setGroupsDirty] = useState(false)
   const [subDirty, setSubDirty] = useState(false)
+  const [resetPassword, setResetPassword] = useState('')
+  const [resetPasswordConfirm, setResetPasswordConfirm] = useState('')
+  const [resetPasswordError, setResetPasswordError] = useState<string | null>(null)
+  const actionsDirty = Boolean(resetPassword || resetPasswordConfirm)
   const overview = useQuery({
     queryKey: qk.userOverview(userId),
     queryFn: () => apiFetch<Overview>(`/admin/users/${userId}/overview`),
@@ -76,7 +82,7 @@ export function UserDrawer({ row, focus, onCancel, ...surface }: UserDrawerProps
     subscription: t('admin:userSubscriptionTab'), groups: t('admin:userGroupsTab'),
     role: t('admin:usersRole'), actions: t('admin:userActions'),
   }
-  const changed = { usage: false, balance: creditDirty || priceDirty, role: roleDirty, groups: groupsDirty, subscription: subDirty, actions: false }
+  const changed = { usage: false, balance: creditDirty || priceDirty, role: roleDirty, groups: groupsDirty, subscription: subDirty, actions: actionsDirty }
   const tabs = sections.filter(id => allowed[id])
   const tab = allowed[selected] ? selected : tabs[0]
   const unsaved = tabs.filter(id => changed[id]).map(id => labels[id])
@@ -92,6 +98,34 @@ export function UserDrawer({ row, focus, onCancel, ...surface }: UserDrawerProps
       return invalidate()
     },
   })
+  const resetPw = useMutation({
+    mutationFn: (password: string) =>
+      apiFetch(`/admin/users/${userId}/password`, { method: 'POST', body: { password } }),
+    onSuccess: () => {
+      toast.success(t('admin:resetPasswordDone'))
+      setResetPassword('')
+      setResetPasswordConfirm('')
+      setResetPasswordError(null)
+    },
+    onError: (err) => setResetPasswordError(describeError(err)),
+  })
+  const submitResetPassword = () => {
+    if (resetPassword.length < 8) {
+      setResetPasswordError(t('auth:passwordTooShort'))
+      return
+    }
+    if (resetPasswordConfirm !== resetPassword) {
+      setResetPasswordError(t('auth:passwordMismatch'))
+      return
+    }
+    setResetPasswordError(null)
+    confirm({
+      title: t('admin:resetPasswordTitle'),
+      description: `${title} · ${t('admin:resetPasswordConfirmDesc')}`,
+      confirmLabel: t('admin:resetPasswordSubmit'),
+      onConfirm: () => resetPw.mutate(resetPassword),
+    })
+  }
   const title = `${t('admin:usersSelected', { id: userId })} · ${user.username}`
   const price = user.price_multiplier
   const profile = (
@@ -132,10 +166,10 @@ export function UserDrawer({ row, focus, onCancel, ...surface }: UserDrawerProps
       quickPresentation={focus === 'usage' ? 'side' : focus === 'multiplier' ? 'compact' : 'standard'}
       title={title} description={t('admin:userDrawerDesc')} quickLabel={focus === 'usage' ? t('admin:userUsageTab') : t('admin:workspaceQuick')}
       className="[&_footer]:max-sm:gap-1 [&_footer_[data-slot=step-hint]]:max-sm:min-w-0 [&_footer_[data-slot=step-hint]]:max-sm:flex-1"
-      dirty={dirty} busy={manage.isPending} expandLabel={t('admin:workspaceUserFull')} onEscape={onCancel}
+      dirty={dirty} busy={manage.isPending || resetPw.isPending} expandLabel={t('admin:workspaceUserFull')} onEscape={onCancel}
       hint={dirty ? t('admin:workspaceUserDraft', { sections: unsaved.join(' · ') }) : undefined}
       aside={profile}
-      footer={<Button variant="outline" disabled={manage.isPending} onClick={onCancel}>{t(quick ? 'common:close' : 'admin:workspaceClose')}</Button>}
+      footer={<Button variant="outline" disabled={manage.isPending || resetPw.isPending} onClick={onCancel}>{t(quick ? 'common:close' : 'admin:workspaceClose')}</Button>}
     >
       {dialog}
       {quick && <span className="sr-only" id="user-quick-label">{focus === 'multiplier' ? t('admin:userMultiplier') : labels[tab]}</span>}
@@ -191,6 +225,44 @@ export function UserDrawer({ row, focus, onCancel, ...surface }: UserDrawerProps
               onConfirm: () => manage.mutate('delete'),
             })}>{t('admin:softDelete')}</Button>
           </div>
+        </FieldGroup>
+        <FieldGroup title={t('admin:resetPasswordTitle')} hint={t('admin:resetPasswordHint')}>
+          <form
+            noValidate
+            className="flex max-w-md flex-col gap-3"
+            onSubmit={(e) => {
+              e.preventDefault()
+              submitResetPassword()
+            }}
+          >
+            <Field label={t('admin:resetPasswordNew')} htmlFor="admin-reset-password">
+              <PasswordInput
+                id="admin-reset-password"
+                autoComplete="new-password"
+                value={resetPassword}
+                onChange={(e) => {
+                  setResetPasswordError(null)
+                  setResetPassword(e.target.value)
+                }}
+              />
+            </Field>
+            <Field label={t('auth:confirmPassword')} htmlFor="admin-reset-password-confirm" error={resetPasswordError}>
+              <PasswordInput
+                id="admin-reset-password-confirm"
+                autoComplete="new-password"
+                value={resetPasswordConfirm}
+                onChange={(e) => {
+                  setResetPasswordError(null)
+                  setResetPasswordConfirm(e.target.value)
+                }}
+              />
+            </Field>
+            <div>
+              <Button type="submit" variant="outline" loading={resetPw.isPending}>
+                {t('admin:resetPasswordSubmit')}
+              </Button>
+            </div>
+          </form>
         </FieldGroup>
       </TabPanel>}
     </EditorSurface>

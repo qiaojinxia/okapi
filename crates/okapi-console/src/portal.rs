@@ -73,6 +73,11 @@ pub async fn me(
                 state.ledger.balance(key.user_id),
                 state.ledger.sub_balance(key.user_id),
                 async {
+                    // 纯 Cookie 会话（key_id == 0）或会话绑定的登录 key 才视为账号会话态；
+                    // 手工 API Key 不因浏览器残留 Cookie 而误判为非密钥登录。
+                    if key.key_id > 0 && key.session_hash.is_none() {
+                        return false;
+                    }
                     super::auth_web::require_session(&state, &headers)
                         .await
                         .is_ok_and(|user_id| user_id == key.actor_user_id())
@@ -87,7 +92,8 @@ pub async fn me(
     // 订阅池（§11.28）：热值一次 HMGET；窗口外 / 越界为负对用户都显示 0
     let (sub, sub_until) = sub_res?;
     let sub_active = sub_until > chrono::Utc::now().timestamp();
-    let (key_info, username, balance_expires_at) = profile_res?;
+    let profile = profile_res?;
+    let pinned = crate::console_auth::pinned_portal_key_id(&key).is_some();
     // super_admin 与"未绑定自定义角色的 admin"都是全权（对齐 new-api 迁移习惯）；
     // 受限子 key 不得访问 /admin/* 或管理 MCP 工具，生效权限点返回空以避免前端露出失效入口。
     let permissions: Vec<String> = if key.is_restricted() {
@@ -106,19 +112,21 @@ pub async fn me(
     Ok(Json(json!({
         "user_id": key.actor_user_id(),
         "wallet_user_id": key.user_id,
-        "username": username,
+        "username": profile.username,
+        "email": (!pinned).then_some(profile.email).flatten(),
+        "has_password": profile.has_password,
         "key_id": key.key_id,
-        "key_name": key_info.as_ref().map(|info| &info.0),
-        "key_prefix": key_info.as_ref().map(|info| &info.1),
+        "key_name": profile.key.as_ref().map(|info| &info.name),
+        "key_prefix": profile.key.as_ref().map(|info| &info.prefix),
         "has_web_session": has_web_session,
         "group": key.group_code,
         "pools": key.pools,
         "key_limits": (key.key_id > 0).then(|| json!({
             "restricted": key.is_restricted(),
-            "quota_micro": key_info.as_ref().and_then(|info| info.2),
+            "quota_micro": profile.key.as_ref().and_then(|info| info.quota_micro),
             "daily_quota_micro": key.daily_quota_micro,
             "monthly_quota_micro": key.monthly_quota_micro,
-            "used_micro": key_info.as_ref().map_or(0, |info| info.3),
+            "used_micro": profile.key.as_ref().map_or(0, |info| info.used_micro),
             "rpm_limit": key.rpm_limit,
             "tpm_limit": key.tpm_limit,
             "rpd_limit": key.rpd_limit,
@@ -130,7 +138,7 @@ pub async fn me(
             "expires_at": key.expires_at.map(|t| t.to_rfc3339()),
         })),
         "balance_micro": balance.as_micros(),
-        "balance_expires_at": balance_expires_at.map(|t| t.to_rfc3339()),
+        "balance_expires_at": profile.balance_expires_at.map(|t| t.to_rfc3339()),
         // 订阅池剩余（窗口内才有；无订阅 / 窗口外 = 0）与池可用截止 unix 秒（0 = 无）
         "subscription_remaining_micro": if sub_active { sub.as_micros().max(0) } else { 0 },
         "subscription_until_unix": if sub_active { sub_until } else { 0 },

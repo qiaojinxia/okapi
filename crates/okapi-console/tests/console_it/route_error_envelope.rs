@@ -192,6 +192,16 @@ fn console_probe_body(path: &str) -> Value {
         "/auth/totp/confirm" => json!({"pending": "00", "code": "000000"}),
         "/auth/totp/enroll" => json!({"password": "audit-fixture"}),
         "/auth/totp/disable" => json!({"password": "audit-fixture", "code": "000000"}),
+        "/auth/password/bind" => {
+            json!({"email": "audit@example.invalid", "password": "audit-password-1"})
+        }
+        "/auth/password/change" => {
+            json!({"current_password": "audit-password-1", "new_password": "audit-password-2"})
+        }
+        "/admin/users" => {
+            json!({"username": "audit-user", "email": "audit@example.invalid", "password": "audit-password-1"})
+        }
+        "/admin/users/{id}/password" => json!({"password": "audit-password-2"}),
         "/admin/billing/refund" => json!({"request_id": "00000000-0000-0000-0000-000000000000"}),
         "/admin/cache/flush" => json!({"scope": "auth"}),
         "/admin/channels" => {

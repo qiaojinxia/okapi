@@ -41,7 +41,7 @@ pub fn verify_password(password: &str, hash: &str) -> bool {
 /// Bound CPU and memory consumption across concurrent password operations.
 static PASSWORD_WORK: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
 
-async fn hash_password_async(password: &str) -> Result<String, StoreError> {
+pub async fn hash_password_async(password: &str) -> Result<String, StoreError> {
     let permit = PASSWORD_WORK
         .acquire()
         .await
@@ -541,6 +541,110 @@ pub async fn find_password_account(pool: &PgPool, email: &str) -> Result<Option<
     Ok(id)
 }
 
+/// 首次绑定邮箱与密码（给老密钥管理员或 OAuth-only 账号补齐密码登录凭证）的结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BindCredentialsOutcome {
+    /// 绑定成功，返回最终生效的邮箱。
+    Bound { email: String },
+    /// 账号已设置密码，拒绝通过绑定接口覆盖。
+    AlreadySet,
+    /// 账号尚未绑定邮箱且请求未提供邮箱。
+    EmailRequired,
+    /// 目标邮箱已被其它账号占用。
+    EmailTaken,
+    /// 用户不存在、已停用或已软删。
+    NotFound,
+}
+
+/// 原子地为 `password_hash IS NULL` 的活跃账号首次绑定密码（及尚未设置的邮箱）。
+/// 若账号已有密码则拒绝，防止持 API Key 者借绑定接口劫持已有密码的账号。
+pub async fn bind_initial_credentials(
+    pool: &PgPool,
+    user_id: i64,
+    supplied_email: Option<&str>,
+    password: &str,
+) -> Result<BindCredentialsOutcome, StoreError> {
+    let hash = hash_password_async(password).await?;
+    let mut tx = pool.begin().await?;
+    let row: Option<(Option<String>, bool)> = sqlx::query_as(
+        "SELECT email, (password_hash IS NOT NULL) \
+         FROM users WHERE id = $1 AND status = 1 AND deleted_at IS NULL FOR UPDATE",
+    )
+    .bind(user_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((existing_email, has_password)) = row else {
+        return Ok(BindCredentialsOutcome::NotFound);
+    };
+    if has_password {
+        return Ok(BindCredentialsOutcome::AlreadySet);
+    }
+    let final_email = match (existing_email, supplied_email) {
+        (Some(existing), _) if !existing.trim().is_empty() => existing,
+        (_, Some(supplied)) => supplied.to_owned(),
+        (_, None) => return Ok(BindCredentialsOutcome::EmailRequired),
+    };
+    let updated = sqlx::query(
+        "UPDATE users SET email = $2, password_hash = $3, updated_at = now() \
+         WHERE id = $1 AND status = 1 AND deleted_at IS NULL AND password_hash IS NULL",
+    )
+    .bind(user_id)
+    .bind(&final_email)
+    .bind(&hash)
+    .execute(&mut *tx)
+    .await;
+    match updated {
+        Ok(done) if done.rows_affected() == 1 => {
+            tx.commit().await?;
+            Ok(BindCredentialsOutcome::Bound { email: final_email })
+        }
+        Ok(_) => Ok(BindCredentialsOutcome::AlreadySet),
+        Err(sqlx::Error::Database(db)) if db.constraint() == Some("users_email_key") => {
+            Ok(BindCredentialsOutcome::EmailTaken)
+        }
+        Err(err) => Err(err.into()),
+    }
+}
+
+/// 管理员手动新建用户的结果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AdminCreateUserOutcome {
+    Created(i64),
+    EmailTaken,
+    UsernameTaken,
+}
+
+/// 管理员创建用户（argon2id 密码哈希 + 指定角色）。
+pub async fn admin_create_user(
+    pool: &PgPool,
+    email: &str,
+    username: &str,
+    password: &str,
+    role: i16,
+) -> Result<AdminCreateUserOutcome, StoreError> {
+    let hash = hash_password_async(password).await?;
+    let res: Result<i64, sqlx::Error> = sqlx::query_scalar(
+        "INSERT INTO users (email, username, password_hash, role) \
+         VALUES ($1, $2, $3, $4) RETURNING id",
+    )
+    .bind(email)
+    .bind(username)
+    .bind(&hash)
+    .bind(role)
+    .fetch_one(pool)
+    .await;
+    match res {
+        Ok(id) => Ok(AdminCreateUserOutcome::Created(id)),
+        Err(sqlx::Error::Database(db)) if db.constraint() == Some("users_email_key") => {
+            Ok(AdminCreateUserOutcome::EmailTaken)
+        }
+        Err(sqlx::Error::Database(db)) if db.constraint() == Some("users_username_key") => {
+            Ok(AdminCreateUserOutcome::UsernameTaken)
+        }
+        Err(err) => Err(err.into()),
+    }
+}
+
 /// 重设密码（argon2id；老 bcrypt 用户由此升级）。返回 false = 用户不存在 / 已删。
 pub async fn set_password(pool: &PgPool, user_id: i64, password: &str) -> Result<bool, StoreError> {
     let hash = hash_password_async(password).await?;
@@ -606,14 +710,24 @@ pub async fn disable_totp(
     Ok(sqlx::query!("UPDATE users SET totp_secret_ciphertext=NULL,totp_last_counter=NULL,updated_at=now() WHERE id=$1 AND status=1 AND deleted_at IS NULL AND totp_secret_ciphertext=$2 AND (totp_last_counter IS NULL OR totp_last_counter<$3)",user_id,sealed,counter).execute(pool).await?.rows_affected()==1)
 }
 
-pub type MeKeyProfile = (String, String, Option<i64>, i64);
-pub type MeProfile = (
-    Option<MeKeyProfile>,
-    Option<String>,
-    Option<chrono::DateTime<chrono::Utc>>,
-);
+#[derive(Debug, Clone)]
+pub struct MeKeyProfile {
+    pub name: String,
+    pub prefix: String,
+    pub quota_micro: Option<i64>,
+    pub used_micro: i64,
+}
 
-/// 门户 `/api/me` 一次点查：优先关联 `api_keys` 获取密钥名、前缀、限额、操作者用户名与钱包有效期，
+#[derive(Debug, Clone)]
+pub struct MeProfile {
+    pub key: Option<MeKeyProfile>,
+    pub username: Option<String>,
+    pub email: Option<String>,
+    pub has_password: bool,
+    pub balance_expires_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+/// 门户 `/api/me` 一次点查：优先关联 `api_keys` 获取密钥名、前缀、限额、操作者用户名/邮箱/密码状态与钱包有效期，
 /// 缺失密钥时回退至 `users` 表读取。
 pub async fn load_me_profile(
     pool: &PgPool,
@@ -625,14 +739,17 @@ pub async fn load_me_profile(
         String,
         String,
         String,
+        Option<String>,
+        bool,
         Option<i64>,
         i64,
         Option<chrono::DateTime<chrono::Utc>>,
     );
     let key_row: Option<KeyRow> = if key_id > 0 {
         sqlx::query_as(
-            "SELECT k.name, k.key_prefix, actor.username, k.quota_micro, k.used_micro, \
-                    wallet.balance_expires_at \
+            "SELECT k.name, k.key_prefix, actor.username, actor.email, \
+                    (actor.password_hash IS NOT NULL), \
+                    k.quota_micro, k.used_micro, wallet.balance_expires_at \
              FROM api_keys k \
              JOIN users actor ON actor.id = COALESCE(k.member_user_id, k.user_id) \
              JOIN users wallet ON wallet.id = k.user_id \
@@ -645,27 +762,63 @@ pub async fn load_me_profile(
     } else {
         None
     };
-    if let Some((name, prefix, username, quota, used, expires)) = key_row {
-        return Ok((Some((name, prefix, quota, used)), Some(username), expires));
+    if let Some((name, prefix, username, email, has_password, quota_micro, used_micro, expires)) =
+        key_row
+    {
+        return Ok(MeProfile {
+            key: Some(MeKeyProfile {
+                name,
+                prefix,
+                quota_micro,
+                used_micro,
+            }),
+            username: Some(username),
+            email,
+            has_password,
+            balance_expires_at: expires,
+        });
     }
-    let (username, expires): (Option<String>, Option<chrono::DateTime<chrono::Utc>>) =
-        if actor_user_id == wallet_user_id {
-            sqlx::query_as("SELECT username, balance_expires_at FROM users WHERE id = $1")
-                .bind(wallet_user_id)
-                .fetch_optional(pool)
-                .await?
-                .map_or((None, None), |(u, e)| (Some(u), e))
-        } else {
-            sqlx::query_as(
-                "SELECT (SELECT username FROM users WHERE id = $1), \
-                        (SELECT balance_expires_at FROM users WHERE id = $2)",
-            )
-            .bind(actor_user_id)
-            .bind(wallet_user_id)
-            .fetch_one(pool)
-            .await?
-        };
-    Ok((None, username, expires))
+    let (username, email, has_password, balance_expires_at): (
+        Option<String>,
+        Option<String>,
+        bool,
+        Option<chrono::DateTime<chrono::Utc>>,
+    ) = if actor_user_id == wallet_user_id {
+        type UserRow = (
+            String,
+            Option<String>,
+            bool,
+            Option<chrono::DateTime<chrono::Utc>>,
+        );
+        let row: Option<UserRow> = sqlx::query_as(
+            "SELECT username, email, (password_hash IS NOT NULL), balance_expires_at \
+             FROM users WHERE id = $1",
+        )
+        .bind(wallet_user_id)
+        .fetch_optional(pool)
+        .await?;
+        row.map_or((None, None, false, None), |(u, em, hp, ex)| {
+            (Some(u), em, hp, ex)
+        })
+    } else {
+        sqlx::query_as(
+            "SELECT (SELECT username FROM users WHERE id = $1), \
+                    (SELECT email FROM users WHERE id = $1), \
+                    COALESCE((SELECT password_hash IS NOT NULL FROM users WHERE id = $1), false), \
+                    (SELECT balance_expires_at FROM users WHERE id = $2)",
+        )
+        .bind(actor_user_id)
+        .bind(wallet_user_id)
+        .fetch_one(pool)
+        .await?
+    };
+    Ok(MeProfile {
+        key: None,
+        username,
+        email,
+        has_password,
+        balance_expires_at,
+    })
 }
 
 #[cfg(test)]

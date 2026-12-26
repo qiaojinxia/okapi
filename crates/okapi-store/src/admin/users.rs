@@ -422,3 +422,22 @@ pub async fn soft_delete_session_keys(
     .fetch_all(pool)
     .await?)
 }
+
+/// 软删某用户全部（或除 `keep_session_hash` 外的）web 会话绑定 key（改密 / 管理员重置密码用）。
+/// 返回被删 key 的哈希，供调用方立即清鉴权缓存。
+pub async fn soft_delete_user_session_keys(
+    pool: &PgPool,
+    user_id: i64,
+    keep_session_hash: Option<&str>,
+) -> Result<Vec<String>, StoreError> {
+    Ok(sqlx::query_scalar(
+        "UPDATE api_keys SET deleted_at = now() \
+         WHERE user_id = $1 AND session_hash IS NOT NULL AND deleted_at IS NULL \
+           AND ($2::text IS NULL OR session_hash <> $2) \
+         RETURNING key_hash",
+    )
+    .bind(user_id)
+    .bind(keep_session_hash)
+    .fetch_all(pool)
+    .await?)
+}

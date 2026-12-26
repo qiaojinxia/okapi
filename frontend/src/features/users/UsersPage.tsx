@@ -1,4 +1,5 @@
-import { ArrowLeft, Settings2, Users } from 'lucide-react'
+import { ArrowLeft, Settings2, UserPlus, Users } from 'lucide-react'
+import { useState } from 'react'
 import { getRouteApi } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 import { Badge } from '@/components/ui/badge'
@@ -13,6 +14,7 @@ import { TBody, THead, Table, Td, Th, Tr } from '@/components/ui/table'
 import { UsageCell, useEntityUsage } from '@/components/usage-cell'
 import { Tabs } from '@/components/ui/tabs'
 import { WorkspaceLeaveGuard } from '@/components/ui/workspace-leave-guard'
+import { CreateUserDrawer } from '@/features/users/CreateUserDrawer'
 import { UserDrawer } from '@/features/users/UserDrawer'
 import type { UserQuick, UserRow } from '@/features/users/types'
 import { usePermission } from '@/hooks/use-auth'
@@ -37,6 +39,7 @@ export function UsersPage() {
   const query = search.q ?? ''
   const [draft, setDraft] = useDraft(query)
   const can = usePermission()
+  const [creating, setCreating] = useState(false)
   const task = useWorkspaceEditor<{ user: UserRow; focus?: UserQuick }>()
   const { editor, visible } = task
   const open = (user: UserRow, focus?: UserQuick) => {
@@ -68,9 +71,15 @@ export function UsersPage() {
         className={visible ? 'flex-row items-center justify-between gap-2' : undefined}
         description={visible ? undefined : t('admin:usersDesc')}
         meta={!visible && users.data && t('admin:usersTotal', { total: users.data.total })}
-        action={visible ? <Button variant="outline" onClick={() => task.setVisible(false)}>
-          <ArrowLeft aria-hidden className="size-4" />{t('admin:workspaceBack')}
-        </Button> : undefined}
+        action={visible ? (
+          <Button variant="outline" onClick={() => task.setVisible(false)}>
+            <ArrowLeft aria-hidden className="size-4" />{t('admin:workspaceBack')}
+          </Button>
+        ) : can('user.manage') ? (
+          <Button onClick={() => setCreating(true)}>
+            <UserPlus aria-hidden className="size-4" />{t('admin:userCreate')}
+          </Button>
+        ) : undefined}
       />
       {task.dialog}
       <WorkspaceLeaveGuard dirty={task.dirty} />
@@ -205,6 +214,7 @@ export function UsersPage() {
       <Pagination {...pager} total={users.data?.total} />
       </div>
 
+      {creating && <CreateUserDrawer onClose={() => setCreating(false)} />}
       {editor && <UserDrawer
         key={editor.key}
         row={rows.find(u => u.id === editor.item.user.id) ?? editor.item.user}

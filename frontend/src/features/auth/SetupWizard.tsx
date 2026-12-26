@@ -19,32 +19,94 @@ export function SetupWizard() {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const [username, setUsername] = useState('')
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
   const [setupToken, setSetupToken] = useState('')
   const [apiKey, setApiKey] = useState<string | null>(null)
+  const [hasWebSession, setHasWebSession] = useState(false)
   const [usernameError, setUsernameError] = useState<string | null>(null)
+  const [emailError, setEmailError] = useState<string | null>(null)
+  const [passwordError, setPasswordError] = useState<string | null>(null)
+  const [confirmError, setConfirmError] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [entering, setEntering] = useState(false)
 
   const submit = async () => {
-    if (!username.trim()) {
+    const trimmedName = username.trim()
+    const trimmedEmail = email.trim()
+    if (!trimmedName) {
       setUsernameError(t('auth:usernameRequired'))
       document.getElementById('username')?.focus()
       return
     }
+    if (!trimmedEmail || !trimmedEmail.includes('@') || !trimmedEmail.includes('.')) {
+      setEmailError(t('auth:emailRequired'))
+      document.getElementById('setup-email')?.focus()
+      return
+    }
+    if (!password) {
+      setPasswordError(t('auth:passwordRequired'))
+      document.getElementById('setup-password')?.focus()
+      return
+    }
+    if (password.length < 8) {
+      setPasswordError(t('auth:passwordTooShort'))
+      document.getElementById('setup-password')?.focus()
+      return
+    }
+    if (confirmPassword !== password) {
+      setConfirmError(t('auth:passwordMismatch'))
+      document.getElementById('setup-confirm-password')?.focus()
+      return
+    }
     setUsernameError(null)
+    setEmailError(null)
+    setPasswordError(null)
+    setConfirmError(null)
     setBusy(true)
     setError(null)
     try {
-      const resp = await apiFetch<{ api_key: string }>('/api/setup', {
+      const resp = await apiFetch<{ api_key: string; has_web_session?: boolean }>('/api/setup', {
         method: 'POST',
-        body: { username: username.trim(), setup_token: setupToken || undefined },
+        body: {
+          username: trimmedName,
+          email: trimmedEmail,
+          password,
+          setup_token: setupToken || undefined,
+        },
       })
       setApiKey(resp.api_key)
-      setKey(resp.api_key)
+      setHasWebSession(resp.has_web_session === true)
     } catch (err) {
       setError(describeError(err))
     } finally {
       setBusy(false)
+    }
+  }
+
+  const enterConsole = async () => {
+    if (!apiKey) return
+    setEntering(true)
+    try {
+      if (hasWebSession) {
+        try {
+          const { api_key } = await apiFetch<{ api_key: string }>('/auth/session-key', {
+            method: 'POST',
+            body: { name: 'web' },
+            key: '',
+          })
+          setKey(api_key, 'account')
+        } catch {
+          setKey(apiKey, 'account')
+        }
+      } else {
+        setKey(apiKey)
+      }
+      await navigate({ to: '/admin' })
+    } finally {
+      setEntering(false)
     }
   }
 
@@ -88,7 +150,8 @@ export function SetupWizard() {
               <code className="min-w-0 flex-1 font-mono text-xs break-all">{apiKey}</code>
               <CopyButton value={apiKey} />
             </div>
-            <Button size="lg" onClick={() => void navigate({ to: '/admin' })}>
+            <p className="text-xs leading-5 text-muted-foreground">{t('setup:passwordReady')}</p>
+            <Button size="lg" loading={entering} onClick={() => void enterConsole()}>
               {t('setup:enter')}
             </Button>
           </div>
@@ -111,6 +174,43 @@ export function SetupWizard() {
                 onChange={(e) => {
                   setUsernameError(null)
                   setUsername(e.target.value)
+                }}
+              />
+            </Field>
+            <Field label={t('auth:email')} htmlFor="setup-email" error={emailError} reserveError>
+              <Input
+                id="setup-email"
+                type="email"
+                autoComplete="email"
+                aria-invalid={Boolean(emailError) || undefined}
+                value={email}
+                onChange={(e) => {
+                  setEmailError(null)
+                  setEmail(e.target.value)
+                }}
+              />
+            </Field>
+            <Field label={t('auth:passwordMin')} htmlFor="setup-password" error={passwordError} reserveError>
+              <PasswordInput
+                id="setup-password"
+                autoComplete="new-password"
+                aria-invalid={Boolean(passwordError) || undefined}
+                value={password}
+                onChange={(e) => {
+                  setPasswordError(null)
+                  setPassword(e.target.value)
+                }}
+              />
+            </Field>
+            <Field label={t('auth:confirmPassword')} htmlFor="setup-confirm-password" error={confirmError} reserveError>
+              <PasswordInput
+                id="setup-confirm-password"
+                autoComplete="new-password"
+                aria-invalid={Boolean(confirmError) || undefined}
+                value={confirmPassword}
+                onChange={(e) => {
+                  setConfirmError(null)
+                  setConfirmPassword(e.target.value)
                 }}
               />
             </Field>

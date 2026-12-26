@@ -17,7 +17,7 @@ use okapi_store::AuthedKey;
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
 
-fn has_api_key_header(headers: &HeaderMap) -> bool {
+pub(crate) fn has_api_key_header(headers: &HeaderMap) -> bool {
     let bearer = headers
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())

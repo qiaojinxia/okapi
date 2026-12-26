@@ -1916,26 +1916,31 @@ test('账户流水：进账 micro→USD、标签与退款深链、加载更多 b
   await expect(page.getByRole('alert')).toContainText('服务内部错误')
 })
 
-test('首启向导：needs_setup 才出现；用户名 trim 后 POST；Key 只展示一次后进控制台', async ({ page }) => {
+test('首启向导：needs_setup 才出现；用户名/邮箱/密码校验后 POST；Key 只展示一次后进控制台', async ({ page }) => {
   await prepare(page, { signedIn: false })
   const bodies: Json[] = []
   await page.route('**/api/setup/status', (route) => route.fulfill({ json: { needs_setup: true } }))
   await page.route('**/api/setup', async (route) => {
     expect(route.request().method()).toBe('POST')
     bodies.push(route.request().postDataJSON() as Json)
-    await route.fulfill({ json: { api_key: 'sk-okapi-root-once' } })
+    await route.fulfill({ json: { api_key: 'sk-okapi-root-once', has_web_session: true } })
   })
+  await page.route('**/auth/session-key', (route) =>
+    route.fulfill({ json: { api_key: 'sk-okapi-session-once' } }),
+  )
 
   await page.goto('/')
   await expect(page.getByRole('heading', { name: '初始化 Okapi' })).toBeVisible()
   await expect(page.getByRole('button', { name: '邮箱登录' })).toHaveCount(0)
   const create = page.getByRole('button', { name: '创建' })
-  await expect(create).toBeDisabled()
-  await page.locator('#username').fill('   ')
-  await expect(create).toBeDisabled()
   await page.locator('#username').fill('  root  ')
+  await page.locator('#setup-email').fill('  admin@example.com  ')
+  await page.locator('#setup-password').fill('AdminPass123!')
+  await page.locator('#setup-confirm-password').fill('AdminPass123!')
   await create.click()
-  await expect.poll(() => bodies).toEqual([{ username: 'root' }])
+  await expect.poll(() => bodies).toEqual([
+    { username: 'root', email: 'admin@example.com', password: 'AdminPass123!' },
+  ])
   await expect(page.getByText('请立即保存此 Key，仅显示一次')).toBeVisible()
   await expect(page.getByText('sk-okapi-root-once')).toBeVisible()
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])

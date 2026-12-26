@@ -92,7 +92,8 @@ pub use self::settings::{
     test_content_filter,
 };
 pub use self::users::{
-    LeaderboardQuery, UserUsageQuery, leaderboard, list_users, user_overview, user_usage,
+    CreateUserReq, LeaderboardQuery, ResetUserPasswordReq, UserUsageQuery, create_user,
+    leaderboard, list_users, reset_user_password, user_overview, user_usage,
 };
 
 /// 受限子 key（带配额 / 模型白名单 / 过期 / IP / 限流任一限制）不得调用管理面接口，

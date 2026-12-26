@@ -3,6 +3,7 @@ use super::{MaybeConnectInfo, critical_rate_guard, rand_token, site_base_url, si
 use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::{IntoResponse, Response};
 use okapi_kernel::error::AppError;
 use okapi_kernel::extract::Json as ExtractJson;
 use okapi_kernel::state::CoreState;
@@ -319,6 +320,11 @@ pub async fn password_reset(
     if !identity::set_password(&state.pg, user_id, &req.password).await? {
         return Err(AppError::bad_request().with_param("reset_token_invalid"));
     }
+    if let Ok(hashes) =
+        okapi_store::admin::soft_delete_user_session_keys(&state.pg, user_id, None).await
+    {
+        state.sched.auth_del_many(&hashes).await;
+    }
     state.sched.web_session_revoke_user(user_id).await;
     // 改了密码、踢掉了全部会话：和门户里吊销会话一样留审计（这里没有 key，凭的是重置 token）
     super::super::audit::record_event(
@@ -331,6 +337,192 @@ pub async fn password_reset(
     )
     .await;
     Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+pub struct BindPasswordReq {
+    #[serde(default)]
+    pub email: Option<String>,
+    pub password: String,
+}
+
+/// POST /auth/password/bind：为尚未设置密码的账号（旧版密钥登录的管理员或纯 OAuth 用户）
+/// 首次绑定邮箱与密码，并顺带签发 HttpOnly 会话 Cookie。
+/// 已有密码的账号恒返回 409 `password_already_set`，杜绝凭 API Key 劫持已有密码账号。
+pub async fn password_bind(
+    State(state): State<CoreState>,
+    conn: MaybeConnectInfo,
+    headers: HeaderMap,
+    ExtractJson(req): ExtractJson<BindPasswordReq>,
+) -> Result<Response, AppError> {
+    critical_rate_guard(&state, &headers, conn.0.as_ref(), "password_bind", 5).await?;
+    let key = crate::console_auth::authenticate(&state, &headers).await?;
+    if crate::console_auth::pinned_portal_key_id(&key).is_some() {
+        return Err(AppError::new(
+            StatusCode::FORBIDDEN,
+            okapi_api::codes::PERMISSION_DENIED,
+        ));
+    }
+    if req.password.len() < 8 {
+        return Err(AppError::bad_request().with_param("password"));
+    }
+    let email = req
+        .email
+        .as_deref()
+        .map(|s| s.trim().to_lowercase())
+        .filter(|s| !s.is_empty());
+    if let Some(ref addr) = email
+        && !super::super::identifiers::valid_email(addr)
+    {
+        return Err(AppError::bad_request().with_param("email"));
+    }
+    let user_id = key.actor_user_id();
+    let bound_email = match identity::bind_initial_credentials(
+        &state.pg,
+        user_id,
+        email.as_deref(),
+        &req.password,
+    )
+    .await?
+    {
+        identity::BindCredentialsOutcome::Bound { email } => email,
+        identity::BindCredentialsOutcome::AlreadySet => {
+            return Err(AppError::new(StatusCode::CONFLICT, "password_already_set"));
+        }
+        identity::BindCredentialsOutcome::EmailRequired => {
+            return Err(AppError::bad_request().with_param("email"));
+        }
+        identity::BindCredentialsOutcome::EmailTaken => {
+            return Err(AppError::new(StatusCode::CONFLICT, "email_taken"));
+        }
+        identity::BindCredentialsOutcome::NotFound => {
+            return Err(AppError::unauthorized(okapi_api::codes::INVALID_API_KEY));
+        }
+    };
+
+    crate::console_auth::invalidate_user_auth(&state, user_id).await;
+    super::super::audit::record_event(
+        &state,
+        &format!("user:{user_id}"),
+        "user.password_bind",
+        &bound_email,
+        json!({ "key_id": key.key_id }),
+        (key.key_id > 0).then_some(key.key_id),
+    )
+    .await;
+
+    let already_has_session = super::require_session(&state, &headers)
+        .await
+        .is_ok_and(|uid| uid == user_id);
+    let mut resp = Json(json!({
+        "ok": true,
+        "email": bound_email,
+        "has_web_session": true,
+    }))
+    .into_response();
+    if !already_has_session {
+        let ip = okapi_kernel::clients::detect_client_ip(&headers)
+            .or_else(|| conn.0.as_ref().map(|a| a.ip().to_string()));
+        let sid = super::open_web_session(&state, user_id, ip.as_deref(), &headers).await;
+        if let Ok(value) = axum::http::HeaderValue::from_str(&super::session_cookie(&sid)) {
+            resp.headers_mut().insert(header::SET_COOKIE, value);
+        }
+    }
+    Ok(resp)
+}
+
+#[derive(Deserialize)]
+pub struct ChangePasswordReq {
+    pub current_password: String,
+    pub new_password: String,
+}
+
+/// POST /auth/password/change：用户自助修改密码。
+/// 仅允许非密钥登录（有效 HttpOnly web 会话；若同时带 Authorization 必须是当前会话绑定的登录 key），
+/// 校验原密码后更新 argon2id 哈希，保留当前会话并踢掉其它全部设备会话。
+pub async fn password_change(
+    State(state): State<CoreState>,
+    conn: MaybeConnectInfo,
+    headers: HeaderMap,
+    ExtractJson(req): ExtractJson<ChangePasswordReq>,
+) -> Result<Json<Value>, AppError> {
+    critical_rate_guard(&state, &headers, conn.0.as_ref(), "password_change", 10).await?;
+    let sid = super::session_id(&headers)
+        .ok_or_else(|| AppError::unauthorized(okapi_api::codes::SESSION_REQUIRED))?;
+    let session_actor = crate::console_auth::authenticate_session(&state, &sid).await?;
+    let current_session_hash = super::session_hash(&sid);
+    if crate::console_auth::has_api_key_header(&headers) {
+        let key = okapi_kernel::auth::authenticate(&state, &headers).await?;
+        if key.actor_user_id() != session_actor.user_id
+            || key.session_hash.as_deref() != Some(current_session_hash.as_str())
+        {
+            return Err(AppError::unauthorized(okapi_api::codes::SESSION_REQUIRED));
+        }
+    }
+    let user_id = session_actor.user_id;
+
+    if req.new_password.len() < 8 {
+        return Err(AppError::bad_request().with_param("new_password"));
+    }
+    if req.new_password == req.current_password {
+        return Err(AppError::new(StatusCode::BAD_REQUEST, "password_unchanged"));
+    }
+    if identity::reauthenticate(&state.pg, user_id, &req.current_password)
+        .await?
+        .is_none()
+    {
+        super::super::audit::record_event(
+            &state,
+            &format!("user:{user_id}"),
+            "user.password_change_denied",
+            &user_id.to_string(),
+            json!({ "reason": "invalid_credentials" }),
+            None,
+        )
+        .await;
+        return Err(AppError::unauthorized("invalid_credentials"));
+    }
+    if !identity::set_password(&state.pg, user_id, &req.new_password).await? {
+        return Err(AppError::unauthorized(okapi_api::codes::SESSION_EXPIRED));
+    }
+
+    let mut revoked_sessions = 0usize;
+    let mut cache_keys = Vec::new();
+    for session in state.sched.web_session_list(user_id).await {
+        if session.sid != sid && state.sched.web_session_revoke(user_id, &session.sid).await {
+            revoked_sessions += 1;
+            cache_keys.push(format!("sess:{}", super::session_hash(&session.sid)));
+        }
+    }
+    match okapi_store::admin::soft_delete_user_session_keys(
+        &state.pg,
+        user_id,
+        Some(&current_session_hash),
+    )
+    .await
+    {
+        Ok(hashes) => cache_keys.extend(hashes),
+        Err(error) => {
+            tracing::error!(user_id, %error, "修改密码后作废其他会话绑定 key 失败");
+        }
+    }
+    if !cache_keys.is_empty() {
+        state.sched.auth_del_many(&cache_keys).await;
+    }
+
+    super::super::audit::record_event(
+        &state,
+        &format!("user:{user_id}"),
+        "user.password_change",
+        &user_id.to_string(),
+        json!({ "revoked_other_sessions": revoked_sessions }),
+        None,
+    )
+    .await;
+    Ok(Json(json!({
+        "ok": true,
+        "revoked_other_sessions": revoked_sessions,
+    })))
 }
 
 /// aff 邀请绑定（M4）：邀请人已在策略层解析；自邀不可能（新用户还没有 aff 码）。

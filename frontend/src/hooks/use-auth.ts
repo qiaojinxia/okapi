@@ -9,6 +9,8 @@ export interface Me {
   user_id: number
   wallet_user_id?: number
   username?: string | null
+  email?: string | null
+  has_password?: boolean
   key_id: number
   key_name?: string
   key_prefix?: string

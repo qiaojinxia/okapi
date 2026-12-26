@@ -6,7 +6,7 @@ use sqlx::PgPool;
 
 /// 单用户模式引导（IMPLEMENTATION §6.5）：确保 root 用户与 root key 存在。
 /// 返回 (user_id, key_id, 是否新建了 key)。
-/// Setup 向导：users 表为空时排他地创建首个超管 + key。
+/// Setup 向导：users 表为空时排他地创建首个超管 + key（不绑邮箱/密码的兼容入口）。
 /// 表级排它锁保证并发首启只成功一次；已初始化返回 None。
 pub async fn setup_first_admin(
     pool: &PgPool,
@@ -14,32 +14,45 @@ pub async fn setup_first_admin(
     key_hash: &str,
     key_prefix: &str,
 ) -> Result<Option<(i64, i64)>, StoreError> {
+    setup_first_admin_with_credentials(pool, username, None, None, key_hash, key_prefix).await
+}
+
+/// Setup 向导：users 表为空时排他地创建首个超管（可选直接绑定邮箱与 argon2id 密码哈希）+ 首个 API key。
+/// 表级排它锁保证并发首启只成功一次；已初始化返回 None。
+pub async fn setup_first_admin_with_credentials(
+    pool: &PgPool,
+    username: &str,
+    email: Option<&str>,
+    password_hash: Option<&str>,
+    key_hash: &str,
+    key_prefix: &str,
+) -> Result<Option<(i64, i64)>, StoreError> {
     let mut tx = pool.begin().await?;
-    sqlx::query!("LOCK TABLE users IN EXCLUSIVE MODE")
+    sqlx::query("LOCK TABLE users IN EXCLUSIVE MODE")
         .execute(&mut *tx)
         .await?;
-    let existing = sqlx::query_scalar!(r#"SELECT COUNT(*)::bigint AS "c!" FROM users"#)
+    let existing: i64 = sqlx::query_scalar("SELECT COUNT(*)::bigint FROM users")
         .fetch_one(&mut *tx)
         .await?;
     if existing > 0 {
         return Ok(None);
     }
-    let user_id = sqlx::query_scalar!(
-        r#"INSERT INTO users (username, role) VALUES ($1, 100) RETURNING id"#,
-        username
+    let user_id: i64 = sqlx::query_scalar(
+        "INSERT INTO users (username, email, password_hash, role) \
+         VALUES ($1, $2, $3, 100) RETURNING id",
     )
+    .bind(username)
+    .bind(email)
+    .bind(password_hash)
     .fetch_one(&mut *tx)
     .await?;
-    let key_id = sqlx::query_scalar!(
-        r#"
-        INSERT INTO api_keys (user_id, key_hash, key_prefix, name)
-        VALUES ($1, $2, $3, 'setup-admin')
-        RETURNING id
-        "#,
-        user_id,
-        key_hash,
-        key_prefix
+    let key_id: i64 = sqlx::query_scalar(
+        "INSERT INTO api_keys (user_id, key_hash, key_prefix, name) \
+         VALUES ($1, $2, $3, 'setup-admin') RETURNING id",
     )
+    .bind(user_id)
+    .bind(key_hash)
+    .bind(key_prefix)
     .fetch_one(&mut *tx)
     .await?;
     tx.commit().await?;

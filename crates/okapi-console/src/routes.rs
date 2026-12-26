@@ -228,8 +228,15 @@ fn pricing_routes() -> ConsoleRouter {
 /// 用户与令牌管理 + 权限分级（角色 / 权限点清单）。
 fn user_admin_routes() -> ConsoleRouter {
     Router::new()
-        .route("/admin/users", get(admin::list_users))
+        .route(
+            "/admin/users",
+            get(admin::list_users).post(admin::create_user),
+        )
         .route("/admin/users/{id}/manage", post(manage::manage_user))
+        .route(
+            "/admin/users/{id}/password",
+            post(admin::reset_user_password),
+        )
         .route("/admin/users/{id}/groups", post(admin::set_user_groups))
         .route("/admin/users/{id}/credit", post(admin::credit_user))
         .route(
@@ -451,6 +458,8 @@ fn auth_routes() -> ConsoleRouter {
         .route("/auth/email-code", post(auth_web::email_code))
         .route("/auth/password/forgot", post(auth_web::password_forgot))
         .route("/auth/password/reset", post(auth_web::password_reset))
+        .route("/auth/password/bind", post(auth_web::password_bind))
+        .route("/auth/password/change", post(auth_web::password_change))
         .route("/auth/login", post(auth_web::login))
         .route("/auth/logout", post(auth_web::logout))
         .route("/auth/totp/enroll", post(auth_web::totp_enroll))

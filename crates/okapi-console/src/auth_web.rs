@@ -19,8 +19,8 @@ mod credentials;
 mod sessions;
 
 pub use self::account::{
-    EmailCodeReq, ForgotReq, RegisterReq, ResetReq, email_code, password_forgot, password_reset,
-    register,
+    BindPasswordReq, ChangePasswordReq, EmailCodeReq, ForgotReq, RegisterReq, ResetReq, email_code,
+    password_bind, password_change, password_forgot, password_reset, register,
 };
 pub use self::credentials::{
     CreateKeyReq, SessionKeyReq, TotpConfirmReq, TotpDisableReq, TotpPasswordReq, create_key,

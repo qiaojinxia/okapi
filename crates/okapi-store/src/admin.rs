@@ -36,6 +36,7 @@ pub use self::users::{
     ApiKeyPatch, AssignRoleOutcome, SelectableGroupRow, TouchedApiKey, add_user_group,
     assign_user_role, create_admin_role, patch_api_key, selectable_groups, set_user_groups,
     set_user_multiplier, soft_delete_api_key, soft_delete_session_keys,
+    soft_delete_user_session_keys,
 };
 
 /// 全局设置读取（settings KV，按 key 点查）。
