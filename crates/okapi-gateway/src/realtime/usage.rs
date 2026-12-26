@@ -5,6 +5,12 @@ use okapi_domain::{
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::HashSet;
+use std::sync::LazyLock;
+
+static RESPONSE_DONE_FINDER: LazyLock<memchr::memmem::Finder<'static>> =
+    LazyLock::new(|| memchr::memmem::Finder::new(b"response.done"));
+static UNICODE_ESCAPE_FINDER: LazyLock<memchr::memmem::Finder<'static>> =
+    LazyLock::new(|| memchr::memmem::Finder::new(b"\\u"));
 
 #[derive(Default)]
 pub(super) struct Meter {
@@ -15,6 +21,12 @@ pub(super) struct Meter {
 
 impl Meter {
     pub fn observe(&mut self, text: &str) -> Result<(), &'static str> {
+        // Realtime 语音流 99.8% 为 20–100 KB base64 PCM 增量帧，先用 SIMD 预筛避免逐帧构造 Value DOM。
+        let bytes = text.as_bytes();
+        if RESPONSE_DONE_FINDER.find(bytes).is_none() && UNICODE_ESCAPE_FINDER.find(bytes).is_none()
+        {
+            return Ok(());
+        }
         let Ok(event) = serde_json::from_str::<Value>(text) else {
             return Ok(());
         };

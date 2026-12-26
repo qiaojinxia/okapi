@@ -132,6 +132,17 @@ pub async fn payload(pg: &PgPool, lease: Lease) -> Result<Payload, Error> {
     tx.commit().await?;
     Ok(body)
 }
+/// 仅读取轻量 `binding` 密文（~500 B），避免 Running / Collecting / Uncertain 轮询反复从 PG 拉取最高 128 MiB `input`。
+pub async fn binding(pg: &PgPool, lease: Lease) -> Result<Vec<u8>, Error> {
+    let (mut tx, _) = locked(pg, lease).await?;
+    let bytes: Vec<u8> =
+        sqlx::query_scalar("SELECT binding FROM image_batch_payloads WHERE batch_id=$1")
+            .bind(lease.id)
+            .fetch_one(&mut *tx)
+            .await?;
+    tx.commit().await?;
+    Ok(bytes)
+}
 pub async fn prepare(pg: &PgPool, lease: Lease) -> Result<Batch, Error> {
     let (mut tx, row) = locked(pg, lease).await?;
     if row.state != State::Funding || row.cancel_requested {

@@ -1,7 +1,7 @@
 //! Persistent long-lived holds. PG owns identity/state; Redis owns admission.
 //! No provider call may start until `reserve` confirms `Held`.
 mod db;
-mod hot;
+pub(crate) mod hot;
 mod repair;
 mod settle;
 

@@ -113,8 +113,9 @@ pub async fn my_activity(
         .and_then(|s| s.get(..4))
         .and_then(|s| s.parse::<u16>().ok())
         .unwrap_or(current);
+    // 使用具体日期字面量替代 `today()`，让 `usage_details::extract_day_bounds` 能注入 `ts5` 分区裁剪。
     let range = format!(
-        "day >= toDate('{year}-01-01') AND day < toDate('{}-01-01') AND day <= today()",
+        "day >= toDate('{year}-01-01') AND day < toDate('{}-01-01') AND day <= toDate('{today}')",
         year + 1
     );
     let data_sql = year_sql(&owner, year);

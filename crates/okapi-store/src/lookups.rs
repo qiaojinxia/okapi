@@ -175,6 +175,13 @@ pub async fn count_users(pool: &PgPool) -> Result<i64, sqlx::Error> {
         .await
 }
 
+/// 快速判断 `users` 表是否存在任意行（首元组命中即止，替代全表 `COUNT(*)`）。
+pub async fn exists_any_user(pool: &PgPool) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM users)")
+        .fetch_one(pool)
+        .await
+}
+
 /// 按邀请码查找启用且未软删的邀请人用户 ID。
 pub async fn active_user_by_aff_code(
     pool: &PgPool,

@@ -45,26 +45,27 @@ pub async fn capture_relayed<F: Future>(attempt: F) -> (F::Output, Relayed) {
 
 /// Outside [`capture_relayed`] (probes, token counting) nothing is recorded.
 pub(crate) fn record(headers: &reqwest::header::HeaderMap) {
-    let value = |name: &str| {
-        headers
-            .get(name)
-            .and_then(|value| value.to_str().ok())
-            .filter(|value| !value.is_empty())
-            .map(str::to_owned)
-    };
-    let relayed = Relayed {
-        turn_state: value(TURN_STATE_HEADER),
-        model: value(MODEL_HEADER),
-        reasoning_included: value(REASONING_INCLUDED_HEADER),
-        quota: headers
-            .iter()
-            .filter(|(name, _)| is_quota_header(name.as_str()))
-            .filter_map(|(name, value)| {
-                Some((name.as_str().to_owned(), value.to_str().ok()?.to_owned()))
-            })
-            .collect(),
-    };
-    let _ = RELAYED.try_with(|slot| *slot.borrow_mut() = relayed);
+    let _ = RELAYED.try_with(|slot| {
+        let value = |name: &str| {
+            headers
+                .get(name)
+                .and_then(|value| value.to_str().ok())
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned)
+        };
+        *slot.borrow_mut() = Relayed {
+            turn_state: value(TURN_STATE_HEADER),
+            model: value(MODEL_HEADER),
+            reasoning_included: value(REASONING_INCLUDED_HEADER),
+            quota: headers
+                .iter()
+                .filter(|(name, _)| is_quota_header(name.as_str()))
+                .filter_map(|(name, value)| {
+                    Some((name.as_str().to_owned(), value.to_str().ok()?.to_owned()))
+                })
+                .collect(),
+        };
+    });
 }
 
 #[cfg(test)]

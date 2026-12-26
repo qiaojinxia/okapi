@@ -2,7 +2,7 @@
   "schema": 1,
   "evidence": "static route inventory; runtime/business behavior unverified",
   "sources": {
-    "crates/okapi-console/src/lib.rs": "3184a4674ece9028ce7c7110357ce4c4683d41ff0cee8e89781646478f0f6665",
+    "crates/okapi-console/src/lib.rs": "93d2de34c0564d1f9f8307b4bb7c36c09a86a31e4f14d987002c953b0c1c41c8",
     "crates/okapi-console/src/routes.rs": "baf36cdc34c1ae66355643ccf357c0b66584bb77323b3c422e2888372594f76e",
     "crates/okapi-gateway/src/lib.rs": "64e835337350e822b94723eb1b3677a5fa10c11d956f6f8b2804e61a2235bbae"
   },
@@ -3074,7 +3074,7 @@
       "handler": "okapi_kernel::build_info::healthz",
       "registration": "explicit",
       "source": "crates/okapi-console/src/lib.rs",
-      "line": 207
+      "line": 221
     },
     {
       "surface": "console",
@@ -3083,7 +3083,7 @@
       "handler": "okapi_kernel::build_info::healthz",
       "registration": "implicit_head",
       "source": "crates/okapi-console/src/lib.rs",
-      "line": 207
+      "line": 221
     },
     {
       "surface": "console",
@@ -3092,7 +3092,7 @@
       "handler": "mcp::endpoint",
       "registration": "explicit",
       "source": "crates/okapi-console/src/lib.rs",
-      "line": 206
+      "line": 220
     },
     {
       "surface": "console",
@@ -3101,7 +3101,7 @@
       "handler": "metrics_endpoint",
       "registration": "explicit",
       "source": "crates/okapi-console/src/lib.rs",
-      "line": 208
+      "line": 222
     },
     {
       "surface": "console",
@@ -3110,7 +3110,7 @@
       "handler": "metrics_endpoint",
       "registration": "implicit_head",
       "source": "crates/okapi-console/src/lib.rs",
-      "line": 208
+      "line": 222
     },
     {
       "surface": "console",

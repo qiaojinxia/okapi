@@ -21,8 +21,9 @@ pub use recovery::{
     Recovery, adopt_recovered, conflict_recovery, recovery, recovery_page, restart_recovery,
 };
 pub use work::{
-    Claim, Lease, Observation, Payload, RemoteState, abort_before_submission, claim, finish,
-    mark_submitting, observe, payload, prepare, release, renew, save_input, submission_rejected,
+    Claim, Lease, Observation, Payload, RemoteState, abort_before_submission, binding, claim,
+    finish, mark_submitting, observe, payload, prepare, release, renew, save_input,
+    submission_rejected,
 };
 
 use chrono::{DateTime, Utc};

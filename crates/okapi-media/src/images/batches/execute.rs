@@ -72,16 +72,20 @@ async fn execute(state: &AppState, row: &Batch, lease: store::Lease) -> Result<S
         }
         _ => {}
     }
-    if row.state == store::State::Preparing
-        && funding::stop_before_submit(state, row, lease).await?
-    {
-        return Ok(Step::Retry(0));
+    if row.state == store::State::Preparing {
+        if funding::stop_before_submit(state, row, lease).await? {
+            return Ok(Step::Retry(0));
+        }
+        let payload = store::payload(&state.pg, lease).await.map_err(map_store)?;
+        let binding = Binding::decode(state, &payload.binding, &payload.input)?;
+        let remote = binding.open(state, row.id).await?;
+        return upload::submit(state, row, lease, payload, remote).await;
     }
-    let payload = store::payload(&state.pg, lease).await.map_err(map_store)?;
-    let binding = Binding::decode(state, &payload.binding, &payload.input)?;
+    // 非 Preparing 状态不需要 128 MiB `input` BLOB，仅拉取 ~500 B `binding` 密文。
+    let binding_bytes = store::binding(&state.pg, lease).await.map_err(map_store)?;
+    let binding = Binding::decode_without_input(state, &binding_bytes)?;
     let remote = binding.open(state, row.id).await?;
     match row.state {
-        store::State::Preparing => upload::submit(state, row, lease, payload, remote).await,
         store::State::Uncertain => recovery::recover(state, row, lease, &remote).await,
         store::State::Running | store::State::Collecting => {
             let name = row

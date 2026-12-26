@@ -524,12 +524,29 @@ async fn collect_json_with_timeouts(
         let Some(event) = next else {
             break;
         };
-        let ChatEvent::Data { raw, .. } = event? else {
+        let ChatEvent::Data { event, raw } = event? else {
             break;
         };
         total_bytes = total_bytes.saturating_add(raw.len());
         if total_bytes > crate::limits::MAX_BODY {
             return Err(UpstreamError::Stream("response_too_large".into()));
+        }
+        // 非流式收集只关心终态与输出项事件：先按 SSE event 名或字节子串快速预筛，
+        // 跳过占 99.9% 的增量 delta，避免每条非流式 Codex 请求做 1,000+ 次全量 JSON DOM 解析。
+        if let Some(ev) = event.as_deref()
+            && !matches!(
+                ev,
+                "response.output_item.done"
+                    | "response.completed"
+                    | "response.incomplete"
+                    | "response.failed"
+                    | "error"
+            )
+        {
+            continue;
+        }
+        if event.is_none() && !may_be_codex_collect_event(raw.as_bytes()) {
+            continue;
         }
         let Ok(parsed) = serde_json::from_str::<Value>(&raw) else {
             continue;
@@ -584,6 +601,15 @@ async fn collect_json_with_timeouts(
         body: Bytes::from(body),
         usage,
     })
+}
+
+fn may_be_codex_collect_event(bytes: &[u8]) -> bool {
+    memchr::memmem::find(bytes, b"response.output_item.done").is_some()
+        || memchr::memmem::find(bytes, b"response.completed").is_some()
+        || memchr::memmem::find(bytes, b"response.incomplete").is_some()
+        || memchr::memmem::find(bytes, b"response.failed").is_some()
+        || memchr::memmem::find(bytes, b"\"error\"").is_some()
+        || memchr::memmem::find(bytes, b"\\u").is_some()
 }
 
 #[cfg(test)]

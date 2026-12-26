@@ -9,12 +9,15 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 /// 上游拒收的 beta，按（记录归属，beta 名）有界缓存一小时。
+/// 无拒收记录（99.99% 常态）由 `has_entries` 原子位直接短路，零锁零哈希分配。
 struct BetaLatch {
-    refused: Mutex<HashMap<(String, String), Instant>>,
+    has_entries: AtomicBool,
+    refused: Mutex<HashMap<String, HashMap<String, Instant>>>,
     max_entries: usize,
     ttl: Duration,
 }
@@ -22,6 +25,7 @@ struct BetaLatch {
 impl BetaLatch {
     fn new(max_entries: usize, ttl: Duration) -> Self {
         Self {
+            has_entries: AtomicBool::new(false),
             refused: Mutex::new(HashMap::new()),
             max_entries,
             ttl,
@@ -29,12 +33,19 @@ impl BetaLatch {
     }
 
     fn drop_refused_at(&self, scope: &str, beta: &str, required: &[&str], now: Instant) -> String {
+        if !self.has_entries.load(Ordering::Acquire) {
+            return beta_parts(beta).collect::<Vec<_>>().join(",");
+        }
         let refused = self.refused.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(scoped) = refused.get(scope) else {
+            drop(refused);
+            return beta_parts(beta).collect::<Vec<_>>().join(",");
+        };
         beta_parts(beta)
             .filter(|part| {
                 required.contains(part)
-                    || refused
-                        .get(&(scope.to_owned(), (*part).to_owned()))
+                    || scoped
+                        .get(*part)
                         .is_none_or(|since| now.saturating_duration_since(*since) >= self.ttl)
             })
             .collect::<Vec<_>>()
@@ -42,24 +53,40 @@ impl BetaLatch {
     }
 
     fn record_at(&self, scope: &str, dropped: &[&str], now: Instant) {
-        if self.max_entries == 0 {
+        if self.max_entries == 0 || dropped.is_empty() {
             return;
         }
         let mut refused = self.refused.lock().unwrap_or_else(PoisonError::into_inner);
-        refused.retain(|_, since| now.saturating_duration_since(*since) < self.ttl);
+        refused.retain(|_, entries| {
+            entries.retain(|_, since| now.saturating_duration_since(*since) < self.ttl);
+            !entries.is_empty()
+        });
         for &name in dropped {
-            let key = (scope.to_owned(), name.to_owned());
-            if !refused.contains_key(&key)
-                && refused.len() >= self.max_entries
-                && let Some(oldest) = refused
+            let already_present = refused
+                .get(scope)
+                .is_some_and(|entries| entries.contains_key(name));
+            let total: usize = refused.values().map(HashMap::len).sum();
+            if !already_present
+                && total >= self.max_entries
+                && let Some((oldest_scope, oldest_name)) = refused
                     .iter()
-                    .min_by_key(|(_, since)| *since)
-                    .map(|(k, _)| k.clone())
+                    .flat_map(|(s, entries)| entries.iter().map(move |(n, since)| (s, n, *since)))
+                    .min_by_key(|(_, _, since)| *since)
+                    .map(|(s, n, _)| (s.clone(), n.clone()))
+                && let Some(entries) = refused.get_mut(&oldest_scope)
             {
-                refused.remove(&oldest);
+                entries.remove(&oldest_name);
+                if entries.is_empty() {
+                    refused.remove(&oldest_scope);
+                }
             }
-            refused.insert(key, now);
+            refused
+                .entry(scope.to_owned())
+                .or_default()
+                .insert(name.to_owned(), now);
         }
+        self.has_entries
+            .store(!refused.is_empty(), Ordering::Release);
     }
 }
 

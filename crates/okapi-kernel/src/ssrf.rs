@@ -19,7 +19,7 @@ use okapi_domain::net::is_private_ip;
 use serde::Deserialize;
 use std::net::IpAddr;
 
-#[derive(Deserialize, Default)]
+#[derive(Clone, Copy, Deserialize, Default)]
 pub struct SsrfPolicy {
     /// 渠道 API 地址以外的地址是否接受 http（缺省不接受）。
     #[serde(default)]
@@ -49,7 +49,7 @@ impl SsrfPolicy {
     }
 }
 
-async fn load_policy(pg: &sqlx::PgPool) -> SsrfPolicy {
+pub async fn load_policy(pg: &sqlx::PgPool) -> SsrfPolicy {
     okapi_store::admin::get_setting(pg, "ssrf_policy")
         .await
         .ok()
@@ -108,7 +108,7 @@ fn check_static_host(host: &str, policy: &SsrfPolicy) -> Result<(), AppError> {
     Ok(())
 }
 
-async fn validate_host_against_policy(
+pub async fn validate_host_against_policy(
     host: &str,
     port: u16,
     policy: &SsrfPolicy,

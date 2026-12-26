@@ -2,7 +2,7 @@
 //! 网关的热余额自愈、控制台的手动对账与 worker 的定时对账共用；发现漂移后的告警在 worker（`reconcile_and_notify`）。
 use super::repair::SETTLE_WINDOW;
 use fred::{interfaces::KeysInterface, types::Expiration};
-use okapi_ledger::{BalanceLedger, Pool};
+use okapi_ledger::BalanceLedger;
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 
@@ -34,32 +34,12 @@ impl BalanceDrift {
     }
 }
 
-/// Redis 两池有效值：`(avail + 钱包在途, sub + 订阅在途)`。
+/// Redis 两池有效值：`(avail + 钱包在途, sub + 订阅在途)`（单次 `HGETALL bal:{uid}` 原子读取）。
 pub(super) async fn redis_effective(
     ledger: &BalanceLedger,
     user_id: i64,
 ) -> anyhow::Result<(i64, i64)> {
-    let avail = ledger.balance(user_id).await?.as_micros();
-    let (sub, _) = ledger.sub_balance(user_id).await?;
-    let epoch = ledger.subscription_window(user_id).await?;
-    let mut inflight = (0_i64, 0_i64);
-    for r in ledger.list_reservations(user_id).await? {
-        match r.pool {
-            Pool::Wallet => inflight.0 = inflight.0.saturating_add(r.amount.as_micros()),
-            Pool::Subscription => {
-                if r.source_window.is_none() || r.source_window == epoch {
-                    inflight.1 = inflight.1.saturating_add(r.amount.as_micros());
-                }
-            }
-        }
-    }
-    let (held_wallet, held_sub) = okapi_ledger::holds::inflight(ledger, user_id).await?;
-    inflight.0 = inflight.0.saturating_add(held_wallet.as_micros());
-    inflight.1 = inflight.1.saturating_add(held_sub.as_micros());
-    Ok((
-        avail.saturating_add(inflight.0),
-        sub.as_micros().saturating_add(inflight.1),
-    ))
+    Ok(ledger.effective_balance(user_id).await?)
 }
 
 /// 一轮对账最多逐条记这么多个用户的差异，也是 `drift` 通知里带的用户数。
@@ -163,14 +143,23 @@ pub async fn reconcile_scoped(
             break;
         }
         cursor = rows.last().map_or(cursor, |row| row.user_id);
-        for row in rows {
+        let user_ids: Vec<i64> = rows.iter().map(|row| row.user_id).collect();
+        let effective_page = match ledger.effective_balances_many(&user_ids).await {
+            Ok(results) => results,
+            Err(error) => {
+                skipped += u64::try_from(rows.len()).unwrap_or(0);
+                last_error = Some(error.into());
+                continue;
+            }
+        };
+        for (row, effective) in rows.into_iter().zip(effective_page) {
             // 一个用户的 Redis 读失败只跳过他：整轮报错会把前面几页已扫出的漂移一起丢掉，告警晚一轮。
             // 跳过的人数最后汇总成一条日志（Redis 整个不可用时不必每个用户刷一行）
-            let (wallet, sub) = match redis_effective(ledger, row.user_id).await {
+            let (wallet, sub) = match effective {
                 Ok(effective) => effective,
                 Err(error) => {
                     skipped += 1;
-                    last_error = Some(error);
+                    last_error = Some(error.into());
                     continue;
                 }
             };

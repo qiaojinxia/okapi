@@ -45,7 +45,7 @@ pub struct ChannelPermit {
     sched: SchedulerRedis,
     leases: Vec<(String, String)>,
     heartbeat: Option<tokio::task::JoinHandle<()>>,
-    expired: Pin<Box<dyn Future<Output = ()> + Send>>,
+    expired: Option<Pin<Box<dyn Future<Output = ()> + Send>>>,
 }
 impl ChannelPermit {
     /// key 并发上限 + 该候选出口代理的并发上限（若有）。`least_concurrency` 池的候选
@@ -103,12 +103,20 @@ impl ChannelPermit {
         if let Some((proxy, cap)) = proxy.filter(|(_, cap)| *cap > 0) {
             wanted.push((format!("conc:px:{{{proxy}}}:v1"), cap, true));
         }
+        if wanted.is_empty() {
+            return Ok(Some(Self {
+                sched: sched.clone(),
+                leases: Vec::new(),
+                heartbeat: None,
+                expired: None,
+            }));
+        }
         // 先拿到的租约挂在 permit 上：后一份失败时随 drop 一并退回
         let mut permit = Self {
             sched: sched.clone(),
             leases: Vec::new(),
             heartbeat: None,
-            expired: Box::pin(std::future::pending()),
+            expired: None,
         };
         let id = Uuid::new_v4().to_string();
         let mut renewal = Vec::new();
@@ -178,13 +186,16 @@ impl ChannelPermit {
             std::future::pending::<()>().await;
         });
         permit.heartbeat = Some(heartbeat);
-        permit.expired = Box::pin(async {
+        permit.expired = Some(Box::pin(async {
             let _ = lost_rx.await;
-        });
+        }));
         Ok(Some(permit))
     }
     pub async fn expired(&mut self) {
-        self.expired.as_mut().await;
+        match self.expired.as_mut() {
+            Some(fut) => fut.await,
+            None => std::future::pending().await,
+        }
     }
     fn spawn_release(&mut self) -> Option<tokio::task::JoinHandle<()>> {
         if let Some(heartbeat) = self.heartbeat.take() {
@@ -215,7 +226,10 @@ impl Drop for ChannelPermit {
 }
 impl ResponseGuard for ChannelPermit {
     fn poll_expired(&mut self, cx: &mut Context<'_>) -> Poll<()> {
-        self.expired.as_mut().poll(cx)
+        match self.expired.as_mut() {
+            Some(fut) => fut.as_mut().poll(cx),
+            None => Poll::Pending,
+        }
     }
 }
 

@@ -1,4 +1,4 @@
-use super::{AppError, hash};
+use super::{AppError, hash_json};
 use base64::Engine as _;
 use bytes::Bytes;
 use okapi_providers::{batch::MAX_INPUT_BYTES, image_store::fetch::content_type};
@@ -138,7 +138,7 @@ impl Input {
         if units > 200 || references > 1000 {
             return Err(invalid("batch_capacity"));
         }
-        let digest = hash(&serde_json::to_vec(&input).map_err(|_| invalid("body"))?);
+        let digest = hash_json(&input).map_err(|_| invalid("body"))?;
         Ok((input, units, digest))
     }
     pub fn jsonl(&self, id: Uuid) -> Result<Bytes, AppError> {

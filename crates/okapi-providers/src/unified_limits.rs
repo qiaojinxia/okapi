@@ -9,8 +9,23 @@ use reqwest::header::HeaderMap;
 use serde::Serialize;
 use std::{future::Future, panic::AssertUnwindSafe, sync::Arc};
 
-/// 头里的窗口别名 → (与额度轮询同名的规范名, 窗口秒数)。
-const WINDOWS: [(&str, &str, i64); 2] = [("5h", "five_hour", 18_000), ("7d", "seven_day", 604_800)];
+/// 窗口配置：(与额度轮询同名的规范名, 窗口秒数, utilization 头, reset 头, status 头)。
+const WINDOWS: [(&str, i64, &str, &str, &str); 2] = [
+    (
+        "five_hour",
+        18_000,
+        "anthropic-ratelimit-unified-5h-utilization",
+        "anthropic-ratelimit-unified-5h-reset",
+        "anthropic-ratelimit-unified-5h-status",
+    ),
+    (
+        "seven_day",
+        604_800,
+        "anthropic-ratelimit-unified-7d-utilization",
+        "anthropic-ratelimit-unified-7d-reset",
+        "anthropic-ratelimit-unified-7d-status",
+    ),
+];
 /// 状态 / 声明类字段只收短小的小写标识，免得上游怪头原样进日志。
 const MAX_TOKEN_LEN: usize = 32;
 /// 已用比例的合理上界（用尽 = 1.0；超过 10 倍当畸形值丢弃）。
@@ -67,15 +82,15 @@ impl UnifiedLimits {
             reset: epoch("anthropic-ratelimit-unified-reset"),
             windows: Vec::new(),
         };
-        for (alias, name, window_secs) in WINDOWS {
+        for (name, window_secs, util_hdr, reset_hdr, status_hdr) in WINDOWS {
             let window = WindowLimit {
                 name,
                 window_secs,
-                utilization: text(&format!("anthropic-ratelimit-unified-{alias}-utilization"))
+                utilization: text(util_hdr)
                     .and_then(|value| value.parse::<f64>().ok())
                     .filter(|value| value.is_finite() && (0.0..=MAX_UTILIZATION).contains(value)),
-                resets_at: epoch(&format!("anthropic-ratelimit-unified-{alias}-reset")),
-                status: token(&format!("anthropic-ratelimit-unified-{alias}-status")),
+                resets_at: epoch(reset_hdr),
+                status: token(status_hdr),
             };
             if window.utilization.is_some() || window.resets_at.is_some() || window.status.is_some()
             {

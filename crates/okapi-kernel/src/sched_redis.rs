@@ -181,45 +181,50 @@ pub fn session_hash_with_prefix<S: AsRef<str>>(
         return Some(short_hash(value.as_bytes()));
     }
 
-    let mut text = String::new();
+    let mut hasher = Sha256::new();
     let mut has_prefix = false;
     for segment in prefix {
         let segment = segment.as_ref().trim();
         if !segment.is_empty() {
             if !has_prefix {
-                text.push_str("__prefix__\u{0}");
+                hasher.update(b"__prefix__\0");
                 has_prefix = true;
             }
-            text.push_str(segment);
-            text.push('\u{0}');
+            hasher.update(segment.as_bytes());
+            hasher.update(b"\0");
         }
     }
     let mut has_msg_content = false;
     for message in messages.iter().take(2) {
-        text.push_str(&message.role);
-        text.push('\u{0}');
-        let before = text.len();
-        append_content_text(&mut text, &message.content);
-        has_msg_content |= text.len() > before;
-        text.push('\u{0}');
+        hasher.update(message.role.as_bytes());
+        hasher.update(b"\0");
+        has_msg_content |= hash_content_text(&mut hasher, &message.content);
+        hasher.update(b"\0");
     }
     if !has_prefix && !has_msg_content {
         return None; // 无实际内容
     }
-    Some(short_hash(text.as_bytes()))
+    let digest = hasher.finalize();
+    Some(hex::encode(&digest[..8]))
 }
 
-fn append_content_text(out: &mut String, content: &serde_json::Value) {
+fn hash_content_text(hasher: &mut Sha256, content: &serde_json::Value) -> bool {
     match content {
-        serde_json::Value::String(s) => out.push_str(s),
+        serde_json::Value::String(s) => {
+            hasher.update(s.as_bytes());
+            !s.is_empty()
+        }
         serde_json::Value::Array(parts) => {
+            let mut wrote = false;
             for part in parts {
                 if let Some(t) = part.get("text").and_then(|v| v.as_str()) {
-                    out.push_str(t);
+                    hasher.update(t.as_bytes());
+                    wrote |= !t.is_empty();
                 }
             }
+            wrote
         }
-        _ => {}
+        _ => false,
     }
 }
 

@@ -33,10 +33,10 @@ pub async fn run_cleanup(state: &AppState, only: Option<Uuid>) -> Result<bool, A
     Ok(true)
 }
 async fn execute(state: &AppState, claim: &Claim) -> Result<bool, AppError> {
-    let payload = db::payload(&state.pg, claim.lease)
+    let binding_bytes = db::binding(&state.pg, claim.lease)
         .await
         .map_err(map_store)?;
-    let binding = Binding::decode(state, &payload.binding, &payload.input)?;
+    let binding = Binding::decode_without_input(state, &binding_bytes)?;
     let remote = binding.open(state, claim.batch.id).await?;
     if !claim.progress.job_removed {
         if !remove_job(state, claim, &remote).await? {

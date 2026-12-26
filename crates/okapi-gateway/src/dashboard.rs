@@ -11,17 +11,28 @@ use serde_json::{Value, json};
 
 async fn totals(state: &AppState, headers: &HeaderMap) -> Result<(i64, i64), AppError> {
     let key = super::auth::authenticate_data_plane(state, headers).await?;
-    let wallet = state.ledger.balance(key.user_id).await?.as_micros();
+    let ((wallet, sub, sub_until), used) = tokio::try_join!(
+        async {
+            state
+                .ledger
+                .balance_and_sub(key.user_id)
+                .await
+                .map_err(AppError::from)
+        },
+        async {
+            okapi_store::portal_keys::sum_user_key_usage(&state.pg, key.user_id)
+                .await
+                .map_err(AppError::from)
+        },
+    )?;
     // 订阅池剩余计入"可用"（§11.28）：客户端 总额 − 已用 = 剩余 的口径仍对；
     // 只在池当前可用（now < sub_until）时计入，越界的负值钳 0
-    let (sub, sub_until) = state.ledger.sub_balance(key.user_id).await?;
     let sub_avail = if sub_until > chrono::Utc::now().timestamp() {
         sub.as_micros().max(0)
     } else {
         0
     };
-    let balance = wallet.saturating_add(sub_avail);
-    let used = okapi_store::portal_keys::sum_user_key_usage(&state.pg, key.user_id).await?;
+    let balance = wallet.as_micros().saturating_add(sub_avail);
     Ok((balance, used))
 }
 
@@ -59,7 +70,8 @@ pub async fn usage(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, AppError> {
-    let (_, used) = totals(&state, &headers).await?;
+    let key = super::auth::authenticate_data_plane(&state, &headers).await?;
+    let used = okapi_store::portal_keys::sum_user_key_usage(&state.pg, key.user_id).await?;
     Ok(Json(json!({
         "object": "list",
         "total_usage": micro_to_usd_json(used.saturating_mul(100)),

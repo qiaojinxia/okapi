@@ -18,10 +18,23 @@ use sha2::{Digest, Sha256};
 
 /// GET /api/setup/status：users 表空 = 待初始化。
 pub async fn status(State(state): State<CoreState>) -> Result<Json<Value>, AppError> {
-    let users = okapi_store::lookups::count_users(&state.pg)
+    if state
+        .console_caches
+        .has_users
+        .load(std::sync::atomic::Ordering::Acquire)
+    {
+        return Ok(Json(json!({ "needs_setup": false })));
+    }
+    let has_users = okapi_store::lookups::exists_any_user(&state.pg)
         .await
         .map_err(okapi_store::StoreError::from)?;
-    Ok(Json(json!({ "needs_setup": users == 0 })))
+    if has_users {
+        state
+            .console_caches
+            .has_users
+            .store(true, std::sync::atomic::Ordering::Release);
+    }
+    Ok(Json(json!({ "needs_setup": !has_users })))
 }
 
 #[derive(Deserialize)]
@@ -130,8 +143,16 @@ pub async fn run(
     )
     .await?;
     let Some((user_id, key_id)) = created else {
+        state
+            .console_caches
+            .has_users
+            .store(true, std::sync::atomic::Ordering::Release);
         return Err(AppError::new(StatusCode::CONFLICT, "already_initialized"));
     };
+    state
+        .console_caches
+        .has_users
+        .store(true, std::sync::atomic::Ordering::Release);
     let has_password = password_hash.is_some();
     tracing::warn!(
         user_id,

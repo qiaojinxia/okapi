@@ -154,6 +154,8 @@ pub struct ConsoleCaches {
     pub public_catalog: Cache<String, Arc<CachedCatalogResponse>>,
     pub catalog_inflight:
         Arc<std::sync::Mutex<std::collections::HashMap<String, CatalogInflightSlot>>>,
+    /// 单调闩锁：一旦检测到库中存在任意用户，稳态下 `/api/setup/status` 零 PG 查询直出 `false`。
+    pub has_users: std::sync::atomic::AtomicBool,
 }
 
 impl Default for ConsoleCaches {
@@ -186,6 +188,7 @@ impl Default for ConsoleCaches {
                 .time_to_live(Duration::from_secs(15))
                 .build(),
             catalog_inflight: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+            has_users: std::sync::atomic::AtomicBool::new(false),
         }
     }
 }

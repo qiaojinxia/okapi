@@ -782,6 +782,141 @@ impl BalanceLedger {
             .map(|reply| parse_reservations(reply?))
             .collect())
     }
+
+    /// 单用户三方对账专用：单次 `HGETALL bal:{uid}` 原子读取 `(avail + 钱包在途, sub + 订阅在途)`，
+    /// 替代原先 5 次串行 Redis 往返，且消除跨命令读取撕裂。
+    pub async fn effective_balance(&self, user_id: i64) -> Result<(i64, i64), LedgerError> {
+        let map: std::collections::HashMap<String, String> =
+            self.client.hgetall(Self::bal_key(user_id)).await?;
+        parse_effective_balance(&map)
+    }
+
+    /// 一批用户三方对账专用：单次 Redis 流水线 `HGETALL bal:{uid}` 读完一整页（最多 1,000 用户），
+    /// 将 5×N 次串行 RTT 坍缩为 1 次流水线 RTT。单个用户解析失败只落在该格，不连累同页其余用户。
+    pub async fn effective_balances_many(
+        &self,
+        user_ids: &[i64],
+    ) -> Result<Vec<Result<(i64, i64), LedgerError>>, LedgerError> {
+        if user_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let pipe = self.client.pipeline();
+        for user_id in user_ids {
+            let _: () = pipe.hgetall(Self::bal_key(*user_id)).await?;
+        }
+        let replies = pipe
+            .try_all::<std::collections::HashMap<String, String>>()
+            .await;
+        if replies.len() != user_ids.len() {
+            return Err(LedgerError::UnexpectedReply("effective_balance_batch"));
+        }
+        Ok(replies
+            .into_iter()
+            .map(|reply| parse_effective_balance(&reply?))
+            .collect())
+    }
+}
+
+/// 从单份 `HGETALL bal:{uid}` 哈希解析两池有效值：`(avail + 钱包在途, sub + 订阅在途)`。
+fn parse_effective_balance(
+    map: &std::collections::HashMap<String, String>,
+) -> Result<(i64, i64), LedgerError> {
+    let avail = map
+        .get("avail")
+        .map(|s| s.parse::<i64>())
+        .transpose()
+        .map_err(|_| LedgerError::UnexpectedReply("balance"))?
+        .unwrap_or(0);
+    let sub = map
+        .get("sub")
+        .map(|s| s.parse::<i64>())
+        .transpose()
+        .map_err(|_| LedgerError::UnexpectedReply("balance_and_sub"))?
+        .unwrap_or(0);
+    let epoch = map
+        .get("sub_epoch")
+        .filter(|s| !s.is_empty())
+        .map(String::as_str);
+
+    let mut wallet_inflight = 0_i64;
+    let mut sub_inflight = 0_i64;
+    for (field, value) in map {
+        if let Some(id_str) = field.strip_prefix("r:") {
+            let Some(res) = parse_reservation_entry(id_str, value)? else {
+                continue;
+            };
+            match res.pool {
+                Pool::Wallet => {
+                    wallet_inflight = wallet_inflight.saturating_add(res.amount.as_micros());
+                }
+                Pool::Subscription => {
+                    if res.source_window.is_none() || res.source_window.as_deref() == epoch {
+                        sub_inflight = sub_inflight.saturating_add(res.amount.as_micros());
+                    }
+                }
+            }
+        } else if let Some(id_str) = field.strip_prefix("h:") {
+            let (_, hold) = crate::holds::hot::parse_active_hold(id_str, value)?;
+            let amount = hold.amount()?.as_micros();
+            match hold.pool {
+                0 => wallet_inflight = wallet_inflight.saturating_add(amount),
+                1 => sub_inflight = sub_inflight.saturating_add(amount),
+                _ => return Err(LedgerError::InvalidHold("pool")),
+            }
+        }
+    }
+    Ok((
+        avail.saturating_add(wallet_inflight),
+        sub.saturating_add(sub_inflight),
+    ))
+}
+
+fn parse_reservation_entry(id_str: &str, value: &str) -> Result<Option<Reservation>, LedgerError> {
+    let Ok(request_id) = Uuid::parse_str(id_str) else {
+        return Ok(None);
+    };
+    // 字段格式 "<amount>|<deadline_ms>|<api_key_id>|<pool>"（旧格式缺 kid 取 0、缺 pool 取钱包）
+    let mut parts = value.split('|');
+    let amount = parts
+        .next()
+        .and_then(|s| s.parse::<i64>().ok())
+        .ok_or(LedgerError::UnexpectedReply("reservation_amount"))?;
+    let deadline_ms = parts
+        .next()
+        .and_then(|s| s.parse::<i64>().ok())
+        .unwrap_or(0);
+    let api_key_id = parts
+        .next()
+        .and_then(|s| s.parse::<i64>().ok())
+        .unwrap_or(0);
+    // 缺位（没有池段的老回执）按钱包；有但不是 0 / 1 的不猜
+    let pool = match parts.next() {
+        None => Pool::Wallet,
+        Some(raw) => raw
+            .parse::<i16>()
+            .map_err(|_| LedgerError::UnexpectedReply("reservation_pool"))
+            .and_then(Pool::try_from)?,
+    };
+    let source_window = parts
+        .next()
+        .map(|raw| {
+            raw.strip_prefix("w:")
+                .filter(|v| !v.is_empty())
+                .map(str::to_owned)
+                .ok_or(LedgerError::UnexpectedReply("reservation_window"))
+        })
+        .transpose()?;
+    if parts.next().is_some() {
+        return Err(LedgerError::UnexpectedReply("reservation_fields"));
+    }
+    Ok(Some(Reservation {
+        request_id,
+        amount: Money::from_micros(amount),
+        deadline_ms,
+        api_key_id,
+        pool,
+        source_window,
+    }))
 }
 
 /// 余额哈希里的 `r:<request_id>` 字段 → 在途预扣。
@@ -793,51 +928,9 @@ fn parse_reservations(
         let Some(id_str) = field.strip_prefix("r:") else {
             continue;
         };
-        let Ok(request_id) = Uuid::parse_str(id_str) else {
-            continue;
-        };
-        // 字段格式 "<amount>|<deadline_ms>|<api_key_id>|<pool>"（旧格式缺 kid 取 0、缺 pool 取钱包）
-        let mut parts = value.split('|');
-        let amount = parts
-            .next()
-            .and_then(|s| s.parse::<i64>().ok())
-            .ok_or(LedgerError::UnexpectedReply("reservation_amount"))?;
-        let deadline_ms = parts
-            .next()
-            .and_then(|s| s.parse::<i64>().ok())
-            .unwrap_or(0);
-        let api_key_id = parts
-            .next()
-            .and_then(|s| s.parse::<i64>().ok())
-            .unwrap_or(0);
-        // 缺位（没有池段的老回执）按钱包；有但不是 0 / 1 的不猜
-        let pool = match parts.next() {
-            None => Pool::Wallet,
-            Some(raw) => raw
-                .parse::<i16>()
-                .map_err(|_| LedgerError::UnexpectedReply("reservation_pool"))
-                .and_then(Pool::try_from)?,
-        };
-        let source_window = parts
-            .next()
-            .map(|raw| {
-                raw.strip_prefix("w:")
-                    .filter(|v| !v.is_empty())
-                    .map(str::to_owned)
-                    .ok_or(LedgerError::UnexpectedReply("reservation_window"))
-            })
-            .transpose()?;
-        if parts.next().is_some() {
-            return Err(LedgerError::UnexpectedReply("reservation_fields"));
+        if let Some(res) = parse_reservation_entry(id_str, &value)? {
+            out.push(res);
         }
-        out.push(Reservation {
-            request_id,
-            amount: Money::from_micros(amount),
-            deadline_ms,
-            api_key_id,
-            pool,
-            source_window,
-        });
     }
     Ok(out)
 }

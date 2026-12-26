@@ -15,7 +15,7 @@ pub(super) async fn submit(
 ) -> Result<Step, AppError> {
     let file = match &remote {
         Remote::Gemini(client) => {
-            let file = upload(state, row, lease, &payload, client).await?;
+            let file = upload(state, row, lease, payload, client).await?;
             match file.state {
                 FileState::Processing => return Ok(Step::Retry(3)),
                 FileState::Failed => {
@@ -89,7 +89,7 @@ async fn upload(
     state: &AppState,
     row: &Batch,
     lease: store::Lease,
-    payload: &store::Payload,
+    payload: store::Payload,
     client: &GeminiBatch,
 ) -> Result<File, AppError> {
     let name = format!("files/{}", row.id.simple());
@@ -123,7 +123,7 @@ async fn upload(
         session
     };
     client
-        .finish_upload(&session, Bytes::copy_from_slice(&payload.input))
+        .finish_upload(&session, Bytes::from(payload.input))
         .await
         .map_err(|e| upstream(&e))
 }

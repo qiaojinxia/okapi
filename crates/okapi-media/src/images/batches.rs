@@ -27,6 +27,22 @@ use uuid::Uuid;
 fn hash(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
+/// 流式 SHA-256 序列化 JSON：直接向哈希器写入字节流，避免为 128 MiB 批输入额外分配整块 `Vec<u8>`。
+fn hash_json<T: serde::Serialize>(value: &T) -> serde_json::Result<String> {
+    struct Sha256Writer(Sha256);
+    impl std::io::Write for Sha256Writer {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.update(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut writer = Sha256Writer(Sha256::new());
+    serde_json::to_writer(&mut writer, value)?;
+    Ok(hex::encode(writer.0.finalize()))
+}
 fn public_id(id: Uuid) -> String {
     format!("imgbatch_{}", id.simple())
 }

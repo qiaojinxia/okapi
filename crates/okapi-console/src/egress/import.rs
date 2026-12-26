@@ -4,6 +4,7 @@ use super::{ensure_group, ensure_max_concurrency, ensure_max_keys, owner_filter,
 use axum::Json;
 use axum::extract::State;
 use axum::http::HeaderMap;
+use futures::StreamExt as _;
 use okapi_api::permissions;
 use okapi_engine::state::CacheInvalidator;
 use okapi_kernel::error::AppError;
@@ -125,7 +126,7 @@ pub async fn import_proxies(
     }
 
     let mut seen = egress::endpoint_keys(&state.pg, owner_filter(scope, &actor)).await?;
-    let mut accepted: Vec<(usize, String, ProxyEndpoint, String)> = Vec::new();
+    let mut parsed_lines: Vec<(usize, String, ProxyEndpoint)> = Vec::with_capacity(lines.len());
     let mut skipped: Vec<Value> = Vec::new();
     for (line_no, line) in lines {
         let Some((url, endpoint)) = import_line(line, scheme)
@@ -134,10 +135,39 @@ pub async fn import_proxies(
             skipped.push(json!({"line": line_no, "reason": "invalid"}));
             continue;
         };
-        if scope == okapi_store::auth::PermScope::Own
-            && okapi_kernel::ssrf::validate_proxy_host(&state.pg, &endpoint.host, endpoint.port)
+        parsed_lines.push((line_no, url, endpoint));
+    }
+
+    // `PermScope::Own` 批量导入：只查一次 SSRF 策略、按 `(host, port)` 去重后 32 并发校验，
+    // 消除最多 1,000 次串行 PG + DNS 往返。
+    let blocked_hosts: std::collections::HashSet<(String, u16)> =
+        if scope == okapi_store::auth::PermScope::Own && !parsed_lines.is_empty() {
+            let policy = okapi_kernel::ssrf::load_policy(&state.pg).await;
+            let unique: Vec<(String, u16)> = parsed_lines
+                .iter()
+                .map(|(_, _, ep)| (ep.host.clone(), ep.port))
+                .collect::<std::collections::HashSet<_>>()
+                .into_iter()
+                .collect();
+            futures::stream::iter(unique)
+                .map(|(host, port)| async move {
+                    let ok = okapi_kernel::ssrf::validate_host_against_policy(&host, port, &policy)
+                        .await
+                        .is_ok();
+                    (!ok).then_some((host, port))
+                })
+                .buffer_unordered(32)
+                .filter_map(|item| async move { item })
+                .collect()
                 .await
-                .is_err()
+        } else {
+            std::collections::HashSet::new()
+        };
+
+    let mut accepted: Vec<(usize, String, ProxyEndpoint, String)> = Vec::new();
+    for (line_no, url, endpoint) in parsed_lines {
+        if !blocked_hosts.is_empty()
+            && blocked_hosts.contains(&(endpoint.host.clone(), endpoint.port))
         {
             skipped.push(json!({"line": line_no, "reason": "ssrf_blocked"}));
             continue;

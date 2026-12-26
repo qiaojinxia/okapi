@@ -117,6 +117,9 @@ debug = "line-tables-only"
 debug = false
 
 [profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
 strip = "symbols"
 
 [workspace.lints.rust]

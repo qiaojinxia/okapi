@@ -206,11 +206,19 @@ impl std::fmt::Display for CatalogError {
 
 impl std::error::Error for CatalogError {}
 
+struct SearchEntry {
+    row_index: usize,
+    providers: usize,
+}
+
 pub struct Catalog {
     meta: Meta,
     rows: Vec<Row>,
     by_key: HashMap<String, usize>,
     by_bare: HashMap<String, Vec<usize>>,
+    /// 预去重、按 `(preference, folded.len())` 预排好的联想索引：
+    /// 每次按键零 `HashMap` / `HashSet` 分配、零排序。
+    search_index: Vec<SearchEntry>,
 }
 
 /// 内置快照（首次使用时解析一次）。解析失败只会发生在二进制本身带了坏数据的情况，
@@ -314,11 +322,33 @@ impl Catalog {
         if rows.is_empty() {
             return Err(CatalogError("empty catalog".into()));
         }
+        let mut search_index: Vec<SearchEntry> = by_bare
+            .values()
+            .filter_map(|indices| {
+                let best = indices
+                    .iter()
+                    .copied()
+                    .min_by_key(|&idx| preference(&rows[idx]))?;
+                let providers: HashSet<&str> = indices
+                    .iter()
+                    .map(|&idx| rows[idx].entry.provider.as_str())
+                    .collect();
+                Some(SearchEntry {
+                    row_index: best,
+                    providers: providers.len(),
+                })
+            })
+            .collect();
+        search_index.sort_by_key(|entry| {
+            let row = &rows[entry.row_index];
+            (preference(row), row.folded.len())
+        });
         Ok(Self {
             meta: snapshot.meta,
             rows,
             by_key,
             by_bare,
+            search_index,
         })
     }
 
@@ -404,6 +434,7 @@ impl Catalog {
     }
 
     /// 按名字联想：每个 bare id 一条（取第一方那条），完全匹配 → 前缀 → 词边界 → 包含。
+    /// 复用解析期预去重且按 `(preference, folded.len())` 排好序的 `search_index`，4 桶零排序扫描。
     #[must_use]
     pub fn search(&self, query: &str, limit: usize) -> Vec<Hit> {
         let terms: Vec<String> = query
@@ -414,34 +445,28 @@ impl Catalog {
         let Some(first) = terms.first() else {
             return Vec::new();
         };
-        let mut best: HashMap<&str, &Row> = HashMap::new();
-        let mut listings: HashMap<&str, HashSet<&str>> = HashMap::new();
-        for row in &self.rows {
+        let cap = limit.clamp(1, 50);
+        let mut buckets: [Vec<usize>; 4] = Default::default();
+        for (idx, entry) in self.search_index.iter().enumerate() {
+            let row = &self.rows[entry.row_index];
             if !terms.iter().all(|term| row.folded.contains(term.as_str())) {
                 continue;
             }
-            listings
-                .entry(row.folded.as_str())
-                .or_default()
-                .insert(row.entry.provider.as_str());
-            let slot = best.entry(row.folded.as_str()).or_insert(row);
-            if preference(row) < preference(slot) {
-                *slot = row;
+            let score = match_score(&row.folded, first);
+            if buckets[score].len() < cap {
+                buckets[score].push(idx);
+                if score == 0 && buckets[0].len() == cap {
+                    break;
+                }
             }
         }
-        let mut hits: Vec<&Row> = best.into_values().collect();
-        hits.sort_by_key(|&row| {
-            (
-                match_score(&row.folded, first),
-                preference(row),
-                row.folded.len(),
-            )
-        });
-        hits.into_iter()
-            .take(limit.clamp(1, 50))
-            .map(|row| {
-                let providers = listings.get(row.folded.as_str()).map_or(1, HashSet::len);
-                Hit::build(row, providers)
+        buckets
+            .into_iter()
+            .flatten()
+            .take(cap)
+            .map(|idx| {
+                let entry = &self.search_index[idx];
+                Hit::build(&self.rows[entry.row_index], entry.providers)
             })
             .collect()
     }

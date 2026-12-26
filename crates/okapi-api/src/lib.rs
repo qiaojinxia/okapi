@@ -18,4 +18,6 @@ pub use chat::{
     UsageProbe, chunk_output_lenient,
 };
 pub use error::{ErrorBody, codes};
-pub use token_usage::{compatible_cache_details, has_bridged_usage_fields, usage_from_chat};
+pub use token_usage::{
+    compatible_cache_details, has_bridged_usage_fields, usage_from_chat, usage_from_chat_bytes,
+};

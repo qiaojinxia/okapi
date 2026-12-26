@@ -19,6 +19,21 @@ pub struct PricingEpochRow {
     pub snapshot: Value,
 }
 
+/// 列表页轻量摘要行：在 SQL 侧直接投影 `base_price_per_1m_micro` 与 4 个数组长度，
+/// 避免把几十个多 MB 的 TOAST `snapshot` JSONB 拉进应用内存。
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct PricingEpochSummaryRow {
+    pub epoch: i64,
+    pub published_by: Option<i64>,
+    pub published_at: DateTime<Utc>,
+    pub diff_summary: Option<Value>,
+    pub base_price_per_1m_micro: Option<Value>,
+    pub models_count: i64,
+    pub groups_count: i64,
+    pub rules_count: i64,
+    pub overrides_count: i64,
+}
+
 /// 当前最新已发布的定价 epoch（空表返回 0）。
 pub async fn latest_epoch(pg: &PgPool) -> Result<i64, StoreError> {
     let epoch =
@@ -41,6 +56,34 @@ pub async fn published_base_price_value(
     .fetch_optional(pg)
     .await?;
     Ok(value.flatten())
+}
+
+/// 分页查询已发布的价簿历史快照摘要（仅投影计数字段，不传输多 MB `snapshot` 本体）。
+pub async fn list_epoch_summaries(
+    pg: &PgPool,
+    limit: i64,
+    offset: i64,
+) -> Result<(Vec<PricingEpochSummaryRow>, i64), StoreError> {
+    let (rows, total) = tokio::try_join!(
+        sqlx::query_as::<_, PricingEpochSummaryRow>(
+            "SELECT epoch, published_by, published_at, diff_summary, \
+                    snapshot -> 'base_price_per_1m_micro' AS base_price_per_1m_micro, \
+                    CASE WHEN jsonb_typeof(snapshot -> 'models') = 'array' \
+                         THEN jsonb_array_length(snapshot -> 'models')::bigint ELSE 0 END AS models_count, \
+                    CASE WHEN jsonb_typeof(snapshot -> 'groups') = 'array' \
+                         THEN jsonb_array_length(snapshot -> 'groups')::bigint ELSE 0 END AS groups_count, \
+                    CASE WHEN jsonb_typeof(snapshot -> 'rules') = 'array' \
+                         THEN jsonb_array_length(snapshot -> 'rules')::bigint ELSE 0 END AS rules_count, \
+                    CASE WHEN jsonb_typeof(snapshot -> 'overrides') = 'array' \
+                         THEN jsonb_array_length(snapshot -> 'overrides')::bigint ELSE 0 END AS overrides_count \
+             FROM pricing_epochs ORDER BY epoch DESC LIMIT $1 OFFSET $2",
+        )
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(pg),
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*)::bigint FROM pricing_epochs").fetch_one(pg),
+    )?;
+    Ok((rows, total))
 }
 
 /// 分页查询已发布的价簿历史快照。

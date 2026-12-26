@@ -90,6 +90,17 @@ pub async fn payload(pg: &PgPool, lease: Lease) -> Result<Payload, Error> {
     tx.commit().await?;
     Ok(payload)
 }
+/// 仅读取 `binding` 密文供终态清理使用，跳过最高 128 MiB 的 `input` BLOB 传输。
+pub async fn binding(pg: &PgPool, lease: Lease) -> Result<Vec<u8>, Error> {
+    let (mut tx, _) = locked(pg, lease).await?;
+    let bytes: Vec<u8> =
+        sqlx::query_scalar("SELECT binding FROM image_batch_payloads WHERE batch_id=$1")
+            .bind(lease.id)
+            .fetch_one(&mut *tx)
+            .await?;
+    tx.commit().await?;
+    Ok(bytes)
+}
 pub async fn renew(pg: &PgPool, lease: Lease) -> Result<(), Error> {
     let (mut tx, _) = locked(pg, lease).await?;
     sqlx::query(

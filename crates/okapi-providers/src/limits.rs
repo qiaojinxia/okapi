@@ -14,7 +14,27 @@ pub async fn collect(
     maximum: usize,
 ) -> Result<Bytes, UpstreamError> {
     tokio::time::timeout(std::time::Duration::from_mins(2), async {
-        let mut bytes = bytes::BytesMut::new();
+        let Some(first) = stream.next().await else {
+            return Ok(Bytes::new());
+        };
+        let first = first?;
+        if first.len() > maximum {
+            return Err(UpstreamError::Response(
+                "upstream_response_too_large".into(),
+            ));
+        }
+        let Some(second) = stream.next().await else {
+            return Ok(first);
+        };
+        let second = second?;
+        if second.len() > maximum.saturating_sub(first.len()) {
+            return Err(UpstreamError::Response(
+                "upstream_response_too_large".into(),
+            ));
+        }
+        let mut bytes = bytes::BytesMut::with_capacity(first.len() + second.len());
+        bytes.extend_from_slice(&first);
+        bytes.extend_from_slice(&second);
         while let Some(chunk) = stream.next().await {
             let chunk = chunk?;
             if chunk.len() > maximum.saturating_sub(bytes.len()) {
@@ -64,23 +84,52 @@ fn bounded(
             };
             let chunk = chunk?;
             charge(&mut total, chunk.len(), total_limit)?;
-            for &byte in &chunk {
-                if byte == b'\n' && cr {
+            let mut slice = chunk.as_ref();
+            if cr {
+                if slice.first() == Some(&b'\n') {
                     cr = false;
-                    continue;
+                    slice = &slice[1..];
+                } else if !slice.is_empty() {
+                    cr = false;
                 }
-                cr = byte == b'\r';
-                event = event.saturating_add(1);
-                if event > event_limit {
-                    return Err(UpstreamError::Stream("upstream_event_too_large".into()));
-                }
-                if matches!(byte, b'\r' | b'\n') {
+            }
+            while !slice.is_empty() {
+                if let Some(pos) = memchr::memchr2(b'\r', b'\n', slice) {
+                    if pos > 0 {
+                        event = event.saturating_add(pos);
+                        if event > event_limit {
+                            return Err(UpstreamError::Stream("upstream_event_too_large".into()));
+                        }
+                        line = line.saturating_add(pos);
+                    }
+                    let byte = slice[pos];
+                    event = event.saturating_add(1);
+                    if event > event_limit {
+                        return Err(UpstreamError::Stream("upstream_event_too_large".into()));
+                    }
                     if line == 0 {
                         event = 0;
                     }
                     line = 0;
+                    if byte == b'\r' {
+                        if slice.get(pos + 1) == Some(&b'\n') {
+                            slice = &slice[pos + 2..];
+                        } else if pos + 1 == slice.len() {
+                            cr = true;
+                            break;
+                        } else {
+                            slice = &slice[pos + 1..];
+                        }
+                    } else {
+                        slice = &slice[pos + 1..];
+                    }
                 } else {
-                    line = line.saturating_add(1);
+                    event = event.saturating_add(slice.len());
+                    if event > event_limit {
+                        return Err(UpstreamError::Stream("upstream_event_too_large".into()));
+                    }
+                    line = line.saturating_add(slice.len());
+                    break;
                 }
             }
             Ok(Some((chunk, (source, total, event, line, cr))))

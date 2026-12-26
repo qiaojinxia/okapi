@@ -24,28 +24,25 @@ pub async fn list_pricing_epochs(
 ) -> Result<Json<Value>, AppError> {
     guard(&state, &headers, permissions::PRICING_WRITE).await?;
     let slice = q.slice();
-    let (rows, total) =
-        okapi_store::pricing_epochs::list_epochs(&state.pg, slice.capped_limit(), slice.offset)
-            .await?;
+    let (rows, total) = okapi_store::pricing_epochs::list_epoch_summaries(
+        &state.pg,
+        slice.capped_limit(),
+        slice.offset,
+    )
+    .await?;
     let data: Vec<Value> = rows
         .into_iter()
         .map(|r| {
-            let count = |k: &str| {
-                r.snapshot
-                    .get(k)
-                    .and_then(Value::as_array)
-                    .map_or(0, Vec::len)
-            };
             json!({
                 "epoch": r.epoch,
                 "published_by": r.published_by,
                 "published_at": r.published_at.to_rfc3339(),
                 "diff_summary": r.diff_summary,
-                "base_price_per_1m_micro": r.snapshot.get("base_price_per_1m_micro"),
-                "models_count": count("models"),
-                "groups_count": count("groups"),
-                "rules_count": count("rules"),
-                "overrides_count": count("overrides"),
+                "base_price_per_1m_micro": r.base_price_per_1m_micro,
+                "models_count": r.models_count,
+                "groups_count": r.groups_count,
+                "rules_count": r.rules_count,
+                "overrides_count": r.overrides_count,
             })
         })
         .collect();

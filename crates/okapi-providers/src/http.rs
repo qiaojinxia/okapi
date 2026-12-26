@@ -177,35 +177,39 @@ pub(crate) fn parse_proxy_url(raw: &str) -> Option<reqwest::Url> {
         .filter(|u| u.host().is_some())
 }
 
+const FORBIDDEN_HEADERS: &[&str] = &[
+    "authorization",
+    "proxy-authorization",
+    "cookie",
+    "set-cookie",
+    "host",
+    "content-length",
+    "content-type",
+    "transfer-encoding",
+    "connection",
+    "keep-alive",
+    "upgrade",
+    "sec-websocket-key",
+    "sec-websocket-accept",
+    "sec-websocket-version",
+    "sec-websocket-protocol",
+    "sec-websocket-extensions",
+    "te",
+    "trailer",
+    "api-key",
+    "x-api-key",
+    "x-goog-api-key",
+    "x-okapi-request-id",
+];
+
 /// 不能让站长覆盖的头：鉴权、逐跳、Host、我们自己的请求 id。
-/// 大小写不敏感。
+/// 大小写不敏感，零堆分配。
 #[must_use]
 pub fn is_forbidden_header(name: &str) -> bool {
-    matches!(
-        name.trim().to_ascii_lowercase().as_str(),
-        "authorization"
-            | "proxy-authorization"
-            | "cookie"
-            | "set-cookie"
-            | "host"
-            | "content-length"
-            | "content-type"
-            | "transfer-encoding"
-            | "connection"
-            | "keep-alive"
-            | "upgrade"
-            | "sec-websocket-key"
-            | "sec-websocket-accept"
-            | "sec-websocket-version"
-            | "sec-websocket-protocol"
-            | "sec-websocket-extensions"
-            | "te"
-            | "trailer"
-            | "api-key"
-            | "x-api-key"
-            | "x-goog-api-key"
-            | "x-okapi-request-id"
-    )
+    let trimmed = name.trim();
+    FORBIDDEN_HEADERS
+        .iter()
+        .any(|forbidden| trimmed.eq_ignore_ascii_case(forbidden))
 }
 
 /// 缺省 client + 按代理 URL 缓存的 client。`Clone` 共享同一份缓存。
@@ -284,7 +288,9 @@ impl ProxyClientCache {
         if let Ok(guard) = self.entries.read()
             && let Some(hit) = guard.get(url)
         {
-            hit.last_used.store(now, Ordering::Relaxed);
+            if hit.last_used.load(Ordering::Relaxed) != now {
+                hit.last_used.store(now, Ordering::Relaxed);
+            }
             let client = hit.client.clone();
             drop(guard);
             self.maybe_sweep_idle(now);
@@ -612,11 +618,17 @@ fn client_builder(
     // Custom auth headers are not stripped by reqwest on cross-host redirects.
     let mut builder = reqwest::Client::builder()
         .connect_timeout(CONNECT_TIMEOUT)
+        .tcp_nodelay(true)
         .pool_idle_timeout(pool_idle_timeout)
         .pool_max_idle_per_host(pool_max_idle_per_host)
         .redirect(reqwest::redirect::Policy::none());
     if matches!(policy, ClientPolicy::WebSocket) {
         builder = builder.http1_only();
+    } else {
+        builder = builder
+            .http2_adaptive_window(true)
+            .http2_keep_alive_interval(Some(Duration::from_secs(30)))
+            .http2_keep_alive_while_idle(true);
     }
     if let Some(raw) = proxy_url {
         let url =

@@ -94,11 +94,18 @@ impl Binding {
         )
         .map_err(Into::into)
     }
-    pub fn decode(state: &AppState, bytes: &[u8], input: &[u8]) -> Result<Self, AppError> {
+    pub fn decode_without_input(state: &AppState, bytes: &[u8]) -> Result<Self, AppError> {
         let text = credential::open(state.master_key.as_deref(), bytes)?;
         let binding: Self = serde_json::from_str(&text)
             .map_err(|_| AppError::internal().with_param("batch_binding"))?;
-        if binding.version != 1 || binding.input_hash != hash(input) {
+        if binding.version != 1 {
+            return Err(AppError::internal().with_param("batch_binding"));
+        }
+        Ok(binding)
+    }
+    pub fn decode(state: &AppState, bytes: &[u8], input: &[u8]) -> Result<Self, AppError> {
+        let binding = Self::decode_without_input(state, bytes)?;
+        if binding.input_hash != hash(input) {
             return Err(AppError::internal().with_param("batch_binding"));
         }
         Ok(binding)

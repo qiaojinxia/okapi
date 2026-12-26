@@ -76,24 +76,58 @@ impl Money {
 
 impl std::fmt::Display for Money {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "${}", self.to_usd_string())
+        let mut buf = [0u8; 32];
+        f.write_str("$")?;
+        f.write_str(format_scaled_1e6_buf(self.0, &mut buf))
     }
+}
+
+/// 把 scale=1e6 的定点整数零分配写入栈缓冲（去尾零），返回有效 UTF-8 切片。
+#[must_use]
+pub fn format_scaled_1e6_buf(value: i64, buf: &mut [u8; 32]) -> &str {
+    let mut abs = value.unsigned_abs();
+    let mut frac = u32::try_from(abs % 1_000_000).unwrap_or(0);
+    abs /= 1_000_000;
+
+    let mut pos = buf.len();
+    if frac != 0 {
+        let mut digits = [0u8; 6];
+        for slot in digits.iter_mut().rev() {
+            *slot = b'0' + u8::try_from(frac % 10).unwrap_or(0);
+            frac /= 10;
+        }
+        let mut end = 6;
+        while end > 0 && digits[end - 1] == b'0' {
+            end -= 1;
+        }
+        pos -= end;
+        buf[pos..pos + end].copy_from_slice(&digits[..end]);
+        pos -= 1;
+        buf[pos] = b'.';
+    }
+    if abs == 0 {
+        pos -= 1;
+        buf[pos] = b'0';
+    } else {
+        while abs > 0 {
+            pos -= 1;
+            buf[pos] = b'0' + u8::try_from(abs % 10).unwrap_or(0);
+            abs /= 10;
+        }
+    }
+    if value < 0 {
+        pos -= 1;
+        buf[pos] = b'-';
+    }
+    std::str::from_utf8(&buf[pos..]).unwrap_or("0")
 }
 
 /// 把 scale=1e6 的定点整数格式化为十进制字符串（去尾零）。
 /// 同时服务 [`Money`]（micro-USD）与 pricing 的定点倍率。
 #[must_use]
 pub fn format_scaled_1e6(value: i64) -> String {
-    let sign = if value < 0 { "-" } else { "" };
-    let abs = value.unsigned_abs();
-    let int_part = abs / 1_000_000;
-    let frac_part = abs % 1_000_000;
-    if frac_part == 0 {
-        return format!("{sign}{int_part}");
-    }
-    let frac = format!("{frac_part:06}");
-    let frac = frac.trim_end_matches('0');
-    format!("{sign}{int_part}.{frac}")
+    let mut buf = [0u8; 32];
+    format_scaled_1e6_buf(value, &mut buf).to_owned()
 }
 
 #[cfg(test)]

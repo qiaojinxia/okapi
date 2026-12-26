@@ -1,17 +1,58 @@
 import { tanstackRouter } from '@tanstack/router-plugin/vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
-import { defineConfig } from 'vite'
+import { defineConfig, type Plugin } from 'vite'
 import { fileURLToPath } from 'node:url'
+import { constants as zlibConstants, brotliCompressSync, gzipSync } from 'node:zlib'
 
 // dev 代理指向 console 角色（OKAPI_CONSOLE_BIND 缺省 127.0.0.1:8081）
 const CONSOLE = 'http://127.0.0.1:8081'
+
+const COMPRESSIBLE_EXT = /\.(?:js|css|html|svg|json)$/
+const COMPRESS_MIN_BYTES = 512
+
+/**
+ * 构建期生成 `.br` / `.gz` 预压缩伴生文件（零三方依赖，仅用 Node 内置 `zlib`），
+ * 供 `okapi-console` 的嵌入式静态托管与 `ServeDir::precompressed_br/gzip` 零 CPU 直出。
+ */
+function precompressAssets(): Plugin {
+  return {
+    name: 'okapi-precompress-assets',
+    apply: 'build',
+    generateBundle(_options, bundle) {
+      for (const [fileName, output] of Object.entries(bundle)) {
+        if (!COMPRESSIBLE_EXT.test(fileName)) continue
+        const raw =
+          output.type === 'chunk'
+            ? Buffer.from(output.code, 'utf8')
+            : typeof output.source === 'string'
+              ? Buffer.from(output.source, 'utf8')
+              : Buffer.from(output.source)
+        if (raw.byteLength < COMPRESS_MIN_BYTES) continue
+        const br = brotliCompressSync(raw, {
+          params: {
+            [zlibConstants.BROTLI_PARAM_QUALITY]: 6,
+            [zlibConstants.BROTLI_PARAM_SIZE_HINT]: raw.byteLength,
+          },
+        })
+        if (br.byteLength < raw.byteLength) {
+          this.emitFile({ type: 'asset', fileName: `${fileName}.br`, source: br })
+        }
+        const gz = gzipSync(raw, { level: 9 })
+        if (gz.byteLength < raw.byteLength) {
+          this.emitFile({ type: 'asset', fileName: `${fileName}.gz`, source: gz })
+        }
+      }
+    },
+  }
+}
 
 export default defineConfig({
   plugins: [
     tanstackRouter({ target: 'react', autoCodeSplitting: true }),
     react(),
     tailwindcss(),
+    precompressAssets(),
   ],
   resolve: {
     alias: {

@@ -151,6 +151,26 @@ pub(super) fn response(raw: &str) -> Result<serde_json::Value, LedgerError> {
         Some(_) => Err(LedgerError::InvalidHold("hot_state")),
     }
 }
+/// 校验并解析 `bal:{uid}` 里的单条 `h:<uuid>` 在途 hold 记录（`active()` 与对账流水线共用）。
+pub(crate) fn parse_active_hold(
+    id: &str,
+    value: &str,
+) -> Result<(uuid::Uuid, HotHold), LedgerError> {
+    let id = uuid::Uuid::parse_str(id).map_err(|_| LedgerError::InvalidHold("identity"))?;
+    let hold: HotHold =
+        serde_json::from_str(value).map_err(|_| LedgerError::InvalidHold("receipt"))?;
+    if hold.phase != "held"
+        || !matches!(hold.pool, 0 | 1)
+        || hold.actual.is_some()
+        || hold.credit.is_some()
+        || (hold.pool == 1) == hold.epoch.is_empty()
+    {
+        return Err(LedgerError::InvalidHold("receipt"));
+    }
+    hold.amount()?;
+    Ok((id, hold))
+}
+
 pub(super) async fn active(
     ledger: &BalanceLedger,
     user_id: i64,
@@ -166,18 +186,7 @@ pub(super) async fn active(
         let Some(id) = field.strip_prefix("h:") else {
             continue;
         };
-        let id = uuid::Uuid::parse_str(id).map_err(|_| LedgerError::InvalidHold("identity"))?;
-        let hold: HotHold =
-            serde_json::from_str(&value).map_err(|_| LedgerError::InvalidHold("receipt"))?;
-        if hold.phase != "held"
-            || !matches!(hold.pool, 0 | 1)
-            || hold.actual.is_some()
-            || hold.credit.is_some()
-            || (hold.pool == 1) == hold.epoch.is_empty()
-        {
-            return Err(LedgerError::InvalidHold("receipt"));
-        }
-        hold.amount()?;
+        let (id, hold) = parse_active_hold(id, &value)?;
         out.insert(id, hold);
     }
     Ok(out)

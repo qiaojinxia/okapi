@@ -280,25 +280,20 @@ async fn spa_navigation(req: Request, next: Next) -> Response {
     if is_navigation
         && !is_asset
         && !SERVER_HANDLED.iter().any(|p| path.starts_with(p))
-        && let Some(html) = spa_index_bytes().await
+        && let Some(resp) = spa_index_response(req.headers()).await
     {
-        return (
-            [
-                (header::CONTENT_TYPE, "text/html; charset=utf-8"),
-                (header::CACHE_CONTROL, spa_cache_control("index.html")),
-            ],
-            html,
-        )
-            .into_response();
+        return resp;
     }
     next.run(req).await
 }
 
-/// 前端产物的缓存策略：Vite 把 `assets/` 下文件名带内容哈希，可永久缓存；index.html 等入口
-/// 每次回源校验，否则发布后浏览器会拿旧 shell 去引用已不存在的旧资源。
+/// 前端产物的缓存策略：Vite 把 `assets/` 下文件名带内容哈希，可永久缓存；`vendor-icons/` 静态 SVG
+/// 设 7 天缓存 + 后台续期；index.html 等入口每次回源校验（配合 ETag 实现 304 零带宽复验）。
 fn spa_cache_control(name: &str) -> &'static str {
     if name.starts_with("assets/") {
         "public, max-age=31536000, immutable"
+    } else if name.starts_with("vendor-icons/") {
+        "public, max-age=604800, stale-while-revalidate=2592000"
     } else {
         "no-cache"
     }
@@ -320,52 +315,214 @@ fn web_dir() -> String {
     std::env::var("OKAPI_WEB_DIR").unwrap_or_else(|_| "frontend/dist".to_owned())
 }
 
-/// 导航兜底用的 index.html，与 `spa_router` 取同一份产物。
-async fn spa_index_bytes() -> Option<Vec<u8>> {
-    match WEB_ASSETS.get() {
-        Some(lookup) => lookup("index.html").map(std::borrow::Cow::into_owned),
-        None => tokio::fs::read(format!("{}/index.html", web_dir()))
-            .await
-            .ok(),
+fn cow_to_bytes(data: std::borrow::Cow<'static, [u8]>) -> bytes::Bytes {
+    match data {
+        std::borrow::Cow::Borrowed(slice) => bytes::Bytes::from_static(slice),
+        std::borrow::Cow::Owned(vec) => bytes::Bytes::from(vec),
     }
 }
 
-/// 前端 SPA 静态托管：注册了编进二进制的产物就从内存出，否则读磁盘目录。
+fn accepts_encoding(headers: &axum::http::HeaderMap, target: &str) -> bool {
+    let Some(raw) = headers
+        .get(header::ACCEPT_ENCODING)
+        .and_then(|v| v.to_str().ok())
+    else {
+        return false;
+    };
+    raw.split(',').any(|part| {
+        let mut pieces = part.split(';');
+        let Some(name) = pieces.next().map(str::trim) else {
+            return false;
+        };
+        if !name.eq_ignore_ascii_case(target) {
+            return false;
+        }
+        // 尊重显式 q=0 拒绝（零浮点纯字符判断）
+        !pieces.any(|param| {
+            param
+                .trim()
+                .strip_prefix("q=")
+                .or_else(|| param.trim().strip_prefix("Q="))
+                .map(str::trim)
+                .is_some_and(|q| !q.is_empty() && q.bytes().all(|b| b == b'0' || b == b'.'))
+        })
+    })
+}
+
+fn etag_matches(headers: &axum::http::HeaderMap, etag: &str) -> bool {
+    let Some(raw) = headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+    else {
+        return false;
+    };
+    let trimmed = raw.trim();
+    if trimmed == "*" {
+        return true;
+    }
+    trimmed.split(',').any(|candidate| {
+        let candidate = candidate.trim();
+        let candidate = candidate.strip_prefix("W/").unwrap_or(candidate);
+        candidate == etag
+    })
+}
+
+fn compute_etag(bytes: &[u8]) -> String {
+    use sha2::Digest as _;
+    let digest = sha2::Sha256::digest(bytes);
+    format!("\"{}\"", hex::encode(&digest[..8]))
+}
+
+#[derive(Clone)]
+struct CachedAssetMeta {
+    mime: axum::http::HeaderValue,
+    etag: axum::http::HeaderValue,
+    etag_str: String,
+}
+
+fn serve_embedded_asset(
+    lookup: WebAssetLookup,
+    cache: &std::sync::RwLock<std::collections::HashMap<String, CachedAssetMeta>>,
+    headers: &axum::http::HeaderMap,
+    name: &str,
+    raw: std::borrow::Cow<'static, [u8]>,
+) -> Response {
+    use axum::http::HeaderValue;
+
+    let meta = {
+        let read = cache
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        read.get(name).cloned()
+    }
+    .unwrap_or_else(|| {
+        let mime_str = mime_guess::from_path(name).first_or_octet_stream();
+        let mime = HeaderValue::from_str(mime_str.as_ref())
+            .unwrap_or_else(|_| HeaderValue::from_static("application/octet-stream"));
+        let etag_str = compute_etag(&raw);
+        let etag =
+            HeaderValue::from_str(&etag_str).unwrap_or_else(|_| HeaderValue::from_static("\"0\""));
+        let built = CachedAssetMeta {
+            mime,
+            etag,
+            etag_str,
+        };
+        let mut write = cache
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        write.insert(name.to_owned(), built.clone());
+        built
+    });
+
+    if etag_matches(headers, &meta.etag_str) {
+        let mut resp = StatusCode::NOT_MODIFIED.into_response();
+        resp.headers_mut().insert(header::ETAG, meta.etag);
+        resp.headers_mut().insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static(spa_cache_control(name)),
+        );
+        resp.headers_mut()
+            .insert(header::VARY, HeaderValue::from_static("Accept-Encoding"));
+        return resp;
+    }
+
+    let (body, encoding) = if accepts_encoding(headers, "br")
+        && let Some(br) = lookup(&format!("{name}.br"))
+    {
+        (cow_to_bytes(br), Some("br"))
+    } else if accepts_encoding(headers, "gzip")
+        && let Some(gz) = lookup(&format!("{name}.gz"))
+    {
+        (cow_to_bytes(gz), Some("gzip"))
+    } else {
+        (cow_to_bytes(raw), None)
+    };
+
+    let mut resp = body.into_response();
+    resp.headers_mut().insert(header::CONTENT_TYPE, meta.mime);
+    resp.headers_mut().insert(header::ETAG, meta.etag);
+    resp.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static(spa_cache_control(name)),
+    );
+    resp.headers_mut()
+        .insert(header::VARY, HeaderValue::from_static("Accept-Encoding"));
+    if let Some(enc) = encoding {
+        resp.headers_mut()
+            .insert(header::CONTENT_ENCODING, HeaderValue::from_static(enc));
+    }
+    resp
+}
+
+static EMBEDDED_INDEX_META: std::sync::LazyLock<
+    std::sync::RwLock<std::collections::HashMap<String, CachedAssetMeta>>,
+> = std::sync::LazyLock::new(|| std::sync::RwLock::new(std::collections::HashMap::new()));
+
+/// 导航兜底用的 index.html，与 `spa_router` 取同一份产物（嵌入式走零拷贝 + 预压 + ETag/304）。
+async fn spa_index_response(headers: &axum::http::HeaderMap) -> Option<Response> {
+    if let Some(&lookup) = WEB_ASSETS.get() {
+        let raw = lookup("index.html")?;
+        return Some(serve_embedded_asset(
+            lookup,
+            &EMBEDDED_INDEX_META,
+            headers,
+            "index.html",
+            raw,
+        ));
+    }
+    let html = tokio::fs::read(format!("{}/index.html", web_dir()))
+        .await
+        .ok()?;
+    Some(
+        (
+            [
+                (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+                (header::CACHE_CONTROL, spa_cache_control("index.html")),
+            ],
+            html,
+        )
+            .into_response(),
+    )
+}
+
+/// 前端 SPA 静态托管：注册了编进二进制的产物就从内存出，否则读磁盘目录（启用预压 `.br`/`.gz`）。
 fn spa_router() -> Router<okapi_engine::state::AppState> {
     if let Some(&lookup) = WEB_ASSETS.get() {
         return embedded_router(lookup);
     }
     let dir = web_dir();
     let index = format!("{dir}/index.html");
+    let fallback = tower_http::services::ServeFile::new(index)
+        .precompressed_br()
+        .precompressed_gzip();
     let service = tower_http::services::ServeDir::new(&dir)
-        .fallback(tower_http::services::ServeFile::new(index));
+        .precompressed_br()
+        .precompressed_gzip()
+        .fallback(fallback);
     Router::new().fallback_service(service)
 }
 
 fn embedded_router<S: Clone + Send + Sync + 'static>(lookup: WebAssetLookup) -> Router<S> {
-    use axum::http::{HeaderValue, StatusCode, Uri};
+    use axum::http::{HeaderMap, Uri};
+    use std::sync::{Arc, RwLock};
 
-    let serve = move |uri: Uri| async move {
-        let path = uri.path().trim_start_matches('/');
-        let candidate = if path.is_empty() { "index.html" } else { path };
-        // 静态资源直出；未命中回退 index.html（SPA 路由）
-        let (name, data) = match lookup(candidate) {
-            Some(data) => (candidate, data),
-            None => match lookup("index.html") {
-                Some(data) => ("index.html", data),
-                None => return StatusCode::NOT_FOUND.into_response(),
-            },
-        };
-        let mime = mime_guess::from_path(name).first_or_octet_stream();
-        let mut resp = data.into_response();
-        if let Ok(value) = HeaderValue::from_str(mime.as_ref()) {
-            resp.headers_mut().insert(header::CONTENT_TYPE, value);
+    let meta_cache: Arc<RwLock<std::collections::HashMap<String, CachedAssetMeta>>> =
+        Arc::new(RwLock::new(std::collections::HashMap::new()));
+    let serve = move |headers: HeaderMap, uri: Uri| {
+        let meta_cache = Arc::clone(&meta_cache);
+        async move {
+            let path = uri.path().trim_start_matches('/');
+            let candidate = if path.is_empty() { "index.html" } else { path };
+            // 静态资源直出；未命中回退 index.html（SPA 路由）
+            let (name, data) = match lookup(candidate) {
+                Some(data) => (candidate, data),
+                None => match lookup("index.html") {
+                    Some(data) => ("index.html", data),
+                    None => return StatusCode::NOT_FOUND.into_response(),
+                },
+            };
+            serve_embedded_asset(lookup, &meta_cache, &headers, name, data)
         }
-        resp.headers_mut().insert(
-            header::CACHE_CONTROL,
-            HeaderValue::from_static(spa_cache_control(name)),
-        );
-        resp
     };
     Router::new().fallback(serve)
 }

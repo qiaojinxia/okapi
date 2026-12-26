@@ -31,7 +31,25 @@ pub(crate) async fn response_bytes(
     {
         return Err(oversized());
     }
-    let mut bytes = bytes::BytesMut::new();
+    let cap = response
+        .content_length()
+        .and_then(|n| usize::try_from(n).ok())
+        .map_or(0, |n| n.min(limit));
+    let Some(first) = response.chunk().await.map_err(|error| classify(&error))? else {
+        return Ok(Bytes::new());
+    };
+    if first.len() > limit {
+        return Err(oversized());
+    }
+    let Some(second) = response.chunk().await.map_err(|error| classify(&error))? else {
+        return Ok(first);
+    };
+    if second.len() > limit.saturating_sub(first.len()) {
+        return Err(oversized());
+    }
+    let mut bytes = bytes::BytesMut::with_capacity(cap.max(first.len() + second.len()));
+    bytes.extend_from_slice(&first);
+    bytes.extend_from_slice(&second);
     while let Some(chunk) = response.chunk().await.map_err(|error| classify(&error))? {
         if chunk.len() > limit.saturating_sub(bytes.len()) {
             return Err(oversized());
@@ -264,9 +282,7 @@ async fn send_chat_request(
         }))
     } else {
         let body = crate::openai::response_bytes(resp, Some(crate::limits::MAX_BODY)).await?;
-        let usage = serde_json::from_slice::<serde_json::Value>(&body)
-            .ok()
-            .and_then(|value| okapi_api::usage_from_chat(&value));
+        let usage = okapi_api::usage_from_chat_bytes(&body);
         Ok(ChatResponse::Json {
             status,
             upstream_request_id,
@@ -345,9 +361,7 @@ impl OpenAiUpstream {
             return Err(status_error(resp).await);
         }
         let body = response_bytes(resp, limit).await?;
-        let usage = serde_json::from_slice::<serde_json::Value>(&body)
-            .ok()
-            .and_then(|value| okapi_api::usage_from_chat(&value));
+        let usage = okapi_api::usage_from_chat_bytes(&body);
         Ok(EmbeddingsResponse {
             status,
             upstream_request_id,

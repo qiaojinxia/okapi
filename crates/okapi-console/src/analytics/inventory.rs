@@ -68,7 +68,7 @@ pub async fn entity_usage(
     Query(q): Query<EntityUsageQuery>,
 ) -> Result<Json<Value>, AppError> {
     super::super::admin::guard(&state, &headers, permissions::BILLING_READ).await?;
-    let _ = ch_or_disabled(&state)?;
+    let ch = ch_or_disabled(&state)?;
     let (table, col) = match q.kind.as_str() {
         "user" => ("mv_user_day", "user_id"),
         "api_key" => ("mv_apikey_day", "api_key_id"),
@@ -87,31 +87,34 @@ pub async fn entity_usage(
     if ids.is_empty() {
         return Ok(Json(json!({ "days": days, "data": {} })));
     }
-    let id_list = ids
-        .iter()
-        .map(ToString::to_string)
-        .collect::<Vec<_>>()
-        .join(",");
-    let predicate = format!(
-        "{col} IN ({id_list}) AND day >= today() - {} AND day <= today()",
-        days - 1
-    );
-    // 今日与窗口分两组聚合，Rust 侧合并——比 sumMergeIf 组合子的可移植性更稳
-    let sql = format!(
-        "SELECT {col} AS k, day = today() AS is_today, \
-                sumMerge(amount) AS spend, countMerge(requests) AS reqs, max(day) AS last_day \
-         FROM {table} WHERE {predicate} \
-         GROUP BY k, is_today"
-    );
     let allow_cache = super::super::stats_cache::allowed(&headers);
     let cached = super::super::stats_cache::prefer_cached(&headers, q.cached);
-    let (rows, historical) = tokio::try_join!(
-        super::super::stats_cache::query(&state, &sql, &[], cached),
+    let (window, historical) = tokio::try_join!(
+        super::super::usage_details::CalendarWindow::read(ch, days, None, None),
         super::super::measurement_coverage::Coverage::any_global_historical_units(
             &state,
             allow_cache,
         ),
     )?;
+    let id_list = ids
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+    // 用已缓存日历窗的具体日期替代 `today()`，确保 `enrich_entities` 对 `mv_analysis_5min` 命中 `ts5` 分区裁剪。
+    let predicate = format!(
+        "{col} IN ({id_list}) AND day >= toDate('{}') AND day <= toDate('{}')",
+        window.start, window.end
+    );
+    // 今日与窗口分两组聚合，Rust 侧合并——比 sumMergeIf 组合子的可移植性更稳
+    let sql = format!(
+        "SELECT {col} AS k, day = toDate('{}') AS is_today, \
+                sumMerge(amount) AS spend, countMerge(requests) AS reqs, max(day) AS last_day \
+         FROM {table} WHERE {predicate} \
+         GROUP BY k, is_today",
+        window.end
+    );
+    let rows = super::super::stats_cache::query(&state, &sql, &[], cached).await?;
 
     let mut data: BTreeMap<String, Value> = BTreeMap::new();
     for r in rows.iter() {
