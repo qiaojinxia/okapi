@@ -91,15 +91,20 @@ export function pollWhileAvailable(ms: number) {
   }
 }
 
-export async function apiFetch<T>(
-  path: string,
-  init?: {
-    method?: string; body?: unknown; key?: string; fresh?: boolean; signal?: AbortSignal
-    /// 额外的请求头（如试用台的 X-Okapi-Playground-Key）；鉴权与 Content-Type 仍由这里设置、不可覆盖。
-    headers?: Record<string, string>
-  },
-): Promise<T> {
-  const epoch = authEpoch
+export interface ApiFetchInit {
+  method?: string
+  body?: unknown
+  key?: string
+  fresh?: boolean
+  signal?: AbortSignal
+  redirect?: RequestRedirect
+  /// 额外的请求头（如试用台的 X-Okapi-Playground-Key）；鉴权与 Content-Type 仍由这里设置、不可覆盖。
+  headers?: Record<string, string>
+}
+
+/// 底层同源请求：统一注入 Bearer/Cookie 凭证、JSON 序列化、错误信封解析与 401 吊销探测；
+/// 供文本（Prometheus）、CSV 导出与非 JSON 端点复用，避免各处手写 `fetch()` 导致鉴权漂移。
+export async function apiFetchRaw(path: string, init?: ApiFetchInit): Promise<Response> {
   const key = init?.key ?? getKey()
   const headers: Record<string, string> = { ...init?.headers }
   if (key) headers.Authorization = `Bearer ${key}`
@@ -109,6 +114,7 @@ export async function apiFetch<T>(
   const resp = await fetch(path, {
     method: init?.method ?? 'GET',
     credentials: 'same-origin',
+    redirect: init?.redirect,
     headers,
     body: init?.body === undefined ? undefined : JSON.stringify(init.body),
     signal: init?.signal,
@@ -150,6 +156,12 @@ export async function apiFetch<T>(
     }
     throw new ApiError(resp.status, code, param)
   }
+  return resp
+}
+
+export async function apiFetch<T>(path: string, init?: ApiFetchInit): Promise<T> {
+  const epoch = authEpoch
+  const resp = await apiFetchRaw(path, init)
   // 成功但没有响应体（204 / 空 200）：没有 JSON 可解，交给调用方一个 undefined，别炸成 SyntaxError
   const text = await resp.text()
   const result = (text.trim() === '' ? undefined : JSON.parse(text)) as T

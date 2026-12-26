@@ -1,10 +1,8 @@
-import { useQuery } from '@tanstack/react-query'
 import { getRouteApi } from '@tanstack/react-router'
 import { ArrowDown, CheckCircle2, ListTodo, Loader2 } from 'lucide-react'
 import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { pickImageModels, revokeImageAssets } from './agent-images'
-import { discoverMcpTools } from './agent-mcp'
+import { revokeImageAssets } from './agent-images'
 import {
   createSession,
   deriveSessionTitle,
@@ -13,18 +11,11 @@ import {
   type PlaygroundMode,
   type PlaygroundSession,
 } from './agent-sessions'
-import {
-  ALL_AGENT_TOOL_GROUPS,
-  type AgentPlanStep,
-  type AgentToolGroupId,
-  type BuiltinToolExecResult,
-  type WorkspaceFile,
-} from './agent-tools'
+import type { AgentPlanStep, BuiltinToolExecResult, WorkspaceFile } from './agent-tools'
 import type { WorkspaceTab } from './AgentWorkspacePanel'
 import { estimateCost } from './cost'
 import { conversationMarkdown, downloadText } from './export'
-import { modelsForKey, usePlaygroundKeys, type KeyChoice } from './keys'
-import { DEFAULT_PARAMETERS, loadParameters, samplingAllowed } from './parameters'
+import type { KeyChoice } from './keys'
 import {
   buildSendOptions,
   collectSessionAssetIds,
@@ -37,23 +28,16 @@ import { PlaygroundEmptyState } from './PlaygroundEmptyState'
 import { PlaygroundHeader } from './PlaygroundHeader'
 import { PlaygroundSessionsDrawer } from './PlaygroundSessionsDrawer'
 import { PlaygroundSettingsDrawer } from './PlaygroundSettingsDrawer'
-import { DEFAULT_TEMPERATURE, DEFAULT_TOP_P, type Preset } from './presets'
-import { readSettings, writeSettings, type AgentExecutionPolicy } from './settings'
 import type { SlashCommandId } from './SlashCommandMenu'
-import { parseTools } from './tools'
 import { TurnBubble } from './TurnBubble'
 import { readTurns, useChatStream, type ToolCall, type Turn } from './use-chat-stream'
+import { usePlaygroundConfig } from './use-playground-config'
 import { useConfirm } from '@/components/ui/confirm'
 import { Drawer } from '@/components/ui/drawer'
 import { ErrorState, LoadingState } from '@/components/ui/state'
 import { toast } from '@/components/ui/toast'
-import { nonnegative } from '@/features/public-pricing/catalog-data'
-import { loadCatalog } from '@/features/public-pricing/catalog-loader'
-import { chatEndpointsFor } from '@/features/public-pricing/request-examples'
 import { useMe } from '@/hooks/use-auth'
-import { getKey } from '@/lib/api'
 import { describeError } from '@/lib/i18n'
-import { qk } from '@/lib/query-keys'
 
 const routeApi = getRouteApi('/portal/playground')
 
@@ -74,15 +58,25 @@ export function PlaygroundPage() {
   const { t } = useTranslation()
   if (!me.data) {
     if (me.isError) return <ErrorState message={describeError(me.error)} onRetry={() => void me.refetch()} />
-    return <div role="status" className="flex min-h-64 flex-1 flex-col justify-end gap-3 p-4 text-sm text-muted-foreground">
-      {t('portal:playgroundIdentityLoading')}
-      <div aria-hidden className="h-24 rounded-2xl border border-input bg-card motion-safe:animate-pulse" />
-    </div>
+    return (
+      <div role="status" className="flex min-h-64 flex-1 flex-col justify-end gap-3 p-4 text-sm text-muted-foreground">
+        {t('portal:playgroundIdentityLoading')}
+        <div aria-hidden className="h-24 rounded-2xl border border-input bg-card motion-safe:animate-pulse" />
+      </div>
+    )
   }
   // 手动改选只清除链接参数，保留当前输入；从侧栏返回则恢复原来的工作区。
-  return <Workspace key={JSON.stringify([me.data.user_id, requestedKey ?? continuedKey, requestedModel ?? continuedModel])} userId={me.data.user_id}
-    group={me.data.group} requestedKey={requestedKey} onContinue={setContinuedKey}
-    requestedModel={requestedModel} onContinueModel={setContinuedModel} />
+  return (
+    <Workspace
+      key={JSON.stringify([me.data.user_id, requestedKey ?? continuedKey, requestedModel ?? continuedModel])}
+      userId={me.data.user_id}
+      group={me.data.group}
+      requestedKey={requestedKey}
+      onContinue={setContinuedKey}
+      requestedModel={requestedModel}
+      onContinueModel={setContinuedModel}
+    />
+  )
 }
 
 function useIsDesktopSplit(): boolean {
@@ -108,28 +102,28 @@ interface WorkspaceProps {
 }
 
 function Workspace({ userId, group, requestedKey, requestedModel, onContinue, onContinueModel }: WorkspaceProps) {
-  const [catalogTrial] = useState(requestedModel !== undefined)
-  const storeId = catalogTrial ? undefined : userId
   const { t, i18n } = useTranslation()
   const locale = i18n.language
   const isDesktop = useIsDesktopSplit()
   const inputId = useId()
   const { confirm, dialog } = useConfirm()
 
-  const [saved] = useState(() => requestedKey === undefined ? readSettings(storeId) : null)
-  const [mode, setMode] = useState<PlaygroundMode>(saved?.mode ?? 'chat')
-  const [agentPolicy, setAgentPolicy] = useState<AgentExecutionPolicy>(saved?.agentPolicy ?? 'auto')
-  const [agentMaxSteps, setAgentMaxSteps] = useState<number>(saved?.agentMaxSteps ?? 8)
-  const [enabledToolGroups, setEnabledToolGroups] = useState<AgentToolGroupId[]>(
-    saved?.enabledToolGroups ?? [...ALL_AGENT_TOOL_GROUPS],
-  )
-  const [mcpEnabled, setMcpEnabled] = useState<boolean>(saved?.mcpEnabled ?? true)
-  const [defaultImageModel, setDefaultImageModel] = useState<string>(saved?.defaultImageModel ?? '')
-  const [confirmImageCalls, setConfirmImageCalls] = useState<boolean>(saved?.confirmImageCalls ?? true)
+  const cfg = usePlaygroundConfig({
+    userId,
+    group,
+    requestedKey,
+    requestedModel,
+    onContinue,
+    onContinueModel,
+  })
+  const { catalogTrial, storeId, mode, setMode } = cfg
 
-  const [initialStore] = useState(() => readSessions(storeId, readTurns(storeId), saved?.mode ?? 'chat'))
-  const [initialActive] = useState(() => requestedKey !== undefined && !catalogTrial ? createSession('chat')
-    : initialStore.sessions.find(s => s.id === initialStore.activeId) ?? initialStore.sessions[0])
+  const [initialStore] = useState(() => readSessions(storeId, readTurns(storeId), cfg.savedMode))
+  const [initialActive] = useState(() =>
+    requestedKey !== undefined && !catalogTrial
+      ? createSession('chat')
+      : initialStore.sessions.find((s) => s.id === initialStore.activeId) ?? initialStore.sessions[0],
+  )
   const [sessions, setSessions] = useState<PlaygroundSession[]>(initialStore.sessions)
   const [activeSessionId, setActiveSessionId] = useState(initialActive.id)
 
@@ -163,176 +157,6 @@ function Workspace({ userId, group, requestedKey, requestedModel, onContinue, on
     },
     [],
   )
-
-  const [model, setModel] = useState(requestedModel ?? saved?.model ?? '')
-  const [system, setSystem] = useState(saved?.system ?? '')
-  const [temperature, setTemperature] = useState(
-    saved?.temperature ?? (DEFAULT_TEMPERATURE === null ? '' : String(DEFAULT_TEMPERATURE)),
-  )
-  const [topP, setTopP] = useState(saved?.topP ?? (DEFAULT_TOP_P === null ? '' : String(DEFAULT_TOP_P)))
-  const [maxTokens, setMaxTokens] = useState(saved?.maxTokens ?? '')
-  const [reasoningEffort, setReasoningEffort] = useState(saved?.reasoningEffort ?? '')
-  const [thinkingBudget, setThinkingBudget] = useState(saved?.thinkingBudget ?? '')
-  const [tools, setTools] = useState(saved?.tools ?? '')
-  const toolsParsed = useMemo(() => parseTools(tools), [tools])
-  const navigate = routeApi.useNavigate()
-  const [savedKeyId, setSavedKeyId] = useState(() => (catalogTrial ? readSettings(userId) : saved)?.keyId ?? '')
-  const keyId = requestedKey === undefined ? savedKeyId : String(requestedKey)
-
-  // 模型候选：本分组可用（模型广场与接入指南同口径），允许手输——目录缓存可能落后于站长刚加的模型
-  const pricing = useQuery({
-    queryKey: qk.playgroundCatalog(userId),
-    queryFn: () => loadCatalog(getKey() ?? ''),
-    enabled: userId !== undefined,
-    staleTime: 60_000,
-  })
-  const catalog = pricing.data?.models ?? []
-  const catalogByModel = useMemo(
-    () => new Map(catalog.map((item) => [item.model, item])),
-    [catalog],
-  )
-  const keys = usePlaygroundKeys()
-  const selectedKey = keys.choices.find((k) => String(k.id) === keyId && k.blocked === null) ?? null
-  const strictKey = requestedKey !== undefined || (catalogTrial && keyId !== '')
-  const keyPending = keyId !== '' && (keys.isPending || (strictKey && keys.isFetching))
-  const keyGone = keyId !== '' && !keyPending && selectedKey === null
-  const keyBlocked = strictKey && (keyGone || keys.isError)
-  const keyReady = !keyPending && !keyBlocked
-  const effectiveGroup = selectedKey?.group ?? group
-  const available = useMemo(
-    () =>
-      modelsForKey(catalog, effectiveGroup, selectedKey?.allowlist ?? null)
-        .map((m) => m.model)
-        .sort((a, b) => a.localeCompare(b, undefined, { numeric: true })),
-    [catalog, effectiveGroup, selectedKey?.allowlist],
-  )
-  const imageModels = useMemo(
-    () => pickImageModels(catalog, available).map((m) => m.model),
-    [catalog, available],
-  )
-  const modelValue = model !== '' ? model : (available[0] ?? '')
-  const factorOf = useCallback(
-    (code: string) => (code ? nonnegative(pricing.data?.groups.find((g) => g.code === code)?.ratio) : 1),
-    [pricing.data],
-  )
-  const factor = factorOf(effectiveGroup)
-  const modelEntry = catalogByModel.get(modelValue.trim())
-  const catalogReady = pricing.isSuccess && !pricing.isFetching
-  const modelDenied = catalogTrial
-    ? keyReady && catalogReady && (!available.includes(modelValue.trim()) || chatEndpointsFor(modelEntry, effectiveGroup)?.length === 0)
-    : modelEntry !== undefined && !available.includes(modelEntry.model)
-  const modelReady = keyReady && (!catalogTrial || (catalogReady && !modelDenied))
-
-  const parameters = useQuery({
-    queryKey: qk.playgroundParameters(userId, selectedKey?.id ?? null, modelValue.trim()),
-    queryFn: ({ signal }) => loadParameters(modelValue.trim(), selectedKey?.id ?? null, signal),
-    enabled: userId !== undefined && modelReady && modelValue.trim() !== '',
-    staleTime: 30_000,
-    retry: false,
-  })
-  const profile = parameters.data ?? DEFAULT_PARAMETERS
-  const effortValue = profile.efforts.includes(reasoningEffort) ? reasoningEffort : ''
-  const sampling =
-    samplingAllowed(profile, effortValue) && (!profile.sampling_requires_no_budget || thinkingBudget.trim() === '')
-  const tempEnabled = sampling && profile.temperature_max !== null
-  const topPEnabled = sampling && profile.top_p
-
-  // 系统 MCP 工具动态发现：仅 Agent 模式下查询同源 POST /mcp，Chat 模式零额外请求。
-  // 服务端严格按当前账号 RBAC 权限与全局 mcp_write_enabled 过滤返回。
-  const mcpQuery = useQuery({
-    queryKey: qk.playgroundMcpTools(userId),
-    queryFn: ({ signal }) => discoverMcpTools(signal),
-    enabled: userId !== undefined && mode === 'agent',
-    staleTime: 60_000,
-    retry: false,
-  })
-  const activeMcpTools = useMemo(
-    () => (mode === 'agent' && mcpEnabled ? (mcpQuery.data?.tools ?? []) : []),
-    [mode, mcpEnabled, mcpQuery.data],
-  )
-  const mcpToolMap = useMemo(
-    () => new Map(activeMcpTools.map((tool) => [tool.name, tool])),
-    [activeMcpTools],
-  )
-
-  const tempNum = !tempEnabled || temperature.trim() === '' ? null : Number(temperature)
-  const topPNum = !topPEnabled || topP.trim() === '' ? null : Number(topP)
-  const maxNum = maxTokens.trim() === '' ? null : Number(maxTokens)
-  const budgetNum = profile.budget_min === null || thinkingBudget.trim() === '' ? null : Number(thinkingBudget)
-  const budgetOk =
-    budgetNum === null ||
-    (Number.isInteger(budgetNum) &&
-      budgetNum >= profile.budget_min! &&
-      budgetNum <= profile.budget_max! &&
-      (maxNum === null || maxNum > budgetNum))
-  const tempOk = tempNum === null || (Number.isFinite(tempNum) && tempNum >= 0 && tempNum <= profile.temperature_max!)
-  const topPOk = topPNum === null || (Number.isFinite(topPNum) && topPNum >= 0 && topPNum <= 1)
-  const maxOk = maxNum === null || (Number.isInteger(maxNum) && maxNum > 0)
-  const paramsOk =
-    tempOk &&
-    topPOk &&
-    maxOk &&
-    budgetOk &&
-    toolsParsed.error === null &&
-    modelValue.trim() !== '' &&
-    modelReady &&
-    (!catalogTrial || parameters.isSuccess) &&
-    !parameters.isFetching
-  const trialFailure = catalogTrial && keyReady && (pricing.isError || (modelReady && parameters.isError))
-  const noModel = modelValue.trim() === '' && keyReady
-  const paramsInvalid = !(tempOk && topPOk && maxOk && budgetOk)
-  const hasCustomSettings = Boolean(
-    system.trim() !== '' ||
-      tools.trim() !== '' ||
-      tempNum !== null ||
-      topPNum !== null ||
-      maxNum !== null ||
-      effortValue !== '' ||
-      budgetNum !== null,
-  )
-
-  // 持久化配置（含 Agent 模式、策略、步数与启用的内置工具组）
-  useEffect(() => {
-    if (storeId !== undefined && requestedKey === undefined) {
-      writeSettings(storeId, {
-        model,
-        system,
-        temperature,
-        topP,
-        maxTokens,
-        keyId: savedKeyId,
-        reasoningEffort,
-        thinkingBudget,
-        tools,
-        mode,
-        agentPolicy,
-        agentMaxSteps,
-        enabledToolGroups,
-        mcpEnabled,
-        defaultImageModel,
-        confirmImageCalls,
-      })
-    }
-  }, [
-    storeId,
-    requestedKey,
-    model,
-    system,
-    temperature,
-    topP,
-    maxTokens,
-    savedKeyId,
-    reasoningEffort,
-    thinkingBudget,
-    tools,
-    mode,
-    agentPolicy,
-    agentMaxSteps,
-    enabledToolGroups,
-    mcpEnabled,
-    defaultImageModel,
-    confirmImageCalls,
-  ])
 
   // 同步当前活跃会话快照到会话列表与 sessionStorage（流式结束后落盘）
   useEffect(() => {
@@ -372,45 +196,6 @@ function Workspace({ userId, group, requestedKey, requestedModel, onContinue, on
     })
   }, [chat.busy, chat.turns, files, plan, mode, activeSessionId, storeId, requestedKey, initialStore.activeId])
 
-  useEffect(() => {
-    if (!parameters.data) return
-    if (!tempEnabled) setTemperature('')
-    if (!topPEnabled) setTopP('')
-    if (!profile.efforts.includes(reasoningEffort)) setReasoningEffort('')
-    if (profile.budget_min === null) setThinkingBudget('')
-  }, [parameters.data, tempEnabled, topPEnabled, profile.efforts, profile.budget_min, reasoningEffort])
-
-  const resetParameters = () => {
-    setTemperature('')
-    setTopP('')
-    setMaxTokens('')
-    setReasoningEffort('')
-    setThinkingBudget('')
-  }
-
-  const selectModel = (next: string) => {
-    setModel(next)
-    if (requestedModel !== undefined) {
-      onContinueModel(requestedModel)
-      void navigate({ search: { api_key_id: requestedKey }, replace: true, resetScroll: false })
-    }
-  }
-
-  const changeModel = (next: string) => {
-    resetParameters()
-    selectModel(next)
-  }
-
-  const applyPreset = (p: Preset) => {
-    selectModel(p.model)
-    setSystem(p.system)
-    setTemperature(p.temperature === null ? '' : String(p.temperature))
-    setTopP(p.top_p === null ? '' : String(p.top_p))
-    setMaxTokens(p.max_tokens === null ? '' : String(p.max_tokens))
-    setReasoningEffort(p.reasoning_effort ?? '')
-    setThinkingBudget(p.thinking_budget == null ? '' : String(p.thinking_budget))
-  }
-
   const keyLabel = (k: KeyChoice) => k.name || t('flow:unnamed_api_key')
 
   const executeAgentBatch = useCallback(
@@ -420,15 +205,15 @@ function Workspace({ userId, group, requestedKey, requestedModel, onContinue, on
         {
           files: filesRef.current,
           plan: planRef.current,
-          catalog,
-          availableModels: available,
-          effectiveGroup,
-          factor,
-          enabledToolGroups,
-          selectedKeyId: selectedKey?.id ?? null,
-          defaultImageModel,
-          imageModels,
-          mcpToolMap,
+          catalog: cfg.catalog,
+          availableModels: cfg.available,
+          effectiveGroup: cfg.effectiveGroup,
+          factor: cfg.factor,
+          enabledToolGroups: cfg.enabledToolGroups,
+          selectedKeyId: cfg.selectedKey?.id ?? null,
+          defaultImageModel: cfg.defaultImageModel,
+          imageModels: cfg.imageModels,
+          mcpToolMap: cfg.mcpToolMap,
         },
         signal,
       )
@@ -452,16 +237,16 @@ function Workspace({ userId, group, requestedKey, requestedModel, onContinue, on
       return outcome.results
     },
     [
-      available,
-      catalog,
-      defaultImageModel,
-      effectiveGroup,
-      enabledToolGroups,
-      factor,
-      imageModels,
+      cfg.available,
+      cfg.catalog,
+      cfg.defaultImageModel,
+      cfg.effectiveGroup,
+      cfg.enabledToolGroups,
+      cfg.factor,
+      cfg.imageModels,
+      cfg.mcpToolMap,
+      cfg.selectedKey?.id,
       isDesktop,
-      mcpToolMap,
-      selectedKey?.id,
       setFiles,
       setPlan,
       workspaceOpen,
@@ -471,41 +256,29 @@ function Workspace({ userId, group, requestedKey, requestedModel, onContinue, on
   const options = () =>
     buildSendOptions({
       mode,
-      modelValue,
-      system,
-      tempNum,
-      topPNum,
-      maxNum,
-      effortValue,
-      budgetNum,
-      profile,
-      toolsParsed,
-      selectedKey,
-      keyName: selectedKey ? keyLabel(selectedKey) : null,
-      effectiveGroup,
-      agentPolicy,
-      agentMaxSteps,
-      enabledToolGroups,
-      activeMcpTools,
-      mcpToolMap,
-      defaultImageModel,
-      imageModels,
-      confirmImageCalls,
+      modelValue: cfg.modelValue,
+      system: cfg.system,
+      tempNum: cfg.tempNum,
+      topPNum: cfg.topPNum,
+      maxNum: cfg.maxNum,
+      effortValue: cfg.effortValue,
+      budgetNum: cfg.budgetNum,
+      profile: cfg.profile,
+      toolsParsed: cfg.toolsParsed,
+      selectedKey: cfg.selectedKey,
+      keyName: cfg.selectedKey ? keyLabel(cfg.selectedKey) : null,
+      effectiveGroup: cfg.effectiveGroup,
+      agentPolicy: cfg.agentPolicy,
+      agentMaxSteps: cfg.agentMaxSteps,
+      enabledToolGroups: cfg.enabledToolGroups,
+      activeMcpTools: cfg.activeMcpTools,
+      mcpToolMap: cfg.mcpToolMap,
+      defaultImageModel: cfg.defaultImageModel,
+      imageModels: cfg.imageModels,
+      confirmImageCalls: cfg.confirmImageCalls,
       getFiles: () => filesRef.current,
       executeBatch: executeAgentBatch,
     })
-
-  const changeKey = (value: string) => {
-    resetParameters()
-    const next = keys.choices.find((k) => String(k.id) === value && k.blocked === null) ?? null
-    const nextAvailable = modelsForKey(catalog, next?.group ?? group, next?.allowlist ?? null).map((m) => m.model)
-    if (!catalogTrial && model !== '' && catalog.some((m) => m.model === model) && !nextAvailable.includes(model)) setModel('')
-    setSavedKeyId(value)
-    if (requestedKey !== undefined) {
-      onContinue(requestedKey)
-      void navigate({ search: { model: requestedModel }, replace: true, resetScroll: false })
-    }
-  }
 
   const logRef = useRef<HTMLDivElement>(null)
   const stick = useRef(true)
@@ -658,17 +431,17 @@ function Workspace({ userId, group, requestedKey, requestedModel, onContinue, on
   optionsRef.current = options
 
   const sendDraft = (text: string): boolean => {
-    if (!paramsOk || chat.busy || text.trim() === '') return false
+    if (!cfg.paramsOk || chat.busy || text.trim() === '') return false
     chat.send(text, options())
     toBottom()
     return true
   }
 
   const regenerate = useCallback(() => {
-    if (!paramsOk || chat.busy) return
+    if (!cfg.paramsOk || chat.busy) return
     chat.regenerate(optionsRef.current())
     toBottom()
-  }, [paramsOk, chat, toBottom])
+  }, [cfg.paramsOk, chat, toBottom])
 
   const submitLastToolResults = useCallback(
     (turnId: number, results: Record<string, string>) => {
@@ -703,21 +476,15 @@ function Workspace({ userId, group, requestedKey, requestedModel, onContinue, on
     }
   }
 
-  const toggleToolGroup = (g: AgentToolGroupId) => {
-    setEnabledToolGroups((prev) =>
-      prev.includes(g) ? prev.filter((item) => item !== g) : [...prev, g],
-    )
-  }
-
   const telemetry = useMemo(
-    () => computeSessionTelemetry(chat.turns, catalog, group, factorOf),
-    [chat.turns, catalog, group, factorOf],
+    () => computeSessionTelemetry(chat.turns, cfg.catalog, group, cfg.factorOf),
+    [chat.turns, cfg.catalog, group, cfg.factorOf],
   )
 
-  const keyIssue = keyBlocked
-    ? keys.isError ? t('portal:playgroundKeysFailed') : t('portal:playgroundKeyRequired', { id: keyId })
-    : keyGone ? t('portal:playgroundKeyGone') : null
-  const keyName = selectedKey ? keyLabel(selectedKey) : t('portal:playgroundSessionShort')
+  const keyIssue = cfg.keyBlocked
+    ? cfg.keys.isError ? t('portal:playgroundKeysFailed') : t('portal:playgroundKeyRequired', { id: cfg.keyId })
+    : cfg.keyGone ? t('portal:playgroundKeyGone') : null
+  const keyName = cfg.selectedKey ? keyLabel(cfg.selectedKey) : t('portal:playgroundSessionShort')
   const lastAssistant = chat.turns.map((turn) => turn.role).lastIndexOf('assistant')
   const fileCount = Object.keys(files).length
   const planDone = plan.filter((s) => s.status === 'done').length
@@ -746,23 +513,23 @@ function Workspace({ userId, group, requestedKey, requestedModel, onContinue, on
           if (selectedFile === path) setSelectedFile(null)
         }}
         onUploadFiles={handleAttachFiles}
-        enabledGroups={enabledToolGroups}
-        onToggleGroup={toggleToolGroup}
-        imageModels={imageModels}
-        defaultImageModel={defaultImageModel}
-        onDefaultImageModelChange={setDefaultImageModel}
-        confirmImageCalls={confirmImageCalls}
-        onConfirmImageCallsChange={setConfirmImageCalls}
-        mcpEnabled={mcpEnabled}
-        onToggleMcp={() => setMcpEnabled((v) => !v)}
-        mcpCatalog={mcpQuery.data ?? null}
-        mcpLoading={mcpQuery.isFetching}
-        mcpError={mcpQuery.isError}
-        onRefreshMcp={() => void mcpQuery.refetch()}
-        policy={agentPolicy}
-        onPolicyChange={setAgentPolicy}
-        maxSteps={agentMaxSteps}
-        onMaxStepsChange={setAgentMaxSteps}
+        enabledGroups={cfg.enabledToolGroups}
+        onToggleGroup={cfg.toggleToolGroup}
+        imageModels={cfg.imageModels}
+        defaultImageModel={cfg.defaultImageModel}
+        onDefaultImageModelChange={cfg.setDefaultImageModel}
+        confirmImageCalls={cfg.confirmImageCalls}
+        onConfirmImageCallsChange={cfg.setConfirmImageCalls}
+        mcpEnabled={cfg.mcpEnabled}
+        onToggleMcp={() => cfg.setMcpEnabled((v) => !v)}
+        mcpCatalog={cfg.mcpQuery.data ?? null}
+        mcpLoading={cfg.mcpQuery.isFetching}
+        mcpError={cfg.mcpQuery.isError}
+        onRefreshMcp={() => void cfg.mcpQuery.refetch()}
+        policy={cfg.agentPolicy}
+        onPolicyChange={cfg.setAgentPolicy}
+        maxSteps={cfg.agentMaxSteps}
+        onMaxStepsChange={cfg.setAgentMaxSteps}
         telemetry={telemetry}
         locale={locale}
         onClose={() => setWorkspaceOpen(false)}
@@ -774,22 +541,26 @@ function Workspace({ userId, group, requestedKey, requestedModel, onContinue, on
     <div className="flex h-full min-h-0 flex-col">
       {dialog}
       <h1 className="sr-only">{t('portal:playgroundTitle')}</h1>
+      {/* 仅在流式启停状态变化时通知读屏，避免挂在滚动容器上导致逐 token 重建无障碍树 */}
+      <span role="status" aria-live="polite" className="sr-only">
+        {chat.busy ? t('common:loading') : ''}
+      </span>
 
       <section className="@container/playground relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card shadow-card">
         <PlaygroundHeader
-          modelValue={modelValue}
-          available={available}
-          catalog={catalog}
-          factor={factor}
+          modelValue={cfg.modelValue}
+          available={cfg.available}
+          catalog={cfg.catalog}
+          factor={cfg.factor}
           locale={locale}
-          onSelectModel={changeModel}
+          onSelectModel={cfg.changeModel}
           mode={mode}
           onModeChange={setMode}
-          keyReady={keyReady}
-          keyPending={keyPending}
-          hasSelectedKey={selectedKey !== null}
+          keyReady={cfg.keyReady}
+          keyPending={cfg.keyPending}
+          hasSelectedKey={cfg.selectedKey !== null}
           keyName={keyName}
-          effectiveGroup={effectiveGroup}
+          effectiveGroup={cfg.effectiveGroup}
           workspaceOpen={workspaceOpen}
           workspaceBadgeCount={workspaceBadgeCount}
           onToggleWorkspace={() => setWorkspaceOpen((v) => !v)}
@@ -799,7 +570,7 @@ function Workspace({ userId, group, requestedKey, requestedModel, onContinue, on
           nothingToClear={nothingToClear}
           onConfirmClear={confirmClear}
           configOpen={configOpen}
-          hasCustomSettings={hasCustomSettings}
+          hasCustomSettings={cfg.hasCustomSettings}
           onOpenConfig={() => setConfigOpen(true)}
         />
 
@@ -844,21 +615,20 @@ function Workspace({ userId, group, requestedKey, requestedModel, onContinue, on
                 setAway(gap >= 80)
               }}
               className="flex min-h-0 flex-1 flex-col overflow-y-auto"
-              aria-live="polite"
             >
               <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-5 px-4 py-6 sm:px-6">
                 {chat.turns.length === 0 ? (
                   <PlaygroundEmptyState
                     mode={mode}
-                    modelTitle={modelEntry?.display_name || modelValue}
+                    modelTitle={cfg.modelEntry?.display_name || cfg.modelValue}
                     hasDraft={hasDraft}
-                    activeMcpCount={activeMcpTools.length}
-                    enabledToolGroups={enabledToolGroups}
+                    activeMcpCount={cfg.activeMcpTools.length}
+                    enabledToolGroups={cfg.enabledToolGroups}
                     showImageStarter={
-                      enabledToolGroups.includes('image') &&
-                      (imageModels.length > 0 || defaultImageModel.trim() !== '')
+                      cfg.enabledToolGroups.includes('image') &&
+                      (cfg.imageModels.length > 0 || cfg.defaultImageModel.trim() !== '')
                     }
-                    showMcpOpsStarters={mcpEnabled && Boolean(mcpQuery.data?.hasAdminTools)}
+                    showMcpOpsStarters={cfg.mcpEnabled && Boolean(cfg.mcpQuery.data?.hasAdminTools)}
                     onPickPrompt={(prompt) => {
                       composerRef.current?.setDraft(prompt)
                       composerRef.current?.focus()
@@ -874,20 +644,20 @@ function Workspace({ userId, group, requestedKey, requestedModel, onContinue, on
                       cost={
                         turn.role === 'assistant'
                           ? estimateCost(
-                              turn.requested ? catalogByModel.get(turn.requested) : undefined,
-                              factorOf(turn.group ?? group),
+                              turn.requested ? cfg.catalogByModel.get(turn.requested) : undefined,
+                              cfg.factorOf(turn.group ?? group),
                               turn.usage,
                             )
                           : null
                       }
-                      onRegenerate={index === lastAssistant && !chat.busy && paramsOk ? regenerate : undefined}
+                      onRegenerate={index === lastAssistant && !chat.busy && cfg.paramsOk ? regenerate : undefined}
                       onToolResults={
-                        index === lastAssistant && !chat.busy && paramsOk
+                        index === lastAssistant && !chat.busy && cfg.paramsOk
                           ? (results) => submitLastToolResults(turn.id, results)
                           : undefined
                       }
                       onApproveTools={
-                        index === lastAssistant && !chat.busy && paramsOk && mode === 'agent'
+                        index === lastAssistant && !chat.busy && cfg.paramsOk && mode === 'agent'
                           ? (manual) => approveLastTools(turn.id, manual)
                           : undefined
                       }
@@ -916,29 +686,29 @@ function Workspace({ userId, group, requestedKey, requestedModel, onContinue, on
               mode={mode}
               onHasDraftChange={setHasDraft}
               busy={chat.busy}
-              paramsOk={paramsOk}
+              paramsOk={cfg.paramsOk}
               agentState={chat.agentState}
               keyIssue={keyIssue}
-              keyBlocked={keyBlocked}
-              keysError={keys.isError}
-              onRetryKeys={() => void keys.refetch()}
-              trialFailure={trialFailure}
-              onRetryTrial={() => void (pricing.isError ? pricing : parameters).refetch()}
-              modelDenied={modelDenied}
+              keyBlocked={cfg.keyBlocked}
+              keysError={cfg.keys.isError}
+              onRetryKeys={() => void cfg.keys.refetch()}
+              trialFailure={cfg.trialFailure}
+              onRetryTrial={() => void (cfg.pricing.isError ? cfg.pricing : cfg.parameters).refetch()}
+              modelDenied={cfg.modelDenied}
               catalogTrial={catalogTrial}
-              noModel={noModel}
-              paramsInvalid={paramsInvalid}
-              toolsError={toolsParsed.error}
+              noModel={cfg.noModel}
+              paramsInvalid={cfg.paramsInvalid}
+              toolsError={cfg.toolsParsed.error}
               onOpenConfig={() => setConfigOpen(true)}
               files={files}
               onOpenArtifact={openArtifactFile}
               onOpenWorkspaceTab={openWorkspaceTab}
               onAttachFiles={handleAttachFiles}
-              modelValue={modelValue}
-              enabledToolGroupCount={enabledToolGroups.length}
-              activeMcpCount={activeMcpTools.length}
-              agentPolicy={agentPolicy}
-              hasCustomSettings={hasCustomSettings}
+              modelValue={cfg.modelValue}
+              enabledToolGroupCount={cfg.enabledToolGroups.length}
+              activeMcpCount={cfg.activeMcpTools.length}
+              agentPolicy={cfg.agentPolicy}
+              hasCustomSettings={cfg.hasCustomSettings}
               onRunSlashCommand={runSlashCommand}
               onSend={sendDraft}
               onStop={chat.stop}
@@ -986,53 +756,53 @@ function Workspace({ userId, group, requestedKey, requestedModel, onContinue, on
         onClose={() => setConfigOpen(false)}
         userId={userId}
         locale={locale}
-        keyReady={keyReady}
-        keyPending={keyPending}
-        keyBlocked={keyBlocked}
+        keyReady={cfg.keyReady}
+        keyPending={cfg.keyPending}
+        keyBlocked={cfg.keyBlocked}
         keyIssue={keyIssue}
-        keyChoices={keys.choices}
-        selectedKey={selectedKey}
-        onChangeKey={changeKey}
-        effectiveGroup={effectiveGroup}
-        pricingReady={pricing.isSuccess}
-        available={available}
-        modelValue={modelValue}
-        modelEntry={modelEntry}
-        modelDenied={modelDenied}
-        factor={factor}
-        onChangeModel={changeModel}
-        system={system}
-        onSystemChange={setSystem}
-        tools={tools}
-        toolsParsed={toolsParsed}
-        onToolsChange={setTools}
-        profile={profile}
-        parametersFetching={parameters.isFetching}
-        parametersError={parameters.isError}
-        temperature={temperature}
-        onTemperatureChange={setTemperature}
-        topP={topP}
-        onTopPChange={setTopP}
-        maxTokens={maxTokens}
-        onMaxTokensChange={setMaxTokens}
-        reasoningEffort={reasoningEffort}
-        effortValue={effortValue}
-        onReasoningEffortChange={setReasoningEffort}
-        thinkingBudget={thinkingBudget}
-        onThinkingBudgetChange={setThinkingBudget}
-        tempEnabled={tempEnabled}
-        topPEnabled={topPEnabled}
-        tempOk={tempOk}
-        topPOk={topPOk}
-        maxOk={maxOk}
-        budgetOk={budgetOk}
-        paramsOk={paramsOk}
-        tempNum={tempNum}
-        topPNum={topPNum}
-        maxNum={maxNum}
-        budgetNum={budgetNum}
-        onResetParameters={resetParameters}
-        onApplyPreset={applyPreset}
+        keyChoices={cfg.keys.choices}
+        selectedKey={cfg.selectedKey}
+        onChangeKey={cfg.changeKey}
+        effectiveGroup={cfg.effectiveGroup}
+        pricingReady={cfg.pricing.isSuccess}
+        available={cfg.available}
+        modelValue={cfg.modelValue}
+        modelEntry={cfg.modelEntry}
+        modelDenied={cfg.modelDenied}
+        factor={cfg.factor}
+        onChangeModel={cfg.changeModel}
+        system={cfg.system}
+        onSystemChange={cfg.setSystem}
+        tools={cfg.tools}
+        toolsParsed={cfg.toolsParsed}
+        onToolsChange={cfg.setTools}
+        profile={cfg.profile}
+        parametersFetching={cfg.parameters.isFetching}
+        parametersError={cfg.parameters.isError}
+        temperature={cfg.temperature}
+        onTemperatureChange={cfg.setTemperature}
+        topP={cfg.topP}
+        onTopPChange={cfg.setTopP}
+        maxTokens={cfg.maxTokens}
+        onMaxTokensChange={cfg.setMaxTokens}
+        reasoningEffort={cfg.reasoningEffort}
+        effortValue={cfg.effortValue}
+        onReasoningEffortChange={cfg.setReasoningEffort}
+        thinkingBudget={cfg.thinkingBudget}
+        onThinkingBudgetChange={cfg.setThinkingBudget}
+        tempEnabled={cfg.tempEnabled}
+        topPEnabled={cfg.topPEnabled}
+        tempOk={cfg.tempOk}
+        topPOk={cfg.topPOk}
+        maxOk={cfg.maxOk}
+        budgetOk={cfg.budgetOk}
+        paramsOk={cfg.paramsOk}
+        tempNum={cfg.tempNum}
+        topPNum={cfg.topPNum}
+        maxNum={cfg.maxNum}
+        budgetNum={cfg.budgetNum}
+        onResetParameters={cfg.resetParameters}
+        onApplyPreset={cfg.applyPreset}
       />
     </div>
   )

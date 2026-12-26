@@ -79,16 +79,14 @@ pub async fn read_cached(state: &CoreState, allow_cache: bool) -> Result<Value, 
         state
             .console_caches
             .analysis_freshness
-            .insert(0, Arc::new(fresh.clone()))
-            .await;
+            .set(Arc::new(fresh.clone()));
         return Ok(fresh);
     }
     let cached = state
         .console_caches
         .analysis_freshness
-        .try_get_with(0, async { fetch_freshness(state, ch).await.map(Arc::new) })
-        .await
-        .map_err(|err| (*err).clone())?;
+        .get_or_try_init(async { fetch_freshness(state, ch).await.map(Arc::new) })
+        .await?;
     Ok((*cached).clone())
 }
 

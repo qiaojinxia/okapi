@@ -5,7 +5,7 @@ import { Tabs, TabPanel } from '@/components/ui/tabs'
 import { WorkspaceLeaveGuard } from '@/components/ui/workspace-leave-guard'
 import { useWorkspaceEditor } from '@/hooks/use-workspace-editor'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { memo, useCallback, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { ModelListRow } from '@/features/models/types'
 import { Badge } from '@/components/ui/badge'
@@ -49,6 +49,39 @@ interface ModelPage {
   published_base_price_per_1m_micro?: number
 }
 
+interface ModelSearchBoxProps {
+  query: string
+  onSearch: (q: string) => void
+}
+
+/// 隔离模型搜索框草稿状态，避免每次按键重渲染下方百行模型定价表。
+const ModelSearchBox = memo(function ModelSearchBox({ query, onSearch }: ModelSearchBoxProps) {
+  const { t } = useTranslation()
+  const [draft, setDraft] = useDraft(query)
+  const applySearch = () => onSearch(draft)
+  return (
+    <ToolbarSearch>
+      <ModelSearchInput
+        id="m-search"
+        className="min-w-0 flex-1"
+        aria-label={t('admin:modelSearchHint')}
+        value={draft}
+        placeholder={t('admin:modelSearchHint')}
+        onChange={(value) => {
+          setDraft(value)
+          // 清空输入框即撤掉搜索词，不必再按一次回车
+          if (value.trim() === '' && query !== '') onSearch('')
+        }}
+        onSubmit={applySearch}
+        onChoose={onSearch}
+      />
+      <Button size="sm" variant="outline" className="shrink-0" onClick={applySearch}>
+        {t('common:search')}
+      </Button>
+    </ToolbarSearch>
+  )
+})
+
 /// 模型定价页。
 ///
 /// 只管一件事：模型的倍率配置。价格分组与计费活动各有独立页面——
@@ -63,7 +96,6 @@ export function ModelPricingPage() {
   const navigate = routeApi.useNavigate()
   const query = search.q ?? ''
   const onlyUnpriced = search.unpriced === true
-  const [draft, setDraft] = useDraft(query)
   const task = useWorkspaceEditor<ModelListRow | undefined>()
   const { editor } = task
   const [importing, setImporting] = useState(false)
@@ -87,14 +119,14 @@ export function ModelPricingPage() {
   const { confirm, dialog } = useConfirm()
   // 模型表动辄几百行：过滤与切片都在服务端
   // 过滤器与页码同一次导航更新：只按"新条件 + 第一页"请求一次
-  const setFilters = (next: { q?: string; unpriced?: boolean }) =>
+  const setFilters = useCallback((next: { q?: string; unpriced?: boolean }) =>
     void navigate({
       search: withFilters({
         ...('q' in next ? { q: text(next.q) } : {}),
         ...('unpriced' in next ? { unpriced: next.unpriced ? true : undefined } : {}),
       }),
       resetScroll: false,
-    })
+    }), [navigate])
 
   const { query: models, pager, rows } = usePagedQuery({
     queryKey: (page) => qk.adminModelsPage(query, onlyUnpriced, page),
@@ -112,17 +144,19 @@ export function ModelPricingPage() {
     retry: (failures, error) => failures < 1 && !(error instanceof ApiError && error.status === 403),
   })
   const [channelModel, setChannelModel] = useState<string | null>(null)
-  const byModel = new Map<string, ChannelRow[]>()
-  if (canReadChannels && channels.isSuccess) {
+  const byModel = useMemo(() => {
+    const map = new Map<string, ChannelRow[]>()
+    if (!canReadChannels || !channels.isSuccess) return map
     for (const channel of channels.data.data) {
       if (channel.status !== 1) continue
       for (const name of new Set(channel.models)) {
-        const matches = byModel.get(name)
+        const matches = map.get(name)
         if (matches) matches.push(channel)
-        else byModel.set(name, [channel])
+        else map.set(name, [channel])
       }
     }
-  }
+    return map
+  }, [canReadChannels, channels.isSuccess, channels.data])
   const basePrice = models.data?.base_price_per_1m_micro ?? 2_000_000
   const publishedBase = models.data?.published_base_price_per_1m_micro ?? 2_000_000
   // Admin previews the draft; the public catalog uses the published base.
@@ -158,7 +192,7 @@ export function ModelPricingPage() {
   const total = models.data?.total ?? 0
   const unpricedCount = models.data?.unpriced ?? 0
   const filtered = query !== '' || onlyUnpriced
-  const applySearch = () => setFilters({ q: draft })
+  const handleSearch = useCallback((q: string) => setFilters({ q }), [setFilters])
   const clearFilters = () => setFilters({ q: '', unpriced: false })
 
   return (
@@ -202,25 +236,7 @@ export function ModelPricingPage() {
         filtersClassName="basis-full lg:basis-[32rem]"
         filters={
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-3">
-            <ToolbarSearch>
-              <ModelSearchInput
-                id="m-search"
-                className="min-w-0 flex-1"
-                aria-label={t('admin:modelSearchHint')}
-                value={draft}
-                placeholder={t('admin:modelSearchHint')}
-                onChange={(value) => {
-                  setDraft(value)
-                  // 清空输入框即撤掉搜索词，不必再按一次回车
-                  if (value.trim() === '' && query !== '') setFilters({ q: '' })
-                }}
-                onSubmit={applySearch}
-                onChoose={(value) => setFilters({ q: value })}
-              />
-              <Button size="sm" variant="outline" className="shrink-0" onClick={applySearch}>
-                {t('common:search')}
-              </Button>
-            </ToolbarSearch>
+            <ModelSearchBox query={query} onSearch={handleSearch} />
             {/* 开着时必须一直可见，否则搜索范围内一条未定价都没有就再关不掉 */}
             {(onlyUnpriced || unpricedCount > 0) && (
               <Button

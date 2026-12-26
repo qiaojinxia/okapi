@@ -1,7 +1,9 @@
 //! 价目目录建议（docs/pricing-catalog.md）：模型表单的输入辅助，只读。
 //!
-//! 目录是内置的 LiteLLM 社区价目表快照（`okapi_pricing::catalog`）。这里只把查询结果交给表单：
+//! 目录是内置的 LiteLLM 社区价目表快照（[`embedded`]）。这里只把查询结果交给表单：
 //! 不写库、不碰价簿——管理员点了"填入"、保存、发布，价格才会生效，发布后的价簿快照才是计费依据。
+
+pub mod embedded;
 
 use super::admin::guard;
 use super::query::Query;
@@ -31,8 +33,8 @@ pub struct SearchQuery {
     pub limit: Option<usize>,
 }
 
-fn catalog() -> Result<&'static okapi_pricing::catalog::Catalog, AppError> {
-    okapi_pricing::catalog::embedded().map_err(|error| {
+fn catalog() -> Result<&'static embedded::Catalog, AppError> {
+    embedded::embedded().map_err(|error| {
         tracing::error!(%error, "内置价目目录无法加载");
         AppError::internal()
     })

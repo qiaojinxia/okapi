@@ -28,9 +28,9 @@ use std::time::Instant;
 use uuid::Uuid;
 
 use okapi_providers::registry::DEFAULT_OPENAI_BASE;
-/// 视频请求在账单上的端点标签。结算核心按它认出「这笔要在同一事务里登记视频任务行」
-/// （`AppState::persist_success`），所以两边必须引用同一个常量，改名不能只改一边。
-pub const ENDPOINT: &str = "/v1/videos";
+/// 视频请求在账单上的端点标签。与结算核心（[`okapi_engine::state::VIDEO_ENDPOINT`]）共用单一事实源，
+/// 避免改名只改一边导致视频任务行漏记。
+pub const ENDPOINT: &str = okapi_engine::state::VIDEO_ENDPOINT;
 
 fn max_attempts() -> usize {
     super::request_policy::max_attempts()

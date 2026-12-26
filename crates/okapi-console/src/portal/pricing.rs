@@ -168,8 +168,8 @@ pub async fn public_models(
     .await
 }
 
-// Match the portal's API-key identity. No credentials means public tiers only;
-// invalid credentials must never silently downgrade to an anonymous response.
+// Match the portal's API-key or HttpOnly web-session identity. No credentials means public tiers only;
+// invalid explicit API-key credentials must never silently downgrade to an anonymous response.
 async fn viewer(state: &CoreState, headers: &HeaderMap) -> Result<Option<i64>, AppError> {
     if [
         header::AUTHORIZATION.as_str(),
@@ -181,6 +181,11 @@ async fn viewer(state: &CoreState, headers: &HeaderMap) -> Result<Option<i64>, A
     {
         return Ok(Some(super::authenticate(state, headers).await?.user_id));
     }
+    if let Some(sid) = okapi_kernel::auth::session_id(headers)
+        && let Ok(authed) = crate::console_auth::authenticate_session(state, &sid).await
+    {
+        return Ok(Some(authed.user_id));
+    }
     Ok(None)
 }
 
@@ -191,7 +196,7 @@ fn private_response(response: &mut Response) {
     );
     response.headers_mut().insert(
         header::VARY,
-        axum::http::HeaderValue::from_static("Authorization, x-api-key, x-goog-api-key"),
+        axum::http::HeaderValue::from_static("Authorization, x-api-key, x-goog-api-key, Cookie"),
     );
 }
 

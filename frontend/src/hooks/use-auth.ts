@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
+import { useCallback } from 'react'
 import { apiFetch, hasStoredSession } from '@/lib/api'
 import type { PermissionCode } from '@/lib/contracts.gen'
 import { setMoneyDecimalPlaces } from '@/lib/money'
@@ -51,6 +52,25 @@ export async function fetchMe(key?: string): Promise<Me> {
   return data
 }
 
+const selectStatsAvailable = (me: Me): boolean => me.stats_available !== false
+const selectPermissions = (me: Me): string[] => me.permissions
+const selectNeedsPasswordBind = (me: Me): boolean =>
+  me.has_password === false && !isPinnedPortalKey(me)
+
+export interface MeIdentity {
+  user_id: number
+  username?: string | null
+  role: number
+  group: string
+}
+
+const selectMeIdentity = (me: Me): MeIdentity => ({
+  user_id: me.user_id,
+  username: me.username,
+  role: me.role,
+  group: me.group,
+})
+
 export function useMe() {
   useMoneyDecimalPlaces()
   return useQuery({
@@ -61,10 +81,41 @@ export function useMe() {
   })
 }
 
+/// 仅订阅身份展示字段（user_id / username / role / group），余额跳动不触发侧栏重渲染。
+export function useMeIdentity(): MeIdentity | undefined {
+  const { data } = useQuery({
+    queryKey: qk.me,
+    queryFn: () => fetchMe(),
+    enabled: hasStoredSession(),
+    staleTime: 15_000,
+    select: selectMeIdentity,
+  })
+  return data
+}
+
+/// 仅订阅「未绑定密码」状态，避免余额刷新连带重渲染顶栏提示条。
+export function useNeedsPasswordBind(): boolean {
+  const { data } = useQuery({
+    queryKey: qk.me,
+    queryFn: () => fetchMe(),
+    enabled: hasStoredSession(),
+    staleTime: 15_000,
+    select: selectNeedsPasswordBind,
+  })
+  return data === true
+}
+
 /// 后端是否启用了 ClickHouse 统计库：仅当 `/api/me` 显式返回 `false` 时跳过统计查询。
+/// 通过 `select` 订阅原始布尔值，余额刷新不会触发统计组件重渲染。
 export function useStatsAvailable(): boolean {
-  const me = useMe()
-  return me.data?.stats_available !== false
+  const { data } = useQuery({
+    queryKey: qk.me,
+    queryFn: () => fetchMe(),
+    enabled: hasStoredSession(),
+    staleTime: 15_000,
+    select: selectStatsAvailable,
+  })
+  return data !== false
 }
 
 export type PermissionScope = 'all' | 'own' | 'denied'
@@ -72,17 +123,23 @@ export type PermissionScope = 'all' | 'own' | 'denied'
 /// 返回某权限点的生效范围，与后端 `AuthedKey::permission_scope` 同语义：
 /// `*`、`{p}`、`{p}.all` → `'all'`；`{p}.own` → `'own'`；其余或数据未回来时 → `'denied'`。
 /// 前端只用它决定**显示**，真正的拦截仍在后端——隐藏入口是体验，不是安全边界。
+/// 仅订阅 `permissions` 切片（经 TanStack Query 结构共享），余额跳动不重渲染导航外壳。
 export function usePermissionScope(): (permission: PermissionCode) => PermissionScope {
-  const me = useMe()
-  const perms = me.data?.permissions
-  return (permission: PermissionCode) => {
+  const { data: perms } = useQuery({
+    queryKey: qk.me,
+    queryFn: () => fetchMe(),
+    enabled: hasStoredSession(),
+    staleTime: 15_000,
+    select: selectPermissions,
+  })
+  return useCallback((permission: PermissionCode) => {
     if (perms === undefined) return 'denied'
     if (perms.includes('*') || perms.includes(permission) || perms.includes(`${permission}.all`)) {
       return 'all'
     }
     if (perms.includes(`${permission}.own`)) return 'own'
     return 'denied'
-  }
+  }, [perms])
 }
 
 /// 按权限点判断某个入口是否具备全量（`all`）权限。
@@ -91,5 +148,5 @@ export function usePermissionScope(): (permission: PermissionCode) => Permission
 /// 收生成好的 `PermissionCode`：权限点写错在编译期就报出来，而不是让入口对自定义角色静默消失。
 export function usePermission(): (permission: PermissionCode) => boolean {
   const scope = usePermissionScope()
-  return (permission: PermissionCode) => scope(permission) === 'all'
+  return useCallback((permission: PermissionCode) => scope(permission) === 'all', [scope])
 }

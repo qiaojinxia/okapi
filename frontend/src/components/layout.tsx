@@ -21,11 +21,11 @@ import type { NavGroup, NavItem } from '@/components/sidebar-nav'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Tooltip } from '@/components/ui/tooltip'
-import { isPinnedPortalKey, useMe, usePermissionScope } from '@/hooks/use-auth'
+import { useMe, useMeIdentity, useNeedsPasswordBind, usePermissionScope } from '@/hooks/use-auth'
 import { useMediaQuery } from '@/hooks/use-media-query'
 import { useModalFocus } from '@/hooks/use-modal-focus'
 import { toast } from '@/components/ui/toast'
-import { apiFetch, clearKey, registerAuthExpired } from '@/lib/api'
+import { apiFetch, apiFetchRaw, clearKey, registerAuthExpired } from '@/lib/api'
 import { readLocal, rememberLocal } from '@/lib/storage'
 import { formatMoney } from '@/lib/money'
 import { AnimatePresence, useIsPresent } from 'motion/react'
@@ -147,7 +147,7 @@ export function Shell({ nav: rawNav, workspace, children, fitViewport = false, o
   // 当前登录用的 key 失效了（在别处被删除 / 停用 / 过期）：清掉本地 key 并尽量吊销 HttpOnly 会话 Cookie 后回登录页
   useEffect(() => registerAuthExpired(() => {
     clearKey()
-    void fetch('/auth/logout', { method: 'POST', credentials: 'same-origin' }).catch(() => undefined)
+    void apiFetchRaw('/auth/logout', { method: 'POST' }).catch(() => undefined)
     toast.error(t('common:loginKeyRevoked'))
     void navigate({ to: '/' })
   }), [navigate, t])
@@ -343,14 +343,9 @@ export function Shell({ nav: rawNav, workspace, children, fitViewport = false, o
 
 function BindPasswordBanner({ pathname }: { pathname: string }) {
   const { t } = useTranslation()
-  const me = useMe()
+  const needsBind = useNeedsPasswordBind()
   const [dismissed, setDismissed] = useState(false)
-  if (
-    dismissed ||
-    pathname === '/portal/security' ||
-    me.data?.has_password !== false ||
-    isPinnedPortalKey(me.data)
-  ) {
+  if (dismissed || pathname === '/portal/security' || !needsBind) {
     return null
   }
   return (
@@ -411,11 +406,11 @@ function LogoutButton({ mobile = false }: { mobile?: boolean }) {
 /// 侧栏最底部的身份卡即个人中心入口；折叠与移动端保留相同可访问名称。
 function SidebarFooter({ rail, onNavigate }: { rail: boolean; onNavigate: () => void }) {
   const { t } = useTranslation()
-  const me = useMe()
-  if (!me.data) return null
-  const role = roleLabel(me.data.role, t)
+  const me = useMeIdentity()
+  if (!me) return null
+  const role = roleLabel(me.role, t)
   const initial = role.slice(0, 1).toUpperCase()
-  const identity = `${me.data.username ? `${me.data.username} ` : ''}#${me.data.user_id}`
+  const identity = `${me.username ? `${me.username} ` : ''}#${me.user_id}`
   return (
     <div className="min-w-0 flex-1">
       <Tooltip content={rail ? t('profile:title') : ''} side="right" className="flex w-full">
@@ -432,8 +427,8 @@ function SidebarFooter({ rail, onNavigate }: { rail: boolean; onNavigate: () => 
           {!rail && (
             <div className="flex min-w-0 flex-col">
               <span className="truncate text-sm font-medium">{t('profile:title')}</span>
-              <span className="truncate text-xs text-muted-foreground" title={`${identity} · ${me.data.group}`}>
-                {identity} · {me.data.group}
+              <span className="truncate text-xs text-muted-foreground" title={`${identity} · ${me.group}`}>
+                {identity} · {me.group}
               </span>
             </div>
           )}

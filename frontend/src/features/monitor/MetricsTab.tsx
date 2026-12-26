@@ -14,7 +14,7 @@ import { OptionalSection } from '@/components/ui/optional-section'
 import type { MetricView, MonitorSearch } from '@/routes/admin.monitor'
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/state'
 import { TBody, THead, Table, Td, Th, Tr } from '@/components/ui/table'
-import { ApiError, apiFetch, getKey } from '@/lib/api'
+import { apiFetch, apiFetchRaw } from '@/lib/api'
 import { describeError } from '@/lib/i18n'
 import { qk } from '@/lib/query-keys'
 import { cn } from '@/lib/utils'
@@ -29,14 +29,7 @@ import {
 import type { MetricsResp } from './types'
 
 async function fetchRawPrometheus(): Promise<string> {
-  const key = getKey()
-  const headers: Record<string, string> = {}
-  if (key) headers.Authorization = `Bearer ${key}`
-  const resp = await fetch('/admin/monitor/metrics/raw', {
-    credentials: 'same-origin',
-    headers,
-  })
-  if (!resp.ok) throw new ApiError(resp.status, `http_${resp.status}`)
+  const resp = await apiFetchRaw('/admin/monitor/metrics/raw')
   return resp.text()
 }
 

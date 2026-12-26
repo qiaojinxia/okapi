@@ -62,16 +62,15 @@ pub fn probe_request(
     model: Option<&str>,
     api_version: Option<&str>,
 ) -> Result<(axum::http::Method, String, bytes::Bytes), AppError> {
-    let kind = registry::lookup(provider).map(|adapter| adapter.kind);
+    let adapter = registry::lookup(provider);
     let Some(m) = model else {
-        let url = match kind {
-            Some(AdapterKind::CustomPass) => base.to_owned(),
-            Some(AdapterKind::Azure) => azure_deployments_url(base),
-            _ => format!("{base}/models"),
-        };
+        let url = adapter.map_or_else(
+            || format!("{base}/models"),
+            |desc| desc.models_list_url(base, AZURE_DEPLOYMENTS_API_VERSION),
+        );
         return Ok((axum::http::Method::GET, url, bytes::Bytes::new()));
     };
-    let Some(adapter) = registry::lookup(provider) else {
+    let Some(adapter) = adapter else {
         return Ok((
             axum::http::Method::POST,
             format!("{}/chat/completions", base.trim().trim_end_matches('/')),
@@ -79,13 +78,8 @@ pub fn probe_request(
         ));
     };
     // custom_pass 是任意路径透传，没有「一次最小补全」的通用形状
-    if adapter.kind == AdapterKind::CustomPass {
+    let Some(target_format) = adapter.probe_format() else {
         return Err(AppError::bad_request().with_param("model_probe_unsupported"));
-    }
-    let target_format = match adapter.kind {
-        AdapterKind::Anthropic => ApiFormat::Messages,
-        AdapterKind::Gemini => ApiFormat::Gemini,
-        _ => ApiFormat::ChatCompletions,
     };
     let url = adapter.builtin_url(base, target_format, m, false, api_version);
     Ok((axum::http::Method::POST, url, probe_body(target_format, m)))
@@ -117,7 +111,7 @@ pub async fn probe_body_problem(
     provider: &str,
     stream: impl futures::Stream<Item = Result<bytes::Bytes, okapi_providers::UpstreamError>> + Unpin,
 ) -> Option<(&'static str, String)> {
-    if registry::lookup(provider).is_some_and(|adapter| adapter.kind == AdapterKind::CustomPass) {
+    if registry::lookup(provider).is_some_and(|adapter| !adapter.expects_json_probe()) {
         return None;
     }
     let Ok(body) = okapi_providers::limits::collect(stream, PROBE_BODY_MAX_BYTES).await else {
@@ -155,11 +149,9 @@ fn probe_route(
     upstream_model: &str,
 ) -> Option<okapi_providers::advanced_routes::MatchedRoute> {
     let routes = settings.get("advanced_routes")?;
-    let native = match registry::lookup(provider).map(|adapter| adapter.kind) {
-        Some(AdapterKind::Anthropic) => ApiFormat::Messages,
-        Some(AdapterKind::Gemini) => ApiFormat::Gemini,
-        _ => ApiFormat::ChatCompletions,
-    };
+    let native = registry::lookup(provider)
+        .and_then(registry::ProviderDescriptor::probe_format)
+        .unwrap_or(ApiFormat::ChatCompletions);
     [
         native,
         ApiFormat::ChatCompletions,

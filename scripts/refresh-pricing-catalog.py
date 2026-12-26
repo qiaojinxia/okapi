@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Refresh crates/okapi-pricing/data/litellm-catalog.json from the LiteLLM community price list.
+"""Refresh crates/okapi-console/data/litellm-catalog.json from the LiteLLM community price list.
 
 The catalog is input for the admin (suggested prices, limits, capability hints shown next to the
 model form), never the price book itself: every price an admin accepts is still saved as a draft and
@@ -22,7 +22,7 @@ from decimal import Decimal
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-OUT = ROOT / 'crates/okapi-pricing/data/litellm-catalog.json'
+OUT = ROOT / 'crates/okapi-console/data/litellm-catalog.json'
 API = 'https://api.github.com/repos/BerriAI/litellm/commits?path=model_prices_and_context_window.json&per_page=1'
 RAW = 'https://raw.githubusercontent.com/BerriAI/litellm/{ref}/model_prices_and_context_window.json'
 SOURCE_PAGE = 'https://github.com/BerriAI/litellm/blob/{ref}/model_prices_and_context_window.json'

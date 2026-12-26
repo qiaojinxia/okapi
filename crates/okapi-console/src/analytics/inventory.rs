@@ -32,16 +32,14 @@ pub async fn inventory(
         state
             .console_caches
             .site_inventory
-            .try_get_with(0, fetch)
-            .await
-            .map_err(|err| (*err).clone())?
+            .get_or_try_init(fetch)
+            .await?
     } else {
         let fresh = fetch.await?;
         state
             .console_caches
             .site_inventory
-            .insert(0, std::sync::Arc::clone(&fresh))
-            .await;
+            .set(std::sync::Arc::clone(&fresh));
         fresh
     };
     Ok(Json((*value).clone()))

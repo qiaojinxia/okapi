@@ -84,20 +84,72 @@ pub struct CachedCatalogResponse {
 pub type CatalogInflightSlot =
     tokio::sync::watch::Receiver<Option<Result<Arc<CachedCatalogResponse>, AppError>>>;
 
+/// 单值 TTL 缓存槽（带同槽单飞锁）：替代 `max_capacity(1..=4)` 的重量级 `moka` 实例，
+/// 避免单键短缓存常驻 TinyLFU 频率草图与分桶结构。
+pub struct TtlCell<T> {
+    ttl: Duration,
+    slot: std::sync::RwLock<Option<(Instant, T)>>,
+    refresh: tokio::sync::Mutex<()>,
+}
+
+impl<T: Clone> TtlCell<T> {
+    #[must_use]
+    pub fn new(ttl: Duration) -> Self {
+        Self {
+            ttl,
+            slot: std::sync::RwLock::new(None),
+            refresh: tokio::sync::Mutex::new(()),
+        }
+    }
+
+    #[must_use]
+    pub fn get(&self) -> Option<T> {
+        let guard = self
+            .slot
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (expires_at, value) = guard.as_ref()?;
+        (Instant::now() < *expires_at).then(|| value.clone())
+    }
+
+    pub fn set(&self, value: T) {
+        let mut guard = self
+            .slot
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *guard = Some((Instant::now() + self.ttl, value));
+    }
+
+    pub async fn get_or_try_init<E, Fut>(&self, fetch: Fut) -> Result<T, E>
+    where
+        Fut: std::future::Future<Output = Result<T, E>>,
+    {
+        if let Some(hit) = self.get() {
+            return Ok(hit);
+        }
+        let _guard = self.refresh.lock().await;
+        if let Some(hit) = self.get() {
+            return Ok(hit);
+        }
+        let fresh = fetch.await?;
+        self.set(fresh.clone());
+        Ok(fresh)
+    }
+}
+
 /// 控制台低开销高频短缓存（按 `CoreState` 实例隔离，避免测试串扰）：
 /// - `users` / `api_keys` / `channels`: 60s 显示名缓存，日志翻页免重复打 3 次 PG
-/// - `site_inventory`: 15s 站点资产计数缓存
-/// - `analysis_freshness`: 5s 水位与积压快照缓存
+/// - `site_inventory`: 15s 站点资产计数单值槽
+/// - `analysis_freshness`: 5s 水位与积压快照单值槽
 /// - `published_pricing`: 不可变 `pricing_epochs` 快照按 epoch 缓存
 /// - `public_catalog`: 公开价目/模型/分组/统计的可选 15s 响应缓存（由 `routing.invalidate` 即时失效）
 /// - `catalog_inflight`: 公开目录零 TTL 并发 singleflight 合并表
-#[derive(Clone)]
 pub struct ConsoleCaches {
     pub users: Cache<i64, String>,
     pub api_keys: Cache<i64, (String, String, i64)>,
     pub channels: Cache<i64, (String, String)>,
-    pub site_inventory: Cache<u8, Arc<serde_json::Value>>,
-    pub analysis_freshness: Cache<u8, Arc<serde_json::Value>>,
+    pub site_inventory: TtlCell<Arc<serde_json::Value>>,
+    pub analysis_freshness: TtlCell<Arc<serde_json::Value>>,
     pub published_pricing: Cache<i64, Arc<CachedPublishedPricing>>,
     pub public_catalog: Cache<String, Arc<CachedCatalogResponse>>,
     pub catalog_inflight:
@@ -119,14 +171,8 @@ impl Default for ConsoleCaches {
                 .max_capacity(2_048)
                 .time_to_live(Duration::from_secs(60))
                 .build(),
-            site_inventory: Cache::builder()
-                .max_capacity(4)
-                .time_to_live(Duration::from_secs(15))
-                .build(),
-            analysis_freshness: Cache::builder()
-                .max_capacity(4)
-                .time_to_live(Duration::from_secs(5))
-                .build(),
+            site_inventory: TtlCell::new(Duration::from_secs(15)),
+            analysis_freshness: TtlCell::new(Duration::from_secs(5)),
             published_pricing: Cache::builder()
                 .max_capacity(8)
                 .time_to_live(Duration::from_secs(300))

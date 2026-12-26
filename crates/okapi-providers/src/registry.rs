@@ -351,6 +351,36 @@ impl ProviderDescriptor {
         }
     }
 
+    /// 探测补全时本适配器对应的原生上游格式；`None` 表示任意路径透传（无通用补全探测形状）。
+    #[must_use]
+    pub const fn probe_format(&self) -> Option<ApiFormat> {
+        match self.kind {
+            AdapterKind::CustomPass => None,
+            AdapterKind::Anthropic | AdapterKind::AnthropicOAuth => Some(ApiFormat::Messages),
+            AdapterKind::Gemini => Some(ApiFormat::Gemini),
+            _ => Some(ApiFormat::ChatCompletions),
+        }
+    }
+
+    /// 探测响应体是否必须为 JSON（`custom_pass` 允许透传任意内容类型）。
+    #[must_use]
+    pub const fn expects_json_probe(&self) -> bool {
+        !matches!(self.kind, AdapterKind::CustomPass)
+    }
+
+    /// 凭证探测 / 模型发现用的列表端点 URL。
+    #[must_use]
+    pub fn models_list_url(&self, base: &str, azure_deployments_api_version: &str) -> String {
+        match self.kind {
+            AdapterKind::CustomPass => base.to_owned(),
+            AdapterKind::Azure => format!(
+                "{}/openai/deployments?api-version={azure_deployments_api_version}",
+                crate::azure::normalize_endpoint(base)
+            ),
+            _ => format!("{base}/models"),
+        }
+    }
+
     /// 按内置适配器规则拼装上游请求 URL（渠道探测与 Dry-Run 预览共用，避免与真实客户端漂移）。
     #[must_use]
     pub fn builtin_url(

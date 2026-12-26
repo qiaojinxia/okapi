@@ -14,7 +14,7 @@ pub use caches::{
     ROUTING_INVALIDATE_SUBJECT, Retained, no_candidates_code,
 };
 use flow::BacklogGuard;
-pub use settlement::SettlementBatcher;
+pub use settlement::{SettlementBatcher, VIDEO_ENDPOINT};
 
 use moka::future::Cache;
 use okapi_kernel::state::CoreState;

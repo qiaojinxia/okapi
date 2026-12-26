@@ -49,7 +49,7 @@ mod performance_source;
 mod pg_timezones;
 pub mod playground;
 pub mod portal;
-mod pricing_catalog;
+pub mod pricing_catalog;
 mod profile;
 pub mod query;
 pub mod ratio_sync;

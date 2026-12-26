@@ -114,15 +114,73 @@ type TestLoader = Arc<
         + Sync,
 >;
 
-pub struct RoutingSnapshotHandle {
-    snapshot: ArcSwapOption<RoutingSnapshot>,
-    /// 单调期望代际与已生效代际：仅在 `snapshot.store` 完成后推进 `applied_gen`，
-    /// 避免“先清脏标记再查 PG”期间并发请求读到已停用渠道的旧快照，同时保证加载途中新到的失效不会丢失。
+/// 无锁快照句柄共用骨架：封装 `ArcSwapOption<T>`、`(desired_gen, applied_gen)` 单调代际栅栏、
+/// 单飞刷新锁与后台 SWR 占槽守卫，消除 `RoutingSnapshotHandle` 与 `ModelCatalogHandle` 重复状态机。
+struct SnapshotCore<T> {
+    snapshot: ArcSwapOption<T>,
     desired_gen: AtomicU64,
     applied_gen: AtomicU64,
     swr_inflight: Arc<AtomicBool>,
     refresh_lock: tokio::sync::Mutex<()>,
     ttl: Duration,
+}
+
+impl<T> SnapshotCore<T> {
+    fn new(ttl: Duration) -> Self {
+        Self {
+            snapshot: ArcSwapOption::empty(),
+            desired_gen: AtomicU64::new(0),
+            applied_gen: AtomicU64::new(0),
+            swr_inflight: Arc::new(AtomicBool::new(false)),
+            refresh_lock: tokio::sync::Mutex::new(()),
+            ttl,
+        }
+    }
+
+    fn mark_dirty(&self) {
+        self.desired_gen.fetch_add(1, Ordering::Release);
+    }
+
+    fn is_dirty(&self) -> bool {
+        self.applied_gen.load(Ordering::Acquire) < self.desired_gen.load(Ordering::Acquire)
+    }
+
+    fn generation(&self) -> u64 {
+        self.desired_gen.load(Ordering::Acquire)
+    }
+
+    fn current(&self) -> Option<Arc<T>> {
+        self.snapshot.load_full()
+    }
+
+    fn store_for_gen(&self, snapshot: Arc<T>, target_gen: u64) {
+        self.snapshot.store(Some(snapshot));
+        self.applied_gen.fetch_max(target_gen, Ordering::Release);
+    }
+
+    fn store(&self, snapshot: Arc<T>) {
+        let target = self.desired_gen.load(Ordering::Acquire);
+        self.store_for_gen(snapshot, target);
+    }
+
+    fn try_claim_swr(&self) -> Option<(SwrInflightGuard, tokio::runtime::Handle)> {
+        if self
+            .swr_inflight
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return None;
+        }
+        let Ok(handle) = tokio::runtime::Handle::try_current() else {
+            self.swr_inflight.store(false, Ordering::Release);
+            return None;
+        };
+        Some((SwrInflightGuard(Arc::clone(&self.swr_inflight)), handle))
+    }
+}
+
+pub struct RoutingSnapshotHandle {
+    core: SnapshotCore<RoutingSnapshot>,
     last_attempt: Mutex<Option<RefreshAttempt>>,
     /// 全量加载次数（含失败），测试与排查用。
     loads: AtomicU64,
@@ -140,12 +198,7 @@ impl RoutingSnapshotHandle {
     #[must_use]
     pub fn with_ttl(ttl: Duration) -> Self {
         Self {
-            snapshot: ArcSwapOption::empty(),
-            desired_gen: AtomicU64::new(0),
-            applied_gen: AtomicU64::new(0),
-            swr_inflight: Arc::new(AtomicBool::new(false)),
-            refresh_lock: tokio::sync::Mutex::new(()),
-            ttl,
+            core: SnapshotCore::new(ttl),
             last_attempt: Mutex::new(None),
             loads: AtomicU64::new(0),
             #[cfg(test)]
@@ -155,31 +208,29 @@ impl RoutingSnapshotHandle {
 
     /// 标记当前快照过期：递增期望代际并保留现有快照引用，下一次读取将单飞原子替换为最新拓扑。
     pub fn mark_dirty(&self) {
-        self.desired_gen.fetch_add(1, Ordering::Release);
+        self.core.mark_dirty();
     }
 
     #[must_use]
     pub fn is_dirty(&self) -> bool {
-        self.applied_gen.load(Ordering::Acquire) < self.desired_gen.load(Ordering::Acquire)
+        self.core.is_dirty()
     }
 
     /// 快照的版本号：收到过多少次失效（期望代际）。只增不减；跨副本的失效到没到，看它涨没涨。
     #[must_use]
     pub fn generation(&self) -> u64 {
-        self.desired_gen.load(Ordering::Acquire)
+        self.core.generation()
     }
 
     /// 无锁获取当前内存快照（若有）。
     #[must_use]
     pub fn current(&self) -> Option<Arc<RoutingSnapshot>> {
-        self.snapshot.load_full()
+        self.core.current()
     }
 
     /// 供测试或预热直接原子注入一份已构建快照。
     pub fn store(&self, snapshot: Arc<RoutingSnapshot>) {
-        let target = self.desired_gen.load(Ordering::Acquire);
-        self.snapshot.store(Some(snapshot));
-        self.applied_gen.fetch_max(target, Ordering::Release);
+        self.core.store(snapshot);
     }
 
     /// 热路径候选查询：
@@ -199,14 +250,14 @@ impl RoutingSnapshotHandle {
         if !fresh && let Some(snap) = self.current() {
             if !self.is_dirty() {
                 let age = snap.age();
-                let force = match freshness(age, self.ttl) {
+                let force = match freshness(age, self.core.ttl) {
                     Freshness::Reload => false,
                     serve => {
                         if serve == Freshness::ServeAndRevalidate {
                             self.spawn_refresh(pg.clone(), master_key.map(str::to_owned));
                         }
                         let found = snap.candidates_for_model(model, pool_chain, Utc::now());
-                        if !found.is_empty() || age < empty_recheck_age(self.ttl) {
+                        if !found.is_empty() || age < empty_recheck_age(self.core.ttl) {
                             return Ok(found);
                         }
                         // 空候选：哪怕没过 TTL 也要拿新拓扑确认
@@ -269,15 +320,15 @@ impl RoutingSnapshotHandle {
         arrived: Instant,
         force: bool,
     ) -> Result<Arc<RoutingSnapshot>, StoreError> {
-        let _guard = self.refresh_lock.lock().await;
+        let _guard = self.core.refresh_lock.lock().await;
         if let Some(settled) = self.settled_since(arrived) {
             return settled;
         }
-        let target_gen = self.desired_gen.load(Ordering::Acquire);
+        let target_gen = self.core.generation();
         if !force
-            && self.applied_gen.load(Ordering::Acquire) >= target_gen
+            && !self.is_dirty()
             && let Some(snap) = self.current()
-            && snap.age() < revalidate_after(self.ttl)
+            && snap.age() < revalidate_after(self.core.ttl)
         {
             return Ok(snap);
         }
@@ -291,8 +342,7 @@ impl RoutingSnapshotHandle {
         let snap = Arc::new(loaded.inspect_err(|error| {
             tracing::warn!(%error, "routing snapshot reload failed");
         })?);
-        self.snapshot.store(Some(Arc::clone(&snap)));
-        self.applied_gen.fetch_max(target_gen, Ordering::Release);
+        self.core.store_for_gen(Arc::clone(&snap), target_gen);
         Ok(snap)
     }
 
@@ -311,7 +361,7 @@ impl RoutingSnapshotHandle {
             None if attempt.started >= arrived => self.current().map(Ok),
             Some(error)
                 if attempt.started >= arrived
-                    || attempt.finished.elapsed() < failure_backoff(self.ttl) =>
+                    || attempt.finished.elapsed() < failure_backoff(self.core.ttl) =>
             {
                 Some(Err(recent_failure(
                     "routing snapshot",
@@ -361,7 +411,7 @@ impl RoutingSnapshotHandle {
         let due = self.is_dirty()
             || self
                 .current()
-                .is_none_or(|snap| snap.age() >= revalidate_after(self.ttl));
+                .is_none_or(|snap| snap.age() >= revalidate_after(self.core.ttl));
         if due {
             // 失败已在 `refresh_singleflight` 里记过；请求照常按旧快照或同步加载兜底
             let _ = self
@@ -373,7 +423,11 @@ impl RoutingSnapshotHandle {
     /// 非阻塞后台预热（失效广播后调用）：若快照缺失、已标脏或超期则后台单飞重载，
     /// 让首个到达的数据面请求直接命中无锁内存快照。
     pub fn warm_background(self: &Arc<Self>, pg: PgPool, master_key: Option<String>) {
-        if !self.is_dirty() && self.current().is_some_and(|snap| snap.age() < self.ttl) {
+        if !self.is_dirty()
+            && self
+                .current()
+                .is_some_and(|snap| snap.age() < self.core.ttl)
+        {
             return;
         }
         self.spawn_refresh(pg, master_key);
@@ -381,19 +435,10 @@ impl RoutingSnapshotHandle {
 
     fn spawn_refresh(self: &Arc<Self>, pg: PgPool, master_key: Option<String>) {
         let arrived = Instant::now();
-        if self
-            .swr_inflight
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .is_err()
-        {
-            return;
-        }
-        let Ok(handle) = tokio::runtime::Handle::try_current() else {
-            self.swr_inflight.store(false, Ordering::Release);
+        let Some((guard, handle)) = self.core.try_claim_swr() else {
             return;
         };
         let this = Arc::clone(self);
-        let guard = SwrInflightGuard(Arc::clone(&self.swr_inflight));
         handle.spawn(async move {
             let _guard = guard;
             let result = this
@@ -410,12 +455,7 @@ impl RoutingSnapshotHandle {
 /// - 采用与 [`RoutingSnapshotHandle`] 相同的 `(desired_gen, applied_gen)` 单调代际栅栏与单飞刷新；
 /// - `CacheInvalidation::Models` 失效瞬间将数百个并发模型的 PG 击穿折叠为 **1 次轻量目录重载**。
 pub struct ModelCatalogHandle {
-    snapshot: ArcSwapOption<ModelCatalogSnapshot>,
-    desired_gen: AtomicU64,
-    applied_gen: AtomicU64,
-    swr_inflight: Arc<AtomicBool>,
-    refresh_lock: tokio::sync::Mutex<()>,
-    ttl: Duration,
+    core: SnapshotCore<ModelCatalogSnapshot>,
     last_failure: Mutex<Option<(Instant, String)>>,
     /// 目录加载次数（含失败），测试与排查用。
     loads: AtomicU64,
@@ -433,12 +473,7 @@ impl ModelCatalogHandle {
     #[must_use]
     pub fn with_ttl(ttl: Duration) -> Self {
         Self {
-            snapshot: ArcSwapOption::empty(),
-            desired_gen: AtomicU64::new(0),
-            applied_gen: AtomicU64::new(0),
-            swr_inflight: Arc::new(AtomicBool::new(false)),
-            refresh_lock: tokio::sync::Mutex::new(()),
-            ttl,
+            core: SnapshotCore::new(ttl),
             last_failure: Mutex::new(None),
             loads: AtomicU64::new(0),
             #[cfg(test)]
@@ -447,29 +482,27 @@ impl ModelCatalogHandle {
     }
 
     pub fn mark_dirty(&self) {
-        self.desired_gen.fetch_add(1, Ordering::Release);
+        self.core.mark_dirty();
     }
 
     #[must_use]
     pub fn is_dirty(&self) -> bool {
-        self.applied_gen.load(Ordering::Acquire) < self.desired_gen.load(Ordering::Acquire)
+        self.core.is_dirty()
     }
 
     /// 目录的版本号：收到过多少次失效（期望代际），同 [`RoutingSnapshotHandle::generation`]。
     #[must_use]
     pub fn generation(&self) -> u64 {
-        self.desired_gen.load(Ordering::Acquire)
+        self.core.generation()
     }
 
     #[must_use]
     pub fn current(&self) -> Option<Arc<ModelCatalogSnapshot>> {
-        self.snapshot.load_full()
+        self.core.current()
     }
 
     pub fn store(&self, snapshot: Arc<ModelCatalogSnapshot>) {
-        let target = self.desired_gen.load(Ordering::Acquire);
-        self.snapshot.store(Some(snapshot));
-        self.applied_gen.fetch_max(target, Ordering::Release);
+        self.core.store(snapshot);
     }
 
     /// 与路由快照同一套陈旧度规则（`freshness`）：过了 TTL 的六成后台刷新，到了 TTL 在请求里同步重载
@@ -484,7 +517,7 @@ impl ModelCatalogHandle {
             && let Some(snap) = self.current()
         {
             let age = snap.age();
-            let force = match freshness(age, self.ttl) {
+            let force = match freshness(age, self.core.ttl) {
                 Freshness::Reload => false,
                 serve => {
                     if serve == Freshness::ServeAndRevalidate {
@@ -525,14 +558,18 @@ impl ModelCatalogHandle {
         let due = self.is_dirty()
             || self
                 .current()
-                .is_none_or(|snap| snap.age() >= revalidate_after(self.ttl));
+                .is_none_or(|snap| snap.age() >= revalidate_after(self.core.ttl));
         if due {
             let _ = self.refresh_singleflight(pg, Instant::now(), false).await;
         }
     }
 
     pub fn warm_background(self: &Arc<Self>, pg: PgPool) {
-        if !self.is_dirty() && self.current().is_some_and(|snap| snap.age() < self.ttl) {
+        if !self.is_dirty()
+            && self
+                .current()
+                .is_some_and(|snap| snap.age() < self.core.ttl)
+        {
             return;
         }
         self.spawn_refresh(pg);
@@ -545,12 +582,12 @@ impl ModelCatalogHandle {
         arrived: Instant,
         force: bool,
     ) -> Result<Arc<ModelCatalogSnapshot>, StoreError> {
-        let _guard = self.refresh_lock.lock().await;
-        let target_gen = self.desired_gen.load(Ordering::Acquire);
-        if self.applied_gen.load(Ordering::Acquire) >= target_gen
+        let _guard = self.core.refresh_lock.lock().await;
+        let target_gen = self.core.generation();
+        if !self.is_dirty()
             && let Some(snap) = self.current()
             && (snap.age() < arrived.elapsed()
-                || (!force && snap.age() < revalidate_after(self.ttl)))
+                || (!force && snap.age() < revalidate_after(self.core.ttl)))
         {
             return Ok(snap);
         }
@@ -575,8 +612,7 @@ impl ModelCatalogHandle {
         let snap = Arc::new(loaded.inspect_err(|error| {
             tracing::warn!(%error, "model catalog reload failed");
         })?);
-        self.snapshot.store(Some(Arc::clone(&snap)));
-        self.applied_gen.fetch_max(target_gen, Ordering::Release);
+        self.core.store_for_gen(Arc::clone(&snap), target_gen);
         Ok(snap)
     }
 
@@ -597,19 +633,10 @@ impl ModelCatalogHandle {
 
     fn spawn_refresh(self: &Arc<Self>, pg: PgPool) {
         let arrived = Instant::now();
-        if self
-            .swr_inflight
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .is_err()
-        {
-            return;
-        }
-        let Ok(handle) = tokio::runtime::Handle::try_current() else {
-            self.swr_inflight.store(false, Ordering::Release);
+        let Some((guard, handle)) = self.core.try_claim_swr() else {
             return;
         };
         let this = Arc::clone(self);
-        let guard = SwrInflightGuard(Arc::clone(&self.swr_inflight));
         handle.spawn(async move {
             let _guard = guard;
             let result = this.refresh_singleflight(&pg, arrived, false).await;

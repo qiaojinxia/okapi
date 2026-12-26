@@ -12,8 +12,8 @@
 
 ## 数据
 
-- 来源：`BerriAI/litellm` 的 `model_prices_and_context_window.json`，MIT 许可，原文见 `crates/okapi-pricing/data/LICENSE-litellm.txt`。
-- 快照：`crates/okapi-pricing/data/litellm-catalog.json`，编译进二进制（`include_str!`）。头部 `meta` 记录上游 commit、提交时间、生成日期、条数；
+- 来源：`BerriAI/litellm` 的 `model_prices_and_context_window.json`，MIT 许可，原文见 `crates/okapi-console/data/LICENSE-litellm.txt`。
+- 快照：`crates/okapi-console/data/litellm-catalog.json`，编译进控制面二进制（`include_str!`）。头部 `meta` 记录上游 commit、提交时间、生成日期、条数；
   接口响应里带 `snapshot`，建议卡上显示「快照 日期」。
 - 裁剪（`scripts/refresh-pricing-catalog.py`）：只保留 Okapi 能用上的 mode（chat / responses / completion / embedding / rerank / 图像 / 音频 / 实时 /
   视频 / 审核 / 搜索），丢掉按区域复制的条目（`bedrock/us-east-1/…`、`azure/eu/…`），每条只留建议逻辑读的字段；数字原样写成十进制文本，
@@ -24,7 +24,7 @@
 ```bash
 python3 scripts/refresh-pricing-catalog.py                 # 取上游最新 commit
 python3 scripts/refresh-pricing-catalog.py --source FILE   # 用本地副本（离线）
-cargo test -p okapi-pricing catalog                        # 解析 + 几个有人工核对依据的模型
+cargo test -p okapi-console pricing_catalog                # 解析 + 几个有人工核对依据的模型
 ```
 
 快照里出现代码不认识的字段、负价格、条数不足 1500，解析或脚本都会直接失败，不会半截载入。刷新后看 `git diff --stat`，再抽查几个常用模型。

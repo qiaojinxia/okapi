@@ -7,6 +7,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{Semaphore, mpsc, oneshot};
 
+/// 视频请求在账单上的端点标签（与 `okapi_media::videos::ENDPOINT` 共用单一事实源）：
+/// 结算核心据此在同一事务里写入 `video_tasks` 映射行。
+pub const VIDEO_ENDPOINT: &str = "/v1/videos";
+
 const BATCH_MAX_ITEMS: usize = 64;
 const BATCH_QUEUE_CAPACITY: usize = 2048;
 /// 批后清理（`billing_sync` 删除与个别异常用户的 `UserGuard` 恢复）并发上限：
@@ -346,7 +350,7 @@ impl AppState {
         &self,
         input: SettlementInput<'_>,
     ) -> Result<bool, okapi_ledger::LedgerError> {
-        let video_task = input.dimensions.endpoint == "/v1/videos";
+        let video_task = input.dimensions.endpoint == VIDEO_ENDPOINT;
         if !video_task && input.source_window.is_none() {
             match self
                 .flow

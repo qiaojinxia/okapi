@@ -16,7 +16,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::OnceLock;
 
-const SNAPSHOT: &str = include_str!("../data/litellm-catalog.json");
+const SNAPSHOT: &str = include_str!("../../data/litellm-catalog.json");
 
 /// 备选条目最多列几个。
 const MAX_ALTERNATIVES: usize = 5;
@@ -195,9 +195,16 @@ impl Row {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("pricing catalog: {0}")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CatalogError(String);
+
+impl std::fmt::Display for CatalogError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "pricing catalog: {}", self.0)
+    }
+}
+
+impl std::error::Error for CatalogError {}
 
 pub struct Catalog {
     meta: Meta,
