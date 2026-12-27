@@ -357,44 +357,70 @@ async fn enforce_key_scope(
     let Some(required) = scope_for_path(request.uri().path()) else {
         return next.run(request).await;
     };
-    if let Err(err) = state.check_settle_backlog() {
-        return err.into_response_with(Some(okapi_kernel::clients::new_request_id()));
-    }
-    let Some(token) = token_for_scope(&request) else {
-        let err = okapi_kernel::auth::reject_invalid_key(&state, request.headers()).await;
-        return err.into_response_with(Some(okapi_kernel::clients::new_request_id()));
-    };
-    let key = match okapi_kernel::auth::authenticate_token(&state, request.headers(), &token).await
-    {
-        Ok(key) => key,
-        Err(err) => {
-            return err.into_response_with(Some(okapi_kernel::clients::new_request_id()));
+    let token = token_for_scope(&request);
+    match admit_scoped(&state, request.headers(), token, required).await {
+        Ok((token, key)) => {
+            okapi_kernel::auth::scope_data_plane_auth(token, required, key, next.run(request)).await
         }
+        // 闸门在各协议处理器之前就回错误，错误壳仍要按入口协议给（Claude / Gemini 客户端只认自己的形状）
+        Err(err) => protocol_error(
+            request.uri().path(),
+            err,
+            Some(okapi_kernel::clients::new_request_id()),
+        ),
+    }
+}
+
+/// 闸门的判定部分：过载 → 凭证 → 作用域 → IP 白名单。
+async fn admit_scoped(
+    state: &AppState,
+    headers: &HeaderMap,
+    token: Option<String>,
+    required: &'static str,
+) -> Result<(String, Arc<okapi_store::AuthedKey>), AppError> {
+    state.check_settle_backlog()?;
+    let Some(token) = token else {
+        return Err(okapi_kernel::auth::reject_invalid_key(state, headers).await);
     };
+    let key = okapi_kernel::auth::authenticate_token(state, headers, &token).await?;
     if !key.allows_scope(required) {
-        return AppError::new(
+        return Err(AppError::new(
             axum::http::StatusCode::FORBIDDEN,
             okapi_api::codes::PERMISSION_DENIED,
         )
-        .with_param(format!("scope:{required}"))
-        .into_response_with(Some(okapi_kernel::clients::new_request_id()));
+        .with_param(format!("scope:{required}")));
     }
     if key
         .ip_allowlist
         .as_deref()
         .is_some_and(|list| !list.is_empty())
     {
-        let ip = okapi_kernel::clients::client_ip(request.headers());
+        let ip = okapi_kernel::clients::client_ip(headers);
         if !key.allows_ip(ip) {
-            return AppError::new(
+            return Err(AppError::new(
                 axum::http::StatusCode::FORBIDDEN,
                 okapi_api::codes::IP_NOT_ALLOWED,
             )
-            .with_param(ip.map(|i| i.to_string()).unwrap_or_default())
-            .into_response_with(Some(okapi_kernel::clients::new_request_id()));
+            .with_param(ip.map(|i| i.to_string()).unwrap_or_default()));
         }
     }
-    okapi_kernel::auth::scope_data_plane_auth(token, required, key, next.run(request)).await
+    Ok((token, key))
+}
+
+/// 按入口路径给对应协议的错误壳：`/v1/messages*` 是 Anthropic 壳，`/v1beta/*` 是 google.rpc.Status，
+/// 其余是 OpenAI 壳。
+pub(crate) fn protocol_error(
+    path: &str,
+    error: AppError,
+    request_id: Option<uuid::Uuid>,
+) -> Response {
+    if path == "/v1/messages" || path.starts_with("/v1/messages/") {
+        error.into_anthropic_response_with(request_id)
+    } else if path.starts_with("/v1beta/") {
+        error.into_gemini_response_with(request_id)
+    } else {
+        error.into_response_with(request_id)
+    }
 }
 
 /// 请求体上限 32MB（网关不解压请求体，即为有效字节上限；防超大体/zip bomb，§3.7-8）。

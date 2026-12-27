@@ -35,14 +35,7 @@ fn respond(path: &str) -> Response {
         param,
         ..AppError::new(StatusCode::NOT_FOUND, codes::NOT_FOUND)
     };
-    let endpoint = intended.unwrap_or(path);
-    if endpoint.starts_with("/v1/messages") {
-        error.into_anthropic_response_with(None)
-    } else if endpoint.starts_with("/v1beta/") {
-        error.into_gemini_response_with(None)
-    } else {
-        error.into_response_with(None)
-    }
+    crate::protocol_error(intended.unwrap_or(path), error, None)
 }
 
 #[cfg(test)]
