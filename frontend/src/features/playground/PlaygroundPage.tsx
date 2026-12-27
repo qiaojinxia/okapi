@@ -480,6 +480,44 @@ function Workspace({ userId, group, requestedKey, requestedModel, onContinue, on
     }
   }
 
+  const actionRef = useRef({
+    exportChat,
+    confirmClear,
+    runSlashCommand,
+    sendDraft,
+    handleAttachFiles,
+    retryKeys: () => void cfg.keys.refetch(),
+    retryTrial: () => void (cfg.pricing.isError ? cfg.pricing : cfg.parameters).refetch(),
+    continueAgent: () => {
+      chat.continueAgent(optionsRef.current())
+      toBottom()
+    },
+  })
+  actionRef.current = {
+    exportChat,
+    confirmClear,
+    runSlashCommand,
+    sendDraft,
+    handleAttachFiles,
+    retryKeys: () => void cfg.keys.refetch(),
+    retryTrial: () => void (cfg.pricing.isError ? cfg.pricing : cfg.parameters).refetch(),
+    continueAgent: () => {
+      chat.continueAgent(optionsRef.current())
+      toBottom()
+    },
+  }
+  const onToggleWorkspace = useCallback(() => setWorkspaceOpen((v) => !v), [])
+  const onOpenSessions = useCallback(() => setSessionsOpen(true), [])
+  const onOpenConfig = useCallback(() => setConfigOpen(true), [])
+  const onExportChat = useCallback(() => actionRef.current.exportChat(), [])
+  const onConfirmClear = useCallback(() => actionRef.current.confirmClear(), [])
+  const onRunSlashCommand = useCallback((cmd: SlashCommandId) => actionRef.current.runSlashCommand(cmd), [])
+  const onSendDraft = useCallback((text: string) => actionRef.current.sendDraft(text), [])
+  const onAttachFiles = useCallback((list: FileList | null) => actionRef.current.handleAttachFiles(list), [])
+  const onRetryKeys = useCallback(() => actionRef.current.retryKeys(), [])
+  const onRetryTrial = useCallback(() => actionRef.current.retryTrial(), [])
+  const onContinueAgent = useCallback(() => actionRef.current.continueAgent(), [])
+
   const telemetry = useMemo(
     () => computeSessionTelemetry(chat.turns, cfg.catalog, group, cfg.factorOf),
     [chat.turns, cfg.catalog, group, cfg.factorOf],
@@ -567,15 +605,15 @@ function Workspace({ userId, group, requestedKey, requestedModel, onContinue, on
           effectiveGroup={cfg.effectiveGroup}
           workspaceOpen={workspaceOpen}
           workspaceBadgeCount={workspaceBadgeCount}
-          onToggleWorkspace={() => setWorkspaceOpen((v) => !v)}
-          onOpenSessions={() => setSessionsOpen(true)}
+          onToggleWorkspace={onToggleWorkspace}
+          onOpenSessions={onOpenSessions}
           hasTurns={chat.turns.length > 0}
-          onExport={exportChat}
+          onExport={onExportChat}
           nothingToClear={nothingToClear}
-          onConfirmClear={confirmClear}
+          onConfirmClear={onConfirmClear}
           configOpen={configOpen}
           hasCustomSettings={cfg.hasCustomSettings}
-          onOpenConfig={() => setConfigOpen(true)}
+          onOpenConfig={onOpenConfig}
         />
 
         {/* 主体：左侧对话与输入，桌面端右侧按需展开 Agent 工作区分栏 */}
@@ -695,31 +733,28 @@ function Workspace({ userId, group, requestedKey, requestedModel, onContinue, on
               keyIssue={keyIssue}
               keyBlocked={cfg.keyBlocked}
               keysError={cfg.keys.isError}
-              onRetryKeys={() => void cfg.keys.refetch()}
+              onRetryKeys={onRetryKeys}
               trialFailure={cfg.trialFailure}
-              onRetryTrial={() => void (cfg.pricing.isError ? cfg.pricing : cfg.parameters).refetch()}
+              onRetryTrial={onRetryTrial}
               modelDenied={cfg.modelDenied}
               catalogTrial={catalogTrial}
               noModel={cfg.noModel}
               paramsInvalid={cfg.paramsInvalid}
               toolsError={cfg.toolsParsed.error}
-              onOpenConfig={() => setConfigOpen(true)}
+              onOpenConfig={onOpenConfig}
               files={files}
               onOpenArtifact={openArtifactFile}
               onOpenWorkspaceTab={openWorkspaceTab}
-              onAttachFiles={handleAttachFiles}
+              onAttachFiles={onAttachFiles}
               modelValue={cfg.modelValue}
               enabledToolGroupCount={cfg.enabledToolGroups.length}
               activeMcpCount={cfg.activeMcpTools.length}
               agentPolicy={cfg.agentPolicy}
               hasCustomSettings={cfg.hasCustomSettings}
-              onRunSlashCommand={runSlashCommand}
-              onSend={sendDraft}
+              onRunSlashCommand={onRunSlashCommand}
+              onSend={onSendDraft}
               onStop={chat.stop}
-              onContinueAgent={() => {
-                chat.continueAgent(options())
-                toBottom()
-              }}
+              onContinueAgent={onContinueAgent}
             />
           </div>
 

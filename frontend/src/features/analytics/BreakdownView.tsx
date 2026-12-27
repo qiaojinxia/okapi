@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { ArrowDown, ChevronDown, Crosshair, GitFork, ScrollText } from 'lucide-react'
-import { useState } from 'react'
+import { memo, useCallback, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { AnalyticsSearch, BreakdownDim } from '@/features/analytics/route-state'
 import { BREAKDOWN_DIMS, FLOW_METRICS, type FlowMetric } from '@/features/analytics/route-state'
@@ -93,6 +93,251 @@ function DeltaBadge({ bp, locale }: { bp: number | null; locale: string }) {
   const pct = (bp / 100).toLocaleString(locale, { maximumFractionDigits: 0 })
   return <Badge variant={bp > 0 ? 'success' : 'destructive'}>{bp > 0 ? `+${pct}%` : `${pct}%`}</Badge>
 }
+
+interface BreakdownTableRowProps {
+  row: BreakdownRow
+  by: BreakdownDim
+  locale: string
+  sortMetric: FlowMetric
+  monoEntity: boolean
+  hasCost: boolean
+  displayName: string
+  secondaryText: string | null
+  focusable: boolean
+  canTraceFlow: boolean
+  canViewLogs: boolean
+  providerKey: string | null | undefined
+  barPct: number
+  segColor: string | undefined
+  highlighted: boolean
+  onHoverEnter: (key: string) => void
+  onHoverLeave: (key: string) => void
+  onFocus: (row: BreakdownRow) => void
+  onTraceFlow: (row: BreakdownRow) => void
+  onViewLogs: (row: BreakdownRow) => void
+}
+
+const BreakdownTableRow = memo(function BreakdownTableRow({
+  row,
+  by,
+  locale,
+  sortMetric,
+  monoEntity,
+  hasCost,
+  displayName,
+  secondaryText,
+  focusable,
+  canTraceFlow,
+  canViewLogs,
+  providerKey,
+  barPct,
+  segColor,
+  highlighted,
+  onHoverEnter,
+  onHoverLeave,
+  onFocus,
+  onTraceFlow,
+  onViewLogs,
+}: BreakdownTableRowProps) {
+  const { t } = useTranslation()
+  return (
+    <Tr
+      onMouseEnter={segColor ? () => onHoverEnter(row.key) : undefined}
+      onMouseLeave={segColor ? () => onHoverLeave(row.key) : undefined}
+      className={cn(highlighted && 'bg-primary-subtle dark:bg-primary-soft')}
+    >
+      <Td className="pl-4 sm:pl-5">
+        <div className="flex flex-col items-start gap-0.5 leading-tight">
+          <span
+            className={cn(
+              'inline-flex h-5 min-w-5 items-center justify-center rounded-md px-1 text-xs tabular-nums',
+              row.rank === 1
+                ? 'bg-primary-soft font-semibold text-primary-ink ring-1 ring-inset ring-primary-soft-border'
+                : row.rank <= 3
+                  ? 'bg-muted/75 font-semibold text-foreground/85 ring-1 ring-inset ring-border/75'
+                  : 'text-muted-foreground',
+            )}
+          >
+            {row.rank}
+          </span>
+          <span className="pl-0.5">
+            <RankChange row={row} />
+          </span>
+        </div>
+      </Td>
+      <Td>
+        <div className="flex max-w-68 items-center gap-2.5">
+          {providerKey ? (
+            <ProviderMark provider={providerKey} size="sm" className="h-7 w-7 rounded-lg" />
+          ) : segColor ? (
+            <span aria-hidden className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: segColor }} />
+          ) : null}
+          <div className="flex min-w-0 flex-1 flex-col items-start leading-tight">
+            {focusable ? (
+              <button
+                type="button"
+                onClick={() => onFocus(row)}
+                className={cn(
+                  'max-w-full cursor-pointer truncate rounded-sm text-left font-medium outline-none transition-[color,background-color,border-color] hover:text-primary-ink hover:underline hover:underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70',
+                  monoEntity && 'font-mono text-[12.5px]',
+                )}
+                title={by === 'channel' ? maskEmails(row.label ?? row.key) : row.label ?? row.key}
+              >
+                {displayName}
+              </button>
+            ) : (
+              <span
+                className={cn('max-w-full truncate font-medium', monoEntity && 'font-mono text-[12.5px]')}
+                title={by === 'channel' ? maskEmails(row.label ?? row.key) : row.label ?? row.key}
+              >
+                {displayName}
+              </span>
+            )}
+            {secondaryText !== null && (
+              <span className="mt-0.5 max-w-full truncate text-[11px] text-muted-foreground">{secondaryText}</span>
+            )}
+          </div>
+        </div>
+      </Td>
+      <Td>
+        {sortMetric === 'amount' ? (
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-baseline justify-between gap-2">
+              {/* 行金额按后台配置的小数位展示；极小非零费用/退款保留微额精度避免误显成 $0.00 */}
+              <span className="font-semibold text-foreground tabular-nums">
+                {formatMoneyAggregate(row.amount_micro, locale, true)}
+              </span>
+              <span className="text-[11px] text-muted-foreground tabular-nums">
+                {formatBp(row.share_bp, locale)}
+              </span>
+            </div>
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted/85">
+              <div
+                className="h-full w-full origin-left rounded-full bg-primary/80 transition-transform duration-300"
+                style={{ transform: `scaleX(${Math.min(1, Math.max(0, barPct / 100))})`, backgroundColor: segColor }}
+              />
+            </div>
+          </div>
+        ) : (
+          <div className="flex flex-col items-start leading-tight">
+            <span className="font-medium tabular-nums">
+              {formatMoneyAggregate(row.amount_micro, locale, true)}
+            </span>
+            <span className="mt-0.5 text-[11px] text-muted-foreground tabular-nums">
+              {formatBp(row.share_bp, locale)}
+            </span>
+          </div>
+        )}
+      </Td>
+      <Td>
+        <DeltaBadge bp={row.delta_bp} locale={locale} />
+      </Td>
+      {hasCost && <MarginCell row={row} locale={locale} />}
+      <Td numeric>
+        <div className="flex flex-col items-end gap-1 leading-tight">
+          <div className="flex items-baseline gap-1.5">
+            <span className={cn('tabular-nums', sortMetric === 'requests' ? 'font-semibold text-foreground' : 'font-medium')}>
+              {formatCount(row.requests, locale)}
+            </span>
+            {sortMetric === 'requests' && row.request_share_bp != null && (
+              <span className="text-[11px] text-muted-foreground tabular-nums">
+                {formatBp(row.request_share_bp, locale)}
+              </span>
+            )}
+          </div>
+          {sortMetric === 'requests' && (
+            <div className="h-1.5 w-24 overflow-hidden rounded-full bg-muted/85">
+              <div
+                className="h-full w-full origin-right rounded-full bg-primary/80 transition-transform duration-300"
+                style={{ transform: `scaleX(${Math.min(1, Math.max(0, barPct / 100))})`, backgroundColor: segColor }}
+              />
+            </div>
+          )}
+          <span
+            className={cn(
+              'text-[11px] tabular-nums',
+              row.error_rate_bp >= BAD_BP
+                ? 'font-medium text-destructive-ink'
+                : row.error_rate_bp >= WARN_BP
+                  ? 'font-medium text-warning-ink'
+                  : 'text-muted-foreground',
+            )}
+          >
+            {t('analytics:errRate', { v: row.requests > 0 ? formatBp(row.error_rate_bp, locale) : '—' })}
+          </span>
+        </div>
+      </Td>
+      <Td numeric>
+        <div className="flex flex-col items-end gap-1 leading-tight">
+          <div className="flex items-baseline gap-1.5">
+            <span className={cn('tabular-nums', sortMetric === 'tokens' ? 'font-semibold text-foreground' : 'font-medium')}>
+              {formatCount(row.tokens, locale)}
+            </span>
+            {sortMetric === 'tokens' && row.token_share_bp != null && (
+              <span className="text-[11px] text-muted-foreground tabular-nums">
+                {formatBp(row.token_share_bp, locale)}
+              </span>
+            )}
+          </div>
+          {sortMetric === 'tokens' && (
+            <div className="h-1.5 w-24 overflow-hidden rounded-full bg-muted/85">
+              <div
+                className="h-full w-full origin-right rounded-full bg-primary/80 transition-transform duration-300"
+                style={{ transform: `scaleX(${Math.min(1, Math.max(0, barPct / 100))})`, backgroundColor: segColor }}
+              />
+            </div>
+          )}
+          <span className="text-[11px] text-muted-foreground tabular-nums">
+            {t('analytics:cacheRate', { v: row.cache_hit_bp == null ? '—' : formatBp(row.cache_hit_bp, locale) })}
+          </span>
+        </div>
+      </Td>
+      <Td numeric>
+        {row.requests > 0 && row.avg_latency_ms != null ? (
+          <div className="flex flex-col items-end leading-tight">
+            <span className="font-medium tabular-nums">{formatCount(row.avg_latency_ms, locale)} ms</span>
+            {row.avg_ttft_ms != null && (row.ttft_samples ?? row.avg_ttft_ms) > 0 && (
+              <span className="mt-0.5 text-[11px] text-muted-foreground tabular-nums">
+                {t('analytics:ttftShort', { v: formatCount(row.avg_ttft_ms, locale) })}
+              </span>
+            )}
+          </div>
+        ) : (
+          <span className="text-muted-foreground">—</span>
+        )}
+      </Td>
+      <Td className="pr-4 sm:pr-5">
+        {(focusable || canViewLogs) && (
+          <div className="flex items-center justify-end">
+            <ActionGroup label={t('common:actions')}>
+              {focusable && (
+                <IconButton
+                  icon={Crosshair}
+                  label={t('analytics:focus')}
+                  onClick={() => onFocus(row)}
+                />
+              )}
+              {canTraceFlow && (
+                <IconButton
+                  icon={GitFork}
+                  label={t('analytics:viewInFlow')}
+                  onClick={() => onTraceFlow(row)}
+                />
+              )}
+              {canViewLogs && (
+                <IconButton
+                  icon={ScrollText}
+                  label={t('analytics:viewLogs')}
+                  onClick={() => onViewLogs(row)}
+                />
+              )}
+            </ActionGroup>
+          </div>
+        )}
+      </Td>
+    </Tr>
+  )
+})
 
 /// 拆分视图：高频 6 维度一键切换 + 头部构成占比带（与表格双向联动高亮）+ 行内下钻 / 追踪流向 / 查明细。
 export function BreakdownView({ search }: { search: AnalyticsSearch }) {
@@ -196,6 +441,18 @@ export function BreakdownView({ search }: { search: AnalyticsSearch }) {
     by === 'channel'
       ? maskEmails(row.label || row.key || t('analysis:notCollected'))
       : row.label || row.key || t('analysis:notCollected')
+
+  const rowActionsRef = useRef({ focus, traceInFlow, viewLogs: (row: BreakdownRow) => void navigate({ to: '/admin/logs', search: logsSearch(row) }) })
+  rowActionsRef.current = {
+    focus,
+    traceInFlow,
+    viewLogs: (row: BreakdownRow) => void navigate({ to: '/admin/logs', search: logsSearch(row) }),
+  }
+  const onFocusRow = useCallback((row: BreakdownRow) => rowActionsRef.current.focus(row), [])
+  const onTraceFlowRow = useCallback((row: BreakdownRow) => rowActionsRef.current.traceInFlow(row), [])
+  const onViewLogsRow = useCallback((row: BreakdownRow) => rowActionsRef.current.viewLogs(row), [])
+  const onHoverEnter = useCallback((key: string) => setHoveredKey(key), [])
+  const onHoverLeave = useCallback((key: string) => setHoveredKey((prev) => (prev === key ? null : prev)), [])
 
   const rows = q.data?.data ?? []
   const sortMetric: FlowMetric = search.metric ?? 'amount'
@@ -434,202 +691,29 @@ export function BreakdownView({ search }: { search: AnalyticsSearch }) {
               const segColor = showComposition ? topColorByKey.get(row.key) : undefined
               const highlighted = hoveredKey !== null && hoveredKey === row.key
               return (
-                <Tr
+                <BreakdownTableRow
                   key={row.key}
-                  onMouseEnter={() => { if (segColor) setHoveredKey(row.key) }}
-                  onMouseLeave={() => { if (hoveredKey === row.key) setHoveredKey(null) }}
-                  className={cn(highlighted && 'bg-primary-subtle dark:bg-primary-soft')}
-                >
-                  <Td className="pl-4 sm:pl-5">
-                    <div className="flex flex-col items-start gap-0.5 leading-tight">
-                      <span
-                        className={cn(
-                          'inline-flex h-5 min-w-5 items-center justify-center rounded-md px-1 text-xs tabular-nums',
-                          row.rank === 1
-                            ? 'bg-primary-soft font-semibold text-primary-ink ring-1 ring-inset ring-primary-soft-border'
-                            : row.rank <= 3
-                              ? 'bg-muted/75 font-semibold text-foreground/85 ring-1 ring-inset ring-border/75'
-                              : 'text-muted-foreground',
-                        )}
-                      >
-                        {row.rank}
-                      </span>
-                      <span className="pl-0.5">
-                        <RankChange row={row} />
-                      </span>
-                    </div>
-                  </Td>
-                  <Td>
-                    <div className="flex max-w-68 items-center gap-2.5">
-                      {providerKey ? (
-                        <ProviderMark provider={providerKey} size="sm" className="h-7 w-7 rounded-lg" />
-                      ) : segColor ? (
-                        <span aria-hidden className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: segColor }} />
-                      ) : null}
-                      <div className="flex min-w-0 flex-1 flex-col items-start leading-tight">
-                        {focusable ? (
-                          <button
-                            type="button"
-                            onClick={() => focus(row)}
-                            className={cn(
-                              'max-w-full cursor-pointer truncate rounded-sm text-left font-medium outline-none transition-[color,background-color,border-color] hover:text-primary-ink hover:underline hover:underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/70',
-                              monoEntity && 'font-mono text-[12.5px]',
-                            )}
-                            title={by === 'channel' ? maskEmails(row.label ?? row.key) : row.label ?? row.key}
-                          >
-                            {displayName}
-                          </button>
-                        ) : (
-                          <span
-                            className={cn('max-w-full truncate font-medium', monoEntity && 'font-mono text-[12.5px]')}
-                            title={by === 'channel' ? maskEmails(row.label ?? row.key) : row.label ?? row.key}
-                          >
-                            {displayName}
-                          </span>
-                        )}
-                        {secondary(row) !== null && (
-                          <span className="mt-0.5 max-w-full truncate text-[11px] text-muted-foreground">{secondary(row)}</span>
-                        )}
-                      </div>
-                    </div>
-                  </Td>
-                  <Td>
-                    {sortMetric === 'amount' ? (
-                      <div className="flex flex-col gap-1.5">
-                        <div className="flex items-baseline justify-between gap-2">
-                          {/* 行金额按后台配置的小数位展示；极小非零费用/退款保留微额精度避免误显成 $0.00 */}
-                          <span className="font-semibold text-foreground tabular-nums">
-                            {formatMoneyAggregate(row.amount_micro, locale, true)}
-                          </span>
-                          <span className="text-[11px] text-muted-foreground tabular-nums">
-                            {formatBp(row.share_bp, locale)}
-                          </span>
-                        </div>
-                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted/85">
-                          <div
-                            className="h-full w-full origin-left rounded-full bg-primary/80 transition-transform duration-300"
-                            style={{ transform: `scaleX(${Math.min(1, Math.max(0, barPct / 100))})`, backgroundColor: segColor }}
-                          />
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="flex flex-col items-start leading-tight">
-                        <span className="font-medium tabular-nums">
-                          {formatMoneyAggregate(row.amount_micro, locale, true)}
-                        </span>
-                        <span className="mt-0.5 text-[11px] text-muted-foreground tabular-nums">
-                          {formatBp(row.share_bp, locale)}
-                        </span>
-                      </div>
-                    )}
-                  </Td>
-                  <Td>
-                    <DeltaBadge bp={row.delta_bp} locale={locale} />
-                  </Td>
-                  {hasCost && <MarginCell row={row} locale={locale} />}
-                  <Td numeric>
-                    <div className="flex flex-col items-end gap-1 leading-tight">
-                      <div className="flex items-baseline gap-1.5">
-                        <span className={cn('tabular-nums', sortMetric === 'requests' ? 'font-semibold text-foreground' : 'font-medium')}>
-                          {formatCount(row.requests, locale)}
-                        </span>
-                        {sortMetric === 'requests' && row.request_share_bp != null && (
-                          <span className="text-[11px] text-muted-foreground tabular-nums">
-                            {formatBp(row.request_share_bp, locale)}
-                          </span>
-                        )}
-                      </div>
-                      {sortMetric === 'requests' && (
-                        <div className="h-1.5 w-24 overflow-hidden rounded-full bg-muted/85">
-                          <div
-                            className="h-full w-full origin-right rounded-full bg-primary/80 transition-transform duration-300"
-                            style={{ transform: `scaleX(${Math.min(1, Math.max(0, barPct / 100))})`, backgroundColor: segColor }}
-                          />
-                        </div>
-                      )}
-                      <span
-                        className={cn(
-                          'text-[11px] tabular-nums',
-                          row.error_rate_bp >= BAD_BP
-                            ? 'font-medium text-destructive-ink'
-                            : row.error_rate_bp >= WARN_BP
-                              ? 'font-medium text-warning-ink'
-                              : 'text-muted-foreground',
-                        )}
-                      >
-                        {t('analytics:errRate', { v: row.requests > 0 ? formatBp(row.error_rate_bp, locale) : '—' })}
-                      </span>
-                    </div>
-                  </Td>
-                  <Td numeric>
-                    <div className="flex flex-col items-end gap-1 leading-tight">
-                      <div className="flex items-baseline gap-1.5">
-                        <span className={cn('tabular-nums', sortMetric === 'tokens' ? 'font-semibold text-foreground' : 'font-medium')}>
-                          {formatCount(row.tokens, locale)}
-                        </span>
-                        {sortMetric === 'tokens' && row.token_share_bp != null && (
-                          <span className="text-[11px] text-muted-foreground tabular-nums">
-                            {formatBp(row.token_share_bp, locale)}
-                          </span>
-                        )}
-                      </div>
-                      {sortMetric === 'tokens' && (
-                        <div className="h-1.5 w-24 overflow-hidden rounded-full bg-muted/85">
-                          <div
-                            className="h-full w-full origin-right rounded-full bg-primary/80 transition-transform duration-300"
-                            style={{ transform: `scaleX(${Math.min(1, Math.max(0, barPct / 100))})`, backgroundColor: segColor }}
-                          />
-                        </div>
-                      )}
-                      <span className="text-[11px] text-muted-foreground tabular-nums">
-                        {t('analytics:cacheRate', { v: row.cache_hit_bp == null ? '—' : formatBp(row.cache_hit_bp, locale) })}
-                      </span>
-                    </div>
-                  </Td>
-                  <Td numeric>
-                    {row.requests > 0 && row.avg_latency_ms != null ? (
-                      <div className="flex flex-col items-end leading-tight">
-                        <span className="font-medium tabular-nums">{formatCount(row.avg_latency_ms, locale)} ms</span>
-                        {row.avg_ttft_ms != null && (row.ttft_samples ?? row.avg_ttft_ms) > 0 && (
-                          <span className="mt-0.5 text-[11px] text-muted-foreground tabular-nums">
-                            {t('analytics:ttftShort', { v: formatCount(row.avg_ttft_ms, locale) })}
-                          </span>
-                        )}
-                      </div>
-                    ) : (
-                      <span className="text-muted-foreground">—</span>
-                    )}
-                  </Td>
-                  <Td className="pr-4 sm:pr-5">
-                    {(focusable || canViewLogs) && (
-                      <div className="flex items-center justify-end">
-                        <ActionGroup label={t('common:actions')}>
-                          {focusable && (
-                            <IconButton
-                              icon={Crosshair}
-                              label={t('analytics:focus')}
-                              onClick={() => focus(row)}
-                            />
-                          )}
-                          {canTraceFlow && (
-                            <IconButton
-                              icon={GitFork}
-                              label={t('analytics:viewInFlow')}
-                              onClick={() => traceInFlow(row)}
-                            />
-                          )}
-                          {canViewLogs && (
-                            <IconButton
-                              icon={ScrollText}
-                              label={t('analytics:viewLogs')}
-                              onClick={() => void navigate({ to: '/admin/logs', search: logsSearch(row) })}
-                            />
-                          )}
-                        </ActionGroup>
-                      </div>
-                    )}
-                  </Td>
-                </Tr>
+                  row={row}
+                  by={by}
+                  locale={locale}
+                  sortMetric={sortMetric}
+                  monoEntity={monoEntity}
+                  hasCost={hasCost}
+                  displayName={displayName}
+                  secondaryText={secondary(row)}
+                  focusable={focusable}
+                  canTraceFlow={canTraceFlow}
+                  canViewLogs={canViewLogs}
+                  providerKey={providerKey}
+                  barPct={barPct}
+                  segColor={segColor}
+                  highlighted={highlighted}
+                  onHoverEnter={onHoverEnter}
+                  onHoverLeave={onHoverLeave}
+                  onFocus={onFocusRow}
+                  onTraceFlow={onTraceFlowRow}
+                  onViewLogs={onViewLogsRow}
+                />
               )
             })}
           </TBody>

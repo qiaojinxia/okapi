@@ -8,7 +8,7 @@ import {
   Square,
   Wrench,
 } from 'lucide-react'
-import { useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
+import { memo, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import type { Ref } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { PlaygroundMode } from './agent-sessions'
@@ -61,7 +61,7 @@ interface PlaygroundComposerProps {
   onContinueAgent: () => void
 }
 
-export function PlaygroundComposer({
+export const PlaygroundComposer = memo(function PlaygroundComposer({
   ref,
   inputId,
   mode,
@@ -387,4 +387,4 @@ export function PlaygroundComposer({
       </div>
     </div>
   )
-}
+})

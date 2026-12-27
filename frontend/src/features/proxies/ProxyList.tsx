@@ -1,7 +1,7 @@
 import { useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query'
 import dayjs from 'dayjs'
 import { Activity, ArrowDown, ArrowUp, Gauge, KeyRound, Layers, Link2, Pencil, Plus, Timer, Trash2, TriangleAlert } from 'lucide-react'
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -23,12 +23,15 @@ import { describeError } from '@/lib/i18n'
 import { invalidateEgress } from '@/lib/invalidate'
 import { qk } from '@/lib/query-keys'
 import { cn } from '@/lib/utils'
-import { ProxyDrawer } from './ProxyDrawer'
 import { proxyTrafficOptions } from './options'
 import { useReportToast } from './report'
 import type { ProbeResult, ProxyRow, ProxyTraffic } from './types'
 import { exitIpRecentlyChanged } from './types'
 import { ListToolbar, proxyTableLayout } from './ListToolbar'
+
+const ProxyDrawer = lazy(() =>
+  import('./ProxyDrawer').then((mod) => ({ default: mod.ProxyDrawer })),
+)
 
 const testKey = [...qk.adminProxies, 'test'] as const
 
@@ -343,14 +346,16 @@ export function ProxyList() {
       </ListState>
       <Pagination {...pager} total={list.data?.total} />
       {writable && drawer !== null && (
-        <ProxyDrawer
-          proxy={drawer.proxy}
-          onClose={() => setDrawer(null)}
-          onDone={(r) => {
-            report(r)
-            invalidate()
-          }}
-        />
+        <Suspense fallback={null}>
+          <ProxyDrawer
+            proxy={drawer.proxy}
+            onClose={() => setDrawer(null)}
+            onDone={(r) => {
+              report(r)
+              invalidate()
+            }}
+          />
+        </Suspense>
       )}
     </>
   )

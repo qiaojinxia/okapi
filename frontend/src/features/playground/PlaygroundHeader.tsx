@@ -9,6 +9,7 @@ import {
   SlidersHorizontal,
   Sparkles,
 } from 'lucide-react'
+import { memo } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { PlaygroundMode } from './agent-sessions'
 import { ModelPicker } from './ModelPicker'
@@ -47,7 +48,7 @@ interface PlaygroundHeaderProps {
   onOpenConfig: () => void
 }
 
-export function PlaygroundHeader({
+export const PlaygroundHeader = memo(function PlaygroundHeader({
   modelValue,
   available,
   catalog,
@@ -163,4 +164,4 @@ export function PlaygroundHeader({
       </div>
     </header>
   )
-}
+})

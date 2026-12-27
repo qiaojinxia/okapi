@@ -1,7 +1,7 @@
 import { Link } from '@tanstack/react-router'
 import { ArrowLeft, Pencil, Percent, Plus, Power, PowerOff, Rocket, Trash2 } from 'lucide-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -14,7 +14,6 @@ import { PageHeader } from '@/components/ui/page'
 import { Pagination } from '@/components/ui/pagination'
 import { TabPanel, Tabs } from '@/components/ui/tabs'
 import { WorkspaceLeaveGuard } from '@/components/ui/workspace-leave-guard'
-import { RuleWorkspace } from '@/features/rules/RuleDrawer'
 import { usePermission } from '@/hooks/use-auth'
 import { useWorkspaceEditor } from '@/hooks/use-workspace-editor'
 import { invalidatePublishedPricing } from '@/lib/invalidate'
@@ -26,6 +25,10 @@ import { apiFetch } from '@/lib/api'
 import { qk } from '@/lib/query-keys'
 import { useConfirm } from '@/components/ui/confirm'
 import type { RuleRow } from '@/features/rules/types'
+
+const RuleWorkspace = lazy(() =>
+  import('@/features/rules/RuleDrawer').then((mod) => ({ default: mod.RuleWorkspace })),
+)
 
 /// 计费规则页（阶梯 / 时段 / 折扣 / 加价）。
 ///
@@ -321,17 +324,19 @@ export function RulesPage() {
       <Pagination {...pager} total={rules.data?.total} />
       </TabPanel>
       {editor && (
-        <RuleWorkspace
-          key={editor.key}
-          initial={editor.item}
-          active={visible}
-          writable={canWrite}
-          onCodeChange={setDraftCode}
-          onDirtyChange={task.setDirty}
-          onBusyChange={setSaving}
-          onCancel={() => task.discard(task.finish)}
-          onDone={() => { void changed() }}
-        />
+        <Suspense fallback={null}>
+          <RuleWorkspace
+            key={editor.key}
+            initial={editor.item}
+            active={visible}
+            writable={canWrite}
+            onCodeChange={setDraftCode}
+            onDirtyChange={task.setDirty}
+            onBusyChange={setSaving}
+            onCancel={() => task.discard(task.finish)}
+            onDone={() => { void changed() }}
+          />
+        </Suspense>
       )}
     </div>
   )

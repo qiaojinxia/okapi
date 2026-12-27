@@ -52,9 +52,12 @@ export function DashboardPage() {
     if (withUsage) usageRefreshedAt.current = Date.now()
     try {
       // 只刷新本页已挂载的查询，避免牵动其他页面的缓存；未启用 ClickHouse 时跳过统计查询。
+      // statsRealtime（LiveStatus 5s 轮询）与 diagnose（AttentionCard 30s 轮询）自带独立高频轮询，
+      // 自动 60s 刷新不重复拉取，仅手动点刷新时立即全量刷新。
       const refetch = async () => { await Promise.all([
-        qk.statsRealtime, ...channelIssues.map(item => item.queryKey),
-        qk.adminModels, qk.adminPools, qk.reconciliation, qk.diagnose,
+        ...(!auto ? [qk.statsRealtime, qk.diagnose] : []),
+        ...channelIssues.map(item => item.queryKey),
+        qk.adminModels, qk.adminPools, qk.reconciliation,
         ...(statsAvailable ? [
           dashboardOverviewKey(days, range), qk.statsInventory, qk.statsChannelAlerts(alertDays),
           ...(withUsage ? [qk.statsTrend(dashboardTrendParams(days, range))] : []),

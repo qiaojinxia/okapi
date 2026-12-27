@@ -1,7 +1,7 @@
 import { getRouteApi, Link } from '@tanstack/react-router'
 import { useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, Settings, Upload } from 'lucide-react'
-import { useRef, useState } from 'react'
+import { lazy, Suspense, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { ProxyTab } from '@/routes/admin.proxies'
 import { Button, buttonVariants } from '@/components/ui/button'
@@ -11,13 +11,18 @@ import { WorkspaceLeaveGuard } from '@/components/ui/workspace-leave-guard'
 import { usePermission, usePermissionScope } from '@/hooks/use-auth'
 import { useWorkspaceEditor } from '@/hooks/use-workspace-editor'
 import { invalidateEgress } from '@/lib/invalidate'
-import { GroupDrawer } from './GroupDrawer'
 import { GroupList } from './GroupList'
-import { ImportWorkspace } from './ImportDrawer'
 import { ProxyList } from './ProxyList'
 import { useReportToast } from './report'
 import { TrafficPanel } from './TrafficPanel'
 import type { ProxyGroupRow } from './types'
+
+const GroupDrawer = lazy(() =>
+  import('./GroupDrawer').then((mod) => ({ default: mod.GroupDrawer })),
+)
+const ImportWorkspace = lazy(() =>
+  import('./ImportDrawer').then((mod) => ({ default: mod.ImportWorkspace })),
+)
 
 const routeApi = getRouteApi('/admin/proxies')
 
@@ -93,16 +98,24 @@ export function ProxiesPage() {
       {tab === 'traffic' && <TabPanel id="proxy-traffic" labelledBy="proxy-tabs-traffic" active={view === 'traffic'} className="list-page-section overflow-y-auto">
         <TrafficPanel />
       </TabPanel>}
-      {writable && importMode !== 'closed' && <ImportWorkspace active={view === 'import'} onDirtyChange={setImportDirty}
-        onBusyChange={setBusy} draftGroup={task.dirty ? editor?.item?.code : undefined}
-        onClose={() => { setImportMode('closed'); setImportDirty(false) }}
-        onDone={code => {
-          if (code && code === editor?.item?.code) task.finish()
-          void invalidateEgress(queryClient)
-        }} />}
-      {writable && editor && <GroupDrawer key={editor.key} group={editor.item} quick={editor.quick} active={view === 'edit'}
-        onDirtyChange={task.setDirty} onBusyChange={setBusy} onExpand={task.expand} onClose={task.finish}
-        onCancel={() => task.discard(task.finish)} onDone={result => { report(result); void invalidateEgress(queryClient) }} />}
+      {writable && importMode !== 'closed' && (
+        <Suspense fallback={null}>
+          <ImportWorkspace active={view === 'import'} onDirtyChange={setImportDirty}
+            onBusyChange={setBusy} draftGroup={task.dirty ? editor?.item?.code : undefined}
+            onClose={() => { setImportMode('closed'); setImportDirty(false) }}
+            onDone={code => {
+              if (code && code === editor?.item?.code) task.finish()
+              void invalidateEgress(queryClient)
+            }} />
+        </Suspense>
+      )}
+      {writable && editor && (
+        <Suspense fallback={null}>
+          <GroupDrawer key={editor.key} group={editor.item} quick={editor.quick} active={view === 'edit'}
+            onDirtyChange={task.setDirty} onBusyChange={setBusy} onExpand={task.expand} onClose={task.finish}
+            onCancel={() => task.discard(task.finish)} onDone={result => { report(result); void invalidateEgress(queryClient) }} />
+        </Suspense>
+      )}
     </div>
   )
 }

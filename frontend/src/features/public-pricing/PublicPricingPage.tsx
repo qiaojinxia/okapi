@@ -1,6 +1,6 @@
 import { getRouteApi, Link } from '@tanstack/react-router'
 import { Boxes, LayoutGrid, List, Scale, SlidersHorizontal, X } from 'lucide-react'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { CatalogSearch, PricingGroup, TokenUnit } from './types'
 import { usePagedCatalog } from './use-paged-catalog'
@@ -8,7 +8,6 @@ import { catalogVendors } from './paged-catalog'
 import { capabilityKeys, nonnegative } from './catalog-data'
 import { VendorIcon } from '@/components/vendor-icon'
 import { ModelCard, ModelTableRow } from './ModelCatalogItem'
-import { ModelDetails } from './ModelDetails'
 import { MAX_COMPARE } from './CompareToggle'
 import { CompareTray, CompareWorkspace } from './ModelCompare'
 import { TabPanel, Tabs } from '@/components/ui/tabs'
@@ -32,6 +31,10 @@ import { hasStoredSession } from '@/lib/api'
 import { describeError } from '@/lib/i18n'
 import { formatRatio } from '@/lib/money'
 import { cn } from '@/lib/utils'
+
+const ModelDetails = lazy(() =>
+  import('./ModelDetails').then((mod) => ({ default: mod.ModelDetails })),
+)
 
 const pricingRoute = getRouteApi('/pricing')
 const portalModelsRoute = getRouteApi('/portal/models')
@@ -372,7 +375,11 @@ function ModelCatalogWorkspace({
 
   const overlays = (
     <>
-      {selected && <ModelDetails key={selected.model} model={selected} groups={groups} group={group} factor={factor} unit={unit} tab={search.tab ?? 'details'} onTab={(tab) => patch({ tab: tab === 'code' ? 'code' : undefined })} onGroup={(group) => patch({ group: group || undefined })} onClose={() => patch({ model: undefined, tab: undefined })} />}
+      {selected && (
+        <Suspense fallback={null}>
+          <ModelDetails key={selected.model} model={selected} groups={groups} group={group} factor={factor} unit={unit} tab={search.tab ?? 'details'} onTab={(tab) => patch({ tab: tab === 'code' ? 'code' : undefined })} onGroup={(group) => patch({ group: group || undefined })} onClose={() => patch({ model: undefined, tab: undefined })} />
+        </Suspense>
+      )}
       {!comparing && compared.length > 0 && <CompareTray embedded={embedded} models={compared} onRemove={toggleCompare} onClear={() => setCompare([])} onStart={() => changeView(true, true)} />}
     </>
   )
