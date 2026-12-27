@@ -7,7 +7,7 @@
 //! 本文件只放连接与共用原语（多键读、固定窗 / TTL 计数）；方法按领域分在子模块里：
 //! 数据面选路（channel_keys、cluster_inflight、media）、鉴权与限流
 //! （auth_cache、user_limits、abuse_counters）、控制面（web_sessions、verification、
-//! channel_notes、kpi）、后台租约（background_leases）。
+//! channel_notes、kpi）、后台租约（background_leases）；看板与选路参考用的统计先在进程内合并（soft_stats）。
 
 use axum::http::HeaderMap;
 use fred::clients::Client;
@@ -28,6 +28,7 @@ mod model_cooldown;
 pub mod response_affinity;
 mod responses_ws;
 mod session_affinity;
+mod soft_stats;
 mod sync_revision;
 pub mod token_count;
 mod user_limits;
@@ -49,6 +50,8 @@ pub use self::web_sessions::WebSessionRow;
 #[derive(Clone)]
 pub struct SchedulerRedis {
     client: Client,
+    /// 尽力统计的待写批次；克隆共用同一份
+    soft: std::sync::Arc<soft_stats::SoftStats>,
 }
 
 impl SchedulerRedis {
@@ -57,7 +60,10 @@ impl SchedulerRedis {
     }
     #[must_use]
     pub fn new(client: Client) -> Self {
-        Self { client }
+        Self {
+            client,
+            soft: std::sync::Arc::default(),
+        }
     }
 
     /// 多键读，键不同槽也成立：管道里逐条 GET，单机仍是一次往返，Cluster 下 fred 按槽分发。

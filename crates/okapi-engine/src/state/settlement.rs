@@ -483,20 +483,13 @@ impl AppState {
             let _ = done.send(settled.map(|settled| matches!(settled, Settled::Persisted(true))));
             if let Some(inserted) = persisted {
                 if inserted && let Some((channel_key_id, latency_ms)) = key_latency {
-                    Box::pin(async {
-                        tokio::join!(
-                            state.after_persisted(&input, inserted),
-                            super::super::auth::record_channel_key_latency(
-                                &state,
-                                channel_key_id,
-                                latency_ms,
-                            ),
-                        );
-                    })
-                    .await;
-                } else {
-                    Box::pin(state.after_persisted(&input, inserted)).await;
+                    super::super::auth::record_channel_key_latency(
+                        &state,
+                        channel_key_id,
+                        latency_ms,
+                    );
                 }
+                Box::pin(state.after_persisted(&input, inserted)).await;
             }
         });
         result
@@ -513,9 +506,9 @@ impl AppState {
     pub async fn after_persisted(&self, input: &SettlementInput<'_>, inserted: bool) {
         let counters = async {
             if inserted {
+                self.sched
+                    .kpi_record(input.usage.total_raw(), input.amount.as_micros(), false);
                 tokio::join!(
-                    self.sched
-                        .kpi_record(input.usage.total_raw(), input.amount.as_micros(), false),
                     self.record_key_spend(input),
                     self.record_key_burn(input),
                     super::super::auth::record_settlement_counters(

@@ -1043,37 +1043,17 @@ async fn pool_quality_auto_demotion_end_to_end() {
     let broken_ch_id = ch_broken["channel_id"].as_i64().unwrap();
     let broken_key_id = ch_broken["channel_key_id"].as_i64().unwrap();
 
-    // 写入滚动质量样本
-    for _ in 0..10 {
-        bed.state
-            .sched
-            .channel_key_quality_record(healthy_key_id, true)
-            .await;
+    // 写入滚动质量样本（key、成功数、失败数）
+    for (key, ok, err) in [
+        (healthy_key_id, 10, 0),
+        (noisy_key_id, 7, 3),
+        (broken_key_id, 2, 8),
+    ] {
+        for n in 0..ok + err {
+            bed.state.sched.channel_key_quality_record(key, n < ok);
+        }
     }
-    for _ in 0..7 {
-        bed.state
-            .sched
-            .channel_key_quality_record(noisy_key_id, true)
-            .await;
-    }
-    for _ in 0..3 {
-        bed.state
-            .sched
-            .channel_key_quality_record(noisy_key_id, false)
-            .await;
-    }
-    for _ in 0..2 {
-        bed.state
-            .sched
-            .channel_key_quality_record(broken_key_id, true)
-            .await;
-    }
-    for _ in 0..8 {
-        bed.state
-            .sched
-            .channel_key_quality_record(broken_key_id, false)
-            .await;
-    }
+    bed.state.sched.flush_soft_stats().await;
 
     // 2. 验证 Dry-Run：healthy 第一、noisy 降权第二、broken 硬摘进 rejected_candidates
     let (st, sim) = admin_call(

@@ -1,16 +1,37 @@
 //! 模型级短冷却与 529 过载指数退避（Redis 态，不改动 PG `channel_keys` 表结构）。
 //!
 //! - `(channel_key, model)` 冷却：用于 `model_not_found` / `DeploymentNotFound` / 地区限制等
-//!   单渠道单模型故障，避免误伤同一把 key 上其它可用模型。
+//!   单渠道单模型故障，避免误伤同一把 key 上其它可用模型。全部冷却放在一张小表里，选路时整表读一次：
+//!   表几乎总是空的，读取代价与候选数无关，写入对所有实例立即可见（不设进程内缓存）。
 //! - `529 overloaded_error` 指数退避：`15s → 30s → 60s → 120s → 300s`（10 分钟无新过载自动衰减），
 //!   替代此前硬编码 600s 导致的整池雪崩。
 use super::SchedulerRedis;
-use fred::interfaces::KeysInterface;
-use fred::types::Expiration;
+use fred::interfaces::{HashesInterface, KeysInterface};
 use okapi_store::CachedScript;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 
+/// `<channel_key_id>|<模型摘要>` → 冷却到期 unix 秒。
+const MODEL_COOLDOWNS_KEY: &str = "cool:models";
+/// 写入一条，顺手删掉已到期的；整表活到最晚到期的那条为止。
+static MODEL_COOLDOWN_SET_SCRIPT: CachedScript = CachedScript::new(
+    r"
+    local now = tonumber(ARGV[2])
+    redis.call('HSET', KEYS[1], ARGV[1], ARGV[3])
+    local last = now
+    local all = redis.call('HGETALL', KEYS[1])
+    for i = 1, #all, 2 do
+        local till = tonumber(all[i + 1])
+        if not till or till <= now then
+            redis.call('HDEL', KEYS[1], all[i])
+        elseif till > last then
+            last = till
+        end
+    end
+    if last > now then redis.call('EXPIRE', KEYS[1], last - now) end
+    return 1
+",
+);
 const OVERLOAD_WINDOW_SECS: i64 = 600;
 const OVERLOAD_FALLBACK_SECS: i64 = 30;
 static OVERLOAD_STREAK_SCRIPT: CachedScript = CachedScript::new(
@@ -35,8 +56,8 @@ pub fn overload_backoff_for_streak(streak: i64) -> i64 {
 }
 
 impl SchedulerRedis {
-    fn model_cooldown_key(channel_key_id: i64, model: &str) -> String {
-        format!("cool:ck:{{{channel_key_id}}}:m:{}", model_tag(model))
+    fn model_cooldown_field(channel_key_id: i64, model: &str) -> String {
+        format!("{channel_key_id}|{}", model_tag(model))
     }
 
     fn overload_streak_key(channel_key_id: i64) -> String {
@@ -48,24 +69,21 @@ impl SchedulerRedis {
         if secs <= 0 {
             return;
         }
-        let expires_at = chrono::Utc::now().timestamp().saturating_add(secs);
-        let key = Self::model_cooldown_key(channel_key_id, model);
-        if let Err(err) = self
-            .client
-            .set::<(), _, _>(
-                key,
-                expires_at.to_string(),
-                Some(Expiration::EX(secs)),
-                None,
-                false,
-            )
+        let now = chrono::Utc::now().timestamp();
+        let args = vec![
+            Self::model_cooldown_field(channel_key_id, model),
+            now.to_string(),
+            now.saturating_add(secs).to_string(),
+        ];
+        if let Err(err) = MODEL_COOLDOWN_SET_SCRIPT
+            .eval::<i64, _, _>(&self.client, vec![MODEL_COOLDOWNS_KEY.to_owned()], args)
             .await
         {
             tracing::debug!(error = %err, channel_key_id, model, "model_cooldown_set 失败（忽略）");
         }
     }
 
-    /// 批量查询候选 key 在该模型上的冷却到期时间戳（单次 pipeline；Redis 不可用时 fail-open 返回空表）。
+    /// 批量查询候选 key 在该模型上的冷却到期时间戳（一条命令；Redis 不可用时 fail-open 返回空表）。
     pub async fn model_cooldown_active(
         &self,
         model: &str,
@@ -74,29 +92,25 @@ impl SchedulerRedis {
         if channel_key_ids.is_empty() {
             return HashMap::new();
         }
-        let tag = model_tag(model);
-        let pipe = self.client.pipeline();
-        for &kid in channel_key_ids {
-            let key = format!("cool:ck:{{{kid}}}:m:{tag}");
-            if pipe.get::<(), _>(key).await.is_err() {
+        let table: HashMap<String, i64> = match self.client.hgetall(MODEL_COOLDOWNS_KEY).await {
+            Ok(table) => table,
+            Err(err) => {
+                tracing::debug!(error = %err, model, "模型冷却读取失败，按没有冷却处理");
                 return HashMap::new();
             }
-        }
-        let Ok(values) = pipe.all::<Vec<Option<String>>>().await else {
-            return HashMap::new();
         };
-        let now = chrono::Utc::now().timestamp();
-        let mut active = HashMap::new();
-        for (&kid, raw) in channel_key_ids.iter().zip(values.iter()) {
-            if let Some(until) = raw
-                .as_deref()
-                .and_then(|s| s.parse::<i64>().ok())
-                .filter(|&until| until > now)
-            {
-                active.insert(kid, until);
-            }
+        if table.is_empty() {
+            return HashMap::new();
         }
-        active
+        let now = chrono::Utc::now().timestamp();
+        let tag = model_tag(model);
+        channel_key_ids
+            .iter()
+            .filter_map(|&kid| {
+                let until = *table.get(&format!("{kid}|{tag}"))?;
+                (until > now).then_some((kid, until))
+            })
+            .collect()
     }
 
     /// 计算 529 过载的指数退避秒数（连续过载逐步拉长，10 分钟内恢复后清零）。
@@ -126,13 +140,15 @@ impl SchedulerRedis {
 
     /// 运维人工解冷：同时清除指定渠道 key 的 529 退避计数与渠道声明模型的 `(key, model)` 短冷却。
     pub async fn clear_channel_key_cooldowns(&self, channel_key_id: i64, models: &[String]) {
-        let mut keys = Vec::with_capacity(models.len() + 1);
-        keys.push(Self::overload_streak_key(channel_key_id));
-        for model in models {
-            keys.push(Self::model_cooldown_key(channel_key_id, model));
-        }
-        // 同一个 `{channel_key_id}` hash-tag，单次 DEL 在 Redis Cluster 同槽原子执行
-        let _: Result<i64, _> = self.client.del(keys).await;
+        let fields: Vec<String> = models
+            .iter()
+            .map(|model| Self::model_cooldown_field(channel_key_id, model))
+            .collect();
+        tokio::join!(self.overload_backoff_reset(channel_key_id), async {
+            if !fields.is_empty() {
+                let _: Result<i64, _> = self.client.hdel(MODEL_COOLDOWNS_KEY, fields).await;
+            }
+        });
     }
 }
 
@@ -152,11 +168,11 @@ mod tests {
     }
 
     #[test]
-    fn model_cooldown_keys_isolate_models_on_same_channel_key() {
-        let pro = SchedulerRedis::model_cooldown_key(9, "gemini-2.5-pro");
-        let flash = SchedulerRedis::model_cooldown_key(9, "gemini-2.5-flash");
+    fn model_cooldown_fields_isolate_models_on_same_channel_key() {
+        let pro = SchedulerRedis::model_cooldown_field(9, "gemini-2.5-pro");
+        let flash = SchedulerRedis::model_cooldown_field(9, "gemini-2.5-flash");
         assert_ne!(pro, flash);
-        assert!(pro.starts_with("cool:ck:{9}:m:"));
-        assert!(flash.starts_with("cool:ck:{9}:m:"));
+        assert!(pro.starts_with("9|"));
+        assert!(flash.starts_with("9|"));
     }
 }

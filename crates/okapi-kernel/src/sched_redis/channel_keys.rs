@@ -1,7 +1,9 @@
 //! 渠道 key 的选路输入：key 级 RPM 窗、当日消费、在途、时延 EWMA，以及负毛利熔断名单。
 use super::SchedulerRedis;
+use super::soft_stats::push_latency;
 use fred::interfaces::{HashesInterface, KeysInterface, SortedSetsInterface};
 use okapi_store::CachedScript;
+use std::collections::HashMap;
 
 /// 渠道 key 近 10 分钟（双 5 分钟桶）滚动质量读数：成功数、失败数与实时时延 EWMA。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -167,33 +169,46 @@ impl SchedulerRedis {
 
     /// 更新时延 EWMA：`new = old * 0.7 + sample * 0.3`（整数运算，非计费路径）。
     /// 权重偏向历史，单次抖动不足以改变选路；10min TTL 让长期不用的 key 自然回到无样本。
-    /// 读改写在同一脚本原子完成（单次往返 + 并发下无丢更新）。
-    pub async fn channel_key_latency_record(&self, channel_key_id: i64, sample_ms: u32) {
+    /// 只登记到内存，由 [`super::soft_stats`] 按到达顺序整批折算写出。
+    pub fn channel_key_latency_record(&self, channel_key_id: i64, sample_ms: u32) {
+        self.record_soft(|batch| {
+            push_latency(batch.latency.entry(channel_key_id).or_default(), sample_ms);
+        });
+    }
+
+    /// 读改写在同一脚本原子完成（每把 key 一次调用 + 并发下无丢更新）。
+    pub(super) async fn channel_key_latency_write(&self, samples: HashMap<i64, Vec<u32>>) {
         static SCRIPT: CachedScript = CachedScript::new(
             r"
-            local sample = tonumber(ARGV[1])
-            local old = tonumber(redis.call('GET', KEYS[1]))
-            local next_val = sample
-            if old and old >= 0 then
-                next_val = math.floor((old * 7 + sample * 3) / 10)
+            local value = tonumber(redis.call('GET', KEYS[1]))
+            for i = 2, #ARGV do
+                local sample = tonumber(ARGV[i])
+                if value and value >= 0 then
+                    value = math.floor((value * 7 + sample * 3) / 10)
+                else
+                    value = sample
+                end
+                if value > 4294967295 then value = 4294967295 end
             end
-            if next_val > 4294967295 then
-                next_val = 4294967295
-            end
-            redis.call('SET', KEYS[1], string.format('%.0f', next_val), 'EX', ARGV[2])
-            return next_val
+            redis.call('SET', KEYS[1], string.format('%.0f', value), 'EX', ARGV[1])
+            return value
         ",
         );
-        let key = format!("lat:ck:{channel_key_id}");
-        let res: Result<i64, _> = SCRIPT
-            .eval(
-                &self.client,
-                vec![key],
-                vec![sample_ms.to_string(), "600".to_owned()],
-            )
-            .await;
-        if let Err(err) = res {
-            tracing::debug!(error = %err, "时延 EWMA 写入失败");
+        if samples.is_empty() {
+            return;
+        }
+        let calls = samples
+            .into_iter()
+            .map(|(id, samples)| {
+                let mut args = vec!["600".to_owned()];
+                args.extend(samples.iter().map(u32::to_string));
+                (vec![format!("lat:ck:{id}")], args)
+            })
+            .collect::<Vec<_>>();
+        for result in SCRIPT.eval_batch::<i64, _, _>(&self.client, calls).await {
+            if let Err(err) = result {
+                tracing::debug!(error = %err, "时延 EWMA 写入失败");
+            }
         }
     }
 
@@ -202,18 +217,38 @@ impl SchedulerRedis {
     }
 
     /// 登记一次渠道 key 的成功/失败质量样本（5 分钟桶 + 600s TTL，供低质量自动降级读取）。
-    pub async fn channel_key_quality_record(&self, channel_key_id: i64, ok: bool) {
+    /// 只登记到内存，由 [`super::soft_stats`] 合并写出，不占首字前的往返。
+    pub fn channel_key_quality_record(&self, channel_key_id: i64, ok: bool) {
         let bucket = chrono::Utc::now().timestamp() / 300;
-        let key = Self::channel_key_quality_bucket(channel_key_id, bucket);
-        let field = if ok { "ok" } else { "err" };
-        let pipe = self.client.pipeline();
-        if pipe.hincrby::<(), _, _>(&key, field, 1).await.is_err()
-            || pipe.expire::<(), _>(&key, 600, None).await.is_err()
-        {
+        self.record_soft(|batch| {
+            let counts = batch.quality.entry((channel_key_id, bucket)).or_default();
+            if ok {
+                counts.0 += 1;
+            } else {
+                counts.1 += 1;
+            }
+        });
+    }
+
+    pub(super) async fn channel_key_quality_write(&self, samples: HashMap<(i64, i64), (i64, i64)>) {
+        if samples.is_empty() {
             return;
         }
-        if let Err(err) = pipe.last::<()>().await {
-            tracing::debug!(channel_key_id, error = %err, "质量样本写入失败");
+        let pipe = self.client.pipeline();
+        let queued = async {
+            for ((id, bucket), (ok, err)) in samples {
+                let key = Self::channel_key_quality_bucket(id, bucket);
+                for (field, by) in [("ok", ok), ("err", err)] {
+                    if by > 0 {
+                        pipe.hincrby::<(), _, _>(&key, field, by).await?;
+                    }
+                }
+                pipe.expire::<(), _>(&key, 600, None).await?;
+            }
+            pipe.last::<()>().await
+        };
+        if let Err(err) = queued.await {
+            tracing::debug!(error = %err, "质量样本写入失败");
         }
     }
 

@@ -256,6 +256,14 @@ async fn channel_batch_set_pools_and_clear_cooldown() {
             .await
             .contains_key(&key1)
     );
+    assert!(
+        bed.state
+            .sched
+            .model_cooldown_active("another-model", &[key1])
+            .await
+            .is_empty(),
+        "同一把 key 的其它模型不受影响"
+    );
     let (st, cleared) = call(
         &bed,
         "POST",

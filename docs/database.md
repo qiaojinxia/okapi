@@ -749,7 +749,9 @@ PG 只服务**点查与账本**（鉴权回源、CRUD、事件重放对账）；
 | `inflight:gauge` | HASH | 整键 1h；字段超过 10s 不计入、5min 清除 | 集群在途量（HTTP 请求与 Responses WS 活动轮次）：`node → <count>\|<unix_ms>`。HTTP 在启用 surge 规则时跟踪响应体；Responses WS 跟踪单轮准入至结算；活动期间每秒续报，零/非零切换及时上报，其余变化一秒采样。正常结束、报错、断开、取消均释放；每实例串行写入，节点名称须唯一。软实时计价输入，不用于严格并发限流 |
 | `rpm:ck:<channel_key_id>:<分钟桶>` | STRING 计数 | 120s | 渠道 key 级 RPM 闸（`channel_keys.rpm_limit`）。固定分钟窗，与 `crl:*` 同机制；超限即把该 key 从候选里摘掉而非拒绝请求——同渠道其它 key 仍可承接 |
 | `spend:ck:<channel_key_id>:<yyyymmdd>` | STRING | 48h | 渠道 key 当日累计消费 micro（`channel_keys.daily_spend_cap_micro`）。结算后累加、选路前比较：软实时，宁可略超也不阻塞热路径；`least_usage` 池选路也读它 |
-| `lat:ck:<channel_key_id>` | STRING | 10min | 时延 EWMA（毫秒）。结算侧按 `new = old*0.7 + sample*0.3` 更新；`least_latency` 池按此升序。无数据的 key 视为中位数，避免新 key 因"无历史"被永久冷落或被优先灌流 |
+| `lat:ck:<channel_key_id>` | STRING | 10min | 时延 EWMA（毫秒）。结算侧按 `new = old*0.7 + sample*0.3` 更新；样本先在进程内按到达顺序攒着，至多每 200ms 整批折算一次，结果与逐笔写相同；`least_latency` 池按此升序。无数据的 key 视为中位数，避免新 key 因"无历史"被永久冷落或被优先灌流 |
+| `qual:ck:<channel_key_id>:<unix_s/300>` | HASH | 10min | 渠道 key 5 分钟质量桶（`ok` / `err`），质量降级读当前与上一桶。进程内合并后写，至多滞后 200ms |
+| `cool:models` | HASH | 到最晚一条到期 | `(渠道 key, 模型)` 短冷却：字段 `<channel_key_id>\|<模型摘要>` → 到期 unix 秒。选路整表读一次，几乎总是空表，代价与候选数无关；写入对所有实例立即可见，写时顺手删到期的 |
 | `stick:resp:{<uid>}:v2:<api_key_id>:<sha256(response_id)>` | STRING/JSON | 30 天固定 | Responses L1：渠道 ID、凭证 ID、上游账号摘要；按用户/API key 隔离，Lua 原子建立且不可改绑，读取不续期；读写故障均拒绝改投。详见 [历史路由](responses-history-routing.md) |
 | `stick:sess:{<uid>}:v1:<session_hash>` | STRING | 1h 滑动 | 粘性 L2 → channel_key_id |
 | `auth:key:<sha256>` | STRING(JSON) | 60s | 鉴权缓存（key 元数据+限额+可见组）。值内嵌写入时版本号 |
@@ -773,7 +775,7 @@ PG 只服务**点查与账本**（鉴权回源、CRUD、事件重放对账）；
 | `lock:cred:<channel_key_id>` | STRING NX | 90s | OAuth 刷新租约，值为随机持有者；释放时比较持有者。请求/后台/手动刷新共用；Redis 故障不无锁刷新，PG 按原密文字节条件回写 |
 | `oauth:refresh:<channel_key_id>` | STRING JSON | 30 天 | 脱敏刷新观测：尝试/成功时间、连续失败数、下次重试、错误码。瞬态失败退避 30 秒至 15 分钟；不存任何凭证或上游错误原文 |
 | `oauth:cred:<state>` | STRING(JSON) | 10min | 渠道 OAuth 登录流程的 PKCE verifier + provider + 发起管理员 ID + 可选 channel/key 目标；`start` 写，`exchange` 一次性读删并校验绑定 |
-| `kpi:{kpi}:<req\|tok\|amt\|err>:<unix_s>` | STRING 计数 | 360s | 平台实时 KPI 秒桶（四序列各一键/秒；单 Lua 四路累加，读侧 MGET 整窗且跳过累加中的当前秒）。`{kpi}` hash-tag 同槽使跨秒 MGET 在 Cluster 下成立。弃初稿 ZSET 滑窗——按请求存成员的内存 ∝ 流量，秒桶与流量无关（IMPLEMENTATION §11.12）。写入挂 gateway `settle_write` 收口处，只计 log_type 2/5 |
+| `kpi:{kpi}:<req\|tok\|amt\|err>:<unix_s>` | STRING 计数 | 360s | 平台实时 KPI 秒桶（四序列各一键/秒；单 Lua 写一批秒；各实例先在进程内合并，至多每 200ms 写一次，停机时补写；读侧 MGET 整窗，跳过累加中的当前秒，刚结束的一秒再让 300ms 写齐）。`{kpi}` hash-tag 同槽使跨秒 MGET 在 Cluster 下成立。弃初稿 ZSET 滑窗——按请求存成员的内存 ∝ 流量，秒桶与流量无关（IMPLEMENTATION §11.12）。写入挂 gateway `settle_write` 收口处，只计 log_type 2/5 |
 
 `{<uid>}` 为 Redis Cluster hash-tag：同一用户的 余额/限速/并发 键同槽，保证 Lua 原子性与线性扩容（档位二关键，IMPLEMENTATION §12.1）。
 

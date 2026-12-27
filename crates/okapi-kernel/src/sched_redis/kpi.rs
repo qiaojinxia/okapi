@@ -1,7 +1,9 @@
 //! 实时 KPI：每秒请求 / tokens / 金额 / 错误四个序列，以及按 key 的限速计数快照。
 use super::SchedulerRedis;
+use super::soft_stats::FLUSH_INTERVAL;
 use fred::interfaces::KeysInterface;
 use okapi_store::CachedScript;
+use std::collections::BTreeMap;
 
 impl SchedulerRedis {
     /// 平台实时 KPI 秒桶累加（docs/database.md §2.1 `kpi:*`）。
@@ -10,37 +12,49 @@ impl SchedulerRedis {
     /// ZSET 要为每笔请求存一个成员，10k RPS × 60s = 60 万成员常驻内存；
     /// 秒桶无论多大流量都只有 4 × 120 个小键，且读侧一条 MGET 取满窗口。
     ///
-    /// 单条 Lua 完成四路累加 = 一次往返；EXPIRE 只在该秒首次写入时下发
-    /// （`INCRBY` 返回值等于增量即首次，与 `crit_rate_incr` 同法）。
-    /// 全程 fire-and-forget：**账本原子、统计尽力**（§2.2 末条），
+    /// 只登记到内存，由 [`super::soft_stats`] 合并写出；**账本原子、统计尽力**（§2.2 末条），
     /// KPI 写失败不得影响结算。
-    pub async fn kpi_record(&self, tokens: u64, amount_micro: i64, is_error: bool) {
+    pub fn kpi_record(&self, tokens: u64, amount_micro: i64, is_error: bool) {
+        let sec = chrono::Utc::now().timestamp();
+        let add = [
+            1,
+            i64::try_from(tokens).unwrap_or(i64::MAX),
+            amount_micro.max(0),
+            i64::from(is_error),
+        ];
+        self.record_soft(|batch| {
+            let bucket = batch.kpi.entry(sec).or_default();
+            for (sum, by) in bucket.iter_mut().zip(add) {
+                *sum = sum.saturating_add(by);
+            }
+        });
+    }
+
+    /// 单条 Lua 写完一批秒桶 = 一次往返；EXPIRE 只在该秒首次写入时下发
+    /// （`INCRBY` 返回值等于增量即首次，与 `crit_rate_incr` 同法）。
+    pub(super) async fn kpi_write(&self, seconds: BTreeMap<i64, [i64; 4]>) {
         static SCRIPT: CachedScript = CachedScript::new(
             r"
             local ttl = tonumber(ARGV[1])
-            for i = 1, 4 do
+            for i = 1, #KEYS do
                 local by = tonumber(ARGV[i + 1])
-                if by > 0 and redis.call('INCRBY', KEYS[i], by) == by then
+                if by > 0 and redis.call('INCRBY', KEYS[i], ARGV[i + 1]) == by then
                     redis.call('EXPIRE', KEYS[i], ttl)
                 end
             end
             return 1
         ",
         );
-        let sec = chrono::Utc::now().timestamp();
-        let result: Result<i64, _> = SCRIPT
-            .eval(
-                &self.client,
-                Self::kpi_keys(sec),
-                vec![
-                    KPI_TTL_SECS.to_string(),
-                    "1".to_owned(),
-                    i64::try_from(tokens).unwrap_or(i64::MAX).to_string(),
-                    amount_micro.max(0).to_string(),
-                    i64::from(is_error).to_string(),
-                ],
-            )
-            .await;
+        if seconds.is_empty() {
+            return;
+        }
+        let mut keys = Vec::with_capacity(seconds.len() * KPI_SERIES);
+        let mut args = vec![KPI_TTL_SECS.to_string()];
+        for (sec, sums) in seconds {
+            keys.extend(Self::kpi_keys(sec));
+            args.extend(sums.iter().map(i64::to_string));
+        }
+        let result: Result<i64, _> = SCRIPT.eval(&self.client, keys, args).await;
         if let Err(err) = result {
             tracing::debug!(error = %err, "KPI 秒桶累加失败（忽略）");
         }
@@ -49,10 +63,11 @@ impl SchedulerRedis {
     /// 读取最近 `window` 个**已完成**秒的 KPI 序列（旧→新）。
     ///
     /// 不含当前这一秒：它还在累加中，读进来会让每次刷新都看到一个偏低的尾点，
-    /// 像是流量刚刚掉下去。窗口内四序列同 hash-tag，一条 MGET 取完。
+    /// 像是流量刚刚掉下去。各实例合并写出有 [`FLUSH_INTERVAL`] 的滞后，刚结束的那一秒也要让出
+    /// 这段时间才算写齐。窗口内四序列同 hash-tag，一条 MGET 取完。
     pub async fn kpi_window(&self, window: i64) -> Vec<KpiSecond> {
         let window = window.clamp(1, KPI_WINDOW_MAX);
-        let latest = chrono::Utc::now().timestamp() - 1;
+        let latest = (chrono::Utc::now() - KPI_WRITE_LAG).timestamp() - 1;
         let seconds: Vec<i64> = ((latest - window + 1)..=latest).collect();
         let keys: Vec<String> = seconds.iter().flat_map(|s| Self::kpi_keys(*s)).collect();
         let values: Vec<Option<i64>> = self.client.mget(keys).await.unwrap_or_default();
@@ -121,6 +136,9 @@ impl SchedulerRedis {
     }
 }
 
+/// 一秒结束到它在 Redis 里写齐的余量：合并间隔再加写出往返。
+const KPI_WRITE_LAG: std::time::Duration =
+    FLUSH_INTERVAL.saturating_add(std::time::Duration::from_millis(100));
 /// KPI 秒桶的序列数（req / tok / amt / err），MGET 结果按此步长切片。
 const KPI_SERIES: usize = 4;
 /// 秒桶存活时长：覆盖最大查询窗口 + 时钟偏移余量。

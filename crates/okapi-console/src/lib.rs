@@ -143,6 +143,7 @@ async fn serve(
         okapi_engine::spawn_state_sync(&state);
         state.spawn_metrics_publisher("console");
     }
+    let sched = state.sched.clone();
     let settlements = state.settlements.clone();
     let settle_batcher = std::sync::Arc::clone(&state.flow.settle_batcher);
     let archive_batcher = std::sync::Arc::clone(&state.flow.archive_batcher);
@@ -169,6 +170,7 @@ async fn serve(
     settlements.wait_idle(okapi_engine::SETTLE_DRAIN_CAP).await;
     settle_batcher.drain(okapi_engine::SETTLE_DRAIN_CAP).await;
     archive_batcher.drain(okapi_engine::ARCHIVE_DRAIN_CAP).await;
+    sched.flush_soft_stats().await;
     tracing::info!("okapi console 已下线");
     Ok(())
 }

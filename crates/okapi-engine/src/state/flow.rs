@@ -159,13 +159,11 @@ impl AppState {
         // 只计数据面请求（2 消费 / 5 错误）——退款与管理事件是账务更正，
         // 计进 QPS 会凭空抬高流量读数。
         if matches!(input.log_type, 2 | 5) {
-            self.sched
-                .kpi_record(
-                    input.usage.total_raw(),
-                    input.amount.as_micros(),
-                    input.log_type == 5,
-                )
-                .await;
+            self.sched.kpi_record(
+                input.usage.total_raw(),
+                input.amount.as_micros(),
+                input.log_type == 5,
+            );
         }
         // 信号量关闭不可能（进程生命周期内不 close）；acquire 失败按直写降级
         let permit = self.flow.settle_gate.acquire().await;

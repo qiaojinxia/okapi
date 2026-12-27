@@ -183,6 +183,7 @@ async fn serve(
         state.spawn_metrics_publisher("gateway");
     }
 
+    let sched = state.sched.clone();
     let settlements = state.settlements.clone();
     let settle_batcher = Arc::clone(&state.flow.settle_batcher);
     let archive_batcher = Arc::clone(&state.flow.archive_batcher);
@@ -212,6 +213,7 @@ async fn serve(
     settle_batcher.drain(SETTLE_DRAIN_CAP).await;
     // 在途流式结算结束后再冲刷对话存档微批（独立短超时，不拖住财务结算）
     archive_batcher.drain(ARCHIVE_DRAIN_CAP).await;
+    sched.flush_soft_stats().await;
     tracing::info!("okapi gateway 已下线");
     Ok(())
 }
