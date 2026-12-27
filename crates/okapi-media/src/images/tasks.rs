@@ -330,7 +330,7 @@ async fn prefetch_artifact_urls(
 
     let budget_left = Arc::new(AtomicUsize::new(remaining));
     let policy = &state.media.image_storage.fetch;
-    let mut stream = futures::stream::iter(urls)
+    let stream = futures::stream::iter(urls)
         .map(|(index, url)| {
             let budget_left = Arc::clone(&budget_left);
             async move {

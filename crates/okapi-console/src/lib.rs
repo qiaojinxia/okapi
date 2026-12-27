@@ -403,7 +403,10 @@ fn serve_embedded_asset(
         read.get(name).cloned()
     }
     .unwrap_or_else(|| {
-        let mime = if name.ends_with(".html") {
+        let is_html = std::path::Path::new(name)
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("html"));
+        let mime = if is_html {
             HeaderValue::from_static("text/html; charset=utf-8")
         } else {
             let mime_str = mime_guess::from_path(name).first_or_octet_stream();

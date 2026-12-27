@@ -156,6 +156,17 @@ pub enum ReserveOutcome {
     },
 }
 
+/// 批量结账的一笔：字段与 [`BalanceLedger::commit_in_source`] 的参数一一对应。
+#[derive(Debug, Clone, Copy)]
+pub struct SourceCommit<'a> {
+    pub user_id: i64,
+    pub api_key_id: i64,
+    pub request_id: Uuid,
+    pub actual: Money,
+    pub pool: Pool,
+    pub source_window: Option<&'a str>,
+}
+
 #[derive(Debug, Clone)]
 pub enum CommitOutcome {
     /// refund_delta = 预扣 − 实际（正=退，负=补扣）；`pool` = 预扣所在池（结算回到同一池）。
@@ -444,25 +455,26 @@ impl BalanceLedger {
     /// 批量并发结账（零 `tokio::spawn`、同任务多路复用 `COMMIT_SCRIPT.eval_batch`），结果与输入严格同序。
     pub async fn commit_in_source_batch(
         &self,
-        items: &[(i64, i64, Uuid, Money, Pool, Option<&str>)],
+        items: &[SourceCommit<'_>],
     ) -> Vec<Result<CommitOutcome, LedgerError>> {
         let calls: Vec<(Vec<String>, Vec<String>)> = items
             .iter()
-            .map(
-                |&(user_id, api_key_id, request_id, actual, pool, source_window)| {
-                    let keys = vec![Self::bal_key(user_id), Self::conc_key(user_id, api_key_id)];
-                    let mut args = vec![
-                        request_id.to_string(),
-                        actual.as_micros().to_string(),
-                        api_key_id.to_string(),
-                        pool.as_i16().to_string(),
-                    ];
-                    if let Some(source) = source_window {
-                        args.push(source.to_owned());
-                    }
-                    (keys, args)
-                },
-            )
+            .map(|item| {
+                let keys = vec![
+                    Self::bal_key(item.user_id),
+                    Self::conc_key(item.user_id, item.api_key_id),
+                ];
+                let mut args = vec![
+                    item.request_id.to_string(),
+                    item.actual.as_micros().to_string(),
+                    item.api_key_id.to_string(),
+                    item.pool.as_i16().to_string(),
+                ];
+                if let Some(source) = item.source_window {
+                    args.push(source.to_owned());
+                }
+                (keys, args)
+            })
             .collect();
         COMMIT_SCRIPT
             .eval_batch::<Value, _, _>(&self.client, calls)

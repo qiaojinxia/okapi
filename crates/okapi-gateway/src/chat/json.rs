@@ -97,6 +97,7 @@ pub(super) fn extract_body_meta(body: &Bytes) -> RespMeta {
 
 // ---- 非流式 ----
 
+#[allow(clippy::too_many_lines)]
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn attempt_json(
     bill: &RequestBilling,

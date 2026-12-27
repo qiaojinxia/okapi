@@ -74,7 +74,8 @@ pub(crate) async fn active_tokens_for_users(
     tx: &mut Transaction<'_, Postgres>,
     user_ids: &[i64],
 ) -> Result<std::collections::HashMap<i64, String>, LedgerError> {
-    let rows: Vec<(i64, i64, DateTime<Utc>, Option<DateTime<Utc>>)> = sqlx::query_as(
+    type ActiveRow = (i64, i64, DateTime<Utc>, Option<DateTime<Utc>>);
+    let rows: Vec<ActiveRow> = sqlx::query_as(
         "SELECT DISTINCT ON (user_id) user_id, id, window_start, week_window_start
            FROM user_subscriptions
           WHERE user_id = ANY($1::bigint[]) AND status = 1

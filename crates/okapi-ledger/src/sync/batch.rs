@@ -12,6 +12,7 @@ use crate::pg::{
     OwnedSettlementInput, SETTLEMENT_LOCK_NS, bounded_upstream_id, build_settlement_payloads,
     token_i32,
 };
+use crate::redis::SourceCommit;
 use crate::{BalanceLedger, CommitOutcome, LedgerError, Pool};
 use okapi_domain::{BillingState, Money};
 use serde_json::Value;
@@ -20,7 +21,7 @@ use std::collections::{BTreeMap, HashSet};
 use uuid::Uuid;
 
 /// 微批单条结果：`Inserted` 表示已完成 PG 持久化与 Redis 核销（或已交恢复）；
-/// `Fallback` 表示该条需由调用方走单笔 `sync::record`（用户锁竞争 / 订阅窗 / 重复 ID / 批次异常隔离）。
+/// `Fallback` 表示该条需由调用方走单笔 `sync::record`（用户锁竞争 / 订阅窗已滚动 / 重复 ID / 批次异常隔离）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BatchOutcome {
     Inserted,
@@ -660,18 +661,18 @@ async fn commit_redis(
     items: &[OwnedSettlementInput],
     committed: &[usize],
 ) -> RedisCommitted {
-    let batch: Vec<(i64, i64, Uuid, Money, Pool, Option<&str>)> = committed
+    let batch: Vec<SourceCommit<'_>> = committed
         .iter()
         .map(|&idx| {
             let item = &items[idx];
-            (
-                item.user_id,
-                item.api_key_id,
-                item.request_id,
-                item.amount,
-                item.pool,
-                item.source_window.as_deref(),
-            )
+            SourceCommit {
+                user_id: item.user_id,
+                api_key_id: item.api_key_id,
+                request_id: item.request_id,
+                actual: item.amount,
+                pool: item.pool,
+                source_window: item.source_window.as_deref(),
+            }
         })
         .collect();
     let outcomes = ledger.commit_in_source_batch(&batch).await;
@@ -682,8 +683,8 @@ async fn commit_redis(
         recover_users: HashSet::new(),
     };
 
-    for ((user_id, _, request_id, _, expected_pool, _), outcome) in batch.into_iter().zip(outcomes)
-    {
+    for (item, outcome) in batch.into_iter().zip(outcomes) {
+        let (user_id, request_id, expected_pool) = (item.user_id, item.request_id, item.pool);
         match outcome {
             Ok(CommitOutcome::Committed { pool, .. }) if pool == expected_pool => {
                 done.synced_ids.push(request_id);

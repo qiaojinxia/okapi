@@ -204,6 +204,7 @@ async fn prepare_candidate(
     })
 }
 
+#[allow(clippy::too_many_lines)]
 pub(super) async fn try_model(
     bill: &RequestBilling,
     info: &ProbeInfo,

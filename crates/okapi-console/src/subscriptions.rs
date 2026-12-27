@@ -68,9 +68,7 @@ async fn cancel(
 
 /// 门户 / 管理端共用的订阅视图：PG 行 + Redis 池实时值（三路独立 IO 并发取回）。
 pub async fn view(state: &CoreState, sub: &Subscription) -> Result<Value, AppError> {
-    let (pending, remaining, until, weekly_remaining) = if sub.status != 1 {
-        (false, Some(0), Some(0), sub.weekly_quota_micro.map(|_| 0))
-    } else {
+    let (pending, remaining, until, weekly_remaining) = if sub.status == 1 {
         let pending_fut = async {
             store::has_pending_sync(&state.pg, sub.user_id)
                 .await
@@ -95,6 +93,8 @@ pub async fn view(state: &CoreState, sub: &Subscription) -> Result<Value, AppErr
             (Some(remaining.as_micros().max(0)), Some(until))
         };
         (pending, remaining, until, weekly_remaining)
+    } else {
+        (false, Some(0), Some(0), sub.weekly_quota_micro.map(|_| 0))
     };
     Ok(json!({
         "id": sub.id,

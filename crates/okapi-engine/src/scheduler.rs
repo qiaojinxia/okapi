@@ -16,7 +16,7 @@
 //! 降级池（IMPLEMENTATION §11.14）——降级池里优先级再高的渠道，也是"主池打不通
 //! 才轮到"的备胎。
 
-use okapi_store::{ChannelCandidate, ChannelStaticConfig};
+use okapi_store::ChannelCandidate;
 use rand::RngExt;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
@@ -393,7 +393,7 @@ pub(crate) mod tests {
         ChannelCandidate {
             channel_id: 1,
             channel_key_id: 1,
-            config: Arc::new(ChannelStaticConfig {
+            config: Arc::new(okapi_store::ChannelStaticConfig {
                 channel_name: "t".to_owned(),
                 provider: "openai".to_owned(),
                 api_base: None,

@@ -22,5 +22,5 @@ pub use error::LedgerError;
 pub use pg::{SettlementInput, record_settlement, record_sub_event};
 pub use redis::{
     BalanceLedger, CommitOutcome, LimitCaps, Pool, RefundOutcome, RepairOutcome, Reservation,
-    ReserveOutcome, ReserveRequest, SubSetOutcome,
+    ReserveOutcome, ReserveRequest, SourceCommit, SubSetOutcome,
 };
