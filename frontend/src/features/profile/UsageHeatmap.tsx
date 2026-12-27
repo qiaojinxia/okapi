@@ -10,6 +10,7 @@ interface HoveredTip {
   day: ActivityDay
   x: number
   y: number
+  above: boolean
 }
 
 const HeatmapCell = memo(function HeatmapCell({
@@ -98,8 +99,9 @@ export function UsageHeatmap({ days, today, metric, selected, onSelect }: {
   const handleHover = useCallback((day: ActivityDay, node: HTMLButtonElement) => {
     const rect = node.getBoundingClientRect()
     const x = Math.max(108, Math.min(rect.left + rect.width / 2, window.innerWidth - 108))
-    const y = rect.top > 130 ? rect.top - 8 : rect.bottom + 8
-    setTip({ day, x, y })
+    const above = rect.top > 130
+    const y = above ? rect.top - 8 : rect.bottom + 8
+    setTip({ day, x, y, above })
   }, [])
   const handleLeave = useCallback(() => setTip(null), [])
   const move = useCallback((index: number, key: string) => {
@@ -161,11 +163,11 @@ export function UsageHeatmap({ days, today, metric, selected, onSelect }: {
       {tip && (
         <div
           role="tooltip"
-          className="note pointer-events-none fixed z-50 -translate-x-1/2"
+          className="note pointer-events-none fixed z-50"
           style={{
             left: tip.x,
             top: tip.y,
-            transform: tip.y > 122 ? 'translate(-50%, -100%)' : 'translate(-50%, 0)',
+            transform: tip.above ? 'translate(-50%, -100%)' : 'translate(-50%, 0)',
           }}
         >
           <div className="note-body w-48 space-y-1.5 px-3 py-2 text-left tabular-nums">

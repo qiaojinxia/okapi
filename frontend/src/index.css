@@ -493,11 +493,14 @@
     overflow-x: clip;
     /* 保留滚动条槽位：在长滚动页与 fitViewport 满屏页之间切换时不产生横向微抖 */
     scrollbar-gutter: stable;
-    /* 细滚动条样式由 html 继承，避免 `* { scrollbar-color: color-mix(...) }` 在数千节点上逐个重算 */
-    scrollbar-width: thin;
+    /* scrollbar-color 由 html 继承（零 color-mix 全节点重算）；scrollbar-width 非继承属性在下方 * 声明静态关键字 */
     scrollbar-color: var(--scrollbar-thumb) transparent;
     /* 为粘性顶栏（h-14 = 3.5rem）留足滚动聚焦与锚点跳转净空，避免焦点被遮挡（WCAG 2.4.11） */
     scroll-padding-block-start: 4.5rem;
+  }
+
+  * {
+    scrollbar-width: thin;
   }
 
   h1,

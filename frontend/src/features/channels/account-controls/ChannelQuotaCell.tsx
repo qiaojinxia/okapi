@@ -27,10 +27,14 @@ function getQuotaObserver(): IntersectionObserver | null {
   return sharedObserver
 }
 
-function useNearViewport(): { ref: React.RefObject<HTMLDivElement | null>; visible: boolean } {
+function useNearViewport(enabled: boolean): { ref: React.RefObject<HTMLDivElement | null>; visible: boolean } {
   const ref = useRef<HTMLDivElement | null>(null)
   const [visible, setVisible] = useState(() => typeof IntersectionObserver === 'undefined')
   useEffect(() => {
+    if (!enabled) {
+      setVisible(false)
+      return undefined
+    }
     const el = ref.current
     const observer = getQuotaObserver()
     if (!el || !observer) {
@@ -43,7 +47,7 @@ function useNearViewport(): { ref: React.RefObject<HTMLDivElement | null>; visib
       visibilityCallbacks.delete(el)
       observer.unobserve(el)
     }
-  }, [])
+  }, [enabled])
   return { ref, visible }
 }
 
@@ -61,11 +65,11 @@ export const ChannelQuotaCell = memo(function ChannelQuotaCell({ channelId, prov
   fallback?: ReactNode
 }) {
   const { t } = useTranslation()
-  const { ref, visible } = useNearViewport()
   const { capabilities } = useAccountCapabilities(provider)
   const cost = control?.local_cost ?? undefined, tokens = control?.local_tokens ?? undefined
   const capped = Boolean(cost || tokens)
   const wantsQuota = enabled && (Boolean(capabilities?.quota) || capped)
+  const { ref, visible } = useNearViewport(wantsQuota)
   // 列表里仅可视区附近的行发请求与 60s 轮询（切走自动暂停轮询，保留 React Query 缓存）
   const usage = useAccountUsage(
     channelId,
@@ -84,17 +88,19 @@ export const ChannelQuotaCell = memo(function ChannelQuotaCell({ channelId, prov
       </> : null
   const caps = enabled && control && usage.data && ((cost && usage.data.cost_usage) || (tokens && usage.data.token_usage))
     ? <LocalCapMeters control={control} usage={usage.data} /> : null
+  if (!wantsQuota) {
+    // 非额度渠道不包容器：保留父级 `empty:hidden` 语义且零 IntersectionObserver 注册
+    return <>{fallback}</>
+  }
   if (!meters && !caps) {
-    if (enabled && (capped || capabilities?.quota)) {
-      return <div ref={ref} className="contents">
-        <button type="button" disabled={!onLimits} onClick={onLimits} aria-busy={visible && usage.isPending}
-          className="min-h-9 rounded-md text-left text-xs text-muted-foreground outline-none hover:text-primary-ink focus-visible:outline-2 focus-visible:outline-ring max-md:min-h-11">
-          {t('admin:channelLimitsTitle')} · {visible && usage.isPending ? t('common:loading') : t('admin:channelQuotaUnknown')}
-        </button>
-        {fallback}
-      </div>
-    }
-    return <div ref={ref} className="contents">{fallback}</div>
+    // 必须挂在实体布局盒上（不可用 `display: contents`，否则 IntersectionObserver 永不触发）
+    return <div ref={ref} className="flex min-w-0 flex-col gap-2">
+      <button type="button" disabled={!onLimits} onClick={onLimits} aria-busy={visible && usage.isPending}
+        className="min-h-9 rounded-md text-left text-xs text-muted-foreground outline-none hover:text-primary-ink focus-visible:outline-2 focus-visible:outline-ring max-md:min-h-11">
+        {t('admin:channelLimitsTitle')} · {visible && usage.isPending ? t('common:loading') : t('admin:channelQuotaUnknown')}
+      </button>
+      {fallback}
+    </div>
   }
   return (
     <div ref={ref} className={onLimits ? 'relative flex w-full min-w-0 cursor-pointer flex-col gap-2 rounded-lg hover:bg-accent/65 focus-within:outline-2 focus-within:outline-ring' : 'flex min-w-0 flex-col gap-2'} onClick={onLimits} title={onLimits ? t('admin:channelClickLimits') : undefined}>

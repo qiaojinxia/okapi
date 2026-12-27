@@ -113,7 +113,10 @@ const loadMotionFeatures: LazyFeatureBundle = () => {
     })
   return motionFeaturesPromise
 }
-const scheduleIdle = window.requestIdleCallback ?? ((cb: () => void) => window.setTimeout(cb, 250))
+const scheduleIdle = (cb: () => void) =>
+  typeof window.requestIdleCallback === 'function'
+    ? window.requestIdleCallback(cb)
+    : window.setTimeout(cb, 250)
 scheduleIdle(() => {
   void loadMotionFeatures().catch(() => undefined)
 })

@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react'
+import { useCallback, useSyncExternalStore } from 'react'
 
 interface SharedMediaEntry {
   mq: MediaQueryList
@@ -7,6 +7,7 @@ interface SharedMediaEntry {
 }
 
 const sharedQueries = new Map<string, SharedMediaEntry>()
+const getServerSnapshot = () => false
 
 function getEntry(query: string): SharedMediaEntry {
   let entry = sharedQueries.get(query)
@@ -25,21 +26,19 @@ function getEntry(query: string): SharedMediaEntry {
 /// 订阅媒体查询（如 `(min-width: 768px)`）。同一查询串全站共享单个 `MediaQueryList` 监听，
 /// 避免几十个卡片/布局组件重复注册冗余原生事件监听。
 export function useMediaQuery(query: string): boolean {
-  return useSyncExternalStore(
-    (onStoreChange) => {
-      const entry = getEntry(query)
+  const subscribe = useCallback((onStoreChange: () => void) => {
+    const entry = getEntry(query)
+    if (entry.listeners.size === 0) {
+      entry.mq.addEventListener('change', entry.onChange)
+    }
+    entry.listeners.add(onStoreChange)
+    return () => {
+      entry.listeners.delete(onStoreChange)
       if (entry.listeners.size === 0) {
-        entry.mq.addEventListener('change', entry.onChange)
+        entry.mq.removeEventListener('change', entry.onChange)
       }
-      entry.listeners.add(onStoreChange)
-      return () => {
-        entry.listeners.delete(onStoreChange)
-        if (entry.listeners.size === 0) {
-          entry.mq.removeEventListener('change', entry.onChange)
-        }
-      }
-    },
-    () => getEntry(query).mq.matches,
-    () => false,
-  )
+    }
+  }, [query])
+  const getSnapshot = useCallback(() => getEntry(query).mq.matches, [query])
+  return useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot)
 }

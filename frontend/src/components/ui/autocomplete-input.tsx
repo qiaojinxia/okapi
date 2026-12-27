@@ -32,6 +32,30 @@ export interface AutocompleteInputProps
 
 const normalize = (value: string) => value.normalize('NFKC').trim().toLowerCase()
 
+interface IndexedSuggestion {
+  option: InputSuggestion
+  idNorm: string
+  haystack: string
+}
+
+function computeMatches(
+  indexed: readonly IndexedSuggestion[],
+  value: string,
+  browseOnFocus: boolean,
+  filterOnInput: boolean,
+): InputSuggestion[] {
+  const query = browseOnFocus && !filterOnInput ? '' : normalize(value)
+  if (!query) return indexed.map((item) => item.option)
+  const terms = query.split(/\s+/).filter(Boolean)
+  const buckets: InputSuggestion[][] = [[], [], [], []]
+  for (const item of indexed) {
+    if (!terms.every((term) => item.haystack.includes(term))) continue
+    const rank = item.idNorm === query ? 0 : item.idNorm.startsWith(query) ? 1 : item.idNorm.includes(query) ? 2 : 3
+    buckets[rank].push(item.option)
+  }
+  return [...buckets[0], ...buckets[1], ...buckets[2], ...buckets[3]]
+}
+
 // 手输保持原值；只有显式选择才替换为目录中的准确 ID。
 export function AutocompleteInput({
   value, onChange, options, onChoose, onSubmit, loading, error, search = false,
@@ -64,19 +88,10 @@ export function AutocompleteInput({
     }
     return out
   }, [options])
-  const matches = useMemo(() => {
-    if (!expanded) return [] as InputSuggestion[]
-    const query = browseOnFocus && !filterOnInput ? '' : normalize(value)
-    if (!query) return indexed.map((item) => item.option)
-    const terms = query.split(/\s+/).filter(Boolean)
-    const buckets: InputSuggestion[][] = [[], [], [], []]
-    for (const item of indexed) {
-      if (!terms.every((term) => item.haystack.includes(term))) continue
-      const rank = item.idNorm === query ? 0 : item.idNorm.startsWith(query) ? 1 : item.idNorm.includes(query) ? 2 : 3
-      buckets[rank].push(item.option)
-    }
-    return [...buckets[0], ...buckets[1], ...buckets[2], ...buckets[3]]
-  }, [expanded, indexed, value, browseOnFocus, filterOnInput])
+  const matches = useMemo(
+    () => (expanded ? computeMatches(indexed, value, browseOnFocus, filterOnInput) : ([] as InputSuggestion[])),
+    [expanded, indexed, value, browseOnFocus, filterOnInput],
+  )
   const visible = matches.slice(0, 40)
   const activeIndex = visible.findIndex((option) => option.value === active)
 
@@ -200,10 +215,16 @@ export function AutocompleteInput({
           }
           if (!disabled && !readOnly && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
             event.preventDefault()
+            const candidates = expanded ? visible : computeMatches(indexed, value, browseOnFocus, filterOnInput).slice(0, 40)
             setOpen(true)
-            const index = event.key === 'ArrowDown' ? (activeIndex + 1) % visible.length
-              : activeIndex <= 0 ? visible.length - 1 : activeIndex - 1
-            setActive(visible[index]?.value ?? null)
+            if (candidates.length === 0) {
+              setActive(null)
+              return
+            }
+            const cur = candidates.findIndex((option) => option.value === active)
+            const index = event.key === 'ArrowDown' ? (cur + 1) % candidates.length
+              : cur <= 0 ? candidates.length - 1 : cur - 1
+            setActive(candidates[index]?.value ?? null)
             return
           }
           if (expanded && event.key === 'Escape') {

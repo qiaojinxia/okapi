@@ -127,16 +127,18 @@ function DailyMiniBars({
               onMouseEnter={() => setHovered(idx)}
               className="group flex h-full min-w-0 flex-col items-center justify-end gap-1 rounded px-0.5 transition-colors hover:bg-primary/8"
             >
-              <div className="flex w-full flex-1 flex-col items-center justify-end">
+              <div className="flex w-full flex-1 flex-col items-center justify-end gap-0.5">
                 {amountLabel && (
-                  <span className="mb-0.5 max-w-full truncate text-[9px] leading-none text-muted-foreground tabular-nums">
+                  <span className="max-w-full shrink-0 truncate text-[9px] leading-none text-muted-foreground tabular-nums">
                     {amountLabel}
                   </span>
                 )}
-                <div
-                  className="w-full max-w-8 rounded-t-[3px] bg-primary transition-opacity"
-                  style={{ height: `${pct}%`, minHeight: row.amount_micro > 0 ? '3px' : '0px', opacity: hovered !== null && hovered !== idx ? 0.55 : 1 }}
-                />
+                <div className="flex w-full flex-1 items-end justify-center">
+                  <div
+                    className="w-full max-w-8 rounded-t-[3px] bg-primary transition-opacity"
+                    style={{ height: `${pct}%`, minHeight: row.amount_micro > 0 ? '3px' : '0px', opacity: hovered !== null && hovered !== idx ? 0.55 : 1 }}
+                  />
+                </div>
               </div>
               <span className="text-[10px] leading-none text-muted-foreground tabular-nums">{dayLabel}</span>
             </div>

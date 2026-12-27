@@ -1,4 +1,4 @@
-import { memo, useRef } from 'react'
+import { memo, useEffect, useRef } from 'react'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { CopyButton } from '@/components/ui/copy-button'
@@ -242,6 +242,7 @@ const MarkdownBlock = memo(
 /// 在字符串中扫描处于代码围栏之外的最后一个 `\n\n` 边界，用于流式增量解析复用已完成前缀块（O(N²) → O(N)）。
 function findSafeSplitOffset(normalized: string): number {
   let inFence: string | null = null
+  let inList = false
   let lastBreak = 0
   let pos = 0
   const len = normalized.length
@@ -250,11 +251,19 @@ function findSafeSplitOffset(normalized: string): number {
     const end = nl === -1 ? len : nl
     const line = normalized.slice(pos, end)
     if (inFence === null) {
-      const fence = FENCE.exec(line)
-      if (fence) {
-        inFence = fence[1]
-      } else if (line.trim() === '' && nl !== -1) {
-        lastBreak = nl + 1
+      if (line.trim() === '') {
+        inList = false
+        if (nl !== -1) lastBreak = nl + 1
+      } else if (LIST.test(line)) {
+        inList = true
+      } else if (inList && /^\s+\S/.test(line)) {
+        // 列表缩进续行与 parseBlocks 一致，不在此开启围栏
+      } else {
+        inList = false
+        const fence = FENCE.exec(line)
+        if (fence) {
+          inFence = fence[1]
+        }
       }
     } else if (isClosingFence(line, inFence)) {
       inFence = null
@@ -271,6 +280,7 @@ export const Markdown = memo(function Markdown({ source }: { source: string }) {
   const cacheRef = useRef<{ prefix: string; prefixBlocks: Block[] }>({ prefix: '', prefixBlocks: [] })
   const normalized = source.includes('\r') ? source.replace(/\r\n?/g, '\n') : source
   let blocks: Block[]
+  let nextCache: { prefix: string; prefixBlocks: Block[] } | null = null
   const prev = cacheRef.current
   if (prev.prefix.length > 0 && normalized.startsWith(prev.prefix)) {
     const tail = normalized.slice(prev.prefix.length)
@@ -279,7 +289,7 @@ export const Markdown = memo(function Markdown({ source }: { source: string }) {
       const newlyCommitted = parseBlocks(tail.slice(0, relSplit))
       const nextPrefix = prev.prefix + tail.slice(0, relSplit)
       const nextPrefixBlocks = [...prev.prefixBlocks, ...newlyCommitted]
-      cacheRef.current = { prefix: nextPrefix, prefixBlocks: nextPrefixBlocks }
+      nextCache = { prefix: nextPrefix, prefixBlocks: nextPrefixBlocks }
       const rest = tail.slice(relSplit)
       blocks = rest ? [...nextPrefixBlocks, ...parseBlocks(rest)] : nextPrefixBlocks
     } else {
@@ -290,14 +300,17 @@ export const Markdown = memo(function Markdown({ source }: { source: string }) {
     if (split > 0) {
       const prefix = normalized.slice(0, split)
       const prefixBlocks = parseBlocks(prefix)
-      cacheRef.current = { prefix, prefixBlocks }
+      nextCache = { prefix, prefixBlocks }
       const rest = normalized.slice(split)
       blocks = rest ? [...prefixBlocks, ...parseBlocks(rest)] : prefixBlocks
     } else {
-      cacheRef.current = { prefix: '', prefixBlocks: [] }
+      if (prev.prefix.length > 0) nextCache = { prefix: '', prefixBlocks: [] }
       blocks = parseBlocks(normalized)
     }
   }
+  useEffect(() => {
+    if (nextCache) cacheRef.current = nextCache
+  }, [nextCache])
   return (
     <div className="space-y-2 break-words [overflow-wrap:anywhere]">
       {blocks.map((block, index) => {
