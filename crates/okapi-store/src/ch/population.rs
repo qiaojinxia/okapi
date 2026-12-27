@@ -317,9 +317,14 @@ mod tests {
         assert!(views.iter().all(|v| !v.contains("population_v1_")));
         // Streaming row-level guard views must NOT force an inner GROUP BY across all MV dimensions.
         assert!(views.iter().all(|v| !v.contains("GROUP BY")));
-        assert!(views.iter().skip(1).all(|v| v.contains(
-            "finalizeAggregation(v.population_classified)<finalizeAggregation(v.financial_records)"
-        )));
+        // 有笔数类列就必须带守卫；只有全是金额类列的 mv_margin_hour 没有可拦的
+        let guarded =
+            "finalizeAggregation(v.population_classified)<finalizeAggregation(v.financial_records)";
+        for (spec, view) in spec::specs().unwrap().iter().zip(&views[1..]) {
+            let money_only = spec.columns.iter().all(|c| c.financial);
+            assert_eq!(money_only, spec.name == "mv_margin_hour", "{}", spec.name);
+            assert_eq!(view.contains(guarded), !money_only, "{}", spec.name);
+        }
         let rewritten =
             sql("SELECT countMerge(requests) FROM mv_analysis_5min WHERE user_id = 7").unwrap();
         assert!(rewritten.contains("FROM population_guard_mv_analysis_5min "));

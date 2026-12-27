@@ -653,7 +653,7 @@ mod url_tests {
     #[test]
     fn schema_splitter_orders_mv_indexes_after_materialized_views() {
         let (base, mvs, post_mv) = super::split_schema_statements(include_str!("ch_schema.sql"));
-        assert_eq!(mvs.len(), 5, "core MV count stays converged at 5");
+        assert_eq!(mvs.len(), 6, "core MV count stays converged at 6");
         assert!(
             base.iter()
                 .any(|s| s.contains("MODIFY SETTING deduplicate_merge_projection_mode = 'rebuild'")),

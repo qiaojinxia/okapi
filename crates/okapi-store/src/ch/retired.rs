@@ -136,7 +136,7 @@ mod tests {
             .map(|rest| rest.split_whitespace().next().unwrap_or_default())
             .chain(["server_tool_minute_v1"])
             .collect();
-        assert_eq!(current.len(), 6, "{current:?}");
+        assert_eq!(current.len(), 7, "{current:?}");
         for name in RETIRED_VIEWS.iter().chain(RETIRED_MATERIALIZED_VIEWS) {
             assert!(!current.contains(name), "{name} is still in use");
             assert!(!name.starts_with("population_guard_"), "{name}");
