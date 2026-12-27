@@ -2,7 +2,7 @@
   "schema": 1,
   "evidence": "static route inventory; runtime/business behavior unverified",
   "sources": {
-    "crates/okapi-console/src/lib.rs": "93d2de34c0564d1f9f8307b4bb7c36c09a86a31e4f14d987002c953b0c1c41c8",
+    "crates/okapi-console/src/lib.rs": "d964b95d4111785f0d4d56782c7c5a17f4a78f3da7c8f8c00082e4fecb82d2fa",
     "crates/okapi-console/src/routes.rs": "baf36cdc34c1ae66355643ccf357c0b66584bb77323b3c422e2888372594f76e",
     "crates/okapi-gateway/src/lib.rs": "64e835337350e822b94723eb1b3677a5fa10c11d956f6f8b2804e61a2235bbae"
   },

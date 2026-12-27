@@ -524,7 +524,7 @@ async fn collect_json_with_timeouts(
         let Some(event) = next else {
             break;
         };
-        let ChatEvent::Data { event, raw } = event? else {
+        let ChatEvent::Data { event, raw, .. } = event? else {
             break;
         };
         total_bytes = total_bytes.saturating_add(raw.len());

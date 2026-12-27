@@ -299,13 +299,12 @@ fn render_catalog_response(
     });
     if let Some(tag) = etag.as_deref()
         && headers
-            .get(header::IF_NONE_MATCH)
-            .and_then(|v| v.to_str().ok())
-            .is_some_and(|raw| {
-                raw.split(',')
-                    .map(str::trim)
-                    .any(|cand| cand == "*" || cand == tag || cand.strip_prefix("W/") == Some(tag))
-            })
+            .get_all(header::IF_NONE_MATCH)
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .flat_map(|raw| raw.split(','))
+            .map(str::trim)
+            .any(|cand| cand == "*" || cand == tag || cand.strip_prefix("W/") == Some(tag))
     {
         let mut response = axum::http::StatusCode::NOT_MODIFIED.into_response();
         if let Ok(val) = axum::http::HeaderValue::from_str(tag) {

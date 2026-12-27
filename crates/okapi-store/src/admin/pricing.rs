@@ -250,8 +250,8 @@ pub async fn upsert_model_ratios_batch_in(
     if rows.is_empty() {
         return Ok(());
     }
-    let mut dedup: std::collections::HashMap<&str, &RatioBatchRow> =
-        std::collections::HashMap::with_capacity(rows.len());
+    let mut dedup: std::collections::BTreeMap<&str, &RatioBatchRow> =
+        std::collections::BTreeMap::new();
     for row in rows {
         dedup.insert(row.model_name.as_str(), row);
     }
@@ -339,8 +339,7 @@ pub async fn upsert_model_per_calls_batch_in(
     if rows.is_empty() {
         return Ok(());
     }
-    let mut dedup: std::collections::HashMap<&str, i64> =
-        std::collections::HashMap::with_capacity(rows.len());
+    let mut dedup: std::collections::BTreeMap<&str, i64> = std::collections::BTreeMap::new();
     for (name, micro) in rows {
         dedup.insert(name.as_str(), *micro);
     }

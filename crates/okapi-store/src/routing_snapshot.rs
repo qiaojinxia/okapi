@@ -616,8 +616,8 @@ struct ParsedChannel {
     extra_headers: Vec<(String, String)>,
     capabilities: serde_json::Value,
     cost_milli: i64,
-    same_key_retries: i32,
-    first_output_timeout_secs: Option<u64>,
+    same_key_retries: i16,
+    first_output_timeout_secs: u64,
 }
 
 impl ParsedChannel {
@@ -760,7 +760,6 @@ pub async fn load_routing_snapshot(
             });
     }
 
-    let mut decrypted_keys: HashMap<i64, String> = HashMap::with_capacity(inputs.keys.len());
     let mut egress_cache = EgressDecryptCache::default();
     let mut items = Vec::with_capacity(inputs.keys.len());
     let mut candidate_rows = 0_usize;
@@ -789,12 +788,8 @@ pub async fn load_routing_snapshot(
         candidate_rows += memberships.len();
         // 故障隔离：单把损坏/密文不可解的密钥不得拖垮全站健康渠道快照；仅当所有活跃行全部失败
         // （例如全局 master_key 缺失或配错）时才 fail-closed 向上报错。
-        let credential = match open_cached(
-            &mut decrypted_keys,
-            key.channel_key_id,
-            &key.credential_ciphertext,
-            master_key,
-        ) {
+        // `inputs.keys` 按主键去重，每把密钥仅解密一次，无需额外缓存克隆。
+        let credential = match crate::credential::open(&key.credential_ciphertext, master_key) {
             Ok(cred) => cred,
             Err(error) => {
                 tracing::error!(

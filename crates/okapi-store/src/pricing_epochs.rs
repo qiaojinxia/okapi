@@ -187,8 +187,8 @@ async fn restore_draft_in_tx(
     .await?;
 
     if !rows.groups.is_empty() {
-        let mut dedup_groups: std::collections::HashMap<&str, String> =
-            std::collections::HashMap::with_capacity(rows.groups.len());
+        let mut dedup_groups: std::collections::BTreeMap<&str, String> =
+            std::collections::BTreeMap::new();
         for g in &rows.groups {
             dedup_groups.insert(&g.group_code, format_scaled_ratio(g.ratio_scaled));
         }
@@ -220,8 +220,8 @@ async fn restore_models_in_tx(
     tx: &mut Transaction<'_, Postgres>,
     rows: &PricingSourceRows,
 ) -> Result<(), StoreError> {
-    let mut dedup_models: std::collections::HashMap<&str, &crate::pricing::ModelPricingRow> =
-        std::collections::HashMap::with_capacity(rows.models.len());
+    let mut dedup_models: std::collections::BTreeMap<&str, &crate::pricing::ModelPricingRow> =
+        std::collections::BTreeMap::new();
     for m in &rows.models {
         dedup_models.insert(m.model_name.as_str(), m);
     }
@@ -353,8 +353,8 @@ async fn restore_rules_in_tx(
         .execute(&mut **tx)
         .await?;
     if !rows.rules.is_empty() {
-        let mut dedup_rules: std::collections::HashMap<&str, &crate::pricing::RuleRow> =
-            std::collections::HashMap::with_capacity(rows.rules.len());
+        let mut dedup_rules: std::collections::BTreeMap<&str, &crate::pricing::RuleRow> =
+            std::collections::BTreeMap::new();
         for r in &rows.rules {
             dedup_rules.insert(r.rule_code.as_str(), r);
         }
@@ -405,10 +405,10 @@ async fn restore_overrides_in_tx(
         .execute(&mut **tx)
         .await?;
     if !rows.overrides.is_empty() {
-        let mut dedup_overrides: std::collections::HashMap<
+        let mut dedup_overrides: std::collections::BTreeMap<
             (i64, &str),
             &crate::pricing::UserPricingRow,
-        > = std::collections::HashMap::with_capacity(rows.overrides.len());
+        > = std::collections::BTreeMap::new();
         for o in &rows.overrides {
             dedup_overrides.insert((o.user_id, o.model_name.as_str()), o);
         }

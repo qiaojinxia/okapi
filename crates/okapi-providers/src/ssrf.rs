@@ -65,13 +65,18 @@ pub async fn resolve_checked(host: &str, port: u16) -> io::Result<Vec<SocketAddr
         return Ok(vec![SocketAddr::new(ip, port)]);
     }
     let allow = allow_private();
+    let host_key: std::borrow::Cow<'_, str> = if host.bytes().any(|b| b.is_ascii_uppercase()) {
+        std::borrow::Cow::Owned(host.to_ascii_lowercase())
+    } else {
+        std::borrow::Cow::Borrowed(host)
+    };
     let now = Instant::now();
     let cached_ips = {
         let guard = DNS_CACHE
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         guard
-            .get(host)
+            .get(host_key.as_ref())
             .filter(|(ts, _)| now.saturating_duration_since(*ts) < DNS_CACHE_TTL)
             .map(|(_, ips)| ips.clone())
     };
@@ -96,7 +101,7 @@ pub async fn resolve_checked(host: &str, port: u16) -> io::Result<Vec<SocketAddr
                 guard.clear();
             }
         }
-        guard.insert(host.to_owned(), (now, ips));
+        guard.insert(host_key.into_owned(), (now, ips));
     }
     Ok(addrs)
 }

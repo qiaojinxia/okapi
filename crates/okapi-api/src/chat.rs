@@ -481,6 +481,7 @@ pub struct ChunkStatsProbe {
 impl<'de> Deserialize<'de> for ChunkStatsProbe {
     #[allow(clippy::too_many_lines)]
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use crate::json_probe::BorrowedKey;
         use serde::de::{DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor};
         use std::fmt;
 
@@ -561,14 +562,15 @@ impl<'de> Deserialize<'de> for ChunkStatsProbe {
                         f.write_str("tool function object")
                     }
                     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
-                        while let Some(key) = map.next_key::<Cow<'de, str>>()? {
-                            if key.as_ref() == "arguments" {
-                                let n = map.next_value::<LenientArgsChars>()?.0;
-                                *self.0 = self.0.saturating_add(n);
+                        let mut last_args = 0usize;
+                        while let Some(key) = map.next_key::<BorrowedKey<'de>>()? {
+                            if key.0.as_ref() == "arguments" {
+                                last_args = map.next_value::<LenientArgsChars>()?.0;
                             } else {
                                 let _ = map.next_value::<IgnoredAny>()?;
                             }
                         }
+                        *self.0 = self.0.saturating_add(last_args);
                         Ok(())
                     }
                     fn visit_unit<E>(self) -> Result<(), E> {
@@ -609,8 +611,8 @@ impl<'de> Deserialize<'de> for ChunkStatsProbe {
                         f.write_str("tool call item")
                     }
                     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
-                        while let Some(key) = map.next_key::<Cow<'de, str>>()? {
-                            if key.as_ref() == "function" {
+                        while let Some(key) = map.next_key::<BorrowedKey<'de>>()? {
+                            if key.0.as_ref() == "function" {
                                 map.next_value_seed(ToolFnSeed(self.0))?;
                             } else {
                                 let _ = map.next_value::<IgnoredAny>()?;
@@ -704,10 +706,29 @@ impl<'de> Deserialize<'de> for ChunkStatsProbe {
                         f.write_str("delta object")
                     }
                     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
+                        let mut saw_content = false;
+                        let mut saw_refusal = false;
                         let mut saw_reasoning = false;
-                        while let Some(key) = map.next_key::<Cow<'de, str>>()? {
-                            match key.as_ref() {
-                                "content" | "refusal" => {
+                        let mut saw_tool_calls = false;
+                        while let Some(key) = map.next_key::<BorrowedKey<'de>>()? {
+                            match key.0.as_ref() {
+                                "content" => {
+                                    if saw_content {
+                                        return Err(serde::de::Error::duplicate_field("content"));
+                                    }
+                                    saw_content = true;
+                                    if let Some(n) = map.next_value::<OptTextChars>()?.0
+                                        && n > 0
+                                    {
+                                        *self.0 = true;
+                                        *self.1 = self.1.saturating_add(n);
+                                    }
+                                }
+                                "refusal" => {
+                                    if saw_refusal {
+                                        return Err(serde::de::Error::duplicate_field("refusal"));
+                                    }
+                                    saw_refusal = true;
                                     if let Some(n) = map.next_value::<OptTextChars>()?.0
                                         && n > 0
                                     {
@@ -730,6 +751,12 @@ impl<'de> Deserialize<'de> for ChunkStatsProbe {
                                     }
                                 }
                                 "tool_calls" => {
+                                    if saw_tool_calls {
+                                        return Err(serde::de::Error::duplicate_field(
+                                            "tool_calls",
+                                        ));
+                                    }
+                                    saw_tool_calls = true;
                                     map.next_value_seed(ToolCallsSeed(self.0, self.1))?;
                                 }
                                 _ => {
@@ -755,10 +782,22 @@ impl<'de> Deserialize<'de> for ChunkStatsProbe {
                         f.write_str("choice object")
                     }
                     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
-                        while let Some(key) = map.next_key::<Cow<'de, str>>()? {
-                            match key.as_ref() {
-                                "delta" => map.next_value_seed(DeltaSeed(self.0, self.1))?,
+                        let mut saw_delta = false;
+                        let mut saw_usage = false;
+                        while let Some(key) = map.next_key::<BorrowedKey<'de>>()? {
+                            match key.0.as_ref() {
+                                "delta" => {
+                                    if saw_delta {
+                                        return Err(serde::de::Error::duplicate_field("delta"));
+                                    }
+                                    saw_delta = true;
+                                    map.next_value_seed(DeltaSeed(self.0, self.1))?;
+                                }
                                 "usage" => {
+                                    if saw_usage {
+                                        return Err(serde::de::Error::duplicate_field("usage"));
+                                    }
+                                    saw_usage = true;
                                     if let Some(u) =
                                         map.next_value::<Option<serde_json::Value>>()?
                                     {
@@ -811,9 +850,16 @@ impl<'de> Deserialize<'de> for ChunkStatsProbe {
                 let mut usage_val: Option<serde_json::Value> = None;
                 let mut timings_val: Option<serde_json::Value> = None;
                 let mut choice_usages: Vec<serde_json::Value> = Vec::new();
-                while let Some(key) = map.next_key::<Cow<'de, str>>()? {
-                    match key.as_ref() {
+                let mut saw_choices = false;
+                let mut saw_usage = false;
+                let mut saw_timings = false;
+                while let Some(key) = map.next_key::<BorrowedKey<'de>>()? {
+                    match key.0.as_ref() {
                         "choices" => {
+                            if saw_choices {
+                                return Err(serde::de::Error::duplicate_field("choices"));
+                            }
+                            saw_choices = true;
                             map.next_value_seed(ChoicesSeed(
                                 &mut has_output,
                                 &mut content_chars,
@@ -821,9 +867,17 @@ impl<'de> Deserialize<'de> for ChunkStatsProbe {
                             ))?;
                         }
                         "usage" => {
+                            if saw_usage {
+                                return Err(serde::de::Error::duplicate_field("usage"));
+                            }
+                            saw_usage = true;
                             usage_val = map.next_value()?;
                         }
                         "timings" => {
+                            if saw_timings {
+                                return Err(serde::de::Error::duplicate_field("timings"));
+                            }
+                            saw_timings = true;
                             timings_val = map.next_value()?;
                         }
                         _ => {

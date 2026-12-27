@@ -337,7 +337,7 @@ async fn deliver_once(
     let webhook_fut = async {
         match target.webhook_url.filter(|u| !u.is_empty()) {
             Some(url) => {
-                let policy = ssrf_policy
+                let policy = *ssrf_policy
                     .get_or_init(|| okapi_kernel::ssrf::load_policy(pg))
                     .await;
                 send_webhook(
@@ -376,7 +376,7 @@ async fn deliver_once(
 }
 
 async fn send_webhook(
-    policy: &okapi_kernel::ssrf::SsrfPolicy,
+    policy: okapi_kernel::ssrf::SsrfPolicy,
     http: &reqwest::Client,
     url: &str,
     secret: Option<&str>,

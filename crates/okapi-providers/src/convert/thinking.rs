@@ -48,6 +48,7 @@ impl ThinkingToContent {
         Self::default()
     }
 
+    #[allow(clippy::too_many_lines)]
     pub fn step(
         &mut self,
         item: Result<ChatEvent, UpstreamError>,

@@ -41,7 +41,7 @@ enum Purpose {
 }
 
 impl SsrfPolicy {
-    fn http_allowed(&self, purpose: Purpose) -> bool {
+    fn http_allowed(self, purpose: Purpose) -> bool {
         match purpose {
             Purpose::UpstreamBase => self.allow_http_upstream.unwrap_or(true),
             Purpose::Other => self.allow_http,
@@ -80,13 +80,13 @@ pub async fn validate_upstream_base(pg: &sqlx::PgPool, api_base: &str) -> Result
 /// 渠道 API 地址请走 [`validate_upstream_base`]。
 pub async fn validate_url(pg: &sqlx::PgPool, api_base: &str) -> Result<(), AppError> {
     let policy = load_policy(pg).await;
-    validate_url_against_policy(api_base, &policy).await
+    validate_url_against_policy(api_base, policy).await
 }
 
 /// 使用已缓存的 [`SsrfPolicy`] 校验出站地址（批处理/告警巡检免重复查库）。
 pub async fn validate_url_against_policy(
     api_base: &str,
-    policy: &SsrfPolicy,
+    policy: SsrfPolicy,
 ) -> Result<(), AppError> {
     validate_with_policy(api_base, policy, Purpose::Other).await
 }
@@ -95,10 +95,10 @@ pub async fn validate_url_against_policy(
 /// 当 `ssrf_policy.allow_private` 关闭时拒绝环回、私网、元数据及 `.localhost`/`.internal` 主机。
 pub async fn validate_proxy_host(pg: &sqlx::PgPool, host: &str, port: u16) -> Result<(), AppError> {
     let policy = load_policy(pg).await;
-    validate_host_against_policy(host, port, &policy).await
+    validate_host_against_policy(host, port, policy).await
 }
 
-fn check_static_host(host: &str, policy: &SsrfPolicy) -> Result<(), AppError> {
+fn check_static_host(host: &str, policy: SsrfPolicy) -> Result<(), AppError> {
     let host = host.trim().trim_matches(['[', ']']).to_ascii_lowercase();
     if host.is_empty() {
         return Err(AppError::bad_request().with_param("api_base_host"));
@@ -120,7 +120,7 @@ fn check_static_host(host: &str, policy: &SsrfPolicy) -> Result<(), AppError> {
 pub async fn validate_host_against_policy(
     host: &str,
     port: u16,
-    policy: &SsrfPolicy,
+    policy: SsrfPolicy,
 ) -> Result<(), AppError> {
     check_static_host(host, policy)?;
     let host = host.trim().trim_matches(['[', ']']);
@@ -148,12 +148,12 @@ async fn validate_with(
     purpose: Purpose,
 ) -> Result<(), AppError> {
     let policy = load_policy(pg).await;
-    validate_with_policy(api_base, &policy, purpose).await
+    validate_with_policy(api_base, policy, purpose).await
 }
 
 async fn validate_with_policy(
     api_base: &str,
-    policy: &SsrfPolicy,
+    policy: SsrfPolicy,
     purpose: Purpose,
 ) -> Result<(), AppError> {
     let parsed = url::Url::parse(api_base)
@@ -257,18 +257,18 @@ mod tests {
             "proxy.internal",
         ] {
             assert!(
-                check_static_host(blocked, &strict).is_err(),
+                check_static_host(blocked, strict).is_err(),
                 "must reject {blocked}"
             );
         }
-        assert!(check_static_host("1.2.3.4", &strict).is_ok());
-        assert!(check_static_host("proxy.example.com", &strict).is_ok());
+        assert!(check_static_host("1.2.3.4", strict).is_ok());
+        assert!(check_static_host("proxy.example.com", strict).is_ok());
 
         let open = SsrfPolicy {
             allow_private: true,
             ..SsrfPolicy::default()
         };
-        assert!(check_static_host("127.0.0.1", &open).is_ok());
-        assert!(check_static_host("proxy.internal", &open).is_ok());
+        assert!(check_static_host("127.0.0.1", open).is_ok());
+        assert!(check_static_host("proxy.internal", open).is_ok());
     }
 }

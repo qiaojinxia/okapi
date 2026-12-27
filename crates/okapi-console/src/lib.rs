@@ -367,17 +367,24 @@ fn etag_matches(headers: &axum::http::HeaderMap, etag: &str) -> bool {
     })
 }
 
-fn compute_etag(bytes: &[u8]) -> String {
+fn compute_etag_hex(bytes: &[u8]) -> String {
     use sha2::Digest as _;
     let digest = sha2::Sha256::digest(bytes);
-    format!("\"{}\"", hex::encode(&digest[..8]))
+    hex::encode(&digest[..8])
+}
+
+fn etag_header(value: &str) -> axum::http::HeaderValue {
+    axum::http::HeaderValue::from_str(value)
+        .unwrap_or_else(|_| axum::http::HeaderValue::from_static("\"0\""))
 }
 
 #[derive(Clone)]
 struct CachedAssetMeta {
     mime: axum::http::HeaderValue,
-    etag: axum::http::HeaderValue,
-    etag_str: String,
+    /// RFC 9110 §8.8.3.3：强 ETag 按编码变体区分，避免 `br`/`gzip`/原始字节共享同一强标签。
+    etag_raw: (String, axum::http::HeaderValue),
+    etag_br: (String, axum::http::HeaderValue),
+    etag_gz: (String, axum::http::HeaderValue),
 }
 
 fn serve_embedded_asset(
@@ -396,16 +403,22 @@ fn serve_embedded_asset(
         read.get(name).cloned()
     }
     .unwrap_or_else(|| {
-        let mime_str = mime_guess::from_path(name).first_or_octet_stream();
-        let mime = HeaderValue::from_str(mime_str.as_ref())
-            .unwrap_or_else(|_| HeaderValue::from_static("application/octet-stream"));
-        let etag_str = compute_etag(&raw);
-        let etag =
-            HeaderValue::from_str(&etag_str).unwrap_or_else(|_| HeaderValue::from_static("\"0\""));
+        let mime = if name.ends_with(".html") {
+            HeaderValue::from_static("text/html; charset=utf-8")
+        } else {
+            let mime_str = mime_guess::from_path(name).first_or_octet_stream();
+            HeaderValue::from_str(mime_str.as_ref())
+                .unwrap_or_else(|_| HeaderValue::from_static("application/octet-stream"))
+        };
+        let hash = compute_etag_hex(&raw);
+        let raw_s = format!("\"{hash}\"");
+        let br_s = format!("\"{hash}-br\"");
+        let gz_s = format!("\"{hash}-gz\"");
         let built = CachedAssetMeta {
             mime,
-            etag,
-            etag_str,
+            etag_raw: (raw_s.clone(), etag_header(&raw_s)),
+            etag_br: (br_s.clone(), etag_header(&br_s)),
+            etag_gz: (gz_s.clone(), etag_header(&gz_s)),
         };
         let mut write = cache
             .write()
@@ -414,33 +427,37 @@ fn serve_embedded_asset(
         built
     });
 
-    if etag_matches(headers, &meta.etag_str) {
+    let (selected, encoding, (etag_str, etag_val)) = if accepts_encoding(headers, "br")
+        && let Some(br) = lookup(&format!("{name}.br"))
+    {
+        (br, Some("br"), &meta.etag_br)
+    } else if accepts_encoding(headers, "gzip")
+        && let Some(gz) = lookup(&format!("{name}.gz"))
+    {
+        (gz, Some("gzip"), &meta.etag_gz)
+    } else {
+        (raw, None, &meta.etag_raw)
+    };
+
+    if etag_matches(headers, etag_str) {
         let mut resp = StatusCode::NOT_MODIFIED.into_response();
-        resp.headers_mut().insert(header::ETAG, meta.etag);
+        resp.headers_mut().insert(header::ETAG, etag_val.clone());
         resp.headers_mut().insert(
             header::CACHE_CONTROL,
             HeaderValue::from_static(spa_cache_control(name)),
         );
         resp.headers_mut()
             .insert(header::VARY, HeaderValue::from_static("Accept-Encoding"));
+        if let Some(enc) = encoding {
+            resp.headers_mut()
+                .insert(header::CONTENT_ENCODING, HeaderValue::from_static(enc));
+        }
         return resp;
     }
 
-    let (body, encoding) = if accepts_encoding(headers, "br")
-        && let Some(br) = lookup(&format!("{name}.br"))
-    {
-        (cow_to_bytes(br), Some("br"))
-    } else if accepts_encoding(headers, "gzip")
-        && let Some(gz) = lookup(&format!("{name}.gz"))
-    {
-        (cow_to_bytes(gz), Some("gzip"))
-    } else {
-        (cow_to_bytes(raw), None)
-    };
-
-    let mut resp = body.into_response();
+    let mut resp = cow_to_bytes(selected).into_response();
     resp.headers_mut().insert(header::CONTENT_TYPE, meta.mime);
-    resp.headers_mut().insert(header::ETAG, meta.etag);
+    resp.headers_mut().insert(header::ETAG, etag_val.clone());
     resp.headers_mut().insert(
         header::CACHE_CONTROL,
         HeaderValue::from_static(spa_cache_control(name)),

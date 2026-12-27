@@ -229,10 +229,20 @@ impl VertexUpstream {
             expires_at: now.saturating_add(expires_in),
         };
         *cached = Some(next.clone());
-        self.hot_tokens
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(cache_key, next);
+        {
+            const HOT_TOKENS_CAP: usize = 512;
+            let mut hot = self
+                .hot_tokens
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if hot.len() >= HOT_TOKENS_CAP {
+                hot.retain(|_, hit| hit.expires_at.saturating_sub(now) > REFRESH_MARGIN_SECS);
+                if hot.len() >= HOT_TOKENS_CAP {
+                    hot.clear();
+                }
+            }
+            hot.insert(cache_key, next);
+        }
         Ok(token)
     }
 

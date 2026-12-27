@@ -25,7 +25,7 @@ static CHECK_SCRIPT: CachedScript = CachedScript::new(
           if redis.call('SISMEMBER',KEYS[2],ARGV[1]) ~= 1 then return 0 end
           local target = tonumber(ARGV[3])
           local rem = redis.call('TTL',KEYS[1])
-          if rem < 0 or rem < target - 3600 then
+          if rem < 0 or (target > 3600 and rem < target - 3600) then
             redis.call('EXPIRE',KEYS[1],ARGV[3])
             redis.call('EXPIRE',KEYS[2],ARGV[3])
             redis.call('EXPIRE',KEYS[3],ARGV[3])

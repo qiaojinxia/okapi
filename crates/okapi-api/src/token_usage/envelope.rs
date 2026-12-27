@@ -99,8 +99,8 @@ impl<'de> serde::Deserialize<'de> for ChoiceUsage {
                 mut map: A,
             ) -> Result<Self::Value, A::Error> {
                 let mut usage = None;
-                while let Some(key) = map.next_key::<std::borrow::Cow<'de, str>>()? {
-                    if key.as_ref() == "usage" {
+                while let Some(key) = map.next_key::<crate::json_probe::BorrowedKey<'de>>()? {
+                    if key.0.as_ref() == "usage" {
                         usage = Some(map.next_value::<Value>()?);
                     } else {
                         let _ = map.next_value::<serde::de::IgnoredAny>()?;
@@ -227,8 +227,8 @@ impl<'de> serde::Deserialize<'de> for ChatUsageEnvelope {
                 mut map: A,
             ) -> Result<Self::Value, A::Error> {
                 let mut out = ChatUsageEnvelope::default();
-                while let Some(key) = map.next_key::<std::borrow::Cow<'de, str>>()? {
-                    match key.as_ref() {
+                while let Some(key) = map.next_key::<crate::json_probe::BorrowedKey<'de>>()? {
+                    match key.0.as_ref() {
                         "usage" => out.usage = Some(map.next_value::<Value>()?),
                         "timings" => out.timings = Some(map.next_value::<Value>()?),
                         "choices" => out.choice_usages = map.next_value::<ChoicesUsage>()?.0,

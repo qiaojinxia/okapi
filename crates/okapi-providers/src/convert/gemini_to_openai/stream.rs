@@ -5,7 +5,7 @@ use crate::openai::{ChatResponse, StreamHandle};
 use crate::types::ChatEvent;
 use futures::StreamExt;
 use okapi_api::UsageProbe;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 // ---- 事件流转换 ----
 

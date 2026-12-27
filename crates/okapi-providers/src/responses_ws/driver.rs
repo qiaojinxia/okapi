@@ -163,7 +163,7 @@ impl Driver {
         Ok(started)
     }
 
-    fn parse_event_meta(raw: &str) -> Result<(String, bool, Lane, Option<Value>), Failure> {
+    fn parse_event_meta(raw: &str) -> Result<(String, Lane, Option<Value>), Failure> {
         #[derive(serde::Deserialize)]
         struct ErrorCode<'a> {
             #[serde(default, borrow, deserialize_with = "crate::json_probe::opt_str")]
@@ -201,12 +201,15 @@ impl Driver {
                 .filter(|s| !s.is_empty())
                 .ok_or(Failure::Stream("responses_ws_invalid_event"))?
                 .to_owned();
-            let limit_reached = probe.error.as_ref().and_then(|e| e.code.as_deref())
-                == Some("websocket_connection_limit_reached");
+            if probe.error.as_ref().and_then(|e| e.code.as_deref())
+                == Some("websocket_connection_limit_reached")
+            {
+                return Err(Failure::Stream("websocket_connection_limit_reached"));
+            }
             let lane = Lane::from_opt(probe.stream_id.as_ref())
                 .map_err(|_| Failure::Stream("responses_ws_invalid_stream_id"))?;
             let id_value = probe.response.and_then(|r| r.id).or(probe.response_id);
-            return Ok((kind, limit_reached, lane, id_value));
+            return Ok((kind, lane, id_value));
         }
         let value: Value =
             serde_json::from_str(raw).map_err(|_| Failure::Stream("responses_ws_invalid_event"))?;
@@ -216,23 +219,23 @@ impl Driver {
             .filter(|s| !s.is_empty())
             .ok_or(Failure::Stream("responses_ws_invalid_event"))?
             .to_owned();
-        let limit_reached = value.pointer("/error/code").and_then(Value::as_str)
-            == Some("websocket_connection_limit_reached");
+        if value.pointer("/error/code").and_then(Value::as_str)
+            == Some("websocket_connection_limit_reached")
+        {
+            return Err(Failure::Stream("websocket_connection_limit_reached"));
+        }
         let lane =
             Lane::read(&value).map_err(|_| Failure::Stream("responses_ws_invalid_stream_id"))?;
         let id_value = value
             .pointer("/response/id")
             .or_else(|| value.get("response_id"))
             .cloned();
-        Ok((kind, limit_reached, lane, id_value))
+        Ok((kind, lane, id_value))
     }
 
     async fn event(&mut self, raw: &str, deadline: Duration) -> Result<(), Failure> {
-        let (kind, limit_reached, lane, id_value) = Self::parse_event_meta(raw)?;
+        let (kind, lane, id_value) = Self::parse_event_meta(raw)?;
         let kind = kind.as_str();
-        if limit_reached {
-            return Err(Failure::Stream("websocket_connection_limit_reached"));
-        }
         let turn = self
             .active
             .get_mut(&lane)

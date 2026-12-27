@@ -708,6 +708,7 @@ impl StreamState {
     }
 
     /// 热路径零 DOM 解析与零 DOM 序列化 `content_block_delta`（占流事件 >98%）。
+    #[allow(clippy::too_many_lines)]
     fn on_block_delta_raw(&self, raw: &str) -> Vec<Result<ChatEvent, UpstreamError>> {
         #[derive(serde::Deserialize)]
         struct BlockDeltaEvent<'a> {
@@ -752,11 +753,31 @@ impl StreamState {
             tool_calls: [ToolArgCall<'a>; 1],
         }
 
-        let Ok(parsed) = serde_json::from_str::<BlockDeltaEvent<'_>>(raw) else {
-            return Vec::new();
-        };
-        let Some(delta) = parsed.delta else {
-            return Vec::new();
+        let delta = if let Ok(parsed) = serde_json::from_str::<BlockDeltaEvent<'_>>(raw) {
+            let Some(delta) = parsed.delta else {
+                return Vec::new();
+            };
+            delta
+        } else {
+            // 畸形重复键等罕见场景回退 Value 保持 last-key-wins 等价
+            let Ok(data) = serde_json::from_str::<Value>(raw) else {
+                return Vec::new();
+            };
+            let Some(delta) = data.get("delta") else {
+                return Vec::new();
+            };
+            let field = |k: &str| {
+                delta
+                    .get(k)
+                    .and_then(Value::as_str)
+                    .map(|s| std::borrow::Cow::Owned(s.to_owned()))
+            };
+            BlockDelta {
+                kind: field("type"),
+                text: field("text"),
+                thinking: field("thinking"),
+                partial_json: field("partial_json"),
+            }
         };
         match delta.kind.as_deref() {
             Some("text_delta") => {

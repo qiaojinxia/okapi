@@ -599,8 +599,8 @@ pub(super) fn multipart(
 /// 至少携带非空 `url` 或 `b64_json`。
 #[allow(clippy::too_many_lines)]
 pub(super) fn returned_images(body: &Bytes, requested: u32) -> Result<u32, AppError> {
+    use okapi_api::json_probe::BorrowedKey;
     use serde::de::{IgnoredAny, MapAccess, SeqAccess, Visitor};
-    use std::borrow::Cow;
     use std::fmt;
 
     struct NonBlankString(bool);
@@ -653,15 +653,18 @@ pub(super) fn returned_images(body: &Bytes, requested: u32) -> Result<u32, AppEr
                     f.write_str("image item")
                 }
                 fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-                    let mut ok = false;
-                    while let Some(key) = map.next_key::<Cow<'de, str>>()? {
-                        if matches!(key.as_ref(), "url" | "b64_json") {
-                            ok |= map.next_value::<NonBlankString>()?.0;
-                        } else {
-                            let _ = map.next_value::<IgnoredAny>()?;
+                    let mut url_ok = false;
+                    let mut b64_ok = false;
+                    while let Some(key) = map.next_key::<BorrowedKey<'de>>()? {
+                        match key.0.as_ref() {
+                            "url" => url_ok = map.next_value::<NonBlankString>()?.0,
+                            "b64_json" => b64_ok = map.next_value::<NonBlankString>()?.0,
+                            _ => {
+                                let _ = map.next_value::<IgnoredAny>()?;
+                            }
                         }
                     }
-                    Ok(ImageItemValid(ok))
+                    Ok(ImageItemValid(url_ok || b64_ok))
                 }
                 fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
                     Ok(ImageItemValid(false))
@@ -749,8 +752,8 @@ pub(super) fn returned_images(body: &Bytes, requested: u32) -> Result<u32, AppEr
                 }
                 fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
                     let mut data = None;
-                    while let Some(key) = map.next_key::<Cow<'de, str>>()? {
-                        if key.as_ref() == "data" {
+                    while let Some(key) = map.next_key::<BorrowedKey<'de>>()? {
+                        if key.0.as_ref() == "data" {
                             data = map.next_value::<DataArray>()?.0;
                         } else {
                             let _ = map.next_value::<IgnoredAny>()?;

@@ -134,13 +134,13 @@ impl SchedulerRedis {
     }
 
     /// 批量流水线抢占一组 `SET NX EX` 键（单次 RTT）；Redis 异常时 fail-open 返回全 `true`。
-    async fn claim_keys_many(&self, keys: Vec<String>, holder: &str, ttl_secs: i64) -> Vec<bool> {
+    async fn claim_keys_many(&self, keys: &[String], holder: &str, ttl_secs: i64) -> Vec<bool> {
         if keys.is_empty() {
             return Vec::new();
         }
         let ttl = ttl_secs.max(1);
         let pipe = self.client.pipeline();
-        for key in &keys {
+        for key in keys {
             if pipe
                 .set::<(), _, _>(
                     key.as_str(),
@@ -194,11 +194,11 @@ impl SchedulerRedis {
         holder: &str,
         ttl_secs: i64,
     ) -> Vec<bool> {
-        let keys = channel_key_ids
+        let keys: Vec<String> = channel_key_ids
             .iter()
             .map(|id| format!("probe:ck:{id}"))
             .collect();
-        self.claim_keys_many(keys, holder, ttl_secs).await
+        self.claim_keys_many(&keys, holder, ttl_secs).await
     }
 
     /// 渠道上游余额刷新的占位（`channel_balance`）：同一个渠道在 `ttl_secs` 内只有一个副本去查（SET NX EX），
@@ -229,11 +229,11 @@ impl SchedulerRedis {
         holder: &str,
         ttl_secs: i64,
     ) -> Vec<bool> {
-        let keys = channel_ids
+        let keys: Vec<String> = channel_ids
             .iter()
             .map(|id| format!("balance:ch:{id}"))
             .collect();
-        self.claim_keys_many(keys, holder, ttl_secs).await
+        self.claim_keys_many(&keys, holder, ttl_secs).await
     }
 
     /// 维护任务跨副本认领：原子检查「活跃执行锁」与「轮次占位」均不存在后一并写入。

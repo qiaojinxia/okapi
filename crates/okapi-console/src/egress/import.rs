@@ -151,7 +151,7 @@ pub async fn import_proxies(
                 .collect();
             futures::stream::iter(unique)
                 .map(|(host, port)| async move {
-                    let ok = okapi_kernel::ssrf::validate_host_against_policy(&host, port, &policy)
+                    let ok = okapi_kernel::ssrf::validate_host_against_policy(&host, port, policy)
                         .await
                         .is_ok();
                     (!ok).then_some((host, port))
@@ -191,6 +191,7 @@ pub async fn import_proxies(
         .collect();
         accepted.push((line_no, url, endpoint, name));
     }
+    skipped.sort_by_key(|item| item["line"].as_u64().unwrap_or(0));
 
     let ids = if accepted.is_empty() {
         Vec::new()

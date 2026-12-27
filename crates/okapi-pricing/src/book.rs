@@ -93,6 +93,7 @@ pub fn compile(source: PriceBookSource) -> Result<PriceBook, CompileError> {
     compile_with_base(source, BASE_PRICE_PER_1M_MICRO)
 }
 
+#[allow(clippy::too_many_lines)]
 pub fn compile_with_base(
     source: PriceBookSource,
     base_price_per_1m_micro: i64,
