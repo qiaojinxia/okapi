@@ -64,6 +64,16 @@ impl OaiStreamToGemini {
     }
 
     fn on_chunk(&mut self, chunk: &Value) -> Vec<Result<ChatEvent, UpstreamError>> {
+        #[derive(serde::Serialize)]
+        struct ThoughtPart<'a> {
+            text: &'a str,
+            thought: bool,
+        }
+        #[derive(serde::Serialize)]
+        struct TextPart<'a> {
+            text: &'a str,
+        }
+
         if let Some(model) = chunk.get("model").and_then(Value::as_str)
             && !model.is_empty()
         {
@@ -80,8 +90,11 @@ impl OaiStreamToGemini {
         let delta = chunk.pointer("/choices/0/delta").unwrap_or(&empty);
 
         if let Some(text) = super::super::chat_reasoning_text(delta) {
-            out.push(Ok(self.chunk(
-                &[json!({"text": text, "thought": true})],
+            out.push(Ok(self.chunk_typed(
+                &[ThoughtPart {
+                    text,
+                    thought: true,
+                }],
                 None,
                 None,
                 text.chars().count(),
@@ -92,8 +105,8 @@ impl OaiStreamToGemini {
             .filter_map(|field| delta.get(field).and_then(Value::as_str))
             .filter(|text| !text.is_empty())
         {
-            out.push(Ok(self.chunk(
-                &[json!({"text": text})],
+            out.push(Ok(self.chunk_typed(
+                &[TextPart { text }],
                 None,
                 None,
                 text.chars().count(),
@@ -158,22 +171,53 @@ impl OaiStreamToGemini {
         usage: Option<UsageProbe>,
         content_chars: usize,
     ) -> ChatEvent {
-        let mut candidate = json!({"content": {"parts": parts, "role": "model"}, "index": 0});
-        if let Some(f) = finish_reason {
-            candidate["finishReason"] = json!(f);
+        self.chunk_typed(parts, finish_reason, usage, content_chars)
+    }
+
+    fn chunk_typed<P: serde::Serialize>(
+        &self,
+        parts: &[P],
+        finish_reason: Option<&str>,
+        usage: Option<UsageProbe>,
+        content_chars: usize,
+    ) -> ChatEvent {
+        #[derive(serde::Serialize)]
+        struct Content<'a, P: serde::Serialize> {
+            parts: &'a [P],
+            role: &'static str,
         }
-        let mut body = json!({
-            "candidates": [candidate],
-            "modelVersion": self.model,
-        });
-        if !self.id.is_empty() {
-            body["responseId"] = json!(self.id);
+        #[derive(serde::Serialize)]
+        struct Candidate<'a, P: serde::Serialize> {
+            content: Content<'a, P>,
+            index: u8,
+            #[serde(rename = "finishReason", skip_serializing_if = "Option::is_none")]
+            finish_reason: Option<&'a str>,
         }
-        if let Some(u) = usage {
-            body["usageMetadata"] = gemini_usage_json(u);
+        #[derive(serde::Serialize)]
+        struct Body<'a, P: serde::Serialize> {
+            candidates: [Candidate<'a, P>; 1],
+            #[serde(rename = "modelVersion")]
+            model_version: &'a str,
+            #[serde(rename = "responseId", skip_serializing_if = "Option::is_none")]
+            response_id: Option<&'a str>,
+            #[serde(rename = "usageMetadata", skip_serializing_if = "Option::is_none")]
+            usage_metadata: Option<Value>,
         }
+        let body = Body {
+            candidates: [Candidate {
+                content: Content {
+                    parts,
+                    role: "model",
+                },
+                index: 0,
+                finish_reason,
+            }],
+            model_version: &self.model,
+            response_id: (!self.id.is_empty()).then_some(self.id.as_str()),
+            usage_metadata: usage.map(gemini_usage_json),
+        };
         ChatEvent::Data {
-            raw: body.to_string(),
+            raw: serde_json::to_string(&body).unwrap_or_default(),
             event: None,
             has_output: true,
             content_chars,

@@ -148,11 +148,10 @@ pub(super) async fn attempt_json(
                         AttemptError::Fatal(ForwardFailure::app(err, failover, Some(channel)))
                     })?;
             }
-            let content_chars = non_stream_content_chars(bill.ingress, &body);
-            let usage = estimate::resolve_usage(
+            let usage = estimate::resolve_usage_lazy(
                 usage,
                 bill.est_prompt,
-                content_chars,
+                || non_stream_content_chars(bill.ingress, &body),
                 bill.density,
                 cand.trust_upstream_usage,
             )

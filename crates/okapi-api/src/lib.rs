@@ -13,9 +13,9 @@ pub mod permissions;
 mod token_usage;
 
 pub use chat::{
-    ChatRequestProbe, ChunkProbe, CompletionTokensDetails, GeminiRequestProbe, MessageProbe,
-    MessagesRequestProbe, ModalTokensDetails, PromptTokensDetails, ResponsesRequestProbe,
-    UsageProbe, chunk_output_lenient,
+    ChatRequestProbe, ChunkProbe, ChunkStatsProbe, CompletionTokensDetails, GeminiRequestProbe,
+    MessageProbe, MessagesRequestProbe, ModalTokensDetails, PromptTokensDetails,
+    ResponsesRequestProbe, UsageProbe, chunk_output_lenient,
 };
 pub use error::{ErrorBody, codes};
 pub use token_usage::{

@@ -595,7 +595,174 @@ pub(super) fn multipart(
     Ok((model, n, stream, partials(stream, partial_images)?, parts))
 }
 
+/// 零 DOM 流式校验图像响应体：跳过 10–30 MiB `b64_json` 内存分配，直接边扫边计数并校验每条
+/// 至少携带非空 `url` 或 `b64_json`。
+#[allow(clippy::too_many_lines)]
 pub(super) fn returned_images(body: &Bytes, requested: u32) -> Result<u32, AppError> {
+    use serde::de::{IgnoredAny, MapAccess, SeqAccess, Visitor};
+    use std::borrow::Cow;
+    use std::fmt;
+
+    struct NonBlankString(bool);
+    impl<'de> Deserialize<'de> for NonBlankString {
+        fn deserialize<D: serde::Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
+            struct V;
+            impl<'de> Visitor<'de> for V {
+                type Value = NonBlankString;
+                fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                    f.write_str("any json value")
+                }
+                fn visit_str<E>(self, v: &str) -> Result<Self::Value, E> {
+                    Ok(NonBlankString(!v.trim().is_empty()))
+                }
+                fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                    Ok(NonBlankString(false))
+                }
+                fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+                    Ok(NonBlankString(false))
+                }
+                fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+                    Ok(NonBlankString(false))
+                }
+                fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                    Ok(NonBlankString(false))
+                }
+                fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                    Ok(NonBlankString(false))
+                }
+                fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                    while seq.next_element::<IgnoredAny>()?.is_some() {}
+                    Ok(NonBlankString(false))
+                }
+                fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                    while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                    Ok(NonBlankString(false))
+                }
+            }
+            de.deserialize_any(V)
+        }
+    }
+
+    struct ImageItemValid(bool);
+    impl<'de> Deserialize<'de> for ImageItemValid {
+        fn deserialize<D: serde::Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
+            struct V;
+            impl<'de> Visitor<'de> for V {
+                type Value = ImageItemValid;
+                fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                    f.write_str("image item")
+                }
+                fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                    let mut ok = false;
+                    while let Some(key) = map.next_key::<Cow<'de, str>>()? {
+                        if matches!(key.as_ref(), "url" | "b64_json") {
+                            ok |= map.next_value::<NonBlankString>()?.0;
+                        } else {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                    Ok(ImageItemValid(ok))
+                }
+                fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                    Ok(ImageItemValid(false))
+                }
+                fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+                    Ok(ImageItemValid(false))
+                }
+                fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+                    Ok(ImageItemValid(false))
+                }
+                fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                    Ok(ImageItemValid(false))
+                }
+                fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+                    Ok(ImageItemValid(false))
+                }
+                fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                    Ok(ImageItemValid(false))
+                }
+                fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                    while seq.next_element::<IgnoredAny>()?.is_some() {}
+                    Ok(ImageItemValid(false))
+                }
+            }
+            de.deserialize_any(V)
+        }
+    }
+
+    struct DataArray(Option<(u32, bool)>);
+    impl<'de> Deserialize<'de> for DataArray {
+        fn deserialize<D: serde::Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
+            struct V;
+            impl<'de> Visitor<'de> for V {
+                type Value = DataArray;
+                fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                    f.write_str("data array")
+                }
+                fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                    let mut count = 0u32;
+                    let mut all_valid = true;
+                    while let Some(item) = seq.next_element::<ImageItemValid>()? {
+                        let Some(next) = count.checked_add(1) else {
+                            return Ok(DataArray(None));
+                        };
+                        count = next;
+                        all_valid &= item.0;
+                    }
+                    Ok(DataArray(Some((count, all_valid))))
+                }
+                fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                    Ok(DataArray(None))
+                }
+                fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+                    Ok(DataArray(None))
+                }
+                fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+                    Ok(DataArray(None))
+                }
+                fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                    Ok(DataArray(None))
+                }
+                fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+                    Ok(DataArray(None))
+                }
+                fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                    Ok(DataArray(None))
+                }
+                fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                    while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                    Ok(DataArray(None))
+                }
+            }
+            de.deserialize_any(V)
+        }
+    }
+
+    struct RootEnvelope(Option<(u32, bool)>);
+    impl<'de> Deserialize<'de> for RootEnvelope {
+        fn deserialize<D: serde::Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
+            struct V;
+            impl<'de> Visitor<'de> for V {
+                type Value = RootEnvelope;
+                fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                    f.write_str("image response object")
+                }
+                fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                    let mut data = None;
+                    while let Some(key) = map.next_key::<Cow<'de, str>>()? {
+                        if key.as_ref() == "data" {
+                            data = map.next_value::<DataArray>()?.0;
+                        } else {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                    Ok(RootEnvelope(data))
+                }
+            }
+            de.deserialize_map(V)
+        }
+    }
+
     let invalid = || {
         AppError::new(
             axum::http::StatusCode::BAD_GATEWAY,
@@ -603,22 +770,9 @@ pub(super) fn returned_images(body: &Bytes, requested: u32) -> Result<u32, AppEr
         )
         .with_param("invalid_image_response")
     };
-    let value: Value = serde_json::from_slice(body).map_err(|_| invalid())?;
-    let data = value
-        .get("data")
-        .and_then(Value::as_array)
-        .ok_or_else(invalid)?;
-    let actual = u32::try_from(data.len()).map_err(|_| invalid())?;
-    if actual == 0
-        || actual > requested
-        || data.iter().any(|item| {
-            !["url", "b64_json"].iter().any(|key| {
-                item.get(key)
-                    .and_then(Value::as_str)
-                    .is_some_and(|s| !s.trim().is_empty())
-            })
-        })
-    {
+    let parsed: RootEnvelope = serde_json::from_slice(body).map_err(|_| invalid())?;
+    let (actual, all_valid) = parsed.0.ok_or_else(invalid)?;
+    if actual == 0 || actual > requested || !all_valid {
         return Err(invalid());
     }
     Ok(actual)

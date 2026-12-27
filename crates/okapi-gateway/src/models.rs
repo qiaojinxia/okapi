@@ -1,10 +1,97 @@
 use super::state::AppState;
 use axum::Json;
 use axum::extract::State;
-use axum::http::HeaderMap;
+use axum::http::{HeaderMap, header};
 use axum::response::{IntoResponse, Response};
+use bytes::Bytes;
 use okapi_kernel::error::AppError;
+use okapi_store::pricing::ActiveModelCard;
 use serde_json::json;
+use std::sync::{Arc, OnceLock, RwLock};
+
+struct CachedOpenAiModels {
+    cards: Arc<Vec<ActiveModelCard>>,
+    entries: Vec<(String, serde_json::Value)>,
+    unrestricted_json: Bytes,
+}
+
+struct CachedGeminiModels {
+    cards: Arc<Vec<ActiveModelCard>>,
+    entries: Vec<(String, serde_json::Value)>,
+    unrestricted_json: Bytes,
+}
+
+fn cached_openai_models(cards: &Arc<Vec<ActiveModelCard>>) -> Arc<CachedOpenAiModels> {
+    static CACHE: OnceLock<RwLock<Option<Arc<CachedOpenAiModels>>>> = OnceLock::new();
+    let lock = CACHE.get_or_init(|| RwLock::new(None));
+    if let Ok(guard) = lock.read()
+        && let Some(hit) = guard.as_ref()
+        && Arc::ptr_eq(&hit.cards, cards)
+    {
+        return Arc::clone(hit);
+    }
+    let entries: Vec<(String, serde_json::Value)> = cards
+        .iter()
+        .map(|card| (card.model_name.clone(), model_entry(card)))
+        .collect();
+    let data: Vec<&serde_json::Value> = entries.iter().map(|(_, v)| v).collect();
+    let first = data.first().and_then(|entry| entry.get("id"));
+    let last = data.last().and_then(|entry| entry.get("id"));
+    let payload = json!({
+        "object": "list",
+        "data": data,
+        "has_more": false,
+        "first_id": first,
+        "last_id": last,
+    });
+    let unrestricted_json = Bytes::from(serde_json::to_vec(&payload).unwrap_or_default());
+    let built = Arc::new(CachedOpenAiModels {
+        cards: Arc::clone(cards),
+        entries,
+        unrestricted_json,
+    });
+    if let Ok(mut guard) = lock.write() {
+        *guard = Some(Arc::clone(&built));
+    }
+    built
+}
+
+fn cached_gemini_models(cards: &Arc<Vec<ActiveModelCard>>) -> Arc<CachedGeminiModels> {
+    static CACHE: OnceLock<RwLock<Option<Arc<CachedGeminiModels>>>> = OnceLock::new();
+    let lock = CACHE.get_or_init(|| RwLock::new(None));
+    if let Ok(guard) = lock.read()
+        && let Some(hit) = guard.as_ref()
+        && Arc::ptr_eq(&hit.cards, cards)
+    {
+        return Arc::clone(hit);
+    }
+    let entries: Vec<(String, serde_json::Value)> = cards
+        .iter()
+        .map(|card| {
+            let name = card.model_name.as_str();
+            (
+                card.model_name.clone(),
+                json!({
+                    "name": format!("models/{name}"),
+                    "displayName": name,
+                    "supportedGenerationMethods": ["generateContent", "streamGenerateContent"],
+                }),
+            )
+        })
+        .collect();
+    let models: Vec<&serde_json::Value> = entries.iter().map(|(_, v)| v).collect();
+    let unrestricted_json =
+        Bytes::from(serde_json::to_vec(&json!({ "models": models })).unwrap_or_default());
+    let built = Arc::new(CachedGeminiModels {
+        cards: Arc::clone(cards),
+        entries,
+        unrestricted_json,
+    });
+    if let Ok(mut guard) = lock.write() {
+        *guard = Some(Arc::clone(&built));
+    }
+    built
+}
 
 /// GET /v1/models：OpenAI 列表形状，同时带上 Anthropic `models.list` 的字段，一个响应两边都能读。
 /// OpenAI 客户端只认 `id` / `object` / `owned_by`，其余字段会被忽略；Anthropic SDK 与 Claude Code 的网关模型发现
@@ -14,23 +101,33 @@ use serde_json::json;
 pub async fn list_models(
     State(state): State<AppState>,
     headers: HeaderMap,
-) -> Result<Json<serde_json::Value>, AppError> {
+) -> Result<Response, AppError> {
     let key = super::auth::authenticate_data_plane(&state, &headers).await?;
     let cards = state.active_model_cards().await?;
-    let data: Vec<serde_json::Value> = cards
+    let cached = cached_openai_models(&cards);
+    if key.model_allowlist.is_none() {
+        return Ok((
+            [(header::CONTENT_TYPE, "application/json")],
+            cached.unrestricted_json.clone(),
+        )
+            .into_response());
+    }
+    let data: Vec<&serde_json::Value> = cached
+        .entries
         .iter()
-        .filter(|card| key.allows_model(&card.model_name))
-        .map(model_entry)
+        .filter(|(name, _)| key.allows_model(name))
+        .map(|(_, entry)| entry)
         .collect();
-    let first = data.first().map(|entry| entry["id"].clone());
-    let last = data.last().map(|entry| entry["id"].clone());
+    let first = data.first().and_then(|entry| entry.get("id"));
+    let last = data.last().and_then(|entry| entry.get("id"));
     Ok(Json(json!({
         "object": "list",
         "data": data,
         "has_more": false,
         "first_id": first,
         "last_id": last,
-    })))
+    }))
+    .into_response())
 }
 
 /// `/v1/models` 的一行：OpenAI 的 `id` / `object` / `created` / `owned_by`，Anthropic 的 `type` / `display_name` /
@@ -119,7 +216,7 @@ pub async fn list_models_gemini(
     headers: HeaderMap,
 ) -> Response {
     match gemini_models(&state, &uri, headers).await {
-        Ok(json) => json.into_response(),
+        Ok(resp) => resp,
         Err(error) => error.into_gemini_response_with(None),
     }
 }
@@ -128,7 +225,7 @@ async fn gemini_models(
     state: &AppState,
     uri: &axum::http::Uri,
     mut headers: HeaderMap,
-) -> Result<Json<serde_json::Value>, AppError> {
+) -> Result<Response, AppError> {
     let query: crate::chat::GeminiQuery = okapi_kernel::extract::query_from_uri(uri)?;
     if !headers.contains_key("x-goog-api-key")
         && !headers.contains_key(axum::http::header::AUTHORIZATION)
@@ -145,19 +242,21 @@ async fn gemini_models(
     }
     let key = super::auth::authenticate_data_plane(state, &headers).await?;
     let cards = state.active_model_cards().await?;
-    let models: Vec<serde_json::Value> = cards
+    let cached = cached_gemini_models(&cards);
+    if key.model_allowlist.is_none() {
+        return Ok((
+            [(header::CONTENT_TYPE, "application/json")],
+            cached.unrestricted_json.clone(),
+        )
+            .into_response());
+    }
+    let models: Vec<&serde_json::Value> = cached
+        .entries
         .iter()
-        .map(|card| card.model_name.as_str())
-        .filter(|name| key.allows_model(name))
-        .map(|name| {
-            json!({
-                "name": format!("models/{name}"),
-                "displayName": name,
-                "supportedGenerationMethods": ["generateContent", "streamGenerateContent"],
-            })
-        })
+        .filter(|(name, _)| key.allows_model(name))
+        .map(|(_, entry)| entry)
         .collect();
-    Ok(Json(json!({ "models": models })))
+    Ok(Json(json!({ "models": models })).into_response())
 }
 
 #[cfg(test)]

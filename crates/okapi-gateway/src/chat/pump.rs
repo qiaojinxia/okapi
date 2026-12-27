@@ -160,9 +160,31 @@ pub(super) async fn spawn_stream_pump(
                 break;
             }
         }
+        let mut armed_deadline = policy.deadline(bill.deadline());
+        let idle_sleep = tokio::time::sleep_until(armed_deadline);
+        tokio::pin!(idle_sleep);
         while !client_gone && !saw_done {
-            let next = tokio::time::timeout_at(policy.deadline(bill.deadline()), handle.events.next()).await
-                .unwrap_or(Some(Err(UpstreamError::Timeout)));
+            let desired = policy.deadline(bill.deadline());
+            if desired < armed_deadline
+                || desired.saturating_duration_since(armed_deadline) >= Duration::from_millis(50)
+            {
+                idle_sleep.as_mut().reset(desired);
+                armed_deadline = desired;
+            }
+            let next = loop {
+                tokio::select! {
+                    biased;
+                    item = handle.events.next() => break item,
+                    () = &mut idle_sleep => {
+                        if armed_deadline < desired {
+                            idle_sleep.as_mut().reset(desired);
+                            armed_deadline = desired;
+                            continue;
+                        }
+                        break Some(Err(UpstreamError::Timeout));
+                    }
+                }
+            };
             match next {
                 Some(Ok(event)) => {
                     if let ChatEvent::Data { raw, .. } = &event {
@@ -466,9 +488,13 @@ pub(super) async fn push_event(
             | Ingress::Gemini => return true,
         },
     };
-    tokio::time::timeout(Duration::from_secs(10), tx.send(Ok(sse_event)))
-        .await
-        .is_ok_and(|result| result.is_ok())
+    match tx.try_send(Ok(sse_event)) {
+        Ok(()) => true,
+        Err(err) if err.is_disconnected() => false,
+        Err(err) => tokio::time::timeout(Duration::from_secs(10), tx.send(err.into_inner()))
+            .await
+            .is_ok_and(|result| result.is_ok()),
+    }
 }
 
 fn record_ttft(provider: &str, ttft_ms: i32) {

@@ -625,13 +625,22 @@ impl StreamState {
             Ok(ev) => ev,
             Err(err) => return vec![Err(err)],
         };
-        let data: Value = serde_json::from_str(&ev.data).unwrap_or(Value::Null);
         match ev.event.as_str() {
-            "message_start" => self.on_message_start(&data),
-            "content_block_start" => self.on_block_start(&data),
-            "content_block_delta" => self.on_block_delta(&data),
-            "message_delta" => self.on_message_delta(&data),
+            "content_block_delta" => self.on_block_delta_raw(&ev.data),
+            "message_start" => {
+                let data: Value = serde_json::from_str(&ev.data).unwrap_or(Value::Null);
+                self.on_message_start(&data)
+            }
+            "content_block_start" => {
+                let data: Value = serde_json::from_str(&ev.data).unwrap_or(Value::Null);
+                self.on_block_start(&data)
+            }
+            "message_delta" => {
+                let data: Value = serde_json::from_str(&ev.data).unwrap_or(Value::Null);
+                self.on_message_delta(&data)
+            }
             "message_stop" => {
+                let data: Value = serde_json::from_str(&ev.data).unwrap_or(Value::Null);
                 let mut events = Vec::new();
                 if let Some(usage) = self.usage.observe("message_stop", &data) {
                     events.push(Ok(self.usage_event(Some(usage))));
@@ -640,11 +649,14 @@ impl StreamState {
                 events
             }
             // 与直通同一套类型映射：overloaded / rate_limit 走 529 / 429 的退避与冷却
-            "error" => vec![Err(crate::anthropic::stream_error(
-                &data,
-                ev.data.as_bytes(),
-            ))],
-            // ping / content_block_stop / 未知事件
+            "error" => {
+                let data: Value = serde_json::from_str(&ev.data).unwrap_or(Value::Null);
+                vec![Err(crate::anthropic::stream_error(
+                    &data,
+                    ev.data.as_bytes(),
+                ))]
+            }
+            // ping / content_block_stop / 未知事件：直接跳过，不做 JSON 解析
             _ => Vec::new(),
         }
     }
@@ -695,16 +707,63 @@ impl StreamState {
         vec![Ok(self.data_event(&delta, None, true, 0, None))]
     }
 
-    fn on_block_delta(&mut self, data: &Value) -> Vec<Result<ChatEvent, UpstreamError>> {
-        let Some(delta) = data.get("delta") else {
+    /// 热路径零 DOM 解析与零 DOM 序列化 `content_block_delta`（占流事件 >98%）。
+    fn on_block_delta_raw(&self, raw: &str) -> Vec<Result<ChatEvent, UpstreamError>> {
+        #[derive(serde::Deserialize)]
+        struct BlockDeltaEvent<'a> {
+            #[serde(borrow, default)]
+            delta: Option<BlockDelta<'a>>,
+        }
+        #[derive(serde::Deserialize)]
+        struct BlockDelta<'a> {
+            #[serde(
+                default,
+                borrow,
+                rename = "type",
+                deserialize_with = "crate::json_probe::opt_str"
+            )]
+            kind: Option<std::borrow::Cow<'a, str>>,
+            #[serde(default, borrow, deserialize_with = "crate::json_probe::opt_str")]
+            text: Option<std::borrow::Cow<'a, str>>,
+            #[serde(default, borrow, deserialize_with = "crate::json_probe::opt_str")]
+            thinking: Option<std::borrow::Cow<'a, str>>,
+            #[serde(default, borrow, deserialize_with = "crate::json_probe::opt_str")]
+            partial_json: Option<std::borrow::Cow<'a, str>>,
+        }
+        #[derive(serde::Serialize)]
+        struct ContentDelta<'a> {
+            content: &'a str,
+        }
+        #[derive(serde::Serialize)]
+        struct ReasoningDelta<'a> {
+            reasoning_content: &'a str,
+        }
+        #[derive(serde::Serialize)]
+        struct ToolArgFn<'a> {
+            arguments: &'a str,
+        }
+        #[derive(serde::Serialize)]
+        struct ToolArgCall<'a> {
+            index: i64,
+            function: ToolArgFn<'a>,
+        }
+        #[derive(serde::Serialize)]
+        struct ToolArgsDelta<'a> {
+            tool_calls: [ToolArgCall<'a>; 1],
+        }
+
+        let Ok(parsed) = serde_json::from_str::<BlockDeltaEvent<'_>>(raw) else {
             return Vec::new();
         };
-        match delta.get("type").and_then(Value::as_str) {
+        let Some(delta) = parsed.delta else {
+            return Vec::new();
+        };
+        match delta.kind.as_deref() {
             Some("text_delta") => {
-                let text = delta.get("text").and_then(Value::as_str).unwrap_or("");
+                let text = delta.text.as_deref().unwrap_or("");
                 let chars = text.chars().count();
-                vec![Ok(self.data_event(
-                    &json!({"content": text}),
+                vec![Ok(self.data_event_typed(
+                    &ContentDelta { content: text },
                     None,
                     true,
                     chars,
@@ -712,10 +771,12 @@ impl StreamState {
                 ))]
             }
             Some("thinking_delta") => {
-                let text = delta.get("thinking").and_then(Value::as_str).unwrap_or("");
+                let text = delta.thinking.as_deref().unwrap_or("");
                 let chars = text.chars().count();
-                vec![Ok(self.data_event(
-                    &json!({"reasoning_content": text}),
+                vec![Ok(self.data_event_typed(
+                    &ReasoningDelta {
+                        reasoning_content: text,
+                    },
                     None,
                     true,
                     chars,
@@ -725,16 +786,15 @@ impl StreamState {
             // 没有打开的 tool_use 块就没有可挂的槽位（server_tool_use 等被丢弃的块也会流 JSON 增量）：
             // 硬挂到 index 0 会把参数拼进别的工具调用里
             Some("input_json_delta") if self.current_block_is_tool => {
-                let partial = delta
-                    .get("partial_json")
-                    .and_then(Value::as_str)
-                    .unwrap_or("");
+                let partial = delta.partial_json.as_deref().unwrap_or("");
                 let chars = partial.chars().count();
-                let d = json!({"tool_calls": [{
-                    "index": self.tool_index,
-                    "function": {"arguments": partial},
-                }]});
-                vec![Ok(self.data_event(&d, None, true, chars, None))]
+                let payload = ToolArgsDelta {
+                    tool_calls: [ToolArgCall {
+                        index: self.tool_index,
+                        function: ToolArgFn { arguments: partial },
+                    }],
+                };
+                vec![Ok(self.data_event_typed(&payload, None, true, chars, None))]
             }
             // signature_delta 等
             _ => Vec::new(),
@@ -768,19 +828,45 @@ impl StreamState {
         content_chars: usize,
         usage: Option<UsageProbe>,
     ) -> ChatEvent {
-        let chunk = json!({
-            "id": self.id,
-            "object": "chat.completion.chunk",
-            "created": self.created,
-            "model": self.model,
-            "choices": [{
-                "index": 0,
-                "delta": delta,
-                "finish_reason": finish_reason,
+        self.data_event_typed(delta, finish_reason, has_output, content_chars, usage)
+    }
+
+    /// 零中间 DOM 直出 OpenAI chunk JSON。
+    fn data_event_typed<D: serde::Serialize>(
+        &self,
+        delta: &D,
+        finish_reason: Option<&str>,
+        has_output: bool,
+        content_chars: usize,
+        usage: Option<UsageProbe>,
+    ) -> ChatEvent {
+        #[derive(serde::Serialize)]
+        struct Choice<'a, D: serde::Serialize> {
+            index: u8,
+            delta: &'a D,
+            finish_reason: Option<&'a str>,
+        }
+        #[derive(serde::Serialize)]
+        struct Chunk<'a, D: serde::Serialize> {
+            id: &'a str,
+            object: &'static str,
+            created: i64,
+            model: &'a str,
+            choices: [Choice<'a, D>; 1],
+        }
+        let chunk = Chunk {
+            id: &self.id,
+            object: "chat.completion.chunk",
+            created: self.created,
+            model: &self.model,
+            choices: [Choice {
+                index: 0,
+                delta,
+                finish_reason,
             }],
-        });
+        };
         ChatEvent::Data {
-            raw: chunk.to_string(),
+            raw: serde_json::to_string(&chunk).unwrap_or_default(),
             event: None,
             has_output,
             content_chars,

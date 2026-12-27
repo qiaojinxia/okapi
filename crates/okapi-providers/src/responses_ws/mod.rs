@@ -66,8 +66,8 @@ impl Default for SocketTimeouts {
 struct Lane(Option<String>);
 
 impl Lane {
-    fn read(value: &Value) -> Result<Self, UpstreamError> {
-        match value.get("stream_id") {
+    fn from_opt(value: Option<&Value>) -> Result<Self, UpstreamError> {
+        match value {
             None => Ok(Self(None)),
             Some(Value::String(name))
                 if !name.is_empty()
@@ -81,6 +81,17 @@ impl Lane {
             _ => Err(UpstreamError::Build("invalid_stream_id".into())),
         }
     }
+
+    fn read(value: &Value) -> Result<Self, UpstreamError> {
+        Self::from_opt(value.get("stream_id"))
+    }
+}
+
+/// 区分键缺失（`None`）与显式 `null`（`Some(Value::Null)`），同时免建整包 DOM。
+pub(super) fn some_value<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Value>, D::Error> {
+    <Value as serde::Deserialize>::deserialize(deserializer).map(Some)
 }
 
 #[derive(Clone, Copy)]
@@ -161,21 +172,47 @@ impl ResponsesSocket {
     /// Accept an already prepared response.create frame, preserving opaque input.
     /// Local admission errors are returned before anything is sent upstream.
     pub async fn create(&self, body: Bytes) -> Result<StreamHandle, UpstreamError> {
+        #[derive(serde::Deserialize)]
+        struct CreateProbe<'a> {
+            #[serde(
+                default,
+                borrow,
+                rename = "type",
+                deserialize_with = "crate::json_probe::opt_str"
+            )]
+            kind: Option<std::borrow::Cow<'a, str>>,
+            #[serde(default)]
+            stream: crate::json_probe::Present,
+            #[serde(default)]
+            background: crate::json_probe::Present,
+            #[serde(default, deserialize_with = "some_value")]
+            stream_id: Option<Value>,
+        }
         if body.len() > MAX_MESSAGE {
             return Err(UpstreamError::Build(
                 "responses_ws_message_too_large".into(),
             ));
         }
-        let value: Value = serde_json::from_slice(&body)
-            .map_err(|_| UpstreamError::Build("responses_ws_invalid_json".into()))?;
-        if value.get("type").and_then(Value::as_str) != Some("response.create") {
-            return Err(UpstreamError::Build("responses_ws_invalid_event".into()));
-        }
-        if value.get("stream").is_some() || value.get("background").is_some() {
-            return Err(UpstreamError::Build("responses_ws_http_only_fields".into()));
-        }
-        let lane = Lane::read(&value)?;
-        drop(value);
+        // 热路径免为大 `input`/`tools` 建完整 Value DOM；非对象 / 重复键回退原路径保错误码一致。
+        let lane = if let Ok(probe) = serde_json::from_slice::<CreateProbe<'_>>(&body) {
+            if probe.kind.as_deref() != Some("response.create") {
+                return Err(UpstreamError::Build("responses_ws_invalid_event".into()));
+            }
+            if probe.stream.0 || probe.background.0 {
+                return Err(UpstreamError::Build("responses_ws_http_only_fields".into()));
+            }
+            Lane::from_opt(probe.stream_id.as_ref())?
+        } else {
+            let value: Value = serde_json::from_slice(&body)
+                .map_err(|_| UpstreamError::Build("responses_ws_invalid_json".into()))?;
+            if value.get("type").and_then(Value::as_str) != Some("response.create") {
+                return Err(UpstreamError::Build("responses_ws_invalid_event".into()));
+            }
+            if value.get("stream").is_some() || value.get("background").is_some() {
+                return Err(UpstreamError::Build("responses_ws_http_only_fields".into()));
+            }
+            Lane::read(&value)?
+        };
         let slot = self
             .slots
             .clone()

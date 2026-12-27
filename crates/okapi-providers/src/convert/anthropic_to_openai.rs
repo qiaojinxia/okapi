@@ -515,6 +515,38 @@ impl OaiStreamToAnthropic {
 
     #[allow(clippy::too_many_lines)] // 事件骨架的线性映射，拆分反而破坏协议时序可读性
     fn on_chunk(&mut self, chunk: &Value) -> Vec<Result<ChatEvent, UpstreamError>> {
+        #[derive(serde::Serialize)]
+        struct BlockDeltaEnvelope<D: serde::Serialize> {
+            #[serde(rename = "type")]
+            kind: &'static str,
+            index: i64,
+            delta: D,
+        }
+        #[derive(serde::Serialize)]
+        struct ThinkingDelta<'a> {
+            #[serde(rename = "type")]
+            kind: &'static str,
+            thinking: &'a str,
+        }
+        #[derive(serde::Serialize)]
+        struct SignatureDelta<'a> {
+            #[serde(rename = "type")]
+            kind: &'static str,
+            signature: &'a str,
+        }
+        #[derive(serde::Serialize)]
+        struct TextDelta<'a> {
+            #[serde(rename = "type")]
+            kind: &'static str,
+            text: &'a str,
+        }
+        #[derive(serde::Serialize)]
+        struct InputJsonDelta<'a> {
+            #[serde(rename = "type")]
+            kind: &'static str,
+            partial_json: &'a str,
+        }
+
         let mut out = Vec::new();
         if !self.started {
             self.started = true;
@@ -537,17 +569,21 @@ impl OaiStreamToAnthropic {
             out.push(Ok(named("message_start", &start, false, 0, None)));
         }
 
-        let delta = chunk
-            .pointer("/choices/0/delta")
-            .cloned()
-            .unwrap_or_default();
+        let empty = Value::Null;
+        let delta = chunk.pointer("/choices/0/delta").unwrap_or(&empty);
 
-        if let Some(text) = super::chat_reasoning_text(&delta) {
+        if let Some(text) = super::chat_reasoning_text(delta) {
             // 上一段思考已经签过名（`SignedThinking`）时 ensure_block 另起一块，签名各归各的
             self.ensure_block(Block::Thinking, &mut out);
-            let ev = json!({"type": "content_block_delta", "index": self.block_index,
-                "delta": {"type": "thinking_delta", "thinking": text}});
-            out.push(Ok(named(
+            let ev = BlockDeltaEnvelope {
+                kind: "content_block_delta",
+                index: self.block_index,
+                delta: ThinkingDelta {
+                    kind: "thinking_delta",
+                    thinking: text,
+                },
+            };
+            out.push(Ok(named_typed(
                 "content_block_delta",
                 &ev,
                 true,
@@ -556,24 +592,36 @@ impl OaiStreamToAnthropic {
             )));
         }
         // Responses 上游的推理密文 → 这段思考的签名（见非流式 `response_openai_to_anthropic`）
-        for signature in super::encrypted_reasoning(&delta) {
+        for signature in super::encrypted_reasoning(delta) {
             self.ensure_block(Block::Thinking, &mut out);
-            let ev = json!({"type": "content_block_delta", "index": self.block_index,
-                "delta": {"type": "signature_delta", "signature": signature}});
-            out.push(Ok(named("content_block_delta", &ev, false, 0, None)));
+            let ev = BlockDeltaEnvelope {
+                kind: "content_block_delta",
+                index: self.block_index,
+                delta: SignatureDelta {
+                    kind: "signature_delta",
+                    signature,
+                },
+            };
+            out.push(Ok(named_typed("content_block_delta", &ev, false, 0, None)));
             self.block = Block::SignedThinking;
         }
 
-        self.refused |= refused(&delta);
+        self.refused |= refused(delta);
         for text in ["content", "refusal"]
             .into_iter()
             .filter_map(|field| delta.get(field).and_then(Value::as_str))
             .filter(|text| !text.is_empty())
         {
             self.ensure_block(Block::Text, &mut out);
-            let ev = json!({"type": "content_block_delta", "index": self.block_index,
-                "delta": {"type": "text_delta", "text": text}});
-            out.push(Ok(named(
+            let ev = BlockDeltaEnvelope {
+                kind: "content_block_delta",
+                index: self.block_index,
+                delta: TextDelta {
+                    kind: "text_delta",
+                    text,
+                },
+            };
+            out.push(Ok(named_typed(
                 "content_block_delta",
                 &ev,
                 true,
@@ -616,9 +664,15 @@ impl OaiStreamToAnthropic {
                 .and_then(Value::as_str)
                 .filter(|s| !s.is_empty())
             {
-                let ev = json!({"type":"content_block_delta","index":block_index,
-                    "delta":{"type":"input_json_delta","partial_json":args}});
-                out.push(Ok(named(
+                let ev = BlockDeltaEnvelope {
+                    kind: "content_block_delta",
+                    index: block_index,
+                    delta: InputJsonDelta {
+                        kind: "input_json_delta",
+                        partial_json: args,
+                    },
+                };
+                out.push(Ok(named_typed(
                     "content_block_delta",
                     &ev,
                     true,
@@ -716,8 +770,18 @@ fn named(
     content_chars: usize,
     usage: Option<UsageProbe>,
 ) -> ChatEvent {
+    named_typed(event, data, has_output, content_chars, usage)
+}
+
+fn named_typed<T: serde::Serialize>(
+    event: &str,
+    data: &T,
+    has_output: bool,
+    content_chars: usize,
+    usage: Option<UsageProbe>,
+) -> ChatEvent {
     ChatEvent::Data {
-        raw: data.to_string(),
+        raw: serde_json::to_string(data).unwrap_or_default(),
         event: Some(event.to_owned()),
         has_output,
         content_chars,

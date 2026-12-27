@@ -68,6 +68,136 @@ impl ResponsesStreamToChat {
         }
     }
 
+    fn emit_text_delta(
+        &mut self,
+        kind: &str,
+        delta: &str,
+        item_id: Option<&str>,
+    ) -> Vec<Result<ChatEvent, UpstreamError>> {
+        #[derive(serde::Serialize)]
+        struct ContentDelta<'a> {
+            #[serde(skip_serializing_if = "Option::is_none")]
+            role: Option<&'static str>,
+            content: &'a str,
+        }
+        #[derive(serde::Serialize)]
+        struct RefusalDelta<'a> {
+            #[serde(skip_serializing_if = "Option::is_none")]
+            role: Option<&'static str>,
+            refusal: &'a str,
+        }
+        #[derive(serde::Serialize)]
+        struct ReasoningDelta<'a> {
+            #[serde(skip_serializing_if = "Option::is_none")]
+            role: Option<&'static str>,
+            reasoning_content: &'a str,
+        }
+        let role = if self.sent_role {
+            None
+        } else {
+            self.sent_role = true;
+            Some("assistant")
+        };
+        let chars = delta.chars().count();
+        match kind {
+            "response.output_text.delta" => {
+                if let Some(id) = item_id
+                    && !self.streamed_text_items.contains(id)
+                {
+                    self.streamed_text_items.insert(id.to_owned());
+                }
+                vec![Ok(self.delta_chunk_typed(
+                    &ContentDelta {
+                        role,
+                        content: delta,
+                    },
+                    chars,
+                ))]
+            }
+            "response.refusal.delta" => {
+                if let Some(id) = item_id
+                    && !self.streamed_refusal_items.contains(id)
+                {
+                    self.streamed_refusal_items.insert(id.to_owned());
+                }
+                vec![Ok(self.delta_chunk_typed(
+                    &RefusalDelta {
+                        role,
+                        refusal: delta,
+                    },
+                    chars,
+                ))]
+            }
+            _ => {
+                if let Some(id) = item_id
+                    && !self.streamed_reasoning_items.contains(id)
+                {
+                    self.streamed_reasoning_items.insert(id.to_owned());
+                }
+                vec![Ok(self.delta_chunk_typed(
+                    &ReasoningDelta {
+                        role,
+                        reasoning_content: delta,
+                    },
+                    chars,
+                ))]
+            }
+        }
+    }
+
+    /// 热路径：文本 / 拒答 / 推理增量事件占流帧 98%+，走借用结构 + 直出序列化，免双向 Value DOM 分配。
+    fn try_fast_delta(
+        &mut self,
+        raw: &str,
+        event_name: Option<&str>,
+    ) -> Option<Vec<Result<ChatEvent, UpstreamError>>> {
+        #[derive(serde::Deserialize)]
+        struct FastTextDelta<'a> {
+            #[serde(
+                default,
+                borrow,
+                rename = "type",
+                deserialize_with = "crate::json_probe::opt_str"
+            )]
+            kind: Option<std::borrow::Cow<'a, str>>,
+            #[serde(default, borrow, deserialize_with = "crate::json_probe::opt_str")]
+            delta: Option<std::borrow::Cow<'a, str>>,
+            #[serde(default, borrow, deserialize_with = "crate::json_probe::opt_str")]
+            item_id: Option<std::borrow::Cow<'a, str>>,
+        }
+        if !matches!(
+            event_name,
+            Some(
+                "response.output_text.delta"
+                    | "response.refusal.delta"
+                    | "response.reasoning_summary_text.delta"
+                    | "response.reasoning_text.delta"
+            )
+        ) {
+            return None;
+        }
+        let fast = serde_json::from_str::<FastTextDelta<'_>>(raw).ok()?;
+        let kind = fast
+            .kind
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .or(event_name)
+            .unwrap_or("");
+        if !matches!(
+            kind,
+            "response.output_text.delta"
+                | "response.refusal.delta"
+                | "response.reasoning_summary_text.delta"
+                | "response.reasoning_text.delta"
+        ) {
+            return None;
+        }
+        let Some(delta) = fast.delta.as_deref().filter(|s| !s.is_empty()) else {
+            return Some(Vec::new());
+        };
+        Some(self.emit_text_delta(kind, delta, fast.item_id.as_deref()))
+    }
+
     fn handle_event(
         &mut self,
         raw: &str,
@@ -75,6 +205,9 @@ impl ResponsesStreamToChat {
     ) -> Vec<Result<ChatEvent, UpstreamError>> {
         if raw.trim().is_empty() {
             return Vec::new();
+        }
+        if let Some(fast) = self.try_fast_delta(raw, event_name) {
+            return fast;
         }
         let Ok(ev) = serde_json::from_str::<Value>(raw) else {
             return vec![Err(UpstreamError::Stream("responses_event_json".into()))];
@@ -93,7 +226,10 @@ impl ResponsesStreamToChat {
                 }
                 Vec::new()
             }
-            "response.output_text.delta" => {
+            "response.output_text.delta"
+            | "response.refusal.delta"
+            | "response.reasoning_summary_text.delta"
+            | "response.reasoning_text.delta" => {
                 let Some(delta) = ev
                     .get("delta")
                     .and_then(Value::as_str)
@@ -101,45 +237,7 @@ impl ResponsesStreamToChat {
                 else {
                     return Vec::new();
                 };
-                if let Some(id) = ev.get("item_id").and_then(Value::as_str) {
-                    self.streamed_text_items.insert(id.to_owned());
-                }
-                vec![Ok(self.delta_chunk(
-                    json!({"content": delta}),
-                    delta.chars().count(),
-                ))]
-            }
-            "response.refusal.delta" => {
-                let Some(delta) = ev
-                    .get("delta")
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.is_empty())
-                else {
-                    return Vec::new();
-                };
-                if let Some(id) = ev.get("item_id").and_then(Value::as_str) {
-                    self.streamed_refusal_items.insert(id.to_owned());
-                }
-                vec![Ok(self.delta_chunk(
-                    json!({"refusal": delta}),
-                    delta.chars().count(),
-                ))]
-            }
-            "response.reasoning_summary_text.delta" | "response.reasoning_text.delta" => {
-                let Some(delta) = ev
-                    .get("delta")
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.is_empty())
-                else {
-                    return Vec::new();
-                };
-                if let Some(id) = ev.get("item_id").and_then(Value::as_str) {
-                    self.streamed_reasoning_items.insert(id.to_owned());
-                }
-                vec![Ok(self.delta_chunk(
-                    json!({"reasoning_content": delta}),
-                    delta.chars().count(),
-                ))]
+                self.emit_text_delta(kind, delta, ev.get("item_id").and_then(Value::as_str))
             }
             "response.output_item.added" => self.handle_item_added(&ev),
             "response.function_call_arguments.delta" => self.handle_tool_args_delta(&ev),
@@ -415,6 +513,41 @@ impl ResponsesStreamToChat {
         });
         ChatEvent::Data {
             raw: chunk.to_string(),
+            event: None,
+            has_output: true,
+            content_chars,
+            usage: None,
+        }
+    }
+
+    fn delta_chunk_typed<D: serde::Serialize>(&self, delta: &D, content_chars: usize) -> ChatEvent {
+        #[derive(serde::Serialize)]
+        struct Choice<'a, D: serde::Serialize> {
+            index: u8,
+            delta: &'a D,
+            finish_reason: Option<&'static str>,
+        }
+        #[derive(serde::Serialize)]
+        struct Chunk<'a, D: serde::Serialize> {
+            id: &'a str,
+            object: &'static str,
+            created: i64,
+            model: &'a str,
+            choices: [Choice<'a, D>; 1],
+        }
+        let chunk = Chunk {
+            id: &self.id,
+            object: "chat.completion.chunk",
+            created: self.created,
+            model: &self.model,
+            choices: [Choice {
+                index: 0,
+                delta,
+                finish_reason: None,
+            }],
+        };
+        ChatEvent::Data {
+            raw: serde_json::to_string(&chunk).unwrap_or_default(),
             event: None,
             has_output: true,
             content_chars,

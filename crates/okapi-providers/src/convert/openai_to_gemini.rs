@@ -461,6 +461,15 @@ impl GeminiStreamState {
         &mut self,
         item: Result<String, UpstreamError>,
     ) -> Vec<Result<ChatEvent, UpstreamError>> {
+        #[derive(serde::Serialize)]
+        struct ReasoningDelta<'a> {
+            reasoning_content: &'a str,
+        }
+        #[derive(serde::Serialize)]
+        struct ContentDelta<'a> {
+            content: &'a str,
+        }
+
         let data = match item {
             Ok(data) => data,
             Err(err) => return vec![Err(err)],
@@ -477,8 +486,10 @@ impl GeminiStreamState {
         let (text, reasoning, tool_calls) = collect_parts(&src);
         if !reasoning.is_empty() {
             let chars = reasoning.chars().count();
-            out.push(Ok(self.chunk(
-                &json!({"reasoning_content": reasoning}),
+            out.push(Ok(self.chunk_typed(
+                &ReasoningDelta {
+                    reasoning_content: &reasoning,
+                },
                 None,
                 true,
                 chars,
@@ -487,8 +498,8 @@ impl GeminiStreamState {
         }
         if !text.is_empty() {
             let chars = text.chars().count();
-            out.push(Ok(self.chunk(
-                &json!({"content": text}),
+            out.push(Ok(self.chunk_typed(
+                &ContentDelta { content: &text },
                 None,
                 true,
                 chars,
@@ -554,15 +565,44 @@ impl GeminiStreamState {
         content_chars: usize,
         usage: Option<UsageProbe>,
     ) -> ChatEvent {
-        let chunk = json!({
-            "id": "gemini",
-            "object": "chat.completion.chunk",
-            "created": self.created,
-            "model": self.model,
-            "choices": [{"index": 0, "delta": delta, "finish_reason": finish_reason}],
-        });
+        self.chunk_typed(delta, finish_reason, has_output, content_chars, usage)
+    }
+
+    fn chunk_typed<D: serde::Serialize>(
+        &self,
+        delta: &D,
+        finish_reason: Option<&str>,
+        has_output: bool,
+        content_chars: usize,
+        usage: Option<UsageProbe>,
+    ) -> ChatEvent {
+        #[derive(serde::Serialize)]
+        struct Choice<'a, D: serde::Serialize> {
+            index: u8,
+            delta: &'a D,
+            finish_reason: Option<&'a str>,
+        }
+        #[derive(serde::Serialize)]
+        struct Chunk<'a, D: serde::Serialize> {
+            id: &'static str,
+            object: &'static str,
+            created: i64,
+            model: &'a str,
+            choices: [Choice<'a, D>; 1],
+        }
+        let chunk = Chunk {
+            id: "gemini",
+            object: "chat.completion.chunk",
+            created: self.created,
+            model: &self.model,
+            choices: [Choice {
+                index: 0,
+                delta,
+                finish_reason,
+            }],
+        };
         ChatEvent::Data {
-            raw: chunk.to_string(),
+            raw: serde_json::to_string(&chunk).unwrap_or_default(),
             event: None,
             has_output,
             content_chars,

@@ -147,6 +147,16 @@ impl ChatStreamToResponses {
         text: &str,
         refusal: bool,
     ) -> Vec<Result<ChatEvent, UpstreamError>> {
+        #[derive(serde::Serialize)]
+        struct TextDelta<'a> {
+            #[serde(rename = "type")]
+            kind: &'static str,
+            item_id: &'static str,
+            output_index: usize,
+            content_index: usize,
+            delta: &'a str,
+            sequence_number: i64,
+        }
         let mut out = Vec::new();
         let output_index = if let Some(index) = self.message_index {
             index
@@ -204,11 +214,18 @@ impl ChatStreamToResponses {
             self.text_buf.push_str(text);
             "response.output_text.delta"
         };
-        let delta = json!({"type": event, "item_id": "msg_0",
-            "output_index": output_index, "content_index": content_index, "delta": text});
-        out.push(Ok(self.named(
+        let seq = self.next_seq();
+        let delta = TextDelta {
+            kind: event,
+            item_id: "msg_0",
+            output_index,
+            content_index,
+            delta: text,
+            sequence_number: seq,
+        };
+        out.push(Ok(named_serialized(
             event,
-            delta,
+            &delta,
             true,
             text.chars().count(),
             None,
@@ -217,6 +234,16 @@ impl ChatStreamToResponses {
     }
 
     fn on_reasoning(&mut self, text: &str) -> Vec<Result<ChatEvent, UpstreamError>> {
+        #[derive(serde::Serialize)]
+        struct ReasoningDelta<'a> {
+            #[serde(rename = "type")]
+            kind: &'static str,
+            item_id: &'static str,
+            output_index: usize,
+            summary_index: u8,
+            delta: &'a str,
+            sequence_number: i64,
+        }
         if self.reasoning_buf.len().saturating_add(text.len()) > 16 * 1024 * 1024 {
             return vec![Err(UpstreamError::Stream("reasoning_summary_limit".into()))];
         }
@@ -248,11 +275,18 @@ impl ChatStreamToResponses {
             index
         };
         self.reasoning_buf.push_str(text);
-        let delta = json!({"type":"response.reasoning_summary_text.delta","item_id":"rs_0",
-            "output_index":index,"summary_index":0,"delta":text});
-        out.push(Ok(self.named(
+        let seq = self.next_seq();
+        let delta = ReasoningDelta {
+            kind: "response.reasoning_summary_text.delta",
+            item_id: "rs_0",
+            output_index: index,
+            summary_index: 0,
+            delta: text,
+            sequence_number: seq,
+        };
+        out.push(Ok(named_serialized(
             "response.reasoning_summary_text.delta",
-            delta,
+            &delta,
             true,
             text.chars().count(),
             None,
@@ -261,6 +295,15 @@ impl ChatStreamToResponses {
     }
 
     fn on_tools(&mut self, chunk: &Value) -> Vec<Result<ChatEvent, UpstreamError>> {
+        #[derive(serde::Serialize)]
+        struct ToolArgsDelta<'a> {
+            #[serde(rename = "type")]
+            kind: &'static str,
+            item_id: &'a str,
+            output_index: usize,
+            delta: &'a str,
+            sequence_number: i64,
+        }
         let mut out = Vec::new();
         for delta in chunk
             .pointer("/choices/0/delta/tool_calls")
@@ -306,10 +349,19 @@ impl ChatStreamToResponses {
                         return vec![Err(UpstreamError::Stream("tool_arguments_limit".into()))];
                     }
                     tool.arguments.push_str(args);
-                    let payload = json!({"type":"response.function_call_arguments.delta","item_id":format!("fc_{index}"),"output_index":tool.output_index,"delta":args});
-                    out.push(Ok(self.named(
+                    let output_index = tool.output_index;
+                    let item_id = format!("fc_{index}");
+                    let seq = self.next_seq();
+                    let payload = ToolArgsDelta {
+                        kind: "response.function_call_arguments.delta",
+                        item_id: &item_id,
+                        output_index,
+                        delta: args,
+                        sequence_number: seq,
+                    };
+                    out.push(Ok(named_serialized(
                         "response.function_call_arguments.delta",
-                        payload,
+                        &payload,
                         true,
                         args.chars().count(),
                         None,
@@ -460,6 +512,12 @@ impl ChatStreamToResponses {
         out
     }
 
+    fn next_seq(&mut self) -> i64 {
+        let seq = self.seq;
+        self.seq += 1;
+        seq
+    }
+
     fn named(
         &mut self,
         event: &str,
@@ -470,16 +528,26 @@ impl ChatStreamToResponses {
     ) -> ChatEvent {
         // sequence_number：Responses SSE 规范字段（客户端断点续传参考）。按值收：每个事件都要发，
         // 不必为插这一个字段把整棵树深拷贝一遍
+        let seq = self.next_seq();
         if let Some(obj) = data.as_object_mut() {
-            obj.insert("sequence_number".into(), json!(self.seq));
+            obj.insert("sequence_number".into(), json!(seq));
         }
-        self.seq += 1;
-        ChatEvent::Data {
-            raw: data.to_string(),
-            event: Some(event.to_owned()),
-            has_output,
-            content_chars,
-            usage,
-        }
+        named_serialized(event, &data, has_output, content_chars, usage)
+    }
+}
+
+fn named_serialized<T: serde::Serialize>(
+    event: &str,
+    data: &T,
+    has_output: bool,
+    content_chars: usize,
+    usage: Option<UsageProbe>,
+) -> ChatEvent {
+    ChatEvent::Data {
+        raw: serde_json::to_string(data).unwrap_or_default(),
+        event: Some(event.to_owned()),
+        has_output,
+        content_chars,
+        usage,
     }
 }

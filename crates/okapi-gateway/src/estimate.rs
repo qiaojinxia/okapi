@@ -48,12 +48,16 @@ fn cl100k() -> Option<&'static CoreBPE> {
 /// o200k 是当代 OpenAI 系（gpt-4o / o 系列 / gpt-5）的编码，也是 Anthropic /
 /// Gemini 这些"没有本地分词器"的模型的默认近似——它对中文的切分比 cl100k 更
 /// 接近现代模型的实际行为。cl100k 只留给明确的老模型（gpt-4 / gpt-3.5 / embedding）。
+fn starts_with_ignore_ascii_case(text: &str, prefix: &str) -> bool {
+    text.len() >= prefix.len()
+        && text.as_bytes()[..prefix.len()].eq_ignore_ascii_case(prefix.as_bytes())
+}
+
 fn encoding_for(model: &str) -> Option<&'static CoreBPE> {
-    let m = model.to_ascii_lowercase();
-    let legacy = m.starts_with("gpt-4-")
-        || m == "gpt-4"
-        || m.starts_with("gpt-3.5")
-        || m.starts_with("text-embedding");
+    let legacy = starts_with_ignore_ascii_case(model, "gpt-4-")
+        || model.eq_ignore_ascii_case("gpt-4")
+        || starts_with_ignore_ascii_case(model, "gpt-3.5")
+        || starts_with_ignore_ascii_case(model, "text-embedding");
     if legacy { cl100k() } else { o200k() }
 }
 
@@ -165,7 +169,10 @@ pub async fn estimate_prompt_tokens_offloaded<S: AsRef<str>>(
     let plan = plan(&texts);
     let bytes: usize = plan.slices.iter().map(|s| s.len()).sum();
     if bytes <= INLINE_TOKENIZE_BYTES {
-        return estimate_prompt_tokens(model, segments, message_count);
+        return with_overhead(
+            scale(tokenize(bpe, &plan.slices), bytes, plan.total, plan.sampled),
+            message_count,
+        );
     }
     let owned: Vec<String> = plan.slices.iter().map(|s| (*s).to_owned()).collect();
     let tokens = match tokio::task::spawn_blocking(move || tokenize(bpe, &owned)).await {
@@ -284,14 +291,33 @@ pub fn resolve_usage(
     density: u32,
     trust: bool,
 ) -> Result<TokenUsage, okapi_domain::DomainError> {
+    resolve_usage_lazy(probe, prompt, || chars, density, trust)
+}
+
+/// 懒计算 `content_chars` 版 [`resolve_usage`]：当可信上游已完整回传 `completion_tokens` 时
+/// 直接跳过整包非流式响应体的 JSON DOM 解析与字符统计。
+pub fn resolve_usage_lazy<F>(
+    probe: Option<okapi_api::UsageProbe>,
+    prompt: u32,
+    chars: F,
+    density: u32,
+    trust: bool,
+) -> Result<TokenUsage, okapi_domain::DomainError>
+where
+    F: FnOnce() -> usize,
+{
     let Some(probe) = probe else {
-        return Ok(fallback_usage(prompt, chars, density));
+        return Ok(fallback_usage(prompt, chars(), density));
     };
-    let usage = probe.with_estimates(prompt, estimate_completion_tokens(chars, density))?;
+    if trust && !probe.missing_completion {
+        return probe.with_estimates(prompt, 0);
+    }
+    let content_chars = chars();
+    let usage = probe.with_estimates(prompt, estimate_completion_tokens(content_chars, density))?;
     Ok(if trust {
         usage
     } else {
-        recount_untrusted(usage, prompt, chars, density)
+        recount_untrusted(usage, prompt, content_chars, density)
     })
 }
 

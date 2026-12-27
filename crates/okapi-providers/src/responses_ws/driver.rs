@@ -66,6 +66,8 @@ impl Driver {
         lifetime: Instant,
     ) -> Failure {
         let mut idle = Instant::now() + timeouts.idle;
+        let lifetime_sleep = tokio::time::sleep_until(lifetime);
+        tokio::pin!(lifetime_sleep);
         loop {
             if *closed.borrow() {
                 return Failure::Stream("responses_ws_closed");
@@ -76,7 +78,7 @@ impl Driver {
                 Ok(false) => {}
             }
             tokio::select! {
-                () = tokio::time::sleep_until(lifetime) => return Failure::Stream("websocket_connection_limit_reached"),
+                () = &mut lifetime_sleep => return Failure::Stream("websocket_connection_limit_reached"),
                 () = tokio::time::sleep_until(idle) => return Failure::Timeout,
                 _ = closed.changed() => return Failure::Stream("responses_ws_closed"),
                 command = commands.recv() => match command {
@@ -161,21 +163,76 @@ impl Driver {
         Ok(started)
     }
 
-    async fn event(&mut self, raw: &str, deadline: Duration) -> Result<(), Failure> {
+    fn parse_event_meta(raw: &str) -> Result<(String, bool, Lane, Option<Value>), Failure> {
+        #[derive(serde::Deserialize)]
+        struct ErrorCode<'a> {
+            #[serde(default, borrow, deserialize_with = "crate::json_probe::opt_str")]
+            code: Option<std::borrow::Cow<'a, str>>,
+        }
+        #[derive(serde::Deserialize)]
+        struct ResponseId {
+            #[serde(default, deserialize_with = "super::some_value")]
+            id: Option<Value>,
+        }
+        #[derive(serde::Deserialize)]
+        struct WsEventProbe<'a> {
+            #[serde(
+                default,
+                borrow,
+                rename = "type",
+                deserialize_with = "crate::json_probe::opt_str"
+            )]
+            kind: Option<std::borrow::Cow<'a, str>>,
+            #[serde(default, borrow)]
+            error: Option<ErrorCode<'a>>,
+            #[serde(default, deserialize_with = "super::some_value")]
+            stream_id: Option<Value>,
+            #[serde(default)]
+            response: Option<ResponseId>,
+            #[serde(default, deserialize_with = "super::some_value")]
+            response_id: Option<Value>,
+        }
+        // 热路径只解析路由/校验字段，免在每条 WS 增量帧上构建整棵 Value DOM；
+        // 非标准字段形态（如 error/response 非对象）回退 Value 保原错误语义。
+        if let Ok(probe) = serde_json::from_str::<WsEventProbe<'_>>(raw) {
+            let kind = probe
+                .kind
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .ok_or(Failure::Stream("responses_ws_invalid_event"))?
+                .to_owned();
+            let limit_reached = probe.error.as_ref().and_then(|e| e.code.as_deref())
+                == Some("websocket_connection_limit_reached");
+            let lane = Lane::from_opt(probe.stream_id.as_ref())
+                .map_err(|_| Failure::Stream("responses_ws_invalid_stream_id"))?;
+            let id_value = probe.response.and_then(|r| r.id).or(probe.response_id);
+            return Ok((kind, limit_reached, lane, id_value));
+        }
         let value: Value =
             serde_json::from_str(raw).map_err(|_| Failure::Stream("responses_ws_invalid_event"))?;
         let kind = value
             .get("type")
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty())
-            .ok_or(Failure::Stream("responses_ws_invalid_event"))?;
-        if value.pointer("/error/code").and_then(Value::as_str)
-            == Some("websocket_connection_limit_reached")
-        {
-            return Err(Failure::Stream("websocket_connection_limit_reached"));
-        }
+            .ok_or(Failure::Stream("responses_ws_invalid_event"))?
+            .to_owned();
+        let limit_reached = value.pointer("/error/code").and_then(Value::as_str)
+            == Some("websocket_connection_limit_reached");
         let lane =
             Lane::read(&value).map_err(|_| Failure::Stream("responses_ws_invalid_stream_id"))?;
+        let id_value = value
+            .pointer("/response/id")
+            .or_else(|| value.get("response_id"))
+            .cloned();
+        Ok((kind, limit_reached, lane, id_value))
+    }
+
+    async fn event(&mut self, raw: &str, deadline: Duration) -> Result<(), Failure> {
+        let (kind, limit_reached, lane, id_value) = Self::parse_event_meta(raw)?;
+        let kind = kind.as_str();
+        if limit_reached {
+            return Err(Failure::Stream("websocket_connection_limit_reached"));
+        }
         let turn = self
             .active
             .get_mut(&lane)
@@ -184,10 +241,7 @@ impl Driver {
             kind,
             "response.completed" | "response.incomplete" | "response.failed" | "error"
         );
-        let id_value = value
-            .pointer("/response/id")
-            .or_else(|| value.get("response_id"));
-        let id = id_value.and_then(Value::as_str);
+        let id = id_value.as_ref().and_then(Value::as_str);
         if id_value.is_some() && id.is_none() {
             return Err(Failure::Stream("responses_ws_response_id_mismatch"));
         }

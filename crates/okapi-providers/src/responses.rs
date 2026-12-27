@@ -464,9 +464,9 @@ pub async fn send_responses_at(
         }))
     } else {
         let body = crate::openai::response_bytes(resp, Some(crate::limits::MAX_BODY)).await?;
-        let usage = serde_json::from_slice::<Value>(&body)
+        let usage = serde_json::from_slice::<TerminalResponseUsage>(&body)
             .ok()
-            .and_then(|v| usage_from_responses(v.get("usage")));
+            .and_then(|v| usage_from_responses(v.usage.as_ref()));
         Ok(ChatResponse::Json {
             status,
             upstream_request_id,

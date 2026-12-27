@@ -7,7 +7,7 @@ use crate::types::ChatEvent;
 use bytes::Bytes;
 use eventsource_stream::Eventsource;
 use futures::{Stream, StreamExt};
-use okapi_api::{ChunkProbe, UsageProbe};
+use okapi_api::{ChunkStatsProbe, UsageProbe};
 use std::pin::Pin;
 
 use crate::http::NON_STREAM_TIMEOUT;
@@ -621,11 +621,11 @@ fn parse_event(data: &str) -> ChatEvent {
     if data.trim() == "[DONE]" {
         return ChatEvent::Done;
     }
-    if let Ok(probe) = serde_json::from_str::<ChunkProbe>(data) {
+    if let Ok(probe) = serde_json::from_str::<ChunkStatsProbe>(data) {
         return ChatEvent::Data {
             event: None,
-            has_output: probe.has_output(),
-            content_chars: probe.content_chars(),
+            has_output: probe.has_output,
+            content_chars: probe.content_chars,
             usage: probe.usage,
             raw: data.to_owned(),
         };
