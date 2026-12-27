@@ -311,6 +311,24 @@ pub(crate) fn validate_rate_caps(
     Ok(())
 }
 
+/// 改完 key 之后让新值立刻生效：先落库后失效，并发回源读到的必是新值。
+/// 动了累计限额还要作废已发出的预算租约；作废失败不回滚也不报错——旧租约最长再活 60 秒。
+pub(crate) async fn after_key_patch(
+    state: &CoreState,
+    touched: &okapi_store::admin::TouchedApiKey,
+    patch: &okapi_store::admin::ApiKeyPatch,
+) {
+    state.sched.auth_del(&touched.key_hash).await;
+    if patch.quota_micro.is_some()
+        && let Err(error) = state
+            .ledger
+            .revoke_admission_leases(&state.pg, touched.user_id)
+            .await
+    {
+        tracing::warn!(user_id = touched.user_id, %error, "key budget lease not revoked cleanly; it expires within a minute");
+    }
+}
+
 pub(crate) fn validate_key_limits(
     quota: Option<i64>,
     expires: Option<chrono::DateTime<chrono::Utc>>,
@@ -505,8 +523,7 @@ pub async fn patch_key(
     let Some(touched) = touched else {
         return Err(AppError::new(StatusCode::NOT_FOUND, codes::NOT_FOUND));
     };
-    // 先落库后失效：并发回源读到的必是新值
-    state.sched.auth_del(&touched.key_hash).await;
+    after_key_patch(&state, &touched, &patch).await;
     audit_self_key_update(&state, &key, id, prev.as_ref(), &patch).await;
     Ok(Json(json!({ "ok": true, "key_id": id })))
 }

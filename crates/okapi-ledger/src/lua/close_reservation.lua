@@ -1,10 +1,14 @@
 -- Redis cannot roll back a script after an error. Preflight every value and
 -- arithmetic result before changing money, deleting the receipt or releasing a slot.
-local function close_reservation(balance_key, concurrency_key, id, key, actual_raw, expected_pool, expected_epoch)
+local function close_reservation(balance_key, concurrency_key, lease_key, id, key, actual_raw, expected_pool, expected_epoch)
     local field = 'r:' .. id
     local raw = redis.call('HGET', balance_key, field)
     if not raw then
-        if actual_raw then return {0, 'NO_RESERVATION'} end
+        if actual_raw then
+            -- 账已落 PG，而预扣早被清理：这笔实际花费没法记进预算租约，作废它让下个请求按 PG 重算。
+            key_lease_drop(lease_key, key)
+            return {0, 'NO_RESERVATION'}
+        end
         local balance = redis.call('HGET', balance_key, 'avail') or '0'
         if not ledger_integer(balance, true) then return {0, 'SETTLEMENT_STATE_INVALID'} end
         return {1, '0', balance, 0, 0}
@@ -31,11 +35,13 @@ local function close_reservation(balance_key, concurrency_key, id, key, actual_r
         end
     end
     local delta = receipt.amount - actual
+    local budget_delta = delta
     if receipt.epoch and receipt.epoch ~= epoch then delta = 0 end
     if not ledger_add(balance, delta) then return {0, 'SETTLEMENT_STATE_INVALID'} end
     local delta_raw = ledger_decimal(delta)
     redis.call('HINCRBY', balance_key, receipt.field, delta_raw)
     redis.call('HDEL', balance_key, field)
+    key_lease_adjust(lease_key, key, budget_delta)
     -- 并发键挂 3600s TTL、而预扣最长 600s（RESERVATION_TTL_MS）：正常结算时槽一定还在。
     -- 键已过期（sweep 严重滞后）就没有槽可放，不减；`> 0` 守卫保证计数不会被减成负数，
     -- 晚到的结算最多让重建后的计数短暂少 1，在途请求都结算完就归位，不会永久漂移。

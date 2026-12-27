@@ -321,7 +321,19 @@ async fn submit(state: &AppState, req: Request, id: Uuid) -> Result<Batch, AppEr
                 .min(8),
             ..store::Limits::default()
         },
-        || admission.check(),
+        || async {
+            // 此刻持有这个用户的账本锁、冻结记录还没写：先作废预扣租约，之后的普通请求
+            // 就得排在这把锁后面，按含有这笔冻结的 PG 现值核对额度。
+            state
+                .ledger
+                .invalidate_admission_fast_path(key.user_id)
+                .await
+                .map_err(|error| {
+                    tracing::warn!(user_id = key.user_id, %error, "batch admission could not revoke leases");
+                    store::Error::AdmissionUnavailable
+                })?;
+            admission.check().await
+        },
     )
     .await
     .map_err(map_store)?;

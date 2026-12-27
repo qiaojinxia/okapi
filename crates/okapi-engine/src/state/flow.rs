@@ -64,8 +64,8 @@ impl AppState {
         Ok(())
     }
 
-    /// 预扣准入：无限额 key 优先走零 PG Redis 快路径（无进程内锁排队、无 PG 连接占用）；
-    /// 快路径租约缺失/过期或限额 key 再在进程内按用户排队，轮到了才拿 PG 连接与用户锁（见 `user_turns`）。
+    /// 预扣准入：优先走零 PG Redis 快路径（无进程内锁排队、无 PG 连接占用）；租约缺失/过期、
+    /// 限额 key 的预算租约装不下，才在进程内按用户排队，轮到了再拿 PG 连接与用户锁（见 `user_turns`）。
     /// 所有计费端点都经这里，单个高并发用户不能把全站连接池耗在等锁上。
     pub async fn reserve_for_key(
         &self,
@@ -74,7 +74,7 @@ impl AppState {
         now: chrono::DateTime<chrono::Utc>,
     ) -> Result<okapi_ledger::ReserveOutcome, okapi_ledger::LedgerError> {
         let outcome =
-            if !limited && let Some(outcome) = self.ledger.try_reserve_fast(request, now).await? {
+            if let Some(outcome) = self.ledger.try_reserve_fast(limited, request, now).await? {
                 outcome
             } else {
                 let _turn = self

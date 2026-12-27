@@ -27,8 +27,8 @@ pub(super) use self::groups::ensure_selectable;
 pub use self::groups::{aff, groups};
 pub use self::keys::{PatchKeyReq, delete_key, keys, patch_key, rotate_key};
 pub(super) use self::keys::{
-    normalize_ip_allowlist, normalize_scopes, resolve_allowlist, validate_budget_cap,
-    validate_key_limits, validate_rate_caps,
+    after_key_patch, normalize_ip_allowlist, normalize_scopes, resolve_allowlist,
+    validate_budget_cap, validate_key_limits, validate_rate_caps,
 };
 pub use self::redeem::{RedeemReq, redeem};
 

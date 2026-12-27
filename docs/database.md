@@ -740,6 +740,8 @@ PG 只服务**点查与账本**（鉴权回源、CRUD、事件重放对账）；
 | `pwreset:<sha256(token)>` | STRING | 30min | 找回密码 token → user_id（明文 token 只出现在邮件链接里；重设成功即 DEL） |
 | `redeem:ip:<batch_id>:<ip>` | STRING | 7d | 兑换码同批次单 IP 核销计数（max_per_ip 闸；IP 取 CDN 头，直连无头不限；翻转失败回退） |
 | `crl:<scope>:<ip>` | STRING | 60s | 关键接口每 IP 固定窗限流（login/register/totp/setup/redeem/email_code/password_forgot/password_reset/invalid_api_key；settings.critical_rate_limits 覆写缺省，对齐 new-api rc.24） |
+| `clean:{<uid>}` | STRING | ≤ 60s | 零 PG 准入租约：值为截止 unix 秒。慢路径持 UserGuard 核对完恢复队列与余额有效期后写入；改余额 / 订阅 / 有效期 / 持久冻结 / key 限额前删除 |
+| `kb:{<uid>}` | HASH | ≤ 60s | 限额 key 的预算租约：字段 `<key_id>` → `<remaining_micro>\|<until_unix>`，remaining = 限额 − 已结算 − 持久冻结 − 本 key 在途。与 `clean:{<uid>}` 同写、同一条 DEL 作废；预扣 / 结算 / 退款在各自脚本里同步增减。只会偏少不会偏多，装不下就退回 PG 重算，没有常驻计数器 |
 | `conc:{<uid>}:k:<key_id>` | STRING | 1h 泄漏保护 | key 级在途并发（api_keys.max_concurrency） |
 | `conc:ck:{<channel_key_id>}:v2` | ZSET | 成员 90s / 键 2× | 渠道 key 在途并发租约（member = 请求租约，score = Redis 服务器时钟的到期毫秒；准入先 ZREMRANGEBYSCORE 清过期）；生成和原生 Token 计数共用。`least_concurrency` 池没设上限的 key 也登记（只计数不拦；对话、媒体端点与 realtime 会话都算），选路时按 ZCOUNT 读在途数 |
 | `conc:px:{<proxy_id>}:v1` | ZSET | 成员 90s 续租 / 键 2× | 出口代理在途并发租约（`proxies.max_concurrency`，§11.41）：与 key 租约一起占，任一满了当「渠道忙」并退回已占的那份；跨 key、跨网关实例共享 |
@@ -785,11 +787,14 @@ PG 只服务**点查与账本**（鉴权回源、CRUD、事件重放对账）；
 
 ```text
 reserve ────────────────────────────────────────────────
-KEYS = bal:{uid}, rl:{uid}:k:<kid>:rpm:<minute>, rl:{uid}:k:<kid>:tpm:<minute>, rl:{uid}:k:<kid>:rpd:<YYYYMMDD>, conc:{uid}:k:<kid>   （全部同槽）
-ARGV = request_id, est_micro, deadline_ms, rpm_cap, tpm_cap, rpd_cap, conc_cap, est_tokens, api_key_id, now_unix_s
+KEYS = bal:{uid}, rl:{uid}:k:<kid>:rpm:<minute>, rl:{uid}:k:<kid>:tpm:<minute>, rl:{uid}:k:<kid>:rpd:<YYYYMMDD>, conc:{uid}:k:<kid>, rl:{uid}:k:<kid>:tpd:<YYYYMMDD>, clean:{uid}, kb:{uid}   （全部同槽）
+ARGV = request_id, est_micro, ttl_ms, rpm_cap, tpm_cap, rpd_cap, conc_cap, tpd_cap, est_tokens, api_key_id, now_unix_s,
+       mode（"fast" 只认租约 / "stamp" 成功后写租约 / 空）, lease_until, lease_ttl, key_budget（空 = 不限额 / "lease" / 十进制预算）
 返回 = {1, balance_after, pool, source_window}     成功；source_window 为订阅周期，钱包/旧无周期为空字符串
        {0, "INSUFFICIENT", balance}                钱包余额不足（订阅池不可用或已耗尽时才到这一步）
        {0, "RATE_LIMITED", which}                  限速/并发超限（不产生任何写入）
+       {0, "SLOW_PATH"}                           mode=fast 且租约缺失、过期或装不下（零写入，按 PG 现值重走）
+       {0, "KEY_QUOTA"}                           限额 key 的预算减去在途后装不下，Rust 返回 LedgerError::KeyQuotaExceeded
        {0, "RESERVATION_EXISTS"}                  同 uid/request_id 的预扣记录已存在（零写入，Rust 返回 LedgerError::ReservationExists）
        {0, "INVALID_RESERVATION"}                 预扣参数非法或越界，Rust 返回 LedgerError::InvalidReservation
        {0, "ADMISSION_STATE_INVALID"}             计数/余额数据异常，Rust 返回 LedgerError::AdmissionStateInvalid
@@ -798,7 +803,7 @@ ARGV = request_id, est_micro, deadline_ms, rpm_cap, tpm_cap, rpd_cap, conc_cap, 
        HSET r:<request_id> = est|deadline|kid|pool（已知订阅周期追加 |w:epoch）；INCR 各计数器；INCR conc
 
 commit ────────────────────────────────────────────────
-KEYS = bal:{uid}, conc:{uid}:k:<kid>
+KEYS = bal:{uid}, conc:{uid}:k:<kid>, kb:{uid}
 ARGV = request_id, actual_micro, api_key_id, expected_pool, expected_epoch（后两项可选；持久结算使用）
 返回 = {1, delta_micro, balance_after, pool, 1}    末项表示确实关闭；同周期 delta = reserved − actual；已换周期 delta = 0
        {0, "NO_RESERVATION"}                       调用方转对账路径（不直接改余额）
@@ -807,10 +812,11 @@ ARGV = request_id, actual_micro, api_key_id, expected_pool, expected_epoch（后
        {0, "SETTLEMENT_STATE_INVALID"}            凭证、余额、并发或计算结果非法
 语义 = 校验凭证、key、金额、周期及全部将修改的状态 → 池 += delta → HDEL → conc>0 才 DECR；
        旧无周期凭据可接受请求保留的 expected_epoch，但它必须等于当前热账本周期；不猜测已过期归属；
-       幂等：重复调用返回 NO_RESERVATION；并发键已过期时不创建负计数
+       幂等：重复调用返回 NO_RESERVATION；并发键已过期时不创建负计数；
+       预算租约加回 reserved − actual；NO_RESERVATION 时这笔花费记不进租约，直接作废它
 
 refund ────────────────────────────────────────────────
-KEYS = bal:{uid}, conc:{uid}:k:<kid>
+KEYS = bal:{uid}, conc:{uid}:k:<kid>, kb:{uid}
 ARGV = request_id, api_key_id
 返回 = {1, released_micro, balance_after, pool, closed}；无预扣字段返回 {1, 0, avail, 0, 0}
        RESERVATION_CONFLICT / SETTLEMENT_STATE_INVALID 同 commit

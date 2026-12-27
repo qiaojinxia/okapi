@@ -2,12 +2,15 @@
 -- KEYS[1] bal:{uid}
 -- KEYS[2] rl:{uid}:k:<kid>:rpm:<bucket>  KEYS[3] rl:{uid}:k:<kid>:tpm:<bucket>
 -- KEYS[4] rl:{uid}:k:<kid>:rpd:<day>     KEYS[5] conc:{uid}:k:<kid>
--- KEYS[6] rl:{uid}:k:<kid>:tpd:<day>     KEYS[7] clean:{uid}（可选：零 PG 快路径租约键，同 {uid} hash-tag）
+-- KEYS[6] rl:{uid}:k:<kid>:tpd:<day>     KEYS[7] clean:{uid}（零 PG 快路径租约）
+-- KEYS[8] kb:{uid}（限额 key 的预算租约，见 key_lease.lua）
 -- ARGV[1] request_id  ARGV[2] est_micro  ARGV[3] ttl_ms（截止时间在脚本里按 Redis TIME 算）
 -- ARGV[4] rpm_cap  ARGV[5] tpm_cap  ARGV[6] rpd_cap  ARGV[7] conc_cap  ARGV[8] tpd_cap
 -- ARGV[9] est_tokens  ARGV[10] api_key_id  ARGV[11] now_unix_s
 -- ARGV[12] mode（可选：'fast' 仅在 clean:{uid} 有效时放行，否则返回 SLOW_PATH；'stamp' 成功后写入 clean:{uid}）
 -- ARGV[13] clean_until_unix（mode='stamp'）  ARGV[14] clean_ttl_secs（mode='stamp'）
+-- ARGV[15] key 预算：'' 不限额；'lease' 只认预算租约（mode='fast'，不够就 SLOW_PATH）；
+--          十进制 = 慢路径刚从 PG 读到的「限额 − 已结算 − 持久冻结」，脚本再减在途后校验
 -- 全部 KEYS 同 {uid} hash-tag（Cluster 单槽原子）。cap<=0 = 不限。
 -- 预扣字段值 = "<est_micro>|<deadline_ms>|<api_key_id>|<pool>"（pool 0 钱包 / 1 订阅池；
 -- 释放时按 kid 归还并发槽、按 pool 回到同一个池）。
@@ -54,6 +57,25 @@ if mode == 'fast' then
     if not sub_until_fast or (sub_until_fast > 0 and now_fast >= sub_until_fast) then
         return {0, 'SLOW_PATH'}
     end
+end
+
+local budget = ARGV[15] or ''
+local budget_left = nil
+if budget == 'lease' then
+    -- 租约缺失、过期或额度不够都不在这里下结论：退回慢路径按 PG 现值重算。
+    -- left <= 0 时连免费请求（est = 0）也不放：已用满的 key 由 PG 判拒绝。
+    local left, till = key_lease_read(KEYS[8], ARGV[10])
+    local now_lease = integer(ARGV[11] or '', false)
+    if mode ~= 'fast' or not left or not now_lease or till <= now_lease or left <= 0 or left < est then
+        return {0, 'SLOW_PATH'}
+    end
+elseif budget ~= '' then
+    local ceiling = integer(budget, false)
+    if not ceiling then return {0, 'INVALID_RESERVATION'} end
+    local reserved = key_reserved(KEYS[1], ARGV[10])
+    if not reserved then return {0, 'ADMISSION_STATE_INVALID'} end
+    budget_left = ceiling - reserved - est
+    if budget_left < 0 then return {0, 'KEY_QUOTA'} end
 end
 
 -- A script is isolated, but Redis does not roll back writes on runtime errors.
@@ -133,11 +155,19 @@ redis.call('INCRBY', KEYS[3], ARGV[9]); if not had_counter[2] then redis.call('E
 redis.call('INCR', KEYS[4]); if not had_counter[3] then redis.call('EXPIRE', KEYS[4], 172800) end
 redis.call('INCR', KEYS[5]); redis.call('EXPIRE', KEYS[5], 3600)
 redis.call('INCRBY', KEYS[6], ARGV[9]); if not had_counter[5] then redis.call('EXPIRE', KEYS[6], 172800) end
+local leased = false
 if mode == 'stamp' and not (sub_until > 0 and now >= sub_until) then
     local clean_until = integer(ARGV[13] or '', false)
     local clean_ttl = integer(ARGV[14] or '', false)
     if clean_until and clean_ttl and clean_ttl > 0 then
         redis.call('SET', KEYS[7], ARGV[13], 'EX', clean_ttl)
+        if budget_left then
+            redis.pcall('HSET', KEYS[8], ARGV[10], ledger_decimal(budget_left) .. '|' .. ARGV[13])
+            redis.pcall('EXPIRE', KEYS[8], clean_ttl)
+            leased = true
+        end
     end
 end
+-- 不带预算的预扣（身份缓存还没跟上限额改动）也要记进已有的租约，否则租约会偏多。
+if not leased then key_lease_adjust(KEYS[8], ARGV[10], -est) end
 return {1, string.format('%.0f', new_bal), pool, epoch}

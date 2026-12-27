@@ -171,7 +171,7 @@ pub async fn patch_api_key(
     let Some(touched) = touched else {
         return Err(AppError::new(StatusCode::NOT_FOUND, codes::NOT_FOUND));
     };
-    state.sched.auth_del(&touched.key_hash).await;
+    super::super::portal::after_key_patch(&state, &touched, &patch).await;
     let (before, after) = super::super::audit_snapshots::diff_fields(prev.as_ref(), &changed);
     audit(
         &state,

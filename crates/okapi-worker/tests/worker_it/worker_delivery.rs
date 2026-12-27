@@ -210,7 +210,10 @@ async fn concurrent_workers_keep_full_batches_bounded_and_statistics_exact() {
     assert_eq!(counts.iter().sum::<i64>(), total);
     let cap = i64::try_from(MAX_ADMIT_BATCH).unwrap();
     assert!(counts.iter().all(|n| *n <= cap), "{counts:?}");
-    assert!(counts.contains(&cap), "积压时应有满批（{cap} 行）：{counts:?}");
+    assert!(
+        counts.contains(&cap),
+        "积压时应有满批（{cap} 行）：{counts:?}"
+    );
     assert!(
         batches
             .iter()

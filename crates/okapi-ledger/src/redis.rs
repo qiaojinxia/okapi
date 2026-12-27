@@ -14,6 +14,8 @@ use uuid::Uuid;
 static RESERVE_SCRIPT: CachedScript = CachedScript::new(concat!(
     include_str!("lua/reservation_state.lua"),
     "\n",
+    include_str!("lua/key_lease.lua"),
+    "\n",
     include_str!("lua/hold_concurrency.lua"),
     "\n",
     include_str!("lua/reserve.lua")
@@ -21,12 +23,16 @@ static RESERVE_SCRIPT: CachedScript = CachedScript::new(concat!(
 static COMMIT_SCRIPT: CachedScript = CachedScript::new(concat!(
     include_str!("lua/reservation_state.lua"),
     "\n",
+    include_str!("lua/key_lease.lua"),
+    "\n",
     include_str!("lua/close_reservation.lua"),
     "\n",
     include_str!("lua/commit.lua")
 ));
 static REFUND_SCRIPT: CachedScript = CachedScript::new(concat!(
     include_str!("lua/reservation_state.lua"),
+    "\n",
+    include_str!("lua/key_lease.lua"),
     "\n",
     include_str!("lua/close_reservation.lua"),
     "\n",
@@ -54,6 +60,8 @@ static SUB_SET_SCRIPT: CachedScript = CachedScript::new(concat!(
 ));
 static KEY_RESERVED_SUM_SCRIPT: CachedScript = CachedScript::new(concat!(
     include_str!("lua/reservation_state.lua"),
+    "\n",
+    include_str!("lua/key_lease.lua"),
     "\n",
     include_str!("lua/key_reserved_sum.lua")
 ));
@@ -206,11 +214,17 @@ pub struct RepairOutcome {
     pub inflight: Money,
 }
 
+/// 预扣走哪条准入路径（`reserve.lua` 的 mode / key 预算两组参数）。
 #[derive(Clone, Copy)]
 enum ReserveMode {
-    Standard,
-    Fast,
-    Stamp { until_unix: i64, ttl_secs: i64 },
+    /// 只认租约：`clean:{uid}` 有效，限额 key 另要 `kb:{uid}` 里余额够；否则退回慢路径。
+    Fast { limited: bool },
+    /// 调用方已按 PG 现值核对过。`lease_until` 有值就写入租约；`key_budget` 是限额 key 的
+    /// 「限额 − 已结算 − 持久冻结」，脚本再减去在途后校验。
+    Verified {
+        lease_until: Option<i64>,
+        key_budget: Option<Money>,
+    },
 }
 
 #[derive(Clone)]
@@ -238,16 +252,24 @@ impl BalanceLedger {
         format!("clean:{{{user_id}}}")
     }
 
+    /// 限额 key 的预算租约（见 `lua/key_lease.lua`），与 `clean:{uid}` 同写同废。
+    fn key_lease_key(user_id: i64) -> String {
+        format!("kb:{{{user_id}}}")
+    }
+
     /// key 级并发槽（限额配置在 api_keys 行 → 键按 key 维度，docs/database.md §2.1）。
     fn conc_key(user_id: i64, api_key_id: i64) -> String {
         format!("conc:{{{user_id}}}:k:{api_key_id}")
     }
 
-    /// 失效该用户的零 PG 准入快路径租约（`clean:{uid}`）。
+    /// 失效该用户的零 PG 准入快路径租约（`clean:{uid}` 与限额 key 的 `kb:{uid}`，同一条 DEL）。
     /// 任何在 `UserGuard` 下改变余额 / 订阅窗口 / 有效期 / 恢复队列的写操作在动 PG 前调用，
     /// 使并发请求立即回退慢路径排队等 `UserGuard`。
     pub async fn invalidate_admission_fast_path(&self, user_id: i64) -> Result<(), LedgerError> {
-        let _: i64 = self.client.del(Self::clean_key(user_id)).await?;
+        let _: i64 = self
+            .client
+            .del(vec![Self::clean_key(user_id), Self::key_lease_key(user_id)])
+            .await?;
         Ok(())
     }
 
@@ -274,33 +296,33 @@ impl BalanceLedger {
     }
 
     /// 零 PG 准入快路径：仅当同槽 `clean:{uid}` 有效、热余额键存在且未越过订阅截止时，
-    /// 单次 Redis Lua 原子完成预扣；否则不动任何状态返回 `Ok(None)` 交回慢路径。
+    /// 单次 Redis Lua 原子完成预扣；限额 key（`limited`）还要预算租约装得下这笔。
+    /// 否则不动任何状态返回 `Ok(None)` 交回慢路径。
     pub async fn try_reserve_fast(
         &self,
+        limited: bool,
         req: ReserveRequest,
         now: DateTime<Utc>,
     ) -> Result<Option<ReserveOutcome>, LedgerError> {
-        self.reserve_with_mode(req, now, ReserveMode::Fast).await
+        self.reserve_with_mode(req, now, ReserveMode::Fast { limited })
+            .await
     }
 
-    /// 慢路径持 `UserGuard` 同步完成后调用：预扣成功时在同一条 Lua 脚本内原子写入 `clean:{uid}`。
-    pub(crate) async fn reserve_and_stamp_clean(
+    /// 慢路径持 `UserGuard` 按 PG 核对完后调用：预算校验、预扣、写租约在同一条 Lua 里原子完成。
+    pub(crate) async fn reserve_verified(
         &self,
         req: ReserveRequest,
         now: DateTime<Utc>,
-        clean_until_unix: Option<i64>,
+        lease_until: Option<i64>,
+        key_budget: Option<Money>,
     ) -> Result<ReserveOutcome, LedgerError> {
-        let mode = match clean_until_unix {
-            Some(until) if until > now.timestamp() => ReserveMode::Stamp {
-                until_unix: until,
-                ttl_secs: until.saturating_sub(now.timestamp()).max(1),
-            },
-            _ => ReserveMode::Standard,
+        let mode = ReserveMode::Verified {
+            lease_until: lease_until.filter(|until| *until > now.timestamp()),
+            key_budget,
         };
-        match self.reserve_with_mode(req, now, mode).await? {
-            Some(outcome) => Ok(outcome),
-            None => Err(LedgerError::UnexpectedReply("reserve")),
-        }
+        self.reserve_with_mode(req, now, mode)
+            .await?
+            .ok_or(LedgerError::UnexpectedReply("reserve"))
     }
 
     /// 预扣 + 限速/并发准入（单 Lua 原子）。限额四件套均为 key 级
@@ -314,13 +336,7 @@ impl BalanceLedger {
         req: ReserveRequest,
         now: DateTime<Utc>,
     ) -> Result<ReserveOutcome, LedgerError> {
-        match self
-            .reserve_with_mode(req, now, ReserveMode::Standard)
-            .await?
-        {
-            Some(outcome) => Ok(outcome),
-            None => Err(LedgerError::UnexpectedReply("reserve")),
-        }
+        self.reserve_verified(req, now, None, None).await
     }
 
     async fn reserve_with_mode(
@@ -340,13 +356,15 @@ impl BalanceLedger {
         let minute_bucket = now.timestamp().div_euclid(60);
         let day_bucket = now.format("%Y%m%d").to_string();
 
-        let mut keys = vec![
+        let keys = vec![
             Self::bal_key(user_id),
             format!("rl:{{{user_id}}}:k:{api_key_id}:rpm:{minute_bucket}"),
             format!("rl:{{{user_id}}}:k:{api_key_id}:tpm:{minute_bucket}"),
             format!("rl:{{{user_id}}}:k:{api_key_id}:rpd:{day_bucket}"),
             Self::conc_key(user_id, api_key_id),
             format!("rl:{{{user_id}}}:k:{api_key_id}:tpd:{day_bucket}"),
+            Self::clean_key(user_id),
+            Self::key_lease_key(user_id),
         ];
         let mut args = vec![
             request_id.to_string(),
@@ -362,22 +380,32 @@ impl BalanceLedger {
             api_key_id.to_string(),
             now.timestamp().to_string(),
         ];
-        match mode {
-            ReserveMode::Standard => {}
-            ReserveMode::Fast => {
-                keys.push(Self::clean_key(user_id));
-                args.push("fast".to_owned());
-            }
-            ReserveMode::Stamp {
-                until_unix,
-                ttl_secs,
+        // ARGV[12..15]：mode、租约截止、租约时长、key 预算
+        args.extend(match mode {
+            ReserveMode::Fast { limited } => [
+                "fast".to_owned(),
+                String::new(),
+                String::new(),
+                if limited { "lease" } else { "" }.to_owned(),
+            ],
+            ReserveMode::Verified {
+                lease_until,
+                key_budget,
             } => {
-                keys.push(Self::clean_key(user_id));
-                args.push("stamp".to_owned());
-                args.push(until_unix.to_string());
-                args.push(ttl_secs.to_string());
+                let budget = key_budget.map_or_else(String::new, |b| b.as_micros().to_string());
+                lease_until.map_or_else(
+                    || [String::new(), String::new(), String::new(), budget.clone()],
+                    |until| {
+                        [
+                            "stamp".to_owned(),
+                            until.to_string(),
+                            until.saturating_sub(now.timestamp()).to_string(),
+                            budget.clone(),
+                        ]
+                    },
+                )
             }
-        }
+        });
 
         let reply: Value = RESERVE_SCRIPT.eval(&self.client, keys, args).await?;
         let items = as_array(&reply)?;
@@ -398,6 +426,7 @@ impl BalanceLedger {
             (Some(0), Some("RATE_LIMITED")) => Ok(Some(ReserveOutcome::RateLimited {
                 which: str_at(items, 2)?.to_owned(),
             })),
+            (Some(0), Some("KEY_QUOTA")) => Err(LedgerError::KeyQuotaExceeded),
             (Some(0), Some("RESERVATION_EXISTS")) => Err(LedgerError::ReservationExists),
             (Some(0), Some("INVALID_RESERVATION")) => Err(LedgerError::InvalidReservation),
             (Some(0), Some("ADMISSION_STATE_INVALID")) => Err(LedgerError::AdmissionStateInvalid),
@@ -463,6 +492,7 @@ impl BalanceLedger {
                 let keys = vec![
                     Self::bal_key(item.user_id),
                     Self::conc_key(item.user_id, item.api_key_id),
+                    Self::key_lease_key(item.user_id),
                 ];
                 let mut args = vec![
                     item.request_id.to_string(),
@@ -509,7 +539,11 @@ impl BalanceLedger {
         pool: Option<Pool>,
         source_window: Option<&str>,
     ) -> Result<CommitOutcome, LedgerError> {
-        let keys = vec![Self::bal_key(user_id), Self::conc_key(user_id, api_key_id)];
+        let keys = vec![
+            Self::bal_key(user_id),
+            Self::conc_key(user_id, api_key_id),
+            Self::key_lease_key(user_id),
+        ];
         let mut args = vec![
             request_id.to_string(),
             actual.as_micros().to_string(),
@@ -549,7 +583,11 @@ impl BalanceLedger {
         api_key_id: i64,
         request_id: Uuid,
     ) -> Result<RefundOutcome, LedgerError> {
-        let keys = vec![Self::bal_key(user_id), Self::conc_key(user_id, api_key_id)];
+        let keys = vec![
+            Self::bal_key(user_id),
+            Self::conc_key(user_id, api_key_id),
+            Self::key_lease_key(user_id),
+        ];
         let args = vec![request_id.to_string(), api_key_id.to_string()];
         let reply: Value = REFUND_SCRIPT.eval(&self.client, keys, args).await?;
         let items = as_array(&reply)?;

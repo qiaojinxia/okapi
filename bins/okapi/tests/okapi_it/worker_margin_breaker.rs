@@ -374,7 +374,11 @@ async fn margin_samples_come_from_the_small_view_only_once_it_covers_the_window(
     .unwrap();
     seed_and_wait(&env, &ch, 11).await;
     assert_eq!(mine(24).await, Some((11, 1_100, 3_300)), "读的是小表");
-    assert_eq!(mine(168).await, Some((17, 1_700, 5_100)), "窗口更长时仍退回宽表");
+    assert_eq!(
+        mine(168).await,
+        Some((17, 1_700, 5_100)),
+        "窗口更长时仍退回宽表"
+    );
 }
 
 #[tokio::test]
