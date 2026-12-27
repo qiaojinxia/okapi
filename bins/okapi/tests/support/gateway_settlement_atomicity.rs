@@ -245,6 +245,8 @@ async fn pg_rejection_journals_success_without_retrying_generation_or_losing_the
     let rule = format!("test_no_success_{}", bed.uid);
     // Per-user constraint injects a real PG failure only for this request's
     // success bill; failure logging and unrelated tests remain available.
+    // A constraint violation is permanent: the bill goes to quarantine, not to
+    // the retry queue (docs/database.md 的结算日志一节).
     sqlx::query(sqlx::AssertSqlSafe(format!(
         "ALTER TABLE billing_records ADD CONSTRAINT {rule} CHECK(user_id<>{} OR status<>20)",
         bed.uid
@@ -274,13 +276,10 @@ async fn pg_rejection_journals_success_without_retrying_generation_or_losing_the
     )))
     .execute(&bed.pg)
     .await?;
-    let payload: String = bed
-        .redis
-        .hget(
-            "settlement:{retry}:payloads",
-            holds[0].request_id.to_string(),
-        )
-        .await?;
+    let id = holds[0].request_id.to_string();
+    let queued: Option<String> = bed.redis.hget("settlement:{retry}:payloads", &id).await?;
+    assert_eq!(queued, None, "a permanent failure must not keep retrying");
+    let payload: String = bed.redis.hget("settlement:{retry}:quarantine", &id).await?;
     let saved: okapi_ledger::pg::OwnedSettlementInput = serde_json::from_str(&payload)?;
     assert_eq!(saved.request_id, holds[0].request_id);
     assert_eq!(saved.amount.as_micros(), 24);

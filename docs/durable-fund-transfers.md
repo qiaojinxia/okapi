@@ -12,7 +12,7 @@ Redis `fund_transfer.lua` 在同一个 `bal:{uid}` hash 原子写余额及 `c:<o
 
 完成顺序：Redis 原子执行 → PG `applied_at` → Redis 删除凭据 → PG `cleaned_at`。任意相邻步骤之间退出都可重试。用户 hash 永久保留 `fund_seq` 操作序号，和余额在同一次 HSET 写入。序号按完整 PG bigint 的十进制字符串比较，不转成 Lua 浮点。PG 用户锁保证接受和应用顺序；旧序号的迟到 EVAL 不再加钱，即使 c:* 凭据已清理。已确认应用的操作仅重试清理。历史 PG 操作记录保留供核对；尚未增加自动历史清理。
 
-`UserGuard::synchronize` 先关闭普通已提交结算，再关闭长期冻结，再恢复资金操作。余额重建先校验未完成凭据，再将全部已接受操作的最高序号（含已清理操作）和余额一次 HSET 写入，避免修复已包含一笔充值后又重新加钱。序号不得单独清除或过期。余额 hash 丢失时，钱包使用 PG `users.balance_micro` 快照重建并扣除仍存活的冻结；订阅池沿用现有事件汇总。worker 扫描未完成记录，使用新连接也能恢复，不依赖原 HTTP 任务或第二次支付通知。
+`UserGuard::synchronize` 先关闭普通已提交结算，再关闭长期冻结，再恢复资金操作。余额重建先校验未完成凭据，再将全部已接受操作的最高序号（含已清理操作）和余额一次 HSET 写入，避免修复已包含一笔充值后又重新加钱。序号不得单独清除或过期。余额 hash 丢失时，钱包按 PG 账本合计（`billing_events` 加归档结转 `billing_event_carry`）重建并扣除仍存活的冻结，不读只供展示的 `users.balance_micro`；订阅池沿用现有事件汇总。worker 扫描未完成记录，使用新连接也能恢复，不依赖原 HTTP 任务或第二次支付通知。
 
 ## HTTP 结果
 

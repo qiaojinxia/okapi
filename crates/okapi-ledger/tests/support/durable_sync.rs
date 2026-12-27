@@ -752,8 +752,15 @@ async fn missing_balance_recovers_accepted_credit_from_pg_snapshot() -> TestResu
         .await?;
     let id = queue_credit(&b, 500).await?;
     assert_eq!(apply_transfer(&b, id, 500, Pool::Wallet).await, "applied");
-    // Even with historical event retention, the wallet snapshot retains old money.
-    sqlx::query("DELETE FROM billing_events WHERE user_id=$1 AND actor='test'")
+    // Retention moves old events into the carry table in one statement; the
+    // rebuild must still count that money.
+    let carried = sqlx::query("WITH removed AS (DELETE FROM billing_events WHERE user_id=$1 AND actor='test' RETURNING *) INSERT INTO billing_event_carry(user_id,pool,actor,event_type,delta_micro,event_count) SELECT user_id,pool,actor,event_type,SUM(delta_micro),COUNT(*) FROM removed GROUP BY user_id,pool,actor,event_type")
+        .bind(b.base.user_id)
+        .execute(&b.base.pg)
+        .await?;
+    assert_eq!(carried.rows_affected(), 1);
+    // The ledger is the authority; `users.balance_micro` is only a display copy.
+    sqlx::query("UPDATE users SET balance_micro=1 WHERE id=$1")
         .bind(b.base.user_id)
         .execute(&b.base.pg)
         .await?;

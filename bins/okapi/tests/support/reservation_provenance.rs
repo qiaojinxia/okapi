@@ -1,7 +1,7 @@
 //! Admission estimates remain distinct from observed usage, actual fees and replay.
 use super::{
     CostGate, Env, Protocol, anthropic_usage, record, report, request_with_tools, server_tool_fees,
-    server_tool_scope, setup, setup_with_pricing_and_cost_gate,
+    server_tool_scope, settlement_fault, setup, setup_with_pricing_and_cost_gate,
 };
 use fred::interfaces::{HashesInterface, KeysInterface};
 use serde_json::{Value, json};
@@ -535,14 +535,7 @@ async fn journal_replay_preserves_frozen_reservation_and_actual_charge_once() {
 async fn journal_case(stream: bool) {
     let env = setup(Protocol::Anthropic, usage()).await;
     let epoch = activate(&env, 10000).await;
-    let rule = format!("reservation_no_success_{}", env.user);
-    sqlx::query(sqlx::AssertSqlSafe(format!(
-        "ALTER TABLE billing_records ADD CONSTRAINT {rule} CHECK(user_id<>{} OR status<>20)",
-        env.user
-    )))
-    .execute(&env.state.pg)
-    .await
-    .unwrap();
+    let fault = settlement_fault::reject_success(&env.state.pg, env.user).await;
     let response =
         request_with_tools(&env, Protocol::Anthropic, stream, false, Some(search())).await;
     let status = response.status();
@@ -554,12 +547,7 @@ async fn journal_case(stream: bool) {
             .fetch_one(&env.state.pg)
             .await
             .unwrap();
-    sqlx::query(sqlx::AssertSqlSafe(format!(
-        "ALTER TABLE billing_records DROP CONSTRAINT {rule}"
-    )))
-    .execute(&env.state.pg)
-    .await
-    .unwrap();
+    settlement_fault::restore(&env.state.pg, &fault).await;
     assert_eq!(status, 200, "{body}");
     assert!(!body.contains("upstream_error"), "{body}");
     assert_eq!(count, 0);

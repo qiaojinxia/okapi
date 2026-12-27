@@ -671,9 +671,14 @@ async fn malformed_checkout_response_never_returns_a_successful_payment_link() {
             "payment_gateway_error"
         );
     }
-    let paid:i64=sqlx::query_scalar("SELECT count(*) FROM recharge_orders WHERE user_id=$1 AND (status<>0 OR checkout_session_id IS NOT NULL)")
-        .bind(env.user_id).fetch_one(&env.pg).await.unwrap();
-    assert_eq!(paid, 0);
+    // 三单都已作废（status 2）、没有一单付过或挂上收银台会话；作废后不再占用未支付订单名额
+    let orders: Vec<(i16, Option<String>)> =
+        sqlx::query_as("SELECT status, checkout_session_id FROM recharge_orders WHERE user_id=$1")
+            .bind(env.user_id)
+            .fetch_all(&env.pg)
+            .await
+            .unwrap();
+    assert_eq!(orders, vec![(2, None); 3]);
     assert_eq!(
         env.ledger.balance(env.user_id).await.unwrap().as_micros(),
         0

@@ -50,3 +50,6 @@ mod refund_cost_source;
 
 #[path = "../support/reservation_provenance.rs"]
 mod reservation_provenance;
+
+#[path = "../support/settlement_fault.rs"]
+mod settlement_fault;
