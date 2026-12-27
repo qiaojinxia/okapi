@@ -1063,3 +1063,131 @@ async fn single_row_and_batch_settlement_write_the_same_rows() {
         assert_eq!(pending, 0, "billing_sync cleaned");
     }
 }
+
+/// 订阅池微批组提交：活跃窗口内的订阅请求直接走组提交（不动钱包余额、落 `source_window`、结清订阅池）；
+/// 已滚动/失效窗口的个别条目自动退回 `Fallback`，钱包池带 `source_window` 直接拒为 `InvalidSettlement`。
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn record_batch_handles_active_and_replaced_subscription_windows() {
+    use okapi_ledger::pg::OwnedSettlementInput;
+    use okapi_ledger::sync::{BatchOutcome, record_batch};
+    use okapi_ledger::{BalanceLedger, LedgerError, LimitCaps, ReserveOutcome, ReserveRequest};
+
+    let bed_sub = bed().await;
+    let redis = okapi_store::connect_redis(&std::env::var("OKAPI_REDIS_URL").unwrap())
+        .await
+        .unwrap();
+    let ledger = BalanceLedger::new(redis);
+    let now = chrono::Utc::now();
+
+    okapi_ledger::operations::credit(
+        &bed_sub.pg,
+        &ledger,
+        bed_sub.user_id,
+        Money::from_micros(5_000),
+        "recharge",
+        "system:test",
+        json!({}),
+    )
+    .await
+    .unwrap();
+
+    let plan_code = format!("batch-sub-{}", Uuid::new_v4().simple());
+    sqlx::query(
+        "INSERT INTO plans(plan_code, display_name, grant_micro, kind, period, duration_days)
+         VALUES ($1, 'Batch Sub Test', 2000, 1, 1, 30)",
+    )
+    .bind(&plan_code)
+    .execute(&bed_sub.pg)
+    .await
+    .unwrap();
+    let plan = okapi_store::subscriptions::find_sub_plan(&bed_sub.pg, &plan_code)
+        .await
+        .unwrap()
+        .expect("sub plan exists");
+    okapi_ledger::subscriptions::grant(
+        &bed_sub.pg,
+        &ledger,
+        bed_sub.user_id,
+        &plan,
+        "test:batch_sub",
+        "test:batch_sub",
+    )
+    .await
+    .unwrap();
+
+    let r_active = Uuid::new_v4();
+    let active_window = match ledger
+        .reserve_for_key(
+            &bed_sub.pg,
+            false,
+            ReserveRequest {
+                user_id: bed_sub.user_id,
+                api_key_id: bed_sub.key_id,
+                request_id: r_active,
+                est: Money::from_micros(500),
+                caps: LimitCaps::default(),
+                est_tokens: 130,
+            },
+            now,
+        )
+        .await
+        .unwrap()
+    {
+        ReserveOutcome::Reserved {
+            pool: Pool::Subscription,
+            source_window: Some(window),
+            ..
+        } => window,
+        other => panic!("expected subscription reservation with window token, got {other:?}"),
+    };
+
+    let mut active_item = bed_sub.committed(r_active);
+    active_item.pool = Pool::Subscription;
+    active_item.source_window = Some(active_window.clone());
+
+    let mut stale_item = bed_sub.committed(Uuid::new_v4());
+    stale_item.pool = Pool::Subscription;
+    stale_item.source_window = Some("999999:1".to_owned());
+
+    let mut invalid_wallet_item = bed_sub.committed(Uuid::new_v4());
+    invalid_wallet_item.pool = Pool::Wallet;
+    invalid_wallet_item.source_window = Some(active_window.clone());
+
+    let out = record_batch(
+        &bed_sub.pg,
+        &ledger,
+        &[
+            OwnedSettlementInput::from(active_item),
+            OwnedSettlementInput::from(stale_item),
+            OwnedSettlementInput::from(invalid_wallet_item),
+        ],
+    )
+    .await;
+
+    assert_eq!(out[0].as_ref().ok(), Some(&BatchOutcome::Inserted));
+    assert_eq!(out[1].as_ref().ok(), Some(&BatchOutcome::Fallback));
+    assert!(matches!(out[2], Err(LedgerError::InvalidSettlement)));
+
+    // 钱包快照不动，订阅池已按实际消费 240 micro 扣减，key 已记用量，billing_records 写入了 source_window
+    assert_eq!(bed_sub.wallet_snapshot().await, 5_000);
+    assert_eq!(bed_sub.key_used().await.0, 240);
+    let (sub_bal, _) = ledger.sub_balance(bed_sub.user_id).await.unwrap();
+    assert_eq!(sub_bal.as_micros(), 2_000 - 240);
+
+    let stored_window: Option<String> =
+        sqlx::query_scalar("SELECT source_window FROM billing_records WHERE request_id = $1")
+            .bind(r_active)
+            .fetch_one(&bed_sub.pg)
+            .await
+            .unwrap();
+    assert_eq!(stored_window.as_deref(), Some(active_window.as_str()));
+
+    let pending_sync: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM billing_sync WHERE request_id = $1")
+            .bind(r_active)
+            .fetch_one(&bed_sub.pg)
+            .await
+            .unwrap();
+    assert_eq!(pending_sync, 0);
+}

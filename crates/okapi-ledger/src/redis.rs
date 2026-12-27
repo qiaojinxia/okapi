@@ -444,20 +444,25 @@ impl BalanceLedger {
     /// 批量并发结账（零 `tokio::spawn`、同任务多路复用 `COMMIT_SCRIPT.eval_batch`），结果与输入严格同序。
     pub async fn commit_in_source_batch(
         &self,
-        items: &[(i64, i64, Uuid, Money, Pool)],
+        items: &[(i64, i64, Uuid, Money, Pool, Option<&str>)],
     ) -> Vec<Result<CommitOutcome, LedgerError>> {
         let calls: Vec<(Vec<String>, Vec<String>)> = items
             .iter()
-            .map(|&(user_id, api_key_id, request_id, actual, pool)| {
-                let keys = vec![Self::bal_key(user_id), Self::conc_key(user_id, api_key_id)];
-                let args = vec![
-                    request_id.to_string(),
-                    actual.as_micros().to_string(),
-                    api_key_id.to_string(),
-                    pool.as_i16().to_string(),
-                ];
-                (keys, args)
-            })
+            .map(
+                |&(user_id, api_key_id, request_id, actual, pool, source_window)| {
+                    let keys = vec![Self::bal_key(user_id), Self::conc_key(user_id, api_key_id)];
+                    let mut args = vec![
+                        request_id.to_string(),
+                        actual.as_micros().to_string(),
+                        api_key_id.to_string(),
+                        pool.as_i16().to_string(),
+                    ];
+                    if let Some(source) = source_window {
+                        args.push(source.to_owned());
+                    }
+                    (keys, args)
+                },
+            )
             .collect();
         COMMIT_SCRIPT
             .eval_batch::<Value, _, _>(&self.client, calls)

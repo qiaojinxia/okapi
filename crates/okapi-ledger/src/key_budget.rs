@@ -6,15 +6,13 @@ use okapi_domain::Money;
 use sqlx::PgPool;
 use uuid::Uuid;
 
-pub(crate) async fn check(
-    guard: &mut UserGuard,
-    ledger: &BalanceLedger,
+async fn fetch_key_budget_row(
+    conn: &mut sqlx::PgConnection,
     user_id: i64,
     key_id: i64,
-    amount: Money,
     exclude_hold: Option<Uuid>,
-) -> Result<(), LedgerError> {
-    let (mode, limit, spent, held): (i16, Option<i64>, i64, i64) = sqlx::query_as(
+) -> Result<Option<(i16, Option<i64>, i64, i64)>, LedgerError> {
+    let row = sqlx::query_as(
         "SELECT quota_mode,
                 quota_micro,
                 used_micro,
@@ -29,16 +27,22 @@ pub(crate) async fn check(
     .bind(key_id)
     .bind(user_id)
     .bind(exclude_hold)
-    .fetch_optional(guard.connection()?)
-    .await?
-    .ok_or(LedgerError::InvalidReservation)?;
-    if mode != 1 {
-        return Ok(());
-    }
+    .fetch_optional(conn)
+    .await?;
+    Ok(row)
+}
+
+fn validate_key_budget(
+    key_id: i64,
+    limit: Option<i64>,
+    spent: i64,
+    held: i64,
+    amount: Money,
+    reserved: Money,
+) -> Result<(), LedgerError> {
     if amount.as_micros() < 0 || spent < 0 {
         return Err(LedgerError::AdmissionStateInvalid);
     }
-    let reserved = ledger.reserved_for_key(user_id, key_id).await?;
     let total = i128::from(spent)
         + i128::from(held)
         + i128::from(amount.as_micros())
@@ -53,6 +57,52 @@ pub(crate) async fn check(
         return Err(LedgerError::KeyQuotaExceeded);
     }
     Ok(())
+}
+
+pub(crate) async fn check(
+    guard: &mut UserGuard,
+    ledger: &BalanceLedger,
+    user_id: i64,
+    key_id: i64,
+    amount: Money,
+    exclude_hold: Option<Uuid>,
+) -> Result<(), LedgerError> {
+    let (mode, limit, spent, held) =
+        fetch_key_budget_row(guard.connection()?, user_id, key_id, exclude_hold)
+            .await?
+            .ok_or(LedgerError::InvalidReservation)?;
+    if mode != 1 {
+        return Ok(());
+    }
+    if amount.as_micros() < 0 || spent < 0 {
+        return Err(LedgerError::AdmissionStateInvalid);
+    }
+    let reserved = ledger.reserved_for_key(user_id, key_id).await?;
+    validate_key_budget(key_id, limit, spent, held, amount, reserved)
+}
+
+async fn check_limited_parallel(
+    guard: &mut UserGuard,
+    ledger: &BalanceLedger,
+    user_id: i64,
+    key_id: i64,
+    amount: Money,
+) -> Result<(), LedgerError> {
+    // 已知为限额 key（`limited = true`）时并发重叠 PG 额度查询与 Redis 在途汇总，省去一次串行往返；
+    // 若 DB 侧已取消限额（`mode != 1`），提前返回 Ok，不影响语义。
+    let conn = guard.connection()?;
+    let (row_res, reserved_res) = tokio::join!(
+        fetch_key_budget_row(conn, user_id, key_id, None),
+        ledger.reserved_for_key(user_id, key_id)
+    );
+    let (mode, limit, spent, held) = row_res?.ok_or(LedgerError::InvalidReservation)?;
+    if mode != 1 {
+        return Ok(());
+    }
+    if amount.as_micros() < 0 || spent < 0 {
+        return Err(LedgerError::AdmissionStateInvalid);
+    }
+    validate_key_budget(key_id, limit, spent, held, amount, reserved_res?)
 }
 
 /// 零 PG 准入快路径租约最长有效期（秒）：到期自动回慢路径核对 PG 恢复队列与余额有效期。
@@ -76,13 +126,12 @@ impl BalanceLedger {
         let mut guard = UserGuard::acquire(pg, request.user_id).await?;
         let balance_expires_at = guard.synchronize_for_admission(self).await?;
         if limited {
-            check(
+            check_limited_parallel(
                 &mut guard,
                 self,
                 request.user_id,
                 request.api_key_id,
                 request.est,
-                None,
             )
             .await?;
             // Keep the guard through Redis admission so concurrent calls cannot both

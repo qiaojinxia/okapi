@@ -45,6 +45,52 @@ pub(crate) async fn current_at(
     }))
 }
 
+pub(crate) fn format_token(
+    id: i64,
+    window_start: DateTime<Utc>,
+    week_window_start: Option<DateTime<Utc>>,
+) -> String {
+    match week_window_start {
+        Some(wws) => format!(
+            "{id}:{}:{}",
+            window_start.timestamp_micros(),
+            wws.timestamp_micros()
+        ),
+        None => format!("{id}:{}", window_start.timestamp_micros()),
+    }
+}
+
+pub(crate) fn is_valid_source(pool: Pool, source: &str) -> bool {
+    pool == Pool::Subscription
+        && !source.is_empty()
+        && source.len() <= 128
+        && source
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-:._".contains(&b))
+}
+
+/// 批量读取一组用户当前的活跃订阅窗口 token（单次 SQL，等价于逐用户 `current`）。
+pub(crate) async fn active_tokens_for_users(
+    tx: &mut Transaction<'_, Postgres>,
+    user_ids: &[i64],
+) -> Result<std::collections::HashMap<i64, String>, LedgerError> {
+    let rows: Vec<(i64, i64, DateTime<Utc>, Option<DateTime<Utc>>)> = sqlx::query_as(
+        "SELECT DISTINCT ON (user_id) user_id, id, window_start, week_window_start
+           FROM user_subscriptions
+          WHERE user_id = ANY($1::bigint[]) AND status = 1
+          ORDER BY user_id, id DESC",
+    )
+    .bind(user_ids)
+    .fetch_all(&mut **tx)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(user_id, id, window_start, week_window_start)| {
+            (user_id, format_token(id, window_start, week_window_start))
+        })
+        .collect())
+}
+
 fn build_window(
     id: i64,
     window_start: DateTime<Utc>,
@@ -52,14 +98,7 @@ fn build_window(
     until_at: Option<DateTime<Utc>>,
     now: DateTime<Utc>,
 ) -> Window {
-    let token = match week_window_start {
-        Some(wws) => format!(
-            "{id}:{}:{}",
-            window_start.timestamp_micros(),
-            wws.timestamp_micros()
-        ),
-        None => format!("{id}:{}", window_start.timestamp_micros()),
-    };
+    let token = format_token(id, window_start, week_window_start);
     Window {
         token,
         until: if window_start <= now {
@@ -79,13 +118,7 @@ pub(crate) async fn replaced(
     let Some(source) = source else {
         return Ok(false);
     };
-    if pool != Pool::Subscription
-        || source.is_empty()
-        || source.len() > 128
-        || !source
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"-:._".contains(&b))
-    {
+    if !is_valid_source(pool, source) {
         return Err(LedgerError::InvalidSettlement);
     }
     Ok(current(connection, user_id)

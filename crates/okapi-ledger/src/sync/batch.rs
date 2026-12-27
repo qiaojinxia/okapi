@@ -82,11 +82,15 @@ pub async fn record_batch_then_finish(
             || input.event_type != "commit"
             || !(0..=MAXIMUM_MICROS).contains(&input.amount.as_micros())
             || input.delta_micro != input.amount.as_micros().saturating_neg()
+            || input
+                .source_window
+                .as_deref()
+                .is_some_and(|sw| !crate::windows::is_valid_source(input.pool, sw))
         {
             results[index] = Some(Err(LedgerError::InvalidSettlement));
             continue;
         }
-        if item.source_window.is_some() || !seen_requests.insert(item.request_id) {
+        if !seen_requests.insert(item.request_id) {
             results[index] = Some(Ok(BatchOutcome::Fallback));
             continue;
         }
@@ -293,17 +297,49 @@ async fn commit_pg_batch(
         return Ok(Vec::new());
     }
 
-    let ok = execute_unnest_write(&mut tx, items, &new_rows).await?;
+    // 订阅池请求批量核对活跃窗口：仍处于同一活跃窗的直接走组提交，窗口已滚动/结束的个别条目
+    // 退回单笔路径补记 `sub_expire` 修订事件并失效准入快路径，不拖累同批其他用户。
+    let mut sub_window_users: Vec<i64> = new_rows
+        .iter()
+        .filter(|r| items[r.index].source_window.is_some())
+        .map(|r| items[r.index].user_id)
+        .collect();
+    let ready_rows = if sub_window_users.is_empty() {
+        new_rows
+    } else {
+        sub_window_users.sort_unstable();
+        sub_window_users.dedup();
+        let active_tokens =
+            crate::windows::active_tokens_for_users(&mut tx, &sub_window_users).await?;
+        let mut ready = Vec::with_capacity(new_rows.len());
+        for row in new_rows {
+            let item = &items[row.index];
+            if let Some(source) = item.source_window.as_deref()
+                && active_tokens.get(&item.user_id).map(String::as_str) != Some(source)
+            {
+                results[row.index] = Some(Ok(BatchOutcome::Fallback));
+            } else {
+                ready.push(row);
+            }
+        }
+        ready
+    };
+    if ready_rows.is_empty() {
+        let _ = tx.rollback().await;
+        return Ok(Vec::new());
+    }
+
+    let ok = execute_unnest_write(&mut tx, items, &ready_rows).await?;
     if !ok {
         let _ = tx.rollback().await;
-        for row in new_rows {
+        for row in ready_rows {
             results[row.index] = Some(Ok(BatchOutcome::Fallback));
         }
         return Ok(Vec::new());
     }
 
     tx.commit().await?;
-    Ok(new_rows.into_iter().map(|r| r.index).collect())
+    Ok(ready_rows.into_iter().map(|r| r.index).collect())
 }
 
 #[allow(clippy::too_many_lines)]
@@ -346,6 +382,7 @@ async fn execute_unnest_write(
     let mut client_ips = Vec::with_capacity(n);
     let mut pools = Vec::with_capacity(n);
     let mut usage_details = Vec::with_capacity(n);
+    let mut source_windows: Vec<Option<String>> = Vec::with_capacity(n);
     let mut event_types = Vec::with_capacity(n);
     let mut delta_micros = Vec::with_capacity(n);
     let mut event_payloads = Vec::with_capacity(n);
@@ -395,6 +432,7 @@ async fn execute_unnest_write(
         client_ips.push(item.client_ip.clone());
         pools.push(item.pool.as_i16());
         usage_details.push(row.usage_details.clone());
+        source_windows.push(item.source_window.clone());
         event_types.push(item.event_type.clone());
         delta_micros.push(item.delta_micro);
         event_payloads.push(row.event_payload.clone());
@@ -476,7 +514,7 @@ async fn execute_unnest_write(
                 r.pricing_epoch, r.pricing_snapshot,
                 r.latency_ms, r.ttft_ms, r.is_stream, r.retry_count, r.failover_count,
                 r.upstream_status, r.error_code, r.node, r.sticky_layer, r.client_type,
-                r.upstream_cost_micro, r.client_ip::inet, r.pool, r.usage_details, NULL::text
+                r.upstream_cost_micro, r.client_ip::inet, r.pool, r.usage_details, r.source_window
             FROM UNNEST(
                 $1::uuid[], $2::text[], $3::smallint[], $4::bigint[], $5::bigint[],
                 $6::text[], $7::text[], $8::bigint[], $9::bigint[], $10::smallint[],
@@ -485,7 +523,7 @@ async fn execute_unnest_write(
                 $18::bigint[], $19::jsonb[],
                 $20::integer[], $21::integer[], $22::boolean[], $23::smallint[], $24::smallint[],
                 $25::smallint[], $26::text[], $27::text[], $28::smallint[], $29::text[],
-                $30::bigint[], $31::text[], $32::smallint[], $33::jsonb[]
+                $30::bigint[], $31::text[], $32::smallint[], $33::jsonb[], $47::text[]
             ) AS r(
                 request_id, upstream_request_id, log_type, user_id, api_key_id,
                 group_code, model_name, channel_id, channel_key_id, status,
@@ -494,7 +532,7 @@ async fn execute_unnest_write(
                 pricing_epoch, pricing_snapshot,
                 latency_ms, ttft_ms, is_stream, retry_count, failover_count,
                 upstream_status, error_code, node, sticky_layer, client_type,
-                upstream_cost_micro, client_ip, pool, usage_details
+                upstream_cost_micro, client_ip, pool, usage_details, source_window
             )
             RETURNING 1
         ),
@@ -515,9 +553,9 @@ async fn execute_unnest_write(
         ),
         ins_sync AS (
             INSERT INTO billing_sync (request_id, user_id, api_key_id, amount_micro, pool, source_window)
-            SELECT s.request_id, s.user_id, s.api_key_id, s.amount_micro, s.pool, NULL::text
-              FROM UNNEST($1::uuid[], $4::bigint[], $5::bigint[], $15::bigint[], $32::smallint[])
-                AS s(request_id, user_id, api_key_id, amount_micro, pool)
+            SELECT s.request_id, s.user_id, s.api_key_id, s.amount_micro, s.pool, s.source_window
+              FROM UNNEST($1::uuid[], $4::bigint[], $5::bigint[], $15::bigint[], $32::smallint[], $47::text[])
+                AS s(request_id, user_id, api_key_id, amount_micro, pool, source_window)
             RETURNING 1
         ),
         upd_users AS (
@@ -609,6 +647,7 @@ async fn execute_unnest_write(
     .bind(&agg_ch_tokens)
     .bind(&agg_ch_costs)
     .bind(&agg_ch_unknowns)
+    .bind(&source_windows)
     .fetch_one(&mut **tx)
     .await?;
 
@@ -621,7 +660,7 @@ async fn commit_redis(
     items: &[OwnedSettlementInput],
     committed: &[usize],
 ) -> RedisCommitted {
-    let batch: Vec<(i64, i64, Uuid, Money, Pool)> = committed
+    let batch: Vec<(i64, i64, Uuid, Money, Pool, Option<&str>)> = committed
         .iter()
         .map(|&idx| {
             let item = &items[idx];
@@ -631,6 +670,7 @@ async fn commit_redis(
                 item.request_id,
                 item.amount,
                 item.pool,
+                item.source_window.as_deref(),
             )
         })
         .collect();
@@ -642,7 +682,8 @@ async fn commit_redis(
         recover_users: HashSet::new(),
     };
 
-    for ((user_id, _, request_id, _, expected_pool), outcome) in batch.into_iter().zip(outcomes) {
+    for ((user_id, _, request_id, _, expected_pool, _), outcome) in batch.into_iter().zip(outcomes)
+    {
         match outcome {
             Ok(CommitOutcome::Committed { pool, .. }) if pool == expected_pool => {
                 done.synced_ids.push(request_id);
