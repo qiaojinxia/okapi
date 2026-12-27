@@ -50,8 +50,9 @@ pub fn ensure_allowed(addrs: &[SocketAddr], allow_private: bool) -> io::Result<(
 const DNS_CACHE_TTL: Duration = Duration::from_secs(30);
 const DNS_CACHE_CAP: usize = 512;
 
-static DNS_CACHE: LazyLock<RwLock<HashMap<String, (Instant, Vec<IpAddr>)>>> =
-    LazyLock::new(|| RwLock::new(HashMap::new()));
+type DnsCache = HashMap<String, (Instant, Vec<IpAddr>)>;
+
+static DNS_CACHE: LazyLock<RwLock<DnsCache>> = LazyLock::new(|| RwLock::new(HashMap::new()));
 
 /// 解析并校验；返回的地址就是要连的地址。IP 字面量原样返回（保存时已查过，且不会重绑定）。
 /// 域名解析结果做 30s 短 TTL 缓存（命中后仍实时过当前 `allow_private` 策略），

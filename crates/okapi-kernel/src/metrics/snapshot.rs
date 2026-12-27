@@ -417,7 +417,7 @@ impl Metrics {
                 .snapshot()
                 .into_iter()
                 .map(|((job, outcome), count)| WorkerMaintMetric {
-                    job,
+                    job: job.to_string(),
                     outcome: outcome.to_owned(),
                     count,
                 })
@@ -427,7 +427,7 @@ impl Metrics {
                 .snapshot()
                 .into_iter()
                 .map(|((pool, action), count)| PoolQualityMetric {
-                    pool,
+                    pool: pool.to_string(),
                     action: action.to_owned(),
                     count,
                 })
