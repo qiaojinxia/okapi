@@ -4,6 +4,9 @@ use clap::{Parser, Subcommand};
 use okapi::config::Config;
 use okapi::{console, engine, gateway, migrate, worker};
 
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 #[derive(Parser)]
 #[command(name = "okapi", version, about = "Okapi AI API gateway")]
 struct Cli {
