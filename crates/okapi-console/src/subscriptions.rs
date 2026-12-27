@@ -66,25 +66,35 @@ async fn cancel(
     Ok(ended)
 }
 
-/// 门户 / 管理端共用的订阅视图：PG 行 + Redis 池实时值。
+/// 门户 / 管理端共用的订阅视图：PG 行 + Redis 池实时值（三路独立 IO 并发取回）。
 pub async fn view(state: &CoreState, sub: &Subscription) -> Result<Value, AppError> {
-    let pending = store::has_pending_sync(&state.pg, sub.user_id).await?;
-    let pending = pending && sub.status == 1;
-    let (remaining, until) = if sub.status != 1 {
-        (Some(0), Some(0))
-    } else if pending {
-        (None, None)
+    let (pending, remaining, until, weekly_remaining) = if sub.status != 1 {
+        (false, Some(0), Some(0), sub.weekly_quota_micro.map(|_| 0))
     } else {
-        let (remaining, until) = state.ledger.sub_balance(sub.user_id).await?;
-        (Some(remaining.as_micros().max(0)), Some(until))
-    };
-    let weekly_remaining = match (sub.weekly_quota_micro, sub.week_window_start) {
-        (Some(_), _) if sub.status != 1 => Some(0),
-        (Some(weekly_cap), Some(week_start)) => {
-            let spent = store::pool_spent_since(&state.pg, sub.user_id, week_start).await?;
-            Some(weekly_cap.saturating_sub(spent).max(0))
-        }
-        _ => None,
+        let pending_fut = async {
+            store::has_pending_sync(&state.pg, sub.user_id)
+                .await
+                .map_err(AppError::from)
+        };
+        let balance_fut = async { Ok::<_, AppError>(state.ledger.sub_balance(sub.user_id).await) };
+        let weekly_fut = async {
+            match (sub.weekly_quota_micro, sub.week_window_start) {
+                (Some(weekly_cap), Some(week_start)) => {
+                    let spent = store::pool_spent_since(&state.pg, sub.user_id, week_start).await?;
+                    Ok::<_, AppError>(Some(weekly_cap.saturating_sub(spent).max(0)))
+                }
+                _ => Ok(None),
+            }
+        };
+        let (pending, balance_res, weekly_remaining) =
+            tokio::try_join!(pending_fut, balance_fut, weekly_fut)?;
+        let (remaining, until) = if pending {
+            (None, None)
+        } else {
+            let (remaining, until) = balance_res?;
+            (Some(remaining.as_micros().max(0)), Some(until))
+        };
+        (pending, remaining, until, weekly_remaining)
     };
     Ok(json!({
         "id": sub.id,

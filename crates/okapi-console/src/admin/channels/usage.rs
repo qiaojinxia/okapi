@@ -57,20 +57,27 @@ pub async fn channel_usage(
         .cost_period
         .or_else(|| policy.local_cost.as_ref().map(|limit| limit.period))
         .unwrap_or(LocalPeriod::Total);
-    let token_usage =
-        okapi_store::channel_usage::local_usage(&state.pg, channel, token_period.name()).await?;
-    let cost_usage = if cost_period == token_period {
-        token_usage.clone()
-    } else {
-        okapi_store::channel_usage::local_usage(&state.pg, channel, cost_period.name()).await?
+    let cost_fut = async {
+        if cost_period == token_period {
+            Ok(None)
+        } else {
+            okapi_store::channel_usage::local_usage(&state.pg, channel, cost_period.name())
+                .await
+                .map(Some)
+        }
     };
-    let keys = okapi_store::admin::channel_key_ids(&state.pg, channel).await?;
-    let mut quotas = Vec::with_capacity(keys.len());
-    for key in keys {
-        quotas.push(
-            json!({"key_id": key, "quota": okapi_engine::account_control::quota::read(&state, key).await}),
-        );
-    }
+    let (token_usage, maybe_cost_usage, keys) = tokio::try_join!(
+        okapi_store::channel_usage::local_usage(&state.pg, channel, token_period.name()),
+        cost_fut,
+        okapi_store::admin::channel_key_ids(&state.pg, channel),
+    )?;
+    let cost_usage = maybe_cost_usage.unwrap_or_else(|| token_usage.clone());
+    let quotas: Vec<Value> =
+        okapi_engine::account_control::quota::read_for_channel(&state, &meta.provider, &keys)
+            .await
+            .into_iter()
+            .map(|(key, quota)| json!({"key_id": key, "quota": quota}))
+            .collect();
     Ok(Json(json!({
         "policy": policy,
         "quotas": quotas,

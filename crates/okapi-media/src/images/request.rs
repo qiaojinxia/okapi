@@ -17,8 +17,14 @@ pub(super) struct Input {
     body: Payload,
 }
 
+struct JsonMeta {
+    prompt: String,
+    images: usize,
+    size: Option<String>,
+}
+
 enum Payload {
-    Json(Bytes),
+    Json { body: Bytes, meta: JsonMeta },
     Multipart(Vec<Part>),
 }
 
@@ -42,20 +48,7 @@ impl Input {
         output_per_image: Option<u32>,
     ) -> Result<okapi_domain::TokenUsage, AppError> {
         let (text_bytes, images, size) = match &self.body {
-            Payload::Json(bytes) => {
-                let probe: Probe =
-                    serde_json::from_slice(bytes).map_err(|_| AppError::bad_request())?;
-                (
-                    probe.prompt.len(),
-                    probe
-                        .images
-                        .as_ref()
-                        .and_then(Value::as_array)
-                        .map_or(0, Vec::len)
-                        .saturating_add(usize::from(probe.mask.is_some())),
-                    probe.size,
-                )
-            }
+            Payload::Json { meta, .. } => (meta.prompt.len(), meta.images, meta.size.as_deref()),
             Payload::Multipart(parts) => (
                 parts
                     .iter()
@@ -69,11 +62,10 @@ impl Input {
                 parts
                     .iter()
                     .find(|(name, _, _, _)| name == "size")
-                    .map(|(_, _, _, bytes)| String::from_utf8_lossy(bytes).into_owned()),
+                    .and_then(|(_, _, _, bytes)| std::str::from_utf8(bytes).ok()),
             ),
         };
-        let output_per_image =
-            output_per_image.unwrap_or_else(|| output_allowance(size.as_deref()));
+        let output_per_image = output_per_image.unwrap_or_else(|| output_allowance(size));
         let invalid = || AppError::bad_request().with_param("image_token_estimate");
         let image_tokens = u32::try_from(images)
             .ok()
@@ -99,7 +91,7 @@ impl Input {
     pub fn encode(&self) -> Result<Vec<u8>, AppError> {
         let encode = |bytes: &Bytes| base64::prelude::BASE64_STANDARD.encode(bytes);
         let payload = match &self.body {
-            Payload::Json(bytes) => StoredPayload::Json(encode(bytes)),
+            Payload::Json { body: bytes, .. } => StoredPayload::Json(encode(bytes)),
             Payload::Multipart(parts) => StoredPayload::Multipart(
                 parts
                     .iter()
@@ -133,14 +125,7 @@ impl Input {
                 if bytes.len() > 32 * 1024 * 1024 {
                     return Err(AppError::internal());
                 }
-                let (model, units, stream, partial_images, body) = json(&bytes, edit)?;
-                Ok(Self {
-                    model,
-                    units,
-                    stream,
-                    partial_images,
-                    body: Payload::Json(body),
-                })
+                json(&bytes, edit)
             }
             StoredPayload::Multipart(parts) if edit => {
                 let parts: Vec<_> = parts
@@ -187,7 +172,7 @@ impl Input {
                 .await;
         }
         match &self.body {
-            Payload::Json(body) => {
+            Payload::Json { body, .. } => {
                 let body = okapi_providers::rewrite_model(body, &self.model, model)?;
                 state.openai_json(candidate, model, path, body).await
             }
@@ -211,7 +196,7 @@ impl Input {
             return Some("stream");
         }
         match &self.body {
-            Payload::Json(bytes) => serde_json::from_slice::<Value>(bytes)
+            Payload::Json { body: bytes, .. } => serde_json::from_slice::<Value>(bytes)
                 .ok()
                 .and_then(|value| okapi_providers::oauth::codex::images::unsupported_param(&value)),
             Payload::Multipart(parts) => parts
@@ -226,7 +211,7 @@ impl Input {
     fn subscription_json(&self, model: &str) -> Result<Bytes, okapi_providers::UpstreamError> {
         let build = |e: serde_json::Error| okapi_providers::UpstreamError::Build(e.to_string());
         match &self.body {
-            Payload::Json(body) => okapi_providers::rewrite_model(body, &self.model, model),
+            Payload::Json { body, .. } => okapi_providers::rewrite_model(body, &self.model, model),
             Payload::Multipart(parts) => {
                 let mut out = serde_json::Map::new();
                 let mut images = Vec::new();
@@ -268,9 +253,7 @@ impl Input {
     #[must_use]
     pub fn prompt_text(&self) -> String {
         match &self.body {
-            Payload::Json(bytes) => serde_json::from_slice::<Probe>(bytes)
-                .map(|p| p.prompt)
-                .unwrap_or_default(),
+            Payload::Json { meta, .. } => meta.prompt.clone(),
             Payload::Multipart(parts) => parts
                 .iter()
                 .filter(|(name, _, _, _)| name == "prompt")
@@ -289,7 +272,7 @@ impl Input {
     ) -> Result<okapi_providers::image_stream::ImageResponse, okapi_providers::UpstreamError> {
         use okapi_providers::image_stream::ImageBody;
         let body = match &self.body {
-            Payload::Json(body) => {
+            Payload::Json { body, .. } => {
                 ImageBody::Json(okapi_providers::rewrite_model(body, &self.model, model)?)
             }
             Payload::Multipart(parts) => {
@@ -369,14 +352,7 @@ pub(super) async fn read(req: Request, state: &AppState, edit: bool) -> Result<I
         let bytes = Bytes::from_request(req, state).await.map_err(|error| {
             AppError::new(error.status(), okapi_api::codes::BAD_REQUEST).with_param("body")
         })?;
-        let (model, units, stream, partial_images, body) = json(&bytes, edit)?;
-        Ok(Input {
-            model,
-            units,
-            stream,
-            partial_images,
-            body: Payload::Json(body),
-        })
+        json(&bytes, edit)
     }
 }
 
@@ -391,14 +367,7 @@ pub(super) async fn read_bytes(
         *req.headers_mut() = headers.clone();
         read_multipart(req, state).await
     } else {
-        let (model, units, stream, partial_images, body) = json(&bytes, edit)?;
-        Ok(Input {
-            model,
-            units,
-            stream,
-            partial_images,
-            body: Payload::Json(body),
-        })
+        json(&bytes, edit)
     }
 }
 
@@ -487,7 +456,7 @@ fn reference(value: &Value) -> Result<(), AppError> {
     Err(AppError::bad_request().with_param("image_url"))
 }
 
-pub(super) fn json(body: &Bytes, edit: bool) -> Result<(String, u32, bool, u32, Bytes), AppError> {
+fn json(body: &Bytes, edit: bool) -> Result<Input, AppError> {
     // Deserialize directly first: duplicate billing/identity fields must not use last-value-wins.
     let probe: Probe = serde_json::from_slice(body).map_err(|_| AppError::bad_request())?;
     require_text(&probe.model, "model")?;
@@ -509,15 +478,28 @@ pub(super) fn json(body: &Bytes, edit: bool) -> Result<(String, u32, bool, u32, 
             reference(mask)?;
         }
     }
+    let meta = JsonMeta {
+        prompt: probe.prompt,
+        images: probe
+            .images
+            .as_ref()
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len)
+            .saturating_add(usize::from(probe.mask.is_some())),
+        size: probe.size,
+    };
     let mut body: Value = serde_json::from_slice(body).map_err(|_| AppError::bad_request())?;
     body["n"] = n.into();
-    Ok((
-        probe.model,
-        n,
+    Ok(Input {
+        model: probe.model,
+        units: n,
         stream,
         partial_images,
-        Bytes::from(body.to_string()),
-    ))
+        body: Payload::Json {
+            body: Bytes::from(body.to_string()),
+            meta,
+        },
+    })
 }
 
 pub(super) fn multipart(
@@ -807,9 +789,16 @@ mod output_allowance_tests {
             units: 2,
             stream: false,
             partial_images: 0,
-            body: super::Payload::Json(bytes::Bytes::from_static(
-                br#"{"model":"m","prompt":"cat","n":2,"size":"2048x2048"}"#,
-            )),
+            body: super::Payload::Json {
+                body: bytes::Bytes::from_static(
+                    br#"{"model":"m","prompt":"cat","n":2,"size":"2048x2048"}"#,
+                ),
+                meta: super::JsonMeta {
+                    prompt: "cat".into(),
+                    images: 0,
+                    size: Some("2048x2048".into()),
+                },
+            },
         };
         assert_eq!(input.estimate(None).unwrap().completion_tokens, 2 * 16_640);
         assert_eq!(

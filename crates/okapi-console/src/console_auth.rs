@@ -18,36 +18,40 @@ use sha2::{Digest, Sha256};
 use std::future::Future;
 use std::sync::Arc;
 
-tokio::task_local! {
-    /// 单次控制台 HTTP 请求生命周期内的鉴权复用槽：由 `admin::authenticate_first` 写入，
-    /// 同一任务内下游处理器调用 `authenticate()` / `guard()` 命中同凭证指纹时直接复用（0 Redis / 0 PG）。
-    static CONSOLE_AUTH: ([u8; 32], Arc<AuthedKey>);
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct ConsoleCred {
+    is_key: bool,
+    secret: String,
 }
 
-/// 计算当前请求凭证的 SHA-256 指纹（与 `authenticate` 同口径：显式 API key 优先，否则 `okapi_session` Cookie）。
-pub(crate) fn auth_fingerprint(headers: &HeaderMap) -> Option<[u8; 32]> {
+tokio::task_local! {
+    /// 单次控制台 HTTP 请求生命周期内的鉴权复用槽：由 `admin::authenticate_first` 写入，
+    /// 同一任务内下游处理器调用 `authenticate()` / `guard()` 命中同凭证时直接复用
+    /// （0 SHA-256 / 0 Redis / 0 PG）。
+    static CONSOLE_AUTH: (ConsoleCred, Arc<AuthedKey>);
+}
+
+/// 提取当前请求的控制台凭证（与 `authenticate` 同口径：显式 API key 优先，否则 `okapi_session` Cookie）。
+pub(crate) fn auth_fingerprint(headers: &HeaderMap) -> Option<ConsoleCred> {
     if let Some(token) = okapi_kernel::auth::extract_token(headers) {
-        let mut h = Sha256::new();
-        h.update(b"key:");
-        h.update(token.as_bytes());
-        return Some(h.finalize().into());
+        return Some(ConsoleCred {
+            is_key: true,
+            secret: token.to_owned(),
+        });
     }
-    if let Some(sid) = session_id(headers) {
-        let mut h = Sha256::new();
-        h.update(b"sess:");
-        h.update(sid.as_bytes());
-        return Some(h.finalize().into());
-    }
-    None
+    session_id(headers).map(|secret| ConsoleCred {
+        is_key: false,
+        secret,
+    })
 }
 
 /// 在当前请求作用域内绑定已完成的控制面鉴权结果，供同请求内的 `guard()` / `authenticate()` 复用。
 pub(crate) fn scope_console_auth<F: Future>(
-    fingerprint: [u8; 32],
+    cred: ConsoleCred,
     key: Arc<AuthedKey>,
     fut: F,
-) -> tokio::task::futures::TaskLocalFuture<([u8; 32], Arc<AuthedKey>), F> {
-    CONSOLE_AUTH.scope((fingerprint, key), fut)
+) -> tokio::task::futures::TaskLocalFuture<(ConsoleCred, Arc<AuthedKey>), F> {
+    CONSOLE_AUTH.scope((cred, key), fut)
 }
 
 pub(crate) fn has_api_key_header(headers: &HeaderMap) -> bool {
@@ -73,11 +77,19 @@ pub(crate) async fn authenticate(
     state: &CoreState,
     headers: &HeaderMap,
 ) -> Result<Arc<AuthedKey>, AppError> {
-    if let Some(fp) = auth_fingerprint(headers)
-        && let Some(cached) = CONSOLE_AUTH
-            .try_with(|(cached_fp, key)| (*cached_fp == fp).then(|| Arc::clone(key)))
-            .ok()
-            .flatten()
+    if let Some(cached) = CONSOLE_AUTH
+        .try_with(|(cached_cred, key)| {
+            let matched = if let Some(token) = okapi_kernel::auth::extract_token(headers) {
+                cached_cred.is_key && cached_cred.secret == token
+            } else if let Some(sid) = session_id(headers) {
+                !cached_cred.is_key && cached_cred.secret == sid
+            } else {
+                false
+            };
+            matched.then(|| Arc::clone(key))
+        })
+        .ok()
+        .flatten()
     {
         return Ok(cached);
     }

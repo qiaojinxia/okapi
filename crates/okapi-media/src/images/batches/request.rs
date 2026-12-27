@@ -1,10 +1,9 @@
 use super::{AppError, hash_json};
-use base64::Engine as _;
 use bytes::Bytes;
 use okapi_providers::{batch::MAX_INPUT_BYTES, image_store::fetch::content_type};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashSet};
+use std::io::Read as _;
 use uuid::Uuid;
 
 #[derive(Deserialize, Serialize)]
@@ -145,45 +144,51 @@ impl Input {
         self.jsonl_bounded(id, MAX_INPUT_BYTES)
     }
     fn jsonl_bounded(&self, id: Uuid, limit: usize) -> Result<Bytes, AppError> {
+        const RESPONSE_MODALITIES: [&str; 2] = ["TEXT", "IMAGE"];
+        let image_config =
+            (self.aspect_ratio.is_some() || self.image_size.is_some()).then_some(ImageConfig {
+                aspect_ratio: self.aspect_ratio.as_deref(),
+                image_size: self.image_size.as_deref(),
+            });
+        let generation_config = GenerationConfig {
+            response_modalities: &RESPONSE_MODALITIES,
+            image_config,
+        };
         let mut bytes = Vec::new();
         let mut slot = 0_u32;
+        let mut parts = Vec::new();
         for item in &self.items {
-            let mut parts = vec![json!({"text":item.prompt})];
+            parts.clear();
+            parts.reserve(1 + item.reference_images.len());
+            parts.push(ContentPart::Text { text: &item.prompt });
             for reference in &item.reference_images {
-                parts.push(
-                    json!({"inlineData":{"mimeType":reference.mime_type,"data":reference.data}}),
-                );
+                parts.push(ContentPart::Inline {
+                    inline_data: InlineData {
+                        mime_type: &reference.mime_type,
+                        data: &reference.data,
+                    },
+                });
             }
-            let mut config = json!({"responseModalities":["TEXT","IMAGE"]});
-            let mut image_config = serde_json::Map::new();
-            if let Some(ratio) = &self.aspect_ratio {
-                image_config.insert("aspectRatio".into(), json!(ratio));
-            }
-            if let Some(size) = &self.image_size {
-                image_config.insert("imageSize".into(), json!(size));
-            }
-            if !image_config.is_empty() {
-                config["imageConfig"] = Value::Object(image_config);
-            }
-            let body =
-                json!({"contents":[{"role":"user","parts":parts}],"generationConfig":config});
+            let contents = [ContentItem {
+                role: "user",
+                parts: &parts,
+            }];
+            let request = GenerateContentRequest {
+                contents: &contents,
+                generation_config: &generation_config,
+            };
             for _ in 0..item.output_count {
-                #[derive(Serialize)]
-                struct Row<'a> {
-                    key: String,
-                    request: &'a Value,
-                }
-                // Serialize one slot at a time. Expanding all references into a Vec first
-                // could allocate several times the permitted 128 MiB before rejecting it.
+                // Serialize one slot at a time directly from borrowed references,
+                // avoiding cloning up to 10 MiB base64 payloads into intermediate DOM trees.
                 let mut writer = Bounded {
                     bytes: &mut bytes,
                     limit,
                 };
                 serde_json::to_writer(
                     &mut writer,
-                    &Row {
+                    &JsonlRow {
                         key: slot_key(id, slot),
-                        request: &body,
+                        request: &request,
                     },
                 )
                 .map_err(|_| invalid("batch_input_size"))?;
@@ -194,6 +199,61 @@ impl Input {
         }
         Ok(bytes.into())
     }
+}
+
+#[derive(Serialize)]
+struct JsonlRow<'a> {
+    key: String,
+    request: &'a GenerateContentRequest<'a>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct GenerateContentRequest<'a> {
+    contents: &'a [ContentItem<'a>],
+    generation_config: &'a GenerationConfig<'a>,
+}
+
+#[derive(Serialize)]
+struct ContentItem<'a> {
+    role: &'static str,
+    parts: &'a [ContentPart<'a>],
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum ContentPart<'a> {
+    Text {
+        text: &'a str,
+    },
+    Inline {
+        #[serde(rename = "inlineData")]
+        inline_data: InlineData<'a>,
+    },
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct InlineData<'a> {
+    mime_type: &'a str,
+    data: &'a str,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct GenerationConfig<'a> {
+    response_modalities: &'a [&'static str],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    image_config: Option<ImageConfig<'a>>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ImageConfig<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    aspect_ratio: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    image_size: Option<&'a str>,
 }
 struct Bounded<'a> {
     bytes: &'a mut Vec<u8>,
@@ -227,10 +287,32 @@ impl Reference {
         {
             return Err(invalid("reference_images"));
         }
-        let data = base64::prelude::BASE64_STANDARD
-            .decode(&self.data)
-            .map_err(|_| invalid("reference_images"))?;
-        if data.len() > 10 * 1024 * 1024 || content_type(&data) != Some(self.mime_type.as_str()) {
+        let mut decoder = base64::read::DecoderReader::new(
+            self.data.as_bytes(),
+            &base64::prelude::BASE64_STANDARD,
+        );
+        let mut header = [0_u8; 16];
+        let mut header_len = 0_usize;
+        let mut total = 0_usize;
+        let mut scratch = [0_u8; 8192];
+        loop {
+            let n = decoder
+                .read(&mut scratch)
+                .map_err(|_| invalid("reference_images"))?;
+            if n == 0 {
+                break;
+            }
+            if header_len < header.len() {
+                let take = (header.len() - header_len).min(n);
+                header[header_len..header_len + take].copy_from_slice(&scratch[..take]);
+                header_len += take;
+            }
+            total = total.saturating_add(n);
+            if total > 10 * 1024 * 1024 {
+                return Err(invalid("reference_images"));
+            }
+        }
+        if content_type(&header[..header_len]) != Some(self.mime_type.as_str()) {
             return Err(invalid("reference_images"));
         }
         Ok(())
@@ -255,6 +337,8 @@ pub(super) fn slot_from_key(id: Uuid, key: &str, count: i32) -> Result<u32, AppE
 #[cfg(test)]
 mod tests {
     use super::*;
+    use base64::Engine as _;
+    use serde_json::{Value, json};
     #[test]
     fn expanded_inputs_are_bounded_and_preserve_each_slot_configuration() {
         let (input,_,_)=Input::read(&serde_json::to_vec(&json!({"model":"image","aspect_ratio":"16:9","image_size":"2K","items":[{"custom_id":"one","prompt":"x".repeat(1000),"output_count":4}]})).unwrap()).unwrap();
@@ -283,5 +367,33 @@ mod tests {
                 json!({"aspectRatio":"16:9","imageSize":"2K"})
             );
         }
+    }
+
+    #[test]
+    fn reference_validate_streams_base64_and_checks_magic_and_cap() {
+        let png = base64::prelude::BASE64_STANDARD.encode(b"\x89PNG\r\n\x1a\nrest");
+        let ok_ref = Reference {
+            id: None,
+            kind: Some("base64".into()),
+            mime_type: "image/png".into(),
+            data: png.clone(),
+        };
+        assert!(ok_ref.validate().is_ok());
+
+        let wrong_mime = Reference {
+            id: None,
+            kind: None,
+            mime_type: "image/jpeg".into(),
+            data: png,
+        };
+        assert!(wrong_mime.validate().is_err());
+
+        let bad_b64 = Reference {
+            id: None,
+            kind: None,
+            mime_type: "image/png".into(),
+            data: "!!!not-base64!!!".into(),
+        };
+        assert!(bad_b64.validate().is_err());
     }
 }

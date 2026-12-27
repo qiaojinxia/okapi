@@ -302,6 +302,66 @@ pub async fn read(
     (identity(&provider, &credential) == observation.identity).then_some(observation.snapshot)
 }
 
+/// 批量读取同一渠道下多把 key 的额度观测（单次 Redis 管道 + 并发受限 PG 凭证校验，零 `provider_for_key` 重复查询）。
+/// 不带额度钩子的协议零 Redis / 零 PG 往返直接返回全 `None`。
+pub async fn read_for_channel(
+    state: &okapi_kernel::state::CoreState,
+    provider: &str,
+    keys: &[i64],
+) -> Vec<(i64, Option<okapi_providers::account::quota::Snapshot>)> {
+    use futures::StreamExt as _;
+
+    if keys.is_empty() {
+        return Vec::new();
+    }
+    let Some(observer) = okapi_providers::registry::lookup(provider).and_then(|a| a.account.quota)
+    else {
+        return keys.iter().map(|&key| (key, None)).collect();
+    };
+    let pipe = state.sched.client().pipeline();
+    for &key in keys {
+        if pipe.get::<(), _>(format!("quota:ck:{key}")).await.is_err() {
+            return keys.iter().map(|&key| (key, None)).collect();
+        }
+    }
+    let payloads: Vec<Option<String>> = match pipe.all().await {
+        Ok(values) => values,
+        Err(_) => return keys.iter().map(|&key| (key, None)).collect(),
+    };
+    let now = chrono::Utc::now().timestamp();
+    futures::stream::iter(keys.iter().copied().zip(payloads))
+        .map(|(key, payload)| async move {
+            let Some(mut observation) = payload
+                .as_deref()
+                .and_then(|raw| serde_json::from_str::<Observation>(raw).ok())
+                .filter(|obs| {
+                    now.saturating_sub(obs.snapshot.observed_at) <= OBSERVATION_MAX_AGE_SECS
+                })
+            else {
+                return (key, None);
+            };
+            let Ok(Some(row)) = okapi_store::oauth_credentials::snapshot(
+                &state.pg,
+                key,
+                state.master_key.as_deref(),
+            )
+            .await
+            else {
+                return (key, None);
+            };
+            let Ok(credential) = stored_credential(provider, &row.plaintext) else {
+                return (key, None);
+            };
+            observer.scope_quota(&mut observation.snapshot);
+            let snap = (identity(provider, &credential) == observation.identity)
+                .then_some(observation.snapshot);
+            (key, snap)
+        })
+        .buffered(8)
+        .collect()
+        .await
+}
+
 async fn observation_credential<'a>(
     state: &AppState,
     row: &okapi_store::oauth_credentials::KeyRow,

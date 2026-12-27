@@ -279,6 +279,45 @@ pub async fn content(
     result.unwrap_or_else(|error: AppError| error.into_response_with(Some(request_id)))
 }
 
+async fn prefetch_artifact_urls(
+    state: &AppState,
+    data: &[Value],
+    max_budget: usize,
+) -> Result<std::collections::HashMap<usize, Vec<u8>>, AppError> {
+    use futures::StreamExt as _;
+
+    let mut urls: Vec<(usize, String)> = Vec::new();
+    for (index, image) in data.iter().enumerate() {
+        if image.get("b64_json").and_then(Value::as_str).is_none() {
+            let url = image.get("url").and_then(Value::as_str).ok_or_else(|| {
+                AppError::new(StatusCode::BAD_GATEWAY, codes::UPSTREAM_ERROR)
+                    .with_param("invalid_image_response")
+            })?;
+            urls.push((index, url.to_owned()));
+        }
+    }
+    if urls.len() <= 1 {
+        return Ok(std::collections::HashMap::new());
+    }
+    let policy = &state.media.image_storage.fetch;
+    let fetched: Vec<Result<(usize, Vec<u8>), AppError>> = futures::stream::iter(urls)
+        .map(|(index, url)| async move {
+            let (bytes, _) = okapi_providers::image_store::fetch::image(&url, policy, max_budget)
+                .await
+                .map_err(objects::error)?;
+            Ok((index, bytes))
+        })
+        .buffered(4)
+        .collect()
+        .await;
+    let mut map = std::collections::HashMap::with_capacity(fetched.len());
+    for item in fetched {
+        let (index, bytes) = item?;
+        map.insert(index, bytes);
+    }
+    Ok(map)
+}
+
 async fn artifacts(
     state: &AppState,
     id: Uuid,
@@ -293,8 +332,14 @@ async fn artifacts(
         .get_mut("data")
         .and_then(Value::as_array_mut)
         .ok_or_else(invalid)?;
+    let max_budget = usize::try_from(store::RESULT_BUDGET_BYTES).map_err(|_| invalid())?;
+    let mut prefetched_urls = if state.media.image_storage.copy_urls {
+        prefetch_artifact_urls(state, data, max_budget).await?
+    } else {
+        std::collections::HashMap::new()
+    };
     let mut artifacts = Vec::new();
-    let mut remaining = usize::try_from(store::RESULT_BUDGET_BYTES).map_err(|_| invalid())?;
+    let mut remaining = max_budget;
     for (index, image) in data.iter_mut().enumerate() {
         let content = if let Some(base64) = image.get("b64_json").and_then(Value::as_str) {
             Some(
@@ -302,6 +347,8 @@ async fn artifacts(
                     .decode(base64)
                     .map_err(|_| invalid())?,
             )
+        } else if let Some(bytes) = prefetched_urls.remove(&index) {
+            Some(bytes)
         } else if state.media.image_storage.copy_urls {
             let url = image
                 .get("url")

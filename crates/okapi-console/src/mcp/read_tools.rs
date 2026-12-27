@@ -162,28 +162,31 @@ pub(super) async fn platform_kpi(state: &CoreState) -> Result<Value, AppError> {
 pub(super) async fn channel_health(state: &CoreState, key: &AuthedKey) -> Result<Value, AppError> {
     let owner = (key.permission_scope(permissions::CHANNEL_READ) != PermScope::All)
         .then_some(key.actor_user_id());
-    let channels = okapi_store::admin::list_channels(
-        &state.pg,
-        okapi_store::admin::ChannelFilter {
-            owner,
-            ..Default::default()
-        },
-        okapi_store::listing::Slice::ALL,
-    )
-    .await?;
-    let keys = okapi_store::admin::list_channel_keys(&state.pg).await?;
+    let (channels, keys) = tokio::try_join!(
+        okapi_store::admin::list_channels(
+            &state.pg,
+            okapi_store::admin::ChannelFilter {
+                owner,
+                ..Default::default()
+            },
+            okapi_store::listing::Slice::ALL,
+        ),
+        okapi_store::admin::list_channel_keys(&state.pg),
+    )?;
+    let mut keys_by_channel: std::collections::HashMap<i64, Vec<Value>> =
+        std::collections::HashMap::with_capacity(channels.page.data.len());
+    for k in keys {
+        keys_by_channel
+            .entry(k.channel_id)
+            .or_default()
+            .push(json!({"id": k.id, "status": k.status, "cooldown_until": k.cooldown_until}));
+    }
     let data: Vec<Value> = channels
         .page
         .data
         .into_iter()
         .map(|c| {
-            let keys: Vec<Value> = keys
-                .iter()
-                .filter(|k| k.channel_id == c.id)
-                .map(
-                    |k| json!({"id": k.id, "status": k.status, "cooldown_until": k.cooldown_until}),
-                )
-                .collect();
+            let keys = keys_by_channel.remove(&c.id).unwrap_or_default();
             json!({"id": c.id, "name": c.name, "provider": c.provider,
                    "status": c.status, "keys": keys})
         })

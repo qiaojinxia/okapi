@@ -39,7 +39,7 @@ pub async fn chat(
             .with_param("body_too_large")
             .into_response_with(None);
     }
-    let Some(body) = force_stream(&body) else {
+    let Some((body, value)) = force_stream(&body) else {
         return AppError::bad_request().into_response_with(None);
     };
     let headers = match with_selected_key(&state, headers).await {
@@ -52,7 +52,6 @@ pub async fn chat(
     };
     // Check user-supplied controls against the actual mapped upstream contract,
     // including failover candidates and channel strip/inject rules, before billing.
-    let value: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
     if let Some(model) = value.get("model").and_then(Value::as_str) {
         match bridge.playground_parameters(&headers, model).await {
             Ok(profile) => {
@@ -269,11 +268,13 @@ async fn with_selected_key(
 }
 
 /// 请求体必须是 JSON 对象；`stream` 置 true（非流式在同源长连接上没有意义，且流式才有首字体验）。
-fn force_stream(body: &[u8]) -> Option<Bytes> {
+/// 同时返回已解析的 `Value` 供参数合同校验复用，免去二次反序列化至多 1MB 请求体。
+fn force_stream(body: &[u8]) -> Option<(Bytes, Value)> {
     let mut value: Value = serde_json::from_slice(body).ok()?;
     let obj = value.as_object_mut()?;
     obj.insert("stream".to_owned(), Value::Bool(true));
-    serde_json::to_vec(&value).ok().map(Bytes::from)
+    let bytes = serde_json::to_vec(&value).ok().map(Bytes::from)?;
+    Some((bytes, value))
 }
 
 /// 站点预设一条（白名单字段、类型收口后的形状）。
@@ -365,8 +366,9 @@ mod tests {
 
     #[test]
     fn force_stream_rewrites_and_rejects_non_objects() {
-        let out = force_stream(br#"{"model":"m","stream":false,"messages":[]}"#).unwrap();
+        let (out, parsed) = force_stream(br#"{"model":"m","stream":false,"messages":[]}"#).unwrap();
         let v: Value = serde_json::from_slice(&out).unwrap();
+        assert_eq!(v, parsed);
         assert_eq!(v["stream"], true);
         assert_eq!(v["model"], "m");
         assert!(force_stream(b"[1,2]").is_none());

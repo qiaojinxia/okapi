@@ -8,10 +8,15 @@
 use chrono::NaiveDate;
 use okapi_kernel::error::AppError;
 use sqlx::PgPool;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::sync::{OnceLock, RwLock};
+use std::time::{Duration, Instant};
 use tokio::sync::OnceCell;
 
 static NAMES: OnceCell<HashSet<String>> = OnceCell::const_new();
+static TODAY_CACHE: OnceLock<RwLock<HashMap<String, (Instant, NaiveDate)>>> = OnceLock::new();
+const TODAY_CACHE_TTL: Duration = Duration::from_secs(10);
+const TODAY_CACHE_MAX_ENTRIES: usize = 256;
 
 async fn names(pg: &PgPool) -> Result<&'static HashSet<String>, AppError> {
     NAMES
@@ -23,9 +28,35 @@ async fn names(pg: &PgPool) -> Result<&'static HashSet<String>, AppError> {
 }
 
 /// `timezone` 不在 PG 的时区名单里（含超长）→ `bad_request(timezone)`。加载名单失败不缓存，下次重试。
+/// 合法时区的当地「今天」做 10s 进程短缓存，消除日志页并发查列表 / 汇总 / 折线时的重复 PG 往返。
 pub(crate) async fn local_today(pg: &PgPool, timezone: &str) -> Result<NaiveDate, AppError> {
     if timezone.len() > 128 || !names(pg).await?.contains(timezone) {
         return Err(AppError::bad_request().with_param("timezone"));
     }
-    Ok(okapi_store::timezone::pg_local_today(pg, timezone).await?)
+    let cache = TODAY_CACHE.get_or_init(|| RwLock::new(HashMap::new()));
+    let now = Instant::now();
+    {
+        let guard = cache
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((expires_at, today)) = guard.get(timezone)
+            && now < *expires_at
+        {
+            return Ok(*today);
+        }
+    }
+    let today = okapi_store::timezone::pg_local_today(pg, timezone).await?;
+    {
+        let mut guard = cache
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if guard.len() >= TODAY_CACHE_MAX_ENTRIES && !guard.contains_key(timezone) {
+            guard.retain(|_, (expires_at, _)| now < *expires_at);
+            if guard.len() >= TODAY_CACHE_MAX_ENTRIES {
+                guard.clear();
+            }
+        }
+        guard.insert(timezone.to_owned(), (now + TODAY_CACHE_TTL, today));
+    }
+    Ok(today)
 }
