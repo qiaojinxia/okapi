@@ -2,6 +2,8 @@ import { tanstackRouter } from '@tanstack/router-plugin/vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { defineConfig, type Plugin } from 'vite'
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { constants as zlibConstants, brotliCompressSync, gzipSync } from 'node:zlib'
 
@@ -12,37 +14,53 @@ const COMPRESSIBLE_EXT = /\.(?:js|css|html|svg|json)$/
 const COMPRESS_MIN_BYTES = 512
 
 /**
- * 构建期生成 `.br` / `.gz` 预压缩伴生文件（零三方依赖，仅用 Node 内置 `zlib`），
+ * 构建产物落盘后生成 `.br` / `.gz` 预压缩伴生文件（零三方依赖，仅用 Node 内置 `zlib`），
  * 供 `okapi-console` 的嵌入式静态托管与 `ServeDir::precompressed_br/gzip` 零 CPU 直出。
+ *
+ * 必须在 `writeBundle` 阶段（所有 `generateBundle` 后置插件如 `vite:build-import-analysis`
+ * 完成 `__VITE_PRELOAD__` 替换、`vite:build-html` 写出 `index.html` 之后）压缩磁盘最终文件，
+ * 避免把尚未替换占位符的中间 chunk 压进 `.br`/`.gz`。
  */
 function precompressAssets(): Plugin {
+  let resolvedOutDir = ''
   return {
     name: 'okapi-precompress-assets',
     apply: 'build',
-    generateBundle(_options, bundle) {
-      for (const [fileName, output] of Object.entries(bundle)) {
-        if (!COMPRESSIBLE_EXT.test(fileName)) continue
-        const raw =
-          output.type === 'chunk'
-            ? Buffer.from(output.code, 'utf8')
-            : typeof output.source === 'string'
-              ? Buffer.from(output.source, 'utf8')
-              : Buffer.from(output.source)
-        if (raw.byteLength < COMPRESS_MIN_BYTES) continue
-        const br = brotliCompressSync(raw, {
-          params: {
-            [zlibConstants.BROTLI_PARAM_QUALITY]: 6,
-            [zlibConstants.BROTLI_PARAM_SIZE_HINT]: raw.byteLength,
-          },
-        })
-        if (br.byteLength < raw.byteLength) {
-          this.emitFile({ type: 'asset', fileName: `${fileName}.br`, source: br })
+    configResolved(config) {
+      resolvedOutDir = resolve(config.root, config.build.outDir)
+    },
+    writeBundle: {
+      order: 'post',
+      handler(options) {
+        const outDir = options.dir ? resolve(options.dir) : resolvedOutDir
+        if (!outDir) return
+        const walk = (dir: string) => {
+          for (const entry of readdirSync(dir, { withFileTypes: true })) {
+            const fullPath = join(dir, entry.name)
+            if (entry.isDirectory()) {
+              walk(fullPath)
+              continue
+            }
+            if (!entry.isFile() || !COMPRESSIBLE_EXT.test(entry.name)) continue
+            const raw = readFileSync(fullPath)
+            if (raw.byteLength < COMPRESS_MIN_BYTES) continue
+            const br = brotliCompressSync(raw, {
+              params: {
+                [zlibConstants.BROTLI_PARAM_QUALITY]: 6,
+                [zlibConstants.BROTLI_PARAM_SIZE_HINT]: raw.byteLength,
+              },
+            })
+            if (br.byteLength < raw.byteLength) {
+              writeFileSync(`${fullPath}.br`, br)
+            }
+            const gz = gzipSync(raw, { level: 9 })
+            if (gz.byteLength < raw.byteLength) {
+              writeFileSync(`${fullPath}.gz`, gz)
+            }
+          }
         }
-        const gz = gzipSync(raw, { level: 9 })
-        if (gz.byteLength < raw.byteLength) {
-          this.emitFile({ type: 'asset', fileName: `${fileName}.gz`, source: gz })
-        }
-      }
+        walk(outDir)
+      },
     },
   }
 }
