@@ -285,34 +285,73 @@ async fn prefetch_artifact_urls(
     max_budget: usize,
 ) -> Result<std::collections::HashMap<usize, Vec<u8>>, AppError> {
     use futures::StreamExt as _;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let invalid = || {
+        AppError::new(StatusCode::BAD_GATEWAY, codes::UPSTREAM_ERROR)
+            .with_param("invalid_image_response")
+    };
+    let size_exceeded = || {
+        objects::error(okapi_providers::image_store::StorageError(
+            "image_fetch_size",
+        ))
+    };
 
     let mut urls: Vec<(usize, String)> = Vec::new();
     for (index, image) in data.iter().enumerate() {
         if image.get("b64_json").and_then(Value::as_str).is_none() {
-            let url = image.get("url").and_then(Value::as_str).ok_or_else(|| {
-                AppError::new(StatusCode::BAD_GATEWAY, codes::UPSTREAM_ERROR)
-                    .with_param("invalid_image_response")
-            })?;
+            let url = image
+                .get("url")
+                .and_then(Value::as_str)
+                .ok_or_else(invalid)?;
             urls.push((index, url.to_owned()));
         }
     }
     if urls.len() <= 1 {
         return Ok(std::collections::HashMap::new());
     }
+
+    // 混合响应先扣除内联 b64_json 占用，确保 URL 并发抓取严格受剩余总预算约束且不重复解码。
+    let mut map = std::collections::HashMap::with_capacity(data.len());
+    let mut remaining = max_budget;
+    for (index, image) in data.iter().enumerate() {
+        if let Some(base64) = image.get("b64_json").and_then(Value::as_str) {
+            let bytes = base64::prelude::BASE64_STANDARD
+                .decode(base64)
+                .map_err(|_| invalid())?;
+            if bytes.is_empty() {
+                return Err(invalid());
+            }
+            remaining = remaining.checked_sub(bytes.len()).ok_or_else(invalid)?;
+            map.insert(index, bytes);
+        }
+    }
+
+    let budget_left = Arc::new(AtomicUsize::new(remaining));
     let policy = &state.media.image_storage.fetch;
-    let fetched: Vec<Result<(usize, Vec<u8>), AppError>> = futures::stream::iter(urls)
-        .map(|(index, url)| async move {
-            let (bytes, _) = okapi_providers::image_store::fetch::image(&url, policy, max_budget)
-                .await
-                .map_err(objects::error)?;
-            Ok((index, bytes))
+    let mut stream = futures::stream::iter(urls)
+        .map(|(index, url)| {
+            let budget_left = Arc::clone(&budget_left);
+            async move {
+                let cap = budget_left.load(Ordering::Relaxed);
+                if cap == 0 {
+                    return Err(size_exceeded());
+                }
+                let (bytes, _) = okapi_providers::image_store::fetch::image(&url, policy, cap)
+                    .await
+                    .map_err(objects::error)?;
+                Ok((index, bytes))
+            }
         })
-        .buffered(4)
-        .collect()
-        .await;
-    let mut map = std::collections::HashMap::with_capacity(fetched.len());
-    for item in fetched {
+        .buffered(4);
+    tokio::pin!(stream);
+    while let Some(item) = stream.next().await {
         let (index, bytes) = item?;
+        remaining = remaining
+            .checked_sub(bytes.len())
+            .ok_or_else(size_exceeded)?;
+        budget_left.store(remaining, Ordering::Relaxed);
         map.insert(index, bytes);
     }
     Ok(map)
@@ -333,7 +372,7 @@ async fn artifacts(
         .and_then(Value::as_array_mut)
         .ok_or_else(invalid)?;
     let max_budget = usize::try_from(store::RESULT_BUDGET_BYTES).map_err(|_| invalid())?;
-    let mut prefetched_urls = if state.media.image_storage.copy_urls {
+    let mut prefetched = if state.media.image_storage.copy_urls {
         prefetch_artifact_urls(state, data, max_budget).await?
     } else {
         std::collections::HashMap::new()
@@ -341,14 +380,14 @@ async fn artifacts(
     let mut artifacts = Vec::new();
     let mut remaining = max_budget;
     for (index, image) in data.iter_mut().enumerate() {
-        let content = if let Some(base64) = image.get("b64_json").and_then(Value::as_str) {
+        let content = if let Some(bytes) = prefetched.remove(&index) {
+            Some(bytes)
+        } else if let Some(base64) = image.get("b64_json").and_then(Value::as_str) {
             Some(
                 base64::prelude::BASE64_STANDARD
                     .decode(base64)
                     .map_err(|_| invalid())?,
             )
-        } else if let Some(bytes) = prefetched_urls.remove(&index) {
-            Some(bytes)
         } else if state.media.image_storage.copy_urls {
             let url = image
                 .get("url")

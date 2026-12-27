@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next'
 import type { ProxyTab } from '@/routes/admin.proxies'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { PageHeader } from '@/components/ui/page'
+import { LoadingState } from '@/components/ui/state'
 import { TabPanel, Tabs } from '@/components/ui/tabs'
 import { WorkspaceLeaveGuard } from '@/components/ui/workspace-leave-guard'
 import { usePermission, usePermissionScope } from '@/hooks/use-auth'
@@ -99,7 +100,7 @@ export function ProxiesPage() {
         <TrafficPanel />
       </TabPanel>}
       {writable && importMode !== 'closed' && (
-        <Suspense fallback={null}>
+        <Suspense fallback={<LoadingState />}>
           <ImportWorkspace active={view === 'import'} onDirtyChange={setImportDirty}
             onBusyChange={setBusy} draftGroup={task.dirty ? editor?.item?.code : undefined}
             onClose={() => { setImportMode('closed'); setImportDirty(false) }}
@@ -110,7 +111,7 @@ export function ProxiesPage() {
         </Suspense>
       )}
       {writable && editor && (
-        <Suspense fallback={null}>
+        <Suspense fallback={editor.quick ? null : <LoadingState />}>
           <GroupDrawer key={editor.key} group={editor.item} quick={editor.quick} active={view === 'edit'}
             onDirtyChange={task.setDirty} onBusyChange={setBusy} onExpand={task.expand} onClose={task.finish}
             onCancel={() => task.discard(task.finish)} onDone={result => { report(result); void invalidateEgress(queryClient) }} />

@@ -350,21 +350,21 @@ fn accepts_encoding(headers: &axum::http::HeaderMap, target: &str) -> bool {
 }
 
 fn etag_matches(headers: &axum::http::HeaderMap, etag: &str) -> bool {
-    let Some(raw) = headers
-        .get(header::IF_NONE_MATCH)
-        .and_then(|v| v.to_str().ok())
-    else {
-        return false;
-    };
-    let trimmed = raw.trim();
-    if trimmed == "*" {
-        return true;
-    }
-    trimmed.split(',').any(|candidate| {
-        let candidate = candidate.trim();
-        let candidate = candidate.strip_prefix("W/").unwrap_or(candidate);
-        candidate == etag
-    })
+    headers
+        .get_all(header::IF_NONE_MATCH)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .any(|raw| {
+            let trimmed = raw.trim();
+            if trimmed == "*" {
+                return true;
+            }
+            trimmed.split(',').any(|candidate| {
+                let candidate = candidate.trim();
+                let candidate = candidate.strip_prefix("W/").unwrap_or(candidate);
+                candidate == etag
+            })
+        })
 }
 
 fn compute_etag_hex(bytes: &[u8]) -> String {

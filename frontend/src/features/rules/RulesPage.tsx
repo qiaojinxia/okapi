@@ -7,7 +7,7 @@ import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { ListState } from '@/components/ui/list-state'
-import { EmptyState } from '@/components/ui/state'
+import { EmptyState, LoadingState } from '@/components/ui/state'
 import { toast } from '@/components/ui/toast'
 import { ActionGroup, IconButton } from '@/components/ui/icon-button'
 import { PageHeader } from '@/components/ui/page'
@@ -324,7 +324,7 @@ export function RulesPage() {
       <Pagination {...pager} total={rules.data?.total} />
       </TabPanel>
       {editor && (
-        <Suspense fallback={null}>
+        <Suspense fallback={<LoadingState />}>
           <RuleWorkspace
             key={editor.key}
             initial={editor.item}

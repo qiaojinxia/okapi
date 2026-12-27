@@ -60,8 +60,6 @@ export default defineConfig({
     },
   },
   build: {
-    // 现代浏览器均已原生支持 color-mix(in lab, ...)，抬高 CSS 目标基线由 LightningCSS 裁掉冗余 @supports 兜底层
-    cssTarget: ['chrome111', 'safari16.4', 'firefox113'],
     rolldownOptions: {
       output: {
         // 收敛碎片化的三方与共用 UI 分块（原本 160+ 个微小 chunk），

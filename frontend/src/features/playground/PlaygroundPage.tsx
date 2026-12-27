@@ -1,6 +1,6 @@
 import { getRouteApi } from '@tanstack/react-router'
 import { ArrowDown, CheckCircle2, ListTodo, Loader2 } from 'lucide-react'
-import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { revokeImageAssets } from './agent-images'
 import {
@@ -432,7 +432,9 @@ function Workspace({ userId, group, requestedKey, requestedModel, onContinue, on
   }
 
   const optionsRef = useRef(options)
-  optionsRef.current = options
+  useLayoutEffect(() => {
+    optionsRef.current = options
+  })
 
   const sendDraft = (text: string): boolean => {
     if (!cfg.paramsOk || chat.busy || text.trim() === '') return false
@@ -480,20 +482,8 @@ function Workspace({ userId, group, requestedKey, requestedModel, onContinue, on
     }
   }
 
-  const actionRef = useRef({
-    exportChat,
-    confirmClear,
-    runSlashCommand,
-    sendDraft,
-    handleAttachFiles,
-    retryKeys: () => void cfg.keys.refetch(),
-    retryTrial: () => void (cfg.pricing.isError ? cfg.pricing : cfg.parameters).refetch(),
-    continueAgent: () => {
-      chat.continueAgent(optionsRef.current())
-      toBottom()
-    },
-  })
-  actionRef.current = {
+  const actions = {
+    changeModel: cfg.changeModel,
     exportChat,
     confirmClear,
     runSlashCommand,
@@ -506,6 +496,11 @@ function Workspace({ userId, group, requestedKey, requestedModel, onContinue, on
       toBottom()
     },
   }
+  const actionRef = useRef(actions)
+  useLayoutEffect(() => {
+    actionRef.current = actions
+  })
+  const onSelectModel = useCallback((next: string) => actionRef.current.changeModel(next), [])
   const onToggleWorkspace = useCallback(() => setWorkspaceOpen((v) => !v), [])
   const onOpenSessions = useCallback(() => setSessionsOpen(true), [])
   const onOpenConfig = useCallback(() => setConfigOpen(true), [])
@@ -595,7 +590,7 @@ function Workspace({ userId, group, requestedKey, requestedModel, onContinue, on
           catalog={cfg.catalog}
           factor={cfg.factor}
           locale={locale}
-          onSelectModel={cfg.changeModel}
+          onSelectModel={onSelectModel}
           mode={mode}
           onModeChange={setMode}
           keyReady={cfg.keyReady}

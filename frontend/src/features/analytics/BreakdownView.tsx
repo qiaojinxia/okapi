@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { ArrowDown, ChevronDown, Crosshair, GitFork, ScrollText } from 'lucide-react'
-import { memo, useCallback, useRef, useState } from 'react'
+import { memo, useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { AnalyticsSearch, BreakdownDim } from '@/features/analytics/route-state'
 import { BREAKDOWN_DIMS, FLOW_METRICS, type FlowMetric } from '@/features/analytics/route-state'
@@ -442,12 +442,15 @@ export function BreakdownView({ search }: { search: AnalyticsSearch }) {
       ? maskEmails(row.label || row.key || t('analysis:notCollected'))
       : row.label || row.key || t('analysis:notCollected')
 
-  const rowActionsRef = useRef({ focus, traceInFlow, viewLogs: (row: BreakdownRow) => void navigate({ to: '/admin/logs', search: logsSearch(row) }) })
-  rowActionsRef.current = {
+  const rowActions = {
     focus,
     traceInFlow,
     viewLogs: (row: BreakdownRow) => void navigate({ to: '/admin/logs', search: logsSearch(row) }),
   }
+  const rowActionsRef = useRef(rowActions)
+  useLayoutEffect(() => {
+    rowActionsRef.current = rowActions
+  })
   const onFocusRow = useCallback((row: BreakdownRow) => rowActionsRef.current.focus(row), [])
   const onTraceFlowRow = useCallback((row: BreakdownRow) => rowActionsRef.current.traceInFlow(row), [])
   const onViewLogsRow = useCallback((row: BreakdownRow) => rowActionsRef.current.viewLogs(row), [])
