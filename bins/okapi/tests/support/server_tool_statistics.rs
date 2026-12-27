@@ -199,7 +199,11 @@ async fn scope_and_validation(env: &Env, ch: &ChClient) {
             400,
         ),
         ("/api/me/stats/tools?request_type=guess".to_owned(), 400),
-        ("/api/me/stats/tools?channel_id=-1".to_owned(), 400),
+        // 渠道、节点、上游模型是站点内部信息：普通用户既不能按它筛，也不能按它拆
+        ("/api/me/stats/tools?channel_id=-1".to_owned(), 403),
+        ("/api/me/stats/tools?node=test-node".to_owned(), 403),
+        ("/api/me/stats/tools?model_source=upstream".to_owned(), 403),
+        ("/api/me/stats/tools?by=channel".to_owned(), 403),
         ("/api/me/stats/tools?offset=-1".to_owned(), 400),
     ] {
         let (status, body) = get(env, &path, &env.user_token).await;
@@ -207,12 +211,26 @@ async fn scope_and_validation(env: &Env, ch: &ChClient) {
     }
     let (status, _) = get(env, "/api/me/stats/tools", "").await;
     assert_eq!(status, 401);
-    for filters in [
-        "endpoint=/v1/messages&stream=true&request_type=stream&billing_type=wallet",
-        "model_source=upstream&model=vendor-tool-model",
-        "node=test-node&group=default",
+    let (status, body) = get(env, "/admin/stats/tools?channel_id=-1", &env.super_token).await;
+    assert_eq!(status, 400, "{body}");
+    let admin = format!(
+        "/admin/stats/tools?user_id={}&api_key_id={}&days=2",
+        env.user_id, env.key_id
+    );
+    for (base, filters, portal) in [
+        (
+            "/api/me/stats/tools?days=2",
+            "endpoint=/v1/messages&stream=true&request_type=stream&billing_type=wallet",
+            true,
+        ),
+        (
+            &admin,
+            "model_source=upstream&model=vendor-tool-model",
+            false,
+        ),
+        (&admin, "node=test-node&group=default", false),
     ] {
-        let result = request(env, &format!("/api/me/stats/tools?days=2&{filters}"), true).await;
+        let result = request(env, &format!("{base}&{filters}"), portal).await;
         assert_eq!(result["total"]["calls"], 1, "{result}");
     }
     let empty = request(env, "/api/me/stats/tools?days=2&model=not-present", true).await;

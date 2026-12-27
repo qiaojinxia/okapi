@@ -1039,8 +1039,12 @@ async fn codex_serves_chat_and_claude_clients_as_codex() {
     assert_eq!(resp.status(), 200, "{}", resp.text().await.unwrap());
     let text = resp.text().await.unwrap();
     assert!(text.contains("thinking it over"), "{text}");
+    let signature = json!({"type": "signature_delta", "signature": "gAAAAB-upstream"});
     assert!(
-        text.contains(r#""delta":{"signature":"gAAAAB-upstream","type":"signature_delta"}"#),
+        text.lines()
+            .filter_map(|line| line.strip_prefix("data: "))
+            .filter_map(|data| serde_json::from_str::<Value>(data).ok())
+            .any(|event| event["delta"] == signature),
         "上游推理密文成了 thinking 签名：{text}"
     );
     assert!(text.contains("Hello codex"), "{text}");
@@ -1205,7 +1209,8 @@ async fn codex_channel_can_accept_only_official_clients() {
     set_gate(json!({"official_only": true, "min_version": "0.150.0"}))
         .await
         .unwrap();
-    tokio::time::sleep(std::time::Duration::from_secs(6)).await; // 选路快照 TTL 5s
+    // 直接写库改了渠道：补上控制台接口会发的失效
+    env.state.invalidate_routing_caches_local();
     let resp = send(true).await.unwrap();
     assert_eq!(resp.status(), 200);
     resp.text().await.unwrap();
@@ -1287,7 +1292,8 @@ async fn codex_model_and_reasoning_headers_reach_the_client() {
         .execute(&env.pg)
         .await
         .unwrap();
-    tokio::time::sleep(std::time::Duration::from_secs(6)).await; // 选路快照 TTL 5s
+    // 直接写库改了渠道：补上控制台接口会发的失效
+    env.state.invalidate_routing_caches_local();
     let resp = reqwest::Client::new()
         .post(format!("http://{}/v1/responses", env.gateway))
         .bearer_auth(&env.user_token)

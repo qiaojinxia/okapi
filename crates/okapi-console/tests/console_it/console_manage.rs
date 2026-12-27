@@ -44,6 +44,20 @@ struct Env {
     ch_enabled: bool,
 }
 
+/// 库里的设置值：配了主密钥时密钥字段必须是 `oks2:` 密文。核对完再解开给用例比对。
+fn open_sealed(key: &str, stored: Value, secret_fields: &[&str]) -> Value {
+    let master_key = std::env::var("OKAPI_MASTER_KEY").ok();
+    for field in secret_fields {
+        let raw = stored[field].as_str().unwrap();
+        assert_eq!(
+            raw.starts_with(okapi_store::settings_crypto::SETTING_SECRET_PREFIX),
+            master_key.is_some(),
+            "{key}.{field} 落库形态不对"
+        );
+    }
+    okapi_store::settings_crypto::open_setting_value(master_key.as_deref(), key, stored).unwrap()
+}
+
 async fn setup() -> Env {
     okapi_store::test_support::assert_isolated();
     let database_url = std::env::var("DATABASE_URL").expect("需要 DATABASE_URL");
@@ -850,7 +864,7 @@ async fn admin_list_surface_covers_every_resource() {
         .await
         .unwrap();
     assert_eq!(
-        stored,
+        open_sealed("payment_stripe", stored, &["secret_key", "webhook_secret"]),
         json!({"secret_key": "sk_live_fixture_secret", "webhook_secret": "whsec_fixture_secret", "api_base": "https://stripe.example"}),
         "占位串必须换回原密钥，不能把占位串当密钥存进库"
     );
@@ -2069,6 +2083,7 @@ async fn assert_batch2_settings_redaction(env: &Env) {
             .await
             .unwrap();
     }
+    let stored_smtp = open_sealed("smtp", stored_smtp, &["password"]);
     assert_eq!(stored_smtp["password"], "smtp-real-password");
     assert_eq!(stored_smtp["from_name"], "Okapi Updated");
 }

@@ -750,18 +750,35 @@ async fn self_select_group_on_own_keys() {
         .unwrap();
     assert_eq!(open_entry["source"], "self_select");
 
-    // PATCH 改到不可选的组 → 403；改回 null → 跟随用户分组（default）
-    let patch = client
+    // 指定了分组的 key 不能给自己换档：分组是建 key 时定下的限制，要登录态才能改
+    let by_key = client
         .patch(format!("http://{}/api/me/keys/{key_id}", env.addr))
         .bearer_auth(api_key)
+        .json(&json!({"group_code": null}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(by_key.status(), 403);
+    assert_eq!(
+        by_key.json::<Value>().await.unwrap()["error"]["code"],
+        "key_limits_session_required"
+    );
+    // 登录态：改到不可选的组 → 403；改回 null → 跟随用户分组（default）
+    let patch = client
+        .patch(format!("http://{}/api/me/keys/{key_id}", env.addr))
+        .header(reqwest::header::COOKIE, &cookie)
         .json(&json!({"group_code": closed}))
         .send()
         .await
         .unwrap();
     assert_eq!(patch.status(), 403);
+    assert_eq!(
+        patch.json::<Value>().await.unwrap()["error"]["code"],
+        "group_not_selectable"
+    );
     let patch = client
         .patch(format!("http://{}/api/me/keys/{key_id}", env.addr))
-        .bearer_auth(api_key)
+        .header(reqwest::header::COOKIE, &cookie)
         .json(&json!({"group_code": null}))
         .send()
         .await

@@ -63,9 +63,15 @@ async fn web_auth_mock() -> (SocketAddr, WebAuthMock) {
                     *mock.last_scope.lock().unwrap() =
                         body["scope"].as_str().map(str::to_owned);
                     let state = body["state"].as_str().unwrap();
+                    // 发哪种令牌由授权码绑定的 scope 决定，换码请求里不再带 `expires_in`
+                    let code = if body["scope"] == "user:inference" {
+                        "cookie-code-setup"
+                    } else {
+                        "cookie-code-full"
+                    };
                     axum::Json(json!({
                         "redirect_uri": format!(
-                            "https://platform.claude.com/oauth/code/callback?code=cookie-code-1&state={state}"
+                            "https://platform.claude.com/oauth/code/callback?code={code}&state={state}"
                         )
                     }))
                     .into_response()
@@ -76,9 +82,9 @@ async fn web_auth_mock() -> (SocketAddr, WebAuthMock) {
             "/v1/oauth/token",
             post(
                 |State(mock): State<WebAuthMock>, axum::Json(body): axum::Json<Value>| async move {
-                    assert_eq!(body["code"], "cookie-code-1");
+                    assert_eq!(body.get("expires_in"), None);
                     let acct = mock.account_uuid.lock().unwrap().clone();
-                    if body.get("expires_in").is_some() {
+                    if body["code"] == "cookie-code-setup" {
                         axum::Json(json!({
                             "access_token": "sk-ant-oat01-setup-cookie",
                             "expires_in": 31_536_000,
@@ -86,11 +92,12 @@ async fn web_auth_mock() -> (SocketAddr, WebAuthMock) {
                         }))
                         .into_response()
                     } else {
+                        assert_eq!(body["code"], "cookie-code-full");
                         axum::Json(json!({
                             "access_token": "sk-ant-oat01-full-cookie",
                             "refresh_token": "sk-ant-ort01-full-cookie",
                             "expires_in": 28_800,
-                            "scope": "org:create_api_key user:profile user:inference",
+                            "scope": "user:profile user:inference",
                             "account": {"uuid": acct, "email_address": "full@example.com"}
                         }))
                         .into_response()
@@ -150,7 +157,14 @@ async fn cookie_auth_creates_oauth_and_setup_token_channels_and_reauthorizes_saf
             .fetch_one(&env.pg)
             .await
             .unwrap();
-    let plain = String::from_utf8(stored).unwrap();
+    // 配了主密钥就必须加密落库；解开后也不带 sessionKey
+    let master_key = env.state.master_key.as_deref();
+    assert_eq!(
+        okapi_store::credential::is_sealed(&stored),
+        master_key.is_some()
+    );
+    assert!(!String::from_utf8_lossy(&stored).contains(secret));
+    let plain = okapi_store::credential::open(master_key, &stored).unwrap();
     assert!(!plain.contains(secret));
     let cred = OAuthCredential::parse(&plain).unwrap();
     assert_eq!(cred.access_token, "sk-ant-oat01-full-cookie");
@@ -158,7 +172,7 @@ async fn cookie_auth_creates_oauth_and_setup_token_channels_and_reauthorizes_saf
     assert!(cred.can_refresh());
 
     let audit_detail: Value = sqlx::query_scalar(
-        "SELECT detail FROM audit_logs WHERE action = 'channel.oauth_cookie_login' AND target_id = $1 ORDER BY id DESC LIMIT 1",
+        "SELECT detail FROM audit_logs WHERE action = 'channel.oauth_cookie_login' AND target = $1 ORDER BY id DESC LIMIT 1",
     )
     .bind(channel_id.to_string())
     .fetch_one(&env.pg)
@@ -193,13 +207,14 @@ async fn cookie_auth_creates_oauth_and_setup_token_channels_and_reauthorizes_saf
         Some("user:inference")
     );
     let setup_key_id = setup_resp["channel_key_id"].as_i64().unwrap();
-    let setup_plain: Vec<u8> =
+    let setup_stored: Vec<u8> =
         sqlx::query_scalar("SELECT credential_ciphertext FROM channel_keys WHERE id = $1")
             .bind(setup_key_id)
             .fetch_one(&env.pg)
             .await
             .unwrap();
-    let setup_cred = OAuthCredential::parse(&String::from_utf8(setup_plain).unwrap()).unwrap();
+    let setup_plain = okapi_store::credential::open(master_key, &setup_stored).unwrap();
+    let setup_cred = OAuthCredential::parse(&setup_plain).unwrap();
     assert!(!setup_cred.can_refresh());
     assert_eq!(setup_cred.scope.as_deref(), Some("user:inference"));
 

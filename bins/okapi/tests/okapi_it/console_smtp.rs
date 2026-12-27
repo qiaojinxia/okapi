@@ -647,21 +647,7 @@ async fn password_forgot_without_smtp_is_501() {
 
 // ---- 通知 email 通道 + 管理端测试发送（唯一写共享库 smtp 行的用例）----
 
-#[tokio::test]
-async fn notify_email_channel_and_admin_test_send() {
-    let (smtp, inbox) = spawn_smtp().await;
-    let env = setup(Some(smtp_setting(smtp)), None).await;
-    sqlx::query!(
-        r#"INSERT INTO settings (key, value) VALUES ('smtp', $1)
-           ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value"#,
-        smtp_setting(smtp)
-    )
-    .execute(&env.pg)
-    .await
-    .unwrap();
-
-    // 管理端测试发送：super_admin
-    let suffix = Uuid::new_v4().simple().to_string();
+async fn super_admin_token(env: &TestEnv, suffix: &str) -> String {
     let admin = okapi_store::provision::create_user(&env.pg, &format!("sa-{suffix}"))
         .await
         .unwrap();
@@ -677,13 +663,44 @@ async fn notify_email_channel_and_admin_test_send() {
     okapi_store::provision::create_api_key(&env.pg, admin, &hash, "sk-smtp")
         .await
         .unwrap();
-    let resp = reqwest::Client::new()
-        .post(format!("http://{}/admin/settings/smtp/test", env.addr))
-        .bearer_auth(&token)
-        .json(&json!({"to": "ops@okapi.test", "lang": "zh-CN"}))
-        .send()
+    token
+}
+
+#[tokio::test]
+async fn notify_email_channel_and_admin_test_send() {
+    let (smtp, inbox) = spawn_smtp().await;
+    let env = setup(Some(smtp_setting(smtp)), None).await;
+    sqlx::query!(
+        r#"INSERT INTO settings (key, value) VALUES ('smtp', $1)
+           ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value"#,
+        smtp_setting(smtp)
+    )
+    .execute(&env.pg)
+    .await
+    .unwrap();
+
+    // 管理端测试发送：super_admin
+    let suffix = Uuid::new_v4().simple().to_string();
+    let token = super_admin_token(&env, &suffix).await;
+    let test_send = || {
+        reqwest::Client::new()
+            .post(format!("http://{}/admin/settings/smtp/test", env.addr))
+            .bearer_auth(&token)
+            .json(&json!({"to": "ops@okapi.test", "lang": "zh-CN"}))
+            .send()
+    };
+    // 缺省策略不许私网：测试发送不能拿来探内网端口，一封都不发
+    let (status, _, param) = error_code(test_send().await.unwrap()).await;
+    assert_eq!(status, 400);
+    assert_eq!(param.as_deref(), Some("api_base_private_target"));
+    assert!(inbox.lock().unwrap().is_empty());
+    // 内网中继要由管理员放开 allow_private（本用例的 mock 就在环回地址上）
+    sqlx::query("INSERT INTO settings (key, value) VALUES ('ssrf_policy', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value")
+        .bind(json!({"allow_private": true}))
+        .execute(&env.pg)
         .await
         .unwrap();
+    let resp = test_send().await.unwrap();
     assert_eq!(resp.status(), 200, "{}", resp.text().await.unwrap());
     let mails = wait_inbox(&inbox, 1).await;
     assert_eq!(mails[0].to, vec!["<ops@okapi.test>".to_owned()]);
@@ -754,6 +771,10 @@ async fn notify_email_channel_and_admin_test_send() {
 
     // 清理共享库
     sqlx::query!(r#"DELETE FROM settings WHERE key = 'smtp'"#)
+        .execute(&env.pg)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM settings WHERE key = 'ssrf_policy'")
         .execute(&env.pg)
         .await
         .unwrap();
