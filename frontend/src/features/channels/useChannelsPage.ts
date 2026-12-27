@@ -213,7 +213,8 @@ export function useChannelsPage() {
     })
   }
 
-  const canReadStats = can('billing.read') && useStatsAvailable()
+  const statsAvailable = useStatsAvailable()
+  const canReadStats = can('billing.read') && statsAvailable
   const health = useChannelHealth24h(canReadStats)
   const usage = useChannelUsage(canReadStats)
   const healthRows = canReadStats && health.isSuccess ? health.data.data : undefined

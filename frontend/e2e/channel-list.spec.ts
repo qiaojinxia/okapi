@@ -2114,4 +2114,29 @@ test('渠道列表：置顶 / 取消置顶、横向卡片视图切换持久化�
   await expect(page.locator('tbody tr')).toHaveCount(5)
 })
 
-
+test('渠道页：/api/me 晚于首帧挂载到达时不会触发 Hook 顺序异常', async ({ page }) => {
+  const errors: Error[] = []
+  page.on('pageerror', (err) => errors.push(err))
+  await installChannelMocks(page)
+  let releaseMe!: () => void
+  const mePending = new Promise<void>((resolve) => { releaseMe = resolve })
+  await page.route('**/api/me', async (route) => {
+    await mePending
+    return route.fulfill({
+      json: { user_id: 1, key_id: 1, group: 'default', balance_micro: 10_000_000, role: 100, permissions: ['*'] },
+    })
+  })
+  await page.goto('/admin/channels')
+  const alice = rowOf(page, ALICE_MASKED)
+  try {
+    // /api/me 尚未返回时页面已首帧挂载（can('billing.read') 为 false，不发统计请求）
+    await expect(page.locator('#main-content').getByRole('heading', { name: '渠道' })).toBeVisible()
+    await expect(alice).toBeVisible()
+  } finally {
+    releaseMe()
+  }
+  // /api/me 返回后权限从 false 切到 true，页面平滑补齐统计，不进路由错误兜底
+  await expect(alice.locator('[data-slot=channel-spend]')).toBeVisible()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  expect(errors).toEqual([])
+})
