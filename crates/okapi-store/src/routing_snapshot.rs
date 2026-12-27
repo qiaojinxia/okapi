@@ -4,8 +4,8 @@
 //! （< 20 µs、零 SQL、零缓存失效风暴），且在内存中实时评估 `cooldown_until < now`。
 
 use crate::channels::{
-    ChannelCandidate, DEFAULT_POOL, EgressMember, ResolvedModel, extra_headers_from,
-    responses_native_for, retry_knobs,
+    ChannelCandidate, ChannelStaticConfig, DEFAULT_POOL, EgressMember, ResolvedModel,
+    extra_headers_from, responses_native_for, retry_knobs,
 };
 use crate::error::StoreError;
 use chrono::{DateTime, Utc};
@@ -664,15 +664,43 @@ impl ParsedChannel {
             first_output_timeout_secs,
         }
     }
+    fn to_static_config(
+        &self,
+        pool_role: String,
+        pool_tags: Vec<String>,
+        pool_model_filter: Option<Vec<String>>,
+    ) -> ChannelStaticConfig {
+        ChannelStaticConfig {
+            channel_name: self.channel_name.clone(),
+            provider: self.provider.clone(),
+            api_base: self.api_base.clone(),
+            model_mapping: self.model_mapping.clone(),
+            strip_request_fields: self.strip_request_fields.clone(),
+            allowed_clients: self.allowed_clients.clone(),
+            inject_request_fields: self.inject_request_fields.clone(),
+            request_overrides: self.request_overrides.clone(),
+            status_code_mapping: self.status_code_mapping.clone(),
+            advanced_routes: self.advanced_routes.clone(),
+            tool_loss_policy: self.tool_loss_policy.clone(),
+            api_version: self.api_version.clone(),
+            aws_region: self.aws_region.clone(),
+            oauth_token_url: self.oauth_token_url.clone(),
+            extensions: self.extensions.clone(),
+            extra_headers: self.extra_headers.clone(),
+            capabilities: self.capabilities.clone(),
+            pool_role,
+            pool_tags,
+            pool_model_filter,
+        }
+    }
 }
 
 struct ParsedPoolChannel {
     pool_code: String,
-    pool_role: String,
-    pool_tags: Vec<String>,
-    pool_model_filter: Option<Vec<String>>,
     priority_override: Option<i32>,
     weight_override: Option<i32>,
+    /// 该 `(channel, pool)` 组合下全部密钥共享的不可变静态配置，构建候选时仅增加一次 `Arc` 引用计数。
+    config: Arc<ChannelStaticConfig>,
 }
 
 fn build_candidate(
@@ -683,20 +711,9 @@ fn build_candidate(
     egress: &ResolvedEgress,
 ) -> ChannelCandidate {
     ChannelCandidate {
-        api_version: ch.api_version.clone(),
-        aws_region: ch.aws_region.clone(),
-        oauth_token_url: ch.oauth_token_url.clone(),
-        extensions: ch.extensions.clone(),
-        proxy_url: egress.proxy_url.clone(),
-        egress_proxy_id: egress.proxy_id,
-        egress_max_concurrency: egress.proxy_id.and(egress.max_concurrency),
-        egress_rotation: egress.rotation.clone(),
-        extra_headers: ch.extra_headers.clone(),
         channel_id: ch.channel_id,
         channel_key_id: key.channel_key_id,
-        channel_name: ch.channel_name.clone(),
-        provider: ch.provider.clone(),
-        api_base: ch.api_base.clone(),
+        config: Arc::clone(&pc.config),
         credential,
         priority: pc.priority_override.unwrap_or(ch.priority),
         weight: pc.weight_override.unwrap_or(key.weight),
@@ -704,25 +721,17 @@ fn build_candidate(
         max_concurrency: key.max_concurrency,
         rpm_limit: key.rpm_limit,
         daily_spend_cap_micro: key.daily_spend_cap_micro,
-        model_mapping: ch.model_mapping.clone(),
         thinking_to_content: ch.thinking_to_content,
         bill_by_response_model: ch.bill_by_response_model,
-        strip_request_fields: ch.strip_request_fields.clone(),
-        allowed_clients: ch.allowed_clients.clone(),
-        inject_request_fields: ch.inject_request_fields.clone(),
-        request_overrides: ch.request_overrides.clone(),
-        status_code_mapping: ch.status_code_mapping.clone(),
-        advanced_routes: ch.advanced_routes.clone(),
         responses_native: ch.responses_native,
-        tool_loss_policy: ch.tool_loss_policy.clone(),
-        capabilities: ch.capabilities.clone(),
+        proxy_url: egress.proxy_url.clone(),
+        egress_proxy_id: egress.proxy_id,
+        egress_max_concurrency: egress.proxy_id.and(egress.max_concurrency),
+        egress_rotation: egress.rotation.clone(),
         cost_milli: ch.cost_milli,
         same_key_retries: ch.same_key_retries,
         first_output_timeout_secs: ch.first_output_timeout_secs,
         pool_rank: 0,
-        pool_role: pc.pool_role.clone(),
-        pool_tags: pc.pool_tags.clone(),
-        pool_model_filter: pc.pool_model_filter.clone(),
         count_in_flight: false,
         warm_affinity: false,
     }
@@ -743,20 +752,22 @@ pub async fn load_routing_snapshot(
         .collect();
     let mut pools_by_channel: HashMap<i64, Vec<ParsedPoolChannel>> = HashMap::new();
     for row in inputs.pool_channels {
+        let Some(ch) = channels_by_id.get(&row.channel_id) else {
+            continue;
+        };
         let pool_tags: Vec<String> = serde_json::from_value(row.pool_tags).unwrap_or_default();
         let pool_model_filter: Option<Vec<String>> = row
             .pool_model_filter
             .and_then(|v| serde_json::from_value(v).ok());
+        let config = Arc::new(ch.to_static_config(row.pool_role, pool_tags, pool_model_filter));
         pools_by_channel
             .entry(row.channel_id)
             .or_default()
             .push(ParsedPoolChannel {
                 pool_code: row.pool_code,
-                pool_role: row.pool_role,
-                pool_tags,
-                pool_model_filter,
                 priority_override: row.priority_override,
                 weight_override: row.weight_override,
+                config,
             });
     }
 
@@ -991,18 +1002,28 @@ mod tests {
         ChannelCandidate {
             channel_id,
             channel_key_id: key_id,
-            channel_name: format!("ch-{channel_id}"),
-            provider: "openai".to_owned(),
-            api_base: None,
-            api_version: None,
-            aws_region: None,
-            oauth_token_url: None,
-            extensions: serde_json::Value::Null,
-            proxy_url: None,
-            egress_proxy_id: None,
-            egress_max_concurrency: None,
-            egress_rotation: None,
-            extra_headers: Vec::new(),
+            config: Arc::new(ChannelStaticConfig {
+                channel_name: format!("ch-{channel_id}"),
+                provider: "openai".to_owned(),
+                api_base: None,
+                model_mapping: json!({}),
+                strip_request_fields: Vec::new(),
+                allowed_clients: Vec::new(),
+                inject_request_fields: serde_json::Map::new(),
+                request_overrides: serde_json::Value::Null,
+                status_code_mapping: serde_json::Value::Null,
+                advanced_routes: serde_json::Value::Null,
+                tool_loss_policy: None,
+                api_version: None,
+                aws_region: None,
+                oauth_token_url: None,
+                extensions: serde_json::Value::Null,
+                extra_headers: Vec::new(),
+                capabilities: json!({}),
+                pool_role: "primary".to_owned(),
+                pool_tags: Vec::new(),
+                pool_model_filter: None,
+            }),
             credential: "sk-test".to_owned(),
             priority,
             weight: 1,
@@ -1010,25 +1031,17 @@ mod tests {
             max_concurrency: None,
             rpm_limit: None,
             daily_spend_cap_micro: None,
-            model_mapping: json!({}),
             thinking_to_content: false,
             bill_by_response_model: false,
-            strip_request_fields: Vec::new(),
-            allowed_clients: Vec::new(),
-            inject_request_fields: serde_json::Map::new(),
-            request_overrides: serde_json::Value::Null,
-            status_code_mapping: serde_json::Value::Null,
-            advanced_routes: serde_json::Value::Null,
             responses_native: true,
-            tool_loss_policy: None,
-            capabilities: json!({}),
+            proxy_url: None,
+            egress_proxy_id: None,
+            egress_max_concurrency: None,
+            egress_rotation: None,
             cost_milli: 1000,
             same_key_retries: 1,
             first_output_timeout_secs: 30,
             pool_rank: 0,
-            pool_role: "primary".to_owned(),
-            pool_tags: Vec::new(),
-            pool_model_filter: None,
             count_in_flight: false,
             warm_affinity: false,
         }
@@ -1186,5 +1199,25 @@ mod tests {
         let empty_group =
             EgressDefault::from_setting(Some(&json!({"mode": "group", "group_code": ""})));
         assert_eq!(empty_group.group_code, None);
+    }
+
+    #[test]
+    fn candidates_share_static_config_arc_and_cow_on_config_mut() {
+        let now = Utc::now();
+        let snap = RoutingSnapshot::from_entries(vec![(
+            "default".to_owned(),
+            vec!["gpt-5".to_owned()],
+            None,
+            sample_candidate(1, 10, 5),
+        )]);
+        let first = snap.candidates_for_model("gpt-5", &["default"], now);
+        let mut second = snap.candidates_for_model("gpt-5", &["default"], now);
+        assert!(Arc::ptr_eq(&first[0].config, &second[0].config));
+        assert_eq!(first[0].provider, "openai");
+
+        second[0].config_mut().provider = "anthropic".to_owned();
+        assert!(!Arc::ptr_eq(&first[0].config, &second[0].config));
+        assert_eq!(first[0].provider, "openai");
+        assert_eq!(second[0].provider, "anthropic");
     }
 }

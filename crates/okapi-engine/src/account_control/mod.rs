@@ -810,7 +810,7 @@ mod tests {
     fn expiry_urgency_respects_heavy_safety_median_and_role_layers() {
         use crate::scheduler::tests::cand_with_key;
         let mut backup = cand_with_key(10, 100);
-        backup.pool_role = "backup".to_owned();
+        backup.config_mut().pool_role = "backup".to_owned();
         let mut candidates = vec![
             backup,
             cand_with_key(1, 0), // 低分

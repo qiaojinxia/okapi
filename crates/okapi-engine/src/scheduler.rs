@@ -16,7 +16,7 @@
 //! 降级池（IMPLEMENTATION §11.14）——降级池里优先级再高的渠道，也是"主池打不通
 //! 才轮到"的备胎。
 
-use okapi_store::ChannelCandidate;
+use okapi_store::{ChannelCandidate, ChannelStaticConfig};
 use rand::RngExt;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
@@ -393,9 +393,28 @@ pub(crate) mod tests {
         ChannelCandidate {
             channel_id: 1,
             channel_key_id: 1,
-            channel_name: "t".to_owned(),
-            provider: "openai".to_owned(),
-            api_base: None,
+            config: Arc::new(ChannelStaticConfig {
+                channel_name: "t".to_owned(),
+                provider: "openai".to_owned(),
+                api_base: None,
+                model_mapping: serde_json::json!({}),
+                strip_request_fields: Vec::new(),
+                allowed_clients: Vec::new(),
+                inject_request_fields: serde_json::Map::new(),
+                request_overrides: serde_json::Value::Null,
+                status_code_mapping: serde_json::Value::Null,
+                advanced_routes: serde_json::Value::Null,
+                tool_loss_policy: None,
+                api_version: None,
+                aws_region: None,
+                oauth_token_url: None,
+                extensions: serde_json::Value::Null,
+                extra_headers: Vec::new(),
+                capabilities: serde_json::json!({}),
+                pool_role: "primary".to_owned(),
+                pool_tags: Vec::new(),
+                pool_model_filter: None,
+            }),
             credential: String::new(),
             priority,
             weight,
@@ -405,32 +424,15 @@ pub(crate) mod tests {
             max_concurrency: None,
             rpm_limit: None,
             daily_spend_cap_micro: None,
-            model_mapping: serde_json::json!({}),
             thinking_to_content: false,
             bill_by_response_model: false,
-            strip_request_fields: Vec::new(),
-            allowed_clients: Vec::new(),
-            inject_request_fields: serde_json::Map::new(),
-            request_overrides: serde_json::Value::Null,
-            status_code_mapping: serde_json::Value::Null,
-            advanced_routes: serde_json::Value::Null,
             responses_native: true,
-            tool_loss_policy: None,
-            api_version: None,
-            aws_region: None,
-            oauth_token_url: None,
-            extensions: serde_json::Value::Null,
             proxy_url: None,
             egress_proxy_id: None,
             egress_max_concurrency: None,
             egress_rotation: None,
-            extra_headers: Vec::new(),
-            capabilities: serde_json::json!({}),
             cost_milli,
             pool_rank: 0,
-            pool_role: "primary".to_owned(),
-            pool_tags: Vec::new(),
-            pool_model_filter: None,
             count_in_flight: false,
             warm_affinity: false,
         }

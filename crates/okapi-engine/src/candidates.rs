@@ -211,8 +211,9 @@ mod tests {
 
     fn channel(provider: &str, capabilities: serde_json::Value) -> ChannelCandidate {
         let mut c = cand(0, 1, 1000);
-        provider.clone_into(&mut c.provider);
-        c.capabilities = capabilities;
+        let cfg = c.config_mut();
+        provider.clone_into(&mut cfg.provider);
+        cfg.capabilities = capabilities;
         c
     }
 
@@ -288,7 +289,7 @@ mod tests {
         assert!(c.allows_client("curl"));
         assert!(c.allows_client("claude-code"));
 
-        c.allowed_clients = vec!["claude-code".to_owned(), "zcode".to_owned()];
+        c.config_mut().allowed_clients = vec!["claude-code".to_owned(), "zcode".to_owned()];
         assert!(c.allows_client("claude-code"));
         assert!(c.allows_client("zcode"));
         assert!(!c.allows_client("codex-cli"));

@@ -4,35 +4,15 @@ use rand::RngExt;
 use sqlx::PgPool;
 use std::sync::Arc;
 
-/// 渠道候选（channel × channel_key 展开行，按 priority 降序返回）。
+/// 渠道与池成员的不可变静态配置（按 `(channel, pool)` 共享一份 `Arc`，
+/// 消除选路快照与热路径克隆候选时的 20+ 次堆分配与 `Value`/`Map` 深拷贝）。
 #[derive(Debug, Clone)]
-// 四个 bool 是彼此独立的渠道开关（settings JSON 的镜像），不是状态机——收成 enum 只会让
-// 每处 `cand.xxx` 读法变长而换不来任何不变量。
-#[allow(clippy::struct_excessive_bools)]
-pub struct ChannelCandidate {
-    pub channel_id: i64,
-    pub channel_key_id: i64,
+pub struct ChannelStaticConfig {
     pub channel_name: String,
     pub provider: String,
     pub api_base: Option<String>,
-    /// 已解封的上游凭证（落库为 AES-256-GCM 信封，见 `crate::credential`）。
-    pub credential: String,
-    pub priority: i32,
-    pub weight: i32,
-    pub trust_upstream_usage: bool,
-    /// key 级并发上限（null = 不限；在途计数在 Redis conc:ck:*）。
-    pub max_concurrency: Option<i32>,
-    /// key 级 RPM 上限（null = 不限；固定分钟窗在 Redis rpm:ck:*）。
-    pub rpm_limit: Option<i32>,
-    /// key 级当日消费上限 micro（null = 不限；累计在 Redis spend:ck:*）。
-    pub daily_spend_cap_micro: Option<i64>,
     /// 对外模型名 → 上游模型名（无映射则原名透传）。
     pub model_mapping: serde_json::Value,
-    /// 渠道开关：思维链转 <think> 正文（channels.settings.thinking_to_content）。
-    pub thinking_to_content: bool,
-    /// 渠道开关：按上游响应报告的模型计费（channels.settings.bill_by_response_model，
-    /// Sub2API 0.1.175 对齐；映射改名场景计费跟实际模型，价簿无价则回退请求模型）。
-    pub bill_by_response_model: bool,
     /// 不透传给上游的请求顶层字段（channels.settings.strip_request_fields，
     /// new-api rc.23 #6847 对齐；model/messages/stream 受保护不可剥）。
     pub strip_request_fields: Vec<String>,
@@ -53,10 +33,6 @@ pub struct ChannelCandidate {
     /// 跨方言转换会丢工具时怎么办（channels.settings.tool_loss_policy：safe / strict / allow；
     /// None = 缺省 safe，解析见 `okapi_providers::convert::tool_loss::ToolLossPolicy`）。
     pub tool_loss_policy: Option<String>,
-    /// `/v1/responses` 入口对该渠道是否同方言直转（channels.settings.responses_native）。
-    /// 缺省：provider=openai 为 true（官方必支持），openai_compat 为 false（兼容上游
-    /// 多数只实现 chat，先降级保可用；确认支持的再显式打开）；其它 provider 恒 false。
-    pub responses_native: bool,
     /// 上游数据面版本（channels.settings.api_version）：只对 `azure` 有意义——每个请求
     /// 都要带 `?api-version=`；None = 用 providers 侧缺省。其它 provider 忽略。
     pub api_version: Option<String>,
@@ -68,6 +44,49 @@ pub struct ChannelCandidate {
     pub oauth_token_url: Option<String>,
     /// Provider-owned request extensions. Store and scheduler do not interpret their payload.
     pub extensions: serde_json::Value,
+    /// 额外请求头（channels.settings.extra_headers）：鉴权 / 逐跳 / Host 等受保护键
+    /// 在写入时已拒，热路径再跳过一次。
+    pub extra_headers: Vec<(String, String)>,
+    /// 能力声明（显式 false 才排除，IMPLEMENTATION §3.8）。
+    pub capabilities: serde_json::Value,
+    /// 渠道在当前池中的成员角色（`primary` / `backup` / `canary`；来自 `pool_channels.role`）。
+    pub pool_role: String,
+    /// 渠道在当前池中的标签（来自 `pool_channels.tags`，供护栏 `required_tags / excluded_tags` 匹配）。
+    pub pool_tags: Vec<String>,
+    /// 渠道在当前池中的模型通配过滤（来自 `pool_channels.model_filter`；None = 不限）。
+    pub pool_model_filter: Option<Vec<String>>,
+}
+
+/// 渠道候选（channel × channel_key 展开行，按 priority 降序返回）。
+#[derive(Debug, Clone)]
+// 多个 bool 是彼此独立的渠道开关与调度标记，不是状态机——收成 enum 只会让
+// 每处 `cand.xxx` 读法变长而换不来任何不变量。
+#[allow(clippy::struct_excessive_bools)]
+pub struct ChannelCandidate {
+    pub channel_id: i64,
+    pub channel_key_id: i64,
+    /// 渠道与池成员的共享静态配置（通过 `Deref` 透明读取字段）。
+    pub config: Arc<ChannelStaticConfig>,
+    /// 已解封的上游凭证（落库为 AES-256-GCM 信封，见 `crate::credential`）。
+    pub credential: String,
+    pub priority: i32,
+    pub weight: i32,
+    pub trust_upstream_usage: bool,
+    /// key 级并发上限（null = 不限；在途计数在 Redis conc:ck:*）。
+    pub max_concurrency: Option<i32>,
+    /// key 级 RPM 上限（null = 不限；固定分钟窗在 Redis rpm:ck:*）。
+    pub rpm_limit: Option<i32>,
+    /// key 级当日消费上限 micro（null = 不限；累计在 Redis spend:ck:*）。
+    pub daily_spend_cap_micro: Option<i64>,
+    /// 渠道开关：思维链转 <think> 正文（channels.settings.thinking_to_content）。
+    pub thinking_to_content: bool,
+    /// 渠道开关：按上游响应报告的模型计费（channels.settings.bill_by_response_model，
+    /// Sub2API 0.1.175 对齐；映射改名场景计费跟实际模型，价簿无价则回退请求模型）。
+    pub bill_by_response_model: bool,
+    /// `/v1/responses` 入口对该渠道是否同方言直转（channels.settings.responses_native）。
+    /// 缺省：provider=openai 为 true（官方必支持），openai_compat 为 false（兼容上游
+    /// 多数只实现 chat，先降级保可用；确认支持的再显式打开）；其它 provider 恒 false。
+    pub responses_native: bool,
     /// 出站代理 URL（已解密）：出口绑定解析的结果（IMPLEMENTATION §11.41），None = 直连。
     /// 解析不出代理的候选（停用 / 未分配 / 全组熔断）根本不会出现在候选里——不会退回直连。
     /// 轮换组每次尝试前由 [`ChannelCandidate::reroll_egress`] 重抽。
@@ -78,11 +97,6 @@ pub struct ChannelCandidate {
     pub egress_max_concurrency: Option<i32>,
     /// 轮换组的健康成员（priority 降序）；None = 直连 / 单个代理 / 固定分配。
     pub egress_rotation: Option<Arc<[EgressMember]>>,
-    /// 额外请求头（channels.settings.extra_headers）：鉴权 / 逐跳 / Host 等受保护键
-    /// 在写入时已拒，热路径再跳过一次。
-    pub extra_headers: Vec<(String, String)>,
-    /// 能力声明（显式 false 才排除，IMPLEMENTATION §3.8）。
-    pub capabilities: serde_json::Value,
     /// 相对成本千分比（缺省 1000；明确零保留，调度除数另取至少 1）。
     pub cost_milli: i64,
     /// 瞬态失败时同一把 key 的重试次数（channels.retry_policy，缺省 1）。
@@ -96,18 +110,21 @@ pub struct ChannelCandidate {
     /// 所属池在池链里的序号（0 = 主池，1 = 降级池）。调度先耗尽低序号的全部层，
     /// 再进入下一序号——降级池的高优先级渠道也排在主池最低优先级之后。
     pub pool_rank: i32,
-    /// 渠道在当前池中的成员角色（`primary` / `backup` / `canary`；来自 `pool_channels.role`）。
-    pub pool_role: String,
-    /// 渠道在当前池中的标签（来自 `pool_channels.tags`，供护栏 `required_tags / excluded_tags` 匹配）。
-    pub pool_tags: Vec<String>,
-    /// 渠道在当前池中的模型通配过滤（来自 `pool_channels.model_filter`；None = 不限）。
-    pub pool_model_filter: Option<Vec<String>>,
     /// 本次尝试是否在 Redis `conc:ck:*` 登记在途：没设并发上限也登记，只计数不拦截。
     /// 快照里的候选恒为 false，由 `least_concurrency` 池的调度队列逐个发出时打开。
     pub count_in_flight: bool,
     /// 本次请求的会话粘性命中了这把 key，且距上次成功请求不到缓存 TTL（缓存大概率还热）。
     /// 额度准入据此对它用保留线而不是放置线。快照里的候选恒为 false，由调度队列发出时打开。
     pub warm_affinity: bool,
+}
+
+impl std::ops::Deref for ChannelCandidate {
+    type Target = ChannelStaticConfig;
+
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        &self.config
+    }
 }
 
 /// 内置默认池：新渠道缺省加入、未指定池的分组走这里。
@@ -183,6 +200,12 @@ pub(crate) fn extra_headers_from(value: Option<serde_json::Value>) -> Vec<(Strin
 }
 
 impl ChannelCandidate {
+    /// 获取静态配置的写时复制可变引用（仅供局部改写或测试构造，热路径零克隆）。
+    #[inline]
+    pub fn config_mut(&mut self) -> &mut ChannelStaticConfig {
+        Arc::make_mut(&mut self.config)
+    }
+
     /// 轮换组：每次尝试前重抽一个成员（缓存的候选也逐次重抽，不会一个 TTL 内钉死一个出口）。
     /// 其他绑定不变。
     pub fn reroll_egress(&mut self) {
@@ -560,20 +583,43 @@ pub async fn candidates_for_model(
                 }
             };
             Some(ChannelCandidate {
-                api_version: r.api_version,
-                aws_region: r.aws_region,
-                oauth_token_url: r.oauth_token_url,
-                extensions: r.extensions.unwrap_or_default(),
-                proxy_url,
-                egress_proxy_id,
-                egress_max_concurrency: egress_proxy_id.and(r.egress_max_concurrency),
-                egress_rotation,
-                extra_headers: extra_headers_from(r.extra_headers),
                 channel_id: r.channel_id,
                 channel_key_id: r.channel_key_id,
-                channel_name: r.channel_name,
-                provider: r.provider,
-                api_base: r.api_base,
+                config: Arc::new(ChannelStaticConfig {
+                    channel_name: r.channel_name,
+                    provider: r.provider,
+                    api_base: r.api_base,
+                    model_mapping: r.model_mapping,
+                    strip_request_fields: r
+                        .strip_request_fields
+                        .and_then(|v| {
+                            serde_json::from_value(v)
+                                .inspect_err(|error| {
+                                    // 控制台写入时已校验；读到坏值说明行被改过，按「不剥」走但要留痕
+                                    tracing::warn!(channel_id = r.channel_id, %error, "settings.strip_request_fields is not a string list; ignored");
+                                })
+                                .ok()
+                        })
+                        .unwrap_or_default(),
+                    allowed_clients,
+                    inject_request_fields: r
+                        .inject_request_fields
+                        .and_then(|v| v.as_object().cloned())
+                        .unwrap_or_default(),
+                    request_overrides,
+                    status_code_mapping,
+                    advanced_routes,
+                    tool_loss_policy: r.tool_loss_policy,
+                    api_version: r.api_version,
+                    aws_region: r.aws_region,
+                    oauth_token_url: r.oauth_token_url,
+                    extensions: r.extensions.unwrap_or_default(),
+                    extra_headers: extra_headers_from(r.extra_headers),
+                    capabilities: r.capabilities,
+                    pool_role,
+                    pool_tags,
+                    pool_model_filter,
+                }),
                 credential,
                 priority: r.priority,
                 weight: r.weight,
@@ -581,38 +627,17 @@ pub async fn candidates_for_model(
                 max_concurrency: r.max_concurrency,
                 rpm_limit: r.rpm_limit,
                 daily_spend_cap_micro: r.daily_spend_cap_micro,
-                model_mapping: r.model_mapping,
                 thinking_to_content: r.thinking_to_content,
                 bill_by_response_model: r.bill_by_response_model,
-                strip_request_fields: r
-                    .strip_request_fields
-                    .and_then(|v| {
-                        serde_json::from_value(v)
-                            .inspect_err(|error| {
-                                // 控制台写入时已校验；读到坏值说明行被改过，按「不剥」走但要留痕
-                                tracing::warn!(channel_id = r.channel_id, %error, "settings.strip_request_fields is not a string list; ignored");
-                            })
-                            .ok()
-                    })
-                    .unwrap_or_default(),
-                allowed_clients,
-                inject_request_fields: r
-                    .inject_request_fields
-                    .and_then(|v| v.as_object().cloned())
-                    .unwrap_or_default(),
-                request_overrides,
-                status_code_mapping,
-                advanced_routes,
                 responses_native,
-                tool_loss_policy: r.tool_loss_policy,
-                capabilities: r.capabilities,
+                proxy_url,
+                egress_proxy_id,
+                egress_max_concurrency: egress_proxy_id.and(r.egress_max_concurrency),
+                egress_rotation,
                 cost_milli: r.cost_milli,
                 same_key_retries,
                 first_output_timeout_secs,
                 pool_rank: r.pool_rank,
-                pool_role,
-                pool_tags,
-                pool_model_filter,
                 count_in_flight: false,
                 warm_affinity: false,
             })

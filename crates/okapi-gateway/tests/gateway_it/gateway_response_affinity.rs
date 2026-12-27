@@ -602,7 +602,7 @@ async fn oauth_refresh_keeps_account_identity_but_account_and_endpoint_changes_d
             .await
             .unwrap()
             .remove(0);
-    candidate.provider = "codex".to_owned();
+    candidate.config_mut().provider = "codex".to_owned();
     let mut cred = okapi_store::credential::OAuthCredential {
         access_token: "access-one".to_owned(),
         refresh_token: "refresh-one".to_owned(),
@@ -623,7 +623,7 @@ async fn oauth_refresh_keeps_account_identity_but_account_and_endpoint_changes_d
     assert!(!original.matches(&candidate));
     cred.account_id = Some("account-one".to_owned());
     candidate.credential = cred.to_plaintext();
-    candidate.api_base = Some("https://different.example/v1".to_owned());
+    candidate.config_mut().api_base = Some("https://different.example/v1".to_owned());
     assert!(!original.matches(&candidate));
 }
 

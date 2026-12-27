@@ -70,7 +70,7 @@ pub mod video_tasks;
 
 pub use auth::AuthedKey;
 pub use ch::ChClient;
-pub use channels::ChannelCandidate;
+pub use channels::{ChannelCandidate, ChannelStaticConfig};
 pub use error::StoreError;
 pub use pg::{
     background_pg_pool_size, background_statement_timeout, connect_hot_pg, connect_pg,

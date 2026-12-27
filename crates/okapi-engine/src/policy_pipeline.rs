@@ -460,8 +460,9 @@ mod tests {
         let mut c = cand(10, 10, cost_milli);
         c.channel_id = key_id;
         c.channel_key_id = key_id;
-        c.pool_role = role.to_owned();
-        c.provider = provider.to_owned();
+        let cfg = c.config_mut();
+        cfg.pool_role = role.to_owned();
+        cfg.provider = provider.to_owned();
         c
     }
 
@@ -498,7 +499,7 @@ mod tests {
         );
 
         let mut canary_c = make_cand(1, "canary", "anthropic", 1000);
-        canary_c.pool_tags = vec!["long_ctx".into()];
+        canary_c.config_mut().pool_tags = vec!["long_ctx".into()];
         assert_eq!(
             check_candidate(&canary_c, "claude-sonnet-4-5", &eff, false),
             Err("canary_not_selected")
@@ -506,29 +507,29 @@ mod tests {
         assert!(check_candidate(&canary_c, "claude-sonnet-4-5", &eff, true).is_ok());
 
         let mut model_filtered = make_cand(2, "primary", "anthropic", 1000);
-        model_filtered.pool_tags = vec!["long_ctx".into()];
-        model_filtered.pool_model_filter = Some(vec!["gpt-*".into()]);
+        model_filtered.config_mut().pool_tags = vec!["long_ctx".into()];
+        model_filtered.config_mut().pool_model_filter = Some(vec!["gpt-*".into()]);
         assert_eq!(
             check_candidate(&model_filtered, "claude-sonnet-4-5", &eff, false),
             Err("member_model_filter")
         );
 
         let mut pricey = make_cand(3, "primary", "anthropic", 2000);
-        pricey.pool_tags = vec!["long_ctx".into()];
+        pricey.config_mut().pool_tags = vec!["long_ctx".into()];
         assert_eq!(
             check_candidate(&pricey, "claude-sonnet-4-5", &eff, false),
             Err("guardrail_max_cost_milli")
         );
 
         let mut wrong_prov = make_cand(4, "primary", "gemini", 1000);
-        wrong_prov.pool_tags = vec!["long_ctx".into()];
+        wrong_prov.config_mut().pool_tags = vec!["long_ctx".into()];
         assert_eq!(
             check_candidate(&wrong_prov, "claude-sonnet-4-5", &eff, false),
             Err("guardrail_allowed_providers")
         );
 
         let mut denied_prov = make_cand(5, "primary", "openai", 1000);
-        denied_prov.pool_tags = vec!["long_ctx".into()];
+        denied_prov.config_mut().pool_tags = vec!["long_ctx".into()];
         assert_eq!(
             check_candidate(&denied_prov, "claude-sonnet-4-5", &eff, false),
             Err("guardrail_denied_providers")
@@ -541,7 +542,7 @@ mod tests {
         );
 
         let mut excluded = make_cand(7, "primary", "anthropic", 1000);
-        excluded.pool_tags = vec!["long_ctx".into(), "legacy".into()];
+        excluded.config_mut().pool_tags = vec!["long_ctx".into(), "legacy".into()];
         assert_eq!(
             check_candidate(&excluded, "claude-sonnet-4-5", &eff, false),
             Err("guardrail_excluded_tags")

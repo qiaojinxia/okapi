@@ -202,9 +202,28 @@ fn candidate(provider: &str, upstream_model: Option<&str>) -> ChannelCandidate {
     ChannelCandidate {
         channel_id: 1,
         channel_key_id: 1,
-        channel_name: "c".into(),
-        provider: provider.into(),
-        api_base: None,
+        config: Arc::new(okapi_store::ChannelStaticConfig {
+            channel_name: "c".into(),
+            provider: provider.into(),
+            api_base: None,
+            model_mapping,
+            strip_request_fields: Vec::new(),
+            allowed_clients: Vec::new(),
+            inject_request_fields: serde_json::Map::new(),
+            request_overrides: serde_json::Value::Null,
+            status_code_mapping: serde_json::Value::Null,
+            advanced_routes: serde_json::Value::Null,
+            tool_loss_policy: None,
+            api_version: None,
+            aws_region: None,
+            oauth_token_url: None,
+            extensions: serde_json::json!({}),
+            extra_headers: Vec::new(),
+            capabilities: serde_json::json!({}),
+            pool_role: "primary".to_owned(),
+            pool_tags: Vec::new(),
+            pool_model_filter: None,
+        }),
         credential: "sk-test".into(),
         priority: 1,
         weight: 1,
@@ -212,34 +231,17 @@ fn candidate(provider: &str, upstream_model: Option<&str>) -> ChannelCandidate {
         max_concurrency: None,
         rpm_limit: None,
         daily_spend_cap_micro: None,
-        model_mapping,
         thinking_to_content: false,
         bill_by_response_model: false,
-        strip_request_fields: Vec::new(),
-        allowed_clients: Vec::new(),
-        inject_request_fields: serde_json::Map::new(),
-        request_overrides: serde_json::Value::Null,
-        status_code_mapping: serde_json::Value::Null,
-        advanced_routes: serde_json::Value::Null,
-        tool_loss_policy: None,
         responses_native: false,
-        api_version: None,
-        aws_region: None,
-        oauth_token_url: None,
-        extensions: serde_json::json!({}),
         proxy_url: None,
         egress_proxy_id: None,
         egress_max_concurrency: None,
         egress_rotation: None,
-        extra_headers: Vec::new(),
-        capabilities: serde_json::json!({}),
         cost_milli: 1000,
         same_key_retries: 1,
         first_output_timeout_secs: 30,
         pool_rank: 0,
-        pool_role: "primary".to_owned(),
-        pool_tags: Vec::new(),
-        pool_model_filter: None,
         count_in_flight: false,
         warm_affinity: false,
     }
@@ -285,8 +287,9 @@ async fn two_hop_conversion_and_shaping_produce_expected_body_in_single_pass() {
     );
     let parsed: serde_json::Value = serde_json::from_slice(&raw).expect("valid json");
     let mut cand = candidate("anthropic", None);
-    cand.strip_request_fields = vec!["temperature".into()];
-    cand.inject_request_fields
+    cand.config_mut().strip_request_fields = vec!["temperature".into()];
+    cand.config_mut()
+        .inject_request_fields
         .insert("metadata".into(), serde_json::json!({"env": "prod"}));
 
     let built = build_upstream_body(
@@ -510,7 +513,7 @@ async fn request_overrides_shape_body_headers_and_return_error() {
     bill.user_agent = Some("CustomAgent/3.0".to_owned());
 
     let mut cand = candidate("openai", None);
-    cand.request_overrides = serde_json::json!([
+    cand.config_mut().request_overrides = serde_json::json!([
         {
             "name": "cap temp & add nested",
             "enabled": true,
@@ -540,7 +543,7 @@ async fn request_overrides_shape_body_headers_and_return_error() {
     );
 
     // return_error 短路拒绝，经 build_rejection 映射为指定 HTTP 状态码与 param
-    cand.request_overrides = serde_json::json!([
+    cand.config_mut().request_overrides = serde_json::json!([
         {
             "conditions": [{"field": "user_agent", "matcher": "contains", "value": "CustomAgent"}],
             "op": "return_error",
@@ -565,7 +568,7 @@ async fn request_overrides_shape_body_headers_and_return_error() {
 #[test]
 fn candidate_pattern_model_mapping_and_status_code_mapping() {
     let mut cand = candidate("anthropic", None);
-    cand.model_mapping = serde_json::json!({
+    cand.config_mut().model_mapping = serde_json::json!({
         "claude-*": "us.anthropic.claude-*-v1:0",
         "re:^gpt-(\\d+)$": "azure-gpt-$1"
     });
@@ -576,7 +579,7 @@ fn candidate_pattern_model_mapping_and_status_code_mapping() {
     assert_eq!(cand.upstream_model("gpt-5"), "azure-gpt-5");
     assert_eq!(cand.upstream_model("gemini-2.5"), "gemini-2.5");
 
-    cand.status_code_mapping = serde_json::json!({
+    cand.config_mut().status_code_mapping = serde_json::json!({
         "400": 429,
         "503": 502,
         "500": 200
@@ -595,7 +598,7 @@ fn candidate_pattern_model_mapping_and_status_code_mapping() {
 async fn advanced_routes_compile_convert_and_record_registry_diagnostics() {
     let (bill, info) = test_billing(Ingress::OpenAi, "claude-sonnet-4-5");
     let mut cand = candidate("openai_compat", None);
-    cand.advanced_routes = serde_json::json!([
+    cand.config_mut().advanced_routes = serde_json::json!([
         {
             "incoming_path": "/v1/chat/completions",
             "upstream_path": "/gateway/v2/messages",
@@ -679,7 +682,7 @@ async fn advanced_routes_pass_through_body_skips_auto_mutations_and_responses_wr
     info.stream = true;
 
     let mut cand = candidate("openai_compat", None);
-    cand.advanced_routes = serde_json::json!([
+    cand.config_mut().advanced_routes = serde_json::json!([
         {
             "incoming_path": "/v1/chat/completions",
             "upstream_path": "/strict/chat",
@@ -709,7 +712,7 @@ async fn advanced_routes_pass_through_body_skips_auto_mutations_and_responses_wr
     let (resp_bill, _) = test_billing(Ingress::Responses, "gpt-5");
     let mut compat_native_via_route = candidate("openai_compat", None);
     compat_native_via_route.responses_native = false;
-    compat_native_via_route.advanced_routes = serde_json::json!([
+    compat_native_via_route.config_mut().advanced_routes = serde_json::json!([
         {
             "incoming_path": "/v1/responses",
             "upstream_path": "/custom/responses",
@@ -723,7 +726,7 @@ async fn advanced_routes_pass_through_body_skips_auto_mutations_and_responses_wr
 
     let mut compat_downgraded_via_route = candidate("openai_compat", None);
     compat_downgraded_via_route.responses_native = true;
-    compat_downgraded_via_route.advanced_routes = serde_json::json!([
+    compat_downgraded_via_route.config_mut().advanced_routes = serde_json::json!([
         {
             "incoming_path": "/v1/responses",
             "upstream_path": "/custom/chat",
@@ -823,7 +826,7 @@ async fn post_admission_overrides_cannot_raise_or_strip_output_cap_or_inject_bac
 
     // 1. Attempting to raise max_tokens via request_overrides is clamped to admitted cap.
     let mut cand = candidate("openai_compat", None);
-    cand.request_overrides = serde_json::json!([
+    cand.config_mut().request_overrides = serde_json::json!([
         {"op": "set", "path": "max_tokens", "value": 999_999}
     ]);
     let raw = Bytes::from_static(
@@ -835,11 +838,13 @@ async fn post_admission_overrides_cannot_raise_or_strip_output_cap_or_inject_bac
 
     // 2. Stripping max_tokens restores the admitted cap instead of leaving it uncapped.
     let mut cand_strip = candidate("openai_compat", None);
-    cand_strip.strip_request_fields = vec!["max_tokens".into(), "background".into()];
+    cand_strip.config_mut().strip_request_fields = vec!["max_tokens".into(), "background".into()];
     cand_strip
+        .config_mut()
         .inject_request_fields
         .insert("background".into(), serde_json::json!(true));
     cand_strip
+        .config_mut()
         .inject_request_fields
         .insert("n".into(), serde_json::json!(4));
     let raw2 = Bytes::from_static(
@@ -853,7 +858,7 @@ async fn post_admission_overrides_cannot_raise_or_strip_output_cap_or_inject_bac
 
     // 3. Legitimate move max_tokens -> max_completion_tokens within cap stays intact.
     let mut cand_move = candidate("openai_compat", None);
-    cand_move.request_overrides = serde_json::json!([
+    cand_move.config_mut().request_overrides = serde_json::json!([
         {"op": "move", "from": "max_tokens", "path": "max_completion_tokens"}
     ]);
     let raw3 = Bytes::from_static(
@@ -866,7 +871,7 @@ async fn post_admission_overrides_cannot_raise_or_strip_output_cap_or_inject_bac
 
     // 4. Gemini generationConfig.maxOutputTokens raised via inject is clamped and candidateCount stripped.
     let mut cand_gemini = candidate("gemini", None);
-    cand_gemini.inject_request_fields.insert(
+    cand_gemini.config_mut().inject_request_fields.insert(
         "generationConfig".into(),
         serde_json::json!({"maxOutputTokens": 65536, "candidateCount": 5}),
     );
