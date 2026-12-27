@@ -39,7 +39,7 @@ pub async fn list_groups(
     if let Err(err) = okapi_engine::refresh_pricebook_if_newer(&state).await {
         tracing::warn!(error = %err, "列分组前刷新价簿失败，按当前价簿标注");
     }
-    let book = state.pricebook.load();
+    let book = state.pricebook.load_guard();
     let data: Vec<Value> = page
         .data
         .into_iter()

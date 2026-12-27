@@ -66,11 +66,19 @@ fn test_state() -> crate::state::AppState {
             channel_cost_cache: moka::future::Cache::builder().max_capacity(4).build(),
             channel_control_cache: moka::future::Cache::builder().max_capacity(4).build(),
             channel_local_usage_cache: moka::future::Cache::builder().max_capacity(4).build(),
-            margin_cache: moka::future::Cache::builder().max_capacity(1).build(),
-            request_policy: moka::future::Cache::builder().max_capacity(1).build(),
-            content_filter: moka::future::Cache::builder().max_capacity(1).build(),
+            margin_cache: Arc::new(okapi_kernel::state::TtlCell::new(
+                std::time::Duration::from_secs(600),
+            )),
+            request_policy: Arc::new(okapi_kernel::state::TtlCell::new(
+                std::time::Duration::from_secs(600),
+            )),
+            content_filter: Arc::new(okapi_kernel::state::TtlCell::new(
+                std::time::Duration::from_secs(600),
+            )),
             pool_policies: moka::future::Cache::builder().max_capacity(4).build(),
-            active_models_cache: moka::future::Cache::builder().max_capacity(1).build(),
+            active_models_cache: Arc::new(okapi_kernel::state::TtlCell::new(
+                std::time::Duration::from_secs(600),
+            )),
             sync_cursor: Arc::default(),
             instance_id: Arc::from("test-instance"),
         },
@@ -78,8 +86,12 @@ fn test_state() -> crate::state::AppState {
             key_failures: moka::future::Cache::builder().max_capacity(4).build(),
             egress_failures: moka::future::Cache::builder().max_capacity(4).build(),
             egress_verifying: moka::future::Cache::builder().max_capacity(4).build(),
-            dirty_keys_cache: moka::future::Cache::builder().max_capacity(1).build(),
-            dirty_egress_cache: moka::future::Cache::builder().max_capacity(1).build(),
+            dirty_keys_cache: Arc::new(okapi_kernel::state::TtlCell::new(
+                std::time::Duration::from_secs(600),
+            )),
+            dirty_egress_cache: Arc::new(okapi_kernel::state::TtlCell::new(
+                std::time::Duration::from_secs(600),
+            )),
         },
         flow: crate::flow_control_for_pool(16),
         media: crate::state::Media {

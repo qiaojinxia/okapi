@@ -196,6 +196,7 @@ pub(super) async fn settle_commit(
     {
         map.insert("requested_model".into(), serde_json::json!(from));
     }
+    let latency_ms = elapsed_ms_i32(bill.started);
     let input = SettlementInput {
         log_type: 2,
         channel_id: Some(info.channel),
@@ -208,7 +209,7 @@ pub(super) async fn settle_commit(
         list_price: quote.list_price,
         pricing_epoch: Some(bill.book.epoch()),
         pricing_snapshot: snapshot,
-        latency_ms: elapsed_ms_i32(bill.started),
+        latency_ms,
         ttft_ms,
         is_stream: bill.is_stream,
         retry_count: info.retry,
@@ -221,20 +222,12 @@ pub(super) async fn settle_commit(
         event_type: "commit",
         ..payer(bill).settlement(billed_model, usage_dimensions(bill, info))
     };
-    if !bill.state.settle_success(input).await? {
-        return Ok(());
-    }
-    // 落账后的计数（成员 / key 周期消费、按量规则输入等）由 `after_persisted` 统一记。这里只剩选路反馈：
-    // 时延 EWMA 供 least_latency 池排序，只有成功的对话请求计入样本。Redis 上的计数，不压在客户端的结尾帧
-    // 前面，交给结算跟踪器接着做（进程退出时照样等它写完）
-    let state = bill.state.clone();
-    let (channel_key, latency) = (
-        info.key,
-        ttft_ms.unwrap_or_else(|| elapsed_ms_i32(bill.started)),
-    );
-    bill.state.settlements.spawn(async move {
-        super::super::auth::record_channel_key_latency(&state, channel_key, latency).await;
-    });
+    // 落账后的计数与选路时延 EWMA 统一在 `settle_success_with_key_latency` 的既有后台任务里并发落 Redis，
+    // 不压在客户端结尾帧前面，也省去每笔对话额外 `tokio::spawn` 一次。
+    let _ = bill
+        .state
+        .settle_success_with_key_latency(input, info.key, ttft_ms.unwrap_or(latency_ms))
+        .await?;
     Ok(())
 }
 

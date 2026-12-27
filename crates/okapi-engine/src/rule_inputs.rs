@@ -69,9 +69,10 @@ pub async fn collect(state: &AppState, book: &PriceBook, user_id: i64) -> RuleIn
 /// 计数从那一刻起算，当月此前的用量不在里面；那个月里阈值会比"真实月用量"晚到，
 /// 下个自然月起与真实值一致（自收敛）。为这一个月回填历史用量的代价（要扫账本）不值得。
 pub async fn record_tokens(state: &AppState, user_id: i64, tokens: u64, amount_micro: i64) {
-    let book = state.pricebook.load();
-    let need_tokens = book.has_volume_rules();
-    let need_spend = book.has_spend_rules();
+    let (need_tokens, need_spend) = {
+        let book = state.pricebook.load_guard();
+        (book.has_volume_rules(), book.has_spend_rules())
+    };
     if !need_tokens && !need_spend {
         return;
     }
@@ -111,7 +112,7 @@ async fn surge_active(state: &AppState) -> bool {
 
 /// 在途计数中间件：价簿无 surge 规则时直接放行（不计数、不包装响应体）。
 pub async fn track_in_flight(State(state): State<AppState>, req: Request, next: Next) -> Response {
-    if !state.pricebook.load().has_surge_rules() {
+    if !state.pricebook.load_guard().has_surge_rules() {
         return next.run(req).await;
     }
     let guard = state.in_flight.enter().await;

@@ -120,6 +120,30 @@ impl<T: Clone> TtlCell<T> {
         *guard = Some((Instant::now() + self.ttl, value));
     }
 
+    pub fn invalidate(&self) {
+        let mut guard = self
+            .slot
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *guard = None;
+    }
+
+    pub async fn get_or_init<Fut>(&self, fetch: Fut) -> T
+    where
+        Fut: std::future::Future<Output = T>,
+    {
+        if let Some(hit) = self.get() {
+            return hit;
+        }
+        let _guard = self.refresh.lock().await;
+        if let Some(hit) = self.get() {
+            return hit;
+        }
+        let fresh = fetch.await;
+        self.set(fresh.clone());
+        fresh
+    }
+
     pub async fn get_or_try_init<E, Fut>(&self, fetch: Fut) -> Result<T, E>
     where
         Fut: std::future::Future<Output = Result<T, E>>,

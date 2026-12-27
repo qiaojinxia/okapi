@@ -4,7 +4,7 @@
   "sources": {
     "crates/okapi-console/src/lib.rs": "d964b95d4111785f0d4d56782c7c5a17f4a78f3da7c8f8c00082e4fecb82d2fa",
     "crates/okapi-console/src/routes.rs": "baf36cdc34c1ae66355643ccf357c0b66584bb77323b3c422e2888372594f76e",
-    "crates/okapi-gateway/src/lib.rs": "64e835337350e822b94723eb1b3677a5fa10c11d956f6f8b2804e61a2235bbae"
+    "crates/okapi-gateway/src/lib.rs": "39341f83bf21bdefd88b29364bb6acbc8c88b50c48728c7c58d9176cca55a9fc"
   },
   "endpoints": [
     {
@@ -3164,7 +3164,7 @@
       "handler": "okapi_kernel::build_info::healthz",
       "registration": "explicit",
       "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 494
+      "line": 489
     },
     {
       "surface": "gateway",
@@ -3173,7 +3173,7 @@
       "handler": "okapi_kernel::build_info::healthz",
       "registration": "implicit_head",
       "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 494
+      "line": 489
     },
     {
       "surface": "gateway",
@@ -3182,7 +3182,7 @@
       "handler": "images::tasks::edits",
       "registration": "explicit",
       "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 474
+      "line": 469
     },
     {
       "surface": "gateway",
@@ -3191,34 +3191,34 @@
       "handler": "images::tasks::generations",
       "registration": "explicit",
       "source": "crates/okapi-gateway/src/lib.rs",
+      "line": 465
+    },
+    {
+      "surface": "gateway",
+      "method": "GET",
+      "path": "/images/tasks/{task_id}",
+      "handler": "images::tasks::get",
+      "registration": "explicit",
+      "source": "crates/okapi-gateway/src/lib.rs",
+      "line": 470
+    },
+    {
+      "surface": "gateway",
+      "method": "HEAD",
+      "path": "/images/tasks/{task_id}",
+      "handler": "images::tasks::get",
+      "registration": "implicit_head",
+      "source": "crates/okapi-gateway/src/lib.rs",
       "line": 470
     },
     {
       "surface": "gateway",
       "method": "GET",
-      "path": "/images/tasks/{task_id}",
-      "handler": "images::tasks::get",
-      "registration": "explicit",
-      "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 475
-    },
-    {
-      "surface": "gateway",
-      "method": "HEAD",
-      "path": "/images/tasks/{task_id}",
-      "handler": "images::tasks::get",
-      "registration": "implicit_head",
-      "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 475
-    },
-    {
-      "surface": "gateway",
-      "method": "GET",
       "path": "/metrics",
       "handler": "metrics_endpoint",
       "registration": "explicit",
       "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 495
+      "line": 490
     },
     {
       "surface": "gateway",
@@ -3227,7 +3227,7 @@
       "handler": "metrics_endpoint",
       "registration": "implicit_head",
       "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 495
+      "line": 490
     },
     {
       "surface": "gateway",
@@ -3236,7 +3236,7 @@
       "handler": "custom_pass::custom_pass",
       "registration": "any",
       "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 489
+      "line": 484
     },
     {
       "surface": "gateway",
@@ -3245,7 +3245,7 @@
       "handler": "custom_pass::custom_pass",
       "registration": "any",
       "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 489
+      "line": 484
     },
     {
       "surface": "gateway",
@@ -3254,7 +3254,7 @@
       "handler": "custom_pass::custom_pass",
       "registration": "any",
       "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 489
+      "line": 484
     },
     {
       "surface": "gateway",
@@ -3263,7 +3263,7 @@
       "handler": "custom_pass::custom_pass",
       "registration": "any",
       "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 489
+      "line": 484
     },
     {
       "surface": "gateway",
@@ -3272,7 +3272,7 @@
       "handler": "custom_pass::custom_pass",
       "registration": "any",
       "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 489
+      "line": 484
     },
     {
       "surface": "gateway",
@@ -3281,7 +3281,7 @@
       "handler": "custom_pass::custom_pass",
       "registration": "any",
       "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 489
+      "line": 484
     },
     {
       "surface": "gateway",
@@ -3290,7 +3290,7 @@
       "handler": "custom_pass::custom_pass",
       "registration": "any",
       "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 489
+      "line": 484
     },
     {
       "surface": "gateway",
@@ -3299,7 +3299,7 @@
       "handler": "custom_pass::custom_pass",
       "registration": "any",
       "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 489
+      "line": 484
     },
     {
       "surface": "gateway",
@@ -3308,7 +3308,7 @@
       "handler": "custom_pass::custom_pass",
       "registration": "any",
       "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 489
+      "line": 484
     },
     {
       "surface": "gateway",
@@ -3317,7 +3317,7 @@
       "handler": "audio::speech",
       "registration": "explicit",
       "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 481
+      "line": 476
     },
     {
       "surface": "gateway",
@@ -3326,7 +3326,7 @@
       "handler": "audio::transcriptions",
       "registration": "explicit",
       "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 482
+      "line": 477
     },
     {
       "surface": "gateway",
@@ -3335,7 +3335,7 @@
       "handler": "audio::translations",
       "registration": "explicit",
       "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 483
+      "line": 478
     },
     {
       "surface": "gateway",
@@ -3344,7 +3344,7 @@
       "handler": "chat::chat_completions",
       "registration": "explicit",
       "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 408
+      "line": 403
     },
     {
       "surface": "gateway",
@@ -3353,7 +3353,7 @@
       "handler": "dashboard::subscription",
       "registration": "explicit",
       "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 484
+      "line": 479
     },
     {
       "surface": "gateway",
@@ -3362,7 +3362,7 @@
       "handler": "dashboard::subscription",
       "registration": "implicit_head",
       "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 484
+      "line": 479
     },
     {
       "surface": "gateway",
@@ -3371,7 +3371,7 @@
       "handler": "dashboard::usage",
       "registration": "explicit",
       "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 488
+      "line": 483
     },
     {
       "surface": "gateway",
@@ -3380,7 +3380,7 @@
       "handler": "dashboard::usage",
       "registration": "implicit_head",
       "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 488
+      "line": 483
     },
     {
       "surface": "gateway",
@@ -3389,7 +3389,7 @@
       "handler": "embeddings::embeddings",
       "registration": "explicit",
       "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 426
+      "line": 421
     },
     {
       "surface": "gateway",
@@ -3398,7 +3398,7 @@
       "handler": "images::batches::list",
       "registration": "explicit",
       "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 428
+      "line": 423
     },
     {
       "surface": "gateway",
@@ -3407,7 +3407,7 @@
       "handler": "images::batches::list",
       "registration": "implicit_head",
       "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 428
+      "line": 423
     },
     {
       "surface": "gateway",
@@ -3416,7 +3416,7 @@
       "handler": "images::batches::create",
       "registration": "explicit",
       "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 428
+      "line": 423
     },
     {
       "surface": "gateway",
@@ -3425,7 +3425,7 @@
       "handler": "images::batches::models",
       "registration": "explicit",
       "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 434
+      "line": 429
     },
     {
       "surface": "gateway",
@@ -3434,7 +3434,7 @@
       "handler": "images::batches::models",
       "registration": "implicit_head",
       "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 434
+      "line": 429
     },
     {
       "surface": "gateway",
@@ -3443,7 +3443,7 @@
       "handler": "images::batches::delete",
       "registration": "explicit",
       "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 435
+      "line": 430
     },
     {
       "surface": "gateway",
@@ -3452,7 +3452,7 @@
       "handler": "images::batches::get",
       "registration": "explicit",
       "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 435
+      "line": 430
     },
     {
       "surface": "gateway",
@@ -3461,7 +3461,7 @@
       "handler": "images::batches::get",
       "registration": "implicit_head",
       "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 435
+      "line": 430
     },
     {
       "surface": "gateway",
@@ -3470,7 +3470,7 @@
       "handler": "images::batches::cancel",
       "registration": "explicit",
       "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 439
+      "line": 434
     },
     {
       "surface": "gateway",
@@ -3479,7 +3479,7 @@
       "handler": "images::batches::content",
       "registration": "explicit",
       "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 451
+      "line": 446
     },
     {
       "surface": "gateway",
@@ -3488,7 +3488,7 @@
       "handler": "images::batches::content",
       "registration": "implicit_head",
       "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 451
+      "line": 446
     },
     {
       "surface": "gateway",
@@ -3497,7 +3497,7 @@
       "handler": "images::batches::download",
       "registration": "explicit",
       "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 447
+      "line": 442
     },
     {
       "surface": "gateway",
@@ -3506,7 +3506,7 @@
       "handler": "images::batches::download",
       "registration": "implicit_head",
       "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 447
+      "line": 442
     },
     {
       "surface": "gateway",
@@ -3515,7 +3515,7 @@
       "handler": "images::batches::items",
       "registration": "explicit",
       "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 443
+      "line": 438
     },
     {
       "surface": "gateway",
@@ -3524,7 +3524,7 @@
       "handler": "images::batches::items",
       "registration": "implicit_head",
       "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 443
+      "line": 438
     },
     {
       "surface": "gateway",
@@ -3533,7 +3533,7 @@
       "handler": "images::edits",
       "registration": "explicit",
       "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 455
+      "line": 450
     },
     {
       "surface": "gateway",
@@ -3542,7 +3542,7 @@
       "handler": "images::tasks::edits",
       "registration": "explicit",
       "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 460
+      "line": 455
     },
     {
       "surface": "gateway",
@@ -3551,7 +3551,7 @@
       "handler": "images::images",
       "registration": "explicit",
       "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 427
+      "line": 422
     },
     {
       "surface": "gateway",
@@ -3560,7 +3560,7 @@
       "handler": "images::tasks::generations",
       "registration": "explicit",
       "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 456
+      "line": 451
     },
     {
       "surface": "gateway",
@@ -3569,7 +3569,7 @@
       "handler": "images::tasks::get",
       "registration": "explicit",
       "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 461
+      "line": 456
     },
     {
       "surface": "gateway",
@@ -3578,7 +3578,7 @@
       "handler": "images::tasks::get",
       "registration": "implicit_head",
       "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 461
+      "line": 456
     },
     {
       "surface": "gateway",
@@ -3587,7 +3587,7 @@
       "handler": "images::tasks::cancel",
       "registration": "explicit",
       "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 462
+      "line": 457
     },
     {
       "surface": "gateway",
@@ -3596,7 +3596,7 @@
       "handler": "images::tasks::content",
       "registration": "explicit",
       "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 466
+      "line": 461
     },
     {
       "surface": "gateway",
@@ -3605,7 +3605,7 @@
       "handler": "images::tasks::content",
       "registration": "implicit_head",
       "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 466
+      "line": 461
     },
     {
       "surface": "gateway",
@@ -3614,7 +3614,7 @@
       "handler": "chat::messages",
       "registration": "explicit",
       "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 413
+      "line": 408
     },
     {
       "surface": "gateway",
@@ -3623,7 +3623,7 @@
       "handler": "chat::messages_count_tokens",
       "registration": "explicit",
       "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 409
+      "line": 404
     },
     {
       "surface": "gateway",
@@ -3632,7 +3632,7 @@
       "handler": "models::list_models",
       "registration": "explicit",
       "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 493
+      "line": 488
     },
     {
       "surface": "gateway",
@@ -3641,7 +3641,7 @@
       "handler": "models::list_models",
       "registration": "implicit_head",
       "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 493
+      "line": 488
     },
     {
       "surface": "gateway",
@@ -3650,7 +3650,7 @@
       "handler": "realtime::realtime",
       "registration": "explicit",
       "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 477
+      "line": 472
     },
     {
       "surface": "gateway",
@@ -3659,7 +3659,7 @@
       "handler": "realtime::realtime",
       "registration": "implicit_head",
       "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 477
+      "line": 472
     },
     {
       "surface": "gateway",
@@ -3668,7 +3668,7 @@
       "handler": "embeddings::rerank",
       "registration": "explicit",
       "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 476
+      "line": 471
     },
     {
       "surface": "gateway",
@@ -3677,7 +3677,7 @@
       "handler": "chat::websocket::upgrade",
       "registration": "explicit",
       "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 414
+      "line": 409
     },
     {
       "surface": "gateway",
@@ -3686,7 +3686,7 @@
       "handler": "chat::websocket::upgrade",
       "registration": "implicit_head",
       "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 414
+      "line": 409
     },
     {
       "surface": "gateway",
@@ -3695,7 +3695,7 @@
       "handler": "chat::responses",
       "registration": "explicit",
       "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 414
+      "line": 409
     },
     {
       "surface": "gateway",
@@ -3704,7 +3704,7 @@
       "handler": "chat::responses_compact",
       "registration": "explicit",
       "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 418
+      "line": 413
     },
     {
       "surface": "gateway",
@@ -3713,7 +3713,7 @@
       "handler": "token_count::responses_input_tokens",
       "registration": "explicit",
       "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 419
+      "line": 414
     },
     {
       "surface": "gateway",
@@ -3722,7 +3722,7 @@
       "handler": "videos::create",
       "registration": "explicit",
       "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 478
+      "line": 473
     },
     {
       "surface": "gateway",
@@ -3731,7 +3731,7 @@
       "handler": "videos::get_task",
       "registration": "explicit",
       "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 479
+      "line": 474
     },
     {
       "surface": "gateway",
@@ -3740,7 +3740,7 @@
       "handler": "videos::get_task",
       "registration": "implicit_head",
       "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 479
+      "line": 474
     },
     {
       "surface": "gateway",
@@ -3749,7 +3749,7 @@
       "handler": "videos::get_content",
       "registration": "explicit",
       "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 480
+      "line": 475
     },
     {
       "surface": "gateway",
@@ -3758,7 +3758,7 @@
       "handler": "videos::get_content",
       "registration": "implicit_head",
       "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 480
+      "line": 475
     },
     {
       "surface": "gateway",
@@ -3767,7 +3767,7 @@
       "handler": "models::list_models_gemini",
       "registration": "explicit",
       "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 425
+      "line": 420
     },
     {
       "surface": "gateway",
@@ -3776,7 +3776,7 @@
       "handler": "models::list_models_gemini",
       "registration": "implicit_head",
       "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 425
+      "line": 420
     },
     {
       "surface": "gateway",
@@ -3785,7 +3785,7 @@
       "handler": "chat::gemini_generate",
       "registration": "explicit",
       "source": "crates/okapi-gateway/src/lib.rs",
-      "line": 424
+      "line": 419
     }
   ]
 }

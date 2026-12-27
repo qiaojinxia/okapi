@@ -242,7 +242,7 @@ impl Progress {
         }
         capture_chunk_meta(event, &mut self.meta);
         bill.trace.stream_event(raw);
-        let probe = parse_turn_event_probe(raw);
+        let (probe_ok, probe) = parse_turn_event_probe(raw);
         let kind = probe.kind.as_deref().unwrap_or_default();
         self.terminal = matches!(
             kind,
@@ -270,7 +270,18 @@ impl Progress {
                     .with_param("usage_missing"),
             );
         }
+        // 高频 delta 帧不含 response_id / response.id 且非生命周期收尾项时跳过 history 互斥锁与整包 DOM 解析，
+        // 畸形帧或携带 id 的帧照常进入 `bridge.capture.event` 维持严格错误口径。
+        let needs_history_capture = !probe_ok
+            || probe.kind.is_none()
+            || probe.has_response_id.0
+            || probe.response_has_id
+            || matches!(
+                kind,
+                "response.output_item.done" | "response.completed" | "response.incomplete"
+            );
         if !self.suppressed
+            && needs_history_capture
             && let Some(bridge) = &mut routed.bridge
             && let Err(error) = bridge.capture.event(
                 &mut *session.history.lock().await,
@@ -393,6 +404,8 @@ async fn consume(
     let stream_policy = crate::stream_policy::StreamPolicy::from_setting(setting.as_ref().as_ref());
     let mut idle_deadline = Deadline::now() + stream_policy.idle;
     let mut received = false;
+    let deadline_sleep = tokio::time::sleep_until(first_deadline.min(turn_deadline));
+    tokio::pin!(deadline_sleep);
     loop {
         // Use one observation for both decisions: a close between the check and
         // select must wake the watch, not disable it and wait the five-minute idle deadline.
@@ -409,9 +422,10 @@ async fn consume(
             };
             idle.min(turn_deadline)
         });
+        deadline_sleep.as_mut().reset(deadline);
         let next = tokio::select! {
             _ = gone.changed(), if !disconnected => continue,
-            () = tokio::time::sleep_until(deadline) => {
+            () = &mut deadline_sleep => {
                 if progress.error.is_none() {
                     let mut error = AppError::new(StatusCode::GATEWAY_TIMEOUT, codes::UPSTREAM_TIMEOUT);
                     if Deadline::now() >= turn_deadline { error = error.with_param("responses_ws_turn_timeout"); }
@@ -479,6 +493,58 @@ async fn consume(
     progress
 }
 
+fn object_has_id_field<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<bool, D::Error> {
+    use okapi_api::json_probe::BorrowedKey;
+    use serde::de::{IgnoredAny, MapAccess, SeqAccess, Visitor};
+
+    struct HasIdVisitor;
+    impl<'de> Visitor<'de> for HasIdVisitor {
+        type Value = bool;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("any json value")
+        }
+        fn visit_bool<E>(self, _: bool) -> Result<bool, E> {
+            Ok(false)
+        }
+        fn visit_i64<E>(self, _: i64) -> Result<bool, E> {
+            Ok(false)
+        }
+        fn visit_u64<E>(self, _: u64) -> Result<bool, E> {
+            Ok(false)
+        }
+        fn visit_f64<E>(self, _: f64) -> Result<bool, E> {
+            Ok(false)
+        }
+        fn visit_str<E>(self, _: &str) -> Result<bool, E> {
+            Ok(false)
+        }
+        fn visit_unit<E>(self) -> Result<bool, E> {
+            Ok(false)
+        }
+        fn visit_none<E>(self) -> Result<bool, E> {
+            Ok(false)
+        }
+        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<bool, A::Error> {
+            while seq.next_element::<IgnoredAny>()?.is_some() {}
+            Ok(false)
+        }
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<bool, A::Error> {
+            let mut has_id = false;
+            while let Some(key) = map.next_key::<BorrowedKey<'de>>()? {
+                if key.0 == "id" {
+                    has_id = true;
+                }
+                let _ = map.next_value::<IgnoredAny>()?;
+            }
+            Ok(has_id)
+        }
+    }
+
+    deserializer.deserialize_any(HasIdVisitor)
+}
+
 #[derive(Default, serde::Deserialize)]
 struct TurnEventProbe<'a> {
     #[serde(
@@ -490,10 +556,17 @@ struct TurnEventProbe<'a> {
     kind: Option<std::borrow::Cow<'a, str>>,
     #[serde(default, deserialize_with = "okapi_kernel::json_probe::opt_u64")]
     status: Option<u64>,
+    #[serde(default, rename = "response_id")]
+    has_response_id: okapi_api::json_probe::Present,
+    #[serde(default, rename = "response", deserialize_with = "object_has_id_field")]
+    response_has_id: bool,
 }
 
-fn parse_turn_event_probe(raw: &str) -> TurnEventProbe<'_> {
-    serde_json::from_str::<TurnEventProbe>(raw).unwrap_or_default()
+fn parse_turn_event_probe(raw: &str) -> (bool, TurnEventProbe<'_>) {
+    match serde_json::from_str::<TurnEventProbe>(raw) {
+        Ok(probe) => (true, probe),
+        Err(_) => (false, TurnEventProbe::default()),
+    }
 }
 
 #[cfg(test)]
@@ -508,5 +581,34 @@ mod tests {
             usage_drain_window(true) + Duration::from_secs(5) <= crate::SETTLE_DRAIN_CAP,
             "读用量的窗口 + 结算（含重试）必须落在下线等待上限之内"
         );
+    }
+
+    #[test]
+    fn turn_event_probe_detects_history_relevant_fields_without_dom() {
+        let (ok, delta) =
+            parse_turn_event_probe(r#"{"type":"response.output_text.delta","delta":"hello"}"#);
+        assert!(ok);
+        assert_eq!(delta.kind.as_deref(), Some("response.output_text.delta"));
+        assert!(!delta.has_response_id.0);
+        assert!(!delta.response_has_id);
+
+        let (ok, created) =
+            parse_turn_event_probe(r#"{"type":"response.created","response":{"id":"resp_1"}}"#);
+        assert!(ok);
+        assert!(created.response_has_id);
+
+        let (ok, with_rid) =
+            parse_turn_event_probe(r#"{"type":"response.output_text.delta","response_id":null}"#);
+        assert!(ok);
+        assert!(with_rid.has_response_id.0);
+
+        let (ok, non_obj_resp) =
+            parse_turn_event_probe(r#"{"type":"response.output_text.delta","response":123}"#);
+        assert!(ok);
+        assert!(!non_obj_resp.response_has_id);
+
+        let (ok, malformed) = parse_turn_event_probe("{");
+        assert!(!ok);
+        assert!(malformed.kind.is_none());
     }
 }

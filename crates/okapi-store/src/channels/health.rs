@@ -50,58 +50,105 @@ pub async fn mark_key_failure(
     match failure {
         KeyFailure::Request | KeyFailure::Unreachable { .. } => Ok(false),
         KeyFailure::Transient => count_transient_failure(pool, channel_key_id, error).await,
-        KeyFailure::RateLimited { retry_after_secs } => {
-            let settings: serde_json::Value = sqlx::query_scalar("SELECT c.settings FROM channels c JOIN channel_keys k ON k.channel_id=c.id WHERE k.id=$1").bind(channel_key_id).fetch_one(pool).await?;
-            let fallback = settings
-                .pointer("/account_control/rate_limit_cooldown_secs")
-                .and_then(serde_json::Value::as_i64)
-                .unwrap_or(60);
-            let secs = retry_after_secs.unwrap_or(fallback).clamp(1, 7 * 24 * 3600);
+        KeyFailure::RateLimited {
+            retry_after_secs: Some(secs),
+        } => {
+            let secs = secs.clamp(1, 7 * 24 * 3600);
             take_out_of_rotation(pool, channel_key_id, error, 3, secs).await
         }
+        KeyFailure::RateLimited {
+            retry_after_secs: None,
+        } => take_rate_limited_default(pool, channel_key_id, error).await,
         KeyFailure::QuotaExhausted => take_out_of_rotation(pool, channel_key_id, error, 4, 0).await,
         KeyFailure::Invalid => take_out_of_rotation(pool, channel_key_id, error, 6, 0).await,
     }
 }
 
+/// 429 未带 Retry-After：单条 CTE 读渠道 `account_control.rate_limit_cooldown_secs`（缺省 60s，
+/// 钳制 1s..7d）并原子摘出轮转（1 次 PG 往返，仅锁 `channel_keys` 行）。
+async fn take_rate_limited_default(
+    pool: &PgPool,
+    channel_key_id: i64,
+    error: &str,
+) -> Result<bool, StoreError> {
+    let was_active: Option<bool> = sqlx::query_scalar(
+        r"WITH old AS (
+            SELECT k.id, k.status,
+                CASE
+                    WHEN jsonb_typeof(c.settings #> '{account_control,rate_limit_cooldown_secs}') = 'number'
+                         AND (c.settings #>> '{account_control,rate_limit_cooldown_secs}') ~ '^-?[0-9]+$'
+                    THEN least(604800::numeric, greatest(1::numeric,
+                         (c.settings #>> '{account_control,rate_limit_cooldown_secs}')::numeric))::bigint
+                    ELSE 60::bigint
+                END AS cooldown_secs
+            FROM channel_keys k
+            JOIN channels c ON c.id = k.channel_id
+            WHERE k.id = $1 AND k.status IN (1, 2, 3, 4)
+            FOR UPDATE OF k
+        )
+        UPDATE channel_keys k
+        SET failed_count = k.failed_count + 1,
+            last_error = $2,
+            status = 3,
+            cooldown_until = greatest(k.cooldown_until,
+                now() + make_interval(secs => old.cooldown_secs::double precision)),
+            updated_at = now()
+        FROM old WHERE k.id = old.id
+        RETURNING old.status = 1",
+    )
+    .bind(channel_key_id)
+    .bind(error)
+    .fetch_optional(pool)
+    .await?;
+    Ok(was_active.unwrap_or(false))
+}
+
 /// 瞬态失败：连续 `failure_threshold` 次进 cooling（见 [`KeyFailure::Transient`]）。返回是否这次进了冷却。
+/// 单条 CTE 合并读取渠道 `account_control` 与原子计数更新（1 次 PG 往返，仅锁 `channel_keys` 行）。
 async fn count_transient_failure(
     pool: &PgPool,
     channel_key_id: i64,
     error: &str,
 ) -> Result<bool, StoreError> {
-    let settings: serde_json::Value = sqlx::query_scalar(
-        "SELECT c.settings FROM channels c JOIN channel_keys k ON k.channel_id=c.id WHERE k.id=$1",
-    )
-    .bind(channel_key_id)
-    .fetch_one(pool)
-    .await?;
-    let control = settings.get("account_control");
-    let threshold = control
-        .and_then(|p| p.get("failure_threshold"))
-        .and_then(serde_json::Value::as_i64)
-        .unwrap_or(3)
-        .clamp(1, 20);
-    let base = control
-        .and_then(|p| p.get("failure_cooldown_secs"))
-        .and_then(serde_json::Value::as_i64)
-        .unwrap_or(60)
-        .clamp(1, 7200);
     // 只有 active(1) 计数：冷却中的 key 已出轮转，迟到失败不能续长冷却。
     // 从冷却恢复的 key 保留计数（半开）：恢复后很快再失败 → 下一轮冷却翻倍；
     // 距上次冷却结束已久的旧计数从 1 重新开始，避免陈旧计数一击即冷却。
     let cooled: Option<bool> = sqlx::query_scalar(
         r"WITH next AS (
-            SELECT id, CASE
-                WHEN failed_count >= $3::bigint AND (cooldown_until IS NULL
-                     OR cooldown_until < now() - make_interval(secs => $5::bigint::double precision))
-                THEN 1 ELSE failed_count + 1 END AS failed
-            FROM channel_keys WHERE id = $1 AND status = 1 FOR UPDATE)
+            SELECT k.id,
+                cfg.threshold,
+                cfg.base,
+                CASE
+                    WHEN k.failed_count >= cfg.threshold AND (k.cooldown_until IS NULL
+                         OR k.cooldown_until < now() - make_interval(secs => $3::bigint::double precision))
+                    THEN 1 ELSE k.failed_count + 1 END AS failed
+            FROM channel_keys k
+            JOIN channels c ON c.id = k.channel_id
+            CROSS JOIN LATERAL (
+                SELECT
+                    CASE
+                        WHEN jsonb_typeof(c.settings #> '{account_control,failure_threshold}') = 'number'
+                             AND (c.settings #>> '{account_control,failure_threshold}') ~ '^-?[0-9]+$'
+                        THEN least(20::numeric, greatest(1::numeric,
+                             (c.settings #>> '{account_control,failure_threshold}')::numeric))::bigint
+                        ELSE 3::bigint
+                    END AS threshold,
+                    CASE
+                        WHEN jsonb_typeof(c.settings #> '{account_control,failure_cooldown_secs}') = 'number'
+                             AND (c.settings #>> '{account_control,failure_cooldown_secs}') ~ '^-?[0-9]+$'
+                        THEN least(7200::numeric, greatest(1::numeric,
+                             (c.settings #>> '{account_control,failure_cooldown_secs}')::numeric))::bigint
+                        ELSE 60::bigint
+                    END AS base
+            ) cfg
+            WHERE k.id = $1 AND k.status = 1
+            FOR UPDATE OF k
+        )
         UPDATE channel_keys k SET failed_count = next.failed, last_error = $2,
-            status = CASE WHEN next.failed >= $3::bigint THEN 2 ELSE k.status END,
-            cooldown_until = CASE WHEN next.failed >= $3::bigint
-                THEN now() + make_interval(secs => least(7200, $4::bigint::double precision
-                     * power(2, least(20, greatest(0, next.failed - $3::bigint)))))
+            status = CASE WHEN next.failed >= next.threshold THEN 2 ELSE k.status END,
+            cooldown_until = CASE WHEN next.failed >= next.threshold
+                THEN now() + make_interval(secs => least(7200, next.base::double precision
+                     * power(2, least(20, greatest(0, next.failed - next.threshold)))))
                 ELSE k.cooldown_until END,
             updated_at = now()
         FROM next WHERE k.id = next.id
@@ -109,8 +156,6 @@ async fn count_transient_failure(
     )
     .bind(channel_key_id)
     .bind(error)
-    .bind(threshold)
-    .bind(base)
     .bind(HALF_OPEN_WINDOW_SECS)
     .fetch_optional(pool)
     .await?;

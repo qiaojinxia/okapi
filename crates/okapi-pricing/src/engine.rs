@@ -134,7 +134,7 @@ pub fn calculate(
     ctx: &CalcContext,
     usage: TokenUsage,
 ) -> Result<Quote, PricingError> {
-    calculate_inner(book, ctx, usage, None, None)
+    calculate_inner(book, ctx, &usage, None, None)
 }
 
 /// Quote under explicit native-tool request authority, without changing observed quantities.
@@ -144,7 +144,7 @@ pub fn calculate_with_server_tool_scope(
     usage: TokenUsage,
     scope: crate::AnthropicToolScope,
 ) -> Result<Quote, PricingError> {
-    calculate_inner(book, ctx, usage, Some(scope), None)
+    calculate_inner(book, ctx, &usage, Some(scope), None)
 }
 
 /// 同上，但价簿没给这个模型配工具价格时按 `unpriced` 计（调用方决定什么情况下可以这样算，
@@ -156,13 +156,13 @@ pub fn calculate_with_server_tool_default(
     scope: crate::AnthropicToolScope,
     unpriced: crate::ServerToolPrices,
 ) -> Result<Quote, PricingError> {
-    calculate_inner(book, ctx, usage, Some(scope), Some(unpriced))
+    calculate_inner(book, ctx, &usage, Some(scope), Some(unpriced))
 }
 
 fn calculate_inner(
     book: &PriceBook,
     ctx: &CalcContext,
-    usage: TokenUsage,
+    usage: &TokenUsage,
     scope: Option<crate::AnthropicToolScope>,
     unpriced: Option<crate::ServerToolPrices>,
 ) -> Result<Quote, PricingError> {
@@ -405,7 +405,7 @@ impl<'a> TokenQuoteTarget<'a> {
 
 /// 有效 token 数（×SCALE 定点），prompt 五段 + completion 两段各乘自己的轴。
 fn weighted_effective_tokens(
-    usage: TokenUsage,
+    usage: &TokenUsage,
     set: &RatioSet,
 ) -> Result<(i128, crate::ModalityRatios), PricingError> {
     let audio_out_scaled = audio_output_scaled(set)?;
@@ -457,7 +457,7 @@ fn weighted_effective_tokens(
 fn calc_tokens(
     book: &PriceBook,
     ctx: &CalcContext,
-    usage: TokenUsage,
+    usage: &TokenUsage,
     target: TokenQuoteTarget<'_>,
 ) -> Result<Quote, PricingError> {
     let TokenQuoteTarget {

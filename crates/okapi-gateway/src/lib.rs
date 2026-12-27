@@ -362,10 +362,9 @@ async fn enforce_key_scope(
         let err = okapi_kernel::auth::reject_invalid_key(&state, request.headers()).await;
         return err.into_response_with(Some(okapi_kernel::clients::new_request_id()));
     };
-    let (key_hash, outcome) =
-        okapi_kernel::auth::authenticate_token_with_hash(&state, request.headers(), &token).await;
-    let key = match outcome {
-        Ok(ref key) => key,
+    let key = match okapi_kernel::auth::authenticate_token(&state, request.headers(), &token).await
+    {
+        Ok(key) => key,
         Err(err) => {
             return err.into_response_with(Some(okapi_kernel::clients::new_request_id()));
         }
@@ -393,11 +392,7 @@ async fn enforce_key_scope(
             .into_response_with(Some(okapi_kernel::clients::new_request_id()));
         }
     }
-    okapi_kernel::auth::scope_required_scope(
-        required,
-        okapi_kernel::auth::scope_request_auth(key_hash, outcome, next.run(request)),
-    )
-    .await
+    okapi_kernel::auth::scope_data_plane_auth(token, required, key, next.run(request)).await
 }
 
 /// 请求体上限 32MB（网关不解压请求体，即为有效字节上限；防超大体/zip bomb，§3.7-8）。

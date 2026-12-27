@@ -91,17 +91,16 @@ impl AppState {
         &self,
     ) -> Result<Arc<Vec<okapi_store::pricing::ActiveModelCard>>, okapi_kernel::error::AppError>
     {
-        if let Some(hit) = self.routing.active_models_cache.get(&0).await {
+        if let Some(hit) = self.routing.active_models_cache.get() {
             return Ok(hit);
         }
-        Box::pin(self.routing.active_models_cache.try_get_with(0, async {
+        Box::pin(self.routing.active_models_cache.get_or_try_init(async {
             okapi_store::pricing::list_active_model_cards(&self.pg)
                 .await
                 .map(Arc::new)
                 .map_err(okapi_kernel::error::AppError::from)
         }))
         .await
-        .map_err(|err| (*err).clone())
     }
 
     /// 渠道相对成本系数（60s 进程缓存，同键 singleflight 防击穿；缺省 1000）。
@@ -127,10 +126,10 @@ impl AppState {
     /// 配坏了 = 缺省并留日志，不让一个写坏的值把重试行为悄悄变掉。
     pub async fn request_policy(&self) -> Arc<okapi_kernel::policies::RequestPolicy> {
         use okapi_kernel::policies::{REQUEST_POLICY_SETTING, RequestPolicy};
-        if let Some(hit) = self.routing.request_policy.get(&0).await {
+        if let Some(hit) = self.routing.request_policy.get() {
             return hit;
         }
-        Box::pin(self.routing.request_policy.get_with(0, async {
+        Box::pin(self.routing.request_policy.get_or_init(async {
             let setting = self.setting_cached(REQUEST_POLICY_SETTING).await;
             let policy = match setting.as_ref() {
                 None => RequestPolicy::default(),
@@ -148,10 +147,10 @@ impl AppState {
     /// 没配 = 关闭态；配置损坏 = 退回关闭态并打日志，不让坏配置阻断全站流量。
     pub async fn content_filter(&self) -> Arc<okapi_kernel::content_filter::CompiledContentFilter> {
         use okapi_kernel::content_filter::{CONTENT_FILTER_SETTING, CompiledContentFilter};
-        if let Some(hit) = self.routing.content_filter.get(&0).await {
+        if let Some(hit) = self.routing.content_filter.get() {
             return hit;
         }
-        Box::pin(self.routing.content_filter.get_with(0, async {
+        Box::pin(self.routing.content_filter.get_or_init(async {
             let setting = self.setting_cached(CONTENT_FILTER_SETTING).await;
             let compiled = match setting.as_ref() {
                 None => CompiledContentFilter::disabled(),
@@ -171,10 +170,10 @@ impl AppState {
     /// 此刻生效的负毛利熔断对（`<group>|<channel_id>`，10s 进程缓存，同键 singleflight；§11.34）。
     /// Redis 故障按空集处理（fail-open：熔断是止损手段，不该因缓存抖动把请求拒掉）。
     pub async fn margin_blocked_fields(&self) -> Arc<std::collections::HashSet<String>> {
-        if let Some(hit) = self.routing.margin_cache.get(&0).await {
+        if let Some(hit) = self.routing.margin_cache.get() {
             return hit;
         }
-        Box::pin(self.routing.margin_cache.get_with(0, async {
+        Box::pin(self.routing.margin_cache.get_or_init(async {
             let now = chrono::Utc::now().timestamp();
             let set: std::collections::HashSet<String> = self
                 .sched
@@ -432,10 +431,10 @@ impl CacheInvalidator {
                 okapi_kernel::metrics::global().record_routing_invalidation(false);
                 self.core.settings_cache.invalidate(key).await;
                 if key == okapi_kernel::policies::REQUEST_POLICY_SETTING {
-                    self.routing.request_policy.invalidate_all();
+                    self.routing.request_policy.invalidate();
                 }
                 if key == okapi_kernel::content_filter::CONTENT_FILTER_SETTING {
-                    self.routing.content_filter.invalidate_all();
+                    self.routing.content_filter.invalidate();
                 }
             }
             other => self.invalidate_cache_local_sync(other),
@@ -447,14 +446,14 @@ impl CacheInvalidator {
         match scope {
             CacheInvalidation::All => {
                 self.routing.model_catalog.mark_dirty();
-                self.routing.active_models_cache.invalidate_all();
+                self.routing.active_models_cache.invalidate();
                 self.routing.routing_snapshot.mark_dirty();
                 self.routing.channel_cost_cache.invalidate_all();
                 self.routing.channel_control_cache.invalidate_all();
                 self.routing.channel_local_usage_cache.invalidate_all();
-                self.routing.margin_cache.invalidate_all();
-                self.routing.request_policy.invalidate_all();
-                self.routing.content_filter.invalidate_all();
+                self.routing.margin_cache.invalidate();
+                self.routing.request_policy.invalidate();
+                self.routing.content_filter.invalidate();
                 self.routing.pool_policies.invalidate_all();
                 self.core.settings_cache.invalidate_all();
                 self.core.console_caches.public_catalog.invalidate_all();
@@ -468,7 +467,7 @@ impl CacheInvalidator {
             }
             CacheInvalidation::Models => {
                 self.routing.model_catalog.mark_dirty();
-                self.routing.active_models_cache.invalidate_all();
+                self.routing.active_models_cache.invalidate();
                 self.routing.routing_snapshot.mark_dirty();
                 self.core.console_caches.public_catalog.invalidate_all();
             }
@@ -478,15 +477,15 @@ impl CacheInvalidator {
                 self.core.console_caches.public_catalog.invalidate_all();
             }
             CacheInvalidation::Margin => {
-                self.routing.margin_cache.invalidate_all();
+                self.routing.margin_cache.invalidate();
             }
             CacheInvalidation::Setting(key) => {
                 self.core.settings_cache.invalidate_all();
                 if key == okapi_kernel::policies::REQUEST_POLICY_SETTING {
-                    self.routing.request_policy.invalidate_all();
+                    self.routing.request_policy.invalidate();
                 }
                 if key == okapi_kernel::content_filter::CONTENT_FILTER_SETTING {
-                    self.routing.content_filter.invalidate_all();
+                    self.routing.content_filter.invalidate();
                 }
             }
         }
@@ -574,33 +573,19 @@ mod tests {
     }
 
     async fn seed_all_caches(state: &AppState) {
-        state
-            .routing
-            .active_models_cache
-            .insert(0, Arc::new(Vec::new()))
-            .await;
+        state.routing.active_models_cache.set(Arc::new(Vec::new()));
         state.routing.channel_cost_cache.insert(1, 1000).await;
         state
             .routing
             .margin_cache
-            .insert(0, Arc::new(["default|1".to_owned()].into()))
-            .await;
+            .set(Arc::new(["default|1".to_owned()].into()));
         state
             .routing
             .request_policy
-            .insert(
-                0,
-                Arc::new(okapi_kernel::policies::RequestPolicy::default()),
-            )
-            .await;
-        state
-            .routing
-            .content_filter
-            .insert(
-                0,
-                Arc::new(okapi_kernel::content_filter::CompiledContentFilter::disabled()),
-            )
-            .await;
+            .set(Arc::new(okapi_kernel::policies::RequestPolicy::default()));
+        state.routing.content_filter.set(Arc::new(
+            okapi_kernel::content_filter::CompiledContentFilter::disabled(),
+        ));
         state
             .routing
             .pool_policies
@@ -651,7 +636,7 @@ mod tests {
         state
             .invalidate_cache_local(&CacheInvalidation::Margin)
             .await;
-        assert!(state.routing.margin_cache.get(&0).await.is_none());
+        assert!(state.routing.margin_cache.get().is_none());
         assert!(state.settings_cache.get("site_notices").await.is_some());
 
         // 2. Setting("site_notices") only clears that single settings key
@@ -659,7 +644,7 @@ mod tests {
         state.invalidate_cache_local(&setting("site_notices")).await;
         assert!(state.settings_cache.get("site_notices").await.is_none());
         assert!(state.settings_cache.get("request_policy").await.is_some());
-        assert!(state.routing.request_policy.get(&0).await.is_some());
+        assert!(state.routing.request_policy.get().is_some());
 
         // 3. Setting("request_policy") clears that key + request_policy cache only
         seed_all_caches(&state).await;
@@ -667,8 +652,8 @@ mod tests {
             .invalidate_cache_local(&setting("request_policy"))
             .await;
         assert!(state.settings_cache.get("request_policy").await.is_none());
-        assert!(state.routing.request_policy.get(&0).await.is_none());
-        assert!(state.routing.content_filter.get(&0).await.is_some());
+        assert!(state.routing.request_policy.get().is_none());
+        assert!(state.routing.content_filter.get().is_some());
         assert!(state.settings_cache.get("site_notices").await.is_some());
 
         // 3b. Setting("content_filter") clears that key + content_filter cache only
@@ -677,8 +662,8 @@ mod tests {
             .invalidate_cache_local(&setting("content_filter"))
             .await;
         assert!(state.settings_cache.get("content_filter").await.is_none());
-        assert!(state.routing.content_filter.get(&0).await.is_none());
-        assert!(state.routing.request_policy.get(&0).await.is_some());
+        assert!(state.routing.content_filter.get().is_none());
+        assert!(state.routing.request_policy.get().is_some());
         assert!(state.settings_cache.get("site_notices").await.is_some());
 
         // 4. Channels scope clears channel_cost, preserves active models / pool_policies / settings
@@ -687,7 +672,7 @@ mod tests {
             .invalidate_cache_local(&CacheInvalidation::Channels)
             .await;
         assert!(state.routing.channel_cost_cache.get(&1).await.is_none());
-        assert!(state.routing.active_models_cache.get(&0).await.is_some());
+        assert!(state.routing.active_models_cache.get().is_some());
         assert!(state.routing.pool_policies.get("default").await.is_some());
         assert!(state.settings_cache.get("site_notices").await.is_some());
 
@@ -696,7 +681,7 @@ mod tests {
         state
             .invalidate_cache_local(&CacheInvalidation::Models)
             .await;
-        assert!(state.routing.active_models_cache.get(&0).await.is_none());
+        assert!(state.routing.active_models_cache.get().is_none());
         assert!(state.routing.channel_cost_cache.get(&1).await.is_some());
         assert!(state.routing.pool_policies.get("default").await.is_some());
 
@@ -706,7 +691,7 @@ mod tests {
             .invalidate_cache_local(&CacheInvalidation::Pools)
             .await;
         assert!(state.routing.pool_policies.get("default").await.is_none());
-        assert!(state.routing.active_models_cache.get(&0).await.is_some());
+        assert!(state.routing.active_models_cache.get().is_some());
         assert!(state.routing.channel_cost_cache.get(&1).await.is_some());
     }
 

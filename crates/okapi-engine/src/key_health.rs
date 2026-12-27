@@ -70,7 +70,7 @@ pub async fn failure_for_status(
             .insert(cand.channel_key_id, ())
             .await;
         state.sched.health_mark_key_dirty(cand.channel_key_id).await;
-        state.health.dirty_keys_cache.invalidate(&0).await;
+        state.health.dirty_keys_cache.invalidate();
     }
 }
 
@@ -114,7 +114,7 @@ pub async fn record_failure_parts(
     if matches!(kind, KeyFailure::Transient) {
         state.health.key_failures.insert(channel_key_id, ()).await;
         state.sched.health_mark_key_dirty(channel_key_id).await;
-        state.health.dirty_keys_cache.invalidate(&0).await;
+        state.health.dirty_keys_cache.invalidate();
     }
     if let KeyFailure::Unreachable { proxy_hop } = kind
         && let Some(proxy) = egress_proxy_id
@@ -186,7 +186,7 @@ pub async fn proxy_unreachable(
 async fn record_proxy_failure(state: &AppState, proxy: i64, reason: &str, confirmed: bool) {
     state.health.egress_failures.insert(proxy, ()).await;
     state.sched.health_mark_egress_dirty(proxy).await;
-    state.health.dirty_egress_cache.invalidate(&0).await;
+    state.health.dirty_egress_cache.invalidate();
     let tripped = match okapi_store::egress::mark_failure(&state.pg, proxy, reason, confirmed).await
     {
         Ok(tripped) => tripped,
@@ -241,7 +241,7 @@ async fn cluster_key_dirty(state: &AppState, channel_key_id: i64) -> bool {
     let set = state
         .health
         .dirty_keys_cache
-        .get_with(0, async {
+        .get_or_init(async {
             std::sync::Arc::new(state.sched.health_dirty_keys().await.unwrap_or_default())
         })
         .await;
@@ -252,7 +252,7 @@ async fn cluster_egress_dirty(state: &AppState, proxy_id: i64) -> bool {
     let set = state
         .health
         .dirty_egress_cache
-        .get_with(0, async {
+        .get_or_init(async {
             std::sync::Arc::new(state.sched.health_dirty_egress().await.unwrap_or_default())
         })
         .await;
@@ -287,7 +287,7 @@ pub async fn record_success_parts(
         {
             state.health.egress_failures.invalidate(&proxy).await;
             state.sched.health_clear_egress_dirty(proxy).await;
-            state.health.dirty_egress_cache.invalidate(&0).await;
+            state.health.dirty_egress_cache.invalidate();
             let _ = okapi_store::egress::clear_failures(&state.pg, proxy).await;
         }
         if !state.health.key_failures.contains_key(&channel_key_id)
@@ -297,7 +297,7 @@ pub async fn record_success_parts(
         }
         state.health.key_failures.invalidate(&channel_key_id).await;
         state.sched.health_clear_key_dirty(channel_key_id).await;
-        state.health.dirty_keys_cache.invalidate(&0).await;
+        state.health.dirty_keys_cache.invalidate();
         state.sched.overload_backoff_reset(channel_key_id).await;
         let _ = channels::clear_key_failures(&state.pg, channel_key_id).await;
     })

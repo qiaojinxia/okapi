@@ -56,7 +56,7 @@ impl ModalityRatios {
     /// Returns weighted tokens and only the effective rates actually used in this bill.
     pub(crate) fn charge(
         self,
-        usage: TokenUsage,
+        usage: &TokenUsage,
         base: BaseRatios,
     ) -> Result<(i128, Self), PricingError> {
         let BaseRatios {

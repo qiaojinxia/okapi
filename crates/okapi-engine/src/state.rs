@@ -17,7 +17,7 @@ use flow::BacklogGuard;
 pub use settlement::{SettlementBatcher, VIDEO_ENDPOINT};
 
 use moka::future::Cache;
-use okapi_kernel::state::CoreState;
+use okapi_kernel::state::{CoreState, TtlCell};
 use okapi_providers::{
     AnthropicUpstream, AzureUpstream, BedrockUpstream, OpenAiUpstream, PassUpstream, VertexUpstream,
 };
@@ -147,17 +147,17 @@ pub struct RoutingCaches {
     /// 避免配了 `local_cost` / `local_tokens` 的渠道在每次热路径请求上直打 PG。
     pub channel_local_usage_cache:
         Cache<(i64, &'static str), okapi_store::channel_usage::LocalUsage>,
-    /// 负毛利熔断表进程缓存（§11.34）：单键 → 此刻生效的 `<group>|<channel_id>` 集合，10s；
+    /// 负毛利熔断表进程缓存（§11.34）：单值槽 → 此刻生效的 `<group>|<channel_id>` 集合，10s；
     /// 一次 HGETALL 供所有请求共用，HASH 为空时只是一次空往返。
-    pub margin_cache: Cache<u8, Arc<std::collections::HashSet<String>>>,
+    pub margin_cache: Arc<TtlCell<Arc<std::collections::HashSet<String>>>>,
     /// 请求策略（`settings.request_policy`）的解析结果，10s；写设置时随路由缓存一起失效。
-    pub request_policy: Cache<u8, Arc<okapi_kernel::policies::RequestPolicy>>,
+    pub request_policy: Arc<TtlCell<Arc<okapi_kernel::policies::RequestPolicy>>>,
     /// 内容合规 / 敏感词过滤器的编译缓存（`settings.content_filter`），10s；写设置时定向失效。
-    pub content_filter: Cache<u8, Arc<okapi_kernel::content_filter::CompiledContentFilter>>,
+    pub content_filter: Arc<TtlCell<Arc<okapi_kernel::content_filter::CompiledContentFilter>>>,
     /// 渠道池策略文档缓存（pool_code → StoredPoolPolicy，5s；改池策略走 `routing.invalidate`，不再全站 auth_flush）。
     pub pool_policies: Cache<String, Arc<okapi_store::pool_policy::StoredPoolPolicy>>,
     /// 启用中模型目录缓存（`GET /v1/models`、`GET /v1beta/models` 与批量模型清单共用，60s；由 `Models` 作用域即时失效）。
-    pub active_models_cache: Cache<u8, Arc<Vec<okapi_store::pricing::ActiveModelCard>>>,
+    pub active_models_cache: Arc<TtlCell<Arc<Vec<okapi_store::pricing::ActiveModelCard>>>>,
     /// 本进程已应用的 Redis `sync:revisions` 游标（`okapi all` 下多角色共用同一份 `Arc`，免自回声重复失效）。
     pub sync_cursor: Arc<std::sync::Mutex<okapi_kernel::sched_redis::RevisionCursor>>,
     /// 本进程唯一实例标识（附着于 NATS 广播头 `x-okapi-origin`，用于跳过写节点的自回声失效）。
@@ -176,9 +176,9 @@ pub struct HealthMarks {
     pub egress_verifying: Cache<i64, ()>,
     /// 跨副本共享的失败渠道 key 集合缓存（5s，源自 Redis `health:dirty:ck`）：
     /// 副本 A 登记失败后，副本 B 成功请求也可在零额外热路径 IO 下感知并清零 PG 计数。
-    pub dirty_keys_cache: Cache<u8, Arc<std::collections::HashSet<i64>>>,
+    pub dirty_keys_cache: Arc<TtlCell<Arc<std::collections::HashSet<i64>>>>,
     /// 跨副本共享的失败出口代理集合缓存（5s，源自 Redis `health:dirty:egress`）。
-    pub dirty_egress_cache: Cache<u8, Arc<std::collections::HashSet<i64>>>,
+    pub dirty_egress_cache: Arc<TtlCell<Arc<std::collections::HashSet<i64>>>>,
 }
 
 /// 准入与结算的流控：按用户排队、结算写入闸与积压泄压。
@@ -340,11 +340,11 @@ pub(crate) mod tests {
                 channel_cost_cache: Cache::builder().max_capacity(16).build(),
                 channel_control_cache: Cache::builder().max_capacity(16).build(),
                 channel_local_usage_cache: Cache::builder().max_capacity(16).build(),
-                margin_cache: Cache::builder().max_capacity(1).build(),
-                request_policy: Cache::builder().max_capacity(1).build(),
-                content_filter: Cache::builder().max_capacity(1).build(),
+                margin_cache: Arc::new(TtlCell::new(std::time::Duration::from_secs(600))),
+                request_policy: Arc::new(TtlCell::new(std::time::Duration::from_secs(600))),
+                content_filter: Arc::new(TtlCell::new(std::time::Duration::from_secs(600))),
                 pool_policies: Cache::builder().max_capacity(16).build(),
-                active_models_cache: Cache::builder().max_capacity(1).build(),
+                active_models_cache: Arc::new(TtlCell::new(std::time::Duration::from_secs(600))),
                 sync_cursor: Arc::default(),
                 instance_id: Arc::from(uuid::Uuid::new_v4().to_string()),
             },
@@ -352,8 +352,8 @@ pub(crate) mod tests {
                 key_failures: Cache::builder().max_capacity(16).build(),
                 egress_failures: Cache::builder().max_capacity(16).build(),
                 egress_verifying: Cache::builder().max_capacity(16).build(),
-                dirty_keys_cache: Cache::builder().max_capacity(1).build(),
-                dirty_egress_cache: Cache::builder().max_capacity(1).build(),
+                dirty_keys_cache: Arc::new(TtlCell::new(std::time::Duration::from_secs(600))),
+                dirty_egress_cache: Arc::new(TtlCell::new(std::time::Duration::from_secs(600))),
             },
             flow: crate::flow_control_for_pool(16),
             media: Media {
@@ -397,12 +397,11 @@ pub(crate) mod tests {
 
         gw.routing
             .margin_cache
-            .insert(0, Arc::new(["default|1".to_owned()].into()))
-            .await;
-        assert!(bg.routing.margin_cache.get(&0).await.is_some());
+            .set(Arc::new(["default|1".to_owned()].into()));
+        assert!(bg.routing.margin_cache.get().is_some());
         let generation = gw.routing.model_catalog.generation();
         bg.invalidate_routing_caches_local();
-        assert!(gw.routing.margin_cache.get(&0).await.is_none());
+        assert!(gw.routing.margin_cache.get().is_none());
         assert!(
             gw.routing.model_catalog.generation() > generation,
             "两个角色共用同一份模型目录"

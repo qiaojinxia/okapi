@@ -21,6 +21,9 @@ pub async fn authenticate_data_plane(
     headers: &HeaderMap,
 ) -> Result<Arc<AuthedKey>, AppError> {
     state.check_settle_backlog()?;
+    if let Some(authed) = okapi_kernel::auth::cached_data_plane_auth(headers) {
+        return Ok(authed);
+    }
     let authed = authenticate(state, headers).await?;
     if let Some(required) = okapi_kernel::auth::current_required_scope()
         && !authed.allows_scope(required)

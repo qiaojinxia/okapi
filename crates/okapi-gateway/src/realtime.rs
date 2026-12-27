@@ -8,10 +8,12 @@
 use super::state::AppState;
 use axum::extract::State;
 use axum::extract::ws::{
-    CloseFrame as AxumCloseFrame, Message as AxumMsg, WebSocket, WebSocketUpgrade,
+    CloseFrame as AxumCloseFrame, Message as AxumMsg, Utf8Bytes as AxumUtf8Bytes, WebSocket,
+    WebSocketUpgrade,
 };
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
+use bytes::Bytes;
 use futures::{SinkExt, StreamExt};
 use okapi_api::codes;
 use okapi_domain::{BillingState, Money, TokenUsage};
@@ -28,7 +30,7 @@ mod usage;
 /// 两个 WS 入口（Realtime、Responses WS）共用：读到违规帧时回带状态码的关闭帧。
 pub(crate) mod ws_close;
 use std::time::{Duration, Instant};
-use tokio_tungstenite::tungstenite::Message as TungMsg;
+use tokio_tungstenite::tungstenite::{Message as TungMsg, Utf8Bytes as TungUtf8Bytes};
 use uuid::Uuid;
 
 const FIRST_MESSAGE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -513,7 +515,10 @@ async fn bridge_session(state: AppState, client: WebSocket, mut prep: Prep) {
                                 continue;
                         }
                         let forward = match m {
-                            AxumMsg::Text(t) => TungMsg::text(t.to_string()),
+                            AxumMsg::Text(t) => match TungUtf8Bytes::try_from(Bytes::from(t)) {
+                                Ok(utf8) => TungMsg::Text(utf8),
+                                Err(_) => break,
+                            },
                             AxumMsg::Binary(b) => TungMsg::binary(b),
                             AxumMsg::Ping(p) => TungMsg::Ping(p),
                             AxumMsg::Pong(p) => TungMsg::Pong(p),
@@ -544,7 +549,10 @@ async fn bridge_session(state: AppState, client: WebSocket, mut prep: Prep) {
                                 break;
                         }
                         let forward = match m {
-                            TungMsg::Text(t) => AxumMsg::Text(t.as_str().into()),
+                            TungMsg::Text(t) => match AxumUtf8Bytes::try_from(Bytes::from(t)) {
+                                Ok(utf8) => AxumMsg::Text(utf8),
+                                Err(_) => break,
+                            },
                             TungMsg::Binary(b) => AxumMsg::Binary(b),
                             TungMsg::Ping(p) => AxumMsg::Ping(p),
                             TungMsg::Pong(p) => AxumMsg::Pong(p),

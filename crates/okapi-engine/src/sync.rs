@@ -767,8 +767,7 @@ mod tests {
         state
             .routing
             .margin_cache
-            .insert(0, Arc::new(["default|1".to_owned()].into()))
-            .await;
+            .set(Arc::new(["default|1".to_owned()].into()));
         state
             .settings_cache
             .insert("site_notices".into(), Arc::new(None))
@@ -780,11 +779,7 @@ mod tests {
         state
             .routing
             .request_policy
-            .insert(
-                0,
-                Arc::new(okapi_kernel::policies::RequestPolicy::default()),
-            )
-            .await;
+            .set(Arc::new(okapi_kernel::policies::RequestPolicy::default()));
         let generations = |state: &AppState| {
             (
                 state.routing.routing_snapshot.generation(),
@@ -795,9 +790,9 @@ mod tests {
 
         apply_revision_topics(&state, &["margin".into(), "setting:request_policy".into()]).await;
 
-        assert!(state.routing.margin_cache.get(&0).await.is_none());
+        assert!(state.routing.margin_cache.get().is_none());
         assert!(state.settings_cache.get("request_policy").await.is_none());
-        assert!(state.routing.request_policy.get(&0).await.is_none());
+        assert!(state.routing.request_policy.get().is_none());
         assert_eq!(generations(&state), before, "两份快照都不重载");
         assert!(state.settings_cache.get("site_notices").await.is_some());
 

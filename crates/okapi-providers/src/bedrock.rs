@@ -357,6 +357,93 @@ where
 }
 
 /// 一帧 → 一个 Anthropic 事件；非 chunk 的事件帧（无载荷）跳过，异常帧转成流错误。
+struct OptStrSeed;
+
+impl<'de> serde::de::DeserializeSeed<'de> for OptStrSeed {
+    type Value = Option<std::borrow::Cow<'de, str>>;
+
+    fn deserialize<D: serde::de::Deserializer<'de>>(
+        self,
+        deserializer: D,
+    ) -> Result<Self::Value, D::Error> {
+        okapi_api::json_probe::opt_str(deserializer)
+    }
+}
+
+struct TopLevelStrSeed(&'static str);
+
+impl<'de> serde::de::DeserializeSeed<'de> for TopLevelStrSeed {
+    type Value = Option<std::borrow::Cow<'de, str>>;
+
+    fn deserialize<D: serde::de::Deserializer<'de>>(
+        self,
+        deserializer: D,
+    ) -> Result<Self::Value, D::Error> {
+        use okapi_api::json_probe::BorrowedKey;
+        use serde::de::{IgnoredAny, MapAccess, SeqAccess, Visitor};
+        use std::borrow::Cow;
+
+        struct TopLevelVisitor(&'static str);
+        impl<'de> Visitor<'de> for TopLevelVisitor {
+            type Value = Option<Cow<'de, str>>;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("any json value")
+            }
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(None)
+            }
+            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(None)
+            }
+            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(None)
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(None)
+            }
+            fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(None)
+            }
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(None)
+            }
+            fn visit_none<E>(self) -> Result<Self::Value, E> {
+                Ok(None)
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(None)
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut found = None;
+                while let Some(key) = map.next_key::<BorrowedKey<'de>>()? {
+                    if key.0 == self.0 {
+                        found = map.next_value_seed(OptStrSeed)?;
+                    } else {
+                        let _ = map.next_value::<IgnoredAny>()?;
+                    }
+                }
+                Ok(found)
+            }
+        }
+
+        deserializer.deserialize_any(TopLevelVisitor(self.0))
+    }
+}
+
+/// 零 DOM 提取顶层 JSON 对象里的字符串字段，同时保持与 `Value::get(field).and_then(Value::as_str)`
+/// 一致的非对象返回 `Ok(None)`、重复键后写覆盖、非法 JSON 报错语义。
+fn extract_top_level_str<'a>(
+    json: &'a [u8],
+    field: &'static str,
+) -> Result<Option<std::borrow::Cow<'a, str>>, serde_json::Error> {
+    use serde::de::DeserializeSeed as _;
+    let mut de = serde_json::Deserializer::from_slice(json);
+    let out = TopLevelStrSeed(field).deserialize(&mut de)?;
+    de.end()?;
+    Ok(out)
+}
+
 /// 能对应到 HTTP 状态的异常帧（限流、不可用……）按 `Status` 报，这样 429 才进 key 冷却与
 /// retry-after 的分类；此前一律是通用 `Stream` 错误，流中限流不会触发冷却。
 fn frame_to_event(
@@ -385,24 +472,18 @@ fn frame_to_event(
         return None;
     }
     Some((|| {
-        let envelope: Value = serde_json::from_slice(&frame.payload)
-            .map_err(|_| UpstreamError::Stream("bedrock_chunk_envelope".into()))?;
-        let b64 = envelope
-            .get("bytes")
-            .and_then(Value::as_str)
+        let b64 = extract_top_level_str(&frame.payload, "bytes")
+            .map_err(|_| UpstreamError::Stream("bedrock_chunk_envelope".into()))?
             .ok_or_else(|| UpstreamError::Stream("bedrock_chunk_bytes".into()))?;
         let raw = base64::engine::general_purpose::STANDARD
-            .decode(b64)
+            .decode(b64.as_ref())
             .map_err(|_| UpstreamError::Stream("bedrock_chunk_base64".into()))?;
         let data = String::from_utf8(raw)
             .map_err(|_| UpstreamError::Stream("bedrock_chunk_utf8".into()))?;
-        let parsed: Value = serde_json::from_str(&data)
-            .map_err(|_| UpstreamError::Stream("bedrock_chunk_json".into()))?;
-        let event = parsed
-            .get("type")
-            .and_then(Value::as_str)
+        let event = extract_top_level_str(data.as_bytes(), "type")
+            .map_err(|_| UpstreamError::Stream("bedrock_chunk_json".into()))?
             .ok_or_else(|| UpstreamError::Stream("bedrock_chunk_type".into()))?
-            .to_owned();
+            .into_owned();
         Ok(AnthropicEvent { event, data })
     })())
 }
@@ -414,19 +495,38 @@ mod tests {
 
     #[test]
     fn corrupt_chunks_are_errors_not_dropped_frames() {
-        for payload in [
-            b"{".as_slice(),
-            b"{}",
-            br#"{"bytes":"invalid!"}"#,
-            br#"{"bytes":"/w=="}"#,
-            br#"{"bytes":"e30="}"#,
+        for (payload, expected_err) in [
+            (b"{".as_slice(), "bedrock_chunk_envelope"),
+            (b"{}", "bedrock_chunk_bytes"),
+            (b"[]", "bedrock_chunk_bytes"),
+            (b"123", "bedrock_chunk_bytes"),
+            (br#"{"bytes":123}"#, "bedrock_chunk_bytes"),
+            (br#"{"bytes":"invalid!"}"#, "bedrock_chunk_base64"),
+            (br#"{"bytes":"/w=="}"#, "bedrock_chunk_utf8"),
+            (br#"{"bytes":"ew=="}"#, "bedrock_chunk_json"),
+            (br#"{"bytes":"e30="}"#, "bedrock_chunk_type"),
         ] {
             let frame = Frame {
                 headers: vec![(":event-type".into(), "chunk".into())],
                 payload: payload.to_vec(),
             };
-            assert!(matches!(frame_to_event(&frame), Some(Err(_))));
+            assert!(
+                matches!(frame_to_event(&frame), Some(Err(UpstreamError::Stream(msg))) if msg == expected_err),
+                "payload={:?} expected={expected_err}",
+                String::from_utf8_lossy(payload)
+            );
         }
+        let ok_b64 = base64::engine::general_purpose::STANDARD
+            .encode(r#"{"type":"content_block_delta","delta":{"text":"hi"}}"#);
+        let ok_frame = Frame {
+            headers: vec![(":event-type".into(), "chunk".into())],
+            payload: format!(r#"{{"bytes":"{ok_b64}"}}"#).into_bytes(),
+        };
+        let event = frame_to_event(&ok_frame)
+            .expect("chunk yields event")
+            .expect("valid chunk parses");
+        assert_eq!(event.event, "content_block_delta");
+        assert!(event.data.contains("\"hi\""));
     }
 
     #[test]

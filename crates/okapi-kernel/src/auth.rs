@@ -12,13 +12,21 @@ use sha2::{Digest, Sha256};
 use std::future::Future;
 use std::sync::Arc;
 
+#[derive(Clone)]
+struct CachedRequestAuth {
+    token: String,
+    outcome: Result<Arc<AuthedKey>, AppError>,
+    data_plane_verified: bool,
+}
+
 tokio::task_local! {
     /// 单次 HTTP 请求生命周期内的鉴权复用槽：由网关作用域中间件写入，同一任务内下游处理器调用
-    /// `authenticate()` 命中同 `key_hash` 时直接复用结果（0 Redis / 0 PG / 不重复计无效 key）。
+    /// `authenticate()` / `authenticate_data_plane()` 命中同 `token` 时直接复用结果
+    /// （0 SHA-256 / 0 Redis / 0 PG / 不重复做 scope 与 IP 白名单复核）。
     /// 长连接 WebSocket 升级后的帧循环运行在独立 spawn 任务中，不受本槽影响。
-    static REQUEST_AUTH: (String, Result<Arc<AuthedKey>, AppError>);
+    static REQUEST_AUTH: CachedRequestAuth;
     /// 当前请求路径要求的数据面能力作用域（如 `"chat"` / `"embeddings"`），由网关作用域中间件写入，
-    /// 供 `authenticate_data_plane` 兜底复核，彻底杜绝中间件与下游处理器提取不同凭证头绕过 scope 检查。
+    /// 供 `authenticate_data_plane` 在未命中已验证复用槽时兜底复核，杜绝中间件与下游处理器提取不同凭证头绕过 scope 检查。
     static REQUIRED_SCOPE: &'static str;
 }
 
@@ -40,19 +48,54 @@ pub fn extract_token(headers: &HeaderMap) -> Option<&str> {
 
 /// 在当前请求作用域内绑定已完成的鉴权结果，供同一请求链上的 `authenticate()` 直接复用。
 pub fn scope_request_auth<F: Future>(
-    key_hash: String,
+    token: String,
     outcome: Result<Arc<AuthedKey>, AppError>,
     fut: F,
-) -> tokio::task::futures::TaskLocalFuture<(String, Result<Arc<AuthedKey>, AppError>), F> {
-    REQUEST_AUTH.scope((key_hash, outcome), fut)
+) -> impl Future<Output = F::Output> {
+    REQUEST_AUTH.scope(
+        CachedRequestAuth {
+            token,
+            outcome,
+            data_plane_verified: false,
+        },
+        fut,
+    )
 }
 
-/// 在当前请求作用域内绑定该路由要求的数据面能力作用域，供下游 `authenticate_data_plane` 强制复核。
-pub fn scope_required_scope<F: Future>(
+/// 在当前请求作用域内绑定已通过数据面 scope 与 IP 白名单校验的鉴权结果。
+pub fn scope_data_plane_auth<F: Future>(
+    token: String,
     required: &'static str,
+    key: Arc<AuthedKey>,
     fut: F,
-) -> tokio::task::futures::TaskLocalFuture<&'static str, F> {
-    REQUIRED_SCOPE.scope(required, fut)
+) -> impl Future<Output = F::Output> {
+    REQUIRED_SCOPE.scope(
+        required,
+        REQUEST_AUTH.scope(
+            CachedRequestAuth {
+                token,
+                outcome: Ok(key),
+                data_plane_verified: true,
+            },
+            fut,
+        ),
+    )
+}
+
+/// 命中由网关中间件预校验通过的数据面鉴权槽（同明文 token）时直接返回，免重复 SHA-256 / scope / IP 校验。
+#[must_use]
+pub fn cached_data_plane_auth(headers: &HeaderMap) -> Option<Arc<AuthedKey>> {
+    let token = extract_token(headers)?;
+    REQUEST_AUTH
+        .try_with(|cached| {
+            if cached.data_plane_verified && cached.token == token {
+                cached.outcome.as_ref().ok().cloned()
+            } else {
+                None
+            }
+        })
+        .ok()
+        .flatten()
 }
 
 /// 读取当前请求作用域内绑定的必需能力作用域（无绑定时返回 `None`）。
@@ -61,15 +104,14 @@ pub fn current_required_scope() -> Option<&'static str> {
     REQUIRED_SCOPE.try_with(|s| *s).ok()
 }
 
-/// 对已提取出的明文 token 执行完整鉴权，并返回 `(key_hash, outcome)` 供中间件挂入请求复用槽。
-pub async fn authenticate_token_with_hash(
+/// 对已提取出的明文 token 执行完整鉴权。
+pub async fn authenticate_token(
     state: &CoreState,
     headers: &HeaderMap,
     token: &str,
-) -> (String, Result<Arc<AuthedKey>, AppError>) {
+) -> Result<Arc<AuthedKey>, AppError> {
     let key_hash = hex::encode(Sha256::digest(token.as_bytes()));
-    let outcome = authenticate_hash(state, headers, &key_hash).await;
-    (key_hash, outcome)
+    authenticate_hash(state, headers, &key_hash).await
 }
 
 /// Bearer 鉴权：SHA-256(key) → Redis 缓存（auth:key:*，60s + 版本失效）→ PG 回源。
@@ -83,15 +125,15 @@ pub async fn authenticate(
         return Err(reject_invalid_key(state, headers).await);
     };
 
-    let key_hash = hex::encode(Sha256::digest(token.as_bytes()));
     if let Some(cached) = REQUEST_AUTH
-        .try_with(|(cached_hash, outcome)| (*cached_hash == key_hash).then(|| outcome.clone()))
+        .try_with(|cached| (cached.token == token).then(|| cached.outcome.clone()))
         .ok()
         .flatten()
     {
         return cached;
     }
 
+    let key_hash = hex::encode(Sha256::digest(token.as_bytes()));
     authenticate_hash(state, headers, &key_hash).await
 }
 
@@ -227,20 +269,23 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn scope_request_auth_reuses_cached_outcome_only_for_matching_hash() {
+    async fn scope_request_auth_reuses_cached_outcome_only_for_matching_token() {
         let err = AppError::unauthorized(codes::KEY_DISABLED);
         let outcome: Result<Arc<AuthedKey>, AppError> = Err(err);
-        scope_request_auth("hash-a".to_owned(), outcome, async {
+        scope_request_auth("tok-a".to_owned(), outcome, async {
             let hit = REQUEST_AUTH
-                .try_with(|c| (c.0 == "hash-a").then(|| c.1.clone()))
+                .try_with(|c| (c.token == "tok-a").then(|| c.outcome.clone()))
                 .ok()
                 .flatten();
             assert!(matches!(hit, Some(Err(e)) if e.code == codes::KEY_DISABLED));
             let miss = REQUEST_AUTH
-                .try_with(|c| (c.0 == "hash-b").then(|| c.1.clone()))
+                .try_with(|c| (c.token == "tok-b").then(|| c.outcome.clone()))
                 .ok()
                 .flatten();
             assert!(miss.is_none());
+            let mut h = HeaderMap::new();
+            h.insert("authorization", HeaderValue::from_static("Bearer tok-a"));
+            assert!(cached_data_plane_auth(&h).is_none());
         })
         .await;
     }

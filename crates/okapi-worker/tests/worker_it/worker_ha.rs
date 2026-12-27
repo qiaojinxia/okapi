@@ -242,8 +242,7 @@ async fn routing_invalidate_broadcast_clears_margin_cache_across_replicas() {
     replica_b
         .routing
         .margin_cache
-        .insert(0, Arc::new(HashSet::from(["default|99".to_owned()])))
-        .await;
+        .set(Arc::new(HashSet::from(["default|99".to_owned()])));
     // 两份快照的版本号：失效到了就涨
     let snapshot_generations = |state: &engine::state::AppState| {
         (
@@ -261,7 +260,7 @@ async fn routing_invalidate_broadcast_clears_margin_cache_across_replicas() {
     replica_a.invalidate_cache(engine::state::CacheInvalidation::Margin);
     let mut margin_cleared = false;
     for _ in 0..40 {
-        if replica_b.routing.margin_cache.get(&0).await.is_none() {
+        if replica_b.routing.margin_cache.get().is_none() {
             margin_cleared = true;
             break;
         }
@@ -346,8 +345,7 @@ async fn revision_sync_invalidates_scoped_caches_without_nats() {
     replica_b
         .routing
         .margin_cache
-        .insert(0, Arc::new(HashSet::from(["default|77".to_owned()])))
-        .await;
+        .set(Arc::new(HashSet::from(["default|77".to_owned()])));
     // 两份快照的版本号：失效到了就涨
     let snapshot_generations = |state: &engine::state::AppState| {
         (
@@ -365,7 +363,7 @@ async fn revision_sync_invalidates_scoped_caches_without_nats() {
     replica_a.invalidate_cache(engine::state::CacheInvalidation::Margin);
     let mut margin_cleared = false;
     for _ in 0..40 {
-        if replica_b.routing.margin_cache.get(&0).await.is_none() {
+        if replica_b.routing.margin_cache.get().is_none() {
             margin_cleared = true;
             break;
         }

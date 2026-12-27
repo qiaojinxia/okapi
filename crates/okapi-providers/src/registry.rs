@@ -733,7 +733,22 @@ pub const BUILT_INS: &[ProviderDescriptor] = &[
 
 #[must_use]
 pub fn lookup(id: &str) -> Option<&'static ProviderDescriptor> {
-    BUILT_INS.iter().find(|registration| registration.id == id)
+    let idx = match id {
+        "openai" => 0,
+        "openai_compat" => 1,
+        "azure" => 2,
+        "anthropic" => 3,
+        "gemini" => 4,
+        "bedrock" => 5,
+        "vertex" => 6,
+        "anthropic_max" => 7,
+        "codex" => 8,
+        "custom_pass" => 9,
+        _ => return None,
+    };
+    let descriptor = &BUILT_INS[idx];
+    debug_assert_eq!(descriptor.id, id);
+    Some(descriptor)
 }
 
 /// 按谓词从 [`BUILT_INS`] 派生适配器 id 列表，避免各角色重复硬编码协议白名单。
@@ -754,6 +769,9 @@ mod tests {
     fn registrations_are_unique_and_unknown_ids_have_no_default() {
         let ids: std::collections::HashSet<_> = BUILT_INS.iter().map(|d| d.id).collect();
         assert_eq!(ids.len(), BUILT_INS.len());
+        for registration in BUILT_INS {
+            assert_eq!(lookup(registration.id).map(|d| d.id), Some(registration.id));
+        }
         assert!(lookup("new-unimplemented-adapter").is_none());
     }
 

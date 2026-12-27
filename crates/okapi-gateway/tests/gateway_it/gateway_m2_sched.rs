@@ -987,7 +987,7 @@ async fn least_concurrency_pool_spreads_overlapping_requests() {
 /// 给**这个用例自己的**网关状态设置（或清掉）请求策略：只填它的设置缓存，不写共享的 `settings` 表——同一个库里并行跑的
 /// 其它用例各有各的状态，读到的仍是缺省策略，不会被这里的 `max_attempts: 1` 之类误伤。
 async fn set_policy(env: &TestEnv, value: Option<Value>) {
-    env.state.routing.request_policy.invalidate(&0).await;
+    env.state.routing.request_policy.invalidate();
     env.state.settings_cache.invalidate("request_policy").await;
     if let Some(value) = value {
         env.state

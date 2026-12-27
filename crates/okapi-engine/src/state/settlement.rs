@@ -409,7 +409,27 @@ impl AppState {
     /// 调用方须在调用前解除失败守卫。
     pub async fn settle_success(
         &self,
+        input: SettlementInput<'_>,
+    ) -> Result<bool, okapi_kernel::error::AppError> {
+        self.settle_success_inner(input, None).await
+    }
+
+    /// 与 [`Self::settle_success`] 相同，并在成功新落账后的后台收尾任务里并发记录渠道 key 时延样本
+    /// （供对话类端点复用于 `least_latency` 选路，省去单次 Redis EWMA 写入的额外 `tokio::spawn`）。
+    pub async fn settle_success_with_key_latency(
+        &self,
+        input: SettlementInput<'_>,
+        channel_key_id: i64,
+        latency_ms: i32,
+    ) -> Result<bool, okapi_kernel::error::AppError> {
+        self.settle_success_inner(input, Some((channel_key_id, latency_ms)))
+            .await
+    }
+
+    async fn settle_success_inner(
+        &self,
         mut input: SettlementInput<'_>,
+        key_latency: Option<(i64, i32)>,
     ) -> Result<bool, okapi_kernel::error::AppError> {
         // 诊断挂在调用方任务的 task-local 上，离开前取走
         if input.dimensions.diagnostics.is_none() {
@@ -433,7 +453,21 @@ impl AppState {
             // 落账一完成就放行调用方（流式结尾帧 / 非流式响应体）；统计计数与清理留在这个受跟踪的任务里接着做
             let _ = done.send(settled.map(|settled| matches!(settled, Settled::Persisted(true))));
             if let Some(inserted) = persisted {
-                Box::pin(state.after_persisted(&input, inserted)).await;
+                if inserted && let Some((channel_key_id, latency_ms)) = key_latency {
+                    Box::pin(async {
+                        tokio::join!(
+                            state.after_persisted(&input, inserted),
+                            super::super::auth::record_channel_key_latency(
+                                &state,
+                                channel_key_id,
+                                latency_ms,
+                            ),
+                        );
+                    })
+                    .await;
+                } else {
+                    Box::pin(state.after_persisted(&input, inserted)).await;
+                }
             }
         });
         result

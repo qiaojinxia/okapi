@@ -1,6 +1,7 @@
 //! 进程共享运行时状态（[`AppState`]）的构建与连接装配。
 
 use crate::state::{self, AppState};
+use okapi_kernel::state::TtlCell;
 use okapi_ledger::BalanceLedger;
 use okapi_pricing::PriceBookHandle;
 use okapi_providers::PassUpstream;
@@ -125,26 +126,14 @@ fn build_routing_caches() -> state::RoutingCaches {
             .max_capacity(4096)
             .time_to_live(Duration::from_secs(3))
             .build(),
-        margin_cache: moka::future::Cache::builder()
-            .max_capacity(1)
-            .time_to_live(Duration::from_secs(10))
-            .build(),
-        request_policy: moka::future::Cache::builder()
-            .max_capacity(1)
-            .time_to_live(CONFIG_CACHE_TTL)
-            .build(),
-        content_filter: moka::future::Cache::builder()
-            .max_capacity(1)
-            .time_to_live(CONFIG_CACHE_TTL)
-            .build(),
+        margin_cache: Arc::new(TtlCell::new(Duration::from_secs(10))),
+        request_policy: Arc::new(TtlCell::new(CONFIG_CACHE_TTL)),
+        content_filter: Arc::new(TtlCell::new(CONFIG_CACHE_TTL)),
         pool_policies: moka::future::Cache::builder()
             .max_capacity(256)
             .time_to_live(CONFIG_CACHE_TTL)
             .build(),
-        active_models_cache: moka::future::Cache::builder()
-            .max_capacity(1)
-            .time_to_live(Duration::from_mins(1))
-            .build(),
+        active_models_cache: Arc::new(TtlCell::new(Duration::from_mins(1))),
         sync_cursor: Arc::default(),
         instance_id: Arc::from(uuid::Uuid::new_v4().to_string()),
     }
@@ -164,14 +153,8 @@ fn build_health_marks() -> state::HealthMarks {
             .max_capacity(10_000)
             .time_to_live(Duration::from_mins(1))
             .build(),
-        dirty_keys_cache: moka::future::Cache::builder()
-            .max_capacity(1)
-            .time_to_live(Duration::from_secs(5))
-            .build(),
-        dirty_egress_cache: moka::future::Cache::builder()
-            .max_capacity(1)
-            .time_to_live(Duration::from_secs(5))
-            .build(),
+        dirty_keys_cache: Arc::new(TtlCell::new(Duration::from_secs(5))),
+        dirty_egress_cache: Arc::new(TtlCell::new(Duration::from_secs(5))),
     }
 }
 
