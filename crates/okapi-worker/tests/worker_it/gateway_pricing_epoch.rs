@@ -58,6 +58,26 @@ impl Case {
         matches!(self, Self::Pass | Self::PassFailure)
     }
 
+    /// 渠道相对成本：缺省 1000；透传用例在第一笔还在上游时改成 2000，只有下一笔该用新系数。
+    const fn cost_milli(self, epoch: i64) -> i64 {
+        if matches!(self, Self::Pass) && epoch == NEW_EPOCH {
+            2000
+        } else {
+            1000
+        }
+    }
+
+    /// 消费归到选中的渠道，成本就是已知的；失败的透传不产生成本。
+    fn cost(self, epoch: i64, amount: i64) -> Option<i64> {
+        (!matches!(self, Self::PassFailure)).then(|| {
+            amount
+                .checked_mul(self.cost_milli(epoch))
+                .unwrap()
+                .checked_div(1000)
+                .unwrap()
+        })
+    }
+
     const fn is_speech(self) -> bool {
         matches!(self, Self::SpeechRatio | Self::SpeechPerCall)
     }
@@ -396,13 +416,21 @@ async fn check_bill(
             Some(expected),
         );
     }
-    let cost = (!env.case.is_pass()).then_some(amount);
+    let cost = env.case.cost(epoch, amount);
     compare(
         errors,
         "PG upstream cost",
         row.get("upstream_cost_micro"),
         cost,
     );
+    if matches!(env.case, Case::Pass) {
+        // 成本依据在选定渠道时冻结，不是结算时再查
+        assert_eq!(
+            snapshot["upstream_cost_basis"],
+            json!({"version":1,"source":"selected_channel","channel_id":env.channel,
+                "relative_cost_milli":env.case.cost_milli(epoch),"list_price_micro":amount})
+        );
+    }
     assert_eq!(row.get::<i32, _>("prompt_tokens"), 0);
     assert_eq!(row.get::<i32, _>("completion_tokens"), 0);
     assert_eq!(
@@ -499,7 +527,7 @@ async fn check_ch(
         ("discount_micro", 0),
         (
             "upstream_cost_micro",
-            if env.case.is_pass() { 0 } else { amount },
+            env.case.cost(epoch, amount).unwrap_or(0),
         ),
     ] {
         compare(
@@ -531,6 +559,14 @@ async fn exercise(env: &mut Env, ch: &okapi_store::ChClient) {
             .swap_if_newer(book(env.case, &env.model, NEW_EPOCH, 10))
     );
     assert_eq!(env.state.pricebook.epoch(), NEW_EPOCH);
+    if matches!(env.case, Case::Pass) {
+        sqlx::query("UPDATE channels SET upstream_unit_cost=$2 WHERE id=$1")
+            .bind(env.channel)
+            .bind(json!({"relative_cost_milli":env.case.cost_milli(NEW_EPOCH)}))
+            .execute(&env.pg)
+            .await
+            .unwrap();
+    }
     env.release.notify_one();
     let first_id = respond(env, pending.await.unwrap()).await;
     // The following request must independently quote the newly published book.
@@ -582,6 +618,13 @@ async fn check_totals(env: &Env, ch: &okapi_store::ChClient, errors: &mut Vec<St
         .await
         .unwrap();
     compare(errors, "API key consumption", Some(used), Some(total));
+    let cost = [(OLD_EPOCH, 1), (NEW_EPOCH, 10)]
+        .into_iter()
+        .filter_map(|(epoch, factor)| {
+            let amount = env.case.price().checked_mul(factor).unwrap();
+            env.case.cost(epoch, amount)
+        })
+        .sum::<i64>();
     let rows = ch.query_with_params("SELECT countMerge(requests) AS requests,sumMerge(tokens) AS tokens,sumMerge(amount) AS amount,sumMerge(original) AS original,sumMerge(discount) AS discount,sumMerge(upstream_cost) AS cost,sumMerge(errors) AS errors FROM mv_user_day WHERE user_id={user:Int64}", &[("user",&env.user.to_string())]).await.unwrap();
     assert_eq!(rows.len(), 1);
     for (field, expected) in [
@@ -590,7 +633,7 @@ async fn check_totals(env: &Env, ch: &okapi_store::ChClient, errors: &mut Vec<St
         ("amount", total),
         ("original", total),
         ("discount", 0),
-        ("cost", if env.case.is_pass() { 0 } else { total }),
+        ("cost", cost),
         (
             "errors",
             if matches!(env.case, Case::PassFailure) {

@@ -250,7 +250,7 @@ async fn handle(
                 state,
                 &key,
                 channel_id,
-                channel.key_id,
+                &channel,
                 billing_model,
                 &quote,
                 started,
@@ -296,7 +296,7 @@ async fn handle(
                 state,
                 &key,
                 channel_id,
-                channel.key_id,
+                &channel,
                 billing_model,
                 &quote,
                 started,
@@ -336,7 +336,7 @@ async fn handle(
                 state,
                 &key,
                 channel_id,
-                channel.key_id,
+                &channel,
                 billing_model,
                 &quote,
                 started,
@@ -380,7 +380,7 @@ async fn settle(
     state: &AppState,
     key: &okapi_store::AuthedKey,
     channel_id: i64,
-    channel_key_id: i64,
+    channel: &okapi_store::channels::PassChannel,
     billing_model: &str,
     quote: &okapi_pricing::Quote,
     started: Instant,
@@ -420,9 +420,19 @@ async fn settle(
         };
         (BillingState::Failed, 5_i16, "refund", 0, Money::ZERO, pool)
     };
+    let mut pricing_snapshot = serde_json::to_value(&quote.snapshot).ok();
+    if success {
+        // 成本依据用选定渠道那一刻的系数冻结：结算时再查会用上请求期间才改的新系数
+        pricing_snapshot = super::upstream_cost::snapshot(
+            pricing_snapshot,
+            channel_id,
+            channel.cost_milli,
+            quote.list_price,
+        );
+    }
     let input = SettlementInput {
         channel_id: Some(channel_id),
-        channel_key_id: Some(channel_key_id),
+        channel_key_id: Some(channel.key_id),
         log_type,
         state: billing_state,
         amount,
@@ -434,7 +444,7 @@ async fn settle(
             Money::ZERO
         },
         pricing_epoch: Some(quote.snapshot.epoch),
-        pricing_snapshot: serde_json::to_value(&quote.snapshot).ok(),
+        pricing_snapshot,
         latency_ms: i32::try_from(started.elapsed().as_millis()).unwrap_or(i32::MAX),
         upstream_status,
         error_code: (!success).then_some(codes::UPSTREAM_ERROR),

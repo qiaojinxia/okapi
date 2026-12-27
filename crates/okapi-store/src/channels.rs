@@ -697,6 +697,8 @@ fn retry_policy_i64(
 /// custom_pass 渠道点查结果。
 pub struct PassChannel {
     pub key_id: i64,
+    /// 渠道相对成本（千分比，缺省 1000）：选定渠道时冻结进账单，与候选查询同口径。
+    pub cost_milli: i64,
     pub max_concurrency: Option<i32>,
     pub rpm_limit: Option<i32>,
     pub daily_spend_cap_micro: Option<i64>,
@@ -779,6 +781,7 @@ pub async fn custom_pass_channel(
         settings: serde_json::Value,
         credential_ciphertext: Vec<u8>,
         key_id: i64,
+        cost_milli: i64,
         max_concurrency: Option<i32>,
         rpm_limit: Option<i32>,
         daily_spend_cap_micro: Option<i64>,
@@ -795,6 +798,7 @@ pub async fn custom_pass_channel(
     let row = sqlx::query_as::<_, PassChannelRow>(
         r"
         SELECT c.api_base, c.settings, ck.credential_ciphertext, ck.id AS key_id,
+               GREATEST(COALESCE((c.upstream_unit_cost ->> 'relative_cost_milli')::bigint, 1000), 0) AS cost_milli,
                ck.max_concurrency, ck.rpm_limit, ck.daily_spend_cap_micro,
                ep.mode AS egress_mode, ep.proxy_id AS egress_proxy_id,
                ep.url_ciphertext AS egress_url, ep.max_concurrency AS egress_max_concurrency
@@ -833,6 +837,7 @@ pub async fn custom_pass_channel(
         };
         Ok(PassChannel {
             key_id: r.key_id,
+            cost_milli: r.cost_milli,
             max_concurrency: r.max_concurrency,
             rpm_limit: r.rpm_limit,
             daily_spend_cap_micro: r.daily_spend_cap_micro,
