@@ -36,25 +36,21 @@ fn receipt_key(key: &str, id: Uuid) -> String {
 }
 
 impl SchedulerRedis {
-    async fn batch_counter(
-        &self,
+    fn push_batch_counter(
+        calls: &mut Vec<(Vec<String>, Vec<String>)>,
         row: &Delivery,
         key: String,
         delta: i64,
         expires: i64,
-    ) -> Result<(), Error> {
+    ) {
         if delta == 0 {
-            return Ok(());
+            return;
         }
         let marker = receipt_key(&key, row.batch_id);
-        let _: i64 = ADD_SCRIPT
-            .eval(
-                &self.client,
-                vec![key, marker],
-                vec![delta.to_string(), expires.to_string()],
-            )
-            .await?;
-        Ok(())
+        calls.push((
+            vec![key, marker],
+            vec![delta.to_string(), expires.to_string()],
+        ));
     }
 
     /// These are settlement-time buckets, never replay-time buckets. Expired
@@ -63,44 +59,51 @@ impl SchedulerRedis {
         let at = row.recorded_at;
         let month = at.format("%Y%m");
         let monthly_expiry = at.timestamp() + 40 * 24 * 3600;
+        let mut calls = Vec::with_capacity(8);
         if let Some(member) = row.member_user_id {
-            self.batch_counter(
+            Self::push_batch_counter(
+                &mut calls,
                 row,
                 format!("spend:tm:{}:{member}:{month}", row.user_id),
                 row.amount_micro,
                 monthly_expiry,
-            )
-            .await?;
+            );
         }
-        self.batch_counter(
+        Self::push_batch_counter(
+            &mut calls,
             row,
             format!("tok:{{{}}}:{month}", row.user_id),
             row.tokens,
             monthly_expiry,
-        )
-        .await?;
-        self.batch_counter(
+        );
+        Self::push_batch_counter(
+            &mut calls,
             row,
             format!("usd:{{{}}}:{month}", row.user_id),
             row.amount_micro,
             monthly_expiry,
-        )
-        .await?;
-        self.batch_counter(
+        );
+        Self::push_batch_counter(
+            &mut calls,
             row,
             format!("spend:ck:{}:{}", row.channel_key_id, at.format("%Y%m%d")),
             row.amount_micro,
             at.timestamp() + 172_800,
-        )
-        .await?;
+        );
+        let kpi_expiry = at.timestamp() + KPI_TTL_SECS;
         for (key, delta) in Self::kpi_keys(at.timestamp()).into_iter().zip([
             1,
             row.tokens,
             row.amount_micro,
             i64::from(row.is_error),
         ]) {
-            self.batch_counter(row, key, delta, at.timestamp() + KPI_TTL_SECS)
-                .await?;
+            Self::push_batch_counter(&mut calls, row, key, delta, kpi_expiry);
+        }
+        for outcome in ADD_SCRIPT
+            .eval_batch::<i64, _, _>(&self.client, calls)
+            .await
+        {
+            outcome?;
         }
         Ok(())
     }

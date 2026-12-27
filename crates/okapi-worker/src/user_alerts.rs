@@ -81,8 +81,11 @@ pub async fn evaluate_and_notify_with_key(
 ) -> anyhow::Result<UserAlertReport> {
     let client = http.direct_probe_client();
     let email_ctx = tokio::sync::OnceCell::new();
-    let low_balance_sent = eval_low_balance(pg, redis, &client, &email_ctx, master_key).await?;
-    let key_expiry_sent = eval_expiring_keys(pg, redis, &client, &email_ctx, master_key).await?;
+    let ssrf_policy = tokio::sync::OnceCell::new();
+    let low_balance_sent =
+        eval_low_balance(pg, redis, &client, &email_ctx, &ssrf_policy, master_key).await?;
+    let key_expiry_sent =
+        eval_expiring_keys(pg, redis, &client, &email_ctx, &ssrf_policy, master_key).await?;
     Ok(UserAlertReport {
         low_balance_sent,
         key_expiry_sent,
@@ -143,6 +146,7 @@ async fn eval_low_balance(
     redis: &Client,
     http: &reqwest::Client,
     email_ctx: &tokio::sync::OnceCell<EmailContext>,
+    ssrf_policy: &tokio::sync::OnceCell<okapi_kernel::ssrf::SsrfPolicy>,
     master_key: Option<&str>,
 ) -> anyhow::Result<usize> {
     let mut total_sent = 0usize;
@@ -183,6 +187,7 @@ async fn eval_low_balance(
                         redis,
                         http,
                         email_ctx,
+                        ssrf_policy,
                         master_key,
                         &target,
                         "user_balance_low",
@@ -214,6 +219,7 @@ async fn eval_expiring_keys(
     redis: &Client,
     http: &reqwest::Client,
     email_ctx: &tokio::sync::OnceCell<EmailContext>,
+    ssrf_policy: &tokio::sync::OnceCell<okapi_kernel::ssrf::SsrfPolicy>,
     master_key: Option<&str>,
 ) -> anyhow::Result<usize> {
     let mut grouped: BTreeMap<i64, Vec<ExpiringKeyAlertRow>> = BTreeMap::new();
@@ -283,6 +289,7 @@ async fn eval_expiring_keys(
                     redis,
                     http,
                     email_ctx,
+                    ssrf_policy,
                     master_key,
                     &target,
                     "user_key_expiring",
@@ -303,6 +310,7 @@ async fn deliver_once(
     redis: &Client,
     http: &reqwest::Client,
     email_ctx: &tokio::sync::OnceCell<EmailContext>,
+    ssrf_policy: &tokio::sync::OnceCell<okapi_kernel::ssrf::SsrfPolicy>,
     master_key: Option<&str>,
     target: &Target<'_>,
     event: &str,
@@ -329,7 +337,19 @@ async fn deliver_once(
     let webhook_fut = async {
         match target.webhook_url.filter(|u| !u.is_empty()) {
             Some(url) => {
-                send_webhook(pg, http, url, target.webhook_secret, event, &at, payload).await
+                let policy = ssrf_policy
+                    .get_or_init(|| okapi_kernel::ssrf::load_policy(pg))
+                    .await;
+                send_webhook(
+                    policy,
+                    http,
+                    url,
+                    target.webhook_secret,
+                    event,
+                    &at,
+                    payload,
+                )
+                .await
             }
             None => false,
         }
@@ -356,7 +376,7 @@ async fn deliver_once(
 }
 
 async fn send_webhook(
-    pg: &PgPool,
+    policy: &okapi_kernel::ssrf::SsrfPolicy,
     http: &reqwest::Client,
     url: &str,
     secret: Option<&str>,
@@ -364,7 +384,7 @@ async fn send_webhook(
     at: &str,
     payload: &Value,
 ) -> bool {
-    if let Err(err) = okapi_kernel::ssrf::validate_url(pg, url).await {
+    if let Err(err) = okapi_kernel::ssrf::validate_url_against_policy(url, policy).await {
         tracing::warn!(event, code = err.code, "user alert webhook blocked by ssrf");
         return false;
     }

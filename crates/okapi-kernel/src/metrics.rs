@@ -10,6 +10,7 @@ use axum::extract::{MatchedPath, Request};
 use axum::http::{HeaderMap, StatusCode};
 use axum::middleware::Next;
 use axum::response::Response;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
 use std::fmt::Write as _;
 use std::net::IpAddr;
@@ -260,7 +261,7 @@ impl<K: Ord + Clone> BoundedHistogramMap<K> {
 /// 进程级 Prometheus 指标注册表。
 pub struct Metrics {
     label_intern: RwLock<HashSet<Arc<str>>>,
-    http_requests: BoundedCounterMap<(&'static str, Arc<str>, Arc<str>, &'static str)>,
+    http_requests: BoundedCounterMap<(&'static str, Cow<'static, str>, Arc<str>, &'static str)>,
     http_duration: BoundedHistogramMap<(&'static str, Arc<str>)>,
     http_in_flight_gateway: AtomicI64,
     http_in_flight_console: AtomicI64,
@@ -276,8 +277,8 @@ pub struct Metrics {
     settlement_batches_fallback: AtomicU64,
     settlement_batch_size: FixedHistogram,
     settlement_batch_duration: FixedHistogram,
-    worker_maintenance_runs: BoundedCounterMap<(String, &'static str)>,
-    pool_quality_events: BoundedCounterMap<(String, &'static str)>,
+    worker_maintenance_runs: BoundedCounterMap<(Arc<str>, &'static str)>,
+    pool_quality_events: BoundedCounterMap<(Arc<str>, &'static str)>,
 }
 
 impl Metrics {
@@ -287,7 +288,12 @@ impl Metrics {
             label_intern: RwLock::new(HashSet::new()),
             http_requests: BoundedCounterMap::new(
                 MAX_HTTP_REQ_SERIES,
-                ("_other", Arc::clone(&other), Arc::clone(&other), "other"),
+                (
+                    "_other",
+                    Cow::Borrowed("_other"),
+                    Arc::clone(&other),
+                    "other",
+                ),
             ),
             http_duration: BoundedHistogramMap::new(
                 MAX_HTTP_DUR_SERIES,
@@ -303,7 +309,7 @@ impl Metrics {
             ),
             upstream_ttft: BoundedHistogramMap::new(
                 MAX_PROVIDER_SERIES,
-                other,
+                Arc::clone(&other),
                 TTFT_BUCKETS_US,
                 true,
             ),
@@ -319,12 +325,9 @@ impl Metrics {
             settlement_batch_duration: FixedHistogram::new(BATCH_DURATION_BUCKETS_US, true),
             worker_maintenance_runs: BoundedCounterMap::new(
                 MAX_MAINT_SERIES,
-                ("_other".into(), "other"),
+                (Arc::clone(&other), "other"),
             ),
-            pool_quality_events: BoundedCounterMap::new(
-                MAX_POOL_QUALITY_SERIES,
-                ("_other".into(), "other"),
-            ),
+            pool_quality_events: BoundedCounterMap::new(MAX_POOL_QUALITY_SERIES, (other, "other")),
         }
     }
 
@@ -361,6 +364,19 @@ impl Metrics {
         self.record_http_interned(role, method, route, status, duration);
     }
 
+    fn method_label(method: &str) -> Cow<'static, str> {
+        match method {
+            "GET" => Cow::Borrowed("GET"),
+            "POST" => Cow::Borrowed("POST"),
+            "PUT" => Cow::Borrowed("PUT"),
+            "PATCH" => Cow::Borrowed("PATCH"),
+            "DELETE" => Cow::Borrowed("DELETE"),
+            "HEAD" => Cow::Borrowed("HEAD"),
+            "OPTIONS" => Cow::Borrowed("OPTIONS"),
+            other => Cow::Owned(other.to_owned()),
+        }
+    }
+
     fn record_http_interned(
         &self,
         role: &'static str,
@@ -370,7 +386,7 @@ impl Metrics {
         duration: Duration,
     ) {
         let class = status_class(status);
-        let method = self.intern_label(method);
+        let method = Self::method_label(method);
         self.http_requests
             .inc((role, method, Arc::clone(&route), class));
         self.http_duration.observe_duration((role, route), duration);
@@ -436,12 +452,14 @@ impl Metrics {
     }
 
     pub fn record_worker_maintenance(&self, job: &str, outcome: &'static str) {
-        self.worker_maintenance_runs.inc((job.to_owned(), outcome));
+        let job = self.intern_label(job);
+        self.worker_maintenance_runs.inc((job, outcome));
     }
 
     /// 调度池低质量自动降级 / 踢出事件计数（`action` 如 `demote_error_rate`、`demote_latency`、`eject_error_rate`、`failsafe_demote`）。
     pub fn record_pool_quality_event(&self, pool: &str, action: &'static str) {
-        self.pool_quality_events.inc((pool.to_owned(), action));
+        let pool = self.intern_label(pool);
+        self.pool_quality_events.inc((pool, action));
     }
 
     /// 导出标准 Prometheus Text Exposition Format 0.0.4。

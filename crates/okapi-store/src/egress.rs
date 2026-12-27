@@ -312,39 +312,83 @@ pub async fn create_proxy(
     Ok(id)
 }
 
-/// 批量导入：一个事务里逐条建，返回新 id（与入参同序）。查重由调用方先用 [`endpoint_keys`] 做。
+/// 批量导入：单事务 `UNNEST` 一次写入，返回新 id（与入参同序）。查重由调用方先用 [`endpoint_keys`] 做。
 pub async fn create_proxies(
     pool: &PgPool,
     inputs: &[NewProxy<'_>],
     master_key: Option<&str>,
 ) -> Result<Vec<i64>, StoreError> {
-    let mut tx = pool.begin().await?;
-    let mut ids = Vec::with_capacity(inputs.len());
+    if inputs.is_empty() {
+        return Ok(Vec::new());
+    }
+    let n = inputs.len();
+    let mut names = Vec::with_capacity(n);
+    let mut owner_ids = Vec::with_capacity(n);
+    let mut sealed_urls = Vec::with_capacity(n);
+    let mut schemes = Vec::with_capacity(n);
+    let mut hosts = Vec::with_capacity(n);
+    let mut ports = Vec::with_capacity(n);
+    let mut usernames = Vec::with_capacity(n);
+    let mut statuses = Vec::with_capacity(n);
+    let mut max_keys = Vec::with_capacity(n);
+    let mut max_concurrencies = Vec::with_capacity(n);
+    let mut notes = Vec::with_capacity(n);
     for input in inputs {
         let sealed = crate::credential::seal_proxy_or_plain(master_key, input.url)?;
-        let id = sqlx::query_scalar!(
-            r#"
-            INSERT INTO proxies (name, owner_id, url_ciphertext, scheme, host, port, username,
-                                 status, max_keys, max_concurrency, note)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-            RETURNING id
-            "#,
-            input.name,
-            input.owner_id,
-            sealed,
-            input.endpoint.scheme,
-            input.endpoint.host,
-            input.endpoint.port,
-            input.endpoint.username,
-            input.status,
-            input.max_keys,
-            input.max_concurrency,
-            input.note,
-        )
-        .fetch_one(&mut *tx)
-        .await?;
-        ids.push(id);
+        names.push(input.name);
+        owner_ids.push(input.owner_id);
+        sealed_urls.push(sealed);
+        schemes.push(input.endpoint.scheme);
+        hosts.push(input.endpoint.host);
+        ports.push(input.endpoint.port);
+        usernames.push(input.endpoint.username);
+        statuses.push(input.status);
+        max_keys.push(input.max_keys);
+        max_concurrencies.push(input.max_concurrency);
+        notes.push(input.note);
     }
+    let mut tx = pool.begin().await?;
+    let ids: Vec<i64> = sqlx::query_scalar(
+        r"
+        WITH input_rows AS (
+            SELECT ord, name, owner_id, url_ciphertext, scheme, host, port, username,
+                   status, max_keys, max_concurrency, note
+              FROM UNNEST(
+                  $1::text[], $2::bigint[], $3::bytea[], $4::text[], $5::text[],
+                  $6::integer[], $7::text[], $8::smallint[], $9::integer[],
+                  $10::integer[], $11::text[]
+              ) WITH ORDINALITY AS t(
+                  name, owner_id, url_ciphertext, scheme, host, port, username,
+                  status, max_keys, max_concurrency, note, ord
+              )
+        ),
+        inserted AS (
+            INSERT INTO proxies (
+                name, owner_id, url_ciphertext, scheme, host, port, username,
+                status, max_keys, max_concurrency, note
+            )
+            SELECT name, owner_id, url_ciphertext, scheme, host, port, username,
+                   status, max_keys, max_concurrency, note
+              FROM input_rows
+             ORDER BY ord
+            RETURNING id
+        )
+        SELECT id FROM inserted
+        ",
+    )
+    .bind(&names)
+    .bind(&owner_ids)
+    .bind(&sealed_urls)
+    .bind(&schemes)
+    .bind(&hosts)
+    .bind(&ports)
+    .bind(&usernames)
+    .bind(&statuses)
+    .bind(&max_keys)
+    .bind(&max_concurrencies)
+    .bind(&notes)
+    .fetch_all(&mut *tx)
+    .await?;
     tx.commit().await?;
     Ok(ids)
 }

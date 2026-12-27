@@ -74,9 +74,10 @@ impl SchedulerRedis {
         if channel_key_ids.is_empty() {
             return HashMap::new();
         }
+        let tag = model_tag(model);
         let pipe = self.client.pipeline();
         for &kid in channel_key_ids {
-            let key = Self::model_cooldown_key(kid, model);
+            let key = format!("cool:ck:{{{kid}}}:m:{tag}");
             if pipe.get::<(), _>(key).await.is_err() {
                 return HashMap::new();
             }

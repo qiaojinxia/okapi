@@ -186,14 +186,26 @@ async fn restore_draft_in_tx(
     .execute(&mut **tx)
     .await?;
 
-    for g in &rows.groups {
+    if !rows.groups.is_empty() {
+        let mut dedup_groups: std::collections::HashMap<&str, String> =
+            std::collections::HashMap::with_capacity(rows.groups.len());
+        for g in &rows.groups {
+            dedup_groups.insert(&g.group_code, format_scaled_ratio(g.ratio_scaled));
+        }
+        let mut codes = Vec::with_capacity(dedup_groups.len());
+        let mut ratios = Vec::with_capacity(dedup_groups.len());
+        for (code, ratio) in dedup_groups {
+            codes.push(code);
+            ratios.push(ratio);
+        }
         sqlx::query(
             "INSERT INTO price_groups (group_code, group_ratio) \
-             VALUES ($1, ($2::text)::numeric) \
+             SELECT g.code, g.ratio::numeric \
+               FROM UNNEST($1::text[], $2::text[]) AS g(code, ratio) \
              ON CONFLICT (group_code) DO UPDATE SET group_ratio = EXCLUDED.group_ratio",
         )
-        .bind(&g.group_code)
-        .bind(format_scaled_ratio(g.ratio_scaled))
+        .bind(&codes)
+        .bind(&ratios)
         .execute(&mut **tx)
         .await?;
     }
@@ -203,29 +215,87 @@ async fn restore_draft_in_tx(
     Ok(())
 }
 
+#[allow(clippy::too_many_lines)]
 async fn restore_models_in_tx(
     tx: &mut Transaction<'_, Postgres>,
     rows: &PricingSourceRows,
 ) -> Result<(), StoreError> {
-    let mut restored_model_ids: Vec<i64> = Vec::with_capacity(rows.models.len());
+    let mut dedup_models: std::collections::HashMap<&str, &crate::pricing::ModelPricingRow> =
+        std::collections::HashMap::with_capacity(rows.models.len());
     for m in &rows.models {
-        let model_id: i64 = sqlx::query_scalar(
-            "INSERT INTO models (model_name, status) VALUES ($1, 1) \
-             ON CONFLICT (model_name) DO UPDATE SET status = 1 RETURNING id",
+        dedup_models.insert(m.model_name.as_str(), m);
+    }
+
+    let mut restored_model_ids: Vec<i64> = Vec::with_capacity(dedup_models.len());
+    if !dedup_models.is_empty() {
+        let model_names: Vec<&str> = dedup_models.keys().copied().collect();
+        let upserted: Vec<(String, i64)> = sqlx::query_as(
+            "INSERT INTO models (model_name, status) \
+             SELECT name, 1 FROM UNNEST($1::text[]) AS name \
+             ON CONFLICT (model_name) DO UPDATE SET status = 1 \
+             RETURNING model_name, id",
         )
-        .bind(&m.model_name)
-        .fetch_one(&mut **tx)
+        .bind(&model_names)
+        .fetch_all(&mut **tx)
         .await?;
-        restored_model_ids.push(model_id);
+
+        let n = upserted.len();
+        let mut model_ids = Vec::with_capacity(n);
+        let mut pricing_modes = Vec::with_capacity(n);
+        let mut model_ratios: Vec<Option<String>> = Vec::with_capacity(n);
+        let mut completion_ratios = Vec::with_capacity(n);
+        let mut cache_ratios = Vec::with_capacity(n);
+        let mut cache_write_ratios = Vec::with_capacity(n);
+        let mut audio_ratios = Vec::with_capacity(n);
+        let mut audio_completion_ratios = Vec::with_capacity(n);
+        let mut image_ratios = Vec::with_capacity(n);
+        let mut modality_ratios = Vec::with_capacity(n);
+        let mut server_tool_prices: Vec<Option<&Value>> = Vec::with_capacity(n);
+        let mut per_call_prices = Vec::with_capacity(n);
+        let mut tier_exprs: Vec<Option<&str>> = Vec::with_capacity(n);
+        let mut tier_ratios: Vec<Option<&Value>> = Vec::with_capacity(n);
+
+        for (name, id) in upserted {
+            let Some(m) = dedup_models.get(name.as_str()) else {
+                continue;
+            };
+            restored_model_ids.push(id);
+            model_ids.push(id);
+            pricing_modes.push(m.pricing_mode.as_str());
+            model_ratios.push(m.model_ratio_scaled.map(format_scaled_ratio));
+            completion_ratios.push(format_scaled_ratio(m.completion_ratio_scaled));
+            cache_ratios.push(format_scaled_ratio(m.cache_ratio_scaled));
+            cache_write_ratios.push(format_scaled_ratio(m.cache_write_ratio_scaled));
+            audio_ratios.push(format_scaled_ratio(m.audio_ratio_scaled));
+            audio_completion_ratios.push(format_scaled_ratio(m.audio_completion_ratio_scaled));
+            image_ratios.push(format_scaled_ratio(m.image_ratio_scaled));
+            modality_ratios.push(&m.modality_ratios);
+            server_tool_prices.push(m.server_tool_prices.as_ref());
+            per_call_prices.push(m.per_call_price_micro);
+            tier_exprs.push(m.tier_expr.as_deref());
+            tier_ratios.push(m.tier_ratios.as_ref());
+        }
+
         sqlx::query(
             r"INSERT INTO model_pricing (
                   model_id, pricing_mode, model_ratio, completion_ratio, cache_ratio,
                   cache_write_ratio, audio_ratio, audio_completion_ratio, image_ratio,
                   modality_ratios, server_tool_prices, per_call_price_micro, tier_expr, tier_ratios
-              ) VALUES (
-                  $1, $2, ($3::text)::numeric, ($4::text)::numeric, ($5::text)::numeric,
-                  ($6::text)::numeric, ($7::text)::numeric, ($8::text)::numeric, ($9::text)::numeric,
-                  $10, $11, $12, $13, $14
+              )
+              SELECT
+                  r.model_id, r.pricing_mode, r.model_ratio::numeric, r.completion_ratio::numeric,
+                  r.cache_ratio::numeric, r.cache_write_ratio::numeric, r.audio_ratio::numeric,
+                  r.audio_completion_ratio::numeric, r.image_ratio::numeric,
+                  r.modality_ratios, r.server_tool_prices, r.per_call_price_micro,
+                  r.tier_expr, r.tier_ratios
+              FROM UNNEST(
+                  $1::bigint[], $2::text[], $3::text[], $4::text[], $5::text[],
+                  $6::text[], $7::text[], $8::text[], $9::text[],
+                  $10::jsonb[], $11::jsonb[], $12::bigint[], $13::text[], $14::jsonb[]
+              ) AS r(
+                  model_id, pricing_mode, model_ratio, completion_ratio, cache_ratio,
+                  cache_write_ratio, audio_ratio, audio_completion_ratio, image_ratio,
+                  modality_ratios, server_tool_prices, per_call_price_micro, tier_expr, tier_ratios
               )
               ON CONFLICT (model_id) DO UPDATE SET
                   pricing_mode = EXCLUDED.pricing_mode,
@@ -242,23 +312,24 @@ async fn restore_models_in_tx(
                   tier_expr = EXCLUDED.tier_expr,
                   tier_ratios = EXCLUDED.tier_ratios",
         )
-        .bind(model_id)
-        .bind(&m.pricing_mode)
-        .bind(m.model_ratio_scaled.map(format_scaled_ratio))
-        .bind(format_scaled_ratio(m.completion_ratio_scaled))
-        .bind(format_scaled_ratio(m.cache_ratio_scaled))
-        .bind(format_scaled_ratio(m.cache_write_ratio_scaled))
-        .bind(format_scaled_ratio(m.audio_ratio_scaled))
-        .bind(format_scaled_ratio(m.audio_completion_ratio_scaled))
-        .bind(format_scaled_ratio(m.image_ratio_scaled))
-        .bind(&m.modality_ratios)
-        .bind(&m.server_tool_prices)
-        .bind(m.per_call_price_micro)
-        .bind(&m.tier_expr)
-        .bind(&m.tier_ratios)
+        .bind(&model_ids)
+        .bind(&pricing_modes)
+        .bind(&model_ratios)
+        .bind(&completion_ratios)
+        .bind(&cache_ratios)
+        .bind(&cache_write_ratios)
+        .bind(&audio_ratios)
+        .bind(&audio_completion_ratios)
+        .bind(&image_ratios)
+        .bind(&modality_ratios)
+        .bind(&server_tool_prices)
+        .bind(&per_call_prices)
+        .bind(&tier_exprs)
+        .bind(&tier_ratios)
         .execute(&mut **tx)
         .await?;
     }
+
     sqlx::query("DELETE FROM model_pricing WHERE NOT (model_id = ANY($1))")
         .bind(&restored_model_ids)
         .execute(&mut **tx)
@@ -270,66 +341,130 @@ async fn restore_rules_and_overrides_in_tx(
     tx: &mut Transaction<'_, Postgres>,
     rows: &PricingSourceRows,
 ) -> Result<(), StoreError> {
+    restore_rules_in_tx(tx, rows).await?;
+    restore_overrides_in_tx(tx, rows).await
+}
+
+async fn restore_rules_in_tx(
+    tx: &mut Transaction<'_, Postgres>,
+    rows: &PricingSourceRows,
+) -> Result<(), StoreError> {
     sqlx::query("UPDATE pricing_rules SET enabled = false")
         .execute(&mut **tx)
         .await?;
-    for r in &rows.rules {
+    if !rows.rules.is_empty() {
+        let mut dedup_rules: std::collections::HashMap<&str, &crate::pricing::RuleRow> =
+            std::collections::HashMap::with_capacity(rows.rules.len());
+        for r in &rows.rules {
+            dedup_rules.insert(r.rule_code.as_str(), r);
+        }
+        let n = dedup_rules.len();
+        let mut rule_codes = Vec::with_capacity(n);
+        let mut rule_types = Vec::with_capacity(n);
+        let mut scopes = Vec::with_capacity(n);
+        let mut params = Vec::with_capacity(n);
+        let mut priorities = Vec::with_capacity(n);
+        let mut valid_froms = Vec::with_capacity(n);
+        let mut valid_tos = Vec::with_capacity(n);
+        for r in dedup_rules.into_values() {
+            rule_codes.push(r.rule_code.as_str());
+            rule_types.push(r.rule_type.as_str());
+            scopes.push(&r.scope);
+            params.push(&r.params);
+            priorities.push(r.priority);
+            valid_froms.push(r.valid_from);
+            valid_tos.push(r.valid_to);
+        }
         sqlx::query(
             "INSERT INTO pricing_rules (rule_code, rule_type, scope, params, priority, enabled, valid_from, valid_to) \
-             VALUES ($1, $2, $3, $4, $5, true, $6, $7) \
+             SELECT r.rule_code, r.rule_type, r.scope, r.params, r.priority, true, r.valid_from, r.valid_to \
+               FROM UNNEST($1::text[], $2::text[], $3::jsonb[], $4::jsonb[], $5::integer[], $6::timestamptz[], $7::timestamptz[]) \
+                 AS r(rule_code, rule_type, scope, params, priority, valid_from, valid_to) \
              ON CONFLICT (rule_code) DO UPDATE SET \
                rule_type = EXCLUDED.rule_type, scope = EXCLUDED.scope, params = EXCLUDED.params, \
                priority = EXCLUDED.priority, enabled = true, valid_from = EXCLUDED.valid_from, valid_to = EXCLUDED.valid_to",
         )
-        .bind(&r.rule_code)
-        .bind(&r.rule_type)
-        .bind(&r.scope)
-        .bind(&r.params)
-        .bind(r.priority)
-        .bind(r.valid_from)
-        .bind(r.valid_to)
+        .bind(&rule_codes)
+        .bind(&rule_types)
+        .bind(&scopes)
+        .bind(&params)
+        .bind(&priorities)
+        .bind(&valid_froms)
+        .bind(&valid_tos)
         .execute(&mut **tx)
         .await?;
     }
+    Ok(())
+}
 
+async fn restore_overrides_in_tx(
+    tx: &mut Transaction<'_, Postgres>,
+    rows: &PricingSourceRows,
+) -> Result<(), StoreError> {
     sqlx::query("DELETE FROM user_pricing")
         .execute(&mut **tx)
         .await?;
-    for o in &rows.overrides {
-        let model_id: Option<i64> =
-            sqlx::query_scalar("SELECT id FROM models WHERE model_name = $1")
-                .bind(&o.model_name)
-                .fetch_optional(&mut **tx)
-                .await?;
-        let Some(model_id) = model_id else {
-            continue;
-        };
-        let user_exists: bool =
-            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM users WHERE id = $1)")
-                .bind(o.user_id)
-                .fetch_one(&mut **tx)
-                .await?;
-        if !user_exists {
-            continue;
+    if !rows.overrides.is_empty() {
+        let mut dedup_overrides: std::collections::HashMap<
+            (i64, &str),
+            &crate::pricing::UserPricingRow,
+        > = std::collections::HashMap::with_capacity(rows.overrides.len());
+        for o in &rows.overrides {
+            dedup_overrides.insert((o.user_id, o.model_name.as_str()), o);
+        }
+        let n = dedup_overrides.len();
+        let mut user_ids = Vec::with_capacity(n);
+        let mut model_names = Vec::with_capacity(n);
+        let mut override_kinds = Vec::with_capacity(n);
+        let mut custom_model_ratios: Vec<Option<String>> = Vec::with_capacity(n);
+        let mut custom_completion_ratios: Vec<Option<String>> = Vec::with_capacity(n);
+        let mut custom_cache_ratios: Vec<Option<String>> = Vec::with_capacity(n);
+        let mut custom_cache_write_ratios: Vec<Option<String>> = Vec::with_capacity(n);
+        let mut custom_inputs = Vec::with_capacity(n);
+        let mut custom_outputs = Vec::with_capacity(n);
+        for o in dedup_overrides.into_values() {
+            user_ids.push(o.user_id);
+            model_names.push(o.model_name.as_str());
+            override_kinds.push(o.override_kind.as_str());
+            custom_model_ratios.push(o.custom_model_ratio_scaled.map(format_scaled_ratio));
+            custom_completion_ratios
+                .push(o.custom_completion_ratio_scaled.map(format_scaled_ratio));
+            custom_cache_ratios.push(o.custom_cache_ratio_scaled.map(format_scaled_ratio));
+            custom_cache_write_ratios
+                .push(o.custom_cache_write_ratio_scaled.map(format_scaled_ratio));
+            custom_inputs.push(o.custom_input_per_1m_micro);
+            custom_outputs.push(o.custom_output_per_1m_micro);
         }
         sqlx::query(
             "INSERT INTO user_pricing ( \
                  user_id, model_id, override_kind, custom_model_ratio, custom_completion_ratio, \
                  custom_cache_ratio, custom_cache_write_ratio, custom_input_per_1m_micro, custom_output_per_1m_micro \
-             ) VALUES ( \
-                 $1, $2, $3, ($4::text)::numeric, ($5::text)::numeric, \
-                 ($6::text)::numeric, ($7::text)::numeric, $8, $9 \
-             )",
+             ) \
+             SELECT o.user_id, m.id, o.override_kind, \
+                    o.custom_model_ratio::numeric, o.custom_completion_ratio::numeric, \
+                    o.custom_cache_ratio::numeric, o.custom_cache_write_ratio::numeric, \
+                    o.custom_input_per_1m_micro, o.custom_output_per_1m_micro \
+               FROM UNNEST( \
+                   $1::bigint[], $2::text[], $3::text[], \
+                   $4::text[], $5::text[], $6::text[], $7::text[], \
+                   $8::bigint[], $9::bigint[] \
+               ) AS o( \
+                   user_id, model_name, override_kind, \
+                   custom_model_ratio, custom_completion_ratio, custom_cache_ratio, custom_cache_write_ratio, \
+                   custom_input_per_1m_micro, custom_output_per_1m_micro \
+               ) \
+               JOIN models m ON m.model_name = o.model_name \
+               JOIN users u ON u.id = o.user_id",
         )
-        .bind(o.user_id)
-        .bind(model_id)
-        .bind(&o.override_kind)
-        .bind(o.custom_model_ratio_scaled.map(format_scaled_ratio))
-        .bind(o.custom_completion_ratio_scaled.map(format_scaled_ratio))
-        .bind(o.custom_cache_ratio_scaled.map(format_scaled_ratio))
-        .bind(o.custom_cache_write_ratio_scaled.map(format_scaled_ratio))
-        .bind(o.custom_input_per_1m_micro)
-        .bind(o.custom_output_per_1m_micro)
+        .bind(&user_ids)
+        .bind(&model_names)
+        .bind(&override_kinds)
+        .bind(&custom_model_ratios)
+        .bind(&custom_completion_ratios)
+        .bind(&custom_cache_ratios)
+        .bind(&custom_cache_write_ratios)
+        .bind(&custom_inputs)
+        .bind(&custom_outputs)
         .execute(&mut **tx)
         .await?;
     }

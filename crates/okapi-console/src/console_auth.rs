@@ -96,17 +96,26 @@ pub(crate) async fn authenticate_session(
     state: &CoreState,
     sid: &str,
 ) -> Result<Arc<AuthedKey>, AppError> {
-    let user_id = super::auth_web::session_user(state, sid).await?;
     let hash = hex::encode(Sha256::digest(sid.as_bytes()));
     let cache_key = format!("sess:{hash}");
-    let authed = if let Some(hit) = state.sched.auth_get(&cache_key).await {
+    // 并发执行会话校验与鉴权缓存读取（2 趟串行 Redis RTT → 1 趟），会话无效/过期仍优先 fail-closed 拒绝。
+    let (session_res, (hit, initial_version)) = tokio::join!(
+        super::auth_web::session_user(state, sid),
+        state.sched.auth_get_with_version(&cache_key),
+    );
+    let user_id = session_res?;
+    let authed = if let Some(hit) = hit.filter(|k| k.user_id == user_id) {
         okapi_kernel::metrics::global().record_auth_cache(true);
         Arc::new(hit)
     } else {
         okapi_kernel::metrics::global().record_auth_cache(false);
         let mut resolved = None;
+        let mut prefetched_version = initial_version;
         for _ in 0..3 {
-            let version = state.sched.auth_version(&cache_key).await;
+            let version = match prefetched_version.take() {
+                Some(v) => Some(v),
+                None => state.sched.auth_version(&cache_key).await,
+            };
             let found =
                 okapi_store::auth::find_user_session_actor(&state.pg, user_id, hash.clone())
                     .await?;

@@ -115,25 +115,35 @@ pub async fn refresh_round(
 ) -> Result<RoundReport, okapi_store::StoreError> {
     let lease = i64::try_from(policy.interval_secs).unwrap_or(3600);
     let batch = usize::from(policy.batch_size);
+    if batch == 0 {
+        return Ok(RoundReport::default());
+    }
     let providers = okapi_providers::registry::ids_where(|adapter| adapter.supports_balance);
-    let mut claimed: Vec<BalanceTarget> = Vec::new();
+    let mut claimed: Vec<BalanceTarget> = Vec::with_capacity(batch);
     'pages: loop {
-        let page = channels::balance_targets(&state.pg, &providers, *after, PAGE).await?;
+        let mut page = channels::balance_targets(&state.pg, &providers, *after, PAGE).await?;
         if page.is_empty() {
             *after = 0;
             break;
         }
-        for target in page {
-            *after = target.channel_id;
-            if state
+        while !page.is_empty() && claimed.len() < batch {
+            let take = (batch - claimed.len()).min(page.len());
+            let chunk: Vec<BalanceTarget> = page.drain(..take).collect();
+            let ids: Vec<i64> = chunk.iter().map(|t| t.channel_id).collect();
+            if let Some(&last_id) = ids.last() {
+                *after = last_id;
+            }
+            let wins = state
                 .sched
-                .channel_balance_claim(target.channel_id, state.node.as_ref(), lease)
-                .await
-            {
-                claimed.push(target);
-                if claimed.len() >= batch {
-                    break 'pages;
+                .channel_balance_claim_many(&ids, state.node.as_ref(), lease)
+                .await;
+            for (target, won) in chunk.into_iter().zip(wins) {
+                if won {
+                    claimed.push(target);
                 }
+            }
+            if claimed.len() >= batch {
+                break 'pages;
             }
         }
     }

@@ -477,14 +477,16 @@ pub(super) fn ratio_literal(v: &Value) -> Option<String> {
 /// new-api 官方 ratio JSON 一键导入（M3 验收项）：
 /// model_ratio 为主表（completion/cache 缺省 1），model_price → per_call；
 /// 非法值跳过并报告；导入后不自动发布 epoch（管理员 review 后手动 publish）。
+#[allow(clippy::too_many_lines)]
 pub async fn import_newapi_pricing(
     State(state): State<CoreState>,
     headers: HeaderMap,
     ExtractJson(req): ExtractJson<ImportNewApiReq>,
 ) -> Result<Json<Value>, AppError> {
     let actor = guard(&state, &headers, permissions::PRICING_WRITE).await?;
-    let mut imported: i64 = 0;
     let mut skipped: Vec<String> = Vec::new();
+    let mut ratio_rows: Vec<okapi_store::admin::RatioBatchRow> =
+        Vec::with_capacity(req.model_ratio.len());
 
     for (model, v) in &req.model_ratio {
         let Some(model_ratio) = ratio_literal(v) else {
@@ -531,24 +533,19 @@ pub async fn import_newapi_pricing(
             skipped.push(model.clone());
             continue;
         }
-        okapi_store::admin::upsert_model_ratio(
-            &state.pg,
-            model,
-            okapi_store::admin::RatioAxes {
-                model: &model_ratio,
-                completion: &completion,
-                cache: &cache,
-                cache_write: &cache_write,
-                audio: &audio,
-                audio_completion: &audio_completion,
-                image: &image,
-                modality_ratios: None,
-            },
-        )
-        .await?;
-        imported += 1;
+        ratio_rows.push(okapi_store::admin::RatioBatchRow {
+            model_name: model.clone(),
+            model: model_ratio,
+            completion,
+            cache,
+            cache_write,
+            audio,
+            audio_completion,
+            image,
+        });
     }
 
+    let mut per_call_rows: Vec<(String, i64)> = Vec::with_capacity(req.model_price.len());
     for (model, v) in &req.model_price {
         let Some(literal) = ratio_literal(v) else {
             skipped.push(model.clone());
@@ -564,8 +561,19 @@ pub async fn import_newapi_pricing(
             skipped.push(model.clone());
             continue;
         };
-        okapi_store::admin::upsert_model_per_call(&state.pg, model, price).await?;
-        imported += 1;
+        per_call_rows.push((model.clone(), price));
+    }
+
+    let imported = i64::try_from(ratio_rows.len() + per_call_rows.len()).unwrap_or(i64::MAX);
+    if !ratio_rows.is_empty() || !per_call_rows.is_empty() {
+        let mut tx = state
+            .pg
+            .begin()
+            .await
+            .map_err(okapi_store::StoreError::from)?;
+        okapi_store::admin::upsert_model_ratios_batch_in(&mut tx, &ratio_rows).await?;
+        okapi_store::admin::upsert_model_per_calls_batch_in(&mut tx, &per_call_rows).await?;
+        tx.commit().await.map_err(okapi_store::StoreError::from)?;
     }
 
     audit(

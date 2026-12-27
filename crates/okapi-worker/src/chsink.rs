@@ -57,12 +57,13 @@ async fn admit_outbox(pg: &PgPool, published_only: bool) -> anyhow::Result<usize
         return Ok(0);
     }
     let ids: Vec<i64> = rows.iter().map(|r| r.id).collect();
+    let ingested_at = Utc::now().format("%Y-%m-%d %H:%M:%S%.3f").to_string();
     let events = rows
         .iter()
         .map(|r| Event {
             key: delivery::outbox_key(r.event_id),
             payload: r.payload.clone(),
-            row: to_ch_row(r.created_at, &r.payload),
+            row: to_ch_row(r.created_at, &ingested_at, &r.payload),
         })
         .collect();
     delivery::admit(&mut tx, events).await?;
@@ -82,9 +83,10 @@ fn get_str<'a>(payload: &'a Value, key: &str) -> &'a str {
 }
 
 /// outbox payload → request_log_raw 行（列集见 docs/database.md §3.1）。
-fn to_ch_row(created_at: DateTime<Utc>, payload: &Value) -> Value {
+fn to_ch_row(created_at: DateTime<Utc>, ingested_at: &str, payload: &Value) -> Value {
     build_ch_row(
         &created_at.format("%Y-%m-%d %H:%M:%S%.3f").to_string(),
+        ingested_at,
         payload,
     )
 }
@@ -92,20 +94,22 @@ fn to_ch_row(created_at: DateTime<Utc>, payload: &Value) -> Value {
 /// JetStream 消息 payload → CH 行（relay 发布时已内嵌 "ts"）。
 pub fn js_payload_to_ch_row(payload: &Value) -> Value {
     // relay 总会内嵌 ts；缺了说明消息不是 relay 发的，落 1970 分区查不到，要留痕
-    let ts = payload.get("ts").and_then(Value::as_str).map_or_else(
-        || {
+    let ts = payload
+        .get("ts")
+        .and_then(Value::as_str)
+        .unwrap_or_else(|| {
             tracing::warn!(
                 request_id = get_str(payload, "request_id"),
                 "jetstream payload has no ts; row lands at the epoch"
             );
-            "1970-01-01 00:00:00.000".to_owned()
-        },
-        str::to_owned,
-    );
-    build_ch_row(&ts, payload)
+            "1970-01-01 00:00:00.000"
+        });
+    let ingested_at = Utc::now().format("%Y-%m-%d %H:%M:%S%.3f").to_string();
+    build_ch_row(ts, &ingested_at, payload)
 }
 
-fn build_ch_row(ts: &str, payload: &Value) -> Value {
+#[allow(clippy::too_many_lines)]
+fn build_ch_row(ts: &str, ingested_at: &str, payload: &Value) -> Value {
     let historical_characters = okapi_store::legacy_speech::characters(payload);
     let (input_unit, input_characters) =
         historical_characters.map_or_else(|| input_units(payload), |n| ("characters", Some(n)));
@@ -114,9 +118,11 @@ fn build_ch_row(ts: &str, payload: &Value) -> Value {
         .get("is_stream")
         .and_then(Value::as_bool)
         .unwrap_or(false);
+    let latency = duration_ms(payload, "latency_ms");
+    let ttft = duration_ms(payload, "ttft_ms");
     let mut row = json!({
         "ts": ts,
-        "ingested_at": Utc::now().format("%Y-%m-%d %H:%M:%S%.3f").to_string(),
+        "ingested_at": ingested_at,
         "request_id": get_str(payload, "request_id"),
         "upstream_request_id": get_str(payload, "upstream_request_id"),
         "log_type": log_type,
@@ -147,10 +153,10 @@ fn build_ch_row(ts: &str, payload: &Value) -> Value {
         "upstream_cost_micro": get_i64(payload, "upstream_cost_micro"),
         "pricing_epoch": get_i64(payload, "pricing_epoch"),
         "ratio_snapshot": get_str(payload, "ratio_snapshot"),
-        "latency_ms": duration_ms(payload, "latency_ms").unwrap_or_default(),
-        "latency_reported": u8::from(duration_ms(payload, "latency_ms").is_some()),
-        "ttft_ms": duration_ms(payload, "ttft_ms").unwrap_or_default(),
-        "ttft_reported": u8::from(duration_ms(payload, "ttft_ms").is_some()),
+        "latency_ms": latency.unwrap_or_default(),
+        "latency_reported": u8::from(latency.is_some()),
+        "ttft_ms": ttft.unwrap_or_default(),
+        "ttft_reported": u8::from(ttft.is_some()),
         "stream": i32::from(is_stream),
         "retry_count": get_i64(payload, "retry_count"),
         "failover_count": get_i64(payload, "failover_count"),
@@ -204,8 +210,8 @@ fn build_ch_row(ts: &str, payload: &Value) -> Value {
         // 结算来源池（§11.28）：0 钱包 1 订阅；老载荷缺省 0
         "pool": u8::from(payload.get("pool").and_then(Value::as_i64) == Some(1)),
     });
-    if let (Some(row), Some(extra)) = (row.as_object_mut(), extra.as_object()) {
-        row.extend(extra.clone());
+    if let (Some(row), Value::Object(extra)) = (row.as_object_mut(), extra) {
+        row.extend(extra);
     }
     add_detail_observations(&mut row, payload);
     row

@@ -441,6 +441,48 @@ impl BalanceLedger {
         .await
     }
 
+    /// 批量并发结账（零 `tokio::spawn`、同任务多路复用 `COMMIT_SCRIPT.eval_batch`），结果与输入严格同序。
+    pub async fn commit_in_source_batch(
+        &self,
+        items: &[(i64, i64, Uuid, Money, Pool)],
+    ) -> Vec<Result<CommitOutcome, LedgerError>> {
+        let calls: Vec<(Vec<String>, Vec<String>)> = items
+            .iter()
+            .map(|&(user_id, api_key_id, request_id, actual, pool)| {
+                let keys = vec![Self::bal_key(user_id), Self::conc_key(user_id, api_key_id)];
+                let args = vec![
+                    request_id.to_string(),
+                    actual.as_micros().to_string(),
+                    api_key_id.to_string(),
+                    pool.as_i16().to_string(),
+                ];
+                (keys, args)
+            })
+            .collect();
+        COMMIT_SCRIPT
+            .eval_batch::<Value, _, _>(&self.client, calls)
+            .await
+            .into_iter()
+            .map(|res| Self::decode_commit_reply(&res?))
+            .collect()
+    }
+
+    fn decode_commit_reply(reply: &Value) -> Result<CommitOutcome, LedgerError> {
+        let items = as_array(reply)?;
+        match (first_i64(items), second_str(items)) {
+            (Some(1), _) => Ok(CommitOutcome::Committed {
+                refund_delta: money_at(items, 1)?,
+                balance_after: money_at(items, 2)?,
+                pool: pool_at(items, 3)?,
+            }),
+            (Some(0), Some("NO_RESERVATION")) => Ok(CommitOutcome::NoReservation),
+            (Some(0), Some("INVALID_SETTLEMENT")) => Err(LedgerError::InvalidSettlement),
+            (Some(0), Some("RESERVATION_CONFLICT")) => Err(LedgerError::ReservationConflict),
+            (Some(0), Some("SETTLEMENT_STATE_INVALID")) => Err(LedgerError::SettlementStateInvalid),
+            _ => Err(LedgerError::UnexpectedReply("commit")),
+        }
+    }
+
     async fn commit_expected(
         &self,
         user_id: i64,
@@ -463,19 +505,7 @@ impl BalanceLedger {
             args.push(source.to_owned());
         }
         let reply: Value = COMMIT_SCRIPT.eval(&self.client, keys, args).await?;
-        let items = as_array(&reply)?;
-        match (first_i64(items), second_str(items)) {
-            (Some(1), _) => Ok(CommitOutcome::Committed {
-                refund_delta: money_at(items, 1)?,
-                balance_after: money_at(items, 2)?,
-                pool: pool_at(items, 3)?,
-            }),
-            (Some(0), Some("NO_RESERVATION")) => Ok(CommitOutcome::NoReservation),
-            (Some(0), Some("INVALID_SETTLEMENT")) => Err(LedgerError::InvalidSettlement),
-            (Some(0), Some("RESERVATION_CONFLICT")) => Err(LedgerError::ReservationConflict),
-            (Some(0), Some("SETTLEMENT_STATE_INVALID")) => Err(LedgerError::SettlementStateInvalid),
-            _ => Err(LedgerError::UnexpectedReply("commit")),
-        }
+        Self::decode_commit_reply(&reply)
     }
 
     /// 全额释放（不计费路径）；幂等。返回释放金额、所在池余额与池。

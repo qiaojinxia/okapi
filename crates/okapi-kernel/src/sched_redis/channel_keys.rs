@@ -97,9 +97,10 @@ impl SchedulerRedis {
         if ids.is_empty() {
             return std::collections::HashMap::new();
         }
+        let day = chrono::Utc::now().format("%Y%m%d").to_string();
         let keys = ids
             .iter()
-            .map(|id| Self::channel_key_spend_key(*id))
+            .map(|id| format!("spend:ck:{id}:{day}"))
             .collect();
         let values: Vec<Option<i64>> = self.get_many(keys).await.unwrap_or_default();
         ids.into_iter()

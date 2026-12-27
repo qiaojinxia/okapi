@@ -432,6 +432,8 @@ async fn apply_model_changes_in_tx(
     }
     let mut applied = 0usize;
     let mut skipped = 0usize;
+    let mut ratio_rows: Vec<okapi_store::admin::RatioBatchRow> = Vec::with_capacity(by_model.len());
+    let mut per_call_rows: Vec<(String, i64)> = Vec::new();
     for (model, changes) in by_model {
         let mut axes: ModelAxes = local.get(model).cloned().unwrap_or_default();
         let mut per_call: Option<String> = None;
@@ -450,27 +452,22 @@ async fn apply_model_changes_in_tx(
                 .get("model_ratio")
                 .cloned()
                 .ok_or_else(|| AppError::bad_request().with_param("model_ratio"))?;
-            okapi_store::admin::upsert_model_ratio_in(
-                tx,
-                model,
-                okapi_store::admin::RatioAxes {
-                    model: &model_ratio,
-                    completion: &get("completion_ratio"),
-                    cache: &get("cache_ratio"),
-                    cache_write: &get("cache_write_ratio"),
-                    audio: &get("audio_ratio"),
-                    audio_completion: &get("audio_completion_ratio"),
-                    image: &get("image_ratio"),
-                    modality_ratios: None,
-                },
-            )
-            .await?;
+            ratio_rows.push(okapi_store::admin::RatioBatchRow {
+                model_name: model.clone(),
+                model: model_ratio,
+                completion: get("completion_ratio"),
+                cache: get("cache_ratio"),
+                cache_write: get("cache_write_ratio"),
+                audio: get("audio_ratio"),
+                audio_completion: get("audio_completion_ratio"),
+                image: get("image_ratio"),
+            });
         } else if let Some(price) = per_call {
             let micro = price
                 .parse::<RatioFp>()
                 .map_err(|_| AppError::bad_request().with_param("value"))?
                 .as_scaled();
-            okapi_store::admin::upsert_model_per_call_in(tx, model, micro).await?;
+            per_call_rows.push((model.clone(), micro));
         }
         // 同批的倍率改动把模型写成倍率模式，这一批里的按次价随之作废：它没有生效，
         // 不能算进 applied（此前照数不误，响应说"改了 N 项"实际少了），单独报在 skipped 里
@@ -485,6 +482,8 @@ async fn apply_model_changes_in_tx(
         applied += changes.len() - overridden;
         skipped += overridden;
     }
+    okapi_store::admin::upsert_model_ratios_batch_in(tx, &ratio_rows).await?;
+    okapi_store::admin::upsert_model_per_calls_batch_in(tx, &per_call_rows).await?;
     Ok((applied, skipped))
 }
 

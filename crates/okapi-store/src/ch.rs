@@ -22,9 +22,13 @@ use std::time::Duration;
 pub const STATISTICS_LOG_TYPES: [i64; 3] = [2, 5, 6];
 
 const AGGREGATION_GUARD: &str = "max_size_to_preallocate_for_aggregation=8192&max_block_size=8192&max_insert_block_size=8192&min_insert_block_size_rows_for_materialized_views=8192&min_insert_block_size_bytes_for_materialized_views=4194304&input_format_parallel_parsing=0&max_threads=2";
+/// 批写吞吐参数：启用并行 JSONEachRow 解析与大写入块，消除单线程解析与小分片 MV 写放大。
+const INSERT_GUARD: &str = "max_execution_time=30&max_insert_block_size=1048576&min_insert_block_size_rows_for_materialized_views=65536&min_insert_block_size_bytes_for_materialized_views=16777216&input_format_parallel_parsing=1&max_threads=4";
 
 /// 批写 JSONEachRow 超过此阈值即启用 `Content-Encoding: gzip` 压缩上行。
 const GZIP_REQUEST_THRESHOLD: usize = 512;
+/// 超过 32 KiB 的 gzip 编解码卸载至 blocking 线程池，避免阻塞 Tokio 异步调度线程。
+const GZIP_OFFLOAD_THRESHOLD: usize = 32 * 1024;
 
 /// ClickHouse 并发查询闸默认值及上下界（大查询 weight = 2，下限必须 >= 2 以防永久阻塞）。
 const DEFAULT_CH_MAX_CONCURRENCY: usize = 8;
@@ -116,6 +120,7 @@ impl ChClient {
         // fails as "error sending request"; evict idle connections before that.
         let http = reqwest::Client::builder()
             .no_proxy()
+            .tcp_nodelay(true)
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(5))
             .timeout(Duration::from_secs(30))
@@ -222,7 +227,13 @@ impl ChClient {
             req = req.header(reqwest::header::ACCEPT_ENCODING, "gzip");
         }
         let payload = if gzip_request && body.len() >= GZIP_REQUEST_THRESHOLD {
-            let compressed = gzip_compress(&body)?;
+            let compressed = if body.len() >= GZIP_OFFLOAD_THRESHOLD {
+                tokio::task::spawn_blocking(move || gzip_compress(&body))
+                    .await
+                    .map_err(|_| StoreError::InvalidData("clickhouse_gzip_encode_failed"))??
+            } else {
+                gzip_compress(&body)?
+            };
             req = req.header(reqwest::header::CONTENT_ENCODING, "gzip");
             compressed
         } else {
@@ -237,7 +248,13 @@ impl ChClient {
             .is_some_and(|v| v.to_ascii_lowercase().contains("gzip"));
         let bytes = resp.bytes().await?;
         let text = if is_gzip {
-            gzip_decompress(&bytes)?
+            if bytes.len() >= GZIP_OFFLOAD_THRESHOLD {
+                tokio::task::spawn_blocking(move || gzip_decompress(&bytes))
+                    .await
+                    .map_err(|_| StoreError::InvalidData("clickhouse_gzip_invalid"))??
+            } else {
+                gzip_decompress(&bytes)?
+            }
         } else {
             String::from_utf8(bytes.to_vec())
                 .map_err(|_| StoreError::InvalidData("clickhouse_response_not_utf8"))?
@@ -400,7 +417,7 @@ impl ChClient {
             self.database,
             urlencode(&query),
             urlencode(dedup_token),
-            AGGREGATION_GUARD,
+            INSERT_GUARD,
         );
         let body = encode_json_each_row(rows)?;
         self.post_raw(url, body, true, false).await?;

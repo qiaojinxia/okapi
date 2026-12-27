@@ -17,7 +17,6 @@ use okapi_domain::{BillingState, Money};
 use serde_json::Value;
 use sqlx::{PgPool, Postgres, Transaction};
 use std::collections::{BTreeMap, HashSet};
-use tokio::task::JoinSet;
 use uuid::Uuid;
 
 /// 微批单条结果：`Inserted` 表示已完成 PG 持久化与 Redis 核销（或已交恢复）；
@@ -616,68 +615,49 @@ async fn execute_unnest_write(
     Ok(user_rows == expected_users && key_rows == expected_keys)
 }
 
-/// 逐条 Redis 结账（并发）。回复前做完：余额在客户端收到响应时就是结算后的数。
+/// 逐条 Redis 结账（同任务多路复用批量提交，免每条 `tokio::spawn`）。回复前做完：余额在客户端收到响应时就是结算后的数。
 async fn commit_redis(
     ledger: &BalanceLedger,
     items: &[OwnedSettlementInput],
     committed: &[usize],
 ) -> RedisCommitted {
-    let mut set = JoinSet::new();
-    for &idx in committed {
-        let item = &items[idx];
-        let ledger = ledger.clone();
-        let user_id = item.user_id;
-        let api_key_id = item.api_key_id;
-        let request_id = item.request_id;
-        let amount = item.amount;
-        let pool = item.pool;
-        set.spawn(async move {
-            let outcome = ledger
-                .commit_in_source(user_id, api_key_id, request_id, amount, pool, None)
-                .await;
-            (user_id, request_id, pool, outcome)
-        });
-    }
+    let batch: Vec<(i64, i64, Uuid, Money, Pool)> = committed
+        .iter()
+        .map(|&idx| {
+            let item = &items[idx];
+            (
+                item.user_id,
+                item.api_key_id,
+                item.request_id,
+                item.amount,
+                item.pool,
+            )
+        })
+        .collect();
+    let outcomes = ledger.commit_in_source_batch(&batch).await;
 
     let mut done = RedisCommitted {
         synced_ids: Vec::with_capacity(committed.len()),
         synced_users: Vec::with_capacity(committed.len()),
         recover_users: HashSet::new(),
     };
-    let mut accounted: HashSet<Uuid> = HashSet::with_capacity(committed.len());
 
-    while let Some(joined) = set.join_next().await {
-        match joined {
-            Ok((user_id, request_id, expected_pool, outcome)) => {
-                accounted.insert(request_id);
-                match outcome {
-                    Ok(CommitOutcome::Committed { pool, .. }) if pool == expected_pool => {
-                        done.synced_ids.push(request_id);
-                        done.synced_users.push(user_id);
-                    }
-                    Ok(CommitOutcome::Committed { .. }) => {
-                        tracing::error!(%request_id, user_id, "batch settlement pool mismatch; deferring recovery");
-                        done.recover_users.insert(user_id);
-                    }
-                    Ok(CommitOutcome::NoReservation) => {
-                        done.recover_users.insert(user_id);
-                    }
-                    Err(error) => {
-                        tracing::error!(%request_id, user_id, %error, "batch settlement Redis commit failed; deferring recovery");
-                        done.recover_users.insert(user_id);
-                    }
-                }
+    for ((user_id, _, request_id, _, expected_pool), outcome) in batch.into_iter().zip(outcomes) {
+        match outcome {
+            Ok(CommitOutcome::Committed { pool, .. }) if pool == expected_pool => {
+                done.synced_ids.push(request_id);
+                done.synced_users.push(user_id);
+            }
+            Ok(CommitOutcome::Committed { .. }) => {
+                tracing::error!(%request_id, user_id, "batch settlement pool mismatch; deferring recovery");
+                done.recover_users.insert(user_id);
+            }
+            Ok(CommitOutcome::NoReservation) => {
+                done.recover_users.insert(user_id);
             }
             Err(error) => {
-                tracing::error!(%error, "batch settlement Redis commit task aborted/panicked; deferring recovery");
-            }
-        }
-    }
-    if accounted.len() < committed.len() {
-        for &idx in committed {
-            let item = &items[idx];
-            if !accounted.contains(&item.request_id) {
-                done.recover_users.insert(item.user_id);
+                tracing::error!(%request_id, user_id, %error, "batch settlement Redis commit failed; deferring recovery");
+                done.recover_users.insert(user_id);
             }
         }
     }

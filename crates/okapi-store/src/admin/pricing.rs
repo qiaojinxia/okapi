@@ -229,6 +229,160 @@ pub async fn upsert_model_per_call_in(
     Ok(model_id)
 }
 
+/// 批量倍率定价写入行（用于 new-api 导入与倍率同步的单事务 `UNNEST` 批写）。
+#[derive(Debug, Clone)]
+pub struct RatioBatchRow {
+    pub model_name: String,
+    pub model: String,
+    pub completion: String,
+    pub cache: String,
+    pub cache_write: String,
+    pub audio: String,
+    pub audio_completion: String,
+    pub image: String,
+}
+
+/// 批量倍率模型 upsert（单条 CTE + `UNNEST`，与 [`upsert_model_ratio_in`] 语义完全等价）。
+pub async fn upsert_model_ratios_batch_in(
+    connection: &mut sqlx::PgConnection,
+    rows: &[RatioBatchRow],
+) -> Result<(), StoreError> {
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let mut dedup: std::collections::HashMap<&str, &RatioBatchRow> =
+        std::collections::HashMap::with_capacity(rows.len());
+    for row in rows {
+        dedup.insert(row.model_name.as_str(), row);
+    }
+    let n = dedup.len();
+    let mut model_names = Vec::with_capacity(n);
+    let mut vendors = Vec::with_capacity(n);
+    let mut model_ratios = Vec::with_capacity(n);
+    let mut completion_ratios = Vec::with_capacity(n);
+    let mut cache_ratios = Vec::with_capacity(n);
+    let mut cache_write_ratios = Vec::with_capacity(n);
+    let mut audio_ratios = Vec::with_capacity(n);
+    let mut audio_completion_ratios = Vec::with_capacity(n);
+    let mut image_ratios = Vec::with_capacity(n);
+    for row in dedup.into_values() {
+        model_names.push(row.model_name.as_str());
+        vendors.push(crate::vendor::classify(&row.model_name));
+        model_ratios.push(row.model.as_str());
+        completion_ratios.push(row.completion.as_str());
+        cache_ratios.push(row.cache.as_str());
+        cache_write_ratios.push(row.cache_write.as_str());
+        audio_ratios.push(row.audio.as_str());
+        audio_completion_ratios.push(row.audio_completion.as_str());
+        image_ratios.push(row.image.as_str());
+    }
+    sqlx::query(
+        r"
+        WITH upserted_models AS (
+            INSERT INTO models (model_name, vendor)
+            SELECT r.model_name, r.vendor
+              FROM UNNEST($1::text[], $2::text[]) AS r(model_name, vendor)
+            ON CONFLICT (model_name) DO UPDATE SET
+                vendor = COALESCE(models.vendor, EXCLUDED.vendor),
+                updated_at = now()
+            RETURNING id, model_name
+        )
+        INSERT INTO model_pricing (
+            model_id, pricing_mode, model_ratio, completion_ratio, cache_ratio,
+            cache_write_ratio, audio_ratio, audio_completion_ratio, image_ratio, modality_ratios
+        )
+        SELECT m.id, 'ratio',
+               p.model_ratio::numeric, p.completion_ratio::numeric, p.cache_ratio::numeric,
+               p.cache_write_ratio::numeric, p.audio_ratio::numeric, p.audio_completion_ratio::numeric,
+               p.image_ratio::numeric, '{}'::jsonb
+          FROM UNNEST(
+              $1::text[], $3::text[], $4::text[], $5::text[], $6::text[],
+              $7::text[], $8::text[], $9::text[]
+          ) AS p(
+              model_name, model_ratio, completion_ratio, cache_ratio, cache_write_ratio,
+              audio_ratio, audio_completion_ratio, image_ratio
+          )
+          JOIN upserted_models m ON m.model_name = p.model_name
+        ON CONFLICT (model_id) DO UPDATE SET
+            pricing_mode = 'ratio',
+            model_ratio = EXCLUDED.model_ratio,
+            completion_ratio = EXCLUDED.completion_ratio,
+            cache_ratio = EXCLUDED.cache_ratio,
+            cache_write_ratio = EXCLUDED.cache_write_ratio,
+            audio_ratio = EXCLUDED.audio_ratio,
+            audio_completion_ratio = EXCLUDED.audio_completion_ratio,
+            image_ratio = EXCLUDED.image_ratio,
+            tier_expr = NULL,
+            per_call_price_micro = NULL,
+            updated_at = now()
+        ",
+    )
+    .bind(&model_names)
+    .bind(&vendors)
+    .bind(&model_ratios)
+    .bind(&completion_ratios)
+    .bind(&cache_ratios)
+    .bind(&cache_write_ratios)
+    .bind(&audio_ratios)
+    .bind(&audio_completion_ratios)
+    .bind(&image_ratios)
+    .execute(&mut *connection)
+    .await?;
+    Ok(())
+}
+
+/// 批量按次计费模型 upsert（单条 CTE + `UNNEST`，与 [`upsert_model_per_call_in`] 语义完全等价）。
+pub async fn upsert_model_per_calls_batch_in(
+    connection: &mut sqlx::PgConnection,
+    rows: &[(String, i64)],
+) -> Result<(), StoreError> {
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let mut dedup: std::collections::HashMap<&str, i64> =
+        std::collections::HashMap::with_capacity(rows.len());
+    for (name, micro) in rows {
+        dedup.insert(name.as_str(), *micro);
+    }
+    let n = dedup.len();
+    let mut model_names = Vec::with_capacity(n);
+    let mut vendors = Vec::with_capacity(n);
+    let mut prices = Vec::with_capacity(n);
+    for (name, micro) in dedup {
+        model_names.push(name);
+        vendors.push(crate::vendor::classify(name));
+        prices.push(micro);
+    }
+    sqlx::query(
+        r"
+        WITH upserted_models AS (
+            INSERT INTO models (model_name, vendor)
+            SELECT r.model_name, r.vendor
+              FROM UNNEST($1::text[], $2::text[]) AS r(model_name, vendor)
+            ON CONFLICT (model_name) DO UPDATE SET
+                vendor = COALESCE(models.vendor, EXCLUDED.vendor),
+                updated_at = now()
+            RETURNING id, model_name
+        )
+        INSERT INTO model_pricing (model_id, pricing_mode, per_call_price_micro)
+        SELECT m.id, 'per_call', p.per_call_price_micro
+          FROM UNNEST($1::text[], $3::bigint[]) AS p(model_name, per_call_price_micro)
+          JOIN upserted_models m ON m.model_name = p.model_name
+        ON CONFLICT (model_id) DO UPDATE SET
+            pricing_mode = 'per_call',
+            per_call_price_micro = EXCLUDED.per_call_price_micro,
+            tier_expr = NULL,
+            updated_at = now()
+        ",
+    )
+    .bind(&model_names)
+    .bind(&vendors)
+    .bind(&prices)
+    .execute(&mut *connection)
+    .await?;
+    Ok(())
+}
+
 /// 定价分组 upsert 参数。
 #[derive(Debug, Clone, Copy)]
 pub struct PriceGroupInput<'a> {

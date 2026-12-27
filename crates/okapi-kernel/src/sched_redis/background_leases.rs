@@ -133,6 +133,38 @@ impl SchedulerRedis {
         !matches!(claimed, Ok(None))
     }
 
+    /// 批量流水线抢占一组 `SET NX EX` 键（单次 RTT）；Redis 异常时 fail-open 返回全 `true`。
+    async fn claim_keys_many(&self, keys: Vec<String>, holder: &str, ttl_secs: i64) -> Vec<bool> {
+        if keys.is_empty() {
+            return Vec::new();
+        }
+        let ttl = ttl_secs.max(1);
+        let pipe = self.client.pipeline();
+        for key in &keys {
+            if pipe
+                .set::<(), _, _>(
+                    key.as_str(),
+                    holder,
+                    Some(Expiration::EX(ttl)),
+                    Some(SetOptions::NX),
+                    false,
+                )
+                .await
+                .is_err()
+            {
+                return vec![true; keys.len()];
+            }
+        }
+        let results = pipe.try_all::<Option<String>>().await;
+        if results.len() != keys.len() {
+            return vec![true; keys.len()];
+        }
+        results
+            .into_iter()
+            .map(|res| !matches!(res, Ok(None)))
+            .collect()
+    }
+
     /// 渠道 key 后台探测的占位（`channel_probe`）：同一把 key 在 `ttl_secs` 内只有一个副本去探（SET NX EX）。
     /// 占位本身就是「最近探过」的标记，探测间隔由它的 TTL 决定。Redis 不可用时放行——最坏重复探一次，
     /// 不能因为 Redis 抖一下让恢复停摆。
@@ -155,6 +187,20 @@ impl SchedulerRedis {
         !matches!(claimed, Ok(None))
     }
 
+    /// 批量流水线抢占多个渠道 key 的探测占位（与 [`Self::channel_probe_claim`] 等价语义）。
+    pub async fn channel_probe_claim_many(
+        &self,
+        channel_key_ids: &[i64],
+        holder: &str,
+        ttl_secs: i64,
+    ) -> Vec<bool> {
+        let keys = channel_key_ids
+            .iter()
+            .map(|id| format!("probe:ck:{id}"))
+            .collect();
+        self.claim_keys_many(keys, holder, ttl_secs).await
+    }
+
     /// 渠道上游余额刷新的占位（`channel_balance`）：同一个渠道在 `ttl_secs` 内只有一个副本去查（SET NX EX），
     /// 占位本身就是「最近查过」的标记。Redis 不可用时放行——最坏重复查一次余额接口。
     pub async fn channel_balance_claim(
@@ -174,6 +220,20 @@ impl SchedulerRedis {
             )
             .await;
         !matches!(claimed, Ok(None))
+    }
+
+    /// 批量流水线抢占多个渠道的余额刷新占位（与 [`Self::channel_balance_claim`] 等价语义）。
+    pub async fn channel_balance_claim_many(
+        &self,
+        channel_ids: &[i64],
+        holder: &str,
+        ttl_secs: i64,
+    ) -> Vec<bool> {
+        let keys = channel_ids
+            .iter()
+            .map(|id| format!("balance:ch:{id}"))
+            .collect();
+        self.claim_keys_many(keys, holder, ttl_secs).await
     }
 
     /// 维护任务跨副本认领：原子检查「活跃执行锁」与「轮次占位」均不存在后一并写入。

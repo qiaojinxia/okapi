@@ -84,25 +84,36 @@ pub async fn probe_round(
     let healthy = policy.mode == ChannelProbeMode::All;
     let lease = i64::try_from(policy.interval_secs).unwrap_or(900);
     let batch = usize::from(policy.batch_size);
+    if batch == 0 {
+        return Ok(RoundReport::default());
+    }
     let providers = probeable_providers();
-    let mut claimed: Vec<ProbeKey> = Vec::new();
+    let mut claimed: Vec<ProbeKey> = Vec::with_capacity(batch);
     'pages: loop {
-        let page = channels::probe_keys(&state.pg, healthy, &providers, *after, PAGE).await?;
+        let mut page = channels::probe_keys(&state.pg, healthy, &providers, *after, PAGE).await?;
         if page.is_empty() {
             *after = 0;
             break;
         }
-        for key in page {
-            *after = key.channel_key_id;
-            if state
+        // 按剩余配额 `batch - claimed.len()` 切块流水线抢占：单页 100 次串行 RTT 压至 1~2 趟，且永不过量占位。
+        while !page.is_empty() && claimed.len() < batch {
+            let take = (batch - claimed.len()).min(page.len());
+            let chunk: Vec<ProbeKey> = page.drain(..take).collect();
+            let ids: Vec<i64> = chunk.iter().map(|k| k.channel_key_id).collect();
+            if let Some(&last_id) = ids.last() {
+                *after = last_id;
+            }
+            let wins = state
                 .sched
-                .channel_probe_claim(key.channel_key_id, state.node.as_ref(), lease)
-                .await
-            {
-                claimed.push(key);
-                if claimed.len() >= batch {
-                    break 'pages;
+                .channel_probe_claim_many(&ids, state.node.as_ref(), lease)
+                .await;
+            for (key, won) in chunk.into_iter().zip(wins) {
+                if won {
+                    claimed.push(key);
                 }
+            }
+            if claimed.len() >= batch {
+                break 'pages;
             }
         }
     }

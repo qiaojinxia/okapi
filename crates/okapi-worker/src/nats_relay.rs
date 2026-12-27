@@ -182,13 +182,17 @@ pub async fn relay_once(pg: &PgPool, js: &jetstream::Context) -> anyhow::Result<
                 );
             }
             let event_key = delivery::outbox_key(row.event_id);
-            let encoded = serde_json::to_vec(&payload).unwrap_or_default();
             let valid = row.topic.starts_with("billing.")
                 && !row
                     .topic
                     .bytes()
                     .any(|b| b.is_ascii_whitespace() || matches!(b, b'*' | b'>'))
-                && parse_event(&encoded, &event_key).is_ok();
+                && validate_event_payload(&payload).is_ok();
+            let encoded = if valid {
+                serde_json::to_vec(&payload).unwrap_or_default()
+            } else {
+                Vec::new()
+            };
             let traceparent = valid.then(|| traceparent_from_payload(&payload)).flatten();
             let ok = valid
                 && tokio::time::timeout(Duration::from_secs(5), async {
@@ -367,7 +371,7 @@ async fn chsink_js_fetch_and_admit(
     acknowledge_with_budget(
         messages
             .into_iter()
-            .map(|message| async move { message.double_ack().await }),
+            .map(|message| async move { message.ack().await }),
         Duration::from_secs(10),
     )
     .await;
@@ -404,8 +408,7 @@ where
     }
 }
 
-fn parse_event(data: &[u8], legacy_key: &str) -> anyhow::Result<Event> {
-    let payload: serde_json::Value = serde_json::from_slice(data)?;
+fn validate_event_payload(payload: &serde_json::Value) -> anyhow::Result<Option<Uuid>> {
     anyhow::ensure!(payload.is_object(), "JS billing payload must be an object");
     let request_id = payload
         .get("request_id")
@@ -426,14 +429,21 @@ fn parse_event(data: &[u8], legacy_key: &str) -> anyhow::Result<Event> {
             .is_some(),
         "JS billing event timestamp missing"
     );
-    let key = match payload.get("_billing_event_id") {
-        None => legacy_key.to_owned(),
-        Some(value) => delivery::outbox_key(Uuid::parse_str(
-            value
-                .as_str()
-                .ok_or_else(|| anyhow::anyhow!("JS billing event identity invalid"))?,
-        )?),
+    let event_id = match payload.get("_billing_event_id") {
+        None => None,
+        Some(value) => {
+            Some(Uuid::parse_str(value.as_str().ok_or_else(|| {
+                anyhow::anyhow!("JS billing event identity invalid")
+            })?)?)
+        }
     };
+    Ok(event_id)
+}
+
+fn parse_event(data: &[u8], legacy_key: &str) -> anyhow::Result<Event> {
+    let payload: serde_json::Value = serde_json::from_slice(data)?;
+    let event_id = validate_event_payload(&payload)?;
+    let key = event_id.map_or_else(|| legacy_key.to_owned(), delivery::outbox_key);
     let row = super::chsink::js_payload_to_ch_row(&payload);
     Ok(Event { key, payload, row })
 }

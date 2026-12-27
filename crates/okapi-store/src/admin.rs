@@ -27,11 +27,11 @@ pub use self::channels::{
     write_key_credential,
 };
 pub use self::pricing::{
-    ModelPricingRow, PriceGroupInput, PricingRuleInput, PricingRuleRow, RatioAxes,
+    ModelPricingRow, PriceGroupInput, PricingRuleInput, PricingRuleRow, RatioAxes, RatioBatchRow,
     delete_pricing_rule, list_pricing_rules, load_model_pricing_rows_in, lock_models_by_name_in_tx,
     price_group_exists, publish_epoch, upsert_model_per_call, upsert_model_per_call_in,
-    upsert_model_ratio, upsert_model_ratio_in, upsert_model_tiered, upsert_price_group,
-    upsert_pricing_rule,
+    upsert_model_per_calls_batch_in, upsert_model_ratio, upsert_model_ratio_in,
+    upsert_model_ratios_batch_in, upsert_model_tiered, upsert_price_group, upsert_pricing_rule,
 };
 pub use self::users::{
     ApiKeyPatch, AssignRoleOutcome, SelectableGroupRow, TouchedApiKey, add_user_group,

@@ -289,8 +289,34 @@ where
 
 fn render_catalog_response(
     cached: &CachedCatalogResponse,
+    headers: &HeaderMap,
     is_head: bool,
 ) -> Result<Response, AppError> {
+    let etag = (!is_head && !cached.body.is_empty()).then(|| {
+        use sha2::{Digest as _, Sha256};
+        let digest = Sha256::digest(&cached.body);
+        format!("\"{}\"", hex::encode(&digest[..12]))
+    });
+    if let Some(tag) = etag.as_deref()
+        && headers
+            .get(header::IF_NONE_MATCH)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|raw| {
+                raw.split(',')
+                    .map(str::trim)
+                    .any(|cand| cand == "*" || cand == tag || cand.strip_prefix("W/") == Some(tag))
+            })
+    {
+        let mut response = axum::http::StatusCode::NOT_MODIFIED.into_response();
+        if let Ok(val) = axum::http::HeaderValue::from_str(tag) {
+            response.headers_mut().insert(header::ETAG, val);
+        }
+        if let Some(headers_meta) = cached.page_headers {
+            paging::write_headers(headers_meta, &mut response)?;
+        }
+        private_response(&mut response);
+        return Ok(response);
+    }
     let mut response = if is_head {
         empty_response()
     } else {
@@ -300,6 +326,11 @@ fn render_catalog_response(
         )
             .into_response()
     };
+    if let Some(ref tag) = etag
+        && let Ok(val) = axum::http::HeaderValue::from_str(tag)
+    {
+        response.headers_mut().insert(header::ETAG, val);
+    }
     if let Some(headers_meta) = cached.page_headers {
         paging::write_headers(headers_meta, &mut response)?;
     }
@@ -325,7 +356,7 @@ where
     if let Some(cache_key) = ttl_key.as_deref()
         && let Some(hit) = state.console_caches.public_catalog.get(cache_key).await
     {
-        return render_catalog_response(&hit, is_head);
+        return render_catalog_response(&hit, headers, is_head);
     }
     let payload = Box::pin(singleflight_catalog(
         &state.console_caches.catalog_inflight,
@@ -340,7 +371,7 @@ where
             .insert(cache_key, Arc::clone(&payload))
             .await;
     }
-    render_catalog_response(&payload, is_head)
+    render_catalog_response(&payload, headers, is_head)
 }
 
 /// 在只读快照事务中按不可变 `epoch` 复用已解析且预序列化的发布定价快照，
@@ -383,8 +414,11 @@ pub(super) async fn load_published_pricing_cached(
         base_price_per_1m_micro,
     };
     let base = okapi_kernel::pricing_loader::publication_base_price(&publication)?;
-    let published_json =
-        Arc::new(serde_json::to_value(&publication.source).map_err(|_| AppError::internal())?);
+    // 公开价目目录 SQL 仅读取 `models` 与 `groups`，剥离未用的 `overrides`/`rules` 显著减小每次 PG JSONB 传参体积。
+    let published_json = Arc::new(serde_json::json!({
+        "models": &publication.source.models,
+        "groups": &publication.source.groups,
+    }));
     let cached = Arc::new(CachedPublishedPricing {
         epoch,
         published_json,

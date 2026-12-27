@@ -18,9 +18,12 @@
 -- 原预扣存在时，重复调用不能重新准入：否则再次扣款却覆盖唯一恢复记录。
 -- 必须在限流与选池之前检查，订阅越界/窗口变更也不能让同请求改扣钱包。
 -- 不延长 deadline、不改写旧/异常格式记录，由原请求或对账路径处理。
-if redis.call('HEXISTS', KEYS[1], 'r:' .. ARGV[1]) == 1 then
+-- 单次 HMGET 一次取回预扣回执、订阅池与余额字段，把对 bal:{uid} 的 6~7 次独立哈希命令坍缩为 1 次。
+local bal_fields = redis.call('HMGET', KEYS[1], 'r:' .. ARGV[1], 'sub', 'sub_until', 'sub_epoch', 'avail')
+if bal_fields[1] then
     return {0, 'RESERVATION_EXISTS'}
 end
+local bal_has_known_field = bal_fields[2] or bal_fields[3] or bal_fields[4] or bal_fields[5]
 
 local maximum = 9007199254740991
 local function integer(raw, signed)
@@ -44,10 +47,10 @@ if mode == 'fast' then
     if not clean_until or not now_fast or clean_until <= now_fast then
         return {0, 'SLOW_PATH'}
     end
-    if redis.call('EXISTS', KEYS[1]) == 0 then
+    if not bal_has_known_field and redis.call('EXISTS', KEYS[1]) == 0 then
         return {0, 'SLOW_PATH'}
     end
-    local sub_until_fast = integer(redis.call('HGET', KEYS[1], 'sub_until') or '0', true)
+    local sub_until_fast = integer(bal_fields[3] or '0', true)
     if not sub_until_fast or (sub_until_fast > 0 and now_fast >= sub_until_fast) then
         return {0, 'SLOW_PATH'}
     end
@@ -56,11 +59,18 @@ end
 -- A script is isolated, but Redis does not roll back writes on runtime errors.
 -- Validate ALL counters, including unlimited ones, before changing any state.
 local increments = {1, est_tokens, 1, 1, est_tokens}
-local current, caps = {}, {}
+local current, caps, had_counter = {}, {}, {}
 for i = 1, 5 do
     caps[i] = tonumber(ARGV[i + 3])
     if not caps[i] or caps[i] > maximum then return {0, 'INVALID_RESERVATION'} end
-    current[i] = integer(redis.pcall('GET', KEYS[i + 1]) or '0', false)
+    local raw = redis.pcall('GET', KEYS[i + 1])
+    if raw == false then
+        had_counter[i] = false
+        current[i] = 0
+    else
+        had_counter[i] = true
+        current[i] = integer(raw, false)
+    end
     if not current[i] or current[i] > maximum - increments[i] then
         return {0, 'ADMISSION_STATE_INVALID'}
     end
@@ -82,8 +92,8 @@ if caps[4] > 0 then
 end
 
 local now = tonumber(ARGV[11] or '0')
-local sub = integer(redis.call('HGET', KEYS[1], 'sub') or '0', true)
-local sub_until = integer(redis.call('HGET', KEYS[1], 'sub_until') or '0', true)
+local sub = integer(bal_fields[2] or '0', true)
+local sub_until = integer(bal_fields[3] or '0', true)
 if not sub or not sub_until then return {0, 'ADMISSION_STATE_INVALID'} end
 
 local field = 'avail'
@@ -92,24 +102,24 @@ local epoch = ''
 if sub > 0 and now < sub_until then
     field = 'sub'
     pool = 1
-    epoch = redis.call('HGET', KEYS[1], 'sub_epoch') or ''
+    epoch = bal_fields[4] or ''
     if epoch ~= '' and not ledger_epoch(epoch) then return {0, 'ADMISSION_STATE_INVALID'} end
 else
-    local bal = integer(redis.call('HGET', KEYS[1], 'avail') or '0', true)
+    local bal = integer(bal_fields[5] or '0', true)
     if not bal then return {0, 'ADMISSION_STATE_INVALID'} end
     if bal < est then
-        return {0, 'INSUFFICIENT', redis.call('HGET', KEYS[1], 'avail') or '0'}
+        return {0, 'INSUFFICIENT', bal_fields[5] or '0'}
     end
     -- est 为 0 的免费请求在余额键整个不存在时也走得到这里，而后面的 HINCRBY 0 / HSET 会把键建出来，
     -- 抹掉「热账本丢了」唯一的信号（balance_present 就是 EXISTS bal:{uid}）：之后付费请求只看到余额 0，
     -- 再也不会触发按 PG 重建。键不存在就按余额不足返回，由网关先重建再放行。
-    if est == 0 and redis.call('EXISTS', KEYS[1]) == 0 then
+    if est == 0 and not bal_has_known_field and redis.call('EXISTS', KEYS[1]) == 0 then
         return {0, 'INSUFFICIENT', '0'}
     end
 end
 
 -- Keep large safe integers as decimal strings when passing them to Redis.
-redis.call('HINCRBY', KEYS[1], field, est == 0 and '0' or '-' .. ARGV[2])
+local new_bal = redis.call('HINCRBY', KEYS[1], field, est == 0 and '0' or '-' .. ARGV[2])
 if durable_slots then redis.call('HSET', KEYS[1], 'hc:' .. ARGV[10], tostring(durable_slots)) end
 -- 截止时间用 Redis 自己的时钟：sweep 也按 Redis TIME 判过期，网关与 worker 的本机时钟漂移
 -- 不再缩放在途保护窗（以前网关写、worker 判，时钟差超过 TTL 就会把正在输出的请求提前退款）。
@@ -118,11 +128,11 @@ local deadline = tonumber(clock[1]) * 1000 + math.floor(tonumber(clock[2]) / 100
 local receipt = ARGV[2] .. '|' .. string.format('%.0f', deadline) .. '|' .. ARGV[10] .. '|' .. pool
 if epoch ~= '' then receipt = receipt .. '|w:' .. epoch end
 redis.call('HSET', KEYS[1], 'r:' .. ARGV[1], receipt)
-redis.call('INCR', KEYS[2]); redis.call('EXPIRE', KEYS[2], 120)
-redis.call('INCRBY', KEYS[3], ARGV[9]); redis.call('EXPIRE', KEYS[3], 120)
-redis.call('INCR', KEYS[4]); redis.call('EXPIRE', KEYS[4], 172800)
+redis.call('INCR', KEYS[2]); if not had_counter[1] then redis.call('EXPIRE', KEYS[2], 120) end
+redis.call('INCRBY', KEYS[3], ARGV[9]); if not had_counter[2] then redis.call('EXPIRE', KEYS[3], 120) end
+redis.call('INCR', KEYS[4]); if not had_counter[3] then redis.call('EXPIRE', KEYS[4], 172800) end
 redis.call('INCR', KEYS[5]); redis.call('EXPIRE', KEYS[5], 3600)
-redis.call('INCRBY', KEYS[6], ARGV[9]); redis.call('EXPIRE', KEYS[6], 172800)
+redis.call('INCRBY', KEYS[6], ARGV[9]); if not had_counter[5] then redis.call('EXPIRE', KEYS[6], 172800) end
 if mode == 'stamp' and not (sub_until > 0 and now >= sub_until) then
     local clean_until = integer(ARGV[13] or '', false)
     local clean_ttl = integer(ARGV[14] or '', false)
@@ -130,4 +140,4 @@ if mode == 'stamp' and not (sub_until > 0 and now >= sub_until) then
         redis.call('SET', KEYS[7], ARGV[13], 'EX', clean_ttl)
     end
 end
-return {1, redis.call('HGET', KEYS[1], field), pool, epoch}
+return {1, string.format('%.0f', new_bal), pool, epoch}

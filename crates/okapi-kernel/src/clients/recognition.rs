@@ -15,6 +15,35 @@
 
 use crate::error::AppError;
 use axum::http::{HeaderMap, StatusCode, header};
+use std::collections::HashMap;
+use std::sync::{OnceLock, RwLock};
+
+type UaClass = (Option<&'static str>, Option<&'static str>);
+
+const UA_CACHE_CAP: usize = 512;
+const UA_CACHE_MAX_LEN: usize = 256;
+
+fn classify_user_agent(raw: &str) -> UaClass {
+    static CACHE: OnceLock<RwLock<HashMap<String, UaClass>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| RwLock::new(HashMap::with_capacity(64)));
+    if raw.len() <= UA_CACHE_MAX_LEN
+        && let Ok(guard) = cache.read()
+        && let Some(&hit) = guard.get(raw)
+    {
+        return hit;
+    }
+    let lower = raw.to_ascii_lowercase();
+    let result = (match_agent_ua(&lower), match_sdk_or_http_ua(&lower));
+    if raw.len() <= UA_CACHE_MAX_LEN
+        && let Ok(mut guard) = cache.write()
+    {
+        if guard.len() >= UA_CACHE_CAP {
+            guard.clear();
+        }
+        guard.insert(raw.to_owned(), result);
+    }
+    result
+}
 
 /// 客户端识别命中的信号层级（按可信度与特异性排序）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -111,11 +140,8 @@ impl ClientRecognizer {
             };
         }
 
-        let ua_lower =
-            header_str(headers, header::USER_AGENT.as_str()).map(str::to_ascii_lowercase);
-        if let Some(ua) = ua_lower.as_deref()
-            && let Some(id) = match_agent_ua(ua)
-        {
+        let ua_class = header_str(headers, header::USER_AGENT.as_str()).map(classify_user_agent);
+        if let Some((Some(id), _)) = ua_class {
             return ClientIdentity {
                 id,
                 signal: ClientSignal::AgentUserAgent,
@@ -129,9 +155,7 @@ impl ClientRecognizer {
             };
         }
 
-        if let Some(ua) = ua_lower.as_deref()
-            && let Some(id) = match_sdk_or_http_ua(ua)
-        {
+        if let Some((_, Some(id))) = ua_class {
             return ClientIdentity {
                 id,
                 signal: ClientSignal::SdkOrHttpUserAgent,
@@ -204,11 +228,10 @@ fn match_protocol_headers(headers: &HeaderMap) -> Option<&'static str> {
     // Codex 官方家族：`originator`（codex_cli_rs / codex-tui / codex_exec / codex_vscode /
     // codex_chatgpt_desktop / codex_app / codex_sdk_ts ...）或任意 `x-codex-*` 专有头。
     if let Some(originator) = header_str(headers, "originator") {
-        let lower = originator.to_ascii_lowercase();
-        if lower == "codex"
-            || lower.starts_with("codex_")
-            || lower.starts_with("codex-")
-            || lower.starts_with("codex ")
+        let bytes = originator.as_bytes();
+        if bytes.len() >= 5
+            && bytes[..5].eq_ignore_ascii_case(b"codex")
+            && matches!(bytes.get(5), None | Some(b'_' | b'-' | b' '))
         {
             return Some("codex-cli");
         }

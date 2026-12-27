@@ -79,7 +79,16 @@ pub async fn validate_upstream_base(pg: &sqlx::PgPool, api_base: &str) -> Result
 /// 校验其余的出站地址（令牌端点、回调、支付网关、探测地址……）：缺省仅 https。
 /// 渠道 API 地址请走 [`validate_upstream_base`]。
 pub async fn validate_url(pg: &sqlx::PgPool, api_base: &str) -> Result<(), AppError> {
-    validate_with(pg, api_base, Purpose::Other).await
+    let policy = load_policy(pg).await;
+    validate_url_against_policy(api_base, &policy).await
+}
+
+/// 使用已缓存的 [`SsrfPolicy`] 校验出站地址（批处理/告警巡检免重复查库）。
+pub async fn validate_url_against_policy(
+    api_base: &str,
+    policy: &SsrfPolicy,
+) -> Result<(), AppError> {
+    validate_with_policy(api_base, policy, Purpose::Other).await
 }
 
 /// 校验出口代理主机（`channel.write.own` 子管理员创建/修改/探测代理时使用）：
@@ -139,6 +148,14 @@ async fn validate_with(
     purpose: Purpose,
 ) -> Result<(), AppError> {
     let policy = load_policy(pg).await;
+    validate_with_policy(api_base, &policy, purpose).await
+}
+
+async fn validate_with_policy(
+    api_base: &str,
+    policy: &SsrfPolicy,
+    purpose: Purpose,
+) -> Result<(), AppError> {
     let parsed = url::Url::parse(api_base)
         .map_err(|_| AppError::bad_request().with_param("api_base_host"))?;
     let host = parsed
@@ -158,7 +175,7 @@ async fn validate_with(
         return Err(AppError::bad_request().with_param("api_base_scheme"));
     }
     let port = parsed.port_or_known_default().unwrap_or(443);
-    validate_host_against_policy(host, port, &policy).await
+    validate_host_against_policy(host, port, policy).await
 }
 
 #[cfg(test)]

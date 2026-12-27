@@ -385,7 +385,7 @@ impl CompiledContentFilter {
             return None;
         }
         let haystack: Cow<'_, str> = if self.policy.normalize {
-            Cow::Owned(normalize_text(text))
+            normalize_text_cow(text)
         } else {
             Cow::Borrowed(text)
         };
@@ -429,7 +429,7 @@ impl CompiledContentFilter {
         let (sliced, truncated) = slice_utf8(raw_text, max_bytes);
         let scanned_bytes = sliced.len();
         let haystack: Cow<'_, str> = if self.policy.normalize {
-            Cow::Owned(normalize_text(sliced))
+            normalize_text_cow(sliced)
         } else {
             Cow::Borrowed(sliced)
         };
@@ -507,6 +507,67 @@ pub fn content_policy_error(hit: &ContentFilterHit) -> AppError {
 /// - 折叠连续水平空白为单空格，保留 `\n` 作为段边界（防止跨消息拼词误判）。
 #[must_use]
 pub fn normalize_text(input: &str) -> String {
+    normalize_text_cow(input).into_owned()
+}
+
+fn is_already_normalized_ascii(bytes: &[u8]) -> bool {
+    if bytes.is_empty() {
+        return true;
+    }
+    if matches!(bytes[0], b' ' | b'\n') || matches!(bytes[bytes.len() - 1], b' ' | b'\n') {
+        return false;
+    }
+    let mut prev = 0u8;
+    for &b in bytes {
+        if b.is_ascii_uppercase() || matches!(b, b'\r' | b'\t' | 0x0B | 0x0C) {
+            return false;
+        }
+        if (b == b' ' || b == b'\n') && (prev == b' ' || prev == b'\n') {
+            return false;
+        }
+        prev = b;
+    }
+    true
+}
+
+fn normalize_text_cow(input: &str) -> Cow<'_, str> {
+    if input.is_ascii() {
+        let bytes = input.as_bytes();
+        if is_already_normalized_ascii(bytes) {
+            return Cow::Borrowed(input);
+        }
+        let mut out = Vec::with_capacity(bytes.len());
+        let mut pending_space = false;
+        let mut at_line_start = true;
+        for &b in bytes {
+            if b == b'\n' || b == b'\r' {
+                pending_space = false;
+                if !at_line_start {
+                    out.push(b'\n');
+                    at_line_start = true;
+                }
+                continue;
+            }
+            if matches!(b, b' ' | b'\t' | 0x0B | 0x0C) {
+                if !at_line_start {
+                    pending_space = true;
+                }
+                continue;
+            }
+            if pending_space {
+                out.push(b' ');
+                pending_space = false;
+            }
+            out.push(b.to_ascii_lowercase());
+            at_line_start = false;
+        }
+        while out.last() == Some(&b'\n') {
+            out.pop();
+        }
+        // 全部输入均为有效 ASCII 字节，转换结果必然为合法 UTF-8。
+        return Cow::Owned(String::from_utf8(out).unwrap_or_default());
+    }
+
     let mut out = String::with_capacity(input.len());
     let mut pending_space = false;
     let mut at_line_start = true;
@@ -542,7 +603,7 @@ pub fn normalize_text(input: &str) -> String {
     while out.ends_with('\n') {
         out.pop();
     }
-    out
+    Cow::Owned(out)
 }
 
 const fn is_invisible_obfuscator(ch: char) -> bool {
