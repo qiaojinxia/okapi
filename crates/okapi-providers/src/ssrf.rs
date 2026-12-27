@@ -12,9 +12,12 @@
 //! - 已经建好的 keep-alive 连接不会重新解析，也就不会被收紧后的策略拦下，直到空闲回收；
 //!   它连的是当初校验过的地址，不是重绑定之后的新地址。
 
+use std::collections::HashMap;
 use std::io;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{LazyLock, RwLock};
+use std::time::{Duration, Instant};
 
 pub use okapi_domain::net::is_private_ip;
 
@@ -44,7 +47,15 @@ pub fn ensure_allowed(addrs: &[SocketAddr], allow_private: bool) -> io::Result<(
     }
 }
 
+const DNS_CACHE_TTL: Duration = Duration::from_secs(30);
+const DNS_CACHE_CAP: usize = 512;
+
+static DNS_CACHE: LazyLock<RwLock<HashMap<String, (Instant, Vec<IpAddr>)>>> =
+    LazyLock::new(|| RwLock::new(HashMap::new()));
+
 /// 解析并校验；返回的地址就是要连的地址。IP 字面量原样返回（保存时已查过，且不会重绑定）。
+/// 域名解析结果做 30s 短 TTL 缓存（命中后仍实时过当前 `allow_private` 策略），
+/// 消除每次新建上游连接时 `spawn_blocking` 调用系统 `getaddrinfo` 的阻塞与抖动。
 ///
 /// # Errors
 /// 解析失败，或结果被 [`ensure_allowed`] 拒绝。
@@ -53,8 +64,40 @@ pub async fn resolve_checked(host: &str, port: u16) -> io::Result<Vec<SocketAddr
     if let Ok(ip) = host.parse::<IpAddr>() {
         return Ok(vec![SocketAddr::new(ip, port)]);
     }
+    let allow = allow_private();
+    let now = Instant::now();
+    let cached_ips = {
+        let guard = DNS_CACHE
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard
+            .get(host)
+            .filter(|(ts, _)| now.saturating_duration_since(*ts) < DNS_CACHE_TTL)
+            .map(|(_, ips)| ips.clone())
+    };
+    if let Some(ips) = cached_ips {
+        let addrs: Vec<SocketAddr> = ips
+            .into_iter()
+            .map(|ip| SocketAddr::new(ip, port))
+            .collect();
+        ensure_allowed(&addrs, allow)?;
+        return Ok(addrs);
+    }
     let addrs: Vec<SocketAddr> = tokio::net::lookup_host((host, port)).await?.collect();
-    ensure_allowed(&addrs, allow_private())?;
+    ensure_allowed(&addrs, allow)?;
+    if !addrs.is_empty() {
+        let ips: Vec<IpAddr> = addrs.iter().map(SocketAddr::ip).collect();
+        let mut guard = DNS_CACHE
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if guard.len() >= DNS_CACHE_CAP {
+            guard.retain(|_, (ts, _)| now.saturating_duration_since(*ts) < DNS_CACHE_TTL);
+            if guard.len() >= DNS_CACHE_CAP {
+                guard.clear();
+            }
+        }
+        guard.insert(host.to_owned(), (now, ips));
+    }
     Ok(addrs)
 }
 

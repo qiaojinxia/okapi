@@ -51,6 +51,49 @@ impl CachedScript {
             other => other,
         }
     }
+
+    /// 并发批执行同一脚本（同任务内多路复用，免 `tokio::spawn` 开销并由 fred 自动合包写入）：
+    /// Cluster 跨槽安全，单条遇 `NOSCRIPT` 自动退回 `EVAL`，返回与输入同序的结果。
+    pub async fn eval_batch<R, K, A>(
+        &self,
+        client: &Client,
+        calls: Vec<(K, A)>,
+    ) -> Vec<Result<R, fred::error::Error>>
+    where
+        R: FromValue,
+        K: Into<MultipleKeys>,
+        A: TryInto<MultipleValues>,
+        A::Error: Into<fred::error::Error>,
+    {
+        use std::future::Future as _;
+        if calls.is_empty() {
+            return Vec::new();
+        }
+        let mut futs: Vec<_> = calls
+            .into_iter()
+            .map(|(k, a)| Box::pin(self.eval::<R, K, A>(client, k, a)))
+            .collect();
+        let mut results: Vec<Option<Result<R, fred::error::Error>>> =
+            (0..futs.len()).map(|_| None).collect();
+        std::future::poll_fn(|cx| {
+            let mut pending = false;
+            for (fut, slot) in futs.iter_mut().zip(results.iter_mut()) {
+                if slot.is_none() {
+                    match fut.as_mut().poll(cx) {
+                        std::task::Poll::Ready(res) => *slot = Some(res),
+                        std::task::Poll::Pending => pending = true,
+                    }
+                }
+            }
+            if pending {
+                std::task::Poll::Pending
+            } else {
+                std::task::Poll::Ready(())
+            }
+        })
+        .await;
+        results.into_iter().flatten().collect()
+    }
 }
 
 fn is_noscript(err: &fred::error::Error) -> bool {

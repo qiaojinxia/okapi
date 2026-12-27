@@ -568,14 +568,18 @@ pub fn guarded_direct_client() -> Result<reqwest::Client, UpstreamError> {
     build_client(None, ClientPolicy::Probe)
 }
 
-/// 批量任务专用 client：禁系统环境变量代理、禁重定向、禁自动重试，并在直连及 `socks5://`
-/// 本地解析模式下挂载 [`crate::ssrf::GuardedResolver`] 防 DNS 重绑定。
-pub(crate) fn build_batch_client(
-    proxy_url: Option<&str>,
-) -> Result<reqwest::Client, UpstreamError> {
+const BATCH_PROXIED_CAP: usize = 64;
+static BATCH_DIRECT_CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+static BATCH_PROXIED_CLIENTS: std::sync::LazyLock<
+    RwLock<HashMap<String, (Instant, reqwest::Client)>>,
+> = std::sync::LazyLock::new(|| RwLock::new(HashMap::new()));
+
+fn build_batch_client_uncached(proxy_url: Option<&str>) -> Result<reqwest::Client, UpstreamError> {
     let mut builder = reqwest::Client::builder()
         .no_proxy()
         .connect_timeout(CONNECT_TIMEOUT)
+        .tcp_nodelay(true)
+        .http2_adaptive_window(true)
         .timeout(Duration::from_mins(1))
         .redirect(reqwest::redirect::Policy::none())
         .retry(reqwest::retry::never());
@@ -592,6 +596,42 @@ pub(crate) fn build_batch_client(
     builder
         .build()
         .map_err(|e| UpstreamError::Channel(e.to_string()))
+}
+
+/// 批量任务专用 client：进程级按代理 URL 缓存复用连接池与 TLS 上下文，
+/// 禁系统环境变量代理、禁重定向、禁自动重试，并挂载 [`crate::ssrf::GuardedResolver`]。
+pub(crate) fn build_batch_client(
+    proxy_url: Option<&str>,
+) -> Result<reqwest::Client, UpstreamError> {
+    let Some(raw) = proxy_url else {
+        if let Some(client) = BATCH_DIRECT_CLIENT.get() {
+            return Ok(client.clone());
+        }
+        let built = build_batch_client_uncached(None)?;
+        return Ok(BATCH_DIRECT_CLIENT.get_or_init(|| built).clone());
+    };
+    let now = Instant::now();
+    if let Some(client) = BATCH_PROXIED_CLIENTS
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(raw)
+        .filter(|(ts, _)| now.saturating_duration_since(*ts) < PROXIED_IDLE)
+        .map(|(_, c)| c.clone())
+    {
+        return Ok(client);
+    }
+    let built = build_batch_client_uncached(Some(raw))?;
+    let mut guard = BATCH_PROXIED_CLIENTS
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if guard.len() >= BATCH_PROXIED_CAP {
+        guard.retain(|_, (ts, _)| now.saturating_duration_since(*ts) < PROXIED_IDLE);
+        if guard.len() >= BATCH_PROXIED_CAP {
+            guard.clear();
+        }
+    }
+    guard.insert(raw.to_owned(), (now, built.clone()));
+    Ok(built)
 }
 
 fn build_client(

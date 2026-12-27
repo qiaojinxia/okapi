@@ -31,9 +31,10 @@ impl Frame {
 }
 
 /// 增量解码器：字节流按任意边界切分喂入，返回本次凑齐的完整帧。
+/// 使用 `BytesMut::split_to` O(1) 切帧，消除 `Vec::drain` 每帧 memmove 搬运。
 #[derive(Default)]
 pub struct Decoder {
-    buf: Vec<u8>,
+    buf: bytes::BytesMut,
 }
 
 impl Decoder {
@@ -68,7 +69,7 @@ impl Decoder {
             if self.buf.len() < total {
                 break;
             }
-            let frame_bytes: Vec<u8> = self.buf.drain(..total).collect();
+            let frame_bytes = self.buf.split_to(total);
             let headers = parse_headers(&frame_bytes[PRELUDE_LEN..PRELUDE_LEN + headers_len])?;
             let payload = frame_bytes[PRELUDE_LEN + headers_len..total - TRAILER_LEN].to_vec();
             frames.push(Frame { headers, payload });

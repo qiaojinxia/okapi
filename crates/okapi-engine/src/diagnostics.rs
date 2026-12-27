@@ -22,11 +22,40 @@ pub struct Trace(Arc<Mutex<Data>>);
 struct Data {
     fields: Value,
     secrets: Vec<String>,
+    /// 延迟展开的 JSON 凭证原文：99.9% 成功请求免解析，仅出错需打码时按需提取内部密钥字段。
+    pending_json_secrets: Vec<String>,
     attempt_started: Option<Instant>,
     /// 当前这次尝试的起点，收尾后仍保留：响应头一到就收过一次尾，之后才发现失败（首字前的空流 /
     /// 流内错误）时，耗时要算到失败的时刻，不然诊断里写着 0.8 秒，整条请求其实等了 8 秒。
     attempt_origin: Option<Instant>,
     attempt_recorded: bool,
+}
+
+impl Data {
+    fn flush_json_secrets(&mut self) {
+        if self.pending_json_secrets.is_empty() {
+            return;
+        }
+        for raw in std::mem::take(&mut self.pending_json_secrets) {
+            if let Ok(value) = serde_json::from_str::<Value>(&raw) {
+                for key in [
+                    "access_token",
+                    "refresh_token",
+                    "api_key",
+                    "token",
+                    "secret",
+                    "private_key",
+                    "client_secret",
+                    "secret_access_key",
+                    "session_token",
+                ] {
+                    if let Some(secret) = value[key].as_str().filter(|s| !s.is_empty()) {
+                        self.secrets.push(secret.to_owned());
+                    }
+                }
+            }
+        }
+    }
 }
 
 tokio::task_local! { static CURRENT: Trace; }
@@ -66,6 +95,7 @@ impl Trace {
         Self(Arc::new(Mutex::new(Data {
             fields,
             secrets,
+            pending_json_secrets: Vec::new(),
             attempt_started: None,
             attempt_origin: None,
             attempt_recorded: false,
@@ -215,23 +245,9 @@ impl Trace {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if !candidate.credential.is_empty() && !data.secrets.contains(&candidate.credential) {
             data.secrets.push(candidate.credential.clone());
-            if let Ok(value) = serde_json::from_str::<Value>(&candidate.credential) {
-                // 云身份是一整份 JSON：上游只会回显其中某个字段，不会回显整份
-                for key in [
-                    "access_token",
-                    "refresh_token",
-                    "api_key",
-                    "token",
-                    "secret",
-                    "private_key",
-                    "client_secret",
-                    "secret_access_key",
-                    "session_token",
-                ] {
-                    if let Some(secret) = value[key].as_str().filter(|s| !s.is_empty()) {
-                        data.secrets.push(secret.to_owned());
-                    }
-                }
+            // 仅对 JSON 凭证登记延迟展开：成功请求零 JSON 解析，出错打码前再按需提取云凭证子字段。
+            if candidate.credential.trim_start().starts_with('{') {
+                data.pending_json_secrets.push(candidate.credential.clone());
             }
         }
         // 渠道自配的额外请求头常放第二把凭证（组织 token、网关密钥）：上游回显时同样打码。
@@ -302,7 +318,10 @@ impl Trace {
             .map(elapsed_ms)
             // 已经收过尾的尝试又失败了：以失败的时刻为准
             .or_else(|| error.and(data.attempt_origin).map(elapsed_ms));
-        let details = error.map(|err| error_details(err, &data.secrets));
+        let details = error.map(|err| {
+            data.flush_json_secrets();
+            error_details(err, &data.secrets)
+        });
         let category = error.and_then(|err| match err {
             UpstreamError::Status { status, body, .. } => Some(
                 okapi_providers::error_normalize::NormalizedError::parse(*status, body)

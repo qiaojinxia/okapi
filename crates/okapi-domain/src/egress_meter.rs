@@ -7,8 +7,9 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, RwLock};
 
-/// 一个代理的累计量（自上次 [`drain`] 起）。
+/// 一个代理的累计量（自上次 [`drain`] 起）；64 字节缓存行对齐消除多核伪共享。
 #[derive(Default)]
+#[repr(align(64))]
 pub struct Counter {
     up: AtomicU64,
     down: AtomicU64,

@@ -104,6 +104,10 @@ impl RoutingSnapshot {
             else {
                 continue;
             };
+            if out.capacity() < out.len() + idxs.len() {
+                out.reserve(idxs.len());
+                seen.reserve(idxs.len());
+            }
             let pool_rank = i32::try_from(rank).unwrap_or(i32::MAX);
             for &idx in idxs {
                 let entry = &self.entries[idx];
@@ -163,11 +167,7 @@ fn served_models(models: &serde_json::Value, subset: Option<&serde_json::Value>)
 }
 
 #[derive(sqlx::FromRow)]
-struct SnapshotRow {
-    pool_code: String,
-    pool_role: String,
-    pool_tags: serde_json::Value,
-    pool_model_filter: Option<serde_json::Value>,
+struct ActiveChannelRow {
     channel_id: i64,
     channel_name: String,
     provider: String,
@@ -193,12 +193,16 @@ struct SnapshotRow {
     channel_egress_mode: Option<String>,
     channel_egress_proxy_id: Option<i64>,
     channel_egress_group_code: Option<String>,
-    key_egress_proxy_id: Option<i64>,
     extra_headers: Option<serde_json::Value>,
     capabilities: serde_json::Value,
     cost_milli: i64,
     retry_policy: Option<serde_json::Value>,
+}
+
+#[derive(sqlx::FromRow)]
+struct ActiveKeyRow {
     channel_key_id: i64,
+    channel_id: i64,
     weight: i32,
     max_concurrency: Option<i32>,
     rpm_limit: Option<i32>,
@@ -206,6 +210,18 @@ struct SnapshotRow {
     model_subset: Option<serde_json::Value>,
     cooldown_until: Option<DateTime<Utc>>,
     credential_ciphertext: Vec<u8>,
+    key_egress_proxy_id: Option<i64>,
+}
+
+#[derive(sqlx::FromRow)]
+struct EnabledPoolChannelRow {
+    pool_code: String,
+    channel_id: i64,
+    pool_role: String,
+    pool_tags: serde_json::Value,
+    pool_model_filter: Option<serde_json::Value>,
+    priority_override: Option<i32>,
+    weight_override: Option<i32>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -306,85 +322,106 @@ fn open_cached(
 }
 
 struct SnapshotInputs {
-    rows: Vec<SnapshotRow>,
+    channels: Vec<ActiveChannelRow>,
+    keys: Vec<ActiveKeyRow>,
+    pool_channels: Vec<EnabledPoolChannelRow>,
     egress_default: EgressDefault,
     proxies_by_id: HashMap<i64, HealthyProxyRow>,
     groups: HashMap<String, ProxyGroupTopology>,
 }
 
+/// 分表并行拉取活跃渠道、密钥与池绑定（反笛卡尔积）：避免每个渠道的 14 个 JSONB 字段随 `keys × pools` 重复传输与解析。
+#[allow(clippy::too_many_lines)]
 async fn fetch_snapshot_inputs(pool: &PgPool) -> Result<SnapshotInputs, StoreError> {
-    let (rows, healthy_proxies, group_rows, default_setting) = tokio::try_join!(
-        sqlx::query_as::<_, SnapshotRow>(
-            r"
-            SELECT pc.pool_code,
-                   pc.role AS pool_role,
-                   pc.tags AS pool_tags,
-                   pc.model_filter AS pool_model_filter,
-                   c.id AS channel_id,
-                   c.name AS channel_name,
-                   c.provider,
-                   c.api_base,
-                   c.models,
-                   COALESCE(pc.priority_override, c.priority) AS priority,
-                   c.trust_upstream_usage,
-                   c.model_mapping,
-                   COALESCE((c.settings ->> 'thinking_to_content')::boolean, false) AS thinking_to_content,
-                   COALESCE((c.settings ->> 'bill_by_response_model')::boolean, false) AS bill_by_response_model,
-                   c.settings -> 'strip_request_fields' AS strip_request_fields,
-                   c.settings -> 'inject_request_fields' AS inject_request_fields,
-                   c.settings -> 'allowed_clients' AS allowed_clients,
-                   c.settings -> 'request_overrides' AS request_overrides,
-                   c.settings -> 'status_code_mapping' AS status_code_mapping,
-                   c.settings -> 'advanced_routes' AS advanced_routes,
-                   (c.settings ->> 'responses_native')::boolean AS responses_native,
-                   NULLIF(c.settings ->> 'tool_loss_policy', '') AS tool_loss_policy,
-                   NULLIF(c.settings ->> 'api_version', '') AS api_version,
-                   NULLIF(c.settings ->> 'aws_region', '') AS aws_region,
-                   NULLIF(c.settings ->> 'oauth_token_url', '') AS oauth_token_url,
-                   c.settings -> 'extensions' AS extensions,
-                   c.egress_mode AS channel_egress_mode,
-                   c.egress_proxy_id AS channel_egress_proxy_id,
-                   c.egress_group_code AS channel_egress_group_code,
-                   ck.egress_proxy_id AS key_egress_proxy_id,
-                   c.settings -> 'extra_headers' AS extra_headers,
-                   c.capabilities,
-                   GREATEST(COALESCE((c.upstream_unit_cost ->> 'relative_cost_milli')::bigint, 1000), 0) AS cost_milli,
-                   c.retry_policy,
-                   ck.id AS channel_key_id,
-                   COALESCE(pc.weight_override, ck.weight) AS weight,
-                   ck.max_concurrency,
-                   ck.rpm_limit,
-                   ck.daily_spend_cap_micro,
-                   ck.model_subset,
-                   ck.cooldown_until,
-                   ck.credential_ciphertext
-            FROM channels c
-            JOIN channel_keys ck ON ck.channel_id = c.id
-            JOIN pool_channels pc ON pc.channel_id = c.id AND pc.enabled = true
-            WHERE c.status = 1
-              AND c.deleted_at IS NULL
-              AND ck.status = 1
-            ",
-        )
-        .fetch_all(pool),
-        sqlx::query_as::<_, HealthyProxyRow>(
-            "SELECT id, url_ciphertext, max_concurrency \
-             FROM proxies \
-             WHERE status = 1 AND (cooldown_until IS NULL OR cooldown_until <= now())",
-        )
-        .fetch_all(pool),
-        sqlx::query_as::<_, ProxyGroupMemberRow>(
-            "SELECT g.code, g.mode, m.proxy_id, m.priority, m.weight \
-             FROM proxy_groups g \
-             LEFT JOIN proxy_group_members m ON m.group_code = g.code \
-             ORDER BY g.code, m.priority DESC NULLS LAST, m.proxy_id",
-        )
-        .fetch_all(pool),
-        sqlx::query_scalar::<_, serde_json::Value>(
-            "SELECT value FROM settings WHERE key = 'egress_default'",
-        )
-        .fetch_optional(pool),
-    )?;
+    let (channels, keys, pool_channels, healthy_proxies, group_rows, default_setting) =
+        tokio::try_join!(
+            sqlx::query_as::<_, ActiveChannelRow>(
+                r"
+                SELECT c.id AS channel_id,
+                       c.name AS channel_name,
+                       c.provider,
+                       c.api_base,
+                       c.models,
+                       c.priority,
+                       c.trust_upstream_usage,
+                       c.model_mapping,
+                       COALESCE((c.settings ->> 'thinking_to_content')::boolean, false) AS thinking_to_content,
+                       COALESCE((c.settings ->> 'bill_by_response_model')::boolean, false) AS bill_by_response_model,
+                       c.settings -> 'strip_request_fields' AS strip_request_fields,
+                       c.settings -> 'inject_request_fields' AS inject_request_fields,
+                       c.settings -> 'allowed_clients' AS allowed_clients,
+                       c.settings -> 'request_overrides' AS request_overrides,
+                       c.settings -> 'status_code_mapping' AS status_code_mapping,
+                       c.settings -> 'advanced_routes' AS advanced_routes,
+                       (c.settings ->> 'responses_native')::boolean AS responses_native,
+                       NULLIF(c.settings ->> 'tool_loss_policy', '') AS tool_loss_policy,
+                       NULLIF(c.settings ->> 'api_version', '') AS api_version,
+                       NULLIF(c.settings ->> 'aws_region', '') AS aws_region,
+                       NULLIF(c.settings ->> 'oauth_token_url', '') AS oauth_token_url,
+                       c.settings -> 'extensions' AS extensions,
+                       c.egress_mode AS channel_egress_mode,
+                       c.egress_proxy_id AS channel_egress_proxy_id,
+                       c.egress_group_code AS channel_egress_group_code,
+                       c.settings -> 'extra_headers' AS extra_headers,
+                       c.capabilities,
+                       GREATEST(COALESCE((c.upstream_unit_cost ->> 'relative_cost_milli')::bigint, 1000), 0) AS cost_milli,
+                       c.retry_policy
+                FROM channels c
+                WHERE c.status = 1 AND c.deleted_at IS NULL
+                ",
+            )
+            .fetch_all(pool),
+            sqlx::query_as::<_, ActiveKeyRow>(
+                r"
+                SELECT ck.id AS channel_key_id,
+                       ck.channel_id,
+                       ck.weight,
+                       ck.max_concurrency,
+                       ck.rpm_limit,
+                       ck.daily_spend_cap_micro,
+                       ck.model_subset,
+                       ck.cooldown_until,
+                       ck.credential_ciphertext,
+                       ck.egress_proxy_id AS key_egress_proxy_id
+                FROM channel_keys ck
+                JOIN channels c ON c.id = ck.channel_id
+                WHERE c.status = 1 AND c.deleted_at IS NULL AND ck.status = 1
+                ",
+            )
+            .fetch_all(pool),
+            sqlx::query_as::<_, EnabledPoolChannelRow>(
+                r"
+                SELECT pc.pool_code,
+                       pc.channel_id,
+                       pc.role AS pool_role,
+                       pc.tags AS pool_tags,
+                       pc.model_filter AS pool_model_filter,
+                       pc.priority_override,
+                       pc.weight_override
+                FROM pool_channels pc
+                JOIN channels c ON c.id = pc.channel_id
+                WHERE c.status = 1 AND c.deleted_at IS NULL AND pc.enabled = true
+                ",
+            )
+            .fetch_all(pool),
+            sqlx::query_as::<_, HealthyProxyRow>(
+                "SELECT id, url_ciphertext, max_concurrency \
+                 FROM proxies \
+                 WHERE status = 1 AND (cooldown_until IS NULL OR cooldown_until <= now())",
+            )
+            .fetch_all(pool),
+            sqlx::query_as::<_, ProxyGroupMemberRow>(
+                "SELECT g.code, g.mode, m.proxy_id, m.priority, m.weight \
+                 FROM proxy_groups g \
+                 LEFT JOIN proxy_group_members m ON m.group_code = g.code \
+                 ORDER BY g.code, m.priority DESC NULLS LAST, m.proxy_id",
+            )
+            .fetch_all(pool),
+            sqlx::query_scalar::<_, serde_json::Value>(
+                "SELECT value FROM settings WHERE key = 'egress_default'",
+            )
+            .fetch_optional(pool),
+        )?;
     let egress_default = EgressDefault::from_setting(default_setting.as_ref());
     let proxies_by_id = healthy_proxies.into_iter().map(|p| (p.id, p)).collect();
     let mut groups: HashMap<String, ProxyGroupTopology> = HashMap::new();
@@ -402,7 +439,9 @@ async fn fetch_snapshot_inputs(pool: &PgPool) -> Result<SnapshotInputs, StoreErr
         }
     }
     Ok(SnapshotInputs {
-        rows,
+        channels,
+        keys,
+        pool_channels,
         egress_default,
         proxies_by_id,
         groups,
@@ -411,16 +450,17 @@ async fn fetch_snapshot_inputs(pool: &PgPool) -> Result<SnapshotInputs, StoreErr
 
 /// 按 `channel_egress + egress_pick(healthy_only = true)` 口径判定出口计划；无可用健康出口返回 `None`。
 fn plan_egress<'a>(
-    r: &'a SnapshotRow,
+    ch: &'a ParsedChannel,
+    key_egress_proxy_id: Option<i64>,
     default: &'a EgressDefault,
     proxies: &HashMap<i64, HealthyProxyRow>,
     groups: &HashMap<String, ProxyGroupTopology>,
 ) -> Option<EgressPlan<'a>> {
-    let (eff_mode, eff_proxy_id, eff_group_code) = match r.channel_egress_mode.as_deref() {
+    let (eff_mode, eff_proxy_id, eff_group_code) = match ch.channel_egress_mode.as_deref() {
         Some(mode) => (
             mode,
-            r.channel_egress_proxy_id,
-            r.channel_egress_group_code.as_deref(),
+            ch.channel_egress_proxy_id,
+            ch.channel_egress_group_code.as_deref(),
         ),
         None => (
             default.mode.as_str(),
@@ -438,7 +478,7 @@ fn plan_egress<'a>(
             let group = groups.get(code)?;
             match group.mode.as_str() {
                 "pinned" => {
-                    let pid = r.key_egress_proxy_id?;
+                    let pid = key_egress_proxy_id?;
                     (proxies.contains_key(&pid)
                         && group.members.iter().any(|(id, _, _)| *id == pid))
                     .then_some(EgressPlan::Single(pid))
@@ -546,110 +586,220 @@ fn parse_string_list_setting(
     .unwrap_or_default()
 }
 
-fn build_candidate(
-    r: SnapshotRow,
-    credential: String,
-    egress: ResolvedEgress,
-) -> (String, Option<DateTime<Utc>>, ChannelCandidate) {
-    let responses_native = responses_native_for(&r.provider, r.responses_native);
-    let (same_key_retries, first_output_timeout_secs) = retry_knobs(r.retry_policy.as_ref());
-    let pool_tags: Vec<String> = serde_json::from_value(r.pool_tags).unwrap_or_default();
-    let pool_model_filter: Option<Vec<String>> = r
-        .pool_model_filter
-        .and_then(|v| serde_json::from_value(v).ok());
-    let allowed_clients =
-        parse_string_list_setting(r.allowed_clients, r.channel_id, "allowed_clients");
-    let strip_request_fields =
-        parse_string_list_setting(r.strip_request_fields, r.channel_id, "strip_request_fields");
-    let candidate = ChannelCandidate {
-        api_version: r.api_version,
-        aws_region: r.aws_region,
-        oauth_token_url: r.oauth_token_url,
-        extensions: r.extensions.unwrap_or_default(),
-        proxy_url: egress.proxy_url,
-        egress_proxy_id: egress.proxy_id,
-        egress_max_concurrency: egress.proxy_id.and(egress.max_concurrency),
-        egress_rotation: egress.rotation,
-        extra_headers: extra_headers_from(r.extra_headers),
-        channel_id: r.channel_id,
-        channel_key_id: r.channel_key_id,
-        channel_name: r.channel_name,
-        provider: r.provider,
-        api_base: r.api_base,
-        credential,
-        priority: r.priority,
-        weight: r.weight,
-        trust_upstream_usage: r.trust_upstream_usage,
-        max_concurrency: r.max_concurrency,
-        rpm_limit: r.rpm_limit,
-        daily_spend_cap_micro: r.daily_spend_cap_micro,
-        model_mapping: r.model_mapping,
-        thinking_to_content: r.thinking_to_content,
-        bill_by_response_model: r.bill_by_response_model,
-        strip_request_fields,
-        allowed_clients,
-        inject_request_fields: r
-            .inject_request_fields
-            .and_then(|v| v.as_object().cloned())
-            .unwrap_or_default(),
-        request_overrides: r.request_overrides.unwrap_or(serde_json::Value::Null),
-        status_code_mapping: r.status_code_mapping.unwrap_or(serde_json::Value::Null),
-        advanced_routes: r.advanced_routes.unwrap_or(serde_json::Value::Null),
-        responses_native,
-        tool_loss_policy: r.tool_loss_policy,
-        capabilities: r.capabilities,
-        cost_milli: r.cost_milli,
-        same_key_retries,
-        first_output_timeout_secs,
-        pool_rank: 0,
-        pool_role: r.pool_role,
-        pool_tags,
-        pool_model_filter,
-        count_in_flight: false,
-        warm_affinity: false,
-    };
-    (r.pool_code, r.cooldown_until, candidate)
+#[allow(clippy::struct_excessive_bools)]
+struct ParsedChannel {
+    channel_id: i64,
+    channel_name: String,
+    provider: String,
+    api_base: Option<String>,
+    models: serde_json::Value,
+    priority: i32,
+    trust_upstream_usage: bool,
+    model_mapping: serde_json::Value,
+    thinking_to_content: bool,
+    bill_by_response_model: bool,
+    strip_request_fields: Vec<String>,
+    inject_request_fields: serde_json::Map<String, serde_json::Value>,
+    allowed_clients: Vec<String>,
+    request_overrides: serde_json::Value,
+    status_code_mapping: serde_json::Value,
+    advanced_routes: serde_json::Value,
+    responses_native: bool,
+    tool_loss_policy: Option<String>,
+    api_version: Option<String>,
+    aws_region: Option<String>,
+    oauth_token_url: Option<String>,
+    extensions: serde_json::Value,
+    channel_egress_mode: Option<String>,
+    channel_egress_proxy_id: Option<i64>,
+    channel_egress_group_code: Option<String>,
+    extra_headers: Vec<(String, String)>,
+    capabilities: serde_json::Value,
+    cost_milli: i64,
+    same_key_retries: i32,
+    first_output_timeout_secs: Option<u64>,
 }
 
-/// 并行拉取全站活跃渠道 × 密钥 × 启用的池成员与健康代理拓扑，在内存中一次性解析与解密，
-/// 避免在笛卡尔行集上逐行调用 `VOLATILE` 函数 `egress_pick` 与重复 JSON 聚合/解密。
+impl ParsedChannel {
+    fn from_row(r: ActiveChannelRow) -> Self {
+        let responses_native = responses_native_for(&r.provider, r.responses_native);
+        let (same_key_retries, first_output_timeout_secs) = retry_knobs(r.retry_policy.as_ref());
+        let allowed_clients =
+            parse_string_list_setting(r.allowed_clients, r.channel_id, "allowed_clients");
+        let strip_request_fields =
+            parse_string_list_setting(r.strip_request_fields, r.channel_id, "strip_request_fields");
+        Self {
+            channel_id: r.channel_id,
+            channel_name: r.channel_name,
+            provider: r.provider,
+            api_base: r.api_base,
+            models: r.models,
+            priority: r.priority,
+            trust_upstream_usage: r.trust_upstream_usage,
+            model_mapping: r.model_mapping,
+            thinking_to_content: r.thinking_to_content,
+            bill_by_response_model: r.bill_by_response_model,
+            strip_request_fields,
+            inject_request_fields: r
+                .inject_request_fields
+                .and_then(|v| v.as_object().cloned())
+                .unwrap_or_default(),
+            allowed_clients,
+            request_overrides: r.request_overrides.unwrap_or(serde_json::Value::Null),
+            status_code_mapping: r.status_code_mapping.unwrap_or(serde_json::Value::Null),
+            advanced_routes: r.advanced_routes.unwrap_or(serde_json::Value::Null),
+            responses_native,
+            tool_loss_policy: r.tool_loss_policy,
+            api_version: r.api_version,
+            aws_region: r.aws_region,
+            oauth_token_url: r.oauth_token_url,
+            extensions: r.extensions.unwrap_or_default(),
+            channel_egress_mode: r.channel_egress_mode,
+            channel_egress_proxy_id: r.channel_egress_proxy_id,
+            channel_egress_group_code: r.channel_egress_group_code,
+            extra_headers: extra_headers_from(r.extra_headers),
+            capabilities: r.capabilities,
+            cost_milli: r.cost_milli,
+            same_key_retries,
+            first_output_timeout_secs,
+        }
+    }
+}
+
+struct ParsedPoolChannel {
+    pool_code: String,
+    pool_role: String,
+    pool_tags: Vec<String>,
+    pool_model_filter: Option<Vec<String>>,
+    priority_override: Option<i32>,
+    weight_override: Option<i32>,
+}
+
+fn build_candidate(
+    ch: &ParsedChannel,
+    key: &ActiveKeyRow,
+    pc: &ParsedPoolChannel,
+    credential: String,
+    egress: &ResolvedEgress,
+) -> ChannelCandidate {
+    ChannelCandidate {
+        api_version: ch.api_version.clone(),
+        aws_region: ch.aws_region.clone(),
+        oauth_token_url: ch.oauth_token_url.clone(),
+        extensions: ch.extensions.clone(),
+        proxy_url: egress.proxy_url.clone(),
+        egress_proxy_id: egress.proxy_id,
+        egress_max_concurrency: egress.proxy_id.and(egress.max_concurrency),
+        egress_rotation: egress.rotation.clone(),
+        extra_headers: ch.extra_headers.clone(),
+        channel_id: ch.channel_id,
+        channel_key_id: key.channel_key_id,
+        channel_name: ch.channel_name.clone(),
+        provider: ch.provider.clone(),
+        api_base: ch.api_base.clone(),
+        credential,
+        priority: pc.priority_override.unwrap_or(ch.priority),
+        weight: pc.weight_override.unwrap_or(key.weight),
+        trust_upstream_usage: ch.trust_upstream_usage,
+        max_concurrency: key.max_concurrency,
+        rpm_limit: key.rpm_limit,
+        daily_spend_cap_micro: key.daily_spend_cap_micro,
+        model_mapping: ch.model_mapping.clone(),
+        thinking_to_content: ch.thinking_to_content,
+        bill_by_response_model: ch.bill_by_response_model,
+        strip_request_fields: ch.strip_request_fields.clone(),
+        allowed_clients: ch.allowed_clients.clone(),
+        inject_request_fields: ch.inject_request_fields.clone(),
+        request_overrides: ch.request_overrides.clone(),
+        status_code_mapping: ch.status_code_mapping.clone(),
+        advanced_routes: ch.advanced_routes.clone(),
+        responses_native: ch.responses_native,
+        tool_loss_policy: ch.tool_loss_policy.clone(),
+        capabilities: ch.capabilities.clone(),
+        cost_milli: ch.cost_milli,
+        same_key_retries: ch.same_key_retries,
+        first_output_timeout_secs: ch.first_output_timeout_secs,
+        pool_rank: 0,
+        pool_role: pc.pool_role.clone(),
+        pool_tags: pc.pool_tags.clone(),
+        pool_model_filter: pc.pool_model_filter.clone(),
+        count_in_flight: false,
+        warm_affinity: false,
+    }
+}
+
+/// 分表并行拉取全站活跃渠道、密钥、池成员与健康代理拓扑，每渠道仅解析一次 JSONB 配置、每把密钥仅解密一次，
+/// 消除 `channels × keys × pools` 笛卡尔积 SQL 传输与重复 JSON 解析。
+#[allow(clippy::too_many_lines)]
 pub async fn load_routing_snapshot(
     pool: &PgPool,
     master_key: Option<&str>,
 ) -> Result<RoutingSnapshot, StoreError> {
     let inputs = fetch_snapshot_inputs(pool).await?;
-    let mut decrypted_keys: HashMap<i64, String> = HashMap::new();
+    let channels_by_id: HashMap<i64, ParsedChannel> = inputs
+        .channels
+        .into_iter()
+        .map(|row| (row.channel_id, ParsedChannel::from_row(row)))
+        .collect();
+    let mut pools_by_channel: HashMap<i64, Vec<ParsedPoolChannel>> = HashMap::new();
+    for row in inputs.pool_channels {
+        let pool_tags: Vec<String> = serde_json::from_value(row.pool_tags).unwrap_or_default();
+        let pool_model_filter: Option<Vec<String>> = row
+            .pool_model_filter
+            .and_then(|v| serde_json::from_value(v).ok());
+        pools_by_channel
+            .entry(row.channel_id)
+            .or_default()
+            .push(ParsedPoolChannel {
+                pool_code: row.pool_code,
+                pool_role: row.pool_role,
+                pool_tags,
+                pool_model_filter,
+                priority_override: row.priority_override,
+                weight_override: row.weight_override,
+            });
+    }
+
+    let mut decrypted_keys: HashMap<i64, String> = HashMap::with_capacity(inputs.keys.len());
     let mut egress_cache = EgressDecryptCache::default();
-    let mut items = Vec::with_capacity(inputs.rows.len());
+    let mut items = Vec::with_capacity(inputs.keys.len());
     let mut candidate_rows = 0_usize;
     let mut first_row_error: Option<StoreError> = None;
-    for r in inputs.rows {
+
+    for key in inputs.keys {
+        let Some(ch) = channels_by_id.get(&key.channel_id) else {
+            continue;
+        };
+        let Some(memberships) = pools_by_channel.get(&key.channel_id) else {
+            continue;
+        };
         let Some(plan) = plan_egress(
-            &r,
+            ch,
+            key.key_egress_proxy_id,
             &inputs.egress_default,
             &inputs.proxies_by_id,
             &inputs.groups,
         ) else {
             continue;
         };
-        let models = served_models(&r.models, r.model_subset.as_ref());
+        let models = served_models(&ch.models, key.model_subset.as_ref());
         if models.is_empty() {
             continue;
         }
-        candidate_rows += 1;
+        candidate_rows += memberships.len();
         // 故障隔离：单把损坏/密文不可解的密钥不得拖垮全站健康渠道快照；仅当所有活跃行全部失败
         // （例如全局 master_key 缺失或配错）时才 fail-closed 向上报错。
         let credential = match open_cached(
             &mut decrypted_keys,
-            r.channel_key_id,
-            &r.credential_ciphertext,
+            key.channel_key_id,
+            &key.credential_ciphertext,
             master_key,
         ) {
             Ok(cred) => cred,
             Err(error) => {
                 tracing::error!(
-                    channel_id = r.channel_id,
-                    channel_key_id = r.channel_key_id,
+                    channel_id = ch.channel_id,
+                    channel_key_id = key.channel_key_id,
                     %error,
                     "skipping unreadable channel key credential in routing snapshot"
                 );
@@ -673,13 +823,25 @@ pub async fn load_routing_snapshot(
                 } else {
                     "skipping channel key with unreadable egress credential in routing snapshot"
                 };
-                tracing::error!(channel_id = r.channel_id, channel_key_id = r.channel_key_id, %error, "{msg}");
+                tracing::error!(
+                    channel_id = ch.channel_id,
+                    channel_key_id = key.channel_key_id,
+                    %error,
+                    "{msg}"
+                );
                 first_row_error.get_or_insert(error);
                 continue;
             }
         };
-        let (pool_code, cooldown_until, candidate) = build_candidate(r, credential, egress);
-        items.push((pool_code, models, cooldown_until, candidate));
+        for pc in memberships {
+            let candidate = build_candidate(ch, &key, pc, credential.clone(), &egress);
+            items.push((
+                pc.pool_code.clone(),
+                models.clone(),
+                key.cooldown_until,
+                candidate,
+            ));
+        }
     }
     if candidate_rows > 0
         && items.is_empty()

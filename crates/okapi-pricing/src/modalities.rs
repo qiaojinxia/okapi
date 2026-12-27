@@ -164,8 +164,8 @@ impl ModalityRatios {
 
 impl Serialize for ModalityRatios {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut values = serde_json::Map::new();
-        for (name, rate) in [
+        use serde::ser::SerializeMap as _;
+        let entries = [
             ("image_cache_read", self.image_cache_read),
             ("audio_cache_read", self.audio_cache_read),
             ("image_cache_write", self.image_cache_write),
@@ -173,17 +173,18 @@ impl Serialize for ModalityRatios {
             ("image_output", self.image_output),
             ("cache_write_5m", self.cache_write_5m),
             ("cache_write_1h", self.cache_write_1h),
-        ] {
+        ];
+        let count = entries.iter().filter(|(_, rate)| rate.is_some()).count();
+        let mut map = serializer.serialize_map(Some(count))?;
+        let mut buf = [0u8; 32];
+        for (name, rate) in entries {
             if let Some(rate) = rate {
-                values.insert(
-                    name.into(),
-                    Value::Number(
-                        serde_json::Number::from_str(&rate.to_string())
-                            .map_err(S::Error::custom)?,
-                    ),
-                );
+                let literal =
+                    okapi_domain::money::format_scaled_1e6_buf(rate.as_scaled(), &mut buf);
+                let num = serde_json::Number::from_str(literal).map_err(S::Error::custom)?;
+                map.serialize_entry(name, &num)?;
             }
         }
-        values.serialize(serializer)
+        map.end()
     }
 }

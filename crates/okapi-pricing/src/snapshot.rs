@@ -25,7 +25,11 @@ fn ser_decimal<S: Serializer>(literal: &str, serializer: S) -> Result<S::Ok, S::
 // serde 的 serialize_with 契约固定按引用传字段。
 #[allow(clippy::trivially_copy_pass_by_ref)]
 fn ser_ratio<S: Serializer>(ratio: &RatioFp, serializer: S) -> Result<S::Ok, S::Error> {
-    ser_decimal(&ratio.to_string(), serializer)
+    let mut buf = [0u8; 32];
+    ser_decimal(
+        okapi_domain::money::format_scaled_1e6_buf(ratio.as_scaled(), &mut buf),
+        serializer,
+    )
 }
 
 // serde 的 serialize_with 契约固定传 `&Option<T>`，此处不适用 ref_option 建议。
@@ -40,7 +44,13 @@ fn ser_ratio_opt<S: Serializer>(ratio: &Option<RatioFp>, serializer: S) -> Resul
 #[allow(clippy::ref_option)]
 fn ser_usd_opt<S: Serializer>(money: &Option<Money>, serializer: S) -> Result<S::Ok, S::Error> {
     match money {
-        Some(inner) => ser_decimal(&inner.to_usd_string(), serializer),
+        Some(inner) => {
+            let mut buf = [0u8; 32];
+            ser_decimal(
+                okapi_domain::money::format_scaled_1e6_buf(inner.as_micros(), &mut buf),
+                serializer,
+            )
+        }
         None => serializer.serialize_none(),
     }
 }

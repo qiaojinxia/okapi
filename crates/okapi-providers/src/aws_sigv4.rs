@@ -101,8 +101,8 @@ pub fn sign(creds: &AwsCredentials, p: &SignParams<'_>) -> Vec<(String, String)>
         "AWS4-HMAC-SHA256\n{amz_date}\n{scope}\n{}",
         hex::encode(Sha256::digest(canonical_request.as_bytes()))
     );
-    let signing_key = derive_signing_key(&creds.secret_access_key, &date, p.region, p.service);
-    let signature = hex::encode(hmac(&signing_key, string_to_sign.as_bytes()));
+    let signing_key = cached_signing_key(&creds.secret_access_key, &date, p.region, p.service);
+    let signature = hex::encode(hmac_array(&signing_key, string_to_sign.as_bytes()));
 
     let mut out = vec![
         ("x-amz-date".to_owned(), amz_date),
@@ -129,16 +129,60 @@ pub fn payload_hash(payload: &[u8]) -> String {
 /// `kSigning = HMAC(HMAC(HMAC(HMAC("AWS4"+secret, date), region), service), "aws4_request")`。
 #[must_use]
 pub fn derive_signing_key(secret: &str, date: &str, region: &str, service: &str) -> Vec<u8> {
-    let k_date = hmac(format!("AWS4{secret}").as_bytes(), date.as_bytes());
-    let k_region = hmac(&k_date, region.as_bytes());
-    let k_service = hmac(&k_region, service.as_bytes());
-    hmac(&k_service, b"aws4_request")
+    derive_signing_key_array(secret, date, region, service).to_vec()
 }
 
-fn hmac(key: &[u8], data: &[u8]) -> Vec<u8> {
+fn derive_signing_key_array(secret: &str, date: &str, region: &str, service: &str) -> [u8; 32] {
+    let mut initial = Vec::with_capacity(4 + secret.len());
+    initial.extend_from_slice(b"AWS4");
+    initial.extend_from_slice(secret.as_bytes());
+    let k_date = hmac_array(&initial, date.as_bytes());
+    let k_region = hmac_array(&k_date, region.as_bytes());
+    let k_service = hmac_array(&k_region, service.as_bytes());
+    hmac_array(&k_service, b"aws4_request")
+}
+
+/// 按 `(secret, date, region, service)` 的 SHA-256 指纹缓存日级 SigV4 派生密钥，
+/// 避免每次 Bedrock 请求重算 4 次 HMAC-SHA256 与 5 次堆分配。
+fn cached_signing_key(secret: &str, date: &str, region: &str, service: &str) -> [u8; 32] {
+    use std::collections::HashMap;
+    use std::sync::{LazyLock, RwLock};
+    const CAP: usize = 64;
+    static CACHE: LazyLock<RwLock<HashMap<[u8; 32], [u8; 32]>>> =
+        LazyLock::new(|| RwLock::new(HashMap::new()));
+
+    let mut hasher = Sha256::new();
+    hasher.update(secret.as_bytes());
+    hasher.update(b"\0");
+    hasher.update(date.as_bytes());
+    hasher.update(b"\0");
+    hasher.update(region.as_bytes());
+    hasher.update(b"\0");
+    hasher.update(service.as_bytes());
+    let fingerprint: [u8; 32] = hasher.finalize().into();
+
+    if let Some(&hit) = CACHE
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(&fingerprint)
+    {
+        return hit;
+    }
+    let derived = derive_signing_key_array(secret, date, region, service);
+    let mut guard = CACHE
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if guard.len() >= CAP {
+        guard.clear();
+    }
+    guard.insert(fingerprint, derived);
+    derived
+}
+
+fn hmac_array(key: &[u8], data: &[u8]) -> [u8; 32] {
     let mut mac = HmacSha256::new_from_slice(key).expect("HMAC 接受任意长度密钥，构造不会失败");
     mac.update(data);
-    mac.finalize().into_bytes().to_vec()
+    mac.finalize().into_bytes().into()
 }
 
 /// RFC 3986 非保留字符不编，其余按字节 `%XX`（大写）。

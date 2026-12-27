@@ -30,6 +30,7 @@ const TOKEN_TIMEOUT: Duration = Duration::from_secs(20);
 const REFRESH_MARGIN_SECS: i64 = 300;
 const JWT_TTL_SECS: i64 = 3600;
 
+#[derive(Clone)]
 struct CachedToken {
     token: String,
     expires_at: i64,
@@ -40,7 +41,8 @@ type TokenEntry = Arc<tokio::sync::Mutex<Option<CachedToken>>>;
 #[derive(Clone)]
 pub struct VertexUpstream {
     pub(crate) http: crate::http::HttpPool,
-    tokens: Arc<tokio::sync::Mutex<HashMap<String, TokenEntry>>>,
+    hot_tokens: Arc<std::sync::RwLock<HashMap<[u8; 32], CachedToken>>>,
+    tokens: Arc<tokio::sync::Mutex<HashMap<[u8; 32], TokenEntry>>>,
 }
 
 /// 该模型在 Vertex 上归 anthropic publisher（其余按 google / Gemini 形状）。
@@ -138,6 +140,7 @@ impl VertexUpstream {
     pub fn with_http(http: crate::http::HttpPool) -> Self {
         Self {
             http,
+            hot_tokens: Arc::new(std::sync::RwLock::new(HashMap::new())),
             tokens: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
         }
     }
@@ -148,11 +151,26 @@ impl VertexUpstream {
         credential: &str,
         outbound: &crate::http::Outbound,
     ) -> Result<String, UpstreamError> {
+        // 非 JSON 凭证直接当现成 access token（免解析、免哈希）
+        if !credential.trim_start().starts_with('{') {
+            return Ok(credential.trim().to_owned());
+        }
+        let cache_key: [u8; 32] = Sha256::digest(credential.as_bytes()).into();
+        let now = chrono::Utc::now().timestamp();
+        // 热路径快查：先读同步 RwLock，命中时跳过 2.3 KB ServiceAccount JSON 解析与两把异步锁。
+        if let Some(token) = self
+            .hot_tokens
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&cache_key)
+            .filter(|hit| hit.expires_at.saturating_sub(now) > REFRESH_MARGIN_SECS)
+            .map(|hit| hit.token.clone())
+        {
+            return Ok(token);
+        }
         let Some(sa) = ServiceAccount::parse(credential) else {
             return Ok(credential.trim().to_owned());
         };
-        let cache_key = hex::encode(Sha256::digest(credential.as_bytes()));
-        let now = chrono::Utc::now().timestamp();
         let entry = {
             let mut cache = self.tokens.lock().await;
             Arc::clone(
@@ -206,10 +224,15 @@ impl VertexUpstream {
             .get("expires_in")
             .and_then(Value::as_i64)
             .unwrap_or(JWT_TTL_SECS);
-        *cached = Some(CachedToken {
+        let next = CachedToken {
             token: token.clone(),
             expires_at: now.saturating_add(expires_in),
-        });
+        };
+        *cached = Some(next.clone());
+        self.hot_tokens
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(cache_key, next);
         Ok(token)
     }
 

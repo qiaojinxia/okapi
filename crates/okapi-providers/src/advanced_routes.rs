@@ -44,10 +44,11 @@ fn parse_routes_cached(raw: &Value) -> Option<Arc<[AdvancedRouteDto]>> {
         && let Some(entry) = guard.get(&key)
         && &entry.raw == raw
     {
-        entry.last_used.store(
-            ROUTES_CACHE_TICK.fetch_add(1, Ordering::Relaxed),
-            Ordering::Relaxed,
-        );
+        // 只读当前 tick，仅在落后时写一次，避免命中快路径每次做跨核 `LOCK XADD`。
+        let tick = ROUTES_CACHE_TICK.load(Ordering::Relaxed);
+        if entry.last_used.load(Ordering::Relaxed) != tick {
+            entry.last_used.store(tick, Ordering::Relaxed);
+        }
         return Some(Arc::clone(&entry.routes));
     }
     let routes: Vec<AdvancedRouteDto> = arr

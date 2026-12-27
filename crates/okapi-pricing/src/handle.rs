@@ -23,6 +23,12 @@ impl PriceBookHandle {
         self.inner.load_full()
     }
 
+    /// 零原子计数递增的借用守卫（同步短临界区避免跨核 Arc refcount 缓存行抖动）。
+    #[must_use]
+    pub fn load_guard(&self) -> arc_swap::Guard<Arc<PriceBook>> {
+        self.inner.load()
+    }
+
     #[must_use]
     pub fn epoch(&self) -> i64 {
         self.inner.load().epoch()

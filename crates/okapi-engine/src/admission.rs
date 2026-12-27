@@ -18,6 +18,25 @@ use okapi_pricing::{CalcContext, RatioFp};
 use okapi_store::AuthedKey;
 use uuid::Uuid;
 
+/// 缓存本机时区偏移（每 60 秒刷新一次，DST 仅在整分/整点切换），避免每请求调用 `chrono::Local`
+/// 触发 Linux glibc `localtime_r` 全局 TZ 互斥锁争用。
+fn cached_local_utc_offset(now: chrono::DateTime<chrono::Utc>) -> i32 {
+    use std::sync::atomic::{AtomicI64, Ordering};
+    // 高 32 位存 unix 分钟桶（i64::MIN 表示未初始化），低 32 位存 i32 偏移量位模式。
+    static CACHED: AtomicI64 = AtomicI64::new(i64::MIN);
+    let minute = now.timestamp().div_euclid(60);
+    let packed = CACHED.load(Ordering::Relaxed);
+    if packed != i64::MIN && (packed >> 32) == minute {
+        #[allow(clippy::cast_possible_truncation)]
+        return packed as i32;
+    }
+    let offset = now.with_timezone(&chrono::Local).offset().local_minus_utc();
+    #[allow(clippy::cast_sign_loss)]
+    let next = (minute << 32) | i64::from(offset as u32);
+    CACHED.store(next, Ordering::Relaxed);
+    offset
+}
+
 /// 本次请求的计价上下文。`model` 是计价名（chat 的变体可能与路由名不同），
 /// `service_tier` 只有 chat 会带（预扣按请求声明档估）。
 pub fn calc_context(
@@ -27,7 +46,7 @@ pub fn calc_context(
     now: chrono::DateTime<chrono::Utc>,
     service_tier: Option<String>,
 ) -> CalcContext {
-    let utc_offset_seconds = now.with_timezone(&chrono::Local).offset().local_minus_utc();
+    let utc_offset_seconds = cached_local_utc_offset(now);
     CalcContext {
         user: UserId::new(key.user_id),
         model: ModelCode::from(model),

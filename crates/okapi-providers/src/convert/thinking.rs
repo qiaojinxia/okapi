@@ -7,6 +7,12 @@ use crate::error::UpstreamError;
 use crate::types::ChatEvent;
 use bytes::Bytes;
 use serde_json::{Map, Value, json};
+use std::sync::LazyLock;
+
+static REASONING_FINDER: LazyLock<memchr::memmem::Finder<'static>> =
+    LazyLock::new(|| memchr::memmem::Finder::new(b"reasoning"));
+static UNICODE_ESCAPE_FINDER: LazyLock<memchr::memmem::Finder<'static>> =
+    LazyLock::new(|| memchr::memmem::Finder::new(b"\\u"));
 
 const OPEN_TAG: &str = "<think>\n";
 const CLOSE_TAG: &str = "\n</think>\n";
@@ -56,6 +62,19 @@ impl ThinkingToContent {
         else {
             return vec![item];
         };
+        // 未进入思考段或已闭合思考段时，若载荷中不含 `reasoning`（且无 `\u` 转义），无需构造 JSON DOM 直接透传。
+        if (!self.opened || self.closed)
+            && REASONING_FINDER.find(raw.as_bytes()).is_none()
+            && UNICODE_ESCAPE_FINDER.find(raw.as_bytes()).is_none()
+        {
+            return vec![Ok(ChatEvent::Data {
+                raw,
+                event,
+                has_output,
+                content_chars,
+                usage,
+            })];
+        }
         let Ok(mut chunk) = serde_json::from_str::<Value>(&raw) else {
             return vec![Ok(ChatEvent::Data {
                 raw,

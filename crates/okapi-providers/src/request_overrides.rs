@@ -49,6 +49,14 @@ fn next_cache_tick() -> u64 {
     CACHE_TICK.fetch_add(1, Ordering::Relaxed)
 }
 
+/// 命中快路径仅读取当前 tick 并按需更新，避免每次请求执行跨核 `LOCK XADD` 缓存行乒乓。
+fn touch_cache_tick(last_used: &AtomicU64) {
+    let tick = CACHE_TICK.load(Ordering::Relaxed);
+    if last_used.load(Ordering::Relaxed) != tick {
+        last_used.store(tick, Ordering::Relaxed);
+    }
+}
+
 fn evict_lru_one<K: Eq + std::hash::Hash + Clone, V>(
     map: &mut HashMap<K, LruEntry<V>>,
     cap: usize,
@@ -359,7 +367,7 @@ pub fn parse_rules_runtime(value: &Value) -> Option<Arc<[RequestOverrideRuleDto]
         && let Some(entry) = guard.get(&key)
         && &entry.value.0 == value
     {
-        entry.last_used.store(next_cache_tick(), Ordering::Relaxed);
+        touch_cache_tick(&entry.last_used);
         return Some(Arc::clone(&entry.value.1));
     }
     let parsed: Vec<RequestOverrideRuleDto> = serde_json::from_value(value.clone()).ok()?;
@@ -577,7 +585,7 @@ fn cached_regex(pattern: &str) -> Result<Arc<Regex>, &'static str> {
     if let Ok(guard) = REGEX_CACHE.read()
         && let Some(entry) = guard.get(pattern)
     {
-        entry.last_used.store(next_cache_tick(), Ordering::Relaxed);
+        touch_cache_tick(&entry.last_used);
         return Ok(Arc::clone(&entry.value));
     }
     let compiled = Arc::new(compile_bounded_regex(pattern)?);

@@ -17,6 +17,8 @@ use aes_gcm::aead::{Aead, AeadCore, KeyInit, OsRng, Payload};
 use aes_gcm::{Aes256Gcm, Key, Nonce};
 use hmac::{Hmac, KeyInit as HmacKeyInit, Mac};
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, RwLock};
 use zeroize::Zeroize;
 
 /// 历史 v1 信封前缀（原始主密钥、无 AAD）。
@@ -77,12 +79,23 @@ pub(crate) fn hkdf_sha256(salt: &[u8], ikm: &[u8], info: &[u8], out: &mut [u8]) 
 pub(crate) struct KeyEntry {
     raw: [u8; 32],
     id: [u8; KEY_ID_LEN],
+    credential_cipher: Aes256Gcm,
+    proxy_cipher: Aes256Gcm,
+    legacy_cipher: Aes256Gcm,
 }
 
 impl Drop for KeyEntry {
     fn drop(&mut self) {
         self.raw.zeroize();
     }
+}
+
+fn derive_subkey_cipher(raw: &[u8; 32], domain: &[u8]) -> Aes256Gcm {
+    let mut subkey = [0u8; 32];
+    hkdf_sha256(HKDF_SALT_V2, raw, domain, &mut subkey);
+    let cipher = Aes256Gcm::new(&Key::<Aes256Gcm>::from(subkey));
+    subkey.zeroize();
+    cipher
 }
 
 impl KeyEntry {
@@ -102,19 +115,30 @@ impl KeyEntry {
         let digest = hasher.finalize();
         let mut id = [0u8; KEY_ID_LEN];
         id.copy_from_slice(&digest[..KEY_ID_LEN]);
-        Ok(Self { raw, id })
+        let credential_cipher = derive_subkey_cipher(&raw, DOMAIN_CREDENTIAL);
+        let proxy_cipher = derive_subkey_cipher(&raw, DOMAIN_PROXY);
+        let legacy_cipher = Aes256Gcm::new(&Key::<Aes256Gcm>::from(raw));
+        Ok(Self {
+            raw,
+            id,
+            credential_cipher,
+            proxy_cipher,
+            legacy_cipher,
+        })
     }
 
     pub(crate) fn derive_cipher(&self, domain: &[u8]) -> Aes256Gcm {
-        let mut subkey = [0u8; 32];
-        hkdf_sha256(HKDF_SALT_V2, &self.raw, domain, &mut subkey);
-        let cipher = Aes256Gcm::new(&Key::<Aes256Gcm>::from(subkey));
-        subkey.zeroize();
-        cipher
+        if domain == DOMAIN_CREDENTIAL {
+            return self.credential_cipher.clone();
+        }
+        if domain == DOMAIN_PROXY {
+            return self.proxy_cipher.clone();
+        }
+        derive_subkey_cipher(&self.raw, domain)
     }
 
     pub(crate) fn legacy_cipher(&self) -> Aes256Gcm {
-        Aes256Gcm::new(&Key::<Aes256Gcm>::from(self.raw))
+        self.legacy_cipher.clone()
     }
 }
 
@@ -124,7 +148,34 @@ pub(crate) struct KeyRing {
     keys: Vec<KeyEntry>,
 }
 
+const KEY_RING_CACHE_CAP: usize = 32;
+static KEY_RING_CACHE: LazyLock<RwLock<HashMap<[u8; 32], Arc<KeyRing>>>> =
+    LazyLock::new(|| RwLock::new(HashMap::new()));
+
 impl KeyRing {
+    /// 按主密钥环规格的 SHA-256 指纹进程级缓存已解析密钥环与预派生 AES-256-GCM 轮密钥，
+    /// 避免每次 `credential::open` / `seal` 重跑 hex 解码 + HKDF-SHA256 + AES 密钥扩展（10–20×）。
+    pub(crate) fn cached(spec: &str) -> Result<Arc<Self>, StoreError> {
+        let trimmed = spec.trim();
+        let fingerprint: [u8; 32] = Sha256::digest(trimmed.as_bytes()).into();
+        {
+            let guard = KEY_RING_CACHE
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(hit) = guard.get(&fingerprint) {
+                return Ok(Arc::clone(hit));
+            }
+        }
+        let parsed = Arc::new(Self::parse(trimmed)?);
+        let mut guard = KEY_RING_CACHE
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if guard.len() >= KEY_RING_CACHE_CAP {
+            guard.clear();
+        }
+        guard.insert(fingerprint, Arc::clone(&parsed));
+        Ok(parsed)
+    }
     pub(crate) fn parse(spec: &str) -> Result<Self, StoreError> {
         let trimmed = spec.trim();
         if trimmed.is_empty() {
@@ -291,13 +342,13 @@ pub fn is_sealed(stored: &[u8]) -> bool {
 
 /// 该密文是否已由当前活跃主密钥使用最新 v2 信封封装。
 pub fn is_current_sealed(master_key_spec: &str, stored: &[u8]) -> Result<bool, StoreError> {
-    let ring = KeyRing::parse(master_key_spec)?;
+    let ring = KeyRing::cached(master_key_spec)?;
     Ok(ring.is_current_v2(MAGIC_V2, stored))
 }
 
 /// 封装一条凭证（使用密钥环中当前活跃主密钥 + HKDF-SHA256 `okc2` 信封）。
 pub fn seal(master_key_spec: &str, plaintext: &str) -> Result<Vec<u8>, StoreError> {
-    let ring = KeyRing::parse(master_key_spec)?;
+    let ring = KeyRing::cached(master_key_spec)?;
     ring.seal_v2(
         MAGIC_V2,
         DOMAIN_CREDENTIAL,
@@ -323,7 +374,7 @@ pub fn seal_or_plain(
 
 /// 封装一条出口代理 URL（独立 HKDF 域 `okapi:proxy:v2`，魔数 `okp2`）。
 pub fn seal_proxy(master_key_spec: &str, plaintext: &str) -> Result<Vec<u8>, StoreError> {
-    let ring = KeyRing::parse(master_key_spec)?;
+    let ring = KeyRing::cached(master_key_spec)?;
     ring.seal_proxy(plaintext)
 }
 
@@ -347,7 +398,7 @@ pub fn open(master_key_spec: Option<&str>, stored: &[u8]) -> Result<String, Stor
     let key = master_key_spec.ok_or(StoreError::InvalidData(
         "credential_sealed_but_no_master_key",
     ))?;
-    let ring = KeyRing::parse(key)?;
+    let ring = KeyRing::cached(key)?;
     ring.open_credential(stored)
 }
 

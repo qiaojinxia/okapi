@@ -3,9 +3,9 @@
 use crate::error::{CompileError, PricingError};
 use crate::model::PricingMode;
 use crate::ratio::{RATIO_SCALE, RatioFp};
-use crate::rules::{PricingRule, RuleKind};
+use crate::rules::{PricingRule, RuleKind, Stacking};
 use okapi_domain::{GroupCode, ModelCode, Money, UserId};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 /// 基准价 $2/1M input tokens 的 micro 表示（与 new-api 倍率基准对齐）。
 pub const BASE_PRICE_PER_1M_MICRO: i64 = 2_000_000;
@@ -63,22 +63,23 @@ pub struct PriceBookSource {
 pub struct PriceBook {
     epoch: i64,
     base_price_per_1m_micro: i64,
-    absolute_overrides: HashSet<(UserId, ModelCode)>,
     models: HashMap<ModelCode, PricingMode>,
     pub(crate) server_tool_prices: HashMap<ModelCode, crate::ServerToolPrices>,
     /// service_tier 档位倍率（仅存配置了的模型）。
     tiers: HashMap<ModelCode, HashMap<String, RatioFp>>,
     groups: HashMap<GroupCode, RatioFp>,
-    overrides: HashMap<(UserId, ModelCode), PricingMode>,
+    /// 两层用户覆盖表：`user -> (model -> (mode, is_absolute))`，配合 `Borrow<str>` 实现零分配 O(1) 查找。
+    overrides: HashMap<UserId, HashMap<ModelCode, (PricingMode, bool)>>,
     /// 已按 类间固定序 → priority → code 排序。
     rules: Vec<PricingRule>,
-    /// 编译期算好的触发输入门控：无此类规则时 gateway 不采集对应输入（热路径零开销）。
-    has_volume_rules: bool,
-    /// volume 规则的消费额轴（min_monthly_spend_micro > 0）单独门控：
-    /// 只用 token 阈值的站点不为消费额计数付 Redis 往返。
-    has_spend_rules: bool,
-    has_surge_rules: bool,
+    /// 编译期算好的触发输入门控位图：无此类规则时 gateway 不采集对应输入（热路径零开销）。
+    rule_flags: u8,
 }
+
+const RULE_FLAG_VOLUME: u8 = 1 << 0;
+const RULE_FLAG_SPEND: u8 = 1 << 1;
+const RULE_FLAG_SURGE: u8 = 1 << 2;
+const RULE_FLAG_BUCKETED: u8 = 1 << 3;
 
 /// 解析结果：用户专属覆盖优先于模型定价（DESIGN §3.4 优先级 1–2）。
 pub(crate) struct ResolvedRate<'a> {
@@ -99,7 +100,6 @@ pub fn compile_with_base(
     if !(1..=MAX_BASE_PRICE_PER_1M_MICRO).contains(&base_price_per_1m_micro) {
         return Err(CompileError::InvalidBasePrice);
     }
-    let mut absolute_overrides = HashSet::new();
     let mut models = HashMap::with_capacity(source.models.len());
     let mut tiers: HashMap<ModelCode, HashMap<String, RatioFp>> = HashMap::new();
     for entry in source.models {
@@ -121,11 +121,9 @@ pub fn compile_with_base(
         }
     }
 
-    let mut overrides = HashMap::with_capacity(source.overrides.len());
+    let mut overrides: HashMap<UserId, HashMap<ModelCode, (PricingMode, bool)>> = HashMap::new();
     for entry in source.overrides {
-        if matches!(&entry.spec, OverrideSpec::Absolute { .. }) {
-            absolute_overrides.insert((entry.user, entry.model.clone()));
-        }
+        let is_absolute = matches!(&entry.spec, OverrideSpec::Absolute { .. });
         let pricing = match entry.spec {
             OverrideSpec::Ratio(mode) => {
                 mode.validate(entry.model.as_str())?;
@@ -152,7 +150,9 @@ pub fn compile_with_base(
             )?,
         };
         if overrides
-            .insert((entry.user, entry.model.clone()), pricing)
+            .entry(entry.user)
+            .or_default()
+            .insert(entry.model.clone(), (pricing, is_absolute))
             .is_some()
         {
             return Err(CompileError::DuplicateOverride {
@@ -171,33 +171,38 @@ pub fn compile_with_base(
         ))
     });
 
-    let has_volume_rules = rules
-        .iter()
-        .any(|r| matches!(r.kind, RuleKind::Volume { .. }));
-    let has_spend_rules = rules.iter().any(|r| {
-        matches!(
+    let mut rule_flags = 0u8;
+    for r in &rules {
+        if matches!(r.kind, RuleKind::Volume { .. }) {
+            rule_flags |= RULE_FLAG_VOLUME;
+        }
+        if matches!(
             r.kind,
             RuleKind::Volume {
                 min_monthly_spend_micro: 1..,
                 ..
             }
-        )
-    });
-    let has_surge_rules = rules.iter().any(|r| matches!(r.kind, RuleKind::Surge));
+        ) {
+            rule_flags |= RULE_FLAG_SPEND;
+        }
+        if matches!(r.kind, RuleKind::Surge) {
+            rule_flags |= RULE_FLAG_SURGE;
+        }
+        if !matches!(r.stacking, Stacking::Stackable) {
+            rule_flags |= RULE_FLAG_BUCKETED;
+        }
+    }
 
     Ok(PriceBook {
         epoch: source.epoch,
         base_price_per_1m_micro,
-        absolute_overrides,
         models,
         server_tool_prices: HashMap::new(),
         tiers,
         groups,
         overrides,
         rules,
-        has_volume_rules,
-        has_spend_rules,
-        has_surge_rules,
+        rule_flags,
     })
 }
 
@@ -356,20 +361,20 @@ impl PriceBook {
     /// 是否存在启用的 volume 规则（gateway 据此决定是否读 `tok:{uid}:<yyyymm>`）。
     #[must_use]
     pub const fn has_volume_rules(&self) -> bool {
-        self.has_volume_rules
+        (self.rule_flags & RULE_FLAG_VOLUME) != 0
     }
 
     /// 是否存在带消费额阈值的 volume 规则（gateway 据此决定是否读写
     /// `usd:{uid}:<yyyymm>`）。
     #[must_use]
     pub const fn has_spend_rules(&self) -> bool {
-        self.has_spend_rules
+        (self.rule_flags & RULE_FLAG_SPEND) != 0
     }
 
     /// 是否存在启用的 surge 规则（gateway 据此决定是否读在途计数与阈值设置）。
     #[must_use]
     pub const fn has_surge_rules(&self) -> bool {
-        self.has_surge_rules
+        (self.rule_flags & RULE_FLAG_SURGE) != 0
     }
 
     /// 档位倍率查询（未配置模型/档位名 → None，调用方按 1.0 处理）。
@@ -395,33 +400,37 @@ impl PriceBook {
         model: &ModelCode,
         group: &GroupCode,
     ) -> Result<ResolvedRate<'_>, PricingError> {
-        let exact = (user, model.clone());
-        // Variant-specific agreements win; otherwise inherit the base agreement.
-        let base = model
-            .as_str()
-            .split_once('@')
-            .map(|(base, _)| (user, ModelCode::from(base)));
-        let override_key = if self.overrides.contains_key(&exact) {
-            Some(&exact)
+        let override_hit = if self.overrides.is_empty() {
+            None
         } else {
-            base.as_ref()
-                .filter(|key| self.overrides.contains_key(*key))
+            self.overrides.get(&user).and_then(|by_model| {
+                // Variant-specific agreements win; otherwise inherit the base agreement (零分配 Borrow<str>).
+                by_model.get(model.as_str()).or_else(|| {
+                    model
+                        .as_str()
+                        .split_once('@')
+                        .and_then(|(base, _)| by_model.get(base))
+                })
+            })
         };
-        let pricing = override_key
-            .and_then(|key| self.overrides.get(key))
-            .or_else(|| self.models.get(model))
-            .ok_or_else(|| PricingError::UnknownModel(model.to_string()))?;
+        let (pricing, is_absolute) = match override_hit {
+            Some((mode, is_abs)) => (mode, *is_abs),
+            None => (
+                self.models
+                    .get(model.as_str())
+                    .ok_or_else(|| PricingError::UnknownModel(model.to_string()))?,
+                false,
+            ),
+        };
         let group_ratio = *self
             .groups
-            .get(group)
+            .get(group.as_str())
             .ok_or_else(|| PricingError::UnknownGroup(group.to_string()))?;
         Ok(ResolvedRate {
             pricing,
             group_ratio,
             // Absolute overrides retain their USD price, independent of the site base.
-            base_price_per_1m_micro: if override_key
-                .is_some_and(|key| self.absolute_overrides.contains(key))
-            {
+            base_price_per_1m_micro: if is_absolute {
                 BASE_PRICE_PER_1M_MICRO
             } else {
                 self.base_price_per_1m_micro
@@ -431,6 +440,10 @@ impl PriceBook {
 
     pub(crate) fn rules(&self) -> &[PricingRule] {
         &self.rules
+    }
+
+    pub(crate) const fn has_bucketed_rules(&self) -> bool {
+        (self.rule_flags & RULE_FLAG_BUCKETED) != 0
     }
 }
 

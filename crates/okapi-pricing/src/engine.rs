@@ -309,10 +309,28 @@ fn apply_modifiers(
     value: i128,
 ) -> Result<(i128, Vec<AppliedRule>), PricingError> {
     let mut value = step(value, ctx.user_multiplier)?;
+    let rules = book.rules();
+    if rules.is_empty() {
+        return Ok((value, Vec::new()));
+    }
+    if !book.has_bucketed_rules() {
+        let mut applied = Vec::new();
+        for rule in rules {
+            if rule.applies(ctx) {
+                value = step(value, rule.multiplier)?;
+                applied.push(AppliedRule {
+                    code: rule.code.clone(),
+                    kind: rule.kind.tag(),
+                    multiplier: rule.multiplier,
+                });
+            }
+        }
+        return Ok((value, applied));
+    }
 
     let mut exclusive_winner: Option<&PricingRule> = None;
     let mut best_winner: Option<&PricingRule> = None;
-    for rule in book.rules() {
+    for rule in rules {
         if !rule.applies(ctx) {
             continue;
         }
@@ -339,7 +357,7 @@ fn apply_modifiers(
     }
 
     let mut applied = Vec::new();
-    for rule in book.rules() {
+    for rule in rules {
         if !rule.applies(ctx) {
             continue;
         }
