@@ -41,7 +41,7 @@ pub async fn groups(
             "SELECT group_code, countMerge(requests) AS reqs, {tokens} AS toks, \
                     sumMerge(amount) AS spend, sumMerge(discount) AS saved, sumMerge(errors) AS errs, \
                     sum(sumMerge(amount)) OVER () AS total_spend, count() OVER () AS total_groups \
-             FROM (SELECT * FROM mv_group_day WHERE {range}) LEFT JOIN {correction} c USING (group_code) \
+             FROM (SELECT * FROM mv_group_day WHERE {range}) m LEFT JOIN {correction} c USING (group_code) \
              GROUP BY group_code ORDER BY spend DESC LIMIT 50"
         )
     } else {
