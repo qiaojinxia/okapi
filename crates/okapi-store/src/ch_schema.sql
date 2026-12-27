@@ -329,6 +329,25 @@ FROM request_log_raw AS r
 WHERE is_error = 1
 GROUP BY error_code, hour, channel_id, model;
 
+-- 6. 负毛利熔断专用（worker 每 5 分钟按「分组 × 渠道」求成本已知行的收入与成本）：只留 3 个度量，
+--    不必去合并 14 维的 mv_analysis_5min。新建时没有历史，读侧在它覆盖不到窗口起点时退回宽表。
+CREATE MATERIALIZED VIEW IF NOT EXISTS mv_margin_hour
+ENGINE = AggregatingMergeTree()
+PARTITION BY toYYYYMM(hour)
+ORDER BY (hour, group_code, channel_id)
+SETTINGS non_replicated_deduplication_window = 1000
+AS SELECT
+    toStartOfHour(ts) AS hour,
+    group_code,
+    channel_id,
+    countIfState(upstream_cost_known = 1) AS cost_known,
+    sumState(if(upstream_cost_known = 1, amount_micro, toInt64(0))) AS known_amount,
+    sumState(if(upstream_cost_known = 1, upstream_cost_micro, toInt64(0))) AS known_cost,
+    countState() AS financial_records,
+    countStateIf(log_type IN (2, 5, 6)) AS population_classified
+FROM request_log_raw
+GROUP BY hour, group_code, channel_id;
+
 -- 出口代理流量：每个进程每分钟每个代理一行（node 区分副本），读时 sum；只留 7 天。
 CREATE TABLE IF NOT EXISTS egress_traffic_minute (
     minute     DateTime('UTC'),

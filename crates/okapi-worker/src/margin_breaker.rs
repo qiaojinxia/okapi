@@ -1,5 +1,5 @@
 //! 负毛利自动熔断评估（IMPLEMENTATION §11.34）：worker 每轮读 `settings.margin_breaker`，
-//! 按（分组, 渠道）聚合 CH `mv_analysis_hour` 窗口内**成本已知**的行，亏钱的对写进
+//! 按（分组, 渠道）聚合 CH `mv_margin_hour` 窗口内**成本已知**的行，亏钱的对写进
 //! Redis `mb:blocks`（契约见 `okapi_kernel::margin`）。到期条目剪掉；管理员 `lifted` 的对跳过。
 
 use okapi_kernel::margin::{self, BlockEntry, BlockState, BreakerConfig};
@@ -103,13 +103,28 @@ pub struct PairSample {
 /// 只拼夹过的整数进 SQL；group_code / channel_id 是聚合键的输出不是输入。
 pub async fn sample_pairs(ch: &ChClient, window_hours: i64) -> anyhow::Result<Vec<PairSample>> {
     let hours = window_hours.clamp(1, 168);
+    let start = format!("toStartOfHour(now() - INTERVAL {hours} HOUR)");
+    // 专用小表是后加的：它最早的一小时可能不完整，早于窗口起点才算覆盖住整个窗口，否则退回宽表
+    // （新装的站点历史短于窗口时也走宽表，两边结果相同）。
+    let covered = ch
+        .query_json_each_row(&format!(
+            "SELECT count() > 0 AND min(hour) < {start} AS covered FROM mv_margin_hour"
+        ))
+        .await?
+        .first()
+        .is_some_and(|row| ch_i64(row, "covered") == 1);
+    let (table, bucket) = if covered {
+        ("mv_margin_hour", "hour")
+    } else {
+        ("mv_analysis_5min", "ts5")
+    };
     let sql = format!(
         "SELECT group_code, channel_id, \
                 countIfMerge(cost_known) AS known, \
                 sumMerge(known_amount) AS amount, \
                 sumMerge(known_cost) AS cost \
-         FROM mv_analysis_5min \
-         WHERE ts5 >= toStartOfHour(now() - INTERVAL {hours} HOUR) AND channel_id > 0 \
+         FROM {table} \
+         WHERE {bucket} >= {start} AND channel_id > 0 \
          GROUP BY group_code, channel_id \
          HAVING known > 0"
     );

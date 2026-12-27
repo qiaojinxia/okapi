@@ -3,7 +3,7 @@
 
 use chrono::{DateTime, Utc};
 use okapi_store::ChClient;
-use serde_json::{Value, json};
+use serde_json::Value;
 use sqlx::PgPool;
 
 use super::delivery::{self, Event};
@@ -48,7 +48,7 @@ async fn admit_outbox(pg: &PgPool, published_only: bool) -> anyhow::Result<usize
     let mut tx = pg.begin().await?;
     let rows = okapi_store::delivery::claim_outbox_for_ch_in_tx(
         &mut tx,
-        delivery::BATCH_LIMIT,
+        i64::try_from(delivery::BATCH_LIMIT)?,
         published_only,
     )
     .await?;
@@ -56,16 +56,18 @@ async fn admit_outbox(pg: &PgPool, published_only: bool) -> anyhow::Result<usize
         tx.commit().await?;
         return Ok(0);
     }
-    let ids: Vec<i64> = rows.iter().map(|r| r.id).collect();
+    let mut ids = Vec::with_capacity(rows.len());
+    let mut events = Vec::with_capacity(rows.len());
     let ingested_at = Utc::now().format("%Y-%m-%d %H:%M:%S%.3f").to_string();
-    let events = rows
-        .iter()
-        .map(|r| Event {
+    for r in rows {
+        ids.push(r.id);
+        let row = to_ch_row(r.created_at, &ingested_at, &r.payload);
+        events.push(Event {
             key: delivery::outbox_key(r.event_id),
-            payload: r.payload.clone(),
-            row: to_ch_row(r.created_at, &ingested_at, &r.payload),
-        })
-        .collect();
+            payload: r.payload,
+            row,
+        });
+    }
     delivery::admit(&mut tx, events).await?;
     // An existing receipt may already be complete (or in DLQ); never reset it here.
     okapi_store::delivery::link_outbox_to_ch_batches_in_tx(&mut tx, &ids).await?;
@@ -108,113 +110,230 @@ pub fn js_payload_to_ch_row(payload: &Value) -> Value {
     build_ch_row(ts, &ingested_at, payload)
 }
 
+/// `request_log_raw` 的强类型序列化视图：一次构造完整 79 列，消除原双 `json!()` 临时对象、
+/// `row.extend(extra)` 合并以及 15 次逐键哈希定位写入的堆分配放大。
+#[derive(serde::Serialize)]
+struct ChRow<'a> {
+    ts: &'a str,
+    ingested_at: &'a str,
+    request_id: &'a str,
+    upstream_request_id: &'a str,
+    log_type: i64,
+    user_id: i64,
+    api_key_id: i64,
+    team_id: i32,
+    group_code: &'a str,
+    model: &'a str,
+    channel_id: i64,
+    channel_key_id: i64,
+    provider: &'static str,
+    client_ip: &'a str,
+    node: &'a str,
+    prompt_tokens: i64,
+    cached_tokens: i64,
+    cache_write_tokens: Option<&'a Value>,
+    cache_read_reported: Option<u8>,
+    cache_write_reported: Option<u8>,
+    completion_tokens: i64,
+    reasoning_tokens: i64,
+    media_units: &'static str,
+    amount_micro: i64,
+    original_amount_micro: i64,
+    discount_micro: i64,
+    upstream_cost_micro: i64,
+    pricing_epoch: i64,
+    ratio_snapshot: &'a str,
+    latency_ms: u32,
+    latency_reported: u8,
+    ttft_ms: u32,
+    ttft_reported: u8,
+    stream: i32,
+    retry_count: i64,
+    failover_count: i64,
+    sticky_layer: i64,
+    client_type: &'a str,
+    upstream_status: i64,
+    error_code: &'a str,
+    is_error: i32,
+    diagnostics: String,
+    billing_status: Option<&'a Value>,
+    input_unit: &'static str,
+    input_characters: Option<u32>,
+    historical_prompt_units: Option<u32>,
+    input_unit_basis: &'static str,
+    server_tool_usage: String,
+    cache_write_5m_tokens: Option<&'a Value>,
+    cache_write_1h_tokens: Option<&'a Value>,
+    audio_prompt_tokens: Option<&'a Value>,
+    image_prompt_tokens: Option<&'a Value>,
+    audio_completion_tokens: Option<&'a Value>,
+    image_completion_tokens: Option<&'a Value>,
+    cache_read_audio_tokens: Option<&'a Value>,
+    cache_read_image_tokens: Option<&'a Value>,
+    cache_write_audio_tokens: Option<&'a Value>,
+    cache_write_image_tokens: Option<&'a Value>,
+    prompt_source: &'a str,
+    completion_source: &'a str,
+    upstream_prompt_tokens: Option<&'a Value>,
+    upstream_completion_tokens: Option<&'a Value>,
+    requested_model: &'a str,
+    upstream_model: &'a str,
+    endpoint: &'a str,
+    upstream_endpoint: &'a str,
+    billing_type: &'a str,
+    request_type: &'static str,
+    upstream_cost_known: u8,
+    pool: u8,
+    audio_prompt_reported: Option<u8>,
+    image_prompt_reported: Option<u8>,
+    audio_completion_reported: Option<u8>,
+    image_completion_reported: Option<u8>,
+    cache_read_audio_reported: Option<u8>,
+    cache_read_image_reported: Option<u8>,
+    cache_write_audio_reported: Option<u8>,
+    cache_write_image_reported: Option<u8>,
+    reasoning_reported: Option<u8>,
+}
+
+fn reported_flag(payload: &Value, pointer: &str) -> Option<u8> {
+    payload
+        .pointer(pointer)
+        .and_then(Value::as_bool)
+        .map(u8::from)
+}
+
 #[allow(clippy::too_many_lines)]
 fn build_ch_row(ts: &str, ingested_at: &str, payload: &Value) -> Value {
     let historical_characters = okapi_store::legacy_speech::characters(payload);
     let (input_unit, input_characters) =
         historical_characters.map_or_else(|| input_units(payload), |n| ("characters", Some(n)));
     let log_type = get_i64(payload, "log_type");
-    let is_stream = payload
-        .get("is_stream")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
+    let is_stream_opt = payload.get("is_stream").and_then(Value::as_bool);
+    let is_stream = is_stream_opt.unwrap_or(false);
     let latency = duration_ms(payload, "latency_ms");
     let ttft = duration_ms(payload, "ttft_ms");
-    let mut row = json!({
-        "ts": ts,
-        "ingested_at": ingested_at,
-        "request_id": get_str(payload, "request_id"),
-        "upstream_request_id": get_str(payload, "upstream_request_id"),
-        "log_type": log_type,
-        "user_id": get_i64(payload, "user_id"),
-        "api_key_id": get_i64(payload, "api_key_id"),
+    let endpoint = get_str(payload, "endpoint");
+    let row = ChRow {
+        ts,
+        ingested_at,
+        request_id: get_str(payload, "request_id"),
+        upstream_request_id: get_str(payload, "upstream_request_id"),
+        log_type,
+        user_id: get_i64(payload, "user_id"),
+        api_key_id: get_i64(payload, "api_key_id"),
         // team_id / provider 不进 CH 维度：团队就是计费 user（团队用量按 user_id 与 PG used_micro 出），
         // provider 是 channel_id 的函数，查询时从 PG 回填（ch_schema.sql 与 console/logs.rs 同此约定）
-        "team_id": 0,
-        "group_code": get_str(payload, "group"),
-        "model": get_str(payload, "model"),
-        "channel_id": get_i64(payload, "channel_id"),
-        "channel_key_id": get_i64(payload, "channel_key_id"),
-        "provider": "",
-        "client_ip": get_str(payload, "client_ip"),
-        "node": get_str(payload, "node"),
-        "prompt_tokens": if historical_characters.is_some() {0} else {get_i64(payload, "prompt_tokens")},
-        "cached_tokens": get_i64(payload, "cached_tokens"),
+        team_id: 0,
+        group_code: get_str(payload, "group"),
+        model: get_str(payload, "model"),
+        channel_id: get_i64(payload, "channel_id"),
+        channel_key_id: get_i64(payload, "channel_key_id"),
+        provider: "",
+        client_ip: get_str(payload, "client_ip"),
+        node: get_str(payload, "node"),
+        prompt_tokens: if historical_characters.is_some() {
+            0
+        } else {
+            get_i64(payload, "prompt_tokens")
+        },
+        cached_tokens: get_i64(payload, "cached_tokens"),
         // 旧 outbox 未记录缓存写入，保留 null，不能冒充已知的 0。
-        "cache_write_tokens": payload.get("cache_write_tokens").cloned().unwrap_or(Value::Null),
-        "cache_read_reported": payload.get("cache_read_reported").and_then(Value::as_bool).map(u8::from),
-        "cache_write_reported": payload.get("cache_write_reported").and_then(Value::as_bool).map(u8::from),
-        "completion_tokens": get_i64(payload, "completion_tokens"),
-        "reasoning_tokens": get_i64(payload, "reasoning_tokens"),
-        "media_units": "",
-        "amount_micro": get_i64(payload, "amount_micro"),
-        "original_amount_micro": get_i64(payload, "original_amount_micro"),
-        "discount_micro": get_i64(payload, "discount_micro"),
-        "upstream_cost_micro": get_i64(payload, "upstream_cost_micro"),
-        "pricing_epoch": get_i64(payload, "pricing_epoch"),
-        "ratio_snapshot": get_str(payload, "ratio_snapshot"),
-        "latency_ms": latency.unwrap_or_default(),
-        "latency_reported": u8::from(latency.is_some()),
-        "ttft_ms": ttft.unwrap_or_default(),
-        "ttft_reported": u8::from(ttft.is_some()),
-        "stream": i32::from(is_stream),
-        "retry_count": get_i64(payload, "retry_count"),
-        "failover_count": get_i64(payload, "failover_count"),
-        "sticky_layer": get_i64(payload, "sticky_layer"),
-        "client_type": get_str(payload, "client_type"),
-        "upstream_status": get_i64(payload, "upstream_status"),
-        "error_code": get_str(payload, "error_code"),
-        "is_error": i32::from(log_type == 5 || payload.pointer("/diagnostics/request_failed").and_then(Value::as_bool) == Some(true)),
-    });
-    row["diagnostics"] = json!(
-        payload
+        cache_write_tokens: payload.get("cache_write_tokens"),
+        cache_read_reported: payload
+            .get("cache_read_reported")
+            .and_then(Value::as_bool)
+            .map(u8::from),
+        cache_write_reported: payload
+            .get("cache_write_reported")
+            .and_then(Value::as_bool)
+            .map(u8::from),
+        completion_tokens: get_i64(payload, "completion_tokens"),
+        reasoning_tokens: get_i64(payload, "reasoning_tokens"),
+        media_units: "",
+        amount_micro: get_i64(payload, "amount_micro"),
+        original_amount_micro: get_i64(payload, "original_amount_micro"),
+        discount_micro: get_i64(payload, "discount_micro"),
+        upstream_cost_micro: get_i64(payload, "upstream_cost_micro"),
+        pricing_epoch: get_i64(payload, "pricing_epoch"),
+        ratio_snapshot: get_str(payload, "ratio_snapshot"),
+        latency_ms: latency.unwrap_or_default(),
+        latency_reported: u8::from(latency.is_some()),
+        ttft_ms: ttft.unwrap_or_default(),
+        ttft_reported: u8::from(ttft.is_some()),
+        stream: i32::from(is_stream),
+        retry_count: get_i64(payload, "retry_count"),
+        failover_count: get_i64(payload, "failover_count"),
+        sticky_layer: get_i64(payload, "sticky_layer"),
+        client_type: get_str(payload, "client_type"),
+        upstream_status: get_i64(payload, "upstream_status"),
+        error_code: get_str(payload, "error_code"),
+        is_error: i32::from(
+            log_type == 5
+                || payload
+                    .pointer("/diagnostics/request_failed")
+                    .and_then(Value::as_bool)
+                    == Some(true),
+        ),
+        diagnostics: payload
             .get("diagnostics")
             .filter(|v| !v.is_null())
             .map(std::string::ToString::to_string)
-            .unwrap_or_default()
-    );
-    row["billing_status"] = payload.get("status").cloned().unwrap_or(Value::Null);
-    row["input_unit"] = json!(input_unit);
-    row["input_characters"] = json!(input_characters);
-    row["historical_prompt_units"] = json!(historical_characters);
-    row["input_unit_basis"] = json!(if historical_characters.is_some() {
-        okapi_store::legacy_speech::BASIS
-    } else {
-        ""
-    });
-    let extra = json!({
-        "server_tool_usage": payload.get("server_tool_usage").filter(|v| !v.is_null()).map(Value::to_string).unwrap_or_default(),
-        "cache_write_5m_tokens": payload.get("cache_write_5m_tokens"),
-        "cache_write_1h_tokens": payload.get("cache_write_1h_tokens"),
-        "audio_prompt_tokens": payload.get("audio_prompt_tokens"),
-        "image_prompt_tokens": payload.get("image_prompt_tokens"),
-        "audio_completion_tokens": payload.get("audio_completion_tokens"),
-        "image_completion_tokens": payload.get("image_completion_tokens"),
-        "cache_read_audio_tokens": payload.pointer("/cache_read_modalities/audio_tokens"),
-        "cache_read_image_tokens": payload.pointer("/cache_read_modalities/image_tokens"),
-        "cache_write_audio_tokens": payload.pointer("/cache_write_modalities/audio_tokens"),
-        "cache_write_image_tokens": payload.pointer("/cache_write_modalities/image_tokens"),
-        "prompt_source": usage_source(payload, "prompt_source"),
-        "completion_source": usage_source(payload, "completion_source"),
-        "upstream_prompt_tokens": payload.pointer("/upstream_usage/prompt_tokens"),
-        "upstream_completion_tokens": payload.pointer("/upstream_usage/completion_tokens"),
-        "requested_model": get_str(payload, "requested_model"),
-        "upstream_model": get_str(payload, "upstream_model"),
-        "endpoint": get_str(payload, "endpoint"),
-        "upstream_endpoint": get_str(payload, "upstream_endpoint"),
-        "billing_type": get_str(payload, "billing_type"),
-        "request_type": match (get_str(payload, "endpoint"), payload.get("is_stream").and_then(Value::as_bool)) {
-            ("/v1/realtime", _) => "websocket", (_, Some(true)) => "stream", (_, Some(false)) => "non_stream", _ => "",
+            .unwrap_or_default(),
+        billing_status: payload.get("status"),
+        input_unit,
+        input_characters,
+        historical_prompt_units: historical_characters,
+        input_unit_basis: if historical_characters.is_some() {
+            okapi_store::legacy_speech::BASIS
+        } else {
+            ""
         },
-        "upstream_cost_known": u8::from(payload.get("upstream_cost_known").and_then(Value::as_bool) == Some(true)),
+        server_tool_usage: payload
+            .get("server_tool_usage")
+            .filter(|v| !v.is_null())
+            .map(Value::to_string)
+            .unwrap_or_default(),
+        cache_write_5m_tokens: payload.get("cache_write_5m_tokens"),
+        cache_write_1h_tokens: payload.get("cache_write_1h_tokens"),
+        audio_prompt_tokens: payload.get("audio_prompt_tokens"),
+        image_prompt_tokens: payload.get("image_prompt_tokens"),
+        audio_completion_tokens: payload.get("audio_completion_tokens"),
+        image_completion_tokens: payload.get("image_completion_tokens"),
+        cache_read_audio_tokens: payload.pointer("/cache_read_modalities/audio_tokens"),
+        cache_read_image_tokens: payload.pointer("/cache_read_modalities/image_tokens"),
+        cache_write_audio_tokens: payload.pointer("/cache_write_modalities/audio_tokens"),
+        cache_write_image_tokens: payload.pointer("/cache_write_modalities/image_tokens"),
+        prompt_source: usage_source(payload, "prompt_source"),
+        completion_source: usage_source(payload, "completion_source"),
+        upstream_prompt_tokens: payload.pointer("/upstream_usage/prompt_tokens"),
+        upstream_completion_tokens: payload.pointer("/upstream_usage/completion_tokens"),
+        requested_model: get_str(payload, "requested_model"),
+        upstream_model: get_str(payload, "upstream_model"),
+        endpoint,
+        upstream_endpoint: get_str(payload, "upstream_endpoint"),
+        billing_type: get_str(payload, "billing_type"),
+        request_type: match (endpoint, is_stream_opt) {
+            ("/v1/realtime", _) => "websocket",
+            (_, Some(true)) => "stream",
+            (_, Some(false)) => "non_stream",
+            _ => "",
+        },
+        upstream_cost_known: u8::from(
+            payload.get("upstream_cost_known").and_then(Value::as_bool) == Some(true),
+        ),
         // 结算来源池（§11.28）：0 钱包 1 订阅；老载荷缺省 0
-        "pool": u8::from(payload.get("pool").and_then(Value::as_i64) == Some(1)),
-    });
-    if let (Some(row), Value::Object(extra)) = (row.as_object_mut(), extra) {
-        row.extend(extra);
-    }
-    add_detail_observations(&mut row, payload);
-    row
+        pool: u8::from(payload.get("pool").and_then(Value::as_i64) == Some(1)),
+        audio_prompt_reported: reported_flag(payload, "/reported_details/prompt/audio"),
+        image_prompt_reported: reported_flag(payload, "/reported_details/prompt/image"),
+        audio_completion_reported: reported_flag(payload, "/reported_details/completion/audio"),
+        image_completion_reported: reported_flag(payload, "/reported_details/completion/image"),
+        cache_read_audio_reported: reported_flag(payload, "/reported_details/cache_read/audio"),
+        cache_read_image_reported: reported_flag(payload, "/reported_details/cache_read/image"),
+        cache_write_audio_reported: reported_flag(payload, "/reported_details/cache_write/audio"),
+        cache_write_image_reported: reported_flag(payload, "/reported_details/cache_write/image"),
+        reasoning_reported: reported_flag(payload, "/reported_details/reasoning"),
+    };
+    serde_json::to_value(row).unwrap_or(Value::Null)
 }
 
 // Explicit metadata must be coherent; historical interpretation is a separate strict contract.
@@ -249,43 +368,6 @@ fn input_units(payload: &Value) -> (&'static str, Option<u32>) {
             ("", None)
         }
         _ => ("", None),
-    }
-}
-
-fn add_detail_observations(row: &mut Value, payload: &Value) {
-    for (field, pointer) in [
-        ("audio_prompt_reported", "/reported_details/prompt/audio"),
-        ("image_prompt_reported", "/reported_details/prompt/image"),
-        (
-            "audio_completion_reported",
-            "/reported_details/completion/audio",
-        ),
-        (
-            "image_completion_reported",
-            "/reported_details/completion/image",
-        ),
-        (
-            "cache_read_audio_reported",
-            "/reported_details/cache_read/audio",
-        ),
-        (
-            "cache_read_image_reported",
-            "/reported_details/cache_read/image",
-        ),
-        (
-            "cache_write_audio_reported",
-            "/reported_details/cache_write/audio",
-        ),
-        (
-            "cache_write_image_reported",
-            "/reported_details/cache_write/image",
-        ),
-        ("reasoning_reported", "/reported_details/reasoning"),
-    ] {
-        row[field] = payload
-            .pointer(pointer)
-            .and_then(Value::as_bool)
-            .map_or(Value::Null, |value| json!(u8::from(value)));
     }
 }
 

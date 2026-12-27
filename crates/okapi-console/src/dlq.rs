@@ -41,11 +41,14 @@ pub async fn list(
     Query(q): Query<DlqQuery>,
 ) -> Result<Json<Value>, AppError> {
     super::admin::guard(&state, &headers, permissions::BILLING_READ).await?;
-    let maximum = if q.batch_id.is_some() { 500 } else { 200 };
-    let limit = q
-        .limit
-        .unwrap_or(if q.batch_id.is_some() { 500 } else { 50 })
-        .clamp(1, maximum);
+    // 丢弃冻结批次必须选中全部成员，所以按批次查时要能一次列全一整批
+    let (default, maximum) = if q.batch_id.is_some() {
+        let whole = i64::try_from(okapi_store::delivery::MAX_ADMIT_BATCH).unwrap_or(i64::MAX);
+        (whole, whole)
+    } else {
+        (50, 200)
+    };
+    let limit = q.limit.unwrap_or(default).clamp(1, maximum);
     let include_resolved = q.all == Some(true);
     let rows = store::list(&state.pg, include_resolved, limit, q.batch_id).await?;
     let pending = pending_depth(&state.pg).await?;

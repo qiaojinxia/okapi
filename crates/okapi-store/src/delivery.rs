@@ -1,12 +1,14 @@
 //! Statistics backlog and frozen ClickHouse delivery batch persistence.
 use crate::StoreError;
 use chrono::{DateTime, Utc};
-use serde_json::{Value, json};
+use serde_json::Value;
 use sqlx::{PgConnection, PgPool};
 use std::collections::HashSet;
 use uuid::Uuid;
 
-pub const MAX_ADMIT_BATCH: usize = 500;
+/// 单个 ClickHouse 投递批次的行数上限（outbox 直连、JetStream 中继与消费共用）。
+/// 表上的 `billing_ch_batches_event_count_cap` 约束是 5000，调大前要先改约束。
+pub const MAX_ADMIT_BATCH: usize = 5_000;
 
 pub struct Backlog {
     pub pending_events: i64,
@@ -115,11 +117,14 @@ pub async fn admit_batch(
         .collect();
     let mut rows = Vec::with_capacity(events.len());
     let mut payloads = Vec::with_capacity(events.len());
-    for event in &events {
+    for event in events {
         match event.row.get("log_type").and_then(Value::as_i64) {
             Some(kind) if crate::ch::STATISTICS_LOG_TYPES.contains(&kind) => {
-                rows.push(event.row.clone());
-                payloads.push(json!({"key": event.key, "payload": event.payload}));
+                rows.push(event.row);
+                let mut entry = serde_json::Map::new();
+                entry.insert("key".to_owned(), Value::String(event.key));
+                entry.insert("payload".to_owned(), event.payload);
+                payloads.push(Value::Object(entry));
             }
             kind => tracing::warn!(
                 event = %event.key,

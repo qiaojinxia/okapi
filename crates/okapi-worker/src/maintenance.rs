@@ -425,18 +425,27 @@ pub(super) async fn run_maintenance(
 ) {
     let mut tick = tokio::time::interval(interval);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut continue_immediately = false;
     loop {
         if *stop.borrow() {
             return;
         }
-        tokio::select! {
-            _ = stop.changed() => return,
-            _ = tick.tick() => {}
-        }
-        if !job.needs_lease() {
+        if continue_immediately {
+            continue_immediately = false;
+            tokio::task::yield_now().await;
+        } else {
             tokio::select! {
                 _ = stop.changed() => return,
-                _ = maintenance_once(&ctx, job) => {}
+                _ = tick.tick() => {}
+            }
+        }
+        if !job.needs_lease() {
+            continue_immediately = tokio::select! {
+                _ = stop.changed() => return,
+                saturated = run_unleased(&ctx, job) => saturated,
+            };
+            if continue_immediately {
+                tick.reset();
             }
             continue;
         }
@@ -457,6 +466,18 @@ pub(super) async fn run_maintenance(
     }
 }
 
+async fn run_unleased(ctx: &MaintenanceContext, job: MaintenanceJob) -> bool {
+    if matches!(job, MaintenanceJob::chsink_tick) {
+        let ch = match &ctx.ch {
+            Some(sink) => sink.ready().await,
+            None => None,
+        };
+        return transport_tick(&ctx.pg, ctx.js.as_ref(), ch).await;
+    }
+    let _ = maintenance_once(ctx, job).await;
+    false
+}
+
 /// 跑一轮指定的维护任务；返回 `true` 表示这一轮没有出错（错误各自打过日志）。
 pub(super) async fn maintenance_once(ctx: &MaintenanceContext, job: MaintenanceJob) -> bool {
     let ch = match &ctx.ch {
@@ -464,9 +485,9 @@ pub(super) async fn maintenance_once(ctx: &MaintenanceContext, job: MaintenanceJ
         None => None,
     };
     match job {
-        // 每秒一拍的投递不进维护指标（不走租约），失败在 transport_tick 里各自记日志
+        // 每拍投递不进维护指标（不走租约），失败在 transport_tick 里各自记日志
         MaintenanceJob::chsink_tick => {
-            transport_tick(&ctx.pg, ctx.js.as_ref(), ch).await;
+            let _ = transport_tick(&ctx.pg, ctx.js.as_ref(), ch).await;
             true
         }
         MaintenanceJob::unit_calibration => run_unit_calibration(ctx, ch).await,

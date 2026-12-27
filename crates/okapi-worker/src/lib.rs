@@ -67,13 +67,13 @@ const RECONCILE_FULL_INTERVAL: Duration = Duration::from_hours(24);
 const RECONCILE_OVERLAP: Duration = Duration::from_mins(10);
 /// 订阅每轮处理上限（到点的订阅按 window_end 升序）。
 const SUBSCRIPTION_BATCH: i64 = 500;
-/// 传输层单拍有界追赶轮数上限（满批 500 行时最多连跑 16 轮 = 单 worker 8000 行/秒，空闲时 1 轮即止）。
+/// 传输层单拍有界追赶轮数上限；追满这么多轮仍满批说明积压未排空，下一拍立即接着跑，不空等 `CHSINK_INTERVAL`。
 const TRANSPORT_MAX_DRAIN_ROUNDS: usize = 16;
 /// 追赶轮次的 JetStream 拉取等待上限：尾批不满时不必再空等满 1 秒。
 const JS_CATCHUP_FETCH_EXPIRES: Duration = Duration::from_millis(50);
 
 fn should_continue_drain(rows: usize, round: usize) -> bool {
-    rows >= nats_relay::BATCH_LIMIT && round + 1 < TRANSPORT_MAX_DRAIN_ROUNDS
+    rows >= delivery::BATCH_LIMIT && round + 1 < TRANSPORT_MAX_DRAIN_ROUNDS
 }
 
 fn should_continue_js_drain(report: nats_relay::JsBatchReport, round: usize) -> bool {
@@ -88,15 +88,11 @@ async fn drain_existing_ch_batches(pg: &sqlx::PgPool, client: &okapi_store::ChCl
         tracing::error!(error = %err, "chsink 恢复已发布 outbox 失败");
     }
     let mut delivered = 0usize;
-    for round in 0..TRANSPORT_MAX_DRAIN_ROUNDS {
+    // 既有批次大小不一（拦掉非统计事件后常不满批），不能拿「不满批」当排空的信号，取到空为止。
+    for _ in 0..TRANSPORT_MAX_DRAIN_ROUNDS {
         match delivery::deliver_once_outcome(pg, client).await {
             Ok(delivery::DeliveryOutcome::Empty) => break,
-            Ok(delivery::DeliveryOutcome::Delivered(rows)) => {
-                delivered += rows;
-                if !should_continue_drain(rows, round) {
-                    break;
-                }
-            }
+            Ok(delivery::DeliveryOutcome::Delivered(rows)) => delivered += rows,
             Ok(delivery::DeliveryOutcome::Failed(_)) => return true,
             Err(err) => {
                 tracing::error!(error = %err, "chsink 投递已有批次失败");
@@ -117,14 +113,16 @@ async fn drain_existing_ch_batches(pg: &sqlx::PgPool, client: &okapi_store::ChCl
 }
 
 /// 单机直连形态的一拍：重试既有批次并有界追赶排空，CH 写入失败即刻停拍。
-async fn transport_tick_direct(pg: &sqlx::PgPool, client: &okapi_store::ChClient) {
-    let (mut total, mut rounds) = (0usize, 0usize);
+/// 返回 `true` 表示满轮仍满批（存在持续积压，调用方可跳过空闲休眠立即续拍）。
+async fn transport_tick_direct(pg: &sqlx::PgPool, client: &okapi_store::ChClient) -> bool {
+    let (mut total, mut rounds, mut saturated) = (0usize, 0usize, false);
     for round in 0..TRANSPORT_MAX_DRAIN_ROUNDS {
         match chsink::process_once_outcome(pg, client).await {
             Ok(delivery::DeliveryOutcome::Delivered(rows)) => {
                 total += rows;
                 rounds += 1;
                 if !should_continue_drain(rows, round) {
+                    saturated = rows >= delivery::BATCH_LIMIT;
                     break;
                 }
             }
@@ -138,58 +136,70 @@ async fn transport_tick_direct(pg: &sqlx::PgPool, client: &okapi_store::ChClient
     if total > 0 {
         tracing::debug!(rows = total, rounds, "chsink 批次完成");
     }
+    saturated
 }
 
-/// 事件传输一拍：NATS 形态走 relay + JS 消费者（复用缓存 PullConsumer），单机形态直连 outbox → CH；
+/// 事件传输一拍：NATS 形态下并发解耦运行 relay 与 JS 消费者（复用缓存 PullConsumer），单机形态直连 outbox → CH；
 /// 积压满批时自动做有界追赶排空，无积压或 CH 故障背压时立即收手。
+/// 返回 `true` 表示任一流水线达到单拍上限且未受背压，外层调度立即续拍而不空等 `CHSINK_INTERVAL`。
 async fn transport_tick(
     pg: &sqlx::PgPool,
     js: Option<&JsSink>,
     ch: Option<&okapi_store::ChClient>,
-) {
+) -> bool {
     let ready_js = match js {
         Some(sink) => sink.ready().await.map(|ctx| (sink, ctx)),
         None => None,
     };
     match (ready_js, ch) {
-        // 多机形态：relay → JetStream → chsink 消费者
+        // 多机形态：并发运行 outbox→JetStream（relay）与 JetStream→CH（chsink），互不队头阻塞
         (Some((sink, ctx)), maybe_ch) => {
-            let (mut relay_total, mut relay_rounds) = (0usize, 0usize);
-            for round in 0..TRANSPORT_MAX_DRAIN_ROUNDS {
-                match nats_relay::relay_once(pg, &ctx).await {
-                    Ok(rows) => {
-                        relay_total += rows;
-                        relay_rounds += 1;
-                        if !should_continue_drain(rows, round) {
+            let relay_fut = async {
+                let (mut relay_total, mut relay_rounds, mut saturated) = (0usize, 0usize, false);
+                for round in 0..TRANSPORT_MAX_DRAIN_ROUNDS {
+                    match nats_relay::relay_batch(pg, &ctx).await {
+                        Ok(report) => {
+                            relay_total += report.rows;
+                            relay_rounds += 1;
+                            if report.publish_failed {
+                                break;
+                            }
+                            if !should_continue_drain(report.rows, round) {
+                                saturated = report.rows >= delivery::BATCH_LIMIT;
+                                break;
+                            }
+                        }
+                        Err(err) => {
+                            tracing::error!(error = %err, "relay 失败");
                             break;
                         }
                     }
-                    Err(err) => {
-                        tracing::error!(error = %err, "relay 失败");
-                        break;
-                    }
                 }
-            }
-            if relay_total > 0 {
-                tracing::debug!(rows = relay_total, rounds = relay_rounds, "relay 批次完成");
-            }
-            if let Some(client) = maybe_ch {
+                if relay_total > 0 {
+                    tracing::debug!(rows = relay_total, rounds = relay_rounds, "relay 批次完成");
+                }
+                saturated
+            };
+            let js_fut = async {
+                let Some(client) = maybe_ch else {
+                    return false;
+                };
                 // 先独立处理已落盘 PG 批次：NATS 故障或 consumer 异常不得阻断既有批次送往 CH。
                 let ch_backpressured = drain_existing_ch_batches(pg, client).await;
                 if ch_backpressured {
                     tracing::warn!(
                         "ClickHouse 投递存在失败退避批次，暂停从 JetStream 拉取新消息以启用背压"
                     );
-                    return;
+                    return false;
                 }
                 let cached = match sink.consumer(&ctx).await {
                     Ok(c) => c,
                     Err(err) => {
                         tracing::error!(error = %err, "chsink(JS) 消费者初始化失败");
-                        return;
+                        return false;
                     }
                 };
-                let (mut js_total, mut js_rounds) = (0usize, 0usize);
+                let (mut js_total, mut js_rounds, mut saturated) = (0usize, 0usize, false);
                 for round in 0..TRANSPORT_MAX_DRAIN_ROUNDS {
                     let fetch_expires = if round == 0 {
                         Duration::from_secs(1)
@@ -209,6 +219,8 @@ async fn transport_tick(
                             js_total += report.fetched.max(report.delivered);
                             js_rounds += 1;
                             if !should_continue_js_drain(report, round) {
+                                saturated =
+                                    !report.ch_failed && report.fetched >= delivery::BATCH_LIMIT;
                                 break;
                             }
                         }
@@ -223,11 +235,14 @@ async fn transport_tick(
                 if js_total > 0 {
                     tracing::debug!(rows = js_total, rounds = js_rounds, "chsink(JS) 批次完成");
                 }
-            }
+                saturated
+            };
+            let (relay_saturated, js_saturated) = tokio::join!(relay_fut, js_fut);
+            relay_saturated || js_saturated
         }
         // 单机直连形态（docs/database.md §4.2）
         (None, Some(client)) => transport_tick_direct(pg, client).await,
-        (None, None) => {}
+        (None, None) => false,
     }
 }
 
@@ -474,20 +489,21 @@ async fn supervise(
 #[cfg(test)]
 mod tests {
     use super::{
-        TRANSPORT_MAX_DRAIN_ROUNDS, nats_relay, should_continue_drain, should_continue_js_drain,
+        TRANSPORT_MAX_DRAIN_ROUNDS, delivery, nats_relay, should_continue_drain,
+        should_continue_js_drain,
     };
 
     #[test]
     fn bounded_drain_continues_only_on_full_batches_within_round_cap() {
         assert!(!should_continue_drain(0, 0));
-        assert!(!should_continue_drain(nats_relay::BATCH_LIMIT - 1, 0));
-        assert!(should_continue_drain(nats_relay::BATCH_LIMIT, 0));
+        assert!(!should_continue_drain(delivery::BATCH_LIMIT - 1, 0));
+        assert!(should_continue_drain(delivery::BATCH_LIMIT, 0));
         assert!(should_continue_drain(
-            nats_relay::BATCH_LIMIT,
+            delivery::BATCH_LIMIT,
             TRANSPORT_MAX_DRAIN_ROUNDS - 2
         ));
         assert!(!should_continue_drain(
-            nats_relay::BATCH_LIMIT,
+            delivery::BATCH_LIMIT,
             TRANSPORT_MAX_DRAIN_ROUNDS - 1
         ));
     }
@@ -495,15 +511,15 @@ mod tests {
     #[test]
     fn js_drain_stops_immediately_when_clickhouse_delivery_fails() {
         let ok_full = nats_relay::JsBatchReport {
-            delivered: nats_relay::BATCH_LIMIT,
-            fetched: nats_relay::BATCH_LIMIT,
+            delivered: delivery::BATCH_LIMIT,
+            fetched: delivery::BATCH_LIMIT,
             ch_failed: false,
         };
         assert!(should_continue_js_drain(ok_full, 0));
 
         let failed_full = nats_relay::JsBatchReport {
             delivered: 0,
-            fetched: nats_relay::BATCH_LIMIT,
+            fetched: delivery::BATCH_LIMIT,
             ch_failed: true,
         };
         assert!(!should_continue_js_drain(failed_full, 0));

@@ -197,13 +197,14 @@ mod tests {
         assert_eq!(amount.merge, "sumMergeState");
         assert!(amount.financial);
         let specs = specs().unwrap();
-        assert_eq!(specs.len(), 5, "converged schema must stay at 5 core MVs");
+        assert_eq!(specs.len(), 6, "converged schema must stay at 6 core MVs");
         for name in [
             "mv_analysis_5min",
             "mv_calendar_minute",
             "mv_model_hour",
             "mv_channel_5min",
             "mv_error_hour",
+            "mv_margin_hour",
         ] {
             assert!(specs.iter().any(|s| s.name == name), "missing {name}");
         }

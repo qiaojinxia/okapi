@@ -6,7 +6,8 @@ use okapi_store::delivery as store;
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
-pub(super) const BATCH_LIMIT: i64 = 500;
+/// 三条投递路径（直连 / 中继 / JetStream 消费）共用的单批行数。
+pub(super) const BATCH_LIMIT: usize = store::MAX_ADMIT_BATCH;
 const MAX_RETRY: i32 = 5;
 
 pub(super) use okapi_store::delivery::AdmitEvent as Event;

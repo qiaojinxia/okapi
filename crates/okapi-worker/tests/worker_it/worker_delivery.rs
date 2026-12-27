@@ -1,5 +1,6 @@
 //! Real PG/CH failure boundaries; configured dependencies must actually run.
 use okapi_store::ChClient;
+use okapi_store::delivery::MAX_ADMIT_BATCH;
 use okapi_worker::{chsink, nats_relay};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -41,6 +42,18 @@ async fn insert(pg: &PgPool, p: &Value) -> i64 {
     .fetch_one(pg)
     .await
     .unwrap()
+}
+
+async fn insert_many(pg: &PgPool, user_id: i64, rows: usize) {
+    let payloads: Vec<Value> = (0..rows).map(|_| payload(user_id, 1)).collect();
+    sqlx::query(
+        "INSERT INTO billing_outbox (topic, payload)
+         SELECT 'billing.completed', p FROM UNNEST($1::jsonb[]) AS p",
+    )
+    .bind(payloads)
+    .execute(pg)
+    .await
+    .unwrap();
 }
 
 async fn drain(pg: &PgPool, ch: &ChClient) {
@@ -171,14 +184,8 @@ async fn concurrent_workers_keep_full_batches_bounded_and_statistics_exact() {
         return;
     };
     let user = user_id();
-    let mut tx = pg.begin().await.unwrap();
-    for _ in 0..1001 {
-        sqlx::query!(
-            "INSERT INTO billing_outbox (topic, payload) VALUES ('billing.completed', $1) RETURNING id",
-            payload(user, 1)
-        ).fetch_one(&mut *tx).await.unwrap();
-    }
-    tx.commit().await.unwrap();
+    let total = 2 * MAX_ADMIT_BATCH + 1;
+    insert_many(&pg, user, total).await;
     let (a, b, c) = tokio::join!(
         chsink::process_once(&pg, &ch),
         chsink::process_once(&pg, &ch),
@@ -188,7 +195,8 @@ async fn concurrent_workers_keep_full_batches_bounded_and_statistics_exact() {
     b.unwrap();
     c.unwrap();
     drain(&pg, &ch).await;
-    assert_totals(&ch, user, 1001, 1001).await;
+    let total = i64::try_from(total).unwrap();
+    assert_totals(&ch, user, total, total).await;
     let batches = sqlx::query!(
         r#"SELECT DISTINCT b.id,b.status,b.event_count,b.rows,b.payloads
            FROM billing_ch_batches b JOIN billing_outbox o ON o.ch_batch_id=b.id
@@ -198,11 +206,42 @@ async fn concurrent_workers_keep_full_batches_bounded_and_statistics_exact() {
     .fetch_all(&pg)
     .await
     .unwrap();
-    assert_eq!(batches.iter().map(|b| b.event_count).sum::<i32>(), 1001);
-    assert!(batches.iter().all(|b| b.status == 1
-        && b.event_count <= 500
-        && b.rows == json!([])
-        && b.payloads == json!([])));
+    let counts: Vec<i64> = batches.iter().map(|b| i64::from(b.event_count)).collect();
+    assert_eq!(counts.iter().sum::<i64>(), total);
+    let cap = i64::try_from(MAX_ADMIT_BATCH).unwrap();
+    assert!(counts.iter().all(|n| *n <= cap), "{counts:?}");
+    assert!(counts.contains(&cap), "积压时应有满批（{cap} 行）：{counts:?}");
+    assert!(
+        batches
+            .iter()
+            .all(|b| b.status == 1 && b.rows == json!([]) && b.payloads == json!([]))
+    );
+}
+
+/// JetStream 一次就要拉满一批：消费者的 `max_ack_pending` 低于批行数（服务端默认 1000）时，
+/// 每次最多只拿得到 1000 条，追赶循环会以为没有积压而停下。
+#[tokio::test]
+async fn js_consumer_fetches_a_full_batch_in_one_round() {
+    let Some((pg, ch)) = setup().await else {
+        return;
+    };
+    let Some(js) = nats(&pg, &ch).await else {
+        return;
+    };
+    let user = user_id();
+    insert_many(&pg, user, MAX_ADMIT_BATCH + 1).await;
+    assert_eq!(
+        nats_relay::relay_once(&pg, &js).await.unwrap(),
+        MAX_ADMIT_BATCH
+    );
+    assert_eq!(nats_relay::relay_once(&pg, &js).await.unwrap(), 1);
+    assert_eq!(
+        nats_relay::chsink_js_once(&pg, &js, &ch).await.unwrap(),
+        MAX_ADMIT_BATCH
+    );
+    assert_eq!(nats_relay::chsink_js_once(&pg, &js, &ch).await.unwrap(), 1);
+    let total = i64::try_from(MAX_ADMIT_BATCH + 1).unwrap();
+    assert_totals(&ch, user, total, total).await;
 }
 
 /// Both publish/PG and CH/PG ambiguous windows, then replay past the NATS ID window.

@@ -14,11 +14,10 @@ use sqlx::PgPool;
 use std::time::Duration;
 use uuid::Uuid;
 
-use super::delivery::{self, Event};
+use super::delivery::{self, BATCH_LIMIT, Event};
 
 const STREAM_NAME: &str = "BILLING";
 const CONSUMER_NAME: &str = "chsink";
-pub(super) const BATCH_LIMIT: usize = 500;
 
 /// 缓存的 JetStream 拉取消费者句柄及流创建时间，避免每秒 tick 重复发送 `get_stream` + `create_consumer` RPC。
 #[derive(Clone)]
@@ -48,6 +47,9 @@ pub(super) async fn ensure_consumer(js: &jetstream::Context) -> anyhow::Result<C
             ack_policy: jetstream::consumer::AckPolicy::Explicit,
             ack_wait: Duration::from_secs(30),
             max_deliver: -1,
+            // 服务端默认 1000：小于单批行数时一次最多只拉得到 1000 条，追赶循环会误判成「没有积压」
+            // 而停下。留两批的余量给上一批还没送达的 ack。
+            max_ack_pending: i64::try_from(2 * BATCH_LIMIT)?,
             ..Default::default()
         })
         .await
@@ -165,11 +167,26 @@ fn partition_relay_outcomes(mut outcomes: Vec<RelayOutcome>) -> RelayBuckets {
 /// relay 一批：outbox pending → JetStream 发布（确认后在单事务内批量标记 published / retry / DLQ）。
 /// 返回本批行数。发布失败走 outbox 既有退避列。
 pub async fn relay_once(pg: &PgPool, js: &jetstream::Context) -> anyhow::Result<usize> {
+    Ok(relay_batch(pg, js).await?.rows)
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct RelayReport {
+    pub(super) rows: usize,
+    /// 本批有事件没发出去（NATS 不可用或超时）：调用方应停止追赶，否则会把整个积压逐批打进退避。
+    pub(super) publish_failed: bool,
+}
+
+pub(super) async fn relay_batch(
+    pg: &PgPool,
+    js: &jetstream::Context,
+) -> anyhow::Result<RelayReport> {
     // Claim with a 10-minute lease, then release PG locks before network I/O.
-    let rows = okapi_store::delivery::claim_outbox_for_relay(pg, 500).await?;
+    let rows =
+        okapi_store::delivery::claim_outbox_for_relay(pg, i64::try_from(BATCH_LIMIT)?).await?;
     let count = rows.len();
     if count == 0 {
-        return Ok(0);
+        return Ok(RelayReport::default());
     }
     let outcomes = futures::stream::iter(rows)
         .map(|row| async move {
@@ -219,14 +236,17 @@ pub async fn relay_once(pg: &PgPool, js: &jetstream::Context) -> anyhow::Result<
                 disposition: disposition(ok, valid),
             })
         })
-        .buffer_unordered(32)
+        .buffer_unordered(64)
         .filter_map(std::future::ready)
         .collect::<Vec<_>>()
         .await;
 
     let buckets = partition_relay_outcomes(outcomes);
     apply_relay_buckets(pg, &buckets).await?;
-    Ok(count)
+    Ok(RelayReport {
+        rows: count,
+        publish_failed: !buckets.retry_ids.is_empty(),
+    })
 }
 
 async fn apply_relay_buckets(pg: &PgPool, buckets: &RelayBuckets) -> anyhow::Result<()> {
@@ -396,7 +416,7 @@ where
 {
     // PG owns durable replay responsibility before this phase. Canceling a
     // slow acknowledgement is safe and must not stall CH delivery for minutes.
-    let work = futures::stream::iter(acknowledgements).for_each_concurrent(32, |ack| async move {
+    let work = futures::stream::iter(acknowledgements).for_each_concurrent(64, |ack| async move {
         match tokio::time::timeout(Duration::from_secs(5), ack).await {
             Ok(Ok(())) => {}
             Ok(Err(error)) => tracing::warn!(%error, "JS ack failed; PG receipt handles replay"),

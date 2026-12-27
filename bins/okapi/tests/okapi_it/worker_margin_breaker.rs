@@ -342,6 +342,41 @@ async fn notify_via_temp_db(sink: &SocketAddr) -> (okapi::worker::notify::Notifi
     (notifier, TempDb { pool, admin, name })
 }
 
+/// 专用小表 `mv_margin_hour` 覆盖不到窗口起点时退回宽表，覆盖到了才用它；两边样本必须一致。
+#[tokio::test]
+async fn margin_samples_come_from_the_small_view_only_once_it_covers_the_window() {
+    let env = setup().await;
+    let Some(ch) = env.state.ch.clone() else {
+        eprintln!("跳过：未配置 OKAPI_CLICKHOUSE_URL");
+        return;
+    };
+    seed_and_wait(&env, &ch, 5).await;
+    let mine = async |hours: i64| {
+        margin_breaker::sample_pairs(&ch, hours)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|s| s.group_code == env.group && s.channel_id == env.channel_id)
+            .map(|s| (s.requests, s.amount_micro, s.cost_micro))
+    };
+    // 小表清空＝刚升级、还没有历史：样本仍要从宽表拿到
+    ch.execute("TRUNCATE TABLE mv_margin_hour").await.unwrap();
+    assert_eq!(mine(24).await, Some((5, 500, 1_500)), "没有历史时退回宽表");
+
+    // 30 小时前有一笔（24 小时窗口外）、再来 11 笔新的：小表覆盖住窗口，改读它，看不到清空前那 5 笔
+    sqlx::query(
+        "INSERT INTO billing_outbox (topic, payload, created_at)
+         VALUES ('request_log', $1, now() - interval '30 hours')",
+    )
+    .bind(loss_payload(&env, 100, 300))
+    .execute(&env.pg)
+    .await
+    .unwrap();
+    seed_and_wait(&env, &ch, 11).await;
+    assert_eq!(mine(24).await, Some((11, 1_100, 3_300)), "读的是小表");
+    assert_eq!(mine(168).await, Some((17, 1_700, 5_100)), "窗口更长时仍退回宽表");
+}
+
 #[tokio::test]
 #[allow(clippy::too_many_lines)]
 async fn breaker_trips_blocks_lists_lifts_and_clears() {

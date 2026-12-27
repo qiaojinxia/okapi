@@ -1005,6 +1005,7 @@ CH `ratio_snapshot` 同一 JSON 中；直接 Images 另有 `image_cache_usage` �
 | mv_model_hour | (model, hour) | Top 模型、模型速度 |
 | mv_group_day | (group_code, day) | 分组经营 |
 | mv_channel_5min | (channel_id, ts5) | 渠道请求、错误率、费用、切换率、粘性命中率；旧 TTFT 状态保留但不再作为分位数读源 |
+| mv_margin_hour | (hour, group_code, channel_id) | 负毛利熔断专用：成本已知行的笔数、收入、成本。覆盖不到评估窗口起点（刚升级、历史不足）时读侧退回 `mv_analysis_5min` |
 | mv_model_ttft_hour | (model, hour) | 模型有效 TTFT 分位数、有效样本数和请求覆盖数 |
 | mv_channel_ttft_5min | (channel_id, ts5) | 渠道有效 TTFT 分位数及 5 分钟时间线、有效样本数和请求覆盖数 |
 | mv_ttft_reporting_hour | 与 mv_analysis_hour 相同的小时及完整维度 | 平均 TTFT 的有效毫秒总和、样本数与请求覆盖数；明确 0ms 有效，非流式排除 |
@@ -1049,7 +1050,7 @@ CH `ratio_snapshot` 同一 JSON 中；直接 Images 另有 `image_cache_usage` �
 上述 2026-09-28 的速度分母已由 2026-09-30 的独立单位聚合替代；总耗时均值/分位数继续使用原耗时聚合。历史记录保留该阶段证据，当前速度契约以本节的 Token 速度独立单位聚合为准。
 
 
-**退役对象（2026-12-10）：** 2026-11-21 收敛（61 张 MV → `mv_analysis_5min` / `mv_calendar_minute` / `mv_model_hour` / `mv_channel_5min` / `mv_error_hour` + `server_tool_minute_v1`）之后，本节上表里其余的 MV、它们的 `population_v1_*` 影子与 `population_source_v2_*` 视图都已退役，但 `CREATE … IF NOT EXISTS` 从不删旧对象，升级过来的库里它们一直挂在 `request_log_raw` 上，每次插入都要往几十张没人读的 MV 各写一块（线上一次插入约 1 秒）。`ensure_schema` 现在第一步按静态名单（`okapi-store/src/ch/retired.rs`，56 张 MV + 13 个视图）删掉库里还在的这些对象；隐式存储表随 MV 一起删，数据不再保留。代码对旧日表名（`mv_user_day` 等）的读取都经 `ch/calendar.rs` 改写到 `mv_calendar_minute`，不直接读它们。
+**退役对象（2026-12-10）：** 2026-11-21 收敛（61 张 MV → `mv_analysis_5min` / `mv_calendar_minute` / `mv_model_hour` / `mv_channel_5min` / `mv_error_hour` + `server_tool_minute_v1`；2026-12-26 又加了 `mv_margin_hour`）之后，本节上表里其余的 MV、它们的 `population_v1_*` 影子与 `population_source_v2_*` 视图都已退役，但 `CREATE … IF NOT EXISTS` 从不删旧对象，升级过来的库里它们一直挂在 `request_log_raw` 上，每次插入都要往几十张没人读的 MV 各写一块（线上一次插入约 1 秒）。`ensure_schema` 现在第一步按静态名单（`okapi-store/src/ch/retired.rs`，56 张 MV + 13 个视图）删掉库里还在的这些对象；隐式存储表随 MV 一起删，数据不再保留。代码对旧日表名（`mv_user_day` 等）的读取都经 `ch/calendar.rs` 改写到 `mv_calendar_minute`，不直接读它们。
 
 **核心 MV 定义漂移（2026-12-10）：** 同样因为只 `IF NOT EXISTS`，`ch_schema.sql` 里改了五张核心 MV 的查询，老库里的视图会照旧按旧查询聚合。`ensure_schema` 建完 MV 后逐张核对（`okapi-store/src/ch/mv_drift.rs`）：线上 `as_select` 去掉 CH 补的库名前缀、与代码里的 SELECT 都过 `formatQuerySingleLine` 后比较；一致不动；不一致但 `DESCRIBE (代码 SELECT)` 与视图现有列的名称和类型（含聚合状态类型）逐列相同，就 `ALTER TABLE … MODIFY QUERY`（与 `server_tool_minute_v1` 同一做法：存储与历史保留，之后写入按新定义聚合，启动日志 WARN）；列变了只记 ERROR，不删表——改列要重建并回填，留给人工。核对走不改写的原始查询（常规查询路径会把 `ts` / `hour` / `ts5` 改写成报表时区桶）；单张核对出错只记日志，不让建表失败。
 
@@ -1124,7 +1125,7 @@ GROUP BY day ORDER BY day;
 
 ### 3.3 写入与查询护栏
 
-- 写入：worker 每秒调度，PG 冻结批次最多 500 行；先提交批次/事件回执，再以 `billing-batch-v1-<UUID>` token 投递原行，重试不混入新事件。直连和 NATS 共用回执，完成事件即使已清理 outbox 或重新发布也不再次写 CH。relay 发布 ID 及消息 `_billing_event_id` 来自 outbox 服务端 UUID；NATS 在 PG 已持久接管后 ack，CH 五次失败由 PG 批次入 DLQ。选中任一成员重投会恢复整个原批次，HTTP/MCP 返回实际成员数，MCP dry_run 提供 `requeue_members`；重投保留 token 和行。**丢弃必须选择全部待处理成员，部分选择返回 400/`delivery_batch_members` 且不修改任何行**。DLQ 列表返回 `delivery_batch_id`/`delivery_batch_size`，按 `batch_id` 筛选时可读取最多 500 行。旧 DLQ 无批次身份仍重入 outbox。表侧 `non_replicated_deduplication_window=1000`，插入带 `deduplicate_blocks_in_dependent_materialized_views=1`；**CH 成功、PG 未完成且原 token 已被驱逐时仍不能保证去重**。历史重复/旧模糊批次不会自动修复，详见 [投递核对](billing-delivery-idempotency-audit.md)。
+- 写入：worker 每 4 秒一拍（积压追满 16 轮仍满批则立即续拍），PG 冻结批次最多 5000 行（`okapi_store::delivery::MAX_ADMIT_BATCH`，表约束 `billing_ch_batches_event_count_cap` 同值）；NATS 形态下 relay 与 JetStream 消费并发运行，消费者 `max_ack_pending` 取两批，NATS 发布失败即停止追赶；先提交批次/事件回执，再以 `billing-batch-v1-<UUID>` token 投递原行，重试不混入新事件。直连和 NATS 共用回执，完成事件即使已清理 outbox 或重新发布也不再次写 CH。relay 发布 ID 及消息 `_billing_event_id` 来自 outbox 服务端 UUID；NATS 在 PG 已持久接管后 ack，CH 五次失败由 PG 批次入 DLQ。选中任一成员重投会恢复整个原批次，HTTP/MCP 返回实际成员数，MCP dry_run 提供 `requeue_members`；重投保留 token 和行。**丢弃必须选择全部待处理成员，部分选择返回 400/`delivery_batch_members` 且不修改任何行**。DLQ 列表返回 `delivery_batch_id`/`delivery_batch_size`，按 `batch_id` 筛选时可读取一整批（最多 5000 行）。旧 DLQ 无批次身份仍重入 outbox。表侧 `non_replicated_deduplication_window=1000`，插入带 `deduplicate_blocks_in_dependent_materialized_views=1`；**CH 成功、PG 未完成且原 token 已被驱逐时仍不能保证去重**。历史重复/旧模糊批次不会自动修复，详见 [投递核对](billing-delivery-idempotency-audit.md)。
 - 查询（console/MCP 统一继承）：`max_execution_time=15s`、`max_memory_usage=2GiB`、结果缓存 60s–10min + singleflight。
 - 退款冲销：chsink 同时消费 `billing.refunded`，写负额修正行（同 request_id，log_type=6 退款，对齐 new-api LogTypeRefund），聚合口径自动一致。 退款事件沿用原成本 NULL/非 NULL 生成 `upstream_cost_known`，明确零成本为 true；保留原 `pricing_snapshot` 为 `ratio_snapshot`。活动账单保留原 `pricing_epoch`，归档回执只从原快照读取明确整数 epoch，缺失为 NULL，不查当前版本。Token 调整为零、工具实测不复制。四金额 checked 取反，溢出回滚整笔退款；已投递旧事件的补偿另行验证。
 

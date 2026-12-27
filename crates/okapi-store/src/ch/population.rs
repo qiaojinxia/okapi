@@ -308,7 +308,7 @@ mod tests {
     #[test]
     fn rewrites_canonical_mv_references_to_guard_views_without_shadow_mvs() {
         let views = read_views().unwrap();
-        assert_eq!(views.len(), 6);
+        assert_eq!(views.len(), 7);
         assert!(
             views
                 .iter()
