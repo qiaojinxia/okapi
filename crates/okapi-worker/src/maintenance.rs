@@ -838,7 +838,9 @@ mod tests {
             None,
             "停机打断的一轮不记"
         );
-        assert_eq!(lease_grace_window(120), Duration::from_secs(118));
+        // 长租约留 6 秒：要大于 5 秒的 Redis 命令超时；短租约留 2 秒
+        assert_eq!(lease_grace_window(120), Duration::from_secs(114));
+        assert_eq!(lease_grace_window(10), Duration::from_secs(8));
         assert_eq!(lease_grace_window(1), Duration::from_secs(1));
     }
 
