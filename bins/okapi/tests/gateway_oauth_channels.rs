@@ -964,10 +964,20 @@ async fn codex_serves_chat_and_claude_clients_as_codex() {
         assert_eq!(seen("originator").as_deref(), Some("codex_cli_rs"));
     };
 
+    // 工具带可选字段、没写 strict：上游收到的要明写 false，不然它会按严格模式改成必填
+    let tool_schema = json!({"type": "object", "required": ["q"],
+        "properties": {"q": {"type": "string"}, "limit": {"type": "integer"}}});
+    let assert_tool_is_not_strict = |upstream: &Value| {
+        assert_eq!(upstream["tools"][0]["name"], "lookup", "{upstream}");
+        assert_eq!(upstream["tools"][0]["strict"], false, "{upstream}");
+        assert_eq!(upstream["tools"][0]["parameters"], tool_schema);
+    };
+
     // OpenAI SDK 的 Chat 请求
     let chat_body = json!({"model": env.model, "max_tokens": 64, "messages": [
         {"role": "system", "content": "be terse"},
-        {"role": "user", "content": "hello codex"}]});
+        {"role": "user", "content": "hello codex"}],
+        "tools": [{"type": "function", "function": {"name": "lookup", "parameters": tool_schema}}]});
     let send_chat = || {
         reqwest::Client::new()
             .post(format!("http://{}/v1/chat/completions", env.gateway))
@@ -997,6 +1007,7 @@ async fn codex_serves_chat_and_claude_clients_as_codex() {
     assert_eq!(upstream["input"][0]["content"][0]["text"], "be terse");
     assert_eq!(upstream["input"][1]["role"], "user");
     assert_eq!(upstream["input"][1]["content"][0]["text"], "hello codex");
+    assert_tool_is_not_strict(&upstream);
     let chat_key = upstream["prompt_cache_key"].as_str().unwrap().to_owned();
     assert!(
         Uuid::parse_str(&chat_key).is_ok(),
@@ -1026,6 +1037,7 @@ async fn codex_serves_chat_and_claude_clients_as_codex() {
         .json(
             &json!({"model": env.model, "max_tokens": 256, "stream": true,
             "thinking": {"type": "adaptive"}, "output_config": {"effort": "high"},
+            "tools": [{"name": "lookup", "input_schema": tool_schema}],
             "messages": [
                 {"role": "user", "content": "hi"},
                 {"role": "assistant", "content": [
@@ -1061,6 +1073,7 @@ async fn codex_serves_chat_and_claude_clients_as_codex() {
         "{upstream}"
     );
     assert_eq!(upstream["reasoning"]["summary"], "auto");
+    assert_tool_is_not_strict(&upstream);
     let claude_key = upstream["prompt_cache_key"].as_str().unwrap();
     assert_ne!(claude_key, chat_key, "不同会话不同缓存键");
     assert_eq!(seen("session-id").as_deref(), Some(claude_key));

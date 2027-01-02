@@ -395,9 +395,10 @@ fn convert_tools(
                     .cloned()
                     .unwrap_or_else(|| json!({"type": "object", "properties": {}})),
             );
-            if let Some(strict) = func.get("strict").filter(|v| v.is_boolean()) {
-                flat.insert("strict".into(), strict.clone());
-            }
+            // 两个接口的缺省相反：Chat 没写就是不严格，Responses 没写会尽量改成严格模式（可选参数
+            // 变必填）。所以没写的要明写 false，客户端的工具才保持原来的语义；Codex CLI 也总是明写
+            let strict = func.get("strict").and_then(Value::as_bool).unwrap_or(false);
+            flat.insert("strict".into(), json!(strict));
             Some(Value::Object(flat))
         })
         .collect();

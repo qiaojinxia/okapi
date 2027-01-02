@@ -85,6 +85,65 @@ fn chat_request_maps_system_tools_multimodal_reasoning_and_json_schema() {
     assert_eq!(input[3]["output"], "orange tabby");
 }
 
+/// 工具没写 `strict`：Chat 当 false，Responses 会尽量改成严格模式，所以转换时明写 false；写了的照旧。
+/// Claude / Gemini 客户端两跳转来的一律 false：Claude 的严格模式允许可选字段，照搬 true 会被 OpenAI 拒。
+#[test]
+fn tools_without_strict_are_sent_as_explicitly_non_strict() {
+    use crate::convert::registry::{ConvertContext, lookup_by_name};
+
+    let schema = json!({"type": "object", "properties": {"q": {"type": "string"}, "limit": {"type": "integer"}},
+        "required": ["q"]});
+    let convert = |spec: &str, req: &Value| -> Vec<Value> {
+        let ctx = ConvertContext {
+            upstream_model: "gpt-6-astra",
+            completion_cap: 4096,
+            stream: false,
+        };
+        let out = lookup_by_name(spec)
+            .unwrap()
+            .convert_request(req, &ctx)
+            .unwrap();
+        let tools = out["tools"].as_array().unwrap();
+        assert!(
+            tools.iter().all(|tool| tool["parameters"] == schema),
+            "可选字段原样保留：{tools:?}"
+        );
+        tools.iter().map(|tool| tool["strict"].clone()).collect()
+    };
+
+    let chat_tool = |strict: Option<Value>| {
+        let mut function = json!({"name": "lookup", "parameters": schema});
+        if let Some(strict) = strict {
+            function["strict"] = strict;
+        }
+        json!({"type": "function", "function": function})
+    };
+    let chat = json!({"model": "m", "messages": [{"role": "user", "content": "hi"}], "tools": [
+        chat_tool(None),
+        chat_tool(Some(Value::Null)),
+        chat_tool(Some(json!(false))),
+        chat_tool(Some(json!(true))),
+    ]});
+    assert_eq!(
+        convert("openai_to_responses", &chat),
+        [json!(false), json!(false), json!(false), json!(true)]
+    );
+
+    let claude = json!({"model": "m", "max_tokens": 64, "messages": [{"role": "user", "content": "hi"}],
+    "tools": [
+        {"name": "lookup", "input_schema": schema},
+        {"name": "strict_lookup", "input_schema": schema, "strict": true},
+    ]});
+    assert_eq!(
+        convert("anthropic_to_responses", &claude),
+        [json!(false), json!(false)]
+    );
+
+    let gemini = json!({"contents": [{"role": "user", "parts": [{"text": "hi"}]}],
+        "tools": [{"functionDeclarations": [{"name": "lookup", "parameters": schema}]}]});
+    assert_eq!(convert("gemini_to_responses", &gemini), [json!(false)]);
+}
+
 #[test]
 fn rejects_multi_choice_and_unknown_content_parts() {
     let multi = json!({"model": "x", "n": 2, "messages": [{"role": "user", "content": "hi"}]});

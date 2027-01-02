@@ -4236,6 +4236,9 @@ codex 渠道缺省只接 Responses（`chat_via_responses` 缺省关、后台没�
   用 `codex::conversation_id(下游用户, 网关会话指纹)` 补一个 UUID 形状的键。会话指纹就是粘性用的那个：
   Claude Code 的会话头、请求体自报的会话、通用会话头，都没有才是前缀加首两条消息的哈希。
   同一值写进 `session-id` / `thread-id` 头（客户端自己带了会话头就不加），和真机一致。不给的话每轮落到不同缓存桶，订阅额度烧得快。
+- 工具的 `strict`（2027-01-01 补）：Chat 没写就是不严格，Responses 没写则上游会尽量改成严格模式（可选参数变必填）。
+  转换时没写的明写 `false`，客户端写了的照旧；Claude / Gemini 转来的一律 `false`（Claude 的严格模式允许可选字段，
+  照搬 `true` 会被拒）。同 Codex CLI 与 Sub2API。所有走 Chat → Responses 转换的渠道都适用；原生 Responses 请求不改。
 - Claude 的 `output_config.effort`：通用档位表里没有 xhigh / max，跨方言时会折成 high。
   现在目标型号的档位表里有这一档就原样用（`plan_effort`），比如 Claude Code 选 max 打 GPT-6 就是 max；
   客户端关了思考仍不打开。
@@ -4258,7 +4261,7 @@ claude-* 型号打 GPT 要在渠道上配型号映射（Sub2API 用分组级缺�
 - providers：`reasoning_ciphertext_round_trips_through_anthropic_thinking_signatures`（去程、直落 Chat 剥掉、非流式与流式回程，
   只有密文的增量不算产出）；`prepare_body_matches_codex_backend_requirements`（补摘要与 include、真机写了不动、`none` 不补）；
   `third_party_clients_reach_chatgpt_as_codex_without_their_own_identity`；`conversation_ids_are_stable_per_user_and_session`；
-  `claude_effort_crosses_to_openai_when_the_target_has_that_level`。
+  `claude_effort_crosses_to_openai_when_the_target_has_that_level`；`tools_without_strict_are_sent_as_explicitly_non_strict`。
 - engine：`execution_plan` 计划表（codex 缺省转、显式 false 才拒）与端点标签表。
 - 集成：`gateway_oauth_channels::codex_serves_chat_and_claude_clients_as_codex`（OpenAI SDK 的 Chat 与 Claude Code 的流式
   Messages：出站 Codex 身份、别家头不转、摘要与密文、缓存键同会话不变且与会话头同值、密文经签名往返）；
